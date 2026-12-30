@@ -122,6 +122,19 @@ pub fn cmp_single(kind: integer, a: single?, b: single?) -> boolean {
   if kind == 0 { d == 0 } else if kind == 1 { d != 0 } else if kind == 2 { d < 0 } else { d <= 0 }
 }
 
+// Does `v1 << v2`, for a shift of 0 up to 64, give the bit pattern that is null?  It does when
+// the bits that stay are one, the lowest that reaches the sign.
+pub fn shifts_to_null(v1: integer, v2: integer) -> boolean {
+  v2 > 0 && (v1 & (9223372036854775807 >> (v2 - 1))) == 1 << (63 - v2)
+}
+
+// Is `t` the decimal text of the one 64-bit value that is null (`-9223372036854775808`)?
+pub fn text_is_least(t: text) -> boolean {
+  if !t.starts_with("-") || !t.ends_with("9223372036854775808") { return false; }
+  for c in t[1..size(t) - 19] { if c != '0' { return false; } }
+  true
+}
+
 // `ops::op_narrow32`: a value that does not fit a 32-bit integer becomes null, as a 64-bit
 // overflow does: the runtime half of `@FR-W-Op` and `@FR-W-Call`.
 pub fn narrow32(v: integer?) -> integer? {

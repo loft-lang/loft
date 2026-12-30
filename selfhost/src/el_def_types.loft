@@ -43,6 +43,7 @@ use el_keys;
 use el_head_cells;
 use el_convert;
 use el_diag;
+use el_name_style;
 use el_ex_instance;
 use el_ex_literal;
 use el_ex_null;
@@ -181,6 +182,11 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
     x = el_ex_base::Ex { code: nx!, tp: declared! };
   }
   if declared != null && !el_types::is_equal(e, el_types::base(x.tp), el_types::base(declared!)) {
+    // (A text takes what formats into it elsewhere; a declared constant is the value itself.)
+    if !e.first_pass && el_types::base(declared!) is TyText && !(x.tp is TyNull) && !el_types::is_unknown(x.tp) {
+      el::diag_error(e, -1, "constant '{el::def(e, d).name}' is declared {el_dispatch::source_type_name(e, declared!)} but its value is {el_dispatch::source_type_name(e, x.tp)} — write the value at the declared type, or change the declaration");
+      return;
+    }
     cx = el_convert::convert(e, vars, x.code, x.tp, declared!, false);
     if cx == null {
       // `constant_into_declared` (`@FR-N-Decl`): the program's error, on the second pass.
@@ -323,8 +329,9 @@ fn constant_def(e: el::El, at: integer, name: text) -> integer {
       e.adopted += [d];
       return d;
     }
-    if d >= 0 && el::def(e, d).source == e.source {
-      el::refuse(e, "a constant over an existing name");
+    // (One of the standard library's is shadowed.)
+    if d >= 0 && el::def(e, d).def_type != el::DT_UNKNOWN && !el::prelude_shadowed(e, name) {
+      el_diag::clash_with(e, "constant", name, at, d);
       return -1;
     }
     d = el::add_def(e, name, el::pos_at(e, semi), el::DT_CONSTANT);
@@ -338,14 +345,16 @@ fn constant_def(e: el::El, at: integer, name: text) -> integer {
 // `type Name (= Type)? (size(n))? ;`                               Parser::parse_typedef
 pub fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: integer?) {
   nt = el::name_tok(e, at, name);
-  d = el::def_nr(e, name);
+  // (A name of the standard library's is shadowed, and a stub a module this file imports left is adopted, as
+  // for a struct.)
+  d = if e.first_pass && el::prelude_shadowed(e, name) { -1 } else { el::def_nr(e, name) };
   if e.first_pass {
-    if d >= 0 && el::def(e, d).def_type == el::DT_UNKNOWN && el::def(e, d).source == e.source {
+    if d >= 0 && el::def(e, d).def_type == el::DT_UNKNOWN && el::may_adopt(e, d) {
       e.b.data.definitions[d].def_type = el::DT_TYPE;
       e.b.data.definitions[d].position = el::pos_at(e, nt + 1);
       e.adopted += [d];
     } else if d >= 0 {
-      el::refuse(e, "a type alias over an existing name");
+      el_diag::clash_with(e, "type", name, at, d);
       return;
     } else {
       d = el::add_def(e, name, el::pos_at(e, nt + 1), el::DT_TYPE);
@@ -409,7 +418,8 @@ fn check_declared_size(e: el::El, d: integer, width: integer, at: integer) {
     return;
   }
   range = spec.max - spec.min + 1;
-  codes = 1 << (8 * width);
+  // (Eight bytes hold every range: the shift that counts their codes is outside what `<<` takes.)
+  codes = if width >= 8 { 0 } else { 1 << (8 * width) };
   // `@FR-L-Narrow`: a declared width must hold the range's codes, one more when the type is nullable.
   // loft#1501: a `size(n)` too narrow for the declared limit is refused, not left to lose values.
   if width >= 8 || range + (if nullable { 1 } else { 0 }) <= codes {
@@ -434,13 +444,14 @@ pub fn parse_enum(e: el::El, at: integer, name: text, tvars: vector<integer>, va
   d = el::def_nr(e, name);
   if d < 0 {
     d = el::add_def(e, name, dpos, el::DT_ENUM);
-  } else if e.first_pass && el::def(e, d).def_type == el::DT_UNKNOWN && el::def(e, d).source == e.source {
-    // A forward reference's stub is adopted (`note_stub_adopted`).
+  } else if e.first_pass && el::def(e, d).def_type == el::DT_UNKNOWN && el::may_adopt(e, d) {
+    // A forward reference's stub is adopted (`note_stub_adopted`), one a module this file imports
+    // left as well (loft#801).
     e.b.data.definitions[d].def_type = el::DT_ENUM;
     e.b.data.definitions[d].position = dpos;
     e.adopted += [d];
   } else if e.first_pass {
-    el::refuse(e, "an enum over an existing name");
+    el_diag::clash_with(e, "enum", name, at, d);
     return;
   }
   if e.first_pass {
@@ -651,6 +662,11 @@ fn header_end(e: el::El, nt: integer) -> integer {
 // reference to its record (`TyEnum { is_ref }`), and its own definition a record whose first
 // field, `enum`, holds the ordinal; its fields follow as a struct's do.  Once every variant is
 // read, a reference enum's variants and attributes all take the enum's type.
+fn attribute_named(e: el::El, d: integer, name: text) -> boolean {
+  for a in el::def(e, d).attributes { if a.name == name { return true; } }
+  false
+}
+
 fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
   // `@FR-F-Order` (`Parser::parse_enum_values`): an enum's variants are its first attributes,
   // so a method the header sweep registered on it (or on a variant's stub) above its
@@ -663,6 +679,7 @@ fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
     e.b.data.definitions[d].attributes = [];
   }
   nr = 0;
+  seen: vector<text> = [];
   for vn in variants {
     // `@FR-L-Enum`: a plain enum is one byte with 0 and 255 reserved, so the 255th variant is
     // the program's error, reported at it; the variants from it on are not declared.
@@ -675,6 +692,12 @@ fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
     }
     match e.p.nodes[vn] {
       SVariant { at, name, fields } => {
+        // `@FR-L-Enum`: a variant's name stands for one variant of its enum (loft#3447).
+        if attribute_named(e, d, name) {
+          if e.first_pass { el::diag_error(e, at, "Duplicate variant `{name}` in enum `{el::def(e, d).name}`"); }
+          if e.first_pass || seen.contains(name) { continue; }
+        }
+        seen += [name];
         v = -1;
         if e.first_pass {
           // A stub a construction above the enum left for the name (`B { v: n }`, loft#1046) is
@@ -837,7 +860,7 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
       SIType { at: mat, name: aname, bounds: abounds } => {
         // An associated type, `<Interface>.<Name>`: a type variable the interface owns, given the
         // stubs its bounds declare as a bounded `<T: I>` is (@PLN125 arc A).
-        if !e.first_pass && !el_diag::is_camel_style(aname) {
+        if !e.first_pass && !el_name_style::is_camel(aname) {
           el::diag_past(e, diagnostics::DG_ERROR, "", mat + 2, "Associated type '{aname}' must be CamelCase");
         }
         if e.first_pass && d >= 0 {

@@ -1,0 +1,66 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I68 — what is said of a compiled program that did not end by itself, and the code passed on.  A
+// program that crashed could print nothing, and its exit code alone reads as an ordinary failure.
+// Taken out of the driver so that the words for both kinds of system are tested on either.
+
+pub struct Ended {
+  pub said: vector<text>,
+  pub code: integer,
+}
+
+// The status Windows ends a program with, as the unsigned number the process answers.
+const STACK_OVERFLOW = 3221225725;
+const ACCESS_VIOLATION = 3221225477;
+const DLL_NOT_FOUND = 3221225781;
+
+// The end `rc` of the program built from `prog`, which stands in `dir` beside `staged`: a code of its
+// own, or 256 and the signal that ended it.  Windows knows no signals: a crash there is a status.
+// `system` is `Windows`, `Darwin` or `Linux`.
+pub fn of(rc: integer, system: text, prog: text, dir: text, staged: const vector<text>) -> Ended {
+  if system == "Windows" {
+    if rc == DLL_NOT_FOUND { return Ended { said: no_dll(dir, staged), code: rc }; }
+    if rc == STACK_OVERFLOW { return Ended { said: crash("its stack ran out (STATUS_STACK_OVERFLOW)", false, true, prog), code: rc }; }
+    if rc == ACCESS_VIOLATION { return Ended { said: crash("a memory fault (STATUS_ACCESS_VIOLATION)", false, true, prog), code: rc }; }
+    return Ended { said: [], code: rc };
+  }
+  if rc <= 256 { return Ended { said: [], code: rc }; }
+  signal = rc - 256;
+  // One that was told to stop did not crash: interrupted, hung up on, terminated, or writing to nobody.
+  if [1, 2, 13, 15].contains(signal) { return Ended { said: [], code: 1 }; }
+  bus = signal == if system == "Darwin" { 10 } else { 7 };
+  what = if bus { "a bus error (SIGBUS)" } else if signal == 11 { "a segmentation fault (SIGSEGV)" } else if signal == 6 { "an abort (SIGABRT)" } else if signal == 9 { "killed (SIGKILL)" } else { "signal {signal}" };
+  Ended { said: crash(what, bus, bus || signal == 11, prog), code: 128 + signal }
+}
+
+/// Why a test that was run as a program of its own failed: the first `error:` line it wrote — an
+/// assertion names itself there, as it does in the interpreter — else how it ended.
+pub fn failure(said: text, code: integer) -> text {
+  for l in said.split('\n') { if l.starts_with("error: ") { return l[7..].trim(); } }
+  "native run failed (exit {code})"
+}
+
+// `memory`: a memory fault, which is where a recursion deeper than the stack ends too.
+fn crash(what: text, bus: boolean, memory: boolean, prog: text) -> vector<text> {
+  out = ["error: the program crashed: {what}"];
+  if bus {
+    out += ["  A compiled program ends this way when it reads a part of a file mapped with `file_map` that the file no longer holds: the file was shortened while the vector lived."];
+  }
+  if memory {
+    out += ["  {if bus { "It also ends this way" } else { "A compiled program ends this way" }} when a recursion goes deeper than its stack holds.\n  `loft --interpret {prog}` stops such a recursion at 10000 calls and names the line it is on."];
+  }
+  out
+}
+
+// The loader of Windows did not start the program.  What lies beside it answers the question an
+// author has: did my library get here at all.
+fn no_dll(dir: text, staged: const vector<text>) -> vector<text> {
+  dlls = [for f in staged if f.to_lowercase().ends_with(".dll") { f }];
+  [
+    "loft: the program could not start — Windows could not find a DLL it imports (STATUS_DLL_NOT_FOUND, 0xC0000135). This happens before any of your code runs, which is why nothing was printed.",
+    if len(dlls) == 0 { "loft:   no DLLs are staged beside `{dir}`" } else { "loft:   staged beside `{dir}`: {dlls.join(", ")}" },
+    "loft:   Windows has no RPATH: a DLL is found beside the executable or on PATH. A MinGW-built library may also need its own runtime (libgcc_s_seh-1.dll, libwinpthread-1.dll) on PATH."
+  ]
+}

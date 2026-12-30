@@ -34,3 +34,49 @@ fn test_a_write_into_an_exposed_value_halts_an_interpreted_program() {
   gone: process::Command = "rm -rf {process::path(d)}";
   _ = gone.run();
 }
+
+const BAG = "enum Color {{ Red, Green, Blue }}\nstruct Row {{ id: integer }}\nstruct Bag {{ hashed: hash<Row[id]>, ordered: sorted<Row[id]>, indexed: index<Row[id]>, list: vector<integer>, name: text, color: Color }}\nfn main() {{ deliver(1, Bag {{ hashed: [Row {{ id: 1 }}], ordered: [], indexed: [], list: [1], name: \"a\", color: Green }}); }}\n";
+
+// What a page is told of a value `deliver` (@F103) hands it: each type by its number, a record's fields with the
+// place and the type of each, and a type by what the page has to do to read it.  Off the browser the value is
+// shown by its bytes, and those of a hash mean nothing outside its store.
+fn test_a_host_is_told_how_to_read_what_it_is_handed() {
+  d = "{temp_dir() ?? "."}/loft-handed-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  _ = file("{d}/p.loft").write(BAG);
+  c: process::Command = "{process::path(beside())} --no-warnings {process::path("{d}/p.loft")}";
+  r = c.run(timeout: 120000);
+  assert(r.code == 0 && r.stdout.contains("deliver tag=1 type=Bag error=") && r.stdout.contains("is a store-internal kind"), "{r.stdout}{r.stderr}");
+  e: process::Command = "{process::path(beside())} --no-warnings --native-c --native-emit {process::path("{d}/p.c")} {process::path("{d}/p.loft")}";
+  r = e.run(timeout: 120000);
+  c_text = file("{d}/p.c").content() ?? "";
+  from = c_text.find("\"{{\\\"nodes\\\"");
+  assert(from != null, "the C holds the description: {r.stdout}{r.stderr}");
+  rest = c_text[from! + 1..];
+  // The page closes the object once it has added the arrays it made.
+  told = json_parse("{rest[..rest.find("\";") ?? size(rest)].replace("\\\"", "\"")}}}");
+  nodes = told.field("nodes");
+  assert(nodes.kind() == "JObject" && told.field("names").kind() == "JObject" && told.field("sizes").kind() == "JObject", "{told}");
+  seen: vector<text> = [];
+  for key in nodes.keys() {
+    n = nodes.field(key);
+    fields = n.field("fields");
+    if n.field("kind").as_text() != "record" || fields.len() != 6 { continue; }
+    at = -1;
+    for i in 0..fields.len() {
+      f = fields.item(i);
+      pos = f.field("pos").as_long() ?? -1;
+      assert(pos > at, "the fields stand in their order: {f}");
+      at = pos;
+      t = nodes.field("{f.field("content").as_long() ?? -1}");
+      seen += ["{f.field("name").as_text()} {t.field("kind").as_text()}"];
+      if f.field("name").as_text() == "color" {
+        names = [for v in 0..t.field("variants").len() { t.field("variants").item(v).field("name").as_text() ?? "" }];
+        assert(names == ["Red", "Green", "Blue"], "{t}");
+      }
+    }
+  }
+  assert(seen == ["hashed flatarray", "ordered iterated", "indexed flatarray", "list vector", "name base", "color enum"], "{seen}");
+  gone: process::Command = "rm {process::flag("-rf")} {process::path(d)}";
+  _ = gone.run();
+}

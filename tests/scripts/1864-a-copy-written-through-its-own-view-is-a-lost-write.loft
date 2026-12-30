@@ -28,6 +28,7 @@
 //   ARMED: nothing.
 //   HOLDS: leak and panic equal on both trees.
 // @falsified-by: tests/falsified/1864-a-copy-written-through-its-own-view-is-a-lost-write.patch
+// @ARMED: LOFT_DENY_WARNINGS=1
 
 struct In1864 { x: integer }
 struct E1864 { hp: integer, awake: boolean, inn: In1864 }

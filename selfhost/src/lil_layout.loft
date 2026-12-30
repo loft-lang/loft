@@ -4,6 +4,7 @@
 //
 // @I70 — `loft layout accept`, `loft layout check` and `loft layout upgrade`, and the step of
 // `loft package` that records what a release stores.
+use crt;
 use diagnostics;
 use ir;
 use lil_integrity;
@@ -50,13 +51,18 @@ pub fn warn(d: diagnostics::Diagnostics, b: ir::Bundle, entry: text) {
   for x in r!.refused {
     pos = holder(b, entry, x.at);
     diagnostics::add_at_coded(d, diagnostics::DG_WARNING, CODE, "a store written by the last release cannot be upgraded to this build: {x.why}", pos.file, pos.line, pos.pos);
+    diagnostics::fix_last(d, "write `fn upgrade(from: Release, old: <the old fields>, item: {type_at(x.at)})`, or raise `data_compatible_with` in loft.toml past the releases it cannot read", "stores the earlier releases wrote must still open", "packages · @F55");
   }
+}
+
+fn type_at(at: text) -> text {
+  item = at[0..at.find(".") ?? size(at)];
+  item[0..item.find("[") ?? size(item)]
 }
 
 // Where the type is written that the field path `at` starts from.
 fn holder(b: const ir::Bundle, entry: text, at: text) -> ir::Position {
-  item = at[0..at.find(".") ?? size(at)];
-  item = item[0..item.find("[") ?? size(item)];
+  item = type_at(at);
   pos = ir::Position { file: entry, line: 1, pos: 1 };
   for def in b.data.definitions {
     if def.name == item { pos = def.position; }
@@ -74,6 +80,7 @@ pub fn warn_running(d: diagnostics::Diagnostics, b: ir::Bundle, entry: text, wor
   for x in r!.refused {
     pos = holder(b, entry, x.at);
     diagnostics::add_at_coded(d, diagnostics::DG_WARNING, CODE, "{not_carried}: {x.at} — {x.why}", pos.file, pos.line, pos.pos);
+    diagnostics::fix_last(d, "keep the old definition until the game has moved to this build, or stop the game and start it again: a new game starts a new world", "the running game keeps its world", "packages · @F55");
   }
 }
 
@@ -175,11 +182,24 @@ fn upgrade_one(std: ir::Bundle, p: lil_layout_base::Program, entry: text, store:
   whole = lil_test_run::canonical_path(store);
   drop_pair("{whole}.upgrade");
   source = "{file(entry).content() ?? ""}\n{converter(p.b, lil_layout_base::read(kept!)!.root)}";
+  // (What the conversion says is the answer to give, once, and not the converting program's.)
+  held = crt::errors_to("{whole}.said");
   rc = lil_test_run::run_source_from_std(std, entry, source, CONVERT, [entry.dir()], "", [whole], true, false);
+  crt::errors_back();
+  said = if held { file("{whole}.said").content() ?? "" } else { "" };
+  _ = delete("{whole}.said");
   if rc != 0 || !exists("{whole}.upgrade") || !exists("{whole}.upgrade.dschema") {
     drop_pair("{whole}.upgrade");
+    told = "it cannot be converted to this program's: ";
+    at = said.find(told);
+    if at != null {
+      why = said[at + size(told)..].trim();
+      return why[0..size(why) - (if why.ends_with(".") { 1 } else { 0 })];
+    }
+    eprint(said);
     return "the program did not convert it";
   }
+  eprint(said);
   if !swapped_in(whole) {
     return "the upgraded store could not be put in its place: it is {store}.upgrade, and the old one {store} or {store}.old";
   }

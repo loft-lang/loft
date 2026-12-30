@@ -2118,30 +2118,39 @@ fn fresh_on_every_path(v: &Value, data: &crate::data::Data, set_fresh: &mut Vec<
 }
 
 /// The body half of [`Parser::callee_forwards_foreign_store`]: does `d_nr`'s tail hand back a
-/// store its callee delivered itself, never one built into the buffer it was handed?  `false`
-/// for a function whose body is not here.
+/// store its callee delivered itself, never one built into the buffer it was handed?  A callee
+/// that forwards one in its turn did not build it there either (loft#3360).  `false` for a
+/// function whose body is not here, and past a chain of eight, where a recursion ends.
 pub(crate) fn forwards_foreign_store(data: &crate::data::Data, d_nr: u32) -> bool {
-    data.trace_row_read(d_nr, "code", "forwards_foreign_store");
-    let def = data.def(d_nr);
-    if *def.code() == Value::Null {
-        return false; // unparsed / native stub — assume it consumes.
+    fn forwards(data: &crate::data::Data, d_nr: u32, depth: u8) -> bool {
+        if let Some(fact) =
+            crate::scopes::placed_fact(data, d_nr, crate::scopes::FACT_FORWARDS_FOREIGN)
+        {
+            return fact.is_some();
+        }
+        data.trace_row_read(d_nr, "code", "forwards_foreign_store");
+        let code = data.def(d_nr).code();
+        *code != Value::Null && depth < 8 && tail_forwards(code, data, depth)
     }
-    fn tail_forwards(node: &Value, data: &crate::data::Data) -> bool {
+    fn tail_forwards(node: &Value, data: &crate::data::Data, depth: u8) -> bool {
         match node.unspan() {
             Value::Call(d, _) => {
-                Parser::collect_hidden_ref_args(node, data).is_empty()
-                    && matches!(
-                        data.def(*d).returned(),
-                        Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
-                    )
+                matches!(
+                    data.def(*d).returned(),
+                    Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _)
+                ) && (Parser::collect_hidden_ref_args(node, data).is_empty()
+                    || forwards(data, *d, depth + 1))
             }
-            Value::Block(bl) => bl.operators.last().is_some_and(|o| tail_forwards(o, data)),
-            Value::Insert(ops) => ops.last().is_some_and(|o| tail_forwards(o, data)),
-            Value::Return(inner) => tail_forwards(inner, data),
+            Value::Block(bl) => bl
+                .operators
+                .last()
+                .is_some_and(|o| tail_forwards(o, data, depth)),
+            Value::Insert(ops) => ops.last().is_some_and(|o| tail_forwards(o, data, depth)),
+            Value::Return(inner) => tail_forwards(inner, data, depth),
             _ => false,
         }
     }
-    tail_forwards(def.code(), data)
+    forwards(data, d_nr, 0)
 }
 
 /// `LOFT_NO_VALUE_CALL_ARM_COPY=1` — a branch arm calling through a function value in a

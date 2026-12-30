@@ -1,0 +1,1099 @@
+=== a_published_method_is_not_offered_for_a_bare_call
+--- file- .loft/registry/index.json
+{
+  "schema_version": 1,
+  "updated": "2026-07-23",
+  "packages": {
+    "random": {
+      "name": "random",
+      "versions": {
+        "0.3.0": {
+          "version": "0.3.0",
+          "url": "https://example.invalid/random-0.3.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn rand(low: integer, high: integer) -> integer", "doc": "A number." },
+            { "sig": "pub fn matches(self: text, pattern: text) -> boolean", "doc": "A method." },
+            { "sig": "pub struct RandStream { s1: integer }", "doc": "A stream." },
+            { "sig": "pub value struct Seed { v: integer }", "doc": "A seed." }
+          ]
+        }
+      }
+    },
+    "dicer": {
+      "name": "dicer",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/dicer-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "Also here." },
+            { "sig": "pub struct Die { sides: integer }", "doc": "A die." }
+          ]
+        }
+      }
+    },
+    "duper": {
+      "name": "duper",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/duper-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "And here." },
+            { "sig": "pub enum Die { D4, D6 }", "doc": "Dice kinds." }
+          ]
+        }
+      }
+    },
+    "shaper": {
+      "name": "shaper",
+      "versions": {
+        "0.9.0": {
+          "version": "0.9.0",
+          "url": "https://example.invalid/shaper-0.9.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [ { "sig": "pub struct OldShape { a: integer }", "doc": "Dropped in 0.10." } ]
+        },
+        "0.10.0": {
+          "version": "0.10.0",
+          "url": "https://example.invalid/shaper-0.10.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-24",
+          "api": [ { "sig": "pub struct NewShape { a: integer }", "doc": "Added in 0.10." } ]
+        }
+      }
+    }
+  }
+}
+--- file prog.loft
+fn main() {
+    v = matches("a", "b");
+}
+--- loft 3 LOFT_HOME=<d> --interpret --errors=compact <d>/prog.loft
+Error: Unknown function matches at prog.loft:2:9
+Warning[never-read]: Variable v is never read at prog.loft:2:8
+=== a_type_typo_keeps_its_suggestion
+--- file- .loft/registry/index.json
+{
+  "schema_version": 1,
+  "updated": "2026-07-23",
+  "packages": {
+    "random": {
+      "name": "random",
+      "versions": {
+        "0.3.0": {
+          "version": "0.3.0",
+          "url": "https://example.invalid/random-0.3.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn rand(low: integer, high: integer) -> integer", "doc": "A number." },
+            { "sig": "pub fn matches(self: text, pattern: text) -> boolean", "doc": "A method." },
+            { "sig": "pub struct RandStream { s1: integer }", "doc": "A stream." },
+            { "sig": "pub value struct Seed { v: integer }", "doc": "A seed." }
+          ]
+        }
+      }
+    },
+    "dicer": {
+      "name": "dicer",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/dicer-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "Also here." },
+            { "sig": "pub struct Die { sides: integer }", "doc": "A die." }
+          ]
+        }
+      }
+    },
+    "duper": {
+      "name": "duper",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/duper-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "And here." },
+            { "sig": "pub enum Die { D4, D6 }", "doc": "Dice kinds." }
+          ]
+        }
+      }
+    },
+    "shaper": {
+      "name": "shaper",
+      "versions": {
+        "0.9.0": {
+          "version": "0.9.0",
+          "url": "https://example.invalid/shaper-0.9.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [ { "sig": "pub struct OldShape { a: integer }", "doc": "Dropped in 0.10." } ]
+        },
+        "0.10.0": {
+          "version": "0.10.0",
+          "url": "https://example.invalid/shaper-0.10.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-24",
+          "api": [ { "sig": "pub struct NewShape { a: integer }", "doc": "Added in 0.10." } ]
+        }
+      }
+    }
+  }
+}
+--- file prog.loft
+struct Mine { a: integer }
+fn f(m: Minee) -> integer { 1 }
+fn main() {}
+--- loft 3 LOFT_HOME=<d> --interpret --errors=compact <d>/prog.loft
+Error: Undefined type Minee — did you mean 'Mine'? at prog.loft:2:15
+=== advice_does_not_send_you_to_import_what_is_already_imported
+--- file- .loft/registry/index.json
+{
+  "schema_version": 1,
+  "updated": "2026-07-23",
+  "packages": {
+    "random": {
+      "name": "random",
+      "versions": {
+        "0.3.0": {
+          "version": "0.3.0",
+          "url": "https://example.invalid/random-0.3.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn rand(low: integer, high: integer) -> integer", "doc": "A number." },
+            { "sig": "pub fn matches(self: text, pattern: text) -> boolean", "doc": "A method." },
+            { "sig": "pub struct RandStream { s1: integer }", "doc": "A stream." },
+            { "sig": "pub value struct Seed { v: integer }", "doc": "A seed." }
+          ]
+        }
+      }
+    },
+    "dicer": {
+      "name": "dicer",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/dicer-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "Also here." },
+            { "sig": "pub struct Die { sides: integer }", "doc": "A die." }
+          ]
+        }
+      }
+    },
+    "duper": {
+      "name": "duper",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/duper-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "And here." },
+            { "sig": "pub enum Die { D4, D6 }", "doc": "Dice kinds." }
+          ]
+        }
+      }
+    },
+    "shaper": {
+      "name": "shaper",
+      "versions": {
+        "0.9.0": {
+          "version": "0.9.0",
+          "url": "https://example.invalid/shaper-0.9.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [ { "sig": "pub struct OldShape { a: integer }", "doc": "Dropped in 0.10." } ]
+        },
+        "0.10.0": {
+          "version": "0.10.0",
+          "url": "https://example.invalid/shaper-0.10.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-24",
+          "api": [ { "sig": "pub struct NewShape { a: integer }", "doc": "Added in 0.10." } ]
+        }
+      }
+    }
+  }
+}
+--- file libs/random/loft.toml
+[package]
+name = "random"
+version = "0.0.1"
+loft = ">=0.1"
+
+[library]
+entry = "src/random.loft"
+--- file libs/random/src/random.loft
+pub fn something_else() -> integer { return 1 }
+--- file prog.loft
+use random;
+
+fn main() {
+    v = rand(1, 100);
+}
+--- loft 3 LOFT_HOME=<d> --interpret --errors=compact --lib <d>/libs <d>/prog.loft
+Error: Unknown function rand — the `random` this build resolved does not have it, and the registry's `random` does. These are different packages of the same name at prog.loft:4:9
+Warning[never-read]: Variable v is never read at prog.loft:4:8
+=== an_ambiguous_name_lists_every_provider
+--- file- .loft/registry/index.json
+{
+  "schema_version": 1,
+  "updated": "2026-07-23",
+  "packages": {
+    "random": {
+      "name": "random",
+      "versions": {
+        "0.3.0": {
+          "version": "0.3.0",
+          "url": "https://example.invalid/random-0.3.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn rand(low: integer, high: integer) -> integer", "doc": "A number." },
+            { "sig": "pub fn matches(self: text, pattern: text) -> boolean", "doc": "A method." },
+            { "sig": "pub struct RandStream { s1: integer }", "doc": "A stream." },
+            { "sig": "pub value struct Seed { v: integer }", "doc": "A seed." }
+          ]
+        }
+      }
+    },
+    "dicer": {
+      "name": "dicer",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/dicer-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "Also here." },
+            { "sig": "pub struct Die { sides: integer }", "doc": "A die." }
+          ]
+        }
+      }
+    },
+    "duper": {
+      "name": "duper",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/duper-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "And here." },
+            { "sig": "pub enum Die { D4, D6 }", "doc": "Dice kinds." }
+          ]
+        }
+      }
+    },
+    "shaper": {
+      "name": "shaper",
+      "versions": {
+        "0.9.0": {
+          "version": "0.9.0",
+          "url": "https://example.invalid/shaper-0.9.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [ { "sig": "pub struct OldShape { a: integer }", "doc": "Dropped in 0.10." } ]
+        },
+        "0.10.0": {
+          "version": "0.10.0",
+          "url": "https://example.invalid/shaper-0.10.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-24",
+          "api": [ { "sig": "pub struct NewShape { a: integer }", "doc": "Added in 0.10." } ]
+        }
+      }
+    }
+  }
+}
+--- file prog.loft
+fn main() {
+    v = dup(2);
+}
+--- loft 3 LOFT_HOME=<d> --interpret --errors=compact <d>/prog.loft
+Error: Unknown function dup — the `dicer` / `duper` packages provide it; call `dicer::dup(…)`, or add `use dicer::(dup);` and call it bare at prog.loft:2:9
+Warning[never-read]: Variable v is never read at prog.loft:2:8
+=== an_ambiguous_type_lists_every_provider
+--- file- .loft/registry/index.json
+{
+  "schema_version": 1,
+  "updated": "2026-07-23",
+  "packages": {
+    "random": {
+      "name": "random",
+      "versions": {
+        "0.3.0": {
+          "version": "0.3.0",
+          "url": "https://example.invalid/random-0.3.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn rand(low: integer, high: integer) -> integer", "doc": "A number." },
+            { "sig": "pub fn matches(self: text, pattern: text) -> boolean", "doc": "A method." },
+            { "sig": "pub struct RandStream { s1: integer }", "doc": "A stream." },
+            { "sig": "pub value struct Seed { v: integer }", "doc": "A seed." }
+          ]
+        }
+      }
+    },
+    "dicer": {
+      "name": "dicer",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/dicer-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "Also here." },
+            { "sig": "pub struct Die { sides: integer }", "doc": "A die." }
+          ]
+        }
+      }
+    },
+    "duper": {
+      "name": "duper",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/duper-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "And here." },
+            { "sig": "pub enum Die { D4, D6 }", "doc": "Dice kinds." }
+          ]
+        }
+      }
+    },
+    "shaper": {
+      "name": "shaper",
+      "versions": {
+        "0.9.0": {
+          "version": "0.9.0",
+          "url": "https://example.invalid/shaper-0.9.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [ { "sig": "pub struct OldShape { a: integer }", "doc": "Dropped in 0.10." } ]
+        },
+        "0.10.0": {
+          "version": "0.10.0",
+          "url": "https://example.invalid/shaper-0.10.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-24",
+          "api": [ { "sig": "pub struct NewShape { a: integer }", "doc": "Added in 0.10." } ]
+        }
+      }
+    }
+  }
+}
+--- file prog.loft
+fn f(d: Die) -> integer { 1 }
+fn main() {}
+--- loft 3 LOFT_HOME=<d> --interpret --errors=compact <d>/prog.loft
+Error: Undefined type Die — the `dicer` / `duper` packages provide it; write `dicer::Die` after `use dicer;`, or add `use dicer::(Die);` and write it bare at prog.loft:1:13
+=== an_unresolved_type_names_the_package_that_provides_it
+--- file- sig/.loft/registry/index.json
+{
+  "schema_version": 1,
+  "updated": "2026-07-23",
+  "packages": {
+    "random": {
+      "name": "random",
+      "versions": {
+        "0.3.0": {
+          "version": "0.3.0",
+          "url": "https://example.invalid/random-0.3.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn rand(low: integer, high: integer) -> integer", "doc": "A number." },
+            { "sig": "pub fn matches(self: text, pattern: text) -> boolean", "doc": "A method." },
+            { "sig": "pub struct RandStream { s1: integer }", "doc": "A stream." },
+            { "sig": "pub value struct Seed { v: integer }", "doc": "A seed." }
+          ]
+        }
+      }
+    },
+    "dicer": {
+      "name": "dicer",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/dicer-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "Also here." },
+            { "sig": "pub struct Die { sides: integer }", "doc": "A die." }
+          ]
+        }
+      }
+    },
+    "duper": {
+      "name": "duper",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/duper-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "And here." },
+            { "sig": "pub enum Die { D4, D6 }", "doc": "Dice kinds." }
+          ]
+        }
+      }
+    },
+    "shaper": {
+      "name": "shaper",
+      "versions": {
+        "0.9.0": {
+          "version": "0.9.0",
+          "url": "https://example.invalid/shaper-0.9.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [ { "sig": "pub struct OldShape { a: integer }", "doc": "Dropped in 0.10." } ]
+        },
+        "0.10.0": {
+          "version": "0.10.0",
+          "url": "https://example.invalid/shaper-0.10.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-24",
+          "api": [ { "sig": "pub struct NewShape { a: integer }", "doc": "Added in 0.10." } ]
+        }
+      }
+    }
+  }
+}
+--- file sig/prog.loft
+fn f(r: RandStream) -> integer { 1 }
+fn main() {}
+--- loft 3 LOFT_HOME=<d>/sig --interpret --errors=compact <d>/sig/prog.loft
+Error: Undefined type RandStream — the `random` package provides it; write `random::RandStream` after `use random;`, or add `use random::(RandStream);` and write it bare at sig/prog.loft:1:20
+--- file- construct/.loft/registry/index.json
+{
+  "schema_version": 1,
+  "updated": "2026-07-23",
+  "packages": {
+    "random": {
+      "name": "random",
+      "versions": {
+        "0.3.0": {
+          "version": "0.3.0",
+          "url": "https://example.invalid/random-0.3.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn rand(low: integer, high: integer) -> integer", "doc": "A number." },
+            { "sig": "pub fn matches(self: text, pattern: text) -> boolean", "doc": "A method." },
+            { "sig": "pub struct RandStream { s1: integer }", "doc": "A stream." },
+            { "sig": "pub value struct Seed { v: integer }", "doc": "A seed." }
+          ]
+        }
+      }
+    },
+    "dicer": {
+      "name": "dicer",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/dicer-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "Also here." },
+            { "sig": "pub struct Die { sides: integer }", "doc": "A die." }
+          ]
+        }
+      }
+    },
+    "duper": {
+      "name": "duper",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/duper-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "And here." },
+            { "sig": "pub enum Die { D4, D6 }", "doc": "Dice kinds." }
+          ]
+        }
+      }
+    },
+    "shaper": {
+      "name": "shaper",
+      "versions": {
+        "0.9.0": {
+          "version": "0.9.0",
+          "url": "https://example.invalid/shaper-0.9.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [ { "sig": "pub struct OldShape { a: integer }", "doc": "Dropped in 0.10." } ]
+        },
+        "0.10.0": {
+          "version": "0.10.0",
+          "url": "https://example.invalid/shaper-0.10.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-24",
+          "api": [ { "sig": "pub struct NewShape { a: integer }", "doc": "Added in 0.10." } ]
+        }
+      }
+    }
+  }
+}
+--- file construct/prog.loft
+fn main() {
+    r = RandStream { s1: 1 };
+}
+--- loft 3 LOFT_HOME=<d>/construct --interpret --errors=compact <d>/construct/prog.loft
+Error: unknown type RandStream — the `random` package provides it; write `random::RandStream` after `use random;`, or add `use random::(RandStream);` and write it bare at construct/prog.loft:2:9
+Warning[never-read]: Variable r is never read at construct/prog.loft:2:8
+--- file- value/.loft/registry/index.json
+{
+  "schema_version": 1,
+  "updated": "2026-07-23",
+  "packages": {
+    "random": {
+      "name": "random",
+      "versions": {
+        "0.3.0": {
+          "version": "0.3.0",
+          "url": "https://example.invalid/random-0.3.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn rand(low: integer, high: integer) -> integer", "doc": "A number." },
+            { "sig": "pub fn matches(self: text, pattern: text) -> boolean", "doc": "A method." },
+            { "sig": "pub struct RandStream { s1: integer }", "doc": "A stream." },
+            { "sig": "pub value struct Seed { v: integer }", "doc": "A seed." }
+          ]
+        }
+      }
+    },
+    "dicer": {
+      "name": "dicer",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/dicer-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "Also here." },
+            { "sig": "pub struct Die { sides: integer }", "doc": "A die." }
+          ]
+        }
+      }
+    },
+    "duper": {
+      "name": "duper",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/duper-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "And here." },
+            { "sig": "pub enum Die { D4, D6 }", "doc": "Dice kinds." }
+          ]
+        }
+      }
+    },
+    "shaper": {
+      "name": "shaper",
+      "versions": {
+        "0.9.0": {
+          "version": "0.9.0",
+          "url": "https://example.invalid/shaper-0.9.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [ { "sig": "pub struct OldShape { a: integer }", "doc": "Dropped in 0.10." } ]
+        },
+        "0.10.0": {
+          "version": "0.10.0",
+          "url": "https://example.invalid/shaper-0.10.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-24",
+          "api": [ { "sig": "pub struct NewShape { a: integer }", "doc": "Added in 0.10." } ]
+        }
+      }
+    }
+  }
+}
+--- file value/prog.loft
+fn f(s: Seed) -> integer { 1 }
+fn main() {}
+--- loft 3 LOFT_HOME=<d>/value --interpret --errors=compact <d>/value/prog.loft
+Error: Undefined type Seed — the `random` package provides it; write `random::Seed` after `use random;`, or add `use random::(Seed);` and write it bare at value/prog.loft:1:14
+=== no_cached_index_still_reports_the_plain_error
+--- dir .loft/registry
+--- file prog.loft
+fn main() {
+    v = rand(1, 100);
+}
+--- loft 3 LOFT_HOME=<d> --interpret --errors=compact <d>/prog.loft
+Error: Unknown function rand at prog.loft:2:9
+Warning[never-read]: Variable v is never read at prog.loft:2:8
+=== only_the_newest_version_by_semver_is_offered
+--- file- new/.loft/registry/index.json
+{
+  "schema_version": 1,
+  "updated": "2026-07-23",
+  "packages": {
+    "random": {
+      "name": "random",
+      "versions": {
+        "0.3.0": {
+          "version": "0.3.0",
+          "url": "https://example.invalid/random-0.3.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn rand(low: integer, high: integer) -> integer", "doc": "A number." },
+            { "sig": "pub fn matches(self: text, pattern: text) -> boolean", "doc": "A method." },
+            { "sig": "pub struct RandStream { s1: integer }", "doc": "A stream." },
+            { "sig": "pub value struct Seed { v: integer }", "doc": "A seed." }
+          ]
+        }
+      }
+    },
+    "dicer": {
+      "name": "dicer",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/dicer-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "Also here." },
+            { "sig": "pub struct Die { sides: integer }", "doc": "A die." }
+          ]
+        }
+      }
+    },
+    "duper": {
+      "name": "duper",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/duper-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "And here." },
+            { "sig": "pub enum Die { D4, D6 }", "doc": "Dice kinds." }
+          ]
+        }
+      }
+    },
+    "shaper": {
+      "name": "shaper",
+      "versions": {
+        "0.9.0": {
+          "version": "0.9.0",
+          "url": "https://example.invalid/shaper-0.9.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [ { "sig": "pub struct OldShape { a: integer }", "doc": "Dropped in 0.10." } ]
+        },
+        "0.10.0": {
+          "version": "0.10.0",
+          "url": "https://example.invalid/shaper-0.10.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-24",
+          "api": [ { "sig": "pub struct NewShape { a: integer }", "doc": "Added in 0.10." } ]
+        }
+      }
+    }
+  }
+}
+--- file new/prog.loft
+fn f(s: NewShape) -> integer { 1 }
+fn main() {}
+--- loft 3 LOFT_HOME=<d>/new --interpret --errors=compact <d>/new/prog.loft
+Error: Undefined type NewShape — the `shaper` package provides it; write `shaper::NewShape` after `use shaper;`, or add `use shaper::(NewShape);` and write it bare at new/prog.loft:1:18
+--- file- old/.loft/registry/index.json
+{
+  "schema_version": 1,
+  "updated": "2026-07-23",
+  "packages": {
+    "random": {
+      "name": "random",
+      "versions": {
+        "0.3.0": {
+          "version": "0.3.0",
+          "url": "https://example.invalid/random-0.3.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn rand(low: integer, high: integer) -> integer", "doc": "A number." },
+            { "sig": "pub fn matches(self: text, pattern: text) -> boolean", "doc": "A method." },
+            { "sig": "pub struct RandStream { s1: integer }", "doc": "A stream." },
+            { "sig": "pub value struct Seed { v: integer }", "doc": "A seed." }
+          ]
+        }
+      }
+    },
+    "dicer": {
+      "name": "dicer",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/dicer-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "Also here." },
+            { "sig": "pub struct Die { sides: integer }", "doc": "A die." }
+          ]
+        }
+      }
+    },
+    "duper": {
+      "name": "duper",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/duper-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "And here." },
+            { "sig": "pub enum Die { D4, D6 }", "doc": "Dice kinds." }
+          ]
+        }
+      }
+    },
+    "shaper": {
+      "name": "shaper",
+      "versions": {
+        "0.9.0": {
+          "version": "0.9.0",
+          "url": "https://example.invalid/shaper-0.9.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [ { "sig": "pub struct OldShape { a: integer }", "doc": "Dropped in 0.10." } ]
+        },
+        "0.10.0": {
+          "version": "0.10.0",
+          "url": "https://example.invalid/shaper-0.10.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-24",
+          "api": [ { "sig": "pub struct NewShape { a: integer }", "doc": "Added in 0.10." } ]
+        }
+      }
+    }
+  }
+}
+--- file old/prog.loft
+fn f(s: OldShape) -> integer { 1 }
+fn main() {}
+--- loft 3 LOFT_HOME=<d>/old --interpret --errors=compact <d>/old/prog.loft
+Error: Undefined type OldShape at old/prog.loft:1:18
+=== the_plain_import_advice_survives_when_nothing_collides
+--- file- .loft/registry/index.json
+{
+  "schema_version": 1,
+  "updated": "2026-07-23",
+  "packages": {
+    "random": {
+      "name": "random",
+      "versions": {
+        "0.3.0": {
+          "version": "0.3.0",
+          "url": "https://example.invalid/random-0.3.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn rand(low: integer, high: integer) -> integer", "doc": "A number." },
+            { "sig": "pub fn matches(self: text, pattern: text) -> boolean", "doc": "A method." },
+            { "sig": "pub struct RandStream { s1: integer }", "doc": "A stream." },
+            { "sig": "pub value struct Seed { v: integer }", "doc": "A seed." }
+          ]
+        }
+      }
+    },
+    "dicer": {
+      "name": "dicer",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/dicer-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "Also here." },
+            { "sig": "pub struct Die { sides: integer }", "doc": "A die." }
+          ]
+        }
+      }
+    },
+    "duper": {
+      "name": "duper",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/duper-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "And here." },
+            { "sig": "pub enum Die { D4, D6 }", "doc": "Dice kinds." }
+          ]
+        }
+      }
+    },
+    "shaper": {
+      "name": "shaper",
+      "versions": {
+        "0.9.0": {
+          "version": "0.9.0",
+          "url": "https://example.invalid/shaper-0.9.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [ { "sig": "pub struct OldShape { a: integer }", "doc": "Dropped in 0.10." } ]
+        },
+        "0.10.0": {
+          "version": "0.10.0",
+          "url": "https://example.invalid/shaper-0.10.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-24",
+          "api": [ { "sig": "pub struct NewShape { a: integer }", "doc": "Added in 0.10." } ]
+        }
+      }
+    }
+  }
+}
+--- file prog.loft
+fn main() {
+    v = rand(1, 100);
+}
+--- loft 3 LOFT_HOME=<d> --interpret --errors=compact <d>/prog.loft
+Error: Unknown function rand — the `random` package provides it; call `random::rand(…)`, or add `use random::(rand);` and call it bare at prog.loft:2:9
+Warning[never-read]: Variable v is never read at prog.loft:2:8
+=== unresolved_bare_call_names_the_package_that_provides_it
+--- file- .loft/registry/index.json
+{
+  "schema_version": 1,
+  "updated": "2026-07-23",
+  "packages": {
+    "random": {
+      "name": "random",
+      "versions": {
+        "0.3.0": {
+          "version": "0.3.0",
+          "url": "https://example.invalid/random-0.3.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn rand(low: integer, high: integer) -> integer", "doc": "A number." },
+            { "sig": "pub fn matches(self: text, pattern: text) -> boolean", "doc": "A method." },
+            { "sig": "pub struct RandStream { s1: integer }", "doc": "A stream." },
+            { "sig": "pub value struct Seed { v: integer }", "doc": "A seed." }
+          ]
+        }
+      }
+    },
+    "dicer": {
+      "name": "dicer",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/dicer-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "Also here." },
+            { "sig": "pub struct Die { sides: integer }", "doc": "A die." }
+          ]
+        }
+      }
+    },
+    "duper": {
+      "name": "duper",
+      "versions": {
+        "0.1.0": {
+          "version": "0.1.0",
+          "url": "https://example.invalid/duper-0.1.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [
+            { "sig": "pub fn dup(v: integer) -> integer", "doc": "And here." },
+            { "sig": "pub enum Die { D4, D6 }", "doc": "Dice kinds." }
+          ]
+        }
+      }
+    },
+    "shaper": {
+      "name": "shaper",
+      "versions": {
+        "0.9.0": {
+          "version": "0.9.0",
+          "url": "https://example.invalid/shaper-0.9.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-23",
+          "api": [ { "sig": "pub struct OldShape { a: integer }", "doc": "Dropped in 0.10." } ]
+        },
+        "0.10.0": {
+          "version": "0.10.0",
+          "url": "https://example.invalid/shaper-0.10.0.tar.gz",
+          "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+          "size": 1,
+          "loft": "2026.7.2",
+          "published": "2026-07-24",
+          "api": [ { "sig": "pub struct NewShape { a: integer }", "doc": "Added in 0.10." } ]
+        }
+      }
+    }
+  }
+}
+--- file prog.loft
+fn main() {
+    v = rand(1, 100);
+}
+--- loft 3 LOFT_HOME=<d> --interpret --errors=compact <d>/prog.loft
+Error: Unknown function rand — the `random` package provides it; call `random::rand(…)`, or add `use random::(rand);` and call it bare at prog.loft:2:9
+Warning[never-read]: Variable v is never read at prog.loft:2:8

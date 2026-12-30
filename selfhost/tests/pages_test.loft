@@ -1,0 +1,281 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — the pages of `doc/` and the messages of the compiler show a reader what is written for a reader: each
+// public function of the standard library with its documentation, and no name, tag or directive that only a
+// maintainer can look up.
+//
+// CHANNEL: the page and the words named in each message.  Each scan is also held against how much it must find.
+// @ARGS: --no-warnings
+
+fn top() -> text { "{source_dir()}/../.." }
+
+fn read(name: text) -> text {
+  s = file("{top()}/{name}").content() ?? "";
+  assert(s != "", "{name} was read");
+  s
+}
+
+fn named(dir: text, end: text) -> vector<text> {
+  out: vector<text> = [];
+  for f in file("{top()}/{dir}").files() {
+    parts = f.path.replace("\\", "/").split('/');
+    name = parts[parts.len() - 1] ?? "";
+    if name.ends_with(end) { out += [name]; }
+  }
+  out.sort_by(|n| { n });
+  out
+}
+
+fn digit(c: character) -> boolean { c >= '0' && c <= '9' }
+
+fn digits(s: text) -> integer {
+  n = 0;
+  for c in s { if !digit(c) { break; } n += 1; }
+  n
+}
+
+// What stands behind each `mark` in `s`.
+fn after_each(s: text, mark: text) -> vector<text> {
+  parts = s.split_text(mark);
+  out: vector<text> = [];
+  for i in 1..parts.len() { out += [parts[i] ?? ""]; }
+  out
+}
+
+fn up_to(s: text, mark: text) -> text { s[..s.find(mark) ?? size(s)] }
+
+fn one_spaced(s: text) -> text {
+  out = "";
+  gap = false;
+  for c in s {
+    if c == ' ' || c == '\n' || c == '\t' || c == '\r' { gap = true; continue; }
+    if gap && out != "" { out += " "; }
+    gap = false;
+    out += c;
+  }
+  out
+}
+
+fn seen(html: text) -> text {
+  out = "";
+  inside = false;
+  for c in html {
+    if c == '<' { inside = true; } else if c == '>' { inside = false; } else if !inside { out += c; }
+  }
+  one_spaced(out.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&"))
+}
+
+// The page without the comments of the code it shows, which are the code's own words.
+fn without_comments(html: text) -> text {
+  parts = html.split_text("<span class=\"cm\">");
+  out = parts[0] ?? "";
+  for i in 1..parts.len() {
+    p = parts[i] ?? "";
+    out += "\n";
+    at = p.find("</span>");
+    if at != null { out += p[at! + 7..]; }
+  }
+  out
+}
+
+fn article(html: text) -> text {
+  from = html.find("<article>") ?? return "";
+  up_to(html[from..], "</article>")
+}
+
+// The tags in `s` that name a plan, a problem or an issue; a feature (`@F100`) is published, and none of these.
+fn trackers(s: text) -> vector<text> {
+  out: vector<text> = [];
+  for family in ["PLN", "PLAN", "P"] {
+    for rest in after_each(s, "@{family}") {
+      n = digits(rest);
+      if n >= (if family == "P" { 2 } else { 1 }) { out += ["@{family}{rest[..n]}"]; }
+    }
+  }
+  for rest in after_each(s, "loft#") {
+    n = digits(rest);
+    if n > 0 { out += ["loft#{rest[..n]}"]; }
+  }
+  out
+}
+
+struct Shown { page: text, signature: text, words: text }
+
+fn shown() -> vector<Shown> {
+  out: vector<Shown> = [];
+  for page in named("doc", ".html") {
+    if !page.starts_with("stdlib") { continue; }
+    for item in after_each(article(read("doc/{page}")), "<div class=\"item\">") {
+      open = item.find("<pre><code>") ?? continue;
+      code = item[open + 11..];
+      close = code.find("</code></pre>") ?? continue;
+      out += [Shown { page: page, signature: seen(code[..close]), words: seen(up_to(code[close..], "</div>")) }];
+    }
+  }
+  out
+}
+
+fn bare(line: text) -> text {
+  s = one_spaced(line);
+  #ends "each round takes a character off"
+  while s.ends_with("{{") || s.ends_with(";") || s.ends_with(" ") { s = s[..size(s) - 1]; }
+  s
+}
+
+struct Name { name: text }
+
+fn test_each_public_function_of_the_standard_library_is_published_with_its_documentation() {
+  on_a_page: hash<Name[name]> = [];
+  without: vector<text> = [];
+  for e in shown() {
+    s = bare(e.signature);
+    if on_a_page[s] == null { on_a_page += [Name { name: s }]; }
+    if e.words == "" { without += ["{e.page}: {e.signature}"]; }
+  }
+  assert(without.len() == 0, "published with no documentation: {without}");
+  declared = 0;
+  missing: vector<text> = [];
+  for f in named("default", ".loft") {
+    for line in read("default/{f}").split('\n') {
+      if !line.trim().starts_with("pub fn ") { continue; }
+      declared += 1;
+      if on_a_page[bare(line)] == null { missing += [bare(line)]; }
+    }
+  }
+  assert(declared > 150, "the scan found {declared} public functions");
+  assert(missing.len() == 0, "on no page of the standard library: {missing}");
+}
+
+fn test_a_section_of_the_standard_library_names_nothing_private() {
+  private: vector<text> = [];
+  for f in named("default", ".loft") {
+    for line in read("default/{f}").split('\n') {
+      if !line.trim().starts_with("fn ") { continue; }
+      rest = line.trim()[3..];
+      n = 0;
+      for c in rest { if !(c.is_alphanumeric() || c == '_') { break; } n += 1; }
+      if n > 3 { private += [rest[..n]]; }
+    }
+  }
+  assert(private.len() > 20, "the scan found {private.len()} private functions");
+  bad: vector<text> = [];
+  sections = 0;
+  for page in named("doc", ".html") {
+    if !page.starts_with("stdlib-") { continue; }
+    if page.contains("pln") || page.contains("-635") || page.contains("t2-8") { bad += ["{page}: a tag in the address"]; }
+    for d in after_each(article(read("doc/{page}")), "<div class=\"section-desc\">") {
+      sections += 1;
+      words = seen(up_to(d, "</div>"));
+      for p in private { if words.contains(p) { bad += ["{page}: `{p}`"]; } }
+      for t in trackers(words) { bad += ["{page}: {t}"]; }
+    }
+  }
+  assert(sections > 3, "the scan found {sections} sections");
+  assert(bad.len() == 0, "{bad}");
+}
+
+fn test_a_topic_shows_none_of_its_directives() {
+  read_of = 0;
+  bad: vector<text> = [];
+  for f in named("tests/docs", ".loft") {
+    // `00-general` is the front of the index and has no page of its own.
+    page = "{f[..size(f) - 5]}.html";
+    html = file("{top()}/doc/{page}").content() ?? continue;
+    read_of += 1;
+    // The panel that runs the topic holds its source as it is.
+    words = up_to(article(html), "<section id=\"loft-panel\"");
+    for d in ["@NAME:", "@TITLE:", "DO NOT EDIT"] { if words.contains(d) { bad += ["{page}: {d}"]; } }
+  }
+  for whole in ["print.html", "loft-reference.typ"] {
+    words = read("doc/{whole}");
+    for d in ["@NAME:", "@TITLE:", "DO NOT EDIT"] { if words.contains(d) { bad += ["{whole}: {d}"]; } }
+  }
+  assert(read_of > 30, "the scan read {read_of} topics");
+  assert(bad.len() == 0, "{bad}");
+}
+
+// A page that runs a program holds its source, `34-running` shows what `--explain` prints, and the page of a library
+// is made of the library's own words.
+fn runs_or_quotes(page: text) -> boolean {
+  page.starts_with("lib-") || ["brick-buster.html", "crystal-editor.html", "playground.html", "gallery-run.html", "kernel-differential.html", "kernel-swap.html", "34-running.html"].contains(page)
+}
+
+fn test_no_page_shows_a_tag_only_a_maintainer_can_look_up() {
+  assert(trackers("in the text (@PLN110)") == ["@PLN110"] && trackers("a shim (loft#1003) and @P259") == ["@P259", "loft#1003"], "the scan sees each");
+  assert(trackers("the lint is @F100, @P2 and loft#n") == [], "and no other");
+  pages = 0;
+  judged = 0;
+  bad: vector<text> = [];
+  for page in named("doc", ".html") {
+    words = without_comments(read("doc/{page}"));
+    pages += 1;
+    for rest in after_each(words, "Example: @") { bad += ["{page}: Example: @{rest[..min(40, size(rest))]}"]; }
+    if !runs_or_quotes(page) {
+      judged += 1;
+      for t in trackers(words) { bad += ["{page}: {t}"]; }
+    }
+  }
+  assert(pages > 100 && judged > 50, "the scan read {pages} pages and judged {judged}");
+  assert(bad.len() == 0, "{bad}");
+  source = read("doc/lib-random-src.html");
+  assert(source.contains("Example: @RND-001"), "the page of a source shows its comments");
+}
+
+// The texts in `line`, which is not a comment.
+fn texts(line: text) -> vector<text> {
+  out: vector<text> = [];
+  held = "";
+  inside = false;
+  escaped = false;
+  for c in line {
+    if !inside {
+      if c == '"' { inside = true; held = ""; }
+    } else if escaped {
+      escaped = false;
+      held += c;
+    } else if c == '\\' {
+      escaped = true;
+    } else if c == '"' {
+      inside = false;
+      out += [held];
+    } else {
+      held += c;
+    }
+  }
+  out
+}
+
+fn tells(line: text) -> boolean {
+  for word in ["diag_error(", "diag_warn(", "error_past(", "error_of_def(", "::refuse(", "::warn("] { if line.contains(word) { return true; } }
+  false
+}
+
+fn tagged(s: text) -> boolean {
+  for mark in ["@PLN", "@PLAN", "loft#"] { for rest in after_each(s, mark) { if digits(rest) > 0 { return true; } } }
+  for rest in after_each(s, "(C") { if digits(rest) > 1 { return true; } }
+  for rest in after_each(s, "(#") { if digits(rest) > 2 { return true; } }
+  false
+}
+
+fn test_no_message_of_the_compiler_names_a_tracker() {
+  for leak in ["a COPY (C86), so", "(@PLN102 C93)", "see loft#1497", "(#318)", "@PLAN22 phase"] { assert(tagged(leak), "missed {leak}"); }
+  for clean in ["store #7", "def #3", "C99 printf", "(a C call)", "`#c`"] { assert(!tagged(clean), "wrongly seen: {clean}"); }
+  told = 0;
+  bad: vector<text> = [];
+  for dir in ["selfhost/src", "lib/loft_syntax/src"] {
+    for f in named(dir, ".loft") {
+      at = 0;
+      for line in read("{dir}/{f}").split('\n') {
+        at += 1;
+        if line.trim().starts_with("//") || !tells(line) { continue; }
+        for s in texts(line) {
+          told += 1;
+          if tagged(s) { bad += ["{f}:{at}: {s}"]; }
+        }
+      }
+    }
+  }
+  assert(told > 400, "the scan found {told} messages");
+  assert(bad.len() == 0, "{bad}");
+}

@@ -1,0 +1,56 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I90, @FR-Path-Name — what a program may write before the first directory of a path: a drive on Windows,
+// and only before its root, and the prefix of a path that is taken as it stands.  Elsewhere neither is a name
+// a file can have.
+//
+// CHANNEL: what the calls on files answer, asked on the system the test runs on.
+// WITNESS: `windows` holds on one system only; there the plain spelling is read before the others.
+// @falsified-at: 7f6f18d11 — with the two answers of `windows` exchanged, both tests fail on Linux.
+
+// A scratch directory with one file in it.
+fn made() -> text {
+  d = "{(temp_dir() ?? ".").replace("\\", "/")}/loft-host-paths-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  assert(file("{d}/one.txt").write("one").ok(), "a file is written in {d}");
+  d
+}
+
+fn clear(d: text) {
+  _ = delete("{d}/one.txt");
+  _ = rmdir(d);
+}
+
+fn windows(d: text) -> boolean { d.size() > 2 && d[1..3] == ":/" }
+
+fn test_a_drive_stands_before_a_root_and_nowhere_else() {
+  d = made();
+  // The path of the directory itself: with its drive on Windows.
+  assert(file("{d}/one.txt").content() == "one", "the file is read by its path");
+  assert(windows(d) == exists("C:/"), "a drive is a place on Windows only: {d}");
+  // Relative to what is current on a drive, a drive in the middle, and a drive that is no letter.
+  for p in ["C:loft-x.txt", "C:", "a:b.txt", "{d}/C:/y.txt", "{d}/a:b", "1:/x"] {
+    assert(file(p).write("x") == FileResult.Other, "`{p}` is refused");
+    assert(!exists(p), "`{p}` is not there");
+    assert(mkdir(p) == FileResult.Other, "`{p}` is no directory to make");
+  }
+  assert(len(list_dir(d) ?? []) == 1, "nothing was made: {list_dir(d)}");
+  clear(d);
+}
+
+fn test_a_path_taken_as_it_stands_is_the_plain_one() {
+  d = made();
+  back = d.replace("/", "\\");
+  for p in ["\\\\?\\{back}\\one.txt", "//?/{d}/one.txt"] {
+    if windows(d) {
+      assert(file(p).content() == "one", "`{p}` is the file itself");
+      assert(file(p).write("two").ok(), "`{p}` is written");
+      assert(file("{d}/one.txt").content() == "two", "and it was that file");
+      assert(file("{d}/one.txt").write("one").ok(), "as it was");
+    } else {
+      assert(!exists(p) && file(p).content() == null, "`{p}` is no path here");
+    }
+  }
+  clear(d);
+}

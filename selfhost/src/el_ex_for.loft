@@ -184,6 +184,11 @@ pub fn range_walk(e: el::El, vars: el_vars::Vars, id: text, source: integer, rev
     },
     _ => {}
   }
+  // `..hi` counts from zero, as `v[..hi]` does.
+  if lo_n == null && hi_n != null {
+    e.p.nodes += [SInt { at: e.p.nodes[source].at, v: 0, zero: true }];
+    lo_n = len(e.p.nodes) - 1;
+  }
   if hi_n != null && match e.p.nodes[hi_n!] { SAs { tp: ctp } => ctp != null && match e.p.nodes[ctp!] { STy { name: ctn } => ctn == "iterator", _ => false }, _ => false } {
     return null;
   }
@@ -580,6 +585,10 @@ pub fn fields_for(e: el::El, vars: el_vars::Vars, h: ForHead, name: text) -> Ex 
   sd = if sv < 0 { -1 } else { match el_types::base(el_types::peel_link(el_vars::tp(vars, sv))) { TyReference { n } => n, _ => -1 } };
   if sd < 0 {
     if !e.first_pass {
+      if sv >= 0 && !el_types::is_unknown(el_vars::tp(vars, sv)) {
+        el::diag_error(e, -1, "#fields requires a struct variable, got {el_convert::source_type_name(e, el_vars::tp(vars, sv))}");
+        return ex(ir::NdNull, ir::TyVoid);
+      }
       el::refuse(e, "a `#fields` walk of something other than a struct local");
     }
     return ex(ir::NdNull, ir::TyVoid);
@@ -668,6 +677,11 @@ pub fn resolve_pending_fields(e: el::El, vars: el_vars::Vars, n: ir::Node, binds
             if cd == 0 && len(args) == 5 && el_ir::unspan(args[0]!) == ir::NdInt { n: -2147483641 } {
               holder = match el_ir::unspan(args[1]!) { NdInt { n: hv } => hv, _ => -1 };
               lv = match el_ir::unspan(args[2]!) { NdInt { n: lvn } => lvn, _ => -1 };
+              // (A walk over a value of ANOTHER variable — a second parameter's, an associated
+              // type's — waits for the round that binds that one.)
+              if holder >= 0 && len([for tb in binds if tb.holder == holder { 1 }]) == 0 && el_types::type_var(e, ir::TyReference { n: holder, dep: [] }) >= 0 {
+                return n;
+              }
               if lv >= 0 {
                 // The walk inside this one first: its records are made once, and every copy of this
                 // walk's body fills the same ones.

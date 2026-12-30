@@ -3522,7 +3522,7 @@ fn c_libraries(
             optional.push(format!(
                 "{{ {}, {}, loft_coptc{i}, loft_copts{i} }}",
                 body::c_string(&lib.name),
-                body::c_string(&lib.pkg_dir)
+                told_package(&lib.pkg_dir)
             ));
             continue;
         }
@@ -3887,6 +3887,13 @@ pub fn c_library_facts(data: &Data) -> Vec<crate::ir_store::CLibFacts> {
             f
         })
         .collect()
+}
+
+/// What the C calls the package in `pkg_dir`: its name and version.  A unit is kept for a later
+/// build and says this name, so it may not say where the package lies (loft#3528).
+fn told_package(pkg_dir: &str) -> String {
+    let (package, version) = package_identity(pkg_dir);
+    body::c_string(&format!("{package} {version}"))
 }
 
 fn package_identity(pkg_dir: &str) -> (String, String) {
@@ -4346,9 +4353,14 @@ fn emit_program_counted(
             emit_unit_shaped(data, stores, &[main], shape)?
         };
     let ledger = ledger_table(data, &mut out);
+    let limit = if runs_programs(data) {
+        "    loft_heap_limit = 0;\n"
+    } else {
+        ""
+    };
     let _ = write!(
         out,
-        "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    {}\n{ledger}    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n",
+        "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n{limit}    {}\n{ledger}    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n",
         anchor(stores),
     );
     // The finished program names what it uses: what nothing names is not written.
@@ -4356,6 +4368,12 @@ fn emit_program_counted(
     // @PLN229 B1: the split build's units are cut last, from the finished unit — after `main` is
     // added and what nothing names is dropped, both of which read the program as one unit.
     Ok(units::into_units_exporting(&out, RUNTIME_END, &keep))
+}
+
+/// Does this program run other programs, in the runtime library beside it?  `LOFT_MEMORY_LIMIT`
+/// is for the program that is run, whose stores that library counts: not for the one running it.
+fn runs_programs(data: &Data) -> bool {
+    (0..data.definitions()).any(|d| data.def(d).c_symbol == "loft_crt_enter_source_dir")
 }
 
 /// @PLN249, `@FR-L-Escape` — a fn field that a capturing lambda is assigned to holds the
@@ -5624,7 +5642,7 @@ fn c_binding(cx: &Cx, d: u32) -> Result<(String, String), String> {
                  memcpy(&loft_cfp, &loft_p, sizeof loft_p);\n    \
                  if (!loft_cfp) loft_c_missing_symbol(cx, {});",
                 body::c_string(&sig.symbol),
-                body::c_string(pkg),
+                told_package(pkg),
                 body::c_string(&sig.symbol)
             ),
             format!("loft_cfp({})", args.join(", ")),

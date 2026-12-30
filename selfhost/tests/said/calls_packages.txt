@@ -1,0 +1,283 @@
+=== a_package_in_a_library_folder
+--- root 0 --check --lib tests/lib tests/lib/package_test_main.loft
+ok
+=== a_package_for_a_later_loft
+--- root 3 --check --lib tests/lib tests/lib/package_version_test_main.loft
+fatal: Package 'testpkg_future' requires loft >=99999.0 but interpreter is %%
+  --> tests/lib/package_version_test_main.loft:2:20
+  |
+2 | use testpkg_future;
+  |                    ^
+
+fatal: Package 'testpkg_future' requires loft >=99999.0 but interpreter is %%
+  --> tests/lib/package_version_test_main.loft:2:20
+  |
+2 | use testpkg_future;
+  |                    ^
+
+error: aborting due to 2 previous errors
+--- or
+fatal: Package 'testpkg_future' requires loft >=99999.0 but interpreter is %%
+  --> tests/lib/package_version_test_main.loft:2:%%
+  |
+2 | use testpkg_future;
+%%^
+
+error: aborting due to 1 previous error
+=== a_package_for_a_later_loft_met_beside_another
+--- root 3 --check --lib tests/lib tests/lib/package_version_order_test_main.loft
+fatal: Package 'testpkg_future' requires loft >=99999.0 but interpreter is %%
+  --> tests/lib/testpkg_uses_future/src/testpkg_uses_future.loft:1:20
+  |
+1 | use testpkg_future;
+  |                    ^
+
+fatal: Package 'testpkg_future' requires loft >=99999.0 but interpreter is %%
+  --> tests/lib/testpkg_uses_future/src/testpkg_uses_future.loft:1:20
+  |
+1 | use testpkg_future;
+  |                    ^
+
+error: aborting due to 2 previous errors
+--- or
+fatal: Package 'testpkg_future' requires loft >=99999.0 but interpreter is %%
+  --> tests/lib/testpkg_uses_future/src/testpkg_uses_future.loft:1:%%
+  |
+1 | use testpkg_future;
+%%^
+
+error: aborting due to 1 previous error
+=== a_package_that_is_absent
+--- root 3 --check --lib tests/lib tests/lib/package_absent_test_main.loft
+error: Library 'no_such_package_anywhere' not found — searched lib/, lib_dirs, and sibling packages
+  --> tests/lib/package_absent_test_main.loft:1:30
+  |
+1 | use no_such_package_anywhere;
+  |                              ^
+
+error: aborting due to 1 previous error
+--- or
+error: Library 'no_such_package_anywhere' not found — searched lib/, lib_dirs, and sibling packages
+  --> tests/lib/package_absent_test_main.loft:1:%%
+  |
+1 | use no_such_package_anywhere;
+%%^
+
+error: aborting due to 1 previous error
+=== a_version_requirement_that_is_none
+--- root 3 --check --lib tests/lib tests/lib/package_badconstraint_test_main.loft
+fatal: Package 'testpkg_badconstraint' has an invalid loft version requirement '^0.9': unsupported version constraint '^0.9' — use >=, <=, >, <, =, or a comma-separated range
+  --> tests/lib/package_badconstraint_test_main.loft:3:27
+  |
+3 | use testpkg_badconstraint;
+  |                           ^
+
+fatal: Package 'testpkg_badconstraint' has an invalid loft version requirement '^0.9': unsupported version constraint '^0.9' — use >=, <=, >, <, =, or a comma-separated range
+  --> tests/lib/package_badconstraint_test_main.loft:3:27
+  |
+3 | use testpkg_badconstraint;
+  |                           ^
+
+error: aborting due to 2 previous errors
+--- or
+fatal: Package 'testpkg_badconstraint' has an invalid loft version requirement '^0.9': unsupported version constraint '^0.9' — use >=, <=, >, <, =, or a comma-separated range
+  --> tests/lib/package_badconstraint_test_main.loft:3:%%
+  |
+3 | use testpkg_badconstraint;
+%%^
+
+error: aborting due to 1 previous error
+=== a_package_for_an_earlier_loft
+--- root 3 --check --lib tests/lib tests/lib/package_upperbound_test_main.loft
+fatal: Package 'testpkg_upperbound' requires loft <=0.1 but interpreter is %%
+  --> tests/lib/package_upperbound_test_main.loft:3:24
+  |
+3 | use testpkg_upperbound;
+  |                        ^
+
+fatal: Package 'testpkg_upperbound' requires loft <=0.1 but interpreter is %%
+  --> tests/lib/package_upperbound_test_main.loft:3:24
+  |
+3 | use testpkg_upperbound;
+  |                        ^
+
+error: aborting due to 2 previous errors
+--- or
+fatal: Package 'testpkg_upperbound' requires loft <=0.1 but interpreter is %%
+  --> tests/lib/package_upperbound_test_main.loft:3:%%
+  |
+3 | use testpkg_upperbound;
+%%^
+
+error: aborting due to 1 previous error
+=== a_package_for_a_later_contract
+--- root 3 --check --lib tests/lib tests/lib/package_contract_future_test_main.loft
+fatal: Package 'testpkg_contract_future' requires loft contract >= 1 but this loft is contract 0
+  --> tests/lib/package_contract_future_test_main.loft:3:29
+  |
+3 | use testpkg_contract_future;
+  |                             ^
+
+fatal: Package 'testpkg_contract_future' requires loft contract >= 1 but this loft is contract 0
+  --> tests/lib/package_contract_future_test_main.loft:3:29
+  |
+3 | use testpkg_contract_future;
+  |                             ^
+
+error: aborting due to 2 previous errors
+--- or
+fatal: Package 'testpkg_contract_future' requires loft contract >= 1 but this loft is contract 0
+  --> tests/lib/package_contract_future_test_main.loft:3:%%
+  |
+3 | use testpkg_contract_future;
+%%^
+
+error: aborting due to 1 previous error
+=== a_package_for_this_contract
+--- root 0 --check --lib tests/lib tests/lib/package_contract_ok_test_main.loft
+ok
+=== fields_of_types_in_any_order
+--- root 0 --check --lib tests/lib tests/lib/struct_order_main.loft
+ok
+=== two_dependencies_before_what_uses_them
+--- root 0 --check --lib tests/lib tests/lib/pkg714_main.loft
+ok
+=== a_dependency_by_a_path_elsewhere
+--- file libs/a/loft.toml
+[package]
+name = "a"
+version = "0.1.0"
+[library]
+entry = "src/a.loft"
+--- file libs/a/src/a.loft
+pub fn answer() -> integer { 42 }
+--- file apps/b/loft.toml
+[package]
+name = "b"
+version = "0.1.0"
+[library]
+entry = "src/b.loft"
+[dependencies]
+a = { path = "../../libs/a" }
+--- file apps/b/src/b.loft
+use a;
+pub fn get() -> integer { a::answer() }
+fn main() { println("{get()}") }
+--- loft 0 --interpret apps/b/src/b.loft
+42
+=== a_file_that_calls_into_its_importer
+--- file pkg/loft.toml
+[package]
+name = "pkg"
+version = "0.1.0"
+[library]
+entry = "src/pkg.loft"
+--- file pkg/src/pkg.loft
+use helper::*;
+pub struct Thing { pub t_n: integer }
+pub fn make() -> Thing { Thing { t_n: 1 } }
+--- file pkg/src/helper.loft
+pub fn via_fn() -> integer { make().t_n }
+--- loft 3 --check pkg/src/pkg.loft
+error: `make` is declared in pkg.loft:3, which `use`s this file — a `use` imports the used file's names into the file that used it, never the other way round.  Move `make` into a file that BOTH `use`, and `use` it here.
+  --> pkg/src/helper.loft:1:30
+  |
+1 | pub fn via_fn() -> integer { make().t_n }
+  |                              ^
+
+error: aborting due to 1 previous error
+=== two_files_that_name_a_type_of_their_importer
+--- file pkg/loft.toml
+[package]
+name = "pkg"
+version = "0.1.0"
+[library]
+entry = "src/pkg.loft"
+--- file pkg/src/pkg.loft
+use helper::*;
+use second::*;
+pub struct Thing { pub t_n: integer }
+pub fn make() -> Thing { Thing { t_n: 1 } }
+--- file pkg/src/helper.loft
+pub fn bump(x: Thing) -> integer { x.t_n + 1 }
+--- file pkg/src/second.loft
+pub fn twice(x: Thing) -> integer { x.t_n * 2 }
+--- loft 3 --check pkg/src/pkg.loft
+error: `Thing` is declared in pkg.loft:3, which `use`s this file — a `use` imports the used file's names into the file that used it, never the other way round.  Move `Thing` into a file that BOTH `use`, and `use` it here.
+  --> pkg/src/second.loft:1:23
+  |
+1 | pub fn twice(x: Thing) -> integer { x.t_n * 2 }
+  |                       ^
+
+error: aborting due to 1 previous error
+=== a_file_both_use
+--- file pkg/loft.toml
+[package]
+name = "pkg"
+version = "0.1.0"
+[library]
+entry = "src/pkg.loft"
+--- file pkg/src/pkg.loft
+use shared::*;
+use helper::*;
+use second::*;
+pub fn top() -> integer { bump(make()) + twice(make()) }
+--- file pkg/src/shared.loft
+pub struct Thing { pub t_n: integer }
+pub fn make() -> Thing { Thing { t_n: 1 } }
+--- file pkg/src/helper.loft
+pub use shared::*;
+pub fn bump(x: Thing) -> integer { x.t_n + 1 }
+--- file pkg/src/second.loft
+pub use shared::*;
+pub fn twice(x: Thing) -> integer { x.t_n * 2 }
+--- loft 0 --check pkg/src/pkg.loft
+ok
+=== two_files_that_use_each_other
+--- file pkg/loft.toml
+[package]
+name = "pkg"
+version = "0.1.0"
+[library]
+entry = "src/pkg.loft"
+--- file pkg/src/pkg.loft
+use spawn::*;
+use errand::*;
+pub fn top() -> integer { spawn_n() }
+--- file pkg/src/spawn.loft
+use errand;
+pub struct Holder { route: Errand }
+pub fn spawn_n() -> integer { 1 }
+--- file pkg/src/errand.loft
+use spawn::*;
+pub struct Errand { pub e_n: integer }
+pub fn errand_new() -> Errand { Errand { e_n: 4 } }
+--- loft 3 --check pkg/src/pkg.loft
+error: `Errand` is declared in errand.loft:2, which this file `use`s bare — a bare `use errand;` brings in only the `errand::` qualifier.  Import the name: `use errand::*;` or `use errand::(Errand);`.
+  --> pkg/src/spawn.loft:2:36
+  |
+2 | pub struct Holder { route: Errand }
+  |                                    ^
+
+error: aborting due to 1 previous error
+=== two_files_that_use_each_other_by_name
+--- file pkg/loft.toml
+[package]
+name = "pkg"
+version = "0.1.0"
+[library]
+entry = "src/pkg.loft"
+--- file pkg/src/pkg.loft
+use errand::*;
+use spawn::*;
+pub fn top() -> integer { spawn_n() }
+--- file pkg/src/errand.loft
+use spawn::*;
+pub struct Errand { pub e_n: integer }
+pub fn errand_new() -> Errand { Errand { e_n: 4 } }
+--- file pkg/src/spawn.loft
+use errand::*;
+pub struct Holder { route: Errand }
+pub fn spawn_n() -> integer { 1 }
+--- loft 0 --check pkg/src/pkg.loft
+ok

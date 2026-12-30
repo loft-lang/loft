@@ -1575,16 +1575,13 @@ impl Data {
     /// The argument types as DISPATCHED: `(F-Recv)`'s argument clause — a `both`/`self`
     /// overload pair takes uniform nullability, so when ANY argument is nullable every
     /// position is asked for as `τ?`, and null propagates regardless of position and of
-    /// spelling (@PLN25 F1b(b); D-call-21 closed the method spelling).  An empty list has no
-    /// receiver: the first position becomes `Unknown`, which asks for the free `n_<name>`.  A
+    /// spelling (@PLN25 F1b(b); D-call-21 closed the method spelling).  An empty list stays
+    /// empty: a call without arguments has no receiver ([`Self::select`]).  A
     /// `null` literal stays `Null` in every position: an overload set RANKS it (it fits a
     /// `τ?` member as it is, loft#2081), and the ladder ([`Self::select`]) reads a leading
     /// `null` as no receiver itself.
     #[must_use]
     pub fn routed_types(&self, types: &[Type]) -> Vec<Type> {
-        if types.is_empty() {
-            return vec![Type::Unknown(0)];
-        }
         let types = self.held_types(types);
         if types.iter().any(|t| matches!(t, Type::Optional(_))) {
             types
@@ -1625,8 +1622,11 @@ impl Data {
     #[must_use]
     pub fn select(&self, source: u16, fn_name: &str, types: &[Type]) -> u32 {
         let mut routed = self.routed_types(types);
-        // A `null` literal first has no receiver: the ladder asks for the free `n_<name>`.
-        if routed[0] == Type::Null {
+        // No argument, or a `null` literal first, has no receiver: the ladder asks for the free
+        // `n_<name>`.
+        if routed.is_empty() {
+            routed.push(Type::Unknown(0));
+        } else if routed[0] == Type::Null {
             routed[0] = Type::Unknown(0);
         }
         match self.candidates(source, fn_name, &routed[0]).as_slice() {

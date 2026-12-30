@@ -52,7 +52,8 @@ struct Walk {
   proj_found: vector<HandOff>,
   ret_found: vector<HandOff>,
   ret_cascades: boolean,
-  released: vector<integer>,
+  // The variables handed to another owner whole: their scope's end releases nothing.
+  given: vector<integer>,
   ret_bufs: vector<integer>,
   caller_records: vector<integer>
 }
@@ -67,17 +68,25 @@ fn is_caller_owned(w: Walk, v: integer) -> boolean {
   v >= 0 && v < len(w.f.variables) && ((scope_fn::is_argument(w.f, v) && !w.ret_bufs.contains(v)) || w.caller_records.contains(v)) && !scope_fn::is_captured(w.f, v) && authored(w.f, v)
 }
 
+// Does the end of `v`'s scope release what it holds?  (The lints read the program before the scope
+// pass writes its releases, so this is asked of the variable and not of the code.)
+fn released_at_its_end(b: ir::Bundle, w: Walk, v: integer) -> boolean {
+  v >= 0 && v < len(w.f.variables) && !scope_fn::is_argument(w.f, v)
+    // @FR-O-Proxy asks oracle — it decides a report and drives no emission.
+    && scope_fn::proxy_says_owned(w.f, v) && type_hooks::owns_droppable(b, scope_fn::base(scope_fn::tp(w.f, v)))
+}
+
 // Is a member of `root` released by something other than the container it is copied into?  A view
 // releases nothing itself; its members go wherever its base's go.
-fn member_released_elsewhere(w: Walk, root: integer, depth: integer) -> boolean {
-  if is_caller_owned(w, root) || w.ret_bufs.contains(root) || w.released.contains(root) {
+fn member_released_elsewhere(b: ir::Bundle, w: Walk, root: integer, depth: integer) -> boolean {
+  if is_caller_owned(w, root) || w.ret_bufs.contains(root) || released_at_its_end(b, w, root) {
     return true;
   }
   if depth >= 8 || root < 0 || root >= len(w.f.variables) {
     return false;
   }
   for base in scope_fn::deps(w.f, root) {
-    if base != root && member_released_elsewhere(w, base, depth + 1) {
+    if base != root && member_released_elsewhere(b, w, base, depth + 1) {
       return true;
     }
   }
@@ -106,37 +115,6 @@ fn place_root(b: ir::Bundle, n: ir::Node) -> integer {
   match el_ir::unspan(n) {
     NdVar { n: v } => v,
     _ => projection_root(b, n)
-  }
-}
-
-// Every variable whose record the function releases somewhere.
-fn drop_targets(b: ir::Bundle, n: ir::Node, out: &vector<integer>) {
-  match n {
-    NdCall { def_nr, args } => if len(args) > 0 && type_hooks::is_drop_function(b.data.definitions[def_nr]!) {
-      r = place_root(b, args[0]!);
-      if r >= 0 && !out.contains(r) {
-        out += [r];
-      }
-    },
-    _ => {}
-  }
-  match n {
-    NdSpan { inner: sub } => { drop_targets(b, sub, out); },
-    NdCall { args: kids } => for kid in kids { drop_targets(b, kid, out); },
-    NdCallRef { args: kids } => for kid in kids { drop_targets(b, kid, out); },
-    NdBlock { block: blk } => for kid in blk[0]!.operators { drop_targets(b, kid, out); },
-    NdLoop { block: blk } => for kid in blk[0]!.operators { drop_targets(b, kid, out); },
-    NdInsert { items: kids } => for kid in kids { drop_targets(b, kid, out); },
-    NdTuple { items: kids } => for kid in kids { drop_targets(b, kid, out); },
-    NdParallel { arms: kids } => for kid in kids { drop_targets(b, kid, out); },
-    NdSet { inner: sub } => { drop_targets(b, sub, out); },
-    NdReturn { inner: sub } => { drop_targets(b, sub, out); },
-    NdDrop { inner: sub } => { drop_targets(b, sub, out); },
-    NdYield { inner: sub } => { drop_targets(b, sub, out); },
-    NdTuplePut { inner: sub } => { drop_targets(b, sub, out); },
-    NdIf { cond: when, t: yes, f: no } => { drop_targets(b, when, out); drop_targets(b, yes, out); drop_targets(b, no, out); },
-    NdIter { create: made, next: walked, init: start } => { drop_targets(b, made, out); drop_targets(b, walked, out); drop_targets(b, start, out); },
-    _ => {}
   }
 }
 
@@ -315,6 +293,7 @@ fn record_source(w: Walk, src: integer, st: Pending) {
   if src < 0 || src >= len(w.f.variables) || !authored(w.f, src) || !w.has_cur {
     return;
   }
+  w.given += [src];
   for h in st.l {
     if h.v == src {
       w.found += [Pair { v: src, first: h.at, at: w.cur }];
@@ -334,7 +313,7 @@ fn record(b: ir::Bundle, w: Walk, args: vector<ir::Node>, st: Pending) {
   if root < 0 && src_v >= 0 && is_caller_owned(w, src_v) {
     root = src_v;
   }
-  if root >= 0 && into && root < len(w.f.variables) && !scope_fn::is_captured(w.f, root) && authored(w.f, root) && copied_record_releases(b, args[2]!) && member_released_elsewhere(w, root, 0) {
+  if root >= 0 && into && root < len(w.f.variables) && !scope_fn::is_captured(w.f, root) && authored(w.f, root) && copied_record_releases(b, args[2]!) && member_released_elsewhere(b, w, root, 0) {
     if w.has_cur {
       w.proj += [HandOff { v: root, at: w.cur }];
     }
@@ -373,6 +352,28 @@ fn scan_arm(b: ir::Bundle, w: Walk, n: ir::Node, st: Pending) {
   scan(b, w, n, Pending { l: [] });
 }
 
+// The function answers with `n`: a member of what the caller passed gets a second owner there.
+fn returned(b: ir::Bundle, w: Walk, n: ir::Node) {
+  if w.ret_cascades && w.has_cur {
+    root = projection_root(b, n);
+    if is_caller_owned(w, root) {
+      w.ret_found += [HandOff { v: root, at: w.cur }];
+    }
+  }
+}
+
+// The last expression of a body, which the scope pass makes its `return` after these lints have read it.
+fn answer(n: ir::Node) -> ir::Node {
+  u = el_ir::unspan(n);
+  match u {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) == 0 { ir::NdNull } else { answer(ops[len(ops) - 1]!) }
+    },
+    _ => u
+  }
+}
+
 // Walk a subtree that is certain to run, given what `st` has already been handed off.
 fn scan(b: ir::Bundle, w: Walk, n: ir::Node, st: Pending) {
   match n {
@@ -398,12 +399,7 @@ fn scan(b: ir::Bundle, w: Walk, n: ir::Node, st: Pending) {
     NdParallel => scan_isolated(b, w, u, st),
     NdReturn { inner } => {
       scan(b, w, inner, st);
-      if w.ret_cascades && w.has_cur {
-        root = projection_root(b, inner);
-        if is_caller_owned(w, root) {
-          w.ret_found += [HandOff { v: root, at: w.cur }];
-        }
-      }
+      returned(b, w, inner);
       st.l = [];
       report_all_projections(w);
     },
@@ -512,8 +508,6 @@ pub fn warn_double_move(e: el::El, b: ir::Bundle, std_end: integer) {
       continue;
     }
     f = def.variables;
-    released: vector<integer> = [];
-    drop_targets(b, body, released);
     rt = own::heap_def_nr(def.returned[0] ?? ir::TyVoid);
     w = Walk {
       f: f,
@@ -524,11 +518,12 @@ pub fn warn_double_move(e: el::El, b: ir::Bundle, std_end: integer) {
       proj_found: [],
       ret_found: [],
       ret_cascades: rt != null && type_hooks::drop_cascade_nr(b, rt!) != type_hooks::NONE,
-      released: released,
+      given: [],
       ret_bufs: [for v in f.variables if v.argument && len([for a in def.attributes if a.hidden && a.name == v.name { 1 }]) > 0 { v#index }],
       caller_records: scope_handoff::caller_record_locals(b, body, f)
     };
     scan(b, w, body, Pending { l: [] });
+    returned(b, w, answer(body));
     report_all_projections(w);
     file = if def.position.file == "" { e.file } else { def.position.file };
     for p in w.found {
@@ -540,6 +535,7 @@ pub fn warn_double_move(e: el::El, b: ir::Bundle, std_end: integer) {
       diagnostics::fix_last(e.diags, "give the value to one container only", "the containers are meant to SHARE — then only one may own `{nm}`, and the other must read it from that one", "move · @F106");
     }
     for h in w.proj_found {
+      if w.given.contains(h.v) { continue; }
       nm = scope_fn::shown_name(f, h.v);
       if is_caller_owned(w, h.v) {
         whose = if scope_fn::is_argument(f, h.v) { "`{nm}` is a parameter" } else { "`{nm}` holds its caller's record, copied off a parameter" };

@@ -832,6 +832,24 @@ static void freed_twice(void) {
 }
 static void a_store_freed_twice_stops_the_run(void) { STOPS(freed_twice, "a store was freed twice"); }
 
+/* Stores end in any order: an older one freed first leaves the newer one as it was (`(H-Free)`). */
+static void an_older_store_is_freed_before_a_newer_one(void) {
+    loft_ref first = root_of(loft_store_new(cx), 4), second = root_of(loft_store_new(cx), 4);
+    loft_set_int(cx, second, 0, 41);
+    loft_free_ref(cx, first);
+    CHECK(!cx->stores[first.store_nr].live);
+    CHECK(cx->stores[second.store_nr].live);
+    SAME(loft_get_int(cx, second, 0), 41);
+    loft_free_ref(cx, second);
+    CHECK(!cx->stores[second.store_nr].live);
+}
+
+/* A program that never frees its stores ends with the count, not with a wrong store. */
+static void never_freed(void) { for (int i = 0; i < 66000; i++) loft_store_new(cx); }
+static void a_full_table_of_stores_stops_the_run(void) {
+    STOPS(never_freed, "store table exhausted: 65535 stores live at once");
+}
+
 /* ---- the same layout, whatever holds a free block ---- */
 
 static void layout(void) {
@@ -886,6 +904,22 @@ static void the_owners_number_alone_says_which_copy_is_read(void) {
     gone(s);
 }
 
+/* What a freed store held is overwritten in a `LOFT_POISON` build, so that a stale reference reads
+ * loud garbage, and left as it was in any other: the overwriting is a check, never a default. */
+static void a_freed_store_is_poisoned_where_asked(void) {
+    loft_ref r = { (uint16_t) loft_store_new(cx), 0, 8, 0 };
+    r.rec = loft_st_claim(cx, &cx->stores[r.store_nr], 4);
+    loft_set_int(cx, r, 0, 0x1111111111111111);
+    const uint8_t *at = cx->stores[r.store_nr].buf + (size_t) r.rec * 8 + r.pos;
+    loft_free_ref(cx, r);
+#ifdef LOFT_POISON
+    static const uint8_t want[8] = { 0xEF, 0xBE, 0xAD, 0xDE, 0xEF, 0xBE, 0xAD, 0xDE };
+#else
+    static const uint8_t want[8] = { 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11 };
+#endif
+    CHECK(!memcmp(at, want, 8));
+}
+
 int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "layout")) { layout(); return 0; }
     RUN(a_cleared_claims_set_does_not_inherit_its_width);
@@ -931,6 +965,9 @@ int main(int argc, char **argv) {
     RUN(a_content_swap_carries_the_parked_blocks);
     RUN(freed_sentinel_is_free);
     RUN(a_store_freed_twice_stops_the_run);
+    RUN(an_older_store_is_freed_before_a_newer_one);
+    RUN(a_full_table_of_stores_stops_the_run);
+    RUN(a_freed_store_is_poisoned_where_asked);
     RUN(the_owners_number_alone_says_which_copy_is_read);
     DONE();
 }

@@ -1,0 +1,185 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — which releases, copies and run-time questions a compiled function holds (`@FR-O-Buffer`, `@FR-H-FreeNull`,
+// `@FR-R-Rebind`, `@FR-R-HostStore`): where the compiler knows the answer the function asks nothing, and
+// where it does not know, it still asks.  The programs are those of `tests/scripts`, which hold what they answer.
+//
+// CHANNEL: `loft introspect`, the body of one function or its byte code.
+// WITNESS: every function that asks nothing stands beside one, mostly of the same program, that has to ask.
+// HOLDS: what the byte code says beside the names of calls and releases is not asked.
+// @falsified-by: hand, 2026-12-30, by the switch that turns each form back, handed on to the compiler asked; every test
+// fails under one: `LOFT_NO_ANSWER_GUARDS` (an answer that is the buffer, one made on the spot), `LOFT_NO_LIVE_BUFFER_GUARDS`
+// (a call over its live buffer, a read of one, a bind in a branch), `LOFT_NO_REBIND_AS_BUFFER` (a callee that builds in its
+// buffer), `LOFT_NO_MOVED_VARIANT` (a local stored back, one bound from a call), `LOFT_NO_COPY_VARIANT` (a parameter
+// answered, a rebind), `LOFT_NO_HOST_STORE_STATIC` (a field stored back), `LOFT_NO_HOST_RESULT_STATIC` (a recursion),
+// `LOFT_NO_PRODUCER_OWNED` (a list of droppables), `LOFT_NO_FRESH_FNREF_REBIND` (a function value).
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use forms;
+
+fn listing(name: text) -> text { forms::listing("{source_dir()}/../../tests/scripts/{name}.loft", []) }
+
+fn test_an_answer_that_is_the_buffer_is_not_released() {
+  m = forms::body(listing("158-mint-window"), "n_m4b");
+  forms::has(m, ["_comp_1(6):ref(P) = {{#block"]);
+  forms::lacks(m, ["OpFreeRefIfDistinct(_comp_1(6)", "OpFreeRef(_comp_1(6))"]);
+}
+
+fn test_an_answer_made_on_the_spot_is_released_plainly() {
+  p = forms::body(listing("1550-a-view-of-one-of-several-arguments-is-copied"), "n_pick_one");
+  forms::has(p, ["OpDatabase(cv(1), ", "OpFreeRef(cv(1));", "OpFreeRefIfDistinct(pick(1), __ref_2(0));"]);
+  forms::lacks(p, ["OpFreeRefIfDistinct(cv(1), __ref_2(0));"]);
+}
+
+fn test_a_call_that_answers_its_live_buffer() {
+  l = listing("239-a-call-over-a-live-buffer-answers-it");
+  c1 = forms::body(l, "n_c1");
+  forms::has(c1, ["m(5):ref(Canvas) = n_lit(t(3), __ref_1(1));"]);
+  forms::lacks(c1, ["OpFreeRefIfDistinct(m(5)", "OpFreeRef(m(5))"]);
+  forms::has(forms::body(l, "n_c4"), ["OpFreeRefIfDistinct(m(5), __ref_1(1));"]);
+  p = forms::body(listing("981-split-ownership-return"), "n_i981_pick@cp1");
+  forms::has(p, ["return __ret_1(1);"]);
+  forms::lacks(p, ["OpFreeRefIfDistinct(__ref_1(0)"]);
+}
+
+fn test_a_callee_that_builds_in_its_buffer_is_handed_the_local() {
+  l = listing("239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it");
+  forms::has(forms::body(l, "n_loop_fresh"), ["d(1):ref(Cv) = n_fresh(i(3), d(1))"]);
+  forms::has(forms::body(l, "n_loop_tx"), ["d(1):ref(Tt) = n_tx(i(3), d(1))"]);
+  forms::has(forms::body(l, "n_loop_el"), ["n_el(i(3), __ref_2(1))"]);
+  forms::has(forms::body(l, "n_loop_rb"), ["__ref_2(1));"]);
+}
+
+fn test_a_read_of_a_call_over_a_live_buffer() {
+  l = listing("239-a-read-of-a-call-over-a-live-buffer-frees-nothing");
+  gone = ["OpFreeRefIfDistinct(__ref_p2_1(6), __ref_2(1));", "OpFreeRefIfDistinct(__lift_1(5), __ref_1(1));", "OpFreeRefIfDistinct(__ref_p2_1(7), __ref_1(1));"];
+  for f in ["n_r1", "n_r2", "n_r3"] {
+    b = forms::body(l, f);
+    forms::has(b, ["= n_promoted(t(3), __ref_"]);
+    forms::lacks(b, [gone[f#index]!]);
+  }
+  forms::has(forms::body(l, "n_k1"), ["OpFreeRefIfDistinct(__ref_p2_1(7), __ref_1(1));"]);
+  forms::has(forms::body(l, "n_k2"), ["OpFreeRefIfDistinct(b(2), __ref_2(1));"]);
+}
+
+fn test_a_local_stored_back_moves_into_the_callee() {
+  l = listing("239-a-local-stored-back-moves-its-store-into-the-callee");
+  forms::has(forms::body(l, "n_test_moved"), ["t(1):ref(N)? = n_nbump@mv1(", "r(1):ref(N)? = n_insert@mv1(", "u(1):ref(N)? = n_nset@mv1("]);
+  // (After the call the answer is put in its place, and nothing is released.)
+  code = forms::bytes(l, "n_test_moved");
+  after = code[(code.find("fn=n_nbump@mv1)") ?? 0)..].split('\n');
+  assert((after[1] ?? "").contains("PutRef(") && (after[2] ?? "").contains("GotoWord"), code);
+  forms::has(forms::body(l, "n_nbump@mv1"), [":ref(N)? = OpRefAlias(t(0));", "OpFreeRef(_mv_", "return _mv_"]);
+  first = forms::body(l, "n_test_rebind_first");
+  forms::has(first, ["b(1):ref(N) = n_set(b(1), 7i32, b(1));", "o(1):ref(N) = t_1N_mbump(o(1), 300i32, o(1));"]);
+  forms::lacks(first, ["@mv"]);
+  forms::lacks(forms::body(l, "n_test_shared"), ["@mv"]);
+}
+
+// Of each write-back of a call in `b`: whether it asks which store its answer is in.
+fn asks(b: text) -> vector<boolean> {
+  out: vector<boolean> = [];
+  rest = b;
+  for _ in 0..size(b) {
+    at = rest.find("{{#write_back_call(") ?? -1;
+    if at < 0 { return out; }
+    rest = rest[at + 1..];
+    out += [rest[..(rest.find("}}#write_back_call(") ?? size(rest))].contains("OpDistinctStore")];
+  }
+  out
+}
+
+fn test_a_field_stored_back_in_a_host_that_is_there() {
+  l = listing("239-a-field-stored-back-in-a-non-null-host-keeps-no-store-test");
+  for f in ["n_insert", "n_test_static"] {
+    b = forms::body(l, f);
+    assert(asks(b) == [false, false], b);
+  }
+  assert(len(asks(forms::body(l, "n_late"))) > 0, "n_late stores nothing back");
+  for f in ["n_late", "n_rebound", "n_through", "n_test_kept"] {
+    b = forms::body(l, f);
+    assert(len([for t in asks(b) if !t { 1 }]) == 0, b);
+  }
+}
+
+fn test_a_list_of_droppables_is_released_by_name() {
+  l = listing("239-a-droppable-vector-rebind-releases-its-producers-by-name");
+  for f in ["n_s1", "n_g8", "n_c7"] {
+    b = forms::body(l, f);
+    forms::has(b, ["OpPutRef(__ref_"]);
+    forms::lacks(b, ["OpDistinctStore"]);
+  }
+}
+
+fn test_a_function_value_stored_back() {
+  l = listing("239-a-fn-ref-stored-back-releases-what-it-displaced-once");
+  for f in ["n_k1", "n_k2", "n_k3", "n_k4", "n_k5", "n_k6", "n_k7"] {
+    forms::lacks(forms::body(l, f), ["OpFnRefDetachShared"]);
+    // (`n_k3`'s callee answers a closure that captures the one it was given: which of the two owns
+    // it is read from the owner slot, @FR-L-CapOne.)
+    if f != "n_k3" { forms::lacks(forms::body(l, f), ["OpDistinctStore"]); }
+  }
+  forms::has(forms::body(l, "n_pick@mv1"), ["OpDropFnRef(_mv_"]);
+}
+
+fn test_a_recursion_that_answers_its_own_results() {
+  l = listing("239-a-recursion-answering-its-own-results-builds-them-in-one-store");
+  for f in ["n_simplify@hs", "n_dbl@hs", "n_simplify", "n_dbl"] { forms::lacks(forms::body(l, f), ["OpStoreBufOnly", "OpReleaseRecIfDistinct"]); }
+  forms::has(forms::body(l, "n_simplify@hs"), ["OpFreeRecordIn(", "n_simplify@hs("]);
+  forms::has(forms::body(l, "n_simplify"), ["OpDatabase(", "n_simplify@hs("]);
+}
+
+fn test_a_local_bound_from_a_call_moves_when_it_is_dead() {
+  l = listing("239-a-local-bound-from-a-call-moves-its-store-when-dead-after");
+  for f in ["n_test_moved_straight", "n_test_moved_reused_name"] { forms::has(forms::body(l, f), ["n_canon@mv1(", "{{#bound move let-go"]); }
+  for f in ["n_test_moved_loop", "n_test_moved_kept_result", "n_test_moved_in_arm"] { forms::lacks(forms::body(l, f), ["n_canon@mv"]); }
+  for f in ["n_test_kept_read_after", "n_test_kept_answered_read_after", "n_test_kept_read_after_loop"] { forms::lacks(forms::body(l, f), ["@mv"]); }
+  // (The local and its buffer are let go, and nothing else.)
+  b = forms::body(l, "n_test_moved_reused_name");
+  within = b[(b.find("{{#bound move let-go") ?? 0)..].split('\n');
+  assert((within[1] ?? "").trim().starts_with("ef(") && (within[2] ?? "").trim().starts_with("__ref_") && (within[3] ?? "").contains("}}#bound move let-go"), b);
+}
+
+fn test_an_answer_that_is_a_parameter_is_copied_by_the_callee() {
+  l = listing("239-a-bound-join-copies-the-parameter-the-callee-answers");
+  for f in ["n_test_copied_answer", "n_test_fresh_answer", "n_test_loop_then_read", "n_via_param", "n_test_temporary_argument", "n_test_kept_answer"] { forms::has(forms::body(l, f), ["n_canon@cp1("]); }
+  c = forms::body(l, "n_canon@cp1");
+  forms::has(c, ["OpConvBoolFromRef(__retbuf(0)) null else OpDatabase(__retbuf(0)", "OpCopyRecord(f(0), __retbuf(0)"]);
+  forms::lacks(c, ["OpRefIsNull(f(0))"]);
+  assert(forms::count(l, "BindOrCopy(witness") == 1, "{forms::count(l, "BindOrCopy(witness")} answers looked at while it runs");
+}
+
+fn test_a_rebind_takes_the_shared_callee() {
+  l = listing("239-a-variant-leaves-a-rebind-and-a-loop-record");
+  e = forms::bytes(l, "n_edits");
+  assert(forms::count(e, "fn=n_cut@cp1)") == 1 && forms::count(e, "fn=n_cut)") == 1, e);
+  forms::lacks(forms::bytes(l, "n_upto"), ["fn=n_canon@mv"]);
+}
+
+fn test_a_bind_in_a_branch_takes_the_callee_that_copies() {
+  l = listing("239-a-bracketed-bind-takes-the-copy-variant");
+  callee = ["fn=n_pick2@cp3", "fn=n_inner_or_new@cp1", "fn=n_elem_or_new@cp1"];
+  for f in ["n_several", "n_inner", "n_elem"] {
+    b = forms::bytes(l, f);
+    forms::has(b, [callee[f#index]!]);
+    forms::lacks(b, ["BindOrCopy(", "CopyRefOrNull(", "FreeRefIfDistinct("]);
+  }
+  a = forms::bytes(l, "n_arms");
+  forms::has(a, ["fn=n_arm_or_new@cp3"]);
+  forms::lacks(a, ["BindOrCopy(", "CopyRefOrNull("]);
+  forms::has(forms::bytes(l, "n_handed"), ["fn=n_pick2@cp3"]);
+  forms::lacks(forms::bytes(l, "n_handed"), ["CopyRefOrNull("]);
+  forms::has(forms::bytes(l, "n_shapes"), ["fn=n_shape_or_new@cp1", "fn=n_widen@cp2"]);
+  forms::lacks(forms::bytes(l, "n_shapes"), ["CopyRefOrNull("]);
+  // A call of itself at the end stays the shared one, and a join over one value too.
+  t = forms::bytes(l, "n_tail");
+  forms::has(t, ["CopyRefOrNull("]);
+  forms::lacks(t, ["@cp"]);
+  forms::lacks(l, ["fn n_row_or_none@cp", "fn n_shape_tail@cp"]);
+  forms::has(forms::body(l, "n_rows"), ["n_row_or_none("]);
+  forms::has(forms::body(l, "n_shape_tails"), ["n_shape_tail("]);
+  forms::has(forms::body(l, "n_shape_or_new@cp1"), ["OpCopyRecord(OpGetField(c(0)"]);
+  c = forms::body(l, "n_inner_or_new@cp1");
+  forms::has(c, ["OpCopyRecord(OpGetField(b(0)"]);
+  forms::lacks(c, ["OpRefIsNull(OpGetField"]);
+}

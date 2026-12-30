@@ -523,6 +523,14 @@ fn borrowed_capture_hold() -> bool {
     *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_BORROWED_CAPTURE_HOLD").is_none())
 }
 
+/// `LOFT_RECORDS_NO_FIELD_SLOT_PARAM=1`: a parameter's own store written into a slot the cascade
+/// of a fn field's record frees is not reported (a borrowed capture whose slot the
+/// frame did not find).
+fn field_slot_param() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LOFT_RECORDS_NO_FIELD_SLOT_PARAM").is_none())
+}
+
 /// `LOFT_RECORDS_NO_EXIT_SLOT_HAND=1`: a store written into a slot the cascade of a fn field's
 /// record frees, the record read in place, stays the frame's (loft#2889's exit hand-over).
 fn exit_slot_hand() -> bool {

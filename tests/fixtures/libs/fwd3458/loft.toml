@@ -1,0 +1,6 @@
+[package]
+name = "fwd3458"
+version = "0.1.0"
+
+[library]
+entry = "src/fwd3458.loft"

@@ -1,0 +1,139 @@
+=== a_member_carrying_its_own_question_mark_is_still_a_member
+struct Ga { k: integer, n: text }
+struct GaS { a: vector<Ga>, tick: integer, b: hash<Ga[k]>? }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0
+0
+Advice[linked-group-apart]: `b` shares one record set with `a`, which is declared further up — two collections over one element type in one struct are two routes to the same records, so filling either fills both at a_member_carrying_its_own_question_mark_is_still_a_member.loft:2:44|45
+=== a_member_carrying_its_own_question_mark_is_still_a_member.2
+struct Ga { k: integer, n: text }
+struct GaS { a: vector<Ga>?, tick: integer, b: hash<Ga[k]> }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0
+0
+Advice[linked-group-apart]: `b` shares one record set with `a`, which is declared further up — two collections over one element type in one struct are two routes to the same records, so filling either fills both at a_member_carrying_its_own_question_mark_is_still_a_member.2.loft:2:45|46
+=== a_member_carrying_its_own_question_mark_is_still_a_member.3
+struct Ga { k: integer, n: text }
+struct GaS { a: vector<Ga>?, tick: integer, b: hash<Ga[k]>? }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0
+0
+Advice[linked-group-apart]: `b` shares one record set with `a`, which is declared further up — two collections over one element type in one struct are two routes to the same records, so filling either fills both at a_member_carrying_its_own_question_mark_is_still_a_member.3.loft:2:45|46
+=== it_fires_when_an_unrelated_field_sits_between_the_members
+struct Ga { k: integer, n: text }
+struct GaS { a: vector<Ga>, tick: integer, b: hash<Ga[k]> }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0
+0
+Advice[linked-group-apart]: `b` shares one record set with `a`, which is declared further up — two collections over one element type in one struct are two routes to the same records, so filling either fills both at it_fires_when_an_unrelated_field_sits_between_the_members.loft:2:44|45
+=== it_is_quiet_for_different_element_types
+struct GaOther { k: integer }
+struct Ga { k: integer, n: text }
+struct GaS { a: vector<Ga>, tick: integer, b: hash<GaOther[k]> }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0
+0
+=== it_is_quiet_when_the_members_are_adjacent
+struct Ga { k: integer, n: text }
+struct GaS { a: vector<Ga>, b: hash<Ga[k]>, tick: integer }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0
+0
+=== it_is_quiet_without_a_keyed_member
+struct Ga { k: integer, n: text }
+struct GaS { a: vector<Ga>, tick: integer, b: vector<Ga> }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0
+0
+=== it_reaches_a_struct_enum_variant
+struct Ga { k: integer, n: text }
+enum GaH { GaOnly { a: vector<Ga>, tick: integer, b: hash<Ga[k]> } }
+fn main() { v: GaH = GaOnly { a: [], tick: 1, b: [] }; print("{v.tick}"); }
+--- run 0
+1
+Advice[linked-group-apart]: `b` shares one record set with `a`, which is declared further up — two collections over one element type in one struct are two routes to the same records, so filling either fills both at it_reaches_a_struct_enum_variant.loft:2:51|52
+=== same_key_fires_on_two_same_kind_same_key_members
+struct Ga { k: integer, n: text }
+struct GaS { a: hash<Ga[k]>, b: hash<Ga[k]>, tick: integer }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0
+0
+Advice[linked-group-same-key]: `b` and `a` are both `hash<Ga[k]>` in one struct, so they are one record set — two collections over one element type in one struct are two routes to the same records — and `b` holds exactly what `a` holds at same_key_fires_on_two_same_kind_same_key_members.loft:2:30|31
+=== same_key_fires_on_two_same_kind_same_key_members.2
+struct Ga { k: integer, n: text }
+struct GaS { a: sorted<Ga[k]>, b: sorted<Ga[k]>, tick: integer }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0
+0
+Advice[linked-group-same-key]: `b` and `a` are both `sorted<Ga[k]>` in one struct, so they are one record set — two collections over one element type in one struct are two routes to the same records — and `b` holds exactly what `a` holds at same_key_fires_on_two_same_kind_same_key_members.2.loft:2:32|33
+=== same_key_fires_on_two_same_kind_same_key_members.3
+struct Ga { k: integer, n: text }
+struct GaS { a: hash<Ga[k]>?, b: hash<Ga[k]>, tick: integer }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0
+0
+Advice[linked-group-same-key]: `b` and `a` are both `hash<Ga[k]>` in one struct, so they are one record set — two collections over one element type in one struct are two routes to the same records — and `b` holds exactly what `a` holds at same_key_fires_on_two_same_kind_same_key_members.3.loft:2:31|32
+=== same_key_fires_on_two_same_kind_same_key_members.4
+struct Ga { k: integer, n: text }
+struct GaS { a: trie<Ga[n]>, b: trie<Ga[n]>, tick: integer }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0
+0
+Advice[linked-group-same-key]: `b` and `a` are both `trie<Ga[n]>` in one struct, so they are one record set — two collections over one element type in one struct are two routes to the same records — and `b` holds exactly what `a` holds at same_key_fires_on_two_same_kind_same_key_members.4.loft:2:30|31
+=== same_key_fires_on_two_same_kind_same_key_members.5
+struct Ga { k: integer, n: text }
+struct GaS { a: hash<Ga[k]>, v: vector<Ga>, b: hash<Ga[k]>, tick: integer }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0
+0
+Advice[linked-group-same-key]: `b` and `a` are both `hash<Ga[k]>` in one struct, so they are one record set — two collections over one element type in one struct are two routes to the same records — and `b` holds exactly what `a` holds at same_key_fires_on_two_same_kind_same_key_members.5.loft:2:45|46
+=== same_key_is_quiet_on_the_real_index_shapes
+struct Ga { k: integer, n: text }
+struct GaS { a: hash<Ga[k]>, b: hash<Ga[n]>, tick: integer }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0
+0
+=== same_key_is_quiet_on_the_real_index_shapes.2
+struct Ga { k: integer, n: text }
+struct GaS { a: hash<Ga[k]>, b: sorted<Ga[k]>, tick: integer }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0
+0
+=== same_key_is_quiet_on_the_real_index_shapes.3
+struct Ga { k: integer, n: text }
+struct GaS { a: vector<Ga>, b: hash<Ga[k]>, tick: integer }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0
+0
+=== same_key_is_quiet_on_the_real_index_shapes.4
+struct Ga { k: integer, n: text }
+struct GaS { a: sorted<Ga[k]>, b: sorted<Ga[-k]>, tick: integer }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0
+0
+=== same_key_is_quiet_on_the_real_index_shapes.5
+struct GaOther { k: integer }
+struct Ga { k: integer, n: text }
+struct GaS { a: hash<Ga[k]>, b: hash<GaOther[k]>, tick: integer }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0
+0
+=== same_key_opt_out_silences_it
+struct Ga { k: integer, n: text }
+struct GaS { a: hash<Ga[k]>, b: hash<Ga[k]>, tick: integer }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0 LOFT_NO_GROUP_SAME_KEY=1
+0
+=== same_key_reaches_a_struct_enum_variant
+struct Ga { k: integer, n: text }
+enum GaH { GaOnly { a: hash<Ga[k]>, b: hash<Ga[k]>, tick: integer } }
+fn main() { v: GaH = GaOnly { a: [], b: [], tick: 1 }; print("{v.tick}"); }
+--- run 0
+1
+Advice[linked-group-same-key]: `b` and `a` are both `hash<Ga[k]>` in one struct, so they are one record set — two collections over one element type in one struct are two routes to the same records — and `b` holds exactly what `a` holds at same_key_reaches_a_struct_enum_variant.loft:2:37|38
+=== the_opt_out_silences_it
+struct Ga { k: integer, n: text }
+struct GaS { a: vector<Ga>, tick: integer, b: hash<Ga[k]> }
+fn main() { s = GaS { }; print("{s.tick}"); }
+--- run 0 LOFT_NO_GROUP_APART=1
+0

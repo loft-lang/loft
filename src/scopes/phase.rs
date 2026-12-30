@@ -1636,7 +1636,7 @@ fn literal_buffers_of(
     if buffers.is_empty() {
         return;
     }
-    let moved = super::scan_set::moved_join_holders(rhs, vars);
+    let moved = super::scan_set::moved_join_holders(rhs, vars, data);
     let known = out.entry(v).or_default();
     for b in buffers {
         if b != v && !moved.contains(&b) && !known.contains(&b) {

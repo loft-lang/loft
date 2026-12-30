@@ -710,6 +710,28 @@ impl Data {
             || def.operator_form
             || self.copied_callees.contains(&d)
             || self.file_shares_package(def.position.file.as_str())
+            || self.dispatches_callable(d)
+    }
+
+    /// Is `d` the dispatcher the compiler wrote for an enum's method, one of whose variants'
+    /// own can be called from another file?  `m(x)` on the enum is then a call of `d` there.
+    /// Read off the variants' member tables: a placed file has them, and no body.
+    fn dispatches_callable(&self, d: u32) -> bool {
+        let def = self.def(d);
+        if def.synthetic != Some("enum_dispatcher") {
+            return false;
+        }
+        let Some(&Type::Enum(e_nr, ..)) = def.attributes.first().map(|a| a.typedef.peel_link())
+        else {
+            return false;
+        };
+        let name = def.original_name();
+        self.children_of(e_nr).any(|v| {
+            let at = self.attr(v, &name);
+            at != usize::MAX
+                && matches!(self.attr_type(v, at).base(), Type::Routine(m)
+                    if self.callable_elsewhere(*m))
+        })
     }
 
     /// Fill [`Data::copied_callees`] from the parsed bodies, in a per-file build.  Every body

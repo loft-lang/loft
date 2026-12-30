@@ -766,6 +766,27 @@ impl Parser {
         // tuple) is built in the declared record already, as a tuple literal's is.  Read as the
         // stored tuple it was, it was copied once more as THAT type, whose members lie elsewhere.
         let t = converted_tuple.as_ref().unwrap_or(t);
+        // `@FR-O-Buffer` — a template takes none of the promotions below, so a call it handed up
+        // filled a buffer of the template's own, which the exit released under the answer.  Every
+        // exit delivers into the caller's buffer instead.  `LOFT_NO_TEMPLATE_DELIVERY=1` hands the
+        // call up as it stands again.
+        if context == "return from block"
+            && !self.first_pass
+            && self.context != u32::MAX
+            && self.data.def_type(self.context) == DefType::Generic
+            && !self.data.def(self.context).returned_ref
+            && let Type::Vector(elm, _) = result.ret_promo_base()
+            && (vec_arm_handled || self.hands_on_a_filled_buffer(l))
+            && let Some((buf_attr, buf_var)) = self.return_buffer()
+            && !crate::env_once!(std::env::var_os("LOFT_NO_TEMPLATE_DELIVERY").is_some())
+        {
+            let elm_ty = (**elm).clone();
+            self.deliver_mid_vector_returns(&elm_ty, l, buf_var);
+            if !vec_arm_handled {
+                self.dispatch_vector_delivery(Delivery::Materialize, &elm_ty, l);
+                self.set_delivered_vector_return(elm_ty, buf_attr);
+            }
+        }
         let generic_promote_ok = self.data.def_type(self.context) != DefType::Generic
             || matches!(self.data.def(self.context).returned(),
                 Type::Reference(d, _) if self.data.def(*d).name().starts_with("__tuple<"));

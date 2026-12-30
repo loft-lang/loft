@@ -2397,6 +2397,13 @@ pub fn arm_block_deps(n: ir::Node) -> vector<integer> {
 // the chain; arms that cover every length (`[]` and `[x, ..rest]`) do too, the last arm the
 // chain's end.  A guard, alternatives, a literal or any other element pattern, a record result
 // and another element type are refused by name.
+// How many elements a match over an iterator may pull before it stops (`@FR-P-IterBound`): a million, or what
+// `LOFT_MAX_LOOKAHEAD` says, 0 for no bound.
+fn max_lookahead() -> integer {
+  told = (env_variable("LOFT_MAX_LOOKAHEAD") ?? "").trim() as integer ?? -1;
+  if told >= 0 && told <= 2147483647 { told } else { 1000000 }
+}
+
 // `Parser::materialise_stream` + `parse_vector_match`: a match over an ITERATOR pulls the whole
 // stream into a buffer vector of its own (`_stream_buf_N`, bounded by `max_lookahead`), then
 // matches the buffer as a vector.
@@ -2520,12 +2527,13 @@ pub fn stream_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
       put,
       el::cl(e, "OpFinishRecord", [ir::NdVar { n: buf }, ir::NdVar { n: elm }, vk, ir::NdInt { n: 65535 }])
     ], ir::TyVoid, "stream append");
-    stop = el::cl(e, "n_panic", [ir::NdText { s: "a `match` over an iterator read more than 1000000 elements (max_lookahead) — the source may be endless; bound it, or raise LOFT_MAX_LOOKAHEAD" }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: pos.line }]);
-    bounded = el_ir::v_block([
+    limit = max_lookahead();
+    stop = el::cl(e, "n_panic", [ir::NdText { s: "a `match` over an iterator read more than {limit} elements (max_lookahead) — the source may be endless; bound it, or raise LOFT_MAX_LOOKAHEAD" }, ir::NdText { s: el::site_file(e, pos.file) }, ir::NdInt { n: pos.line }]);
+    bounded = if limit == 0 { append } else { el_ir::v_block([
       el_ir::v_set(cnt, el::cl(e, "OpAddInt", [ir::NdVar { n: cnt }, ir::NdInt { n: 1 }])),
-      el_ir::v_if(el::cl(e, "OpLtInt", [ir::NdInt { n: 1000000 }, ir::NdVar { n: cnt }]), stop, ir::NdNull),
+      el_ir::v_if(el::cl(e, "OpLtInt", [ir::NdInt { n: limit }, ir::NdVar { n: cnt }]), stop, ir::NdNull),
       append
-    ], ir::TyVoid, "stream bounded append");
+    ], ir::TyVoid, "stream bounded append") };
     setup = [
       el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
       el_ir::v_set(buf, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: r.vec_known }])),
@@ -3027,7 +3035,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
                 }
                 return void;
               }
-              el::refuse(e, "a vector match pattern of this form: {syn_kind(e, pn)}");
+              el::mistake(e, pn, "expected slice pattern '[...]', 'null' or '_' in vector match arm");
               return void;
             }
             bv = pattern_bind(vars, bn, x.tp, names);

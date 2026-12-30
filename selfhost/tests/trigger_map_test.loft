@@ -49,4 +49,7 @@ fn test_the_map_follows_its_index() {
   _ = file("{d}/triggers.json").write(made.replace("\"derivation\":3", "\"derivation\":2"));
   lil_trigger_map::refresh(d, catalogue(), size(content), rules());
   assert((file("{d}/triggers.json").content() ?? "") == made, "one of another derivation is made again");
+  _ = delete("{d}/triggers.json");
+  assert(lil_trigger_map::current(d, rules()) == made && exists("{d}/triggers.json"), "whoever asks first makes it");
+  assert(lil_trigger_map::current("{d}/none", rules()) == "", "no index, nothing");
 }

@@ -21,6 +21,8 @@ use cgen_parse;
 use loop_shape;
 use types;
 use cgen_scalar;
+use cgen_show;
+use ptypes;
 
 // `placement::KEY_ORDER`: a layout dump that holds it has a collection whose key order moved.
 KEY_ORDER = ",order=1";
@@ -118,6 +120,38 @@ fn upgrade_of(x: Cx, w: W, tp: integer) {
     x.upgrades[tp] = true;
     cgen_tables::name_types(x);
   }
+}
+
+// `engine_host::swap_world(w)` with the type of the world known here: its layout, by which an image that is
+// handed over is restored, and its JSON render, for a world that shares its store.  Null leaves the native
+// that is forwarded, which restores no image.
+pub fn swap_world_call(x: Cx, w: W, args: vector<ir::Node>, ind: integer) -> E? {
+  ts = store_value_type(x, w, args[0]!);
+  tp = if len(ts) == 0 { -1 } else { cgen_ref::root_type(x.b, ts) };
+  if tp < 0 || tp >= len(x.b.types) { return null; }
+  cgen_tables::copy_type(x, tp);
+  upgrade_of(x, w, tp);
+  cgen_tables::name_types(x);
+  sc = sidecar_of(x, w, tp);
+  shown = "0";
+  if cgen_ref::show_refusal(x.b, tp, []) == "" {
+    cgen_show::show_type(x, tp);
+    x.swap_worlds[tp] = true;
+    shown = "loft_swap_show{cgen::table_suffix(x, tp)}";
+  }
+  r = as_ref(w, cgen_fn::arg(x, w, args, 0, ind));
+  if w.why != "" { return null; }
+  E { code: "loft_swap_world(cx, {r}, {sc}, {shown})", kind: K_BOOL }
+}
+
+// The render of each world type `swap_world` names.
+pub fn swap_show_code(x: Cx) -> text {
+  out = "";
+  for tp in cgen::table_order(x, x.swap_worlds) {
+    call = if ptypes::reaches_reference(x.b.types, tp, []) { "loft_show_top(cx, s, {cgen_show::show_fn(x, tp)}, r, 2)" } else { "{cgen_show::show_fn(x, tp)}(cx, s, r, 2, 0)" };
+    out += "static void loft_swap_show{cgen::table_suffix(x, tp)}(loft_cx *cx, loft_text *s, loft_ref r) {{ {call}; }}\n";
+  }
+  out
 }
 
 // Is `t` a record's type (or an untyped `reference`), possibly nullable?

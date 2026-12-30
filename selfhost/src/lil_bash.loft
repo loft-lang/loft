@@ -1,0 +1,34 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I90 — the program that runs a bash script.
+use crt;
+
+// The `bash.exe` of a Git for Windows installation, "" where there is none; it is found by looking only.
+//
+// An installation is `<root>/bin/bash.exe` with its `git.exe` in `<root>/cmd`, `<root>/bin` or
+// `<root>/mingw64/bin`, whichever of those the search path names: so the first `git.exe` in `search` tells
+// where it is, one or two directories above the one it lies in.  One with no such bash above it (the
+// directory a package manager keeps its shims in) is passed over.  Else it is under one of `programs`, the
+// directories programs are installed in.  A `bash.exe` in `search` itself is never the answer.
+pub fn of_git(search: vector<text>, programs: vector<text>) -> text {
+  at: vector<text> = [];
+  for d in search {
+    if d == "" || !is_file("{d}/git.exe") { continue; }
+    root = d.replace("\\", "/").dir();
+    at += ["{root}/bin/bash.exe", "{root.dir()}/bin/bash.exe"];
+  }
+  for d in programs { if d != "" { at += ["{d}/Git/bin/bash.exe"]; } }
+  for b in at { if is_file(b) { return b; } }
+  ""
+}
+
+// `bash`, left to the search path, except on Windows: there that name is the launcher of WSL, since System32
+// comes first, and with no Linux installed it runs nothing and ends as a script that failed would.
+pub fn program() -> text {
+  if !crt::windows() { return "bash"; }
+  programs = [for v in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] { env_variable(v) ?? "" }] + ["C:/Program Files"];
+  found = of_git((env_variable("PATH") ?? "").split(';'), programs);
+  if found == "" { "bash" } else { found }
+}

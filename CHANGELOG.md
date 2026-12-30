@@ -27,6 +27,11 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**A list of values with a drop hook is not copied into a field.**  `b = Pool { open: a.open }` and
+`b.open += a.open` compiled, and each element was released twice; both are refused now, as `d = a.open`
+was.  Build new values, `Pool { open: [for h in a.open { Handle { id: h.id } }] }`, or read the list
+where it is (loft#3507).
+
 **A value written to a member of a tuple must have the member's type.**  `t = (1, 2); t.0 = 2.5` was
 accepted and stored the bits of the fraction, and `t.0 = ["x"]` put texts in a list of numbers.  Both are
 refused now, as they are for a field: *"expected integer, got float on assignment"*.  Convert the value first.
@@ -1279,6 +1284,14 @@ same (loft#3480).
 **A record that may be absent comes through a returned tuple that converts another member.**  `may(4)`, an answer
 `(Leaf?, integer)`, in a function `-> (Leaf?, float)` answered `{n:2}` for the record, `{n:0}` where there was none,
 and `t = may(4); t` freed a store twice (loft#3485).
+
+**A record is no longer left behind, or released twice, by a second value.**  `keep = made(i).h!`, where `h` may be
+absent and `keep` was given a record written out before, left that record behind; a function that then answered
+`keep` stopped with *"a store was freed twice"* (loft#3499).  A function that answers a local from an `if`, as in
+`if ok { t } else { null }`, left one record behind per call when two or more elements had been written into a list
+of `t` (loft#3500).  `y = (if ok { R { id: 1 } } else { null })!`, or with `?? return`, `?? break` or `?? continue`
+in place of `!`, stopped with that same message (loft#3525).
+
 **A list and the hash beside it stay in step.**  With `struct Shop { items: vector<Item>, by_id: hash<Item[id]> }`,
 these changed `items` and not `by_id`: `insert`, `remove`, `clear` and `x#remove` on a list read through `!`, `?` or
 `?? []` (loft#3459); `items += [for …]` and `items = [for …]` (loft#3464); a list that may be absent, given a
@@ -1297,6 +1310,17 @@ cur.kids[0]! } else { … }` left a record for each step after the first in a co
 **A local given a variant without fields in one arm takes the value of the other.**
 `cur = match cur { C { args: a } => id(a[0]!), _ => Z }` kept its old value, without a word (loft#3439).
 
+**A record a call hands back, with a default behind it, is released once.**  `r = ident(V { x: 1 }) ?? V { x: 9 }`,
+where `ident` answers its argument, stopped the program with a store freed twice, and so did the method form
+`V { x: 1 }.me() ?? …`.  2026.12.0 was right (loft#3538).
+
+**A choice or a block in front of `??` is released once.**  `r = { c = w[i]; c } ?? V { … }` stopped the
+program with "a store was freed twice" (loft#3208).  So did a function that answers `(if c {
+ident(V { … }) } else { null }) ?? V { … }`, where `ident` hands its argument back; that one could
+answer the default for the value (loft#3542).  Below an earlier `return` the same answer left one
+record behind for each call (loft#3545), and so did `r = maybe(…) ?? ident(V { … })` for a name that
+already had a value (loft#3541).
+
 **A local bound to a branch is released once when it moves on.**  `x = if c { may(mk(k)) } else { mk(k) }; x = h.u`,
 where `may` can answer its argument, freed a record twice (loft#3376).
 
@@ -1304,6 +1328,10 @@ where `may` can answer its argument, freed a record twice (loft#3376).
 { if k > 1 { null } else { base } };` in a generic function, `f(2)` answered an empty list: `f(2) ?? d` did not take
 `d` and `f(2) == null` was false.  So did a closure whose `q: vector<text>? = null` never took a list.  Outside a
 generic both were right.
+
+**A part of an unwrapped or chosen answer is read from a record that is held, in a generic.**  Every part two
+steps below a `!` (`mo(x)!.b.xs`, `mo(x)!.b.n`) freed a store twice or read a released one, as did `w = mo(x)!.xs`
+where `w` is bound again or outlives the block (loft#3514).
 
 **A list inside a chosen or unwrapped call's answer is released once in a generic.**  `w = (if c { mk(x) } else {
 mk(x) }).xs` and `w = mo(x)!.xs` in a generic function stopped the program with a store freed twice (loft#3509).

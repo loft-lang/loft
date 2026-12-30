@@ -394,6 +394,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
   // on not being it, and so is the hook ahead of it (`hooks_follow_returned_frees`).
   if is_return && ret_var != scope_fn::NONE && ret_var < scope_fn::count(f) && bare_record(scope_fn::tp(f, ret_var)) {
     distinct_frees(s, b, f, ls, ret_var, false, true, ir::NdVar { n: ret_var });
+    keep_returned_lifts(s, f, ls, ret_var, ir::NdVar { n: ret_var });
     hooks_follow_returned_frees(s, ls, ret_var);
   }
   expr_is_terminal = expr_ends_in_return(expr);
@@ -432,6 +433,7 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
       for k in 0..len(ls) {
         ls[k] = rekey_guard(ls[k]!, view_sources, tmp, s.ops.free_if_distinct);
       }
+      keep_returned_lifts(s, f, ls, tmp, expr);
       hooks_follow_returned_frees(s, ls, tmp);
     }
     result += ls;
@@ -856,6 +858,25 @@ fn distinct_frees(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: vec
             }
           },
           _ => {}
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
+// `@FR-H-FreeTwice` — a lifted call result guarded against the buffer it may name can hold the
+// store returned as well: `(if c { ident(V { … }) } else { d }) ?? e` answers the copy the lift
+// owns, which that guard says nothing about (loft#3542).  So its release asks both, unless no
+// store of it reaches `asked`.
+fn keep_returned_lifts(s: scope_scan::Scopes, f: ir::Function, ls: vector<ir::Node>, ret: integer, asked: ir::Node) {
+  for i in 0..len(ls) {
+    match scope_fn::unspan(ls[i]!) {
+      NdCall { def_nr, args } => if def_nr == s.ops.free_if_distinct && len(args) == 2 {
+        w = match scope_fn::unspan(args[0]!) { NdVar { n } => n, _ => -1 };
+        g = match scope_fn::unspan(args[1]!) { NdVar { n } => n, _ => -1 };
+        if w >= 0 && g >= 0 && g != ret && scope_fn::fn_label(f, w).starts_with("__lift_") && !scope_store_flow::apart_from(flow_now(s), w, asked) {
+          ls[i] = ir::NdIf { cond: ir::NdCall { def_nr: s.ops.distinct_store, args: [ir::NdVar { n: w }, ir::NdVar { n: ret }] }, t: ls[i]!, f: ir::NdNull };
         }
       },
       _ => {}
@@ -1850,6 +1871,54 @@ fn reads_a_view_of(value: ir::Node, owner: integer, f: ir::Function) -> boolean 
   false
 }
 
+// `@FR-F-Ret`, `@FR-H-FreeAll` — in the arms of a branch written out per arm, a local whose store
+// no free of this exit releases is handed up itself (`tmp = OpRefAlias(x)`): the sweep left it to
+// the return.  Bound as a plain name, the arm copied it and its store had no owner (loft#3545).  A
+// local that is, or views, a store the caller keeps or this exit releases is still copied.
+fn hand_up_unreleased_locals(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n: ir::Node, tmp: integer, pending: vector<ir::Node>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: hand_up_unreleased_locals(s, b, f, inner, tmp, pending) },
+    NdIf { cond, t, f: e } => ir::NdIf { cond: cond, t: hand_up_unreleased_locals(s, b, f, t, tmp, pending), f: hand_up_unreleased_locals(s, b, f, e, tmp, pending) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      ops = [for op in bl.operators { hand_up_unreleased_locals(s, b, f, op, tmp, pending) }];
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: ops, result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for op in items { hand_up_unreleased_locals(s, b, f, op, tmp, pending) }] },
+    NdSet { var, inner } => {
+      x = match scope_fn::unspan(inner) { NdVar { n: name } => name, _ => -1 };
+      if var == tmp && x >= 0 && left_to_the_return(s, b, f, x, pending) {
+        return scope_fn::v_set(tmp, scope_fn::op(b, "OpRefAlias", [ir::NdVar { n: x }]));
+      }
+      n
+    },
+    _ => n
+  }
+}
+
+// Does no free in `pending` release `x` or a local it views, and is none of them the caller's?
+fn left_to_the_return(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, x: integer, pending: vector<ir::Node>) -> boolean {
+  named: vector<integer> = [x];
+  i = 0;
+  while i < len(named) {
+    v = named[i]!;
+    i += 1;
+    if v >= scope_fn::count(f)
+      || scope_fn::is_skip_free(f, v)
+      || !scope_fn::is_record(scope_fn::tp(f, v))
+      || (scope_fn::is_argument(f, v) && !scope_drops::is_promoted_ret_buffer(s, b, f, v))
+      || any_free_of(pending, v, s.ops.free_ref, s.ops.free_if_distinct) {
+      return false;
+    }
+    for d in scope_fn::deps(f, v) {
+      if !scope_fn::has(named, d) {
+        named += [d];
+      }
+    }
+  }
+  true
+}
+
 // The frees placed around a block's value.  The block's
 // result is its last op that is not a scope-exit free, and a heap-record, vector or fn-ref result
 // is hoisted to a `__ret` temp so an arm that allocates runs before the frees (@PLN35 sub-class
@@ -1944,7 +2013,7 @@ fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vec
         // out per arm, as the tail's is.
         sunk: vector<ir::Node> = if is_heap_ref_result { sink_borrowing_branch(s, b, tmp, o, f) } else { [] };
         if len(sunk) > 0 {
-          ls += sunk;
+          ls += [for arm in sunk { hand_up_unreleased_locals(s, b, f, arm, tmp, pending) }];
         } else {
           ls += [scope_fn::v_set(tmp, o)];
         }

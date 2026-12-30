@@ -1865,6 +1865,19 @@ impl Parser {
         Type::Function(arg_types, Box::new(ret_type), Deps::none(), consts)
     }
 
+    /// What a lambda has from the function it is written in, in either form (`fn(x) { … }`,
+    /// `|x| { … }`): the frame that builds its closure record (`@FR-L-CapOwn`), the sandbox and
+    /// the template.  The short form once left out the frame, so two functions' closures in one
+    /// field shared a slot for a capture of the same name, and one freed what the other borrowed
+    /// (loft#3527).
+    fn note_lambda_written_in(&mut self, outer: u32, lambda: u32) {
+        if self.first_pass {
+            self.lambda_frames.insert(lambda, outer);
+        }
+        self.mark_lambda_sandboxed(outer, lambda);
+        self.mark_template_lambda(outer, lambda);
+    }
+
     // <lambda> ::= 'fn' '(' [<params>] ')' ['->' <type>] '{' <body> '}'
     // Produces Type::Function; runtime representation is d_nr as i32, same as fn-ref.
     // @F22 — closures & lambdas (value capture, cross-scope)
@@ -2429,12 +2442,8 @@ that variable, field or element by its own name"
             return Type::Unknown(0);
         }
         let d_nr = self.context;
-        if self.first_pass {
-            self.lambda_frames.insert(d_nr, outer_context);
-        }
         self.pending_reduce_fwd_init = None;
-        self.mark_lambda_sandboxed(outer_context, d_nr);
-        self.mark_template_lambda(outer_context, d_nr);
+        self.note_lambda_written_in(outer_context, d_nr);
 
         // Parse optional return type annotation.
         let (result, ret_ref, ret_const) = if self.lexer.has_token("->") {
@@ -3004,8 +3013,7 @@ that variable, field or element by its own name"
         {
             self.late_lambda_returns.push((d_nr, callee, true));
         }
-        self.mark_lambda_sandboxed(outer_context, d_nr);
-        self.mark_template_lambda(outer_context, d_nr);
+        self.note_lambda_written_in(outer_context, d_nr);
 
         // return-type annotations are not allowed in |x| short-form lambdas.
         let has_arrow = self.lexer.has_token("->");

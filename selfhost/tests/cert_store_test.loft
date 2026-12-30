@@ -1,0 +1,55 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What a compiled program says of the certificates it was told to trust and could not use (@I84): a
+// proxy's certificate that does not load is what somebody with a refused server is looking for.
+//
+// CHANNEL: the program's error output.  It asks a listener that speaks no TLS, which is enough: the
+// store is read before the first handshake.
+//
+// The test stops at its first line where there is no bash.
+// @ARGS: --lib lib/process/src
+use process;
+
+const PROGRAM = "struct Row {{ id: integer, n: integer }}\nfn main() {{\n  rows: hash<Row[id]> = [];\n  port = env_variable(\"PORT\") ?? \"\";\n  read = store_load_url_trusted(rows, \"https://127.0.0.1:{{port}}/w.store\");\n  println(\"read {{read}}\");\n}}\n";
+const UNREAD = "a certificate source in the machine's trust store could not be read and is skipped (check SSL_CERT_FILE / SSL_CERT_DIR)";
+const UNUSABLE = "a certificate in the machine's trust store could not be used and is skipped";
+
+fn shell() -> boolean {
+  c: process::Command = "bash {process::flag("-c")} {process::args(["exec 3<>/dev/null"])}";
+  c.run().ok
+}
+
+// The loft `LOFT_SELFHOST_LOFT` names, else the one beside this program.
+fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// What the program says with each of three stores: a file that is not there, one with a certificate
+// nobody can read, and one with nothing in it.
+// @falsified-at: b026b4078 — the program said nothing of either store, on both halves.
+#test
+fn test_a_certificate_that_is_skipped_is_said() {
+  if !shell() { return; }
+  d = "{temp_dir() ?? "."}/loft-cert-store-{now()}-{ticks()}";
+  assert(mkdir_all(d).ok(), d);
+  _ = file("{d}/p.loft").write(PROGRAM);
+  _ = file("{d}/bad.pem").write("-----BEGIN CERTIFICATE-----\nAAECAwQFBgcICQoLDA0ODw==\n-----END CERTIFICATE-----\n");
+  _ = file("{d}/none.pem").write("no certificate\n");
+  port = 20000 + (ticks() % 20000);
+  script = "cd \"$1\"; export PORT={port}; unset SSL_CERT_DIR\n\"$2\" debug p.loft --serve --port $PORT 2> err &\nS=$!\nfor k in $(seq 600); do grep -q 'open http' err && break; kill -0 $S 2>/dev/null || break; sleep 0.1; done\nfor f in missing bad none; do echo \"~$f\"; SSL_CERT_FILE=\"$1/$f.pem\" \"$2\" --native-c p.loft 2>&1; done\nkill $S; echo \"~end\"; cat err";
+  c: process::Command = "bash {process::flag("-c")} {process::args([script, "sh", d, beside()])}";
+  r = c.run(timeout: 250000);
+  parts = r.stdout.split('~');
+  assert(len(parts) == 5, "{r.stdout}{r.stderr}");
+  for p in parts { if p#index > 0 && p#index < 4 { assert(p.contains("read false"), p); } }
+  assert(parts[1]!.contains(UNREAD) && !parts[1]!.contains(UNUSABLE), parts[1]!);
+  assert(parts[2]!.contains(UNUSABLE) && !parts[2]!.contains(UNREAD), parts[2]!);
+  assert(!parts[3]!.contains("trust store could"), parts[3]!);
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+}

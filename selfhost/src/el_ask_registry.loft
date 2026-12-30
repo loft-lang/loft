@@ -110,6 +110,8 @@ pub struct Registry {
   // (Plain functions: what they keep is the field beside them.)
   install: fn(Ask, Kept) -> Answer,
   advise: fn(text, text, Kept) -> Said,
+  // The newest release of a package by the index on this machine, "" for none.
+  newest: fn(text, Kept) -> text,
   kept: Kept
 }
 
@@ -117,8 +119,10 @@ fn no_answer(_ask: Ask, _kept: Kept) -> Answer { Answer {} }
 
 fn nothing_said(_name: text, _version: text, _kept: Kept) -> Said { Said {} }
 
+fn none_newer(_name: text, _kept: Kept) -> text { "" }
+
 pub fn nobody() -> Registry {
-  Registry { install: no_answer, advise: nothing_said, kept: nothing_kept() }
+  Registry { install: no_answer, advise: nothing_said, newest: none_newer, kept: nothing_kept() }
 }
 
 // The answer for `ask`, the same one for every file of the run.
@@ -142,4 +146,15 @@ pub fn said(r: Registry, name: text, version: text) -> Said {
   r.kept.said += ["{name}-{version}"];
   given = r.advise;
   given(name, version, r.kept)
+}
+
+// The newest release of `name` the index on this machine knows, said once a run: "" the second time.
+pub fn newest(r: Registry, name: text) -> text {
+  key = "newest {name}";
+  if r.kept.said.contains(key) {
+    return "";
+  }
+  r.kept.said += [key];
+  given = r.newest;
+  given(name, r.kept)
 }

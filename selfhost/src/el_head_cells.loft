@@ -35,7 +35,7 @@ pub fn record_deferred_lambda_fields(e: el::El) {
       kept += [df];
       continue;
     }
-    if el::def(e, df.stub).def_type != el::DT_STRUCT {
+    if el::def(e, df.stub).def_type != el::DT_STRUCT && el::def(e, df.stub).def_type != el::DT_ENUM_VALUE {
       continue;
     }
     fa = el_ex_base::attr_nr(el::def(e, df.stub), df.field);

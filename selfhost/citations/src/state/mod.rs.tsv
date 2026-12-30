@@ -4,7 +4,7 @@ registered	@C170	The `D!:` control channel links a run to the Rust host's debugg
 registered	@C171	The port runs a `par` job's workers one after another in its one runner (`par_depths`), so no argument or frame crosses a thread.
 registered	@C182	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
 registered	@C71	The port runs a library from its loft source in its own runner and loads no compiled library.
-registered	@C80	The port runner fetches nothing through a lazy-store driver; a bound collection runs on the Rust host or the C backend.
+registered	@C80	A program's own driver of a miss runs between two operators, and its fault stays the collection's.	lib/loft_vm/src/fill_run.loft
 registered	@FR-C-Boundary	The port runs no loft function from inside an operator and has no host re-entry; that is the Rust host's.
 registered	@FR-C-Det	The port runs a `par` job's workers one after another in its one runner (`par_depths`), so no argument or frame crosses a thread.
 registered	@FR-C-Shared	The port runs a `par` job's workers one after another in its one runner (`par_depths`), so no argument or frame crosses a thread.
@@ -60,7 +60,7 @@ registered	loft#1449	The port runner has no debugger: pausing, frame views, watc
 registered	loft#1459	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
 registered	loft#1629	The port runner has no debugger: pausing, frame views, watches and edits are the Rust host's `loft debug`.
 registered	@PLN206	The hand-over between a compiled routine and its bytecode under the debugger, and the store diff, are the Rust host's; the port has neither.
-registered	@PLN129	The port runner fetches nothing through a lazy-store driver; a bound collection runs on the Rust host or the C backend.
+registered	@PLN129	A program's own driver of a miss runs between two operators, and its fault stays the collection's.	lib/loft_vm/src/fill_run.loft
 registered	@PLN133	The port runs no loft function from inside an operator and has no host re-entry; that is the Rust host's.
 registered	@PLN18	The port runs no loft function from inside an operator and has no host re-entry; that is the Rust host's.
 registered	tests/dispatch_reentry.rs	The port runs no loft function from inside an operator and has no host re-entry; that is the Rust host's.

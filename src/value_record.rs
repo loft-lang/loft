@@ -2216,10 +2216,15 @@ fn plan_function(data: &Data, w: &World, f: u32, tuple: bool) -> (Plan, Verdict)
         }
     }
     // A forward returns its local: a local that cannot carry the tuple leaves nothing to
-    // return one with, so the function keeps its record.
+    // return one with, so the function keeps its record — and so does one whose local may be
+    // absent while the function always answers.
     if tuple
         && let Some(c) = w.cands.get(&f)
-        && !c.forwards.iter().all(|l| plan.carriers.contains_key(l))
+        && !c.forwards.iter().all(|l| {
+            plan.carriers
+                .get(l)
+                .is_some_and(|k| *k == c.record || !w.layouts[k].presence)
+        })
     {
         if trace() {
             eprintln!(
@@ -2651,16 +2656,7 @@ impl Rewrite<'_> {
                     && let Value::Var(v) = a.unspan()
                     && let Some(record) = plan.carriers.get(v) =>
             {
-                // `if x`, `x == null`: the presence word; a dense tuple is present.
-                let present = match w.layouts[record].presence() {
-                    Some(i) => Value::TupleGet(*v, i),
-                    None => Value::Boolean(true),
-                };
-                *n = if *op == ops.ref_is_null {
-                    Value::Call(ops.not, vec![present])
-                } else {
-                    present
-                };
+                *n = presence_test(*v, &w.layouts[record], ops, *op == ops.ref_is_null);
             }
             Value::Call(op, _) => {
                 // A carrier's view field read whole: the tuple's reference IS the field.
@@ -2984,6 +2980,18 @@ fn rewrite_callee(data: &mut Data, w: &World, twins: &HashMap<u32, u32>, d: u32,
         Value::Block(b) => b.scope,
         _ => 0,
     };
+    let mut dense = HashSet::default();
+    if layout.presence {
+        dense_forwards(w, &code, &c.forwards, &mut dense);
+    }
+    let first = null_tuple(
+        if dense.contains(&c.buf) {
+            &w.layouts[&rec_of(c.record)]
+        } else {
+            layout
+        },
+        &w.ops,
+    );
     Exits {
         w,
         c,
@@ -2991,6 +2999,7 @@ fn rewrite_callee(data: &mut Data, w: &World, twins: &HashMap<u32, u32>, d: u32,
         tuple: tuple.clone(),
         twins,
         scope,
+        dense,
     }
     .body(&mut code, &mut def.variables);
     for &l in &c.delivered {
@@ -3004,8 +3013,7 @@ fn rewrite_callee(data: &mut Data, w: &World, twins: &HashMap<u32, u32>, d: u32,
     if c.forwards.contains(&c.buf)
         && let Value::Block(b) = def.code.unspan_mut()
     {
-        b.operators
-            .insert(0, Value::Set(c.buf, Box::new(null_tuple(layout, &w.ops))));
+        b.operators.insert(0, Value::Set(c.buf, Box::new(first)));
     }
     def.returned = tuple;
     let at = def
@@ -3028,6 +3036,45 @@ struct Exits<'a> {
     tuple: Type,
     twins: &'a HashMap<u32, u32>,
     scope: u16,
+    /// The forwards that carry a dense callee's tuple out of a function that may answer nothing.
+    dense: HashSet<u16>,
+}
+
+/// Collects into `out` the locals of `forwards` that `n` binds to the answer of a callee whose
+/// tuple has no presence word.
+fn dense_forwards(w: &World, n: &Value, forwards: &HashSet<u16>, out: &mut HashSet<u16>) {
+    if let Value::Set(l, e) = n.unspan()
+        && forwards.contains(l)
+        && let Value::Call(d, _) = e.unspan()
+        && w.cands
+            .get(d)
+            .is_some_and(|k| !w.layouts[&k.record].presence)
+    {
+        out.insert(*l);
+    }
+    n.for_each_child(&mut |c| dense_forwards(w, c, forwards, out));
+}
+
+/// The null test of tuple local `v` (`if x`, `x == null`): its presence word; a dense tuple is
+/// present.
+fn presence_test(v: u16, layout: &Layout, ops: &Ops, absent: bool) -> Value {
+    let present = match layout.presence() {
+        Some(i) => Value::TupleGet(v, i),
+        None => Value::Boolean(true),
+    };
+    if absent {
+        Value::Call(ops.not, vec![present])
+    } else {
+        present
+    }
+}
+
+/// The dense tuple `t` of `fields` words where one that says whether it is there is expected:
+/// a dense tuple is present.
+fn widened(t: u16, fields: usize) -> Value {
+    let mut elems: Vec<Value> = (0..fields).map(|i| Value::TupleGet(t, i as u16)).collect();
+    elems.push(Value::Boolean(true));
+    Value::Tuple(elems)
 }
 
 impl Exits<'_> {
@@ -3105,6 +3152,16 @@ impl Exits<'_> {
                 let p = a[0].clone();
                 *n = Value::Call(ops.free_ref, vec![p]);
             }
+            // A delivery local is the tuple: its null test reads the presence word.
+            Value::Call(op, a)
+                if (*op == ops.bool_from_ref || *op == ops.ref_is_null)
+                    && matches!(a.as_slice(), [x] if matches!(x.unspan(), Value::Var(l)
+                        if self.c.delivered.contains(l))) =>
+            {
+                if let Value::Var(l) = a[0].unspan() {
+                    *n = presence_test(*l, self.layout, ops, *op == ops.ref_is_null);
+                }
+            }
             Value::Block(b) | Value::Loop(b) => self.stmts(&mut b.operators, vars, false),
             Value::Insert(l) => self.stmts(l, vars, false),
             other => other.for_each_child_mut(&mut |c| self.walk(c, vars)),
@@ -3167,6 +3224,8 @@ impl Exits<'_> {
                     } else {
                         *n = read_into_tuple(v, layout, ops);
                     }
+                } else if self.dense.contains(&v) {
+                    *n = widened(v, layout.fields.len());
                 }
             }
             Value::Block(b) => {
@@ -3194,12 +3253,9 @@ impl Exits<'_> {
                     let dense = self.w.layouts[&k].tuple_type();
                     let t = vars.add_unique("vr_w", &dense, self.scope);
                     let call = std::mem::replace(n, Value::Null);
-                    let mut elems: Vec<Value> = (0..self.w.layouts[&k].fields.len())
-                        .map(|i| Value::TupleGet(t, i as u16))
-                        .collect();
-                    elems.push(Value::Boolean(true));
+                    let widen = widened(t, self.w.layouts[&k].fields.len());
                     *n = crate::data::v_block(
-                        vec![Value::Set(t, Box::new(call)), Value::Tuple(elems)],
+                        vec![Value::Set(t, Box::new(call)), widen],
                         self.tuple.clone(),
                         "vr_widen",
                     );

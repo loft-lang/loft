@@ -31,6 +31,7 @@ use own;
 use el_ex_assign;
 use el_vp_census;
 use el_ex_place;
+use el_handover;
 use el_ex_instance;
 use el_ex_format;
 use el_ex_match;
@@ -186,7 +187,7 @@ fn settled_element(e: el::El, vars: el_vars::Vars, node: integer, want: ir::Type
 
 // The type a literal's item reads as.  An item whose syntax does not name it is read on a copy of
 // the variables, which is dropped with whatever the read reported: the build reads it again.
-fn literal_item_type(e: el::El, vars: el_vars::Vars, it: integer) -> ir::TypeT {
+pub fn literal_item_type(e: el::El, vars: el_vars::Vars, it: integer) -> ir::TypeT {
   if e.p.nodes[it] is SInt {
     return ir::TyInteger { spec: i32_spec() };
   }
@@ -316,7 +317,8 @@ fn hinted_argument_read(e: el::El, vars: el_vars::Vars, node: integer, elem: ir:
     // (A literal handed to a parameter that names no element — a template's `vector<T>` —
     // keeps its element temp bare: `unique_elm_var`'s `parent_tp` has no content.)
     hpt = if d >= 0 && i >= 0 && i < len(el::def(e, d).attributes) { el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid } else { ir::TyVoid };
-    k_lit = d >= 0 && !starts_with(el::def(e, d).name, "i_") && e.p.nodes[node] is SVecLit && keyed_kind(el_types::base(hpt));
+    // (An `if` or a `match` hands the collection to its arms, `arm_expect`.)
+    k_lit = d >= 0 && !starts_with(el::def(e, d).name, "i_") && (e.p.nodes[node] is SVecLit || e.p.nodes[node] is SComprehension || e.p.nodes[node] is SIf || e.p.nodes[node] is SMatch) && keyed_kind(el_types::base(hpt)) && !(el_types::base(hpt) is TyVector);
     if e.p.nodes[node] is SVecLit && !k_lit {
       vars.bare_literal = node;
     }
@@ -855,6 +857,10 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
       if (cd.name == "n_reflect_field" || cd.name == "n_reflect_field_path") && len(args) == 5 && el_ir::unspan(args[2]!) == ir::NdInt { n: -2147483643 } {
         r0 = instance_carried(e, args[0]!, h, row, tv, flags: flags);
         return if r0 != "" { r0 } else { instance_carried(e, args[1]!, h, row, tv, flags: flags) };
+      }
+      if el_handover::is_pending(args) {
+        h0 = instance_carried(e, args[0]!, h, row, tv, flags: flags);
+        return if h0 != "" { h0 } else { instance_carried(e, args[1]!, h, row, tv, flags: flags) };
       }
       if cd.def_type == el::DT_GENERIC && !el_ex_instance::has_body(e, def_nr) {
         return "a call of a generic whose second-pass body is not read yet";
@@ -1496,14 +1502,19 @@ pub fn rewrite_generic_collection_binds(e: el::El, vars: el_vars::Vars, tmpl_fn:
   }
 }
 
-// Does `n` read a part of a store a variable names — a field of an open instance, which is lowered
-// later (`tvfield`), included?
+// Does `n` read a part of a store, a variable's or that of a record no variable names
+// (`mo(x)!.xs`)?  A field of an open instance (`tvfield`) is one: it is lowered later.
 fn reads_a_part(e: el::El, n: ir::Node) -> boolean {
-  place = match el_ir::unspan(n) {
-    NdBlock { block } => if block[0].name == "tvfield" && len(block[0].operators) >= 3 { el_ir::unspan(block[0].operators[2]!) } else { ir::NdNull },
-    _ => ir::NdNull
-  };
-  place is NdVar || (binds::projection_container_var(e.b, if place is NdNull { el_ir::unspan(n) } else { place }) ?? -1) >= 0
+  match el_ir::unspan(n) {
+    NdVar => false,
+    NdBlock { block } => block[0].name == "tvfield" || is_projection(e, n),
+    _ => is_projection(e, n)
+  }
+}
+
+fn is_projection(e: el::El, n: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  (binds::projection_container_var(e.b, u) ?? -1) >= 0 || binds::projected_source(e.b, u, true) != null
 }
 
 // The copy of the collection `leaf`, of type `src`, into the local `v`; null where `src` is none.

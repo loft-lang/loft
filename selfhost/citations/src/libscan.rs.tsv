@@ -5,3 +5,4 @@ registered	@C101	`std::` names the standard library, never a package; the port f
 registered	@C97	Beside @C98, why `std::` is an escape from a shadowed name; the scan itself only passes it over.
 registered	@PLN13	A plan tag on the reserved `std::`; no plan file is in the repo.
 registered	loft#2393	The names a file declares are left out of what it reaches for; the port's rule for it is `@FR-Disp-Trigger`.
+registered	loft#3463	The port reads what a file reaches for off its tokens, so a quote that stands in a character or a backtick text is none.	selfhost/src/el_triggers.loft

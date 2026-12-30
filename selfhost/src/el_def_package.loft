@@ -73,7 +73,26 @@ pub fn use_region(e: el::El, items: vector<integer>) {
     auto_use_qualified_refs(e);
     el_auto_use::reach(e);
   }
+  if e.source == el::MAIN_SOURCE { bind_own_name(e); }
   apply_pending_imports(e);
+}
+
+// The program's own name as a qualifier (`Parser::own_lib`, `@FR-F-Surface`: such a qualifier means "in this
+// file"): the package's `[package] name`, else the name of the file.  A library or a type of that name keeps it.
+fn bind_own_name(e: el::El) {
+  named = false;
+  manifest = "{beside_dir(e.file)}/../loft.toml";
+  own = if exists(manifest) { toml_unquote(toml_raw(manifest, "[package]", 0, "name")) } else { "" };
+  if own == "" { own = el_diag::library_of(e.file); }
+  for ti in 1..len(e.p.src) {
+    if e.p.src[ti]! is Scope {
+      match e.p.src[ti - 1]! {
+        Ident { name } => { named = named || name == own; },
+        _ => {}
+      }
+    }
+  }
+  if named && !el::use_exists(e, own) && el::def_nr(e, own) < 0 { el::use_alias(e, own, e.source); }
 }
 
 // Tier-0 lazy auto-`use` (`@FR-F-Surface`, `@FR-F-Reach`): in a file without `use` statements,
@@ -104,12 +123,12 @@ fn auto_use_qualified_refs(e: el::El) {
 // qualifier and its methods are reached, never its names.  False where there is none.
 pub fn reach_by_name(e: el::El, name: text) -> boolean {
   if !el::use_exists(e, name) {
-    road = library_road(e, name);
-    if road.entry == "" || refused_by_its_floor(e, name, road.entry) {
+    road = library_road(e, name, 0);
+    if road.entry == "" || refused_by_its_floor(e, name, road.entry, -1) {
       return false;
     }
     // A package that names itself (`graphics::color_r` in `graphics.loft`) is this file.
-    if el::absolute(road.entry) == el::absolute(e.file) {
+    if el::place(road.entry) == el::place(e.file) {
       el::use_alias(e, name, e.source);
     } else {
       if road.pinned {
@@ -178,7 +197,7 @@ fn use_decl(e: el::El, it: integer) {
       uimports: vector<el::ImportName> = [];
       for un in names {
         match e.p.nodes[un] {
-          SImport { name: uin, alias: ubind } => { uimports += [el::ImportName { name: uin, bind: if ubind == "" { uin } else { ubind } }]; },
+          SImport { at: uia, name: uin, alias: ubind } => { uimports += [el::ImportName { at: uia, name: uin, bind: if ubind == "" { uin } else { ubind } }]; },
           _ => {}
         }
       }
@@ -189,13 +208,17 @@ fn use_decl(e: el::El, it: integer) {
   root = package_root(e.file);
   pkg = if root != "" { toml_unquote(toml_raw("{root}/loft.toml", "[package]", 0, "name")) } else { "" };
   if own {
-    if pkg == "" || (!star && len(names) == 0 && alias == "") {
-      el::refuse(e, "a `use self::` of a package's own module");
+    if !public && !star && len(names) == 0 && alias == "" {
+      // `@C98`: a bare `use` binds a qualifier alone, and a package's own module has none (loft#976).
+      tell_once(e, use_at, "self-binds-nothing\t{e.source}\t{lib}", "`use self::{lib};` binds nothing — a bare `use` brings in only a qualifier, and a package's own module has none.  Write `use self::{lib}::*;` for its names, `use self::{lib}::(…);` for some, or `use self::{lib} as <alias>;` for a qualifier");
+    }
+    if pkg == "" {
+      tell_once(e, use_at, "self-of-no-package\t{e.source}\t{lib}", "`use self::{lib}` needs a package: no `loft.toml` declaring `[package] name` was found above this file. Add one, or write `use {lib};` to take the module by its shared name");
       return;
     }
     own_mod = own_module_file(e, lib, root);
     if own_mod == "" {
-      el::refuse(e, "a `use self::` of a package's own module");
+      tell_once(e, use_at, "self-not-there\t{e.source}\t{lib}", "package '{pkg}' has no module '{lib}' — expected '{lib}.loft' beside this file (or in its `lib/`)");
       return;
     }
     key = "{pkg}::{lib}";
@@ -212,7 +235,7 @@ fn use_decl(e: el::El, it: integer) {
     kimports: vector<el::ImportName> = [];
     for kn in names {
       match e.p.nodes[kn] {
-        SImport { name: kin, alias: kbind } => { kimports += [el::ImportName { name: kin, bind: if kbind == "" { kin } else { kbind } }]; },
+        SImport { at: kia, name: kin, alias: kbind } => { kimports += [el::ImportName { at: kia, name: kin, bind: if kbind == "" { kin } else { kbind } }]; },
         _ => {}
       }
     }
@@ -240,7 +263,7 @@ fn use_decl(e: el::El, it: integer) {
       kimports: vector<el::ImportName> = [];
       for kn in names {
         match e.p.nodes[kn] {
-          SImport { name: kin, alias: kbind } => { kimports += [el::ImportName { name: kin, bind: if kbind == "" { kin } else { kbind } }]; },
+          SImport { at: kia, name: kin, alias: kbind } => { kimports += [el::ImportName { at: kia, name: kin, bind: if kbind == "" { kin } else { kbind } }]; },
           _ => {}
         }
       }
@@ -251,22 +274,21 @@ fn use_decl(e: el::El, it: integer) {
   // loft#912 — the name is taken, but by WHICH file?
   if el::use_exists(e, lib) {
     module_name_clash(e, lib, root, use_at);
+    loaded_copy_in_range(e, lib, use_at);
   }
   if !el::use_exists(e, lib) {
     use_end = el::past_node(e, it) - 1;
     road = library_road(e, lib, use_end: if use_end >= use_at { use_end } else { use_at });
     if road.entry == "" {
-      // (The first pass walks a file twice, its headers and its bodies: told by the first of them.)
       missing = "library-not-found\t{e.source}\t{lib}";
       if e.ambiguity_reported.contains(missing) { return; }
-      e.ambiguity_reported += [missing];
       for d in [for f in e.flag_lib_dirs { f }] + [for l in e.lib_dirs { l }] + [root] {
         if d != "" { tell_faults(e, "{d}/{lib}/loft.toml"); }
       }
-      el::diag_error(e, use_at, "Library '{lib}' not found — {if road.unmet != "" { road.unmet } else { "searched lib/, lib_dirs, and sibling packages" }}");
+      tell_once(e, use_at, missing, "Library '{lib}' not found — {if road.unmet != "" { road.unmet } else { "searched lib/, lib_dirs, and sibling packages" }}");
       return;
     }
-    if refused_by_its_floor(e, lib, road.entry) {
+    if refused_by_its_floor(e, lib, road.entry, use_at) {
       return;
     }
     if road.pinned {
@@ -280,6 +302,8 @@ fn use_decl(e: el::El, it: integer) {
     if !el::use_exists(e, lib) {
       return;
     }
+    // (Beside this file, or in its package, may lie one of that name which this `use` does not bind.)
+    module_name_clash(e, lib, root, use_at);
   }
   src = el::get_source(e, lib);
   if alias != "" {
@@ -289,19 +313,27 @@ fn use_decl(e: el::El, it: integer) {
   imports: vector<el::ImportName> = [];
   for n in names {
     match e.p.nodes[n] {
-      SImport { name, alias: bind } => { imports += [el::ImportName { name: name, bind: if bind == "" { name } else { bind } }]; },
+      SImport { at: ia, name, alias: bind } => { imports += [el::ImportName { at: ia, name: name, bind: if bind == "" { name } else { bind } }]; },
       _ => {}
     }
   }
   e.pending += [el::PendingImport { for_source: e.source, lib_source: src, star: star, names: imports, public: public }];
 }
 
+// The error `msg` of a `use`, `key` telling it from every other: the first pass walks a file twice, its headers
+// and its bodies, and the first of them tells it.
+fn tell_once(e: el::El, at: integer, key: text, msg: text) {
+  if e.ambiguity_reported.contains(key) { return; }
+  e.ambiguity_reported += [key];
+  el::diag_error(e, at, msg);
+}
+
 // The source the file `f` was already loaded as, by its canonical path, or -1: one file is
 // reachable under more than one name, and only its path tells it is the same module (loft#912).
 fn source_loaded_from(e: el::El, f: text) -> integer {
-  canon = el::absolute(f);
+  canon = el::place(f);
   for sf in e.source_files {
-    if el::absolute(sf.name) == canon {
+    if el::place(sf.name) == canon {
       // The program's own file is loaded, as the program: no `use` name answers for it, and a
       // library that `use`s it back binds the definitions already here (loft#2941).
       if sf.source == el::MAIN_SOURCE {
@@ -374,10 +406,10 @@ fn load_library_labeled(e: el::El, id: text, alias: text, f: text, forced_lbl: t
   tree = syntax::parse_file(p);
   bad = lex_syntax_diag::emit_lex_errors(p, f, e.diags);
   if tree == null {
-    if bad {
-      return;
+    // Told where it stands in the library, as an error of the program's own file is.
+    if !bad {
+      lex_syntax_diag::emit_parse_failure(p, f, e.diags);
     }
-    el::refuse(e, "a library that does not parse");
     return;
   }
   lex_syntax_diag::emit_idle_defaults(p, f, e.diags);
@@ -438,7 +470,20 @@ fn name_only_types(e: el::El, lib: integer) {
   while len(work) > 0 {
     d = work[-1]!;
     work = work[0..len(work) - 1];
-    for r in referenced_types(e, d) {
+    // An instance stands for its template and for its type arguments: `-> Box<Secret>` names both.
+    refs = referenced_types(e, d);
+    i = 0;
+    while i < len(refs) {
+      at = refs[i]!;
+      if at >= 0 && at < len(e.b.data.definitions) && el::def(e, at).instance_of >= 0 {
+        for a in el::def(e, at).instance_args {
+          type_defs(a, refs);
+        }
+        refs[i] = el::def(e, at).instance_of;
+      }
+      i += 1;
+    }
+    for r in refs {
       if r >= 0 && r < len(e.b.data.definitions) && el::def(e, r).source == lib && surface_kind(el::def(e, r)) && !seen.contains(r) {
         seen += [r];
         if !el::def(e, r).pub_visible && !e.name_only.contains(r) {
@@ -566,6 +611,7 @@ fn apply_pending_imports(e: el::El) {
   }
   for pi in now {
     e.applied_imports += [pi];
+    if e.first_pass { e.importers += [el::Importer { by: pi.for_source, of: pi.lib_source }]; }
     el::import_operators(e, pi.lib_source, cur);
     if pi.star {
       note_placed_import(e, cur, pi.lib_source, "*", "*", pi.public);
@@ -587,7 +633,7 @@ fn apply_pending_imports(e: el::El) {
               }
             }
             qr = el::qualified_refusal(e, pi.lib_source, lib_name, n.name, e.file, spelled: "`use {lib_name}::({n.name})`");
-            el::diag_error(e, -1, if qr != "" { qr } else { "Name '{n.name}' not found in library" });
+            el::diag_error(e, n.at, if qr != "" { qr } else { "Name '{n.name}' not found in library" });
           }
         }
       }
@@ -722,8 +768,8 @@ fn own_module_file(e: el::El, id: text, root: text) -> text {
   // a module of the package (X16).
   if root != "" {
     in_src = "{root}/src/{id}.loft";
-    here_dir = el::absolute(cur_dir);
-    tests = el::absolute("{root}/tests");
+    here_dir = el::place(cur_dir);
+    tests = el::place("{root}/tests");
     if here_dir == tests || starts_with(here_dir, "{tests}/") {
       cands = [in_src] + cands;
     } else {
@@ -731,13 +777,41 @@ fn own_module_file(e: el::El, id: text, root: text) -> text {
     }
   }
   // A file is never its own module (X12).
-  here = el::absolute(e.file);
+  here = el::place(e.file);
   for c in cands {
-    if exists(c) && el::absolute(c) != here {
+    if exists(c) && el::place(c) != here {
       return c;
     }
   }
   ""
+}
+
+// The file `id` was loaded from, or "".
+fn loaded_file(e: el::El, id: text) -> text {
+  src = el::get_source(e, id);
+  for sf in e.source_files {
+    if sf.source == src { return el::absolute(sf.name); }
+  }
+  ""
+}
+
+// loft#1849: the copy of `id` this program loads against the range the package of the file that
+// says `use` names for it: a copy that package excludes is refused, whichever `use` loaded it.
+fn loaded_copy_in_range(e: el::El, id: text, at: integer) {
+  range = declared_range(e.file, id);
+  copy = package_root(loaded_file(e, id));
+  version = if range == "" || copy == "" { "" } else { toml_unquote(toml_raw("{copy}/loft.toml", "[package]", 0, "version")) };
+  if version == "" || semver::satisfies(version, range) {
+    return;
+  }
+  key = "copy-out-of-range\t{e.file}\t{id}";
+  if e.ambiguity_reported.contains(key) {
+    return;
+  }
+  e.ambiguity_reported += [key];
+  name = toml_unquote(toml_raw("{package_root(e.file)}/loft.toml", "[package]", 0, "name"));
+  importer = if name != "" { name } else { e.file };
+  el::diag_error(e, at, "`{importer}` needs `{id} {range}`, and the copy of `{id}` this program loads ({copy}) is {version} — the two declarations disagree, so neither copy can stand in for the other");
 }
 
 // `Parser::module_name_clash` (loft#912, loft#949): `use <id>` here names a DIFFERENT file from
@@ -756,14 +830,8 @@ fn module_name_clash(e: el::El, id: text, root: text, at: integer) {
     return;
   }
   own_canonical = el::absolute(own);
-  src = el::get_source(e, id);
-  loaded = "";
-  for sf in e.source_files {
-    if sf.source == src && loaded == "" {
-      loaded = el::absolute(sf.name);
-    }
-  }
-  if loaded == "" || loaded == own_canonical {
+  loaded = loaded_file(e, id);
+  if loaded == "" || el::place(loaded) == el::place(own_canonical) {
     return;
   }
   own_root = package_root(own_canonical);
@@ -831,7 +899,7 @@ pub fn flag_lib_entry(e: el::El, id: text) -> text {
       }
     }
   }
-  for dir in (env_variable("LOFT_ELAB_LIB") ?? "").split(':') {
+  for dir in search_dirs("LOFT_ELAB_LIB") {
     if dir != "" {
       if exists("{dir}/{id}.loft") {
         return "{dir}/{id}.loft";
@@ -887,7 +955,7 @@ fn declared_path_dep_root(dir0: text, id: text) -> text {
   if rel == "" {
     return "";
   }
-  el::absolute("{root}/{rel}")
+  el::absolute(el::from_dir(root, rel))
 }
 
 fn lib_flag_overrides(e: el::El, id: text, used: text, cur_dir: text, use_end: integer) {
@@ -977,8 +1045,8 @@ pub fn library_road(e: el::El, id: text, use_end: integer = -1) -> Road {
   for l in shared {
     far += [manifest_entry_in(l, id)];
   }
-  if (env_variable("HOME") ?? "") != "" {
-    far += [manifest_entry_in("{env_variable("HOME") ?? ""}/.loft/lib", id)];
+  if user_home() != "" {
+    far += [manifest_entry_in("{user_home()}/.loft/lib", id)];
   }
   if cur_dir != "" {
     far += ["{cur_dir}/{id}.loft"];
@@ -1005,7 +1073,7 @@ fn first_open(candidates: vector<text>, id: text, root: text) -> text {
 
 // The directories an environment variable lists, separated as `PATH` is.
 pub fn search_dirs(name: text) -> vector<text> {
-  [for d in (env_variable(name) ?? "").split(':') if d != "" { d }]
+  el::directories(env_variable(name) ?? "", el::on_windows())
 }
 
 // `Parser::probe_cache_newest`: the newest copy the registry's cache holds that this loft can
@@ -1043,7 +1111,7 @@ fn cached_road(e: el::El, id: text) -> Road {
 // lock of the program's package, never beside a published library or for a script.
 fn registry_ask(e: el::El, id: text, range: text, line: text) -> el_ask_registry::Ask {
   root = package_root(e.file);
-  published = root != "" && starts_with("{el::absolute(root)}/", "{el::absolute(registry_dir())}/");
+  published = root != "" && starts_with("{el::place(root)}/", "{el::place(registry_dir())}/");
   lock = if published { "" } else { governing_lock(e) };
   prog = if e.entry != "" { e.entry } else { e.file };
   // (The tests of a published library are a project of its own, which has no lock.)
@@ -1103,14 +1171,14 @@ pub fn newest_cached(id: text, held: vector<text>, ranges: vector<text>, line: t
 // library declares, unless the project chose a version itself, by its lock or by a declaration
 // (a published library tested as its own project declares floors, not choices).
 fn library_line(e: el::El, id: text, own_range: text) -> text {
-  cache = "{el::absolute(registry_dir())}/";
+  cache = "{el::place(registry_dir())}/";
   root = package_root(e.file);
-  if own_range == "" || root == "" || !starts_with("{el::absolute(root)}/", cache) {
+  if own_range == "" || root == "" || !starts_with("{el::place(root)}/", cache) {
     return "";
   }
   prog = if e.entry != "" { e.entry } else { e.file };
   prog_root = package_root(prog);
-  released = prog_root != "" && starts_with("{el::absolute(prog_root)}/", cache);
+  released = prog_root != "" && starts_with("{el::place(prog_root)}/", cache);
   if governing_lock(e) != "" && (lock_pin_in_force(e, id) != "" || (!released && declared_range(prog, id) != "")) {
     return "";
   }
@@ -1132,7 +1200,7 @@ pub fn range_floor(range: text) -> text {
 
 // A library's file whose package asks for another loft: refused here, the one thing said about
 // it.  Said once, for a package read from more than one place.
-fn refused_by_its_floor(e: el::El, id: text, f: text) -> boolean {
+fn refused_by_its_floor(e: el::El, id: text, f: text, at: integer) -> boolean {
   root = package_root(f);
   if root == "" || root == package_root(e.file) {
     return false;
@@ -1145,9 +1213,9 @@ fn refused_by_its_floor(e: el::El, id: text, f: text) -> boolean {
   if said != "" && !e.ambiguity_reported.contains(said) {
     e.ambiguity_reported += [said];
     if why != "" {
-      el::diag_at_coded(e, diagnostics::DG_FATAL, "", -1, why);
+      el::diag_at_coded(e, diagnostics::DG_FATAL, "", at, why);
     } else {
-      el::diag_warn(e, "package-contract-drifted", -1, said);
+      el::diag_warn(e, "package-contract-drifted", at, said);
       diagnostics::fix_last(e.diags, "ask its author to republish `{id}` against contract {loft_version::CONTRACT}", "you depend on behaviour a contract bump could have changed", "package management · @F55");
     }
   }
@@ -1245,7 +1313,7 @@ fn heed_advisories(e: el::El, id: text, version: text, at: integer) {
 // file with no manifest above it, and for one of a published package.
 fn undeclared_registry_dep(e: el::El, id: text, at: integer) {
   root = package_root(e.file);
-  if root == "" || (env_variable("LOFT_NO_UNDECLARED_DEP") ?? "") != "" || starts_with("{el::absolute(root)}/", "{el::absolute(registry_dir())}/") {
+  if root == "" || (env_variable("LOFT_NO_UNDECLARED_DEP") ?? "") != "" || starts_with("{el::place(root)}/", "{el::place(registry_dir())}/") {
     return;
   }
   key = "undeclared-dependency\t{id}";
@@ -1264,7 +1332,7 @@ pub fn path_dep_entry(dir: text, id: text) -> text {
   if rel == "" {
     return "";
   }
-  pkg = "{dir}/{rel}";
+  pkg = el::from_dir(dir, rel);
   entry = toml_unquote(toml_raw("{pkg}/loft.toml", "[library]", 0, "entry"));
   file = if entry != "" { "{pkg}/{entry}" } else { "{pkg}/src/{id}.loft" };
   if exists(file) { file } else { "" }
@@ -1278,12 +1346,12 @@ fn shadowed(cand: text, id: text, root: text) -> boolean {
   if cand == "" || toml_raw("{root}/loft.toml", "[dependencies]", 0, id) == "" {
     return false;
   }
-  c = el::absolute(cand);
+  c = el::place(cand);
   rel = inline_field(toml_raw("{root}/loft.toml", "[dependencies]", 0, id), "path");
-  if rel != "" && starts_with(c, "{el::absolute("{root}/{rel}")}/") {
+  if rel != "" && starts_with(c, "{el::place(el::from_dir(root, rel))}/") {
     return false;
   }
-  starts_with(c, "{el::absolute(root)}/")
+  starts_with(c, "{el::place(root)}/")
 }
 
 // `Parser::find_sibling_file`: package `id` beside the package, `<parent>/<id>/src/<id>.loft`,
@@ -1310,7 +1378,7 @@ fn program_lib_dirs(e: el::El, prog: text) -> vector<text> {
       out += [d];
     }
   }
-  for d in (env_variable("LOFT_ELAB_LIB") ?? "").split(':') {
+  for d in search_dirs("LOFT_ELAB_LIB") {
     if d != "" && !out.contains(d) {
       out += [d];
     }
@@ -1349,8 +1417,12 @@ pub fn toml_keys(path: text, section: text) -> vector<text> {
 // `LOFT_HOME`, else `HOME` (`registry_index::cache_dir`'s home).
 pub fn home_dir() -> text {
   h = env_variable("LOFT_HOME") ?? "";
-  if h == "" { env_variable("HOME") ?? "." } else { h }
+  if h != "" { h } else if user_home() != "" { user_home() } else { "." }
 }
+
+// The directory of the user, "" where nothing says it.  (Windows names it by a variable of its own, and
+// Git's shell there by both.)
+fn user_home() -> text { env_variable("HOME") ?? env_variable("USERPROFILE") ?? "" }
 
 // The last name of a path.
 pub fn file_name_of(p: text) -> text {
@@ -1507,7 +1579,7 @@ fn tests_base_dir(dir: text) -> text {
 // library — or, when a library file of that name is there to load, the `@FR-F-Reach` (@C209) refusal
 // with its cure, in whatever order the program loads it.
 pub fn unknown_library(e: el::El, name: text, at: integer) {
-  el::diag_error(e, at, if lib_path(e, name) != "" { el_diag::reach_refusal(name) } else { "Unknown library '{name}'" });
+  el::diag_error(e, at, if lib_path(e, name) != "" { el_diag::qualifier_refusal(e, e.source, name) } else { "Unknown library '{name}'" });
 }
 
 // The file a `use` of `id` loads here, "" for none.

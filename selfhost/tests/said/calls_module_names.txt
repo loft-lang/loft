@@ -1,0 +1,379 @@
+=== a_bare_call_matching_two_modules_is_refused_not_guessed
+--- file ambig/cons/loft.toml
+[package]
+name = "cons"
+version = "0.1.0"
+
+[dependencies]
+dep = { path = "../dep" }
+--- file ambig/cons/src/catalogue.loft
+pub fn part_list() -> integer { 99 }
+--- file ambig/cons/src/main.loft
+use catalogue::*;
+use dep::*;
+fn main() { println("{part_list()}"); }
+--- file ambig/dep/loft.toml
+[package]
+name = "dep"
+version = "0.1.0"
+
+[library]
+entry = "src/dep.loft"
+--- file ambig/dep/src/catalogue.loft
+pub fn part_list() -> integer { 41 }
+--- file ambig/dep/src/dep.loft
+pub use catalogue::*;
+pub fn dep_answer() -> integer { part_list() + 1 }
+--- loft 3 @ambig/cons LOFT_NO_CACHE=1 --interpret src/main.loft
+error: `part_list` is declared by more than one module here — cons::catalogue::part_list and dep::catalogue::part_list. A package's own module is scoped to it and has no bare qualifier, so nothing here picks between them: alias yours (`use self::catalogue as m;` then `m::part_list`), or import the other one by name so only one `part_list` is in scope
+  --> ambig/cons/src/main.loft:3:35
+  |
+3 | fn main() { println("{part_list()}"); }
+  |                                   ^
+
+error: aborting due to 1 previous error
+--- or
+error: `part_list` is declared by more than one module here — cons::catalogue::part_list and dep::catalogue::part_list. A package's own module is scoped to it and has no bare qualifier, so nothing here picks between them: alias yours (`use self::catalogue as m;` then `m::part_list`), or import the other one by name so only one `part_list` is in scope
+  --> ambig/cons/src/main.loft:3:%%
+  |
+3 | fn main() { println("{part_list()}"); }
+%%^
+
+error: aborting due to 1 previous error
+--- file ambig2/cons/loft.toml
+[package]
+name = "cons"
+version = "0.1.0"
+
+[dependencies]
+dep = { path = "../dep" }
+--- file ambig2/cons/src/catalogue.loft
+pub fn part_list() -> integer { 99 }
+--- file ambig2/cons/src/main.loft
+use catalogue::*;
+use dep::*;
+fn main() { println("{part_list()}"); }
+--- file ambig2/dep/loft.toml
+[package]
+name = "dep"
+version = "0.1.0"
+
+[library]
+entry = "src/dep.loft"
+--- file ambig2/dep/src/catalogue.loft
+pub fn part_list() -> integer { 41 }
+--- file ambig2/dep/src/dep.loft
+pub use catalogue::*;
+pub fn dep_answer() -> integer { part_list() + 1 }
+--- loft 3 @ambig2/cons LOFT_NO_CACHE=1 --interpret src/main.loft
+error: `part_list` is declared by more than one module here — cons::catalogue::part_list and dep::catalogue::part_list. A package's own module is scoped to it and has no bare qualifier, so nothing here picks between them: alias yours (`use self::catalogue as m;` then `m::part_list`), or import the other one by name so only one `part_list` is in scope
+  --> ambig2/cons/src/main.loft:3:35
+  |
+3 | fn main() { println("{part_list()}"); }
+  |                                   ^
+
+error: aborting due to 1 previous error
+--- or
+error: `part_list` is declared by more than one module here — cons::catalogue::part_list and dep::catalogue::part_list. A package's own module is scoped to it and has no bare qualifier, so nothing here picks between them: alias yours (`use self::catalogue as m;` then `m::part_list`), or import the other one by name so only one `part_list` is in scope
+  --> ambig2/cons/src/main.loft:3:%%
+  |
+3 | fn main() { println("{part_list()}"); }
+%%^
+
+error: aborting due to 1 previous error
+=== a_dependency_answers_the_same_in_every_consumer
+--- file cons/loft.toml
+[package]
+name = "cons"
+version = "0.1.0"
+
+[dependencies]
+dep = { path = "../dep" }
+--- file cons/src/catalogue.loft
+pub fn con_list() -> integer { 99 }
+--- file cons/src/main.loft
+use catalogue::*;
+use dep::*;
+fn main() { println("dep={dep_answer()} cons={con_list()}"); }
+--- file dep/loft.toml
+[package]
+name = "dep"
+version = "0.1.0"
+
+[library]
+entry = "src/dep.loft"
+--- file dep/src/catalogue.loft
+pub fn part_list() -> integer { 41 }
+--- file dep/src/dep.loft
+pub use catalogue::*;
+pub fn dep_answer() -> integer { part_list() + 1 }
+--- loft 0 @cons LOFT_NO_CACHE=1 --interpret src/main.loft
+dep=42 cons=99
+=== the_clash_advice_outside_a_package_does_not_prescribe_self
+--- file dir_a/catalogue.loft
+pub fn a_only() -> integer { 1 }
+--- file dir_b/bare.loft
+use catalogue::*;
+fn main() { println("{b_only()}") }
+--- file dir_b/catalogue.loft
+pub fn b_only() -> integer { 2 }
+--- loft 3 --interpret --path <loft> --lib <d>/dir_a <d>/dir_b/bare.loft
+advice[module-name-shadowed]: module 'catalogue' is declared by two files — 'dir_b/catalogue.loft' and 'dir_a/catalogue.loft' — and a module's file name is shared across the whole dependency graph, so this `use` binds the second one. Rename one file and its `use` if you meant the other
+  --> dir_b/bare.loft:1:18
+  |
+1 | use catalogue::*;
+  |                  ^
+
+error[unknown-function]: Unknown function b_only — did you mean 'a_only'?
+  --> dir_b/bare.loft:2:23
+  |
+2 | fn main() { println("{b_only()}") }
+  |                       ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- or
+advice[module-name-shadowed]: module 'catalogue' is declared by two files — 'dir_b/catalogue.loft' and 'dir_a/catalogue.loft' — and a module's file name is shared across the whole dependency graph, so this `use` binds the second one. Rename one file and its `use` if you meant the other
+  --> dir_b/bare.loft:1:%%
+  |
+1 | use catalogue::*;
+%%^
+
+error[unknown-function]: Unknown function b_only — did you mean 'a_only'?
+  --> dir_b/bare.loft:2:%%
+  |
+2 | fn main() { println("{b_only()}") }
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+=== the_collision_no_longer_breaks_the_build
+--- file pkg_dep/loft.toml
+[package]
+name = "pkg_dep"
+version = "0.1.0"
+
+[library]
+entry = "src/pkg_dep.loft"
+--- file pkg_dep/src/catalogue.loft
+pub fn part_list() -> integer { 41 }
+--- file pkg_dep/src/pkg_dep.loft
+use catalogue::*;
+pub fn dep_answer() -> integer { part_list() + 1 }
+--- file pkg_top/loft.toml
+[package]
+name = "pkg_top"
+version = "0.1.0"
+
+[library]
+entry = "src/pkg_top.loft"
+
+[dependencies]
+pkg_dep = { path = "../pkg_dep" }
+--- file pkg_top/src/catalogue.loft
+pub fn top_unrelated() -> text { "x" }
+--- file pkg_top/src/pkg_top.loft
+use pkg_dep::*;
+pub fn top_answer() -> integer { dep_answer() }
+--- file pkg_top/tests/answer.loft
+use pkg_top::*;
+fn main() { assert(top_answer() == 42, "answer"); }
+--- loft 0 @pkg_top LOFT_NO_CACHE=1 test
+  ok    tests/answer.loft  (1 fn: main)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== two_packages_same_named_self_modules_both_stay_reachable
+--- file pkg_dep/loft.toml
+[package]
+name = "pkg_dep"
+version = "0.1.0"
+
+[library]
+entry = "src/pkg_dep.loft"
+--- file pkg_dep/src/catalogue.loft
+pub struct Row { pub n: integer, pub tag: text }
+pub fn make_row() -> Row { Row { n: 41, tag: "dep" } }
+--- file pkg_dep/src/pkg_dep.loft
+pub use self::catalogue::*;
+pub fn dep_answer() -> integer { make_row().n + 1 }
+pub fn dep_tag() -> text { make_row().tag }
+--- file pkg_top/loft.toml
+[package]
+name = "pkg_top"
+version = "0.1.0"
+
+[library]
+entry = "src/pkg_top.loft"
+
+[dependencies]
+pkg_dep = { path = "../pkg_dep" }
+--- file pkg_top/src/catalogue.loft
+pub struct Row { pub label: text, pub extra: float }
+pub fn make_row() -> Row { Row { label: "top", extra: 2.5 } }
+--- file pkg_top/src/pkg_top.loft
+pub use pkg_dep::*;
+use self::catalogue as m;
+pub fn top_answer() -> integer { dep_answer() }
+pub fn top_label() -> text { m::make_row().label }
+--- file pkg_top/tests/answer.loft
+use pkg_top::*;
+fn main() { println("dep_answer={top_answer()} dep_tag={dep_tag()} top_label={top_label()}"); }
+--- loft 0 @pkg_top LOFT_NO_AUTO_INSTALL=1 LOFT_NO_CACHE=1 test
+dep_answer=42 dep_tag=dep top_label=top
+  ok    tests/answer.loft  (1 fn: main)
+
+coverage: all 3 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== two_sibling_packages_keep_their_own_same_named_modules
+--- file ab/app/loft.toml
+[package]
+name = "app976"
+version = "0.1.0"
+
+[dependencies]
+pkg_a = { path = "../pkg_a" }
+pkg_b = { path = "../pkg_b" }
+--- file ab/app/src/main.loft
+pub use pkg_a::*;
+pub use pkg_b::*;
+fn main() { println("a={pkg_a::a_entry(1.0)} b={pkg_b::b_entry(1.0)}") }
+--- file ab/pkg_a/loft.toml
+[package]
+name = "pkg_a"
+version = "0.1.0"
+
+[library]
+entry = "src/pkg_a.loft"
+--- file ab/pkg_a/src/pkg_a.loft
+pub use skin::*;
+pub fn a_entry(v: float) -> float { skin_a_only(v) }
+--- file ab/pkg_a/src/skin.loft
+pub fn skin_a_only(v: float) -> float { v * 2.0 }
+--- file ab/pkg_b/loft.toml
+[package]
+name = "pkg_b"
+version = "0.1.0"
+
+[library]
+entry = "src/pkg_b.loft"
+--- file ab/pkg_b/src/pkg_b.loft
+pub use skin::*;
+pub fn b_entry(v: float) -> float { skin_b_only(v) }
+--- file ab/pkg_b/src/skin.loft
+pub fn skin_b_only(v: float) -> float { v + 10.0 }
+--- loft 0 @ab/app LOFT_NO_CACHE=1 --interpret src/main.loft
+a=2 b=11
+--- file ba/app/loft.toml
+[package]
+name = "app976"
+version = "0.1.0"
+
+[dependencies]
+pkg_a = { path = "../pkg_a" }
+pkg_b = { path = "../pkg_b" }
+--- file ba/app/src/main.loft
+pub use pkg_b::*;
+pub use pkg_a::*;
+fn main() { println("a={pkg_a::a_entry(1.0)} b={pkg_b::b_entry(1.0)}") }
+--- file ba/pkg_a/loft.toml
+[package]
+name = "pkg_a"
+version = "0.1.0"
+
+[library]
+entry = "src/pkg_a.loft"
+--- file ba/pkg_a/src/pkg_a.loft
+pub use skin::*;
+pub fn a_entry(v: float) -> float { skin_a_only(v) }
+--- file ba/pkg_a/src/skin.loft
+pub fn skin_a_only(v: float) -> float { v * 2.0 }
+--- file ba/pkg_b/loft.toml
+[package]
+name = "pkg_b"
+version = "0.1.0"
+
+[library]
+entry = "src/pkg_b.loft"
+--- file ba/pkg_b/src/pkg_b.loft
+pub use skin::*;
+pub fn b_entry(v: float) -> float { skin_b_only(v) }
+--- file ba/pkg_b/src/skin.loft
+pub fn skin_b_only(v: float) -> float { v + 10.0 }
+--- loft 0 @ba/app LOFT_NO_CACHE=1 --interpret src/main.loft
+a=2 b=11
+=== use_self_binds_the_packages_own_module_not_a_consumers
+--- file bare/pkg_dep/loft.toml
+[package]
+name = "pkg_dep"
+version = "0.1.0"
+
+[library]
+entry = "src/pkg_dep.loft"
+--- file bare/pkg_dep/src/catalogue.loft
+pub fn part_list() -> integer { 41 }
+--- file bare/pkg_dep/src/pkg_dep.loft
+use catalogue::*;
+pub fn dep_answer() -> integer { part_list() + 1 }
+--- file bare/pkg_top/loft.toml
+[package]
+name = "pkg_top"
+version = "0.1.0"
+
+[library]
+entry = "src/pkg_top.loft"
+
+[dependencies]
+pkg_dep = { path = "../pkg_dep" }
+--- file bare/pkg_top/src/catalogue.loft
+pub fn part_list() -> integer { 99 }
+--- file bare/pkg_top/src/pkg_top.loft
+use pkg_dep::*;
+pub fn top_answer() -> integer { dep_answer() }
+--- file bare/pkg_top/tests/answer.loft
+use pkg_top::*;
+fn main() { println("answer={top_answer()}"); }
+--- loft 0 @bare/pkg_top LOFT_NO_AUTO_INSTALL=1 LOFT_NO_CACHE=1 test
+answer=42
+  ok    tests/answer.loft  (1 fn: main)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- file self/pkg_dep/loft.toml
+[package]
+name = "pkg_dep"
+version = "0.1.0"
+
+[library]
+entry = "src/pkg_dep.loft"
+--- file self/pkg_dep/src/catalogue.loft
+pub fn part_list() -> integer { 41 }
+--- file self/pkg_dep/src/pkg_dep.loft
+pub use self::catalogue::*;
+pub fn dep_answer() -> integer { part_list() + 1 }
+--- file self/pkg_top/loft.toml
+[package]
+name = "pkg_top"
+version = "0.1.0"
+
+[library]
+entry = "src/pkg_top.loft"
+
+[dependencies]
+pkg_dep = { path = "../pkg_dep" }
+--- file self/pkg_top/src/catalogue.loft
+pub fn part_list() -> integer { 99 }
+--- file self/pkg_top/src/pkg_top.loft
+use pkg_dep::*;
+pub fn top_answer() -> integer { dep_answer() }
+--- file self/pkg_top/tests/answer.loft
+use pkg_top::*;
+fn main() { println("answer={top_answer()}"); }
+--- loft 0 @self/pkg_top LOFT_NO_AUTO_INSTALL=1 LOFT_NO_CACHE=1 test
+answer=42
+  ok    tests/answer.loft  (1 fn: main)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]

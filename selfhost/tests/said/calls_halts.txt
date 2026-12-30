@@ -1,0 +1,957 @@
+=== a_bound_leaves_a_shipped_build_as_the_unmarked_loop
+--- file ship-marked/p.loft
+fn main() {
+  n = 0;
+  #bound 3
+  while n < 4 { n += 1; }
+  println("{n}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_RELEASE_PASS_PROBE=1 --native-emit <d>/ship-marked/p.c <d>/ship-marked/p.loft
+warning[stale-loop-mark]: this `while` ends of its own (a counter stepped toward a fixed bound every round) and still says what ends it
+  --> ship-marked/p.loft:4:3
+  |
+4 |   while n < 4 { n += 1; }
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file ship-plain/p.loft
+fn main() {
+  n = 0;
+  
+  while n < 4 { n += 1; }
+  println("{n}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_RELEASE_PASS_PROBE=1 --native-emit <d>/ship-plain/p.c <d>/ship-plain/p.loft
+--- file dev-marked/p.loft
+fn main() {
+  n = 0;
+  #bound 3
+  while n < 4 { n += 1; }
+  println("{n}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-emit <d>/dev-marked/p.c <d>/dev-marked/p.loft
+warning[stale-loop-mark]: this `while` ends of its own (a counter stepped toward a fixed bound every round) and still says what ends it
+  --> dev-marked/p.loft:4:3
+  |
+4 |   while n < 4 { n += 1; }
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file dev-plain/p.loft
+fn main() {
+  n = 0;
+  
+  while n < 4 { n += 1; }
+  println("{n}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-emit <d>/dev-plain/p.c <d>/dev-plain/p.loft
+=== a_check_that_fails_in_a_worker_stops_the_program_on_both_backends
+--- file integer/p.loft
+fn chk(n: integer) -> integer { assert(n != 3, "three"); n }
+fn main() { v = [1, 2, 3, 4]; t = 0; for x in v par(r = chk(x), 4) { t += r; } println("sum {t}"); }
+--- loft 1 --interpret <d>/integer/p.loft
+error: assertion failed: three
+  --> p.loft:1:1
+  |
+1 | fn chk(n: integer) -> integer { assert(n != 3, "three"); n }
+  | ^
+--- file text/p.loft
+fn chk(n: integer) -> text { assert(n != 3, "three"); "{n}" }
+fn main() { v = [1, 2, 3, 4]; t = ""; for x in v par(r = chk(x), 4) { t += r; } println(t); }
+--- loft 1 --interpret <d>/text/p.loft
+error: assertion failed: three
+  --> p.loft:1:1
+  |
+1 | fn chk(n: integer) -> text { assert(n != 3, "three"); "{n}" }
+  | ^
+--- file record/p.loft
+struct R { n: integer }
+fn chk(n: integer) -> R { assert(n != 3, "three"); R { n: n } }
+fn main() { v = [1, 2, 3, 4]; t = 0; for x in v par(r = chk(x), 4) { t += r.n; } println("sum {t}"); }
+--- loft 1 --interpret <d>/record/p.loft
+error: assertion failed: three
+  --> p.loft:2:1
+  |
+2 | fn chk(n: integer) -> R { assert(n != 3, "three"); R { n: n } }
+  | ^
+--- file discard/p.loft
+fn chk(n: integer) -> integer { assert(n != 3, "three"); n }
+fn main() { v = [1, 2, 3, 4]; for x in v par(r = chk(x), 4) { } println("after"); }
+--- loft 1 --interpret <d>/discard/p.loft
+error: assertion failed: three
+  --> p.loft:1:1
+  |
+1 | fn chk(n: integer) -> integer { assert(n != 3, "three"); n }
+  | ^
+--- file arm/p.loft
+fn chk(n: integer) { assert(n != 3, "three"); }
+fn main() { parallel { chk(3); chk(4); } println("after"); }
+--- loft 1 --interpret <d>/arm/p.loft
+error: assertion failed: three
+  --> p.loft:1:1
+  |
+1 | fn chk(n: integer) { assert(n != 3, "three"); }
+  | ^
+--- file nested/p.loft
+fn chk(n: integer) -> integer { assert(n != 3, "three"); n }
+fn row(n: integer) -> integer { v = [n, n + 1]; t = 0; for x in v par(r = chk(x), 2) { t += r; } t }
+fn main() { v = [1, 3, 5]; t = 0; for x in v par(r = row(x), 3) { t += r; } println("sum {t}"); }
+--- loft 1 --interpret <d>/nested/p.loft
+error: assertion failed: three
+  --> p.loft:1:1
+  |
+1 | fn chk(n: integer) -> integer { assert(n != 3, "three"); n }
+  | ^
+--- file starter/p.loft
+fn chk(n: integer) -> integer { n }
+fn main() { v = [1, 2, 3, 4]; t = 0; for x in v par(r = chk(x), 4) { t += r; } assert(t != 10, "three"); println("sum {t}"); }
+--- loft 1 --interpret <d>/starter/p.loft
+error: assertion failed: three
+  --> p.loft:2:1
+  |
+2 | fn main() { v = [1, 2, 3, 4]; t = 0; for x in v par(r = chk(x), 4) { t += r; } assert(t != 10, "three"); println("sum {t}"); }
+  | ^
+--- file integer/p.loft
+fn chk(n: integer) -> integer { assert(n != 3, "three"); n }
+fn main() { v = [1, 2, 3, 4]; t = 0; for x in v par(r = chk(x), 4) { t += r; } println("sum {t}"); }
+--- loft 1 --native <d>/integer/p.loft
+error: assertion failed: three
+  --> p.loft:1:1
+  |
+1 | fn chk(n: integer) -> integer { assert(n != 3, "three"); n }
+  | ^
+--- file text/p.loft
+fn chk(n: integer) -> text { assert(n != 3, "three"); "{n}" }
+fn main() { v = [1, 2, 3, 4]; t = ""; for x in v par(r = chk(x), 4) { t += r; } println(t); }
+--- loft 1 --native <d>/text/p.loft
+error: assertion failed: three
+  --> p.loft:1:1
+  |
+1 | fn chk(n: integer) -> text { assert(n != 3, "three"); "{n}" }
+  | ^
+--- file record/p.loft
+struct R { n: integer }
+fn chk(n: integer) -> R { assert(n != 3, "three"); R { n: n } }
+fn main() { v = [1, 2, 3, 4]; t = 0; for x in v par(r = chk(x), 4) { t += r.n; } println("sum {t}"); }
+--- loft 1 --native <d>/record/p.loft
+error: assertion failed: three
+  --> p.loft:2:1
+  |
+2 | fn chk(n: integer) -> R { assert(n != 3, "three"); R { n: n } }
+  | ^
+--- file discard/p.loft
+fn chk(n: integer) -> integer { assert(n != 3, "three"); n }
+fn main() { v = [1, 2, 3, 4]; for x in v par(r = chk(x), 4) { } println("after"); }
+--- loft 1 --native <d>/discard/p.loft
+error: assertion failed: three
+  --> p.loft:1:1
+  |
+1 | fn chk(n: integer) -> integer { assert(n != 3, "three"); n }
+  | ^
+--- file arm/p.loft
+fn chk(n: integer) { assert(n != 3, "three"); }
+fn main() { parallel { chk(3); chk(4); } println("after"); }
+--- loft 1 --native <d>/arm/p.loft
+error: assertion failed: three
+  --> p.loft:1:1
+  |
+1 | fn chk(n: integer) { assert(n != 3, "three"); }
+  | ^
+--- file nested/p.loft
+fn chk(n: integer) -> integer { assert(n != 3, "three"); n }
+fn row(n: integer) -> integer { v = [n, n + 1]; t = 0; for x in v par(r = chk(x), 2) { t += r; } t }
+fn main() { v = [1, 3, 5]; t = 0; for x in v par(r = row(x), 3) { t += r; } println("sum {t}"); }
+--- loft 1 --native <d>/nested/p.loft
+error: assertion failed: three
+  --> p.loft:1:1
+  |
+1 | fn chk(n: integer) -> integer { assert(n != 3, "three"); n }
+  | ^
+--- file starter/p.loft
+fn chk(n: integer) -> integer { n }
+fn main() { v = [1, 2, 3, 4]; t = 0; for x in v par(r = chk(x), 4) { t += r; } assert(t != 10, "three"); println("sum {t}"); }
+--- loft 1 --native <d>/starter/p.loft
+error: assertion failed: three
+  --> p.loft:2:1
+  |
+2 | fn main() { v = [1, 2, 3, 4]; t = 0; for x in v par(r = chk(x), 4) { t += r; } assert(t != 10, "three"); println("sum {t}"); }
+  | ^
+=== a_halting_call_is_a_coalesce_default
+--- file i/p.loft
+fn version(s: text) -> integer? { if s == "" { return null; } 7 }
+fn main() {
+  a = version("x") ?? exit(3);
+  print("a={a} ");
+  t: text? = null;
+  if len(arguments()) > 0 { t = "set"; }
+  u = t ?? panic("no t");
+  print("u={u} ");
+  b = version("") ?? exit(5);
+  println("AFTER {b}");
+}
+--- loft 5 --interpret <d>/i/p.loft x
+a=7 u=set 
+--- file pi/p.loft
+fn version(s: text) -> integer? { if s == "" { return null; } 7 }
+fn main() {
+  a = version("x") ?? exit(3);
+  print("a={a} ");
+  t: text? = null;
+  if len(arguments()) > 0 { t = "set"; }
+  u = t ?? panic("no t");
+  print("u={u} ");
+  b = version("") ?? exit(5);
+  println("AFTER {b}");
+}
+--- loft 1 --interpret <d>/pi/p.loft
+a=7 
+error: panic: no t
+  --> p.loft:7:1
+  |
+7 |   u = t ?? panic("no t");
+  | ^
+--- file n/p.loft
+fn version(s: text) -> integer? { if s == "" { return null; } 7 }
+fn main() {
+  a = version("x") ?? exit(3);
+  print("a={a} ");
+  t: text? = null;
+  if len(arguments()) > 0 { t = "set"; }
+  u = t ?? panic("no t");
+  print("u={u} ");
+  b = version("") ?? exit(5);
+  println("AFTER {b}");
+}
+--- loft 5 --native <d>/n/p.loft x
+a=7 u=set 
+--- file pn/p.loft
+fn version(s: text) -> integer? { if s == "" { return null; } 7 }
+fn main() {
+  a = version("x") ?? exit(3);
+  print("a={a} ");
+  t: text? = null;
+  if len(arguments()) > 0 { t = "set"; }
+  u = t ?? panic("no t");
+  print("u={u} ");
+  b = version("") ?? exit(5);
+  println("AFTER {b}");
+}
+--- loft 1 --native <d>/pn/p.loft
+a=7 
+error: panic: no t
+  --> p.loft:7:1
+  |
+7 |   u = t ?? panic("no t");
+  | ^
+=== a_shipped_build_carries_no_assertion
+--- file ship-with/p.loft
+struct P { x: integer }
+struct Q { n: integer assert(n > 0, "n must be positive") }
+fn mk(n: integer) -> P { P { x: n } }
+fn check_all(v: vector<integer>) {
+  for e in v {
+    assert(e > 0, "element {e}");
+  }
+  assert_eq(len(v), 2, "len");
+}
+fn main() {
+  a = 3;
+  v = [1, 2];
+  q = Q { n: 3 };
+  q.n = 5;
+  assert(a == 3, "plain");
+  assert(a == 3, "message {a}");
+  assert(mk(a).x == 3, "call");
+  assert("{a}-{len(v)}" == "3-2", "text");
+  assert_eq(a + 1, 4, "eq");
+  assert_ne(a, 4, "ne");
+  check_all(v);
+  println("{a} {q.n} {len(v)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_RELEASE_PASS_PROBE=1 --native-emit <d>/ship-with/p.c <d>/ship-with/p.loft
+--- file ship-without/p.loft
+struct P { x: integer }
+struct Q { n: integer }
+fn mk(n: integer) -> P { P { x: n } }
+fn check_all(v: vector<integer>) {
+  for e in v {
+
+  }
+
+}
+fn main() {
+  a = 3;
+  v = [1, 2];
+  q = Q { n: 3 };
+  q.n = 5;
+
+
+
+
+
+
+
+  println("{a} {q.n} {len(v)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_RELEASE_PASS_PROBE=1 --native-emit <d>/ship-without/p.c <d>/ship-without/p.loft
+warning[never-read]: Variable e is never read
+  --> ship-without/p.loft:5:15
+  |
+5 |   for e in v {
+  |               ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file dev-with/p.loft
+struct P { x: integer }
+struct Q { n: integer assert(n > 0, "n must be positive") }
+fn mk(n: integer) -> P { P { x: n } }
+fn check_all(v: vector<integer>) {
+  for e in v {
+    assert(e > 0, "element {e}");
+  }
+  assert_eq(len(v), 2, "len");
+}
+fn main() {
+  a = 3;
+  v = [1, 2];
+  q = Q { n: 3 };
+  q.n = 5;
+  assert(a == 3, "plain");
+  assert(a == 3, "message {a}");
+  assert(mk(a).x == 3, "call");
+  assert("{a}-{len(v)}" == "3-2", "text");
+  assert_eq(a + 1, 4, "eq");
+  assert_ne(a, 4, "ne");
+  check_all(v);
+  println("{a} {q.n} {len(v)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-emit <d>/dev-with/p.c <d>/dev-with/p.loft
+--- file dev-without/p.loft
+struct P { x: integer }
+struct Q { n: integer }
+fn mk(n: integer) -> P { P { x: n } }
+fn check_all(v: vector<integer>) {
+  for e in v {
+
+  }
+
+}
+fn main() {
+  a = 3;
+  v = [1, 2];
+  q = Q { n: 3 };
+  q.n = 5;
+
+
+
+
+
+
+
+  println("{a} {q.n} {len(v)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-emit <d>/dev-without/p.c <d>/dev-without/p.loft
+warning[never-read]: Variable e is never read
+  --> dev-without/p.loft:5:15
+  |
+5 |   for e in v {
+  |               ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_shipped_build_keeps_the_effect_of_an_assertion
+--- file ship/p.loft
+fn costly(n: integer) -> boolean { println("costly ran"); n >= 0 }
+fn pop(v: &vector<integer>) -> integer { r = v[len(v) - 1] ?? 0; v.remove(len(v) - 1); r }
+fn main() {
+  n = 5;
+  assert(costly(n), "effect");
+  assert(n == 5, "pure");
+  v = [7, 8];
+  assert_eq(pop(v), 9, "popped");
+  println("{len(v)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_RELEASE_PASS_PROBE=1 --native-emit <d>/ship/p.c <d>/ship/p.loft
+=== a_shipped_build_pays_nothing_for_a_loop_marker
+--- file ship-with/p.loft
+fn rounds(v: vector<integer>) -> integer { len(v) + 1 }
+fn left(v: vector<integer>, i: integer) -> integer { len(v) - i }
+fn loud(n: integer) -> integer { println("measured"); n }
+fn main() {
+  v = [4, 5, 6];
+  i = 0;
+  s = 0;
+  #bound rounds(v)
+  while i < len(v) { s += v[i]; i += 1; }
+  j = 0;
+  #decreases left(v, j)
+  while j < len(v) { s += v[j]; j += 1; }
+  k = 0;
+  #ends "k reaches the vector's end"
+  while k < len(v) { s += v[k]; k += 1; }
+  println("{s}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_RELEASE_PASS_PROBE=1 --native-emit <d>/ship-with/p.c <d>/ship-with/p.loft
+--- file ship-without/p.loft
+fn rounds(v: vector<integer>) -> integer { len(v) + 1 }
+fn left(v: vector<integer>, i: integer) -> integer { len(v) - i }
+fn loud(n: integer) -> integer { println("measured"); n }
+fn main() {
+  v = [4, 5, 6];
+  i = 0;
+  s = 0;
+
+  while i < len(v) { s += v[i]; i += 1; }
+  j = 0;
+
+  while j < len(v) { s += v[j]; j += 1; }
+  k = 0;
+
+  while k < len(v) { s += v[k]; k += 1; }
+  println("{s}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_RELEASE_PASS_PROBE=1 --native-emit <d>/ship-without/p.c <d>/ship-without/p.loft
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> ship-without/p.loft:9:3
+  |
+9 |   while i < len(v) { s += v[i]; i += 1; }
+  |   ^
+
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> ship-without/p.loft:12:3
+   |
+12 |   while j < len(v) { s += v[j]; j += 1; }
+   |   ^
+
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> ship-without/p.loft:15:3
+   |
+15 |   while k < len(v) { s += v[k]; k += 1; }
+   |   ^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+--- file dev-with/p.loft
+fn rounds(v: vector<integer>) -> integer { len(v) + 1 }
+fn left(v: vector<integer>, i: integer) -> integer { len(v) - i }
+fn loud(n: integer) -> integer { println("measured"); n }
+fn main() {
+  v = [4, 5, 6];
+  i = 0;
+  s = 0;
+  #bound rounds(v)
+  while i < len(v) { s += v[i]; i += 1; }
+  j = 0;
+  #decreases left(v, j)
+  while j < len(v) { s += v[j]; j += 1; }
+  k = 0;
+  #ends "k reaches the vector's end"
+  while k < len(v) { s += v[k]; k += 1; }
+  println("{s}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-emit <d>/dev-with/p.c <d>/dev-with/p.loft
+--- file dev-without/p.loft
+fn rounds(v: vector<integer>) -> integer { len(v) + 1 }
+fn left(v: vector<integer>, i: integer) -> integer { len(v) - i }
+fn loud(n: integer) -> integer { println("measured"); n }
+fn main() {
+  v = [4, 5, 6];
+  i = 0;
+  s = 0;
+
+  while i < len(v) { s += v[i]; i += 1; }
+  j = 0;
+
+  while j < len(v) { s += v[j]; j += 1; }
+  k = 0;
+
+  while k < len(v) { s += v[k]; k += 1; }
+  println("{s}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-emit <d>/dev-without/p.c <d>/dev-without/p.loft
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> dev-without/p.loft:9:3
+  |
+9 |   while i < len(v) { s += v[i]; i += 1; }
+  |   ^
+
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> dev-without/p.loft:12:3
+   |
+12 |   while j < len(v) { s += v[j]; j += 1; }
+   |   ^
+
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> dev-without/p.loft:15:3
+   |
+15 |   while k < len(v) { s += v[k]; k += 1; }
+   |   ^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+--- file ship-effect/p.loft
+fn rounds(v: vector<integer>) -> integer { len(v) + 1 }
+fn left(v: vector<integer>, i: integer) -> integer { len(v) - i }
+fn loud(n: integer) -> integer { println("measured"); n }
+fn main() {
+  v = [4, 5, 6];
+  i = 0;
+  s = 0;
+  #bound rounds(v)
+  while i < len(v) { s += v[i]; i += 1; }
+  j = 0;
+  #decreases loud(left(v, j))
+  while j < len(v) { s += v[j]; j += 1; }
+  k = 0;
+  #ends "k reaches the vector's end"
+  while k < len(v) { s += v[k]; k += 1; }
+  println("{s}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_RELEASE_PASS_PROBE=1 --native-emit <d>/ship-effect/p.c <d>/ship-effect/p.loft
+=== a_store_freed_twice_stops_development_and_is_logged_in_production_on_both_backends
+--- file pi_false/log.conf
+[log]
+file = log.txt
+level = info
+production = false
+--- file pi_false/p.loft
+fn run() -> integer {
+  count = 0;
+  v = [1, 2];
+  f = fn() -> integer { count += 1; v += [count]; len(v) };
+  a = f();
+  b = f();
+  a + b
+}
+fn main() {
+  println("got {run()}");
+  println("after");
+}
+--- loft 1 @pi_false LOFT_NO_FNREF_STAND_DOWN=1 --interpret <d>/pi_false/p.loft
+error: a store was freed twice: store #4 freed pc=11772, freed again pc=11782; LOFT_REFREE_FAILS=1 names the line and variable of each free (a defect in the loft compiler; please report it)
+  in fn run() ← called from
+        fn main()
+--- file pi_true/log.conf
+[log]
+file = log.txt
+level = info
+production = true
+--- file pi_true/p.loft
+fn run() -> integer {
+  count = 0;
+  v = [1, 2];
+  f = fn() -> integer { count += 1; v += [count]; len(v) };
+  a = f();
+  b = f();
+  a + b
+}
+fn main() {
+  println("got {run()}");
+  println("after");
+}
+--- loft 1 @pi_true LOFT_NO_FNREF_STAND_DOWN=1 --interpret <d>/pi_true/p.loft
+got 7
+after
+--- file pn_false/log.conf
+[log]
+file = log.txt
+level = info
+production = false
+--- file pn_false/p.loft
+fn run() -> integer {
+  count = 0;
+  v = [1, 2];
+  f = fn() -> integer { count += 1; v += [count]; len(v) };
+  a = f();
+  b = f();
+  a + b
+}
+fn main() {
+  println("got {run()}");
+  println("after");
+}
+--- loft 1 @pn_false LOFT_NO_FNREF_STAND_DOWN=1 --native <d>/pn_false/p.loft
+error: a store was freed twice: store #2; LOFT_REFREE_FAILS=1 names the line of each free (a defect in the loft compiler; please report it)
+--- file pn_true/log.conf
+[log]
+file = log.txt
+level = info
+production = true
+--- file pn_true/p.loft
+fn run() -> integer {
+  count = 0;
+  v = [1, 2];
+  f = fn() -> integer { count += 1; v += [count]; len(v) };
+  a = f();
+  b = f();
+  a + b
+}
+fn main() {
+  println("got {run()}");
+  println("after");
+}
+--- loft 1 @pn_true LOFT_NO_FNREF_STAND_DOWN=1 --native <d>/pn_true/p.loft
+got 7
+after
+--- holds pn_true/log.txt
+%% FATAL  :0  [store_freed_twice] a store was freed twice: store #2; LOFT_REFREE_FAILS=1 names the line of each free (a defect in the loft compiler; please report it)
+=== a_write_to_a_user_locked_store_is_a_loft_fault_on_both_backends
+--- file li/p.loft
+struct C { val: integer }
+fn main() {
+  println("before");
+  d = C { val: 5 };
+  expose(1, d);
+  d.val = 99;
+  println("AFTER-WRITE");
+}
+--- loft 1 --interpret <d>/li/p.loft
+before
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 5) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> li/p.loft:6
+  |
+6 |   d.val = 99;
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+error: write to a value exposed to the host — it is read-only until `release(tag, value)`; release it first, or write a copy (`w = v`)
+--- file lv/p.loft
+struct C { val: integer }
+fn main() {
+  println("before");
+  d = C { val: 5 };
+  expose(1, d);
+  d.val = 99;
+  println("AFTER-WRITE");
+}
+--- loft 0 --emit-c <d>/lv/p.c <d>/lv/p.loft
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 5) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> lv/p.loft:6
+  |
+6 |   d.val = 99;
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== exit_ends_the_program_with_its_code_silently_on_both_backends
+--- file 3i/p.loft
+struct Acc { n: integer }
+fn step(self: Acc, i: integer) {
+  self.n += i;
+  if self.n > 5 { print("stopping at {i}"); exit(arguments()[0] as integer ?? 1); }
+}
+fn main() {
+  a = Acc { n: 0 };
+  for i in 1..100 { a.step(i); }
+  println("AFTER-EXIT");
+}
+--- loft 3 --interpret <d>/3i/p.loft 3
+stopping at 3
+--- file 3n/p.loft
+struct Acc { n: integer }
+fn step(self: Acc, i: integer) {
+  self.n += i;
+  if self.n > 5 { print("stopping at {i}"); exit(arguments()[0] as integer ?? 1); }
+}
+fn main() {
+  a = Acc { n: 0 };
+  for i in 1..100 { a.step(i); }
+  println("AFTER-EXIT");
+}
+--- loft 3 --native <d>/3n/p.loft 3
+stopping at 3
+--- file 0i/p.loft
+struct Acc { n: integer }
+fn step(self: Acc, i: integer) {
+  self.n += i;
+  if self.n > 5 { print("stopping at {i}"); exit(arguments()[0] as integer ?? 1); }
+}
+fn main() {
+  a = Acc { n: 0 };
+  for i in 1..100 { a.step(i); }
+  println("AFTER-EXIT");
+}
+--- loft 0 --interpret <d>/0i/p.loft 0
+stopping at 3
+--- file 0n/p.loft
+struct Acc { n: integer }
+fn step(self: Acc, i: integer) {
+  self.n += i;
+  if self.n > 5 { print("stopping at {i}"); exit(arguments()[0] as integer ?? 1); }
+}
+fn main() {
+  a = Acc { n: 0 };
+  for i in 1..100 { a.step(i); }
+  println("AFTER-EXIT");
+}
+--- loft 0 --native <d>/0n/p.loft 0
+stopping at 3
+--- file 300i/p.loft
+struct Acc { n: integer }
+fn step(self: Acc, i: integer) {
+  self.n += i;
+  if self.n > 5 { print("stopping at {i}"); exit(arguments()[0] as integer ?? 1); }
+}
+fn main() {
+  a = Acc { n: 0 };
+  for i in 1..100 { a.step(i); }
+  println("AFTER-EXIT");
+}
+--- loft 44 --interpret <d>/300i/p.loft 300
+stopping at 3
+--- file 300n/p.loft
+struct Acc { n: integer }
+fn step(self: Acc, i: integer) {
+  self.n += i;
+  if self.n > 5 { print("stopping at {i}"); exit(arguments()[0] as integer ?? 1); }
+}
+fn main() {
+  a = Acc { n: 0 };
+  for i in 1..100 { a.step(i); }
+  println("AFTER-EXIT");
+}
+--- loft 44 --native <d>/300n/p.loft 300
+stopping at 3
+--- file -1i/p.loft
+struct Acc { n: integer }
+fn step(self: Acc, i: integer) {
+  self.n += i;
+  if self.n > 5 { print("stopping at {i}"); exit(arguments()[0] as integer ?? 1); }
+}
+fn main() {
+  a = Acc { n: 0 };
+  for i in 1..100 { a.step(i); }
+  println("AFTER-EXIT");
+}
+--- loft 255 --interpret <d>/-1i/p.loft -1
+stopping at 3
+--- file -1n/p.loft
+struct Acc { n: integer }
+fn step(self: Acc, i: integer) {
+  self.n += i;
+  if self.n > 5 { print("stopping at {i}"); exit(arguments()[0] as integer ?? 1); }
+}
+fn main() {
+  a = Acc { n: 0 };
+  for i in 1..100 { a.step(i); }
+  println("AFTER-EXIT");
+}
+--- loft 255 --native <d>/-1n/p.loft -1
+stopping at 3
+=== production_mode_logs_and_continues_on_both_backends
+--- file panic_pi/log.conf
+[log]
+file = log.txt
+level = info
+production = true
+--- file panic_pi/p.loft
+fn main() {
+  println("BEFORE");
+  panic("boom");
+  println("AFTER");
+}
+--- loft 1 @panic_pi --interpret <d>/panic_pi/p.loft
+BEFORE
+AFTER
+--- holds panic_pi/log.txt
+%% FATAL  p.loft:3  [user_panic] panic: boom
+--- file panic_pn/log.conf
+[log]
+file = log.txt
+level = info
+production = true
+--- file panic_pn/p.loft
+fn main() {
+  println("BEFORE");
+  panic("boom");
+  println("AFTER");
+}
+--- loft 1 @panic_pn --native <d>/panic_pn/p.loft
+BEFORE
+AFTER
+--- holds panic_pn/log.txt
+%% FATAL  p.loft:3  [user_panic] panic: boom
+--- file assert_pi/log.conf
+[log]
+file = log.txt
+level = info
+production = true
+--- file assert_pi/p.loft
+fn main() {
+  println("BEFORE");
+  assert(1 == 2, "bad");
+  println("AFTER");
+}
+--- loft 1 @assert_pi --interpret <d>/assert_pi/p.loft
+BEFORE
+AFTER
+--- holds assert_pi/log.txt
+%% ERROR  p.loft:3  [assertion_failed] assertion failed: bad
+--- file assert_pn/log.conf
+[log]
+file = log.txt
+level = info
+production = true
+--- file assert_pn/p.loft
+fn main() {
+  println("BEFORE");
+  assert(1 == 2, "bad");
+  println("AFTER");
+}
+--- loft 1 @assert_pn --native <d>/assert_pn/p.loft
+BEFORE
+AFTER
+--- holds assert_pn/log.txt
+%% ERROR  p.loft:3  [assertion_failed] assertion failed: bad
+--- file assert-narrowed_pi/log.conf
+[log]
+file = log.txt
+level = info
+production = true
+--- file assert-narrowed_pi/p.loft
+fn shout(s: text) -> text { if s == null { "absent" } else { "{s}!" } }
+fn greet(name: text?) -> text {
+  assert(name != null, "a name");
+  shout(name)
+}
+fn main() {
+  println(greet(null));
+  println("AFTER");
+}
+--- loft 1 @assert-narrowed_pi --interpret <d>/assert-narrowed_pi/p.loft
+absent
+AFTER
+--- holds assert-narrowed_pi/log.txt
+%% ERROR  p.loft:3  [assertion_failed] assertion failed: a name
+--- file assert-narrowed_pn/log.conf
+[log]
+file = log.txt
+level = info
+production = true
+--- file assert-narrowed_pn/p.loft
+fn shout(s: text) -> text { if s == null { "absent" } else { "{s}!" } }
+fn greet(name: text?) -> text {
+  assert(name != null, "a name");
+  shout(name)
+}
+fn main() {
+  println(greet(null));
+  println("AFTER");
+}
+--- loft 1 @assert-narrowed_pn --native <d>/assert-narrowed_pn/p.loft
+absent
+AFTER
+--- holds assert-narrowed_pn/log.txt
+%% ERROR  p.loft:3  [assertion_failed] assertion failed: a name
+--- file bound_pi/log.conf
+[log]
+file = log.txt
+level = info
+production = true
+--- file bound_pi/p.loft
+fn main() {
+  n = 0;
+  #bound 2
+  while n < 4 { n += 1; }
+  println("AFTER {n}");
+}
+--- loft 1 @bound_pi --interpret <d>/bound_pi/p.loft
+AFTER 4
+warning[stale-loop-mark]: this `while` ends of its own (a counter stepped toward a fixed bound every round) and still says what ends it
+  --> bound_pi/p.loft:4:3
+  |
+4 |   while n < 4 { n += 1; }
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- holds bound_pi/log.txt
+%% ERROR  p.loft:4  [assertion_failed] assertion failed: this loop ran past its `#bound`
+%% ERROR  p.loft:4  [assertion_failed] assertion failed: this loop ran past its `#bound`
+--- file bound_pn/log.conf
+[log]
+file = log.txt
+level = info
+production = true
+--- file bound_pn/p.loft
+fn main() {
+  n = 0;
+  #bound 2
+  while n < 4 { n += 1; }
+  println("AFTER {n}");
+}
+--- loft 1 @bound_pn --native <d>/bound_pn/p.loft
+AFTER 4
+warning[stale-loop-mark]: this `while` ends of its own (a counter stepped toward a fixed bound every round) and still says what ends it
+  --> bound_pn/p.loft:4:3
+  |
+4 |   while n < 4 { n += 1; }
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- holds bound_pn/log.txt
+%% ERROR  p.loft:4  [assertion_failed] assertion failed: this loop ran past its `#bound`
+%% ERROR  p.loft:4  [assertion_failed] assertion failed: this loop ran past its `#bound`
+--- file decreases_pi/log.conf
+[log]
+file = log.txt
+level = info
+production = true
+--- file decreases_pi/p.loft
+fn main() {
+  v = [1, 2, 3];
+  i = 0;
+  #decreases len(v) - i
+  while i < len(v) {
+    if v[i] == 2 { v[i] = 0; } else { i += 1; }
+  }
+  println("AFTER {i}");
+}
+--- loft 1 @decreases_pi --interpret <d>/decreases_pi/p.loft
+AFTER 3
+--- holds decreases_pi/log.txt
+%% ERROR  p.loft:5  [assertion_failed] assertion failed: this loop's `#decreases` measure did not fall
+--- file decreases_pn/log.conf
+[log]
+file = log.txt
+level = info
+production = true
+--- file decreases_pn/p.loft
+fn main() {
+  v = [1, 2, 3];
+  i = 0;
+  #decreases len(v) - i
+  while i < len(v) {
+    if v[i] == 2 { v[i] = 0; } else { i += 1; }
+  }
+  println("AFTER {i}");
+}
+--- loft 1 @decreases_pn --native <d>/decreases_pn/p.loft
+AFTER 3
+--- holds decreases_pn/log.txt
+%% ERROR  p.loft:5  [assertion_failed] assertion failed: this loop's `#decreases` measure did not fall
+--- file present_pi/log.conf
+[log]
+file = log.txt
+level = info
+production = true
+--- file present_pi/p.loft
+fn pick(n: integer) -> integer? { if n == 1 { 5 } else { null } }
+fn main() {
+  d = pick(0)!;
+  println("AFTER {d}");
+}
+--- loft 1 @present_pi --interpret <d>/present_pi/p.loft
+AFTER null
+--- holds present_pi/log.txt
+%% FATAL  p.loft:3  [user_panic] panic: pick(0) is null
+--- file present_pn/log.conf
+[log]
+file = log.txt
+level = info
+production = true
+--- file present_pn/p.loft
+fn pick(n: integer) -> integer? { if n == 1 { 5 } else { null } }
+fn main() {
+  d = pick(0)!;
+  println("AFTER {d}");
+}
+--- loft 1 @present_pn --native <d>/present_pn/p.loft
+AFTER null
+--- holds present_pn/log.txt
+%% FATAL  p.loft:3  [user_panic] panic: pick(0) is null

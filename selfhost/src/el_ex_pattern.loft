@@ -1131,7 +1131,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
   }
   read = ir::NdNull;
   proj_rec = proj != null && (struct_ref(e, proj!.ft) >= 0 || el_convert::struct_enum(proj!.ft));
-  proj_vec = proj != null && proj!.ft is TyVector;
+  proj_vec = proj != null && el_types::base(proj!.ft) is TyVector;
   if proj == null {
     // (A plain struct's element is the slot itself, read through no field; a type variable's
     // stays bare at its stride marker for monomorph to wrap.)
@@ -1150,7 +1150,8 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
       }
       el_schema::make_vector_def(e, el_types::without_deps(proj!.ft), pnm, el::pos_at(e, fa), false);
     }
-    if fr == null || !(el_convert::plain_scalar(proj!.ft) || proj!.ft is TyText || proj_rec || proj_vec) {
+    pbase = el_types::base(proj!.ft);
+    if fr == null || !(el_convert::plain_scalar(pbase) || el_convert::plain_enum(pbase) || pbase is TyText || proj_rec || proj_vec) {
       el::refuse(e, "a projected repetition field of this type: {type_kind(proj!.ft)}");
       return null;
     }
@@ -1204,7 +1205,7 @@ pub fn slice_vector(e: el::El, vars: el_vars::Vars, sv: integer, elm: ir::TypeT,
     el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
     init
   ] };
-  if vt_inner is TyText {
+  if el_types::base(vt_inner) is TyText {
     ops += [el_ir::v_set(fv, ir::NdText { s: "" })];
   }
   ops += [el_ir::v_loop(body, "Slice materialise")];
@@ -1639,9 +1640,9 @@ pub fn variant_arm(e: el::El, vars: el_vars::Vars, pats: vector<integer>, sd: in
                   // root where the subject is read in place (`match_borrow_source`).
                   sroot = el_ex_match::match_borrow_source(e, vars, subj);
                   ft = el_types::with_deps(ft, if sroot >= 0 { [sroot] } else { [] });
-                } else if ft is TyText {
+                } else if el_types::base(ft) is TyText {
                   ft = el_types::without_deps(ft);
-                } else if keyed_kind(ft) && !(ft is TyOptional) {
+                } else if keyed_kind(el_types::base(ft)) {
                   // (A keyed field binds as the collection the field holds, read in place — a view
                   // the binding never frees, its type borrowing nothing.)
                   ft = el_types::without_deps(ft);
@@ -2261,6 +2262,10 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
         return null;
       }
       lit = pattern_literal(e, vars, le!);
+      if !e.first_pass && !(lit.tp is TyNull) && el_convert::apart(e, lit.tp, st) {
+        el::diag_error(e, el_ex_null::node_start(e, le!), "cannot match {el_convert::source_type_name(e, st)} against pattern of type {el_convert::source_type_name(e, lit.tp)}");
+        return ir::NdBoolean { b: false };
+      }
       r = call_op(e, vars, "==", [ir::NdVar { n: v }, lit.code], [st, st]);
       if el_types::is_unknown(r.tp) {
         return null;

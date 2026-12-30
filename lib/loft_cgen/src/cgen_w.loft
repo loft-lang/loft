@@ -310,6 +310,10 @@ pub struct W {
   // The first construct this writer does not carry; "" while everything was.
   why: text,
   cur_line: integer,
+  // The loft line the statements being written belong to in a unit that marks them (`#line`), 0
+  // before the first and in every other unit; its file as a C string.
+  marked_line: integer = 0,
+  marked_file: text = "",
   // The site a located value reports at (`span_site`): its file as a C string, "" for none.
   span_file: text,
   span_line: integer,
@@ -1233,6 +1237,8 @@ fn c_long(n: integer?) -> text {
 }
 
 fn line(w: W, ind: integer, s: text) {
+  // Every C line of a statement is its loft line's: one marker would number the lines after it onward.
+  if w.marked_line != 0 { w.lines += ["#line {w.marked_line} {w.marked_file}\n"]; }
   pad = if ind == 0 { "" } else if ind == 1 { "    " } else if ind == 2 { "        " } else if ind == 3 { "            " } else if ind == 4 { "                " } else {
     p = "";
     for _ in 0..ind {

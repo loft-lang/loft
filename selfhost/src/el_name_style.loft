@@ -1,0 +1,87 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I58 — the naming conventions LOFT.md calls enforced: a function and a parameter in lower case, a type
+// variable, an enum, an enum's value, an interface and a type's second name in camel case, a constant in
+// upper case.  Asked of each item of each file the program is made of, a library's too.
+
+use el;
+use syntax;
+use diagnostics;
+
+// Each complaint stands after the token that follows the name, where the parser's peek is once it has the name.
+fn refuse(e: el::El, at: integer, name: text, said: text) {
+  el::diag_past(e, diagnostics::DG_ERROR, "", el::name_tok(e, at, name) + 1, said);
+}
+
+pub fn is_lower(name: text) -> boolean {
+  for c in name { if c >= 'A' && c <= 'Z' { return false; } }
+  true
+}
+
+// No lower-case letter first, and no `_` anywhere.
+pub fn is_camel(name: text) -> boolean {
+  if len(name) == 0 || (name[0] >= 'a' && name[0] <= 'z') { return false; }
+  for c in name { if c == '_' { return false; } }
+  true
+}
+
+fn is_upper(name: text) -> boolean {
+  for c in name { if c >= 'a' && c <= 'z' { return false; } }
+  true
+}
+
+// The parameters of a function or of a `fn(…)` lambda.
+pub fn check_params(e: el::El, params: const vector<integer>) {
+  for p in params {
+    match e.p.nodes[p]! {
+      SParam { at, name } => if !is_lower(name) { refuse(e, at, name, "Expect function attributes to be in lower case style"); },
+      _ => {}
+    }
+  }
+}
+
+pub fn check(e: el::El, item: integer) {
+  if e.default || e.first_pass { return; }
+  match e.p.nodes[item]! {
+    SFn { at, is_op, name, tvars, params } => {
+      // (A name written for an operator is told what to write: `el_op_def::refuse_op_named_function`.)
+      if !is_op && !is_lower(name) && !(name.starts_with("Op") && name[2] >= 'A' && name[2] <= 'Z') {
+        refuse(e, at, name, "Expect function names to be in lower case style");
+      }
+      check_type_vars(e, tvars);
+      check_params(e, params);
+    },
+    SEnum { at, name, tvars, variants } => {
+      if !is_camel(name) { refuse(e, at, name, "Expect enum definitions to be in camel case style"); }
+      check_type_vars(e, tvars);
+      for v in variants {
+        match e.p.nodes[v]! {
+          SVariant { at: vat, name: vn } => if !is_camel(vn) { refuse(e, vat, vn, "Expect enum values to be in camel case style"); },
+          _ => {}
+        }
+      }
+    },
+    SInterface { at, name, members } => {
+      if !is_camel(name) { refuse(e, at, name, "Interface name '{name}' must be CamelCase"); }
+      for m in members {
+        match e.p.nodes[m]! {
+          SIFn { params: mps } => check_params(e, mps),
+          _ => {}
+        }
+      }
+    },
+    SAlias { at, name } => if !is_camel(name) { refuse(e, at, name, "Expect type definitions to be in camel case style"); },
+    SConst { at, name } => if !is_upper(name) { refuse(e, at, name, "Expect constants to be in upper case style"); },
+    _ => {}
+  }
+}
+
+fn check_type_vars(e: el::El, tvars: const vector<integer>) {
+  for t in tvars {
+    match e.p.nodes[t]! {
+      STVar { at, name } => if !is_camel(name) { refuse(e, at, name, "Type variable '{name}' must be CamelCase"); },
+      _ => {}
+    }
+  }
+}

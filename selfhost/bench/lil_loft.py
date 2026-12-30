@@ -1181,7 +1181,12 @@ def main(argv=None):
                 return 2
             sys.stderr.write(err_cc)
             return rc_cc or 1
-        p_x = subprocess.run([bin_path, *prog_args], env=env, timeout=timeout)
+        abs_prog = os.path.abspath(prog)
+        src_prog = open(abs_prog, encoding="utf-8", errors="replace").read() if os.path.isfile(abs_prog) else ""
+        has_cwd = lil_check.CWD_DIRECTIVE_RE.search(src_prog) is not None
+        exec_cwd = os.getcwd() if has_cwd else (os.path.dirname(abs_prog) or ".")
+        exec_env = {**env, "LOFT_SOURCE_DIR": os.path.dirname(abs_prog)}
+        p_x = subprocess.run([bin_path, *prog_args], env=exec_env, cwd=exec_cwd, timeout=timeout)
         return p_x.returncode
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

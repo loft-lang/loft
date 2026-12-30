@@ -1,0 +1,360 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A store image that one process writes, another reads: whole, one key of it, a range, or not at all
+// (doc/claude/DATABASE_STORES.md).  The programs are in `tests/scripts/`, for each says what it holds; what is
+// asked of them here takes two runs, and a run that compiles.  `said/images.txt` says how it is written.
+//
+// @falsified-at: 2db43aa97, with a word of a table row changed
+// CHANNEL: what each run prints.
+// WITNESS: the run whose answer is not in its row, by program, mode and road.
+// HOLDS: every row.
+// @ARGS: --lib lib/process/src
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+fn scripts() -> text { "{source_dir()}/../../tests/scripts" }
+
+fn scratch() -> text {
+  d = "{temp_dir() ?? "."}/loft-images-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  d
+}
+
+fn forget(d: text) {
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+}
+
+// Program `src` on one road, with the environment `names` (`NAME=value`).
+fn ran(how: text, src: text, names: vector<text>) -> process::Run {
+  c: process::Command = "env LOFT_LOADER_STATS=1 {process::args(names)} {process::path(beside())} --no-warnings {process::flag(how)} {process::path(src)}";
+  r = c.run(timeout: 180000);
+  assert(r.code == 0, "{how} {src} {names}: {r.code} {r.stdout}{r.stderr}");
+  r
+}
+
+fn over(how: text, script: text, image: text, mode: text) -> process::Run {
+  ran(how, "{scripts()}/{script}", ["LOFT_PERSIST_TEST_PATH={image}", "LOFT_PERSIST_TEST_MODE={mode}", "LOFT_LAZY_MODE={mode}", "LOFT_GRAPH_PERSONS={image}", "LOFT_GRAPH_COMPANIES={image}2"])
+}
+
+// A row of the table over `image`.
+fn holds(how: text, program: text, row: text, image: text) {
+  colon = row.find(": ") ?? 0;
+  asked = row[..colon];
+  slash = asked.find("/") ?? -1;
+  script = if slash < 0 { program } else { asked[..slash] };
+  r = over(how, script, image, asked[slash + 1..]);
+  for want in row[colon + 2..].replace(" | ", "\n").split('\n') {
+    ok = if want.starts_with("!") { !r.stdout.contains(want[1..]) && !r.stderr.contains(want[1..]) } else if want.starts_with("~") { r.stderr.contains(want[1..]) } else { r.stdout.contains(want) };
+    assert(ok, "{how} {script} {asked}: `{want}` of: {r.stdout}{r.stderr}");
+  }
+}
+
+// Each program of the table whose number is `part` of `parts`.
+fn table(part: integer, parts: integer) {
+  program = "";
+  image = "";
+  dir = "";
+  nr = -1;
+  rows = 0;
+  for l in (file("{source_dir()}/said/images.txt").content() ?? "").split('\n') {
+    if l.starts_with("=== ") {
+      if dir != "" { forget(dir); dir = ""; }
+      nr += 1;
+      program = l[4..];
+      image = "";
+    } else if l != "" && !l.starts_with("#") && nr >= 0 && nr % parts == part {
+      rows += 1;
+      if image == "" {
+        dir = scratch();
+        image = "{dir}/image.store";
+        holds("--interpret", program, l, image);
+        assert(len([for f in file(dir).files() if f.size >= 8192 { f }]) > 0, "{program} writes an image");
+      } else {
+        for how in ["--interpret", "--native"] { holds(how, program, l, image); }
+      }
+    }
+  }
+  if dir != "" { forget(dir); }
+  assert(rows >= 8, "{rows} rows in part {part}");
+}
+
+fn test_an_image_is_read_by_another_run_1() { table(0, 4); }
+
+fn test_an_image_is_read_by_another_run_2() { table(1, 4); }
+
+fn test_an_image_is_read_by_another_run_3() { table(2, 4); }
+
+fn test_an_image_is_read_by_another_run_4() { table(3, 4); }
+
+// A file that is no image is refused, read in either way, and a file that is not there is not made.
+fn test_what_is_no_image_is_refused() {
+  d = scratch();
+  _ = file("{d}/junk.store").write("this is not a loft store image, only junk bytes here!!");
+  r = over("--interpret", "store_load_smoke.loft", "{d}/junk.store", "load");
+  assert(r.stdout.contains("FAIL load-returned-false"), r.stdout);
+  r = over("--interpret", "store_load_smoke.loft", "{d}/junk.store", "loadwalked");
+  assert(r.stdout.contains("FAIL walked-load-returned-false"), r.stdout);
+  r = over("--interpret", "store_persist_smoke.loft", "{d}/none.store", "reload");
+  assert(r.stdout.contains("FAIL reload-load-returned-false") && !exists("{d}/none.store"), r.stdout);
+  forget(d);
+}
+
+// One program that writes its image itself and reads it back.
+fn test_a_run_reads_its_own_image() {
+  for how in ["--interpret", "--native"] {
+    d = scratch();
+    at = ["LOFT_PERSIST_TEST_PATH={d}/i.store"];
+    r = ran(how, "{scripts()}/store_paged_enum_field.loft", at);
+    assert(r.stdout.contains("paged-enum: a:Bytes/0,0,0/40:1/11 b:Ogg/7,9,0/50:2/22 c:Wav/0,0,13/60:3/33"), "{how}: {r.stdout}");
+    r = ran(how, "{scripts()}/store_load_compaction_scratch_header.loft", at);
+    assert(r.stdout.contains("compaction-load: loaded=true page=4096") && r.stdout.contains("compaction-load: blob=3072 last=219"), "{how}: {r.stdout}");
+    forget(d);
+  }
+}
+
+CELLS = "struct Cell {{ key: text, x: integer, y: integer }}\nstruct Box {{ cells: hash<Cell[key]>, names: vector<text> }}\n";
+
+// An image cut short is refused and says why, wherever the cut is: in its last word, before it, and on the border
+// of a block, where the rest is a whole chain of blocks.
+fn test_an_image_cut_short_is_refused() {
+  d = scratch();
+  _ = file("{d}/write.loft").write("{CELLS}fn main() {{\n  b = Box {{}};\n  for i in 0..300 {{\n    b.cells += [Cell {{ key: \"cell-{{i}}\", x: i * 3, y: i * 7 }}];\n    b.names += [\"name number {{i}}\"];\n  }}\n  print(\"{{store_persist_copy(b, \"{d}/whole.store\")}}\");\n}}\n");
+  r = ran("--interpret", "{d}/write.loft", ["LOFT_TIMEOUT=60"]);
+  assert(r.stdout == "true", r.stdout);
+  whole = read_bytes("{d}/whole.store") ?? [];
+  size = len(whole);
+  // The blocks: each starts with its length in words, negative for a free one.
+  middle = 0;
+  last = 0;
+  at = 1;
+  #ends "each step is one word at least"
+  while at * 8 < size {
+    words = (whole[at * 8] ?? 0) | ((whole[at * 8 + 1] ?? 0) << 8) | ((whole[at * 8 + 2] ?? 0) << 16) | ((whole[at * 8 + 3] ?? 0) << 24);
+    if words >= 1 << 31 { words = (1 << 32) - words; }
+    assert(words > 0, "a chain of blocks");
+    if middle == 0 && at * 8 >= size / 2 && words >= 2 { middle = at; }
+    last = at;
+    at += words;
+  }
+  assert(size % 8 == 0 && at * 8 == size && middle > 0 && size / 8 - last >= 2, "{size}: {middle} {last} {at}");
+  names = "\"whole\"";
+  for cut in [size - 1, size - 7, size - 8, middle * 8 + 8, last * 8, middle * 8] {
+    part: vector<u8> = whole[..cut];
+    _ = write_bytes("{d}/cut{cut#index}.store", part);
+    _ = file("{d}/cut{cut#index}.store.dschema").write(file("{d}/whole.store.dschema").content() ?? "");
+    names += ", \"cut{cut#index}\"";
+  }
+  _ = file("{d}/read.loft").write("{CELLS}fn main() {{\n  for name in [{names}] {{\n    b = Box {{}};\n    if store_load(b, \"{d}/{{name}}.store\") {{\n      c = b.cells[\"cell-299\"];\n      print(\"{{name}} {{b.names[len(b.names) - 1]}} {{c.x}},{{c.y}};\");\n    }} else {{ print(\"{{name}} no;\"); }}\n  }}\n}}\n");
+  for how in ["--interpret", "--native"] {
+    r = ran(how, "{d}/read.loft", ["LOFT_TIMEOUT=60"]);
+    assert(r.stdout == "whole name number 299 897,2093;cut0 no;cut1 no;cut2 no;cut3 no;cut4 no;cut5 no;", "{how}: {r.stdout}{r.stderr}");
+    assert(len([for l in r.stderr.split('\n') if l.contains("the image was cut short") { l }]) == 6, "{how}: {r.stderr}");
+  }
+  forget(d);
+}
+
+// The word after `key` in the line of `said` that starts with `line`.
+fn field(said: text, line: text, key: text) -> text {
+  for l in said.split('\n') {
+    if !l.starts_with(line) { continue; }
+    here = false;
+    for w in l.split(' ') {
+      if here { return w; }
+      if w == key { here = true; }
+    }
+  }
+  ""
+}
+
+fn sized(image: text, per: integer, mode: text, seed: text) -> text {
+  r = ran("--interpret", "{scripts()}/store_persist_size_710.loft", ["LOFT_PERSIST_TEST_PATH={image}", "LOFT_PERSIST_TEST_N=125", "LOFT_PERSIST_TEST_PER={per}", "LOFT_PERSIST_TEST_MODE={mode}", seed]);
+  assert(r.stdout.contains("persist true"), r.stdout);
+  r.stdout[(r.stdout.find("digest") ?? 0)..].trim()
+}
+
+// An image is as large as what it holds, whichever way it was built, and holds it.
+fn test_an_image_is_as_large_as_its_content() {
+  d = scratch();
+  none = "LOFT_TIMEOUT=60";
+  _ = sized("{d}/small", 1000, "interleaved", none);
+  mixed = sized("{d}/mixed", 2312, "interleaved", none);
+  whole = sized("{d}/whole", 2312, "whole", none);
+  assert(mixed.starts_with("digest") && mixed == whole, "{mixed} {whole}");
+  assert(sized("{d}/mixed", 2312, "reload", none) == mixed && sized("{d}/whole", 2312, "reload", none) == whole, "what was written is read");
+  small = file("{d}/small").size;
+  a = file("{d}/mixed").size;
+  b = file("{d}/whole").size;
+  assert(a * 10 > small * 14, "more content is more image: {small} {a}");
+  assert(max(a, b) * 10 < min(a, b) * 13, "the order it was built in is not in its size: {a} {b}");
+  assert(max(a, b) * 10 < 125 * 2312 * 8 * 13, "little beside the content: {a} {b}");
+  forget(d);
+}
+
+// With one seed for its hashes the same data is the same file, byte for byte: nothing in it was never written.
+// Without one it is another file each time.
+fn test_one_seed_writes_one_file() {
+  d = scratch();
+  for seed in ["12345", "12345", "0x0123456789abcdef", "81985529216486895"] {
+    _ = sized("{d}/{seed#index}", 30, "interleaved", "LOFT_HASH_SEED={seed}");
+  }
+  for i in 4..6 { _ = sized("{d}/{i}", 30, "interleaved", "LOFT_TIMEOUT=60"); }
+  images = [for i in 0..6 { print_of("{d}/{i}") }];
+  assert(images[0] == images[1] && images[2] == images[3], "{images}");
+  assert(images[0] != images[2] && images[4] != images[5] && images[4] != images[0], "{images}");
+  forget(d);
+}
+
+// What tells two files apart.
+fn print_of(path: text) -> text {
+  sum = 7;
+  for b in read_bytes(path) ?? [] { sum = (sum * 31 + b) % 1000000007; }
+  "{sum} {file(path).size}"
+}
+
+// What the program that adds up a store of 200 records says of it, in the line `tag`.
+fn summed(how: text, image: text, order: text, damage: text, mode: text, seed: text, tag: text) -> text {
+  r = ran(how, "{scripts()}/store_digest_b0.loft", ["LOFT_PERSIST_TEST_PATH={image}", "LOFT_PERSIST_TEST_MODE={mode}", "B0_ORDER={order}", "B0_DAMAGE={damage}", "B0_N=200", seed]);
+  for l in r.stdout.split('\n') {
+    if l.starts_with(tag) { return l[size(tag)..].trim(); }
+  }
+  assert(false, "no {tag} of {how} {order} {damage}: {r.stdout}{r.stderr}");
+  ""
+}
+
+// The data of an image is the same however its records came into it, and each kind of loss shows.
+fn test_a_loss_shows_and_an_order_does_not() {
+  for how in ["--interpret", "--native"] {
+    d = scratch();
+    base = summed(how, "{d}/0", "forward", "none", "", "LOFT_HASH_SEED=7", "persisted");
+    assert(base.contains("count 200") && base.ends_with("sound true") && !base.contains("sum 0 "), "{how}: {base}");
+    for order in ["forward", "reverse", "interleaved"] {
+      got = summed(how, "{d}/{order#index + 1}", order, "none", "", "LOFT_HASH_SEED=7", "persisted");
+      assert(got == base, "{how} {order}: {got}, not {base}");
+    }
+    assert(summed(how, "{d}/4", "forward", "none", "", "LOFT_HASH_SEED=1", "persisted") == base, "{how}: another seed");
+    images = [for i in 0..5 { print_of("{d}/{i}") }];
+    assert(images[0] == images[1], "{how}: the same run writes the same file: {images}");
+    for i in 2..5 { assert(images[i] != images[0], "{how}: {i} is another file: {images}"); }
+    for damage in ["drop", "scalar", "text", "vector", "inner"] {
+      hurt = summed(how, "{d}/hurt", "forward", damage, "", "LOFT_HASH_SEED=7", "built");
+      assert(!base.contains(hurt[..hurt.find("sound") ?? size(hurt)].trim()), "{how}: the loss of a {damage} shows: {hurt}");
+      if damage == "drop" { assert(hurt.contains("count 199"), "{how}: {hurt}"); }
+    }
+    assert(summed(how, "{d}/0", "forward", "none", "reload", "LOFT_HASH_SEED=7", "reload") == base, "{how}: it is read back");
+    forget(d);
+  }
+}
+
+// The image of a collection full of holes has none, is the one a fresh build writes, and writing it again and
+// again does not let it grow; and both roads agree on every size.  (The time each took ends a row.)
+fn test_an_image_has_no_holes() {
+  seen = "";
+  for how in ["--interpret", "--native"] {
+    d = scratch();
+    r = ran(how, "{scripts()}/store_rebuild_b1.loft", ["LOFT_PERSIST_TEST_PATH={d}/m", "B1_SHAPE=full"]);
+    rows = "";
+    for l in r.stdout.split('\n') { if l.contains(" count ") && l.contains(" bytes ") { rows += "{l[..l.find(" us ") ?? size(l)]}\n"; } }
+    for tag in ["rebuilt", "rebuilt2", "rebuilt3", "fresh"] {
+      for key in ["count", "sum", "xor", "bytes"] {
+        got = field(rows, "{tag} ", key);
+        assert(got != "" && got == field(rows, "fragmented ", key), "{how}: {key} of {tag}: {rows}");
+      }
+    }
+    assert(seen == "" || seen == rows, "{how}: {rows}, not {seen}");
+    seen = rows;
+    forget(d);
+  }
+}
+
+// What is loaded is laid out anew, or is not when asked: the same data either way, and it takes writes.
+fn test_an_image_laid_out_anew_keeps_its_data() {
+  for how in ["--interpret", "--native"] {
+    for other in ["LOFT_TIMEOUT=60", "LOFT_NO_COMPACT_ON_LOAD=1"] {
+      d = scratch();
+      r = ran(how, "{scripts()}/store_compact_b2.loft", ["LOFT_PERSIST_TEST_PATH={d}/c", "B2_SHAPE=rich", other]);
+      for key in ["count", "sum", "xor"] {
+        got = field(r.stdout, "loaded", key);
+        assert(got != "" && got == field(r.stdout, "source", key), "{how} {other}: {key}: {r.stdout}");
+      }
+      for l in r.stdout.split('\n') { if l.starts_with("loaded") { assert(l.ends_with("sound true"), "{how} {other}: {l}"); } }
+      assert(!r.stdout.contains("FAIL") && r.stdout.contains("root_ref label label-7") && r.stdout.contains("old label-13"), "{how} {other}: {r.stdout}");
+      forget(d);
+    }
+    d = scratch();
+    r = ran(how, "{scripts()}/store_compact_b2.loft", ["LOFT_PERSIST_TEST_PATH={d}/c", "B2_SHAPE=refuse"]);
+    assert(r.stdout.contains("refuse write true") && r.stdout.contains("refuse count 30 links 406 sound true"), "{how}: {r.stdout}");
+    r = ran(how, "{scripts()}/store_compact_b2.loft", ["LOFT_PERSIST_TEST_PATH={d}/c", "B2_SHAPE=foreign"]);
+    assert(r.stdout.contains("foreign write false"), "{how}: {r.stdout}");
+    forget(d);
+  }
+}
+
+// Each kind of collection comes out of an image with what went in.
+fn test_each_kind_of_collection_is_kept() {
+  for how in ["--interpret", "--native"] {
+    for kind in ["hash", "sorted", "index", "nested", "trie", "spatial"] {
+      d = scratch();
+      at = "LOFT_PERSIST_TEST_PATH={d}/k.store";
+      wrote = ran(how, "{scripts()}/store_compact_kinds.loft", [at, "KIND={kind}"]);
+      read = ran(how, "{scripts()}/store_compact_kinds.loft", [at, "KIND={kind}", "MODE=reload"]);
+      for key in ["count", "sum", "sound"] {
+        got = field(read.stdout, "kind ", key);
+        assert(got != "" && got != "0" && got == field(wrote.stdout, "kind ", key), "{how} {kind} {key}: {wrote.stdout}{read.stdout}");
+      }
+      assert(field(read.stdout, "kind ", "sound") == "true", "{how} {kind}: {read.stdout}");
+      assert(!read.stderr.contains("not compacted") || read.stderr.contains("image floor") || read.stderr.contains("dense") || read.stderr.contains("slack inside"), "{how} {kind}: {read.stderr}");
+      forget(d);
+    }
+  }
+}
+
+// The rows of the count of stores after line `marker`: what each collection takes.
+fn taken(said: text, marker: text) -> text {
+  here = false;
+  out = "";
+  for l in said.split('\n') {
+    if l.starts_with("census") { here = l.starts_with(marker); }
+    if here && (l.contains("type hash<") || l.contains("type spatial<")) { out += "{l[(l.find("MB") ?? 0)..]}\n"; }
+  }
+  out
+}
+
+// To read a collection forty times more takes nothing in its store, however a loop over it ends.
+fn test_a_read_takes_nothing_in_the_store() {
+  for how in ["--interpret", "--native"] {
+    for mode in ["memory", "exits"] {
+      d = scratch();
+      r = ran(how, "{scripts()}/store_iter_scratch.loft", ["LOFT_PERSIST_TEST_PATH={d}/s.store", "LOFT_HASH_SEED=727", "MODE={mode}", "N=2000", "PASSES=40"]);
+      one = taken(r.stdout, "census one");
+      assert(one != "" && one == taken(r.stdout, "census many") && !r.stdout.contains("FAIL"), "{how} {mode}: {r.stdout}");
+      forget(d);
+    }
+  }
+}
+
+// A vector that grew has room it does not use: none of it is in the image.
+fn test_an_image_sheds_the_room_a_vector_grew_to() {
+  for how in ["--interpret", "--native"] {
+    d = scratch();
+    at = "LOFT_PERSIST_TEST_PATH={d}/s.store";
+    w = ran(how, "{scripts()}/store_compact_slack_730.loft", [at, "LOFT_PERSIST_TEST_MODE=write", "LOFT_NO_LAZY_FREE=1"]).stdout;
+    r = ran(how, "{scripts()}/store_compact_slack_730.loft", [at, "LOFT_PERSIST_TEST_MODE=reload"]).stdout;
+    at_key = fn(said: text, key: text) -> text {
+      for l in said.replace("\n", " ").split(' ') { if l.starts_with(key) { return l[size(key)..]; } }
+      ""
+    };
+    assert(at_key(w, "digest=") != "" && at_key(w, "digest=") == at_key(r, "digest="), "{how}: {w}{r}");
+    content = at_key(w, "content=") as integer? ?? 0;
+    written = at_key(w, "file=") as integer? ?? 0;
+    assert(content > 0 && written * 10 < content * 13, "{how}: {w}");
+    forget(d);
+  }
+}

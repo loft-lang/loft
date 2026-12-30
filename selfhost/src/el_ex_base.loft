@@ -27,6 +27,7 @@ use types;
 use el_buffer_exits;
 use own;
 use el_ex_substitute;
+use el_ex_null;
 use el_ex_tail_view;
 use el_ex_tuple;
 use el_ex_name;
@@ -2525,6 +2526,16 @@ pub fn struct_ref(e: el::El, t: ir::TypeT) -> integer {
   }
 }
 
+// Is `t` a record: a plain struct, or ONE variant of a struct enum (`A { … }` beside `null`, whose
+// type is the variant's own until something widens it to the enum)?
+pub fn is_record(e: el::El, t: ir::TypeT) -> boolean {
+  match t {
+    TyReference { n } => n > 0 && (el::def(e, n).def_type == el::DT_STRUCT || el::def(e, n).def_type == el::DT_ENUM_VALUE),
+    _ => false
+  }
+}
+
+
 // `Definition::returns_borrowed_view`: the result borrows one of the function's visible
 // parameters (a hidden buffer is no borrow).
 pub fn returns_argument_view(def: ir::Definition) -> boolean {
@@ -2860,7 +2871,8 @@ pub fn frozen_field_origin(e: el::El, vars: el_vars::Vars, n: ir::Node, include_
           },
           _ => {}
         }
-        if base_d >= 0 && off >= 0 {
+        // (Before the first pass's end no field has a place: each would equal every other.)
+        if base_d >= 0 && off >= 0 && off != el_schema::NO_TYPE {
           for fa in el::def(e, base_d).attributes {
             if fa.value_const && !fa.hidden && field_position(e, base_d, fa.name) == off {
               if el::def(e, base_d).name.starts_with("__closure_") {
@@ -2913,6 +2925,19 @@ pub fn mark_const_view(e: el::El, vars: el_vars::Vars, view: integer, source: ir
       vars.const_view_places += [origin];
     }
   }
+}
+
+// `@FR-I-Cursor` — a function declared to answer a vector and answering a cursor: refused at the
+// value, written at `at`.  Answers whether it reported.
+pub fn cursor_for_vector(e: el::El, x: Ex, result: ir::TypeT, at: integer) -> boolean {
+  if !(el_types::base(x.tp) is TyIterator) || !(el_types::base(result) is TyVector) {
+    return false;
+  }
+  before = e.at;
+  e.at = el_ex_null::node_start(e, at);
+  told = cursor_vector_mismatch(e, x, result);
+  e.at = before;
+  told
 }
 
 // An `i32` element's own store types (`int<-2147483647,false>` and its vector), made where a
@@ -3029,6 +3054,7 @@ pub fn stored_row(e: el::El, t: ir::TypeT) -> integer {
     TyText { dep: _ } => el_schema::content_type(e, t),
     TyIterator { step: _ } => el_schema::content_type(e, t),
     TyReference { n } => if !e.first_pass && n >= 0 && el::def(e, n).known_type != el_schema::NO_TYPE { el::def(e, n).known_type } else { -1 },
+    TyEnum { n } => if !e.first_pass && n >= 0 && el::def(e, n).known_type != el_schema::NO_TYPE { el::def(e, n).known_type } else { -1 },
     TyInteger { spec: _ } => if el_types::elem_name(e, t) == "integer" { el_schema::content_type(e, t) } else { -1 },
     _ => -1
   }
@@ -3495,7 +3521,13 @@ pub fn elem_read(e: el::El, t: ir::TypeT, get: ir::Node) -> ir::Node {
   if el_types::base(t) is TyFunction {
     return el_ir::v_block([el::cl(e, "OpGetInt4", [get, ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(el_types::base(t)), "fn_ref_field_read");
   }
-  args: vector<ir::Node> = [get, ir::NdInt { n: 0 }];
+  member_read(e, get, ir::NdInt { n: 0 }, t)
+}
+
+// The read of the member of a plain type `t` at position `pos` of the record `rec`: a narrow
+// integer's with the value its stored zero stands for.
+pub fn member_read(e: el::El, rec: ir::Node, pos: ir::Node, t: ir::TypeT) -> ir::Node {
+  args: vector<ir::Node> = [rec, pos];
   match t {
     TyInteger { spec } => {
       if el_types::narrow_width(spec) > 0 {
@@ -3733,6 +3765,27 @@ fn bound_for_operator(op: text, arity: integer) -> text {
 // parameters take these arguments.
 // `spelled` (`Parser::call_op_as`): the operator as the program wrote it, which a refusal names —
 // `+=` for a compound step that resolves `+`; empty for `op` itself.
+// The struct, or the enum with fields, a value of type `t` is a record of; -1 for any other type.
+fn record_def(e: el::El, t: ir::TypeT) -> integer {
+  held = el_types::base(el_types::peel_link(t));
+  match held {
+    TyEnum { n, is_ref } => if is_ref && !starts_with(el::def(e, n).name, "__nullable<") { n } else { -1 },
+    TyReference { n } => {
+      if n < 0 { return -1; }
+      d = el::def(e, n);
+      if d.def_type == el::DT_ENUM_VALUE { return d.parent; }
+      if d.def_type == el::DT_STRUCT && !starts_with(d.name, "__tuple<") && el_ex_substitute::generic_holder(e, held) < 0 { n } else { -1 }
+    },
+    _ => -1
+  }
+}
+
+fn different_records(e: el::El, a: ir::TypeT, b: ir::TypeT) -> boolean {
+  da = record_def(e, a);
+  db = record_def(e, b);
+  da >= 0 && db >= 0 && da != db
+}
+
 pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>, types: vector<ir::TypeT>, spelled: text = "") -> Ex {
   // An untyped operand is a callee the first pass has not met, or — on the second pass — a
   // construct already refused by name, which this refusal would only count again.
@@ -3791,7 +3844,10 @@ pub fn call_op(e: el::El, vars: el_vars::Vars, op: text, list: vector<ir::Node>,
       return ex(ir::NdNull, ir::TyNever);
     }
   }
-  for c in el::possible(e, "Op{rename(op)}") {
+  // `@FR-E-Eq`: a record compares with a value of its own type.  Two record types have no `==`, and the
+  // candidates below would answer whether both name one address, or are both there (loft#3454).
+  unlike = (op == "==" || op == "!=") && len(types) == 2 && different_records(e, types[0]!, types[1]!);
+  for c in if unlike { [] } else { el::possible(e, "Op{rename(op)}") } {
     r = call_nr(e, vars, c, list, types);
     if r != null {
       // Two different enum types do not compare: both are integers in the same range, so the

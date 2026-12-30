@@ -973,6 +973,10 @@ static void loft_leak_report(loft_cx *cx) {
 #else
     int strict = 0;
 #endif
+#ifdef LOFT_STORE_REPORT
+    /* (Who asks what the stores did is told what is left of them too.) */
+    if (loft_told_on(cx) && loft_told_mode) check = 1;
+#endif
     if (!check && !strict) return;
     kt = (uint32_t *) calloc(cx->nstores + 1, sizeof *kt);
     count = (uint32_t *) calloc(cx->nstores + 1, sizeof *count);
@@ -1042,6 +1046,9 @@ static void loft_leak_report(loft_cx *cx) {
             loft_fault_end(cx, lf);
         }
     }
+#ifdef LOFT_STORE_REPORT
+    loft_told_end(cx, (unsigned) total);
+#endif
     if (total && check) {
         fflush(stdout);
         fprintf(stderr, "Warning: %u stores not freed at program exit: ", (unsigned) total);

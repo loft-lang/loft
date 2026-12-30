@@ -1,0 +1,68 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I64 — the operators that take and answer nothing but numbers, and the question whether one touches a store
+// (`opt_writes::native_op_is_store_free`).  Most answer from their operands alone; one that does more reaches
+// a store or a frame by a constant: a slot, a type's number or a jump.  The gate takes an operator it does not
+// know for a writer, and then no loop that calls it keeps a value outside its rounds: right, slower, and silent.
+// So a new one is a question to answer here: is it pure (`opt_writes::pure_nullary`), or what does it write?
+//
+// CHANNEL: the names that nobody answered for.
+// @falsified-at: 975ed5515 — with `OpMathFunc2Float` out of `pure_nullary` it is named.
+use loft_ir;
+use loft_opt;
+use load;
+use ir;
+use own;
+use cgen_types;
+use opt_writes;
+
+// The ones that do write, or that no compiled program calls, by what they are.
+fn writers() -> vector<vector<text>> {
+  [
+    // Control flow and frames — bytecode only; the native emitter never sees them as calls.
+    ["OpGoto", "OpGotoWord", "OpGotoFalse", "OpGotoFalseWord", "OpCall", "OpReturn", "OpFreeStack",
+     "OpReserveFrame", "OpStaticCall", "OpInitCreateStack", "OpWalkEndFrame"],
+    // Literals: `Value::Int` and friends in the IR, an op only in bytecode.
+    ["OpConstInt", "OpConstShort", "OpConstTiny", "OpConstSingle", "OpConstFloat", "OpConstEnum"],
+    // Frame-slot reads and writes through a `const` position.
+    ["OpVarBool", "OpPutBool", "OpVarInt", "OpVarCharacter", "OpPutInt", "OpVarNarrow", "OpPutNarrow",
+     "OpPutCharacter", "OpVarSingle", "OpPutSingle", "OpVarFloat", "OpPutFloat", "OpInitText", "OpVarEnum",
+     "OpPutEnum", "OpInitRef", "OpInitRefSentinel"],
+    // The interpreter's fused superinstructions, emitted after the IR the walk reads.
+    ["OpIntVV", "OpIntVC", "OpCmpIntVV", "OpCmpIntVC", "OpIntVVPut", "OpIntVCPut", "OpCmpIntVVJump",
+     "OpCmpIntVCJump", "OpTextWalkStep", "OpTextNullJump", "OpTextEndJump", "OpVecGetInt",
+     "OpVecGetIntNullable", "OpVecSetInt", "OpVecEndJump", "OpTagVCJump"],
+    // Reach a store or another frame through the `const` channel.
+    ["OpDatabase", "OpDatabaseNP", "OpDropFnRef", "OpFnRefDetachShared", "OpParallelBegin", "OpParallelArm",
+     "OpParallelJoin", "OpCallRef", "OpCallRefStore", "OpCoroutineCreate", "OpCoroutineNext", "OpCursorPeek",
+     "OpCursorSetPos", "OpCoroutineReturn", "OpCoroutineYield"],
+  ]
+}
+
+fn numbers(d: ir::Definition) -> boolean {
+  for a in d.attributes { if !own::is_scalar(a.typedef[0]!) { return false; } }
+  len(d.returned) == 0 || d.returned[0]! == ir::TypeT.TyVoid || own::is_scalar(d.returned[0]!)
+}
+
+fn test_every_operator_on_numbers_is_answered_for() {
+  b = load::load(env_variable("LOFT_SELFHOST_IMAGE"))!;
+  known: vector<text> = [];
+  for g in writers() { known += g; }
+  asked = 0;
+  open: vector<text> = [];
+  seen: vector<text> = [];
+  for d in b.data.definitions {
+    if !d.name.starts_with("Op") || !((d.code[0] ?? ir::NdNull) is ir::NdNull) || !numbers(d) { continue; }
+    asked += 1;
+    if known.contains(d.name) {
+      seen += [d.name];
+    } else if !opt_writes::native_op_is_store_free(d) {
+      open += [d.name];
+    }
+  }
+  assert(asked > 150, "the library's operators are there: {asked}");
+  assert(len(open) == 0, "taken for writers, and nobody said why: {open}");
+  gone = [for n in known if !seen.contains(n) { n }];
+  assert(len(gone) == 0, "answered for, and no such operator is left: {gone}");
+}

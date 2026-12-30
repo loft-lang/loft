@@ -5,6 +5,7 @@
 // `T.parse`) and calls — a call by name, its named arguments resolved into their slots and
 // defaults filled; a method call `x.name(args)` and the definition its receiver selects
 // (`find_fn`); and a call through a function reference.
+use el_binder_refusal;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -54,6 +55,7 @@ use el_ex_generic;
 use el_ex_store;
 use el_head_cells;
 use el_ex_null;
+use el_handover;
 use el_def_package;
 use el_auto_use;
 use el_ex_proof;
@@ -86,7 +88,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // variant itself, where the qualifier is no local and names the enum that holds it.
   if !call {
     qd = match e.p.nodes[re!] {
-      SName { name: en, member: em, made: emade } => if em == "" && el_vars::var(vars, en, el_vars::node_kind(emade)) < 0 { el::def_nr(e, en) } else if em != "" && el::use_exists(e, en) { el::qualified_def(e, en, em) } else { -1 },
+      SName { name: en, member: em, made: emade } => if em == "" && el_vars::var(vars, en, el_vars::node_kind(emade)) < 0 { el::qualifier_def(e, en) } else if em != "" && el::use_exists(e, en) { el::qualified_def(e, en, em) } else { -1 },
       _ => -1
     };
     vd = if qd >= 0 && el::def(e, qd).def_type == el::DT_ENUM { el::variant_of(e, qd, name) } else { -1 };
@@ -223,14 +225,6 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       if el_types::is_unknown(read.tp) {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
-      // (Which variant declares the field is asked on the second pass alone: the first reads the
-      // arguments, and names no temporary.)
-      if enum_recv && e.first_pass {
-        for ea in args {
-          el_ex_assign::expression(e, vars, ea);
-        }
-        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-      }
       fw = el_vars::create_unique(vars, "__fn_ref_tmp", el_types::with_deps(read.tp, []));
       el_vars::set_defined(vars, fw);
       cr = el_ex_member::call_ref(e, vars, fw, args);
@@ -275,7 +269,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // `Enum.Value`: a plain enum's value named through its enum.
   match e.p.nodes[re!] {
     SName { name: en, member: em, made: emade } => {
-      ed = if em == "" && el_vars::var(vars, en, el_vars::node_kind(emade)) < 0 { el::def_nr(e, en) } else if em != "" && el::use_exists(e, en) { el::qualified_def(e, en, em) } else { -1 };
+      ed = if em == "" && el_vars::var(vars, en, el_vars::node_kind(emade)) < 0 { el::qualifier_def(e, en) } else if em != "" && el::use_exists(e, en) { el::qualified_def(e, en, em) } else { -1 };
       if ed >= 0 && el::def(e, ed).def_type == el::DT_ENUM && (el::def(e, ed).returned[0]) == ir::TyEnum { n: ed, is_ref: false, dep: [] } {
         a = attr_nr(el::def(e, ed), name);
         if a >= 0 {
@@ -331,11 +325,12 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   };
   match el_types::base(rt) {
     TyReference { n } => { d = n; },
-    TyUnknown { n: _ } => {
+    TyUnknown { n: stub } => {
       if e.first_pass {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
-      el::diag_error(e, at, "Field of unknown variable");
+      // (A type that was told to be undefined is the whole complaint.)
+      if !e.speculative.contains(stub) { el::diag_error(e, at, "Field of unknown variable"); }
       return ex(ir::NdNull, ir::TyNever);
     },
     TyNever => {
@@ -392,6 +387,14 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       return ex(field_get(e, d, tfa, x.code) ?? ir::NdNull, el::def(e, d).attributes[tfa]!.typedef[0] ?? ir::TyVoid);
     }
     kind = if d >= 0 { "`{el::def(e, d).name}`, {el::def_type_name(el::def(e, d).def_type)}" } else { type_kind(x.tp) };
+    held = el_types::base(rt);
+    if !call && (held is TyInteger || held is TyFloat || held is TySingle || held is TyBoolean || held is TyCharacter || held is TyText || held is TyVector) {
+      if !e.first_pass {
+        told = member_is_no_field(e, held, name);
+        if told == "" { unknown_member(e, -1, held, name); } else { el::diag_error(e, -1, told); }
+      }
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
     refuse_known(e, x.tp, "a field of something other than a plain struct: {kind}");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
@@ -403,15 +406,9 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   if a < 0 {
-    // `Parser::field`'s last rungs: "Unknown field", with the struct's field two edits from the
-    // name (`suggest_field_name`).  The rungs before them that this port does not take — a free
-    // function of the name, a library's method of it — keep the refusal.
-    other = call;
-    for od in e.b.data.definitions {
-      if od.name == "n_{name}" || (od.name.starts_with("t_") && od.name.ends_with("_{name}")) {
-        other = true;
-      }
-    }
+    // `Parser::field`'s last rungs: a function of the name, then "Unknown field", with the struct's
+    // field two edits from the name (`suggest_field_name`).
+    told = if call || e.first_pass { "" } else { member_is_no_field(e, el_types::base(rt), name) };
     if starts_with(def.name, "__tuple<") {
       // `tuple_member_not_a_literal` (`@FR-T-Proj`): a record-backed tuple's member is a literal
       // index and nothing else — reported once: a member the syntax walk already named on this
@@ -424,8 +421,10 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
           e.diags.entries = [for ke in e.diags.entries if ke#index < n0 { ke }];
         }
       }
-    } else if other {
+    } else if call {
       el::refuse(e, "a field the struct does not declare: `{name}` of `{def.name}`");
+    } else if told != "" {
+      el::diag_error(e, -1, told);
     } else if !e.first_pass && el_types::type_var(e, ir::TyReference { n: d, dep: [] }) >= 0 {
       el::diag_error(e, -1, "generic type {def.name.split('#')[0]!}: field access requires a concrete type");
     } else if !e.first_pass {
@@ -439,6 +438,10 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
         el::diag_error(e, -1, "Unknown field {def.name}.{name}");
       }
     }
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  if !call && (el_types::base(def.attributes[a]!.typedef[0] ?? ir::TyVoid) is TyRoutine) {
+    if !e.first_pass { el::diag_error(e, -1, "Expect call of method {def.name}.{name}"); }
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // The member an assignment writes: its struct, as the read found it (`validate_write`'s
@@ -533,6 +536,16 @@ fn first_variant_with(e: el::El, ed: integer, name: text) -> integer {
   -1
 }
 
+// Is `place` a value and no place a second read finds unchanged (`Value::is_place_read`): what a
+// call answers, or a value checked for absence (`v!`)?  Its tag cannot be asked beside its field.
+fn not_a_place(e: el::El, place: ir::Node) -> boolean {
+  match place {
+    NdCall { def_nr } => !el::def(e, def_nr).returned_ref && el::def(e, def_nr).name != "OpGetField" && el::def(e, def_nr).name != "OpGetVector" && el::def(e, def_nr).name != "OpVectorRef",
+    NdBlock { block } => block[0]!.name == "ncr",
+    _ => false
+  }
+}
+
 #long "inherited"
 pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text) -> Ex {
   owning: vector<integer> = [];
@@ -562,6 +575,10 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
   for on in el_types::deps(x.tp) {
     t = el_types::with_deps(t, [on]);
   }
+  // (A closure written through the enum is recorded on the field the read found, `@FR-L-Escape`.)
+  if el_types::base(t) is TyFunction {
+    vars.field_place_host = found;
+  }
   place = el_ir::unspan(x.code);
   match place {
     NdVar { n } => { t = el_types::with_deps(t, [n]); },
@@ -589,7 +606,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
       }
       uniform = len(owning) == total && len([for ov in owning if field_position(e, ov, name) != field_position(e, found, name) { 1 }]) == 0;
       slot_read = match place { NdCall { def_nr: spd } => el::def(e, spd).name == "OpGetField" || el::def(e, spd).name == "OpGetVector", _ => false };
-      non_place_call = match place { NdCall { def_nr: cpd } => !el::def(e, cpd).returned_ref && el::def(e, cpd).name != "OpGetField" && el::def(e, cpd).name != "OpGetVector" && el::def(e, cpd).name != "OpVectorRef", _ => false };
+      non_place_call = not_a_place(e, place);
       if !uniform && !non_place_call && !(slot_read && proot >= 0) {
         el::refuse(e, "a field of a struct enum read off something other than a local");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -646,7 +663,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
       }
     }
   }
-  non_place_recv = match place { NdCall { def_nr: cpd2 } => !el::def(e, cpd2).returned_ref && el::def(e, cpd2).name != "OpGetField" && el::def(e, cpd2).name != "OpGetVector" && el::def(e, cpd2).name != "OpVectorRef", _ => false };
+  non_place_recv = not_a_place(e, place);
   if partial && !settled && !starts_with(el::def(e, ed).name, "__nullable<") && env_variable("LOFT_NO_VARIANT_FIELD") == null && env_variable("LOFT_NO_VARIANT_FIELD_WARNING") == null {
     warn_unchecked_variant_field(e, vars, ed, name, owning, total, raw_place, !non_place_recv);
   }
@@ -770,16 +787,28 @@ pub fn hold_member_of_temp(e: el::El, vars: el_vars::Vars, x: Ex, holder: ir::Ty
   }
   match el_ir::unspan(x.code) {
     NdCall { def_nr, args } => {
-      if el::def(e, def_nr).name != "OpGetField" || len(args) == 0 || !match el_ir::unspan(args[0]!) {
-        NdIf => true,
-        NdBlock { block } => if block[0].name == "Object" { !record_member } else { block[0].name != "ncc" && !block[0].name.starts_with("inline ref") },
-        _ => false
-      } {
+      if el::def(e, def_nr).name != "OpGetField" || len(args) == 0 || !is_unnamed_record(args[0]!, record_member) {
         return x;
       }
       hold_projected(vars, if lit_obj { ex(x.code, el_types::without_deps(x.tp)) } else { x }, def_nr, args, rec)
     },
+    // (In a template the read of an open record's field is a block, lowered per instance.)
+    NdBlock { block: open } => if open[0].name == "tvfield" && len(open[0].operators) >= 3 && is_unnamed_record(open[0].operators[2]!, record_member) {
+      hold_open_read(vars, x, open[0], rec)
+    } else {
+      x
+    },
     _ => x
+  }
+}
+
+// Is `n`, which a member is read out of, a record that no variable names and that is held here?
+fn is_unnamed_record(n: ir::Node, record_member: boolean) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf => true,
+    // (`tv…`: a place or a value the instance decides.)
+    NdBlock { block } => if block[0].name == "Object" { !record_member } else { block[0].name != "ncc" && !block[0].name.starts_with("inline ref") && !block[0].name.starts_with("tv") },
+    _ => false
   }
 }
 
@@ -994,10 +1023,30 @@ pub fn with_held_record(e: el::El, r: Ex) -> Ex {
 // Read the member `x` projects out of a work ref that holds the projected record
 // (`Parser::hold_projected`).
 fn hold_projected(vars: el_vars::Vars, x: Ex, def_nr: integer, args: vector<ir::Node>, rec: integer) -> Ex {
+  w = hold_work_ref(vars, rec);
+  read = ir::NdCall { def_nr: def_nr, args: [held_in(w, args[0]!, rec)] + args[1..] };
+  read_out_of(x, w, read)
+}
+
+// The same of a template's read `bl` of an open record's field (`tvfield`).
+fn hold_open_read(vars: el_vars::Vars, x: Ex, bl: ir::Block, rec: integer) -> Ex {
+  w = hold_work_ref(vars, rec);
+  open = bl;
+  open.operators = [bl.operators[0]!, bl.operators[1]!, held_in(w, bl.operators[2]!, rec)] + bl.operators[3..];
+  read_out_of(x, w, ir::NdBlock { block: [open] })
+}
+
+fn hold_work_ref(vars: el_vars::Vars, rec: integer) -> integer {
   w = el_vars::work_ref(vars, ir::TyReference { n: rec, dep: [] });
   el_vars::mark_inline(vars, w, "hold_projected");
-  record = el_ir::v_block([el_ir::v_set(w, args[0]!), ir::NdVar { n: w }], ir::TyReference { n: rec, dep: [w] }, "inline ref");
-  read = ir::NdCall { def_nr: def_nr, args: [record] + args[1..] };
+  w
+}
+
+fn held_in(w: integer, record: ir::Node, rec: integer) -> ir::Node {
+  el_ir::v_block([el_ir::v_set(w, record), ir::NdVar { n: w }], ir::TyReference { n: rec, dep: [w] }, "inline ref")
+}
+
+fn read_out_of(x: Ex, w: integer, read: ir::Node) -> Ex {
   code = match x.code { NdSpan { pos } => ir::NdSpan { pos: pos, inner: read }, _ => read };
   ex(code, el_types::with_deps(x.tp, [w]))
 }
@@ -1322,7 +1371,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     // `@FR-T-Chk-Var`: `f(Red)` with `f: fn(Light) -> integer`.)
     keep_ref_hint = vars.enum_hint;
     vars.enum_hint = el_types::enum_context(e, pts[len(given)] ?? ir::TyVoid);
-    x = el_ex_assign::expression(e, vars, ae!);
+    x = el_ex_literal::read_against(e, vars, ae!, pts[len(given)] ?? ir::TyVoid);
     vars.enum_hint = keep_ref_hint;
     vars.lambda_node = -1;
     if el_ex_literal::is_empty_literal(x.code) && (lpt is TyVector || el_ex_base::keyed_kind(lpt)) && !el_types::is_unknown(lpt) {
@@ -1454,7 +1503,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     gat = if g#index < len(args) { match e.p.nodes[args[g#index]!] { SArg { at: gsa, e: gse } => if gse != null { el_ex_null::node_start(e, gse!) } else { gsa }, _ => el_ex_null::node_start(e, args[g#index]!) } } else { e.at };
     el_diag::report_const_fnref_argument(e, vars, fnref_callee, g#index, gpt, gconst, g.code, gat);
     if el_types::base(gpt) is TyRefVar && !gconst {
-      _ = el_ex_assign::refuse_binder_link(e, vars, match el_ir::unspan(g.code) { NdVar { n: gv } => gv, _ => -1 }, "arg", -1, callee: fnref_callee);
+      _ = el_binder_refusal::refuse_binder_link(e, vars, match el_ir::unspan(g.code) { NdVar { n: gv } => gv, _ => -1 }, "arg", -1, callee: fnref_callee);
     }
   }
   // `@FR-F-ParamText` (`copy_store_text_args_to`): the function a value names may grow the
@@ -1629,6 +1678,14 @@ pub fn call_expression(e: el::El, vars: el_vars::Vars, at: integer, f: integer?,
       }
       return ex(ir::NdBoolean { b: false }, ir::TyBoolean);
     }
+    // `hash<Row[id]>()`, a constructor the language does not have: point at the form that does work.
+    keyed_ta = cnm_ta == "hash" || cnm_ta == "sorted" || cnm_ta == "index" || cnm_ta == "spatial" || cnm_ta == "trie";
+    if keyed_ta && el::def_nr(e, "n_{cnm_ta}") < 0 {
+      if !e.first_pass {
+        el::diag_error(e, at, "keyed collections (hash/sorted/index/spatial/trie) have no generic-constructor expression; name the key via a type annotation and initialise from a vector literal: `h: {cnm_ta}<Row[id]> = [Row {{ id: 1 }}];` (a struct field `struct Db {{ h: {cnm_ta}<Row[id]> }}` works too)");
+      }
+      return ex(ir::NdNull, ir::TyNever);
+    }
     if !e.first_pass {
       shown_ta = if cnm_ta != "" { cnm_ta } else { "f" };
       el::diag_error(e, at, "a call does not take type arguments — `{shown_ta}(…)` infers them from its arguments; where an argument does not fix one, give the value a declared type (`a: vector<integer> = []`)");
@@ -1647,6 +1704,11 @@ fn names_fn_constant(e: el::El, vars: el_vars::Vars, source: integer, name: text
 }
 
 #long "inherited"
+// The token argument `i` of a call begins at, or -1.
+fn handed_at(e: el::El, args: vector<integer>, i: integer) -> integer {
+  if i < len(args) { el_ex_null::node_start(e, el_ex_name::unwrap_sarg(e, args[i])) } else { -1 }
+}
+
 fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer?, args: vector<integer>) -> Ex {
   name = "";
   // A qualified `lib::f(…)` reaches the library's own definitions alone (`Parser::parse_var`'s
@@ -2055,21 +2117,9 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
       return sz!;
     }
   }
-  // `deliver` / `expose` / `release(tag, value)` (@PLN105): builtins by name, void
-  // on both passes; the second lowers each to its op with the value by VALUE and its type's
-  // store row (`get_type`): a record's, or a keyed collection's.
-  if d < 0 && source < 0 && len(list) == 2 && (name == "deliver" || name == "expose" || name == "release") {
-    if e.first_pass {
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    vt = el_types::base(types[1]!);
-    db_tp = match vt { TyReference { n: rn } => el::def(e, rn).known_type, _ => if el_ex_base::keyed_kind(vt) { el_schema::keyed_type(e, vt) } else { -1 } };
-    od = el::def_nr(e, if name == "deliver" { "OpDeliver" } else if name == "expose" { "OpExpose" } else { "OpRelease" });
-    if db_tp < 0 || db_tp == el_schema::NO_TYPE || od < 0 {
-      el::refuse(e, "a `{name}` of a value of this type: {type_kind(vt)}");
-      return ex(ir::NdNull, ir::TyVoid);
-    }
-    return ex(ir::NdCall { def_nr: od, args: [list[0]!, list[1]!, ir::NdInt { n: db_tp }] }, ir::TyVoid);
+  // (@F103: builtins by name, unless the program has a function so named.)
+  if d < 0 && source < 0 && len(list) == 2 && el_handover::is_one(name) {
+    return el_handover::call(e, name, list, types, handed_at(e, args, 0), handed_at(e, args, 1));
   }
   if d < 0 {
     // (@PLN219: a callee declared later is unknown on the first pass, so a field link handed to
@@ -2476,6 +2526,52 @@ pub fn method_call(e: el::El, vars: el_vars::Vars, at: integer, re: integer, nam
   el_group::refile_after_sort(e, vars, method_call_on(e, vars, at, rx, re, name, args))
 }
 
+// The call through a function field a variant declares (`@FR-L-FieldCall`), off a value of that
+// variant or of its enum: the field is read as any field of a variant is, and called there.  The
+// field is found before a method of the enum with its name.  Null where no variant has such a field.
+fn variant_field_call(e: el::El, vars: el_vars::Vars, x: Ex, name: text, args: vector<integer>) -> Ex? {
+  if x.tp is TyOptional {
+    return null;
+  }
+  rt = match x.tp { TyRefVar { inner } => el_types::base(inner), _ => el_types::base(x.tp) };
+  d = match rt {
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    TyReference { n } => if n > 0 && el::def(e, n).def_type == el::DT_ENUM_VALUE { n } else { -1 },
+    _ => -1
+  };
+  if d < 0 || el::def(e, d).name.starts_with("__nullable<") {
+    return null;
+  }
+  whole = el::def(e, d).def_type != el::DT_ENUM_VALUE;
+  vd = if whole { first_variant_with(e, d, name) } else { d };
+  fa = if vd >= 0 { attr_nr(el::def(e, vd), name) } else { -1 };
+  if fa < 0 {
+    return null;
+  }
+  ftp = el::def(e, vd).attributes[fa]!.typedef[0] ?? ir::TyVoid;
+  if !(el_types::base(ftp) is TyFunction) {
+    return null;
+  }
+  if !whole {
+    return field_of_value(e, vars, x, vd, ftp, name, args);
+  }
+  // (Read here also for what it reports: the variant is not checked.)
+  read = enum_field(e, vars, ex(x.code, rt), d, name);
+  called = match el_ir::unspan(x.code) { NdCall { def_nr } => !starts_with(el::def(e, def_nr).name, "Op"), NdCallRef { var: _ } => true, NdBlock { block } => block[0]!.name == "ncr", _ => false };
+  if called {
+    return field_of_value(e, vars, x, vd, ftp, name, args);
+  }
+  ft = el_types::with_deps(ftp, []);
+  fw = el_vars::create_unique(vars, "__fn_ref_tmp", ft);
+  el_vars::set_defined(vars, fw);
+  cr = el_ex_member::call_ref(e, vars, fw, args);
+  if e.first_pass || el_types::is_unknown(cr.tp) || read.code is NdNull {
+    return cr;
+  }
+  el_vars::set_skip_free(vars, fw, "parse_part_inner");
+  ex(el_ir::v_block([el_ir::v_set(fw, read.code), cr.code], cr.tp, "fn_call_tmp"), cr.tp)
+}
+
 // `method_call` over a receiver already read.
 // Is syntax node `n` a field path off a local — `p.h`, `p.h.g` — with no call or index on it?
 fn field_path_of_local(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
@@ -2606,6 +2702,10 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     if el_types::base(ftp) is TyFunction {
       return field_of_value(e, vars, x, fd, ftp, name, args);
     }
+  }
+  vf = variant_field_call(e, vars, x, name, args);
+  if vf != null {
+    return vf!;
   }
   list: vector<ir::Node> = [x.code];
   types: vector<ir::TypeT> = [x.tp];
@@ -2906,7 +3006,11 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
         tname = el_convert::source_type_name(e, el_types::base(el_types::peel_link(x.tp)));
         lcure = el_auto_use::unloaded_method(e, tname, name);
         free = if lcure == "" { free_function_hint(e, x.tp, name) } else { "" };
-        el::diag_error(e, at, if lcure != "" { lcure } else { "Unknown field {tname}.{name}{free}" });
+        if lcure != "" || free != "" {
+          el::diag_error(e, at, if lcure != "" { lcure } else { "Unknown field {tname}.{name}{free}" });
+        } else {
+          unknown_member(e, at, x.tp, name);
+        }
       }
       return ex(ir::NdNull, ir::TyNever);
     }
@@ -3019,7 +3123,8 @@ pub fn slot_routine(e: el::El, receiver: ir::TypeT, name: text) -> integer {
     return -1;
   }
   tn = el_ex_substitute::type_def_nr(e, first);
-  #ends "at most two rounds: an enum value steps to its parent enum, and that, being no enum value, steps to -1"
+  // (A generic type's method is its template's: `g.at(5)` with `g: gridlib::Grid<integer>`.)
+  #ends "at most three rounds: an enum value steps to its parent enum, an instance to its template, and that steps to -1"
   while tn >= 0 {
     for a in el::def(e, tn).attributes {
       if a.name == name {
@@ -3027,7 +3132,8 @@ pub fn slot_routine(e: el::El, receiver: ir::TypeT, name: text) -> integer {
         return if r >= 0 && r < len(e.b.data.definitions) && el_ex_substitute::receives(e, r, tn) { r } else { -1 };
       }
     }
-    tn = if el::def(e, tn).def_type == el::DT_ENUM_VALUE && el::def(e, tn).parent >= 0 { el::def(e, tn).parent } else { -1 };
+    td = el::def(e, tn);
+    tn = if td.def_type == el::DT_ENUM_VALUE && td.parent >= 0 { td.parent } else { td.instance_of };
   }
   -1
 }
@@ -3444,6 +3550,26 @@ fn set_named_arg_hint(e: el::El, set_nr: integer, pos_base: integer, args: vecto
   chosen
 }
 
+// The faults a call's argument list has on its own, whatever it calls (`@FR-F-Arity`): a positional
+// argument behind a named one, and a name given twice.
+fn misplaced_args(e: el::El, args: vector<integer>) {
+  if e.first_pass { return; }
+  given: vector<text> = [];
+  for a in args {
+    match e.p.nodes[a] {
+      SArg { at, name } => {
+        if name == "" {
+          if len(given) > 0 { el::diag_error(e, at, "Positional argument after named argument"); }
+        } else {
+          if given.contains(name) { el::diag_error(e, at, "Duplicate named argument '{name}'"); }
+          given += [name];
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
 fn gap_constant(v: ir::Node) -> boolean {
   v is NdInt || v is NdLong || v is NdFloat || v is NdSingle || v is NdBoolean || v is NdText
 }
@@ -3525,6 +3651,7 @@ pub fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, l
 }
 
 pub fn reorder_named_args(e: el::El, d: integer, pos_base: integer, args: vector<integer>) -> vector<integer> {
+  misplaced_args(e, args);
   if d < 0 || len(args) <= 1 {
     return args;
   }
@@ -3582,8 +3709,35 @@ pub fn reorder_named_args(e: el::El, d: integer, pos_base: integer, args: vector
   prefix + sorted
 }
 
-// `Parser::foreign_member_cure`: the loft spelling of a member another language gives a vector
-// or a text (`v.push(x)` is `v += [x]`, `s.length` is `len(s)`), or "".
+// What a name read as a field of a `t` is instead: its method, or a function that takes a `t` first;
+// "" for a name nothing declares.
+fn member_is_no_field(e: el::El, t: ir::TypeT, name: text) -> text {
+  shown = el_convert::source_type_name(e, t);
+  m = find_fn(e, name, t);
+  if m >= 0 && starts_with(el::def(e, m).name, "t_") { return "Expect call of method {shown}.{name}"; }
+  hint = free_function_hint(e, t, name);
+  if hint == "" { "" } else { "Unknown field {shown}.{name}{hint}" }
+}
+
+// Type `t` has no member `name`: told with the member of nearly that name, where there is one.
+fn unknown_member(e: el::El, at: integer, t: ir::TypeT, name: text) {
+  held = el_types::base(el_types::peel_link(t));
+  d = el_ex_substitute::type_def_nr(e, held);
+  like = if d < 0 { "" } else { diagnostics::suggest_similar_capped(name, [for a in el::def(e, d).attributes if !a.name.starts_with("_") && !a.name.starts_with("#") { a.name }]) };
+  shown = el_convert::source_type_name(e, held);
+  // (A call's place is the dot before the name, which the name follows.)
+  from = if at < 0 { e.at } else { at };
+  tok = el::name_tok(e, from, name);
+  told = if tok < 0 || el::start_pos_at(e, tok).line != el::start_pos_at(e, from).line { from } else { tok };
+  if like == "" {
+    el::diag_error(e, told, "Unknown field {shown}.{name}");
+    return;
+  }
+  el::diag_error_coded(e, "unknown-field", told, "Unknown field {shown}.{name} — did you mean '{like}'?");
+  named = el::start_pos_at(e, told);
+  diagnostics::fix_last_at(e.diags, "rename to `{like}`", "", "struct fields · @F12", named.line, named.pos, size(name), like);
+}
+
 // The advice for `v.sum_of()` where `sum_of` is a free function that takes such a receiver first; "" for none.
 fn free_function_hint(e: el::El, recv: ir::TypeT, name: text) -> text {
   d = el::def_nr(e, "n_{name}");
@@ -3594,6 +3748,8 @@ fn free_function_hint(e: el::El, recv: ir::TypeT, name: text) -> text {
   " — did you mean the free function `{name}(…)` ? ({said}; see LOFT_DATA.md § Methods and function calls)"
 }
 
+// `Parser::foreign_member_cure`: the loft spelling of a member another language gives a vector
+// or a text (`v.push(x)` is `v += [x]`, `s.length` is `len(s)`), or "".
 pub fn foreign_member_cure(t: ir::TypeT, name: text) -> text {
   b = el_types::peel_link(t);
   vector = b is TyVector;

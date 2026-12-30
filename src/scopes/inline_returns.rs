@@ -716,6 +716,7 @@ impl Scopes<'_> {
                     crate::use_analysis::Own::Owned
                 )
         };
+        let self_freed = |v: &Value, bases: &mut Vec<u16>| add_self_freed(v, function, data, bases);
         let mut arms: Vec<(&Value, bool)> = Vec::new();
         if !Self::ncc_flat_arms(bl, &mut arms) {
             return None;
@@ -733,7 +734,7 @@ impl Scopes<'_> {
                     }
                     continue;
                 }
-                if owned(a) {
+                if self_freed(a, &mut bases) || owned(a) {
                     continue;
                 }
                 // A projection subject (`ob.m ?? d`) lives in its root's store, as a projection
@@ -802,7 +803,7 @@ impl Scopes<'_> {
                     }
                 }
                 other => {
-                    if !owned(other) {
+                    if !self_freed(other, &mut bases) && !owned(other) {
                         let roots = crate::use_analysis::view_root_slots(data, other)?;
                         let [r] = roots.as_slice() else {
                             return None;
@@ -1444,4 +1445,19 @@ fn discharges_a_view(bl: &Block, data: &Data) -> bool {
                 if !data.def(*f).name().starts_with("Op")
                     && data.loft_defined(*f)
                     && data.def(*f).returns_borrowed_view()))
+}
+
+/// An arm whose value is built in a buffer of the frame (`{ c = w[i]; c }`, the copy a view leaves
+/// its block in) answers that buffer's store, which frees itself: its buffers join `bases`
+/// (loft#3208).  Says whether the arm answers nothing else.
+fn add_self_freed(v: &Value, function: &Function, data: &Data, bases: &mut Vec<u16>) -> bool {
+    let mut buffers = Vec::new();
+    super::capture_builds::adopted_work_refs(v, function, data, &mut buffers);
+    buffers.retain(|&w| !function.is_skip_free(w));
+    for &w in &buffers {
+        if !bases.contains(&w) {
+            bases.push(w);
+        }
+    }
+    super::capture_builds::answers_only(v, &buffers, data)
 }

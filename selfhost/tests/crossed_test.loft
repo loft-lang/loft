@@ -1,0 +1,294 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F40 — what one backend writes the other reads: a store image whole and by its pages, and a text read into a
+// record.  Each program is run interpreted and compiled, and each reads what each has written.
+//
+// CHANNEL: the lines of the programs, the bytes of the images, and the layout beside each.  The interpreter's answers
+// are held to values worked out by hand, so that two that say nothing are not taken for equal.
+// The tests stop at their first line where there is no `env`.
+// @ARGS: --lib lib/process/src --no-warnings
+use process;
+
+fn ready() -> boolean {
+  c: process::Command = "env A=1";
+  c.run().ok
+}
+
+// The loft `LOFT_SELFHOST_LOFT` names, else the one beside this program.
+fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+const BACKENDS = ["interpret", "native"];
+
+fn made(program: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-crossed-{now()}-{ticks()}";
+  assert(mkdir_all(d).ok(), d);
+  _ = file("{d}/p.loft").write(program);
+  d
+}
+
+fn dropped(d: text) {
+  gone: process::Command = "rm {process::flag("-rf")} {process::path(d)}";
+  _ = gone.run();
+}
+
+// (A hash is laid out by a seed of its own; one is given, for the images to be compared by their bytes.)
+fn told(d: text, backend: text, mode: text, store: text) -> text {
+  c: process::Command = "env LOFT_HASH_SEED=0x0123456789abcdef MODE={mode} AT={"{d}/{store}"} {process::path(beside())} {process::flag("--{backend}")} --no-warnings {process::path("{d}/p.loft")}";
+  r = c.run(timeout: 300000);
+  assert(r.code == 0, "{backend} {mode}: {r.code} {r.stderr}");
+  r.stdout
+}
+
+fn alike(a: text, b: text) {
+  c: process::Command = "cmp {process::path(a)} {process::path(b)}";
+  r = c.run();
+  assert(r.code == 0 && file(a).size > 0, "{r.stdout}{r.stderr}");
+}
+
+const IMAGE = `struct Rec {{ id: integer, val: integer, name: text }}
+struct Pt {{ x: integer, y: integer, tag: text }}
+struct Ix {{ tag: text, z: integer }}
+struct Wd {{ word: text, n: integer }}
+struct Tw {{ word: text, n: integer }}
+struct Sv {{ n: integer, s: text }}
+struct W {{ recs: hash<Rec[id]>, ix: index<Ix[tag]>, pts: spatial<Pt[x, y]>, all: vector<Wd>, t: trie<Tw[word]>, s: sorted<Sv[n]> }}
+
+fn main() {{
+  path = env_variable("AT");
+  mode = env_variable("MODE");
+  w = W {{}};
+  if mode == "write" {{
+    for i in 0..60 {{
+      w.recs += Rec {{ id: i * 7 % 53, val: i, name: "r{{i % 9}}" }};
+      w.ix += Ix {{ tag: "k{{i}}", z: -i }};
+      w.pts += Pt {{ x: i % 5 - 2, y: i / 5, tag: "p{{i}}" }};
+      w.all += [Wd {{ word: "w{{i}}", n: i }}];
+      w.t += Tw {{ word: "word{{i % 17}}x{{i}}", n: i }};
+      w.s += Sv {{ n: 100 - i, s: "s{{i}}" }};
+    }}
+    if !store_persist_copy(w, path) {{ println("FAIL write"); return }}
+    small: hash<Rec[id]> = [Rec {{ id: 1, val: 2, name: "one" }}, Rec {{ id: 3, val: 4, name: "three" }}];
+    if !store_persist_copy(small, "{{path}}.small") {{ println("FAIL small"); return }}
+    println("written");
+  }} else {{
+    if !store_load(w, path) {{ println("FAIL load"); return }}
+    small: hash<Rec[id]> = [];
+    if !store_load(small, "{{path}}.small") {{ println("FAIL small"); return }}
+    println("{{w}}");
+    sm = "";
+    for r in small {{ sm += "{{r.id}}:{{r.val}}:{{r.name}} "; }}
+    println("small {{sm}}");
+    println("lookups {{w.recs[13].name}} {{w.ix["k7"].z}} {{w.t["word3x20"].n}} {{len(w.pts)}} {{len(w.s)}}");
+    out = "";
+    for p in w.pts[(0, 3)..:4] {{ out += "{{p.tag}} "; }}
+    println("near {{out}}");
+    pre = "";
+    for t in w.t["word1"..] {{ pre += "{{t.n}} "; }}
+    println("prefix {{pre}}");
+  }}
+}}
+`;
+
+// The layout beside an image; one line of it names the place the writer's own copy took.
+fn layout(name: text) -> text {
+  s = file(name).content() ?? "";
+  assert(s.contains("\nslot="), "{name}: {s}");
+  [for l in s.split('\n') { if l.starts_with("slot=") { "slot=" } else { l } }].join("\n")
+}
+
+fn test_an_image_is_read_by_the_other_that_did_not_write_it() {
+  if !ready() { return; }
+  d = made(IMAGE);
+  for w in BACKENDS { assert(told(d, w, "write", "{w}.store") == "written\n", "{w} writes"); }
+  want = told(d, "interpret", "load", "interpret.store");
+  assert(want.contains("lookups r8 -7 20 60 60") && want.contains("small 1:2:one 3:4:three"), want);
+  for w in BACKENDS {
+    for r in BACKENDS {
+      got = told(d, r, "load", "{w}.store");
+      assert(got == want, "{r} reads what {w} wrote: {got}\nnot {want}");
+    }
+  }
+  for end in ["store", "store.small"] {
+    alike("{d}/native.{end}", "{d}/interpret.{end}");
+    assert(layout("{d}/native.{end}.dschema") == layout("{d}/interpret.{end}.dschema"), "the two layouts of `{end}`");
+  }
+  dropped(d);
+}
+
+// A hash whose entry holds a text, integers, a record and records; one by a text; a trie; a map of points; a sorted
+// list; an entry a page cannot carry (`vector<text>`); and a hash small enough to have no table of its own.
+const PAGED = `struct Item {{ tag: text, n: integer }}
+struct Rec {{ id: integer, name: text, tags: vector<integer>, sub: Item, items: vector<Item> }}
+struct Word {{ w: text, n: integer }}
+struct Pt {{ x: integer, y: integer, label: text }}
+struct Sv {{ k: integer, s: text }}
+struct Bad {{ id: integer, names: vector<text> }}
+struct Small {{ id: integer, v: integer }}
+
+fn main() {{
+  path = env_variable("AT");
+  mode = env_variable("MODE");
+  h: hash<Rec[id]> = [];
+  th: hash<Word[w]> = [];
+  tr: trie<Word[w]> = [];
+  sp: spatial<Pt[x, y]> = [];
+  so: sorted<Sv[k]> = [];
+  bad: hash<Bad[id]> = [];
+  sm: hash<Small[id]> = [];
+  if mode == "write" {{
+    for i in 0..40 {{
+      h += Rec {{ id: i * 3, name: "rec{{i}}", tags: [i, i + 1], sub: Item {{ tag: "s{{i}}", n: -i }}, items: [Item {{ tag: "a{{i}}", n: i }}, Item {{ tag: "b{{i}}", n: i * 2 }}] }};
+    }}
+    for i in 0..30 {{
+      th += Word {{ w: "w{{i}}", n: i * i }};
+      tr += Word {{ w: "word{{i}}", n: i }};
+    }}
+    for i in 0..36 {{ sp += Pt {{ x: i % 6, y: i / 6, label: "p{{i}}" }}; }}
+    for i in 0..20 {{ so += Sv {{ k: i * 5, s: "s{{i}}" }}; }}
+    bad += Bad {{ id: 1, names: ["x", "y"] }};
+    for i in 1..4 {{ sm += Small {{ id: i, v: i * 10 }}; }}
+    ok = store_persist_copy(h, "{{path}}.h") && store_persist_copy(th, "{{path}}.th") && store_persist_copy(tr, "{{path}}.tr");
+    ok = ok && store_persist_copy(sp, "{{path}}.sp") && store_persist_copy(so, "{{path}}.so");
+    ok = ok && store_persist_copy(bad, "{{path}}.bad") && store_persist_copy(sm, "{{path}}.sm");
+    if ok {{ println("written") }} else {{ println("FAIL write") }}
+    return
+  }}
+  got = store_load_key(h, "{{path}}.h", 9);
+  r = h[9];
+  tg = "";
+  for t in r.tags? {{ tg += "{{t}},"; }}
+  it = "";
+  for x in r.items? {{ it += "{{x.tag}}:{{x.n}},"; }}
+  println("key9 {{got}} {{r.name}} {{tg}} {{r.sub.tag}}:{{r.sub.n}} {{it}} len={{len(h)}} verify={{store_verify(h)}}");
+  println("key10 {{store_load_key(h, "{{path}}.h", 10)}} len={{len(h)}}");
+  h2: hash<Rec[id]> = [];
+  n = store_load_keys(h2, "{{path}}.h", [0, 3, 4, 117]);
+  println("keys {{n}} {{h2[0].name}} {{h2[3].name}} {{h2[117].name}} absent4={{h2[4] == null}} len={{len(h2)}} verify={{store_verify(h2)}}");
+  println("text {{store_load_key_text(th, "{{path}}.th", "w5")}} {{th["w5"].n}} len={{len(th)}}");
+  th2: hash<Word[w]> = [];
+  n = store_load_keys_text(th2, "{{path}}.th", ["w1", "w2", "zz"]);
+  println("texts {{n}} {{th2["w2"].n}} len={{len(th2)}} verify={{store_verify(th2)}}");
+  println("trie {{store_load_key_text(tr, "{{path}}.tr", "word12")}} {{tr["word12"].n}} len={{len(tr)}}");
+  tp: trie<Word[w]> = [];
+  n = store_load_prefix(tp, "{{path}}.tr", "word1", 5);
+  s = 0;
+  for w in tp {{ s += w.n; }}
+  println("prefix5 {{n}} {{s}} len={{len(tp)}} verify={{store_verify(tp)}}");
+  ta: trie<Word[w]> = [];
+  n = store_load_prefix(ta, "{{path}}.tr", "word1", -1);
+  s = 0;
+  for w in ta {{ s += w.n; }}
+  println("prefix {{n}} {{s}} len={{len(ta)}}");
+  n = store_load_box(sp, "{{path}}.sp", [3, 1], [1, 0], -1);
+  s = 0;
+  for p in sp {{ s += p.x + 10 * p.y; }}
+  println("box {{n}} {{s}} len={{len(sp)}} verify={{store_verify(sp)}}");
+  sp4: spatial<Pt[x, y]> = [];
+  println("box4 {{store_load_box(sp4, "{{path}}.sp", [3, 1], [1, 0], 4)}} len={{len(sp4)}}");
+  n = store_load_range(so, "{{path}}.so", 10, 20);
+  ks = "";
+  for v in so {{ ks += "{{v.k}}={{v.s}},"; }}
+  println("range {{n}} {{ks}} len={{len(so)}} verify={{store_verify(so)}}");
+  println("bad {{store_load_key(bad, "{{path}}.bad", 1)}} len={{len(bad)}}");
+  println("small {{store_load_key(sm, "{{path}}.sm", 2)}} {{sm[2].v}} len={{len(sm)}} verify={{store_verify(sm)}}");
+}}
+`;
+
+const PAGES = "key9 true rec3 3,4, s3:-3 a3:3,b3:6, len=1 verify=true\nkey10 false len=1\nkeys 3 rec0 rec1 rec39 absent4=true len=3 verify=true\ntext true 25 len=1\ntexts 2 4 len=2 verify=true\ntrie true 12 len=1\nprefix5 5 47 len=5 verify=true\nprefix 11 146 len=11\nbox 6 42 len=6 verify=true\nbox4 4 len=4\nrange 3 10=s2,15=s3,20=s4, len=3 verify=true\nbad false len=0\nsmall true 20 len=1 verify=true\n";
+
+fn test_a_page_of_an_image_is_read_by_the_other_that_did_not_write_it() {
+  if !ready() { return; }
+  d = made(PAGED);
+  for w in BACKENDS { assert(told(d, w, "write", w) == "written\n", "{w} writes"); }
+  for w in BACKENDS {
+    for r in BACKENDS {
+      got = told(d, r, "load", w);
+      assert(got == PAGES, "{r} reads what {w} wrote: {got}\nnot {PAGES}");
+    }
+  }
+  for end in ["h", "th", "tr", "sp", "so", "bad", "sm"] { alike("{d}/native.{end}", "{d}/interpret.{end}"); }
+  dropped(d);
+}
+
+// Each document as it is, cut off at each of its characters, and with each left out and replaced.
+const PARSED = `enum Color {{ Red, Green, Blue }}
+enum Shape {{ Circle {{ radius: float }}, Square {{ side: integer = 4 }}, Dot }}
+struct Inner {{ p: integer, q: text = "dq" }}
+struct E2 {{ m: Color, a: integer }}
+struct J2 {{ a: integer, c: text, d: boolean, e: character, f: u8, g: i8?, n: Inner, o: vector<integer>, r: vector<Inner>,
+  x: JsonValue, v: vector<JsonValue>, u: single, y: float = 2.5, t: integer?, w: vector<text> }}
+struct Rec {{ a: integer, b: float, c: text, d: boolean, e: character, f: u8, g: i8, h: u16, i: i16, j: i32, k: u32,
+  l: integer = 5, m: Color = Blue, n: Inner, o: vector<integer>, r: vector<Inner>, s: Shape = Dot, t: integer?, u: single,
+  v: text?, w: u8?, x: boolean?, y: float = 2.5, z: Color? }}
+fn check(t: text) {{
+  println("#check");
+  r = Rec.parse(t);
+  println("{{r}} {{r#errors}} [{{json_errors()}}]");
+  w = vector<Inner>.parse(t);
+  println("{{w}} {{w#errors}}");
+  e = t as E2?;
+  println("{{e}} [{{json_errors()}}]");
+  q = J2.parse(json_parse(t));
+  println("{{q.a}} {{q.c}} {{q.d}} {{q.e}} {{q.f}} {{q.g}} {{q.n}} {{q.o}} {{q.r}} {{q.u}} {{q.y}} {{q.t}} {{q.w}} {{q.x.to_json()}} {{q#errors}} [{{json_errors()}}]");
+  for jv in q.v {{ print("{{jv.to_json()}};"); }}
+  println("");
+}}
+const SEEDS = [
+  "{{{{\\"a\\":1,\\"b\\":2.5,\\"c\\":\\"x\\",\\"d\\":true,\\"e\\":\\"Q\\",\\"f\\":200,\\"g\\":-100,\\"h\\":60000,\\"i\\":-30000,\\"j\\":70000,\\"k\\":4000000000,\\"l\\":3,\\"m\\":Blue,\\"n\\":{{{{\\"p\\":1,\\"q\\":\\"w\\"}}}},\\"o\\":[1,2,3],\\"r\\":[{{{{\\"p\\":4,\\"q\\":\\"z\\"}}}}],\\"s\\":Circle{{{{radius:2.0}}}},\\"t\\":null,\\"u\\":1.25}}}}",
+  "{{{{a:7, m: Color.Red, s: Square{{{{side: 3}}}}, o: [], r: [{{{{p: 1}}}}, null, {{{{q: \\"k\\"}}}}], n: null}}}}",
+  "{{{{\\"s\\":\\"Dot\\",\\"m\\":\\"Green\\",\\"e\\":65,\\"c\\":null,\\"b\\":\\"bad\\",\\"d\\":1}}}}",
+  "Rec{{{{a: 1, k: -1, f: 256, h: 70000, i: 40000, l: 9, t: 5}}}}",
+  "{{{{\\"o\\":[1,\\"x\\",3],\\"r\\":[{{{{\\"p\\":\\"no\\"}}}},{{{{\\"p\\":2}}}}],\\"n\\":{{{{\\"q\\":1,\\"zz\\":[1,{{{{\\"y\\":2}}}}]}}}}}}}}",
+  "{{{{\\"a\\":-9223372036854775808,\\"u\\":1e400,\\"b\\":-0.0,\\"g\\":127,\\"l\\":-1,\\"c\\":\\"é\\\\n\\"}}}}",
+  "[{{{{\\"p\\":5}}}},{{{{\\"q\\":\\"r\\"}}}}]",
+  "{{{{\\"s\\":{{{{\\"Circle\\":{{{{\\"radius\\":1}}}}}}}},\\"z\\":Purple,\\"x\\":false}}}}",
+  "{{{{\\"a\\":3.7,\\"c\\":5,\\"d\\":\\"t\\",\\"e\\":\\"xy\\",\\"f\\":300,\\"g\\":null,\\"x\\":{{{{\\"k\\":[1,{{{{\\"m\\":\\"n\\"}}}}]}}}},\\"v\\":[\\"s\\",[2],{{{{\\"o\\":null}}}},7,true],\\"w\\":[\\"a\\",1,null]}}}}",
+  "{{{{\\"e\\":97,\\"o\\":[1.9,\\"q\\",null],\\"r\\":[{{{{\\"p\\":\\"z\\"}}}},7],\\"x\\":\\"str\\",\\"n\\":{{{{\\"p\\":2.5,\\"q\\":[\\"no\\"]}}}},\\"y\\":null,\\"u\\":2}}}}"
+];
+const PUT = ["{{{{", "}}}}", "[", "]", ":", ",", "\\"", "1", "null", "Blue"];
+fn main() {{
+  for s in SEEDS {{
+    cuts: vector<integer> = [];
+    for c in s {{ cuts += [c#index]; }}
+    cuts += [size(s)];
+    for i in cuts {{ check(s[0..i]); }}
+    for k in 0..len(cuts) - 1 {{
+      a = cuts[k] ?? 0;
+      b = cuts[k + 1] ?? 0;
+      check("{{s[0..a]}}{{s[b..size(s)]}}");
+      check("{{s[0..a]}}{{PUT[k % len(PUT)]}}{{s[b..size(s)]}}");
+    }}
+  }}
+}}
+`;
+
+const PINNED = [
+  "{{a:7,b:0,c:\"\",d:false,e:null,f:0,g:0,h:0,i:0,j:0,k:0,l:5,m:Red,n:{{p:0,q:\"dq\"}},o:[],r:[{{p:1,q:\"dq\"}},{{p:0,q:\"dq\"}},{{p:0,q:\"k\"}}],s:Square {{side:3}},t:null,u:0,v:null,w:null,x:null,y:2.5,z:null}} [] []",
+  "{{a:0,b:0,c:\"\",d:false,e:'A',f:0,g:0,h:0,i:0,j:0,k:0,l:5,m:Green,n:{{p:0,q:\"dq\"}},o:[],r:[],s:Dot {{}},t:null,u:0,v:null,w:null,x:null,y:2.5,z:null}} [\"line 1:40 path:b\",\"line 1:50 path:d\"] [line 1:40 path:b|line 1:50 path:d]"
+];
+
+fn test_a_text_is_read_into_a_record_alike() {
+  if !ready() { return; }
+  d = made(PARSED);
+  want = told(d, "interpret", "none", "none").split_text("#check\n");
+  got = told(d, "native", "none", "none").split_text("#check\n");
+  assert(len(want) == 2510 && len(got) == len(want), "{len(want)} and {len(got)} answers");
+  for p in PINNED {
+    held = false;
+    for w in want { held = held || w.starts_with("{p}\n"); }
+    assert(held, "the interpreter answers {p}");
+  }
+  bad: vector<text> = [];
+  for i in 0..len(want) {
+    if want[i] != got[i] && len(bad) < 8 { bad += ["interpreted {want[i]}\ncompiled    {got[i]}"]; }
+  }
+  assert(len(bad) == 0, "{bad.join("\n")}");
+  dropped(d);
+}

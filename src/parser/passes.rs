@@ -1190,7 +1190,10 @@ impl Parser {
     /// union of several lambdas' records (`unite_field_closure_records`) read it.
     fn record_deferred_lambda_fields(&mut self) {
         for (d_nr, field, lambda) in std::mem::take(&mut self.deferred_lambda_fields) {
-            if self.data.def_type(d_nr) != DefType::Struct {
+            if !matches!(
+                self.data.def_type(d_nr),
+                DefType::Struct | DefType::EnumValue
+            ) {
                 continue;
             }
             let f_nr = self.data.attr(d_nr, &field);
@@ -1240,6 +1243,7 @@ impl Parser {
         // @FR-L-Escape (loft#2749) — the layout pass 1 deferred, now that every file's
         // assignments into a fn field are recorded (`Parser::lay_out_types`).
         self.record_deferred_lambda_fields();
+        self.share_variant_closures();
         self.add_field_exit_slots();
         if let Some(start) = self.deferred_layout_from.take() {
             self.lay_out_types(start);
@@ -1252,7 +1256,9 @@ impl Parser {
         // the real type, then promote the tuple RETURNS that could not be judged while a
         // member was unresolved — both before `reserve_late_return_buffers` below, so a
         // newly-heap return gets its `__retbuf` in the same breath.
-        self.resolve_forward_generic_returns();
+        self.resolve_forward_generic_returns(true);
+        self.forward_generic_returns.clear();
+        self.forward_generic_fields.clear();
         let adopted = self.data.resolve_adopted_stubs(&mut self.lexer);
         for d in 0..self.data.definitions.len() {
             let def = &self.data.definitions[d];
@@ -1341,31 +1347,104 @@ impl Parser {
     /// @PLN165 D7 — a return type naming a generic struct declared below was a stub on pass
     /// 1 (`note_forward_return`).  Every declaration is seen now: the return becomes the
     /// instance its arguments name, laid out here, before `reserve_late_return_buffers` gives
-    /// the record return the `__retbuf` its callers push on pass 2.
-    pub(super) fn resolve_forward_generic_returns(&mut self) {
-        for (f, stub, args) in std::mem::take(&mut self.forward_generic_returns) {
-            if self.data.def_type(stub) != DefType::TypeTemplate
-                || args.iter().any(|a| self.data.names_unresolved(a))
-            {
+    /// the record return the `__retbuf` its callers push on pass 2.  The end of the header sweep
+    /// runs it without the layouts (`lay_out` false), so that a body reading a call sees its type.
+    pub(super) fn resolve_forward_generic_returns(&mut self, lay_out: bool) {
+        self.resolve_forward_generic_fields();
+        let mut known: Vec<(u32, u32, Type)> = Vec::new();
+        for (f, stub, mut args) in self.forward_generic_returns.clone() {
+            Self::settle_forward_args(&known, f, &mut args);
+            let Some(target) = self.forward_instance(stub, &args, lay_out) else {
                 continue;
+            };
+            self.settle_forward_return(f, stub, &target);
+            known.push((f, stub, target));
+        }
+    }
+
+    /// The arguments of a forward reference in the signature or type `of` may name another one
+    /// (`Box<Pair<T>>`), read before it: what that one turned out to be takes its place.
+    fn settle_forward_args(known: &[(u32, u32, Type)], of: u32, args: &mut [Type]) {
+        for (_, stub, target) in known.iter().filter(|(d, _, _)| *d == of) {
+            for arg in &mut *args {
+                if let Some(t) = Data::rewrite_type_opt(arg, *stub, target) {
+                    *arg = t;
+                }
             }
-            let inst = self.data.instance_def(&mut self.lexer, stub, &args);
-            if inst == u32::MAX {
-                continue;
-            }
+        }
+    }
+
+    /// The instance the forward reference `stub` names at `args`, now that its struct is
+    /// declared.
+    fn forward_instance(&mut self, stub: u32, args: &[Type], lay_out: bool) -> Option<Type> {
+        if self.data.def_type(stub) != DefType::TypeTemplate
+            || args.iter().any(|a| self.data.names_unresolved(a))
+        {
+            return None;
+        }
+        let inst = self.data.instance_def(&mut self.lexer, stub, args);
+        if inst == u32::MAX {
+            return None;
+        }
+        if lay_out {
             crate::typedef::lay_out_late(&mut self.data, &mut self.database, inst);
             crate::typedef::lay_out_late_enum(&mut self.data, &mut self.database, inst);
-            // An enum instance is spelled as its enum is (@PLN165 D8), as a type position
-            // spells it: named as a record, the body's variant was refused against it
-            // (loft#2547, `fn mk() -> B<integer> { Bc { .. } }` above `enum B<T>`).
-            let target = match self.data.def(inst).returned().base() {
-                Type::Enum(e, mixed, _) => Type::Enum(*e, *mixed, crate::data::Deps::none()),
-                _ => Type::Reference(inst, crate::data::Deps::none()),
+        }
+        // An enum instance is spelled as its enum is (@PLN165 D8), as a type position
+        // spells it: named as a record, the body's variant was refused against it
+        // (loft#2547, `fn mk() -> B<integer> { Bc { .. } }` above `enum B<T>`).
+        Some(match self.data.def(inst).returned().base() {
+            Type::Enum(e, mixed, _) => Type::Enum(*e, *mixed, crate::data::Deps::none()),
+            _ => Type::Reference(inst, crate::data::Deps::none()),
+        })
+    }
+
+    /// A field whose type named a generic struct declared below is of the instance it names, in
+    /// every instance of its own type too, and so is what its default's function answers.
+    fn resolve_forward_generic_fields(&mut self) {
+        let mut known: Vec<(u32, u32, Type)> = Vec::new();
+        for (d, a_name, stub, mut args) in self.forward_generic_fields.clone() {
+            Self::settle_forward_args(&known, d, &mut args);
+            let Some(target) = self.forward_instance(stub, &args, false) else {
+                continue;
             };
-            let ret = self.data.def(f).returned().clone();
-            if let Some(t) = Data::rewrite_type_opt(&ret, stub, &target) {
-                self.data.definitions[f as usize].returned = t;
+            known.push((d, stub, target.clone()));
+            let a = self.data.attr(d, &a_name);
+            if a == usize::MAX {
+                continue;
             }
+            if let Some(t) = Data::rewrite_type_opt(&self.data.attr_type(d, a), stub, &target) {
+                self.data.definitions[d as usize].attributes[a].typedef = t;
+            }
+            let made = format!("n_{}", self.field_default_fn_name(d, &a_name));
+            let f = self.data.made_nr(&made);
+            if f != u32::MAX {
+                self.settle_forward_return(f, stub, &target);
+            }
+            let template = if self.data.def_type(d) == DefType::EnumValue {
+                self.data.def(d).parent
+            } else {
+                d
+            };
+            if template != u32::MAX && self.data.def_type(template) == DefType::TypeTemplate {
+                self.data.refresh_instances(&mut self.lexer, template);
+            }
+        }
+    }
+
+    /// Function `f` answers `target` where its signature named the stub.
+    fn settle_forward_return(&mut self, f: u32, stub: u32, target: &Type) {
+        let ret = self.data.def(f).returned().clone();
+        if let Some(t) = Data::rewrite_type_opt(&ret, stub, target) {
+            self.data.definitions[f as usize].returned = t;
+        }
+        // The buffer the signature reserved for that return is the same type: a caller makes
+        // the store it hands in by it.
+        let buf = self.data.attr(f, "__retbuf");
+        if buf != usize::MAX
+            && let Some(t) = Data::rewrite_type_opt(&self.data.attr_type(f, buf), stub, target)
+        {
+            self.data.definitions[f as usize].attributes[buf].typedef = t;
         }
     }
 

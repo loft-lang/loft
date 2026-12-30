@@ -325,7 +325,7 @@ fn run_one_special_file(
       if no_warnings && !strict_idx {
         script += " '--no-warnings'";
       }
-      for lb in cli_libs {
+      for lb in lil_test_run::named_libs(cli_libs) {
         script += " '--lib' {sh_quote(lil_test_run::canonical_path(lb))}";
       }
       if cli_project != "" {
@@ -337,7 +337,6 @@ fn run_one_special_file(
       }
       script += "\n";
     } else {
-      script += " 'test'";
       if native_mode {
         script += " '--native'";
       }
@@ -349,13 +348,14 @@ fn run_one_special_file(
       } else if no_warnings && !strict_idx {
         script += " '--no-warnings'";
       }
-      for lb in cli_libs {
+      for lb in lil_test_run::named_libs(cli_libs) {
         script += " '--lib' {sh_quote(lil_test_run::canonical_path(lb))}";
       }
       if cli_project != "" {
         script += " '--project' {sh_quote(lil_test_run::canonical_path(cli_project))}";
       }
-      script += " {sh_quote(sp)}\n";
+      // (`--tests` takes the path as it is; `loft test` looks for it under `tests/`.)
+      script += " '--tests' {sh_quote(sp)}\n";
     }
 
     run_res = run_sh_script("{job_tmp}/run.sh", script, timeout_secs);
@@ -471,7 +471,7 @@ fn run_one_special_file(
     if fdeny {
       fscript += " '--deny-warnings'";
     }
-    for lb in cli_libs {
+    for lb in lil_test_run::named_libs(cli_libs) {
       fscript += " '--lib' {sh_quote(lil_test_run::canonical_path(lb))}";
     }
     if cli_project != "" {
@@ -522,10 +522,11 @@ pub fn run_cli_tests(
   timeout_secs: integer,
   loft_root: text
 ) -> integer {
+  lil_test_run::cap_test_memory();
   specs = lil_test_run::collect_test_specs(inputs);
-  if len(specs) == 0 {
-    eprintln("loft: no test files found");
-    return 1;
+  missed = lil_test_run::nothing_to_test(inputs, specs);
+  if missed != 0 {
+    return missed;
   }
   exe = lil_per_file::self_exe_path();
   tmp_root = scratch::place("armed");
@@ -594,7 +595,7 @@ pub fn run_cli_tests(
   scope = if native_mode {
     "[ran on native only — the interpreter not exercised: loft test{adm_note}]"
   } else {
-    "[ran on the interpreter only — native not exercised: loft test --native{adm_note}]"
+    "[ran on the interpreter only — native not exercised: {lil_c_driver::why_not_native()}{adm_note}]"
   };
   if files_failed == 0 && total_fail == 0 {
     println("\ntest result: ok. {total_pass} passed; {len(specs)} {fword}  {scope}");

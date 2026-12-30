@@ -1,0 +1,205 @@
+=== a_collection_field_clear_is_not_a_store
+struct K { id: integer, n: integer }
+struct S { v: vector<integer>, h: hash<K[id]> }
+fn main() { s = S{v: [1,2], h: [K{id:1,n:1}]};
+s.v = null; s.h = null; print("{len(s.v)} {len(s.h)}\n"); }
+--- both 0
+0 0
+=== a_cyclic_reference_field_warns_and_names_a_cure_that_compiles
+struct Node { value: integer, next: reference<Node> }
+             fn main() { c = Node { value: 4, next: null }; print("{c.value}\n"); }
+--- both 0
+4
+Warning: `null` is stored into the field of the non-null type `reference<Node>` — the slot holds null; declare it `reference<Node>?` to make that explicit at a_cyclic_reference_field_warns_and_names_a_cure_that_compiles.loft:2:53
+=== a_cyclic_reference_field_warns_and_names_a_cure_that_compiles.2
+struct A { v: integer, b: reference<B> }
+             struct B { v: integer, a: reference<A> }
+             fn main() { x = A { v: 1, b: null }; print("{x.v}\n"); }
+--- both 0
+1
+Warning: `null` is stored into the field of the non-null type `reference<B>` — the slot holds null; declare it `reference<B>?` to make that explicit at a_cyclic_reference_field_warns_and_names_a_cure_that_compiles.2.loft:3:43
+=== a_keyed_removal_is_not_a_store
+struct K { id: integer, n: integer }
+fn main() { h: hash<K[id]> = [K{id:1,n:1}, K{id:2,n:2}];
+h[1] = null; print("{len(h)} {h[2]?.n}\n"); }
+--- both 0
+1 2
+=== a_keyed_removal_is_not_a_store.2
+struct K { id: integer, n: integer }
+fn main() { h: sorted<K[id]> = [K{id:1,n:1}, K{id:2,n:2}];
+h[1] = null; print("{len(h)} {h[2]?.n}\n"); }
+--- both 0
+1 2
+=== a_keyed_removal_is_not_a_store.3
+struct K { id: integer, n: integer }
+fn main() { h: index<K[id]> = [K{id:1,n:1}, K{id:2,n:2}];
+h[1] = null; print("{len(h)} {h[2]?.n}\n"); }
+--- both 0
+1 2
+=== a_null_into_a_record_field_is_reported
+struct E { n: integer }
+struct S { e: E }
+fn main() { s = S{e: E{n:5}}; s.e = null; print("{s.e.n}\n"); }
+--- both 0
+0
+Warning: `null` is stored into the assignment target of the non-null type `E` — the slot takes `E`'s default, as `?` gives it; declare it `E?` to make that explicit at a_null_into_a_record_field_is_reported.loft:3:42|31
+=== a_null_into_a_vector_element_is_reported
+struct E { n: integer }
+fn main() { w: vector<E> = [E{n:1}, E{n:2}]; w[0] = null;
+print("{len(w)} {w[0]?.n}\n"); }
+--- both 0
+2 0
+Warning: `null` is stored into the assignment target of the non-null type `E` — the slot takes `E`'s default, as `?` gives it; declare it `E?` to make that explicit at a_null_into_a_vector_element_is_reported.loft:2:58|46
+=== a_nullable_target_is_silent
+struct It { v: integer }
+fn f() -> It? { return null; }
+fn main() { print("{f() == null}\n"); }
+--- both 0
+true
+=== a_nullable_target_is_silent.2
+fn f() -> vector<integer>? { return null; }
+fn main() { print("{f() == null}\n"); }
+--- both 0
+true
+=== a_nullable_target_is_silent.3
+struct It { v: integer }
+struct Box { i: It? }
+fn main() { b = Box { i: null }; print("{b.i == null}\n"); }
+--- both 0
+true
+=== a_nullable_target_is_silent.4
+struct It { v: integer }
+fn g(i: It?) -> boolean { i == null }
+fn main() { print("{g(null)}\n"); }
+--- both 0
+true
+=== a_pointer_field_store_lands_and_is_silent
+struct Leaf { value: integer }
+struct Node { value: integer, next: reference<Leaf> }
+struct Dense { value: integer, inner: Leaf }
+fn main() { a = Leaf{value: 1}; n = Node{value: 0, next: a}; n.next = null;
+d = Dense{value: 0, inner: Leaf{value: 5}}; d.inner = null;
+print("{n.next == null} {d.inner.value}\n"); }
+--- both 0
+true 0
+Warning: `null` is stored into the assignment target of the non-null type `Leaf` — the slot takes `Leaf`'s default, as `?` gives it; declare it `Leaf?` to make that explicit at a_pointer_field_store_lands_and_is_silent.loft:5:60|45
+=== a_present_record_assignment_is_silent
+struct E { n: integer }
+struct S { e: E }
+fn main() { s = S{e: E{n:5}}; s.e = E{n:9}; print("{s.e.n}\n"); }
+--- both 0
+9
+=== a_present_value_into_a_non_null_slot_is_silent
+struct It { v: integer }
+struct Box { i: It }
+fn f() -> It { It { v: 7 } }
+fn main() { b = Box { i: f() }; print("{b.i.v}\n"); }
+--- both 0
+7
+=== each_position_names_its_own_type_as_the_cure
+struct Leaf { v: integer }
+                   struct Holder { l: reference<Leaf> }
+                   fn main() { h = Holder { l: null }; print("{h.l == null}\n"); }
+--- both 0
+true
+Warning: `null` is stored into the field of the non-null type `reference<Leaf>` — the slot holds null; declare it `reference<Leaf>?` to make that explicit at each_position_names_its_own_type_as_the_cure.loft:3:48
+=== each_position_names_its_own_type_as_the_cure.2
+struct Leaf { v: integer }
+                    struct Emb { l: Leaf }
+                    fn main() { e = Emb { l: null }; print("{e.l == null}\n"); }
+--- both 0
+false
+Warning: `null` is stored into the field of the non-null type `Leaf` — the slot holds null; declare it `Leaf?` to make that explicit at each_position_names_its_own_type_as_the_cure.2.loft:3:46
+Warning[redundant-null-check]: Redundant null check — 'l' is 'not null', so this is false unless a null reached the slot anyway (an overflow, a NaN, or an out-of-range read) at each_position_names_its_own_type_as_the_cure.2.loft:3:74|66
+=== each_position_names_its_own_type_as_the_cure.3
+struct Node { value: integer, next: reference<Node> }
+                         fn f() -> Node { return null; }
+                         fn main() { print("{f() == null}\n"); }
+--- both 0
+true
+Warning: `null` is stored into the return value of the non-null type `Node` — the slot holds null; declare it `Node?` to make that explicit at each_position_names_its_own_type_as_the_cure.3.loft:2:50
+=== every_heap_kind_is_covered_including_a_keyed_collection
+struct It { v: integer }
+fn f() -> It { return null; }
+fn main() { print("{f() == null}\n"); }
+--- both 0
+true
+Warning: `null` is stored into the return value of the non-null type `It` — the slot holds null; declare it `It?` to make that explicit at every_heap_kind_is_covered_including_a_keyed_collection.loft:2:23
+=== every_heap_kind_is_covered_including_a_keyed_collection.2
+fn f() -> vector<integer> { return null; }
+fn main() { print("{f() == null}\n"); }
+--- both 0
+true
+Warning: `null` is stored into the return value of the non-null type `vector<integer>` — the slot holds null; declare it `vector<integer>?` to make that explicit at every_heap_kind_is_covered_including_a_keyed_collection.2.loft:1:36
+=== every_heap_kind_is_covered_including_a_keyed_collection.3
+enum Sh { A { k: integer }, B { k: integer } }
+fn f() -> Sh { return null; }
+fn main() { print("{f() == null}\n"); }
+--- both 0
+true
+Warning: `null` is stored into the return value of the non-null type `Sh` — the slot holds null; declare it `Sh?` to make that explicit at every_heap_kind_is_covered_including_a_keyed_collection.3.loft:2:23
+=== every_heap_kind_is_covered_including_a_keyed_collection.4
+struct E { id: integer }
+fn f() -> hash<E[id]> { return null; }
+fn main() { print("{f() == null}\n"); }
+--- both 0
+true
+Warning: `null` is stored into the return value of the non-null type `hash<E[id]>` — the slot holds null; declare it `hash<E[id]>?` to make that explicit at every_heap_kind_is_covered_including_a_keyed_collection.4.loft:2:32
+=== every_position_that_warns_for_a_scalar_warns_for_a_record
+struct It { v: integer }
+fn f(k: integer) -> It { if k > 0 { return null; } It { v: 1 } }
+fn main() { print("{f(9) == null}\n"); }
+--- both 0
+true
+Warning: `null` is stored into the return value of the non-null type `It` — the slot holds null; declare it `It?` to make that explicit at every_position_that_warns_for_a_scalar_warns_for_a_record.loft:2:44
+=== every_position_that_warns_for_a_scalar_warns_for_a_record.2
+struct It { v: integer }
+struct Box { i: It }
+fn main() { b = Box { i: null }; print("{b.i == null}\n"); }
+--- both 0
+false
+Warning: `null` is stored into the field of the non-null type `It` — the slot holds null; declare it `It?` to make that explicit at every_position_that_warns_for_a_scalar_warns_for_a_record.2.loft:3:26
+Warning[redundant-null-check]: Redundant null check — 'i' is 'not null', so this is false unless a null reached the slot anyway (an overflow, a NaN, or an out-of-range read) at every_position_that_warns_for_a_scalar_warns_for_a_record.2.loft:3:54|46
+=== every_position_that_warns_for_a_scalar_warns_for_a_record.3
+struct It { v: integer }
+fn main() { v: vector<It> = [null]; print("{len(v)}\n"); }
+--- both 0
+1
+Warning: `null` is stored into element 0 of this vector literal of the non-null type `It` — the slot holds null; declare it `It?` to make that explicit at every_position_that_warns_for_a_scalar_warns_for_a_record.3.loft:2:30|13
+=== every_position_that_warns_for_a_scalar_warns_for_a_record.4
+struct It { v: integer }
+fn g(i: It) -> boolean { i == null }
+fn main() { print("{g(null)}\n"); }
+--- both 0
+true
+Warning: `null` is stored into parameter 1 of `g` of the non-null type `It` — the slot holds null; declare it `It?` to make that explicit at every_position_that_warns_for_a_scalar_warns_for_a_record.4.loft:3:23|21
+=== opting_out_of_nullflow_restores_silence_not_a_refusal
+struct It { v: integer }
+fn f() -> It { return null; }
+               fn main() { print("{f() == null}\n"); }
+--- run 0 LOFT_NO_NULLFLOW=1
+true
+=== the_four_shipped_positions_keep_their_wording
+struct E { n: integer }
+struct S { e: E }
+fn takes(p: E) -> integer { return p.n; }
+fn gives() -> E { return null; }
+fn main() { q = S{e: null}; ve: vector<E> = [null];
+print("{q.e.n} {takes(null)} {gives().n} {len(ve)}\n"); }
+--- both 0
+0 null null 1
+Warning: `null` is stored into the return value of the non-null type `E` — the slot holds null; declare it `E?` to make that explicit at the_four_shipped_positions_keep_their_wording.loft:4:26
+Warning: `null` is stored into the field of the non-null type `E` — the slot holds null; declare it `E?` to make that explicit at the_four_shipped_positions_keep_their_wording.loft:5:22
+Warning: `null` is stored into element 0 of this vector literal of the non-null type `E` — the slot holds null; declare it `E?` to make that explicit at the_four_shipped_positions_keep_their_wording.loft:5:46|29
+Warning: `null` is stored into parameter 1 of `takes` of the non-null type `E` — the slot holds null; declare it `E?` to make that explicit at the_four_shipped_positions_keep_their_wording.loft:6:23|17
+=== the_inline_nullable_wrapper_is_silent
+struct It { v: integer }
+fn main() { v: vector<It?> = [null]; print("{len(v)}\n"); }
+--- both 0
+1
+=== the_scalar_wording_is_unchanged
+fn f(k: integer) -> integer { if k > 0 { return null; } 1 }
+fn main() { print("{f(9) == null}\n"); }
+--- both 0
+true
+Warning: `null` is stored into the return value of the non-null scalar type `integer` — the slot holds null; declare it `integer?` to make that explicit at the_scalar_wording_is_unchanged.loft:1:49|42

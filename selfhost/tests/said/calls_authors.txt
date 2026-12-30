@@ -1,0 +1,422 @@
+=== each_kind_of_name_has_its_style
+--- file a_function.loft
+fn camelCase() -> integer { 3 }
+fn main() { }
+--- loft 3 --check --errors=compact a_function.loft
+Error: Expect function names to be in lower case style at %%a_function.loft:%%
+--- file a_method.loft
+struct S { a: integer }
+fn aB(self: S) -> integer { self.a }
+fn main() { }
+--- loft 3 --check --errors=compact a_method.loft
+Error: Expect function names to be in lower case style at %%a_method.loft:%%
+--- file a_parameter.loft
+fn f(Aa: integer) -> integer { Aa }
+fn main() { }
+--- loft 3 --check --errors=compact a_parameter.loft
+Error: Expect function attributes to be in lower case style at %%a_parameter.loft:%%
+--- file an_operators_parameter.loft
+struct S { a: integer }
+operator plus(self: S, Bb: S) -> S { S { a: self.a + Bb.a } }
+fn main() { }
+--- loft 3 --check --errors=compact an_operators_parameter.loft
+Error: Expect function attributes to be in lower case style at %%an_operators_parameter.loft:%%
+--- file a_type_variable.loft
+fn f<t>(a: t) -> t { a }
+fn main() { }
+--- loft 3 --check --errors=compact a_type_variable.loft
+Error: Type variable 't' must be CamelCase at %%a_type_variable.loft:%%
+--- file an_enum.loft
+enum low { A, B }
+fn main() { }
+--- loft 3 --check --errors=compact an_enum.loft
+Error: Expect enum definitions to be in camel case style at %%an_enum.loft:%%
+--- file an_enums_value.loft
+enum E { Aa, b }
+fn main() { }
+--- loft 3 --check --errors=compact an_enums_value.loft
+Error: Expect enum values to be in camel case style at %%an_enums_value.loft:%%
+--- file an_enums_value_with_fields.loft
+enum E { Aa, B_c { n: integer } }
+fn main() { }
+--- loft 3 --check --errors=compact an_enums_value_with_fields.loft
+Error: Expect enum values to be in camel case style at %%an_enums_value_with_fields.loft:%%
+--- file an_interface.loft
+interface low { fn a(self: Self) -> integer }
+fn main() { }
+--- loft 3 --check --errors=compact an_interface.loft
+Error: Interface name 'low' must be CamelCase at %%an_interface.loft:%%
+--- file a_parameter_of_an_interface.loft
+interface Low { fn a(self: Self, Bb: integer) -> integer }
+fn main() { }
+--- loft 3 --check --errors=compact a_parameter_of_an_interface.loft
+Error: Expect function attributes to be in lower case style at %%a_parameter_of_an_interface.loft:%%
+--- file a_second_name_of_a_type.loft
+type low = integer;
+fn main() { }
+--- loft 3 --check --errors=compact a_second_name_of_a_type.loft
+Error: Expect type definitions to be in camel case style at %%a_second_name_of_a_type.loft:%%
+--- file a_constant.loft
+const low = 3;
+fn main() { }
+--- loft 3 --check --errors=compact a_constant.loft
+Error: Expect constants to be in upper case style at %%a_constant.loft:%%
+--- file lambda.loft
+fn main() { f = fn(Aa: integer) -> integer { Aa }; println("{f(1)}"); }
+--- loft 3 --check --errors=compact lambda.loft
+Error: Expect function attributes to be in lower case style at %%lambda.loft:%%
+--- file fine.loft
+struct low { Ab: integer }
+fn main() { aB = low { Ab: 1 }; println("{aB.Ab}"); v = [1].map(|Cc| { Cc }); println("{v}"); }
+--- loft 0 --interpret fine.loft
+1
+[1]
+=== a_librarys_names_have_their_style_too
+--- file lib/dep/loft.toml
+[package]
+name = "dep"
+version = "0.1.0"
+--- file lib/dep/src/dep.loft
+pub fn camelCase() -> integer { 3 }
+--- file main.loft
+use dep;
+fn main() { println("{dep::camelCase()}"); }
+--- loft 3 --check --errors=compact --lib lib main.loft
+Error: Expect function names to be in lower case style at %%lib/dep/src/dep.loft:1:%%
+=== a_library_that_stores_what_does_not_fit_is_refused
+--- file lib/dep/loft.toml
+[package]
+name = "dep"
+version = "0.1.0"
+--- file lib/dep/src/dep.loft
+pub struct Small { pub b: u8 }
+pub fn made(n: integer) -> Small { Small { b: n } }
+--- file main.loft
+use dep;
+fn main() { println("{dep::made(700).b}"); }
+--- loft 3 --check --errors=compact --lib lib main.loft
+Error: cannot implicitly narrow integer to u8 (may lose data) — %% at %%lib/dep/src/dep.loft:2:%%
+=== a_library_with_a_field_twice_is_refused
+--- file lib/dep/loft.toml
+[package]
+name = "dep"
+version = "0.1.0"
+--- file lib/dep/src/dep.loft
+pub struct Twice { pub b: integer, pub b: integer }
+--- file main.loft
+use dep;
+fn main() { println("{dep::Twice { b: 1 }.b}"); }
+--- loft 3 --check --errors=compact --lib lib main.loft
+Error: field `b` is already declared at %%lib/dep/src/dep.loft:1:%%
+=== a_library_may_name_a_function_as_the_standard_library_does
+--- file lib/dep/loft.toml
+[package]
+name = "dep"
+version = "0.1.0"
+--- file lib/dep/src/dep.loft
+pub fn println(t: text) -> text { "{t}!" }
+--- file main.loft
+use dep;
+fn main() { println(dep::println("a")); }
+--- loft 0 --interpret --lib lib main.loft
+a!
+=== a_packages_own_module_is_told_what_a_program_is
+--- file loft.toml
+[package]
+name = "pk"
+version = "0.1.0"
+categories = ["testing"]
+--- file src/pk.loft
+pub struct Rec { a: integer, b: integer, t: text, items: vector<integer>, sub: Sub }
+pub struct Sub { n: integer }
+pub struct Nul { v: integer? }
+pub struct Ent { id: integer }
+pub struct Wor { ents: vector<Ent>, tick: integer, idx: hash<Ent[id]> }
+pub fn never(n: integer) -> integer { x = n; 3 }
+pub fn dead(n: integer) -> integer { y = 1; y = n; y }
+pub fn lost(r: Rec) { s = r.sub; s.n = 4; }
+pub fn omitted() -> Rec { Rec { a: 1 } }
+pub fn unused(n: integer, m: integer) -> integer { n }
+pub fn nulls(n: Nul) -> integer { n.v }
+pub fn walks(v: vector<integer>) -> integer { i = 0; while i < 10 { i += 1; } i }
+pub fn grown(r: Rec) -> text { t = ""; for i in 0..3 { t = t + "a"; } t }
+pub fn drops() { never(1); }
+pub fn copies(w: Rec) -> integer { q = w.items; w.items += [3]; q[0] ?? 0 }
+pub fn moved() -> integer { a = Rec { a: 1 }; v: vector<Rec> = [a, a]; len(v) }
+pub fn upper() -> integer { BIG = 3; BIG }
+#superseded "newer"
+pub fn newer(n: integer) -> integer { n }
+pub fn part(t: text) -> integer { (t as integer?) ?? 0 }
+pub fn cat(t: text) -> text { t[0..len(t)] }
+pub fn long_one() -> integer {
+  n = 0;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n += 1;
+  n
+}
+--- file src/part.loft
+pub struct Two { a: integer, b: integer }
+pub fn two() -> Two { Two { a: 1 } }
+--- file tests/t.loft
+use pk;
+use pk::part;
+fn test_a() { assert(pk::dead(1) == 1, "a"); }
+--- loft 0 test
+  Warning[never-read]: Variable x is never read at %%src/pk.loft:6:%%
+  Warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read at %%src/pk.loft:7:%%
+  Warning[never-read]: Parameter m is never read at %%src/pk.loft:10:%%
+  Warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — %% at %%src/pk.loft:11:%%
+  Warning[never-read]: Parameter v is never read at %%src/pk.loft:12:%%
+  Warning[never-read]: Parameter r is never read at %%src/pk.loft:13:%%
+  Warning[never-read]: Variable i is never read at %%src/pk.loft:13:%%
+  Warning[dropped-result]: the result of `never` is dropped: nothing reads it at %%src/pk.loft:14:%%
+  Warning[text-slice-char-bound]: a text slice ends at `len(text)` (a character count) but slice bounds are byte offsets — this stops short on multi-byte text at %%src/pk.loft:21:%%
+  Warning[long-routine]: `long_one` is 105 lines, over the 100-line bar for a routine, and does not say why it is one at %%src/pk.loft:22:%%
+  Warning[lost-write]: 's' is mutated but its value is never read — the write is LOST. A whole-value bind (`s = …`) COPIES the heap value, so the mutation lands in the copy, not the source. at %%src/pk.loft:8:%%
+  Advice[linked-group-apart]: `idx` shares one record set with `ents`, %% at %%src/pk.loft:5:%%
+  Advice[omitted-field-zero]: `Rec` literal omits the fields `b`, `sub`, which take the type's zero — nothing in the declaration chose that value at %%src/pk.loft:9:%%
+  Advice[omitted-field-zero]: `Rec` literal omits the fields `b`, `sub`, which take the type's zero — nothing in the declaration chose that value at %%src/pk.loft:16:%%
+  Advice[upper-case-local]: Variable 'BIG' is UPPER_CASE — that style is reserved for constants at %%src/pk.loft:17:%%
+  ok    tests/t.loft  (1 fn: test_a)
+
+coverage: 15 of 16 functions were never entered by these tests
+  src/pk.loft:6  never
+  src/pk.loft:8  lost
+  src/pk.loft:9  omitted
+  src/pk.loft:10  unused
+  src/pk.loft:11  nulls
+  src/pk.loft:12  walks
+  src/pk.loft:13  grown
+  src/pk.loft:14  drops
+  src/pk.loft:15  copies
+  src/pk.loft:16  moved
+  … and 5 more (LOFT_COVERAGE=list for the full list)
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- or
+  Warning[never-read]: Variable x is never read at %%src/pk.loft:6:%%
+  Warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read at %%src/pk.loft:7:%%
+  Warning[never-read]: Parameter m is never read at %%src/pk.loft:10:%%
+  Warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — %% at %%src/pk.loft:11:%%
+  Warning[never-read]: Parameter v is never read at %%src/pk.loft:12:%%
+  Warning[never-read]: Parameter r is never read at %%src/pk.loft:13:%%
+  Warning[never-read]: Variable i is never read at %%src/pk.loft:13:%%
+  Warning[dropped-result]: the result of `never` is dropped: nothing reads it at %%src/pk.loft:14:%%
+  Warning[text-slice-char-bound]: a text slice ends at `len(text)` (a character count) but slice bounds are byte offsets — this stops short on multi-byte text at %%src/pk.loft:21:%%
+  Warning[long-routine]: `long_one` is 105 lines, over the 100-line bar for a routine, and does not say why it is one at %%src/pk.loft:22:%%
+  Warning[lost-write]: 's' is mutated but its value is never read — the write is LOST. A whole-value bind (`s = …`) COPIES the heap value, so the mutation lands in the copy, not the source. at %%src/pk.loft:8:%%
+  Advice[linked-group-apart]: `idx` shares one record set with `ents`, %% at %%src/pk.loft:5:%%
+  Advice[upper-case-local]: Variable 'BIG' is UPPER_CASE — that style is reserved for constants at %%src/pk.loft:17:%%
+  Advice[omitted-field-zero]: `Rec` literal omits the fields `b`, `sub`, which take the type's zero — nothing in the declaration chose that value at %%src/pk.loft:9:%%
+  Advice[omitted-field-zero]: `Rec` literal omits the fields `b`, `sub`, which take the type's zero — nothing in the declaration chose that value at %%src/pk.loft:16:%%
+  ok    tests/t.loft  (1 fn: test_a)
+
+coverage: 15 of 16 functions were never entered by these tests
+  src/pk.loft:6  never
+  src/pk.loft:8  lost
+  src/pk.loft:9  omitted
+  src/pk.loft:10  unused
+  src/pk.loft:11  nulls
+  src/pk.loft:12  walks
+  src/pk.loft:13  grown
+  src/pk.loft:14  drops
+  src/pk.loft:15  copies
+  src/pk.loft:16  moved
+  … and 5 more (LOFT_COVERAGE=list for the full list)
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_module_beside_a_script_is_its_authors
+--- file helper.loft
+pub struct Side { a: integer, b: integer }
+pub fn side() -> Side { Side { a: 1 } }
+--- file main.loft
+use helper;
+fn main() { println("{helper::side()}"); }
+--- loft 0 --check --errors=compact main.loft
+ok
+Advice[omitted-field-zero]: `Side` literal omits the field `b`, which takes the type's zero — nothing in the declaration chose that value at %%helper.loft:2:%%
+=== a_function_whose_calls_go_to_its_made_form_was_entered
+--- file loft.toml
+[package]
+name = "cv"
+version = "0.1.0"
+categories = ["testing"]
+--- file src/cv.loft
+pub struct Nul { pub v: integer }
+pub fn nulls(n: Nul) -> integer { n.v }
+pub fn other(n: Nul) -> integer { n.v }
+--- file tests/t.loft
+use cv;
+fn test_a() { assert(cv::nulls(cv::Nul { v: 3 }) == 3, "a"); }
+--- loft 0 test
+  ok    tests/t.loft  (1 fn: test_a)
+
+coverage: 1 of 2 functions were never entered by these tests
+  src/cv.loft:3  other
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_field_and_a_method_of_nearly_that_name
+--- file m.loft
+fn main() { s = "hi"; println("{s.starts_wit("h")}"); v = [1]; v.reverze(); }
+--- loft 3 --check --errors=compact m.loft
+Error[unknown-field]: Unknown field text.starts_wit — did you mean 'starts_with'? at %%m.loft:1:%%
+Error[unknown-field]: Unknown field vector<integer>.reverze — did you mean 'reverse'? at %%m.loft:1:%%
+--- file n.loft
+fn main() { s = "hi"; println("{s.siz}"); }
+--- loft 3 --check --errors=compact n.loft
+Error: Unknown field text.siz at %%n.loft:1:%%
+=== a_public_function_that_copies_or_builds_at_every_call
+--- file a.loft
+pub struct S { v: vector<integer>, n: integer }
+pub fn items(s: S) -> vector<integer> { s.v }
+pub fn first(s: S) -> integer { s.v[0] ?? 0 }
+fn mine(s: S) -> vector<integer> { s.v }
+pub struct D { f: vector<integer>, t: text }
+fn dec(x: vector<integer>) -> D { D { f: x, t: "a" } }
+pub fn n(x: vector<integer>) -> integer { len(dec(x).f) }
+pub fn t(x: vector<integer>, back: boolean) -> text { if back { return "no"; } dec(x).t }
+pub fn whole(x: vector<integer>) -> D { dec(x) }
+pub fn many(x: vector<integer>) -> integer { c = 0; for i in x { c += len(dec([i]).f); } c }
+fn main() { s = S { v: [1, 2], n: 1 }; println("{len(items(s))} {first(s)} {len(mine(s))} {n([1])} {t([1], false)} {len(whole([1]).f)} {many([1])}"); }
+--- loft 0 --check --errors=compact a.loft
+ok
+Advice[api-copies-collection]: `items` answers a COPY of `s.v` at every call — a caller cannot borrow across an API, so each call copies every element, and a caller that reads it per element copies it per element at %%a.loft:2:%%
+Advice[api-redoes-per-field]: `n` builds a `D` from `x` with `dec` and answers one value of it — a caller that needs three values builds it three times at %%a.loft:7:%%
+Advice[api-redoes-per-field]: `t` builds a `D` from `x` with `dec` and answers one value of it — a caller that needs three values builds it three times at %%a.loft:8:%%
+--- loft 0 LOFT_NO_API_ADVICE=1 --check --errors=compact a.loft
+ok
+=== a_type_nobody_declares_is_refused_in_a_library
+--- file lib1.loft
+pub struct E { x: Nope, y: vector<Nap> }
+pub fn f(a: Nip) -> Nup { null }
+--- file m.loft
+use lib1::*;
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact m.loft
+Error: Undefined type Nope at lib1.loft:1:%%
+Error: Undefined type Nap at lib1.loft:1:%%
+Error: Undefined type Nip at lib1.loft:2:%%
+Error: Undefined type Nup at lib1.loft:2:%%
+=== a_bare_use_brings_no_type_into_a_library
+--- file errand.loft
+pub struct Errand { pub e_n: integer }
+pub type Id = integer;
+--- file spawn.loft
+use errand;
+pub struct Enemy { pub hp: integer, pub route: Errand, pub all: vector<Errand>, pub id: Id }
+--- file m.loft
+use spawn::*;
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact m.loft
+Error: Undefined type Errand — it is in `errand`, and a bare `use errand;` brings in only the `errand::` qualifier: write `errand::Errand`, or import the name with `use errand::(Errand);` at spawn.loft:2:%%
+Error: Undefined type Id — it is in `errand`, and a bare `use errand;` brings in only the `errand::` qualifier: write `errand::Id`, or import the name with `use errand::(Id);` at spawn.loft:2:%%
+=== a_type_a_library_keeps_to_itself_names_the_cure
+--- file inner.loft
+pub struct Deep { pub n: integer }
+--- file outer.loft
+use inner::*;
+pub fn d() -> Deep { Deep { n: 1 } }
+--- file user.loft
+use outer::*;
+pub struct Holds { pub d: Deep }
+--- file m.loft
+use user::*;
+fn main() { println("ok"); }
+--- loft 3 --check --errors=compact m.loft
+Error: Undefined type Deep — `outer` uses it from `inner` but does not pass it on, because a plain `use` binds for its own file only: write `inner::Deep`, or have `outer` pass it on with `pub use inner::(Deep);` at user.loft:2:%%

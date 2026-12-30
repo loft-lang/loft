@@ -292,6 +292,30 @@ pub fn report_binding_clash(e: el::El, g: integer, types: vector<ir::TypeT>) -> 
   false
 }
 
+// The type variables `b` holds a type for.
+fn named_by(b: el_ex_generic::Binding) -> vector<integer> {
+  [for v in b.vars if !el_types::is_unknown(b.types[v#index] ?? ir::TyUnknown { n: 0 }) { v }]
+}
+
+// The type variables the parameters of `tmpl` name and `known` does not hold, as they are written.
+fn unnamed_vars(e: el::El, tmpl: ir::Definition, known: vector<integer>) -> vector<text> {
+  named: vector<integer> = [];
+  for a in tmpl.attributes {
+    if !a.hidden && !a.work_buffer { el_dispatch::collect_type_vars(e, a.typedef[0] ?? ir::TyVoid, named); }
+  }
+  // (A type an interface names beside its own follows from the variable: it is not asked for.)
+  spelled = [for v in named if !known.contains(v) && (len(tmpl.type_params) == 0 || tmpl.type_params.contains(v)) { el_dispatch::type_var_spelling(el::def(e, v).name) }];
+  // (Only a companion's name has a point: `Source.Item`.)
+  [for n in spelled if !n.contains(".") { n }]
+}
+
+// `@FR-G-Gen` — a call binds every variable of its generic: one that only a `null` stands at, or a lambda that
+// answers nothing else, is told by its name.
+fn names_no_type(e: el::El, g: integer, silent: vector<text>) {
+  el::diag_error(e, e.at, "`{el_dispatch::original_name(el::def(e, g).name)}` cannot tell what {silent.join(" and ")} is — no argument's type names it (a `null`, or a lambda that answers only `null`, names none)");
+  e.reported_binding_clash = true;
+}
+
 pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   if el_trace::on() {
     el_trace::route(e, "try_generic_instantiation");
@@ -303,7 +327,19 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
       e.reported_binding_clash = true;
       return -1;
     }
-    el::refuse(e, "a generic call whose argument types bind no type");
+    // (An argument with a mistake of its own names none either, and that one was told; two that name different
+    // types are no silence.)
+    met = el_ex_generic::Binding { vars: [], types: [], ok: true };
+    for a in tmpl.attributes {
+      if a#index < len(types) { el_ex_generic::bind_type_vars(e, a.typedef[0] ?? ir::TyVoid, types[a#index] ?? ir::TyUnknown { n: 0 }, met); }
+    }
+    mistaken = len([for ty in types if (ty is TyNever) || el_types::is_unknown(ty) { 1 }]) > 0;
+    silent0 = unnamed_vars(e, tmpl, named_by(met));
+    if e.first_pass || mistaken || !met.ok || len(silent0) == 0 {
+      el::refuse(e, "a generic call whose argument types bind no type");
+    } else {
+      names_no_type(e, g, silent0);
+    }
     return -1;
   }
   if el_variant_answers::report_one_variant(e, g, types, b!) {
@@ -336,6 +372,13 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   if len(unbound) > 0 {
     if (in_template && !renamed) || (e.first_pass && !in_template) {
       return g;
+    }
+  }
+  if !e.first_pass && !in_template {
+    silent = unnamed_vars(e, tmpl, named_by(b!));
+    if len(silent) > 0 {
+      names_no_type(e, g, silent);
+      return -1;
     }
   }
   if len(unbound) > 0 && !renamed {
@@ -764,8 +807,8 @@ fn binding_rows(e: el::El, g: integer, hs: vector<integer>, bounds: vector<ir::T
     }
   }
   for c in el_types::closed_instances(e, g, hs, bounds) {
-    if el::def(e, c).known_type != el::NO_TYPE {
-      _ = el_schema::vector_type(e, el::def(e, c).known_type);
+    if el::def(e, c.closed).known_type != el::NO_TYPE {
+      _ = el_schema::vector_type(e, el::def(e, c.closed).known_type);
     }
   }
 }
@@ -919,7 +962,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     if len(orig_deps) > 0 && len(el_types::deps(t)) == 0 && (el_types::base(t) is TyReference || el_types::base(t) is TyVector || match el_types::base(t) { TyEnum { is_ref } => is_ref, _ => false }) {
       t = el_types::with_deps(t, orig_deps);
     }
-    wd = match el_types::base(v.type_def[0] ?? ir::TyVoid) { TyReference { n: wn } => if el::def(e, wn).name.starts_with("main_vector<") && el_ex_substitute::type_mentions(el::def(e, wn).attributes[0]!.typedef[0] ?? ir::TyVoid, h) { wn } else { -1 }, _ => -1 };
+    wd = match el_types::base(v.type_def[0] ?? ir::TyVoid) { TyReference { n: wn } => if el::def(e, wn).name.starts_with("main_vector<") && el_types::type_mentions(e, el::def(e, wn).attributes[0]!.typedef[0] ?? ir::TyVoid, h) { wn } else { -1 }, _ => -1 };
     if wd >= 0 {
       wmd = el_ex_generic::remap_instance_vector_wrapper(e, g, wd, left_hs, left_bounds, wrap_rows);
       if wmd < 0 {
@@ -934,11 +977,14 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     // `OpDatabase` / `OpCopyRecord`) names the instance's row.
     // (A `&` parameter, `p: &Pair<T>`, by the record it links.)
     gst = el_types::base(el_types::peel_link(el_types::base(v.type_def[0] ?? ir::TyVoid)));
-    gsd = match gst { TyReference { n: gn } => gn, _ => -1 };
-    gcd = match el_types::base(el_types::peel_link(el_types::base(t))) { TyReference { n: gc } => gc, _ => -1 };
+    // (A generic enum over the variable, `Q<T>`, has a row of its own too: a list of it built at
+    // the template's row has elements of the placeholder's size.)
+    gsd = match gst { TyReference { n: gn } => gn, TyEnum { n: gen } => gen, _ => -1 };
+    gcd = match el_types::base(el_types::peel_link(el_types::base(t))) { TyReference { n: gc } => gc, TyEnum { n: gce } => gce, _ => -1 };
     if gsd >= 0 && gcd >= 0 && gsd != gcd && el_types::type_mentions(e, gst, h) {
       if el::def(e, gcd).known_type == el_schema::NO_TYPE {
         el_schema::lay_out_late(e, gcd);
+        el_schema::lay_out_late_enum(e, gcd);
       }
       gsk = el::def(e, gsd).known_type;
       gck = el::def(e, gcd).known_type;
@@ -1229,6 +1275,22 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       }
       if ur >= 0 && uf >= 0 && ur != el::NO_TYPE && uf != el::NO_TYPE && ur != uf && !wrap_rows.contains(ur) {
         wrap_rows += [ur, uf];
+      }
+    }
+  }
+  // Every generic type over the variable is the instance's own type here (`Q<T>` is `Q<integer>`),
+  // whether a local, a list's element or only an operation names it: one that kept the template's
+  // row built elements of the placeholder's size (`@FR-H-Stride`).
+  if !is_tv && !e.first_pass {
+    for ci in el_types::closed_instances(e, if origin >= 0 { origin } else { g }, left_hs, left_bounds) {
+      if el::def(e, ci.closed).known_type == el_schema::NO_TYPE {
+        el_schema::lay_out_late(e, ci.closed);
+        el_schema::lay_out_late_enum(e, ci.closed);
+      }
+      cor = el::def(e, ci.open).known_type;
+      ccr = el::def(e, ci.closed).known_type;
+      if cor != el::NO_TYPE && ccr != el::NO_TYPE && cor != ccr && !wrap_rows.contains(cor) {
+        wrap_rows += [cor, ccr];
       }
     }
   }
@@ -1841,7 +1903,7 @@ fn vector_parts(e: el::El, t: ir::TypeT, h: integer, out: &vector<ir::TypeT>) {
   match t {
     TyVector { inner } => {
       whole = el_types::without_deps(t);
-      if el_ex_substitute::type_mentions(whole, h) && len([for o in out if el_types::is_equal(e, o, whole) { 1 }]) == 0 {
+      if el_types::type_mentions(e, whole, h) && len([for o in out if el_types::is_equal(e, o, whole) { 1 }]) == 0 {
         out += [whole];
       }
       vector_parts(e, inner, h, out);

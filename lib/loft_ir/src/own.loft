@@ -147,7 +147,9 @@ pub fn label_of(x: ir::Variable) -> text {
 
 // `Function::label(v)`: variable `v`'s label, empty out of range.
 pub fn var_label(f: ir::Function, v: integer) -> text {
-  if f.variables[v] != null && f.variables[v]!.made { f.variables[v]!.name } else { "" }
+  x = f.variables[v];
+  if x == null { return ""; }
+  if x.made { x.name } else { "" }
 }
 
 // `@FR-B-Name` — `Attribute::label`: a parameter's name when the compiler made it (a

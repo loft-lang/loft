@@ -2114,12 +2114,17 @@ pub struct Parser {
     /// A forward reference to a generic struct just had its `<…>` read and set aside
     /// (`skip_forward_type_args`); read by the `reference<…>` arm.
     pub(crate) forward_template_args: bool,
-    /// A return type's forward generic struct and its arguments, parked until the function's
-    /// definition is known (`note_forward_return`).
-    pub(crate) pending_forward_return: Option<(u32, Vec<Type>)>,
+    /// A return type or a field's type is being read, at any depth of it.
+    pub(crate) keeps_forward_args: bool,
+    /// The forward generic structs a return type names and their arguments, parked until the
+    /// function's definition is known (`note_forward_return`).
+    pub(crate) pending_forward_return: Vec<(u32, Vec<Type>)>,
     /// `(function, stub, arguments)` of every forward generic return, resolved between the
     /// passes (`resolve_forward_generic_returns`).
     pub(crate) forward_generic_returns: Vec<(u32, u32, Vec<Type>)>,
+    /// `(type, field, stub, arguments)` of every field whose type names a generic struct
+    /// declared below, resolved with the returns.
+    pub(crate) forward_generic_fields: Vec<(u32, String, u32, Vec<Type>)>,
     /// How many generic literals are reading their values to learn their instance
     /// (`literal_instance`) — a read that must define nothing, so a lambda met there is not
     /// parsed as one (`lambda_signature`, `skip_short_lambda`).
@@ -3298,8 +3303,10 @@ impl Parser {
             boxed_fn_vars: Vec::new(),
             cyclic_instances: std::collections::HashSet::new(),
             forward_template_args: false,
-            pending_forward_return: None,
+            keeps_forward_args: false,
+            pending_forward_return: Vec::new(),
             forward_generic_returns: Vec::new(),
+            forward_generic_fields: Vec::new(),
             discovering: 0,
             discovery_skipped_lambda: false,
             refused_shapes: std::collections::HashSet::new(),
@@ -3619,6 +3626,8 @@ impl Parser {
     /// `C.Item` included): `OpNot(item, NULL_PENDING, holder)`, decided per instance by
     /// `item_absent` with the concrete type (`@FR-G-Mono`, `resolve_pending_absent`).
     pub(crate) const NULL_PENDING: i32 = i32::MIN + 7;
+    /// Pending row of the value a `deliver`, `expose` or `release` inside a generic body names.
+    pub(crate) const HANDED_PENDING: i32 = i32::MIN + 8;
 
     fn cl(&mut self, op: &str, list: &[Value]) -> Value {
         let d_nr = self.data.def_nr(op);
@@ -4542,6 +4551,8 @@ impl Parser {
                     said = self.lexer.diagnostics().level() >= Level::Error;
                     break;
                 }
+                // (A generic type the walk put before a body: `walk_nodes`.)
+                self.walk_back();
                 continue;
             }
             let item_at = *self.lexer.peek_pos();

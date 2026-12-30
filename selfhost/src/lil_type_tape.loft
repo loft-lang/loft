@@ -1,0 +1,34 @@
+// The tape of `introspect --show-types --trace`: the type after each step of an expression of the program's own file.
+// @F50
+// Read from what a telling elaboration kept of each node (`El.told`), so nothing is recorded in a run without it.
+use ir;
+use el;
+use report;
+use debug_log;
+use syntax;
+use syntax::*;
+
+pub fn of_program(e: el::El) -> vector<debug_log::Taped> {
+  r: vector<debug_log::Taped> = [];
+  for n in 0..len(e.p.nodes) {
+    kept = e.told[n];
+    if kept == null || kept!.owner < 0 || !is_step(e.p.nodes[n]!) { continue; }
+    owner = e.b.data.definitions[kept!.owner]!;
+    if owner.source != el::MAIN_SOURCE || !owner.name.starts_with("n_") { continue; }
+    at = el::pos_at(e, el::past_node(e, n));
+    place = "{at.line}:{at.pos}";
+    r += [debug_log::Taped { of: owner.name, line: "{place:<10} {report::type_show_in(e.b, owner.variables, kept!.tp)}" }];
+  }
+  r
+}
+
+// A value or one step onto it (`.field`, `[i]`, `?`, a call), where an operator or a statement is none.
+fn is_step(n: syntax::Syn) -> boolean {
+  match n {
+    SInt { v: _ } => true, SLong { v: _ } => true, SWide { v: _ } => true, SFloat { v: _ } => true, SDouble { v: _ } => true, SSingle { v: _ } => true,
+    SChar { c: _ } => true, SBool { b: _ } => true, SNull => true, SString { at: _ } => true, SText { at: _ } => true, SName { name: _ } => true,
+    SMember { at: _ } => true, STupleGet { at: _ } => true, SIndex { at: _ } => true, SCall { at: _ } => true, SPostfix { at: _ } => true,
+    SParen { at: _ } => true, STupleLit { at: _ } => true, SStructLit { at: _ } => true, SVecLit { at: _ } => true, SAs { at: _ } => true,
+    _ => false
+  }
+}

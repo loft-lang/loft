@@ -486,9 +486,12 @@ none, and its field is left out.  Read back, these limits hold:
               placed into another struct's field, overwriting that field releases what the
               displaced closure adopted (loft#1877).  An enum variant's payload field is a
               struct field here: the variant adopts what its closure captured, and the enum's
-              release, through whichever variant it holds, releases it (loft#2873).
+              release, through whichever variant it holds, releases it (loft#2873).  A fn field
+              that several variants declare at one type is one field to `v.f`: the closures
+              written into it share one record, and each variant has room for it, so a read, a
+              call or a write asks nothing of the variant `v` holds (loft#3522).
               A COLLECTION element holds a plain fn-ref, never a capturing closure and never a
-              struct transitively carrying one (@C116, #318 — whether the collection type is
+              struct or an enum value transitively carrying one (@C116, #318 — whether the collection type is
               spelled out or inferred from a literal, comprehension, `map` or generic instance);
               open-set per-element state lives in ordinary data fields beside a non-capturing
               `fn` field.

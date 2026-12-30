@@ -1,0 +1,417 @@
+=== after_one_on_a_path_that_returns
+--- file p.loft
+struct P { c1: integer, c2: integer, spec: vector<float> }
+struct O { kind: integer, paint: P }
+struct K { ops: vector<O> }
+fn rp(s: text) -> P { P { c1: len(s), c2: 2, spec: [1.0] } }
+fn f(sc: K, s: text, c: boolean) -> integer {
+  pp = rp(s);
+  if c {
+    sc.ops += [O { kind: 1, paint: pp }];
+    return 1
+  }
+  sc.ops += [O { kind: 2, paint: pp }];
+  pp.c1 + pp.c2
+}
+fn main() { k = K { ops: [] }; println("{f(k, "ab", true)} {k}"); }
+--- loft 0 --check p.loft
+ok
+advice[avoidable-copy]: copy of P — `pp` is used again at line 12, so it could not be moved
+  --> p.loft:11
+   |
+11 |   sc.ops += [O { kind: 2, paint: pp }];
+   |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== after_one_under_a_condition
+--- file p.loft
+struct P { c1: integer, c2: integer, spec: vector<float> }
+struct O { kind: integer, paint: P }
+struct K { ops: vector<O> }
+fn rp(s: text) -> P { P { c1: len(s), c2: 2, spec: [1.0] } }
+fn f(sc: K, s: text, c: boolean) -> integer {
+  pp = rp(s);
+  if c { sc.ops += [O { kind: 1, paint: pp }]; }
+  sc.ops += [O { kind: 2, paint: pp }];
+  pp.c1
+}
+fn main() { k = K { ops: [] }; println("{f(k, "ab", true)} {k}"); }
+--- loft 0 --check p.loft
+ok
+advice[avoidable-copy]: copy of P — `pp` is used again at line 9, so it could not be moved
+  --> p.loft:8
+  |
+8 |   sc.ops += [O { kind: 2, paint: pp }];
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== after_a_read_on_a_path_that_returns
+--- file p.loft
+struct P { c1: integer, c2: integer, spec: vector<float> }
+struct O { kind: integer, paint: P }
+struct K { ops: vector<O> }
+fn rp(s: text) -> P { P { c1: len(s), c2: 2, spec: [1.0] } }
+fn f(sc: K, s: text, c: boolean) -> integer {
+  pp = rp(s);
+  if c { println("{pp.c1}"); return 1; }
+  sc.ops += [O { kind: 2, paint: pp }];
+  pp.c1
+}
+fn main() { k = K { ops: [] }; println("{f(k, "ab", true)} {k}"); }
+--- loft 0 --check p.loft
+ok
+advice[avoidable-copy]: copy of P — `pp` is used again at line 9, so it could not be moved
+  --> p.loft:8
+  |
+8 |   sc.ops += [O { kind: 2, paint: pp }];
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== move_elide_construct_elides_field_append_and_fresh_construction
+--- file p.loft
+struct Bag { id: integer, items: vector<integer> }
+fn t1_local() -> integer {                  // local container built before src → MOVE
+    x = Bag { id: 1, items: [1, 2] };
+    src: vector<integer> = [10, 20, 30];
+    x.items += src;
+    (x.items[4] ?? 0)
+}
+fn t2_param(x: Bag) -> integer {            // param container → MOVE (no reorder ever needed)
+    src: vector<integer> = [7, 8];
+    x.items += src;
+    (x.items[2] ?? 0)
+}
+fn t4_fresh() -> integer {                  // container built AFTER base → NOT reorder-free → COPY
+    base: vector<integer> = [10, 20, 30];
+    a = Bag { id: 5, items: base };
+    (a.items[1] ?? 0) + a.id
+}
+fn main() { print("{t1_local()} {t2_param(Bag{id:0,items:[100]})} {t4_fresh()}\n"); }
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --interpret <d>/p.loft
+30 8 25
+--- loft 0 LOFT_NO_MOVE_ELIDE=1 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --interpret <d>/p.loft
+30 8 25
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native <d>/p.loft
+30 8 25
+--- loft 0 LOFT_NO_MOVE_ELIDE=1 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native <d>/p.loft
+30 8 25
+=== move_elide_fresh_construction_values_and_conservative_skips
+--- file p.loft
+struct Bag { id: integer, items: vector<integer> }
+fn e1_single() -> integer {                  // single, literal-only fields → ELIDE
+    base: vector<integer> = [10, 20, 30];
+    a = Bag { id: 5, items: base };
+    (a.items[1] ?? 0) + a.id
+}
+fn e2_two() -> integer {                     // TWO fresh constructs → "exactly one" guard → SKIP both
+    b1: vector<integer> = [1, 2, 3];
+    a1 = Bag { id: 1, items: b1 };
+    b2: vector<integer> = [4, 5, 6];
+    a2 = Bag { id: 2, items: b2 };
+    (a1.items[0] ?? 0) + (a2.items[2] ?? 0)
+}
+fn e3_single_late() -> integer {             // single fresh construct, items last field → ELIDE
+    base: vector<integer> = [10, 20, 30];
+    a = Bag { id: 9, items: base };
+    (a.items[2] ?? 0) + a.id
+}
+fn main() { print("{e1_single()} {e2_two()} {e3_single_late()}\n"); }
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --interpret <d>/p.loft
+25 7 39
+--- loft 0 LOFT_NO_MOVE_ELIDE=1 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --interpret <d>/p.loft
+25 7 39
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native <d>/p.loft
+25 7 39
+--- loft 0 LOFT_NO_MOVE_ELIDE=1 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native <d>/p.loft
+25 7 39
+=== move_elide_param_field_widening_is_sound
+--- file p.loft
+struct Bag { id: integer, items: vector<integer> }
+fn add(x: integer, y: &integer) { y = y + x; }
+fn p1_const(n: integer) -> integer {         // n never written → hoist-safe → ELIDE
+    base: vector<integer> = [10, 20, 30];
+    a = Bag { id: n, items: base };
+    (a.items[1] ?? 0) + a.id                 // 20 + n
+}
+fn p2_reassigned(n: integer) -> integer {    // n written → SKIP (stale-read guard)
+    base: vector<integer> = [10, 20, 30];
+    n *= 10;
+    a = Bag { id: n, items: base };
+    (a.items[2] ?? 0) + a.id                 // 30 + n*10
+}
+fn p3_argmut(n: &integer) -> integer {       // n mutated at a callee's arg1 &-param → written → SKIP
+    base: vector<integer> = [1, 2, 3];
+    add(100, n);
+    a = Bag { id: n, items: base };
+    (a.items[0] ?? 0) + a.id                 // 1 + (n+100)
+}
+fn main() { k = 5; print("{p1_const(7)} {p2_reassigned(4)} {p3_argmut(k)}\n"); }
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --interpret <d>/p.loft
+27 70 106
+--- loft 0 LOFT_NO_MOVE_ELIDE=1 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --interpret <d>/p.loft
+27 70 106
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native <d>/p.loft
+27 70 106
+--- loft 0 LOFT_NO_MOVE_ELIDE=1 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native <d>/p.loft
+27 70 106
+=== move_elide_multiple_fresh_constructs_per_fn
+--- file p.loft
+struct Bag { id: integer, items: vector<integer> }
+fn m1_three() -> integer {                   // three independent fresh constructs → all elide
+    b1: vector<integer> = [1, 2];
+    a1 = Bag { id: 10, items: b1 };
+    b2: vector<integer> = [3, 4];
+    a2 = Bag { id: 20, items: b2 };
+    b3: vector<integer> = [5, 6];
+    a3 = Bag { id: 30, items: b3 };
+    (a1.items[0] ?? 0) + (a2.items[1] ?? 0) + (a3.items[0] ?? 0)
+}
+fn m2_crossdep() -> integer {                // a2's field value reads a1 (a local) → a2 SKIPs, a1 elides
+    b1: vector<integer> = [7, 8];
+    a1 = Bag { id: 100, items: b1 };
+    b2: vector<integer> = [9, 10];
+    a2 = Bag { id: (a1.id ?? 0), items: b2 };
+    (a1.items[0] ?? 0) + (a2.items[1] ?? 0) + (a2.id ?? 0)
+}
+fn main() { print("{m1_three()} {m2_crossdep()}\n"); }
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --interpret <d>/p.loft
+10 117
+--- loft 0 LOFT_NO_MOVE_ELIDE=1 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --interpret <d>/p.loft
+10 117
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native <d>/p.loft
+10 117
+--- loft 0 LOFT_NO_MOVE_ELIDE=1 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native <d>/p.loft
+10 117
+=== move_elide_whole_vector_replacement_eliminates_double_copy
+--- file p.loft
+struct Bag { id: integer, items: vector<integer> }
+struct Doc { title: text, lines: vector<text> }
+fn r1_replace() -> integer {                 // dead-after local → eliminate both copies
+    a = Bag { id: 1, items: [0] };
+    base: vector<integer> = [10, 20, 30];
+    a.items = base;
+    (a.items[1] ?? 0) + a.id                 // 20 + 1 = 21
+}
+fn r2_heaptext() -> integer {                // old heap-text contents cleared without leaking
+    d = Doc { title: "t", lines: ["old1", "old2"] };
+    fresh: vector<text> = ["new-a", "new-b", "new-c"];
+    d.lines = fresh;
+    d.lines.len() + d.title.len()            // 3 + 1 = 4
+}
+fn r3_survive() -> integer {                 // base read AFTER → must stay a COPY
+    a = Bag { id: 1, items: [0] };
+    base: vector<integer> = [10, 20, 30];
+    a.items = base;
+    (base[0] ?? 0) + (a.items[1] ?? 0)       // 10 + 20 = 30
+}
+fn r4_param(base: vector<integer>) -> integer {  // param source → caller owns → COPY
+    a = Bag { id: 2, items: [0] };
+    a.items = base;
+    (a.items[0] ?? 0) + a.id
+}
+fn main() { print("{r1_replace()} {r2_heaptext()} {r3_survive()} {r4_param([99, 98])}\n"); }
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --interpret <d>/p.loft
+21 4 30 101
+--- loft 0 LOFT_NO_MOVE_ELIDE=1 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --interpret <d>/p.loft
+21 4 30 101
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native <d>/p.loft
+21 4 30 101
+--- loft 0 LOFT_NO_MOVE_ELIDE=1 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native <d>/p.loft
+21 4 30 101
+=== move_elide_handles_constructs_in_nested_blocks
+--- file p.loft
+struct Bag { id: integer, items: vector<integer> }
+fn if_branch(cond: boolean) -> integer {     // fresh construct in an if-branch → elide
+    if cond {
+        base: vector<integer> = [10, 20, 30];
+        a = Bag { id: 2, items: base };
+        (a.items[1] ?? 0) + a.id             // 22
+    } else { 5 }
+}
+fn loop_body() -> integer {                  // fresh construct per loop iteration (literal) → elide
+    total = 0;
+    for i in 0..4 {
+        base: vector<integer> = [10, 20, 30];
+        a = Bag { id: 5, items: base };
+        total = total + (a.items[2] ?? 0) + a.id;   // (30+5)*4 = 140
+    }
+    total
+}
+fn nested_replace(cond: boolean) -> integer {  // `a.field = base` in an if-branch → elide
+    a = Bag { id: 7, items: [0] };
+    if cond {
+        base: vector<integer> = [100, 200];
+        a.items = base;
+        (a.items[0] ?? 0) + a.id             // 107
+    } else { 9 }
+}
+fn outer_ref(cond: boolean) -> integer {     // field value reads an OUTER local → SKIP (copy)
+    k = 50;
+    if cond {
+        base: vector<integer> = [1, 2, 3];
+        a = Bag { id: k, items: base };
+        (a.items[2] ?? 0) + a.id             // 53
+    } else { 8 }
+}
+fn main() {
+    print("{if_branch(true)} {loop_body()} {nested_replace(true)} {outer_ref(true)}\n");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --interpret <d>/p.loft
+22 140 107 53
+--- loft 0 LOFT_NO_MOVE_ELIDE=1 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --interpret <d>/p.loft
+22 140 107 53
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native <d>/p.loft
+22 140 107 53
+--- loft 0 LOFT_NO_MOVE_ELIDE=1 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native <d>/p.loft
+22 140 107 53
+=== move_elide_corpus_hardening_shapes_stay_correct
+--- file p.loft
+struct S { v: vector<integer> }
+struct Inner { x: integer }
+struct Outer { items: vector<Inner> }
+fn vlit_element() -> integer {              // `[e]` — dest is a FRESH OpNewRecord element (q4 shape)
+    e = Inner { x: 42 };
+    o = Outer { items: [e] };               // e copied into a fresh element defined AFTER e
+    (o.items[0].x ?? -1)                     // 42
+}
+fn self_assign() -> integer {               // `s.v = s.v[1..]` — source reads the destination (p287)
+    s = S { v: [1, 2, 3, 4] };
+    s.v = s.v[1..];
+    s.v.len()                                // 3
+}
+fn empty_field_replace() -> integer {       // `s.v = fresh`, s.v starts EMPTY, s built after fresh (p154)
+    fresh: vector<integer> = [7, 8, 9];
+    s = S { v: [] };
+    s.v = fresh;
+    (s.v[0] ?? -1) + s.v.len()               // 7 + 3 = 10
+}
+fn main() { print("{vlit_element()} {self_assign()} {empty_field_replace()}\n"); }
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --interpret <d>/p.loft
+42 3 10
+--- loft 0 LOFT_NO_MOVE_ELIDE=1 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --interpret <d>/p.loft
+42 3 10
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native <d>/p.loft
+42 3 10
+--- loft 0 LOFT_NO_MOVE_ELIDE=1 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native <d>/p.loft
+42 3 10
+=== report_copies_is_user_facing_and_prints_once
+--- file p.loft
+struct Item { tags: vector<integer> }
+fn main() {
+    base: vector<integer> = [1, 2, 3];
+    a = Item { tags: base };                 // base survives → avoidable (construction copy)
+    print("{a.tags[0]} {base[0]}\n");
+    v: vector<Item> = [Item { tags: [0] }];
+    e = Item { tags: [9] };
+    v[0] = e;                                 // e survives → avoidable (record copy, located)
+    print("{v[0].tags[0]} {e.tags[0]}\n");
+}
+--- loft 0 --report-copies --interpret --check <d>/p.loft
+ok
+loft copy report — unbound structure copies (a copy the alias-default did not make silently)
+  line 4  fn n_main  copies vector<integer>  [avoidable]  unbound: source survives read-only — a borrow/move would avoid this copy
+  p.loft:8:7  fn n_main  copies Item  [avoidable]  unbound: source survives read-only — a borrow/move would avoid this copy
+  ── 2 unbound copies: 2 avoidable, 0 forced (moves & literals are silent)
+  Avoidable — a `&` borrow or a small restructure would remove these:
+    line 4  vector<integer>
+    p.loft:8:7  Item
+=== a_dependency_copy_is_reported_against_the_dependency_file
+--- file loft.toml
+[package]
+name = "probe781"
+version = "0.1.0"
+categories = ["testing"]
+--- file lib/copier781.loft
+// 1
+pub struct Holder { v: vector<integer> }
+
+pub fn make_it() -> integer {
+  xs = [1, 2, 3];
+  h = Holder { v: xs };
+  n = len(xs);
+  return n + len(h.v);
+}
+--- file main781.loft
+use copier781::*;
+// 2
+// 3
+// 4
+// 5
+const UNRELATED = 0.75;
+// 7
+fn main() {
+  println("{make_it()}");
+}
+--- loft 0 --interpret --check --lib <d>/lib <d>/main781.loft
+ok
+advice[avoidable-copy]: copy of vector<integer> — `xs` is used again at line 7, so it could not be moved
+  --> lib/copier781.loft:6
+  |
+6 |   h = Holder { v: xs };
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_borrowed_field_copy_is_one_view_bound_where_the_copy_was
+--- file p.loft
+struct P { x: integer }
+struct Sim { w: integer, vis: vector<integer>, rows: vector<P> }
+fn walk(s: Sim) -> integer { vis = s.vis; a = 0; for i in 0..s.w { a += vis[i] ?? 0; } a }
+fn rows_sum(s: Sim) -> integer { rows = s.rows; a = 0; for i in 0..len(rows) { r = rows[i]; a += r.x; } a }
+fn main() {
+  s = Sim { w: 4, vis: [3, 5, 7, 11], rows: [P { x: 100 }, P { x: 20 }] };
+  println("borrow-view {walk(s)} {rows_sum(s)}");
+}
+--- loft 0 introspect --fn n_walk <d>/p.loft
+\=== bytecode ===
+fn n_walk(s:Sim) -> integer {#block(1):integer
+  [3] vis(1):vector<integer>["s"] = OpGetField(s(0), 8i32, %%i32);
+  [3] a(1):integer = 0i32;
+  {#For block(2):void
+    _range_end_1(2):integer = OpGetInt(s(0), 0i32);
+    i#index(2):integer = -1i32;
+    loop {#For loop_3
+      i(3):integer = {#Iter range(4):integer
+        i#index(2):integer = OpAddInt(i#index(2), 1i32);
+        if OpLeInt(_range_end_1(2), i#index(2)) break(0) else null;
+        i#index(2);
+      }#Iter range(4):integer;
+      {#block(5):void
+        a(1):integer = OpAddInt(a(1), {#ncc(6):integer
+          __ncc_1(6):integer = OpGetInt(OpGetVectorNullable(vis(1), 8i32, i(3)), 0i32);
+          if OpConvBoolFromInt(__ncc_1(6)) __ncc_1(6) else 0i32;
+        }#ncc(6):integer);
+      }#block(5):void;
+    }#For loop_3;
+  }#For block(2):void;
+  return a(1);
+}#block(1):integer
+
+%%%
+--- loft 0 introspect --fn n_rows_sum <d>/p.loft
+\=== bytecode ===
+fn n_rows_sum(s:Sim) -> integer {#block(1):integer
+  [4] rows(1):vector<ref(P)>["s"] = OpGetField(s(0), 12i32, %%i32);
+  [4] a(1):integer = 0i32;
+  {#For block(2):void
+    _range_end_1(2):integer = OpLengthVector(rows(1));
+    i#index(2):integer = -1i32;
+    loop {#For loop_3
+      i(3):integer = {#Iter range(4):integer
+        i#index(2):integer = OpAddInt(i#index(2), 1i32);
+        if OpLeInt(_range_end_1(2), i#index(2)) break(0) else null;
+        i#index(2);
+      }#Iter range(4):integer;
+      {#block(5):void
+        r(5):ref(P)["s"] = OpGetVector(rows(1), 8i32, i(3));
+        a(1):integer = OpAddInt(a(1), OpGetInt(r(5), 0i32));
+      }#block(5):void;
+    }#For loop_3;
+  }#For block(2):void;
+  return a(1);
+}#block(1):integer
+
+%%%
+--- loft 0 LOFT_STORES=warn --no-warnings --interpret <d>/p.loft
+borrow-view 26 120
+--- loft 0 LOFT_STORES=warn --no-warnings --native <d>/p.loft
+borrow-view 26 120

@@ -1341,11 +1341,14 @@ impl Parser {
 
 /// May a `τ?` slot be offered as the cure for storing a nullable into `what` of type `nm`?  Only
 /// where the slot is the author's to declare and `τ?` is a type it may have: not a parameter,
-/// which belongs to the function called (its caller decides); not the yielded value, whose
-/// `iterator<τ?>` is refused (`@FR-G-Yield`); and not a tuple, whose `(…)?` is refused
-/// (`@FR-T-Absent`).
+/// which belongs to the function called (its caller decides); not an index, which nothing
+/// declares; not the yielded value, whose `iterator<τ?>` is refused (`@FR-G-Yield`); and not a
+/// tuple, whose `(…)?` is refused (`@FR-T-Absent`).
 fn may_declare_nullable(what: &str, nm: &str) -> bool {
-    !what.starts_with("parameter") && what != "the yielded value" && !nm.starts_with('(')
+    !what.starts_with("parameter")
+        && what != "the index"
+        && what != "the yielded value"
+        && !nm.starts_with('(')
 }
 
 /// The first place written in `v`, its own or, depth first, its first descendant's: where a

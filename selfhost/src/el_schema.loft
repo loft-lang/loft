@@ -1281,7 +1281,7 @@ fn value_cycles(e: el::El, start_def: integer) -> boolean {
         continue;
       }
       noun = if dt == el::DT_ENUM { "Enum" } else { "Struct" };
-      el::diag_error(e, -1, "{noun} '{dname}' contains itself (directly or indirectly) — use reference<{dname}> to break the cycle");
+      el::error_of_def(e, d, "{noun} '{dname}' contains itself (directly or indirectly) — use reference<{dname}> to break the cycle");
     }
   }
   found
@@ -1314,7 +1314,7 @@ fn recursive_structs(e: el::El, start_def: integer) -> boolean {
       found = true;
       tn = e.b.data.definitions[target]!.name;
       an = e.b.data.definitions[d]!.attributes[ai]!.name;
-      el::diag_error(e, -1, "`{dname}.{an}: {tn}` makes every {dname} contain another {dname} — make it `{tn}?`");
+      el::error_of_def(e, d, "`{dname}.{an}: {tn}` makes every {dname} contain another {dname} — make it `{tn}?`");
     }
   }
   found
@@ -2221,33 +2221,8 @@ pub fn field_nr(e: el::El, t: integer, name: text) -> integer {
   -1
 }
 
-// `Stores::names`: the schema type of that name, or -1.  A `vector<T>` relaid by id keeps its
-// old name too (`rename_type` adds the new one): it answers the `array<T>` it became.
-pub fn schema_type(e: el::El, name: text) -> integer {
-  for t in e.b.types {
-    if t.name == name {
-      return t#index;
-    }
-  }
-  // `rename_type` keeps the old name: a `sorted<…>` laid out as `ordered<…>` is still found by it.
-  if starts_with(name, "sorted<") {
-    on = "ordered<{name[7..]}";
-    for t in e.b.types {
-      if t.name == on && (t.parts[0] ?? ir::PtBase) is PtOrdered {
-        return t#index;
-      }
-    }
-  }
-  if starts_with(name, "vector<") {
-    an = "array<{name[7..]}";
-    for t in e.b.types {
-      if t.name == an && (t.parts[0] ?? ir::PtBase) is PtArray {
-        return t#index;
-      }
-    }
-  }
-  -1
-}
+// `Stores::names`: the schema type of that name, or -1.
+pub fn schema_type(e: el::El, name: text) -> integer { el::type_named(e.b, name) }
 
 // `Stores::structure`: a new struct type, not yet sized (`u16::MAX`), its number its position.
 // `Stores::structure`: a record type of that name, an enum variant's (`ord` > 0) carrying its
@@ -2403,7 +2378,7 @@ pub fn set_field_computed(e: el::El, s: integer, f: integer) {
   set_fields(e, s, fields);
 }
 
-fn set_field_elem_null(e: el::El, s: integer, f: integer, levels: integer) {
+pub fn set_field_elem_null(e: el::El, s: integer, f: integer, levels: integer) {
   fields = struct_fields(e, s);
   fields[f].elem_null = (levels & 255) as u8;
   set_fields(e, s, fields);
@@ -2419,7 +2394,7 @@ fn nullable_elements(tp: ir::TypeT) -> integer {
   }
 }
 
-fn set_field_range(e: el::El, s: integer, f: integer, range: vector<integer>) {
+pub fn set_field_range(e: el::El, s: integer, f: integer, range: vector<integer>) {
   fields = struct_fields(e, s);
   fields[f].range = range;
   set_fields(e, s, fields);
@@ -2595,6 +2570,7 @@ pub fn fold_declared_default(e: el::El, val: ir::Node) -> ir::DbContent? {
 // A record type's fields: a struct's or an enum variant's.
 pub fn struct_fields(e: el::El, s: integer) -> vector<ir::DbField> {
   r: vector<ir::DbField> = [];
+  if s < 0 || s >= len(e.b.types) || len(e.b.types[s].parts) == 0 { return r; }
   match e.b.types[s].parts[0] {
     PtStruct { fields } => { r = fields; },
     PtEnumValue { fields } => { r = fields; },
@@ -2852,12 +2828,31 @@ pub fn finish_type(e: el::El, t: integer) {
     ft = e.b.types[f.content]!;
     sizes += [SizeAlign { size: ft.size, align: ft.align }];
   }
+  // `@FR-L-Struct`, `@FR-L-Escape` (loft#3522): a function field and the closure's record beside
+  // it are read and written as one value, the record right after the function's number, so the
+  // two are placed as one block.
+  joined: vector<SizeAlign> = [];
+  place: vector<integer> = [];
+  offset: vector<integer> = [];
+  for f in fields {
+    own = sizes[f#index]!;
+    if f.name.ends_with("__closure_rec") && len(joined) > 0 {
+      at = len(joined) - 1;
+      place += [at];
+      offset += [joined[at]!.size];
+      joined[at] = SizeAlign { size: joined[at]!.size + own.size, align: if own.align > joined[at]!.align { own.align } else { joined[at]!.align } };
+    } else {
+      place += [len(joined)];
+      offset += [0];
+      joined += [own];
+    }
+  }
   size = 0;
   align = 0;
   if len(fields) > 0 {
-    l = calculate_positions(sizes, fields[0].name == "enum");
+    l = calculate_positions(joined, fields[0].name == "enum");
     for f in fields {
-      fields[f#index].position = l.positions[f#index] ?? 0;
+      fields[f#index].position = (l.positions[place[f#index]!] ?? 0) + offset[f#index]!;
     }
     size = l.size;
     align = l.align;

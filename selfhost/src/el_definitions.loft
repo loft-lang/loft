@@ -64,6 +64,9 @@ use el_head_cells;
 use el_convert;
 use el_diag;
 use el_advice;
+use el_own_files;
+use el_name_style;
+use el_api_advice;
 use el_ex_instance;
 use el_ex_literal;
 use el_ex_null;
@@ -166,6 +169,23 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
   elab_file(e, tree);
   el_walk::boundary(e);
   e.header_sweep = 0;
+  if !e.default { keep_imports(e); }
+}
+
+// What the program's `use` lines bind, kept with its definitions (`Data.imports`, `Data.use_names`): who reads
+// the program after the front end asks them what a library hands on, and by what name a library goes.
+fn keep_imports(e: el::El) {
+  imports: vector<ir::AppliedImport> = [];
+  for pi in e.applied_imports {
+    if pi.star {
+      imports += [ir::AppliedImport { lib_source: pi.lib_source, into_source: pi.for_source, name: "", bind: "", public: pi.public }];
+    }
+    for n in pi.names {
+      imports += [ir::AppliedImport { lib_source: pi.lib_source, into_source: pi.for_source, name: n.name, bind: n.bind, public: pi.public }];
+    }
+  }
+  e.b.data.imports = imports;
+  e.b.data.use_names = [for u in e.use_names { ir::UseName { name: u.name, source: u.source } }];
 }
 
 // The stub a return names, or -1 (`Parser::stub_returns`).
@@ -316,6 +336,17 @@ pub fn elab_file(e: el::El, file: integer) {
           ai += 1;
         }
         el_walk::note_item(e, it, it#index, opens_file(e, items, it#index));
+        td = el_walk::type_at(e, it);
+        if e.header_sweep == 1 && td >= 0 && e.walk_fns[td] != null && !e.mention_defs.contains(td) {
+          // (From the first field on, to the brace that closes them.)
+          from = el_walk::item_at(e, it);
+          #decreases len(e.p.src) - from
+          while from < len(e.p.src) && !(e.p.src[from] is LBrace) {
+            from += 1;
+          }
+          e.mention_defs += [td];
+          e.mentions += [mention_line(e, from, -1, len(e.p.src))];
+        }
       }
     },
     _ => {}
@@ -418,6 +449,7 @@ fn top_item(e: el::El, it: integer) {
   if e.header_sweep == 2 && !(e.p.nodes[it] is SFn) && !is_forward_constant(e, it) {
     return;
   }
+  el_name_style::check(e, it);
   // The declaration's own line, for a refusal met outside any statement.
   dat = match e.p.nodes[it] {
     SDirective { at } => at,
@@ -440,6 +472,10 @@ fn top_item(e: el::El, it: integer) {
       if name == "cwd" && e.source == el::MAIN_SOURCE {
         e.b.cwd = true;
       }
+      if (name == "cwd" || name == "link") && e.source != el::MAIN_SOURCE && !e.first_pass {
+        here = el::pos_at(e, at + 1);
+        diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "'#{name}' sets how the whole program runs, so it is written in the program's own file, not in a file it uses; a used file may say '#package' or '#width'", here.file, here.line, here.pos);
+      }
       // (`width_directive`: the file is under the regime — a fact of each of its functions,
       // `body_width32`, recorded though its lowering is refused.)
       if name == "width" && arg == "32" && !e.width32_files.contains(e.file) {
@@ -448,8 +484,11 @@ fn top_item(e: el::El, it: integer) {
       if name == "width" && arg == "64" && e.width32_files.contains(e.file) {
         e.width32_files = [for wf in e.width32_files if wf != e.file { wf }];
       }
+      if name == "link" && arg != "static" && arg != "dynamic" {
+        el::diag_error(e, at, "Unknown link mode '#link {arg}' (expected '#link static' or '#link dynamic')");
+      }
       if name == "width" && arg != "64" && arg != "32" {
-        el::refuse(e, "a `#width {arg}` file");
+        el::diag_error(e, at, "Unknown width '#width {arg}' (expected '#width 32' or '#width 64')");
       }
       // @FR-F-Test — `#test` before what is not a function
       if name == "test" {
@@ -550,8 +589,15 @@ pub fn resolve_adopted_stubs(e: el::El) {
   lay_out_deferred(e);
 }
 
+// Each return and field that names a generic struct declared below it, also inside its type
+// (`-> vector<Box<T>>`, loft#3510), becomes the instance.
 fn resolve_forward_generic_sites(e: el::El, lay_out: boolean) {
-  for fgs in e.forward_generic_sites {
+  known: vector<el::ForwardGenericSite> = [];
+  for fgs_in in e.forward_generic_sites {
+    fgs = settled_site(e, fgs_in, known);
+    if clashing_site(e, fgs_in) {
+      continue;
+    }
     if fgs.stub >= 0 && el::def(e, fgs.stub).def_type == el::DT_TYPE_TEMPLATE && fgs.fn_nr >= 0 && fgs.fn_nr < len(e.b.data.definitions) {
       inst = el_types::instance_def(e, fgs.stub, fgs.args);
       if inst >= 0 {
@@ -564,12 +610,15 @@ fn resolve_forward_generic_sites(e: el::El, lay_out: boolean) {
           }
         }
         target_t = e.b.data.definitions[inst]!.returned[0] ?? ir::TyUnknown { n: fgs.stub };
+        known += [el::ForwardGenericSite { fn_nr: fgs.fn_nr, attr_nr: fgs.attr_nr, stub: fgs.stub, args: [target_t] }];
         if fgs.attr_nr < 0 {
-          rr_fg = rewrite_unknown(e.b.data.definitions[fgs.fn_nr]!.returned[0] ?? ir::TyVoid, fgs.stub, target_t);
-          if rr_fg != null {
-            e.b.data.definitions[fgs.fn_nr].returned = [rr_fg!];
-          }
+          settle_forward_return(e, fgs.fn_nr, fgs.stub, inst);
         } else if fgs.attr_nr < len(el::def(e, fgs.fn_nr).attributes) {
+          // (What the field's default answers, where it became a function.)
+          fgs_dflt = el::made_nr(e, "n_{el_def_fields::default_name(e, fgs.fn_nr, el::def(e, fgs.fn_nr).attributes[fgs.attr_nr]!.name)}");
+          if fgs_dflt >= 0 {
+            settle_forward_return(e, fgs_dflt, fgs.stub, inst);
+          }
           ra_fg = rewrite_unknown(e.b.data.definitions[fgs.fn_nr]!.attributes[fgs.attr_nr]!.typedef[0] ?? ir::TyVoid, fgs.stub, target_t);
           if ra_fg != null {
             e.b.data.definitions[fgs.fn_nr].attributes[fgs.attr_nr].typedef = [ra_fg!];
@@ -599,10 +648,57 @@ fn resolve_forward_generic_sites(e: el::El, lay_out: boolean) {
   }
 }
 
+// Function `f` answers what `inst` is where its signature named the stub, and the buffer that signature
+// reserved is of that type too: a caller makes the store it hands in by it
+// (`Parser::settle_forward_return`).
+fn settle_forward_return(e: el::El, f: integer, stub: integer, inst: integer) {
+  rr = rewrite_unknown(e.b.data.definitions[f]!.returned[0] ?? ir::TyVoid, stub, e.b.data.definitions[inst]!.returned[0] ?? ir::TyVoid);
+  if rr != null {
+    e.b.data.definitions[f].returned = [rr!];
+  }
+  buf = el_ex_base::attr_nr(el::def(e, f), "__retbuf");
+  if buf >= 0 {
+    rb = rewrite_unknown(e.b.data.definitions[f]!.attributes[buf]!.typedef[0] ?? ir::TyVoid, stub, e.b.data.definitions[inst]!.returned[0] ?? ir::TyVoid);
+    if rb != null {
+      e.b.data.definitions[f].attributes[buf].typedef = [rb!];
+    }
+  }
+}
+
+// `site` with each argument that names another forward reference of the same type
+// (`Box<Pair<T>>`) at what that one turned out to be (`Parser::settle_forward_args`).
+fn settled_site(e: el::El, site: el::ForwardGenericSite, known: vector<el::ForwardGenericSite>) -> el::ForwardGenericSite {
+  args = [for a in site.args { a }];
+  for k in known {
+    if k.fn_nr == site.fn_nr && k.attr_nr == site.attr_nr {
+      for i in 0..len(args) {
+        r = rewrite_unknown(args[i]!, k.stub, k.args[0]!);
+        if r != null {
+          args[i] = r!;
+        }
+      }
+    }
+  }
+  el::ForwardGenericSite { fn_nr: site.fn_nr, attr_nr: site.attr_nr, stub: site.stub, args: args }
+}
+
+// Does the type `site` stands in name its stub with other arguments too
+// (`(Box<integer>, Box<text>)`)?  The type holds one stub per name, so it has no single instance
+// to become (`Parser::take_forward_args`).
+fn clashing_site(e: el::El, site: el::ForwardGenericSite) -> boolean {
+  for o in e.forward_generic_sites {
+    if o.fn_nr == site.fn_nr && o.attr_nr == site.attr_nr && o.stub == site.stub && "{o.args}" != "{site.args}" {
+      return true;
+    }
+  }
+  false
+}
+
 // `Parser::resolve_deferred_unknowns`' cases (b) and (c) for another file's stub (loft#826,
 // @C98): a stub a file of a `use` cycle left while its partner was still loading is judged once
 // every import is applied again — one its file's imports now bind to a declared type is no
-// error, and the rest get only the boundary note, which is certain.
+// error, and the rest are undefined, in a library's file as in the program's own.  (A file built by itself knows
+// of others by their headers alone: there only the boundary note is certain.)
 fn judge_cycle_stubs(e: el::El) {
   if e.default {
     return;
@@ -618,7 +714,15 @@ fn judge_cycle_stubs(e: el::El) {
       rewrite_unknown_refs(e, d, bound);
       continue;
     }
-    _ = el_diag::boundary_stub(e, d);
+    if e.first_pass && df_src != el::STD_SOURCE && !e.placed.per_file && !e.adopted.contains(d) {
+      // Every file is read: what nothing declares here, nothing declares.
+      stood = e.source;
+      e.source = df_src;
+      _ = el_diag::undefined_type(e, d);
+      e.source = stood;
+    } else {
+      _ = el_diag::boundary_stub(e, d);
+    }
   }
 }
 
@@ -711,7 +815,8 @@ fn rewrite_stubs_batch(e: el::El, is_stub: vector<boolean>, targets: vector<ir::
     }
     // loft#2497: a return that holds an adopted stub inside it (`vector<Memo>`) is rewritten to the type.
     dt = e.b.data.definitions[d]!.def_type;
-    if dt == el::DT_FUNCTION || dt == el::DT_TYPE {
+    // (So is a generic function's, which its instances take.)
+    if dt == el::DT_FUNCTION || dt == el::DT_GENERIC || dt == el::DT_TYPE {
       ret0 = e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid;
       rb0 = el_types::base(ret0);
       if (!(rb0 is TyUnknown) || dt == el::DT_TYPE || e.b.data.definitions[d]!.synthetic == "enum_dispatcher") && !(rb0 is TyTuple) {
@@ -776,6 +881,7 @@ fn settle_late_supers(e: el::El) {
 
 // The field exits and the layouts the first pass deferred, once every stub is resolved.
 fn lay_out_deferred(e: el::El) {
+  el_ex_closure::share_variant_closures(e);
   el_ex_closure::add_field_exit_slots(e);
   lay_from = if e.deferred_layout_from >= 0 { e.deferred_layout_from } else { 0 };
   e.deferred_layout_from = -1;
@@ -2150,12 +2256,13 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   if !e.first_pass && body != null && len([for de in e.diags.entries if de.level >= diagnostics::DG_ERROR { 1 }]) == 0 {
     el_diag::refuse_untyped_members(e, vars, e.context, body!);
   }
-  if !e.first_pass && body != null && e.source == el::MAIN_SOURCE && !made {
+  if !e.first_pass && body != null && !made && el_own_files::is_own(e) {
     bclean = len(e.refused) == body_ref0 && len([for de in e.diags.entries[body_diag0..] if de.level >= diagnostics::DG_ERROR { 1 }]) == 0;
     el_diag::check_fn_used_and_const(e, vars, e.context, body!, params, body_clean: bclean);
     name_at = el::name_tok(e, at, name);
     el_advice::check_complexity(e, e.context, body!, name_at);
     el_advice::check_signature(e, e.context, name_at);
+    if bclean { el_api_advice::check(e, vars, e.context, name_at); }
   }
   // `@FR-M-Fixed` — carry `&` link edges past function body storage so `check_match_guards`
   // sees every name of a matched place (`@FR-M-Absent` tracks absent-subject matches on `El`).
@@ -2225,7 +2332,7 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>, has_body: b
         if (name == "loft" || name == "builtin") && !e.default {
           if name == "builtin" {
             if !e.first_pass {
-              el::error_past(e, at + 2, "#builtin marks a standard-library declaration the compiler lowers itself; a program's function is its own body");
+              el::diag_error(e, at, "#builtin marks a standard-library declaration the compiler lowers itself; a program's function is its own body");
             }
             continue;
           }
@@ -2248,6 +2355,9 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>, has_body: b
         } else if name == "iterator" {
           e.b.data.definitions[d].rust = "{args[0] ?? ""}#{args[1] ?? ""}";
         } else if name == "native" {
+          if !e.first_pass && len(args) > 0 && (args[0] ?? "") == el::def(e, d).name {
+            el::diag_error(e, at + 2, "redundant `#native \"{args[0]!}\"` — the symbol equals the function name; write a bare `#native` instead (an explicit string is only for a symbol that differs)");
+          }
           e.b.data.definitions[d].native = if len(args) > 0 { args[0] ?? "" } else { el::def(e, d).name };
         } else if name == "c" || name == "c_twin" {
           // `parse_rust` (@PLN24): a `#c` binding IS the implementation, so it has no loft body;
@@ -2263,6 +2373,8 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>, has_body: b
           }
           e.b.data.definitions[d].c_symbol = args[0] ?? "";
           e.b.data.definitions[d].c_sig = args[1] ?? "";
+        } else if (name == "hot" || name == "cold") && !e.default {
+          if e.first_pass { el::diag_error(e, at, "#hot and #cold set the dispatch priority of a standard-library operator"); }
         } else if name == "hot" {
           e.b.data.definitions[d].op_hot = true;
         } else if name == "cold" {
@@ -2284,7 +2396,7 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>, has_body: b
             }
           }
           if ci < 0 {
-            el::refuse(e, "an `#impure` category of this name: {args[0] ?? ""}");
+            el::diag_error(e, at, "Unknown #impure category \"{args[0] ?? ""}\" — expected host_io|prng|io|parent_write|par_call");
             return false;
           }
           e.b.data.definitions[d].purity = 2 + ci;
@@ -2316,15 +2428,6 @@ fn c_binding(e: el::El, d: integer, name: text, args: vector<text>, at: integer)
   if sig == null {
     el::diag_error(e, at, "#c signature: {why}");
     return;
-  }
-  // @C106 — one `#c` arity ceiling for both backends (the use analysis): past it no backend can make
-  // the call.  Said where the binding is declared, for the program's own code.
-  cn = len(sig.params);
-  if name == "c" && cn > c_signature::MAX_ARITY && (e.source == el::MAIN_SOURCE || e.source == el::STD_SOURCE) {
-    cbn = el::def(e, d).name;
-    cshown = if starts_with(cbn, "n_") { cbn[2..] } else { cbn };
-    el::diag_error_coded(e, "c-binding-not-interpretable", at, "`{cshown}` is bound to the C symbol `{symbol}` with `#c`, which no backend can call: it takes {cn} C arguments and a `#c` binding covers 0..={c_signature::MAX_ARITY}");
-    diagnostics::fix_last(e.diags, "wrap it in an ANSI-C shim taking at most {c_signature::MAX_ARITY} parameters", "", "direct C binding · @F92");
   }
   params: vector<ir::TypeT> = [];
   names: vector<text> = [];
@@ -3414,82 +3517,90 @@ fn withdraw_written_text_buffers(e: el::El, vars: el_vars::Vars, d: integer) {
 fn note_mentions(e: el::El, at: integer, body: integer) {
   match e.p.nodes[body] {
     SBlock { at: body_at, end } => {
-      names: vector<text> = [];
-      depth = 0;
-      holes: vector<integer> = [];
-      spec = false;
       from = at;
       while from < body_at && !(e.p.src[from] is KwFn) && !(e.p.src[from] is KwOperator) {
         from += 1;
       }
-      for k in from + 2..end + 1 {
-        if k < len(e.p.src) {
-          tk = e.p.src[k];
-          match tk {
-            StrHole { s: _ } => {
-              if spec {
-                depth = holes[-1] ?? 0;
-                holes.remove(len(holes) - 1);
-                spec = false;
-              }
-              holes += [depth];
-              depth = 0;
-              names = note_name(names, "\"");
-            },
-            Str { s: _ } => {
-              if spec {
-                depth = holes[-1] ?? 0;
-                holes.remove(len(holes) - 1);
-                spec = false;
-              }
-              names = note_name(names, "\"");
-            },
-            LBrace => { depth += 1; },
-            LParen => { depth += 1; },
-            LBracket => { depth += 1; },
-            RBrace => {
-              if depth == 0 && len(holes) > 0 && !spec {
-                depth = holes[-1] ?? 0;
-                holes.remove(len(holes) - 1);
-              } else if !spec {
-                depth -= 1;
-              }
-            },
-            RParen => { depth -= 1; },
-            RBracket => { depth -= 1; },
-            Colon => {
-              if depth == 0 && len(holes) > 0 {
-                spec = true;
-              }
-            },
-            Ident { name } => {
-              if !spec {
-                names = note_name(names, name);
-              }
-            },
-            // (The cursor holds `>=` and `>>` as two tokens, the source as one: `>=` is named as
-            // it is written, and `>>` only in the header, where it closes two types.)
-            Gt => {
-              glued = e.p.src[k + 1];
-              if !spec && !(glued is GtGlued && k >= body_at) {
-                names = note_name(names, if glued is AssignGlued { ">=" } else { ">" });
-              }
-            },
-            GtGlued => {},
-            _ => {
-              if !spec && MENTION_TOKENS.contains(lex::spell(tk)) {
-                names = note_name(names, lex::spell(tk));
-              }
-            }
-          }
-        }
-      }
-      line = "\t{el_rows::sorted_texts(names).join(" ")}";
       e.mention_defs += [e.context];
-      e.mentions += [line];
+      e.mentions += [mention_line(e, from + 2, end, body_at)];
     },
     _ => {}
   }
+}
+
+// The names of tokens `from` to `end`, sorted, behind a tab; an `end` below 0 is the brace that
+// closes the one at `from`.  `body_at` is where a function's body opens.
+fn mention_line(e: el::El, from: integer, end: integer, body_at: integer) -> text {
+  names: vector<text> = [];
+  depth = 0;
+  holes: vector<integer> = [];
+  spec = false;
+  for k in from..if end < 0 { len(e.p.src) } else { end + 1 } {
+    if k < len(e.p.src) {
+      tk = e.p.src[k];
+      match tk {
+        StrHole { s: _ } => {
+          if spec {
+            depth = holes[-1] ?? 0;
+            holes.remove(len(holes) - 1);
+            spec = false;
+          }
+          holes += [depth];
+          depth = 0;
+          names = note_name(names, "\"");
+        },
+        Str { s: _ } => {
+          if spec {
+            depth = holes[-1] ?? 0;
+            holes.remove(len(holes) - 1);
+            spec = false;
+          }
+          names = note_name(names, "\"");
+        },
+        LBrace => { depth += 1; },
+        LParen => { depth += 1; },
+        LBracket => { depth += 1; },
+        RBrace => {
+          if depth == 0 && len(holes) > 0 && !spec {
+            depth = holes[-1] ?? 0;
+            holes.remove(len(holes) - 1);
+          } else if !spec {
+            depth -= 1;
+            if end < 0 && depth == 0 && len(holes) == 0 {
+              break;
+            }
+          }
+        },
+        RParen => { depth -= 1; },
+        RBracket => { depth -= 1; },
+        Colon => {
+          if depth == 0 && len(holes) > 0 {
+            spec = true;
+          }
+        },
+        Ident { name } => {
+          if !spec {
+            names = note_name(names, name);
+          }
+        },
+        // (The cursor holds `>=` and `>>` as two tokens, the source as one: `>=` is named as
+        // it is written, and `>>` only in the header, where it closes two types.)
+        Gt => {
+          glued = e.p.src[k + 1];
+          if !spec && !(glued is GtGlued && k >= body_at) {
+            names = note_name(names, if glued is AssignGlued { ">=" } else { ">" });
+          }
+        },
+        GtGlued => {},
+        _ => {
+          if !spec && MENTION_TOKENS.contains(lex::spell(tk)) {
+            names = note_name(names, lex::spell(tk));
+          }
+        }
+      }
+    }
+  }
+  "\t{el_rows::sorted_texts(names).join(" ")}"
 }
 
 // `MENTION_TOKENS`: the tokens that reach an `operator` form without naming it.

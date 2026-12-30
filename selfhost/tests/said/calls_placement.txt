@@ -1,0 +1,6274 @@
+=== a_call_in_a_loop_keeps_its_answer
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/loop/libs <d>/loop/consumer.loft
+acc = 2500
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/loop/libs <d>/loop/consumer.loft
+acc = 2500
+=== a_callee_writing_to_a_compound_parameter_is_seen_by_the_caller
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/byref/libs <d>/byref/consumer.loft
+write 111 caller-sees 111 a!
+append 4 caller-sees 4 99
+alias 32 caller-sees 16
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/byref/libs <d>/byref/consumer.loft
+write 111 caller-sees 111 a!
+append 4 caller-sees 4 99
+alias 32 caller-sees 16
+=== a_compound_the_arena_does_not_carry_still_behaves_identically
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- file unsupported/consumer.loft
+use parity::*;
+fn main() {
+    c = make_circle(4);
+    println("enum {area(c)}");
+    h: hash<P[a]> = [];
+    h += [P { a: 1, b: 10 }];
+    h += [P { a: 2, b: 20 }];
+    println("hash {tally(h)}");
+    println("placed {sum_p(P { a: 6, b: 7 })}");
+}
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file unsupported/libs/parity/src/parity.loft
+pub struct P { pub a: integer, pub b: integer }
+pub enum Shape { Circle { r: integer }, Square { s: integer } }
+pub fn area(sh: Shape) -> integer {
+    match sh { Circle { r } => r * r * 3, Square { s } => s * s }
+}
+pub fn make_circle(r: integer) -> Shape { Circle { r: r } }
+pub fn tally(h: hash<P[a]>) -> integer {
+    t = 0;
+    for e in h { t += e.b; }
+    t
+}
+pub fn sum_p(p: P) -> integer { p.a + p.b }
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/unsupported/libs <d>/unsupported/consumer.loft
+enum 48
+hash 30
+placed 13
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/unsupported/libs <d>/unsupported/consumer.loft
+enum 48
+hash 30
+placed 13
+=== a_const_parameter_crosses_without_a_copy_back
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file constarg/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 7, label: "abc" };
+    println("scalar {read_c(p)} {read_m(p)} {p.x} {p.label}");
+    v = make_v(6);
+    println("vector {sum_c(v)} {sum_m(v)} {len(v)}");
+    acc = 0;
+    for i in 0..100 { acc += sum_c(v) + read_c(p); }
+    println("loop {acc} {len(v)} {p.x}");
+}
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file constarg/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn read_c(p: const P) -> integer { p.x * 100 + len(p.label) }
+pub fn read_m(p: P) -> integer { p.x * 100 + len(p.label) }
+pub fn sum_c(v: const vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn sum_m(v: vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- file unsupported/consumer.loft
+use parity::*;
+fn main() {
+    c = make_circle(4);
+    println("enum {area(c)}");
+    h: hash<P[a]> = [];
+    h += [P { a: 1, b: 10 }];
+    h += [P { a: 2, b: 20 }];
+    println("hash {tally(h)}");
+    println("placed {sum_p(P { a: 6, b: 7 })}");
+}
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file unsupported/libs/parity/src/parity.loft
+pub struct P { pub a: integer, pub b: integer }
+pub enum Shape { Circle { r: integer }, Square { s: integer } }
+pub fn area(sh: Shape) -> integer {
+    match sh { Circle { r } => r * r * 3, Square { s } => s * s }
+}
+pub fn make_circle(r: integer) -> Shape { Circle { r: r } }
+pub fn tally(h: hash<P[a]>) -> integer {
+    t = 0;
+    for e in h { t += e.b; }
+    t
+}
+pub fn sum_p(p: P) -> integer { p.a + p.b }
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/constarg/libs <d>/constarg/consumer.loft
+scalar 703 703 7 abc
+vector 15 15 6
+loop 71800 6 7
+warning[never-read]: Variable i is never read
+  --> constarg/consumer.loft:8:22
+  |
+8 |     for i in 0..100 { acc += sum_c(v) + read_c(p); }
+  |                      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file deepfault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/constarg/libs <d>/constarg/consumer.loft
+scalar 703 703 7 abc
+vector 15 15 6
+loop 71800 6 7
+warning[never-read]: Variable i is never read
+  --> constarg/consumer.loft:8:22
+  |
+8 |     for i in 0..100 { acc += sum_c(v) + read_c(p); }
+  |                      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_fault_deep_in_a_placed_library_names_every_frame
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file constarg/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 7, label: "abc" };
+    println("scalar {read_c(p)} {read_m(p)} {p.x} {p.label}");
+    v = make_v(6);
+    println("vector {sum_c(v)} {sum_m(v)} {len(v)}");
+    acc = 0;
+    for i in 0..100 { acc += sum_c(v) + read_c(p); }
+    println("loop {acc} {len(v)} {p.x}");
+}
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file constarg/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn read_c(p: const P) -> integer { p.x * 100 + len(p.label) }
+pub fn read_m(p: P) -> integer { p.x * 100 + len(p.label) }
+pub fn sum_c(v: const vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn sum_m(v: vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file deepfault/consumer.loft
+use parity::*;
+fn helper(n: integer) -> integer {
+    refuse(n)
+}
+fn main() {
+    println("ok = {helper(21)}");
+    println("bad = {helper(-1)}");
+}
+--- file deepfault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file deepfault/libs/parity/src/parity.loft
+fn deeper(n: integer) -> integer {
+    assert(n >= 0, "n must not be {n}");
+    n * 2
+}
+pub fn refuse(n: integer) -> integer {
+    deeper(n)
+}
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- file unsupported/consumer.loft
+use parity::*;
+fn main() {
+    c = make_circle(4);
+    println("enum {area(c)}");
+    h: hash<P[a]> = [];
+    h += [P { a: 1, b: 10 }];
+    h += [P { a: 2, b: 20 }];
+    println("hash {tally(h)}");
+    println("placed {sum_p(P { a: 6, b: 7 })}");
+}
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file unsupported/libs/parity/src/parity.loft
+pub struct P { pub a: integer, pub b: integer }
+pub enum Shape { Circle { r: integer }, Square { s: integer } }
+pub fn area(sh: Shape) -> integer {
+    match sh { Circle { r } => r * r * 3, Square { s } => s * s }
+}
+pub fn make_circle(r: integer) -> Shape { Circle { r: r } }
+pub fn tally(h: hash<P[a]>) -> integer {
+    t = 0;
+    for e in h { t += e.b; }
+    t
+}
+pub fn sum_p(p: P) -> integer { p.a + p.b }
+--- loft 1 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/deepfault/libs <d>/deepfault/consumer.loft
+ok = 42
+error: assertion failed: n must not be -1
+  --> libs/parity/src/parity.loft:2:1
+  |
+2 |     assert(n >= 0, "n must not be {n}");
+  | ^
+  in fn deeper() ← called from
+        fn refuse()
+        fn helper()
+        fn main()
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file deepfault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 1 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/deepfault/libs <d>/deepfault/consumer.loft
+ok = 42
+error: assertion failed: n must not be -1
+  --> libs/parity/src/parity.loft:2:1
+  |
+2 |     assert(n >= 0, "n must not be {n}");
+  | ^
+  in fn deeper() ← called from
+        fn refuse()
+        fn helper()
+        fn main()
+=== a_fault_inside_the_library_reads_the_same_way
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file constarg/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 7, label: "abc" };
+    println("scalar {read_c(p)} {read_m(p)} {p.x} {p.label}");
+    v = make_v(6);
+    println("vector {sum_c(v)} {sum_m(v)} {len(v)}");
+    acc = 0;
+    for i in 0..100 { acc += sum_c(v) + read_c(p); }
+    println("loop {acc} {len(v)} {p.x}");
+}
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constarg/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn read_c(p: const P) -> integer { p.x * 100 + len(p.label) }
+pub fn read_m(p: P) -> integer { p.x * 100 + len(p.label) }
+pub fn sum_c(v: const vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn sum_m(v: vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file deepfault/consumer.loft
+use parity::*;
+fn helper(n: integer) -> integer {
+    refuse(n)
+}
+fn main() {
+    println("ok = {helper(21)}");
+    println("bad = {helper(-1)}");
+}
+--- file deepfault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file deepfault/libs/parity/src/parity.loft
+fn deeper(n: integer) -> integer {
+    assert(n >= 0, "n must not be {n}");
+    n * 2
+}
+pub fn refuse(n: integer) -> integer {
+    deeper(n)
+}
+--- file fault/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {refuse(21)}");
+    println("bad = {refuse(-1)}");
+}
+--- file fault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file fault/libs/parity/src/parity.loft
+pub fn refuse(n: integer) -> integer {
+    if n < 0 { panic("refusing {n}"); }
+    n * 2
+}
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- file unsupported/consumer.loft
+use parity::*;
+fn main() {
+    c = make_circle(4);
+    println("enum {area(c)}");
+    h: hash<P[a]> = [];
+    h += [P { a: 1, b: 10 }];
+    h += [P { a: 2, b: 20 }];
+    println("hash {tally(h)}");
+    println("placed {sum_p(P { a: 6, b: 7 })}");
+}
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file unsupported/libs/parity/src/parity.loft
+pub struct P { pub a: integer, pub b: integer }
+pub enum Shape { Circle { r: integer }, Square { s: integer } }
+pub fn area(sh: Shape) -> integer {
+    match sh { Circle { r } => r * r * 3, Square { s } => s * s }
+}
+pub fn make_circle(r: integer) -> Shape { Circle { r: r } }
+pub fn tally(h: hash<P[a]>) -> integer {
+    t = 0;
+    for e in h { t += e.b; }
+    t
+}
+pub fn sum_p(p: P) -> integer { p.a + p.b }
+--- loft 1 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/fault/libs <d>/fault/consumer.loft
+ok = 42
+error: panic: refusing -1
+  --> libs/parity/src/parity.loft:2:1
+  |
+2 |     if n < 0 { panic("refusing {n}"); }
+  | ^
+  in fn refuse() ← called from
+        fn main()
+--- file fault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file par/consumer.loft
+use parity::*;
+fn main() {
+    items = make_v(64);
+    sum = 0;
+    for a in items par(b=score(a), 4) {
+        sum += b;
+    }
+    println("par {sum}");
+}
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file par/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn score(p: const P) -> integer { p.x * 11 }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- loft 1 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/fault/libs <d>/fault/consumer.loft
+ok = 42
+error: panic: refusing -1
+  --> libs/parity/src/parity.loft:2:1
+  |
+2 |     if n < 0 { panic("refusing {n}"); }
+  | ^
+  in fn refuse() ← called from
+        fn main()
+=== a_placed_call_from_a_par_arm_is_the_same_call
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file constarg/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 7, label: "abc" };
+    println("scalar {read_c(p)} {read_m(p)} {p.x} {p.label}");
+    v = make_v(6);
+    println("vector {sum_c(v)} {sum_m(v)} {len(v)}");
+    acc = 0;
+    for i in 0..100 { acc += sum_c(v) + read_c(p); }
+    println("loop {acc} {len(v)} {p.x}");
+}
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constarg/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn read_c(p: const P) -> integer { p.x * 100 + len(p.label) }
+pub fn read_m(p: P) -> integer { p.x * 100 + len(p.label) }
+pub fn sum_c(v: const vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn sum_m(v: vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file deepfault/consumer.loft
+use parity::*;
+fn helper(n: integer) -> integer {
+    refuse(n)
+}
+fn main() {
+    println("ok = {helper(21)}");
+    println("bad = {helper(-1)}");
+}
+--- file deepfault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file deepfault/libs/parity/src/parity.loft
+fn deeper(n: integer) -> integer {
+    assert(n >= 0, "n must not be {n}");
+    n * 2
+}
+pub fn refuse(n: integer) -> integer {
+    deeper(n)
+}
+--- file fault/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {refuse(21)}");
+    println("bad = {refuse(-1)}");
+}
+--- file fault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file fault/libs/parity/src/parity.loft
+pub fn refuse(n: integer) -> integer {
+    if n < 0 { panic("refusing {n}"); }
+    n * 2
+}
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- file par/consumer.loft
+use parity::*;
+fn main() {
+    items = make_v(64);
+    sum = 0;
+    for a in items par(b=score(a), 4) {
+        sum += b;
+    }
+    println("par {sum}");
+}
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file par/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn score(p: const P) -> integer { p.x * 11 }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file unsupported/consumer.loft
+use parity::*;
+fn main() {
+    c = make_circle(4);
+    println("enum {area(c)}");
+    h: hash<P[a]> = [];
+    h += [P { a: 1, b: 10 }];
+    h += [P { a: 2, b: 20 }];
+    println("hash {tally(h)}");
+    println("placed {sum_p(P { a: 6, b: 7 })}");
+}
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file unsupported/libs/parity/src/parity.loft
+pub struct P { pub a: integer, pub b: integer }
+pub enum Shape { Circle { r: integer }, Square { s: integer } }
+pub fn area(sh: Shape) -> integer {
+    match sh { Circle { r } => r * r * 3, Square { s } => s * s }
+}
+pub fn make_circle(r: integer) -> Shape { Circle { r: r } }
+pub fn tally(h: hash<P[a]>) -> integer {
+    t = 0;
+    for e in h { t += e.b; }
+    t
+}
+pub fn sum_p(p: P) -> integer { p.a + p.b }
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 LOFT_PAR_SHARE=0 --interpret --lib <d>/par/libs <d>/par/consumer.loft
+par 22176
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 LOFT_PAR_SHARE=0 --interpret --lib <d>/par/libs <d>/par/consumer.loft
+par 22176
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 LOFT_PAR_SHARE=1 --interpret --lib <d>/par/libs <d>/par/consumer.loft
+par 22176
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 LOFT_PAR_SHARE=1 --interpret --lib <d>/par/libs <d>/par/consumer.loft
+par 22176
+=== a_placed_library_sees_the_same_working_directory
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file constarg/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 7, label: "abc" };
+    println("scalar {read_c(p)} {read_m(p)} {p.x} {p.label}");
+    v = make_v(6);
+    println("vector {sum_c(v)} {sum_m(v)} {len(v)}");
+    acc = 0;
+    for i in 0..100 { acc += sum_c(v) + read_c(p); }
+    println("loop {acc} {len(v)} {p.x}");
+}
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constarg/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn read_c(p: const P) -> integer { p.x * 100 + len(p.label) }
+pub fn read_m(p: P) -> integer { p.x * 100 + len(p.label) }
+pub fn sum_c(v: const vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn sum_m(v: vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file cwd/consumer.loft
+use parity::*;
+fn main() {
+    println("beside-me {read_here("marker.txt")}");
+}
+--- file cwd/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file cwd/libs/parity/src/parity.loft
+pub fn read_here(name: text) -> text {
+    f = file(name);
+    if !exists(f) { return "MISSING"; }
+    f.content()
+}
+--- file- cwd/marker.txt
+found-beside-the-program
+--- file deepfault/consumer.loft
+use parity::*;
+fn helper(n: integer) -> integer {
+    refuse(n)
+}
+fn main() {
+    println("ok = {helper(21)}");
+    println("bad = {helper(-1)}");
+}
+--- file deepfault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file deepfault/libs/parity/src/parity.loft
+fn deeper(n: integer) -> integer {
+    assert(n >= 0, "n must not be {n}");
+    n * 2
+}
+pub fn refuse(n: integer) -> integer {
+    deeper(n)
+}
+--- file fault/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {refuse(21)}");
+    println("bad = {refuse(-1)}");
+}
+--- file fault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file fault/libs/parity/src/parity.loft
+pub fn refuse(n: integer) -> integer {
+    if n < 0 { panic("refusing {n}"); }
+    n * 2
+}
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- file par/consumer.loft
+use parity::*;
+fn main() {
+    items = make_v(64);
+    sum = 0;
+    for a in items par(b=score(a), 4) {
+        sum += b;
+    }
+    println("par {sum}");
+}
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file par/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn score(p: const P) -> integer { p.x * 11 }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file unsupported/consumer.loft
+use parity::*;
+fn main() {
+    c = make_circle(4);
+    println("enum {area(c)}");
+    h: hash<P[a]> = [];
+    h += [P { a: 1, b: 10 }];
+    h += [P { a: 2, b: 20 }];
+    println("hash {tally(h)}");
+    println("placed {sum_p(P { a: 6, b: 7 })}");
+}
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file unsupported/libs/parity/src/parity.loft
+pub struct P { pub a: integer, pub b: integer }
+pub enum Shape { Circle { r: integer }, Square { s: integer } }
+pub fn area(sh: Shape) -> integer {
+    match sh { Circle { r } => r * r * 3, Square { s } => s * s }
+}
+pub fn make_circle(r: integer) -> Shape { Circle { r: r } }
+pub fn tally(h: hash<P[a]>) -> integer {
+    t = 0;
+    for e in h { t += e.b; }
+    t
+}
+pub fn sum_p(p: P) -> integer { p.a + p.b }
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/cwd/libs <d>/cwd/consumer.loft
+beside-me found-beside-the-program
+--- file cwd/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/cwd/libs <d>/cwd/consumer.loft
+beside-me found-beside-the-program
+=== a_return_that_borrows_its_argument_is_not_placed
+--- file borrowret/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(4);
+    acc = 0;
+    for i in 0..200 {
+        h = head(v);
+        acc += h.x;
+    }
+    println("view {acc} {len(v)}");
+    p = make_p(9);
+    println("owned {p.x} {p.label}");
+    println("retbuf {len(make_v(3))}");
+}
+--- file borrowret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file borrowret/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn head(v: vector<P>) -> P { v[0] }
+pub fn make_p(x: integer) -> P { P { x: x, label: "m{x}" } }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file constarg/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 7, label: "abc" };
+    println("scalar {read_c(p)} {read_m(p)} {p.x} {p.label}");
+    v = make_v(6);
+    println("vector {sum_c(v)} {sum_m(v)} {len(v)}");
+    acc = 0;
+    for i in 0..100 { acc += sum_c(v) + read_c(p); }
+    println("loop {acc} {len(v)} {p.x}");
+}
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constarg/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn read_c(p: const P) -> integer { p.x * 100 + len(p.label) }
+pub fn read_m(p: P) -> integer { p.x * 100 + len(p.label) }
+pub fn sum_c(v: const vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn sum_m(v: vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file cwd/consumer.loft
+use parity::*;
+fn main() {
+    println("beside-me {read_here("marker.txt")}");
+}
+--- file cwd/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file cwd/libs/parity/src/parity.loft
+pub fn read_here(name: text) -> text {
+    f = file(name);
+    if !exists(f) { return "MISSING"; }
+    f.content()
+}
+--- file- cwd/marker.txt
+found-beside-the-program
+--- file deepfault/consumer.loft
+use parity::*;
+fn helper(n: integer) -> integer {
+    refuse(n)
+}
+fn main() {
+    println("ok = {helper(21)}");
+    println("bad = {helper(-1)}");
+}
+--- file deepfault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file deepfault/libs/parity/src/parity.loft
+fn deeper(n: integer) -> integer {
+    assert(n >= 0, "n must not be {n}");
+    n * 2
+}
+pub fn refuse(n: integer) -> integer {
+    deeper(n)
+}
+--- file fault/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {refuse(21)}");
+    println("bad = {refuse(-1)}");
+}
+--- file fault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file fault/libs/parity/src/parity.loft
+pub fn refuse(n: integer) -> integer {
+    if n < 0 { panic("refusing {n}"); }
+    n * 2
+}
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- file par/consumer.loft
+use parity::*;
+fn main() {
+    items = make_v(64);
+    sum = 0;
+    for a in items par(b=score(a), 4) {
+        sum += b;
+    }
+    println("par {sum}");
+}
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file par/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn score(p: const P) -> integer { p.x * 11 }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file unsupported/consumer.loft
+use parity::*;
+fn main() {
+    c = make_circle(4);
+    println("enum {area(c)}");
+    h: hash<P[a]> = [];
+    h += [P { a: 1, b: 10 }];
+    h += [P { a: 2, b: 20 }];
+    println("hash {tally(h)}");
+    println("placed {sum_p(P { a: 6, b: 7 })}");
+}
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file unsupported/libs/parity/src/parity.loft
+pub struct P { pub a: integer, pub b: integer }
+pub enum Shape { Circle { r: integer }, Square { s: integer } }
+pub fn area(sh: Shape) -> integer {
+    match sh { Circle { r } => r * r * 3, Square { s } => s * s }
+}
+pub fn make_circle(r: integer) -> Shape { Circle { r: r } }
+pub fn tally(h: hash<P[a]>) -> integer {
+    t = 0;
+    for e in h { t += e.b; }
+    t
+}
+pub fn sum_p(p: P) -> integer { p.a + p.b }
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/borrowret/libs <d>/borrowret/consumer.loft
+view 0 4
+owned 9 m9
+retbuf 3
+warning[never-read]: Variable i is never read
+  --> borrowret/consumer.loft:5:22
+  |
+5 |     for i in 0..200 {
+  |                      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file borrowret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/borrowret/libs <d>/borrowret/consumer.loft
+view 0 4
+owned 9 m9
+retbuf 3
+warning[never-read]: Variable i is never read
+  --> borrowret/consumer.loft:5:22
+  |
+5 |     for i in 0..200 {
+  |                      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_text_answer_larger_than_the_frame_crosses_intact
+--- file big_text/consumer.loft
+use parity::*;
+fn main() {
+    small = big(1);
+    println("small = {size(small)} {small[0 .. 4]}");
+    s = big(1536);
+    println("size  = {size(s)}");
+    println("head  = {s[0 .. 16]}");
+    println("tail  = {s[size(s) - 16 .. size(s)]}");
+    println("cross = {s[1048376 .. 1048392]}");
+}
+--- file big_text/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file big_text/libs/parity/src/parity.loft
+pub fn big(kib: integer) -> text {
+    b = "";
+    for _ in 0..64 { b = b + "ABCDEFGHIJKLMNOP"; }
+    s = "";
+    for _ in 0..kib { s = s + b; }
+    s
+}
+--- file borrowret/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(4);
+    acc = 0;
+    for i in 0..200 {
+        h = head(v);
+        acc += h.x;
+    }
+    println("view {acc} {len(v)}");
+    p = make_p(9);
+    println("owned {p.x} {p.label}");
+    println("retbuf {len(make_v(3))}");
+}
+--- file borrowret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file borrowret/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn head(v: vector<P>) -> P { v[0] }
+pub fn make_p(x: integer) -> P { P { x: x, label: "m{x}" } }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file constarg/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 7, label: "abc" };
+    println("scalar {read_c(p)} {read_m(p)} {p.x} {p.label}");
+    v = make_v(6);
+    println("vector {sum_c(v)} {sum_m(v)} {len(v)}");
+    acc = 0;
+    for i in 0..100 { acc += sum_c(v) + read_c(p); }
+    println("loop {acc} {len(v)} {p.x}");
+}
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constarg/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn read_c(p: const P) -> integer { p.x * 100 + len(p.label) }
+pub fn read_m(p: P) -> integer { p.x * 100 + len(p.label) }
+pub fn sum_c(v: const vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn sum_m(v: vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file cwd/consumer.loft
+use parity::*;
+fn main() {
+    println("beside-me {read_here("marker.txt")}");
+}
+--- file cwd/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file cwd/libs/parity/src/parity.loft
+pub fn read_here(name: text) -> text {
+    f = file(name);
+    if !exists(f) { return "MISSING"; }
+    f.content()
+}
+--- file- cwd/marker.txt
+found-beside-the-program
+--- file deepfault/consumer.loft
+use parity::*;
+fn helper(n: integer) -> integer {
+    refuse(n)
+}
+fn main() {
+    println("ok = {helper(21)}");
+    println("bad = {helper(-1)}");
+}
+--- file deepfault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file deepfault/libs/parity/src/parity.loft
+fn deeper(n: integer) -> integer {
+    assert(n >= 0, "n must not be {n}");
+    n * 2
+}
+pub fn refuse(n: integer) -> integer {
+    deeper(n)
+}
+--- file fault/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {refuse(21)}");
+    println("bad = {refuse(-1)}");
+}
+--- file fault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file fault/libs/parity/src/parity.loft
+pub fn refuse(n: integer) -> integer {
+    if n < 0 { panic("refusing {n}"); }
+    n * 2
+}
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- file par/consumer.loft
+use parity::*;
+fn main() {
+    items = make_v(64);
+    sum = 0;
+    for a in items par(b=score(a), 4) {
+        sum += b;
+    }
+    println("par {sum}");
+}
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file par/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn score(p: const P) -> integer { p.x * 11 }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file unsupported/consumer.loft
+use parity::*;
+fn main() {
+    c = make_circle(4);
+    println("enum {area(c)}");
+    h: hash<P[a]> = [];
+    h += [P { a: 1, b: 10 }];
+    h += [P { a: 2, b: 20 }];
+    println("hash {tally(h)}");
+    println("placed {sum_p(P { a: 6, b: 7 })}");
+}
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file unsupported/libs/parity/src/parity.loft
+pub struct P { pub a: integer, pub b: integer }
+pub enum Shape { Circle { r: integer }, Square { s: integer } }
+pub fn area(sh: Shape) -> integer {
+    match sh { Circle { r } => r * r * 3, Square { s } => s * s }
+}
+pub fn make_circle(r: integer) -> Shape { Circle { r: r } }
+pub fn tally(h: hash<P[a]>) -> integer {
+    t = 0;
+    for e in h { t += e.b; }
+    t
+}
+pub fn sum_p(p: P) -> integer { p.a + p.b }
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/big_text/libs <d>/big_text/consumer.loft
+small = 1024 ABCD
+size  = 1572864
+head  = ABCDEFGHIJKLMNOP
+tail  = ABCDEFGHIJKLMNOP
+cross = IJKLMNOPABCDEFGH
+--- file big_text/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/big_text/libs <d>/big_text/consumer.loft
+small = 1024 ABCD
+size  = 1572864
+head  = ABCDEFGHIJKLMNOP
+tail  = ABCDEFGHIJKLMNOP
+cross = IJKLMNOPABCDEFGH
+=== a_text_return_with_no_work_buffer_still_behaves_identically
+--- file big_text/consumer.loft
+use parity::*;
+fn main() {
+    small = big(1);
+    println("small = {size(small)} {small[0 .. 4]}");
+    s = big(1536);
+    println("size  = {size(s)}");
+    println("head  = {s[0 .. 16]}");
+    println("tail  = {s[size(s) - 16 .. size(s)]}");
+    println("cross = {s[1048376 .. 1048392]}");
+}
+--- file big_text/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file big_text/libs/parity/src/parity.loft
+pub fn big(kib: integer) -> text {
+    b = "";
+    for _ in 0..64 { b = b + "ABCDEFGHIJKLMNOP"; }
+    s = "";
+    for _ in 0..kib { s = s + b; }
+    s
+}
+--- file borrowret/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(4);
+    acc = 0;
+    for i in 0..200 {
+        h = head(v);
+        acc += h.x;
+    }
+    println("view {acc} {len(v)}");
+    p = make_p(9);
+    println("owned {p.x} {p.label}");
+    println("retbuf {len(make_v(3))}");
+}
+--- file borrowret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file borrowret/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn head(v: vector<P>) -> P { v[0] }
+pub fn make_p(x: integer) -> P { P { x: x, label: "m{x}" } }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file constarg/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 7, label: "abc" };
+    println("scalar {read_c(p)} {read_m(p)} {p.x} {p.label}");
+    v = make_v(6);
+    println("vector {sum_c(v)} {sum_m(v)} {len(v)}");
+    acc = 0;
+    for i in 0..100 { acc += sum_c(v) + read_c(p); }
+    println("loop {acc} {len(v)} {p.x}");
+}
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constarg/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn read_c(p: const P) -> integer { p.x * 100 + len(p.label) }
+pub fn read_m(p: P) -> integer { p.x * 100 + len(p.label) }
+pub fn sum_c(v: const vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn sum_m(v: vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file constret/consumer.loft
+use parity::*;
+fn main() {
+    println("v = {version()}");
+    w = version();
+    println("w = {w} / {add(1, 2)}");
+}
+--- file constret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file constret/libs/parity/src/parity.loft
+pub fn version() -> text { "1.0.0" }
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- file cwd/consumer.loft
+use parity::*;
+fn main() {
+    println("beside-me {read_here("marker.txt")}");
+}
+--- file cwd/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file cwd/libs/parity/src/parity.loft
+pub fn read_here(name: text) -> text {
+    f = file(name);
+    if !exists(f) { return "MISSING"; }
+    f.content()
+}
+--- file- cwd/marker.txt
+found-beside-the-program
+--- file deepfault/consumer.loft
+use parity::*;
+fn helper(n: integer) -> integer {
+    refuse(n)
+}
+fn main() {
+    println("ok = {helper(21)}");
+    println("bad = {helper(-1)}");
+}
+--- file deepfault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file deepfault/libs/parity/src/parity.loft
+fn deeper(n: integer) -> integer {
+    assert(n >= 0, "n must not be {n}");
+    n * 2
+}
+pub fn refuse(n: integer) -> integer {
+    deeper(n)
+}
+--- file fault/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {refuse(21)}");
+    println("bad = {refuse(-1)}");
+}
+--- file fault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file fault/libs/parity/src/parity.loft
+pub fn refuse(n: integer) -> integer {
+    if n < 0 { panic("refusing {n}"); }
+    n * 2
+}
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- file par/consumer.loft
+use parity::*;
+fn main() {
+    items = make_v(64);
+    sum = 0;
+    for a in items par(b=score(a), 4) {
+        sum += b;
+    }
+    println("par {sum}");
+}
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file par/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn score(p: const P) -> integer { p.x * 11 }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file unsupported/consumer.loft
+use parity::*;
+fn main() {
+    c = make_circle(4);
+    println("enum {area(c)}");
+    h: hash<P[a]> = [];
+    h += [P { a: 1, b: 10 }];
+    h += [P { a: 2, b: 20 }];
+    println("hash {tally(h)}");
+    println("placed {sum_p(P { a: 6, b: 7 })}");
+}
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file unsupported/libs/parity/src/parity.loft
+pub struct P { pub a: integer, pub b: integer }
+pub enum Shape { Circle { r: integer }, Square { s: integer } }
+pub fn area(sh: Shape) -> integer {
+    match sh { Circle { r } => r * r * 3, Square { s } => s * s }
+}
+pub fn make_circle(r: integer) -> Shape { Circle { r: r } }
+pub fn tally(h: hash<P[a]>) -> integer {
+    t = 0;
+    for e in h { t += e.b; }
+    t
+}
+pub fn sum_p(p: P) -> integer { p.a + p.b }
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/constret/libs <d>/constret/consumer.loft
+v = 1.0.0
+w = 1.0.0 / 3
+--- file constret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/constret/libs <d>/constret/consumer.loft
+v = 1.0.0
+w = 1.0.0 / 3
+=== a_value_that_outgrows_the_arena_still_crosses
+--- file big_text/consumer.loft
+use parity::*;
+fn main() {
+    small = big(1);
+    println("small = {size(small)} {small[0 .. 4]}");
+    s = big(1536);
+    println("size  = {size(s)}");
+    println("head  = {s[0 .. 16]}");
+    println("tail  = {s[size(s) - 16 .. size(s)]}");
+    println("cross = {s[1048376 .. 1048392]}");
+}
+--- file big_text/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file big_text/libs/parity/src/parity.loft
+pub fn big(kib: integer) -> text {
+    b = "";
+    for _ in 0..64 { b = b + "ABCDEFGHIJKLMNOP"; }
+    s = "";
+    for _ in 0..kib { s = s + b; }
+    s
+}
+--- file borrowret/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(4);
+    acc = 0;
+    for i in 0..200 {
+        h = head(v);
+        acc += h.x;
+    }
+    println("view {acc} {len(v)}");
+    p = make_p(9);
+    println("owned {p.x} {p.label}");
+    println("retbuf {len(make_v(3))}");
+}
+--- file borrowret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file borrowret/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn head(v: vector<P>) -> P { v[0] }
+pub fn make_p(x: integer) -> P { P { x: x, label: "m{x}" } }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file constarg/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 7, label: "abc" };
+    println("scalar {read_c(p)} {read_m(p)} {p.x} {p.label}");
+    v = make_v(6);
+    println("vector {sum_c(v)} {sum_m(v)} {len(v)}");
+    acc = 0;
+    for i in 0..100 { acc += sum_c(v) + read_c(p); }
+    println("loop {acc} {len(v)} {p.x}");
+}
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constarg/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn read_c(p: const P) -> integer { p.x * 100 + len(p.label) }
+pub fn read_m(p: P) -> integer { p.x * 100 + len(p.label) }
+pub fn sum_c(v: const vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn sum_m(v: vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file constret/consumer.loft
+use parity::*;
+fn main() {
+    println("v = {version()}");
+    w = version();
+    println("w = {w} / {add(1, 2)}");
+}
+--- file constret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constret/libs/parity/src/parity.loft
+pub fn version() -> text { "1.0.0" }
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- file cwd/consumer.loft
+use parity::*;
+fn main() {
+    println("beside-me {read_here("marker.txt")}");
+}
+--- file cwd/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file cwd/libs/parity/src/parity.loft
+pub fn read_here(name: text) -> text {
+    f = file(name);
+    if !exists(f) { return "MISSING"; }
+    f.content()
+}
+--- file- cwd/marker.txt
+found-beside-the-program
+--- file deepfault/consumer.loft
+use parity::*;
+fn helper(n: integer) -> integer {
+    refuse(n)
+}
+fn main() {
+    println("ok = {helper(21)}");
+    println("bad = {helper(-1)}");
+}
+--- file deepfault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file deepfault/libs/parity/src/parity.loft
+fn deeper(n: integer) -> integer {
+    assert(n >= 0, "n must not be {n}");
+    n * 2
+}
+pub fn refuse(n: integer) -> integer {
+    deeper(n)
+}
+--- file fault/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {refuse(21)}");
+    println("bad = {refuse(-1)}");
+}
+--- file fault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file fault/libs/parity/src/parity.loft
+pub fn refuse(n: integer) -> integer {
+    if n < 0 { panic("refusing {n}"); }
+    n * 2
+}
+--- file grow/consumer.loft
+use parity::*;
+fn main() {
+    big = range_v(200000);
+    println("big {len(big)} {big[199999]} {sum_v(big)}");
+    ns = names(20000);
+    println("names {count(ns)} {ns[19999].label}");
+    acc = 0;
+    for i in 0..500 {
+        v = range_v(50);
+        acc += sum_v(v);
+    }
+    println("loop {acc}");
+}
+--- file grow/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file grow/libs/parity/src/parity.loft
+pub struct N { pub id: integer, pub label: text }
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+pub fn sum_v(v: vector<integer>) -> integer {
+    t = 0;
+    for e in v { t += e; }
+    t
+}
+pub fn names(n: integer) -> vector<N> {
+    out: vector<N> = [];
+    for i in 0..n { out += [N { id: i, label: "n{i}" }]; }
+    out
+}
+pub fn count(v: vector<N>) -> integer { len(v) }
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- file par/consumer.loft
+use parity::*;
+fn main() {
+    items = make_v(64);
+    sum = 0;
+    for a in items par(b=score(a), 4) {
+        sum += b;
+    }
+    println("par {sum}");
+}
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file par/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn score(p: const P) -> integer { p.x * 11 }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file unsupported/consumer.loft
+use parity::*;
+fn main() {
+    c = make_circle(4);
+    println("enum {area(c)}");
+    h: hash<P[a]> = [];
+    h += [P { a: 1, b: 10 }];
+    h += [P { a: 2, b: 20 }];
+    println("hash {tally(h)}");
+    println("placed {sum_p(P { a: 6, b: 7 })}");
+}
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file unsupported/libs/parity/src/parity.loft
+pub struct P { pub a: integer, pub b: integer }
+pub enum Shape { Circle { r: integer }, Square { s: integer } }
+pub fn area(sh: Shape) -> integer {
+    match sh { Circle { r } => r * r * 3, Square { s } => s * s }
+}
+pub fn make_circle(r: integer) -> Shape { Circle { r: r } }
+pub fn tally(h: hash<P[a]>) -> integer {
+    t = 0;
+    for e in h { t += e.b; }
+    t
+}
+pub fn sum_p(p: P) -> integer { p.a + p.b }
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/grow/libs <d>/grow/consumer.loft
+big 200000 199999 19999900000
+names 20000 n19999
+loop 612500
+warning[never-read]: Variable i is never read
+  --> grow/consumer.loft:8:22
+  |
+8 |     for i in 0..500 {
+  |                      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file grow/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/grow/libs <d>/grow/consumer.loft
+big 200000 199999 19999900000
+names 20000 n19999
+loop 612500
+warning[never-read]: Variable i is never read
+  --> grow/consumer.loft:8:22
+  |
+8 |     for i in 0..500 {
+  |                      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_warning_in_the_library_does_not_decide_whether_it_can_be_placed
+--- file big_text/consumer.loft
+use parity::*;
+fn main() {
+    small = big(1);
+    println("small = {size(small)} {small[0 .. 4]}");
+    s = big(1536);
+    println("size  = {size(s)}");
+    println("head  = {s[0 .. 16]}");
+    println("tail  = {s[size(s) - 16 .. size(s)]}");
+    println("cross = {s[1048376 .. 1048392]}");
+}
+--- file big_text/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file big_text/libs/parity/src/parity.loft
+pub fn big(kib: integer) -> text {
+    b = "";
+    for _ in 0..64 { b = b + "ABCDEFGHIJKLMNOP"; }
+    s = "";
+    for _ in 0..kib { s = s + b; }
+    s
+}
+--- file borrowret/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(4);
+    acc = 0;
+    for i in 0..200 {
+        h = head(v);
+        acc += h.x;
+    }
+    println("view {acc} {len(v)}");
+    p = make_p(9);
+    println("owned {p.x} {p.label}");
+    println("retbuf {len(make_v(3))}");
+}
+--- file borrowret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file borrowret/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn head(v: vector<P>) -> P { v[0] }
+pub fn make_p(x: integer) -> P { P { x: x, label: "m{x}" } }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file constarg/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 7, label: "abc" };
+    println("scalar {read_c(p)} {read_m(p)} {p.x} {p.label}");
+    v = make_v(6);
+    println("vector {sum_c(v)} {sum_m(v)} {len(v)}");
+    acc = 0;
+    for i in 0..100 { acc += sum_c(v) + read_c(p); }
+    println("loop {acc} {len(v)} {p.x}");
+}
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constarg/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn read_c(p: const P) -> integer { p.x * 100 + len(p.label) }
+pub fn read_m(p: P) -> integer { p.x * 100 + len(p.label) }
+pub fn sum_c(v: const vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn sum_m(v: vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file constret/consumer.loft
+use parity::*;
+fn main() {
+    println("v = {version()}");
+    w = version();
+    println("w = {w} / {add(1, 2)}");
+}
+--- file constret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constret/libs/parity/src/parity.loft
+pub fn version() -> text { "1.0.0" }
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- file cwd/consumer.loft
+use parity::*;
+fn main() {
+    println("beside-me {read_here("marker.txt")}");
+}
+--- file cwd/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file cwd/libs/parity/src/parity.loft
+pub fn read_here(name: text) -> text {
+    f = file(name);
+    if !exists(f) { return "MISSING"; }
+    f.content()
+}
+--- file- cwd/marker.txt
+found-beside-the-program
+--- file deepfault/consumer.loft
+use parity::*;
+fn helper(n: integer) -> integer {
+    refuse(n)
+}
+fn main() {
+    println("ok = {helper(21)}");
+    println("bad = {helper(-1)}");
+}
+--- file deepfault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file deepfault/libs/parity/src/parity.loft
+fn deeper(n: integer) -> integer {
+    assert(n >= 0, "n must not be {n}");
+    n * 2
+}
+pub fn refuse(n: integer) -> integer {
+    deeper(n)
+}
+--- file fault/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {refuse(21)}");
+    println("bad = {refuse(-1)}");
+}
+--- file fault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file fault/libs/parity/src/parity.loft
+pub fn refuse(n: integer) -> integer {
+    if n < 0 { panic("refusing {n}"); }
+    n * 2
+}
+--- file grow/consumer.loft
+use parity::*;
+fn main() {
+    big = range_v(200000);
+    println("big {len(big)} {big[199999]} {sum_v(big)}");
+    ns = names(20000);
+    println("names {count(ns)} {ns[19999].label}");
+    acc = 0;
+    for i in 0..500 {
+        v = range_v(50);
+        acc += sum_v(v);
+    }
+    println("loop {acc}");
+}
+--- file grow/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file grow/libs/parity/src/parity.loft
+pub struct N { pub id: integer, pub label: text }
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+pub fn sum_v(v: vector<integer>) -> integer {
+    t = 0;
+    for e in v { t += e; }
+    t
+}
+pub fn names(n: integer) -> vector<N> {
+    out: vector<N> = [];
+    for i in 0..n { out += [N { id: i, label: "n{i}" }]; }
+    out
+}
+pub fn count(v: vector<N>) -> integer { len(v) }
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- file par/consumer.loft
+use parity::*;
+fn main() {
+    items = make_v(64);
+    sum = 0;
+    for a in items par(b=score(a), 4) {
+        sum += b;
+    }
+    println("par {sum}");
+}
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file par/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn score(p: const P) -> integer { p.x * 11 }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file unsupported/consumer.loft
+use parity::*;
+fn main() {
+    c = make_circle(4);
+    println("enum {area(c)}");
+    h: hash<P[a]> = [];
+    h += [P { a: 1, b: 10 }];
+    h += [P { a: 2, b: 20 }];
+    println("hash {tally(h)}");
+    println("placed {sum_p(P { a: 6, b: 7 })}");
+}
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file unsupported/libs/parity/src/parity.loft
+pub struct P { pub a: integer, pub b: integer }
+pub enum Shape { Circle { r: integer }, Square { s: integer } }
+pub fn area(sh: Shape) -> integer {
+    match sh { Circle { r } => r * r * 3, Square { s } => s * s }
+}
+pub fn make_circle(r: integer) -> Shape { Circle { r: r } }
+pub fn tally(h: hash<P[a]>) -> integer {
+    t = 0;
+    for e in h { t += e.b; }
+    t
+}
+pub fn sum_p(p: P) -> integer { p.a + p.b }
+--- file warned/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {ok(21, 5)}");
+}
+--- file warned/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file warned/libs/parity/src/parity.loft
+pub fn ok(a: integer, unused: integer) -> integer {
+    a * 2
+}
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/warned/libs <d>/warned/consumer.loft
+ok = 42
+--- file warned/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/warned/libs <d>/warned/consumer.loft
+ok = 42
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/warned/libs <d>/warned/libs/parity/src/parity.loft
+warning[never-read]: Parameter unused is never read
+  --> warned/libs/parity/src/parity.loft:1:52
+  |
+1 | pub fn ok(a: integer, unused: integer) -> integer {
+  |                                                    ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== compound_values_cross_in_both_directions
+--- file big_text/consumer.loft
+use parity::*;
+fn main() {
+    small = big(1);
+    println("small = {size(small)} {small[0 .. 4]}");
+    s = big(1536);
+    println("size  = {size(s)}");
+    println("head  = {s[0 .. 16]}");
+    println("tail  = {s[size(s) - 16 .. size(s)]}");
+    println("cross = {s[1048376 .. 1048392]}");
+}
+--- file big_text/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file big_text/libs/parity/src/parity.loft
+pub fn big(kib: integer) -> text {
+    b = "";
+    for _ in 0..64 { b = b + "ABCDEFGHIJKLMNOP"; }
+    s = "";
+    for _ in 0..kib { s = s + b; }
+    s
+}
+--- file borrowret/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(4);
+    acc = 0;
+    for i in 0..200 {
+        h = head(v);
+        acc += h.x;
+    }
+    println("view {acc} {len(v)}");
+    p = make_p(9);
+    println("owned {p.x} {p.label}");
+    println("retbuf {len(make_v(3))}");
+}
+--- file borrowret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file borrowret/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn head(v: vector<P>) -> P { v[0] }
+pub fn make_p(x: integer) -> P { P { x: x, label: "m{x}" } }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file compound/consumer.loft
+use parity::*;
+fn main() {
+    p = make_p(3, 4);
+    println("struct {sum_p(p)} {p.x} {p.y}");
+    n = make_n(7, "héllo");
+    println("text-field {describe(n)} / {n.id} {n.label}");
+    v = range_v(5);
+    println("vector {sum_v(v)} {len(v)} {v[4]}");
+    o = make_o("tag", 4);
+    println("nested-struct {show_o(o)} / {o.inner.y} {o.tail[3]}");
+    vn = names(3);
+    println("vec-struct {join_names(vn)} {len(vn)} {vn[1].label}");
+    vw = words(3);
+    println("vec-text {join_words(vw)} {len(vw)} {vw[2]}");
+    empty: vector<integer> = [];
+    println("empty {sum_v(empty)} {len(empty)}");
+    absent: P? = null;
+    println("null {maybe(p)} {maybe(absent)}");
+    g = nested(3);
+    println("depth2 {sum_nested(g)} {len(g)} {g[1][1]}");
+}
+--- file compound/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file compound/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub y: integer }
+pub struct N { pub id: integer, pub label: text }
+pub struct O { pub tag: text, pub inner: P, pub tail: vector<integer> }
+pub fn sum_p(p: P) -> integer { p.x + p.y }
+pub fn make_p(x: integer, y: integer) -> P { P { x: x, y: y } }
+pub fn describe(n: N) -> text { "{n.id}:{n.label}" }
+pub fn make_n(id: integer, label: text) -> N { N { id: id, label: label } }
+pub fn sum_v(v: vector<integer>) -> integer {
+    t = 0;
+    for e in v { t += e; }
+    t
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+pub fn make_o(tag: text, n: integer) -> O {
+    v: vector<integer> = [];
+    for i in 0..n { v += [i * 2]; }
+    O { tag: tag, inner: P { x: n, y: n * 10 }, tail: v }
+}
+pub fn show_o(o: O) -> text {
+    t = 0;
+    for e in o.tail { t += e; }
+    "{o.tag}|{o.inner.x + o.inner.y}|{t}|{len(o.tail)}"
+}
+pub fn names(n: integer) -> vector<N> {
+    out: vector<N> = [];
+    for i in 0..n { out += [N { id: i, label: "n{i}" }]; }
+    out
+}
+pub fn join_names(v: vector<N>) -> text {
+    s = "";
+    for e in v { s += "{e.id}={e.label};"; }
+    s
+}
+pub fn words(n: integer) -> vector<text> {
+    out: vector<text> = [];
+    for i in 0..n { out += ["w{i}"]; }
+    out
+}
+pub fn join_words(v: vector<text>) -> text {
+    s = "";
+    for e in v { s += "{e},"; }
+    s
+}
+pub fn maybe(p: P?) -> integer { if p == null { -1 } else { p.x + p.y } }
+pub fn nested(n: integer) -> vector<vector<integer>> {
+    out: vector<vector<integer>> = [];
+    for i in 0..n {
+        row: vector<integer> = [];
+        for j in 0..n { row += [i * 10 + j]; }
+        out += [row];
+    }
+    out
+}
+pub fn sum_nested(v: vector<vector<integer>>) -> integer {
+    t = 0;
+    for row in v { for e in row { t += e; } }
+    t
+}
+--- file constarg/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 7, label: "abc" };
+    println("scalar {read_c(p)} {read_m(p)} {p.x} {p.label}");
+    v = make_v(6);
+    println("vector {sum_c(v)} {sum_m(v)} {len(v)}");
+    acc = 0;
+    for i in 0..100 { acc += sum_c(v) + read_c(p); }
+    println("loop {acc} {len(v)} {p.x}");
+}
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constarg/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn read_c(p: const P) -> integer { p.x * 100 + len(p.label) }
+pub fn read_m(p: P) -> integer { p.x * 100 + len(p.label) }
+pub fn sum_c(v: const vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn sum_m(v: vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file constret/consumer.loft
+use parity::*;
+fn main() {
+    println("v = {version()}");
+    w = version();
+    println("w = {w} / {add(1, 2)}");
+}
+--- file constret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constret/libs/parity/src/parity.loft
+pub fn version() -> text { "1.0.0" }
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- file cwd/consumer.loft
+use parity::*;
+fn main() {
+    println("beside-me {read_here("marker.txt")}");
+}
+--- file cwd/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file cwd/libs/parity/src/parity.loft
+pub fn read_here(name: text) -> text {
+    f = file(name);
+    if !exists(f) { return "MISSING"; }
+    f.content()
+}
+--- file- cwd/marker.txt
+found-beside-the-program
+--- file death_compound/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(2000);
+    println("before {len(v)} {v[1999].x}");
+    println("after {grind(v, 4000000000)}");
+}
+--- file death_compound/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file death_compound/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "p{i}" }]; }
+    out
+}
+pub fn grind(v: vector<P>, n: integer) -> integer {
+    acc = 0;
+    for e in v { acc += e.x; }
+    for i in 0..n { acc += i; }
+    acc
+}
+--- file deepfault/consumer.loft
+use parity::*;
+fn helper(n: integer) -> integer {
+    refuse(n)
+}
+fn main() {
+    println("ok = {helper(21)}");
+    println("bad = {helper(-1)}");
+}
+--- file deepfault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file deepfault/libs/parity/src/parity.loft
+fn deeper(n: integer) -> integer {
+    assert(n >= 0, "n must not be {n}");
+    n * 2
+}
+pub fn refuse(n: integer) -> integer {
+    deeper(n)
+}
+--- file fault/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {refuse(21)}");
+    println("bad = {refuse(-1)}");
+}
+--- file fault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file fault/libs/parity/src/parity.loft
+pub fn refuse(n: integer) -> integer {
+    if n < 0 { panic("refusing {n}"); }
+    n * 2
+}
+--- file grow/consumer.loft
+use parity::*;
+fn main() {
+    big = range_v(200000);
+    println("big {len(big)} {big[199999]} {sum_v(big)}");
+    ns = names(20000);
+    println("names {count(ns)} {ns[19999].label}");
+    acc = 0;
+    for i in 0..500 {
+        v = range_v(50);
+        acc += sum_v(v);
+    }
+    println("loop {acc}");
+}
+--- file grow/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file grow/libs/parity/src/parity.loft
+pub struct N { pub id: integer, pub label: text }
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+pub fn sum_v(v: vector<integer>) -> integer {
+    t = 0;
+    for e in v { t += e; }
+    t
+}
+pub fn names(n: integer) -> vector<N> {
+    out: vector<N> = [];
+    for i in 0..n { out += [N { id: i, label: "n{i}" }]; }
+    out
+}
+pub fn count(v: vector<N>) -> integer { len(v) }
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- file par/consumer.loft
+use parity::*;
+fn main() {
+    items = make_v(64);
+    sum = 0;
+    for a in items par(b=score(a), 4) {
+        sum += b;
+    }
+    println("par {sum}");
+}
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file par/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn score(p: const P) -> integer { p.x * 11 }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file unsupported/consumer.loft
+use parity::*;
+fn main() {
+    c = make_circle(4);
+    println("enum {area(c)}");
+    h: hash<P[a]> = [];
+    h += [P { a: 1, b: 10 }];
+    h += [P { a: 2, b: 20 }];
+    println("hash {tally(h)}");
+    println("placed {sum_p(P { a: 6, b: 7 })}");
+}
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file unsupported/libs/parity/src/parity.loft
+pub struct P { pub a: integer, pub b: integer }
+pub enum Shape { Circle { r: integer }, Square { s: integer } }
+pub fn area(sh: Shape) -> integer {
+    match sh { Circle { r } => r * r * 3, Square { s } => s * s }
+}
+pub fn make_circle(r: integer) -> Shape { Circle { r: r } }
+pub fn tally(h: hash<P[a]>) -> integer {
+    t = 0;
+    for e in h { t += e.b; }
+    t
+}
+pub fn sum_p(p: P) -> integer { p.a + p.b }
+--- file warned/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {ok(21, 5)}");
+}
+--- file warned/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file warned/libs/parity/src/parity.loft
+pub fn ok(a: integer, unused: integer) -> integer {
+    a * 2
+}
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/compound/libs <d>/compound/consumer.loft
+struct 7 3 4
+text-field 7:héllo / 7 héllo
+vector 10 5 4
+nested-struct tag|44|12|4 / 40 6
+vec-struct 0=n0;1=n1;2=n2; 3 n1
+vec-text w0,w1,w2, 3 w2
+empty 0 0
+null 7 -1
+depth2 99 3 11
+--- file compound/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/compound/libs <d>/compound/consumer.loft
+struct 7 3 4
+text-field 7:héllo / 7 héllo
+vector 10 5 4
+nested-struct tag|44|12|4 / 40 6
+vec-struct 0=n0;1=n1;2=n2; 3 n1
+vec-text w0,w1,w2, 3 w2
+empty 0 0
+null 7 -1
+depth2 99 3 11
+=== every_integer_width_crosses_with_its_sign
+--- file big_text/consumer.loft
+use parity::*;
+fn main() {
+    small = big(1);
+    println("small = {size(small)} {small[0 .. 4]}");
+    s = big(1536);
+    println("size  = {size(s)}");
+    println("head  = {s[0 .. 16]}");
+    println("tail  = {s[size(s) - 16 .. size(s)]}");
+    println("cross = {s[1048376 .. 1048392]}");
+}
+--- file big_text/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file big_text/libs/parity/src/parity.loft
+pub fn big(kib: integer) -> text {
+    b = "";
+    for _ in 0..64 { b = b + "ABCDEFGHIJKLMNOP"; }
+    s = "";
+    for _ in 0..kib { s = s + b; }
+    s
+}
+--- file borrowret/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(4);
+    acc = 0;
+    for i in 0..200 {
+        h = head(v);
+        acc += h.x;
+    }
+    println("view {acc} {len(v)}");
+    p = make_p(9);
+    println("owned {p.x} {p.label}");
+    println("retbuf {len(make_v(3))}");
+}
+--- file borrowret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file borrowret/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn head(v: vector<P>) -> P { v[0] }
+pub fn make_p(x: integer) -> P { P { x: x, label: "m{x}" } }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file compound/consumer.loft
+use parity::*;
+fn main() {
+    p = make_p(3, 4);
+    println("struct {sum_p(p)} {p.x} {p.y}");
+    n = make_n(7, "héllo");
+    println("text-field {describe(n)} / {n.id} {n.label}");
+    v = range_v(5);
+    println("vector {sum_v(v)} {len(v)} {v[4]}");
+    o = make_o("tag", 4);
+    println("nested-struct {show_o(o)} / {o.inner.y} {o.tail[3]}");
+    vn = names(3);
+    println("vec-struct {join_names(vn)} {len(vn)} {vn[1].label}");
+    vw = words(3);
+    println("vec-text {join_words(vw)} {len(vw)} {vw[2]}");
+    empty: vector<integer> = [];
+    println("empty {sum_v(empty)} {len(empty)}");
+    absent: P? = null;
+    println("null {maybe(p)} {maybe(absent)}");
+    g = nested(3);
+    println("depth2 {sum_nested(g)} {len(g)} {g[1][1]}");
+}
+--- file compound/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file compound/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub y: integer }
+pub struct N { pub id: integer, pub label: text }
+pub struct O { pub tag: text, pub inner: P, pub tail: vector<integer> }
+pub fn sum_p(p: P) -> integer { p.x + p.y }
+pub fn make_p(x: integer, y: integer) -> P { P { x: x, y: y } }
+pub fn describe(n: N) -> text { "{n.id}:{n.label}" }
+pub fn make_n(id: integer, label: text) -> N { N { id: id, label: label } }
+pub fn sum_v(v: vector<integer>) -> integer {
+    t = 0;
+    for e in v { t += e; }
+    t
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+pub fn make_o(tag: text, n: integer) -> O {
+    v: vector<integer> = [];
+    for i in 0..n { v += [i * 2]; }
+    O { tag: tag, inner: P { x: n, y: n * 10 }, tail: v }
+}
+pub fn show_o(o: O) -> text {
+    t = 0;
+    for e in o.tail { t += e; }
+    "{o.tag}|{o.inner.x + o.inner.y}|{t}|{len(o.tail)}"
+}
+pub fn names(n: integer) -> vector<N> {
+    out: vector<N> = [];
+    for i in 0..n { out += [N { id: i, label: "n{i}" }]; }
+    out
+}
+pub fn join_names(v: vector<N>) -> text {
+    s = "";
+    for e in v { s += "{e.id}={e.label};"; }
+    s
+}
+pub fn words(n: integer) -> vector<text> {
+    out: vector<text> = [];
+    for i in 0..n { out += ["w{i}"]; }
+    out
+}
+pub fn join_words(v: vector<text>) -> text {
+    s = "";
+    for e in v { s += "{e},"; }
+    s
+}
+pub fn maybe(p: P?) -> integer { if p == null { -1 } else { p.x + p.y } }
+pub fn nested(n: integer) -> vector<vector<integer>> {
+    out: vector<vector<integer>> = [];
+    for i in 0..n {
+        row: vector<integer> = [];
+        for j in 0..n { row += [i * 10 + j]; }
+        out += [row];
+    }
+    out
+}
+pub fn sum_nested(v: vector<vector<integer>>) -> integer {
+    t = 0;
+    for row in v { for e in row { t += e; } }
+    t
+}
+--- file constarg/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 7, label: "abc" };
+    println("scalar {read_c(p)} {read_m(p)} {p.x} {p.label}");
+    v = make_v(6);
+    println("vector {sum_c(v)} {sum_m(v)} {len(v)}");
+    acc = 0;
+    for i in 0..100 { acc += sum_c(v) + read_c(p); }
+    println("loop {acc} {len(v)} {p.x}");
+}
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constarg/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn read_c(p: const P) -> integer { p.x * 100 + len(p.label) }
+pub fn read_m(p: P) -> integer { p.x * 100 + len(p.label) }
+pub fn sum_c(v: const vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn sum_m(v: vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file constret/consumer.loft
+use parity::*;
+fn main() {
+    println("v = {version()}");
+    w = version();
+    println("w = {w} / {add(1, 2)}");
+}
+--- file constret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constret/libs/parity/src/parity.loft
+pub fn version() -> text { "1.0.0" }
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- file cwd/consumer.loft
+use parity::*;
+fn main() {
+    println("beside-me {read_here("marker.txt")}");
+}
+--- file cwd/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file cwd/libs/parity/src/parity.loft
+pub fn read_here(name: text) -> text {
+    f = file(name);
+    if !exists(f) { return "MISSING"; }
+    f.content()
+}
+--- file- cwd/marker.txt
+found-beside-the-program
+--- file death_compound/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(2000);
+    println("before {len(v)} {v[1999].x}");
+    println("after {grind(v, 4000000000)}");
+}
+--- file death_compound/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file death_compound/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "p{i}" }]; }
+    out
+}
+pub fn grind(v: vector<P>, n: integer) -> integer {
+    acc = 0;
+    for e in v { acc += e.x; }
+    for i in 0..n { acc += i; }
+    acc
+}
+--- file deepfault/consumer.loft
+use parity::*;
+fn helper(n: integer) -> integer {
+    refuse(n)
+}
+fn main() {
+    println("ok = {helper(21)}");
+    println("bad = {helper(-1)}");
+}
+--- file deepfault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file deepfault/libs/parity/src/parity.loft
+fn deeper(n: integer) -> integer {
+    assert(n >= 0, "n must not be {n}");
+    n * 2
+}
+pub fn refuse(n: integer) -> integer {
+    deeper(n)
+}
+--- file fault/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {refuse(21)}");
+    println("bad = {refuse(-1)}");
+}
+--- file fault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file fault/libs/parity/src/parity.loft
+pub fn refuse(n: integer) -> integer {
+    if n < 0 { panic("refusing {n}"); }
+    n * 2
+}
+--- file grow/consumer.loft
+use parity::*;
+fn main() {
+    big = range_v(200000);
+    println("big {len(big)} {big[199999]} {sum_v(big)}");
+    ns = names(20000);
+    println("names {count(ns)} {ns[19999].label}");
+    acc = 0;
+    for i in 0..500 {
+        v = range_v(50);
+        acc += sum_v(v);
+    }
+    println("loop {acc}");
+}
+--- file grow/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file grow/libs/parity/src/parity.loft
+pub struct N { pub id: integer, pub label: text }
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+pub fn sum_v(v: vector<integer>) -> integer {
+    t = 0;
+    for e in v { t += e; }
+    t
+}
+pub fn names(n: integer) -> vector<N> {
+    out: vector<N> = [];
+    for i in 0..n { out += [N { id: i, label: "n{i}" }]; }
+    out
+}
+pub fn count(v: vector<N>) -> integer { len(v) }
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- file narrow/consumer.loft
+use parity::*;
+fn main() {
+    println("u8  {e_u8(255)} {e_u8(0)}");
+    println("i8  {e_i8(-128)} {e_i8(-1)} {e_i8(127)}");
+    println("u16 {e_u16(65535)}");
+    println("i16 {e_i16(-32768)} {e_i16(-1)}");
+    println("u32 {e_u32(4294967294)}");
+    println("i32 {e_i32(-2147483647)} {e_i32(-1)}");
+    println("mix {mixed(200, true, "abc", -9, 7)}");
+}
+--- file narrow/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file narrow/libs/parity/src/parity.loft
+pub fn e_u8(v: u8) -> u8 { v }
+pub fn e_i8(v: i8) -> i8 { v }
+pub fn e_u16(v: u16) -> u16 { v }
+pub fn e_i16(v: i16) -> i16 { v }
+pub fn e_u32(v: u32) -> u32 { v }
+pub fn e_i32(v: i32) -> i32 { v }
+pub fn mixed(a: u8, b: boolean, c: text, d: i16, e: integer) -> integer {
+    r = e + d + a + len(c);
+    if b { r += 1000; }
+    r
+}
+--- file par/consumer.loft
+use parity::*;
+fn main() {
+    items = make_v(64);
+    sum = 0;
+    for a in items par(b=score(a), 4) {
+        sum += b;
+    }
+    println("par {sum}");
+}
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file par/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn score(p: const P) -> integer { p.x * 11 }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file unsupported/consumer.loft
+use parity::*;
+fn main() {
+    c = make_circle(4);
+    println("enum {area(c)}");
+    h: hash<P[a]> = [];
+    h += [P { a: 1, b: 10 }];
+    h += [P { a: 2, b: 20 }];
+    println("hash {tally(h)}");
+    println("placed {sum_p(P { a: 6, b: 7 })}");
+}
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file unsupported/libs/parity/src/parity.loft
+pub struct P { pub a: integer, pub b: integer }
+pub enum Shape { Circle { r: integer }, Square { s: integer } }
+pub fn area(sh: Shape) -> integer {
+    match sh { Circle { r } => r * r * 3, Square { s } => s * s }
+}
+pub fn make_circle(r: integer) -> Shape { Circle { r: r } }
+pub fn tally(h: hash<P[a]>) -> integer {
+    t = 0;
+    for e in h { t += e.b; }
+    t
+}
+pub fn sum_p(p: P) -> integer { p.a + p.b }
+--- file warned/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {ok(21, 5)}");
+}
+--- file warned/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file warned/libs/parity/src/parity.loft
+pub fn ok(a: integer, unused: integer) -> integer {
+    a * 2
+}
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/narrow/libs <d>/narrow/consumer.loft
+u8  255 0
+i8  -128 -1 127
+u16 65535
+i16 -32768 -1
+u32 4294967294
+i32 -2147483647 -1
+mix 1201
+--- file narrow/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/narrow/libs <d>/narrow/consumer.loft
+u8  255 0
+i8  -128 -1 127
+u16 65535
+i16 -32768 -1
+u32 4294967294
+i32 -2147483647 -1
+mix 1201
+=== placed_and_unplaceable_calls_interleave
+--- file big_text/consumer.loft
+use parity::*;
+fn main() {
+    small = big(1);
+    println("small = {size(small)} {small[0 .. 4]}");
+    s = big(1536);
+    println("size  = {size(s)}");
+    println("head  = {s[0 .. 16]}");
+    println("tail  = {s[size(s) - 16 .. size(s)]}");
+    println("cross = {s[1048376 .. 1048392]}");
+}
+--- file big_text/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file big_text/libs/parity/src/parity.loft
+pub fn big(kib: integer) -> text {
+    b = "";
+    for _ in 0..64 { b = b + "ABCDEFGHIJKLMNOP"; }
+    s = "";
+    for _ in 0..kib { s = s + b; }
+    s
+}
+--- file borrowret/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(4);
+    acc = 0;
+    for i in 0..200 {
+        h = head(v);
+        acc += h.x;
+    }
+    println("view {acc} {len(v)}");
+    p = make_p(9);
+    println("owned {p.x} {p.label}");
+    println("retbuf {len(make_v(3))}");
+}
+--- file borrowret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file borrowret/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn head(v: vector<P>) -> P { v[0] }
+pub fn make_p(x: integer) -> P { P { x: x, label: "m{x}" } }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file compound/consumer.loft
+use parity::*;
+fn main() {
+    p = make_p(3, 4);
+    println("struct {sum_p(p)} {p.x} {p.y}");
+    n = make_n(7, "héllo");
+    println("text-field {describe(n)} / {n.id} {n.label}");
+    v = range_v(5);
+    println("vector {sum_v(v)} {len(v)} {v[4]}");
+    o = make_o("tag", 4);
+    println("nested-struct {show_o(o)} / {o.inner.y} {o.tail[3]}");
+    vn = names(3);
+    println("vec-struct {join_names(vn)} {len(vn)} {vn[1].label}");
+    vw = words(3);
+    println("vec-text {join_words(vw)} {len(vw)} {vw[2]}");
+    empty: vector<integer> = [];
+    println("empty {sum_v(empty)} {len(empty)}");
+    absent: P? = null;
+    println("null {maybe(p)} {maybe(absent)}");
+    g = nested(3);
+    println("depth2 {sum_nested(g)} {len(g)} {g[1][1]}");
+}
+--- file compound/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file compound/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub y: integer }
+pub struct N { pub id: integer, pub label: text }
+pub struct O { pub tag: text, pub inner: P, pub tail: vector<integer> }
+pub fn sum_p(p: P) -> integer { p.x + p.y }
+pub fn make_p(x: integer, y: integer) -> P { P { x: x, y: y } }
+pub fn describe(n: N) -> text { "{n.id}:{n.label}" }
+pub fn make_n(id: integer, label: text) -> N { N { id: id, label: label } }
+pub fn sum_v(v: vector<integer>) -> integer {
+    t = 0;
+    for e in v { t += e; }
+    t
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+pub fn make_o(tag: text, n: integer) -> O {
+    v: vector<integer> = [];
+    for i in 0..n { v += [i * 2]; }
+    O { tag: tag, inner: P { x: n, y: n * 10 }, tail: v }
+}
+pub fn show_o(o: O) -> text {
+    t = 0;
+    for e in o.tail { t += e; }
+    "{o.tag}|{o.inner.x + o.inner.y}|{t}|{len(o.tail)}"
+}
+pub fn names(n: integer) -> vector<N> {
+    out: vector<N> = [];
+    for i in 0..n { out += [N { id: i, label: "n{i}" }]; }
+    out
+}
+pub fn join_names(v: vector<N>) -> text {
+    s = "";
+    for e in v { s += "{e.id}={e.label};"; }
+    s
+}
+pub fn words(n: integer) -> vector<text> {
+    out: vector<text> = [];
+    for i in 0..n { out += ["w{i}"]; }
+    out
+}
+pub fn join_words(v: vector<text>) -> text {
+    s = "";
+    for e in v { s += "{e},"; }
+    s
+}
+pub fn maybe(p: P?) -> integer { if p == null { -1 } else { p.x + p.y } }
+pub fn nested(n: integer) -> vector<vector<integer>> {
+    out: vector<vector<integer>> = [];
+    for i in 0..n {
+        row: vector<integer> = [];
+        for j in 0..n { row += [i * 10 + j]; }
+        out += [row];
+    }
+    out
+}
+pub fn sum_nested(v: vector<vector<integer>>) -> integer {
+    t = 0;
+    for row in v { for e in row { t += e; } }
+    t
+}
+--- file constarg/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 7, label: "abc" };
+    println("scalar {read_c(p)} {read_m(p)} {p.x} {p.label}");
+    v = make_v(6);
+    println("vector {sum_c(v)} {sum_m(v)} {len(v)}");
+    acc = 0;
+    for i in 0..100 { acc += sum_c(v) + read_c(p); }
+    println("loop {acc} {len(v)} {p.x}");
+}
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constarg/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn read_c(p: const P) -> integer { p.x * 100 + len(p.label) }
+pub fn read_m(p: P) -> integer { p.x * 100 + len(p.label) }
+pub fn sum_c(v: const vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn sum_m(v: vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file constret/consumer.loft
+use parity::*;
+fn main() {
+    println("v = {version()}");
+    w = version();
+    println("w = {w} / {add(1, 2)}");
+}
+--- file constret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constret/libs/parity/src/parity.loft
+pub fn version() -> text { "1.0.0" }
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- file cwd/consumer.loft
+use parity::*;
+fn main() {
+    println("beside-me {read_here("marker.txt")}");
+}
+--- file cwd/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file cwd/libs/parity/src/parity.loft
+pub fn read_here(name: text) -> text {
+    f = file(name);
+    if !exists(f) { return "MISSING"; }
+    f.content()
+}
+--- file- cwd/marker.txt
+found-beside-the-program
+--- file death_compound/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(2000);
+    println("before {len(v)} {v[1999].x}");
+    println("after {grind(v, 4000000000)}");
+}
+--- file death_compound/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file death_compound/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "p{i}" }]; }
+    out
+}
+pub fn grind(v: vector<P>, n: integer) -> integer {
+    acc = 0;
+    for e in v { acc += e.x; }
+    for i in 0..n { acc += i; }
+    acc
+}
+--- file deepfault/consumer.loft
+use parity::*;
+fn helper(n: integer) -> integer {
+    refuse(n)
+}
+fn main() {
+    println("ok = {helper(21)}");
+    println("bad = {helper(-1)}");
+}
+--- file deepfault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file deepfault/libs/parity/src/parity.loft
+fn deeper(n: integer) -> integer {
+    assert(n >= 0, "n must not be {n}");
+    n * 2
+}
+pub fn refuse(n: integer) -> integer {
+    deeper(n)
+}
+--- file fault/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {refuse(21)}");
+    println("bad = {refuse(-1)}");
+}
+--- file fault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file fault/libs/parity/src/parity.loft
+pub fn refuse(n: integer) -> integer {
+    if n < 0 { panic("refusing {n}"); }
+    n * 2
+}
+--- file grow/consumer.loft
+use parity::*;
+fn main() {
+    big = range_v(200000);
+    println("big {len(big)} {big[199999]} {sum_v(big)}");
+    ns = names(20000);
+    println("names {count(ns)} {ns[19999].label}");
+    acc = 0;
+    for i in 0..500 {
+        v = range_v(50);
+        acc += sum_v(v);
+    }
+    println("loop {acc}");
+}
+--- file grow/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file grow/libs/parity/src/parity.loft
+pub struct N { pub id: integer, pub label: text }
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+pub fn sum_v(v: vector<integer>) -> integer {
+    t = 0;
+    for e in v { t += e; }
+    t
+}
+pub fn names(n: integer) -> vector<N> {
+    out: vector<N> = [];
+    for i in 0..n { out += [N { id: i, label: "n{i}" }]; }
+    out
+}
+pub fn count(v: vector<N>) -> integer { len(v) }
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- file mixed/consumer.loft
+use parity::*;
+fn main() {
+    p = make_point(3, 4);
+    println("a {placed_add(1, 2)} {version()} {sum_point(p)} {placed_txt("z")}");
+    println("b {placed_add(sum_point(p), len(version()))}");
+    println("c {placed_txt(version())}");
+}
+--- file mixed/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file mixed/libs/parity/src/parity.loft
+pub fn placed_add(a: integer, b: integer) -> integer { a + b }
+pub fn version() -> text { "1.0.0" }
+pub struct Point { pub x: integer, pub y: integer }
+pub fn make_point(x: integer, y: integer) -> Point { Point { x: x, y: y } }
+pub fn sum_point(p: Point) -> integer { p.x + p.y }
+pub fn placed_txt(s: text) -> text { "<{s}>" }
+--- file narrow/consumer.loft
+use parity::*;
+fn main() {
+    println("u8  {e_u8(255)} {e_u8(0)}");
+    println("i8  {e_i8(-128)} {e_i8(-1)} {e_i8(127)}");
+    println("u16 {e_u16(65535)}");
+    println("i16 {e_i16(-32768)} {e_i16(-1)}");
+    println("u32 {e_u32(4294967294)}");
+    println("i32 {e_i32(-2147483647)} {e_i32(-1)}");
+    println("mix {mixed(200, true, "abc", -9, 7)}");
+}
+--- file narrow/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file narrow/libs/parity/src/parity.loft
+pub fn e_u8(v: u8) -> u8 { v }
+pub fn e_i8(v: i8) -> i8 { v }
+pub fn e_u16(v: u16) -> u16 { v }
+pub fn e_i16(v: i16) -> i16 { v }
+pub fn e_u32(v: u32) -> u32 { v }
+pub fn e_i32(v: i32) -> i32 { v }
+pub fn mixed(a: u8, b: boolean, c: text, d: i16, e: integer) -> integer {
+    r = e + d + a + len(c);
+    if b { r += 1000; }
+    r
+}
+--- file native_require/consumer.loft
+use parity::*;
+fn main() {
+    println("v = {add(2, 3)}");
+}
+--- file native_require/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file native_require/libs/parity/src/parity.loft
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- file par/consumer.loft
+use parity::*;
+fn main() {
+    items = make_v(64);
+    sum = 0;
+    for a in items par(b=score(a), 4) {
+        sum += b;
+    }
+    println("par {sum}");
+}
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file par/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn score(p: const P) -> integer { p.x * 11 }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file unsupported/consumer.loft
+use parity::*;
+fn main() {
+    c = make_circle(4);
+    println("enum {area(c)}");
+    h: hash<P[a]> = [];
+    h += [P { a: 1, b: 10 }];
+    h += [P { a: 2, b: 20 }];
+    println("hash {tally(h)}");
+    println("placed {sum_p(P { a: 6, b: 7 })}");
+}
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file unsupported/libs/parity/src/parity.loft
+pub struct P { pub a: integer, pub b: integer }
+pub enum Shape { Circle { r: integer }, Square { s: integer } }
+pub fn area(sh: Shape) -> integer {
+    match sh { Circle { r } => r * r * 3, Square { s } => s * s }
+}
+pub fn make_circle(r: integer) -> Shape { Circle { r: r } }
+pub fn tally(h: hash<P[a]>) -> integer {
+    t = 0;
+    for e in h { t += e.b; }
+    t
+}
+pub fn sum_p(p: P) -> integer { p.a + p.b }
+--- file warned/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {ok(21, 5)}");
+}
+--- file warned/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file warned/libs/parity/src/parity.loft
+pub fn ok(a: integer, unused: integer) -> integer {
+    a * 2
+}
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/mixed/libs <d>/mixed/consumer.loft
+a 3 1.0.0 7 <z>
+b 12
+c <1.0.0>
+--- file mixed/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/mixed/libs <d>/mixed/consumer.loft
+a 3 1.0.0 7 <z>
+b 12
+c <1.0.0>
+=== placement_changes_nothing_observable
+--- file basic/consumer.loft
+use parity::*;
+fn main() {
+    println("add   = {add(2, 3)}");
+    println("edge  = {add(-9007199254740993, 1)}");
+    println("tally = {tally("héllo", 10)}");
+    println("flag  = {flag(true)}");
+}
+--- file basic/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file basic/libs/parity/src/parity.loft
+pub fn add(a: integer, b: integer) -> integer {
+    a + b
+}
+pub fn tally(label: text, n: integer) -> integer {
+    len(label) + n
+}
+pub fn flag(on: boolean) -> boolean {
+    !on
+}
+--- file big_text/consumer.loft
+use parity::*;
+fn main() {
+    small = big(1);
+    println("small = {size(small)} {small[0 .. 4]}");
+    s = big(1536);
+    println("size  = {size(s)}");
+    println("head  = {s[0 .. 16]}");
+    println("tail  = {s[size(s) - 16 .. size(s)]}");
+    println("cross = {s[1048376 .. 1048392]}");
+}
+--- file big_text/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file big_text/libs/parity/src/parity.loft
+pub fn big(kib: integer) -> text {
+    b = "";
+    for _ in 0..64 { b = b + "ABCDEFGHIJKLMNOP"; }
+    s = "";
+    for _ in 0..kib { s = s + b; }
+    s
+}
+--- file borrowret/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(4);
+    acc = 0;
+    for i in 0..200 {
+        h = head(v);
+        acc += h.x;
+    }
+    println("view {acc} {len(v)}");
+    p = make_p(9);
+    println("owned {p.x} {p.label}");
+    println("retbuf {len(make_v(3))}");
+}
+--- file borrowret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file borrowret/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn head(v: vector<P>) -> P { v[0] }
+pub fn make_p(x: integer) -> P { P { x: x, label: "m{x}" } }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file compound/consumer.loft
+use parity::*;
+fn main() {
+    p = make_p(3, 4);
+    println("struct {sum_p(p)} {p.x} {p.y}");
+    n = make_n(7, "héllo");
+    println("text-field {describe(n)} / {n.id} {n.label}");
+    v = range_v(5);
+    println("vector {sum_v(v)} {len(v)} {v[4]}");
+    o = make_o("tag", 4);
+    println("nested-struct {show_o(o)} / {o.inner.y} {o.tail[3]}");
+    vn = names(3);
+    println("vec-struct {join_names(vn)} {len(vn)} {vn[1].label}");
+    vw = words(3);
+    println("vec-text {join_words(vw)} {len(vw)} {vw[2]}");
+    empty: vector<integer> = [];
+    println("empty {sum_v(empty)} {len(empty)}");
+    absent: P? = null;
+    println("null {maybe(p)} {maybe(absent)}");
+    g = nested(3);
+    println("depth2 {sum_nested(g)} {len(g)} {g[1][1]}");
+}
+--- file compound/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file compound/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub y: integer }
+pub struct N { pub id: integer, pub label: text }
+pub struct O { pub tag: text, pub inner: P, pub tail: vector<integer> }
+pub fn sum_p(p: P) -> integer { p.x + p.y }
+pub fn make_p(x: integer, y: integer) -> P { P { x: x, y: y } }
+pub fn describe(n: N) -> text { "{n.id}:{n.label}" }
+pub fn make_n(id: integer, label: text) -> N { N { id: id, label: label } }
+pub fn sum_v(v: vector<integer>) -> integer {
+    t = 0;
+    for e in v { t += e; }
+    t
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+pub fn make_o(tag: text, n: integer) -> O {
+    v: vector<integer> = [];
+    for i in 0..n { v += [i * 2]; }
+    O { tag: tag, inner: P { x: n, y: n * 10 }, tail: v }
+}
+pub fn show_o(o: O) -> text {
+    t = 0;
+    for e in o.tail { t += e; }
+    "{o.tag}|{o.inner.x + o.inner.y}|{t}|{len(o.tail)}"
+}
+pub fn names(n: integer) -> vector<N> {
+    out: vector<N> = [];
+    for i in 0..n { out += [N { id: i, label: "n{i}" }]; }
+    out
+}
+pub fn join_names(v: vector<N>) -> text {
+    s = "";
+    for e in v { s += "{e.id}={e.label};"; }
+    s
+}
+pub fn words(n: integer) -> vector<text> {
+    out: vector<text> = [];
+    for i in 0..n { out += ["w{i}"]; }
+    out
+}
+pub fn join_words(v: vector<text>) -> text {
+    s = "";
+    for e in v { s += "{e},"; }
+    s
+}
+pub fn maybe(p: P?) -> integer { if p == null { -1 } else { p.x + p.y } }
+pub fn nested(n: integer) -> vector<vector<integer>> {
+    out: vector<vector<integer>> = [];
+    for i in 0..n {
+        row: vector<integer> = [];
+        for j in 0..n { row += [i * 10 + j]; }
+        out += [row];
+    }
+    out
+}
+pub fn sum_nested(v: vector<vector<integer>>) -> integer {
+    t = 0;
+    for row in v { for e in row { t += e; } }
+    t
+}
+--- file constarg/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 7, label: "abc" };
+    println("scalar {read_c(p)} {read_m(p)} {p.x} {p.label}");
+    v = make_v(6);
+    println("vector {sum_c(v)} {sum_m(v)} {len(v)}");
+    acc = 0;
+    for i in 0..100 { acc += sum_c(v) + read_c(p); }
+    println("loop {acc} {len(v)} {p.x}");
+}
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constarg/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn read_c(p: const P) -> integer { p.x * 100 + len(p.label) }
+pub fn read_m(p: P) -> integer { p.x * 100 + len(p.label) }
+pub fn sum_c(v: const vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn sum_m(v: vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file constret/consumer.loft
+use parity::*;
+fn main() {
+    println("v = {version()}");
+    w = version();
+    println("w = {w} / {add(1, 2)}");
+}
+--- file constret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constret/libs/parity/src/parity.loft
+pub fn version() -> text { "1.0.0" }
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- file cwd/consumer.loft
+use parity::*;
+fn main() {
+    println("beside-me {read_here("marker.txt")}");
+}
+--- file cwd/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file cwd/libs/parity/src/parity.loft
+pub fn read_here(name: text) -> text {
+    f = file(name);
+    if !exists(f) { return "MISSING"; }
+    f.content()
+}
+--- file- cwd/marker.txt
+found-beside-the-program
+--- file death_compound/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(2000);
+    println("before {len(v)} {v[1999].x}");
+    println("after {grind(v, 4000000000)}");
+}
+--- file death_compound/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file death_compound/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "p{i}" }]; }
+    out
+}
+pub fn grind(v: vector<P>, n: integer) -> integer {
+    acc = 0;
+    for e in v { acc += e.x; }
+    for i in 0..n { acc += i; }
+    acc
+}
+--- file deepfault/consumer.loft
+use parity::*;
+fn helper(n: integer) -> integer {
+    refuse(n)
+}
+fn main() {
+    println("ok = {helper(21)}");
+    println("bad = {helper(-1)}");
+}
+--- file deepfault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file deepfault/libs/parity/src/parity.loft
+fn deeper(n: integer) -> integer {
+    assert(n >= 0, "n must not be {n}");
+    n * 2
+}
+pub fn refuse(n: integer) -> integer {
+    deeper(n)
+}
+--- file fault/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {refuse(21)}");
+    println("bad = {refuse(-1)}");
+}
+--- file fault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file fault/libs/parity/src/parity.loft
+pub fn refuse(n: integer) -> integer {
+    if n < 0 { panic("refusing {n}"); }
+    n * 2
+}
+--- file grow/consumer.loft
+use parity::*;
+fn main() {
+    big = range_v(200000);
+    println("big {len(big)} {big[199999]} {sum_v(big)}");
+    ns = names(20000);
+    println("names {count(ns)} {ns[19999].label}");
+    acc = 0;
+    for i in 0..500 {
+        v = range_v(50);
+        acc += sum_v(v);
+    }
+    println("loop {acc}");
+}
+--- file grow/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file grow/libs/parity/src/parity.loft
+pub struct N { pub id: integer, pub label: text }
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+pub fn sum_v(v: vector<integer>) -> integer {
+    t = 0;
+    for e in v { t += e; }
+    t
+}
+pub fn names(n: integer) -> vector<N> {
+    out: vector<N> = [];
+    for i in 0..n { out += [N { id: i, label: "n{i}" }]; }
+    out
+}
+pub fn count(v: vector<N>) -> integer { len(v) }
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- file mixed/consumer.loft
+use parity::*;
+fn main() {
+    p = make_point(3, 4);
+    println("a {placed_add(1, 2)} {version()} {sum_point(p)} {placed_txt("z")}");
+    println("b {placed_add(sum_point(p), len(version()))}");
+    println("c {placed_txt(version())}");
+}
+--- file mixed/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file mixed/libs/parity/src/parity.loft
+pub fn placed_add(a: integer, b: integer) -> integer { a + b }
+pub fn version() -> text { "1.0.0" }
+pub struct Point { pub x: integer, pub y: integer }
+pub fn make_point(x: integer, y: integer) -> Point { Point { x: x, y: y } }
+pub fn sum_point(p: Point) -> integer { p.x + p.y }
+pub fn placed_txt(s: text) -> text { "<{s}>" }
+--- file narrow/consumer.loft
+use parity::*;
+fn main() {
+    println("u8  {e_u8(255)} {e_u8(0)}");
+    println("i8  {e_i8(-128)} {e_i8(-1)} {e_i8(127)}");
+    println("u16 {e_u16(65535)}");
+    println("i16 {e_i16(-32768)} {e_i16(-1)}");
+    println("u32 {e_u32(4294967294)}");
+    println("i32 {e_i32(-2147483647)} {e_i32(-1)}");
+    println("mix {mixed(200, true, "abc", -9, 7)}");
+}
+--- file narrow/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file narrow/libs/parity/src/parity.loft
+pub fn e_u8(v: u8) -> u8 { v }
+pub fn e_i8(v: i8) -> i8 { v }
+pub fn e_u16(v: u16) -> u16 { v }
+pub fn e_i16(v: i16) -> i16 { v }
+pub fn e_u32(v: u32) -> u32 { v }
+pub fn e_i32(v: i32) -> i32 { v }
+pub fn mixed(a: u8, b: boolean, c: text, d: i16, e: integer) -> integer {
+    r = e + d + a + len(c);
+    if b { r += 1000; }
+    r
+}
+--- file native_require/consumer.loft
+use parity::*;
+fn main() {
+    println("v = {add(2, 3)}");
+}
+--- file native_require/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file native_require/libs/parity/src/parity.loft
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- file par/consumer.loft
+use parity::*;
+fn main() {
+    items = make_v(64);
+    sum = 0;
+    for a in items par(b=score(a), 4) {
+        sum += b;
+    }
+    println("par {sum}");
+}
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file par/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn score(p: const P) -> integer { p.x * 11 }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file unsupported/consumer.loft
+use parity::*;
+fn main() {
+    c = make_circle(4);
+    println("enum {area(c)}");
+    h: hash<P[a]> = [];
+    h += [P { a: 1, b: 10 }];
+    h += [P { a: 2, b: 20 }];
+    println("hash {tally(h)}");
+    println("placed {sum_p(P { a: 6, b: 7 })}");
+}
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file unsupported/libs/parity/src/parity.loft
+pub struct P { pub a: integer, pub b: integer }
+pub enum Shape { Circle { r: integer }, Square { s: integer } }
+pub fn area(sh: Shape) -> integer {
+    match sh { Circle { r } => r * r * 3, Square { s } => s * s }
+}
+pub fn make_circle(r: integer) -> Shape { Circle { r: r } }
+pub fn tally(h: hash<P[a]>) -> integer {
+    t = 0;
+    for e in h { t += e.b; }
+    t
+}
+pub fn sum_p(p: P) -> integer { p.a + p.b }
+--- file warned/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {ok(21, 5)}");
+}
+--- file warned/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file warned/libs/parity/src/parity.loft
+pub fn ok(a: integer, unused: integer) -> integer {
+    a * 2
+}
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/basic/libs <d>/basic/consumer.loft
+add   = 5
+edge  = -9007199254740992
+tally = 15
+flag  = false
+--- file basic/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/basic/libs <d>/basic/consumer.loft
+add   = 5
+edge  = -9007199254740992
+tally = 15
+flag  = false
+=== single_and_text_returns_cross
+--- file basic/consumer.loft
+use parity::*;
+fn main() {
+    println("add   = {add(2, 3)}");
+    println("edge  = {add(-9007199254740993, 1)}");
+    println("tally = {tally("héllo", 10)}");
+    println("flag  = {flag(true)}");
+}
+--- file basic/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file basic/libs/parity/src/parity.loft
+pub fn add(a: integer, b: integer) -> integer {
+    a + b
+}
+pub fn tally(label: text, n: integer) -> integer {
+    len(label) + n
+}
+pub fn flag(on: boolean) -> boolean {
+    !on
+}
+--- file big_text/consumer.loft
+use parity::*;
+fn main() {
+    small = big(1);
+    println("small = {size(small)} {small[0 .. 4]}");
+    s = big(1536);
+    println("size  = {size(s)}");
+    println("head  = {s[0 .. 16]}");
+    println("tail  = {s[size(s) - 16 .. size(s)]}");
+    println("cross = {s[1048376 .. 1048392]}");
+}
+--- file big_text/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file big_text/libs/parity/src/parity.loft
+pub fn big(kib: integer) -> text {
+    b = "";
+    for _ in 0..64 { b = b + "ABCDEFGHIJKLMNOP"; }
+    s = "";
+    for _ in 0..kib { s = s + b; }
+    s
+}
+--- file borrowret/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(4);
+    acc = 0;
+    for i in 0..200 {
+        h = head(v);
+        acc += h.x;
+    }
+    println("view {acc} {len(v)}");
+    p = make_p(9);
+    println("owned {p.x} {p.label}");
+    println("retbuf {len(make_v(3))}");
+}
+--- file borrowret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file borrowret/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn head(v: vector<P>) -> P { v[0] }
+pub fn make_p(x: integer) -> P { P { x: x, label: "m{x}" } }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file compound/consumer.loft
+use parity::*;
+fn main() {
+    p = make_p(3, 4);
+    println("struct {sum_p(p)} {p.x} {p.y}");
+    n = make_n(7, "héllo");
+    println("text-field {describe(n)} / {n.id} {n.label}");
+    v = range_v(5);
+    println("vector {sum_v(v)} {len(v)} {v[4]}");
+    o = make_o("tag", 4);
+    println("nested-struct {show_o(o)} / {o.inner.y} {o.tail[3]}");
+    vn = names(3);
+    println("vec-struct {join_names(vn)} {len(vn)} {vn[1].label}");
+    vw = words(3);
+    println("vec-text {join_words(vw)} {len(vw)} {vw[2]}");
+    empty: vector<integer> = [];
+    println("empty {sum_v(empty)} {len(empty)}");
+    absent: P? = null;
+    println("null {maybe(p)} {maybe(absent)}");
+    g = nested(3);
+    println("depth2 {sum_nested(g)} {len(g)} {g[1][1]}");
+}
+--- file compound/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file compound/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub y: integer }
+pub struct N { pub id: integer, pub label: text }
+pub struct O { pub tag: text, pub inner: P, pub tail: vector<integer> }
+pub fn sum_p(p: P) -> integer { p.x + p.y }
+pub fn make_p(x: integer, y: integer) -> P { P { x: x, y: y } }
+pub fn describe(n: N) -> text { "{n.id}:{n.label}" }
+pub fn make_n(id: integer, label: text) -> N { N { id: id, label: label } }
+pub fn sum_v(v: vector<integer>) -> integer {
+    t = 0;
+    for e in v { t += e; }
+    t
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+pub fn make_o(tag: text, n: integer) -> O {
+    v: vector<integer> = [];
+    for i in 0..n { v += [i * 2]; }
+    O { tag: tag, inner: P { x: n, y: n * 10 }, tail: v }
+}
+pub fn show_o(o: O) -> text {
+    t = 0;
+    for e in o.tail { t += e; }
+    "{o.tag}|{o.inner.x + o.inner.y}|{t}|{len(o.tail)}"
+}
+pub fn names(n: integer) -> vector<N> {
+    out: vector<N> = [];
+    for i in 0..n { out += [N { id: i, label: "n{i}" }]; }
+    out
+}
+pub fn join_names(v: vector<N>) -> text {
+    s = "";
+    for e in v { s += "{e.id}={e.label};"; }
+    s
+}
+pub fn words(n: integer) -> vector<text> {
+    out: vector<text> = [];
+    for i in 0..n { out += ["w{i}"]; }
+    out
+}
+pub fn join_words(v: vector<text>) -> text {
+    s = "";
+    for e in v { s += "{e},"; }
+    s
+}
+pub fn maybe(p: P?) -> integer { if p == null { -1 } else { p.x + p.y } }
+pub fn nested(n: integer) -> vector<vector<integer>> {
+    out: vector<vector<integer>> = [];
+    for i in 0..n {
+        row: vector<integer> = [];
+        for j in 0..n { row += [i * 10 + j]; }
+        out += [row];
+    }
+    out
+}
+pub fn sum_nested(v: vector<vector<integer>>) -> integer {
+    t = 0;
+    for row in v { for e in row { t += e; } }
+    t
+}
+--- file constarg/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 7, label: "abc" };
+    println("scalar {read_c(p)} {read_m(p)} {p.x} {p.label}");
+    v = make_v(6);
+    println("vector {sum_c(v)} {sum_m(v)} {len(v)}");
+    acc = 0;
+    for i in 0..100 { acc += sum_c(v) + read_c(p); }
+    println("loop {acc} {len(v)} {p.x}");
+}
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constarg/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn read_c(p: const P) -> integer { p.x * 100 + len(p.label) }
+pub fn read_m(p: P) -> integer { p.x * 100 + len(p.label) }
+pub fn sum_c(v: const vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn sum_m(v: vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file constret/consumer.loft
+use parity::*;
+fn main() {
+    println("v = {version()}");
+    w = version();
+    println("w = {w} / {add(1, 2)}");
+}
+--- file constret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constret/libs/parity/src/parity.loft
+pub fn version() -> text { "1.0.0" }
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- file cwd/consumer.loft
+use parity::*;
+fn main() {
+    println("beside-me {read_here("marker.txt")}");
+}
+--- file cwd/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file cwd/libs/parity/src/parity.loft
+pub fn read_here(name: text) -> text {
+    f = file(name);
+    if !exists(f) { return "MISSING"; }
+    f.content()
+}
+--- file- cwd/marker.txt
+found-beside-the-program
+--- file death_compound/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(2000);
+    println("before {len(v)} {v[1999].x}");
+    println("after {grind(v, 4000000000)}");
+}
+--- file death_compound/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file death_compound/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "p{i}" }]; }
+    out
+}
+pub fn grind(v: vector<P>, n: integer) -> integer {
+    acc = 0;
+    for e in v { acc += e.x; }
+    for i in 0..n { acc += i; }
+    acc
+}
+--- file deepfault/consumer.loft
+use parity::*;
+fn helper(n: integer) -> integer {
+    refuse(n)
+}
+fn main() {
+    println("ok = {helper(21)}");
+    println("bad = {helper(-1)}");
+}
+--- file deepfault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file deepfault/libs/parity/src/parity.loft
+fn deeper(n: integer) -> integer {
+    assert(n >= 0, "n must not be {n}");
+    n * 2
+}
+pub fn refuse(n: integer) -> integer {
+    deeper(n)
+}
+--- file fault/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {refuse(21)}");
+    println("bad = {refuse(-1)}");
+}
+--- file fault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file fault/libs/parity/src/parity.loft
+pub fn refuse(n: integer) -> integer {
+    if n < 0 { panic("refusing {n}"); }
+    n * 2
+}
+--- file grow/consumer.loft
+use parity::*;
+fn main() {
+    big = range_v(200000);
+    println("big {len(big)} {big[199999]} {sum_v(big)}");
+    ns = names(20000);
+    println("names {count(ns)} {ns[19999].label}");
+    acc = 0;
+    for i in 0..500 {
+        v = range_v(50);
+        acc += sum_v(v);
+    }
+    println("loop {acc}");
+}
+--- file grow/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file grow/libs/parity/src/parity.loft
+pub struct N { pub id: integer, pub label: text }
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+pub fn sum_v(v: vector<integer>) -> integer {
+    t = 0;
+    for e in v { t += e; }
+    t
+}
+pub fn names(n: integer) -> vector<N> {
+    out: vector<N> = [];
+    for i in 0..n { out += [N { id: i, label: "n{i}" }]; }
+    out
+}
+pub fn count(v: vector<N>) -> integer { len(v) }
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- file mixed/consumer.loft
+use parity::*;
+fn main() {
+    p = make_point(3, 4);
+    println("a {placed_add(1, 2)} {version()} {sum_point(p)} {placed_txt("z")}");
+    println("b {placed_add(sum_point(p), len(version()))}");
+    println("c {placed_txt(version())}");
+}
+--- file mixed/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file mixed/libs/parity/src/parity.loft
+pub fn placed_add(a: integer, b: integer) -> integer { a + b }
+pub fn version() -> text { "1.0.0" }
+pub struct Point { pub x: integer, pub y: integer }
+pub fn make_point(x: integer, y: integer) -> Point { Point { x: x, y: y } }
+pub fn sum_point(p: Point) -> integer { p.x + p.y }
+pub fn placed_txt(s: text) -> text { "<{s}>" }
+--- file narrow/consumer.loft
+use parity::*;
+fn main() {
+    println("u8  {e_u8(255)} {e_u8(0)}");
+    println("i8  {e_i8(-128)} {e_i8(-1)} {e_i8(127)}");
+    println("u16 {e_u16(65535)}");
+    println("i16 {e_i16(-32768)} {e_i16(-1)}");
+    println("u32 {e_u32(4294967294)}");
+    println("i32 {e_i32(-2147483647)} {e_i32(-1)}");
+    println("mix {mixed(200, true, "abc", -9, 7)}");
+}
+--- file narrow/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file narrow/libs/parity/src/parity.loft
+pub fn e_u8(v: u8) -> u8 { v }
+pub fn e_i8(v: i8) -> i8 { v }
+pub fn e_u16(v: u16) -> u16 { v }
+pub fn e_i16(v: i16) -> i16 { v }
+pub fn e_u32(v: u32) -> u32 { v }
+pub fn e_i32(v: i32) -> i32 { v }
+pub fn mixed(a: u8, b: boolean, c: text, d: i16, e: integer) -> integer {
+    r = e + d + a + len(c);
+    if b { r += 1000; }
+    r
+}
+--- file native_require/consumer.loft
+use parity::*;
+fn main() {
+    println("v = {add(2, 3)}");
+}
+--- file native_require/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file native_require/libs/parity/src/parity.loft
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- file par/consumer.loft
+use parity::*;
+fn main() {
+    items = make_v(64);
+    sum = 0;
+    for a in items par(b=score(a), 4) {
+        sum += b;
+    }
+    println("par {sum}");
+}
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file par/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn score(p: const P) -> integer { p.x * 11 }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file single_text/consumer.loft
+use parity::*;
+fn main() {
+    println("s1 {echo_single(0.5 as single)} {echo_single(-2.25 as single)}");
+    println("s2 {scale(1.5 as single, 4)}");
+    v = shout("hi");
+    println("assigned {v}");
+    println("inline {shout("hi")}");
+    println("unicode {shout("héllo ✓")}");
+    println("nested {tag(shout("x"))}");
+    println("twice {tag("a")}{tag("b")}");
+    println("long {len(grow(300))}");
+    println("mix {mix(7, true, "cc", 0.5 as single, -9)}");
+    r = shout("1");
+    r = shout("2");
+    println("reassigned {r}");
+    acc = "";
+    for i in 0..3 { acc += tag("{i}"); }
+    println("loop {acc}");
+}
+--- file single_text/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file single_text/libs/parity/src/parity.loft
+pub fn echo_single(v: single) -> single { v }
+pub fn scale(v: single, by: integer) -> single { v * by }
+pub fn shout(s: text) -> text { "<{s}>" }
+pub fn tag(s: text) -> text { "[{s}]" }
+pub fn grow(n: integer) -> text {
+    out = "";
+    for i in 0..n { out += "a{i * 0}"; }
+    out
+}
+pub fn mix(a: integer, b: boolean, c: text, d: single, e: integer) -> text {
+    "{a}|{b}|{c}|{d}|{e}"
+}
+--- file slots/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..2000 {
+        p = make_p(i);
+        acc += sum_p(p);
+        v = range_v(4);
+        acc += len(v);
+    }
+    println("acc {acc}");
+}
+--- file slots/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file slots/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub y: integer }
+pub fn make_p(x: integer) -> P { P { x: x, y: x * 2 } }
+pub fn sum_p(p: P) -> integer { p.x + p.y }
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file unsupported/consumer.loft
+use parity::*;
+fn main() {
+    c = make_circle(4);
+    println("enum {area(c)}");
+    h: hash<P[a]> = [];
+    h += [P { a: 1, b: 10 }];
+    h += [P { a: 2, b: 20 }];
+    println("hash {tally(h)}");
+    println("placed {sum_p(P { a: 6, b: 7 })}");
+}
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file unsupported/libs/parity/src/parity.loft
+pub struct P { pub a: integer, pub b: integer }
+pub enum Shape { Circle { r: integer }, Square { s: integer } }
+pub fn area(sh: Shape) -> integer {
+    match sh { Circle { r } => r * r * 3, Square { s } => s * s }
+}
+pub fn make_circle(r: integer) -> Shape { Circle { r: r } }
+pub fn tally(h: hash<P[a]>) -> integer {
+    t = 0;
+    for e in h { t += e.b; }
+    t
+}
+pub fn sum_p(p: P) -> integer { p.a + p.b }
+--- file warned/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {ok(21, 5)}");
+}
+--- file warned/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file warned/libs/parity/src/parity.loft
+pub fn ok(a: integer, unused: integer) -> integer {
+    a * 2
+}
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/single_text/libs <d>/single_text/consumer.loft
+s1 0.5 -2.25
+s2 6
+assigned <hi>
+inline <hi>
+unicode <héllo ✓>
+nested [<x>]
+twice [a][b]
+long 600
+mix 7|true|cc|0.5|-9
+reassigned <2>
+loop [0][1][2]
+warning[dead-assignment]: Dead assignment — 'r' is overwritten before being read
+  --> single_text/consumer.loft:13:20
+   |
+13 |     r = shout("1");
+   |                    ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file single_text/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/single_text/libs <d>/single_text/consumer.loft
+s1 0.5 -2.25
+s2 6
+assigned <hi>
+inline <hi>
+unicode <héllo ✓>
+nested [<x>]
+twice [a][b]
+long 600
+mix 7|true|cc|0.5|-9
+reassigned <2>
+loop [0][1][2]
+warning[dead-assignment]: Dead assignment — 'r' is overwritten before being read
+  --> single_text/consumer.loft:13:20
+   |
+13 |     r = shout("1");
+   |                    ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== the_gate_can_fail
+--- file basic/consumer.loft
+use parity::*;
+fn main() {
+    println("add   = {add(2, 3)}");
+    println("edge  = {add(-9007199254740993, 1)}");
+    println("tally = {tally("héllo", 10)}");
+    println("flag  = {flag(true)}");
+}
+--- file basic/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file basic/libs/parity/src/parity.loft
+pub fn add(a: integer, b: integer) -> integer {
+    a + b
+}
+pub fn tally(label: text, n: integer) -> integer {
+    len(label) + n
+}
+pub fn flag(on: boolean) -> boolean {
+    !on
+}
+--- file big_text/consumer.loft
+use parity::*;
+fn main() {
+    small = big(1);
+    println("small = {size(small)} {small[0 .. 4]}");
+    s = big(1536);
+    println("size  = {size(s)}");
+    println("head  = {s[0 .. 16]}");
+    println("tail  = {s[size(s) - 16 .. size(s)]}");
+    println("cross = {s[1048376 .. 1048392]}");
+}
+--- file big_text/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file big_text/libs/parity/src/parity.loft
+pub fn big(kib: integer) -> text {
+    b = "";
+    for _ in 0..64 { b = b + "ABCDEFGHIJKLMNOP"; }
+    s = "";
+    for _ in 0..kib { s = s + b; }
+    s
+}
+--- file borrowret/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(4);
+    acc = 0;
+    for i in 0..200 {
+        h = head(v);
+        acc += h.x;
+    }
+    println("view {acc} {len(v)}");
+    p = make_p(9);
+    println("owned {p.x} {p.label}");
+    println("retbuf {len(make_v(3))}");
+}
+--- file borrowret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file borrowret/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn head(v: vector<P>) -> P { v[0] }
+pub fn make_p(x: integer) -> P { P { x: x, label: "m{x}" } }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file byref/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 11, label: "a" };
+    r = bump(p);
+    println("write {r} caller-sees {p.x} {p.label}");
+    v = range_v(3);
+    n = push(v);
+    println("append {n} caller-sees {len(v)} {v[3]}");
+    q = P { x: 5, label: "q" };
+    println("alias {both(q, q)} caller-sees {q.x}");
+}
+--- file byref/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file byref/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn bump(p: P) -> integer {
+    p.x = p.x + 100;
+    p.label = "{p.label}!";
+    p.x
+}
+pub fn push(v: vector<integer>) -> integer {
+    v += [99];
+    len(v)
+}
+pub fn both(a: P, b: P) -> integer {
+    a.x = a.x + 1;
+    b.x = b.x + 10;
+    a.x + b.x
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file compound/consumer.loft
+use parity::*;
+fn main() {
+    p = make_p(3, 4);
+    println("struct {sum_p(p)} {p.x} {p.y}");
+    n = make_n(7, "héllo");
+    println("text-field {describe(n)} / {n.id} {n.label}");
+    v = range_v(5);
+    println("vector {sum_v(v)} {len(v)} {v[4]}");
+    o = make_o("tag", 4);
+    println("nested-struct {show_o(o)} / {o.inner.y} {o.tail[3]}");
+    vn = names(3);
+    println("vec-struct {join_names(vn)} {len(vn)} {vn[1].label}");
+    vw = words(3);
+    println("vec-text {join_words(vw)} {len(vw)} {vw[2]}");
+    empty: vector<integer> = [];
+    println("empty {sum_v(empty)} {len(empty)}");
+    absent: P? = null;
+    println("null {maybe(p)} {maybe(absent)}");
+    g = nested(3);
+    println("depth2 {sum_nested(g)} {len(g)} {g[1][1]}");
+}
+--- file compound/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file compound/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub y: integer }
+pub struct N { pub id: integer, pub label: text }
+pub struct O { pub tag: text, pub inner: P, pub tail: vector<integer> }
+pub fn sum_p(p: P) -> integer { p.x + p.y }
+pub fn make_p(x: integer, y: integer) -> P { P { x: x, y: y } }
+pub fn describe(n: N) -> text { "{n.id}:{n.label}" }
+pub fn make_n(id: integer, label: text) -> N { N { id: id, label: label } }
+pub fn sum_v(v: vector<integer>) -> integer {
+    t = 0;
+    for e in v { t += e; }
+    t
+}
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+pub fn make_o(tag: text, n: integer) -> O {
+    v: vector<integer> = [];
+    for i in 0..n { v += [i * 2]; }
+    O { tag: tag, inner: P { x: n, y: n * 10 }, tail: v }
+}
+pub fn show_o(o: O) -> text {
+    t = 0;
+    for e in o.tail { t += e; }
+    "{o.tag}|{o.inner.x + o.inner.y}|{t}|{len(o.tail)}"
+}
+pub fn names(n: integer) -> vector<N> {
+    out: vector<N> = [];
+    for i in 0..n { out += [N { id: i, label: "n{i}" }]; }
+    out
+}
+pub fn join_names(v: vector<N>) -> text {
+    s = "";
+    for e in v { s += "{e.id}={e.label};"; }
+    s
+}
+pub fn words(n: integer) -> vector<text> {
+    out: vector<text> = [];
+    for i in 0..n { out += ["w{i}"]; }
+    out
+}
+pub fn join_words(v: vector<text>) -> text {
+    s = "";
+    for e in v { s += "{e},"; }
+    s
+}
+pub fn maybe(p: P?) -> integer { if p == null { -1 } else { p.x + p.y } }
+pub fn nested(n: integer) -> vector<vector<integer>> {
+    out: vector<vector<integer>> = [];
+    for i in 0..n {
+        row: vector<integer> = [];
+        for j in 0..n { row += [i * 10 + j]; }
+        out += [row];
+    }
+    out
+}
+pub fn sum_nested(v: vector<vector<integer>>) -> integer {
+    t = 0;
+    for row in v { for e in row { t += e; } }
+    t
+}
+--- file constarg/consumer.loft
+use parity::*;
+fn main() {
+    p = P { x: 7, label: "abc" };
+    println("scalar {read_c(p)} {read_m(p)} {p.x} {p.label}");
+    v = make_v(6);
+    println("vector {sum_c(v)} {sum_m(v)} {len(v)}");
+    acc = 0;
+    for i in 0..100 { acc += sum_c(v) + read_c(p); }
+    println("loop {acc} {len(v)} {p.x}");
+}
+--- file constarg/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constarg/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn read_c(p: const P) -> integer { p.x * 100 + len(p.label) }
+pub fn read_m(p: P) -> integer { p.x * 100 + len(p.label) }
+pub fn sum_c(v: const vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn sum_m(v: vector<P>) -> integer {
+    t = 0;
+    for e in v { t += e.x; }
+    t
+}
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file constret/consumer.loft
+use parity::*;
+fn main() {
+    println("v = {version()}");
+    w = version();
+    println("w = {w} / {add(1, 2)}");
+}
+--- file constret/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file constret/libs/parity/src/parity.loft
+pub fn version() -> text { "1.0.0" }
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- file control/consumer.loft
+use parity::*;
+fn main() {
+    println("v = {add(2, 3)}");
+}
+--- file control/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- file control/libs/parity/src/parity.loft
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- file cwd/consumer.loft
+use parity::*;
+fn main() {
+    println("beside-me {read_here("marker.txt")}");
+}
+--- file cwd/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file cwd/libs/parity/src/parity.loft
+pub fn read_here(name: text) -> text {
+    f = file(name);
+    if !exists(f) { return "MISSING"; }
+    f.content()
+}
+--- file- cwd/marker.txt
+found-beside-the-program
+--- file death_compound/consumer.loft
+use parity::*;
+fn main() {
+    v = make_v(2000);
+    println("before {len(v)} {v[1999].x}");
+    println("after {grind(v, 4000000000)}");
+}
+--- file death_compound/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file death_compound/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "p{i}" }]; }
+    out
+}
+pub fn grind(v: vector<P>, n: integer) -> integer {
+    acc = 0;
+    for e in v { acc += e.x; }
+    for i in 0..n { acc += i; }
+    acc
+}
+--- file deepfault/consumer.loft
+use parity::*;
+fn helper(n: integer) -> integer {
+    refuse(n)
+}
+fn main() {
+    println("ok = {helper(21)}");
+    println("bad = {helper(-1)}");
+}
+--- file deepfault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file deepfault/libs/parity/src/parity.loft
+fn deeper(n: integer) -> integer {
+    assert(n >= 0, "n must not be {n}");
+    n * 2
+}
+pub fn refuse(n: integer) -> integer {
+    deeper(n)
+}
+--- file fault/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {refuse(21)}");
+    println("bad = {refuse(-1)}");
+}
+--- file fault/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file fault/libs/parity/src/parity.loft
+pub fn refuse(n: integer) -> integer {
+    if n < 0 { panic("refusing {n}"); }
+    n * 2
+}
+--- file grow/consumer.loft
+use parity::*;
+fn main() {
+    big = range_v(200000);
+    println("big {len(big)} {big[199999]} {sum_v(big)}");
+    ns = names(20000);
+    println("names {count(ns)} {ns[19999].label}");
+    acc = 0;
+    for i in 0..500 {
+        v = range_v(50);
+        acc += sum_v(v);
+    }
+    println("loop {acc}");
+}
+--- file grow/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file grow/libs/parity/src/parity.loft
+pub struct N { pub id: integer, pub label: text }
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+pub fn sum_v(v: vector<integer>) -> integer {
+    t = 0;
+    for e in v { t += e; }
+    t
+}
+pub fn names(n: integer) -> vector<N> {
+    out: vector<N> = [];
+    for i in 0..n { out += [N { id: i, label: "n{i}" }]; }
+    out
+}
+pub fn count(v: vector<N>) -> integer { len(v) }
+--- file loop/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..50 {
+        acc += step(i);
+    }
+    println("acc = {acc}");
+}
+--- file loop/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file loop/libs/parity/src/parity.loft
+pub fn step(n: integer) -> integer {
+    n * 2 + 1
+}
+--- file mixed/consumer.loft
+use parity::*;
+fn main() {
+    p = make_point(3, 4);
+    println("a {placed_add(1, 2)} {version()} {sum_point(p)} {placed_txt("z")}");
+    println("b {placed_add(sum_point(p), len(version()))}");
+    println("c {placed_txt(version())}");
+}
+--- file mixed/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file mixed/libs/parity/src/parity.loft
+pub fn placed_add(a: integer, b: integer) -> integer { a + b }
+pub fn version() -> text { "1.0.0" }
+pub struct Point { pub x: integer, pub y: integer }
+pub fn make_point(x: integer, y: integer) -> Point { Point { x: x, y: y } }
+pub fn sum_point(p: Point) -> integer { p.x + p.y }
+pub fn placed_txt(s: text) -> text { "<{s}>" }
+--- file narrow/consumer.loft
+use parity::*;
+fn main() {
+    println("u8  {e_u8(255)} {e_u8(0)}");
+    println("i8  {e_i8(-128)} {e_i8(-1)} {e_i8(127)}");
+    println("u16 {e_u16(65535)}");
+    println("i16 {e_i16(-32768)} {e_i16(-1)}");
+    println("u32 {e_u32(4294967294)}");
+    println("i32 {e_i32(-2147483647)} {e_i32(-1)}");
+    println("mix {mixed(200, true, "abc", -9, 7)}");
+}
+--- file narrow/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file narrow/libs/parity/src/parity.loft
+pub fn e_u8(v: u8) -> u8 { v }
+pub fn e_i8(v: i8) -> i8 { v }
+pub fn e_u16(v: u16) -> u16 { v }
+pub fn e_i16(v: i16) -> i16 { v }
+pub fn e_u32(v: u32) -> u32 { v }
+pub fn e_i32(v: i32) -> i32 { v }
+pub fn mixed(a: u8, b: boolean, c: text, d: i16, e: integer) -> integer {
+    r = e + d + a + len(c);
+    if b { r += 1000; }
+    r
+}
+--- file native_require/consumer.loft
+use parity::*;
+fn main() {
+    println("v = {add(2, 3)}");
+}
+--- file native_require/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file native_require/libs/parity/src/parity.loft
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- file par/consumer.loft
+use parity::*;
+fn main() {
+    items = make_v(64);
+    sum = 0;
+    for a in items par(b=score(a), 4) {
+        sum += b;
+    }
+    println("par {sum}");
+}
+--- file par/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file par/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub label: text }
+pub fn score(p: const P) -> integer { p.x * 11 }
+pub fn make_v(n: integer) -> vector<P> {
+    out: vector<P> = [];
+    for i in 0..n { out += [P { x: i, label: "e{i}" }]; }
+    out
+}
+--- file single_text/consumer.loft
+use parity::*;
+fn main() {
+    println("s1 {echo_single(0.5 as single)} {echo_single(-2.25 as single)}");
+    println("s2 {scale(1.5 as single, 4)}");
+    v = shout("hi");
+    println("assigned {v}");
+    println("inline {shout("hi")}");
+    println("unicode {shout("héllo ✓")}");
+    println("nested {tag(shout("x"))}");
+    println("twice {tag("a")}{tag("b")}");
+    println("long {len(grow(300))}");
+    println("mix {mix(7, true, "cc", 0.5 as single, -9)}");
+    r = shout("1");
+    r = shout("2");
+    println("reassigned {r}");
+    acc = "";
+    for i in 0..3 { acc += tag("{i}"); }
+    println("loop {acc}");
+}
+--- file single_text/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file single_text/libs/parity/src/parity.loft
+pub fn echo_single(v: single) -> single { v }
+pub fn scale(v: single, by: integer) -> single { v * by }
+pub fn shout(s: text) -> text { "<{s}>" }
+pub fn tag(s: text) -> text { "[{s}]" }
+pub fn grow(n: integer) -> text {
+    out = "";
+    for i in 0..n { out += "a{i * 0}"; }
+    out
+}
+pub fn mix(a: integer, b: boolean, c: text, d: single, e: integer) -> text {
+    "{a}|{b}|{c}|{d}|{e}"
+}
+--- file slots/consumer.loft
+use parity::*;
+fn main() {
+    acc = 0;
+    for i in 0..2000 {
+        p = make_p(i);
+        acc += sum_p(p);
+        v = range_v(4);
+        acc += len(v);
+    }
+    println("acc {acc}");
+}
+--- file slots/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file slots/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub y: integer }
+pub fn make_p(x: integer) -> P { P { x: x, y: x * 2 } }
+pub fn sum_p(p: P) -> integer { p.x + p.y }
+pub fn range_v(n: integer) -> vector<integer> {
+    out: vector<integer> = [];
+    for i in 0..n { out += [i]; }
+    out
+}
+--- file unsupported/consumer.loft
+use parity::*;
+fn main() {
+    c = make_circle(4);
+    println("enum {area(c)}");
+    h: hash<P[a]> = [];
+    h += [P { a: 1, b: 10 }];
+    h += [P { a: 2, b: 20 }];
+    println("hash {tally(h)}");
+    println("placed {sum_p(P { a: 6, b: 7 })}");
+}
+--- file unsupported/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file unsupported/libs/parity/src/parity.loft
+pub struct P { pub a: integer, pub b: integer }
+pub enum Shape { Circle { r: integer }, Square { s: integer } }
+pub fn area(sh: Shape) -> integer {
+    match sh { Circle { r } => r * r * 3, Square { s } => s * s }
+}
+pub fn make_circle(r: integer) -> Shape { Circle { r: r } }
+pub fn tally(h: hash<P[a]>) -> integer {
+    t = 0;
+    for e in h { t += e.b; }
+    t
+}
+pub fn sum_p(p: P) -> integer { p.a + p.b }
+--- file warned/consumer.loft
+use parity::*;
+fn main() {
+    println("ok = {ok(21, 5)}");
+}
+--- file warned/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file warned/libs/parity/src/parity.loft
+pub fn ok(a: integer, unused: integer) -> integer {
+    a * 2
+}
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/control/libs <d>/control/consumer.loft
+v = 5
+--- file control/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- file control/libs/parity/src/parity.loft
+pub fn add(a: integer, b: integer) -> integer { a + b + 1 }
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/control/libs <d>/control/consumer.loft
+v = 6
