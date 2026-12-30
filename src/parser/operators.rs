@@ -3661,12 +3661,14 @@ impl Parser {
                 // …also inside parentheses and in the arms of an `if` or a `match`, which read
                 // the expected type as a bound local's do.
                 let outer = of_left.then(|| std::mem::replace(&mut self.expected, left_tp.clone()));
+                let around = self.stands_in(IN_JOIN);
                 let mut tp = self.parse_operators(
                     operand_tp,
                     &mut second_code,
                     operand_parent,
                     precedence + 1,
                 );
+                self.stands_again(around);
                 if let Some(outer) = outer {
                     self.expected = outer;
                 }

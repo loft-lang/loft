@@ -9107,8 +9107,22 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     }
 
     // <item> ::== ['for' | <expr> ]
-    #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn parse_item(
+        &mut self,
+        elm: u16,
+        in_t: &mut Type,
+        declared: bool,
+        open: Option<&Type>,
+        res: &mut Vec<Value>,
+    ) -> Option<Type> {
+        let around = self.stands_in(IN_ITEMS);
+        let ended = self.parse_item_inner(elm, in_t, declared, open, res);
+        self.stands_again(around);
+        ended
+    }
+
+    #[expect(clippy::too_many_lines, reason = "inherited")]
+    fn parse_item_inner(
         &mut self,
         elm: u16,
         in_t: &mut Type,
