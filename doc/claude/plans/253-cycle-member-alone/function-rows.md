@@ -1,0 +1,196 @@
+# 253 — Design: one row per function
+
+**Status: a design to validate, not built.**  § What would prove it wrong is the validation;
+nothing large is built before its answers are in.  It would replace steps 6a and 6b of
+[README.md](README.md), most of step 7, and the audit of step 8b.
+
+## The rule
+
+> **A file's C unit is made from its own source, the declarations it names, and the answers it
+> asked about other functions.  Every such answer comes through one reader, from a row that is
+> the same whether the other file was parsed or placed from its header.**
+
+A caller knows nothing else about the functions it calls.  What a header does not say, no build
+can use, the whole build included.  So a file built alone and the same file in a whole build
+read the same things, and equal units follow from the construction instead of from a census.
+
+## What is wrong today
+
+A header holds conclusions over the whole call graph.  In a circle of calls they support each
+other:
+
+```loft
+// file a
+fn f(e: E, n: integer) { e.ds.insert(0, D { n: n }); if n > 0 { g(e, n - 1); } }
+// file b
+fn g(e: E, n: integer) { f(e, n); }
+```
+
+Both headers say "disturbs parameter `e`".  Take the `insert` out of `f` and build file a alone:
+`g`'s header still says it, `f` calls `g`, so `f` keeps it, and nothing supports it any more
+(README finding 5).
+
+`nulled_params_map` (`src/scopes/disturbance.rs`) shows that the information is there.  For a
+parsed function it takes the places its body disturbs and a list of `forwards` (this parameter
+is handed to that callee's parameter), and a work list closes them.  For a placed function it
+reads the closed answer from the header, and the forwards are gone.
+
+Three places hold what one function may know of another:
+
+| Where | What is mixed |
+|---|---|
+| `Definition` (`src/data/definition.rs`) | the declaration; conclusions written back into it (`returned` and its deps, `returned_ref*`, `no_prefill`, `purity`, `store_facts`, hidden parameters in `attributes`); the body (`code`, `variables`), readable by all |
+| `Data` (`src/data.rs`) | a second set of fields for placed and settled functions (`facts_elsewhere`, `params_elsewhere`, `returns_elsewhere`, `buffers_elsewhere`, `swept_borrows`, `pinned_classes`, `late_text`, …), so each reader must know which set to ask |
+| `FACTS` (`src/scopes/placed_facts.rs`) | 32 named facts, own ones and closed ones alike |
+
+## The row
+
+| Part | Holds | Written by | In the header |
+|---|---|---|---|
+| **Declared** | the signature as the source has it; for a generic, or a function whose body must travel, that body | the declaration sweep | yes |
+| **Own** | per fact: what the function's own body gives, and the term it takes from its callees | the walk of this body alone | yes |
+| **Concluded** | per fact: the answer | the solver, from the Own parts of all functions | no: a separate file of the program's state |
+| **Body** | `code`, `variables` | the parser and the passes | no |
+
+Only the walk of the function itself reads its body.  With `code` and `variables` private to
+that walk, a site that reads another function's body does not compile.  That makes the list of
+step 8b complete, where an audit can miss a site.
+
+### An Own part is a term
+
+For one fact of one function the Own part is an expression over its callees' answers for the same
+fact, with *own* values as constants:
+
+- `disturbs(f, 0) = insert at .ds  or  disturbs(g, 0)`
+- `appends_only(f) = own yes  and  appends_only(g)`
+
+It uses `or`, `and`, constants and callees' answers, and **never "not"**.  That is what gives each
+fact one answer, whatever order the functions are taken in.  A fact that says something may happen
+starts at "no" and grows; a promise starts at "holds" and is taken away.  These are the start
+values of the README's P1, which reached the whole build's facts from them on the toy cycle.
+
+A call through a function value has no callee to name.  Its term is the safe answer for the fact, or
+"what parameter p does" where the function was handed in, which the caller's own term fills in.
+
+### Two stages
+
+The compiler rewrites a body after the parse, and asks some facts before and after (`@p` lines in
+today's headers).  A rewrite uses conclusions, so an Own part taken afterwards depends on them.
+The two are therefore separate rows, in a fixed order:
+
+| Stage | Own part taken from | Its conclusions are read by |
+|---|---|---|
+| **P** | the body as parsed | the scope pass and every later rewrite before stage F; the hidden parameters |
+| **F** | the body as the passes left it | the optimiser and the C writer |
+
+Stage P's Own parts may read declarations only.  Stage F's may read P's conclusions, and never F's.
+So a build runs *own P, solve P, rewrite, own F, solve F, write*, and nothing goes back.
+
+While bodies are still being parsed, functions that call each other read each other by
+declaration, as @PLN251's group rule already says ([design.md](../251-front-end-in-strata/design.md)
+§ The group rule).  This design adds nothing to that stage.
+
+### Hidden buffers
+
+A vector local a caller supplies (`@FR-R-WorkBuffer`) becomes a hidden parameter, so the callee's
+answer changes the caller's signature.  It is a stage-P conclusion like the others: own part, the
+candidates in the body and which calls would hand one on; relation, the callees' buffers outside
+the function's own circle of calls.  Inside a circle no buffer is handed on, so counting ends.
+Today's `promote_work_buffers` already decides by the call graph; it reads bodies for it.
+
+## The reader
+
+`row(callee).ask(fact)` is the only way to an answer.  It records the question and the answer in the
+list of the file being built.  That list is what decides a rebuild:
+
+> A file is built again when its source changed, a declaration it names changed, or an answer on
+> its list changed.
+
+A site that forgets to record cannot exist, since the reader is the only road.  The driver after an
+edit of file `m`:
+
+1. parse `m` with every other file placed; take its Own P;
+2. solve P from the headers, for all functions; mark the files whose list holds a changed answer;
+3. rewrite `m` and the marked files; take their Own F;
+4. solve F; write the units of these files and of those whose F list changed.
+
+The solver reads headers, never a source.  A file outside the marked ones is not opened.
+
+## A whole build
+
+It runs the same stages with every file parsed.  It has no shortcut through a body, and that is
+the point: `unit == cut` can only break where a site does not use the reader, and such a site does not
+compile.
+
+## No full IR in memory
+
+Nobody but the function itself reads its body, so a body is kept only while that function is worked on.
+What stays for the whole build is the rows.  A body's life:
+
+1. parsed, its Own P taken; needed again for the rewrite, once P is solved for what it calls;
+2. rewritten, its Own F taken; needed again for the writer, once F is solved for what it calls;
+3. written as C or as bytecode, then released: its `code` and its variable table.
+
+Taken callees first, a function goes through all three before its caller is read, and only the
+functions of one circle of calls are held at the same time.  Between two stages a circle's bodies are
+held, or packed, or parsed again: claim 10 measures which.
+
+Kept longer, each for a reason a reader can check: a generic's body and one that travels in a header
+(part of Declared), and bodies an inline copy takes in a `--ship` build, which is one unit.  The
+debugger, live reload and the prompt keep every feature they have; whatever they read of a body today
+is listed before a body is released (claim 11).
+
+## What goes
+
+- the group job of the driver, `in_call_cycles` and `refuse_lone_cycles`;
+- the `*_elsewhere` fields and the test "placed or parsed" at every reader;
+- `LOFT_PLACE_OVER_PARSED`, `LOFT_RENUMBER_VARS` and `LOFT_PIN_RETURN_CLASS` as switches: what the
+  last two do stays, as the only way.
+
+## What it does not change
+
+No program's meaning, no refusal and no message.  `--ship` stays one unit.  A fact that reads the
+callee's body for speed (an inline copy, `rebind_safe` "up to n callees deep") either gets a term or is
+given up across files, as `LOFT_PER_FILE` gives it up today; a program that gets slower by it is
+the owner's decision.
+
+## What would prove it wrong
+
+Each row is a claim the design rests on, and the cheapest test that could break it.  A broken claim is
+a result: send the case.
+
+| # | Claim | Test | If it breaks |
+|---|---|---|---|
+| 1 | every fact is a term without "not" | go through the 32 facts, `@params`, `@swept`, `@returns` and the return class, and write the term of each; suspects: `dead_at` (hangs on the order of statements at the call), `buffer_complete` and `buffer_exits` (every exit), `return_class`, `rebind_safe` (a depth) | the fact stays closed, and names the files it keeps together |
+| 2 | stage P's Own parts need no conclusion | under `LOFT_TRACE_ROWS`, list each question asked about another function before the parse snapshot; suspects: `forwards_foreign`, `buffer_exits`, `sub_rule_pure`, which the parser asks while it walks | a third stage, or the group rule for that fact |
+| 3 | stage F's Own parts need no F conclusion | the same list, taken while the passes run | as 2 |
+| 4 | solving from headers gives the whole build's facts | README finding 5's cycle, an edit that adds the fact and one that removes it, for `disturbs` and `appends_only`; then the buffers of finding 6 | the term is wrong or not complete |
+| 5 | one answer whatever the order | the same with the functions and the files in shuffled order | a "not" is hidden in a term |
+| 6 | a callee's fact never hangs on a caller in another file | `FnParamTargets` (`src/scopes/fn_param_targets.rs`) reads which functions a parameter may hold off every CALL of the function, and answers only for a private one: are all callers of a private function in its own file, instances of a generic and a `par` worker included | the fact belongs in the caller's term ("what parameter p does"), or takes the safe answer: count what that costs |
+| 7 | few files are built again | an edit of one body in each of ten elaborator files, the changed answers counted | the facts are too fine; ask for less |
+| 8 | it is cheap | the size of the headers over `lil_elab` with the terms of claim 1, and the time to solve them | store terms per file, solve only what an edit reaches |
+| 9 | the reader reaches every site | make `code` and `variables` private in a scratch copy and count the errors by kind: own body, another's body, a carried body | the count is the size of the work |
+| 10 | the whole IR never has to be in memory | on the elaborator: the peak of a whole build, the share of `code` and `variables` in it, and the largest circle of calls in bytes; then that circle held, packed and parsed again | the order of the three steps needs more bodies at once than one circle: name which |
+| 11 | nothing needs a body after its C or bytecode is written | list every reader after that point: the debugger, `introspect`, live reload, the prompt, `loft test`, the store checker | that reader gets a row of its own, or that mode keeps its bodies |
+
+Claims 1, 2 and 9 come first: they are read and counted, and nothing has to be built for them.
+
+## The order of building, if it holds
+
+Each step runs the old and the new answer side by side and compares them exactly over the suite's
+programs and the elaborator; the old one goes only when no answer differs.  Each step is done in loft
+in loft and in Rust in the same work.
+
+| Step | What | Red when wrong |
+|---|---|---|
+| R1 | the reader, over today's data; it records its questions | a unit differs from before |
+| R2 | `disturbs` as a term, and the solver for it | an answer differs from `nulled_params_map`'s; finding 5's edit |
+| R3 | the other facts closed over calls (`swaps`, `whole_ref`, `dead_at`, `stored_pairs`, `removes`, `par_write`, `c_refuses`, `tuple_reads`), one at a time | the same, per fact |
+| R4 | the facts asked of one function at a time, one by one | the same |
+| R5 | the hidden buffers | finding 6's cell; every program's parameter lists |
+| R6 | the driver takes its rebuild from the recorded lists; the group job goes | a wrapper counts the front ends; every unit equals a fresh whole build's |
+| R7 | `code` and `variables` private; the `*_elsewhere` fields go | it does not compile |
+| R8 | a body is released once it is written; callees first | the peak memory of the elaborator's whole build, beside the same C |
+
+After R2 the design has shown on one real fact that it works, or it has not.  That is the point to
+stop and look again.
