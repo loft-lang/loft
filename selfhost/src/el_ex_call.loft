@@ -1127,12 +1127,13 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
     }
     // A `τ?` result takes `τ`'s buffer (`ret_promo_base`) and is answered as `τ?`.
     rp = match ret { TyOptional { inner } => inner, _ => ret };
-    if !(rp is TyReference) && !(rp is TyEnum && el_types::struct_enum_def(rp) >= 0) {
+    buf_tp = if (rp is TyReference) || (rp is TyEnum && el_types::struct_enum_def(rp) >= 0) { rp } else { last_t };
+    if !(buf_tp is TyReference) && !(buf_tp is TyEnum && el_types::struct_enum_def(buf_tp) >= 0) {
       el::refuse(e, "a call returning a heap value other than a record");
       return null;
     }
     // (A callee's one-buffer marker, `["??"]`, is no borrow of the caller's buffer.)
-    buf = el_vars::work_ref(vars, el_types::with_deps(rp, []));
+    buf = el_vars::work_ref(vars, el_types::with_deps(buf_tp, []));
     el_vars::mark_caller_hidden_buf(vars, buf, "add_defaults");
     el_walk::note_unread_call(e, d, buf);
     args = list + [ir::NdVar { n: buf }];
@@ -1182,7 +1183,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         }
       }
     }
-    rt = el_types::with_deps(rp, ds);
+    rt = el_types::with_deps(buf_tp, ds);
     return ex(ir::NdCall { def_nr: d, args: args }, if ret is TyOptional { ir::TyOptional { inner: rt } } else { rt });
   }
   // `call_dependencies` for a text result: it borrows what the arguments its declared deps name

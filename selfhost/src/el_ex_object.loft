@@ -1963,8 +1963,13 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     }
     if is_nullable_wrapper(e, ta_tp) && !is_nullable_wrapper(e, m) {
       nsyn = el_types::struct_enum_def(ta_tp);
-      nslot = el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, nsyn).known_type }]);
-      ops += el_ex_slot::nullable_slot_write(e, vars, nsyn, nslot, items[m#index]!, fresh: true);
+      nkt = ir::NdInt { n: el::def(e, nsyn).known_type };
+      nslot = el::cl(e, "OpGetField", [r, mpos, nkt]);
+      if el_ex_slot::in_slot_form(e, vars, nsyn, items[m#index]!) || (is_nullable_wrapper(e, vts[m#index]!) && el_types::struct_enum_def(vts[m#index]!) == nsyn) {
+        ops += [el::cl(e, "OpCopyRecord", [items[m#index]!, nslot, nkt])];
+      } else {
+        ops += el_ex_slot::nullable_slot_write(e, vars, nsyn, nslot, items[m#index]!, fresh: true);
+      }
       continue;
     }
     is_ptr_mt = mt is TyReference && (el_types::is_pointer(mt) || el_types::is_pointer(ta_tp));

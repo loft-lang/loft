@@ -339,8 +339,14 @@ fn boxed_tail_built(e: el::El, vars: el_vars::Vars, n: ir::Node, w: integer, td:
     if !e.first_pass && is_nullable_wrapper(e, full) {
       syn = el_types::struct_enum_def(full);
       already_some = match um2 { NdBlock { block: nsb } => nsb[0].name == "NullableSome", _ => false };
+      mtp = member_tps[m#index] ?? ir::TyVoid;
+      slot_already = el_ex_slot::in_slot_form(e, vars, syn, m) || (is_nullable_wrapper(e, mtp) && el_types::struct_enum_def(mtp) == syn);
       if already_some {
         ops += [el_ex_object::set_field(e, td, m#index, ir::NdVar { n: w }, raw_m)];
+      } else if slot_already {
+        nkt = ir::NdInt { n: el::def(e, syn).known_type };
+        nslot = el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, nkt]);
+        ops += [el::cl(e, "OpCopyRecord", [raw_m, nslot, nkt])];
       } else {
         nslot = el::cl(e, "OpGetField", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, td, def.attributes[m#index]!.name) }, ir::NdInt { n: el::def(e, syn).known_type }]);
         nmval = if um2 is NdNull { el::cl(e, "OpNullRefSentinel", []) } else { raw_m };

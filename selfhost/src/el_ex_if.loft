@@ -1515,8 +1515,11 @@ pub fn join_tuple_arms(e: el::El, a: ir::TypeT, b: ir::TypeT) -> ir::TypeT? {
     return null;
   }
   out: vector<ir::TypeT> = [];
-  for x in ea {
-    y = eb[x#index]!;
+  for x0 in ea {
+    y0 = eb[x0#index]!;
+    has_slot = is_nullable_wrapper(e, x0) || is_nullable_wrapper(e, y0);
+    x = if has_slot { el_ex_tuple::untag_nullable_member(e, x0, keep_deps: true) } else { x0 };
+    y = if has_slot { el_ex_tuple::untag_nullable_member(e, y0, keep_deps: true) } else { y0 };
     xn = el_types::base(x) is TyNull;
     yn = el_types::base(y) is TyNull;
     if xn && yn {
