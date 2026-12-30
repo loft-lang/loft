@@ -1371,7 +1371,11 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         // (…and so is one a written block answers, `{ made(n).v }`.)
         pwl = el_ex_base::written_tail(ptl);
         ptd = match pwl { NdCall { def_nr: ptdn } => ptdn, _ => -1 };
-        if !was_return && ptd >= 0 && el::def(e, ptd).name == "OpGetField" && place_root(e, pwl) < 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_base::tail_answers_own_store(e, ptd) && len(el_types::deps(ob.result[0] ?? ir::TyVoid)) == 0 && len(hidden_ref_args(e, vars, ptl)) == 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
+        // (A choice of two parts of a local, `(h.m ?? h.k).w`, stands in that local: it is a view,
+        // bound to `__vtail` below.)
+        psub = match pwl { NdCall { args: pargs } => if len(pargs) > 0 { el_ex_base::coalesce_subject(pargs[0]!) } else { -1 }, _ => -1 };
+        pleans = psub >= 0 && len(el_types::deps(el_vars::tp(vars, psub))) > 0;
+        if !was_return && !pleans && ptd >= 0 && el::def(e, ptd).name == "OpGetField" && place_root(e, pwl) < 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_base::tail_answers_own_store(e, ptd) && len(el_types::deps(ob.result[0] ?? ir::TyVoid)) == 0 && len(hidden_ref_args(e, vars, ptl)) == 0 && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
           return el_ex_deliver_exit::forward_copy_tail(e, vars, ob, pwl, rb, ba, result);
         }
         // (The member of a call's answer, `mk(k).ys`: copied before this frame frees the record, an
@@ -3525,7 +3529,7 @@ pub fn rewrite_defining_call_buf(n: ir::Node, buf_v: integer) -> ir::Node? {
 // So is one of a record copied out of the answer (`wrapg().inner.es`, an `inline ref copy`).
 fn call_field_tail(e: el::El, tail: ir::Node) -> boolean {
   match tail {
-    NdCall { def_nr: tfd, args: tfa } => el::def(e, tfd).name == "OpGetField" && len(tfa) == 3 && match el_ir::unspan(tfa[0]!) { NdCall { def_nr: tcd } => starts_with(el::def(e, tcd).name, "n_"), NdBlock { block: tcb } => tcb[0].name == "inline ref copy", _ => el_ex_base::held_discharge(tfa[0]!) },
+    NdCall { def_nr: tfd, args: tfa } => el::def(e, tfd).name == "OpGetField" && len(tfa) == 3 && match el_ir::unspan(tfa[0]!) { NdCall { def_nr: tcd } => starts_with(el::def(e, tcd).name, "n_"), NdBlock { block: tcb } => tcb[0].name == "inline ref copy" || el_ex_base::held_discharge(tfa[0]!) || el_ex_base::coalesce_subject(tfa[0]!) >= 0, _ => false },
     _ => false
   }
 }

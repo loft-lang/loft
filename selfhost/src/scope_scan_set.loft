@@ -612,7 +612,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
             av_scope = scope_of(s, av);
             same_scope_coalesce = may_leave && v_scope == av_scope;
             if v_scope <= av_scope && v_scope != scope_fn::NONE && !same_scope_coalesce {
-              if !may_leave {
+              // `@FR-O-Buffer` — a local renamed onto the return buffer is a parameter by slot: it
+              // holds a store ahead of its bind too, so the buffer's free may ask it at every exit.
+              if !may_leave || s.entry_buf == v {
                 scope_scan::put_if_absent(s.paired_witness, av, v);
               }
             } else if v_scope != scope_fn::NONE && av_scope != scope_fn::NONE && v_scope >= av_scope {
@@ -965,7 +967,11 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   // A Span around the scanned `Insert` is flattened so the bind dispatch sees the final value
   // (`@FR-O-Move`), except where the value is a construction delivered through the call
   // (loft#1575's `s = me(Bx { … })`): the binding adopts that work-ref's disarmed store.
-  delivered = scope_backings::delivered_work_ref(b, value, f) >= 0;
+  delivered_in = scope_backings::delivered_work_ref(b, value, f);
+  delivered = delivered_in >= 0;
+  // A value with no position hides nothing, and the same answer goes for it where `v` is paired with
+  // that work-ref: its free is the pairing's to drop.
+  kept_whole = delivered && scope_scan::get(s.literal_buffer, delivered_in) == v;
   if !delivered {
     match scanned {
       NdSpan { pos, inner } => {
@@ -985,7 +991,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   set_value = scanned;
   match scanned {
     NdInsert { items } => {
-      if len(items) >= 2 {
+      if len(items) >= 2 && !kept_whole {
         set_value = items[len(items) - 1]!;
         ls = [for x in items[0..len(items) - 1] { x }];
       }
@@ -2622,48 +2628,8 @@ pub fn sink_set_into_arms(b: ir::Bundle, v: integer, ov: integer, value: ir::Nod
   sink(b, value, v, ov)
 }
 
-// port: copied_arm_value — the value a branch arm copies into a buffer of its own for the value form
-// (`if <X is null> null else { copy X into w; w }`), null where `arm` is no such copy.  Written out,
-// the arm binds the value itself, and that bind copies (`@FR-B-Copy`).  A call which may hand back
-// its argument is held first, and its value is the call.
-fn copied_arm_value(b: ir::Bundle, arm: ir::Node) -> ir::Node? {
-  if env_variable("LOFT_NO_COPIED_ARM_SINK") != null {
-    return null;
-  }
-  match scope_fn::unspan(arm) {
-    NdInsert { items } => {
-      if len(items) != 2 {
-        return null;
-      }
-      whole = copied_arm_value(b, items[1]!);
-      if whole == null {
-        return null;
-      }
-      match scope_fn::unspan(items[0]!) {
-        NdSet { var: held, inner: call } => match scope_fn::unspan(whole!) {
-          NdVar { n: x } => if held == x { call } else { null },
-          _ => null
-        },
-        _ => null
-      }
-    },
-    NdIf { cond, t: none, f: copy } => {
-      copies = match scope_fn::unspan(copy) { NdBlock { block } => block[0]!.name == "materialized_view_return", _ => false };
-      absent = match scope_fn::unspan(none) { NdCall { def_nr } => b.data.definitions[def_nr]!.name == "OpNullRefSentinel", _ => false };
-      if !copies || !absent {
-        return null;
-      }
-      match scope_fn::unspan(cond) {
-        NdCall { def_nr, args } => if b.data.definitions[def_nr]!.name == "OpRefIsNull" && len(args) > 0 { args[0]! } else { null },
-        _ => null
-      }
-    },
-    _ => null
-  }
-}
-
 fn sinkable(b: ir::Bundle, tail: ir::Node, v: integer, ov: integer, f: ir::Function) -> boolean {
-  if copied_arm_value(b, tail) != null {
+  if scope_inline_returns::copied_arm_value(b, tail) != null {
     return true;
   }
   match scope_fn::unspan(tail) {
@@ -2744,7 +2710,7 @@ fn owners_walk(n: ir::Node, st: vector<boolean>) {
 
 // `sink`: every arm tail written out as `Set(ov, tail)`.
 fn sink(b: ir::Bundle, n: ir::Node, v: integer, ov: integer) -> ir::Node {
-  whole = copied_arm_value(b, n);
+  whole = scope_inline_returns::copied_arm_value(b, n);
   if whole != null {
     return scope_fn::v_set(ov, whole!);
   }

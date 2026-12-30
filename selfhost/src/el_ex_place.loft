@@ -4678,7 +4678,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
       _ => {}
     }
   }
-  if el_types::base(x.tp) is TyVector && copies_whole_vector(e, vars, x.code) && !el_ex_bind::is_link(e, rhs!) {
+  if el_types::base(x.tp) is TyVector && (copies_whole_vector(e, vars, x.code) || el_ex_member::copies_a_made_choice(e, vars, v, x.code)) && !el_ex_bind::is_link(e, rhs!) {
     return el_ex_bind::vec_copy_bind(e, vars, v, x);
   }
   x = el_ex_member::name_branch_records(e, vars, v, x);
