@@ -287,9 +287,12 @@ impl Type {
     /// also under the `Rewritten` marker [`Type::optional`] keeps outermost, which stays.
     #[must_use]
     pub fn present(&self) -> Type {
-        match self {
-            Type::Rewritten(inner) => Type::Rewritten(Box::new(inner.present())),
-            other => other.base().clone(),
+        let built = self.peel_rewritten();
+        let there = built.base().clone();
+        if std::ptr::eq(self, built) {
+            there
+        } else {
+            Type::Rewritten(Box::new(there))
         }
     }
 

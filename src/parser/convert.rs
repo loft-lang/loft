@@ -1890,7 +1890,7 @@ impl Parser {
         // changes representation, `@FR-C-Num`) is unboxed at its OWN members — the destination's
         // would name another `__tuple` def with other offsets — and then converted member by
         // member like a stack tuple.
-        if matches!(should, Type::Tuple(_)) && self.stored_tuple_widens(is_type, should) {
+        if matches!(should.base(), Type::Tuple(_)) && self.stored_tuple_widens(is_type, should) {
             let elems = self.declared_tuple_elements(is_type);
             if !self.first_pass && !matches!(code.unspan(), Value::Null) {
                 *code = self.unbox_tuple_from_dbref(code.clone(), &elems);

@@ -1710,10 +1710,10 @@ impl Parser {
     /// variable) is held whole before the first store.
     fn members_may_read(&self, host: &Value, elems: &[Type], value: &Value) -> bool {
         fn leaves<'v>(v: &'v Value, tp: Option<&Type>, out: &mut Vec<(&'v Value, bool)>) {
-            let members = match tp.map(Type::base) {
-                Some(Type::Tuple(m)) => Some(m),
+            let members = tp.and_then(|t| match t.base() {
+                Type::Tuple(m) => Some(m),
                 _ => None,
-            };
+            });
             match v.unspan() {
                 Value::Tuple(items) => {
                     for (i, item) in items.iter().enumerate() {
@@ -2087,8 +2087,7 @@ impl Parser {
                     "OpGetField",
                     &[ref_code.clone(), pos_v.clone(), type_nr.clone()],
                 );
-                if matches!(elem_tp, Type::Optional(inner) if matches!(**inner, Type::Enum(_, true, _)))
-                {
+                if elem_tp.is_optional() && matches!(elem_tp.base(), Type::Enum(_, true, _)) {
                     return self.absent_enum_member_write(
                         (ref_code, pos_v),
                         elem_tp,

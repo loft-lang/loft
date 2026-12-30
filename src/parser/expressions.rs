@@ -8687,7 +8687,8 @@ use a separate collection or add after the loop"
         if op == "="
             && !keeps_record
             && (self.unboxes_stored_tuple(&s_type, f_type)
-                || matches!(f_type, Type::Tuple(_)) && self.stored_tuple_widens(&s_type, f_type))
+                || matches!(f_type.base(), Type::Tuple(_))
+                    && self.stored_tuple_widens(&s_type, f_type))
         {
             let names_a_place = self.tuple_choice_answers_place(code);
             if self.convert(code, &s_type, f_type) {

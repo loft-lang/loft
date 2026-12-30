@@ -1217,7 +1217,7 @@ impl Parser {
         let Some(own) = Self::record_tuple_def(&self.data, from) else {
             return false;
         };
-        let want = match to {
+        let want = match to.base() {
             Type::Tuple(elems) => elems.clone(),
             _ if Self::record_tuple_def(&self.data, to).is_some_and(|other| other != own) => {
                 self.declared_tuple_elements(to)
@@ -1234,10 +1234,13 @@ impl Parser {
                 h.is_equal(w)
                     || matches!(w, Type::Optional(_)) && h.base().is_equal(w.base())
                     || self.member_changes_representation(h, w)
-                    || match (self.tuple_hint_type(h), self.tuple_hint_type(w)) {
-                        (Some(Type::Tuple(h)), Some(Type::Tuple(w))) => self.members_widen(&h, &w),
-                        _ => false,
-                    }
+                    || self
+                        .tuple_hint_type(h)
+                        .zip(self.tuple_hint_type(w))
+                        .is_some_and(|(h, w)| match (h.base(), w.base()) {
+                            (Type::Tuple(h), Type::Tuple(w)) => self.members_widen(h, w),
+                            _ => false,
+                        })
             })
     }
 

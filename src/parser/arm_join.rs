@@ -1250,7 +1250,7 @@ impl Parser {
         let want = self.declared_tuple_elements(so_far);
         let have = match other {
             Some(_) => self.declared_tuple_elements(tp),
-            None => match tp {
+            None => match tp.base() {
                 Type::Tuple(elems) => elems.clone(),
                 _ => return None,
             },
@@ -1258,9 +1258,10 @@ impl Parser {
         if self.members_go_whole(&have, &want) {
             return None;
         }
-        match self.join_tuple_arms(&Type::Tuple(want), &Type::Tuple(have))? {
-            Type::Tuple(elems) if self.data.tuple_key(&elems) != self.data.def(own).name() => {
-                Some(elems)
+        let joined = self.join_tuple_arms(&Type::Tuple(want), &Type::Tuple(have))?;
+        match joined.base() {
+            Type::Tuple(elems) if self.data.tuple_key(elems) != self.data.def(own).name() => {
+                Some(elems.clone())
             }
             _ => None,
         }
