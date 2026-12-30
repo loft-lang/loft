@@ -1263,6 +1263,11 @@ cur.kids[0]! } else { … }` left a record for each step after the first in a co
 **A local bound to a branch is released once when it moves on.**  `x = if c { may(mk(k)) } else { mk(k) }; x = h.u`,
 where `may` can answer its argument, freed a record twice (loft#3376).
 
+**A closure written in a generic answers an absent list as absent.**  With `f = fn(k: integer) -> vector<text>?
+{ if k > 1 { null } else { base } };` in a generic function, `f(2)` answered an empty list: `f(2) ?? d` did not take
+`d` and `f(2) == null` was false.  So did a closure whose `q: vector<text>? = null` never took a list.  Outside a
+generic both were right.
+
 **A list inside a chosen or unwrapped call's answer is released once in a generic.**  `w = (if c { mk(x) } else {
 mk(x) }).xs` and `w = mo(x)!.xs` in a generic function stopped the program with a store freed twice (loft#3509).
 
