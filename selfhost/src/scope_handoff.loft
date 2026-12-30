@@ -703,8 +703,12 @@ pub fn copy_record_handoff(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir
 // (`@FR-C-Tuple`): `(D, integer)` answered where `(D?, integer)` or `(D, float)` stands.  Every member
 // goes into the new tuple, so the record's one release goes with them, whatever the member copied here
 // is.  Only a record this frame holds for the compiler is moved from: one with a name of the author's,
-// or the caller's, keeps its release.  -1 for any other source.
+// or the caller's, keeps its release.  -1 for any other source.  `LOFT_NO_TUPLE_RECORD_MOVE=1` leaves
+// the release with the record too: the hook runs twice.
 fn converted_tuple_record(b: ir::Bundle, src: ir::Node, f: ir::Function) -> integer {
+  if env_variable("LOFT_NO_TUPLE_RECORD_MOVE") != null {
+    return -1;
+  }
   if scope_fn::unspan(src) is not NdTupleGet { var, idx } {
     return -1;
   }

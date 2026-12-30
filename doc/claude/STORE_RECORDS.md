@@ -454,6 +454,10 @@ A store keeps a COVER: the variables that, on every path where it is live, name 
 under its key (an older generation stands for several).  A bind adds its name and a rebind drops
 it; a capture slot, a record field or a hand-over makes it unknown.  A certain free that empties
 it leaves the key not live: its names are all freed (`LOFT_RECORDS_NO_COVER=1`).
+The members a stored tuple is read into (`{ __ref_2 = make(i); (…); OpFreeRef(__disp_1) }`) are the
+tuple literal's, not the last statement's: the scope pass puts its releases after it
+(`value_statement`).  With `LOFT_NO_TUPLE_RECORD_MOVE=1` the record such a tuple was read from
+releases its members beside the tuple they went into (cell `C-Tuple/3524-a-converted-…`).
 A tuple value no tuple local takes (a function's answer, an argument) hands on what each member
 names, and a later free of one is a `wrong-end` (`@FR-L-CapOwn`).  The heap graphs do not follow
 a tuple's members (their value register reads unknown there), so they veto no finding about a

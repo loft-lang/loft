@@ -801,7 +801,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
         copied = el_ex_assign_link::peel_materialized(e, bl);
         return if len(copied) == 2 { instance_carried(e, copied[1]!, h, row, tv, flags: flags) } else { "" };
       }
-      if bl.name == "yield_copy" || bl.name == "tuple_member_copy" {
+      if bl.name == "yield_copy" || bl.name == "tuple_member_copy" || bl.name == "tuple_member_move" {
         ysrc = el_ex_tuple::tuple_member_copy_source(e, n);
         if ysrc != null {
           return instance_carried(e, ysrc!, h, row, tv, flags: flags);
@@ -819,7 +819,7 @@ pub fn instance_carried(e: el::El, n: ir::Node, h: integer, row: integer, tv: ir
       }
       // (`lowers`: the instance lowers a null check and a default of the variable itself.)
       lowered = bl.name == "tvnull" || bl.name == "tvnullvalue" || (lowers && (bl.name == "tvnulleq" || bl.name == "tvnullne")) || bl.name == "tvfield" || bl.name == "tvslotfield" || bl.name == "tvfieldset" || bl.name == "tvparamset" || bl.name == "tvselect" || bl.name == "tvselectarg" || bl.name == "tvobject" || bl.name == "tvobjectfield" || bl.name == "tvobjectbase" || bl.name == "tvelemread" || bl.name == "tvtupleelem" || bl.name == "tvtuplebox" || bl.name == "tvcapture" || bl.name == "tvreduce" || (lowers && (bl.name == "tvnullcheck" || bl.name == "tvdefault" || bl.name == "tvtupleread")) || (writes && (bl.name == "tvreverse" || bl.name == "tvinsert"));
-      if (!lowered && bl.name.starts_with("tv")) || bl.name == "tuple_member_move" || bl.name == "materialized_view_return" {
+      if (!lowered && bl.name.starts_with("tv")) || bl.name == "materialized_view_return" {
         return "a `{bl.name}` block";
       }
       // (A tuple over the variable — the body a `-> (T, integer)` builds, loft#1365 — is

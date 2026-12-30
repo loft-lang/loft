@@ -4065,12 +4065,23 @@ pub fn returned_tuple_misfit(e: el::El, vars: el_vars::Vars, t: ir::TypeT, resul
   if e.first_pass {
     return false;
   }
-  if !(el_types::base(result) is TyReference) || !tuple_misfit(e, vars, result, t) {
+  if !(el_types::base(result) is TyReference) || !(tuple_misfit(e, vars, result, t) || stored_misfit(e, result, t)) {
     return false;
   }
   declared = tuple_hint_type(e, result);
-  el::diag_error(e, el_ex_null::node_start(e, n), "expected {el_dispatch::source_type_name(e, declared)}, got {el_dispatch::source_type_name(e, el_types::without_deps(t))} on {context}");
+  given = if (el_types::base(t) is TyTuple) { t } else { tuple_hint_type(e, t) };
+  el::diag_error(e, el_ex_null::node_start(e, n), "expected {el_dispatch::source_type_name(e, declared)}, got {el_dispatch::source_type_name(e, el_types::without_deps(given))} on {context}");
   true
+}
+
+// Is `have` the record of ANOTHER tuple than `want`'s, with a member that does not go into the
+// declared one (`(L?, integer)` answered where `(L, integer)` is declared, `@FR-C-Tuple`)?
+fn stored_misfit(e: el::El, want: ir::TypeT, have: ir::TypeT) -> boolean {
+  own = record_tuple_def(e, have);
+  other = record_tuple_def(e, want);
+  own >= 0 && other >= 0 && own != other
+    && !el_ex_base::unboxes_stored_tuple(e, have, tuple_hint_type(e, want))
+    && !el_convert::stored_tuple_widens(e, have, want)
 }
 
 // `Parser::tuple_misfit`: has the tuple `have` a member that does not go into its member of `want`,

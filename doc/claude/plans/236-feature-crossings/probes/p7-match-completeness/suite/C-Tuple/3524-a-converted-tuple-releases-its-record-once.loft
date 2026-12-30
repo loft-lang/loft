@@ -1,0 +1,146 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Its rule: `@FR-C-Tuple`, crossed with `@FR-H-Move` and `@FR-H-DropOnce` (loft#3524).
+// A tuple a call answers that becomes another tuple, a number of it widened or a member of it one that may
+// be absent, hands its record on: the record's hook runs once, when the new tuple ends.
+//
+// Axes it MOVES: what changes (`integer` to `float`, a record to one that may be absent, both); where the
+//   tuple goes (a declared local, a loop's local, an answer at the tail, a name answered); a choice of two
+//   calls.
+// Axes it HOLDS: one record with a hook, first in the tuple.
+//
+// @falsified-at: 8653e6f52 — the hook of `t: (Res, float) = make(1)` ran twice: `read 1 2.0,1,1`.
+//   CHANNEL: a wrong trace, and nothing said; both backends.
+//   WITNESS: `fn wide_declared() { t: (Res, float) = make(1); … }`.
+//   ARMED: no instrument; each hook writes to this cell's own trace file.
+// HOLDS: scored with the tests of a widened number alone, since a member that may be absent is refused
+//   there: a loop's local released twice, `if c { make(7) } else { make(8) }` freed a store twice, and
+//   the tuple answered at the tail (`wide_tail`) was right.
+// @catches: LOFT_NO_TUPLE_RECORD_MOVE — the switch leaves the release with the call's record beside the
+//   tuple its members went into: the hook runs twice.
+
+fn trace_path() -> text {
+  "loft_converted_tuple_trace.tmp"
+}
+
+fn put(all: text) {
+  bytes: vector<u8> = [];
+  for c in all {
+    bytes += [c as u8 ?? 0];
+  }
+  assert(write_bytes(trace_path(), bytes), "the trace is written");
+}
+
+fn note(s: text) {
+  had = file(trace_path()).content() ?? "";
+  put(if had == "" { s } else { "{had},{s}" });
+}
+
+fn drain() -> text {
+  all = file(trace_path()).content() ?? "";
+  put("");
+  all
+}
+
+struct Res {
+  id: integer,
+}
+
+operator drop(self: Res) {
+  note("{self.id}");
+}
+
+fn make(i: integer) -> (Res, integer) {
+  (Res { id: i }, 2)
+}
+
+fn wide_tail(i: integer) -> (Res, float) {
+  make(i)
+}
+
+fn absent_tail(i: integer) -> (Res?, integer) {
+  make(i)
+}
+
+fn absent_named(i: integer) -> (Res?, integer) {
+  t = make(i);
+  t
+}
+
+fn both_tail(i: integer) -> (Res?, float) {
+  make(i)
+}
+
+fn wide_declared() {
+  t: (Res, float) = make(1);
+  note("read {t.0.id} {t.1:.1}");
+}
+
+fn absent_declared() {
+  t: (Res?, integer) = make(1);
+  note("read {t.0.id ?? 100} {t.1}");
+}
+
+fn wide_loop() {
+  for i in 1..3 {
+    t: (Res, float) = make(i);
+    note("read {t.0.id} {t.1:.1}");
+  }
+}
+
+fn wide_answer() {
+  t = wide_tail(3);
+  note("read {t.0.id} {t.1:.1}");
+}
+
+fn absent_answer() {
+  t = absent_tail(4);
+  note("read {t.0.id ?? 100} {t.1}");
+  u = absent_named(5);
+  note("read {u.0.id ?? 100} {u.1}");
+}
+
+fn both_answer() {
+  t = both_tail(6);
+  note("read {t.0.id ?? 100} {t.1:.1}");
+}
+
+fn wide_choice(c: boolean) {
+  t: (Res, float) = if c { make(7) } else { make(8) };
+  note("read {t.0.id} {t.1:.1}");
+}
+
+#test
+fn test_a_number_widened() {
+  _ = drain();
+  wide_declared();
+  got = drain();
+  assert(got == "read 1 2.0,1", "a declared local: {got}");
+  wide_loop();
+  got = drain();
+  assert(got == "read 1 2.0,1,read 2 2.0,2", "a loop's local: {got}");
+  wide_answer();
+  got = drain();
+  assert(got == "read 3 2.0,3", "answered: {got}");
+  wide_choice(true);
+  wide_choice(false);
+  got = drain();
+  assert(got == "read 7 2.0,7,read 8 2.0,8", "a choice: {got}");
+  assert(delete(trace_path()).ok(), "the trace is removed");
+}
+
+#test
+fn test_a_member_that_may_be_absent() {
+  _ = drain();
+  absent_declared();
+  got = drain();
+  assert(got == "read 1 2,1", "a declared local: {got}");
+  absent_answer();
+  got = drain();
+  assert(got == "read 4 2,read 5 2,5,4", "answered: {got}");
+  both_answer();
+  got = drain();
+  assert(got == "read 6 2.0,6", "and a number widened: {got}");
+  assert(delete(trace_path()).ok(), "the trace is removed");
+}

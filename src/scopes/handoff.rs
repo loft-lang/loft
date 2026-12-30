@@ -785,8 +785,12 @@ fn copy_record_handoff(args: &[Value], function: &Function, data: &Data) -> Opti
 /// tuple (`@FR-C-Tuple`): `(D, integer)` answered where `(D?, integer)` or `(D, float)` stands.
 /// Every member goes into the new tuple, so the record's one release goes with them, whatever the
 /// member copied here is.  Only a record this frame holds for the compiler is moved from: one with
-/// a name of the author's, or the caller's, keeps its release.
+/// a name of the author's, or the caller's, keeps its release.  `LOFT_NO_TUPLE_RECORD_MOVE=1`
+/// leaves the release with the record too: the hook runs twice.
 fn converted_tuple_record(src: &Value, function: &Function, data: &Data) -> Option<u16> {
+    if crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_RECORD_MOVE").is_some()) {
+        return None;
+    }
     let Value::TupleGet(base, i) = src.unspan() else {
         return None;
     };

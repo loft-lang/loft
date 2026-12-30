@@ -351,6 +351,26 @@ fn member_copy_source(r: Run, src: ir::Node) -> integer? {
         _ => null
       }
     } else { null },
+    // A member of a tuple that only views the stored tuple in a record variable (`__tconv_1.0`).
+    NdTupleGet { var, idx } => stored_tuple_viewed(r, var, idx),
+    _ => null
+  }
+}
+
+// port: fn stored_tuple_viewed
+// The variable holding the stored tuple member `i` of tuple local `t` is a view into, or null.
+fn stored_tuple_viewed(r: Run, t: integer, i: integer) -> integer? {
+  fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  if t < 0 || t >= len(fvars) {
+    return null;
+  }
+  members = match scope_fn::base(fvars[t]!.type_def[0] ?? ir::TyVoid) { TyTuple { elems } => elems, _ => return null };
+  deps = own::depend_of(members[i] ?? return null);
+  if len(deps) != 1 || deps[0]! < 0 || deps[0]! >= len(fvars) {
+    return null;
+  }
+  match scope_fn::base(fvars[deps[0]!]!.type_def[0] ?? ir::TyVoid) {
+    TyReference { n } => if r.b.data.definitions[n]!.name.starts_with("__tuple<") { deps[0]! } else { null },
     _ => null
   }
 }

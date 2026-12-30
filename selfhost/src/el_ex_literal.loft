@@ -1733,6 +1733,12 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
             conv += [ex(ub!.code, ub!.tp)];
             continue;
           }
+          // Another tuple's record, each of whose members goes into the declared one (loft#3524).
+          other = el_ex_tuple::as_other_tuple(e, vars, x, in_t);
+          if other != null {
+            conv += [other!];
+            continue;
+          }
         },
         _ => {}
       }

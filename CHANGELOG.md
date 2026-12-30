@@ -1211,6 +1211,14 @@ warned at `y.id` that `y` may be absent, which it cannot be (loft#3492).
 was refused where `pair` answers a tuple with a record, a text or a list there; with the arms the other
 way round it was accepted.  The member may be absent now, whichever arm comes first (loft#3486).
 
+**A tuple a call answers goes where a member may be absent.**  With `fn mk() -> (Leaf, integer)`, a
+function declared `-> (Leaf?, integer)` could not answer `mk()`, and `t: (Leaf?, integer) = mk()` was
+refused too, while the written tuple `(Leaf { n: 1 }, 2)` was accepted in both places.  The call's
+tuple goes in as well now: answered, bound, passed, put in a list or written into a field.  Two
+things that went wrong beside it are cured: a record with an `operator drop` in a tuple whose number
+was widened (`t: (Res, float) = make()`) ran its hook twice, and a generic answering `(T?, T, integer)`
+from a call that answers `(T, T, integer)` gave wrong values (loft#3524).
+
 **A slice that nothing reads is warned about.**  `e.v[0..1];` as a statement of its own stopped the compiler.
 It now runs, and gives the warning that other unused values give (loft#3477).
 

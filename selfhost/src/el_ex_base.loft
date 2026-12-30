@@ -29,6 +29,8 @@ use own;
 use el_ex_substitute;
 use el_ex_tail_view;
 use el_ex_tuple;
+use el_ex_name;
+use el_ex_slot;
 
 // An expression's IR and type.
 pub struct Ex {
@@ -2179,6 +2181,10 @@ pub fn tuple_field_read_at(e: el::El, r: ir::Node, base: integer, td: integer) -
           items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: if e.first_pass { 0 } else { el_schema::keyed_type(e, mt) } }])];
         } else if el_types::struct_enum_def(mt) >= 0 && !(ta.typedef[0] is TyOptional) {
           items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, el_types::struct_enum_def(mt)).known_type }])];
+        } else if el_types::struct_enum_def(mt) >= 0 && (e.first_pass || el_ex_name::repeatable_place(e, el_ir::unspan(r))) {
+          // An `E?` member is absent where its slot's tag is zero (`@FR-L-Null-Which`).
+          mslot = el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, el_types::struct_enum_def(mt)).known_type }]);
+          items += [el_ex_slot::enum_slot_read(e, mslot, ta.typedef[0] ?? ir::TyVoid)];
         } else if mop == "" {
           el::refuse(e, "a tuple field with a member that is no plain scalar or text");
           return null;
