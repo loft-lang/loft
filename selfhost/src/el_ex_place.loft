@@ -2662,6 +2662,9 @@ pub fn variant_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rhs: 
   lvstage = vars.lit_stage;
   lvnotes = vars.lit_notes;
   lvdecl = vars.lit_declined;
+  if lvdecl == "" && variant_field_reads(e, vars, lvd, lfs, lroot) {
+    lvdecl = "rebuild_watch";
+  }
   vars.lit_place = vouter_place;
   vars.lit_stage = vouter_stage;
   vars.lit_notes = vouter_notes;
@@ -2816,6 +2819,9 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
   lstage = vars.lit_stage;
   lnotes = vars.lit_notes;
   ldecl = vars.lit_declined;
+  if ldecl == "" && has_proj && in_place_dest && variant_field_reads(e, vars, rd, fields, aroot) {
+    ldecl = "rebuild_watch";
+  }
   vars.lit_place = outer_place;
   vars.lit_stage = outer_lstage;
   vars.lit_notes = outer_notes;
@@ -3044,6 +3050,25 @@ pub fn names_one_of(e: el::El, vars: el_vars::Vars, n: integer, vs: vector<integ
   for c in el_length::children(e, n) {
     if names_one_of(e, vars, c, vs) {
       return true;
+    }
+  }
+  false
+}
+
+// Does a field of an enum with field-carrying variants — `T?` of a record among them — take a value
+// that names `root`, or a local that may view its store?  Such a field is written through its place,
+// its variant zeroed first, so the literal is built apart (loft#3278).
+pub fn variant_field_reads(e: el::El, vars: el_vars::Vars, d: integer, fields: vector<integer>, root: integer) -> boolean {
+  watch = el_ex_copy::store_viewers(vars, root) + [root];
+  for fi in fields {
+    match e.p.nodes[fi] {
+      SFieldInit { name, e: fe } => {
+        a = attr_nr(el::def(e, d), name);
+        if a >= 0 && fe != null && el_types::struct_enum_def(el::def(e, d).attributes[a]!.typedef[0] ?? ir::TyVoid) >= 0 && names_one_of(e, vars, fe!, watch) {
+          return true;
+        }
+      },
+      _ => {}
     }
   }
   false

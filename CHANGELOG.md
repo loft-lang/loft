@@ -1230,6 +1230,10 @@ change is not used.**  In a function that copies its parameter, `v = list; v.rem
 element out of the caller's list, and so did a call of a function that changes `v` through a `&`
 parameter, when nothing read its answer (#3602).
 
+**A record literal reads the old value of the place it replaces.**  `q = Arm { t: q.f, f: q.t }` gave two
+empty fields, and nothing said so, where a field is typed `R?` or as an enum whose variants carry fields;
+an element (`v[0] = Arm { t: v[0]!.f, … }`) lost them alike (#3278).
+
 **A bracket too many in a `match` no longer hangs the compiler.**  `match n { 1 => 2 ] }` took
 memory until none was left; it is refused at the bracket now.  And `x = [null]`, a list of only
 `null` without a type, was refused with *"Expect token ;"*; the message now asks for the type, as in
