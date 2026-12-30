@@ -345,9 +345,12 @@ impl Parser {
         }
         if let Some(mut elems) = Self::stack_tuple_leaf_in(tail, &self.data, &self.vars) {
             // A nested generic call is still aimed at its template here, whose answer is written in
-            // type variables: the record's own members say what it is in this instance.
+            // type variables: the record's own members say what it is in this instance, as they are
+            // declared (`@FR-L-Null-Tag`).  Named by the slot's type, a plain `T` returned as `T?`
+            // was copied over its slot's tag, and the members after it went to other offsets.
             if elems.iter().any(|e| self.data.mentions_type_var(e)) {
-                elems = self.stored_tuple_elements(&Type::Reference(synthetic_d_nr, Deps::none()));
+                elems =
+                    self.declared_tuple_elements(&Type::Reference(synthetic_d_nr, Deps::none()));
             }
             let src = tail.clone();
             let mut ops = vec![
