@@ -21,6 +21,7 @@ use crate::interp::compile;
 use crate::interp::introspect::{Options, Section};
 use crate::interp::state::State;
 use crate::parser::Parser;
+use crate::type_schema::StoreTypeOf;
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashMap;
 use std::fs::File;
@@ -1245,8 +1246,8 @@ fn escape_loft_text(raw: &str) -> String {
 
 /// Render the return value (read off `state`'s stack top) of type `ret_ty` as an
 /// own-format loft literal — the per-type half of [`ReplSession::capture_binding`].
-/// `name` is the type's loft-source name (for the `show_loft` / enum schema
-/// lookup).  Covers **every** value type:
+/// `name` is the type's loft-source name, which a simple enum's literal writes; `row` is its
+/// store type ([`StoreTypeOf::noted_type`]).  Covers **every** value type:
 ///
 /// - **inline** values read at their width and rendered directly: `integer`
 ///   (64-bit), `single`, `float`, `boolean`, `character`, `text`, and a simple
@@ -1268,6 +1269,7 @@ fn render_capture(
     state: &mut State,
     ret_ty: &Type,
     name: &str,
+    row: u16,
     json: bool,
     captured: &mut Option<Captured>,
 ) -> Option<String> {
@@ -1366,26 +1368,24 @@ fn render_capture(
         // that backs `T.to_json()`) for the wire protocol, `show_loft` (own-format
         // `P{a:7,b:9}`) for the REPL.  (Not `json_to_text`: that one serializes loft's
         // `JValue` JSON-AST type, so an arbitrary struct misreads its first field as a
-        // discriminant.)  Both need the schema index `tp` from `Stores::name`.
+        // discriminant.)  Both need the store type, `row`.
         Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _) => {
-            let tp = state.database.name(name);
-            if tp == u16::MAX {
+            if row == u16::MAX {
                 return None;
             }
             let db = state.get_stack::<crate::keys::DbRef>();
             *captured = Some(Captured::Heap(db));
             let mut out = String::new();
             if json {
-                state.database.show_json(&mut out, &db, tp, false);
+                state.database.show_json(&mut out, &db, row, false);
             } else {
-                state.database.show_loft(&mut out, &db, tp);
+                state.database.show_loft(&mut out, &db, row);
             }
             Some(out)
         }
         // Simple enum: an inline 1-based discriminant byte → `Enum.Variant`.
         Type::Enum(_, false, _) => {
-            let tp = state.database.name(name);
-            if tp == u16::MAX {
+            if row == u16::MAX {
                 return None;
             }
             let disc = state.get_stack::<u8>();
@@ -1393,9 +1393,9 @@ fn render_capture(
             if crate::database::Stores::enum_is_null(disc) {
                 Some("null".to_string())
             } else if json {
-                Some(format!("\"{name}.{}\"", state.database.enum_val(tp, disc)))
+                Some(format!("\"{name}.{}\"", state.database.enum_val(row, disc)))
             } else {
-                Some(format!("{name}.{}", state.database.enum_val(tp, disc)))
+                Some(format!("{name}.{}", state.database.enum_val(row, disc)))
             }
         }
         // A `τ?` shares `τ`'s runtime layout — no wrapper, no moved offset (`Type::Optional`
@@ -1408,13 +1408,12 @@ fn render_capture(
         // delivery — which is why the hole read as an `integer?` edge rather than as the
         // whole family.
         //
-        // `name` is the loft SOURCE type name, and it is the base type's schema that the
-        // heap arms look up: `Stores::name("P?")` is `u16::MAX`, so the `?` has to come off
-        // the name as well as off the type.
+        // `name` is the loft SOURCE type name, so the `?` comes off it as well as off the type.
         Type::Optional(inner) => render_capture(
             state,
             inner,
             name.strip_suffix('?').unwrap_or(name),
+            row,
             json,
             captured,
         ),
@@ -1852,8 +1851,8 @@ pub struct ReplSession {
 /// `a_session_store_survives_re_adoption_at_a_different_slot`.
 #[derive(Debug, Clone)]
 struct SessionValue {
-    /// The loft-source type name, for the `show_loft` / enum schema lookup on
-    /// read-back.
+    /// The type, by a name its store type is found by on read-back
+    /// ([`ReplSession::stored_row`]).
     type_name: String,
     rec: u32,
     pos: u32,
@@ -4570,14 +4569,13 @@ impl ReplSession {
         // *string* above is only for the fn signature + the schema lookup).
         let cap_d = self.parser.data.def_nr(&format!("n_{name}"));
         let ret_ty = self.parser.data.def(cap_d).returned.clone();
-        // `ty` is the SOURCE spelling and it wrote the fn signature; the schema lookup
-        // downstream asks a different question and must not be handed the same string.
-        // `Type::name` is the schema spelling of the type the parser actually RESOLVED
-        // (loft#1449's `name`-vs-`source_name` split), so a `?` the source wrote — or one
-        // resolution dropped — cannot reach `Stores::name` as part of a key: `vector<text?>`
-        // is not a registered type and the capture answered `None`, which the debugger
-        // cannot tell from "this does not evaluate" (loft#1459).
-        let schema_name = ret_ty.name(&self.parser.data);
+        // `ty` is the SOURCE spelling and it wrote the fn signature.  A literal says `std::`
+        // where the session took a library type's name; JSON has no such name to tell apart.
+        let shown = if ty.starts_with("std::") && !json {
+            ty.trim_end_matches('?').to_string()
+        } else {
+            ret_ty.name(&self.parser.data)
+        };
         crate::scopes::check(&mut self.parser.data, &mut self.parser.database);
         let mut state = self.runnable_state();
         state.keep_entry_return();
@@ -4591,12 +4589,16 @@ impl ReplSession {
             return Capture::Failed(vec![err.to_diag_entry()]);
         }
         let mut captured = None;
-        let lit = render_capture(&mut state, &ret_ty, &schema_name, json, &mut captured);
+        // The value's store type is asked of the type the parser RESOLVED: its spelling is no key
+        // (`vector<text?>` is held as a `vector<text>`, and a session's own `Format` has the
+        // library's name), and a lookup by it answered nothing, or the wrong type.
+        let row = state.database.noted_type(&self.parser.data, &ret_ty);
+        let lit = render_capture(&mut state, &ret_ty, &shown, row, json, &mut captured);
         // Store the captured value in the session store (copying heap records or
         // boxing scalars) so observing reads can serve it directly.
         self.pending_materialized = None;
         match captured {
-            Some(Captured::Heap(root)) => self.materialize_into_session(&mut state, root, ty),
+            Some(Captured::Heap(root)) => self.materialize_into_session(&mut state, root, row),
             Some(Captured::Scalar(v)) => self.box_scalar_into_session(&mut state, &v, ty),
             None => {}
         }
@@ -4668,22 +4670,17 @@ impl ReplSession {
     /// taken straight back out, so it survives the throwaway `State`.  The slot it
     /// lands at is not recorded — it differs run to run and a materialized value's
     /// interior references do not depend on it.
-    fn materialize_into_session(
-        &mut self,
-        state: &mut State,
-        root: crate::keys::DbRef,
-        type_name: &str,
-    ) {
-        let tp = state.database.name(type_name);
-        if tp == u16::MAX {
+    fn materialize_into_session(&mut self, state: &mut State, root: crate::keys::DbRef, tp: u16) {
+        let Some(row) = state.database.types.get(tp as usize) else {
             return;
-        }
+        };
+        let type_name = row.name.clone();
         let slot = self.session_slot(state);
         let copy = state.database.materialize(&root, tp, slot);
         self.session_store = Some(state.database.take_store(slot));
         if copy.rec != 0 {
             self.pending_materialized = Some(SessionValue {
-                type_name: type_name.to_string(),
+                type_name,
                 rec: copy.rec,
                 pos: copy.pos,
                 shape: SessionShape::Heap,
@@ -4797,6 +4794,24 @@ impl ReplSession {
         }
     }
 
+    /// The store type of a value this session holds.  A record's is kept under the name it is
+    /// registered with; an enum's variant is kept as its literal says it, so its name is read as
+    /// a program reads one: the session's own type first, the library's behind `std::`.
+    fn stored_row(&self, entry: &SessionValue) -> u16 {
+        let (data, stores) = (&self.parser.data, &self.parser.database);
+        if entry.shape == SessionShape::Scalar(ScalarKind::SimpleEnum) {
+            let name = entry.type_name.as_str();
+            let d = match name.strip_prefix("std::") {
+                Some(bare) => data.source_nr(STD_SOURCE, bare),
+                None => data.source_nr(crate::data::MAIN_SOURCE, name),
+            };
+            if d != u32::MAX {
+                return data.def(d).known_type();
+            }
+        }
+        stores.name(&entry.type_name)
+    }
+
     /// Read a binding back **from the session store** (not from the replayed body),
     /// rendered own-format.  `None` when the name has no store-resident value (an
     /// unbound name, or a bind the snapshot path declined).
@@ -4810,7 +4825,7 @@ impl ReplSession {
             rec: entry.rec,
             pos: entry.pos,
         };
-        let tp = state.database.name(&entry.type_name);
+        let tp = self.stored_row(&entry);
         let out = Self::render_session_value(&mut state, &entry, &db, tp);
         self.session_store = Some(state.database.take_store(slot));
         out
@@ -5131,7 +5146,7 @@ impl ReplSession {
             rec: entry.rec,
             pos: entry.pos,
         };
-        let tp = state.database.name(&entry.type_name);
+        let tp = self.stored_row(&entry);
         let out = Self::render_session_display(&mut state, &entry, &db, tp);
         self.session_store = Some(state.database.take_store(slot));
         out
@@ -5214,7 +5229,7 @@ impl ReplSession {
     fn env_layout_key(&self) -> Option<u64> {
         let mut roots: Vec<u16> = Vec::new();
         for entry in self.env.values() {
-            let tp = self.parser.database.name(&entry.type_name);
+            let tp = self.stored_row(entry);
             if tp == u16::MAX {
                 // A scalar's type name is not a schema type; it carries no layout.
                 if matches!(entry.shape, SessionShape::Scalar(_)) {

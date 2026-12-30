@@ -2359,29 +2359,34 @@ fn a_hash_session_variable_keeps_its_changes() {
     let _ = fa::remove_file(&path);
 }
 
-/// An enum declared in the session whose record variant shares its name with a stdlib one
-/// (`FileResult.Other`) leaves the stdlib's variant its own type.  A variant's bare name is
-/// the first declared, so a cast that names it reads the stdlib's plain value and is refused
-/// as such — what a file declaring two such enums answers — never a crash in the cast.
+/// `(F-Std)` — an enum declared in the session whose record variant shares its name with a stdlib
+/// one (`FileResult.Other`): the bare name is the session's, as a file's own is there, and the
+/// stdlib's variant keeps its own type behind its enum.
 /// @falsified-at: the variant-type sync looking the name up flat (`def_nr`), which wrote
 ///   `Op`'s type onto `FileResult.Other`: the cast indexed its empty field list and panicked.
 #[test]
 fn a_variant_named_like_a_stdlib_one_leaves_the_stdlib_variant_its_type() {
     let mut s = session();
-    assert!(matches!(
-        s.eval("enum Op { Block { length: integer }, Other { n: integer } }"),
-        Eval::Ran
-    ));
-    let Eval::Error(diags) = s.eval("fn f(e: Op) -> integer { (e as Other?).n ?? -1 }") else {
-        panic!("the cast of a bare variant name the stdlib declared first is not refused");
-    };
-    assert!(
-        diags
-            .iter()
-            .any(|d| d.message.contains("a value of the plain enum 'FileResult'")),
-        "the refusal names another cause: {:?}",
-        diags.iter().map(|d| &d.message).collect::<Vec<_>>()
-    );
+    for line in [
+        "enum Op { Block { length: integer }, Other { n: integer } }",
+        "fn f(e: Op) -> integer { (e as Other?).n ?? -1 }",
+        "r = FileResult.Other",
+    ] {
+        let r = s.eval(line);
+        assert!(matches!(r, Eval::Ran), "`{line}`: {r:?}");
+    }
+    for (read, want) in [
+        ("f(Other { n: 4 })", "4"),
+        ("f(Block { length: 2 })", "-1"),
+        ("r == FileResult.Other", "true"),
+        ("r == FileResult.Ok", "false"),
+    ] {
+        assert_eq!(
+            s.eval_value(read).expect("read evaluates").as_deref(),
+            Some(want),
+            "`{read}`"
+        );
+    }
     assert!(matches!(s.eval("y: Op = Other { n: 6 }"), Eval::Ran));
     assert!(matches!(
         s.eval("assert(match y { Other { n } => n, Block { length } => length } == 6, \"y\")"),
@@ -2571,8 +2576,20 @@ fn a_session_declares_the_names_a_program_may_declare() {
             "o.z",
             "5",
         ),
-        ("enum Format { Aa, Bb }", "o = Format.Bb", "o", "Bb"),
-        ("enum Other { Aa, Bb }", "o = Other.Bb", "o", "Bb"),
+        ("enum Format { Aa, Bb }", "o = Format.Bb", "o", "Format.Bb"),
+        ("enum Other { Aa, Bb }", "o = Other.Bb", "o", "Other.Bb"),
+        (
+            "enum Format { Aa, Bb }",
+            "o = [Format.Bb, Format.Aa]",
+            "o",
+            "[Format.Bb,Format.Aa]",
+        ),
+        (
+            "struct File { z: integer }",
+            "o = [File { z: 5 }]",
+            "o[0]",
+            "File{z:5}",
+        ),
         ("type Format = integer;", "o: Format = 6", "o", "6"),
         ("struct Other<T> { z: T }", "o = Other { z: 7 }", "o.z", "7"),
     ] {
@@ -2586,6 +2603,42 @@ fn a_session_declares_the_names_a_program_may_declare() {
             Some(want),
             "`{read}` after `{declare}`"
         );
+    }
+}
+
+/// `(F-Std)` at a stop: a local is read at its own type, not at the library type of the same name.
+/// Each cell is asked bare, through a member and through an element, and one is written.
+/// @falsified-at: the frame readers finding a value's store type by its NAME
+///   (`Stores::name("File")`): `f` was read with the library `File`'s fields, past its record.
+#[test]
+fn a_stop_reads_a_local_whose_type_has_a_library_name() {
+    let mut s = session();
+    for d in [
+        "struct File { z: integer, w: text }",
+        "enum Format { Aa, Bb }",
+        "struct Holder { f: File, e: Format }",
+        "fn probe(k: integer) -> integer {\n  f = File { z: k + 4, w: \"ww\" };\n  \
+           fs = [File { z: 8, w: \"q\" }, f];\n  e = Format.Bb;\n  \
+           es = [Format.Bb, Format.Aa];\n  h = Holder { f: f, e: e };\n  \
+           k + f.z + len(fs) + len(es) + h.f.z + (if e == Format.Bb { 1 } else { 0 })\n}",
+    ] {
+        assert!(matches!(s.eval(d), Eval::Ran), "def {d:?}");
+    }
+    s.debug_stepping(true);
+    s.add_breakpoint("probe:7");
+    assert!(matches!(s.eval("probe(1)"), Eval::Paused), "paused");
+    for (read, want) in [
+        ("f", "File{z:5,w:\"ww\"}"),
+        ("f.z", "5"),
+        ("fs", "[File{z:8,w:\"q\"},File{z:5,w:\"ww\"}]"),
+        ("fs[0]", "File{z:8,w:\"q\"}"),
+        ("e", "Format.Bb"),
+        ("es", "[Format.Bb,Format.Aa]"),
+        ("es[1]", "Format.Aa"),
+        ("h", "Holder{f:File{z:5,w:\"ww\"},e:Format.Bb}"),
+        ("h.e", "Format.Bb"),
+    ] {
+        assert_eq!(s.debug_eval(read).as_deref(), Some(want), "`{read}`");
     }
 }
 

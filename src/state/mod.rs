@@ -23,6 +23,7 @@ use crate::fxhash::FxHashMap;
 use crate::keys::{DbRef, Str};
 use crate::lexer::Position;
 use crate::log_config::LogConfig;
+use crate::type_schema::StoreTypeOf;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Error, Write};
 use std::sync::Arc;
@@ -5066,7 +5067,7 @@ impl State {
         if !Self::is_heap_type(&tp) {
             return None;
         }
-        let tp_known = self.database.name(&tp.name(data));
+        let tp_known = self.database.noted_type(data, &tp);
         if tp_known == u16::MAX {
             return None;
         }
@@ -5299,7 +5300,7 @@ impl State {
             // the `Text` arm instead.  So this path is a deliberate `None`, never a wrong read.
             Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _) => None,
             Type::Enum(_, false, _) => {
-                let schema = self.database.name(&ret.name(data));
+                let schema = self.database.noted_type(data, ret);
                 if schema == u16::MAX {
                     None
                 } else {
@@ -5867,8 +5868,7 @@ impl State {
             // `Enum.Variant`; take the variant after the last `.`.
             Type::Enum(_, false, _) => {
                 let variant = lit.rsplit('.').next().unwrap_or(lit);
-                let tname = tp.name(data);
-                let tp_known = self.database.name(&tname);
+                let tp_known = self.database.noted_type(data, &tp);
                 if tp_known == u16::MAX {
                     return false;
                 }
@@ -5940,7 +5940,7 @@ impl State {
         if db.rec == 0 {
             return None; // null struct
         }
-        let mut tp_known = self.database.name(&tp.name(data));
+        let mut tp_known = self.database.noted_type(data, &tp);
         let mut rec = db.rec;
         let mut off = db.pos;
         for (i, field) in fields.iter().enumerate() {
@@ -6044,7 +6044,7 @@ impl State {
         if !matches!(tp, crate::data::Type::Vector(_, _)) {
             return None;
         }
-        let vec_tp = self.database.name(&tp.name(data));
+        let vec_tp = self.database.noted_type(data, &tp);
         let elem_tp = self.database.content(vec_tp);
         let stride = u32::from(self.database.size(elem_tp));
         if stride == 0 {
@@ -7133,8 +7133,7 @@ impl State {
             // Heap value backed by a `DbRef` in the slot: struct, vector,
             // struct-enum variant → `show_loft` renders its own-format literal.
             Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _) => {
-                let tname = tp.name(data);
-                let tp_known = self.database.name(&tname);
+                let tp_known = self.database.noted_type(data, tp);
                 if tp_known == u16::MAX {
                     return format!("<{}>", tp.source_name(data));
                 }
@@ -7152,13 +7151,16 @@ impl State {
             }
             // Simple enum: an inline 1-based discriminant byte → `Enum.Variant`.
             Type::Enum(_, false, _) => {
-                let tname = tp.name(data);
-                let tp_known = self.database.name(&tname);
+                let tp_known = self.database.noted_type(data, tp);
                 let disc = self.database.store(&self.stack_cur).read::<u8>(rec, at);
                 if tp_known == u16::MAX || Stores::enum_is_null(disc) {
                     "null".to_string()
                 } else {
-                    format!("{tname}.{}", self.database.enum_val(tp_known, disc))
+                    format!(
+                        "{}.{}",
+                        tp.name(data),
+                        self.database.enum_val(tp_known, disc)
+                    )
                 }
             }
             // `@FR-L-Null` — absence is a SENTINEL inside the slot's own bytes, never an
