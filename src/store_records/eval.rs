@@ -2505,7 +2505,9 @@ impl Run<'_> {
     /// value across it (`shapes.rs`, the value register).
     pub(super) fn statement_like(&self, op: &Value) -> bool {
         match op.unspan() {
-            Value::Set(..) | Value::Insert(_) | Value::Line(_) => true,
+            Value::Set(..) | Value::Line(_) => true,
+            // An arm that ends in a value of its own (`{ __lift_1 = f(…); __lift_1 }`) answers it.
+            Value::Insert(ops) => ops.last().is_none_or(|last| self.statement_like(last)),
             Value::Call(..) => self.is_void_call(op) || self.is_void_release(op),
             Value::If(_, t, e) => {
                 self.is_void_release(op)

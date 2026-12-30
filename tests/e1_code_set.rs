@@ -198,7 +198,7 @@ const CODES: &[(&str, &str)] = &[
     // test, which is never null: the precedence trap, refused whatever the default's type.
     (
         "coalesce-of-a-test",
-        "fn main() { k = 3; print(\"{k == 1 ?? 5}\"); }",
+        "fn main() { k = 3; print(\"{k == 1 ?? false}\"); }",
     ),
     // `@FR-E-NullArg` — an ordering with a `τ?` operand: a null orders below every value.
     (
@@ -286,12 +286,7 @@ const CODES: &[(&str, &str)] = &[
          fn main() { s = S { a: 1 }; if s.a == null { print(\"n\") } }",
     ),
     (
-        "redundant-null-negation",
-        "struct S { a: u8 }\n\
-         fn main() { s = S { a: 1 }; if !s.a { print(\"n\") } }",
-    ),
-    (
-        "constant-condition",
+        "test-not-written",
         "fn main() { v: vector<integer> = [1]; if v { print(\"x\") } }",
     ),
     (

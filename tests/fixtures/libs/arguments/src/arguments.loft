@@ -203,7 +203,7 @@ pub fn get(self: Args, name: text) -> text {
 }
 
 pub fn ok(self: Args) -> boolean {
-  !self.err || len(self.err) == 0
+  self.err == null || len(self.err) == 0
 }
 
 pub fn error_msg(self: Args) -> text {
@@ -215,7 +215,7 @@ pub fn help(self: Args) -> text {
   h += "\nUsage: " + self.name + " [OPTIONS] [ARGS]\n\nOptions:\n";
   for hp in self.options {
     h += "  ";
-    if !hp.short_name || len(hp.short_name) == 0 {
+    if hp.short_name == null || len(hp.short_name) == 0 {
       h += "    ";
     } else {
       h += "-" + hp.short_name + ", ";

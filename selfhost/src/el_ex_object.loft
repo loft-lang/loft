@@ -50,7 +50,6 @@ use el_ex_generic;
 use el_ex_bind;
 use el_ex_closure;
 use el_ex_copy;
-use el_ex_deliver;
 use el_ex_null;
 use el_ex_tuple;
 use el_ex_vector;

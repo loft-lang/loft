@@ -12,6 +12,29 @@ Merge `tuxedo-merger` before you offer.  Then run the quick checks: `scripts/ir_
 --check-ratchet`, `scripts/pr_checks.py`, and a lifetime scan of the new cells.  Strike the rows below that your offer
 cures.
 
+**Issue #3575: a comprehension into a narrow list is never refused (owner, @C127).**  A value that does not fit takes the
+type's default, or null where the type has one.  Take the refusal out of both halves, and set P7-Q16, the changelog, the
+cells and the rule text to that.  So `[for i in 0..2 { n + i }]` with `n = 300` into a `vector<u8>` answers `[0,0]`, which
+is right.  What is wrong, and is the work:
+
+| Program, with `n = 300` | Answers | By the rule |
+|---|---|---|
+| `vector<i8>` from `n + i` | `[-128,-128]` | `[0,0]` |
+| `vector<u32>` from `i - 5` | the two numbers plus 2³² | `[0,0]`, (I-Narrow-U32) |
+| `vector<i32>` from `n * n * n * n + i` | the low 32 bits | null, what an `i32` element answers for `+=` (C127's `templates()` row) |
+| `vector<u8>` from `(n + i) ?? 7` | `[0,0]` | `[7,7]` |
+| `vector<u8?>` from `n + i` | `[null,null]` | right |
+
+- A `limit(lo, hi)` type takes zero where its range holds it, else the bound nearest zero.  The same in every place the
+  issue names: a field, a write to a field, `+=`, an argument, a returned value.
+- It says so as `x += 10` does on a `u8`: the advice `narrow-fallback` and the `range_defaulted` line, from the code that
+  gives them now.  An `else` behind the store runs.
+- **A loop over constant bounds proves its variable** in `int_range` (`src/parser/store_check.rs`), so `0..10` gives no
+  advice, and `v += [i]` and `x: u8 = i` in such a loop are taken.  A cut of its own, after the values.
+- The refusals of `x: u8 = n`, `[n]` and `v[0] = n` stay as they are: C127 asks the author there.
+
+Offer #3517, #3518 and #3519 without waiting for this.  Then #3171, which stands first.
+
 | Order | Work | Done when |
 |---|---|---|
 | first, one of the oldest | **#3171**, one of the oldest, a design first: a function that answers a part of its argument hands up a copy, so a walk over a nested value costs the square of its depth. The meaning stays, the answer is the caller's own; the question is when the compiler may leave the copy out, because the caller only reads the answer and drops it. #3147 and #3165 changed that place, so measure again on the base. No run-time test and no counter may decide it, and the plain spelling is the one to make fast | on the issue: the rule in a few lines, what each side must know at compile time, two or three small programs that would break a wrong rule, and what it wins in the walk of the issue. Build it only after that is read **The design stands on the issue** and waits to be read; nothing is built. |

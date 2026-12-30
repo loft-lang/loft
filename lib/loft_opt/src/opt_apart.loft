@@ -10,10 +10,10 @@
 use ir;
 use binds;
 use loop_shape;
+use ir_wrapper;
 use own;
 use opt_facts;
 use opt_non_sentinel;
-use opt_split_table;
 use opt_writes;
 
 // How a mention is used: an operand that is no read, a discarded value, a vector read, an
@@ -177,18 +177,9 @@ fn mention(b: ir::Bundle, s: Walk, x: integer, ctx: integer) {
 // The operator a call is: a one-operator standard wrapper over its first parameter names
 // that operator.
 fn op_name(b: ir::Bundle, d: integer) -> text {
-  operands: vector<ir::Node> = [];
-  op = opt_split_table::one_op_wrapper(b, d, operands);
-  if op >= 0 && len(operands) > 0 && loop_shape::unspan(operands[0]) == NdVar { n: 0 } {
-    again = false;
-    for o in operands {
-      if o#index > 0 && loop_shape::unspan(o) == NdVar { n: 0 } {
-        again = true;
-      }
-    }
-    if !again {
-      return def_name(b, op);
-    }
+  op = ir_wrapper::first_arg_wrapper(b, d);
+  if op >= 0 {
+    return def_name(b, op);
   }
   def_name(b, d)
 }

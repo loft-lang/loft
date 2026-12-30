@@ -21,7 +21,7 @@ use el_types;
 use el_ex_copy;
 use el_ex_null;
 use el_ex_if;
-use el_ex_deliver;
+use el_ex_deliver_arms;
 use el_trace;
 use el_length;
 use el_ex_base;
@@ -360,7 +360,7 @@ fn classify_site(e: el::El, vars: el_vars::Vars, code: ir::Node, ls: vector<inte
   // own destination (@PLN160).
   bv = buffer_attr(e);
   buf_v = buf_var_of(e, vars, ctx, bv);
-  copied: vector<integer> = [for c in ls if (el_ex_copy::views_an_argument(vars, c) && !el_ex_deliver::marked_vector_borrow(vars, c) && bv >= 0 && buf_v != c) || jo_delivered(e, vars, c, ctx) { c }];
+  copied: vector<integer> = [for c in ls if (el_ex_copy::views_an_argument(vars, c) && !el_ex_deliver_arms::marked_vector_borrow(vars, c) && bv >= 0 && buf_v != c) || jo_delivered(e, vars, c, ctx) { c }];
   at = 0;
   #ends "at advances one per round, and a var enters expanded at most once (expanded.contains guards the push)"
   while at < len(expanded) {
@@ -550,7 +550,7 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
     bound_to_branch(code, v) || call_rebound_nested(e, vars, code, v, false) || bound_from_fresh_call(e, vars, code, v) || rebound_reading_itself(e, code, v)
   }));
   views_local = vector_ret && (el_ex_copy::views_a_local(vars, v) || defined_by_projection(e, vars, code, ctx, v, n));
-  views_argument = el_ex_copy::views_an_argument(vars, v) && !el_ex_deliver::marked_vector_borrow(vars, v) && !copy_bind;
+  views_argument = el_ex_copy::views_an_argument(vars, v) && !el_ex_deliver_arms::marked_vector_borrow(vars, v) && !copy_bind;
   literal_backing = starts_with(ln, "__vdb_");
   vt = el_types::base(el_vars::tp(vars, v));
   // A candidate of another type than the return's is no buffer for it: a vector renamed onto a
@@ -1484,7 +1484,7 @@ fn jo_delivered(e: el::El, vars: el_vars::Vars, v: integer, ctx: Ctx) -> boolean
     return false;
   }
   bv = buf_var_of(e, vars, ctx, ba);
-  v != bv && el_ex_deliver::marked_vector_borrow(vars, v)
+  v != bv && el_ex_deliver_arms::marked_vector_borrow(vars, v)
 }
 
 // The record definition a heap type names (a variant's is its enum's), or -1.

@@ -1322,7 +1322,9 @@ fn pair_literal_buffers(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, l
       },
       _ => {}
     }
-    if pb < 0 {
+    // Where the adopter's own free declines on this buffer (`witness_buffer`), what it leaves is the
+    // buffer's to release, and this free stays as it is.
+    if pb < 0 || scope_fn::has(scope_scan::list_of(s.witness_buffer, pw), pb) {
       i += 1;
       continue;
     }

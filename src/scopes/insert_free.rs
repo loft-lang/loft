@@ -539,7 +539,7 @@ impl Scopes<'_> {
                                     trailing_frees.iter().chain(free.iter()).collect();
                                 for arm in &mut sunk {
                                     handed_up |= hand_up_unreleased_locals(
-                                        arm, tmp, &pending, self.d_nr, function, data,
+                                        arm, tmp, &ls, &pending, self.d_nr, function, data,
                                     );
                                 }
                                 ls.extend(sunk);
@@ -597,10 +597,33 @@ impl Scopes<'_> {
                         }
                         ret_frees.push(v.clone());
                     }
-                    // A local an arm hands up may hold what one of these releases: a buffer an arm
-                    // of its own bind was built in.
-                    if handed_up && let Some(tmp) = hoist_tmp {
-                        self.guard_on_returned(&mut ret_frees, tmp, o, function, data);
+                    // A local an arm hands up may hold what one of these releases: the arm takes the
+                    // store out of it, so the release stays plain.  `LOFT_NO_ARM_TAKES=1` leaves it in.
+                    if handed_up
+                        && !crate::keys::env_set("LOFT_NO_ARM_TAKES")
+                        && let Some(tmp) = hoist_tmp
+                    {
+                        let released: Vec<u16> = ret_frees
+                            .iter()
+                            .filter_map(|op| scope_free_op_var(op, data))
+                            .collect();
+                        let taken = super::arm_takes::take_in_arms(
+                            &mut ls, tmp, &released, self.d_nr, function, data,
+                        );
+                        self.handed_out.extend(taken.handed);
+                        for held in taken.held {
+                            self.var_scope.insert(held, self.scope);
+                        }
+                        if !taken.undecided.is_empty() {
+                            super::free_vars::guard_on_returned(
+                                &mut ret_frees,
+                                tmp,
+                                true,
+                                function,
+                                data,
+                                &|w| taken.undecided.contains(&w),
+                            );
+                        }
                     }
                     // @PLN35 sub-class B — a NON-hoistable `&text` (RefVar-text) tail whose `If`
                     // arm ALLOCATES a sibling store: the frees can't run before the return (they
@@ -680,12 +703,14 @@ pub(super) fn expr_ends_in_return(expr: &Value) -> bool {
 fn hand_up_unreleased_locals(
     node: &mut Value,
     tmp: u16,
+    ahead: &[Value],
     pending: &[&Value],
     d_nr: u32,
     function: &Function,
     data: &Data,
 ) -> bool {
-    let each = |n: &mut Value| hand_up_unreleased_locals(n, tmp, pending, d_nr, function, data);
+    let each =
+        |n: &mut Value| hand_up_unreleased_locals(n, tmp, ahead, pending, d_nr, function, data);
     match node {
         Value::Span(b) => each(&mut b.1),
         Value::If(_, t, f) => {
@@ -696,7 +721,8 @@ fn hand_up_unreleased_locals(
         Value::Insert(ops) => ops.iter_mut().map(each).filter(|up| *up).count() > 0,
         Value::Set(t, inner) if *t == tmp => {
             if let Value::Var(x) = inner.unspan()
-                && left_to_the_return(*x, pending, d_nr, function, data)
+                && (left_to_the_return(*x, pending, d_nr, function, data)
+                    || chosen_is_left_to_the_return(*x, ahead, pending, d_nr, function, data))
             {
                 **inner = Value::Call(data.def_nr("OpRefAlias"), vec![Value::Var(*x)]);
                 return true;
@@ -707,6 +733,31 @@ fn hand_up_unreleased_locals(
     }
 }
 
+/// Is `x` a temp that only names whole locals of this frame, one of which no free of this exit
+/// releases?  The arm that chose a parameter copied it into such a local, and the copy is the
+/// return's to hand up; what the other arms name and this exit releases, those arms take out.
+/// `LOFT_NO_CHOSEN_HAND_UP=1` answers no, and the return copies the copy.
+fn chosen_is_left_to_the_return(
+    x: u16,
+    ahead: &[Value],
+    pending: &[&Value],
+    d_nr: u32,
+    function: &Function,
+    data: &Data,
+) -> bool {
+    if crate::keys::env_set("LOFT_NO_CHOSEN_HAND_UP") {
+        return false;
+    }
+    let Some(names) = super::arm_takes::chosen_names(ahead, x, data) else {
+        return false;
+    };
+    function.is_skip_free(x)
+        && names.iter().any(|&n| !is_released(n, pending, data))
+        && names.iter().all(|&n| {
+            is_released(n, pending, data) || left_to_the_return(n, pending, d_nr, function, data)
+        })
+}
+
 /// Does no free in `pending` release `x` or a local it views, and is none of them the caller's?
 fn left_to_the_return(
     x: u16,
@@ -715,7 +766,6 @@ fn left_to_the_return(
     function: &Function,
     data: &Data,
 ) -> bool {
-    let (free, free_if) = (data.def_nr("OpFreeRef"), data.def_nr("OpFreeRefIfDistinct"));
     let mut named = vec![x];
     let mut i = 0;
     while let Some(&n) = named.get(i) {
@@ -728,9 +778,7 @@ fn left_to_the_return(
             )
             || (function.is_argument(n)
                 && !crate::bind_lowering::is_promoted_return_buffer(data, d_nr, function, n))
-            || pending
-                .iter()
-                .any(|op| super::free_vars::names_free_of(op, n, free, free_if))
+            || is_released(n, pending, data)
         {
             return false;
         }
@@ -741,4 +789,12 @@ fn left_to_the_return(
         }
     }
     true
+}
+
+/// Does a free in `pending` name `v`?
+fn is_released(v: u16, pending: &[&Value], data: &Data) -> bool {
+    let (free, free_if) = (data.def_nr("OpFreeRef"), data.def_nr("OpFreeRefIfDistinct"));
+    pending
+        .iter()
+        .any(|op| super::free_vars::names_free_of(op, v, free, free_if))
 }

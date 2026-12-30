@@ -245,8 +245,7 @@ impl Type {
 
     /// @FR-N-Store, (E-Truthy-1) — can a value read from a NON-nullable slot of this type be
     /// null?  The one home for the question every "this is never null" lint asks
-    /// (`redundant-null-negation`, `redundant-null-check`, `redundant-coalesce`,
-    /// `redundant-default-fallback`, `constant-condition`).
+    /// (`redundant-null-check`, `redundant-coalesce`, `redundant-default-fallback`).
     ///
     /// Yes for every kind that spells absence IN BAND — a wide integer, `boolean`, `float`,
     /// `single`, `character`, `text` and an enum: `(N-Store)` lets a null into such a slot with

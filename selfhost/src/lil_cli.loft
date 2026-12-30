@@ -1261,6 +1261,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     } else if pf.status == 2 {
       return pf.err_code;
     }
+    // The whole build answers now, saying again nothing that is said (`@FR-F-Package`).
     warned = no_warnings || pf.warned;
   }
   if !used_per_file {

@@ -946,7 +946,7 @@ fn n8_no_empty_pre_eval_binding() {
     code!(
         "struct Data { num: integer, values: vector<integer> }
 fn add(r: &Data = null, val: integer) {
-    if !r { r = Data { num: 0 }; }
+    if r == null { r = Data { num: 0 }; }
     r.num += val;
     r.values += [val];
 }"

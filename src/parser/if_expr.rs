@@ -1,5 +1,6 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): `if` as an expression
 
 //! `if` as an expression: parsing one with an expected type, the warning for a condition that is
 //! always the same, and the direct null tests a branch reads.
@@ -196,131 +197,6 @@ impl Parser {
         true
     }
 
-    /// @PLN25 DN3 fault-op — read a non-zero divisor proof out of a parsed `if` condition.
-    /// Returns the var slot proven non-zero in the THEN branch by `if v != 0` (`v` on either
-    /// side of a `0` literal). Only `!= 0` narrows (the else of `if v == 0` is a later slice).
-    /// @PLN25 DN3 fault-op — read a "divisor `v` is non-zero" proof from an `if` condition, with
-    /// the branch it holds in: `v != 0` proves it in the THEN branch (`Some((v, true))`); `v == 0`
-    /// proves it in the ELSE branch (`Some((v, false))`) — the common `if b == 0 { … } else { a / b }`
-    /// safe-division idiom. Mirrors `narrowing_from_condition`'s then/else convention.
-    /// `@FR-E-Truthy-1` — a truthiness position whose subject cannot be absent is CONSTANT.
-    ///
-    /// `LOFT.md` § Conversions states the language's rule — *"`false` and null are falsy;
-    /// an `integer` holding its null, `i64::MIN`, is falsy; every other value is truthy"* — and the formal `(E-Truthy)`
-    /// records only the `null` half.  The behaviour is documented and is NOT changing here: the
-    /// silence at the call site was the defect, because the shape reads to a programmer as a
-    /// test.  What is constant is a HEAP value that cannot be absent: `if v` on a non-optional
-    /// `vector` or `text` always runs its THEN branch.
-    ///
-    /// `warning` rather than `advice` by the diagnostic tiers' split — ignoring it can produce a wrong
-    /// RESULT, and did: `if !d { return -1; } … a / d` divides by zero because that guard never
-    /// fires, which is what reverted the divisor family's truthy arm within the hour of its
-    /// being written.
-    ///
-    /// Quiet on a NULLABLE subject, which is the cell that keeps this honest: `if x` on an
-    /// `integer?` is a genuine presence test (measured — an absent one takes the ELSE branch),
-    /// and is exactly what `(E-Truthy)` licenses.  Read through `Type::peel_optional`, the
-    /// `@FR-N-Shape` home, because a bare `matches!(tp, Type::Optional(_))` is what
-    /// `ir_walker_audit.py optional` counts as an OPAQUE site.
-    fn warn_constant_condition(
-        &mut self,
-        tp: &Type,
-        code: &Value,
-        at: &crate::lexer::Position,
-        kw: &str,
-    ) {
-        // Pass 1 parses every body a second time, so an unguarded report lands twice — measured
-        // exactly 2x on every cell before this line existed.
-        if self.first_pass || !crate::keys::constant_condition_enabled() {
-            return;
-        }
-        // Two spellings of a vector VALUE reach here typed as something else, and are the same
-        // constant (loft#1919, loft#1922): a vector slice, typed as the iterator it is lowered
-        // from until `convert_condition` materialises it (`(Slice-Value)`: a FRESH vector),
-        // and an untyped `[]`, whose element type is unknown.
-        let slice_tp;
-        let tp = if Self::is_untyped_empty_literal(code, tp) {
-            slice_tp = Type::Vector(Box::new(Type::Unknown(0)), crate::data::Deps::none());
-            &slice_tp
-        } else if let Type::Iterator(elm, ..) = tp.base()
-            && Self::slice_shaped(code)
-        {
-            slice_tp = Type::Vector(elm.clone(), crate::data::Deps::none());
-            &slice_tp
-        } else {
-            tp
-        };
-        let (base, nullable) = tp.peel_optional();
-        if nullable {
-            return;
-        }
-        // An ALLOW-list of concrete types, not a deny-list of the ones to skip.  The gate is
-        // deliberately this way round: a type missing from it costs the LINT, never a false
-        // report — the same trade `src/opt/hoist.rs` makes, and the opposite of the
-        // drifted mutation deny-lists once made.  Measured why: a deny-list
-        // fired on `if got != want` inside the stdlib's own generics, where a comparison on a
-        // BOUND type variable types as `AssertValue` rather than `boolean` at parse time — 32
-        // false reports on an empty program, and a user generic is the same shape.  A type
-        // variable is a `Reference` to its def, so there is no variant to exclude by name.
-        // HEAP kinds only, and the exclusion is measured rather than cautious.  A SCALAR's
-        // absent value is IN-BAND and reachable from a non-optional declaration — `LOFT.md`
-        // § Conversions: *"an `integer` holding its null, `i64::MIN`, is falsy"* — so `if d` on a plain `integer` is a
-        // genuine two-state test, not a constant: measured on both backends, an `integer`
-        // holding `i64::MIN` takes the ELSE branch.  A heap value has no such in-band value;
-        // it is falsy exactly when it is null (`heap-value-as-a-condition.loft`), and a
-        // NON-optional one cannot be, so the condition really is constant.
-        //
-        // The scalar case is not un-linted, it is someone else's: `!x` on a scalar whose
-        // declaration gave the sentinel up is `redundant-null-negation`, which reads
-        // `IntegerSpec::non_null_reads_null` — the same question asked where the answer is
-        // known.  Adding a type list here that re-answered it would be a second decoder.
-        //
-        // `text` is not on the list: its absence is in band too (`Type::non_null_slot_reads_null`
-        // answers yes), so a `text` local, field or argument that `(N-Store)` let a null into
-        // takes the ELSE branch of `if t`, and calling that condition constant was false.
-        if !matches!(
-            base,
-            Type::Vector(_, _) | Type::Hash(_, _, _) | Type::Sorted(_, _, _) | Type::Index(_, _, _)
-        ) {
-            return;
-        }
-        let shown = match base {
-            Type::Vector(elm, _) if elm.is_unknown() => "vector".to_string(),
-            _ => base.source_name(&self.data),
-        };
-        diagnostic_at!(
-            self.lexer,
-            at,
-            Level::Warning,
-            code = "constant-condition",
-            "a non-null `{shown}` is always true in a `{kw}` condition — a heap value is falsy \
-             only when absent, and this one cannot be"
-        );
-        self.lexer.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: "compare explicitly — `if d != 0`, `if len(v) > 0`, `if s != \"\"`".to_string(),
-            condition: Some(
-                "a value of this type has no `false` state, so the branch it guards always runs"
-                    .to_string(),
-            ),
-            edit: None,
-            concept: "truthiness",
-            concept_ref: "@F12",
-        });
-        self.lexer.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: "for a PRESENCE test the value must be nullable (`d: integer?`)".to_string(),
-            condition: Some(
-                "`(E-Truthy)` reads an absent value as false, which is the two-state test this \
-                 spelling looks like"
-                    .to_string(),
-            ),
-            edit: None,
-            concept: "truthiness",
-            concept_ref: "@F12",
-        });
-    }
-
     pub(crate) fn parse_if(&mut self, code: &mut Value) -> Type {
         // `@FR-F-Block` — take statement position from the caller and CLEAR it, so a value-`if`
         // nested inside a statement one (`if c { v = if d { 1 } else { 2 } }`) does not
@@ -369,11 +245,10 @@ impl Parser {
         let cond_fact = std::mem::take(&mut self.operand_fact);
         self.check_subject(&cond_fact, "branching on it"); // @PLN187
         self.in_control_head = outer_head;
-        self.warn_constant_condition(&tp, &test, &cond_at, "if");
         // @PLN152 step 5 — the condition is complete, so the fused-fit window closes here:
         // the arms below, and an `else if` chain's own conditions, are past the pair.
         self.fit_in_condition = false;
-        self.convert_condition_at(&mut test, &tp, Some(&cond_at));
+        self.convert_condition_at(&mut test, &tp, "`if`", Some(&cond_at));
         let neg_captures = std::mem::take(&mut self.is_neg_captures);
         let mut neg_bindings = std::mem::take(&mut self.is_neg_capture_bindings);
         let neg_pos = self.is_neg_capture_pos.take();

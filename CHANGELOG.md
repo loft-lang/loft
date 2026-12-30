@@ -27,6 +27,13 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**Only a value whose type has a `?` is a test by itself.**  `if n`, `!n`, `while len(v)` and a number, text, list or record
+stored where a `boolean` is declared asked whether the value was *there*, not what it held, so `if n` was true for `0`.
+With a `?` in its type (`n: integer?`) a value still answers that question.  Any other is refused, and the message writes
+the test out: *"`if` needs a `boolean`, and this is a value of type `integer`, … write the test: `n != 0`"*.  Write
+`n != 0`, `s != ""`, `len(v) > 0`, `r != null`, or `.ok()` for the answer of a file operation.  The two hints that
+warned of such a test, `constant-condition` and `redundant-null-negation`, are gone with it (loft#3225).
+
 **The name of a type is not a value.**  `x = Point`, `area(Shape)` and `return Color` compiled, and the name stood for
 `null`, so a forgotten `{ … }` or variant showed only much later.  All are refused now: *"`Point` is a type, not a
 value — `Point { … }` makes one"*.  Write the value that was meant, or `null` (loft#3456).
@@ -1229,6 +1236,11 @@ real reason (loft#3595), and a program with a function the C backend refuses cou
 **A library file keeps its warnings after you edit it.**  In a program without a `loft.toml`, the build after an edit of
 a file it imports said none of that file's warnings, and neither did any later `--native` run (loft#3590).
 
+**A bracket too many in a `match` no longer hangs the compiler.**  `match n { 1 => 2 ] }` took
+memory until none was left; it is refused at the bracket now.  And `x = [null]`, a list of only
+`null` without a type, was refused with *"Expect token ;"*; the message now asks for the type, as in
+`x: vector<integer?> = [null]` (loft#3596).
+
 **A program that uses `engine_host` builds as a page.**  `loft --html` refused it and called the
 wasm toolchain incomplete.  `run_local` and `run_client` now run in a page as they do on a native
 seat, with `client_send`, `post` and `http_fetch`; a program that listens is told that a page cannot
@@ -1427,6 +1439,12 @@ cur.kids[0]! } else { … }` left a record for each step after the first in a co
 **A record a call hands back, with a default behind it, is released once.**  `r = ident(V { x: 1 }) ?? V { x: 9 }`,
 where `ident` answers its argument, stopped the program with a store freed twice, and so did the method form
 `V { x: 1 }.me() ?? …`.  2026.12.0 was right (loft#3538).
+
+**A returned choice with a default releases each record once.**  Inside a `for` loop, `return (if c {
+ident(V { … }) } else { V { … } }) ?? p` stopped the program with "a store was freed twice" where `ident`
+hands its argument back, and left one record behind where the arm made the record (loft#3588).  With a
+parameter in an arm and a call in the default, `return (if c { made(i) } else { p }) ?? ident(V { … })`,
+every call left one behind, in a loop or out of it.
 
 **A list read out of a default is answered as a copy.**  `return (may(k) ?? mk(7)).l;`, and the same as the
 last expression or given to a name that had a list already, answered a view of a record that was released

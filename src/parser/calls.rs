@@ -1280,7 +1280,7 @@ impl Parser {
         let mut inner = code.clone();
         for (tmp, base) in checks.iter().rev() {
             let mut is_not_null = Value::Var(*tmp);
-            self.convert(&mut is_not_null, base, &Type::Boolean);
+            self.convert_admitting(&mut is_not_null, base, &Type::Boolean);
             let null_arm = self.null(ret_base);
             inner = crate::data::v_if(is_not_null, inner, null_arm);
         }

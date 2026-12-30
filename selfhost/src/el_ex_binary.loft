@@ -58,7 +58,7 @@ use el_compare;
 use el_ex_tuple;
 use el_ex_call;
 use el_ex_slot;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 
 // The binary-operator site of `Parser::parse_operators` for a builtin comparison or arithmetic:
 // `a > b` resolves as `b < a` and `a >= b` as `b <= a` (the operands swapped, in that order);
@@ -700,7 +700,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   }
   vars.coalesce_is_bind = is_bind_coalesce || (e.first_pass && vars.bind_rhs && (coalesce_ends(e, vars.expect_node, l) || coalesce_ends(e, vars.copy_into, l)));
   vars.coalesce_past = el::past_node(e, r);
-  cw = el_ex_null::coalesce_with(e, vars, x, d);
+  cw = el_ex_null::coalesce_with(e, vars, x, d, el_ex_null::node_start(e, r));
   if warned_diag >= 0 && warned_diag < len(e.diags.entries) {
     ncc_v = match el_ir::unspan(cw.code) {
       NdBlock { block } => if len(block) > 0 && block[0].name == "ncc" && len(block[0].operators) > 0 {
@@ -868,7 +868,7 @@ fn coalesce_ends(e: el::El, n: integer, l: integer) -> boolean {
   }
   match e.p.nodes[n] {
     SBin { op, l: left } => op == "??" && left == l,
-    SBlock => coalesce_ends(e, el_ex_deliver::tail_syntax(e, n), l),
+    SBlock => coalesce_ends(e, el_ex_deliver_syntax::tail_syntax(e, n), l),
     SParen { e: inner } => coalesce_ends(e, inner ?? -1, l),
     _ => arm_ends_in_coalesce(e, n, l)
   }

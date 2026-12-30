@@ -7,6 +7,7 @@
 // returns to the position past the code it was given.
 
 use ir;
+use binds;
 use show;
 use state;
 use fill;

@@ -27,5 +27,5 @@ fn main() {
   assert(f26(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, k) == 26, "computed z");
   // an index past the end is null, and so is the sum
   r = f26(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, vals[5]);
-  assert(!r, "a null z answers null");
+  assert(r == null, "a null z answers null");
 }

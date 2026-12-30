@@ -137,7 +137,9 @@ fn breakpoint_fires_without_arithmetic() {
 #[test]
 fn breakable_lines_cover_non_arithmetic_lines() {
     let mut p = repl();
-    match p.parse_statement("fn f(n: integer) -> integer {\n  m = n;\n  if m { 1 } else { 0 }\n}") {
+    match p
+        .parse_statement("fn f(n: integer) -> integer {\n  m = n;\n  if m != 0 { 1 } else { 0 }\n}")
+    {
         ParseResult::Ready { .. } => {}
         other => panic!("def failed: {other:?}"),
     }
@@ -145,7 +147,7 @@ fn breakable_lines_cover_non_arithmetic_lines() {
     loft::scopes::check(&mut p.data, &mut p.database);
     compile::byte_code(&mut state, &mut p.data);
     let d = p.data.def_nr("n_f");
-    // Line 2 (`m = n;`, no arithmetic) and line 3 (`if m {...}`, no arithmetic) are
+    // Line 2 (`m = n;`, no arithmetic) and line 3 (`if m != 0 {...}`, no arithmetic) are
     // both breakable — neither has a fault-prone operator.
     assert!(
         state.set_breakpoint_fn_line(d, 2, &p.data).is_some(),
