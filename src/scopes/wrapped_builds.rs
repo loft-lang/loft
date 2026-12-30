@@ -48,15 +48,18 @@ fn taken_params(data: &Data, g: u32) -> Vec<usize> {
 /// holds it more than one deep.  Runs ahead of the choice of a moved variant.
 /// `LOFT_NO_NAMED_BUILT_ARGUMENT=1` leaves it unnamed.
 pub(crate) fn name_built_arguments(data: &mut Data, d_nr: u32) {
-    fn built(n: &Value, data: &Data, nested: bool, out: &mut HashSet<usize>) {
+    fn built(n: &Value, data: &Data, vars: &Function, nested: bool, out: &mut HashSet<usize>) {
         // A call through a value takes over the closure it is handed (`variants::by_value`).
-        if let Some(Value::CallRef(_, args)) = crate::variants::by_value::called(n) {
+        if let Some(Value::CallRef(w, args)) = crate::variants::by_value::called(n) {
+            if crate::variants::by_value::taken_through(vars, *w) == 0 {
+                return;
+            }
             for a in args {
                 match a.unspan() {
                     Value::Block(b) if b.name == "fn_ref_with_closure" => {
                         out.insert(std::ptr::from_ref(&**b) as usize);
                     }
-                    inner => built(inner, data, nested, out),
+                    inner => built(inner, data, vars, nested, out),
                 }
             }
             return;
@@ -72,17 +75,17 @@ pub(crate) fn name_built_arguments(data: &mut Data, d_nr: u32) {
                         out.insert(std::ptr::from_ref(&**b) as usize);
                     }
                 }
-                inner => built(inner, data, nested, out),
+                inner => built(inner, data, vars, nested, out),
             }
         }
     }
-    fn bound(n: &Value, looped: bool, data: &Data, out: &mut HashSet<usize>) {
+    fn bound(n: &Value, looped: bool, data: &Data, vars: &Function, out: &mut HashSet<usize>) {
         let n = n.unspan();
         let looped = looped || matches!(n, Value::Loop(_));
         if looped && let Value::Set(_, rhs) = n {
-            built(rhs, data, false, out);
+            built(rhs, data, vars, false, out);
         }
-        n.for_each_child(&mut |c| bound(c, looped, data, out));
+        n.for_each_child(&mut |c| bound(c, looped, data, vars, out));
     }
     let def = data.def(d_nr);
     if crate::env_once!(crate::keys::env_set("LOFT_NO_NAMED_BUILT_ARGUMENT"))
@@ -96,11 +99,11 @@ pub(crate) fn name_built_arguments(data: &mut Data, d_nr: u32) {
     let mut leaves: HashSet<usize> = HashSet::default();
     if matches!(def.returned().base(), Type::Function(..)) {
         super::any_exit(&def.code, &mut |e| {
-            built(e, data, true, &mut leaves);
+            built(e, data, &def.variables, true, &mut leaves);
             false
         });
     }
-    bound(&def.code, false, data, &mut leaves);
+    bound(&def.code, false, data, &def.variables, &mut leaves);
     if !leaves.is_empty() {
         let def = &mut data.definitions[d_nr as usize];
         lists(&mut def.code, true, &leaves, &mut def.variables);

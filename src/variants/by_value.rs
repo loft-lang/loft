@@ -16,6 +16,7 @@
 use super::{LET_GO, SiteCx, is_fn_ref, owns_store};
 use crate::data::{Data, Type, Value, v_block};
 use crate::fxhash::FxHashMap as HashMap;
+use crate::variables::Function;
 
 /// The block around an argument a call through a function value hands over.
 pub(crate) const HANDED: &str = "handed_closure";
@@ -40,14 +41,29 @@ pub(crate) fn handed_local(a: &Value) -> Option<u16> {
     }
 }
 
+/// @PLN249 — may a value `caller` calls name a function of another file, in a build that writes
+/// each file's unit apart?  An owning version is written beside its function's body
+/// (`variants::in_reach`), and a unit compiled apart cannot know that this call wants one: the
+/// per-file build is refused, and the whole build answers.
+pub(crate) fn beyond_reach(data: &Data, caller: u32) -> bool {
+    data.per_file
+        && (0..data.definitions()).any(|f| {
+            matches!(data.def(f).def_type, crate::data::DefType::Function)
+                && !super::in_reach(data, caller, f)
+        })
+}
+
+/// The locals whose closures the call `n` through a value hands over.
+pub(crate) fn handed_locals(n: &Value) -> Vec<u16> {
+    match called(n) {
+        Some(Value::CallRef(_, args)) => args.iter().filter_map(handed_local).collect(),
+        _ => Vec::new(),
+    }
+}
+
 /// Does `rhs`, a call through a value, hand over local `v`?
 pub(crate) fn hands(rhs: &Value, v: u16) -> bool {
-    called(rhs).is_some_and(|c| {
-        let Value::CallRef(_, args) = c else {
-            return false;
-        };
-        args.iter().any(|a| handed_local(a) == Some(v))
-    })
+    handed_locals(rhs).contains(&v)
 }
 
 /// The arguments a call through a value hands over, as a parameter mask.
@@ -80,9 +96,9 @@ pub(crate) fn taken_by(data: &Data, f: u32) -> u64 {
     closures_taken(shown.map(|a| &a.typedef), def.returned())
 }
 
-/// Does a call of the function value `w` in `cx` take and answer closures?
-fn taken_through(cx: &SiteCx, w: u16) -> u64 {
-    match cx.function.tp(w).base() {
+/// The closures a call of the function value `w` takes, as a mask, where it answers one.
+pub(crate) fn taken_through(vars: &Function, w: u16) -> u64 {
+    match vars.tp(w).base() {
         // A `&` parameter picks a body of its own (`Data::store_text_instance`).
         Type::Function(params, ..)
             if params.iter().any(|p| matches!(p.base(), Type::RefVar(_))) =>
@@ -136,7 +152,7 @@ fn can_hand(cx: &SiteCx, n: &Value, fate: &dyn Fn(u16) -> Fate, hand: &mut Hand)
     let Value::CallRef(w, args) = n.unspan() else {
         return false;
     };
-    let taken = taken_through(cx, *w);
+    let taken = taken_through(cx.function, *w);
     taken != 0
         && args.iter().take(64).enumerate().all(|(i, a)| {
             if taken & (1 << i) == 0 {
@@ -163,7 +179,7 @@ fn can_hand(cx: &SiteCx, n: &Value, fate: &dyn Fn(u16) -> Fate, hand: &mut Hand)
                     hand.lent.push(std::ptr::from_ref(a.unspan()) as usize);
                     return true;
                 }
-                Value::CallRef(inner, _) if taken_through(cx, *inner) != 0 => {
+                Value::CallRef(inner, _) if taken_through(cx.function, *inner) != 0 => {
                     can_hand(cx, a, fate, hand)
                 }
                 Value::Call(..) | Value::CallRef(..) => {
@@ -355,6 +371,93 @@ fn wrap(
     }
 }
 
+/// `a = if c { w(f) } else { made(1) }` as `if c { a = w(f); } else { a = made(1); }`: which arm
+/// runs says whether `f` is handed over.
+fn bind_in_arms(data: &mut Data, caller: u32) {
+    fn takes_in_an_arm(cx: &SiteCx, n: &Value) -> bool {
+        match n.unspan() {
+            Value::If(_, t, e) => takes_in_an_arm(cx, t) || takes_in_an_arm(cx, e),
+            Value::Block(b) if b.name != "fn_call_tmp" => {
+                b.operators.last().is_some_and(|l| takes_in_an_arm(cx, l))
+            }
+            _ => {
+                matches!(called(n), Some(Value::CallRef(w, _)) if taken_through(cx.function, *w) != 0)
+            }
+        }
+    }
+    // A `match` puts what it matches on ahead of its branches.
+    fn branches(n: &Value) -> bool {
+        match n.unspan() {
+            Value::If(..) => true,
+            Value::Block(b) => {
+                !matches!(
+                    b.name,
+                    "fn_call_tmp" | "fnlink" | "captured_fn_ref_call" | "fn_ref_with_closure"
+                ) && b.operators.last().is_some_and(branches)
+            }
+            _ => false,
+        }
+    }
+    fn bind(n: &mut Value, u: u16) {
+        match n.unspan_mut() {
+            Value::If(_, t, e) => {
+                bind(t, u);
+                bind(e, u);
+            }
+            Value::Block(b)
+                if !matches!(
+                    b.name,
+                    "fn_call_tmp" | "fnlink" | "captured_fn_ref_call" | "fn_ref_with_closure"
+                ) && b.name != crate::closure_copy::FIELD_READ
+                    && !b.operators.is_empty() =>
+            {
+                bind(b.operators.last_mut().expect("not empty"), u);
+                b.result = Type::Void;
+            }
+            Value::Return(_) | Value::Break(_) | Value::Continue(_) => {}
+            other => {
+                let given = std::mem::replace(other, Value::Null);
+                *other = Value::Set(u, Box::new(given));
+            }
+        }
+    }
+    fn apply(n: &mut Value, found: &HashMap<usize, bool>) {
+        if let Value::Set(u, rhs) = n
+            && let Some(&first) = found.get(&(std::ptr::from_ref(&**rhs) as usize))
+        {
+            let u = *u;
+            let mut arms = std::mem::replace(&mut **rhs, Value::Null);
+            bind(&mut arms, u);
+            *n = if first {
+                Value::Insert(vec![Value::Set(u, Box::new(Value::Null)), arms])
+            } else {
+                arms
+            };
+        }
+        n.for_each_child_mut(&mut |c| apply(c, found));
+    }
+    let kept = crate::fxhash::FxHashSet::default();
+    let found = {
+        let cx = context(data, caller, &kept);
+        let mut found: HashMap<usize, bool> = HashMap::default();
+        let mut bound = crate::fxhash::FxHashSet::default();
+        data.def(caller).code.walk(&mut |n| {
+            if let Value::Set(u, rhs) = n {
+                if is_fn_ref(cx.function.tp(*u)) && branches(rhs) && takes_in_an_arm(&cx, rhs) {
+                    found.insert(std::ptr::from_ref(&**rhs) as usize, !bound.contains(u));
+                }
+                bound.insert(*u);
+            }
+        });
+        found
+    };
+    if !found.is_empty() {
+        let mut code = std::mem::replace(&mut data.definitions[caller as usize].code, Value::Null);
+        apply(&mut code, &found);
+        data.definitions[caller as usize].code = code;
+    }
+}
+
 /// Hand over what `caller`'s calls through a value may; each mask handed goes to `masks`.  Answers
 /// the functions made for it, which copy a closure.
 pub(super) fn hand_over(data: &mut Data, caller: u32, masks: &mut Vec<u64>) -> Vec<u32> {
@@ -404,6 +507,7 @@ pub(super) fn hand_over(data: &mut Data, caller: u32, masks: &mut Vec<u64>) -> V
     {
         return made;
     }
+    bind_in_arms(data, caller);
     let kept = crate::fxhash::FxHashSet::default();
     // A copy is made only of a local whose call could hand it over if there were one.
     let wanted: Vec<u16> = {
@@ -428,7 +532,7 @@ pub(super) fn hand_over(data: &mut Data, caller: u32, masks: &mut Vec<u64>) -> V
         let cx = context(data, caller, &kept);
         let types: Vec<Option<(u64, Vec<Type>)>> = (0..cx.function.count())
             .map(
-                |w| match (taken_through(&cx, w), cx.function.tp(w).base()) {
+                |w| match (taken_through(cx.function, w), cx.function.tp(w).base()) {
                     (0, _) => None,
                     (mask, Type::Function(params, ..)) => Some((mask, params.clone())),
                     _ => None,

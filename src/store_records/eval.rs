@@ -711,7 +711,9 @@ impl Run<'_> {
                         }
                     }
                 }
-                let answer = self.value_call_answer(v, *g, &vals, &mut s);
+                Self::take_handed(args, &vals, &mut s);
+                let mut answer = self.value_call_answer(v, *g, &vals, &mut s);
+                answer.pts.extend(self.lent_to(*g, args, &vals));
                 Some((s, answer))
             }
             // A fn-ref holds its closure record.
