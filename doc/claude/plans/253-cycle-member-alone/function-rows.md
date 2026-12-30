@@ -159,8 +159,10 @@ listed first (claim 11).
 (Owner.)  So no answer, refusal, message or release may hang on a copy, and a design step that drops one
 can only cost speed.  Two proofs, kept apart:
 
-- **the meaning**: the suite with copying off, every kind at once, against the suite with it on; same
-  output, same releases, no leak.  It runs by itself, not as part of this plan's unit comparisons;
+- **the meaning**: the whole suite ONCE with copying off, every kind at once, against the suite with it
+  on; same output, same releases, no leak.  After that only the cells of the copying rules run both
+  ways, plus each program that ever answered differently.  It checks that copying is done right; it is
+  no second run of every test;
 - **the speed**: the benches, on and off (claim 13).
 
 A function on a circle of calls is never force-inlined: `on_call_cycle` (`src/c/mod.rs`) sees to that
@@ -203,7 +205,7 @@ a result: send the case.
 | 11 | nothing needs a body after its C or bytecode is written | list every reader after that point: the debugger, `introspect`, live reload, the prompt, `loft test`, the store checker | that reader gets a row of its own, or that mode keeps its bodies |
 | 12 | a template can travel as its source | instances of the suite's and the libraries' generics made from the header's source text against today's, the same C; with names, constants and private functions of its own file in it | the row carries what the text cannot say, or the template's file writes the instance on request |
 | 13 | loft copies nothing across files that a program needs for its speed | the rewrites that copy a body (`body_seen`, `(R-InlineLeaf)`, the frame-result and store twins), each with "same file" as its condition, in a `--ship` build: the benches before and after | the routine and its loss go to the owner |
-| 14 | no program needs a copy for its answer | the suite on both backends with all inlining switches of § Inlining set at once | that program is a defect of its own, cured before the copy across files goes |
+| 14 | no program needs a copy for its answer | one run of the suite with all switches of § Inlining set at once; afterwards the copying rules' own cells | that program is a defect of its own, cured before the copy across files goes |
 
 Claims 1, 2 and 9 come first: they are read and counted, and nothing has to be built for them.
 
