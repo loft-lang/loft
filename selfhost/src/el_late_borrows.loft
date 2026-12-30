@@ -207,13 +207,7 @@ pub fn note_answer_flow(e: el::El, vars: el_vars::Vars, d: integer) {
     flow_value(e, vars, w, 0, x, -1, 0);
   }
   trace_answer_flow(e, w.flow);
-  by_call = false;
-  for x in w.flow.edges {
-    if x.callee >= 0 {
-      by_call = true;
-    }
-  }
-  if by_call && len(w.flow.params) > 0 {
+  if len(w.flow.params) > 0 {
     e.answer_flows += [w.flow];
   }
 }
