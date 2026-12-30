@@ -26,7 +26,7 @@ use lil_fix;
 use fmt;
 use lil_install;
 use lil_test_run;
-use loft_version;
+use lil_version;
 
 const CODES = "https://github.com/loft-lang/loft/blob/main/doc/claude/DIAGNOSTICS.md#the-codes";
 const OVERVIEW = "source.loft.overview";
@@ -527,7 +527,7 @@ fn overview(s: Server, id: text, params: const JsonValue) {
 
 fn greeting() -> text {
   kinds = listed([for c in lang_buffer::COLOURS { said(c) }]);
-  "{{\"capabilities\":{{\"textDocumentSync\":{{\"openClose\":true,\"change\":1,\"save\":true}},\"documentSymbolProvider\":true,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"codeActionProvider\":{{\"codeActionKinds\":[\"quickfix\",\"refactor.extract\",\"source.fixAll\",\"{OVERVIEW}\"]}},\"executeCommandProvider\":{{\"commands\":[\"{COMMAND}\"]}},\"inlayHintProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\",\"@\"],\"resolveProvider\":true}},\"semanticTokensProvider\":{{\"legend\":{{\"tokenTypes\":{kinds},\"tokenModifiers\":[]}},\"full\":true}},\"renameProvider\":{{\"prepareProvider\":true}},\"documentFormattingProvider\":true,\"documentLinkProvider\":{{\"resolveProvider\":false}}}},\"serverInfo\":{{\"name\":\"loft-lsp\",\"version\":{said(lil_install::running_version(loft_version::LOFT_VERSION))}}}}}"
+  "{{\"capabilities\":{{\"textDocumentSync\":{{\"openClose\":true,\"change\":1,\"save\":true}},\"documentSymbolProvider\":true,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"codeActionProvider\":{{\"codeActionKinds\":[\"quickfix\",\"refactor.extract\",\"source.fixAll\",\"{OVERVIEW}\"]}},\"executeCommandProvider\":{{\"commands\":[\"{COMMAND}\"]}},\"inlayHintProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\",\"@\"],\"resolveProvider\":true}},\"semanticTokensProvider\":{{\"legend\":{{\"tokenTypes\":{kinds},\"tokenModifiers\":[]}},\"full\":true}},\"renameProvider\":{{\"prepareProvider\":true}},\"documentFormattingProvider\":true,\"documentLinkProvider\":{{\"resolveProvider\":false}}}},\"serverInfo\":{{\"name\":\"loft-lsp\",\"version\":{said(lil_install::running_version(lil_version::effective_version()))}}}}}"
 }
 
 // What needs no answer.

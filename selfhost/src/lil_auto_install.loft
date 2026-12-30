@@ -11,7 +11,7 @@ use lil_advisory;
 use lil_install;
 use lil_registry_cache;
 use lil_release;
-use loft_version::LOFT_VERSION;
+use lil_version;
 
 fn is_set(name: text) -> boolean {
   (env_variable(name) ?? "-") != "-"
@@ -30,7 +30,7 @@ fn install(ask: el_ask_registry::Ask, kept: el_ask_registry::Kept) -> el_ask_reg
   if is_set("LOFT_OFFLINE") || is_set("LOFT_NO_AUTO_INSTALL") {
     return el_ask_registry::Answer {};
   }
-  installed(ask, kept, lil_install::default_options(lil_install::running_version(LOFT_VERSION)))
+  installed(ask, kept, lil_install::default_options(lil_install::running_version(lil_version::effective_version())))
 }
 
 fn look(ask: el_ask_registry::Ask, kept: el_ask_registry::Kept) -> el_ask_registry::Answer {
@@ -194,7 +194,7 @@ fn version_in(p: const lil_release::Plan, name: text) -> text {
 fn advise(name: text, version: text, kept: el_ask_registry::Kept) -> el_ask_registry::Said {
   if !kept.have_feed {
     kept.have_feed = true;
-    o = lil_install::default_options(LOFT_VERSION);
+    o = lil_install::default_options(lil_version::effective_version());
     o.offline = true;
     got = lil_install::load_feed(o);
     kept.feed_there = got.there;
