@@ -352,13 +352,15 @@ fn scan_declarations(content: &str) -> (Vec<String>, Vec<String>) {
             }
             continue;
         }
-        if c == b'"' {
-            // A string literal, interpolations included, holds no declaration.
+        if c == b'"' || c == b'`' {
+            // A string literal, interpolations included, holds no declaration.  `{{` in it is a
+            // brace of the text, not a hole.
             i += 1;
             let mut inner = 0usize;
             while i < n {
                 match b[i] {
                     b'\\' => i += 2,
+                    b'{' if inner == 0 && b.get(i + 1) == Some(&b'{') => i += 2,
                     b'{' => {
                         inner += 1;
                         i += 1;
@@ -367,7 +369,7 @@ fn scan_declarations(content: &str) -> (Vec<String>, Vec<String>) {
                         inner = inner.saturating_sub(1);
                         i += 1;
                     }
-                    b'"' if inner == 0 => {
+                    q if q == c && inner == 0 => {
                         i += 1;
                         break;
                     }
@@ -657,6 +659,13 @@ mod tests {
             scan_type_declarations(src),
             vec!["File", "Format", "Meters"]
         );
+    }
+
+    #[test]
+    fn a_text_declares_no_type() {
+        let src = "const A = `struct File {{ size: integer }}`;\nconst B = \"open {{\";\n\
+                   const C = `one \" {B} `;\nstruct Own { n: integer }\n";
+        assert_eq!(scan_type_declarations(src), vec!["Own"]);
     }
 
     #[test]
