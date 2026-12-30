@@ -32,7 +32,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Work | Done when |
 |---|---|---|
-| 1, before the rest | [The programs the corpus of the base finds wrong](#the-corpus-of-the-base): what is left, in four points | each passes interpreted and compiled |
+| 1, before the rest | [The programs the corpus of the base finds wrong](#the-corpus-of-the-base): what is left, in five points | each passes interpreted and compiled |
 | 6 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform): the runs on Windows and macOS that are open there | as that section says |
 | 7 | Part 8, row 18: `LOFT_LIVE_FLIP` | a function is handed over while the program runs, both ways |
 | 8 | Part 8, row 19: a host program that loads a loft program | the tests of `src/host.rs` pass over the port |
@@ -66,6 +66,8 @@ group by itself as soon as it passes: a small offer is joined the same evening.
 - **`serve_test.loft`**: `test_a_program_beside_the_session` fails interpreted ("line 0, line 1 …"), compiled it passes.
 - **`F-Default-Held/3240-a-call-through-a-variable-fills-what-it-leaves-out`**: "unwritten" interpreted, compiled it
   passes.  Say what the word means there: a verdict the check could not make, or a fault.
+- **`D-Enum/an-enums-default-is-one-and-the-same-everywhere`**: `test_a_literal_and_a_parse_fill_the_same` fails, a
+  record that is parsed gets another default than one that is written out.  Run it on the current base first.
 - **The corpus does not end.**  With four parts on GitHub, three stopped with 418, 736 and 331 programs not reached.
   Measure where the time goes after the eight are quick; say what the slowest ten cost.
 
