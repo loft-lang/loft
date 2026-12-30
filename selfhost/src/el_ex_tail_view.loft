@@ -78,9 +78,26 @@ pub fn projects_into_local(e: el::El, vars: el_vars::Vars, n: ir::Node, every_ar
           bn = el::def(e, bd).name;
           if bn == "OpGetField" || bn == "OpGetVector" { projects_into_local(e, vars, projection_base(args[0]!), false, arms) } else { true }
         },
+        // `@FR-F-Ret` — a member of what a choice answers (`(may(k) ?? mk(7)).l`) lies in whichever
+        // record the arms hold.
+        NdIf => choice_in_frame(e, vars, args[0]!),
         _ => false
       }
     },
+    _ => false
+  }
+}
+
+// port: choice_in_frame — does an arm of `choice` answer a record this frame holds: a local that is
+// no parameter, or a call's answer?  An absent arm holds none, so the read of a struct-enum's
+// payload (its subject beside the null sentinel) is decided by the subject.
+pub fn choice_in_frame(e: el::El, vars: el_vars::Vars, choice: ir::Node) -> boolean {
+  at = projection_base(choice);
+  match at {
+    NdIf { t, f } => choice_in_frame(e, vars, t) || choice_in_frame(e, vars, f),
+    NdVar { n: v } => v >= 0 && v < len(vars.vars) && !vars.vars[v]!.argument,
+    NdTupleGet { var: v } => v >= 0 && v < len(vars.vars) && !vars.vars[v]!.argument,
+    NdCall { def_nr } => with_loft_body(e, def_nr) || projects_into_local(e, vars, at, false, false),
     _ => false
   }
 }

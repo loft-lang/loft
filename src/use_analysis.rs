@@ -2623,13 +2623,42 @@ impl<'a> Ownership<'a> {
         let class = self
             .classify_sites(&early, d_nr, &defs)
             .into_iter()
-            .fold(class, Own::join);
+            .fold(class, |a, b| self.join_answers(a, b, &def.variables));
         self.visiting_vars = outer_vars;
         self.frames.pop();
         self.visiting.remove(&d_nr);
         // No site at all — a void body ending in a loop answers nothing; `Owned` is what the
         // fallback read for that tail before, and no caller asks after a void result.
         if class == NOT_YET { Own::Owned } else { class }
+    }
+
+    /// [`Own::join`] of two arms of `func`.  In the class of a function's return (a frame is open)
+    /// a `Join` is witnessed by a parameter where an arm names one: the caller has no other name of
+    /// the function's.  Read as `ident(V { … })`'s own buffer beside a returned `p`, the caller
+    /// adopted `p`'s record and released it again (loft#3546).  The return buffer, under a local's
+    /// name or its own, is no such parameter.
+    fn join_answers(&self, a: Own, b: Own, func: &Function) -> Own {
+        let Some(&(d_nr, _)) = self.frames.last() else {
+            return a.join(b);
+        };
+        let def = self.data.def(d_nr);
+        let hidden = |v: u16| {
+            let slot = def.attr_names.get(func.name(v));
+            slot.is_some_and(|&at| def.attributes()[at].hidden)
+        };
+        let is_param = |o: Own| {
+            o.base()
+                .is_some_and(|v| v < func.count() && func.is_argument(v) && !hidden(v))
+        };
+        match a.join(b) {
+            Own::Join { base } if !is_param(Own::Join { base }) => {
+                let named = [a, b].into_iter().find(|&o| o != NOT_YET && is_param(o));
+                Own::Join {
+                    base: named.and_then(Own::base).unwrap_or(base),
+                }
+            }
+            joined => joined,
+        }
     }
 
     /// Every EARLY `return <e>` in the body of `d_nr`, classified the way
@@ -2839,8 +2868,11 @@ impl<'a> Ownership<'a> {
             Value::If(_, then, els) => {
                 let seen = through_null_arm(self.data, node);
                 if matches!(seen.unspan(), Value::If(_, _, _)) {
-                    self.classify(then, func, defs)
-                        .join(self.classify(els, func, defs))
+                    let (then, els) = (
+                        self.classify(then, func, defs),
+                        self.classify(els, func, defs),
+                    );
+                    self.join_answers(then, els, func)
                 } else {
                     self.classify(seen, func, defs)
                 }

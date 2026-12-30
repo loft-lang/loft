@@ -1394,6 +1394,15 @@ cur.kids[0]! } else { … }` left a record for each step after the first in a co
 where `ident` answers its argument, stopped the program with a store freed twice, and so did the method form
 `V { x: 1 }.me() ?? …`.  2026.12.0 was right (loft#3538).
 
+**A list read out of a default is answered as a copy.**  `return (may(k) ?? mk(7)).l;`, and the same as the
+last expression or given to a name that had a list already, answered a view of a record that was released
+right behind it: garbage on the interpreter, a crash of the compiled program (loft#3277).
+
+**A name bound again from a choice with a default is released once.**  `t = (if c { ident(V { … }) } else {
+mk() }) ?? d`, where `t` had a value or is answered, stopped the program with "a store was freed twice" or
+answered another record's value (loft#3546).  So did `k = find(b) ?? return x;` and `k = find(b)!;` in a
+function that returns `k` on one path (loft#3564).
+
 **A choice or a block in front of `??` is released once.**  `r = { c = w[i]; c } ?? V { … }` stopped the
 program with "a store was freed twice" (loft#3208).  So did a function that answers `(if c {
 ident(V { … }) } else { null }) ?? V { … }`, where `ident` hands its argument back; that one could

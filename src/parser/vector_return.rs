@@ -284,6 +284,14 @@ impl Parser {
                     _ => None,
                 }
             }
+            // `(boxed(i) ?? dense(5)).w`: the subject's local, or the default's work-ref beside it.
+            Value::Block(bl) if bl.name == "ncc" => match bl.operators.last()?.unspan() {
+                Value::If(_, subject, _) => match subject.unspan() {
+                    Value::Var(w) => Some(*w),
+                    _ => None,
+                },
+                _ => None,
+            },
             _ => None,
         }
     }
