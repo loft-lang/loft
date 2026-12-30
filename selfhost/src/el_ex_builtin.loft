@@ -409,12 +409,6 @@ pub fn intrinsic(e: el::El, vars: el_vars::Vars, at: integer, kind: text, args: 
     // (A condition of another kind is converted to a boolean, as `if` and `while` convert it.)
     as_at = match e.p.nodes[args[0] ?? 0] { SArg { e: ae0 } => if ae0 != null { el_ex_null::node_start(e, ae0!) } else { at }, _ => at };
     cc_as = if len(list) == 0 { null } else { el_ex_pattern::condition(e, vars, ex(list[0]!, types[0]!), "`assert`", as_at) };
-    if cc_as == null && len(list) > 0 && el_convert::struct_enum(el_types::base(el_types::peel_link(types[0]!))) {
-      absent_as = el_ex_null::enum_null_test(e, vars, list[0]!, el_types::base(el_types::peel_link(types[0]!)));
-      if absent_as != null {
-        cc_as = ex(el::cl(e, "OpNot", [absent_as!]), ir::TyBoolean);
-      }
-    }
     if len(list) == 0 || cc_as == null {
       el::refuse(e, "an assert whose condition is not a boolean");
       return ex(ir::NdNull, ir::TyVoid);

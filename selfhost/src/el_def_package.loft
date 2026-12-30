@@ -1022,7 +1022,7 @@ pub fn library_road(e: el::El, id: text, use_end: integer = -1) -> Road {
   if root != "" {
     near += [sibling_file(script_dir(root), id)];
   }
-  if len(e.file) >= 5 {
+  if e.file.ends_with(".loft") {
     near += ["{e.file[..size(e.file) - 5]}/{id}.loft"];
   }
   dirs = program_lib_dirs(e, prog);

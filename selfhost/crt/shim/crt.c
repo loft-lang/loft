@@ -1139,6 +1139,7 @@ int64_t loft_crt_get_dbref_part(int64_t part, int64_t store, int64_t rec, int64_
     LOFT_CRT_END(cx);
     return v;
 }
+/* The null of an index that names no element is the REPORTED one (`DbRef::NULL_REPORTED`). */
 void loft_twin_vec_get_to(int64_t to, int64_t store, int64_t rec, int64_t pos, int64_t size, int64_t idx) {
     loft_cx *cx = &loft_main_cx;
     if (loft_crt_test_armed) {
@@ -1151,8 +1152,8 @@ void loft_twin_vec_get_to(int64_t to, int64_t store, int64_t rec, int64_t pos, i
             return;
         }
     }
-    if (!loft_crt_vec_ok(cx, store, rec, pos)) { LOFT_CRT_END(cx); loft_twin_poke_ref(to, 0xFFFF, 0, 0); return; }
-    loft_ref r = idx == INT64_MIN ? loft_ref_null(cx) : loft_vec_get(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) size, idx);
+    if (!loft_crt_vec_ok(cx, store, rec, pos)) { LOFT_CRT_END(cx); loft_twin_poke_ref(to, 0xFFFF, 0, 0x80000000); return; }
+    loft_ref r = idx == INT64_MIN ? loft_ref_null_reported(cx) : loft_vec_get(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) size, idx);
     loft_twin_poke_ref(to, r.store_nr, r.rec, r.pos);
     LOFT_CRT_END(cx);
 }
@@ -4593,7 +4594,7 @@ void loft_crt_array_append(int64_t store, int64_t rec, int64_t pos, int64_t r_st
 int64_t loft_crt_array_get(int64_t *out, int64_t no, int64_t store, int64_t rec, int64_t pos,
                            int64_t idx, int64_t is_null) {
     loft_cx *cx = &loft_main_cx;
-    loft_crt_put_ref(cx, out, no, is_null ? loft_ref_null(cx) : loft_array_get(cx, loft_crt_ref(cx, store, rec, pos), idx));
+    loft_crt_put_ref(cx, out, no, is_null ? loft_ref_null_reported(cx) : loft_array_get(cx, loft_crt_ref(cx, store, rec, pos), idx));
     return 0;
 }
 
