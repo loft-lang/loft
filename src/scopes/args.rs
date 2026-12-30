@@ -443,7 +443,7 @@ fn element_of(row: i32, data: &Data) -> Option<Type> {
 
 /// What holds the element a `!` (`ncr`) or a `?` (`ncc`) reads: the bind its block starts with.
 /// A `?? d` whose default runs a call is no such read, as that call has a turn of its own.
-fn held_element<'a>(b: &'a crate::data::Block, data: &Data) -> Option<&'a Value> {
+pub(super) fn held_element<'a>(b: &'a crate::data::Block, data: &Data) -> Option<&'a Value> {
     let at = held_bind_at(b)?;
     let Value::Set(_, held) = b.operators[at].unspan() else {
         return None;
@@ -454,7 +454,7 @@ fn held_element<'a>(b: &'a crate::data::Block, data: &Data) -> Option<&'a Value>
 }
 
 /// Where in `b` the bind of the element stands: behind the null starts of the names its path uses.
-fn held_bind_at(b: &crate::data::Block) -> Option<usize> {
+pub(super) fn held_bind_at(b: &crate::data::Block) -> Option<usize> {
     let at = b
         .operators
         .iter()
@@ -466,7 +466,7 @@ fn held_bind_at(b: &crate::data::Block) -> Option<usize> {
 /// (`mk(c)[i]`, `[f(), 2][i]`, `(if a { v } else { w })[i]`): the type of the name that holds it, so
 /// that it runs before the indices and before the value.  `None` for a variable, and for a value
 /// whose address does not stand while a list is moved, as the place a `-> &T` call answers.
-fn receiver_type(v: &Value, function: &Function, data: &Data) -> Option<Type> {
+pub(super) fn receiver_type(v: &Value, function: &Function, data: &Data) -> Option<Type> {
     if !(runs_a_call(v, data) || matches!(v.unspan(), Value::If(..)))
         || !receiver_stands(v, function, data)
     {
@@ -515,7 +515,7 @@ fn receiver_stands(v: &Value, function: &Function, data: &Data) -> bool {
     }
 }
 
-fn runs_a_call(v: &Value, data: &Data) -> bool {
+pub(super) fn runs_a_call(v: &Value, data: &Data) -> bool {
     v.any_node(&mut |n| {
         matches!(n, Value::Call(c, _) if !data.def(*c).name().starts_with("Op"))
             || matches!(n, Value::CallRef(..))
@@ -534,7 +534,11 @@ pub(super) fn may_move_a_list(
 }
 
 /// [`may_move_a_list`] of node `n` alone, its operands left out.
-fn may_move_here(n: &Value, data: &Data, disturbed: Option<&super::DisturbedParams>) -> bool {
+pub(super) fn may_move_here(
+    n: &Value,
+    data: &Data,
+    disturbed: Option<&super::DisturbedParams>,
+) -> bool {
     // What a `Span` holds is a node of its own to the walks that ask.
     if matches!(n, Value::Span(..)) {
         return false;
@@ -1564,6 +1568,20 @@ impl Scopes<'_> {
         if !preamble.is_empty() && ls.len() == args.len() {
             hoisted_from.resize(args.len(), 0);
             hoisted_from.push(preamble.len());
+        }
+        if outer_call == copy_record_nr
+            && ls.len() == args.len()
+            && self.turn_copied_place(
+                &args[1],
+                &hoisted_from,
+                &mut preamble,
+                &mut ls,
+                function,
+                data,
+            )
+        {
+            // The place's code runs ahead of the value's, and nothing is left to order.
+        } else if !preamble.is_empty() && ls.len() == args.len() {
             self.keep_operand_order(
                 outer_call,
                 &mut preamble,
@@ -2289,7 +2307,7 @@ impl Scopes<'_> {
     /// stays in the operand, so the place is still the one the write addresses.  With `every`,
     /// each index that is no literal is lifted, as a right side that binds the root needs
     /// ([`Self::lift_rebound_place`]).
-    fn lift_place_indices(
+    pub(super) fn lift_place_indices(
         &mut self,
         place: &mut Value,
         preamble: &mut Vec<Value>,

@@ -705,6 +705,11 @@ impl Scopes<'_> {
                 Value::Insert(ls)
             }
             Value::Block(bl) => {
+                if let Some(turned) =
+                    super::place_turn::turned_slot_write(bl, function, data, self.disturbed)
+                {
+                    return self.scan(&Value::Block(Box::new(turned)), function, data);
+                }
                 // pre-register a block-result Reference variable at the OUTER scope
                 // before entering the block's inner scope.
                 //

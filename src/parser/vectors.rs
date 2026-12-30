@@ -6370,7 +6370,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         } else if self.vector_needs_db(vec, in_t, is_var) {
             let db = self.insert_new(vec, elm, in_t, &mut ls);
             self.vars.depend(vec, db);
-        } else if !is_field && !is_var && *val != Value::Null {
+        } else if !is_field && !is_var && *val != Value::Null && !self.built_beside(val, vec, &ls) {
             ls.insert(0, v_set(vec, val.clone()));
         }
         if !is_var && !is_field {
@@ -7107,7 +7107,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             let db = self.insert_new(vec, elm, in_t, &mut ls);
             self.vars.depend(vec, db);
             tp = tp.depending(db);
-        } else if !is_field && !is_var && *val != Value::Null {
+        } else if !is_field && !is_var && *val != Value::Null && !self.built_beside(val, vec, &ls) {
             ls.insert(0, v_set(vec, val.clone()));
         }
         if !is_var && !is_field {
@@ -7117,6 +7117,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
         }
         (tp, ls)
+    }
+
+    /// `@FR-E-Asgn-Compound` — is `vec` a list with a store of its own already, and `val`, the
+    /// place the literal is appended to, one whose code must run once?  `made(c) += [f()]` builds
+    /// `[f()]` beside the answer of `made(c)`, and the append runs that call itself.
+    fn built_beside(&self, val: &Value, vec: u16, ls: &[Value]) -> bool {
+        self.addressing_has_effects(val)
+            && ls
+                .iter()
+                .any(|op| matches!(op.unspan(), Value::Set(v, _) if *v == vec))
     }
 
     /// loft#884 — recognise a comprehension that is really a FILL, and describe it

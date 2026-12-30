@@ -422,7 +422,8 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
       }
       // Any other item — a local, a call, a choice, a `null`, a variant, a repeat — is built with
       // the rest of its literal as a list of its own, and that list is appended (`a[i] += list`).
-      if el::def(e, evd).name == "OpGetVector" && len(eva) == 3 {
+      // So is a literal appended to the list a call answers (`made(c) += [v(c)]`), whose call runs once.
+      if el::def(e, evd).name == "OpGetVector" && len(eva) == 3 || !starts_with(el::def(e, evd).name, "Op") && !el::def(e, evd).returned_ref && el_types::base(p.tp) is TyVector {
         given = el_ex_literal::read_against(e, vars, n, el_types::without_deps(p.tp));
         joined = place_collection_append(e, vars, p, given, false);
         if joined != null {

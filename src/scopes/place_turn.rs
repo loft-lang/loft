@@ -1,0 +1,315 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
+
+//! `@FR-E-Asgn` — a place whose path starts at a call or a choice is reduced before the value
+//! that is written into it.
+//!
+//! `made(c)[i(c)] = v(c)` copies a record, and a copy takes its source first; a slot that may be
+//! absent and a tuple are written from a value held ahead, member by member.  In each of them the
+//! receiver `made(c)` and the indices are taken into temps ahead of the value here.  An index in
+//! a path that starts at a variable has its turn from the parser (`Parser::record_place_turn`).
+//!
+//! The place a `-> &T` call answers may lie in a list, so it is held only where the value moves
+//! none.  `LOFT_NO_RECORD_PLACE_TURN=1` leaves the order the write was built in.
+
+use super::args::{
+    held_bind_at, held_element, lift_indices, may_move_here, receiver_type, runs_a_call,
+};
+use super::{DisturbedParams, Scopes};
+use crate::data::{Block, Data, Type, Value, v_set};
+use crate::variables::Function;
+
+fn kept_in_order() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_RECORD_PLACE_TURN").is_some())
+}
+
+/// What the path of a place starts at, below its fields, elements and the blocks a `!` or a `?`
+/// holds an element in.
+fn path_start<'v>(v: &'v Value, data: &Data) -> Option<&'v Value> {
+    match v.unspan() {
+        Value::Call(d, args) if crate::use_analysis::names_a_place(data, *d) => {
+            path_start(args.first()?, data)
+        }
+        Value::Block(b) if held_element(b, data).is_some() => {
+            match b.operators[held_bind_at(b)?].unspan() {
+                Value::Set(_, held) => path_start(held, data),
+                _ => None,
+            }
+        }
+        other => Some(other),
+    }
+}
+
+/// [`path_start`], to be replaced.
+fn path_start_mut<'v>(v: &'v mut Value, data: &Data) -> Option<&'v mut Value> {
+    let place = v.unspan_mut();
+    let below = match place {
+        Value::Call(d, args) => crate::use_analysis::names_a_place(data, *d) && !args.is_empty(),
+        Value::Block(b) => held_element(b, data).is_some() && held_bind_at(b).is_some(),
+        _ => false,
+    };
+    if !below {
+        return Some(place);
+    }
+    match place {
+        Value::Call(_, args) => path_start_mut(args.first_mut()?, data),
+        Value::Block(b) => {
+            let at = held_bind_at(b)?;
+            match b.operators[at].unspan_mut() {
+                Value::Set(_, held) => path_start_mut(held, data),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The type of the place a `-> &T` call answers, the call itself or the one an `inline_container`
+/// holds for the read of an element; `None` for another value.
+fn link_answer_type(v: &Value, data: &Data) -> Option<Type> {
+    match v.unspan() {
+        Value::Call(d, _) if data.def(*d).returned_ref => {
+            Some(match data.def(*d).returned().base() {
+                Type::RefVar(inner) => inner.base().without_deps(),
+                tp => tp.without_deps(),
+            })
+        }
+        Value::Block(b) if b.name == "inline_container" => match b.operators.first()?.unspan() {
+            Value::Set(_, held) => link_answer_type(held, data),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// May `v` move the elements of a list the program names?  A record copied into a buffer the
+/// compiler made, as a literal's member is, moves none.
+fn moves_a_list(
+    v: &Value,
+    function: &Function,
+    data: &Data,
+    disturbed: Option<&DisturbedParams>,
+) -> bool {
+    let copy = data.def_nr("OpCopyRecord");
+    v.any_node(&mut |n| {
+        if let Value::Call(d, args) = n
+            && *d == copy
+            && let Some(Value::Var(b)) = args.get(1).and_then(|to| path_start(to, data))
+            && function.is_compiler_generated(*b)
+            && !function.is_argument(*b)
+        {
+            // @FR-O-Proxy asks copy: a buffer that views nothing is a place of its own; no free is decided here.
+            return !function.tp(*b).depend().is_empty();
+        }
+        may_move_here(n, data, disturbed)
+    })
+}
+
+/// The type of the temp that takes the start of `place` ahead of `values`; `Some(None)` where
+/// `lift_indices` takes it.  `None` where nothing has to go ahead or nothing may.
+fn taken_ahead(
+    place: &Value,
+    values: &[Value],
+    function: &Function,
+    data: &Data,
+    disturbed: Option<&DisturbedParams>,
+) -> Option<Option<Type>> {
+    let start = path_start(place, data)?;
+    if matches!(start, Value::Var(_))
+        || !runs_a_call(start, data)
+        || !values.iter().any(|v| runs_a_call(v, data))
+        || kept_in_order()
+    {
+        return None;
+    }
+    let link = link_answer_type(start, data);
+    if link.is_some()
+        && values
+            .iter()
+            .any(|v| moves_a_list(v, function, data, disturbed))
+    {
+        return None;
+    }
+    Some(link)
+}
+
+/// Bind the start of `place`, which a `-> &T` call answers, to a temp that owns nothing.
+fn hold_link(
+    place: &mut Value,
+    tp: &Type,
+    function: &mut Function,
+    data: &Data,
+    temp: &mut dyn FnMut(&mut Function, &Type) -> u16,
+) -> Option<Value> {
+    let at = path_start_mut(place, data)?;
+    let held = temp(function, tp);
+    function.set_skip_free(held);
+    Some(v_set(held, std::mem::replace(at, Value::Var(held))))
+}
+
+impl Scopes<'_> {
+    /// The operands of a record copy, `ls[0]` into `ls[1]`: what the place's path starts at and its
+    /// indices go to `preamble` ahead of what was hoisted out of the value.  `written` is the place
+    /// before the scan, and `hoisted_from` where each operand's part of `preamble` starts.
+    pub(super) fn turn_copied_place(
+        &mut self,
+        written: &Value,
+        hoisted_from: &[usize],
+        preamble: &mut Vec<Value>,
+        ls: &mut [Value],
+        function: &mut Function,
+        data: &Data,
+    ) -> bool {
+        let (value_from, value_to, place_to) = match hoisted_from {
+            [a, b, c, ..] => (*a, *b, *c),
+            _ => (0, 0, 0),
+        };
+        if !path_start(written, data).is_some_and(|s| runs_a_call(s, data)) {
+            return false;
+        }
+        let mut values = preamble[value_from..value_to].to_vec();
+        values.push(ls[0].clone());
+        let Some(link) = taken_ahead(written, &values, function, data, self.disturbed) else {
+            return false;
+        };
+        let mut turn: Vec<Value> = preamble.drain(value_to..place_to).collect();
+        if let Some(tp) = link {
+            turn.extend(hold_link(&mut ls[1], &tp, function, data, &mut |f, tp| {
+                self.new_lift_var(f, tp)
+            }));
+        }
+        self.lift_place_indices(&mut ls[1], &mut turn, function, data, true);
+        preamble.splice(value_from..value_from, turn);
+        true
+    }
+}
+
+fn at_temp(f: &mut Function, tp: &Type) -> u16 {
+    let nr = f.next_var();
+    f.add_temp_var(&format!("__at_{nr}"), tp)
+}
+
+/// The block that writes a slot which may be absent, or a tuple, with the start of the slot's path
+/// and its indices taken ahead of the value; `None` where the block stays as it is.
+pub(super) fn turned_slot_write(
+    bl: &Block,
+    function: &mut Function,
+    data: &Data,
+    disturbed: Option<&DisturbedParams>,
+) -> Option<Block> {
+    let operators = match bl.name {
+        "nullable_elem_convert" => turned_nullable(&bl.operators, function, data, disturbed),
+        "tuple_elem_index_set" => turned_tuple(&bl.operators, function, data, disturbed),
+        _ => None,
+    }?;
+    Some(Block {
+        operators,
+        ..bl.clone()
+    })
+}
+
+/// The bind of a name that views a place.  Declared null first: a bind that is a name's first copies the
+/// record a call answers, and the write would land in the copy.
+fn viewed(bind: Value) -> Vec<Value> {
+    match &bind {
+        Value::Set(held, _) => vec![v_set(*held, Value::Null), bind],
+        _ => vec![bind],
+    }
+}
+
+/// `[…, v = <value>, p = <place>, …]`: the two change places.
+fn turned_nullable(
+    ops: &[Value],
+    function: &mut Function,
+    data: &Data,
+    disturbed: Option<&DisturbedParams>,
+) -> Option<Vec<Value>> {
+    let (write, values) = ops.split_last()?;
+    let Value::Insert(steps) = write.unspan() else {
+        return None;
+    };
+    let Value::Set(to, place) = steps.first()?.unspan() else {
+        return None;
+    };
+    let link = taken_ahead(place, values, function, data, disturbed)?;
+    if let Value::Call(d, _) = path_start(place, data)?.unspan()
+        && link.is_none()
+    {
+        // A field of the record a call answers: no index, so the slot itself is bound first.  A
+        // record the answer borrows may lie in a list the value moves.
+        if !data.def(*d).returned().depend().is_empty()
+            && values
+                .iter()
+                .any(|v| moves_a_list(v, function, data, disturbed))
+        {
+            return None;
+        }
+        let mut out = vec![steps[0].clone()];
+        out.extend_from_slice(values);
+        out.extend_from_slice(&steps[1..]);
+        return Some(out);
+    }
+    let mut place = place.as_ref().clone();
+    let mut out = Vec::new();
+    if let Some(tp) = link {
+        let bind = hold_link(&mut place, &tp, function, data, &mut at_temp)?;
+        out.extend(viewed(bind));
+    }
+    lift_indices(&mut place, &mut out, function, data, true, &mut at_temp);
+    out.extend_from_slice(values);
+    out.push(v_set(*to, place));
+    out.extend_from_slice(&steps[1..]);
+    Some(out)
+}
+
+/// `[<index temps>, t = <value>, <a write per member>]`: every write names the slot by its own copy
+/// of the path, whose start runs once, ahead of the index.  Where the value moves the list a
+/// `-> &T` call's place may lie in, the start runs after the value.
+fn turned_tuple(
+    ops: &[Value],
+    function: &mut Function,
+    data: &Data,
+    disturbed: Option<&DisturbedParams>,
+) -> Option<Vec<Value>> {
+    let copy = data.def_nr("OpCopyRecord");
+    let place_of = |op: &Value| match op.unspan() {
+        Value::Call(d, args) if *d == copy && args.len() > 1 => Some(1),
+        Value::Call(d, args) if data.def(*d).name().starts_with("OpSet") && !args.is_empty() => {
+            Some(0)
+        }
+        _ => None,
+    };
+    let first = ops.iter().position(|op| place_of(op).is_some())?;
+    let slot = |op: &Value| match op.unspan() {
+        Value::Call(_, args) => args.get(place_of(op)?).cloned(),
+        _ => None,
+    };
+    let start = path_start(&slot(&ops[first])?, data)?.clone();
+    if !runs_a_call(&start, data)
+        || kept_in_order()
+        || !ops[first..]
+            .iter()
+            .all(|op| slot(op).is_some_and(|p| path_start(&p, data) == Some(&start)))
+    {
+        return None;
+    }
+    let link = link_answer_type(&start, data);
+    let after = link.is_some()
+        && ops
+            .iter()
+            .any(|op| moves_a_list(op, function, data, disturbed));
+    let tp = link.or_else(|| receiver_type(&start, function, data))?;
+    let held = at_temp(function, &tp);
+    function.set_skip_free(held);
+    let mut out = ops.to_vec();
+    for op in &mut out[first..] {
+        let k = place_of(op)?;
+        if let Value::Call(_, args) = op.unspan_mut() {
+            *path_start_mut(&mut args[k], data)? = Value::Var(held);
+        }
+    }
+    let at = if after { first } else { 0 };
+    out.splice(at..at, viewed(v_set(held, start)));
+    Some(out)
+}

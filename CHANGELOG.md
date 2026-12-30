@@ -1223,6 +1223,16 @@ ran before `mk` where one of them lengthened a list, on both backends.  It runs 
 once, also for a literal, a comprehension or a slice.  For a choice it decided which list was written:
 `(if c.log == "" { c.ks } else { c.ms })[i(c)] = grow(c)` took the branch that held after `i` had run.
 
+**A record written below a call runs that call once, and first.**  In `rows(c)[at(c)] = made(c)`, `person(c).home =
+made(c)` and the same with a value that may be absent, `made` ran before `rows` and `person`; a tuple written into an
+element ran them once for each member; `rows(c) += [made(c)]` ran `rows` twice.  All run from left to right now, each
+part once, on both backends.  Through a function that answers a link this holds where the value moves no list
+(loft#3592).
+
+**A list written into an element below a call releases the call's answer once.**  `people().names[1] = ["Ann"]` and
+`people().names[1]! += ["Ann"]` released the answer twice, and in a loop the next write could land in released room.
+An append to a list in a tuple below a call, `pairs()[1]!.1 += [9]`, runs the call once (loft#3600).
+
 **A program that uses `engine_host` builds as a page.**  `loft --html` refused it and called the
 wasm toolchain incomplete.  `run_local` and `run_client` now run in a page as they do on a native
 seat, with `client_send`, `post` and `http_fetch`; a program that listens is told that a page cannot

@@ -4657,6 +4657,25 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         }
     }
 
+    /// `@FR-B-View` — the temp that holds the answer of a call `place` lies in (`mk().y[1]`): a name
+    /// bound to that place views it.  `None` for a place that starts elsewhere, and with
+    /// `LOFT_NO_PLACE_HOLDER=1`.
+    pub(crate) fn held_answer(&self, place: &Value) -> Option<u16> {
+        if crate::env_once!(std::env::var_os("LOFT_NO_PLACE_HOLDER").is_some()) {
+            return None;
+        }
+        match place.unspan() {
+            Value::Call(d, args) if crate::use_analysis::names_a_place(&self.data, *d) => {
+                self.held_answer(args.first()?)
+            }
+            Value::Block(b) if b.name == "inline_container" => match b.operators.last()?.unspan() {
+                Value::Var(w) => Some(*w),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// Replace `code` with `{ w = <code>; w }` and answer `w` — the work-ref that now
     /// NAMES the container, typed `tp`.
     fn bind_inline_container(&mut self, code: &mut Value, tp: &Type) -> u16 {
