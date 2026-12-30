@@ -41,7 +41,8 @@ impl Parser {
         at: &Position,
     ) -> Option<(u16, Vec<Value>)> {
         if let Value::Var(v) = to.unspan()
-            && !self.vars.is_defined(*v)
+            && (!self.vars.is_defined(*v)
+                || self.first_bind_targets.last().map(String::as_str) == Some(self.vars.name(*v)))
         {
             return None;
         }
