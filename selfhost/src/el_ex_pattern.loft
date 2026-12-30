@@ -36,7 +36,6 @@ use el_ex_subpattern;
 use el_ex_link;
 use el_ex_loop;
 use el_ex_vector;
-use el_ex_deliver;
 use el_ex_into;
 use el_ex_proof;
 use el_ex_iter_attr;

@@ -32,7 +32,6 @@ use el_ex_literal;
 use el_ex_vector;
 use el_compare;
 use el_ex_copy;
-use el_ex_deliver;
 use el_ex_name;
 use el_ex_into;
 use el_ex_iter_attr;

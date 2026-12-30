@@ -7,6 +7,9 @@ port	selfhost/src/el_ex_base.loft
 port	selfhost/src/el_ex_substitute.loft
 port	selfhost/src/el_ex_copy.loft
 port	selfhost/src/el_ex_deliver.loft
+port	selfhost/src/el_ex_deliver_arms.loft
+port	selfhost/src/el_ex_deliver_lambda.loft
+port	selfhost/src/el_ex_deliver_syntax.loft
 port	selfhost/src/el_ex_deliver_exit.loft
 port	selfhost/src/el_ex_return.loft
 port	selfhost/src/el_ex_tuple.loft

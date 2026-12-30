@@ -3631,7 +3631,7 @@ impl Scopes<'_> {
 
     /// `@FR-H-Move` — a record written out behind `!` or `?? return` moves into the `v` that is
     /// bound from it (loft#3525): the buffer it was built in is reset behind the bind of `ov`.
-    /// The temporary it passed through hands its store on too, so it no longer answers for the
+    /// The temporary it passed through hands its store on too, so it does not answer for the
     /// buffer of a call in an arm beside the literal, and that buffer is not kept for reuse.
     fn move_discharged_literals(&mut self, v: u16, ov: u16, value: &Value, function: &Function) {
         // @FR-O-Proxy asks free — only a `v` that owns releases what moves in.

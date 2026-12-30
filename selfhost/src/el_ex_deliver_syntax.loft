@@ -1,0 +1,448 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): its loft twin
+//
+// What a tail reads as in the source, before it is lowered: the arms of a branch that can be
+// delivered, the parameters at its leaves, the last statement, a constant.  A part of
+// `el_ex_deliver`.
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use el;
+use el_vars;
+use el_types;
+use el_length;
+use el_retpromo;
+use el_ex_tail_view;
+
+fn syn_is_projection(e: el::El, n: integer) -> boolean {
+  if n < 0 { return false; }
+  match e.p.nodes[n] {
+    SMember { call } => !call,
+    SIndex { range } => !range,
+    STupleGet { index: _ } => true,
+    SParen { e: pe } => pe != null && syn_is_projection(e, pe!),
+    SBlock { stmts } => len(stmts) > 0 && syn_is_projection(e, stmts[-1]!),
+    SStmt { e: se, semi } => !semi && se != null && syn_is_projection(e, se!),
+    _ => false
+  }
+}
+
+// Does a bind of `name` under `n` leave it viewing a part of something else: its first one read
+// off a projection, or any later one read off a part of a part?
+pub fn syn_bound_from_projection(e: el::El, n: integer, name: text) -> boolean {
+  av = el_retpromo::first_bind(e, n, name);
+  (av >= 0 && syn_is_projection(e, av)) || el_retpromo::bound_deeper(e, n, name)
+}
+
+pub fn count_syn_assigns(e: el::El, n: integer, name: text) -> integer {
+  if n < 0 || e.p.nodes[n] is SLambda {
+    return 0;
+  }
+  hit = match e.p.nodes[n] {
+    SLet { name: ln, e: lv } => if ln == name && lv != null { 1 } else { 0 },
+    SAssign { op, target, e: av } => if op == "=" && av != null && match e.p.nodes[target] { SName { name: tn, member } => tn == name && member == "", _ => false } && !(match e.p.nodes[av!] { SName { name: rn, member: rm } => rn == name && rm == "", _ => false }) { 1 } else { 0 },
+    _ => 0
+  };
+  for c in el_length::children(e, n) {
+    hit += count_syn_assigns(e, c, name);
+  }
+  hit
+}
+
+// Is `x` what the last statement of this body returns (`return [7, 8];` at a lambda's end)?  Such a
+// `return` is the body's tail, not an earlier exit.
+pub fn returned_last(e: el::El, vars: el_vars::Vars, x: integer) -> boolean {
+  ls = last_stmt_syntax(e, vars.body);
+  ls >= 0 && match e.p.nodes[ls] { SJump { kind, e: le } => kind == "return" && le != null && le! == x, _ => false }
+}
+
+// Is syntax node `n` the literal `null`, or a block whose value is?
+pub fn syntax_null(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SNull { at: _ } => true,
+    SBlock { stmts } => len(stmts) > 0 && match e.p.nodes[stmts[-1]!] { SStmt { e: se, semi } => !semi && se != null && e.p.nodes[se!] is SNull, _ => false },
+    _ => false
+  }
+}
+
+pub fn syntax_all_null_arms(e: el::El, n: integer) -> boolean {
+  if n < 0 { return false; }
+  match e.p.nodes[n] {
+    SNull { at: _ } => true,
+    SIf { then, other } => other != null && syntax_all_null_arms(e, then) && syntax_all_null_arms(e, other!),
+    SMatch { arms } => len(arms) > 0 && len([for a in arms if !(match e.p.nodes[a] { SArm { body: ab } => ab != null && syntax_all_null_arms(e, ab!), _ => false }) { 1 }]) == 0,
+    SBlock { at: _ } => syntax_all_null_arms(e, tail_syntax(e, n)),
+    _ => false
+  }
+}
+
+// Is the `if` whose then-arm is `then` the tail of the function being read?
+pub fn tail_if(e: el::El, vars: el_vars::Vars, then: integer) -> boolean {
+  t = tail_syntax(e, vars.body);
+  t >= 0 && match e.p.nodes[t] { SIf { then: tt } => tt == then, _ => false }
+}
+
+// `syntax_literal_arms`, a visible vector parameter's name admitted beside the literals.
+pub fn syntax_deliverable_arms(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
+  if n < 0 {
+    return false;
+  }
+  match e.p.nodes[n] {
+    SIf { cond: _, then, other } => other != null && syntax_deliverable_arm(e, vars, then) && syntax_deliverable_arm(e, vars, other!),
+    // (A match whose every arm is deliverable, as an `if` chain's.)
+    SMatch { arms } => len(arms) > 0 && len([for a in arms if !(match e.p.nodes[a] { SArm { body: ab } => ab != null && syntax_deliverable_arm(e, vars, ab!), _ => false }) { 1 }]) == 0,
+    _ => false
+  }
+}
+
+fn syntax_deliverable_arm(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SIf { cond: _ } => syntax_deliverable_arms(e, vars, n),
+    // (A bare arm of a match: `null`, a vector literal, or a `??` coalesce of vector locals and a literal.)
+    SNull { at: _ } => true,
+    SVecLit { at: _ } => true,
+    SPostfix { op } => op == "!",
+    SBin { op } => op == "??" && syntax_coalesce_arm(e, vars, n),
+    SCall { f } => syntax_value_call(e, vars, f),
+    SBlock { stmts } => {
+      t = tail_syntax(e, n);
+      if t < 0 {
+        rj = if len(stmts) > 0 { match e.p.nodes[stmts[-1]!] { SStmt { e: rse } => rse ?? -1, _ => -1 } } else { -1 };
+        re = if rj >= 0 { match e.p.nodes[rj] { SJump { kind: rk, e: rje } => if rk == "return" { rje ?? -1 } else { -1 }, _ => -1 } } else { -1 };
+        if re < 0 {
+          return false;
+        }
+        return e.p.nodes[re] is SNull || e.p.nodes[re] is SVecLit || (match e.p.nodes[re] { SPostfix { op: rpop } => rpop == "!", _ => false }) || match e.p.nodes[re] {
+          SName { name: rnm, member: rmb } => {
+            rv = el_vars::var(vars, rnm);
+            rmb == "" && rv >= 0 && el_types::base(el_vars::tp(vars, rv)) is TyVector && (!(el_vars::tp(vars, rv) is TyOptional) || (el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyOptional)
+          },
+          _ => false
+        };
+      }
+      // (`h!`, and an `h` a guard proved present, is the parameter `h` too.)
+      named = match e.p.nodes[el_retpromo::peel_postfix(e, t)] {
+        SName { name, member } => {
+          v = el_vars::var(vars, name);
+          cd = el::def_nr(e, name);
+          member == "" && ((v >= 0 && vars.vars[v]!.argument && !hidden_param(e, vars, v) && el_types::base(el_vars::tp(vars, v)) is TyVector) || (v < 0 && cd >= 0 && el::def(e, cd).def_type == el::DT_CONSTANT))
+        },
+        _ => false
+      };
+      named || e.p.nodes[t] is SNull || e.p.nodes[t] is SVecLit || (match e.p.nodes[t] { SPostfix { op: tpop } => tpop == "!", _ => false }) || (match e.p.nodes[t] { SCall { f: tf } => syntax_value_call(e, vars, tf), _ => false }) || (match e.p.nodes[t] { SBin { op: top } => top == "??" && syntax_coalesce_arm(e, vars, t), _ => false }) || e.p.nodes[t] is SIf && syntax_deliverable_arms(e, vars, t)
+    },
+    _ => false
+  }
+}
+
+// A call through a function value answering a vector — a parameter, a local or a capture of
+// type `fn(…) -> vector<T>` — read off the syntax: its arm is copied into the buffer on the
+// second pass (`value_call_arm`).
+fn syntax_value_call(e: el::El, vars: el_vars::Vars, f: integer?) -> boolean {
+  if f == null || env_variable("LOFT_NO_VALUE_CALL_ARM_COPY") != null {
+    return false;
+  }
+  nm = match e.p.nodes[f!] { SName { name, member } => if member == "" { name } else { "" }, _ => "" };
+  if nm == "" {
+    return false;
+  }
+  v = el_vars::var(vars, nm);
+  tp = if v >= 0 { el_vars::tp(vars, v) } else { ir::TyVoid };
+  if v < 0 {
+    for cc in e.captures {
+      if cc.name == nm {
+        tp = cc.tp;
+      }
+    }
+  }
+  match el_types::base(tp) { TyFunction { result: fr } => el_types::base(fr) is TyVector && len(el_types::deps(el_types::base(fr))) == 0, _ => false }
+}
+
+pub fn syntax_coalesce_arm(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SBin { op, l, r } => op == "??" && syntax_coalesce_lhs(e, vars, l) && (e.p.nodes[r] is SVecLit || e.p.nodes[r] is SCall || (match e.p.nodes[r] { SMember { call } => call, SName { name: rn, member: rm } => rm == "" && el_vars::var(vars, rn) >= 0 && el_types::base(el_vars::tp(vars, el_vars::var(vars, rn))) is TyVector, _ => false }) || syntax_coalesce_arm(e, vars, r)),
+    _ => false
+  }
+}
+
+fn syntax_coalesce_lhs(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SName { name, member } => {
+      v = el_vars::var(vars, name);
+      member == "" && ((v >= 0 && el_types::base(el_vars::tp(vars, v)) is TyVector) || (v < 0 && len([for cc in e.captures if cc.name == name && el_types::base(cc.tp) is TyVector { 1 }]) > 0))
+    },
+    SCall { at: _ } => true,
+    SMember { call } => call,
+    SBin { op, l, r } => op == "??" && syntax_coalesce_lhs(e, vars, l) && syntax_coalesce_lhs(e, vars, r),
+    _ => false
+  }
+}
+
+pub fn syntax_coalesce_locals(e: el::El, vars: el_vars::Vars, n: integer, out: vector<integer>) -> vector<integer> {
+  if n < 0 {
+    return out;
+  }
+  r = out;
+  match e.p.nodes[n] {
+    SMatch { arms } => {
+      for a in arms {
+        ab = match e.p.nodes[a] { SArm { body } => body ?? -1, _ => -1 };
+        r = syntax_coalesce_locals(e, vars, ab, r);
+      }
+    },
+    SBlock { at: _ } => { r = syntax_coalesce_locals(e, vars, tail_syntax(e, n), r); },
+    SBin { op, l, r: rhs } => if op == "??" {
+      r = syntax_coalesce_locals(e, vars, l, r);
+      r = syntax_coalesce_locals(e, vars, rhs, r);
+    },
+    SName { name, member } => if member == "" {
+      v = el_vars::var(vars, name);
+      if v >= 0 && !vars.vars[v]!.argument && el_types::base(el_vars::tp(vars, v)) is TyVector && !r.contains(v) {
+        r += [v];
+      }
+    },
+    _ => {}
+  }
+  r
+}
+
+// The visible vector parameters a tail's arms answer, when every other leaf is a `null`; null
+// where an arm answers anything else (a literal: the buffer's own build).
+pub fn syntax_param_leaves(e: el::El, vars: el_vars::Vars, n: integer) -> vector<integer>? {
+  out: vector<integer> = [];
+  if !param_leaves_into(e, vars, n, out) {
+    return null;
+  }
+  out
+}
+
+fn param_leaves_into(e: el::El, vars: el_vars::Vars, n: integer, out: vector<integer>) -> boolean {
+  if n < 0 {
+    return false;
+  }
+  match e.p.nodes[n] {
+    SIf { then, other } => other != null && param_leaves_into(e, vars, then, out) && param_leaves_into(e, vars, other!, out),
+    SNull { at: _ } => true,
+    SBlock { at: _ } => param_leaves_into(e, vars, tail_syntax(e, n), out),
+    SName { name, member } => {
+      v = el_vars::var(vars, name);
+      if member == "" && v >= 0 && vars.vars[v]!.argument && !hidden_param(e, vars, v) {
+        if !out.contains(v) {
+          out += [v];
+        }
+        return true;
+      }
+      false
+    },
+    SPostfix { e: pe } => pe != null && param_leaves_into(e, vars, pe!, out),
+    // (A place inside a visible parameter — `q.items`, `q.rows[1]` — is that parameter too: the
+    // second pass copies it, and the result borrows the buffer alone, `set_delivered_vector_return`.)
+    SMember { e: _ } => place_leaf_into(e, vars, n, out),
+    SIndex { e: _ } => place_leaf_into(e, vars, n, out),
+    SPostfix { op, e: pe } => op == "!" && pe != null && param_leaves_into(e, vars, pe!, out),
+    // (A literal arm beside them is built into the buffer: it borrows nothing.)
+    SVecLit { items: _ } => true,
+    _ => false
+  }
+}
+
+fn place_leaf_into(e: el::El, vars: el_vars::Vars, n: integer, out: vector<integer>) -> boolean {
+  pp = el_ex_tail_view::place_param(e, vars, n);
+  if pp < 0 {
+    return false;
+  }
+  if !out.contains(pp) {
+    out += [pp];
+  }
+  true
+}
+
+// The same read off the syntax: an `if` whose every arm ends in a non-empty vector literal or
+// `null`.
+pub fn syntax_literal_arms(e: el::El, n: integer) -> boolean {
+  if n < 0 {
+    return false;
+  }
+  match e.p.nodes[n] {
+    SIf { cond: _, then, other } => other != null && syntax_arm(e, then) && syntax_arm(e, other!),
+    _ => false
+  }
+}
+
+pub fn syntax_arm(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SIf { cond: _ } => syntax_literal_arms(e, n),
+    SBlock { at: _ } => {
+      t = tail_syntax(e, n);
+      t >= 0 && (e.p.nodes[t] is SNull || (match e.p.nodes[t] { SVecLit { items } => len(items) > 0, _ => false }) || e.p.nodes[t] is SIf && syntax_literal_arms(e, t))
+    },
+    _ => false
+  }
+}
+
+// A vector literal whose items are made of literals and operators only — no variable, call or
+// nested literal: what `const_vector_blocker` admits, read conservatively.
+pub fn constant_literal(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SVecLit { items } => {
+      for it in items {
+        // (`[a, b; n]`: the last element stands `n` times, `OpAppendCopy`, a constant count.)
+        fixed = match e.p.nodes[it] {
+          SRepeat { e: re, n: rn } => re != null && constant_expr(e, re!) && constant_expr(e, rn),
+          _ => constant_expr(e, it)
+        };
+        if !fixed {
+          return false;
+        }
+      }
+      len(items) > 0
+    },
+    _ => false
+  }
+}
+
+pub fn constant_expr(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SInt { at: _ } => true,
+    SLong { at: _ } => true,
+    SWide { at: _ } => true,
+    SFloat { at: _ } => true,
+    SDouble { at: _ } => true,
+    SSingle { at: _ } => true,
+    SChar { at: _ } => true,
+    SBool { at: _ } => true,
+    SText { at: _ } => true,
+    // A string with no hole is its text.
+    SString { parts } => {
+      for p in parts {
+        if !(e.p.nodes[p] is SText) {
+          return false;
+        }
+      }
+      true
+    },
+    SUnary { e: ue } => ue != null && constant_expr(e, ue!),
+    // (A tuple of constants, `(1, 2)`: `const_vector_blocker` folds a tuple element's members.)
+    STupleLit { elems: tes } => len(tes) > 0 && len([for te in tes if !constant_expr(e, te) { te }]) == 0,
+    SParen { e: pe } => pe != null && constant_expr(e, pe!),
+    // What `const_eval` folds: a cast and arithmetic over constants, a named constant, and a
+    // record literal whose every field is one.
+    SAs { e: ae } => ae != null && constant_expr(e, ae!),
+    SBin { op, l, r } => op != "??" && constant_expr(e, l) && constant_expr(e, r),
+    SName { name, member } => member == "" && el::def_nr(e, name) >= 0 && el::def(e, el::def_nr(e, name)).def_type == el::DT_CONSTANT,
+    SStructLit { fields, base } => {
+      if base != null {
+        return false;
+      }
+      for f in fields {
+        ok = match e.p.nodes[f] { SFieldInit { e: fe } => fe != null && constant_expr(e, fe!), _ => false };
+        if !ok {
+          return false;
+        }
+      }
+      true
+    },
+    _ => false
+  }
+}
+
+// `bound_to_branch` read off the syntax, for the first pass, which builds no code for a scalar
+// `match`: a statement of the body binding `name` (`name = …`, `name: T = …`) to an `if` or a
+// `match`, or to a block ending in one.
+pub fn branch_bound_syntax(e: el::El, body: integer, name: text) -> boolean {
+  if body < 0 {
+    return false;
+  }
+  stmts = match e.p.nodes[body] { SBlock { stmts: ss } => ss, _ => [] };
+  for st in stmts {
+    se = match e.p.nodes[st] { SStmt { e: x } => x ?? -1, _ => -1 };
+    if se < 0 {
+      continue;
+    }
+    rhs = match e.p.nodes[se] {
+      SLet { name: ln, e: le } => if ln == name { le ?? -1 } else { -1 },
+      SAssign { op, target, e: ae } => if op == "=" && (match e.p.nodes[target] { SName { name: tn, member } => tn == name && member == "", _ => false }) { ae ?? -1 } else { -1 },
+      _ => -1
+    };
+    if rhs >= 0 && branch_syntax(e, rhs) {
+      return true;
+    }
+  }
+  false
+}
+
+pub fn branch_syntax(e: el::El, n: integer) -> boolean {
+  match e.p.nodes[n] {
+    SIf { at: _ } => true,
+    SMatch { at: _ } => true,
+    SBlock { stmts } => len(stmts) > 0 && (match e.p.nodes[stmts[-1]] { SStmt { e: x, semi } => !semi && x != null && branch_syntax(e, x!), _ => false }),
+    _ => false
+  }
+}
+
+// The expression a body's last statement is, when no `;` ends it, or -1.
+pub fn tail_syntax(e: el::El, body: integer) -> integer {
+  if body < 0 {
+    return -1;
+  }
+  match e.p.nodes[body] {
+    SBlock { stmts } => {
+      if len(stmts) == 0 {
+        return -1;
+      }
+      match e.p.nodes[stmts[-1]] {
+        SStmt { e: se, semi, orelse } => if se == null || semi || orelse != null { -1 } else { se! },
+        _ => -1
+      }
+    },
+    _ => -1
+  }
+}
+
+pub fn last_stmt_syntax(e: el::El, body: integer) -> integer {
+  if body < 0 {
+    return -1;
+  }
+  match e.p.nodes[body] {
+    SBlock { stmts } => {
+      if len(stmts) == 0 {
+        return -1;
+      }
+      match e.p.nodes[stmts[-1]] {
+        SStmt { e: se, orelse } => if se == null || orelse != null { -1 } else { se! },
+        _ => -1
+      }
+    },
+    _ => -1
+  }
+}
+
+// Does the syntax under `i` hold a `return` of a call (`return items(…)`, `return v.keys()`)?
+// A `return` of a literal, a local or `null` names no buffer on Rust's first pass, and neither
+// does a call through a function value, which answers a vector of its own.
+pub fn value_return_syntax(e: el::El, vars: el_vars::Vars, i: integer) -> boolean {
+  if i < 0 {
+    return false;
+  }
+  match e.p.nodes[i] {
+    SJump { kind, e: x } => {
+      through_value = x != null && match e.p.nodes[x!] {
+        SCall { f: cf } => cf != null && match e.p.nodes[cf!] { SName { name: cfn, member: cfm } => cfm == "" && el_vars::var(vars, cfn) >= 0, _ => false },
+        _ => false
+      };
+      if kind == "return" && x != null && !through_value && (e.p.nodes[x!] is SCall || match e.p.nodes[x!] { SMember { call } => call, _ => false }) {
+        return true;
+      }
+    },
+    // (A lambda's `return` is its own.)
+    SLambda { at: _ } => { return false; },
+    _ => {}
+  }
+  for c in el_length::children(e, i) {
+    if value_return_syntax(e, vars, c) {
+      return true;
+    }
+  }
+  false
+}

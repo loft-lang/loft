@@ -10,6 +10,7 @@
 // subject each.
 use ir;
 use crt;
+use file_paths;
 use per_file;
 use lex::*;
 use syntax::*;
@@ -2222,64 +2223,17 @@ pub fn note_source_file(el: El, source: integer, file: text) {
   el.source_files += [SourceFile { name: file, source: source }];
 }
 
-// Is this Windows?  (Asked of what it says of itself: the front end also runs where no C can be called.)
-pub fn on_windows() -> boolean { (env_variable("OS") ?? "") == "Windows_NT" }
+pub fn on_windows() -> boolean { file_paths::on_windows() }
 
-// Where a relative path starts: the working directory, its links followed.
-fn working_dir() -> text {
-  here = crt::real_path(".");
-  if here != "" { here } else { env_variable("PWD") ?? "" }
-}
+pub fn absolute(p: text) -> text { file_paths::absolute(p) }
 
-// A path made absolute: relative to the working directory, `.` and `..` steps folded and its links
-// followed (`file_access::plain_canonical`).
-pub fn absolute(p: text) -> text { crt::followed_path(absolute_from(p, working_dir(), on_windows())) }
+pub fn absolute_from(p: text, cwd: text, windows: boolean) -> text { file_paths::absolute_from(p, cwd, windows) }
 
-// `absolute` from the directory `cwd`, no link followed.  On Windows either separator parts the names, and a
-// path may begin with a drive (`C:/`) or a server (`//server/`), which stays what it begins with.
-pub fn absolute_from(p: text, cwd: text, windows: boolean) -> text {
-  full = if windows { p.replace("\\", "/") } else { p };
-  if !full.starts_with("/") && drive(full, windows) == "" {
-    full = "{if windows { cwd.replace("\\", "/") } else { cwd }}/{full}";
-  }
-  root = drive(full, windows);
-  if root != "" { full = full[2..]; }
-  if windows && root == "" && full.starts_with("//") { root = "/"; }
-  parts: vector<text> = [];
-  for seg in full.split('/') {
-    if seg == "" || seg == "." {
-      continue;
-    }
-    if seg == ".." {
-      if len(parts) > 0 {
-        parts = parts[..len(parts) - 1];
-      }
-      continue;
-    }
-    parts += [seg];
-  }
-  "{root}/{join(parts, "/")}"
-}
+pub fn from_dir(dir: text, p: text) -> text { file_paths::from_dir(dir, p) }
 
-// The path `p` that a file in `dir` writes: from there, or from the root where it says so.
-pub fn from_dir(dir: text, p: text) -> text {
-  q = if on_windows() { p.replace("\\", "/") } else { p };
-  if q.starts_with("/") || drive(q, on_windows()) != "" { q } else { "{dir}/{p}" }
-}
+pub fn place(p: text) -> text { file_paths::place(p) }
 
-// The drive a path begins with (`C:`), "" for none.
-fn drive(p: text, windows: boolean) -> text {
-  if windows && p.size() > 2 && p[1..3] == ":/" { p[..2] } else { "" }
-}
-
-// What tells two files apart: their paths made absolute, and on Windows whatever the case.  Only to compare
-// with, never to show or to open.
-pub fn place(p: text) -> text { place_from(absolute(p), "", on_windows()) }
-
-pub fn place_from(p: text, cwd: text, windows: boolean) -> text {
-  at = absolute_from(p, cwd, windows);
-  if windows { at.to_lowercase() } else { at }
-}
+pub fn place_from(p: text, cwd: text, windows: boolean) -> text { file_paths::place_from(p, cwd, windows) }
 
 // The directories a list in the environment names, parted as `PATH` is: by a `;` on Windows, where a `:`
 // belongs to a drive.

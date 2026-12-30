@@ -58,8 +58,12 @@ use el_compare;
 use el_ex_tuple;
 use el_ex_call;
 use el_ex_slot;
+<<<<<<< HEAD
 use el_ex_deliver;
 use el_ex_report;
+=======
+use el_ex_deliver_syntax;
+>>>>>>> origin/tuxedo-merger
 
 // The binary-operator site of `Parser::parse_operators` for a builtin comparison or arithmetic:
 // `a > b` resolves as `b < a` and `a >= b` as `b <= a` (the operands swapped, in that order);
@@ -849,7 +853,7 @@ fn coalesce_ends(e: el::El, n: integer, l: integer) -> boolean {
   }
   match e.p.nodes[n] {
     SBin { op, l: left } => op == "??" && left == l,
-    SBlock => coalesce_ends(e, el_ex_deliver::tail_syntax(e, n), l),
+    SBlock => coalesce_ends(e, el_ex_deliver_syntax::tail_syntax(e, n), l),
     SParen { e: inner } => coalesce_ends(e, inner ?? -1, l),
     _ => arm_ends_in_coalesce(e, n, l)
   }

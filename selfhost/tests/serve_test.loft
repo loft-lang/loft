@@ -18,6 +18,8 @@ fn shell() -> boolean {
 
 // The loft beside this program, or the one that is installed.
 fn beside() -> text {
+  given = (env_variable("LOFT_SELFHOST_LOFT") ?? "").replace("\\", "/");
+  if given != "" && exists(given) { return given; }
   for at in [program_directory(), "{program_directory()}/../../release"] {
     if exists("{at}/loft") { return "{at}/loft"; }
   }

@@ -74,7 +74,7 @@ use el_ex_parallel;
 use el_standard;
 use el_loop_walk;
 use el_ex_copy;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 use el_expressions;
 use el_ex_slot;
 
@@ -1516,7 +1516,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       // (`parse_vector`'s keyed arm) and registers no vector for it, so it is refused before it
       // is read as a vector — read, it minted a `vector<E>` / `main_vector<E>` Rust never has.
       kres = if e.context >= 0 { el::def(e, e.context).returned[0] ?? ir::TyVoid } else { ir::TyVoid };
-      if kl == null && len(items) > 0 && ((vars.expect_node == n && keyed_kind(el_types::base(vars.expect))) || (keyed_kind(el_types::base(kres)) && el_ex_deliver::tail_syntax(e, vars.body) == n)) {
+      if kl == null && len(items) > 0 && ((vars.expect_node == n && keyed_kind(el_types::base(vars.expect))) || (keyed_kind(el_types::base(kres)) && el_ex_deliver_syntax::tail_syntax(e, vars.body) == n)) {
         el::refuse(e, "a vector literal answered as a keyed collection");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
@@ -1526,7 +1526,7 @@ fn expression_node(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       // the result while the body's tail is parsed: `-> vector<(float, integer)> { [(1, 2)] }`.)
       // (A tuple element only: a record tail keeps its element temp bare, as Rust's does —
       // try f39279d66.)
-      if el_types::is_unknown(tail_elem) && el_ex_deliver::tail_syntax(e, vars.body) == n {
+      if el_types::is_unknown(tail_elem) && el_ex_deliver_syntax::tail_syntax(e, vars.body) == n {
         tail_elem = match el_types::base(kres) { TyVector { inner } => if (el_types::base(inner) is TyTuple) || (el_types::base(inner) is TyVector) || el_types::stores_nullable(e, inner) { inner } else { ir::TyUnknown { n: 0 } }, _ => ir::TyUnknown { n: 0 } };
       }
       // `parse_vector`'s `vector_def`: an empty `[]` whose element the position expects registers
@@ -3937,7 +3937,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     vars.bind_starts = -1;
     return sb;
   }
-  tail_syn = el_ex_deliver::tail_syntax(e, rhs ?? -1);
+  tail_syn = el_ex_deliver_syntax::tail_syntax(e, rhs ?? -1);
   is_slice_tail = tail_syn >= 0 && match e.p.nodes[tail_syn] { SIndex { range } => range, _ => false };
   // A generator's handle is bound as it is, the local typed as its iterator.
   if !is_slice_tail && match x.tp { TyIterator { inner } => inner is TyNull, _ => false } && !(el_ir::unspan(x.code) is NdIter) {

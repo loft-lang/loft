@@ -37,7 +37,6 @@ use el_ex_copy;
 use el_ex_bind;
 use el_ex_closure;
 use el_ex_into;
-use el_ex_deliver;
 use el_ex_match;
 use el_ex_member;
 use el_diag;
