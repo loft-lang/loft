@@ -13,20 +13,43 @@ use process;
 struct Said { out: text, code: integer }
 
 fn room() -> text {
-  d = "{temp_dir() ?? "."}/loft-source-files-{now()}-{ticks()}";
+  d = "{(temp_dir() ?? ".").replace("\\", "/")}/loft-source-files-{now()}-{ticks()}";
   _ = mkdir_all(d);
   d
 }
 
 fn done(d: text) {
-  c: process::Command = "rm -rf {process::path(d)}";
-  _ = c.run();
+  for e in list_dir(d) ?? [] {
+    if e == "." || e == ".." {
+      continue;
+    }
+    p = "{d}/{e}";
+    if is_dir(p) && !is_symlink(p) {
+      done(p);
+    } else {
+      _ = delete(p);
+    }
+  }
+  _ = rmdir(d);
 }
 
 // The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
 fn beside() -> text {
-  dir = program_directory();
-  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  from_env = (env_variable("LOFT_SELFHOST_LOFT") ?? "").replace("\\", "/");
+  if from_env != "" && exists(from_env) {
+    return from_env;
+  }
+  dir = program_directory().replace("\\", "/");
+  for own in [
+    "{dir}/loft.exe",
+    "{dir}/loft",
+    "{dir}/../../release/loft.exe",
+    "{dir}/../../debug/loft.exe",
+    "{dir}/../../release/loft",
+    "{dir}/../../debug/loft",
+  ] {
+    if exists(own) { return own; }
+  }
   "{dir}/../../release/loft"
 }
 
@@ -147,7 +170,8 @@ fn test_no_standard_library_is_told_and_no_crash() {
   for at in ["{d}/empty", "{d}/none"] {
     r: process::Command = "{process::path(beside())} --interpret --path {process::path(at)} {process::path("{d}/p.loft")}";
     s = r.run(timeout: 120000);
-    assert(s.code > 0 && s.code < 100 && s.stderr.contains("{at}/default") && !s.stdout.contains("RAN"), "{s.code} {s.stdout}{s.stderr}");
+    norm_err = s.stderr.replace("\\", "/");
+    assert(s.code > 0 && s.code < 100 && norm_err.contains("{at}/default") && !s.stdout.contains("RAN"), "{s.code} {s.stdout}{s.stderr}");
   }
   done(d);
 }
@@ -156,14 +180,25 @@ fn test_no_standard_library_is_told_and_no_crash() {
 fn test_every_file_of_the_standard_library_is_read() {
   d = room();
   _ = mkdir_all("{d}/default");
-  dir = program_directory();
+  dir = program_directory().replace("\\", "/");
   // (The program lies two, three or four directories below the tree, by who built it.)
   at = "";
-  for up in ["../../../..", "../../..", "../.."] {
-    if exists("{dir}/{up}/default/01_code.loft") { at = "{dir}/{up}"; }
+  for cand in [
+    "{dir}/../../../..",
+    "{dir}/../../..",
+    "{dir}/../..",
+    "..",
+    ".",
+  ] {
+    if at == "" && exists("{cand}/default/01_code.loft") { at = cand; }
   }
-  c: process::Command = "cp -R {process::path("{at}/default")} {process::path(d)}";
-  assert(c.run().code == 0, "copied from {at}");
+  entries = list_dir("{at}/default") ?? [];
+  assert(len(entries) > 0, "stdlib found at {at}");
+  for f in entries {
+    if f != "." && f != ".." && is_file("{at}/default/{f}") {
+      _ = file("{d}/default/{f}").write(file("{at}/default/{f}").content() ?? "");
+    }
+  }
   _ = file("{d}/default/08_ours.loft").write("pub fn smallest_of_ours(v: vector<integer>) -> integer {{ min_of(v) ?? 0 }}\n");
   _ = file("{d}/default/readme.txt").write(")( no loft\n");
   _ = file("{d}/p.loft").write("fn main() {{ println(\"{{smallest_of_ours([5, 3, 9])}}\"); }}\n");
@@ -173,17 +208,54 @@ fn test_every_file_of_the_standard_library_is_read() {
   done(d);
 }
 
+fn find_win_non_utf8_c() -> text {
+  pdir = program_directory().replace("\\", "/");
+  for p in [
+    "selfhost/crt/tests/win_non_utf8_name.c",
+    "crt/tests/win_non_utf8_name.c",
+    "{pdir}/../../selfhost/crt/tests/win_non_utf8_name.c",
+    "{pdir}/../../../selfhost/crt/tests/win_non_utf8_name.c",
+    "{pdir}/../../../../selfhost/crt/tests/win_non_utf8_name.c",
+  ] {
+    if exists(p) { return p; }
+  }
+  ""
+}
+
+fn find_cc() -> text {
+  for cc in ["gcc", "cc", "clang"] {
+    c: process::Command = "{cc} {process::flag("--version")}";
+    if c.run().ok { return cc; }
+  }
+  ""
+}
+
 // A name that is no text cannot be spelled in loft: the reason is told, and not that nothing is there.
 fn test_a_file_whose_name_is_no_text_is_told_so() {
   d = room();
-  there = "mkdir \"$0/$(printf 'n\\377m')\" && echo 'fn main() {{ }}' > \"$0/$(printf 'n\\377m')/p.loft\" && exec \"$1\" --interpret \"$0/$(printf 'n\\377m')/p.loft\"";
-  c: process::Command = "sh -c {there} {process::path(d)} {process::path(beside())}";
-  r = c.run(timeout: 60000);
+  r = if (env_variable("OS") ?? "") == "Windows_NT" {
+    // On NTFS, filenames are UTF-16 code units: byte 0xFF from MSYS2 `sh` becomes valid UTF-8 `U+00FF`,
+    // whereas an unpaired UTF-16 surrogate (`0xD800`, `name_that_is_not_text`) is genuinely non-UTF-8.
+    src = find_win_non_utf8_c();
+    assert(src != "", "win_non_utf8_name.c must exist");
+    cc = find_cc();
+    assert(cc != "", "Windows test runner needs a C compiler to build win_non_utf8_name.c");
+    helper = "{d}/win_non_utf8_name.exe";
+    build: process::Command = "{cc} {process::flag("-O1")} {process::flag("-std=c99")} {process::path(src)} {process::flag("-o")} {process::path(helper)}";
+    rb = build.run(timeout: 60000);
+    assert(rb.ok, "compile win_non_utf8_name.c failed: {rb.stderr}");
+    launch: process::Command = "{process::path(helper)} {process::path(d)} {process::path(beside())}";
+    launch.run(timeout: 60000)
+  } else {
+    there = "mkdir \"$0/$(printf 'n\\377m')\" && echo 'fn main() {{ }}' > \"$0/$(printf 'n\\377m')/p.loft\" && ( \"$1\" --interpret \"$0/$(printf 'n\\377m')/p.loft\"; rc=$?; rm -rf \"$0/$(printf 'n\\377m')\"; exit $rc )";
+    c_sh: process::Command = "sh -c {there} {process::path(d)} {process::path(beside())}";
+    c_sh.run(timeout: 60000)
+  };
   // (A file system that takes only text makes no such directory.)
   if r.code == 2 { assert(r.stderr.contains("is not valid UTF-8, so loft cannot name it"), "{r.stdout}{r.stderr}"); }
   else { assert(r.code != 0 && !exists("{d}/p.loft"), "{r.code} {r.stdout}{r.stderr}"); }
-  c = "{process::path(beside())} --interpret {process::path("{d}/none.loft")}";
-  r = c.run(timeout: 60000);
+  c_none: process::Command = "{process::path(beside())} --interpret {process::path("{d}/none.loft")}";
+  r = c_none.run(timeout: 60000);
   assert(r.code != 0 && r.stderr.contains("none.loft") && !r.stderr.contains("UTF-8"), "one that is not there: {r.stderr}");
   done(d);
 }
