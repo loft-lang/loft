@@ -1051,3 +1051,85 @@ fn main() {
         }
     }
 }
+
+/// `@FR-E-Report` — one line per unguarded index out of range, none for a guarded one, whatever
+/// the list holds: a number, a text, a record in the list or apart from it, an enum with fields,
+/// a tuple, a list.  The program numbers its own lines, and its `.log.expected` lists them.
+///
+/// @falsified-at: 0a1dcdde88 — 131 records where 53 are right, on both backends.
+#[test]
+fn an_index_out_of_range_is_logged_once_for_every_kind_of_list() {
+    let name = "an-index-out-of-range-is-logged-once-and-a-guarded-one-never";
+    let read = |ext: &str| {
+        fa::read_to_string(workspace_root().join(format!("tests/scripts/{name}.{ext}")))
+            .expect("the program and its log stand in tests/scripts")
+    };
+    let places = |log: &str| -> Vec<String> {
+        log.lines()
+            .filter_map(|l| l.split_once(".loft:").map(|(_, at)| at.to_string()))
+            .collect()
+    };
+    let source = read("loft");
+    let want = places(&read("log.expected"));
+    assert!(want.len() > 40, "the expected records are not read");
+    for native in LEGS {
+        let got = places(&run_logged("every_kind_of_list", &source, native));
+        assert_eq!(got, want, "the log's records ({native})");
+    }
+}
+
+/// `@FR-E-Report` — a null test guards the read above it in a library's function that answers a
+/// text, as it does in the program's own (loft#3518).  The unguarded twin still reports.
+///
+/// @falsified-at: 0a1dcdde88 — `name_of` reports its guarded read, on both backends.
+#[test]
+fn a_null_check_guards_a_read_in_a_library_function_that_answers_a_text() {
+    let dir = std::env::temp_dir().join(format!("loft_report_in_library_{}", std::process::id()));
+    let lib = "\
+pub struct P { pub name: text }
+pub fn name_of(v: vector<P>, i: integer) -> text {
+  x = v[i];
+  if x == null { \"none\" } else { x.name }
+}
+pub fn bare_of(v: vector<P>, i: integer) -> text {
+  x = v[i];
+  x.name
+}
+";
+    let source = "\
+use names;
+fn main() {
+  v = [names::P { name: \"a\" }];
+  println(\"{names::name_of(v, 4)}{names::bare_of(v, 4)}\");
+}
+";
+    for native in LEGS {
+        let _ = fa::remove_dir_all(&dir);
+        fa::create_dir_all(dir.join("lib")).expect("scratch dir");
+        fa::write(dir.join("lib/names.loft"), lib).expect("the library");
+        fa::write(dir.join("p.loft"), source).expect("the program");
+        fa::write(
+            dir.join("log.conf"),
+            "[log]\nfile = log.txt\nlevel = info\n",
+        )
+        .expect("log.conf");
+        let out = loft::platform::process::harness_command(loft_bin())
+            .args([native, "--lib", "lib", "--log-conf", "log.conf", "p.loft"])
+            .current_dir(&dir)
+            .output()
+            .expect("invoke loft binary");
+        assert!(
+            out.status.success(),
+            "({native}) {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let log = fa::read_to_string(dir.join("log.txt")).unwrap_or_default();
+        let hits = log.matches("[index_out_of_bounds]").count();
+        assert_eq!(hits, 1, "only `bare_of` reports ({native}); got {log:?}");
+        assert!(
+            log.contains("names.loft:7 "),
+            "at its own line ({native}); got {log:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}

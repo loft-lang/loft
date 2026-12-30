@@ -1,0 +1,201 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// AN INDEX OUT OF RANGE IS LOGGED ONCE, AND A GUARDED ONE NEVER (`@FR-E-Report`: "at an UNGUARDED
+// site, logs ONE Warn-level line … A GUARDED site (the operand of `??` / a following null-check)
+// … logs nothing").  Every line below with `// 1` or `// 2` at its end reads or writes that often
+// out of range with nothing to guard it; a line without a number is guarded, or in range.  The
+// records beside `.log.expected` are those lines, hand-counted, and nothing else.
+//
+// Axes it MOVES: what the list holds (a number, a text, a record, an enum with fields, a plain
+// enum, an optional one of each, a tuple, a list), how its records lie (in the list, and apart
+// from it because a `reference<Pt>` can name them), the use (a value, a bind, a field, a write, a
+// compound write, a link, a match, an `is`), and the guard (`??`, `?`, `!`, a null test before or
+// after, a `null` arm, an `else` on a write, a condition).
+//
+// `tests/runtime_logging.rs` runs the same program on the Rust interpreter and C backend.
+//
+// @falsified-at: 0a1dcdde88 — 146 records where 62 are right, on both backends.
+//   CHANNEL: the log's records beside `.log.expected`.
+//   ARMED: the log itself, at level `info`.
+//   WITNESS: `println("{v[i]}")` in `variants` stands there twice; a guarded `v[i] ?? Vd` too.
+//   HOLDS: every line of `numbers`, whose lists hold no records.
+
+struct Pt { x: integer }
+struct Ln { p: Pt, t: Ty, o: Ty?, q: Pt?, c: vector<integer>, b: text }
+struct Rf { r: reference<Nd>? }
+struct Nd { x: integer }
+enum Ty { Vd, It { w: integer } }
+enum Co { Red, Blue }
+
+fn far(n: integer) -> integer { n + 4 }
+fn seen(e: Ty?) -> integer { if e == null { 1 } else { 2 } }
+fn same(n: integer?) -> integer? { n }
+fn first_of(v: vector<Ty>, i: integer) -> Ty { v[i] ?? return Vd }
+fn held_of(v: vector<Ty>, i: integer) -> Ty? { b = v[i]; if b == null { return null; } b }
+fn absent<T>(v: vector<T>, i: integer) -> boolean { x = v[i]; x == null }
+fn or_else<T>(v: vector<T>, i: integer, d: T) -> T { v[i] ?? d }
+
+fn numbers(v: vector<integer>, t: vector<text>, n: vector<i32>, i: integer) {
+  a = v[i]; println("{a}"); // 1
+  b = v[i]; if b == null { println("b"); }
+  c = v[i] ?? 7; println("{c}");
+  if v[i] == null { println("d"); }
+  e = v[i] == v[i]; println("{e}"); // 2
+  println("{v[i]} {t[i]}"); // 2
+  f = t[i]; if !f { println("f"); }
+  g = if n[i] == null { 1 } else { 2 }; println("{g}");
+  v[i] = 3; // 1
+  v[i] += 3; // 1
+  t[i] += "b"; // 1
+  v[i] = 3 else { println("h"); };
+  println("{same(v[i]) ?? 7}"); // 1
+  println("{v[v[i]] ?? 7}"); // 1
+  r = match v[i] { 1 => 5, null => 6, _ => 7 }; println("{r}");
+  s = match v[i] { 1 => 5, _ => 7 }; println("{s}"); // 1
+  for k in 5..8 { if v[k] != null { println("k"); } }
+}
+
+// A bind guards its read by a null test written after it.  A later `??` over the name does not: the
+// read was no operand of it.
+fn bound(v: vector<integer>, p: vector<Pt>, y: vector<Ty>, i: integer) {
+  a = v[i]; println("{a ?? 3}"); // 1
+  b = v[i]; println("{if b != null { b } else { 3 }}");
+  c = v[i]; d = c ?? 3; println("{d}"); // 1
+  e = v[i]; f = if e == null { 3 } else { e }; println("{f}");
+  g = v[i]; h = g == null; println("{h}");
+  j = v[i]; println("{j?}"); // 1
+  k = p[i]; println("{(k ?? Pt { x: 2 }).x}"); // 1
+  l = y[i]; println("{l ?? Vd}"); // 1
+  m = y[i]; n = 1; if m == null { println("{n}"); }
+}
+
+// A condition guards the bind before it where it asks whether the value is there.  One that compares
+// it hands the null on, and the read reports.
+fn asked(v: vector<integer>, w: vector<vector<integer>>, t: vector<(integer, text)>, c: vector<character>, y: vector<Ty>, i: integer) {
+  a = v[i]; if a == 3 { println("three"); } // 1
+  b = v[i]; if (b ?? 3) == 3 { println("d"); } // 1
+  d = v[i]; if d == 3 or d == null { println("late"); } // 1
+  f = v[i]; if f == null or f == 3 { println("first"); }
+  g = v[i]; if f == null and !g { println("both"); }
+  h = w[i]; if h == null { println("list"); }
+  j = t[i]; if j == null { println("tuple"); }
+  k = c[i]; if k == null { println("char"); }
+  l = y[i]; if l is It { println("it"); } // 1
+  m = v[i];
+#bound 2
+  while m == null { m = 1; }
+}
+
+fn records(v: vector<Pt>, o: vector<Pt?>, i: integer) {
+  a = v[i]; println("{a}"); // 1
+  b = v[i]; if b == null { println("b"); }
+  c = v[i] ?? Pt { x: 2 }; println("{c}");
+  println("{v[i].x}"); // 1
+  println("{v[i].x ?? 4}");
+  d = v[i].x + 1; println("{d}"); // 1
+  if v[i] { println("y"); } else { println("n"); }
+  if v[i] == null or v[i].x == 1 { println("e"); }
+  v[i] = Pt { x: 3 }; // 1
+  v[i].x = 3; // 1
+  v[i].x += 3; // 1
+  v[i].x += 3 else { println("f"); };
+  g = &v[i]; g.x = 2; g.x = 3; // 1
+  h = o[i]; println("{h}"); // 1
+  j = o[i] ?? Pt { x: 9 }; println("{j}");
+  o[i] = null; // 1
+  o[i] = Pt { x: 1 }; // 1
+}
+
+// The records stand apart from the list, because an `Rf` can refer to one.
+fn linked(v: vector<Nd>, i: integer) {
+  a = v[i]; println("{a}"); // 1
+  b = v[i] ?? Nd { x: 2 }; println("{b}");
+  v[i].x = 3; // 1
+  v[i].x += 3; // 1
+  v[i] = Nd { x: 3 }; // 1
+  v[i].x = 3 else { println("c"); };
+  if v[i] == null { println("d"); }
+}
+
+fn variants(v: vector<Ty>, o: vector<Ty?>, e: vector<Co>, i: integer) {
+  a = v[i]; println("{a}"); // 1
+  b = v[i]; if b == null { println("b"); }
+  c = v[i] ?? Vd; println("{c}");
+  println("{v[i]}"); // 1
+  println("{v[i]?}");
+  if v[i] == null { println("d"); }
+  if !v[i] { println("e"); }
+  if v[i] { println("y"); } else { println("f"); }
+  g = v[i] == null; println("{g}");
+  println("{seen(v[i])}"); // 1
+  h = o[i]; println("{h}"); // 1
+  j = o[i] ?? Vd; println("{j}");
+  v[i] = It { w: 3 }; // 1
+  v[i] = It { w: 3 } else { println("k"); };
+  o[i] = null; // 1
+  l = &v[i]; l = It { w: 2 }; // 1
+  m = e[i]; println("{m}"); // 1
+  n = e[i] ?? Blue; println("{n}");
+}
+
+fn chosen(v: vector<Ty>, p: vector<Pt>, i: integer) {
+  k = i > 0;
+  match v[i] { Vd => println("v"), It { w } => println("{w}"), _ => println("a") } // 1
+  match v[i] { Vd => println("v"), It { w } => println("{w}"), null => println("b") }
+  match v[i] { It { w: 1 } => println("1"), It { w } if w > 3 => println("3"), _ => println("c") } // 1
+  match v[i] { _ if k => println("d"), Vd => println("v"), It { w } => println("{w}"), _ => println("n") }
+  match v[i] { t: Vd => println("{t}"), _ => println("e") } // 1
+  if v[i] is It { w } { println("{w}"); } // 1
+  match p[i] { Pt { x: 1 } => println("1"), Pt { x: 2 } => println("2"), Pt { x } => println("{x}"), _ => println("f") } // 1
+  match p[i] { Pt { x: 1 } => println("1"), Pt { x } => println("{x}"), null => println("g") }
+  match p[i] { q: Pt { x: 1 } => println("{q}"), _ => println("h") } // 1
+}
+
+fn parts(v: vector<Ln>, i: integer) {
+  a = v[i].t; println("{a}"); // 1
+  b = v[i].t ?? Vd; println("{b}");
+  c = v[i].o; println("{c}"); // 1
+  if v[i].o == null { println("d"); }
+  if v[i].o { println("y"); } else { println("e"); }
+  f = v[i].q ?? Pt { x: 1 }; println("{f}");
+  v[i].t = It { w: 3 }; // 1
+  v[i].o = It { w: 3 }; // 1
+  v[i].q = Pt { x: 1 }; // 1
+  v[i].q = Pt { x: 1 } else { println("g"); };
+  v[i].p.x = 4; // 1
+  v[i].c[0] = 4; // 1
+  v[i].c += [4]; // 1
+  v[i].b += "z"; // 1
+}
+
+fn nested(v: vector<vector<integer>>, t: vector<(integer, text)>, i: integer) {
+  println("{v[i] ?? [7]}");
+  println("{v[i][0] ?? 7}");
+  if v[i] == null { println("a"); }
+  v[i] += [3]; // 1
+  v[i][0] = 3; // 1
+  v[i] = [3]; // 1
+  b = t[i]; if b == null { println("b"); }
+  t[i] = (2, "b"); // 1
+  t[i].0 = 2; // 1
+}
+
+fn main() {
+  i = far(1);
+  numbers([1], ["a"], [1], i);
+  bound([1], [Pt { x: 1 }], [Vd], i);
+  asked([1], [[1]], [(1, "a")], ['a'], [Vd], i);
+  records([Pt { x: 1 }], [Pt { x: 1 }], i);
+  n = [Nd { x: 1 }];
+  r = Rf { r: n[0] };
+  linked(n, i);
+  println("{r.r != null}");
+  variants([Vd], [Vd], [Red], i);
+  chosen([Vd], [Pt { x: 1 }], i);
+  parts([Ln { p: Pt { x: 1 }, t: Vd, o: null, q: null, c: [1], b: "x" }], i);
+  nested([[1]], [(1, "a")], i);
+  println("{first_of([Vd], i)} {held_of([Vd], i)}");
+  println("{absent([Vd], i)} {absent([Pt { x: 1 }], i)} {absent([1], i)} {absent(["a"], i)}");
+  println("{or_else([It { w: 1 }], i, Vd)} {or_else([Pt { x: 1 }], i, Pt { x: 2 })} {or_else([1], i, 2)}");
+}

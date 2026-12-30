@@ -1,0 +1,60 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Disturb` — "a growth ends the places one element read below the container and none deeper"
+// (@C189).  A function that grows `e.defs` may be handed an element of a list INSIDE an element of
+// it, and its write lands.  How the element is read makes no difference: with `!`, with a computed
+// index, off a called link.
+//
+// Axes it MOVES: the spelling of the read (`v[1]`, `v[i]!`, `v[i]` in range, a called link), and
+// how often the list grows (100 appends, so that its bytes move for certain).  The refused twins
+// stand in `operational/E-Place-Held/a-function-that-writes-the-element-and-moves-its-list-is-refused.loft`.
+//
+// @falsified-at: 0a1dcdde88 — refused: `cannot pass both`, for the three calls that write `!`.
+//   CHANNEL: compile-time error diagnostic.
+//   ARMED: nothing.
+//   WITNESS: the calls of the second test refused.
+//   HOLDS: `test_a_constant_index`.
+
+struct V { n: integer }
+struct D { list: vector<V> }
+struct E { defs: vector<D> }
+
+fn def(e: E, n: integer) -> &D { e.defs[n]! }
+
+fn grows_first(e: E, v: V, n: integer) {
+  for i in 0..100 { e.defs += [D { list: [V { n: i }] }]; }
+  v.n = n;
+}
+
+fn mk() -> E { E { defs: [D { list: [V { n: 1 }] }, D { list: [V { n: 1 }, V { n: 2 }] }] } }
+
+#test
+fn test_a_constant_index() {
+  e = mk();
+  grows_first(e, e.defs[1].list[0], 7);
+  assert(e.defs[1].list[0].n == 7 && e.defs[1].list[1].n == 2 && len(e.defs) == 102, "constant: {e.defs[1]} {len(e.defs)}");
+}
+
+#test
+fn test_an_index_with_a_bang() {
+  e = mk();
+  i = len(e.defs) - 1;
+  grows_first(e, e.defs[i]!.list[i]!, 8);
+  assert(e.defs[1].list[0].n == 1 && e.defs[1].list[1].n == 8 && len(e.defs) == 102, "bang: {e.defs[1]} {len(e.defs)}");
+  grows_first(e, e.defs[1]!.list[0]!, 9);
+  assert(e.defs[1].list[0].n == 9 && e.defs[1].list[1].n == 8 && len(e.defs) == 202, "both: {e.defs[1]} {len(e.defs)}");
+}
+
+#test
+fn test_a_called_link() {
+  e = mk();
+  grows_first(e, def(e, 1).list[0]!, 6);
+  assert(e.defs[1].list[0].n == 6 && e.defs[1].list[1].n == 2 && len(e.defs) == 102, "called: {e.defs[1]} {len(e.defs)}");
+}
+
+fn main() {
+  test_a_constant_index();
+  test_an_index_with_a_bang();
+  test_a_called_link();
+}

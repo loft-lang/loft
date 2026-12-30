@@ -68,6 +68,9 @@ impl Parser {
     /// Is the first read of `var` that `node` evaluates the test of an `if` — the statement's
     /// own, or that of a value-`if` it is made of (`r = if x == null { 0 } else { x.n }`) — or
     /// a null test whose answer is the value (`absent = x == null`)?
+    ///
+    /// A later `x ?? d` is none: `(E-Report)` guards the OPERAND of `??`, and a read bound to a
+    /// name before it is no operand, so it reports.
     fn first_read_is_a_test(&self, node: &Value, var: u16) -> bool {
         if self.is_null_test_of(node, var) {
             return true;
@@ -79,12 +82,39 @@ impl Parser {
                 .is_some_and(|n| self.first_read_is_a_test(n, var))
         };
         match node.unspan() {
-            Value::If(test, _, _) => test.reads_var(var),
+            // (`x ?? d` answers `x` itself where its test holds, and guards no read before it.)
+            Value::If(_, then, _) if matches!(then.unspan(), Value::Var(v) if *v == var) => false,
+            Value::If(test, _, _) => self.tests_presence(test, var),
             Value::Set(v, value) => *v != var && self.first_read_is_a_test(value, var),
             Value::Return(value) | Value::Drop(value) => self.first_read_is_a_test(value, var),
             Value::Call(_, args) | Value::Insert(args) => first(args),
-            Value::Block(bl) => {
+            Value::Block(bl) | Value::Loop(bl) => {
                 self.block_null_tests_a_copy(&bl.operators, var) || first(&bl.operators)
+            }
+            _ => false,
+        }
+    }
+
+    /// Does a condition ask, where it first reads `var`, whether `var` is there: a null test
+    /// (`x == null`) or its truth (`x`, `!x`)?  Through `!`, `&&` and `||`.  Any other read hands
+    /// the null on (`x == 3`, `f(x)`), so the read before it still owes its report.
+    fn tests_presence(&self, test: &Value, var: u16) -> bool {
+        if self.is_null_test_of(test, var) {
+            return true;
+        }
+        match test.unspan() {
+            // A tuple's truth, before its members are asked.
+            Value::Var(v) => *v == var && matches!(self.vars.tp(var).base(), Type::Tuple(_)),
+            Value::If(a, b, c) => [a, b, c]
+                .into_iter()
+                .find(|n| n.reads_var(var))
+                .is_some_and(|n| self.tests_presence(n, var)),
+            Value::Call(d, args) if args.len() == 1 => {
+                let name = self.data.def(*d).name();
+                name == "OpNot" && self.tests_presence(&args[0], var)
+                    || name.starts_with("OpConvBoolFrom")
+                        && matches!(args[0].unspan(),
+                            Value::Var(v) | Value::TupleGet(v, _) if *v == var)
             }
             _ => false,
         }
@@ -124,12 +154,25 @@ impl Parser {
     /// is not one: `op_conv_bool_from_long` is `val != i64::MIN`, so it asks precisely
     /// "is this not the null sentinel" and its negation is precisely "is this null".
     fn is_null_test_of(&self, test: &Value, var: u16) -> bool {
-        let is_var = |v: &Value| matches!(v.unspan(), Value::Var(x) if *x == var);
+        // (A character is compared as its code point.)
+        let is_var = |v: &Value| match v.unspan() {
+            Value::Var(x) => *x == var,
+            Value::Call(d, a) => {
+                self.data.def(*d).name() == "OpConvIntFromCharacter"
+                    && matches!(a[0].unspan(), Value::Var(x) if *x == var)
+            }
+            _ => false,
+        };
         let (d, args) = match test.unspan() {
             Value::Call(d, args) => (*d, args),
             // A generic's test, made concrete per instance.
             Value::Block(bl) => {
-                return (bl.name == Self::TV_NULLTEST_EQ || bl.name == Self::TV_NULLTEST_NE)
+                return [
+                    Self::TV_NULLTEST_EQ,
+                    Self::TV_NULLTEST_NE,
+                    Self::TV_NULLCHECK,
+                ]
+                .contains(&bl.name)
                     && bl.operators.first().is_some_and(is_var);
             }
             // The test of an enum with fields: the handle, then the slot's first word.
@@ -143,7 +186,10 @@ impl Parser {
         if let [only] = args.as_slice() {
             return match only.unspan() {
                 Value::Call(_, inner) if inner.len() == 1 => is_var(&inner[0]),
-                _ => self.data.def(d).name() == "OpRefIsNull" && is_var(only),
+                _ => {
+                    matches!(self.data.def(d).name(), "OpRefIsNull" | "OpVectorIsNull")
+                        && is_var(only)
+                }
             };
         }
         // `var == null` / `null == var`, in either order.

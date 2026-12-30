@@ -615,7 +615,7 @@ fn note_stmt_readers(n: ir::Node, at: integer, map: &hash<NextVarReader[v]>) {
   }
 }
 
-pub fn defend_faults(e: el::El, ops: vector<ir::Node>) -> vector<ir::Node> {
+pub fn defend_faults(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> vector<ir::Node> {
   r = ops;
   n = len(ops);
   next_j: vector<integer> = [for _ in 0..n { n }];
@@ -639,7 +639,7 @@ pub fn defend_faults(e: el::El, ops: vector<ir::Node>) -> vector<ir::Node> {
       NdSet { var, inner } => {
         j = next_j[op#index] ?? n;
         if j < n {
-          if first_read_is_a_test(e, ops[j] ?? ir::NdNull, var) {
+          if first_read_is_a_test(e, vars, ops[j] ?? ir::NdNull, var) {
             r[op#index] = el_ir::v_set(var, el_ex_report::silence_guarded(e, inner));
           }
         }
@@ -654,26 +654,61 @@ pub fn defend_faults(e: el::El, ops: vector<ir::Node>) -> vector<ir::Node> {
 // Is the first read of `var` that `n` evaluates the test of an `if` — the statement's own, or that
 // of a value-`if` it is made of (`r = if x == null { 0 } else { x.n }`) — or a null test whose
 // answer is the value (`absent = x == null`)?
-fn first_read_is_a_test(e: el::El, n: ir::Node, var: integer) -> boolean {
+//
+// A later `x ?? d` is none: `(E-Report)` guards the OPERAND of `??`, and a read bound to a name before
+// it is no operand, so it reports.
+fn first_read_is_a_test(e: el::El, vars: el_vars::Vars, n: ir::Node, var: integer) -> boolean {
   if null_test_of(e, n, var) {
     return true;
   }
   match el_ir::unspan(n) {
-    NdIf { cond } => el_ir::reads_var(cond, var),
-    NdSet { var: v, inner } => v != var && first_read_is_a_test(e, inner, var),
-    NdReturn { inner } => first_read_is_a_test(e, inner, var),
-    NdDrop { inner } => first_read_is_a_test(e, inner, var),
-    NdCall { args } => first_of_is_a_test(e, args, var),
-    NdInsert { items } => first_of_is_a_test(e, items, var),
-    NdBlock { block } => null_tests_a_copy(e, block[0]!.operators, var) || first_of_is_a_test(e, block[0]!.operators, var),
+    // (`x ?? d` answers `x` itself where its test holds, and guards no read before it.)
+    NdIf { cond, t } => (match el_ir::unspan(t) { NdVar { n: tv } => tv != var, _ => true }) && tests_presence(e, vars, cond, var),
+    NdSet { var: v, inner } => v != var && first_read_is_a_test(e, vars, inner, var),
+    NdReturn { inner } => first_read_is_a_test(e, vars, inner, var),
+    NdDrop { inner } => first_read_is_a_test(e, vars, inner, var),
+    NdCall { args } => first_of_is_a_test(e, vars, args, var),
+    NdInsert { items } => first_of_is_a_test(e, vars, items, var),
+    NdBlock { block } => null_tests_a_copy(e, block[0]!.operators, var) || first_of_is_a_test(e, vars, block[0]!.operators, var),
+    NdLoop { block } => null_tests_a_copy(e, block[0]!.operators, var) || first_of_is_a_test(e, vars, block[0]!.operators, var),
     _ => false
   }
 }
 
-fn first_of_is_a_test(e: el::El, items: vector<ir::Node>, var: integer) -> boolean {
+// Does a condition ask, where it first reads `var`, whether `var` is there: a null test (`x == null`)
+// or its truth (`x`, `!x`)?  Through `!`, `&&` and `||`.  Any other read hands the null on (`x == 3`,
+// `f(x)`), so the read before it still owes its report.
+fn tests_presence(e: el::El, vars: el_vars::Vars, test: ir::Node, var: integer) -> boolean {
+  if null_test_of(e, test, var) {
+    return true;
+  }
+  match el_ir::unspan(test) {
+    // A tuple's truth, before its members are asked.
+    NdVar { n: v } => v == var && el_types::base(el_vars::tp(vars, var)) is TyTuple,
+    NdIf { cond, t, f } => {
+      for n in [cond, t, f] {
+        if el_ir::reads_var(n, var) { return tests_presence(e, vars, n, var); }
+      }
+      false
+    },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      len(args) == 1
+        && (nm == "OpNot" && tests_presence(e, vars, args[0], var) || nm.starts_with("OpConvBoolFrom") && names_member(args[0], var))
+    },
+    _ => false
+  }
+}
+
+// The local, or a member of the tuple it holds.
+fn names_member(n: ir::Node, v: integer) -> boolean {
+  match el_ir::unspan(n) { NdVar { n: x } => x == v, NdTupleGet { var: x } => x == v, _ => false }
+}
+
+fn first_of_is_a_test(e: el::El, vars: el_vars::Vars, items: vector<ir::Node>, var: integer) -> boolean {
   for n in items {
     if el_ir::reads_var(n, var) {
-      return first_read_is_a_test(e, n, var);
+      return first_read_is_a_test(e, vars, n, var);
     }
   }
   false
@@ -718,17 +753,25 @@ fn null_test_of(e: el::El, test: ir::Node, v: integer) -> boolean {
       if len(args) == 1 {
         return match el_ir::unspan(args[0]!) {
           NdCall { args: inner } => len(inner) == 1 && is_local(inner[0]!, v),
-          _ => el::def(e, def_nr).name == "OpRefIsNull" && is_local(args[0]!, v)
+          _ => (el::def(e, def_nr).name == "OpRefIsNull" || el::def(e, def_nr).name == "OpVectorIsNull") && is_local(args[0]!, v)
         };
       }
-      len(args) == 2 && ((is_local(args[0]!, v) && null_literal(e, args[1]!)) || (is_local(args[1]!, v) && null_literal(e, args[0]!)))
+      len(args) == 2 && ((is_code_point(e, args[0]!, v) && null_literal(e, args[1]!)) || (is_code_point(e, args[1]!, v) && null_literal(e, args[0]!)))
     },
-    NdBlock { block } => (block[0]!.name == "tvnulleq" || block[0]!.name == "tvnullne") && len(block[0]!.operators) > 0 && is_local(block[0]!.operators[0]!, v),
+    NdBlock { block } => (block[0]!.name == "tvnulleq" || block[0]!.name == "tvnullne" || block[0]!.name == "tvnullcheck") && len(block[0]!.operators) > 0 && is_local(block[0]!.operators[0]!, v),
     NdIf { cond } => match el_ir::unspan(cond) {
       NdCall { def_nr, args } => len(args) > 0 && el::def(e, def_nr).name == "OpRefIsNull" && is_local(args[0]!, v),
       _ => false
     },
     _ => false
+  }
+}
+
+// The local itself, or a character's code point: a character is compared as one.
+fn is_code_point(e: el::El, n: ir::Node, v: integer) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => len(args) == 1 && el::def(e, def_nr).name == "OpConvIntFromCharacter" && is_local(args[0], v),
+    _ => is_local(n, v)
   }
 }
 

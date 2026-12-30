@@ -777,7 +777,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     l = l[..-1];
   }
   if !e.first_pass {
-    l = el_ex_null::defend_faults(e, l);
+    l = el_ex_null::defend_faults(e, vars, l);
   }
   // `@FR-C-Never` (loft#2260): a halt (`exit`, `panic`) where a value is wanted keeps the halt as
   // a statement and answers the wanted type's null after it, which no run reaches
