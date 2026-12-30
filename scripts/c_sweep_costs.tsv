@@ -348,7 +348,6 @@ loft-suite/attic/scripts/162-step4-pairwise-interaction-through-dispatch.loft	12
 loft-suite/attic/scripts/162-step6-every-pair-through-dispatch.loft	17.23
 loft-suite/attic/scripts/163-plan53-cross-store-vector-add.loft	28.02
 loft-suite/attic/scripts/1639-a-link-takes-its-targets-type-not-its-annotations.loft	3.58
-loft-suite/attic/scripts/1640-a-tuple-member-is-a-narrow-slot-like-any-other.loft	8.56
 loft-suite/attic/scripts/165-plan53-free-text-dealloc.loft	3.65
 loft-suite/attic/scripts/1657-an-appended-part-that-writes-its-destination.loft	29.25
 loft-suite/attic/scripts/166-p390-self-slice-assign.loft	28.07
@@ -2994,6 +2993,7 @@ loft-suite/rules/types/N-Present/a-present-value-and-a-halt-that-names-it.loft	8
 loft-suite/rules/types/N-Prop/153-n-prop-null-propagates-through-arithmetic.loft	3.74
 loft-suite/rules/types/N-Reserve/152-a-store-that-does-not-fit-is-testable-where-it-happened.loft	7.20
 loft-suite/rules/types/N-Reserve/152-the-fallback-and-failure-spellings-that-already-work.loft	9.46
+loft-suite/rules/types/N-Reserve/1640-a-tuple-member-is-a-narrow-slot-like-any-other.loft	8.56
 loft-suite/rules/types/N-Reserve/1796-a-constant-a-nullable-narrow-element-cannot-hold-is-refused.loft	0.02
 loft-suite/rules/types/N-Reserve/2373-a-parsed-number-outside-32-bits-stores-the-fields-default.loft	12.65
 loft-suite/rules/types/N-Reserve/25-narrow-nullable-field-sentinel-collision.loft	3.12
