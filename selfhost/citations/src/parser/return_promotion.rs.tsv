@@ -19,3 +19,4 @@ port	selfhost/src/scope_place_result.loft
 port	selfhost/src/el_ex_record_answers.loft
 registered	@FR-G-Call	the refusal of a valued return in a generator is ported in el_diag.loft (walk_fn_syn_diags)	selfhost/src/el_diag.loft
 registered	@FR-G-Done	the refusal of a valued return in a generator is ported in el_diag.loft (walk_fn_syn_diags)	selfhost/src/el_diag.loft
+port	selfhost/src/el_ex_copy.loft
