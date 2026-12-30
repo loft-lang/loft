@@ -111,7 +111,7 @@ fn value_statement(r: Run, ops: vector<ir::Node>) -> integer {
 // statement.  -1 for a block of no statements.
 fn tail_literal(r: Run, ops: vector<ir::Node>) -> integer {
   at = value_statement(r, ops);
-  if at >= 0 && binds::unspan_node(ops[at]!) is NdTuple { at } else { len(ops) - 1 }
+  if at >= 0 && (binds::unspan_node(ops[at]!) is NdTuple) { at } else { len(ops) - 1 }
 }
 
 // The statement a value answers through its blocks: a block's last statement that is not a void
