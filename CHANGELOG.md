@@ -1225,6 +1225,10 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A write through a link to a link is not called lost.**  `a = &v; c = &a; c[0] = 1` writes `v`, and got the
+warning `lost-write` all the same, so a build that refuses warnings refused it.  The same held for a link to a
+`value struct`: `q = &s.h; q.t += "?"` (loft#3446).
+
 **Editing a library file no longer makes a right program refused.**  A module that names a type of the file that loads
 it (`pub use inner::*;`) ran the first time, and after an edit of the library `--native` answered `Undefined type …` at
 every run (loft#3598).

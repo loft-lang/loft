@@ -9239,7 +9239,8 @@ pub fn warn_dead_stores(
             }
             // A `&`-reference (`RefVar`) explicitly aliases its target; a write through it always
             // propagates, so never a dead store — exclude regardless of the ownership verdict.
-            if matches!(func.tp(v), crate::data::Type::RefVar(_)) {
+            // @FR-B-Ref-Alias: a link to a value struct (`q = &s.h`) has the type of what it names.
+            if matches!(func.tp(v), crate::data::Type::RefVar(_)) || func.names_a_place(v) {
                 continue;
             }
             let (reads, write_targets) = acc.get(i).copied().unwrap_or((0, 0));
@@ -9288,8 +9289,8 @@ pub fn warn_dead_stores(
             // (m unread) is a lost write, the same footgun as the vector copy. `ownership_of`
             // conservatively reports `Borrowed{source-view}` there, so without this explicit
             // value-struct test it is a false NEGATIVE. A plain reference `struct` ALIASES (the
-            // write propagates) and correctly stays `Borrowed` → silent; `&value struct` is a
-            // `RefVar`, already excluded above.
+            // write propagates) and correctly stays `Borrowed` → silent; a link to a value struct
+            // is excluded above.
             // The parser's own `(B-Copy)` verdict comes first: a bind it lowered as a COPY of a
             // place owns that copy, whatever dep the local's type keeps for its lifetime — a
             // text local bound from a field (`t = s.name`) carries the field's base (loft#1840).
@@ -10397,8 +10398,12 @@ fn binds_a_returned_place(data: &Data, func: &Function, code: &Value, v: u16) ->
 
 /// A bind source that copies a place the program can still reach: another named local
 /// (`w = u`, `(B-Copy)`), or a call that returns a projection of an argument the caller named
-/// ([`copies_a_reachable_place`], `(F-Ret)`).
+/// ([`copies_a_reachable_place`], `(F-Ret)`).  A link names the place and copies nothing (`a = &v`,
+/// `@FR-B-Ref-Alias`).
 fn copies_a_place(data: &Data, func: &Function, rhs: &Value, v: u16) -> bool {
+    if func.names_a_place(v) {
+        return false;
+    }
     matches!(rhs.unspan(), Value::Var(x) if *x != v && !func.label(*x).starts_with('_') && !func.is_loop_step_view(*x))
         || copies_a_reachable_place(data, func, rhs)
 }

@@ -744,8 +744,11 @@ fn copies_a_reachable_place(b: ir::Bundle, f: ir::Function, arg: ir::Node) -> bo
   }
 }
 
-// copies_a_place
+// copies_a_place (a link names the place and copies nothing: `a = &v`, `@FR-B-Ref-Alias`)
 fn copies_a_place(b: ir::Bundle, f: ir::Function, rhs: ir::Node, v: integer) -> boolean {
+  if scope_fn::names_a_place(f, v) {
+    return false;
+  }
   u = el_ir::unspan(rhs);
   match u {
     NdVar { n: x } => x != v && x >= 0 && x < scope_fn::count(f) && !starts_with(scope_fn::fn_label(f, x), "_") && !f.variables[x]!.was_loop_var,
@@ -2024,7 +2027,8 @@ fn warn_dead_stores_here(e: el::El, b: ir::Bundle, tree: integer, std_end: integ
         continue;
       }
       tp = scope_fn::tp(f, v);
-      if tp is TyRefVar {
+      // `@FR-B-Ref-Alias`: a link to a value struct (`q = &s.h`) has the type of what it names.
+      if (tp is TyRefVar) || scope_fn::names_a_place(f, v) {
         continue;
       }
       reads = acc[v]!.reads;
