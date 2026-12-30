@@ -175,10 +175,12 @@ fn stash_views(e: el::El, vars: el_vars::Vars, src: integer, sd: integer, value:
 // `nullable_slot_write_from`.
 pub fn nullable_slot_write(e: el::El, vars: el_vars::Vars, syn: integer, slot_ref: ir::Node, value: ir::Node, fresh: boolean = false) -> vector<ir::Node> {
   sd = el_ex_into::nullable_payload(e, syn);
-  // `@FR-H-Move` — a member of a tuple is a read with nothing to run twice, and it names the record
-  // the write takes over: named by a stash, a returned tuple's record kept its own release beside the
-  // slot's (loft#3524).
-  if !e.first_pass && el_ir::unspan(value) is NdTupleGet && !el_schema::on_size_cycle(e, sd) {
+  // `@FR-H-Move` — a member of the temporary a tuple is converted through is a read with nothing to
+  // run twice, and it names the record the write takes over: named by a stash, the converted tuple's
+  // record kept its own release beside the slot's (loft#3524).  A tuple of the program keeps the
+  // stash, which takes the member whichever arm of the write runs.
+  held = match el_ir::unspan(value) { NdTupleGet { var } => vars.vars[var]!.name, _ => "" };
+  if !e.first_pass && (held.starts_with("__tret_") || held.starts_with("__tconv_")) && !el_schema::on_size_cycle(e, sd) {
     return [nullable_slot_write_of(e, vars, syn, slot_ref, value, fresh)];
   }
   src = el_vars::work_ref(vars, ir::TyReference { n: sd, dep: [] });

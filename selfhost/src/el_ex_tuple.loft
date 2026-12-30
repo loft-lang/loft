@@ -3924,11 +3924,14 @@ pub fn unbox_for_declared(e: el::El, vars: el_vars::Vars, x: Ex, declared: ir::T
   if len(own) != len(want) || el_types::tuple_def_of(e, [for w in want { el_types::without_deps(w) }]) == xtd {
     return x;
   }
-  ub = unbox_tuple_dbref(e, vars, x.code, xtd, own);
-  if ub == null {
-    return x;
+  // (`@FR-I-Narrow` per member: one refused is typed as its slot, so that no later check says it again.)
+  unfit = el_convert::refuse_narrow_members(e, want, own);
+  ub = boxed_value_read(e, vars, x, xtd, own) ?? return x;
+  if len(unfit) == 0 {
+    return ub;
   }
-  ub!
+  held = match ub.tp { TyTuple { elems } => elems, _ => return ub };
+  ex(ub.code, ir::TyTuple { elems: [for m in held { if unfit.contains(m#index) { want[m#index]! } else { m } }] })
 }
 
 // The stored tuple `x` as the other tuple `to` it goes into (`@FR-C-Tuple`, `stored_tuple_widens`):
@@ -4308,6 +4311,29 @@ pub fn open_tuple_field_write(e: el::El, vars: el_vars::Vars, read: ir::Node, tp
   out
 }
 
+// `@FR-T-Chk-Vec` — a `[]` in the tuple literal `x` names no element: the place it is written to does
+// (`b.t = ([], 2)`), so it is built as that member's empty list.
+pub fn empty_members_typed(e: el::El, vars: el_vars::Vars, x: Ex, elems: vector<ir::TypeT>) -> Ex {
+  items = match el_ir::unspan(x.code) { NdTuple { items: its } => its, _ => return x };
+  tps = match x.tp { TyTuple { elems: ts } => ts, _ => return x };
+  if e.first_pass || len(items) != len(elems) || len(tps) != len(elems) {
+    return x;
+  }
+  codes: vector<ir::Node> = [];
+  types: vector<ir::TypeT> = [];
+  for item in items {
+    want = el_types::without_deps(el_types::base(elems[item#index]!));
+    typed = match want {
+      TyVector { inner: _ } => if el_ex_literal::is_empty_literal(item) { ex(el_ex_literal::empty_literal_to(e, vars, want), want) } else { ex(item, tps[item#index]!) },
+      TyTuple { elems: inner } => empty_members_typed(e, vars, ex(item, tps[item#index]!), inner),
+      _ => ex(item, tps[item#index]!)
+    };
+    codes += [typed.code];
+    types += [typed.tp];
+  }
+  ex(ir::NdTuple { items: codes }, ir::TyTuple { elems: types })
+}
+
 pub fn assign_tuple_field(e: el::El, vars: el_vars::Vars, op: text, p: Ex, tuple_reads: vector<ir::Node>, rhs: integer, element: boolean = false) -> Ex {
   tx = el_ex_assign::expression(e, vars, rhs);
   r0 = peel_leaf_tuple_lhs(e, tuple_reads[0]!);
@@ -4316,6 +4342,7 @@ pub fn assign_tuple_field(e: el::El, vars: el_vars::Vars, op: text, p: Ex, tuple
   pe = match p.tp { TyTuple { elems: tpe } => tpe, _ => [] };
   errs0 = len([for d0 in e.diags.entries if d0.level >= diagnostics::DG_ERROR { 1 }]);
   if !e.first_pass && op == "=" {
+    tx = empty_members_typed(e, vars, tx, pe);
     tx = unbox_for_declared(e, vars, tx, p.tp);
     if tx.tp is TyTuple {
       te_src = match tx.tp { TyTuple { elems: tse } => tse, _ => [] };
@@ -4348,7 +4375,7 @@ pub fn assign_tuple_field(e: el::El, vars: el_vars::Vars, op: text, p: Ex, tuple
     errs1 = len([for d1 in e.diags.entries if d1.level >= diagnostics::DG_ERROR { 1 }]);
     if op == "=" && !el_types::is_unknown(tx.tp) && errs1 == errs0 {
       el::diag_error(e, el_ex_null::node_start(e, rhs), "expected {el_convert::source_type_name(e, p.tp)}, got {el_convert::source_type_name(e, tx.tp)} on assignment{el_convert::enum_number_cure(e, tx.tp, p.tp)}{el_convert::present_list_cure(e, tx.tp, p.tp)}");
-    } else if op != "=" {
+    } else if op != "=" || errs1 == errs0 {
       el::refuse(e, "a tuple field given something other than a tuple of plain scalars and texts");
     }
     return ex(ir::NdNull, ir::TyVoid);

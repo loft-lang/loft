@@ -1893,7 +1893,7 @@ impl Parser {
         if matches!(should.base(), Type::Tuple(_)) && self.stored_tuple_widens(is_type, should) {
             let elems = self.declared_tuple_elements(is_type);
             if !self.first_pass && !matches!(code.unspan(), Value::Null) {
-                *code = self.unbox_tuple_from_dbref(code.clone(), &elems);
+                *code = self.read_stored_tuple(code.clone(), is_type, &elems);
             }
             // The members are reads of the record the unbox holds (`@FR-B-View`): typed as owners,
             // each was released beside that record where an `if` chooses it.
@@ -1917,18 +1917,7 @@ impl Parser {
                     Type::Tuple(elems) => elems.clone(),
                     _ => self.stored_tuple_elements(is_type),
                 };
-                // The record a choice answers has an owner already, the arm's: a work-ref a call or
-                // a literal filled, or the place an arm names.  The members are read through it.
-                let held = is_type.depend();
-                *code = if held.is_empty()
-                    || !matches!(code.unspan(), Value::If(..) | Value::Block(_))
-                    || crate::keys::tuple_choice_shared()
-                    || self.data.type_owns_droppable_anywhere(is_type)
-                {
-                    self.unbox_tuple_from_dbref(code.clone(), &dst_elems)
-                } else {
-                    self.unbox_tuple(code.clone(), &dst_elems, false, Some(&Deps::frame(held)))
-                };
+                *code = self.read_stored_tuple(code.clone(), is_type, &dst_elems);
             }
             return true;
         }

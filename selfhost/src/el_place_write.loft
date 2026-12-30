@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @F11 — Tuples: a tuple written whole into a place that holds one
 //
 // A tuple written whole into a field, an element or a cell that already holds one (`@FR-E-Asgn`,
 // loft#3530): `b.t = (b.t.1, b.t.0)`.

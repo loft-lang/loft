@@ -135,11 +135,15 @@ impl Parser {
         let Some(struct_d) = self.nullable_payload_struct(syn) else {
             return Vec::new();
         };
-        // `@FR-H-Move` — a member of a tuple is a read with nothing to run twice, and it names the
-        // record the write takes over: named by a stash, a returned tuple's record kept its own
-        // release beside the slot's (loft#3524).
+        // `@FR-H-Move` — a member of the temporary a tuple is converted through is a read with
+        // nothing to run twice, and it names the record the write takes over: named by a stash, the
+        // converted tuple's record kept its own release beside the slot's (loft#3524).  A tuple of
+        // the program keeps the stash, which takes the member whichever arm of the write runs.
         if !self.first_pass
-            && matches!(value.unspan(), Value::TupleGet(..))
+            && matches!(value.unspan(), Value::TupleGet(t, _) if {
+                let name = self.vars.name(*t);
+                name.starts_with("__tret_") || name.starts_with("__tconv_")
+            })
             && !self.data.on_size_cycle(struct_d)
         {
             return vec![self.nullable_slot_write_of(syn, slot_ref, &value, fresh)];

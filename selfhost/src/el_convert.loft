@@ -1190,15 +1190,25 @@ pub fn narrow_tuple_members(e: el::El, vars: el_vars::Vars, code: ir::Node, slot
   }
   // Any other tuple is asked by its member types: nothing here can choose what a member that does
   // not fit becomes.
-  if e.source != el::STD_SOURCE {
-    for slot in slots {
-      if !(slot is TyOptional) && narrowing_store(el_types::base(values[slot#index]!), slot) {
-        dst = int_alias_name(e, slot);
-        el::diag_past(e, diagnostics::DG_ERROR, "", e.at, "cannot implicitly narrow member {slot#index} ({int_alias_name(e, values[slot#index]!)}) to {dst} (may lose data) — build the tuple with a value that fits, or make the member `{dst}?` so a value that does not fit reads null");
-      }
+  _ = refuse_narrow_members(e, slots, values);
+  code
+}
+
+// The members of a tuple of `values` that may not fit the slots they are stored in, each refused
+// (`@FR-I-Narrow`); a slot written `τ?` takes any value.
+pub fn refuse_narrow_members(e: el::El, slots: vector<ir::TypeT>, values: vector<ir::TypeT>) -> vector<integer> {
+  unfit: vector<integer> = [];
+  if e.first_pass || e.source == el::STD_SOURCE || len(slots) != len(values) {
+    return unfit;
+  }
+  for slot in slots {
+    if !(slot is TyOptional) && narrowing_store(el_types::base(values[slot#index]!), slot) {
+      dst = int_alias_name(e, slot);
+      el::diag_past(e, diagnostics::DG_ERROR, "", e.at, "cannot implicitly narrow member {slot#index} ({int_alias_name(e, values[slot#index]!)}) to {dst} (may lose data) — build the tuple with a value that fits, or make the member `{dst}?` so a value that does not fit reads null");
+      unfit += [slot#index];
     }
   }
-  code
+  unfit
 }
 
 fn ends_in_halt_call(e: el::El, n: ir::Node) -> boolean {

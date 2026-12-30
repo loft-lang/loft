@@ -2093,7 +2093,9 @@ pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
           vars.lit_hint_node = fe!;
           vars.lit_hint = el_types::base(atp);
         }
-        x = el_ex_assign::expression(e, vars, if el_types::is_pointer(atp) && amp_op != null { amp_op! } else { fe! });
+        // (`@FR-T-Chk-Vec`: a list of the field's `T?` is built as one, its items all present or not.)
+        opened_lit = if match e.p.nodes[fe!] { SVecLit { items: fits } => len(fits) > 0, _ => false } { el_ex_generic::open_literal(e, vars, fe!, atp) } else { null };
+        x = opened_lit ?? el_ex_assign::expression(e, vars, if el_types::is_pointer(atp) && amp_op != null { amp_op! } else { fe! });
         vars.lit_hint_node = prev_hn;
         vars.lit_hint = prev_ht;
         if el_ex_literal::is_empty_literal(x.code) && el_types::base(atp) is TyVector {

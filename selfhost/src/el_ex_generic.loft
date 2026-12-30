@@ -185,6 +185,26 @@ fn settled_element(e: el::El, vars: el_vars::Vars, node: integer, want: ir::Type
   if el_types::is_unknown(found) { found } else { el_types::element_binding(e, found) }
 }
 
+// `Parser::open_literal`: the literal `node` built for a place of type `t`, a template's `vector<T?>`
+// or `vector<(T?, integer)>` (a parameter, a field of the record it writes); null for any other type,
+// and where no item says what `T` is.
+pub fn open_literal(e: el::El, vars: el_vars::Vars, node: integer, t: ir::TypeT) -> Ex? {
+  open_e = open_element(e, t);
+  if open_e is TyVoid {
+    return null;
+  }
+  built_e = if over_foreign_type_var(e, t) { settled_element(e, vars, node, open_e) } else { open_e };
+  // (`@C119`: a tuple has no absence to store.  It is built present under the type the parameter
+  // asks, which `check_instance_shapes` refuses at the call.)
+  if built_e is TyOptional && el_types::base(built_e) is TyTuple {
+    return ex(el_ex_literal::vector_value(e, vars, node, elem: el_types::base(built_e)).x.code, ir::TyVector { inner: built_e, dep: [] });
+  }
+  if el_types::is_unknown(built_e) {
+    return null;
+  }
+  el_ex_literal::vector_value(e, vars, node, elem: built_e).x
+}
+
 // The type a literal's item reads as.  An item whose syntax does not name it is read on a copy of
 // the variables, which is dropped with whatever the read reported: the build reads it again.
 pub fn literal_item_type(e: el::El, vars: el_vars::Vars, it: integer) -> ir::TypeT {
@@ -278,17 +298,9 @@ fn hinted_argument_read(e: el::El, vars: el_vars::Vars, node: integer, elem: ir:
     // `@FR-T-Chk-Vec`, `@FR-G-Mono` — a literal handed to a template's `vector<T?>`.
     if d >= 0 && i >= 0 && i < len(el::def(e, d).attributes) && match e.p.nodes[node] { SVecLit { items } => len(items) > 0, _ => false } {
       open_pt = el::def(e, d).attributes[i]!.typedef[0] ?? ir::TyVoid;
-      open_e = open_element(e, open_pt);
-      if !(open_e is TyVoid) {
-        built_e = if over_foreign_type_var(e, open_pt) { settled_element(e, vars, node, open_e) } else { open_e };
-        // (`@C119`: a tuple has no absence to store.  It is built present under the type the parameter
-        // asks, which `check_instance_shapes` refuses at the call.)
-        if built_e is TyOptional && el_types::base(built_e) is TyTuple {
-          return ex(el_ex_literal::vector_value(e, vars, node, elem: el_types::base(built_e)).x.code, ir::TyVector { inner: built_e, dep: [] });
-        }
-        if !el_types::is_unknown(built_e) {
-          return el_ex_literal::vector_value(e, vars, node, elem: built_e).x;
-        }
+      built = open_literal(e, vars, node, open_pt);
+      if built != null {
+        return built!;
       }
     }
     // A `[…]` handed to a TEMPLATE's parameter over a type variable has no element type to be

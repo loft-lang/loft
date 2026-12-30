@@ -3059,7 +3059,11 @@ impl Scopes<'_> {
             if self.multi_assigned.contains(&ov) {
                 self.note_lift_viewers(v, &roots);
             // @FR-O-Proxy asks copy — view or owner; adding the deps authorises no free.
-            } else if function.tp(v).depend().is_empty() {
+            // A view the walk copies, its container being changed while it is still read, holds a
+            // record of its own (`@FR-B-Disturb`).
+            } else if function.tp(v).depend().is_empty()
+                && !self.views_to_materialise.contains_key(&v)
+            {
                 let viewed = function.tp(v).with_deps(&crate::data::Deps::frame(roots));
                 function.set_type(v, viewed);
             }

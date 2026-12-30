@@ -2313,7 +2313,9 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       TyTuple { elems: bws } => {
         btd = match b.tp { TyReference { n: btn } => btn, _ => -1 };
         bte = match el_types::base(declared) { TyTuple { elems: dws } => if el_types::tuple_def_of(e, [for dw in dws { el_types::without_deps(dw) }]) == btd { dws } else { bws }, _ => bws };
-        bub = if e.first_pass { null } else { el_ex_tuple::boxed_value_read(e, vars, b, btd, bte) };
+        // (`@FR-C-Tuple`: another tuple's record goes into the declared one member by member.)
+        other = el_ex_tuple::as_other_tuple(e, vars, b, el_types::base(declared));
+        bub = if e.first_pass || other != null { other } else { el_ex_tuple::boxed_value_read(e, vars, b, btd, bte) };
         b = if bub == null { ex(b.code, ir::TyTuple { elems: bte }) } else { bub! };
         from_record = true;
       },

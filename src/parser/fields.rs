@@ -3313,6 +3313,22 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         matches!(tp.base(), Type::Reference(..) | Type::Enum(_, true, _)).then_some(tp)
     }
 
+    /// The stored tuple `code` of type `tp`, read as the tuple of `elems`.  The record a choice or a
+    /// block answers has an owner already: a work-ref a call or a literal filled, or the place an arm
+    /// names.  The members are read through it (`@FR-O-Borrow`).
+    pub(crate) fn read_stored_tuple(&mut self, code: Value, tp: &Type, elems: &[Type]) -> Value {
+        let held = tp.depend();
+        if held.is_empty()
+            || !matches!(code.unspan(), Value::If(..) | Value::Block(_))
+            || crate::keys::tuple_choice_shared()
+            || self.data.type_owns_droppable_anywhere(tp)
+        {
+            self.unbox_tuple_from_dbref(code, elems)
+        } else {
+            self.unbox_tuple(code, elems, false, Some(&crate::data::Deps::frame(held)))
+        }
+    }
+
     pub(crate) fn unbox_tuple_from_dbref_p2(
         &mut self,
         dbref: Value,

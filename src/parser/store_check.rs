@@ -1204,8 +1204,20 @@ impl Parser {
         // for the pair; the unboxer below then reads the member through its tag.
         attrs.len() == dst_elems.len()
             && attrs.iter().zip(dst_elems).all(|(a, d)| {
-                a.typedef.is_equal(d) || self.data.same_nullable_struct(&a.typedef, d).is_some()
+                a.typedef.is_equal(d) && !Self::other_width(&a.typedef, d)
+                    || self.data.same_nullable_struct(&a.typedef, d).is_some()
             })
+    }
+
+    /// `@FR-L-Tuple` — do two equal members lie in slots of another width?  `is_equal` takes a `u8`
+    /// and an `integer` for one type; a record laid out with the one is not read with the other.
+    fn other_width(stored: &Type, wanted: &Type) -> bool {
+        match (stored.base(), wanted.base()) {
+            (Type::Tuple(s), Type::Tuple(w)) => {
+                s.iter().zip(w).any(|(s, w)| Self::other_width(s, w))
+            }
+            (s, w) => Self::is_narrowing_int(s, w) || Self::is_narrowing_int(w, s),
+        }
     }
 
     /// `@FR-C-Tuple` — does the record of one tuple go into ANOTHER tuple member by member: each

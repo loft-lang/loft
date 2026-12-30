@@ -610,6 +610,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       if e.first_pass {
         return ex(ir::NdNull, ir::TyVoid);
       }
+      vx = el_ex_tuple::empty_members_typed(e, vars, vx, velems);
       tplace_ve = peeled_vec_elem;
       tsetup_ve: vector<ir::Node> = [];
       if len(velems) > 1 && (el_ex_into::any_user_call(e, [peeled_vec_elem]) || addressing_has_effects(e, peeled_vec_elem)) {
