@@ -1199,6 +1199,11 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A program that uses `engine_host` builds as a page.**  `loft --html` refused it and called the
+wasm toolchain incomplete.  `run_local` and `run_client` now run in a page as they do on a native
+seat, with `client_send`, `post` and `http_fetch`; a program that listens is told that a page cannot
+be connected to (loft#3476).
+
 **The name of an argument takes part in which function a call reaches.**  With `fn f(a: integer)` and
 `fn f(a: integer, b: integer)`, `f(1, b: 4)` was refused with *"Unknown parameter 'b'"*, and `f(a: 3)` beside an
 `f(s: text)` was called ambiguous.  Each named argument is now held against the parameter it names, for a method

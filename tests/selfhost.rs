@@ -204,6 +204,7 @@ selfhost_files! {
     the_selfhost_small_programs_tests_pass => "small_programs_test.loft",
     the_selfhost_pages_run_tests_pass => "pages_run_test.loft",
     the_selfhost_kernel_serves_tests_pass => "kernel_serves_test.loft",
+    the_selfhost_page_kernel_tests_pass => "page_kernel_test.loft",
     the_selfhost_processes_tests_pass => "processes_test.loft",
     the_selfhost_release_forms_tests_pass => "release_forms_test.loft",
     the_selfhost_placed_forms_tests_pass => "placed_forms_test.loft",

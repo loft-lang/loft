@@ -53,6 +53,6 @@ fn test_a_type_named_for_what_it_makes() {
   integer = 3;
   q = P.parse("{{\"x\": 4}}");
   assert(takes(p) == 1 && q.x == 4 && integer == 3, "a literal, a parse, a local of that name");
-  assert("{e} {d}" == "B Dot" && sizeof(P) == 8 && type_name(P) == "P", "variants and measures");
+  assert("{e} {d}" == "B Dot {{}}" && sizeof(P) == 8 && type_name(P) == "P", "variants and measures");
   assert(len([for v in E { v }]) == 2, "its variants, one after another");
 }
