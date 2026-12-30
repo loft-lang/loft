@@ -179,7 +179,7 @@ impl Parser {
         let cure = match def.def_type() {
             DefType::Struct => format!(" — `{name} {{ … }}` makes one"),
             DefType::Enum => match def.attributes().first() {
-                Some(v) => format!(" — name one of its variants, as in `{name}.{}`", v.label()),
+                Some(v) => format!(" — name one of its variants, as in `{name}.{}`", v.name),
                 None => String::new(),
             },
             DefType::Type | DefType::Vector | DefType::TypeTemplate => String::new(),
@@ -1378,7 +1378,13 @@ impl Parser {
                 let mut p = Value::Null;
                 let et = self.expression(&mut p);
                 self.lexer.token(")");
-                let tp = self.data.def(self.data.type_def_nr(&et)).known_type();
+                // (A refused argument, the name of a type, has no type to answer.)
+                let td = self.data.type_def_nr(&et);
+                let tp = if td == u32::MAX {
+                    0
+                } else {
+                    self.data.def(td).known_type()
+                };
                 t = Type::Integer(IntegerSpec {
                     min: 0,
                     max: 65536,
