@@ -47,6 +47,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 | 7 | A local that is answered at two places after two `+=`, or as `T?` by `if c { t } else { null }`, is copied out by the port where the Rust builds it in the answer.  So a program whose record holds a reference into itself is refused by the port and taken by the Rust (seen with issue #3491) | both forms are built in the answer, with a cell right in both halves and the same C |
 | 8 | Three programs the port got wrong when they were found; run each on the current base first and cure what is still wrong: a lambda that answers a copy of its record parameter (`fn(h: S) -> S { y = h; y }`) leaves a store; a generic that answers `vector<U>`, or a struct that holds one, with a variant given for `U`, is refused; `v.by_k[11] = E { … }` on a struct with two keyed members is taken where the Rust refuses it | a cell for each, right in both halves |
 | 9 | Three things the port accepts or refuses otherwise than the Rust: `&x[i].es` and `&x[0]!.es` are accepted; an append to a captured list whose items are no plain scalars is refused; a list written into a link to an optional hash (`b = &x.q.by_k; b = g`) is accepted | a cell for each, the same answer on both |
+| 9b | Four writes below a call, with `fn mk() -> H { H { t: [(1, [1]), (2, [2])], u: [(1, 1)], r: [(1, R { n: 1 })] } }`.  The port refuses `mk().t[0]!.1 = [9]`, `mk().u[0]!.1 += 9` and `mk().r[0]!.1 = R { n: 9 }`, which the Rust takes; it takes `mk().w[0] = tx()` on a `w: vector<text>`, which the Rust refuses | a cell for each, the same answer on both |
 | 10 | A generic record inside a generic record: in an instance the port keeps the rows of the template. `struct In<T> { xs: vector<T>, m: integer }  struct Out<T> { b: In<T>, bs: vector<In<T>>, v: T }`: in a generic, `"{o.b}"` prints `{}`, `o.bs[0]!` reads garbage, and a function that takes `o: Out<T>` can end with signal 11 | both programs answer as the Rust does, with `T` a number, a text and a record; a cell for each |
 | 11 | S4 of [README § The switch](README.md#the-switch--loft-in-loft-decides-the-rust-runs-beside-it): a test that names a `LOFT_*` switch on its `ARMED` line must fail with that switch on, through both halves of the port.  A list first: which switches work, which are named nowhere in the port; then the missing ones, each beside the cure it turns off | every such test fails with its switch on, or its line says why the port has nothing to turn off |
 | 12 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform): the runs on Windows and macOS that are open there | as that section says |
@@ -68,12 +69,14 @@ group by itself as soon as it passes: a small offer is joined the same evening.
   moves elements), and the early return of a generic's list.  Merge `origin/tuxedo-merger` before you go on.  Another
   hand had written the same step, unknown to either: push your branch at each step that compiles, also when it is not
   finished, so that others see what you are at.
-- **The ordinary programs**: all of them are reached, about four in a thousand are wrong, and those have an owner.  Leave them.
+- **The ordinary programs**: all of them are reached, about four in a thousand are wrong, and those have an owner.  One is yours, in the ground of your last cut, and holds the pull
+  request: `F-Ret/a-list-that-may-be-absent-is-answered-from-inside-a-block`, refused with "a function returning a
+  nullable vector from this tail: return".  Run it on the joined line first; it may be right by now.
 - **Yours, the tests that take too long** in the last run: `host_call_test` (811 s), `slot_matrix_test` (687 s),
   `run_test` (584 s), `called_test`, `base_names_test`, `places_test`, `free_order_test` and `store_records_test` (past
   their limit), and in the next group `lower_test`, `registry_cmd_test`, `loft_ir_test`, `bash_test` and `compat_test`
   (one to three minutes).
-- `selfhost/src/el_ex_place.loft` stands at 4973 lines, just under the ceiling of 5000: put nothing new into it.  Its
+- `selfhost/src/el_ex_place.loft` stands at 4990 lines, just under the ceiling of 5000: put nothing new into it.  Its
   split is yours too, once the write that follows its element (issue #3532) is joined.
 
 ## Part 0 — The check says "pass" for a program the port refuses

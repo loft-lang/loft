@@ -1,0 +1,253 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-E-Asgn` — a place whose path starts at a call or a choice is reduced before the value that is
+// written into it.
+//
+// `made(c)[i(c)] = v(c)` copies a record, and a copy takes its source first; a slot that may be absent
+// is written from a value held ahead.  In both the receiver `made(c)` and the indices are taken into
+// temps ahead of the value here.  An index in a path that starts at a variable has its turn from the
+// parser (`el_ex_place::record_place_turn`).
+//
+// The place a `-> &T` call answers may lie in a list, so it is held only where the value moves none.
+// `LOFT_NO_RECORD_PLACE_TURN=1` leaves the order the write was built in.  Part of the scope and
+// lifetime tracker (`@I60`).
+
+use ir;
+use binds;
+use scope_args;
+use scope_fn;
+use scope_held_places;
+use scope_link_keep;
+use scope_scan;
+
+// What goes ahead of a value: `link` is the type of the place a `-> &T` call answers, null where
+// `scope_held_places::lift_indices` takes the start.
+struct Ahead { link: ir::TypeT? }
+
+// port: path_start — what the path of a place starts at, below its fields, elements and the blocks a
+// `!` or a `?` holds an element in.
+fn path_start(b: ir::Bundle, v: ir::Node) -> ir::Node {
+  match scope_fn::unspan(v) {
+    NdCall { def_nr: d, args } => if len(args) > 0 && scope_held_places::names_a_place(b, d) {
+      return path_start(b, args[0]!);
+    },
+    NdBlock { block } => if scope_held_places::holds_an_element(b, block[0]!) {
+      match scope_held_places::held_bind(block[0]!) {
+        NdSet { inner } => { return path_start(b, inner); },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  scope_fn::unspan(v)
+}
+
+// port: path_start_mut — the place `v` with `held` for what its path starts at.
+fn started_at(b: ir::Bundle, v: ir::Node, held: integer) -> ir::Node {
+  match v {
+    NdSpan { pos, inner } => {
+      r = started_at(b, inner, held);
+      return ir::NdSpan { pos: pos, inner: r };
+    },
+    NdCall { def_nr: d, args } => if len(args) > 0 && scope_held_places::names_a_place(b, d) {
+      out: vector<ir::Node> = [started_at(b, args[0]!, held)];
+      for a in args[1..] {
+        out += [a];
+      }
+      return ir::NdCall { def_nr: d, args: out };
+    },
+    NdBlock { block } => if scope_held_places::holds_an_element(b, block[0]!) {
+      bl = block[0]!;
+      at = scope_held_places::held_bind_at(bl);
+      match scope_fn::unspan(bl.operators[at]!) {
+        NdSet { var, inner } => { bl.operators[at] = scope_fn::v_set(var, started_at(b, inner, held)); },
+        _ => {}
+      }
+      return ir::NdBlock { block: [bl] };
+    },
+    _ => {}
+  }
+  ir::NdVar { n: held }
+}
+
+// port: link_answer_type — the type of the place a `-> &T` call answers, the call itself or the one an
+// `inline_container` holds for the read of an element; null for another value.
+fn link_answer_type(b: ir::Bundle, v: ir::Node) -> ir::TypeT? {
+  match scope_fn::unspan(v) {
+    NdCall { def_nr: d } => if d >= 0 && d < len(b.data.definitions) && b.data.definitions[d]!.returned_ref {
+      ret = scope_fn::base(b.data.definitions[d]!.returned[0] ?? ir::TyVoid);
+      return match ret { TyRefVar { inner } => scope_fn::without_deps(scope_fn::base(inner)), _ => scope_fn::without_deps(ret) };
+    },
+    NdBlock { block } => if block[0]!.name == "inline_container" && len(block[0]!.operators) > 0 {
+      match scope_fn::unspan(block[0]!.operators[0]!) {
+        NdSet { inner } => { return link_answer_type(b, inner); },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  null
+}
+
+// port: moves_a_list — may `v` move the elements of a list the program names?  A record copied into a
+// buffer the compiler made, as a literal's member is, moves none.  A callee may move one through a
+// name of its own (`ds = &e.ds; ds += [x]`), which `disturbs` does not say.
+fn moves_a_list(b: ir::Bundle, v: ir::Node, f: ir::Function, disturbs: vector<boolean>) -> boolean {
+  into_a_buffer = false;
+  match v {
+    NdCall { def_nr: d, args } => if len(args) > 1 && d >= 0 && b.data.definitions[d]!.name == "OpCopyRecord" {
+      match path_start(b, args[1]!) {
+        NdVar { n: x } => {
+          // (`@FR-O-Proxy` asks copy: a record the compiler made is copied into, no list the program names.)
+          into_a_buffer = scope_fn::is_compiler_generated(f, x) && !scope_fn::is_argument(f, x) && len(scope_fn::deps(f, x)) == 0;
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  if !into_a_buffer && scope_held_places::moves_a_list_here(b, v, disturbs) {
+    return true;
+  }
+  match v {
+    NdCall { def_nr: d, args } => for a in args {
+      if scope_link_keep::moves_through_a_name(b, d, a#index, -1, []) {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(v) {
+    if moves_a_list(b, c, f, disturbs) {
+      return true;
+    }
+  }
+  false
+}
+
+// port: taken_ahead — what goes ahead of `values`; null where nothing has to, or nothing may.
+fn taken_ahead(b: ir::Bundle, place: ir::Node, values: vector<ir::Node>, f: ir::Function, disturbs: vector<boolean>) -> Ahead? {
+  start = path_start(b, place);
+  if start is NdVar || !scope_held_places::runs_a_call(b, start) {
+    return null;
+  }
+  calls = false;
+  for v in values {
+    if scope_held_places::runs_a_call(b, v) {
+      calls = true;
+    }
+  }
+  if !calls || env_variable("LOFT_NO_RECORD_PLACE_TURN") != null {
+    return null;
+  }
+  link = link_answer_type(b, start);
+  if link != null {
+    for v in values {
+      if moves_a_list(b, v, f, disturbs) {
+        return null;
+      }
+    }
+  }
+  Ahead { link: link }
+}
+
+// `place` with its start and its indices in temps, bound in `turn`.
+fn turned(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, ahead: Ahead, turn: vector<ir::Node>, f: ir::Function) -> ir::Node {
+  if ahead.link == null {
+    return scope_held_places::lift_indices(s, b, place, turn, f, true);
+  }
+  held = scope_held_places::new_temp(s, f, ahead.link!);
+  f.variables[held].skip_free = true;
+  // (Declared null first: a bind that is a name's first copies the record a call answers.)
+  if s == null {
+    turn += [scope_fn::v_set(held, ir::NdNull)];
+  }
+  turn += [scope_fn::v_set(held, path_start(b, place))];
+  scope_held_places::lift_indices(s, b, started_at(b, place, held), turn, f, true)
+}
+
+// port: turn_copied_place — the operands of a record copy, `ls[0]` into `ls[1]`: what the place's path
+// starts at and its indices go to `preamble` ahead of what was hoisted out of the value.  `written` is
+// the place before the scan, and `hoisted_from` where each operand's part of `preamble` starts.
+pub fn turn_copied_place(s: scope_scan::Scopes, b: ir::Bundle, written: ir::Node, hoisted_from: vector<integer>, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) -> boolean {
+  if !scope_held_places::runs_a_call(b, path_start(b, written)) {
+    return false;
+  }
+  from = hoisted_from[0] ?? 0;
+  to = hoisted_from[1] ?? 0;
+  values: vector<ir::Node> = [for x in preamble[from..to] { x }];
+  value_ops = len(values);
+  values += [ls[0]!];
+  ahead = taken_ahead(b, written, values, f, s.ops.disturbs);
+  if ahead == null {
+    return false;
+  }
+  turn: vector<ir::Node> = [for x in preamble[to..] { x }];
+  first: vector<ir::Node> = [for x in preamble[0..from] { x }];
+  ls[1] = turned(s, b, ls[1]!, ahead!, turn, f);
+  preamble.clear();
+  preamble += first;
+  preamble += turn;
+  for v in values[0..value_ops] {
+    preamble += [v];
+  }
+  true
+}
+
+// port: turned_slot_write — the block that writes a slot which may be absent, `[v = <value>,
+// (p = <place>; <write>)]`, with the start of the slot's path and its indices ahead of the value; null
+// where the block stays as it is.
+pub fn turned_slot_write(b: ir::Bundle, bl: ir::Block, f: ir::Function, disturbs: vector<boolean>) -> ir::Block? {
+  last = len(bl.operators) - 1;
+  if bl.name != "nullable_elem_convert" || last < 1 {
+    return null;
+  }
+  match scope_fn::unspan(bl.operators[last]!) {
+    NdInsert { items } => if len(items) > 0 {
+      match scope_fn::unspan(items[0]!) {
+        NdSet { var, inner: place } => {
+          values: vector<ir::Node> = [for o in bl.operators[0..last] { o }];
+          ahead = taken_ahead(b, place, values, f, disturbs);
+          if ahead == null {
+            return null;
+          }
+          out: vector<ir::Node> = [];
+          // A field of the record a call answers: no index, so the slot itself is bound first.  A
+          // record the answer borrows may lie in a list the value moves.
+          called = match path_start(b, place) { NdCall { def_nr: d } => d, _ => -1 };
+          if called >= 0 && ahead!.link == null {
+            if len(scope_fn::depend(b.data.definitions[called]!.returned[0] ?? ir::TyVoid)) > 0 {
+              for v in values {
+                if moves_a_list(b, v, f, disturbs) {
+                  return null;
+                }
+              }
+            }
+            out += [items[0]!];
+            out += values;
+            for o in items[1..] {
+              out += [o];
+            }
+            slot_first = bl;
+            slot_first.operators = out;
+            return slot_first;
+          }
+          there = turned(null, b, place, ahead!, out, f);
+          out += values;
+          out += [scope_fn::v_set(var, there)];
+          for o in items[1..] {
+            out += [o];
+          }
+          done = bl;
+          done.operators = out;
+          return done;
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  null
+}
