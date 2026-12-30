@@ -135,6 +135,13 @@ def read_baseline():
     return base
 
 
+def lib_args(prog):
+    """The `--lib` directories the program's `// @ARGS:` header names, as its own test passes them."""
+    text = (ROOT / prog).read_text(encoding="utf-8", errors="replace")
+    words = [w for line in re.findall(r"(?m)^// @ARGS:(.*)$", text) for w in line.split()]
+    return [a for flag, value in zip(words, words[1:]) if flag == "--lib" for a in (flag, value)]
+
+
 def census(loft, prog):
     """(prog, Counter of walk keys) or (prog, None, the last error line)."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -143,7 +150,7 @@ def census(loft, prog):
                "LOFT_WALK_LOUD": str(loud), "LOFT_TIMEOUT": str(BOUND_SECS)}
         started = time.monotonic()
         try:
-            proc = subprocess.run([loft, "--native-emit", "/dev/null", prog], cwd=ROOT, env=env,
+            proc = subprocess.run([loft, *lib_args(prog), "--native-emit", "/dev/null", prog], cwd=ROOT, env=env,
                                   capture_output=True, text=True, timeout=BOUND_SECS + 30)
         except subprocess.TimeoutExpired:
             return prog, None, f"did not finish compiling in {BOUND_SECS} s"
