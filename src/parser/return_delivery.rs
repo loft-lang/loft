@@ -2027,9 +2027,13 @@ impl Parser {
         }
     }
 
+    fn list_of(elm: &Type, deps: Deps) -> Type {
+        Type::Vector(Box::new(elm.clone()), deps)
+    }
+
     fn answers_buffer_type(had: &Type, elm: &Type, buf: u16) -> Type {
-        let own = Type::Vector(Box::new(elm.clone()), Deps::frame1(buf));
-        if matches!(had, Type::Optional(_)) {
+        let own = Self::list_of(elm, Deps::frame1(buf));
+        if had.peel_optional().1 {
             Type::optional(own)
         } else {
             own
@@ -2042,14 +2046,16 @@ impl Parser {
             return false;
         }
         // A native registered under its own name (`keys`) has no text that says so.
-        let by_name = matches!(v.unspan(), Value::Call(d, _) if {
+        let by_name = if let Value::Call(d, _) = v.unspan() {
             let def = self.data.def(*d);
             !def.name.starts_with("Op")
                 && def.loft_named()
                 && *def.code() == Value::Null
                 && def.hidden_return_buffer_attr().is_none()
                 && matches!(def.returned().base(), Type::Vector(_, deps) if deps.is_empty())
-        });
+        } else {
+            false
+        };
         by_name
             || Self::call_answers_own_store(v, &self.data, true)
             || self.calls_without_a_buffer(v)
@@ -2061,18 +2067,14 @@ impl Parser {
     fn fill_exit(&mut self, v: &mut Value, buf: u16, elm: &Type) -> bool {
         if !matches!(v, Value::Span(_)) && self.answers_beside_buffer(v) {
             if !self.first_pass {
-                let fwd =
-                    self.create_unique("__fwd", &Type::Vector(Box::new(elm.clone()), Deps::none()));
+                let fwd = self.create_unique("__fwd", &Self::list_of(elm, Deps::none()));
                 self.vars.defined(fwd);
                 let call = std::mem::replace(v, Value::Null);
                 let mut ops = vec![crate::data::v_set(fwd, call)];
                 ops.extend(self.fill_buffer_from(buf, fwd, elm));
                 ops.push(Value::Var(buf));
-                *v = crate::data::v_block(
-                    ops,
-                    Type::Vector(Box::new(elm.clone()), Deps::frame1(buf)),
-                    "fwd_copy_exit",
-                );
+                let tp = Self::list_of(elm, Deps::frame1(buf));
+                *v = crate::data::v_block(ops, tp, "fwd_copy_exit");
             }
             return true;
         }

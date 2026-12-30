@@ -1,0 +1,58 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// loft#3456, `@FR-T-Syn` — a value has a type of its own, and the name of a type has none: written where a value
+// is wanted it is refused, whether the type is a struct, an enum, an alias, an interface or a built-in one.
+// @falsified-at: ba163d5d2 — each but the format hole, the `if` and the list compiled, and the name stood for `null`.
+//   CHANNEL: the expectation channel, on both backends.
+//   HOLDS: a type named to make, read or measure a value, and a local that carries a type's name.
+
+struct P { x: integer }
+value struct V { x: integer }
+struct G<T> { t: T }
+enum E { A, B }
+enum S { Ci { x: integer }, Dot }
+type N = integer;
+interface I { fn q(self: Self) -> integer }
+
+fn takes(p: P) -> integer { p.x }
+fn takes_absent(p: P?) -> boolean { p == null }
+
+// @EXPECT_ERROR: `P` is a type, not a value — `P { … }` makes one
+fn bound() { x = P; assert(x == null, "bound"); }
+// @EXPECT_ERROR: `P` is a type, not a value — `P { … }` makes one
+fn handed() -> integer { takes(P) }
+// @EXPECT_ERROR: `P` is a type, not a value — `P { … }` makes one
+fn handed_where_null_may_stand() -> boolean { takes_absent(P) }
+// @EXPECT_ERROR: `V` is a type, not a value — `V { … }` makes one
+fn answered() -> V? { V }
+// @EXPECT_ERROR: `E` is a type, not a value — name one of its variants, as in `E.A`
+fn an_enum() { x = E; assert(x == null, "enum"); }
+// @EXPECT_ERROR: `S` is a type, not a value — name one of its variants, as in `S.Ci`
+fn an_enum_with_fields() { x = S; assert(x == null, "enum with fields"); }
+// @EXPECT_ERROR: `N` is a type, not a value
+fn an_alias() { x = N; assert(x == null, "alias"); }
+// @EXPECT_ERROR: `integer` is a type, not a value
+fn a_built_in() { x = integer; assert(x == null, "built in"); }
+// @EXPECT_ERROR: `G` is a type, not a value
+fn a_generic() { x = G; assert(x == null, "generic"); }
+// @EXPECT_ERROR: `I` is an interface, not a value
+fn an_interface() { x = I; assert(x == null, "interface"); }
+// @EXPECT_ERROR: `P` is a type, not a value — `P { … }` makes one
+fn formatted() -> text { "{P}" }
+// @EXPECT_ERROR: `P` is a type, not a value — `P { … }` makes one
+fn compared(p: P) -> boolean { p == P }
+// @EXPECT_ERROR: `Later` is a type, not a value — `Later { … }` makes one
+fn declared_below() { x = Later; assert(x == null, "below"); }
+struct Later { x: integer }
+
+// What keeps its meaning.
+fn test_a_type_named_for_what_it_makes() {
+  p = P { x: 1 };
+  e = E.B;
+  d = S.Dot;
+  integer = 3;
+  q = P.parse("{{\"x\": 4}}");
+  assert(takes(p) == 1 && q.x == 4 && integer == 3, "a literal, a parse, a local of that name");
+  assert("{e} {d}" == "B Dot" && sizeof(P) == 8 && type_name(P) == "P", "variants and measures");
+  assert(len([for v in E { v }]) == 2, "its variants, one after another");
+}

@@ -237,7 +237,8 @@ impl Parser {
                         // Nor is there one when several members take this receiver: the
                         // slot's routine is only the FIRST of them (`@FR-Disp-Exhaustive`).
                         if !self.reported_dynamic_refusal
-                            && (*fallback == u32::MAX
+                            && (!self.placed_names.is_empty()
+                                || *fallback == u32::MAX
                                 || self.data.def(*fallback).def_type == DefType::Dynamic
                                 || self.data.receiver_shared_in_set(name, dispatch))
                         {
@@ -468,6 +469,14 @@ impl Parser {
                 // vector-literal or format-string argument builds at its own
                 // parameter's type, not at the one this slot would have held.
                 self.expected = Type::Unknown(0);
+                let hint_nr = match select {
+                    MethodSelect::ByName { name, dispatch, .. } => {
+                        let source = self.data.receiver_overload_source(name, dispatch);
+                        self.named_hint(source, name, types.len(), &named_args, &arg_name)
+                            .unwrap_or(hint_nr)
+                    }
+                    MethodSelect::Fixed(_) => hint_nr,
+                };
                 if hint_nr != u32::MAX {
                     let a = self.data.attr(hint_nr, &arg_name);
                     if a != usize::MAX {
@@ -584,7 +593,31 @@ impl Parser {
         if std::mem::take(&mut self.unhinted_set_refused) {
             return Type::Never;
         }
+        // The names first, as the bare spelling does (`Parser::call`).
+        if let MethodSelect::ByName { name, dispatch, .. } = select
+            && !named_args.is_empty()
+        {
+            use crate::parser::named_arguments::Named;
+            let set_source = self.data.receiver_overload_source(name, dispatch);
+            let mut given = types.clone();
+            given[0] = dispatch.clone();
+            match self.place_named(set_source, name, false, (&list, &given), &named_args, None) {
+                Named::Apart => {}
+                Named::Refused if self.first_pass => return Type::Unknown(0),
+                Named::Refused => return Type::Never,
+                Named::Placed(placed) => {
+                    let receiver = types[0].clone();
+                    list = placed.list;
+                    types = placed.types;
+                    types[0] = receiver;
+                    named_args.clear();
+                    arg_pos.clear();
+                    self.placed_names = placed.names;
+                }
+            }
+        }
         let selected = self.select_method_def(select, &types);
+        self.placed_names.clear();
         self.refuse_unpublished_method(selected, false);
         // `Disp-Exhaustive` refused the call inside the selection (loft#1780): the refusal is
         // the whole answer, as `Parser::call` makes it for the bare spelling.

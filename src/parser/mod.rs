@@ -1945,6 +1945,9 @@ pub struct Parser {
     /// Set by `dynamic_dispatcher` when it refused a leaf, so the call site returns rather
     /// than falling to the ladder and reporting the same site a second way.
     pub(crate) reported_dynamic_refusal: bool,
+    /// While a call that names arguments is selected: what each argument of the ordered list was
+    /// given as (`named_arguments`).  Empty for every other call.
+    pub(crate) placed_names: Vec<String>,
     /// Whether the function whose annotations are being read was written with a body: a
     /// `#c` binding has none, a `#c_twin` must have one.
     pub(crate) fn_has_body: bool,
@@ -2755,6 +2758,7 @@ mod match_sequences;
 mod members;
 mod method_calls;
 mod monomorph;
+mod named_arguments;
 mod nullable_slots;
 mod packages;
 mod par_input;
@@ -3254,6 +3258,7 @@ impl Parser {
             reread_literals: HashSet::new(),
             expected: Type::Unknown(0),
             reported_dynamic_refusal: false,
+            placed_names: Vec::new(),
             fn_has_body: false,
             unhinted_set: None,
             unhinted_set_refused: false,

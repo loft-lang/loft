@@ -22,6 +22,7 @@ use el_convert;
 use el_expressions;
 use el_ex_object;
 use el_ex_member;
+use el_ex_named;
 use el_ex_generic;
 use el_ex_link;
 use el_ex_base;
@@ -1402,9 +1403,12 @@ const CONVERSION = 64;
 const GENERIC = 128;
 
 // A member that takes a call, with its rank at each position.
-struct Ranked {
-  d: integer,
-  ranks: vector<integer>
+// A definition that takes a call, how far each argument is from its parameter, and which parameter
+// that is (`slots`; the argument's own place where that is empty).
+pub struct Ranked {
+  pub d: integer,
+  pub ranks: vector<integer>,
+  pub slots: vector<integer>
 }
 
 // `Data::routed_types` (`F-Recv`'s argument clause): where any argument is nullable, every other
@@ -2558,7 +2562,7 @@ fn strictly_better(e: el::El, b: Ranked, a: Ranked) -> boolean {
   for x in a.ranks {
     y = b.ranks[x#index] ?? 0;
     if x == GENERIC && y == GENERIC {
-      o = generic_position_order(e, b.d, a.d, x#index);
+      o = generic_position_order(e, b.d, a.d, b.slots[x#index] ?? x#index, a.slots[x#index] ?? x#index);
       if o == ORD_LESS {
         better = true;
       } else if o != ORD_EQUAL {
@@ -2581,14 +2585,14 @@ const ORD_EQUAL = 0;
 const ORD_GREATER = 1;
 const ORD_NONE = 2;
 
-// `D-Specific` between two templates at position `i` where both rank `GENERIC`: LESS when `a`'s
+// `D-Specific` between two templates at one argument (parameter `i` of `a`, `j` of `b`) where both rank `GENERIC`: LESS when `a`'s
 // parameter admits strictly fewer types than `b`'s, GREATER the reverse, EQUAL when they admit the
 // same, NONE when neither contains the other.  The PATTERN order (`vector<T>` admits fewer than
 // `T`) and the BOUND-SET order (a strict superset admits fewer) must agree; where one says fewer
 // and the other more, or either says neither, the pair is not ordered.
-fn generic_position_order(e: el::El, a: integer, b: integer, i: integer) -> integer {
+fn generic_position_order(e: el::El, a: integer, b: integer, i: integer, j: integer) -> integer {
   pa = visible_params(e, a)[i];
-  pb = visible_params(e, b)[i];
+  pb = visible_params(e, b)[j];
   if pa == null || pb == null {
     return ORD_NONE;
   }
@@ -2847,8 +2851,9 @@ pub fn unhinted_set_names(e: el::El, name: text, recv: ir::TypeT? = null) -> tex
   if len(shown) > 1 { "`{name}` is {join(shown, " and ")}" } else { "" }
 }
 
-pub fn overload_signature(e: el::El, fn_name: text, r: integer) -> text {
-  params = [for a in el::def(e, r).attributes if !a.hidden { source_type_name(e, a.typedef[0] ?? ir::TyVoid) }];
+// `named`: each parameter with its name, for a call that gives names.
+pub fn overload_signature(e: el::El, fn_name: text, r: integer, named: boolean = false) -> text {
+  params = [for a in el::def(e, r).attributes if !a.hidden { "{if named { "{a.name}: " } else { "" }}{source_type_name(e, a.typedef[0] ?? ir::TyVoid)}" }];
   vars: vector<text> = [];
   if el::def(e, r).def_type == el::DT_GENERIC {
     holders: vector<integer> = [];
@@ -2935,10 +2940,12 @@ fn enum_member_cure(e: el::El, given: vector<ir::TypeT>, routines: vector<intege
 // A call no single member takes, refused: two minimal members nothing ranks name both
 // (`@FR-Disp-Ambiguous`); none taking it names what was passed and what is declared
 // (`@FR-Disp-Exhaustive`).
-fn report_selection(e: el::El, set: integer, name: text, given: vector<ir::TypeT>, minimal: vector<integer>, only: integer, arg_vals: vector<ir::Node> = []) {
-  shown = join([for g in given { source_type_name(e, g) }], ", ");
+// `names`: what each argument was given as (`el_ex_named`), empty for a call by position.
+pub fn report_selection(e: el::El, set: integer, name: text, given: vector<ir::TypeT>, minimal: vector<integer>, only: integer, arg_vals: vector<ir::Node> = [], names: vector<text> = []) {
+  by_name = len(names) > 0;
+  shown = join([for g in given if (names[g#index] ?? "") != el_ex_named::GAP { "{if (names[g#index] ?? "") == "" { "" } else { "{names[g#index]!}: " }}{source_type_name(e, g)}" }], ", ");
   if len(minimal) > 1 {
-    by = join([for r in minimal { overload_signature(e, name, r) }], " and ");
+    by = join([for r in minimal { overload_signature(e, name, r, named: by_name) }], " and ");
     el::diag_error_coded(e, "ambiguous-call", -1, "`{name}({shown})` is ambiguous — it is taken by {by} and nothing ranks them; give the call the arguments that pick one, or drop one definition");
     return;
   }
@@ -2961,7 +2968,7 @@ fn report_selection(e: el::El, set: integer, name: text, given: vector<ir::TypeT
       routines += [d];
     }
   }
-  declared = join([for r in routines { overload_signature(e, name, r) }], ", ");
+  declared = join([for r in routines { overload_signature(e, name, r, named: by_name) }], ", ");
   cure = if only < 0 { literal_width_cure(e, name, given, arg_vals) } else { "" };
   if cure == "" {
     cure = enum_member_cure(e, given, routines);
@@ -2982,15 +2989,16 @@ fn set_contains(e: el::El, set: integer, d: integer) -> boolean {
   false
 }
 
+// `names`: the arguments' names, where the call gives any (`el_ex_named::place`).
 // `only`: a qualified call's library, whose own members alone it reaches (-1: every member).
-pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos: ir::Position, only: integer = -1, literals: vector<boolean> = [], arg_vals: vector<ir::Node> = []) -> integer {
+pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos: ir::Position, only: integer = -1, literals: vector<boolean> = [], arg_vals: vector<ir::Node> = [], names: vector<text> = []) -> integer {
   args = routed(types);
   for t in args {
     if !(el_types::base(t) is TyNull) && atom_identity(e, t) == "" {
       // `Selection::NotDecidable` takes the name's ladder (`select_fn`): a vector of an element
       // declared below reaches the vector's method.
       ld = ladder(e, name, types);
-      if ld >= 0 {
+      if ld >= 0 && placed_as(e, ld, names) {
         return ld;
       }
       // An argument typed `Unknown` is one already refused where it was read.
@@ -3000,7 +3008,7 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
       return -1;
     }
   }
-  minimal = minimal_taking(e, set, args, only, literals, name: name);
+  minimal = minimal_taking(e, set, args, only, literals, name: name, names: names);
   one = if len(minimal) == 0 { -1 } else if len(minimal) > 1 { -2 } else { minimal[0]! };
   if !e.first_pass {
     // `dynamic_positions(…, nullable: fallback.is_some())`: a nullable position decides by
@@ -3008,16 +3016,16 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
     // Where they select none, the set is asked of the types as the call holds them: an enum beside
     // a nullable argument is no less dense (`Data::held_types`).
     held = if one >= 0 { args } else { types };
-    decided = if set >= 0 { variant_positions(e, set, held, one >= 0) } else { [] };
+    decided = if set >= 0 { variant_positions(e, set, held, one >= 0, names) } else { [] };
     if len(decided) > 0 && only >= 0 {
       el::refuse(e, "a qualified call an enum's variant decides at run time");
       return -1;
     }
     if len(decided) > 0 {
-      return dynamic_dispatcher(e, set, name, held, decided, pos, one);
+      return dynamic_dispatcher(e, set, name, held, decided, pos, one, names: names);
     }
     if e.open_dispatch && one >= 0 && only < 0 && len(args) > 0 && stub_admissible(e, set) {
-      stub = dynamic_dispatcher(e, set, name, args, [], pos);
+      stub = dynamic_dispatcher(e, set, name, args, [], pos, names: names);
       if stub >= 0 {
         return stub;
       }
@@ -3025,12 +3033,12 @@ pub fn select(e: el::El, set: integer, name: text, types: vector<ir::TypeT>, pos
   }
   if one == -1 && only < 0 && len(args) > 0 {
     ld = ladder(e, name, types);
-    if ld >= 0 && el::def(e, ld).def_type != el::DT_DYNAMIC && !set_contains(e, set, ld) {
+    if ld >= 0 && el::def(e, ld).def_type != el::DT_DYNAMIC && !set_contains(e, set, ld) && placed_as(e, ld, names) {
       return ld;
     }
   }
   if one < 0 && !e.first_pass {
-    report_selection(e, set, name, types, minimal, only, arg_vals: arg_vals);
+    report_selection(e, set, name, types, minimal, only, arg_vals: arg_vals, names: names);
   }
   if one < 0 { -1 } else { one }
 }
@@ -3061,7 +3069,7 @@ pub fn file_of_member(e: el::El, d: integer, none: integer) -> integer {
 // `@FR-G-Select` (`Parser::defer_set_call`): inside a template body (`DT_GENERIC`), a call to an
 // overload set whose routed arguments mention a type variable is stamped `"tvselect"` so each
 // instance re-selects at its concrete argument types.
-pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::Node>, types: vector<ir::TypeT>, selected: integer) -> el_ex_base::Ex? {
+pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::Node>, types: vector<ir::TypeT>, selected: integer, names: vector<text> = []) -> el_ex_base::Ex? {
   if selected < 0 || e.context < 0 || el::def(e, e.context).def_type != el::DT_GENERIC || el::def(e, selected).name.contains("#g") || !el_types::any_names_type_var(e, routed(types)) {
     return null;
   }
@@ -3090,7 +3098,7 @@ pub fn defer_set_call(e: el::El, source: integer, name: text, list: vector<ir::N
     file_member(e, source, selected),
     file_member(e, e.source, e.context),
     ir::NdText { s: name }
-  ] + [for v in list { el_ir::v_block([v], types[v#index] ?? ir::TyVoid, "tvselectarg") }];
+  ] + [for v in list { el_ir::v_block([v], types[v#index] ?? ir::TyVoid, "tvselectarg") }] + (if len(names) == 0 { [] } else { [el_ir::v_block([for n in names { ir::NdText { s: n } }], ir::TyVoid, "tvselectnames")] });
   el_ex_base::ex(el_ir::v_block(ops, ret0, "tvselect"), ret0)
 }
 
@@ -3147,8 +3155,9 @@ pub fn select_static(e: el::El, set: integer, args: vector<ir::TypeT>, only: int
   if len(minimal) == 0 { -1 } else if len(minimal) > 1 { -2 } else { minimal[0]! }
 }
 
-fn minimal_taking(e: el::El, set: integer, args: vector<ir::TypeT>, only: integer = -1, literals: vector<boolean> = [], name: text = "") -> vector<integer> {
-  taking: vector<Ranked> = [];
+// The definitions a call of `name` over `set` chooses between: the set's own members, and the default
+// bodies of visible interfaces.
+pub fn members(e: el::El, set: integer, args: vector<ir::TypeT>, only: integer, name: text) -> vector<integer> {
   candidates: vector<integer> = [];
   if set >= 0 {
     for a in el::def(e, set).attributes {
@@ -3185,13 +3194,40 @@ fn minimal_taking(e: el::El, set: integer, args: vector<ir::TypeT>, only: intege
       }
     }
   }
-  for n in candidates {
-    r = definition_ranks(e, n, args, literals);
-    if r != null {
-      taking += [Ranked { d: n, ranks: r! }];
+  candidates
+}
+
+// Has definition `d` each named argument's parameter where the argument was put, and a default for each
+// parameter the call left out (`el_ex_named::place`)?
+fn placed_as(e: el::El, d: integer, names: vector<text>) -> boolean {
+  for n in names {
+    if n == "" {
+      continue;
+    }
+    a = visible_attr(e, d, n#index);
+    if a == null || (if n == el_ex_named::GAP { el_ir::is_null(a!.value[0] ?? ir::NdNull) } else { a!.name != n }) {
+      return false;
     }
   }
-  // The minimal members: those no other taking member is strictly better than.
+  true
+}
+
+fn minimal_taking(e: el::El, set: integer, args: vector<ir::TypeT>, only: integer = -1, literals: vector<boolean> = [], name: text = "", names: vector<text> = []) -> vector<integer> {
+  taking: vector<Ranked> = [];
+  for n in members(e, set, args, only, name) {
+    if !placed_as(e, n, names) {
+      continue;
+    }
+    r = definition_ranks(e, n, args, literals);
+    if r != null {
+      taking += [Ranked { d: n, ranks: r!, slots: [] }];
+    }
+  }
+  least(e, taking)
+}
+
+// The minimal members: those no other taking member is strictly better than.
+pub fn least(e: el::El, taking: vector<Ranked>) -> vector<integer> {
   minimal: vector<integer> = [];
   for a in taking {
     beaten = false;
@@ -3210,7 +3246,7 @@ fn minimal_taking(e: el::El, set: integer, args: vector<ir::TypeT>, only: intege
 // Each argument held at a struct enum where some member names one of that enum's variants at that
 // position — the positions whose run-time variant decides the call (`@FR-Disp-Dynamic`).  A
 // nullable position counts only with a fallback (`nullable`), the member its null reaches.
-fn variant_positions(e: el::El, set: integer, args: vector<ir::TypeT>, nullable: boolean) -> vector<integer> {
+fn variant_positions(e: el::El, set: integer, args: vector<ir::TypeT>, nullable: boolean, names: vector<text>) -> vector<integer> {
   out: vector<integer> = [];
   for t in args {
     if t is TyOptional && !nullable {
@@ -3222,12 +3258,18 @@ fn variant_positions(e: el::El, set: integer, args: vector<ir::TypeT>, nullable:
     }
     for a in el::def(e, set).attributes {
       m = match a.typedef[0] { TyRoutine { n } => n, _ => -1 };
-      if m >= 0 && variant_of(e, el_types::base(visible_params(e, m)[t#index] ?? ir::TyVoid), ir::TyEnum { n: en, is_ref: true, dep: [] }) && !out.contains(t#index) {
+      if m >= 0 && placed_as(e, m, names) && variant_of(e, el_types::base(visible_params(e, m)[t#index] ?? ir::TyVoid), ir::TyEnum { n: en, is_ref: true, dep: [] }) && !out.contains(t#index) {
         out += [t#index];
       }
     }
   }
   out
+}
+
+// Is `t` held at a struct enum of which definition `d` names a variant at parameter `at`?
+pub fn by_variant(e: el::El, d: integer, at: integer, t: ir::TypeT) -> boolean {
+  en = match el_types::base(t) { TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+  en >= 0 && variant_of(e, el_types::base(visible_params(e, d)[at] ?? ir::TyVoid), ir::TyEnum { n: en, is_ref: true, dep: [] })
 }
 
 // `Parser::stub_admissible` (`@FR-Disp-World`): whether a call of `set` that its static types decide goes
@@ -3264,9 +3306,11 @@ pub fn stub_admissible(e: el::El, set: integer) -> boolean {
 // different result types, or a member with hidden parameters is refused by name.  With no position to
 // decide it is the stub of `stub_admissible`: the one member called.
 #long "inherited"
-fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::TypeT>, positions: vector<integer>, pos: ir::Position, fallback: integer = -1) -> integer {
+fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::TypeT>, positions: vector<integer>, pos: ir::Position, fallback: integer = -1, names: vector<text> = []) -> integer {
   spelling = full_spelling(e, args);
-  key = "n_{name}__{if len(positions) == 0 { "sel" } else { "dyn" }}_{spelling}";
+  // (A call that gives names chooses between other definitions than the one by position.)
+  by_name = if len(names) == 0 { "" } else { "#by#{join([for n in names { if n == el_ex_named::GAP { "0" } else { n } }], "#")}" };
+  key = "n_{name}__{if len(positions) == 0 { "sel" } else { "dyn" }}_{spelling}{by_name}";
   existing = el::source_nr(e, e.source, key);
   if existing >= 0 {
     return existing;
@@ -3310,7 +3354,7 @@ fn dynamic_dispatcher(e: el::El, set: integer, name: text, args: vector<ir::Type
     // The tuple's argument types: each decided position as its variant.  Built whole — an
     // element write into a copy of `args` was lost here (handoff 2026-11-08 c, not reduced).
     leaf_args = [for t in args { if positions.contains(t#index) { variant_arg(positions, chosen, t#index) } else { t } }];
-    leaf_min = minimal_taking(e, set, leaf_args);
+    leaf_min = minimal_taking(e, set, leaf_args, names: names);
     if len(leaf_min) != 1 {
       call_s = join([for rt in args { source_type_name(e, rt) }], ", ");
       tup_s = join([for lt in leaf_args { source_type_name(e, lt) }], ", ");
