@@ -66,7 +66,7 @@ impl Parser {
         let write = self.copy_keeping_keys(&Value::Var(nr), answer, &rec_tp);
         if matches!(place_tp, Type::Optional(_)) {
             let mut present = Value::Var(nr);
-            self.convert(&mut present, &place_tp, &Type::Boolean);
+            self.convert_admitting(&mut present, &place_tp, &Type::Boolean);
             return crate::data::v_if(present, write, Value::Null);
         }
         write

@@ -209,7 +209,7 @@ fn main() {
   assert((items.item(1).as_text() ?? "") == "b", "second item is `b`");
   // A field that is not there is `JNull`, not a fault — so a walk keeps going.
   assert(doc.field("absent").kind() == "JNull", "a missing field answers JNull");
-  assert(!doc.field("n").as_text(), "an `as_` on the wrong kind answers null");
+  assert(doc.field("n").as_text() == null, "an `as_` on the wrong kind answers null");
   // Once you know the shape, hand the same tree to the struct form.
   t = Tagged.parse(doc);
   assert(t.tag == "reading", "the tree parses into a struct too: {t.tag}");

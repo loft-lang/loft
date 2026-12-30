@@ -10,6 +10,15 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### Only a value whose type has a `?` becomes a `boolean` by itself (loft#3225)
+
+`parser/truth.rs` (in loft `selfhost/src/el_truth.loft`) asks `(E-Truthy)` once, where program text puts a value in the
+place of a `boolean`: `convert_condition_at`, `!`, a store (`convert`) and an arm or `??` default beside a `boolean`
+(`convert_joined`).  A type without `?` is `test-not-written`, with the test in the message.  A list, a keyed collection
+or a record with a `?` is converted by its null test.  Tests the parser builds itself, a `null =>` arm among them, never
+come there.  `constant-condition`, `redundant-null-negation` and `LOFT_NO_CONSTANT_CONDITION` are removed: what they
+warned of is refused.  @C69 is rewritten with it.
+
 ### A disk that fills is cleared for every agent at once
 
 Under 100 GB free `scripts/disk_janitor.sh` removes build output of every checkout and of every

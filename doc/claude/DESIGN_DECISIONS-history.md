@@ -825,7 +825,17 @@ C09/C10 document the append-no-dedup behaviour this decision blesses).
 
 ---
 
-## C69 — `!x` on a non-boolean is a null test, not logical-not
+## C69 — only a value whose type has a `?` becomes a `boolean` by itself
+
+Decided by the owner on 2026-12-30 (loft#3225): *"The automatic boolean was only for null detection,
+so other situations should always be explicit tests"*, and of the ways to draw the line *"take 1, the
+type decides"*.  It breaks the freeze on purpose (`freeze:broken`).  The trigger the earlier decision
+named had come: `if n` on a count and `if !delete(p)` on a file result read as tests of the value, and
+the warning did not reach them, because a plain `integer` or `text` keeps a null.  It replaces the entry
+below, and with it the warnings `redundant-null-negation` and `constant-condition`, which have nothing
+left to say.
+
+### The decision it replaces: `!x` on a non-boolean is a null test, not logical-not
 
 **Catalogue:** @F37 (operators — unary `!`), @F1 (null model).
 

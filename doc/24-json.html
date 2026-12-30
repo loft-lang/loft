@@ -157,7 +157,7 @@ User.parse(json_parse(text))   -&gt;  Addr.zip: expected JNumber, got JString
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((items.<span class="fn-call"><a href="stdlib-json-reading-values.html">item</a></span>(<span class="nm">1</span>).<span class="fn-call"><a href="stdlib-json-reading-values.html">as_text</a></span>() ?? <span class="st">""</span>) == <span class="st">"b"</span>, <span class="st">"second item is `b`"</span>);</code></pre>
 <p>A field that is not there is <code>JNull</code>, not a fault — so a walk keeps going.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(doc.<span class="fn-call"><a href="stdlib-json-reading-values.html">field</a></span>(<span class="st">"absent"</span>).<span class="fn-call"><a href="stdlib-json-reading-values.html">kind</a></span>() == <span class="st">"JNull"</span>, <span class="st">"a missing field answers JNull"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!doc.<span class="fn-call"><a href="stdlib-json-reading-values.html">field</a></span>(<span class="st">"n"</span>).<span class="fn-call"><a href="stdlib-json-reading-values.html">as_text</a></span>(), <span class="st">"an `as_` on the wrong kind answers null"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(doc.<span class="fn-call"><a href="stdlib-json-reading-values.html">field</a></span>(<span class="st">"n"</span>).<span class="fn-call"><a href="stdlib-json-reading-values.html">as_text</a></span>() == <span class="kw">null</span>, <span class="st">"an `as_` on the wrong kind answers null"</span>);</code></pre>
 <p>Once you know the shape, hand the same tree to the struct form.</p>
 <pre><code>  t = <span class="en">Tagged</span>.<span class="fn-call">parse</span>(doc);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(t.tag == <span class="st">"reading"</span>, <span class="st">"the tree parses into a struct too: {t.tag}"</span>);</code></pre>
@@ -424,7 +424,7 @@ fn main() {
   assert((items.item(1).as_text() ?? "") == "b", "second item is `b`");
   // A field that is not there is `JNull`, not a fault — so a walk keeps going.
   assert(doc.field("absent").kind() == "JNull", "a missing field answers JNull");
-  assert(!doc.field("n").as_text(), "an `as_` on the wrong kind answers null");
+  assert(doc.field("n").as_text() == null, "an `as_` on the wrong kind answers null");
   // Once you know the shape, hand the same tree to the struct form.
   t = Tagged.parse(doc);
   assert(t.tag == "reading", "the tree parses into a struct too: {t.tag}");

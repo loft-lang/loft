@@ -30,7 +30,7 @@ fn b7_method_on_jsonvalue_returning_integer_works() {
         "fn run_b7m() -> boolean {
     v_b7m = json_parse(\"null\");
     n_b7m = len(v_b7m);
-    !n_b7m
+    n_b7m == null
 }"
     )
     .expr("run_b7m()")

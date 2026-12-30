@@ -56,7 +56,6 @@ complexity_lint_ownership.rs	output	3	136	—	—	0	—	open
 concurrent_warm_start.rs	owed	1	62	@FR-H-ReadSurface	—	0	—	open
 const_effect_lint.rs	owed	4	132	—	—	0	—	open
 const_from_sibling_module.rs	output	2	122	—	—	0	—	open
-constant_condition_lint.rs	output	7	199	—	—	0	—	open
 constant_writes.rs	candidate	2	109	@FR-H-WriteLocked-Static	—	4	loft-suite/rules/heap/H-ConstRecord/a-struct-constant-is-read-in-place-and-copied-where-it-is-bound.loft loft-suite/rules/heap/H-WriteLocked-Static/a-constants-element-handed-to-a-writing-parameter-is-a-copy.loft loft-suite/rules/calls/F-ParamRef/a-text-argument-that-names-no-place-is-refused.loft	open
 copy_advice_value_struct.rs	owed	12	551	—	—	0	—	open
 copy_fresh_dest.rs	output	2	111	—	—	0	—	open

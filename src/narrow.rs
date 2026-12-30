@@ -474,15 +474,15 @@ impl IntegerSpec {
 
     /// Can a value held in a NON-nullable slot of this spec ever read back as null?
     ///
-    /// `!x` tests whether `x` is the null sentinel, so this is the question
-    /// `redundant-null-negation` asks of its operand: a spec that answers `false` kept no
-    /// code back for a failure, so `!x` on it is always false and a fit-failure leaves
+    /// `x == null` tests whether `x` is the null sentinel, so this is the question
+    /// `redundant-null-check` asks of its operand: a spec that answers `false` kept no
+    /// code back for a failure, so the test is always false and a fit-failure leaves
     /// nothing in the value to see (@PLN152).
     ///
     /// Two families, and the split is a DECISION rather than a property — it is where C127's
     /// pragmatic exemption falls, not a line the null model draws:
     ///
-    /// 1. the plain `integer` and `i32` templates keep a code for absence, so `!x` on either
+    /// 1. the plain `integer` and `i32` templates keep a code for absence, so the test on either
     ///    is a real test and must not be flagged;
     /// 2. every other non-nullable spec is a declared NARROW range, and by C127 it has no
     ///    null at all: a value that does not fit takes the type's DEFAULT, so `!x` on it is
