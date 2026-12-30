@@ -4,10 +4,9 @@
 // @I68 — the name a source file has in what loft writes, whatever directory loft and the program lie
 // in: a function's C name, a stored header, the place a fault names (`src/source_name.rs`).
 //
-// A file reached through a symbolic link is not among them: loft has no way to ask where a link leads.
-//
 // CHANNEL: the name itself.
-// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src
+// @ARGS: --lib selfhost/crt --lib lib/loft_ir/src --lib lib/loft_opt/src
+use crt;
 use ir;
 use opt_names;
 use per_file;
@@ -57,7 +56,9 @@ fn put(at: text) {
   _ = file(at).write("");
 }
 
-// A dependency lies beside the program: it is named from its package's parent by every road to it.
+// A dependency lies beside the program: it is named from its package's parent by every road to it,
+// including when the scratch root or a directory in it lies behind a symbolic link (`/var` ->
+// `/private/var` on macOS) or a short name (`RUNNER~1` on Windows).
 fn test_a_file_has_one_name_by_whatever_path() {
   d = "{temp_dir() ?? "."}/loft-name-{now()}-{ticks()}";
   _ = mkdir_all("{d}/app/bench");
@@ -69,6 +70,26 @@ fn test_a_file_has_one_name_by_whatever_path() {
     names(opt_names::name_from("{d}/{path}", "{d}/app", ""), "p/src/p.loft", "by {path}");
   }
   names(opt_names::name_from("{d}/app/x/../gone.loft", "{d}/app", ""), "gone.loft", "a file that is not there");
+  link_d = "{d}-link";
+  if !crt::windows() && crt::measured_run(["ln", "-s", d, link_d]) == 0 {
+    names(opt_names::name_from("{link_d}/app/x/../gone.loft", "{link_d}/app", ""), "gone.loft", "missing file under a linked root");
+    names(opt_names::name_from("{link_d}/app/x/../gone.loft", "{d}/app", ""), "gone.loft", "missing file reached through a link to the root");
+    _ = delete(link_d);
+  }
+  if !crt::windows() && crt::measured_run(["ln", "-s", "{d}/lib/p", "{d}/app/q"]) == 0 {
+    names(opt_names::name_from("{d}/app/q/src/p.loft", "{d}/app", ""), "p/src/p.loft", "a file reached through a link");
+    names(opt_names::name_from("{d}/app/q/src/gone.loft", "{d}/app", ""), "p/src/gone.loft", "a missing file below a link");
+    _ = delete("{d}/app/q");
+  }
+  _ = delete("{d}/app/loft.toml");
+  _ = delete("{d}/lib/p/src/p.loft");
+  _ = delete("{d}/lib/p/loft.toml");
+  _ = rmdir("{d}/app/bench");
+  _ = rmdir("{d}/app");
+  _ = rmdir("{d}/lib/p/src");
+  _ = rmdir("{d}/lib/p");
+  _ = rmdir("{d}/lib");
+  _ = rmdir(d);
 }
 
 // The standard library's files are those below a directory `default`, however the path is spelled; what
