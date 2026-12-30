@@ -27,6 +27,7 @@ selfhost/src/lil_build_times.loft	port only: what a build cost, as `src/build_ti
 selfhost/src/lil_c_driver.loft	port only: the unified self-hosted CLI native C driver
 selfhost/src/lil_fix.loft	port only: the unified self-hosted CLI diagnostic quick-fix verifier and mechanical fixer
 selfhost/src/lil_fmt.loft	port only: the unified self-hosted CLI formatter subcommand
+selfhost/src/lil_host_c.loft	port only: C host-call unit emitter over the C units a loft program is compiled to
 selfhost/src/lil_intel.loft	port only: the unified self-hosted CLI code-intelligence and target-surface subcommands
 selfhost/src/lil_interactive.loft	port only: the unified self-hosted CLI interactive REPL and source line debugger
 selfhost/src/lil_library_image.loft	port only: how the standard library's image the loft front end keeps is made
