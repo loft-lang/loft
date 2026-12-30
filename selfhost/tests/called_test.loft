@@ -177,3 +177,11 @@ fn test_nothing_is_left_behind() { called::holds("calls_leaks", 1); }
 // Programs that are warned or refused, where each half of loft has a wording or a column of its own, and what they do
 // after it: the cases of `tests/error_messages/cases`, each of which ends with a code of loft and never by a signal.
 fn test_what_is_warned_or_refused_in_two_wordings() { called::holds("calls_warned", 7); }
+
+// What a program, a prompt and the debugger do with what is typed to them.
+fn test_what_is_typed() { called::holds("calls_typed", 7); }
+
+// Whole runs: with and without `main`, a path in every spelling, `par` over what it hands out, a store file under a
+// later type, a policy over a library, and what is told of a field left out or a null put where none may be.
+fn test_what_whole_runs_answer() { called::part_holds("calls_runs", 35, 0, 2); }
+fn test_what_whole_runs_answer_too() { called::part_holds("calls_runs", 35, 1, 2); }

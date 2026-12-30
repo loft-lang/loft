@@ -55,14 +55,16 @@ warning[both-receiver-deprecated]: `both` as a first parameter is deprecated —
 --- loft 0 fix e.loft
 === match_scalar_hole
 --- file e.loft
-fn main() { k = match 7 { 1 => "one", 2 => "two" }; print("{k}"); }
+enum E { A, B }
+struct S { e: E, n: integer }
+fn main() { s = S { e: A, n: 1 }; k = match s { S { e: A } => "a" }; print("{k}"); }
 --- loft 0 --interpret --check --explain e.loft
 ok
-advice[match-scalar-hole]: this `match` over integer names 2 values and no `_` arm — a value none of them names selects no arm, and the match answers null (its type is `text?`)
-  --> e.loft:1:%%
+advice[match-scalar-hole]: no arm of this `match` is sure to take `S { e: B }`, and it has no `_` arm — a value no arm takes selects none, and the match answers null (its type is `text?`)
+  --> e.loft:3:46
   |
-1 | fn main() { k = match 7 { 1 => "one", 2 => "two" }; print("{k}"); }
-  |%%^
+3 | fn main() { s = S { e: A, n: 1 }; k = match s { S { e: A } => "a" }; print("{k}"); }
+  |                                              ^
   fix  add a `_ =>` arm for the values the arms do not name   needs: every value the arms do not name should take that arm's answer   [pattern matching · @F29]
 --- loft 0 fix e.loft
 === avoidable_copy

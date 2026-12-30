@@ -1328,11 +1328,6 @@ fn scripted() -> integer { h = Held { x: 1 }; h.x }
 fn main() -> integer { scripted() }
 --- loft 1 --timeout 60 <d>/itself/prog.loft
 error: sandboxed code rejected — 1 admission violation(s):
-itself/prog.loft:5:17: sandboxed `scripted` reaches `t_4Held_#drop`, a helper in its OWN library `prog`, which is not designated sandboxed.
-  fix: designate it too — add `"fn:t_4Held_#drop"` to the `[sandbox]` selector list, or designate the whole file with a path selector (`"itself/prog.loft"`).
-  note: do NOT add `prog` to `allow_libs` — a library holding sandboxed code cannot vet itself, and allow-listing it would disable the raw-write guard and under-report the data envelope for every helper in it.
---- or
-error: sandboxed code rejected — 1 admission violation(s):
 itself/prog.loft:5:17: sandboxed `scripted` reaches `#drop`, a helper in its OWN library `prog`, which is not designated sandboxed.
   fix: designate it too — add `"fn:#drop"` to the `[sandbox]` selector list, or designate the whole file with a path selector (`"itself/prog.loft"`).
   note: do NOT add `prog` to `allow_libs` — a library holding sandboxed code cannot vet itself, and allow-listing it would disable the raw-write guard and under-report the data envelope for every helper in it.
@@ -1350,11 +1345,6 @@ fn scripted() -> integer { h = Holds { one: Held { x: 1 } }; h.one.x }
 fn main() -> integer { scripted() }
 --- loft 1 --timeout 60 <d>/field/prog.loft
 error: sandboxed code rejected — 1 admission violation(s):
-field/prog.loft:5:17: sandboxed `scripted` reaches `t_4Held_#drop`, a helper in its OWN library `prog`, which is not designated sandboxed.
-  fix: designate it too — add `"fn:t_4Held_#drop"` to the `[sandbox]` selector list, or designate the whole file with a path selector (`"field/prog.loft"`).
-  note: do NOT add `prog` to `allow_libs` — a library holding sandboxed code cannot vet itself, and allow-listing it would disable the raw-write guard and under-report the data envelope for every helper in it.
---- or
-error: sandboxed code rejected — 1 admission violation(s):
 field/prog.loft:5:17: sandboxed `scripted` reaches `#drop`, a helper in its OWN library `prog`, which is not designated sandboxed.
   fix: designate it too — add `"fn:#drop"` to the `[sandbox]` selector list, or designate the whole file with a path selector (`"field/prog.loft"`).
   note: do NOT add `prog` to `allow_libs` — a library holding sandboxed code cannot vet itself, and allow-listing it would disable the raw-write guard and under-report the data envelope for every helper in it.
@@ -1371,11 +1361,6 @@ struct Many { held: vector<Held> }
 fn scripted() -> integer { h = Many { held: [Held { x: 1 }] }; len(h.held) }
 fn main() -> integer { scripted() }
 --- loft 1 --timeout 60 <d>/list/prog.loft
-error: sandboxed code rejected — 1 admission violation(s):
-list/prog.loft:5:17: sandboxed `scripted` reaches `t_4Held_#drop`, a helper in its OWN library `prog`, which is not designated sandboxed.
-  fix: designate it too — add `"fn:t_4Held_#drop"` to the `[sandbox]` selector list, or designate the whole file with a path selector (`"list/prog.loft"`).
-  note: do NOT add `prog` to `allow_libs` — a library holding sandboxed code cannot vet itself, and allow-listing it would disable the raw-write guard and under-report the data envelope for every helper in it.
---- or
 error: sandboxed code rejected — 1 admission violation(s):
 list/prog.loft:5:17: sandboxed `scripted` reaches `#drop`, a helper in its OWN library `prog`, which is not designated sandboxed.
   fix: designate it too — add `"fn:#drop"` to the `[sandbox]` selector list, or designate the whole file with a path selector (`"list/prog.loft"`).
@@ -1728,8 +1713,8 @@ fn scripted(e: Ent) -> integer { e.health = 0; e.health }
 fn main() -> integer { scripted(Ent { health: 5 }) }
 --- loft 1 --timeout 60 <d>/prog.loft
 error: sandboxed code rejected — 1 admission violation(s):
-prog.loft:2:45|46: sandboxed `scripted` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements, which could break an invariant.
-  fix: mutate only through an allow-listed write operation (a `*.write` capability such as `damage(e, 10)`); construct new values freely.
+prog.loft:2:45: sandboxed `scripted` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements, which could break an invariant.
+  fix: mutate only through an allow-listed write operation (a `*.write` capability such as `damage(e, 10)`); construct new values freely.  A write through a link names no field: where the profile grants the field `r = &x.field` links to, write `x.field = …` itself.
 --- or
 error: sandboxed code rejected — 1 admission violation(s):
 prog.loft:2:23: sandboxed `scripted` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements, which could break an invariant.
@@ -1832,3 +1817,25 @@ test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not e
   ok    tests/t_logic.loft  (1 fn: test_total)
 
 test result: ok. 1 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; a [sandbox] policy is present but designated nothing here — admission covered NO code (check the selectors)]
+=== the_selector_a_refusal_names_designates_the_method
+--- file prog.loft
+struct Held { x: integer }
+fn go(self: Held) -> integer { self.x }
+fn scripted() -> integer { h = Held { x: 0 }; h.go() }
+fn main() -> integer { scripted() }
+--- file loft.toml
+[sandbox]
+mod = ["fn:scripted"]
+[profile.mod]
+allow_libs = ["code"]
+--- loft 1 --timeout 60 <d>/prog.loft
+error: sandboxed code rejected — 1 admission violation(s):
+prog.loft:3:49: sandboxed `scripted` reaches `go`, a helper in its OWN library `prog`, which is not designated sandboxed.
+  fix: designate it too — add `"fn:go"` to the `[sandbox]` selector list, or designate the whole file with a path selector (`"%%/prog.loft"`).
+  note: do NOT add `prog` to `allow_libs` — a library holding sandboxed code cannot vet itself, and allow-listing it would disable the raw-write guard and under-report the data envelope for every helper in it.
+--- file loft.toml
+[sandbox]
+mod = ["fn:scripted", "fn:go"]
+[profile.mod]
+allow_libs = ["code"]
+--- loft 0 --timeout 60 <d>/prog.loft

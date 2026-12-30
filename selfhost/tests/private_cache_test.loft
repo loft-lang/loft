@@ -61,6 +61,16 @@ echo whole`, []);
   assert(l == ["ran", "whole"], "{l}");
 }
 
+fn test_builds_of_one_program_at_one_time_each_run_a_whole_one() {
+  if !exists("/bin/sh") { return; }
+  l = told(`for round in 1 2 3; do rm -rf .loft; pids=
+  for k in 1 2 3 4 5 6; do "$loft" --native p.loft > said$k 2>&1 & pids="$pids $!"; done
+  for p in $pids; do wait $p || echo "a run failed"; done
+  for k in 1 2 3 4 5 6; do [ "$(cat said$k)" = ran ] || cat said$k; done; done
+echo whole`, []);
+  assert(l == ["whole"], "{l}");
+}
+
 fn test_a_build_without_a_cache_keeps_nothing() {
   if !exists("/bin/sh") { return; }
   l = told(`LOFT_NATIVE_NO_CACHE=1 "$loft" --native p.loft; ls .loft/cache/native-* 2>/dev/null; echo looked`, []);
