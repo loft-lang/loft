@@ -3044,25 +3044,6 @@ impl Scopes<'_> {
             // Bound again elsewhere, the local keeps its owning type; on THIS bind it names the
             // lift's store, so its own frees decline while it does (`lift_viewers`).
             self.note_lift_viewers(v, &[root]);
-        } else if !lift_projection_view_off()
-            && crate::data::is_dbref(function.tp(v).base())
-            && let Some(roots) = chosen_view_roots(&set_value, data)
-            // A name of the program, and the hold of a `??`, had their view from the parser.
-            && roots.iter().all(|&r| {
-                r != v
-                    && r < function.count()
-                    && (function.is_lift_temp(r) || function.label(r).starts_with("_ncr_"))
-            })
-        {
-            // A part of what a choice or a `!` answers (`(if c { mk(1) } else { mk(2) }).xs`) lies
-            // in the record of the arm that ran, which that record's own name releases (loft#3509).
-            if self.multi_assigned.contains(&ov) {
-                self.note_lift_viewers(v, &roots);
-            // @FR-O-Proxy asks copy — view or owner; adding the deps authorises no free.
-            } else if function.tp(v).depend().is_empty() {
-                let viewed = function.tp(v).with_deps(&crate::data::Deps::frame(roots));
-                function.set_type(v, viewed);
-            }
         }
         // A KEPT local (loft#1522's veto: it adopted a construction buffer's store, which the
         // buffer releases) frees nothing at a rebind.  Since a projection rebound into it is
@@ -3341,34 +3322,6 @@ fn reserved_lift_every_arm() -> bool {
 /// `LOFT_NO_LIFT_CALL_VIEW=1` follows projections only.
 fn lifted_view_root(value: &Value, data: &Data) -> Option<u16> {
     crate::use_analysis::projection_root(value, data).or_else(|| call_view_root(value, data))
-}
-
-/// The variables a projection of a choice reads from: the name each arm ends in.  A `!` over a call
-/// is a choice of one (`mo(x)!.xs`).  `None` for any other value, and where an arm ends in a value
-/// that has no name.
-fn chosen_view_roots(value: &Value, data: &Data) -> Option<Vec<u16>> {
-    fn ends(node: &Value, data: &Data, out: &mut Vec<u16>) -> bool {
-        match node.unspan() {
-            Value::Var(x) => {
-                if !out.contains(x) {
-                    out.push(*x);
-                }
-                true
-            }
-            Value::If(_, t, e) => ends(t, data, out) && ends(e, data, out),
-            Value::Insert(ops) => ops.last().is_some_and(|l| ends(l, data, out)),
-            Value::Block(bl) => bl
-                .operators
-                .iter()
-                .rev()
-                .find(|op| !crate::op_sets::is_release_statement(data, op))
-                .is_some_and(|l| ends(l, data, out)),
-            _ => false,
-        }
-    }
-    let source = crate::use_analysis::projected_source(data, value, true)?;
-    let mut out = Vec::new();
-    (!matches!(source, Value::Var(_)) && ends(source, data, &mut out)).then_some(out)
 }
 
 /// Does some arm of `value` END in `t` or a projection of it, so that the binding it is assigned
