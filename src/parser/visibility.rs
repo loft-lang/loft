@@ -90,10 +90,8 @@ impl Parser {
             || self
                 .data
                 .shares_internals(&owner.position.file, &self.lexer.pos().file)
+            || (kind.starts_with("literal") && self.lexer.pos().line <= self.own_lines)
         {
-            return;
-        }
-        if kind.starts_with("literal") && self.lexer.pos().line <= self.own_lines {
             return;
         }
         let attr = def.attributes.get(f_nr);
