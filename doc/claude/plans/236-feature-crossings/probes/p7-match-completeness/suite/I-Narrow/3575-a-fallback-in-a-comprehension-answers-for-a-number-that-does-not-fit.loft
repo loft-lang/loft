@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Its rules: `@FR-I-Narrow`, `@FR-N-Coal` (loft#3575).
+// Its rules: `@FR-I-Narrow`, `@FR-N-Coal`, `@FR-I-Narrow-U32` (loft#3575).
 // A `?? d` in the body of a comprehension answers for a number that does not fit the list's element, as it
 // does for an item of a literal; a number known to fit goes in as it is.
 //
@@ -10,8 +10,8 @@
 // Axes it HOLDS: 300 and 301 for a `u8`, so the fallback is used each time but in `fits`.
 //
 // @falsified-at: 0a1dcdde8 — each fallback was skipped: `[0,0]` where `[7,7]` is asserted, for an `i32`
-//   the number without its high bits; both backends.
-//   CHANNEL: `local`, `appended`, `field`, `argument`, `answered`, `nested` and `wide` fail; `fits` passes.
+//   the number without its high bits, for a `u32` 4294967196; both backends.
+//   CHANNEL: `local`, `appended`, `field`, `argument`, `answered`, `nested`, `wide` and `unsigned` fail; `fits` passes.
 //   WITNESS: `m: vector<u8> = [for i in 0..2 { (n + i) ?? 7 }];`.
 //   ARMED: `n` is a parameter, so nothing about it is known.
 //   HOLDS: every assertion on both backends, no leak.
@@ -68,6 +68,14 @@ fn wide(n: integer) {
   assert("{m}" == "[7,7]", "an i32: {m}");
 }
 
+// (`@FR-I-Narrow-U32`: a `u32` takes any number and holds 0 for one outside its range.)
+fn unsigned(n: integer) {
+  m: vector<u32> = [for i in 0..2 { n - 400 + i }];
+  assert("{m}" == "[0,0]", "-100 and -99 in a u32: {m}");
+  given: vector<u32> = [for i in 0..2 { (n - 400 + i) ?? 7 }];
+  assert("{given}" == "[7,7]", "the same with a fallback: {given}");
+}
+
 fn fits(n: integer) {
   masked: vector<u8> = [for i in 0..2 { (n + i) & 255 }];
   assert("{masked}" == "[44,45]", "300 and 301, their low byte: {masked}");
@@ -87,5 +95,6 @@ fn main() {
   answered(300);
   nested(300);
   wide(300);
+  unsigned(300);
   fits(300);
 }

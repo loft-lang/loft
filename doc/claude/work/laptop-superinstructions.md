@@ -15,8 +15,6 @@ cures.
 | Order | Work | Done when |
 |---|---|---|
 | first, one of the oldest | **#3171**, one of the oldest, a design first: a function that answers a part of its argument hands up a copy, so a walk over a nested value costs the square of its depth. The meaning stays, the answer is the caller's own; the question is when the compiler may leave the copy out, because the caller only reads the answer and drops it. #3147 and #3165 changed that place, so measure again on the base. No run-time test and no counter may decide it, and the plain spelling is the one to make fast | on the issue: the rule in a few lines, what each side must know at compile time, two or three small programs that would break a wrong rule, and what it wins in the walk of the issue. Build it only after that is read **The design stands on the issue** and waits to be read; nothing is built. |
-| 13 | **#3517, #3518 and #3519**, one set: what is logged for an index out of range (rule `E-Report`). It is logged twice where the vector's records are referred to elsewhere, and in a vector of an enum with fields; a guarded read is logged there too, and in a library function that answers a text | a guarded read logs nothing, an unguarded one logs once, both halves |
-| 15 | **#3575**: a `[for …]` given to a list of a narrow number stores what does not fit. It is refused as `[n]` and `[n; 2]` are, and a fallback (`?? 7`) is used, in both halves | every place the issue names has a cell; the libraries, on a copy, compile as before, or the offer names each line that does not |
 
 ## Where new cells go
 
