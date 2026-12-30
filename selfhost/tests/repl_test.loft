@@ -88,14 +88,14 @@ fn test_an_input_runs_once() {
 }
 
 fn test_a_line_of_several_statements_runs_once_and_keeps_what_it_binds() {
-  answers(["x = 4; println(\"now {x}\"); y = x + 1", "x + y", "println(\"a;b\"); z: float = 1", "z"], "now 4\n9\na;b\n1");
+  answers(["x = 4; println(\"now {{x}}\"); y = x + 1", "x + y", "println(\"a;b\"); z: float = 1", "z"], "now 4\n9\na;b\n1");
   answers(["fn mk() -> integer {{ println(\"made\"); 2 }}", "v = [mk()]; w = [v]; v[0] = 5", "v", "w"], "made\n[5]\n[[2]]");
 }
 
 // (loft#3516: a declaration of the session takes the name of a library's type.)
 fn test_a_type_may_have_the_name_of_a_library_type() {
   answers(["struct File {{ z: integer }}", "fn mk() -> File {{ println(\"made\"); File {{ z: 2 }} }}", "o = mk()", "v = [mk()]", "o.z", "v[0].z"], "made\nmade\n2\n2");
-  answers(["enum Format {{ Aa, Bb }}", "f = Format.Bb", "f"], "Bb");
+  answers(["enum Format {{ Aa, Bb }}", "f = Format.Bb", "f", "v = [f, Format.Aa]", "v"], "Bb\n[Bb,Aa]");
 }
 
 fn test_a_change_in_place_stays() {
