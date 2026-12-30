@@ -3782,7 +3782,6 @@ impl Parser {
             return false;
         }
         self.fn_name_at.insert(self.context, name_at);
-        self.fn_rest_at.insert(self.context, *self.lexer.peek_pos());
         // @PLN244 — the deviation markers above it are this routine's.
         self.routine_marks_at = None;
         self.data.definitions[self.context as usize].marks =

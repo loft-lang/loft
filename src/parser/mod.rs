@@ -462,8 +462,6 @@ pub struct Parser {
     /// (the `{`), which is what identifies it; a diagnostic ABOUT the function — the
     /// complexity and parameter-count advice — points at the name instead.
     pub(crate) fn_name_at: HashMap<u32, crate::lexer::Position>,
-    /// Where the text after a function's parameters starts: its result or its `{`.
-    pub(crate) fn_rest_at: HashMap<u32, crate::lexer::Position>,
     /// Control-flow nesting depth while parsing, for [`Parser::complexity`]. Bumped only
     /// around a construct's BODY, so an `else if` chain — which re-enters `parse_if` after
     /// the `then` body has closed — charges once per link at the chain's own depth rather
@@ -1338,7 +1336,7 @@ pub struct Parser {
     pub(crate) version_links_at: Option<crate::lexer::Position>,
     /// The versions made, by function and the fields its parameters are handed.
     pub(crate) group_versions: crate::fxhash::FxHashMap<group_versions::VersionKey, u32>,
-    pub(crate) group_version_names: crate::fxhash::FxHashSet<(u16, String)>,
+    pub(crate) group_version_names: crate::fxhash::FxHashSet<String>,
     pub(crate) fitted: crate::fxhash::FxHashMap<(u32, usize), u32>,
     /// `@FR-O-Borrow-Final` — pass 2 is repeating (`settle_returns`): a body begins from `pass2_start`.
     pub(crate) pass2_repeating: bool,
@@ -2942,7 +2940,6 @@ impl Parser {
             complexity: HashMap::new(),
             cc_deepest: HashMap::new(),
             fn_name_at: HashMap::new(),
-            fn_rest_at: HashMap::new(),
             cc_nest: 0,
             in_format_expr: false,
             prefix_operand: false,
