@@ -204,7 +204,9 @@ default-ON, parse time, both backends).**  A function whose signature names its 
 answers it on every exit; a call that answers a store of its own — a bodiless native whose
 declared vector names no argument (`parse`, `list_dir`), a call through a function value — never
 writes it, so `return <call>` binds the answer to a local the scope frees and copies it in, as
-`r = <call>; return r;` does.  **`LOFT_NO_MID_FORWARD_DELIVERY=1`** returns the call's store
+`r = <call>; return r;` does.  The same holds for the tail, for an arm of an `if` or a `match`
+and behind `!`, and for a call that takes no buffer, such as an instance of a generic
+(`3540-an-exit-that-hands-on-a-list-fills-the-buffer.loft`).  **`LOFT_NO_MID_FORWARD_DELIVERY=1`** returns the call's store
 again: the caller reads the buffer and the call's store is left to the run-time hand-up or leaks
 — the bisect step for a store left per call by an early `return` of a native's answer
 (`loft-suite/rules/ownership/O-Buffer/an-early-exit-answering-a-calls-own-store-is-copied-into-the-buffer.loft`).

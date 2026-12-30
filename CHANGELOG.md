@@ -1201,6 +1201,11 @@ called once now.  A call in the index, the key or the value that is itself hande
 make the path run again.  And `x#remove` in a loop over `pick(e, 0).rs` takes the record out of every member; a
 `sorted` one kept it.
 
+**A list a function hands on is released wherever its answer goes.**  With
+`fn names(j: JsonValue) -> vector<text> { j.keys() }`, each `h.ks = names(j)`, `t = (names(j), 1)` and
+`v = if c { names(j) } else { [] }` left a list behind, and a long loop ended in `store table exhausted`.  So did
+a function that answers such a list from an arm, a `match` or a call of itself (loft#3540).
+
 **A list appended to nothing is no longer lost.**  Where a member of a tuple held `null`, `t.0 += [7]` left it
 `null`, and where a local did, `x = [7]; v += x` did the same.  Each now starts from an empty list (loft#3473, loft#3501).
 
