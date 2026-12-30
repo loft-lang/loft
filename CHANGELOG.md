@@ -1260,6 +1260,10 @@ cur.kids[0]! } else { … }` left a record for each step after the first in a co
 **A local given a variant without fields in one arm takes the value of the other.**
 `cur = match cur { C { args: a } => id(a[0]!), _ => Z }` kept its old value, without a word (loft#3439).
 
+**A record a call hands back, with a default behind it, is released once.**  `r = ident(V { x: 1 }) ?? V { x: 9 }`,
+where `ident` answers its argument, stopped the program with a store freed twice, and so did the method form
+`V { x: 1 }.me() ?? …`.  2026.12.0 was right (loft#3538).
+
 **A local bound to a branch is released once when it moves on.**  `x = if c { may(mk(k)) } else { mk(k) }; x = h.u`,
 where `may` can answer its argument, freed a record twice (loft#3376).
 

@@ -980,7 +980,7 @@ impl Scopes<'_> {
         // `@FR-H-Move` — a temp whose store the bind takes is reset behind it: the binding borrows
         // none of those, and releases what it took.
         if !crate::keys::moved_arm_store_off() {
-            let moved = super::scan_set::moved_join_holders(node, function);
+            let moved = super::scan_set::moved_join_holders(node, function, data);
             deps.retain(|d| !moved.contains(d));
         }
         function.depend_on_all(bound, &deps);

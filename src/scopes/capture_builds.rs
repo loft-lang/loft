@@ -98,7 +98,7 @@ pub(super) fn adopted_work_refs(rhs: &Value, function: &Function, data: &Data, o
 
 /// `LOFT_NO_CALL_DELIVERED_PAIR=1` (STORE_RECORDS.md § The checks): a work-ref a call hands back
 /// is not paired with the binding that adopts it — the re-free the store records must report.
-fn call_delivered_pair_off() -> bool {
+pub(super) fn call_delivered_pair_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_CALL_DELIVERED_PAIR").is_some())
 }
 
@@ -651,7 +651,7 @@ pub(crate) fn capture_build_backings(
             adopted_work_refs(rhs, function, data, &mut bufs);
             // A buffer reset behind a bind that took its store (`@FR-H-Move`) holds nothing: the
             // local is that store's one name (loft#3239).
-            let moved = super::scan_set::moved_join_holders(rhs, function);
+            let moved = super::scan_set::moved_join_holders(rhs, function, data);
             bufs.retain(|b| !moved.contains(b));
             if bufs.is_empty() {
                 minted.remove(v);
@@ -1628,7 +1628,7 @@ fn join_arm_stores(rhs: &Value, function: &Function, data: &Data) -> Vec<u16> {
             out.push(a);
         }
     }
-    let moved = super::scan_set::moved_join_holders(rhs, function);
+    let moved = super::scan_set::moved_join_holders(rhs, function, data);
     if out.iter().all(|a| moved.contains(a)) {
         out.clear();
     }
