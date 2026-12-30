@@ -6892,7 +6892,7 @@ fn run_whole(why: &str) -> i32 {
     if per_file_build::trace() {
         eprintln!("per-file: refused ({why}); the whole build answers");
     }
-    run_again(true)
+    run_again(true, false)
 }
 
 /// Stop on the first of `args` that no loft text spells (`@FR-Path-Utf8`): read with U+FFFD it
@@ -6904,11 +6904,13 @@ fn refuse_unspellable(args: &[std::ffi::OsString]) {
     }
 }
 
-/// The same command in a process of its own: as a whole build, or per file once more.
-fn run_again(whole: bool) -> i32 {
+/// The same command in a process of its own: as a whole build, or per file once more.  Where this
+/// process has said the program's warnings already, that one says none.
+fn run_again(whole: bool, warnings_said: bool) -> i32 {
     let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("loft"));
     let mut cmd = Spawn::new(Program::os(&exe))
         .tree(Tree::Foreground)
+        .args(warnings_said.then_some("--no-warnings"))
         .args(std::env::args_os().skip(1));
     if whole {
         cmd = cmd.env("LOFT_PER_FILE", "0");
@@ -9697,11 +9699,11 @@ fn main() {
         match per_file_build::prepare(&abs_file, &flag_lib_dirs, &default_str) {
             Ok(prepared) => prepared,
             // A library file the C backend refuses: the whole build answers, refusing or
-            // falling back as it is asked to.
-            Err(per_file_build::Stop::Refused(why)) => std::process::exit(run_whole(&why)),
-            Err(per_file_build::Stop::Diagnosed(why, code)) => {
-                eprintln!("{why}");
-                std::process::exit(code);
+            // falling back as it is asked to.  So it does for one its job finds an error in: a
+            // job reads the file by itself, where a type of the file that loads it is unknown,
+            // and only the whole build can say that the program is wrong (`@FR-F-Package`).
+            Err(per_file_build::Stop::Refused(why) | per_file_build::Stop::Diagnosed(why)) => {
+                std::process::exit(run_whole(&why))
             }
             Err(per_file_build::Stop::Failed(why)) => {
                 eprintln!("{why}");
@@ -9986,7 +9988,7 @@ fn main() {
             // The next build takes the state's lock.
             drop(per_file);
             std::process::exit(if layouts == per_file_build::Layouts::Moved {
-                run_again(false)
+                run_again(false, false)
             } else {
                 run_whole("the state of a moved layout cannot be removed")
             });
@@ -11718,7 +11720,10 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
                 // no bodies for the files it placed.  The same command runs again whole, which
                 // refuses or falls back as it is asked to.
                 if per_file.is_some() {
-                    std::process::exit(run_whole(&reason));
+                    if per_file_build::trace() {
+                        eprintln!("per-file: refused ({reason}); the whole build answers");
+                    }
+                    std::process::exit(run_again(true, true));
                 }
                 // `--ship` asks for the shipped native build as `--native` asks for native: a
                 // program the backend refuses is no build, and running it instead answers

@@ -6038,6 +6038,117 @@ fn a_placed_library_files_warnings_are_said_by_every_build() {
     );
 }
 
+/// A per-file `--native` run of `main` in `dir`, with the libraries of `lib`: its exit code and
+/// what it said.
+fn said_per_file(dir: &Path, lib: &Path, main: &str) -> (Option<i32>, String) {
+    let run = loft::platform::process::harness_command(env!("CARGO_BIN_EXE_loft"))
+        .current_dir(dir)
+        .env("LOFT_PER_FILE", "1")
+        .env("LOFT_NO_CACHE", "1")
+        .env("LOFT_ERRORS", "compact")
+        .env_remove("LOFT_NATIVE_CACHE_DIR")
+        .arg("--native")
+        .arg("--lib")
+        .arg(lib)
+        .arg(main)
+        .output()
+        .expect("run loft --native");
+    let err = String::from_utf8_lossy(&run.stderr).to_string();
+    (run.status.code(), err)
+}
+
+/// A module may name a type of the file that loads it (`pub use inner::*;`), which the module's
+/// own job does not know: the build after an edit of the module runs the program all the same,
+/// and a program that is wrong is still refused (`@FR-F-Package`).
+///
+/// @falsified-at a8de89f707: the build after the edit is refused, `Undefined type F797Roofs`.
+#[test]
+fn an_edited_module_that_names_a_type_of_its_loader_still_builds() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = scratch("loader_type");
+    let _ = fa::remove_dir_all(&dir);
+    let lib = dir.join("lib").join("fwd797");
+    fa::create_dir_all(lib.join("src")).expect("make the library");
+    let from = root.join("tests/fixtures/libs/fwd797");
+    let copy = |from: &Path, to: &Path| {
+        let text = fa::read_to_string(from).expect("read a source");
+        fa::write(to, text).expect("write a source");
+    };
+    for f in ["loft.toml", "src/fwd797.loft", "src/fwd797_inner.loft"] {
+        copy(&from.join(f), &lib.join(f));
+    }
+    copy(
+        &root.join("tests/multilib/fwd797_layout.loft"),
+        &dir.join("main.loft"),
+    );
+    let run = || {
+        let (code, err) = said_per_file(&dir, &dir.join("lib"), "main.loft");
+        (code, err.contains("Undefined type"))
+    };
+    let module = lib.join("src").join("fwd797_inner.loft");
+    let text = fa::read_to_string(&module).expect("read the module");
+    let first = run();
+    fa::write(&module, format!("{text}\n// edited\n")).expect("edit the module");
+    let edited = run();
+    let after = run();
+    fa::write(&module, text.replace("F797Roofs?", "F797Doors?")).expect("break the module");
+    let wrong = run();
+    let _ = fa::remove_dir_all(&dir);
+    let runs = (Some(0), false);
+    assert_eq!((first, edited, after), (runs, runs, runs));
+    assert_eq!(wrong, (Some(3), true), "a type no file declares");
+}
+
+/// A build that places its library and is then handed to a whole build, since the C backend
+/// refuses a function there, says the program's warnings once (`@FR-F-Package`).
+///
+/// @falsified-at a8de89f707: six warnings in the first build, twelve in the second.
+#[test]
+fn a_build_handed_to_a_whole_build_says_its_warnings_once() {
+    let lib = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("lib");
+    let dir = scratch("handed_over");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("make the directory");
+    let text = fa::read_to_string(lib.join("gatefull_main.loft")).expect("read the program");
+    fa::write(dir.join("main.loft"), text).expect("write the program");
+    let build = || {
+        let (code, err) = said_per_file(&dir, &lib, "main.loft");
+        (code, err.matches("loop-without-end").count())
+    };
+    let first = build();
+    let second = build();
+    let _ = fa::remove_dir_all(&dir);
+    assert_eq!((first, second), ((Some(0), 6), (Some(0), 6)));
+}
+
+/// A package that needs a newer loft is refused once, for that reason alone: it was found, so no
+/// second line says that it was not (`@FR-F-Package`).
+///
+/// @falsified-at a8de89f707: the refusal four times, then `Library 'testpkg_future' not found`.
+#[test]
+fn a_package_that_needs_a_newer_loft_is_refused_once() {
+    let lib = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("lib");
+    let dir = scratch("newer_loft");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(&dir).expect("make the directory");
+    fa::write(
+        dir.join("main.loft"),
+        "use testpkg_future;\nfn main() {\n}\n",
+    )
+    .expect("write main");
+    let (code, err) = said_per_file(&dir, &lib, "main.loft");
+    let _ = fa::remove_dir_all(&dir);
+    let said = (
+        err.matches("requires loft").count(),
+        err.matches("not found").count(),
+    );
+    assert_eq!((code, said), (Some(3), (1, 0)), "{err}");
+}
+
 /// `@FR-F-Order` (@PLN249's gate) — a job that parses a file from source, because the build
 /// holds no header for it, leaves that file's header for the jobs after it.  A build stopped
 /// in a level has removed the headers of the level's files and written none: the next build
