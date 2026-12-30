@@ -1488,14 +1488,19 @@ pub fn rewrite_generic_collection_binds(e: el::El, vars: el_vars::Vars, tmpl_fn:
   }
 }
 
-// Does `n` read a part of a store a variable names — a field of an open instance, which is lowered
-// later (`tvfield`), included?
+// Does `n` read a part of a store, a variable's or that of a record no variable names
+// (`mo(x)!.xs`)?  A field of an open instance (`tvfield`) is one: it is lowered later.
 fn reads_a_part(e: el::El, n: ir::Node) -> boolean {
-  place = match el_ir::unspan(n) {
-    NdBlock { block } => if block[0].name == "tvfield" && len(block[0].operators) >= 3 { el_ir::unspan(block[0].operators[2]!) } else { ir::NdNull },
-    _ => ir::NdNull
-  };
-  place is NdVar || (binds::projection_container_var(e.b, if place is NdNull { el_ir::unspan(n) } else { place }) ?? -1) >= 0
+  match el_ir::unspan(n) {
+    NdVar => false,
+    NdBlock { block } => block[0].name == "tvfield" || is_projection(e, n),
+    _ => is_projection(e, n)
+  }
+}
+
+fn is_projection(e: el::El, n: ir::Node) -> boolean {
+  u = el_ir::unspan(n);
+  (binds::projection_container_var(e.b, u) ?? -1) >= 0 || binds::projected_source(e.b, u, true) != null
 }
 
 // The copy of the collection `leaf`, of type `src`, into the local `v`; null where `src` is none.

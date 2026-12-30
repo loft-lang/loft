@@ -776,16 +776,28 @@ pub fn hold_member_of_temp(e: el::El, vars: el_vars::Vars, x: Ex, holder: ir::Ty
   }
   match el_ir::unspan(x.code) {
     NdCall { def_nr, args } => {
-      if el::def(e, def_nr).name != "OpGetField" || len(args) == 0 || !match el_ir::unspan(args[0]!) {
-        NdIf => true,
-        NdBlock { block } => if block[0].name == "Object" { !record_member } else { block[0].name != "ncc" && !block[0].name.starts_with("inline ref") },
-        _ => false
-      } {
+      if el::def(e, def_nr).name != "OpGetField" || len(args) == 0 || !is_unnamed_record(args[0]!, record_member) {
         return x;
       }
       hold_projected(vars, if lit_obj { ex(x.code, el_types::without_deps(x.tp)) } else { x }, def_nr, args, rec)
     },
+    // (In a template the read of an open record's field is a block, lowered per instance.)
+    NdBlock { block: open } => if open[0].name == "tvfield" && len(open[0].operators) >= 3 && is_unnamed_record(open[0].operators[2]!, record_member) {
+      hold_open_read(vars, x, open[0], rec)
+    } else {
+      x
+    },
     _ => x
+  }
+}
+
+// Is `n`, which a member is read out of, a record that no variable names and that is held here?
+fn is_unnamed_record(n: ir::Node, record_member: boolean) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf => true,
+    // (`tv…`: a place or a value the instance decides.)
+    NdBlock { block } => if block[0].name == "Object" { !record_member } else { block[0].name != "ncc" && !block[0].name.starts_with("inline ref") && !block[0].name.starts_with("tv") },
+    _ => false
   }
 }
 
@@ -1000,10 +1012,30 @@ pub fn with_held_record(e: el::El, r: Ex) -> Ex {
 // Read the member `x` projects out of a work ref that holds the projected record
 // (`Parser::hold_projected`).
 fn hold_projected(vars: el_vars::Vars, x: Ex, def_nr: integer, args: vector<ir::Node>, rec: integer) -> Ex {
+  w = hold_work_ref(vars, rec);
+  read = ir::NdCall { def_nr: def_nr, args: [held_in(w, args[0]!, rec)] + args[1..] };
+  read_out_of(x, w, read)
+}
+
+// The same of a template's read `bl` of an open record's field (`tvfield`).
+fn hold_open_read(vars: el_vars::Vars, x: Ex, bl: ir::Block, rec: integer) -> Ex {
+  w = hold_work_ref(vars, rec);
+  open = bl;
+  open.operators = [bl.operators[0]!, bl.operators[1]!, held_in(w, bl.operators[2]!, rec)] + bl.operators[3..];
+  read_out_of(x, w, ir::NdBlock { block: [open] })
+}
+
+fn hold_work_ref(vars: el_vars::Vars, rec: integer) -> integer {
   w = el_vars::work_ref(vars, ir::TyReference { n: rec, dep: [] });
   el_vars::mark_inline(vars, w, "hold_projected");
-  record = el_ir::v_block([el_ir::v_set(w, args[0]!), ir::NdVar { n: w }], ir::TyReference { n: rec, dep: [w] }, "inline ref");
-  read = ir::NdCall { def_nr: def_nr, args: [record] + args[1..] };
+  w
+}
+
+fn held_in(w: integer, record: ir::Node, rec: integer) -> ir::Node {
+  el_ir::v_block([el_ir::v_set(w, record), ir::NdVar { n: w }], ir::TyReference { n: rec, dep: [w] }, "inline ref")
+}
+
+fn read_out_of(x: Ex, w: integer, read: ir::Node) -> Ex {
   code = match x.code { NdSpan { pos } => ir::NdSpan { pos: pos, inner: read }, _ => read };
   ex(code, el_types::with_deps(x.tp, [w]))
 }
