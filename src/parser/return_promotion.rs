@@ -1338,7 +1338,12 @@ impl Parser {
             // alias the outer call's destination with its own argument.
             let site_value = body.last().and_then(|t| self.site_value_ref(t));
             let unread_call_buffers = self.unread_call_buffers(body);
-            let is_plain_fn = !self.data.def(self.context).name().contains("__lambda")
+            // (`@FR-F-Ret` — the function a default became reserves its buffer between the passes,
+            // as a lambda does, so a local that may not be renamed waits for it: grown into the
+            // buffer, a local bound to a branch dropped the caller's list for the arm's.)
+            let def = self.data.def(self.context);
+            let is_plain_fn = !def.name().contains("__lambda")
+                && !def.label().contains("___dflt_")
                 && self.data.def_type(self.context) == crate::data::DefType::Function;
             // @PLN85 D-own-1 slice 3 — the per-var verdict sentinel (trace only):
             // one line per promotion verdict so the corpus's coverage of every
@@ -1597,6 +1602,9 @@ impl Parser {
                                 // backing.  Without it the local's store was the answer —
                                 // one store per call that no caller frees.
                                 Type::Optional(inner) => {
+                                    // (`{ { …; v } }`, a block the program wrote around it, is
+                                    // answered by its last value: left raw, one store per call.)
+                                    let tail = Self::nullable_block_tail(tail);
                                     if let Type::Vector(elm, _) = inner.base()
                                         && Self::split_nullable_vector_tail(
                                             tail,
