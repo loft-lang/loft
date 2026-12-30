@@ -909,6 +909,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       }
     }
   }
+  move_discharged_literals(s, v, ov, value, f);
   // @PLN239 P3 S5 (A2): a lift an arm's tail names moves into `v`, reset
   // behind the bind, so `v` releases it plainly.  `LOFT_NO_LIFT_VIEW_MOVE=1`.
   lvt = scope_fn::base(scope_fn::tp(f, v));
@@ -3102,4 +3103,27 @@ fn name_the_copy(f: ir::Function, v: integer, buffer: integer) {
   if env_variable("LOFT_NO_CAPTURED_COPY_BACKING") == null {
     f.variables[v].type_def = [scope_inline_returns::with_deps(scope_fn::tp(f, v), [buffer])];
   }
+}
+
+// `@FR-H-Move`: a record written out behind `!` or `?? return` moves into the `v` that is bound from
+// it (loft#3525): the buffer it was built in is reset behind the bind of `ov`.  The temporary it
+// passed through hands its store on too, so it no longer answers for the buffer of a call in an arm
+// beside the literal, and that buffer is not kept for reuse.
+fn move_discharged_literals(s: scope_scan::Scopes, v: integer, ov: integer, value: ir::Node, f: ir::Function) {
+  if scope_fn::is_skip_free(f, v) || len(scope_fn::depend(scope_fn::tp(f, v))) > 0 {
+    return;
+  }
+  temps: vector<integer> = [];
+  buffers = scope_inline_returns::discharged_literals(value, f, temps);
+  if len(buffers) == 0 {
+    return;
+  }
+  for bt in buffers {
+    if bt != ov && !pair_listed(s.moved_temps, ov, bt) {
+      s.moved_temps += [ov, bt];
+    }
+  }
+  kept: vector<scope_scan::VarList> = [for e in s.witness_buffer if !temps.contains(e.v) { e }];
+  s.witness_buffer.clear();
+  s.witness_buffer += kept;
 }

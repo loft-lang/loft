@@ -12212,7 +12212,7 @@ use a separate collection or add after the loop"
             return None;
         }
         let mut lent = Vec::new();
-        self.answer_part_deps(rhs, &mut lent);
+        Self::answer_part_deps(rhs, &mut lent);
         let tp = self.vars.tp(v).clone();
         let held = tp.depend();
         if lent.is_empty() || held.is_empty() || !held.iter().all(|d| lent.contains(d)) {
@@ -12229,11 +12229,11 @@ use a separate collection or add after the loop"
     /// Collects in `out` what a value that ends in a part of a call's answer lends: the
     /// work-ref the answer lies in, and what else the blocks around the read say they view.
     /// Nothing where no such part is read.
-    fn answer_part_deps(&self, n: &Value, out: &mut Vec<u16>) {
+    fn answer_part_deps(n: &Value, out: &mut Vec<u16>) {
         match n.unspan() {
             Value::If(_, t, f) => {
-                self.answer_part_deps(t, out);
-                self.answer_part_deps(f, out);
+                Self::answer_part_deps(t, out);
+                Self::answer_part_deps(f, out);
             }
             Value::Block(bl) if bl.name == "nullable_slot_read" => {
                 if let Some(Value::Set(owner, _)) = bl.operators.first().map(Value::unspan)
@@ -12246,8 +12246,8 @@ use a separate collection or add after the loop"
                 let before = out.len();
                 for op in &bl.operators {
                     match op.unspan() {
-                        Value::Set(_, value) => self.answer_part_deps(value, out),
-                        other => self.answer_part_deps(other, out),
+                        Value::Set(_, value) => Self::answer_part_deps(value, out),
+                        other => Self::answer_part_deps(other, out),
                     }
                 }
                 if out.len() > before {
@@ -12256,7 +12256,7 @@ use a separate collection or add after the loop"
             }
             Value::Insert(ops) => {
                 if let Some(tail) = ops.last() {
-                    self.answer_part_deps(tail, out);
+                    Self::answer_part_deps(tail, out);
                 }
             }
             _ => {}

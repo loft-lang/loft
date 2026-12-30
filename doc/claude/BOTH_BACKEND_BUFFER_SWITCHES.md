@@ -86,6 +86,10 @@ record of its own to a part of a call's answer (`keep = made(i).h!`) as the view
 record leaks, and a function answering the local releases the answer twice
 (`heap/H-FreeAll/3499-…`).
 
+**`LOFT_NO_DISCHARGED_LITERAL_MOVE=1`** (`@FR-H-Move`, scope pass, BOTH backends) leaves the buffer of
+a record written out behind `!` or `?? return` naming the store the bound local took: both release it
+(`heap/H-FreeTwice/3525-…`).
+
 **`LOFT_NO_TEMP_PART_COPY=1`** (`@FR-O-Move`, parse time, BOTH backends) answers what a call with
 no loft body reads out of a temporary (`json_parse(raw).item(1)`) as the view it is again: the
 frame frees the temporary and the caller frees the same store (`ownership/O-Move/3071-…`).
