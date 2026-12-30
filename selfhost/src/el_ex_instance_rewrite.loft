@@ -810,12 +810,108 @@ fn locals_returned_from_another_store(e: el::El, vars: el_vars::Vars, ops: vecto
           deps += [dp];
         }
       }
-      if (len(stores) > 0 && !same_set(stores, deps)) || bound_to_a_part(e, ops, y) {
+      if (len(stores) > 0 && !same_set(stores, deps)) || bound_to_a_part(e, ops, y) || (!choice_return_copy_off() && (chosen_again(ops, y) || built_elsewhere(e, vars, ops, y, deps))) {
         out += [y];
       }
     }
   }
   out
+}
+
+// Does `x` take one of several values (`v = if c { [a, a] } else { [a] }`) in a bind that runs again, or
+// beside another bind?  Each arm fills a store of its own, so a later bind leaves the store of an
+// earlier one behind, and which of them the return hands up is a fact of the run (loft#3271).  A choice
+// made once fills one store, and that one is handed up.
+fn chosen_again(ops: vector<ir::Node>, x: integer) -> boolean {
+  seen = Binds { all: 0, choice: false, looped: false };
+  for o in ops {
+    note_binds(o, x, false, seen);
+  }
+  seen.choice && (seen.looped || seen.all > 1)
+}
+
+// The binds of a value: how many, whether one is a choice, and whether one of those is in a loop.
+struct Binds { all: integer, choice: boolean, looped: boolean }
+
+fn note_binds(n: ir::Node, x: integer, looped: boolean, seen: Binds) {
+  match n {
+    NdSet { var, inner } => if var == x && !(el_ir::unspan(inner) is NdNull) {
+      seen.all += 1;
+      if is_choice(inner) {
+        seen.choice = true;
+        seen.looped = seen.looped || looped;
+      }
+    },
+    _ => {}
+  }
+  within = looped || (n is NdLoop);
+  for c in el_ir::children(n) {
+    note_binds(c, x, within, seen);
+  }
+}
+
+fn is_choice(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdIf => true,
+    NdBlock { block } => is_choice(block[0]!.operators[-1] ?? ir::NdNull),
+    NdInsert { items } => is_choice(items[-1] ?? ir::NdNull),
+    _ => false
+  }
+}
+
+// `LOFT_NO_CHOICE_RETURN_COPY=1`: a generic hands up a list local that a choice, or a list built in
+// place, gave its value as it stands (loft#3271).
+fn choice_return_copy_off() -> boolean {
+  env_variable("LOFT_NO_CHOICE_RETURN_COPY") != null
+}
+
+// Does a bind of `x` take a list built in place in a store that is none of `deps`?  `v = o ?? [a, a]`
+// copies `o` into a store of `v`'s own, and takes the literal where it was built.
+fn built_elsewhere(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, x: integer, deps: vector<integer>) -> boolean {
+  built: vector<integer> = [];
+  for o in ops {
+    built_leaves(o, x, built);
+  }
+  for t in built {
+    if t != x && !vars.vars[t]!.argument {
+      stores: vector<integer> = [];
+      for o in ops {
+        bound_stores(e, o, t, stores);
+      }
+      if len([for s in stores if !deps.contains(s) { 1 }]) > 0 {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// The locals whose lists the binds of `x` in `n` take, each a bind of more than a name.
+fn built_leaves(n: ir::Node, x: integer, out: &vector<integer>) {
+  match n {
+    NdSet { var, inner } => if var == x && !(el_ir::unspan(inner) is NdVar) {
+      value_leaves(inner, out);
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    built_leaves(c, x, out);
+  }
+}
+
+fn value_leaves(n: ir::Node, out: &vector<integer>) {
+  match el_ir::unspan(n) {
+    NdVar { n: t } => if !out.contains(t) {
+      out += [t];
+    },
+    NdIf { t, f } => {
+      value_leaves(t, out);
+      value_leaves(f, out);
+    },
+    NdBlock { block } => value_leaves(block[0]!.operators[-1] ?? ir::NdNull, out),
+    NdInsert { items } => value_leaves(items[-1] ?? ir::NdNull, out),
+    _ => {}
+  }
 }
 
 // Does a bind in `ops` give `x` a part of what no variable names (`if c { w = r[0]!.xs }`)?  It lies in

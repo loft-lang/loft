@@ -26,7 +26,9 @@ enum Given {
     /// The closure of the parameter with this variable, and the place of its argument in a call of
     /// the twin.
     Param(u16, usize),
-    /// What a call answered, or a function that captures nothing.
+    /// The closure a call made: whoever binds the answer owns it.
+    Made,
+    /// A call's answer that names no closure of its own, or a function that captures nothing.
     Call,
 }
 
@@ -113,10 +115,18 @@ fn bind_in(
     }
     let given: HashMap<u32, Given> = writers.values().map(|(t, w)| (*t, w.given)).collect();
     let mut code = std::mem::replace(&mut data.definitions[caller as usize].code, Value::Null);
+    let stack = data.def_nr("OpCreateStack");
+    let apart = names_apart(
+        &mut code,
+        &mut data.definitions[caller as usize].variables,
+        &writers,
+        stack,
+    );
     let changed = Bind {
         vars: &data.def(caller).variables,
-        stack: data.def_nr("OpCreateStack"),
+        stack,
         writers: &writers,
+        apart: &apart,
     }
     .statements(&mut code);
     let def = &mut data.definitions[caller as usize];
@@ -224,6 +234,7 @@ fn given(data: &Data, def: &crate::data::Definition, at: usize, rhs: &Value) -> 
             let mut asked = crate::fxhash::FxHashSet::default();
             let gives = crate::closure_copy::gives(data, *g, &mut asked);
             match gives.params.as_slice() {
+                [] if makes_a_closure(data.def(*g).returned()) => Some(Given::Made),
                 [] => Some(Given::Call),
                 [p] if !gives.own && !gives.captured => match args.get(usize::from(*p))?.unspan() {
                     of @ Value::Var(_) => given(data, def, at, of),
@@ -235,6 +246,11 @@ fn given(data: &Data, def: &crate::data::Definition, at: usize, rhs: &Value) -> 
         Value::Int(_) => Some(Given::Call),
         _ => None,
     }
+}
+
+/// Does a function of this return type hand out a closure whose record it, or a callee, made?
+fn makes_a_closure(returned: &Type) -> bool {
+    returned.depend().iter().any(|d| d & 0x8000 != 0)
 }
 
 /// The twin of `g` that answers what `g` writes: without the parameter, which stays in its table
@@ -258,10 +274,12 @@ fn answering_twin(data: &mut Data, g: u32, w: Writer) -> u32 {
     };
     let returned = match w.given {
         Given::Build(record) => inner.with_deps(&Deps::callee_frame1(record)),
+        Given::Made => inner.with_deps(&Deps::callee_frame_seen()),
         Given::Param(..) | Given::Call => inner.without_deps(),
     };
     let held = match w.given {
         Given::Build(v) | Given::Param(v, _) => inner.with_deps(&Deps::frame1(v)),
+        Given::Made => inner.with_deps(&Deps::callee_frame_seen()),
         Given::Call => inner.without_deps(),
     };
     if let Value::Block(body) = &mut def.code {
@@ -287,7 +305,7 @@ fn answering_twin(data: &mut Data, g: u32, w: Writer) -> u32 {
         }
         body.result = match w.given {
             Given::Build(_) => inner.with_deps(&Deps::callee_frame_seen()),
-            Given::Param(..) | Given::Call => returned.clone(),
+            Given::Param(..) | Given::Made | Given::Call => returned.clone(),
         };
     }
     def.returned = returned;
@@ -308,6 +326,107 @@ struct Bind<'a> {
     vars: &'a Function,
     stack: u32,
     writers: &'a HashMap<u32, (u32, Writer)>,
+    /// The names [`names_apart`] made.
+    apart: &'a [u16],
+}
+
+/// What a call writes to a local that a closure captures, `wt(g); h = fn() { g() }`, gets a name of
+/// its own from the call on: the local keeps the closure it was given first, and lets go of it where
+/// it ends.  The list that gives the local its first closure holds every mention of it.
+/// `LOFT_NO_WRITTEN_NAME=1` keeps the one name.
+fn names_apart(
+    code: &mut Value,
+    vars: &mut Function,
+    writers: &HashMap<u32, (u32, Writer)>,
+    stack: u32,
+) -> Vec<u16> {
+    let mut made = Vec::new();
+    if crate::env_once!(crate::keys::env_set("LOFT_NO_WRITTEN_NAME")) {
+        return made;
+    }
+    let mut written: Vec<u16> = Vec::new();
+    code.walk(&mut |n| {
+        if let Some(v) = written_local(n, writers, stack)
+            && vars.is_captured(v)
+            && !vars.is_argument(v)
+            && is_closure(vars.tp(v))
+            && !written.contains(&v)
+        {
+            written.push(v);
+        }
+    });
+    for v in written {
+        let mut all = 0;
+        code.walk(&mut |n| all += usize::from(n.names_var_here(v)));
+        let mut now = v;
+        while let Some(next) = name_apart(code, now, all, vars, writers, stack) {
+            made.push(next);
+            all = 0;
+            code.walk(&mut |n| all += usize::from(n.names_var_here(next)));
+            now = next;
+        }
+    }
+    made
+}
+
+/// The local a statement `n` hands to a function that writes a closure to it.
+fn written_local(n: &Value, writers: &HashMap<u32, (u32, Writer)>, stack: u32) -> Option<u16> {
+    let Value::Call(g, args) = n.unspan() else {
+        return None;
+    };
+    let (_, w) = writers.get(g)?;
+    let Value::Call(op, of) = args.get(w.at)?.unspan() else {
+        return None;
+    };
+    match of.first()?.unspan() {
+        Value::Var(v) if *op == stack => Some(*v),
+        _ => None,
+    }
+}
+
+/// The first such call of `v` after the one, or the bind, that gives it a closure, in the list that holds all its `all` mentions, from which on another
+/// local stands in its place.
+fn name_apart(
+    n: &mut Value,
+    v: u16,
+    all: usize,
+    vars: &mut Function,
+    writers: &HashMap<u32, (u32, Writer)>,
+    stack: u32,
+) -> Option<u16> {
+    let ops = match n.unspan_mut() {
+        Value::Block(b) | Value::Loop(b) => &mut b.operators,
+        Value::Insert(ops) => ops,
+        other => {
+            let mut found = None;
+            other.for_each_child_mut(&mut |c| {
+                if found.is_none() {
+                    found = name_apart(c, v, all, vars, writers, stack);
+                }
+            });
+            return found;
+        }
+    };
+    let mut here = 0;
+    for o in ops.iter() {
+        o.walk(&mut |n| here += usize::from(n.names_var_here(v)));
+    }
+    let first = ops.iter().position(|o| mentions(o, v))?;
+    // A name made here begins with the call that gives it its closure.
+    let given = matches!(ops[first].unspan(), Value::Set(x, rhs) if *x == v && !mentions(rhs, v))
+        || written_local(&ops[first], writers, stack) == Some(v);
+    let at = (first + 1..ops.len()).find(|&i| written_local(&ops[i], writers, stack) == Some(v));
+    let (Some(at), true, true) = (at, given, here == all) else {
+        return ops
+            .iter_mut()
+            .find_map(|o| name_apart(o, v, all, vars, writers, stack));
+    };
+    let next = vars.copy_variable(v);
+    vars.set_captured(next);
+    for o in &mut ops[at..] {
+        super::loop_names::rename_all(o, v, next);
+    }
+    Some(next)
 }
 
 impl Bind<'_> {
@@ -345,7 +464,7 @@ impl Bind<'_> {
         };
         let closure = is_closure(self.vars.tp(v))
             || (links_a_closure(self.vars.tp(v)) && self.vars.is_argument(v));
-        (closure && !self.vars.is_captured(v)).then_some(v)
+        (closure && (!self.vars.is_captured(v) || self.apart.contains(&v))).then_some(v)
     }
 }
 
@@ -373,7 +492,7 @@ fn retype(code: &Value, given: &HashMap<u32, Given>, vars: &mut Function) {
             continue;
         }
         let deps = match given {
-            Given::Build(_) => Some(Deps::callee_frame_seen()),
+            Given::Build(_) | Given::Made => Some(Deps::callee_frame_seen()),
             Given::Param(_, at) => match args[*at].unspan() {
                 Value::Var(f) => Some(Deps::frame1(*f)),
                 _ => None,

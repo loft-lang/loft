@@ -6,6 +6,7 @@
 // one package asks for.  The index of each case is written out in short by `catalog`.
 //
 // CHANNEL: the assertions.
+// @ARGS: --lib selfhost/src
 use lil_release;
 use lil_lock;
 
@@ -295,4 +296,62 @@ fn test_a_package_a_use_adds_joins_what_is_held() {
   // Nothing accepts the pin; and one the declaration leaves behind binds nothing.
   same(set(idx, "gl", "", "", project(["g 0.4.0"], [], true)), "gl 0.3.10, g 0.6.1");
   same(set(idx, "gl", "", "", project(["g 0.5.0"], ["g >=0.6.0"], true)), "gl 0.3.10, g 0.6.1");
+}
+
+// Port of `registry_index::tests::a_release_row_names_the_library_artifacts_it_built` and `@FR-N-Json`
+// 64-bit unsigned `loft_exe_id` / `loft_ffi_fp` preservation above `2^63`.
+#test
+fn test_a_release_row_names_the_library_artifacts_it_built() {
+  doc = "{{\"schema_version\":1,\"updated\":\"2026-10-22T00:00:00Z\",\"packages\":{{\"loft\":{{\"versions\":{{\"{RUNNING}\":{{\"url\":\"u\",\"sha256\":\"s\",\"size\":1,\"loft\":\">=0\",\"published\":\"2026-10-22T00:00:00Z\",\"artifacts\":{{\"calc@0.2.0\":{{\"x86_64-unknown-linux-gnu\":{{\"url\":\"b\",\"sha256\":\"h\",\"loft_exe_id\":\"12345678901234567890\",\"stem\":\"loft_auto_calc_0_2_0_00ff00ff00ff00ff\"}}}}}}}}}}}},\"calc\":{{\"versions\":{{\"0.2.0\":{{\"url\":\"u\",\"sha256\":\"s\",\"size\":1,\"loft\":\">=0.8\",\"published\":\"2026-10-22T00:00:00Z\",\"binaries\":{{\"aarch64-apple-darwin\":{{\"url\":\"c\",\"sha256\":\"i\",\"loft_ffi_fp\":\"7\"}}}}}}}}}}}}}}";
+  idx = json_parse(doc);
+  same(lil_release::index_problem(idx), "");
+  auto = lil_release::release_artifact(idx, RUNNING, "calc", "0.2.0", "x86_64-unknown-linux-gnu");
+  assert(auto != null, "the running loft's release names calc's artifact");
+  same(auto!.loft_exe_id, "12345678901234567890");
+  same(auto!.stem, "loft_auto_calc_0_2_0_00ff00ff00ff00ff");
+  assert(lil_release::release_artifact(idx, RUNNING, "calc", "0.2.1", "x86_64-unknown-linux-gnu") == null, "other version absent");
+  assert(lil_release::release_artifact(idx, RUNNING, "calc", "0.2.0", "aarch64-apple-darwin") == null, "other triple absent");
+  assert(lil_release::release_artifact(idx, "2025.1.0", "calc", "0.2.0", "x86_64-unknown-linux-gnu") == null, "other running loft absent");
+
+  loft_pkg = lil_release::package_of(idx, "loft")!;
+  assert(len(loft_pkg.releases[0]!.artifacts) == 1, "artifacts parsed on release row");
+  same(loft_pkg.releases[0]!.artifacts[0]!.target, "calc@0.2.0");
+  same(loft_pkg.releases[0]!.artifacts[0]!.binaries[0]!.loft_exe_id, "12345678901234567890");
+
+  calc_pkg = lil_release::package_of(idx, "calc")!;
+  old = calc_pkg.releases[0]!.binaries[0]!;
+  same(old.triple, "aarch64-apple-darwin");
+  same(old.loft_exe_id, "");
+  same(old.stem, "");
+  same(old.loft_ffi_fp, "7");
+}
+
+#test
+fn test_release_row_ids_above_2_to_63_round_trip_via_json_number_digits() {
+  // Bare JSON numbers above 2^63 (`12345678901234567890`, `9223372036854775808`, `18446744073709551615`)
+  // are held by `JNumber`'s `@FR-N-Json` digits and write back whole without losing precision.
+  doc_num = "{{\"schema_version\":1,\"packages\":{{\"loft\":{{\"versions\":{{\"{RUNNING}\":{{\"url\":\"u\",\"sha256\":\"s\",\"size\":1,\"loft\":\">=0\",\"published\":\"p\",\"artifacts\":{{\"calc@0.2.0\":{{\"x86_64-unknown-linux-gnu\":{{\"url\":\"b\",\"sha256\":\"h\",\"loft_exe_id\":12345678901234567890,\"loft_ffi_fp\":18446744073709551615,\"stem\":\"loft_auto_calc\"}}}}}}}}}}}}}}}}";
+  idx = json_parse(doc_num);
+  got = lil_release::release_artifact(idx, RUNNING, "calc", "0.2.0", "x86_64-unknown-linux-gnu")!;
+  same(got.loft_exe_id, "12345678901234567890");
+  same(got.loft_ffi_fp, "18446744073709551615");
+
+  id_jv = lil_release::u64_id_json(got.loft_exe_id);
+  same(id_jv.kind(), "JNumber");
+  same(id_jv.to_json(), "12345678901234567890");
+
+  rendered = lil_release::binary_to_json(got).to_json();
+  same(rendered, "{{\"url\":\"b\",\"sha256\":\"h\",\"loft_ffi_fp\":18446744073709551615,\"loft_exe_id\":12345678901234567890,\"stem\":\"loft_auto_calc\"}}");
+  reparsed = lil_release::parse_binary("x86_64-unknown-linux-gnu", json_parse(rendered))!;
+  same(reparsed.loft_exe_id, "12345678901234567890");
+  same(reparsed.loft_ffi_fp, "18446744073709551615");
+
+  // Out-of-range or non-integer JSON values read as absent (`""`).
+  for bad in ["18446744073709551616", "-1", "-9223372036854775808", "1.5", "\"not_a_u64\"", "true", "null"] {
+    same(lil_release::u64_id_of(json_parse(bad)), "");
+  }
+  same(lil_release::u64_from_hex("0"), "0");
+  same(lil_release::u64_from_hex("8000000000000000"), "9223372036854775808");
+  same(lil_release::u64_from_hex("ab54a98ceb1f0ad2"), "12345678901234567890");
+  same(lil_release::u64_from_hex("ffffffffffffffff"), "18446744073709551615");
 }

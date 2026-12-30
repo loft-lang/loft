@@ -682,6 +682,83 @@ def _run_native_tests(runner, cgen, std, base_env, specs, cli_libs, cli_project,
     return 1 if files_failed > 0 else 0
 
 
+def _release_version():
+    vpath = os.path.join(ROOT, "selfhost", "src", "loft_version.loft")
+    try:
+        m = re.search(r'LOFT_VERSION\s*=\s*"([^"]+)"', open(vpath, encoding="utf-8").read())
+        if m:
+            return m.group(1)
+    except OSError:
+        pass
+    return "2026.12.0"
+
+
+def _effective_version():
+    ov = os.environ.get("LOFT_VERSION", "").strip()
+    if ov:
+        return ov
+    release = _release_version()
+    bi = os.path.join(ROOT, "BUILD-INFO")
+    if os.path.isfile(bi):
+        try:
+            for ln in open(bi, encoding="utf-8", errors="replace"):
+                if "=" in ln:
+                    k, v = ln.split("=", 1)
+                    if k.strip() == "version" and re.fullmatch(r"\d+\.\d+\.\d+", v.strip()):
+                        return v.strip()
+        except OSError:
+            pass
+    def _git(*gargs):
+        try:
+            p = subprocess.run(["git", "-C", ROOT, *gargs], capture_output=True, text=True,
+                               env={**os.environ, "TZ": "UTC"}, timeout=5)
+            return p.stdout.strip() if p.returncode == 0 else ""
+        except (OSError, subprocess.SubprocessError):
+            return ""
+    top = _git("rev-parse", "--show-toplevel")
+    try:
+        if not top or os.path.realpath(top) != os.path.realpath(ROOT):
+            return release
+    except OSError:
+        return release
+    tagged = _git("tag", "--points-at", "HEAD")
+    if any(t.strip() == f"v{release}" for t in tagged.splitlines()):
+        return release
+    day = _git("log", "-1", "--format=%cd", "--date=format-local:%Y%m%d")
+    if len(day) != 8 or not day.isdigit():
+        return release
+    base = _git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*")
+    if not base:
+        tags = _git("tag", "-l", "v[0-9]*", "--sort=-v:refname").splitlines()
+        base = tags[0] if tags else ""
+    base = base[1:] if base.startswith("v") else (base or release)
+    parts = base.split(".")
+    if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
+        return f"{parts[0]}.{parts[1]}.{day}"
+    return release
+
+
+def _native_toolchain():
+    cc = os.environ.get("LOFT_CC") or os.environ.get("CC") or ""
+    if not cc:
+        for cand in ("cc", "clang", "gcc"):
+            if shutil.which(cand):
+                cc = cand
+                break
+    if not cc:
+        return "none (interpreting)"
+    flag = "/?" if os.path.splitext(os.path.basename(cc))[0].lower() == "cl" else "--version"
+    try:
+        p = subprocess.run([cc, flag], capture_output=True, text=True, errors="replace", timeout=5)
+        txt = p.stdout if p.stdout.strip() else p.stderr
+        for ln in txt.splitlines():
+            if ln.strip():
+                return ln.strip()
+    except (OSError, subprocess.SubprocessError):
+        return f"none ({cc} unavailable)"
+    return cc
+
+
 def _strip_global_flags(args):
     """Strip leading global CLI options (`--path <dir>`, `--errors[=...]`) before subcommand dispatch."""
     install_dir = ""
@@ -708,7 +785,8 @@ def main(argv=None):
         raw_args = [a for a in raw_args if a != "--local-tools"]
         os.environ["LOFT_LIL_TOOLS"] = "local"
     if raw_args and raw_args[0] in ("--version", "-V"):
-        print("loft (self-hosted)")
+        print(f"loft {_effective_version()}")
+        print(f"native: {_native_toolchain()}")
         return 0
     if raw_args and raw_args[0] in ("--help", "-h"):
         print(__doc__.strip())

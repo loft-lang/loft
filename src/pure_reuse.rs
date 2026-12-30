@@ -773,10 +773,11 @@ fn ends_in_site(v: &Value, key: &Key, r: &Rules, data: &Data) -> bool {
 /// in `s` assigns or returns?  Its taker then releases the store it is given; sharing the call
 /// gives it the buffer, which is released under its own name as well (loft#3539).
 fn hands_over(s: &Value, key: &Key, r: &Rules, data: &Data) -> bool {
-    s.any_node(&mut |n| match n {
-        Value::Set(_, v) | Value::Return(v) => ends_in_site(v, key, r, data),
-        _ => false,
-    })
+    crate::parser::control::forwards_foreign_store(data, key.inner)
+        && s.any_node(&mut |n| match n {
+            Value::Set(_, v) | Value::Return(v) => ends_in_site(v, key, r, data),
+            _ => false,
+        })
 }
 
 /// A pair of calls of one pure function the rule matched and left as two, counted under the
@@ -865,11 +866,8 @@ fn reuse_in_block(
                 refused(data, f, key.inner, DISTURBED);
                 continue;
             }
-            if crate::parser::control::forwards_foreign_store(data, key.inner)
-                && std::iter::once(&i)
-                    .chain(&later)
-                    .any(|&at| hands_over(&ops[at], &key, r, data))
-            {
+            let hands = |at: &usize| hands_over(&ops[*at], &key, r, data);
+            if hands(&i) || later.iter().any(hands) {
                 refused(data, f, key.inner, HANDED_OVER);
                 continue;
             }

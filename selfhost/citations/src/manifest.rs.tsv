@@ -1,6 +1,7 @@
 uncarried	0
 port	selfhost/src/lil_manifest.loft
 port	selfhost/src/loft_version.loft
+port	selfhost/src/lil_version.loft
 registered	@C86	An example of a break that raises the contract count, not a rule the reader keeps.
 registered	@PLN249	The key a file has inside its package; the port derives it where a library is found.	selfhost/src/el_def_package.loft
 registered	ASSETS.md	The files an `--html` page carries; the port builds no page.

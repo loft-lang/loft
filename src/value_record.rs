@@ -1620,7 +1620,8 @@ fn place_copy(n: &Value, ops: &Ops) -> Option<(u16, u16)> {
 }
 
 /// `if OpDistinctStore(buf, w) OpFreeRefIfDistinct(buf, …) else null` — the free a forward
-/// guards by the witness it keeps of its buffer.
+/// guards by the witness it keeps of its buffer, and the free of a lifted call's record that asks
+/// whether the return hands it up.
 fn is_buffer_guard(n: &Value, cond: &Value, buf: u16, ops: &Ops) -> bool {
     let is_buf = |a: &Value| matches!(a.unspan(), Value::Var(b) if *b == buf);
     let Value::If(_, then, other) = n else {
@@ -2603,7 +2604,7 @@ fn dropped(n: &Value, ops: &Ops, plan: &Plan) -> bool {
                     && is_header(n.unspan(), *r, ops))
             }
             Value::Call(_, args) => {
-                matches!(args.first().map(Value::unspan), Some(Value::Var(b)) if plan.buffers.contains(b)
+                matches!(args.first().map(Value::unspan), Some(Value::Var(b)) if carried(b)
                     && is_buffer_guard(n.unspan(), cond, *b, ops))
             }
             _ => false,
@@ -2728,7 +2729,11 @@ impl Rewrite<'_> {
                 // store" — and the record it was lent as goes with it.  That record is a store
                 // of its own, never the witness's (which may be a buffer the rewrite dropped),
                 // so its release is the plain free.
-                if let Value::Call(op, a) = o.unspan()
+                let release = match o.unspan() {
+                    Value::If(_, free, _) => free.unspan(),
+                    free => free,
+                };
+                if let Value::Call(op, a) = release
                     && (*op == w.ops.free_ref || *op == w.ops.free_if_distinct)
                     && let Some(Value::Var(x)) = a.first().map(Value::unspan)
                     && let Some(&t) = self.lends.get(x)
@@ -3125,6 +3130,17 @@ impl Exits<'_> {
             matches!(v.unspan(), Value::Var(x) if *x == self.c.buf
                 || self.c.delivered.contains(x) || self.c.forwards.contains(x))
         };
+        // "Unless it is what the return hands up" (`Scopes::keep_returned_lifts`): a tuple is no
+        // store, so the free it guards stands alone.
+        if let Value::If(cond, free, other) = n.unspan_mut()
+            && matches!(cond.unspan(), Value::Call(op, a) if *op == ops.distinct_store
+                && a.len() == 2 && witness(&a[1]))
+            && matches!(free.unspan(), Value::Call(op, _)
+                if *op == ops.free_ref || *op == ops.free_if_distinct)
+            && matches!(other.unspan(), Value::Null)
+        {
+            *n = std::mem::replace(&mut **free, Value::Null);
+        }
         // A materialised view's return that ends in its own `return` is an exit where it stands.
         if mv_returns(n.unspan())
             && let Some((r, _)) = mv_parts(n.unspan(), ops)
