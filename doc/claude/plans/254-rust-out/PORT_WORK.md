@@ -74,6 +74,8 @@ group by itself as soon as it passes: a small offer is joined the same evening.
   how many of the 4,290 programs it reaches; read it first, and take the slowest ten when it still stops at its time.
 - **Past their time limit in the last full round**, in `selfhost/tests/`: nine tests are inside it on this machine since
   their module lists were cut; the next round says whether they are on GitHub (`store_records_test` had 240 of 300 s).
+  A module list is cut by moving a shared rule to where both can read it, never by writing it twice:
+  `one_op_wrapper` stands in `opt_split_table.loft` and again in `scope_wrapper.loft`; give it one home in `lib/loft_ir`.
   Interpreted past the limit and compiled with a failing test: `abstract_alias_test`, `env_switches_test`,
   `superseded_lib_test` and `placement_test`; read that failure first, it may be the limit inside the test.  Look
   whether they pull in the umbrella packages, as the eight did.  The limit stays.
