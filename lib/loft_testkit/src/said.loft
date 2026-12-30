@@ -87,8 +87,9 @@ fn cases_of(name: text) -> vector<Case> {
 
 // The folder with all that is in it: a program run there leaves its log and its build.
 pub fn clear_dir(d: text) {
-  for f in file(d).files() { if f.format == Format.Directory { clear_dir(f.path); } else { _ = delete(f.path); } }
-  _ = delete(d);
+  // (A link to a folder is deleted as the link it is, and never entered.)
+  for f in file(d).files() { if delete(f.path) == FileResult.IsDirectory { clear_dir(f.path); } }
+  _ = rmdir(d);
 }
 
 // Is `got` the line `want`, at the one column or at the other?

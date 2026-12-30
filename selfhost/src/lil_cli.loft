@@ -1182,6 +1182,15 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     not_carried = "";
     rc_emit = lil_c_driver::write_program_c(b_nat!, placed_nat, rt_dir, c_tmp, not_carried);
     if not_carried != "" {
+      if lil_c_driver::has_no_entry(not_carried) {
+        // A library, a file of declarations: nothing to run, and nothing wrong with it.
+        if check_only || has_dist_dir {
+          println("ok");
+        } else {
+          eprintln("loft: `{lil_test_run::canonical_path(file_name)}` defines no `main`, so there is nothing to run — it compiled cleanly.");
+        }
+        return 0;
+      }
       // `@C102`: asked for native code, or for a build, the refusal is the answer; any other run interprets,
       // saying why in a source checkout and in silence from a release.
       why = lil_c_driver::refusal(not_carried);

@@ -911,6 +911,7 @@ fn annotation(p: Syntax) -> integer? {
     [Hash, "loft", s: plain_string] => add(p, SAnnot { at: at, name: "loft", args: [name_of(p, s)] }),
     [Hash, "iterator", Str { s }, Str { s: t }] => add(p, SAnnot { at: at, name: "iterator", args: [s, t] }),
     [Hash, "c", Str { s }, Str { s: t }] => add(p, SAnnot { at: at, name: "c", args: [s, t] }),
+    [Hash, "c", Str { s }] => add(p, SAnnot { at: at, name: "c", args: [s] }),
     [Hash, "c_twin", Str { s }, Str { s: t }] => add(p, SAnnot { at: at, name: "c_twin", args: [s, t] }),
     [Hash, "superseded", Str { s }] => add(p, SAnnot { at: at, name: "superseded", args: [s] }),
     [Hash, "impure", LParen, Ident { name }, RParen] => add(p, SAnnot { at: at, name: "impure", args: [name] }),

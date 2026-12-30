@@ -1,0 +1,82 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I90 — how `loft fmt` lays a source out (`tools/fmt/whole.loft`): the text that comes out for a text that goes in.
+//
+// CHANNEL: the whole text.
+// WITNESS: each input is written as nobody lays it out, so an answer that is the input is wrong.
+// HOLDS: each answer laid out again stays as it is.
+// @falsified-by: `test_a_line_is_measured_in_characters`, whose line is wrapped by a formatter that counts bytes.
+// @ARGS: --lib tools/fmt
+use whole;
+
+fn laid(input: text, want: text) {
+  got = whole::format(input);
+  assert(got == want, "not:\n{want}\nbut:\n{got}");
+  assert(whole::format(got) == got, "laid out again it is another:\n{got}");
+}
+
+// A line too wide at the bottom of five blocks is broken inside its brackets (loft#2271).
+fn test_a_deep_nest_with_a_wide_line() {
+  laid("fn f() {{\n  if a {{\n    if b {{\n      if c {{\n        if d {{ out += [CmapRange {{ first: c, last: c, glyph: (g + delta) % 65536, more: 1 }}]; }}\n      }}\n    }}\n  }}\n}}\n",
+    "fn f() {{\n  if a {{\n    if b {{\n      if c {{\n        if d {{\n          out += [\n            CmapRange {{ first: c, last: c, glyph: (g + delta) % 65536, more: 1 }},\n          ];\n        }}\n      }}\n    }}\n  }}\n}}\n");
+}
+
+// `|` between two values has spaces, the bars of a lambda hug its parameters.
+fn test_bitwise_operators_and_the_bars_of_a_lambda() {
+  laid("fn f(a: integer, b: integer) -> integer {{\n  x = a|b;\n  y = (a ?? 0)|1;\n  z = a&b ^ a<<2 | b>>1;\n  w = &a == &b;\n  g = |p|p * 2;\n  h = |p, q| {{ p|q }};\n  m = map(v, |e| e&255);\n  n = -a | -b;\n  t: vector<vector<integer>> = [];\n  k = || {{ 1 }};\n  x + y\n}}\n",
+    "fn f(a: integer, b: integer) -> integer {{\n  x = a | b;\n  y = (a ?? 0) | 1;\n  z = a & b ^ a << 2 | b >> 1;\n  w = &a == &b;\n  g = |p| p * 2;\n  h = |p, q| {{ p | q }};\n  m = map(v, |e| e & 255);\n  n = -a | -b;\n  t: vector<vector<integer>> = [];\n  k = || {{ 1 }};\n  x + y\n}}\n");
+}
+
+// `@FR-Op-Order`: `<=>` is one operator.
+fn test_the_three_way_comparison_is_one_operator() {
+  laid("fn f(a: integer, b: integer) -> integer {{\n  c = a <=> b;\n  d = a<=>b;\n  e = a <= b;\n  c + d\n}}\n",
+    "fn f(a: integer, b: integer) -> integer {{\n  c = a <=> b;\n  d = a <=> b;\n  e = a <= b;\n  c + d\n}}\n");
+}
+
+// `@FR-N-Present`: a `!` behind a value hugs it, one in front hugs its operand.
+fn test_a_discharge_hugs_its_value() {
+  laid("fn f(v: vector<integer>, x: integer?, c: boolean) -> integer {{\n  g = |i|v[i]!;\n  y = v[0]!|1;\n  z = ! c;\n  w = x!*2;\n  m = map(v, |e| f(e)!&255);\n  y + w\n}}\n",
+    "fn f(v: vector<integer>, x: integer?, c: boolean) -> integer {{\n  g = |i| v[i]!;\n  y = v[0]! | 1;\n  z = !c;\n  w = x! * 2;\n  m = map(v, |e| f(e)! & 255);\n  y + w\n}}\n");
+}
+
+// `fn first<T>(` against `a < b`.
+fn test_type_variables_hug_the_name() {
+  laid("fn first < T > (v: vector<vector<T>>) -> T? {{\n  v[0][0]\n}}\nfn diff<T: Subtractable>(a: T, b: T) -> boolean {{\n  a<b\n}}\n",
+    "fn first<T>(v: vector<vector<T>>) -> T? {{\n  v[0][0]\n}}\nfn diff<T: Subtractable>(a: T, b: T) -> boolean {{\n  a < b\n}}\n");
+}
+
+// A bracket behind `in`, `return`, `if` and `while` opens an operand; a call and an index stay tight.
+fn test_a_bracket_after_a_keyword() {
+  laid("fn f(v: vector<integer>) -> vector<integer> {{\n  for c in[1, 2] {{ x = c; }}\n  for d in(v) {{ y = d; }}\n  if(x > 1) {{ return[x]; }}\n  while(x > 0) {{ x -= 1; }}\n  assert(x > 0, \"x\");\n  w = v[0] + g(1);\n  return(v);\n}}\n",
+    "fn f(v: vector<integer>) -> vector<integer> {{\n  for c in [1, 2] {{ x = c; }}\n  for d in (v) {{ y = d; }}\n  if (x > 1) {{ return [x]; }}\n  while (x > 0) {{ x -= 1; }}\n  assert(x > 0, \"x\");\n  w = v[0] + g(1);\n  return (v);\n}}\n");
+}
+
+// A definition stands on lines of its own.
+fn test_a_definition_is_spread_out() {
+  laid("struct P{{x:integer,y:integer}}\n", "struct P {{\n  x: integer,\n  y: integer,\n}}\n");
+}
+
+// A name with a capital in front of a block is a value there, not the head of a record.
+fn test_a_variant_before_a_block() {
+  laid("enum E {{ A, B }}\nfn f(m: E) {{\n  if m == E.A {{\n    x = 1;\n    print(\"{{x}}\");\n  }}\n}}\n",
+    "enum E {{\n  A,\n  B,\n}}\nfn f(m: E) {{\n  if m == E.A {{\n    x = 1;\n    print(\"{{x}}\");\n  }}\n}}\n");
+  laid("enum Light {{ Point }}\nfn f(lt: Light) -> text {{\n  out = \"\";\n  if lt == Light::Point {{ aaaaaa = 111111; bbbbbb = 222222; cccccc = 333333; out += \"translation data here\"; }}\n  out\n}}\n",
+    "enum Light {{\n  Point,\n}}\nfn f(lt: Light) -> text {{\n  out = \"\";\n  if lt == Light::Point {{\n    aaaaaa = 111111; bbbbbb = 222222; cccccc = 333333; out += \"translation data here\";\n  }}\n  out\n}}\n");
+}
+
+// 89 characters in 103 bytes fit in 100 columns.
+fn test_a_line_is_measured_in_characters() {
+  input = "fn f(a: integer, b: integer) {{\n  assert(a == b, \"mismatch —  —  —  —  —  —  — end padding to reach target length here\");\n}}\n";
+  laid(input, input);
+}
+
+// Forty brackets inside each other take a moment, not twice as long for each.
+#recursive "forty deep"
+fn nest(i: integer) -> text { if i == 40 { "(a9 + 99)" } else { "((a{i % 10} + {i}) + {nest(i + 1)})" } }
+
+fn test_the_work_grows_with_the_text() {
+  got = whole::format("fn wide(a0: integer) -> integer {{\n  {nest(0)}\n}}\n");
+  assert(whole::format(got) == got, "laid out again it is another:\n{got}");
+  for l in got.split('\n') { assert(len(l) <= 100, "too wide: {l}"); }
+}

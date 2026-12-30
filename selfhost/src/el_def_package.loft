@@ -370,10 +370,10 @@ fn load_library_labeled(e: el::El, id: text, alias: text, f: text, forced_lbl: t
   tree = syntax::parse_file(p);
   bad = lex_syntax_diag::emit_lex_errors(p, f, e.diags);
   if tree == null {
-    if bad {
-      return;
+    // Told where it stands in the library, as an error of the program's own file is.
+    if !bad {
+      lex_syntax_diag::emit_parse_failure(p, f, e.diags);
     }
-    el::refuse(e, "a library that does not parse");
     return;
   }
   lex_syntax_diag::emit_idle_defaults(p, f, e.diags);

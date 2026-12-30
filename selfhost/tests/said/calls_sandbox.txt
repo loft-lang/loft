@@ -1659,3 +1659,61 @@ error: sandboxed code rejected — 1 admission violation(s):
 prog.loft:1:46: sandboxed `scripted` reaches `mtime`, which needs capability `fs#read` — not granted.
   fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
   allowed capabilities: []
+=== loft_test_judges_its_files_by_the_policy
+--- file loft.toml
+[package]
+name = "plugpkg"
+version = "0.1.0"
+
+[sandbox]
+plug = ["fn:total"]
+
+[profile.plug]
+allow_libs = ["code"]
+max_input_n = 64
+data_budget = 1048576
+--- file tests/t_logic.loft
+fn total(v: vector<integer>) -> integer {
+  t = 0;
+  for i in 0..len(v) { t += v[i] ?? 0; }
+  return t;
+}
+fn test_total() { assert(total([1,2,3]) >= 6, "sum"); }
+--- loft 0 test
+  ok    tests/t_logic.loft  (1 fn: test_total)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; admission checked on 1 file]
+--- file tests/t_logic.loft
+fn total(v: vector<integer>) -> integer {
+  t = 0;
+  for i in 0..len(v) { t += v[i] ?? 0; }
+  return t + mtime("loft.toml");
+}
+fn test_total() { assert(total([1,2,3]) >= 6, "sum"); }
+--- loft 3 test
+  Sandbox admission: tests/t_logic.loft:4:31: sandboxed `total` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+  FAIL  tests/t_logic.loft  (parse errors)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; admission checked on 1 file]
+--- file loft.toml
+[package]
+name = "plugpkg"
+version = "0.1.0"
+
+[sandbox]
+plug = ["fn:no_such_function"]
+
+[profile.plug]
+allow_libs = ["code"]
+max_input_n = 64
+data_budget = 1048576
+--- loft 0 test
+  ok    tests/t_logic.loft  (1 fn: test_total)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; a [sandbox] policy is present but designated nothing here — admission covered NO code (check the selectors)]
+--- loft 0 test --native
+  ok    tests/t_logic.loft  (1 fn: test_total)
+
+test result: ok. 1 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; a [sandbox] policy is present but designated nothing here — admission covered NO code (check the selectors)]

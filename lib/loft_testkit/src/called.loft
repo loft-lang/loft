@@ -9,6 +9,7 @@
 //   `--- file <path>`   the lines below it are that file; `--- file- <path>` for one whose last line does not end.
 //   `--- dir <path>`    a folder with nothing in it.
 //   `--- gone <path>`   that file is not there any more.
+//   `--- move <path> <path>`, `--- copy <path> <path>`  a file or a folder, with all in it; `<loft>/…` may be copied.
 //   `--- holds <path>`  the calls before it left that file with the lines below it.
 //   `--- has <path> [<function>]`, `--- lacks <path> [<function>]`  each line below it stands somewhere in that file,
 //                       or in none of its lines; of a file of C in the body of that function alone.
@@ -41,7 +42,7 @@ struct Case { name: text, steps: vector<Step> }
 
 fn step_of(line: text) -> Step? {
   if line == "--- typed" { return Step { what: "typed", path: "", code: 0, words: [], body: "", also: "" }; }
-  for what in ["file", "file-", "dir", "gone", "holds", "has", "lacks", "counts", "same", "needs", "module", "loft", "root", "node"] {
+  for what in ["file", "file-", "dir", "gone", "move", "copy", "holds", "has", "lacks", "counts", "same", "needs", "module", "loft", "root", "node"] {
     if line.starts_with("--- {what} ") {
       rest = line[5 + size(what)..];
       if !["loft", "root", "node"].contains(what) { return Step { what: what, path: rest, code: 0, words: [], body: "", also: "" }; }
@@ -328,6 +329,15 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
             continue;
           }
           if s.what == "gone" { _ = delete(p); continue; }
+          if s.what == "move" || s.what == "copy" {
+            // (`cp -R` into a folder that is not there yet makes it that folder.)
+            m: process::Command = "sh";
+            m.argv += ["-c", "cd \"$1\" && mkdir -p \"$(dirname \"$4\")\" && $2 \"$3\" \"$4\"", "sh", d, if s.what == "move" { "mv" } else { "cp -R" }];
+            m.argv += [for w in s.path.split(' ') { filled(w, d) }];
+            made = m.run();
+            assert(made.ok, "{c.name}: {s.what} {s.path}: {made.stderr}");
+            continue;
+          }
           if s.what == "dir" { _ = mkdir_all(p); continue; }
           if ["has", "lacks", "counts", "same"].contains(s.what) {
             why = misses(s, d);

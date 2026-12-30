@@ -74,7 +74,7 @@ fn test_the_files_of_a_package() { called::holds("calls_package_layout", 2); }
 fn test_what_an_upgrade_goes_through() { called::holds("calls_upgrade_map", 24); }
 
 // What `use` finds of a package's own modules, of `use self::` and of another package's of the same name.
-fn test_the_modules_of_a_package() { called::holds("calls_own_modules", 22); }
+fn test_the_modules_of_a_package() { called::holds("calls_own_modules", 24); }
 
 // What the author of a package or of a library beside the program is told of it: the style of each name, a store
 // that does not fit, the lints of the package's own modules, and which functions the tests entered (loft#3496).
@@ -142,7 +142,7 @@ fn test_what_the_prompt_answers() { called::holds("calls_repl", 46); }
 fn test_what_a_fix_does() { called::holds("calls_fixes", 19); }
 
 // A policy judges the program of its package on every run, build and check.
-fn test_what_a_policy_refuses() { called::holds("calls_sandbox", 24); }
+fn test_what_a_policy_refuses() { called::holds("calls_sandbox", 25); }
 
 // How a program ends that halts, exits or is shipped, on both backends.
 fn test_how_a_program_is_halted() { called::holds("calls_halts", 10); }

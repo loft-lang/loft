@@ -3516,7 +3516,7 @@ fn c_libraries(
             optional.push(format!(
                 "{{ {}, {}, loft_coptc{i}, loft_copts{i} }}",
                 body::c_string(&lib.name),
-                body::c_string(&lib.pkg_dir)
+                told_package(&lib.pkg_dir)
             ));
             continue;
         }
@@ -3881,6 +3881,13 @@ pub fn c_library_facts(data: &Data) -> Vec<crate::ir_store::CLibFacts> {
             f
         })
         .collect()
+}
+
+/// What the C calls the package in `pkg_dir`: its name and version.  A unit is kept for a later
+/// build and says this name, so it may not say where the package lies (loft#3528).
+fn told_package(pkg_dir: &str) -> String {
+    let (package, version) = package_identity(pkg_dir);
+    body::c_string(&format!("{package} {version}"))
 }
 
 fn package_identity(pkg_dir: &str) -> (String, String) {
@@ -5629,7 +5636,7 @@ fn c_binding(cx: &Cx, d: u32) -> Result<(String, String), String> {
                  memcpy(&loft_cfp, &loft_p, sizeof loft_p);\n    \
                  if (!loft_cfp) loft_c_missing_symbol(cx, {});",
                 body::c_string(&sig.symbol),
-                body::c_string(pkg),
+                told_package(pkg),
                 body::c_string(&sig.symbol)
             ),
             format!("loft_cfp({})", args.join(", ")),

@@ -412,6 +412,13 @@ static void loft_print_tell(int err) {
     fflush(stderr);
 }
 
+/* Writes what was printed and still waits, at an end of the program: 1 where it is lost. */
+static int loft_print_rest(void) {
+    if (fflush(stdout) == 0 || !loft_print_lost(errno)) return 0;
+    if (!loft_print_told) loft_print_tell(errno);
+    return 1;
+}
+
 /* print (codegen_runtime::host_print): a reader that stopped reading ends the program quietly
  * with 0 — `prog | head` is the ordinary end of a pipeline, not a fault — and an output that
  * cannot be written ends it with a fault.  A POSIX host ignores SIGPIPE (`loft_start`), so the
@@ -1266,7 +1273,7 @@ static void loft_exit(loft_cx *cx, int64_t code) {
         LOFT_RELEASE_HELD(0);
         LOFT_LONGJMP(cx->test_jmp);
     }
-    fflush(stdout);
+    if (loft_print_rest()) code = 101;
     fflush(stderr);
     LOFT_EXIT((int) ((uint64_t) code & 0xFF));
 }
@@ -8725,11 +8732,7 @@ static void loft_init(loft_cx *cx);
 #if (defined(LOFT_POSIX_HOST) && !defined(LOFT_ANDROID)) || defined(_WIN32)
 /* The program's end: what was printed without a newline, or by a write that was not asked. */
 static void loft_print_end(void) {
-    if (loft_print_told) return;
-    if (fflush(stdout) != 0 && loft_print_lost(errno)) {
-        loft_print_tell(errno);
-        _exit(101);
-    }
+    if (!loft_print_told && loft_print_rest()) _exit(101);
 }
 #endif
 

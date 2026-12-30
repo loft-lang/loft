@@ -1,0 +1,114 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — the library `process` held on both backends, and what becomes of the programs a program started when it
+// is stopped or killed.  Its files say what they hold themselves; here each is run to its last line, `ok`.
+//
+// CHANNEL: the last line and the end of each file.  A program that was started writes a number again and again, so
+// whether it still runs is seen in a file, with no process id that another may have taken over.
+// WITNESS: each case first waits until the number is written: what never ran did not stop either.
+// HOLDS: the program that lives on, started apart on purpose, is seen by the same question.
+// @falsified-by: `test_what_is_started_apart_lives_on`, where the question must answer that it runs.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use lil_bash;
+use process;
+use said;
+
+// `$L` is the running loft, `$R` the root of the repository; `beats` answers `lives` or `gone`, `until_it_beats`
+// waits for the first number.  What still runs at the end is told to leave, by the file `leave`.
+const HEAD = `
+beats() {{ sleep 0.5; a=$(cat beat); sleep 0.5; if [ "$a" = "$(cat beat)" ]; then echo gone; else echo lives; fi; }}
+until_it_beats() {{ for i in $(seq 300); do [ -s beat ] && return; sleep 0.1; done; echo "never ran"; }}
+trap 'touch leave; sleep 0.3' EXIT
+`;
+
+// A program that starts another, which writes its number until it is told to leave or half a minute is over.
+const STARTS = `use process;
+fn main() {{
+  c: process::Command = "sh beat.sh";
+  c.run();
+}}
+`;
+const BEATS = `i=0
+while [ $i -lt 600 ] && [ ! -e leave ]; do i=$((i+1)); echo $i > next; mv next beat; sleep 0.05; done
+`;
+
+// A program that starts what its words say, and stops it once the number is written.
+const STOPS = `use process;
+fn main(words: vector<text>) {{
+  c: process::Command = "x";
+  c.argv = words;
+  c.refused = "";
+  p = c.start();
+  for _ in 0..300 {{
+    if exists("beat") {{ break; }}
+    p.wait(100);
+  }}
+  p.stop();
+}}
+`;
+
+// A C compiler that answers what it is asked about itself, and writes numbers for anything else.
+const SLOW = `#!/bin/sh
+case "$*" in *--version*|*-dumpmachine*|*-print*|*-v) exec cc "$@";; esac
+cd "$(dirname "$0")" && exec sh beat.sh
+`;
+
+fn top() -> text { "{source_dir()}/../..".replace("\\", "/") }
+
+fn of_script(script: text) -> text {
+  d = "{(temp_dir() ?? ".").replace("\\", "/")}/loft_processes_{ticks()}";
+  _ = mkdir_all(d);
+  for f in [("starts.loft", STARTS), ("beat.sh", BEATS), ("stops.loft", STOPS), ("slow", SLOW), ("one.loft", "fn main() {{ println(\"one\"); }}\n")] {
+    _ = file("{d}/{f.0}").write(f.1);
+  }
+  c: process::Command = "x";
+  c.argv = [lil_bash::program(), "-c", "cd '{d}' || exit 9; L='{said::beside()}'; R='{top()}'; {HEAD}\n{script}"];
+  c.refused = "";
+  r = c.run(timeout: 600000);
+  said::clear_dir(d);
+  "{r.stdout}{r.stderr}"
+}
+
+fn holds(backend: text, name: text, host: text) {
+  got = of_script("LOFT_POISON_HOST={host} LOFT_TIMEOUT=300 \"$L\" {backend} --lib \"$R/lib\" \"$R/lib/process/{name}\" > out 2>&1; echo $? $(tail -1 out); [ \"$(tail -1 out)\" = ok ] || cat out");
+  assert(got == "0 ok\n", "{name} {backend} {host}: {got}");
+}
+
+fn test_no_stream_is_left_without_a_reader() { for b in ["--interpret", "--native"] { holds(b, "tests/run.loft", ""); } }
+fn test_lines_come_as_they_are_written() { for b in ["--interpret", "--native"] { holds(b, "tests/lines.loft", ""); } }
+fn test_a_started_program_and_its_tree() { for b in ["--interpret", "--native"] { holds(b, "tests/start.loft", ""); } }
+fn test_a_stop_takes_the_tree() { for b in ["--interpret", "--native"] { holds(b, "tests-unix/tree.loft", ""); } }
+fn test_programs_that_were_forgotten() { for b in ["--interpret", "--native"] { holds(b, "tests-unix/many.loft", ""); } }
+
+fn test_the_rules_of_a_windows_host() {
+  for b in ["--interpret", "--native"] { holds(b, "tests/start.loft", "windows"); }
+  holds("--interpret", "tests-unix/tree.loft", "windows");
+}
+
+// Killed from outside, with no time to say a word to what it started.
+fn test_a_killed_program_takes_what_it_started() {
+  for how in ["--interpret", "--native"] {
+    got = of_script("\"$L\" {how} --lib \"$R/lib\" starts.loft > out 2>&1 & p=$!; until_it_beats; kill -9 $p; beats; cat out");
+    assert(got.starts_with("gone\n"), "{how}: {got}");
+  }
+}
+
+// Stopped by the program that started it: the tree is three deep.
+fn test_a_stopped_program_takes_what_it_started() {
+  for how in ["--interpret", "--native"] {
+    got = of_script("echo \"exec '$L' --no-warnings {how} --lib '$R/lib' starts.loft\" > inner; \"$L\" --no-warnings --interpret --lib \"$R/lib\" stops.loft sh inner; until_it_beats; beats");
+    assert(got == "gone\n", "{how}: {got}");
+  }
+}
+
+// The C compiler that a build started: here one that writes numbers.
+fn test_a_killed_build_takes_its_compiler() {
+  got = of_script("chmod +x slow; LOFT_NO_CACHE=1 LOFT_CC=\"$PWD/slow\" \"$L\" --native one.loft > out 2>&1 & p=$!; until_it_beats; kill -9 $p; beats; cat out");
+  assert(got.starts_with("gone\n"), got);
+}
+
+fn test_what_is_started_apart_lives_on() {
+  got = of_script("sh beat.sh & until_it_beats; beats");
+  assert(got == "lives\n", got);
+}

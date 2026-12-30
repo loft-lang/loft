@@ -505,6 +505,47 @@ fn test_a_new_name_for_what_is_local() {
   assert(got == ["four.loft 2:6 step", "four.loft 3:20 step"], "{got}");
 }
 
+// A name is the thing it stands for, not its spelling: a field, a method of one kind, the parameter of a lambda.
+fn test_a_name_is_what_it_stands_for() {
+  if !shell() { return; }
+  one = "struct P {{ x: integer }}\nfn helper() -> integer {{\n  return 7;\n}}\nfn m(s: text) -> integer {{\n  return s.len();\n}}\nfn main() {{\n  n = helper();\n  p = P {{ x: 1 }};\n  q = p.x;\n}}\n";
+  two = "fn main() {{\n  s = \"hi\";\n  x = s.len();\n  v = [1, 2, 3];\n  w = v.len();\n  y = s.len();\n}}\n";
+  three = "fn g() -> integer {{\n  f = fn(e: integer) -> integer {{ e + e }};\n  return f(3);\n}}\n";
+  four = "fn f(w: integer) -> integer {{\n  n = 5;\n  s = \"hi\";\n  for i in 0..3 {{\n    n = n + i;\n  }}\n  return w + n;\n}}\n";
+  t = talk(["one.loft|{one}", "two.loft|{two}", "three.loft|{three}", "four.loft|{four}"]);
+  incl = ",\"context\":{{\"includeDeclaration\":true}}";
+  at = "{t.at}/one.loft";
+  opens(t, at, one);
+  places = [asks_at(t, "definition", at, 8, 2), asks_at(t, "definition", at, 8, 6), asks_at(t, "definition", at, 10, 8)];
+  shown = [asks_at(t, "hover", at, 8, 2), asks_at(t, "hover", at, 8, 6), asks_at(t, "hover", at, 5, 11), asks_at(t, "hover", at, 10, 8)];
+  method = asks_at(t, "definition", at, 5, 11);
+  at = "{t.at}/two.loft";
+  opens(t, at, two);
+  of_text = asks_at(t, "references", at, 2, 8, incl);
+  of_list = asks_at(t, "references", at, 4, 8, incl);
+  at = "{t.at}/three.loft";
+  opens(t, at, three);
+  handed = asks_at(t, "rename", at, 1, 9, ",\"newName\":\"one\"");
+  at = "{t.at}/four.loft";
+  opens(t, at, four);
+  hints = asks(t, "textDocument/inlayHint", "{{{document(at)},\"range\":{{\"start\":{{\"line\":0,\"character\":0}},\"end\":{{\"line\":8,\"character\":0}}}}}}");
+  h = heard(t);
+  lines = [for q in places { starts("[{result(h, q)}]")[0] ?? "none" }];
+  // A field leads to the line of its struct.
+  assert(lines[0] == "8:2" && lines[1] == "1:3" && (lines[2] ?? "").starts_with("0:"), "{lines}");
+  has(result(h, method), "01_code.loft");
+  told = ["n: integer", "fn helper(", "text.len", "P.x:"];
+  for q in shown { has(result(h, q), told[q#index] ?? "?"); }
+  // `s.len()` of the first file is one of a text as well; `v.len()` is not.
+  assert(starts(result(h, of_text)) == ["5:11", "2:8", "5:8"], result(h, of_text));
+  assert(starts(result(h, of_list)) == ["4:8"], result(h, of_list));
+  got = edits(result(h, handed));
+  got.sort();
+  assert(got == ["three.loft 1:34 one", "three.loft 1:38 one", "three.loft 1:9 one"], "{got}");
+  labels = each(result(h, hints), "label");
+  assert(labels == [": integer", ": text"], "{labels}: {result(h, hints)}");
+}
+
 // ── The text itself ──
 
 fn test_the_layout() {

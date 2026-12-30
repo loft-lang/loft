@@ -134,10 +134,10 @@ pub fn load(b: ir::Bundle) -> text {
 }
 
 // The definitions of a library or of the program whose `#native` nothing carries: neither loft itself nor a
-// component.
+// component.  (One that answers a text is carried by the name of its form that writes into a place.)
 fn unserved(b: ir::Bundle) -> vector<integer> {
   carried = native_names::stdlib_names();
-  [for d in b.data.definitions if d.native != "" && d.source != 0 && (d.code[0] ?? ir::NdNull) is NdNull && d.c_sig == "" && component_rows::row_of(b, d#index) < 0 && !carried.contains(d.native) { d#index }]
+  [for d in b.data.definitions if d.native != "" && d.source != 0 && (d.code[0] ?? ir::NdNull) is NdNull && d.c_sig == "" && component_rows::row_of(b, d#index) < 0 && !carried.contains(d.native) && !carried.contains("{d.native}_dest") { d#index }]
 }
 
 /// Tell of each library whose native functions nothing carries, and answer why program `b` can not run:

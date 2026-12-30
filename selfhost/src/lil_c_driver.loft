@@ -269,6 +269,9 @@ pub fn emit_program_c_file(b: ir::Bundle, st: per_file::PlacedState, runtime_dir
   code
 }
 
+/// Whether the C writer refused a program because it holds neither a `main` nor a test.
+pub fn has_no_entry(refused: text) -> boolean { refused.ends_with("neither a main nor a test") }
+
 // What is said of a program that the C writer refused for `why`, as `Refusal::message` says it.
 pub fn refusal(why: text) -> text { "the C backend does not carry this program yet: {if why.starts_with("n_") { why[2..] } else { why }}" }
 
@@ -819,6 +822,11 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
         total_pass += rep.passed;
         plural = if rep.passed == 1 { "" } else { "s" };
         println("  ok    {path_part}  ({rep.passed} fn{plural})");
+        continue;
+      }
+      // (A file of comments has nothing to run, as the interpreter finds.)
+      if has_no_entry(unit.refused) {
+        println("  ok    {path_part}  (0 fns)");
         continue;
       }
       eprintln("cgen: not carried: {unit.refused}");
