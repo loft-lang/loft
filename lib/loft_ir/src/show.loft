@@ -18,60 +18,7 @@ use types;
 // What a format of type `tp` reaches that the C renderer does not write either, or "" when the
 // whole value renders (`Cx::show_type`).  `seen` stops a recursive type.
 pub fn refusal(ts: vector<ir::DbType>, tp: integer, seen: vector<boolean>) -> text {
-  if tp <= 6 || (seen[tp] ?? false) {
-    return "";
-  }
-  #decreases tp - len(seen)
-  while len(seen) <= tp {
-    seen += [false];
-  }
-  seen[tp] = true;
-  t = ts[tp];
-  if t == null {
-    return "a format of an unknown type";
-  }
-  match t.parts[0]! {
-    PtEnum { values } => {
-      for v in values {
-        if v.nr != 65535 {
-          r = refusal(ts, v.nr, seen);
-          if r != "" {
-            return r;
-          }
-        }
-      }
-      ""
-    }
-    PtStruct { fields } => fields_refusal(ts, fields, seen),
-    PtEnumValue { value: _, fields } => fields_refusal(ts, fields, seen),
-    PtVector { content } => refusal(ts, content, seen),
-    PtArray { content } => refusal(ts, content, seen),
-    PtHash { content, fields: _ } => refusal(ts, content, seen),
-    PtIndex { content, keys: _ } => refusal(ts, content, seen),
-    PtSorted { content, keys: _ } => refusal(ts, content, seen),
-    PtOrdered { content, keys: _ } => refusal(ts, content, seen),
-    PtRadix { content, fields: _ } => refusal(ts, content, seen),
-    PtTrie { content, key: _ } => refusal(ts, content, seen),
-    PtByte { start: _, nullable: _ } => "",
-    PtShort { start: _, nullable: _ } => "",
-    PtShortRaw { start: _, nullable: _ } => "",
-    PtInt { start: _, nullable: _ } => "",
-    PtIntRaw { start: _, nullable: _ } => "",
-    PtDbRef => "",
-    PtChildRec { content: _ } => "",
-    PtBase => "a format of a base type {t.name}",
-    _ => "a format of a keyed collection the interpreter does not render yet: {t.name}",
-  }
-}
-
-fn fields_refusal(ts: vector<ir::DbType>, fields: vector<ir::DbField>, seen: vector<boolean>) -> text {
-  for f in fields {
-    r = refusal(ts, f.content, seen);
-    if r != "" {
-      return r;
-    }
-  }
-  ""
+  types::show_refusal(ts, tp, seen)
 }
 
 // `loft_nl`: a new line indented `ind` steps.
