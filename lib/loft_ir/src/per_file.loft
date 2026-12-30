@@ -213,6 +213,9 @@ pub struct PlacedState {
   pub lone_sources: vector<integer>,
   pub bodied_elsewhere: vector<integer>,
   pub written_elsewhere: vector<text>,
+  // `@FR-E-Place` — a function here whose written place, or walk, follows its element only where the body of a
+  // function of a file built apart is at hand (`el_place_follow`): the program is built whole.  "" for none.
+  pub whole_only: text,
   pub calls_elsewhere: vector<PlacedCalls>,
   pub facts_elsewhere: vector<PlacedFact>,
   pub parsed_facts_elsewhere: vector<PlacedFact>,
@@ -389,6 +392,7 @@ pub fn empty_placed_state() -> PlacedState {
     lone_sources: [],
     bodied_elsewhere: [],
     written_elsewhere: [],
+    whole_only: "",
     calls_elsewhere: [],
     facts_elsewhere: [],
     parsed_facts_elsewhere: [],
@@ -958,6 +962,9 @@ pub fn format_placed(st: PlacedState) -> text {
   if len(st.written_elsewhere) > 0 {
     lines += ["written_elsewhere\t{st.written_elsewhere.join(" ")}"];
   }
+  if st.whole_only != "" {
+    lines += ["whole_only\t{esc_field(st.whole_only)}"];
+  }
   if len(st.link_homes) > 0 {
     lines += ["link_homes\t{join_ints(st.link_homes)}"];
   }
@@ -1023,6 +1030,8 @@ pub fn parse_placed_text(raw: text) -> PlacedState {
       st.lone_sources = parse_ints(cols[1] ?? "");
     } else if tag == "bodied_elsewhere" {
       st.bodied_elsewhere = parse_ints(cols[1] ?? "");
+    } else if tag == "whole_only" {
+      st.whole_only = unesc_field(cols[1] ?? "");
     } else if tag == "link_homes" {
       st.link_homes = parse_ints(cols[1] ?? "");
     } else if tag == "ref_targets" {

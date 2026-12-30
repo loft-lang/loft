@@ -369,6 +369,7 @@ impl Parser {
             self.context = saved_ctx;
             all_diags.extend(env.diagnostics);
         }
+        self.follow_marked_calls();
 
         for (file, line, msg) in all_diags {
             let pos = crate::lexer::Position { file, line, pos: 1 };
@@ -1153,7 +1154,7 @@ impl Parser {
     }
 
     /// [`Self::steps_text`] read back; a name this build does not know ends the place there.
-    fn steps_of(&self, text: &str) -> Vec<PlaceStep> {
+    pub(super) fn steps_of(&self, text: &str) -> Vec<PlaceStep> {
         let mut out = Vec::new();
         for t in text.split('|').filter(|t| !t.is_empty()) {
             let (head, name) = t.split_once('.').unwrap_or((t, ""));
@@ -2593,7 +2594,7 @@ impl Parser {
         }
         let decline_reason = self.walk_decline_reason(&ops[*i], kind, src_places, env, &mut grown);
         let (decline_reason, masked) =
-            self.callee_removals_masked(&ops[*i], kind, decline_reason, src_places, env);
+            self.callee_moves_masked(&ops[*i], kind, decline_reason, src_places, env);
         // @PLN241 P1c — a walk that only a holder's growth reaches re-reads its vector
         // from a root the growth does not move, and keeps its plain step
         // (`walk_holder.rs`, `LOFT_NO_WALK_HOLDER=1` registers it as before).
@@ -3466,94 +3467,83 @@ impl Parser {
         out
     }
 
-    /// @PLN236 C13 step 4, P3-D39 — a forward walk whose callee moves are each a removal a
-    /// walk-followed form follows reads as a walk whose body removes there: the calls are
-    /// masked as removals for the decision, and the form makes the fix-up in the callee
-    /// (`walk_follow.rs`, `LOFT_NO_WALK_CALL_FOLLOW=1` registers it as before).  Answers the
-    /// reason to decide on and, where the mask changed it, the masked loop.
-    fn callee_removals_masked(
-        &self,
+    /// @PLN236 C13 step 4, P3-D39 — a walk whose callee moves are each followed in a form of the
+    /// callee reads as a walk whose body makes them there: the calls are masked as those moves
+    /// for the decision (`walk_follow.rs`, `walk_call_follow.rs`, `LOFT_NO_WALK_CALL_FOLLOW=1`
+    /// registers it as before).  Answers the reason to decide on and, where the mask changed it,
+    /// the masked loop.
+    fn callee_moves_masked(
+        &mut self,
         loop_node: &Value,
         kind: &VecWalkKind,
         reason: Option<&'static str>,
         src_places: &[ReplacePlace],
         env: &FnWalkEnv<'_>,
     ) -> (Option<&'static str>, Option<Value>) {
-        let VecWalkKind::Whole {
-            vec_expr,
-            rev: false,
-            ..
-        } = kind
-        else {
+        self.walk_calls = None;
+        let (vec_expr, iter_var, rev, None) = kind.parts() else {
             return (reason, None);
         };
-        if !matches!(reason, Some("move_callee" | "move_body_callee")) {
-            return (reason, None);
-        }
-        let Some(masked) = self.mask_followable_calls(loop_node, vec_expr, src_places, env) else {
-            return (reason, None);
-        };
-        let mut ignored = Vec::new();
-        match self.walk_decline_reason(&masked, kind, src_places, env, &mut ignored) {
-            Some("move_body") => (Some("move_body"), Some(masked)),
-            _ => (reason, None),
-        }
-    }
-
-    /// @PLN236 C13 step 4 — `loop_node` with each call that hands the walked vector to a callee
-    /// whose one removal a walk-followed form follows (`Parser::followable_call`) written as
-    /// that removal, `OpRemoveVector(<the argument>, 0, null)`: what the decision reads in
-    /// place of the call.  `None` where no call is such a one.
-    fn mask_followable_calls(
-        &self,
-        loop_node: &Value,
-        vec_expr: &Value,
-        src_places: &[ReplacePlace],
-        env: &FnWalkEnv<'_>,
-    ) -> Option<Value> {
         let Value::Loop(lp) = loop_node.unspan() else {
-            return None;
+            return (reason, None);
         };
         let body = &lp.operators[1..];
-        let remove = self.data.def_nr("OpRemoveVector");
-        let mask = |n: &Value| -> Option<Value> {
+        // A move after which every path leaves the walk reaches no step of it, and still the
+        // loop variables.
+        let leaves = reason.is_none() && body_without_exits(body).is_some();
+        if !leaves && !matches!(reason, Some("move_callee" | "move_body_callee")) {
+            return (reason, None);
+        }
+        // A removal whose form follows the cursor as well (`Parser::followable_call`), written
+        // `OpRemoveVector(<the argument>, 0, null)`.
+        let removal = |p: &Self, n: &Value| -> Option<Value> {
             let Value::Call(d, args) = n.unspan() else {
                 return None;
             };
-            if self.data.def(*d).name().starts_with("Op") {
+            if *rev || p.data.def(*d).name().starts_with("Op") {
                 return None;
             }
             let walked: Vec<Value> = args
                 .iter()
                 .filter(|a| {
-                    self.resolve_vec_place(&self.vars, a, &env.links, &env.aliases)
-                        .is_some_and(|p| places_match_same_vec(&p, src_places, &self.database))
-                        && self.names_exactly(a, vec_expr, body, env)
+                    p.resolve_vec_place(&p.vars, a, &env.links, &env.aliases)
+                        .is_some_and(|q| places_match_same_vec(&q, src_places, &p.database))
+                        && p.names_exactly(a, vec_expr, body, env)
                 })
                 .map(|a| a.unspan().clone())
                 .collect();
-            let p = self.followable_call(*d, args, &walked)?;
+            let at = p.followable_call(*d, args, &walked)?;
             Some(Value::Call(
-                remove,
-                vec![args[p].clone(), Value::Int(0), Value::Null],
+                p.data.def_nr("OpRemoveVector"),
+                vec![args[at].clone(), Value::Int(0), Value::Null],
             ))
         };
-        fn apply(n: &mut Value, mask: &dyn Fn(&Value) -> Option<Value>, hit: &mut bool) {
+        let walk = (vec_expr, *iter_var);
+        self.note_walk_calls(body, &env.code, walk, &|p, n| removal(p, n).is_some());
+        fn apply(n: &mut Value, mask: &dyn Fn(&Value) -> Option<Value>) -> bool {
             if let Some(m) = mask(n) {
                 *n.unspan_mut() = m;
-                *hit = true;
-                return;
+                return true;
             }
-            n.for_each_child_mut(&mut |c| apply(c, mask, hit));
+            let mut hit = false;
+            n.for_each_child_mut(&mut |c| hit |= apply(c, mask));
+            hit
         }
-        let mut out = loop_node.clone();
-        let mut hit = false;
-        if let Value::Loop(lp) = out.unspan_mut() {
+        let (mut masked, mut hit) = (loop_node.clone(), false);
+        if let Value::Loop(lp) = masked.unspan_mut() {
             for stmt in &mut lp.operators[1..] {
-                apply(stmt, &mask, &mut hit);
+                hit |= apply(stmt, &|n| {
+                    removal(self, n).or_else(|| self.walk_call_as_move(n, vec_expr))
+                });
             }
         }
-        hit.then_some(out)
+        let mut ignored = Vec::new();
+        let left = self.walk_decline_reason(&masked, kind, src_places, env, &mut ignored);
+        if hit && (left == Some("move_body") || leaves && left.is_none()) {
+            return (Some("move_body"), Some(masked));
+        }
+        self.walk_calls = None;
+        (reason, None)
     }
 
     /// Is the step the plain form rewrites there, before anything is rewritten (a walk that

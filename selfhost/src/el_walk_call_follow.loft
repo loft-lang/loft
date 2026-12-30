@@ -1,0 +1,155 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I58 — `@FR-I-Index`, `@FR-I-Item` — a move that a function called in a walk's body makes on the walked list,
+// through whatever it was handed: the list, a record that holds it, or a call further down.
+//
+// The walk hands the called function's followed form (`el_place_fixup`) a copy of its index, and reads off that
+// copy what the call did: how far the element moved, or that it is gone.  Index, cursor and loop variables move
+// with it, as beside a move of the walk's own body (`el_walk_places::follow_walk_call`).  A call that may do
+// more than the copy can tell is left to the walk table.
+//
+// The walks are decided function by function, and a form is a copy of a decided function: the calls are marked
+// while the walks are decided and pointed at their forms after the last one.
+//
+// `LOFT_NO_WALK_CALL_FOLLOW=1` leaves every such call as it was.
+
+use ir;
+use el;
+use el_ir;
+use el_place_fixup;
+use el_place_follow;
+use el_types;
+use el_walk_places;
+use el_walk_rec;
+use scope_by_index;
+use scope_fn;
+
+// Notes the calls in `body` that move the list `vec_expr` walks, `code` the function they stand in; `spared`:
+// the calls another rule follows.  False: there is none, or one that is not followed.
+pub fn note_walk_calls(e: el::El, f: &ir::Function, body: vector<ir::Node>, code: ir::Node, vec_expr: ir::Node, index: integer, spared: vector<ir::Node>) -> boolean {
+  e.walk_calls = el_walk_rec::no_walk_calls();
+  if !el_walk_places::call_follow_enabled() {
+    return false;
+  }
+  found: vector<ir::Node> = [];
+  for s in body {
+    outer_calls(e, s, spared, found);
+  }
+  // (The walk is looked at only where a call stands in it.)
+  if len(found) == 0 {
+    return false;
+  }
+  facts = el_place_follow::body_facts(e, f, code);
+  read = el::cl(e, "OpGetVectorNullable", [el_ir::unspan(vec_expr), ir::NdInt { n: 0 }, ir::NdVar { n: index }]);
+  follow = el_place_follow::follow_of(e, f, read, facts);
+  if !follow.valid || len(follow.levels) != 1 {
+    return false;
+  }
+  // A name given another record in the body is no way to the list any more.
+  for s in body {
+    if sets(s, follow.root) {
+      return false;
+    }
+  }
+  calls: vector<el_walk_rec::NotedCall> = [];
+  for n in found {
+    seen: vector<text> = [];
+    does = el_place_follow::effect_of(e, f, n, follow, facts, seen);
+    if does.why == el_place_follow::OTHER_FILE {
+      does = with_own_body(e, f, code, n, follow, facts);
+    }
+    if does.why != "" {
+      el_place_fixup::needs_whole(e, f.name, does.why);
+      if el_place_follow::follow_report() {
+        eprintln("[place follow] {f.name}: a walk not followed: {does.why}");
+      }
+      return false;
+    }
+    if !(does.insert || does.remove || does.reverse || does.renew) {
+      continue;
+    }
+    removes = el_place_follow::one_removal(does);
+    if !(removes || el_place_follow::only_inserts(does)) {
+      return false;
+    }
+    if len([for c in calls if ir_same(c.node, n) { 1 }]) == 0 {
+      calls += [el_walk_rec::NotedCall { node: n, removes: removes }];
+    }
+  }
+  if len(calls) == 0 {
+    return false;
+  }
+  at = el_walk_places::add_unique_var(f, "walk_at", scope_by_index::i32_type(), 65535);
+  follow.levels[0]!.index = at;
+  e.walk_calls = el_walk_rec::WalkCalls { valid: true, index: index, follow: follow, at: at, calls: calls };
+  true
+}
+
+fn ir_same(a: ir::Node, b: ir::Node) -> boolean {
+  el_walk_places::nodes_equal_unspanned(a, b)
+}
+
+fn sets(n: ir::Node, v: integer) -> boolean {
+  if match n { NdSet { var } => var == v, _ => false } {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if sets(c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// The function whose walk is decided is taken out while that is done, and a function it calls may call it
+// again: `n` is looked at once more with the body put back.
+fn with_own_body(e: el::El, f: ir::Function, code: ir::Node, n: ir::Node, follow: el_walk_rec::FollowPlace, facts: el_place_follow::FollowBody) -> el_place_follow::FollowEffect {
+  d = e.context;
+  old_vars = scope_fn::copy_function(el::def(e, d).variables);
+  old_code = [for c in el::def(e, d).code { el_ir::clone_node(c) }];
+  e.b.data.definitions[d].variables = scope_fn::copy_function(f);
+  e.b.data.definitions[d].code = [el_ir::clone_node(code)];
+  seen: vector<text> = [];
+  does = el_place_follow::effect_of(e, f, n, follow, facts, seen);
+  e.b.data.definitions[d].variables = old_vars;
+  e.b.data.definitions[d].code = old_code;
+  does
+}
+
+// The calls of functions the program or a library wrote in `s`, the outermost of each.
+fn outer_calls(e: el::El, s: ir::Node, spared: vector<ir::Node>, out: &vector<ir::Node>) {
+  n = el_ir::unspan(s);
+  calls = match n {
+    NdCall { def_nr } => !el_place_follow::op_name(e, def_nr).starts_with("Op"),
+    NdCallRef => true,
+    _ => false
+  };
+  if calls {
+    if len([for x in spared if ir_same(x, n) { 1 }]) == 0 {
+      out += [n];
+    }
+    return;
+  }
+  for c in el_ir::children(n) {
+    outer_calls(e, c, spared, out);
+  }
+}
+
+// Points each marked call at the followed form of the function it calls.
+pub fn follow_marked_calls(e: el::El) {
+  marked = e.walk_marked;
+  e.walk_marked = [];
+  for m in marked {
+    def = el::def(e, m.d);
+    if len(def.code) == 0 {
+      continue;
+    }
+    vars = scope_fn::copy_function(def.variables);
+    code = el_ir::clone_node(def.code[0]!);
+    facts = el_place_follow::body_facts(e, vars, code);
+    code = el_place_fixup::follow_marked(e, vars, code, m.at, m.follow, facts);
+    e.b.data.definitions[m.d].variables = vars;
+    e.b.data.definitions[m.d].code = [code];
+  }
+}

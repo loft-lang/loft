@@ -1,0 +1,1025 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I58 — `@FR-E-Place`, `@FR-I-Index`: what the operands of a write do to the element its place names (`v[1].n = f(v)`), read here;
+// `el_place_fixup` writes what keeps the place on that element.
+//
+// A place is followed by its root, its steps and the variable that holds the index of each element read by
+// position.  A move of a list on the way is an event: an insert, a removal or a reverse of the list one of its
+// levels counts in, a new record over one it lies in, or a call that reaches such a list through a parameter or
+// a capture, which is read in the callee in turn.  Whatever may move the list in another way, or by a name that
+// is not known here, stops the follow with its reason, and the write stays as it was.
+//
+// `LOFT_NO_PLACE_FOLLOW=1` leaves every place as it was; `LOFT_PLACE_FOLLOW=report` names, on standard error,
+// each write that a move reached and what stopped the follow.
+
+use ir;
+use binds;
+use own;
+use el;
+use el_ex_base;
+use el_ir;
+use el_types;
+use el_walk_effects;
+use el_walk_places;
+use el_walk_rec;
+use scope_fn;
+use scope_pure_reuse;
+
+// The callee's body is in a file built apart: such a program is built whole (`PlacedState::whole_only`).
+pub const OTHER_FILE = "a function of another file";
+
+// How an element read of a place finds its element: by position in `list`, or by key, the same element
+// wherever that stands.
+pub struct PlaceAt {
+  pub by_index: boolean,
+  pub list: ir::Node,
+  pub keys: vector<ir::Node>
+}
+
+// A place with what each of its element reads is found by, the one nearest the root first.
+pub struct IndexedPlace {
+  pub place: el_walk_rec::ReplacePlace,
+  pub at: vector<PlaceAt>
+}
+
+// What a local names: a record or list of its own, a place, or nothing that is known.
+const NAMES_NOTHING = 0;
+const NAMES_OWN = 1;
+const NAMES_PLACE = 2;
+const NAMES_UNKNOWN = 3;
+
+struct NamedPlace {
+  kind: integer,
+  place: el_walk_rec::ReplacePlace
+}
+
+struct KnownNumber {
+  v: integer,
+  n: integer
+}
+
+// The body a followed place or a move of its lists stands in.
+pub struct FollowBody {
+  // What each local names, by its number.
+  names: vector<NamedPlace>,
+  pub targets: vector<el_walk_places::FnRefEntry>,
+  // The closure records the body builds: the places each captures, by slot.
+  captures: vector<el_walk_places::ClosCapEntry>,
+  // The name the followed place is held in, whose own writes are no moves; -1 for none.
+  pub held: integer,
+  // The parameters a call gave a number.
+  numbers: vector<KnownNumber>
+}
+
+// `at` (counted from the end of `list` where negative) names the element `index` follows.
+pub struct Cond {
+  pub list: ir::Node,
+  pub at: ir::Node,
+  pub index: integer
+}
+
+const APART = 0;
+const NOT_KNOWN = 1;
+// It holds the place, or is the list one of its elements stands in, when each condition holds: an element
+// read on the way to it names the followed one.
+const HOLDS = 2;
+
+// Where a list or a record lies against a followed place.
+struct Meeting {
+  kind: integer,
+  steps: integer,
+  conds: vector<Cond>
+}
+
+// A parameter of a callee through which it reaches the followed place.
+pub struct Handed {
+  pub param: integer,
+  // The place below that parameter; its levels are the caller's from `from` on.
+  pub below: el_walk_rec::FollowPlace,
+  pub from: integer,
+  pub conds: vector<Cond>
+}
+
+pub const EV_NONE = 0;
+pub const EV_UNKNOWN = 1;
+pub const EV_INSERT = 2;
+pub const EV_REMOVE = 3;
+pub const EV_REVERSE = 4;
+pub const EV_RENEW = 5;
+pub const EV_CALL = 6;
+
+// What one node does to a followed place: `EV_UNKNOWN` with the reason, a move of the list of level `level`, a
+// new record over one the place lies in, or a call of `d` that reaches it.
+pub struct Event {
+  pub kind: integer,
+  pub why: text,
+  pub level: integer,
+  pub conds: vector<Cond>,
+  pub d: integer,
+  pub handed: vector<Handed>
+}
+
+// What the operands of a write do to its place; `why` says why it is not followed, "" where it is.
+pub struct FollowEffect {
+  pub why: text,
+  pub moves: boolean,
+  // The element, or what it lies in, may be gone.
+  pub ends: boolean,
+  // A move that takes away the very element the program named, with none beside it (`shifts`) that puts
+  // another in its position first.
+  pub takes: boolean,
+  pub shifts: integer,
+  // The kinds of move that reach the place.
+  pub insert: boolean,
+  pub remove: boolean,
+  pub reverse: boolean,
+  pub renew: boolean,
+  // More than one of them, or one that may be made more than once.
+  pub again: boolean
+}
+
+pub fn no_effect() -> FollowEffect {
+  FollowEffect { why: "" }
+}
+
+fn moves_nothing(x: FollowEffect) -> boolean {
+  !(x.insert || x.remove || x.reverse || x.renew)
+}
+
+pub fn only_inserts(x: FollowEffect) -> boolean {
+  x.insert && !(x.remove || x.reverse || x.renew)
+}
+
+pub fn one_removal(x: FollowEffect) -> boolean {
+  x.remove && !(x.insert || x.reverse || x.renew || x.again)
+}
+
+pub fn write_is_lost(x: FollowEffect) -> boolean {
+  x.takes && x.shifts == 1
+}
+
+// `x` with what `o` does as well; the first reason to stop stays.
+pub fn join_effect(x: FollowEffect, o: FollowEffect) {
+  if x.why == "" {
+    x.why = o.why;
+  }
+  x.again = x.again || o.again || !(moves_nothing(x) || moves_nothing(o));
+  x.insert = x.insert || o.insert;
+  x.remove = x.remove || o.remove;
+  x.reverse = x.reverse || o.reverse;
+  x.renew = x.renew || o.renew;
+  x.moves = x.moves || o.moves;
+  x.ends = x.ends || o.ends;
+  x.takes = x.takes || o.takes;
+  x.shifts += o.shifts;
+}
+
+pub fn follow_enabled() -> boolean {
+  env_variable("LOFT_NO_PLACE_FOLLOW") == null
+}
+
+pub fn follow_report() -> boolean {
+  (env_variable("LOFT_PLACE_FOLLOW") ?? "") == "report"
+}
+
+pub fn literal(v: ir::Node) -> boolean {
+  u = el_ir::unspan(v);
+  u is NdInt || u is NdLong || u is NdFloat || u is NdSingle || u is NdBoolean || u is NdEnum || u is NdText
+}
+
+// An operand that answers the same wherever it is read: a literal or a variable.
+pub fn simple(v: ir::Node) -> boolean {
+  (el_ir::unspan(v) is NdVar) || literal(v)
+}
+
+pub fn all_simple(l: vector<ir::Node>) -> boolean {
+  for k in l {
+    if !simple(k) {
+      return false;
+    }
+  }
+  true
+}
+
+// A key known here that a form's name can spell.
+fn known_key(v: ir::Node) -> boolean {
+  u = el_ir::unspan(v);
+  literal(u) && !(u is NdFloat) && !(u is NdSingle)
+}
+
+fn same_nodes(a: vector<ir::Node>, b: vector<ir::Node>) -> boolean {
+  if len(a) != len(b) {
+    return false;
+  }
+  for x in a {
+    if !el_walk_places::nodes_equal_unspanned(x, b[x#index]!) {
+      return false;
+    }
+  }
+  true
+}
+
+pub fn op_name(e: el::El, d: integer) -> text {
+  el::def(e, d).name
+}
+
+pub fn returned_type(e: el::El, d: integer) -> ir::TypeT {
+  el::def(e, d).returned[0] ?? ir::TyVoid
+}
+
+// The body of function `d`; null for none.
+pub fn body_of(e: el::El, d: integer) -> ir::Node {
+  el::def(e, d).code[0] ?? ir::NdNull
+}
+
+// Is `n` the read inside `x!` as a place spells it, `{ t = read; if !t panic; t }`?
+pub fn is_unwrapped(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => {
+      if block[0]!.name != "ncr" || len(block[0]!.operators) != 3 {
+        return false;
+      }
+      tmp = match block[0]!.operators[0]! { NdSet { var } => var, _ => return false };
+      match el_ir::unspan(block[0]!.operators[2]!) { NdVar { n: t } => t == tmp, _ => false }
+    },
+    _ => false
+  }
+}
+
+// ── The place a node names ──
+
+// The place `n` names, with what its element reads are found by.
+pub fn place_with_indices(e: el::El, f: ir::Function, n: ir::Node) -> IndexedPlace {
+  place = el_walk_places::replace_place_of(e, f, n);
+  at: vector<PlaceAt> = [];
+  if place.valid {
+    element_reads(e, n, at);
+    if element_steps(place.steps) != len(at) {
+      place = el_walk_places::no_place();
+    }
+  }
+  IndexedPlace { place: place, at: at }
+}
+
+fn element_steps(steps: vector<el_walk_rec::PlaceStep>) -> integer {
+  k = 0;
+  for s in steps {
+    if s.kind == el_walk_places::STEP_ELEMENT {
+      k += 1;
+    }
+  }
+  k
+}
+
+fn element_reads(e: el::El, n: ir::Node, out: &vector<PlaceAt>) {
+  u = el_walk_places::through_null_arm(e, n);
+  if is_unwrapped(u) {
+    match u {
+      NdBlock { block } => match block[0]!.operators[0]! { NdSet { inner } => element_reads(e, inner, out), _ => {} },
+      _ => {}
+    }
+    return;
+  }
+  match u {
+    NdInsert { items } => {
+      if len(items) > 0 {
+        match items[0]! { NdSet { inner } => element_reads(e, inner, out), _ => {} }
+      }
+    },
+    NdCall { def_nr, args } => {
+      if len(args) == 0 {
+        return;
+      }
+      element_reads(e, args[0]!, out);
+      nm = op_name(e, def_nr);
+      if (nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(args) == 3 {
+        out += [PlaceAt { by_index: true, list: args[0]!, keys: [el_ir::unspan(args[2]!)] }];
+      } else if (nm == "OpVectorRef" || nm == "OpVectorRefNullable") && len(args) == 2 {
+        out += [PlaceAt { by_index: true, list: args[0]!, keys: [el_ir::unspan(args[1]!)] }];
+      } else if nm == "OpGetRecord" {
+        keys: vector<ir::Node> = [];
+        for k in 3..len(args) {
+          keys += [el_ir::unspan(args[k]!)];
+        }
+        out += [PlaceAt { by_index: false, list: args[0]!, keys: keys }];
+      }
+    },
+    _ => {}
+  }
+}
+
+pub fn body_facts(e: el::El, f: ir::Function, code: ir::Node) -> FollowBody {
+  names: vector<NamedPlace> = [for _ in f.variables { NamedPlace { kind: NAMES_NOTHING, place: el_walk_places::no_place() } }];
+  names_in(e, f, code, names);
+  FollowBody {
+    names: names,
+    targets: el_walk_places::collect_fnref_targets(code),
+    captures: el_walk_places::collect_closure_builds(e, f, code),
+    held: -1,
+    numbers: []
+  }
+}
+
+fn names_in(e: el::El, f: ir::Function, n: ir::Node, names: &vector<NamedPlace>) {
+  match n {
+    NdSet { var, inner } => {
+      if var >= 0 && var < len(names) && !el_walk_places::fn_is_arg(f, var) && !(el_ir::unspan(inner) is NdNull) {
+        now = what_it_names(e, f, var, inner);
+        old = names[var]!.kind;
+        if old == NAMES_NOTHING {
+          names[var] = now;
+        } else if old != now.kind || (old == NAMES_PLACE && !el_walk_places::places_equal(names[var]!.place, now.place)) {
+          names[var]!.kind = NAMES_UNKNOWN;
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    names_in(e, f, c, names);
+  }
+}
+
+fn what_it_names(e: el::El, f: ir::Function, v: integer, rhs: ir::Node) -> NamedPlace {
+  made = match el_ir::unspan(rhs) {
+    NdCall { def_nr } => op_name(e, def_nr) == "OpNewRecord" || op_name(e, def_nr) == "OpInsertVector",
+    _ => false
+  };
+  if made {
+    return NamedPlace { kind: NAMES_OWN, place: el_walk_places::no_place() };
+  }
+  p = el_walk_places::replace_place_of(e, f, rhs);
+  if p.valid && p.root != v {
+    return NamedPlace { kind: NAMES_PLACE, place: p };
+  }
+  tp = el_walk_places::fn_var_tp(f, v);
+  // @FR-O-Proxy asks copy: a list that names nothing else is the name's own.
+  own_list = len(el_types::deps(tp)) == 0 && !(el_types::base(tp) is TyRefVar);
+  NamedPlace { kind: if own_list { NAMES_OWN } else { NAMES_UNKNOWN }, place: el_walk_places::no_place() }
+}
+
+// A place from the variable that holds it, past the names the body gives a list on the way; not `valid` where
+// one of them is not known.  `past`: such a name lies past an element read, so which element it names is not
+// known here.
+struct PastNames {
+  place: el_walk_rec::ReplacePlace,
+  past: boolean
+}
+
+fn past_names(place: el_walk_rec::ReplacePlace, body: FollowBody) -> PastNames {
+  cur = place;
+  past = false;
+  for _ in 0..8 {
+    kind = if cur.root >= 0 && cur.root < len(body.names) { body.names[cur.root]!.kind } else { NAMES_NOTHING };
+    if kind == NAMES_UNKNOWN {
+      break;
+    }
+    if kind != NAMES_PLACE {
+      return PastNames { place: cur, past: past };
+    }
+    under = body.names[cur.root]!.place;
+    past = past || element_steps(under.steps) > 0;
+    cur = el_walk_places::with_suffix(under, cur.steps);
+  }
+  PastNames { place: el_walk_places::no_place(), past: past }
+}
+
+fn same_step(a: el_walk_rec::PlaceStep, b: el_walk_rec::PlaceStep) -> boolean {
+  if a.kind != b.kind {
+    return false;
+  }
+  if a.kind == el_walk_places::STEP_OPEN {
+    return a.struct_tp == b.struct_tp && a.offset == b.offset;
+  }
+  a.kind == el_walk_places::STEP_ELEMENT || a.kind == el_walk_places::STEP_DEEPER || a.offset == b.offset
+}
+
+fn apart() -> Meeting {
+  Meeting { kind: APART, steps: 0, conds: [] }
+}
+
+fn not_known() -> Meeting {
+  Meeting { kind: NOT_KNOWN, steps: 0, conds: [] }
+}
+
+fn meet(e: el::El, p: IndexedPlace, follow: el_walk_rec::FollowPlace, body: FollowBody) -> Meeting {
+  named = past_names(p.place, body);
+  if !named.place.valid {
+    return not_known();
+  }
+  steps = named.place.steps;
+  // What lies at the followed element or below it holds none of the lists it stands in.
+  if named.place.root != follow.root || len(steps) >= len(follow.steps) {
+    return apart();
+  }
+  reads = element_steps(steps);
+  conds: vector<Cond> = [];
+  unsure = named.past;
+  nth = 0;
+  for s in steps {
+    k = s#index;
+    w = follow.steps[k]!;
+    if s.kind == el_walk_places::STEP_ELEMENT && w.kind == el_walk_places::STEP_ELEMENT {
+      // The reads a name hides stand in front of the ones written here.
+      i = nth + len(p.at) - reads;
+      nth += 1;
+      l = level_at(follow, k);
+      if l < 0 {
+        return apart();
+      }
+      level = follow.levels[l]!;
+      if i < 0 || i >= len(p.at) {
+        unsure = true;
+        continue;
+      }
+      at = p.at[i]!;
+      if at.by_index && level.index >= 0 && simple(at.keys[0]!) {
+        if match at.keys[0]! { NdVar { n } => n != level.index, _ => true } {
+          conds += [Cond { list: at.list, at: at.keys[0]!, index: level.index }];
+        }
+      } else if !at.by_index && level.index < 0 {
+        known = known_keys(at.keys) && known_keys(level.keys);
+        if !same_nodes(at.keys, level.keys) && known {
+          return apart();
+        }
+        unsure = unsure || !known;
+      } else {
+        unsure = true;
+      }
+    } else if !same_step(s, w) {
+      // Two members of a linked group hold the same records.
+      if !el_walk_places::replaces(e.b, one_step(s), one_step(w)) {
+        return apart();
+      }
+      unsure = true;
+    }
+  }
+  if unsure {
+    return not_known();
+  }
+  Meeting { kind: HOLDS, steps: len(steps), conds: conds }
+}
+
+fn known_keys(l: vector<ir::Node>) -> boolean {
+  for k in l {
+    if !known_key(k) {
+      return false;
+    }
+  }
+  true
+}
+
+fn one_step(s: el_walk_rec::PlaceStep) -> el_walk_rec::ReplacePlace {
+  el_walk_rec::ReplacePlace { valid: true, root: 0, steps: [s] }
+}
+
+// The level whose element read is step `pos` of `follow`; -1 for none.
+fn level_at(follow: el_walk_rec::FollowPlace, pos: integer) -> integer {
+  for l in follow.levels {
+    if l.pos == pos {
+      return l#index;
+    }
+  }
+  -1
+}
+
+// Where the list or record `n` names lies against `follow`.
+fn meets(e: el::El, f: ir::Function, n: ir::Node, follow: el_walk_rec::FollowPlace, body: FollowBody) -> Meeting {
+  p = place_with_indices(e, f, n);
+  if p.place.valid {
+    return meet(e, p, follow, body);
+  }
+  // A value made here holds no part of a place, nor does a place taken out of its write.
+  u = el_ir::unspan(n);
+  match u {
+    NdCall { def_nr, args } => {
+      taken = op_name(e, def_nr) == "OpGetField" && len(args) > 0 && (args[0]! is NdNull);
+      if taken || len(el_types::deps(returned_type(e, def_nr))) == 0 { apart() } else { not_known() }
+    },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(el_types::deps(block[0]!.result[0] ?? ir::TyVoid)) == 0 {
+        apart()
+      } else if len(ops) > 0 {
+        // A record made in a buffer: the block answers what its last statement names.
+        meets(e, f, ops[len(ops) - 1]!, follow, body)
+      } else {
+        not_known()
+      }
+    },
+    _ => if literal(u) || u is NdNull || u is NdTuple { apart() } else { not_known() }
+  }
+}
+
+// ── What a node does to a followed place ──
+
+fn nothing() -> Event {
+  Event { kind: EV_NONE, why: "", level: -1, conds: [], d: -1, handed: [] }
+}
+
+fn stops(why: text) -> Event {
+  Event { kind: EV_UNKNOWN, why: why, level: -1, conds: [], d: -1, handed: [] }
+}
+
+// Where the list `list` lies against `follow`, what the name that holds the place does itself left out.
+fn list_meets(e: el::El, f: ir::Function, list: ir::Node, follow: el_walk_rec::FollowPlace, body: FollowBody) -> Meeting {
+  if body.held >= 0 {
+    p = el_walk_places::replace_place_of(e, f, list);
+    if p.valid && p.root == body.held {
+      return apart();
+    }
+  }
+  meets(e, f, list, follow, body)
+}
+
+const DOES_RENEW = 100;
+const DOES_SORT = 101;
+const DOES_WALK_REMOVAL = 102;
+const DOES_CHANGE = 103;
+
+// An operator that does `how` to the list `args[at]`.
+fn list_event(e: el::El, f: ir::Function, args: vector<ir::Node>, at: integer, how: integer, follow: el_walk_rec::FollowPlace, body: FollowBody) -> Event {
+  if at >= len(args) {
+    return stops("no list");
+  }
+  m = list_meets(e, f, args[at]!, follow, body);
+  if m.kind == APART {
+    return nothing();
+  }
+  if m.kind == NOT_KNOWN {
+    return stops("a list by an unknown name");
+  }
+  if how == DOES_SORT {
+    return stops("a sort");
+  }
+  if how == DOES_WALK_REMOVAL {
+    return stops("a walk's own removal");
+  }
+  if how == DOES_CHANGE {
+    counted = [for l in follow.levels if l.pos >= m.steps && l.index >= 0 { l.pos }];
+    return if len(counted) > 0 { stops("another change of a list") } else { nothing() };
+  }
+  if how == DOES_RENEW {
+    if len([for l in follow.levels if l.pos > m.steps { l.pos }]) == 0 {
+      return nothing();
+    }
+    if len([for l in follow.levels if l.index >= 0 { l.pos }]) == 0 {
+      return stops("a new record under a key");
+    }
+    return Event { kind: EV_RENEW, why: "", level: -1, conds: m.conds, d: -1, handed: [] };
+  }
+  l = level_at(follow, m.steps);
+  if l < 0 {
+    return nothing();
+  }
+  if follow.levels[l]!.index < 0 {
+    return stops("a keyed collection");
+  }
+  Event { kind: how, why: "", level: l, conds: m.conds, d: -1, handed: [] }
+}
+
+// What `n` itself does to `follow`, its operands left out.
+pub fn event_of(e: el::El, f: ir::Function, n: ir::Node, follow: el_walk_rec::FollowPlace, body: FollowBody) -> Event {
+  match n {
+    NdSet { var, inner } => {
+      match el_ir::unspan(inner) {
+        NdCall { def_nr, args } => {
+          if op_name(e, def_nr) == "OpInsertVector" {
+            return list_event(e, f, args, 0, EV_INSERT, follow, body);
+          }
+        },
+        _ => {}
+      }
+      // A plain parameter keeps its record; one by link can be given another.
+      if var == follow.root && (el_types::base(el_walk_places::fn_var_tp(f, var)) is TyRefVar) {
+        stops("another record behind a link")
+      } else {
+        nothing()
+      }
+    },
+    NdYield => stops("a yield or parallel block"),
+    NdParallel => stops("a yield or parallel block"),
+    NdCallRef { var, args } => {
+      to = el_walk_places::lookup_fnref_targets(body.targets, var);
+      if len(to) != 1 {
+        return stops("a function value that is not known");
+      }
+      call_event(e, f, to[0]!.d_nr, args, to[0]!.clos_var, follow, body)
+    },
+    NdCall { def_nr, args } => {
+      nm = op_name(e, def_nr);
+      match nm {
+        "OpRemoveVector" => list_event(e, f, args, 0, EV_REMOVE, follow, body),
+        "OpReverseVector" => list_event(e, f, args, 0, EV_REVERSE, follow, body),
+        "OpCopyRecord" => list_event(e, f, args, 1, DOES_RENEW, follow, body),
+        "OpSortVector" => list_event(e, f, args, 0, DOES_SORT, follow, body),
+        "OpRemove" => list_event(e, f, args, 1, DOES_WALK_REMOVAL, follow, body),
+        "OpClear" | "OpKeepRange" | "OpKeepVectorRange" | "OpPrependVector" | "OpHashRemove" | "OpClearKeyed" | "OpSetKeyed" => list_event(e, f, args, 0, DOES_CHANGE, follow, body),
+        _ => if nm.starts_with("Op") { nothing() } else { call_event(e, f, def_nr, args, 65535, follow, body) }
+      }
+    },
+    _ => nothing()
+  }
+}
+
+// May a call change a list through parameter `i` of `def`?
+fn leads_to_a_list(def: ir::Definition, i: integer) -> boolean {
+  a = def.attributes[i] ?? return true;
+  if a.hidden || a.constant || a.value_const {
+    return false;
+  }
+  tp = a.typedef[0] ?? ir::TyVoid;
+  match el_types::base(tp) {
+    // A link to a plain value leads to no list.
+    TyRefVar { inner } => !el_ex_base::is_scalar(el_types::base(inner)),
+    _ => scope_fn::holds_dbref(tp)
+  }
+}
+
+// A call of `d`: the parameters by which it reaches a list of `follow` and may change it.  `record`: the
+// closure record a function value brings, 65535 for none.
+fn call_event(e: el::El, f: ir::Function, d: integer, args: vector<ir::Node>, record: integer, follow: el_walk_rec::FollowPlace, body: FollowBody) -> Event {
+  def = el::def(e, d);
+  if def.def_type != el::DT_FUNCTION {
+    return nothing();
+  }
+  native = binds::native_callee(e.b, d);
+  if native && scope_pure_reuse::pure_native(e.b, d) {
+    return nothing();
+  }
+  params = el_walk_places::fn_arguments(def.variables);
+  handed: vector<Handed> = [];
+  for a in args {
+    i = a#index;
+    if !leads_to_a_list(def, i) {
+      continue;
+    }
+    // A link to a variable leads where the variable does.
+    list = match el_ir::unspan(a) {
+      NdCall { def_nr, args: of } => if op_name(e, def_nr) == "OpCreateStack" && len(of) == 1 { of[0]! } else { a },
+      _ => a
+    };
+    m = list_meets(e, f, list, follow, body);
+    if m.kind == NOT_KNOWN {
+      return stops("an argument by an unknown name");
+    }
+    if m.kind == HOLDS {
+      below(follow, params[i] ?? i, m.steps, [], m.conds, handed);
+    }
+  }
+  if record != 65535 {
+    slots = [for c in body.captures if c.clos == record { c }];
+    if len(slots) == 0 {
+      return stops("a closure made elsewhere");
+    }
+    param = -1;
+    for p in params {
+      if own::var_label(def.variables, p) == "__closure" {
+        param = p;
+        break;
+      }
+    }
+    if param < 0 {
+      return stops("a closure without its record");
+    }
+    order = [for c in slots { c.off }];
+    order.sort();
+    for off in order {
+      p = IndexedPlace { place: el_walk_places::lookup_closure_cap(slots, record, off), at: [] };
+      m = meet(e, p, follow, body);
+      if m.kind == NOT_KNOWN {
+        return stops("a capture by an unknown name");
+      }
+      if m.kind == HOLDS {
+        below(follow, param, m.steps, [el_walk_places::field_step(65535, off)], m.conds, handed);
+      }
+    }
+  }
+  if len(handed) == 0 {
+    return nothing();
+  }
+  if el_ir::unspan(body_of(e, d)) is NdNull {
+    if native {
+      return stops("a native function");
+    }
+    // Placed from its header, which says whether it reorders such a list or puts another record in the
+    // place of one.
+    for h in handed {
+      if placed_moves(e, d, h) {
+        return stops(OTHER_FILE);
+      }
+    }
+    return nothing();
+  }
+  Event { kind: EV_CALL, why: "", level: -1, conds: [], d: d, handed: handed }
+}
+
+fn placed_moves(e: el::El, d: integer, handed: Handed) -> boolean {
+  fact = own::placed_fact(e.b, d, "walk_effects") ?? return true;
+  if fact == own::ABSENT {
+    return false;
+  }
+  for t in fact.split(' ') {
+    if !(t.starts_with("r") || t.starts_with("m")) || el_walk_effects::token_slot(t) != handed.param {
+      continue;
+    }
+    steps = el_walk_effects::steps_of(e, el_walk_effects::after_equals(t));
+    if len(steps) <= len(handed.below.steps)
+      && len([for s in steps if s.kind != el_walk_places::STEP_DEEPER && !same_step(s, handed.below.steps[s#index]!) { 1 }]) == 0 {
+      return true;
+    }
+  }
+  false
+}
+
+// The part of `follow` below a parameter handed its first `steps` steps, added to `out`; `front` is what the
+// parameter holds the list behind.
+fn below(follow: el_walk_rec::FollowPlace, param: integer, steps: integer, front: vector<el_walk_rec::PlaceStep>, conds: vector<Cond>, out: &vector<Handed>) {
+  from = -1;
+  for l in follow.levels {
+    if l.pos >= steps {
+      from = l#index;
+      break;
+    }
+  }
+  if from < 0 {
+    return;
+  }
+  rest = [for s in front { s }];
+  for k in steps..len(follow.steps) {
+    rest += [follow.steps[k]!];
+  }
+  levels: vector<el_walk_rec::FollowLevel> = [];
+  for k in from..len(follow.levels) {
+    l = follow.levels[k]!;
+    l.pos = l.pos - steps + len(front);
+    levels += [l];
+  }
+  out += [Handed { param: param, below: el_walk_rec::FollowPlace { valid: true, root: param, steps: rest, levels: levels }, from: from, conds: conds }];
+}
+
+// ── What a body does to a followed place ──
+
+fn number_of(body: FollowBody, v: ir::Node) -> integer? {
+  match el_ir::unspan(v) {
+    NdInt { n } => n,
+    NdVar { n } => {
+      for k in body.numbers {
+        if k.v == n {
+          return k.n;
+        }
+      }
+      null
+    },
+    _ => null
+  }
+}
+
+// Do the conditions under which a move meets the place hold for the numbers written?
+fn holds_as_written(conds: vector<Cond>, follow: el_walk_rec::FollowPlace, body: FollowBody) -> boolean {
+  for c in conds {
+    at = number_of(body, c.at);
+    if at == null {
+      return false;
+    }
+    found = false;
+    for l in follow.levels {
+      if l.index == c.index {
+        found = l.is_written && l.written == at!;
+        break;
+      }
+    }
+    if !found {
+      return false;
+    }
+  }
+  true
+}
+
+pub fn holds_a_loop(n: ir::Node) -> boolean {
+  if n is NdLoop {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if holds_a_loop(c) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is every part of `n` run once: no `if` and no loop?
+fn runs_as_written(n: ir::Node) -> boolean {
+  if n is NdLoop || n is NdIf {
+    return false;
+  }
+  for c in el_ir::children(n) {
+    if !runs_as_written(c) {
+      return false;
+    }
+  }
+  true
+}
+
+// What running `code` does to `follow`.  `seen`: the functions looked at on the way, each with the place it
+// was handed.
+pub fn effect_of(e: el::El, f: ir::Function, code: ir::Node, follow: el_walk_rec::FollowPlace, body: FollowBody, seen: &vector<text>) -> FollowEffect {
+  out = no_effect();
+  add_effects(e, f, code, follow, body, runs_as_written(code), seen, out);
+  if !moves_nothing(out) && holds_a_loop(code) {
+    out.again = true;
+  }
+  out
+}
+
+fn add_effects(e: el::El, f: ir::Function, n: ir::Node, follow: el_walk_rec::FollowPlace, body: FollowBody, runs: boolean, seen: &vector<text>, out: FollowEffect) {
+  if out.why != "" {
+    return;
+  }
+  if !(n is NdSpan) {
+    ev = event_of(e, f, n, follow, body);
+    does = no_effect();
+    match ev.kind {
+      EV_NONE => {},
+      EV_UNKNOWN => { does.why = ev.why; },
+      EV_CALL => {
+        args = match n { NdCall { args } => args, NdCallRef { args } => args, _ => [] };
+        numbers = [for a in args { number_of(body, a) }];
+        does = callee_effect(e, ev.d, numbers, ev.handed, seen);
+        does.takes = does.takes && runs;
+        for h in ev.handed {
+          does.takes = does.takes && holds_as_written(h.conds, follow, body);
+        }
+      },
+      EV_RENEW => {
+        does.moves = true;
+        does.ends = true;
+        does.takes = runs && holds_as_written(ev.conds, follow, body);
+        does.shifts = 1;
+        does.renew = true;
+      },
+      _ => {
+        does.moves = true;
+        does.shifts = 1;
+        does.insert = ev.kind == EV_INSERT;
+        does.reverse = ev.kind == EV_REVERSE;
+        does.remove = ev.kind == EV_REMOVE;
+        if does.remove {
+          does.ends = true;
+          at = match n { NdCall { args } => if len(args) > 2 { number_of(body, args[2]!) } else { null }, _ => null };
+          level = follow.levels[ev.level]!;
+          does.takes = runs && at != null && level.is_written && level.written == at! && holds_as_written(ev.conds, follow, body);
+        }
+      }
+    }
+    join_effect(out, does);
+  }
+  for c in el_ir::children(n) {
+    add_effects(e, f, c, follow, body, runs, seen, out);
+  }
+}
+
+// How many parameters of `def` the program wrote: the ones in front of a closure's record and the buffers its
+// answer needs.
+pub fn written_params(def: ir::Definition) -> integer {
+  for a in def.attributes {
+    if a.hidden || a.name == "__closure" {
+      return a#index;
+    }
+  }
+  len(def.attributes)
+}
+
+fn stopped(why: text) -> FollowEffect {
+  FollowEffect { why: why }
+}
+
+pub fn callee_effect(e: el::El, d: integer, numbers: vector<integer?>, handed: vector<Handed>, seen: &vector<text>) -> FollowEffect {
+  def = el::def(e, d);
+  params = el_walk_places::fn_arguments(def.variables);
+  out = no_effect();
+  facts = FollowBody { names: [], targets: [], captures: [], held: -1, numbers: [] };
+  read = false;
+  for h in handed {
+    under = h.below;
+    for l in 0..len(under.levels) {
+      if under.levels[l]!.index >= 0 {
+        under.levels[l]!.index = 65534 - l;
+      }
+    }
+    key = "{d} {h.param} {under.steps} {under.levels}";
+    if seen.contains(key) {
+      // Reached before: what it moves counts, and may be made once more.
+      out.again = true;
+      continue;
+    }
+    seen += [key];
+    if !read {
+      read = true;
+      facts = body_facts(e, def.variables, body_of(e, d));
+      for p in params {
+        k = numbers[p#index];
+        if p#index < len(numbers) && k != null {
+          facts.numbers += [KnownNumber { v: p, n: k! }];
+        }
+      }
+    }
+    join_effect(out, effect_of(e, def.variables, body_of(e, d), under, facts, seen));
+    if out.why != "" {
+      return out;
+    }
+  }
+  if !out.moves {
+    return out;
+  }
+  if el_walk_effects::is_def_done(e, d) {
+    return stopped("a function of a finished file");
+  }
+  answer = returned_type(e, d);
+  if def.returned_ref || (el_types::base(answer) is TyIterator) {
+    return stopped("a function that answers a place");
+  }
+  // The indices arrive behind the parameters the program wrote, each of which is the variable of its own
+  // number.
+  closure = len([for p in params if own::var_label(def.variables, p) == "__closure" { 1 }]) > 0;
+  moved = len([for i in 0..written_params(def) if (params[i] ?? -1) != i { 1 }]) > 0;
+  if len(numbers) + (if closure { 1 } else { 0 }) != len(def.attributes) || len(params) != len(def.attributes) || moved {
+    return stopped("a function called with other parameters than it has");
+  }
+  under_a_condition = len([for h in handed if len(h.conds) > 0 { 1 }]) > 0;
+  if len(handed) > 1 && under_a_condition {
+    return stopped("two ways to the list");
+  }
+  if under_a_condition && !((el_types::base(answer) is TyVoid) || el_ex_base::is_scalar(el_types::base(answer))) {
+    return stopped("a list or record answered beside a move in an element");
+  }
+  out
+}
+
+// The followed place `place` names, each index not yet in a variable standing as 65534 and below; not `valid`
+// where no element of it is read by position, or a name on the way is not known.
+pub fn follow_of(e: el::El, f: ir::Function, place: ir::Node, body: FollowBody) -> el_walk_rec::FollowPlace {
+  p = place_with_indices(e, f, place);
+  if !p.place.valid {
+    return el_walk_rec::no_follow();
+  }
+  named = past_names(p.place, body);
+  if !named.place.valid {
+    return el_walk_rec::no_follow();
+  }
+  hidden = len(named.place.steps) - len(p.place.steps);
+  nth = 0;
+  counted = false;
+  levels: vector<el_walk_rec::FollowLevel> = [];
+  for s in named.place.steps {
+    if s.kind != el_walk_places::STEP_ELEMENT {
+      continue;
+    }
+    // An element a name was bound to: the name keeps it.
+    if s#index < hidden || nth >= len(p.at) {
+      return el_walk_rec::no_follow();
+    }
+    at = p.at[nth]!;
+    nth += 1;
+    if at.by_index {
+      counted = true;
+      wrote = match at.keys[0]! { NdInt { n } => n, _ => null };
+      levels += [el_walk_rec::FollowLevel { pos: s#index, index: 65534 - len(levels), keys: [], is_written: wrote != null, written: wrote ?? 0 }];
+    } else {
+      levels += [el_walk_rec::FollowLevel { pos: s#index, index: -1, keys: at.keys, is_written: false, written: 0 }];
+    }
+  }
+  if !counted {
+    return el_walk_rec::no_follow();
+  }
+  last = levels[len(levels) - 1]!.pos;
+  el_walk_rec::FollowPlace { valid: true, root: named.place.root, steps: named.place.steps[0..last + 1], levels: levels }
+}
+
+// What finding `place` does to the elements it has already read: a later index or key of it may move an earlier
+// one's.
+pub fn effect_of_indices(e: el::El, f: ir::Function, place: ir::Node, body: FollowBody) -> FollowEffect {
+  out = no_effect();
+  p = place_with_indices(e, f, place);
+  if !p.place.valid {
+    return out;
+  }
+  for at in p.at {
+    if at#index == 0 || all_simple(at.keys) {
+      continue;
+    }
+    follow = follow_of(e, f, at.list, body);
+    if !follow.valid {
+      continue;
+    }
+    for x in at.keys {
+      seen: vector<text> = [];
+      join_effect(out, effect_of(e, f, x, follow, body, seen));
+      if out.why != "" {
+        return out;
+      }
+    }
+  }
+  out
+}
