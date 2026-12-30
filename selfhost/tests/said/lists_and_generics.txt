@@ -26,6 +26,9 @@ fn main() { println("{f(Stack { items: [] })}"); }
 Warning[never-read]: Parameter s is never read at a_generic_call_of_a_literal_without_a_type.loft:2:34
 Error: `Stack { … }` cannot tell what T is — no field value names it; give the binding its type, `x: Stack<integer> = Stack { … }` at a_generic_call_of_a_literal_without_a_type.loft:3:25
 Error: `f` cannot tell what T is — no argument's type names it (a `null`, or a lambda that answers only `null`, names none) at a_generic_call_of_a_literal_without_a_type.loft:3:46
+--- or
+Warning[never-read]: Parameter s is never read at a_generic_call_of_a_literal_without_a_type.loft:2:34
+Error: `Stack { … }` cannot tell what T is — no field value names it; give the binding its type, `x: Stack<integer> = Stack { … }` at a_generic_call_of_a_literal_without_a_type.loft:3:25
 === a_comprehension_takes_no_item_behind_it
 fn main() { v = [1,2]; w = [for x in v { x + 1 }, 5]; println("{w}"); }
 --- check 3

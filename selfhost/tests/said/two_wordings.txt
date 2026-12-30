@@ -819,8 +819,8 @@ fn something(a: integer) {}
 Error: Expect type definitions to be in camel case style at incorrect_name.loft:1:16
 Error: Cannot redefine 'something' (already defined at incorrect_name.loft:1:16) at incorrect_name.loft:2:27
 --- or
+Error: Expect type definitions to be in camel case style at incorrect_name.loft:1:16
 Warning[never-read]: Parameter a is never read at incorrect_name.loft:2:27
-Error: Expect type definitions to be in camel case style at incorrect_name.loft:1:1
 === interface_op_sugar_is_refused_naming_the_operator_member
 interface Rankable { op >= (self: Self, other: Self) -> boolean }
 fn test() {}
