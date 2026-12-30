@@ -1,0 +1,9 @@
+enum N { Leaf { v: integer }, Pair { items: vector<integer>, w: integer }, Wrap { inner: vector<N> } }
+struct X { code: N, k: integer }
+fn show(n: N) -> text { match n { Leaf { v } => "L{v}", Pair { items, w } => "P{items}{w}", Wrap { inner } => "W({show(inner[0]!)})", _ => "-" } }
+fn arms(c: N, k: integer) -> N { match c { Wrap { inner } => Wrap { inner: [arms(inner[0]!, k)] }, _ => c } }
+fn staged(c: N, k: integer) -> N { if k > 5 { return Leaf { v: k }; } arms(c, k) }
+fn source(c: N, k: integer) -> N { if k < 0 { return c; } staged(c, k) }
+fn use_it(x: X, k: integer, f: boolean) -> text { s = if f { x.code } else { source(x.code, k) }; q = Pair { items: [8, 9], w: 1 }; "{show(s)}{show(q)}{show(x.code)}" }
+fn main() { for k in [-1, 2, 7] { for f in [true, false] { for c in [Leaf { v: 3 }, Pair { items: [1, 2], w: 4 }, Wrap { inner: [Pair { items: [5], w: 6 }] }] {
+  x = X { code: c, k: k }; print("{use_it(x, k, f)} "); } } } println(""); }

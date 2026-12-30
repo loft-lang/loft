@@ -1,0 +1,15 @@
+enum N { Leaf { v: integer }, Span { inner: vector<N>, w: integer }, Last { w: integer, kids: vector<N> }, Pair { items: vector<integer>, w: integer } }
+fn show(n: N) -> text { match n { Leaf { v } => "L{v}", Span { inner, w } => "S{w}({show(inner[0]!)})", Pair { items, w } => "P{items}{w}", Last { w, kids } => "K{w}({show(kids[0]!)})", _ => "-" } }
+fn use_it(k: integer, d: integer) -> integer {  s = Pair { items: [k, 4], w: 6 }; r = f1(s, k, d - 1); t = Pair { items: [7, 8, 9], w: 5 }; e = "{show(s)}{show(r)}{show(t)}"; len(e) }
+fn main() { for k in 0..7 {
+  s = Pair { items: [k, 4], w: 6 }; r = f0(s, k, 5); t = Pair { items: [7, 8, 9], w: 5 }; r2 = f1(t, k + 1, 4);
+  u = Span { inner: [Pair { items: [k], w: 1 }], w: k }; r3 = f2(u, k, 5); x = Leaf { v: 90 + k };
+  println("{show(s)} {show(r)} {show(t)} {show(r2)} {show(u)} {show(r3)} {show(x)} {use_it(k, 3)}"); } }
+struct G { n: N, k: integer }
+fn lent(p: N, k: integer) -> G? {  G { n: p, k: k } }
+fn f2(p: N, k: integer, d: integer) -> N {   Last { w: k, kids: [p] } }
+fn f4(p: N, k: integer, d: integer) -> N? {   l = Leaf { v: k };  f5(p, k, d - 1)  }
+fn f0(p: N, k: integer, d: integer) -> N {   return Last { w: k, kids: [p] };  (f4(p, k, d - 1) ?? p) }
+fn f5(p: N, k: integer, d: integer) -> N { return p;  l = Leaf { v: k };  h = lent(p, k); return f3(h!.n, k, d - 1);   p }
+fn f1(p: N, k: integer, d: integer) -> N {   Last { w: k, kids: [f3(p, k, d - 1)] } }
+fn f3(p: N, k: integer, d: integer) -> N {     h = lent(p, k); return (f4(h!.n, k, d - 1) ?? Leaf { v: 40 });  g = lent(p, k) ?? G { n: Leaf { v: 41 }, k: 1 }; f0(g.n, k, d - 1) }

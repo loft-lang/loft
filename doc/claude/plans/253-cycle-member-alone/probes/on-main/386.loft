@@ -1,0 +1,15 @@
+enum N { Leaf { v: integer }, Span { inner: vector<N>, w: integer }, Last { w: integer, kids: vector<N> }, Pair { items: vector<integer>, w: integer } }
+fn show(n: N) -> text { match n { Leaf { v } => "L{v}", Span { inner, w } => "S{w}({show(inner[0]!)})", Pair { items, w } => "P{items}{w}", Last { w, kids } => "K{w}({show(kids[0]!)})", _ => "-" } }
+fn use_it(k: integer, d: integer) -> integer { if d <= 0 { return 0; } s = Pair { items: [k, 4], w: 6 }; r = f1(s, k, d - 1); t = Pair { items: [7, 8, 9], w: 5 }; e = "{show(s)}{show(r)}{show(t)}"; len(e) }
+fn main() { for k in 0..7 {
+  s = Pair { items: [k, 4], w: 6 }; r = f0(s, k, 5); t = Pair { items: [7, 8, 9], w: 5 }; r2 = f1(t, k + 1, 4);
+  u = Span { inner: [Pair { items: [k], w: 1 }], w: k }; r3 = f2(u, k, 5); x = Leaf { v: 90 + k };
+  println("{show(s)} {show(r)} {show(t)} {show(r2)} {show(u)} {show(r3)} {show(x)} {use_it(k, 3)}"); } }
+struct G { n: N, k: integer }
+fn lent(p: N, k: integer) -> G? { if k == 6 { return null; } G { n: p, k: k } }
+fn f2(p: N, k: integer, d: integer) -> N { if d <= 0 { return Last { w: d, kids: [Leaf { v: d }] }; } if k < 5 { w = f0(p, k, d - 1); q = Pair { items: [8, k], w: 3 }; if show(q) != "" && k != 2 { return w; } } if k == 4 { return p; } if k > 3 { (f4(p, k, d - 1) ?? p) } else { Last { w: k, kids: [f1(p, k, d - 1)] } } }
+fn f1(p: N, k: integer, d: integer) -> N { if d <= 0 { return Leaf { v: d }; } if k == 4 { return Last { w: k, kids: [p] }; } if k == 2 { return f1(p, k + 1, d - 1); } g = lent(p, k) ?? G { n: Leaf { v: 41 }, k: 1 }; (f5(g.n, k, d - 1) ?? Leaf { v: 40 }) }
+fn f3(p: N, k: integer, d: integer) -> N? { if d <= 0 { return p; } if k == 3 { return p; } if k == 1 { return null; } h = lent(p, k); if h != null && k > 3 { return f2(h!.n, k, d - 1); } Last { w: k, kids: if k > 3 { [p, p] } else { [f0(p, k, d - 1)] } } }
+fn f0(p: N, k: integer, d: integer) -> N { if d <= 0 { return Last { w: d, kids: [Leaf { v: d }] }; } h = lent(p, k); if h != null && k > 3 { return h!.n; } p }
+fn f4(p: N, k: integer, d: integer) -> N? { if d <= 0 { return p; } h = lent(p, k); if h != null && k > 3 { return h!.n; } l = Leaf { v: k }; if k == 2 { w = f0(l, k, d - 1); q = Pair { items: [8, k], w: 3 }; if show(q) != "" && k != 2 { return w; } } f0(p, k, d - 1) }
+fn f5(p: N, k: integer, d: integer) -> N? { if d <= 0 { return Leaf { v: d }; } l = Leaf { v: k }; if k == 2 { wn = f3(l, k, d - 1); if wn != null { q = Pair { items: [8, k], w: 3 }; if show(q) != "" { return wn!; } } } if k == 2 { return Last { w: k, kids: if k > 3 { [p, p] } else { [(f3(p, k, d - 1) ?? Leaf { v: 40 })] } }; } h = lent(p, k); if h != null && k > 3 { return (f3(h!.n, k, d - 1) ?? Leaf { v: 40 }); } if k > 3 { f0(p, k, d - 1) } else { Last { w: k, kids: [f1(p, k, d - 1)] } } }
