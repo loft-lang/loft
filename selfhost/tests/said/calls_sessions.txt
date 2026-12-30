@@ -1,0 +1,434 @@
+=== complete_statements_are_complete
+--- typed
+x = 1
+fn dbl(x: integer) -> integer { x + x }
+dbl(21)
+struct Pair { a: integer, b: integer }
+"a string"
+p = Pair { a: 4, b: 5 }
+p.a
+[1, 2, 3]
+if x > 3 { 1 } else { 2 }
+x
+--- loft 0 repl
+42
+a string
+4
+[1,2,3]
+2
+1
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== open_constructs_need_more
+--- typed
+fn dbl(x: integer) -> integer {
+x + x
+}
+dbl(
+21)
+[1, 2,
+3]
+struct Pair {
+a: integer }
+Pair { a: 3 }.a
+--- loft 0 repl
+42
+[1,2,3]
+3
+loft REPL — :help for commands, :quit to exit
+loft> ..... > ..... > loft> ..... > loft> ..... > loft> ..... > loft> loft> 
+=== trailing_operator_needs_more
+--- typed
+x = 1 +
+2
+x
+x *
+4
+struct Pair { a: integer }
+p = Pair { a: 8 }
+p.
+a
+1 <
+2
+[1,
+2]
+--- loft 0 repl
+3
+12
+8
+true
+[1,2]
+loft REPL — :help for commands, :quit to exit
+loft> ..... > loft> loft> ..... > loft> loft> loft> ..... > loft> ..... > loft> ..... > loft> 
+=== unterminated_string_needs_more
+--- typed
+x = "unterminated
+and more"
+x
+"a\"b"
+"a\"b
+c"
+--- loft 0 repl
+a"b
+loft REPL — :help for commands, :quit to exit
+loft> ..... > Fatal: String not correctly terminated at <repl>:1:18
+loft> Error: Unknown variable 'x' at <repl>:1:1
+loft> loft> ..... > Fatal: String not correctly terminated at <repl>:1:6
+loft> 
+=== line_comment_does_not_confuse_brackets
+--- typed
+fn f() -> integer { // }
+3 }
+f()
+x = 1 // a note
+x
+--- loft 0 repl
+3
+1
+loft REPL — :help for commands, :quit to exit
+loft> ..... > loft> loft> loft> loft> 
+=== what_holds_no_code_keeps_no_statement_open
+--- typed
+c = '('
+c
+c = '"'
+c
+x = `a ( b`
+x
+y = 1 // a ( [ "
+y
+x = "a {{ b"
+x
+x = `a
+b`
+x
+--- loft 0 repl
+(
+"
+a ( b
+1
+a { b
+a
+b
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> ..... > loft> loft> 
+=== top_level_definitions_register_and_later_ones_see_them
+--- typed
+struct ReplPair { a: integer, b: integer }
+ReplPair { a: 1, b: 2 }
+fn px(p: ReplPair) -> integer { p.a + p.b }
+px(ReplPair { a: 3, b: 4 })
+:fns
+1 + 2
+--- loft 0 repl
+{a:1,b:2}
+7
+px -> integer
+3
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> 
+=== parse_error_rolls_back
+--- typed
+struct Bad { ??? }
+struct Bad { a: integer }
+Bad { a: 6 }.a
+1 2 3
+x = 5
+x +
+y = 2
+x
+:vars
+--- loft 0 repl
+6
+5
+x = 5
+loft REPL — :help for commands, :quit to exit
+loft> Error: Expect attribute at <repl>:1:16
+Error: Syntax error: unexpected '??' at <repl>:1:16
+loft> loft> loft> Error: Expect token ; at <repl>:1:4
+loft> loft> ..... > Error: Unknown variable 'y' at <repl>:2:1
+Error: Cannot assign to attribute on type 'OpAddInt' at <repl>:2:6
+loft> loft> loft> 
+=== every_value_is_kept_for_the_next_input_and_reads_as_it_was_written
+--- typed
+struct P { x: integer, y: integer }
+struct Line { a: P, b: P, tag: text }
+struct Bag { items: vector<P>, name: text }
+struct Big { id: integer, note: text }
+enum Shape { Circle { radius: float }, Rect { width: float, height: float }, Tagged { name: text } }
+v = [1, 2, 3, 4, 5]
+w = [9000000000, -9000000001, 0]
+p = P { x: 7, y: 9 }
+l = Line { a: P{x:1,y:2}, b: P{x:3,y:4}, tag: "seg" }
+q = [P{x:1,y:2}, P{x:3,y:4}, P{x:5,y:6}]
+g = Bag { items: [P{x:1,y:2}, P{x:3,y:4}], name: "sack" }
+b = Big { id: 1, note: "a\"b\nc\\d \u{2603}" }
+k = Big { id: 2, note: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }
+t = ["", "one", "two \u{2603}"]
+s1 = Circle { radius: 1.5 }
+s2 = Rect { width: 3.0, height: 4.0 }
+s3 = Tagged { name: "a\"b \u{2603}" }
+n = 42
+m = -9000000001
+f = 0.1
+f2 = 1.0 / 3.0
+o = true
+c = 'q'
+u = "hi"
+v
+w
+p
+l
+q
+g
+b
+k
+t
+s1
+s2
+s3
+n
+m
+f
+f2
+o
+c
+u
+v[0] = 99
+v
+x = 1.5
+x
+:vars
+--- loft 0 repl
+[1,2,3,4,5]
+[9000000000,-9000000001,0]
+{x:7,y:9}
+{a:{x:1,y:2},b:{x:3,y:4},tag:"seg"}
+[{x:1,y:2},{x:3,y:4},{x:5,y:6}]
+{items:[{x:1,y:2},{x:3,y:4}],name:"sack"}
+{id:1,note:"a"b
+c\d ☃"}
+{id:2,note:"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}
+["","one","two ☃"]
+Circle {radius:1.5}
+Rect {width:3,height:4}
+Tagged {name:"a"b ☃"}
+42
+-9000000001
+0.1
+0.3333333333333333
+true
+q
+hi
+[99,2,3,4,5]
+1.5
+v = [99,2,3,4,5]
+w = [9000000000,-9000000001,0]
+p = {x:7,y:9}
+l = {a:{x:1,y:2},b:{x:3,y:4},tag:"seg"}
+q = [{x:1,y:2},{x:3,y:4},{x:5,y:6}]
+g = {items:[{x:1,y:2},{x:3,y:4}],name:"sack"}
+b = {id:1,note:"a"b
+c\d ☃"}
+k = {id:2,note:"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}
+t = ["","one","two ☃"]
+s1 = Circle {radius:1.5}
+s2 = Rect {width:3,height:4}
+s3 = Tagged {name:"a"b ☃"}
+n = 42
+m = -9000000001
+f = 0.1
+f2 = 0.3333333333333333
+o = true
+c = q
+u = hi
+x = 1.5
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== a_value_answered_as_its_enum_is_kept_and_reads_back
+--- typed
+struct P { x: integer, y: integer }
+struct Line { a: P, b: P, tag: text }
+struct Bag { items: vector<P>, name: text }
+struct Big { id: integer, note: text }
+enum Shape { Circle { radius: float }, Rect { width: float, height: float }, Tagged { name: text } }
+fn mk(r: float) -> Shape { println("made"); Circle { radius: r } }
+s = mk(2.5)
+s
+s
+s = mk(4.0)
+s
+enum Hue { Red, Green }
+h = Hue.Green
+h
+h == Green
+--- loft 0 repl
+made
+Circle {radius:2.5}
+Circle {radius:2.5}
+made
+Circle {radius:4}
+Green
+true
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== a_faulting_bind_keeps_nothing
+--- typed
+v = [1, 2, 3]
+w = v
+v[0] = 99
+w[0]
+a = assert(false, "boom")
+z = v[2]! / 0
+z
+v
+:reset
+v
+v = 3
+v
+--- loft 0 repl
+1
+null
+[99,2,3]
+3
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> Error: `a = …` binds nothing: the right-hand side answers no value at <repl>:1:5
+loft> loft> loft> loft> session reset.
+loft> Error: Unknown variable 'v' at <repl>:1:1
+loft> loft> loft> 
+=== a_variable_that_is_bound_again_and_again
+--- typed
+n = 0
+t = ""
+v: vector<integer> = []
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n = n + 1
+t = "{t}{n % 10}"
+v += [n]
+n
+t
+len(v)
+v[39]
+--- loft 0 repl
+40
+1234567890123456789012345678901234567890
+40
+40
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
