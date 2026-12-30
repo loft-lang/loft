@@ -4830,6 +4830,71 @@ use a separate collection or add after the loop"
         }
     }
 
+    /// @FR-N-Decl — an assignment's TARGET is a PLACE, not a value read, so a flow
+    /// narrowing has nothing to say about it: the proof describes what the slot currently
+    /// HOLDS and it dies at this write (`parse_assign_op_inner` drops it once the store is
+    /// built).  The target was parsed as an expression, which peels a proven-non-null
+    /// variable to its base — so a declared `τ?` slot answered `τ`, and writing a `τ?` into
+    /// its own declared type was reported as a nullable reaching a non-null slot.  Restoring
+    /// just the marker keeps the deps and the reference spelling the read derived.
+    pub(super) fn declared_face(
+        &self,
+        to: &Value,
+        f_type: &Type,
+        parent_tp: &Type,
+    ) -> Option<Type> {
+        match to.unspan() {
+            Value::Var(v_nr)
+                if self.vars.exists(*v_nr)
+                    && self.narrowed_non_null.contains(v_nr)
+                    && matches!(self.vars.tp(*v_nr), Type::Optional(_))
+                    && !matches!(f_type, Type::Optional(_)) =>
+            {
+                Some(Type::Optional(Box::new(f_type.clone())))
+            }
+            // The same through a link (`@FR-B-Ref-Write`): `s = null` inside `if s != null` writes
+            // the `S?` that `s: &S?` names.
+            Value::Var(v_nr)
+                if self.vars.exists(*v_nr)
+                    && self.narrowed_non_null.contains(v_nr)
+                    && !crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_DECLARED_FACE"))
+                    && matches!(self.vars.tp(*v_nr).base(), Type::RefVar(d) if d.is_optional())
+                    && matches!(f_type.base(), Type::RefVar(n) if !n.is_optional()) =>
+            {
+                match f_type.base() {
+                    Type::RefVar(n) => Some(Type::RefVar(Box::new(Type::optional((**n).clone())))),
+                    _ => None,
+                }
+            }
+            // A keyed ELEMENT place answers the element's own type, never the receiver's `?`.
+            // `@FR-N-Domain` gives a keyed READ through an absent collection `τ?`,
+            // and that `?` describes the READ: `(Col-Insert-Absent)` makes the WRITE total — an
+            // absent keyed destination is materialised by the write itself, which
+            // is what makes the bare `h[k] = v` and the discharged `h?[k] = v` agree.  Carried
+            // into the place, the receiver's `?` left the target unrecognised as one and the
+            // write lowered to a READ, losing it in silence.
+            Value::Call(d_nr, _)
+                if self.data.def(*d_nr).name() == "OpGetRecord"
+                    && matches!(f_type, Type::Optional(_)) =>
+            {
+                Some(f_type.base().clone())
+            }
+            // The same for a VECTOR element place and for a field reached through one: the `?`
+            // an untrusted index puts on the READ (`@FR-N-Domain`, @C80 — an overrun reads null)
+            // says nothing about the SLOT, whose type is what the collection or the record
+            // declares.  Carried into the place it made the target `τ?`, so `@FR-N-Store` was
+            // never asked: `v[i] = x as integer?` stored the null with no warning, and a narrow
+            // `v[i] = 300 as u8?` stored the default `0` where `v[0] = …` is refused — the
+            // check hung on how the index was SPELLED.
+            _ if matches!(f_type, Type::Optional(_))
+                && self.element_slot_is_non_null(to, parent_tp) =>
+            {
+                Some(f_type.base().clone())
+            }
+            _ => None,
+        }
+    }
+
     /// Apply the operator `op` to an already-parsed LHS and parse the RHS, then rewrite
     /// `code` into the assignment IR.  Returns `Type::Void`.
     // threads LHS context (to, f_type, parent_tp, var_nr) alongside op and &mut self
@@ -5611,7 +5676,7 @@ use a separate collection or add after the loop"
         });
         let right_at = *self.lexer.peek_pos();
         let mut place = to.clone();
-        let before = self.value_before_place(op, f_type, &mut place, &right_at);
+        let before = self.value_before_place(op, f_type, &parent_tp, &mut place, &right_at);
         let made_before = before.as_ref().map(|(name, steps)| (steps.len(), *name));
         let to = &place;
         let tp = self.parse_assign_op_body(code, op, f_type, to, parent_tp, var_nr, skip_validate);
@@ -5694,63 +5759,7 @@ use a separate collection or add after the loop"
                 return Type::Void;
             }
         }
-        // @FR-N-Decl — an assignment's TARGET is a PLACE, not a value read, so a flow
-        // narrowing has nothing to say about it: the proof describes what the slot currently
-        // HOLDS and it dies at this write (`parse_assign_op_inner` drops it once the store is
-        // built).  The target was parsed as an expression, which peels a proven-non-null
-        // variable to its base — so a declared `τ?` slot answered `τ`, and writing a `τ?` into
-        // its own declared type was reported as a nullable reaching a non-null slot.  Restoring
-        // just the marker keeps the deps and the reference spelling the read derived.
-        let declared_face = match to.unspan() {
-            Value::Var(v_nr)
-                if self.vars.exists(*v_nr)
-                    && self.narrowed_non_null.contains(v_nr)
-                    && matches!(self.vars.tp(*v_nr), Type::Optional(_))
-                    && !matches!(f_type, Type::Optional(_)) =>
-            {
-                Some(Type::Optional(Box::new(f_type.clone())))
-            }
-            // The same through a link (`@FR-B-Ref-Write`): `s = null` inside `if s != null` writes
-            // the `S?` that `s: &S?` names.
-            Value::Var(v_nr)
-                if self.vars.exists(*v_nr)
-                    && self.narrowed_non_null.contains(v_nr)
-                    && !crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_DECLARED_FACE"))
-                    && matches!(self.vars.tp(*v_nr).base(), Type::RefVar(d) if d.is_optional())
-                    && matches!(f_type.base(), Type::RefVar(n) if !n.is_optional()) =>
-            {
-                match f_type.base() {
-                    Type::RefVar(n) => Some(Type::RefVar(Box::new(Type::optional((**n).clone())))),
-                    _ => None,
-                }
-            }
-            // A keyed ELEMENT place answers the element's own type, never the receiver's `?`.
-            // `@FR-N-Domain` gives a keyed READ through an absent collection `τ?`,
-            // and that `?` describes the READ: `(Col-Insert-Absent)` makes the WRITE total — an
-            // absent keyed destination is materialised by the write itself, which
-            // is what makes the bare `h[k] = v` and the discharged `h?[k] = v` agree.  Carried
-            // into the place, the receiver's `?` left the target unrecognised as one and the
-            // write lowered to a READ, losing it in silence.
-            Value::Call(d_nr, _)
-                if self.data.def(*d_nr).name() == "OpGetRecord"
-                    && matches!(f_type, Type::Optional(_)) =>
-            {
-                Some(f_type.base().clone())
-            }
-            // The same for a VECTOR element place and for a field reached through one: the `?`
-            // an untrusted index puts on the READ (`@FR-N-Domain`, @C80 — an overrun reads null)
-            // says nothing about the SLOT, whose type is what the collection or the record
-            // declares.  Carried into the place it made the target `τ?`, so `@FR-N-Store` was
-            // never asked: `v[i] = x as integer?` stored the null with no warning, and a narrow
-            // `v[i] = 300 as u8?` stored the default `0` where `v[0] = …` is refused — the
-            // check hung on how the index was SPELLED.
-            _ if matches!(f_type, Type::Optional(_))
-                && self.element_slot_is_non_null(to, &parent_tp) =>
-            {
-                Some(f_type.base().clone())
-            }
-            _ => None,
-        };
+        let declared_face = self.declared_face(to, f_type, &parent_tp);
         let f_type = declared_face.as_ref().unwrap_or(f_type);
         let group_parent = parent_tp.clone();
         let group_to = to.clone();

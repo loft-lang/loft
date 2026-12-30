@@ -1,6 +1,7 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+use super::left_values::IN_JOIN;
 use super::{
     AmpHead, Data, IntegerSpec, Level, OPERATORS, Parser, Position, Type, VOID_LEFT_OPERATORS,
     Value, diagnostic_format, rename, to_default, v_block, v_if, v_set,
@@ -7929,8 +7930,10 @@ impl Parser {
             let wide = self.wide_operand_expected(ctp);
             let outer_expected = wide.map(|w| std::mem::replace(&mut self.expected, w));
             let rhs_bracket = self.lexer.peek_token("[");
+            let around = self.stands_in(IN_JOIN);
             let mut second_type =
                 self.parse_operators(var_tp, &mut second_code, parent_tp, precedence + 1);
+            self.stands_again(around);
             if let Some(e) = outer_expected {
                 self.expected = e;
             }
@@ -8324,8 +8327,10 @@ impl Parser {
             let rhs_at = *self.lexer.peek_pos();
             let outer_cmp =
                 (operator == "<=>").then(|| self.cmp_rhs_at.replace((rhs_at.line, rhs_at.pos)));
+            let around = self.stands_in(IN_JOIN);
             let second_type =
                 self.parse_operators(var_tp, &mut second_code, parent_tp, rhs_precedence);
+            self.stands_again(around);
             if let Some(o) = outer_cmp {
                 self.cmp_rhs_at = o;
             }

@@ -1689,6 +1689,15 @@ impl Parser {
                 break;
             }
         }
+        for (value, call) in std::mem::take(&mut self.may_leave) {
+            let callee = self.data.def_nr(&call.callee);
+            if callee != u32::MAX
+                && call.arg < self.data.attributes(callee)
+                && breaks(&self.data, callee, &self.data.attr_name(callee, call.arg))
+            {
+                *self.left_values.entry(value).or_default() |= call.stands;
+            }
+        }
     }
 
     pub(super) fn reserve_late_return_buffers(&mut self) {

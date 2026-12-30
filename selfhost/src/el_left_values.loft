@@ -18,6 +18,7 @@ use el_types;
 use el_vars;
 use el_length;
 use el_ex_assign;
+use el_ex_null;
 
 // The name an own value is held under: what tells its bind from the statement it came out of.
 const HELD = "value";
@@ -111,13 +112,34 @@ fn leaves(e: el::El, n: integer, looped: boolean, own: vector<text>) -> boolean 
     SVarAttr { var, attr } => if (attr == "break" || attr == "continue") && !own.contains(var) { return true; },
     SLambda => { return false; },
     SFn => { return false; },
-    SFor { binds } => { inside = true; names += binds; },
-    SComprehension { binds } => { inside = true; names += binds; },
+    SFor { binds, source } => { inside = true; names += binds + [walked(e, source)]; },
+    SComprehension { binds, source } => { inside = true; names += binds + [walked(e, source)]; },
+    SCall => if breaks_out(e, n, own) { return true; },
+    SMember { call } => if call && breaks_out(e, n, own) { return true; },
     SWhile => { inside = true; },
     _ => {}
   }
   for c in el_length::children_in(e.p, n) {
     if leaves(e, c, inside, names) {
+      return true;
+    }
+  }
+  false
+}
+
+// The cursor a loop walks, by name; "" where it walks anything else.
+fn walked(e: el::El, source: integer) -> text {
+  match e.p.nodes[source] { SName { name, member } => if member == "" { name } else { "" }, _ => "" }
+}
+
+// `@FR-I-Break` — does the call `n` end a loop by its cursor, other than the loops over `own`?
+fn breaks_out(e: el::El, n: integer, own: vector<text>) -> boolean {
+  if len(e.breaking_calls) == 0 {
+    return false;
+  }
+  at = el_ex_null::node_start(e, n);
+  for c in e.breaking_calls {
+    if c.at == at && c.source == e.source && !own.contains(c.cursor) {
       return true;
     }
   }

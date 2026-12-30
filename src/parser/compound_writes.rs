@@ -11,6 +11,7 @@
 //! what those answer.
 //! Part of assignment (`@F15`).
 
+use super::left_values::Exits;
 use super::{Level, Parser, Value, diagnostic_format};
 use crate::data::{Data, Type, v_set};
 use crate::database::Stores;
@@ -43,17 +44,17 @@ pub(crate) struct OpenAssign {
     to: Option<(Value, Path)>,
     side: Side,
     written: bool,
-    /// The loop the assignment stands in, and whether its right side can leave it
+    /// The loop the assignment stands in, and where its right side can leave it
     /// (`left_values`).
     in_loop: u16,
-    left: bool,
+    pub(super) exits: Exits,
 }
 
 impl OpenAssign {
-    /// `@FR-E-Asgn` — an exit in the right side ends the `ended` loops, or the whole function
-    /// (`None`): an assignment that stands in one of them is left.
-    pub(super) fn leave(&mut self, context: u32, ended: Option<&[u16]>) {
-        self.left |= self.context == context && ended.is_none_or(|l| l.contains(&self.in_loop));
+    /// `@FR-E-Asgn` — does an exit in the right side leave this assignment?  It ends the `ended`
+    /// loops, or the whole function (`None`).
+    pub(super) fn is_left(&self, context: u32, ended: Option<&[u16]>) -> bool {
+        self.context == context && ended.is_none_or(|l| l.contains(&self.in_loop))
     }
 }
 
@@ -239,7 +240,7 @@ impl Parser {
             },
             written: false,
             in_loop: self.vars.current_loop,
-            left: false,
+            exits: Exits::default(),
         });
     }
 
@@ -275,8 +276,8 @@ impl Parser {
         let Some(open) = self.open_assigns.pop() else {
             return;
         };
-        if open.left && self.first_pass {
-            self.left_values.insert((open.context, at.line, at.pos));
+        if self.first_pass {
+            self.keep_exits((open.context, at.line, at.pos), open.exits);
         }
         let Some((_, (root, steps))) = open.to else {
             return;

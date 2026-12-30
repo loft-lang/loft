@@ -1,0 +1,70 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A BLOCK THAT OPENS WITH A DECLARATION IS NO RECORD (`@FR-E-Record`).  Where a record is
+// expected, `{ name: value, … }` is one without its type's name.  `{ name: Type = value; … }`
+// starts as that does, yet it declares a local: it is a block, whose last value is the answer.
+//
+// Values hand-computed: the block of a type T counts or reads what its local holds.
+//
+// Axes it MOVES: the declared type (a record, a list, a list of lists, a tuple with a nullable
+//   list, a function, a hash), the target (a local, a field, an element), and the records beside
+//   it (one field, two, a value that compares, indexes or calls).
+//
+// @falsified-at: 0a1dcdde8 — `test_a_declaration_opens_a_block` does not compile: "Unknown field
+//   P.t", "Expect token }", interpret and native.
+// CHANNEL: the asserts, and that the file compiles.
+// ARMED: no instrument.
+// WITNESS: each message prints the records.
+// HOLDS: `test_a_record_without_its_name`.
+
+struct P { a: integer, b: integer }
+struct Q { p: P }
+struct R { k: integer, b: integer }
+struct F { on: boolean }
+
+#test
+fn test_a_declaration_opens_a_block() {
+  l = P { a: 0, b: 0 };
+  q = Q { p: l };
+  w = [l];
+  s = "";
+  l = { t: P = P { a: 1, b: 2 }; t };
+  s += "{l}";
+  l = { v: vector<integer> = [1, 2]; P { a: len(v), b: v[1] } };
+  s += "{l}";
+  l = { vv: vector<vector<integer>> = [[1], [4]]; P { a: len(vv), b: vv[1][0] } };
+  s += "{l}";
+  l = { u: (integer, vector<integer>?) = (3, [5]); P { a: u.0, b: u.1?[0]? } };
+  s += "{l}";
+  l = { f: fn(integer) -> integer = fn(i: integer) -> integer { i * 2 }; P { a: f(3), b: f(4) } };
+  s += "{l}";
+  l = { h: hash<R[k]> = [R { k: 5, b: 9 }, R { k: 6, b: 9 }]; P { a: len(h), b: h[5].b } };
+  s += "{l}";
+  q.p = { t: P = P { a: 7, b: 1 }; t };
+  w[0] = { t: P = P { a: 7, b: 2 }; t };
+  s += "{q.p}{w}";
+  assert(s == "{{a:1,b:2}}{{a:2,b:2}}{{a:2,b:4}}{{a:3,b:5}}{{a:6,b:8}}{{a:2,b:9}}{{a:7,b:1}}[{{a:7,b:2}}]", "blocks: {s}");
+}
+
+#test
+fn test_a_record_without_its_name() {
+  l = P { a: 0, b: 0 };
+  f = F { on: false };
+  k = [1, 2];
+  s = "";
+  l = { a: 1, b: 2 };
+  s += "{l}";
+  l = { b: if l.a == 1 { 3 } else { 4 } };
+  s += "{l}";
+  l = { a: k[0] + k[1], b: len(k) };
+  s += "{l}";
+  f = { on: l.a == 3 };
+  s += "{f}";
+  assert(s == "{{a:1,b:2}}{{a:0,b:3}}{{a:3,b:2}}{{on:true}}", "records: {s}");
+}
+
+fn main() {
+  test_a_declaration_opens_a_block();
+  test_a_record_without_its_name();
+}

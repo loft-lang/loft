@@ -799,8 +799,11 @@ pub struct Parser {
     /// for these.  Absent means the side may write what the index reads.
     pub(crate) effect_free_rhs: HashSet<(u32, u32, u32)>,
     /// `@FR-E-Asgn` — the right sides a `break`, `continue` or `return` can leave, by function and
-    /// where they start (`left_values`).
-    pub(crate) left_values: HashSet<(u32, u32, u32)>,
+    /// where they start, with what the exits stand in (`left_values`).
+    left_values: HashMap<(u32, u32, u32), left_values::Standing>,
+    /// `@FR-I-Break` — those that a call leaves if its function breaks the cursor it is handed.
+    /// `close_cursor_breaks` settles them.
+    may_leave: Vec<((u32, u32, u32), left_values::BreakingCall)>,
     /// How many steps of the assignment read last make its value ahead of the write, and the name
     /// they give it ([`Parser::value_before_place`]).
     pub(crate) steps_before: Option<(usize, u16)>,
@@ -3053,7 +3056,8 @@ impl Parser {
             earlier_views: HashMap::new(),
             update_literals: HashSet::new(),
             effect_free_rhs: HashSet::new(),
-            left_values: HashSet::new(),
+            left_values: HashMap::new(),
+            may_leave: Vec::new(),
             steps_before: None,
             demote_literals: HashMap::new(),
             demote_declined: HashSet::new(),
