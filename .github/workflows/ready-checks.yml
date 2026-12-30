@@ -363,6 +363,9 @@ jobs:
       - name: The scripts that claim an issue and list the open work
         if: always()
         run: python3 scripts/claim_test.py && python3 scripts/issue_rules_test.py
+      - name: Which switches are optimisations, and which of them changed
+        if: always()
+        run: python3 scripts/switch_kinds_test.py
       - name: The tables a pass keeps of its own cost
         if: always()
         run: python3 scripts/chain_times_test.py

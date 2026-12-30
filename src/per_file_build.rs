@@ -267,9 +267,9 @@ pub(crate) enum Stop {
     /// The C backend refused a library file's unit, saying why: the whole build answers for
     /// the program, as it would have been asked to.
     Refused(String),
-    /// A library file's process refused it: its diagnostics and its exit code, which are the
-    /// program's own answer, as in a whole build.
-    Diagnosed(String, i32),
+    /// A library file's process refused it, with these diagnostics.  It read the file by itself,
+    /// so they say nothing of the program yet: the whole build answers.
+    Diagnosed(String),
     /// Anything else, said as it is to be printed.
     Failed(String),
 }
@@ -406,7 +406,7 @@ pub(crate) fn prepare(
             &dirty,
             &before,
         ) {
-            Err(Stop::Diagnosed(why, _)) if loft::per_file::misses_library(&why) => {
+            Err(Stop::Diagnosed(why)) if loft::per_file::misses_library(&why) => {
                 if trace() {
                     eprintln!("per-file: a file names a library only the program loads");
                 }
@@ -519,7 +519,7 @@ fn build_level(
             Err(e) if job.lone => {
                 if trace() {
                     let msg = match &e {
-                        Stop::Refused(s) | Stop::Diagnosed(s, _) | Stop::Failed(s) => s.as_str(),
+                        Stop::Refused(s) | Stop::Diagnosed(s) | Stop::Failed(s) => s.as_str(),
                     };
                     let why = msg
                         .lines()
@@ -926,7 +926,7 @@ fn run_job(
         }
         let why = String::from_utf8_lossy(&ran.stderr).trim_end().to_string();
         return Err(match ran.status.code() {
-            Some(code) => Stop::Diagnosed(why, code),
+            Some(_) => Stop::Diagnosed(why),
             None => Stop::Failed(why),
         });
     }
