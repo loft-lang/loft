@@ -12,6 +12,18 @@ Merge `tuxedo-merger` before you offer.  Then run the quick checks: `scripts/ir_
 --check-ratchet`, `scripts/pr_checks.py`, and a lifetime scan of the new cells.  Strike the rows below that your offer
 cures.
 
+**Before you offer issue #3575**: `v: vector<u8> = [for i in 0..10 { i }]` is right today and would be refused.  The
+owner refuses a form only after the ways to keep it are tried, and P7-Q16 in your list of questions decides it alone.
+So put in the offer:
+
+- how many lines in the libraries, the games and the suite would be refused, each with file and line;
+- whether what loft has can prove that such a number fits: the bounds of a `for` over a constant range, and a step from
+  it (`i * 2`), as a constant `[200]` is taken for a `u8` today;
+- what the same rule says of `m += [i]` in a written loop, which is refused already.
+
+The two halves that stand apart, the value that does not fit and the fallback that is used, are wanted at once: offer
+#3517, #3518 and #3519, and the fallback, without waiting for this.  Then #3171, which stands first.
+
 | Order | Work | Done when |
 |---|---|---|
 | first, one of the oldest | **#3171**, one of the oldest, a design first: a function that answers a part of its argument hands up a copy, so a walk over a nested value costs the square of its depth. The meaning stays, the answer is the caller's own; the question is when the compiler may leave the copy out, because the caller only reads the answer and drops it. #3147 and #3165 changed that place, so measure again on the base. No run-time test and no counter may decide it, and the plain spelling is the one to make fast | on the issue: the rule in a few lines, what each side must know at compile time, two or three small programs that would break a wrong rule, and what it wins in the walk of the issue. Build it only after that is read **The design stands on the issue** and waits to be read; nothing is built. |
