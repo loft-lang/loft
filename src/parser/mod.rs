@@ -1153,6 +1153,8 @@ pub struct Parser {
     /// constraint and the versions the cache holds, so "library not found" can say which
     /// declaration was unmet instead of implying nothing is there.
     cache_unmet: std::collections::HashMap<String, String>,
+    /// The packages found and refused by their own manifest (`refuse_package`).
+    refused_packages: HashSet<String>,
     /// The `use` ids an auto-install asked the registry for and was refused — the index it
     /// decided on was fetched in that call — so the "not found" message says the registry
     /// has nothing in range rather than that it could not be asked.
@@ -3245,6 +3247,7 @@ impl Parser {
             main_file: None,
             own_lines: 0,
             cache_unmet: std::collections::HashMap::new(),
+            refused_packages: HashSet::new(),
             #[cfg(feature = "registry")]
             registry_refused: std::collections::HashSet::new(),
             auto_use_trigger_map: None,
@@ -4198,8 +4201,9 @@ impl Parser {
                     // speak alone.
                     let level_before = self.lexer.diagnostics().level();
                     let f = self.lib_path(&id);
-                    let refused = self.lexer.diagnostics().level() == Level::Fatal
-                        && level_before != Level::Fatal;
+                    let refused = self.refused_packages.contains(&id)
+                        || (self.lexer.diagnostics().level() == Level::Fatal
+                            && level_before != Level::Fatal);
                     let f_exists = file_exists(&f) || { self.lexer.page_file(&f).is_some() };
                     if f_exists && self.is_main_file(&f) {
                         // A `use` cycle through the program: its file is loaded already, as the

@@ -83,6 +83,8 @@ pub struct PerFileResult {
   pub err_code: integer,
   pub cwd: boolean,
   pub msg: text,
+  // The program's warnings are said: a whole build that follows says none (`@FR-F-Package`).
+  pub warned: boolean = false,
 }
 
 fn c_mark(tail: text) -> text {
@@ -1406,11 +1408,11 @@ fn build_held(
     return PerFileResult { status: 2, err_code: rc_cmp, cwd: false, msg: "" };
   }
   if !native_requested && len(lil_placement_rt::placed_libs_of(b_main!, file_name)) > 0 {
-    return PerFileResult { status: 1, err_code: 0, cwd: b_main!.cwd, msg: "placed library" };
+    return PerFileResult { status: 1, err_code: 0, cwd: b_main!.cwd, msg: "placed library", warned: true };
   }
   main_cwd = b_main!.cwd;
   if layouts == LAYOUTS_STUCK {
-    return PerFileResult { status: 1, err_code: 0, cwd: main_cwd, msg: "the state of a moved layout cannot be removed" };
+    return PerFileResult { status: 1, err_code: 0, cwd: main_cwd, msg: "the state of a moved layout cannot be removed", warned: true };
   }
   if layouts == LAYOUTS_MOVED {
     // This build said the program's warnings already.
@@ -1419,7 +1421,7 @@ fn build_held(
   if rc_em != 0 {
     _ = delete("{raw_main_c}.refused");
     _ = delete(raw_main_c);
-    return PerFileResult { status: 1, err_code: rc_em, cwd: main_cwd, msg: "main unit refused" };
+    return PerFileResult { status: 1, err_code: rc_em, cwd: main_cwd, msg: "main unit refused", warned: true };
   }
   c_text = file(raw_main_c).content() ?? "";
   _ = delete(raw_main_c);
@@ -1429,7 +1431,7 @@ fn build_held(
     if trace_on() {
       eprintln("per-file: splice fallback ({sp_err})");
     }
-    return PerFileResult { status: 1, err_code: 0, cwd: main_cwd, msg: sp_err };
+    return PerFileResult { status: 1, err_code: 0, cwd: main_cwd, msg: sp_err, warned: true };
   }
   out_dir = lil_test_run::parent_dir(out_c);
   if out_dir != "" {
