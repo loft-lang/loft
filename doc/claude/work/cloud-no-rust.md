@@ -24,6 +24,7 @@ language suite now; merge `tuxedo-merger` before you go on.  What you finish nex
 | **1, the main work (owner)** | **The Rust tests that have no loft test yet**: the rows of [test-ledger-tests.tsv](../plans/254-rust-out/test-ledger-tests.tsv) whose status is `open`.  First class `wrapper` (they run a `.loft` file that is there), then `language`, those with a candidate in the column `first` before the rest.  Per test: read what it asserts; name the cell or `.loft` test that asserts all of it, or write that cell; run it on both backends and through both halves of loft in loft; then its row in `test-ledger-closed.tsv` | no row of class `wrapper` or `language` is `open` |
 | 2 | Class `output`, the tests of the emitted C and of dumps: which can be asked of loft in loft's own output today, through `cgen` and `lil_middle`; the others name what they wait for | each row is closed or names what it waits for |
 | 3 | The 29 rows of `src-ledger-judged.tsv` marked `made`, Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |
+| 4 | Issue #3593: the refusal of a sandboxed call names `fn:t_4Held_go`, a selector that does nothing for a method or a `drop` hook | the selector in the message works when it is followed, in both halves |
 | waits | Class `host`: it moves with the tool it tests, when there is one `loft` program | |
 
 Offer the ledger often, about every fifty rows, with the count of open rows per class before and after in the commit
