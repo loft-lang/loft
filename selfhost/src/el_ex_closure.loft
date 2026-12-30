@@ -782,7 +782,8 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         e.b.data.definitions[d].def_type = el::DT_GENERIC;
         e.b.data.definitions[d].bounds = el::def(e, ctx).bounds;
       }
-      // (`@FR-L-CapOwn`, loft#2886: the frame the lambda is written in, `lambda_frames`.)
+      // (`@FR-L-CapOwn`, loft#2886, loft#3527: the frame the lambda is written in, in either
+      // form, `lambda_frames`.)
       if e.first_pass && d >= 0 && el::lambda_frame(e, d) < 0 {
         e.lambda_frames += [el::LambdaFrame { lambda: d, frame: ctx }];
       }
@@ -1821,6 +1822,99 @@ fn forward_capture(e: el::El, vars: el_vars::Vars, c: text) -> boolean {
   false
 }
 
+// A function field of an enum: its name, its type, and the attribute of each variant that
+// declares it so.
+struct VariantField {
+  name: text,
+  tp: ir::TypeT,
+  variants: vector<integer>,
+  attrs: vector<integer>
+}
+
+// `@FR-L-Enum`, `@FR-L-Escape` (loft#3522): a function field that several variants of an enum
+// declare is ONE field to `v.field`, whichever variant `v` holds.  So the closures stored in it
+// share one record, as in a struct's field, and every variant has room for that record.  A copy
+// of the value finds the record where the layout names it (loft#3523).
+pub fn share_variant_closures(e: el::El) {
+  enums: vector<integer> = [];
+  for d in e.b.data.definitions {
+    if d.def_type == el::DT_ENUM_VALUE && d.parent >= 0 && !enums.contains(d.parent) && len([for a in d.attributes if a.assigned_lambda_d_nr != el::NONE && a.assigned_lambda_d_nr >= 0 { 1 }]) > 0 {
+      enums += [d.parent];
+    }
+  }
+  for en in 0..len(e.b.data.definitions) {
+    if !enums.contains(en) || el::def(e, en).def_type != el::DT_ENUM {
+      continue;
+    }
+    fields: vector<VariantField> = [];
+    for va in el::def(e, en).attributes {
+      v = el::variant_of(e, en, va.name);
+      if v < 0 {
+        continue;
+      }
+      for a in el::def(e, v).attributes {
+        at = a.typedef[0] ?? ir::TyVoid;
+        if !(el_types::base(at) is TyFunction) {
+          continue;
+        }
+        tp = el_types::without_deps(at);
+        known = -1;
+        for f in fields {
+          if known < 0 && f.name == a.name && f.tp == tp {
+            known = f#index;
+          }
+        }
+        if known < 0 {
+          fields += [VariantField { name: a.name, tp: tp, variants: [], attrs: [] }];
+          known = len(fields) - 1;
+        }
+        fields[known].variants += [v];
+        fields[known].attrs += [a#index];
+      }
+    }
+    for f in fields {
+      share_field_closure(e, f);
+    }
+  }
+}
+
+// One closure record for the field `f` of every variant that declares it.
+fn share_field_closure(e: el::El, f: VariantField) {
+  first = -1;
+  for v in f.variants {
+    ld = el::def(e, v).attributes[f.attrs[v#index]!]!.assigned_lambda_d_nr;
+    if first < 0 && ld != el::NONE && ld >= 0 {
+      first = ld;
+    }
+  }
+  if first < 0 {
+    return;
+  }
+  for v in f.variants {
+    a = f.attrs[v#index]!;
+    ld = el::def(e, v).attributes[a]!.assigned_lambda_d_nr;
+    if ld == el::NONE || ld < 0 {
+      e.b.data.definitions[v].attributes[a].assigned_lambda_d_nr = first;
+      continue;
+    }
+    record = el::def(e, ld).closure_record;
+    if record == el::NONE || record < 0 || record == el::def(e, first).closure_record {
+      continue;
+    }
+    // Each lambda written into this variant's field joins with the record of its own.
+    for l in 0..len(e.b.data.definitions) {
+      if el::def(e, l).closure_record == record {
+        lnm = el::def(e, l).name;
+        own = if lnm.starts_with("n___lambda_") { el::made_nr(e, "__closure_{lnm[size("n___lambda_")..]}") } else { -1 };
+        if own >= 0 {
+          e.b.data.definitions[l].closure_record = own;
+        }
+        el_ex_object::unite_closure_records(e, first, l);
+      }
+    }
+  }
+}
+
 // `@FR-L-CapOwn` (loft#2889): every heap capture of
 // a fn field's closure record gets an EXIT slot beside it, `<slot>#exit`, hidden and owning.
 // A frame that hands the struct holding the field to a call keeps what the record captured and,
@@ -1833,7 +1927,7 @@ pub fn add_field_exit_slots(e: el::El) {
   }
   records: vector<integer> = [];
   for d in e.b.data.definitions {
-    if d.def_type != el::DT_STRUCT {
+    if d.def_type != el::DT_STRUCT && d.def_type != el::DT_ENUM_VALUE {
       continue;
     }
     for a in d.attributes {

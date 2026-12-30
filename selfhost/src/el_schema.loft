@@ -2852,12 +2852,31 @@ pub fn finish_type(e: el::El, t: integer) {
     ft = e.b.types[f.content]!;
     sizes += [SizeAlign { size: ft.size, align: ft.align }];
   }
+  // `@FR-L-Struct`, `@FR-L-Escape` (loft#3522): a function field and the closure's record beside
+  // it are read and written as one value, the record right after the function's number, so the
+  // two are placed as one block.
+  joined: vector<SizeAlign> = [];
+  place: vector<integer> = [];
+  offset: vector<integer> = [];
+  for f in fields {
+    own = sizes[f#index]!;
+    if f.name.ends_with("__closure_rec") && len(joined) > 0 {
+      at = len(joined) - 1;
+      place += [at];
+      offset += [joined[at]!.size];
+      joined[at] = SizeAlign { size: joined[at]!.size + own.size, align: if own.align > joined[at]!.align { own.align } else { joined[at]!.align } };
+    } else {
+      place += [len(joined)];
+      offset += [0];
+      joined += [own];
+    }
+  }
   size = 0;
   align = 0;
   if len(fields) > 0 {
-    l = calculate_positions(sizes, fields[0].name == "enum");
+    l = calculate_positions(joined, fields[0].name == "enum");
     for f in fields {
-      fields[f#index].position = l.positions[f#index] ?? 0;
+      fields[f#index].position = (l.positions[place[f#index]!] ?? 0) + offset[f#index]!;
     }
     size = l.size;
     align = l.align;

@@ -223,14 +223,6 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
       if el_types::is_unknown(read.tp) {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
-      // (Which variant declares the field is asked on the second pass alone: the first reads the
-      // arguments, and names no temporary.)
-      if enum_recv && e.first_pass {
-        for ea in args {
-          el_ex_assign::expression(e, vars, ea);
-        }
-        return ex(ir::NdNull, ir::TyUnknown { n: 0 });
-      }
       fw = el_vars::create_unique(vars, "__fn_ref_tmp", el_types::with_deps(read.tp, []));
       el_vars::set_defined(vars, fw);
       cr = el_ex_member::call_ref(e, vars, fw, args);
@@ -533,6 +525,16 @@ fn first_variant_with(e: el::El, ed: integer, name: text) -> integer {
   -1
 }
 
+// Is `place` a value and no place a second read finds unchanged (`Value::is_place_read`): what a
+// call answers, or a value checked for absence (`v!`)?  Its tag cannot be asked beside its field.
+fn not_a_place(e: el::El, place: ir::Node) -> boolean {
+  match place {
+    NdCall { def_nr } => !el::def(e, def_nr).returned_ref && el::def(e, def_nr).name != "OpGetField" && el::def(e, def_nr).name != "OpGetVector" && el::def(e, def_nr).name != "OpVectorRef",
+    NdBlock { block } => block[0]!.name == "ncr",
+    _ => false
+  }
+}
+
 #long "inherited"
 pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text) -> Ex {
   owning: vector<integer> = [];
@@ -562,6 +564,10 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
   for on in el_types::deps(x.tp) {
     t = el_types::with_deps(t, [on]);
   }
+  // (A closure written through the enum is recorded on the field the read found, `@FR-L-Escape`.)
+  if el_types::base(t) is TyFunction {
+    vars.field_place_host = found;
+  }
   place = el_ir::unspan(x.code);
   match place {
     NdVar { n } => { t = el_types::with_deps(t, [n]); },
@@ -589,7 +595,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
       }
       uniform = len(owning) == total && len([for ov in owning if field_position(e, ov, name) != field_position(e, found, name) { 1 }]) == 0;
       slot_read = match place { NdCall { def_nr: spd } => el::def(e, spd).name == "OpGetField" || el::def(e, spd).name == "OpGetVector", _ => false };
-      non_place_call = match place { NdCall { def_nr: cpd } => !el::def(e, cpd).returned_ref && el::def(e, cpd).name != "OpGetField" && el::def(e, cpd).name != "OpGetVector" && el::def(e, cpd).name != "OpVectorRef", _ => false };
+      non_place_call = not_a_place(e, place);
       if !uniform && !non_place_call && !(slot_read && proot >= 0) {
         el::refuse(e, "a field of a struct enum read off something other than a local");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -646,7 +652,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
       }
     }
   }
-  non_place_recv = match place { NdCall { def_nr: cpd2 } => !el::def(e, cpd2).returned_ref && el::def(e, cpd2).name != "OpGetField" && el::def(e, cpd2).name != "OpGetVector" && el::def(e, cpd2).name != "OpVectorRef", _ => false };
+  non_place_recv = not_a_place(e, place);
   if partial && !settled && !starts_with(el::def(e, ed).name, "__nullable<") && env_variable("LOFT_NO_VARIANT_FIELD") == null && env_variable("LOFT_NO_VARIANT_FIELD_WARNING") == null {
     warn_unchecked_variant_field(e, vars, ed, name, owning, total, raw_place, !non_place_recv);
   }
@@ -2508,6 +2514,52 @@ pub fn method_call(e: el::El, vars: el_vars::Vars, at: integer, re: integer, nam
   el_group::refile_after_sort(e, vars, method_call_on(e, vars, at, rx, re, name, args))
 }
 
+// The call through a function field a variant declares (`@FR-L-FieldCall`), off a value of that
+// variant or of its enum: the field is read as any field of a variant is, and called there.  The
+// field is found before a method of the enum with its name.  Null where no variant has such a field.
+fn variant_field_call(e: el::El, vars: el_vars::Vars, x: Ex, name: text, args: vector<integer>) -> Ex? {
+  if x.tp is TyOptional {
+    return null;
+  }
+  rt = match x.tp { TyRefVar { inner } => el_types::base(inner), _ => el_types::base(x.tp) };
+  d = match rt {
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    TyReference { n } => if n > 0 && el::def(e, n).def_type == el::DT_ENUM_VALUE { n } else { -1 },
+    _ => -1
+  };
+  if d < 0 || el::def(e, d).name.starts_with("__nullable<") {
+    return null;
+  }
+  whole = el::def(e, d).def_type != el::DT_ENUM_VALUE;
+  vd = if whole { first_variant_with(e, d, name) } else { d };
+  fa = if vd >= 0 { attr_nr(el::def(e, vd), name) } else { -1 };
+  if fa < 0 {
+    return null;
+  }
+  ftp = el::def(e, vd).attributes[fa]!.typedef[0] ?? ir::TyVoid;
+  if !(el_types::base(ftp) is TyFunction) {
+    return null;
+  }
+  if !whole {
+    return field_of_value(e, vars, x, vd, ftp, name, args);
+  }
+  // (Read here also for what it reports: the variant is not checked.)
+  read = enum_field(e, vars, ex(x.code, rt), d, name);
+  called = match el_ir::unspan(x.code) { NdCall { def_nr } => !starts_with(el::def(e, def_nr).name, "Op"), NdCallRef { var: _ } => true, NdBlock { block } => block[0]!.name == "ncr", _ => false };
+  if called {
+    return field_of_value(e, vars, x, vd, ftp, name, args);
+  }
+  ft = el_types::with_deps(ftp, []);
+  fw = el_vars::create_unique(vars, "__fn_ref_tmp", ft);
+  el_vars::set_defined(vars, fw);
+  cr = el_ex_member::call_ref(e, vars, fw, args);
+  if e.first_pass || el_types::is_unknown(cr.tp) || read.code is NdNull {
+    return cr;
+  }
+  el_vars::set_skip_free(vars, fw, "parse_part_inner");
+  ex(el_ir::v_block([el_ir::v_set(fw, read.code), cr.code], cr.tp, "fn_call_tmp"), cr.tp)
+}
+
 // `method_call` over a receiver already read.
 // Is syntax node `n` a field path off a local — `p.h`, `p.h.g` — with no call or index on it?
 fn field_path_of_local(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
@@ -2638,6 +2690,10 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     if el_types::base(ftp) is TyFunction {
       return field_of_value(e, vars, x, fd, ftp, name, args);
     }
+  }
+  vf = variant_field_call(e, vars, x, name, args);
+  if vf != null {
+    return vf!;
   }
   list: vector<ir::Node> = [x.code];
   types: vector<ir::TypeT> = [x.tp];

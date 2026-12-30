@@ -958,7 +958,7 @@ fn dollar_hoists(e: el::El, init: integer, t: ir::TypeT) -> boolean {
 
 // The name of the function field `fname` of `d` takes its default from.  A variant's names its
 // enum as well: two enums may each have a variant of one name.
-fn default_name(e: el::El, d: integer, fname: text) -> text {
+pub fn default_name(e: el::El, d: integer, fname: text) -> text {
   def = el::def(e, d);
   if def.def_type == el::DT_ENUM_VALUE && def.parent >= 0 {
     return "__dflt_{el::def(e, def.parent).name}_{def.name}_{fname}";

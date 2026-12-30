@@ -265,7 +265,8 @@ local then names a record it does not own, and its release frees it
 that holds one in a slot its cascade frees releases the caller's store: a wrong end, the
 record having adopted a capture it only relays (`@FR-L-CapOwn`; one built in a struct's fn field
 or in what the frame answers has no release of its own here, so it is judged where the capture is
-written, `Run::report_relay_into_leaving`;
+written, `Run::report_relay_into_leaving`, a parameter captured there with it:
+`LOFT_RECORDS_NO_FIELD_SLOT_PARAM=1` leaves that one unreported;
 `LOFT_RECORDS_NO_CLOSURE_SLOT_PARAM=1` reads the slot as unknown).  A stored reference read
 off any other parameter (`h.link`) names the record that slot holds, a store of its own, not
 the holder's: a callee answering it beside a fresh store answers `JoinSlot`, and the caller

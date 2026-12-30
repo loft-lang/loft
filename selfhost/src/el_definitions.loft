@@ -316,6 +316,17 @@ pub fn elab_file(e: el::El, file: integer) {
           ai += 1;
         }
         el_walk::note_item(e, it, it#index, opens_file(e, items, it#index));
+        td = el_walk::type_at(e, it);
+        if e.header_sweep == 1 && td >= 0 && e.walk_fns[td] != null && !e.mention_defs.contains(td) {
+          // (From the first field on, to the brace that closes them.)
+          from = el_walk::item_at(e, it);
+          #decreases len(e.p.src) - from
+          while from < len(e.p.src) && !(e.p.src[from] is LBrace) {
+            from += 1;
+          }
+          e.mention_defs += [td];
+          e.mentions += [mention_line(e, from, -1, len(e.p.src))];
+        }
       }
     },
     _ => {}
@@ -550,8 +561,15 @@ pub fn resolve_adopted_stubs(e: el::El) {
   lay_out_deferred(e);
 }
 
+// Each return and field that names a generic struct declared below it, also inside its type
+// (`-> vector<Box<T>>`, loft#3510), becomes the instance.
 fn resolve_forward_generic_sites(e: el::El, lay_out: boolean) {
-  for fgs in e.forward_generic_sites {
+  known: vector<el::ForwardGenericSite> = [];
+  for fgs_in in e.forward_generic_sites {
+    fgs = settled_site(e, fgs_in, known);
+    if clashing_site(e, fgs_in) {
+      continue;
+    }
     if fgs.stub >= 0 && el::def(e, fgs.stub).def_type == el::DT_TYPE_TEMPLATE && fgs.fn_nr >= 0 && fgs.fn_nr < len(e.b.data.definitions) {
       inst = el_types::instance_def(e, fgs.stub, fgs.args);
       if inst >= 0 {
@@ -564,12 +582,15 @@ fn resolve_forward_generic_sites(e: el::El, lay_out: boolean) {
           }
         }
         target_t = e.b.data.definitions[inst]!.returned[0] ?? ir::TyUnknown { n: fgs.stub };
+        known += [el::ForwardGenericSite { fn_nr: fgs.fn_nr, attr_nr: fgs.attr_nr, stub: fgs.stub, args: [target_t] }];
         if fgs.attr_nr < 0 {
-          rr_fg = rewrite_unknown(e.b.data.definitions[fgs.fn_nr]!.returned[0] ?? ir::TyVoid, fgs.stub, target_t);
-          if rr_fg != null {
-            e.b.data.definitions[fgs.fn_nr].returned = [rr_fg!];
-          }
+          settle_forward_return(e, fgs.fn_nr, fgs.stub, inst);
         } else if fgs.attr_nr < len(el::def(e, fgs.fn_nr).attributes) {
+          // (What the field's default answers, where it became a function.)
+          fgs_dflt = el::made_nr(e, "n_{el_def_fields::default_name(e, fgs.fn_nr, el::def(e, fgs.fn_nr).attributes[fgs.attr_nr]!.name)}");
+          if fgs_dflt >= 0 {
+            settle_forward_return(e, fgs_dflt, fgs.stub, inst);
+          }
           ra_fg = rewrite_unknown(e.b.data.definitions[fgs.fn_nr]!.attributes[fgs.attr_nr]!.typedef[0] ?? ir::TyVoid, fgs.stub, target_t);
           if ra_fg != null {
             e.b.data.definitions[fgs.fn_nr].attributes[fgs.attr_nr].typedef = [ra_fg!];
@@ -597,6 +618,52 @@ fn resolve_forward_generic_sites(e: el::El, lay_out: boolean) {
       }
     }
   }
+}
+
+// Function `f` answers what `inst` is where its signature named the stub, and the buffer that signature
+// reserved is of that type too: a caller makes the store it hands in by it
+// (`Parser::settle_forward_return`).
+fn settle_forward_return(e: el::El, f: integer, stub: integer, inst: integer) {
+  rr = rewrite_unknown(e.b.data.definitions[f]!.returned[0] ?? ir::TyVoid, stub, e.b.data.definitions[inst]!.returned[0] ?? ir::TyVoid);
+  if rr != null {
+    e.b.data.definitions[f].returned = [rr!];
+  }
+  buf = el_ex_base::attr_nr(el::def(e, f), "__retbuf");
+  if buf >= 0 {
+    rb = rewrite_unknown(e.b.data.definitions[f]!.attributes[buf]!.typedef[0] ?? ir::TyVoid, stub, e.b.data.definitions[inst]!.returned[0] ?? ir::TyVoid);
+    if rb != null {
+      e.b.data.definitions[f].attributes[buf].typedef = [rb!];
+    }
+  }
+}
+
+// `site` with each argument that names another forward reference of the same type
+// (`Box<Pair<T>>`) at what that one turned out to be (`Parser::settle_forward_args`).
+fn settled_site(e: el::El, site: el::ForwardGenericSite, known: vector<el::ForwardGenericSite>) -> el::ForwardGenericSite {
+  args = [for a in site.args { a }];
+  for k in known {
+    if k.fn_nr == site.fn_nr && k.attr_nr == site.attr_nr {
+      for i in 0..len(args) {
+        r = rewrite_unknown(args[i]!, k.stub, k.args[0]!);
+        if r != null {
+          args[i] = r!;
+        }
+      }
+    }
+  }
+  el::ForwardGenericSite { fn_nr: site.fn_nr, attr_nr: site.attr_nr, stub: site.stub, args: args }
+}
+
+// Does the type `site` stands in name its stub with other arguments too
+// (`(Box<integer>, Box<text>)`)?  The type holds one stub per name, so it has no single instance
+// to become (`Parser::take_forward_args`).
+fn clashing_site(e: el::El, site: el::ForwardGenericSite) -> boolean {
+  for o in e.forward_generic_sites {
+    if o.fn_nr == site.fn_nr && o.attr_nr == site.attr_nr && o.stub == site.stub && "{o.args}" != "{site.args}" {
+      return true;
+    }
+  }
+  false
 }
 
 // `Parser::resolve_deferred_unknowns`' cases (b) and (c) for another file's stub (loft#826,
@@ -711,7 +778,8 @@ fn rewrite_stubs_batch(e: el::El, is_stub: vector<boolean>, targets: vector<ir::
     }
     // loft#2497: a return that holds an adopted stub inside it (`vector<Memo>`) is rewritten to the type.
     dt = e.b.data.definitions[d]!.def_type;
-    if dt == el::DT_FUNCTION || dt == el::DT_TYPE {
+    // (So is a generic function's, which its instances take.)
+    if dt == el::DT_FUNCTION || dt == el::DT_GENERIC || dt == el::DT_TYPE {
       ret0 = e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid;
       rb0 = el_types::base(ret0);
       if (!(rb0 is TyUnknown) || dt == el::DT_TYPE || e.b.data.definitions[d]!.synthetic == "enum_dispatcher") && !(rb0 is TyTuple) {
@@ -776,6 +844,7 @@ fn settle_late_supers(e: el::El) {
 
 // The field exits and the layouts the first pass deferred, once every stub is resolved.
 fn lay_out_deferred(e: el::El) {
+  el_ex_closure::share_variant_closures(e);
   el_ex_closure::add_field_exit_slots(e);
   lay_from = if e.deferred_layout_from >= 0 { e.deferred_layout_from } else { 0 };
   e.deferred_layout_from = -1;
@@ -3414,82 +3483,90 @@ fn withdraw_written_text_buffers(e: el::El, vars: el_vars::Vars, d: integer) {
 fn note_mentions(e: el::El, at: integer, body: integer) {
   match e.p.nodes[body] {
     SBlock { at: body_at, end } => {
-      names: vector<text> = [];
-      depth = 0;
-      holes: vector<integer> = [];
-      spec = false;
       from = at;
       while from < body_at && !(e.p.src[from] is KwFn) && !(e.p.src[from] is KwOperator) {
         from += 1;
       }
-      for k in from + 2..end + 1 {
-        if k < len(e.p.src) {
-          tk = e.p.src[k];
-          match tk {
-            StrHole { s: _ } => {
-              if spec {
-                depth = holes[-1] ?? 0;
-                holes.remove(len(holes) - 1);
-                spec = false;
-              }
-              holes += [depth];
-              depth = 0;
-              names = note_name(names, "\"");
-            },
-            Str { s: _ } => {
-              if spec {
-                depth = holes[-1] ?? 0;
-                holes.remove(len(holes) - 1);
-                spec = false;
-              }
-              names = note_name(names, "\"");
-            },
-            LBrace => { depth += 1; },
-            LParen => { depth += 1; },
-            LBracket => { depth += 1; },
-            RBrace => {
-              if depth == 0 && len(holes) > 0 && !spec {
-                depth = holes[-1] ?? 0;
-                holes.remove(len(holes) - 1);
-              } else if !spec {
-                depth -= 1;
-              }
-            },
-            RParen => { depth -= 1; },
-            RBracket => { depth -= 1; },
-            Colon => {
-              if depth == 0 && len(holes) > 0 {
-                spec = true;
-              }
-            },
-            Ident { name } => {
-              if !spec {
-                names = note_name(names, name);
-              }
-            },
-            // (The cursor holds `>=` and `>>` as two tokens, the source as one: `>=` is named as
-            // it is written, and `>>` only in the header, where it closes two types.)
-            Gt => {
-              glued = e.p.src[k + 1];
-              if !spec && !(glued is GtGlued && k >= body_at) {
-                names = note_name(names, if glued is AssignGlued { ">=" } else { ">" });
-              }
-            },
-            GtGlued => {},
-            _ => {
-              if !spec && MENTION_TOKENS.contains(lex::spell(tk)) {
-                names = note_name(names, lex::spell(tk));
-              }
-            }
-          }
-        }
-      }
-      line = "\t{el_rows::sorted_texts(names).join(" ")}";
       e.mention_defs += [e.context];
-      e.mentions += [line];
+      e.mentions += [mention_line(e, from + 2, end, body_at)];
     },
     _ => {}
   }
+}
+
+// The names of tokens `from` to `end`, sorted, behind a tab; an `end` below 0 is the brace that
+// closes the one at `from`.  `body_at` is where a function's body opens.
+fn mention_line(e: el::El, from: integer, end: integer, body_at: integer) -> text {
+  names: vector<text> = [];
+  depth = 0;
+  holes: vector<integer> = [];
+  spec = false;
+  for k in from..if end < 0 { len(e.p.src) } else { end + 1 } {
+    if k < len(e.p.src) {
+      tk = e.p.src[k];
+      match tk {
+        StrHole { s: _ } => {
+          if spec {
+            depth = holes[-1] ?? 0;
+            holes.remove(len(holes) - 1);
+            spec = false;
+          }
+          holes += [depth];
+          depth = 0;
+          names = note_name(names, "\"");
+        },
+        Str { s: _ } => {
+          if spec {
+            depth = holes[-1] ?? 0;
+            holes.remove(len(holes) - 1);
+            spec = false;
+          }
+          names = note_name(names, "\"");
+        },
+        LBrace => { depth += 1; },
+        LParen => { depth += 1; },
+        LBracket => { depth += 1; },
+        RBrace => {
+          if depth == 0 && len(holes) > 0 && !spec {
+            depth = holes[-1] ?? 0;
+            holes.remove(len(holes) - 1);
+          } else if !spec {
+            depth -= 1;
+            if end < 0 && depth == 0 && len(holes) == 0 {
+              break;
+            }
+          }
+        },
+        RParen => { depth -= 1; },
+        RBracket => { depth -= 1; },
+        Colon => {
+          if depth == 0 && len(holes) > 0 {
+            spec = true;
+          }
+        },
+        Ident { name } => {
+          if !spec {
+            names = note_name(names, name);
+          }
+        },
+        // (The cursor holds `>=` and `>>` as two tokens, the source as one: `>=` is named as
+        // it is written, and `>>` only in the header, where it closes two types.)
+        Gt => {
+          glued = e.p.src[k + 1];
+          if !spec && !(glued is GtGlued && k >= body_at) {
+            names = note_name(names, if glued is AssignGlued { ">=" } else { ">" });
+          }
+        },
+        GtGlued => {},
+        _ => {
+          if !spec && MENTION_TOKENS.contains(lex::spell(tk)) {
+            names = note_name(names, lex::spell(tk));
+          }
+        }
+      }
+    }
+  }
+  "\t{el_rows::sorted_texts(names).join(" ")}"
 }
 
 // `MENTION_TOKENS`: the tokens that reach an `operator` form without naming it.
