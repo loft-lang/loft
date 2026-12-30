@@ -1,0 +1,69 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Records written to a keyed member of a tuple are filed under their keys.
+//
+// The rule is Col-Insert (@FR-Col-Insert): `c += [ rec, … ]` places each record by its key.
+// A list in a name and a `[for …]` were dropped, and an append in a tuple in a tuple replaced the hash.
+//
+// Axes it MOVES: how the records are written (in place, a name, a comprehension); the collection
+//   (`hash`, `sorted`, `index`); a member that holds null; a tuple in a tuple.
+// Axes it HOLDS: the record has one key.
+//
+// @falsified-at: 8653e6f52 — by hand: the member keeps what it held, and nothing says so.
+//   CHANNEL: values; both backends.
+//   WITNESS: `t: (hash<L[n]>, integer) = ([L { n: 1 }], 2); x = [L { n: 7 }]; t.0 += x;`
+//   ARMED: LOFT_LEAK_CHECK=1
+//   HOLDS: leak and panic are equal on both trees; only the values move.
+
+struct L { n: integer }
+
+fn answered(k: integer) -> ((hash<L[n]>?, integer), integer) {
+  t: ((hash<L[n]>?, integer), integer) = ((null, 2), k);
+  t.0.0 += [L { n: 7 }];
+  t
+}
+
+fn test_a_list_in_a_name() {
+  t: (hash<L[n]>, integer) = ([L { n: 1 }], 2);
+  x = [L { n: 7 }];
+  t.0 += x;
+  assert("{t.0}" == "[{{n:1}},{{n:7}}]", "{t.0}");
+  s: (sorted<L[n]>, integer) = ([L { n: 9 }], 2);
+  s.0 += x;
+  assert("{s.0}" == "[{{n:7}},{{n:9}}]", "{s.0}");
+}
+
+fn test_a_comprehension() {
+  t: (hash<L[n]>, integer) = ([L { n: 1 }], 2);
+  t.0 += [for i in 2..4 { L { n: i } }];
+  assert("{t.0}" == "[{{n:1}},{{n:2}},{{n:3}}]", "{t.0}");
+  u: (index<L[n]>, integer) = ([L { n: 1 }], 2);
+  u.0 += [for i in 2..4 { L { n: i } }];
+  assert("{u.0}" == "[{{n:1}},{{n:2}},{{n:3}}]", "{u.0}");
+}
+
+fn test_a_member_that_holds_null() {
+  t: (hash<L[n]>?, integer) = (null, 2);
+  for i in 0..2 {
+    x = [L { n: i }];
+    t.0 += x;
+  }
+  assert("{t.0}" == "[{{n:0}},{{n:1}}]", "{t.0}");
+  u: (hash<L[n]>?, integer) = (null, 2);
+  u.0 += [for i in 1..3 { L { n: i } }];
+  assert("{u.0}" == "[{{n:1}},{{n:2}}]", "{u.0}");
+}
+
+fn test_a_tuple_in_a_tuple() {
+  t: ((hash<L[n]>, integer), integer) = (([L { n: 1 }], 2), 3);
+  t.0.0 += [L { n: 7 }];
+  assert("{t.0.0}" == "[{{n:1}},{{n:7}}]", "{t.0.0}");
+  u: ((hash<L[n]>?, integer), integer) = ((null, 2), 3);
+  u.0.0 += [L { n: 7 }];
+  v = u;
+  v.0.0 += [L { n: 8 }];
+  assert("{u.0.0} {v.0.0}" == "[{{n:7}}] [{{n:7}},{{n:8}}]", "{u.0.0} {v.0.0}");
+  r = answered(3);
+  assert("{r.0.0}" == "[{{n:7}}]", "{r.0.0}");
+}

@@ -1,0 +1,63 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A slice written as a statement of its own is warned about, and the program runs.
+//
+// The rule is F-Unread (@FR-F-Unread): a value nothing reads is dropped, and the warning says so.  The
+// slice stopped the compiler on both backends.  Its place and its bounds are read once, so a call in
+// one of them runs once; no element is read.
+//
+// AXES: the place sliced (a field, a local, a call's field, a parameter); a call as a bound; an
+//   exclusive, an inclusive and an open range; a statement in a function, a branch and a loop.
+//
+// @EXPECT_WARNING: the slice is dropped: nothing reads it
+// @falsify-entry: tests
+// @falsified-at: 8653e6f52 — by hand: the compiler stops with a panic in the scope pass.
+//   CHANNEL: panic; both backends.
+//   WITNESS: `e.v[0..1];` stops the compiler, `attempt to subtract with overflow`.
+//   ARMED: LOFT_LEAK_CHECK=1
+//   HOLDS: nothing measured apart: the panic stopped the whole file.
+
+struct E { v: vector<integer>, n: integer }
+
+fn make(seen: &integer) -> E {
+  seen += 1;
+  E { v: [1, 2, 3], n: 3 }
+}
+
+fn bound(seen: &integer) -> integer {
+  seen += 10;
+  1
+}
+
+fn test_a_field_and_a_local() {
+  e = E { v: [1, 2, 3], n: 3 };
+  w = [4, 5];
+  e.v[0..1];
+  w[0..=1];
+  w[1..];
+  assert("{e.v} {w}" == "[1,2,3] [4,5]", "the lists are as they were");
+}
+
+fn test_the_place_and_the_bounds_run_once() {
+  seen = 0;
+  make(seen).v[0..1];
+  assert(seen == 1, "the call ran once: {seen}");
+  w = [4, 5];
+  w[0..bound(seen)];
+  assert(seen == 11, "the bound ran once: {seen}");
+}
+
+fn drop_part(v: vector<integer>, c: boolean) -> integer {
+  if c {
+    v[0..1];
+  }
+  for i in 0..2 {
+    v[i..2];
+  }
+  len(v)
+}
+
+fn test_in_a_branch_and_a_loop() {
+  assert(drop_part([1, 2, 3], true) == 3, "the parameter is as it was");
+}

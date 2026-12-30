@@ -1,0 +1,20 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A list of texts written to a member that is a list of numbers is refused.
+//
+// The rule is T-Chk (@FR-T-Chk): the value is checked against the type of the place, as for a local.
+// The member took any value, and read back its bits.
+//
+// @EXPECT_ERROR: cannot store text elements in a vector<integer>
+// @falsified-at: 8653e6f52 — by hand: the program compiles, and nothing says so.
+//   CHANNEL: diagnostic; both backends.
+//   WITNESS: `t = ([1], 2); t.0 = ["x"];` is taken: `expected parse error but file parsed cleanly`.
+//   ARMED: nothing.
+//   HOLDS: the cured tree does not run the program, so no value, leak or free moves.
+
+fn main() {
+  t = ([1], 2);
+  t.0 = ["x"];
+  println("{t.0}");
+}

@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A local bound to a tuple that writes `null` in a member needs the type of the tuple.
+//
+// The rule is T-Record (@FR-T-Record): a tuple's type is the types of its members, and a `null` alone
+// names none.  The program stopped the compiler on both backends.
+//
+// @EXPECT_ERROR: a member of the tuple in `r` is `null` and has no type — write the type of the tuple, as in `r: (text?, integer) = (null, 5)`
+// @falsified-at: 8653e6f52 — by hand: nothing is said where the tuple is read, and the compiler stops later.
+//   CHANNEL: diagnostic; both backends.
+//   WITNESS: `r = (null, 5);` is read without a message: `expected parse error but file parsed cleanly`.
+//   ARMED: nothing.
+//   HOLDS: the program never runs on the cured tree, so no value, leak or free moves.
+
+fn main() {
+  r = (null, 5);
+  println("{r.1}");
+}
