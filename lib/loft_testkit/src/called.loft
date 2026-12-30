@@ -1,0 +1,392 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what `loft` says when it is called: programs of several files, one call after the other in a folder of
+// their own, with what each call writes and its exit code.  `said` is for one program and one call.
+//
+// `said/<name>.txt` holds the cases.  A case is `=== <name>` and then its steps:
+//   `--- file <path>`   the lines below it are that file; `--- file- <path>` for one whose last line does not end.
+//   `--- dir <path>`    a folder with nothing in it.
+//   `--- gone <path>`   that file, or that folder with all in it, is not there any more.
+//   `--- move <path> <path>`, `--- copy <path> <path>`  a file or a folder, with all in it; `<loft>/…` may be copied.
+//   `--- holds <path>`  the calls before it left that file with the lines below it.
+//   `--- has <path> [<function>]`, `--- lacks <path> [<function>]`  each line below it stands somewhere in that file,
+//                       or in none of its lines; of a file of C in the body of that function alone.
+//                       A `?` behind the path: the file may also not be there.
+//   `--- counts <path> [<function>]`  each line below it is a number and what so many lines of that file hold.
+//   `--- same <path> <path>`  the two files hold the same.
+//   `--- loft <code> [@<path>] [NAME=value…] <word…>`  the call, with its exit code; below it all it writes, first what
+//                       goes to its output and then the rest.  `--- root <code> …` calls it from the root of
+//                       the repository, and `@<path>` in that folder of the case.  The call after it finds what this one left.
+//   `--- typed`         the lines below it are what the next call reads; without it a call reads nothing.
+//   `--- needs <tool…>`  the case ends here, and holds, on a machine where one of these programs is not found; `wasi`
+//                       is a compiler (`LOFT_WASM_CC`, else clang) with a WASI library that knows `setjmp`.
+//   `--- module <page> <file>`  the wasm module that the page `<page>` carries, written to `<file>`.
+//   `--- node <code> [NAME=value…] <script> <word…>`  node on that script of the repository, or on one of the case (`<d>/…`); what
+//                       it writes is held as a call's is.
+// A line of a file or of what is said that begins as a step, a case or with `\` stands behind a `\`.
+// In a word of a call `%20` is a space, `%00` is no word at all but an empty one, `<d>` is the folder and `<loft>`
+// the root of the repository; in the text both are left out of every path.
+// In what is said `%%` stands for what differs each time (a duration, a number of a process), a line `%%%` for all
+// that follows, a place written
+// `3:52|17` is said at either column, and below a line `--- or` is what the loft written in loft says where both
+// ways to say it are good.
+
+use process;
+use said;
+
+struct Step { what: text, path: text, code: integer, words: vector<text>, body: text, also: text? }
+
+struct Case { name: text, steps: vector<Step> }
+
+fn step_of(line: text) -> Step? {
+  if line == "--- typed" { return Step { what: "typed", path: "", code: 0, words: [], body: "", also: null }; }
+  for what in ["file", "file-", "dir", "gone", "move", "copy", "holds", "has", "lacks", "counts", "same", "needs", "module", "loft", "root", "node"] {
+    if line.starts_with("--- {what} ") {
+      rest = line[5 + size(what)..];
+      if !["loft", "root", "node"].contains(what) { return Step { what: what, path: rest, code: 0, words: [], body: "", also: null }; }
+      words = rest.split(' ');
+      return Step { what: what, path: "", code: words[0]! as integer? ?? -1, words: [for w in words if w#index > 0 && w != "" { w }], body: "", also: null };
+    }
+  }
+  null
+}
+
+fn cases_of(name: text) -> vector<Case> {
+  dir = "said";
+  for at in ["selfhost/tests/said", "tests/said"] { if exists(at) { dir = at; } }
+  cases: vector<Case> = [];
+  now = Case { name: "", steps: [] };
+  other = false;
+  lines = (file("{dir}/{name}.txt").content() ?? "").split('\n');
+  if len(lines) > 0 && lines[len(lines) - 1] == "" { lines.remove(len(lines) - 1); }
+  for written in lines {
+    line = if written.starts_with("\\") { written[1..] } else { written };
+    plain_line = line != written;
+    step = if plain_line { null } else { step_of(line) };
+    last = len(now.steps) - 1;
+    if !plain_line && line.starts_with("=== ") {
+      if now.name != "" { cases += [now]; }
+      now = Case { name: line[4..], steps: [] };
+      other = false;
+    } else if step != null {
+      now.steps += [step];
+      other = false;
+    } else if last < 0 {
+      continue;
+    } else if !plain_line && line == "--- or" {
+      other = true;
+      now.steps[last].also = "";
+    } else if other {
+      now.steps[last].also = "{now.steps[last].also ?? ""}{line}\n";
+    } else {
+      now.steps[last].body += "{line}\n";
+    }
+  }
+  if now.name != "" { cases += [now]; }
+  cases
+}
+
+// Does the line `got` say what `want` holds?
+fn line_holds(got: text, want: text) -> boolean {
+  parts = want.split_text("%%");
+  if len(parts) < 2 { return said::same_line(got, want); }
+  at = 0;
+  for p in parts {
+    if p#index == 0 {
+      if !got.starts_with(p) { return false; }
+      at = size(p);
+    } else if p#index == len(parts) - 1 {
+      return size(got) >= at + size(p) && got.ends_with(p);
+    } else {
+      found = got[at..].find(p);
+      if found == null { return false; }
+      at += found + size(p);
+    }
+  }
+  true
+}
+
+fn holds_text(got: text, want: text) -> boolean {
+  if got == want { return true; }
+  a = got.split('\n');
+  b = want.split('\n');
+  open = [for l in b if l == "%%%" { l#index }];
+  if len(open) > 0 {
+    if len(a) < open[0]! { return false; }
+    return len([for l in b[..open[0]!] if !line_holds(a[l#index]!, l) { 1 }]) == 0;
+  }
+  if len(a) != len(b) { return false; }
+  for line in a { if !line_holds(line, b[line#index]!) { return false; } }
+  true
+}
+
+// The body of the C function whose name begins as `name`: from its opening line to the `}}` that begins a line.
+fn c_body(c: text, name: text) -> text? {
+  body = "";
+  open = false;
+  for l in c.split('\n') {
+    if !open && !l.starts_with(" ") && l.contains(name) && l.trim_end().ends_with("{{") { open = true; }
+    if open { body += "{l}\n"; }
+    if open && l == "}}" { return body; }
+  }
+  null
+}
+
+// Does the line `l` hold `want`, whose parts between `%%` follow each other in it?
+fn in_order(l: text, want: text) -> boolean {
+  rest = l;
+  for part in want.replace("%%", "\t").split('\t') {
+    at = rest.find(part) ?? return false;
+    rest = rest[at + size(part)..];
+  }
+  true
+}
+
+// What the step `has`, `lacks`, `counts` or `same` finds wrong with the file under `d`, "" for nothing.
+fn misses(s: Step, d: text) -> text {
+  named = s.path.split(' ');
+  may_miss = named[0]!.ends_with("?");
+  first = if may_miss { named[0]!.replace("?", "") } else { named[0]! };
+  whole = file("{d}/{first}").content() ?? return if may_miss { "" } else { "it is not there" };
+  if s.what == "same" {
+    other = file("{d}/{named[1] ?? ""}").content() ?? return "{named[1] ?? ""} is not there";
+    return if whole == other { "" } else { "it is not the same as {named[1]!}" };
+  }
+  within = if len(named) > 1 { c_body(whole, named[1]!) ?? return "it has no function {named[1]!}" } else { whole };
+  for l in s.body.split('\n') {
+    if s.what == "counts" {
+      at = l.find(" ") ?? continue;
+      many = 0;
+      for x in within.split('\n') { if in_order(x, l[at + 1..]) { many += 1; } }
+      if many != (l[0..at] as integer? ?? -1) { return "{many} lines hold `{l[at + 1..]}`, not {l[0..at]}"; }
+      continue;
+    }
+    if l != "" && within.contains(l) != (s.what == "has") { return "`{l}` is {if s.what == "has" { "not there" } else { "there" }}"; }
+  }
+  ""
+}
+
+// `said` with the folder `d` left out of its paths, however the system spells it.
+fn plain(said: text, d: text) -> text {
+  out = said.replace("{root()}/", "");
+  for spelled in ["/private{d}", d, d.replace("/", "\\")] {
+    out = out.replace("{spelled}/", "").replace("{spelled}\\", "").replace(spelled, ".");
+  }
+  out
+}
+
+// (Of the test that runs, `selfhost/tests/<name>`.)
+fn root() -> text { source_dir().dir().dir() }
+
+fn filled(w: text, d: text) -> text { w.replace("%20", " ").replace("<d>", d).replace("<loft>", root()) }
+
+fn command(s: Step, d: text) -> process::Command {
+  within = [for w in s.words if w.starts_with("@") && w#index == 0 { w[1..] }];
+  words = s.words[len(within)..];
+  dir = if s.what == "root" { root() } else if len(within) > 0 { "{d}/{within[0]!}" } else { d };
+  c: process::Command = "sh";
+  c.argv += ["-c", "mkdir -p \"$1\" && cd \"$1\" && shift && exec env \"$@\"", "sh", dir];
+  // (What the call names stands before the program, as `env` reads it.)
+  given = leading_settings(words, d);
+  // (A case with a home of its own would compile the standard library's C once more.)
+  units = "{env_variable("HOME") ?? ""}/.cache/loft/stdlib-units";
+  if env_variable("LOFT_STDLIB_UNIT_DIR") == null && is_dir(units) { c.argv += ["LOFT_STDLIB_UNIT_DIR={units}"]; }
+  c.argv += given;
+  c.argv += [said::beside()];
+  for w in words {
+    if w#index < len(given) { continue; }
+    c.argv += [if w == "%00" { "" } else { filled(w, d) }];
+  }
+  c
+}
+
+// `node` on a script of the repository, from its root.
+fn node_command(s: Step, d: text) -> process::Command {
+  c: process::Command = "env";
+  given = leading_settings(s.words, d);
+  c.argv += given;
+  c.argv += ["node"];
+  for w in s.words {
+    if w#index < len(given) { continue; }
+    c.argv += [if w#index == len(given) && !w.starts_with("<d>") { "{root()}/{w}" } else { filled(w, d) }];
+  }
+  c
+}
+
+fn found(tool: text) -> boolean {
+  c: process::Command = "sh";
+  how = if tool == "wasi" {
+    "\"${{LOFT_WASM_CC:-clang}}\" --target=wasm32-wasi -mllvm -wasm-enable-sjlj -include setjmp.h -x c -fsyntax-only /dev/null >/dev/null 2>&1"
+  } else { "command -v \"$1\" >/dev/null 2>&1" };
+  c.argv += ["-c", how, "sh", tool];
+  c.run().code == 0
+}
+
+fn letter_value(c: character) -> integer {
+  if c >= 'A' && c <= 'Z' { return (c as integer) - 65; }
+  if c >= 'a' && c <= 'z' { return (c as integer) - 71; }
+  if c >= '0' && c <= '9' { return (c as integer) + 4; }
+  if c == '+' { 62 } else if c == '/' { 63 } else { -1 }
+}
+
+// The module a page carries, as bytes; none where it carries none.
+fn module_of(page: text) -> vector<u8> {
+  out: vector<u8> = [];
+  mark = "const wasmB64=\"";
+  at = page.find(mark) ?? return out;
+  held = 0;
+  bits = 0;
+  for c in page[at + size(mark)..] {
+    v = letter_value(c);
+    if v < 0 { break; }
+    held = held % 4096 * 64 + v;
+    bits += 6;
+    if bits >= 8 {
+      bits -= 8;
+      out += [((held >> bits) & 255) as u8];
+    }
+  }
+  out
+}
+
+fn leading_settings(words: const vector<text>, d: text) -> vector<text> {
+  out: vector<text> = [];
+  for w in words {
+    if !is_setting(w) { break; }
+    out += [filled(w, d)];
+  }
+  out
+}
+
+// `NAME=value`, as an environment is written.
+fn is_setting(w: text) -> boolean {
+  eq = w.find("=") ?? -1;
+  if eq <= 0 { return false; }
+  for ch in w[0..eq] { if !(ch >= 'A' && ch <= 'Z' || ch == '_' || ch >= '0' && ch <= '9') { return false; } }
+  true
+}
+
+// Cases at a time; each has one call running.
+PLACES = 8;
+
+// Elsewhere than on Linux every eighth case is run, as in `said`.
+STEP_ELSEWHERE = 8;
+
+pub fn holds(name: text, least: integer) { part_holds(name, least, 0, 1); }
+
+// One of `parts` parts of the cases of `said/<name>.txt`, counted from 0.
+pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
+  cases = cases_of(name);
+  assert(len(cases) >= least, "{name} has {len(cases)} cases, not {least}");
+  top = "{temp_dir() ?? "."}/loft-called-{now()}-{ticks()}";
+  every = if exists("/proc/self") { 1 } else { STEP_ELSEWHERE };
+  mine = [for c in cases if c#index % parts == part && c#index / parts % every == 0 { c#index }];
+  wrong = "";
+  many = 0;
+  from = 0;
+  #ends "from grows by PLACES in each round"
+  while from < len(mine) {
+    batch = mine[from..min(from + PLACES, len(mine))];
+    next = [for _ in batch { 0 }];
+    #ends "each round takes a step of a case, or is the last"
+    while true {
+      open: vector<process::Lines> = [];
+      whose: vector<integer> = [];
+      for at in batch {
+        c = cases[at]!;
+        d = "{top}/{at}";
+        _ = mkdir_all(d);
+        k = next[at#index]!;
+        typed = "";
+        #decreases len(c.steps) - k
+        while k < len(c.steps) {
+          s = c.steps[k]!;
+          k += 1;
+          if ["loft", "root", "node"].contains(s.what) {
+            c_now = if s.what == "node" { node_command(s, d) } else { command(s, d) };
+            open += [c_now.lines(typed)];
+            whose += [at#index];
+            break;
+          }
+          p = "{d}/{s.path}";
+          if s.what == "typed" { typed = s.body; continue; }
+          if s.what == "needs" {
+            if len([for t in s.path.split(' ') if !found(t) { 1 }]) > 0 {
+              println("{c.name}: not held here, which needs {s.path}");
+              k = len(c.steps);
+            }
+            continue;
+          }
+          if s.what == "module" {
+            named = s.path.split(' ');
+            bytes = module_of(file("{d}/{named[0]!}").content() ?? "");
+            if len(bytes) == 0 {
+              many += 1;
+              if many <= 5 { wrong += "\n== {c.name}: {named[0]!} carries no module"; }
+            }
+            _ = write_bytes("{d}/{named[1]!}", bytes);
+            continue;
+          }
+          if s.what == "gone" { if delete(p) == FileResult.IsDirectory { said::clear_dir(p); } continue; }
+          if s.what == "move" || s.what == "copy" {
+            // (`cp -R` into a folder that is not there yet makes it that folder.)
+            m: process::Command = "sh";
+            m.argv += ["-c", "cd \"$1\" && mkdir -p \"$(dirname \"$4\")\" && $2 \"$3\" \"$4\"", "sh", d, if s.what == "move" { "mv" } else { "cp -R" }];
+            m.argv += [for w in s.path.split(' ') { filled(w, d) }];
+            made = m.run();
+            assert(made.ok, "{c.name}: {s.what} {s.path}: {made.stderr}");
+            continue;
+          }
+          if s.what == "dir" { _ = mkdir_all(p); continue; }
+          if ["has", "lacks", "counts", "same"].contains(s.what) {
+            why = misses(s, d);
+            if why != "" {
+              many += 1;
+              if many <= 5 { wrong += "\n== {c.name}: {s.path}: {why}"; }
+            }
+            continue;
+          }
+          if s.what == "holds" {
+            left = file(p).content();
+            if left == null || !holds_text(plain("{left!}{if left!.ends_with("\n") { "" } else { "\n" }}", d), s.body) {
+              many += 1;
+              if many <= 5 { wrong += "\n== {c.name}: {s.path} holds\n{left ?? "(it is not there)"}\nnot:\n{s.body}"; }
+            }
+            continue;
+          }
+          _ = mkdir_all(p.dir());
+          body = s.body.replace("<d>", d).replace("<loft>", root());
+          _ = file(p).write(if s.what == "file-" && size(body) > 0 { body[0..size(body) - 1] } else { body });
+        }
+        next[at#index] = k;
+      }
+      if len(open) == 0 { break; }
+      for p in open {
+        w = whose[p#index]!;
+        c = cases[batch[w]!]!;
+        s = c.steps[next[w]! - 1]!;
+        got = "";
+        #ends "the program's output ends when it does"
+        while true {
+          l = p.read_line();
+          if l == null { break; }
+          got += "{l}\n";
+        }
+        r = p.done();
+        got = plain("{got}{r.stderr}", "{top}/{batch[w]!}");
+        if got != "" && !got.ends_with("\n") { got += "\n"; }
+        if r.code != s.code || !holds_text(got, s.body) && (s.also == null || !holds_text(got, s.also ?? "")) {
+          many += 1;
+          if many <= 5 { wrong += "\n== {c.name}: {s.words.join(" ")}: exit {r.code}, not {s.code}\nsaid:\n{got}not:\n{s.body}{if s.also == null { "" } else { "nor:\n{s.also ?? ""}" }}"; }
+          // What follows rests on this call.
+          next[w] = len(c.steps);
+        }
+      }
+    }
+    from += PLACES;
+  }
+  said::clear_dir(top);
+  assert(many == 0, "{many} of the {len(cases)} of {name} differ{wrong}");
+}

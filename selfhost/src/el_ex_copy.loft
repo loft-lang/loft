@@ -909,8 +909,15 @@ pub fn record_may_be_absent(e: el::El, vars: el_vars::Vars, v: integer, seen: ve
 }
 
 // `child_allocs`: the distinct locals set from `OpNewRecord(v, …)` — each a record made
-// through `v`'s fields.
+// through `v`'s fields.  Two stand for a rebind of a vector.  None for a RECORD
+// (`@FR-H-FreeAll`): it is rebound by an `OpDatabase`, which is not counted, and its child
+// allocations are appends to its fields (`t.items += [x]`, loft#3500).  `LOFT_NO_APPENDED_RECORD_BUFFER=1`
+// counts them.
 pub fn child_allocs(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer) -> integer {
+  record = match el_types::base(el_vars::tp(vars, v)) { TyReference { n: _ } => true, TyEnum { n: _, is_ref } => is_ref, _ => false };
+  if record && env_variable("LOFT_NO_APPENDED_RECORD_BUFFER") == null {
+    return 0;
+  }
   temps: vector<integer> = [];
   if e.first_pass {
     for a in vars.allocs {

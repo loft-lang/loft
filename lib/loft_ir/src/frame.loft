@@ -71,6 +71,37 @@ pub fn stepped(size: integer) -> integer {
   (size + 7) / 8 * 8
 }
 
+// The most a frame holds: positions in it are 16 bits (@C149).  `LOFT_FRAME_LIMIT` lowers it, so that a
+// small program shows what a large one meets.
+pub const LARGEST = 65535;
+
+pub fn most() -> integer {
+  asked = (env_variable("LOFT_FRAME_LIMIT") ?? "").trim() as integer? ?? LARGEST;
+  if asked < 0 || asked > LARGEST { LARGEST } else { asked }
+}
+
+// What the parameters, the return address and the locals of `f` take, once each has its place.
+pub fn needed(f: ir::Function) -> integer {
+  arguments = stepped(4);
+  end = 0;
+  for v in f.variables {
+    t = v.type_def[0] ?? ir::TyVoid;
+    if v.argument {
+      arguments += stepped(width(t, true));
+    } else if v.stack_pos != 65535 {
+      end = max(end, v.stack_pos + width(t, false));
+    }
+  }
+  max(arguments, end)
+}
+
+// The refusal of a function whose frame is past the most.
+pub fn refusal(name: text) -> text {
+  held = most();
+  size = if held == LARGEST { "64 KiB" } else { "{held} bytes" };
+  "`{name}` needs more than {size} of stack for its parameters, its variables and the values its expressions hold — move part of the work into a function of its own, or keep large tuples in a struct or a vector"
+}
+
 // Where variable `nr` of `f` lives in its frame, or null when it has no slot.  A local's
 // position is the compiler's (`assign_slots_v2`), carried by the image; an argument's is
 // decided when the bytecode is written (`set_stack_pos`): each at the sum of

@@ -1,0 +1,401 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — a store read over `http` and `https` (@F40): the certificates loft trusts are those of the machine, with
+// `SSL_CERT_FILE` in their place as for curl; a certificate that is not trusted, or names another address, lets no
+// request across; and a paged load reads the pages it needs by range.
+//
+// CHANNEL: the program's lines, its error output, and what the server saw: a request it saw crossed the handshake,
+// and the bytes it sent say whether the image crossed whole.
+// Each case is a program of its own, for the certificates are read once.  The server is Python with its `ssl`; the
+// tests stop at their first line where there is no bash or no such Python.
+// @ARGS: --lib lib/process/src --no-warnings
+use process;
+
+fn top() -> text { "{source_dir()}/../.." }
+
+fn ready() -> boolean {
+  c: process::Command = "bash {process::flag("-c")} {process::args(["python3 -c 'import ssl'"])}";
+  c.run().ok
+}
+
+// The loft `LOFT_SELFHOST_LOFT` names, else the one beside this program.
+fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// `server.py <directory> <address> tls|plain ranges|whole <certificates>`: its port is its first line, and each
+// request that reached it another: `<path> <range or -> <bytes sent>`.
+const SERVER = `import http.server, ssl, sys, os
+root, bind, tls, ranges, certs = sys.argv[1:6]
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def do_GET(self):
+        p = os.path.join(root, self.path.lstrip("/"))
+        data = b"hello-tls" if self.path == "/probe" else open(p, "rb").read() if os.path.isfile(p) else None
+        asked = self.headers.get("Range")
+        body, code, more = data or b"", 200 if data is not None else 404, None
+        if asked and ranges == "ranges" and data is not None:
+            a, b = (int(x) for x in asked.split("=")[1].split("-"))
+            if a < len(data):
+                b = min(b, len(data) - 1)
+                body, code, more = data[a:b + 1], 206, "bytes %d-%d/%d" % (a, b, len(data))
+            else:
+                body, code, more = b"", 416, "bytes */%d" % len(data)
+        self.send_response(code)
+        if more: self.send_header("Content-Range", more)
+        self.send_header("Content-Length", str(len(body))); self.send_header("Connection", "close"); self.end_headers()
+        print(self.path, asked or "-", len(body), flush=True)
+        self.wfile.write(body)
+class S(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    def handle_error(self, *a): pass
+    def finish_request(self, sock, who):
+        if tls == "tls": sock = made.wrap_socket(sock, server_side=True)
+        super().finish_request(sock, who)
+if tls == "tls":
+    made = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    made.load_cert_chain(certs + "/server.pem", certs + "/server.key")
+s = S((bind, 0), H)
+print(s.server_address[1], flush=True)
+s.serve_forever()
+`;
+
+const WHOLE = `use engine_host;
+struct Rec {{ id: integer, val: integer }}
+struct W {{ issued: integer }}
+fn main() {{
+  base = env_variable("BASE") ?? "";
+  h: hash<Rec[id]> = [];
+  if base == "" {{
+    h += [Rec {{ id: 13, val: 1300 }}, Rec {{ id: 7, val: 700 }}];
+    println("WROTE {{store_persist_copy(h, "world.store")}}");
+    return;
+  }}
+  ok = store_load_url_trusted(h, "{{base}}/world.store");
+  found = h[13];
+  shown = if found == null {{ "null" }} else {{ "{{found.val}}" }};
+  println("LOAD ok={{ok}} h13={{shown}}");
+  w = W {{ issued: 0 }};
+  engine_host::run((env_variable("WS") ?? "") as integer ?? 0, 5,
+    fn(ev: engine_host::Event) {{
+      if ev.kind == 3 {{
+        println("FETCH status={{ev.status}} body={{ev.payload}}");
+        engine_host::stop();
+      }}
+    }},
+    fn() {{ if w.issued == 0 {{ w.issued = engine_host::http_fetch("GET", "{{base}}/probe", "", ""); }} }});
+}}
+`;
+
+// Ids `7 i` with `val` `3 i + 1`: 8638 is record 1234, 699993 the last, 700 to 770 are the records 100 to 110, whose
+// `val`s are 3 · 1155 + 11 together, and 5439 is record 777.
+const PAGED = `struct Rec {{ id: integer, val: integer, name: text }}
+fn main() {{
+  base = env_variable("BASE") ?? "";
+  if base == "" {{
+    h: hash<Rec[id]> = [];
+    s: sorted<Rec[id]> = [];
+    for i in 0..100000 {{
+      h += [Rec {{ id: 7 * i, val: 3 * i + 1, name: "n{{i}}" }}];
+      s += [Rec {{ id: 7 * i, val: 3 * i + 1, name: "n{{i}}" }}];
+    }}
+    println("WROTE {{store_persist_copy(h, "big.store")}} {{store_persist_copy(s, "sorted.store")}}");
+    return;
+  }}
+  url = "{{base}}/big.store";
+  one: hash<Rec[id]> = [];
+  hit = store_load_key(one, url, 8638);
+  miss = store_load_key(one, url, 5);
+  r = one[8638];
+  shown = if r == null {{ "null" }} else {{ "{{r.val}} {{r.name}}" }};
+  println("KEY hit={{hit}} miss={{miss}} rec={{shown}} len={{len(one)}}");
+  many: hash<Rec[id]> = [];
+  n = store_load_keys(many, url, [0, 70, 699993, 700000]);
+  last = many[699993];
+  lv = if last == null {{ "null" }} else {{ "{{last.val}} {{last.name}}" }};
+  println("KEYS n={{n}} last={{lv}}");
+  ordered: sorted<Rec[id]> = [];
+  got = store_load_range(ordered, "{{base}}/sorted.store", 700, 770);
+  sum = 0;
+  for e in ordered {{ sum += e.val; }}
+  println("RANGE n={{got}} sum={{sum}}");
+  lazy: hash<Rec[id]> = [];
+  bound = store_bind_lazy(lazy, url);
+  l = lazy[5439];
+  ls = if l == null {{ "null" }} else {{ "{{l.val}} {{l.name}}" }};
+  println("LAZY bound={{bound}} rec={{ls}} error={{store_lazy_error(lazy)}}");
+}}
+`;
+
+struct Case { out: text, err: text, seen: vector<text> }
+
+fn made(program: text, wrote: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-https-{now()}-{ticks()}";
+  assert(mkdir_all(d).ok(), d);
+  _ = file("{d}/p.loft").write(program);
+  _ = file("{d}/server.py").write(SERVER);
+  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && unset BASE && \"$2\" --no-warnings --lib \"$3\" p.loft", "sh", d, beside(), "{top()}/lib"])}";
+  r = c.run(timeout: 250000);
+  assert(r.stdout.contains(wrote), "{r.stdout}{r.stderr}");
+  d
+}
+
+fn dropped(d: text) {
+  gone: process::Command = "rm {process::flag("-rf")} {process::path(d)}";
+  _ = gone.run();
+}
+
+// The program of `d`, with the shell's `names` beside it when there are any, against a server at `bind`, asked for by the name `host`.
+fn asked(d: text, backend: text, bind: text, host: text, tls: boolean, ranges: boolean, trusted: boolean) -> Case {
+  certs = "{top()}/tests/fixtures/tls";
+  script = `cd "$1" || exit 9; : > seen
+python3 server.py "$1" "$4" "$6" "$7" "$8" > seen 2> server.err & s=$!
+k=0; while [ $k -lt 200 ] && [ ! -s seen ]; do sleep 0.05; k=$((k+1)); done
+p=$(head -1 seen); unset SSL_CERT_DIR SSL_CERT_FILE
+[ "$9" = trusted ] && export SSL_CERT_FILE="$8/ca.pem"
+[ "$6" = tls ] && scheme=https || scheme=http
+export BASE="$scheme://$5:$p"; [ -f names ] && . ./names
+WS=$((p < 40000 ? p + 9000 : p - 9000)) LOFT_TIMEOUT=120 "$2" "--$3" --no-warnings --lib "${{10}}" p.loft > out 2> err
+kill $s; echo ran`;
+  words = [script, "sh", d, beside(), backend, bind, host, if tls { "tls" } else { "plain" }, if ranges { "ranges" } else { "whole" }, certs, if trusted { "trusted" } else { "not" }, "{top()}/lib"];
+  c: process::Command = "bash {process::flag("-c")} {process::args(words)}";
+  r = c.run(timeout: 250000);
+  assert(r.stdout.contains("ran"), "{r.stdout}{r.stderr}");
+  seen: vector<text> = [];
+  lines = (file("{d}/seen").content() ?? "").split('\n');
+  assert(len(lines) > 1, "the server began: {file("{d}/server.err").content() ?? ""}");
+  for i in 1..len(lines) { if lines[i] != "" { seen += [lines[i] ?? ""]; } }
+  Case { out: file("{d}/out").content() ?? "", err: file("{d}/err").content() ?? "", seen: seen }
+}
+
+const BACKENDS = ["interpret", "native"];
+
+fn test_a_certificate_the_machine_trusts_lets_a_load_and_a_fetch_across() {
+  if !ready() { return; }
+  d = made(WHOLE, "WROTE true");
+  for backend in BACKENDS {
+    for host in ["127.0.0.1", "localhost"] {
+      r = asked(d, backend, "127.0.0.1", host, true, true, true);
+      assert(r.out.contains("LOAD ok=true h13=1300") && r.out.contains("FETCH status=200 body=hello-tls"), "{backend} {host}: {r}");
+    }
+  }
+  dropped(d);
+}
+
+fn test_a_certificate_that_is_not_trusted_lets_nothing_across() {
+  if !ready() { return; }
+  d = made(WHOLE, "WROTE true");
+  for backend in BACKENDS {
+    r = asked(d, backend, "127.0.0.1", "127.0.0.1", true, true, false);
+    assert(len(r.seen) == 0, "{backend}: {r}");
+    assert(r.out.contains("LOAD ok=false") && r.out.contains("FETCH status=-1"), "{backend}: {r}");
+    // It is the fetch that failed: a reader who is told of a missing file looks in the wrong place.
+    assert(r.err.contains("could not be fetched") && !r.err.contains("no layout sidecar"), "{backend}: {r}");
+    said = r.out[r.out.find("FETCH") ?? 0..];
+    assert(said.contains("UnknownIssuer") || said.contains("certificate"), "{backend}: {r}");
+  }
+  dropped(d);
+}
+
+fn test_a_certificate_of_another_address_lets_nothing_across() {
+  if !ready() { return; }
+  // Not every system answers on all of 127/8.
+  c: process::Command = "python3 {process::flag("-c")} {process::args(["import socket; socket.socket().bind(('127.0.0.2', 0))"])}";
+  if !c.run().ok { return; }
+  d = made(WHOLE, "WROTE true");
+  for backend in BACKENDS {
+    r = asked(d, backend, "0.0.0.0", "127.0.0.2", true, true, true);
+    assert(len(r.seen) == 0, "{backend}: {r}");
+    assert(r.out.contains("LOAD ok=false") && r.out.contains("FETCH status=-1"), "{backend}: {r}");
+  }
+  dropped(d);
+}
+
+fn answers(r: Case, what: text) {
+  for want in ["KEY hit=true miss=false rec=3703 n1234 len=1\n", "KEYS n=3 last=299998 n99999\n", "RANGE n=11 sum=3476\n", "LAZY bound=true rec=2332 n777 error=\n"] {
+    assert(r.out.contains(want), "{what}: `{want}` in {r}");
+  }
+}
+
+fn test_a_paged_load_reads_its_pages_by_range() {
+  if !ready() { return; }
+  d = made(PAGED, "WROTE true true");
+  image = file("{d}/big.store").size;
+  for backend in BACKENDS {
+    for tls in [false, true] {
+      r = asked(d, backend, "127.0.0.1", "127.0.0.1", tls, true, true);
+      answers(r, "{backend} tls={tls}");
+      sent = 0;
+      asks = 0;
+      for l in r.seen {
+        words = l.split(' ');
+        if words[0] != "/big.store" { continue; }
+        asks += 1;
+        assert(words[1] != "-", "{backend} tls={tls}: asked whole: {l}");
+        sent += words[2]! as integer? ?? 0;
+      }
+      assert(asks > 0 && sent * 4 < image, "{backend} tls={tls}: {sent} of {image} bytes in {asks} requests");
+    }
+    // A host that knows no ranges sends the whole image, and the answers are the same.
+    answers(asked(d, backend, "127.0.0.1", "127.0.0.1", false, false, true), "{backend} without ranges");
+  }
+  dropped(d);
+}
+
+fn test_a_paged_load_says_what_it_does_not_trust() {
+  if !ready() { return; }
+  d = made(PAGED, "WROTE true true");
+  for backend in BACKENDS {
+    r = asked(d, backend, "127.0.0.1", "127.0.0.1", true, true, false);
+    assert(len(r.seen) == 0, "{backend}: {r}");
+    assert(r.out.contains("KEY hit=false miss=false rec=null len=0") && r.out.contains("RANGE n=0 sum=0"), "{backend}: {r}");
+    assert(r.err.contains("could not be fetched") && !r.err.contains("no layout sidecar"), "{backend}: {r}");
+  }
+  kept = file("{d}/big.store.dschema").content() ?? "";
+  assert(kept != "" && delete("{d}/big.store.dschema").ok(), "the sidecar was there");
+  for backend in BACKENDS {
+    r = asked(d, backend, "127.0.0.1", "127.0.0.1", false, true, true);
+    assert(r.out.contains("KEY hit=false") && r.err.contains("no layout sidecar"), "{backend}: {r}");
+  }
+  _ = file("{d}/big.store.dschema").write(kept);
+  x = "x";
+  for _ in 0..17 { x += x; }
+  _ = file("{d}/big.store").write(x);
+  for backend in BACKENDS {
+    r = asked(d, backend, "127.0.0.1", "127.0.0.1", false, true, true);
+    assert(r.out.contains("KEY hit=false") && r.err.contains("it cannot be opened as a paged source"), "{backend}: {r}");
+    assert(r.out[r.out.find("LAZY") ?? 0..].contains("does not begin with the store signature"), "{backend}: {r}");
+  }
+  dropped(d);
+}
+
+// An image in `d` that `tests/scripts/<script>` writes, for others to read: `<d>/i.store`.
+fn image_of(script: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-https-{now()}-{ticks()}";
+  assert(mkdir_all(d).ok(), d);
+  _ = file("{d}/server.py").write(SERVER);
+  c: process::Command = "env {process::args(["LOFT_PERSIST_TEST_PATH={d}/i.store", "LOFT_PERSIST_TEST_MODE=write"])} {process::path(beside())} --no-warnings --interpret {process::path("{top()}/tests/scripts/{script}")}";
+  r = c.run(timeout: 60000);
+  assert(r.stdout.contains("write ") && exists("{d}/i.store.dschema"), "{r.stdout}{r.stderr}");
+  d
+}
+
+// `tests/scripts/<script>` in `mode` over that image, which `at` names after the server or as a file, on each
+// road: each of `wants` is in what it prints.
+fn reads(d: text, script: text, mode: text, at: text, sum: text, wants: vector<text>) {
+  _ = file("{d}/p.loft").write(file("{top()}/tests/scripts/{script}").content() ?? "");
+  _ = file("{d}/names").write("export LOFT_PERSIST_TEST_PATH=\"{at}\" LOFT_PERSIST_TEST_URL=\"{at}\" LOFT_PERSIST_TEST_MODE={mode} LOFT_PERSIST_TEST_SHA={sum}\n");
+  for backend in BACKENDS {
+    r = asked(d, backend, "127.0.0.1", "127.0.0.1", false, true, true);
+    for want in wants { assert(r.out.contains(want), "{backend} {script} {mode} {at} {sum}: `{want}` in {r}"); }
+    assert(!at.starts_with("$BASE") || len(r.seen) > 0, "{backend} {script} {mode}: the server was asked");
+  }
+}
+
+fn sha_of(path: text) -> text {
+  c: process::Command = "python3 {process::flag("-c")} {process::args(["import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest())", path])}";
+  sum = c.run().stdout.trim();
+  assert(size(sum) == 64, sum);
+  sum
+}
+
+// One key of an image, and the whole of it without a sum of it given.
+fn test_an_image_of_another_run_is_read_over_http() {
+  if !ready() { return; }
+  d = image_of("store_load_smoke.loft");
+  reads(d, "store_load_smoke.loft", "loadkey", "$BASE/i.store", "trusted", ["loadkey keys=13\n", "loadkey lookup h[13]=1300", "loadkey len=1", "loadkey verify=true"]);
+  reads(d, "store_load_smoke.loft", "loadurltrusted", "$BASE/i.store", "trusted", ["urltrusted keys=7,13,42", "urltrusted lookup h[13]=1300", "urltrusted verify=true"]);
+  dropped(d);
+}
+
+// Nothing of an image is taken when its sum is not the one asked for.
+fn test_an_image_with_another_sum_is_refused() {
+  if !ready() { return; }
+  d = image_of("store_load_smoke.loft");
+  sum = sha_of("{d}/i.store");
+  for at in ["file://{d}/i.store", "$BASE/i.store"] {
+    reads(d, "store_load_smoke.loft", "loadurl", at, sum, ["loadurl ok=true", "loadurl keys=7,13,42", "loadurl lookup h[13]=1300", "loadurl verify=true"]);
+    reads(d, "store_load_smoke.loft", "loadurl", at, "0000{sum[4..]}", ["loadurl ok=false", "loadurl lookup h[13]=null"]);
+  }
+  dropped(d);
+}
+
+// A program whose record has changed reads the image where every field can be made of it, and refuses it where one
+// cannot, or where it asks for one key: that one is read as it lies.
+fn test_a_changed_record_is_converted_or_refused_over_http() {
+  if !ready() { return; }
+  d = image_of("store_load_layout_gate.loft");
+  reads(d, "store_load_layout_gate.loft", "load", "$BASE/i.store", "trusted", ["gate ok=true"]);
+  reads(d, "store_load_layout_gate_changed.loft", "load", "$BASE/i.store", "trusted", ["changed ok=false", "changed len=0"]);
+  sum = sha_of("{d}/i.store");
+  for given in ["trusted", sum] {
+    for at in ["file://{d}/i.store", "$BASE/i.store"] {
+      reads(d, "store_load_layout_gate.loft", "url", at, given, ["gate url ok=true", "gate url len=2", "gate url name=forty-two"]);
+      reads(d, "store_load_layout_gate_changed.loft", "url", at, given, ["changed url ok=true", "changed url len=2", "changed url tile=42/forty-two/7"]);
+      reads(d, "store_load_layout_gate_refused.loft", "url", at, given, ["refused url ok=false", "refused url len=0"]);
+    }
+  }
+  dropped(d);
+}
+
+// A record that holds many others, each with a text on a page of its own.
+const HOLDS = `struct Row {{ name: text, n: integer }}
+struct Rec {{ id: integer, rows: vector<Row> }}
+fn main() {{
+  h: hash<Rec[id]> = [];
+  base = env_variable("BASE") ?? "";
+  if base == "" {{
+    for i in 0..3 {{
+      e = Rec {{ id: i, rows: [] }};
+      for k in 0..100 {{ e.rows += [Row {{ name: "{{i}}-{{k:700}}", n: k }}]; }}
+      h += [e];
+    }}
+    println("WROTE {{store_persist_copy(h, "i.store")}}");
+    return;
+  }}
+  got = store_load_keys(h, "{{base}}/i.store", [1]);
+  sum = 0;
+  for r in h[1]!.rows {{ sum += size(r.name) + r.n; }}
+  println("KEYS {{got}} sum={{sum}}");
+}}
+`;
+
+// Over a link a load costs what it waits, and pages that do not wait for one another are asked for together
+// (loft#3478): `depth` is how often it waited.  A page a time, each road waited as often as it asked.
+fn waits(r: Case, call: text, what: text, most: integer) {
+  at = r.err.find(call) ?? -1;
+  assert(at >= 0, "{what}: `{call}` in {r}");
+  line = r.err[at..].split('\n')[0] ?? "";
+  from = line.find(" depth=") ?? -1;
+  assert(from >= 0, "{what}: {line}");
+  depth = line[from + 7..].split(' ')[0]! as integer? ?? 0;
+  assert(depth > 0 && depth <= most, "{what}: {line}");
+}
+
+// @falsified-at: 47ce70281 — CHANNEL: the `depth` a load tells of itself.  WITNESS: 34 waits for 35 requests
+// interpreted, 46 for 46 compiled, 9 for 29 since.  HOLDS: what is loaded, which was right before too.
+fn test_pages_that_do_not_wait_for_one_another_are_asked_for_together() {
+  if !ready() { return; }
+  d = made(HOLDS, "WROTE true");
+  _ = file("{d}/names").write("export LOFT_LOADER_STATS=1 LOFT_PAGE_BYTES=4096\n");
+  for backend in BACKENDS {
+    r = asked(d, backend, "127.0.0.1", "127.0.0.1", false, true, true);
+    assert(r.out.contains("KEYS 1 sum=75150\n"), "{backend}: {r}");
+    waits(r, "store_load_keys:", backend, 6);
+  }
+  _ = file("{d}/p.loft").write(file("{top()}/tests/scripts/1064-load-keys-text.loft").content() ?? "");
+  c: process::Command = "env {process::args(["LOFT_PERSIST_TEST_PATH={d}/pack", "P1064_MODE=write"])} {process::path(beside())} --no-warnings --interpret {process::path("{d}/p.loft")}";
+  assert(c.run(timeout: 60000).stdout.contains("seeded="), d);
+  _ = file("{d}/names").write("export LOFT_LOADER_STATS=1 LOFT_PAGE_BYTES=4096 LOFT_PERSIST_TEST_PATH=$BASE/pack P1064_MODE=batch\n");
+  for backend in BACKENDS {
+    r = asked(d, backend, "127.0.0.1", "127.0.0.1", false, true, true);
+    assert(r.out.contains("loaded=24 chars=1282 len=24 verify=true"), "{backend}: {r}");
+    waits(r, "store_load_keys_text:", backend, 14);
+  }
+  dropped(d);
+}

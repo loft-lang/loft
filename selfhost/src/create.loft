@@ -617,9 +617,9 @@ fn inline_arm(def: ir::Definition, slot: integer, whole: text) -> text {
   body = body.replace("s.put_var_char(", "crt::poke_u32(base, sp + 8 - ");
   // A template that needs more of the `State` runs on it: the positions written first and
   // read back after, as the register table's `regs_out` / `regs_in` bracket such an operator.
-  through = names_state(body.replace("s.raise_", "raise_"));
+  through = names_state(body.replace("s.raise_", "raise_").replace("s.log_faults", "").replace("s.soft_halt", ""));
   if !through {
-    body = body.replace("s.raise_recoverable(", "s.raise_recoverable_at(ip, fd, ");
+    for w in ["recoverable", "vec_index", "text_char"] { body = body.replace("s.raise_{w}(", "s.raise_{w}_at(ip, fd, "); }
   }
   if own_answer && !through {
     return "";

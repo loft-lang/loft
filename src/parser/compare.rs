@@ -394,6 +394,23 @@ impl Parser {
         }
     }
 
+    /// The struct, or the enum with fields, a value of type `tp` is a record of.
+    fn record_def(&self, tp: &Type) -> Option<u32> {
+        if let Some(parent) = self.struct_enum_of(tp.peel_link().base()) {
+            return Some(parent);
+        }
+        match tp.peel_link().base() {
+            Type::Reference(d, _)
+                if self.data.def_type(*d) == DefType::Struct
+                    && !self.data.def(*d).name.starts_with("__tuple<")
+                    && self.generic_type_name(tp.peel_link().base()).is_none() =>
+            {
+                Some(*d)
+            }
+            _ => None,
+        }
+    }
+
     /// `a == b` (or `a != b`) for two values of the `value struct` `d`, by CONTENT (`@FR-E-Eq`,
     /// @C91): every field compared with its own type's `==`, left to right, stopping at the
     /// first that differs — a float field by float equality, a text by its characters, a
@@ -912,11 +929,22 @@ impl Parser {
                 return Type::Boolean;
             }
             let mut possible = Vec::new();
-            for pos in self
-                .data
-                .get_possible(&format!("Op{}", rename(op)), &self.lexer)
-            {
-                possible.push(*pos);
+            // `@FR-E-Eq` — a record compares with a value of its own type.  Two record types have
+            // no `==`, and the candidates would answer whether both name one address, or are both
+            // there (loft#3454).
+            let unlike = matches!(op, "==" | "!=")
+                && types.len() == 2
+                && matches!(
+                    (self.record_def(&types[0]), self.record_def(&types[1])),
+                    (Some(a), Some(b)) if a != b
+                );
+            if !unlike {
+                for pos in self
+                    .data
+                    .get_possible(&format!("Op{}", rename(op)), &self.lexer)
+                {
+                    possible.push(*pos);
+                }
             }
             for pos in possible {
                 // `OpEqBool` truthiness-fallback guard lives in `call_nr` (the single

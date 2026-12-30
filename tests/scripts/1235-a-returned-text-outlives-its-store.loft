@@ -38,6 +38,8 @@
 //
 // @FR-F-Ret: a text returned out of a local container (or a closure's capture) reaches the caller
 //   as its own value.
+// @ARMED: default
+// @ARMED: LOFT_POISON=1
 
 fn elem1235() -> text {
   tv: vector<text> = ["a", "b"];

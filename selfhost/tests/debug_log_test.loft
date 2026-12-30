@@ -1,0 +1,89 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARGS: --lib lib/process/src
+//
+// The debug log of a run (`LOFT_LOG`, @I76): each setting shows its own parts of a test's code and of
+// its run, by the loft this test runs on.  Of every setting is held what must be there and what must not.
+use process;
+
+// (A loop: the port computes a call of a small function before the program runs.)
+const PLAIN = "fn helper(n: integer) -> integer {{\n  if n > 100 {{ return 0; }}\n  n * 2\n}}\n\nfn test_twice() {{\n  x = 21;\n  for i in 0..3 {{ x = helper(x) - x; }}\n  assert(x == 21, \"twice\");\n}}\n";
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// What the runner says on its error stream with `LOFT_LOG` set to `setting`.
+fn told(setting: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-debug-log-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  _ = file("{d}/log_test.loft").write(PLAIN);
+  run: process::Command = "env LOFT_LOG={setting} {process::path(beside())} {process::flag("--tests")} {process::path("{d}/log_test.loft")}";
+  r = run.run(timeout: 120000);
+  all: process::Command = "rm -rf {process::path(d)}";
+  _ = all.run();
+  assert(r.code == 0, "{setting}: exit {r.code}\n{r.stdout}{r.stderr}");
+  r.stderr
+}
+
+// The parts of a log: the code as the compiler left it, its bytecode, the table of variables, the run.
+const IR_HELPER = "fn n_helper(n:integer) -> integer {{";
+const IR_TEST = "fn n_test_twice() {{";
+const CODE_HELPER = "log_test.loft:n_helper(";
+const CODE_TEST = "log_test.loft:n_test_twice(";
+const TABLE = "slot         live";
+const RUN = "Execute test_twice:";
+const PARTS = [IR_HELPER, IR_TEST, CODE_HELPER, CODE_TEST, TABLE, RUN, "\nFinished"];
+
+// `setting` shows the parts `shown`, by their first letters `hHcCtrf`, and none of the others.
+fn shows(setting: text, shown: text) -> text {
+  out = told(setting);
+  names = "hHcCtrf";
+  for i in 0..len(PARTS) {
+    part = PARTS[i]!;
+    want = shown.contains(names[i..i + 1]);
+    assert(out.contains(part) == want, "LOFT_LOG={setting}: `{part}` is {if want { "missing" } else { "there" }} in\n{out}");
+  }
+  out
+}
+
+fn test_each_setting_shows_its_parts() {
+  if !exists("/bin/sh") { return; }
+  _ = shows("full", "hHcCrf");
+  _ = shows("static", "hHcC");
+  _ = shows("minimal", "rf");
+  _ = shows("variables", "hHcCt");
+  _ = shows("ir:helper", "h");
+  _ = shows("bridging", "rf");
+}
+
+fn test_a_name_limits_the_log_to_its_function() {
+  if !exists("/bin/sh") { return; }
+  _ = shows("fn:helper", "hc");
+  _ = shows("fn:test_twice", "HCrf");
+}
+
+fn test_the_names_of_the_variables_are_shown_where_asked() {
+  if !exists("/bin/sh") { return; }
+  all = told("full");
+  assert(all.contains("=x") && all.contains(" var=x["), "full names the variable\n{all}");
+  bare = told("static");
+  assert(!bare.contains("=x") && !bare.contains(" var="), "static does not\n{bare}");
+  assert(!told("fn:test_twice").contains("=x"), "a filtered log does not");
+  table = told("variables");
+  assert(table.contains("  x  ") && table.contains("  n  "), "both functions have their variables in the table\n{table}");
+}
+
+fn test_the_tail_keeps_the_last_lines_of_a_run() {
+  if !exists("/bin/sh") { return; }
+  whole = told("bridging").split('\n');
+  tail = told("crash_tail:3").split('\n');
+  // (Beside the lines of the run: the name of the test, and the empty line at the end.)
+  assert(len(tail) == 5 && tail[3] == "Finished", "three lines: {tail}");
+  assert(tail[1] != whole[1] && tail[1]!.contains("(") && !tail[1]!.contains("Execute"), "the first are dropped: {tail}");
+  long = told("crash_tail:1000");
+  assert(long.contains(RUN) && long.contains("\nFinished") && len(long.split('\n')) == len(told("minimal").split('\n')), "a longer tail drops none");
+}

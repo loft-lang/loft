@@ -45,6 +45,20 @@ pub fn host_print(s: &str) {
     }
 }
 
+/// The end of a run: writes what was printed without a newline, with [`host_print`]'s two answers
+/// to a write that fails.  Rust's own flush at the process's end drops the error, so a program
+/// whose last words did not fit on the disk ended with 0 (loft#3521).
+pub fn finish_stdout() {
+    use std::io::Write;
+    if let Err(e) = std::io::stdout().flush() {
+        if e.kind() == std::io::ErrorKind::BrokenPipe {
+            return;
+        }
+        eprintln!("failed printing to stdout: {e}");
+        std::process::exit(101);
+    }
+}
+
 /// End the run with exit 0 when `e` is a closed stdout — [`host_print`]'s answer, for a
 /// writer that gets the error back instead of panicking (`loft introspect`, the
 /// `loft package` summary).  Any other error returns, so the caller reports it as before.

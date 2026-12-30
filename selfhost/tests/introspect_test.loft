@@ -1,0 +1,232 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I75 — `loft introspect` (DEBUG_INTROSPECT.md): which sections it writes and of which functions, as text and as
+// JSON; what it tells of ownership, of the slots of a function and of the names a source can see; and that one
+// program is told of alike in every run.  Asserted by what a section says, never as a whole: a number or a column
+// that moves is no fault.
+//
+// CHANNEL: what the command writes.
+// WITNESS: a section, a line or a verdict that is missing; two runs that differ.
+// HOLDS: whether the program itself is right, which its own tests tell.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use process;
+use said;
+
+const DATA = "tests/data";
+GOLDEN = "{DATA}/introspect_golden.loft";
+CORPUS = "{DATA}/ownership_corpus.loft";
+
+fn root() -> text { source_dir().dir().dir() }
+
+fn told(args: vector<text>) -> process::Run {
+  c: process::Command = "env LOFT_NO_CACHE=1 {process::path(said::beside())} introspect";
+  c.argv += [for a in args { if a.starts_with("tests/") { "{root()}/{a}" } else { a } }];
+  c.run()
+}
+
+fn shown(args: vector<text>) -> text {
+  r = told(args);
+  assert(r.ok, "{args}: {r.code}\n{r.stderr}");
+  r.stdout
+}
+
+fn section(all: text, name: text) -> text {
+  head = "=== {name} ===";
+  at = all.find(head) ?? -1;
+  assert(at >= 0, "no {head} in\n{all}");
+  rest = all[at + size(head)..];
+  rest[..rest.find("\n=== ") ?? size(rest)]
+}
+
+// What is told of one function, to the head of the next.
+fn of_function(all: text, name: text) -> text {
+  at = all.find("fn {name} ") ?? -1;
+  assert(at >= 0, "nothing of {name} in\n{all}");
+  rest = all[at..];
+  rest[..rest.find("\nfn ") ?? size(rest)]
+}
+
+fn test_three_sections_of_the_programs_own_functions() {
+  all = shown([GOLDEN]);
+  last = 0;
+  for name in ["bytecode", "slots", "types"] {
+    at = all.find("=== {name} ===") ?? -1;
+    assert(at >= last, "{name} stands at {at}, after {last}");
+    last = at;
+    s = section(all, name);
+    assert(s.contains("n_dbl") && !s.contains("t_4text_split") && !s.contains("__iface_"), "{name}: {s}");
+  }
+  assert(all.contains("n_test") && !all.contains("=== rust ==="), all);
+}
+
+fn test_one_section_or_one_function_is_all_there_is() {
+  one = shown(["--show-bytecode", GOLDEN]);
+  assert(one.contains("n_dbl") && !one.contains("=== slots ===") && !one.contains("=== types ==="), one);
+  named = shown(["--fn", "n_dbl", "--show-slots", GOLDEN]);
+  assert(named.contains("n_dbl") && !named.contains("n_test"), named);
+}
+
+// (So that there is something to leave out of the others.)
+fn test_all_functions_are_the_standard_librarys_too() {
+  all = shown(["--all-fns", "--show-bytecode", GOLDEN]);
+  assert(all.contains("__iface_") && all.contains("t_4text_split"), "{size(all)}");
+}
+
+fn test_json_has_a_text_for_each_section() {
+  doc = json_parse(shown(["--json", GOLDEN]));
+  assert(doc.keys() == ["bytecode", "slots", "types"], "{doc.keys()}");
+  assert((doc.field("types").as_text() ?? "").contains("n_dbl"), doc.to_json());
+  one = json_parse(shown(["--json", "--show-bytecode", GOLDEN]));
+  assert(one.keys() == ["bytecode"], "{one.keys()}");
+}
+
+fn test_a_file_that_is_not_there() {
+  r = told(["/no/such/introspect_input.loft"]);
+  assert(r.code == 2 && r.stderr.contains("no such file"), "{r.code} {r.stderr}");
+}
+
+// Each kind of verdict once: a view of a field, a copy that is not made, an owned empty arm, and a value that is
+// owned on one path and a view on the other.
+fn test_ownership_is_told_of_each_binding() {
+  all = shown(["--show-ownership", CORPUS]);
+  assert(all.contains("backend-shared"), all);
+  assert(all.contains("_mv_items_1") && all.contains("Borrowed(base=e)"), all);
+  view = of_function(all, "n_k2_copy_vs_view");
+  assert(view.contains("\n  1         b                      Borrowed(base=src)") && view.contains("first"), view);
+  copy = of_function(all, "n_k2_written_copy");
+  assert(copy.contains("\n  1         b                      ") && !copy.contains("b                      Borrowed"), copy);
+  empty = of_function(all, "n_k4_emptyarm");
+  assert(empty.contains("Owned (backing=") && empty.contains("delivery:") && empty.contains("materialised"), empty);
+  either = of_function(all, "n_k1_owned_or_borrow");
+  assert(either.contains("Join(base=pool)") && either.contains("(scalar)"), either);
+  assert(all == shown(["--show-ownership", CORPUS]), "two runs differ");
+}
+
+// A value read after its store was freed is marked; the two shapes that once were are not.
+fn test_no_use_after_free_is_told_of_a_captured_group() {
+  all = shown(["--show-ownership", "{DATA}/uaf_overlay.loft"]);
+  assert(!all.contains("⚠ UAF"), all);
+}
+
+// loft#750 — each run seeds its hashes anew: an order taken from one would show in the slots.
+fn test_a_program_is_told_of_alike_in_every_run() {
+  kept = shown(["{DATA}/link_keeps_order.loft"]);
+  assert(kept.contains("__link_keep_"), kept);
+  for _ in 0..3 { assert(kept == shown(["{DATA}/link_keeps_order.loft"]), "the kept links are in another order"); }
+  for name in ["35p-iterator-match", "501-map-filter-literal-receiver", "85-short-lambda-capture"] {
+    one = shown(["tests/scripts/{name}.loft"]);
+    assert(size(one) > 100 && one == shown(["tests/scripts/{name}.loft"]), "{name} differs from itself");
+  }
+}
+
+fn test_a_working_set_is_no_leak() {
+  c: process::Command = "env LOFT_STORES=timeline {process::path(said::beside())} --interpret {process::path("{root()}/{CORPUS}")}";
+  r = c.run();
+  assert(r.ok && r.stderr.contains("[timeline] SUMMARY:") && r.stderr.contains("(working set)"), r.stderr);
+  assert(r.stderr.contains("NO leak") && r.stderr.contains("[timeline] alloc #0.0"), r.stderr);
+}
+
+fn scratch(program: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-told-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  _ = file("{d}/a.loft").write(program);
+  "{d}/a.loft"
+}
+
+fn cleared(program: text) {
+  _ = delete(program);
+  said::clear_dir(program.dir());
+}
+
+fn names_of(args: vector<text>) -> text {
+  p = scratch("use typeshift::*;\nfn main() {{ v = ts_touch(); assert(v == 7, \"lib\") }}\n");
+  out = shown(args + ["--lib", "{root()}/tests/lib", p]);
+  cleared(p);
+  out
+}
+
+// Which names a source can see: where was looked, what each source has and sees, and what an import bound.
+// @falsified-at: 3cc82334c — loft in loft took both options and told nothing.
+fn test_the_names_a_source_can_see() {
+  s = section(names_of(["--show-resolution"]), "resolution");
+  assert(s.contains("context: stdlib=") && s.contains("tests/lib\"]"), s);
+  assert(s.contains("sources:") && s.contains(" defined 4 ") && s.contains(" visible 4 ") && s.contains(" std ("), s);
+  assert(s.contains(" import binding") && s.contains("n_ts_touch") && s.contains("  src 1    <- src 2 "), s);
+  keyed = json_parse(names_of(["--json", "--show-resolution"]));
+  assert(keyed.keys() == ["resolution"] && (keyed.field("resolution").as_text() ?? "").contains("n_ts_touch"), keyed.to_json());
+}
+
+fn test_why_a_name_is_found_or_not() {
+  s = section(names_of(["--why", "ts_touch"]), "resolution");
+  assert(s.contains("`ts_touch` is #") && s.contains("defined in source 2"), s);
+  assert(s.contains("source 1 (import alias)") && s.contains("source 2 (its own)"), s);
+  none = section(names_of(["--why", "no_such_function_anywhere"]), "resolution");
+  assert(none.contains("is not defined in any source"), none);
+}
+
+// `--diff <file>`: against what was kept, with the answer of `diff` itself.
+// @falsified-at: 3cc82334c — loft in loft read the file's name and wrote the sections.
+fn test_a_kept_text_is_compared_with() {
+  if !exists("/proc/self") { return; }
+  p = scratch("fn main() {{ n = 1; println(\"{{n}}\"); }}\n");
+  kept = "{p.dir()}/before.txt";
+  _ = file(kept).write(shown(["--show-types", p]));
+  same = told(["--show-types", "--diff", kept, p]);
+  assert(same.code == 0 && same.stdout == "", "{same.code} {same.stdout}");
+  _ = file(p).write("fn main() {{ longer = 1; println(\"{{longer}}\"); }}\n");
+  other = told(["--show-types", "--diff", kept, p]);
+  assert(other.code == 1 && other.stdout.contains("\n+") && other.stdout.contains("longer"), "{other.code} {other.stdout}");
+  gone = told(["--show-types", "--diff", "{p.dir()}/none.txt", p]);
+  assert(gone.code == 1 && gone.stderr.contains("not found"), "{gone.code} {gone.stderr}");
+  _ = delete(kept);
+  cleared(p);
+}
+
+// ---- Slots ----
+
+struct Slot { from: integer, to: integer }
+
+// The slots of the arguments of `n_f`, in the order of the frame.
+fn argument_slots(program: text) -> vector<Slot> {
+  p = scratch(program);
+  out: vector<Slot> = [];
+  for line in section(shown(["--fn", "n_f", "--show-slots", p]), "slots").split('\n') {
+    words = [for w in line.split(' ') if w != "" { w }];
+    if len(words) < 3 || (words[0]! as integer?) == null || words[1]! != "arg" { continue; }
+    at = -1;
+    for w in words { if w.starts_with("[") { at = w#index; break; } }
+    assert(at >= 0, "an argument without a slot: {line}");
+    out += [Slot { from: words[at]!.replace("[", "").replace(",", "") as integer? ?? -1, to: words[at + 1]!.replace(")", "") as integer? ?? -1 }];
+  }
+  cleared(p);
+  out
+}
+
+// loft#2309 — a text argument is a view of 16 bytes, not a local of 24: the arguments lie beside one another.
+fn test_arguments_lie_beside_one_another() {
+  s = argument_slots("fn f(t: text, n: integer, b: boolean, s: single) -> integer {{ len(t) + n }}\nfn main() {{ println(\"{{f(\"ab\", 3, true, 1.0f)}}\"); }}\n");
+  assert(len(s) == 4 && s[0]! == Slot { from: 0, to: 16 }, "{s}");
+  for k in 1..4 { assert(s[k - 1]!.to <= s[k]!.from, "{s}"); }
+}
+
+// loft#2311 — a function without a body has its arguments in the frame like any other.
+fn test_a_stub_has_its_arguments_in_the_frame() {
+  s = argument_slots("fn f(q: integer, r: integer) -> integer {{ }}\nfn main() {{ println(\"{{f(1, 2)}}\"); }}\n");
+  assert(s == [Slot { from: 0, to: 8 }, Slot { from: 8, to: 16 }], "{s}");
+}
+
+// `OpSetStackRef` has no offset behind it, as its likes do: two bytes more would run as a jump to the next op.
+fn test_nothing_is_left_behind_a_write_through_a_link() {
+  lines = shown(["--show-bytecode", "{DATA}/set_stack_ref.loft"]).split('\n');
+  sites = 0;
+  for l in lines {
+    if !l.contains("SetStackRef(") { continue; }
+    sites += 1;
+    assert(!(lines[l#index + 1] ?? "").contains("Goto("), "{l}\n{lines[l#index + 1] ?? ""}");
+  }
+  assert(sites >= 2, "{sites}");
+  c: process::Command = "{process::path(said::beside())} --interpret {process::path("{root()}/{DATA}/set_stack_ref.loft")}";
+  r = c.run();
+  assert(r.ok, "{r.code} {r.stderr}");
+}

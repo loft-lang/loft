@@ -1,0 +1,36 @@
+=== abs_nullable_off_launders_no_warning
+struct S{f:integer} fn main(){ y=0; n=10/y; s=S{f:0}; s.f=abs(n); print("r={s.f}\n"); }
+--- run 0 LOFT_NO_NULLFLOW=1
+r=null
+=== abs_nullable_on_propagates_and_guards_interpret
+struct S{f:integer} fn main(){ y=0; n=10/y; s=S{f:0}; s.f=abs(n); print("r={s.f}\n"); }
+--- run 0
+r=null
+Warning: a nullable `integer?` is stored into the assignment target of the non-null type `integer` — it becomes null there; a branch here answers `null`: if that is a real answer, declare the assignment target `integer?`; if it cannot happen, make that branch halt (`panic(…)`) at abs_nullable_on_propagates_and_guards_interpret.loft:1:59|55
+=== abs_nullable_on_propagates_and_guards_native
+struct S{f:integer} fn main(){ y=0; n=10/y; s=S{f:0}; s.f=abs(n); print("r={s.f}\n"); }
+--- native 0
+r=null
+Warning: a nullable `integer?` is stored into the assignment target of the non-null type `integer` — it becomes null there; a branch here answers `null`: if that is a real answer, declare the assignment target `integer?`; if it cannot happen, make that branch halt (`panic(…)`) at abs_nullable_on_propagates_and_guards_native.loft:1:59|55
+=== max_null_propagates_off_via_guard
+fn main(){ y=0; n=10/y; print("r={max(n, 5) ?? -1}\n"); }
+--- run 0 LOFT_NO_NULLFLOW=1
+r=-1
+=== max_null_propagates_on_interpret
+fn main(){ y=0; n=10/y; print("r={max(n, 5) ?? -1}\n"); }
+--- run 0
+r=-1
+=== max_null_propagates_on_native
+fn main(){ y=0; n=10/y; print("r={max(n, 5) ?? -1}\n"); }
+--- native 0
+r=-1
+=== non_null_args_unaffected
+fn main(){ print("r={max(3, 7)}\n"); }
+--- run 0
+r=7
+=== text_opt_format_parity_interpret_and_native
+fn maybe(x: boolean) -> text? { if x { return "hello" } null }
+fn main(){ print("a={maybe(true)}\nb={maybe(false)}\n"); }
+--- both 0
+a=hello
+b=null

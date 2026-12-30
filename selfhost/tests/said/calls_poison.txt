@@ -1,0 +1,34 @@
+=== a_tuple_argument_is_released_once_over_poisoned_memory
+--- copy <loft>/tests/scripts/1512-a-tuple-argument-call-member-releases-once.loft p.loft
+--- loft 0 --interpret <d>/p.loft
+1512 tuple-argument call member OK
+--- loft 0 LOFT_POISON=1 --interpret <d>/p.loft
+1512 tuple-argument call member OK
+--- loft 0 --native <d>/p.loft
+1512 tuple-argument call member OK
+--- loft 0 LOFT_POISON=1 --native <d>/p.loft
+1512 tuple-argument call member OK
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --native <d>/p.loft
+1512 tuple-argument call member OK
+=== a_rebound_adoption_is_released_once_over_poisoned_memory
+--- copy <loft>/tests/scripts/1513-a-rebound-adoption-hooks-live-memory.loft p.loft
+--- loft 0 --interpret <d>/p.loft
+1513 rebound adoption hooks live memory OK
+--- loft 0 LOFT_POISON=1 --interpret <d>/p.loft
+1513 rebound adoption hooks live memory OK
+--- loft 0 --native <d>/p.loft
+1513 rebound adoption hooks live memory OK
+--- loft 0 LOFT_POISON=1 --native <d>/p.loft
+1513 rebound adoption hooks live memory OK
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --native <d>/p.loft
+1513 rebound adoption hooks live memory OK
+=== a_projection_of_an_answer_is_released_once_over_poisoned_memory
+--- copy <loft>/tests/scripts/1506-a-call-result-projection-releases-once.loft p.loft
+--- loft 0 LOFT_POISON=1 --interpret <d>/p.loft
+1506 OK chained=9
+--- loft 0 LOFT_POISON=1 --native <d>/p.loft
+1506 OK chained=9
+=== a_tuple_member_is_released_once_over_poisoned_memory
+--- copy <loft>/tests/scripts/1511-a-call-result-in-a-tuple-member-releases-once.loft p.loft
+--- loft 0 LOFT_POISON=1 --interpret <d>/p.loft
+--- loft 0 LOFT_POISON=1 --native <d>/p.loft

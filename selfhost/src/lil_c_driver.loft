@@ -11,6 +11,7 @@
 use file_name;
 use ir;
 use per_file;
+use program_end_words;
 use c_args;
 use c_refusal;
 use cgen;
@@ -77,23 +78,41 @@ pub fn has_c_compiler() -> boolean {
   cc != "" && lil_shim::probe(cc)
 }
 
+// Why there is no C compiler to build with, and what to install, said for this system
+// (`platform::c_host_toolchain_cure`).
+pub fn no_compiler() -> text { "the C backend needs a C compiler and `{cc_name()}` could not be run; {compiler_cure()}" }
+
+fn cc_name() -> text { cc = cc_program(); if cc == "" { "cc" } else { cc } }
+
+fn compiler_cure() -> text {
+  if crt::windows() {
+    "install Visual Studio's Build Tools (the C++ workload, whose `cl` loft finds by itself) or MinGW-w64 gcc, or name a compiler in LOFT_CC"
+  } else if lil_shim::host() == "Darwin" {
+    "install the Xcode command-line tools (`xcode-select --install`)"
+  } else {
+    "install one (Debian/Ubuntu: `apt install build-essential`), or name it in LOFT_CC"
+  }
+}
+
+// `LOFT_REQUIRE_NATIVE`: a run that would be interpreted where compiled code was meant is an error.
+pub fn native_required() -> boolean { env_on("LOFT_REQUIRE_NATIVE") }
+
 // `@C102` — the native toolchain summary line printed second by `loft --version`.
 pub fn native_toolchain() -> text {
+  compiler() ?? "no C compiler (`{cc_name()}` could not be run), so native builds are unavailable; {compiler_cure()}"
+}
+
+// What `loft test` says of the backend it did not run: how to ask for it, or why it can not be asked for.
+pub fn why_not_native() -> text { if compiler() == null { native_toolchain() } else { "loft test --native" } }
+
+// The first line the C compiler tells of itself, its name where it tells nothing, null where it does not run.
+fn compiler() -> text? {
   cc = cc_program();
-  if cc == "" {
-    return "none (interpreting)";
-  }
-  flag = if is_msvc(cc) { "/?" } else { "--version" };
-  r = make_cmd(cc, [flag]).run(timeout: 5000);
-  if r.code < 0 || r.code == 127 {
-    return "none ({cc} unavailable)";
-  }
-  txt = if r.stdout.trim() != "" { r.stdout } else { r.stderr };
-  for ln in txt.split('\n') {
-    s = ln.trim();
-    if s != "" {
-      return "{cc} ({s})";
-    }
+  if cc == "" { return null; }
+  r = make_cmd(cc, [if is_msvc(cc) { "/?" } else { "--version" }]).run(timeout: 5000);
+  if r.code < 0 || r.code == 127 { return null; }
+  for ln in (if r.stdout.trim() != "" { r.stdout } else { r.stderr }).split('\n') {
+    if ln.trim() != "" { return ln.trim(); }
   }
   cc
 }
@@ -127,6 +146,15 @@ pub fn cc_flags(tier: integer) -> vector<text> {
     if env_on(name) {
       flags += ["-D{name}"];
     }
+  }
+  // A run that tells of its stores (`LOFT_STORES`, `LOFT_TRACE_DB`), or gives no number out twice, asks itself
+  // which; one that frees a store twice names both places (`LOFT_REFREE_FAILS`).
+  if "{env_variable("LOFT_STORES") ?? ""}{env_variable("LOFT_TRACE_DB") ?? ""}{env_variable("LOFT_NO_SLOT_REUSE") ?? ""}{env_variable("LOFT_REFREE_FAILS") ?? ""}" != "" {
+    flags += ["-DLOFT_STORE_REPORT"];
+  }
+  // `LOFT_TRACE_ASSERTS=<path>`: the program adds the place of each assert it runs to that file.
+  if env_variable("LOFT_TRACE_ASSERTS") != null {
+    flags += ["-DLOFT_ASSERT_TRACE"];
   }
   // These two are on for any value, as the interpreter reads them.
   for name in ["LOFT_DOUBLE_FREE", "LOFT_LEAK_SITES"] {
@@ -213,7 +241,11 @@ fn takes_files(dir: text) -> boolean {
 pub fn usable_dir(prog_path: text, sub: text) -> text {
   dirs = build_dirs(prog_path);
   for d in dirs {
-    if takes_files("{d}/{sub}") { return "{d}/{sub}"; }
+    if takes_files("{d}/{sub}") {
+      // One of this user's own directories, beside those of other programs.
+      if d#index > 0 { lil_kept_file::bound_dirs(d); }
+      return "{d}/{sub}";
+    }
   }
   "{dirs[0]!}/{sub}"
 }
@@ -251,16 +283,22 @@ pub fn resolve_c_library_facts(b: ir::Bundle) {
 }
 
 pub fn emit_program_c_file(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: text, out_c: text) -> integer {
-  why = "";
-  rc = emit_program_c(b, st, runtime_dir, out_c, why);
-  if why != "" {
-    eprintln("loft: {why}");
-  }
-  rc
+  not_carried = "";
+  code = write_program_c(b, st, runtime_dir, out_c, not_carried);
+  if not_carried != "" { eprintln("loft: {refusal(not_carried)}"); }
+  code
 }
 
-// The same, a refusal of the C writer in `why` for a caller that can run the program another way.
-pub fn emit_program_c(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: text, out_c: text, why: &text) -> integer {
+/// Whether the C writer refused a program because it holds neither a `main` nor a test.
+pub fn has_no_entry(refused: text) -> boolean { refused.ends_with("neither a main nor a test") }
+
+// What is said of a program that the C writer refused for `why`, as `Refusal::message` says it.
+pub fn refusal(why: text) -> text { "the C backend does not carry this program yet: {if why.starts_with("n_") { why[2..] } else { why }}" }
+
+// The C of the program in `out_c`: 0 written, 2 for a fault that is told here, 3 for a construct that the writer
+// does not carry, `not_carried` then naming the function and the construct: whether that ends the run is the
+// caller's to say.
+pub fn write_program_c(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: text, out_c: text, not_carried: &text) -> integer {
   resolve_c_library_facts(b);
   sidecars::add_seeded(b, st);
   if b.target == ir::HOST && b.tls_lines == "" && lil_tls::bundle_uses_tls(b) {
@@ -279,12 +317,17 @@ pub fn emit_program_c(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: tex
     if st.per_file {
       _ = file("{out_c}.refused").write("{unit.refused}\n");
     }
-    if unit.refused.starts_with(cgen_clibs::CONTRACT) {
-      eprintln("loft: {unit.refused[cgen_clibs::CONTRACT.size()..unit.refused.size()]}");
+    contract = cgen_clibs::contract_of(unit.refused);
+    if contract != "" {
+      eprintln("loft: {contract}");
       return 2;
     }
-    said = if unit.refused.starts_with("n_") { unit.refused[2..unit.refused.size()] } else { unit.refused };
-    why = "the C backend does not carry this program yet: {said}";
+    lost = lil_components::unserved_call(b);
+    if lost != "" {
+      eprintln("loft: {lost}");
+      return 2;
+    }
+    not_carried = unit.refused;
     return 3;
   }
   tell_left_out(b, st, unit);
@@ -292,7 +335,9 @@ pub fn emit_program_c(b: ir::Bundle, st: per_file::PlacedState, runtime_dir: tex
   if out_dir != "" {
     _ = mkdir_all(out_dir);
   }
-  if !file(out_c).write(unit.code).ok() {
+  // (A per-file build puts the units together first, and then says where its C file goes on.)
+  whole = if st.source_lines && !st.per_file { cgen::resolve_line_resets(unit.code, out_c) } else { unit.code };
+  if !file(out_c).write(whole).ok() {
     eprintln("loft: cannot write {out_c}");
     return 2;
   }
@@ -346,7 +391,7 @@ pub fn front_costs(times: lil_build_times::Report, placed: per_file::PlacedState
 pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_path: text, lib_dirs: vector<text>, timeout_secs: integer, times: lil_build_times::Report, ship: boolean = false) -> BuiltBinary {
   cc = cc_program();
   if cc == "" {
-    return BuiltBinary { ok: false, exe_path: "", stderr: "loft: no C compiler found (set LOFT_CC or CC)", exit_code: 1 };
+    return BuiltBinary { ok: false, exe_path: "", stderr: "loft: {no_compiler()}\n", exit_code: 1 };
   }
   raw_c = file(c_path).content();
   if raw_c == null {
@@ -385,9 +430,8 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   timeout_ms = if timeout_secs > 0 { timeout_secs * 1000 } else { 300000 };
   mark = split_unit_mark();
   run_res = process::Run { ok: false, code: 1, stdout: "", stderr: "", timed_out: false };
-  // The unit the compiler refused, and whether what it said of it is already on the screen.
+  // The unit the compiler refused.
   refused_unit = "";
-  told = false;
 
   if c_src.starts_with(mark) {
     split_flags: vector<text> = [for f in flags if !f.starts_with("-flto") { f }];
@@ -495,8 +539,11 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
           }
         }
         to_start.remove(at);
+        // (A started compiler writes on the error stream it is given: a file of its own, read when it is done.)
+        kept_words = crt::errors_to("{todo_uo[k]!}.said");
         begun_at[k] = lil_build_times::clock();
         pr = todo_cmd[k]!.start();
+        if kept_words { crt::errors_back(); }
         act_i += [k];
         act_p += [pr];
         act_claim += [held];
@@ -531,12 +578,13 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
           act_claim.remove(ai);
           done_u += 1;
           progressed = true;
+          words = file("{todo_uo[k]!}.said").content() ?? "";
+          _ = delete("{todo_uo[k]!}.said");
+          if cd == 0 && lint_asked() != "" { eprint(words); }
           if cd != 0 {
-            // What a started compiler says goes to the screen, and is not here to read: it is asked once more.
-            run_res = todo_cmd[k]!.run(timeout: timeout_ms);
             _ = lil_build_times::usage("{todo_uo[k]!}.peak");
+            run_res = process::Run { ok: false, code: cd, stdout: "", stderr: words, timed_out: false };
             refused_unit = file("{todo_uo[k]![..size(todo_uo[k]!) - 2]}.c").content() ?? "";
-            told = !run_res.ok;
             failed = true;
             break;
           }
@@ -547,6 +595,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     }
     for pr in act_p {
       pr.stop();
+      _ = delete("{todo_uo[act_i[pr#index]!]!}.said");
       crt::unclaim(act_claim[pr#index]!, "{todo_cached[act_i[pr#index]!]!}.claim");
     }
     lil_build_times::phase(times, "C compiles", width, compiles_begun, procs, len(objs) - len(procs), "");
@@ -605,14 +654,19 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     _ = delete(tmp_exe);
     code = if run_res.timed_out { 124 } else { 1 };
     clash = c_refusal::binding_clash(refused_unit, run_res.stderr);
-    said = if clash != "" { clash } else if told { "" } else { run_res.stderr };
+    said = if clash != "" {
+      clash
+    } else if run_res.timed_out {
+      run_res.stderr
+    } else {
+      "loft: `{cc}` rejected the C this program was written as — a defect of the C backend (its source is {c_path}).\n{run_res.stderr.trim_end()}\n"
+    };
     return BuiltBinary { ok: false, exe_path: "", stderr: said, exit_code: code };
   }
   _ = crt::chmod_exec(tmp_exe);
   if lint_asked() != "" { eprint(run_res.stderr); }
-  if no_cache {
-    return BuiltBinary { ok: true, exe_path: tmp_exe, stderr: "", exit_code: 0, opens: opens };
-  }
+  if env_on("LOFT_KEEP_NATIVE_C") { eprintln("loft: C source preserved at {c_path}"); }
+  // (Also where nothing kept is asked for: a build is found under this name, and a run leaves nothing beside it.)
   if lil_kept_file::keep(tmp_exe, cached, tmp_tag) {
     _ = delete(tmp_exe);
     lil_kept_file::bound(cdir, "native-c-", exe_ext, lil_kept_file::PROGRAMS, true, [cached.basename()]);
@@ -625,8 +679,8 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
 // directory that runs wherever it is copied.
 pub fn write_dist(built: const BuiltBinary, prog_path: text, dist_dir: text) -> integer {
   if !mkdir_all(dist_dir).ok() && !is_dir(dist_dir) {
-    eprintln("loft: cannot create output directory {dist_dir}");
-    return 2;
+    eprintln("loft: --out {dist_dir}: the directory cannot be made");
+    return 1;
   }
   exe_ext = if crt::windows() { ".exe" } else { "" };
   dst = "{dist_dir}/{file_name::file_stem(prog_path)}{exe_ext}";
@@ -663,23 +717,11 @@ pub fn execute_binary(exe_path: text, prog_path: text, has_cwd: boolean, user_ar
     eprintln("loft: cannot start {exe_path}");
     return 1;
   }
-  if rc > 256 { crashed(rc - 256, abs_prog) } else { rc }
-}
-
-// Say what ended a program that did not end itself, and the code to pass on.  One that was told to stop
-// did not crash: interrupted, hung up on, terminated, or writing to nobody.
-pub fn crashed(signal: integer, prog: text) -> integer {
-  if [1, 2, 13, 15].contains(signal) {
-    return 1;
-  }
-  bus = signal == 7;
-  what = if bus { "a bus error (SIGBUS)" } else if signal == 11 { "a segmentation fault (SIGSEGV)" } else if signal == 6 { "an abort (SIGABRT)" } else if signal == 9 { "killed (SIGKILL)" } else { "signal {signal}" };
-  eprintln("error: the program crashed: {what}");
-  if bus {
-    eprintln("  A compiled program ends this way when it reads a part of a file mapped with `file_map` that the file no longer holds: the file was shortened while the vector lived.");
-  }
-  if bus || signal == 11 {
-    eprintln("  {if bus { "It also ends this way" } else { "A compiled program ends this way" }} when a recursion goes deeper than its stack holds.\n  `loft --interpret {prog}` stops such a recursion at 10000 calls and names the line it is on.");
-  }
-  128 + signal
+  // (Which system this is is asked of one that ended with more than a code of its own.)
+  system = if crt::windows() { "Windows" } else if rc > 256 { lil_shim::host() } else { "" };
+  beside = if system == "Windows" && rc > 256 { exe.dir() } else { "" };
+  staged: vector<text> = if beside == "" { [] } else { [for f in file(beside).files() { f.path.basename() }] };
+  end = program_end_words::of(rc, system, abs_prog, beside, staged);
+  for line in end.said { eprintln(line); }
+  end.code
 }

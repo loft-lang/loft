@@ -342,14 +342,14 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       return ex(ir::NdNull, ir::TyText { dep: el_types::deps(x.tp) });
     }
     bf = el_ex_null::node_start(e, b[0]!);
-    el_convert::check_nullable_index(e, if bf > 0 { bf } else { e.p.nodes[b[0]!].at }, y.tp);
+    el_convert::check_nullable_index(e, vars, if bf > 0 { bf } else { e.p.nodes[b[0]!].at }, y.code, y.tp);
     // `@F97`: an end at its own text's `len` keeps that
     // lint's message; any other bound that counts characters is named by its end.
     if b#index == 1 && !e.first_pass && el_length::text_index_units_lint_on() && same_text_len(e, vars, x.code, y.code) {
       el::diag_warn(e, "text-slice-char-bound", e.p.nodes[b[0]!].at, "a text slice ends at `len(text)` (a character count) but slice bounds are byte offsets — this stops short on multi-byte text");
       diagnostics::fix_last(e.diags, "use `size(text)` for the byte length", "", "len vs size · @F97");
-      cut = el::start_pos_at(e, e.p.nodes[b[0]!].at);
-      cut_end = el::pos_at(e, el::past_node(e, b[0]!));
+      cut = el::start_pos_at(e, if bf > 0 { bf } else { e.p.nodes[b[0]!].at });
+      cut_end = el::start_pos_at(e, el::past_node(e, b[0]!));
       if cut.line == cut_end.line {
         diagnostics::fix_last_at(e.diags, "take the rest with `text[i..]`", "", "len vs size · @F97", cut.line, cut.pos, cut_end.pos - cut.pos, "");
       } else {
@@ -596,7 +596,7 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
   }
   // (A FIELD of records is the same loop, the field read written out again as the subject.)
   // (…and a struct enum's: its record read through its handle, `OpGetField(…, 0, <enum>)`.)
-  heap_elem = (sv >= 0 || place) && (el_types::base(bare) is TyText || tv_elem || (struct_ref(e, elem) >= 0 && !(elem is TyOptional) && el::def(e, struct_ref(e, elem)).def_type == el::DT_STRUCT && !starts_with(el::def(e, struct_ref(e, elem)).name, "__")) || (el_types::struct_enum_def(elem) >= 0 && !(elem is TyOptional)));
+  heap_elem = (sv >= 0 || place) && (el_types::base(bare) is TyText || tv_elem || (struct_ref(e, elem) >= 0 && !(elem is TyOptional) && el::def(e, struct_ref(e, elem)).def_type == el::DT_STRUCT && !starts_with(el::def(e, struct_ref(e, elem)).name, "__")) || (el_types::struct_enum_def(elem) >= 0 && !(elem is TyOptional)) || el_ex_into::link_word_elem_def(e, elem) >= 0);
   nested = (sv >= 0 || place) && el_types::base(elem) is TyVector;
   if (sv < 0 && !place) || (x.tp is TyOptional && !place && !field_of_element) || !(scalar_elem || heap_elem || nested) {
     el::refuse(e, "a slice of a vector that is no local of plain scalars");
@@ -623,7 +623,7 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     bf = el_ex_null::node_start(e, b[0]!);
-    el_convert::check_nullable_index(e, if bf > 0 { bf } else { e.p.nodes[b[0]!].at }, y.tp);
+    el_convert::check_nullable_index(e, vars, if bf > 0 { bf } else { e.p.nodes[b[0]!].at }, y.code, y.tp);
     bounds += [y.code];
     btypes += [y.tp];
   }
@@ -741,7 +741,7 @@ pub fn slice_start(e: el::El, vars: el_vars::Vars, x: Ex, id: text) -> SliceStar
       TyVector { inner: _ } => true,
       TyEnum { is_ref } => is_ref,
       TyText { dep: _ } => !starts_with(el_vars::label(vars, root), "__ref_"),
-      TyOptional { inner: oi } => oi is TyText && !starts_with(el_vars::label(vars, root), "__ref_"),
+      TyOptional { inner: oi } => oi is TyText && !starts_with(el_vars::label(vars, root), "__ref_") || el_ex_into::link_word_elem_def(e, elem) >= 0,
       _ => false
     };
     if views {
@@ -797,7 +797,12 @@ pub fn slice_read(e: el::El, vars: el_vars::Vars, st: SliceStart, rev: boolean =
     inner_vt = el::def(e, el_types::struct_enum_def(st.elem)).known_type;
     size = record_size(e, st.elem);
   }
-  if hiv < 0 || (nxt < 0 && !rev) || (rev && lov < 0) || (size < 0 && shv < 0) || (op == "" && !record && inner_vt < 0) {
+  // (A link word, `vector<Tree?>`, is read as the record it links to.)
+  link_word = !e.first_pass && el_ex_into::link_word_elem_def(e, st.elem) >= 0;
+  if link_word {
+    size = 4;
+  }
+  if hiv < 0 || (nxt < 0 && !rev) || (rev && lov < 0) || (size < 0 && shv < 0) || (op == "" && !record && !link_word && inner_vt < 0) {
     return null;
   }
   i_v = ir::NdVar { n: st.idx };
@@ -817,6 +822,9 @@ pub fn slice_read(e: el::El, vars: el_vars::Vars, st: SliceStart, rev: boolean =
       i_v
     ], count_type(e), "Iter range")
   };
+  if link_word {
+    return el_ir::v_block([el::cl(e, "OpVectorRefNullable", [st.subj, step])], el_types::without_deps(st.elem), "Vector Index");
+  }
   if record {
     sget = if el_ex_substitute::linked_record(e, st.elem) || el_types::is_pointer(st.elem) {
       el::cl(e, "OpVectorRefNullable", [st.subj, step])
@@ -944,9 +952,11 @@ pub fn slice_bind(e: el::El, vars: el_vars::Vars, v: integer, x: Ex, rhs: intege
   ex(copy!, ir::TyVoid)
 }
 
+// Are an element's bytes all there is of it, so a range is copied in one block?  A vector that may be
+// absent is not: its bytes name a record, which a block copy would share with the source.
 fn whole_scalar(elem: ir::TypeT) -> boolean {
   bare = match elem { TyOptional { inner } => inner, _ => elem };
-  is_scalar(elem) || el_ex_base::has_nullable_vec_elem(elem) || (elem is TyOptional && (is_scalar(bare) || el_convert::plain_enum(bare)))
+  is_scalar(elem) || (elem is TyOptional && (is_scalar(bare) || el_convert::plain_enum(bare)))
 }
 
 // Does the slice cut `v` down to a part of itself, in the store it has (`OpKeepRange`)?
@@ -1040,7 +1050,10 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
   // A plain-scalar slice rebinding a local that holds its store already is cleared and copied
   // into that store (`slice_copy_form` without `needs_db`).
   rebind = !must_mint && !keep && !starts && ((!vars.vars[v].argument && len(vdeps) > 0) || hidden_param(e, vars, v)) && scalar_elem;
-  if (len(vdeps) > 0 || vars.vars[v].argument) && !keep && !starts && !rebind {
+  // A slice of any other element fills the caller's buffer, element by element (`s = v[1..3]; s` in a
+  // function that answers `s`): emptied first, and no store is minted.
+  refill = !must_mint && !keep && !starts && !scalar_elem && hidden_param(e, vars, v);
+  if (len(vdeps) > 0 || vars.vars[v].argument) && !keep && !starts && !rebind && !refill {
     el::refuse(e, "a vector slice bound to a local that has a store");
     return null;
   }
@@ -1099,10 +1112,16 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
       el::cl(e, if owns { "OpSliceView" } else { "OpSliceVector" }, [ir::NdVar { n: v }, subj, ir::NdVar { n: lov }, ir::NdVar { n: hiv }, ir::NdInt { n: rec }])
     ] };
   }
-  db = el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] });
+  if refill && nflag >= 0 {
+    el::refuse(e, "a vector slice with a nullable bound into this local");
+    return null;
+  }
+  db = if refill { v } else { el_vars::work_vec_db(vars, ir::TyReference { n: r.main_def, dep: [] }) };
   // (`insert_new`: the element and the local both borrow the store minted for the slice.)
   el_vars::depend(vars, elm_v, db);
-  if must_mint {
+  if refill {
+    // (The buffer keeps its type: it is the caller's.)
+  } else if must_mint {
     el_vars::set_var_type(vars, v, el_types::with_deps(el_vars::tp(vars, v), [db]));
   } else {
     el_vars::depend(vars, v, db);
@@ -1114,7 +1133,8 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
   vec_elem = el_types::base(elem) is TyVector;
   // (A struct enum's element is copied as a record is, through its handle.)
   esd = if rsd < 0 && !(elem is TyOptional) { el_types::struct_enum_def(elem) } else { -1 };
-  if el_types::base(bare) is TyText || rsd >= 0 || vec_elem || esd >= 0 {
+  link_word = el_ex_into::link_word_elem_def(e, elem) >= 0;
+  if el_types::base(bare) is TyText || rsd >= 0 || vec_elem || esd >= 0 || link_word {
     idx = -1;
     match init {
       NdInsert { items } => {
@@ -1172,7 +1192,9 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
     // pass-1 element borrows, while a pass-2 `__iter_vec` temp keeps its element's borrow.)
     vin = if starts_with(el_vars::label(vars, v), "___iter_vec_") || starts_with(el_vars::label(vars, v), "___p287_tmp_") || starts_with(el_vars::label(vars, v), "___slice_tmp_") || starts_with(el_vars::label(vars, v), "___p390_tmp_") { viewed } else { el_types::without_deps(elem) };
     vbt: ir::TypeT = ir::TyVector { inner: vin, dep: [db] };
-    el_vars::set_var_type(vars, v, if nflag >= 0 { ir::TyOptional { inner: vbt } } else { vbt });
+    if !refill {
+      el_vars::set_var_type(vars, v, if nflag >= 0 { ir::TyOptional { inner: vbt } } else { vbt });
+    }
     // (A text element's temp keeps the type it was minted with — the placeholder, or a pass-1
     // `_elm_N` of another site the name reuses (`add_variable(reuse)`) — its borrow the store's,
     // `depend` above.)
@@ -1194,12 +1216,15 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
       write,
       el::cl(e, "OpFinishRecord", [ir::NdVar { n: v }, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])
     ];
-    head: vector<ir::Node> = [
+    if link_word {
+      steps = [el_ir::v_set(se, read!)] + el_ex_instance_rewrite::nullable_element_write(e, vars, elem, ir::NdVar { n: v }, ir::NdVar { n: se }, true);
+    }
+    head: vector<ir::Node> = if refill { [el::cl(e, "OpClearVector", [ir::NdVar { n: v }]), init] } else { [
       el::cl(e, "OpDatabase", [ir::NdVar { n: db }, ir::NdInt { n: r.main_known }]),
       el_ir::v_set(v, el::cl(e, "OpGetField", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: wrapper_row(e, r) }])),
       el::cl(e, "OpSetInt4", [ir::NdVar { n: db }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
       init
-    ];
+    ] };
     copied: vector<ir::Node> = [];
     if elem is TyText {
       copied += [el_ir::v_set(se, ir::NdText { s: "" })];
@@ -1209,6 +1234,10 @@ pub fn slice_copy(e: el::El, vars: el_vars::Vars, v: integer, x: Ex) -> ir::Node
       return ir::NdInsert { items: head + copied };
     }
     return ir::NdInsert { items: head + [el_ir::v_if(ir::NdVar { n: nflag }, absent_backing(e, vars, v, db, r), ir::NdInsert { items: copied })] };
+  }
+  if refill {
+    el::refuse(e, "a vector slice of this element type into the caller's buffer: {type_kind(elem)}");
+    return null;
   }
   sview = el::cl(e, "OpSliceView", [ir::NdVar { n: v }, subj, ir::NdVar { n: lov }, ir::NdVar { n: hiv }, ir::NdInt { n: rec }]);
   head = [
@@ -1438,7 +1467,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     }
     el_length::warn_char_count_bound(e, vars, e.p.nodes[keys[0]].at, i.code, "a text index");
     kf = el_ex_null::node_start(e, keys[0]);
-    el_convert::check_nullable_index(e, if kf > 0 { kf } else { e.p.nodes[keys[0]].at }, i.tp);
+    el_convert::check_nullable_index(e, vars, if kf > 0 { kf } else { e.p.nodes[keys[0]].at }, i.code, i.tp);
     warn_char_bound_index(e, vars, x.code, i.code, at, false);
     code = el::cl(e, "OpTextCharacter", [x.code, i.code]);
     if !e.first_pass {
@@ -1517,7 +1546,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   kf = el_ex_null::node_start(e, keys[0]);
-  el_convert::check_nullable_index(e, if kf > 0 { kf } else { e.p.nodes[keys[0]].at }, i.tp);
+  el_convert::check_nullable_index(e, vars, if kf > 0 { kf } else { e.p.nodes[keys[0]].at }, i.code, i.tp);
   // A function value's element: its four-byte definition number, read as a function-valued
   // field is (`fn_ref_field_read`: the number, then the reference null beside it).
   if el_types::base(inner) is TyFunction {
@@ -1940,6 +1969,13 @@ pub fn keyed_literal(e: el::El, vars: el_vars::Vars, n: integer, ct_in: ir::Type
   ex(el_ir::v_block(ops, ct, "Vector"), ct)
 }
 
+// A key of a type its field does not take, told where it is written; one that is unknown was told already.
+fn tell_key(e: el::El, n: integer, t: ir::TypeT) {
+  if !el_types::is_unknown(el_types::base(t)) {
+    el::diag_error(e, el_ex_null::node_start(e, n), "Invalid index key");
+  }
+}
+
 // `parse_trie_slice`'s prefix and `parse_spatial_slice`: a range over a trie or a spatial index
 // answers the collection's type, its code the call building the scratch the enclosing `for`
 // walks — `n_trie_prefix(c, tp, pre, limit)`, `n_spatial_range(c, tp, from…, has_till, till…,
@@ -1985,7 +2021,7 @@ pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>
       kv = key_value(e, vars, k, kt);
       v = kv.code;
       if v == null {
-        refuse_known(e, kv.tp, "a key its field's type converts: {type_kind(kv.tp)} to {type_kind(kt)}");
+        tell_key(e, k, kv.tp);
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }
       args += [v!];
@@ -2081,7 +2117,7 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
       }
       return ex(ir::NdNull, ir::TyOptional { inner: ir::TyReference { n: el_d, dep: el_types::deps(ct) } });
     }
-    el::refuse(e, "a keyed lookup with a partial key");
+    el::mistake(e, at, "Too many key fields for `{el_convert::source_type_name(e, ct)}` — {len(keys)} given, {len(names)} declared");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // `container_dep`: a lookup on a loft function's fresh collection binds it to a `__ref_p2_N`
@@ -2129,7 +2165,7 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
     kv = key_value(e, vars, k, kt);
     v = kv.code;
     if v == null {
-      refuse_known(e, kv.tp, "a key its field's type converts: {type_kind(kv.tp)} to {type_kind(kt)}");
+      tell_key(e, k, kv.tp);
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     args += [v!];
@@ -2240,7 +2276,7 @@ fn append_tuple_key(e: el::El, vars: el_vars::Vars, at: integer, k: integer, kt:
       tv = tx.code;
     }
     if tv == null {
-      refuse_known(e, tx.tp, "a key its field's type converts: {type_kind(tx.tp)} to {type_kind(mti)}");
+      tell_key(e, ti, tx.tp);
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     args += [tv!];
@@ -2583,6 +2619,20 @@ fn same_read(a: ir::Node, b: ir::Node) -> boolean {
     },
     _ => ua == ub
   }
+}
+
+// Is the `&` before expression `n` an argument of a call?  There the `&` itself is what is refused.
+fn is_argument(e: el::El, n: integer?) -> boolean {
+  if n == null { return false; }
+  given: vector<integer> = [];
+  for node in e.p.nodes {
+    match node {
+      SCall { args } => { given += args; },
+      SMember { args } => { given += args; },
+      _ => {}
+    }
+  }
+  len([for a in given if a >= 0 && match e.p.nodes[a] { SUnary { op, e: inner } => op == "&" && inner == n, _ => false } { 1 }]) > 0
 }
 
 #long "inherited"
@@ -2928,7 +2978,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
           return ex(tfr!, ir::TyReference { n: t_def, dep: [place_root(e, tfr!)] });
         }
         if !(a.code is NdVar) && place_root(e, a.code) < 0 {
-          if !e.first_pass {
+          if !e.first_pass && !is_argument(e, n) {
             el::diag_error(e, e.at, "a `&` to a tuple names a place — a tuple variable, a vector element or a struct field; a literal or a call result of tuple type is a value with no place for the link to name.  Bind it to a local and link that: `t = make(); c = &t;`");
           }
           t_ret = if t_def >= 0 { ir::TyReference { n: t_def, dep: [] } } else { el_types::base(a.tp) };
@@ -2962,7 +3012,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
   x = el_ex_assign::expression(e, vars, n!);
   if op == "!" && !e.first_pass {
     eff = match x.tp { TyRefVar { inner: rvi } => rvi, _ => x.tp };
-    operand_nn = el_ex_null::not_null_field_name(e, n!, x.tp) != "" || match eff {
+    operand_nn = el_ex_null::not_null_field_name(e, n!, x) != "" || match eff {
       TyInteger { spec } => !el_ex_null::int_spec_reads_null(spec),
       _ => false
     };

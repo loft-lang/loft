@@ -3159,7 +3159,28 @@ impl Parser {
         // Register the counter on the loop `name` iterates, which is
         // not necessarily the loop being parsed: `for p { for q { p#count } }`
         // reads the OUTER attribute from inside the INNER body.
-        self.vars.loop_count_of(loop_var, count);
+        if !self.vars.loop_count_of(loop_var, count) {
+            // `@FR-I-Count` — the passes are those of the loop that binds `name`; no loop does.
+            if !self.first_pass {
+                let word = if is_first { "first" } else { "count" };
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`{name}#{word}` is only available on an active `for` loop variable"
+                );
+            }
+            *t = if is_first {
+                Type::Boolean
+            } else {
+                self.count_type()
+            };
+            *code = if is_first {
+                Value::Boolean(false)
+            } else {
+                Value::Int(0)
+            };
+            return;
+        }
         self.vars.defined(count);
         if is_first {
             *code = self.cl("OpEqInt", &[Value::Var(count), Value::Int(0)]);
@@ -3346,7 +3367,7 @@ use #count instead"
                     diagnostic!(
                         self.lexer,
                         Level::Error,
-                        "Incorrect #index variable on {}",
+                        "`{}#index` is only available on an active `for` loop variable",
                         name
                     );
                     *t = Type::Unknown(0);
@@ -3444,7 +3465,7 @@ use #count instead"
                 diagnostic!(
                     self.lexer,
                     Level::Error,
-                    "Incorrect #after variable on {} (only valid in text loops)",
+                    "`{}#after` is only available on the variable of a loop over a text",
                     name
                 );
                 *t = Type::Unknown(0);
@@ -9522,12 +9543,11 @@ use #count instead"
         self.vars.defined(loop_var);
 
         let mut body = Value::Null;
-        // `@FR-I-Count` — the walk is unrolled, not a runtime loop, so a `f#count` / `f#first` in the body
-        // registers its counter on whatever loop encloses this one: kept for that loop, and
-        // the walk sets `f#count` itself, once per field block (below).
-        let enclosing_counter = self.vars.current_loop_counter();
+        // `@FR-I-Count` — the walk is unrolled, not a runtime loop: it sets `f#count` itself, once per
+        // field block (below), and no enclosing loop counts for it.
+        self.vars.enter_field_walk(loop_var);
         self.parse_block("fields", &mut body, &Type::Void);
-        self.vars.restore_current_loop_counter(enclosing_counter);
+        self.vars.leave_field_walk();
 
         // `@FR-G-Mono` — when `struct_def_nr` is a type-variable placeholder or an open generic
         // struct (`Grid<T>`), defer field unrolling until each monomorph supplies the concrete

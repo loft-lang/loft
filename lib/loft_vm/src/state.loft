@@ -12,6 +12,7 @@
 // stack of @PLAN53 cluster 2: every basic type here takes 8.
 
 use crt;
+use ops;
 use ir;
 use types;
 use natives;
@@ -159,24 +160,28 @@ pub struct State {
   // `LOFT_STRICT_STORES`: the run goes an operator at a time, each one's position told to the
   // runtime first, so a use of a freed store names where it was made, freed and used.
   pub watch: boolean,
+  // `LOFT_TRACE_DB`: each store asked for is told of, with the reference that stood in its place.
+  pub trace_db: boolean,
   // Per `fnrefs` entry: native index in `img.natives` (`>= 0` plain, `<= -2` `-2 - idx` for `_dest`, `-1` none).
   pub fnref_nat: vector<integer>,
   // Pending `[store_nr, rec, pos]` of a `_dest` native called via `fn_call_ref` whose `Str` view is pushed on return.
   pub fnref_dest: vector<integer>,
-  // Per-collection lazy fault state (`n_store_lazy_faults`, `_error`, `_clear`, `_fail`).
-  pub lazy_s: vector<integer>,
-  pub lazy_r: vector<integer>,
-  pub lazy_p: vector<integer>,
-  pub lazy_n: vector<integer>,
-  pub lazy_why: vector<text>,
-  pub bind_s: vector<integer>,
-  pub bind_r: vector<integer>,
-  pub bind_p: vector<integer>,
-  pub bind_src: vector<text>,
+  // Whether a collection is bound to a source, the program's own drivers of a miss or why they are
+  // refused, and the miss a driver is run for: the collection, its type, the answer's slot and the key.
+  pub lazy_on: boolean,
+  pub lazy_drivers: vector<ir::ImageLazyDriver>,
+  pub lazy_refusal: text,
+  pub lazy_at: vector<integer>,
+  pub lazy_key: text?,
+  // Where a function keeps the texts it owns, as pairs of a definition and a place in its frame: what a
+  // driver that faults leaves is released by it.  Empty in a program without a driver.
+  pub text_slots: vector<integer>,
   pub sidecars: vector<ir::RunSidecar>,
+  pub upgrades: vector<ir::ImageUpgrade>,
   pub sidecar_ix: vector<integer>,
   pub oldest: text,
   pub bridge: text,
+  pub version: text,
   // `@C177`, `@FR-F-Mode` — registered `operator to_text` display overrides (`ov_tps`, `ov_fns`, `ov_plans`)
   // and pending markers when `format_database` / `format_stack_database` yields to `fill_run`.
   pub ov_tps: vector<integer>,
@@ -197,6 +202,9 @@ pub struct State {
   pub gen_fns: vector<integer>,
   pub poison: boolean,
   pub log_faults: boolean,
+  // `--dev-soft-halt`: a fault the run goes on past is told of as it happens; did one?
+  pub soft_halt: boolean,
+  pub softened: boolean,
   pub placed_slot: vector<integer>,
   pub placed_def: integer,
   pub placed_args: integer,
@@ -249,7 +257,7 @@ pub F_KEYED_ELEMENT = 4;
 pub F_VECTOR_ELEMENT = 5;
 pub F_PARENT_SIZE = 6;
 pub F_OWNS_HEAP = 7;
-pub F_NO_STORED_REFS = 8;
+pub F_MOVES_WHOLE = 8;
 pub F_NULLABLE_ELEMENT = 9;
 pub F_COUNT = 10;
 
@@ -262,6 +270,8 @@ pub DISPLAY_OVERRIDE = 1000003;
 // `State.native` when a stopped generator's frame left releases whose drop routine runs first
 // (`stop_drops`).
 pub STOPPED_DROPS = 1000004;
+// A lookup on a bound collection waits for the program's own driver (`lazy_at`).
+pub LAZY_DRIVER = 1000006;
 // `State.native` when it is time to look for replaced functions (`look_at`).
 pub LOOK = 1000005;
 pub PLACED_CALL = 1000006;
@@ -325,6 +335,8 @@ pub struct DbRef {
 
 // `DbRef::NULL`'s store number.
 pub NULL_STORE = 65535;
+// The place of a null whose absence was told where it was found: a write through it is dropped in silence.
+pub REPORTED = 2147483648;
 
 // `CallFrame`: the definition a frame runs, the code position its call returns to, and where
 // its arguments start and how many bytes they take.
@@ -445,7 +457,7 @@ pub fn plain_returns(self: State) -> integer {
 pub fn new_state(img: ir::RunImage, size: integer) -> State {
   io: vector<integer> = [0, 0, 0];
   crt::stack_new(io, size);
-  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", overflowed: -1, asked_path: "", asked_line: 0, asked_col: 1, relayed_frames: [], stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, watch: crt::strict_on(), fnref_nat: [], fnref_dest: [], lazy_s: [], lazy_r: [], lazy_p: [], lazy_n: [], lazy_why: [], bind_s: [], bind_r: [], bind_p: [], bind_src: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [], poison: crt::poison_enabled(), log_faults: false, placed_slot: [], placed_def: -1, placed_args: 0 };
+  s = State { code: img.code, code_pos: 0, stk: io[0] ?? 0, stack_pos: 0, stack_cap: size, fbase: crt::hold_room((MAX_CALL_DEPTH + FRAME_SPARE) * FRAME_BYTES), depth: 0, fault: "", overflowed: -1, asked_path: "", asked_line: 0, stopped: false, unknown: -1, reported: [], types: img.types, table_loaded: false, native: -1, images: [], imaged: [], consts: [], starts: img.starts, fnrefs: img.fnrefs, fnref_of: [for _ in 0..len(img.starts) { -1 }], fn_work: [], cos: [co_empty()], co_active: [], co_generation: 1, gens: img.gens, ptold: [false, false], interned: [], handlers: [], shared: [], shared_dest: [], dest_calls: [], par_depths: [], arm_offsets: [], arm_depth: -1, code_held: crt::hold_bytes(img.code), texts_held: 0, store_insts: img.store_insts, call_target: -1, bodies: [], bodies_dest: [], kfacts: [], key_parts: [], tfacts: [], targets: [], tkeys: [], tcache: [for _ in 0..2 * TCACHE { -1 }], lights: [], lio: [0, 0, 0, 0], tbuf: [for _ in 0..256 { 0 as u8 }], code_len: len(img.code), names: img.names, def_files: img.def_files, files: img.files, lines: img.lines, cnatives: img.cnatives, ebase: 0, elen: 0, watch: crt::strict_on() || crt::trace_db() || crt::told_stores() || (env_variable("LOFT_REFREE_FAILS") ?? "0") != "0", trace_db: crt::trace_db(), soft_halt: soft_halt_on(), fnref_nat: [], fnref_dest: [], lazy_on: false, lazy_drivers: [], lazy_refusal: "", lazy_at: [], lazy_key: null, text_slots: [], sidecars: img.sidecars, sidecar_ix: [], oldest: img.oldest, bridge: img.bridge, ov_tps: [], ov_fns: [], ov_plans: [], ov_piece: "", ov_hits: [], ov_target_kind: 0, ov_target_off: 0, gen_drops: [], stop_drops: [], gen_fns: [], poison: crt::poison_enabled(), log_faults: false, asked_col: 1, relayed_frames: [], upgrades: img.upgrades, version: img.version, placed_slot: [], placed_def: -1, placed_args: 0 };
   unlike = op_names::unlike(img.ops, op_table::names());
   if unlike != "" {
     s.stop(unlike);
@@ -548,6 +560,8 @@ pub fn extended(self: State, img: ir::RunImage, consts_from: integer) {
   self.store_insts = img.store_insts;
   self.types = img.types;
   self.sidecars = img.sidecars;
+  self.upgrades = img.upgrades;
+  self.version = img.version;
   self.sidecar_ix.clear();
   add_natives(self, img, len(self.handlers));
   #decreases len(img.starts) - len(self.fnref_of)
@@ -1058,7 +1072,7 @@ pub fn fn_return(self: State, ret: integer, value: integer, discard: integer) {
 }
 
 // A `par` worker's frame is recorded by where its code starts: which function that is, is asked only when
-// something is told of it.
+// something is told of it.  (Held by `3455-a-par-worker-traces-its-own-frames.loft`.)
 pub fn worker_at(start: integer) -> integer { -2 - start }
 
 // A frame entered whose arguments and return slot are on the stack already (a `par` worker's):
@@ -1228,10 +1242,21 @@ fn recoverable_log_msg(what: text) -> text {
   if what == "a write to an absent record was dropped" {
     return "[write_dropped] a write to a place that names no record was dropped — add `else {{ … }}` to the assignment to handle it";
   }
-  if what == "a value outside its range took the default" {
+  if what.starts_with("value ") {
     return "[range_defaulted] {what}";
   }
   what
+}
+
+// What a value outside a declared range is told as.
+pub fn range_defaulted(val: integer?, lo: integer?, hi: integer?) -> text {
+  "value {val} is outside the declared range {lo}..={hi}, so the slot took its default instead"
+}
+
+// Does the run tell of each fault it goes on past (`--dev-soft-halt`, `LOFT_DEV_SOFT_HALT=1`)?
+fn soft_halt_on() -> boolean {
+  v = env_variable("LOFT_DEV_SOFT_HALT") ?? "";
+  v == "1" || v == "true"
 }
 
 // `State::raise_recoverable`: a fault the run survives (a division by zero, a value outside its
@@ -1239,7 +1264,7 @@ fn recoverable_log_msg(what: text) -> text {
 // the operator answers its null or default — the run goes on, as a production run does (@C66, @P356).
 pub fn raise_recoverable_at(self: State, code_pos: integer, depth: integer, what: text) {
   self.reported += [what];
-  if !self.log_faults {
+  if !self.log_faults && !self.soft_halt {
     return;
   }
   file = "";
@@ -1263,7 +1288,14 @@ pub fn raise_recoverable_at(self: State, code_pos: integer, depth: integer, what
       line = (self.lines[2 * lo - 1] ?? 0) as integer;
     }
   }
-  crt::log(1, recoverable_log_msg(what), file, line);
+  said = recoverable_log_msg(what);
+  if self.log_faults {
+    crt::log(1, said, file, line);
+  }
+  if self.soft_halt {
+    self.softened = true;
+    eprintln("soft-halt: {said[(said.find("] ") ?? -2) + 2..]} at {file}:{line}");
+  }
 }
 
 pub fn raise_recoverable(self: State, what: text) {
@@ -1340,6 +1372,9 @@ fn make_store(self: State, at: integer, tp: integer) {
   io: vector<integer> = [NULL_STORE, 0, 0];
   crt::slot_ref(io, self.stk, at);
   bytes = (self.fact(F_PARENT_SIZE, tp) ?? 0);
+  if self.trace_db {
+    eprintln("[db] OpDatabase var={self.stack_pos - at} db_tp={tp} name={self.types[tp]?.name ?? "?"} pc={self.code_pos} db=#{io[0]}@{io[1]},{io[2]} size={bytes}");
+  }
   if types::is_vector_wrapper(self.types, tp) {
     self.load_table();
     crt::database_wrapper(io, bytes, tp);
@@ -1348,6 +1383,9 @@ fn make_store(self: State, at: integer, tp: integer) {
   }
   self.check_crt_fault();
   crt::set_slot_ref(self.stk, at, io[0] ?? NULL_STORE, io[1] ?? 0, io[2] ?? 0);
+  if self.trace_db {
+    eprintln("[db]   -> var={self.stack_pos - at} now #{io[0]}");
+  }
 }
 
 // `State::database` (`OpDatabase`, `OpDatabaseNP`): the store of the frame slot at `pos` made.
@@ -1491,12 +1529,38 @@ pub fn vec_has(store: integer, rec: integer, pos: integer, index: integer?) -> b
 
 // The report of an index `vec_has` refused.
 pub fn raise_vec_index(self: State, store: integer, rec: integer, pos: integer, index: integer?) {
-  n = crt::vec_len(store, rec, pos) ?? 0;
-  if (index ?? 0) + n < 0 {
-    self.raise_recoverable("a negative index {index ?? 0}");
-  } else {
-    self.raise_recoverable("index {index ?? 0} outside a vector of {n}");
+  self.raise_vec_index_at(self.code_pos, self.depth, store, rec, pos, index);
+}
+
+// The same from the loop, which holds the code position and the depth itself.
+pub fn raise_vec_index_at(self: State, code_pos: integer, depth: integer, store: integer, rec: integer, pos: integer, index: integer?) {
+  self.raise_index_at(code_pos, depth, crt::vec_len(store, rec, pos) ?? 0, index ?? 0);
+}
+
+fn raise_index_at(self: State, code_pos: integer, depth: integer, n: integer, index: integer) {
+  self.raise_recoverable_at(code_pos, depth, if index + n < 0 { "a negative index {index}" } else { "index {index} outside a vector of {n}" });
+}
+
+// `State::text_char_or_raise`: the character of `t` that holds byte `index`, an index outside the text
+// reported where faults are told.
+pub fn text_char_or_raise(self: State, t: text?, index: integer?) -> integer? {
+  c = ops::text_char(t, index);
+  if (self.log_faults || self.soft_halt) && t != null && index != null {
+    self.raise_text_index(self.code_pos, self.depth, size(t!), index!);
   }
+  c
+}
+
+// The same of the text view at byte `at` of the stack, for the loop.
+pub fn raise_text_char_at(self: State, code_pos: integer, depth: integer, stk: integer, at: integer, index: integer?) -> integer? {
+  c = crt::view_char(stk, at, index);
+  if index != null { self.raise_text_index(code_pos, depth, crt::view_size(stk, at) ?? 0, index!); }
+  c
+}
+
+fn raise_text_index(self: State, code_pos: integer, depth: integer, n: integer, index: integer) {
+  at = if index < 0 { index + n } else { index };
+  if at < 0 || at >= n { self.raise_index_at(code_pos, depth, n, index); }
 }
 
 // `State::vec_get_or_raise`: the same element, an index outside the vector reported (a negative
@@ -1504,9 +1568,18 @@ pub fn raise_vec_index(self: State, store: integer, rec: integer, pos: integer, 
 pub fn vec_get_or_raise(self: State, r: DbRef, size: integer, index: integer?) -> DbRef {
   if !vec_has(r.store_nr, r.rec, r.pos, index) {
     self.raise_vec_index(r.store_nr, r.rec, r.pos, index);
-    return DbRef { store_nr: NULL_STORE, rec: 0, pos: 0 };
+    // Reported here, so a write through it reports nothing more (`@FR-E-Report`).
+    return DbRef { store_nr: NULL_STORE, rec: 0, pos: REPORTED };
   }
   vec_get(r, size, index)
+}
+
+// `State::vec_ref_or_raise`: the record a slot of the vector names, by the same rule.
+pub fn vec_ref_or_raise(self: State, r: DbRef, index: integer?) -> DbRef {
+  if !vec_has(r.store_nr, r.rec, r.pos, index) {
+    return self.vec_get_or_raise(r, 4, index);
+  }
+  vec_ref(r, index)
 }
 
 // The integer field `fld` of element `idx` (a local) of the vector local `vec`
@@ -1589,8 +1662,8 @@ fn derive_fact(self: State, k: integer, tp: integer) -> integer? {
     types::enum_parent_size(ts, tp)
   } else if k == F_OWNS_HEAP {
     if types::owns_heap(ts, tp) { 1 } else { 0 }
-  } else if k == F_NO_STORED_REFS {
-    if types::holds_no_stored_refs(ts, tp) { 1 } else { 0 }
+  } else if k == F_MOVES_WHOLE {
+    if types::swap_safe(ts, tp) { 1 } else { 0 }
   } else if k == F_NULLABLE_ELEMENT {
     if types::nullable_element(ts, tp) { 1 } else { 0 }
   } else {
@@ -1720,7 +1793,9 @@ pub fn new_record_at(self: State, ptp: integer, fld: integer, defaults: boolean,
   } else {
     crt::vec_append(self.lio, vs, vr, vp, t.size);
   }
-  if defaults {
+  // A record of its own is laid down whole though its fields are all written next: the bytes no field holds
+  // go into a saved image with it, and would hold what the block held before (a list's copy clears its own).
+  if defaults || t.how == T_ARRAY || t.how == T_KEYED || t.how == T_HASH {
     // The image read where it is kept: `default_of` would answer a copy.
     self.image_ready(t.elem);
     crt::fill(self.lio[0] ?? NULL_STORE, self.lio[1] ?? 0, self.lio[2] ?? 0, self.images[t.elem]!);
@@ -1961,10 +2036,10 @@ pub fn format_float(self: State) {
   crt::append_float(self.stk, -1, self.stack_pos - (pos - 24), val, width, precision, token, plus, dir, false);
 }
 
-// A copy's type operand as flags: the source freed (0x8000), the type holding no stored
-// references, the destination fresh (0x4000).
+// A copy's type operand as flags: the source freed (0x8000), the record one that moves whole
+// (`@FR-H-SwapIn`), the destination fresh (0x4000).
 fn copy_flags(self: State, raw: integer) -> integer {
-  (if raw & 32768 != 0 { 1 } else { 0 }) + (if self.has(F_NO_STORED_REFS, raw & 16383) { 2 } else { 0 }) + (if raw & 16384 != 0 { 4 } else { 0 })
+  (if raw & 32768 != 0 { 1 } else { 0 }) + (if self.has(F_MOVES_WHOLE, raw & 16383) { 2 } else { 0 }) + (if raw & 16384 != 0 { 4 } else { 0 })
 }
 
 // `State::const_ref_at`: constant `d`'s root, in the store adopted for it.
@@ -2090,22 +2165,74 @@ pub fn get_record(self: State) {
   } else {
     crt::hash_find(self.lio, rs, rr, rp, db_tp, no_keys);
   }
-  if no_keys == 1 && (self.lio[0] ?? NULL_STORE) == NULL_STORE && len(self.bind_s) > 0 {
-    kp = self.key_parts[(self.kfacts[f + 2] ?? -1) + 1] ?? natives::KP_INT;
-    is_t = kp == natives::KP_TEXT;
-    tk = if is_t { crt::stack_str(self.stk, at + 16) } else { "" };
-    ik = if is_t { 0 } else { crt::stack_get(crt::SW_I64, self.stk, at + 16) ?? 0 };
-    if self.try_lazy_fetch(rs, rr, rp, ik, tk, is_t) {
-      _ = natives::push_keys(self.key_parts, self.kfacts[f + 2] ?? -1, self.stk, no_keys, at + 16 + bytes);
-      if kind != 0 {
-        crt::keyed_find(self.lio, rs, rr, rp, kind, db_tp, no_keys);
-      } else {
-        crt::hash_find(self.lio, rs, rr, rp, db_tp, no_keys);
-      }
-    }
+  if self.lazy_on && (self.lio[0] ?? NULL_STORE) == NULL_STORE {
+    self.lazy_missed(rs, rr, rp, db_tp, no_keys, at, bytes);
   }
   crt::set_slot_ref(self.stk, at, self.lio[0] ?? NULL_STORE, self.lio[1] ?? 0, self.lio[2] ?? 0);
   self.stack_pos += 16;
+}
+
+// The lookup `get_record` made on `(rs, rr, rp)` found nothing, and a collection is bound: its source is
+// asked for the one record, which is then looked for again, so that the collection alone says what is
+// there.  A program's own driver is loft code, which runs between two operators (`LAZY_DRIVER`).
+fn lazy_missed(self: State, rs: integer, rr: integer, rp: integer, db_tp: integer, no_keys: integer, at: integer, bytes: integer) {
+  if !crt::lazy_bound(rs, rr, rp) {
+    return;
+  }
+  f = self.keyed_facts(db_tp);
+  plan = self.kfacts[f + 2] ?? -1;
+  top = at + 16 + bytes;
+  self.lazy_page(rs);
+  natives::push_keys(self.key_parts, plan, self.stk, no_keys, top);
+  again = crt::lazy_miss(rs, rr, rp, no_keys, self.lazy_driver_for(db_tp) >= 0, self.lazy_refusal);
+  if again == 1 {
+    natives::push_keys(self.key_parts, plan, self.stk, no_keys, top);
+    self.find_keyed(rs, rr, rp, self.kfacts[f + 1] ?? -1, db_tp, no_keys);
+  } else if again == 2 {
+    part = if no_keys == 1 { self.key_parts[plan + 1] ?? natives::KP_INT } else { natives::KP_FLOAT };
+    if part == natives::KP_FLOAT || part == natives::KP_SINGLE {
+      crt::lazy_fail(rs, rr, rp, "a composite key cannot be fetched — a driver is given one key");
+      return;
+    }
+    self.lazy_key = if part == natives::KP_TEXT { crt::stack_str(self.stk, at + 16) } else { null };
+    number = if part == natives::KP_TEXT { 0 } else { natives::int_part(self.stk, at + 16, part) };
+    self.lazy_at = [rs, rr, rp, db_tp, at, number ?? 0, part];
+    self.native = LAZY_DRIVER;
+  }
+}
+
+// The record under the pushed keys, into `lio`.
+fn find_keyed(self: State, rs: integer, rr: integer, rp: integer, kind: integer, db_tp: integer, no_keys: integer) {
+  if kind != 0 {
+    crt::keyed_find(self.lio, rs, rr, rp, kind, db_tp, no_keys);
+  } else {
+    crt::hash_find(self.lio, rs, rr, rp, db_tp, no_keys);
+  }
+}
+
+// The driver ran: the record it was asked for is looked up and answers the lookup.
+pub fn lazy_answered(self: State) {
+  at = self.lazy_at;
+  self.lazy_at = [];
+  f = self.keyed_facts(at[3]!);
+  if at[6]! == natives::KP_TEXT { crt::key_text(self.lazy_key); } else { crt::key_int(at[5]!); }
+  self.find_keyed(at[0]!, at[1]!, at[2]!, self.kfacts[f + 1] ?? -1, at[3]!, 1);
+  crt::set_slot_ref(self.stk, at[4]!, self.lio[0] ?? NULL_STORE, self.lio[1] ?? 0, self.lio[2] ?? 0);
+}
+
+// The driver of the elements that a collection of type `db_tp` holds, -1 for none.
+pub fn lazy_driver_for(self: State, db_tp: integer) -> integer {
+  elem = types::content_of(self.types, db_tp) ?? -1;
+  if elem < 0 {
+    return -1;
+  }
+  name = self.types[elem]?.name ?? "";
+  for d in self.lazy_drivers {
+    if d.element == name {
+      return d.d;
+    }
+  }
+  -1
 }
 
 // `State::get_text_sub`: the bounds popped, the view below them replaced by its slice

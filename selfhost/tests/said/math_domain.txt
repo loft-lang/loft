@@ -1,0 +1,105 @@
+=== math_domain_folds_call_valued_pi_e_consts
+fn f(x: float) {
+  a: float = x / PI;
+  b: float = x / (2.0 * E);
+  c: float = sqrt(PI);
+}
+fn main() { }
+--- run 0
+Warning[never-read]: Variable a is never read at math_domain_folds_call_valued_pi_e_consts.loft:2:5
+Warning[never-read]: Variable b is never read at math_domain_folds_call_valued_pi_e_consts.loft:3:5
+Warning[never-read]: Variable c is never read at math_domain_folds_call_valued_pi_e_consts.loft:4:5
+=== math_domain_folds_call_valued_pi_e_consts.2
+fn f(x: float, d: float) { z: float = x / d; }
+fn main() { }
+--- run 0
+Warning: a nullable `float?` is stored into the local `z` of the non-null type `float` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the local `z` `float?` (`?` takes the type's default — only when that default is the answer) at math_domain_folds_call_valued_pi_e_consts.2.loft:1:42
+Warning[never-read]: Variable z is never read at math_domain_folds_call_valued_pi_e_consts.2.loft:1:30
+=== math_domain_guard_proves_only_what_it_proves
+fn a(x: float) { if x >= 0.0 { } else { u1: float = sqrt(x); } }
+fn b(x: float) { if x != 0.0 { u2: float = sqrt(x); } }
+fn c(x: float) { if x < 5.0 { u3: float = sqrt(x); } }
+fn d(x: float) { if x >= 0.0 { u4: float = ln(x); } }
+fn e(x: float) { y = x; if y >= 0.0 { y = 0.0 - 1.0; u5: float = sqrt(y); } }
+fn main() { }
+--- run 0
+Warning: a nullable `float?` is stored into the local `u1` of the non-null type `float` — it becomes null there; `sqrt` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `u1` `float?` at math_domain_guard_proves_only_what_it_proves.loft:1:59
+Warning[never-read]: Variable u1 is never read at math_domain_guard_proves_only_what_it_proves.loft:1:44
+Warning: a nullable `float?` is stored into the local `u2` of the non-null type `float` — it becomes null there; `sqrt` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `u2` `float?` at math_domain_guard_proves_only_what_it_proves.loft:2:50
+Warning[never-read]: Variable u2 is never read at math_domain_guard_proves_only_what_it_proves.loft:2:35
+Warning: a nullable `float?` is stored into the local `u3` of the non-null type `float` — it becomes null there; `sqrt` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `u3` `float?` at math_domain_guard_proves_only_what_it_proves.loft:3:49
+Warning[never-read]: Variable u3 is never read at math_domain_guard_proves_only_what_it_proves.loft:3:34
+Warning: a nullable `float?` is stored into the local `u4` of the non-null type `float` — it becomes null there; `ln` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `u4` `float?` at math_domain_guard_proves_only_what_it_proves.loft:4:48
+Warning[never-read]: Variable u4 is never read at math_domain_guard_proves_only_what_it_proves.loft:4:35
+Warning: a nullable `float?` is stored into the local `u5` of the non-null type `float` — it becomes null there; `sqrt` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `u5` `float?` at math_domain_guard_proves_only_what_it_proves.loft:5:72
+Warning[never-read]: Variable u5 is never read at math_domain_guard_proves_only_what_it_proves.loft:5:57
+=== math_domain_keeps_unprovable_args_nullable
+fn f(x: float, y: float) {
+  n1: float = sqrt(x);
+  n2: float = sqrt(x * y);
+  n3: float = sqrt(x - 1.0);
+  n4: float = ln(max(x, 0.0));
+}
+fn main() { }
+--- run 0
+Warning: a nullable `float?` is stored into the local `n1` of the non-null type `float` — it becomes null there; `sqrt` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `n1` `float?` at math_domain_keeps_unprovable_args_nullable.loft:2:21
+Warning: a nullable `float?` is stored into the local `n2` of the non-null type `float` — it becomes null there; `sqrt` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `n2` `float?` at math_domain_keeps_unprovable_args_nullable.loft:3:21
+Warning: a nullable `float?` is stored into the local `n3` of the non-null type `float` — it becomes null there; `sqrt` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `n3` `float?` at math_domain_keeps_unprovable_args_nullable.loft:4:21
+Warning: a nullable `float?` is stored into the local `n4` of the non-null type `float` — it becomes null there; `ln` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `n4` `float?` at math_domain_keeps_unprovable_args_nullable.loft:5:21
+Warning[never-read]: Variable n1 is never read at math_domain_keeps_unprovable_args_nullable.loft:2:6
+Warning[never-read]: Variable n2 is never read at math_domain_keeps_unprovable_args_nullable.loft:3:6
+Warning[never-read]: Variable n3 is never read at math_domain_keeps_unprovable_args_nullable.loft:4:6
+Warning[never-read]: Variable n4 is never read at math_domain_keeps_unprovable_args_nullable.loft:5:6
+=== math_domain_softens_provable_args_by_default
+fn f(x: float, y: float) {
+  p1: float = sqrt(x * x + y * y);
+  p2: float = sqrt(max(x, 0.01));
+  p3: float = sqrt(abs(x));
+  p4: float = pow(abs(x), 2.4);
+  p5: float = ln(max(x, 0.01));
+}
+fn main() { }
+--- run 0
+Warning[never-read]: Variable p1 is never read at math_domain_softens_provable_args_by_default.loft:2:6
+Warning[never-read]: Variable p2 is never read at math_domain_softens_provable_args_by_default.loft:3:6
+Warning[never-read]: Variable p3 is never read at math_domain_softens_provable_args_by_default.loft:4:6
+Warning[never-read]: Variable p4 is never read at math_domain_softens_provable_args_by_default.loft:5:6
+Warning[never-read]: Variable p5 is never read at math_domain_softens_provable_args_by_default.loft:6:6
+=== math_domain_takes_the_guard_licence
+fn f(x: float, y: float) {
+  if x >= 0.0 { g1: float = sqrt(x); }
+  if y > 0.0 { g2: float = ln(y); }
+}
+fn clause(x: float) { if x < 0.0 { return; } g3: float = sqrt(x); }
+fn main() { }
+--- run 0
+Warning[never-read]: Variable g1 is never read at math_domain_takes_the_guard_licence.loft:2:20
+Warning[never-read]: Variable g2 is never read at math_domain_takes_the_guard_licence.loft:3:19
+Warning[never-read]: Variable g3 is never read at math_domain_takes_the_guard_licence.loft:5:49
+=== math_domain_two_sided_asin_acos
+fn f(x: float) {
+  q1: float = asin(sin(x));
+  q2: float = acos(cos(x));
+  q3: float = asin(clamp(x, -1.0, 1.0));
+  q4: float = asin(min(max(x, -1.0), 1.0));
+}
+fn main() { }
+--- run 0
+Warning[never-read]: Variable q1 is never read at math_domain_two_sided_asin_acos.loft:2:6
+Warning[never-read]: Variable q2 is never read at math_domain_two_sided_asin_acos.loft:3:6
+Warning[never-read]: Variable q3 is never read at math_domain_two_sided_asin_acos.loft:4:6
+Warning[never-read]: Variable q4 is never read at math_domain_two_sided_asin_acos.loft:5:6
+=== math_domain_two_sided_asin_acos.2
+fn f(x: float) {
+  m1: float = asin(x);
+  m2: float = asin(max(x, -1.0));
+  m3: float = acos(sin(x) + 0.5);
+}
+fn main() { }
+--- run 0
+Warning: a nullable `float?` is stored into the local `m1` of the non-null type `float` — it becomes null there; `asin` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `m1` `float?` at math_domain_two_sided_asin_acos.2.loft:2:21
+Warning: a nullable `float?` is stored into the local `m2` of the non-null type `float` — it becomes null there; `asin` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `m2` `float?` at math_domain_two_sided_asin_acos.2.loft:3:23
+Warning: a nullable `float?` is stored into the local `m3` of the non-null type `float` — it becomes null there; `acos` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `m3` `float?` at math_domain_two_sided_asin_acos.2.loft:4:23
+Warning[never-read]: Variable m1 is never read at math_domain_two_sided_asin_acos.2.loft:2:6
+Warning[never-read]: Variable m2 is never read at math_domain_two_sided_asin_acos.2.loft:3:6
+Warning[never-read]: Variable m3 is never read at math_domain_two_sided_asin_acos.2.loft:4:6

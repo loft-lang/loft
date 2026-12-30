@@ -1,0 +1,472 @@
+=== a_bare_builder_alone_loads_the_library
+--- file builder-only-len/loft.toml
+[package]
+name = "usesbag"
+version = "0.1.0"
+
+[dependencies]
+builder_pkg = { path = "<loft>/tests/lib/builder_pkg" }
+--- file builder-only-len/p.loft
+fn main() {
+  b = bag(["pear", "apple", "pear"]);
+  println("{len(b)}");
+}
+--- loft 0 @cwd --interpret <d>/builder-only-len/p.loft
+2
+--- loft 0 @cwd --native <d>/builder-only-len/p.loft
+2
+--- file builder-only-loop/loft.toml
+[package]
+name = "usesbag"
+version = "0.1.0"
+
+[dependencies]
+builder_pkg = { path = "<loft>/tests/lib/builder_pkg" }
+--- file builder-only-loop/p.loft
+fn main() {
+  n = 0;
+  for e in bag(["pear", "apple", "pear"]) {
+    n += 1;
+  }
+  println("{n}");
+}
+--- loft 0 @cwd --interpret <d>/builder-only-loop/p.loft
+2
+warning[never-read]: Variable e is never read
+  --> builder-only-loop/p.loft:3:44
+  |
+3 |   for e in bag(["pear", "apple", "pear"]) {
+  |                                            ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 0 @cwd --native <d>/builder-only-loop/p.loft
+2
+warning[never-read]: Variable e is never read
+  --> builder-only-loop/p.loft:3:44
+  |
+3 |   for e in bag(["pear", "apple", "pear"]) {
+  |                                            ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file builder-only-inline/loft.toml
+[package]
+name = "usesbag"
+version = "0.1.0"
+
+[dependencies]
+builder_pkg = { path = "<loft>/tests/lib/builder_pkg" }
+--- file builder-only-inline/p.loft
+fn main() {
+  println("{len(bag([\"pear\", \"apple\", \"pear\"]))}");
+}
+--- loft 0 @cwd --interpret <d>/builder-only-inline/p.loft
+2
+--- loft 0 @cwd --native <d>/builder-only-inline/p.loft
+2
+=== a_bare_call_of_a_declared_builder_loads_the_library
+--- file bare/loft.toml
+[package]
+name = "usesbag"
+version = "0.1.0"
+
+[dependencies]
+builder_pkg = { path = "<loft>/tests/lib/builder_pkg" }
+--- file bare/p.loft
+fn main() {
+  b = bag(["pear", "apple", "pear"]);
+  a = b.has("apple");
+  p = b.has("plum");
+  println("{a} {p} {b.size()}");
+}
+--- loft 0 @cwd --interpret <d>/bare/p.loft
+true false 2
+--- loft 0 @cwd --native <d>/bare/p.loft
+true false 2
+=== a_declared_name_the_source_does_not_carry_as_a_free_fn_never_fires
+--- file method/loft.toml
+[package]
+name = "usesbag"
+version = "0.1.0"
+
+[dependencies]
+builder_pkg = { path = "<loft>/tests/lib/builder_pkg" }
+--- file method/p.loft
+fn main() {
+  println("{has("a")}");
+}
+--- loft 3 @cwd --interpret <d>/method/p.loft
+error: Unknown function has
+  --> method/p.loft:2:13
+  |
+2 |   println("{has("a")}");
+  |             ^
+
+error: aborting due to 1 previous error
+--- file missing/loft.toml
+[package]
+name = "usesbag"
+version = "0.1.0"
+
+[dependencies]
+builder_pkg = { path = "<loft>/tests/lib/builder_pkg" }
+--- file missing/p.loft
+fn main() {
+  println("{missing(1)}");
+}
+--- loft 3 @cwd --interpret <d>/missing/p.loft
+error: Unknown function missing
+  --> missing/p.loft:2:13
+  |
+2 |   println("{missing(1)}");
+  |             ^
+
+error: aborting due to 1 previous error
+=== a_free_function_that_is_not_declared_is_reached_only_qualified
+--- file qualified/loft.toml
+[package]
+name = "usesbag"
+version = "0.1.0"
+
+[dependencies]
+builder_pkg = { path = "<loft>/tests/lib/builder_pkg" }
+--- file qualified/p.loft
+fn main() {
+  println("{builder_pkg::tally(["a", "b", "c"])}");
+}
+--- loft 0 @cwd --interpret <d>/qualified/p.loft
+3
+--- loft 0 @cwd --native <d>/qualified/p.loft
+3
+--- file undeclared/loft.toml
+[package]
+name = "usesbag"
+version = "0.1.0"
+
+[dependencies]
+builder_pkg = { path = "<loft>/tests/lib/builder_pkg" }
+--- file undeclared/p.loft
+fn main() {
+  println("{tally(["a"])}");
+}
+--- loft 3 @cwd --interpret <d>/undeclared/p.loft
+error: Unknown function tally
+  --> undeclared/p.loft:2:13
+  |
+2 |   println("{tally(["a"])}");
+  |             ^
+
+error: aborting due to 1 previous error
+=== a_method_the_program_declares_loads_no_library
+--- file trigger_own/bare.loft
+fn main() { println("x".poke()); }
+--- file trigger_own/generic.loft
+fn poke < T > (self: vector<T>) -> integer { len(self) + 40 }
+fn main() { v: vector<integer> = [1, 2]; println("{v.poke()}"); }
+--- dir trigger_own/home
+--- file trigger_own/lib/twd/loft.toml
+[package]
+name = "twd"
+version = "0.1.0"
+
+[triggers]
+enabled = true
+--- file trigger_own/lib/twd/src/twd.loft
+pub fn poke(self: text) -> text { not_defined_anywhere(self) }
+--- file trigger_own/other.loft
+struct Cv { n: integer }
+fn poke(self: Cv) -> integer { self.n }
+fn main() { println("x".poke()); }
+--- file trigger_own/own.loft
+struct Cv { n: integer }
+fn poke(self: Cv) -> integer { self.n + 1 }
+fn main() { c = Cv { n: 41 }; println("{c.poke()}"); }
+--- loft 0 @builder_cwd LOFT_HOME=<d>/trigger_own/home LOFT_NO_CACHE=1 --interpret --lib <d>/trigger_own/lib <d>/trigger_own/own.loft
+42
+--- loft 0 @builder_cwd LOFT_HOME=<d>/trigger_own/home LOFT_NO_CACHE=1 --interpret --lib <d>/trigger_own/lib <d>/trigger_own/generic.loft
+42
+--- loft 3 @builder_cwd LOFT_HOME=<d>/trigger_own/home LOFT_NO_CACHE=1 --interpret --lib <d>/trigger_own/lib <d>/trigger_own/bare.loft
+error: Unknown function not_defined_anywhere
+  --> trigger_own/lib/twd/src/twd.loft:1:35
+  |
+1 | pub fn poke(self: text) -> text { not_defined_anywhere(self) }
+  |                                   ^
+
+error: aborting due to 1 previous error
+--- loft 3 @builder_cwd LOFT_HOME=<d>/trigger_own/home LOFT_NO_CACHE=1 --interpret --lib <d>/trigger_own/lib <d>/trigger_own/other.loft
+error: text has no method `poke` — the library `twd` provides a `poke` method: write `use twd::*;` to use it
+  --> trigger_own/other.loft:3:30|24
+  |
+3 | fn main() { println("x".poke()); }
+%%^
+
+error: aborting due to 1 previous error
+--- loft 0 @builder_cwd LOFT_HOME=<d>/trigger_own/home LOFT_NO_CACHE=1 --native-c --lib <d>/trigger_own/lib <d>/trigger_own/own.loft
+42
+--- loft 0 @builder_cwd LOFT_HOME=<d>/trigger_own/home LOFT_NO_CACHE=1 --native-c --lib <d>/trigger_own/lib <d>/trigger_own/generic.loft
+42
+--- loft 3 @builder_cwd LOFT_HOME=<d>/trigger_own/home LOFT_NO_CACHE=1 --native-c --lib <d>/trigger_own/lib <d>/trigger_own/bare.loft
+error: Unknown function not_defined_anywhere
+  --> trigger_own/lib/twd/src/twd.loft:1:35
+  |
+1 | pub fn poke(self: text) -> text { not_defined_anywhere(self) }
+  |                                   ^
+
+error: aborting due to 1 previous error
+--- loft 3 @builder_cwd LOFT_HOME=<d>/trigger_own/home LOFT_NO_CACHE=1 --native-c --lib <d>/trigger_own/lib <d>/trigger_own/other.loft
+error: text has no method `poke` — the library `twd` provides a `poke` method: write `use twd::*;` to use it
+  --> trigger_own/other.loft:3:30|24
+  |
+3 | fn main() { println("x".poke()); }
+%%^
+
+error: aborting due to 1 previous error
+=== a_method_two_catalogue_packages_provide_is_refused_naming_both
+--- file- trigger_catalog/home/.loft/registry/index.json
+{ "schema_version": 1, "updated": "2026-10-20T00:00:00Z", "packages": {
+                "cata": { "categories": [], "yanked": [], "versions": { "0.1.0": {
+                "url": "https://example.invalid/p.tar.gz", "sha256": "s", "size": 1,
+                "loft": ">=0.8", "triggers": ["hum:text"],
+                "published": "2026-10-20T00:00:00Z" } } }, "catb": { "categories": [], "yanked": [], "versions": { "0.1.0": {
+                "url": "https://example.invalid/p.tar.gz", "sha256": "s", "size": 1,
+                "loft": ">=0.8", "triggers": ["hum:integer"],
+                "published": "2026-10-20T00:00:00Z" } } } } }
+--- file trigger_catalog/p.loft
+fn main() { println("x".hum()); }
+--- loft 3 @builder_cwd LOFT_HOME=<d>/trigger_catalog/home LOFT_NO_CACHE=1 --interpret <d>/trigger_catalog/p.loft
+error: `hum` is provided by both `cata` and `catb` — write `use cata::*;` or `use catb::*;` to say which
+  --> trigger_catalog/p.loft:1:29|24
+  |
+1 | fn main() { println("x".hum()); }
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 @builder_cwd LOFT_HOME=<d>/trigger_catalog/home LOFT_NO_CACHE=1 --native <d>/trigger_catalog/p.loft
+error: `hum` is provided by both `cata` and `catb` — write `use cata::*;` or `use catb::*;` to say which
+  --> trigger_catalog/p.loft:1:29|24
+  |
+1 | fn main() { println("x".hum()); }
+%%^
+
+error: aborting due to 1 previous error
+=== a_method_two_packages_provide_is_refused_naming_both
+--- file trigger_twice/both.loft
+fn main() { println("x".hum()); }
+--- dir trigger_twice/home
+--- file trigger_twice/libs/twa/loft.toml
+[package]
+name = "twa"
+version = "0.1.0"
+
+[triggers]
+enabled = true
+--- file trigger_twice/libs/twa/src/twa.loft
+pub fn hum(self: text) -> text { "twa {self}" }
+--- file trigger_twice/libs/twb/loft.toml
+[package]
+name = "twb"
+version = "0.1.0"
+
+[triggers]
+enabled = true
+--- file trigger_twice/libs/twb/src/twb.loft
+pub fn hum(self: text) -> text { "twb {self}" }
+--- file trigger_twice/settled.loft
+use twb::*;
+fn main() { println("x".hum()); }
+--- loft 3 @builder_cwd LOFT_HOME=<d>/trigger_twice/home LOFT_NO_CACHE=1 --interpret --lib <d>/trigger_twice/libs <d>/trigger_twice/both.loft
+error: `hum` is provided by both `twa` and `twb` — write `use twa::*;` or `use twb::*;` to say which
+  --> trigger_twice/both.loft:1:29|24
+  |
+1 | fn main() { println("x".hum()); }
+%%^
+
+error: aborting due to 1 previous error
+--- loft 0 @builder_cwd LOFT_HOME=<d>/trigger_twice/home LOFT_NO_CACHE=1 --interpret --lib <d>/trigger_twice/libs <d>/trigger_twice/settled.loft
+twb x
+--- loft 3 @builder_cwd LOFT_HOME=<d>/trigger_twice/home LOFT_NO_CACHE=1 --native --lib <d>/trigger_twice/libs <d>/trigger_twice/both.loft
+error: `hum` is provided by both `twa` and `twb` — write `use twa::*;` or `use twb::*;` to say which
+  --> trigger_twice/both.loft:1:29|24
+  |
+1 | fn main() { println("x".hum()); }
+%%^
+
+error: aborting due to 1 previous error
+--- loft 0 @builder_cwd LOFT_HOME=<d>/trigger_twice/home LOFT_NO_CACHE=1 --native --lib <d>/trigger_twice/libs <d>/trigger_twice/settled.loft
+twb x
+=== a_programs_own_enum_variant_is_no_type_trigger
+--- dir trigger_variant/home
+--- file trigger_variant/libs/runpkg/loft.toml
+[package]
+name = "runpkg"
+version = "0.1.0"
+
+[triggers]
+enabled = true
+--- file trigger_variant/libs/runpkg/src/runpkg.loft
+pub struct Run { pub ok: boolean, pub code: integer }
+--- file trigger_variant/progs/above.loft
+enum Mode { Idle, Run { speed: integer } }
+fn main() {
+  m = Run { speed: 9 };
+  println("{match m { Run { speed } => speed, _ => 0 }}");
+}
+--- file trigger_variant/progs/below.loft
+fn main() {
+  m = Run { speed: 9 };
+  println("{match m { Run { speed } => speed, _ => 0 }}");
+}
+enum Mode { Idle, Run { speed: integer } }
+--- file trigger_variant/progs/control.loft
+fn main() {
+  r = Run { ok: true, code: 9 };
+  println("{r.code}");
+}
+--- file trigger_variant/progs/generic.loft
+fn main() {
+  m: G<integer> = Run { speed: 9 };
+  println("{match m { Run { speed } => speed, _ => 0 }}");
+}
+enum G<T> { Stop, Run { speed: T } }
+--- loft 0 @builder_cwd LOFT_HOME=<d>/trigger_variant/home LOFT_LIB=<d>/trigger_variant/libs LOFT_NO_CACHE=1 --interpret <d>/trigger_variant/progs/below.loft
+9
+--- loft 0 @builder_cwd LOFT_HOME=<d>/trigger_variant/home LOFT_LIB=<d>/trigger_variant/libs LOFT_NO_CACHE=1 --interpret <d>/trigger_variant/progs/above.loft
+9
+--- loft 0 @builder_cwd LOFT_HOME=<d>/trigger_variant/home LOFT_LIB=<d>/trigger_variant/libs LOFT_NO_CACHE=1 --interpret <d>/trigger_variant/progs/generic.loft
+9
+--- loft 0 @builder_cwd LOFT_HOME=<d>/trigger_variant/home LOFT_LIB=<d>/trigger_variant/libs LOFT_NO_CACHE=1 --interpret <d>/trigger_variant/progs/control.loft
+9
+--- loft 0 @builder_cwd LOFT_HOME=<d>/trigger_variant/home LOFT_LIB=<d>/trigger_variant/libs LOFT_NO_CACHE=1 --native <d>/trigger_variant/progs/below.loft
+9
+--- loft 0 @builder_cwd LOFT_HOME=<d>/trigger_variant/home LOFT_LIB=<d>/trigger_variant/libs LOFT_NO_CACHE=1 --native <d>/trigger_variant/progs/above.loft
+9
+--- loft 0 @builder_cwd LOFT_HOME=<d>/trigger_variant/home LOFT_LIB=<d>/trigger_variant/libs LOFT_NO_CACHE=1 --native <d>/trigger_variant/progs/generic.loft
+9
+--- loft 0 @builder_cwd LOFT_HOME=<d>/trigger_variant/home LOFT_LIB=<d>/trigger_variant/libs LOFT_NO_CACHE=1 --native <d>/trigger_variant/progs/control.loft
+9
+=== a_refused_package_beside_the_program_does_not_stop_it
+--- file besiderefused/loft.toml
+[package]
+name = "usesbag"
+version = "0.1.0"
+
+[dependencies]
+builder_pkg = { path = "<loft>/tests/lib/builder_pkg" }
+--- file besiderefused/p.loft
+fn main() {
+  b = bag(["pear", "apple", "pear"]);
+  a = b.has("apple");
+  p = b.has("plum");
+  println("{a} {p} {b.size()}");
+}
+--- loft 0 @cwd --interpret <d>/besiderefused/p.loft
+true false 2
+--- loft 0 @cwd --native <d>/besiderefused/p.loft
+true false 2
+=== a_registry_dependency_fires_its_type_and_builder_triggers
+--- file registry/loft.lock
+schema_version = 1
+
+[[package]]
+name = "builder_pkg"
+version = "0.1.0"
+url = ""
+sha256 = ""
+source = "registry"
+--- file registry/loft.toml
+[package]
+name = "usesbag"
+version = "0.1.0"
+
+[dependencies]
+builder_pkg = ">=0.1"
+--- file registry/p.loft
+fn main() {
+  b = bag(["pear", "apple", "pear"]);
+  x: sorted<Bag[key]> = b;
+  println("{x.size()} {b.has(\"apple\")}");
+}
+--- file home/.loft/registry/builder_pkg-0.1.0/loft.toml
+[package]
+name = "builder_pkg"
+version = "0.1.0"
+description = "Fixture for the builder half of the auto-use trigger surface (tests/builder_trigger.rs)"
+
+# Declared as a published package declares it: an extracted registry copy lives in a
+# `<name>-<version>` directory, whose name would otherwise be taken for the entry's.
+[library]
+entry = "src/builder_pkg.loft"
+
+[triggers]
+enabled = true
+# `bag` is a free pub fn: a builder.  `has` is a method and `missing` is not in the
+# source: both are dropped by the derivation, so neither fires.
+builders = ["bag", "has", "missing"]
+--- file home/.loft/registry/builder_pkg-0.1.0/src/builder_pkg.loft
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// The fixture behind tests/builder_trigger.rs: one declared builder (`bag`), one free
+// function that is NOT declared (`tally`), and two methods on the built value.
+
+pub struct Bag {
+  pub key: text
+}
+
+pub fn bag(words: vector<text>) -> sorted<Bag[key]> {
+  out: sorted<Bag[key]> = [];
+  for w in words {
+    out += [Bag { key: w }];
+  }
+  out
+}
+
+pub fn tally(words: vector<text>) -> integer {
+  words.len()
+}
+
+pub fn has(self: sorted<Bag[key]>, w: text) -> boolean {
+  self[w] != null
+}
+
+pub fn size(self: sorted<Bag[key]>) -> integer {
+  self.len()
+}
+--- loft 0 @cwd LOFT_HOME=<d>/home --interpret <d>/registry/p.loft
+2 true
+--- loft 0 @cwd LOFT_HOME=<d>/home --native <d>/registry/p.loft
+2 true
+=== the_programs_own_definition_wins_and_the_qualified_name_reaches_the_library
+--- file own/loft.toml
+[package]
+name = "usesbag"
+version = "0.1.0"
+
+[dependencies]
+builder_pkg = { path = "<loft>/tests/lib/builder_pkg" }
+--- file own/p.loft
+fn bag(words: vector<text>) -> integer {
+  7
+}
+
+fn main() {
+  mine = bag(["x"]);
+  theirs = builder_pkg::bag(["x", "y"]).size();
+  println("{mine} {theirs}");
+}
+--- loft 0 @cwd --interpret <d>/own/p.loft
+7 2
+warning[never-read]: Parameter words is never read
+  --> own/p.loft:1:41
+  |
+1 | fn bag(words: vector<text>) -> integer {
+  |                                         ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 0 @cwd --native <d>/own/p.loft
+7 2
+warning[never-read]: Parameter words is never read
+  --> own/p.loft:1:41
+  |
+1 | fn bag(words: vector<text>) -> integer {
+  |                                         ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

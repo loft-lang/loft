@@ -2736,14 +2736,16 @@ impl Parser {
                     // still require explicit `(n)`.
                     let nat_size = if self.first_pass {
                         Some(0_i64)
+                    } else if matches!(tp, Type::Text(_)) {
+                        // The four bytes `text` is declared at are its record number, not its
+                        // size (loft#3450).
+                        None
                     } else if let Some(n) = forced {
                         Some(i64::from(n))
                     } else {
                         let packed = tp.size(false);
                         if packed > 0 {
                             Some(i64::from(packed))
-                        } else if matches!(tp, Type::Text(_)) {
-                            None
                         } else {
                             // The WIRE width, not the padded store size (@C138).
                             let db_sz = self
@@ -3414,7 +3416,14 @@ impl Parser {
         } else {
             self.data.source_nr(source, name)
         };
-        if d_nr == u32::MAX && source == u16::MAX && self.lexer.peek_token("{") {
+        // (A qualified value, `Colour.Green`, names its type as a construction does.)
+        let names_a_type = self.lexer.peek_token("{")
+            || (name.starts_with(char::is_uppercase)
+                && (self.lexer.peek_token(".") || self.lexer.peek_token("::"))
+                && !self
+                    .vars
+                    .name_exists(crate::variables::VarName::written(name)));
+        if d_nr == u32::MAX && source == u16::MAX && names_a_type {
             d_nr = self.importer_type(name);
         }
         // @PLN22 Phase 1 — a qualified `Enum::Variant` resolves WITHIN the
@@ -8540,6 +8549,9 @@ impl Parser {
     fn open_update_base(&mut self, open: u32) -> Option<Value> {
         let base_pos = *self.lexer.peek_pos();
         let mut base = Value::Null;
+        if self.base_absent() {
+            return None;
+        }
         let own = self.literal_type(open);
         let outer = std::mem::replace(&mut self.expected, own);
         let base_tp = self.expression(&mut base);
@@ -9845,6 +9857,10 @@ impl Parser {
             *code = Value::Null;
             return Type::Never;
         }
+        if self.base_absent() {
+            *code = Value::Null;
+            return Type::Never;
+        }
         let base_pos = *self.lexer.peek_pos();
         let mut base = Value::Null;
         // `(E-Record)` — the base is reduced before the field values written ahead of it.
@@ -10216,9 +10232,26 @@ impl Parser {
         None
     }
 
+    /// `(E-Record)` — a `..` takes its fields from a record, and one is named: `S { x: 1, .. }`
+    /// left the whole value null (loft#3449).  Refused, and the rest of the body read past.
+    fn base_absent(&mut self) -> bool {
+        if !self.operand_absent() {
+            return false;
+        }
+        if !self.first_pass {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "Expected the record to copy from after `..` — write `..base`, or leave the `..` out"
+            );
+        }
+        self.skip_object_body();
+        true
+    }
+
     /// Consume the rest of a `{ … }` body after an error inside it, so the parser continues at
     /// the token after the closing brace instead of cascading.
-    fn skip_object_body(&mut self) {
+    pub(crate) fn skip_object_body(&mut self) {
         let mut depth = 1;
         while depth > 0 {
             if self.lexer.has_token("{") {
@@ -10781,7 +10814,7 @@ impl Parser {
     ///
     /// Empty for a struct with no group, which leaves every other literal emitting
     /// exactly the ops it did before.
-    fn linked_group_offsets(&mut self, td_nr: u32) -> HashSet<u16> {
+    pub(crate) fn linked_group_offsets(&mut self, td_nr: u32) -> HashSet<u16> {
         let mut out = HashSet::new();
         let struct_tp = self.data.def(td_nr).known_type();
         if struct_tp == u16::MAX {
@@ -10863,6 +10896,19 @@ impl Parser {
         found_fields: &HashSet<String>,
         group_primed: &HashSet<u16>,
     ) {
+        // The headers of a linked group are zeroed before the first of its defaults is written,
+        // which files its records in every member: a record that lies inside another, or a
+        // literal that names no member, has no prelude that did it.
+        let mut group_primed = group_primed.clone();
+        let mut members: Vec<u16> = self.linked_group_offsets(td_nr).into_iter().collect();
+        members.sort_unstable();
+        for off in members {
+            let at = pos.wrapping_add(off);
+            if group_primed.insert(at) {
+                let zero = [code.clone(), Value::Int(i32::from(at)), Value::Int(0)];
+                list.push(self.cl("OpSetInt4", &zero));
+            }
+        }
         for aid in 0..self.data.attributes(td_nr) {
             let tp = self.data.attr_type(td_nr, aid);
             let nm = self.data.attr_name(td_nr, aid);
@@ -11102,7 +11148,8 @@ impl Parser {
                 list.extend(write);
                 continue;
             }
-            list.push(self.set_field_no_check(td_nr, aid, pos, code.clone(), default));
+            let write = self.set_field_no_check(td_nr, aid, pos, code.clone(), default);
+            list.extend(self.grouped_default(write, td_nr, aid, pos, code));
         }
     }
 

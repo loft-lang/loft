@@ -278,7 +278,7 @@ pub fn def_has_attr_prefix(def: ir::Definition, prefix: text) -> boolean {
 }
 
 // `callee_forwards_foreign_store`: a function with no body (a native), or one whose body ends
-// in a call of such a function, answers a store of its own making.
+// in a call of such a function, answers a store of its own making, whatever buffer it is handed (loft#3360).
 pub fn forwards_foreign_store(e: el::El, d: integer, depth: integer) -> boolean {
   if depth > 8 || d < 0 {
     return false;

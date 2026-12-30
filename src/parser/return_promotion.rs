@@ -568,7 +568,18 @@ impl Parser {
             self.param_copy_binds.borrow_mut().insert((self.context, p));
         }
         let copy_bind = copied.is_some();
-        let reassigned = Self::child_allocs(body, v, ctx.newrecord_nr) >= 2 && !copy_bind;
+        // `@FR-H-FreeAll` — a RECORD is rebound by an `OpDatabase`, which the count does not
+        // see: its child allocations are appends to its fields (`t.items += [x]`).  Skipped for
+        // them, it was copied into the temporary an `if` at the tail answers through, and its
+        // own store was left to nobody (loft#3500).
+        // `LOFT_NO_APPENDED_RECORD_BUFFER=1` skips it.
+        let appended_record =
+            matches!(
+                ctx.ret.ret_promo_base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            ) && !crate::env_once!(std::env::var_os("LOFT_NO_APPENDED_RECORD_BUFFER").is_some());
+        let reassigned =
+            Self::child_allocs(body, v, ctx.newrecord_nr) >= 2 && !copy_bind && !appended_record;
         // `@FR-F-Ret` — once an earlier exit answered through the buffer (`dep` names it), the
         // signature tells every caller that the answer is in it, so a named RECORD at the tail
         // is copied in as a vector is; skipped, it left in a store nobody frees (loft#3072).

@@ -1,0 +1,60 @@
+=== c85_non_null_arithmetic_stays_non_null
+struct S { f: integer }
+fn main() {
+  a = 3; b = 4;
+  s = S { f: 0 };
+  s.f = a * b;
+  print("f={s.f}\n");
+}
+--- run 0
+f=12
+=== prop_float_on_right_operand_propagates
+struct S { g: float }
+fn main() {
+  x: float? = null;
+  m = 1.0 - x;
+  s = S { g: 0.0 };
+  s.g = m;
+  print("g={s.g}\n");
+}
+--- run 0
+g=null
+Warning: a nullable `float?` is stored into the assignment target of the non-null type `float` — it becomes null there; `m` is `float?` — line 4 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `m` here (`if m == null { … }` makes it `float` after), or declare the assignment target `float?` at prop_float_on_right_operand_propagates.loft:6:9|3
+=== prop_int_off_launders_no_warning
+struct S { f: integer }
+fn main() {
+  y = 2;
+  n = 10 / y;
+  x = n + 1;
+  s = S { f: 0 };
+  s.f = x;
+  print("f={s.f}\n");
+}
+--- run 0 LOFT_NO_NULLFLOW=1
+f=6
+=== prop_int_on_propagates_and_warns_interpret
+struct S { f: integer }
+fn main() {
+  y = 2;
+  n = 10 / y;
+  x = n + 1;
+  s = S { f: 0 };
+  s.f = x;
+  print("f={s.f}\n");
+}
+--- run 0
+f=6
+Warning: a nullable `integer?` is stored into the assignment target of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 5 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after), or declare the assignment target `integer?` at prop_int_on_propagates_and_warns_interpret.loft:7:9|3
+=== prop_int_on_propagates_and_warns_native
+struct S { f: integer }
+fn main() {
+  y = 2;
+  n = 10 / y;
+  x = n + 1;
+  s = S { f: 0 };
+  s.f = x;
+  print("f={s.f}\n");
+}
+--- native 0
+f=6
+Warning: a nullable `integer?` is stored into the assignment target of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 5 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after), or declare the assignment target `integer?` at prop_int_on_propagates_and_warns_native.loft:7:9|3

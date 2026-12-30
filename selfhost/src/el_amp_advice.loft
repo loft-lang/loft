@@ -12,6 +12,7 @@
 // `@FR-F-ParamRef`).
 use ir;
 use el;
+use el_own_files;
 use el_ir;
 use el_types;
 use el_vars;
@@ -522,6 +523,7 @@ pub fn check_amp_modified(e: el::El, vars: el_vars::Vars, d: integer, param_toks
     linked = el_types::base(el_types::peel_link(a.typedef[0] ?? ir::TyVoid));
     if linked is TyTuple || match linked { TyReference { n: ln } => starts_with(el::def(e, ln).name, "__tuple<"), _ => false } {
       el::diag_warn(e, "needless-reference-parameter", tok, "Parameter '{a.name}' does not need to be a reference");
+      el_own_files::drop_mark(e, tok, false);
     } else {
       el::diag_error(e, tok, "Parameter '{a.name}' has & but is never modified; remove the &");
     }

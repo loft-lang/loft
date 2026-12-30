@@ -88,6 +88,18 @@ fn test_what_a_librarys_own_tests_add_joins_its_needs() {
   assert(lil_auto_install::installed(ask, el_ask_registry::nothing_kept(), o).version == "1.0.0", "the one that fits");
 }
 
+// A pin that is behind is told from the index on this machine: a release nobody can take is no news.
+#test
+fn test_the_newest_release_the_index_here_knows() {
+  o = home_with("auto_behind", []);
+  assert(lil_auto_install::newest_known("base", el_ask_registry::nothing_kept(), o) == "2.0.0", "the newest");
+  assert(lil_auto_install::newest_known("elsewhere", el_ask_registry::nothing_kept(), o) == "", "a name it does not have");
+  cached = "{lil_registry_cache::cache_in(o.home)}/index.json";
+  _ = delete(cached);
+  assert(lil_auto_install::newest_known("base", el_ask_registry::nothing_kept(), o) == "", "no index");
+  assert(el_ask_registry::newest(el_ask_registry::nobody(), "base") == "", "nobody answers");
+}
+
 #test
 fn test_what_is_not_here_is_not_answered_offline() {
   o = home_with("auto_missing", ["base-1.0.0"]);
@@ -134,4 +146,24 @@ fn test_unresolved_libraries_read_and_ask_the_index_once_in_a_run() {
   assert(raw.contains("\"base\""), "hint/manifest raw index shared from first read");
   assert(kept.index_reads == 1, "still 1 index read after 12 misses + hit + raw query, got {kept.index_reads}");
   assert(kept.refresh_asks == 1, "still 1 refresh attempt after 12 misses, got {kept.refresh_asks}");
+}
+
+// @C167 — a build that ships asks for the advisories when the copy here is old, once an hour, and only
+// on a machine with a package of the registry.
+#test
+fn test_a_shipped_build_asks_for_the_advisories() {
+  o = home_with("auto_feed", ["base-1.0.0"]);
+  marker = "{lil_registry_cache::cache_in(o.home)}/advisories.asked";
+  lil_install::refresh_feed(o);
+  assert(!exists(marker), "not offline");
+  o.offline = false;
+  lil_install::refresh_feed(o);
+  assert(exists(marker) && file(marker).size == 0, "asked");
+  _ = file(marker).write("kept");
+  lil_install::refresh_feed(o);
+  assert(file(marker).size == 4, "not asked again within the hour");
+  bare = home_with("auto_feed_bare", []);
+  bare.offline = false;
+  lil_install::refresh_feed(bare);
+  assert(!exists("{lil_registry_cache::cache_in(bare.home)}/advisories.asked"), "no package, no question");
 }

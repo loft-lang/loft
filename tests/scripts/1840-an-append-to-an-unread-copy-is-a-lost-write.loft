@@ -31,6 +31,7 @@
 // @FR-B-Copy: `xs = s.items; xs += [7]` leaves `s.items` as built — for vectors, keyed collections
 //   and texts.
 // @FR-B-Ref-Alias: `lk_xs = &s.items; lk_xs += [7]` writes through to `s.items`.
+// @ARMED: LOFT_DENY_WARNINGS=1
 
 struct K1840 { k: integer, v: integer }
 struct S1840 { items: vector<integer>, more: vector<integer>, keyed: hash<K1840[k]>, name: text }

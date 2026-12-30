@@ -1,0 +1,1410 @@
+=== a_write_into_a_mapped_file_is_refused_at_compile_time_with_the_copy_advice
+--- file interpret/prog.loft
+fn wr_path() -> text { return "loft_174_refused.tmp"; }
+fn main() {
+  assert(write_bytes(wr_path(), [1, 2, 3, 4]), "write");
+  m = file_map(wr_path()) ?? [];
+  assert(len(m) == 4 && m[1] == 2, "mapped {len(m)}");
+  m[1] = 9;
+  println("reached: the write landed ({m[1]})");
+}
+--- loft 3 @interpret --interpret <d>/interpret/prog.loft
+error: Cannot modify 'm': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = m`, a bind copies) and write the copy
+  --> interpret/prog.loft:6:12|3
+  |
+6 |   m[1] = 9;
+%%^
+
+error: aborting due to 1 previous error
+--- file native/prog.loft
+fn wr_path() -> text { return "loft_174_refused.tmp"; }
+fn main() {
+  assert(write_bytes(wr_path(), [1, 2, 3, 4]), "write");
+  m = file_map(wr_path()) ?? [];
+  assert(len(m) == 4 && m[1] == 2, "mapped {len(m)}");
+  m[1] = 9;
+  println("reached: the write landed ({m[1]})");
+}
+--- loft 3 @native --native <d>/native/prog.loft
+error: Cannot modify 'm': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = m`, a bind copies) and write the copy
+  --> native/prog.loft:6:12|3
+  |
+6 |   m[1] = 9;
+%%^
+
+error: aborting due to 1 previous error
+=== a_write_into_a_view_is_refused_at_compile_time_and_lands_on_the_copy
+--- file refused_interpret/prog.loft
+fn vw_path() -> text { return "loft_174_view_refused.tmp"; }
+fn main() {
+  assert(write_bytes(vw_path(), [1, 2, 3, 4, 5, 6]), "write");
+  m = file_map(vw_path()) ?? [];
+  s = m[1..4];
+  assert(len(s) == 3 && s[0] == 2, "the slice {len(s)}");
+  s[0] = 9;
+  s += [7];
+  println("reached: the writes landed ({s[0]} {len(s)})");
+}
+--- loft 3 @refused_interpret --interpret <d>/refused_interpret/prog.loft
+error: Cannot modify 's': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = s`, a bind copies) and write the copy
+  --> refused_interpret/prog.loft:7:12|3
+  |
+7 |   s[0] = 9;
+%%^
+
+error: Cannot modify 's': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = s`, a bind copies) and write the copy
+  --> refused_interpret/prog.loft:8:9|3
+  |
+8 |   s += [7];
+%%^
+
+error: aborting due to 2 previous errors
+--- file copy_interpret/prog.loft
+fn vw_path() -> text { return "loft_174_view_refused.tmp"; }
+fn main() {
+  assert(write_bytes(vw_path(), [1, 2, 3, 4, 5, 6]), "write");
+  m = file_map(vw_path()) ?? [];
+  s = m[1..4];
+  assert(len(s) == 3 && s[0] == 2, "the slice {len(s)}");
+  s[0] = 9;
+  s += [7];
+  println("reached: the writes landed ({s[0]} {len(s)})");
+}
+--- loft 3 @copy_interpret LOFT_NO_FOREIGN_VIEW=1 --interpret <d>/copy_interpret/prog.loft
+error: Cannot modify 's': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = s`, a bind copies) and write the copy
+  --> copy_interpret/prog.loft:7:12|3
+  |
+7 |   s[0] = 9;
+%%^
+
+error: Cannot modify 's': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = s`, a bind copies) and write the copy
+  --> copy_interpret/prog.loft:8:9|3
+  |
+8 |   s += [7];
+%%^
+
+error: aborting due to 2 previous errors
+--- file refused_native/prog.loft
+fn vw_path() -> text { return "loft_174_view_refused.tmp"; }
+fn main() {
+  assert(write_bytes(vw_path(), [1, 2, 3, 4, 5, 6]), "write");
+  m = file_map(vw_path()) ?? [];
+  s = m[1..4];
+  assert(len(s) == 3 && s[0] == 2, "the slice {len(s)}");
+  s[0] = 9;
+  s += [7];
+  println("reached: the writes landed ({s[0]} {len(s)})");
+}
+--- loft 3 @refused_native --native <d>/refused_native/prog.loft
+error: Cannot modify 's': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = s`, a bind copies) and write the copy
+  --> refused_native/prog.loft:7:12|3
+  |
+7 |   s[0] = 9;
+%%^
+
+error: Cannot modify 's': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = s`, a bind copies) and write the copy
+  --> refused_native/prog.loft:8:9|3
+  |
+8 |   s += [7];
+%%^
+
+error: aborting due to 2 previous errors
+--- file copy_native/prog.loft
+fn vw_path() -> text { return "loft_174_view_refused.tmp"; }
+fn main() {
+  assert(write_bytes(vw_path(), [1, 2, 3, 4, 5, 6]), "write");
+  m = file_map(vw_path()) ?? [];
+  s = m[1..4];
+  assert(len(s) == 3 && s[0] == 2, "the slice {len(s)}");
+  s[0] = 9;
+  s += [7];
+  println("reached: the writes landed ({s[0]} {len(s)})");
+}
+--- loft 3 @copy_native LOFT_NO_FOREIGN_VIEW=1 --native <d>/copy_native/prog.loft
+error: Cannot modify 's': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = s`, a bind copies) and write the copy
+  --> copy_native/prog.loft:7:12|3
+  |
+7 |   s[0] = 9;
+%%^
+
+error: Cannot modify 's': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = s`, a bind copies) and write the copy
+  --> copy_native/prog.loft:8:9|3
+  |
+8 |   s += [7];
+%%^
+
+error: aborting due to 2 previous errors
+=== every_read_of_a_mapped_file_and_of_a_view_answers_the_copying_path_on_both_backends
+--- dir plain_interpret
+--- dir verify_interpret
+--- dir strict_interpret
+--- dir poison_interpret
+--- dir leak_interpret
+--- dir plain_native
+--- dir verify_native
+--- dir strict_native
+--- dir poison_native
+--- dir leak_native
+--- loft 0 @plain_interpret --interpret <loft>/tests/scripts/174-foreign-file.loft
+foreign file ok
+--- loft 0 @verify_interpret LOFT_HOIST_VERIFY=1 --interpret <loft>/tests/scripts/174-foreign-file.loft
+foreign file ok
+--- loft 0 @strict_interpret LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/174-foreign-file.loft
+foreign file ok
+--- loft 0 @poison_interpret LOFT_POISON=1 --interpret <loft>/tests/scripts/174-foreign-file.loft
+foreign file ok
+--- loft 0 @leak_interpret LOFT_STORES=warn --interpret <loft>/tests/scripts/174-foreign-file.loft
+foreign file ok
+--- loft 0 @plain_native --native <loft>/tests/scripts/174-foreign-file.loft
+foreign file ok
+--- loft 0 @verify_native LOFT_HOIST_VERIFY=1 --native <loft>/tests/scripts/174-foreign-file.loft
+foreign file ok
+--- loft 0 @strict_native LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/174-foreign-file.loft
+foreign file ok
+--- loft 0 @poison_native LOFT_POISON=1 --native <loft>/tests/scripts/174-foreign-file.loft
+foreign file ok
+--- loft 0 @leak_native LOFT_STORES=warn --native <loft>/tests/scripts/174-foreign-file.loft
+foreign file ok
+--- loft 0 @plain_interpret --interpret <loft>/tests/scripts/174-foreign-view.loft
+v1 20 4 47 68 3 183
+v2 Foreign foreign 1
+v3 hello foreign 5
+v4 4 92 113 4 0 0 0
+v4 grown 1 5
+v5 4895 785
+v6 hello foreign q
+v7 101 102 303 4 113
+v8 hello foreign 0
+v9 305 305 305
+v10 9 102 7
+v11 162
+v12 1587438 4
+v13 10344 4820
+foreign view ok
+--- loft 0 @verify_interpret LOFT_HOIST_VERIFY=1 --interpret <loft>/tests/scripts/174-foreign-view.loft
+v1 20 4 47 68 3 183
+v2 Foreign foreign 1
+v3 hello foreign 5
+v4 4 92 113 4 0 0 0
+v4 grown 1 5
+v5 4895 785
+v6 hello foreign q
+v7 101 102 303 4 113
+v8 hello foreign 0
+v9 305 305 305
+v10 9 102 7
+v11 162
+v12 1587438 4
+v13 10344 4820
+foreign view ok
+--- loft 0 @strict_interpret LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/174-foreign-view.loft
+v1 20 4 47 68 3 183
+v2 Foreign foreign 1
+v3 hello foreign 5
+v4 4 92 113 4 0 0 0
+v4 grown 1 5
+v5 4895 785
+v6 hello foreign q
+v7 101 102 303 4 113
+v8 hello foreign 0
+v9 305 305 305
+v10 9 102 7
+v11 162
+v12 1587438 4
+v13 10344 4820
+foreign view ok
+--- loft 0 @poison_interpret LOFT_POISON=1 --interpret <loft>/tests/scripts/174-foreign-view.loft
+v1 20 4 47 68 3 183
+v2 Foreign foreign 1
+v3 hello foreign 5
+v4 4 92 113 4 0 0 0
+v4 grown 1 5
+v5 4895 785
+v6 hello foreign q
+v7 101 102 303 4 113
+v8 hello foreign 0
+v9 305 305 305
+v10 9 102 7
+v11 162
+v12 1587438 4
+v13 10344 4820
+foreign view ok
+--- loft 0 @leak_interpret LOFT_STORES=warn --interpret <loft>/tests/scripts/174-foreign-view.loft
+v1 20 4 47 68 3 183
+v2 Foreign foreign 1
+v3 hello foreign 5
+v4 4 92 113 4 0 0 0
+v4 grown 1 5
+v5 4895 785
+v6 hello foreign q
+v7 101 102 303 4 113
+v8 hello foreign 0
+v9 305 305 305
+v10 9 102 7
+v11 162
+v12 1587438 4
+v13 10344 4820
+foreign view ok
+--- loft 0 @plain_native --native <loft>/tests/scripts/174-foreign-view.loft
+v1 20 4 47 68 3 183
+v2 Foreign foreign 1
+v3 hello foreign 5
+v4 4 92 113 4 0 0 0
+v4 grown 1 5
+v5 4895 785
+v6 hello foreign q
+v7 101 102 303 4 113
+v8 hello foreign 0
+v9 305 305 305
+v10 9 102 7
+v11 162
+v12 1587438 4
+v13 10344 4820
+foreign view ok
+--- loft 0 @verify_native LOFT_HOIST_VERIFY=1 --native <loft>/tests/scripts/174-foreign-view.loft
+v1 20 4 47 68 3 183
+v2 Foreign foreign 1
+v3 hello foreign 5
+v4 4 92 113 4 0 0 0
+v4 grown 1 5
+v5 4895 785
+v6 hello foreign q
+v7 101 102 303 4 113
+v8 hello foreign 0
+v9 305 305 305
+v10 9 102 7
+v11 162
+v12 1587438 4
+v13 10344 4820
+foreign view ok
+--- loft 0 @strict_native LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/174-foreign-view.loft
+v1 20 4 47 68 3 183
+v2 Foreign foreign 1
+v3 hello foreign 5
+v4 4 92 113 4 0 0 0
+v4 grown 1 5
+v5 4895 785
+v6 hello foreign q
+v7 101 102 303 4 113
+v8 hello foreign 0
+v9 305 305 305
+v10 9 102 7
+v11 162
+v12 1587438 4
+v13 10344 4820
+foreign view ok
+--- loft 0 @poison_native LOFT_POISON=1 --native <loft>/tests/scripts/174-foreign-view.loft
+v1 20 4 47 68 3 183
+v2 Foreign foreign 1
+v3 hello foreign 5
+v4 4 92 113 4 0 0 0
+v4 grown 1 5
+v5 4895 785
+v6 hello foreign q
+v7 101 102 303 4 113
+v8 hello foreign 0
+v9 305 305 305
+v10 9 102 7
+v11 162
+v12 1587438 4
+v13 10344 4820
+foreign view ok
+--- loft 0 @leak_native LOFT_STORES=warn --native <loft>/tests/scripts/174-foreign-view.loft
+v1 20 4 47 68 3 183
+v2 Foreign foreign 1
+v3 hello foreign 5
+v4 4 92 113 4 0 0 0
+v4 grown 1 5
+v5 4895 785
+v6 hello foreign q
+v7 101 102 303 4 113
+v8 hello foreign 0
+v9 305 305 305
+v10 9 102 7
+v11 162
+v12 1587438 4
+v13 10344 4820
+foreign view ok
+=== the_view_and_the_copy_print_the_same_lines_on_both_backends
+--- dir view_interpret
+--- dir copy_interpret
+--- dir view_native
+--- dir copy_native
+--- loft 0 @view_interpret --interpret <loft>/tests/scripts/174-foreign-file.loft
+foreign file ok
+--- loft 0 @copy_interpret LOFT_NO_FOREIGN_VIEW=1 --interpret <loft>/tests/scripts/174-foreign-file.loft
+foreign file ok
+--- loft 0 @view_native --native <loft>/tests/scripts/174-foreign-file.loft
+foreign file ok
+--- loft 0 @copy_native LOFT_NO_FOREIGN_VIEW=1 --native <loft>/tests/scripts/174-foreign-file.loft
+foreign file ok
+--- loft 0 @view_interpret --interpret <loft>/tests/scripts/174-foreign-view.loft
+v1 20 4 47 68 3 183
+v2 Foreign foreign 1
+v3 hello foreign 5
+v4 4 92 113 4 0 0 0
+v4 grown 1 5
+v5 4895 785
+v6 hello foreign q
+v7 101 102 303 4 113
+v8 hello foreign 0
+v9 305 305 305
+v10 9 102 7
+v11 162
+v12 1587438 4
+v13 10344 4820
+foreign view ok
+--- loft 0 @copy_interpret LOFT_NO_FOREIGN_VIEW=1 --interpret <loft>/tests/scripts/174-foreign-view.loft
+v1 20 4 47 68 3 183
+v2 Foreign foreign 1
+v3 hello foreign 5
+v4 4 92 113 4 0 0 0
+v4 grown 1 5
+v5 4895 785
+v6 hello foreign q
+v7 101 102 303 4 113
+v8 hello foreign 0
+v9 305 305 305
+v10 9 102 7
+v11 162
+v12 1587438 4
+v13 10344 4820
+foreign view ok
+--- loft 0 @view_native --native <loft>/tests/scripts/174-foreign-view.loft
+v1 20 4 47 68 3 183
+v2 Foreign foreign 1
+v3 hello foreign 5
+v4 4 92 113 4 0 0 0
+v4 grown 1 5
+v5 4895 785
+v6 hello foreign q
+v7 101 102 303 4 113
+v8 hello foreign 0
+v9 305 305 305
+v10 9 102 7
+v11 162
+v12 1587438 4
+v13 10344 4820
+foreign view ok
+--- loft 0 @copy_native LOFT_NO_FOREIGN_VIEW=1 --native <loft>/tests/scripts/174-foreign-view.loft
+v1 20 4 47 68 3 183
+v2 Foreign foreign 1
+v3 hello foreign 5
+v4 4 92 113 4 0 0 0
+v4 grown 1 5
+v5 4895 785
+v6 hello foreign q
+v7 101 102 303 4 113
+v8 hello foreign 0
+v9 305 305 305
+v10 9 102 7
+v11 162
+v12 1587438 4
+v13 10344 4820
+foreign view ok
+=== a_capture_first_bound_in_a_later_arms_test_is_initialised_on_every_path
+--- file m.loft
+enum Sub { Sp { x: integer }, Sq { y: text } }
+enum Rec { Ra { u: integer }, Rs { i: Sub, k: integer }, Ry { y: text } }
+fn sub(r: Rec) -> text { match r { Ra { u }, Rs { i: Sp { x }, k } => "{u ?? -1}:{x ?? -2}:{k ?? -3}", _ => "o" } }
+fn shared_sub(r: Rec) -> text { match r { Ry { y }, Rs { i: Sq { y } } => "[{y}]", _ => "o" } }
+fn main() {
+  a = sub(Ra { u: 3 });
+  b = shared_sub(Ry { y: "a" });
+  println("{a} {b}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_STRICT_STORES=1 --interpret <d>/m.loft
+3:-2:-3 [a]
+=== the_shapes_the_rule_calls_legal_stay_legal
+--- file- argument_0.loft
+struct H { id: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+fn take(x: H) { print("T{x.id}"); }
+fn tup(t: (H, integer)) { print("U{t.0.id}"); }
+fn main() { a = mk(1); take(a); }
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 --check --interpret <d>/argument_0.loft
+ok
+--- file- fresh_argument_1.loft
+struct H { id: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+fn take(x: H) { print("T{x.id}"); }
+fn tup(t: (H, integer)) { print("U{t.0.id}"); }
+fn main() { take(mk(1)); }
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 --check --interpret <d>/fresh_argument_1.loft
+ok
+--- file- tuple_argument_2.loft
+struct H { id: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+fn take(x: H) { print("T{x.id}"); }
+fn tup(t: (H, integer)) { print("U{t.0.id}"); }
+fn main() { t = (mk(1), 5); tup(t); }
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 --check --interpret <d>/tuple_argument_2.loft
+ok
+--- file- return_own_local_3.loft
+struct H { id: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+fn take(x: H) { print("T{x.id}"); }
+fn tup(t: (H, integer)) { print("U{t.0.id}"); }
+fn f() -> S { s = S { h: mk(1) }; return s; }
+fn main() { r = f(); print("{r.h.id}"); }
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 --check --interpret <d>/return_own_local_3.loft
+ok
+--- file- member_view_4.loft
+struct H { id: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+fn take(x: H) { print("T{x.id}"); }
+fn tup(t: (H, integer)) { print("U{t.0.id}"); }
+fn main() { b = S { h: mk(1) }; x = b.h; print("{x.id}"); }
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 --check --interpret <d>/member_view_4.loft
+ok
+--- file- element_read_5.loft
+struct H { id: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+fn take(x: H) { print("T{x.id}"); }
+fn tup(t: (H, integer)) { print("U{t.0.id}"); }
+fn main() { v: vector<H> = [mk(1)]; x = v[0]; print("{x.id}"); }
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 --check --interpret <d>/element_read_5.loft
+ok
+--- file- fresh_append_6.loft
+struct H { id: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+fn take(x: H) { print("T{x.id}"); }
+fn tup(t: (H, integer)) { print("U{t.0.id}"); }
+fn main() { v: vector<H> = []; v += [mk(1)]; print("{len(v)}"); }
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 --check --interpret <d>/fresh_append_6.loft
+ok
+=== with_the_switch_off_the_copy_still_compiles
+--- file- lease_off_0.loft
+struct H { id: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+fn take(x: H) { print("T{x.id}"); }
+fn tup(t: (H, integer)) { print("U{t.0.id}"); }
+fn wrap(c: H) -> S { return S { h: c }; }
+fn main() { s = wrap(mk(1)); print("{s.h.id}"); }
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CACHE=1 LOFT_NO_LEASE_REFUSE=1 --check --interpret <d>/lease_off_0.loft
+ok
+Warning[double-move]: `c` is a parameter, so the caller still owns what `c` holds and releases it, and this container releases its copy too — each owner releases what it owns, so this value is released TWICE at lease_off_0.loft:7:0
+=== a_write_into_an_exposed_value_is_refused_in_the_verify_build
+--- file field/p.loft
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.n = 5;
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- loft 0 --emit-c <d>/field/p.c <d>/field/p.loft
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> field/p.loft:6
+  |
+6 |   d.n = 5;
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file push/p.loft
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.v += [3];
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- loft 0 --emit-c <d>/push/p.c <d>/push/p.loft
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> push/p.loft:6
+  |
+6 |   d.v += [3];
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file insert/p.loft
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.v.insert(0, 9);
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- loft 0 --emit-c <d>/insert/p.c <d>/insert/p.loft
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> insert/p.loft:6:7
+  |
+6 |   d.v.insert(0, 9);
+  |       ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file clear/p.loft
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.v.clear();
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- loft 0 --emit-c <d>/clear/p.c <d>/clear/p.loft
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> clear/p.loft:6:7
+  |
+6 |   d.v.clear();
+  |       ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file text/p.loft
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.t += "cd";
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- loft 0 --emit-c <d>/text/p.c <d>/text/p.loft
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> text/p.loft:6
+  |
+6 |   d.t += "cd";
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_write_into_an_exposed_value_lands_in_a_release_build
+--- file field_native/x_field.loft
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.n = 5;
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- loft 0 @field_native --native <d>/field_native/x_field.loft
+RAN
+5 ab [1,2]
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> field_native/x_field.loft:6
+  |
+6 |   d.n = 5;
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file push_native/x_push.loft
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.v += [3];
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- loft 0 @push_native --native <d>/push_native/x_push.loft
+RAN
+1 ab [1,2,3]
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> push_native/x_push.loft:6
+  |
+6 |   d.v += [3];
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file insert_native/x_insert.loft
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.v.insert(0, 9);
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- loft 0 @insert_native --native <d>/insert_native/x_insert.loft
+RAN
+1 ab [9,1,2]
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> insert_native/x_insert.loft:6:7
+  |
+6 |   d.v.insert(0, 9);
+  |       ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file clear_native/x_clear.loft
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.v.clear();
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- loft 0 @clear_native --native <d>/clear_native/x_clear.loft
+RAN
+1 ab []
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> clear_native/x_clear.loft:6:7
+  |
+6 |   d.v.clear();
+  |       ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file text_native/x_text.loft
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.t += "cd";
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- loft 0 @text_native --native <d>/text_native/x_text.loft
+RAN
+1 abcd [1,2]
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> text_native/x_text.loft:6
+  |
+6 |   d.t += "cd";
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== read_only_data_is_refused_when_built_interpreted
+--- file foreign_interpret/foreign.loft
+fn main() {
+  src: vector<u8> = [1, 2, 3];
+  assert(write_bytes("locked_fm.tmp", src), "write");
+  m = file_map("locked_fm.tmp") ?? [];
+  m += [4 as u8];
+  println("reached {m}");
+}
+--- loft 3 @foreign_interpret --interpret <d>/foreign_interpret/foreign.loft
+error: Cannot modify 'm': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = m`, a bind copies) and write the copy
+  --> foreign_interpret/foreign.loft:5:9|3
+  |
+5 |   m += [4 as u8];
+%%^
+
+error: aborting due to 1 previous error
+--- file set_interpret/set.loft
+struct D { n: integer }
+fn main() {
+  println("RAN");
+  d = D { n: 1 };
+  d#lock = true;
+  println("{d.n}");
+}
+--- loft 3 @set_interpret --interpret <d>/set_interpret/set.loft
+error: `d#lock` is removed — declare the value `const` to make it read-only (a write to it is then refused when the program is built), or bind a copy (`w = d`) to change
+  --> set_interpret/set.loft:5:11
+  |
+5 |   d#lock = true;
+  |           ^
+
+error: aborting due to 1 previous error
+--- file read_interpret/read.loft
+fn main() {
+  println("RAN");
+  v = [1, 2];
+  if v#lock { println("locked"); }
+}
+--- loft 3 @read_interpret --interpret <d>/read_interpret/read.loft
+error: `v#lock` is removed — declare the value `const` to make it read-only (a write to it is then refused when the program is built), or bind a copy (`w = v`) to change
+  --> read_interpret/read.loft:4:14
+  |
+4 |   if v#lock { println("locked"); }
+  |              ^
+
+error: aborting due to 1 previous error
+=== read_only_data_is_refused_when_built_native
+--- file foreign_native/foreign.loft
+fn main() {
+  src: vector<u8> = [1, 2, 3];
+  assert(write_bytes("locked_fm.tmp", src), "write");
+  m = file_map("locked_fm.tmp") ?? [];
+  m += [4 as u8];
+  println("reached {m}");
+}
+--- loft 3 @foreign_native --native <d>/foreign_native/foreign.loft
+error: Cannot modify 'm': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = m`, a bind copies) and write the copy
+  --> foreign_native/foreign.loft:5:9|3
+  |
+5 |   m += [4 as u8];
+%%^
+
+error: aborting due to 1 previous error
+--- file set_native/set.loft
+struct D { n: integer }
+fn main() {
+  println("RAN");
+  d = D { n: 1 };
+  d#lock = true;
+  println("{d.n}");
+}
+--- loft 3 @set_native --native <d>/set_native/set.loft
+error: `d#lock` is removed — declare the value `const` to make it read-only (a write to it is then refused when the program is built), or bind a copy (`w = d`) to change
+  --> set_native/set.loft:5:11
+  |
+5 |   d#lock = true;
+  |           ^
+
+error: aborting due to 1 previous error
+--- file read_native/read.loft
+fn main() {
+  println("RAN");
+  v = [1, 2];
+  if v#lock { println("locked"); }
+}
+--- loft 3 @read_native --native <d>/read_native/read.loft
+error: `v#lock` is removed — declare the value `const` to make it read-only (a write to it is then refused when the program is built), or bind a copy (`w = v`) to change
+  --> read_native/read.loft:4:14
+  |
+4 |   if v#lock { println("locked"); }
+  |              ^
+
+error: aborting due to 1 previous error
+=== harness_can_fail
+--- file 882_control.loft
+struct Z { q: integer, r: integer }
+fn zmake(n: integer) -> hash<Z[q, r]> {
+  zv: hash<Z[q, r]> = [];
+  for zi in 0..n { zv[zi + 7, 0] = Z { q: zi + 7, r: 0 }; }
+  zv
+}
+fn ztail(n: integer) -> Z { zmake(n)[7, 0] ?? Z { q: -1, r: -1 } }
+fn main() { assert(ztail(3).q == 999, "deliberately wrong: it is 7"); println("882 keyed-element borrow OK"); }
+--- loft 1 LOFT_NO_CACHE=1 --interpret <d>/882_control.loft
+error: assertion failed: deliberately wrong: it is 7
+  --> 882_control.loft:8:1
+  |
+8 | fn main() { assert(ztail(3).q == 999, "deliberately wrong: it is 7"); println("882 keyed-element borrow OK"); }
+  | ^
+=== the_cells_hold_under_every_switch
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_INLINE_LEAF=1 --interpret <loft>/tests/scripts/a-leaf-call-inlined-answers-what-the-call-answers.loft
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_MASK_RANGE=1 --interpret <loft>/tests/scripts/a-leaf-call-inlined-answers-what-the-call-answers.loft
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_SINGLE_USE=1 --interpret <loft>/tests/scripts/a-leaf-call-inlined-answers-what-the-call-answers.loft
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_SCALE_FOLD=1 --interpret <loft>/tests/scripts/a-leaf-call-inlined-answers-what-the-call-answers.loft
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_INLINE_APPENDER=1 --interpret <loft>/tests/scripts/a-leaf-call-inlined-answers-what-the-call-answers.loft
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_INLINE_READER=1 --interpret <loft>/tests/scripts/a-leaf-call-inlined-answers-what-the-call-answers.loft
+ok
+=== entry_declaring_argv_both_backends
+--- file argv.loft
+fn main(args: vector<text>) {
+  println("argc={len(args)}");
+}
+--- file plain.loft
+fn main() {
+  println("plain");
+}
+--- file struct_local.loft
+struct P { x: integer }
+fn main() -> P {
+  p = P { x: 1 };
+  println("{p}");
+  p
+}
+--- file text_concat.loft
+fn main() -> text {
+  t = "hi" + "!";
+  println("{t}");
+  t
+}
+--- file text_fromcall.loft
+fn build() -> text {
+  s = "made";
+  s
+}
+fn main() -> text {
+  t = build();
+  println("{t}");
+  t
+}
+--- file text_interp.loft
+fn main() -> text {
+  n = 7;
+  t = "n={n}";
+  println("{t}");
+  t
+}
+--- file text_literal.loft
+fn main() -> text {
+  println("go");
+  "hi"
+}
+--- file text_local.loft
+fn main() -> text {
+  t = "hi";
+  println("{t}");
+  t
+}
+--- file vec_empty.loft
+fn main() -> vector<integer> {
+  v: vector<integer> = [];
+  println("{v}");
+  v
+}
+--- file vec_from_call.loft
+fn build() -> vector<integer> {
+  w = [4, 5];
+  w
+}
+fn main() -> vector<integer> {
+  v = build();
+  println("{v}");
+  v
+}
+--- file vec_local.loft
+fn main() -> vector<integer> {
+  v = [1, 2, 3];
+  println("{v}");
+  v
+}
+--- file vec_nested.loft
+fn main() -> vector<vector<integer>> {
+  v = [[1, 2], [3]];
+  println("{v}");
+  v
+}
+--- file vec_text.loft
+fn main() -> vector<text> {
+  v = ["a", "b"];
+  println("{v}");
+  v
+}
+--- file vec_wide.loft
+fn main() -> vector<integer> {
+  v = [9000000000, 0];
+  println("{v}");
+  v
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/argv.loft one two
+argc=2
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/argv.loft one two
+argc=2
+=== entry_returns_bare_local_vector_both_backends
+--- file argv.loft
+fn main(args: vector<text>) {
+  println("argc={len(args)}");
+}
+--- file plain.loft
+fn main() {
+  println("plain");
+}
+--- file struct_local.loft
+struct P { x: integer }
+fn main() -> P {
+  p = P { x: 1 };
+  println("{p}");
+  p
+}
+--- file text_concat.loft
+fn main() -> text {
+  t = "hi" + "!";
+  println("{t}");
+  t
+}
+--- file text_fromcall.loft
+fn build() -> text {
+  s = "made";
+  s
+}
+fn main() -> text {
+  t = build();
+  println("{t}");
+  t
+}
+--- file text_interp.loft
+fn main() -> text {
+  n = 7;
+  t = "n={n}";
+  println("{t}");
+  t
+}
+--- file text_literal.loft
+fn main() -> text {
+  println("go");
+  "hi"
+}
+--- file text_local.loft
+fn main() -> text {
+  t = "hi";
+  println("{t}");
+  t
+}
+--- file vec_empty.loft
+fn main() -> vector<integer> {
+  v: vector<integer> = [];
+  println("{v}");
+  v
+}
+--- file vec_from_call.loft
+fn build() -> vector<integer> {
+  w = [4, 5];
+  w
+}
+fn main() -> vector<integer> {
+  v = build();
+  println("{v}");
+  v
+}
+--- file vec_local.loft
+fn main() -> vector<integer> {
+  v = [1, 2, 3];
+  println("{v}");
+  v
+}
+--- file vec_nested.loft
+fn main() -> vector<vector<integer>> {
+  v = [[1, 2], [3]];
+  println("{v}");
+  v
+}
+--- file vec_text.loft
+fn main() -> vector<text> {
+  v = ["a", "b"];
+  println("{v}");
+  v
+}
+--- file vec_wide.loft
+fn main() -> vector<integer> {
+  v = [9000000000, 0];
+  println("{v}");
+  v
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/vec_local.loft
+[1,2,3]
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/vec_local.loft
+[1,2,3]
+=== entry_returns_struct_both_backends
+--- file argv.loft
+fn main(args: vector<text>) {
+  println("argc={len(args)}");
+}
+--- file plain.loft
+fn main() {
+  println("plain");
+}
+--- file struct_local.loft
+struct P { x: integer }
+fn main() -> P {
+  p = P { x: 1 };
+  println("{p}");
+  p
+}
+--- file text_concat.loft
+fn main() -> text {
+  t = "hi" + "!";
+  println("{t}");
+  t
+}
+--- file text_fromcall.loft
+fn build() -> text {
+  s = "made";
+  s
+}
+fn main() -> text {
+  t = build();
+  println("{t}");
+  t
+}
+--- file text_interp.loft
+fn main() -> text {
+  n = 7;
+  t = "n={n}";
+  println("{t}");
+  t
+}
+--- file text_literal.loft
+fn main() -> text {
+  println("go");
+  "hi"
+}
+--- file text_local.loft
+fn main() -> text {
+  t = "hi";
+  println("{t}");
+  t
+}
+--- file vec_empty.loft
+fn main() -> vector<integer> {
+  v: vector<integer> = [];
+  println("{v}");
+  v
+}
+--- file vec_from_call.loft
+fn build() -> vector<integer> {
+  w = [4, 5];
+  w
+}
+fn main() -> vector<integer> {
+  v = build();
+  println("{v}");
+  v
+}
+--- file vec_local.loft
+fn main() -> vector<integer> {
+  v = [1, 2, 3];
+  println("{v}");
+  v
+}
+--- file vec_nested.loft
+fn main() -> vector<vector<integer>> {
+  v = [[1, 2], [3]];
+  println("{v}");
+  v
+}
+--- file vec_text.loft
+fn main() -> vector<text> {
+  v = ["a", "b"];
+  println("{v}");
+  v
+}
+--- file vec_wide.loft
+fn main() -> vector<integer> {
+  v = [9000000000, 0];
+  println("{v}");
+  v
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/struct_local.loft
+{x:1}
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/struct_local.loft
+{x:1}
+=== entry_returns_text_both_backends
+--- file argv.loft
+fn main(args: vector<text>) {
+  println("argc={len(args)}");
+}
+--- file plain.loft
+fn main() {
+  println("plain");
+}
+--- file struct_local.loft
+struct P { x: integer }
+fn main() -> P {
+  p = P { x: 1 };
+  println("{p}");
+  p
+}
+--- file text_concat.loft
+fn main() -> text {
+  t = "hi" + "!";
+  println("{t}");
+  t
+}
+--- file text_fromcall.loft
+fn build() -> text {
+  s = "made";
+  s
+}
+fn main() -> text {
+  t = build();
+  println("{t}");
+  t
+}
+--- file text_interp.loft
+fn main() -> text {
+  n = 7;
+  t = "n={n}";
+  println("{t}");
+  t
+}
+--- file text_literal.loft
+fn main() -> text {
+  println("go");
+  "hi"
+}
+--- file text_local.loft
+fn main() -> text {
+  t = "hi";
+  println("{t}");
+  t
+}
+--- file vec_empty.loft
+fn main() -> vector<integer> {
+  v: vector<integer> = [];
+  println("{v}");
+  v
+}
+--- file vec_from_call.loft
+fn build() -> vector<integer> {
+  w = [4, 5];
+  w
+}
+fn main() -> vector<integer> {
+  v = build();
+  println("{v}");
+  v
+}
+--- file vec_local.loft
+fn main() -> vector<integer> {
+  v = [1, 2, 3];
+  println("{v}");
+  v
+}
+--- file vec_nested.loft
+fn main() -> vector<vector<integer>> {
+  v = [[1, 2], [3]];
+  println("{v}");
+  v
+}
+--- file vec_text.loft
+fn main() -> vector<text> {
+  v = ["a", "b"];
+  println("{v}");
+  v
+}
+--- file vec_wide.loft
+fn main() -> vector<integer> {
+  v = [9000000000, 0];
+  println("{v}");
+  v
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/text_literal.loft
+go
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/text_literal.loft
+go
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/text_local.loft
+hi
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/text_local.loft
+hi
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/text_concat.loft
+hi!
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/text_concat.loft
+hi!
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/text_interp.loft
+n=7
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/text_interp.loft
+n=7
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/text_fromcall.loft
+made
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/text_fromcall.loft
+made
+=== entry_returns_vector_shapes_both_backends
+--- file argv.loft
+fn main(args: vector<text>) {
+  println("argc={len(args)}");
+}
+--- file plain.loft
+fn main() {
+  println("plain");
+}
+--- file struct_local.loft
+struct P { x: integer }
+fn main() -> P {
+  p = P { x: 1 };
+  println("{p}");
+  p
+}
+--- file text_concat.loft
+fn main() -> text {
+  t = "hi" + "!";
+  println("{t}");
+  t
+}
+--- file text_fromcall.loft
+fn build() -> text {
+  s = "made";
+  s
+}
+fn main() -> text {
+  t = build();
+  println("{t}");
+  t
+}
+--- file text_interp.loft
+fn main() -> text {
+  n = 7;
+  t = "n={n}";
+  println("{t}");
+  t
+}
+--- file text_literal.loft
+fn main() -> text {
+  println("go");
+  "hi"
+}
+--- file text_local.loft
+fn main() -> text {
+  t = "hi";
+  println("{t}");
+  t
+}
+--- file vec_empty.loft
+fn main() -> vector<integer> {
+  v: vector<integer> = [];
+  println("{v}");
+  v
+}
+--- file vec_from_call.loft
+fn build() -> vector<integer> {
+  w = [4, 5];
+  w
+}
+fn main() -> vector<integer> {
+  v = build();
+  println("{v}");
+  v
+}
+--- file vec_local.loft
+fn main() -> vector<integer> {
+  v = [1, 2, 3];
+  println("{v}");
+  v
+}
+--- file vec_nested.loft
+fn main() -> vector<vector<integer>> {
+  v = [[1, 2], [3]];
+  println("{v}");
+  v
+}
+--- file vec_text.loft
+fn main() -> vector<text> {
+  v = ["a", "b"];
+  println("{v}");
+  v
+}
+--- file vec_wide.loft
+fn main() -> vector<integer> {
+  v = [9000000000, 0];
+  println("{v}");
+  v
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/vec_text.loft
+["a","b"]
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/vec_text.loft
+["a","b"]
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/vec_nested.loft
+[[1,2],[3]]
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/vec_nested.loft
+[[1,2],[3]]
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/vec_empty.loft
+[]
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/vec_empty.loft
+[]
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/vec_wide.loft
+[9000000000,0]
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/vec_wide.loft
+[9000000000,0]
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/vec_from_call.loft
+[4,5]
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/vec_from_call.loft
+[4,5]
+=== plain_entry_is_unchanged
+--- file argv.loft
+fn main(args: vector<text>) {
+  println("argc={len(args)}");
+}
+--- file plain.loft
+fn main() {
+  println("plain");
+}
+--- file struct_local.loft
+struct P { x: integer }
+fn main() -> P {
+  p = P { x: 1 };
+  println("{p}");
+  p
+}
+--- file text_concat.loft
+fn main() -> text {
+  t = "hi" + "!";
+  println("{t}");
+  t
+}
+--- file text_fromcall.loft
+fn build() -> text {
+  s = "made";
+  s
+}
+fn main() -> text {
+  t = build();
+  println("{t}");
+  t
+}
+--- file text_interp.loft
+fn main() -> text {
+  n = 7;
+  t = "n={n}";
+  println("{t}");
+  t
+}
+--- file text_literal.loft
+fn main() -> text {
+  println("go");
+  "hi"
+}
+--- file text_local.loft
+fn main() -> text {
+  t = "hi";
+  println("{t}");
+  t
+}
+--- file vec_empty.loft
+fn main() -> vector<integer> {
+  v: vector<integer> = [];
+  println("{v}");
+  v
+}
+--- file vec_from_call.loft
+fn build() -> vector<integer> {
+  w = [4, 5];
+  w
+}
+fn main() -> vector<integer> {
+  v = build();
+  println("{v}");
+  v
+}
+--- file vec_local.loft
+fn main() -> vector<integer> {
+  v = [1, 2, 3];
+  println("{v}");
+  v
+}
+--- file vec_nested.loft
+fn main() -> vector<vector<integer>> {
+  v = [[1, 2], [3]];
+  println("{v}");
+  v
+}
+--- file vec_text.loft
+fn main() -> vector<text> {
+  v = ["a", "b"];
+  println("{v}");
+  v
+}
+--- file vec_wide.loft
+fn main() -> vector<integer> {
+  v = [9000000000, 0];
+  println("{v}");
+  v
+}
+--- loft 0 --emit-c <d>/plain.c <d>/plain.loft

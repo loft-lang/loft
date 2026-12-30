@@ -8,6 +8,7 @@
 // `el_ex_instance` (the rewrites of a filled one `el_ex_instance_rewrite`), the binary-operator
 // site and `??` are `el_ex_binary`, and a format string's holes, specs and appends are
 // `el_ex_format`.
+use el_binder_refusal;
 use el_rows;
 use el_held_args;
 use el_ex_base::*;
@@ -516,7 +517,8 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   if !e.first_pass && def.synthetic == "enum_dispatcher" {
     el_dispatch::refuse_uncovered_variants(e, d, vars.call_tok);
   }
-  if !e.first_pass && def.name == "t_4text_char_slice" {
+  // (The re-entry below hands over a buffer as well: told once, for what was written.)
+  if !e.first_pass && def.name == "t_4text_char_slice" && len(given) == len([for a in def.attributes if !a.hidden { 1 }]) {
     past_cs = if call_site_tok >= 0 {
       pc0 = el::past_call(e, call_site_tok);
       if (e.p.line[pc0] ?? 0) == (e.p.eline[pc0 - 1] ?? 0) { pc0 } else { pc0 - 1 }
@@ -790,7 +792,7 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
       continue;
     }
     // `@FR-B-Ref-Source` — a binder handed whole to a `&` parameter: no link is made of it.
-    if pt is TyRefVar && !(a.hidden) && !a.value_const && el_ex_assign::refuse_binder_link(e, vars, match el_ir::unspan(arg) { NdVar { n: rv } => rv, _ => -1 }, if a.name == "self" { "receiver" } else { "arg" }, -1, callee: el_dispatch::original_name(el::def(e, d).name), param: a.name) {
+    if pt is TyRefVar && !(a.hidden) && !a.value_const && el_binder_refusal::refuse_binder_link(e, vars, match el_ir::unspan(arg) { NdVar { n: rv } => rv, _ => -1 }, if a.name == "self" { "receiver" } else { "arg" }, -1, callee: el_dispatch::original_name(el::def(e, d).name), param: a.name) {
       conv += [arg];
       continue;
     }

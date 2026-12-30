@@ -212,7 +212,7 @@ pub fn run_debugger(std: ir::Bundle, args: vector<text>, lib_dirs: vector<text>,
     if skip {
       skip = false;
     } else if a == "--help" || a == "-h" {
-      println("usage: loft debug <file>:<line>");
+      println("usage: loft debug <file>:<line>  (or: loft debug --rpc / --serve)");
       return 0;
     } else if a == "--lib" || a == "--path" || a == "--port" {
       skip = true;
@@ -221,7 +221,7 @@ pub fn run_debugger(std: ir::Bundle, args: vector<text>, lib_dirs: vector<text>,
     }
   }
   if spec == "" {
-    eprintln("usage: loft debug <file>:<line>");
+    eprintln("usage: loft debug <file>:<line>  (or: loft debug --rpc / --serve)");
     return 2;
   }
   // The last `:` is the line's: a path may hold one of its own.

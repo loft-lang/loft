@@ -7,7 +7,7 @@
 
 use ir;
 use per_file;
-use lazy_drivers;
+use lazy_facts;
 
 // Return `elaborated` carrying `image`'s non-IR metadata (constants, sidecars, host facts), leaving
 // `image` untouched so a shared `std` bundle can be reused across any number of files in a batch.
@@ -25,10 +25,7 @@ pub fn graft(image: ir::Bundle, elaborated: ir::Bundle) -> ir::Bundle {
   elaborated.version = image.version;
   elaborated.reflect = image.reflect;
   elaborated.tls_lines = image.tls_lines;
-  elaborated.sql_plans = image.sql_plans;
-  lazy = lazy_drivers::drivers(elaborated);
-  elaborated.lazy_drivers = lazy.list;
-  elaborated.lazy_refusal = lazy.refusal;
+  lazy_facts::fill(elaborated);
   elaborated.open_world = elaborated.open_world || image.open_world;
   elaborated.consts = image.consts;
   // The standard library's admitted tail self-calls (`@FR-R-TailSelf`), beside the program's own.

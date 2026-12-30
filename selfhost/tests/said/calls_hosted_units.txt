@@ -1,0 +1,144 @@
+=== a_call_back_into_the_interpreter_keeps_its_callers_frames
+--- file hostedcallback/loft.toml
+[package]
+name    = "hostedcallback"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry   = "src/hostedcallback.loft"
+--- file hostedcallback/src/hostedcallback.loft
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The fixture of `tests/hosted_unit.rs` `a_call_back_into_the_interpreter_keeps_its_callers_frames`:
+// a hosted unit that calls back into an interpreted function value.
+
+pub fn apply(f: fn(integer) -> integer, x: integer) -> integer {
+  f(x) + 1
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d> <loft>/tests/lib/hostedcallback_main.loft
+11 16 3 3
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --interpret --lib <d> <loft>/tests/lib/hostedcallback_main.loft
+11 16 3 3
+=== a_hosted_unit_shares_its_shim_with_the_interpreter
+--- file hostedshim/c/hostedshim.c
+/* Copyright (c) 2026 Jurjen Stellingwerff
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ *
+ * @PLN206 P5 — a shim with state of its own (`tests/hosted_unit.rs`): one counter in the
+ * process, which a hosted unit's calls and the interpreter's must both reach. */
+#include <stdint.h>
+
+static int64_t hs_count = 0;
+
+int64_t hs_bump(int64_t by) {
+    hs_count += by;
+    return hs_count;
+}
+
+int64_t hs_peek(void) {
+    return hs_count;
+}
+--- file hostedshim/loft.toml
+[package]
+name    = "hostedshim"
+version = "0.1.0"
+loft    = ">=2026.8.20260803"
+
+[library]
+entry   = "src/hostedshim.loft"
+
+[c]
+shim = "c/hostedshim.c"
+--- file hostedshim/src/hostedshim.loft
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN206 P5 — a library whose shim keeps a counter (`tests/hosted_unit.rs`).  `bump` crosses the
+// C bridge, so an adopted program calls it in the hosted unit; `label` answers a text, which the
+// bridge does not carry, so it interprets and reads the counter through the interpreter's own
+// copy of the shim.  One shim state in the process answers the bumps in the label.
+
+fn hs_bump(by: integer) -> integer;
+#c "hs_bump" "int64_t(int64_t)"
+
+fn hs_peek() -> integer;
+#c "hs_peek" "int64_t(void)"
+
+pub fn bump(by: integer) -> integer {
+  hs_bump(by)
+}
+
+pub fn label() -> text {
+  "count {hs_peek()}"
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --interpret --lib <d> <loft>/tests/lib/hostedshim_main.loft
+9 count 9
+warning[dropped-result]: the result of `bump` is dropped: nothing reads it
+  --> %%tests/lib/hostedshim_main.loft:9:3
+  |
+9 |   bump(2);
+  |   ^
+
+warning[dropped-result]: the result of `bump` is dropped: nothing reads it
+  --> %%tests/lib/hostedshim_main.loft:10:3
+   |
+10 |   bump(3);
+   |   ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_json_lookup_that_misses_in_a_hosted_unit_leaves_no_store_at_exit
+--- file jtree/loft.toml
+[package]
+name = "jtree"
+version = "0.1.0"
+loft = ">=2026.11.0"
+
+[library]
+entry = "src/jtree.loft"
+--- file jtree/src/jtree.loft
+// Counts the nodes under node `ni`; a node without `children` is a lookup that misses.
+pub fn walk(doc: const JsonValue, ni: integer) -> integer {
+  nd = doc.field("nodes").item(ni);
+  n = 1;
+  kids = nd.field("children");
+  for k in 0..kids.len() { n += walk(doc, kids.item(k).as_long() as integer ?? 0); }
+  n
+}
+--- file main.loft
+use jtree::*;
+fn main() {
+  doc = json_parse("{{\"nodes\":[{{\"children\":[1]}},{{}}]}}");
+  println("nodes: {walk(doc, 0)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_NATIVE_LIBS=1 LOFT_STRICT_STORES=1 --interpret --lib <d> <d>/main.loft
+nodes: 2
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 LOFT_STRICT_STORES=1 --interpret --lib <d> <d>/main.loft
+nodes: 2
+=== a_library_function_named_like_a_stdlib_native_builds_as_a_hosted_unit
+--- file main.loft
+use maplib;
+
+fn main() {
+  v: vector<integer> = [];
+  n = maplib::file_map(v, 5);
+  println("{n} {v}");
+}
+--- file maplib/loft.toml
+[package]
+name    = "maplib"
+version = "0.1.0"
+loft    = ">=0.8"
+
+[library]
+entry   = "src/maplib.loft"
+--- file maplib/src/maplib.loft
+pub fn file_map(out: vector<integer>, n: integer) -> integer {
+  for i in 0..n { out += [i * 3]; }
+  out.len()
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d> <d>/main.loft
+5 [0,3,6,9,12]
+--- loft 0 LOFT_LIB_BACKEND=c LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 --interpret --lib <d> <d>/main.loft
+5 [0,3,6,9,12]

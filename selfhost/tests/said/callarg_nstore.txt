@@ -1,0 +1,584 @@
+=== a_bind_after_its_block_ended_does_not_make_the_ended_binding_nullable
+struct D { name: text }
+fn mk(s: text) -> D? { if s == "" { return null; } D { name: s } }
+fn mt(s: text) -> text? { if s == "" { return null; } s }
+fn mi(s: text) -> integer? { if s == "" { return null; } len(s) }
+fn show(n: text) -> text { "<{n}>" }
+fn shi(n: integer) -> text { "<{n}>" }
+fn w1(xs: vector<text>) -> text { o = ""; for x in xs { d = mk(x) ?? continue; o += show(d.name); } for x in xs { d = mk(x); if d != null { o += show(d.name); } } o }
+fn w2(xs: vector<text>) -> text { o = ""; for x in xs { d = mk(x); if d != null { o += show(d.name); } } for x in xs { d = mk(x) ?? continue; o += show(d.name); } o }
+fn w3(xs: vector<text>) -> text { o = ""; for x in xs { t = mt(x) ?? continue; o += show(t); } for x in xs { t = mt(x); if t != null { o += show(t); } } o }
+fn w4(xs: vector<text>) -> text { o = ""; for x in xs { t = mt(x); if t != null { o += show(t); } } for x in xs { t = mt(x) ?? continue; o += show(t); } o }
+fn w5(xs: vector<text>) -> text { o = ""; for x in xs { n = mi(x) ?? continue; o += shi(n); } for x in xs { n = mi(x); if n != null { o += shi(n); } } o }
+fn w6(xs: vector<text>) -> text { o = ""; if len(xs) > 0 { d = mk("q") ?? return "R"; o += show(d.name); } if len(xs) > 1 { d = mk(""); if d == null { o += "N"; } } o }
+fn w7(xs: vector<text>) -> text { o = ""; for x in xs { n = mi(x) ?? continue; o += shi(n); } for x in xs { n = mi(x); o += shi(n ?? 0); } for n in xs { o += n; } o }
+fn w8(xs: vector<text>) -> text { o = ""; for x in xs { e = len(x); o += shi(e); } for x in xs { e = "t{x}"; o += e; } for e in xs { o += e; } o }
+fn w9(xs: vector<text>) -> text { o = ""; for x in xs { n = mi(x); if (n ?? 0) > 0 { n = 9; } o += shi(n ?? 0); } for x in xs { n = mi(x); if (n ?? 0) > 0 { n = 8; } o += shi(n ?? 0); } o }
+fn main() {
+  a = ["a", "", "b"];
+  print("{w1(a)} {w2(a)} {w3(a)} {w4(a)} {w5(a)} {w6(a)} {w7(a)} {w8(a)} {w9(a)}");
+}
+--- run 0
+<a><b><a><b> <a><b><a><b> <a><b><a><b> <a><b><a><b> <1><1><1><1> <q>N <1><1><1><0><1>ab <1><0><1>tattbab <9><0><9><8><0><8>
+=== a_bind_after_its_block_ended_does_not_make_the_ended_binding_nullablen
+struct D { name: text }
+fn mk(s: text) -> D? { if s == "" { return null; } D { name: s } }
+fn mt(s: text) -> text? { if s == "" { return null; } s }
+fn mi(s: text) -> integer? { if s == "" { return null; } len(s) }
+fn show(n: text) -> text { "<{n}>" }
+fn shi(n: integer) -> text { "<{n}>" }
+fn w1(xs: vector<text>) -> text { o = ""; for x in xs { d = mk(x) ?? continue; o += show(d.name); } for x in xs { d = mk(x); if d != null { o += show(d.name); } } o }
+fn w2(xs: vector<text>) -> text { o = ""; for x in xs { d = mk(x); if d != null { o += show(d.name); } } for x in xs { d = mk(x) ?? continue; o += show(d.name); } o }
+fn w3(xs: vector<text>) -> text { o = ""; for x in xs { t = mt(x) ?? continue; o += show(t); } for x in xs { t = mt(x); if t != null { o += show(t); } } o }
+fn w4(xs: vector<text>) -> text { o = ""; for x in xs { t = mt(x); if t != null { o += show(t); } } for x in xs { t = mt(x) ?? continue; o += show(t); } o }
+fn w5(xs: vector<text>) -> text { o = ""; for x in xs { n = mi(x) ?? continue; o += shi(n); } for x in xs { n = mi(x); if n != null { o += shi(n); } } o }
+fn w6(xs: vector<text>) -> text { o = ""; if len(xs) > 0 { d = mk("q") ?? return "R"; o += show(d.name); } if len(xs) > 1 { d = mk(""); if d == null { o += "N"; } } o }
+fn w7(xs: vector<text>) -> text { o = ""; for x in xs { n = mi(x) ?? continue; o += shi(n); } for x in xs { n = mi(x); o += shi(n ?? 0); } for n in xs { o += n; } o }
+fn w8(xs: vector<text>) -> text { o = ""; for x in xs { e = len(x); o += shi(e); } for x in xs { e = "t{x}"; o += e; } for e in xs { o += e; } o }
+fn w9(xs: vector<text>) -> text { o = ""; for x in xs { n = mi(x); if (n ?? 0) > 0 { n = 9; } o += shi(n ?? 0); } for x in xs { n = mi(x); if (n ?? 0) > 0 { n = 8; } o += shi(n ?? 0); } o }
+fn main() {
+  a = ["a", "", "b"];
+  print("{w1(a)} {w2(a)} {w3(a)} {w4(a)} {w5(a)} {w6(a)} {w7(a)} {w8(a)} {w9(a)}");
+}
+--- run 0 --native-c
+<a><b><a><b> <a><b><a><b> <a><b><a><b> <a><b><a><b> <1><1><1><1> <q>N <1><1><1><0><1>ab <1><0><1>tattbab <9><0><9><8><0><8>
+=== a_bind_after_its_block_ended_does_not_make_the_ended_binding_nullable.2
+struct D { name: text }
+fn mk(s: text) -> D? { if s == "" { return null; } D { name: s } }
+fn show(n: text) -> text { "<{n}>" }
+fn main() {
+  d = D { name: "a" };
+  d = mk("");
+  print(show(d.name));
+}
+--- run 0
+<null>
+Warning[dead-assignment]: Dead assignment — 'd' is overwritten before being read at a_bind_after_its_block_ended_does_not_make_the_ended_binding_nullable.2.loft:5:23
+Warning: a nullable `text?` is stored into parameter 1 of `show` of the non-null type `text` — it becomes null there; `d` is `D?`, and so is its field — line 6 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `d` here (`if d == null { … }` makes it `D` after) at a_bind_after_its_block_ended_does_not_make_the_ended_binding_nullable.2.loft:7:16
+=== a_guard_that_ends_in_a_halt_narrows_interpret
+fn take(n: integer) -> integer { n + 1 }
+fn pick(k: integer) -> integer? { if k > 0 { k } else { null } }
+fn f(k: integer, deep: boolean) -> integer { v = pick(k); if v == null { exit(3); } take(v) }
+fn main() { print("x={f(4, false)}"); }
+--- run 0
+x=5
+Warning[never-read]: Parameter deep is never read at a_guard_that_ends_in_a_halt_narrows_interpret.loft:3:45
+=== a_guard_that_ends_in_a_halt_narrows_interpret.2
+fn take(n: integer) -> integer { n + 1 }
+fn pick(k: integer) -> integer? { if k > 0 { k } else { null } }
+fn f(k: integer, deep: boolean) -> integer { v = pick(k); if v == null { panic("none"); } take(v) }
+fn main() { print("x={f(4, false)}"); }
+--- run 0
+x=5
+Warning[never-read]: Parameter deep is never read at a_guard_that_ends_in_a_halt_narrows_interpret.2.loft:3:45
+=== a_guard_that_ends_in_a_halt_narrows_interpret.3
+fn take(n: integer) -> integer { n + 1 }
+fn pick(k: integer) -> integer? { if k > 0 { k } else { null } }
+fn f(k: integer, deep: boolean) -> integer { v = pick(k); if !v { exit(3); } take(v) }
+fn main() { print("x={f(4, false)}"); }
+--- run 0
+x=5
+Warning[never-read]: Parameter deep is never read at a_guard_that_ends_in_a_halt_narrows_interpret.3.loft:3:45
+=== a_guard_that_ends_in_a_halt_narrows_interpret.4
+fn take(n: integer) -> integer { n + 1 }
+fn pick(k: integer) -> integer? { if k > 0 { k } else { null } }
+fn f(k: integer, deep: boolean) -> integer { v = pick(k); if v == null { return 0; } take(v) }
+fn main() { print("x={f(4, false)}"); }
+--- run 0
+x=5
+Warning[never-read]: Parameter deep is never read at a_guard_that_ends_in_a_halt_narrows_interpret.4.loft:3:45
+=== a_guard_that_ends_in_a_halt_narrows_interpret.5
+fn take(n: integer) -> integer { n + 1 }
+fn pick(k: integer) -> integer? { if k > 0 { k } else { null } }
+fn f(k: integer, deep: boolean) -> integer { v = pick(k); if v == null { if deep { exit(3); } } take(v) }
+fn main() { print("x={f(4, false)}"); }
+--- run 0
+x=5
+Warning: a nullable `integer?` is stored into parameter 1 of `take` of the non-null type `integer` — it becomes null there; `v` is `integer?`: test it first (`if v == null { … }` makes it `integer` after), or write `v!` when it cannot be null here at a_guard_that_ends_in_a_halt_narrows_interpret.5.loft:3:102
+=== a_guard_that_ends_in_a_halt_narrows_native
+fn take(n: integer) -> integer { n + 1 }
+fn pick(k: integer) -> integer? { if k > 0 { k } else { null } }
+fn f(k: integer, deep: boolean) -> integer { v = pick(k); if v == null { exit(3); } take(v) }
+fn main() { print("x={f(4, false)}"); }
+--- native 0
+x=5
+Warning[never-read]: Parameter deep is never read at a_guard_that_ends_in_a_halt_narrows_native.loft:3:45
+=== a_guard_that_ends_in_a_halt_narrows_native.2
+fn take(n: integer) -> integer { n + 1 }
+fn pick(k: integer) -> integer? { if k > 0 { k } else { null } }
+fn f(k: integer, deep: boolean) -> integer { v = pick(k); if v == null { panic("none"); } take(v) }
+fn main() { print("x={f(4, false)}"); }
+--- native 0
+x=5
+Warning[never-read]: Parameter deep is never read at a_guard_that_ends_in_a_halt_narrows_native.2.loft:3:45
+=== a_guard_that_ends_in_a_halt_narrows_native.3
+fn take(n: integer) -> integer { n + 1 }
+fn pick(k: integer) -> integer? { if k > 0 { k } else { null } }
+fn f(k: integer, deep: boolean) -> integer { v = pick(k); if !v { exit(3); } take(v) }
+fn main() { print("x={f(4, false)}"); }
+--- native 0
+x=5
+Warning[never-read]: Parameter deep is never read at a_guard_that_ends_in_a_halt_narrows_native.3.loft:3:45
+=== a_guard_that_ends_in_a_halt_narrows_native.4
+fn take(n: integer) -> integer { n + 1 }
+fn pick(k: integer) -> integer? { if k > 0 { k } else { null } }
+fn f(k: integer, deep: boolean) -> integer { v = pick(k); if v == null { return 0; } take(v) }
+fn main() { print("x={f(4, false)}"); }
+--- native 0
+x=5
+Warning[never-read]: Parameter deep is never read at a_guard_that_ends_in_a_halt_narrows_native.4.loft:3:45
+=== a_guard_that_ends_in_a_halt_narrows_native.5
+fn take(n: integer) -> integer { n + 1 }
+fn pick(k: integer) -> integer? { if k > 0 { k } else { null } }
+fn f(k: integer, deep: boolean) -> integer { v = pick(k); if v == null { if deep { exit(3); } } take(v) }
+fn main() { print("x={f(4, false)}"); }
+--- native 0
+x=5
+Warning: a nullable `integer?` is stored into parameter 1 of `take` of the non-null type `integer` — it becomes null there; `v` is `integer?`: test it first (`if v == null { … }` makes it `integer` after), or write `v!` when it cannot be null here at a_guard_that_ends_in_a_halt_narrows_native.5.loft:3:102
+=== a_nullable_argument_into_a_nullable_reference_parameter_is_silent
+fn bump(n: &integer?) { n = (n ?? 0) + 1; }
+fn main() {
+  x: integer? = 5;
+  bump(x);
+  print("x={x}");
+}
+--- both 0
+x=6
+=== a_nullable_argument_into_a_nullable_reference_parameter_is_silent.2
+fn setb(s: &text?) { s = "b"; }
+fn main() {
+  t: text? = "a";
+  setb(t);
+  print("t={t}");
+}
+--- both 0
+t=b
+=== a_nullable_link_into_a_non_null_parameter_still_warns
+fn take(v: integer) -> integer { v + 1 }
+fn main() {
+  z: integer? = null;
+  e = &z;
+  print("n={take(e)}");
+}
+--- both 0
+n=null
+Warning: a nullable `integer?` is stored into parameter 1 of `take` of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>` at a_nullable_link_into_a_non_null_parameter_still_warns.loft:5:18
+=== a_nullable_plain_enum_narrows_like_a_record_interpret
+enum Code { Add, Sub }
+fn pick(n: text) -> Code? { if n == "a" { Add } else if n == "s" { Sub } else { null } }
+fn use_code(c: Code) -> integer { if c == Add { 1 } else { 2 } }
+fn f(n: text) -> integer { c = pick(n); if c != null { use_code(c) } else { 0 } }
+fn main() { print("x={f("s")} {f("a")} {f("q")}"); }
+--- run 0
+x=2 1 0
+=== a_nullable_plain_enum_narrows_like_a_record_interpret.2
+enum Code { Add, Sub }
+fn pick(n: text) -> Code? { if n == "a" { Add } else if n == "s" { Sub } else { null } }
+fn use_code(c: Code) -> integer { if c == Add { 1 } else { 2 } }
+fn f(n: text) -> integer { c = pick(n); if c == null { 0 } else { use_code(c) } }
+fn main() { print("x={f("s")} {f("a")} {f("q")}"); }
+--- run 0
+x=2 1 0
+=== a_nullable_plain_enum_narrows_like_a_record_interpret.3
+enum Code { Add, Sub }
+fn pick(n: text) -> Code? { if n == "a" { Add } else if n == "s" { Sub } else { null } }
+fn use_code(c: Code) -> integer { if c == Add { 1 } else { 2 } }
+fn f(n: text) -> integer { c = pick(n); if c == null { return 0; } use_code(c) }
+fn main() { print("x={f("s")} {f("a")} {f("q")}"); }
+--- run 0
+x=2 1 0
+=== a_nullable_plain_enum_narrows_like_a_record_interpret.4
+enum Code { Add, Sub }
+fn pick(n: text) -> Code? { if n == "a" { Add } else if n == "s" { Sub } else { null } }
+fn use_code(c: Code) -> integer { if c == Add { 1 } else { 2 } }
+fn f(n: text) -> integer { c = pick(n); if !c { return 0; } use_code(c) }
+fn main() { print("x={f("s")} {f("a")} {f("q")}"); }
+--- run 0
+x=2 1 0
+=== a_nullable_plain_enum_narrows_like_a_record_interpret.5
+enum Code { Add, Sub }
+fn pick(n: text) -> Code? { if n == "a" { Add } else if n == "s" { Sub } else { null } }
+fn use_code(c: Code) -> integer { if c == Add { 1 } else { 2 } }
+fn f(n: text) -> integer { c = pick(n); if c != null && len(n) > 0 { use_code(c) } else { 0 } }
+fn main() { print("x={f("s")} {f("a")} {f("q")}"); }
+--- run 0
+x=2 1 0
+=== a_nullable_plain_enum_narrows_like_a_record_interpret.6
+enum Code { Add, Sub }
+fn pick(n: text) -> Code? { if n == "a" { Add } else if n == "s" { Sub } else { null } }
+fn use_code(c: Code) -> integer { if c == Add { 1 } else { 2 } }
+fn f(n: text) -> integer { c = pick(n); if c == null { use_code(c) } else { 0 } }
+fn main() { print("x={f("s")} {f("a")} {f("q")}"); }
+--- run 0
+x=0 0 2
+Warning: a nullable `Code?` is stored into parameter 1 of `use_code` of the non-null type `Code` — it becomes null there; `c` is `Code?`: test it first (`if c == null { … }` makes it `Code` after), or write `c!` when it cannot be null here at a_nullable_plain_enum_narrows_like_a_record_interpret.6.loft:4:65
+=== a_nullable_plain_enum_narrows_like_a_record_interpret.7
+enum Code { Add, Sub }
+fn pick(n: text) -> Code? { if n == "a" { Add } else if n == "s" { Sub } else { null } }
+fn use_code(c: Code) -> integer { if c == Add { 1 } else { 2 } }
+fn f(n: text) -> integer { c = pick(n); if c != null || len(n) > 5 { use_code(c) } else { 0 } }
+fn main() { print("x={f("s")} {f("a")} {f("q")}"); }
+--- run 0
+x=2 1 0
+Warning: a nullable `Code?` is stored into parameter 1 of `use_code` of the non-null type `Code` — it becomes null there; `c` is `Code?`: test it first (`if c == null { … }` makes it `Code` after), or write `c!` when it cannot be null here at a_nullable_plain_enum_narrows_like_a_record_interpret.7.loft:4:79
+=== a_nullable_plain_enum_narrows_like_a_record_native
+enum Code { Add, Sub }
+fn pick(n: text) -> Code? { if n == "a" { Add } else if n == "s" { Sub } else { null } }
+fn use_code(c: Code) -> integer { if c == Add { 1 } else { 2 } }
+fn f(n: text) -> integer { c = pick(n); if c != null { use_code(c) } else { 0 } }
+fn main() { print("x={f("s")} {f("a")} {f("q")}"); }
+--- native 0
+x=2 1 0
+=== a_nullable_plain_enum_narrows_like_a_record_native.2
+enum Code { Add, Sub }
+fn pick(n: text) -> Code? { if n == "a" { Add } else if n == "s" { Sub } else { null } }
+fn use_code(c: Code) -> integer { if c == Add { 1 } else { 2 } }
+fn f(n: text) -> integer { c = pick(n); if c == null { 0 } else { use_code(c) } }
+fn main() { print("x={f("s")} {f("a")} {f("q")}"); }
+--- native 0
+x=2 1 0
+=== a_nullable_plain_enum_narrows_like_a_record_native.3
+enum Code { Add, Sub }
+fn pick(n: text) -> Code? { if n == "a" { Add } else if n == "s" { Sub } else { null } }
+fn use_code(c: Code) -> integer { if c == Add { 1 } else { 2 } }
+fn f(n: text) -> integer { c = pick(n); if c == null { return 0; } use_code(c) }
+fn main() { print("x={f("s")} {f("a")} {f("q")}"); }
+--- native 0
+x=2 1 0
+=== a_nullable_plain_enum_narrows_like_a_record_native.4
+enum Code { Add, Sub }
+fn pick(n: text) -> Code? { if n == "a" { Add } else if n == "s" { Sub } else { null } }
+fn use_code(c: Code) -> integer { if c == Add { 1 } else { 2 } }
+fn f(n: text) -> integer { c = pick(n); if !c { return 0; } use_code(c) }
+fn main() { print("x={f("s")} {f("a")} {f("q")}"); }
+--- native 0
+x=2 1 0
+=== a_nullable_plain_enum_narrows_like_a_record_native.5
+enum Code { Add, Sub }
+fn pick(n: text) -> Code? { if n == "a" { Add } else if n == "s" { Sub } else { null } }
+fn use_code(c: Code) -> integer { if c == Add { 1 } else { 2 } }
+fn f(n: text) -> integer { c = pick(n); if c != null && len(n) > 0 { use_code(c) } else { 0 } }
+fn main() { print("x={f("s")} {f("a")} {f("q")}"); }
+--- native 0
+x=2 1 0
+=== a_nullable_plain_enum_narrows_like_a_record_native.6
+enum Code { Add, Sub }
+fn pick(n: text) -> Code? { if n == "a" { Add } else if n == "s" { Sub } else { null } }
+fn use_code(c: Code) -> integer { if c == Add { 1 } else { 2 } }
+fn f(n: text) -> integer { c = pick(n); if c == null { use_code(c) } else { 0 } }
+fn main() { print("x={f("s")} {f("a")} {f("q")}"); }
+--- native 0
+x=0 0 2
+Warning: a nullable `Code?` is stored into parameter 1 of `use_code` of the non-null type `Code` — it becomes null there; `c` is `Code?`: test it first (`if c == null { … }` makes it `Code` after), or write `c!` when it cannot be null here at a_nullable_plain_enum_narrows_like_a_record_native.6.loft:4:65
+=== a_nullable_plain_enum_narrows_like_a_record_native.7
+enum Code { Add, Sub }
+fn pick(n: text) -> Code? { if n == "a" { Add } else if n == "s" { Sub } else { null } }
+fn use_code(c: Code) -> integer { if c == Add { 1 } else { 2 } }
+fn f(n: text) -> integer { c = pick(n); if c != null || len(n) > 5 { use_code(c) } else { 0 } }
+fn main() { print("x={f("s")} {f("a")} {f("q")}"); }
+--- native 0
+x=2 1 0
+Warning: a nullable `Code?` is stored into parameter 1 of `use_code` of the non-null type `Code` — it becomes null there; `c` is `Code?`: test it first (`if c == null { … }` makes it `Code` after), or write `c!` when it cannot be null here at a_nullable_plain_enum_narrows_like_a_record_native.7.loft:4:79
+=== an_assert_feeds_the_index_divisor_and_sign_proofs
+fn f(v: vector<integer>, i: integer) -> integer {  x: integer = v[i]; x }
+fn main() { print("{f([4, 5, 6], 1)}"); }
+--- run 0
+5
+Warning: a nullable `integer?` is stored into the local `x` of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element at an_assert_feeds_the_index_divisor_and_sign_proofs.loft:1:67
+=== an_assert_feeds_the_index_divisor_and_sign_proofs.2
+fn f(v: vector<integer>, i: integer) -> integer { if i < 0 or i >= len(v) { return 0; } x: integer = v[i]; x }
+fn main() { print("{f([4, 5, 6], 1)}"); }
+--- run 0
+5
+=== an_assert_feeds_the_index_divisor_and_sign_proofs.3
+fn f(v: vector<integer>, i: integer) -> integer { assert(i >= 0 and i < len(v), "i"); x: integer = v[i]; x }
+fn main() { print("{f([4, 5, 6], 1)}"); }
+--- run 0
+5
+=== an_assert_feeds_the_index_divisor_and_sign_proofs.4
+fn g(a: integer, d: integer) -> integer {  q: integer = a / d; q }
+fn main() { print("{g(9, 3)}"); }
+--- run 0
+3
+Warning: a nullable `integer?` is stored into the local `q` of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the local `q` `integer?` (`?` takes the type's default — only when that default is the answer) at an_assert_feeds_the_index_divisor_and_sign_proofs.4.loft:1:60
+=== an_assert_feeds_the_index_divisor_and_sign_proofs.5
+fn g(a: integer, d: integer) -> integer { if d == 0 { return 0; } q: integer = a / d; q }
+fn main() { print("{g(9, 3)}"); }
+--- run 0
+3
+=== an_assert_feeds_the_index_divisor_and_sign_proofs.6
+fn g(a: integer, d: integer) -> integer { assert(d != 0, "d"); q: integer = a / d; q }
+fn main() { print("{g(9, 3)}"); }
+--- run 0
+3
+=== an_assert_feeds_the_index_divisor_and_sign_proofs.7
+fn h(x: float) -> float {  r: float = sqrt(x); r }
+fn main() { print("{h(16.0)}"); }
+--- run 0
+4
+Warning: a nullable `float?` is stored into the local `r` of the non-null type `float` — it becomes null there; `sqrt` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `r` `float?` at an_assert_feeds_the_index_divisor_and_sign_proofs.7.loft:1:45
+=== an_assert_feeds_the_index_divisor_and_sign_proofs.8
+fn h(x: float) -> float { if x < 0.0 { return 0.0; } r: float = sqrt(x); r }
+fn main() { print("{h(16.0)}"); }
+--- run 0
+4
+=== an_assert_feeds_the_index_divisor_and_sign_proofs.9
+fn h(x: float) -> float { assert(x >= 0.0, "x"); r: float = sqrt(x); r }
+fn main() { print("{h(16.0)}"); }
+--- run 0
+4
+=== an_assert_narrows_like_a_guard_clause_interpret
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { assert(s != null, "s"); sink(s) }
+fn main() { x = f("hi"); print("x={x}"); }
+--- run 0
+x=2
+=== an_assert_narrows_like_a_guard_clause_interpret.2
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?, k: integer) -> integer { assert(s != null, "s at {k}"); sink(s) }
+fn main() { x = f("hi", 3); print("x={x}"); }
+--- run 0
+x=2
+=== an_assert_narrows_like_a_guard_clause_interpret.3
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { assert(s, "s"); sink(s) }
+fn main() { x = f("hi"); print("x={x}"); }
+--- run 0
+x=2
+=== an_assert_narrows_like_a_guard_clause_interpret.4
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?, t: text?) -> integer { assert(s != null && t != null, "both"); sink(s) + sink(t) }
+fn main() { x = f("h", "i"); print("x={x}"); }
+--- run 0
+x=2
+=== an_assert_narrows_like_a_guard_clause_interpret.5
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { assert(s == null, "s"); sink(s) }
+fn main() { x = f(null); print("x={x}"); }
+--- run 0
+x=0
+Warning: a nullable `text?` is stored into parameter 1 of `sink` of the non-null type `text` — it becomes null there; `s` is a parameter declared `text?`: test it first (`if s == null { … }` makes it `text` after), or declare it `text` when every caller passes one at an_assert_narrows_like_a_guard_clause_interpret.5.loft:2:58
+=== an_assert_narrows_like_a_guard_clause_interpret.6
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { t = s; assert(t != null, "t"); t = s; sink(t) }
+fn main() { x = f("hi"); print("x={x}"); }
+--- run 0
+x=2
+Warning: a nullable `text?` is stored into parameter 1 of `sink` of the non-null type `text` — it becomes null there; `t` is `text?`: test it first (`if t == null { … }` makes it `text` after), or write `t!` when it cannot be null here at an_assert_narrows_like_a_guard_clause_interpret.6.loft:2:72
+=== an_assert_narrows_like_a_guard_clause_interpret.7
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?, b: boolean) -> integer { if b { assert(s != null, "s"); } sink(s) }
+fn main() { x = f("hi", true); print("x={x}"); }
+--- run 0
+x=2
+Warning: a nullable `text?` is stored into parameter 1 of `sink` of the non-null type `text` — it becomes null there; `s` is a parameter declared `text?`: test it first (`if s == null { … }` makes it `text` after), or declare it `text` when every caller passes one at an_assert_narrows_like_a_guard_clause_interpret.7.loft:2:79
+=== an_assert_narrows_like_a_guard_clause_interpret.8
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?, t: text?) -> integer { assert(s != null || t != null, "one"); sink(s) }
+fn main() { x = f("hi", null); print("x={x}"); }
+--- run 0
+x=2
+Warning: a nullable `text?` is stored into parameter 1 of `sink` of the non-null type `text` — it becomes null there; `s` is a parameter declared `text?`: test it first (`if s == null { … }` makes it `text` after), or declare it `text` when every caller passes one at an_assert_narrows_like_a_guard_clause_interpret.8.loft:2:83
+=== an_assert_narrows_like_a_guard_clause_native
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { assert(s != null, "s"); sink(s) }
+fn main() { x = f("hi"); print("x={x}"); }
+--- native 0
+x=2
+=== an_assert_narrows_like_a_guard_clause_native.2
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?, k: integer) -> integer { assert(s != null, "s at {k}"); sink(s) }
+fn main() { x = f("hi", 3); print("x={x}"); }
+--- native 0
+x=2
+=== an_assert_narrows_like_a_guard_clause_native.3
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { assert(s, "s"); sink(s) }
+fn main() { x = f("hi"); print("x={x}"); }
+--- native 0
+x=2
+=== an_assert_narrows_like_a_guard_clause_native.4
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?, t: text?) -> integer { assert(s != null && t != null, "both"); sink(s) + sink(t) }
+fn main() { x = f("h", "i"); print("x={x}"); }
+--- native 0
+x=2
+=== an_assert_narrows_like_a_guard_clause_native.5
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { assert(s == null, "s"); sink(s) }
+fn main() { x = f(null); print("x={x}"); }
+--- native 0
+x=0
+Warning: a nullable `text?` is stored into parameter 1 of `sink` of the non-null type `text` — it becomes null there; `s` is a parameter declared `text?`: test it first (`if s == null { … }` makes it `text` after), or declare it `text` when every caller passes one at an_assert_narrows_like_a_guard_clause_native.5.loft:2:58
+=== an_assert_narrows_like_a_guard_clause_native.6
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { t = s; assert(t != null, "t"); t = s; sink(t) }
+fn main() { x = f("hi"); print("x={x}"); }
+--- native 0
+x=2
+Warning: a nullable `text?` is stored into parameter 1 of `sink` of the non-null type `text` — it becomes null there; `t` is `text?`: test it first (`if t == null { … }` makes it `text` after), or write `t!` when it cannot be null here at an_assert_narrows_like_a_guard_clause_native.6.loft:2:72
+=== an_assert_narrows_like_a_guard_clause_native.7
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?, b: boolean) -> integer { if b { assert(s != null, "s"); } sink(s) }
+fn main() { x = f("hi", true); print("x={x}"); }
+--- native 0
+x=2
+Warning: a nullable `text?` is stored into parameter 1 of `sink` of the non-null type `text` — it becomes null there; `s` is a parameter declared `text?`: test it first (`if s == null { … }` makes it `text` after), or declare it `text` when every caller passes one at an_assert_narrows_like_a_guard_clause_native.7.loft:2:79
+=== an_assert_narrows_like_a_guard_clause_native.8
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?, t: text?) -> integer { assert(s != null || t != null, "one"); sink(s) }
+fn main() { x = f("hi", null); print("x={x}"); }
+--- native 0
+x=2
+Warning: a nullable `text?` is stored into parameter 1 of `sink` of the non-null type `text` — it becomes null there; `s` is a parameter declared `text?`: test it first (`if s == null { … }` makes it `text` after), or declare it `text` when every caller passes one at an_assert_narrows_like_a_guard_clause_native.8.loft:2:83
+=== formatting_a_nullable_link_is_silent
+fn show(p: &integer?) -> text { r = "<{p}>"; if p == 99 { p = 0 }; r }
+fn main() {
+  z: integer? = null;
+  e = &z;
+  s = "{e}";
+  z = 41;
+  s += " {e}";
+b: u8? = null;
+  eb = &b;
+  s += " {eb}";
+  t: text? = null;
+  et = &t;
+  s += " {et}";
+v: vector<integer>? = null;
+  ev = &v;
+  s += " {ev}";
+  q: integer? = 7;
+  print("{s} {show(q)}");
+}
+--- both 0
+null 41 null null null <7>
+=== guard_clause_narrows_interpret_585
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { if !s { return 0; } sink(s) }
+fn main() { x = f("hi"); print("x={x}"); }
+--- run 0
+x=2
+=== guard_clause_narrows_interpret_585.2
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { if s == null { return 0; } sink(s) }
+fn main() { x = f("hi"); print("x={x}"); }
+--- run 0
+x=2
+=== guard_clause_narrows_interpret_585.3
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { t = 0; for i in 0..3 { if !s { break; } t = t + sink(s); } t }
+fn main() { x = f("hi"); print("x={x}"); }
+--- run 0
+x=6
+Warning[never-read]: Variable i is never read at guard_clause_narrows_interpret_585.3.loft:2:51
+=== guard_clause_narrows_interpret_585.4
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { t = 0; for i in 0..3 { if !s { continue; } t = t + sink(s); } t }
+fn main() { x = f("hi"); print("x={x}"); }
+--- run 0
+x=6
+Warning[never-read]: Variable i is never read at guard_clause_narrows_interpret_585.4.loft:2:51
+=== guard_clause_narrows_interpret_585.5
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { if !s { print("z"); } sink(s) }
+fn main() { x = f("hi"); print("x={x}"); }
+--- run 0
+x=2
+Warning: a nullable `text?` is stored into parameter 1 of `sink` of the non-null type `text` — it becomes null there; `s` is a parameter declared `text?`: test it first (`if s == null { … }` makes it `text` after), or declare it `text` when every caller passes one at guard_clause_narrows_interpret_585.5.loft:2:56
+=== guard_clause_narrows_interpret_585.6
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { if s != null { return 0; } sink(s) }
+fn main() { x = f("hi"); print("x={x}"); }
+--- run 0
+x=0
+Warning: a nullable `text?` is stored into parameter 1 of `sink` of the non-null type `text` — it becomes null there; `s` is a parameter declared `text?`: test it first (`if s == null { … }` makes it `text` after), or declare it `text` when every caller passes one at guard_clause_narrows_interpret_585.6.loft:2:61
+=== guard_clause_narrows_interpret_585.7
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?, b: boolean) -> integer { if b { if !s { return 0; } } sink(s) }
+fn main() { x = f("hi", true); print("x={x}"); }
+--- run 0
+x=2
+Warning: a nullable `text?` is stored into parameter 1 of `sink` of the non-null type `text` — it becomes null there; `s` is a parameter declared `text?`: test it first (`if s == null { … }` makes it `text` after), or declare it `text` when every caller passes one at guard_clause_narrows_interpret_585.7.loft:2:75
+=== guard_clause_narrows_native_585
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { if !s { return 0; } sink(s) }
+fn main() { x = f("hi"); print("x={x}"); }
+--- native 0
+x=2
+=== guard_clause_narrows_native_585.2
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { if s == null { return 0; } sink(s) }
+fn main() { x = f("hi"); print("x={x}"); }
+--- native 0
+x=2
+=== guard_clause_narrows_native_585.3
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { t = 0; for i in 0..3 { if !s { break; } t = t + sink(s); } t }
+fn main() { x = f("hi"); print("x={x}"); }
+--- native 0
+x=6
+Warning[never-read]: Variable i is never read at guard_clause_narrows_native_585.3.loft:2:51
+=== guard_clause_narrows_native_585.4
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { t = 0; for i in 0..3 { if !s { continue; } t = t + sink(s); } t }
+fn main() { x = f("hi"); print("x={x}"); }
+--- native 0
+x=6
+Warning[never-read]: Variable i is never read at guard_clause_narrows_native_585.4.loft:2:51
+=== guard_clause_narrows_native_585.5
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { if !s { print("z"); } sink(s) }
+fn main() { x = f("hi"); print("x={x}"); }
+--- native 0
+x=2
+Warning: a nullable `text?` is stored into parameter 1 of `sink` of the non-null type `text` — it becomes null there; `s` is a parameter declared `text?`: test it first (`if s == null { … }` makes it `text` after), or declare it `text` when every caller passes one at guard_clause_narrows_native_585.5.loft:2:56
+=== guard_clause_narrows_native_585.6
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?) -> integer { if s != null { return 0; } sink(s) }
+fn main() { x = f("hi"); print("x={x}"); }
+--- native 0
+x=0
+Warning: a nullable `text?` is stored into parameter 1 of `sink` of the non-null type `text` — it becomes null there; `s` is a parameter declared `text?`: test it first (`if s == null { … }` makes it `text` after), or declare it `text` when every caller passes one at guard_clause_narrows_native_585.6.loft:2:61
+=== guard_clause_narrows_native_585.7
+fn sink(s: text) -> integer { len(s) }
+fn f(s: text?, b: boolean) -> integer { if b { if !s { return 0; } } sink(s) }
+fn main() { x = f("hi", true); print("x={x}"); }
+--- native 0
+x=2
+Warning: a nullable `text?` is stored into parameter 1 of `sink` of the non-null type `text` — it becomes null there; `s` is a parameter declared `text?`: test it first (`if s == null { … }` makes it `text` after), or declare it `text` when every caller passes one at guard_clause_narrows_native_585.7.loft:2:75
+=== legal_forms_stay_silent
+fn takes(n: integer) -> integer { n + 1 }
+fn main() {
+  x = "z" as integer?;
+  a = takes(x ?? 5);
+  print("a={a}");
+}
+--- both 0
+a=6
+=== legal_forms_stay_silent.2
+fn takes(n: integer?) -> integer { n ?? 0 }
+fn main() {
+  x = "z" as integer?;
+  a = takes(x);
+  print("a={a}");
+}
+--- both 0
+a=0
+=== legal_forms_stay_silent.3
+fn main() {
+  x = "z" as integer?;
+  c = max(5, x);
+  print("c={c}");
+}
+--- both 0
+c=null
+=== narrow_param_hard_errors
+fn takes(n: u8) -> integer { n as integer }
+fn main() {
+  x = "z" as integer?;
+  r = takes(x);
+  print("{r}");
+}
+--- both 3
+Error: a nullable `integer?` cannot be stored into parameter 1 of `takes` of the non-null type `u8` — `x` is `integer?` — line 3 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after) at narrow_param_hard_errors.loft:4:13

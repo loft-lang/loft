@@ -23,6 +23,9 @@
 // one or two fields down; whether the `?` discharges at the call site or inside the
 // accessor. The one that does is the `?` on the RETURN TYPE — a non-nullable accessor
 // materialises a copy into the caller's buffer and was always right.
+// @ARMED: default
+// @ARMED: LOFT_POISON=1
+// @ARMED: LOFT_STRICT_STORES=1
 
 struct I974Item {
   name:  text,

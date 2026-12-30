@@ -41,7 +41,8 @@ ROOT = os.path.abspath(os.path.join(PLAN, "..", "..", "..", ".."))
 
 RULE = re.compile(r"@FR-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
 ISSUE = re.compile(r"(?<![\w&/])#(\d{3,5})\b|@P(\d{2,5})\b|\bissue[ _-]?(\d{3,5})\b", re.I)
-TEST = re.compile(r"#\[test\]")
+# The attribute itself, and no mention of it in a comment or a text.
+TEST = re.compile(r"^[ \t]*#\[test\](?=\s*$)", re.M)
 LOFT_PATH = re.compile(r'"((?:tests|lib|default|bench|selfhost|doc|tools)/[^"\s]*\.loft)"')
 LOFT_DIR = re.compile(r'"(tests/(?:scripts|docs|reference|comparisons|suite|lib)[^"\s]*|lib/[a-z_0-9]+/tests)/?"')
 # Loft source held in the Rust: the harness macros, or a literal with a loft function in it.
@@ -116,7 +117,12 @@ def split_tests(text):
         head = text.rfind("\n\n", 0, at)
         body = text[max(head, marks[i - 1] if i else 0):end]
         m = re.search(r"\bfn\s+(\w+)", text[at:end])
-        out.append((m.group(1) if m else "?", body))
+        if m:
+            out.append((m.group(1), body))
+        else:
+            # `fn $name`: the tests a macro of the file makes, as one row under its name.
+            macro = re.findall(r"macro_rules!\s*(\w+)", text[:at])
+            out.append((macro[-1] + "!" if macro else "?", body))
     return out
 
 

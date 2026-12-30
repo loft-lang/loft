@@ -64,6 +64,9 @@ use el_head_cells;
 use el_convert;
 use el_diag;
 use el_advice;
+use el_own_files;
+use el_name_style;
+use el_api_advice;
 use el_ex_instance;
 use el_ex_literal;
 use el_ex_null;
@@ -166,6 +169,23 @@ pub fn first_pass_walks(e: el::El, tree: integer) {
   elab_file(e, tree);
   el_walk::boundary(e);
   e.header_sweep = 0;
+  if !e.default { keep_imports(e); }
+}
+
+// What the program's `use` lines bind, kept with its definitions (`Data.imports`, `Data.use_names`): who reads
+// the program after the front end asks them what a library hands on, and by what name a library goes.
+fn keep_imports(e: el::El) {
+  imports: vector<ir::AppliedImport> = [];
+  for pi in e.applied_imports {
+    if pi.star {
+      imports += [ir::AppliedImport { lib_source: pi.lib_source, into_source: pi.for_source, name: "", bind: "", public: pi.public }];
+    }
+    for n in pi.names {
+      imports += [ir::AppliedImport { lib_source: pi.lib_source, into_source: pi.for_source, name: n.name, bind: n.bind, public: pi.public }];
+    }
+  }
+  e.b.data.imports = imports;
+  e.b.data.use_names = [for u in e.use_names { ir::UseName { name: u.name, source: u.source } }];
 }
 
 // The stub a return names, or -1 (`Parser::stub_returns`).
@@ -429,6 +449,7 @@ fn top_item(e: el::El, it: integer) {
   if e.header_sweep == 2 && !(e.p.nodes[it] is SFn) && !is_forward_constant(e, it) {
     return;
   }
+  el_name_style::check(e, it);
   // The declaration's own line, for a refusal met outside any statement.
   dat = match e.p.nodes[it] {
     SDirective { at } => at,
@@ -451,6 +472,10 @@ fn top_item(e: el::El, it: integer) {
       if name == "cwd" && e.source == el::MAIN_SOURCE {
         e.b.cwd = true;
       }
+      if (name == "cwd" || name == "link") && e.source != el::MAIN_SOURCE && !e.first_pass {
+        here = el::pos_at(e, at + 1);
+        diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "'#{name}' sets how the whole program runs, so it is written in the program's own file, not in a file it uses; a used file may say '#package' or '#width'", here.file, here.line, here.pos);
+      }
       // (`width_directive`: the file is under the regime — a fact of each of its functions,
       // `body_width32`, recorded though its lowering is refused.)
       if name == "width" && arg == "32" && !e.width32_files.contains(e.file) {
@@ -459,8 +484,11 @@ fn top_item(e: el::El, it: integer) {
       if name == "width" && arg == "64" && e.width32_files.contains(e.file) {
         e.width32_files = [for wf in e.width32_files if wf != e.file { wf }];
       }
+      if name == "link" && arg != "static" && arg != "dynamic" {
+        el::diag_error(e, at, "Unknown link mode '#link {arg}' (expected '#link static' or '#link dynamic')");
+      }
       if name == "width" && arg != "64" && arg != "32" {
-        el::refuse(e, "a `#width {arg}` file");
+        el::diag_error(e, at, "Unknown width '#width {arg}' (expected '#width 32' or '#width 64')");
       }
       // @FR-F-Test — `#test` before what is not a function
       if name == "test" {
@@ -669,7 +697,8 @@ fn clashing_site(e: el::El, site: el::ForwardGenericSite) -> boolean {
 // `Parser::resolve_deferred_unknowns`' cases (b) and (c) for another file's stub (loft#826,
 // @C98): a stub a file of a `use` cycle left while its partner was still loading is judged once
 // every import is applied again — one its file's imports now bind to a declared type is no
-// error, and the rest get only the boundary note, which is certain.
+// error, and the rest are undefined, in a library's file as in the program's own.  (A file built by itself knows
+// of others by their headers alone: there only the boundary note is certain.)
 fn judge_cycle_stubs(e: el::El) {
   if e.default {
     return;
@@ -685,7 +714,15 @@ fn judge_cycle_stubs(e: el::El) {
       rewrite_unknown_refs(e, d, bound);
       continue;
     }
-    _ = el_diag::boundary_stub(e, d);
+    if e.first_pass && df_src != el::STD_SOURCE && !e.placed.per_file && !e.adopted.contains(d) {
+      // Every file is read: what nothing declares here, nothing declares.
+      stood = e.source;
+      e.source = df_src;
+      _ = el_diag::undefined_type(e, d);
+      e.source = stood;
+    } else {
+      _ = el_diag::boundary_stub(e, d);
+    }
   }
 }
 
@@ -2219,12 +2256,13 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   if !e.first_pass && body != null && len([for de in e.diags.entries if de.level >= diagnostics::DG_ERROR { 1 }]) == 0 {
     el_diag::refuse_untyped_members(e, vars, e.context, body!);
   }
-  if !e.first_pass && body != null && e.source == el::MAIN_SOURCE && !made {
+  if !e.first_pass && body != null && !made && el_own_files::is_own(e) {
     bclean = len(e.refused) == body_ref0 && len([for de in e.diags.entries[body_diag0..] if de.level >= diagnostics::DG_ERROR { 1 }]) == 0;
     el_diag::check_fn_used_and_const(e, vars, e.context, body!, params, body_clean: bclean);
     name_at = el::name_tok(e, at, name);
     el_advice::check_complexity(e, e.context, body!, name_at);
     el_advice::check_signature(e, e.context, name_at);
+    if bclean { el_api_advice::check(e, vars, e.context, name_at); }
   }
   // `@FR-M-Fixed` — carry `&` link edges past function body storage so `check_match_guards`
   // sees every name of a matched place (`@FR-M-Absent` tracks absent-subject matches on `El`).
@@ -2294,7 +2332,7 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>, has_body: b
         if (name == "loft" || name == "builtin") && !e.default {
           if name == "builtin" {
             if !e.first_pass {
-              el::error_past(e, at + 2, "#builtin marks a standard-library declaration the compiler lowers itself; a program's function is its own body");
+              el::diag_error(e, at, "#builtin marks a standard-library declaration the compiler lowers itself; a program's function is its own body");
             }
             continue;
           }
@@ -2317,6 +2355,9 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>, has_body: b
         } else if name == "iterator" {
           e.b.data.definitions[d].rust = "{args[0] ?? ""}#{args[1] ?? ""}";
         } else if name == "native" {
+          if !e.first_pass && len(args) > 0 && (args[0] ?? "") == el::def(e, d).name {
+            el::diag_error(e, at + 2, "redundant `#native \"{args[0]!}\"` — the symbol equals the function name; write a bare `#native` instead (an explicit string is only for a symbol that differs)");
+          }
           e.b.data.definitions[d].native = if len(args) > 0 { args[0] ?? "" } else { el::def(e, d).name };
         } else if name == "c" || name == "c_twin" {
           // `parse_rust` (@PLN24): a `#c` binding IS the implementation, so it has no loft body;
@@ -2332,6 +2373,8 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>, has_body: b
           }
           e.b.data.definitions[d].c_symbol = args[0] ?? "";
           e.b.data.definitions[d].c_sig = args[1] ?? "";
+        } else if (name == "hot" || name == "cold") && !e.default {
+          if e.first_pass { el::diag_error(e, at, "#hot and #cold set the dispatch priority of a standard-library operator"); }
         } else if name == "hot" {
           e.b.data.definitions[d].op_hot = true;
         } else if name == "cold" {
@@ -2353,7 +2396,7 @@ fn apply_annotations(e: el::El, d: integer, annots: vector<integer>, has_body: b
             }
           }
           if ci < 0 {
-            el::refuse(e, "an `#impure` category of this name: {args[0] ?? ""}");
+            el::diag_error(e, at, "Unknown #impure category \"{args[0] ?? ""}\" — expected host_io|prng|io|parent_write|par_call");
             return false;
           }
           e.b.data.definitions[d].purity = 2 + ci;
@@ -2385,15 +2428,6 @@ fn c_binding(e: el::El, d: integer, name: text, args: vector<text>, at: integer)
   if sig == null {
     el::diag_error(e, at, "#c signature: {why}");
     return;
-  }
-  // @C106 — one `#c` arity ceiling for both backends (the use analysis): past it no backend can make
-  // the call.  Said where the binding is declared, for the program's own code.
-  cn = len(sig.params);
-  if name == "c" && cn > c_signature::MAX_ARITY && (e.source == el::MAIN_SOURCE || e.source == el::STD_SOURCE) {
-    cbn = el::def(e, d).name;
-    cshown = if starts_with(cbn, "n_") { cbn[2..] } else { cbn };
-    el::diag_error_coded(e, "c-binding-not-interpretable", at, "`{cshown}` is bound to the C symbol `{symbol}` with `#c`, which no backend can call: it takes {cn} C arguments and a `#c` binding covers 0..={c_signature::MAX_ARITY}");
-    diagnostics::fix_last(e.diags, "wrap it in an ANSI-C shim taking at most {c_signature::MAX_ARITY} parameters", "", "direct C binding · @F92");
   }
   params: vector<ir::TypeT> = [];
   names: vector<text> = [];

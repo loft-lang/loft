@@ -689,6 +689,17 @@ static int64_t loft_lazy_range(loft_cx *cx, loft_ref coll, int64_t lo, int64_t h
 #endif
 }
 
+/* Is the bound source another file than the one that was bound?  Then the lookup is refused. */
+static int loft_lazy_changed(loft_cx *cx, loft_lazy_bind *b) {
+    uint64_t len = 0, mtime = 0, ino = 0;
+    char why[1100];
+    if (!b->pinned) return 0;
+    if (loft_lazy_pin(cx, b->source.p, &len, &mtime, &ino) && len == b->len && mtime == b->mtime && ino == b->ino) return 0;
+    snprintf(why, sizeof why, "`%s` changed since it was bound — rebind to accept the new version", b->source.p);
+    loft_lazy_refuse(cx, b->coll, loft_lit(cx, why, strlen(why)));
+    return 1;
+}
+
 /* `Stores::fetch_missing`: the lookup on bound collection `coll` missed `key`; 1 when the lookup
  * is to be run again — the source inserted the entry, or a loft driver faulted after inserting
  * what it did. */
@@ -697,14 +708,7 @@ static int loft_lazy_miss(loft_cx *cx, loft_ref coll, const loft_kv *key, int n)
     if (!b) return 0;
     const char *source = b->source.p;
     char why[1100];
-    if (b->pinned) {
-        uint64_t len = 0, mtime = 0, ino = 0;
-        if (!loft_lazy_pin(cx, source, &len, &mtime, &ino) || len != b->len || mtime != b->mtime || ino != b->ino) {
-            snprintf(why, sizeof why, "`%s` changed since it was bound — rebind to accept the new version", source);
-            loft_lazy_refuse(cx, coll, loft_lit(cx, why, strlen(why)));
-            return 0;
-        }
-    }
+    if (loft_lazy_changed(cx, b)) return 0;
     int db = loft_lazy_database(cx, loft_view(cx, &b->source));
     /* A driver WINS over the source core drives itself (@PLN133 S9), and a refused driver set
      * is reported at every miss rather than falling back. */

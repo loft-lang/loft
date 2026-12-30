@@ -495,7 +495,9 @@ pub struct RivalImport {
 // One name of a selective import, bound under `bind` (`use lib::name as bind`).
 pub struct ImportName {
   pub name: text,
-  pub bind: text
+  pub bind: text,
+  // The token it is written at, -1 where nobody wrote it.
+  pub at: integer = -1
 }
 
 // A `use` waiting for its importer's use region to end (`Parser::pending_imports`): a wildcard
@@ -748,6 +750,11 @@ pub struct RefMember {
   pub k: integer
 }
 
+// A name the program knows, which no unknown local can have (`el_diag::scan_syntax_diagnostics`).
+pub struct KnownName {
+  pub name: text
+}
+
 // The name `file`'s call sites give it (`site_file`).
 pub struct SiteName {
   pub file: text,
@@ -782,6 +789,29 @@ pub fn source_text(e: El, f: text) -> text? {
   file(f).content()
 }
 
+// The source line at `pos`, without its line end; a file is read once for all that ask in a row.
+pub fn source_line(e: El, pos: ir::Position) -> text {
+  if e.source_of != pos.file {
+    e.source_of = pos.file;
+    e.source_lines = (source_text(e, pos.file) ?? "").split('\n');
+  }
+  line = e.source_lines[pos.line - 1] ?? "";
+  if line.ends_with("\r") { line[..-1] } else { line }
+}
+
+// The file of source `by` has a `use` of the file of source `of`.
+pub struct Importer {
+  pub by: integer,
+  pub of: integer
+}
+
+// Stub `d` stands for a type that was written `{by}::` and its name, which ends at `at`.
+pub struct QualifiedStub {
+  pub d: integer,
+  pub by: text,
+  pub at: ir::Position
+}
+
 pub struct El {
   // the definitions and the schema being built
   pub b: ir::Bundle,
@@ -795,6 +825,10 @@ pub struct El {
   // `site_file`'s answer for each file asked: a name costs a walk up the directories, and every
   // `assert`, loop check and field check asks one
   pub site_names: hash<SiteName[file]>,
+  // `el_own_files::is_own`: the file it was asked of last, and the answer.
+  pub own_asked: text = "",
+  pub own_answer: boolean = false,
+  pub known_names: hash<KnownName[name]>,
   // `Data::def_names`: `"{source}\t{name}"` -> definition number; a made definition's name
   // ends in `MADE_KEY` there (C23-R7)
   pub names: hash<DefName[key]>,
@@ -854,8 +888,8 @@ pub struct El {
   // The type variable the last generic literal's fields left unbound (`literal_instance`), or
   // -1: the variable its "cannot tell what T is" error names.
   pub lit_unbound: integer,
-  // The last literal bound one of its type variables to two types, which was refused.
-  pub lit_clashed: boolean = false,
+  // A field's value has a mistake of its own, which was told in place of that.
+  pub lit_told: boolean = false,
   // Why `literal_instance` refused a generic literal in other words than "no field names it": a field
   // that binds the variable to a second type, or a short lambda that waits for the field's type.
   pub lit_why: text,
@@ -1094,6 +1128,8 @@ pub struct El {
   pub private: hash<PrivateImport[key]>,
   pub pending: vector<PendingImport>,
   pub applied_imports: vector<PendingImport>,
+  // Every file that imports another, as the first walk found them.
+  pub importers: vector<Importer>,
   pub deferred_imports: vector<PendingImport>,
   pub qualifier_reach: vector<QualNote>,
   pub importer_types: vector<ImporterType>,
@@ -1118,6 +1154,8 @@ pub struct El {
   // The stubs a CONSTRUCTION or a bare type-spelled name left (`speculative_type_refs`): never
   // reported on their own — the construction's second pass does.
   pub speculative: vector<integer>,
+  // The stubs a `lib::Type` left while `lib` was still being read.
+  pub qualified: vector<QualifiedStub>,
   // The standard library's `#loft"…"` operator templates, by definition (`create.loft` writes
   // `fill.loft` from them; the Rust compiler skips the annotation).
   pub loft_ops: vector<LoftOp>,
@@ -1196,6 +1234,9 @@ pub struct El {
   pub open_dispatch: boolean = false,
   // The text of files that are read from here and not from where they are.
   pub overlays: vector<Overlay> = [],
+  // The file `source_line` was asked about last, and its lines.
+  pub source_of: text = "",
+  pub source_lines: vector<text> = [],
   // the libraries this run loads without a `use` (`el_auto_use`)
   pub auto_use: el_triggers::AutoUse = el_triggers::AutoUse {},
   // A `[sandbox]` policy governs the program (`Parser::sandbox_is_active`): every file is parsed,
@@ -1352,6 +1393,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     file: file,
     entry: if default { "" } else { file },
     site_names: [],
+    known_names: [],
     names: [],
     source: if default { STD_SOURCE } else { MAIN_SOURCE },
     first_pass: true,
@@ -1435,6 +1477,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     private: [],
     pending: [],
     applied_imports: [],
+    importers: [],
     deferred_imports: [],
     qualifier_reach: [],
     importer_types: [],
@@ -1446,6 +1489,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     key_checks: [],
     adopted: [],
     speculative: [],
+    qualified: [],
     loft_ops: [],
     referenced_locals: [],
     referenced_members: [],
@@ -1501,8 +1545,13 @@ pub fn mark_site_unsettled(el: El, key: text, mark: integer) -> boolean {
   }
 }
 
-// What elaboration does not carry yet: recorded once, so the gate names the construct.
 // A refusal and the definition it was met in (`El::refused_in`).
+// Where the refusal `what` was met, as a diagnostic tells its place; "" for one with no line.
+pub fn refusal_place(el: El, what: text) -> text {
+  for r in el.refused_in { if r.what == what && r.line > 0 && r.file != "" { return "\n  --> {r.file}:{r.line}"; } }
+  ""
+}
+
 // `<line>:<col>` of where the elaborator is, for a `refuse` or `route` state line
 // (port-debug-output.md § 2): the expression node being elaborated, or — outside any expression
 // (a declaration) — the line being read with column 0.
@@ -1524,9 +1573,11 @@ pub struct TraceSeen {
 pub struct RefusedIn {
   pub what: text,
   pub fname: text,
-  pub line: integer
+  pub line: integer,
+  pub file: text = ""
 }
 
+// What elaboration does not carry yet: recorded once, so the gate names the construct.
 pub fn refuse(el: El, what: text) {
   // `LOFT_ELAB_SKIP=<text>`: a measurement switch — a refusal starting with that text is not
   // recorded, so a run shows whether the code built beside it already agrees with Rust's (a
@@ -1549,7 +1600,7 @@ pub fn refuse(el: El, what: text) {
     }
   }
   if !known {
-    el.refused_in += [RefusedIn { what: what, fname: fname, line: if el.decl_line > el.line { el.decl_line } else { el.line } }];
+    el.refused_in += [RefusedIn { what: what, fname: fname, line: if el.decl_line > el.line { el.decl_line } else { el.line }, file: el.file }];
   }
   for r in el.refused {
     if r == what {
@@ -1664,8 +1715,17 @@ pub fn diag_error(el: El, at: integer, msg: text) {
   diag_at_coded(el, diagnostics::DG_ERROR, "", at, msg);
 }
 
+// A mistake in the program, said once: the first pass reads the same line, and may not know its types yet.
+pub fn mistake(el: El, at: integer, msg: text) { if !el.first_pass { diag_error(el, at, msg); } }
+
 pub fn diag_error_pos(el: El, file: text, line: integer, pos: integer, msg: text) {
   diagnostics::add_at_coded(el.diags, diagnostics::DG_ERROR, "", msg, file, line, pos);
+}
+
+// A mistake in definition `d` as a whole, told where it is declared.
+pub fn error_of_def(el: El, d: integer, msg: text) {
+  at = def(el, d).position;
+  diag_error_pos(el, at.file, at.line, at.pos, msg);
 }
 
 // @FR-F-Mark (@C199) — the reason a deviation marker carries is its point,
@@ -2122,19 +2182,31 @@ pub fn note_source_file(el: El, source: integer, file: text) {
   el.source_files += [SourceFile { name: file, source: source }];
 }
 
-// A path as one space to compare in: relative to the working directory made absolute, `.` and
-// `..` steps folded and its links followed (`file_access::plain_canonical`).
-pub fn absolute(p: text) -> text {
-  win_abs = p.size() > 1 && p.byte_at(1) == 58;
-  cwd = if starts_with(p, "/") || win_abs { "" } else {
-    here = crt::real_path(".");
-    if here != "" { here } else { env_variable("PWD") ?? "" }
-  };
-  full = if starts_with(p, "/") || win_abs { p } else { "{cwd}/{p}" };
-  drive = if full.size() > 1 && full.byte_at(1) == 58 { full[..2] } else { "" };
-  rest = if drive != "" { full[2..] } else { full };
+// Is this Windows?  (Asked of what it says of itself: the front end also runs where no C can be called.)
+pub fn on_windows() -> boolean { (env_variable("OS") ?? "") == "Windows_NT" }
+
+// Where a relative path starts: the working directory, its links followed.
+fn working_dir() -> text {
+  here = crt::real_path(".");
+  if here != "" { here } else { env_variable("PWD") ?? "" }
+}
+
+// A path made absolute: relative to the working directory, `.` and `..` steps folded and its links
+// followed (`file_access::plain_canonical`).
+pub fn absolute(p: text) -> text { crt::followed_path(absolute_from(p, working_dir(), on_windows())) }
+
+// `absolute` from the directory `cwd`, no link followed.  On Windows either separator parts the names, and a
+// path may begin with a drive (`C:/`) or a server (`//server/`), which stays what it begins with.
+pub fn absolute_from(p: text, cwd: text, windows: boolean) -> text {
+  full = if windows { p.replace("\\", "/") } else { p };
+  if !full.starts_with("/") && drive(full, windows) == "" {
+    full = "{if windows { cwd.replace("\\", "/") } else { cwd }}/{full}";
+  }
+  root = drive(full, windows);
+  if root != "" { full = full[2..]; }
+  if windows && root == "" && full.starts_with("//") { root = "/"; }
   parts: vector<text> = [];
-  for seg in rest.split('/') {
+  for seg in full.split('/') {
     if seg == "" || seg == "." {
       continue;
     }
@@ -2146,12 +2218,38 @@ pub fn absolute(p: text) -> text {
     }
     parts += [seg];
   }
-  crt::followed_path("{drive}/{join(parts, "/")}")
+  "{root}/{join(parts, "/")}"
+}
+
+// The path `p` that a file in `dir` writes: from there, or from the root where it says so.
+pub fn from_dir(dir: text, p: text) -> text {
+  q = if on_windows() { p.replace("\\", "/") } else { p };
+  if q.starts_with("/") || drive(q, on_windows()) != "" { q } else { "{dir}/{p}" }
+}
+
+// The drive a path begins with (`C:`), "" for none.
+fn drive(p: text, windows: boolean) -> text {
+  if windows && p.size() > 2 && p[1..3] == ":/" { p[..2] } else { "" }
+}
+
+// What tells two files apart: their paths made absolute, and on Windows whatever the case.  Only to compare
+// with, never to show or to open.
+pub fn place(p: text) -> text { place_from(absolute(p), "", on_windows()) }
+
+pub fn place_from(p: text, cwd: text, windows: boolean) -> text {
+  at = absolute_from(p, cwd, windows);
+  if windows { at.to_lowercase() } else { at }
+}
+
+// The directories a list in the environment names, parted as `PATH` is: by a `;` on Windows, where a `:`
+// belongs to a drive.
+pub fn directories(listed: text, windows: boolean) -> vector<text> {
+  [for d in listed.split(if windows { ';' } else { ':' }) if d != "" { d }]
 }
 
 // `#package` (`@FR-F-Package`, `Data::note_package_file`).
 pub fn note_package_file(el: El, file: text) {
-  f = absolute(file);
+  f = place(file);
   if !el.package_files.contains(f) {
     el.package_files += [f];
   }
@@ -2228,11 +2326,11 @@ pub fn shares_internals(el: El, owner: text, user: text) -> boolean {
   if len(el.package_files) == 0 {
     return false;
   }
-  ow = absolute(owner);
+  ow = place(owner);
   if !el.package_files.contains(ow) {
     return false;
   }
-  us = absolute(user);
+  us = place(user);
   here = dir_of(ow);
   place = dir_of(us);
   if ow == us || here == "" || place == "" {
@@ -2545,6 +2643,13 @@ pub fn import_name(el: El, lib: integer, into: integer, name: text, bind: text, 
     bind_import(el, "n_{bind}", into, found_fn, public, over_stub: over_stub);
   }
   true
+}
+
+// The type the qualifier of `Name.Variant` or `Name::Variant` names: one in scope, else on the
+// body sweep one this file's importer declares (`@FR-F-Surface`).
+pub fn qualifier_def(el: El, name: text) -> integer {
+  d = def_nr(el, name);
+  if d < 0 && el.header_sweep == 2 { bind_importer_type(el, name, el.source) } else { d }
 }
 
 // `lib::Name` (`Parser::parse_var`'s `source`): the definition `member` of the library `name`
@@ -2959,6 +3064,34 @@ pub fn attribute(name: text, tp: ir::TypeT) -> ir::Attribute {
 // How many store types a bundle's schema holds.
 pub fn type_count(b: ir::Bundle) -> integer {
   len(b.types)
+}
+
+// The store type of that name, or -1: a type that has it comes first, wherever it stands.  A `vector<T>`
+// relaid by id keeps its old name too (`rename_type` adds the new one): it answers the `array<T>` it became.
+pub fn type_named(b: const ir::Bundle, name: text) -> integer {
+  for t in b.types {
+    if t.name == name {
+      return t#index;
+    }
+  }
+  // `rename_type` keeps the old name: a `sorted<…>` laid out as `ordered<…>` is still found by it.
+  if name.starts_with("sorted<") {
+    on = "ordered<{name[7..]}";
+    for t in b.types {
+      if t.name == on && (t.parts[0] ?? ir::PtBase) is PtOrdered {
+        return t#index;
+      }
+    }
+  }
+  if name.starts_with("vector<") {
+    an = "array<{name[7..]}";
+    for t in b.types {
+      if t.name == an && (t.parts[0] ?? ir::PtBase) is PtArray {
+        return t#index;
+      }
+    }
+  }
+  -1
 }
 
 // How many definitions the standard library owns at the start of `b` (source 0, before the

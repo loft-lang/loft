@@ -1,0 +1,113 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What a developer asks of a run from outside the program: `--dev-soft-halt` tells of every fault the run goes on
+// past, at its place, and ends it with 1 (@FR-E-Report); `LOFT_MAX_LOOKAHEAD` says how much of an iterator a
+// `match` may pull (@FR-P-IterBound).  Both are of the run, so a test of the program itself cannot hold them.
+//
+// @falsified-at: 2ac7a8935, on loft in loft
+// CHANNEL: the lines `soft-halt: … at <file>:<line>`, the exit code, and what the program printed.
+// WITNESS: an interpreted program told of its overflow only, and of a shift in the compiler's own source; the
+//          bound of a million held whatever was asked.
+// HOLDS: what the program prints, with the switch and without it.
+// @ARGS: --lib lib/process/src
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+fn scratch(name: text, src: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-softly-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  _ = file("{d}/{name}.loft").write(src);
+  d
+}
+
+fn gone(d: text) {
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+// The faults a run told of: each line as `<what> at <line>` (the interpreter of the Rust names the column too, and
+// an overflow has no place).
+fn faults(err: text) -> vector<text> {
+  told: vector<text> = [];
+  for l in err.split('\n') {
+    if !l.starts_with("soft-halt: ") { continue; }
+    at = l.find(".loft:");
+    if at == null {
+      told += [l[11..]];
+    } else {
+      place = l[at! + 6..];
+      told += ["{l[11..l.find(" at ") ?? 11]} at {place[..place.find(":") ?? size(place)]}"];
+    }
+  }
+  told
+}
+
+const FAULTS = "fn leaf(z: integer) -> integer? {{ 7 / z }}\nfn main() {{\n  z = 0;\n  v = [1, 2];\n  t = \"hello\";\n  a = 10 / z;\n  b = leaf(z);\n  e = v[5];\n  g = v[-10];\n  c = t[100];\n  m = 9223372036854775807;\n  o = m + v[0];\n  h = 9 % z;\n  println(\"{{a ?? -1}} {{b ?? -1}} {{e ?? -1}} {{g ?? -1}} {{c ?? 'q'}} {{h ?? -1}} {{o}}\");\n}}\n";
+
+fn test_a_run_tells_of_each_fault_it_goes_on_past() {
+  d = scratch("p", FAULTS);
+  for how in ["--interpret", "--native"] {
+    c: process::Command = "{process::path(beside())} --no-warnings {process::flag(how)} --dev-soft-halt {process::path("{d}/p.loft")}";
+    r = c.run(timeout: 120000);
+    assert(r.code == 1 && r.stdout == "-1 -1 -1 -1 q -1 null\n", "{how}: {r.code} {r.stdout}{r.stderr}");
+    assert(faults(r.stderr) == [
+      "divide by zero at 6", "divide by zero at 1", "index 5 out of bounds for length 2 at 8", "negative index -10 at 9",
+      "index 100 out of bounds for length 5 at 10", "integer overflow: 9223372036854775807 + 1", "divide by zero at 13"
+    ], "{how}: {r.stderr}");
+    q: process::Command = "{process::path(beside())} --no-warnings {process::flag(how)} {process::path("{d}/p.loft")}";
+    r = q.run(timeout: 120000);
+    assert(r.code == 0 && r.stdout == "-1 -1 -1 -1 q -1 null\n" && !r.stderr.contains("soft-halt"), "{how}, not asked: {r.code} {r.stdout}{r.stderr}");
+  }
+  gone(d);
+}
+
+const CALLS = "fn leaf(z: integer) -> integer? {{\n  return 7 / z;\n}}\nfn inc(a: integer?) -> integer? {{\n  a + 1\n}}\nfn callee(z: integer) -> integer? {{\n  w = z * 2;\n  println(\"w={{w}}\");\n  return 5 / w;\n}}\nfn main() {{\n  z = 0;\n  a = 10 / z;\n  b = leaf(z);\n  k = inc(30 / z);\n  c = callee(z);\n  println(\"{{a ?? -1}} {{b ?? -1}} {{k ?? -1}} {{c ?? -1}}\");\n}}\n";
+
+// The line is the fault's own (loft#2111): in a function put in place of its call, in a `return`, in an argument.
+fn test_a_fault_in_a_call_has_its_own_line() {
+  d = scratch("c", CALLS);
+  for how in ["--interpret", "--native"] {
+    c: process::Command = "{process::path(beside())} --no-warnings {process::flag(how)} --dev-soft-halt {process::path("{d}/c.loft")}";
+    r = c.run(timeout: 120000);
+    assert(r.code == 1 && r.stdout == "w=0\n-1 -1 -1 -1\n", "{how}: {r.code} {r.stdout}{r.stderr}");
+    assert(faults(r.stderr) == ["divide by zero at 14", "divide by zero at 2", "divide by zero at 16", "divide by zero at 10"], "{how}: {r.stderr}");
+  }
+  gone(d);
+}
+
+// A test that went on past a fault failed; without the switch it passes.
+fn test_a_test_that_goes_on_past_a_fault_fails() {
+  d = scratch("t", "fn test_a() {{ z = 0; a = 7 / z; assert(a == null, \"x\"); }}\n");
+  c: process::Command = "{process::path(beside())} --no-warnings --dev-soft-halt --tests {process::path("{d}/t.loft")}";
+  r = c.run(timeout: 60000);
+  assert(r.code == 1 && r.stdout.contains("runtime error") && faults(r.stderr) == ["divide by zero at 1"], "{r.code} {r.stdout}{r.stderr}");
+  q: process::Command = "{process::path(beside())} --no-warnings --tests {process::path("{d}/t.loft")}";
+  r = q.run(timeout: 60000);
+  assert(r.code == 0, "{r.code} {r.stdout}{r.stderr}");
+  gone(d);
+}
+
+// Ten, no bound, and a word that is no number, which leaves the million; last again as nothing was asked, for
+// what the first run kept must not answer for it.
+fn test_a_match_pulls_no_more_of_an_iterator_than_it_may() {
+  d = scratch("m", "fn nat() -> iterator<integer> {{ for i in 0..100 {{ yield i; }} }}\nfn main() {{\n  r = match nat() {{ [a, b, ..rest] => a + b + len(rest), _ => -1 }};\n  println(\"{{r}}\");\n}}\n");
+  for how in ["--interpret", "--native"] {
+    for most in ["LOFT_MAX_LOOKAHEAD=10", "LOFT_MAX_LOOKAHEAD=0", "LOFT_MAX_LOOKAHEAD=x", "LOFT_TIMEOUT=120"] {
+      c: process::Command = "env {most} {process::path(beside())} --no-warnings {process::flag(how)} {process::path("{d}/m.loft")}";
+      r = c.run(timeout: 120000);
+      if most.ends_with("=10") {
+        assert(r.code == 1 && r.stdout == "" && r.stderr.contains("read more than 10 elements (max_lookahead)"), "{how} {most}: {r.code} {r.stdout}{r.stderr}");
+      } else {
+        assert(r.code == 0 && r.stdout == "99\n", "{how} {most}: {r.code} {r.stdout}{r.stderr}");
+      }
+    }
+  }
+  gone(d);
+}

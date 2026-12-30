@@ -62,16 +62,42 @@ fn inline_literal_work_ref(rhs: ir::Node, f: ir::Function, database: integer) ->
   -1
 }
 
-// The last operator that is not a line marker, or null.
-fn tail_op(ops: vector<ir::Node>) -> ir::Node? {
+// The operator that answers the value of `ops`: the last, before the releases of what the block bound
+// (`{ c = w[i]; d = c; d }` copies `d` out and releases it behind the copy); null where none does.
+fn answered_op(b: ir::Bundle, ops: vector<ir::Node>) -> ir::Node? {
   k = len(ops) - 1;
   while k >= 0 {
-    if !(scope_fn::is_line(ops[k]!)) {
+    if !scope_fn::is_line(ops[k]!) && !is_release(b, ops[k]!) {
       return ops[k]!;
     }
     k -= 1;
   }
   null
+}
+
+fn is_release(b: ir::Bundle, n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr } => own::def_name(b, def_nr).starts_with("OpFree"),
+    _ => false
+  }
+}
+
+// Is every value `v` can answer the store of one of `buffers`, or absent?
+pub fn answers_only(b: ir::Bundle, v: ir::Node, buffers: vector<integer>) -> boolean {
+  match scope_fn::unspan(v) {
+    NdVar { n: x } => buffers.contains(x),
+    NdNull => true,
+    NdCall { def_nr, args } => len(args) == 0 && own::def_name(b, def_nr) == "OpNullRefSentinel",
+    NdIf { t: a, f: e } => answers_only(b, a, buffers) && answers_only(b, e, buffers),
+    NdBlock { block } => tail_answers_only(b, block[0].operators, buffers),
+    NdInsert { items } => tail_answers_only(b, items, buffers),
+    _ => false
+  }
+}
+
+fn tail_answers_only(b: ir::Bundle, ops: vector<ir::Node>, buffers: vector<integer>) -> boolean {
+  last = answered_op(b, ops);
+  last != null && answers_only(b, last!, buffers)
 }
 
 // Every construction work-ref a right-hand side
@@ -90,14 +116,20 @@ pub fn adopted_work_refs(b: ir::Bundle, rhs: ir::Node, f: ir::Function, database
       if w >= 0 {
         out += [w];
       } else {
-        last = tail_op(block[0].operators);
+        last = answered_op(b, block[0].operators);
         if last != null {
           adopted_work_refs(b, last!, f, database, out);
+          // The subject of a `??` or a `!` is read once into a temp the block then answers, and a
+          // temp that frees nothing hands on what it was bound to (loft#3208).
+          subject = handed_on_subject(block[0], last!, f);
+          if subject != null {
+            adopted_work_refs(b, subject!, f, database, out);
+          }
         }
       }
     },
     NdInsert { items } => {
-      last = tail_op(items);
+      last = answered_op(b, items);
       if last != null {
         adopted_work_refs(b, last!, f, database, out);
       }
@@ -110,6 +142,30 @@ pub fn adopted_work_refs(b: ir::Bundle, rhs: ir::Node, f: ir::Function, database
     },
     _ => {}
   }
+}
+
+// May `v` answer the local `t`, itself or in an arm?
+fn answers_temp(v: ir::Node, t: integer) -> boolean {
+  match scope_fn::unspan(v) {
+    NdVar { n: x } => x == t,
+    NdIf { t: a, f: e } => answers_temp(a, t) || answers_temp(e, t),
+    _ => false
+  }
+}
+
+// The subject of the `??` or `!` block `bl`, where its answer `last` may be the temp that holds it
+// and that temp releases nothing.
+fn handed_on_subject(bl: ir::Block, last: ir::Node, f: ir::Function) -> ir::Node? {
+  if bl.name != "ncc" && bl.name != "ncr" {
+    return null;
+  }
+  for o in bl.operators {
+    match scope_fn::unspan(o) {
+      NdSet { var: t, inner: subject } => if scope_fn::is_skip_free(f, t) && answers_temp(last, t) { return subject; },
+      _ => {}
+    }
+  }
+  null
 }
 
 // The closure-build facts of one body, read only
@@ -1890,7 +1946,7 @@ fn build_set(b: ir::Bundle, set_dbref: integer, f: ir::Function, idx: integer, v
   adopted_work_refs(b, rhs, f, scope_fn::def_nr(b, "OpDatabase"), minted);
   // A buffer reset behind a bind that took its store (`@FR-H-Move`) holds nothing: the local is
   // that store's one name (loft#3239).
-  moved = scope_inline_returns::moved_join_holders(rhs, f);
+  moved = scope_inline_returns::moved_join_holders(b, rhs, f);
   bufs = [for m in minted if !scope_fn::has(moved, m) { m }];
   if len(bufs) == 0 {
     list_remove(w.minted, v);
@@ -2040,7 +2096,7 @@ fn join_arm_stores(b: ir::Bundle, rhs: ir::Node, f: ir::Function) -> vector<inte
   }
   // A `??` whose value the bind took whole (`@FR-H-Move`) is no join: its temps were reset behind
   // the bind, and the destination owns whichever store ran (loft#3239).
-  moved = scope_inline_returns::moved_join_holders(rhs, f);
+  moved = scope_inline_returns::moved_join_holders(b, rhs, f);
   for a in out {
     if !scope_fn::has(moved, a) { return out; }
   }

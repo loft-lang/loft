@@ -1,0 +1,62 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I90 — which bash runs a script (`lil_bash`).  On Windows the bare name is the launcher of WSL, which with no
+// Linux installed ends as a script that failed would.  The directories are handed in, so what is found there is
+// asked on every system.
+//
+// CHANNEL: the path that is found.
+// @falsified-at: 2f3eedcd9 — `loft maintain-registry` started the bare name.
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src
+use lil_bash;
+use crt;
+use process;
+
+fn tree(files: vector<text>) -> text {
+  d = "{(temp_dir() ?? ".").replace("\\", "/")}/loft-bash-{now()}-{ticks()}";
+  for f in files {
+    _ = mkdir_all("{d}/{f}".dir());
+    _ = file("{d}/{f}").write("");
+  }
+  d
+}
+
+fn clear(d: text) {
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+fn test_the_bash_beside_git_is_found_and_never_the_one_on_the_search_path() {
+  for g in ["Git/cmd", "Git/bin", "Git/mingw64/bin"] {
+    d = tree(["System32/bash.exe", "Git/bin/bash.exe", "{g}/git.exe"]);
+    found = lil_bash::of_git(["{d}/System32", "{d}/{g}"], []);
+    assert(found == "{d}/Git/bin/bash.exe", "git.exe in {g}: {found}");
+    // A search path spells its directories as Windows does.
+    if crt::windows() {
+      found = lil_bash::of_git(["{d}/{g}".replace("/", "\\")], []);
+      assert(found == "{d}/Git/bin/bash.exe", "the same, spelled as Windows does: {found}");
+    }
+    clear(d);
+  }
+}
+
+fn test_a_git_with_no_bash_above_it_is_passed_over() {
+  d = tree(["System32/bash.exe", "shims/git.exe", "Program Files/Git/bin/bash.exe"]);
+  search = ["{d}/System32", "{d}/shims"];
+  assert(lil_bash::of_git(search, ["{d}/none", "{d}/Program Files"]) == "{d}/Program Files/Git/bin/bash.exe", "where programs are installed");
+  assert(lil_bash::of_git(search, ["{d}/none", ""]) == "", "and nowhere else");
+  clear(d);
+}
+
+fn test_a_script_is_run() {
+  if crt::windows() {
+    assert(lil_bash::program() == "bash" || is_file(lil_bash::program()), lil_bash::program());
+  } else {
+    assert(lil_bash::program() == "bash", "left to the search path");
+  }
+  c: process::Command = "x";
+  c.argv = [lil_bash::program(), "-c", "a=(1 2 3); echo ${{#a[@]}}"];
+  c.refused = "";
+  r = c.run(timeout: 60000);
+  assert(r.stdout == "3\n", "{r}");
+}

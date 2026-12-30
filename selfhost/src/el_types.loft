@@ -388,7 +388,7 @@ fn check_type_qual_visibility(e: el::El, lib_source: integer, lib: text, name: t
   if d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN {
     return;
   }
-  if el::exported(e, lib_source, name) >= 0 && !e.name_only.contains(d) {
+  if el::exported(e, lib_source, name) >= 0 {
     return;
   }
   spelling = "`{lib}::{name}`";
@@ -1185,7 +1185,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
           names: vector<ir::NameRef> = [];
           for k in keys {
             if starts_with(k, "-") {
-              el::refuse(e, "a descending hash key");
+              el::diag_error(e, at, "Structure doesn't support descending fields");
               return null;
             }
             el::queue_key_check(e, at, sub, k, name, false);
@@ -1346,10 +1346,15 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         e.source = lib_src;
         qual = el::add_def(e, member, el::pos_at(e, at + 1), el::DT_UNKNOWN);
         e.source = saved_src;
+        if qual >= 0 { e.qualified += [el::QualifiedStub { d: qual, by: name, at: el::pos_at(e, el::past_node(e, n)) }]; }
       }
       if member != "" && el::use_exists(e, name) && (qual < 0 || (!e.first_pass && el::def(e, qual).def_type == el::DT_UNKNOWN)) {
-        el::refuse(e, "a qualified type the library does not declare before its use");
-        return null;
+        // (Told once for each name, however often it is written.)
+        if qual < 0 || !e.speculative.contains(qual) {
+          el::error_past(e, el::past_node(e, n), "Undefined type {name}::{member} — `{name}` declares no type `{member}`");
+          if qual >= 0 { e.speculative += [qual]; }
+        }
+        return ir::TyUnknown { n: 0 };
       }
       // loft#1848 — `lib::Type` reaches only what `use lib::*` would (`qualified_refusal`).
       if member != "" && el::use_exists(e, name) && !e.first_pass {
@@ -1496,6 +1501,10 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         }
       }
       if member == "" && (name == "hash" || name == "sorted" || name == "index" || name == "spatial" || name == "trie") && (len(args) > 1 || (len(args) == 1 && len(keys) == 0)) {
+        return ir::TyUnknown { n: 0 };
+      }
+      if len(args) > 0 && len(keys) == 0 && member == "" && assoc == "" && limit == null && len(dl) == 0 {
+        el::mistake(e, at, "Subtype only allowed on structures");
         return ir::TyUnknown { n: 0 };
       }
       if (member != "" && qual < 0) || len(args) > 0 || len(keys) > 0 || len(dl) > 0 || limit != null || assoc != "" {

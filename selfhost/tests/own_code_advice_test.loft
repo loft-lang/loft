@@ -1,0 +1,42 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I61 — what loft advises is about the code of the one who runs it: the same lines are warned about in the
+// program, and not in a library it uses, whose user can change nothing there.
+//
+// CHANNEL: what `--check` says, by the name of each advice.
+// WITNESS: the program that holds the lines itself is told every one of them.
+// @falsified-at: 975ed5515 — with the program's file given twice, the library's half reports them all.
+// @ARGS: --lib lib/process/src
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+const CODE = "pub struct Rec {{ a: integer, b: integer, t: text, items: vector<integer>, sub: Sub }}\npub struct Sub {{ n: integer }}\npub struct Nul {{ v: integer? }}\npub fn never(n: integer) -> integer {{ x = n; 3 }}\npub fn dead(n: integer) -> integer {{ y = 1; y = n; y }}\npub fn lost(r: Rec) {{ s = r.sub; s.n = 4; }}\npub fn omitted() -> Rec {{ Rec {{ a: 1 }} }}\npub fn unused(n: integer, m: integer) -> integer {{ n }}\npub fn nulls(n: Nul) -> integer {{ n.v }}\npub fn walks(v: vector<integer>) -> integer {{ i = 0; while i < 10 {{ i += 1; }} i }}\npub fn grown(r: Rec) -> text {{ t = \"\"; for i in 0..3 {{ t = t + \"a\"; }} t }}\n";
+
+fn told(d: text, program: text) -> text {
+  c: process::Command = "{process::path(beside())} --check --errors=compact --lib {process::path("{d}/lib")} {process::path("{d}/{program}")}";
+  r = c.run(timeout: 60000);
+  "{r.stdout}{r.stderr}"
+}
+
+fn test_advice_is_for_the_programs_own_code() {
+  d = "{temp_dir() ?? "."}/loft-own-code-{now()}-{ticks()}";
+  _ = mkdir_all("{d}/lib/dep/src");
+  _ = file("{d}/lib/dep/loft.toml").write("[package]\nname = \"dep\"\nversion = \"0.1.0\"\n");
+  _ = file("{d}/lib/dep/src/dep.loft").write(CODE);
+  _ = file("{d}/own.loft").write("{CODE}fn main() {{ println(\"{{never(1)}}\"); }}\n");
+  _ = file("{d}/uses.loft").write("use dep;\nfn main() {{ println(\"{{dep::never(1)}}\"); }}\n");
+  own = told(d, "own.loft");
+  for a in ["never-read", "dead-assignment", "lost-write", "omitted-field-zero"] { assert(own.contains("[{a}]"), "`{a}` is said of the program's own code: {own}"); }
+  assert(!own.contains("Error"), own);
+  uses = told(d, "uses.loft");
+  assert(uses == "ok\n", "nothing is said of the library's: {uses}");
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+}

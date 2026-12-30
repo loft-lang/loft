@@ -262,7 +262,7 @@ pub fn exit_program(code: i64) -> ! {
     // The test ledger is written before the process ends: Windows' `std::process::exit` runs
     // no C `atexit` handler, which is where it is written otherwise.
     crate::ledger::flush();
-    let _ = std::io::stdout().flush();
+    crate::host_print::finish_stdout();
     let _ = std::io::stderr().flush();
     // A status is one byte by contract (`@FR-F-Exit`, @C208), as a shell sees `exit 300`: Windows keeps all 32
     // bits of a process status, so the byte is taken here, where both backends end, rather

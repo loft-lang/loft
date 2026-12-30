@@ -1013,6 +1013,22 @@ impl Parser {
                     }
                 }
             }
+            // `@FR-L-Enum` — a variant's name stands for one variant of its enum (loft#3447).
+            if self.data.def(d_nr).attr_names.contains_key(&value_name) && self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "Duplicate variant `{value_name}` in enum `{}`",
+                    self.data.def(d_nr).name()
+                );
+                if self.lexer.has_token("{") {
+                    self.skip_object_body();
+                }
+                if !self.lexer.has_token(",") || self.lexer.peek_token("}") {
+                    break;
+                }
+                continue;
+            }
             let v_nr = if self.first_pass {
                 // A forward reference may already have left a stub under this name:
                 // `Circle{ r: 2 }` written ABOVE `enum Shape { Circle { r: integer } }`
@@ -2324,6 +2340,10 @@ impl Parser {
             let saved_expected = declared
                 .as_ref()
                 .map(|want| std::mem::replace(&mut self.expected, want.clone()));
+            // `@FR-N-Decl` — a constant is its value, so `const A = ;` declares nothing (loft#3448).
+            if self.first_pass && self.operand_absent() {
+                diagnostic!(self.lexer, Level::Error, "Expected a value after `=`");
+            }
             let mut tp = self.expression(&mut val);
             if let Some(saved) = saved_expected {
                 self.expected = saved;
