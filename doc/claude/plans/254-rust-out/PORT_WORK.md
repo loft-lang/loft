@@ -476,6 +476,7 @@ Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's o
 | 18 | A refusal of the sandbox was told again for each designated caller and once more at column 1, and a raw write without its cure | `selfhost/tests/sandbox_check_test.loft` |
 | 19 | `St { items: [] }` and `St { items: 3 }` of a generic `St<T>` with nothing else that names `T` were accepted, and the statement did nothing | `selfhost/tests/said/wrong_programs.txt` |
 | 20 | In a generic function `q.n += x`, with `q: Bag<T>`, `n: integer` and `x: T`: the Rust judges it for each type the function is used with, the port refuses it, as both refuse `q.n = q.n + x` and `s += x` | measured; open, which of the two is the rule is not decided |
+| 21 | `fn g(n: &N) -> M { inner(n.mm) }`, where `inner(m: &M) -> &M` only answers its link: the Rust says that `n` has `&` but is never modified, the port takes every hand-over to a `&` parameter for a change and accepts it (`el_amp_advice.loft`, `body_modifies_any`).  What the callee writes must be known first, also of a function that is read later | measured, ten forms: four differ |
 
 **Done when** each has a cell with the expected message, or a test in `selfhost/tests/`, that both
 compilers pass.  Rows 6 to 8 stand in files of the package tool, where `cloud-no-rust` works too: claim
@@ -808,6 +809,12 @@ written by hand in `src-ledger-judged.tsv`; `probes/src_tests.py --ledger` makes
   directory and a `--path` that are not there, and the switch of each warning (`selfhost/tests/cli_outcomes_test.loft`).  Left: `--native`
   does not count the values that wait in nested calls for the frame cap, where the C compiler lays out its
   own frame.
+  The switches: 496 of the Rust's `LOFT_*` names stand in no source of the port.  About half put a cure or an
+  improvement off ([QUESTIONS.md](QUESTIONS.md), 33); nearly all others trace or count inside the Rust's own
+  passes and leave with them; `LOFT_MAX_OPS` is in no build but one with debug assertions.  One is promised
+  to a reader and still owed: `LOFT_HOSTED_VERIFY`, which the libraries' CI runs (it comes with compiled
+  libraries under an interpreted program, Part 5, 3).  And
+  `switch-ab.yml` and `miri.yml` set switches of the Rust alone: they go when it goes.
 
 Then bring the counts and the "not ported" sentences of [README.md](README.md) in line with it, and likewise
 the rows of [test-ledger-tests.tsv](test-ledger-tests.tsv) that are not closed.  `loft --check` and reading
