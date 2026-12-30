@@ -17,9 +17,27 @@ fn same_place_op(e: el::El, da: integer, db: integer) -> boolean {
     || (na == "OpVectorRef" && nb == "OpVectorRefNullable") || (na == "OpVectorRefNullable" && nb == "OpVectorRef")
 }
 
+// The holder a place is read in behind a test (`if <tag test> { holder } else { null }`: a variant's
+// record, a present optional record); any other node is its own.
+fn held_behind_test(e: el::El, n: ir::Node) -> ir::Node {
+  u = el_ir::unspan(n);
+  match u {
+    NdIf { t, f } => {
+      no_t = calls_sentinel(e, t);
+      no_f = calls_sentinel(e, f);
+      if no_f && !no_t { held_behind_test(e, t) } else if no_t && !no_f { held_behind_test(e, f) } else { u }
+    },
+    _ => u
+  }
+}
+
+fn calls_sentinel(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) { NdCall { def_nr, args } => len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel", _ => false }
+}
+
 pub fn same_place_node(e: el::El, a: ir::Node, b: ir::Node) -> boolean {
-  ua = el_ir::unspan(a);
-  ub = el_ir::unspan(b);
+  ua = held_behind_test(e, a);
+  ub = held_behind_test(e, b);
   match ua {
     NdVar { n: va } => match ub { NdVar { n: vb } => va == vb, _ => false },
     NdInt { n: ia } => match ub { NdInt { n: ib } => ia == ib, _ => false },
@@ -39,6 +57,105 @@ pub fn same_place_node(e: el::El, a: ir::Node, b: ir::Node) -> boolean {
     },
     _ => ua == ub
   }
+}
+
+// One step of a place: a field, an element by a constant index or by a variable, a member of a
+// tuple.  An element by any other index is a step this statement cannot name.
+const BY_FIELD = 0;
+const BY_CONST = 1;
+const BY_VAR = 2;
+const BY_MEMBER = 3;
+const BY_CAPTURE = 4;
+const UNNAMED = 5;
+
+struct Step { kind: integer, n: integer }
+// The variable a place is rooted at (-1: `n` is no place) and the steps walked from there.
+struct Loose { root: integer, steps: vector<Step> }
+
+// port: fn loose_place
+fn loose_place(e: el::El, n: ir::Node) -> Loose {
+  match held_behind_test(e, n) {
+    NdVar { n: v } => { return Loose { root: v, steps: [] }; },
+    NdTupleGet { var, idx } => { return Loose { root: var, steps: [Step { kind: BY_MEMBER, n: idx }] }; },
+    // (A member deeper in the tuple is read through a work variable: `{ w = t.0; w.1 }`.)
+    NdBlock { block } => {
+      ops = block[0].operators;
+      if len(ops) == 2 {
+        held = match ops[0]! { NdSet { var: sv } => sv, _ => -1 };
+        leaf = match ops[1]! { NdTupleGet { var: rv, idx: ri } => if rv == held { ri } else { -1 }, _ => -1 };
+        if leaf >= 0 {
+          outer = match ops[0]! { NdSet { inner: from } => loose_place(e, from), _ => Loose { root: -1, steps: [] } };
+          if outer.root >= 0 {
+            outer.steps += [Step { kind: BY_MEMBER, n: leaf }];
+            return outer;
+          }
+        }
+      }
+    },
+    NdCall { def_nr, args } => {
+      name = el::def(e, def_nr).name;
+      at = if name == "OpGetField" || name == "OpGetDbRef" || name == "OpVectorRef" || name == "OpVectorRefNullable" { 1 } else if name == "OpGetVector" || name == "OpGetVectorNullable" { 2 } else { -1 };
+      if at > 0 && len(args) > at {
+        fixed = name == "OpGetField" || name == "OpGetDbRef";
+        step = match el_ir::unspan(args[at]!) {
+          NdInt { n: c } => Step { kind: if name == "OpGetField" { BY_FIELD } else if fixed { BY_CAPTURE } else { BY_CONST }, n: c },
+          NdVar { n: i } => Step { kind: if fixed { UNNAMED } else { BY_VAR }, n: i },
+          _ => Step { kind: UNNAMED, n: 0 }
+        };
+        if !fixed || step.kind != UNNAMED {
+          found = loose_place(e, args[0]!);
+          if found.root >= 0 {
+            found.steps += [step];
+            return found;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  Loose { root: -1, steps: [] }
+}
+
+fn elem_step(s: const Step) -> boolean {
+  s.kind == BY_CONST || s.kind == BY_VAR || s.kind == UNNAMED
+}
+
+// May the two steps name one place?
+fn compatible(a: const Step, b: const Step) -> boolean {
+  if elem_step(a) && elem_step(b) {
+    a.kind != BY_CONST || b.kind != BY_CONST || a.n == b.n
+  } else {
+    a.kind == b.kind && a.n == b.n
+  }
+}
+
+// Does `n` read what may be `place` through steps that do not name it exactly: an element by another
+// index?  (`reads_destination_by_another_name`)
+pub fn reads_as_other(e: el::El, n: ir::Node, place: ir::Node) -> boolean {
+  dest = loose_place(e, place);
+  dest.root >= 0 && reads_beside(e, n, dest)
+}
+
+fn reads_beside(e: el::El, n: ir::Node, dest: const Loose) -> boolean {
+  at = loose_place(e, n);
+  if at.root == dest.root && len(at.steps) == len(dest.steps) {
+    apart = 0;
+    exact = true;
+    for s in at.steps {
+      d = dest.steps[s#index]!;
+      if !compatible(s, d) { apart += 1; }
+      if s.kind == UNNAMED || s.kind != d.kind || s.n != d.n { exact = false; }
+    }
+    if apart == 0 && !exact {
+      return true;
+    }
+  }
+  for c in el_ir::children(n) {
+    if reads_beside(e, c, dest) {
+      return true;
+    }
+  }
+  false
 }
 
 pub fn contains_place_node(e: el::El, n: ir::Node, target: ir::Node) -> boolean {

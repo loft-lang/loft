@@ -1867,8 +1867,7 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
     value(l, b, args[1]!, KInt);
     tp = literal(l, args[2]!);
     ctp = types::content_of(b.types, tp);
-    if ctp == null || (b.types[ctp!]?.linked ?? false) {
-      // A repeat of a linked element is refused as the C backend refuses it.
+    if ctp == null {
       refuse(l, "a repeat of an element type the interpreter does not carry");
     } else {
       emit(l, AppendCopy, KRef, ctp!, 0);

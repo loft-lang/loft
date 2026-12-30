@@ -55,6 +55,7 @@ use el_ex_tuple;
 use opt_length;
 use scope_fn;
 use el_ex_slot;
+use opt_vr_disturb;
 
 // `Parser::parse_object`'s in-place arm, a struct literal bound to a local that owns its store:
 // the local nulled and given a record of the struct's store type, each written field set in
@@ -2689,10 +2690,17 @@ fn nearest_root_field_off(e: el::El, place: ir::Node, root: integer) -> integer 
       if len(args) > 0 && (starts_with(nm, "OpGet") || nm == "OpVectorRef" || nm == "OpRefFromChildRec") {
         return nearest_root_field_off(e, args[0]!, root);
       }
-      -1
+      walked_root_field(e, place)
     },
+    NdBlock { block: _ } => walked_root_field(e, place),
     _ => -1
   }
+}
+
+// `nearest_root_field_off` for the part of a place behind a `!` or a `-> &T` call.
+fn walked_root_field(e: el::El, place: ir::Node) -> integer {
+  near = opt_vr_disturb::projection_place(e.b, place).near;
+  if near == opt_vr_disturb::ANY { -1 } else { near }
 }
 
 fn literal_place_read(e: el::El, vars: el_vars::Vars, value: ir::Node, root: integer, place: ir::Node) -> boolean {

@@ -2515,7 +2515,9 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   // (A fill runs no loop and mints no `_comp_N`; nor does a constant empty range, which
   // `try_const_unroll_comprehension` builds as the empty vector before the loop is made.)
   comp_slot_tp = if apart { el_types::with_deps(el_types::element_value_type(e, in_t), el_types::deps(b.tp)) } else if made_tup { comp_tuple_slot_type(in_t, b.tp) } else if text_el || made_vec { b.tp } else { rec_t };
-  comp = if fill_count >= 0 || (ranged && rw != null && rw!.empty) { -1 } else { el_vars::create_unique(vars, "comp", comp_slot_tp) };
+  // (Integers only, and never where the value reads what it is written to.)
+  const_empty = ranged && rw != null && rw!.empty && in_t is TyInteger && !reads_dest;
+  comp = if fill_count >= 0 || const_empty { -1 } else { el_vars::create_unique(vars, "comp", comp_slot_tp) };
   r = rows!;
   had_store = v >= 0 && !append && len(el_types::deps(el_vars::tp(vars, v))) > 0;
   pre_db = -1;
@@ -2758,7 +2760,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     return ex(ir::NdInsert { items: items }, if as_value && v >= 0 { ir::TyVector { inner: elem_tp, dep: el_types::deps(el_vars::tp(vars, v)) } } else { ir::TyVoid });
   }
   // `try_const_unroll_comprehension`: a constant empty range builds the empty vector, no loop.
-  if ranged && rw!.empty {
+  if const_empty {
     return ex(ir::NdInsert { items: items }, if as_value && v >= 0 { ir::TyVector { inner: elem_tp, dep: el_types::deps(el_vars::tp(vars, v)) } } else { ir::TyVoid });
   }
   // (A field's build keeps a range start of more than one statement as a group of its own,

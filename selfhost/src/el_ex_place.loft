@@ -2611,17 +2611,12 @@ fn builds_into_element(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: inte
   }
 }
 
+// Is `place` a part of a variable's record: a chain of field and element reads, through a `!` and
+// a call that answers a place?
 fn projection_place_chain(e: el::El, place: ir::Node) -> boolean {
   match el_ir::unspan(place) {
     NdVar { n: _ } => false,
-    NdCall { def_nr, args } => {
-      nm = el::def(e, def_nr).name;
-      if !(nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpGetRecord") || len(args) == 0 {
-        return false;
-      }
-      el_ir::unspan(args[0]!) is NdVar || projection_place_chain(e, args[0]!)
-    },
-    _ => false
+    _ => opt_vr_disturb::projection_place(e.b, place).v >= 0
   }
 }
 
@@ -2759,6 +2754,10 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
       },
       _ => {}
     }
+  }
+  // (…and one inside what a `-> &T` call answers, at the variable that call answers a place of.)
+  if aroot < 0 && !e.first_pass {
+    aroot = opt_vr_disturb::projection_place(e.b, place).v;
   }
   // `@FR-H-RefSet`: a `reference<T>` field (`h.r`, the pointer read `OpGetDbRef(<owner>,
   // <pos>)`) is RE-POINTED by a literal: the record built apart in its own `__ref_p2_N` — its
@@ -2999,6 +2998,12 @@ pub fn has_keyed_field(e: el::El, d: integer) -> boolean {
 // `reads_destination_by_another_name`'s alias half: an item of `items` names a local that views
 // `rec` (or what `rec` views) and whose type can hold the field's vector or its record element.
 pub fn alias_reads(e: el::El, vars: el_vars::Vars, rec: integer, inner: ir::TypeT, items: vector<integer>) -> boolean {
+  held = aliases_of(e, vars, rec, inner);
+  len(held) > 0 && len([for it in items if names_one_of(e, vars, it, held) { 1 }]) > 0
+}
+
+// The locals that view `rec`, or what `rec` views, and whose type can hold a vector of `inner`.
+pub fn aliases_of(e: el::El, vars: el_vars::Vars, rec: integer, inner: ir::TypeT) -> vector<integer> {
   base = [rec] + viewed_by(vars, rec);
   // Through the deps of every bind a local had on this pass (`views_of_any_bind`): a call
   // rebind clears the type's list, and a path that skips the rebind still reaches this write
@@ -3021,15 +3026,7 @@ pub fn alias_reads(e: el::El, vars: el_vars::Vars, rec: integer, inner: ir::Type
       held += [a];
     }
   }
-  if len(held) == 0 {
-    return false;
-  }
-  for it in items {
-    if names_one_of(e, vars, it, held) {
-      return true;
-    }
-  }
-  false
+  held
 }
 
 pub fn names_one_of(e: el::El, vars: el_vars::Vars, n: integer, vs: vector<integer>) -> boolean {
@@ -3621,7 +3618,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // loft#1196 — a comprehension appended to the vector it reads is not built in place.  (The first
   // pass reads every one of them into it, self-reading or not.)
   if (vt is TyVector || linked_vec) && bin == "+" && e.p.nodes[rhs] is SComprehension {
-    own_build = !e.first_pass && ((vars.captured.contains(v) && el_ex_append::calls_value(e, vars, rhs)) || el_ex_assign_link::reads_linked_place(e, vars, v, rhs) || (vars.vec_links.contains(v) && starts_with(el_vars::label(vars, v), "__vplace_") && el_ex_bind::runs_a_call(e, rhs)));
+    own_build = !e.first_pass && ((vars.captured.contains(v) && el_ex_append::calls_value(e, vars, rhs)) || el_ex_assign_link::reads_linked_place(e, vars, v, rhs) || el_ex_assign_link::reads_answered_place(e, vars, v, rhs));
     if !own_build {
       el_vars::drop_use(vars, v);
       cinner = match vt { TyVector { inner: ci } => ci, TyRefVar { inner: lvi } => match el_types::base(lvi) { TyVector { inner: ci } => ci, _ => ir::TyUnknown { n: 0 } }, _ => ir::TyUnknown { n: 0 } };

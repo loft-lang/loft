@@ -688,10 +688,10 @@ fn holds_op(e: el::El, n: ir::Node, name: text) -> boolean {
 }
 
 // `Parser::writes_in_bulk`: does `op` fill the list `place` past its group's other members?  A copy
-// moves the records in bulk; a `[for …]` makes each in the list and files it in no other member.
+// moves the records in bulk, `[x; n]` repeats `x` in bulk; a `[for …]` makes each in the list and files it in no other member.
 fn writes_in_bulk(e: el::El, op: ir::Node, place: ir::Node) -> boolean {
   match el_ir::unspan(op) {
-    NdCall { args } => (calls(e, el_ir::unspan(op), "OpAppendVector") || calls(e, el_ir::unspan(op), "OpReplaceVector")) && len(args) == 3 && el_place_node::same_place_node(e, args[0]!, place),
+    NdCall { args } => (calls(e, el_ir::unspan(op), "OpAppendVector") || calls(e, el_ir::unspan(op), "OpReplaceVector") || calls(e, el_ir::unspan(op), "OpAppendCopy")) && len(args) == 3 && el_place_node::same_place_node(e, args[0]!, place),
     NdLoop { block } => holds_op(e, ir::NdLoop { block }, "OpNewRecord") && el_place_node::contains_place_node(e, ir::NdLoop { block }, place),
     _ => false
   }
@@ -729,8 +729,12 @@ pub fn reindexed(e: el::El, vars: el_vars::Vars, place: ir::Node, x: Ex) -> Ex {
   items: vector<ir::Node> = match x.code { NdInsert { items: xi } => xi, _ => [x.code] };
   wrote = false;
   reset_at = -1;
+  // (A list written through a `&` link is named by the link or by the record that holds it.)
+  named = [place] + [for h in holders(e, vars, place) { h.place }];
   for it in items {
-    wrote = wrote || writes_in_bulk(e, it, place);
+    for p in named {
+      wrote = wrote || writes_in_bulk(e, it, p);
+    }
     if holds_op(e, it, "OpIndexGroup") {
       return x;
     }
@@ -849,11 +853,11 @@ fn clear_member(e: el::El, field: ir::Node, content: integer) -> vector<ir::Node
 // a member of one, linked element records released, the length reset.
 pub fn clear_vector_at(e: el::El, vars: el_vars::Vars, place: ir::Node, vec_tp: ir::TypeT) -> vector<ir::Node> {
   uplace = el_ir::unspan(place);
-  if !(uplace is NdVar) {
-    hs = holders(e, vars, uplace);
-    if len(hs) > 0 {
-      return by_holder(e, hs, |h| { clear_at(e, h) });
-    }
+  // (A name bound from a field, a link or an opened list, is cleared through the record that field
+  // lies in.)
+  hs = if e.first_pass { [] } else { holders(e, vars, uplace) };
+  if len(hs) > 0 {
+    return by_holder(e, hs, |h| { clear_at(e, h) });
   }
   vbase = el_types::base(match vec_tp { TyRefVar { inner } => inner, _ => vec_tp });
   elem_tp = match vbase { TyVector { inner } => inner, _ => ir::TyVoid };
@@ -863,10 +867,6 @@ pub fn clear_vector_at(e: el::El, vars: el_vars::Vars, place: ir::Node, vec_tp: 
   } else {
     [el::cl(e, "OpClearVector", [uplace])]
   };
-  // A binding of a grouped field empties the field's group.
-  if uplace is NdVar && grouped(e, vars, uplace) {
-    return sibling_resets(e, vars, uplace) + own;
-  }
   own
 }
 

@@ -265,11 +265,30 @@ pub fn reads_linked_place(e: el::El, vars: el_vars::Vars, v: integer, rhs: integ
   false
 }
 
+// Is `v` the `__vplace_N` a list that a `-> &T` call answers is written through, and may `rhs` read
+// that list (`value_may_read_vector_place`)?  It does where it names what the call was given; where the
+// place is known to view nothing, any call in it may.
+pub fn reads_answered_place(e: el::El, vars: el_vars::Vars, v: integer, rhs: integer) -> boolean {
+  if !starts_with(el_vars::label(vars, v), "__vplace_") {
+    return false;
+  }
+  views = el_types::deps(el_vars::tp(vars, v));
+  if len(views) == 0 {
+    return el_ex_bind::runs_a_call(e, rhs);
+  }
+  for d in views {
+    if el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, d)) {
+      return true;
+    }
+  }
+  false
+}
+
 pub fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refvar_vec: boolean, vec_link: boolean, rhs: integer) -> Ex? {
   reads_vec_place = reads_linked_place(e, vars, v, rhs);
   // (The first pass builds a literal that reads the place through it as well: its own buffer is
   // the second pass's.)
-  if e.p.nodes[rhs] is SVecLit && (!reads_vec_place || (e.first_pass && is_refvar_vec)) && !(starts_with(el_vars::label(vars, v), "__vplace_") && el_ex_bind::runs_a_call(e, rhs)) {
+  if e.p.nodes[rhs] is SVecLit && (!reads_vec_place || (e.first_pass && is_refvar_vec)) && !reads_answered_place(e, vars, v, rhs) {
     el_vars::drop_use(vars, v);
     app = el_ex_literal::vector_append(e, vars, v, rhs);
     if e.first_pass {
