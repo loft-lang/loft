@@ -615,6 +615,47 @@ pub fn fill_field(e: el::El, vars: el_vars::Vars, place: ir::Node, base: ir::Nod
   match ops[0] ?? own { NdIf { cond: _, t: _, f: _ } => ops[0]!, _ => own }
 }
 
+// `Parser::keyed_field_replace` (loft#1159): the records of the list `src` replace what the keyed field
+// `place` held, each filed by its key.  The source is read before the clear: only a local that owns its
+// list is read where it stands, any other is copied first (`@FR-H-CopySelf`).  Null where the
+// field's record is not known.
+pub fn replaced_by_list(e: el::El, vars: el_vars::Vars, place: ir::Node, src: ir::Node, inner: ir::TypeT) -> Ex? {
+  clears = group_clear(e, vars, place);
+  stage: vector<ir::Node> = [];
+  from = src;
+  owned = match el_ir::unspan(src) { NdVar { n: sv } => len(el_types::deps(el_vars::tp(vars, sv))) == 0, _ => false };
+  if !owned {
+    row = el_ex_vector::append_row(e, inner);
+    held = el_vars::create_unique(vars, "_kfill_rhs", ir::TyVector { inner: inner, dep: [] });
+    stage = [el_ir::v_set(held, ir::NdNull), el::cl(e, "OpAppendVector", [ir::NdVar { n: held }, src, ir::NdInt { n: row }])];
+    from = ir::NdVar { n: held };
+  }
+  fill = el_ex_place::keyed_fill_op(e, vars, place, from);
+  if fill == null {
+    return null;
+  }
+  ex(ir::NdInsert { items: stage + clears + [fill!] }, ir::TyVoid)
+}
+
+// A literal built apart, `built`, filed in the keyed field `place`: `=` replaces what it held
+// (`vars.keyed_stage_len` says the clear is made), `+=` adds to it.
+pub fn filed_apart(e: el::El, vars: el_vars::Vars, place: ir::Node, built: ir::Node, inner: ir::TypeT, replaces: boolean) -> Ex {
+  if replaces {
+    whole = replaced_by_list(e, vars, place, built, inner);
+    if whole != null {
+      vars.keyed_stage_len = -1;
+      return whole!;
+    }
+  } else {
+    fill = el_ex_place::keyed_fill_op(e, vars, place, built);
+    if fill != null {
+      return ex(fill!, ir::TyVoid);
+    }
+  }
+  el::refuse(e, "a literal built apart for a keyed field of a record that is not known");
+  ex(ir::NdNull, ir::TyVoid)
+}
+
 // `Parser::keyed_sibling_view_resets`: every other member of the group forgets its records.
 pub fn sibling_resets(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> vector<ir::Node> {
   by_holder(e, holders(e, vars, coll), |h| {
@@ -631,6 +672,89 @@ pub fn sibling_fills(e: el::El, vars: el_vars::Vars, coll: ir::Node) -> vector<i
   by_holder(e, holders(e, vars, coll), |h| {
     [for m in members(e, h) if m.off != h.off { el::cl(e, "OpIndexGroup", [h.place, el_ex_object::keyed_field_at(h.place, m.off, m.content), ir::NdInt { n: m.content }, ir::NdInt { n: h.tp }, ir::NdInt { n: field_at(e, h.tp, h.off) }]) }]
   })
+}
+
+// Is an operation of the name `name` in `n`, at any depth?
+fn holds_op(e: el::El, n: ir::Node, name: text) -> boolean {
+  if calls(e, el_ir::unspan(n), name) {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if holds_op(e, c, name) {
+      return true;
+    }
+  }
+  false
+}
+
+// `Parser::writes_in_bulk`: does `op` fill the list `place` past its group's other members?  A copy
+// moves the records in bulk, `[x; n]` repeats `x` in bulk; a `[for …]` makes each in the list and files it in no other member.
+pub fn writes_in_bulk(e: el::El, op: ir::Node, place: ir::Node) -> boolean {
+  match el_ir::unspan(op) {
+    NdCall { args } => (calls(e, el_ir::unspan(op), "OpAppendVector") || calls(e, el_ir::unspan(op), "OpReplaceVector") || calls(e, el_ir::unspan(op), "OpAppendCopy")) && len(args) == 3 && el_place_node::same_place_node(e, args[0]!, place),
+    NdLoop { block } => holds_op(e, ir::NdLoop { block }, "OpNewRecord") && el_place_node::contains_place_node(e, ir::NdLoop { block }, place),
+    _ => false
+  }
+}
+
+// `Parser::files_in_group`: is a record made in a member of the group of `h` under `n`?
+// `OpFinishRecord` files it in every keyed member at once.
+fn files_in_group(e: el::El, n: ir::Node, h: Holder) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { args } => if len(args) == 4 && calls(e, el_ir::unspan(n), "OpFinishRecord") && el_place_node::same_place_node(e, args[0]!, h.base) {
+      made_in = match el_ir::unspan(args[3]!) { NdInt { n: mf } => mf, _ => -1 };
+      for m in members(e, h) {
+        if field_at(e, h.tp, m.off) == made_in {
+          return true;
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if files_in_group(e, c, h) {
+      return true;
+    }
+  }
+  false
+}
+
+// `Parser::group_reindex_after_vector_write`: `x`, which wrote the list `place`, with what the other
+// members of its group are owed (`@FR-Col-Group`).  A write in bulk files nothing: they are filled from
+// the whole list.  They are reset first where the write did not, or filed a record since it did.
+pub fn reindexed(e: el::El, vars: el_vars::Vars, place: ir::Node, x: Ex) -> Ex {
+  if e.first_pass || !grouped(e, vars, place) {
+    return x;
+  }
+  items: vector<ir::Node> = match x.code { NdInsert { items: xi } => xi, _ => [x.code] };
+  wrote = false;
+  reset_at = -1;
+  // (A list written through a `&` link is named by the link or by the record that holds it.)
+  named = [place] + [for h in holders(e, vars, place) { h.place }];
+  for it in items {
+    for p in named {
+      wrote = wrote || writes_in_bulk(e, it, p);
+    }
+    if holds_op(e, it, "OpIndexGroup") {
+      return x;
+    }
+    if holds_op(e, it, "OpClearKeyed") {
+      reset_at = it#index;
+    }
+  }
+  if !wrote {
+    return x;
+  }
+  owed = reset_at < 0;
+  if !owed {
+    for h in holders(e, vars, place) {
+      for it2 in items[reset_at..] {
+        owed = owed || files_in_group(e, it2, h);
+      }
+    }
+  }
+  resets: vector<ir::Node> = if owed { sibling_resets(e, vars, place) } else { [] };
+  ex(ir::NdInsert { items: items + resets + sibling_fills(e, vars, place) }, x.tp)
 }
 
 // Is a member at one of the offsets `before` in the group of the field of `tp` at `off`?
@@ -729,11 +853,11 @@ fn clear_member(e: el::El, field: ir::Node, content: integer) -> vector<ir::Node
 // a member of one, linked element records released, the length reset.
 pub fn clear_vector_at(e: el::El, vars: el_vars::Vars, place: ir::Node, vec_tp: ir::TypeT) -> vector<ir::Node> {
   uplace = el_ir::unspan(place);
-  if !(uplace is NdVar) {
-    hs = holders(e, vars, uplace);
-    if len(hs) > 0 {
-      return by_holder(e, hs, |h| { clear_at(e, h) });
-    }
+  // (A name bound from a field, a link or an opened list, is cleared through the record that field
+  // lies in.)
+  hs = if e.first_pass { [] } else { holders(e, vars, uplace) };
+  if len(hs) > 0 {
+    return by_holder(e, hs, |h| { clear_at(e, h) });
   }
   vbase = el_types::base(match vec_tp { TyRefVar { inner } => inner, _ => vec_tp });
   elem_tp = match vbase { TyVector { inner } => inner, _ => ir::TyVoid };
@@ -743,10 +867,6 @@ pub fn clear_vector_at(e: el::El, vars: el_vars::Vars, place: ir::Node, vec_tp: 
   } else {
     [el::cl(e, "OpClearVector", [uplace])]
   };
-  // A binding of a grouped field empties the field's group.
-  if uplace is NdVar && grouped(e, vars, uplace) {
-    return sibling_resets(e, vars, uplace) + own;
-  }
   own
 }
 

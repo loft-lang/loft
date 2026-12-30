@@ -58,6 +58,7 @@ use el_compare;
 use el_ex_tuple;
 use el_ex_call;
 use el_ex_slot;
+use el_ex_deliver;
 
 // The binary-operator site of `Parser::parse_operators` for a builtin comparison or arithmetic:
 // `a > b` resolves as `b < a` and `a >= b` as `b <= a` (the operands swapped, in that order);
@@ -697,7 +698,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     }
     return coalesce_jump(e, vars, x, d);
   }
-  vars.coalesce_is_bind = is_bind_coalesce;
+  vars.coalesce_is_bind = is_bind_coalesce || (e.first_pass && vars.bind_rhs && (coalesce_ends(e, vars.expect_node, l) || coalesce_ends(e, vars.copy_into, l)));
   vars.coalesce_past = el::past_node(e, r);
   cw = el_ex_null::coalesce_with(e, vars, x, d);
   if warned_diag >= 0 && warned_diag < len(e.diags.entries) {
@@ -834,6 +835,38 @@ fn default_is_owned(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   }
 }
 
+// Does an arm of the branch `n` end in a `??` whose left side is `l`?
+fn arm_ends_in_coalesce(e: el::El, n: integer, l: integer) -> boolean {
+  if n < 0 {
+    return false;
+  }
+  match e.p.nodes[n] {
+    SIf { then, other } => coalesce_ends(e, then, l) || coalesce_ends(e, other ?? -1, l),
+    SMatch { arms } => {
+      for a in arms {
+        if match e.p.nodes[a] { SArm { body } => coalesce_ends(e, body ?? -1, l), _ => false } {
+          return true;
+        }
+      }
+      false
+    },
+    SParen { e: inner } => arm_ends_in_coalesce(e, inner ?? -1, l),
+    _ => false
+  }
+}
+
+fn coalesce_ends(e: el::El, n: integer, l: integer) -> boolean {
+  if n < 0 {
+    return false;
+  }
+  match e.p.nodes[n] {
+    SBin { op, l: left } => op == "??" && left == l,
+    SBlock => coalesce_ends(e, el_ex_deliver::tail_syntax(e, n), l),
+    SParen { e: inner } => coalesce_ends(e, inner ?? -1, l),
+    _ => arm_ends_in_coalesce(e, n, l)
+  }
+}
+
 // The first pass's "ncc" block over an owned subject held in `held`: the holder is marked an owned
 // join where the default is owned too, so a bind of it takes the store on this pass as on the
 // second (`bind_moves_owned_join`), and a function returning that local names it as its buffer.
@@ -846,7 +879,8 @@ fn owned_join_ahead(e: el::El, vars: el_vars::Vars, held: integer, d: Ex, tp: ir
     _ => default_is_owned(e, vars, d.code)
   };
   el_vars::set_owned_join(vars, held, fresh);
-  // (No bind takes it: a tail or a `return` names the holder itself, by the join's own type.)
+  // (No bind takes it: a tail or a `return` names the holder itself, by the join's own type.  A
+  // bind takes what an arm of its `if` hands it too, `arm_join_temps`.)
   if !vars.coalesce_is_bind {
     return ir::NdNull;
   }

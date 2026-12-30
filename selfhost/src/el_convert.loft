@@ -885,6 +885,19 @@ pub fn narrowing_store(src: ir::TypeT, dst: ir::TypeT) -> boolean {
   narrowing_int(src, dst) || store_narrows(src, dst)
 }
 
+// `@FR-I-Narrow` at an item of a list whose element is the narrow integer `slot`: one that may not
+// fit is the program's error, said here.  A fallback, a constant that fits and the guard of a `u32`
+// are answers of their own.
+pub fn refuse_narrow_item(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, slot: ir::TypeT) {
+  if e.first_pass || slot is TyOptional || !narrowing_store(el_types::base(src), slot) {
+    return;
+  }
+  if value_fits(e, vars, code, slot) || discharge_guarded(code) || width32_store(e, code, src, slot) != null || into_u32_with_default(e, code, slot) != null || guard_discharge(e, vars, code, slot) != null {
+    return;
+  }
+  _ = report_narrowing_if_applicable(e, vars, code, src, slot);
+}
+
 // `Parser::can_convert` or `converts_implicitly` for the values a call passes: one of the
 // standard library's implicit `OpConv…` conversions takes `src` to `should` (`integer` into
 // `float`, a plain enum into its `enumerate`, …).

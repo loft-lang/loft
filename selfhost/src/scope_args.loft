@@ -1005,13 +1005,20 @@ pub fn is_null_init_preamble(ops: vector<ir::Node>, f: ir::Function) -> boolean 
   if k < 2 {
     return false;
   }
+  owns = false;
   for op in ops[0..k - 1] {
     match op {
-      NdSet { var, inner } => if !(inner is NdNull) || !is_heap_owned(scope_fn::tp(f, var)) { return false; },
+      NdSet { var, inner } => {
+        blank = inner is NdNull || match inner { NdText { s } => s == "", _ => false };
+        if !blank {
+          return false;
+        }
+        owns = owns || (inner is NdNull && is_heap_owned(scope_fn::tp(f, var)));
+      },
       _ => { return false; }
     }
   }
-  true
+  owns
 }
 
 // The guarded mint `Parser::null_local_slot` emits for
@@ -2289,7 +2296,7 @@ fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f
   if is_a56 {
     for op in items[0..k - 1] {
       match op {
-        NdSet { var } => {
+        NdSet { var, inner } => if inner is NdNull && is_heap_owned(scope_fn::tp(f, var)) {
           scope_scan::set_scope_of(s, var, s.scope);
           mark_lift_handoff(s, var, arg_idx, copied_arg, moved_arg);
         },

@@ -86,6 +86,8 @@ The two are therefore separate rows, in a fixed order:
 Stage P's Own parts may read declarations only.  Stage F's may read P's conclusions, and never F's.
 So a build runs *own P, solve P, rewrite, own F, solve F, write*, and nothing goes back.
 
+This is not true as it stands: stage P's Own parts do read conclusions (§ Answers, claim 2, with the change it needs).
+
 While bodies are still being parsed, functions that call each other read each other by
 declaration, as @PLN251's group rule already says ([design.md](../251-front-end-in-strata/design.md)
 § The group rule).  This design adds nothing to that stage.
@@ -208,6 +210,84 @@ a result: send the case.
 | 14 | no program needs a copy for its answer | one run of the suite with all switches of § Inlining set at once; afterwards the copying rules' own cells | that program is a defect of its own, cured before the copy across files goes |
 
 Claims 1, 2 and 9 come first: they are read and counted, and nothing has to be built for them.
+
+## Answers: claims 1, 2 and 9
+
+**1 holds for 29 of the 32 facts, and 2 falls.**  9 is counted.  Claim 1 was read from the source; no term
+was built.
+
+### Claim 1: the facts as terms
+
+| Form | Facts | What to know |
+|---|---|---|
+| own body only (8) | `compound`, `reassigns_ref`, `frame_records`, `handed_on`, `fills_buffer`, `host_answers`, `late_text`, `tuple_reads` | `handed_on` is a relation per callee already.  `tuple_reads` leaves out the functions a plan over the whole program twins (`apart_value::plan`): that exception hangs on callers.  `late_text` is what a parser pass did, not a reading of the body |
+| `or` (11) | `swaps`, `whole_ref`, `removes`, `disturbs`, `keeps_closure`, `hands_on`, `held_by`, `walk_effects`, `vector_writes`, `return_places`, `c_refuses` | see the bounds and the texts below |
+| `and` (9) | `sub_rule_pure`, `appends_only`, `forwards_foreign`, `writes_buffer`, `keeps_offered`, `buffer_complete`, `buffer_exits`, `returns_non_sentinel`, `rebind_safe` | on a circle the first two answer yes today and the others no |
+| join (1) | `return_class` | a term over exits, a callee's borrow replaced by the caller's argument; whether its join gives one answer in every order is not checked |
+| text of a chain (1) | `par_write` | the first chain found is the refusal's words: a rule must choose one |
+| **no term (2)** | `dead_at`, `stored_pairs` | below |
+
+`@params` is an `or`, solved today by strongly connected groups (`ParamWalk`).  `@returns` is the return class
+and a delivery read off the declaration.  `@swept` is the declaration as the first sweep left it.
+
+- **`dead_at` breaks the claim.**  It walks the callee's body with the solved `disturbs` and `removes` as input, and
+  compares that walk with one without the parameter.  It can be had in a later stratum, by the file's own walk.
+- **`stored_pairs` probably does too.**  Each round walks the whole body again with the callees' pairs, and what a
+  pair adds is carried on to later calls.  Its own part would be a function from pairs to pairs.
+- **A promise does not always start at "holds".**  Seven promises answer "no" on a circle today.  Starting them
+  at "holds" is a gain, and it changes C: each fact has to state its start.
+- **Bounds.**  `vector_writes`, `return_places`, `forwards_foreign`, `buffer_complete` and `rebind_safe` stop
+  after a number of calls.  The bound counts from the asker, and a placed callee starts it again, so a chain longer
+  than the bound can answer otherwise alone than in a whole build (read, not run).  A term needs no bound, but for
+  `return_places` and `walk_effects`, whose places can grow without end on a recursion.
+- **Two answers depend on the order today.**  `callee_returns_non_sentinel` and `callee_appends_only` keep what
+  they concluded about a function while a circle through it was still open.  Two probes of the second gave
+  the same answers in both orders.  In `disturbs`, the cause that is met first stays, unless one is a reshape.
+  `c_refuses` picks the least text among the callees answered so far.  The solver cures the first two; the
+  other two need a rule that does not ask who came first.
+
+### Claim 2: stage P's own parts do need conclusions
+
+Counted over 686 suite programs (every sixth), front end only: questions asked about another function while
+a body was being parsed, each once per program, asker and callee.
+
+| Asked | Questions | Changes the body |
+|---|---|---|
+| the borrows of the callee's return (`call_dependencies`) | 13643 | yes |
+| the return class | 283 | yes |
+| `par_write`, `compound` | 76, 83 | a refusal only |
+| the parameters written, rebound, linked | 46 | yes |
+| `forwards_foreign`, `buffer_exits` | 36, 31 | yes |
+| `return_places` | 26 | yes |
+| `handed_on`, `frame_records` | 2, 2 | yes |
+
+The sites are the ones that carry a trace, so this is a lower bound; `forwards_foreign` and `buffer_exits`
+can be counted twice, as two traces see them.  `sub_rule_pure` was asked only after the walks.  Seven questions, six of `par_write` and one of
+`return_places`, met a function whose own walk had not ended.
+
+**The smallest change to the design** is one stage before P, for these answers, under the group rule of
+@PLN251: a function outside the asker's circle answers with its conclusion, one inside it with its declaration.
+They stay closed answers in the header, and the list of asked answers rebuilds a file when one moves.  Within a
+circle nothing is taken from a conclusion, so nothing can support itself.  The price: an edit that moves
+such an answer parses the files that asked again, callees first, instead of once.  Between the stages the facts
+have an order too: `dead_at` comes after `disturbs` and `removes`.
+
+### Claim 9: the sites
+
+With `code` and `variables` private, and their two public readers with them, the library crate has **2672
+sites**.  About 490, in 239 functions, read another function's body: 273 of the 1703 direct ones, 215 of the 969
+through `code()` and `variables()`.  The rest is a function's own body, or a pass that visits every body in turn.
+
+The split was made by following callee numbers through the names of variables.  Of 40 sites drawn at random from
+the direct "own" ones, all 40 were right.  Of the direct 273, 29 only ask whether there is a body and 21 are
+templates and defaults.  `src/main.rs` is not counted.
+
+### A template as source text
+
+A body's names mean what they mean in its own file.  Read as the user's own text, `helper(x)` finds the
+user's `helper` where both files have one, and says nothing; a private function or constant, or a name
+the file took with `use`, is not found at all.  So the text needs its file's scope beside it: its `use` lines and the
+declarations of the private names it mentions.  Not probed.
 
 ## The order of building, if it holds
 

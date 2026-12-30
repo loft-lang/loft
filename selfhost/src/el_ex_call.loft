@@ -195,10 +195,11 @@ pub fn omitted_argument(e: el::El, vars: el_vars::Vars, callee: integer, nr: int
   if el_ir::is_null(dv) && pt is TyOptional {
     return ex(ir::NdNull, pt);
   }
-  el_held_args::hold(e, vars, callee, dv, given, types, r);
+  // (An argument an earlier default filled is one the later ones read, and is held as any is.)
   for r_nr in len(r.seen)..len(given) {
     r.seen += [given[r_nr]!];
   }
+  el_held_args::hold(e, vars, callee, dv, given, types, r);
   // (A `null` handed over is read there as the null of its parameter's type: the default uses it as a
   // value, where no parameter gives a bare null its type.)
   for n_nr in 0..len(r.seen) {
@@ -585,8 +586,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   for wa in def.attributes {
     nwb = if wa.work_buffer { nwb + 1 } else { 0 };
   }
-  // What a caller read before the callee's body sees: its declared parameters.
-  declared = if el_walk::walks_later(e, d) { per_file::declared_count(e.placed, d) } else { null };
+  // What a caller read before the callee's body sees: its declared parameters.  So does a first
+  // pass that calls a placed file's default (`el_definitions::reserve_late_return_buffers`).
+  placed_default = e.first_pass && ir::def_label(def).contains("___dflt_") && per_file::is_placed_bodied(e.placed, d);
+  declared = if placed_default || el_walk::walks_later(e, d) { per_file::declared_count(e.placed, d) } else { null };
   arity = (len(def.attributes) - nwb).min(declared ?? len(def.attributes));
   n = if arity < len(given) { len(given) } else { arity };
   // loft#850: arity and unknown-function diagnostics keep the method's receiver visible.

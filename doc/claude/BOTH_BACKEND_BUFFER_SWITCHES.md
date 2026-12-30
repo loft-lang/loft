@@ -76,6 +76,15 @@ a `vector<T>?` function raw again: a view into a store the frame frees before th
 at the tail, with two or more child records, in its own store again where an earlier `return`
 answered through the buffer: that store leaks once per call (`calls/F-Ret/3072-…`).
 
+**`LOFT_NO_BLOCK_TAIL_DELIVERY=1`** (`@FR-F-Ret`, parse time, BOTH backends) answers a list that may
+be absent raw again where it stands in a block of its own at the tail (`{ { …; v } }`): the block's
+local keeps its store and one list leaks per call (`calls/F-Ret/a-list-that-may-be-absent-…`).
+
+**`LOFT_NO_DEFAULT_AWAITS_BUFFER=1`** (`@FR-F-Ret`, parse time, BOTH backends) lets the function a
+default became grow its buffer out of a local that may not be renamed (`{ v = if c { [7] } else
+{ [8] }; v }`): the bind drops the caller's list for the arm's, one leaked per construction
+(`calls/F-Default-Field/a-list-fields-default-…`).
+
 **`LOFT_NO_APPENDED_RECORD_BUFFER=1`** (`@FR-O-Buffer`, parse time, BOTH backends) reads two
 elements written into a list of a record local as a second value of that local again: answered from
 an arm of the tail's `if`, the record is copied and the local's own leaks once per call
@@ -477,6 +486,10 @@ so the next pass builds in a freed one.  By default such a local counts as rebou
 (`amp_rebound_locals`), as one handed to a `&` parameter that writes it does, and the call makes a
 record of its own on each pass.  Guard: the suite cell
 `rules/binding/B-Ref-Write/3426-a-record-replaced-through-a-link-in-a-loop-is-released-once.loft`.
+
+**`LOFT_NO_GROUP_RESET_AFTER_FILING=1`** (`@FR-Col-Group`, parse time, BOTH backends) re-indexes a
+group after a list written in parts (`b.v = [x] + more`) without emptying its other members again: the
+record the first part filed is in the hash twice.
 
 **`LOFT_NO_CHOICE_RETURN_COPY=1`** (`@FR-O-Complete`, `@FR-H-Read`, default-ON, generic instantiation,
 BOTH backends) hands up a generic's list local as it stands where a choice made in a loop, or beside

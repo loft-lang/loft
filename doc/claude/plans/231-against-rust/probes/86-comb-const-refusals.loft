@@ -4,7 +4,7 @@
 // @EXPECT_ERROR: Cannot pass the elements of const parameter 'db' to `map`'s callback
 // @EXPECT_ERROR: Cannot pass the elements of const parameter 'db' to `filter`'s callback
 // @EXPECT_ERROR: Cannot pass the elements of const parameter 'db' to `reduce`'s callback
-// @EXPECT_ERROR: collection of a struct type that holds a capturing closure is not supported
+// @EXPECT_ERROR: stores a closure with captures
 // @EXPECT_ERROR: cannot call `.map` on sorted<E[k]>? because it is NULLABLE
 struct E {
   k: text,
