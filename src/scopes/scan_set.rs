@@ -332,6 +332,30 @@ impl Scopes<'_> {
         Some(Value::Insert(out))
     }
 
+    /// `@FR-H-Move` — does the store of lift `t`, which an arm of `v`'s value hands up, move into
+    /// `v`?  The one answer the arm lifts ([`Scopes::lift_join_arm_tails`]) and the bind
+    /// ([`Scopes::scan_set`]) read: `v` then releases it plainly, and elsewhere `v`'s frees decline
+    /// where it names the lift ([`Scopes::note_lift_viewers`]).
+    pub(super) fn lift_moves_into(&self, v: u16, t: u16, function: &Function, data: &Data) -> bool {
+        self.owns_what_moves_in(v, function, data) && is_movable_lift(t, function, data)
+    }
+
+    /// The binding's half of [`Scopes::lift_moves_into`]: a record that no owner witness and no
+    /// closure capture holds, with no hook anywhere.  A witness or a capture keeps a release of
+    /// its own that a move would double, and `v`'s release runs its own type's hook, which is not
+    /// the lift record's.  `LOFT_NO_LIFT_VIEW_MOVE=1` answers no.
+    fn owns_what_moves_in(&self, v: u16, function: &Function, data: &Data) -> bool {
+        !crate::keys::env_set("LOFT_NO_LIFT_VIEW_MOVE")
+            && !self.owner_witness.contains_key(&v)
+            && !function.is_captured(v)
+            // @FR-O-Proxy asks free — `v` releases what moves in: a borrower or an
+            // @FR-O-Override binding releases nothing, and the lift would leak.
+            && function.tp(v).depend().is_empty()
+            && !function.is_skip_free(v)
+            && matches!(function.tp(v).base(), Type::Reference(_, _))
+            && !data.type_owns_droppable_anywhere(function.tp(v))
+    }
+
     /// `@FR-H-FreeTwice` — `v` names the store of a `__lift_N` its value handed it on some
     /// path (a hoisted arm block, or an arm the lift copied for a binding assigned elsewhere
     /// too), which the lift releases: record the lifts in `lift_viewers`, so `v`'s own frees
@@ -2074,19 +2098,8 @@ impl Scopes<'_> {
         // (a rebind's displaced free, the scope end) instead of declining where it names the
         // lift.  Only a lift an arm's TAIL names (the lift, or a projection of it): a lift the
         // value merely reads (`np(mk(0))`, whose answer is a store of its own) is not `d`'s, and
-        // moved it would leak.  Only where no hook is anywhere: `d`'s release runs its own
-        // type's hook, which is not the lift record's.  A witnessed, captured or borrowing `d`
-        // keeps the view.  `LOFT_NO_LIFT_VIEW_MOVE=1`.
-        if !crate::keys::env_set("LOFT_NO_LIFT_VIEW_MOVE")
-            && !self.owner_witness.contains_key(&v)
-            && !function.is_captured(v)
-            // @FR-O-Proxy asks free — `d` releases what moves in: a borrower or an
-            // @FR-O-Override binding releases nothing, and the lift would leak.
-            && function.tp(v).depend().is_empty()
-            && !function.is_skip_free(v)
-            && matches!(function.tp(v).base(), Type::Reference(_, _))
-            && !data.type_owns_droppable_anywhere(function.tp(v))
-        {
+        // moved it would leak.
+        if self.owns_what_moves_in(v, function, data) {
             // A lift made for the arm's own call (`ident(V { … })`) is hoisted by nobody, and `v`
             // names its store on that path all the same.
             for t in branch_tail_vars(&scanned) {
@@ -2095,10 +2108,8 @@ impl Scopes<'_> {
                 }
             }
             viewed.retain(|&t| {
-                let moves = function.is_lift_temp(t)
-                    && arm_tail_names_store_of(&scanned, t, data)
-                    && !data.type_owns_droppable_anywhere(function.tp(t))
-                    && matches!(function.tp(t).base(), Type::Reference(_, _));
+                let moves = is_movable_lift(t, function, data)
+                    && arm_tail_names_store_of(&scanned, t, data);
                 if moves {
                     self.moved_temps.push((ov, t));
                 }
@@ -3294,6 +3305,13 @@ fn reserved_lift_every_arm() -> bool {
 /// `LOFT_NO_LIFT_CALL_VIEW=1` follows projections only.
 fn lifted_view_root(value: &Value, data: &Data) -> Option<u16> {
     crate::use_analysis::projection_root(value, data).or_else(|| call_view_root(value, data))
+}
+
+/// The lift's half of [`Scopes::lift_moves_into`]: a record with no hook anywhere.
+fn is_movable_lift(t: u16, function: &Function, data: &Data) -> bool {
+    function.is_lift_temp(t)
+        && matches!(function.tp(t).base(), Type::Reference(_, _))
+        && !data.type_owns_droppable_anywhere(function.tp(t))
 }
 
 /// Does some arm of `value` END in `t` or a projection of it, so that the binding it is assigned
