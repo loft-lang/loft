@@ -32,7 +32,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Work | Done when |
 |---|---|---|
-| 1, before the rest | [The programs the corpus of the base finds wrong](#the-corpus-of-the-base): 23 of them, in four groups | each passes interpreted and compiled |
+| 1, before the rest | [The programs the corpus of the base finds wrong](#the-corpus-of-the-base): 18 of them, in three groups | each passes interpreted and compiled |
 | 2 | A load by key refuses a record whose stored null needs a calculated default, as the Rust does (`store_load_key` and the others that read a part of a file; `CHANGELOG.md` "A load by key says when it cannot compute a default").  The port loads it | the Rust's test of it passes on both halves of the port |
 | 3 | A struct pattern on a field that may be absent (`match p { P { t: q } => … }` with `t: text?`) is refused by the port and taken by the Rust | a cell, right in both halves |
 | 6 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform): the runs on Windows and macOS that are open there | as that section says |
@@ -58,10 +58,6 @@ The corpus jobs on `integration-ready` name these; the next pull request is cut 
 the current base first, since some may be right by then, and take the groups in this order.  Offer each
 group by itself as soon as it passes: a small offer is joined the same evening.
 
-- **A function that returns a record from a `match` that is a block** is refused ("a function returning a
-  record from something other than a literal: block match"): one cause, five programs.
-  `selfhost/tests/source_name_test.loft`, `slot_check_test.loft`, `type_names_test.loft`,
-  `free_order_test.loft`, `release_order_test.loft`.
 - **Refused or wrong in the suite**, nine programs: `F-Order/items-used-above-their-declaration-tuple-signatures-below`
   ("a call returning a heap value other than a record"), `F-Default-Fit/3242-…` ("the stack holds 8 bytes
   where 40 are popped"), `L-Null-Which/3358-…`, `L-OutOfLine/a-tuple-member-of-a-recursive-type-…`,
