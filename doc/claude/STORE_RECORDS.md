@@ -399,7 +399,10 @@ every later read of that field finds the wiped record
 (`LOFT_RECORDS_NO_REMINT_ENDS_PLACED=1` leaves such a record live).  The same re-mint ends the
 record for every other name that may hold the store `h` alone holds (`@FR-O-Detach`): a binding
 left naming a construction temporary's record, read after the temporary's next `OpDatabase`, reads
-the cleared record (`LOFT_RECORDS_NO_REMINT_ENDS_ALIASES=1` leaves such a name live).  A KEYED
+the cleared record (`LOFT_RECORDS_NO_REMINT_ENDS_ALIASES=1` leaves such a name live).  A
+return's copy source (`__ret_src_N`) that names all the re-minted buffer may hold, with no
+`OpDistinctStore` between them, is a `wrong-end` at the re-mint: the copy after it reads what was
+cleared, also where the buffer names the caller's store (`copy_source_in`).  A KEYED
 local's re-mint clears the whole store it names, since a keyed type has no place mint
 (`Stores::mint_at_place` takes a vector wrapper only).  So a keyed name bound to an INLINE field
 of another record (`x = OpGetField(r, …)`) ends that record: a local's is ended and read after
