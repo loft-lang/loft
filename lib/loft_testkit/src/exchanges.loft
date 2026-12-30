@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @F134 — how many exchanges of stores a program tells of, interpreted and built (`LOFT_TRACE_STORE_SWAP`).  The tests
+// @I74 — how many exchanges of stores a program tells of, interpreted and built (`LOFT_TRACE_STORE_SWAP`).  The tests
 // are `selfhost/tests/store_exchange_test.loft` and `store_rebind_test.loft`.
 
 use process;
