@@ -32,6 +32,12 @@ accepted and stored the bits of the fraction, and `t.0 = ["x"]` put texts in a l
 refused now, as they are for a field: *"expected integer, got float on assignment"*.  Convert the value first.
 A whole number given to a `float` member is converted; it read `0` before (loft#3502).
 
+**A write behind a counting link call is refused where its key moves the list.**  With `fn pick(e: E, i: integer) ->
+&D { e.hits += 1; e.ds[i]! }` and a `grow` that adds to `e.ds`, `pick(e, 0).h[grow(e, 1)] = null` and
+`pick(e, 0).l[grow(e, 0)] = 9` compiled, and the write was lost.  Take the key first: `k = grow(e, 1);`, then
+`pick(e, 0).h[k] = null`.  A read, `pick(e, 0).h[grow(e, 1)]`, answers from the record `pick` found, and a key that
+does not move the list is accepted as before.
+
 **`coll[key] = record` is refused on a hash that shares its records with a list, by every path.**
 `shop.by_id[7] = item` was refused already; `town.shops[0]!.by_id[7] = item`, and a write through a link, were accepted
 and left the list without the record.  Write `by_id += [item]`, which files it in both (loft#3467).
