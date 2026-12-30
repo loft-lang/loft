@@ -82,6 +82,8 @@ group by itself as soon as it passes: a small offer is joined the same evening.
   Interpreted past the limit and compiled with a failing test: `abstract_alias_test`, `env_switches_test`,
   `superseded_lib_test` and `placement_test`; read that failure first, it may be the limit inside the test.  Look
   whether they pull in the umbrella packages, as the eight did.  The limit stays.
+- **A right program is refused**: `return g(mk, n);` before the end of a named function that answers a list.  The Rust
+  runs it; three cells of `H-Drop` with a generic that answers a list show it.
 - **`E-Place/a-read-beside-a-key-that-moves-its-list-has-the-record-as-it-was`**: `test_a_hash` fails, "bound null".
 - **`Col-Group/a-write-to-a-member-of-a-group-works-its-path-out-once`**: refused, "an assignment to a nullable
   place: an element of TyReference given TyNull".  Compiled the same.
