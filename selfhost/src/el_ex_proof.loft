@@ -932,7 +932,7 @@ pub fn variant_proof(e: el::El, test: ir::Node) -> el_vars::Proven? {
 // value the walk yields.  The proof ends where the body writes the variable (`i += 300`), as every
 // proof does.
 pub fn assume_counter(vars: el_vars::Vars, lo: integer?, last: integer?, counter: integer) {
-  if lo != null && last != null && lo! <= last! && counter >= 0 && el_vars::tp(vars, counter) is TyInteger {
+  if lo != null && last != null && lo! <= last! && counter >= 0 && el_types::base(el_vars::tp(vars, counter)) is TyInteger {
     vars.ranges.counters += [el_vars::CounterRange { var: counter, lo: lo!, hi: last! }];
   }
 }

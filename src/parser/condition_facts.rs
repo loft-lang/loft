@@ -441,7 +441,10 @@ impl Parser {
         else {
             return;
         };
-        if lo < end && v != u16::MAX && matches!(self.vars.tp(v), crate::data::Type::Integer(_)) {
+        if lo < end
+            && v != u16::MAX
+            && matches!(self.vars.tp(v).base(), crate::data::Type::Integer(_))
+        {
             self.counter_ranges.push((v, (lo, end - 1)));
         }
     }
