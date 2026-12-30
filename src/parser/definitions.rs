@@ -4333,6 +4333,7 @@ impl Parser {
             }
             let errors_before_body = self.lexer.diagnostics().error_count();
             if let Some(v) = &version {
+                self.version_links_at = Some(*self.lexer.peek_pos());
                 self.lexer.links_ahead(&v.binds);
             }
             self.parse_code();

@@ -1334,6 +1334,8 @@ pub struct Parser {
     pub(crate) instance_origins: crate::fxhash::FxHashMap<u32, (u32, Vec<(u32, Type)>)>,
     /// The definition of the version `parse_function` read last.
     pub(crate) version_read: u32,
+    /// The `{` whose place the links ahead of a version's body bear.
+    pub(crate) version_links_at: Option<crate::lexer::Position>,
     /// The versions made, by function and the fields its parameters are handed.
     pub(crate) group_versions: crate::fxhash::FxHashMap<group_versions::VersionKey, u32>,
     pub(crate) group_version_names: crate::fxhash::FxHashSet<(u16, String)>,
@@ -3080,6 +3082,7 @@ impl Parser {
             group_version: None,
             instance_origins: crate::fxhash::FxHashMap::default(),
             version_read: u32::MAX,
+            version_links_at: None,
             group_versions: crate::fxhash::FxHashMap::default(),
             group_version_names: crate::fxhash::FxHashSet::default(),
             fitted: crate::fxhash::FxHashMap::default(),

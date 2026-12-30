@@ -66,7 +66,12 @@ impl Parser {
     /// Building a type that is not `pub` at all is [`Self::refuse_building_a_name_only_type`]'s.
     pub(crate) fn check_visibility(&mut self, kind: &str, d_nr: u32, f_nr: usize) {
         let trace = crate::env_once!(std::env::var_os("LOFT_TRACE_VISIBILITY").is_some());
-        if self.first_pass || d_nr >= self.data.definitions() {
+        // The link a version of a function starts with names its caller's field: no line of the
+        // file does.
+        if self.first_pass
+            || d_nr >= self.data.definitions()
+            || self.version_links_at == Some(*self.lexer.peek_pos())
+        {
             return;
         }
         let def = self.data.def(d_nr);
