@@ -5986,10 +5986,13 @@ fn a_closure_another_file_puts_in_a_types_fn_field_builds_whole() {
 /// `@FR-F-Package` (@PLN249) — a library file's warnings are said by every build of the program
 /// that uses it, not only by the one that parsed it: a build that places the file's header
 /// parses no line of it and says what the file's own job recorded beside the header
-/// (`headers::write_diagnostics`).  The library is `tests/lib/issue940lib.loft`, whose two
+/// (`headers::write_diagnostics`).  An edit has the file built by a job whose root lies among the
+/// build's own files, and what it says still speaks to the program's author
+/// (`per_file::addressed_entry`), here a program without a `loft.toml`.  The library is `tests/lib/issue940lib.loft`, whose two
 /// shadowed definitions warn once each (`shadowed-by-method`), and `LOFT_NO_CACHE=1` keeps the
 /// whole-program cache from replaying them in place of the placed headers.
 /// @falsified-at e5cf36de05: the first build warns twice, the second not at all.
+/// @falsified-at 912fe28d63: the first two builds warn, the two after the edit do not.
 #[test]
 fn a_placed_library_files_warnings_are_said_by_every_build() {
     let loft = env!("CARGO_BIN_EXE_loft");
@@ -6022,11 +6025,16 @@ fn a_placed_library_files_warnings_are_said_by_every_build() {
     };
     let first = warned();
     let second = warned();
+    let library = dir.join("lib").join("issue940lib.loft");
+    let text = fa::read_to_string(&library).expect("read the library");
+    fa::write(&library, format!("{text}\n// edited\n")).expect("edit the library");
+    let edited = warned();
+    let after = warned();
     let _ = fa::remove_dir_all(&dir);
     assert_eq!(
-        (first, second),
-        (2, 2),
-        "the warnings of the first and second build"
+        (first, second, edited, after),
+        (2, 2, 2, 2),
+        "the warnings of the first and second build, and of the two after an edit"
     );
 }
 

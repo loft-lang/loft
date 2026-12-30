@@ -1218,6 +1218,9 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A library file keeps its warnings after you edit it.**  In a program without a `loft.toml`, the build after an edit of
+a file it imports said none of that file's warnings, and neither did any later `--native` run (loft#3590).
+
 **A program that uses `engine_host` builds as a page.**  `loft --html` refused it and called the
 wasm toolchain incomplete.  `run_local` and `run_client` now run in a page as they do on a native
 seat, with `client_send`, `post` and `http_fetch`; a program that listens is told that a page cannot
