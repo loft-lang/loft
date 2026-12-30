@@ -452,6 +452,26 @@ AT_REST = re.compile(
     r"|sleep|flock|tail|cat|grep|find|du|rust-analyzer|loft-disk-janit|disk_janitor)")
 
 
+def _strip_verbatim(p: str) -> str:
+    if p.startswith(("\\\\?\\UNC\\", "\\\\?\\unc\\")):
+        return "\\\\" + p[8:]
+    if p.startswith("\\\\?\\"):
+        return p[4:]
+    return p
+
+
+def canon_path(p: str) -> str:
+    """Canonical comparison key for an absolute path across POSIX and Windows (`\\` vs `/`,
+    `\\\\?\\` prefix, 8.3 short names such as `RUNNER~1`, symlinks, and drive/component case).
+    Returns `""` for relative paths, non-path descriptors (`socket:[…]`), and filesystem roots."""
+    raw = _strip_verbatim(p)
+    if not os.path.isabs(raw):
+        return ""
+    resolved = _strip_verbatim(os.path.realpath(raw))
+    norm = os.path.normcase(os.path.normpath(resolved))
+    return norm if os.path.dirname(norm) != norm else ""
+
+
 class Paths:
     """The paths live programs hold (`held`: what they run, work in, have open or mapped, and were
     given) and the places a build or a test works in (`works`).  `known` is False where the system
@@ -473,8 +493,8 @@ class Paths:
                 all_held |= at_work | others
                 if not rests:
                     all_works |= at_work
-        self.held = sorted(p for p in all_held if p.startswith("/") and p != "/")
-        self.works = sorted(p for p in all_works if p.startswith("/") and p != "/")
+        self.held = sorted({c for p in all_held if (c := canon_path(p))})
+        self.works = sorted({c for p in all_works if (c := canon_path(p))})
 
     @staticmethod
     def _of(base: str) -> tuple[set[str], set[str]]:
@@ -521,11 +541,17 @@ class Paths:
 
     def holds(self, place: str) -> bool:
         """Does a live program hold `place` or something in it?"""
-        return not self.known or self._under(self.held, place)
+        if not self.known:
+            return True
+        c = canon_path(place)
+        return bool(c) and self._under(self.held, c)
 
     def works_in(self, place: str) -> bool:
         """Does a build or a test run from `place`, or work in it?"""
-        return not self.known or self._under(self.works, place)
+        if not self.known:
+            return True
+        c = canon_path(place)
+        return bool(c) and self._under(self.works, c)
 
 
 class Item:
@@ -741,15 +767,17 @@ def make_room(
     """Remove build output, the longest unused first, until `free()` reaches `goal_bytes`.
     Returns the number and the bytes of what went."""
     now_ts = now if now is not None else time.time()
-    targets: list[str] = []
+    targets: dict[str, str] = {}
     for co in checkouts:
-        t = os.path.realpath(os.path.join(co, "target"))
+        t = _strip_verbatim(os.path.realpath(os.path.join(co, "target")))
         if is_cargo_target(t):
-            targets.append(t)
+            targets.setdefault(canon_path(t) or t, t)
     for root in scratch:
-        targets += [os.path.realpath(t) for t in targets_in_scratch(root)]
+        for raw_t in targets_in_scratch(root):
+            t = _strip_verbatim(os.path.realpath(raw_t))
+            targets.setdefault(canon_path(t) or t, t)
     items: list[Item] = []
-    for t in dict.fromkeys(targets):
+    for t in targets.values():
         items += output_items(t)
     for root in scratch:
         items += program_cache_items(root)
@@ -793,7 +821,7 @@ def make_room(
 def whose(path: str) -> str:
     """Who a large directory belongs to: the session of a scratch, and what a worktree stands at."""
     says = []
-    m = re.search(r"/claude-\d+/(?:s/)?([^/]+)(?:/([0-9a-f-]{36}))?/scratchpad", path)
+    m = re.search(r"/claude-\d+/(?:s/)?([^/]+)(?:/([0-9a-f-]{36}))?/scratchpad", path.replace("\\", "/"))
     if m:
         says.append(f"session {m.group(2) or m.group(1)}")
     if os.path.exists(os.path.join(path, ".git")):
@@ -892,8 +920,18 @@ def room_self_test(tmp: pathlib.Path, now: float) -> None:
     assert run(1, [], []) == 1 and not by_age[0].exists() and by_age[1].exists()
     # What a program holds stays, and where one works only what a day has passed over goes: checkout
     # `b` keeps its unit of 5 hours, and loses its incremental session, which only cargo reads.
-    held = [str(by_age[2] / "out" / "t"), str(b)]
-    run(1 << 30, held, [str(b)])
+    held_unit = str(by_age[2] / "out" / "t")
+    work_co = str(b)
+    if os.path.normcase("A") == os.path.normcase("a"):
+        # Exercise `\\?\`, `/` vs `\`, short `RUNNER~1` names from `tmp`, and upper/lower case.
+        held_unit = "\\\\?\\" + held_unit.upper()
+        work_co = work_co.replace("\\", "/").lower()
+    else:
+        sym_b = tmp / "room" / "sym-b"
+        os.symlink(b, sym_b)
+        work_co = str(sym_b)
+    held = [held_unit, work_co]
+    run(1 << 30, held, [work_co])
     left = [p for p in by_age if p.exists()]
     assert left == [by_age[2], by_age[8]], f"left: {left}"
     assert not session.exists(), "an incremental session was kept for a running test"
@@ -1012,7 +1050,7 @@ def self_test() -> int:
         n_lh, _ = sweep_loft_home_caches(lh, days=7, dry_run=False, now=now)
         assert n_lh == 1 and not old_so.exists() and new_so.exists(), "loft_home native-auto prune failed"
 
-        room_self_test(pathlib.Path(tmp).resolve(), now)
+        room_self_test(pathlib.Path(tmp), now)
 
     print("self-test ok")
     return 0
