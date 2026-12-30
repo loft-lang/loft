@@ -150,13 +150,7 @@ fn exits(data: &Data, def: &Definition, code: &Value, p: u16) -> Option<Exits> {
         && let Some((last, before)) = b.operators.split_last()
     {
         before.iter().for_each(|o| w.walk(o, None, false, false));
-        // Written one exit per arm, a block around branches answers nothing itself.
-        let left = match last.unspan() {
-            Value::Return(_) | Value::If(..) => true,
-            Value::Block(l) => l.result == Type::Never,
-            _ => false,
-        };
-        if left || b.result == Type::Void {
+        if has_left(last) || b.result == Type::Void {
             w.walk(last, None, false, false);
         } else {
             w.exit(last);
@@ -171,6 +165,15 @@ fn exits(data: &Data, def: &Definition, code: &Value, p: u16) -> Option<Exits> {
         named.iter().filter(|a| w.out.named.contains_key(a)).count() + usize::from(*itself) <= 1
     };
     (w.ok && w.out.named.keys().all(once) && w.left.iter().all(one)).then_some(w.out)
+}
+
+/// Written one exit per arm, a block around branches answers nothing itself.
+fn has_left(last: &Value) -> bool {
+    match last.unspan() {
+        Value::Return(_) | Value::If(..) => true,
+        Value::Block(l) => l.result == Type::Never,
+        _ => false,
+    }
 }
 
 fn by_arm(code: &Value) -> Value {
@@ -238,7 +241,9 @@ pub(super) fn take(
     }
     visit(code, exits, (set_slot, closure_of), give, &answers);
     if let Value::Block(b) = code.unspan_mut()
-        && let Some(taken) = b.operators.last().and_then(&answers)
+        && let Some(last) = b.operators.last()
+        && !has_left(last)
+        && let Some(taken) = answers(last)
     {
         let at = b.operators.len() - 1;
         b.operators.insert(at, taken);
