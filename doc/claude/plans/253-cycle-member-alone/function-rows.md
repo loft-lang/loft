@@ -47,7 +47,7 @@ Three places hold what one function may know of another:
 
 | Part | Holds | Written by | In the header |
 |---|---|---|---|
-| **Declared** | the signature as the source has it; for a generic, or a function whose body must travel, that body | the declaration sweep | yes |
+| **Declared** | the signature as the source has it; for a generic, its source text | the declaration sweep | yes |
 | **Own** | per fact: what the function's own body gives, and the term it takes from its callees | the walk of this body alone | yes |
 | **Concluded** | per fact: the answer | the solver, from the Own parts of all functions | no: a separate file of the program's state |
 | **Body** | `code`, `variables` | the parser and the passes | no |
@@ -122,23 +122,34 @@ It runs the same stages with every file parsed.  It has no shortcut through a bo
 the point: `unit == cut` can only break where a site does not use the reader, and such a site does not
 compile.
 
-## No full IR in memory
+## The IR stays inside its file
 
-Nobody but the function itself reads its body, so a body is kept only while that function is worked on.
-What stays for the whole build is the rows.  A body's life:
+> **One thing reads a body besides the function itself: loft copying a function into its caller
+> inside one file.  Nothing that crosses a file reads IR, and least of all a circle between files.**
 
-1. parsed, its Own P taken; needed again for the rewrite, once P is solved for what it calls;
-2. rewritten, its Own F taken; needed again for the writer, once F is solved for what it calls;
-3. written as C or as bytecode, then released: its `code` and its variable table.
+(Owner.)  The unit of memory is therefore the file.  Its IR is made when the file is compiled and
+released when its C or bytecode is written; what stays is its rows.  A circle between files needs
+rows only.  A circle inside a file needs nothing of its own: that file's bodies are there.
 
-Taken callees first, a function goes through all three before its caller is read, and only the
-functions of one circle of calls are held at the same time.  Between two stages a circle's bodies are
-held, or packed, or parsed again: claim 10 measures which.
+A file's conclusions of stage P and F need the Own rows of the others, so a file is visited more than
+once: for its Own P, for its rewrite and Own F, and for its writing.  Between two visits no other
+file waits on its IR.  Whether the file's own process keeps it, packs it or parses again is a matter of
+cost (claim 10), and the answer is the same.
 
-Kept longer, each for a reason a reader can check: a generic's body and one that travels in a header
-(part of Declared), and bodies an inline copy takes in a `--ship` build, which is one unit.  The
-debugger, live reload and the prompt keep every feature they have; whatever they read of a body today
-is listed before a body is released (claim 11).
+Four things cross a file as a body today (`Data::body_carried`, `body_travels`).  Each needs another
+road:
+
+| What | Why it travels | The road |
+|---|---|---|
+| a generic's template | the user's file makes the instance | its SOURCE travels, and the user's file reads it as its own text; the instance is then a function of that file |
+| a function its caller makes a version of (a `&text` or a group member handed over) | the version is the caller's | the same, or the version is asked for: the caller's rows name it, and the function's own file writes it |
+| a lambda of a generic's instance | the instance names it | goes with the template's source |
+| a default that may be a constant | the caller wants the value | the value is an answer in the row |
+
+The standard library is no exception: a body every unit has is read as that unit's own text, or not
+at all.  A copy across files is the C compiler's work, in the one unit of a `--ship` build.  The
+debugger, live reload and the prompt keep every feature they have; whatever they read of a body is
+listed first (claim 11).
 
 ## What goes
 
@@ -150,8 +161,8 @@ is listed before a body is released (claim 11).
 ## What it does not change
 
 No program's meaning, no refusal and no message.  `--ship` stays one unit.  A fact that reads the
-callee's body for speed (an inline copy, `rebind_safe` "up to n callees deep") either gets a term or is
-given up across files, as `LOFT_PER_FILE` gives it up today; a program that gets slower by it is
+callee's body for speed (`rebind_safe` "up to n callees deep") gets a term or is given up across files,
+as a per-file build gives it up today; a program that gets slower by it is
 the owner's decision.
 
 ## What would prove it wrong
@@ -170,8 +181,10 @@ a result: send the case.
 | 7 | few files are built again | an edit of one body in each of ten elaborator files, the changed answers counted | the facts are too fine; ask for less |
 | 8 | it is cheap | the size of the headers over `lil_elab` with the terms of claim 1, and the time to solve them | store terms per file, solve only what an edit reaches |
 | 9 | the reader reaches every site | make `code` and `variables` private in a scratch copy and count the errors by kind: own body, another's body, a carried body | the count is the size of the work |
-| 10 | the whole IR never has to be in memory | on the elaborator: the peak of a whole build, the share of `code` and `variables` in it, and the largest circle of calls in bytes; then that circle held, packed and parsed again | the order of the three steps needs more bodies at once than one circle: name which |
+| 10 | no IR has to be held for another file | on the elaborator: the peak of a whole build today, the share of `code` and `variables` in it, and the largest single file; then that file's visits with its IR kept, packed and parsed again | the visit that needs another file's body: name it |
 | 11 | nothing needs a body after its C or bytecode is written | list every reader after that point: the debugger, `introspect`, live reload, the prompt, `loft test`, the store checker | that reader gets a row of its own, or that mode keeps its bodies |
+| 12 | a template can travel as its source | instances of the suite's and the libraries' generics made from the header's source text against today's, the same C; with names, constants and private functions of its own file in it | the row carries what the text cannot say, or the template's file writes the instance on request |
+| 13 | loft copies nothing across files that a program needs for its speed | the rewrites that copy a body (`body_seen`, `(R-InlineLeaf)`, the frame-result and store twins), each with "same file" as its condition, in a `--ship` build: the benches before and after | the routine and its loss go to the owner |
 
 Claims 1, 2 and 9 come first: they are read and counted, and nothing has to be built for them.
 
@@ -190,7 +203,7 @@ in loft and in Rust in the same work.
 | R5 | the hidden buffers | finding 6's cell; every program's parameter lists |
 | R6 | the driver takes its rebuild from the recorded lists; the group job goes | a wrapper counts the front ends; every unit equals a fresh whole build's |
 | R7 | `code` and `variables` private; the `*_elsewhere` fields go | it does not compile |
-| R8 | a body is released once it is written; callees first | the peak memory of the elaborator's whole build, beside the same C |
+| R8 | a file's IR is released once the file is written; the four bodies that travel take their other road | the peak memory of the elaborator's whole build, beside the same C |
 
 After R2 the design has shown on one real fact that it works, or it has not.  That is the point to
 stop and look again.
