@@ -15,7 +15,7 @@ cures.
 **Issue #3575: a comprehension into a narrow list is never refused (owner, @C127).**  A value that does not fit takes the
 type's default, or null where the type has one.  Take the refusal out of both halves, and set P7-Q16, the changelog, the
 cells and the rule text to that.  So `[for i in 0..2 { n + i }]` with `n = 300` into a `vector<u8>` answers `[0,0]`, which
-is right today.  What is wrong today, and is the work:
+is right.  What is wrong, and is the work:
 
 | Program, with `n = 300` | Answers | By the rule |
 |---|---|---|
