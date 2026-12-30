@@ -1432,6 +1432,16 @@ impl Data {
             })
     }
 
+    /// May a caller in another file read `d`'s text again, as a version for a member of a linked
+    /// group (`parser/group_versions.rs`)?  Such a version is the caller's, and calls what `d`
+    /// calls.
+    #[must_use]
+    pub fn text_travels(&self, d_nr: u32) -> bool {
+        self.definitions.get(d_nr as usize).is_some_and(|d| {
+            d.def_type == DefType::Function && d.attributes.iter().any(Attribute::takes_member)
+        })
+    }
+
     /// Does a header carry `d`'s body: one a caller copies ([`Self::body_travels`]), or a lambda
     /// of a generic's instance?  A function value names that lambda, and the dispatcher that
     /// calls it is the link unit's, so the program that places the file writes a copy of its own.

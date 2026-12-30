@@ -50,14 +50,7 @@ pub fn slot_capture(e: el::El, place: ir::Node) -> el::Capture? {
   if e.closure_var < 0 || e.closure_rec < 0 {
     return null;
   }
-  off = match el_ir::unspan(place) {
-    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetDbRef" && len(args) == 2 && el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var } {
-      match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 }
-    } else {
-      -1
-    },
-    _ => -1
-  };
+  off = slot_read_at(e, place);
   if off < 0 {
     return null;
   }
@@ -65,6 +58,32 @@ pub fn slot_capture(e: el::El, place: ir::Node) -> el::Capture? {
     slot = capture_slot(e, e.context, e.closure_rec, c.name);
     if attr_nr(el::def(e, e.closure_rec), slot) >= 0 && field_position(e, e.closure_rec, slot) == off {
       return c;
+    }
+  }
+  null
+}
+
+// The offset of the slot of this lambda's closure record that `place` reads, -1 for any other place.
+pub fn slot_read_at(e: el::El, place: ir::Node) -> integer {
+  match el_ir::unspan(place) {
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetDbRef" && len(args) == 2 && el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var } {
+      match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 }
+    } else {
+      -1
+    },
+    _ => -1
+  }
+}
+
+// `Parser::captured_records`: what `place` reads where a list of that record was handed over.
+pub fn handed_record(e: el::El, place: ir::Node) -> ir::TypeT? {
+  if len(e.captured_records) == 0 {
+    return null;
+  }
+  off = slot_read_at(e, place);
+  for r in e.captured_records {
+    if off >= 0 && r.off == off && r.ctx == e.context {
+      return r.tp;
     }
   }
   null
@@ -83,6 +102,10 @@ pub fn link_record(e: el::El, c: el::Capture) -> ir::TypeT {
 // closure record: the record held for a captured link, else the type the slot is declared with.
 // Null where `place` reads no slot.
 pub fn slot_type(e: el::El, place: ir::Node) -> ir::TypeT? {
+  known = handed_record(e, place);
+  if known != null {
+    return known;
+  }
   c = slot_capture(e, place);
   if c == null {
     return null;

@@ -455,6 +455,7 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
 // (`@FR-F-Ret`): the substitution drops them, and they say which argument the answer borrows.
 fn signature_instance(e: el::El, g: integer, b: el_ex_generic::Binding, nm: text) -> integer {
   d = el::add_def(e, nm, ir::Position { ..el::def(e, g).position }, el::DT_FUNCTION);
+  e.instance_origins += [el::InstanceOrigin { d: d, template: g, vars: b.vars, types: b.types }];
   // `@FR-Cap-Call` — the instance is the template at these types, behind the same gate.
   e.b.data.definitions[d].cap = el::def(e, g).cap;
   ai = 0;

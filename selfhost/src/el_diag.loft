@@ -3899,7 +3899,8 @@ pub fn check_visibility(e: el::El, kind: text, d_nr: integer, f_nr: integer, at:
     e.skip_next_vis = false;
     return false;
   }
-  if e.first_pass || d_nr < 0 {
+  // The link a version of a function starts with names its caller's field: no line of the file does.
+  if e.first_pass || d_nr < 0 || (e.version_links_at >= 0 && at == e.version_links_at) {
     return false;
   }
   vd = visibility_def(e, d_nr);
