@@ -2067,7 +2067,7 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   // (The value of an append: a branch arm answering a vector takes the append itself.)
   was_appended = vars.appended_value;
   vars.appended_value = op == "+=";
-  counts = e.first_pass && (op == "=" || op == "+=");
+  counts = e.first_pass && (op == "=" || op == "+=" && !el_ex_member::builds_into(e, vars, fb_known, rhs));
   if counts && fb_known >= 0 {
     el_ex_member::count_bind(e, fb_known);
   }

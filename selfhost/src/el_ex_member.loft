@@ -999,6 +999,19 @@ pub fn count_bind(e: el::El, local: integer) {
   e.bind_counts += [1];
 }
 
+// Does an append of `rhs` build its records in the keyed `local` itself, as a literal does?  It gives
+// the local no value: the bind stays the one bind.
+pub fn builds_into(e: el::El, vars: el_vars::Vars, local: integer, rhs: integer?) -> boolean {
+  if local < 0 || rhs == null {
+    return false;
+  }
+  t = el_types::base(el_vars::tp(vars, local));
+  if t is TyVector || !keyed_kind(t) {
+    return false;
+  }
+  match e.p.nodes[rhs!] { SVecLit => true, SComprehension => true, SRepeat => true, SStructLit => true, _ => false }
+}
+
 // The statement `r` with the binds held for it in front (`name_rebound_record`, `el_group::hold`).
 pub fn with_held_record(e: el::El, r: Ex) -> Ex {
   if len(e.held_record) == 0 {

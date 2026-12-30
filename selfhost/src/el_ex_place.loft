@@ -758,7 +758,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   // (What a call may read or write through the place's holder is built apart from the place.)
   apart = !is_tvfield && el_ex_append::built_apart(e, vars, op, p, rhs);
   if op == "+=" && !is_tvfield && !apart && e.p.nodes[rhs] is SVecLit && el_types::is_collection(el_types::base(p.tp)) {
-    return el_ex_append::field_append(e, vars, p, rhs);
+    return el_group::reindexed(e, vars, el_ir::unspan(p.code), el_ex_append::field_append(e, vars, p, rhs));
   }
   // A comprehension appended to a vector FIELD (`b.ops += [for o in b.ops { … }]`): the first pass
   // reads it into the field, as `parse_vector_for` enters with `is_field` — the element temp
@@ -801,12 +801,12 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   if op == "=" && p.tp is TyVector && vec_lit_len(e, rhs) > 0 {
     fvl = el_ex_append::field_vec_lit_assign(e, vars, p, rhs);
     if fvl != null {
-      return fvl!;
+      return el_group::reindexed(e, vars, el_ir::unspan(p.code), fvl!);
     }
   }
   fvl_chain = if apart { null } else { el_ex_append::field_vec_chain_assign(e, vars, op, p, rhs) };
   if fvl_chain != null {
-    return fvl_chain!;
+    return el_group::reindexed(e, vars, el_ir::unspan(p.code), fvl_chain!);
   }
   // A comprehension assigned or appended to a vector FIELD (`t.es = [for x in t.es …]`): `parse_vector`
   // enters as `is_field` on both passes (minting its `skip_free` element temp), and on pass 2 a
@@ -888,8 +888,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   // group is emptied as one (`keyed_group_clear`, loft#898: every view's spine reset, then the
   // primary that owns the records), then each item appended as `+=` builds it.
   if op == "=" && keyed_kind(p.tp) && !(p.tp is TyOptional) && vec_lit_len(e, rhs) > 0 && calls(e, el_ir::unspan(p.code), "OpGetField") {
-    kfa = el_ex_append::field_append(e, vars, p, rhs);
-    if e.first_pass {
+    kfa = el_ex_append::field_append(e, vars, p, rhs, replaces: true);
+    // (A literal built apart is cleared for as it is filed.)
+    if e.first_pass || vars.keyed_stage_len < 0 {
       return kfa;
     }
     kclears = el_group::group_clear(e, vars, el_ir::unspan(p.code));
@@ -1728,19 +1729,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     if el_types::base(x.tp) is TyVector && !(x.tp is TyOptional) {
       kfelem = match el_types::base(x.tp) { TyVector { inner: kfi } => kfi, _ => ir::TyVoid };
       if struct_ref(e, el_types::base(kfelem)) >= 0 && el_types::keyed_elem(el_types::base(pt)) == struct_ref(e, el_types::base(kfelem)) {
-        kclears = el_group::group_clear(e, vars, kplace);
-        kstage: vector<ir::Node> = [];
-        ksrc = x.code;
-        kowned_var = match el_ir::unspan(x.code) { NdVar { n: ksv } => len(el_types::deps(el_vars::tp(vars, ksv))) == 0, _ => false };
-        if !kowned_var {
-          krow = el_ex_vector::append_row(e, kfelem);
-          ktmp = el_vars::create_unique(vars, "_kfill_rhs", ir::TyVector { inner: kfelem, dep: [] });
-          kstage = [el_ir::v_set(ktmp, ir::NdNull), el::cl(e, "OpAppendVector", [ir::NdVar { n: ktmp }, x.code, ir::NdInt { n: krow }])];
-          ksrc = ir::NdVar { n: ktmp };
-        }
-        kfop = keyed_fill_op(e, vars, kplace, ksrc);
-        if kfop != null {
-          return ex(ir::NdInsert { items: kstage + kclears + [kfop!] }, ir::TyVoid);
+        kfilled = el_group::replaced_by_list(e, vars, kplace, x.code, kfelem);
+        if kfilled != null {
+          return kfilled!;
         }
       }
     }

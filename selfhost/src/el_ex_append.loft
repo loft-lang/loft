@@ -491,25 +491,29 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   // of its own and appended after every part is read (loft#2397, `parse_vector`'s own-buffer
   // arm).  @FR-E-Asgn-Compound @FR-I-Comp
   push0 = el_ex_literal::push_op(inner);
+  to_keyed = keyed_kind(el_types::base(p.tp));
   by_other = !e.first_pass && other_name_reads(e, vars, place, rec, inner, items);
   // (Where the literal REPLACES the field, `=`, the finished buffer is held past the clear.)
   // (A record item's values are staged below.  One stored with a tag, a variant or a nullable
   // record, has no such road, and its element would stand in the field while the call reads it.)
   apart_kind = inner is TyOptional || el_convert::struct_enum(el_types::base(inner));
-  writes_fld = !e.first_pass && fa_rep_n < 0 && !keyed_kind(el_types::base(p.tp)) && rec >= 0 && len([for it_wf in items if el_ex_closure::mentions_name(e, it_wf, el_vars::name_of(vars, rec)) && gives_to_a_writer(e, vars, it_wf, el_vars::name_of(vars, rec), place) && (apart_kind || !(e.p.nodes[it_wf] is SStructLit)) { 1 }]) > 0;
+  writes_fld = !e.first_pass && fa_rep_n < 0 && rec >= 0 && len([for it_wf in items if el_ex_closure::mentions_name(e, it_wf, el_vars::name_of(vars, rec)) && gives_to_a_writer(e, vars, it_wf, el_vars::name_of(vars, rec), place) && (apart_kind || !(e.p.nodes[it_wf] is SStructLit)) { 1 }]) > 0;
   // (`unstaged_part_gives_holder`: a call given the field's holder reads the field itself, `const`
   // or not, so where the items cannot all be read ahead the literal is built apart too.)
   heap_item = !el_ex_call::scalar(el_types::base(inner)) && !(el_types::base(inner) is TyText);
-  if !writes_fld && !e.first_pass && heap_item && fa_rep_n < 0 && !keyed_kind(el_types::base(p.tp)) && rec >= 0 && !stages_items(e, vars, rec, place, inner, items) {
+  if !writes_fld && !e.first_pass && heap_item && fa_rep_n < 0 && rec >= 0 && !stages_items(e, vars, rec, place, inner, items) {
     writes_fld = len([for it_gh in items if (apart_kind || !(e.p.nodes[it_gh] is SStructLit)) && gives_holder(e, vars, it_gh, el_vars::name_of(vars, rec), place) { 1 }]) > 0;
   }
   // (…except an item that hands the field, or the record holding it, to a function VALUE: the
   // whole literal is built apart, ahead of the clear, as `literal_part_may_write_destination`
   // has it.)
-  gives_value = !e.first_pass && replaces && !keyed_kind(el_types::base(p.tp)) && rec >= 0 && len([for it_gv in items if gives_place_to_a_value(e, vars, it_gv, el_vars::name_of(vars, rec), place) { 1 }]) > 0;
+  gives_value = !e.first_pass && replaces && rec >= 0 && len([for it_gv in items if gives_place_to_a_value(e, vars, it_gv, el_vars::name_of(vars, rec), place) { 1 }]) > 0;
   // (A text item is built before its element is claimed, so it reads the field as it stood.)
-  if (by_other && push0 == "" && !(el_types::base(inner) is TyText) && !keyed_kind(el_types::base(p.tp))) || writes_fld || gives_value {
+  if (by_other && push0 == "" && !(el_types::base(inner) is TyText) && (!to_keyed || replaces || len(items) > 1)) || writes_fld || gives_value {
     built = el_ex_literal::vector_value(e, vars, n, elem: inner).x;
+    if to_keyed {
+      return el_group::filed_apart(e, vars, place, built.code, inner, replaces);
+    }
     arow = el_ex_vector::append_row(e, inner);
     if arow < 0 {
       el::refuse(e, "a field append of this element type: {type_kind(inner)}");
@@ -1162,18 +1166,22 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
   }
   // `@FR-E-Asgn-Compound`: a call that may write this list under another name runs before its
   // first element is made — its values taken ahead, or the list built apart and appended whole.
-  // (A keyed list has only the first: its items find their place one by one.)
-  into_keyed = keyed_kind(el_types::base(p.tp));
-  if !e.first_pass && elm >= 0 && (into_keyed || el_types::base(p.tp) is TyVector) && el_ex_elsewhere::written_by_another_name(e, vars, rec, inner, ls) {
+  if !e.first_pass && elm >= 0 && (to_keyed || el_types::base(p.tp) is TyVector) && el_ex_elsewhere::written_by_another_name(e, vars, rec, inner, ls) {
     ahead = if replaces || len(kpend_at) > 0 { null } else { el_ex_elsewhere::stage_values(e, vars, rec, elm, ls) };
     if ahead != null {
       ls = ahead!;
-    } else if !into_keyed {
+    } else if !to_keyed || replaces {
       whole = el_ex_literal::vector_value(e, vars, n, elem: inner).x;
+      if to_keyed {
+        return el_group::filed_apart(e, vars, place, whole.code, inner, true);
+      }
       wrow = el_ex_vector::append_row(e, inner);
       if wrow < 0 {
         el::refuse(e, "a field append built apart of this element type: {type_kind(inner)}");
         return ex(ir::NdNull, ir::TyVoid);
+      }
+      if replaces {
+        return apart_append(e, vars, p.code, whole.code, inner, wrow, true);
       }
       wtmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: inner, dep: [] });
       el_vars::set_skip_free(vars, wtmp, "own_buf_field");
@@ -1187,7 +1195,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
     ls
   };
   vars.keyed_stage_len = if kstage_len > 0 { len(snap_lead) + kstage_len } else { 0 };
-  if !e.first_pass && !replaces && len(items) > 0 && !into_keyed {
+  if !e.first_pass && !replaces && len(items) > 0 && !to_keyed {
     snap_lead += room_through_link(e, vars, rec, inner, len(items));
   }
   ex(ir::NdInsert { items: snap_lead + final_ls }, ir::TyVoid)
