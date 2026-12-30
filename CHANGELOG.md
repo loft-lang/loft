@@ -1218,6 +1218,11 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A write into the answer of a call runs the call first again.**  In `mk(c)[at(c)] = grow(c)` the index and the value
+ran before `mk` where one of them lengthened a list, on both backends.  It runs from left to right now, each part
+once, also for a literal, a comprehension or a slice.  For a choice it decided which list was written:
+`(if c.log == "" { c.ks } else { c.ms })[i(c)] = grow(c)` took the branch that held after `i` had run.
+
 **A program that uses `engine_host` builds as a page.**  `loft --html` refused it and called the
 wasm toolchain incomplete.  `run_local` and `run_client` now run in a page as they do on a native
 seat, with `client_send`, `post` and `http_fetch`; a program that listens is told that a page cannot
