@@ -9,7 +9,7 @@
 //   record); how the right side reaches it (its own name, a `&` link, a second parameter, a call, a
 //   closure, a loop variable); who writes it (its owner, a parameter, a closure, a generic).
 // Axes it HOLDS: the right side is a tuple written out.  A `null` written over an enum's member is
-//   loft#3534, a list written out in a tuple into a list element, compiled, is loft#3535, and a first member
+//   in the cell of loft#3534, a list written out in a tuple into a list element, compiled, is loft#3535, and a first member
 //   that may be absent is in the cell of loft#3524.
 //
 // @falsified-at: 8653e6f52 — every function here that reads a member it wrote before answered it twice:

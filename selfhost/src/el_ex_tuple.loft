@@ -1112,7 +1112,7 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex, bind: boolean 
     !(t is TyOptional) && ((tb is TyVector && el_ex_vector::append_row(e, match tb { TyVector { inner: uvi } => uvi, _ => ir::TyVoid }) >= 0) || el_convert::struct_enum(tb))
   };
   // (A plain-struct record member is copied into a `__ref_p2_N` of the bind's own, below.)
-  if root < 0 || len([for um in elems if !(flat(um) || um is TyFunction || plain_struct_member(e, um) || heap_unbox(um) || nested_reads_as_value(um)) { um }]) > 0 {
+  if root < 0 || len([for um in elems if !(flat(um) || um is TyFunction || plain_struct_member(e, um) || heap_unbox(um) || absent_enum_member(e, um) || nested_reads_as_value(um)) { um }]) > 0 {
     nested = len([for nm in elems if el_types::base(nm) is TyTuple { 1 }]) > 0;
     // (Read as it stands in the element, the bind would take the element's address for its value.)
     if root >= 0 && !e.first_pass && !bind && len([for nm in elems if (el_types::base(nm) is TyTuple) && !nested_reads_as_value(nm) { 1 }]) > 0 {
@@ -1180,6 +1180,15 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex, bind: boolean 
     // (`projection_root_needs_copy`).
     copy_root = !vars.vars[root].argument || (el_vars::tp(vars, root) is TyRefVar);
     drops_um2 = el_types::type_owns_hook(e, el_types::base(um2), "#drop", []);
+    // A member that may be absent is read behind its tag, and copied where it is there.
+    ta_um2 = el::def(e, td).attributes[um2#index]!.typedef[0] ?? ir::TyVoid;
+    if is_nullable_wrapper(e, ta_um2) || absent_enum_member(e, um2) {
+      asked = if absent_enum_member(e, um2) { el_ex_slot::enum_slot_read(e, g!, um2, vars) } else { el_ex_slot::nullable_member_read(e, g!, ta_um2) };
+      ac = if drops_um2 { ex(asked, el_types::with_deps(el_types::without_deps(um2), [root])) } else { tuple_member_copy(e, vars, ex(asked, el_types::without_deps(um2))) ?? return null };
+      items += [ac.code];
+      local_tp_members[um2#index] = ac.tp;
+      continue;
+    }
     if !drops_um2 && (plain_struct_member(e, um2) || heap_unbox(um2)) {
       rc = tuple_member_copy(e, vars, ex(g!, el_types::without_deps(el_types::base(um2))));
       if rc == null {
@@ -1441,6 +1450,9 @@ pub fn read_stored_tuple_var(e: el::El, vars: el_vars::Vars, tmp: integer, td: i
       sub_um = match el_types::base(m) { TyTuple { elems: sue } => sue, _ => [] };
       gv = untag_nested_tuple_read(e, vars, gv, sub_um, [tmp]);
     }
+    if absent_enum_member(e, m) {
+      gv = el_ex_slot::enum_slot_read(e, gv, m, vars);
+    }
     items += [gv];
   }
   ir::NdTuple { items: items }
@@ -1491,6 +1503,17 @@ pub fn boxed_value_read(e: el::El, vars: el_vars::Vars, x: Ex, td: integer, elem
   choice = match el_ir::unspan(x.code) { NdIf { cond: _ } => true, NdBlock { block: _ } => true, _ => false };
   owners: vector<integer> = if !choice || e.first_pass || env_variable("LOFT_NO_TUPLE_CHOICE_COPY") != null || el_types::type_owns(e, el_types::base(x.tp), []) { [] } else { el_types::deps(x.tp) };
   unbox_tuple_dbref(e, vars, x.code, td, elems, owners: owners)
+}
+
+// The absent arm of a member's copy: the backing `w` ends the record of an earlier round and holds none.
+fn copy_none(e: el::El, w: integer) -> ir::Node {
+  el_ir::v_block([el::cl(e, "OpFreeRef", [ir::NdVar { n: w }]), el_ir::v_set(w, el::cl(e, "OpNullRefSentinel", []))], ir::TyVoid, "tuple_member_copy_none")
+}
+
+// Is `m` a tuple's member of an enum with fields that may be absent, whose slot says so by its tag
+// (`@FR-L-Null-Which`)?
+fn absent_enum_member(e: el::El, m: ir::TypeT) -> boolean {
+  m is TyOptional && el_convert::struct_enum(el_types::base(m)) && !is_nullable_wrapper(e, m)
 }
 
 // port: record_of_unbox — the record of `td` a tuple value `v` is only read out of, member by
@@ -2486,8 +2509,9 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
         return null;
       }
       w = el_vars::work_ref_p2(vars, rt);
+      // (Absent, the copy is none: in a loop the name still holds the record of an earlier round.)
       raw_fill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: w }, ir::NdInt { n: kt }]), el::cl(e, "OpCopyRecord", [x.code, ir::NdVar { n: w }, ir::NdInt { n: kt }])], ir::TyVoid, "tuple_member_copy_fill");
-      fill = if is_opt { el_ir::v_if(el::cl(e, "OpRefIsNull", [x.code]), ir::NdNull, raw_fill) } else { raw_fill };
+      fill = if is_opt { el_ir::v_if(el::cl(e, "OpRefIsNull", [x.code]), copy_none(e, w), raw_fill) } else { raw_fill };
       t = el_types::with_deps(rt, [w]);
       return ex(el_ir::v_block([el_ir::v_set(w, ir::NdNull), fill, ir::NdVar { n: w }], t, "tuple_member_copy"), t);
     },
@@ -2505,7 +2529,7 @@ pub fn tuple_member_copy(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
         }
         ew = el_vars::work_ref_p2(vars, et);
         eraw_fill = el_ir::v_block([el::cl(e, "OpDatabase", [ir::NdVar { n: ew }, ir::NdInt { n: ekt }]), el::cl(e, "OpCopyRecord", [x.code, ir::NdVar { n: ew }, ir::NdInt { n: ekt }])], ir::TyVoid, "tuple_member_copy_fill");
-        efill = if is_opt { el_ir::v_if(el::cl(e, "OpRefIsNull", [x.code]), ir::NdNull, eraw_fill) } else { eraw_fill };
+        efill = if is_opt { el_ir::v_if(el::cl(e, "OpRefIsNull", [x.code]), copy_none(e, ew), eraw_fill) } else { eraw_fill };
         etp = el_types::with_deps(et, [ew]);
         return ex(el_ir::v_block([el_ir::v_set(ew, ir::NdNull), efill, ir::NdVar { n: ew }], etp, "tuple_member_copy"), etp);
       }
@@ -2664,13 +2688,16 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
   }
   match el_ir::unspan(x.code) {
     NdTuple { items: fi } => {
+      // (A member that may be absent is the slot behind its test, where the slot is what is asked: a
+      // tagged `S?` reads it here, a place written is it.)
+      fm = member_slot(e, fi[index] ?? ir::NdNull, te! == vars.place_tuple.subject);
       fe = match x.tp { TyTuple { elems: xe } => xe, _ => [] };
-      fread = match el_ir::unspan(fi[index] ?? ir::NdNull) { NdCall { def_nr: fd } => starts_with(el::def(e, fd).name, "OpGet") || el::def(e, fd).name == "OpRefFromChildRec", NdBlock { block: fbl } => fbl[0].name == "tuple_unbox", _ => false };
-      if !fread && (el_ir::unspan(fi[index] ?? ir::NdNull) is NdTuple) {
+      fread = match el_ir::unspan(fm) { NdCall { def_nr: fd } => starts_with(el::def(e, fd).name, "OpGet") || el::def(e, fd).name == "OpRefFromChildRec", NdBlock { block: fbl } => fbl[0].name == "tuple_unbox", _ => false };
+      if !fread && (el_ir::unspan(fm) is NdTuple) {
         note_nested_tuple_read(e, vars, index);
       }
-      if (fread || (e.first_pass && (el_ir::unspan(fi[index] ?? ir::NdNull) is NdNull))) && index >= 0 && index < len(fe) {
-        froot = if fread { place_root(e, fi[index]!) } else { -1 };
+      if (fread || (e.first_pass && (el_ir::unspan(fm) is NdNull))) && index >= 0 && index < len(fe) {
+        froot = if fread { place_root(e, fm) } else { -1 };
         note_nested_tuple_read(e, vars, index);
         fmt = fe[index]!;
         ftd = el_types::tuple_def_of(e, [for fem in fe { el_types::without_deps(fem) }]);
@@ -2678,9 +2705,9 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
         if !e.first_pass && is_nullable_wrapper(e, fta) {
           fslot_tp = el_types::with_deps(fta, if froot >= 0 { [froot] } else { [] });
           if te! == vars.place_tuple.subject {
-            return ex(fi[index]!, fslot_tp);
+            return ex(fm, fslot_tp);
           }
-          fnrt = el_ex_slot::read_through_tag(e, vars, ex(fi[index]!, fslot_tp));
+          fnrt = el_ex_slot::read_through_tag(e, vars, ex(fm, fslot_tp));
           if fnrt != null {
             return fnrt!;
           }
@@ -2688,8 +2715,8 @@ fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at:
         fdep_tp = if froot < 0 { fmt } else if el_types::base(fmt) is TyText { if fmt is TyOptional { ir::TyOptional { inner: ir::TyText { dep: [froot] } } } else { ir::TyText { dep: [froot] } } } else if (el_types::base(fmt) is TyVector) || keyed_kind(el_types::base(fmt)) || (el_types::base(fmt) is TyReference) || el_convert::struct_enum(el_types::base(fmt)) { el_types::with_deps(fmt, [froot]) } else { fmt };
         // (A member out of a record no variable names is held as a field out of one is; a place
         // written is not.)
-        frec = if te! == vars.place_tuple.subject { null } else { match el_ir::unspan(fi[index]!) { NdCall { def_nr: _, args: fma } => if len(fma) > 0 { record_answered(e, vars, fma[0]!) } else { null }, _ => null } };
-        fx = ex(fi[index]!, fdep_tp);
+        frec = if te! == vars.place_tuple.subject { null } else { match el_ir::unspan(fm) { NdCall { def_nr: _, args: fma } => if len(fma) > 0 { record_answered(e, vars, fma[0]!) } else { null }, _ => null } };
+        fx = ex(fm, fdep_tp);
         return if frec == null { fx } else { el_ex_member::hold_member_of_temp(e, vars, fx, el_types::without_deps(frec!)) };
       }
     },
@@ -3967,7 +3994,7 @@ fn untag_nested_tuple_read(e: el::El, vars: el_vars::Vars, node: ir::Node, elems
       }
       out: vector<ir::Node> = [];
       for ta in el::def(e, td).attributes {
-        it = items[ta#index]!;
+        it = member_slot(e, items[ta#index]!, false);
         tat = ta.typedef[0] ?? ir::TyVoid;
         if is_nullable_wrapper(e, tat) {
           rt = el_ex_slot::read_through_tag(e, vars, ex(it, el_types::with_deps(tat, deps)));
@@ -4203,6 +4230,21 @@ fn peel_leaf_tuple_lhs(e: el::El, node: ir::Node) -> ir::Node {
     // (A member that may be absent is read behind its tag: the slot is what the test asks.)
     NdIf { cond } => absent_member_slot(e, cond) ?? u,
     _ => u
+  }
+}
+
+// The slot a member's read `n` asks before it answers: a tagged `S?`'s, and an `E?`'s where `place`
+// says the slot itself is wanted; any other read as it is.
+fn member_slot(e: el::El, n: ir::Node, place: boolean) -> ir::Node {
+  match el_ir::unspan(n) {
+    NdIf { cond, f } => {
+      slot = absent_member_slot(e, cond) ?? return n;
+      if !calls(e, slot, "OpGetInt4") {
+        return slot;
+      }
+      if place { f } else { n }
+    },
+    _ => n
   }
 }
 

@@ -1616,6 +1616,53 @@ impl Parser {
         ops
     }
 
+    /// `@FR-L-Null-Tag` — the write of an `E?` member into its slot at `word`.  The slot says it is
+    /// absent by a zero tag, which is what an absent value writes: copied as a record, nothing
+    /// was, and the member kept the value it had.
+    fn absent_enum_member_write(
+        &mut self,
+        word: (&Value, Value),
+        elem_tp: &Type,
+        value: Value,
+        slot: Value,
+        type_nr: Value,
+    ) -> Vec<Value> {
+        let clear = self.cl("OpSetInt4", &[word.0.clone(), word.1, Value::Int(0)]);
+        if self.is_null_source(&value) {
+            return vec![clear];
+        }
+        if self.first_pass || !self.member_may_be_absent(&value) {
+            return vec![self.cl("OpCopyRecord", &[value, slot, type_nr])];
+        }
+        let (bind, source) = self.name_maybe_absent_source(&value, elem_tp);
+        let mut ops: Vec<Value> = bind.into_iter().collect();
+        let copy = self.cl("OpCopyRecord", &[source.clone(), slot, type_nr]);
+        ops.push(match self.null_test(source, elem_tp, false) {
+            Some(absent) => v_if(absent, clear, copy),
+            None => copy,
+        });
+        ops
+    }
+
+    /// May the value of a tuple's member be absent?  A literal is there, and so is what a dense
+    /// variable or a dense member of a tuple holds; any other value is asked.
+    fn member_may_be_absent(&self, value: &Value) -> bool {
+        match value.unspan() {
+            Value::Block(bl) if bl.name == "Object" => false,
+            Value::Block(bl) => bl
+                .operators
+                .last()
+                .is_none_or(|v| self.member_may_be_absent(v)),
+            Value::Insert(ops) => ops.last().is_none_or(|v| self.member_may_be_absent(v)),
+            Value::Var(v) => matches!(self.vars.tp(*v), Type::Optional(_)),
+            Value::TupleGet(v, i) => match self.vars.tp(*v).base() {
+                Type::Tuple(m) => matches!(m.get(*i as usize), Some(Type::Optional(_))),
+                _ => true,
+            },
+            _ => true,
+        }
+    }
+
     /// `@FR-E-Asgn` — the write of a whole tuple into the place `(host, base_pos)` of a live
     /// record: the right side is evaluated first, then stored.  Written member by member, a
     /// member that reads the place would read what an earlier one has just written
@@ -2040,6 +2087,16 @@ impl Parser {
                     "OpGetField",
                     &[ref_code.clone(), pos_v.clone(), type_nr.clone()],
                 );
+                if matches!(elem_tp, Type::Optional(inner) if matches!(**inner, Type::Enum(_, true, _)))
+                {
+                    return self.absent_enum_member_write(
+                        (ref_code, pos_v),
+                        elem_tp,
+                        value,
+                        field_ref,
+                        type_nr,
+                    );
+                }
                 self.cl("OpCopyRecord", &[value, field_ref, type_nr])
             }
             Type::Vector(content, _) => {

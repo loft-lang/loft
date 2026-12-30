@@ -1869,6 +1869,49 @@ fn member_record(e: el::El, t: ir::TypeT) -> integer {
   }
 }
 
+// port: absent_enum_member_write — `@FR-L-Null-Tag`: the write of an `E?` member into its slot at
+// `mpos` of `r`.  The slot says it is absent by a zero tag, which is what an absent value writes:
+// copied as a record, nothing was, and the member kept the value it had.
+fn absent_enum_member_write(e: el::El, vars: el_vars::Vars, r: ir::Node, mpos: ir::Node, mt: ir::TypeT, value: ir::Node, kt: ir::Node) -> vector<ir::Node> {
+  clear = el::cl(e, "OpSetInt4", [r, mpos, ir::NdInt { n: 0 }]);
+  if calls(e, el_ir::unspan(value), "OpNullRefSentinel") {
+    return [clear];
+  }
+  slot = el::cl(e, "OpGetField", [r, mpos, kt]);
+  if !member_may_be_absent(vars, value) {
+    return [el::cl(e, "OpCopyRecord", [value, slot, kt])];
+  }
+  ops: vector<ir::Node> = [];
+  source = value;
+  if !(el_ir::unspan(value) is NdVar | NdTupleGet) && !el_ex_name::repeatable_place(e, el_ir::unspan(value)) {
+    named = el_vars::work_ref(vars, mt);
+    if !(el_ir::unspan(value) is NdCall && el_ex_link::gives_away_its_store(e, value)) {
+      el_vars::set_skip_free(vars, named, "maybe_absent_source");
+    }
+    el_vars::mark_inline(vars, named, "maybe_absent_source");
+    ops += [el_ir::v_set(named, value)];
+    source = ir::NdVar { n: named };
+  }
+  absent = el_ex_null::enum_null_test(e, vars, source, mt) ?? el::cl(e, "OpRefIsNull", [source]);
+  ops += [el_ir::v_if(absent, clear, el::cl(e, "OpCopyRecord", [source, slot, kt]))];
+  ops
+}
+
+// port: member_may_be_absent — a literal is there, and so is what a dense variable or a dense
+// member of a tuple holds; any other value is asked.
+fn member_may_be_absent(vars: el_vars::Vars, value: ir::Node) -> boolean {
+  match el_ir::unspan(value) {
+    NdBlock { block } => block[0].name != "Object" && (len(block[0].operators) == 0 || member_may_be_absent(vars, block[0].operators[-1]!)),
+    NdInsert { items } => len(items) == 0 || member_may_be_absent(vars, items[-1]!),
+    NdVar { n } => el_vars::tp(vars, n) is TyOptional,
+    NdTupleGet { var: tv, idx } => match el_types::base(el_vars::tp(vars, tv)) {
+      TyTuple { elems } => (elems[idx] ?? ir::TyVoid) is TyOptional,
+      _ => true
+    },
+    _ => true
+  }
+}
+
 // `emit_tuple_set_ops`: a tuple field written member by member, each at the field's position
 // plus its own in the `__tuple<…>` struct.  Null where the value is no tuple of the field's
 // shape, or a member is no plain scalar or text.
@@ -1977,8 +2020,7 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
     rec_fit = !is_ptr_mt && !(m is TyOptional) && !(vts[m#index]! is TyOptional) && mt is TyReference && ht is TyReference && member_record(e, mt) >= 0 && member_record(e, mt) == member_record(e, ht);
     // (`@FR-C-Var`: a variant literal's record lands in its enum's member.)
     var_of = match ht { TyReference { n: hvn } => if hvn >= 0 && el::def(e, hvn).def_type == el::DT_ENUM_VALUE { el::def(e, hvn).parent } else { -1 }, _ => -1 };
-    // (`@FR-L-Null-Tag`: an `E?` member is absent where its slot's tag is zero, which the copy of an
-    // absent value writes.)
+    // (`@FR-L-Null-Tag`: an `E?` member is absent where its slot's tag is zero.)
     sen_null = (m is TyOptional) && el_convert::struct_enum(mt) && ((ht is TyNull) || (el_ir::unspan(items[m#index]!) is NdNull));
     sen_fit = sen_null || ((m is TyOptional) || !(vts[m#index]! is TyOptional)) && el_convert::struct_enum(mt) && ((el_convert::struct_enum(ht) && el_types::struct_enum_def(mt) == el_types::struct_enum_def(ht)) || (var_of >= 0 && var_of == el_types::struct_enum_def(mt)));
     pen_fit = !el_convert::struct_enum(mt) && mt is TyEnum && ht is TyEnum && el_types::is_equal(e, mt, ht);
@@ -2027,7 +2069,11 @@ pub fn tuple_field_set(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>,
       rkt_d = if ptr_fit { struct_ref(e, mt) } else if rec_fit { member_record(e, mt) } else { el_types::struct_enum_def(mt) };
       rkt = ir::NdInt { n: el::def(e, rkt_d).known_type };
       src_rec = if sen_null || (ptr_fit && ht is TyNull) { el::cl(e, "OpNullRefSentinel", []) } else { item };
-      ops += [el::cl(e, "OpCopyRecord", [src_rec, el::cl(e, "OpGetField", [r, mpos, rkt]), rkt])];
+      if sen_fit && (m is TyOptional) {
+        ops += absent_enum_member_write(e, vars, r, mpos, mt, src_rec, rkt);
+      } else {
+        ops += [el::cl(e, "OpCopyRecord", [src_rec, el::cl(e, "OpGetField", [r, mpos, rkt]), rkt])];
+      }
     } else if key_fit {
       kkt = el_schema::keyed_type(e, el_types::without_deps(mt));
       kfref = el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: kkt }]);

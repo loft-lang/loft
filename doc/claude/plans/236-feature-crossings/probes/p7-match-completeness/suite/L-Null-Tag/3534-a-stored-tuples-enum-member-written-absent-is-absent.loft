@@ -1,0 +1,145 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Its rule: `@FR-L-Null-Tag` (loft#3534).
+// A member of a stored tuple that is an enum with fields and may be absent says so by the tag of its
+// slot, so a tuple written over it with that member absent leaves it absent, whatever it held.
+//
+// Axes it MOVES: what the member is given (`null`, a variable, a call, a choice, a list element, a
+//   field, a member of the place itself); what it held (a value, a value with a text and a list,
+//   nothing); the place (a field, a list element, a tuple in a tuple, through a link, a parameter);
+//   how the tuple comes (written out, a variable, a call).
+// Axes it HOLDS: a member that is a plain record is in the cell of loft#3524, and one written from its
+//   own tuple in that of loft#3530.
+//
+// @falsified-at: 8653e6f52 — `b.t = (null, 7)` kept the member's old value, and so did every absent
+//   value but a call's whole tuple.
+//   CHANNEL: a wrong value, and nothing said; both backends.
+//   WITNESS: `b = Box { t: (Dot { x: 3 }, 5) }; b.t = (null, 7); b.t.0`.
+//   ARMED: no instrument; the values are asserted.
+// HOLDS: `test_what_was_right` passes there.
+
+enum Shape {
+  Dot { x: integer },
+  Named { name: text, parts: vector<integer> }
+}
+
+struct Box {
+  t: (Shape?, integer)
+}
+
+struct Nest {
+  t: ((Shape?, integer), integer)
+}
+
+struct Pair {
+  t: (Shape?, Shape?)
+}
+
+struct Holder {
+  s: Shape?
+}
+
+fn say(s: Shape?) -> text {
+  match s { Dot { x } => "dot {x}", Named { name, parts } => "{name} {parts}", null => "none" }
+}
+
+fn maybe(b: boolean) -> Shape? {
+  if b { Dot { x: 4 } } else { null }
+}
+
+fn named(b: boolean) -> Shape? {
+  if b { Named { name: "de", parts: [3] } } else { null }
+}
+
+fn whole(b: boolean) -> (Shape?, integer) {
+  if b { (Dot { x: 4 }, 7) } else { (null, 7) }
+}
+
+fn clears(b: Box) {
+  b.t = (null, 7);
+}
+
+#test
+fn test_written_null() {
+  b = Box { t: (Dot { x: 3 }, 5) };
+  b.t = (null, 7);
+  assert("{say(b.t.0)} {b.t.1}" == "none 7", "{say(b.t.0)} {b.t.1}");
+  b.t = (Dot { x: 6 }, 8);
+  assert("{say(b.t.0)} {b.t.1}" == "dot 6 8", "then present: {say(b.t.0)} {b.t.1}");
+}
+
+#test
+fn test_what_may_be_absent() {
+  b = Box { t: (Dot { x: 3 }, 5) };
+  s: Shape? = null;
+  b.t = (s, 7);
+  assert("{say(b.t.0)} {b.t.1}" == "none 7", "a variable: {say(b.t.0)}");
+  s = Dot { x: 9 };
+  b.t = (s, 8);
+  assert("{say(b.t.0)} {b.t.1}" == "dot 9 8", "a variable that is there: {say(b.t.0)}");
+  b.t = (maybe(false), 7);
+  assert(say(b.t.0) == "none", "a call: {say(b.t.0)}");
+  b.t = (maybe(true), 7);
+  assert(say(b.t.0) == "dot 4", "a call that answers one: {say(b.t.0)}");
+  for i in 0..2 {
+    b.t = (if i == 0 { Dot { x: 5 } } else { null }, i);
+    assert(say(b.t.0) == if i == 0 { "dot 5" } else { "none" }, "a choice, round {i}: {say(b.t.0)}");
+  }
+  v: vector<Shape?> = [null, Dot { x: 2 }];
+  got = "";
+  for i in 0..2 {
+    b.t = (v[1 - i], i);
+    got += "{say(b.t.0)}; ";
+  }
+  assert(got == "dot 2; none; ", "a list element: {got}");
+  h = Holder { s: null };
+  b.t = (Dot { x: 1 }, 1);
+  b.t = (h.s, 7);
+  assert(say(b.t.0) == "none", "a field: {say(b.t.0)}");
+}
+
+#test
+fn test_the_places() {
+  v: vector<(Shape?, integer)> = [(Dot { x: 3 }, 5), (Dot { x: 8 }, 6)];
+  v[0] = (null, 7);
+  assert("{say(v[0].0)} {v[0].1} {say(v[1].0)}" == "none 7 dot 8", "an element: {say(v[0].0)} {say(v[1].0)}");
+  n = Nest { t: ((Dot { x: 3 }, 5), 1) };
+  n.t = ((null, 7), 2);
+  assert("{say(n.t.0.0)} {n.t.0.1} {n.t.1}" == "none 7 2", "a tuple in a tuple: {say(n.t.0.0)}");
+  b = Box { t: (Dot { x: 3 }, 5) };
+  q = &b;
+  q.t = (null, 7);
+  assert(say(b.t.0) == "none", "a link: {say(b.t.0)}");
+  b.t = (Dot { x: 3 }, 5);
+  clears(b);
+  assert(say(b.t.0) == "none", "a parameter: {say(b.t.0)}");
+  p = Pair { t: (null, Dot { x: 3 }) };
+  p.t = (p.t.1, p.t.0);
+  assert("{say(p.t.0)}, {say(p.t.1)}" == "dot 3, none", "changed over: {say(p.t.0)}, {say(p.t.1)}");
+}
+
+#test
+fn test_what_it_held() {
+  b = Box { t: (Named { name: "abc", parts: [1, 2] }, 5) };
+  b.t = (null, 7);
+  assert(say(b.t.0) == "none", "a text and a list: {say(b.t.0)}");
+  b.t = (named(true), 6);
+  assert(say(b.t.0) == "de [3]", "then a call's: {say(b.t.0)}");
+  b.t = (named(false), 6);
+  assert(say(b.t.0) == "none", "and absent again: {say(b.t.0)}");
+  t: (Shape?, integer) = (null, 9);
+  b.t = (Dot { x: 1 }, 1);
+  b.t = t;
+  assert("{say(b.t.0)} {b.t.1}" == "none 9", "a variable's tuple: {say(b.t.0)} {b.t.1}");
+}
+
+#test
+fn test_what_was_right() {
+  b = Box { t: (Dot { x: 3 }, 5) };
+  b.t = whole(false);
+  assert("{say(b.t.0)} {b.t.1}" == "none 7", "a call's tuple: {say(b.t.0)}");
+  b.t = whole(true);
+  b.t.0 = null;
+  assert("{say(b.t.0)} {b.t.1}" == "none 7", "the member alone: {say(b.t.0)}");
+}

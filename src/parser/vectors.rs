@@ -11753,9 +11753,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             let fill = if matches!(tp, Type::Optional(_))
                 && let Some(is_null) = self.null_test(src, tp, false)
             {
+                // (In a loop the backing still names the record of an earlier round.)
+                let ended = self.cl("OpFreeRef", &[Value::Var(o)]);
+                let none = self.cl("OpNullRefSentinel", &[]);
                 crate::data::v_if(
                     is_null,
-                    Value::Null,
+                    crate::data::v_block(
+                        vec![ended, v_set(o, none)],
+                        Type::Void,
+                        "tuple_member_copy_none",
+                    ),
                     crate::data::v_block(vec![db, copy], Type::Void, "tuple_member_copy_fill"),
                 )
             } else {
