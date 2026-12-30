@@ -1174,11 +1174,12 @@ pub fn lambda_early_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, result
   ir::NdBlock { block: [bl] }
 }
 
-// Is `n` a part of the record a local of this frame holds (`d.v`)?
+// Is `n` a part of the record a local of this frame holds (`d.v`), or of one a call answered (`boxed(i)!.w`)?
 pub fn part_of_a_local(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   part = peel_tail_blocks(n);
-  root = if calls(e, part, "OpGetField") { place_root(e, part) } else { -1 };
-  root >= 0 && !vars.vars[root]!.argument
+  if !calls(e, part, "OpGetField") { return false; }
+  root = place_root(e, part);
+  root < 0 || !vars.vars[root]!.argument
 }
 
 // `collect_hidden_ref_args`, through the blocks, inserts, binds and branches `n` ends in.

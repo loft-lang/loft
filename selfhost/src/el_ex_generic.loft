@@ -1803,7 +1803,7 @@ fn lambda_instance_delivers(e: el::El, inst: integer, ret: ir::TypeT, a: integer
   if buf < 0 || buf >= len(vars.vars) || !vars.vars[buf]!.argument {
     return;
   }
-  cx = Delivery { buf: buf, elm_tp: el_ex_vector::append_row(e, elm), tp: ir::TyVector { inner: elm, dep: [buf] } };
+  cx = Delivery { buf: buf, elm_tp: el_ex_vector::append_row(e, elm), tp: ir::TyVector { inner: elm, dep: [buf] }, may_be_absent: ret is TyOptional };
   code = deliver_returns(e, cx, el::def(e, inst).code[0] ?? ir::NdNull);
   match code {
     NdBlock { block } => {
@@ -1820,7 +1820,7 @@ fn lambda_instance_delivers(e: el::El, inst: integer, ret: ir::TypeT, a: integer
 }
 
 // The copy of a template lambda instance's exits into its return buffer.
-struct Delivery { buf: integer, elm_tp: integer, tp: ir::TypeT }
+struct Delivery { buf: integer, elm_tp: integer, tp: ir::TypeT, may_be_absent: boolean }
 
 // Every `return x` in `n`: its leaves delivered.
 fn deliver_returns(e: el::El, cx: Delivery, n: ir::Node) -> ir::Node {
@@ -1883,14 +1883,15 @@ fn deliver_leaf(e: el::El, cx: Delivery, n: ir::Node) -> ir::Node {
 }
 
 // `x` copied into the buffer: cleared and appended to, a variable only where it is not the
-// buffer's own store.
+// buffer's own store.  A list that may be absent replaces it, which carries the absence over
+// (`@FR-L-Null`).
 fn deliver_copy(e: el::El, cx: Delivery, x: ir::Node) -> ir::Node {
   buf = ir::NdVar { n: cx.buf };
-  clear = el::cl(e, "OpClearVector", [buf]);
-  append = el::cl(e, "OpAppendVector", [buf, x, ir::NdInt { n: cx.elm_tp }]);
+  copy = [buf, x, ir::NdInt { n: cx.elm_tp }];
+  fill = if cx.may_be_absent { [el::cl(e, "OpReplaceVector", copy)] } else { [el::cl(e, "OpClearVector", [buf]), el::cl(e, "OpAppendVector", copy)] };
   ops: vector<ir::Node> = match el_ir::unspan(x) {
-    NdVar { n: s } => [el_ir::v_if(el::cl(e, "OpDistinctStore", [ir::NdVar { n: s }, buf]), ir::NdInsert { items: [clear, append] }, ir::NdNull)],
-    _ => [clear, append]
+    NdVar { n: s } => [el_ir::v_if(el::cl(e, "OpDistinctStore", [ir::NdVar { n: s }, buf]), ir::NdInsert { items: fill }, ir::NdNull)],
+    _ => fill
   };
   el_ir::v_block(ops + [buf], cx.tp, "one_buffer_vec_copy")
 }
