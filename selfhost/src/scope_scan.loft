@@ -292,6 +292,9 @@ pub struct Scopes {
   pub literal_buffer: vector<integer>,
   pub witness_buffer: vector<VarList>,
   pub minted_pairs: vector<integer>,
+  // The locals whose store an arm hands to the return (`scope_arm_takes`): no release of the body
+  // asks one of these which buffer it was built in, so that buffer stays out of the pool.
+  pub handed_out: vector<integer>,
   // loft#1257 — the witness a lifted join's free compares against, and the loop depth a lift
   // temp was declared at.
   pub lift_join_witness: vector<integer>,

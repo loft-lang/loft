@@ -19,7 +19,7 @@ use own;
 use el_ex_assign;
 use el_ex_return;
 use el_ex_copy;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 use el_ex_into;
 use el_ex_null;
 use el_ex_instance;
@@ -327,7 +327,7 @@ pub fn ls_can_be_record_buffer(e: el::El, vars: el_vars::Vars, ls: vector<intege
 // onto the copy's work ref, both arms copied (`materialize_return_into` through the "ncc" block).
 // One whose subject views a parameter alone merges that borrow and is no view of the frame.
 pub fn coalesce_view_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body_tp: ir::TypeT, result: ir::TypeT) -> boolean {
-  ts = el_ex_deliver::tail_syntax(e, vars.body);
+  ts = el_ex_deliver_syntax::tail_syntax(e, vars.body);
   coalesce = ts >= 0 && match e.p.nodes[ts] { SBin { op } => op == "??", _ => false };
   if !coalesce || !(el_types::base(result) is TyReference) || result is TyOptional {
     return false;
@@ -371,7 +371,7 @@ pub fn enum_view_local_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, resu
 // no view of the frame beyond that local, so no work ref — the buffer is bound and both arms
 // are copied into it (`Rename` → `Bind`, the copy leg).
 pub fn coalesce_bind_tail(e: el::El, vars: el_vars::Vars, code: ir::Node, body_tp: ir::TypeT, result: ir::TypeT) -> boolean {
-  ts = el_ex_deliver::tail_syntax(e, vars.body);
+  ts = el_ex_deliver_syntax::tail_syntax(e, vars.body);
   coalesce = ts >= 0 && match e.p.nodes[ts] { SBin { op } => op == "??", _ => false };
   if !coalesce || heap_def(result) < 0 {
     return false;
@@ -952,11 +952,11 @@ pub fn if_tail_param(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
       if other == null {
         return -1;
       }
-      a = if_tail_param(e, vars, el_ex_deliver::tail_syntax(e, then));
+      a = if_tail_param(e, vars, el_ex_deliver_syntax::tail_syntax(e, then));
       b = if_tail_param(e, vars, other!);
       if a == -2 { b } else if b == -2 { a } else if a >= 0 && a == b { a } else { -1 }
     },
-    SBlock { at: _ } => if_tail_param(e, vars, el_ex_deliver::tail_syntax(e, n)),
+    SBlock { at: _ } => if_tail_param(e, vars, el_ex_deliver_syntax::tail_syntax(e, n)),
     SNull { at: _ } => -2,
     SMember { e: _ } => place_param(e, vars, n),
     SIndex { e: _ } => place_param(e, vars, n),

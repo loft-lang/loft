@@ -6,7 +6,8 @@
 // as wide as `variables::size` makes it (`frame.loft`) — equals the slot table `loft introspect`
 // prints for the same program, row by row.  The harness writes that table beside each kernel's
 // image (`<kernel>.slots`, tests/selfhost.rs).
-use loft_ir;
+// @ARGS: --lib lib/loft_ir/src
+use ir;
 use load;
 use frame;
 

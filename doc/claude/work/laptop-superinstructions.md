@@ -12,22 +12,28 @@ Merge `tuxedo-merger` before you offer.  Then run the quick checks: `scripts/ir_
 --check-ratchet`, `scripts/pr_checks.py`, and a lifetime scan of the new cells.  Strike the rows below that your offer
 cures.
 
-**Issue #3575: the comprehension stays (owner).**  `v: vector<u8> = [for i in 0..10 { i }]` is a right program and is
-not refused.  P7-Q16 is not decided as your list says: change it, the changelog and the rule text.
+**Issue #3575: a comprehension into a narrow list is never refused (owner, @C127).**  A value that does not fit takes the
+type's default, or null where the type has one.  Take the refusal out of both halves, and set P7-Q16, the changelog, the
+cells and the rule text to that.  So `[for i in 0..2 { n + i }]` with `n = 300` into a `vector<u8>` answers `[0,0]`, which
+is right.  What is wrong, and is the work:
 
-- **Give the loop's variable the range its bounds prove.**  `int_range` (`src/parser/store_check.rs`) already follows
-  `+ - * & % << >> if ??`; it stops at a local, whose range is its declared type.  A loop variable cannot be assigned, so
-  over constant bounds it lies between them: `0..10` is [0, 9].  Then `i`, `i * 2` and `100 + i` prove themselves.
-- **The same in a written loop**: `v += [i]` and `x: u8 = i` inside `for i in 0..10` are refused today, in 2026.12.0
-  too, and are taken with it.  One rule, (N-Arith), whose text gets the clause; both halves.  `rev(…)`, a step, an open
-  or an inclusive end, and a loop in a loop belong to the cells.
-- **What cannot be proven stays refused**, as `[n]` is: `n + i`, and `0..300` into a `u8`, which answers 0 for 256
-  today and says nothing.
-- **Bounds that are not constant** (`0..n`, `0..len(v)`): count the lines in the libraries, the games and the suite that
-  would be refused, with file and line, before you decide anything.  The owner sees that count first.
+| Program, with `n = 300` | Answers | By the rule |
+|---|---|---|
+| `vector<i8>` from `n + i` | `[-128,-128]` | `[0,0]` |
+| `vector<u32>` from `i - 5` | the two numbers plus 2³² | `[0,0]`, (I-Narrow-U32) |
+| `vector<i32>` from `n * n * n * n + i` | the low 32 bits | null, what an `i32` element answers for `+=` (C127's `templates()` row) |
+| `vector<u8>` from `(n + i) ?? 7` | `[0,0]` | `[7,7]` |
+| `vector<u8?>` from `n + i` | `[null,null]` | right |
 
-The two halves that stand apart, the value that does not fit and the fallback that is used, are wanted at once: offer
-#3517, #3518 and #3519, and the fallback, without waiting for this.  Then #3171, which stands first.
+- A `limit(lo, hi)` type takes zero where its range holds it, else the bound nearest zero.  The same in every place the
+  issue names: a field, a write to a field, `+=`, an argument, a returned value.
+- It says so as `x += 10` does on a `u8`: the advice `narrow-fallback` and the `range_defaulted` line, from the code that
+  gives them now.  An `else` behind the store runs.
+- **A loop over constant bounds proves its variable** in `int_range` (`src/parser/store_check.rs`), so `0..10` gives no
+  advice, and `v += [i]` and `x: u8 = i` in such a loop are taken.  A cut of its own, after the values.
+- The refusals of `x: u8 = n`, `[n]` and `v[0] = n` stay as they are: C127 asks the author there.
+
+Offer #3517, #3518 and #3519 without waiting for this.  Then #3171, which stands first.
 
 | Order | Work | Done when |
 |---|---|---|

@@ -2136,6 +2136,13 @@ impl Scopes<'_> {
             && matches!(function.tp(v).base(), Type::Reference(_, _))
             && !data.type_owns_droppable_anywhere(function.tp(v))
         {
+            // A lift made for the arm's own call (`ident(V { … })`) is hoisted by nobody, and `v`
+            // names its store on that path all the same.
+            for t in branch_tail_vars(&scanned) {
+                if t != v && !viewed.contains(&t) && function.is_lift_temp(t) {
+                    viewed.push(t);
+                }
+            }
             viewed.retain(|&t| {
                 let moves = function.is_lift_temp(t)
                     && arm_tail_names_store_of(&scanned, t, data)
@@ -3351,6 +3358,9 @@ fn arm_tail_names_store_of(value: &Value, t: u16, data: &Data) -> bool {
             .operators
             .last()
             .is_some_and(|l| arm_tail_names_store_of(l, t, data)),
+        Value::Insert(ops) => ops
+            .last()
+            .is_some_and(|l| arm_tail_names_store_of(l, t, data)),
         Value::Var(x) => *x == t,
         other => crate::use_analysis::projection_container_var(data, other) == Some(t),
     }
@@ -3685,7 +3695,7 @@ impl Scopes<'_> {
 
     /// `@FR-H-Move` — a record written out behind `!` or `?? return` moves into the `v` that is
     /// bound from it (loft#3525): the buffer it was built in is reset behind the bind of `ov`.
-    /// The temporary it passed through hands its store on too, so it no longer answers for the
+    /// The temporary it passed through hands its store on too, so it does not answer for the
     /// buffer of a call in an arm beside the literal, and that buffer is not kept for reuse.
     fn move_discharged_literals(&mut self, v: u16, ov: u16, value: &Value, function: &Function) {
         // @FR-O-Proxy asks free — only a `v` that owns releases what moves in.
