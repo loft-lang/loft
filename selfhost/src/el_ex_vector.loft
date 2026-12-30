@@ -2686,10 +2686,8 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       if ab_ok {
         ab_base = el_types::base(a.tp);
         ab_rec = (struct_ref(e, ab_base) >= 0 && !starts_with(el::def(e, struct_ref(e, ab_base)).name, "__tuple<")) || el_convert::struct_enum(ab_base);
-        if !e.first_pass && ab_rec {
-          a = ex(el_ex_binary::nullable_getter(e, a.code), a.tp);
-        } else if !e.first_pass && !(ab_base is TyVector || keyed_kind(ab_base)) {
-          a = ex(el_ex_base::nullable_arith(e, a.code, true), a.tp);
+        if !e.first_pass {
+          a = ex(el_ex_report::silence_guarded(e, a.code), a.tp);
         }
         if (a.tp is TyOptional) || (ab_base is TyReference) {
           if e.first_pass {

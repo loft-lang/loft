@@ -1,0 +1,381 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-E-Report` — an index read out of range writes one line, and none where the program guards
+// it.
+//
+// One place a program writes can stand in the tree more than once: a slot of an enum is read for
+// its tag and again for its payload, `v[i].x += 1` names it as target and as operand, and a record
+// written into an element names the element once per field.  Every copy is the same access, so the
+// first one evaluated reports and the others are the silent operator (`report_reads_once`).  A
+// guard owns the null of the whole place, so it silences every copy (`silence_guarded`).
+use ir;
+use el;
+use el_ir;
+
+// The silent twin of an operator that reports a fault: it answers the same null and writes no
+// line.  -1 for an operator that has none.
+fn silent_twin(e: el::El, d: integer) -> integer {
+  nm = el::def(e, d).name;
+  match nm {
+    "OpAddInt" | "OpMinInt" | "OpMulInt" | "OpDivInt" | "OpRemInt" | "OpGetVector" | "OpVectorRef" | "OpTextCharacter"
+      | "OpDivFloat" | "OpRemFloat" | "OpDivSingle" | "OpRemSingle" => el::def_nr(e, "{nm}Nullable"),
+    _ => -1
+  }
+}
+
+// Is `d` a read at an index that reports when the index names nothing?
+fn reports_an_index(e: el::El, d: integer) -> boolean {
+  match el::def(e, d).name {
+    "OpGetVector" | "OpVectorRef" | "OpTextCharacter" => true,
+    _ => false
+  }
+}
+
+// Is `d` a step from a place to a part of it, or the fetch of the value a place holds: an operator
+// whose null is the null of its first operand?
+fn passes_the_null_on(e: el::El, d: integer) -> boolean {
+  match el::def(e, d).name {
+    "OpGetInt" | "OpGetInt4" | "OpGetInt4Raw" | "OpGetInt4Full" | "OpGetByte" | "OpGetByteNullable" | "OpGetShort" | "OpGetShortRaw"
+      | "OpGetShortFull" | "OpGetShortSpare" | "OpGetText" | "OpGetSingle" | "OpGetFloat" | "OpGetEnum" | "OpGetBoolean"
+      | "OpGetCharacter" | "OpGetField" | "OpGetDbRef" | "OpGetRef" | "OpRefFromChildRec" => true,
+    _ => false
+  }
+}
+
+fn is_op(e: el::El, n: ir::Node, name: text) -> boolean {
+  match el_ir::unspan(n) { NdCall { def_nr } => el::def(e, def_nr).name == name, _ => false }
+}
+
+fn absent_record(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) { NdCall { def_nr, args } => len(args) == 0 && el::def(e, def_nr).name == "OpNullRefSentinel", _ => false }
+}
+
+// The call `def_nr` with its first argument, the place it reads, silenced.
+fn first_guarded(e: el::El, def_nr: integer, args: vector<ir::Node>) -> ir::Node {
+  ir::NdCall { def_nr: def_nr, args: [for a in args { if a#index == 0 { silence_guarded(e, a) } else { a } }] }
+}
+
+// Every reporting operator in `n` becomes its silent twin.
+pub fn silence_all(e: el::El, n: ir::Node) -> ir::Node {
+  match n {
+    NdCall { def_nr, args } => {
+      twin = silent_twin(e, def_nr);
+      ir::NdCall { def_nr: if twin >= 0 { twin } else { def_nr }, args: [for a in args { silence_all(e, a) }] }
+    },
+    _ => el_ir::with_kids(n, [for c in el_ir::children(n) { silence_all(e, c) }])
+  }
+}
+
+// `code` is GUARDED: something reads the null it answers, so the fault that makes it writes no
+// line.  Silenced are the operator that computes the value and every index read on the way to the
+// place it is fetched from (`v[i].a[j] ?? d`), in each copy the tree holds of it.  An operand that
+// is a value of its own — the index, a call's argument — is not the guarded null and keeps its
+// report.
+pub fn silence_guarded(e: el::El, code: ir::Node) -> ir::Node {
+  match code {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: silence_guarded(e, inner) },
+    NdCall { def_nr, args } => {
+      twin = silent_twin(e, def_nr);
+      if twin >= 0 {
+        if reports_an_index(e, def_nr) && len(args) > 0 {
+          return first_guarded(e, twin, args);
+        }
+        return ir::NdCall { def_nr: twin, args: args };
+      }
+      nm = el::def(e, def_nr).name;
+      onward = passes_the_null_on(e, def_nr) || nm == "OpGetVectorNullable" || nm == "OpVectorRefNullable"
+        || (nm == "OpEqInt" && len(args) > 0 && is_op(e, args[0]!, "OpGetByte"));
+      if onward && len(args) > 0 { first_guarded(e, def_nr, args) } else { code }
+    },
+    // The read of a tagged slot (`nullable_pick`, `enum_slot_read`): the tag and the payload are
+    // two reads of the one place.
+    NdIf { cond, t, f } => {
+      if absent_record(e, f) {
+        ir::NdIf { cond: silence_tag_test(e, cond), t: silence_guarded(e, t), f: f }
+      } else if absent_record(e, t) {
+        ir::NdIf { cond: silence_tag_test(e, cond), t: t, f: silence_guarded(e, f) }
+      } else {
+        code
+      }
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if (bl.name != "tuple_unbox" && bl.name != "nullable_slot_read" && bl.name != "enum_slot_read_named") || len(bl.operators) == 0 {
+        return code;
+      }
+      match el_ir::unspan(bl.operators[0]!) {
+        NdSet { var, inner } => {
+          bl.operators[0] = el_ir::v_set(var, silence_guarded(e, inner));
+          ir::NdBlock { block: [bl] }
+        },
+        _ => code
+      }
+    },
+    _ => code
+  }
+}
+
+// The place a slot's absence test reads, silenced with the slot (`silence_guarded`).
+pub fn silence_tag_test(e: el::El, test: ir::Node) -> ir::Node {
+  match test {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: silence_tag_test(e, inner) },
+    NdCall { def_nr, args } => match el::def(e, def_nr).name {
+      "OpNot" | "OpEqInt" | "OpConvIntFromEnum" => ir::NdCall { def_nr: def_nr, args: [for a in args { if a#index == 0 { silence_tag_test(e, a) } else { a } }] },
+      // The test of a slot whose place is read once (`enum_null_test`).
+      "OpConvBoolFromInt" | "OpDivIntNullable" => ir::NdCall { def_nr: def_nr, args: [for a in args { if a#index == len(args) - 1 { silence_tag_test(e, a) } else { a } }] },
+      "OpRefIsNull" | "OpVectorIsNull" | "OpGetInt4" | "OpGetEnum" | "OpConvBoolFromRef" => first_guarded(e, def_nr, args),
+      _ => test
+    },
+    NdIf { cond, t, f } => ir::NdIf { cond: silence_tag_test(e, cond), t: silence_tag_test(e, t), f: silence_tag_test(e, f) },
+    _ => test
+  }
+}
+
+// `test`, a value's truth or its comparison with `null`, owns the null of the place it asks about:
+// the operand is guarded.  A comparison with any other value guards nothing.
+pub fn silence_null_test(e: el::El, test: ir::Node) -> ir::Node {
+  match test {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: silence_null_test(e, inner) },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if nm == "OpNot" && len(args) == 1 {
+        return ir::NdCall { def_nr: def_nr, args: [silence_null_test(e, args[0]!)] };
+      }
+      if (starts_with(nm, "OpEq") || starts_with(nm, "OpNe")) && len(args) == 2 && (is_null_value(e, args[0]!) || is_null_value(e, args[1]!)) {
+        return ir::NdCall { def_nr: def_nr, args: [for a in args { silence_guarded(e, a) }] };
+      }
+      if starts_with(nm, "OpConvBoolFrom") && len(args) == 1 && !is_op(e, args[0]!, "OpDivIntNullable") {
+        return first_guarded(e, def_nr, args);
+      }
+      silence_tag_test(e, test)
+    },
+    // A value held for the test alone (`tuple null-test bind`, `vec-null-workref`).
+    NdBlock { block } => silence_held(e, block[0]!, test),
+    _ => silence_tag_test(e, test)
+  }
+}
+
+// A written `null` as an operand: a nullary `OpConv…FromNull`, or the reference that names no store.
+fn is_null_value(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      len(args) == 0 && (nm == "OpNullRefSentinel" || (starts_with(nm, "OpConv") && ends_with(nm, "FromNull")))
+    },
+    _ => false
+  }
+}
+
+// The block `bl` with what each of its own steps binds guarded: a test or a default stands behind
+// the bind.
+fn silence_held(e: el::El, bl: ir::Block, code: ir::Node) -> ir::Node {
+  el_ir::with_kids(code, [for o in bl.operators { silence_bind(e, o) }])
+}
+
+fn silence_bind(e: el::El, o: ir::Node) -> ir::Node {
+  match o {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: silence_bind(e, inner) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: silence_guarded(e, inner) },
+    _ => o
+  }
+}
+
+// The answer `code` of a `??`, a `?` or a `!`: its subject, held in the first steps of the "ncc" or
+// "ncr" block, is guarded by the default or the halt behind it.
+pub fn silence_subject(e: el::El, code: ir::Node) -> ir::Node {
+  if e.first_pass {
+    return code;
+  }
+  match code {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: silence_subject(e, inner) },
+    NdBlock { block } => if block[0]!.name == "ncc" || block[0]!.name == "ncr" { silence_held(e, block[0]!, code) } else { code },
+    _ => code
+  }
+}
+
+// `@FR-H-Write-Else` — a store's `else` arm owns the failure: every read of the `target` place
+// among the statement's steps is silent.
+pub fn silence_target(e: el::El, target: ir::Node, steps: vector<ir::Node>) -> vector<ir::Node> {
+  places: vector<ir::Node> = [];
+  index_reads(e, target, places);
+  if len(places) == 0 {
+    return steps;
+  }
+  [for s in steps { silence_places(e, places, s) }]
+}
+
+fn silence_places(e: el::El, places: vector<ir::Node>, n: ir::Node) -> ir::Node {
+  if n is NdCall { def_nr } {
+    if reports_an_index(e, def_nr) && places.contains(n) {
+      return silence_all(e, n);
+    }
+  }
+  el_ir::with_kids(n, [for c in el_ir::children(n) { silence_places(e, places, c) }])
+}
+
+// The reporting index reads in `n`, the outer one first.
+fn index_reads(e: el::El, n: ir::Node, found: &vector<ir::Node>) {
+  if n is NdCall { def_nr } {
+    if reports_an_index(e, def_nr) {
+      found += [n];
+    }
+  }
+  for c in el_ir::children(n) {
+    index_reads(e, c, found);
+  }
+}
+
+// Which argument of operator `name` is the place it writes, -1 for an operator that writes none.
+fn written_argument(name: text) -> integer {
+  if name == "OpCopyRecord" {
+    return 1;
+  }
+  if starts_with(name, "OpSet") || starts_with(name, "OpClear") || starts_with(name, "OpPush") || starts_with(name, "OpAppend")
+    || starts_with(name, "OpNewRecord") || starts_with(name, "OpFinishRecord") { 0 } else { -1 }
+}
+
+// The places a statement has reached for a write, in evaluation order.
+struct Seen { reads: vector<ir::Node>, ops: vector<integer> }
+
+// Does `n` hold two index reads that report, so that one of them may be a copy?  `left` counts them
+// down.  A statement without two is the common one, and is left as it is.
+fn reads_twice(n: ir::Node, ops: vector<integer>, left: &integer) -> boolean {
+  match n {
+    NdCall { def_nr, args } => {
+      if ops.contains(def_nr) {
+        left -= 1;
+      }
+      for a in args {
+        if left > 0 { reads_twice(a, ops, left); }
+      }
+    },
+    NdSpan { inner } => { reads_twice(inner, ops, left); },
+    NdSet { inner } => { reads_twice(inner, ops, left); },
+    NdReturn { inner } => { reads_twice(inner, ops, left); },
+    NdDrop { inner } => { reads_twice(inner, ops, left); },
+    NdYield { inner } => { reads_twice(inner, ops, left); },
+    NdTuplePut { inner } => { reads_twice(inner, ops, left); },
+    NdIf { cond, t, f } => { reads_twice(cond, ops, left); reads_twice(t, ops, left); reads_twice(f, ops, left); },
+    NdIter { create, next, init } => { reads_twice(create, ops, left); reads_twice(next, ops, left); reads_twice(init, ops, left); },
+    NdCallRef { args } => { for a in args { reads_twice(a, ops, left); } },
+    NdInsert { items } => { for a in items { reads_twice(a, ops, left); } },
+    NdTuple { items } => { for a in items { reads_twice(a, ops, left); } },
+    NdParallel { arms } => { for a in arms { reads_twice(a, ops, left); } },
+    NdBlock { block } => { if !holds_statements(block[0]!) { for a in block[0]!.operators { reads_twice(a, ops, left); } } },
+    NdLoop { block } => { if !holds_statements(block[0]!) { for a in block[0]!.operators { reads_twice(a, ops, left); } } },
+    _ => {}
+  }
+  left <= 0
+}
+
+// Is the block one of the source, whose statements were each read on their own already?
+fn holds_statements(bl: ir::Block) -> boolean {
+  for o in bl.operators {
+    if el_ir::is_line(o) {
+      return true;
+    }
+  }
+  false
+}
+
+// `@FR-E-Report` — a statement that writes a place reports its absence once: the first copy of the
+// place that is evaluated reports, each later one is silent.  The copies of a tagged slot's READ are
+// silenced where they are built (`silence_all`), and two reads the program writes out
+// (`v[i] + v[i]`) are two accesses.
+pub fn report_reads_once(e: el::El, statement: ir::Node) -> ir::Node {
+  if e.first_pass || env_variable("LOFT_NO_REPORT_ONCE") != null {
+    return statement;
+  }
+  ops = [el::def_nr(e, "OpGetVector"), el::def_nr(e, "OpVectorRef"), el::def_nr(e, "OpTextCharacter")];
+  left = 2;
+  if !reads_twice(statement, ops, left) {
+    return statement;
+  }
+  visit(e, Seen { reads: [], ops: ops }, statement)
+}
+
+// One node in evaluation order: a read of a place the statement reached before is silenced.
+fn visit(e: el::El, s: Seen, n: ir::Node) -> ir::Node {
+  match n {
+    NdCall { def_nr, args } => {
+      if s.ops.contains(def_nr) && s.reads.contains(n) {
+        return silence_all(e, n);
+      }
+      name = el::def(e, def_nr).name;
+      target = written_argument(name);
+      out: vector<ir::Node> = [];
+      for a in args {
+        found: vector<ir::Node> = [];
+        if a#index == target {
+          index_reads(e, a, found);
+        }
+        out += [visit(e, s, a)];
+        s.reads += found;
+      }
+      if !starts_with(name, "Op") {
+        forget_reached_by(s, args);
+      }
+      ir::NdCall { def_nr: def_nr, args: out }
+    },
+    NdCallRef { var, args } => {
+      out: vector<ir::Node> = [for a in args { visit(e, s, a) }];
+      s.reads = [];
+      ir::NdCallRef { var: var, args: out }
+    },
+    NdSet { var, inner } => {
+      value = visit(e, s, inner);
+      s.reads = [for r in s.reads if !el_ir::reads_var(r, var) { r }];
+      ir::NdSet { var: var, inner: value }
+    },
+    NdIf { cond, t, f } => {
+      test = visit(e, s, cond);
+      before = s.reads;
+      yes = visit(e, s, t);
+      s.reads = before;
+      no = visit(e, s, f);
+      s.reads = before;
+      ir::NdIf { cond: test, t: yes, f: no }
+    },
+    NdBlock { block } => {
+      if holds_statements(block[0]!) {
+        s.reads = [];
+        return n;
+      }
+      el_ir::with_kids(n, [for c in block[0]!.operators { visit(e, s, c) }])
+    },
+    NdLoop { block } => {
+      s.reads = [];
+      if holds_statements(block[0]!) {
+        return n;
+      }
+      out: vector<ir::Node> = [for c in block[0]!.operators { visit(e, s, c) }];
+      s.reads = [];
+      el_ir::with_kids(n, out)
+    },
+    NdIter => visit_apart(e, s, n),
+    NdParallel => visit_apart(e, s, n),
+    _ => el_ir::with_kids(n, [for c in el_ir::children(n) { visit(e, s, c) }])
+  }
+}
+
+// A node whose parts run at a time of their own: nothing read before it holds in it, nor after.
+fn visit_apart(e: el::El, s: Seen, n: ir::Node) -> ir::Node {
+  s.reads = [];
+  out = el_ir::with_kids(n, [for c in el_ir::children(n) { visit(e, s, c) }]);
+  s.reads = [];
+  out
+}
+
+// A call may change what its arguments reach, so a read of the same variable after it is an access
+// of its own.
+fn forget_reached_by(s: Seen, args: vector<ir::Node>) {
+  if len(s.reads) == 0 {
+    return;
+  }
+  met: vector<integer> = [];
+  for a in args {
+    met = el_ir::vars_read(a, met);
+  }
+  s.reads = [for r in s.reads if len([for v in el_ir::vars_read(r, []) if met.contains(v) { v }]) == 0 { r }];
+}

@@ -2617,9 +2617,9 @@ fn projects_a_variable(b: ir::Bundle, n: ir::Node) -> boolean {
     match at {
       NdVar { n: _ } => { return true; }
       NdCall { def_nr, args } => {
-        // `is_projection_op`: a field read and the non-nullable element reads.
+        // `is_projection_op`: a field read and the element reads.
         name = b.data.definitions[def_nr]!.name;
-        if name != "OpGetField" && name != "OpGetVector" && name != "OpVectorRef" && name != "OpGetRecord" {
+        if name != "OpGetField" && name != "OpGetVector" && name != "OpVectorRef" && name != "OpGetVectorNullable" && name != "OpVectorRefNullable" && name != "OpGetRecord" {
           return false;
         }
         at = unspan(args[0]!);

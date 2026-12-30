@@ -1290,6 +1290,7 @@ fn fnref_target_of(rhss: vector<ir::Node>) -> integer? {
 pub fn is_projection_op(b: ir::Bundle, d: integer) -> boolean {
   n = def_name(b, d);
   n == "OpGetField" || n == "OpGetVector" || n == "OpVectorRef" || n == "OpGetRecord" || n == "OpRefFromChildRec" || n == "OpWalkVec"
+    || ((n == "OpGetVectorNullable" || n == "OpVectorRefNullable") && env_variable("LOFT_NO_SILENT_PLACE") == null)
 }
 
 // Is op `d` one of `projection_ops`: does it answer a view into its argument's store?  Wider than
@@ -1420,7 +1421,7 @@ fn view_roots(b: ir::Bundle, arg: ir::Node, out: vector<integer>, join_arm_buffe
       if len(args) == 0 && def_name(b, def_nr) == "OpNullRefSentinel" {
         return true;
       }
-      if (!is_projection_op(b, def_nr) && def_name(b, def_nr) != "OpGetVectorNullable") || len(args) == 0 {
+      if !is_projection_op(b, def_nr) || len(args) == 0 {
         return false;
       }
       view_roots(b, args[0], out, join_arm_buffers)

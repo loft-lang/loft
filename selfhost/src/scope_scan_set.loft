@@ -86,16 +86,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     }
     return scope_fn::v_set(v, scope_scan::scan(s, b, value, f));
   }
-  // A view the walk will copy, read through the silent element peer: respelled so the copy
-  // below recognises it (`plain_element_read`).
   rebuilt_value = false;
-  if scope_scan::get(s.views_to_materialise, v) >= 0 && !binds::is_copyable_projection(b, value) {
-    plain = plain_element_read(b, value);
-    if !(plain is NdNull) && binds::is_copyable_projection(b, plain) {
-      value = plain;
-      rebuilt_value = true;
-    }
-  }
   // A handle view given a member's handle on one path and a frame of its own on another
   // (`handle_views`): each path sets the flag to what it delivers (`tag_handle_leaves`).
   hv_flag = scope_scan::get(s.handed_off, v);
@@ -1839,47 +1830,6 @@ fn writes_a_handed_record(f: ir::Function, written: vector<integer>) -> boolean 
   false
 }
 
-// The projection chain `value` with its silent element
-// read (`OpGetVectorNullable` / `OpVectorRefNullable`) respelled as the plain one, or `NdNull`:
-// `@FR-E-Report` makes the two an emission choice, and only the plain read is a projection the
-// `@FR-H-Materialise` copy recognises.
-fn plain_element_read(b: ir::Bundle, value: ir::Node) -> ir::Node {
-  match value {
-    NdSpan { pos, inner } => {
-      p = plain_element_read(b, inner);
-      if p is NdNull { ir::NdNull } else { ir::NdSpan { pos: pos, inner: p } }
-    },
-    NdCall { def_nr, args } => if len(args) > 0 {
-      nm = b.data.definitions[def_nr]!.name;
-      if nm == "OpGetVectorNullable" {
-        return ir::NdCall { def_nr: scope_fn::def_nr(b, "OpGetVector"), args: [for a in args { a }] };
-      }
-      if nm == "OpVectorRefNullable" {
-        return ir::NdCall { def_nr: scope_fn::def_nr(b, "OpVectorRef"), args: [for a in args { a }] };
-      }
-      if !own::is_projection_op(b, def_nr) {
-        return ir::NdNull;
-      }
-      inner = plain_element_read(b, args[0]!);
-      if inner is NdNull {
-        return ir::NdNull;
-      }
-      out: vector<ir::Node> = [];
-      for a in args {
-        if a#index == 0 {
-          out += [inner];
-        } else {
-          out += [a];
-        }
-      }
-      ir::NdCall { def_nr: def_nr, args: out }
-    } else {
-      ir::NdNull
-    },
-    _ => ir::NdNull
-  }
-}
-
 fn scope_in_chain(s: scope_scan::Scopes, sc: integer) -> boolean {
   sc >= 0 && sc != scope_fn::NONE && (sc == s.scope || scope_fn::has(s.stack, sc))
 }
@@ -2079,15 +2029,6 @@ fn set_strips_to_owner(s: scope_scan::Scopes, b: ir::Bundle, v: integer, ov: int
       return true;
     }
     mc = binds::projection_container_var(b, unspanned);
-    if mc == null {
-      plain = plain_element_read(b, value);
-      if !(plain is NdNull) {
-        if binds::projects_from_choice(b, plain) {
-          return true;
-        }
-        mc = binds::projection_container_var(b, scope_fn::unspan(plain));
-      }
-    }
     if mc != null {
       c_deps = scope_fn::deps(f, mc!);
       all_c = true;
