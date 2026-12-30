@@ -775,7 +775,7 @@ pub fn given(e: el::El, tp: integer, off: integer, before: const vector<integer>
 // bulk, `handed` those of every collection member it gives records to.  `group_filled_twice`.
 // The other members forget the records `body`, the literal so far, has filed in them already
 // (`files_in_group`): the first elements of a list, before a part of it that comes in bulk.
-pub fn literal_fills(e: el::El, r: ir::Node, tp: integer, bulk: const vector<integer>, handed: const vector<integer>, body: const vector<ir::Node>) -> vector<ir::Node> {
+pub fn literal_fills(e: el::El, r: ir::Node, tp: integer, bulk: const vector<integer>, handed: const vector<integer>, body: vector<ir::Node>) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for off in bulk {
     f = field_at(e, tp, off);

@@ -40,6 +40,7 @@ use el_ex_link;
 use el_ex_literal;
 use el_ex_vector;
 use el_cell;
+use el_ex_append;
 use el_ex_assign;
 use el_ex_closure;
 use el_ex_name;
@@ -2047,7 +2048,12 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
     }
     el_vars::in_use(vars, root, true);
     aat_n = ir::NdVar { n: av_n };
-    aops_n = [el_ir::v_set(av_n, lx.code), el::cl(e, "OpPreAllocVector", [aat_n, ir::NdInt { n: len(aitems_n) }, ir::NdInt { n: elem_size(app_in) }])];
+    // (Where one of them reads the tuple, all are read ahead of the first push.)
+    ahead_n: vector<ir::Node> = [];
+    if len([for ar_n in axs_n if el_ir::reads_var(ar_n.code, root) { 1 }]) > 0 {
+      axs_n = [for ah_n in axs_n { el_ex_append::item_ahead(e, vars, ah_n, app_in, ahead_n) }];
+    }
+    aops_n = ahead_n + [el_ir::v_set(av_n, lx.code), el::cl(e, "OpPreAllocVector", [aat_n, ir::NdInt { n: len(aitems_n) }, ir::NdInt { n: elem_size(app_in) }])];
     tvk_n = if app_in is TyText { el_ex_base::vector_store(e, app_in, "text") } else { -1 };
     for ax_n in axs_n {
       asv_n = stored(e, vars, ax_n, app_in);

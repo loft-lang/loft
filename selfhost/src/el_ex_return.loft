@@ -997,8 +997,9 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     }
     // (A captured list, or a place in one, belongs to the frame that built the closure: it is
     // copied into the buffer, as a tail reading it is, `@FR-F-Ret`.  So is a member of a call's
-    // answer, `return mk(k).ys`, whose record this frame frees.)
-    if el_types::base(result) is TyVector && (el_ex_deliver_exit::closure_rooted(e, v.code) || (result is TyOptional && el_ex_slot::slot_call_def(e, v.code) >= 0)) {
+    // answer, `return mk(k).ys`, whose record this frame frees, and what a block answers.)
+    from_block = e.p.nodes[unparen(e, x!)] is SBlock && match el_ir::unspan(v.code) { NdBlock => true, _ => false };
+    if el_types::base(result) is TyVector && (from_block || el_ex_deliver_exit::closure_rooted(e, v.code) || (result is TyOptional && el_ex_slot::slot_call_def(e, v.code) >= 0)) {
       cbuf = vector_buffer(e, vars);
       crow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
       if cbuf >= 0 && crow >= 0 {

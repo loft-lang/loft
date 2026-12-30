@@ -369,7 +369,7 @@ pub fn refuse_closure_carrying_collection(e: el::El, elem_tp: ir::TypeT, at: int
   seen: vector<integer> = [];
   held = type_closure_field(e, elem_tp, seen);
   if held != null {
-    el::diag_error(e, at, "a collection cannot hold `{ir::source_name_of_key(el::def(e, held!.holder).name)}`: its field `{held!.field}` stores a closure with captures — keep the value in a local variable and pass it as an argument, or store a function without captures and put the captured value in a field beside it");
+    el::diag_error(e, at, "a collection cannot hold `{el::def(e, held!.holder).name}`: its field `{held!.field}` stores a closure with captures — keep the value in a local variable and pass it as an argument, or store a function without captures and put the captured value in a field beside it");
   }
 }
 
