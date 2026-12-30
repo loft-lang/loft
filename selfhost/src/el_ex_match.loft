@@ -50,6 +50,7 @@ use scope_par_safety;
 use el_ex_substitute;
 use el_ex_match_checks;
 use el_ex_cover;
+use el_ex_report;
 
 pub fn link_nullable(e: el::El, t: ir::TypeT) -> boolean {
   match t {
@@ -315,7 +316,25 @@ pub fn match_expr(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector
   vars.arm_expect = kept_arm.tp;
   vars.enum_hint = prev_eh;
   vars.stmt_construct = prev_stmt;
+  // `@FR-E-Report` — a `null` arm owns the null of an absent subject.
+  if !e.first_pass && takes_null(e, arms) {
+    r = ex(el_ex_report::silence_held_first(e, r.code), r.tp);
+  }
   r
+}
+
+// Has one of `arms` the pattern `null`?
+fn takes_null(e: el::El, arms: vector<integer>) -> boolean {
+  for an in arms {
+    if e.p.nodes[an] is SArm { pats } {
+      for pn in pats {
+        if pat_is_null(e, pn) || len([for g in el_ex_subpattern::grouped(e, pn) if pat_is_null(e, g) { 1 }]) > 0 {
+          return true;
+        }
+      }
+    }
+  }
+  false
 }
 
 // `Parser::match_subject_shape`: `<shape>/<type>[<borrows>]` — a literal, a parameter, a local,
@@ -593,10 +612,20 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     held_set = el_ir::v_set(held, x.code);
     x = ex(ir::NdVar { n: held }, ht);
   }
+  // `@FR-E-Report` — a place read in place is one access however many tests and bindings name it:
+  // they read it silently, and `first_read_reports` gives the line to the first.
+  place = x.code;
+  in_place = !e.first_pass && (sd >= 0 || plain_struct) && el_ex_report::reports(e, place);
+  if in_place {
+    x = ex(el_ex_report::silence_all(e, place), x.tp);
+  }
   pd = struct_ref(e, el_types::base(st));
   if !scalar_subject && !enum_subject && sd < 0 && pd >= 0 && el::def(e, pd).def_type == el::DT_STRUCT {
     // A text answer bound to a local is written into it arm by arm (`text_branch_into`).
     sm = struct_match(e, vars, x, pd, arms, subject_nullable: subject_nullable, match_at: match_at);
+    if in_place {
+      sm = ex(el_ex_report::first_read_reports(e, sm.code, place, takes_null(e, arms)), sm.tp);
+    }
     if held_set == null || e.first_pass {
       return sm;
     }
@@ -837,7 +866,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         // guard alone.
         arm_facts = el_ex_proof::fact_mark(vars);
         if sd >= 0 && held_set == null && len(arm_discs) > 0 && !arm_discs.contains(0) && env_variable("LOFT_NO_ARM_VARIANT_PROOF") == null {
-          el_ex_proof::prove_variant(vars, x.code, arm_discs);
+          el_ex_proof::prove_variant(vars, place, arm_discs);
         }
         ug: ir::Node? = null;
         if guard != null {
@@ -869,7 +898,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         expected = next_arm_expects(e, result);
         facts = el_ex_proof::assume_guard(e, vars, ug);
         if sd >= 0 && held_set == null && len(arm_discs) > 0 && !arm_discs.contains(0) && env_variable("LOFT_NO_ARM_VARIANT_PROOF") == null {
-          el_ex_proof::prove_variant(vars, x.code, arm_discs);
+          el_ex_proof::prove_variant(vars, place, arm_discs);
         }
         vars.proven += cap_proof;
         b = el_ex_pattern::arm_body(e, vars, body, expected);
@@ -1314,7 +1343,10 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
       return own_match_arms(e, vars, ex(el_ir::v_block([held_set!] + hoisted_caps + [chain], result, "match"), result));
     }
     if len(hoisted_caps) > 0 {
-      return own_match_arms(e, vars, ex(el_ir::v_block(hoisted_caps + [chain], result, "match"), result));
+      chain = el_ir::v_block(hoisted_caps + [chain], result, "match");
+    }
+    if in_place {
+      chain = el_ex_report::first_read_reports(e, chain, place, takes_null(e, arms));
     }
     return own_match_arms(e, vars, ex(chain, result));
   }

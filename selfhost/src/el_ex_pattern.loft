@@ -48,6 +48,7 @@ use el_def_package;
 use el_ex_substitute;
 use el_ex_operator;
 use el_ex_slot;
+use el_ex_report;
 
 fn no_such_variant(e: el::El, pattern: integer, vname: text, element: ir::TypeT) {
   if vname == "" {
@@ -2388,17 +2389,19 @@ pub fn condition(e: el::El, c: Ex, at: integer = -1) -> Ex? {
     }
     return ex(ir::NdBoolean { b: false }, ir::TyBoolean);
   }
+  // `@FR-E-Report` — the condition owns the null it asks about.
+  held = if e.first_pass { c.code } else { el_ex_report::silence_guarded(e, c.code) };
   // `coalesce_not_null`: a collection is present where it is not null, a record where its
   // reference is; a record tuple (present by its members) and a struct enum are not carried.
   if b is TyVector || keyed_kind(b) {
-    return ex(el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [c.code])]), ir::TyBoolean);
+    return ex(el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [held])]), ir::TyBoolean);
   }
   match b {
     TyReference { n } => {
       if starts_with(el::def(e, n).name, "__tuple<") {
         return null;
       }
-      return ex(el::cl(e, "OpConvBoolFromRef", [c.code]), ir::TyBoolean);
+      return ex(el::cl(e, "OpConvBoolFromRef", [held]), ir::TyBoolean);
     },
     _ => {}
   }
@@ -2417,7 +2420,7 @@ pub fn condition(e: el::El, c: Ex, at: integer = -1) -> Ex? {
   if op == "" {
     return null;
   }
-  ex(el::cl(e, "OpConvBoolFrom{op}", [c.code]), ir::TyBoolean)
+  ex(el::cl(e, "OpConvBoolFrom{op}", [held]), ir::TyBoolean)
 }
 
 // `Parser::parse_while`: the condition (a boolean), then a loop that leaves where the condition

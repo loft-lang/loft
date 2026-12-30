@@ -53,6 +53,7 @@ use diagnostics;
 use el_ex_tuple;
 use el_ex_substitute;
 use el_ex_slot;
+use el_ex_report;
 
 // A `??` operand that is a `&` link is a read of the slot it names (`@FR-C-Ref`): a scalar,
 // enum or text link is typed as its referent, a struct link as the referent borrowing the

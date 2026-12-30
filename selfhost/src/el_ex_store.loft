@@ -45,6 +45,7 @@ use el_ex_object;
 use el_ex_vector;
 use el_ex_tuple;
 use el_ex_substitute;
+use el_ex_report;
 
 // `Parser::call`'s `size(x)` fallback, where no definition of `size` takes the argument: the
 // bytes `x` occupies — a vector's or a sorted collection's elements times their stride
@@ -354,10 +355,8 @@ pub fn reserve_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>)
 // One statement's expression, and its store `else` arm when it has one (`parse_store_else`).
 pub fn statement(e: el::El, vars: el_vars::Vars, se: integer, orelse: integer?) -> Ex {
   x = el_ex_assign::expression(e, vars, se);
-  if orelse == null {
-    return x;
-  }
-  ex(store_else(e, vars, x.code, orelse!, se), x.tp)
+  code = if orelse == null { x.code } else { store_else(e, vars, x.code, orelse!, se) };
+  ex(el_ex_report::report_reads_once(e, code), x.tp)
 }
 
 // `Parser::parse_store_else`, `place = value else { B }` (@C130, `@FR-H-Write-Else`): B runs
@@ -488,6 +487,9 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
   pre_at: vector<integer> = [];
   pre_ops: vector<vector<ir::Node>> = [];
   absent = ir::NdNull;
+  if has_target {
+    steps = el_ex_report::silence_target(e, target, steps);
+  }
   // An absent or locked target is taken over by the reported null (`@FR-E-Report`: the arm is
   // the report), and the setter skips through its own `rec == 0` test.  A record variable is
   // bound through the view's projection (`@FR-R-CopyView`'s `OpGetField(a, 0)`): a plain set

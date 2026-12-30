@@ -45,6 +45,7 @@ use el_ex_format;
 use el_ex_text_return;
 use el_ex_substitute;
 use el_link_records;
+use el_ex_report;
 
 // `kept` with every user-named local of `all` put back, in `all`'s order.
 fn keep_user_locals(vars: el_vars::Vars, kept: vector<integer>, all: vector<integer>) -> vector<integer> {
@@ -405,7 +406,7 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
     if cc == null && el_convert::struct_enum(el_types::base(el_types::peel_link(c.tp))) {
       absent = el_ex_null::enum_null_test(e, vars, c.code, el_types::base(el_types::peel_link(c.tp)));
       if absent != null {
-        cc = ex(el::cl(e, "OpNot", [absent!]), ir::TyBoolean);
+        cc = ex(el::cl(e, "OpNot", [if e.first_pass { absent! } else { el_ex_report::silence_tag_test(e, absent!) }]), ir::TyBoolean);
       }
     }
     if cc == null {

@@ -12,6 +12,7 @@
 use ir;
 use el;
 use el_ir;
+use el_ex_base;
 
 // The silent twin of an operator that reports a fault: it answers the same null and writes no
 // line.  -1 for an operator that has none.
@@ -132,6 +133,53 @@ pub fn silence_tag_test(e: el::El, test: ir::Node) -> ir::Node {
   }
 }
 
+// Do `a` and `b` name one place, where one of them may be read silently?
+pub fn same_place(e: el::El, a: ir::Node, b: ir::Node) -> boolean {
+  el_ex_base::same_expression(silence_all(e, a), silence_all(e, b))
+}
+
+// Does a read on the way to `place` report?
+pub fn reports(e: el::El, place: ir::Node) -> boolean {
+  found: vector<ir::Node> = [];
+  index_reads(e, place, found);
+  len(found) > 0
+}
+
+// The match `code` read its subject `place` silently wherever it names it: the first of those
+// reads that a path evaluates reports, unless a `null` arm `guards` it.
+pub fn first_read_reports(e: el::El, code: ir::Node, place: ir::Node, guarded: boolean) -> ir::Node {
+  loud = el_ir::unspan(if guarded { silence_guarded(e, place) } else { place });
+  give_line(code, el_ir::unspan(silence_all(e, place)), loud).code
+}
+
+struct Line { code: ir::Node, met: boolean }
+
+// The first copy of the silent place `quiet` that `n` evaluates becomes `loud`; `met` where one
+// was met on some path.  A path that met `loud` itself is served already.
+fn give_line(n: ir::Node, quiet: ir::Node, loud: ir::Node) -> Line {
+  if n == quiet || n == loud {
+    return Line { code: loud, met: true };
+  }
+  if n is NdIf { cond, t, f } {
+    c = give_line(cond, quiet, loud);
+    if c.met {
+      return Line { code: ir::NdIf { cond: c.code, t: t, f: f }, met: true };
+    }
+    first = give_line(t, quiet, loud);
+    second = give_line(f, quiet, loud);
+    return Line { code: ir::NdIf { cond: cond, t: first.code, f: second.code }, met: first.met || second.met };
+  }
+  kids = el_ir::children(n);
+  for k in kids {
+    r = give_line(k, quiet, loud);
+    if r.met {
+      kids[k#index] = r.code;
+      return Line { code: el_ir::with_kids(n, kids), met: true };
+    }
+  }
+  Line { code: n, met: false }
+}
+
 // `test`, a value's truth or its comparison with `null`, owns the null of the place it asks about:
 // the operand is guarded.  A comparison with any other value guards nothing.
 pub fn silence_null_test(e: el::El, test: ir::Node) -> ir::Node {
@@ -178,6 +226,22 @@ fn silence_bind(e: el::El, o: ir::Node) -> ir::Node {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: silence_bind(e, inner) },
     NdSet { var, inner } => ir::NdSet { var: var, inner: silence_guarded(e, inner) },
     _ => o
+  }
+}
+
+// The match `code` with the subject its first step holds guarded.
+pub fn silence_held_first(e: el::El, code: ir::Node) -> ir::Node {
+  match code {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: silence_held_first(e, inner) },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if len(bl.operators) == 0 {
+        return code;
+      }
+      bl.operators[0] = silence_bind(e, bl.operators[0]!);
+      ir::NdBlock { block: [bl] }
+    },
+    _ => code
   }
 }
 
@@ -238,35 +302,35 @@ fn written_argument(name: text) -> integer {
 // The places a statement has reached for a write, in evaluation order.
 struct Seen { reads: vector<ir::Node>, ops: vector<integer> }
 
-// Does `n` hold two index reads that report, so that one of them may be a copy?  `left` counts them
-// down.  A statement without two is the common one, and is left as it is.
-fn reads_twice(n: ir::Node, ops: vector<integer>, left: &integer) -> boolean {
+// The index reads in `n` that report, counted down from `left`: a statement with fewer than two
+// is the common one, and holds no copy.
+fn count_reads(n: ir::Node, ops: vector<integer>, left: &integer) {
+  if left <= 0 {
+    return;
+  }
   match n {
     NdCall { def_nr, args } => {
       if ops.contains(def_nr) {
         left -= 1;
       }
-      for a in args {
-        if left > 0 { reads_twice(a, ops, left); }
-      }
+      for a in args { count_reads(a, ops, left); }
     },
-    NdSpan { inner } => { reads_twice(inner, ops, left); },
-    NdSet { inner } => { reads_twice(inner, ops, left); },
-    NdReturn { inner } => { reads_twice(inner, ops, left); },
-    NdDrop { inner } => { reads_twice(inner, ops, left); },
-    NdYield { inner } => { reads_twice(inner, ops, left); },
-    NdTuplePut { inner } => { reads_twice(inner, ops, left); },
-    NdIf { cond, t, f } => { reads_twice(cond, ops, left); reads_twice(t, ops, left); reads_twice(f, ops, left); },
-    NdIter { create, next, init } => { reads_twice(create, ops, left); reads_twice(next, ops, left); reads_twice(init, ops, left); },
-    NdCallRef { args } => { for a in args { reads_twice(a, ops, left); } },
-    NdInsert { items } => { for a in items { reads_twice(a, ops, left); } },
-    NdTuple { items } => { for a in items { reads_twice(a, ops, left); } },
-    NdParallel { arms } => { for a in arms { reads_twice(a, ops, left); } },
-    NdBlock { block } => { if !holds_statements(block[0]!) { for a in block[0]!.operators { reads_twice(a, ops, left); } } },
-    NdLoop { block } => { if !holds_statements(block[0]!) { for a in block[0]!.operators { reads_twice(a, ops, left); } } },
+    NdSpan { inner } => { count_reads(inner, ops, left); },
+    NdSet { inner } => { count_reads(inner, ops, left); },
+    NdReturn { inner } => { count_reads(inner, ops, left); },
+    NdDrop { inner } => { count_reads(inner, ops, left); },
+    NdYield { inner } => { count_reads(inner, ops, left); },
+    NdTuplePut { inner } => { count_reads(inner, ops, left); },
+    NdIf { cond, t, f } => { count_reads(cond, ops, left); count_reads(t, ops, left); count_reads(f, ops, left); },
+    NdIter { create, next, init } => { count_reads(create, ops, left); count_reads(next, ops, left); count_reads(init, ops, left); },
+    NdCallRef { args } => { for a in args { count_reads(a, ops, left); } },
+    NdInsert { items } => { for a in items { count_reads(a, ops, left); } },
+    NdTuple { items } => { for a in items { count_reads(a, ops, left); } },
+    NdParallel { arms } => { for a in arms { count_reads(a, ops, left); } },
+    NdBlock { block } => { if !holds_statements(block[0]!) { for a in block[0]!.operators { count_reads(a, ops, left); } } },
+    NdLoop { block } => { if !holds_statements(block[0]!) { for a in block[0]!.operators { count_reads(a, ops, left); } } },
     _ => {}
   }
-  left <= 0
 }
 
 // Is the block one of the source, whose statements were each read on their own already?
@@ -289,7 +353,8 @@ pub fn report_reads_once(e: el::El, statement: ir::Node) -> ir::Node {
   }
   ops = [el::def_nr(e, "OpGetVector"), el::def_nr(e, "OpVectorRef"), el::def_nr(e, "OpTextCharacter")];
   left = 2;
-  if !reads_twice(statement, ops, left) {
+  count_reads(statement, ops, left);
+  if left > 0 {
     return statement;
   }
   visit(e, Seen { reads: [], ops: ops }, statement)

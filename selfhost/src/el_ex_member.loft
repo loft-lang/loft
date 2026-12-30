@@ -69,6 +69,7 @@ use el_ex_substitute;
 use el_ex_slot;
 use el_ex_text_return;
 use el_place_node;
+use el_ex_report;
 
 // `Parser::field` / `get_field` for a plain struct's field: the read op its type loads
 // through, typed as the field — borrowing what the record borrows, and the record's local.  The
@@ -507,7 +508,7 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // the record present here (`@FR-N-Guard`).  (A guarded PROJECTION — `b.mid != null` — is
   // narrowed on the second pass alone, as Rust's `narrowed_non_null_exprs` is: an inferred local
   // keeps the `τ?` its first-pass read gave it, a block tail reads `τ`.)
-  proven = match el_ir::unspan(slot_code) { NdVar { n } => vars.present.contains(n), _ => !e.first_pass && vars.present_exprs.contains(bare(slot_code)) };
+  proven = match el_ir::unspan(slot_code) { NdVar { n } => vars.present.contains(n), _ => !e.first_pass && vars.present_exprs.contains(el_ex_report::silence_all(e, bare(slot_code))) };
   // A tagged `S?` slot spells its own absence (`wrap_projection_nullable`, `@FR-N-Opt`: `has_null`).
   if rt is TyOptional && !(t is TyOptional) && !proven && !is_nullable_wrapper(e, t) && !(el_types::base(t) is TyFunction || el_types::base(t) is TyTuple) {
     t = ir::TyOptional { inner: t };
@@ -641,7 +642,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
   settled = false;
   proven_discs: vector<integer> = [];
   for pv0 in rev(vars.proven) {
-    if len(proven_discs) == 0 && (pv0.place == place || pv0.place == raw_place || el_ex_base::same_expression(pv0.place, place) || el_ex_base::same_expression(pv0.place, raw_place)) {
+    if len(proven_discs) == 0 && (el_ex_report::same_place(e, pv0.place, place) || el_ex_report::same_place(e, pv0.place, raw_place)) {
       proven_discs = if len(pv0.discs) > 0 { pv0.discs } else if pv0.disc >= 0 { [pv0.disc] } else { [] };
     }
   }
@@ -686,7 +687,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
   }
   // Where the offsets differ, a place an `is` test proved holds one variant reads that variant's field directly.
   for pv in rev(vars.proven) {
-    if pv.place == place || pv.place == raw_place {
+    if el_ex_report::same_place(e, pv.place, place) || el_ex_report::same_place(e, pv.place, raw_place) {
       for v in owning {
         if variant_ord(e, v) == pv.disc {
           return ex(field_get(e, v, attr_nr(el::def(e, v), name), place) ?? ir::NdNull, t);
@@ -3074,7 +3075,7 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
   c = r!;
   // `@FR-N-Chain`: a method on a receiver that may be absent may answer absent too — unless a
   // guard proved the receiver present here (`@FR-N-Guard`).
-  proven = match el_ir::unspan(x.code) { NdVar { n } => vars.present.contains(n), _ => !e.first_pass && vars.present_exprs.contains(bare(x.code)) };
+  proven = match el_ir::unspan(x.code) { NdVar { n } => vars.present.contains(n), _ => !e.first_pass && vars.present_exprs.contains(el_ex_report::silence_all(e, bare(x.code))) };
   if (orig_opt || x.tp is TyOptional || is_nullable_wrapper(e, x.tp)) && !proven && chain_lifts(e, c.tp) {
     c.tp = ir::TyOptional { inner: c.tp };
   }

@@ -13,6 +13,7 @@ use el_ex_vector;
 use el_head_cells;
 use el_types;
 use el_ex_assign;
+use el_ex_report;
 
 // What a finished statement proves for the rest of its block (`parse_block_inner`): a guard
 // clause — an `if` with no else whose block cannot fall through — proves its condition false,
@@ -491,7 +492,8 @@ pub fn assume_condition(e: el::El, vars: el_vars::Vars, test: ir::Node, side: bo
   for part in proved_parts(e, test, side) {
     jp = projection_proof(e, part.test);
     if jp != null && jp!.then == part.side {
-      vars.present_exprs += [jp!.place];
+      // (Kept as its silent twin: a condition reads the place silently, the code it guards aloud.)
+      vars.present_exprs += [el_ex_report::silence_all(e, jp!.place)];
     }
   }
   assume_rest(e, vars, test, side);
@@ -910,7 +912,7 @@ pub fn variant_proof(e: el::El, test: ir::Node) -> el_vars::Proven? {
       if el_ir::unspan(t) == ir::NdBoolean { b: true } {
         lv = variant_proof(e, cond);
         rv = variant_proof(e, f);
-        if lv != null && rv != null && lv!.then && rv!.then && el_ex_base::same_expression(lv!.place, rv!.place) {
+        if lv != null && rv != null && lv!.then && rv!.then && el_ex_report::same_place(e, lv!.place, rv!.place) {
           ds = lv!.discs + rv!.discs;
           return el_vars::Proven { place: lv!.place, disc: if len(ds) == 1 { ds[0]! } else { -1 }, discs: ds, then: true };
         }

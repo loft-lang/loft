@@ -57,6 +57,7 @@ use el_ex_generic;
 use el_ex_substitute;
 use el_ex_slot;
 use diagnostics;
+use el_ex_report;
 
 // `type_name(T)` of a plain declared struct; anything else is refused by name.
 pub fn sizeof_expr(e: el::El, vars: el_vars::Vars, kind: text, st: integer?) -> Ex {
@@ -710,6 +711,11 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   for ri in rev(0..len(resolved)) {
     ra = resolved[ri]!;
     d_expr = if sd >= 0 { el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [test_subj, ir::NdInt { n: 0 }])]) } else { el::cl(e, "OpConvIntFromEnum", [test_subj]) };
+    // `@FR-E-Report` — the first test evaluated reports a place that is not there, each later one
+    // asks again without a line.
+    if ri > 0 && !e.first_pass {
+      d_expr = el_ex_report::silence_all(e, d_expr);
+    }
     eq = el::cl(e, "OpEqInt", [d_expr, ir::NdInt { n: ra.ord }]);
     pos_check = if pos_check is NdNull { eq } else { el_ir::v_if(eq, ir::NdBoolean { b: true }, pos_check) };
   }
