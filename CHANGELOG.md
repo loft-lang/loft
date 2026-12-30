@@ -57,18 +57,16 @@ accepted and stored the bits of the fraction, and `t.0 = ["x"]` put texts in a l
 refused now, as they are for a field: *"expected integer, got float on assignment"*.  Convert the value first.
 A whole number given to a `float` member is converted; it read `0` before (loft#3502).
 
-**A write behind a counting link call is refused where its key moves the list.**  With `fn pick(e: E, i: integer) ->
-&D { e.hits += 1; e.ds[i]! }` and a `grow` that adds to `e.ds`, `pick(e, 0).h[grow(e, 1)] = null` and
-`pick(e, 0).l[grow(e, 0)] = 9` compiled, and the write was lost.  Take the key first: `k = grow(e, 1);`, then
-`pick(e, 0).h[k] = null`.  A read, `pick(e, 0).h[grow(e, 1)]`, answers from the record `pick` found, and a key that
-does not move the list is accepted as before.
-A record filed under a key and an element of a list that shares its records with a hash, an index or a sorted are
-refused for their value too: `pick(e, 0).h[3] = R { a: 3, l: grow(e, 9) }` needs `v = grow(e, 9);` first.  Two forms
-worked where the list happened to stay in place, and are refused all the same: `insert` and `remove` with a key that
-takes another element out of the outer list, `pick(e, 0).l.remove(cut(e, 0))`, or adds one that still fits.
-A value that inserts in front, removes, sorts or reverses leaves the write on the element its index named before it
-ran, where that element lies in a list of its own: `e.ds[0].c[0].l = f(e)`.  A field of the moved element itself,
-`e.ds[0].n = f(e)`, still lands in the element that stands there afterwards: take the value first, `v = f(e);`.
+**A write behind a call that answers a link reaches its element when the key or the value moves the list.**  With
+`fn pick(e: E, i: integer) -> &D { e.hits += 1; e.ds[i]! }` and a `grow` that adds to `e.ds`, the writes
+`pick(e, 0).l[grow(e, 0)] = 9` and `pick(e, 0).h[4] = R { a: 4, l: grow(e, 9) }` compiled and were lost.  `pick` runs first and
+once, and the write lands in the element it answered, also where the right side inserts in front of it, removes one
+before it or reverses the list.  A `pick` whose answers name different places (`if a { e.ds[0]! } else { e.ds[1]! }`)
+has no such place to follow: a key that moves the list is refused there, and `k = grow(e, 1);` goes first.  So is a
+removal by key, `pick(e, 0).h[grow(e, 1)] = null`, a link to the place, and a write into a list that shares its
+records with a hash, an index or a sorted, for its key and for its value.  A read,
+`pick(e, 0).h[grow(e, 1)]`, answers from the record `pick` found.  Beside a `sort` a write lands in the element that
+stands there afterwards: take the value first, `v = f(e);`.
 
 **`coll[key] = record` is refused on a hash that shares its records with a list, by every path.**
 `shop.by_id[7] = item` was refused already; `town.shops[0]!.by_id[7] = item`, and a write through a link, were accepted
@@ -223,6 +221,20 @@ a value of its own.  Closures that only read the value are right now (loft#3364,
 `fn view(o: Holds) -> fn() -> integer { q = o.i; fn() -> integer { q.a } }` the closure still saw what the
 caller wrote into `o.i` afterwards, where every other plain bind is a copy.  To go on reading the caller's
 value, bind a link, `q = &o.i;`, or read it through the parameter, `fn() -> integer { o.i.a }` (#3016).
+
+**A write follows its element when the right side moves the list.**  In `v[1].n = f(v)`, with `f` inserting a record
+in front, the write landed in the record that stood at position 1 afterwards; it goes to the record that
+stood there when the line began.  `v[1] = f(v)`, `v[1].n += f(v)` and `v[1].l.insert(0, f(v))` go the same way,
+for a removal, a reverse and an insert, in the line itself or in the functions it calls.  Where the right side
+removes that very record the write goes nowhere, and a warning says so.  A program that meant the position
+takes the value first: `x = f(v); v[1].n = x;` (loft#3555).
+
+**A `for` over a list follows an insert made by a function it calls.**  In `for d in e.ds { f(e); d.n = 9; }`,
+with `f` inserting a record in front, `d` became a copy and the write was lost, with a message.  `d` and
+`d#index` now follow their element, as they do beside an insert in the body itself, whatever the function was
+handed: the list, the record that holds it, or a function value.  A function that removes one element through
+the record is followed too; one that sorts, reverses, or both inserts and removes is not.  A program that
+relied on `d` being a copy says so with a name: `c = d; f(e); c.n = 9;`.
 
 **A record written into a place finds the place before it makes the value.**  In `v[i] = made()`, with
 `made` changing `i`, the record went to the place `i` named after the call.  It now goes to the place `i`
@@ -1225,13 +1237,8 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
-**A length reads what was appended to a captured list.**  In `match s.nodes[0] { N { xs } => { add(s); xs += [7]; len(xs) } }`,
-where `add` moves the list `xs` lies in, the warning `lost-write` said that nothing reads `xs` after the append, so a
-build that refuses warnings refused a right program.
-
-**A write through a link to a link is not called lost.**  `a = &v; c = &a; c[0] = 1` writes `v`, and got the
-warning `lost-write` all the same, so a build that refuses warnings refused it.  The same held for a link to a
-`value struct`: `q = &s.h; q.t += "?"` (loft#3446).
+**A list appended to the hash of an absent record goes nowhere in the interpreter too.**  `e.k[7].h += q` and
+`e.k[7].h = q`, with no record 7, stopped the interpreter; a compiled program went on (loft#3581).
 
 **A record written below a call runs that call once, and first.**  In `rows(c)[at(c)] = made(c)`, `person(c).home =
 made(c)` and the same with a value that may be absent, `made` ran before `rows` and `person`; a tuple written into an
@@ -1242,6 +1249,14 @@ part once, on both backends.  Through a function that answers a link this holds 
 **A list written into an element below a call releases the call's answer once.**  `people().names[1] = ["Ann"]` and
 `people().names[1]! += ["Ann"]` released the answer twice, and in a loop the next write could land in released room.
 An append to a list in a tuple below a call, `pairs()[1]!.1 += [9]`, runs the call once (loft#3600).
+
+**A length reads what was appended to a captured list.**  In `match s.nodes[0] { N { xs } => { add(s); xs += [7]; len(xs) } }`,
+where `add` moves the list `xs` lies in, the warning `lost-write` said that nothing reads `xs` after the append, so a
+build that refuses warnings refused a right program.
+
+**A write through a link to a link is not called lost.**  `a = &v; c = &a; c[0] = 1` writes `v`, and got the
+warning `lost-write` all the same, so a build that refuses warnings refused it.  The same held for a link to a
+`value struct`: `q = &s.h; q.t += "?"` (loft#3446).
 
 **An index outside a list is reported once, and not where you ask for it.**  `v[9]` was reported twice where the
 records of the list belong to a hash or an index as well, and in a list of an enum with fields.  A read that the

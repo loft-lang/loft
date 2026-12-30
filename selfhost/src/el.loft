@@ -1198,6 +1198,10 @@ pub struct El {
   // `Function::walk_replace` of each body the second pass read (`@FR-I-Replace`), by definition:
   // what `isolate_replaced_walk_sources` rewrites once every body exists.
   pub walk_replace: vector<el_walk_rec::WalkReplaceFn> = [],
+  // The calls in the walk being decided that move its list (`el_walk_call_follow`), and those of the walks
+  // that were decided, to be pointed at their followed forms.
+  pub walk_calls: el_walk_rec::WalkCalls = el_walk_rec::no_walk_calls(),
+  pub walk_marked: vector<el_walk_rec::MarkedCall> = [],
   // `@FR-O-Borrow-Final` (`Parser::pass1_ended`, `unsettled_calls`, `ret_site_unsettled`,
   // `unsettled_sites`, `Variable::unresolved_pass1_read`): pass-1/pass-2 return and view facts.
   pub pass1_ended: vector<integer>,
