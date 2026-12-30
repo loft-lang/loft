@@ -345,12 +345,7 @@ pub fn step(size: integer) -> integer {
 // The program's types loaded into the C runtime's table, as `run.loft`'s `load_table` loads
 // them: what a vector wrapper's release walks.
 fn load_table(ts: vector<ir::DbType>) {
-  rows: vector<types::Row> = [];
-  for tp in 0..len(ts) {
-    if len(ts[tp]!.parts) > 0 {
-      rows += [types::row(ts, tp)];
-    }
-  }
+  rows = types::rows_of(ts);
   n = crt::load_types(types::flat(rows), len(ts));
   assert(n == len(rows), "the type table loads: {n} rows of {len(rows)}");
 }
