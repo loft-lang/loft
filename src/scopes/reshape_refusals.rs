@@ -371,7 +371,7 @@ fn trace_plain_call_borrow(
 /// returns not be read — `None`?  Each value it returns is asked as an argument is
 /// ([`arg_references_element_in_at`]) against the parameter's own place in the callee, so an
 /// answer the callee cannot place stays "names", and a call in it is asked one callee deeper.
-fn callee_answers_element_in(
+pub(super) fn callee_answers_element_in(
     d_nr: u32,
     param: u16,
     field: u32,
@@ -687,6 +687,7 @@ pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<
             data, d_nr, database, disturbed,
         ));
         out.extend(super::capture_home::refusals(data, d_nr));
+        out.extend(super::acting_links::refusals(data, d_nr, disturbed));
     }
     out
 }

@@ -300,7 +300,7 @@ pub(super) fn lies_in_a_list(place: &Value, data: &Data) -> bool {
 /// Is `d` a `-> &T` function whose call may stand where its place is used?  It answers the same
 /// place then as where it was written, and running it has no other effect.  One with an effect of
 /// its own (`e.n += 1; e.defs[e.n]!`) is run once, where it was written.
-fn place_call_repeats(data: &Data, d: u32) -> bool {
+pub(super) fn place_call_repeats(data: &Data, d: u32) -> bool {
     data.def(d).returned_ref && only_reads(data, d, 0)
 }
 
