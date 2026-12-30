@@ -1706,7 +1706,7 @@ fn syn_projects_local(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
 // Does the value one of the binds in `ops` takes read `var` (`delivered_leaf_reads`)?
 fn any_bind_reads(e: el::El, ops: vector<ir::Node>, var: integer) -> boolean {
   for o in ops {
-    if match el_ir::unspan(o) { NdSet { value } => delivered_leaf_reads(e, value, var), _ => false } {
+    if match el_ir::unspan(o) { NdSet { inner } => delivered_leaf_reads(e, inner, var), _ => false } {
       return true;
     }
   }
