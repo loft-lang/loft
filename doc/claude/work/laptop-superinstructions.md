@@ -4,7 +4,7 @@ How to work, offer and claim: [README.md](README.md).
 
 **Your four cures of the prompt and of `-> vector` are joined**, and the new cell stands in the language suite.  Merge
 `origin/tuxedo-merger` before you go on.  `B-Ref-Intro/a-link-to-a-fn-value-is-a-link-like-any-other`, which you saw
-fail, passes for another hand on 154a44058 with one more cure, a release build, both backends, the store checks on.  So
+fail, passes for another hand on the tree you merged with, one more cure in it, a release build, both backends, the store checks on.  So
 say in your next commit text how you ran it: the sha of the tree, the backend, the kind of build, the switches, and the
 line and message it ends with.
 
