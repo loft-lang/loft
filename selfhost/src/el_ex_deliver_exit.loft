@@ -25,6 +25,8 @@ use scope_fn;
 use binds;
 use own;
 use el_ex_deliver;
+use el_ex_deliver_syntax;
+use el_ex_deliver_arms;
 use el_ex_text_return;
 use el_ex_tail_view;
 use el_ex_return;
@@ -982,7 +984,7 @@ pub fn object_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, rb: integ
 pub fn peel_block_syntax(e: el::El, n: integer) -> integer {
   cur = n;
   while cur >= 0 && (e.p.nodes[cur] is SBlock) {
-    nxt = el_ex_deliver::tail_syntax(e, cur);
+    nxt = el_ex_deliver_syntax::tail_syntax(e, cur);
     if nxt == cur || nxt < 0 {
       break;
     }
@@ -1344,7 +1346,7 @@ fn template_returns(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, ro
       view = match u { NdCall { def_nr: vd } => projection_op(el::def(e, vd).name), NdBlock { block: vb } => vb[0].name == "tvfield", _ => false };
       if literal || view || el_ex_return::branch_value(u) || len(filled_buffers(e, vars, u)) > 0 {
         consumed: vector<integer> = [];
-        return ir::NdReturn { inner: el_ex_deliver::vector_arms_into(e, vars, inner, rb, row, consumed) };
+        return ir::NdReturn { inner: el_ex_deliver_arms::vector_arms_into(e, vars, inner, rb, row, consumed) };
       }
       mid_deliver(e, vars, n, rb, row)
     },
@@ -1385,13 +1387,13 @@ pub fn template_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: intege
   row = el_ex_vector::append_row(e, elem);
   consumed: vector<integer> = [];
   if join {
-    bl.operators[-1] = el_ex_deliver::vector_arms_into(e, vars, bl.operators[-1]!, rb, row, consumed);
+    bl.operators[-1] = el_ex_deliver_arms::vector_arms_into(e, vars, bl.operators[-1]!, rb, row, consumed);
   }
   if !off && !el::def(e, e.context).returned_ref {
     bl.operators = [for op in bl.operators { template_returns(e, vars, op, rb, row) }];
   }
   if !join {
-    bl.operators[-1] = el_ex_deliver::vector_arms_into(e, vars, bl.operators[-1]!, rb, row, consumed);
+    bl.operators[-1] = el_ex_deliver_arms::vector_arms_into(e, vars, bl.operators[-1]!, rb, row, consumed);
   }
   delivered = ir::TyVector { inner: elem, dep: [attr_nr(el::def(e, e.context), "__retbuf")] };
   e.b.data.definitions[e.context].returned = [if result is TyOptional { ir::TyOptional { inner: delivered } } else { delivered }];
@@ -1425,7 +1427,7 @@ pub fn absent_ends(e: el::El, n: ir::Node) -> ir::Node {
       }
       ir::NdInsert { items: items }
     },
-    _ => if el_ex_deliver::all_leaves_null(e, n) { el::cl(e, "OpNullRefSentinel", []) } else { n }
+    _ => if el_ex_deliver_arms::all_leaves_null(e, n) { el::cl(e, "OpNullRefSentinel", []) } else { n }
   }
 }
 
@@ -1456,7 +1458,7 @@ fn literal_ends(e: el::El, n: integer, optional: boolean) -> integer {
     SNull { at: _ } => return if optional { 0 } else { -1 },
     SVecLit { items } => return if len(items) > 0 { 1 } else { -1 },
     SBlock { at: _ } => {
-      t = el_ex_deliver::tail_syntax(e, n);
+      t = el_ex_deliver_syntax::tail_syntax(e, n);
       return if t >= 0 && t != n { literal_ends(e, t, optional) } else { -1 };
     },
     SIf { then, other } => {

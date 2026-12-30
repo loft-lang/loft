@@ -48,7 +48,7 @@ use el_ex_closure;
 use el_ex_tuple;
 use el_ex_bind;
 use el_ex_into;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 use el_diag;
 use el_def_package;
 use el_ex_proof;
@@ -1357,7 +1357,7 @@ fn overload_as_value(e: el::El, vars: el_vars::Vars, set: integer, name: text) -
     vars.lambda_hint
   } else if vars.expect_node == vars.site && (el_types::base(vars.expect) is TyFunction) {
     vars.expect
-  } else if e.context >= 0 && vars.site == el_ex_deliver::tail_syntax(e, vars.body) && (el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyFunction) {
+  } else if e.context >= 0 && vars.site == el_ex_deliver_syntax::tail_syntax(e, vars.body) && (el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyFunction) {
     el_types::base(el::def(e, e.context).returned[0]!)
   } else {
     vars.expect

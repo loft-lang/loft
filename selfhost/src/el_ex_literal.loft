@@ -37,7 +37,7 @@ use el_ex_match;
 use el_ex_link;
 use el_ex_loop;
 use el_ex_vector;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 use el_ex_into;
 use el_ex_proof;
 use el_ex_iter_attr;
@@ -3348,7 +3348,7 @@ pub fn branch_bound_anywhere(e: el::El, n: integer, name: text, depth: integer) 
   if n < 0 || depth > 64 {
     return false;
   }
-  if e.p.nodes[n] is SBlock && el_ex_deliver::branch_bound_syntax(e, n, name) {
+  if e.p.nodes[n] is SBlock && el_ex_deliver_syntax::branch_bound_syntax(e, n, name) {
     return true;
   }
   for c in el_length::children(e, n) {

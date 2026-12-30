@@ -28,7 +28,6 @@ use el_ex_null;
 use el_ex_match;
 use el_ex_vector;
 use el_expressions;
-use el_ex_deliver;
 use el_ex_into;
 use ir_same_read;
 use ir_vr_shape;

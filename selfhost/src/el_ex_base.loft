@@ -10,7 +10,7 @@ use el;
 use el_ir;
 use el_place_node;
 use el_ex_copy;
-use el_ex_deliver;
+use el_ex_deliver_arms;
 use el_length;
 use fold;
 use el_vars;
@@ -1086,7 +1086,7 @@ pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ro
         n
       },
       // (A branch of fresh literals: each arm is copied into the buffer.)
-      NdIf { cond: _ } => if el_ex_copy::literal_arms(inner) { ir::NdReturn { inner: el_ex_deliver::deliver_arms(e, vars, inner, buf, row) } } else { n },
+      NdIf { cond: _ } => if el_ex_copy::literal_arms(inner) { ir::NdReturn { inner: el_ex_deliver_arms::deliver_arms(e, vars, inner, buf, row) } } else { n },
       _ => n
     },
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: mid_deliver(e, vars, inner, buf, row) },

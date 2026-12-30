@@ -37,7 +37,7 @@ use el_ex_link;
 use el_vp_census;
 use el_ex_closure;
 use el_ex_into;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 use el_ex_loop;
 use el_ex_tuple;
 use el_ex_proof;
@@ -883,7 +883,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         if body != null && !(el_types::base(eexp) is TyVector) && el_types::base(vars.arm_expect) is TyVector && el_ex_literal::syntax_tail_empty(e, body!) {
           eexp = el_types::without_deps(el_types::base(vars.arm_expect));
         }
-        if body != null && !(el_types::base(eexp) is TyVector) && node >= 0 && el_ex_deliver::tail_syntax(e, vars.body) == node && e.context >= 0 && el_ex_literal::syntax_tail_empty(e, body!) {
+        if body != null && !(el_types::base(eexp) is TyVector) && node >= 0 && el_ex_deliver_syntax::tail_syntax(e, vars.body) == node && e.context >= 0 && el_ex_literal::syntax_tail_empty(e, body!) {
           dret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
           if el_types::base(dret) is TyVector {
             eexp = el_types::without_deps(el_types::base(dret));
@@ -3157,7 +3157,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   // (Only over a PARAMETER: over a local vector Rust renames the return buffer onto a work
   // reference of its own, `__ref_1`, which is not carried — that stays refused below.)
   subj_param = match el_ir::unspan(x.code) { NdVar { n: xs } => vars.vars[xs].argument, _ => false };
-  is_tail_match = el_ex_deliver::tail_syntax(e, vars.body) >= 0 && match e.p.nodes[el_ex_deliver::tail_syntax(e, vars.body)] { SMatch { arms: tma } => len(tma) == len(arms) && (len(arms) == 0 || tma[0] == arms[0]), _ => false };
+  is_tail_match = el_ex_deliver_syntax::tail_syntax(e, vars.body) >= 0 && match e.p.nodes[el_ex_deliver_syntax::tail_syntax(e, vars.body)] { SMatch { arms: tma } => len(tma) == len(arms) && (len(arms) == 0 || tma[0] == arms[0]), _ => false };
   record_tail = (el_types::base(result) is TyReference || el_types::struct_enum_def(el_types::base(result)) >= 0) && !bind && (subj_param || is_tail_match);
   opt_vec_tail = (result is TyOptional || has_null_arm) && el_types::base(result) is TyVector && !bind && (subj_param || is_tail_match);
   // (A RECORD match BOUND to a local (`one = match v { [first, ..] => first, _ => P {…} }`)
