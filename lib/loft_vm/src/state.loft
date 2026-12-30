@@ -1352,13 +1352,7 @@ pub fn load_table(self: State) {
   if self.table_loaded {
     return;
   }
-  rows: vector<types::Row> = [];
-  for tp in 0..len(self.types) {
-    if len(self.types[tp]!.parts) > 0 {
-      rows += [types::row(self.types, tp)];
-    }
-  }
-  _ = crt::load_types(types::flat(rows), len(self.types));
+  _ = crt::load_types(types::flat_of(self.types), len(self.types));
   self.table_loaded = true;
 }
 
