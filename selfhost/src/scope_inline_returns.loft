@@ -968,6 +968,68 @@ pub fn moved_join_holders(value: ir::Node, f: ir::Function) -> vector<integer> {
   out
 }
 
+// `@FR-H-Move`, `@FR-O-Owner`: the buffers of the records written out in `value` that a discharge
+// (`e!`, `e ?? return`: an "ncr" block) hands on through its temporary.  The temporary hands the
+// store to what binds the block, and the buffer, a name of the same store, released it a second
+// time (loft#3525).  Answers those buffers, and adds the temporaries to `temps`.
+// `LOFT_NO_DISCHARGED_LITERAL_MOVE=1` answers none.
+pub fn discharged_literals(value: ir::Node, f: ir::Function, temps: vector<integer>) -> vector<integer> {
+  out: vector<integer> = [];
+  if env_variable("LOFT_NO_DISCHARGED_LITERAL_MOVE") == null {
+    discharged_literal_walk(value, f, false, out, temps);
+  }
+  out
+}
+
+// The buffers behind each bind of the temporary `tail` in `n`.
+fn discharged_binds(n: ir::Node, tail: integer, f: ir::Function, out: vector<integer>, temps: vector<integer>) {
+  match n {
+    NdSet { var: x, inner: held_value } => if x == tail {
+      discharged_literal_walk(held_value, f, true, out, temps);
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    discharged_binds(c, tail, f, out, temps);
+  }
+}
+
+fn discharged_literal_walk(val: ir::Node, f: ir::Function, inside: boolean, out: vector<integer>, temps: vector<integer>) {
+  match scope_fn::unspan(val) {
+    NdIf { t, f: e } => {
+      discharged_literal_walk(t, f, inside, out, temps);
+      discharged_literal_walk(e, f, inside, out, temps);
+    },
+    NdInsert { items } => if len(items) > 0 {
+      discharged_literal_walk(items[len(items) - 1]!, f, inside, out, temps);
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      if len(bl.operators) == 0 {
+        return;
+      }
+      last = scope_fn::unspan(bl.operators[len(bl.operators) - 1]!);
+      tail = match last { NdVar { n: h } => h, _ => -1 };
+      if tail < 0 {
+        discharged_literal_walk(last, f, inside, out, temps);
+      } else if bl.name == "ncr" {
+        temps += [tail];
+        // Each arm of a branch may bind the temporary itself.
+        for op in bl.operators {
+          discharged_binds(op, tail, f, out, temps);
+        }
+      } else if inside && (bl.name == "Object" || bl.name == "materialized_view_return")
+        && scope_fn::fn_label(f, tail).starts_with("__")
+        && !scope_fn::is_argument(f, tail)
+        && !scope_fn::is_skip_free(f, tail)
+        && !out.contains(tail) {
+        out += [tail];
+      }
+    },
+    _ => {}
+  }
+}
+
 // The variables the binds of holder `jt` in `n` hand on, added to `out`.
 fn arm_holders(n: ir::Node, jt: integer, out: vector<integer>) {
   match n {
