@@ -150,6 +150,8 @@ fn test_a_library_answers_the_same_wherever_it_runs() {
   same("beside", call(d, "consumer.loft", []));
   place(d, "process", LIBRARY);
   same("a process", call(d, "consumer.loft", []));
+  // (Windows has no library behind a server.)
+  if (env_variable("OS") ?? "") == "Windows_NT" { away(d); return; }
   place(d, "remote", LIBRARY);
   s = serve(d);
   r = call(d, "consumer.loft", ["LOFT_REMOTE_SVC={s.address}"]);
@@ -183,6 +185,7 @@ fn test_a_library_that_dies_in_a_call_is_an_error() {
 }
 
 fn test_a_library_that_does_not_fit_is_refused() {
+  if (env_variable("OS") ?? "") == "Windows_NT" { return; }
   d = folder("fits");
   put("{d}/consumer.loft", "use svc::*;\nfn main() {{ println(\"after {{take(P {{ a: 1, b: 2 }})}}\"); }}\n");
   one = "pub struct P {{ pub a: integer, pub b: u8 }}\npub fn take(p: P) -> integer {{ p.a * 10 + p.b }}\n";

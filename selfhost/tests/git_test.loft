@@ -34,6 +34,10 @@ fn loft_in(dir: text, words: vector<text>) -> process::Run {
   c.run(timeout: 300000)
 }
 
+// (A function of its own: a file is closed when the function that wrote it ends, and on Windows another program sees an
+// open one as empty, loft#3616.)
+fn put(path: text, content: text) { _ = file(path).write(content); }
+
 fn empty_repository() -> text {
   d = "{temp_dir() ?? "."}/loft-git-{now()}-{ticks()}";
   _ = mkdir_all(d);
@@ -45,10 +49,10 @@ fn empty_repository() -> text {
 
 fn repository() -> text {
   d = empty_repository();
-  _ = file("{d}/a.txt").write("one\ntwo\nthree\n");
+  put("{d}/a.txt", "one\ntwo\nthree\n");
   _ = git(d, ["add", "a.txt"]);
   _ = git(d, ["commit", "-q", "-m", "first\tcommit with a tab"]);
-  _ = file("{d}/b.txt").write("héllo ✓\n");
+  put("{d}/b.txt", "héllo ✓\n");
   _ = git(d, ["add", "b.txt"]);
   _ = git(d, ["commit", "-q", "-m", "second — ünïcøde and \"quotes\" and 100%"]);
   d
@@ -64,12 +68,12 @@ fn clear(d: text) {
 fn answers(dir: text, program: text) -> vector<text> {
   own = "{dir}-libs";
   _ = mkdir_all("{own}/git/src");
-  _ = file("{own}/git/src/git.loft").write(file("{root()}/lib/git/src/git.loft").content() ?? "");
-  _ = file("{own}/ask.loft").write("#cwd\nuse git::*;\n{program}");
+  put("{own}/git/src/git.loft", file("{root()}/lib/git/src/git.loft").content() ?? "");
+  put("{own}/ask.loft", "#cwd\nuse git::*;\n{program}");
   manifest = file("{root()}/lib/git/loft.toml").content() ?? "";
   out: vector<text> = [];
   for placed in ["inproc", "process"] {
-    _ = file("{own}/git/loft.toml").write([for l in manifest.split('\n') { if l.starts_with("placement") { "placement = \"{placed}\"" } else { l } }].join("\n"));
+    put("{own}/git/loft.toml", [for l in manifest.split('\n') { if l.starts_with("placement") { "placement = \"{placed}\"" } else { l } }].join("\n"));
     for road in ["--interpret", "--native"] {
       r = loft_in(dir, ["--no-warnings", road, "--lib", own, "{own}/ask.loft"]);
       assert(r.ok, "{placed} {road}: {r.code}\n{r.stdout}\n{r.stderr}");
@@ -109,8 +113,8 @@ fn test_what_a_repository_holds() {
 fn test_what_the_working_tree_holds() {
   if !has_git() { return; }
   d = repository();
-  _ = file("{d}/a.txt").write("one\ntwo\nthree\nfour\n");
-  _ = file("{d}/new.txt").write("fresh\n");
+  put("{d}/a.txt", "one\ntwo\nthree\nfour\n");
+  put("{d}/new.txt", "fresh\n");
   all = answers(d, `fn main() {{
   for c in uncommitted() {{ println("{{c.status}}|{{c.path}}"); }}
   println("{{len(changed("main"))}} {{len(changed_names("main"))}}");
@@ -153,7 +157,7 @@ fn test_outside_a_repository_is_a_fault() {
   d = "{temp_dir() ?? "."}/{name}";
   _ = mkdir_all(d);
   p = "{d}-ask.loft";
-  _ = file(p).write("#cwd\nuse git::*;\n{ASKED}");
+  put(p, "#cwd\nuse git::*;\n{ASKED}");
   for road in ["--interpret", "--native"] {
     r = loft_in(d, ["--no-warnings", road, "--lib", "{root()}/lib", p]);
     assert(!r.ok && r.stderr.contains("not a git repository") && r.stderr.contains(name), "{road}: {r.code} {r.stderr}");
@@ -167,7 +171,7 @@ fn test_outside_a_repository_is_a_fault() {
 fn test_the_viewers_state_is_what_git_says() {
   if !has_git() { return; }
   d = repository();
-  _ = file("{d}/c.txt").write("untracked\n");
+  put("{d}/c.txt", "untracked\n");
   r = loft_in(d, ["--interpret", "--lib", "{root()}/lib", "{root()}/tools/viewer/refresh.loft"]);
   assert(r.ok, "{r.code}\n{r.stdout}\n{r.stderr}");
   state = "{d}/tools/viewer/state";
