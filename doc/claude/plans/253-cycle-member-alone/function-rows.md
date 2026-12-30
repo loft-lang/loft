@@ -211,7 +211,7 @@ a result: send the case.
 
 Claims 1, 2 and 9 come first: they are read and counted, and nothing has to be built for them.
 
-## Answers: claims 1, 2, 4, 5 and 9
+## Answers: claims 1, 2, 4, 5, 9 and 11
 
 **1 holds for 29 of the 32 facts, and 2 falls.  4 and 5 hold for the three facts tried.**  9 is counted.  Claim 1 was read from the source; no term
 was built.
@@ -298,6 +298,7 @@ read.  It was compared exactly with the answer of the whole build.
 | the same | 229 suite programs, three shuffled orders each | all equal |
 | `appends_only` | the same circle and both edits, as a term on paper: own answer AND every callee's, started at "holds" | equal in 50 orders each; the own parts were written by hand |
 | hidden buffers | 37 suite programs with one (of 1176) | all 74 functions equal |
+| the same | the elaborator: 3526 functions with a buffer, 2265 of them only through what they call | all equal |
 
 - **The term of the hidden buffers** is, for each element type: a function's own number, plus the largest number
   among the callees outside its circle.  It is the largest and not the sum, as one frame lends the same buffer to
@@ -312,6 +313,27 @@ alone and whole, for `vector_writes`, `forwards_foreign`, `return_places`, `rebi
 every unit was equal, and so were the answers of the interpreter and of both C builds.  One HEADER differs: at 8 calls
 `forwards_foreign` is "yes" alone and not answered in the whole build.  A third file built on that header had the
 same unit.  The chain did not reach the bound of `buffer_complete`: only its last function is asked.
+
+### Claim 11: who reads a body after its code is written
+
+Read in the source, not measured.  The claim falls as it is worded, but no reader stands in the way.
+
+| Reader | What it reads | What it needs instead |
+|---|---|---|
+| the run itself: `stack_trace()`, a stopped coroutine's closures, a compiled frame handed to the interpreter | the VARIABLES of a function: name, type, slot, whether the compiler made it | a variable table written with the bytecode |
+| the debugger's frame view, the store checker's names | the same | the same table |
+| the debugger, choosing what to interpret | only whether there is a body | one bit in the row |
+| `introspect` | the body and the variables, to print them | nothing: it prints while the file's bodies are there |
+| the C writer | every body, after the bytecode of the whole program | bytecode and C written in one visit to the file |
+| the program's image (`--emit-image`) | every body | written file by file, or this mode keeps them |
+| the prompt, and a debug session that starts again | writes the bytecode of EVERY function again on each line | keep the bytecode of what did not change, or parse those files again |
+| `loft test` with a dump or `LOFT_TEST_RECOMPILE` | every body, once for each test | this mode keeps them |
+| live reload | one new body, parsed against the running program | the rows of what it calls |
+
+So the variables outlive the code, and the body does not have to.  They cannot travel as one thing.
+
+Live reload has a question the rows would answer: a new body may do what its callers were compiled not to
+expect.  With a row for each version, "does the new one promise what the old one did" is one comparison.
 
 ### Claim 9: the sites
 
