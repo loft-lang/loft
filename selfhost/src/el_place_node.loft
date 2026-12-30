@@ -55,8 +55,22 @@ pub fn same_place_node(e: el::El, a: ir::Node, b: ir::Node) -> boolean {
       },
       _ => false
     },
+    // (Two reads of a deeper tuple member differ in their work variable alone.)
+    NdBlock => {
+      if !is_tuple_member(ua) || !is_tuple_member(ub) {
+        return ua == ub;
+      }
+      la = loose_place(e, ua);
+      lb = loose_place(e, ub);
+      la.root >= 0 && la.root == lb.root && la.steps == lb.steps
+    },
     _ => ua == ub
   }
+}
+
+// The local a place is rooted at, -1 where `n` is no place.
+pub fn root_of(e: el::El, n: ir::Node) -> integer {
+  loose_place(e, n).root
 }
 
 // One step of a place: a field, an element by a constant index or by a variable, a member of a

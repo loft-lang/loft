@@ -313,7 +313,18 @@ pub fn member_append(e: el::El, vars: el_vars::Vars, target: integer, rhs: integ
     }
     el_vars::in_use(vars, root, true);
     lhome = if mt is TyOptional { member_list_home(e, vars, place!, elm) } else { [] };
-    return ex(ir::NdInsert { items: lhome + [built.x.code] }, ir::TyVoid);
+    grown = match el_ir::unspan(built.x.code) {
+      NdBlock { block } => {
+        gops = el_ex_literal::member_snapshot(e, vars, block[0].operators, from, elm);
+        // (A member that held no list is set to the one made here; a deeper one is set by its own path.)
+        if from is NdTupleGet {
+          gops = gops[..-1] + [el_ir::v_if(el::cl(e, "OpVectorIsNull", [from]), member_put(place!, ir::NdVar { n: vec }), ir::NdNull), gops[-1]!];
+        }
+        el_ir::v_block(gops, vt, "Vector")
+      },
+      _ => built.x.code
+    };
+    return ex(ir::NdInsert { items: lhome + [grown] }, ir::TyVoid);
   }
   x = if e.p.nodes[value] is SComprehension { expected_value(e, vars, value, ir::TyVector { inner: elm, dep: [] }) } else { el_ex_assign::expression(e, vars, rhs) };
   if e.first_pass || place == null {
@@ -331,4 +342,53 @@ pub fn member_append(e: el::El, vars: el_vars::Vars, target: integer, rhs: integ
   el_vars::in_use(vars, root, true);
   home = if mt is TyOptional { member_list_home(e, vars, place!, elm) } else { [] };
   ex(ir::NdInsert { items: home + [el::cl(e, "OpAppendVector", [place!.at, x.code, ir::NdInt { n: row }])] }, ir::TyVoid)
+}
+
+// `t.0 += [k]`, `k` a scalar or a text: the ordinary append over the member (`parse_append_vector`).
+// A `_vec_N` names the member, is sized, each item pushed, and the member set to it where it was null.
+pub fn member_pushes(e: el::El, vars: el_vars::Vars, tvar: integer, tix: integer, mt: ir::TypeT, app_inner: ir::TypeT, rhs: integer) -> Ex {
+  aitems = match e.p.nodes[rhs] { SVecLit { items: ais2 } => ais2, _ => [] };
+  vt2 = el_types::with_deps(el_types::without_deps(el_types::base(mt)), [tvar]);
+  av = el_vars::create_unique(vars, "vec", vt2);
+  el_vars::set_defined(vars, av);
+  // (`parse_vector`'s accumulator SEEDED from the tuple place: an inline ref, so its null
+  // init claims no store the seed overwrites — on the second pass, as Rust marks it.  The
+  // literal's element temp is minted beside it, an inline ref borrowing the tuple.)
+  if !e.first_pass {
+    el_vars::mark_inline(vars, av, "build_vector_list");
+  }
+  aelm = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [tvar] });
+  el_vars::mark_inline(vars, aelm, "unique_elm_var");
+  axs: vector<Ex> = [];
+  for ai2 in aitems {
+    axs += [el_ex_assign::expression(e, vars, ai2)];
+  }
+  if e.first_pass {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  el_vars::in_use(vars, tvar, true);
+  aat = ir::NdVar { n: av };
+  afrom = ir::NdTupleGet { var: tvar, idx: tix };
+  alead = el_ex_literal::stage_member_reads(e, vars, afrom, app_inner, axs, -1);
+  aops: vector<ir::Node> = [el_ir::v_set(av, afrom), el::cl(e, "OpPreAllocVector", [aat, ir::NdInt { n: len(aitems) }, ir::NdInt { n: elem_size(app_inner) }])];
+  tvk = if el_types::base(app_inner) is TyText { el_ex_base::vector_store(e, el_types::base(app_inner), "text") } else { -1 };
+  for ax in axs {
+    asv = stored(e, vars, ax, app_inner);
+    if asv == null {
+      refuse_known(e, ax.tp, "an item appended to a tuple member of another type: {type_kind(ax.tp)}");
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    if el_types::base(app_inner) is TyText {
+      aops += [
+        el_ir::v_set(aelm, el::cl(e, "OpNewRecord", [aat, ir::NdInt { n: tvk }, ir::NdInt { n: 65535 }])),
+        el::cl(e, "OpSetText", [ir::NdVar { n: aelm }, ir::NdInt { n: 0 }, asv!]),
+        el::cl(e, "OpFinishRecord", [aat, ir::NdVar { n: aelm }, ir::NdInt { n: tvk }, ir::NdInt { n: 65535 }])
+      ];
+    } else {
+      aops += [el::cl(e, el_ex_literal::push_op(app_inner), el_ex_literal::push_args(e, vars, app_inner, aat, asv!))];
+    }
+  }
+  aops = alead + el_ex_literal::member_snapshot(e, vars, aops, afrom, app_inner);
+  aops += [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdTupleGet { var: tvar, idx: tix }]), ir::NdTuplePut { var: tvar, idx: tix, inner: aat }, ir::NdNull), aat];
+  ex(el_ir::v_block(aops, vt2, "Vector"), ir::TyVoid)
 }

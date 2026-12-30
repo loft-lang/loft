@@ -1817,6 +1817,10 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             if !e.first_pass && len(vars.lit_place) == 1 {
               primed_place_check(e, vars, fname, v, mask_field_receiver(built!, el_ex_base::field_get(e, d, a, r) ?? ir::NdNull));
             }
+            // (A part of the literal that came in bulk owes the group the same.)
+            if group.contains(field_position(e, d, fname)) && len([for op in built! if el_group::writes_in_bulk(e, op, el_ex_base::field_get(e, d, a, r) ?? ir::NdNull) { 1 }]) > 0 {
+              bulk += [field_position(e, d, fname)];
+            }
             // `handle_field` pushes the literal's build as one value (an insert) — an empty one
             // too, which a build in place in a local splices away.
             list += [ir::NdInsert { items: built! }];

@@ -689,7 +689,7 @@ fn holds_op(e: el::El, n: ir::Node, name: text) -> boolean {
 
 // `Parser::writes_in_bulk`: does `op` fill the list `place` past its group's other members?  A copy
 // moves the records in bulk, `[x; n]` repeats `x` in bulk; a `[for …]` makes each in the list and files it in no other member.
-fn writes_in_bulk(e: el::El, op: ir::Node, place: ir::Node) -> boolean {
+pub fn writes_in_bulk(e: el::El, op: ir::Node, place: ir::Node) -> boolean {
   match el_ir::unspan(op) {
     NdCall { args } => (calls(e, el_ir::unspan(op), "OpAppendVector") || calls(e, el_ir::unspan(op), "OpReplaceVector") || calls(e, el_ir::unspan(op), "OpAppendCopy")) && len(args) == 3 && el_place_node::same_place_node(e, args[0]!, place),
     NdLoop { block } => holds_op(e, ir::NdLoop { block }, "OpNewRecord") && el_place_node::contains_place_node(e, ir::NdLoop { block }, place),

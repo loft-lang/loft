@@ -1232,7 +1232,7 @@ fn item_ahead(e: el::El, vars: el_vars::Vars, x: Ex, tp: ir::TypeT, lead: &vecto
 
 // Copy the field `place` into a `_build_src_N`, its ops put ahead of `lead`: the local, or -1 where
 // the element has no layout yet.
-fn field_snapshot(e: el::El, vars: el_vars::Vars, place: ir::Node, inner: ir::TypeT, lead: &vector<ir::Node>) -> integer {
+pub fn field_snapshot(e: el::El, vars: el_vars::Vars, place: ir::Node, inner: ir::TypeT, lead: &vector<ir::Node>) -> integer {
   if el_schema::wrapper_def_of(e, inner, el_types::elem_name(e, inner)) < 0 {
     return -1;
   }
@@ -1417,7 +1417,7 @@ fn replace_ref_place_field(e: el::El, n: ir::Node, local: boolean, rec: integer,
   }
 }
 
-fn replace_field_keeping_ref_places(e: el::El, n: ir::Node, local: boolean, rec: integer, pos: integer, target: ir::Node, src: integer) -> ir::Node {
+pub fn replace_field_keeping_ref_places(e: el::El, n: ir::Node, local: boolean, rec: integer, pos: integer, target: ir::Node, src: integer) -> ir::Node {
   match n {
     NdSpan { pos: sp, inner } => ir::NdSpan { pos: sp, inner: replace_field_keeping_ref_places(e, inner, local, rec, pos, target, src) },
     NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpSetDbRef" && len(args) == 3 {

@@ -25,6 +25,7 @@ use el_trace;
 use own;
 use el_expressions;
 use el_ex_assign;
+use el_ex_append;
 use el_ex_place;
 use el_place_node;
 use el_ex_object;
@@ -1855,6 +1856,10 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   // grows (@PLN157 § V-w); the staging of a call that may write the vector and the whole-vector
   // snapshot (`_build_src`) are not carried yet.
   staged: vector<ir::Node> = seed;
+  member = if append && !e.first_pass { seeded_member(seed) } else { ir::NdNull };
+  if !(member is NdNull) {
+    staged = stage_member_reads(e, vars, member, in_t, xs, count_at) + seed;
+  }
   // Route 4 of `snapshot_read_destination` (`stage_literal_parts`), ahead of route 5: a part
   // that reads the destination through a call that is neither primitive nor `#pure`
   // (`v += [last(v) + i]`, `g += [a_mk(g[0]?, 50)]`) — every non-constant part of a scalar or
@@ -3434,6 +3439,9 @@ pub fn place_prefix(e: el::El, given: ir::Node, place: ir::Node) -> boolean {
   for _depth in 0..64 {
     p = match p {
       NdCall { def_nr, args } => if starts_with(el::def(e, def_nr).name, "OpGet") && len(args) > 0 { el_ir::unspan(args[0]!) } else { return false },
+      // (A tuple member is held by its tuple; a deeper one by the member its work variable holds.)
+      NdTupleGet { var: tv } => ir::NdVar { n: tv },
+      NdBlock { block } => if el_place_node::is_tuple_member(p) { match block[0].operators[0]! { NdSet { inner: held } => el_ir::unspan(held), _ => return false } } else { return false },
       _ => return false
     };
     if el_place_node::same_place_node(e, a, p) {
@@ -3484,6 +3492,99 @@ pub fn hands_to_writer(e: el::El, n: ir::Node, v: integer) -> boolean {
       false
     }
   }
+}
+
+// The tuple member a build that grows it starts from (`_vec_N = t.0`), else null.
+fn seeded_member(seed: vector<ir::Node>) -> ir::Node {
+  if len(seed) != 1 {
+    return ir::NdNull;
+  }
+  match seed[0]! { NdSet { inner } => if el_place_node::is_tuple_member(inner) { inner } else { ir::NdNull }, _ => ir::NdNull }
+}
+
+// `stage_literal_parts` for a literal appended to the tuple member `place` (`@FR-E-Asgn-Compound`):
+// where a part hands the member or its tuple to a call, or reads a deeper member of the tuple
+// through a work variable, the parts are evaluated into temps, answered here to stand ahead of the
+// build.  `count_at` is the part that is the count of `[x; n]`, or -1.  A read that is left is the
+// snapshot's (`member_snapshot`).
+pub fn stage_member_reads(e: el::El, vars: el_vars::Vars, place: ir::Node, in_t: ir::TypeT, xs: &vector<Ex>, count_at: integer) -> vector<ir::Node> {
+  bt = el_types::base(in_t);
+  scalars = el_convert::plain_scalar(bt) || bt is TyText;
+  root = el_place_node::root_of(e, place);
+  stage = false;
+  carried = true;
+  for x in xs {
+    names = el_place_node::contains_place_node(e, x.code, place) || hands_holder_to_call(e, x.code, place);
+    called = match el_ir::unspan(x.code) { NdCall { def_nr } => !starts_with(el::def(e, def_nr).name, "Op"), _ => false };
+    if hands_place_to_writer(e, x.code, place) || hands_holder_to_call(e, x.code, place) || (scalars && reads_through_work(e, vars, x.code, root, in_t)) || (!scalars && called && names && x#index != count_at) {
+      stage = true;
+    }
+    if names && !scalars && !called {
+      carried = false;
+    }
+  }
+  lead: vector<ir::Node> = [];
+  if !stage || !carried {
+    return lead;
+  }
+  ahead: vector<Ex> = [];
+  for x in xs {
+    xc = el_ir::unspan(x.code);
+    constant = xc is NdInt || xc is NdLong || xc is NdFloat || xc is NdSingle || xc is NdBoolean || xc is NdText || xc is NdNull;
+    if constant || (!scalars && x#index != count_at && !(xc is NdCall)) {
+      ahead += [x];
+      continue;
+    }
+    tmp = if x#index == count_at { el_vars::work_ref(vars, x.tp) } else if scalars { el_vars::work_ref(vars, in_t) } else { el_vars::work_ref_p2(vars, el_types::without_deps(in_t)) };
+    lead += [el_ir::v_set(tmp, x.code)];
+    ahead += [ex(ir::NdVar { n: tmp }, x.tp)];
+  }
+  xs = ahead;
+  lead
+}
+
+// Does `n` read a member of the tuple `root` through a work variable that may hold a list of `in_t`?
+fn reads_through_work(e: el::El, vars: el_vars::Vars, n: ir::Node, root: integer, in_t: ir::TypeT) -> boolean {
+  match el_ir::unspan(n) {
+    NdBlock { block } => if el_place_node::is_tuple_member(n) && el_place_node::root_of(e, n) == root {
+      work = match block[0].operators[0]! { NdSet { var } => var, _ => -1 };
+      if work >= 0 && el_ex_place::type_may_hold(e, el_vars::tp(vars, work), [ir::TyVector { inner: el_types::without_deps(in_t), dep: [] }], []) {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(el_ir::unspan(n)) {
+    if reads_through_work(e, vars, c, root, in_t) {
+      return true;
+    }
+  }
+  false
+}
+
+// `snapshot_read_destination` for a literal appended to the tuple member `place` (`@FR-I-Comp`):
+// `ops`, the build that starts by naming the member, with every other read of the member on a copy
+// taken ahead of it.
+pub fn member_snapshot(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, place: ir::Node, inner: ir::TypeT) -> vector<ir::Node> {
+  bind = -1;
+  reads = false;
+  for op in ops {
+    if bind < 0 && match op { NdSet { inner: from } => el_place_node::same_place_node(e, from, place), _ => false } {
+      bind = op#index;
+    } else if el_place_node::contains_place_node(e, op, place) {
+      reads = true;
+    }
+  }
+  if bind < 0 || !reads {
+    return ops;
+  }
+  lead: vector<ir::Node> = [];
+  src = el_ex_append::field_snapshot(e, vars, place, el_types::without_deps(inner), lead);
+  if src < 0 {
+    el::refuse(e, "an item appended to a tuple member that reads the member: of this element type");
+    return ops;
+  }
+  lead + [for op in ops { if op#index == bind { op } else { el_ex_append::replace_field_keeping_ref_places(e, op, false, -1, 0, place, src) } }]
 }
 
 // `stage_append_fields` for the pushes of an appended item's vector-literal field (each field's
