@@ -13,7 +13,7 @@
 //! session store so observing a bound variable reads the stored value directly
 //! rather than re-running earlier statements with side effects.
 
-use crate::data::{DefType, Type};
+use crate::data::{DefType, STD_SOURCE, Type};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::database::Parts;
 use crate::diagnostics::{DiagEntry, Level};
@@ -1422,6 +1422,13 @@ fn render_capture(
     }
 }
 
+/// The definitions of a session and their stored types, as they were before a declaration was read
+/// ([`ReplSession::withdraw`]).
+struct Declared {
+    data: crate::data::Data,
+    types: crate::database::Stores,
+}
+
 /// A mark to rewind a **speculative parse** to — everything such a parse adds
 /// to the session, so it is undone as ONE unit (#618).
 ///
@@ -2199,7 +2206,7 @@ impl ReplSession {
         );
         let sp = self.savepoint();
         let pre_diag = self.parser.diagnostics.entries().len();
-        self.parser.parse_str(&src, "<repl>", false);
+        self.parse_wrapped(&src, Self::lines_before(&self.body));
         let failed = self.parser.diagnostics.entries()[pre_diag..]
             .iter()
             .any(|e| e.level >= Level::Error);
@@ -2280,11 +2287,12 @@ impl ReplSession {
     /// Returns the error-level diagnostics if `src` does not parse.
     pub fn load_program_str(&mut self, src: &str, filename: &str) -> Result<(), Vec<DiagEntry>> {
         let sp = self.savepoint();
+        let before = self.declared();
         let pre_diag = self.parser.diagnostics.entries().len();
-        self.parser.parse_str(src, filename, false);
+        self.parser.parse_input(src, filename);
         let produced: Vec<DiagEntry> = self.parser.diagnostics.entries()[pre_diag..].to_vec();
         if produced.iter().any(|e| e.level >= Level::Error) {
-            self.rewind(sp);
+            self.withdraw(sp, before);
             return Err(produced);
         }
         Ok(())
@@ -2390,12 +2398,13 @@ impl ReplSession {
     pub fn compile(&mut self, path: &str) -> std::io::Result<Vec<DiagEntry>> {
         let src = crate::file_access::read_to_string(path)?;
         let sp = self.savepoint();
+        let before = self.declared();
         let pre_diag = self.parser.diagnostics.entries().len();
         self.parser.running_world = self.running_world();
-        self.parser.parse_str(&src, path, false);
+        self.parser.parse_input(&src, path);
         self.parser.running_world = None;
         let produced = self.parser.diagnostics.entries()[pre_diag..].to_vec();
-        self.rewind(sp);
+        self.withdraw(sp, before);
         Ok(produced)
     }
 
@@ -3086,6 +3095,26 @@ impl ReplSession {
         format!("{}{opt}", data.def(data.def(d).parent).name())
     }
 
+    /// `show`, the name of `tp`, as this session reaches it: behind `std::` where a declaration
+    /// of the session took a standard library type's name.
+    fn reached_name(&self, tp: &Type, show: String) -> String {
+        let data = &self.parser.data;
+        let d = data.type_def_nr(tp.base());
+        if d == u32::MAX || data.def(d).source != STD_SOURCE {
+            return show;
+        }
+        let name = data.def(d).name();
+        if data.source_nr(crate::data::MAIN_SOURCE, name) == u32::MAX {
+            return show;
+        }
+        let opt = if matches!(tp, Type::Optional(_)) {
+            "?"
+        } else {
+            ""
+        };
+        format!("std::{name}{opt}")
+    }
+
     /// Loft-source type name of a **heap** frame local at the current pause
     /// (struct / vector / struct-enum / collection — a `DbRef` slot), or `None`
     /// when not paused or the local is inline / unknown.  Routes the whole-value edit.
@@ -3112,7 +3141,7 @@ impl ReplSession {
         let src = format!("fn {name}() -> {ty} {{\n{lit}\n}}\n");
         let sp = self.savepoint();
         let pre_diag = self.parser.diagnostics.entries().len();
-        self.parser.parse_str(&src, "<repl>", false);
+        self.parse_wrapped(&src, u32::MAX);
         let failed = self.parser.diagnostics.entries()[pre_diag..]
             .iter()
             .any(|e| e.level >= Level::Error);
@@ -3579,7 +3608,7 @@ impl ReplSession {
         let src = format!("fn {name}({sig}) {{\n{seed}__t = ({expr});\n}}\n");
         let sp = self.savepoint();
         let pre_diag = self.parser.diagnostics.entries().len();
-        self.parser.parse_str(&src, "<repl>", false);
+        self.parse_wrapped(&src, Self::lines_before(seed));
         let failed = self.parser.diagnostics.entries()[pre_diag..]
             .iter()
             .any(|e| e.level >= Level::Error);
@@ -3622,7 +3651,7 @@ impl ReplSession {
         let src = format!("fn {name}({sig}) -> {ret_ty} {{\n{seed}({expr})\n}}\n");
         let sp = self.savepoint();
         let pre_diag = self.parser.diagnostics.entries().len();
-        self.parser.parse_str(&src, "<repl>", false);
+        self.parse_wrapped(&src, Self::lines_before(seed));
         let failed = self.parser.diagnostics.entries()[pre_diag..]
             .iter()
             .any(|e| e.level >= Level::Error);
@@ -3886,12 +3915,17 @@ impl ReplSession {
             // wipes prior defs) and is callable from later inputs.  Nothing to
             // print or execute.
             let sp = self.savepoint();
+            let before = self.declared();
             let pre_diag = self.parser.diagnostics.entries().len();
-            self.parser.parse_str(input, "<repl>", false);
+            self.parser.parse_input(input, "<repl>");
             let produced: Vec<DiagEntry> = self.parser.diagnostics.entries()[pre_diag..].to_vec();
             if produced.iter().any(|e| e.level >= Level::Error) {
-                self.rewind(sp);
+                self.withdraw(sp, before);
                 return Eval::Error(produced);
+            }
+            if let Some(why) = self.takes_a_held_type(sp.defs) {
+                self.withdraw(sp, before);
+                return Eval::Error(vec![why]);
             }
             // A library this input loaded stays loaded: every later input is a fresh parse,
             // and `Data::reset` forgets the `use` table except for the libraries frozen here
@@ -3971,6 +4005,47 @@ impl ReplSession {
         }
     }
 
+    /// Why the definitions from `first` on cannot stay: one takes the name of a standard
+    /// library type of which the session holds a value.  The session keeps a value as a literal
+    /// that names its type, so under the new definition no later input would compile.
+    fn takes_a_held_type(&mut self, first: u32) -> Option<DiagEntry> {
+        let data = &self.parser.data;
+        let taken = (first..data.definitions()).find(|&d| {
+            let def = data.def(d);
+            matches!(
+                def.def_type,
+                DefType::Struct | DefType::Enum | DefType::Type | DefType::TypeTemplate
+            ) && def.source != STD_SOURCE
+                && data.source_nr(STD_SOURCE, def.name()) != u32::MAX
+        })?;
+        let (name, position) = (
+            data.def(taken).name().to_string(),
+            *data.def(taken).position(),
+        );
+        let body = self.body.clone();
+        if body.is_empty()
+            || self
+                .compile_generation_of(&body, u32::MAX, false, false)
+                .is_ok()
+        {
+            return None;
+        }
+        Some(DiagEntry {
+            level: Level::Error,
+            message: format!(
+                "`{name}` cannot be declared now: this session holds a value of the standard \
+                 library's `{name}`. Declare it before that value, or clear the session with \
+                 `:reset`"
+            ),
+            file: position.file.to_string(),
+            line: position.line,
+            col: position.pos,
+            code: None,
+            suggestion: None,
+            fixes: Vec::new(),
+        })
+    }
+
     /// The binding half of [`eval`](Self::eval): `var = <value>` or `var: <type> = <value>`.
     fn eval_binding(&mut self, input: &str, var: &str, declared: Option<&String>) -> Eval {
         // Value-snapshot: run the RHS once, capture the value, and store the
@@ -4027,6 +4102,20 @@ impl ReplSession {
         }
     }
 
+    /// The lines of a wrapped generation that stand before the input: its header and `body`.
+    fn lines_before(body: &str) -> u32 {
+        1 + body.matches('\n').count() as u32
+    }
+
+    /// Parse a wrapped generation, the first `own_lines` of which the session wrote: a value it
+    /// holds stands there as a literal, which is no construction of the reader's
+    /// (`Parser::own_lines`).  A saved session's inputs are such literals too.
+    fn parse_wrapped(&mut self, src: &str, own_lines: u32) {
+        self.parser.own_lines = if self.replaying { u32::MAX } else { own_lines };
+        self.parser.parse_input(src, "<repl>");
+        self.parser.own_lines = 0;
+    }
+
     /// Map diagnostics from a **wrapped** REPL generation back to the user's
     /// INPUT lines.  An expression / binding is evaluated inside `fn replmain_N() { <body>
     /// <input> }` (a synthetic header line + the replayed session `body` prepended), so the
@@ -4040,7 +4129,7 @@ impl ReplSession {
     /// surface when the current input fails to compile, while errors are kept so a
     /// compilation failure is never silent.
     fn map_input_lines(&self, diags: Vec<DiagEntry>) -> Vec<DiagEntry> {
-        let prefix = 1 + self.body.matches('\n').count() as u32;
+        let prefix = Self::lines_before(&self.body);
         diags
             .into_iter()
             .filter(|d| d.file != "<repl>" || d.line > prefix || d.level >= Level::Error)
@@ -4063,12 +4152,24 @@ impl ReplSession {
         execute: bool,
         debug: bool,
     ) -> Result<(), Vec<DiagEntry>> {
+        let own_lines = Self::lines_before(&self.body);
+        self.compile_generation_of(gen_body, own_lines, execute, debug)
+    }
+
+    /// [`Self::compile_generation`], the first `own_lines` of whose text the session wrote.
+    fn compile_generation_of(
+        &mut self,
+        gen_body: &str,
+        own_lines: u32,
+        execute: bool,
+        debug: bool,
+    ) -> Result<(), Vec<DiagEntry>> {
         let next = self.counter + 1;
         let name = format!("replmain_{next}");
         let src = format!("fn {name}() {{\n{gen_body}}}\n");
         let sp = self.savepoint();
         let pre_diag = self.parser.diagnostics.entries().len();
-        self.parser.parse_str(&src, "<repl>", false);
+        self.parse_wrapped(&src, own_lines);
         // Only this call's diagnostics — `Diagnostics::level` is monotonic.
         let produced: Vec<DiagEntry> = self.parser.diagnostics.entries()[pre_diag..].to_vec();
         if produced.iter().any(|e| e.level >= Level::Error) {
@@ -4165,7 +4266,11 @@ impl ReplSession {
     ) -> bool {
         let snap = format!("{head} = {lit}");
         let bound = format!("{}{snap};\n", self.body);
-        if self.compile_generation(&bound, false, false).is_err() {
+        // The whole of it is the session's own text, the literal of a value it holds too.
+        if self
+            .compile_generation_of(&bound, u32::MAX, false, false)
+            .is_err()
+        {
             if let Some(v) = materialized {
                 self.free_session_value(&v);
             }
@@ -4290,7 +4395,7 @@ impl ReplSession {
         let sp = self.savepoint();
         let pre_diag = self.parser.diagnostics.entries().len();
         let def = format!("struct __ReplCap {{ {} }}\n", fields.join(", "));
-        self.parser.parse_str(&def, "<repl>", false);
+        self.parser.parse_input(&def, "<repl>");
         if self.parser.diagnostics.entries()[pre_diag..]
             .iter()
             .any(|e| e.level >= Level::Error)
@@ -4452,7 +4557,7 @@ impl ReplSession {
         let src = format!("fn {name}() -> {ty} {{\n{}{rhs}\n}}\n", self.body);
         let sp = self.savepoint();
         let pre_diag = self.parser.diagnostics.entries().len();
-        self.parser.parse_str(&src, "<repl>", false);
+        self.parse_wrapped(&src, Self::lines_before(&self.body));
         let failed = self.parser.diagnostics.entries()[pre_diag..]
             .iter()
             .any(|e| e.level >= Level::Error);
@@ -4535,6 +4640,24 @@ impl ReplSession {
             sp.schema,
             "a rewound speculative parse must leave the schema exactly as it found it"
         );
+    }
+
+    /// [`Self::rewind`] for DECLARATIONS that do not stay, `before` being the definitions as they
+    /// were: a refused one can have changed what stood before it (a second `struct` adds its fields
+    /// to the first, a method enters its type's table, an overload takes over its name), and a
+    /// session goes on where a file ends.
+    fn withdraw(&mut self, sp: Savepoint, before: Declared) {
+        self.rewind(sp);
+        self.parser.data = before.data;
+        self.parser.database = before.types;
+    }
+
+    /// Everything declared so far, for [`Self::withdraw`].
+    fn declared(&self) -> Declared {
+        Declared {
+            data: self.parser.data.clone(),
+            types: self.parser.database.clone(),
+        }
     }
 
     /// Copy `root` into the session store and park the resulting location in
@@ -5601,7 +5724,7 @@ impl ReplSession {
         let src = format!("fn {name}() {{\n{probe}}}\n");
         let sp = self.savepoint();
         let pre_diag = self.parser.diagnostics.entries().len();
-        self.parser.parse_str(&src, "<repl>", false);
+        self.parse_wrapped(&src, Self::lines_before(&self.body));
         let failed = self.parser.diagnostics.entries()[pre_diag..]
             .iter()
             .any(|e| e.level >= Level::Error);
@@ -5706,7 +5829,7 @@ impl ReplSession {
         let src = format!("fn {name}() {{\n{probe}}}\n");
         let sp = self.savepoint();
         let pre_diag = self.parser.diagnostics.entries().len();
-        self.parser.parse_str(&src, "<repl>", false);
+        self.parse_wrapped(&src, Self::lines_before(&self.body));
         let failed = self.parser.diagnostics.entries()[pre_diag..]
             .iter()
             .any(|e| e.level >= Level::Error);
@@ -5722,7 +5845,8 @@ impl ReplSession {
                 let mut found = None;
                 for i in 0..vars.count() {
                     if vars.name(i) == "__t" {
-                        found = Some(vars.tp(i).show(&self.parser.data, vars));
+                        let show = vars.tp(i).show(&self.parser.data, vars);
+                        found = Some(self.reached_name(vars.tp(i), show));
                         break;
                     }
                 }

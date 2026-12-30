@@ -1,0 +1,21 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3471 — `@FR-F-OneBody`: `use <library>::(area)` brings the library's method for each variant of
+// an enum in as a function, `area(x, k)`.
+//
+// Axes this file MOVES:  the variant.
+// Axes it HOLDS FIXED:   the import by name (`3471-a-librarys-method-…` imports the library whole).
+//
+// @ARGS: --lib rules/calls/F-Recv
+// @falsified-at: ba163d5d2 — as the issue measured it, and by hand on a build of the same day.
+//   CHANNEL: refusal — `Unknown function area`; both backends.
+//   WITNESS: `area(box_a(1), 5)`.
+//   HOLDS: no line of this file.
+//   ARMED: no instrument.
+use f_recv_shape_a_lib::(area, box_a, dot_a);
+
+fn main() {
+  assert(area(box_a(1), 5) == 106, "a box: {area(box_a(1), 5)}");
+  assert(area(dot_a(1), 5) == 156, "a dot: {area(dot_a(1), 5)}");
+}
