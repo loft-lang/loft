@@ -1198,19 +1198,28 @@ fn parse_assign(s: &str) -> Option<(&str, &str)> {
     Some((name, rhs))
 }
 
+/// Is `name = null` the last statement of `input` that binds `name`?
+fn binds_null(input: &str, name: &str) -> bool {
+    crate::source_scan::statements(input)
+        .iter()
+        .rev()
+        .find_map(|s| s.split_once('=').filter(|(n, _)| n.trim() == name))
+        .is_some_and(|(_, value)| value.trim() == "null")
+}
+
 /// `input`, run in a block that answers the `__ReplCap` of what it left in `names`, and of its
 /// own value where it has one.
 fn capture_run(input: &str, names: &[String], has_value: bool) -> String {
     let build: Vec<String> = names
         .iter()
         .enumerate()
-        .map(|(i, n)| format!("f{i}: {n}"))
+        .map(|(i, n)| format!("f{i}: {n}, "))
         .collect();
-    let build = build.join(", ");
+    let build = build.concat();
     if has_value {
-        format!("{{ __replval = {input};\n__ReplCap {{ {build}, v: __replval }}\n}}")
+        format!("{{ __replval = {input};\n__ReplCap {{ {build}ran: true, v: __replval }}\n}}")
     } else {
-        format!("{{ {input};\n__ReplCap {{ {build} }}\n}}")
+        format!("{{ {input};\n__ReplCap {{ {build}ran: true }}\n}}")
     }
 }
 
@@ -4455,15 +4464,23 @@ impl ReplSession {
             return None;
         }
         let mut fields = Vec::with_capacity(names.len() + 1);
-        for (i, n) in names.iter().enumerate() {
+        // A name bound to a bare `null` has no type a field could be declared with, and one value.
+        let mut absent = Vec::new();
+        for (i, n) in names.clone().iter().enumerate() {
             let tp = if bound.is_empty() {
                 self.infer_type(n)
             } else {
                 self.infer_after(input, n)
             };
+            if tp.as_deref().is_none_or(|t| t == "null") && binds_null(input, n) {
+                absent.push(n.clone());
+                names.retain(|o| o != n);
+                continue;
+            }
             let Some(tp) = tp else {
                 return self.unsnapshotable(input, &names);
             };
+            let i = i - absent.len();
             fields.push(format!("f{i}: {}", self.declared_type_name(&tp)));
         }
         let value_tp = if bound.is_empty() {
@@ -4476,6 +4493,8 @@ impl ReplSession {
         if let Some(t) = &value_tp {
             fields.push(format!("v: {t}"));
         }
+        // A record has at least one field.
+        fields.push("ran: boolean".to_string());
         let sp = self.savepoint();
         let pre_diag = self.parser.diagnostics.entries().len();
         let def = format!("struct __ReplCap {{ {} }}\n", fields.join(", "));
@@ -4540,6 +4559,7 @@ impl ReplSession {
             }
             return Some(self.keep_as_source(input, false, &names).map(|_| value));
         }
+        snaps.extend(absent.into_iter().map(|n| (n, "null".to_string(), None)));
         self.rebind_moved(snaps);
         Some(Ok(value))
     }

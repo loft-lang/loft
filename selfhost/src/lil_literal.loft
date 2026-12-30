@@ -280,7 +280,9 @@ fn integer_source(b: ir::Bundle, s: ir::IntegerSpec, from: integer) -> text {
   "integer limit({s.min}, {s.max}){sized}"
 }
 
+const DT_ENUM = 3;
 const DT_VARIANT = 4;
+const DT_STRUCT = 5;
 const DT_TYPE = 7;
 
 fn sort_keys(keys: const vector<ir::SortKey>) -> text {
