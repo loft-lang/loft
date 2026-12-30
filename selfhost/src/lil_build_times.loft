@@ -33,14 +33,14 @@ pub struct Proc {
   pub used: Usage
 }
 
-struct Phase {
-  name: text,
-  width: integer,
-  wall_ms: integer,
-  procs: vector<Proc>,
+pub struct Phase {
+  pub name: text,
+  pub width: integer,
+  pub wall_ms: integer,
+  pub procs: vector<Proc>,
   // Work the phase found done already: a unit's object in the cache, a library's header.
-  reused: integer,
-  note: text
+  pub reused: integer,
+  pub note: text
 }
 
 // One file's costs; what a build did not measure is null, and its row keeps what it held.
@@ -168,7 +168,7 @@ fn secs(ms: integer) -> text { "{ms / 1000}.{ms % 1000 / 10:02} s" }
 
 fn mib(kib: integer) -> text { "{(kib + 1023) / 1024} MiB" }
 
-fn phase_line(p: Phase) -> text {
+pub fn phase_line(p: Phase) -> text {
   line = "  {p.name:<20} wall {secs(p.wall_ms):>9}";
   if len(p.procs) > 0 {
     sum = 0;

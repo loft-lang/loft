@@ -47,6 +47,7 @@ selfhost_files! {
     the_selfhost_auto_install_tests_pass => "auto_install_test.loft",
     the_selfhost_backslash_path_tests_pass => "backslash_path_test.loft",
     the_selfhost_bodies_tests_pass => "bodies.loft",
+    the_selfhost_build_times_tests_pass => "build_times_test.loft",
     the_selfhost_cache_gc_tests_pass => "cache_gc_test.loft",
     the_selfhost_cgen_split_tests_pass => "cgen_split_test.loft",
     the_selfhost_cgen_tail_tests_pass => "cgen_tail_test.loft",
