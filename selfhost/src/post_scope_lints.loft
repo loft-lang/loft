@@ -995,6 +995,83 @@ fn merge_moved_into(dst: &vector<VarMove>, arm: vector<VarMove>) {
   }
 }
 
+// How the control flow leaves a statement: past its end, or out of the pass of the loop it stands in.  A loop inside
+// it keeps its own jumps.
+struct Ways {
+  falls: boolean,
+  breaks: boolean,
+  again: boolean
+}
+
+fn ways_out(p: syntax::Syntax, idx: integer) -> Ways {
+  if idx < 0 || idx >= len(p.nodes) {
+    return Ways { falls: true, breaks: false, again: false };
+  }
+  match p.nodes[idx]! {
+    SBlock { stmts } => {
+      w = Ways { falls: true, breaks: false, again: false };
+      for s in stmts {
+        o = ways_out(p, s);
+        w.breaks = w.breaks || o.breaks;
+        w.again = w.again || o.again;
+        if !o.falls {
+          w.falls = false;
+          return w;
+        }
+      }
+      w
+    }
+    SStmt { e } => ways_out(p, e ?? -1),
+    SIf { then, other } => {
+      t = ways_out(p, then);
+      o = ways_out(p, other ?? -1);
+      Ways { falls: t.falls || o.falls, breaks: t.breaks || o.breaks, again: t.again || o.again }
+    }
+    SMatch { arms } => {
+      w = Ways { falls: len(arms) == 0, breaks: false, again: false };
+      for a in arms {
+        o = ways_out(p, match p.nodes[a]! { SArm { body } => body ?? -1, _ => -1 });
+        w.falls = w.falls || o.falls;
+        w.breaks = w.breaks || o.breaks;
+        w.again = w.again || o.again;
+      }
+      w
+    }
+    SJump { kind } => Ways { falls: false, breaks: kind == "break", again: kind == "continue" },
+    SVarAttr { attr } => { jumps = attr == "break" || attr == "continue"; Ways { falls: !jumps, breaks: jumps, again: jumps } }
+    _ => Ways { falls: true, breaks: false, again: false }
+  }
+}
+
+// Whether a value that `idx` moves can be read by a later pass of a loop: not on a path that ends in a `return`, and
+// after a `break` only where another loop runs the statement again.
+fn runs_again(p: syntax::Syntax, idx: integer, in_loop: boolean, outer_loop: boolean) -> boolean {
+  w = ways_out(p, idx);
+  in_loop && (w.falls || w.again || (w.breaks && outer_loop))
+}
+
+// A name spent where a jump leaves the loop: it is spent behind the loop, and not in the rest of its body.
+JUMPED = "at a jump: ";
+
+fn mark_jump(moved_vars: &vector<VarMove>) {
+  jumped = [for mv in moved_vars if !mv.name.starts_with(JUMPED) { VarMove { name: "{JUMPED}{mv.name}", moved_line: mv.moved_line, owner: mv.owner } }];
+  merge_moved_into(moved_vars, jumped);
+}
+
+// `@FR-H-Spent` is decided per path: what an arm moved is spent behind the arms where that arm goes on.
+fn join_arm(dst: &vector<VarMove>, arm: vector<VarMove>, falls: boolean) {
+  merge_moved_into(dst, [for mv in arm if falls || mv.name.starts_with(JUMPED) { mv }]);
+}
+
+// Behind a loop a name is spent that was so ahead of it (the loop may run no pass), at the end of a pass, or at a jump.
+fn join_loop(moved_vars: &vector<VarMove>, ahead: vector<VarMove>) {
+  after = [for mv in ahead { mv }];
+  for mv in moved_vars {
+    merge_moved_into(after, [VarMove { name: mv.name.replace(JUMPED, ""), moved_line: mv.moved_line, owner: mv.owner }]);
+  }
+  moved_vars = after;
+}
+
 // The names a loop body rebinds on every pass: an unconditional `name = …` among the body's own
 // statements.  A name moved in the pass is refilled before the next pass reads it — `@FR-H-Spent`
 // is read per path, a loop to its fixed point, as the Rust lease pass does.  A `continue` in the
@@ -1448,6 +1525,7 @@ fn walk_fn_lints(
   def: ir::Definition,
   idx: integer,
   in_loop: boolean,
+  outer_loop: boolean,
   is_tail: boolean,
   loop_vars: &vector<VarMove>,
   loop_defined: &vector<text>,
@@ -1465,19 +1543,20 @@ fn walk_fn_lints(
     SBlock { stmts } => {
       n = len(stmts);
       for s in stmts {
-        walk_fn_lints(cx, b, def, s, in_loop, is_tail && s#index + 1 == n, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
+        walk_fn_lints(cx, b, def, s, in_loop, outer_loop, is_tail && s#index + 1 == n, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
       }
       return;
     }
     SStmt { e: se, semi } => {
       if se != null {
-        walk_fn_lints(cx, b, def, se!, in_loop, is_tail && !semi, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
+        walk_fn_lints(cx, b, def, se!, in_loop, outer_loop, is_tail && !semi, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
       }
       return;
     }
     SFor { binds: fbinds, source, par, filter, body } => {
       check_reads_of_spent(cx, source, moved_vars, spent_seen, "");
       walk_loop_source(cx, b, def, source, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
+      ahead: vector<VarMove> = [for mv in moved_vars { mv }];
       saved_len = len(loop_vars);
       saved_def_len = len(loop_defined);
       raw_src = syn_root_var(cx.p, source);
@@ -1506,10 +1585,10 @@ fn walk_fn_lints(
         }
       }
       if filter != null {
-        walk_fn_lints(cx, b, def, filter!, true, false, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
+        walk_fn_lints(cx, b, def, filter!, true, in_loop, false, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
       }
       if body != null {
-        walk_fn_lints(cx, b, def, body!, true, false, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
+        walk_fn_lints(cx, b, def, body!, runs_again(cx.p, body!, true, in_loop), in_loop, false, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
       }
       #decreases len(loop_vars) - saved_len
       while len(loop_vars) > saved_len {
@@ -1519,20 +1598,23 @@ fn walk_fn_lints(
       while len(loop_defined) > saved_def_len {
         loop_defined.remove(len(loop_defined) - 1);
       }
+      join_loop(moved_vars, ahead);
       return;
     }
     SWhile { cond, body } => {
       check_reads_of_spent(cx, cond, moved_vars, spent_seen, "");
       walk_expr_structures(cx, b, def, cond, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
+      ahead: vector<VarMove> = [for mv in moved_vars { mv }];
       saved_def_len = len(loop_defined);
       add_loop_refills(cx.p, body, loop_defined);
       if body != null {
-        walk_fn_lints(cx, b, def, body!, true, false, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
+        walk_fn_lints(cx, b, def, body!, runs_again(cx.p, body!, true, in_loop), in_loop, false, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
       }
       #decreases len(loop_defined) - saved_def_len
       while len(loop_defined) > saved_def_len {
         loop_defined.remove(len(loop_defined) - 1);
       }
+      join_loop(moved_vars, ahead);
       return;
     }
     SIf { cond, then, other } => {
@@ -1540,27 +1622,34 @@ fn walk_fn_lints(
       walk_expr_structures(cx, b, def, cond, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
       m_then: vector<VarMove> = [for mv in moved_vars { mv }];
       m_else: vector<VarMove> = [for mv in moved_vars { mv }];
-      walk_fn_lints(cx, b, def, then, in_loop, is_tail, loop_vars, loop_defined, caller_records, view_owners, m_then, spent_seen, superseded_fns);
+      walk_fn_lints(cx, b, def, then, runs_again(cx.p, then, in_loop, outer_loop), outer_loop, is_tail, loop_vars, loop_defined, caller_records, view_owners, m_then, spent_seen, superseded_fns);
       if other != null {
-        walk_fn_lints(cx, b, def, other!, in_loop, is_tail, loop_vars, loop_defined, caller_records, view_owners, m_else, spent_seen, superseded_fns);
+        walk_fn_lints(cx, b, def, other!, runs_again(cx.p, other!, in_loop, outer_loop), outer_loop, is_tail, loop_vars, loop_defined, caller_records, view_owners, m_else, spent_seen, superseded_fns);
       }
-      merge_moved_into(moved_vars, m_then);
-      merge_moved_into(moved_vars, m_else);
+      after: vector<VarMove> = [];
+      join_arm(after, m_then, ways_out(cx.p, then).falls);
+      join_arm(after, m_else, ways_out(cx.p, other ?? -1).falls);
+      moved_vars = after;
       return;
     }
     SMatch { subject, arms } => {
       check_reads_of_spent(cx, subject, moved_vars, spent_seen, "");
       walk_expr_structures(cx, b, def, subject, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
+      after: vector<VarMove> = [];
       for a in arms {
         match cx.p.nodes[a]! {
           SArm { body: abody } => {
             if abody != null {
               m_arm: vector<VarMove> = [for mv in moved_vars { mv }];
-              walk_fn_lints(cx, b, def, abody!, in_loop, is_tail, loop_vars, loop_defined, caller_records, view_owners, m_arm, spent_seen, superseded_fns);
+              walk_fn_lints(cx, b, def, abody!, runs_again(cx.p, abody!, in_loop, outer_loop), outer_loop, is_tail, loop_vars, loop_defined, caller_records, view_owners, m_arm, spent_seen, superseded_fns);
+              join_arm(after, m_arm, ways_out(cx.p, abody!).falls);
             }
           }
           _ => {}
         }
+      }
+      if len(arms) > 0 {
+        moved_vars = after;
       }
       return;
     }
@@ -1676,7 +1765,15 @@ fn walk_fn_lints(
       }
       return;
     }
+    SVarAttr { attr } => {
+      if attr == "break" || attr == "continue" {
+        mark_jump(moved_vars);
+      }
+    }
     SJump { at, kind, e: je } => {
+      if kind == "break" || kind == "continue" {
+        mark_jump(moved_vars);
+      }
       if kind == "return" && je != null {
         check_reads_of_spent(cx, je!, moved_vars, spent_seen, "");
         if !def.returned_ref {
@@ -2731,7 +2828,7 @@ fn walk_file_lints(e: el::El, b: ir::Bundle, items: vector<integer>) {
         moved_vars: vector<VarMove> = [];
         spent_seen: vector<text> = [];
         is_void = (def.returned[0] ?? ir::TyVoid) is TyVoid;
-        walk_fn_lints(e, b, def, body!, false, !is_void, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
+        walk_fn_lints(e, b, def, body!, false, false, !is_void, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
       }
       _ => {}
     }

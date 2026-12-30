@@ -50,7 +50,8 @@ class H(http.server.BaseHTTPRequestHandler):
         self.send_response(code)
         if more: self.send_header("Content-Range", more)
         self.send_header("Content-Length", str(len(body))); self.send_header("Connection", "close"); self.end_headers()
-        print(who, "/" + name, asked or "-", len(body), flush=True)
+        # (In one write: the lines of two requests at one time stay whole.)
+        os.write(1, (" ".join([who, "/" + name, asked or "-", str(len(body))]) + chr(10)).encode())
         self.wfile.write(body)
 class S(http.server.ThreadingHTTPServer):
     daemon_threads = True

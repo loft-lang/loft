@@ -1,0 +1,1579 @@
+=== p297_nested_call_arg_temp_leak_free_both_backends
+--- file p.loft
+struct V3 { x: float, y: float, z: float }
+fn mk(a: float, b: float, c: float) -> V3 { V3 { x: a, y: b, z: c } }
+fn add(p: const V3, q: const V3) -> V3 { V3 { x: p.x + q.x, y: p.y + q.y, z: p.z + q.z } }
+fn sx(p: const V3) -> float { p.x }
+fn test() {
+  a = mk(1.0, 2.0, 3.0);
+  b = mk(0.5, 0.5, 0.5);
+  total = 0.0;
+  for i in 0..50 { total += sx(add(a, b)); }
+  assert(total == 75.0, "total={total}");
+  print("ok {total}");
+}
+
+fn main() { test(); }
+--- loft 0 --no-warnings --interpret p.loft
+ok 75
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native p.loft
+ok 75
+=== plain_call_to_loop_local_leak_free_both_backends
+--- file p.loft
+struct V3 { x: float, y: float, z: float }
+fn mk(a: float, b: float, c: float) -> V3 { V3 { x: a, y: b, z: c } }
+fn test() {
+  total = 0.0;
+  for i in 0..50 { d = mk(1.0, 2.0, 3.0); total += d.x; }
+  assert(total == 50.0, "total={total}");
+  print("ok {total}");
+}
+
+fn main() { test(); }
+--- loft 0 --no-warnings --interpret p.loft
+ok 50
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native p.loft
+ok 50
+=== p298_const_struct_arg_call_leak_free_both_backends
+--- file p.loft
+struct V3 { x: float, y: float, z: float }
+fn mk(a: float, b: float, c: float) -> V3 { V3 { x: a, y: b, z: c } }
+fn add(p: const V3, q: const V3) -> V3 { V3 { x: p.x + q.x, y: p.y + q.y, z: p.z + q.z } }
+fn test() {
+  a = mk(1.0, 2.0, 3.0);
+  b = mk(0.5, 0.5, 0.5);
+  d = add(a, b);
+  assert(d.x == 1.5, "d.x={d.x}");
+  print("ok {d.x}");
+}
+
+fn main() { test(); }
+--- loft 0 --no-warnings --interpret p.loft
+ok 1.5
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native p.loft
+ok 1.5
+=== issue1369_nullable_rebind_absent_source_leak_free_both_backends
+--- file p.loft
+struct S1369 { n: integer }
+fn join_ref(y: S1369?, z: S1369) -> integer {
+  x: S1369? = z;
+  x = y;
+  if x != null { return x.n; }
+  return -1;
+}
+// The control the fix must not break: the destination only VIEWS a parameter, owns no
+// store, and must free nothing (@FR-O-Borrow).
+fn read_only(y: S1369?) -> integer { if y != null { return y.n; } return -1; }
+fn test() {
+  // absent twice — one displaced record each before the fix
+  assert(join_ref(null, S1369 { n: 4 }) == -1, "absent 1");
+  assert(join_ref(null, S1369 { n: 5 }) == -1, "absent 2");
+  // present — the else arm recycles; must stay clean
+  assert(join_ref(S1369 { n: 8 }, S1369 { n: 4 }) == 8, "present");
+  assert(read_only(null) == -1, "view absent");
+  assert(read_only(S1369 { n: 3 }) == 3, "view present");
+  print("ok 1369");
+}
+
+fn main() { test(); }
+--- loft 0 --no-warnings --interpret p.loft
+ok 1369
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings --native p.loft
+ok 1369
+=== nullable_element_to_dense_by_value_arg_field_copy
+--- file p.loft
+struct S { a: integer, b: text, c: integer not null, d: character }
+fn allf(x: S) -> text { "a={x.a} b={x.b} c={x.c} d={x.d}" }
+fn main() {
+  v: vector<S> = [ S{a:1, b:"hello", c:7, d:'z'} ];
+  print("{allf(v[0])}\n");
+}
+--- loft 0 --no-warnings --interpret p.loft
+a=1 b=hello c=7 d=z
+--- loft 0 --no-warnings --native p.loft
+a=1 b=hello c=7 d=z
+=== nullable_element_to_dense_local_assign
+--- file p.loft
+struct S { a: integer, b: text, c: integer not null, d: character }
+fn main() {
+  v: vector<S> = [ S{a:1, b:"hi", c:7, d:'z'} ];
+  dd: S = v[0];
+  print("a={dd.a} b={dd.b} c={dd.c} d={dd.d}\n");
+}
+--- loft 0 --no-warnings --interpret p.loft
+a=1 b=hi c=7 d=z
+--- loft 0 --no-warnings --native p.loft
+a=1 b=hi c=7 d=z
+=== nullable_unwrap_returned_via_local_var
+--- file p.loft
+struct M { hp: integer, depth: integer, name: text }
+fn none() -> M { M { hp: 0, depth: 0, name: "none" } }
+fn pick(t: vector<M>, i: integer) -> M {
+  chosen = t[i] ?? none();
+  chosen
+}
+fn main() {
+  t: vector<M> = [ M{hp:8, depth:5, name:"bat"}, M{hp:3, depth:7, name:"rat"} ];
+  a = pick(t, 0);
+  print("hp={a.hp} depth={a.depth} name={a.name}\n");
+}
+--- loft 0 --no-warnings --interpret p.loft
+hp=8 depth=5 name=bat
+--- loft 0 --no-warnings --native p.loft
+hp=8 depth=5 name=bat
+=== nullable_unwrap_returned_directly_from_coalesce
+--- file p.loft
+struct M { hp: integer, depth: integer, name: text }
+fn none() -> M { M { hp: 0, depth: 0, name: "none" } }
+fn pick(t: vector<M>, i: integer) -> M { t[i] ?? none() }
+fn main() {
+  t: vector<M> = [ M{hp:8, depth:5, name:"bat"} ];
+  a = pick(t, 0);
+  print("hp={a.hp} depth={a.depth} name={a.name}\n");
+}
+--- loft 0 --no-warnings --interpret p.loft
+hp=8 depth=5 name=bat
+--- loft 0 --no-warnings --native p.loft
+hp=8 depth=5 name=bat
+=== null_in_the_middle_preserved_present_objects_kept
+--- file p.loft
+struct Item { name: text, value: integer }
+fn main() {
+  v = "[ {{name: \"a\", value: 1}}, null, {{name: \"c\", value: 3}} ]" as vector < Item? >;
+  print("len={len(v)} i0={v[0].name}/{v[0].value} i1null={v[1] == null} i2={v[2].name}/{v[2].value}\n");
+}
+--- loft 0 --interpret p.loft
+len=3 i0=a/1 i1null=true i2=c/3
+--- loft 0 --native p.loft
+len=3 i0=a/1 i1null=true i2=c/3
+=== null_leading_then_present
+--- file p.loft
+struct Item { name: text, value: integer }
+fn main() {
+  v = "[ null, {{name: \"b\", value: 2}} ]" as vector < Item? >;
+  print("len={len(v)} i0null={v[0] == null} i1null={v[1] == null} i1v={v[1].value}\n");
+}
+--- loft 0 --interpret p.loft
+len=2 i0null=true i1null=false i1v=2
+--- loft 0 --native p.loft
+len=2 i0null=true i1null=false i1v=2
+=== all_null_elements
+--- file p.loft
+struct Item { name: text, value: integer }
+fn main() {
+  v = "[ null, null, null ]" as vector < Item? >;
+  print("len={len(v)} all=[{v[0] == null},{v[1] == null},{v[2] == null}]\n");
+}
+--- loft 0 --interpret p.loft
+len=3 all=[true,true,true]
+--- loft 0 --native p.loft
+len=3 all=[true,true,true]
+=== all_present_no_null
+--- file p.loft
+struct Item { name: text, value: integer }
+fn main() {
+  v = "[ {{name: \"a\", value: 1}}, {{name: \"b\", value: 2}} ]" as vector < Item >;
+  print("len={len(v)} i0={v[0].name}/{v[0].value} i1={v[1].name}/{v[1].value}\n");
+}
+--- loft 0 --interpret p.loft
+len=2 i0=a/1 i1=b/2
+--- loft 0 --native p.loft
+len=2 i0=a/1 i1=b/2
+=== declared_above_interpret
+--- file p.loft
+struct At995 { p: integer }
+enum Col995 { Red, Green }
+struct C995 {
+  e: Col995,          eq: Col995?,
+  v: vector<integer>, vq: vector<integer>?,
+  h: hash<At995[p]>,  hq: hash<At995[p]>?,
+  r: At995,           rq: At995?,
+  p: reference<At995>, pq: reference<At995>?,
+  n: integer,         nq: integer?,
+}
+fn main() {
+  x = C995 { e: Col995::Red, eq: null, v: null, vq: null, h: null, hq: null,
+             r: null, rq: null, p: null, pq: null, n: 0, nq: null };
+  println("truth e={x.e == null} eq={x.eq == null} v={x.v == null} vq={x.vq == null}");
+  println("truth h={x.h == null} hq={x.hq == null} r={x.r == null} rq={x.rq == null}");
+  println("truth p={x.p == null} pq={x.pq == null} n={x.n == null} nq={x.nq == null}");
+  for f in type_of(x).fields { println("field {f.name}={f.nullable}") }
+}
+--- loft 0 --no-warnings --interpret p.loft
+truth e=false eq=true v=false vq=true
+truth h=false hq=true r=false rq=true
+truth p=true pq=true n=false nq=true
+field e=false
+field eq=true
+field v=false
+field vq=true
+field h=false
+field hq=true
+field r=false
+field rq=true
+field p=true
+field pq=true
+field n=false
+field nq=true
+--- loft 0 --no-warnings --native p.loft
+truth e=false eq=true v=false vq=true
+truth h=false hq=true r=false rq=true
+truth p=true pq=true n=false nq=true
+field e=false
+field eq=true
+field v=false
+field vq=true
+field h=false
+field hq=true
+field r=false
+field rq=true
+field p=true
+field pq=true
+field n=false
+field nq=true
+=== declared_below_interpret
+--- file p.loft
+struct C995 {
+  e: Col995,          eq: Col995?,
+  v: vector<integer>, vq: vector<integer>?,
+  h: hash<At995[p]>,  hq: hash<At995[p]>?,
+  r: At995,           rq: At995?,
+  n: integer,         nq: integer?,
+}
+struct At995 { p: integer }
+enum Col995 { Red, Green }
+fn main() {
+  x = C995 { e: null, eq: null, v: null, vq: null, h: null, hq: null,
+             r: null, rq: null, n: 0, nq: null };
+  for f in type_of(x).fields { println("field {f.name}={f.nullable}") }
+}
+--- loft 0 --no-warnings --interpret p.loft
+field e=false
+field eq=true
+field v=false
+field vq=true
+field h=false
+field hq=true
+field r=false
+field rq=true
+field n=false
+field nq=true
+--- loft 0 --no-warnings --native p.loft
+field e=false
+field eq=true
+field v=false
+field vq=true
+field h=false
+field hq=true
+field r=false
+field rq=true
+field n=false
+field nq=true
+=== p54_match_on_jsonvalue_classifies_each_kind
+--- file p.loft
+fn kind_of(raw: text) -> text {
+  match json_parse(raw) {
+    JObject => "object",
+    JArray => "array",
+    JNumber => "number",
+    JInteger => "number",
+    JNull => "null-or-error",
+    JBool => "boolean",
+    _ => "other"
+  }
+}
+fn nested(a: text, b: text) -> text {
+  match json_parse(a) { JNull => match json_parse(b) { JBool => "null then boolean", _ => "null then other" }, _ => "other" }
+}
+fn main() {
+  println("{kind_of(`{{"k":1}}`)} {kind_of("[1,2]")} {kind_of("42")} {kind_of("42.5")} {kind_of("null")} {kind_of("not-json")} {kind_of("true")} {kind_of(`"hi"`)}");
+  println("{nested("null", "true")}, {nested("null", "1")}, {nested("1", "true")}");
+  s = json_parse(`"hello"`); n = json_parse("42.5"); b = json_parse("true");
+  println("{s.as_text()} {n.as_number()} {b.as_bool()} | {n.as_text()} {b.as_number()} {s.as_bool()}");
+}
+--- loft 0 --interpret p.loft
+object array number number null-or-error null-or-error boolean other
+null then boolean, null then other, other
+hello 42.5 true | null null null
+--- loft 0 --native p.loft
+object array number number null-or-error null-or-error boolean other
+null then boolean, null then other, other
+hello 42.5 true | null null null
+=== p232_env_variable_round_trips_set_value
+--- file p.loft
+fn run() -> text {
+    env_variable("LOFT_P232_PROBE") ?? "none"
+}
+fn main() { println("{run()}"); }
+--- loft 0 --interpret p.loft
+none
+--- loft 0 LOFT_P232_PROBE=round-trip --interpret p.loft
+round-trip
+--- loft 0 LOFT_P232_PROBE=round-trip --native p.loft
+round-trip
+=== loop_var_reuse_different_type_binds_per_loop
+--- file p.loft
+struct Pt { tkey: integer, areas: vector<integer> }
+struct Rt { tkey: integer, roads: vector<integer> }
+fn main() {
+  layout: hash<Pt[tkey]> = [Pt { tkey: 1, areas: [2, 3] }];
+  roads: hash<Rt[tkey]> = [Rt { tkey: 4, roads: [5] }];
+  for t in layout { for a in t.areas { println("{a}"); } }
+  for t in roads { for r in t.roads { println("{r}"); } }
+}
+--- loft 0 --interpret p.loft
+2
+3
+5
+--- loft 0 --native p.loft
+2
+3
+5
+=== pln102_stdlib_reachable_null_returns_are_typed_nullable
+--- file find.loft
+fn main() {
+  n: integer = "abc".find("z");
+  println("{n}");
+}
+--- file rfind.loft
+fn main() {
+  n: integer = "abc".rfind("z");
+  println("{n}");
+}
+--- file min_of.loft
+fn main() {
+  n: integer = min_of([3, 1, 2]);
+  println("{n}");
+}
+--- file max_of.loft
+fn main() {
+  n: integer = max_of([3, 1, 2]);
+  println("{n}");
+}
+--- loft 0 --check find.loft
+ok
+warning: a nullable `integer?` is stored into the local `n` of the non-null type `integer` — it becomes null there; `find` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `n` `integer?`
+  --> find.loft:2:22
+  |
+2 |   n: integer = "abc".find("z");
+  |                      ^
+--- loft 0 --check rfind.loft
+ok
+warning: a nullable `integer?` is stored into the local `n` of the non-null type `integer` — it becomes null there; `rfind` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `n` `integer?`
+  --> rfind.loft:2:22
+  |
+2 |   n: integer = "abc".rfind("z");
+  |                      ^
+--- loft 0 --check min_of.loft
+ok
+warning: a nullable `integer?` is stored into the local `n` of the non-null type `integer` — it becomes null there; `min_of` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `n` `integer?`
+  --> min_of.loft:2:24
+  |
+2 |   n: integer = min_of([3, 1, 2]);
+  |                        ^
+--- loft 0 --check max_of.loft
+ok
+warning: a nullable `integer?` is stored into the local `n` of the non-null type `integer` — it becomes null there; `max_of` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `n` `integer?`
+  --> max_of.loft:2:24
+  |
+2 |   n: integer = max_of([3, 1, 2]);
+  |                        ^
+=== pln102_comparison_is_non_associative
+--- file 1.loft
+fn main() {
+  b = 2 == 2 == 1;
+}
+--- file 2.loft
+fn main() {
+  b = 1 < 5 < 10;
+}
+--- file 3.loft
+fn main() {
+  b = true == true == true;
+}
+--- file 4.loft
+fn main() {
+  b = 1 == 2 != 3;
+}
+--- loft 3 LOFT_ERRORS=compact --check 1.loft
+Error: comparison operators do not chain — `==` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`) at 1.loft:2:18
+--- loft 3 LOFT_ERRORS=compact --check 2.loft
+Error: comparison operators do not chain — `<` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`) at 2.loft:2:17
+Error: No matching operator '<' on 'boolean' and 'integer' at 2.loft:2:17
+--- loft 3 LOFT_ERRORS=compact --check 3.loft
+Error: comparison operators do not chain — `==` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`) at 3.loft:2:27
+--- loft 3 LOFT_ERRORS=compact --check 4.loft
+Error: comparison operators do not chain — `!=` follows another comparison, which would compare a boolean to the next operand; parenthesise (e.g. `(a == b) == c`) or combine with `&&` (e.g. `a < b && b < c`) at 4.loft:2:18
+=== pln102_boolean_integer_comparison_rejected
+--- file 1.loft
+fn main() {
+  b = true == 1;
+}
+--- file 2.loft
+fn main() {
+  b = true != 0;
+}
+--- file 3.loft
+fn main() {
+  b = 1 == false;
+}
+--- file 4.loft
+fn main() {
+  b = false == 0;
+}
+--- loft 3 LOFT_ERRORS=compact --check 1.loft
+Error: cannot compare a boolean and an integer with `==` — a boolean is true/false/null, not 0/1; they are different types (convert one explicitly if that is really what you mean) at 1.loft:2:17
+Warning[never-read]: Variable b is never read at 1.loft:2:6
+--- loft 3 LOFT_ERRORS=compact --check 2.loft
+Error: cannot compare a boolean and an integer with `!=` — a boolean is true/false/null, not 0/1; they are different types (convert one explicitly if that is really what you mean) at 2.loft:2:17
+Warning[never-read]: Variable b is never read at 2.loft:2:6
+--- loft 3 LOFT_ERRORS=compact --check 3.loft
+Error: cannot compare a boolean and an integer with `==` — a boolean is true/false/null, not 0/1; they are different types (convert one explicitly if that is really what you mean) at 3.loft:2:18
+Warning[never-read]: Variable b is never read at 3.loft:2:6
+--- loft 3 LOFT_ERRORS=compact --check 4.loft
+Error: cannot compare a boolean and an integer with `==` — a boolean is true/false/null, not 0/1; they are different types (convert one explicitly if that is really what you mean) at 4.loft:2:18
+Warning[never-read]: Variable b is never read at 4.loft:2:6
+=== issue_403_narrow_vector_for_loop_terminates
+--- file p.loft
+fn test() { a: vector<u8> = [10, 20, 30];
+  ca = 0;
+  sa = 0;
+  for ya in a { ca = ca + 1;
+  sa = sa + ya;
+  } assert(ca == 3, "u8 count");
+  assert(sa == 60, "u8 sum");
+  b: vector<i8> = [4, 5, 6];
+  cb = 0;
+  sb = 0;
+  for yb in b { cb = cb + 1;
+  sb = sb + yb;
+  } assert(cb == 3, "i8 count");
+  assert(sb == 15, "i8 sum");
+  c: vector<boolean> = [true, false, true];
+  cc = 0;
+  tc = 0;
+  for yc in c { cc = cc + 1;
+  if yc { tc = tc + 1;
+  } } assert(cc == 3, "bool count");
+  assert(tc == 2, "bool trues");
+  d: vector<boolean> = [false, false];
+  fd = 0;
+  for yd in d { if yd { fd = fd - 1;
+  } else { fd = fd + 1;
+  } } assert(fd == 2, "all-false must not stop early");
+  }
+fn main() { test(); }
+--- loft 0 --no-warnings --interpret p.loft
+--- loft 0 --no-warnings --native p.loft
+=== production_mode_panic_sets_had_fatal
+--- file ok.loft
+fn main() { assert(1 == 1, "ok"); println("on"); }
+--- file panic.loft
+fn main() { panic("deliberate"); println("on"); }
+--- file assert.loft
+fn main() { assert(1 == 2, "mismatch"); println("on"); }
+--- loft 0 --production --interpret ok.loft
+on
+--- loft 0 --production --native ok.loft
+on
+--- loft 1 --production --interpret panic.loft
+on
+--- loft 1 --production --native panic.loft
+on
+--- loft 1 --production --interpret assert.loft
+on
+--- loft 1 --production --native assert.loft
+on
+=== file_exists_true
+--- file there.txt
+x
+--- file p.loft
+fn main() {
+  f = file("there.txt");
+  g = file("not.txt");
+  println("{f#exists} {g#exists}");
+}
+--- loft 0 --interpret p.loft
+true false
+--- loft 0 --native p.loft
+true false
+=== plan59_par_worker_over_wrapper_promoted_callee
+--- file p.loft
+fn use_first() -> integer {
+  v = wrapped(2);
+  len(v)
+}
+
+pub fn wrapped(n: integer) -> vector<integer> {
+  widened(n, 1)
+}
+
+pub fn widened(n: integer, extra: integer) -> vector<integer> {
+  acc: vector<integer> = [];
+  for i in 0..n + extra { acc += [i * 10]; }
+  acc
+}
+
+fn worker(x: integer) -> vector<integer> {
+  wrapped(x)
+}
+
+fn main() {
+  assert(use_first() == 3, "plain: {use_first()}");
+  inputs = [1, 2, 3];
+  outs: vector<integer> = [];
+  for x in inputs par(r = worker(x), 2) {
+    outs += [len(r)];
+  }
+  assert(len(outs) == 3, "par count: {len(outs)}");
+  print("ok");
+}
+--- loft 0 --no-warnings --interpret p.loft
+ok
+--- loft 0 --no-warnings --native p.loft
+ok
+=== null_literal_into_nonnull_is_reported
+--- file p.loft
+fn main() {
+  x = "z" as integer?;
+  y: integer = x ?? null;
+  print("{y}");
+}
+--- loft 0 --interpret p.loft
+null
+warning: a nullable `integer?` is stored into the local `y` of the non-null type `integer` — it becomes null there; a branch here answers `null`: if that is a real answer, declare the local `y` `integer?`; if it cannot happen, make that branch halt (`panic(…)`)
+  --> p.loft:3:16
+  |
+3 |   y: integer = x ?? null;
+  |                ^
+--- loft 0 --native p.loft
+null
+warning: a nullable `integer?` is stored into the local `y` of the non-null type `integer` — it becomes null there; a branch here answers `null`: if that is a real answer, declare the local `y` `integer?`; if it cannot happen, make that branch halt (`panic(…)`)
+  --> p.loft:3:16
+  |
+3 |   y: integer = x ?? null;
+  |                ^
+=== nullable_var_into_nonnull_is_reported
+--- file p.loft
+fn maybe() -> integer? { "z" as integer? }
+fn main() {
+  x = "z" as integer?;
+  y: integer = x ?? maybe();
+  print("{y}");
+}
+--- loft 0 --interpret p.loft
+null
+warning: a nullable `integer?` is stored into the local `y` of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 3 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after), or declare the local `y` `integer?`
+  --> p.loft:4:16
+  |
+4 |   y: integer = x ?? maybe();
+  |                ^
+--- loft 0 --native p.loft
+null
+warning: a nullable `integer?` is stored into the local `y` of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 3 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after), or declare the local `y` `integer?`
+  --> p.loft:4:16
+  |
+4 |   y: integer = x ?? maybe();
+  |                ^
+=== a_read_of_a_moved_name_is_refused_on_both_backends
+--- file read-after-the-move.loft
+struct H { id: integer }
+struct Hold { h: H }
+struct N { h: H, tag: integer }
+struct P { x: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+fn use_h(h: H) -> integer { h.id }
+fn f() { a = mk(1); k = Hold { h: a }; print("{a.id} {k.h.id}"); }
+fn main() { }
+--- file read-after-a-move-in-one-arm.loft
+struct H { id: integer }
+struct Hold { h: H }
+struct N { h: H, tag: integer }
+struct P { x: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+fn use_h(h: H) -> integer { h.id }
+fn f(c: boolean) { a = mk(2); if c { k = Hold { h: a }; print("{k.h.id}"); } print("{a.id}"); }
+fn main() { }
+--- file a-collection-grown-after-it-moved.loft
+struct H { id: integer }
+struct Hold { h: H }
+struct N { h: H, tag: integer }
+struct P { x: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+fn use_h(h: H) -> integer { h.id }
+fn f() { v: vector<H> = [mk(3)]; d = v; v += [mk(4)]; print("{len(d)}"); }
+fn main() { }
+--- file placed-twice.loft
+struct H { id: integer }
+struct Hold { h: H }
+struct N { h: H, tag: integer }
+struct P { x: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+fn use_h(h: H) -> integer { h.id }
+fn f() { a = mk(5); k1 = Hold { h: a }; k2 = Hold { h: a }; print("{k1.h.id}{k2.h.id}"); }
+fn main() { }
+--- file returned-after-it-moved.loft
+struct H { id: integer }
+struct Hold { h: H }
+struct N { h: H, tag: integer }
+struct P { x: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+fn use_h(h: H) -> integer { h.id }
+fn f() -> H { a = mk(6); k = Hold { h: a }; print("{k.h.id}"); return a; }
+fn main() { }
+--- file read-after-a-loop-that-moved-it-and-broke-out.loft
+struct H { id: integer }
+struct Hold { h: H }
+struct N { h: H, tag: integer }
+struct P { x: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+fn use_h(h: H) -> integer { h.id }
+fn f(n: integer) { a = mk(7); for i in 0..n { if i == 1 { k = Hold { h: a }; print("{k.h.id}"); break; } } print("{a.id}"); }
+fn main() { }
+--- file a-tuple-moved-on-every-pass-of-a-loop.loft
+struct H { id: integer }
+struct Hold { h: H }
+struct N { h: H, tag: integer }
+struct P { x: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+fn use_h(h: H) -> integer { h.id }
+fn f() { t = (mk(8), 1); for i in 0..2 { u = t; print("{u.0.id} {i}"); } }
+fn main() { }
+--- loft 3 LOFT_ERRORS=compact --check --interpret read-after-the-move.loft
+Error[read-after-move]: `a` is read after its value moved at line 8 — the structure it moved into releases it now at read-after-the-move.loft:8:48
+--- loft 3 LOFT_ERRORS=compact --check --interpret read-after-a-move-in-one-arm.loft
+Error[read-after-move]: `a` is read after its value moved at line 8 — the structure it moved into releases it now at read-after-a-move-in-one-arm.loft:8:86
+--- loft 3 LOFT_ERRORS=compact --check --interpret a-collection-grown-after-it-moved.loft
+Error[read-after-move]: `v` is read after its value moved at line 8 — the structure it moved into releases it now at a-collection-grown-after-it-moved.loft:8:0
+--- loft 3 LOFT_ERRORS=compact --check --interpret placed-twice.loft
+Warning[double-move]: `a` is handed to a second owner here — a container or a copy already took ownership of it earlier on this line, and each owner releases what it owns, so this one H value is released TWICE at placed-twice.loft:8:0
+Error[read-after-move]: `a` is read after its value moved at line 8 — the structure it moved into releases it now at placed-twice.loft:8:0
+--- loft 3 LOFT_ERRORS=compact --check --interpret returned-after-it-moved.loft
+Error[read-after-move]: `a` is read after its value moved at line 8 — the structure it moved into releases it now at returned-after-it-moved.loft:8:53
+--- loft 3 LOFT_ERRORS=compact --check --interpret read-after-a-loop-that-moved-it-and-broke-out.loft
+Error[read-after-move]: `a` is read after its value moved at line 8 — the structure it moved into releases it now at read-after-a-loop-that-moved-it-and-broke-out.loft:8:116
+--- loft 3 LOFT_ERRORS=compact --check --interpret a-tuple-moved-on-every-pass-of-a-loop.loft
+Error[read-after-move]: `t` is read after its value moved at line 8 — the structure it moved into releases it now at a-tuple-moved-on-every-pass-of-a-loop.loft:8:57
+--- loft 3 LOFT_ERRORS=compact --check --native read-after-the-move.loft
+Error[read-after-move]: `a` is read after its value moved at line 8 — the structure it moved into releases it now at read-after-the-move.loft:8:48
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_LEASE_REFUSE=1 --check --interpret read-after-the-move.loft
+ok
+=== a_legal_program_is_not_refused
+--- file a-read-inside-the-moving-statement.loft
+struct H { id: integer }
+struct Hold { h: H }
+struct N { h: H, tag: integer }
+struct P { x: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+fn use_h(h: H) -> integer { h.id }
+fn f() { c = mk(10); k = N { h: c, tag: c.id }; print("{k.tag}"); }
+fn main() { }
+--- file a-refill-before-the-read.loft
+struct H { id: integer }
+struct Hold { h: H }
+struct N { h: H, tag: integer }
+struct P { x: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+fn use_h(h: H) -> integer { h.id }
+fn f() { a = mk(11); k = Hold { h: a }; a = mk(12); print("{a.id} {k.h.id}"); }
+fn main() { }
+--- file a-move-and-a-refill-in-one-arm.loft
+struct H { id: integer }
+struct Hold { h: H }
+struct N { h: H, tag: integer }
+struct P { x: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+fn use_h(h: H) -> integer { h.id }
+fn f(c: boolean) { a = mk(13); if c { k = Hold { h: a }; print("{k.h.id}"); a = mk(14); } print("{a.id}"); }
+fn main() { }
+--- file a-move-in-an-arm-that-returns.loft
+struct H { id: integer }
+struct Hold { h: H }
+struct N { h: H, tag: integer }
+struct P { x: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+fn use_h(h: H) -> integer { h.id }
+fn f(c: boolean) -> Hold { a = mk(15); if c { return Hold { h: a }; } print("{a.id}"); Hold { h: mk(16) } }
+fn main() { }
+--- file a-type-with-no-droppable.loft
+struct H { id: integer }
+struct Hold { h: H }
+struct N { h: H, tag: integer }
+struct P { x: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+fn use_h(h: H) -> integer { h.id }
+fn f() { p = P { x: 1 }; q = p; print("{p.x} {q.x}"); }
+fn main() { }
+--- file an-argument.loft
+struct H { id: integer }
+struct Hold { h: H }
+struct N { h: H, tag: integer }
+struct P { x: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+fn use_h(h: H) -> integer { h.id }
+fn f() { a = mk(17); n = use_h(a); print("{n} {a.id}"); }
+fn main() { }
+--- file a-view-of-a-member.loft
+struct H { id: integer }
+struct Hold { h: H }
+struct N { h: H, tag: integer }
+struct P { x: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+fn use_h(h: H) -> integer { h.id }
+fn f() { k = Hold { h: mk(18) }; x = k.h; print("{x.id} {k.h.id}"); }
+fn main() { }
+--- file a-loop-that-moves-and-refills-on-every-pass.loft
+struct H { id: integer }
+struct Hold { h: H }
+struct N { h: H, tag: integer }
+struct P { x: integer }
+operator drop(self: H) { print("D{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+fn use_h(h: H) -> integer { h.id }
+fn f() { for i in 0..2 { a = mk(20 + i); k = Hold { h: a }; print("{k.h.id}"); } }
+fn main() { }
+--- loft 0 LOFT_ERRORS=compact --check --interpret a-read-inside-the-moving-statement.loft
+ok
+--- loft 0 LOFT_ERRORS=compact --check --interpret a-refill-before-the-read.loft
+ok
+--- loft 0 LOFT_ERRORS=compact --check --interpret a-move-and-a-refill-in-one-arm.loft
+ok
+--- loft 0 LOFT_ERRORS=compact --check --interpret a-move-in-an-arm-that-returns.loft
+ok
+--- loft 0 LOFT_ERRORS=compact --check --interpret a-type-with-no-droppable.loft
+ok
+--- loft 0 LOFT_ERRORS=compact --check --interpret an-argument.loft
+ok
+--- loft 0 LOFT_ERRORS=compact --check --interpret a-view-of-a-member.loft
+ok
+--- loft 0 LOFT_ERRORS=compact --check --interpret a-loop-that-moves-and-refills-on-every-pass.loft
+ok
+=== the_buffer_reuse_gate_is_what_keeps_an_escaping_result_alive
+--- file p.loft
+struct S { a: integer, b: integer }
+fn mk(u: integer) -> S { S { a: u, b: u * 2 } }
+fn main() {
+  keep: vector<S> = [];
+  for i in 0..8 { keep += [mk(i)]; }
+  println("{len(keep)}");
+}
+--- loft 0 LOFT_STRICT_STORES=1 LOFT_NO_APPEND_IN_PLACE=1 --interpret p.loft
+8
+--- loft 0 LOFT_STRICT_STORES=1 --native p.loft
+8
+=== the_buffer_reuse_gate_is_what_keeps_a_reassigned_result_alive
+--- file p.loft
+struct S { a: integer, b: integer }
+fn mk(u: integer) -> S { S { a: u, b: u * 2 } }
+fn main() {
+  other = S { a: 7, b: 8 };
+  t = 0;
+  for i in 0..8 { v = mk(i); v = other; t += v.a; }
+  println("{t}");
+}
+--- loft 0 LOFT_STRICT_STORES=1 LOFT_NO_APPEND_IN_PLACE=1 --interpret p.loft
+56
+warning[dead-assignment]: Dead assignment — 'v' is overwritten before being read
+  --> p.loft:6:29
+  |
+6 |   for i in 0..8 { v = mk(i); v = other; t += v.a; }
+  |                             ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 0 LOFT_STRICT_STORES=1 --native p.loft
+56
+warning[dead-assignment]: Dead assignment — 'v' is overwritten before being read
+  --> p.loft:6:29
+  |
+6 |   for i in 0..8 { v = mk(i); v = other; t += v.a; }
+  |                             ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== kind_index_out_of_bounds_vector_soft_halt_surfaces
+--- file p.loft
+fn main() {
+  v = [10, 20, 30];
+  x = v[5];
+  print("x={x}\n");
+}
+--- loft 0 --interpret p.loft
+x=null
+--- loft 1 LOFT_DEV_SOFT_HALT=1 --interpret p.loft
+x=null
+soft-halt: index 5 out of bounds for length 3 at p.loft:3:9
+--- loft 1 LOFT_DEV_SOFT_HALT=1 --native p.loft
+x=null
+soft-halt: index 5 out of bounds for length 3 at p.loft:3
+=== kind_negative_index_vector_returns_null_and_continues
+--- file p.loft
+fn main() {
+  v = [10, 20, 30];
+  print("v[-1]={v[-1]}\n");
+  x = v[-10];
+  print("x={x}\n");
+}
+--- loft 0 --interpret p.loft
+v[-1]=30
+x=null
+--- loft 1 LOFT_DEV_SOFT_HALT=1 --interpret p.loft
+v[-1]=30
+x=null
+soft-halt: negative index -10 at p.loft:4:9
+--- loft 1 LOFT_DEV_SOFT_HALT=1 --native p.loft
+v[-1]=30
+x=null
+soft-halt: negative index -10 at p.loft:4
+=== kind_index_out_of_bounds_vector_of_struct_soft_halt_surfaces
+--- file p.loft
+struct P { v: integer }
+fn main() {
+  v = [P{v:1}, P{v:2}, P{v:3}];
+  x = v[5];
+}
+--- loft 0 --interpret p.loft
+warning[never-read]: Variable x is never read
+  --> p.loft:4:6
+  |
+4 |   x = v[5];
+  |      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 1 LOFT_DEV_SOFT_HALT=1 --interpret p.loft
+warning[never-read]: Variable x is never read
+  --> p.loft:4:6
+  |
+4 |   x = v[5];
+  |      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+soft-halt: index 5 out of bounds for length 3 at p.loft:4:9
+--- loft 1 LOFT_DEV_SOFT_HALT=1 --native p.loft
+warning[never-read]: Variable x is never read
+  --> p.loft:4:6
+  |
+4 |   x = v[5];
+  |      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+soft-halt: index 5 out of bounds for length 3 at p.loft:4
+=== kind_index_out_of_bounds_text_returns_null_and_continues
+--- file p.loft
+fn main() {
+  s = "hello";
+  c = s[100];
+  print("after={s}\n");
+}
+--- loft 0 --interpret p.loft
+after=hello
+warning[never-read]: Variable c is never read
+  --> p.loft:3:6
+  |
+3 |   c = s[100];
+  |      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 1 LOFT_DEV_SOFT_HALT=1 --interpret p.loft
+after=hello
+warning[never-read]: Variable c is never read
+  --> p.loft:3:6
+  |
+3 |   c = s[100];
+  |      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+soft-halt: index 100 out of bounds for length 5 at p.loft:3:9
+--- loft 1 LOFT_DEV_SOFT_HALT=1 --native p.loft
+after=hello
+warning[never-read]: Variable c is never read
+  --> p.loft:3:6
+  |
+3 |   c = s[100];
+  |      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+soft-halt: index 100 out of bounds for length 5 at p.loft:3
+=== i1053_parallel_block_arm_assert_halts_the_program
+--- file p.loft
+fn w(n: integer) -> integer { assert(false, "BLOCK ARM"); n }
+fn main() { o = 1; parallel { w(o); w(o); } println("survived"); }
+--- loft 1 --interpret p.loft
+error: assertion failed: BLOCK ARM
+  --> p.loft:1:1
+  |
+1 | fn w(n: integer) -> integer { assert(false, "BLOCK ARM"); n }
+  | ^
+--- loft 1 --native p.loft
+error: assertion failed: BLOCK ARM
+  --> p.loft:1:1
+  |
+1 | fn w(n: integer) -> integer { assert(false, "BLOCK ARM"); n }
+  | ^
+=== script_runs_without_fn_main_under_flag
+--- file p.loft
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @SCRIPT — an intentional beginner-script fixture (runs only under `--script`), so the
+// script-detector corpus sweep skips it (it is NOT accepted by the plain compiler).
+//
+// @PLN13 step 2 fixture — a beginner script: NO `fn main`, loose top-level statements
+// that run top-to-bottom sharing state, plus a top-level def that is hoisted. Runs only
+// under `--script` (which desugars it to one run-once `fn main`); parsing it without the
+// flag fails, since loft does not accept loose top-level statements today.
+
+fn double(n: integer) -> integer {
+  n * 2
+}
+
+count = 0;
+for i in 1..4 {
+  count = count + double(i);
+}
+print("count={count}\n");
+--- loft 0 --script --interpret p.loft
+count=12
+--- loft 0 --script --native p.loft
+count=12
+--- loft 0 --interpret p.loft
+count=12
+=== semicolon_less_script_runs_on_both_backends
+--- file p.loft
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @SCRIPT — an intentional beginner-script fixture (runs auto-detected or under
+// `--script`), so the script-detector corpus sweep skips it (it is NOT accepted by the
+// plain compiler).
+//
+// @PLN13 step 4 fixture — a `;`-LESS beginner script: the top-level loose statements
+// omit their trailing `;` (the desugar splits them at newlines and supplies the `;`).
+// A top-level def is still hoisted; loose statements run top-to-bottom sharing state.
+
+fn triple(n: integer) -> integer {
+  n * 3
+}
+
+total = 0
+total = total + triple(2)
+total = total + triple(3)
+print("total={total}\n")
+--- loft 0 --interpret p.loft
+total=15
+--- loft 0 --native p.loft
+total=15
+=== if_else_is_one_statement_at_script_scope
+--- file p.loft
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @SCRIPT — an intentional beginner-script fixture (no `fn main`), so the script-detector
+// corpus sweep skips it: it is NOT accepted by the plain compiler.
+//
+// loft#736 — `if … else` at SCRIPT scope (loose top-level statements, no `fn main`).
+//
+// The script splitter ended a top-level item at the `}` that closed it back to depth 0,
+// so `else { … }` became a separate item and parsed as a bare `else` ("Expect token ;").
+// The `if` half alone always worked, which is what made this read as an `else`-only gap
+// rather than a splitter boundary.
+//
+// Every layout below is one statement, and each covers a different way the continuation
+// is reached: same line, own line, across a comment, an `else if` chain, and the
+// EXPRESSION form (`y = if … else …`), which the same boundary broke.
+
+fn label(n: integer) -> text {
+  if n > 2 { "big" } else { "small" }
+}
+
+seen = "";
+
+// same line
+x = 3;
+if x > 2 { seen += "A" } else { seen += "a" }
+
+// `else` on its own line
+if x > 5 {
+  seen += "B"
+}
+else {
+  seen += "b"
+}
+
+// a comment between the brace and the `else`
+if x > 2 { seen += "C" } // pick one
+else { seen += "c" }
+
+// an `else if` chain, arms on separate lines
+if x > 5 {
+  seen += "D"
+}
+else if x > 1 {
+  seen += "d"
+}
+else {
+  seen += "E"
+}
+
+// the expression form — an `if … else` on the right of an assignment
+y = if x > 2 { 7 } else { 0 };
+seen += "{y}";
+
+// nested, so an inner `}` that does NOT return to depth 0 is unaffected
+if x > 2 { if x > 5 { seen += "F" } else { seen += "f" } } else { seen += "G" }
+
+// two adjacent `if`s with no `else` must stay TWO statements, not merge
+if x > 2 { seen += "H" }
+if x > 1 { seen += "I" }
+
+// a def is still hoisted, and an identifier that merely starts with "else" is a
+// statement of its own rather than a continuation
+elsewhere = label(1);
+seen += elsewhere;
+
+println("seen={seen}");
+--- loft 0 --interpret p.loft
+seen=AbCd7fHIsmall
+--- loft 0 --native p.loft
+seen=AbCd7fHIsmall
+=== mistyped_file_path_suggests_the_neighbour
+--- file hello.loft
+println("hi")
+--- loft 2 LOFT_NO_CACHE=1 helo.loft
+loft: no such file: helo.loft
+--- loft 2 zzzzzzzz.loft
+loft: no such file: zzzzzzzz.loft
+=== steer_fires_on_interpret
+--- file p.loft
+fn old_add(a: integer, b: integer) -> integer { new_add(a, b) }
+#superseded "new_add"
+fn new_add(a: integer, b: integer) -> integer { a + b }
+fn main() { println("{old_add(2, 3)} {new_add(4, 5)}") }
+--- loft 0 --interpret p.loft
+5 9
+advice[superseded-call]: `old_add` is superseded — use `new_add` (the old form keeps working)
+  --> p.loft:4:23
+  |
+4 | fn main() { println("{old_add(2, 3)} {new_add(4, 5)}") }
+  |                       ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 0 --native p.loft
+5 9
+advice[superseded-call]: `old_add` is superseded — use `new_add` (the old form keeps working)
+  --> p.loft:4:23
+  |
+4 | fn main() { println("{old_add(2, 3)} {new_add(4, 5)}") }
+  |                       ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 0 LOFT_NO_STEER=1 --interpret p.loft
+5 9
+=== the_warning_stands_on_the_argument_it_names
+--- file p.loft
+struct N { kids: vector<N>, v: integer }
+fn deepest(depth: integer, n: N) -> integer {
+  if len(n.kids) == 0 {
+    return depth;
+  }
+  k = n.kids;
+  deepest(depth + 1, k[0])
+}
+fn main() { t = N { kids: [N { kids: [], v: 2 }], v: 1 }; println("{deepest(0, t)}"); }
+--- loft 0 --interpret p.loft
+1
+warning[tail-call-not-jumped]: `deepest` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: the call's argument for parameter `n` (a `N`) makes a value this frame would have to own — a fresh value, or a local the jump releases — where a call only shares; pass the parameter itself or a part of it (`n`, `n.field`, `n[i]`, a `match` binding of one).  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> p.loft:7:24
+  |
+7 |   deepest(depth + 1, k[0])
+  |                        ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 0 --native p.loft
+1
+warning[tail-call-not-jumped]: `deepest` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: the call's argument for parameter `n` (a `N`) makes a value this frame would have to own — a fresh value, or a local the jump releases — where a call only shares; pass the parameter itself or a part of it (`n`, `n.field`, `n[i]`, a `match` binding of one).  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> p.loft:7:24
+  |
+7 |   deepest(depth + 1, k[0])
+  |                        ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== the_opt_out_silences_the_warning_and_keeps_the_jump
+--- file p.loft
+struct N { kids: vector<N>, v: integer }
+fn deepest(depth: integer, n: N) -> integer {
+  if len(n.kids) == 0 {
+    return depth;
+  }
+  k = n.kids;
+  deepest(depth + 1, k[0])
+}
+fn walk<X>(t: N, acc: text, x: X) -> integer { if len(t.kids) == 0 { return len(acc); } walk(t.kids[0], "{acc}x", x) }
+fn count(n: integer, k: integer) -> integer { if n == 0 { return k; } count(n - 1, k + 1) }
+fn main() { t = N { kids: [N { kids: [], v: 2 }], v: 1 }; println("{deepest(0, t)} {walk(t, "", 3)} {count(20000, 0)}"); }
+--- loft 0 --interpret p.loft
+1 1 20000
+warning[tail-call-not-jumped]: `deepest` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: the call's argument for parameter `n` (a `N`) makes a value this frame would have to own — a fresh value, or a local the jump releases — where a call only shares; pass the parameter itself or a part of it (`n`, `n.field`, `n[i]`, a `match` binding of one).  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> p.loft:7:24
+  |
+7 |   deepest(depth + 1, k[0])
+  |                        ^
+
+warning[tail-call-not-jumped]: `walk` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: parameter `acc` (a `text`) can only be passed through as itself here.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> p.loft:9:95
+  |
+9 | fn walk<X>(t: N, acc: text, x: X) -> integer { if len(t.kids) == 0 { return len(acc); } walk(t.kids[0], "{acc}x", x) }
+  |                                                                                               ^
+
+warning[tail-call-not-jumped]: `walk<integer>` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: parameter `acc` (a `text`) can only be passed through as itself here.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> p.loft:9:95
+  |
+9 | fn walk<X>(t: N, acc: text, x: X) -> integer { if len(t.kids) == 0 { return len(acc); } walk(t.kids[0], "{acc}x", x) }
+  |                                                                                               ^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 0 --native p.loft
+1 1 20000
+warning[tail-call-not-jumped]: `deepest` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: the call's argument for parameter `n` (a `N`) makes a value this frame would have to own — a fresh value, or a local the jump releases — where a call only shares; pass the parameter itself or a part of it (`n`, `n.field`, `n[i]`, a `match` binding of one).  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> p.loft:7:24
+  |
+7 |   deepest(depth + 1, k[0])
+  |                        ^
+
+warning[tail-call-not-jumped]: `walk` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: parameter `acc` (a `text`) can only be passed through as itself here.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> p.loft:9:95
+  |
+9 | fn walk<X>(t: N, acc: text, x: X) -> integer { if len(t.kids) == 0 { return len(acc); } walk(t.kids[0], "{acc}x", x) }
+  |                                                                                               ^
+
+warning[tail-call-not-jumped]: `walk<integer>` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: parameter `acc` (a `text`) can only be passed through as itself here.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> p.loft:9:95
+  |
+9 | fn walk<X>(t: N, acc: text, x: X) -> integer { if len(t.kids) == 0 { return len(acc); } walk(t.kids[0], "{acc}x", x) }
+  |                                                                                               ^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 0 LOFT_NO_TAIL_WARN=1 --interpret p.loft
+1 1 20000
+--- loft 0 LOFT_NO_TAIL_WARN=1 --native p.loft
+1 1 20000
+=== a_constant_is_never_a_local_whichever_side_it_is_declared_on
+--- file p.loft
+fn after_decl() -> integer { AFTER }
+const AFTER = 13;
+const BEFORE = 13;
+fn before_decl() -> integer { BEFORE }
+fn main() { print("{after_decl()}/{before_decl()}"); }
+--- loft 0 --interpret p.loft
+13/13
+=== a_real_upper_case_local_is_still_advised
+--- file p.loft
+fn main() { FOO = 1; print("{FOO}"); }
+--- loft 0 --interpret p.loft
+1
+advice[upper-case-local]: Variable 'FOO' is UPPER_CASE — that style is reserved for constants
+  --> p.loft:1:18
+  |
+1 | fn main() { FOO = 1; print("{FOO}"); }
+  |                  ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_name_that_resolves_to_no_declaration_is_still_advised
+--- file p.loft
+fn use_it() -> integer { MISSPELED }
+fn main() { print("{use_it()}"); }
+--- loft 3 --interpret p.loft
+error: Unknown variable 'MISSPELED'
+  --> p.loft:1:26
+  |
+1 | fn use_it() -> integer { MISSPELED }
+  |                          ^
+
+advice[upper-case-local]: Variable 'MISSPELED' is UPPER_CASE — that style is reserved for constants
+  --> p.loft:1:37
+  |
+1 | fn use_it() -> integer { MISSPELED }
+  |                                     ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+=== a_vector_too_large_for_a_store_stops_the_program
+--- file p.loft
+fn main() {
+  n = ((env_variable("N") ?? "3") as integer?) ?? 3;
+  v = [7; n];
+  println("len {len(v)} last {v[n - 1]}");
+}
+--- loft 0 N=3 --no-warnings --interpret p.loft
+len 3 last 7
+--- loft 0 N=3 --no-warnings --native p.loft
+len 3 last 7
+--- loft 134 N=3000000000 --no-warnings --native p.loft
+loft: Vector capacity overflow: count=3000000000 size=8
+error: the program crashed: an abort (SIGABRT)
+=== the_program_answers_on_both_backends
+--- file p.loft
+fn count(v: vector<File>) -> integer { len(v) }
+struct File { name: text, size: integer }
+fn main() {
+  assert(count([File { name: "a", size: 1 }, File { name: "b", size: 2 }]) == 2, "count");
+  f = file("Cargo.toml");
+  assert(f.path == "Cargo.toml", "the library's File still reads");
+  println("all ok");
+}
+--- loft 0 --no-warnings --interpret p.loft
+all ok
+--- loft 0 --no-warnings --native p.loft
+all ok
+=== a_vector_of_files_closes_them_whatever_lies_behind_its_handle
+--- file p.loft
+fn opened(p: text) -> vector<File> { fs = [file(p)]; for g in fs { g += "a"; } fs }
+fn through_a_function_value(p: text) -> integer { a = opened; q = a(p); n = len(q); q = a(p); n + len(q) }
+fn captured(p: text) -> integer { q = opened(p); c = fn() -> integer { len(q) }; c() }
+fn from_a_branch(p: text, which: boolean) -> integer { q = if which { opened(p) } else { [file(p)] }; len(q) }
+fn sliced(p: text) -> integer { q = opened(p); r = q[0..1]; len(r) }
+fn main() {
+  d = "{temp_dir() ?? "/tmp"}/loft_file_wrapper_{now()}_{ticks()}";
+  _ = mkdir_all(d);
+  p = "{d}/a.txt";
+  got = "";
+  for i in 0..3 {
+    got += "{through_a_function_value(p)}{captured(p)}{from_a_branch(p, i != 1)}{sliced(p)} ";
+  }
+  size = file(p).size;
+  _ = delete(p);
+  _ = rmdir(d);
+  println("{got}size={size}");
+}
+--- loft 0 LOFT_POISON_CLAIM=1 --no-warnings --interpret p.loft
+2111 2111 2111 size=14
+--- loft 0 LOFT_POISON_CLAIM=1 --no-warnings --native p.loft
+2111 2111 2111 size=14
+=== a_write_back_after_the_place_was_written_is_reported_on_every_spelling
+--- file field.loft
+struct Lib { name: text }
+struct A { lib: Lib, k: integer }
+struct State { lib: Lib, other: Lib, a: A, depth: integer }
+struct N { lib: Lib? }
+fn mk() -> State { State { lib: Lib { name: "core" }, other: Lib { name: "o" }, a: A { lib: Lib { name: "ai" }, k: 0 }, depth: 0 } }
+fn main() { st = mk(); keep = st.lib; st.lib = Lib { name: "g" }; st.lib = keep; println("{st.lib.name}"); }
+--- file field_of_the_place.loft
+struct Lib { name: text }
+struct A { lib: Lib, k: integer }
+struct State { lib: Lib, other: Lib, a: A, depth: integer }
+struct N { lib: Lib? }
+fn mk() -> State { State { lib: Lib { name: "core" }, other: Lib { name: "o" }, a: A { lib: Lib { name: "ai" }, k: 0 }, depth: 0 } }
+fn main() { st = mk(); keep = st.lib; st.lib.name = "x"; st.lib = keep; println("{st.lib.name}"); }
+--- file then_arm.loft
+struct Lib { name: text }
+struct A { lib: Lib, k: integer }
+struct State { lib: Lib, other: Lib, a: A, depth: integer }
+struct N { lib: Lib? }
+fn mk() -> State { State { lib: Lib { name: "core" }, other: Lib { name: "o" }, a: A { lib: Lib { name: "ai" }, k: 0 }, depth: 0 } }
+fn main() { st = mk(); keep = st.lib; if st.depth == 0 { st.lib = Lib { name: "g" }; } st.lib = keep; println("{st.lib.name}"); }
+--- file element.loft
+struct Lib { name: text }
+struct A { lib: Lib, k: integer }
+struct State { lib: Lib, other: Lib, a: A, depth: integer }
+struct N { lib: Lib? }
+fn mk() -> State { State { lib: Lib { name: "core" }, other: Lib { name: "o" }, a: A { lib: Lib { name: "ai" }, k: 0 }, depth: 0 } }
+fn main() { v = [Lib { name: "a" }, Lib { name: "b" }]; keep = v[0]; v[0] = Lib { name: "g" }; v[0] = keep; println("{v[0].name}"); }
+--- file loop_before.loft
+struct Lib { name: text }
+struct A { lib: Lib, k: integer }
+struct State { lib: Lib, other: Lib, a: A, depth: integer }
+struct N { lib: Lib? }
+fn mk() -> State { State { lib: Lib { name: "core" }, other: Lib { name: "o" }, a: A { lib: Lib { name: "ai" }, k: 0 }, depth: 0 } }
+fn main() { st = mk(); keep = st.lib; for i in 0..3 { st.lib = Lib { name: "g{i}" }; } st.lib = keep; println("{st.lib.name}"); }
+--- file loop_next_turn.loft
+struct Lib { name: text }
+struct A { lib: Lib, k: integer }
+struct State { lib: Lib, other: Lib, a: A, depth: integer }
+struct N { lib: Lib? }
+fn mk() -> State { State { lib: Lib { name: "core" }, other: Lib { name: "o" }, a: A { lib: Lib { name: "ai" }, k: 0 }, depth: 0 } }
+fn main() { st = mk(); keep = st.lib; for i in 0..2 { st.lib = keep; st.lib = Lib { name: "g{i}" }; } println("{st.lib.name}"); }
+--- file loop_inside.loft
+struct Lib { name: text }
+struct A { lib: Lib, k: integer }
+struct State { lib: Lib, other: Lib, a: A, depth: integer }
+struct N { lib: Lib? }
+fn mk() -> State { State { lib: Lib { name: "core" }, other: Lib { name: "o" }, a: A { lib: Lib { name: "ai" }, k: 0 }, depth: 0 } }
+fn main() { st = mk(); for i in 0..2 { keep = st.lib; st.lib = Lib { name: "g{i}" }; st.lib = keep; } println("{st.lib.name}"); }
+--- file enclosing_record.loft
+struct Lib { name: text }
+struct A { lib: Lib, k: integer }
+struct State { lib: Lib, other: Lib, a: A, depth: integer }
+struct N { lib: Lib? }
+fn mk() -> State { State { lib: Lib { name: "core" }, other: Lib { name: "o" }, a: A { lib: Lib { name: "ai" }, k: 0 }, depth: 0 } }
+fn main() { st = mk(); keep = st.a.lib; st.a = A { lib: Lib { name: "g" }, k: 1 }; st.a.lib = keep; println("{st.a.lib.name}"); }
+--- file parameter.loft
+struct Lib { name: text }
+struct A { lib: Lib, k: integer }
+struct State { lib: Lib, other: Lib, a: A, depth: integer }
+struct N { lib: Lib? }
+fn mk() -> State { State { lib: Lib { name: "core" }, other: Lib { name: "o" }, a: A { lib: Lib { name: "ai" }, k: 0 }, depth: 0 } }
+fn f(st: State) { keep = st.lib; st.lib = Lib { name: "g" }; st.lib = keep; }
+fn main() { s = mk(); f(s); println("{s.lib.name}"); }
+--- file nullable_field.loft
+struct Lib { name: text }
+struct A { lib: Lib, k: integer }
+struct State { lib: Lib, other: Lib, a: A, depth: integer }
+struct N { lib: Lib? }
+fn mk() -> State { State { lib: Lib { name: "core" }, other: Lib { name: "o" }, a: A { lib: Lib { name: "ai" }, k: 0 }, depth: 0 } }
+fn main() { n = N { lib: Lib { name: "core" } }; keep = n.lib; n.lib = Lib { name: "g" }; n.lib = keep; println("{n.lib!.name}"); }
+--- loft 0 LOFT_NO_COPY_RULE=1 LOFT_ERRORS=compact --interpret field.loft
+g
+Warning[view-written-back]: 'keep' is a view of the place it is written back into, and line 6 wrote that place after 'keep' was bound — the write-back copies the new value onto itself, so the place keeps it. at field.loft:6:0
+--- loft 0 LOFT_NO_COPY_RULE=1 LOFT_ERRORS=compact --interpret field_of_the_place.loft
+x
+Warning[view-written-back]: 'keep' is a view of the place it is written back into, and line 6 wrote that place after 'keep' was bound — the write-back copies the new value onto itself, so the place keeps it. at field_of_the_place.loft:6:0
+--- loft 0 LOFT_NO_COPY_RULE=1 LOFT_ERRORS=compact --interpret then_arm.loft
+g
+Warning[view-written-back]: 'keep' is a view of the place it is written back into, and line 6 wrote that place after 'keep' was bound — the write-back copies the new value onto itself, so the place keeps it. at then_arm.loft:6:0
+--- loft 0 LOFT_NO_COPY_RULE=1 LOFT_ERRORS=compact --interpret element.loft
+g
+Warning[view-written-back]: 'keep' is a view of the place it is written back into, and line 6 wrote that place after 'keep' was bound — the write-back copies the new value onto itself, so the place keeps it. at element.loft:6:0
+--- loft 0 LOFT_NO_COPY_RULE=1 LOFT_ERRORS=compact --interpret loop_before.loft
+g2
+Warning[view-written-back]: 'keep' is a view of the place it is written back into, and line 6 wrote that place after 'keep' was bound — the write-back copies the new value onto itself, so the place keeps it. at loop_before.loft:6:0
+--- loft 0 LOFT_NO_COPY_RULE=1 LOFT_ERRORS=compact --interpret loop_next_turn.loft
+g1
+Warning[view-written-back]: 'keep' is a view of the place it is written back into, and line 6 wrote that place after 'keep' was bound — the write-back copies the new value onto itself, so the place keeps it. at loop_next_turn.loft:6:0
+--- loft 0 LOFT_NO_COPY_RULE=1 LOFT_ERRORS=compact --interpret loop_inside.loft
+g1
+Warning[view-written-back]: 'keep' is a view of the place it is written back into, and line 6 wrote that place after 'keep' was bound — the write-back copies the new value onto itself, so the place keeps it. at loop_inside.loft:6:0
+--- loft 0 LOFT_NO_COPY_RULE=1 LOFT_ERRORS=compact --interpret enclosing_record.loft
+g
+Warning[view-written-back]: 'keep' is a view of the place it is written back into, and line 6 wrote that place after 'keep' was bound — the write-back copies the new value onto itself, so the place keeps it. at enclosing_record.loft:6:0
+--- loft 0 LOFT_NO_COPY_RULE=1 LOFT_ERRORS=compact --interpret parameter.loft
+g
+Warning[view-written-back]: 'keep' is a view of the place it is written back into, and line 6 wrote that place after 'keep' was bound — the write-back copies the new value onto itself, so the place keeps it. at parameter.loft:6:0
+--- loft 0 LOFT_NO_COPY_RULE=1 LOFT_ERRORS=compact --interpret nullable_field.loft
+g
+Warning[view-written-back]: 'keep' is a view of the place it is written back into, and line 6 wrote that place after 'keep' was bound — the write-back copies the new value onto itself, so the place keeps it. at nullable_field.loft:6:0
+=== a_pub_function_the_package_calls_apart_keeps_its_walk_followed
+--- file walklib/loft.toml
+[package]
+name = "walklib"
+version = "0.1.0"
+--- file walklib/src/walklib.loft
+pub struct Bag { pub items: vector<integer> }
+pub fn drop_first(c: Bag) { c.items.remove(0); }
+pub fn walk(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_first(c); } out += "{n} "; }
+  out
+}
+fn hidden(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_first(c); } out += "{n} "; }
+  out
+}
+pub fn through(c: Bag) -> text { hidden(c.items, c) }
+pub fn own_use() -> text {
+  b = Bag { items: [7, 8, 9] };
+  v = [1, 2, 3, 4];
+  walk(v, b)
+}
+--- file p.loft
+use walklib;
+fn main() {
+  b = walklib::Bag { items: [1, 2, 3, 4] };
+  r1 = walklib::walk(b.items, b);
+  s1 = "{b.items}";
+  r2 = walklib::through(b);
+  println("{r1}| {s1} / {r2}| {b.items} / {walklib::own_use()}");
+}
+--- loft 0 --interpret --lib <d> p.loft
+1 2 3 4 | [2,3,4] / 2 3 4 | [3,4] / 1 2 3 4 
+--- loft 0 --native --lib <d> p.loft
+1 2 3 4 | [2,3,4] / 2 3 4 | [3,4] / 1 2 3 4 
+=== a_callee_removes_through_the_other_parameter
+--- file p.loft
+        struct Ctx { items: vector<integer>, tag: integer }
+        fn drop_one(c: Ctx) { c.items.remove(0); }
+        fn f(walked: vector<integer>, c: Ctx) -> text {
+          out = "";
+          for n in walked { if n == 2 { drop_one(c); } out += "{n} "; }
+          out
+        }
+        fn test() {
+          c = Ctx { items: [1, 2, 3, 4], tag: 0 };
+          v = &c.items;
+          r = f(v, c);
+          println("{r}| {c.items}");
+        }
+        
+fn main() { test(); }
+--- loft 0 --interpret p.loft
+1 2 3 4 | [2,3,4]
+--- loft 0 --native p.loft
+1 2 3 4 | [2,3,4]
+=== a_callee_of_a_callee_removes_through_the_other_parameter
+--- file p.loft
+        struct Ctx { items: vector<integer>, tag: integer }
+        fn drop_one(c: Ctx) { c.items.remove(0); }
+        fn mid(c: Ctx) { drop_one(c); }
+        fn f(walked: vector<integer>, c: Ctx) -> text {
+          out = "";
+          for n in walked { if n == 2 { mid(c); } out += "{n} "; }
+          out
+        }
+        fn test() {
+          c = Ctx { items: [1, 2, 3, 4], tag: 0 };
+          v = &c.items;
+          r = f(v, c);
+          println("{r}| {c.items}");
+        }
+        
+fn main() { test(); }
+--- loft 0 --interpret p.loft
+1 2 3 4 | [2,3,4]
+--- loft 0 --native p.loft
+1 2 3 4 | [2,3,4]
+=== a_callee_inserts_through_the_other_parameter
+--- file p.loft
+        struct Ctx { items: vector<integer>, tag: integer }
+        fn ins(c: Ctx) { c.items.insert(0, 7); }
+        fn f(walked: vector<integer>, c: Ctx) -> text {
+          out = "";
+          for n in walked { if n == 2 { ins(c); } out += "{n} "; }
+          out
+        }
+        fn test() {
+          c = Ctx { items: [1, 2, 3, 4], tag: 0 };
+          v = &c.items;
+          r = f(v, c);
+          println("{r}| {c.items}");
+        }
+        
+fn main() { test(); }
+--- loft 0 --interpret p.loft
+1 2 3 4 | [7,1,2,3,4]
+--- loft 0 --native p.loft
+1 2 3 4 | [7,1,2,3,4]
+=== an_armed_network_profile_says_so_when_it_recorded_nothing
+--- file p.loft
+fn main() { println("no sockets here"); }
+--- loft 0 --interpret p.loft
+no sockets here
+--- loft 0 --native p.loft
+no sockets here
+--- loft 0 LOFT_NET_PROFILE=1 --interpret p.loft
+no sockets here
+
+[net-profile] armed, and no socket operation was recorded.
+  It records at the sockets the RUNTIME owns — engine_host, `loft debug --serve`, and placed-library workers.
+  A library that opens its own sockets is not covered by arming the switch: its Rust bridge joins this report by calling `loft::net_profile::time(site, budget, || …)` around its own accept / read / write, which puts it on this timeline with these budgets.
+--- loft 0 LOFT_NET_PROFILE=1 --native p.loft
+no sockets here
+
+[net-profile] armed, and no socket operation was recorded.
+  It records at the sockets the RUNTIME owns — engine_host, `loft debug --serve`, and placed-library workers.
+  A library that opens its own sockets is not covered by arming the switch: its Rust bridge joins this report by calling `loft::net_profile::time(site, budget, || …)` around its own accept / read / write, which puts it on this timeline with these budgets.
+=== a_programs_own_reverse_for_a_vector_is_refused
+--- file p.loft
+fn reverse<T>(v: vector<T>) -> integer { len(v) }
+fn main() { a = [1, 2]; println("{reverse(a)}"); }
+--- loft 3 --check p.loft
+error: Cannot redefine 'reverse' (already defined at %%) — a name has one body per receiver type, and `x.reverse(…)` and `reverse(x, …)` would reach different functions; declare it once as a `self` method, which takes both spellings, or rename one
+  --> p.loft:1:31
+  |
+1 | fn reverse<T>(v: vector<T>) -> integer { len(v) }
+  |                               ^
+
+error: aborting due to 1 previous error
+=== a_second_target_is_refused_not_dropped
+--- file loft.toml
+[package]
+name = "t916"
+version = "0.1.0"
+--- file tests/good.loft
+fn test_one() { assert(1 + 2 == 3, "add"); }
+--- file tests/alsogood.loft
+fn test_two() { assert(2 + 2 == 5, "THIS TEST FAILS ON PURPOSE"); }
+--- loft 1 test good.loft alsogood.loft
+loft test: one target per run, but 2 were given (`good.loft`, `alsogood.loft`).
+Run them one at a time, or name a directory to run everything under it.
+--- loft 1 test alsogood.loft good.loft
+loft test: one target per run, but 2 were given (`alsogood.loft`, `good.loft`).
+Run them one at a time, or name a directory to run everything under it.
+--- loft 1 test good.loft --no-warnings alsogood.loft
+loft test: one target per run, but two were given (`tests/good.loft`, `alsogood.loft`).
+Run them one at a time, or name a directory to run everything under it.
+=== one_target_still_works_in_every_spelling
+--- file loft.toml
+[package]
+name = "t916"
+version = "0.1.0"
+--- file tests/good.loft
+fn test_one() { assert(1 + 2 == 3, "add"); }
+--- file tests/alsogood.loft
+fn test_two() { assert(2 + 2 == 5, "THIS TEST FAILS ON PURPOSE"); }
+--- file src/none.loft
+fn unused() { }
+--- loft 1 test
+  FAIL  tests/alsogood.loft::test_two  —  assertion failed: THIS TEST FAILS ON PURPOSE
+  FAIL  tests/alsogood.loft  (1 failed, 0 passed)
+  ok    tests/good.loft  (1 fn: test_one)
+
+test result: FAILED. 1 failed; 1 passed; 2 total; 2 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 test good.loft
+  ok    tests/good.loft  (1 fn: test_one)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 1 test alsogood.loft
+  FAIL  tests/alsogood.loft::test_two  —  assertion failed: THIS TEST FAILS ON PURPOSE
+  FAIL  tests/alsogood.loft  (1 failed, 0 passed)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 test good.loft::test_one
+  ok    tests/good.loft  (1 fn: test_one)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 test good.loft --no-warnings
+  ok    tests/good.loft  (1 fn: test_one)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 test --no-warnings good.loft
+  ok    tests/good.loft  (1 fn: test_one)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 test --lib src good.loft
+  ok    tests/good.loft  (1 fn: test_one)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== the_tests_flag_keeps_its_target_after_any_flag
+--- file loft.toml
+[package]
+name = "t916"
+version = "0.1.0"
+--- file tests/good.loft
+fn test_one() { assert(1 + 2 == 3, "add"); }
+--- file tests/alsogood.loft
+fn test_two() { assert(2 + 2 == 5, "THIS TEST FAILS ON PURPOSE"); }
+--- loft 0 --tests --interpret tests/good.loft
+  ok    tests/good.loft  (1 fn: test_one)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 --interpret --tests tests/good.loft
+  ok    tests/good.loft  (1 fn: test_one)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 --tests tests/good.loft --interpret
+  ok    tests/good.loft  (1 fn: test_one)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]

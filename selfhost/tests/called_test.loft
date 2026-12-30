@@ -45,7 +45,7 @@ fn test_programs_written_as_c() { called::part_holds("calls_c_programs", 56, 0, 
 fn test_programs_written_as_c_too() { called::part_holds("calls_c_programs", 56, 1, 2); }
 
 // How a program is written as C: which form a call, a loop and a copy take, and that a switch takes the form away.
-fn test_the_forms_of_the_written_c() { called::holds("calls_c_shapes", 16); }
+fn test_the_forms_of_the_written_c() { called::holds("calls_c_shapes", 18); }
 
 // A store of an older layout: what an upgrade tells, what it refuses, and what the program reads after.  (In parts: each compiles.)
 fn test_an_older_store_is_upgraded() { called::part_holds("calls_upgrades", 74, 0, 3); }
@@ -189,3 +189,9 @@ fn test_what_whole_runs_answer_too() { called::part_holds("calls_runs", 35, 1, 2
 // What the two halves say in words of their own: a null put into a tuple, `&` where it does not belong, a type of a
 // library that is not imported, a copy that could not be a move, and what the stores hold.
 fn test_what_each_half_says_its_own_way() { called::holds("calls_reworded", 16); }
+
+// Programs the Rust half was held to one by one: a declaration and the C routine behind it, a null where none may be,
+// a value read after it moved, a comparison that chains, hooks and names of a program beside those of the library.
+fn test_what_programs_answer() { called::part_holds("calls_programs", 58, 0, 3); }
+fn test_what_programs_answer_next() { called::part_holds("calls_programs", 58, 1, 3); }
+fn test_what_programs_answer_last() { called::part_holds("calls_programs", 58, 2, 3); }
