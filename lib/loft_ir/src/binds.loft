@@ -3459,6 +3459,24 @@ pub fn moved_params(d: ir::Definition) -> integer {
   if at < 0 { 0 } else { nm[at + 3..nm.size()] as integer ?? 0 }
 }
 
+// `Definition::released_params`: the `&` parameters whose closure a twin (`<key>@rl<mask>`) releases at
+// each write that replaces it; 0 none.
+pub fn released_params(d: ir::Definition) -> integer {
+  nm = d.name;
+  at = -1;
+  for i in 0..nm.size() - 2 {
+    if nm[i..i + 3] == "@rl" {
+      at = i;
+    }
+  }
+  if at < 0 { 0 } else { nm[at + 3..nm.size()] as integer ?? 0 }
+}
+
+// Does this function release what `&` parameter `i` holds where it writes another closure there?
+pub fn releases_param(d: ir::Definition, i: integer) -> boolean {
+  i <= 62 && (released_params(d) & (1 << i)) != 0
+}
+
 // `@PLN239` P4 S4: does `value` call a moved variant that
 // is handed `v` at a moved parameter?  The callee then owns the store `v` held.
 pub fn moves_in(b: ir::Bundle, value: ir::Node, v: integer) -> boolean {
