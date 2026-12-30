@@ -2089,7 +2089,7 @@ impl Scopes<'_> {
         // moves into `v`: its subject temp and the compiler temps holding its defaults (a call
         // default's owner, a literal's work-ref) are reset behind the bind, so none of them
         // releases what `v` now owns.
-        let moved_joins = moved_join_holders(value, function);
+        let moved_joins = moved_join_holders(value, function, data);
         viewed.retain(|t| !moved_joins.contains(t));
         for t in moved_joins {
             self.moved_join_vars.insert(t);
@@ -3781,7 +3781,7 @@ impl Scopes<'_> {
         // `@FR-H-Move` — a work-ref an owned-join bind took (`moved_join_holders`) is reset
         // behind the bind: it names nothing afterwards, so it is neither paired with `v` nor a
         // reason to veto `v`'s displacement free.
-        let moved_joins = moved_join_holders(rhs, function);
+        let moved_joins = moved_join_holders(rhs, function, data);
         for av in adopted {
             if av == v || moved_joins.contains(&av) {
                 continue;
@@ -4080,16 +4080,22 @@ pub(super) fn release_moved_subject_on_default(set: &mut Value, resets: &[u16], 
     }
 }
 
-pub(super) fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16> {
-    fn walk(val: &Value, function: &Function, out: &mut Vec<u16>, arms: &mut Vec<u16>) {
+pub(super) fn moved_join_holders(value: &Value, function: &Function, data: &Data) -> Vec<u16> {
+    fn walk(
+        val: &Value,
+        function: &Function,
+        data: &Data,
+        out: &mut Vec<u16>,
+        arms: &mut Vec<u16>,
+    ) {
         match val.unspan() {
             Value::If(_, t, f) => {
-                walk(t, function, out, arms);
-                walk(f, function, out, arms);
+                walk(t, function, data, out, arms);
+                walk(f, function, data, out, arms);
             }
             Value::Insert(ops) => {
                 if let Some(last) = ops.last() {
-                    walk(last, function, out, arms);
+                    walk(last, function, data, out, arms);
                 }
             }
             Value::Block(b) => {
@@ -4110,7 +4116,8 @@ pub(super) fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16>
                 {
                     out.push(t);
                     // The buffers of a literal the subject's own arms build move with it, as a
-                    // default's do (loft#3177).
+                    // default's do (loft#3177), and so does one a call hands back whole
+                    // (`ident(V { … }) ?? d`, loft#3538): what the temp holds is that buffer's record.
                     let mut holders = Scopes::ncc_fallback_holders(b);
                     for op in &b.operators {
                         op.walk(&mut |n| {
@@ -4120,7 +4127,10 @@ pub(super) fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16>
                                 let mut arms = Vec::new();
                                 super::witness::value_tails(made, &mut arms);
                                 holders.extend(arms.into_iter().filter_map(|a| match a {
-                                    Value::Var(h) if *h != t => Some(*h),
+                                    Value::Var(h) => (*h != t).then_some(*h),
+                                    call if !super::capture_builds::call_delivered_pair_off() => {
+                                        super::backings::delivered_work_ref(call, function, data)
+                                    }
                                     _ => None,
                                 }));
                             }
@@ -4134,14 +4144,14 @@ pub(super) fn moved_join_holders(value: &Value, function: &Function) -> Vec<u16>
                     }));
                 }
                 if let Some(last) = b.operators.last() {
-                    walk(last, function, out, arms);
+                    walk(last, function, data, out, arms);
                 }
             }
             _ => {}
         }
     }
     let (mut out, mut arms) = (Vec::new(), Vec::new());
-    walk(value, function, &mut out, &mut arms);
+    walk(value, function, data, &mut out, &mut arms);
     // The local that took a join owns what the arms beside it answer too: a call's owner there
     // is reset with the join's temps (loft#3291).
     if !out.is_empty() {

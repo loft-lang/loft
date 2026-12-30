@@ -1987,6 +1987,12 @@ fn join_base_with(
         if skip_discharge && block_hands_over_its_own(data, d_nr, function, value) {
             return None;
         }
+        // `@FR-H-Move` — a `??` the bind took hands over a store on every path.  The buffer a call
+        // in it answers (`r = ident(V { … }) ?? d`, loft#3538) is reset behind the bind, so it is
+        // no base to copy from: the store it names there is the one `v` takes.
+        if crate::scopes::binds_a_moved_join(function, value) {
+            return None;
+        }
         match crate::use_analysis::ownership_of(data, d_nr, value) {
             crate::use_analysis::Own::Join { base } => Some(base),
             _ => None,
