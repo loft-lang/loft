@@ -6,7 +6,10 @@
 //! the place its last use stores it in, so the place is written where the build stands: a store
 //! under an `if` that is not taken, or behind a `break`, `continue` or `return`, would be made
 //! all the same (`@FR-R-MoveLast`, `@FR-E-Asgn`).  One question for every move rewrite.
+//!
+//! The same walk asks `move_seen` whether anything reads the place between the two.
 
+use super::move_seen::Places;
 use crate::data::Value;
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 
@@ -28,6 +31,8 @@ pub(super) struct Reach {
     pub(super) jumped: HashSet<u16>,
     /// A `return` stands between them.
     pub(super) returned: HashSet<u16>,
+    /// Something reads the place between them.
+    seen: HashSet<u16>,
 }
 
 /// A source whose build has begun and whose store has not run yet.
@@ -42,6 +47,7 @@ struct Open {
 struct Walk<'a> {
     sources: &'a HashSet<u16>,
     store: Store,
+    places: Option<&'a Places<'a>>,
     /// The loops around the node at hand, and all regions: a loop, an arm, a part that may run
     /// any number of times.
     loops: usize,
@@ -52,9 +58,14 @@ struct Walk<'a> {
 
 /// Walk `code` in the order it runs, for the sources whose life `store` ends.
 pub(super) fn reach(code: &[Value], sources: &HashSet<u16>, store: Store) -> Reach {
+    walk(code, sources, store, None)
+}
+
+fn walk(code: &[Value], sources: &HashSet<u16>, store: Store, places: Option<&Places>) -> Reach {
     let mut walk = Walk {
         sources,
         store,
+        places,
         loops: 0,
         regions: 0,
         open: Vec::new(),
@@ -73,9 +84,29 @@ pub(super) fn not_always_stored(
     sources: &HashSet<u16>,
     store: Store,
 ) -> HashSet<u16> {
-    let mut found = reach(code, sources, store);
+    always(walk(code, sources, store, None))
+}
+
+/// The sources that may not be built in their place: the store does not always run once the
+/// build has begun, or something reads the place in between.
+pub(super) fn not_built_in_place(
+    code: &Value,
+    sources: &HashSet<u16>,
+    store: Store,
+    places: &Places,
+) -> HashSet<u16> {
+    always(walk(
+        std::slice::from_ref(code),
+        sources,
+        store,
+        Some(places),
+    ))
+}
+
+fn always(mut found: Reach) -> HashSet<u16> {
     found.apart.extend(found.jumped);
     found.apart.extend(found.returned);
+    found.apart.extend(found.seen);
     found.apart
 }
 
@@ -97,6 +128,9 @@ pub(super) fn count_names(node: &Value, out: &mut HashMap<u16, usize>) {
 impl Walk<'_> {
     fn node(&mut self, node: &Value) {
         let node = node.unspan();
+        if self.reads(node) {
+            return;
+        }
         match node {
             Value::If(when, yes, no) => {
                 self.node(when);
@@ -133,6 +167,26 @@ impl Walk<'_> {
         }
     }
 
+    /// Note the sources whose place `node` reads.  `true` where `node` is a place, all of it
+    /// walked.
+    fn reads(&mut self, node: &Value) -> bool {
+        let Some(places) = self.places.filter(|_| !self.open.is_empty()) else {
+            return false;
+        };
+        let open = self.open.iter().map(|o| o.src);
+        let Some((root, steps, side)) = places.read(node) else {
+            self.found
+                .seen
+                .extend(open.filter(|s| places.reaches(*s, node)));
+            return false;
+        };
+        self.found
+            .seen
+            .extend(open.filter(|s| places.shows(*s, root, &steps)));
+        side.into_iter().for_each(|n| self.node(n));
+        true
+    }
+
     /// The mint of a source begins its build, its store ends it.
     fn call(&mut self, op: u32, args: &[Value]) {
         let var = |at: usize| match args.get(at).map(Value::unspan) {
@@ -147,9 +201,7 @@ impl Walk<'_> {
         {
             self.begin(v);
         }
-        for a in args {
-            self.node(a);
-        }
+        // (The store names the place itself, and reads nothing of it.)
         if let Some(src) = stored
             && let Some(at) = self.open.iter().position(|o| o.src == src)
         {
@@ -157,6 +209,9 @@ impl Walk<'_> {
             if open.regions != self.regions {
                 self.found.apart.insert(src);
             }
+        }
+        for a in args {
+            self.node(a);
         }
     }
 

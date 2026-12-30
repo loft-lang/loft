@@ -68,10 +68,7 @@ impl Parser {
         at: &Position,
     ) -> Option<(u16, Value, Type)> {
         let key = (self.context, at.line, at.pos);
-        if self.first_pass
-            || self.preset_rhs.is_some()
-            || !self.left_values.contains(&key)
-        {
+        if self.first_pass || self.preset_rhs.is_some() || !self.left_values.contains(&key) {
             return None;
         }
         let held = self.held_type(op, place)?;

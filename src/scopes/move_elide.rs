@@ -8,7 +8,8 @@
 use super::construct_elide::{
     ConstructOps, construct_fresh_rewrite, construct_move_rewrite, construct_replace_rewrite,
 };
-use super::move_reach::{Store, not_always_stored};
+use super::move_reach::{Store, not_built_in_place};
+use super::move_seen::Names;
 use crate::data::{Data, DefType, Value};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
@@ -265,14 +266,16 @@ pub(super) fn move_elide(data: &mut Data, stores: &crate::database::Stores, fres
             // `collect_move_disturbed`.
             let mut disturbed: HashSet<u16> = HashSet::default();
             collect_move_disturbed(&code, &mo, mo.op_copy_record, 0, &dest, &mut disturbed);
-            disturbed.extend(not_always_stored(
-                std::slice::from_ref(&code),
+            let mut names = Names::new(&code, &data.def(d_nr).variables, data, co.op_append);
+            disturbed.extend(not_built_in_place(
+                &code,
                 &rec_sources,
                 Store {
                     mint: mo.op_database,
                     op: mo.op_copy_record,
                     src_arg: 0,
                 },
+                &names.places(&dest),
             ));
             let ready: HashSet<u16> = dest
                 .keys()
@@ -317,8 +320,10 @@ pub(super) fn move_elide(data: &mut Data, stores: &crate::database::Stores, fres
                 .collect();
             // B1.3b — reorder-free field-appends (`x.field += src`, container already exists).
             let mut moved_into: HashMap<u16, u16> = HashMap::default();
+            let mut names = Names::new(&code, &data.def(d_nr).variables, data, co.op_append);
             construct_move_rewrite(
                 &mut code,
+                &mut names,
                 &con_sources,
                 &co,
                 &mo,
@@ -375,7 +380,7 @@ pub(super) fn move_elide(data: &mut Data, stores: &crate::database::Stores, fres
         // B1.3d — the `a.field = base` whole-vector replacement (the `__p154_rhs` idiom): a DOUBLE
         // copy (`base → __p154_rhs → a.field`, with an `OpClearVector`). Its source is a temp, so it
         // is NOT a MovePlan — this rewrite is STRUCTURAL and must run regardless of `con_sources`.
-        construct_replace_rewrite(&mut code, &co, &data.def(d_nr).variables, &mut skip);
+        construct_replace_rewrite(&mut code, &co, &data.def(d_nr).variables, data, &mut skip);
 
         data.definitions[d_nr as usize].code = code;
         for &s in &skip {
