@@ -10,6 +10,7 @@
 // `el_ex_format`.
 use el_binder_refusal;
 use el_rows;
+use el_link_records;
 use el_held_args;
 use el_ex_base::*;
 use el_vp_census;
@@ -846,6 +847,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
           el_ex_proof::end_proofs_of(e, vars, tag_var);
         }
         continue;
+      }
+      if per_file::takes_member(a) {
+        arg = el_link_records::hand_over(e, vars, arg);
       }
       l = el_ex_link::link_argument(e, vars, arg, at, pt);
       if l == null {

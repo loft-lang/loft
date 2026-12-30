@@ -1080,6 +1080,8 @@ impl Parser {
     pub(crate) fn after_pass2(&mut self) {
         // `@FR-F-Reach` — the `use` graph is whole now.
         self.check_qualifier_reach();
+        // `@FR-Col-Group` — first: a version is a function as any other to all that follows.
+        self.mint_group_versions();
         crate::typedef::fold_late_defaults(&self.data, &mut self.database);
         // Before the first question of who may call a function (`Data::callable_elsewhere`).
         self.data.note_copied_callees();

@@ -102,6 +102,13 @@ hash of the same records, `l += [r]` reached the hash of the wrong struct or of 
 block that binds `l`, or give each list a link of its own.  Two lists of one struct, and reading through
 such a link, stay as they were (loft#3453).
 
+**A list that shares its records with a hash is not handed to a function held in a variable.**  With
+`struct S { es: vector<E>, by: hash<E[k]> }`, `f = add; f(s.es, 2)` added the record to the list and left the hash
+without it.  Which function `f` holds is not known at the call, so it is refused where the parameter is a `&` one:
+call the function by its name, which fills both now, or hand over the struct.  A function that writes
+`h[key] = record` is refused `s.by` for the same reason `s.by[key] = record` is, and a link that may name one of
+two lists is not handed on (loft#3466).
+
 **A JSON number is written back as the number it was.**  `12345678901234567890` in a `JsonValue` came back as
 `12345678901234567000`, `1e400` as `null`, and `-9223372036854775808` was null.  Such a number now keeps the
 digits of the document, and `to_json` and `{v:j}` write them.  `as_number()` still answers the nearest `float`;
@@ -1197,6 +1204,11 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A function that is handed a list writes the hash beside it too.**  `add(s.es, 2)`, where `es` shares its records with
+a hash, an index or a sorted list of the same struct, wrote the list alone, and `s.by[2]` read null.  Every member is
+kept now, whatever the function does: add, insert, remove, sort, replace the list, or hand it on.  It holds for a method,
+a generic function and a function of a library as well (loft#3466).
 
 **A write to a list that shares its records with a hash works its path out once.**  With `rs: vector<R>` and
 `h: hash<R[a]>` in one struct, `pick(e, 0).rs.clear()` and `pick(e, 0).h[2] = null` called `pick` twice, and it is

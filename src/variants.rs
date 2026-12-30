@@ -2114,6 +2114,7 @@ pub(crate) fn movable_callee(data: &Data, caller: u32, f: u32) -> bool {
 }
 
 /// [`movable_callee`], or a twin of one whose every suffix is one of `twins` and a number.
+/// A version for a member of a linked group (`@of…`) is read from the text, and is no twin.
 pub(crate) fn copied_callee(data: &Data, caller: u32, f: u32, twins: &[&str]) -> bool {
     let def = data.def(f);
     let known = |s: &str| {
@@ -2131,7 +2132,11 @@ pub(crate) fn copied_callee(data: &Data, caller: u32, f: u32, twins: &[&str]) ->
         && def.type_params.is_empty()
         && def.closure_record == u32::MAX
         && !def.returned_ref
-        && def.name.split('@').skip(1).all(known)
+        && def
+            .name
+            .split('@')
+            .skip(1)
+            .all(|s| s.starts_with("of") || known(s))
         && !def.code.any_node(&mut |n| matches!(n, Value::Yield(_)))
 }
 
@@ -2455,7 +2460,7 @@ fn copies_call_leaf(data: &Data, f: u32, g: u32, args: &[Value]) -> bool {
     let w = retbuf_var(data, f);
     let name = &data.def(f).name;
     (name.starts_with("__vb_") || name.starts_with("n___lambda"))
-        && !name.contains('@')
+        && !data.def(f).is_copied_body()
         && copied_record(&data.def(f).returned).is_some()
         && (!matches!(data.def(f).returned, Type::Optional(_)) || chainable(data, g))
         && !args
