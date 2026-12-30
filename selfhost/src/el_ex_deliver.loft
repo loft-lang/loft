@@ -688,7 +688,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
           return code;
         }
         code = ir::NdBlock { block: [bl] };
-      } else if tail_buf < 0 && (bind_local(vars, tail, allow_opt: result is TyOptional) >= 0 || el_ex_base::calls_through_a_value(vars, tail)) && row >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + el_ex_copy::local_vector_returns(vars, mids) + el_ex_copy::forward_returns_in(e, vars, mids) + el_ex_copy::nullable_param_returns(e, vars, mids) + el_ex_copy::const_view_returns(e, mids) + el_ex_copy::buffer_returns(mids, rb) + allowed_nulls {
+      } else if tail_buf < 0 && (bind_local(vars, tail, allow_opt: result is TyOptional) >= 0 || el_ex_base::calls_through_a_value(vars, tail) || (match el_ex_base::written_tail(tail) { NdCall { def_nr: ftcd } => el_ex_base::tail_answers_own_store(e, ftcd), _ => false })) && row >= 0 && attr_nr(el::def(e, d), "__retbuf") >= 0 && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + el_ex_copy::local_vector_returns(vars, mids) + el_ex_copy::forward_returns_in(e, vars, mids) + el_ex_copy::nullable_param_returns(e, vars, mids) + el_ex_copy::const_view_returns(e, mids) + el_ex_copy::buffer_returns(mids, rb) + allowed_nulls {
         // `RetPromotion::Bind`: a local tail — or a call through a function value — keeps its own
         // store and is copied into the buffer
         // below (`materialize_vector_return_into`); every earlier `return` delivers into the
@@ -794,11 +794,12 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
           return code;
         }
         code = ir::NdBlock { block: [bl] };
-      } else if tail_buf < 0 && (el_ex_deliver_exit::fresh_tail_call(e, vars, tail) || built_apart(tail)) && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + slice_returns(mids) {
+      } else if tail_buf < 0 && (el_ex_deliver_exit::fresh_tail_call(e, vars, tail) || built_apart(tail)) && el_ex_copy::returns_in(mids) == el_ex_copy::literal_returns(mids) + slice_returns(mids) + el_ex_copy::forward_returns_in(e, vars, mids) + allowed_nulls {
         // A tail call answering a fresh vector of its own, a file read, or a slice's `iter_vec`,
-        // handed no buffer, and every early exit a fresh literal or slice: nothing is promoted —
-        // each path returns its own store.
-        bl.result = [el_types::without_deps(el_types::base(result))];
+        // handed no buffer, and every early exit a fresh literal, slice, own-store call, or null:
+        // nothing is promoted — each path returns its own store.
+        plain_r = el_types::without_deps(el_types::base(result));
+        bl.result = [if result is TyOptional { ir::TyOptional { inner: plain_r } } else { plain_r }];
         return ir::NdBlock { block: [bl] };
       } else if tail_buf < 0 || row < 0 || el_ex_copy::stray_returns(bl.operators[0..len(bl.operators) - 1], tail_buf) > allowed_nulls {
         // (An early exit `mid_deliver` left undelivered is refused by name — a `return <branch>`
@@ -1666,7 +1667,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
   // A `null` or diverging (`@FR-C-Never`) tail answers the sentinel and delivers nothing into the buffer.
   // (So does a written `return null`.)
   returned_null = match tail { NdReturn { inner: rnull } => match el_ir::unspan(rnull) { NdNull => true, NdCall { def_nr: rnd, args: rna } => len(rna) == 0 && el::def(e, rnd).name == "OpNullRefSentinel", _ => false }, _ => false };
-  if returned_null || el_ex_copy::null_sentinel_tail(e, code) || el_ex_copy::halt_tail(e, tail) {
+  if (tail is NdReturn && el_ex_deliver_exit::fresh_tail_call(e, vars, tail)) || returned_null || el_ex_copy::null_sentinel_tail(e, code) || el_ex_copy::halt_tail(e, tail) {
     return code;
   }
   // A body ending in a `return` that delivered into the buffer itself (`return q ?? […]`:
@@ -2546,10 +2547,10 @@ pub fn proxy_says_owned(vars: el_vars::Vars, v: integer) -> boolean {
   x != null && !x!.skip_free && (len(el_types::deps(el_vars::tp(vars, v))) == 0 || deps_are_guarded_backings(vars, v))
 }
 
-// `@FR-O-Opaque`: an arm calling through a function value answers the store that call made
-// (`materialize_vector_arms_collect`'s value-call leg).
-fn value_call_arm(vars: el_vars::Vars, n: ir::Node) -> boolean {
-  !(n is NdSpan) && !(n is NdReturn) && el_ex_base::calls_through_a_value(vars, n) && env_variable("LOFT_NO_VALUE_CALL_ARM_COPY") == null
+// `@FR-O-Opaque`, `@FR-O-Buffer`: an arm calling through a function value or answering a list in
+// a store of its own (`materialize_vector_arms_collect`).
+fn value_call_arm(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  !(n is NdSpan) && !(n is NdReturn) && ((el_ex_base::calls_through_a_value(vars, n) && env_variable("LOFT_NO_VALUE_CALL_ARM_COPY") == null) || (env_variable("LOFT_NO_MID_FORWARD_DELIVERY") == null && el_ex_base::own_store_vector_call(e, vars, n)))
 }
 
 // Such an arm runs into a `__fwd` local that fills the buffer `rb`, as the tail's forward copy
@@ -2570,7 +2571,7 @@ fn copied_value_call(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, r
 // rebinding the buffer) do.
 pub fn vector_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, rec: integer, consumed: vector<integer>) -> ir::Node {
   b = ir::NdVar { n: rb };
-  if value_call_arm(vars, n) {
+  if value_call_arm(e, vars, n) {
     return copied_value_call(e, vars, n, rb, rec);
   }
   match n {
@@ -2691,6 +2692,9 @@ pub fn opt_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, r
 // Does every arm of `n` end in a value `vector_arms_into` delivers: a vector local or parameter,
 // a call handed a buffer of its own, a projection, a literal built in place, or `null`?
 fn known_opt_arms(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  if value_call_arm(e, vars, n) {
+    return true;
+  }
   match n {
     NdSpan { pos: _, inner } => known_opt_arms(e, vars, inner),
     NdIf { cond: _, t, f } => known_opt_arms(e, vars, t) && known_opt_arms(e, vars, f),
@@ -3344,7 +3348,7 @@ pub fn literal_arms(e: el::El, n: ir::Node) -> boolean {
 
 // `literal_arms`, an arm answering a visible vector parameter admitted beside the literals.
 pub fn deliverable_arms(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
-  if value_call_arm(vars, n) {
+  if value_call_arm(e, vars, n) {
     return true;
   }
   match n {
@@ -3846,11 +3850,12 @@ fn fresh_vector_build(b: ir::Block) -> boolean {
 }
 
 fn built_arm(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
-  if value_call_arm(vars, n) {
+  if value_call_arm(e, vars, n) {
     return true;
   }
   match n {
     NdSpan { inner } => built_arm(e, vars, inner),
+    NdReturn { inner } => built_arm(e, vars, inner),
     NdIf { cond, t, f } => is_vec_null_guard(e, cond, t) || built_arm(e, vars, t) || built_arm(e, vars, f),
     // (A fresh build — a literal, a concatenation `a + [k]`, a comprehension, a slice — owns the
     // store it minted: its `_vec_N` is its own, no built local.  By the build's own block: a
@@ -3938,7 +3943,7 @@ fn syntax_deliverable_arm(e: el::El, vars: el_vars::Vars, n: integer) -> boolean
     SVecLit { at: _ } => true,
     SPostfix { op } => op == "!",
     SBin { op } => op == "??" && syntax_coalesce_arm(e, vars, n),
-    SCall { f } => syntax_value_call(e, vars, f),
+    SCall { f } => syntax_value_call(e, vars, f) || el_ex_base::syntax_own_store_call(e, vars, f),
     SBlock { stmts } => {
       t = tail_syntax(e, n);
       if t < 0 {
@@ -3947,7 +3952,7 @@ fn syntax_deliverable_arm(e: el::El, vars: el_vars::Vars, n: integer) -> boolean
         if re < 0 {
           return false;
         }
-        return e.p.nodes[re] is SNull || e.p.nodes[re] is SVecLit || (match e.p.nodes[re] { SPostfix { op: rpop } => rpop == "!", _ => false }) || match e.p.nodes[re] {
+        return e.p.nodes[re] is SNull || e.p.nodes[re] is SVecLit || (match e.p.nodes[re] { SPostfix { op: rpop } => rpop == "!", _ => false }) || (match e.p.nodes[re] { SCall { f: rf } => syntax_value_call(e, vars, rf) || el_ex_base::syntax_own_store_call(e, vars, rf), _ => false }) || match e.p.nodes[re] {
           SName { name: rnm, member: rmb } => {
             rv = el_vars::var(vars, rnm);
             rmb == "" && rv >= 0 && el_types::base(el_vars::tp(vars, rv)) is TyVector && (!(el_vars::tp(vars, rv) is TyOptional) || (el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyOptional)
@@ -3964,7 +3969,7 @@ fn syntax_deliverable_arm(e: el::El, vars: el_vars::Vars, n: integer) -> boolean
         },
         _ => false
       };
-      named || e.p.nodes[t] is SNull || e.p.nodes[t] is SVecLit || (match e.p.nodes[t] { SPostfix { op: tpop } => tpop == "!", _ => false }) || (match e.p.nodes[t] { SCall { f: tf } => syntax_value_call(e, vars, tf), _ => false }) || (match e.p.nodes[t] { SBin { op: top } => top == "??" && syntax_coalesce_arm(e, vars, t), _ => false }) || e.p.nodes[t] is SIf && syntax_deliverable_arms(e, vars, t)
+      named || e.p.nodes[t] is SNull || e.p.nodes[t] is SVecLit || (match e.p.nodes[t] { SPostfix { op: tpop } => tpop == "!", _ => false }) || (match e.p.nodes[t] { SCall { f: tf } => syntax_value_call(e, vars, tf) || el_ex_base::syntax_own_store_call(e, vars, tf), _ => false }) || (match e.p.nodes[t] { SBin { op: top } => top == "??" && syntax_coalesce_arm(e, vars, t), _ => false }) || e.p.nodes[t] is SIf && syntax_deliverable_arms(e, vars, t)
     },
     _ => false
   }
@@ -4154,7 +4159,7 @@ pub fn deliver_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, re
 
 #long "inherited"
 fn deliver_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, rec: integer, consumed: vector<integer>) -> ir::Node {
-  if value_call_arm(vars, n) {
+  if value_call_arm(e, vars, n) {
     return copied_value_call(e, vars, n, rb, rec);
   }
   match n {

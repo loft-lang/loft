@@ -1059,11 +1059,16 @@ pub fn stage_exit(e: el::El, vars: el_vars::Vars, v: ir::Node, rb: integer) -> i
   }
 }
 
-// A tail call answering a vector that borrows nothing (a native's fresh vector), handed no
-// `__ref_` buffer of the caller's: its answer is its own store.
+// A tail call answering a vector that borrows nothing (a native's or generic's fresh vector),
+// handed no `__ref_` buffer of the caller's: its answer is its own store.
 pub fn fresh_tail_call(e: el::El, vars: el_vars::Vars, tail: ir::Node) -> boolean {
-  match tail {
+  was_ret = tail is NdReturn;
+  inner = match tail { NdReturn { inner: rti } => el_ir::unspan(rti), _ => tail };
+  match inner {
     NdCall { def_nr: ftd, args: fta } => {
+      if !was_ret && el_ex_base::tail_answers_own_store(e, ftd) {
+        return false;
+      }
       frt = el::def(e, ftd).returned[0] ?? ir::TyVoid;
       lastbuf = match el_ir::unspan(fta[-1] ?? ir::NdNull) { NdVar { n: fln } => starts_with(el_vars::label(vars, fln), "__ref_") && el_types::base(el_vars::tp(vars, fln)) is TyVector, _ => false };
       el_types::base(frt) is TyVector && len(el_types::deps(el_types::base(frt))) == 0 && (!lastbuf || el_ex_text_return::forwards_foreign_store(e, ftd, 0)) && !starts_with(el::def(e, ftd).name, "Op")
