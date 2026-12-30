@@ -44,6 +44,11 @@ fn leaf_tuple_lhs(v: &Value) -> Option<(Value, i32)> {
         // A link-word member's read, `OpRefFromChildRec(OpGetField(host, pos, kt))` (`@C182`).
         Value::Call(_, args) if args.len() == 1 => leaf_tuple_lhs(&args[0]),
         Value::Tuple(inner) if !inner.is_empty() => leaf_tuple_lhs(&inner[0]),
+        // An `S?` member's read (`@FR-L-Null-Tag`): its tag asked, then the payload in its slot.
+        Value::If(_, present, _) => match present.unspan() {
+            Value::Call(_, args) => args.first().and_then(leaf_tuple_lhs),
+            _ => None,
+        },
         _ => None,
     }
 }
