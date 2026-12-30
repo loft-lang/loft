@@ -347,9 +347,66 @@ def _proc(cmd, env, timeout, cwd=None):
     start = time.monotonic()
     rc, out, err = _proc_untimed(cmd, env, timeout, cwd)
     step_timings.record(cmd, time.monotonic() - start, rc, timed_out=(rc == -9 and err == "timeout"), start=start)
+    SAID.note(_who(cmd), rc, out, err)
     return rc, out, err
 
 
+def _oracle(root, loft, *a, **kw):
+    """`verdict_cache.tests_oracle`, what a failed run of it said kept for the report."""
+    rc, out, err = verdict_cache.tests_oracle(root, loft, *a, **kw)
+    SAID.note(_who([loft]), rc, out, err)
+    return rc, out, err
+
+
+def _who(cmd):
+    """Which half a command belongs to, as the report names it."""
+    if HARNESS_LOFT and cmd[0] == HARNESS_LOFT:
+        return "the Rust loft"
+    name = os.path.splitext(os.path.basename(cmd[0]))[0]
+    return {"lil_elab": "both halves (lil_elab)", "lil_middle": "both halves (lil_middle)", "lil_vm": "interpreter",
+            "lil_cgen": "compiler (lil_cgen)"}.get(name, "compiler (the compiled program)")
+
+
+class Said:
+    """What the runs of a program printed that did not end well.  A check runs all its commands in
+    one thread, so what was said there since `begin` is that program's."""
+
+    LINES = 4
+    TELLS = re.compile(r"FAIL|error|panick|assert|refused|unscoped|unpassed|not carried|stopped|not freed|got ", re.I)
+
+    def __init__(self):
+        self.here = threading.local()
+
+    def begin(self):
+        self.here.runs = []
+
+    def note(self, who, rc, out, err):
+        runs = getattr(self.here, "runs", None)
+        if runs is not None and rc != 0:
+            runs.append((who, rc, self.told(out + "\n" + err) or [f"exit {rc}"]))
+
+    def differ(self, want, got):
+        """Two outputs that should be equal: the first line they part at."""
+        a, b = want.splitlines(), got.splitlines()
+        at = next((k for k, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+        line = lambda part: repr(part[at][:200]) if at < len(part) else "nothing"
+        runs = getattr(self.here, "runs", None)
+        if runs is not None:
+            runs.append((f"output line {at + 1}", 0, [f"the Rust loft prints {line(a)}, the port {line(b)}"]))
+
+    def told(self, text):
+        """The first lines of `text` that name the failure, or its last ones."""
+        lines = [re.sub(r"\s+", " ", x).strip()[:300] for x in text.replace(ROOT + os.sep, "").splitlines()
+                 if x.strip() and not x.startswith("test result:")]
+        return (list(dict.fromkeys(x for x in lines if self.TELLS.search(x))) or lines[-self.LINES:])[:self.LINES]
+
+    def lines(self):
+        """`who: line`, each once."""
+        runs = getattr(self.here, "runs", None) or []
+        return list(dict.fromkeys(f"{who}: {x}" for who, _, told in runs for x in told))
+
+
+SAID = Said()
 RUNNING = {}  # what a worker is at -> when it began
 
 
@@ -1127,8 +1184,10 @@ def _eval_vm_output(is_script, check_df, rc_w, out_w, rc_g, out_g, err_g, *,
                 kept_lines.append(gl)
             body_g = "".join(kept_lines)
         if is_script and exp_stdout is None and STORE_REPORT_RE.sub("", body_g) != STORE_REPORT_RE.sub("", out_w):
+            SAID.differ(STORE_REPORT_RE.sub("", out_w), STORE_REPORT_RE.sub("", body_g))
             return "differ stdout mismatch", discovered_fns
         if not is_script and compare_stdout and exp_stdout is None and _strip_test_noise(body_g) != _strip_test_noise(out_w):
+            SAID.differ(_strip_test_noise(out_w), _strip_test_noise(body_g))
             return "differ stdout mismatch", discovered_fns
         if exp_stdout is not None and STORE_REPORT_RE.sub("", body_g) != exp_stdout:
             return "differ stdout mismatch", discovered_fns
@@ -1403,7 +1462,7 @@ def _own_compiled_run(f, loft, base, env, suite, tmp, timeout):
 
         def differs(of, native):
             if of is loft:
-                run = lambda n: verdict_cache.tests_oracle(ROOT, of, f, libs, is_script, run_cwd, cenv, timeout,
+                run = lambda n: _oracle(ROOT, of, f, libs, is_script, run_cwd, cenv, timeout,
                                                            job_tmp=job_tmp, native=n, user_args=user_args)
             else:
                 flags = lambda n: [*lib_flags, "--native" if n else "--interpret"] if is_script else [*lib_flags, "--tests", *(["--native"] if n else [])]
@@ -1770,7 +1829,7 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
 
         def _run_oracle():
             if use_vc:
-                return verdict_cache.tests_oracle(
+                return _oracle(
                     ROOT, loft, f, libs, is_script, run_cwd, cenv, cell_timeout, job_tmp=job_tmp, user_args=user_args,
                 )
             cmd = [loft, *lib_flags, "--interpret", f, *user_args] if is_script else [loft, *lib_flags, "--tests", f]
@@ -2202,6 +2261,51 @@ def check(f, loft, runner, cgen, std, tmp, env, timeout, *, suite=None, cacheabl
         f, loft, runner, cgen, std, tmp, env, timeout, suite,
         cacheable=cacheable_cgen, skip_cgen_on_hold=skip_cgen_on_hold, stages=stages,
     )
+
+
+def _checked(f, *a, **kw):
+    """`check`, with the seconds it took and what its runs said where it is not right."""
+    begun = time.monotonic()
+    SAID.begin()
+    verdict = check(f, *a, **kw)
+    return verdict, time.monotonic() - begun, [] if verdict == ("agree", "pass") else SAID.lines()
+
+
+def is_own_test(name):
+    """Is the corpus program `name` one of the loft-written compiler's own tests?  The others are
+    the ordinary ones."""
+    return name.startswith("selfhost/")
+
+
+def check_order(names, paths, budget):
+    """The order a run takes its programs in.  With a budget the ordinary ones come first, then the
+    compiler's own tests, the shorter before the longer, so that a run that is cut off has the most
+    verdicts.  Without one the long ones do: one of them begun last would alone keep the run going."""
+    if budget:
+        return sorted(names, key=lambda n: (is_own_test(n), _reads_the_compiler(paths[n]), LONG_PROGRAMS.get(n, 0)))
+    return sorted(names, key=lambda n: not _reads_the_compiler(paths[n]))
+
+
+def by_kind(names, passing, not_reached):
+    """The two numbers a cut-off run leaves: of the ordinary programs, and of the compiler's own tests."""
+    said = []
+    for what, own in (("ordinary", False), ("its own tests", True)):
+        of = [n for n in names if is_own_test(n) == own]
+        if of:
+            missed = sum(1 for n in of if n in not_reached)
+            said.append(f"{what}: {sum(1 for n in of if n in passing)} of {len(of)} right"
+                        + (f", {missed} not reached" if missed else ""))
+    return "; ".join(said)
+
+
+# A program that takes longer is named with its time.
+LONG = 60
+
+
+def long_ones(took, not_reached):
+    """The programs over `LONG` seconds, the slowest first."""
+    return [f"TIME\t{n}\t{s:.0f} s" + (", then cut off by --budget" if n in not_reached else "")
+            for n, s in sorted(took.items(), key=lambda kv: (-kv[1], kv[0])) if s > LONG]
 
 
 def _package_with_deps(f):
@@ -2658,24 +2762,24 @@ def main():
                 verdict_cache.OBSERVER = STATS.note
         results = {}
         not_reached = []
+        took, said_by = {}, {}
         with cf.ThreadPoolExecutor(o.jobs) as ex:
             futs = {
                 ex.submit(
                     _timed, os.path.relpath(target_paths[n], ROOT), "check",
-                    check, target_paths[n],
+                    _checked, target_paths[n],
                     o.loft, runner, cgen, std, tmp, env,
                     min(o.timeout, 15) if (not o.write and "timeout" in " ".join(known_fails.get(n, ()))) else o.timeout,
                     suite=suite,
                     cacheable_cgen=(not pre_cgen) or ephemeral_vc, skip_cgen_on_hold=o.skip_cgen_on_hold,
                     stages=stages,
                 ): n
-                # The compiler's own tests are the long ones: begun last, one of them alone would
-                # keep the run going.
-                for n in sorted(names, key=lambda n: not _reads_the_compiler(target_paths[n]))
+                for n in check_order(names, target_paths, o.budget)
             }
             with Progress("programs checked", len(futs)) as said:
                 for fut in cf.as_completed(futs):
-                    n, verdict = futs[fut], fut.result()
+                    n = futs[fut]
+                    verdict, took[n], said_by[n] = fut.result()
                     said.done += 1
                     if BUDGET.over() and verdict != ("agree", "pass"):
                         not_reached.append(n)
@@ -2724,6 +2828,8 @@ def main():
     for n in unexpected:
         fr, co = results[n]
         print(f"FAIL\t{n}\tinterpreter: {fr}\tcompiler: {co}")
+        for line in said_by.get(n, ()):
+            print(f"      {line}")
     for n in sorted(own):
         print(f"FAIL\t{n}\tcompiled by your loft: {own[n]} (the loft of {by[2][:10]} answers alike both ways)")
     if unexpected:
@@ -2733,6 +2839,8 @@ def main():
     for n in fixed:
         old_fr, old_co = known_fails[n]
         print(f"FIXED\t{n}\twas interpreter: {old_fr}\tcompiler: {old_co}")
+    for line in long_ones(took, set(not_reached)):
+        print(line)
     if cand_args or o.only_failing:
         for n in held:
             fr, co = results[n]
@@ -2756,6 +2864,8 @@ def main():
     suffix = f" (shard {shard[0]}/{shard[1]})" if shard else ""
     extra = f", {len(skipped)} skipped" if skipped else ""
     extra += f", {len(not_reached)} not reached" if not_reached else ""
+    if not cand_args:
+        print(by_kind(names, passing, set(not_reached)))
     print(f"{len(passing)} of {len(names)} program(s) pass both halves{suffix}; "
           f"{len(unexpected)} unexpected failure(s), {len(held)} known failing, {len(fixed)} newly fixed{extra}")
     if by:
