@@ -2165,7 +2165,8 @@ impl Parser {
                 let mut bl = *bl;
                 let operand = self.rewrite_generic_type_defaults(bl.operators.remove(0));
                 let tp = bl.result.clone();
-                if let Some(test) = self.null_test(operand.clone(), &tp, negate) {
+                if let Some(mut test) = self.null_test(operand.clone(), &tp, negate) {
+                    Self::silence_tag_test(&mut test, &self.data);
                     return test;
                 }
                 let mut out = operand.clone();
@@ -2175,6 +2176,7 @@ impl Parser {
                     &[operand, Value::Null],
                     &[tp, Type::Null],
                 );
+                Self::rewrite_direct_null_test(&mut out, &self.data);
                 out
             }
             // The deferred `??` null CHECK.  `bl.result` came through type

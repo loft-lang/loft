@@ -567,7 +567,9 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
         if (semi || s#index < len(stmts) - 1 || result is TyVoid) && orelse == null && e.p.nodes[se!] is SIndex {
           vars.slice_node = el_ex_vector::slice_target(e, se!);
         }
-        x = el_ex_store::statement(e, vars, se ?? 0, orelse);
+        // (The last statement of a block may be the value of the statement around it, whose `else`
+        // is not read yet.)
+        x = el_ex_store::statement(e, vars, se ?? 0, orelse, !semi && s#index == len(stmts) - 1 && context != "return from block");
         vars.slice_node = keep_slice;
         if seeded {
           vars.expect = keep_ex;
@@ -778,7 +780,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     l = l[..-1];
   }
   if !e.first_pass {
-    l = el_ex_null::defend_faults(e, l);
+    l = el_ex_null::defend_faults(e, vars, l);
   }
   // `@FR-C-Never` (loft#2260): a halt (`exit`, `panic`) where a value is wanted keeps the halt as
   // a statement and answers the wanted type's null after it, which no run reaches
@@ -4212,7 +4214,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // widens to the full `integer` — the join of its writes (loft#433's `arg = b[0]; arg = arg * 256
   // + b[1]`).  A declared one stays constrained.
   cur = el_vars::tp(vars, v);
-  if cur is TyInteger && !vars.annotated.contains(v) && el_convert::narrowing_int(el_types::base(x.tp), cur) && !el_convert::value_fits(e, vars, x.code, cur) {
+  if cur is TyInteger && !vars.annotated.contains(v) && el_convert::narrowing_int(el_types::base(x.tp), cur) && !el_convert::value_fits(e, vars, x.code, cur, proven: false) {
     el_vars::set_var_type(vars, v, ir::TyInteger { spec: wide_spec() });
   }
   // `@FR-N-Decl` (`declared_nullable_write`): a local the author declared, or a parameter,

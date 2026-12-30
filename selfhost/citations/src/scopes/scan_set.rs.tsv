@@ -2,4 +2,3 @@ uncarried	0
 port	selfhost/src/scope_scan.loft
 port	selfhost/src/scope_scan_set.loft
 port	selfhost/src/scope_inline_returns.loft
-registered	@FR-E-Place	not ported yet: the port finds every place after its operands, and keeps that in its operand pass	selfhost/src/scope_args.loft

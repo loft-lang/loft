@@ -1,0 +1,27 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A store image that one process writes, another reads: the third part of the table of `images_test.loft`, and the
+// image a run reads of its own (doc/claude/DATABASE_STORES.md).
+//
+// @falsified-at: 57d896ef9, with a word of a table row changed
+// CHANNEL: what each run prints.
+// WITNESS: the run whose answer is not in its row, by program, mode and road.
+// HOLDS: every row.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use images;
+
+fn test_an_image_is_read_by_another_run_3() { images::table(2, 4); }
+
+// One program that writes its image itself and reads it back.
+fn test_a_run_reads_its_own_image() {
+  for how in ["--interpret", "--native"] {
+    d = images::scratch();
+    at = ["LOFT_PERSIST_TEST_PATH={d}/i.store"];
+    r = images::ran(how, "{images::scripts()}/store_paged_enum_field.loft", at);
+    assert(r.stdout.contains("paged-enum: a:Bytes/0,0,0/40:1/11 b:Ogg/7,9,0/50:2/22 c:Wav/0,0,13/60:3/33"), "{how}: {r.stdout}");
+    r = images::ran(how, "{images::scripts()}/store_load_compaction_scratch_header.loft", at);
+    assert(r.stdout.contains("compaction-load: loaded=true page=4096") && r.stdout.contains("compaction-load: blob=3072 last=219"), "{how}: {r.stdout}");
+    images::forget(d);
+  }
+}

@@ -207,6 +207,9 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   ops.cw_done = scope_call_writes::memo_done(b);
   ops.cw_mask = scope_call_writes::memo_mask(b);
   vw = scope_view_walk::new_walker(b, ops.disturbed);
+  ops.dmap = vw.dmap;
+  ops.dstart = vw.dstart;
+  ops.dend = vw.dend;
   ref_reach = scope_literal_host::set_ref_reach(b);
   // The definitions with a settled body: the standard library's, and each one laid out below.
   settled: vector<boolean> = [for d in b.data.definitions { d#index < from }];
@@ -244,7 +247,9 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       // A join copied into a container gives its bare call arms an owner before any analysis.
       vars = scope_fn::copy_function(d.variables);
       // `@FR-E-Place` — a held place something moves is addressed where it is used.
-      placed = scope_held_places::address_where_used(b, d.code[0]!, vars, ops.disturbs);
+      standing: vector<integer> = [];
+      mdist = scope_held_places::MoveDist { dmap: ops.dmap, dstart: ops.dstart, dend: ops.dend, dhas: ops.disturbs };
+      placed = scope_held_places::address_where_used(b, d_nr, d.code[0]!, vars, mdist, own::ops_of(b), standing);
       // `@FR-L-CapOne` — each captured value of a rebound fn local has a name of its own.
       named = scope_value_names::one_name_per_value(b, placed, vars);
       // `@FR-L-CapOwn` — a value read after a wrapped closure took it is read by a second name.
@@ -282,7 +287,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       // Rust reads the definition's code during a scan (`data.def(d_nr).code()`): the parsed body
       // first, then each scan's result, installed before the next.
       installed = d.code[0]!;
-      ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, [], [], [], installed);
+      ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, [], [], [], installed, standing);
       installed = ph.code;
       late = ph.late;
       // A reassignment the scan wrote out per arm was seen in its VALUE form by every analysis
@@ -302,7 +307,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
           // join of a fresh record and a place copies; written out, the local views each arm's
           // record (`@FR-H-FreeTwice`).  This scan says anew which are late.
           if env_variable("LOFT_NO_LATE_OWNER_REFRESH") == null { late = []; }
-          ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, [], late, sunk, installed);
+          ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, [], late, sunk, installed, standing);
           installed = ph.code;
           for v in ph.late {
             if !late.contains(v) {
@@ -317,7 +322,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       // A local an early sweep skipped as a view and the scan then made an owner: scan again
       // with it read as an owner from the start.  The rescans below carry the set.
       if why == "" && len(late) > 0 {
-        ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, [], late, sunk, installed);
+        ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, [], late, sunk, installed, standing);
         installed = ph.code;
         why = ph.why;
         for v in ph.late {
@@ -339,7 +344,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
               scope_scan::put(cmap, c.local, c.block);
             }
           }
-          ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, cmap, late, sunk, installed);
+          ph = scope_phase::run_scan_phase(b, ops, vw, d_nr, orig_code, vars, stale, cmap, late, sunk, installed, standing);
           installed = ph.code;
           why = ph.why;
           for c in scope_confinement::in_use_order(confined, ph.code, len(ph.function.variables)) {

@@ -70,6 +70,7 @@ use el_ex_text_return;
 use el_ex_substitute;
 use el_ex_slot;
 use el_place_write;
+use el_ex_report;
 
 // Does `n` read a variable whose template type names placeholder `h`?
 pub fn reads_over(n: ir::Node, tv: ir::Function, h: integer) -> boolean {
@@ -2488,7 +2489,7 @@ pub fn lower_tv_blocks(e: el::El, vars: el_vars::Vars, n: ir::Node, bound: ir::T
           nt_peeled = match nt { TyRefVar { inner: nti } => nti, _ => nt };
           bare_ref = match nt_peeled { TyReference { n: ntd } => if !starts_with(el::def(e, ntd).name, "__tuple<") && !e.value_structs.contains(ntd) { ntd } else { -1 }, _ => -1 };
           if bare_ref >= 0 {
-            return el::cl(e, if bl.name == "tvnulleq" { "OpEqRef" } else { "OpNeRef" }, [ops[0]!, el::cl(e, "OpNullRefSentinel", [])]);
+            return el_ex_report::silence_null_test(e, el::cl(e, if bl.name == "tvnulleq" { "OpEqRef" } else { "OpNeRef" }, [ops[0]!, el::cl(e, "OpNullRefSentinel", [])]));
           }
           saved_fp_ne = e.first_pass;
           e.first_pass = false;
