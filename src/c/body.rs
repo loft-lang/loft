@@ -13336,9 +13336,6 @@ impl FnWriter<'_> {
                 let tp = u16::try_from(Self::literal(tp, "vector type")?)
                     .map_err(|_| "a vector type out of range")?;
                 let ctp = self.cx.stores.content(tp);
-                if self.cx.stores.is_linked(ctp) {
-                    return Err("a repeat of a linked element type".into());
-                }
                 self.cx.copy_type(ctp)?;
                 let (v, count) = self.two(name, &[v, count], ind)?;
                 Ok(E::new(

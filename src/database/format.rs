@@ -794,12 +794,19 @@ impl Stores {
         res
     }
 
-    /// The name the loft-literal form writes for type `tp` (`Stores::shown`).
+    /// The name the loft-literal form writes for type `tp` (`Stores::shown`), without the
+    /// `src1::` that tells a program's own type from a library's of the same name: no program
+    /// can write that qualifier, and where the literal is read the program's own is the one meant.
     #[must_use]
     pub fn shown_name(&self, tp: u16) -> &str {
-        self.shown
-            .get(&tp)
-            .map_or(self.types[tp as usize].name.as_str(), String::as_str)
+        if let Some(shown) = self.shown.get(&tp) {
+            return shown;
+        }
+        let name = self.types[tp as usize].name.as_str();
+        match name.strip_prefix("src").and_then(|n| n.split_once("::")) {
+            Some((nr, bare)) if !nr.is_empty() && nr.bytes().all(|b| b.is_ascii_digit()) => bare,
+            _ => name,
+        }
     }
 
     /// Read `text` into the existing `tp` record at `result`, writing each value as it is

@@ -2902,13 +2902,33 @@ use a separate collection or add after the loop"
             }
             return VecBind::CopyVar;
         }
-        if owned_field_read || owned_tuple_member {
+        if owned_field_read
+            || owned_tuple_member
+            || (self.has_no_one_lift(var_nr) && self.reads_a_made_choice(code))
+        {
             return VecBind::CopyOwnedField;
         }
         if let Some(v) = self.place_call_bind_source(code, var_nr, 0) {
             return v;
         }
         VecBind::NotABind
+    }
+
+    /// Does `code` read a member of a `??` whose subject is a record made for it
+    /// (`(may(k) ?? mk(7)).l`)?  A local bound to it alone views the subject's temporary; one that
+    /// another bind gives a value too owns its store, so the member is copied into it, as
+    /// [`Parser::name_rebound_record`] has a call's (`@FR-B-Copy`).
+    fn reads_a_made_choice(&self, code: &Value) -> bool {
+        let Value::Call(d, args) = code.unspan() else {
+            return false;
+        };
+        *d == self.data.def_nr("OpGetField")
+            && matches!(args.first().map(Value::unspan), Some(Value::Block(bl))
+                if bl.name == "ncc"
+                    && matches!(bl.operators.last().map(Value::unspan), Some(Value::If(_, subject, _))
+                        if matches!(subject.unspan(), Value::Var(t)
+                            // @FR-O-Proxy asks copy — chooses copy-vs-alias; authorises no free.
+                            if self.vars.tp(*t).depend().is_empty())))
     }
 
     /// Does the copy refill a FRESH store of the local's own, rather than the one the local
@@ -3879,25 +3899,17 @@ use a separate collection or add after the loop"
     /// statement is exactly that receipt; a `+=` has none, so it gets one here. Resetting a
     /// VIEW frees only its spine — its hash table, `Ordered` slot list, or b-tree root — and
     /// never a record, so rebuilding it costs nothing the group owns.
+    ///
+    /// A record made in the field AFTER that clear is filed in every view as it is finished
+    /// (`o.v = [E { … }] + more` makes its first operand so), and the walk would file it again:
+    /// the views are reset once more ahead of it (`@FR-Col-Group`).
+    /// `LOFT_NO_GROUP_RESET_AFTER_FILING=1` keeps the first reset only.
     fn group_reindex_after_vector_write(&mut self, code: &mut Value, to: &Value, parent_tp: &Type) {
-        // An optional list takes its value with `OpReplaceVector`; a `[for …]` makes each element in
-        // the list and files it in no other member.
-        let append_nr = self.data.def_nr("OpAppendVector");
-        let replace_nr = self.data.def_nr("OpReplaceVector");
-        let record_nr = self.data.def_nr("OpNewRecord");
         let clear_keyed_nr = self.data.def_nr("OpClearKeyed");
-        let writes_field = |v: &Value| {
-            matches!(v.unspan(), Value::Call(d, args)
-                if (*d == append_nr || *d == replace_nr)
-                    && args.len() == 3 && *args[0].unspan() == *to.unspan())
-        };
-        let comprehends = |v: &Value| {
-            matches!(v.unspan(), Value::Loop(_))
-                && v.any_node(&mut |n| {
-                    matches!(n.unspan(), Value::Call(d, args)
-                        if *d == record_nr && *args[0].unspan() == *to.unspan()
-                            && matches!(args[2].unspan(), Value::Int(65535)))
-                })
+        let holders = self.group_holders(to, Some(parent_tp));
+        // (A list written through a `&` link is named by the link or by the record that holds it.)
+        let in_bulk = |v: &Value| {
+            self.writes_in_bulk(v, to) || holders.iter().any(|h| self.writes_in_bulk(v, &h.place))
         };
         // @PLN164 C2 — the second way a statement fills this field: it handed the place to a
         // call as its RETURN BUFFER, so the elements arrive through the callee and no
@@ -3910,18 +3922,14 @@ use a separate collection or add after the loop"
             matches!(v.unspan(), Value::Set(w, rhs)
                 if p.vars.is_caller_hidden_buf(*w) && *rhs.unspan() == *to.unspan())
         };
-        let looped = match &*code {
-            Value::Insert(ls) => ls.iter().any(comprehends),
-            other => comprehends(other),
-        };
         let (wrote, mut already_reset) = match &*code {
             Value::Insert(ls) => (
-                looped
-                    || ls.iter().any(writes_field)
-                    || ls.iter().any(|o| fills_via_buffer(self, o)),
-                ls.iter().any(|o| resets_a_member(o, clear_keyed_nr)),
+                ls.iter().any(in_bulk) || ls.iter().any(|o| fills_via_buffer(self, o)),
+                ls.iter()
+                    .rposition(|o| resets_a_member(o, clear_keyed_nr))
+                    .is_some_and(|at| !self.files_in_group(&ls[at..], &holders)),
             ),
-            other => (looped || writes_field(other), false),
+            other => (in_bulk(other), false),
         };
         // A whole write through a `&` link empties the list by the link's own clear.
         if !already_reset && matches!(to.unspan(), Value::Var(_)) {
@@ -10296,13 +10304,19 @@ use a separate collection or add after the loop"
             || matches!(to.unspan(), Value::Block(bl) if bl.name == Self::TV_FIELD);
         // Built INTO the place means the block's accumulator is bound to the place and kept:
         // a comprehension binds it there and then re-points it at a fresh store, and that
-        // vector still has to be appended.
+        // vector still has to be appended.  What the literal's items read of the place is taken
+        // ahead of the bind (`snapshot_read_destination`), so the bind need not come first.
         let rhs_built_into_place = place_builds_literals
             && matches!(code.unspan(), Value::Block(bl)
-                if matches!(bl.operators.first().map(Value::unspan), Some(Value::Set(acc, adopted))
-                    if adopted.unspan() == to.unspan()
-                        && !bl.operators[1..].iter().any(|o|
-                            matches!(o.unspan(), Value::Set(w, _) if w == acc))));
+            if matches!(bl.operators.last().map(Value::unspan), Some(Value::Var(acc))
+                if {
+                    let mut binds = bl.operators.iter().filter_map(|o| match o.unspan() {
+                        Value::Set(w, from) if w == acc => Some(from),
+                        _ => None,
+                    });
+                    binds.next().is_some_and(|from| from.unspan() == to.unspan())
+                        && binds.next().is_none()
+                }));
         if !self.first_pass
             && op == "+="
             && let Type::Vector(elm_tp, _) = &f_type.base().clone()
@@ -11300,6 +11314,38 @@ use a separate collection or add after the loop"
         let binds = names_only && self.lexer.peek_token("=") && !self.lexer.peek_token("==");
         self.lexer.revert(lnk);
         binds
+    }
+
+    /// `@FR-O-Owner` (loft#3554) — a list that no buffer names (a generic's answer, a function value's) and
+    /// that a pattern takes apart, `(a, c) = (g(1), g(2))`, is held in an owner of its own, as a
+    /// plain call's is in its buffer: the tuple's member and the name bound to it both view that
+    /// owner.  Typed as owning it, each released the one store.  Answers whether a member was.
+    fn own_unnamed_members(&mut self, rhs: &mut Value, types: &mut [Type]) -> bool {
+        let Value::Tuple(items) = rhs.unspan_mut() else {
+            return false;
+        };
+        let mut any = false;
+        for (item, tp) in items.iter_mut().zip(types) {
+            if !matches!(tp.base(), Type::Vector(..))
+                || !tp.depend().is_empty()
+                || !self.data.answers_own_list(item)
+            {
+                continue;
+            }
+            let w = self
+                .vars
+                .work_refs_p2(&tp.base().without_deps(), &mut self.lexer);
+            self.vars.mark_inline_ref(w);
+            *tp = tp.with_deps(&Deps::frame1(w));
+            let call = std::mem::replace(item, Value::Null);
+            *item = v_block(
+                vec![v_set(w, call), Value::Var(w)],
+                tp.clone(),
+                Self::JOIN_ARM_OWNER,
+            );
+            any = true;
+        }
+        any
     }
 
     /// `(T-Destr)` — a CONSTANT member of a tuple-literal right-hand side, read as itself
@@ -12890,6 +12936,9 @@ use a separate collection or add after the loop"
                         *e = Self::nested_member_type(&rhs, i, e);
                     }
                 }
+                if !self.first_pass && self.own_unnamed_members(&mut rhs, &mut rhs_elems) {
+                    rhs_type = Type::Tuple(rhs_elems.clone());
+                }
                 // T1.4: create a temp variable for the RHS tuple, then read elements.
                 let tmp_tp = rhs_type.clone();
                 let tmp = self.vars.work_refs(&tmp_tp, &mut self.lexer);
@@ -13206,11 +13255,26 @@ use a separate collection or add after the loop"
                 }
                 // `@FR-T-Sub` — any other value meets the member's type as a store into a local
                 // or a field does: converted where it converts, refused where it does not.
-                else if !rhs_tp.is_unknown()
-                    && !member.is_unknown()
-                    && !self.convert(&mut rhs, &rhs_tp, member)
-                {
-                    self.validate_convert("assignment", &rhs_tp, member, &rhs_at);
+                // An integer of another width is equal to the member's type and is asked below,
+                // once: a second look refused the fallback of `t.0 = n ?? 0`.  So is the `?` of a
+                // value that may be absent, which the check above reported at the value.
+                else if !rhs_tp.is_unknown() && !member.is_unknown() {
+                    let have = match &rhs_tp {
+                        Type::Optional(inner) if !member.is_optional() => inner.as_ref().clone(),
+                        _ => rhs_tp.clone(),
+                    };
+                    if !have.is_equal(member)
+                        && !self.convert_store(
+                            &mut rhs,
+                            &have,
+                            member,
+                            "the tuple element",
+                            Some(&rhs_at),
+                        )
+                    {
+                        self.validate_convert("assignment", &have, member, &rhs_at);
+                    }
+                    self.implicit_checked_narrow(&mut rhs, &rhs_tp, member);
                 }
             }
             // `@FR-F-ParamTuple` — a by-value tuple PARAMETER carrying text is promoted to an owned

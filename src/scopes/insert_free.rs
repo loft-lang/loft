@@ -476,6 +476,7 @@ impl Scopes<'_> {
                     // gives both arms a `fn`-typed destination to be padded against.
                     let is_fnref_result = answers_a_function(&block.result);
                     let mut hoist_tmp: Option<u16> = None;
+                    let mut handed_up = false;
                     // The text of a `??` temp goes through the caller's buffer though nothing
                     // else is freed here: returned as it stands, nobody frees it (loft#3144).
                     let answers_ncc = is_text_result
@@ -530,21 +531,25 @@ impl Scopes<'_> {
                             self.var_order.push(tmp);
                             // A record branch an arm of which hands up a borrow of a local
                             // freed below is written out per arm, as the tail's is.
-                            match is_heap_ref_result
+                            let sunk = is_heap_ref_result
                                 .then(|| self.sink_borrowing_branch(tmp, o, function, data))
-                                .flatten()
-                            {
-                                Some(mut sunk) => {
-                                    let pending: Vec<&Value> =
-                                        trailing_frees.iter().chain(free.iter()).collect();
-                                    for arm in &mut sunk {
-                                        hand_up_unreleased_locals(
-                                            arm, tmp, &pending, self.d_nr, function, data,
-                                        );
-                                    }
-                                    ls.extend(sunk);
+                                .flatten();
+                            if let Some(mut sunk) = sunk {
+                                let pending: Vec<&Value> =
+                                    trailing_frees.iter().chain(free.iter()).collect();
+                                for arm in &mut sunk {
+                                    handed_up |= hand_up_unreleased_locals(
+                                        arm, tmp, &pending, self.d_nr, function, data,
+                                    );
                                 }
-                                None => ls.push(v_set(tmp, o.clone())),
+                                ls.extend(sunk);
+                            } else {
+                                // (A list's arms hand up the return buffer alone.)
+                                handed_up = matches!(
+                                    block.result.base(),
+                                    Type::Reference(_, _) | Type::Enum(_, true, _)
+                                ) && Self::is_value_branch(o);
+                                ls.push(v_set(tmp, o.clone()));
                             }
                             if is_text_result {
                                 // The copy drained the `??` temp inside the tail; free it
@@ -591,6 +596,11 @@ impl Scopes<'_> {
                             continue;
                         }
                         ret_frees.push(v.clone());
+                    }
+                    // A local an arm hands up may hold what one of these releases: a buffer an arm
+                    // of its own bind was built in.
+                    if handed_up && let Some(tmp) = hoist_tmp {
+                        self.guard_on_returned(&mut ret_frees, tmp, o, function, data);
                     }
                     // @PLN35 sub-class B — a NON-hoistable `&text` (RefVar-text) tail whose `If`
                     // arm ALLOCATES a sibling store: the frees can't run before the return (they
@@ -666,6 +676,7 @@ pub(super) fn expr_ends_in_return(expr: &Value) -> bool {
 /// no free of this exit releases is handed up itself (`tmp = OpRefAlias(x)`): the sweep left it to
 /// the return.  Bound as a plain name, the arm copied it and its store had no owner (loft#3545).  A
 /// local that is, or views, a store the caller keeps or this exit releases is still copied.
+/// Answers whether an arm hands one up.
 fn hand_up_unreleased_locals(
     node: &mut Value,
     tmp: u16,
@@ -673,31 +684,26 @@ fn hand_up_unreleased_locals(
     d_nr: u32,
     function: &Function,
     data: &Data,
-) {
+) -> bool {
+    let each = |n: &mut Value| hand_up_unreleased_locals(n, tmp, pending, d_nr, function, data);
     match node {
-        Value::Span(b) => hand_up_unreleased_locals(&mut b.1, tmp, pending, d_nr, function, data),
+        Value::Span(b) => each(&mut b.1),
         Value::If(_, t, f) => {
-            hand_up_unreleased_locals(t, tmp, pending, d_nr, function, data);
-            hand_up_unreleased_locals(f, tmp, pending, d_nr, function, data);
+            let first = each(t);
+            each(f) || first
         }
-        Value::Block(bl) => {
-            for op in &mut bl.operators {
-                hand_up_unreleased_locals(op, tmp, pending, d_nr, function, data);
-            }
-        }
-        Value::Insert(ops) => {
-            for op in ops {
-                hand_up_unreleased_locals(op, tmp, pending, d_nr, function, data);
-            }
-        }
+        Value::Block(bl) => bl.operators.iter_mut().map(each).filter(|up| *up).count() > 0,
+        Value::Insert(ops) => ops.iter_mut().map(each).filter(|up| *up).count() > 0,
         Value::Set(t, inner) if *t == tmp => {
             if let Value::Var(x) = inner.unspan()
                 && left_to_the_return(*x, pending, d_nr, function, data)
             {
                 **inner = Value::Call(data.def_nr("OpRefAlias"), vec![Value::Var(*x)]);
+                return true;
             }
+            false
         }
-        _ => {}
+        _ => false,
     }
 }
 

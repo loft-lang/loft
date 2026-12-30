@@ -842,30 +842,6 @@ fn is_binds(p: syntax::Syntax, idx: integer?, name: text, want_negated: boolean)
   st.live_vars.contains(name)
 }
 
-// Is the name at token `at` itself what an operator computes with, or an item of a list?  Such a
-// read of a name with no value yet is also told as the unknown variable it is (`@FR-B-Scope`).
-fn operates_on_name_at(p: syntax::Syntax, idx: integer, at: integer) -> boolean {
-  nd = p.nodes[idx]!;
-  operates = match nd {
-    SBin { op } => op == "+" || op == "-" || op == "*" || op == "/" || op == "%",
-    SUnary { op } => op == "-",
-    SVecLit => true,
-    _ => false
-  };
-  for ch in el_length::children_in(p, idx) {
-    if ch < 0 || ch >= len(p.nodes) {
-      continue;
-    }
-    if operates && match p.nodes[ch]! { SName { at: nat } => nat == at, _ => false } {
-      return true;
-    }
-    if operates_on_name_at(p, ch, at) {
-      return true;
-    }
-  }
-  false
-}
-
 fn expr_reads_var_at(cx: el::El, idx: integer, target_nm: text) -> integer {
   if cx.known_names[target_nm] != null {
     return -1;
@@ -1597,9 +1573,6 @@ fn walk_fn_syn_diags(
         self_at = expr_reads_var_at(cx, rhs!, plain_lhs);
         if self_at >= 0 {
           emit_read_in_own_binding(cx, self_at, plain_lhs);
-          if operates_on_name_at(cx.p, rhs!, self_at) {
-            el::diag_error(cx, self_at, "Unknown variable '{plain_lhs}'");
-          }
         }
       }
       allow_amp_rhs = op == "=" && (plain_lhs != "" || !target_is_non_pointer_field(cx.p, b, def, target));
@@ -3947,7 +3920,8 @@ pub fn check_visibility(e: el::El, kind: text, d_nr: integer, f_nr: integer, at:
     e.skip_next_vis = false;
     return false;
   }
-  if e.first_pass || d_nr < 0 {
+  // The link a version of a function starts with names its caller's field: no line of the file does.
+  if e.first_pass || d_nr < 0 || (e.version_links_at >= 0 && at == e.version_links_at) {
     return false;
   }
   vd = visibility_def(e, d_nr);

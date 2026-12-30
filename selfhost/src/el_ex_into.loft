@@ -8,6 +8,7 @@
 // omitted field takes is LOFT.md § constructors; a linked collection group's members are
 // DATABASE.md § Clearing one member.
 use el_ex_base::*;
+use el_ex_append;
 use el_ex_format;
 use el_group;
 use el_vp_census;
@@ -55,6 +56,7 @@ use el_ex_tuple;
 use opt_length;
 use scope_fn;
 use el_ex_slot;
+use opt_vr_disturb;
 
 // `Parser::parse_object`'s in-place arm, a struct literal bound to a local that owns its store:
 // the local nulled and given a record of the struct's store type, each written field set in
@@ -1795,6 +1797,22 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
               found += [fname];
               continue;
             }
+            later = [for lf in fields if lf#index > fi#index { lf }];
+            if el_ex_append::chain_in_field(e, vars, fe!, later) {
+              grown = el_ex_append::chain_built_in_field(e, vars, v, r, d, fname, fe!, inner);
+              if grown == null {
+                return null;
+              }
+              if !e.first_pass && len(vars.lit_place) == 1 {
+                primed_place_check(e, vars, fname, v, mask_field_receiver(grown!, el_ex_base::field_get(e, d, a, r) ?? ir::NdNull));
+              }
+              if group.contains(field_position(e, d, fname)) {
+                bulk += [field_position(e, d, fname)];
+              }
+              list += [ir::NdInsert { items: grown! }];
+              found += [fname];
+              continue;
+            }
             if !(e.p.nodes[fe!] is SVecLit) {
               shared = el_group::given(e, def.known_type, field_position(e, d, fname), [for h in handed_names if found.contains(h) { field_position(e, d, h) }]);
               c = field_vector_copy(e, vars, r, d, fname, inner, fe!, shared);
@@ -1815,6 +1833,10 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             }
             if !e.first_pass && len(vars.lit_place) == 1 {
               primed_place_check(e, vars, fname, v, mask_field_receiver(built!, el_ex_base::field_get(e, d, a, r) ?? ir::NdNull));
+            }
+            // (A part of the literal that came in bulk owes the group the same.)
+            if group.contains(field_position(e, d, fname)) && len([for op in built! if el_group::writes_in_bulk(e, op, el_ex_base::field_get(e, d, a, r) ?? ir::NdNull) { 1 }]) > 0 {
+              bulk += [field_position(e, d, fname)];
             }
             // `handle_field` pushes the literal's build as one value (an insert) — an empty one
             // too, which a build in place in a local splices away.
@@ -2400,7 +2422,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
     // `@FR-Col-Group`: after the whole body, every other member of a bulk-filled vector's group
     // is filled from it.  A second member the literal gives records to has filed them in the
     // vector's views already: those forget them first, and the walk of the vector finds them all.
-    list += el_group::literal_fills(e, r, def.known_type, bulk, handed);
+    list += el_group::literal_fills(e, r, def.known_type, bulk, handed, list);
   }
   // `parse_object`: every field constraint checked once the record is built.
   if !e.first_pass {
@@ -2689,10 +2711,17 @@ fn nearest_root_field_off(e: el::El, place: ir::Node, root: integer) -> integer 
       if len(args) > 0 && (starts_with(nm, "OpGet") || nm == "OpVectorRef" || nm == "OpRefFromChildRec") {
         return nearest_root_field_off(e, args[0]!, root);
       }
-      -1
+      walked_root_field(e, place)
     },
+    NdBlock { block: _ } => walked_root_field(e, place),
     _ => -1
   }
+}
+
+// `nearest_root_field_off` for the part of a place behind a `!` or a `-> &T` call.
+fn walked_root_field(e: el::El, place: ir::Node) -> integer {
+  near = opt_vr_disturb::projection_place(e.b, place).near;
+  if near == opt_vr_disturb::ANY { -1 } else { near }
 }
 
 fn literal_place_read(e: el::El, vars: el_vars::Vars, value: ir::Node, root: integer, place: ir::Node) -> boolean {
@@ -3782,6 +3811,13 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
           return [el::cl(e, "OpSetChildRec", [fk[0]!, rehome_variant_default(at.value[0]!, cown, cfresh), fk[1]!])];
         }
       },
+      NdEnum { ord } => if ord > 0 && !e.first_pass {
+        cued = el_types::struct_enum_def(el_types::base(ft));
+        if cued >= 0 && ord - 1 < len(el::def(e, cued).attributes) {
+          cuvd = el::variant_of(e, cued, el::def(e, cued).attributes[ord - 1]!.name);
+          return [el::cl(e, "OpSetChildRec", [fk[0]!, el_ex_name::unit_variant(e, vars, cued, cuvd).code, fk[1]!])];
+        }
+      },
       NdNull => {},
       _ => {
         if !e.first_pass {
@@ -3875,6 +3911,16 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
             ukt = el::def(e, ued).known_type;
             return [el::cl(e, "OpCopyRecord", [moved, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: ukt }]), ir::NdInt { n: ukt }])];
           }
+        }
+      },
+      // A struct further down in the file still holds the first pass's tag (`NdEnum`) until the
+      // second pass reaches its own declaration: build the unit variant's record here.
+      NdEnum { ord } => if ord > 0 {
+        ued = el_types::struct_enum_def(el_types::base(ft));
+        if ued >= 0 && ord - 1 < len(el::def(e, ued).attributes) {
+          uvd = el::variant_of(e, ued, el::def(e, ued).attributes[ord - 1]!.name);
+          ukt = el::def(e, ued).known_type;
+          return [el::cl(e, "OpCopyRecord", [el_ex_name::unit_variant(e, vars, ued, uvd).code, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: ukt }]), ir::NdInt { n: ukt }])];
         }
       },
       _ => {}

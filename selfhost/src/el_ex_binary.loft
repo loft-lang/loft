@@ -58,6 +58,7 @@ use el_compare;
 use el_ex_tuple;
 use el_ex_call;
 use el_ex_slot;
+use el_ex_deliver;
 
 // The binary-operator site of `Parser::parse_operators` for a builtin comparison or arithmetic:
 // `a > b` resolves as `b < a` and `a >= b` as `b <= a` (the operands swapped, in that order);
@@ -697,7 +698,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     }
     return coalesce_jump(e, vars, x, d);
   }
-  vars.coalesce_is_bind = is_bind_coalesce;
+  vars.coalesce_is_bind = is_bind_coalesce || (e.first_pass && vars.bind_rhs && (coalesce_ends(e, vars.expect_node, l) || coalesce_ends(e, vars.copy_into, l)));
   vars.coalesce_past = el::past_node(e, r);
   cw = el_ex_null::coalesce_with(e, vars, x, d);
   if warned_diag >= 0 && warned_diag < len(e.diags.entries) {
@@ -756,14 +757,14 @@ fn every_tail_is_an_owned_call(e: el::El, n: ir::Node) -> boolean {
 // `owned_record_subject`: does the subject `n` answer a record this frame makes on every path — a
 // call's on every tail, or a branch with a literal of its own as an arm?  Without the literal, the
 // holder viewed two stores and each was released again beside it (loft#3177, `@FR-O-Complete`).
-fn owned_subject(e: el::El, n: ir::Node) -> boolean {
-  every_tail_is_an_owned_call(e, n) || branch_mints_on_every_arm(e, n)
+fn owned_subject(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  every_tail_is_an_owned_call(e, n) || branch_mints_on_every_arm(e, vars, n)
 }
 
-fn branch_mints_on_every_arm(e: el::El, n: ir::Node) -> boolean {
+fn branch_mints_on_every_arm(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdIf { cond: _, t, f } => arm_mints(e, t) && arm_mints(e, f),
-    NdBlock { block } => block[0].name != "ncc" && len(block[0].operators) > 0 && branch_mints_on_every_arm(e, block[0].operators[-1]!),
+    NdIf { cond: _, t, f } => arm_mints(e, vars, t) && arm_mints(e, vars, f),
+    NdBlock { block } => block[0].name != "ncc" && len(block[0].operators) > 0 && branch_mints_on_every_arm(e, vars, block[0].operators[-1]!),
     _ => false
   }
 }
@@ -782,13 +783,20 @@ pub fn is_never_absent(n: ir::Node) -> boolean {
 // Does the arm `n` of a branch hand on a store this frame mints — a literal, an owned call, or a
 // branch of them — or none at all (`null`)?  Anything else answers no: a local or a place is not
 // minted.
-fn arm_mints(e: el::El, n: ir::Node) -> boolean {
+fn arm_mints(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdIf { cond: _, t, f } => arm_mints(e, t) && arm_mints(e, f),
+    NdIf { cond: _, t, f } => arm_mints(e, vars, t) && arm_mints(e, vars, f),
     NdBlock { block } => {
       bn = block[0].name;
-      bn == "Object" || bn == "EnumUnitLit" || (bn != "ncc" && len(block[0].operators) > 0 && arm_mints(e, block[0].operators[-1]!))
+      bn == "Object" || bn == "EnumUnitLit" || (bn != "ncc" && len(block[0].operators) > 0 && arm_mints(e, vars, block[0].operators[-1]!))
     },
+    // A call which may hand back its argument, held in a temp and copied out (`lift_borrowing_call`).
+    NdInsert { items } => if len(items) > 0 {
+      match el_ir::unspan(items[0]!) {
+        NdSet { var: h, inner: held } => el_vars::name_of(vars, h).starts_with("___arm_call") && every_tail_is_an_owned_call(e, held),
+        _ => false
+      }
+    } else { false },
     NdNull => true,
     NdEnum { ord: _, tp: _ } => true,
     NdCall { def_nr } => el::def(e, def_nr).name == "OpNullRefSentinel" || every_tail_is_an_owned_call(e, n),
@@ -805,7 +813,7 @@ fn default_is_owned(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
     NdNull => true,
     NdEnum { ord: _, tp: _ } => true,
     // `null` at a record's place is the sentinel's call (`f() ?? null`).
-    NdCall { def_nr } => el::def(e, def_nr).name == "OpNullRefSentinel" || owned_subject(e, n),
+    NdCall { def_nr } => el::def(e, def_nr).name == "OpNullRefSentinel" || owned_subject(e, vars, n),
     NdBlock { block } => {
       bn = block[0].name;
       if bn == "Object" || bn == "EnumUnitLit" || bn == "join-arm-owner" {
@@ -828,9 +836,41 @@ fn default_is_owned(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
           _ => false
         };
       }
-      owned_subject(e, n)
+      owned_subject(e, vars, n)
     },
-    _ => owned_subject(e, n)
+    _ => owned_subject(e, vars, n)
+  }
+}
+
+// Does an arm of the branch `n` end in a `??` whose left side is `l`?
+fn arm_ends_in_coalesce(e: el::El, n: integer, l: integer) -> boolean {
+  if n < 0 {
+    return false;
+  }
+  match e.p.nodes[n] {
+    SIf { then, other } => coalesce_ends(e, then, l) || coalesce_ends(e, other ?? -1, l),
+    SMatch { arms } => {
+      for a in arms {
+        if match e.p.nodes[a] { SArm { body } => coalesce_ends(e, body ?? -1, l), _ => false } {
+          return true;
+        }
+      }
+      false
+    },
+    SParen { e: inner } => arm_ends_in_coalesce(e, inner ?? -1, l),
+    _ => false
+  }
+}
+
+fn coalesce_ends(e: el::El, n: integer, l: integer) -> boolean {
+  if n < 0 {
+    return false;
+  }
+  match e.p.nodes[n] {
+    SBin { op, l: left } => op == "??" && left == l,
+    SBlock => coalesce_ends(e, el_ex_deliver::tail_syntax(e, n), l),
+    SParen { e: inner } => coalesce_ends(e, inner ?? -1, l),
+    _ => arm_ends_in_coalesce(e, n, l)
   }
 }
 
@@ -846,7 +886,8 @@ fn owned_join_ahead(e: el::El, vars: el_vars::Vars, held: integer, d: Ex, tp: ir
     _ => default_is_owned(e, vars, d.code)
   };
   el_vars::set_owned_join(vars, held, fresh);
-  // (No bind takes it: a tail or a `return` names the holder itself, by the join's own type.)
+  // (No bind takes it: a tail or a `return` names the holder itself, by the join's own type.  A
+  // bind takes what an arm of its `if` hands it too, `arm_join_temps`.)
   if !vars.coalesce_is_bind {
     return ir::NdNull;
   }
@@ -859,7 +900,7 @@ fn owned_join_ahead(e: el::El, vars: el_vars::Vars, held: integer, d: Ex, tp: ir
 // other subject, a projection included, stays the view it is (`@FR-B-View`) and is never freed
 // here (the finished value-block-borrow-cleanup plan, cluster IV).
 fn holder_free(e: el::El, vars: el_vars::Vars, held: integer, subject: ir::Node) {
-  if owned_subject(e, subject) {
+  if owned_subject(e, vars, subject) {
     vars.vars[held].skip_free = false;
     el_vars::register_work_ref(vars, held);
   } else {
@@ -896,7 +937,7 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   }
   // A record a loft function answers is a fresh one the holder owns: the result views the
   // holder (`owned_record_subject`).
-  owned = owned_subject(e, x.code);
+  owned = owned_subject(e, vars, x.code);
   // A call default answers a record in its own buffer; beside a held subject that arm owns it
   // (`join-arm-owner`: the buffer bound to the call, then answered) — the join is a borrow of
   // the subject, so a default left without an owner would leak its store on the absent path
@@ -1099,7 +1140,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     pdc = el_ex_if::own_join_arm(e, vars, d.code, pt);
     return ex(el_ir::v_block(spre + [el_ir::v_set(ph, read), el_ir::v_if(el::cl(e, "OpNot", [absent]), hv, pdc)], pt, "ncc"), pt);
   }
-  owned = owned_subject(e, x.code);
+  owned = owned_subject(e, vars, x.code);
   // The holder borrows what the subject's arguments lend it, not the call's own buffer: a tail
   // holding such a view is copied into the return buffer, never renamed onto it.
   shr = match el_ir::unspan(x.code) { NdCall { args: sha } => hidden_ref_arg(vars, sha), _ => -1 };

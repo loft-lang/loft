@@ -1679,6 +1679,11 @@ impl Parser {
                     };
                     self.refuse_binder_link(*v, &how, &here);
                 }
+                if matches!(expected.base(), Type::RefVar(inner) if crate::data::is_collection(inner.base()))
+                    && !param_consts.is(i)
+                {
+                    self.hand_over_link(&mut converted[i]);
+                }
                 self.convert_fn_value_arg(
                     &mut converted[i],
                     &types[i],

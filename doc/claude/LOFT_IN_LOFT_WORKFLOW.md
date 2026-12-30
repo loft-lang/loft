@@ -317,7 +317,10 @@ check starts may take 8 GiB of address space (`LOFT_CHECK_MEMORY=<GiB>`, 0 for n
 
 A run of over a minute says every minute how many programs it has checked and which have been running
 for a minute or more, and prints a program that is not right when it finds it.  `--budget SECONDS`
-ends a run with the verdicts it has and prints `NOT REACHED` for the others, which is a failure.  The CI
+ends a run with the verdicts it has and prints `NOT REACHED` for the others, which is a failure.  Such a run
+takes the ordinary programs first and the compiler's own tests (`selfhost/`) after them, and its end
+counts the two apart.  A program over a minute is named with its time (`TIME`), the slowest first, and
+under a `FAIL` stand the first lines each half, and the Rust loft, said about the failure.  The CI
 jobs give it five minutes less than their own limit, past which GitHub stops a job without a result.
 The table of `--timings-tsv` grows while the run goes on.
 

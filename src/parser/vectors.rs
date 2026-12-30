@@ -138,6 +138,8 @@ pub(crate) enum PlaceStep {
     ElemConst(i32),
     ElemVar(u16),
     Capture(i32),
+    /// A member of a tuple local.
+    Member(u16),
 }
 
 /// Where a nested `fn`'s parameter list opens, as [`Parser::nested_fns`] keys it.
@@ -307,7 +309,21 @@ impl Parser {
         let mut ops = snapshot.unwrap_or_default();
         // The field's clear goes after the snapshot (`build_snapshot_len`): it leads the
         // first operand's own snapshot, if that literal took one.
-        self.build_snapshot_len += ops.len();
+        let lead = self.build_snapshot_len.min(elms.len());
+        // An operand that reads the field under another name (`x[0]!.w`, `x[i].w`, a loop
+        // variable over `x`) is no read a rename finds: it is copied ahead of the clear.
+        let mut copies = Vec::new();
+        if !self.first_pass && !crate::keys::guarded_holder_unnamed() {
+            for val in &mut vals {
+                if self.reads_destination_by_another_name(dest, &tp.content(), &[&*val]) {
+                    let copy = self.vector_copy_of(tp, val, &Value::Int(rec_tp), &mut copies);
+                    *val = Value::Var(copy);
+                }
+            }
+        }
+        self.build_snapshot_len += ops.len() + copies.len();
+        ops.extend(elms.drain(..lead));
+        ops.append(&mut copies);
         ops.append(elms);
         for ((_, part_tp), val) in parts.iter().zip(&vals) {
             self.refuse_mixed_elements(tp, part_tp);
@@ -333,13 +349,20 @@ impl Parser {
         let Value::Block(bl) = code.unspan_mut() else {
             return None;
         };
-        let Some(Value::Set(acc, place)) = bl.operators.first().map(Value::unspan) else {
+        let Some(Value::Var(acc)) = bl.operators.last().map(Value::unspan) else {
             return None;
         };
-        let (acc, root) = (*acc, extract_nested_tuple_lhs(place)?.root);
-        if !matches!(bl.operators.last().map(Value::unspan), Some(Value::Var(v)) if *v == acc) {
-            return None;
-        }
+        let acc = *acc;
+        // The bind stands behind what the literal's own items read of the member.
+        let (bind, place) =
+            bl.operators
+                .iter()
+                .enumerate()
+                .find_map(|(at, o)| match o.unspan() {
+                    Value::Set(w, place) if *w == acc => Some((at, place)),
+                    _ => None,
+                })?;
+        let root = extract_nested_tuple_lhs(place)?.root;
         let rec = Value::Int(rec_tp);
         let (mut before, mut after) = (Vec::new(), Vec::new());
         for (val, part_tp) in parts {
@@ -353,7 +376,8 @@ impl Parser {
         }
         let end = bl.operators.len() - 1;
         bl.operators.splice(end..end, after);
-        bl.operators.splice(1..1, before);
+        let first = bind + 1;
+        bl.operators.splice(first..first, before);
         Some(tp.clone())
     }
 
@@ -7627,6 +7651,33 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 path.push(Some(PlaceStep::Capture(*off)));
                 Some((root, path))
             }
+            // The holder read behind a test names the holder: a variant's record behind its tag
+            // (`s.es`, `s` an enum), a present optional record.
+            Value::If(_, t, f) if !crate::keys::guarded_holder_unnamed() => {
+                let absent = |v: &Value| {
+                    matches!(v.unspan(), Value::Call(d, args)
+                        if args.is_empty() && self.data.def(*d).name() == "OpNullRefSentinel")
+                };
+                match (absent(t), absent(f)) {
+                    (false, true) => self.loose_place(t),
+                    (true, false) => self.loose_place(f),
+                    _ => None,
+                }
+            }
+            // A tuple member at any depth: `t.0`, or `t.0.1` read through a work variable.
+            place
+                if !crate::keys::guarded_holder_unnamed()
+                    && let Some(member) =
+                        crate::parser::expressions::extract_nested_tuple_lhs(place) =>
+            {
+                let mut path: Vec<Option<PlaceStep>> = member
+                    .chain
+                    .iter()
+                    .map(|(_, i)| Some(PlaceStep::Member(*i)))
+                    .collect();
+                path.push(Some(PlaceStep::Member(member.leaf_idx)));
+                Some((member.root, path))
+            }
             _ => None,
         }
     }
@@ -7696,8 +7747,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             (Some(PlaceStep::Field(x)), Some(PlaceStep::Field(y)))
             | (Some(PlaceStep::Capture(x)), Some(PlaceStep::Capture(y)))
             | (Some(PlaceStep::ElemConst(x)), Some(PlaceStep::ElemConst(y))) => x == y,
-            (Some(PlaceStep::Field(_) | PlaceStep::Capture(_)), _)
-            | (_, Some(PlaceStep::Field(_) | PlaceStep::Capture(_))) => false,
+            (Some(PlaceStep::Member(x)), Some(PlaceStep::Member(y))) => x == y,
+            (Some(PlaceStep::Field(_) | PlaceStep::Capture(_) | PlaceStep::Member(_)), _)
+            | (_, Some(PlaceStep::Field(_) | PlaceStep::Capture(_) | PlaceStep::Member(_))) => {
+                false
+            }
             // Two element steps, at least one by a variable or an unnamed index.
             _ => true,
         };
@@ -8277,11 +8331,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 if !Self::mentions_var(part, vec) {
                     continue;
                 }
-                let tmp = self.create_unique("build_val", in_t);
+                let (held, part) = Self::repeat_count(part);
+                let tmp_tp = if held { &crate::data::I32 } else { in_t };
+                let tmp = self.create_unique("build_val", tmp_tp);
                 self.vars.defined(tmp);
                 temps.push(crate::data::v_set(
                     tmp,
-                    std::mem::replace(*part, Value::Var(tmp)),
+                    std::mem::replace(part, Value::Var(tmp)),
                 ));
             }
             if !temps.is_empty() {
@@ -8392,6 +8448,20 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         .unwrap_or_default()
     }
 
+    /// A part of a literal as the value a temp may hold ahead of the build, and whether it is the
+    /// COUNT of a repeat: `[x; n]` carries `n` as a `Return` node behind `x`, a mark for the
+    /// build and no statement, so only what it holds is taken out of it.
+    fn repeat_count(part: &mut Value) -> (bool, &mut Value) {
+        if !matches!(part.unspan(), Value::Return(_)) || crate::keys::repeat_count_is_a_statement()
+        {
+            return (false, part);
+        }
+        match part.unspan_mut() {
+            Value::Return(count) => (true, count),
+            other => (false, other),
+        }
+    }
+
     /// `(E-Asgn-Compound)` for a literal: evaluate each non-constant part into a temp, in
     /// source order, and hand back the ops that do it — to run before the build writes the
     /// destination.  A SCALAR or TEXT part is held by value; a record part only when it is a
@@ -8418,15 +8488,23 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         };
         let mut temps: Vec<Value> = Vec::new();
         for part in parts.iter_mut() {
+            let (is_count, part) = Self::repeat_count(part);
             if constant(part) {
                 continue;
             }
-            if scalar_elem {
+            if is_count {
+                let tmp = self.vars.work_refs(&crate::data::I32, &mut self.lexer);
+                self.change_var_type(tmp, &crate::data::I32);
+                temps.push(crate::data::v_set(
+                    tmp,
+                    std::mem::replace(part, Value::Var(tmp)),
+                ));
+            } else if scalar_elem {
                 let tmp = self.vars.work_refs(in_t, &mut self.lexer);
                 self.change_var_type(tmp, in_t);
                 temps.push(crate::data::v_set(
                     tmp,
-                    std::mem::replace(*part, Value::Var(tmp)),
+                    std::mem::replace(part, Value::Var(tmp)),
                 ));
             } else if matches!(part.unspan(), Value::Call(_, _)) {
                 let tp = match (in_t.base(), self.call_retbuf(part)) {
@@ -8438,7 +8516,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 let tmp = self.vars.work_refs_p2(&tp, &mut self.lexer);
                 temps.push(crate::data::v_set(
                     tmp,
-                    std::mem::replace(*part, Value::Var(tmp)),
+                    std::mem::replace(part, Value::Var(tmp)),
                 ));
             }
         }

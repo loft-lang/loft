@@ -43,8 +43,11 @@ impl Parser {
     /// order Phase A reads, and before the store-text instances clone their function's final
     /// signature.  Idempotent: a promoted local is an argument and never a candidate again,
     /// and a call already carrying its buffers is left alone.
+    ///
+    /// None in a program that is edited while it runs: a saved body that builds one list more
+    /// would take a frame its call sites do not make, and be refused as another signature.
     pub(crate) fn promote_work_buffers(&mut self) {
-        if !crate::keys::work_buffer_enabled() {
+        if !crate::keys::work_buffer_enabled() || super::dispatch::open_world() {
             return;
         }
         let addr_taken = address_taken_defs(&self.data);
@@ -428,16 +431,7 @@ impl Parser {
             }
             match admit(&code, &self.vars, &self.data, &ops, v, db) {
                 Ok(()) => {
-                    let Some((v, db)) = self.move_after_arguments(&mut code, v, db) else {
-                        if trace {
-                            eprintln!(
-                                "[work-buffer] fn={} local={} keeps its store: numbered before an argument, and the swap cannot be made",
-                                self.data.def(d).name(),
-                                self.vars.name(v)
-                            );
-                        }
-                        continue;
-                    };
+                    let v = self.past_arguments(&mut code, v);
                     self.promote_one(&mut code, v, db, &ops);
                     crate::rewrite_census::fired("R-WorkBuffer", 1);
                     promoted += 1;
@@ -518,54 +512,10 @@ impl Parser {
         Some(db)
     }
 
-    /// `check_argument_geometry`: argument slots are laid out in variable order and a call
-    /// site pushes attribute order, so the new last attribute needs the last argument
-    /// number.  A local numbered before an argument — the NRVO result local is numbered
-    /// where its tail stood, after the scratch declared above it — takes the table's last
-    /// number and the variable there takes its old one, the dance `av_renumber_retbuf` does
-    /// for a promoted text return: the IR, every type's frame deps and the table's own
-    /// index-keyed sets move together.  Answers the local's and its backing's new numbers;
-    /// `None` when the last variable is itself an argument, whose order the swap would move.
-    fn move_after_arguments(&mut self, code: &mut Value, v: u16, db: u16) -> Option<(u16, u16)> {
-        if !self.vars.arguments().iter().any(|&a| a > v) {
-            return Some((v, db));
-        }
-        if crate::keys::renumber_vars_enabled() {
-            return Some((self.past_arguments(code, v), db));
-        }
-        let last = self.vars.count() - 1;
-        if last == v || self.vars.is_argument(last) {
-            return None;
-        }
-        // The return type is declared in ATTRIBUTE space, and a text-returning function's
-        // body block carries it (`text[0]`: the promoted return buffer).  The swap renumbers
-        // frame numbers, and here those are not the attribute's — the buffer is attribute 0
-        // and a frame number after the locals — so it would rewrite the attribute list.
-        if !self.data.def(self.context).returned.depend().is_empty() {
-            return None;
-        }
-        if crate::keys::trace_work_buffer() {
-            eprintln!(
-                "[work-buffer] fn={} local={} ({v}) takes the number of `{}` ({last})",
-                self.data.def(self.context).name(),
-                self.vars.name(v),
-                self.vars.name(last)
-            );
-        }
-        let tmp = self.vars.count();
-        Self::renumber_frame_var(code, last, tmp);
-        Self::renumber_frame_var(code, v, last);
-        Self::renumber_frame_var(code, tmp, v);
-        self.vars.renumber_frame_in_types(last, tmp);
-        self.vars.renumber_frame_in_types(v, last);
-        self.vars.renumber_frame_in_types(tmp, v);
-        self.vars.swap_variables(v, last);
-        Some((last, if db == last { v } else { db }))
-    }
-
     /// Give local `v`, which becomes an argument next, a number above every argument's, and
     /// answer it: the one it has where that is above them, else a new one at the end of the
-    /// table.  Attribute order is argument-number order (`check_argument_geometry`), and which
+    /// table.  A record local that became the return buffer is numbered where it is declared, after
+    /// the scratch above it.  Attribute order is argument-number order (`check_argument_geometry`), and which
     /// of a function's locals pass 1 numbered before an argument follows what the build had
     /// declared by then, so no answer may hang on it (`@FR-F-Order`, @PLN253).
     ///

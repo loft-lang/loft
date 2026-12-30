@@ -219,7 +219,19 @@ fn named(b: ir::Bundle, tp: integer) -> text {
       return b.data.definitions[d.instance_of]!.name;
     }
   }
-  b.types[tp]!.name
+  // (`src1::` tells a program's own type from a library's of its name, and no program writes it.)
+  name = b.types[tp]!.name;
+  at = name.find("::") ?? -1;
+  if at > 3 && name.starts_with("src") && name[3..at] as integer? != null { return name[at + 2..name.size()]; }
+  name
+}
+
+// Has a file declared a type of the name of the standard library's `name`?
+fn taken(b: ir::Bundle, name: text) -> boolean {
+  for d in b.data.definitions {
+    if d.name == name && d.source != 0 && (d.def_type == DT_STRUCT || d.def_type == DT_ENUM || d.def_type == DT_TYPE) { return true; }
+  }
+  false
 }
 
 // ── Types ──
@@ -232,7 +244,7 @@ fn def_name(b: ir::Bundle, n: integer, from: integer) -> text {
   shared = own.def_type == DT_VARIANT && own.parent >= 0 && len([for o in b.data.definitions if o.def_type == DT_VARIANT && o.name == own.name { 1 }]) > 1;
   d = if shared { b.data.definitions[own.parent]! } else { own };
   base = if d.instance_of >= 0 { b.data.definitions[d.instance_of]! } else { d };
-  lead = "";
+  lead = if base.source == 0 && taken(b, base.name) { "std::" } else { "" };
   if base.source != 0 && base.source != from {
     for u in b.data.use_names {
       if u.source == base.source && lead == "" {
@@ -268,7 +280,9 @@ fn integer_source(b: ir::Bundle, s: ir::IntegerSpec, from: integer) -> text {
   "integer limit({s.min}, {s.max}){sized}"
 }
 
+const DT_ENUM = 3;
 const DT_VARIANT = 4;
+const DT_STRUCT = 5;
 const DT_TYPE = 7;
 
 fn sort_keys(keys: const vector<ir::SortKey>) -> text {

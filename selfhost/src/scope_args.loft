@@ -1048,13 +1048,20 @@ pub fn is_null_init_preamble(ops: vector<ir::Node>, f: ir::Function) -> boolean 
   if k < 2 {
     return false;
   }
+  owns = false;
   for op in ops[0..k - 1] {
     match op {
-      NdSet { var, inner } => if !(inner is NdNull) || !is_heap_owned(scope_fn::tp(f, var)) { return false; },
+      NdSet { var, inner } => {
+        blank = inner is NdNull || match inner { NdText { s } => s == "", _ => false };
+        if !blank {
+          return false;
+        }
+        owns = owns || (inner is NdNull && is_heap_owned(scope_fn::tp(f, var)));
+      },
       _ => { return false; }
     }
   }
-  true
+  owns
 }
 
 // The guarded mint `Parser::null_local_slot` emits for
@@ -1170,6 +1177,17 @@ fn copy_record_moves_source(b: ir::Bundle, args: vector<ir::Node>, f: ir::Functi
     }
   }
   len(args) > 1 && (scope_join_rewrite::copy_hands_off(b, args[1]!, f) || scope_join_rewrite::appends_to_element(b, args[1]!, f))
+}
+
+// Is `dest` a list of droppables held as an element (`[g(1), g(5)]`, loft#3554)?  The outer list releases
+// what a lifted call's answer hands it there.  A list a local names is the collector's own question,
+// which settles it by the local's buffer.  `LOFT_NO_OWNED_LIST=1` answers no.
+fn is_list_element(b: ir::Bundle, dest: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(dest) {
+    NdVar { n: v } => env_variable("LOFT_NO_OWNED_LIST") == null && scope_fn::fn_label(f, v).starts_with("_elm_")
+      && scope_fn::base(scope_fn::tp(f, v)) is TyVector && type_hooks::owns_droppable(b, scope_fn::tp(f, v)),
+    _ => false
+  }
 }
 
 // Record the drop and free transfers on lift temp `tmp`
@@ -2332,7 +2350,7 @@ fn hoist_insert(s: scope_scan::Scopes, b: ir::Bundle, items: vector<ir::Node>, f
   if is_a56 {
     for op in items[0..k - 1] {
       match op {
-        NdSet { var } => {
+        NdSet { var, inner } => if inner is NdNull && is_heap_owned(scope_fn::tp(f, var)) {
           scope_scan::set_scope_of(s, var, s.scope);
           mark_lift_handoff(s, var, arg_idx, copied_arg, moved_arg);
         },
@@ -2383,7 +2401,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
   moved_arg = moved_source_arg(b, outer_call, args);
   // The argument whose elements the call takes over: a copied record's, or the collection a whole
   // append or replace reads (`v += a(1)`, `H { v: a(1) }`, loft#2984).  -1 for none.
-  copied_arg = if outer_call >= 0 && outer_call == s.ops.copy_record && copy_record_moves_source(b, args, f) {
+  copied_arg = if outer_call >= 0 && outer_call == s.ops.copy_record && (copy_record_moves_source(b, args, f) || (len(args) > 1 && is_list_element(b, args[1]!, f))) {
     0
   } else if outer_call >= 0 && (def_name(b, outer_call) == "OpAppendVector" || def_name(b, outer_call) == "OpReplaceVector") {
     1

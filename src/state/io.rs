@@ -2020,6 +2020,10 @@ impl State {
         if extra == 0 {
             return; // the template alone already IS the answer
         }
+        if self.database.is_linked(ctp) {
+            self.database.repeat_linked(&data, ctp, length, extra);
+            return;
+        }
         vector::vector_append(&data, size, &mut self.database.allocations);
         self.database.vector_set_size(&data, extra, size);
         // Re-read the backing record AFTER the resize: growing the vector can move it,

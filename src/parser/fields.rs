@@ -1438,6 +1438,13 @@ impl Parser {
         self.lexer.token(")");
     }
 
+    /// May the variant tag of the value `recv` be asked beside its field — is it read twice without
+    /// an effect?  A place is, and so is a tuple member at any depth.
+    fn tag_may_be_asked(&self, recv: &Value) -> bool {
+        recv.is_place_read(&self.data)
+            || crate::parser::expressions::extract_nested_tuple_lhs(recv).is_some()
+    }
+
     /// loft#980 — a struct-enum field access that only SOME variants answer.
     ///
     /// `c.field` resolves at COMPILE time to the first variant declaring the name, and
@@ -1596,7 +1603,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         {
             return recv;
         }
-        let guarded = recv.is_place_read(&self.data);
+        let guarded = self.tag_may_be_asked(&recv);
         self.warn_unchecked_variant_field(enum_d, field, &owning, total, &recv, guarded);
         if !guarded {
             return recv;
@@ -1686,7 +1693,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             let a = self.data.attr(v, field);
             return Some(self.get_field(v, a, place.clone()));
         }
-        if !place.is_place_read(&self.data) {
+        if !self.tag_may_be_asked(place) {
             let display = self.data.def(enum_d).original_name().clone();
             diagnostic!(
                 self.lexer,
@@ -1848,6 +1855,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             if tps.len() != 1 || !self.convert(&mut cd, &tps[0], &crate::data::I32) {
                 diagnostic!(self.lexer, Level::Error, "Invalid index in remove");
             }
+            let place = code.clone();
             let opened = self.open_checked(code, vec_tp, std::slice::from_ref(&cd));
             let elem = self.cl("OpVectorRef", &[code.clone(), cd.clone()]);
             // Typed as the element PLACE resolves — deps included — so the temporary that
@@ -1869,36 +1877,51 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 })
             {
                 let ops = [opened, ops].concat();
-                *code = v_block(ops, Type::Boolean, "group_elem_remove");
-            } else if !self.first_pass
-                && self.data.type_holds_generator(&elem_tp)
+                let grouped = v_block(ops, Type::Boolean, "group_elem_remove");
+                let index = cd.clone();
+                *code = self.grouped_or_alone(
+                    &place,
+                    &[index],
+                    grouped,
+                    |p| p.remove_at(&place, cd, e_tp, &elem_tp),
+                    &Type::Boolean,
+                );
+            } else {
+                *code = self.remove_at(code, cd, e_tp, &elem_tp);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The removal of element `index` from `list`, whose storage holds elements of type `e_tp`.
+    fn remove_at(&mut self, list: &Value, cd: Value, e_tp: i32, elem_tp: &Type) -> Value {
+        if !self.first_pass
+                && self.data.type_holds_generator(elem_tp)
                 && let at = self.create_unique("rm_at", &self.count_type())
                 // The element read `v[i]` makes: a linked record through its pointer, an
                 // inline one — a handle included — at its stride.  The index is bound once:
                 // the element's release and its removal both read it.
                 && let elem = if self.database.is_linked(e_tp as u16) {
-                    self.cl("OpVectorRef", &[code.clone(), Value::Var(at)])
+                    self.cl("OpVectorRef", &[list.clone(), Value::Var(at)])
                 } else {
                     let size = i32::from(self.database.size(e_tp as u16));
-                    self.cl("OpGetVector", &[code.clone(), Value::Int(size), Value::Var(at)])
+                    self.cl("OpGetVector", &[list.clone(), Value::Int(size), Value::Var(at)])
                 }
-                && let Some(release) = self.element_frame_release(&elem_tp, &elem)
-            {
-                let remove = self.cl(
-                    "OpRemoveVector",
-                    &[code.clone(), Value::Int(e_tp), Value::Var(at)],
-                );
-                *code = v_block(
-                    vec![v_set(at, cd), release, remove],
-                    Type::Boolean,
-                    "frame_remove",
-                );
-            } else {
-                *code = self.cl("OpRemoveVector", &[code.clone(), Value::Int(e_tp), cd]);
-            }
-            true
+                && let Some(release) = self.element_frame_release(elem_tp, &elem)
+        {
+            let remove = self.cl(
+                "OpRemoveVector",
+                &[list.clone(), Value::Int(e_tp), Value::Var(at)],
+            );
+            v_block(
+                vec![v_set(at, cd), release, remove],
+                Type::Boolean,
+                "frame_remove",
+            )
         } else {
-            false
+            self.cl("OpRemoveVector", &[list.clone(), Value::Int(e_tp), cd])
         }
     }
 

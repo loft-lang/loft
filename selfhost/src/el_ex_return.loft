@@ -689,7 +689,8 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       }
       ncr_ret_p1 = e.first_pass && !(result is TyOptional) && match e.p.nodes[x!] { SPostfix { op: rpop } => rpop == "!", _ => false };
       ncr_ret_p2 = !e.first_pass && !(result is TyOptional) && match el_ir::unspan(v.code) {
-        NdBlock { block: rnb } => rnb[0].name == "ncr" && el_ex_deliver::deliverable_arms(e, vars, v.code),
+        // (A lambda's list in a store of its own runs into `__fwd` at the body's end, `lambda_exits`.)
+        NdBlock { block: rnb } => rnb[0].name == "ncr" && !(starts_with(el::def(e, e.context).name, "n___lambda") && el_ex_base::answers_apart(e, vars, v.code)) && el_ex_deliver::deliverable_arms(e, vars, v.code),
         _ => false
       };
       arm_ret_p1 = (e.first_pass && (e.p.nodes[x!] is SIf || e.p.nodes[x!] is SMatch) && el_ex_deliver::syntax_deliverable_arms(e, vars, x!)) || ncr_ret_p1;
@@ -804,7 +805,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
           froot = if held_root >= 0 { held_root } else if vroot >= 0 { vroot } else { el_ex_base::param_root(e, vars, v.code) };
           // (A constant — loft#2585's option 1, loft30-gate c56adea85 — is copied as a
           // parameter's field is: the caller gets its own store.)
-          fcall_root = len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdCall { def_nr: rcd0 } => starts_with(el::def(e, rcd0).name, "n_") || starts_with(el::def(e, rcd0).name, "t_"), _ => el_ex_base::held_discharge(rfa[0]!) };
+          fcall_root = len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdCall { def_nr: rcd0 } => starts_with(el::def(e, rcd0).name, "n_") || starts_with(el::def(e, rcd0).name, "t_"), _ => el_ex_base::held_discharge(rfa[0]!) || held_root >= 0 };
           // (`return wrapg().inner.es`: a list of the record copied out of the call's answer, an `inline ref copy`.)
           fcopied = rfn == "OpGetField" && len(rfa) > 0 && match el_ir::unspan(rfa[0]!) { NdBlock { block: ircb } => ircb[0].name == "inline ref copy", NdCall { def_nr: ird } => e.first_pass && el::def(e, ird).name == "OpGetField" && arm_projects_call(e, rfa[0]!), _ => false };
           if (rfn == "OpGetField" && ((froot >= 0 && !hidden_param(e, vars, froot)) || fcall_root || fcopied)) || rfn == "OpConstRef" {
@@ -992,13 +993,14 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     }
     // (A call answering a store of its own — a bodiless native, `parse`, a call through a function value — is returned as it
     // stands: the body's exit walk copies it into the buffer, `mid_deliver`.)
-    if el_types::base(result) is TyVector && (el_ex_base::answers_beside_buffer(e, vars, v.code) || el_ex_base::calls(e, v.code, "OpCoroutineNext")) {
+    if el_types::base(result) is TyVector && (el_ex_base::answers_beside_buffer(e, vars, v.code) || (starts_with(el::def(e, e.context).name, "n___lambda") && el_ex_base::answers_apart(e, vars, v.code)) || el_ex_base::calls(e, v.code, "OpCoroutineNext")) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     // (A captured list, or a place in one, belongs to the frame that built the closure: it is
     // copied into the buffer, as a tail reading it is, `@FR-F-Ret`.  So is a member of a call's
-    // answer, `return mk(k).ys`, whose record this frame frees.)
-    if el_types::base(result) is TyVector && (el_ex_deliver_exit::closure_rooted(e, v.code) || (result is TyOptional && el_ex_slot::slot_call_def(e, v.code) >= 0)) {
+    // answer, `return mk(k).ys`, whose record this frame frees, and what a block answers.)
+    from_block = e.p.nodes[unparen(e, x!)] is SBlock && match el_ir::unspan(v.code) { NdBlock => true, _ => false };
+    if el_types::base(result) is TyVector && (from_block || el_ex_deliver_exit::closure_rooted(e, v.code) || (result is TyOptional && el_ex_slot::slot_call_def(e, v.code) >= 0)) {
       cbuf = vector_buffer(e, vars);
       crow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
       if cbuf >= 0 && crow >= 0 {
@@ -1647,12 +1649,21 @@ pub fn record_return(e: el::El, vars: el_vars::Vars, v: Ex, result: ir::TypeT) -
   // (`RetPromotion::Bind`, `materialize_view_arms`).  The first pass only binds the buffer: its
   // arms are not all built yet.
   if branch_value(x) && buf >= 0 && el_vars::name_of(vars, buf) == "__retbuf" && el_types::struct_enum_def(result) >= 0 && first_arm_local(vars, x) >= 0 {
-    copied = if e.first_pass { if owned_arms(e, vars, x) { v.code } else { null } } else { enum_arms_into(e, vars, v.code, buf, result) };
+    lends = answers_a_param(e, vars, x);
+    copied = if e.first_pass { if lends || owned_arms(e, vars, x) { v.code } else { null } } else { enum_arms_into(e, vars, v.code, buf, result) };
+    // (Beside an arm that hands back a parameter: that arm is copied as it stands, and the
+    // result names the parameter too, `MergeAttr`.)
+    if copied == null && lends {
+      copied = el_ex_copy::copy_arms(e, vars, v.code, buf, heap_def(result), el_types::with_deps(el_types::without_deps(el_types::base(result)), [buf]));
+    }
     if copied != null {
       el_trace::retpromo(e, vars, first_arm_local(vars, x), "Bind");
       ea = attr_nr(el::def(e, d), "__retbuf");
       if ea >= 0 {
         borrow_attrs(e, [ea]);
+      }
+      if lends {
+        borrow_attrs(e, [for lp in el_ex_deliver::arm_params(x, []) if vars.vars[lp]!.argument && !hidden_param(e, vars, lp) { attr_nr(el::def(e, d), el_vars::name_of(vars, lp)) }]);
       }
       return ex(ir::NdReturn { inner: copied! }, ir::TyNever);
     }
@@ -1914,7 +1925,7 @@ fn enum_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, resu
 }
 
 // The first local of the body an arm of `n` answers by name, no compiler temporary; else -1.
-fn first_arm_local(vars: el_vars::Vars, n: ir::Node) -> integer {
+pub fn first_arm_local(vars: el_vars::Vars, n: ir::Node) -> integer {
   match n {
     NdSpan { inner } => first_arm_local(vars, inner),
     NdIf { cond: _, t, f } => {
@@ -1929,7 +1940,7 @@ fn first_arm_local(vars: el_vars::Vars, n: ir::Node) -> integer {
 
 // Does an arm of `n` answer a parameter the source names?  The branch then borrows it, and its
 // calls keep their own work refs (`MergeAttr`).
-fn answers_a_param(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+pub fn answers_a_param(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
   for ap in el_ex_deliver::arm_params(n, []) {
     if vars.vars[ap]!.argument && !hidden_param(e, vars, ap) {
       return true;

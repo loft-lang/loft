@@ -287,10 +287,9 @@ fn hold_it() {
     )
     .warning("Variable v is never read at issue_318_vector_of_closure_carrying_struct_rejected:5:7")
     .error(
-        "collection of a struct type that holds a capturing closure is not \
-         supported — element copies would dangle into the constructing \
-         function's frame; keep closure holders in local variables and pass \
-         them down as arguments \
+        "a collection cannot hold `K`: its field `cb` stores a closure with captures — \
+         keep the value in a local variable and pass it as an argument, or store a function \
+         without captures and put the captured value in a field beside it \
          at issue_318_vector_of_closure_carrying_struct_rejected:5:19",
     );
 }

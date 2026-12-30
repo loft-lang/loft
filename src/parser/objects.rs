@@ -586,6 +586,11 @@ impl Parser {
         }
     }
 
+    /// Forget where the locals of the functions from `first` on were bound, as those go.
+    pub(crate) fn forget_blocks_from(&mut self, first: u32) {
+        self.bound_in_block.retain(|&(_, d, _), _| d < first);
+    }
+
     /// `local-out-of-scope` — `name` is read where the binding it names has ended.
     fn report_out_of_scope(&mut self, name: &str, name_pos: &Position) {
         diagnostic_at!(
@@ -10578,7 +10583,7 @@ impl Parser {
         let handed: HashSet<u16> = filled.iter().map(|f| self.field_position(d, f)).collect();
         for to in fills {
             let holders = self.group_holders(to, Some(&parent_ty));
-            if self.group_filled_twice(&holders, &handed) {
+            if self.group_filled_twice(&holders, &handed) || self.files_in_group(list, &holders) {
                 list.extend(self.group_sibling_resets(&holders));
             }
             list.extend(self.group_sibling_fills(&holders));
@@ -11516,6 +11521,22 @@ impl Parser {
                     return Some(field_ref);
                 }
                 list.push(value.clone());
+                // A literal or a `[for …]` built in the field: a part of it that came in bulk owes
+                // the group the same (`@FR-Col-Group`).
+                if !self.first_pass
+                    && let Value::Insert(ops) = &*value
+                {
+                    let known = self.data.def(td_nr).known_type();
+                    let pos = self.database.position(known, field);
+                    if !self.database.keyed_group_members(known, pos).is_empty() {
+                        let vec_tp = i32::from(self.vector_of(content));
+                        let at = Value::Int(i32::from(pos));
+                        let to = self.cl("OpGetField", &[code.clone(), at, Value::Int(vec_tp)]);
+                        if ops.iter().any(|op| self.writes_in_bulk(op, &to)) {
+                            return Some(to);
+                        }
+                    }
+                }
             } else if let Some(kt) = self.keyed_field_kt(&td_base)
                 && !self.first_pass
                 && !matches!(value, Value::Insert(_) | Value::Null)

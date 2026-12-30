@@ -655,6 +655,14 @@ growth step on append and on insert, exact reservations, a smaller reservation k
                 lists of two structs, and one of them is in a group, which members are owed is
                 not known: the write is REFUSED, and stands in the block that binds the link
                 or goes through a link of its own.  A read through that link stays free.
+                A function handed a member by `&` (closures and libraries included) writes the
+                group as its own text would, had it been written on the struct: `f(s.es, a)`
+                is a call of f with `v = &s.es` in the place of its parameter v.  What that
+                text may not do on the struct (coll[key] = e) it may not do here, and the
+                CALL is refused, naming the line.  Handing a link over is a write through the
+                link.  A member is not handed to a `&` parameter of a function VALUE, whose
+                text is not known at the call; a `&const` parameter writes nothing and takes
+                a member anywhere.
                 The struct is written as text, compared, hashed and pointed into ($ref) through
                 the member that owns the records, and the text may name any member when it is read.
                 Membership is the whole SET, not a pair: *at least one of THEM* is a question
@@ -808,6 +816,12 @@ loft-suite/rules/collections/Col-Group/a-groups-members-are-found-by-their-eleme
 loft-suite/rules/collections/Col-Group/1160-a-variant-binding-write-means-the-field-write.loft;
 tests/scripts/927-trie-spatial-linked-group.loft;
 loft-suite/rules/collections/Col-Group/a-write-through-any-member-of-a-linked-group-reaches-every-member.loft;
+`Parser::mint_group_versions` (`src/parser/group_versions.rs`, a function's version for the member
+it is handed) with `Parser::hand_over_link` (`src/parser/link_records.rs`);
+loft-suite/rules/collections/Col-Group/3466-a-helper-that-takes-a-member-by-link-writes-its-group.loft;
+loft-suite/rules/collections/Col-Group/3466-a-library-and-a-generic-helper-write-the-group-they-are-handed.loft;
+loft-suite/rules/collections/Col-Group/3466-a-member-of-a-group-is-not-handed-to-a-function-value.loft;
+loft-suite/rules/collections/Col-Group/3466-a-link-that-may-name-two-lists-is-not-handed-over.loft;
 `Parser::keyed_field_replace` / `Parser::keyed_group_fill` (`src/parser/expressions.rs`, a whole
 keyed value written into a member: the source staged, the group clear, `OpFillKeyed` with
 `FILL_KEYED_SOURCE`);

@@ -284,6 +284,14 @@ impl Parser {
                     _ => None,
                 }
             }
+            // `(boxed(i) ?? dense(5)).w`: the subject's local, or the default's work-ref beside it.
+            Value::Block(bl) if bl.name == "ncc" => match bl.operators.last()?.unspan() {
+                Value::If(_, subject, _) => match subject.unspan() {
+                    Value::Var(w) => Some(*w),
+                    _ => None,
+                },
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -305,6 +313,37 @@ impl Parser {
             Value::Var(v) => !matches!(self.vars.tp(*v), Type::Optional(_)),
             _ => false,
         }
+    }
+
+    /// The value that a tail of plain blocks, `{ { …; v } }`, answers, through spans and a
+    /// `return`: the last statement of the innermost block whose own answer may be null.  Any
+    /// other tail is itself.  `LOFT_NO_BLOCK_TAIL_DELIVERY=1` answers the tail as it stands.
+    pub(super) fn nullable_block_tail(tail: &mut Value) -> &mut Value {
+        let descends = match tail.unspan() {
+            Value::Return(inner) => matches!(inner.unspan(), Value::Block(_)),
+            Value::Block(bl) => {
+                bl.name == "block"
+                    && matches!(bl.result, Type::Optional(_))
+                    && !bl.operators.is_empty()
+            }
+            _ => false,
+        };
+        if !descends || crate::env_once!(std::env::var_os("LOFT_NO_BLOCK_TAIL_DELIVERY").is_some())
+        {
+            return tail;
+        }
+        let last = match tail.unspan_mut() {
+            Value::Return(inner) => inner.as_mut(),
+            Value::Block(bl) => bl.operators.last_mut().expect("asked above"),
+            other => return other,
+        };
+        // (A field of a record that dies with the block is held in a copy first.)
+        if matches!(last, Value::Insert(ops) if !ops.is_empty())
+            && let Value::Insert(ops) = last
+        {
+            return Self::nullable_block_tail(ops.last_mut().expect("asked above"));
+        }
+        Self::nullable_block_tail(last)
     }
 
     pub(super) fn split_nullable_vector_tail(
@@ -419,8 +458,11 @@ impl Parser {
             // `__fwd` local and `w` is filled from it, as the tail's forward copy does
             // (`emit_forward_copy_409`).  Left as it stood, the arm handed back a store its
             // caller reads as its own buffer, and only the run-time hand-up freed it.
-            // `LOFT_NO_VALUE_CALL_ARM_COPY=1` leaves the arm.
-            _ if self.tail_calls_through_a_value(op) && !value_call_arm_copy_off() => {
+            // `LOFT_NO_VALUE_CALL_ARM_COPY=1` leaves the arm.  A generic's call is one too: no
+            // buffer names its list (loft#3554).
+            _ if (self.tail_calls_through_a_value(op) && !value_call_arm_copy_off())
+                || matches!(op, Value::Call(d, _) if self.data.answers_unnamed_list(*d)) =>
+            {
                 let fwd =
                     self.create_unique("__fwd", &Type::Vector(Box::new(elm.clone()), Deps::none()));
                 self.vars.defined(fwd);
@@ -1209,9 +1251,7 @@ impl Parser {
                     // the block yielding __retbuf; wrap it back in the `return`.
                     self.materialize_vector_arms_into(elm, inner.unspan_mut(), buf_var);
                 } else if !self.is_null_value(inner)
-                    && (Self::call_answers_own_store(inner, &self.data, true)
-                        || self.calls_without_a_buffer(inner)
-                        || self.tail_calls_through_a_value(inner))
+                    && self.answers_apart(inner)
                     && !crate::env_once!(std::env::var_os("LOFT_NO_MID_FORWARD_DELIVERY").is_some())
                 {
                     // `@FR-O-Buffer` — a function whose signature names the buffer answers it on

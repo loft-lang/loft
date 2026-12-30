@@ -110,6 +110,8 @@ pub(super) fn release_displaced(data: &mut Data, d_nr: u32) {
             through,
             refused: false,
             looped: false,
+            ties: HashSet::default(),
+            tied: false,
         };
         walk.visit(&mut code, None);
     }
@@ -382,6 +384,11 @@ struct Walk<'a> {
     refused: bool,
     /// The walk is inside a loop of the body.
     looped: bool,
+    /// The builds that share what they captured with the text after them ([`tied_builds`]), by
+    /// the address of their write.
+    ties: HashSet<usize>,
+    /// `v` may hold one of those here: no later write may release it.
+    tied: bool,
 }
 
 /// What [`follow`] found.
@@ -419,12 +426,51 @@ pub(super) fn follow(
         through,
         refused: false,
         looped: false,
+        ties: if through {
+            tied_builds(data.def(d_nr).variables(), code, v)
+        } else {
+            HashSet::default()
+        },
+        tied: false,
     };
     walk.visit(code, None);
     Followed {
         sole: walk.low != Held::Unknown && !walk.refused,
         found: walk.found,
     }
+}
+
+/// The writes of `code` that give `v` a closure built there over a local the text still names after
+/// it: `out = fn() { d.a }; out = fn() { d.a + 1 }`, or a later read of `d`.  Its record takes the
+/// local's store with it, so a later write that released the record would end what is still read.
+fn tied_builds(vars: &Function, code: &Value, v: u16) -> HashSet<usize> {
+    let mut at = 0usize;
+    let mut last: HashMap<u16, usize> = HashMap::default();
+    let mut builds: Vec<(usize, usize, Vec<u16>)> = Vec::new();
+    code.walk(&mut |n| {
+        at += 1;
+        if let Value::Var(x) | Value::Set(x, _) | Value::TupleGet(x, _) = n {
+            last.insert(*x, at);
+        }
+        if let Value::Set(x, rhs) = n
+            && *x == v
+            && record_built(rhs).is_some()
+        {
+            let (mut size, mut over) = (0, Vec::new());
+            rhs.walk(&mut |c| {
+                size += 1;
+                if let Value::Var(c) = c
+                    && !vars.is_compiler_generated(*c)
+                    && crate::data::is_dbref(vars.tp(*c).base())
+                {
+                    over.push(*c);
+                }
+            });
+            builds.push((std::ptr::from_ref(n) as usize, at + size, over));
+        }
+    });
+    builds.retain(|(_, end, over)| over.iter().any(|c| last[c] > *end));
+    builds.into_iter().map(|(here, ..)| here).collect()
 }
 
 impl Walk<'_> {
@@ -456,7 +502,7 @@ impl Walk<'_> {
                 self.visit(a, None);
             }
         }
-        if self.now == Held::Unknown || !self.lent.is_empty() {
+        if self.now == Held::Unknown || !self.lent.is_empty() || self.tied {
             self.hold(Held::Unknown);
             return true;
         }
@@ -547,7 +593,8 @@ impl Walk<'_> {
                     self.lent.remove(record);
                 }
                 let displaced = self.now == Held::Sole && self.lent.is_empty();
-                let unsure = self.now == Held::Unknown || !self.lent.is_empty();
+                let unsure = self.now == Held::Unknown || !self.lent.is_empty() || self.tied;
+                self.tied = self.ties.contains(&here);
                 // The record of a build in a loop is the frame's to use again.
                 let held = if self.through && !self.looped && self.builds_apart(rhs) {
                     Held::Sole
@@ -572,16 +619,20 @@ impl Walk<'_> {
             }
             Value::If(test, then, other) => {
                 self.visit(test, None);
-                let before = (self.now, self.lent.clone());
+                let before = (self.now, self.lent.clone(), self.tied);
                 self.visit(then, to);
                 let after_then = std::mem::replace(&mut self.now, before.0);
                 let mut lent_then = std::mem::replace(&mut self.lent, before.1);
+                let tied_then = std::mem::replace(&mut self.tied, before.2);
                 self.visit(other, to);
                 // An arm that leaves does not reach what follows the branch.
                 match (leaves(then), leaves(other)) {
                     (true, _) => {}
-                    (_, true) => (self.now, self.lent) = (after_then, lent_then),
+                    (_, true) => {
+                        (self.now, self.lent, self.tied) = (after_then, lent_then, tied_then);
+                    }
                     _ => {
+                        self.tied |= tied_then;
                         self.now = self.now.join(after_then);
                         self.lent.append(&mut lent_then);
                     }

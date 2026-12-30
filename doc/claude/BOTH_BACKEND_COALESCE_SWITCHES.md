@@ -248,6 +248,13 @@ the bisect step for a lost or overwritten element out of such an append.
 local it is assigned to (`v = [f(v)]`, `v = if c { w[0..len(v)] } else { w }`) empty its buffer
 before the build reads that local — with it off, the reads are taken first; it is the bisect
 step for a zero, an empty vector or a null element from the second pass on.
+**`LOFT_NO_GUARDED_HOLDER_PLACE=1`** (`@FR-E-Asgn-Compound`) lets a list in a variant's record or
+a tuple member's record (`s.w = [9] + s.w`, `t.0.w = [len(t.0.w)]`) be cleared before the value
+that reads it — with it off, the list is copied first, as a plain record's is; it is the bisect
+step for a list that lost what it held in such a write.
+**`LOFT_NO_REPEAT_COUNT_STAGING=1`** (`@FR-E-Asgn-Compound`) takes the count of a repeat that is
+evaluated ahead of the list it goes into (`v += [7; len(v)]`) for a `return`, so the function ends
+there; it is the bisect step for code after such a write that never runs.
 
 **A literal assigned to the record it reads reads the old record (`@FR-E-Record`, `@FR-B-Copy`,
 default-ON, parse time, both backends):** a field that reads a PART of the target (`a = T {

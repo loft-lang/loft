@@ -966,26 +966,6 @@ impl Scopes<'_> {
             // Freed only when it is not the store returned.
             if matches!(tp.base(), Type::Reference(_, _) | Type::Enum(_, true, _)) {
                 let free_distinct = data.def_nr("OpFreeRefIfDistinct");
-                let free_nr = data.def_nr("OpFreeRef");
-                // A local no store reaches from the value returned keeps its plain free (the
-                // `ret_var` leg's `StoreFlow` reading, asked of the joined value).
-                for op in &mut ls {
-                    if let Value::Call(d, args) = op
-                        && *d == free_nr
-                        && let Some(Value::Var(w)) = args.first().map(Value::unspan)
-                        && matches!(
-                            function.tp(*w).base(),
-                            Type::Reference(_, _) | Type::Enum(_, true, _)
-                        )
-                        && (!self.flow_at_return().apart_from(*w, expr)
-                            || crate::scopes::capture_adoption::cascades_on_release(
-                                data,
-                                function.tp(*w),
-                            ))
-                    {
-                        *op = Value::Call(free_distinct, vec![Value::Var(*w), Value::Var(tmp)]);
-                    }
-                }
                 // loft#2671, `@FR-O-Buffer` + `@FR-O-Move` — a buffer the sweep keeps where a
                 // source that owns nothing still names it declines for the CALLER, which is
                 // right only on the run that hands that source out.  Keyed on the value
@@ -994,10 +974,7 @@ impl Scopes<'_> {
                 for op in &mut ls {
                     rekey_guard(op, &view_sources, tmp, free_distinct);
                 }
-                keep_returned_lifts(&mut ls, tmp, function, data, |w| {
-                    self.flow_at_return().apart_from(w, expr)
-                });
-                hooks_follow_returned_frees(&mut ls, tmp, data);
+                self.guard_on_returned(&mut ls, tmp, expr, function, data);
             }
             result.append(&mut ls);
             let guarded_sources: &[u16] = if released_in_arms {
@@ -2037,6 +2014,42 @@ impl Scopes<'_> {
             ops
         };
         release_in_arms(expr, data, data.def_nr("OpNullRefSentinel"), &release).map(|j| (j, ahead))
+    }
+
+    /// `@FR-H-FreeTwice` — the record frees `ls` that run behind `tmp = <expr>`, the value a return
+    /// hands out: each asks that its local's store is not that value's.  A local no store reaches
+    /// from the value keeps its plain free (the `ret_var` leg's `StoreFlow` reading, asked of the
+    /// joined value).
+    pub(super) fn guard_on_returned(
+        &self,
+        ls: &mut [Value],
+        tmp: u16,
+        expr: &Value,
+        function: &Function,
+        data: &Data,
+    ) {
+        let free_nr = data.def_nr("OpFreeRef");
+        for op in ls.iter_mut() {
+            if let Value::Call(d, args) = op
+                && *d == free_nr
+                && let Some(Value::Var(w)) = args.first().map(Value::unspan)
+                && matches!(
+                    function.tp(*w).base(),
+                    Type::Reference(_, _) | Type::Enum(_, true, _)
+                )
+                && (!self.flow_at_return().apart_from(*w, expr)
+                    || crate::scopes::capture_adoption::cascades_on_release(data, function.tp(*w)))
+            {
+                *op = Value::Call(
+                    data.def_nr("OpFreeRefIfDistinct"),
+                    vec![Value::Var(*w), Value::Var(tmp)],
+                );
+            }
+        }
+        keep_returned_lifts(ls, tmp, function, data, |w| {
+            self.flow_at_return().apart_from(w, expr)
+        });
+        hooks_follow_returned_frees(ls, tmp, data);
     }
 
     /// Bind the value a return hands up to its `__ret_N` temp, as the one `Set` the first-bind

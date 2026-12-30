@@ -367,7 +367,7 @@ fn factory(data: &Data, g: u32) -> Option<Build> {
     let d = data.def(g);
     if !matches!(d.def_type, DefType::Function)
         || d.code == Value::Null
-        || d.name.contains('@')
+        || d.is_copied_body()
         || !is_fn(d.returned())
     {
         return None;

@@ -1350,9 +1350,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           e.pending_param_stubs = saved_pps;
           return "";
         }
-        if !e.first_pass && el_types::is_unknown(t!) && init == null && (!e.default || !(t! is TyVector)) {
-          el::diag_error(e, match e.p.nodes[pn] { SParam { at: pat } => pat, _ => e.at }, "Expecting a clear type, found {el_convert::source_type_name(e, t!)}");
-        }
+        if init == null && (!e.default || !(el_types::base(t!) is TyVector)) { el_types::refuse_unclear(e, pn, t!); }
         // `Parser::ref_var_type`: a `&T` parameter is a link to the caller's `T`.  A tuple
         // whose every member a struct field can hold (`ref_tuple_is_record`: no `τ?`, no
         // function, no nested tuple) is a link to its `__tuple<…>` RECORD, as a `&S` is
@@ -1730,6 +1728,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       return "";
     }
     declared = t!;
+    if !e.default { el_types::refuse_unclear(e, ret!, t!); }
     if ret_amp {
       // @FR-B-RefType-Return — scalar/text returns wrap in `TyRefVar`; tuple returns box.  The
       // `base` peel meets no `?` on a tuple, which is never nullable (`@FR-T-Absent`).
@@ -3128,6 +3127,12 @@ pub fn reserve_late_return_buffers(e: el::El) {
     }
     if held {
       continue;
+    }
+    // A first pass that calls a parameter's default gives it no buffer, for there is none yet.
+    // Its file's header says so, or a caller that places the file numbers the buffer's variable
+    // elsewhere than one that reads it (`el_ex_call`).
+    if ir::def_label(d).contains("___dflt_") {
+      per_file::set_declared(e.placed, d#index, len(d.attributes));
     }
     a = el::attribute("__retbuf", rt);
     a.hidden = true;

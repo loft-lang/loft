@@ -395,7 +395,9 @@ When you bind a name to a value, the REPL runs the right-hand side **once** and
 snapshots the value — for **every** type (numbers, text, structs, vectors,
 enums) — so a side effect (printing, reading input) in the binding happens a
 single time, however often you read the name later (`name = read_line()` prompts
-once).  A typed binding (`x: float = 1`) keeps the type it declares.
+once).  A typed binding (`x: float = 1`) keeps the type it declares.  An input of several
+statements (`x = 4; println("{x}"); y = x + 1`) runs once, whole, and every name it binds
+is snapshotted.
 
 An input that changes a bound variable **in place** — `x += 1`, `s.a = 9`,
 `w.sort()`, `w[0] = 7`, a call that takes it by `&` — is kept the same way: it

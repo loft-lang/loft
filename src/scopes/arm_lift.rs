@@ -85,6 +85,35 @@ fn copied_arm_value<'a>(arm: &'a Value, data: &Data) -> Option<&'a Value> {
     }
 }
 
+/// Adds to `out` the calls that the arms of the branch `made` bind themselves once it is written
+/// out per arm ([`copied_arm_value`]): a temp holding the branch then has what such a call hands
+/// back, not the copy.
+pub(super) fn copied_arm_calls<'a>(made: &'a Value, data: &Data, out: &mut Vec<&'a Value>) {
+    if let Some(call) = copied_arm_value(made, data) {
+        if matches!(call.unspan(), Value::Call(..)) {
+            out.push(call.unspan());
+        }
+        return;
+    }
+    match made.unspan() {
+        Value::If(_, t, f) => {
+            copied_arm_calls(t, data, out);
+            copied_arm_calls(f, data, out);
+        }
+        Value::Block(b) => {
+            if let Some(last) = b.operators.last() {
+                copied_arm_calls(last, data, out);
+            }
+        }
+        Value::Insert(ops) => {
+            if let Some(last) = ops.last() {
+                copied_arm_calls(last, data, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// What a value-branch arm tail is rewritten into ([`Scopes::arm_bind`]).
 enum ArmBind {
     /// `{ __lift_N = <tail>; __lift_N }` — a temp of this type, bound by the single-bind

@@ -11,6 +11,7 @@ use syntax::*;
 use el;
 use el_ir;
 use el_vars;
+use el_walk;
 use el_types;
 use el_schema;
 use el_trace;
@@ -18,6 +19,7 @@ use el_ex_link;
 use el_ex_vector;
 use el_expressions;
 use el_ex_copy;
+use el_ex_instance;
 use ir_pass_tree;
 use scope_fn;
 use binds;
@@ -26,7 +28,6 @@ use el_ex_deliver;
 use el_ex_text_return;
 use el_ex_tail_view;
 use el_ex_return;
-use el_walk;
 
 // Is a body's last statement `return <vector literal or comprehension>`?
 pub fn trailing_literal_return(e: el::El, body: integer) -> boolean {
@@ -176,6 +177,14 @@ pub fn literal_arms_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, rb:
       ir::NdBlock { block: [bl] }
     },
     _ => null
+  }
+}
+
+// Is `n` a block the program wrote around a value, whose own answer may be absent (`nullable`) or not?
+pub fn plain_block(n: ir::Node, nullable: boolean) -> boolean {
+  match n {
+    NdBlock { block } => block[0].name == "block" && len(block[0].operators) > 0 && !((block[0].result[0] ?? ir::TyVoid) is TyVoid) && ((block[0].result[0] ?? ir::TyVoid) is TyOptional) == nullable,
+    _ => false
   }
 }
 
@@ -397,11 +406,15 @@ pub fn forward_copy_tail(e: el::El, vars: el_vars::Vars, bl: ir::Block, tail: ir
     whole.result = match filled { NdBlock { block: fb } => fb[0].result, _ => bl.result };
     return ir::NdBlock { block: [whole] };
   }
-  fc_fwd = el_vars::add_variable(vars, "__fwd", ir::TyVector { inner: fc_elm, dep: [] }, el_vars::Made);
+  // (An arm that leaves delivers through a `__fwd` of its own: the tail's then takes another name.)
+  fc_fwd_tp = ir::TyVector { inner: fc_elm, dep: [] };
+  fc_leaves = el_ex_instance::has_return(tail);
+  fc_fwd = if fc_leaves { el_vars::create_unique(vars, "__fwd", fc_fwd_tp) } else { el_vars::add_variable(vars, "__fwd", fc_fwd_tp, el_vars::Made) };
   el_vars::set_defined(vars, fc_fwd);
+  fc_tail = if fc_leaves { el_ex_base::mid_deliver(e, vars, tail, rb, fc_tp) } else { tail };
   out = bl;
   out.operators[-1] = el_ir::respan(out.operators[-1], el_ir::v_block([
-    el_ir::v_set(fc_fwd, tail)
+    el_ir::v_set(fc_fwd, fc_tail)
   ] + fill_buffer_from(e, rb, fc_fwd, fc_tp) + [
     ir::NdVar { n: rb }
   ], ir::TyVector { inner: fc_elm, dep: [rb] }, "fwd_copy_409"));
@@ -1332,13 +1345,146 @@ pub fn lambda_early_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, result
   buf = el_ex_return::vector_buffer(e, vars);
   row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
   last = len(bl.operators) - 1;
-  if buf < 0 || row < 0 || last < 1 || el_ex_copy::local_vector_returns(vars, bl.operators[0..last]) == 0 {
+  if buf < 0 || row < 0 || last < 1 {
     return ir::NdBlock { block: [bl] };
   }
+  every = el_ex_copy::local_vector_returns(vars, bl.operators[0..last]) > 0;
   for at in 0..last {
-    bl.operators[at] = mid_deliver(e, vars, bl.operators[at]!, buf, row);
+    bl.operators[at] = if every { mid_deliver(e, vars, bl.operators[at]!, buf, row) } else { own_list_exits(e, vars, bl.operators[at]!, buf, row) };
   }
   ir::NdBlock { block: [bl] }
+}
+
+// A lambda's tail call of a function that builds into the buffer it is handed, with the
+// lambda's late buffer `rb` (`__retbuf`): the call is handed `rb` in place of its own work ref
+// (`one_buffer_chain`, `rb = call; rb`), the work ref retired (`unregister_work_ref`: no init,
+// no free), the body opening by clearing `rb`, the result borrowing it.  (So too where the callee
+// takes a record or a collection: what it answers of one it copies into the buffer it is handed.)
+// Null for any other tail.
+pub fn lambda_call_chain(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
+  bl = match code { NdBlock { block } => block[0], _ => return null };
+  if len(bl.operators) == 0 {
+    return null;
+  }
+  match el_ir::unspan(bl.operators[-1]) {
+    NdCall { def_nr: rcd, args: rca } => {
+      rw = match el_ir::unspan(rca[-1] ?? ir::NdNull) { NdVar { n: rwn } => if starts_with(el_vars::label(vars, rwn), "__ref_") && !vars.vars[rwn].argument { rwn } else { -1 }, _ => -1 };
+      if rw < 0 || el_walk::native_here(e, rcd) || el_ex_text_return::forwards_foreign_store(e, rcd, 0) {
+        return null;
+      }
+      nargs = rca;
+      nargs[-1] = ir::NdVar { n: rb };
+      el_vars::unregister_work_ref(vars, rw);
+      if result is TyOptional {
+        bl.operators[-1] = el_ir::respan(bl.operators[-1], ir::NdCall { def_nr: rcd, args: nargs });
+        bl.result = [ir::TyOptional { inner: el_types::with_deps(el_types::without_deps(el_types::base(result)), [rb]) }];
+      } else {
+        bl.operators[-1] = el_ir::respan(bl.operators[-1], el_ex_return::buffer_chain(e, ir::NdCall { def_nr: rcd, args: nargs }, rb, result));
+        bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: rb }]), bl.operators[0]] };
+        bl.result = [el_types::without_deps(el_types::base(result))];
+      }
+      d = e.context;
+      ba = attr_nr(el::def(e, d), "__retbuf");
+      ret = el::def(e, d).returned[0];
+      if ba >= 0 && !el_types::deps(ret).contains(ba) {
+        e.b.data.definitions[d].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
+      }
+      return ir::NdBlock { block: [bl] };
+    },
+    _ => {}
+  }
+  null
+}
+
+// `lambda_call_chain` for a tail that is a null test, `opt(n)!`: the call fills the lambda's buffer
+// `rb` in place of a work ref of its own (`@FR-O-Buffer`).  Null for any other tail.
+pub fn checked_call_chain(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer, result: ir::TypeT) -> ir::Node? {
+  bl = match code { NdBlock { block } => block[0], _ => return null };
+  tail = el_ir::unspan(bl.operators[-1] ?? ir::NdNull);
+  first = match tail { NdBlock { block: tb } => if tb[0].name == "ncr" { el_ir::unspan(tb[0].operators[0] ?? ir::NdNull) } else { ir::NdNull }, _ => ir::NdNull };
+  held = match first { NdSet { var: h } => h, _ => -1 };
+  call = match first { NdSet { inner } => el_ir::unspan(inner), _ => ir::NdNull };
+  own = match call {
+    NdCall { def_nr, args } => if el_walk::native_here(e, def_nr) || el_ex_text_return::forwards_foreign_store(e, def_nr, 0) { -1 } else { match el_ir::unspan(args[-1] ?? ir::NdNull) { NdVar { n } => n, _ => -1 } },
+    _ => -1
+  };
+  ba = attr_nr(el::def(e, e.context), "__retbuf");
+  if held < 0 || own < 0 || ba < 0 || vars.vars[own]!.argument || !starts_with(el_vars::label(vars, own), "__ref_") {
+    return null;
+  }
+  bl.operators[-1] = el_ex_base::rename_var(bl.operators[-1]!, own, rb);
+  el_vars::set_type(vars, held, el_types::with_deps(el_vars::tp(vars, held), [rb]));
+  el_vars::unregister_work_ref(vars, own);
+  bl.operators[0] = ir::NdInsert { items: [el::cl(e, "OpClearVector", [ir::NdVar { n: rb }]), bl.operators[0]!] };
+  bl.result = [el_types::without_deps(el_types::base(result))];
+  ret = el::def(e, e.context).returned[0] ?? result;
+  if !el_types::deps(ret).contains(ba) {
+    e.b.data.definitions[e.context].returned = [el_types::with_deps(ret, el_types::deps(ret) + [ba])];
+  }
+  ir::NdBlock { block: [bl] }
+}
+
+// A lambda's tail that chooses between a call that fills the buffer and a list held in a local of
+// its own: that list fills the buffer too.
+pub fn own_lists_beside_a_call(e: el::El, vars: el_vars::Vars, code: ir::Node, result: ir::TypeT) -> ir::Node {
+  bl = match code { NdBlock { block } => block[0], _ => return code };
+  buf = el_ex_return::vector_buffer(e, vars);
+  row = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
+  if buf < 0 || row < 0 || el_vars::label(vars, buf) == "__retbuf" || len(bl.operators) == 0 {
+    return code;
+  }
+  bl.operators[-1] = named_arm_lists(e, vars, bl.operators[-1]!, buf, row);
+  ir::NdBlock { block: [bl] }
+}
+
+// Each `return` in the statement `n` that answers a list in a store of its own, delivered into
+// the buffer `buf`; every other exit keeps its form.
+fn own_list_exits(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, row: integer) -> ir::Node {
+  match n {
+    NdReturn { inner } => if answers_apart(e, vars, inner) { mid_deliver(e, vars, n, buf, row) } else { n },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: own_list_exits(e, vars, inner, buf, row) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: own_list_exits(e, vars, t, buf, row), f: own_list_exits(e, vars, f, buf, row) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: own_list_exits(e, vars, inner, buf, row) },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { own_list_exits(e, vars, x, buf, row) }] },
+    NdBlock { block } => {
+      b = block[0];
+      b.operators = [for x in b.operators { own_list_exits(e, vars, x, buf, row) }];
+      ir::NdBlock { block: [b] }
+    },
+    NdLoop { block } => {
+      b = block[0];
+      b.operators = [for x in b.operators { own_list_exits(e, vars, x, buf, row) }];
+      ir::NdLoop { block: [b] }
+    },
+    _ => n
+  }
+}
+
+// The arms of the tail `n` that hold a generic's list in a local of their own (`join-arm-owner`):
+// the buffer `buf` is filled from that local, and the arm answers the buffer (`@FR-O-Buffer`).
+fn named_arm_lists(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, row: integer) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: named_arm_lists(e, vars, inner, buf, row) },
+    NdReturn { inner } => ir::NdReturn { inner: named_arm_lists(e, vars, inner, buf, row) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: named_arm_lists(e, vars, t, buf, row), f: named_arm_lists(e, vars, f, buf, row) },
+    NdBlock { block } => {
+      b = block[0];
+      if len(b.operators) == 0 {
+        return n;
+      }
+      if b.name != "join-arm-owner" {
+        b.operators[-1] = named_arm_lists(e, vars, b.operators[-1]!, buf, row);
+        return ir::NdBlock { block: [b] };
+      }
+      w = match el_ir::unspan(b.operators[0]) { NdSet { var, inner } => match el_ir::unspan(inner) { NdCall { def_nr } => if own::answers_unnamed_list(el::def(e, def_nr)) { var } else { -1 }, _ => -1 }, _ => -1 };
+      if w < 0 || w == buf || vars.vars[w]!.argument || len(b.operators) != 2 {
+        return n;
+      }
+      b.operators = [b.operators[0]!] + fill_buffer_from(e, buf, w, row) + [ir::NdVar { n: buf }];
+      ir::NdBlock { block: [b] }
+    },
+    _ => n
+  }
 }
 
 // Is `n` a part of the record a local of this frame holds (`d.v`), or of one a call answered (`boxed(i)!.w`)?
