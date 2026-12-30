@@ -375,6 +375,14 @@ pub fn forward_copy_tail(e: el::El, vars: el_vars::Vars, bl: ir::Block, tail: ir
   d = e.context;
   fc_elm = match el_types::base(result) { TyVector { inner: fce } => fce, _ => ir::TyVoid };
   fc_tp = el_ex_vector::append_row(e, fc_elm);
+  inner = match el_ir::unspan(bl.operators[-1]) { NdBlock { block: ib } => if el_ex_base::is_written_block(ib[0]) && len(ib[0].operators) > 0 { [ib[0]] } else { [] }, _ => [] };
+  if len(inner) > 0 {
+    filled = forward_copy_tail(e, vars, inner[0]!, tail, rb, ba, result);
+    whole = bl;
+    whole.operators[-1] = el_ir::respan(bl.operators[-1], filled);
+    whole.result = match filled { NdBlock { block: fb } => fb[0].result, _ => bl.result };
+    return ir::NdBlock { block: [whole] };
+  }
   fc_fwd = el_vars::add_variable(vars, "__fwd", ir::TyVector { inner: fc_elm, dep: [] }, el_vars::Made);
   el_vars::set_defined(vars, fc_fwd);
   out = bl;

@@ -858,6 +858,21 @@ pub fn answers_own_store(e: el::El, d: integer, nargs: integer) -> boolean {
   el_ir::is_null(def.code[0] ?? ir::NdNull) && def.rust != "" && dret is TyVector && len(el_types::deps(dret)) == 0
 }
 
+// port: written_tail
+// `@FR-F-Ret` — the value a block written as the tail answers (`{ mk().xs }`), read past any number
+// of them; any other tail is itself.  The record a call gave such a block ends with the block, so
+// its list is copied out inside it.  `LOFT_NO_WRITTEN_BLOCK_TAIL=1` reads the block as the value.
+pub fn written_tail(tail: ir::Node) -> ir::Node {
+  match el_ir::unspan(tail) {
+    NdBlock { block } => if is_written_block(block[0]) && len(block[0].operators) > 0 { written_tail(block[0].operators[-1]!) } else { el_ir::unspan(tail) },
+    _ => el_ir::unspan(tail)
+  }
+}
+
+pub fn is_written_block(bl: ir::Block) -> boolean {
+  bl.name == "block" && env_variable("LOFT_NO_WRITTEN_BLOCK_TAIL") == null
+}
+
 // `tail_forwards_own_store`: the tail selector's wider question — a bodiless callee (a Rust or
 // native body) answering a record, a vector or a reference enum, as its declaration types it.
 // Such a tail hands back a store of its own, never the buffer, and is copied in (`ForwardCopy`).

@@ -2187,7 +2187,11 @@ impl Parser {
                 let mut bl = *bl;
                 let subject = self.rewrite_generic_type_defaults(bl.operators.remove(0));
                 // `T` may be bound to a `τ?`: the test is `τ`'s, as at a concrete `??`.
-                let tp = bl.result.base().clone();
+                let mut tp = bl.result.base();
+                while let Type::RefVar(inner) = tp {
+                    tp = inner.base();
+                }
+                let tp = tp.clone();
                 self.coalesce_not_null(&subject, &tp)
             }
             // `@FR-G-Mono` — the deferred `null`.  `bl.result` came through type

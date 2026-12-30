@@ -460,6 +460,10 @@ impl Parser {
                     _ => false,
                 }
             }
+            Value::Block(bl) if Self::is_written_block(bl) => bl
+                .operators
+                .last()
+                .is_some_and(|last| self.expr_borrows_local(last)),
             _ => false,
         }
     }

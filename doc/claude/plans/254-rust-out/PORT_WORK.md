@@ -32,7 +32,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Work | Done when |
 |---|---|---|
-| 1, before the rest | [The programs the corpus of the base finds wrong](#the-corpus-of-the-base): nine of them, in two groups | each passes interpreted and compiled |
+| 1, before the rest | [The programs the corpus of the base finds wrong](#the-corpus-of-the-base): what is left, in four points | each passes interpreted and compiled |
 | 2 | A load by key refuses a record whose stored null needs a calculated default, as the Rust does (`store_load_key` and the others that read a part of a file; `CHANGELOG.md` "A load by key says when it cannot compute a default").  The port loads it | the Rust's test of it passes on both halves of the port |
 | 3 | A struct pattern on a field that may be absent (`match p { P { t: q } => … }` with `t: text?`) is refused by the port and taken by the Rust | a cell, right in both halves |
 | 6 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform): the runs on Windows and macOS that are open there | as that section says |
@@ -46,6 +46,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 | 14 | S6 there, the start: an empty program takes 8.7 times the Rust's processor time.  Measure it again on the base, name the three largest causes, cure them one by one | the same answers and the same C, with the time before and after in the commit text |
 | 15 | A local that is answered at two places after two `+=`, or as `T?` by `if c { t } else { null }`, is copied out by the port where the Rust builds it in the answer.  So a program whose record holds a reference into itself is refused by the port and taken by the Rust (seen with issue #3491) | both forms are built in the answer, with a cell right in both halves and the same C |
 | 16 | On Windows two tests of `selfhost/tests/source_files_test.loft` fail: `test_no_standard_library_is_told_and_no_crash` and `test_a_file_whose_name_is_no_text_is_told_so` | both pass on Linux and on Windows; the Windows run is a check of `integration-ready` |
+| 17 | `v += [R { n: f() }]` on a `&vector` parameter: the port builds the element in a list of its own and appends that, the Rust builds it in place | the emitted C of both is the same |
 
 The rows have no order among themselves but this one: when a row waits for something, take the next and say so in
 the offer.  When fewer than three are left, say that too.
@@ -59,13 +60,15 @@ The corpus jobs on `integration-ready` name these; the next pull request is cut 
 the current base first, since some may be right by then, and take the groups in this order.  Offer each
 group by itself as soon as it passes: a small offer is joined the same evening.
 
-- **Past their time limit**, eight programs: `selfhost/tests/run_test.loft`, `fill_test.loft`,
-  `debug_reverse_test.loft`, `bodies.loft`, `scope_check_test.loft`, `op_names_test.loft`,
-  `lifetime_report_test.loft`, `profile_test.loft` (which ended with exit code 1 on the base before).  In `bodies.loft`
-  one test fails as well: `test_a_body_on_records_waits_for_the_type_table`, "no table loaded".  The limit
-  stays; find what is slow, or cut the file in parts that each stay inside it.  `store_records_test.loft` was on
-  this list and passes now, so it is near the limit.
-- **`selfhost/tests/keygen_test.loft`** passes in the port where the Rust ends with exit code 1: say which is right.
+- **Past their time limit** in the corpus of the pull request, seven more programs: `selfhost/tests/types_test.loft`,
+  `type_names_test.loft`, `abstract_alias_test.loft`, `env_switches_test.loft`, `superseded_lib_test.loft`,
+  `placement_test.loft` and `store_records_test.loft`.  Look first whether they pull in the umbrella packages, as the
+  eight did.  The limit stays.
+- **`serve_test.loft`**: `test_a_program_beside_the_session` fails interpreted ("line 0, line 1 …"), compiled it passes.
+- **`F-Default-Held/3240-a-call-through-a-variable-fills-what-it-leaves-out`**: "unwritten" interpreted, compiled it
+  passes.  Say what the word means there: a verdict the check could not make, or a fault.
+- **The corpus does not end.**  With four parts on GitHub, three stopped with 418, 736 and 331 programs not reached.
+  Measure where the time goes after the eight are quick; say what the slowest ten cost.
 
 Not yours: `B-RefType-Return/3430-…` and `E-Place-Held/an-element-of-a-called-links-list-…`, whose cure is on its
 way, and `tests/scripts/2707-collection-place-return-assign-and-append.loft`, which the Rust gets wrong too.

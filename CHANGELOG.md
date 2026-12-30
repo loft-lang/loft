@@ -37,6 +37,10 @@ A whole number given to a `float` member is converted; it read `0` before (loft#
 `pick(e, 0).l[grow(e, 0)] = 9` compiled, and the write was lost.  Take the key first: `k = grow(e, 1);`, then
 `pick(e, 0).h[k] = null`.  A read, `pick(e, 0).h[grow(e, 1)]`, answers from the record `pick` found, and a key that
 does not move the list is accepted as before.
+A record filed under a key and an element of a list that shares its records with a hash, an index or a sorted are
+refused for their value too: `pick(e, 0).h[3] = R { a: 3, l: grow(e, 9) }` needs `v = grow(e, 9);` first.  Two forms
+worked where the list happened to stay in place, and are refused all the same: `insert` and `remove` with a key that
+takes another element out of the outer list, `pick(e, 0).l.remove(cut(e, 0))`, or adds one that still fits.
 
 **`coll[key] = record` is refused on a hash that shares its records with a list, by every path.**
 `shop.by_id[7] = item` was refused already; `town.shops[0]!.by_id[7] = item`, and a write through a link, were accepted
@@ -1279,6 +1283,28 @@ cur.kids[0]! } else { … }` left a record for each step after the first in a co
 
 **A local bound to a branch is released once when it moves on.**  `x = if c { may(mk(k)) } else { mk(k) }; x = h.u`,
 where `may` can answer its argument, freed a record twice (loft#3376).
+
+**A closure written in a generic answers an absent list as absent.**  With `f = fn(k: integer) -> vector<text>?
+{ if k > 1 { null } else { base } };` in a generic function, `f(2)` answered an empty list: `f(2) ?? d` did not take
+`d` and `f(2) == null` was false.  So did a closure whose `q: vector<text>? = null` never took a list.  Outside a
+generic both were right.
+
+**A list inside a chosen or unwrapped call's answer is released once in a generic.**  `w = (if c { mk(x) } else {
+mk(x) }).xs` and `w = mo(x)!.xs` in a generic function stopped the program with a store freed twice (loft#3509).
+
+**A record replaced through a link in a loop is released once.**  `a = mk(i); l = &a; l = null;` in a loop freed a
+store twice, or read a freed one (loft#3426).
+
+**A generic function tests its `&T?` parameter for `null`.**  `if s != null { s = t; }` stopped the program for a
+number, a boolean or an enum, and took an absent text or list for a present one (loft#3425).
+
+**A generic function answers a list or `null`.**  `if i < len(v) { v[i] } else { null }` stopped the interpreter where
+the element is itself a list, and answered `null` for it on `--native`; a `r: T? = null` that took such an element
+later did the same (loft#3412).
+
+**A list answered out of an argument is the caller's own.**  After `r = f(p)`, `r += [9]` changed `p` where `f` was
+`{ w = p[0]!; return w; }` (loft#3165), or a generic function answering `p[0]!` or `b.xs` (loft#3147).  A function
+whose answer is a written block, `{ mk(x).xs }`, freed a store twice.
 
 **A name given a choice in a second loop holds what that pass chose.**  After `for _ in 0..2 { r = mk(1); }`, a loop
 with `r = if i % 2 == 0 { o } else { mk(4) }` read `null`, or the list of the pass before, in a compiled program.  A

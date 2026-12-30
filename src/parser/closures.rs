@@ -1051,6 +1051,9 @@ impl Parser {
         if !(new_returned.depend().is_empty() && crate::data::has_lifetime_concern(&new_returned)) {
             return;
         }
+        if Self::lists_answered_whole(&new_returned) {
+            return;
+        }
         let attrs_n = self.data.def(d_nr).attributes().len();
         crate::loft_trace!(
             generic,

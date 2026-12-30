@@ -645,6 +645,7 @@ fn names_beside_copies(v: &Value, holder: u16) -> bool {
 }
 
 pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Stores) {
+    super::acting_links::name_idle_paths_again(data);
     if !crate::keys::link_in_place_enabled()
         || crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_KEEP"))
     {
