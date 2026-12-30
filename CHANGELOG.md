@@ -27,16 +27,6 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
-**A write behind a counting link call is refused where its key moves the list.**  With `fn pick(e: E, i: integer) ->
-&D { e.hits += 1; e.ds[i]! }` and a `grow` that adds to `e.ds`, `pick(e, 0).h[grow(e, 1)] = null` and
-`pick(e, 0).l[grow(e, 0)] = 9` compiled, and the write was lost.  Take the key first: `k = grow(e, 1);`, then
-`pick(e, 0).h[k] = null`.  A read, `pick(e, 0).h[grow(e, 1)]`, answers from the record `pick` found, and a key that
-does not move the list is accepted as before.
-A record filed under a key and an element of a list that shares its records with a hash, an index or a sorted are
-refused for their value too: `pick(e, 0).h[3] = R { a: 3, l: grow(e, 9) }` needs `v = grow(e, 9);` first.  Two forms
-worked where the list happened to stay in place, and are refused all the same: `insert` and `remove` with a key that
-takes another element out of the outer list, `pick(e, 0).l.remove(cut(e, 0))`, or adds one that still fits.
-
 **`coll[key] = record` is refused on a hash that shares its records with a list, by every path.**
 `shop.by_id[7] = item` was refused already; `town.shops[0]!.by_id[7] = item`, and a write through a link, were accepted
 and left the list without the record.  Write `by_id += [item]`, which files it in both (loft#3467).
@@ -1178,10 +1168,10 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 ### Bug fixes
 
 **A write to a list that shares its records with a hash works its path out once.**  With `rs: vector<R>` and
-`h: hash<R[a]>` in one struct, `pick(e, 0).rs.clear()` and `pick(e, 0).h[2] = null` called `pick` twice, and it is
-called once now.  A call in the index, the key or the value that is itself handed a record or a list can still
-make the path run again.  And `x#remove` in a loop over `pick(e, 0).rs` takes the record out of every member; a
-`sorted` one kept it.
+`h: hash<R[a]>` in one struct, `e.ds[next(e)].rs.clear()` and `e.ds[next(e)].h[2] = null` called `next` more than
+once, and it is called once now.  A call in the index, the key or the value that is itself handed a record or a list
+can still make the path run again.  And `x#remove` in a loop over `pick(e, 0).rs`, with `pick` a function that
+answers a `&D`, takes the record out of every member; a `sorted` one kept it.
 
 **The filter of a loop can take the fields of a variant, and braces that are taken as fields say so.**
 `for d in shapes if d is Dot { r } { total += r; }` and `[for d in shapes if d is Dot { r } { r * 2 }]` stopped the
@@ -1301,17 +1291,6 @@ its place, and the list then showed that record's values, with nothing said.  Th
 `return mk().ys;`, for a member of a list's element, and through a link.  Read through a loop over an
 argument, the answer was the argument's own list, and a `+=` on it changed both.  It is a copy now
 (loft#3262).
-
-**A list reached through a function that answers a link is the caller's own.**  With
-`fn def(e: E, n: integer) -> &D { e.defs[n]! }`, `def(e, 1).list[0]!.n = 5` wrote into a copy of the record
-and was lost (loft#3430), and `fn item(e: E, v: integer) -> &V { def(e, 1).list[v]! }` answered a part of that copy,
-which was never freed (loft#3303).
-
-**An element is found where it lies when the statement uses it.**  `e.defs[1]!.list[grow(e)]`, where `grow` adds to
-`e.defs`, read the room the list had left and answered null or another value, and `e.defs[1]!.list += [grow(e)]`
-was lost.  `e.defs[0]!.list = next(e)`, where `next` reads that same list, stored an empty one (loft#3475).  A function that is
-handed such an element and makes the list grow or shrink reads the element as it was at the call; one that writes the
-element after that is refused, where the write was lost without a word.
 
 **A variable read in the statement that binds it gives one error.**  `x = x + 1` for a new `x` was reported a second
 time as `Unknown variable 'x'`.

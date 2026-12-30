@@ -1561,7 +1561,7 @@ impl Scopes<'_> {
     /// temp, in source order, and the call takes the addresses.  A path whose later operands move
     /// nothing keeps its place, and so does one that starts at a pattern's capture: `c` in
     /// `if e.ds[0]!.s is Box { c } { c[0]!.l = grow(e, 9) }` names a list whose own place lies in the
-    /// room `grow` empties, so `c[0]` is found before it.  `LOFT_NO_MOVED_PLACE_LIFT=1` leaves every
+    /// room `grow` empties, so `c[0]` is found before it.  Without `LOFT_MOVED_PLACE_LIFT=1` it leaves every
     /// path where it stands.
     fn lift_moved_places(
         &mut self,

@@ -4563,7 +4563,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
     /// The variable that holds the place a call of `def`, a `-> &T` function, answers
     /// (`@FR-B-RefType-Return`): the root of the argument the place lives in, through further such
     /// calls.  `None` for any other call, and where the argument is a temporary.
-    /// `LOFT_NO_LINK_IN_PLACE=1` answers `None`, and the read takes a copy of the record.
+    /// Without `LOFT_LINK_IN_PLACE=1` it answers `None`, and the read takes a copy of the record.
     fn link_answer_holder(&self, def: &crate::data::Definition, args: &[Value]) -> Option<u16> {
         if !def.returned_ref || !crate::keys::link_in_place_enabled() {
             return None;

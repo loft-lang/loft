@@ -318,6 +318,9 @@ impl Parser {
         tp: &Type,
         beside: &[Value],
     ) -> Vec<Value> {
+        if self.moved_behind_a_longer_path(place, beside) {
+            return Vec::new();
+        }
         let Some((origin, held)) = self.hold_checked(place, tp) else {
             return self
                 .hold_calling_place(place, tp, beside)
@@ -361,16 +364,53 @@ impl Parser {
         self.hold_record_as(place, tp, u16::MAX, name)
     }
 
-    /// Does `v` call something that is handed more than a scalar or a text, so that a record held over
-    /// it may have moved?
+    /// Is the list at `place` reached by more than fields and elements of a variable (a `!`, a `?? d`, a
+    /// call, a record found by its key), beside something that may move the record it lies in?  The path
+    /// cannot be worked out again for the other members then, nor its record be held, so such a write is
+    /// made to this member alone.
+    pub(crate) fn moved_behind_a_longer_path(&self, place: &Value, beside: &[Value]) -> bool {
+        !self.first_pass
+            && !self.plainly_reached(place)
+            && beside.iter().any(|v| self.may_move_a_record(v))
+    }
+
+    fn plainly_reached(&self, v: &Value) -> bool {
+        match through_null_arm(&self.data, v).unspan() {
+            Value::Var(_) => true,
+            Value::Call(d, args) => {
+                matches!(
+                    self.data.def(*d).name(),
+                    "OpGetField"
+                        | "OpVectorRef"
+                        | "OpVectorRefNullable"
+                        | "OpGetVector"
+                        | "OpGetVectorNullable"
+                ) && args.first().is_some_and(|base| self.plainly_reached(base))
+            }
+            _ => false,
+        }
+    }
+
+    /// Does `v` add to or take from a list of the program, or call something that is handed more than a
+    /// scalar or a text to write, so that a record held over it may have moved?
     fn may_move_a_record(&self, v: &Value) -> bool {
         v.any_node(&mut |n| match n {
             Value::CallRef(..) | Value::Yield(_) | Value::Parallel(_) => true,
-            Value::Call(d, _) => {
+            Value::Call(d, args) => {
                 let def = self.data.def(*d);
-                !def.name().starts_with("Op")
-                    && def.attributes().iter().any(|a| {
-                        !matches!(
+                if def.name().starts_with("Op") {
+                    return crate::scopes::moves_the_room(def.name())
+                        && args
+                            .first()
+                            .and_then(|to| crate::pure_reuse::root(to, &self.data))
+                            .is_some_and(|to| !self.vars.is_compiler_generated(to));
+                }
+                def.attributes().iter().any(|a| {
+                    // (A hidden one is the buffer the call answers in, and a `const` one is not
+                    // written.)
+                    !a.hidden
+                        && !a.value_const
+                        && !matches!(
                             a.typedef.base(),
                             Type::Integer(_)
                                 | Type::Boolean
@@ -380,7 +420,7 @@ impl Parser {
                                 | Type::Text(_)
                                 | Type::Enum(_, false, _)
                         )
-                    })
+                })
             }
             _ => false,
         })

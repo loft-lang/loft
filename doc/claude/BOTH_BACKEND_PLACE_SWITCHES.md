@@ -48,19 +48,19 @@ stands when its right side rebinds the place's root (`v[0] = { v = [9, 9]; 5 }`)
 reference is taken first and the write lands in the store `v` named before the right side ran
 (`args::lift_rebound_place`).
 
-**`LOFT_NO_MOVED_PLACE_LIFT=1`** (`@FR-E-Place`, scope pass) takes the address of a path through a
-list where the path is written, before the later operands run: `e.defs[1]!.list[grow(e)]` reads the
-room the list has left, and a write behind such a value is lost.  With it off, the indices are taken
+**`LOFT_MOVED_PLACE_LIFT=1`** (`@FR-E-Place`, scope pass) takes the address of a path through a list after
+the later operands have run.  Without it, `e.defs[1]!.list[grow(e)]` reads the
+room the list has left, and a write behind such a value is lost.  With it, the indices are taken
 into temps and the address after the last operand that may move a list (`args::lift_moved_places`,
 `held_places::address_where_used`).  The first bisect step for a null, a stale value or a lost write
 where one statement both names an element and calls a function that adds to its list.
 
-**`LOFT_NO_LINK_IN_PLACE=1`** (`@FR-B-RefType-Return`, parse time) copies the record a `-> &T` call
-answers before an index into one of its fields: `def(e, 1).list[0]!.n = 5` writes the copy.  With it
-off, the index reads through the place, and depends on the variable that holds it
+**`LOFT_LINK_IN_PLACE=1`** (`@FR-B-RefType-Return`, parse time) reads an index into a field of what a
+`-> &T` call answers in place.  Without it the record is copied first: `def(e, 1).list[0]!.n = 5` writes the
+copy.  With it, the index reads through the place, and depends on the variable that holds it
 (`Parser::link_answer_holder`).
 
-**`LOFT_NO_LINK_KEEP=1`** (`@FR-E-Place-Held`, `@FR-E-Place`, after parsing) hands an element of a called link's list
+**`LOFT_NO_LINK_KEEP=1`** (`@FR-E-Place-Held`, `@FR-E-Place`, after parsing), with `LOFT_LINK_IN_PLACE=1`, hands an element of a called link's list
 over in place where the function it goes to moves that list: `f(e, def(e, 0).list[1]!)`, with `f`
 growing the list, reads the room the element left, or is refused.  With it off, a function that only
 reads the element gets a copy (`scopes::link_keep`), and so does a read beside an index that moves the

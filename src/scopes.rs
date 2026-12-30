@@ -130,6 +130,7 @@ mod acting_links;
 mod held_answer;
 mod held_places;
 mod link_keep;
+pub(crate) use link_keep::moves_the_room;
 pub(crate) use link_keep::{by_place, rewrite_program as keep_called_links};
 mod inline_returns;
 mod insert_free;

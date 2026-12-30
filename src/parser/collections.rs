@@ -1291,6 +1291,9 @@ impl Parser {
             read
         };
         let key = read_from(&Value::Null);
+        if self.moved_behind_a_longer_path(coll, std::slice::from_ref(&key)) {
+            return None;
+        }
         let held = self.hold_calling_place(&mut held_coll, f_type, &[key]);
         let get_rec = if held.is_some() {
             read_from(&held_coll)
@@ -1390,6 +1393,9 @@ impl Parser {
         let (nr, mut args) = (*nr, args.clone());
         let (coll, index) = args.split_first_mut()?;
         let beside = [index, std::slice::from_ref(val)].concat();
+        if self.moved_behind_a_longer_path(coll, &beside) {
+            return None;
+        }
         let held = self.hold_calling_place(coll, elem_tp, &beside);
         let holders = self.group_holders(args.first()?, None);
         if !self.in_group(&holders) {
@@ -10116,6 +10122,7 @@ use #count instead"
         // on a `vector<u8>` a silent 0.  A monomorph lowers a template's site with the element
         // already its type (`TV_INSERT` passes the vector alone).
         let mut opened = list.to_vec();
+        let alone = self.moved_behind_a_longer_path(&opened[0], &list[1..]);
         let mut steps_ahead = self.open_checked(&mut opened[0], &types[0], &list[1..]);
         let list = opened.as_slice();
         let mut elem = list[2].clone();
@@ -10179,8 +10186,10 @@ use #count instead"
         // (and so its key) are written — the relink an element write through the group does
         // (`group_elem_write`, loft#1670).
         let holders = self.group_holders(&list[0], None);
-        let owed = self.group_relink(&holders, &Value::Var(tmp));
-        steps.extend(self.owed_where_present(&list[0], owed));
+        if !alone {
+            let owed = self.group_relink(&holders, &Value::Var(tmp));
+            steps.extend(self.owed_where_present(&list[0], owed));
+        }
         steps_ahead.append(&mut steps);
         *val = v_block(steps_ahead, Type::Void, "insert");
         Type::Void

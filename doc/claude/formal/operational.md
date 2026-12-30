@@ -169,11 +169,9 @@ Enforced by `scopes::args::lift_moved_places` for the operands of a call, by
 an index, by `scopes::acting_links` for the write that is refused, by
 `scopes::held_places` for a place the lowering holds in a name of its own, and by
 `Parser::link_answer_holder`, which reads through the place instead of a copy.
-`LOFT_NO_MOVED_PLACE_LIFT=1` takes every address where the path is written, and
-`LOFT_NO_LINK_IN_PLACE=1` copies the record a called link answers, and `LOFT_NO_LINK_KEEP=1`
-hands every such element over in place
-([the switches](../BOTH_BACKEND_PLACE_SWITCHES.md)). Oracles: `loft-suite/rules/operational/E-Place/`,
-`loft-suite/rules/binding/B-RefType-Return/3430-a-list-field-of-a-called-link-is-the-callers-own.loft`.
+All of it runs under `LOFT_MOVED_PLACE_LIFT=1` and `LOFT_LINK_IN_PLACE=1` only (D-op-29). Without the
+first every address is taken where the path is written, without the second the record a called link answers
+is copied ([the switches](../BOTH_BACKEND_PLACE_SWITCHES.md)).
 
 ### An operand is reduced once
 
@@ -699,7 +697,7 @@ drift apart; verified both backends —
 
 ## Deviations
 
-**OPEN: 3.**
+**OPEN: 4.**
 - **D-op-1** — there is no shared operational semantics — the interpreter is the spec.  Not
   resolvable in a release: two implementations, and nothing links them into one executable
   semantics outside the tests that run both; @PLN89's differential oracle narrows it, and each
@@ -710,6 +708,14 @@ drift apart; verified both backends —
   with a `!` (`e.defs[0]!.list += […]`).  Handed as a written-out path (`e.defs[0]!.list[1]!`) it is
   read from the room the list left; handed as `def(e, 0).list[1]!` to a function that also writes
   it, the write is lost instead of refused; issue #3482 holds the repro.
+
+- **D-op-29** *(loft#3430, loft#3303, loft#3475, loft#3487, loft#3532)* — (E-Place), (E-Place-Held), and <!-- doc-lint: ok -->
+  (B-RefType-Return) for an element of a list inside what a call answers. A later operand that adds to
+  the list leaves the address naming the room it left, so a read answers old bytes and a write is lost;
+  an element behind a called link is read and written in a copy of the record; and a write to a member
+  of a linked group reached through a `!` or a call, beside a key or value that may move the record,
+  reaches that member alone. The cure is behind `LOFT_MOVED_PLACE_LIFT=1` and `LOFT_LINK_IN_PLACE=1`: it
+  also moves the place where an operand inserts or removes, which is wrong.
 
 The full register — these entries in full, plus every closed one with its dates and
 issue numbers — is the companion [operational-history.md](operational-history.md).

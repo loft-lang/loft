@@ -9,7 +9,7 @@
 //! `e.defs`, the name still points at the old record and the write is lost.  Such a place is
 //! taken apart: its indices are evaluated once, where the name was bound, and each use of the name
 //! becomes the path again, so the address is taken where it is used.  `scan_args` orders the
-//! operands of each such use (`lift_moved_places`).  `LOFT_NO_MOVED_PLACE_LIFT=1` keeps the name.
+//! operands of each such use (`lift_moved_places`).  Without `LOFT_MOVED_PLACE_LIFT=1` the name stays.
 
 use super::DisturbedParams;
 use super::args::{lies_in_a_list, lift_indices, may_move_a_list, path_repeats};

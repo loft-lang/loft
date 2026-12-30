@@ -2531,12 +2531,12 @@ pub fn rebound_place_lift_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_REBOUND_PLACE_LIFT"))
 }
 
-/// `LOFT_NO_MOVED_PLACE_LIFT=1` — `@FR-E-Place`: the address of a path through a list's element
-/// is taken where the path stands, so a later operand that moves the list leaves it naming the
-/// old record (`e.defs[1].list[grow(e)]` reads null, and a write through it is lost).
+/// `@FR-E-Place` — the address of a path through a list's element is taken where the path stands, so a
+/// later operand that moves the list leaves it naming the old record (`e.defs[1].list[grow(e)]` reads
+/// null, and a write through it is lost).  `LOFT_MOVED_PLACE_LIFT=1` takes it after the operands.
 pub fn moved_place_lift_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| !env_set("LOFT_NO_MOVED_PLACE_LIFT"))
+    *ON.get_or_init(|| env_set("LOFT_MOVED_PLACE_LIFT"))
 }
 
 /// `LOFT_NO_LITERAL_HOST_BINDS=1` — `@FR-H-DropOnce`: the host clause admits a vector local
@@ -3102,12 +3102,12 @@ pub fn view_witness_store_off() -> bool {
     *OFF.get_or_init(|| env_set("LOFT_NO_VIEW_WITNESS_STORE"))
 }
 
-/// `@FR-B-RefType-Return` — an index into a part of a `-> &T` answer (`def(e, n).list[i]!`) holds
-/// the place that call names.  `LOFT_NO_LINK_IN_PLACE=1` holds a copy of the whole record.
+/// `@FR-B-RefType-Return` — an index into a part of a `-> &T` answer (`def(e, n).list[i]!`) reads and
+/// writes a copy of the whole record.  `LOFT_LINK_IN_PLACE=1` holds the place that call names.
 #[must_use]
 pub fn link_in_place_enabled() -> bool {
     static OFF: OnceLock<bool> = OnceLock::new();
-    *OFF.get_or_init(|| !env_set("LOFT_NO_LINK_IN_PLACE"))
+    *OFF.get_or_init(|| env_set("LOFT_LINK_IN_PLACE"))
 }
 
 /// `@FR-R-Const` — a heap value handed to a native that does not declare the parameter `const`
