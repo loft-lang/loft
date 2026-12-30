@@ -38,8 +38,8 @@ pub(crate) fn def_nrs(data: &Data, names: &[&str]) -> HashSet<u32> {
 /// to a fn-ref emptied the caller's hash, and the `sorted` and `index` kinds faulted).
 ///
 /// [`is_projection_op`] asks the narrower ROOT-NAMING question over an overlapping list,
-/// and the two are not the same set: this one carries `OpGetDbRef` and both nullable
-/// element reads, that one carries neither. Where they differ, say which fact the site
+/// and the two are not the same set: this one carries `OpGetDbRef`, that one
+/// `OpRefFromChildRec`. Where they differ, say which fact the site
 /// wants — `@FR-O-Oracle` for own-vs-borrow, root-naming for which container a view came
 /// out of.
 pub(crate) fn projection_ops(data: &Data) -> HashSet<u32> {

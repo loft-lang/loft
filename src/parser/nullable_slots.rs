@@ -587,6 +587,17 @@ impl Parser {
         ))
     }
 
+    /// The absence test of a slot read, as the tag of the read: the slot's word alone where it
+    /// has one.  In a place that is not there the word is null and the value's own read answers
+    /// null, so the two arms agree and the place needs no question of its own.
+    fn slot_word_test(&mut self, slot: &Value, tp: &Type) -> Option<Value> {
+        let Some((base, fld)) = self.inline_slot_word(slot) else {
+            return self.null_test(slot.clone(), tp, false);
+        };
+        let word = self.cl("OpGetInt4", &[base, fld]);
+        Some(self.cl("OpEqInt", &[word, Value::Int(0)]))
+    }
+
     /// `(L-Null-Which)` for a nullable struct-enum slot: a value LEAVING the slot for a
     /// position that is not a slot — a local, a parameter, a return, a `??` or `?` subject,
     /// the base of a field read — is the pointer, `nullref` when the slot is absent.  Left as
@@ -603,11 +614,14 @@ impl Parser {
             return false;
         }
         if Self::is_repeatable_place(&self.data, code) {
-            let Some(absent) = self.null_test(code.clone(), tp, false) else {
+            let Some(absent) = self.slot_word_test(code, tp) else {
                 return false;
             };
             let null = self.cl("OpNullRefSentinel", &[]);
-            *code = v_if(absent, null, code.clone());
+            // `@FR-E-Report` — the tag's read of the slot reports, the value's is silent.
+            let mut value = code.clone();
+            super::report_once::silence_all(&self.data, &mut value);
+            *code = v_if(absent, null, value);
             return true;
         }
         if self.call_returns_enum_slot(code) {
@@ -652,7 +666,7 @@ impl Parser {
         let mut slot_args = args.clone();
         slot_args[0] = Value::Var(named);
         let slot = Value::Call(get_d, slot_args);
-        let Some(absent) = self.null_test(slot.clone(), tp, false) else {
+        let Some(absent) = self.slot_word_test(&slot, tp) else {
             return false;
         };
         let null = self.cl("OpNullRefSentinel", &[]);
@@ -679,7 +693,7 @@ impl Parser {
     pub(super) fn nullable_pick(
         &mut self,
         for_tag: Value,
-        for_payload: Value,
+        mut for_payload: Value,
         payload_pos: i32,
         struct_d: u32,
     ) -> Value {
@@ -688,6 +702,8 @@ impl Parser {
         let as_int = self.cl("OpConvIntFromEnum", &[disc]);
         let is_absent = self.cl("OpEqInt", &[as_int, Value::Int(0)]);
         let present = self.cl("OpNot", &[is_absent]);
+        // `@FR-E-Report` — the tag's read of the slot reports, the payload's is silent.
+        super::report_once::silence_all(&self.data, &mut for_payload);
         let mut payload = self.cl(
             "OpGetField",
             &[

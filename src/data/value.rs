@@ -1039,5 +1039,7 @@ pub(crate) fn tag_read_payload<'a>(
     let [tag_slot, at] = call(data, disc, "OpGetEnum")? else {
         return None;
     };
-    (is_zero(zero) && is_zero(at) && tag_slot.unspan() == slot.unspan()).then_some(then_arm)
+    // The payload's read of the slot may be the silent one (`@FR-E-Report`).
+    (is_zero(zero) && is_zero(at) && crate::parser::report_once::same_place(data, tag_slot, slot))
+        .then_some(then_arm)
 }

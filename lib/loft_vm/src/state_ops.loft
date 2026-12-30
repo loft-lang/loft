@@ -86,6 +86,10 @@ pub fn get_dir(self: state::State, path: text?, result: state::DbRef) -> boolean
 // `Stores::get_ref`: the record a four-byte child pointer field names, in the holder's store;
 // null when the holder has no record or the pointer is zero.
 pub fn get_ref(v1: state::DbRef, fld: integer) -> state::DbRef {
+  // An absence that was reported stays so (`@FR-E-Report`).
+  if v1.rec == 0 && v1.pos >= state::REPORTED {
+    return state::DbRef { store_nr: state::NULL_STORE, rec: 0, pos: state::REPORTED };
+  }
   rec = if v1.rec == 0 { 0 } else { crt::get_w(8, v1.store_nr, v1.rec, v1.pos, fld, 0) ?? 0 };
   if rec == 0 {
     state::DbRef { store_nr: state::NULL_STORE, rec: 0, pos: 0 }

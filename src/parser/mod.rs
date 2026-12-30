@@ -841,6 +841,9 @@ pub struct Parser {
     pub(crate) fit_candidate: Option<crate::parser::fit::FitFusion>,
     /// The promoted [`Self::fit_candidate`], live across exactly the following statement.
     pub(crate) fit_armed: Option<crate::parser::fit::FitFusion>,
+    /// `@C127` — the ranges the comprehensions of the statement being read may leave, each with its
+    /// place, told when the statement ends: an `else` behind it answers for them instead.
+    pub(crate) range_advice: Vec<(crate::narrow::IntegerSpec, Position)>,
     /// True only while the CONDITION of the `if` directly following such a store is parsed.
     /// `parse_if` opens the window (it is the one site that knows statement position) and
     /// `parse_if_expecting` closes it the moment the condition is complete, so a `!place`
@@ -891,6 +894,9 @@ pub struct Parser {
     /// the arms are joined and read once at the end, because "the running result is void" and
     /// "an arm was void" are different facts: the result starts void before any arm.
     pub(crate) match_void_arm: bool,
+    /// Has the match being read a `null` arm, which owns the null of an absent subject
+    /// (`@FR-E-Report`)?
+    pub(crate) match_takes_null: bool,
     /// `@FR-M-Sep` — whether the match arm just parsed had a block body (`=> { … }`), after
     /// which the separating comma may be left out.  Set by `parse_match_arm_body`.
     pub(crate) arm_body_was_block: bool,
@@ -2530,7 +2536,7 @@ pub struct Parser {
     /// `narrowed_non_null`.  Read only to word a refusal: an assignment there fills a default.
     pub(crate) narrowed_null: Vec<u16>,
     /// `(subject, discriminants)` pairs an enclosing `is` / `is not` test proves — a variable or
-    /// a projection (`code[b]`), compared by IR shape (`same_projection`) — so `s as Variant`
+    /// a projection (`code[b]`), compared by IR shape (`report_once::same_place`) — so `s as Variant`
     /// and `s.field` are checked directly when every proven discriminant supports them.
     pub(crate) variant_proven: Vec<(Value, Vec<i32>)>,
     /// `@FR-N-Domain`'s guard licence for the domain-partial MATH family — local-var slots
@@ -2562,6 +2568,9 @@ pub struct Parser {
     /// NON-null. Pushed for the THEN branch in `parse_if`, truncated on exit — same discipline as
     /// `divisor_nonzero`, but keyed on the (index, vector) pair via `VecKey`.
     pub(crate) index_bounded: Vec<(u16, crate::parser::operators::VecKey)>,
+    /// `@FR-N-Guard` — the lowest and the highest value of a loop's variable, where both ends of
+    /// its range are constants ([`Self::assume_counter`]).
+    pub(crate) counter_ranges: Vec<(u16, (i64, i64))>,
     /// Plan-07 phase 4h — site of the most recently parsed field
     /// read.  Set by `Parser::field()` after each read, taken by
     /// `handle_null_coalesce` to mark the read as defended when
@@ -2794,6 +2803,7 @@ mod place_values;
 mod places;
 mod qualifier_reach;
 mod read_values;
+pub(crate) mod report_once;
 mod return_collapse;
 mod return_copy;
 mod return_delivery;
@@ -3043,6 +3053,7 @@ impl Parser {
             walk_write_mark: false,
             fit_candidate: None,
             fit_armed: None,
+            range_advice: Vec::new(),
             fit_in_condition: false,
             pending_arm_mismatch: None,
             arm_convert_reported: false,
@@ -3052,6 +3063,7 @@ impl Parser {
             lit_shape_refused: None,
             arms_of_statement_construct: false,
             match_void_arm: false,
+            match_takes_null: false,
             arm_body_was_block: false,
             amp_head: AmpHead::default(),
             amp_identity: None,
@@ -3444,6 +3456,7 @@ impl Parser {
             text_payload_views: std::collections::HashMap::new(),
             last_index_fit: false,
             index_bounded: Vec::new(),
+            counter_ranges: Vec::new(),
             last_field_read_site: None,
             #[cfg(feature = "registry")]
             advisory_checked: std::collections::HashSet::new(),

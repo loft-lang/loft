@@ -279,7 +279,7 @@ impl Parser {
             && !self
                 .narrowed_non_null_exprs
                 .iter()
-                .any(|e| Self::same_projection(e, code))
+                .any(|e| super::report_once::same_place(&self.data, e, code))
             // …and the VAR list, which is the same proof about a NAME.  A guard records a
             // proven variable in `narrowed_non_null` and a proven projection in
             // `narrowed_non_null_exprs`; reading only the second was survivable while this
@@ -1596,7 +1596,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 .variant_proven
                 .iter()
                 .rev()
-                .find(|(p, _)| Self::same_projection(p, &recv))
+                .find(|(p, _)| super::report_once::same_place(&self.data, p, &recv))
                 .is_some_and(|(_, proven)| {
                     !proven.is_empty() && proven.iter().all(|d| discs.contains(d))
                 })
@@ -1675,7 +1675,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 .variant_proven
                 .iter()
                 .rev()
-                .find(|(p, _)| Self::same_projection(p, place))
+                .find(|(p, _)| super::report_once::same_place(&self.data, p, place))
                 .map(|(_, proven)| proven.clone())?;
             let matched: Vec<u32> = owning
                 .iter()

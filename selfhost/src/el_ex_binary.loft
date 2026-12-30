@@ -59,6 +59,7 @@ use el_ex_tuple;
 use el_ex_call;
 use el_ex_slot;
 use el_ex_deliver_syntax;
+use el_ex_report;
 
 // The binary-operator site of `Parser::parse_operators` for a builtin comparison or arithmetic:
 // `a > b` resolves as `b < a` and `a >= b` as `b <= a` (the operands swapped, in that order);
@@ -367,7 +368,7 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x_in: Ex, j: Ex) -> Ex {
     }
     return ex(ir::NdNull, el_ex_null::ncr_type(e, x.code, b, held1));
   }
-  code = if record || senum || vec { nullable_getter(e, x.code) } else if txt || b is TyTuple { x.code } else { nullable_arith(e, x.code, true) };
+  code = el_ex_report::silence_guarded(e, x.code);
   held = -1;
   subject = code;
   match code {
@@ -399,8 +400,6 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x_in: Ex, j: Ex) -> Ex {
   ex(el_ir::v_block(ops, bt, "ncr"), bt)
 }
 
-// An element read with the nullable getter (`OpGetVectorNullable` / `OpVectorRefNullable`), for a
-// form that answers the element's absence itself (`!`, `?? return`); any other read as it is.
 // Does the place `n` read an element by an index that is no literal (`OpGetVector(v, s, k)`)?
 fn computed_index_in(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
@@ -418,24 +417,6 @@ fn computed_index_below(e: el::El, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
     NdCall { def_nr: _, args } => len(args) > 0 && computed_index_in(e, args[0]!),
     _ => false
-  }
-}
-
-pub fn nullable_getter(e: el::El, code: ir::Node) -> ir::Node {
-  match el_ir::unspan(code) {
-    NdCall { def_nr, args } => {
-      gn = el::def(e, def_nr).name;
-      // (A struct enum's element is read through its record field: the getter under it.)
-      if gn == "OpGetField" && len(args) == 3 {
-        under = match el_ir::unspan(args[0]!) { NdCall { def_nr: ud, args: _ } => el::def(e, ud).name, _ => "" };
-        if under == "OpGetVector" || under == "OpVectorRef" {
-          return el::cl(e, "OpGetField", [nullable_getter(e, args[0]!), args[1]!, args[2]!]);
-        }
-        return code;
-      }
-      if gn == "OpGetVector" || gn == "OpVectorRef" { el::cl(e, "{gn}Nullable", args) } else { code }
-    },
-    _ => code
   }
 }
 
@@ -1011,7 +992,7 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   hr = match el_ir::unspan(x.code) { NdCall { args } => hidden_ref_arg(vars, args), _ => -1 };
   lent: vector<integer> = [for dv in el_types::deps(lhs) if dv != hr { dv }];
   el_vars::set_var_type(vars, held, if owned { el_types::with_deps(el_types::without_deps(lhs), lent) } else { lhs });
-  x.code = nullable_arith(e, x.code, true);
+  x.code = el_ex_report::silence_guarded(e, x.code);
   subject = ir::NdVar { n: held };
   // The arm is typed as the join (`materialise_owned_call(rhs, result_type)`): a held subject's
   // borrows — a call subject's own buffer is no borrow of the join.
@@ -1112,7 +1093,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     // `Sh?` field) is read through its slot's tag (`read_through_enum_slot`, `@FR-L-Null-Which`):
     // the null sentinel where the first word is zero, the record otherwise.  A dense one
     // (`v[1]`, a range loop's `v[i]`) is read through the nullable twin of its getter
-    // (`rewrite_outer_arith_to_nullable`); its absence is the test around `__ncc_N` alone.
+    // (`silence_guarded`); its absence is the test around `__ncc_N` alone.
     // The tag test and the read both name the slot, so a slot whose index runs code
     // (`v[step(c)] ?? d`) is computed once into a view of the root first (`@FR-E-Once`, P5-D6).
     spre: vector<ir::Node> = [];
@@ -1132,13 +1113,13 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     } else if x.tp is TyOptional || computed_index_below(e, slot) {
       el_ir::v_if(el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [slot, off]), ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", []), plain)
     } else {
-      el_ex_base::nullable_arith(e, plain, true)
+      plain
     };
     absent = el_ir::v_if(el::cl(e, "OpRefIsNull", [hv]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [hv, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]));
     // The join VIEWS the slot's root, so a call default gets its home in this frame
     // (`join-arm-owner`, the call's own buffer reused: `materialise_owned_call`), a bind's too.
     pdc = el_ex_if::own_join_arm(e, vars, d.code, pt);
-    return ex(el_ir::v_block(spre + [el_ir::v_set(ph, read), el_ir::v_if(el::cl(e, "OpNot", [absent]), hv, pdc)], pt, "ncc"), pt);
+    return ex(el_ir::v_block(spre + [el_ir::v_set(ph, el_ex_report::silence_guarded(e, read)), el_ir::v_if(el::cl(e, "OpNot", [absent]), hv, pdc)], pt, "ncc"), pt);
   }
   owned = owned_subject(e, vars, x.code);
   // The holder borrows what the subject's arguments lend it, not the call's own buffer: a tail

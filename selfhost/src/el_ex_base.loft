@@ -2483,7 +2483,7 @@ pub fn truncate_nonzero(vars: el_vars::Vars, n: integer) {
 }
 
 // `Parser::fact_mark`: where each stack of proven facts stands, for `forget_facts` to return to.
-pub struct FactMark { pub nonzero: integer, pub present: integer, pub present_exprs: integer, pub proven: integer, pub bounded: integer, pub signs: integer = 0, pub absent: integer = 0 }
+pub struct FactMark { pub nonzero: integer, pub present: integer, pub present_exprs: integer, pub proven: integer, pub bounded: integer, pub signs: integer = 0, pub absent: integer = 0, pub counters: integer = 0 }
 
 // `Parser::forget_facts`: every fact assumed since `m` taken back.
 pub fn forget_facts(vars: el_vars::Vars, m: FactMark) {
@@ -2493,34 +2493,9 @@ pub fn forget_facts(vars: el_vars::Vars, m: FactMark) {
   vars.present_exprs = vars.present_exprs[0..m.present_exprs];
   vars.proven = vars.proven[0..m.proven];
   vars.bounded = vars.bounded[0..m.bounded];
+  vars.ranges.counters = vars.ranges.counters[0..m.counters];
   vars.sign_vars = vars.sign_vars[0..m.signs];
   vars.sign_vals = vars.sign_vals[0..m.signs];
-}
-
-// `rewrite_outer_arith_to_nullable`: the fault-prone operation at the top of a `??` subject (or
-// the one a field or element read at the top reads through) becomes its `…Nullable` twin, which
-// answers null where the plain one would fault.  Spans are kept.
-pub fn nullable_arith(e: el::El, code: ir::Node, outer: boolean) -> ir::Node {
-  match code {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: nullable_arith(e, inner, outer) },
-    NdCall { def_nr, args } => {
-      nm = el::def(e, def_nr).name;
-      if nm == "OpAddInt" || nm == "OpMinInt" || nm == "OpMulInt" || nm == "OpDivInt" || nm == "OpRemInt" || nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpTextCharacter" || nm == "OpDivFloat" || nm == "OpRemFloat" || nm == "OpDivSingle" || nm == "OpRemSingle" {
-        nd = el::def_nr(e, "{nm}Nullable");
-        if nd >= 0 {
-          return ir::NdCall { def_nr: nd, args: args };
-        }
-        return code;
-      }
-      if outer && len(args) > 0 && (nm == "OpGetInt" || nm == "OpGetInt4" || nm == "OpGetByte" || nm == "OpGetShortRaw" || nm == "OpGetShort" || nm == "OpGetText" || nm == "OpGetSingle" || nm == "OpGetFloat" || nm == "OpGetEnum" || nm == "OpGetBoolean" || nm == "OpGetCharacter" || nm == "OpGetField" || nm == "OpGetDbRef") {
-        a2 = args;
-        a2[0] = nullable_arith(e, args[0], false);
-        return ir::NdCall { def_nr: def_nr, args: a2 };
-      }
-      code
-    },
-    _ => code
-  }
 }
 
 // The deps of an arm that it does not mint itself (`use_analysis::minted_vars`: the destination

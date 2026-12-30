@@ -2804,7 +2804,7 @@ impl Parser {
             // `change_var_type` cannot do it: `is_equal` collapses every integer width.  The
             // `=` path widens with `widen_int` for the same reason (`parse_assign_op_inner`).
             let before = self.vars.tp(*v).clone();
-            if Self::is_narrowing_int(&composed, &before) && !self.int_value_fits(&code, &before) {
+            if Self::is_narrowing_int(&composed, &before) && !self.int_shape_fits(&code, &before) {
                 self.vars.widen_int(*v, &crate::data::I64);
             }
             widened = self.vars.tp(*v).clone();

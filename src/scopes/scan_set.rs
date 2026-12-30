@@ -118,42 +118,6 @@ fn tuple_member_backings_of(rhs: &Value, function: &Function) -> Option<HashMap<
     Some(out)
 }
 
-/// `@FR-H-Materialise` with `@FR-E-Report` — the projection chain `value` with its SILENT
-/// element read (`OpGetVectorNullable` / `OpVectorRefNullable`) respelled as the plain one, or
-/// `None` when the chain has none.  A following `if` that mentions a bound element turns its
-/// read silent (`Parser::rewrite_defended_fault_sites`), and E-Report calls the two an emission
-/// choice no program can tell apart — but only the plain read is a projection the materialise
-/// copy recognises (`projection_container_var`, kept narrow on purpose), so a view tested that
-/// way stayed a live alias across a `remove` and read the element that moved into its place
-/// (`c = v[0]; v.remove(0); if c.n == 1 …` answered from `v[1]`).
-/// Asked only of a binding the walk has already decided to copy, so the one thing the respell
-/// changes beside the copy is that an index out of range is reported rather than silent.
-fn plain_element_read(value: &Value, data: &Data) -> Option<Value> {
-    match value {
-        Value::Span(b) => Some(Value::Span(Box::new((
-            b.0,
-            plain_element_read(&b.1, data)?,
-        )))),
-        Value::Call(d, args) if !args.is_empty() => {
-            let plain = match data.def(*d).name() {
-                "OpGetVectorNullable" => Some(data.def_nr("OpGetVector")),
-                "OpVectorRefNullable" => Some(data.def_nr("OpVectorRef")),
-                _ => None,
-            };
-            if let Some(p) = plain {
-                return Some(Value::Call(p, args.clone()));
-            }
-            if !crate::use_analysis::is_projection_op(data, *d) {
-                return None;
-            }
-            let mut out = args.clone();
-            out[0] = plain_element_read(&args[0], data)?;
-            Some(Value::Call(*d, out))
-        }
-        _ => None,
-    }
-}
-
 /// Is `v = value` a bind that COPIES a record into a `v` that owns it — a dep-empty `v` bound
 /// to a variable whose record codegen copies at this bind (`record_copy_source`, the question
 /// its copy arm asks; `@FR-B-Copy`)?  The copy is a structure this function OWNS
@@ -467,19 +431,6 @@ impl Scopes<'_> {
         }
         // A handle view given a member's handle on one arm and one of its own on another
         // (loft#1585) records which in the arm itself: after the `Set` nothing tells them apart.
-        // A view the walk will copy, read through the silent element peer: respelled so the
-        // copy below recognises it (`plain_element_read`).
-        let respelled;
-        let value = if self.views_to_materialise.contains_key(&v)
-            && !crate::use_analysis::is_copyable_projection(data, value)
-            && let Some(plain) = plain_element_read(value, data)
-            && crate::use_analysis::is_copyable_projection(data, &plain)
-        {
-            respelled = plain;
-            &respelled
-        } else {
-            value
-        };
         let tagged;
         let value = if self.handle_views.contains(&v)
             && let Some(&flag) = self.handed_off.get(&v)
@@ -3619,18 +3570,13 @@ impl Scopes<'_> {
         let unspanned = value.unspan();
         if !keyed_payload_view(function, v)
             && self.views_to_materialise.contains_key(&v)
-            && (crate::use_analysis::projects_from_choice(data, unspanned)
-                || plain_element_read(value, data)
-                    .is_some_and(|p| crate::use_analysis::projects_from_choice(data, &p)))
+            && crate::use_analysis::projects_from_choice(data, unspanned)
         {
             return true;
         }
         if !keyed_payload_view(function, v)
             && self.views_to_materialise.contains_key(&v)
-            && let Some(container) = base_container_var(unspanned, data).or_else(|| {
-                plain_element_read(value, data)
-                    .and_then(|plain| base_container_var(plain.unspan(), data))
-            })
+            && let Some(container) = base_container_var(unspanned, data)
             && function
                 .tp(v)
                 .depend()
