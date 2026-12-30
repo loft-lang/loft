@@ -8,7 +8,11 @@
 // `LOFT_SWEEP_CORPUS=all` asks it of every program of `tests/scripts` and of the language suite; without it
 // of a few of them.
 //
+// @falsified-at: 598114535 — no build is known that had the defect: a compiler whose header sweep kept, for each definition,
+// another answer, another `const`, type or name of its first member, or one member too few turns the first test red,
+// each of the five by the name of the definition and the part.
 // CHANNEL: what the compiler says on stderr, and how many definitions it held side by side.
+// WITNESS: the same compiler with nothing changed.
 // @ARGS: --lib lib/process/src
 use process;
 

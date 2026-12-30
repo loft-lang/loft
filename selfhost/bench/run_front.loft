@@ -36,6 +36,7 @@ use el_ex_match_checks;
 use el_loop_walk;
 use el_schema;
 use el_ship_assertions;
+use el_sweep_check;
 use load;
 use el_buffers;
 use el_store_text;
@@ -214,6 +215,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
     el_drop::synth_drop_cascades(e);
     el_definitions::mark_width32(e, upto);
     el_ship_assertions::strip(e);
+    el_sweep_check::report(e);
   }
   print(report::defs_report(e.b, upto, templates: env_variable("LOFT_DEFS_TEMPLATES") == "1"));
   if env_variable("LOFT_REPORT_STATE") == "1" {
@@ -669,6 +671,7 @@ fn main() {
     el_drop::synth_drop_cascades(e);
     el_definitions::mark_width32(e, upto);
     el_ship_assertions::strip(e);
+    el_sweep_check::report(e);
   }
   if len(e.refused) > 0 {
     for r in e.refused {
