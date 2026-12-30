@@ -1239,6 +1239,20 @@ where a link, a call or a closure read the place.  The right side is evaluated w
 absent; in a loop, `(v[i], i)` with an absent element gave the shape of the round before.  The place holds
 `null` now (loft#3534).
 
+**A tuple written whole through a link goes to the place the link names.**  After `e = &v[0]`, or a link to a
+tuple field, `e = (9, 2)` wrote over the start of the list's memory: the values were wrong, or the program
+stopped (loft#3548).
+
+**A tuple with a list goes into a list element when compiled too.**  `v[0] = ([9], 2)` was refused by the
+compiled program alone, and a hash there left its memory behind when interpreted (loft#3535).
+
+**A generic writes a tuple through its `&` list.**  `fn put<T>(v: &vector<(T, integer)>, x: T) { v[0] = (x, 2); }`
+was refused with "Parameter 'v' has & but is never modified", and so was a tuple written to a field of a
+generic struct, `b.t = (x, 2)` (loft#3536).
+
+**A generic's list of tuples takes a member that may be absent.**  `fn mk<T>(x: T) -> vector<(T?, integer)> {
+[(x, 2)] }` was refused, while the same function written for one type was accepted (loft#3537).
+
 **The prompt takes the names a file takes.**  `struct Other { z: integer }` was refused at the prompt because
 the standard library has an enum variant of that name, while a file accepts it.  Your own names go first now,
 as in a file (loft#3516).
