@@ -432,12 +432,10 @@ impl Parser {
             return self.parse_append_vector(code, tp, parts, u16::MAX, None);
         }
         let mut ls = Vec::new();
-        let rec_tp = if let Type::Vector(cont, _) = tp {
+        let rec_tp = match tp {
             // The narrow-aware element type (see `append_elem_tp`).
-            let cont = (**cont).clone();
-            self.append_elem_tp(&cont)
-        } else {
-            i32::MIN
+            Type::Vector(cont, _) => self.append_elem_tp(cont),
+            _ => i32::MIN,
         };
         if let Some(tp) = self.append_after_tuple_literal(code, tp, parts, rec_tp) {
             return tp;
@@ -7337,35 +7335,34 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         keyed_tp: &Type,
     ) -> Option<Value> {
         let test = self.cl("OpVectorIsNull", std::slice::from_ref(place));
-        let mint = match place.unspan() {
-            Value::Var(v) => self.cl("OpDatabase", &[Value::Var(*v), Value::Int(i32::from(kt))]),
-            _ => {
-                let lhs = extract_nested_tuple_lhs(place)?;
-                let base = keyed_tp.base().clone();
-                let kvb = self.vars.work_keyed(&base, &mut self.lexer);
-                // `@FR-H-FreeTwice` — the TUPLE owns the store it is handed and releases it with
-                // its members, so this accumulator is only the vehicle of the mint: its null
-                // init names no store (`bind_lowering::keyed_null_mints`), `OpDatabase` mints
-                // one, and it frees nothing.  As an owner it minted a store at function entry,
-                // the build reclaimed it in place, and its exit free released the tuple's
-                // member a second time.  `LOFT_NO_TUPLE_PLACE_VEHICLE=1` keeps it an owner.
-                if !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PLACE_VEHICLE").is_some()) {
-                    self.vars.mark_inline_ref(kvb);
-                    // A tuple in a tuple releases no member's store: there the vehicle stays the
-                    // owner, and the member names it.
-                    if lhs.chain.is_empty() {
-                        self.vars.set_skip_free(kvb);
-                    } else {
-                        self.set_member_deps(&lhs, &[kvb]);
-                    }
+        let mint = if let Value::Var(v) = place.unspan() {
+            self.cl("OpDatabase", &[Value::Var(*v), Value::Int(i32::from(kt))])
+        } else {
+            let lhs = extract_nested_tuple_lhs(place)?;
+            let base = keyed_tp.base().clone();
+            let kvb = self.vars.work_keyed(&base, &mut self.lexer);
+            // `@FR-H-FreeTwice` — the TUPLE owns the store it is handed and releases it with
+            // its members, so this accumulator is only the vehicle of the mint: its null
+            // init names no store (`bind_lowering::keyed_null_mints`), `OpDatabase` mints
+            // one, and it frees nothing.  As an owner it minted a store at function entry,
+            // the build reclaimed it in place, and its exit free released the tuple's
+            // member a second time.  `LOFT_NO_TUPLE_PLACE_VEHICLE=1` keeps it an owner.
+            if !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PLACE_VEHICLE").is_some()) {
+                self.vars.mark_inline_ref(kvb);
+                // A tuple in a tuple releases no member's store: there the vehicle stays the
+                // owner, and the member names it.
+                if lhs.chain.is_empty() {
+                    self.vars.set_skip_free(kvb);
+                } else {
+                    self.set_member_deps(&lhs, &[kvb]);
                 }
-                let db = self.cl("OpDatabase", &[Value::Var(kvb), Value::Int(i32::from(kt))]);
-                Value::Insert(vec![
-                    v_set(kvb, Value::Null),
-                    db,
-                    build_nested_tuple_assign(place, &lhs, Value::Var(kvb)),
-                ])
             }
+            let db = self.cl("OpDatabase", &[Value::Var(kvb), Value::Int(i32::from(kt))]);
+            Value::Insert(vec![
+                v_set(kvb, Value::Null),
+                db,
+                build_nested_tuple_assign(place, &lhs, Value::Var(kvb)),
+            ])
         };
         Some(crate::data::v_if(test, mint, Value::Null))
     }
