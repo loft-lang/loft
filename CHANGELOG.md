@@ -1208,6 +1208,17 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `b.v = [x] + more` put `x` in the hash twice.  In a struct literal, `Box { h: [], v: [x] + more }` put only `x` in the
 hash, and `v: [for …]` put nothing there.  The hash now holds each record of the list once (loft#3549).
 
+**A list is read before the value made from it is written, whatever holds it.**  With `u` a variant that holds
+`[1, 2, 3]`, `u.w = [9] + u.w` gave `[9, 9]` and `u.w += [for x in u.w { … }]` never ended; a list in a tuple
+member's record, and `q.rs[i]!.w = [9] + q.rs[0]!.w`, lost their values the same way (loft#3560).
+
+**The count of `[x; n]` may read the list it goes into.**  `v += [7; len(v)]` ended the function there, without a
+word (loft#3561).
+
+**`[x; n]` works for a record type that a hash also holds.**  It made one record and left the rest of the list
+pointing at nothing, and a program built with `--native` was refused.  In a list that shares its records with a hash,
+the copies now reach the hash as well (loft#3562).
+
 **A closure in a field of an enum keeps what it captured.**  It answered a wrong value where the field stood before a
 number, where another variant had a function in the same place, and after the value was copied.  Two functions that
 stored a closure over the same name in one field released its list twice (loft#3522, loft#3523, loft#3527).

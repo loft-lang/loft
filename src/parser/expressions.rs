@@ -3895,7 +3895,11 @@ use a separate collection or add after the loop"
     /// `LOFT_NO_GROUP_RESET_AFTER_FILING=1` keeps the first reset only.
     fn group_reindex_after_vector_write(&mut self, code: &mut Value, to: &Value, parent_tp: &Type) {
         let clear_keyed_nr = self.data.def_nr("OpClearKeyed");
-        let in_bulk = |v: &Value| self.writes_in_bulk(v, to);
+        let holders = self.group_holders(to, Some(parent_tp));
+        // (A list written through a `&` link is named by the link or by the record that holds it.)
+        let in_bulk = |v: &Value| {
+            self.writes_in_bulk(v, to) || holders.iter().any(|h| self.writes_in_bulk(v, &h.place))
+        };
         // @PLN164 C2 — the second way a statement fills this field: it handed the place to a
         // call as its RETURN BUFFER, so the elements arrive through the callee and no
         // `OpAppendVector` names the field here at all.  The shape is exact and is only ever
@@ -3907,7 +3911,6 @@ use a separate collection or add after the loop"
             matches!(v.unspan(), Value::Set(w, rhs)
                 if p.vars.is_caller_hidden_buf(*w) && *rhs.unspan() == *to.unspan())
         };
-        let holders = self.group_holders(to, Some(parent_tp));
         let (wrote, mut already_reset) = match &*code {
             Value::Insert(ls) => (
                 ls.iter().any(in_bulk) || ls.iter().any(|o| fills_via_buffer(self, o)),
@@ -10283,13 +10286,19 @@ use a separate collection or add after the loop"
             || matches!(to.unspan(), Value::Block(bl) if bl.name == Self::TV_FIELD);
         // Built INTO the place means the block's accumulator is bound to the place and kept:
         // a comprehension binds it there and then re-points it at a fresh store, and that
-        // vector still has to be appended.
+        // vector still has to be appended.  What the literal's items read of the place is taken
+        // ahead of the bind (`snapshot_read_destination`), so the bind need not come first.
         let rhs_built_into_place = place_builds_literals
             && matches!(code.unspan(), Value::Block(bl)
-                if matches!(bl.operators.first().map(Value::unspan), Some(Value::Set(acc, adopted))
-                    if adopted.unspan() == to.unspan()
-                        && !bl.operators[1..].iter().any(|o|
-                            matches!(o.unspan(), Value::Set(w, _) if w == acc))));
+            if matches!(bl.operators.last().map(Value::unspan), Some(Value::Var(acc))
+                if {
+                    let mut binds = bl.operators.iter().filter_map(|o| match o.unspan() {
+                        Value::Set(w, from) if w == acc => Some(from),
+                        _ => None,
+                    });
+                    binds.next().is_some_and(|from| from.unspan() == to.unspan())
+                        && binds.next().is_none()
+                }));
         if !self.first_pass
             && op == "+="
             && let Type::Vector(elm_tp, _) = &f_type.base().clone()
