@@ -32,6 +32,7 @@ use scope_written_answers;
 use scope_loop_captures;
 use scope_capture_home;
 use scope_reshape_refusals;
+use scope_acting_links;
 use scope_par_writes;
 use scope_handoff;
 use post_scope_dead_stores;
@@ -2631,6 +2632,9 @@ fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   // `@FR-B-Ref-Reshape` — a call handed both a container and a reference into it.
   for rr in scope_reshape_refusals::call_refusals(b, std_end) {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", rr.message, rr.file, rr.line, 1);
+  }
+  for al in scope_acting_links::call_refusals(b, std_end) {
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", al.message, al.file, al.line, 1);
   }
   for nr in scope_nested_refs::nested_ref_refusals(b, std_end) {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", nr.message, nr.file, nr.line, 1);

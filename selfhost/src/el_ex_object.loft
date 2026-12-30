@@ -2720,7 +2720,11 @@ pub fn binding_var(e: el::El, vars: el_vars::Vars, name: text, made: boolean = f
 // freed through the member it was spelled through.  Each unlink reads the record's key, so the
 // free comes last.
 pub fn keyed_field_remove(e: el::El, vars: el_vars::Vars, coll: ir::Node, db_tp: ir::Node, get_rec: ir::Node, f_type: ir::TypeT) -> ir::Node? {
-  if !el_group::grouped(e, vars, coll) {
+  key = el_place_node::replace_with_node(e, get_rec, coll, ir::NdNull);
+  held = el_group::hold_calling_place(e, vars, coll, f_type, [key]);
+  rec_read = if len(held.ahead) > 0 { el_place_node::replace_with_node(e, get_rec, coll, held.place) } else { get_rec };
+  hcoll = held.place;
+  if !el_group::grouped(e, vars, hcoll) {
     return el::cl(e, "OpHashRemove", [coll, get_rec, db_tp]);
   }
   // The record is a borrow of the collection: never freed as a store of its own.  It is the
@@ -2728,8 +2732,8 @@ pub fn keyed_field_remove(e: el::El, vars: el_vars::Vars, coll: ir::Node, db_tp:
   found = el_vars::work_ref(vars, el_types::base(f_type));
   el_vars::mark_inline(vars, found, "keyed_group_remove");
   el_vars::set_skip_free(vars, found, "keyed_group_remove");
-  ops = [el_ir::v_set(found, get_rec)] + el_group::sibling_unlinks(e, vars, coll, ir::NdVar { n: found });
-  ops += [el::cl(e, "OpHashRemove", [coll, ir::NdVar { n: found }, db_tp])];
+  ops = held.ahead + [el_ir::v_set(found, rec_read)] + el_group::sibling_unlinks(e, vars, hcoll, ir::NdVar { n: found });
+  ops += [el::cl(e, "OpHashRemove", [hcoll, ir::NdVar { n: found }, db_tp])];
   ir::NdInsert { items: ops }
 }
 

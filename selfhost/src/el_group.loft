@@ -23,6 +23,8 @@ use el_walk_places;
 use el_walk_effects;
 use el_place_node;
 use el_link_records;
+use el_convert;
+use el_diag;
 
 // One record type a collection field may be read from: `tag` is the ordinal of the variant the value
 // must hold (0 where nothing is to be asked) and `value` that value; `place` is the field read, its
@@ -158,7 +160,7 @@ fn getter_holders(e: el::El, vars: el_vars::Vars, chain: ir::Node) -> vector<Hol
 // what the path named may be another record by then: an index has moved, or the link was bound again.
 // `tp` is the type of the read, whose dependencies are the record's too.  `link` is the link the read
 // is bound to, whose variable moves with it (-1 for a walk's source).  Null where nothing is held.
-pub fn hold(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT, link: integer) -> ir::Node? {
+pub fn hold(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT, link: integer, name: text = "held") -> ir::Node? {
   if e.first_pass {
     return null;
   }
@@ -187,7 +189,7 @@ pub fn hold(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT, link:
   held = if known >= 0 && el_types::is_same(el_vars::tp(vars, known), view) {
     known
   } else {
-    el_vars::create_unique(vars, if link >= 0 { "held_{el_vars::name_of(vars, link)}" } else { "held" }, view)
+    el_vars::create_unique(vars, if link >= 0 { "held_{el_vars::name_of(vars, link)}" } else { name }, view)
   };
   el_vars::set_type(vars, held, view);
   el_vars::set_skip_free(vars, held, "hold_group_record");
@@ -299,11 +301,12 @@ pub struct Opened { pub ahead: vector<ir::Node>, pub place: ir::Node }
 
 // `Parser::open_checked` (`@FR-Col-Group`): a write to `x.es!`, `x.es?` or `x.es ?? []` owes the group
 // what a write to `x.es` owes it.  The check is made ahead of the write and `place` is a name for the
-// list it found, so the path runs once.  Any other place is answered as it is.
-pub fn open_checked(e: el::El, vars: el_vars::Vars, place: ir::Node, tp: ir::TypeT) -> Opened {
+// list it found, so the path runs once.  A path with a call in it that checks nothing is held at its
+// record (`hold_calling_place`).
+pub fn open_checked(e: el::El, vars: el_vars::Vars, place: ir::Node, tp: ir::TypeT, beside: vector<ir::Node> = []) -> Opened {
   c = hold_checked(e, vars, place, tp);
   if c == null {
-    return Opened { ahead: [], place: place };
+    return hold_calling_place(e, vars, place, tp, beside);
   }
   opened = el_vars::create_unique(vars, "opened", tp);
   el_vars::set_type(vars, opened, tp);
@@ -312,6 +315,133 @@ pub fn open_checked(e: el::El, vars: el_vars::Vars, place: ir::Node, tp: ir::Typ
   el_vars::set_defined(vars, opened);
   record_origin(vars, opened, c!.from.read, c!.from.def);
   Opened { ahead: c!.ahead + [el_ir::v_set(opened, c!.code)], place: ir::NdVar { n: opened } }
+}
+
+// `Parser::hold_calling_place` (`@FR-E-Place`): hold the record a write to a grouped field reads
+// through when the path calls something, under `_called_N` when `beside` may move the record and the
+// path has a `-> &T` call.
+pub fn hold_calling_place(e: el::El, vars: el_vars::Vars, place: ir::Node, tp: ir::TypeT, beside: vector<ir::Node>) -> Opened {
+  if e.first_pass || !el_ex_place::addressing_has_effects(e, place) {
+    return Opened { ahead: [], place: place };
+  }
+  any_moves = false;
+  for v in beside {
+    if may_move_a_record(e, v) {
+      any_moves = true;
+    }
+  }
+  name = if !any_moves {
+    "held"
+  } else if has_link_call(e, place) {
+    "called"
+  } else {
+    return Opened { ahead: [], place: place };
+  };
+  before = e.held_record;
+  e.held_record = [];
+  over = hold(e, vars, place, tp, -1, name: name);
+  binds = e.held_record;
+  e.held_record = before;
+  if over == null || len(binds) == 0 {
+    return Opened { ahead: [], place: place };
+  }
+  Opened { ahead: binds, place: over! }
+}
+
+pub fn reads_a_link_answer(e: el::El, source: ir::Node) -> boolean {
+  match el_ir::unspan(source) {
+    NdCall { def_nr, args } => {
+      if def_nr >= 0 && el::def(e, def_nr).returned_ref {
+        return true;
+      }
+      nm = if def_nr >= 0 { el::def(e, def_nr).name } else { "" };
+      (projection_op(nm) || views_its_container(nm)) && len(args) > 0 && reads_a_link_answer(e, args[0]!)
+    },
+    NdBlock { block } => {
+      if len(block) > 0 && (block[0]!.name == "place_ref_call" || block[0]!.name == "place_ref_ret") {
+        for op in block[0]!.operators {
+          match el_ir::unspan(op) {
+            NdSet { var: _, inner } => if reads_a_link_answer(e, inner) { return true; },
+            _ => {}
+          }
+        }
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+fn has_link_call(e: el::El, n: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr } => if def_nr >= 0 && el::def(e, def_nr).returned_ref { return true; },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if has_link_call(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn may_move_a_record(e: el::El, n: ir::Node) -> boolean {
+  match n {
+    NdCallRef => { return true; },
+    NdYield => { return true; },
+    NdParallel => { return true; },
+    NdCall { def_nr } => if def_nr >= 0 {
+      def = el::def(e, def_nr);
+      if !starts_with(def.name, "Op") {
+        for a in def.attributes {
+          if !scalar_or_text_param(el_types::base(a.typedef[0] ?? ir::TyVoid)) {
+            return true;
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if may_move_a_record(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
+fn scalar_or_text_param(t: ir::TypeT) -> boolean {
+  match t {
+    TyInteger => true,
+    TyBoolean => true,
+    TyFloat => true,
+    TySingle => true,
+    TyCharacter => true,
+    TyText => true,
+    TyEnum { is_ref } => !is_ref,
+    _ => false
+  }
+}
+
+// `@C163` — `null` stored into a dense record element slot takes the record's default (`S {}`), or
+// diagnoses when the record has no default.
+pub fn null_elem_default(e: el::El, vars: el_vars::Vars, pb: ir::TypeT) -> Ex? {
+  if e.first_pass {
+    return null;
+  }
+  sd = struct_ref(e, pb);
+  if sd < 0 || el::def(e, sd).def_type != el::DT_STRUCT {
+    return null;
+  }
+  reason = el_diag::has_default_err(e, pb);
+  spelled = el_convert::source_type_name(e, pb);
+  if reason != "" {
+    el::diag_error(e, e.at, "`null` is stored into a `{spelled}` slot, which has no null and no default ({reason}) — write a value, or declare the slot `{spelled}?`");
+    return null;
+  }
+  _ = el_convert::nstore_null_report(e, pb, "the assignment target", e.at, consequence: "the slot takes `{spelled}`'s default, as `?` gives it");
+  dval = el_ex_object::object_expr(e, vars, el::def(e, sd).name, "", [], null);
+  if el_types::is_unknown(dval.tp) { null } else { dval }
 }
 
 // `Parser::owed_where_present`: what a write to an opened list owes the group (`owed`), made only where
@@ -345,7 +475,7 @@ pub fn refile_after_sort(e: el::El, vars: el_vars::Vars, call: Ex) -> Ex {
         NdBlock { block } => block[0]!.result[0] ?? ir::TyVoid,
         _ => el_types::base(el_ex_place::place_type(e, vars, checked_read(args[0]!) ?? args[0]!))
       };
-      opened = open_checked(e, vars, args[0]!, list_tp);
+      opened = open_checked(e, vars, args[0]!, list_tp, beside: [for a in args[1..] { a }]);
       resets = sibling_resets(e, vars, el_ir::unspan(opened.place));
       if len(resets) == 0 {
         return call;

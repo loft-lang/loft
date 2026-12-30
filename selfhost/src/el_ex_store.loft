@@ -207,7 +207,7 @@ fn record_elem_def(e: el::El, t: ir::TypeT) -> integer {
 pub fn vector_insert(e: el::El, vars: el_vars::Vars, into: ir::Node, index: ir::Node, elem: Ex, inner: ir::TypeT, vec_tp: ir::TypeT = ir::TyVoid) -> ir::Node? {
   it = el_types::without_deps(inner);
   ib = el_types::base(it);
-  opened = el_group::open_checked(e, vars, into, vec_tp);
+  opened = el_group::open_checked(e, vars, into, vec_tp, beside: [index, elem.code]);
   vec = opened.place;
   root = place_root(e, el_ir::unspan(vec));
   // (A tuple element read — `tv[1]` — is the stack tuple its members are, unboxed from the

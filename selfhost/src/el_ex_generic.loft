@@ -529,8 +529,8 @@ pub fn bind_type_vars(e: el::El, p: ir::TypeT, a: ir::TypeT, b: Binding, value: 
         // `@FR-L-Null-Tag` — the tag is how a list STORES the `S?` its author wrote, so a variable
         // that names the list's element is `S?`; inside a template the element is a holder.
         TyVector { inner: ai } => bind_type_vars(e, pi, if (pi is TyReference) && el_types::type_var(e, pi) >= 0 { el_types::element_value_type(e, ai) } else { ai }, b, false),
-        // (An untyped `[]` names no element: another argument says what the variable is.)
-        _ => { b.ok = b.ok && (a is TyNull || el_types::is_unknown(a)); }
+        // (An untyped `[]` or a nullable `vector<τ>?` names no element here: another argument says what the variable is.)
+        _ => { b.ok = b.ok && (a is TyNull || el_types::is_unknown(a) || (a is TyOptional && el_types::base(a) is TyVector)); }
       }
     },
     // `@FR-G-Mono` — a cursor parameter binds through what it steps and what it walks
@@ -628,9 +628,44 @@ pub fn generic_instance(e: el::El, d: integer, types: vector<ir::TypeT>) -> inte
 // or null where a variable is met by no argument or two meet it differently.
 pub fn template_binding(e: el::El, d: integer, types: vector<ir::TypeT>) -> Binding? {
   b = Binding { vars: [], types: [], ok: true };
+  vis = 0;
   for a in el::def(e, d).attributes {
+    if !a.hidden && !a.work_buffer {
+      vis += 1;
+    }
     if a#index < len(types) {
       bind_type_vars(e, a.typedef[0], types[a#index] ?? ir::TyUnknown { n: 0 }, b);
+    }
+  }
+  if b.ok && len(types) >= vis {
+    tvs: vector<integer> = [];
+    for a in el::def(e, d).attributes {
+      if !a.hidden && !a.work_buffer {
+        el_dispatch::collect_type_vars(e, a.typedef[0] ?? ir::TyVoid, tvs);
+      }
+    }
+    ord_vars: vector<integer> = [];
+    ord_types: vector<ir::TypeT> = [];
+    for tv in tvs {
+      tvp = el::def(e, tv).parent;
+      if tvp >= 0 && tvp < len(e.b.data.definitions) && el::def(e, tvp).def_type == el::DT_INTERFACE {
+        continue;
+      }
+      bi = -1;
+      for bv in b.vars {
+        if bv == tv {
+          bi = bv#index;
+        }
+      }
+      if bi < 0 {
+        return null;
+      }
+      ord_vars += [tv];
+      ord_types += [b.types[bi]!];
+    }
+    if len(ord_vars) > 0 {
+      b.vars = ord_vars;
+      b.types = ord_types;
     }
   }
   // `@FR-C-Var`: a list or a generic struct the signature makes of `T` holds values of the enum; a `T` on

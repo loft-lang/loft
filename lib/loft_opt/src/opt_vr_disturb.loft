@@ -903,11 +903,6 @@ fn type_def_nr(t: ir::TypeT) -> integer {
   match cgen_types::base(opt_vr_layout::peel_link(t)) {
     TyReference { n, dep: _ } => n,
     TyEnum { n, is_ref: _, dep: _ } => n,
-    TySorted { n, keys: _, dep: _ } => n,
-    TyIndex { n, keys: _, dep: _ } => n,
-    TyHash { n, names: _, dep: _ } => n,
-    TyRadix { n, names: _, dep: _ } => n,
-    TyTrie { n, key: _, dep: _ } => n,
     _ => -1,
   }
 }
@@ -980,8 +975,10 @@ pub fn producers(b: ir::Bundle, vars: ir::Function, n: ir::Node, out: vector<int
                 tp = -1;
                 if loop_shape::unspan(args[0]!) is NdVar {
                   td = type_def_nr(vars.variables[opt_vr_shape::var_of(args[0]!)]!.type_def[0] ?? ir::TyVoid);
-                  tp = if td >= 0 { b.data.definitions[td]!.known_type } else { -1 };
-                } else if len(args) > tp_at {
+                  kt = if td >= 0 && td < len(b.data.definitions) { b.data.definitions[td]!.known_type } else { -1 };
+                  tp = if kt >= 0 && kt != 65535 { kt } else { -1 };
+                }
+                if tp < 0 && len(args) > tp_at {
                   tp = int_of(args[tp_at]!) ?? -1;
                 }
                 tp = if tp > 0 { tp & 32767 } else { tp };

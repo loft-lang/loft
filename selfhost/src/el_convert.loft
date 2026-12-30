@@ -1732,7 +1732,7 @@ pub fn nstore_unwrap_report(e: el::El, inner: ir::TypeT, should: ir::TypeT, what
 // scalar or a heap slot holds the null and warns; a narrow integer width is refused.  The heap
 // half is `@FR-N-Opt`, written for every `τ`: a reference, a collection or an enum warns as a
 // scalar does, and never escalates.
-pub fn nstore_null_report(e: el::El, should: ir::TypeT, what: text, at: integer, never_error: boolean = false) -> boolean {
+pub fn nstore_null_report(e: el::El, should: ir::TypeT, what: text, at: integer, never_error: boolean = false, consequence: text = "") -> boolean {
   if !nstore_asked(e, should) {
     return false;
   }
@@ -1745,7 +1745,8 @@ pub fn nstore_null_report(e: el::El, should: ir::TypeT, what: text, at: integer,
   }
   is_heap = el_types::is_collection(should) || (should is TyReference) || (should is TyEnum);
   kind = if is_heap { "" } else { "scalar " };
-  el::diag_warn(e, "", at, "`null` is stored into {what} of the non-null {kind}type `{nm}` — the slot holds null; declare it `{nm}?` to make that explicit");
+  effect = if consequence != "" { consequence } else { "the slot holds null" };
+  el::diag_warn(e, "", at, "`null` is stored into {what} of the non-null {kind}type `{nm}` — {effect}; declare it `{nm}?` to make that explicit");
   false
 }
 
