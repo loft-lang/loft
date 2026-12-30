@@ -12,6 +12,7 @@
 // stack of @PLAN53 cluster 2: every basic type here takes 8.
 
 use crt;
+use ops;
 use ir;
 use types;
 use natives;
@@ -325,6 +326,8 @@ pub struct DbRef {
 
 // `DbRef::NULL`'s store number.
 pub NULL_STORE = 65535;
+// The place of a null whose absence was told where it was found: a write through it is dropped in silence.
+pub REPORTED = 2147483648;
 
 // `CallFrame`: the definition a frame runs, the code position its call returns to, and where
 // its arguments start and how many bytes they take.
@@ -1222,10 +1225,15 @@ fn recoverable_log_msg(what: text) -> text {
   if what == "a write to an absent record was dropped" {
     return "[write_dropped] a write to a place that names no record was dropped — add `else {{ … }}` to the assignment to handle it";
   }
-  if what == "a value outside its range took the default" {
+  if what.starts_with("value ") {
     return "[range_defaulted] {what}";
   }
   what
+}
+
+// What a value outside a declared range is told as.
+pub fn range_defaulted(val: integer?, lo: integer?, hi: integer?) -> text {
+  "value {val} is outside the declared range {lo}..={hi}, so the slot took its default instead"
 }
 
 // Does the run tell of each fault it goes on past (`--dev-soft-halt`, `LOFT_DEV_SOFT_HALT=1`)?
@@ -1504,12 +1512,38 @@ pub fn vec_has(store: integer, rec: integer, pos: integer, index: integer?) -> b
 
 // The report of an index `vec_has` refused.
 pub fn raise_vec_index(self: State, store: integer, rec: integer, pos: integer, index: integer?) {
-  n = crt::vec_len(store, rec, pos) ?? 0;
-  if (index ?? 0) + n < 0 {
-    self.raise_recoverable("a negative index {index ?? 0}");
-  } else {
-    self.raise_recoverable("index {index ?? 0} outside a vector of {n}");
+  self.raise_vec_index_at(self.code_pos, self.depth, store, rec, pos, index);
+}
+
+// The same from the loop, which holds the code position and the depth itself.
+pub fn raise_vec_index_at(self: State, code_pos: integer, depth: integer, store: integer, rec: integer, pos: integer, index: integer?) {
+  self.raise_index_at(code_pos, depth, crt::vec_len(store, rec, pos) ?? 0, index ?? 0);
+}
+
+fn raise_index_at(self: State, code_pos: integer, depth: integer, n: integer, index: integer) {
+  self.raise_recoverable_at(code_pos, depth, if index + n < 0 { "a negative index {index}" } else { "index {index} outside a vector of {n}" });
+}
+
+// `State::text_char_or_raise`: the character of `t` that holds byte `index`, an index outside the text
+// reported where faults are told.
+pub fn text_char_or_raise(self: State, t: text?, index: integer?) -> integer? {
+  c = ops::text_char(t, index);
+  if (self.log_faults || self.soft_halt) && t != null && index != null {
+    self.raise_text_index(self.code_pos, self.depth, size(t!), index!);
   }
+  c
+}
+
+// The same of the text view at byte `at` of the stack, for the loop.
+pub fn raise_text_char_at(self: State, code_pos: integer, depth: integer, stk: integer, at: integer, index: integer?) -> integer? {
+  c = crt::view_char(stk, at, index);
+  if index != null { self.raise_text_index(code_pos, depth, crt::view_size(stk, at) ?? 0, index!); }
+  c
+}
+
+fn raise_text_index(self: State, code_pos: integer, depth: integer, n: integer, index: integer) {
+  at = if index < 0 { index + n } else { index };
+  if at < 0 || at >= n { self.raise_index_at(code_pos, depth, n, index); }
 }
 
 // `State::vec_get_or_raise`: the same element, an index outside the vector reported (a negative
@@ -1517,9 +1551,18 @@ pub fn raise_vec_index(self: State, store: integer, rec: integer, pos: integer, 
 pub fn vec_get_or_raise(self: State, r: DbRef, size: integer, index: integer?) -> DbRef {
   if !vec_has(r.store_nr, r.rec, r.pos, index) {
     self.raise_vec_index(r.store_nr, r.rec, r.pos, index);
-    return DbRef { store_nr: NULL_STORE, rec: 0, pos: 0 };
+    // Reported here, so a write through it reports nothing more (`@FR-E-Report`).
+    return DbRef { store_nr: NULL_STORE, rec: 0, pos: REPORTED };
   }
   vec_get(r, size, index)
+}
+
+// `State::vec_ref_or_raise`: the record a slot of the vector names, by the same rule.
+pub fn vec_ref_or_raise(self: State, r: DbRef, index: integer?) -> DbRef {
+  if !vec_has(r.store_nr, r.rec, r.pos, index) {
+    return self.vec_get_or_raise(r, 4, index);
+  }
+  vec_ref(r, index)
 }
 
 // The integer field `fld` of element `idx` (a local) of the vector local `vec`

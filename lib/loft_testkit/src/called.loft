@@ -12,11 +12,13 @@
 //   `--- holds <path>`  the calls before it left that file with the lines below it.
 //   `--- has <path> [<function>]`, `--- lacks <path> [<function>]`  each line below it stands somewhere in that file,
 //                       or in none of its lines; of a file of C in the body of that function alone.
+//                       A `?` behind the path: the file may also not be there.
 //   `--- counts <path> [<function>]`  each line below it is a number and what so many lines of that file hold.
 //   `--- same <path> <path>`  the two files hold the same.
 //   `--- loft <code> [@<path>] [NAME=value…] <word…>`  the call, with its exit code; below it all it writes, first what
 //                       goes to its output and then the rest.  `--- root <code> …` calls it from the root of
 //                       the repository, and `@<path>` in that folder of the case.  The call after it finds what this one left.
+//   `--- typed`         the lines below it are what the next call reads; without it a call reads nothing.
 //   `--- needs <tool…>`  the case ends here, and holds, on a machine where one of these programs is not found; `wasi`
 //                       is a compiler (`LOFT_WASM_CC`, else clang) with a WASI library that knows `setjmp`.
 //   `--- module <page> <file>`  the wasm module that the page `<page>` carries, written to `<file>`.
@@ -38,6 +40,7 @@ struct Step { what: text, path: text, code: integer, words: vector<text>, body: 
 struct Case { name: text, steps: vector<Step> }
 
 fn step_of(line: text) -> Step? {
+  if line == "--- typed" { return Step { what: "typed", path: "", code: 0, words: [], body: "", also: "" }; }
   for what in ["file", "file-", "dir", "gone", "holds", "has", "lacks", "counts", "same", "needs", "module", "loft", "root", "node"] {
     if line.starts_with("--- {what} ") {
       rest = line[5 + size(what)..];
@@ -142,7 +145,9 @@ fn in_order(l: text, want: text) -> boolean {
 // What the step `has`, `lacks`, `counts` or `same` finds wrong with the file under `d`, "" for nothing.
 fn misses(s: Step, d: text) -> text {
   named = s.path.split(' ');
-  whole = file("{d}/{named[0]!}").content() ?? return "it is not there";
+  may_miss = named[0]!.ends_with("?");
+  first = if may_miss { named[0]!.replace("?", "") } else { named[0]! };
+  whole = file("{d}/{first}").content() ?? return if may_miss { "" } else { "it is not there" };
   if s.what == "same" {
     other = file("{d}/{named[1] ?? ""}").content() ?? return "{named[1] ?? ""} is not there";
     return if whole == other { "" } else { "it is not the same as {named[1]!}" };
@@ -292,17 +297,19 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
         d = "{top}/{at}";
         _ = mkdir_all(d);
         k = next[at#index]!;
+        typed = "";
         #decreases len(c.steps) - k
         while k < len(c.steps) {
           s = c.steps[k]!;
           k += 1;
           if ["loft", "root", "node"].contains(s.what) {
             c_now = if s.what == "node" { node_command(s, d) } else { command(s, d) };
-            open += [c_now.lines()];
+            open += [c_now.lines(typed)];
             whose += [at#index];
             break;
           }
           p = "{d}/{s.path}";
+          if s.what == "typed" { typed = s.body; continue; }
           if s.what == "needs" {
             if len([for t in s.path.split(' ') if !found(t) { 1 }]) > 0 {
               println("{c.name}: not held here, which needs {s.path}");

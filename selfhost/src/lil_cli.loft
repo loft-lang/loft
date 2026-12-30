@@ -1011,14 +1011,11 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       eprintln("loft: `{need_file_flag}` needs a `.loft` source file (`loft {need_file_flag} … <file.loft>`)");
       return 2;
     }
-    if fresh_repl {
-      std_rc = 0;
-      std = resolve_std_bundle(path_dir, path_given, std_rc);
-      if std == null { return std_rc; }
-      return lil_interactive::run_repl(std!, discover_loft_root(path_dir, path_given), true, lib_dirs, project_dir);
-    }
-    lil_help::print_help();
-    return 0;
+    // Without a word loft is its prompt.
+    std_rc = 0;
+    std = resolve_std_bundle(path_dir, path_given, std_rc);
+    if std == null { return std_rc; }
+    return lil_interactive::run_repl(std!, discover_loft_root(path_dir, path_given), fresh_repl, lib_dirs, project_dir);
   }
 
   if !exists(file_name) {

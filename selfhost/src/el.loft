@@ -647,6 +647,12 @@ pub fn source_line(e: El, pos: ir::Position) -> text {
   if line.ends_with("\r") { line[..-1] } else { line }
 }
 
+// The file of source `by` has a `use` of the file of source `of`.
+pub struct Importer {
+  pub by: integer,
+  pub of: integer
+}
+
 // Stub `d` stands for a type that was written `{by}::` and its name, which ends at `at`.
 pub struct QualifiedStub {
   pub d: integer,
@@ -976,6 +982,8 @@ pub struct El {
   pub private: hash<PrivateImport[key]>,
   pub pending: vector<PendingImport>,
   pub applied_imports: vector<PendingImport>,
+  // Every file that imports another, as the first walk found them.
+  pub importers: vector<Importer>,
   pub deferred_imports: vector<PendingImport>,
   pub qualifier_reach: vector<QualNote>,
   pub importer_types: vector<ImporterType>,
@@ -1294,6 +1302,7 @@ pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
     private: [],
     pending: [],
     applied_imports: [],
+    importers: [],
     deferred_imports: [],
     qualifier_reach: [],
     importer_types: [],

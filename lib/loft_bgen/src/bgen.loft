@@ -3499,7 +3499,7 @@ fn call_ref(g: Gen, v: integer, args: vector<ir::Node>) -> ir::TypeT {
     declared += pushed(p);
   }
   for a in args {
-    p = params[a#index];
+    p = params[a#index] ?? null;
     function_param = p != null && match base(p!) {
       TyFunction { args: _, result: _, dep: _, consts: _ } => true,
       _ => false,

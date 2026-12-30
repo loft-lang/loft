@@ -291,6 +291,37 @@ coverage: 15 of 16 functions were never entered by these tests
   src/pk.loft:16  moved
   … and 5 more (LOFT_COVERAGE=list for the full list)
 test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- or
+  Warning[never-read]: Variable x is never read at %%src/pk.loft:6:%%
+  Warning[dead-assignment]: Dead assignment — 'y' is overwritten before being read at %%src/pk.loft:7:%%
+  Warning[never-read]: Parameter m is never read at %%src/pk.loft:10:%%
+  Warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — %% at %%src/pk.loft:11:%%
+  Warning[never-read]: Parameter v is never read at %%src/pk.loft:12:%%
+  Warning[never-read]: Parameter r is never read at %%src/pk.loft:13:%%
+  Warning[never-read]: Variable i is never read at %%src/pk.loft:13:%%
+  Warning[dropped-result]: the result of `never` is dropped: nothing reads it at %%src/pk.loft:14:%%
+  Warning[text-slice-char-bound]: a text slice ends at `len(text)` (a character count) but slice bounds are byte offsets — this stops short on multi-byte text at %%src/pk.loft:21:%%
+  Warning[long-routine]: `long_one` is 105 lines, over the 100-line bar for a routine, and does not say why it is one at %%src/pk.loft:22:%%
+  Warning[lost-write]: 's' is mutated but its value is never read — the write is LOST. A whole-value bind (`s = …`) COPIES the heap value, so the mutation lands in the copy, not the source. at %%src/pk.loft:8:%%
+  Advice[linked-group-apart]: `idx` shares one record set with `ents`, %% at %%src/pk.loft:5:%%
+  Advice[upper-case-local]: Variable 'BIG' is UPPER_CASE — that style is reserved for constants at %%src/pk.loft:17:%%
+  Advice[omitted-field-zero]: `Rec` literal omits the fields `b`, `sub`, which take the type's zero — nothing in the declaration chose that value at %%src/pk.loft:9:%%
+  Advice[omitted-field-zero]: `Rec` literal omits the fields `b`, `sub`, which take the type's zero — nothing in the declaration chose that value at %%src/pk.loft:16:%%
+  ok    tests/t.loft  (1 fn: test_a)
+
+coverage: 15 of 16 functions were never entered by these tests
+  src/pk.loft:6  never
+  src/pk.loft:8  lost
+  src/pk.loft:9  omitted
+  src/pk.loft:10  unused
+  src/pk.loft:11  nulls
+  src/pk.loft:12  walks
+  src/pk.loft:13  grown
+  src/pk.loft:14  drops
+  src/pk.loft:15  copies
+  src/pk.loft:16  moved
+  … and 5 more (LOFT_COVERAGE=list for the full list)
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
 === a_module_beside_a_script_is_its_authors
 --- file helper.loft
 pub struct Side { a: integer, b: integer }

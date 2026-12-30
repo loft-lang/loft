@@ -773,6 +773,19 @@ void loft_crt_profile_signals(void) {
 #endif
 }
 
+/* The run's time bound starts again (`LOFT_TIMEOUT`, armed by the program's own start): `loft test`
+ * gives each file the whole of it.  Nothing where no bound is armed.  On Windows the bound is a
+ * thread of the executable that sleeps once, and it stays one bound for the run. */
+void loft_crt_timeout_again(void) {
+#if !defined(_WIN32) && !defined(__wasm__)
+    if (alarm(0) > 0) {
+        const char *v = getenv("LOFT_TIMEOUT");
+        long secs = v ? strtol(v, 0, 10) : 0;
+        if (secs > 0) alarm((unsigned) secs);
+    }
+#endif
+}
+
 int64_t loft_crt_profile_asked(void) {
 #if defined(_WIN32)
     if (loft_crt_win_asked) {

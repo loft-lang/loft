@@ -639,6 +639,9 @@ fn main() {
 }
 --- loft 2 <d>/called.loft --lib <d>/nobridge --native --html <d>/called.html
 loft: the C backend does not carry this program yet: hash_b64: native hash_b64 (its library, nobridge, has only a Rust native part, which loft does not build — that release is deprecated; take a newer nobridge with a C part: loft install nobridge)
+--- or
+loft: no native library provides 1 #native function(s) of 'nobridge' (n_hash_b64), and a program that calls one does not start.  A library's native part is C: its `[c] shim` sources, bound by `#c` declarations.
+loft: this program calls `hash_b64` with no implementation — its library's native code did not load (see the note above, which says what to install or rebuild).  Refusing to start rather than stop partway through.
 --- file uncalled.loft
 use nobridge::*;
 fn main() {
@@ -698,6 +701,8 @@ the stack begins true and the region is above it true holding true not at 65536 
 fn main() { println("hi"); }
 --- loft 2 --native --html <d>/dbg.html --debug <d>/dbg.loft
 loft: --html: a page has no debug channel; drop --debug, and debug the program with `loft debug <file>`
+--- or
+loft: --html: a page has no debug channel; drop --debug, and debug the program natively
 --- loft 2 --native --html <d>/dbg.html --debug=alice <d>/dbg.loft
 loft: --html: a page has no debug channel; drop --debug, and debug the program with `loft debug <file>`
 === issue620_wasip2_clocks_are_real_not_zero

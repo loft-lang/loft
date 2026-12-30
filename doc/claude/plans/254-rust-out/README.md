@@ -311,19 +311,19 @@ switches and trace lines that the sample puts at roughly a third of its tests.
 
 ## The tests inside `src/`
 
-All 1,493 have a property and a verdict in [src-ledger-judged.tsv](src-ledger-judged.tsv);
+All 1,494 have a property and a verdict in [src-ledger-judged.tsv](src-ledger-judged.tsv);
 `probes/src_tests.py --ledger` writes [src-ledger.tsv](src-ledger.tsv) from it, and `--check`, at every push,
 holds it: a `covered` row names a test that is there, a `made` row the Part of [PORT_WORK.md](PORT_WORK.md)
 that builds it, a `leaves` row its reason.
 
 | Where the property lives | Covered | Made | of them silent | Leaves |
 |---|---|---|---|---|
-| The port has a counterpart | 586 | 21 | 2 | 1 |
+| The port has a counterpart | 587 | 21 | 2 | 1 |
 | Not ported when it was read: the tool must still do it | 127 | 8 | 3 | 1 |
 | The C runtime | 250 | — | — | — |
 | A loft program can see it | 230 | — | — | 1 |
 | The Rust alone | 16 | — | — | 252 |
-| **1,493** | **1,209** | **29** | **5** | **255** |
+| **1,494** | **1,210** | **29** | **5** | **255** |
 
 The 29 that no test holds yet, by what they wait on:
 

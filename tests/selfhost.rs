@@ -198,6 +198,8 @@ selfhost_files! {
     the_selfhost_said_lifetimes_tests_pass => "said_lifetimes_test.loft",
     the_selfhost_said_lints_tests_pass => "said_lints_test.loft",
     the_selfhost_said_nulls_tests_pass => "said_nulls_test.loft",
+    the_selfhost_small_programs_tests_pass => "small_programs_test.loft",
+    the_selfhost_pipes_tests_pass => "pipes_test.loft",
     the_selfhost_said_issues_more_tests_pass => "said_issues_more_test.loft",
     the_selfhost_said_json_tests_pass => "said_json_test.loft",
     the_selfhost_said_parse_tests_pass => "said_parse_test.loft",

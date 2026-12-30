@@ -72,7 +72,26 @@ pub fn use_region(e: el::El, items: vector<integer>) {
     auto_use_qualified_refs(e);
     el_auto_use::reach(e);
   }
+  if e.source == el::MAIN_SOURCE { bind_own_name(e); }
   apply_pending_imports(e);
+}
+
+// The program's own name as a qualifier (`Parser::own_lib`, `@FR-F-Surface`: such a qualifier means "in this
+// file"): the package's `[package] name`, else the name of the file.  A library or a type of that name keeps it.
+fn bind_own_name(e: el::El) {
+  named = false;
+  manifest = "{beside_dir(e.file)}/../loft.toml";
+  own = if exists(manifest) { toml_unquote(toml_raw(manifest, "[package]", 0, "name")) } else { "" };
+  if own == "" { own = el_diag::library_of(e.file); }
+  for ti in 1..len(e.p.src) {
+    if e.p.src[ti]! is Scope {
+      match e.p.src[ti - 1]! {
+        Ident { name } => { named = named || name == own; },
+        _ => {}
+      }
+    }
+  }
+  if named && !el::use_exists(e, own) && el::def_nr(e, own) < 0 { el::use_alias(e, own, e.source); }
 }
 
 // Tier-0 lazy auto-`use` (`@FR-F-Surface`, `@FR-F-Reach`): in a file without `use` statements,
@@ -556,6 +575,7 @@ fn apply_pending_imports(e: el::El) {
   }
   for pi in now {
     e.applied_imports += [pi];
+    if e.first_pass { e.importers += [el::Importer { by: pi.for_source, of: pi.lib_source }]; }
     el::import_operators(e, pi.lib_source, cur);
     if pi.star {
       note_placed_import(e, cur, pi.lib_source, "*", "*", pi.public);
@@ -1482,7 +1502,7 @@ fn tests_base_dir(dir: text) -> text {
 // library — or, when a library file of that name is there to load, the `@FR-F-Reach` (@C209) refusal
 // with its cure, in whatever order the program loads it.
 pub fn unknown_library(e: el::El, name: text, at: integer) {
-  el::diag_error(e, at, if lib_path(e, name) != "" { el_diag::reach_refusal(name) } else { "Unknown library '{name}'" });
+  el::diag_error(e, at, if lib_path(e, name) != "" { el_diag::qualifier_refusal(e, e.source, name) } else { "Unknown library '{name}'" });
 }
 
 // The file a `use` of `id` loads here, "" for none.

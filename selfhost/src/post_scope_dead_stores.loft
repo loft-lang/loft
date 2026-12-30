@@ -216,7 +216,9 @@ fn is_mat_or_copy(f: ir::Function, mat: vector<integer>, v: integer) -> boolean 
     return false;
   }
   vr = f.variables[v]!;
-  vr.copy_bound || vr.materialised || (v < len(mat) && mat[v]! >= 0)
+  // (An `=` through a link writes the place it names, so a link holds no copy whatever its bind was.)
+  link = vr.amp_link || vr.amp_container_link || vr.store_text_link;
+  (vr.copy_bound && !link) || vr.materialised || (v < len(mat) && mat[v]! >= 0)
 }
 
 // place_root
@@ -619,9 +621,30 @@ fn local_owns_copy(b: ir::Bundle, d_nr: integer, f: ir::Function, mat: vector<in
   match ow {
     Owned => true,
     Unknown => true,
-    Borrowed { base } => base == v || (base >= 0 && base < scope_fn::count(f) && is_synth_buffer_label(scope_fn::fn_label(f, base))) || copies_a_parameter(f, v, base),
-    Join { base } => base == v || (base >= 0 && base < scope_fn::count(f) && is_synth_buffer_label(scope_fn::fn_label(f, base))) || copies_a_parameter(f, v, base)
+    Borrowed { base } => owns_through(b, d_nr, f, v, base),
+    Join { base } => owns_through(b, d_nr, f, v, base)
   }
+}
+
+// Does a local that borrows from `base` own what it holds all the same?
+fn owns_through(b: ir::Bundle, d_nr: integer, f: ir::Function, v: integer, base: integer) -> boolean {
+  buffer = base >= 0 && base < scope_fn::count(f) && is_synth_buffer_label(scope_fn::fn_label(f, base));
+  base == v || (buffer && !is_shared_backing(b, d_nr, f, v, base)) || copies_a_parameter(f, v, base)
+}
+
+// Does another variable resolve to the same made buffer as `v`?  `w = &v` on a local vector takes `v`'s
+// buffer (loft#670), so a write through `w` reaches `v`; a copy has a buffer to itself.
+fn is_shared_backing(b: ir::Bundle, d_nr: integer, f: ir::Function, v: integer, base: integer) -> boolean {
+  for u in 0..scope_fn::count(f) {
+    if u == v || u == base { continue; }
+    same = match own::ownership_of(b, own::ops_of(b), d_nr, ir::NdVar { n: u }) {
+      Borrowed { base: x } => x == base,
+      Join { base: x } => x == base,
+      _ => false
+    };
+    if same { return true; }
+  }
+  false
 }
 
 // collect_arg_roots & arg_roots
@@ -1435,6 +1458,17 @@ fn check_path_eligibility_walk(b: ir::Bundle, f: ir::Function, mat: vector<integ
   }
 }
 
+// What a block answers: its last expression.  (A variable set within it is walked on its own.)
+fn block_value(n: ir::Node) -> ir::Node {
+  match el_ir::unspan(n) {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) == 0 { n } else { block_value(ops[len(ops) - 1]!) }
+    },
+    _ => n
+  }
+}
+
 fn grow_path_group_walk(b: ir::Bundle, f: ir::Function, mat: vector<integer>, node: ir::Node, group: &vector<integer>) {
   u = el_ir::unspan(node);
   match u {
@@ -1443,7 +1477,7 @@ fn grow_path_group_walk(b: ir::Bundle, f: ir::Function, mat: vector<integer>, no
         mat_proj = is_mat_or_copy(f, mat, to) && to != group[0]! && place_root(b, rhs) >= 0;
         bt = scope_fn::base(scope_fn::tp(f, to));
         plain_sc = (bt is TyInteger) || (bt is TyBoolean) || (bt is TyFloat) || (bt is TySingle) || (bt is TyCharacter) || (bt is TyText) || match bt { TyEnum { is_ref } => !is_ref, _ => false };
-        if !mat_proj && !plain_sc && mentions_any(rhs, group) && !answers_apart(b, rhs, group) {
+        if !mat_proj && !plain_sc && mentions_any(block_value(rhs), group) && !answers_apart(b, rhs, group) {
           group += [to];
         }
       }
@@ -2109,7 +2143,17 @@ pub fn warn_all_dead_stores(e: el::El, b: ir::Bundle, tree: integer, std_end: in
   warn_dead_stores_here(e, b, tree, std_end, walker, confined, apart, wm);
 }
 
+// `LOFT_DUMP_READS`: how each local that was written by name is used.
+fn print_accesses(fn_name: text, f: ir::Function, acc: const vector<ReadWrite>) {
+  for w in f.variables {
+    v = w#index;
+    if (starts_with(w.name, "_") && !w.user_named) || w.name.contains("#") || scope_fn::is_argument(f, v) { continue; }
+    eprintln("dead-store-dbg: fn={fn_name} var={w.name} uses={w.uses} reads={acc[v]!.reads} write_targets={acc[v]!.writes}");
+  }
+}
+
 fn warn_dead_stores_here(e: el::El, b: ir::Bundle, tree: integer, std_end: integer, walker: scope_view_walk::VWCache, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) {
+  dumps = env_variable("LOFT_DUMP_READS") != null;
   nd = len(b.data.definitions);
   for d_nr in std_end..nd {
     def = &b.data.definitions[d_nr]!;
@@ -2123,6 +2167,7 @@ fn warn_dead_stores_here(e: el::El, b: ir::Bundle, tree: integer, std_end: integ
     mat = scope_view_walk::collect_views_on(walker, b, d_nr, body, f);
     vs_copies = compute_vs_copies(b, f);
     raw = dead_store_accesses(b, body, f, mat, vs_copies);
+    if dumps { print_accesses(def.name, f, raw); }
     acc = with_view_groups(b, body, f, mat, raw);
     vpos = collect_fn_var_positions(e, tree, def.name, def.position);
     for v in 0..n {

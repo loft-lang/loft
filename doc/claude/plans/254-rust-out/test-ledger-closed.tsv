@@ -3105,3 +3105,237 @@ c_alloc_order.rs	a_par_regions_record_results_are_the_workers_stores	closed: sel
 c_alloc_order.rs	a_windowed_push_keeps_the_reservation_before_the_growth_step	closed: selfhost/tests/called_test.loft::test_what_a_call_leaves_of_a_view (the case of that name)
 nullable_ret_buffer.rs	native_optional_unify_compiles_correctly	closed: selfhost/tests/called_test.loft::test_what_a_call_leaves_of_a_view (the case of that name)
 nullable_ret_buffer.rs	the_boundary_matrix_passes_on_both_backends	closed: selfhost/tests/called_test.loft::test_what_a_call_leaves_of_a_view (the case of that name)
+leak.rs	local_var_return_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	direct_return_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	local_var_return_repeated	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	local_var_return_shifted_var_nr	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	local_var_return_deep_chain	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	reassign_ref_call_in_loop	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p150_early_return_struct_orphans_caller_pre_alloc	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p291_vector_append_fn_call_result_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p291_vector_append_with_inner_vector_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p290_iter_struct_hash_field_no_panic	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p290_sret_struct_with_hash_field_deep_copy_no_crash	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p15_phase03_closure_text_capture_field_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p15_phase03_closure_text_capture_local_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p15_phase04_closure_ref_capture_field_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p15_phase04_closure_ref_capture_local_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p22_phase02c_auto_reference_capture_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p22_phase02d_iii_e_scalar_capture_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p22_phase02d_vi_text_capture_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p22_phase03_factory_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p22_phase03_multi_factory_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p22_phase02d_vii_text_return_with_closure_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p22_phase02d_v_boolean_capture_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p22_phase02d_iv_multi_type_capture_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p15_phase05_nested_closure_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p295_keyed_reassign_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p295_keyed_reassign_call_rhs_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p297_nested_call_arg_temp_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p297_arg_temp_bound_local_control_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	p394_bare_unit_variant_no_leak_across_consumers	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln25_inline_struct_enum_payload_free	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln85_nullable_return_caller_binding_freed	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln87_struct_amp_writeback_is_leak_free	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln87_vector_rebind_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln87_vector_repeated_rebind_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln87_vector_conditional_rebind_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln87_vector_amp_writeback_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln87_element_reference_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln87_field_reference_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln87_heap_reference_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln87_struct_amp_literal_writeback_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln25_text_opt_reassign_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	pln25_text_opt_field_churn_no_leak	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+leak.rs	n3177_default_over_a_branch_of_fresh_records	closed: selfhost/tests/said_lifetimes_test.loft::test_leaks_1 (said/leaks.txt)
+html_wasm.rs	p201_poisoned_lock_recovery_pattern	leaves: a mutex of the Rust library, poisoned by a panic; no loft program meets it
+repl.rs	a_key_list_survives_a_later_declaration	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	a_session_holds_more_than_one_lambda	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	bare_loft_starts_repl	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	basic_session_prints_result	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	bytecode_command	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	capture_enum_runs_once	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	capture_heap_types_run_once	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	capture_typed_scalars	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	erroring_binding_runs_once_and_does_not_poison_session	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	fns_command_lists_user_fns	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	interactive_breakpoint_edit_boolean	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	interactive_breakpoint_edit_continue	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	interactive_breakpoint_eval_expression	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	multi_line_fn_then_call	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	one_input_reads_every_body_after_every_header	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	quit_exits	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	recovers_from_parse_error	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	runtime_error_reported_and_recovers	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	side_effecting_binding_runs_once	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	side_effecting_text_binding_runs_once	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	slots_command	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	struct_result_echo	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	text_literal_echoes	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	type_command_infers	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	unknown_command_is_safe	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	vars_command_empty_message	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	vars_command_reflects_latest_value	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+repl.rs	vars_command_shows_values	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the cases of the same names of calls_repl.txt)
+pln14_matrix.rs	heap_values_survive_snapshot_round_trip	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case a_value_by_its_name_is_the_value_written_afresh of calls_repl.txt)
+pln14_matrix.rs	materialize_gives_each_value_its_own_home	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case a_value_by_its_name_is_the_value_written_afresh of calls_repl.txt)
+pln14_matrix.rs	a_materialized_value_is_self_contained_in_one_store	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case a_value_by_its_name_is_the_value_written_afresh of calls_repl.txt)
+pln14_matrix.rs	env_shadow_agrees_with_a_fresh_evaluation	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case a_value_by_its_name_is_the_value_written_afresh of calls_repl.txt)
+pln14_matrix.rs	store_observe_value_of_matches_a_fresh_evaluation	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case a_value_by_its_name_is_the_value_written_afresh of calls_repl.txt)
+pln14_matrix.rs	eval_value_returns_rendered_values	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case a_value_by_its_name_is_the_value_written_afresh of calls_repl.txt)
+pln14_matrix.rs	a_session_store_survives_re_adoption_at_a_different_slot	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case values_stay_through_later_inputs of calls_repl.txt)
+pln14_matrix.rs	env_entries_survive_across_evals	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case values_stay_through_later_inputs of calls_repl.txt)
+pln14_matrix.rs	a_nested_value_round_trips_through_the_session	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case values_stay_through_later_inputs of calls_repl.txt)
+pln14_matrix.rs	re_bind_replaces_the_env_entry	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case a_name_bound_again_has_the_new_value of calls_repl.txt)
+pln14_matrix.rs	scalars_are_store_resident_and_agree_with_the_replay	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case scalars_are_shown_as_they_are of calls_repl.txt)
+pln14_matrix.rs	boxed_floats_are_exact	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case scalars_are_shown_as_they_are of calls_repl.txt)
+pln14_matrix.rs	text_is_store_resident_and_unwrapped	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case scalars_are_shown_as_they_are of calls_repl.txt)
+pln14_matrix.rs	simple_enum_is_store_resident	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case a_plain_enum_is_shown_by_its_name of calls_repl.txt)
+pln14_matrix.rs	every_binding_kind_has_a_store_resident_home	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case every_kind_of_value_is_a_variable of calls_repl.txt)
+pln14_matrix.rs	faulting_bind_records_a_fault_not_a_value	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case a_bind_that_faults_leaves_no_variable of calls_repl.txt)
+pln14_matrix.rs	a_faulting_bind_records_no_env_entry	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case a_bind_that_faults_leaves_no_variable of calls_repl.txt)
+pln14_matrix.rs	the_shadow_does_not_change_session_behaviour	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case a_change_builds_on_the_value of calls_repl.txt)
+pln14_matrix.rs	frame_seed_agrees_with_the_replayed_slot	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case a_halted_function_shows_its_own_values of calls_repl.txt)
+pln14_matrix.rs	store_observe_does_not_replay_the_body	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case side_effecting_binding_runs_once of calls_repl.txt)
+pln14_matrix.rs	eval_value_reads_a_binding_without_replaying	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case side_effecting_binding_runs_once of calls_repl.txt)
+pln14_matrix.rs	store_observe_is_on_by_default_and_opt_outable	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case a_whole_session of calls_repl.txt)
+pln14_matrix.rs	a_real_repl_session_prints_identically_with_the_flip	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case a_whole_session of calls_repl.txt)
+pln14_matrix.rs	eval_value_reports_errors	closed: selfhost/tests/called_test.loft::test_what_the_prompt_answers (the case a_bind_that_does_not_parse_leaves_no_variable of calls_repl.txt)
+issues/entry_returns.rs	issue618_entry_fn_returning_struct_still_works	closed: selfhost/tests/small_programs_test.loft::test_what_a_program_hands_back
+issues/entry_returns.rs	issue618_entry_fn_returns_bare_local_vector	closed: selfhost/tests/small_programs_test.loft::test_what_a_program_hands_back
+issues/entry_returns.rs	issue618_entry_fn_returns_vector_shapes	closed: selfhost/tests/small_programs_test.loft::test_what_a_program_hands_back
+issues/entry_returns.rs	issue_655_ampersand_boolean_reads_and_writes	closed: selfhost/tests/small_programs_test.loft::test_what_a_program_hands_back
+issues/entry_returns.rs	issue_664_element_in_enum_payload_is_not_owning	closed: selfhost/tests/small_programs_test.loft::test_what_a_program_hands_back
+issues/entry_returns.rs	issue_677_returned_mutated_param_keeps_its_borrow	closed: selfhost/tests/small_programs_test.loft::test_what_a_program_hands_back
+issues/entry_returns.rs	issue_682_closure_capture_ownership_marker	closed: selfhost/tests/small_programs_test.loft::test_what_a_program_hands_back
+issues/entry_returns.rs	issue_683_wrong_index_key_is_still_rejected_in_both_orders	closed: selfhost/tests/small_programs_test.loft::test_what_a_program_hands_back
+issues/entry_returns.rs	issue_685_const_scalar_param_mutated_by_closure_is_rejected	closed: selfhost/tests/small_programs_test.loft::test_what_a_program_hands_back
+issues/entry_returns.rs	issue_685_mutated_scalar_param_is_boxed_like_a_local	closed: selfhost/tests/small_programs_test.loft::test_what_a_program_hands_back
+issues/entry_returns.rs	issue_686_forward_declared_capture_is_typed_and_positioned	closed: selfhost/tests/small_programs_test.loft::test_what_a_program_hands_back
+issues/entry_returns.rs	issue_686_nameless_unknown_is_not_resolved_against_def_zero	closed: selfhost/tests/small_programs_test.loft::test_what_a_program_hands_back
+issues/entry_returns.rs	issue_687_mutated_text_capture_storage_is_per_binding	closed: selfhost/tests/small_programs_test.loft::test_what_a_program_hands_back
+issues/entry_returns.rs	issue_689_range_is_refused_on_an_unordered_collection	closed: selfhost/tests/small_programs_test.loft::test_what_a_program_hands_back
+issues/entry_returns.rs	issue_690_loop_variable_binds_its_own_type	closed: selfhost/tests/small_programs_test.loft::test_what_a_program_hands_back
+issues/entry_returns.rs	issue_654_jumps_survive_a_body_past_the_16_bit_displacement	closed: selfhost/tests/small_programs_test.loft::test_a_jump_over_a_long_body
+issues/entry_returns.rs	issue_656_self_qualified_reference_does_not_reparse_the_file	closed: selfhost/tests/called_test.loft::test_the_modules_of_a_package (the case a_file_that_names_itself_is_read_once of calls_own_modules.txt)
+expressions.rs	expr_add_null	closed: selfhost/tests/small_programs_test.loft::test_a_call_with_null
+expressions.rs	expr_zero_divide	closed: selfhost/tests/small_programs_test.loft::test_a_call_with_null
+expressions.rs	call_with_null	closed: selfhost/tests/small_programs_test.loft::test_a_call_with_null
+expressions.rs	call_text_null	closed: selfhost/tests/small_programs_test.loft::test_a_call_with_null
+expressions.rs	call_int_null	closed: selfhost/tests/small_programs_test.loft::test_a_call_with_null
+expressions.rs	if_typing	closed: selfhost/tests/small_programs_test.loft::test_a_call_with_null
+expressions.rs	stack_trace_returns_frames	closed: selfhost/tests/small_programs_test.loft::test_the_frames_of_a_call
+expressions.rs	stacktrace_frame_field	closed: selfhost/tests/small_programs_test.loft::test_the_frames_of_a_call
+expressions.rs	coroutine_stale_store_guard	closed: selfhost/tests/small_programs_test.loft::test_a_generator_beside_a_growing_list
+expressions.rs	coroutine_next_bounds_guard	leaves: the test is empty; it holds a place for a check that was never written
+issues/json_reading.rs	q4_match_destructuring_jbool_extracts_value	closed: selfhost/tests/small_programs_test.loft::test_a_json_value_gives_back_what_it_was_made_of
+issues/json_reading.rs	q4_match_destructuring_jnumber_extracts_value	closed: selfhost/tests/small_programs_test.loft::test_a_json_value_gives_back_what_it_was_made_of
+issues/json_reading.rs	q4_json_bool_round_trips_true	closed: selfhost/tests/small_programs_test.loft::test_a_json_value_gives_back_what_it_was_made_of
+issues/json_reading.rs	q4_json_bool_round_trips_false	closed: selfhost/tests/small_programs_test.loft::test_a_json_value_gives_back_what_it_was_made_of
+issues/json_reading.rs	q4_json_number_round_trips_finite	closed: selfhost/tests/small_programs_test.loft::test_a_json_value_gives_back_what_it_was_made_of
+issues/json_reading.rs	q4_json_number_negative_finite	closed: selfhost/tests/small_programs_test.loft::test_a_json_value_gives_back_what_it_was_made_of
+issues/json_reading.rs	q4_json_string_round_trips	closed: selfhost/tests/small_programs_test.loft::test_a_json_value_gives_back_what_it_was_made_of
+issues/json_reading.rs	q4_json_string_empty	closed: selfhost/tests/small_programs_test.loft::test_a_json_value_gives_back_what_it_was_made_of
+timeout_breadcrumb.rs	a_fast_program_reports_nothing	closed: selfhost/tests/called_test.loft::test_what_a_time_bound_stops (calls_timeouts.txt)
+timeout_breadcrumb.rs	a_compiled_program_past_its_deadline_stops_gracefully	closed: selfhost/tests/called_test.loft::test_what_a_time_bound_stops (calls_timeouts.txt)
+testing.rs	ascii_passthrough	leaves: it tests how the Rust test harness writes a text into the program it makes (`replace_tokens`), and that harness goes with the Rust tests
+testing.rs	quotes_round_trip	leaves: it tests how the Rust test harness writes a text into the program it makes (`replace_tokens`), and that harness goes with the Rust tests
+testing.rs	double_backslash_round_trips	leaves: it tests how the Rust test harness writes a text into the program it makes (`replace_tokens`), and that harness goes with the Rust tests
+testing.rs	backslash_quote_round_trips	leaves: it tests how the Rust test harness writes a text into the program it makes (`replace_tokens`), and that harness goes with the Rust tests
+testing.rs	json_escaped_text_round_trips	leaves: it tests how the Rust test harness writes a text into the program it makes (`replace_tokens`), and that harness goes with the Rust tests
+testing.rs	real_newlines_become_escaped	leaves: it tests how the Rust test harness writes a text into the program it makes (`replace_tokens`), and that harness goes with the Rust tests
+testing.rs	real_tabs_round_trip	leaves: it tests how the Rust test harness writes a text into the program it makes (`replace_tokens`), and that harness goes with the Rust tests
+testing.rs	curly_braces_passthrough	leaves: it tests how the Rust test harness writes a text into the program it makes (`replace_tokens`), and that harness goes with the Rust tests
+deliver_wasm.rs	deliver_flattens_top_level_index_in_js	closed: selfhost/tests/called_test.loft::test_a_page_hands_its_values_over (the case of that name)
+deliver_wasm.rs	deliver_flattens_nested_index_field_in_js	closed: selfhost/tests/called_test.loft::test_a_page_hands_its_values_over (the case of that name)
+deliver_wasm.rs	deliver_flattens_keyed_in_substruct_in_js	closed: selfhost/tests/called_test.loft::test_a_page_hands_its_values_over (the case of that name)
+deliver_wasm.rs	deliver_flattens_keyed_in_vector_elements_in_js	closed: selfhost/tests/called_test.loft::test_a_page_hands_its_values_over (the case of that name)
+deliver_wasm.rs	deliver_expose_and_release_a_value_in_js	closed: selfhost/tests/called_test.loft::test_a_page_hands_its_values_over (the case of that name)
+deliver_wasm.rs	deliver_survives_memory_grow_after_expose	closed: selfhost/tests/called_test.loft::test_a_page_hands_its_values_over (the case of that name)
+deliver_wasm.rs	deliver_reconstructs_narrow_ints_in_js	closed: selfhost/tests/called_test.loft::test_a_page_hands_its_values_over (the case of that name)
+deliver_wasm.rs	deliver_reconstructs_value_enum_in_js	closed: selfhost/tests/called_test.loft::test_a_page_hands_its_values_over (the case of that name)
+deliver_wasm.rs	deliver_reads_by_ref_array_synthetic_in_js	closed: selfhost/tests/called_test.loft::test_a_page_hands_its_values_over (the case of that name)
+deliver_wasm.rs	deliver_expose_survives_cross_frame_yield_in_js	closed: selfhost/tests/called_test.loft::test_a_page_hands_its_values_over (the case of that name)
+deliver_wasm.rs	deliver_scalar_vector_is_zero_copy_o1_in_js	closed: selfhost/tests/called_test.loft::test_a_page_hands_its_values_over (the case of that name)
+exit_codes.rs	a_subcommand_answers_help_with_its_usage	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	an_exit_ends_the_program_where_it_is_called_on_both_backends	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	an_exit_in_a_test_names_its_code_on_both_backends	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	batch_flags_without_source_file_exit_two_instead_of_repl	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	ijoin_multiply_assigned_widens_native	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	introspect_show_types_renders_deps	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	issue684_subcommand_still_works_as_first_positional	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	issue684_subcommand_word_is_a_program_argument	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	p131_arguments_returns_only_script_args	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	p131_cli_explicit_dashdash_separator	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	p131_cli_forwards_script_dashdash_arg	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	ship_builds_the_program_and_is_refused_where_nothing_is_built	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	tail_capture_lifted_arg_compiles_native	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	tests_runner_expect_fail_still_passes	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	tests_runner_fails_on_assert_and_fault	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	verify_self_exits_two_when_it_verified_nothing	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	warning_only_program_exits_zero	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	a_called_native_with_no_implementation_stops_the_program_at_startup	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	a_missing_c_compiler_falls_back_to_the_interpreter_unless_native_is_required	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	a_missing_c_compiler_is_named_where_the_developer_looks	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	a_refused_program_run_in_a_checkout_says_why_it_interprets	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+exit_codes.rs	a_refused_program_stops_where_native_was_asked_for	closed: selfhost/tests/called_test.loft::test_how_a_run_ends (the case of that name)
+foreign_store.rs	the_view_and_the_copy_print_the_same_lines_on_both_backends	closed: selfhost/tests/called_test.loft::test_what_the_rules_make_of_a_program (the case of that name)
+locked_writes.rs	a_write_into_an_exposed_value_is_refused_in_the_verify_build	closed: selfhost/tests/called_test.loft::test_what_the_rules_make_of_a_program (the case of that name)
+leaf_inline.rs	the_cells_hold_under_every_switch	closed: selfhost/tests/called_test.loft::test_what_the_rules_make_of_a_program (the case of that name)
+entry_signature.rs	entry_declaring_argv_both_backends	closed: selfhost/tests/called_test.loft::test_what_the_rules_make_of_a_program (the case of that name)
+entry_signature.rs	plain_entry_is_unchanged	closed: selfhost/tests/called_test.loft::test_what_the_rules_make_of_a_program (the case of that name)
+imports.rs	a_forward_construction_is_not_refused_for_another_librarys_private_type	closed: selfhost/tests/called_test.loft::test_what_programs_over_libraries_answer (the case of that name)
+imports.rs	a_library_s_bounded_generic_does_not_swallow_a_same_named_struct	closed: selfhost/tests/called_test.loft::test_what_programs_over_libraries_answer (the case of that name)
+imports.rs	issue1080_a_module_reached_by_two_names_is_loaded_once	closed: selfhost/tests/called_test.loft::test_what_programs_over_libraries_answer (the case of that name)
+imports.rs	issue940_the_lint_has_an_opt_out	closed: selfhost/tests/called_test.loft::test_what_programs_over_libraries_answer (the case of that name)
+imports.rs	pln102_c98_a_local_may_shadow_a_library_function	closed: selfhost/tests/called_test.loft::test_what_programs_over_libraries_answer (the case of that name)
+imports.rs	two_libraries_bounded_generics_leave_a_consumer_s_own_type_alone	closed: selfhost/tests/called_test.loft::test_what_programs_over_libraries_answer (the case of that name)
+lib_process.rs	a_type_trigger_loads_the_library_with_nothing_naming_it	closed: selfhost/tests/called_test.loft::test_what_programs_over_libraries_answer (the case of that name)
+lib_process.rs	the_composition_matrix_holds_compiled	closed: selfhost/tests/called_test.loft::test_what_programs_over_libraries_answer (the case of that name)
+lib_process.rs	the_composition_matrix_holds_interpreted	closed: selfhost/tests/called_test.loft::test_what_programs_over_libraries_answer (the case of that name)
+module_name_clash.rs	the_clash_advice_outside_a_package_does_not_prescribe_self	closed: selfhost/tests/called_test.loft::test_two_modules_of_one_name (the case of that name)
+store_upgrade.rs	cell_expression_defaults_fill_an_upgrade	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded_as_well (the case of that name)
+store_upgrade.rs	cell_field_added_in_a_vector_element	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded_as_well (the case of that name)
+store_upgrade.rs	cell_index_removed_from_a_group	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded_as_well (the case of that name)
+store_upgrade.rs	cell_number_widened	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded_as_well (the case of that name)
+store_upgrade.rs	dollar_defaults_construct_on_both_backends	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded_as_well (the case of that name)
+store_upgrade.rs	layout_check_source_release_carries_forward	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded_as_well (the case of that name)
+store_upgrade.rs	loft_package_refuses_an_upgrade_the_baseline_refuses	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded_as_well (the case of that name)
+store_upgrade.rs	the_baseline_of_a_program_with_a_generic_reads_back	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded_as_well (the case of that name)
+store_upgrade.rs	cell_expression_defaults_fill_hash_entries	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded (the case of that name)
+store_upgrade.rs	cell_field_removed	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded (the case of that name)
+store_upgrade.rs	cell_linked_flip_both_directions	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded (the case of that name)
+store_upgrade.rs	cell_rename_in_one_step_is_refused	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded (the case of that name)
+store_upgrade.rs	cell_two_converting_loads_in_one_program	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded (the case of that name)
+store_upgrade.rs	layout_check_dropped_source_is_cured_by_a_routine_or_the_floor	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded (the case of that name)
+store_upgrade.rs	loft_package_records_an_applications_baseline	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded (the case of that name)
+store_upgrade.rs	parser_warns_on_an_upgrade_the_baseline_refuses	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded (the case of that name)
+store_upgrade.rs	the_identity_conversion_reproduces_the_store	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded (the case of that name)
+store_upgrade.rs	cell_field_added_at_the_top	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded_too (the case of that name)
+store_upgrade.rs	cell_index_added_over_records_already_stored	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded_too (the case of that name)
+store_upgrade.rs	cell_narrowed_number_is_refused	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded_too (the case of that name)
+store_upgrade.rs	cell_rename_in_two_upgrades	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded_too (the case of that name)
+store_upgrade.rs	cell_unchanged_needs_no_upgrade	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded_too (the case of that name)
+store_upgrade.rs	layout_check_refuses_a_dropped_source	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded_too (the case of that name)
+store_upgrade.rs	loft_package_records_the_release_baseline	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded_too (the case of that name)
+store_upgrade.rs	parser_warns_only_for_types_that_outlive_the_program	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded_too (the case of that name)
+store_upgrade.rs	version_orders_releases_by_number	closed: selfhost/tests/called_test.loft::test_an_older_store_is_upgraded_too (the case of that name)
+accessor_borrow.rs	harness_can_fail	closed: selfhost/tests/called_test.loft::test_what_the_rules_make_of_a_program (the case harness_can_fail: a program whose assert fails ends with 1)
+keyed_element_borrow.rs	harness_can_fail	closed: selfhost/tests/called_test.loft::test_what_the_rules_make_of_a_program (the case harness_can_fail: a program whose assert fails ends with 1)
+native_cache_publish.rs	harness_can_fail	closed: selfhost/tests/called_test.loft::test_what_the_rules_make_of_a_program (the case harness_can_fail: a program whose assert fails ends with 1)
+par_element_borrow.rs	harness_can_fail	closed: selfhost/tests/called_test.loft::test_what_the_rules_make_of_a_program (the case harness_can_fail: a program whose assert fails ends with 1)
+ref_param_publish.rs	harness_can_fail	closed: selfhost/tests/called_test.loft::test_what_the_rules_make_of_a_program (the case harness_can_fail: a program whose assert fails ends with 1)
+returned_text_lifetime.rs	harness_can_fail	closed: selfhost/tests/called_test.loft::test_what_the_rules_make_of_a_program (the case harness_can_fail: a program whose assert fails ends with 1)
+split_ownership_return.rs	harness_can_fail	closed: selfhost/tests/called_test.loft::test_what_the_rules_make_of_a_program (the case harness_can_fail: a program whose assert fails ends with 1)
+variant_field_semantics.rs	harness_can_fail	closed: selfhost/tests/called_test.loft::test_what_the_rules_make_of_a_program (the case harness_can_fail: a program whose assert fails ends with 1)
+exit_codes.rs	a_reader_that_stops_reading_does_not_fault_the_interpreter	closed: selfhost/tests/pipes_test.loft::test_a_reader_that_leaves_ends_a_program_quietly
+exit_codes.rs	a_reader_that_stops_reading_does_not_fault_the_native_backend	closed: selfhost/tests/pipes_test.loft::test_a_reader_that_leaves_ends_a_program_quietly
+exit_codes.rs	stderr_sharing_a_closed_pipe_does_not_abort_or_write_a_crash_report	closed: selfhost/tests/pipes_test.loft::test_a_warning_goes_down_the_same_pipe
+exit_codes.rs	the_cli_own_output_ends_quietly_when_its_reader_has_left	closed: selfhost/tests/pipes_test.loft::test_the_output_of_the_tool_itself_ends_quietly
+exit_codes.rs	parse_error_exits_nonzero	closed: selfhost/tests/called_test.loft::test_what_stops_a_run (the case of that name in calls_phases.txt)
+exit_codes.rs	loft_test_reports_a_compile_error_instead_of_a_scope_panic	closed: selfhost/tests/called_test.loft::test_what_stops_a_run (the case of that name in calls_phases.txt)
+exit_codes.rs	p166_content_on_binary_file_warns	closed: selfhost/tests/called_test.loft::test_what_stops_a_run (the case of that name in calls_phases.txt)
+exit_codes.rs	introspect_show_types_trace_renders_per_expression	closed: selfhost/tests/called_test.loft::test_what_stops_a_run (the case of that name in calls_phases.txt)
+exit_codes.rs	the_exit_code_names_the_phase_that_stopped_the_run	closed: selfhost/tests/called_test.loft::test_what_stops_a_run (the case of that name in calls_phases.txt)
+exit_codes.rs	a_build_without_an_entry_names_the_key_that_states_one	closed: selfhost/tests/called_test.loft::test_what_stops_a_run (the case of that name in calls_phases.txt)
+exit_codes.rs	p166_content_on_text_file_no_warning	closed: selfhost/tests/called_test.loft::test_what_stops_a_run (the case p166_content_on_binary_file_warns)

@@ -707,6 +707,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
   leak_gate = left_asked || env_variable("LOFT_LEAK_CHECK") != null;
 
   for idx in 0..len(specs) {
+    crt::timeout_again();
     spec = specs[idx]!;
     sel = lil_test_ann::parse_selector(spec);
     path_part = sel.path;

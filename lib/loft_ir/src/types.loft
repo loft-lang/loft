@@ -66,7 +66,7 @@ pub struct Row {
 }
 
 fn schema(ts: vector<ir::DbType>, tp: integer) -> ir::DbType? {
-  ts[tp]
+  ts[tp] ?? null
 }
 
 fn parts(ts: vector<ir::DbType>, tp: integer) -> ir::DbParts? {

@@ -2208,7 +2208,7 @@ fn called_name(e: el::El, name: text, line: integer, col: integer) -> integer {
     ln = e.p.line[i] ?? 0;
     if ln > line { break; }
     if ln < line || (e.p.col[i] ?? 0) <= col { here = i; }
-    if ln == line && e.p.src[i + 1] is LParen && names(e.p.src[i], name) { on_line += [i]; }
+    if ln == line && i + 1 < len(e.p.src) && e.p.src[i + 1] is LParen && names(e.p.src[i], name) { on_line += [i]; }
   }
   if here >= 0 && names(e.p.src[here], name) { return here; }
   deep = 0;

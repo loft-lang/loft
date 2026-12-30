@@ -2583,9 +2583,11 @@ pub fn undefined_type(e: el::El, d: integer) -> boolean {
 // move it into a file both `use`.  "" when no importer declares it.
 fn importer_boundary_note(e: el::El, me: integer, name: text) -> text {
   importers: vector<integer> = [];
-  for pi in e.applied_imports {
-    if pi.lib_source == me && pi.for_source != me {
-      importers += [pi.for_source];
+  // (A walk forgets the imports of the one before it, and this file's body is read before its
+  // importer's `use`s are applied again.)
+  for im in e.importers {
+    if im.of == me && im.by != me && !importers.contains(im.by) {
+      importers += [im.by];
     }
   }
   for into in importers {
@@ -4004,7 +4006,7 @@ pub fn check_qualifier_reach(e: el::El) {
     own = own_module(e, q.from, q.name);
     // (A `use self::` that binds nothing was told where it stands.)
     if own && e.ambiguity_reported.contains("self-binds-nothing\t{q.from}\t{q.name}") { continue; }
-    told = if own { own_module_refusal(e, q.name) } else { reach_refusal(q.name) };
+    told = qualifier_refusal(e, q.from, q.name);
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", told, q.file, q.line, q.pos);
   }
   e.qualifier_reach = [];
@@ -4023,6 +4025,11 @@ fn own_module_refusal(e: el::El, name: text) -> text {
   pkg = "";
   for u in e.use_names { if u.name.ends_with("::{name}") { pkg = u.name[..size(u.name) - size(name) - 2]; } }
   "`{name}` is this package's own module, bound by `use self::{name};` — it has no `{name}::` qualifier.\n  The short qualifier is ONE slot shared by every package in the graph, and staying out of it is what `use self::` is for — so it is withheld on purpose, not missing.\n  fix: drop the qualifier (`use self::{name};` already imports its names bare), or bind one with `use self::{name} as <alias>;` and write `<alias>::`.\n  note: an alias DOES take the shared slot, so choose a name no other package would — `{pkg}_{name}` rather than `{name}`."
+}
+
+// The refusal of qualifier `name` in the file of source `from`, which reaches no library by it.
+pub fn qualifier_refusal(e: el::El, from: integer, name: text) -> text {
+  if own_module(e, from, name) { own_module_refusal(e, name) } else { reach_refusal(name) }
 }
 
 // The `@FR-F-Reach` refusal of qualifier `name`, with its cure.

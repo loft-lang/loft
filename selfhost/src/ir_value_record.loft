@@ -286,7 +286,7 @@ fn ro_walk(b: ir::Bundle, body: ir::Node, n: ir::Node, a: integer, lent: vector<
           if writes_into && has_var(x, a) {
             s.ok = false;
           } else if !name.starts_with("Op") && has_var(x, a) {
-            p = def.attributes[i];
+            p = def.attributes[i] ?? null;
             shares = p == null || match cgen_types::base(p.typedef[0] ?? ir::TyVoid) { TyReference => true, TyRefVar => true, _ => false };
             if shares && ir_vr_plan::sorted_triple_get(lent, op, i) < 0 {
               s.ok = false;

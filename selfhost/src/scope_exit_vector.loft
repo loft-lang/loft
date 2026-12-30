@@ -491,7 +491,7 @@ fn scan_block(b: ir::Bundle, cx: Cx, bl: ir::Block) -> boolean {
 // `cx`.
 fn call(b: ir::Bundle, cx: Cx, d: integer, args: vector<ir::Node>) -> boolean {
   ops = cx.ops;
-  first = args[0];
+  first = args[0] ?? null;
   first_vdb = first != null && is_var(first!, cx.vdb);
   if d == ops.database && first_vdb {
     if same_path(cx.path, cx.mint) {

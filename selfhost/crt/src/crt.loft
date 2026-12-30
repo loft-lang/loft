@@ -203,6 +203,9 @@ fn c_heap_peak(out: vector<integer>) -> integer;
 fn c_profile_signals();
 #c "loft_crt_profile_signals" "void()"
 
+fn c_timeout_again();
+#c "loft_crt_timeout_again" "void()"
+
 fn c_profile_asked() -> integer;
 #c "loft_crt_profile_asked" "int64_t()"
 fn c_constant_database(io: vector<integer>, bytes: integer, tp: integer) -> integer;
@@ -524,6 +527,11 @@ pub fn heap_peak() -> vector<integer> {
 // A profiled program answers SIGUSR1, SIGINT and SIGTERM with a report (`profile_asked`).
 pub fn profile_signals() {
   c_profile_signals();
+}
+
+// The time bound of the run (`LOFT_TIMEOUT`) starts again: each file of a test run has the whole of it.
+pub fn timeout_again() {
+  c_timeout_again();
 }
 
 // What a signal asked since the last question: 0 nothing, 1 a report, else a report and this exit code.

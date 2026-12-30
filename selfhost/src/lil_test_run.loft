@@ -703,6 +703,7 @@ pub fn compile_bundle_with_placed(
           return null;
         }
         e.placed.scoped = true;
+        sb_res.errors += sandbox::judge_releases(e, b, sb_cfg, cap_info);
         if with_headers {
           header_write::write_or_check_headers(b, bodies, e.placed);
         }
@@ -1812,6 +1813,7 @@ pub fn run_pure_batch_from_std(std: ir::Bundle, inputs: vector<text>, cli_libs: 
   sb_seen = false;
   sb_files = 0;
   for sp in specs {
+    crt::timeout_again();
     sel = lil_test_ann::parse_selector(sp);
     d = parent_dir(sel.path);
     if d != cur_dir {

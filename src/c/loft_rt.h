@@ -385,20 +385,52 @@ static void loft_fput(loft_cx *cx, loft_str s, FILE *f) {
     if (s.len) fwrite(s.p, 1, s.len, f);
 }
 
-/* print (codegen_runtime::host_print): a reader that stopped reading ends the program quietly
- * with 0 — `prog | head` is the ordinary end of a pipeline, not a fault.  A POSIX host ignores
- * SIGPIPE (`loft_start`), so the closed pipe arrives here as EPIPE.  A text holding a newline is
- * flushed, as Rust's line-writing stdout flushes it: a reader on a pipe sees each line when it is
- * printed, not when a block fills or the program ends. */
-static void loft_print(loft_cx *cx, loft_str s) {
-    if (s.len == 0) return;
-#if defined(EPIPE)
-    if (fwrite(s.p, 1, s.len, stdout) < s.len && errno == EPIPE) LOFT_EXIT(0);
-    if (memchr(s.p, '\n', s.len) && fflush(stdout) != 0 && errno == EPIPE) LOFT_EXIT(0);
-#else
-    fwrite(s.p, 1, s.len, stdout);
-    if (memchr(s.p, '\n', s.len)) fflush(stdout);
+/* What printed was lost for good: the disk is full, or the device failed.  A closed stdout (`EPIPE`,
+ * and what Windows makes of one) is not such an error, and neither is a stdout nobody opened. */
+static int loft_print_lost(int err) {
+#if defined(ENOSPC)
+    if (err == ENOSPC) return 1;
 #endif
+#if defined(EDQUOT)
+    if (err == EDQUOT) return 1;
+#endif
+#if defined(EFBIG)
+    if (err == EFBIG) return 1;
+#endif
+#if defined(EIO)
+    if (err == EIO) return 1;
+#endif
+    return 0;
+}
+
+LOFT_STATE int loft_print_told LOFT_INIT(0);
+
+/* Says why, once, with the code the interpreter ends with (loft#3521). */
+static void loft_print_tell(int err) {
+    loft_print_told = 1;
+    fprintf(stderr, "failed printing to stdout: %s\n", strerror(err));
+    fflush(stderr);
+}
+
+/* print (codegen_runtime::host_print): a reader that stopped reading ends the program quietly
+ * with 0 — `prog | head` is the ordinary end of a pipeline, not a fault — and an output that
+ * cannot be written ends it with a fault.  A POSIX host ignores SIGPIPE (`loft_start`), so the
+ * closed pipe arrives here as EPIPE.  A text holding a newline is flushed, as Rust's
+ * line-writing stdout flushes it: a reader on a pipe sees each line when it is printed, not when
+ * a block fills or the program ends; what is left then is written by `loft_print_end`. */
+static void loft_print(loft_cx *cx, loft_str s) {
+    int err = 0;
+    if (s.len == 0) return;
+    if (fwrite(s.p, 1, s.len, stdout) < s.len) err = errno;
+    else if (memchr(s.p, '\n', s.len) && fflush(stdout) != 0) err = errno;
+    if (!err) return;
+#if defined(EPIPE)
+    if (err == EPIPE) LOFT_EXIT(0);
+#endif
+    if (loft_print_lost(err)) {
+        if (!loft_print_told) loft_print_tell(err);
+        LOFT_EXIT(101);
+    }
 }
 
 /* c_library_available (c_libs::library_available): a library this unit carries — the names
@@ -8690,6 +8722,17 @@ static void loft_init(loft_cx *cx);
 #include <fcntl.h>
 #endif
 
+#if (defined(LOFT_POSIX_HOST) && !defined(LOFT_ANDROID)) || defined(_WIN32)
+/* The program's end: what was printed without a newline, or by a write that was not asked. */
+static void loft_print_end(void) {
+    if (loft_print_told) return;
+    if (fflush(stdout) != 0 && loft_print_lost(errno)) {
+        loft_print_tell(errno);
+        _exit(101);
+    }
+}
+#endif
+
 /* ── The run's time bound (timeout.rs) ─────────────────────────────────────────────────
  * `LOFT_TIMEOUT=<seconds>` (0 or unset: none): at the deadline the program stops with 124, the
  * GNU `timeout` status the interpreter's graceful exit gives, saying so on stderr.  A POSIX host
@@ -9218,6 +9261,9 @@ static void loft_start(loft_cx *cx, int argc, char **argv) {
     loft_net_prof_arm_atexit();
 #if defined(LOFT_POSIX_HOST)
     signal(SIGPIPE, SIG_IGN);
+#endif
+#if (defined(LOFT_POSIX_HOST) && !defined(LOFT_ANDROID)) || defined(_WIN32)
+    atexit(loft_print_end);
 #endif
 #if defined(LOFT_BIND_LIBS) && defined(LOFT_DL)
     loft_c_bind_libraries(cx);

@@ -73,6 +73,14 @@ error: `part_list` is declared by more than one module here — cons::catalogue:
   |                                   ^
 
 error: aborting due to 1 previous error
+--- or
+error: `part_list` is declared by more than one module here — cons::catalogue::part_list and dep::catalogue::part_list. A package's own module is scoped to it and has no bare qualifier, so nothing here picks between them: alias yours (`use self::catalogue as m;` then `m::part_list`), or import the other one by name so only one `part_list` is in scope
+  --> ambig2/cons/src/main.loft:3:%%
+  |
+3 | fn main() { println("{part_list()}"); }
+%%^
+
+error: aborting due to 1 previous error
 === a_dependency_answers_the_same_in_every_consumer
 --- file cons/loft.toml
 [package]

@@ -459,3 +459,25 @@ fn main() {
 }
 --- loft 0 --interpret --lib . prog.loft
 {x:3,y:7} {x:9,y:7}
+=== a_file_that_names_itself_is_read_once
+--- file dlib.loft
+pub fn shout(self: text) -> text { return self; }
+pub fn go(x: text) -> text { return dlib::shout(x); }
+--- loft 0 --no-warnings --check dlib.loft
+ok
+=== a_package_names_itself_while_another_library_is_loaded
+--- file src/gdep.loft
+pub fn helper(x: integer) -> integer { return x * 2; }
+--- file loft.toml
+[package]
+name = "glib"
+version = "0.1.0"
+loft = ">=0.8"
+[library]
+entry = "src/glib.loft"
+--- file src/glib.loft
+use gdep;
+pub fn base(x: integer) -> integer { return x + 1; }
+pub fn far(x: integer) -> integer { return glib::base(x) + gdep::helper(x); }
+--- loft 0 --no-warnings --lib src --check src/glib.loft
+ok

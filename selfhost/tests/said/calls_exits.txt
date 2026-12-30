@@ -325,8 +325,8 @@ fn main() { println("hello") }
 fn add(a: integer) -> integer { a + 1 }
 fn main() { println("hello") }
 --- loft 1 --introspect --show-types --diff <d>/baseline.txt <d>/demo.loft
-\--- baseline.txt	2026-12-29 %% +0000
-+++ %%	2026-12-29 %% +0000
+\--- baseline.txt	20%% %% +0000
++++ %%	20%% %% +0000
 @@ -1,2 +1,7 @@
  
  === types ===

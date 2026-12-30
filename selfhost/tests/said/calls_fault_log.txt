@@ -1,0 +1,399 @@
+=== a_narrow_store_with_an_else_reports_nothing
+--- file i.conf
+[log]
+file = log_i.txt
+level = info
+--- file n.conf
+[log]
+file = log_n.txt
+level = info
+--- file narrow_store_else.loft
+struct S { f: u8, g: integer }
+struct T { a: i8, b: i8 }
+fn main() {
+  t = "";
+  h: u8 = 250; h += 10 else { t += "a" };
+  s = S { f: 7, g: 3 }; s.f += 300 else { t += "b" };
+  v: vector<u8> = [1, 2]; v[0] += 999 else { t += "c" };
+  w: integer limit(10, 20) = 12; n = 87; w += n else { t += "d" };
+  big = 9223372036854775807; k: u8 = 9; k += big else { t += "e" };
+  ok: u8 = 250; ok += 5 else { t += "X" };
+  r = T { a: 1, b: 1 }; r.a -= 300 else { t += "f" };
+  r.b -= 300;
+  assert(t == "abcdef", "arms: {t}");
+  assert(h == 0 && s.f == 0 && s.g == 3 && v[0] == 0 && v[1] == 2 && w == 10, "slots: {h} {s.f} {v} {w}");
+  assert(k == 0 && ok == 255 && r.a == 0 && r.b == 0, "slots: {k} {ok} {r.a} {r.b}");
+}
+--- loft 0 --no-warnings --interpret --log-conf i.conf narrow_store_else.loft
+--- holds log_i.txt
+%% WARN   narrow_store_else.loft:12  [range_defaulted] value -299 is outside the declared range -128..=127, so the slot took its default instead
+--- loft 0 --no-warnings --native --log-conf n.conf narrow_store_else.loft
+--- holds log_n.txt
+%% WARN   narrow_store_else.loft:12  [range_defaulted] value -299 is outside the declared range -128..=127, so the slot took its default instead
+=== a_defended_fault_site_reports_for_no_element_type
+--- file i.conf
+[log]
+file = log_i.txt
+level = info
+--- file n.conf
+[log]
+file = log_n.txt
+level = info
+--- file defended_sites.loft
+fn main() {
+  iv: vector<integer> = [7];
+  tv: vector<text> = ["a"];
+  fv: vector<float> = [1.5];
+  sv: vector<single> = [1.5f];
+  cv: vector<character> = ['x'];
+  bv: vector<boolean> = [true];
+  a = iv[5] ?? -1;
+  print("{a}\n");
+  b = iv[5];
+  if b == null { print("b\n"); }
+  c = tv[5];
+  if c == null { print("c\n"); }
+  d = fv[5];
+  if d == null { print("d\n"); }
+  e = sv[5];
+  if e == null { print("e\n"); }
+  f = cv[5];
+  if f == null { print("f\n"); }
+  g = bv[5];
+  if g == null { print("g\n"); }
+}
+--- loft 0 --no-warnings --interpret --log-conf i.conf defended_sites.loft
+-1
+b
+c
+d
+e
+f
+g
+--- lacks log_i.txt?
+WARN
+--- loft 0 --no-warnings --native --log-conf n.conf defended_sites.loft
+-1
+b
+c
+d
+e
+f
+g
+--- lacks log_n.txt?
+WARN
+=== an_undefended_fault_site_still_reports_for_every_element_type
+--- file i.conf
+[log]
+file = log_i.txt
+level = info
+--- file n.conf
+[log]
+file = log_n.txt
+level = info
+--- file undefended_sites.loft
+fn main() {
+  tv: vector<text> = ["a"];
+  fv: vector<float> = [1.5];
+  cv: vector<character> = ['x'];
+  u = tv[5];
+  print("{u}\n");
+  w = fv[5];
+  print("{w}\n");
+  y = cv[5];
+  print("{y}\n");
+}
+--- loft 0 --no-warnings --interpret --log-conf i.conf undefended_sites.loft
+null
+null
+
+--- holds log_i.txt
+%% WARN   undefended_sites.loft:5  [index_out_of_bounds] index 5 out of bounds for length 1
+%% WARN   undefended_sites.loft:7  [index_out_of_bounds] index 5 out of bounds for length 1
+%% WARN   undefended_sites.loft:9  [index_out_of_bounds] index 5 out of bounds for length 1
+--- loft 0 --no-warnings --native --log-conf n.conf undefended_sites.loft
+null
+null
+
+--- holds log_n.txt
+%% WARN   undefended_sites.loft:5  [index_out_of_bounds] index 5 out of bounds for length 1
+%% WARN   undefended_sites.loft:7  [index_out_of_bounds] index 5 out of bounds for length 1
+%% WARN   undefended_sites.loft:9  [index_out_of_bounds] index 5 out of bounds for length 1
+=== a_null_check_after_an_unrelated_statement_still_owns_the_null
+--- file i.conf
+[log]
+file = log_i.txt
+level = info
+--- file n.conf
+[log]
+file = log_n.txt
+level = info
+--- file gap_then_check.loft
+fn main() {
+  tv: vector<text> = ["a"];
+  f = tv[5];
+  g = 1;
+  if f == null { print("{g}\n"); }
+}
+--- loft 0 --no-warnings --interpret --log-conf i.conf gap_then_check.loft
+1
+--- lacks log_i.txt?
+WARN
+--- loft 0 --no-warnings --native --log-conf n.conf gap_then_check.loft
+1
+--- lacks log_n.txt?
+WARN
+=== a_fault_site_inside_its_own_null_test_is_guarded
+--- file i.conf
+[log]
+file = log_i.txt
+level = info
+--- file n.conf
+[log]
+file = log_n.txt
+level = info
+--- file inline_null_test_eq.loft
+fn main() {
+  v: vector<integer> = [7];
+  if v[5] == null { print("a\n"); }
+}
+--- file inline_null_test_ne.loft
+fn main() {
+  v: vector<integer> = [7];
+  if v[5] != null { print("b\n"); } else { print("c\n"); }
+}
+--- file inline_null_test_rev.loft
+fn main() {
+  v: vector<integer> = [7];
+  if null == v[5] { print("d\n"); }
+}
+--- file inline_null_test_or.loft
+fn main() {
+  v: vector<integer> = [7];
+  if v[5] == null || v[0] == 7 { print("e\n"); }
+}
+--- loft 0 --no-warnings --interpret --log-conf i.conf inline_null_test_eq.loft
+a
+--- lacks log_i.txt?
+WARN
+--- loft 0 --no-warnings --native --log-conf n.conf inline_null_test_eq.loft
+a
+--- lacks log_n.txt?
+WARN
+--- loft 0 --no-warnings --interpret --log-conf i.conf inline_null_test_ne.loft
+c
+--- lacks log_i.txt?
+WARN
+--- loft 0 --no-warnings --native --log-conf n.conf inline_null_test_ne.loft
+c
+--- lacks log_n.txt?
+WARN
+--- loft 0 --no-warnings --interpret --log-conf i.conf inline_null_test_rev.loft
+d
+--- lacks log_i.txt?
+WARN
+--- loft 0 --no-warnings --native --log-conf n.conf inline_null_test_rev.loft
+d
+--- lacks log_n.txt?
+WARN
+--- loft 0 --no-warnings --interpret --log-conf i.conf inline_null_test_or.loft
+e
+--- lacks log_i.txt?
+WARN
+--- loft 0 --no-warnings --native --log-conf n.conf inline_null_test_or.loft
+e
+--- lacks log_n.txt?
+WARN
+=== a_fault_site_in_a_non_null_comparison_still_reports
+--- file i.conf
+[log]
+file = log_i.txt
+level = info
+--- file n.conf
+[log]
+file = log_n.txt
+level = info
+--- file inline_non_null_cmp.loft
+fn main() {
+  v: vector<integer> = [7];
+  if v[5] > 3 { print("big\n"); } else { print("small\n"); }
+}
+--- loft 0 --no-warnings --interpret --log-conf i.conf inline_non_null_cmp.loft
+small
+--- holds log_i.txt
+%% WARN   inline_non_null_cmp.loft:3  [index_out_of_bounds] index 5 out of bounds for length 1
+--- loft 0 --no-warnings --native --log-conf n.conf inline_non_null_cmp.loft
+small
+--- holds log_n.txt
+%% WARN   inline_non_null_cmp.loft:3  [index_out_of_bounds] index 5 out of bounds for length 1
+=== a_match_on_null_guards_its_subject
+--- file i.conf
+[log]
+file = log_i.txt
+level = info
+--- file n.conf
+[log]
+file = log_n.txt
+level = info
+--- file match_null_guard.loft
+fn main() {
+  v: vector<integer> = [7];
+  x = v[5];
+  r = match x { null => "n", _ => "v" };
+  print("{r}\n");
+}
+--- loft 0 --no-warnings --interpret --log-conf i.conf match_null_guard.loft
+n
+--- lacks log_i.txt?
+WARN
+--- loft 0 --no-warnings --native --log-conf n.conf match_null_guard.loft
+n
+--- lacks log_n.txt?
+WARN
+=== a_match_on_a_value_still_reports
+--- file i.conf
+[log]
+file = log_i.txt
+level = info
+--- file n.conf
+[log]
+file = log_n.txt
+level = info
+--- file match_value_reports.loft
+fn main() {
+  v: vector<integer> = [7];
+  x = v[5];
+  r = match x { 5 => "five", _ => "other" };
+  print("{r}\n");
+}
+--- loft 0 --no-warnings --interpret --log-conf i.conf match_value_reports.loft
+other
+--- holds log_i.txt
+%% WARN   match_value_reports.loft:3  [index_out_of_bounds] index 5 out of bounds for length 1
+--- loft 0 --no-warnings --native --log-conf n.conf match_value_reports.loft
+other
+--- holds log_n.txt
+%% WARN   match_value_reports.loft:3  [index_out_of_bounds] index 5 out of bounds for length 1
+=== a_null_that_escapes_before_its_check_still_reports
+--- file i.conf
+[log]
+file = log_i.txt
+level = info
+--- file n.conf
+[log]
+file = log_n.txt
+level = info
+--- file escaped_null.loft
+fn main() {
+  tv: vector<text> = ["a"];
+  u = tv[5];
+  print("{u}\n");
+  if u == null { print("n1\n"); }
+  v2 = tv[5];
+  g = 1;
+  if g == 1 { print("n2\n"); }
+  w = tv[5];
+  w = "x";
+  if w == null { print("no\n"); } else { print("n3\n"); }
+}
+--- loft 0 --no-warnings --interpret --log-conf i.conf escaped_null.loft
+null
+n1
+n2
+n3
+--- holds log_i.txt
+%% WARN   escaped_null.loft:3  [index_out_of_bounds] index 5 out of bounds for length 1
+%% WARN   escaped_null.loft:6  [index_out_of_bounds] index 5 out of bounds for length 1
+%% WARN   escaped_null.loft:9  [index_out_of_bounds] index 5 out of bounds for length 1
+--- loft 0 --no-warnings --native --log-conf n.conf escaped_null.loft
+null
+n1
+n2
+n3
+--- holds log_n.txt
+%% WARN   escaped_null.loft:3  [index_out_of_bounds] index 5 out of bounds for length 1
+%% WARN   escaped_null.loft:6  [index_out_of_bounds] index 5 out of bounds for length 1
+%% WARN   escaped_null.loft:9  [index_out_of_bounds] index 5 out of bounds for length 1
+=== every_fault_kind_reports_once_at_its_line_on_every_backend
+--- file i.conf
+[log]
+file = log_i.txt
+level = info
+--- file n.conf
+[log]
+file = log_n.txt
+level = info
+--- file every_kind.loft
+fn zero() -> integer { z = 0; for i in 0..3 { z = z * i; } z }
+fn main() {
+  z = zero();
+  f = 0.0 + z as float;
+  s = 0.0f + z as single;
+  a1 = 10 / z;
+  a2 = (10 / z) ?? 5;
+  b1 = 2.0 / f;
+  b2 = 2.0f % s;
+  c1 = 1 << (z + 64);
+  c2 = 1 << (z + 63);
+  d1 = (1.0e30 + f) as integer;
+  d2 = "-9223372036854775808" as integer?;
+  d3 = (z + 55296) as character;
+  u: u8 = 250;
+  u += 10 + z;
+  w: u8 = 250;
+  w = (w + 10 + z) ?? 7;
+  v = [1, 2, 3];
+  e1 = v[z + 7];
+  e2 = v[z - 9];
+  e3 = v[z + 8] ?? 0;
+  t = "ab";
+  e4 = t[z + 5];
+  fv: vector<float> = [1.5];
+  e5 = fv[z + 4];
+  parts = "a/b".split('/');
+  e6: text? = parts[z + 2];
+  n = 0;
+  for i in 0..4 { n += v[i]; }
+  g: u8 = 1;
+  h = fn(k: integer) { g += 255 + k; };
+  h(z);
+  println("{a1} {a2} {b1} {b2} {c1} {c2} {d1} {d2} {d3} {u} {w} {e1} {e2} {e3} {e4} {e5} {e6} {n} {g}");
+}
+--- loft 0 --no-warnings --interpret --log-conf i.conf every_kind.loft
+null 5 inf null null null null null  0 7 null null 0  null null null 0
+--- holds log_i.txt
+%% WARN   every_kind.loft:6  [divide_by_zero] divide by zero
+%% WARN   every_kind.loft:8  [divide_by_zero] divide by zero
+%% WARN   every_kind.loft:9  [divide_by_zero] divide by zero
+%% WARN   every_kind.loft:10  [shift_out_of_range] shift amount out of range [0,64) or result is the reserved null value
+%% WARN   every_kind.loft:11  [shift_out_of_range] shift amount out of range [0,64) or result is the reserved null value
+%% WARN   every_kind.loft:12  [cast_out_of_range] cast value cannot be represented in the target type
+%% WARN   every_kind.loft:13  [cast_out_of_range] cast value cannot be represented in the target type
+%% WARN   every_kind.loft:14  [cast_out_of_range] cast value cannot be represented in the target type
+%% WARN   every_kind.loft:16  [range_defaulted] value 260 is outside the declared range 0..=255, so the slot took its default instead
+%% WARN   every_kind.loft:20  [index_out_of_bounds] index 7 out of bounds for length 3
+%% WARN   every_kind.loft:21  [negative_index] negative index -9
+%% WARN   every_kind.loft:24  [index_out_of_bounds] index 5 out of bounds for length 2
+%% WARN   every_kind.loft:26  [index_out_of_bounds] index 4 out of bounds for length 1
+%% WARN   every_kind.loft:28  [index_out_of_bounds] index 2 out of bounds for length 2
+%% WARN   every_kind.loft:30  [index_out_of_bounds] index 3 out of bounds for length 3
+%% WARN   every_kind.loft:32  [range_defaulted] value 256 is outside the declared range 0..=255, so the slot took its default instead
+--- loft 0 --no-warnings --native --log-conf n.conf every_kind.loft
+null 5 inf null null null null null  0 7 null null 0  null null null 0
+--- holds log_n.txt
+%% WARN   every_kind.loft:6  [divide_by_zero] divide by zero
+%% WARN   every_kind.loft:8  [divide_by_zero] divide by zero
+%% WARN   every_kind.loft:9  [divide_by_zero] divide by zero
+%% WARN   every_kind.loft:10  [shift_out_of_range] shift amount out of range [0,64) or result is the reserved null value
+%% WARN   every_kind.loft:11  [shift_out_of_range] shift amount out of range [0,64) or result is the reserved null value
+%% WARN   every_kind.loft:12  [cast_out_of_range] cast value cannot be represented in the target type
+%% WARN   every_kind.loft:13  [cast_out_of_range] cast value cannot be represented in the target type
+%% WARN   every_kind.loft:14  [cast_out_of_range] cast value cannot be represented in the target type
+%% WARN   every_kind.loft:16  [range_defaulted] value 260 is outside the declared range 0..=255, so the slot took its default instead
+%% WARN   every_kind.loft:20  [index_out_of_bounds] index 7 out of bounds for length 3
+%% WARN   every_kind.loft:21  [negative_index] negative index -9
+%% WARN   every_kind.loft:24  [index_out_of_bounds] index 5 out of bounds for length 2
+%% WARN   every_kind.loft:26  [index_out_of_bounds] index 4 out of bounds for length 1
+%% WARN   every_kind.loft:28  [index_out_of_bounds] index 2 out of bounds for length 2
+%% WARN   every_kind.loft:30  [index_out_of_bounds] index 3 out of bounds for length 3
+%% WARN   every_kind.loft:32  [range_defaulted] value 256 is outside the declared range 0..=255, so the slot took its default instead

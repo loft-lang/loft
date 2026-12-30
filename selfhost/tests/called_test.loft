@@ -74,7 +74,7 @@ fn test_the_files_of_a_package() { called::holds("calls_package_layout", 2); }
 fn test_what_an_upgrade_goes_through() { called::holds("calls_upgrade_map", 24); }
 
 // What `use` finds of a package's own modules, of `use self::` and of another package's of the same name.
-fn test_the_modules_of_a_package() { called::holds("calls_own_modules", 20); }
+fn test_the_modules_of_a_package() { called::holds("calls_own_modules", 22); }
 
 // What the author of a package or of a library beside the program is told of it: the style of each name, a store
 // that does not fit, the lints of the package's own modules, and which functions the tests entered (loft#3496).
@@ -134,3 +134,24 @@ fn test_a_page_runs_its_program() { called::holds("calls_pages", 31); }
 
 // What a page hands to its own script (`deliver`): records, collections, narrow numbers and values that stay shared.
 fn test_a_page_hands_its_values_over() { called::holds("calls_delivered", 17); }
+
+// What the prompt answers, one input after the other, and each of its commands.
+fn test_what_the_prompt_answers() { called::holds("calls_repl", 46); }
+
+// What `loft fix` rewrites, what it leaves to the author and what it refuses.
+fn test_what_a_fix_does() { called::holds("calls_fixes", 19); }
+
+// A policy judges the program of its package on every run, build and check.
+fn test_what_a_policy_refuses() { called::holds("calls_sandbox", 24); }
+
+// How a program ends that halts, exits or is shipped, on both backends.
+fn test_how_a_program_is_halted() { called::holds("calls_halts", 10); }
+
+// Which faults a program's log tells, at which line, and which a test of the value keeps out of it.
+fn test_what_a_fault_writes_to_the_log() { called::holds("calls_fault_log", 10); }
+
+// What the bound of a run stops (`LOFT_TIMEOUT`): a run, one file of a test run, a compiled program.
+fn test_what_a_time_bound_stops() { called::holds("calls_timeouts", 3); }
+
+// The exit code of each phase that stops a run.
+fn test_what_stops_a_run() { called::holds("calls_phases", 7); }
