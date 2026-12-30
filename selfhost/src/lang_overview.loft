@@ -14,7 +14,7 @@ use lil_api_surface;
 use lil_lock;
 use lil_install;
 use lil_registry_cache;
-use loft_version;
+use lil_version;
 use semver;
 use site_libs;
 use site_std;
@@ -39,7 +39,7 @@ pub struct Shelf {
 }
 
 pub fn shelf() -> Shelf {
-  o = lil_install::default_options(lil_install::running_version(loft_version::LOFT_VERSION));
+  o = lil_install::default_options(lil_install::running_version(lil_version::effective_version()));
   if !exists("{lil_registry_cache::cache_in(o.home)}/index.json") {
     return Shelf { libs: [], problem: "no registry index on this machine yet — `loft search <word>` or `loft install <library>` fetches it", index: json_null() };
   }
@@ -305,7 +305,7 @@ fn first_sentence(t: text) -> text {
 fn row_of(e: const catalogue::Entry) -> text { "- [@{e.tag} — {e.title}]({e.tag}.md) — {first_sentence(catalogue::summary(e))}\n" }
 
 pub fn feature_pages(all: const vector<catalogue::Entry>) -> vector<Page> {
-  top = "# What you can use in loft {lil_install::running_version(loft_version::LOFT_VERSION)}\n\nEvery language feature by subject, then every library.  Follow a link for the whole entry and its example.\n";
+  top = "# What you can use in loft {lil_install::running_version(lil_version::effective_version())}\n\nEvery language feature by subject, then every library.  Follow a link for the whole entry and its example.\n";
   inside = "{BACK}# Inside loft (maintainers)\n\nHow loft itself is built — the entries a program does not use.\n\n";
   n = 0;
   for g in catalogue::GROUPS {
@@ -383,7 +383,7 @@ pub fn library_pages(s: const Shelf, holds: const vector<lil_lock::Locked>) -> v
 // The pages as the program `source` may use them, written where they changed; and the one of `caps`.  Answers the page to
 // open, or what went wrong.
 pub fn site(root: text, source: text, caps: Caps?) -> Opened {
-  running = lil_install::running_version(loft_version::LOFT_VERSION);
+  running = lil_install::running_version(lil_version::effective_version(root));
   dir = "{lil_registry_cache::home()}/.loft/doc/overview-{running}";
   lock = lock_over(source);
   index = "{lil_registry_cache::cache_in(lil_registry_cache::home())}/index.json";
