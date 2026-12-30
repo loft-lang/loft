@@ -3525,7 +3525,8 @@ impl Parser {
         let fn_at = *self.lexer.peek_pos();
         // @PLN182 — `operator` takes `fn`'s place: a function in its definition, an operator
         // in its use.
-        let is_operator = if self.lexer.has_token("fn") {
+        let mut version = self.group_version.take();
+        let is_operator = if version.is_some() || self.lexer.has_token("fn") {
             false
         } else if self.lexer.has_token("operator") {
             true
@@ -3533,7 +3534,11 @@ impl Parser {
             return false;
         };
         let name_at = *self.lexer.peek_pos();
-        let Some(fn_name) = self.parse_fn_name() else {
+        let Some(fn_name) = version
+            .as_ref()
+            .map(|v| v.name.clone())
+            .or_else(|| self.parse_fn_name())
+        else {
             return false;
         };
         // `@PLN251` H2 — a header is part of its function's text: a parameter default calls
@@ -3572,7 +3577,10 @@ impl Parser {
         // @PLN25 E2 — clear any type-var from a previous function before parsing
         // this one; set below if this function is generic.
         self.cur_type_vars.clear();
-        if !self.default && !is_lower(&fn_name) && !is_op(&fn_name) {
+        if let Some(v) = &mut version {
+            self.cur_type_vars = std::mem::take(&mut v.type_vars);
+        }
+        if version.is_none() && !self.default && !is_lower(&fn_name) && !is_op(&fn_name) {
             diagnostic!(
                 self.lexer,
                 Level::Error,
@@ -3581,7 +3589,11 @@ impl Parser {
         }
         // detect `<T>` type parameter after function name.
         // @F25 — generics: type variables, inferred from the call's arguments.
-        let header = self.parse_type_var_header();
+        let header = if version.is_some() {
+            Vec::new()
+        } else {
+            self.parse_type_var_header()
+        };
         let is_generic = !header.is_empty();
         let type_var_name = header.first().map(|v| v.name.clone()).unwrap_or_default();
         // @PLN165 C2 — a header declares a LIST of variables (`<K, V>`); each is bound on its
@@ -3609,7 +3621,9 @@ impl Parser {
         self.machine_types = wide_binding;
         let mut arguments = Vec::new();
         let mut implicit_const: Vec<u16> = Vec::new();
-        if self.lexer.token("(") {
+        if let Some(v) = &mut version {
+            arguments = std::mem::take(&mut v.arguments);
+        } else if self.lexer.token("(") {
             // register the type variable as a struct so parse_type
             // resolves it to Reference(d, []).  The definition is never
             // compiled — it only exists for the template's type resolution.
@@ -3733,6 +3747,8 @@ impl Parser {
         self.context = if self.sweeping_bodies() {
             // `@FR-F-Order` — the header sweep declared it; this walk reads its body.
             self.swept_fn(&fn_at)
+        } else if let Some(v) = &version {
+            self.declare_version(v, &arguments)
         } else if self.default && self.first_pass && is_op(&fn_name) {
             self.data.add_op(&mut self.lexer, &fn_name, &arguments)
         } else if self.first_pass {
@@ -3766,6 +3782,7 @@ impl Parser {
             return false;
         }
         self.fn_name_at.insert(self.context, name_at);
+        self.fn_rest_at.insert(self.context, *self.lexer.peek_pos());
         // @PLN244 — the deviation markers above it are this routine's.
         self.routine_marks_at = None;
         self.data.definitions[self.context as usize].marks =
@@ -4315,6 +4332,9 @@ impl Parser {
                 return self.end_swept_header();
             }
             let errors_before_body = self.lexer.diagnostics().error_count();
+            if let Some(v) = &version {
+                self.lexer.links_ahead(&v.binds);
+            }
             self.parse_code();
             // A routine's length, from its `fn` line to the line of the `}` that ends its body.
             if !self.first_pass && !self.default {

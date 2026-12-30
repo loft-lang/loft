@@ -3551,6 +3551,38 @@ impl Lexer {
         self.revert(link);
     }
 
+    /// Serve `name = &record.field;` for each of `binds` behind the `{` here, ahead of what the
+    /// block holds.
+    pub fn links_ahead(&mut self, binds: &[[String; 3]]) {
+        let link = self.link();
+        let at = link.pos;
+        self.cont();
+        if let Some(open) = self.memory.get(at).cloned() {
+            let mut ahead = Vec::new();
+            for [name, record, field] in binds {
+                ahead.extend(
+                    [
+                        LexItem::Identifier(name.clone()),
+                        LexItem::Token("="),
+                        LexItem::Token("&"),
+                        LexItem::Identifier(record.clone()),
+                        LexItem::Token("."),
+                        LexItem::Identifier(field.clone()),
+                        LexItem::Token(";"),
+                    ]
+                    .into_iter()
+                    .map(|has| {
+                        let mut token = open.clone();
+                        token.res.has = has;
+                        token
+                    }),
+                );
+            }
+            self.memory.splice(at + 1..at + 1, ahead);
+        }
+        self.revert(link);
+    }
+
     /// Rewind the token stream to `link`.
     pub fn revert(&mut self, link: Link) {
         lex_trace(format_args!(
