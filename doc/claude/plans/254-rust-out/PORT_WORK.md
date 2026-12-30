@@ -72,8 +72,8 @@ group by itself as soon as it passes: a small offer is joined the same evening.
 - **`B-Scope/a-read-in-its-own-binding-names-its-ways-out-refused`** ends with another text than the Rust.
 - **The corpus does not end**: your batches and the runner beside the stages are joined.  The next run on GitHub says
   how many of the 4,290 programs it reaches; read it first, and take the slowest ten when it still stops at its time.
-- **Past their time limit**, in `selfhost/tests/`, both halves: `lower_test`, `run_test`, `type_names_test`,
-  `release_order_test`, `slot_check_test`, `store_records_test`, `load_test`, `narrow_test` and `source_name_test`.
+- **Past their time limit in the last full round**, in `selfhost/tests/`: nine tests are inside it on this machine since
+  their module lists were cut; the next round says whether they are on GitHub (`store_records_test` had 240 of 300 s).
   Interpreted past the limit and compiled with a failing test: `abstract_alias_test`, `env_switches_test`,
   `superseded_lib_test` and `placement_test`; read that failure first, it may be the limit inside the test.  Look
   whether they pull in the umbrella packages, as the eight did.  The limit stays.
