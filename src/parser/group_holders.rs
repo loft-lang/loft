@@ -570,6 +570,58 @@ impl Parser {
         })
     }
 
+    /// Does `op` fill the list `to` past its group's other members?  `OpAppendVector` moves records
+    /// in bulk, an optional list takes its value with `OpReplaceVector`, and a `[for …]` makes each
+    /// element in the list and files it in no other member.
+    pub(crate) fn writes_in_bulk(&self, op: &Value, to: &Value) -> bool {
+        let append = self.data.def_nr("OpAppendVector");
+        let replace = self.data.def_nr("OpReplaceVector");
+        let record = self.data.def_nr("OpNewRecord");
+        match op.unspan() {
+            Value::Call(d, args) => {
+                (*d == append || *d == replace)
+                    && args.len() == 3
+                    && *args[0].unspan() == *to.unspan()
+            }
+            Value::Loop(_) => op.any_node(&mut |n| {
+                matches!(n.unspan(), Value::Call(d, args)
+                    if *d == record && *args[0].unspan() == *to.unspan()
+                        && matches!(args[2].unspan(), Value::Int(65535)))
+            }),
+            _ => false,
+        }
+    }
+
+    /// Does one of `ops` make a record in a member of the group?  `OpFinishRecord` files it in
+    /// every keyed member at once, so a re-index that follows owes them a reset first, or files
+    /// the record twice (`@FR-Col-Group`).  `LOFT_NO_GROUP_RESET_AFTER_FILING=1` answers no.
+    pub(crate) fn files_in_group(&self, ops: &[Value], holders: &[GroupHolder]) -> bool {
+        if crate::env_once!(std::env::var_os("LOFT_NO_GROUP_RESET_AFTER_FILING").is_some()) {
+            return false;
+        }
+        let finish = self.data.def_nr("OpFinishRecord");
+        holders.iter().any(|h| {
+            let Value::Call(_, place) = h.place.unspan() else {
+                return false;
+            };
+            let members: Vec<i32> = self
+                .database
+                .keyed_group_members(h.tp, h.off)
+                .iter()
+                .filter_map(|(off, _, _)| self.database.field_index_at(h.tp, *off))
+                .map(i32::from)
+                .collect();
+            ops.iter().any(|op| {
+                op.any_node(&mut |n| {
+                    matches!(n.unspan(), Value::Call(d, args)
+                        if *d == finish && args.len() == 4
+                            && *args[0].unspan() == *place[0].unspan()
+                            && matches!(args[3].unspan(), Value::Int(f) if members.contains(f)))
+                })
+            })
+        })
+    }
+
     /// What `build` makes for each record type the collection may be read from.  The types whose
     /// field has the same group beside it take one form; where they differ, the value's tag picks
     /// it.  Empty where every form is.

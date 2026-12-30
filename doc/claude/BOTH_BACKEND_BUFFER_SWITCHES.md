@@ -472,3 +472,7 @@ so the next pass builds in a freed one.  By default such a local counts as rebou
 (`amp_rebound_locals`), as one handed to a `&` parameter that writes it does, and the call makes a
 record of its own on each pass.  Guard: the suite cell
 `rules/binding/B-Ref-Write/3426-a-record-replaced-through-a-link-in-a-loop-is-released-once.loft`.
+
+**`LOFT_NO_GROUP_RESET_AFTER_FILING=1`** (`@FR-Col-Group`, parse time, BOTH backends) re-indexes a
+group after a list written in parts (`b.v = [x] + more`) without emptying its other members again: the
+record the first part filed is in the hash twice.

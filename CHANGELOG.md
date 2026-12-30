@@ -1199,6 +1199,10 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A list written in parts reaches the hash beside it.**  In a struct whose list and hash share their records,
+`b.v = [x] + more` put `x` in the hash twice.  In a struct literal, `Box { h: [], v: [x] + more }` put only `x` in the
+hash, and `v: [for …]` put nothing there.  The hash now holds each record of the list once (loft#3549).
+
 **A closure in a field of an enum keeps what it captured.**  It answered a wrong value where the field stood before a
 number, where another variant had a function in the same place, and after the value was copied.  Two functions that
 stored a closure over the same name in one field released its list twice (loft#3522, loft#3523, loft#3527).
