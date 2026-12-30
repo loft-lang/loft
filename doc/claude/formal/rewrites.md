@@ -5662,7 +5662,11 @@ other, a null end and a parse result's root taking `loft_copy_record`.
                  itself (`s.v = s.v[1..]` slices the field it is about to replace), not
                  a local whose deps reach `a`'s store (`l = a.f; y = [for x in l
                  { … }]` walks the field after the clear emptied it), and no rebind of
-                 `a` (the build would land in the record `a` named before it).  Any of
+                 `a` (the build would land in the record `a` named before it); where
+                 nothing between the build's begin and the assignment reads `a.f` by
+                 another path (E-Seq: until then it holds what it held); and where the
+                 assignment ALWAYS RUNS once the build has begun — not in an arm the
+                 build stands outside of, nor after an exit that skips it.  Any of
                  them keeps the build apart and the copy at the assignment.
   (R-ExitVector) a LOCAL VECTOR whose wrapper is minted once and that reaches the
                  function's exit only inside the literal built into the return

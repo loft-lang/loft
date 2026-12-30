@@ -9,6 +9,11 @@
 // finished.  Where the right side can leave the statement, the part built so far would stay in the
 // place, so such a value gets a name of its own first: `v += [x, y ?? continue]` reads as
 // `t = [x, y ?? continue]; v += t`.  Asked once, for every way to build in place.
+//
+// What stands around the exit says whether the place is touched by then (`touched_by`): a text or
+// a list that is written whole is emptied first, whatever its value is; items are added one by
+// one; a record is filled field by field; and a value that is only chosen, `e = v[i] ?? return`,
+// has written nothing.
 // Part of assignment (`@F15`).
 use ir;
 use syntax::*;
@@ -18,10 +23,25 @@ use el_types;
 use el_vars;
 use el_length;
 use el_ex_assign;
-use el_ex_null;
+use el_ex_into;
 
 // The name an own value is held under: what tells its bind from the statement it came out of.
 const HELD = "value";
+
+// What an exit stands in, the outermost of these inside the right side.  Nothing is being built:
+// an arm, a block, the right side of a `??`.
+const IN_CHOICE = 1;
+// The arguments of a call.
+const IN_CALL = 2;
+// The fields of a record or the members of a tuple.
+const IN_RECORD = 4;
+// The items of a list.
+const IN_ITEMS = 8;
+// A hole of a text.
+const IN_TEXT = 16;
+// The right operand of an operator, whose left one is there already.
+const IN_JOIN = 32;
+const ANYWHERE = 63;
 
 // A statement whose value is made first: the steps that do, and the write that takes it by name.
 pub struct Ahead {
@@ -38,11 +58,12 @@ pub fn value_first(e: el::El, vars: el_vars::Vars, n: integer) -> Ahead? {
   }
   match e.p.nodes[n] {
     SAssign { at, fixed, op, target, e: rhs } => {
-      if rhs == null || (op != "=" && op != "+=") || !leaves(e, rhs!, false, []) || makes_value(e, target) || !holds_a_value(e, vars, target) {
+      if rhs == null || (op != "=" && op != "+=") || makes_value(e, target) || !holds_a_value(e, vars, target) {
         return null;
       }
-      held = held_type(op, el_ex_assign::append_place(e, vars, target).tp);
-      if held is TyVoid {
+      // (A slot that holds `S?` in place gives and takes the `S?` a program names.)
+      held = held_type(op, el_ex_into::slot_value_type(e, el_ex_assign::append_place(e, vars, target).tp));
+      if held is TyVoid || exits(e, rhs!, false, [], 0) & touched_by(op, held) == 0 {
         return null;
       }
       past = el::past_node(e, rhs!) - 1;
@@ -50,6 +71,7 @@ pub fn value_first(e: el::El, vars: el_vars::Vars, n: integer) -> Ahead? {
       place = lift_indices(e, vars, target, rhs!, steps);
       v = el_vars::create_unique(vars, HELD, held);
       el_vars::set_defined(vars, v);
+      vars.annotated += [v];
       e.p.nodes += [SName { at: past, name: el_vars::name_of(vars, v), member: "", made: true }];
       name = len(e.p.nodes) - 1;
       e.p.nodes += [SAssign { at: at, fixed: false, op: "=", target: name, e: rhs! }];
@@ -102,29 +124,61 @@ fn held_type(op: text, place: ir::TypeT) -> ir::TypeT {
   }
 }
 
-// Can the right side `n` leave its statement?  A jump of a loop inside it does not (`looped`, and
-// `own` the names of those loops), nor does a lambda's own `return`.
-fn leaves(e: el::El, n: integer, looped: boolean, own: vector<text>) -> boolean {
+// The exits at which a place that takes a `held` is written by then.
+fn touched_by(op: text, held: ir::TypeT) -> integer {
+  whole = op == "=";
+  match el_types::base(held) {
+    TyText => if whole { ANYWHERE } else { IN_TEXT | IN_JOIN },
+    TyEnum => ANYWHERE - IN_CHOICE,
+    TyReference => IN_RECORD,
+    TyTuple => IN_RECORD,
+    _ => if whole { ANYWHERE } else { IN_ITEMS | IN_JOIN }
+  }
+}
+
+// What the exits in `n` that leave the statement stand in, 0 where there is none.  A jump of a loop
+// inside it does not leave it (`looped`, and `own` the names of those loops), nor does a lambda's
+// own `return`.  `around` is what stands around `n` already, 0 for nothing: the outermost wins, as
+// the items of a list in a call's argument are not the place's.
+fn exits(e: el::El, n: integer, looped: boolean, own: vector<text>, around: integer) -> integer {
   names = own;
   inside = looped;
+  here = if around == 0 { IN_CHOICE } else { around };
+  within = 0;
+  // The child that stands in what `n` itself stands in.
+  first = -1;
+  found = 0;
   match e.p.nodes[n] {
-    SJump { kind, e: value } => if kind == "return" || (kind == "break" && value != null) || !looped { return true; },
-    SVarAttr { var, attr } => if (attr == "break" || attr == "continue") && !own.contains(var) { return true; },
-    SLambda => { return false; },
-    SFn => { return false; },
+    SJump { kind, e: value } => if kind == "return" || (kind == "break" && value != null) || !looped { found = here; },
+    SVarAttr { var, attr } => if (attr == "break" || attr == "continue") && !own.contains(var) { found = here; },
+    SLambda => { return 0; },
+    SFn => { return 0; },
     SFor { binds, source } => { inside = true; names += binds + [walked(e, source)]; },
-    SComprehension { binds, source } => { inside = true; names += binds + [walked(e, source)]; },
-    SCall => if breaks_out(e, n, own) { return true; },
-    SMember { call } => if call && breaks_out(e, n, own) { return true; },
+    SComprehension { binds, source } => { inside = true; names += binds + [walked(e, source)]; within = IN_ITEMS; },
+    SCall => {
+      if breaks_out(e, n, own) { found = here; }
+      within = IN_CALL;
+    },
+    SMember { e: receiver, call } => if call {
+      if breaks_out(e, n, own) { found = here; }
+      within = IN_CALL;
+      first = receiver ?? -1;
+    },
     SWhile => { inside = true; },
+    SStructLit => { within = IN_RECORD; },
+    STupleLit => { within = IN_RECORD; },
+    SVecLit => { within = IN_ITEMS; },
+    SString => { within = IN_TEXT; },
+    SBin { op, l } => if op != "??" && op != "and" && op != "or" && op != "&&" && op != "||" {
+      within = IN_JOIN;
+      first = l;
+    },
     _ => {}
   }
   for c in el_length::children_in(e.p, n) {
-    if leaves(e, c, inside, names) {
-      return true;
-    }
+    found = found | exits(e, c, inside, names, if around != 0 || c == first { around } else { within });
   }
-  false
+  found
 }
 
 // The cursor a loop walks, by name; "" where it walks anything else.
@@ -137,9 +191,24 @@ fn breaks_out(e: el::El, n: integer, own: vector<text>) -> boolean {
   if len(e.breaking_calls) == 0 {
     return false;
   }
-  at = el_ex_null::node_start(e, n);
+  called = match e.p.nodes[n] {
+    SCall { f } => if f == null { "" } else { match e.p.nodes[f!] { SName { name, member } => if member == "" { name } else { member }, _ => "" } },
+    SMember { name } => name,
+    _ => ""
+  };
   for c in e.breaking_calls {
-    if c.at == at && c.source == e.source && !own.contains(c.cursor) {
+    if c.caller == e.context && !own.contains(c.cursor) && c.callee_name.ends_with("_{called}") && hands(e, n, c.cursor) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is `name` itself the receiver or an argument of the call `n`?
+fn hands(e: el::El, n: integer, name: text) -> boolean {
+  for c in el_length::children_in(e.p, n) {
+    given = match e.p.nodes[c] { SArg { e: x } => x ?? c, _ => c };
+    if match e.p.nodes[given] { SName { name: found, member } => member == "" && found == name, _ => false } {
       return true;
     }
   }

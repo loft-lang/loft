@@ -1202,7 +1202,7 @@ pub fn note_cursor_hand_on(e: el::El, vars: el_vars::Vars, callee_name: text, ar
     if walked || (v >= 0 && v < len(vars.vars) && vars.vars[v]!.argument) {
       pnm = el_vars::name_of(vars, v);
       if pnm != "" {
-        e.cursor_calls += [el::CursorCall { source: e.source, at: e.at, cursor: pnm, callee_name: callee_name, param_idx: arg#index }];
+        e.cursor_calls += [el::CursorCall { caller: e.context, cursor: pnm, callee_name: callee_name, param_idx: arg#index }];
       }
       if pnm != "" && !walked {
         e.cursor_param_edges += [el::CursorBreakEdge { caller: e.context, param: pnm, callee_name: callee_name, param_idx: arg#index }];
@@ -1296,7 +1296,7 @@ pub fn break_flag_arg(e: el::El, vars: el_vars::Vars, has_arg: boolean, arg: ir:
   cv = if has_arg { match el_ir::unspan(arg) { NdVar { n } => n, _ => -1 } } else { -1 };
   lv = if cv >= 0 { loop_level_of_cursor(vars, cv) } else { -1 };
   if e.first_pass && cv >= 0 {
-    e.breaking_calls += [el::CursorCall { source: e.source, at: e.at, cursor: el_vars::name_of(vars, cv), callee_name: fname, param_idx: 0 }];
+    e.breaking_calls += [el::CursorCall { caller: e.context, cursor: el_vars::name_of(vars, cv), callee_name: fname, param_idx: 0 }];
   }
   if lv < 0 && cv >= 0 {
     own_flag = el_vars::var(vars, "__brk_{el_vars::name_of(vars, cv)}", el_vars::Made);

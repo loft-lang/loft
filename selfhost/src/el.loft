@@ -768,10 +768,9 @@ pub struct DenseHeadLink {
   pub head_name: text
 }
 
-// A call handed the loop cursor `cursor`: where it stands, and what it calls.
+// A call in the function `caller` that hands on the loop cursor `cursor`.
 pub struct CursorCall {
-  pub source: integer,
-  pub at: integer,
+  pub caller: integer,
   pub cursor: text,
   pub callee_name: text,
   pub param_idx: integer

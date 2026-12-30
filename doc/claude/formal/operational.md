@@ -604,6 +604,12 @@ finished statement; an `if` picks the branch
 its (already-evaluated) condition selected. Standard — pinned here only so both backends
 share them.
 
+A right side that a `break`, `continue` or `return` leaves has no value `v`, so the step that
+updates the store is never taken: the place holds what it held, whatever part of the value was
+made by then.  The same goes for `op=`, whose step 5 is the only write.  Guards:
+`loft-suite/rules/operational/E-Asgn/3604-a-value-that-is-left-writes-nothing.loft` and its twin
+under `E-Asgn-Compound/`.
+
 ### Compound assignment — the place evaluates exactly once
 
 ```

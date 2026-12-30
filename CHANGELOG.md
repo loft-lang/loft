@@ -1225,6 +1225,18 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**An assignment that is left writes nothing.**  `v += [x, if x == 3 { continue; } else { 9 }]` left a lone 3 in
+`v`, and `break`, `return` and `?? continue` did the same, in a text, a list, a record, a tuple and a keyed list, with
+`=` and with `+=`.  `t = "<{x}{y ?? continue}>"` left half a text, and `v = f(x) ?? continue` an empty list.  The
+place keeps what it held now (loft#3604).
+
+**A list or record that a local builds reaches its place only where the assignment runs.**  In
+`l = [1, 2]; if ready { s.v = l; }` the list could already be in `s.v` when `ready` was false (loft#3606), and a read
+of `s.v` between the two saw the new list instead of the old one (loft#3612).
+
+**A block may open with a declaration where a record is expected.**  `p: P = { t: P = make(); t }` was refused with
+"Unknown field P.t".
+
 **An index outside a list is reported once, and not where you ask for it.**  `v[9]` was reported twice where the
 records of the list belong to a hash or an index as well, and in a list of an enum with fields.  A read that the
 program tests, `x = v[9]; if x == null { … }`, was reported there too, and in a library function that answers a text

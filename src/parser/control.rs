@@ -600,14 +600,16 @@ impl Parser {
         let mut depth = 0;
         loop {
             match &self.lexer.peek().has {
-                LexItem::Identifier(_) => {}
-                LexItem::Integer(..) => {}
                 LexItem::Token("=") => return depth == 0,
                 LexItem::Token("(" | "[") => depth += 1,
                 LexItem::Token(")" | "]") if depth > 0 => depth -= 1,
                 LexItem::Token(",") if depth > 0 => {}
-                LexItem::Token("<" | ">" | ">>" | "?" | "&" | "::" | "." | "-" | "->")
-                | LexItem::Token("fn" | "const" | "not" | "null" | "limit" | "size") => {}
+                LexItem::Identifier(_)
+                | LexItem::Integer(..)
+                | LexItem::Token(
+                    "<" | ">" | ">>" | "?" | "&" | "::" | "." | "-" | "->" | "fn" | "const" | "not"
+                    | "null" | "limit" | "size",
+                ) => {}
                 _ => return false,
             }
             self.lexer.cont();
