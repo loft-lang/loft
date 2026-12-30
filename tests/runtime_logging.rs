@@ -1056,7 +1056,7 @@ fn main() {
 /// the list holds: a number, a text, a record in the list or apart from it, an enum with fields,
 /// a tuple, a list.  The program numbers its own lines, and its `.log.expected` lists them.
 ///
-/// @falsified-at: 0a1dcdde88 — 131 records where 53 are right, on both backends.
+/// @falsified-at: 0a1dcdde88 — 146 records where 62 are right, on both backends.
 #[test]
 fn an_index_out_of_range_is_logged_once_for_every_kind_of_list() {
     let name = "an-index-out-of-range-is-logged-once-and-a-guarded-one-never";
