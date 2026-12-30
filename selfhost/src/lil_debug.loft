@@ -298,7 +298,7 @@ pub fn function_name(ses: Session, d: integer) -> text {
 
 fn in_file(ses: Session, d: integer, name: text) -> boolean {
   def = ses.p.b.data.definitions[d]!;
-  def.def_type == DT_FUNCTION && def.position.file.basename() == name.basename()
+  def.def_type == DT_FUNCTION && def.position.file.replace("\\", "/").basename() == name.replace("\\", "/").basename()
 }
 
 // The lines of file `name` a program can be stopped at, in order.
