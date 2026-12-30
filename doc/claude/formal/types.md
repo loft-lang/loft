@@ -195,8 +195,9 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                [-(|c|-1), |c|-1], or [0, |c|-1] when a's r is non-negative; an `if` or
                `match` the union of its arms'.  So `lo: u8 = x & 255` is admitted and
                `m = x & 255; lo: u8 = m` is refused — `m` is an `integer`, and a local's
-               range is its declaration, never its last value.  NON-null if r ⊆ i64 (the
-               common bounded case — no `??`); else Integer? (overflow → null).
+               range is its declaration, never its last value, but for a loop's variable
+               between constants (N-Guard).  NON-null if r ⊆ i64 (the common bounded case —
+               no `??`); else Integer? (overflow → null).
   (N-Cast)     Γ ⊢ e ⇒ Integer, r = the range e proves (N-Arith)   ⟹   Γ ⊢ (e as τ) ⇒ τ
                REQUIRES r ⊆ range(τ).  If the
                fit is NOT provable it is a COMPILE ERROR — `as τ` is an assertion of fit; the
@@ -270,7 +271,9 @@ semantics live in [binding.md](binding.md); here it is just one more thing `⤳`
                  · a `for` over a range, `for k in lo..n` with `lo` a constant: the body runs
                    only where `lo <= k < n`, so with `lo >= 0` the end `n` is at least 1, and
                    with `lo >= 1` (`lo..=n` too) the counter `k` is — each a divisor proven
-                   non-zero (`(N-Div)`).  The proof ends where the body writes `n`.
+                   non-zero (`(N-Div)`).  With `n` a constant as well, a store reads `k`'s r
+                   as [lo, n-1] (`(N-Arith)`), in a comprehension and a text's loop too:
+                   `for i in 0..10 { x: u8 = i }`.  Ended by a write of `n` or `k` in the body.
                A test of one name proves it: `v != null`, a truthy `v`, or `v == null` /
                `!v` on the side where it fails.  `t₁ && t₂` proves, where it holds, what
                each tᵢ proves where it holds, and `t₁ || t₂`, where it fails, what each
@@ -428,8 +431,7 @@ therefore the *correct* runtime behavior (loft already does it for `a*b`); the w
 `as` so `400 as u8` yields `null`, not the current `400`.
 
 **Representation is derived, exactly like integer width.** `τ?` has one identity
-(optional-of-τ); how the `null` is *stored* follows from the base type and is not part of
-the type:
+(optional-of-τ); how the `null` is *stored* follows from the base type, not from `?`:
 
 | base `τ` | `τ?` null representation (the reserved value, per width) |
 |---|---|
@@ -549,8 +551,7 @@ s as integer              // COMPILE ERROR — an assertion a parse can't discha
 ```
 
 This is not a gap in `(N-Default)`: `?` discharges the parse result exactly like any other
-`τ?`. Only the *asserting* spelling is refused, and it is refused for reasons that have
-nothing to do with `?`.
+`τ?`. Only the *asserting* spelling is refused, for reasons that have nothing to do with `?`.
 
 **Falsifying programs.**
 
@@ -589,8 +590,7 @@ The `(N-*)` rules are stated on `τ` and hold for **every** type, not just `inte
 model is ONE model: each type reserves exactly one null ([@C90](../DESIGN_DECISIONS.md); table
 below), and four general laws govern how a null is *produced*, *propagated*, *asserted away*,
 and *stored*. They are checked **throughout the stack** by a cross-type conformance matrix
-(each type × each law, both backends), so a gap in any one type is a caught deviation, not a
-silent hole.
+(each type × each law, both backends), so a gap in any one type is a caught deviation.
 
 **Shipped (2026-07-11, default-on — @PLN102 #559; `nullflow_enabled()` in `src/keys.rs`, opt-out
 `LOFT_NO_NULLFLOW`):** (N-Prop), the (N-Store) warn/error split, the (N-Domain) generalisation,

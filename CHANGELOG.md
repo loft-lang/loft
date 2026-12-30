@@ -1232,6 +1232,13 @@ does, in a local, a field, `+=`, an argument and an answer; the compiler says so
 `s.m = other else { … }` were refused; the `else` runs when a number did not fit or when there is no such
 place (loft#3575).
 
+**A loop between two constants proves its variable.**  `for i in 0..10` counts from 0 to 9, so `v += [i]` into a
+`vector<u8>` and `x: u8 = i` compile, and `[for i in 0..10 { i }]` gives no advice.  They were refused, or
+advised about, as for any `integer`.  Where the body writes the variable (`i += 300`) they still are (loft#3575).
+
+**A list keeps its own length where its source holds another `[for …]`.**  `[for x in more([for j in 0..3 { j }]) { 5 }]`
+had three items whatever `more` answered: the outer list took the inner range for its own (loft#3601).
+
 **An element outside a list of an enum with fields counts as absent.**  `if v[9] { … }`, `!v[9]` and a `match` with
 a `null` arm took it for a value that is there (loft#3519).
 

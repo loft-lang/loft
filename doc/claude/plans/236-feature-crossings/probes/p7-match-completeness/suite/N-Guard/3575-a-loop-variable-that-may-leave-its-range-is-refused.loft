@@ -5,17 +5,19 @@
 // What a loop proves of its variable ends where the body writes it, at any place in the body, and holds for the
 // numbers between its ends alone: each store here is refused as it is for any other number.
 //
-// Axes it MOVES: why the number may not fit: written behind the store, written in a loop inside, an end that is
-//                no constant, a range that is wider, a number read from the list a loop walks, a local that takes
+// Axes it MOVES: why the number may not fit: written behind the store, in a loop inside, in a branch before
+//                the store, an end that is no constant, a range that is wider, a number read from the list a loop walks, a local that takes
 //                the name after the loop.
 // Axes it HOLDS: a `u8`, declared and set.
 //
-// @falsified-at: 5f4c0600a — refused there too; it guards the proof, not a defect.  With the two calls of
-//   `end_proofs_of` for `writes_ahead` taken out, the first two compile and store 300 as 0.
+// @falsified-at: 0a1dcdde8 — the range `0..300` is refused there without the numbers it gives.
+//   The other refusals stand there too; they guard the proof.  With its end at a write taken out, the first
+//   three stores compile, and the third gives a `u8` that holds 301.
 //   CHANNEL: compile-time error diagnostic.
 //   WITNESS: `for i in 0..3 { a: u8 = i; … i += 300; }`.
 //   HOLDS: the twin beside this one.
 //   ARMED: nothing.
+// @EXPECT_ERROR: cannot implicitly narrow integer to u8
 // @EXPECT_ERROR: cannot implicitly narrow integer to u8
 // @EXPECT_ERROR: cannot implicitly narrow integer to u8
 // @EXPECT_ERROR: cannot implicitly narrow integer to u8
@@ -26,6 +28,7 @@
 fn main() {
   for i in 0..3 { a: u8 = i; i += 300; println("{a} {i}"); }
   for i in 0..3 { b: u8 = i; for j in 0..2 { i += j; } println("{b} {i}"); }
+  for i in 0..3 { if i == 1 { i += 300; } g: u8 = i; println("{g} {i}"); }
   n = 300;
   for i in 0..n { c: u8 = i; println("{c}"); }
   for i in 0..300 { d: u8 = i; println("{d}"); }
