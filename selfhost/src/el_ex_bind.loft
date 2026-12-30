@@ -1208,9 +1208,13 @@ pub fn copies_as(e: el::El, dst: integer, src: integer) -> boolean {
 // the local's `first` clears the owned mark of each `??` temp it names (loft#2737), and a bind
 // finished on the second pass leaves its local's borrows in `viewed` (`Function::note_bind`).
 pub fn noted_bind(e: el::El, vars: el_vars::Vars, x: Ex, first: boolean = true) -> Ex {
+  part = -1;
   match el_ir::unspan(x.code) {
     NdSet { var: bv, inner: brhs } => {
       bind_moves_owned_join(e, vars, bv, brhs);
+      if !first {
+        part = rebound_to_answer_part(e, vars, bv, brhs);
+      }
       note_earlier_views(vars, bv);
       if !first {
         clear_rebound_joins(vars, bv, brhs);
@@ -1228,6 +1232,14 @@ pub fn noted_bind(e: el::El, vars: el_vars::Vars, x: Ex, first: boolean = true) 
   // type its value yet still answers void, as `parse_assign` does.)
   if e.first_pass && el_types::is_unknown(x.tp) {
     return ex(x.code, ir::TyVoid);
+  }
+  if part >= 0 {
+    match el_ir::unspan(x.code) {
+      NdSet { var: pv, inner: prhs } => {
+        return ex(ir::NdInsert { items: [el_ir::v_set(part, prhs), el_ir::v_set(pv, ir::NdVar { n: part })] }, x.tp);
+      },
+      _ => {}
+    }
   }
   x
 }
@@ -1394,11 +1406,8 @@ fn bind_moves_owned_join(e: el::El, vars: el_vars::Vars, v: integer, rhs: ir::No
   if !match el_types::base(vt) { TyReference { n: _ } => true, TyEnum { n: _, is_ref } => is_ref, _ => false } {
     return;
   }
-  if vars.vars[v].argument {
-    an = attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
-    if an < 0 || !el::def(e, e.context).attributes[an]!.hidden {
-      return;
-    }
+  if is_declared_parameter(e, vars, v) {
+    return;
   }
   temps = owned_join_temps(vars, rhs);
   if len(temps) == 0 {
@@ -1419,6 +1428,86 @@ fn bind_moves_owned_join(e: el::El, vars: el_vars::Vars, v: integer, rhs: ir::No
   el_vars::set_type(vars, v, el_types::with_deps(vt, kept));
   for t in temps {
     el_vars::set_join_moved(vars, t);
+  }
+}
+
+// `Parser::is_declared_parameter`: is `v` a parameter the program wrote?  The hidden return buffer
+// a local was renamed onto is that local.
+fn is_declared_parameter(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
+  if !vars.vars[v].argument {
+    return false;
+  }
+  an = attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
+  an < 0 || !el::def(e, e.context).attributes[an]!.hidden
+}
+
+// `Parser::rebound_to_answer_part` (`@FR-B-Copy`, `@FR-H-FreeAll`): a local that has a record of
+// its own and is bound again to a part of a call's answer, read through its tag
+// (`keep = made(i).h!`), takes a COPY of that part, as it does of a part that needs no tag: the
+// answer lies in a work-ref the frame releases.  A view of it left the local's own first record to
+// nobody, and a function that answered the local freed the work-ref's store twice.  Answers the
+// temporary that names the part, -1 for none; a local bound once stays the view it is.
+// `LOFT_NO_REBOUND_PART_COPY=1` keeps the view.
+fn rebound_to_answer_part(e: el::El, vars: el_vars::Vars, v: integer, rhs: ir::Node) -> integer {
+  if v < 0 || v >= len(vars.vars) || el_vars::is_compiler_generated(vars, v) || is_declared_parameter(e, vars, v) || env_variable("LOFT_NO_REBOUND_PART_COPY") != null {
+    return -1;
+  }
+  vt = el_vars::tp(vars, v);
+  if !match el_types::base(vt) { TyReference { n: _ } => true, TyEnum { n: _, is_ref } => is_ref, _ => false } {
+    return -1;
+  }
+  held = el_types::deps(vt);
+  if len(held) == 0 || len(el_vars::earlier_views_of(vars, v)) > 0 {
+    return -1;
+  }
+  lent: vector<integer> = [];
+  answer_part_deps(rhs, lent);
+  if len(lent) == 0 || len([for d in held if !lent.contains(d) { d }]) > 0 {
+    return -1;
+  }
+  // No work-ref: those own what they name, and this one views the answer's (`vt` says so).
+  part = el_vars::create_unique(vars, "_answer_part", vt);
+  el_vars::set_defined(vars, part);
+  el_vars::set_type(vars, v, el_types::with_deps(vt, []));
+  part
+}
+
+// `Parser::answer_part_deps`: collects in `out` what a value that ends in a part of a call's
+// answer lends: the work-ref the answer lies in, and what else the blocks around the read say
+// they view.  Nothing where no such part is read.
+fn answer_part_deps(n: ir::Node, out: vector<integer>) {
+  match el_ir::unspan(n) {
+    NdIf { cond: _, t, f } => {
+      answer_part_deps(t, out);
+      answer_part_deps(f, out);
+    },
+    NdBlock { block } => {
+      bl = block[0];
+      lends = el_types::deps(bl.result[0] ?? ir::TyVoid);
+      if bl.name == "nullable_slot_read" {
+        match el_ir::unspan(bl.operators[0] ?? ir::NdNull) {
+          NdSet { var: owner, inner: _ } => if lends.contains(owner) { out += [owner]; },
+          _ => {}
+        }
+        return;
+      }
+      before = len(out);
+      for op in bl.operators {
+        match el_ir::unspan(op) {
+          NdSet { var: _, inner } => answer_part_deps(inner, out),
+          _ => answer_part_deps(op, out)
+        }
+      }
+      if len(out) > before {
+        out += lends;
+      }
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        answer_part_deps(items[-1]!, out);
+      }
+    },
+    _ => {}
   }
 }
 
@@ -1629,7 +1718,9 @@ pub fn target_mention_open(e: el::El, vars: el_vars::Vars, op: text, target: int
   outer = TargetMark { name: vars.assign_discounted, counted: vars.assign_counted, taken: vars.assign_taken, counted_var: vars.assign_counted_var };
   tn = if op != "=" { "" } else { match e.p.nodes[target] { SName { name: nm, member: tm } => if tm == "" { nm } else { "" }, _ => "" } };
   tv = if tn == "" { -1 } else { match e.p.nodes[target] { SName { made } => el_vars::var(vars, tn, el_vars::node_kind(made)), _ => el_vars::var(vars, tn) } };
-  if tv >= 0 && (writes_through(vars, tv) || vars.vars[tv].argument) {
+  // (A local that the first pass made the return buffer is a hidden argument, and its write is a
+  // local's all the same.)
+  if tv >= 0 && (writes_through(vars, tv) || (vars.vars[tv].argument && !hidden_param(e, vars, tv))) {
     tn = "";
   }
   vars.assign_discounted = tn;

@@ -1,0 +1,12 @@
+=== dn1_null_local_message_names_optional_not_as
+fn t() { a: integer = null; }
+fn main() { }
+--- run 0 LOFT_PLN25_DN1=1
+Warning: `null` is stored into the local `a` of the non-null scalar type `integer` — the slot holds null; declare it `integer?` to make that explicit at dn1_null_local_message_names_optional_not_as.loft:1:23
+Warning[never-read]: Variable a is never read at dn1_null_local_message_names_optional_not_as.loft:1:12
+=== dn1_null_local_message_names_optional_not_as.2
+fn t() { a: u8 = null; }
+fn main() { }
+--- run 3 LOFT_PLN25_DN1=1
+Error: `null` cannot be stored into the local `a` of the non-null scalar type `u8` — declare it `u8?` to allow null at dn1_null_local_message_names_optional_not_as.2.loft:1:18
+Warning[never-read]: Variable a is never read at dn1_null_local_message_names_optional_not_as.2.loft:1:12

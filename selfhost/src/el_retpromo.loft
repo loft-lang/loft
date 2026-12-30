@@ -1610,6 +1610,7 @@ fn borrows_local(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
         _ => false
       }
     },
+    NdBlock { block } => el_ex_base::is_written_block(block[0]) && len(block[0].operators) > 0 && borrows_local(e, vars, block[0].operators[-1]!),
     _ => false
   }
 }
@@ -1676,6 +1677,10 @@ pub fn first_bind(e: el::El, n: integer, name: text) -> integer {
 
 // A field or an element read (`x.f`, `x[i]`) rooted at a local that is no parameter.
 fn syn_projects_local(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
+  written = match e.p.nodes[n] { SBlock { stmts } => stmts[-1] ?? -1, SStmt { e: se, semi } => if semi { -1 } else { se ?? -1 }, _ => -1 };
+  if written >= 0 {
+    return syn_projects_local(e, vars, written);
+  }
   base = match e.p.nodes[n] {
     SMember { e: me, call } => if call || me == null { -1 } else { me! },
     SIndex { e: ie } => ie ?? -1,

@@ -929,7 +929,7 @@ fn write_header_for_source(
   src_content = if src_file != "" { file(src_file).content() ?? "" } else { "" };
   src_len = src_content.size();
 
-  tn = lib_ids::type_names_with_labels(b, st.source_labels, len(st.source_labels) > 0);
+  tn = lib_ids::header_type_names(b, st.source_labels, len(st.source_labels) > 0);
   nums = per_file::def_number_args(b);
   ref_defs: vector<integer> = [];
   ref_tps: vector<integer> = [];

@@ -374,4 +374,5 @@ doc/claude/plans/253-cycle-member-alone/probes/lil/placed_answers.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/lil/per_file_tests.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/lil/placed_callees.py	--help
 doc/claude/plans/254-rust-out/probes/refusal_places.py	--help
+doc/claude/plans/254-rust-out/probes/switches.py	
 tests/wasm/html-fetch.sh	--help

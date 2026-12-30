@@ -1,0 +1,37 @@
+=== a_test_that_takes_the_files_arguments
+--- file args.loft
+// @ARGS: one two
+fn takes(v: vector<text>) { assert(len(v) == 2, "takes {v}"); }
+fn main() { println("ran"); }
+--- loft 0 --tests <d>/args.loft
+ran
+  ok    args.loft  (2 fns: takes, main)
+
+test result: ok. 2 passed; 1 file%%
+--- loft 0 --tests --native <d>/args.loft
+ran
+  ok    args.loft  (2 fns: takes, main)
+
+test result: ok. 2 passed; 1 file%%
+=== a_range_walk_reads_the_collection
+--- file walk.loft
+struct P { k: integer, v: text }
+fn main() {
+  s: sorted<P[k]> = [P { k: 1, v: "a" }, P { k: 2, v: "b" }];
+  for p in s[1..=1] { print(p.v); }
+  i: index<P[k]> = [P { k: 1, v: "c" }, P { k: 2, v: "d" }];
+  for p in rev(i[1..=2]) { print(p.v); }
+  t: sorted<P[k]> = [P { k: 1, v: "e" }];
+  println("{[for p in t[0..=1] { p.k }]}");
+}
+--- loft 0 --interpret <d>/walk.loft
+adc[1]
+=== a_binding_that_clashes_with_a_header
+--- file clash.loft
+fn c_memcmp(a: text, b: text, n: integer) -> integer;
+#c "memcmp" "int(const char*, const char*, size_t)"
+fn main() { println("{c_memcmp("a", "a", 1)}"); }
+--- loft 1 --native <d>/clash.loft
+loft: the `#c` binding `c_memcmp` declares `memcmp` as `int (memcmp)(const char*, const char*, size_t)`, but a system header already declares `memcmp` with other types:
+%%memcmp%%
+C refuses two declarations of one function that differ, even where only a pointer type does.  Spell the binding's `#c` signature with the header's types.

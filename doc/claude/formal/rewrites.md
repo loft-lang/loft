@@ -4358,7 +4358,9 @@ declines — which is how the condition is falsified rather than asserted.  Swit
                  runtime enters, a host's call — takes the rebound-parameter road at
                  that same site: a store of its own, minted there and released at exit
                  against the entry witness (O-Buffer's callee half), so no route owes
-                 the callee a buffer and a null is never a wrong answer.  The mention
+                 the callee a buffer and a null is never a wrong answer.  A program that
+                 is edited while it runs (Disp-World) lends no list: a saved body that
+                 builds one more would need another frame of its call sites.  The mention
                  test IS the escape proof: with a scalar element every admitted operand
                  position yields a scalar or nothing, so no view, copy or link of the
                  store can leave the frame.  A loft-bodied callee may take the local BY
@@ -4388,15 +4390,16 @@ declines — which is how the condition is falsified rather than asserted.  Swit
                  dead-store lint's subject; an ENTRY POINT, which no caller hands a buffer,
                  and a HOOK (`OpDrop`, the cascade that calls it, `OpCopy`), whose calls the
                  scope pass places after the rewrite with the record alone;
-                 a local numbered before an argument in a function whose RETURN TYPE
-                 carries deps — the swap that puts it after the arguments renumbers frame
-                 numbers, and those deps are attribute-space (the debug-assertions gate
-                 caught the swap rewriting `text[0]` to `text[3]`); a mention in a return or a tail,
+                 a mention in a return or a tail,
                  in a literal, a tuple, a link or a capture, a second assignment, a copy
                  into a local that is then not so used; an element type that is a
                  record or a text; a body that suspends or forks; `main`; a generic, a
                  synthetic, a lambda, a function a `FnRef` node names (a capturing
                  closure, a function value an iterator yields); a `par` worker.
+                 NUMBERING: attributes follow argument numbers, so a local numbered before
+                 an argument (a record that became the return buffer) first takes a new number
+                 past them all.  The result types of the body's own value keep their deps,
+                 which are attribute numbers.
                  TRANSITIVELY: a caller's work-ref minted for such a buffer, whose only
                  mentions are its entry null-init and work-buffer argument positions, is
                  itself a local that never leaves the frame and becomes a hidden
@@ -8004,6 +8007,10 @@ native: 4 stores, 30 claims and 10 deletes → 3, 17 and 5, and −43 % time.  S
                  its VARIANT's: the wrapper taking the vector as one more parameter,
                  standing where its body called `f`.  An `if` arm that leaves the
                  function is not between: no later call is reached from it.
+                 Where `f` answers a store a native made, and not the buffer it is
+                 handed, no call of `f` is shared whose value a name or a `return`
+                 takes, on any path of its arms: the taker releases that store, and
+                 of a shared call it would be given the buffer.
 ```
 
 **In words.** Applies in: the IR phase, beside the projection clause, both backends; not where a
@@ -8020,7 +8027,8 @@ cannot change what the call would answer.  What it removes: a request that valid
 base64 payload (`pa_is_base64`) and then decoded it again to use (`pa_cbytes`) decoded every
 payload twice; native `request` 6.88 → 4.72 ms (−31 %), the hand-written form exactly.
 Trace `LOFT_TRACE_PURE_REUSE=1` (`…, shared`).  Site: `shared_call.rs`.  Guard
-`tests/scripts/a-call-two-wrappers-share-is-made-once.loft`, pin `tests/pure_reuse.rs`.
+`tests/scripts/a-call-two-wrappers-share-is-made-once.loft`, pin `tests/pure_reuse.rs`,
+and for an answer that is taken the cell `3539-an-answer-a-name-takes-is-not-shared.loft`.
 
 ### A loop counts a text's length once, until the text is written
 

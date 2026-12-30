@@ -1,0 +1,66 @@
+=== an_empty_list_names_no_type_for_a_generic
+struct Stack<T> { items: vector<T> }
+fn main() { s = Stack { items: [] }; println("{len(s.items)}"); }
+--- check 3
+Error: `Stack { … }` cannot tell what T is — no field value names it; give the binding its type, `x: Stack<integer> = Stack { … }` at an_empty_list_names_no_type_for_a_generic.loft:2:17
+=== an_empty_list_beside_a_field_names_no_type
+struct Stack<T> { items: vector<T>, n: integer }
+fn main() { s = Stack { items: [], n: 3 }; println("{s.n}"); }
+--- check 3
+Error: `Stack { … }` cannot tell what T is — no field value names it; give the binding its type, `x: Stack<integer> = Stack { … }` at an_empty_list_beside_a_field_names_no_type.loft:2:17
+=== an_unknown_name_in_a_generic_literal_is_told
+struct Box<T> { v: T }
+fn main() { c = Box { v: undefined_name }; println("{c}"); }
+--- check 3
+Error: Unknown variable 'undefined_name' at an_unknown_name_in_a_generic_literal_is_told.loft:2:26
+=== an_unknown_call_in_a_generic_literal_is_told
+struct Box<T> { v: T }
+fn main() { c = Box { v: nof(3) }; println("{c}"); }
+--- check 3
+Error: Unknown function nof at an_unknown_call_in_a_generic_literal_is_told.loft:2:26
+=== a_generic_call_of_a_literal_without_a_type
+struct Stack<T> { items: vector<T> }
+fn f<T>(s: Stack<T>) -> integer { 4 }
+fn main() { println("{f(Stack { items: [] })}"); }
+--- check 3
+Warning[never-read]: Parameter s is never read at a_generic_call_of_a_literal_without_a_type.loft:2:34
+Error: `Stack { … }` cannot tell what T is — no field value names it; give the binding its type, `x: Stack<integer> = Stack { … }` at a_generic_call_of_a_literal_without_a_type.loft:3:25
+Error: `f` cannot tell what T is — no argument's type names it (a `null`, or a lambda that answers only `null`, names none) at a_generic_call_of_a_literal_without_a_type.loft:3:46
+=== a_comprehension_takes_no_item_behind_it
+fn main() { v = [1,2]; w = [for x in v { x + 1 }, 5]; println("{w}"); }
+--- check 3
+Error: a `for` comprehension is a whole vector literal and takes no other elements beside it — build it on its own, `[for x in v { … }]`, and add the others with `+=` at a_comprehension_takes_no_item_behind_it.loft:1:49
+=== a_reference_field_may_be_null
+struct Leaf { n: integer }
+struct Node { r: reference<Leaf> }
+fn f(a: Node) -> boolean { a.r == null }
+fn main() { l = Leaf { n: 1 }; a = Node { r: l }; println("{f(a)}"); a.r = null; println("{f(a)}"); }
+--- run 0
+false
+true
+=== a_reference_field_is_tested_and_coalesced
+struct Leaf { n: integer }
+struct Node { r: reference<Leaf> }
+fn main() { l = Leaf { n: 1 }; a = Node { r: l }; b = a.r ?? l; println("{b.n} {a.r!.n}"); if a.r { println("y"); } a.r = null; if !a.r { println("n"); } }
+--- run 0
+1 1
+y
+n
+=== a_comprehension_before_a_list
+fn main() { v = [1,2]; w = [[for x in v { x + 1 }], [5]]; println("{w}"); }
+--- both 0
+[[2,3],[5]]
+=== a_comprehension_behind_a_list
+fn main() { v = [1,2]; w = [[5], [for x in v { x + 1 }]]; println("{w}"); }
+--- both 0
+[[5],[2,3]]
+=== a_literal_with_a_function_written_into_a_place
+struct K { cb: fn(integer) -> integer }
+struct H { k: K }
+fn dbl(x: integer) -> integer { x * 2 }
+fn tr(x: integer) -> integer { x * 3 }
+fn main() { h = H { k: K { cb: dbl } }; println("{h.k.cb(4)}"); h.k = K { cb: tr }; println("{h.k.cb(4)}"); n = 5; h.k = K { cb: |x| { x + n } }; println("{h.k.cb(4)}"); }
+--- both 0
+8
+12
+9

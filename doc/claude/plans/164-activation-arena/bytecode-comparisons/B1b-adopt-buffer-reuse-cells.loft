@@ -518,8 +518,9 @@ fn r24() {
   println("r24 {s}");
 }
 
-// r25 — `parse_scene_at`'s own shape: a function returning a local it cannot promote (its
-// body arrives as `Insert([Set(sc, null), Block])`), whose loop binds a pooled `Mk` callee.
+// r25 — `parse_scene_at`'s own shape: a function whose result is the return buffer (with
+// `LOFT_NO_APPENDED_RECORD_BUFFER=1` a local, its body `Insert([Set(sc, null), Block])`), whose loop
+// binds a pooled `Mk` callee.
 struct Sk { sw: integer, items: vector<integer>, notes: vector<text>, dir: text }
 fn add_to(b: Sk, v: integer) { b.items += [v] }
 pub fn scene_at(src: text, base: text) -> Sk {

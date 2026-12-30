@@ -330,7 +330,7 @@ fn defines(x: Cx, b: ir::Bundle, reached: vector<boolean>, max_depth: integer, r
   // `@FR-R-NoThreads`: a unit whose `par` sites all run in order keeps its tables plain.
   // `@FR-F-Render-Child`: a render or a typed read of a type that nests continues on a fresh
   // thread stack (`loft_deep_call`), the third way loft code runs on a second thread.
-  no_threads = if split || x.threads || engine || deep_walks(x) { "" } else { "#define LOFT_NO_THREADS 1\n" };
+  no_threads = if split || x.threads || engine || deep_walks(x) || (env_variable("LOFT_NO_THREAD_FACT") ?? "0") != "0" { "" } else { "#define LOFT_NO_THREADS 1\n" };
   for tp in 0..len(b.types) {
     if ((x.shows[tp] ?? false) || (x.tables.parse[tp] ?? false)) && b.types[tp]!.name == "JsonValue" {
       json_tree = true;

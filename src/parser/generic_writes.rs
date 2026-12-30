@@ -638,11 +638,13 @@ impl Parser {
                 buf.drain(0..3);
                 continue;
             }
-            if let (Some((elm_var, container, src_value, _)), Some(concrete)) = (matched, site) {
+            if let (Some((elm_var, container, src_value, copy_tp)), Some(concrete)) =
+                (matched, site)
+            {
                 buf.drain(0..3);
                 Self::emit_rewritten_triplet(
                     &mut out,
-                    (elm_var, container, src_value),
+                    (elm_var, container, src_value, copy_tp),
                     &concrete,
                     vars,
                     data,
@@ -661,7 +663,7 @@ impl Parser {
     /// `concrete` — the four-op sequence documented on [`Self::rewrite_vector_write_triplets`].
     pub(super) fn emit_rewritten_triplet(
         out: &mut Vec<Value>,
-        (elm_var, container, src_value): (u16, Value, Value),
+        (elm_var, container, src_value, copy_tp): (u16, Value, Value, i32),
         concrete: &Type,
         vars: &mut crate::variables::Function,
         data: &Data,
@@ -791,7 +793,15 @@ impl Parser {
                     };
                     out.push(Value::Call(
                         copy_record_d,
-                        vec![src_value, Value::Var(elm_var), Value::Int(known_tp)],
+                        // The copy keeps the template's word on its destination
+                        // (`COPY_FRESH_DEST`): the minted slot has no value to release.
+                        vec![
+                            src_value,
+                            Value::Var(elm_var),
+                            Value::Int(
+                                known_tp | copy_tp & i32::from(crate::keys::COPY_FRESH_DEST),
+                            ),
+                        ],
                     ));
                 } else {
                     let setter =

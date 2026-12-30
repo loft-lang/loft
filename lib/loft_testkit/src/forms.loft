@@ -1,0 +1,107 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — the form a function has once the compiler is done with it, read from what `loft introspect` writes: for a test
+// that asks how something is done where the answer of the program is the same either way.  The tests are
+// `selfhost/tests/*_forms_test.loft`.
+
+use process;
+use said;
+
+// What a call of the loft beside the test writes, `words` with their switches (`NAME=v`) first; it must succeed.
+pub fn told(words: const vector<text>) -> text {
+  c: process::Command = "x";
+  c.argv = ["env", "LOFT_NO_CACHE=1"];
+  behind = false;
+  for w in words {
+    if !behind && !w.contains("=") {
+      c.argv += [said::beside()];
+      behind = true;
+    }
+    c.argv += [w];
+  }
+  c.refused = "";
+  r = c.run(timeout: 240000);
+  assert(r.code == 0, "{words}: {r.code}\n{r.stdout}{r.stderr}");
+  assert(!r.stderr.contains("not freed") && !r.stderr.contains("[strict-store]"), "{words}: a store went wrong\n{r.stderr}");
+  r.stdout
+}
+
+// What `introspect` writes of the program `path`, with the switches `with`.
+pub fn listing(path: text, with: const vector<text>) -> text {
+  words: vector<text> = [];
+  for w in with { words += [w]; }
+  words += ["introspect", path];
+  told(words)
+}
+
+// The body of function `name`, as the compiler has it.
+pub fn body(l: text, name: text) -> text {
+  at = l.find("\nfn {name}(") ?? -1;
+  assert(at >= 0, "{name} is not in what is said");
+  rest = l[at + 1..];
+  rest[..(rest.find("\n}}") ?? size(rest))]
+}
+
+// The names of its parameters, those the compiler added too: `a, b, __retbuf`.
+pub fn parameters(l: text, name: text) -> text {
+  b = body(l, name);
+  rest = b[(b.find("(") ?? 0) + 1..];
+  out = "";
+  depth = 0;
+  named = true;
+  for c in rest {
+    if c == '(' || c == '<' || c == '[' || c == '{' { depth += 1; }
+    if c == ')' && depth == 0 { break; }
+    if c == ')' || c == '>' || c == ']' || c == '}' { depth -= 1; }
+    if c == ',' && depth == 0 {
+      out += ", ";
+      named = true;
+      continue;
+    }
+    if c == ':' && depth == 0 { named = false; }
+    if named && c != ' ' { out += "{c}"; }
+  }
+  out
+}
+
+// Its byte code.
+pub fn bytes(l: text, name: text) -> text {
+  at = l.find(":{name}(") ?? -1;
+  assert(at >= 0, "the byte code of {name} is not in what is said");
+  rest = l[at..];
+  a = rest.find("\nbyte-code for") ?? size(rest);
+  b = rest.find("\nfn ") ?? size(rest);
+  rest[..min(a, b)]
+}
+
+// How often `what` stands in `t`.
+pub fn count(t: text, what: text) -> integer { (size(t) - size(t.replace(what, ""))) / size(what) }
+
+pub fn has(t: text, what: const vector<text>) { for w in what { assert(t.contains(w), "without {w}:\n{t}"); } }
+pub fn lacks(t: text, what: const vector<text>) { for w in what { assert(!t.contains(w), "with {w}:\n{t}"); } }
+
+// The functions of the program whose form is another one once `switch` is set, in the order of the program: where the
+// rule behind the switch did something.  Numbers are left out, for another function more or less moves them all.
+pub fn changed(path: text, switch: text, with: const vector<text> = []) -> text {
+  more: vector<text> = [];
+  for w in with { more += [w]; }
+  a = listing(path, more);
+  more += [switch];
+  b = listing(path, more);
+  out = "";
+  for line in a.split('\n') {
+    if !line.starts_with("fn n_") && !line.starts_with("fn t_") { continue; }
+    name = line[3..(line.find("(") ?? size(line))];
+    if name.contains(" ") || !line.contains("(") { continue; }
+    if (b.find("\nfn {name}(") ?? -1) < 0 || without_numbers(body(a, name)) != without_numbers(body(b, name)) { out += " {name}"; }
+  }
+  out.trim()
+}
+
+fn without_numbers(t: text) -> text {
+  out = "";
+  for c in t { if c < '0' || c > '9' { out += "{c}"; } }
+  out
+}

@@ -76,6 +76,20 @@ a `vector<T>?` function raw again: a view into a store the frame frees before th
 at the tail, with two or more child records, in its own store again where an earlier `return`
 answered through the buffer: that store leaks once per call (`calls/F-Ret/3072-…`).
 
+**`LOFT_NO_APPENDED_RECORD_BUFFER=1`** (`@FR-O-Buffer`, parse time, BOTH backends) reads two
+elements written into a list of a record local as a second value of that local again: answered from
+an arm of the tail's `if`, the record is copied and the local's own leaks once per call
+(`heap/H-FreeAll/3500-…`).
+
+**`LOFT_NO_REBOUND_PART_COPY=1`** (`@FR-B-Copy`, parse time, BOTH backends) binds a local that has a
+record of its own to a part of a call's answer (`keep = made(i).h!`) as the view it is again: its first
+record leaks, and a function answering the local releases the answer twice
+(`heap/H-FreeAll/3499-…`).
+
+**`LOFT_NO_DISCHARGED_LITERAL_MOVE=1`** (`@FR-H-Move`, scope pass, BOTH backends) leaves the buffer of
+a record written out behind `!` or `?? return` naming the store the bound local took: both release it
+(`heap/H-FreeTwice/3525-…`).
+
 **`LOFT_NO_TEMP_PART_COPY=1`** (`@FR-O-Move`, parse time, BOTH backends) answers what a call with
 no loft body reads out of a temporary (`json_parse(raw).item(1)`) as the view it is again: the
 frame frees the temporary and the caller frees the same store (`ownership/O-Move/3071-…`).
@@ -364,8 +378,8 @@ caller-side buffer left null, both backends).  A hand-off to a `&` parameter or 
 answering a view, a local copied whole into any other place (a record's field, where the
 emitter builds it in place or the move elision builds it straight into the field; the
 return buffer, which adopts it; another local) or bound purely as a copy of another vector
-(one copy in and no push, the borrow elision's), a local numbered before an argument in a
-function whose return type carries deps (the swap would renumber them), a local declared
+(one copy in and no push, the borrow elision's), every local of a program that is edited while
+it runs (`LOFT_LIVE_RELOAD`: a saved body may build one list more), a local declared
 inside a loop (`@FR-R-LoopBuffer`'s length reset is cheaper than a clear), a local written
 and never read (the dead-store lint's), a mention in a return, a literal, a link or a
 capture, a record or text element, a body that suspends or forks, an entry point, a generic,
@@ -439,3 +453,27 @@ as a statement of its own binds it (`Scopes::sink_borrowing_branch`).  With the 
 branch keeps its one bind and the frame frees the store it answers.  It is the first bisect
 step for a double release out of a returned `if` or `match` (guard: the suite cell
 `rules/calls/F-Ret/a-returned-branch-binds-each-arm-when-one-arm-is-a-literal-or-a-chain.loft`).
+
+**`LOFT_NO_LIST_PART_ANSWER_COPY=1`** (`@FR-F-Ret`, default-ON, parse time and generic
+instantiation, BOTH backends) answers a list that lies in an argument as the caller's own list: a
+name bound to one and returned (`w = p[0]!; return w;`), and any part a generic instance answers
+(`p[0]!`, `b.xs`), which it published as a borrow.  A list's bind takes the store it is handed, so
+the caller's `+=` on the answer changed the argument.  By default both are copied into the return
+buffer (`Parser::views_an_argument_list`, `Parser::lists_answered_whole`); a record answered out of
+an argument stays a borrow, which its bind copies.  Guards: the suite cells
+`rules/calls/F-Ret/3165-a-list-read-out-of-an-argument-and-answered-by-name-is-the-callers-own.loft`
+and `rules/calls/F-Ret/3147-a-generic-answers-a-part-of-its-argument-as-a-list-of-its-own.loft`.
+
+**`LOFT_NO_WRITTEN_BLOCK_TAIL=1`** (`@FR-F-Ret`, default-ON, parse time, BOTH backends) reads a block
+written as a function's answer (`{ mk(x).xs }`) as the value itself, so a list of the record a call
+gave the block is handed up after the block released it, and a name bound to such a block becomes the
+return buffer.  By default the list is copied out inside the block (`Parser::written_tail`).  Guard:
+`rules/calls/F-Ret/3165b-a-written-block-answers-a-list-of-a-calls-result.loft`.
+
+**`LOFT_NO_LINK_REBOUND_UNPOOLED=1`** (`@FR-B-Ref-Write`, `@FR-H-FreeTwice`, default-ON, scope pass,
+BOTH backends) keeps the pooled buffer of a call whose result local a `&` link writes whole
+(`a = mk(i); l = &a; l = null;` in a loop).  The write releases the record the buffer still names,
+so the next pass builds in a freed one.  By default such a local counts as rebound
+(`amp_rebound_locals`), as one handed to a `&` parameter that writes it does, and the call makes a
+record of its own on each pass.  Guard: the suite cell
+`rules/binding/B-Ref-Write/3426-a-record-replaced-through-a-link-in-a-loop-is-released-once.loft`.

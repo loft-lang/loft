@@ -22,7 +22,8 @@ fn answer(d: text, mode: text) -> text {
   "{r.code} {r.stdout}{r.stderr}"
 }
 
-const PROGRAM = "use twice;\nstruct Node {{ id: integer, name: text }}\nstruct All {{ by_id: index<Node[id]>, listed: vector<Node>, ranked: sorted<Node[id]> }}\nfn main() {{\n  foos: vector<twice::Foo> = [twice::Foo {{ n: 3 }}, twice::Foo {{ n: 4 }}];\n  a = All {{ by_id: [], listed: [], ranked: [] }};\n  a.by_id += [Node {{ id: 2, name: \"b\" }}, Node {{ id: 1, name: \"a\" }}];\n  a.listed += [Node {{ id: 9, name: \"z\" }}];\n  a.ranked += [Node {{ id: 5, name: \"e\" }}, Node {{ id: 4, name: \"d\" }}];\n  own: vector<Node> = [Node {{ id: 7, name: \"g\" }}];\n  println(\"{{twice::two(21)}} {{twice::total(twice::made())}} {{twice::total(foos)}} {{[for n in a.by_id {{ n.name }}].join(\"\")}}{{a.listed[0]!.name}}{{[for n in a.ranked {{ n.name }}].join(\"\")}}{{own[0]!.name}}\");\n}}\n";
+// (The library is named as a source and by what it hands out, `use twice::*`: a later run knows both.)
+const PROGRAM = "use twice;\nuse twice::*;\nstruct Node {{ id: integer, name: text }}\nstruct All {{ by_id: index<Node[id]>, listed: vector<Node>, ranked: sorted<Node[id]> }}\nfn main() {{\n  foos: vector<twice::Foo> = [twice::Foo {{ n: 3 }}, twice::Foo {{ n: 4 }}];\n  a = All {{ by_id: [], listed: [], ranked: [] }};\n  a.by_id += [Node {{ id: 2, name: \"b\" }}, Node {{ id: 1, name: \"a\" }}];\n  a.listed += [Node {{ id: 9, name: \"z\" }}];\n  a.ranked += [Node {{ id: 5, name: \"e\" }}, Node {{ id: 4, name: \"d\" }}];\n  own: vector<Node> = [Node {{ id: 7, name: \"g\" }}];\n  println(\"{{two(21)}} {{twice::total(twice::made())}} {{twice::total(foos)}} {{[for n in a.by_id {{ n.name }}].join(\"\")}}{{a.listed[0]!.name}}{{[for n in a.ranked {{ n.name }}].join(\"\")}}{{own[0]!.name}}\");\n}}\n";
 
 fn test_a_run_after_the_first_knows_what_that_one_knew() {
   d = "{temp_dir() ?? "."}/loft-warm-run-{now()}-{ticks()}";

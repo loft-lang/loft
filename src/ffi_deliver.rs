@@ -272,6 +272,11 @@ impl Stores {
             .types
             .get(db_tp as usize)
             .map_or_else(|| format!("#{db_tp}"), |t| t.name.clone());
+        // An element or a call may answer null where its type says a record (loft#3452).
+        if val.rec == 0 || val.store_nr == u16::MAX {
+            println!("deliver tag={tag} type={name} error=the value is null");
+            return;
+        }
         let desc = self.layout_descriptor(&[db_tp]);
         let mut bytes = Vec::new();
         match self.read_via_descriptor(&desc, &val, db_tp, true, &mut bytes) {

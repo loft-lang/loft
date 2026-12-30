@@ -888,6 +888,9 @@ impl Scopes<'_> {
                     *op = Value::Call(free_if, vec![Value::Var(*w), Value::Var(ret_var)]);
                 }
             }
+            keep_returned_lifts(&mut ls, ret_var, function, data, |w| {
+                self.flow_at_return().apart(w, ret_var)
+            });
             hooks_follow_returned_frees(&mut ls, ret_var, data);
         }
         // The B5-L3 wrap (Set(__ret_N, expr); free ops; Return(Var(__ret_N)))
@@ -991,6 +994,9 @@ impl Scopes<'_> {
                 for op in &mut ls {
                     rekey_guard(op, &view_sources, tmp, free_distinct);
                 }
+                keep_returned_lifts(&mut ls, tmp, function, data, |w| {
+                    self.flow_at_return().apart_from(w, expr)
+                });
                 hooks_follow_returned_frees(&mut ls, tmp, data);
             }
             result.append(&mut ls);
@@ -1667,7 +1673,7 @@ impl Scopes<'_> {
 }
 
 /// A free of `w` in a sweep op — plain, witness-guarded, or behind an `if` guard.
-fn names_free_of(op: &Value, w: u16, free: u32, free_if: u32) -> bool {
+pub(super) fn names_free_of(op: &Value, w: u16, free: u32, free_if: u32) -> bool {
     match op.unspan() {
         Value::Call(d, args) => {
             (*d == free || *d == free_if)
@@ -1691,6 +1697,38 @@ fn guard_against(op: &Value, witnesses: &[u16], free_if: u32) -> bool {
             guard_against(t, witnesses, free_if) || guard_against(e, witnesses, free_if)
         }
         _ => false,
+    }
+}
+
+/// `@FR-H-FreeTwice` — a lifted call result guarded against the buffer it may name
+/// (`OpFreeRefIfDistinct(__lift_1, __ref_p2_1)`) can hold the store returned as well: `(if c {
+/// ident(V { … }) } else { d }) ?? e` answers the copy the lift owns, which that guard says nothing
+/// about (loft#3542).  So its release asks both, unless `apart` says no store of it reaches `ret`.
+fn keep_returned_lifts(
+    ls: &mut [Value],
+    ret: u16,
+    function: &Function,
+    data: &Data,
+    apart: impl Fn(u16) -> bool,
+) {
+    let free_if = data.def_nr("OpFreeRefIfDistinct");
+    for op in ls {
+        let Value::Call(d, args) = op.unspan() else {
+            continue;
+        };
+        let (Some(Value::Var(w)), Some(Value::Var(g))) = (
+            args.first().map(Value::unspan),
+            args.get(1).map(Value::unspan),
+        ) else {
+            continue;
+        };
+        if *d == free_if && *g != ret && function.label(*w).starts_with("__lift_") && !apart(*w) {
+            let differs = Value::Call(
+                data.def_nr("OpDistinctStore"),
+                vec![Value::Var(*w), Value::Var(ret)],
+            );
+            *op = v_if(differs, op.clone(), Value::Null);
+        }
     }
 }
 

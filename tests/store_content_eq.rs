@@ -44,22 +44,20 @@ fn identity_sites(name: &str, src: &str) -> Vec<String> {
 /// The census names each `==` / `!=` that still compares identity — by line, kind and operand
 /// types — and is silent where the answer does not depend on identity: a `null` test, a
 /// scalar, and (since the C91 flips) a struct, a struct-enum and a keyed collection, which
-/// compare by content.  Two records of DIFFERENT struct types are the identity lowering left,
-/// so the trace must still name that one: a trace that went silent everywhere would report a
-/// future flip as changing nothing.
+/// compare by content.  Two records of different struct types were the last one, and are refused
+/// since loft#3454, so no form of `==` a program can write is named: a line here is a comparison
+/// that fell back to identity.
 #[test]
-fn the_census_names_identity_compares_and_nothing_else() {
+fn the_census_names_no_comparison_by_identity() {
     let sites = identity_sites(
         "census.loft",
         "struct P { x: integer }
-struct Q { x: integer }
 value struct V { x: integer }
 enum S { Circle { r: integer }, Square { s: integer } }
 struct E { k: integer, v: integer }
 fn main() {
   a = P { x: 1 };
   b = P { x: 1 };
-  q = Q { x: 1 };
   n: P? = null;
   m = P { x: 2 };
   v = V { x: 1 };
@@ -76,15 +74,10 @@ fn main() {
   assert(1 == 1, \"scalar\");
   assert(c == d, \"struct-enum\");
   assert(h == g, \"collection\");
-  assert(!(a == q), \"two struct types\");
 }
 ",
     );
-    assert_eq!(
-        sites,
-        vec!["census.loft:26  struct  P == Q"],
-        "the identity census"
-    );
+    assert_eq!(sites, Vec::<String>::new(), "the identity census");
 }
 
 // ── `Stores::eq_content` over hand-built stores (@PLN175 § C91 step 4) ──────────────────────

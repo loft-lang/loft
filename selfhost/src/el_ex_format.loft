@@ -1042,6 +1042,11 @@ pub fn append_spec(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, var: 
     TyIterator { step: _ } => {
       list += [el::cl(e, "OpAppendText", [w, ir::NdText { s: "iterator" }])];
     },
+    TyVoid => {
+      if !e.first_pass {
+        el::diag_error(e, e.at, "Cannot format type void");
+      }
+    },
     TyTuple { elems: _ } => {
       if !e.first_pass {
         el::diag_error(e, e.at, "Cannot format type {el_convert::source_type_name(e, tp)}");

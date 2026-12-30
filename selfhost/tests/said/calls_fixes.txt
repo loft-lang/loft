@@ -1,0 +1,293 @@
+=== a_clean_file_reports_nothing
+--- file 9784_0.loft
+fn main() { println("ok"); }
+--- loft 0 LOFT_NO_CACHE=1 fix <d>/9784_0.loft
+=== a_coded_advice_does_not_fail_the_test_runner
+--- file 9789_0.loft
+fn scaled(v: integer, by: integer) -> integer { v * by }
+fn doubled(v: integer) -> integer { scaled(v, 2) }  #superseded "scaled"
+fn test_it() { assert(doubled(21) == 42, "ok"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret --tests <d>/9789_0.loft
+  Advice[superseded-call]: `doubled` is superseded — use `scaled` (the old form keeps working) at 9789_0.loft:3:23
+  ok    9789_0.loft  (1 fn: test_it)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 LOFT_NO_CACHE=1 --interpret --tests --deny-warnings <d>/9789_0.loft
+  Advice[superseded-call]: `doubled` is superseded — use `scaled` (the old form keeps working) at 9789_0.loft:3:23
+  ok    9789_0.loft  (1 fn: test_it)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- file 9789_1.loft
+fn f(v: integer) -> integer { d = v; d = 9; return v; }
+fn test_w() { assert(f(1) == 1, "ok"); }
+--- gone 9789_0.loft
+--- loft 4 LOFT_NO_CACHE=1 --interpret --tests --deny-warnings <d>/9789_1.loft
+  Warning[dead-assignment]: Dead assignment — 'd' is overwritten before being read at 9789_1.loft:1:37
+  Warning[never-read]: Variable d is never read at 9789_1.loft:1:34
+  FAIL  9789_1.loft  (--deny-warnings: 2 unexpected warning(s))
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_conditional_fix_is_verified_but_left_to_the_author
+--- file 9853_0.loft
+fn main() { x = "5" as integer; println("{x}"); }
+--- loft 0 LOFT_NO_CACHE=1 fix --apply <d>/9853_0.loft
+9853_0.loft
+  9853_0.loft:1  make the cast checked  [verified — yours to accept (see the condition)]
+=== a_did_you_mean_is_applied_and_the_program_runs
+--- file 9859_0.loft
+fn main() { value = 1; println("{valu}"); }
+--- loft 0 LOFT_NO_CACHE=1 fix --apply <d>/9859_0.loft
+9859_0.loft
+  9859_0.loft:1  rename to `value`  [applied]
+  wrote 1 fix(es) to 9859_0.loft
+--- holds 9859_0.loft
+fn main() { value = 1; println("{value}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/9859_0.loft
+1
+--- file 9859_1.loft
+fn helper(v: integer) -> integer { v }
+fn main() { println("{helpr(7)}"); }
+--- gone 9859_0.loft
+--- loft 0 LOFT_NO_CACHE=1 fix --apply <d>/9859_1.loft
+9859_1.loft
+  9859_1.loft:2  rename to `helper`  [applied]
+  wrote 1 fix(es) to 9859_1.loft
+--- holds 9859_1.loft
+fn helper(v: integer) -> integer { v }
+fn main() { println("{helper(7)}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/9859_1.loft
+7
+--- file 9859_2.loft
+fn main() { s = "hi"; println("{s.starts_wit(\"h\")}"); }
+--- gone 9859_1.loft
+--- loft 0 LOFT_NO_CACHE=1 fix --apply <d>/9859_2.loft
+9859_2.loft
+  9859_2.loft:1  rename to `starts_with`  [applied]
+  wrote 1 fix(es) to 9859_2.loft
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/9859_2.loft
+true
+=== a_did_you_mean_that_does_not_fit_is_refused
+--- file 9901_0.loft
+fn helper(a: integer, b: integer) -> integer { a + b }
+fn main() { println("{helpr(1)}"); }
+--- loft 0 LOFT_NO_CACHE=1 fix --apply <d>/9901_0.loft
+9901_0.loft
+  9901_0.loft:2  rename to `helper`  [REJECTED (the rewrite introduces an error or a warning)]
+=== a_fix_is_verified_by_running_it
+--- file 9916_0.loft
+fn main() {
+  println("a } b");
+}
+--- loft 0 LOFT_NO_CACHE=1 fix <d>/9916_0.loft
+9916_0.loft
+  9916_0.loft:2  double the brace  [verified]
+=== a_fix_that_does_not_always_hold_ranks_below_ones_that_do
+--- file 9937_0.loft
+fn main() { x: integer = "5" as integer; println("{x}"); }
+--- loft 3 LOFT_NO_CACHE=1 --interpret --check --explain <d>/9937_0.loft
+error[text-parse-may-fail]: a text parse `as integer` may fail, and a bare cast asserts it cannot
+  --> 9937_0.loft:1:41
+  |
+1 | fn main() { x: integer = "5" as integer; println("{x}"); }
+  |                                         ^
+  fix  give the parse a fallback: `?? <default>`   needs: `<default>` is the right value when the text does not parse   [null coalescing · @F2]
+  fix  fall back to the type's default: `(… as integer?)?`   needs: an unparseable text becoming the `integer` default is the result you want   [default fallback · @F96]
+  fix  make the cast checked   insert `?`   needs: the result may be nullable here — if the target is declared non-null (`x: τ`), widen it or take one of the fixes above instead   [checked cast · @F5]
+
+error: aborting due to 1 previous error
+=== a_fix_that_would_break_the_program_is_refused
+--- file 9946_0.loft
+fn main() { x: integer = "5" as integer; println("{x}"); }
+--- loft 0 LOFT_NO_CACHE=1 fix --apply <d>/9946_0.loft
+9946_0.loft
+  9946_0.loft:1  make the cast checked  [REJECTED (the rewrite introduces an error or a warning)]
+=== a_genuinely_broken_rewrite_is_still_refused
+--- file 9973_0.loft
+fn main() { x: integer = "5" as integer; println("{x}"); }
+--- loft 0 LOFT_NO_CACHE=1 fix --apply <d>/9973_0.loft
+9973_0.loft
+  9973_0.loft:1  make the cast checked  [REJECTED (the rewrite introduces an error or a warning)]
+=== a_masked_error_does_not_count_against_the_fix
+--- file 10002_0.loft
+fn main() {
+  println("a } b");
+  x = 1e30 as integer;
+  println("{x}");
+}
+--- loft 0 LOFT_NO_CACHE=1 fix <d>/10002_0.loft
+10002_0.loft
+  10002_0.loft:2  double the brace  [verified]
+--- file 10002_1.loft
+fn main() {
+  x = 1e30 as integer;
+  println("a } b");
+  println("{x}");
+}
+--- gone 10002_0.loft
+--- loft 0 LOFT_NO_CACHE=1 fix <d>/10002_1.loft
+10002_1.loft
+  10002_1.loft:3  double the brace  [verified]
+=== a_quiet_run_says_where_the_fixes_are_exactly_once
+--- file 10015_0.loft
+struct Holder { v: vector<integer> }
+
+fn use_it(h: Holder) -> integer { len(h.v) }
+
+fn main() {
+  src = [1, 2, 3];
+  h = Holder { v: src };
+  n = len(src);
+  println("{use_it(h)} {n}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --check <d>/10015_0.loft
+ok
+advice[avoidable-copy]: copy of vector<integer> — `src` is used again at line 8, so it could not be moved
+  --> 10015_0.loft:7
+  |
+7 |   h = Holder { v: src };
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file 10015_1.loft
+struct Holder { v: vector<integer> }
+
+fn use_it(h: Holder) -> integer { len(h.v) }
+
+fn main() {
+  src = [1, 2, 3];
+  h = Holder { v: src };
+  n = len(src);
+  println("{use_it(h)} {n}");
+}
+--- gone 10015_0.loft
+--- loft 0 LOFT_NO_CACHE=1 --interpret --check --explain <d>/10015_1.loft
+ok
+advice[avoidable-copy]: copy of vector<integer> — `src` is used again at line 8, so it could not be moved
+  --> 10015_1.loft:7
+  |
+7 |   h = Holder { v: src };
+%%^
+  fix  move line 8 above line 7   needs: line 8 does not need line 7 to run first   [move · @F106]
+=== applying_a_fix_produces_a_program_that_runs
+--- file 10036_0.loft
+fn main() {
+  println("a } b");
+}
+--- loft 0 LOFT_NO_CACHE=1 fix --apply <d>/10036_0.loft
+10036_0.loft
+  10036_0.loft:2  double the brace  [applied]
+  wrote 1 fix(es) to 10036_0.loft
+--- holds 10036_0.loft
+fn main() {
+  println("a }} b");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/10036_0.loft
+a } b
+=== applying_twice_changes_nothing_the_second_time
+--- file 10046_0.loft
+fn main() {
+  println("a } b");
+}
+--- loft 0 LOFT_NO_CACHE=1 fix --apply <d>/10046_0.loft
+10046_0.loft
+  10046_0.loft:2  double the brace  [applied]
+  wrote 1 fix(es) to 10046_0.loft
+--- holds 10046_0.loft
+fn main() {
+  println("a }} b");
+}
+--- loft 0 LOFT_NO_CACHE=1 fix --apply <d>/10046_0.loft
+=== explain_offers_the_rewrite_usable_here
+--- file 10054_0.loft
+struct Holder { v: vector<integer> }
+
+fn use_it(h: Holder) -> integer { len(h.v) }
+
+fn main() {
+  src = [1, 2, 3];
+  h = Holder { v: src };
+  n = len(src);
+  println("{use_it(h)} {n}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --check --explain <d>/10054_0.loft
+ok
+advice[avoidable-copy]: copy of vector<integer> — `src` is used again at line 8, so it could not be moved
+  --> 10054_0.loft:7
+  |
+7 |   h = Holder { v: src };
+%%^
+  fix  move line 8 above line 7   needs: line 8 does not need line 7 to run first   [move · @F106]
+=== fix_all_matches_what_the_cli_would_write
+--- file 10061_0.loft
+fn main() {
+  println("a } b");
+}
+--- loft 0 LOFT_NO_CACHE=1 fix --apply <d>/10061_0.loft
+10061_0.loft
+  10061_0.loft:2  double the brace  [applied]
+  wrote 1 fix(es) to 10061_0.loft
+--- holds 10061_0.loft
+fn main() {
+  println("a }} b");
+}
+=== reporting_a_fix_does_not_touch_the_file
+--- file 10071_0.loft
+fn main() {
+  println("a } b");
+}
+--- loft 0 LOFT_NO_CACHE=1 fix <d>/10071_0.loft
+10071_0.loft
+  10071_0.loft:2  double the brace  [verified]
+=== the_concept_door_resolves_to_a_real_catalogue_entry
+--- file 10091_0.loft
+struct Holder { v: vector<integer> }
+
+fn use_it(h: Holder) -> integer { len(h.v) }
+
+fn main() {
+  src = [1, 2, 3];
+  h = Holder { v: src };
+  n = len(src);
+  println("{use_it(h)} {n}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --check --explain <d>/10091_0.loft
+ok
+advice[avoidable-copy]: copy of vector<integer> — `src` is used again at line 8, so it could not be moved
+  --> 10091_0.loft:7
+  |
+7 |   h = Holder { v: src };
+%%^
+  fix  move line 8 above line 7   needs: line 8 does not need line 7 to run first   [move · @F106]
+=== the_condition_names_the_surviving_use_by_line
+--- file 10096_0.loft
+struct Holder { v: vector<integer> }
+
+fn use_it(h: Holder) -> integer { len(h.v) }
+
+fn main() {
+  src = [1, 2, 3];
+  h = Holder { v: src };
+  n = len(src);
+  println("{use_it(h)} {n}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --check --explain <d>/10096_0.loft
+ok
+advice[avoidable-copy]: copy of vector<integer> — `src` is used again at line 8, so it could not be moved
+  --> 10096_0.loft:7
+  |
+7 |   h = Holder { v: src };
+%%^
+  fix  move line 8 above line 7   needs: line 8 does not need line 7 to run first   [move · @F106]
+=== the_superseded_steer_offers_the_successor_as_a_fix
+--- file 10119_0.loft
+fn scaled(v: integer, by: integer) -> integer { v * by }
+fn doubled(v: integer) -> integer { scaled(v, 2) }  #superseded "scaled"
+fn main() { println("{doubled(21)}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret --check --explain <d>/10119_0.loft
+ok
+advice[superseded-call]: `doubled` is superseded — use `scaled` (the old form keeps working)
+  --> 10119_0.loft:3:23
+  |
+3 | fn main() { println("{doubled(21)}"); }
+  |                       ^
+  fix  call `scaled` instead   write `scaled`   [superseded · @F109]

@@ -1195,6 +1195,10 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
       return stored;
     }
   }
+  if def.native == "n_swap_world" && len(args) == 1 {
+    sw = cgen_store::swap_world_call(x, w, args, ind);
+    if sw != null || w.why != "" { return sw ?? none(); }
+  }
   // The element is the stdlib's `EnvVariable`, sized from this program's table.
   if route == "n_env_variables" {
     for t in x.b.types {
@@ -1203,7 +1207,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
       }
     }
   }
-  if (route.starts_with("n_store_") && !route.starts_with("n_store_upgrade_") && route != "n_store_reclaim") || route == "n_spatial_range" || route == "n_trie_prefix" || route.starts_with("n_parallel_") || route.starts_with("n_keyed_entry_") || route.starts_with("n_struct_") || route.starts_with("t_9character_is_") || route == "n_hash_sorted" || route == "n_hash_unsorted" || route == "n_radix_sorted" || route == "n_env_variables" || (route == "t_6vector_len" && !plain_rules()) || def.native == "n_swap_world" {
+  if (route.starts_with("n_store_") && !route.starts_with("n_store_upgrade_") && route != "n_store_reclaim") || route == "n_spatial_range" || route == "n_trie_prefix" || route.starts_with("n_parallel_") || route.starts_with("n_keyed_entry_") || route.starts_with("n_struct_") || route.starts_with("t_9character_is_") || route == "n_hash_sorted" || route == "n_hash_unsorted" || route == "n_radix_sorted" || route == "n_env_variables" || (route == "t_6vector_len" && !plain_rules()) {
     refuse(w, "a call the runtime answers by its name: {if route == "" { def.native } else { route }}");
     return none();
   }
@@ -3400,7 +3404,13 @@ fn room_keeps(b: ir::Bundle, w: W, v: ir::Node) -> boolean {
 // wraps, which is written as one of its own.
 fn note_site(x: Cx, w: W, v: ir::Node, ind: integer) {
   match loop_shape::unspan(v) {
-    NdLine { n } => w.cur_line = n,
+    NdLine { n } => {
+      w.cur_line = n;
+      if x.placed.source_lines && n != 0 && n != w.marked_line {
+        if w.marked_file == "" { w.marked_file = c_string(w.file); }
+        w.marked_line = n;
+      }
+    },
     NdBlock { block: _ } => {},
     NdInsert { items: _ } => {},
     _ => {
@@ -4049,6 +4059,11 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
     native_why = opt_native_refusal::native_refusal(x.b, index);
     return Written { text: "", refused: if native_why != "" { native_why } else { "a function without a loft body" } };
   }
+  // `LOFT_C_REFUSE=<fn>`: the writer refuses the function of that name, so that the fall back to interpreting is
+  // tested with a refusal that no later cure takes away.
+  if (env_variable("LOFT_C_REFUSE") ?? "") == cgen_names::original_name(d) {
+    return Written { text: "", refused: "refused on request (LOFT_C_REFUSE)" };
+  }
   why = "";
   shapes = cgen_types::variable_shapes(d, why) ?? return Written { text: "", refused: why };
   // The unit numbers a tuple struct when a shape first names it (`Cx::tuple_id` under
@@ -4583,6 +4598,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
   body = cgen_text::expand_epilogues(w);
   statements = statement_count(body);
   out += body;
+  if w.marked_line != 0 { out += "{cgen::LINE_RESET}\n"; }
   // The arms' functions land only with the body that calls them: a body the writer declines is
   // written again, and its arms with it.
   if len(armed) == 2 {
@@ -4632,10 +4648,13 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
   // larger one up to the helper size is decided once the twins are written.  // (`hot_helper_size`: only a function written plain, or as its `__rg` twin, is a candidate.)
   // `@FR-R-Inline`'s twin clause (`hot_twin`): an `__inv` twin exists only because a loop holds
   // its inputs for the call, so up to 64 statements it is hinted inline.
-  hot_twin = twin.inv && statements <= 64 && (env_variable("LOFT_NO_INLINE_TWIN") ?? "0") == "0" && (env_variable("LOFT_NO_INLINE_HINT") ?? "0") == "0";
-  storage = if statements <= 12 || hot_twin {
+  hints = (env_variable("LOFT_NO_INLINE_HINT") ?? "0") == "0";
+  twins_hinted = hints && (env_variable("LOFT_NO_INLINE_TWIN") ?? "0") == "0";
+  small = hints && statements <= 12;
+  hot_twin = twins_hinted && twin.inv && statements <= 64;
+  storage = if small || hot_twin {
     "LOFT_HOT_INLINE"
-  } else if statements <= 80 && plain_but_rg(twin) {
+  } else if twins_hinted && statements <= 80 && plain_but_rg(twin) {
     "static /*loft_hot_body:{index}*/"
   } else {
     "static"
@@ -4645,7 +4664,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
   name = cgen_names::twin_name(x.b, x.dups, twin);
   // The frame wrapper's storage (`function`'s `storage`): inline with its body, the helper
   // marker resolved once the twins are written, or out of line.
-  outer = if statements <= 12 || hot_twin { "static inline" } else if statements <= 80 && plain_but_rg(twin) { "static /*loft_hot:{index}*/" } else { "static" };
+  outer = if small || hot_twin { "static inline" } else if twins_hinted && statements <= 80 && plain_but_rg(twin) { "static /*loft_hot:{index}*/" } else { "static" };
   // A body whose calls reach it again keeps the wrapper's hint and no more (`on_call_cycle`).
   if cgen::on_call_cycle(x, index) {
     storage = outer;

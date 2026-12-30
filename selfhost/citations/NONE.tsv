@@ -3,7 +3,6 @@
 lib/loft_bgen/src/bgen_yield.loft	a part of the bytecode writer, a yield; its sources are linked when P3 reads it
 lib/loft_bgen/src/loft_bgen.loft	port only: the package entry
 lib/loft_cgen/src/loft_cgen.loft	port only: the package entry
-lib/loft_ir/src/lazy_drivers.loft	`Data::lazy_fetch_drivers` alone; the rest of `src/data.rs` is ported in other files
 lib/loft_ir/src/borrow_reach.loft	port only: which variables a chain of borrows can reach, asked before a dear fact of each
 lib/loft_ir/src/load.loft	port only: a program image opened as the compiler's IR records
 lib/loft_ir/src/loft_ir.loft	port only: the package entry
@@ -23,6 +22,7 @@ selfhost/src/file_name.loft	port only: the name a build gives what it makes of a
 selfhost/src/file_uri.loft	port only: the name an editor has for a file
 selfhost/src/front_bundle.loft	port only: the bundle a program runs from when its definitions are the loft front end's
 selfhost/src/frontend.loft	port only: the loft front end as one call, source text to bundle
+selfhost/src/lil_bash.loft	the program that runs a bash script, a host module of the Rust
 selfhost/src/lil_build_times.loft	port only: what a build cost, as `src/build_times.rs` and `src/unit_times.rs` tell it
 selfhost/src/lil_c_driver.loft	port only: the unified self-hosted CLI native C driver
 selfhost/src/lil_fix.loft	port only: the unified self-hosted CLI diagnostic quick-fix verifier and mechanical fixer
@@ -79,7 +79,6 @@ src/database/reverse.rs	runtime
 src/database/search.rs	runtime
 src/database/snapshot.rs	runtime
 src/database/spans.rs	runtime
-src/database/sql_query.rs	runtime
 src/database/sql_source.rs	runtime
 src/database/upgrade.rs	runtime
 src/debug_token.rs	host
@@ -264,6 +263,7 @@ selfhost/src/text_ends.loft	a function answers no text it released, asked after 
 lib/loft_cgen/src/cgen_device.loft	the entry of a program that is an ESP-IDF app (`--native-esp`), a host module of the Rust
 lib/loft_ir/src/component_rows.loft	the row of a shipped component among the C libraries of a program, a host module of the Rust
 selfhost/src/catalogue.loft	the catalogue of loft's features, as the prompt and an editor answer from it, a host module of the Rust
+selfhost/src/lang_ask.loft	what the language server answers, asked at a command line, a host module of the Rust
 selfhost/src/lang_buffer.loft	what an editor asks of one file that is open in it, a host module of the Rust
 selfhost/src/lang_construct.loft	which construct of the language stands under the cursor, by the name its entry of the catalogue has (`op:??`, `kw:match`, `index:hash`), a host module of the Rust
 selfhost/src/lang_extract.loft	whole statements of a function made a function of their own, a host module of the Rust
@@ -301,6 +301,15 @@ selfhost/src/site_typst.loft	the reference as one Typst document, for the PDF, a
 selfhost/src/c_args.loft	what the C compiler is told, taken out of the driver so that it is tested alone
 selfhost/src/scratch.loft	port only: the names of what a loft makes for a moment, and the removal of what a killed one left
 selfhost/src/c_refusal.loft	what a refusal of the C compiler means to the author, apart from the driver so that it is tested alone
+selfhost/src/lil_help.loft	the words of `--help`, apart from the command line so that they are tested alone
 selfhost/src/loft_root.loft	where the program finds its own library, taken out of the command line so that it is tested alone
 selfhost/src/type_key.loft	what is asked of a type alone, taken out of the front end so that it is tested alone
 src/database/owed.rs	runtime
+selfhost/src/program_end_words.loft	what is said of a program that did not end by itself, taken out of the driver so that it is tested alone
+lib/loft_syntax/src/lex_expected.loft	the shapes no parsing source holds, each with the words that name the gap; the rules are cited where the shape is parsed
+selfhost/src/lil_dep_tests.loft	the tests of what a project depends on (`loft test --deps`), a host module of the Rust
+selfhost/src/name_view.loft	which names each source sees, for `loft introspect`; DEBUG_INTROSPECT.md tells what it shows
+selfhost/src/el_own_files.loft	which files of a program are its author's own, for the lints; DIAGNOSTICS.md tells who is addressed
+selfhost/src/el_name_style.loft	the naming conventions, which LOFT.md states; no formal rule names them
+selfhost/src/el_api_advice.loft	two advices for the author of a library; R-Escape says why no compiler can share the work they name
+selfhost/src/lil_type_tape.loft	the tape of types of `introspect --show-types --trace`: a debugging view, read from what a telling elaboration kept

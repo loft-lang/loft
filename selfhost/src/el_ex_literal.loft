@@ -239,6 +239,40 @@ pub fn vector_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decla
   vector_build(e, vars, v, n, declared, at_close: at_close, typed: typed).x
 }
 
+// The value written at `n`, read against the type `want` its place declares: a literal builds that
+// collection (`h([1, 2])` with `h: fn(vector<u8>)`), and a comprehension, a template string and the
+// arms of an `if` or a `match` build what is expected (`vars.expect`).
+pub fn read_against(e: el::El, vars: el_vars::Vars, n: integer, want: ir::TypeT) -> Ex {
+  wb = el_types::base(want);
+  target = el_ex_format::interpolation_target(e, want) >= 0;
+  collection = wb is TyVector || keyed_kind(wb);
+  hinted = match e.p.nodes[n] {
+    SVecLit { items } => len(items) > 0 && collection,
+    SComprehension => collection,
+    SIf => collection || target,
+    SMatch => collection || target,
+    SString => target,
+    _ => false
+  };
+  if !hinted {
+    return el_ex_assign::expression(e, vars, n);
+  }
+  if e.p.nodes[n] is SVecLit {
+    match wb {
+      TyVector { inner } => if el_convert::plain_scalar(el_types::base(inner)) { return vector_value(e, vars, n, elem: inner).x; },
+      _ => {}
+    }
+  }
+  kept_node = vars.expect_node;
+  kept = ex(ir::NdNull, vars.expect);
+  vars.expect_node = n;
+  vars.expect = el_types::without_deps(want);
+  x = el_ex_assign::expression(e, vars, n);
+  vars.expect_node = kept_node;
+  vars.expect = kept.tp;
+  x
+}
+
 // A literal in value position (`parse_vector_inner` with no destination, `block`): built the
 // same way into a `_vec_N` of its own, the build a "Vector" block answering it.
 // `hinted`: false for a literal no context types (a `for`'s source), whose element temp keeps
@@ -1203,20 +1237,17 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       if e.first_pass && el_types::is_unknown(tx.tp) {
         had_unknown_p1 = true;
         xs += [ex(ir::NdInsert { items: [] }, elem_decl)];
-      } else if tx.tp is TyNull {
-        xs += [ex(ir::NdInsert { items: [] }, elem_decl)];
-      } else if el_types::struct_enum_def(el_types::base(el_types::peel_link(tx.tp))) == tsyn {
-        xs += [ex(if e.first_pass { ir::NdInsert { items: [] } } else { el::cl(e, "OpCopyRecord", [tx.code, ir::NdVar { n: elm }, ir::NdInt { n: el::def(e, tsyn).known_type + 16384 }]) }, elem_decl)];
-      } else if struct_ref(e, el_types::base(el_types::peel_link(tx.tp))) == pay {
-        xs += [ex(if e.first_pass { ir::NdInsert { items: [] } } else { ir::NdInsert { items: el_ex_slot::nullable_slot_write(e, vars, tsyn, ir::NdVar { n: elm }, tx.code, fresh: true) } }, elem_decl)];
-      } else if el_ex_slot::copies_slot(e, tx, tsyn, ir::NdVar { n: elm }) {
-        xs += [ex(if e.first_pass { ir::NdInsert { items: [] } } else { el::cl(e, "OpCopyRecord", [tx.code, ir::NdVar { n: elm }, ir::NdInt { n: el::def(e, tsyn).known_type + 16384 }]) }, elem_decl)];
-      } else {
+        rec_at += [-1];
+        continue;
+      }
+      written = el_ex_slot::nullable_item_write(e, vars, tsyn, ir::NdVar { n: elm }, tx);
+      if written == null {
         if !el_types::is_unknown(tx.tp) {
           el::refuse(e, "an item of a vector of nullable records that is no record of it: {type_kind(tx.tp)}");
         }
         return refused_build();
       }
+      xs += [ex(ir::NdInsert { items: written! }, elem_decl)];
       rec_at += [-1];
       continue;
     }
@@ -1239,10 +1270,15 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
       // A comprehension item of a vector-of-vectors literal builds directly into its element.
       nested += [it];
       ncomp_inner = match el_types::base(nested_want) { TyVector { inner: nci } => nci, _ => ir::TyUnknown { n: 0 } };
+      ncomp_t = el_types::without_deps(el_types::base(nested_want));
       if e.first_pass && elm >= 0 {
-        _ = el_ex_loop::comprehension_into(e, vars, elm, it, declared: ncomp_inner, append: true);
+        // (An element nothing declares is what its comprehension makes, `tells_type`.)
+        ncomp_made = el_ex_loop::comprehension_into(e, vars, elm, it, declared: ncomp_inner, append: true, tells_type: true);
+        if el_types::is_unknown(ncomp_t) && ncomp_made.tp is TyVector { ncomp_t = el_types::without_deps(ncomp_made.tp); }
+      } else if el_types::is_unknown(ncomp_t) {
+        ncomp_t = el_ex_generic::literal_item_type(e, vars, it);
       }
-      xs += [ex(ir::NdNull, el_types::without_deps(el_types::base(nested_want)))];
+      xs += [ex(ir::NdNull, ncomp_t)];
     } else if el_ex_place::vec_lit_len(e, it) > 0 || (e.p.nodes[it] is SVecLit && (el_types::base(nested_want) is TyVector || len([for oi in items if el_ex_place::vec_lit_len(e, oi) > 0 { oi }]) > 0)) {
       // A nested vector literal is built into its element (`parse_item` with `elm`) — an empty
       // one too (`[[1], []]`): its element made and zeroed, nothing appended.
@@ -1798,7 +1834,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   if rep_n >= 0 {
     cx = el_ex_assign::expression(e, vars, rep_n);
     if !(el_types::base(cx.tp) is TyInteger) && !(e.first_pass && el_types::is_unknown(cx.tp)) {
-      el::refuse(e, "a repeat count of this type: {type_kind(cx.tp)}");
+      el::mistake(e, rep_n, "Expect a number as the object multiplier");
       return refused_build();
     }
     rep_code = cx.code;

@@ -7,7 +7,6 @@ registered	@FR-F-Render-Ref	The port renders a reference as a pointer in its ren
 registered	@FR-Col-Remove	The port removes inside a walk through the C runtime's `walk_remove`, which leaves the cursor on what follows.
 registered	@FR-Col-Assign	The port writes `c[k] = v` through the C runtime's `set_keyed`.
 registered	@FR-Const-Foreign	The port copies a record through the C runtime's `copy_record`, which copies a foreign vector element by element.
-registered	@FR-H-SwapIn	The port copies through the C runtime's `copy_record` and `replace_keyed`, which exchange a given-up source's store.
 registered	@FR-H-Removed	The port mints a store again through the C runtime's `loft_database`, whose clear entombs a record a reference names.
 registered	@FR-R-HostStore	The port mints through the C runtime's `loft_database_typed`, which claims a store buffer's record in its caller's store.
 registered	@FR-H-Handle	The port frees a store through the C runtime's `free_ref`, which releases a File's handle.

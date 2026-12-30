@@ -1,0 +1,77 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I75 — `--emit-c-lines` and `--native-debug`: the C of a program marks each statement with its loft line
+// (`#line`), so that the line table of the binary names the loft source, and the code between the loft functions
+// belongs to the C file again.
+//
+// CHANNEL: the C that is written.
+// WITNESS: a loft line that no marker names, a line of the C that differs once the markers are out of it, or a
+// marker back to the C file that names another line than the one after it.
+// HOLDS: what a debugger makes of the table.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use process;
+use said;
+
+PROGRAM = `fn twice(t: text) -> text {{
+  "{{t}}{{t}}"
+}}
+fn main() {{
+  v = [for i in 0..3 {{ twice("{{i}}") }}];
+  for s in v {{
+    println(s);
+  }}
+}}
+`;
+
+fn root() -> text { source_dir().dir().dir() }
+
+fn dir_of(name: text) -> text {
+  d = "{root()}/selfhost/tests/.loft/line-marks/{name}";
+  said::clear_dir(d);
+  assert(mkdir_all(d).ok(), "make {d}");
+  assert(file("{d}/lines.loft").write(PROGRAM).ok(), "write the program");
+  d
+}
+
+fn emitted(d: text, name: text, more: vector<text>) -> text {
+  out = "{d}/{name}";
+  c: process::Command = "env LOFT_NO_CACHE=1 {process::path(said::beside())} --emit-c {process::path(out)}";
+  c.argv += more;
+  c.argv += ["{d}/lines.loft"];
+  r = c.run();
+  assert(r.ok, "{name}: {r.code}\n{r.stderr}");
+  file(out).content() ?? ""
+}
+
+fn marks(l: text) -> boolean { l.starts_with("#line ") }
+
+fn test_a_marked_unit_is_the_plain_one_and_its_markers() {
+  d = dir_of("emit");
+  plain = emitted(d, "plain.c", []);
+  marked = emitted(d, "marked.c", ["--emit-c-lines"]);
+  lines = marked.split('\n');
+  for n in [2, 5, 6, 7] {
+    named = false;
+    for l in lines { if l.starts_with("#line {n} ") && l.ends_with("lines.loft\"") { named = true; } }
+    assert(named, "no marker names line {n}");
+  }
+  back = 0;
+  for l in lines {
+    if marks(l) && l.contains("marked.c") {
+      back += 1;
+      assert(l.starts_with("#line {l#index + 2} "), "line {l#index + 1}: {l}");
+    }
+  }
+  assert(back >= 2, "{back} markers back to the C file");
+  assert([for l in lines if !marks(l) { l }].join("\n") == plain, "the marked unit differs in more than its markers");
+  assert(!plain.contains("\n#line "), "the plain unit has a marker");
+}
+
+fn test_a_program_built_for_a_debugger_says_the_same() {
+  d = dir_of("debug");
+  c: process::Command = "env LOFT_NO_CACHE=1 {process::path(said::beside())} --native-debug";
+  c.argv += ["{d}/lines.loft"];
+  r = c.run();
+  assert(r.ok && r.stdout == "00\n11\n22\n", "{r.code}: {r.stdout}{r.stderr}");
+}

@@ -338,10 +338,10 @@ fn inline_ref_set_in(val: &Value, r: u16) -> bool {
 ///   - chain = []
 ///   - leaf_idx = 0
 pub(super) struct NestedTupleLhs {
-    root: u16,
+    pub(super) root: u16,
     /// Pairs of `(work_var, index_into_parent)`, ordered root → leaf.
-    chain: Vec<(u16, u16)>,
-    leaf_idx: u16,
+    pub(super) chain: Vec<(u16, u16)>,
+    pub(super) leaf_idx: u16,
 }
 
 /// Walk a Value that might be a chained tuple read (single `TupleGet`
@@ -3788,6 +3788,64 @@ use a separate collection or add after the loop"
         }
     }
 
+    /// `@FR-Col-Group` — `write`, which gives a field that a literal omits its declared default,
+    /// as every member of the field's linked group is to have it.  A vector's records are filed
+    /// in the members beside it, as `x.v += rows` does, with those the literal gave them, which
+    /// the vector holds.  A keyed default is filed record by record.  The record of type `td_nr`
+    /// lies `base` bytes into the one that `code` is.
+    pub(crate) fn grouped_default(
+        &mut self,
+        write: Value,
+        td_nr: u32,
+        aid: usize,
+        base: u16,
+        code: &Value,
+    ) -> Vec<Value> {
+        let tp = self.data.attr_type(td_nr, aid);
+        if self.first_pass || !crate::parser::vectors::is_collection(&tp) {
+            return vec![write];
+        }
+        let name = self.data.attr_name(td_nr, aid);
+        let struct_tp = self.data.def(td_nr).known_type();
+        let off = self.database.position(struct_tp, &name);
+        let members = self.database.keyed_group_members(struct_tp, off);
+        let (Some((_, own_tp, _)), Some(field), true) = (
+            members.iter().find(|(o, _, _)| *o == off),
+            self.database.field_index_at(struct_tp, off),
+            members.len() > 1,
+        ) else {
+            return vec![write];
+        };
+        let parent = if base == 0 {
+            code.clone()
+        } else {
+            let at = Value::Int(i32::from(base));
+            let whole = Value::Int(i32::from(struct_tp));
+            self.cl("OpGetField", &[code.clone(), at, whole])
+        };
+        if !matches!(tp.base(), Type::Vector(_, _)) {
+            let Value::Call(d, args) = write.unspan() else {
+                return vec![write];
+            };
+            let ([src, _, Value::Int(kt)], true) =
+                (args.as_slice(), *d == self.data.def_nr("OpReplaceKeyed"))
+            else {
+                return vec![write];
+            };
+            let flagged = i32::from(struct_tp | crate::database::FILL_KEYED_SOURCE);
+            let (src, kt) = (src.clone(), Value::Int(*kt & 0x7FFF));
+            let (flagged, field) = (Value::Int(flagged), Value::Int(i32::from(field)));
+            return vec![self.cl("OpFillKeyed", &[parent, src, kt, flagged, field])];
+        }
+        let own_tp = Value::Int(i32::from(own_tp & !crate::database::CLEAR_KEYED_VIEW));
+        let to = self.cl("OpGetField", &[parent, Value::Int(i32::from(off)), own_tp]);
+        let parent_ty = Type::Reference(td_nr, crate::data::Deps::none());
+        let holders = self.group_holders(&to, Some(&parent_ty));
+        let mut ops = self.group_sibling_resets(&holders);
+        ops.push(write);
+        ops.extend(self.group_sibling_fills(&holders));
+        ops
+    }
     /// The group re-index that must FOLLOW a whole-vector write into a struct
     /// field: one `OpIndexGroup` per VIEW member.
     ///
@@ -6283,8 +6341,15 @@ use a separate collection or add after the loop"
             && Self::is_collection_type(f_type)
             && f_type.depend().contains(&self.closure_param)
             && self.is_captured_dbref(to);
+        // A tuple's member takes a comprehension as the vector it is, and one of a tuple in a
+        // tuple every literal: the literal's own route puts its store into the outer member.
+        let keyed_member = var_nr == u16::MAX
+            && op == "+="
+            && crate::parser::vectors::keyed_kind(f_type)
+            && extract_nested_tuple_lhs(to)
+                .is_some_and(|l| !l.chain.is_empty() || self.comprehension_follows());
         if op == "+="
-            && (var_nr != u16::MAX || captured_keyed)
+            && (var_nr != u16::MAX || captured_keyed || keyed_member)
             && crate::parser::vectors::keyed_kind(f_type)
             && self.lexer.peek_token("[")
         {
@@ -6299,7 +6364,7 @@ use a separate collection or add after the loop"
             // `(I-Comp)` — `h += [for …]` cannot know a record's key before its body runs: it
             // is built as the `vector<E>` value it is and each record filed by its key, the
             // route `h += <vector>` takes (@PLN236 P4-D18).
-            if self.lexer.peek_token("for") {
+            if keyed_member || self.lexer.peek_token("for") {
                 self.lexer.revert(before);
                 let vec_tp = Type::Vector(Box::new(elm_tp.clone()), Deps::none());
                 let mut src = Value::Null;
@@ -6335,7 +6400,8 @@ use a separate collection or add after the loop"
                 } else {
                     self.fill_keyed_op(to, &lhs_parent_tp, kt, i32::from(kt), &src, 0)
                 };
-                *code = Value::Insert(vec![fill]);
+                let absent = self.absent_keyed_mint(to, kt, f_type);
+                *code = Value::Insert(absent.into_iter().chain([fill]).collect());
                 return Type::Void;
             }
             // Every item is parsed into ONE element variable and the items are built by ONE
@@ -8633,8 +8699,9 @@ use a separate collection or add after the loop"
         // (native: `encode_map_ic`'s second `+= head()` clips the result to len 1;
         // interp tolerated the aliasing).  Preserve `buf`'s pre-append backing dep
         // across `change_var` so the append never changes ownership.
-        let preserve_append_backing =
-            op == "+=" && var_nr != u16::MAX && matches!(self.vars.tp(var_nr), Type::Vector(_, _));
+        let preserve_append_backing = op == "+="
+            && var_nr != u16::MAX
+            && matches!(self.vars.tp(var_nr).base(), Type::Vector(_, _));
         let saved_backing: Vec<u16> = if preserve_append_backing {
             self.vars.tp(var_nr).depend()
         } else {
@@ -8937,8 +9004,10 @@ use a separate collection or add after the loop"
         // statement on the very pass whose refusal is the bug, and pass 2 was never reached.
         // `holds_element` is the same predicate the append classifier uses and answers on
         // both passes.
+        // A tuple's member is such a place too: it is no field, so no twin further down takes it.
+        let keyed_member = var_nr == u16::MAX && extract_nested_tuple_lhs(to).is_some();
         let keyed_local_fill = op == "+="
-            && var_nr != u16::MAX
+            && (var_nr != u16::MAX || keyed_member)
             && crate::parser::vectors::keyed_kind(f_type)
             && !matches!(code, Value::Insert(_))
             && match s_type.base() {
@@ -8964,8 +9033,9 @@ use a separate collection or add after the loop"
                     #[cfg(feature = "wasm")]
                     let tp_val = i32::from(kt);
                     let src = code.clone();
+                    let absent = self.absent_keyed_mint(to, kt, f_type);
                     let fill = self.fill_keyed_op(to, &lhs_parent_tp, kt, tp_val, &src, 0);
-                    *code = Value::Insert(vec![fill]);
+                    *code = Value::Insert(absent.into_iter().chain([fill]).collect());
                     return Type::Void;
                 }
                 // Pass 1 emits nothing and still CLAIMS the statement — pass 1's IR is
@@ -12098,15 +12168,8 @@ use a separate collection or add after the loop"
         {
             return;
         }
-        if self.vars.is_argument(v) {
-            let def = self.data.def(self.context);
-            let hidden = def
-                .attr_names
-                .get(self.vars.name(v))
-                .is_some_and(|&a| def.attributes()[a].hidden);
-            if !hidden {
-                return;
-            }
+        if self.is_declared_parameter(v) {
+            return;
         }
         let tp = self.vars.tp(v).clone();
         let Some(temps) = self.owned_join_temps(rhs).or_else(|| {
@@ -12143,6 +12206,97 @@ use a separate collection or add after the loop"
             .set_type(v, tp.with_deps(&crate::data::Deps::frame(kept)));
         for t in temps {
             self.vars.set_join_moved(t);
+        }
+    }
+
+    /// Whether `v` is a parameter the program wrote; the hidden return buffer a local was renamed
+    /// onto is that local.
+    fn is_declared_parameter(&self, v: u16) -> bool {
+        if !self.vars.is_argument(v) {
+            return false;
+        }
+        let def = self.data.def(self.context);
+        !def.attr_names
+            .get(self.vars.name(v))
+            .is_some_and(|&a| def.attributes()[a].hidden)
+    }
+
+    /// `@FR-B-Copy` / `@FR-H-FreeAll` — a local that has a record of its own and is bound again
+    /// to a part of a call's answer, read through its tag (`keep = made(i).h!`), takes a COPY of
+    /// that part, as it does of a part that needs no tag: the answer lies in a work-ref the
+    /// frame releases (`emit_nullable_slot_read`).  A view of it left the local's own first
+    /// record to nobody, and a function that answered the local freed the work-ref's store twice.
+    /// Answers the temporary that names the part; a local bound once stays the view it is.
+    /// `LOFT_NO_REBOUND_PART_COPY=1` keeps the view.
+    fn rebound_to_answer_part(&mut self, code: &Value, first: bool) -> Option<u16> {
+        let Value::Set(v, rhs) = code.unspan() else {
+            return None;
+        };
+        let v = *v;
+        if first
+            || v >= self.vars.count()
+            || self.vars.is_compiler_generated(v)
+            || self.is_declared_parameter(v)
+            || !matches!(
+                self.vars.tp(v).base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            )
+            || self
+                .earlier_views
+                .contains_key(&(self.first_pass, self.context, v))
+            || crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_PART_COPY").is_some())
+        {
+            return None;
+        }
+        let mut lent = Vec::new();
+        Self::answer_part_deps(rhs, &mut lent);
+        let tp = self.vars.tp(v).clone();
+        let held = tp.depend();
+        if lent.is_empty() || held.is_empty() || !held.iter().all(|d| lent.contains(d)) {
+            return None;
+        }
+        // No work-ref: those own what they name, and this one views the answer's (`tp` says so).
+        let part = self.create_unique("_answer_part", &tp);
+        self.vars.defined(part);
+        self.vars
+            .set_type(v, tp.with_deps(&crate::data::Deps::none()));
+        Some(part)
+    }
+
+    /// Collects in `out` what a value that ends in a part of a call's answer lends: the
+    /// work-ref the answer lies in, and what else the blocks around the read say they view.
+    /// Nothing where no such part is read.
+    fn answer_part_deps(n: &Value, out: &mut Vec<u16>) {
+        match n.unspan() {
+            Value::If(_, t, f) => {
+                Self::answer_part_deps(t, out);
+                Self::answer_part_deps(f, out);
+            }
+            Value::Block(bl) if bl.name == "nullable_slot_read" => {
+                if let Some(Value::Set(owner, _)) = bl.operators.first().map(Value::unspan)
+                    && bl.result.depend().contains(owner)
+                {
+                    out.push(*owner);
+                }
+            }
+            Value::Block(bl) => {
+                let before = out.len();
+                for op in &bl.operators {
+                    match op.unspan() {
+                        Value::Set(_, value) => Self::answer_part_deps(value, out),
+                        other => Self::answer_part_deps(other, out),
+                    }
+                }
+                if out.len() > before {
+                    out.extend(bl.result.depend());
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(tail) = ops.last() {
+                    Self::answer_part_deps(tail, out);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -12242,6 +12396,9 @@ use a separate collection or add after the loop"
         let made = self.discard_slot.take();
         self.discard_slot = outer_discard;
         self.bind_moves_owned_join(code);
+        let first = matches!(code.unspan(), Value::Set(v, _)
+            if self.first_bind_at.get(&(self.context, *v)) == Some(&(at.line, at.pos)));
+        let part = self.rebound_to_answer_part(code, first);
         self.note_earlier_views(code);
         // `@FR-H-Move` — a `??` whose join borrows nothing makes its local an owner only when
         // it is that local's ONLY binding.  A local bound again (`x = mk(3); x = f() ?? d`,
@@ -12287,6 +12444,14 @@ use a separate collection or add after the loop"
         {
             self.vars.mark_user_named(*v);
             *code = v_block(vec![code.clone()], Type::Void, "discard");
+        }
+        if let Some(part) = part
+            && let Value::Set(v, rhs) = code.unspan()
+        {
+            *code = Value::Insert(vec![
+                v_set(part, (**rhs).clone()),
+                v_set(*v, Value::Var(part)),
+            ]);
         }
         tp
     }
@@ -12979,7 +13144,13 @@ use a separate collection or add after the loop"
                 _ => None,
             };
             let mut member_for_null = member_tp.clone();
-            let seeding = member_tp.as_ref().is_some_and(Self::seeds_lambda_hint);
+            // `@FR-T-Chk` — so does a collection member name what a `[…]` written to it builds.
+            let seeding = member_tp.as_ref().is_some_and(|m| {
+                Self::seeds_lambda_hint(m)
+                    || (crate::parser::vectors::is_keyed(m) || matches!(m.base(), Type::Vector(..)))
+                        && self.lexer.peek_token("[")
+                    || matches!(m.base(), Type::Tuple(_)) && self.lexer.peek_token("(")
+            });
             let saved_expected = if seeding {
                 let m = member_tp
                     .expect("seeding implies a member type")
@@ -13034,6 +13205,29 @@ use a separate collection or add after the loop"
                 // makes it hold null rather than whatever the eval stack had.
                 if matches!(rhs_tp, Type::Null) && !matches!(member.base(), Type::Null) {
                     self.convert(&mut rhs, &Type::Null, member);
+                }
+                // `@FR-T-Sub` — any other value meets the member's type as a store into a local
+                // or a field does: converted where it converts, refused where it does not.
+                // An integer of another width is equal to the member's type and is asked below,
+                // once: a second look refused the fallback of `t.0 = n ?? 0`.  So is the `?` of a
+                // value that may be absent, which the check above reported at the value.
+                else if !rhs_tp.is_unknown() && !member.is_unknown() {
+                    let have = match &rhs_tp {
+                        Type::Optional(inner) if !member.is_optional() => inner.as_ref().clone(),
+                        _ => rhs_tp.clone(),
+                    };
+                    if !have.is_equal(member)
+                        && !self.convert_store(
+                            &mut rhs,
+                            &have,
+                            member,
+                            "the tuple element",
+                            Some(&rhs_at),
+                        )
+                    {
+                        self.validate_convert("assignment", &have, member, &rhs_at);
+                    }
+                    self.implicit_checked_narrow(&mut rhs, &rhs_tp, member);
                 }
             }
             // `@FR-F-ParamTuple` — a by-value tuple PARAMETER carrying text is promoted to an owned
@@ -13104,6 +13298,7 @@ use a separate collection or add after the loop"
                 rhs = Value::Var(*w);
             }
             self.hold_unowned_members(&mut rhs, &rhs_tp, !lhs.chain.is_empty());
+            self.member_names_its_list(&lhs, &rhs, &rhs_tp);
             let write = build_nested_tuple_assign(code, &lhs, rhs);
             let mut ops: Vec<Value> = member_snapshot.into_iter().collect();
             ops.extend(fill);
@@ -13659,6 +13854,11 @@ use a separate collection or add after the loop"
                     } else {
                         Value::Insert(vec![seed, assign])
                     };
+                }
+                if op == "+="
+                    && let Some(home) = self.absent_list_home(&to, &f_type, code)
+                {
+                    f2_setup.push(home);
                 }
                 // @PLN102 F2 — run the once-evaluated place binding before the compound.
                 if !f2_setup.is_empty() {
@@ -15689,6 +15889,14 @@ use a separate collection or add after the loop"
                 let rec_tp = Value::Int(self.append_elem_tp(&elm_tp));
                 ops.push(self.cl("OpAppendVector", &[Value::Var(v_nr), view, rec_tp]));
                 Value::Insert(ops)
+            }
+            // A list that may be absent is copied where it is there, and stays absent where not.
+            Type::Optional(inner) if matches!(**inner, Type::Vector(..)) => {
+                let mut read = view;
+                if let Some(owned) = self.tuple_member_bound_copy(&mut read, elem) {
+                    self.change_var_type(v_nr, &owned);
+                }
+                Value::Set(v_nr, Box::new(read))
             }
             _ => self.materialize_nested_tuple(v_nr, tmp, elem, view),
         }

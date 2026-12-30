@@ -30,6 +30,9 @@
 // Both-arms-agree are the controls and must stay green: two fresh arms are genuinely
 // owned (freeing is correct — a fix that simply stopped freeing would leak here), and
 // two views of one base were never in doubt.
+// @ARMED: default
+// @ARMED: LOFT_POISON=1
+// @ARMED: LOFT_STRICT_STORES=1
 
 struct I978Item {
   name:  text,

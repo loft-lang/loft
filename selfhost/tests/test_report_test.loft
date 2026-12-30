@@ -1,0 +1,97 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What `loft --tests` says of the files it ran (@I69), on both backends: a file that does not parse is
+// told with its error, a failed test by what stopped it, a test that is expected to fail is run, and a run
+// over several directories ends with a line for each.
+//
+// CHANNEL: the output and the exit code of the command.
+// @ARGS: --lib lib/process/src
+use process;
+
+struct Said { out: text, code: integer }
+
+// The loft `LOFT_SELFHOST_LOFT` names, else the one beside this program.
+fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// Run the tests of the files of `names`, each holding the text of `texts` beside it.
+fn tests_of(names: vector<text>, texts: vector<text>, native: boolean) -> Said {
+  d = "{temp_dir() ?? "."}/loft-test-report-{now()}-{ticks()}";
+  for n in names {
+    parts = n.split('/');
+    _ = parts.remove(len(parts) - 1);
+    assert(mkdir_all("{d}/{parts.join("/")}").ok(), d);
+    _ = file("{d}/{n}").write(texts[n#index]!);
+  }
+  half = if native { "--native" } else { "--interpret" };
+  c: process::Command = "{process::path(beside())} {process::flag("--tests")} {process::flag(half)} {process::path(d)}";
+  r = c.run(timeout: 300000);
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+  Said { out: "{r.stdout}{r.stderr}".replace("{d}/", ""), code: r.code }
+}
+
+const GOOD = "#test\nfn fine() {{ assert(1 + 1 == 2, \"sum\"); }}\n";
+
+// @falsified-at: b026b4078 — loft in loft said `stopped: … does not parse` and no error, and ended with 1.
+#test
+fn test_a_file_that_does_not_parse_is_told_with_its_error() {
+  for native in [false, true] {
+    s = tests_of(["one/a.loft", "one/b.loft"], [GOOD, "fn main() {{ x = ; }}\n"], native);
+    assert(s.code == 3, "{native}: {s}");
+    assert(s.out.contains("Expected a value after `=`") && s.out.contains("b.loft:1:"), "{native}: {s}");
+    assert(s.out.contains("one/b.loft  (parse errors)") && s.out.contains("1 failed; 1 passed; 2 total"), "{native}: {s}");
+  }
+}
+
+// @falsified-at: b026b4078 — loft in loft skipped such a test in a native run, and its count with it.
+#test
+fn test_an_expected_failure_is_run() {
+  met = "// @EXPECT_FAIL: boom\n#test\nfn stops() {{ panic(\"boom\"); }}\n";
+  other = "// @EXPECT_FAIL: boom\n#test\nfn stops() {{ panic(\"crash\"); }}\n";
+  never = "// @EXPECT_FAIL: boom\n#test\nfn stops() {{ println(\"on\"); }}\n";
+  program = "// @EXPECT_FAIL: boom\nfn main() {{ panic(\"boom\"); }}\n";
+  for native in [false, true] {
+    s = tests_of(["one/a.loft", "one/b.loft"], [met, program], native);
+    assert(s.code == 0 && s.out.contains("2 passed; 2 files"), "{native}: {s}");
+    for t in [other, never] {
+      f = tests_of(["one/a.loft"], [t], native);
+      assert(f.code == 1 && f.out.contains("1 failed; 0 passed"), "{native}: {f}");
+    }
+  }
+}
+
+// @falsified-at: b026b4078 — loft in loft said `exit 1` in a native run.
+#test
+fn test_a_failed_test_is_told_by_what_stopped_it() {
+  for native in [false, true] {
+    s = tests_of(["one/a.loft"], ["#test\nfn off() {{ assert(1 + 1 == 3, \"not three\"); }}\n"], native);
+    assert(s.code == 1 && s.out.contains("a.loft::off  —  assertion failed: not three"), "{native}: {s}");
+  }
+}
+
+// @falsified-at: b026b4078 — loft in loft gave the total alone.
+#test
+fn test_each_directory_has_its_line() {
+  for native in [false, true] {
+    s = tests_of(["one/a.loft", "two/a.loft", "two/b.loft"], [GOOD, GOOD, "#test\nfn off() {{ assert(false, \"no\"); }}\n"], native);
+    assert(s.code == 1 && s.out.contains("one: 1 passed\n") && s.out.contains("two: 1 failed, 1 passed\n"), "{native}: {s}");
+  }
+}
+
+// @falsified-at: b026b4078 — loft in loft folded the constant into the test and called `two` never entered.
+#test
+fn test_a_function_that_only_answers_a_constant_counts_as_entered() {
+  s = tests_of(
+    ["pk/loft.toml", "pk/src/pk.loft", "pk/tests/t.loft"],
+    ["[package]\nname = \"pk\"\nversion = \"0.1.0\"\n\n[library]\nentry = \"src/pk.loft\"\n", "pub fn two() -> integer {{ 2 }}\npub fn three() -> integer {{ 3 }}\n", "use pk;\n#test\nfn t() {{ assert(pk::two() == 2, \"two\"); }}\n"],
+    false
+  );
+  assert(s.out.contains("1 of 2 functions were never entered") && s.out.contains("three") && !s.out.contains("  two"), "{s}");
+}

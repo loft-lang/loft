@@ -1,0 +1,121 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I75 — `loft introspect --show-resolution` and `--why <name>`: which names each source of a program can see and
+// where they come from (DEBUG_INTROSPECT.md § `--show-resolution`).  It is read from the table of names itself, not
+// from the `use` lines, so that a name an import should have bound and did not is missing here too.
+
+use el;
+
+struct Alias { into: integer, from: integer, nr: integer, name: text }
+
+struct Seen { source: integer, name: text, nr: integer }
+
+fn table(e: el::El) -> vector<Seen> {
+  out: vector<Seen> = [];
+  for n in e.names {
+    tab = n.key.find("\t") ?? continue;
+    out += [Seen { source: n.key[0..tab] as integer? ?? 0, name: n.key[tab + 1..], nr: n.nr }];
+  }
+  out
+}
+
+fn own_source(e: el::El, s: const Seen) -> integer {
+  if s.nr < 0 || s.nr >= len(e.b.data.definitions) { return s.source; }
+  e.b.data.definitions[s.nr]!.source
+}
+
+fn quoted(t: text) -> text { "\"{t.replace("\\", "\\\\").replace("\"", "\\\"")}\"" }
+
+fn before(a: const Alias, b: const Alias) -> boolean {
+  if a.into != b.into { return a.into < b.into; }
+  if a.name != b.name { return a.name < b.name; }
+  a.from < b.from
+}
+
+fn in_order(list: vector<Alias>) -> vector<Alias> {
+  out: vector<Alias> = [];
+  for a in list {
+    at = len(out);
+    for o in out { if before(a, o) { at = o#index; break; } }
+    out.insert(at, a);
+  }
+  out
+}
+
+fn counted(n: integer, width: integer) -> text { "{n:<{width}}" }
+
+/// The section for the program `e` read; narrowed to `why` when that names something.
+pub fn shown(e: el::El, why: text) -> text {
+  names = table(e);
+  std_file = "";
+  files: vector<text> = [];
+  defined: vector<integer> = [];
+  for d in e.b.data.definitions {
+    for _ in len(files)..d.source + 1 { files += [""]; defined += [0]; }
+    defined[d.source] = defined[d.source]! + 1;
+    if files[d.source]! == "" { files[d.source] = d.position.file; }
+  }
+  if len(files) > 0 { std_file = files[0]!; }
+  dirs = [for d in e.lib_dirs { quoted(d) }];
+  out = "context: stdlib={quoted(std_file.dir())}  lib_dirs=[{dirs.join(", ")}]\n";
+  if why != "" { return out + reason(e, names, why); }
+  visible = [for _ in files { 0 }];
+  aliases: vector<Alias> = [];
+  for s in names {
+    for _ in len(visible)..s.source + 1 { visible += [0]; files += [""]; defined += [0]; }
+    visible[s.source] = visible[s.source]! + 1;
+    from = own_source(e, s);
+    if from != s.source { aliases += [Alias { into: s.source, from: from, nr: s.nr, name: s.name }]; }
+  }
+  out += "sources:\n";
+  for f in files {
+    nr = f#index;
+    if defined[nr]! == 0 && visible[nr]! == 0 { continue; }
+    lib = if nr == 0 { "std" } else { "" };
+    for u in e.use_names { if u.source == nr { lib = u.name; break; } }
+    called = if lib == "" { if f == "" { "<unknown>" } else { f } } else if f == "" { lib } else { "{lib} ({f})" };
+    out += "  {counted(nr, 4)} defined {counted(defined[nr]!, 6)} visible {counted(visible[nr]!, 6)} {called}\n";
+  }
+  if len(aliases) == 0 {
+    return out + "aliases: none — no name is reachable from a source other than its own (a program with a `use` should have some; an empty list here means the rebuild could not reproduce its derived state)\n";
+  }
+  out += "aliases ({len(aliases)} import binding{if len(aliases) == 1 { "" } else { "s" }}):\n";
+  for a in in_order(aliases) {
+    out += "  src {counted(a.into, 4)} <- src {counted(a.from, 4)} #{counted(a.nr, 6)} {a.name}\n";
+  }
+  out
+}
+
+// Where `name` lives and who can reach it.  One nothing sees is told so: why a call of it finds nothing.
+fn reason(e: el::El, names: const vector<Seen>, name: text) -> text {
+  nr = -1;
+  home = 0;
+  own: vector<integer> = [];
+  other: vector<integer> = [];
+  // (A function is kept under its name with `n_` before it.)
+  for k in [name, "n_{name}"] {
+    for s in names {
+      if s.name != k { continue; }
+      if own_source(e, s) == s.source {
+        if len(own) == 0 { nr = s.nr; home = s.source; }
+        own += [s.source];
+      } else {
+        if nr < 0 { nr = s.nr; home = own_source(e, s); }
+        other += [s.source];
+      }
+    }
+  }
+  if nr < 0 { return "`{name}` is not defined in any source, and no source can reach it\n"; }
+  out = "`{name}` is #{nr}, defined in source {home}\n";
+  all = own + other;
+  all.sort();
+  last = -1;
+  for src in all {
+    if src == last { continue; }
+    last = src;
+    out += "  visible in source {src} ({if own.contains(src) { "its own" } else { "import alias" }})\n";
+  }
+  out
+}

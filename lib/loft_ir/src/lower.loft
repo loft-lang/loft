@@ -1584,7 +1584,7 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
     raw = literal(l, args[2]!);
     tp = raw & 16383;
     flags = (if raw & 32768 != 0 { 1 } else { 0 })
-      + (if types::holds_no_stored_refs(b.types, tp) { 2 } else { 0 })
+      + (if types::swap_safe(b.types, tp) { 2 } else { 0 })
       + (if raw & 16384 != 0 { 4 } else { 0 });
     emit(l, CopyRecord, KRef, tp, flags);
   } else if name == "OpLengthVector" {
@@ -1593,10 +1593,6 @@ fn store_call(l: Lowering, b: ir::Bundle, name: text, args: vector<ir::Node>) ->
   } else if name == "OpEqContent" || name == "OpNeContent" {
     // Two values equal by content (`eq.loft`, `Stores::eq_content`): `a` the type, `b` 1 for `!=`.
     tp = literal(l, args[2]!);
-    if eq::holds_unwalked(b.types, tp, []) {
-      refuse(l, "an equality of a type holding a collection the interpreter does not walk yet: {b.types[tp]?.name ?? "?"}");
-      return true;
-    }
     value(l, b, args[0]!, KRef);
     value(l, b, args[1]!, KRef);
     emit(l, EqContent, KInt, tp, if name == "OpNeContent" { 1 } else { 0 });
@@ -3156,7 +3152,7 @@ fn init_ref(l: Lowering, slot: integer) {
 fn copy_operand(b: ir::Bundle, raw: integer) -> integer {
   tp = raw & 16383;
   tp + 65536 * ((if raw & 32768 != 0 { 1 } else { 0 })
-    + (if types::holds_no_stored_refs(b.types, tp) { 2 } else { 0 })
+    + (if types::swap_safe(b.types, tp) { 2 } else { 0 })
     + (if raw & 16384 != 0 { 4 } else { 0 }))
 }
 

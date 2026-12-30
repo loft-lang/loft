@@ -1324,8 +1324,8 @@ fn disturb_then_uses(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node, stmt_
   held = captures_before(w);
   early = callee_argument_uses(w, cache, b, stmt);
   if len(early) > 0 {
-    disturb_inline_id(w, b, stmt, stmt_id);
     shake_written_inline(w, cache, b, stmt);
+    disturb_inline_id(w, b, stmt, stmt_id);
     established(w, b, stmt);
     null_released(w, b, stmt);
     released_by_place(w, b, stmt);
@@ -2156,10 +2156,11 @@ fn disturb_inline_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
   }
 }
 
-// disturb / disturb_parts — every disturbance anywhere in `stmt`.
+// disturb / disturb_parts — every disturbance anywhere in `stmt`.  What it writes back is judged first: a write into a
+// nullable member clears that member in the same statement, which would end the view it is written back from.
 fn disturb_id(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
-  disturb_inline_id(w, b, stmt, stmt_id);
   shake_written_inline(w, cache, b, stmt);
+  disturb_inline_id(w, b, stmt, stmt_id);
   established(w, b, stmt);
   null_released(w, b, stmt);
   released_by_place(w, b, stmt);

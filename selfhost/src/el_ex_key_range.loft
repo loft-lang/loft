@@ -164,6 +164,10 @@ pub fn key_whole(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
   if !(ct is TySorted || ct is TyIndex) {
     return null;
   }
+  // (The walk reads the local: a call's held answer is counted where it is made.)
+  if e.p.nodes[n] is SName {
+    el_vars::in_use(vars, cv, true);
+  }
   el_d = el_types::keyed_elem(ct);
   elem = el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, el_types::deps(ct) + [cv]);
   if e.first_pass {
@@ -314,6 +318,7 @@ pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = fals
   if cv < 0 && froot < 0 {
     return null;
   }
+  if cv >= 0 { el_vars::in_use(vars, cv, true); }
   fie = if froot >= 0 { match e.p.nodes[n] { SIndex { e: fie0 } => fie0 ?? -1, _ => -1 } } else { -1 };
   cx = key_range_coll(e, vars, cv, froot, fie);
   coll = cx.code;

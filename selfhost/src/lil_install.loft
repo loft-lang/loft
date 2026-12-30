@@ -12,6 +12,7 @@ use lil_lock;
 use lil_manifest;
 use lil_advisory;
 use lil_registry_cache;
+use loft_version;
 use lil_trigger_map;
 use lil_install_shim;
 
@@ -47,11 +48,7 @@ pub struct Report {
   pub problem: text,
 }
 
-// A version of the month alone does not say which of its days this loft has: no package is kept from it
-// for a floor inside the month.
-pub fn running_version(own: text) -> text {
-  if own.ends_with(".0") { "{own[0..size(own) - 2]}.99999999" } else { own }
-}
+pub fn running_version(own: text) -> text { loft_version::with_day(own) }
 
 // Is the day of `running` (as `running_version` gives it) not known?
 pub fn day_unknown(running: text) -> boolean { running.ends_with(".99999999") }
@@ -154,6 +151,22 @@ pub fn load_feed(o: const Options) -> Feed {
   out.problem = lil_advisory::feed_problem(out.feed);
   out.there = out.problem == "";
   out
+}
+
+// @C167 — the advisories brought up to date for a build that ships: what leaves this machine is held
+// against what is known now, where any other build reads the copy here.  The registry is asked only for a
+// copy that is old or absent, on a machine that has a package of it, once an hour (a registry without a
+// feed leaves no copy to be fresh) and not offline.  A failure leaves the copy as it was.
+pub fn refresh_feed(o: const Options) {
+  dir = lil_registry_cache::cache_in(o.home);
+  doc = lil_registry_cache::feed_document(o.url);
+  asked = "{dir}/advisories.asked";
+  lately = exists(asked) && lil_registry_cache::now_seconds() - mtime(asked) <= 3600;
+  if o.offline || lately || !lil_registry_cache::older_than("{dir}/{doc.file}", doc.fresh_for) || len(lil_registry_cache::installed_in(dir)) == 0 {
+    return;
+  }
+  _ = lil_registry_cache::replace_file(asked, []);
+  _ = load_feed(o);
 }
 
 fn directory_of(path: text) -> text {

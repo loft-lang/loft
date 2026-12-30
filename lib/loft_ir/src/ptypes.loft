@@ -129,11 +129,13 @@ pub fn child_rec_is_value(ts: vector<ir::DbType>, c: integer) -> boolean {
 // The record type a stored `reference<T>` field names, when the parse can build it
 // (`reference_target`); null for any other field.
 fn reference_target(ts: vector<ir::DbType>, f: ir::DbField) -> integer? {
-  is_ref = match ts[f.content]?.parts[0] {
+  if f.content < 0 || f.content >= len(ts) || len(ts[f.content].parts) == 0 { return null; }
+  if f.target < 0 || f.target >= len(ts) || len(ts[f.target].parts) == 0 { return null; }
+  is_ref = match ts[f.content].parts[0] {
     PtDbRef => true,
     _ => false,
   };
-  is_record = match ts[f.target]?.parts[0] {
+  is_record = match ts[f.target].parts[0] {
     PtStruct { fields: _ } => true,
     PtEnumValue { value: _, fields: _ } => true,
     _ => false,

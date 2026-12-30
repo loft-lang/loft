@@ -161,3 +161,100 @@ fn test_a_source_that_does_not_compile_has_no_surface() {
   assert(s.code == 2 && s.out.contains("did not parse cleanly"), s.out);
   assert(loft(["none.loft"]).code == 2 && loft([]).code == 2, "nor has one that is not there");
 }
+
+const GENERIC = `
+pub struct Grid<T> {{ pub cells: vector<T>, pub w: integer }}
+pub fn grid<T>(cells: vector<T>, w: integer) -> Grid<T> {{ Grid {{ cells: cells, w: w }} }}
+pub fn at<T>(self: Grid<T>, i: integer) -> T? {{ self.cells[i] }}
+pub enum Slot<T> {{ Full {{ pub v: T }}, Hole }}
+pub fn fulls(v: vector<Slot<integer>>) -> integer {{ len(v) }}
+pub struct Pair<K, V> {{ pub k: K, pub v: V }}
+pub fn swap<K, V>(self: Pair<K, V>) -> Pair<V, K> {{ Pair {{ k: self.v, v: self.k }} }}
+`;
+
+// A template is listed, and not what is made of it, nor what the compiler makes for a vector of it.
+fn test_a_generic_library_lists_what_it_wrote() {
+  want = [
+    "Grid.at · method · public · (self: Grid<T>, i: integer) -> T?",
+    "Grid<T> · struct · public · {{ pub cells: vector<T>, pub w: integer }}",
+    "Pair.swap · method · public · (self: Pair<K, V>) -> Pair<V, K>",
+    "Pair<K, V> · struct · public · {{ pub k: K, pub v: V }}",
+    "Slot<T> · enum · public · {{ Full {{ pub v: T }}, Hole }}",
+    "fulls · fn · public · (v: vector<Slot<integer>>) -> integer",
+    "grid · fn · public · (cells: vector<T>, w: integer) -> Grid<T>",
+  ];
+  got = surface(GENERIC);
+  assert(got == "{want.join("\n")}\n", got);
+  got = surface("pub struct Mine {{ pub n: integer }}\npub fn total(v: vector<Mine>) -> integer {{ len(v) }}\n");
+  assert(got.split('\n').len() == 3 && got.contains("Mine · struct") && got.contains("total · fn"), got);
+  kept = "{temp_dir() ?? "."}/loft-baseline-{now()}-{ticks()}";
+  _ = file(kept).write(over([GENERIC], ["--emit-baseline"]).out);
+  same = over([GENERIC], ["--check", kept]);
+  assert(same.code == 0, same.out);
+  assert(over([GENERIC.replace("Grid<T> {{ pub", "Grid<T, U> {{ pub u: U, pub")], ["--check", kept]).code != 0, "a second type variable");
+  _ = delete(kept);
+}
+
+// The name an overload set is called by is a member; the one `both` gives beside the method is none, so that
+// writing `self` for it is no break.
+fn test_a_name_is_listed_where_a_user_can_write_it() {
+  got = surface("pub fn pick(a: integer, b: integer) -> integer {{ a }}\npub fn pick(s: text, b: integer) -> text {{ s }}\n");
+  assert(got.starts_with("pick · fn") || got.contains("\npick · fn"), got);
+  s = diff("pub fn f(both: text, p: text) -> boolean {{ len(both) > len(p) }}\n", "pub fn f(self: text, p: text) -> boolean {{ len(self) > len(p) }}\n");
+  assert(s.out.contains("API: drop-in"), s.out);
+  m = "pub struct S {{ pub n: integer }}\npub fn m(self: S, a: integer) -> integer {{ a }}\n";
+  assert(diff(m, m.replace("a: integer)", "a: integer, b: boolean = false)")).code == 0, "a method's default at the end");
+}
+
+const THING = "pub struct Thing {{ pub a: integer, pub b: text }}\npub fn make(a: integer) -> Thing {{ Thing {{ a: a, b: \"x\" }} }}\npub fn doubled(self: const Thing) -> integer {{ self.a * 2 }}\n";
+const OTHER = "pub fn other() -> integer {{ 7 }}\n";
+
+// The difference between two trees of files, seen from `entry` in each.
+fn between(old: vector<(text, text)>, new: vector<(text, text)>, entry: text) -> Said {
+  d = "{temp_dir() ?? "."}/loft-surface-{now()}-{ticks()}";
+  for tree in [("old", old), ("new", new)] {
+    for (name, body) in tree.1 {
+      at = "{d}/{tree.0}/{name}";
+      _ = mkdir_all(at.dir());
+      _ = file(at).write(body);
+    }
+  }
+  said = loft(["--diff", "{d}/old/{entry}", "{d}/new/{entry}"]);
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+  said
+}
+
+// What `pub use` hands on is the library's own (`@C98`): names moved to another file are no break, and what
+// goes from that file is one.
+// @falsified-at: 47ce70281 — loft in loft kept no `use` of a program, so each name handed on was `removed`; and
+// on both halves a library that only hands on had no surface at all, so its breaks were `drop-in` (loft#3483).
+fn test_what_is_handed_on_is_in_the_surface() {
+  old = [("front.loft", "{THING}{OTHER}")];
+  for front in ["pub use base::*;\n", "pub use base::Thing;\npub use base::make;\n", "pub use mid::*;\n"] {
+    s = between(old, [("base.loft", THING), ("mid.loft", "pub use base::*;\n"), ("front.loft", "{front}{OTHER}")], "front.loft");
+    assert(s.code == 0 && s.out.contains("Layout: stable"), "{front}: {s.out}");
+  }
+  s = between(old, [("base.loft", THING), ("front.loft", "use base::*;\n{OTHER}")], "front.loft");
+  assert(s.code == 1 && s.out.contains("removed struct `Thing`") && s.out.contains("removed fn `make`"), s.out);
+  s = between(old, [("base.loft", THING), ("front.loft", "pub use base::Thing as Item;\npub use base::make;\n{OTHER}")], "front.loft");
+  assert(s.code == 1 && s.out.contains("removed struct `Thing`") && !s.out.contains("removed fn `make`"), s.out);
+  whole = ("front.loft", "pub use base::*;\n");
+  s = between([("base.loft", THING), whole], [("base.loft", "pub struct Thing {{ pub a: integer }}\n"), whole], "front.loft");
+  assert(s.code == 1 && s.out.contains("changed struct `Thing`") && s.out.contains("removed fn `make`"), s.out);
+}
+
+// A record of another package that is handed on is in the layout too.
+fn test_a_record_handed_on_from_another_package_is_in_the_layout() {
+  tree = fn(base: text) -> vector<(text, text)> {
+    [
+      ("base/loft.toml", "[package]\nname = \"base\"\nversion = \"0.1.0\"\n"),
+      ("base/src/base.loft", base),
+      ("front/loft.toml", "[package]\nname = \"front\"\nversion = \"0.1.0\"\n\n[dependencies]\nbase = {{ path = \"../base\" }}\n"),
+      ("front/src/front.loft", "pub use base::*;\n{OTHER}")
+    ]
+  };
+  wide = THING.replace("pub b: text", "pub b: text, pub c: float").replace("b: \"x\"", "b: \"x\", c: 1.0");
+  s = between(tree(THING), tree(wide), "front/src/front.loft");
+  assert(s.code == 1 && s.out.contains("Layout: CHANGED") && s.out.contains("Thing"), s.out);
+}

@@ -50,7 +50,7 @@
 /* A table header field written — the slot width and entry kind (`LOFT_H_STRIDE_FLD`), the seed,
  * or the arena's entry directory — and the store given a new table generation
  * (`@FR-R-TableHandle`): a handle resolved before sees the change at its next use.  The only
- * writer of those fields (tests/table_handle.rs scans for another). */
+ * writer of those fields (selfhost/tests/repository_test.loft scans for another). */
 static void loft_h_set_header(loft_cx *cx, loft_store_t *s, uint32_t claim, uint32_t field, uint32_t v) {
     loft_set_u32(cx, s, claim, field, v);
     loft_h_reshaped(cx, s);
@@ -1423,7 +1423,7 @@ static int loft_h_inline_densify(loft_cx *cx, loft_store_t *s, uint32_t claim) {
     loft_set_u32(cx, s, claim, LOFT_H_INLINE_LEN_FLD, n);
     loft_set_u32(cx, s, claim, LOFT_AR_FREE_FLD, 0);
     loft_set_u32(cx, s, claim, LOFT_AR_NEXT_FLD, n + 1);
-    loft_set_u32(cx, s, claim, LOFT_H_STRIDE_FLD, flags | LOFT_H_DENSE);
+    loft_h_set_header(cx, s, claim, LOFT_H_STRIDE_FLD, flags | LOFT_H_DENSE);
     free(bytes);
     free(live);
     return 1;

@@ -71,7 +71,7 @@ fn check_ngrams_text(ng: text) {
 
 #test
 fn test_port_profiler_census_bytes_ngrams_and_net_in_process() {
-  dir = "{temp_dir() ?? "."}/loft_prof_inproc_{now()}_{ticks()}";
+  dir = "{(temp_dir() ?? ".").replace("\\", "/")}/loft_prof_inproc_{now()}_{ticks()}";
   assert(mkdir_all(dir).ok(), dir);
   pfile = "{dir}/p.loft";
   ifile = "{dir}/p.store";
@@ -111,8 +111,8 @@ fn test_port_profiler_census_bytes_ngrams_and_net_in_process() {
   s.free_state();
   assert(ok, "lil_profile::run failed: {s.fault}");
 
-  census = file(cfile).content() ?? "no census";
-  ng = file(nfile).content() ?? "no ngrams";
+  census = (file(cfile).content() ?? "no census").replace("\r\n", "\n");
+  ng = (file(nfile).content() ?? "no ngrams").replace("\r\n", "\n");
   _ = delete(pfile);
   _ = delete(ifile);
   _ = delete(rfile);
@@ -153,4 +153,53 @@ fn test_port_profiler_census_bytes_ngrams_and_net_in_process() {
   assert(total_reloc > 0, "vector growth records relocated bytes: {census}");
   assert(total_text >= 22, "struct text writes record text bytes: total_text={total_text}\n{census}");
   check_ngrams_text(ng);
+}
+
+#test
+fn test_port_profiler_periodic_flush_and_relative_output_path() {
+  dir = "{(temp_dir() ?? ".").replace("\\", "/")}/loft_prof_every_{now()}_{ticks()}";
+  assert(mkdir_all(dir).ok(), dir);
+  pfile = "{dir}/p.loft";
+  ifile = "{dir}/p.store";
+  rfile = "{dir}/p.run";
+  prog = "fn spin() -> integer {{\n  till = ticks() + 1150000;\n  n = 0;\n  #ends \"wall clock reaches till\"\n  while ticks() < till {{ n += 1; }}\n  n\n}}\nfn main() {{\n  assert(spin() > 0);\n}}\n";
+  assert(file(pfile).write(prog).ok(), pfile);
+  bin = loft_bin();
+  cmd_i: process::Command = "{process::path(bin)} --emit-image {process::path(ifile)} {process::path(pfile)}";
+  ri = cmd_i.run(timeout: 60000);
+  assert(ri.ok, "emit-image failed: {ri.stderr}");
+  cmd_r: process::Command = "{process::path(bin)} --emit-run-image {process::path(rfile)} {process::path(pfile)}";
+  rr = cmd_r.run(timeout: 60000);
+  assert(rr.ok, "emit-run-image failed: {rr.stderr}");
+  b = load::load(ifile)!;
+  img = load::load_run(rfile)!;
+  s = state::new_state(img, 1 << 16);
+  fill_run::install_overrides(b, s);
+
+  here_dir = crt::real_path(".").replace("\\", "/");
+  rel_name = "loft_rel_census_{now()}_{ticks()}.tsv";
+  rel_full = "{here_dir}/{rel_name}";
+  was_pwd = env_variable("PWD");
+  crt::set_env("PWD", "/c/msys_nonexistent_dir_for_profile_test");
+  crt::set_env("LOFT_OP_CENSUS", rel_name);
+  crt::set_env("LOFT_PROFILE", "1");
+  crt::set_env("LOFT_PROFILE_EVERY", "1");
+  tot = lil_profile::totals();
+  ok = lil_profile::run(b, img, s, img.main, tot, false);
+  crt::unset_env("LOFT_OP_CENSUS");
+  crt::unset_env("LOFT_PROFILE");
+  crt::unset_env("LOFT_PROFILE_EVERY");
+  if was_pwd == null { crt::unset_env("PWD"); } else { crt::set_env("PWD", was_pwd!); }
+  s.free_state();
+
+  wrote = (file(rel_full).content() ?? "").replace("\r\n", "\n");
+  _ = delete(rel_full);
+  _ = delete(pfile);
+  _ = delete(ifile);
+  _ = delete(rfile);
+  _ = rmdir(dir);
+  assert(ok, "lil_profile::run periodic flush failed: {s.fault}");
+  assert(tot.samples > 0, "periodic profiler recorded CPU samples");
+  has(wrote, "# bytes: counted\n");
+  has(wrote, "n_spin");
 }

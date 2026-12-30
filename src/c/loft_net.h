@@ -184,6 +184,79 @@ static long loft_net_range(loft_cx *cx, const char *url, uint64_t off, uint8_t *
 #endif
 }
 
+/* Ranges of one URL, `want` bytes of each into its `buf`: asked for side by side, so that over a link
+ * they cost about what one costs (loft#782).  Each worker has a context of its own and reaches no store.
+ * A range that fails reads as zeros.  The answer is how many round trips it took. */
+#ifdef LOFT_NET_TOGETHER
+#define LOFT_NET_SIDE 64 /* at most this many at a time */
+#if !defined(_WIN32)
+#include <pthread.h>
+#endif
+static void loft_cx_end(loft_cx *cx);
+typedef struct { loft_cx cx; const char *url; loft_net_part part; } loft_net_job;
+
+static void loft_net_job_run(loft_cx *cx, loft_net_job *j) {
+    char err[1100];
+    if (loft_net_range(cx, j->url, j->part.off, j->part.buf, j->part.want, err, sizeof err) < 0)
+        memset(j->part.buf, 0, j->part.want);
+}
+#if defined(_WIN32)
+static DWORD WINAPI loft_net_worker(LPVOID arg) {
+    loft_net_job_run(&((loft_net_job *) arg)->cx, (loft_net_job *) arg);
+    return 0;
+}
+#else
+static void *loft_net_worker(void *arg) {
+    loft_net_job_run(&((loft_net_job *) arg)->cx, (loft_net_job *) arg);
+    return 0;
+}
+#endif
+
+static uint64_t loft_net_parts(loft_cx *cx, const char *url, loft_net_part *part, uint64_t n) {
+    uint64_t trips = 0;
+    for (uint64_t from = 0; from < n; from += LOFT_NET_SIDE, trips++) {
+        uint64_t many = n - from < LOFT_NET_SIDE ? n - from : LOFT_NET_SIDE;
+        /* The last of them is this thread's own. */
+        loft_net_job *job = (loft_net_job *) malloc((size_t) many * sizeof *job);
+#if defined(_WIN32)
+        HANDLE id[LOFT_NET_SIDE];
+#else
+        pthread_t id[LOFT_NET_SIDE];
+#endif
+        int on[LOFT_NET_SIDE];
+        if (!job) { fputs("loft: out of memory\n", stderr); abort(); }
+        for (uint64_t i = 0; i < many; i++) {
+            loft_cx_fresh(&job[i].cx);
+            job[i].url = url;
+            job[i].part = part[from + i];
+            on[i] = 0;
+            if (i + 1 < many) {
+#if defined(_WIN32)
+                id[i] = CreateThread(0, 0, loft_net_worker, &job[i], 0, 0);
+                on[i] = id[i] != 0;
+#else
+                on[i] = pthread_create(&id[i], 0, loft_net_worker, &job[i]) == 0;
+#endif
+            }
+        }
+        for (uint64_t i = many; i-- > 0;) if (!on[i]) loft_net_job_run(cx, &job[i]);
+        for (uint64_t i = 0; i < many; i++) {
+            if (on[i]) {
+#if defined(_WIN32)
+                WaitForSingleObject(id[i], INFINITE);
+                CloseHandle(id[i]);
+#else
+                pthread_join(id[i], 0);
+#endif
+            }
+            loft_cx_end(&job[i].cx);
+        }
+        free(job);
+    }
+    return trips;
+}
+#endif
+
 /* `net::fetch_size`: the byte length of `url` by a `Range: bytes=0-0` probe — the total of its
  * `Content-Range`, else its `Content-Length`; 1, else 0 with `err` saying why.  The body is not
  * read, so a server that ignores the range does not send the file for nothing. */

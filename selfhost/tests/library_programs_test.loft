@@ -1,0 +1,144 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARGS: --lib lib/process/src
+//
+// @F16 — the programs of several files beside `tests/lib`, each run by the loft this test runs on: what is
+// imported, by which name and from which of two libraries, what a file sees of one that is still being read,
+// and what a mistake in it is told.  `said/library_programs.txt` holds each program, its exit code, and what
+// it says; a line of a diagnostic is held by its level, its code, its words and its place, without the
+// directory.
+// @falsified-at: 259ada3a6 — loft in loft said nothing of a library beside the program, took the type of the
+//   first of two libraries, and named the end of the file, or no place, for a wrong import.
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// `tests/lib`, from the directory this test runs in or one above it.
+fn programs() -> text {
+  at = ".";
+  for _ in 0..6 {
+    if exists("{at}/tests/lib/importlib.loft") { return "{at}/tests/lib"; }
+    at = "{at}/..";
+  }
+  ""
+}
+
+// `word` without the directory of a file it names, and without the line and column behind that file.
+fn bare(word: text) -> text {
+  cut = word.rfind("/") ?? -1;
+  if cut < 0 { return word; }
+  name = word[cut + 1..size(word)];
+  end = name.find(".loft:") ?? -1;
+  if end < 0 { name } else { name[0..end + 5] }
+}
+
+// A line as it is held: its words, and for a diagnostic the file and the line it is said at.
+fn held(line: text) -> text {
+  at = line.rfind(" at ") ?? -1;
+  place = "";
+  said = line;
+  if at > 0 && line[at..size(line)].contains(".loft:") {
+    parts = line[at + 4..size(line)].split(':');
+    if len(parts) >= 3 {
+      place = " at {bare(parts[0]!)}:{parts[1]!}";
+      said = line[0..at];
+    }
+  }
+  "{[for w in said.split(' ') { bare(w) }].join(" ")}{place}"
+}
+
+fn told(program: text, how: text) -> text {
+  at = programs();
+  c: process::Command = "env LOFT_ERRORS=compact {process::path(beside())} {process::flag(how)} {process::flag("--lib")} {process::path(at)} {process::path("{at}/{program}")}";
+  r = c.run(timeout: 60000);
+  out = "exit {r.code}\n";
+  for l in "{r.stdout}\n{r.stderr}".split('\n') {
+    line = held(l);
+    if line.trim() != "" && !out.contains("{line}\n") { out += "{line}\n"; }
+  }
+  out
+}
+
+fn test_every_program_says_what_is_held_of_it() {
+  if !exists("/bin/sh") { return; }
+  assert(programs() != "", "tests/lib is found");
+  list = file("said/library_programs.txt").content() ?? file("selfhost/tests/said/library_programs.txt").content() ?? "";
+  wrong = "";
+  seen = 0;
+  for block in list.split_text("\n\n") {
+    if !block.starts_with("= ") { continue; }
+    first = block.find("\n") ?? 0;
+    program = block[2..first];
+    want = "{block[first + 1..size(block)].trim()}\n";
+    seen += 1;
+    // (One that is refused is refused before it is run.)
+    for how in if want.starts_with("exit 0") { ["--interpret", "--native"] } else { ["--interpret"] } {
+      got = told(program, how);
+      // (The words held are all there; what the version of loft is stands as `%`.  One behind `? ` only
+      // follows from the mistake above it, and may be left out.)
+      lines = got.split('\n');
+      left = 0;
+      for held_line in want.split('\n') {
+        w = if held_line.starts_with("? ") { held_line[2..] } else { held_line };
+        ends = w.split_text("%");
+        ok = len([for l in lines if l == w || (len(ends) == 2 && l.starts_with(ends[0]!) && l.ends_with(ends[1]!)) { 1 }]) > 0;
+        if !ok && w != held_line {
+          left += 1;
+        } else if !ok {
+          wrong += "{program} {how}: no `{w}` in\n{got}\n";
+        }
+      }
+      if len(lines) + left != len(want.split('\n')) { wrong += "{program} {how}: more, or less, than\n{want}but\n{got}\n"; }
+    }
+  }
+  assert(seen > 40 && wrong == "", "{seen} programs, not as held:\n{wrong}");
+}
+
+// Six libraries with their own tests (`tests/fixtures/libs`): a map with its editor and its text form, a
+// mesh, a protocol, shapes and times.  Each is run by its directory, as its author runs it.
+// @falsified-by: `51` as `52` below.
+fn test_a_library_runs_its_own_tests() {
+  if !exists("/bin/sh") { return; }
+  libs = "{programs()}/../fixtures/libs";
+  for (name, count) in [("game_protocol", 5), ("gridmesh", 25), ("moros_editor", 44), ("moros_map", 51), ("shapes", 7), ("time", 28)] {
+    for how in ["--interpret", "--native"] {
+      c: process::Command = "{process::path(beside())} {process::flag("--tests")} {process::flag(how)} {process::flag("--lib")} {process::path(libs)} {process::path("{libs}/{name}/tests")}";
+      r = c.run(timeout: 300000);
+      assert(r.code == 0 && r.stdout.contains("test result: ok. {count} passed"), "{name} {how}: {r.stdout}{r.stderr}");
+    }
+  }
+}
+
+// Programs over two or more libraries (`tests/multilib`): a type two of them declare, a type a module names
+// that only its entry file declares, the order of `use`, and a value of a library that ends with its scope.
+// Each holds its own assertions, so what is left to say is the exit code and the line it prints.
+// @falsified-at: 73fd3a8f4 — loft in loft refused `fwd801_body` with `Unknown variable 'F801Colour'`.
+fn test_a_program_over_several_libraries_runs() {
+  if !exists("/bin/sh") { return; }
+  here = "{programs()}/..";
+  wrong = "";
+  for (name, said) in [
+    ("drop_scope_hook", "drop scope hook ok"),
+    ("fwd3458_enum_in_an_expression", ""),
+    ("fwd797_layout", ""),
+    ("fwd801_body", ""),
+    ("mfdep_use_order", ""),
+    ("p379_lib_namespace", "ok: hex_world::Chunk and moros_map::Chunk are distinct"),
+    ("quote3463_hides_no_library", ""),
+    ("r675_cross_lib_return", "")
+  ] {
+    for how in ["--interpret", "--native"] {
+      c: process::Command = "{process::path(beside())} {process::flag("--no-warnings")} {process::flag(how)} {process::flag("--lib")} {process::path("{here}/fixtures/libs")} {process::path("{here}/multilib/{name}.loft")}";
+      r = c.run(timeout: 120000);
+      if r.code != 0 || r.stdout.trim() != said { wrong += "{name} {how}: exit {r.code}\n{r.stdout}{r.stderr}\n"; }
+    }
+  }
+  assert(wrong == "", wrong);
+}

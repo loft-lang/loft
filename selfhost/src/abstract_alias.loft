@@ -462,59 +462,10 @@ fn type_var_nr(e: el::El, tp: ir::TypeT) -> integer {
   }
 }
 
-fn find_first_type_var(e: el::El, tp: ir::TypeT) -> integer {
-  v = type_var_nr(e, tp);
-  if v >= 0 {
-    return v;
-  }
-  match el_types::base(el_types::unlink(tp)) {
-    TyVector { inner } => find_first_type_var(e, inner),
-    TyIterator { step, inner } => {
-      sv = find_first_type_var(e, step);
-      if sv >= 0 { sv } else { find_first_type_var(e, inner) }
-    },
-    TyTuple { elems } => {
-      for m in elems {
-        mv = find_first_type_var(e, m);
-        if mv >= 0 {
-          return mv;
-        }
-      }
-      -1
-    },
-    TyFunction { args, result } => {
-      for a in args {
-        av = find_first_type_var(e, a);
-        if av >= 0 {
-          return av;
-        }
-      }
-      find_first_type_var(e, result)
-    },
-    _ => -1
-  }
-}
-
-fn template_first_bounded(e: el::El, tmpl_nr: integer) -> boolean {
-  if tmpl_nr < 0 || tmpl_nr >= len(e.b.data.definitions) {
-    return false;
-  }
-  tmpl = el::def(e, tmpl_nr);
-  if len(tmpl.bounds) > 0 {
-    return true;
-  }
-  for a in tmpl.attributes {
-    if !a.hidden {
-      fv = find_first_type_var(e, a.typedef[0] ?? ir::TyVoid);
-      if fv >= 0 {
-        return len(el::def(e, fv).bounds) > 0;
-      }
-    }
-  }
-  false
-}
-
-fn binds_opaque(e: el::El, tp: ir::TypeT, got: text, first_bounded: boolean, bs: BoundSet) -> boolean {
+// Does a place declared `tp` hand a value whose fact is `got` on without reading it?  A variable
+// without a bound of its own is opaque to the generic, so it takes the alias and stands for it from
+// there on; one with a bound (`sort<T: Ordered>`) reads the representation (`@FR-F-Visible`).
+fn binds_opaque(e: el::El, tp: ir::TypeT, got: text, bs: BoundSet) -> boolean {
   g = norm(got);
   v = type_var_nr(e, tp);
   if v >= 0 {
@@ -524,7 +475,7 @@ fn binds_opaque(e: el::El, tp: ir::TypeT, got: text, first_bounded: boolean, bs:
     if is_plainish(g) {
       return true;
     }
-    if first_bounded && len(el::def(e, v).bounds) > 0 {
+    if len(el::def(e, v).bounds) > 0 {
       return false;
     }
     bs.items += [BoundVar { v: v, fact: g }];
@@ -534,15 +485,28 @@ fn binds_opaque(e: el::El, tp: ir::TypeT, got: text, first_bounded: boolean, bs:
   if (bt is TyVector) && g.starts_with("v") {
     elem = match bt { TyVector { inner } => inner, _ => ir::TyVoid };
     eb = el_types::base(elem);
-    return el_types::is_unknown(eb) || (eb is TyVoid) || binds_opaque(e, elem, g[1..], first_bounded, bs);
+    return el_types::is_unknown(eb) || (eb is TyVoid) || binds_opaque(e, elem, g[1..], bs);
   }
   if (bt is TyIterator) && g.starts_with("v") {
     ie = iter_elem_type(bt);
-    return binds_opaque(e, ie, g[1..], first_bounded, bs);
+    return binds_opaque(e, ie, g[1..], bs);
+  }
+  if (bt is TyTuple) && is_tuple_fact(g) {
+    members = split_tuple(g);
+    elems = match bt { TyTuple { elems } => elems, _ => [] };
+    if len(members) != len(elems) {
+      return false;
+    }
+    for m in elems {
+      if !binds_opaque(e, m, members[m#index]!, bs) {
+        return false;
+      }
+    }
+    return true;
   }
   if (bt is TyFunction) && is_lambda_fact(g) {
     ret = match bt { TyFunction { result } => result, _ => ir::TyVoid };
-    return binds_opaque(e, ret, lambda_inner(g), first_bounded, bs);
+    return binds_opaque(e, ret, lambda_inner(g), bs);
   }
   is_plainish(g)
 }
@@ -563,6 +527,7 @@ fn bound_fact(e: el::El, tp: ir::TypeT, bs: BoundSet) -> text {
   match bt {
     TyVector { inner } => make_vec(bound_fact(e, inner, bs)),
     TyIterator { step: _, inner: _ } => make_vec(bound_fact(e, iter_elem_type(bt), bs)),
+    TyTuple { elems } => make_tuple([for m in elems { bound_fact(e, m, bs) }]),
     _ => ""
   }
 }
@@ -599,8 +564,7 @@ fn param_takes(e: el::El, callee: integer, param: integer, got: text, bs: BoundS
   if param < 0 || param >= len(attrs) {
     return false;
   }
-  fb = template_first_bounded(e, tmpl);
-  binds_opaque(e, attrs[param]!.typedef[0] ?? ir::TyVoid, g, fb, bs)
+  binds_opaque(e, attrs[param]!.typedef[0] ?? ir::TyVoid, g, bs)
 }
 
 fn call_result(e: el::El, d: integer, bs: BoundSet) -> text {
@@ -614,17 +578,6 @@ fn call_result(e: el::El, d: integer, bs: BoundSet) -> text {
   }
   tdef = el::def(e, tmpl);
   rt = tdef.returned[0] ?? ir::TyVoid;
-  if el_types::base(rt) is TyIterator {
-    takes_iter = false;
-    for a in tdef.attributes {
-      if el_types::base(el_types::unlink(a.typedef[0] ?? ir::TyVoid)) is TyIterator {
-        takes_iter = true;
-      }
-    }
-    if !takes_iter {
-      return declared;
-    }
-  }
   bound_fact(e, rt, bs)
 }
 
@@ -691,6 +644,16 @@ fn node_at(p: syntax::Syntax, n: integer) -> integer {
     PName { at } => at,
     PCap { at } => at,
     PLit { at } => at,
+    SInt { at } => at,
+    SLong { at } => at,
+    SWide { at } => at,
+    SFloat { at } => at,
+    SDouble { at } => at,
+    SSingle { at } => at,
+    SChar { at } => at,
+    SBool { at } => at,
+    SNull { at } => at,
+    SText { at } => at,
     _ => 0
   }
 }
@@ -923,6 +886,61 @@ fn resolve_callee(e: el::El, lib: text, name: text, is_method: boolean, first_fa
   -1
 }
 
+// What a type variable of a template stands for at one call.
+struct BoundType { v: integer, tp: ir::TypeT }
+
+// Binds the type variables of the declared type `want` to where they meet the given type `got`.
+fn bind_types(e: el::El, want: ir::TypeT, got: ir::TypeT, out: &vector<BoundType>) {
+  if got is TyVoid {
+    return;
+  }
+  v = type_var_nr(e, want);
+  if v >= 0 {
+    if len([for o in out if o.v == v { 1 }]) == 0 {
+      out += [BoundType { v: v, tp: got }];
+    }
+    return;
+  }
+  bw = el_types::base(el_types::unlink(want));
+  if (bw is TyVector) || (bw is TyIterator) {
+    bind_types(e, elem_type_of(bw), elem_type_of(got), out);
+    return;
+  }
+  match bw {
+    TyTuple { elems } => {
+      match el_types::base(el_types::unlink(got)) {
+        TyTuple { elems: gs } => if len(gs) == len(elems) {
+          for m in elems {
+            bind_types(e, m, gs[m#index]!, out);
+          }
+        },
+        _ => {}
+      }
+    },
+    // (A lambda's type here is that of what it answers.)
+    TyFunction { result } => bind_types(e, result, got, out),
+    _ => {}
+  }
+}
+
+fn with_types(e: el::El, tp: ir::TypeT, bound: vector<BoundType>) -> ir::TypeT {
+  v = type_var_nr(e, tp);
+  if v >= 0 {
+    for o in bound {
+      if o.v == v {
+        return o.tp;
+      }
+    }
+    return tp;
+  }
+  match el_types::base(tp) {
+    TyVector { inner, dep } => ir::TyVector { inner: with_types(e, inner, bound), dep: dep },
+    TyIterator { step, inner } => ir::TyIterator { step: with_types(e, step, bound), inner: with_types(e, inner, bound) },
+    TyTuple { elems } => ir::TyTuple { elems: [for m in elems { with_types(e, m, bound) }] },
+    _ => tp
+  }
+}
+
 fn call_return_type(e: el::El, callee: integer, name: text, arg_tps: vector<ir::TypeT>, lambda_ret_tp: ir::TypeT) -> ir::TypeT {
   if predicate_builtin(name) {
     return if name == "count_if" {
@@ -931,26 +949,30 @@ fn call_return_type(e: el::El, callee: integer, name: text, arg_tps: vector<ir::
       ir::TyBoolean
     };
   }
-  if callee < 0 || callee >= len(e.b.data.definitions) {
+  tmpl = template_of(e, callee);
+  if tmpl < 0 || tmpl >= len(e.b.data.definitions) {
     return ir::TyVoid;
   }
-  rt = el::def(e, callee).returned[0] ?? ir::TyVoid;
-  if (name == "map" || name == "over") && !(lambda_ret_tp is TyVoid) {
-    return ir::TyVector { inner: lambda_ret_tp, dep: [] };
-  }
-  if (name == "filter" || name == "pass" || name == "mixed") && len(arg_tps) > 0 {
-    et = elem_type_of(arg_tps[0]!);
-    if !(et is TyVoid) {
-      return ir::TyVector { inner: et, dep: [] };
+  tdef = el::def(e, tmpl);
+  rt = tdef.returned[0] ?? ir::TyVoid;
+  if tdef.source == el::STD_SOURCE {
+    if name == "map" && !(lambda_ret_tp is TyVoid) {
+      return ir::TyVector { inner: lambda_ret_tp, dep: [] };
+    }
+    if name == "filter" && len(arg_tps) > 0 {
+      et = elem_type_of(arg_tps[0]!);
+      if !(et is TyVoid) {
+        return ir::TyVector { inner: et, dep: [] };
+      }
     }
   }
-  if type_var_nr(e, rt) >= 0 && len(arg_tps) > 0 {
-    et = elem_type_of(arg_tps[0]!);
-    if !(et is TyVoid) {
-      return et;
+  bound: vector<BoundType> = [];
+  for a in tdef.attributes {
+    if a#index < len(arg_tps) {
+      bind_types(e, a.typedef[0] ?? ir::TyVoid, arg_tps[a#index]!, bound);
     }
   }
-  rt
+  if len(bound) == 0 { rt } else { with_types(e, rt, bound) }
 }
 
 fn settle_join(e: el::El, at: integer, arms: vector<text>) -> text {

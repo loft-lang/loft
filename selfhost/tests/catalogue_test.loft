@@ -1,0 +1,113 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I91 — the catalogue of loft's features and the documentation of an item, as the prompt, an editor and a page
+// show them: what a text is made of, the same words in each, and the catalogue itself held to its own rules.
+//
+// CHANNEL: the text and the blocks compared, and the entry named in each message.
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/loft_syntax/src --no-warnings
+use catalogue;
+use doc_page;
+
+fn top() -> text { "{source_dir()}/../.." }
+
+fn shown(got: text, want: text) { assert(got == want, "`{got}`, not `{want}`"); }
+
+fn test_a_doc_comment_is_paragraphs_without_its_citations() {
+  doc = ["Opens the file and", "answers its text.", "", "Example: @FTR-007 — a citation", "", "Null when it is missing."];
+  kept = doc_page::paragraphs_of(doc_page::without_citations(doc));
+  assert(kept == ["Opens the file and answers its text.", "Null when it is missing."], "{kept}");
+}
+
+fn test_code_in_a_line_ends_or_is_prose() {
+  shown(doc_page::paragraphs(["calls `f(x)` then `g"]), "<p>calls <code>f(x)</code> then `g</p>\n");
+  shown(doc_page::paragraphs(["a < `b<c>`"]), "<p>a &lt; <code>b&lt;c&gt;</code></p>\n");
+}
+
+fn test_an_item_fits_the_width_it_is_shown_in() {
+  shown(catalogue::item("pub fn first(v: vector<integer>) -> integer?", ["The first element of `v`,", "or null when `v` is empty."], 40),
+    "pub fn first(v: vector<integer>) -> integer?\n  The first element of `v`, or null when\n  `v` is empty.\n");
+}
+
+fn test_a_body_is_blocks_and_its_keys_are_not_text() {
+  body = "## What it is\n\nA `??` picks\nthe first present value.\n\n```loft\nx = a ?? 0;\n```\n\n- one\n- two\n  continued\n\n<!-- keys: op:?? -->\n";
+  got = catalogue::blocks(body);
+  assert(len(got) == 4, "{got}");
+  shown(catalogue::markdown(got), "## What it is\n\nA `??` picks the first present value.\n\n```loft\nx = a ?? 0;\n```\n\n- one\n- two continued\n");
+}
+
+fn test_an_entry_has_a_group_a_key_and_says_what_it_is() {
+  all = catalogue::entries(top());
+  assert(len(all) > 100, "{len(all)} entries");
+  bad: vector<text> = [];
+  owned: vector<text> = [];
+  for e in all {
+    if len([for g in catalogue::GROUPS if g.key == e.group { 1 }]) != 1 { bad += ["{e.tag}: the group `{e.group}`"]; }
+    if e.group != catalogue::MAINTAINERS && len(e.keys) == 0 { bad += ["{e.tag}: nothing a reader points at reaches it"]; }
+    if catalogue::summary(e) == "" { bad += ["{e.tag}: it does not say what it is"]; }
+    for k in e.keys {
+      if owned.contains(k) { bad += ["`{k}` is owned twice, by {e.tag} as well"]; }
+      owned += [k];
+    }
+  }
+  assert(len(bad) == 0, "{bad}");
+  shown(catalogue::by_key(all, "op:??")?.tag ?? "", "F2");
+  shown(catalogue::by_tag(all, "@F124")?.group ?? "", "operators");
+}
+
+// The prompt runs the program an entry shows, and the examples that are tested are written from the same text.
+fn test_the_example_of_an_entry_is_the_program_that_is_tested() {
+  held = 0;
+  bad: vector<text> = [];
+  for e in catalogue::entries(top()) {
+    program = file("{top()}/tests/docs/features/{e.tag}.loft").content() ?? continue;
+    // Three lines of the file are the generator's.
+    lines = program.split('\n');
+    tested = [for i in 3..len(lines) { lines[i] ?? "" }].join("\n").trim_end();
+    if catalogue::example(e).trim_end() == tested { held += 1; } else { bad += [e.tag]; }
+  }
+  assert(len(bad) == 0, "another program than the one tested: {bad}");
+  assert(held > 70, "{held} examples compared");
+}
+
+fn visible(html: text) -> text {
+  out = "";
+  inside = false;
+  for c in html {
+    if c == '<' { inside = true; out += " "; } else if c == '>' { inside = false; } else if !inside { out += c; }
+  }
+  words(out.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&"))
+}
+
+// The words of `s` without the marks each place shows in a way of its own: spaces, lines, and what marks code.
+fn words(s: text) -> text {
+  out = "";
+  for c in s { if c != ' ' && c != '\n' && c != '`' && c != '\'' { out += c; } }
+  out
+}
+
+fn test_a_page_and_the_prompt_say_the_same_of_an_item() {
+  items = 0;
+  bad: vector<text> = [];
+  for f in file("{top()}/default").files() {
+    if !f.path.ends_with(".loft") { continue; }
+    doc: vector<text> = [];
+    for line in (f.content() ?? "").split('\n') {
+      l = line.trim();
+      if l.starts_with("///") {
+        said = l[3..];
+        doc += [if said.starts_with(" ") { said[1..] } else { said }];
+        continue;
+      }
+      if len(doc) > 0 && line.starts_with("pub ") {
+        items += 1;
+        page = visible(doc_page::paragraphs(doc));
+        prompt = words(catalogue::item("", doc, 10000));
+        if page != prompt { bad += ["{line}\n  page:   {page}\n  prompt: {prompt}"]; }
+      }
+      doc = [];
+    }
+  }
+  assert(items > 200, "{items} documented items");
+  assert(len(bad) == 0, "{len(bad)} differ:\n{bad.join("\n")}");
+}

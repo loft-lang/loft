@@ -176,6 +176,15 @@ fn c_watch(strict: boolean, poison: boolean);
 fn c_strict_enabled() -> integer;
 #c "loft_crt_strict_enabled" "int64_t()"
 
+fn c_trace_db() -> integer;
+#c "loft_crt_trace_db" "int64_t()"
+
+fn c_told_stores() -> integer;
+#c "loft_crt_told_stores" "int64_t()"
+
+fn c_told_end(left: integer);
+#c "loft_crt_told_end" "void(int64_t)"
+
 fn c_watch_step(pc: integer) -> integer;
 #c "loft_crt_watch_step" "int64_t(int64_t)"
 
@@ -193,6 +202,9 @@ fn c_heap_peak(out: vector<integer>) -> integer;
 
 fn c_profile_signals();
 #c "loft_crt_profile_signals" "void()"
+
+fn c_timeout_again();
+#c "loft_crt_timeout_again" "void()"
 
 fn c_profile_asked() -> integer;
 #c "loft_crt_profile_asked" "int64_t()"
@@ -461,6 +473,22 @@ pub fn strict_on() -> boolean {
   c_strict_enabled() != 0
 }
 
+// Is a line written for each record store asked for and each free (`LOFT_TRACE_DB`)?  The runtime writes those of the
+// frees, the interpreter the others, for it has the types by name.
+pub fn trace_db() -> boolean {
+  c_trace_db() != 0
+}
+
+// Is each store told of as it is made and given back (`LOFT_STORES`: `log`, `warn` or `timeline`)?
+pub fn told_stores() -> boolean {
+  c_told_stores() != 0
+}
+
+// The last line of a `timeline`, of a run that left `left` of the program's stores.
+pub fn told_end(left: integer) {
+  c_told_end(left);
+}
+
 // The next operator starts at `pc`: how many uses of a freed store wait to be told.
 pub fn watch_step(pc: integer) -> integer {
   c_watch_step(pc)
@@ -499,6 +527,11 @@ pub fn heap_peak() -> vector<integer> {
 // A profiled program answers SIGUSR1, SIGINT and SIGTERM with a report (`profile_asked`).
 pub fn profile_signals() {
   c_profile_signals();
+}
+
+// The time bound of the run (`LOFT_TIMEOUT`) starts again: each file of a test run has the whole of it.
+pub fn timeout_again() {
+  c_timeout_again();
 }
 
 // What a signal asked since the last question: 0 nothing, 1 a report, else a report and this exit code.
@@ -601,6 +634,10 @@ fn c_stack_str_null(store: integer, at: integer);
 #c "loft_crt_stack_str_null" "void(int64_t, int64_t)"
 fn c_stack_str_of_field(store: integer, at: integer, s: integer, r: integer, p: integer, fld: integer);
 #c "loft_crt_stack_str_of_field" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+fn c_host_output(msg: text, bytes: integer);
+#c "loft_crt_host_output" "void(const char*, int64_t)"
+fn c_host_input(s: integer, r: integer, p: integer, wait_ms: integer);
+#c "loft_crt_host_input" "void(int64_t, int64_t, int64_t, int64_t)"
 fn c_ref_text_append(s: integer, r: integer, p: integer, val: text, bytes: integer);
 #c "loft_crt_ref_text_append" "void(int64_t, int64_t, int64_t, const char*, int64_t)"
 fn c_ref_text_clear(s: integer, r: integer, p: integer);
@@ -717,6 +754,8 @@ fn c_image_write(s: integer, r: integer, p: integer, path: text, plen: integer, 
 #c "loft_crt_image_write" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
 fn c_image_load(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer) -> integer;
 #c "loft_crt_image_load" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
+fn c_image_load_url(s: integer, r: integer, p: integer, url: text, ulen: integer, sha: text, slen: integer, schema: text, clen: integer, pinned: integer, sc: integer) -> integer;
+#c "loft_crt_image_load_url" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t, int64_t, int64_t)"
 fn c_store_verify(s: integer, r: integer, p: integer) -> integer;
 #c "loft_crt_store_verify" "int64_t(int64_t, int64_t, int64_t)"
 fn c_array_remove(store: integer, rec: integer, pos: integer, r_store: integer, r_rec: integer, r_pos: integer, elem: integer, view: integer);
@@ -747,10 +786,32 @@ fn c_log_on(sev: integer, f: text, flen: integer) -> integer;
 #c "loft_crt_log_on" "int64_t(int64_t, const char*, int64_t)"
 fn c_pg_load_key(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer, refusal: text, rlen: integer, content: integer, coll: integer, kind: integer, key: integer, tkey: text, tlen: integer, is_text: integer) -> integer;
 #c "loft_crt_pg_load_key" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t, const char*, int64_t, int64_t, int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
-fn c_pg_lazy_key(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer, refusal: text, rlen: integer, content: integer, coll: integer, kind: integer, key: integer, tkey: text, tlen: integer, is_text: integer) -> integer;
-#c "loft_crt_pg_lazy_key" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t, const char*, int64_t, int64_t, int64_t, int64_t, int64_t, const char*, int64_t, int64_t)"
-fn c_pg_lazy_err(out: vector<u8>) -> integer;
-#c "loft_crt_pg_lazy_err" "int64_t(char*, int64_t)"
+fn c_lazy_page_with(sc: integer, refusal: text, rlen: integer, content: integer, coll: integer, kind: integer);
+#c "loft_crt_lazy_page_with" "void(int64_t, const char*, int64_t, int64_t, int64_t, int64_t)"
+fn c_lazy_plan_is(tp: integer, nparams: integer, range_nparams: integer, kind: integer, texts: text, tlen: integer, fields: vector<integer>);
+#c "loft_crt_lazy_plan_is" "void(int64_t, int64_t, int64_t, int64_t, const char*, int64_t, const int64_t*, int64_t)"
+fn c_lazy_bind(s: integer, r: integer, p: integer, source: text, slen: integer, element: text, elen: integer, why: text, wlen: integer) -> integer;
+#c "loft_crt_lazy_bind" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t)"
+fn c_lazy_bound(s: integer, r: integer, p: integer) -> integer;
+#c "loft_crt_lazy_bound" "int64_t(int64_t, int64_t, int64_t)"
+fn c_lazy_source(s: integer, r: integer, p: integer, out: vector<u8>) -> integer;
+#c "loft_crt_lazy_source" "int64_t(int64_t, int64_t, int64_t, char*, int64_t)"
+fn c_lazy_miss(s: integer, r: integer, p: integer, n: integer, driver: integer, why: text, wlen: integer) -> integer;
+#c "loft_crt_lazy_miss" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t, const char*, int64_t)"
+fn c_lazy_driver(on: integer) -> integer;
+#c "loft_crt_lazy_driver" "int64_t(int64_t)"
+fn c_lazy_fail(s: integer, r: integer, p: integer, why: text, wlen: integer);
+#c "loft_crt_lazy_fail" "void(int64_t, int64_t, int64_t, const char*, int64_t)"
+fn c_lazy_error(s: integer, r: integer, p: integer, out: vector<u8>) -> integer;
+#c "loft_crt_lazy_error" "int64_t(int64_t, int64_t, int64_t, char*, int64_t)"
+fn c_lazy_faults(s: integer, r: integer, p: integer) -> integer;
+#c "loft_crt_lazy_faults" "int64_t(int64_t, int64_t, int64_t)"
+fn c_lazy_clear(s: integer, r: integer, p: integer) -> integer;
+#c "loft_crt_lazy_clear" "int64_t(int64_t, int64_t, int64_t)"
+fn c_lazy_query(s: integer, r: integer, p: integer, cond: text, clen: integer) -> integer;
+#c "loft_crt_lazy_query" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t)"
+fn c_lazy_range(s: integer, r: integer, p: integer, lo: integer, hi: integer) -> integer;
+#c "loft_crt_lazy_range" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_pg_load_keys(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer, refusal: text, rlen: integer, content: integer, coll: integer, kind: integer, ls: integer, lr: integer, lp: integer, is_text: integer) -> integer;
 #c "loft_crt_pg_load_keys" "int64_t(int64_t, int64_t, int64_t, const char*, int64_t, int64_t, const char*, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_pg_load_prefix(s: integer, r: integer, p: integer, path: text, plen: integer, sc: integer, refusal: text, rlen: integer, content: integer, coll: integer, pre: text, prelen: integer, limit: integer) -> integer;
@@ -951,6 +1012,12 @@ pub fn stack_str_of_field(store: integer, at: integer, s: integer, r: integer, p
   c_stack_str_of_field(store, at, s, r, p, fld);
 }
 
+// `host_output(msg)`: a message for the program's host.
+pub fn host_output(msg: text) { c_host_output(msg, bytes_of(msg)); }
+
+// `host_input(wait_ms)`: what the host sent, appended to the text the reference `(s, r, p)` names.
+pub fn host_input_into(s: integer, r: integer, p: integer, wait_ms: integer) { c_host_input(s, r, p, wait_ms); }
+
 // A `*_dest` native's write: `val` appended to the text the reference `(s, r, p)` names.
 pub fn ref_text_append(s: integer, r: integer, p: integer, val: text?) {
   c_ref_text_append(s, r, p, val ?? "", bytes_of(val));
@@ -1057,6 +1124,15 @@ fn c_component(name: text, nl: integer, path: text, pl: integer, why: text, wl: 
 // at `path`, or "" with `why` there is none.
 pub fn component(name: text, path: text, why: text) {
   c_component(name, name.size(), path, path.size(), why, why.size());
+}
+
+fn c_tls(path: text, pl: integer, why: text, wl: integer);
+#c "loft_crt_tls" "void(const char*, int64_t, const char*, int64_t)"
+
+// Where the running program's `https://` finds its TLS client: the library of the `net` component, or
+// "" and why there is none.  It is opened at the first such URL.
+pub fn tls(path: text, why: text) {
+  c_tls(path, path.size(), why, why.size());
 }
 
 fn c_component_call(stk: integer, top: integer, sym: text, symlen: integer, name: text, nl: integer, args: text, nargs: integer, answer: text, idx: integer, ok: vector<integer>) -> integer;
@@ -1406,6 +1482,12 @@ pub fn image_load(s: integer, r: integer, p: integer, path: text, sc: integer) -
   c_image_load(s, r, p, path, path.size(), sc) != 0
 }
 
+// `store_load_url(r, url, sha, schema)`, or with `pinned` false `store_load_url_trusted(r, url)`, with
+// sidecar `sc`: whether the image was fetched and loaded.
+pub fn image_load_url(s: integer, r: integer, p: integer, url: text, sha: text, schema: text, pinned: boolean, sc: integer) -> boolean {
+  c_image_load_url(s, r, p, url, url.size(), sha, sha.size(), schema, schema.size(), if pinned { 1 } else { 0 }, sc) != 0
+}
+
 // `store_verify(r)`: whether the store's record graph is sound.
 pub fn store_verify(s: integer, r: integer, p: integer) -> boolean {
   c_store_verify(s, r, p) != 0
@@ -1482,19 +1564,58 @@ pub fn pg_load_key(s: integer, r: integer, p: integer, path: text, sc: integer, 
   c_pg_load_key(s, r, p, path, path.size(), sc, refusal, refusal.size(), content, coll, kind, key, tkey ?? "", bytes_of(tkey), if is_text { 1 } else { 0 }) != 0
 }
 
-pub fn pg_lazy_key(s: integer, r: integer, p: integer, path: text, sc: integer, refusal: text, content: integer, coll: integer, kind: integer, key: integer, tkey: text?, is_text: boolean) -> integer {
-  c_pg_lazy_key(s, r, p, path, path.size(), sc, refusal, refusal.size(), content, coll, kind, key, tkey ?? "", bytes_of(tkey), if is_text { 1 } else { 0 })
+// A collection bound to a source (`store_bind_lazy`).  What an image is read with is told ahead of the
+// miss, and the plan of a query ahead of the bind.
+pub fn lazy_page_with(sc: integer, refusal: text, content: integer, coll: integer, kind: integer) {
+  c_lazy_page_with(sc, refusal, refusal.size(), content, coll, kind);
 }
 
-pub fn pg_lazy_err() -> text {
+pub fn lazy_plan_is(tp: integer, nparams: integer, range_nparams: integer, kind: integer, texts: text, fields: vector<integer>) {
+  c_lazy_plan_is(tp, nparams, range_nparams, kind, texts, texts.size(), fields);
+}
+
+pub fn lazy_bind(s: integer, r: integer, p: integer, source: text, element: text, why: text) -> boolean {
+  c_lazy_bind(s, r, p, source, source.size(), element, element.size(), why, why.size()) != 0
+}
+
+pub fn lazy_bound(s: integer, r: integer, p: integer) -> boolean { c_lazy_bound(s, r, p) != 0 }
+
+pub fn lazy_source(s: integer, r: integer, p: integer) -> text {
   buf = room(256);
-  n = c_pg_lazy_err(buf);
+  n = c_lazy_source(s, r, p, buf);
   if n > len(buf) {
     buf = room(n);
-    n = c_pg_lazy_err(buf);
+    n = c_lazy_source(s, r, p, buf);
   }
   text_from_byte_range(buf, 0, n)
 }
+
+// The top `n` key parts were not found: 0 no more to do, 1 look again, 2 run the program's driver.
+pub fn lazy_miss(s: integer, r: integer, p: integer, n: integer, driver: boolean, refused: text) -> integer {
+  c_lazy_miss(s, r, p, n, if driver { 1 } else { 0 }, refused, refused.size())
+}
+
+pub fn lazy_driver(on: boolean) -> boolean { c_lazy_driver(if on { 1 } else { 0 }) != 0 }
+
+pub fn lazy_fail(s: integer, r: integer, p: integer, why: text) { c_lazy_fail(s, r, p, why, why.size()); }
+
+pub fn lazy_error(s: integer, r: integer, p: integer) -> text {
+  buf = room(256);
+  n = c_lazy_error(s, r, p, buf);
+  if n > len(buf) {
+    buf = room(n);
+    n = c_lazy_error(s, r, p, buf);
+  }
+  text_from_byte_range(buf, 0, n)
+}
+
+pub fn lazy_faults(s: integer, r: integer, p: integer) -> integer { c_lazy_faults(s, r, p) }
+
+pub fn lazy_clear(s: integer, r: integer, p: integer) -> boolean { c_lazy_clear(s, r, p) != 0 }
+
+pub fn lazy_query(s: integer, r: integer, p: integer, cond: text) -> integer { c_lazy_query(s, r, p, cond, cond.size()) }
+
+pub fn lazy_range(s: integer, r: integer, p: integer, lo: integer, hi: integer) -> integer { c_lazy_range(s, r, p, lo, hi) }
 
 // `store_load_keys(r, path, keys)`: every key of the vector read; how many records were.
 pub fn pg_load_keys(s: integer, r: integer, p: integer, path: text, sc: integer, refusal: text, content: integer, coll: integer, kind: integer, ls: integer, lr: integer, lp: integer, is_text: boolean) -> integer {
@@ -2954,7 +3075,7 @@ fn c_kernel_text(out: vector<u8>, cap: integer, which: integer) -> integer;
 #c "loft_crt_kernel_text" "int64_t(char*, int64_t, int64_t)"
 
 // A kernel routine's text answer (`which`: 0 the event payload, 1 the sync payload, 2 and 3 the
-// client's, 4 the default host), read through the kept buffer `buf`; null for the null text.
+// client's, 4 the default host, 5 the program a rebuild left), read through the kept buffer `buf`; null for the null text.
 pub fn kernel_text(buf: vector<u8>, which: integer) -> text? {
   n = c_kernel_text(buf, len(buf), which);
   if n < 0 {
@@ -2999,6 +3120,33 @@ pub fn live_send(cid: integer, t: text) { c_live_send(cid, t, t.size()); }
 
 fn c_kernel_fetch(m: text, ml: integer, u: text, ul: integer, b: text, bl: integer, h: text, hl: integer) -> integer;
 #c "loft_crt_kernel_fetch" "int64_t(const char*, int64_t, const char*, int64_t, const char*, int64_t, const char*, int64_t)"
+
+fn c_swap_world(s: integer, r: integer, p: integer, sc: integer) -> integer;
+#c "loft_crt_swap_world" "int64_t(int64_t, int64_t, int64_t, int64_t)"
+
+// `swap_world(w)` with sidecar `sc` (-1: none): whether the world of the build before was restored.
+pub fn swap_world(s: integer, r: integer, p: integer, sc: integer) -> boolean {
+  c_swap_world(s, r, p, sc) != 0
+}
+
+// The type of the world that goes over at the next step, its place in `out`; -1 when none was asked for.
+fn c_swap_asked(out: vector<integer>) -> integer;
+#c "loft_crt_swap_asked" "int64_t(int64_t*, int64_t)"
+pub fn swap_asked(out: vector<integer>) -> integer { c_swap_asked(out) }
+
+fn c_swap_text(s: text, n: integer);
+#c "loft_crt_swap_text" "void(const char*, int64_t)"
+
+// That world as JSON, for one that goes over so.
+pub fn swap_text(json: text) { c_swap_text(json, json.size()); }
+
+fn c_git_query(kind: integer, stk: integer, a: integer, b: integer, n: integer, dir: integer, os: integer, or_: integer, op: integer) -> integer;
+#c "loft_crt_git_query" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+
+// `git_query(kind, a, b, n, dir, out)`, the texts at their slots in the stack.
+pub fn git_query(kind: integer, stk: integer, a: integer, b: integer, n: integer, dir: integer, os: integer, or_: integer, op: integer) -> integer {
+  c_git_query(kind, stk, a, b, n, dir, os, or_, op)
+}
 
 // `http_fetch(method, url, body, headers)`: the request's id.
 pub fn kernel_fetch(m: text, u: text, b: text, h: text) -> integer {

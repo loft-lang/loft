@@ -1,0 +1,350 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — what a document or a workflow of the repository claims, held against what it claims it of: the registers
+// of faults and their index, the pages that say they are run, the picture of the release each script keeps.
+//
+// CHANNEL: the line or the file named in each message.  Each scan is also held against how much it must find.
+// @ARGS: --no-warnings
+
+fn top() -> text { "{source_dir()}/../.." }
+
+fn read(name: text) -> text {
+  s = file("{top()}/{name}").content() ?? "";
+  assert(s != "", "{name} was read");
+  s
+}
+
+fn trimmed(line: text) -> text { line.trim() }
+
+fn part(s: text, from: text, to: text) -> text {
+  a = s.find(from);
+  assert(a != null, "`{from}` is there");
+  rest = s[a! + size(from)..];
+  b = rest.find(to);
+  assert(b != null, "`{to}` comes after `{from}`");
+  rest[..b!]
+}
+
+struct Entry { name: text, path: text, holds: boolean }
+
+fn entries(dir: text) -> vector<Entry> {
+  out: vector<Entry> = [];
+  for f in file("{top()}/{dir}").files() {
+    at = f.path.replace("\\", "/");
+    parts = at.split('/');
+    out += [Entry { name: parts[parts.len() - 1] ?? "", path: at, holds: f.format == Directory }];
+  }
+  out.sort_by(|e| { e.name });
+  out
+}
+
+// The cells of a row of a table; none for a line that is no row.
+fn cells(line: text) -> vector<text> {
+  out: vector<text> = [];
+  if trimmed(line).starts_with("|") {
+    for c in trimmed(line).split('|') { out += [trimmed(c)]; }
+  }
+  out
+}
+
+// The numbers in the first column of the tables of `s`.
+fn numbers(s: text) -> vector<integer> {
+  out: vector<integer> = [];
+  for line in s.split('\n') {
+    row = cells(line);
+    if row.len() >= 3 {
+      n = row[1] as integer?;
+      if n != null { out += [n!]; }
+    }
+  }
+  out
+}
+
+// Every text file under `dir` a person writes.
+#recursive "a directory of the repository holds a finite tree"
+fn written(dir: text, out: &vector<text>) {
+  for e in entries(dir) {
+    if e.name.starts_with(".") || e.name == "target" { continue; }
+    if e.holds {
+      written("{dir}/{e.name}", out);
+    } else {
+      end = e.name.split('.');
+      if ["loft", "md", "rs", "c", "h", "py", "sh", "toml", "tsv", "yml"].contains(end[end.len() - 1]!) { out += ["{dir}/{e.name}"]; }
+    }
+  }
+}
+
+// What a merge leaves when both halves are kept, and the byte that makes `grep` pass a file over in silence.
+fn debris(s: text) -> text {
+  if s.contains("\0") { return "a NUL, and `grep` skips the file without a word"; }
+  for mark in ["<<<<<<< ", ">>>>>>> "] {
+    if s.starts_with(mark) || s.contains("\n{mark}") { return "`{mark}`, left by a merge"; }
+  }
+  ""
+}
+
+fn test_no_file_holds_what_a_merge_left_or_a_byte_grep_stops_at() {
+  assert(debris("a\n<<<<<<< HEAD\n") != "" && debris("a\0b") != "" && debris("a <<<<<<< b\n=======\n") == "", "the scan sees each");
+  files: vector<text> = [];
+  for dir in ["src", "default", "lib", "selfhost", "doc/claude", "scripts", "tests/scripts", "tests/docs", ".github/workflows"] { written(dir, files); }
+  for f in entries(".") { if !f.holds && f.name.ends_with(".md") { files += [f.name]; } }
+  assert(files.len() > 2000, "the walk found {files.len()} files");
+  bad: vector<text> = [];
+  for f in files {
+    d = debris(file("{top()}/{f}").content() ?? "");
+    if d != "" { bad += ["{f}: {d}"]; }
+  }
+  assert(bad.len() == 0, "{bad}");
+}
+
+fn test_a_page_that_is_run_asserts_something() {
+  bad: vector<text> = [];
+  pages = 0;
+  for e in entries("tests/docs") {
+    if e.holds || !e.name.ends_with(".loft") { continue; }
+    s = read("tests/docs/{e.name}");
+    if s.contains("@IGNORE") { continue; }
+    pages += 1;
+    if !s.contains("assert") && !s.contains("@EXPECT_ERROR") { bad += [e.name]; }
+  }
+  assert(pages >= 30, "{pages} pages");
+  assert(bad.len() == 0, "these run and prove only that nothing stops: {bad}");
+}
+
+fn test_a_fixture_library_is_whole() {
+  bad: vector<text> = [];
+  seen = 0;
+  for e in entries("tests/fixtures/libs") {
+    if !e.holds || e.name.starts_with(".") { continue; }
+    seen += 1;
+    if !exists("{top()}/tests/fixtures/libs/{e.name}/loft.toml") { bad += [e.name]; }
+  }
+  assert(seen > 10 && bad.len() == 0, "no loft.toml in {bad} of {seen}: `scripts/sync-fixtures.sh` fetches them");
+  for pair in [("index.json", "schema_version"), ("advisories.json", "advisories")] {
+    v = json_parse(read("tests/fixtures/mock-registry/{pair.0}"));
+    assert(v is JObject && v.has_field(pair.1), "the registry the tests ask answers `{pair.1}`: {json_errors()}");
+  }
+}
+
+fn test_the_readme_counts_the_lines_of_the_game() {
+  told = part(read("README.md"), "read all ", " lines").replace(",", "") as integer? ?? -1;
+  game = read("tools/brick-buster/25-brick-buster.loft").split('\n');
+  lines = if game[game.len() - 1]! == "" { game.len() - 1 } else { game.len() };
+  assert(told == lines, "README.md says {told} lines, the game has {lines}");
+}
+
+// The first quoted word after `key` in a manifest.
+fn quoted(s: text, key: text) -> text { part(part(s, "\n{key}", "\n"), "\"", "\"") }
+
+fn test_the_game_is_packed_the_same_way_by_both_that_pack_it() {
+  toml = read("tools/brick-buster/loft.toml");
+  make = read("Makefile");
+  run = quoted(toml, "run");
+  assert(make.contains("tools/brick-buster/{run}"), "the Makefile does not call `{run}`, which loft.toml names");
+  for o in part(part(toml, "\noutputs", "\n"), "[", "]").split(',') {
+    name = trimmed(o).replace("\"", "");
+    assert(name.ends_with(".meta.store") || make.contains("tools/brick-buster/{name}"), "nothing in the Makefile looks for `{name}`");
+  }
+  seeds: vector<text> = [];
+  for s in [make, toml] {
+    rest = s[(s.find("LOFT_HASH_SEED=") ?? 0) + 15..];
+    n = 0;
+    for c in rest {
+      if !c.is_alphanumeric() { break; }
+      n += 1;
+    }
+    seeds += [rest[..n]];
+  }
+  assert(seeds[0]! != "" && seeds[0] == seeds[1], "one seed, spelled twice: {seeds}");
+}
+
+fn test_a_checkout_of_other_code_keeps_no_token() {
+  lines = read(".github/workflows/consumer-main-health.yml").split('\n');
+  seen = 0;
+  for i in 0..lines.len() {
+    t = trimmed(lines[i]!);
+    if !t.starts_with("uses: actions/checkout@") && !t.starts_with("- uses: actions/checkout@") { continue; }
+    seen += 1;
+    kept = true;
+    for j in i + 1..lines.len() {
+      if trimmed(lines[j]!).starts_with("- ") { break; }
+      if trimmed(lines[j]!) == "persist-credentials: false" { kept = false; }
+    }
+    assert(!kept, "consumer-main-health.yml:{i + 1} wants `persist-credentials: false`");
+  }
+  assert(seen >= 2, "{seen} checkouts");
+}
+
+fn test_the_linux_release_is_built_in_one_image() {
+  first = "";
+  for wf in ["release.yml", "daily-build.yml", "repro-build.yml"] {
+    images: vector<text> = [];
+    for line in read(".github/workflows/{wf}").split('\n') {
+      t = trimmed(line);
+      if t.starts_with("container:") && !t.contains("${{{{") { images += [trimmed(t[10..])]; }
+    }
+    assert(images.len() == 1 && images[0]!.contains("@sha256:"), "{wf} names one image, by its digest: {images}");
+    if first == "" { first = images[0]!; }
+    assert(images[0] == first, "{wf} builds in {images[0]}, release.yml in {first}");
+  }
+}
+
+fn test_a_settled_inconsistency_is_in_one_table() {
+  s = read("doc/claude/INCONSISTENCIES.md");
+  cut = s.find("### Resolved as design point");
+  assert(cut != null, "the table of what was settled is there");
+  open = numbers(s[..cut!]);
+  settled = numbers(s[cut!..]);
+  assert(settled.len() > 0, "it has rows");
+  for n in settled { assert(!open.contains(n), "INC#{n} is settled and open"); }
+  nr: integer? = null;
+  for line in s.split('\n') {
+    if line.starts_with("## ") { nr = line[3..(line.find(".") ?? 3)] as integer?; }
+    if nr != null && line.contains("**Status (") {
+      assert(settled.contains(nr!) && !open.contains(nr!), "INC#{nr} has a status and no row among the settled ones");
+    }
+  }
+}
+
+fn test_the_index_of_open_faults_holds_those_that_are_open() {
+  s = read("doc/claude/PROBLEMS.md");
+  index = part(s, "(fast index)\n", "\n## Open Issues — Quick Reference");
+  assert(!index.contains("~~"), "a closed fault stands in the index");
+  told: vector<integer> = [];
+  for line in index.split('\n') {
+    row = cells(line);
+    if row.len() < 3 || row[1]! == "#" || row[1]!.starts_with("---") { continue; }
+    assert(row[1]!.starts_with("[P") || row[1]!.starts_with("[@P"), "a row of the index that is no link: {line}");
+    n = part(row[1]!, "P", "]") as integer?;
+    if n != null { told += [n!]; }
+  }
+  table = part(s, "## Open Issues — Quick Reference", "\n## ");
+  for line in table.split('\n') {
+    row = cells(line);
+    if row.len() < 4 || !row[3]!.contains("(open)") { continue; }
+    n = row[1]! as integer?;
+    if n == null { continue; }
+    assert(told.contains(n!), "P{n} is open in the table and not in the index");
+    assert(!s.contains("### ~~{n}~~"), "P{n} is open in the table and its own heading is struck");
+  }
+}
+
+fn test_a_struck_entry_says_when_it_was_done() {
+  table = part(read("doc/claude/QUALITY.md"), "## Open programmer-biting issues", "\n---");
+  for line in table.split('\n') {
+    row = cells(line);
+    assert(row.len() < 3 || !row[1]!.starts_with("~~"), "a closed row stands among the open ones: {line}");
+  }
+  tier = part(read("doc/claude/QUALITY-history.md"), "### Tier 2", "### Tier 3");
+  head = "";
+  done = true;
+  for line in "{tier}\n0z. end".split('\n') {
+    if line.len() > 3 && line[0]!.is_numeric() && line[1]!.is_alphabetic() && line[2] == '.' {
+      assert(done, "struck and without the date it landed: {head}");
+      head = line;
+      done = !line.contains("~~");
+    }
+    if line.contains("anded") { done = true; }
+  }
+  log = read("doc/claude/CAVEATS.md");
+  cut = log.find("## Verification log");
+  assert(cut != null, "the log is there");
+  for line in log[..cut!].split('\n') {
+    if !line.starts_with("### ~~") { continue; }
+    done_now = part(line, "~~", "~~").split('/');
+    for l in log[cut!..].split('\n') {
+      row = cells(l);
+      if row.len() < 3 || row[1]!.starts_with("~~") { continue; }
+      for id in row[1]!.split('/') {
+        for d in done_now { assert(trimmed(d) != trimmed(id), "{trimmed(d)} is done and stands open in the log"); }
+      }
+    }
+  }
+}
+
+fn test_the_register_of_what_is_declined_is_named_where_one_adds() {
+  for f in ["PLANNING.md", "PROBLEMS.md"] {
+    lines = read("doc/claude/{f}").split('\n');
+    named = false;
+    for l in lines {
+      if l#index >= 80 { break; }
+      if l.contains("DESIGN_DECISIONS.md") { named = true; }
+    }
+    assert(named, "{f} names DESIGN_DECISIONS.md in its first 80 lines");
+  }
+}
+
+// How much a scope of a workflow's `permissions` gives.
+fn level(s: text) -> integer { if s.starts_with("write") { 2 } else if s.starts_with("read") { 1 } else { 0 } }
+
+struct Scope { name: text, level: integer }
+struct Grant { indent: integer, scopes: vector<Scope> }
+
+fn before_note(s: text) -> text { trimmed(s[..s.find("#") ?? size(s)]) }
+
+fn indent(line: text) -> integer { size(line) - size(line.trim_start()) }
+
+fn grants(lines: const vector<text>, from: integer, to: integer) -> vector<Grant> {
+  out: vector<Grant> = [];
+  for i in from..to {
+    line = lines[i]!;
+    if !trimmed(line).starts_with("permissions:") { continue; }
+    all = before_note(trimmed(line)[12..]);
+    if all != "" {
+      out += [Grant { indent: indent(line), scopes: [Scope { name: "*", level: level(all) }] }];
+      continue;
+    }
+    g = Grant { indent: indent(line), scopes: [] };
+    for j in i + 1..to {
+      t = before_note(lines[j]!);
+      if t == "" { continue; }
+      if indent(lines[j]!) <= g.indent { break; }
+      cut = t.find(":");
+      if cut != null { g.scopes += [Scope { name: trimmed(t[..cut!]), level: level(trimmed(t[cut! + 1..])) }]; }
+    }
+    out += [g];
+  }
+  out
+}
+
+fn given(g: const Grant, scope: text) -> integer {
+  most = 0;
+  for s in g.scopes { if (s.name == scope || s.name == "*") && s.level > most { most = s.level; } }
+  most
+}
+
+// GitHub holds a called workflow to what its caller gives before one job starts, the skipped ones too, and ends the
+// whole run without a word of which.
+fn test_a_called_workflow_asks_for_no_more_than_it_is_given() {
+  wrong: vector<text> = [];
+  calls = 0;
+  for e in entries(".github/workflows") {
+    if !e.name.ends_with(".yml") { continue; }
+    lines = read(".github/workflows/{e.name}").split('\n');
+    whole = grants(lines, 0, lines.len());
+    for i in 0..lines.len() {
+      t = trimmed(lines[i]!);
+      if !t.starts_with("uses: ./.github/workflows/") { continue; }
+      calls += 1;
+      from = i;
+      #ends "`from` falls to 0"
+      while from > 0 && !(indent(lines[from]!) == 2 && lines[from]!.trim_end().ends_with(":")) { from -= 1; }
+      to = i + 1;
+      #ends "`to` climbs to the last line"
+      while to < lines.len() && !(indent(lines[to]!) == 2 && before_note(lines[to]!) != "") { to += 1; }
+      told = grants(lines, from, to);
+      for g in whole { if g.indent == 0 && told.len() == 0 { told += [g]; } }
+      if told.len() == 0 { continue; }
+      callee = t[26..];
+      asked = read(".github/workflows/{callee}").split('\n');
+      for g in grants(asked, 0, asked.len()) {
+        for s in g.scopes {
+          if s.name != "*" && s.level > given(told[0]!, s.name) { wrong += ["{e.name} gives {callee} too little of `{s.name}`"]; }
+        }
+      }
+    }
+  }
+  assert(calls > 0, "a workflow calls another");
+  assert(wrong.len() == 0, "{wrong}");
+}

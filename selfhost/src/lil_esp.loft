@@ -6,6 +6,7 @@
 // as an app).  The project holds the program's C, the C of the libraries it uses, the files it opens packed
 // as a read-only file system, the Tanmatsu's partition table and a configuration tuned for speed.  `idf.py
 // build` makes `build/application.bin`, which the launcher installs.
+use lil_bash;
 use process;
 use cgen_device;
 use lil_app_files;
@@ -265,7 +266,7 @@ fn with_idf(i: const Idf, line: text) -> process::Run {
   script = "set -e\nexport IDF_PATH={shell_word(i.at)}\n";
   if i.tools != "" { script += "export IDF_TOOLS_PATH={shell_word(i.tools)}\n"; }
   script += ". \"$IDF_PATH/export.sh\" >/dev/null </dev/null\n{line} </dev/null\n";
-  c: process::Command = "bash {process::flag("-s")}";
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-s")}";
   c.run(script)
 }
 

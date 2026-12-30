@@ -1,0 +1,821 @@
+=== a_c_binding_is_refused_by_name_on_a_wasm_target
+--- file arce.loft
+fn used(s: text) -> integer;    #c "strlen" "size_t(const char*)"
+fn unused(v: integer) -> integer; #c "abs" "int(int)"
+fn main() { println("{used(\"hello\")}") }
+--- loft 0 --native <d>/arce.loft
+5
+--- loft 2 --native --native-wasm <d>/arce.wasm <d>/arce.loft
+loft: `used` is bound to the C symbol 'strlen' with #c, and the wasm (wasip2) target has no C ABI to reach it — a wasm module cannot open a shared library.  Give the library a wasm implementation (a `[c] shim`), host it out of process, or drop the --native-wasm claim
+=== a_c_string_return_crosses_identically_on_both_backends
+--- file pln24_c_textret.loft
+pub fn c_strerror(n: integer) -> text;   #c "strerror" "char*(int)"
+pub fn c_strlen(s: text) -> integer;     #c "strlen" "size_t(const char*)"
+fn main() {
+  e = c_strerror(2);
+  println("len {c_strlen(e)} chars {e.len()}");
+  println("arg {c_strlen(c_strerror(2))}");
+}
+--- loft 0 --interpret <d>/pln24_c_textret.loft
+len 25 chars 25
+arg 25
+--- loft 0 --native <d>/pln24_c_textret.loft
+len 25 chars 25
+arg 25
+=== a_collection_field_becomes_child_rows_a_real_engine_gives_back
+--- loft 0 --interpret --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/children_live.loft
+tables=5 parent=doc scores=doc_scores tags=doc_tags
+seen ord=false ix=1 rank ord=true ix=2
+docs   7|seven;9|nine;11|eleven
+scores 7|0|10;7|1|20;11|0|30
+tags   7|0|a|1|~;7|1|b|2|;9|0|a|1|x;9|1|a|1|x;9|2|c|3|~
+seen   7|m1|10;7|m2|20;9|m1|99
+rank   7|0|1|a;7|1|2|b;7|2|3|c;9|0|6|g;9|1|8|h
+beats  1|0|1|x;1|1|2|z;1|2|3|y
+byname 1|1|x;1|3|y;1|2|z
+depth  tables=4 grandchild=ledger_marks_pieces inline=ledger_meta_notes
+ledger 1|one|5;2|two|6
+marks  1|0|A;1|1|B;2|0|A;2|1|C
+pieces 1|0|0|10|1|2;1|0|1|11|3|4;1|1|0|12|5|6;1|1|1|13|7|8;2|0|0|10|1|2;2|0|1|11|3|4;2|1|0|14|9|0
+notes  1|0|100;1|1|200;2|0|300
+permute at_col=4,at_row=3,pid=11,ord_2=1,ord=0,ledger_id=1,
+children_live ok
+--- loft 0 --native --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/children_live.loft
+tables=5 parent=doc scores=doc_scores tags=doc_tags
+seen ord=false ix=1 rank ord=true ix=2
+docs   7|seven;9|nine;11|eleven
+scores 7|0|10;7|1|20;11|0|30
+tags   7|0|a|1|~;7|1|b|2|;9|0|a|1|x;9|1|a|1|x;9|2|c|3|~
+seen   7|m1|10;7|m2|20;9|m1|99
+rank   7|0|1|a;7|1|2|b;7|2|3|c;9|0|6|g;9|1|8|h
+beats  1|0|1|x;1|1|2|z;1|2|3|y
+byname 1|1|x;1|3|y;1|2|z
+depth  tables=4 grandchild=ledger_marks_pieces inline=ledger_meta_notes
+ledger 1|one|5;2|two|6
+marks  1|0|A;1|1|B;2|0|A;2|1|C
+pieces 1|0|0|10|1|2;1|0|1|11|3|4;1|1|0|12|5|6;1|1|1|13|7|8;2|0|0|10|1|2;2|0|1|11|3|4;2|1|0|14|9|0
+notes  1|0|100;1|1|200;2|0|300
+permute at_col=4,at_row=3,pid=11,ord_2=1,ord=0,ledger_id=1,
+children_live ok
+=== a_connection_the_registry_opened_is_a_connection
+--- loft 0 --interpret --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/registry_live.loft
+connected backend=sqlite quote="
+round trip cols=4 ix=1 bound=true
+cursor names=ada grace alan
+float naive=false dialect=true
+tx begin=true/true rollback=true commit=true rows=3/4
+registry_live ok
+--- loft 0 --native --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/registry_live.loft
+connected backend=sqlite quote="
+round trip cols=4 ix=1 bound=true
+cursor names=ada grace alan
+float naive=false dialect=true
+tx begin=true/true rollback=true commit=true rows=3/4
+registry_live ok
+=== a_dynamic_program_finds_its_libraries_where_loft_looks
+--- file src/p.loft
+use c_scalar_pkg;
+fn main(args: vector<text>) { println("{c_scalar_pkg::native_answer()} {c_scalar_pkg::native_sentinel()} {len(args)}"); }
+--- loft 0 --ship --native --dynamic --lib <loft>/tests/lib --out <d>/dist <d>/src/p.loft
+ok
+--- or
+=== a_float_return_binds_and_a_float_argument_still_does_not
+--- file pln128_float_return.loft
+pub fn f(v: vector<float>) -> integer;   #c "lc_x" "double(const double*, int64_t)"
+fn main() { println("x") }
+--- loft 3 --interpret --errors=compact <d>/pln128_float_return.loft
+Error: #c "lc_x": the C signature returns a 64-bit float, so the loft declaration must return `float`, not `integer` at pln128_float_return.loft:1:%%
+--- loft 3 --native --errors=compact <d>/pln128_float_return.loft
+Error: #c "lc_x": the C signature returns a 64-bit float, so the loft declaration must return `float`, not `integer` at pln128_float_return.loft:1:%%
+--- file pln128_float_return.loft
+pub fn f(v: vector<float>) -> float;   #c "lc_x" "float(const double*, int64_t)"
+fn main() { println("x") }
+--- loft 3 --interpret --errors=compact <d>/pln128_float_return.loft
+Error: #c "lc_x": the C signature returns a 32-bit float, so the loft declaration must return `single`, not `float` at pln128_float_return.loft:1:%%
+--- loft 3 --native --errors=compact <d>/pln128_float_return.loft
+Error: #c "lc_x": the C signature returns a 32-bit float, so the loft declaration must return `single`, not `float` at pln128_float_return.loft:1:%%
+--- file pln128_float_return.loft
+pub fn f(v: integer) -> float;   #c "lc_x" "int64_t(int64_t)"
+fn main() { println("x") }
+--- loft 3 --interpret --errors=compact <d>/pln128_float_return.loft
+Error: #c "lc_x": the loft declaration returns `float` but the C signature returns `signed 64-bit integer` — a float comes back only from a C `float` or `double` at pln128_float_return.loft:1:%%
+--- loft 3 --native --errors=compact <d>/pln128_float_return.loft
+Error: #c "lc_x": the loft declaration returns `float` but the C signature returns `signed 64-bit integer` — a float comes back only from a C `float` or `double` at pln128_float_return.loft:1:%%
+--- file pln128_float_return.loft
+pub fn f(v: float);   #c "lc_x" "void(double)"
+fn main() { println("x") }
+--- loft 3 --interpret --errors=compact <d>/pln128_float_return.loft
+Error: #c "lc_x": parameter 1 is a 64-bit float, which travels in an SSE register the caller does not write. Wrap `lc_x` in an ANSI-C shim that takes it by POINTER instead, and bind that — a loft `vector<float>` crosses as a pointer plus a count, so a 1-element vector carries a scalar at pln128_float_return.loft:1:%%
+Error: #c "lc_x": parameter 1 cannot be bound: a float cannot cross directly — it travels in an SSE register the caller does not touch. Pass it by POINTER through an ANSI-C shim: a 1-element `vector<float>` crosses as `(const double*, int64_t)`, and C's writes through a `double*` are visible to loft at pln128_float_return.loft:1:%%
+--- loft 3 --native --errors=compact <d>/pln128_float_return.loft
+Error: #c "lc_x": parameter 1 is a 64-bit float, which travels in an SSE register the caller does not write. Wrap `lc_x` in an ANSI-C shim that takes it by POINTER instead, and bind that — a loft `vector<float>` crosses as a pointer plus a count, so a 1-element vector carries a scalar at pln128_float_return.loft:1:%%
+Error: #c "lc_x": parameter 1 cannot be bound: a float cannot cross directly — it travels in an SSE register the caller does not touch. Pass it by POINTER through an ANSI-C shim: a 1-element `vector<float>` crosses as `(const double*, int64_t)`, and C's writes through a `double*` are visible to loft at pln128_float_return.loft:1:%%
+--- file pln128_float_return.loft
+pub fn f(v: vector<float>) -> float;   #c "lc_x" "double(const double*, int64_t)"
+fn main() { println("x") }
+--- loft 0 --interpret --errors=compact <d>/pln128_float_return.loft
+x
+--- loft 0 --native --errors=compact <d>/pln128_float_return.loft
+x
+--- file pln128_float_return.loft
+pub fn f(v: vector<single>) -> single;   #c "lc_x" "float(const float*, int64_t)"
+fn main() { println("x") }
+--- loft 0 --interpret --errors=compact <d>/pln128_float_return.loft
+x
+--- loft 0 --native --errors=compact <d>/pln128_float_return.loft
+x
+=== a_fn_level_expect_fail_keeps_its_siblings_in_the_native_suite
+--- file fn_level.loft
+fn test_1311_sibling_before() { assert(1 == 1, "before"); }
+
+// @EXPECT_FAIL: deliberate
+fn test_1311_excused() { assert(false, "deliberate"); }
+
+fn test_1311_sibling_after() { assert(2 == 2, "after"); }
+--- loft 0 --tests <d>/fn_level.loft --native
+  ok    fn_level.loft  (3 fns: test_1311_sibling_before, test_1311_excused, test_1311_sibling_after)
+
+test result: ok. 3 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+error: assertion failed: deliberate
+--- file fn_level_broken.loft
+fn test_1311_sibling_before() { assert(1 == 1, "before"); }
+
+// @EXPECT_FAIL: deliberate
+fn test_1311_excused() { assert(false, "deliberate"); }
+
+fn test_1311_sibling_after() { assert(2 == 3, "after"); }
+--- loft 1 --tests <d>/fn_level_broken.loft --native
+  FAIL  fn_level_broken.loft::test_1311_sibling_after  —  assertion failed: after
+  FAIL  fn_level_broken.loft  (1 failed, 2 passed)
+
+test result: FAILED. 1 failed; 2 passed; 3 total; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+error: assertion failed: deliberate
+error: assertion failed: after
+FAIL test_1311_sibling_after
+=== a_lazy_source_rebound_shorter_is_read_as_itself
+--- loft 0 --interpret --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/rebind_shorter.loft
+rebind nm=grace clean=[]
+--- loft 0 --native-c --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/rebind_shorter.loft
+rebind nm=grace clean=[]
+=== a_loft_wrapper_over_a_c_binding_compiles
+--- file pln199_b2.loft
+use lcshim::*;
+fn main() {
+  println("{wrapped_mod(17, 5)} {wrapped_owned(7)} {shim_mod(17, 5)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <loft>/tests/fixtures/c_abi/pkg <d>/pln199_b2.loft
+102 <shim-7> 2
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 LOFT_TRACE_NATIVE_GATE=1 --interpret --lib <loft>/tests/fixtures/c_abi/pkg <d>/pln199_b2.loft
+102 <shim-7> 2
+[native-gate] lcshim: 2 of 2 callable functions compiled
+--- or
+102 <shim-7> 2
+--- loft 0 LOFT_NO_CACHE=1 --native --lib <loft>/tests/fixtures/c_abi/pkg <d>/pln199_b2.loft
+102 <shim-7> 2
+--- loft 0 LOFT_NO_CACHE=1 --native --static --lib <loft>/tests/fixtures/c_abi/pkg <d>/pln199_b2.loft
+102 <shim-7> 2
+=== a_read_past_a_shortened_mapped_file_names_its_cause
+--- file bus.loft
+fn main() {
+  p = "<d>/mapped.bin";
+  w = file(p);
+  big: vector<u8> = [for i in 0..16384 { (i & 255) as u8 }];
+  w += big;
+  m = file_map(p) ?? [];
+  println("mapped {len(m)} at 100 {m[100]}");
+  g = file(p);
+  assert(g.set_file_size(0), "shortened");
+  println("after the cut {m[12000]}");
+}
+--- loft 135 --interpret <d>/bus.loft
+mapped 16384 at 100 100
+
+\=== loft crash (loft) SIGBUS caught ===
+  last op:  %%
+  pc:       %%
+  fn:       (?)
+  at:      bus.loft:10:%%
+  A program ends this way when it reads a part of a file mapped with `file_map` that the file no longer holds: the file was shortened while the vector lived.
+===
+  report also written to: %%
+--- or
+mapped 16384 at 100 100
+
+\=== loft crash (loft) SIGBUS caught ===
+  A program ends this way when it reads a part of a file mapped with `file_map` that the file no longer holds: the file was shortened while the vector lived.
+  at:       in loft itself, not in a function of a C library
+\===
+  report also written to: %%
+--- holds mapped.bin
+
+--- loft 135 --native <d>/bus.loft
+mapped 16384 at 100 100
+error: the program crashed: a bus error (SIGBUS)
+  A compiled program ends this way when it reads a part of a file mapped with `file_map` that the file no longer holds: the file was shortened while the vector lived.
+  It also ends this way when a recursion goes deeper than its stack holds.
+  `loft --interpret bus.loft` stops such a recursion at 10000 calls and names the line it is on.
+=== a_retaining_c_api_binds_over_a_c_owned_buffer
+--- file pln128_retain.loft
+use lcabi::*;
+fn main() {
+  n = 3;
+  bytes = n * 8;
+  buf = lc_buf_alloc(bytes);
+  src: vector<float> = [1.5, 2.25, 4.0];
+  lc_load(buf, src, bytes);
+// The plan RETAINS the buffer here and reads it in `lc_run` below —
+// a later call, which is the shape that fails with a loft vector.
+  p = lc_plan(buf, n);
+  println("retained {lc_run(p)}");
+// And back out, so the round trip is closed rather than assumed.
+  back: vector<float> = [0.0, 0.0, 0.0];
+  lc_store(back, buf, bytes);
+  println("roundtrip {back[0]} {back[1]} {back[2]}");
+  lc_plan_free(p);
+  lc_buf_free(buf);
+}
+--- loft 0 --interpret --lib <loft>/tests/fixtures/c_abi/pkg <d>/pln128_retain.loft
+retained 18000
+roundtrip 1.5 2.25 4
+warning[dropped-result]: the result of `lc_load` is dropped: nothing reads it
+  --> pln128_retain.loft:7:3
+  |
+7 |   lc_load(buf, src, bytes);
+  |   ^
+
+warning[dropped-result]: the result of `lc_store` is dropped: nothing reads it
+  --> pln128_retain.loft:14:3
+   |
+14 |   lc_store(back, buf, bytes);
+   |   ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 0 --native --lib <loft>/tests/fixtures/c_abi/pkg <d>/pln128_retain.loft
+retained 18000
+roundtrip 1.5 2.25 4
+warning[dropped-result]: the result of `lc_load` is dropped: nothing reads it
+  --> pln128_retain.loft:7:3
+  |
+7 |   lc_load(buf, src, bytes);
+  |   ^
+
+warning[dropped-result]: the result of `lc_store` is dropped: nothing reads it
+  --> pln128_retain.loft:14:3
+   |
+14 |   lc_store(back, buf, bytes);
+   |   ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_shim_that_calls_the_math_library_names_it
+--- file p.loft
+#link dynamic
+use c_scalar_pkg;
+fn main() { println("{c_scalar_pkg::native_floor_half(-7)}"); }
+--- loft 0 --native --lib <loft>/tests/lib --out <d>/dist <d>/p.loft
+ok
+--- or
+=== a_shipped_program_recurses_past_the_development_cap_and_names_its_crash
+--- file deep.loft
+fn down(n: integer) -> integer { if n == 0 { 0 } else { 1 + down(n - 1) } }
+fn main() { println("{down(20000)}"); }
+--- loft 0 --ship <d>/deep.loft
+20000
+--- file runaway.loft
+fn recur(n: integer, s: text) -> integer {
+  a = "{s}{n}"; b = "{a}-{n}";
+  m = recur(n + 1, s);
+  m + len(a) + len(b)
+}
+fn main() { println("{recur(0, "x")}"); }
+--- loft 139 --ship <d>/runaway.loft
+error: the program crashed: a segmentation fault (SIGSEGV)
+  A compiled program ends this way when a recursion goes deeper than its stack holds.
+  `loft --interpret runaway.loft` stops such a recursion at 10000 calls and names the line it is on.
+=== a_structure_written_is_immediately_readable_through_one_connection_string
+--- loft 0 --interpret --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/round_trip.loft
+  trip key=42
+created value=grace float=0.25 flag=false
+created digest=true
+created identity=true resident=1
+  trip key=7
+created second=alan touched=2 digest=true
+  trip key=999
+created absent=true clean=[]
+  trip key=42
+followed value=grace float=0.25 flag=false
+followed digest=true
+followed identity=true resident=1
+  trip key=7
+followed second=alan touched=2 digest=true
+  trip key=999
+followed absent=true clean=[]
+round_trip ok
+--- loft 0 --native --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/round_trip.loft
+  trip key=42
+created value=grace float=0.25 flag=false
+created digest=true
+created identity=true resident=1
+  trip key=7
+created second=alan touched=2 digest=true
+  trip key=999
+created absent=true clean=[]
+  trip key=42
+followed value=grace float=0.25 flag=false
+followed digest=true
+followed identity=true resident=1
+  trip key=7
+followed second=alan touched=2 digest=true
+  trip key=999
+followed absent=true clean=[]
+round_trip ok
+=== a_table_loft_wrote_and_a_table_loft_found_are_one_value
+--- loft 0 --interpret --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/schema_live.loft
+created cols=4 ix=1 bound=true write=true why=
+declared flag=INTEGER score=REAL
+flag conversion=ConvBoolean
+followed cols=5 bound=true write=true why=
+varchar score conversion=ConvFloat
+noindex bound=false why=table noix_person has no index on id — a lookup on it would read the whole table
+extra bound=true write=false why=column tenant is NOT NULL with no default and is not one of this type's fields
+grown before bound=false why=table grown has no column memo
+grown plan ready=true steps=1
+grown after bound=true write=true why=
+grown rows 1|ada|null;2|grace|null;
+moved plan ready=true steps=1
+moved rows 7|seven;8|eight;
+schema_live ok
+--- loft 0 --native --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/schema_live.loft
+created cols=4 ix=1 bound=true write=true why=
+declared flag=INTEGER score=REAL
+flag conversion=ConvBoolean
+followed cols=5 bound=true write=true why=
+varchar score conversion=ConvFloat
+noindex bound=false why=table noix_person has no index on id — a lookup on it would read the whole table
+extra bound=true write=false why=column tenant is NOT NULL with no default and is not one of this type's fields
+grown before bound=false why=table grown has no column memo
+grown plan ready=true steps=1
+grown after bound=true write=true why=
+grown rows 1|ada|null;2|grace|null;
+moved plan ready=true steps=1
+moved rows 7|seven;8|eight;
+schema_live ok
+=== a_text_return_must_say_it_is_a_c_string
+--- file pln24_c_textret_refuse.loft
+pub fn f() -> text;   #c "lc_x" "void*(void)"
+fn main() { println("x") }
+--- loft 3 --interpret --errors=compact <d>/pln24_c_textret_refuse.loft
+Error: #c "lc_x": `lc_x` returns `void*`, which cannot come back as a loft `text` — spell the return `char*` if it really is a C string, or bind it as an `integer` if it is an opaque handle at pln24_c_textret_refuse.loft:1:%%
+--- loft 3 --native --errors=compact <d>/pln24_c_textret_refuse.loft
+Error: #c "lc_x": `lc_x` returns `void*`, which cannot come back as a loft `text` — spell the return `char*` if it really is a C string, or bind it as an `integer` if it is an opaque handle at pln24_c_textret_refuse.loft:1:%%
+--- file pln24_c_textret_refuse.loft
+pub fn f() -> text;   #c "lc_x" "int(void)"
+fn main() { println("x") }
+--- loft 3 --interpret --errors=compact <d>/pln24_c_textret_refuse.loft
+Error: #c "lc_x": the loft declaration returns `text` but the C signature returns `signed 32-bit integer` at pln24_c_textret_refuse.loft:1:%%
+--- loft 3 --native --errors=compact <d>/pln24_c_textret_refuse.loft
+Error: #c "lc_x": the loft declaration returns `text` but the C signature returns `signed 32-bit integer` at pln24_c_textret_refuse.loft:1:%%
+--- file pln24_c_textret_refuse.loft
+pub fn f() -> vector<integer>;   #c "lc_x" "char*(void)"
+fn main() { println("x") }
+--- loft 3 --interpret --errors=compact <d>/pln24_c_textret_refuse.loft
+Error: #c "lc_x": the loft declaration returns `vector<integer>` but the C signature returns `char *` at pln24_c_textret_refuse.loft:1:%%
+--- loft 3 --native --errors=compact <d>/pln24_c_textret_refuse.loft
+Error: #c "lc_x": the loft declaration returns `vector<integer>` but the C signature returns `char *` at pln24_c_textret_refuse.loft:1:%%
+=== a_vector_element_must_match_the_c_pointee
+--- file refuse.loft
+pub fn f(v: vector<integer>);   #c "lc_x" "void(int*)"
+fn main() { println("x") }
+--- loft 3 --interpret --errors=compact <d>/refuse.loft
+Error: #c "lc_x": parameter 1 is `vector<integer>` — 8-byte integer elements — but C parameter 1 is `int *`, striding 4 bytes, so C reads every element after the first from the wrong offset — and where C writes, past the end of the vector. Declare the loft element the way the C header spells it, or `void*` in C if the bytes really are opaque at refuse.loft:1:%%
+--- loft 3 --native --errors=compact <d>/refuse.loft
+Error: #c "lc_x": parameter 1 is `vector<integer>` — 8-byte integer elements — but C parameter 1 is `int *`, striding 4 bytes, so C reads every element after the first from the wrong offset — and where C writes, past the end of the vector. Declare the loft element the way the C header spells it, or `void*` in C if the bytes really are opaque at refuse.loft:1:%%
+--- file refuse.loft
+pub fn f(v: vector<single>);   #c "lc_x" "void(double*)"
+fn main() { println("x") }
+--- loft 3 --interpret --errors=compact <d>/refuse.loft
+Error: #c "lc_x": parameter 1 is `vector<single>` — 4-byte float elements — but C parameter 1 is `double *`, striding 8 bytes, so C reads every element after the first from the wrong offset — and where C writes, past the end of the vector. Declare the loft element the way the C header spells it, or `void*` in C if the bytes really are opaque at refuse.loft:1:%%
+--- loft 3 --native --errors=compact <d>/refuse.loft
+Error: #c "lc_x": parameter 1 is `vector<single>` — 4-byte float elements — but C parameter 1 is `double *`, striding 8 bytes, so C reads every element after the first from the wrong offset — and where C writes, past the end of the vector. Declare the loft element the way the C header spells it, or `void*` in C if the bytes really are opaque at refuse.loft:1:%%
+--- file refuse.loft
+pub fn f(v: vector<float>);   #c "lc_x" "void(const int64_t*)"
+fn main() { println("x") }
+--- loft 3 --interpret --errors=compact <d>/refuse.loft
+Error: #c "lc_x": parameter 1 is `vector<float>` — 8-byte float elements — but C parameter 1 is `const int64_t *`, the same width read as integers, so every element arrives as a different number — eight integer bytes read as a `double` are a denormal, not the integer. Declare the loft element the way the C header spells it, or `void*` in C if the bytes really are opaque at refuse.loft:1:%%
+--- loft 3 --native --errors=compact <d>/refuse.loft
+Error: #c "lc_x": parameter 1 is `vector<float>` — 8-byte float elements — but C parameter 1 is `const int64_t *`, the same width read as integers, so every element arrives as a different number — eight integer bytes read as a `double` are a denormal, not the integer. Declare the loft element the way the C header spells it, or `void*` in C if the bytes really are opaque at refuse.loft:1:%%
+--- file refuse.loft
+pub fn f(v: vector<i16>);   #c "lc_x" "void(const short*)"
+fn main() { println("x") }
+--- loft 3 --interpret --errors=compact <d>/refuse.loft
+Error: #c "lc_x": parameter 1 cannot be bound: a `vector<i8>` or `vector<i16>` cannot cross — loft stores narrow SIGNED elements as `val - min`, so a loft `0` is the byte `128`, and C would read every value shifted. Use `vector<i32>` or `vector<integer>`, `vector<u8>` / `vector<u16>` if the values are unsigned, or declare the C parameter `void*` if you really mean raw bytes at refuse.loft:1:%%
+--- loft 3 --native --errors=compact <d>/refuse.loft
+Error: #c "lc_x": parameter 1 cannot be bound: a `vector<i8>` or `vector<i16>` cannot cross — loft stores narrow SIGNED elements as `val - min`, so a loft `0` is the byte `128`, and C would read every value shifted. Use `vector<i32>` or `vector<integer>`, `vector<u8>` / `vector<u16>` if the values are unsigned, or declare the C parameter `void*` if you really mean raw bytes at refuse.loft:1:%%
+--- file refuse.loft
+pub fn f(v: vector<text>);   #c "lc_x" "void(const char *const *)"
+fn main() { println("x") }
+--- loft 3 --interpret --errors=compact <d>/refuse.loft
+Error: #c "lc_x": parameter 1 cannot be bound: a `vector<text>` cannot cross — its elements are loft's own heap handles, not `char *` pointers, so C dereferences a store offset as an address (measured: SIGSEGV). Pass one `text` at a time, or have C read the bytes through a `void*` at refuse.loft:1:%%
+--- loft 3 --native --errors=compact <d>/refuse.loft
+Error: #c "lc_x": parameter 1 cannot be bound: a `vector<text>` cannot cross — its elements are loft's own heap handles, not `char *` pointers, so C dereferences a store offset as an address (measured: SIGSEGV). Pass one `text` at a time, or have C read the bytes through a `void*` at refuse.loft:1:%%
+--- file opaque.loft
+pub fn f(v: vector<float>);   #c "lc_x" "void(const void*, int64_t)"
+fn main() { println("x") }
+--- loft 0 --interpret --errors=compact <d>/opaque.loft
+x
+--- loft 0 --native --errors=compact <d>/opaque.loft
+x
+=== an_installed_optional_library_beside_a_shim_is_available_on_both_backends
+--- file libs/absent/loft.toml
+[package]
+name = "absent"
+version = "0.1.0"
+loft = ">=2026.10.0"
+
+[library]
+entry = "src/absent.loft"
+
+[c]
+optional-libs = "libloft_2238_absent.so.9"
+shim = "src/shim.c"
+--- file libs/absent/src/absent.loft
+fn ab_one() -> integer;
+#c "ab_one" "int64_t(void)"
+fn ab_missing() -> integer;
+#c "loft_2238_missing" "int64_t(void)"
+pub fn one() -> integer { ab_one() }
+--- file libs/absent/src/shim.c
+#include <stdint.h>
+int64_t ab_one(void);
+int64_t ab_one(void) { return 1; }
+--- file libs/withc/loft.toml
+[package]
+name = "withc"
+version = "0.1.0"
+loft = ">=2026.10.0"
+
+[library]
+entry = "src/withc.loft"
+
+[c]
+optional-libs = "libc.so.6"
+shim = "src/shim.c"
+--- file libs/withc/src/shim.c
+#include <stdint.h>
+int64_t wc_seven(void);
+int64_t wc_seven(void) { return 7; }
+--- file libs/withc/src/withc.loft
+fn wc_seven() -> integer;
+#c "wc_seven" "int64_t(void)"
+fn c_abs(v: integer) -> integer;
+#c "abs" "int(int)"
+pub fn seven() -> integer { wc_seven() }
+pub fn absolute(v: integer) -> integer { c_abs(v) }
+--- file p.loft
+use withc;
+use absent;
+fn main() {
+  c = c_library_available("libc.so.6");
+  a = c_library_available("libloft_2238_absent.so.9");
+  println("libc {c} absent {a} one {absent::one()}");
+}
+--- loft 0 LOFT_NATIVE_CABI=1 --interpret --lib libs p.loft
+libc true absent false one 1
+--- loft 0 LOFT_NATIVE_CABI=0 --interpret --lib libs p.loft
+libc true absent false one 1
+--- loft 0 LOFT_NATIVE_CABI=1 --native --lib libs p.loft
+libc true absent false one 1
+--- loft 0 LOFT_NATIVE_CABI=0 --native --lib libs p.loft
+libc true absent false one 1
+=== c_binding_matrix_against_a_declared_library
+--- file pln24_matrix.loft
+use lcabi::*;
+fn main() {
+  println("i64 {lc_i64(lc_i64(1234567890123))}");
+  println("neg {lc_neg_i32(1)}");
+  println("len {lc_strlen("loft")}");
+  println("byte {lc_byte_at("loft", 0)}");
+  v: vector<integer> = [10, 20, 30];
+  println("vec {lc_i64_sum(v)}");
+  h = lc_open(1000);
+  println("handle {lc_read(h)} {lc_bump(h, 7)}");
+  lc_close(h);
+  println("arity7 {lc_arity7(1,1,1,1,1,1,1)}");
+  t = lc_static_text();
+  println("text {t} {t.len()}");
+  println("textarg {lc_strlen(lc_static_text())}");
+  println("cat [{lc_static_text()}][{lc_static_text()}]");
+  println("some {lc_maybe_text(1)}");
+  println("none {lc_opt_text(0) ?? "<null>"}");
+  println("latin1 {lc_latin1_text().len()}");
+  c_text_positions();
+}
+// A text return has to reach EVERY value position, because the caller
+// needs a destination record handed to it and only some positions were
+// routed at first: a struct literal, a vector literal, a field write, a
+// `match` subject and a comparison all lower to `w += producer()`, which
+// is a different emission site from a plain local assignment. Missing it
+// is not a slow path for a `#c` binding — there is no non-destination
+// sibling to fall back to, so it SIGSEGV'd the interpreter while
+// `--native` stayed correct. One function per position, so a regression
+// names the position it broke.
+struct CRec { name: text, n: integer }
+fn c_text_positions() {
+  o = CRec{name: lc_static_text(), n: 1};
+  println("p-lit {o.name}");
+  o.name = lc_maybe_text(1);
+  println("p-field {o.name}");
+  if lc_static_text() == "loft/c-abi" { println("p-cmp ok") } else { println("p-cmp NO") }
+  m = match lc_static_text() { "loft/c-abi" => lc_maybe_text(1), _ => "-" };
+  println("p-match {m}");
+  v: vector<text> = [lc_static_text(), lc_maybe_text(1)];
+  println("p-vlit {v[0]} {v[1]}");
+  println("p-cond {if lc_static_text().len() > 3 { lc_static_text() } else { "-" }}");
+  for i in 0..2 { println("p-loop{i} {lc_static_text()}") }
+  s = lc_static_text() + "!";
+  println("p-concat {s}");
+}
+--- loft 0 --interpret --lib <loft>/tests/fixtures/c_abi/pkg <d>/pln24_matrix.loft
+i64 1234567890123
+neg -1
+len 4
+byte 108
+vec 140
+handle 1000 1007
+arity7 58
+text loft/c-abi 10
+textarg 10
+cat [loft/c-abi][loft/c-abi]
+some here
+none <null>
+latin1 4
+p-lit loft/c-abi
+p-field here
+p-cmp ok
+p-match here
+p-vlit loft/c-abi here
+p-cond loft/c-abi
+p-loop0 loft/c-abi
+p-loop1 loft/c-abi
+p-concat loft/c-abi!
+--- loft 0 --native --lib <loft>/tests/fixtures/c_abi/pkg <d>/pln24_matrix.loft
+i64 1234567890123
+neg -1
+len 4
+byte 108
+vec 140
+handle 1000 1007
+arity7 58
+text loft/c-abi 10
+textarg 10
+cat [loft/c-abi][loft/c-abi]
+some here
+none <null>
+latin1 4
+p-lit loft/c-abi
+p-field here
+p-cmp ok
+p-match here
+p-vlit loft/c-abi here
+p-cond loft/c-abi
+p-loop0 loft/c-abi
+p-loop1 loft/c-abi
+p-concat loft/c-abi!
+=== interpreted_and_native_c_bindings_agree
+--- file pln24_c_parity.loft
+pub fn c_strlen(s: text) -> integer;   #c "strlen" "size_t(const char*)"
+pub fn c_atoi(s: text) -> integer;     #c "atoi" "int(const char*)"
+pub fn c_abs(v: integer) -> integer;   #c "abs" "int(int)"
+pub fn c_write(fd: integer, v: vector<u8>) -> integer;  #c "write" "long(int, const void*, size_t)"
+pub fn c_memcmp(a: text, b: text, n: integer) -> integer;  #c "memcmp" "int(const void*, const void*, size_t)"
+fn main() {
+  println("past {c_memcmp("ab\0cd", "ab\0ce", 5) != 0} {c_memcmp("ab\0cd", "ab\0cd", 5)}");
+  println("len {c_strlen("hello")}");
+  println("neg {c_atoi("-1")}");
+  println("abs {c_abs(-7)}");
+  b: vector<u8> = [];
+  for ch in "hi\n" { b += [(ch as integer) as u8? ?? (0 as u8)] }
+  println("wrote {c_write(1, b)}");
+}
+--- loft 0 --interpret <d>/pln24_c_parity.loft
+past true 0
+len 5
+neg -1
+abs 7
+hi
+wrote 3
+--- loft 0 --native <d>/pln24_c_parity.loft
+past true 0
+len 5
+neg -1
+abs 7
+hi
+wrote 3
+=== loft_builds_the_ansi_c_shim_a_package_ships
+--- file pln24_shim.loft
+use lcshim::*;
+fn main() {
+  println("scale {shim_scale(4612811918334230528, 4616189618054758400)}");
+  println("mod {shim_mod(17, 5)}");
+  println("owned {shim_owned(7)}");
+}
+--- loft 0 --interpret --lib <loft>/tests/fixtures/c_abi/pkg <d>/pln24_shim.loft
+scale 4621819117588971520
+mod 2
+owned shim-7
+--- loft 0 --native --lib <loft>/tests/fixtures/c_abi/pkg <d>/pln24_shim.loft
+scale 4621819117588971520
+mod 2
+owned shim-7
+=== native_c_binding_calls_libc
+--- file pln24_c_binding.loft
+pub fn c_strlen(s: text) -> integer;   #c "strlen" "size_t(const char*)"
+pub fn c_atoi(s: text) -> integer;     #c "atoi" "int(const char*)"
+pub fn c_abs(v: integer) -> integer;   #c "abs" "int(int)"
+pub fn c_write(fd: integer, v: vector<u8>) -> integer;  #c "write" "long(int, const void*, size_t)"
+fn main() {
+  println("len {c_strlen("hello")}");
+  println("neg {c_atoi("-1")}");
+  println("abs {c_abs(-7)}");
+  b: vector<u8> = [];
+  for ch in "hi\n" { b += [(ch as integer) as u8? ?? (0 as u8)] }
+  println("wrote {c_write(1, b)}");
+}
+--- loft 0 --native <d>/pln24_c_binding.loft
+len 5
+neg -1
+abs 7
+hi
+wrote 3
+=== native_deep_recursion_reports_clean_stack_overflow
+--- file native_stack_overflow_guard.loft
+fn recur(n: integer) -> integer { m = recur(n + 1); return m + 1; }
+fn main() { x = recur(0); print("{x}"); }
+--- loft 1 --native <d>/native_stack_overflow_guard.loft
+error: call stack overflow — exceeded 10000 stack frames
+  --> %%native_stack_overflow_guard.loft:1:%%
+  |
+1 | fn recur(n: integer) -> integer { m = recur(n + 1); return m + 1; }
+  | ^
+  in fn recur() ← called from
+        fn recur()
+        fn recur()
+        fn recur()
+        fn recur()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
+=== numeric_array_shapes_cross_identically_on_both_backends
+--- file pln128_numeric.loft
+use lcabi::*;
+fn main() {
+  a: vector<float> = [1.5, 2.25, 4.0];
+  println("dsum {lc_dsum_scaled(a)}");
+// C writes back through `y`. `y` is READ AFTERWARDS, which is also what
+// keeps it alive across the call — a vector whose last use is the `#c`
+// call itself is freed at that point and C's pointer dangles.
+  y: vector<float> = [1.0, 2.0, 3.0];
+  x: vector<float> = [10.0, 20.0, 30.0];
+  lc_daxpy(y, x, 1200);
+  println("daxpy {y[0]*1000.0} {y[1]*1000.0} {y[2]*1000.0}");
+// A Fortran scalar-by-reference against a C function that DOES take a
+// count, so this one spends two slots. The Fortran cells below spend
+// one, and that is the signature's decision rather than the type's.
+  s: vector<integer> = [6];
+  println("scalar {lc_scalar_ref(s)}");
+// The idiom the float refusal prescribes, on a COMPUTED double rather
+// than a literal an author converted by hand.
+  v: vector<float> = [2.5];
+  out: vector<float> = [0.0];
+  lc_shim_scale(out, v);
+  println("shim {out[0]*1000.0}");
+  fortran();
+}
+// @PLN128 arc D — the shape every real numeric library actually has:
+// each argument a BARE pointer, no counts anywhere.  Before the count
+// became the signature's decision, none of this was reachable — the
+// honest declaration was refused for arity, and the shape loft insisted
+// on delivered each count where the callee expected the next pointer,
+// which SIGSEGV'd the interpreter and produced nothing under --native.
+fn fortran() {
+  n: vector<integer> = [3];
+  al: vector<float> = [2.0];
+  be: vector<float> = [10.0];
+  x: vector<float> = [1.5, 2.25, 4.0];
+  y: vector<float> = [100.0, 200.0, 400.0];
+  lc_daxpby(n, al, x, be, y);
+  println("daxpby {y[0]*1000.0} {y[1]*1000.0} {y[2]*1000.0}");
+// `dgemm_` at full width: thirteen by-reference arguments, thirteen C
+// slots.  This is the routine the ceiling was sized around.
+  d: vector<integer> = [2];
+  a2: vector<float> = [1.0, 2.0, 3.0, 4.0];
+  b2: vector<float> = [5.0, 6.0, 7.0, 8.0];
+  c2: vector<float> = [100.0, 200.0, 300.0, 400.0];
+  lc_dgemm("N", "N", d, d, d, al, a2, d, b2, d, be, c2, d);
+  println("dgemm {c2[0]} {c2[1]} {c2[2]} {c2[3]}");
+// The two `char *` arguments have to land where the callee reads them.
+// Asserting only the product above would pass with them misplaced,
+// because the fixture computes the same product either way — it reports
+// an unsupported transpose instead, so this cell is what pins them.
+  c3: vector<float> = [100.0, 200.0, 300.0, 400.0];
+  lc_dgemm("T", "N", d, d, d, al, a2, d, b2, d, be, c3, d);
+  println("dgemm-t {c3[0]}");
+// Counted and bare in ONE signature, arranged so a left-to-right walk
+// that grabs a count whenever an integer follows a pointer gives it to
+// the wrong vector and answers a different number.
+  v2: vector<float> = [1.5];
+  w2: vector<float> = [2.0, 3.0];
+  println("split {lc_split(v2, 7, w2)}");
+  elements();
+}
+// @PLN128 arc E — one cell per element WIDTH loft may hand over, each
+// reader position-weighted in C so a stride that disagrees with loft's
+// answers a different number rather than the right one by luck.  This
+// is the half the declaration check lets through; the half it refuses
+// is `a_vector_element_must_match_the_c_pointee`.
+fn elements() {
+  a32: vector<u32> = [1000, 2000, 3000];
+  println("u32 {lc_u32_dot(a32)}");
+  a16: vector<u16> = [10, 20, 30];
+  println("u16 {lc_u16_dot(a16)}");
+  a8: vector<u8> = [1, 2, 200];
+  println("u8 {lc_u8_dot(a8)}");
+  ac: vector<character> = ['A', 'B', 'C'];
+  println("char {lc_char_dot(ac)}");
+  ab: vector<boolean> = [true, false, true];
+  println("bool {lc_bool_dot(ab)}");
+  af: vector<single> = [0.5 as single, 1.25 as single, 2.5 as single];
+  println("single {lc_f32_dot(af)}");
+// The level-1 BLAS *function* shape: the answer comes back BY VALUE in
+// an SSE register.  Refused until the caller grew a float-returning
+// rung, which is what made `ddot_`/`dnrm2_`/`dasum_` need an ANSI-C
+// shim each.  Both widths, because a C `float` return is a single in
+// that register and reading those bits as a double is a denormal.
+  n3: vector<integer> = [3];
+  dx: vector<float> = [1.5, 2.5, 4.0];
+  dy: vector<float> = [4.0, 8.0, 16.0];
+  println("ddot {lc_ddot(n3, dx, dy)}");
+  sx: vector<single> = [1.5 as single, 2.5 as single, 4.0 as single];
+  sy: vector<single> = [4.0 as single, 8.0 as single, 16.0 as single];
+  println("sdot {lc_sdot(n3, sx, sy)}");
+}
+--- loft 0 --interpret --lib <loft>/tests/fixtures/c_abi/pkg <d>/pln128_numeric.loft
+dsum 7750
+daxpy 13000 26000 39000
+scalar 42
+shim 5000
+daxpby 1003000 2004500 4008000
+dgemm 1046 2068 3062 4092
+dgemm-t -1
+split 228000
+u32 14000
+u16 140
+u8 605
+char 398
+bool 4
+single 10500
+ddot 90
+sdot 90
+--- loft 0 --native --lib <loft>/tests/fixtures/c_abi/pkg <d>/pln128_numeric.loft
+dsum 7750
+daxpy 13000 26000 39000
+scalar 42
+shim 5000
+daxpby 1003000 2004500 4008000
+dgemm 1046 2068 3062 4092
+dgemm-t -1
+split 228000
+u32 14000
+u16 140
+u8 605
+char 398
+bool 4
+single 10500
+ddot 90
+sdot 90
+=== one_connection_string_reaches_its_driver_and_a_refusal_behaves_like_one
+--- loft 0 --interpret --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/registry_pure.loft
+registry ok
+--- loft 0 --native --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/registry_pure.loft
+registry ok
+=== one_connection_yields_two_independent_cursors
+--- loft 0 --interpret --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/two_cursors.loft
+two cursors ok
+--- loft 0 --native --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/two_cursors.loft
+two cursors ok
+=== one_sql_interface_drives_four_different_c_libraries
+--- loft 0 LOFT_SQLDB_MODE=sqlite --interpret --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/uniform.loft
+sqlite [ada] <null> [] 
+sqlite bound p=2 [ada] <null> [] ['); DROP TABLE loft_p; --] hit=4 big=1000 ident=4 refused=true ran=false alive=true
+sqlite tx begin=true/true nested=false rollback=true commit=true rows=0/1 stray=false/false
+sqlite proc deployed=true called=true guard=false rows=1 ctl=false
+sqlite float wrote=7 exact=6/7 inlined=false plain=true
+--- loft 0 LOFT_SQLDB_MODE=sqlite --native --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/uniform.loft
+sqlite [ada] <null> [] 
+sqlite bound p=2 [ada] <null> [] ['); DROP TABLE loft_p; --] hit=4 big=1000 ident=4 refused=true ran=false alive=true
+sqlite tx begin=true/true nested=false rollback=true commit=true rows=0/1 stray=false/false
+sqlite proc deployed=true called=true guard=false rows=1 ctl=false
+sqlite float wrote=7 exact=6/7 inlined=false plain=true
+=== one_table_definition_derives_reconciles_and_renders
+--- loft 0 --interpret --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/schema_pure.loft
+schema ok
+--- loft 0 --native --no-warnings --lib <loft>/tests/fixtures/sqldb <loft>/tests/fixtures/sqldb/schema_pure.loft
+schema ok

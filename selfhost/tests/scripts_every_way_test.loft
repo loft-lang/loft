@@ -1,0 +1,144 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — programs of `tests/scripts` that have to answer the same however they run: interpreted, compiled, over poisoned
+// memory and with every store and text counted.  A field read into a local is a copy (`@FR-B-Copy`), and a generic that
+// answers a proved `T?` fills the text its caller hands in, as a function without a type variable does (`@FR-F-Ret`).
+// A rebind does not release the store its buffer still names (`@FR-O-Buffer`, loft#1522), and an element made in the place
+// it is appended to is the element (`@FR-R-Mint`).
+//
+// CHANNEL: the exit code and the last line, what is told about poison, stores and texts, and the function's signature.
+// WITNESS: for each program a false claim about the same shape, which has to end the run.
+// HOLDS: what the scripts claim is held by the scripts; here it is the ways they run.
+// @falsified-by: hand, 2026-12-30: with a wrong word in place of the last line the first run is told.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use forms;
+use process;
+use said;
+
+const SMALL = `pub fn g1026m<T>(x: T, a: T?) -> T {{ _ = x; a? }}
+fn main() {{
+  n = 0;
+  for i in 0..8 {{ _ = g1026m("q", "zz"); n += i; }}
+  r = g1026m("q", "zz");
+  println("len={{len(r)}} r={{r}} n={{n}}");
+}}
+`;
+
+fn script(name: text) -> text { "{source_dir()}/../../tests/scripts/{name}.loft" }
+
+// What a loft run of `words` answers; `NAME=v` words come first, and `loft` stands for the loft beside this one.
+fn ran(words: const vector<text>) -> process::Run {
+  c: process::Command = "env LOFT_NO_CACHE=1 LOFT_TIMEOUT=250";
+  c.argv += [for w in words { if w == "loft" { said::beside() } else { w } }];
+  c.refused = "";
+  c.run(timeout: 280000)
+}
+
+// A folder of its own holding `source` as `p.loft`.
+fn made(source: text) -> text {
+  at = "{(temp_dir() ?? ".").replace("\\", "/")}/loft_ways_{ticks()}";
+  _ = mkdir_all(at);
+  _ = file("{at}/p.loft").write(source);
+  at
+}
+
+fn green(words: const vector<text>, last: text, never: const vector<text>) {
+  r = ran(words);
+  assert(r.code == 0 && r.stdout.contains(last), "{words}: {r.code} {r.stdout}{r.stderr}");
+  told = r.stderr.to_lowercase();
+  for w in never { assert(!told.contains(w), "{words} tells of {w}: {r.stderr}"); }
+}
+
+#test
+fn test_a_field_read_into_a_local_is_a_copy_each_way() {
+  at = script("link-widen-baseline");
+  green(["loft", "--interpret", at], "link-widen baseline OK", []);
+  green(["loft", "--native", at], "link-widen baseline OK", []);
+  green(["LOFT_POISON=1", "loft", "--interpret", at], "link-widen baseline OK", ["poison"]);
+  green(["LOFT_NATIVE_LEAK_CHECK=1", "loft", "--native", at], "link-widen baseline OK", ["not freed", "leak"]);
+}
+
+#test
+fn test_a_write_through_the_copy_is_not_seen() {
+  at = made(`struct S {{ v: vector<integer> }}
+fn main() {{
+  s = S {{ v: [10, 20, 30] }};
+  a = s.v;
+  a[1] = 99;
+  assert(s.v[1] == 99, "the copy was a link");
+  print("went on");
+}}
+`);
+  for how in ["--interpret", "--native"] {
+    r = ran(["loft", how, "{at}/p.loft"]);
+    assert(r.code != 0 && r.stdout == "" && r.stderr.contains("the copy was a link"), "{how}: {r.code} {r.stdout}{r.stderr}");
+  }
+  said::clear_dir(at);
+}
+
+#test
+fn test_a_generic_fills_the_text_its_caller_hands_in() {
+  at = made(SMALL);
+  l = forms::listing("{at}/p.loft", ["--all-fns", "--fn", "i_4text_n_g1026m"]);
+  heads = [for line in l.split('\n') if line.contains("i_4text_n_g1026m(") { line }];
+  assert(len(heads) > 0, "no listing: {l}");
+  assert(len([for h in heads if h.contains("___acc_1:&text") { h }]) > 0, "the buffer: {heads}");
+  for h in heads { assert(!h.trim().ends_with(`-> text {{`), "a text of its own: {h}"); }
+  r = ran(["loft", "--native-emit", "{at}/p.c", "{at}/p.loft"]);
+  written = file("{at}/p.c").content() ?? "";
+  protos = [for line in written.split('\n') if line.starts_with("static ") && line.contains(" i_4text_n_g1026m(") { line }];
+  assert(len(protos) > 0, "no C: {r.stderr}");
+  for p in protos { assert(p.contains("loft_text *"), "the C takes no text: {p}"); }
+  named = [for p in protos if p.trim().ends_with(`{{`) && p.contains("____acc_1") { p }];
+  assert(len(named) > 0, "the definition does not name it: {protos}");
+  said::clear_dir(at);
+}
+
+#test
+fn test_the_generic_leaves_no_text_and_reads_its_own() {
+  at = made(SMALL);
+  green(["LOFT_POISON=1", "loft", "--interpret", "{at}/p.loft"], "len=2 r=zz n=28", []);
+  r = ran(["LOFT_TEXT_TIMELINE=1", "loft", "--interpret", "{at}/p.loft"]);
+  assert(r.code == 0 && r.stdout.contains("n=28") && r.stderr.contains("NO text leak"), "{r.stdout}{r.stderr}");
+  said::clear_dir(at);
+  tests = script("1026-generic-discharged-null-return");
+  green(["LOFT_POISON=1", "loft", "--interpret", "--tests", tests], "test result: ok", []);
+  green(["loft", "--interpret", "--tests", tests], "test result: ok", []);
+  green(["loft", "--native", "--tests", tests], "test result: ok", []);
+}
+
+#test
+fn test_a_rebind_leaves_the_buffer_it_took() {
+  at = script("1522-a-rebind-releases-the-buffer-it-adopted");
+  ok = "1522 rebind releases the buffer it adopted OK";
+  never = ["use after free", "never freed", "stores not freed"];
+  for how in ["--interpret", "--native"] {
+    green(["loft", how, at], ok, never);
+    green(["LOFT_STRICT_STORES=1", "loft", how, at], ok, never);
+    r = ran(["LOFT_NO_BUFFER_VETO=1", "LOFT_STRICT_STORES=1", "loft", how, at]);
+    assert(r.code != 0 && r.stderr.contains("a store was freed twice"), "{how}, without the rule: {r.code} {r.stderr}");
+  }
+}
+
+// (`(R-FieldAppend)` spells such an element another way, and is off.)
+#test
+fn test_an_element_made_in_a_field_answers_alike_without_each_rule() {
+  at = script("158-field-mint");
+  right = ran(["LOFT_NO_FIELD_APPEND=1", "LOFT_STRICT_STORES=1", "loft", "--interpret", at]);
+  assert(right.code == 0 && right.stdout.trim().ends_with("field mint ok"), "{right.stdout}{right.stderr}");
+  for off in ["LOFT_NO_FIELD_APPEND", "LOFT_NO_FIELD_MINT", "LOFT_NO_RECORD_PUSH", "LOFT_NO_HEAP_RECORD_PUSH", "LOFT_NO_ELEMENT_FIRST"] {
+    r = ran(["LOFT_NO_FIELD_APPEND=1", "LOFT_STRICT_STORES=1", "LOFT_POISON=1", "LOFT_POISON_CLAIM=1", "LOFT_NATIVE_LEAK_CHECK=1", "LOFT_HOIST_VERIFY=1", "{off}=1", "loft", "--native", at]);
+    assert(r.code == 0 && r.stdout == right.stdout, "{off}: {r.code} {r.stdout}{r.stderr}");
+  }
+}
+
+#test
+fn test_a_false_claim_is_told() {
+  at = made(`pub fn gctl<T>(x: T, a: T?) -> T {{ _ = x; a? }}
+fn test_this_must_fail() {{ assert(gctl("q", "z") == "NOT-z", "deliberately false"); }}
+`);
+  r = ran(["loft", "--interpret", "--tests", "{at}/p.loft"]);
+  assert(r.code == 1 && !r.stdout.contains("test result: ok") && "{r.stdout}{r.stderr}".contains("deliberately false"), "{r.stdout}{r.stderr}");
+  said::clear_dir(at);
+}

@@ -1,0 +1,979 @@
+=== a_key_list_survives_a_later_declaration
+--- typed
+struct Kv { k: text, n: integer }
+struct Db { m: hash<Kv[k]> }
+db = Db { m: [Kv { k: "a", n: 1 }, Kv { k: "b", n: 2 }] }
+println("first {db.m[\"b\"].n}")
+struct KlOther { x: integer }
+struct Db2 { s: sorted<Kv[-n]> }
+println("again {db.m[\"a\"].n} {db.m[\"b\"].n}")
+d2 = Db2 { s: [Kv { k: "x", n: 5 }, Kv { k: "y", n: 9 }] }
+println("both {d2.s[9].k} {db.m[\"a\"].n}")
+:quit
+--- loft 0 LOFT_KEY_LIST_VERIFY=1 repl
+first 2
+again 1 2
+both y 1
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== basic_session_prints_result
+--- typed
+x = 40 + 2
+x
+:quit
+--- loft 0 repl
+42
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> 
+=== bare_loft_starts_repl
+--- typed
+1 + 2
+:quit
+--- loft 0
+3
+loft REPL — :help for commands, :quit to exit
+loft> loft> 
+=== multi_line_fn_then_call
+--- typed
+fn dbl(n: integer) -> integer {
+n + n
+}
+dbl(21)
+:quit
+--- loft 0 repl
+42
+loft REPL — :help for commands, :quit to exit
+loft> ..... > ..... > loft> loft> 
+=== one_input_reads_every_body_after_every_header
+--- typed
+fn a() -> integer { ds = []; ds += mk().xs; len(ds) * 10 + ds[1]! } struct P { xs: vector<integer> } fn mk() -> P { P { xs: [3, 4] } }
+a()
+:quit
+--- loft 0 repl
+24
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> 
+=== a_session_holds_more_than_one_lambda
+--- typed
+[1, 2].map(|n| { n * 3 })
+[3, 1].filter(|n| { n > 1 })
+[1, 2, 3].reduce(0, |a, b| { a + b })
+:quit
+--- loft 0 repl
+[3,6]
+[3]
+6
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> 
+=== recovers_from_parse_error
+--- typed
+x = 1 2 3
+x = 7
+x
+:quit
+--- loft 0 repl
+7
+loft REPL — :help for commands, :quit to exit
+loft> Error: Expect token ; at <repl>:1:8
+loft> loft> loft> 
+=== struct_result_echo
+--- typed
+struct P { a: integer, b: integer }
+P { a: 1, b: 2 }
+:quit
+--- loft 0 repl
+{a:1,b:2}
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> 
+=== interactive_breakpoint_edit_continue
+--- typed
+fn calc(n: integer) -> integer {
+  n * 10
+}
+:break calc
+calc(5)
+n = 99
+:continue
+:quit
+--- loft 0 repl
+990
+loft REPL — :help for commands, :quit to exit
+loft> ..... > ..... > loft> breakpoint set: calc
+loft> ⏸ paused in calc | n = 5
+(dbg) ⏸ paused in calc | n = 99
+(dbg) ▶ resumed — run finished
+loft> 
+=== interactive_breakpoint_eval_expression
+--- typed
+fn calc(n: integer) -> integer {
+  n * 10
+}
+:break calc
+calc(5)
+n * 3
+:continue
+:quit
+--- loft 0 repl
+15
+50
+loft REPL — :help for commands, :quit to exit
+loft> ..... > ..... > loft> breakpoint set: calc
+loft> ⏸ paused in calc | n = 5
+(dbg) (dbg) ▶ resumed — run finished
+loft> 
+=== interactive_breakpoint_edit_boolean
+--- typed
+fn pick(b: boolean) -> integer {
+  if b { 111 } else { 222 }
+}
+:break pick
+pick(true)
+b = false
+:continue
+:quit
+--- loft 0 repl
+222
+loft REPL — :help for commands, :quit to exit
+loft> ..... > ..... > loft> breakpoint set: pick
+loft> ⏸ paused in pick | b = true
+(dbg) ⏸ paused in pick | b = false
+(dbg) ▶ resumed — run finished
+loft> 
+=== quit_exits
+--- typed
+:quit
+--- loft 0 repl
+loft REPL — :help for commands, :quit to exit
+loft> 
+=== bytecode_command
+--- typed
+fn dbl(n: integer) -> integer { n + n }
+:bytecode dbl
+:quit
+--- loft 0 repl
+\=== bytecode ===
+fn n_dbl(n:integer) -> integer {#block(1):integer
+  [1] return OpAddInt(n(0), n(0));
+}#block(1):integer
+
+byte-code for <repl>:n_dbl(n: integer[0]) -> integer
+   0[8]: return-address  @abs=%%
+   0[16]: [1] IntVV(kind=0, a=16, b=16) -> integer
+   6[24]: Return(ret=8, value=8, discard=24)
+
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> 
+=== slots_command
+--- typed
+fn dbl(n: integer) -> integer { n + n }
+:slots dbl
+:quit
+--- loft 0 repl
+
+\=== slots ===
+fn n_dbl:
+  #    arg  name                 type           scope  slot         live
+  ----------------------------------------------------------------------
+  0    arg  n                    int            0      [0, 8)       -
+
+
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> 
+=== fns_command_lists_user_fns
+--- typed
+fn dbl(n: integer) -> integer { n + n }
+fn inc(x: integer) -> integer { x + 1 }
+:fns
+:quit
+--- loft 0 repl
+dbl -> integer
+inc -> integer
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> 
+=== unknown_command_is_safe
+--- typed
+:nonsense
+1 + 1
+:quit
+--- loft 0 repl
+2
+loft REPL — :help for commands, :quit to exit
+loft> unknown command: :nonsense  (:help)
+loft> loft> 
+=== text_literal_echoes
+--- typed
+"hi there"
+:quit
+--- loft 0 repl
+hi there
+loft REPL — :help for commands, :quit to exit
+loft> loft> 
+=== type_command_infers
+--- typed
+x = 5
+:type x + 1
+:type "hi"
+:quit
+--- loft 0 repl
+integer
+text
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> 
+=== runtime_error_reported_and_recovers
+--- typed
+assert(false, "boom")
+7
+:quit
+--- loft 0 repl
+7
+loft REPL — :help for commands, :quit to exit
+loft> Error: assertion failed: boom at <repl>:1:1
+loft> loft> 
+=== vars_command_shows_values
+--- typed
+x = 5
+name = "Alice"
+:vars
+:quit
+--- loft 0 repl
+x = 5
+name = Alice
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> 
+=== vars_command_reflects_latest_value
+--- typed
+n = 5
+n = n + 100
+:vars
+:quit
+--- loft 0 repl
+n = 105
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> 
+=== vars_command_empty_message
+--- typed
+:vars
+1 + 1
+:quit
+--- loft 0 repl
+2
+loft REPL — :help for commands, :quit to exit
+loft> no variables bound yet
+loft> loft> 
+=== side_effecting_binding_runs_once
+--- typed
+fn noisy() -> integer {
+  println("ran");
+  42
+}
+a = noisy()
+a + 0
+a + 0
+:quit
+--- loft 0 repl
+ran
+42
+42
+loft REPL — :help for commands, :quit to exit
+loft> ..... > ..... > ..... > loft> loft> loft> loft> 
+=== side_effecting_text_binding_runs_once
+--- typed
+fn greet() -> text {
+  println("called");
+  "hi"
+}
+g = greet()
+g
+g
+:quit
+--- loft 0 repl
+called
+hi
+hi
+loft REPL — :help for commands, :quit to exit
+loft> ..... > ..... > ..... > loft> loft> loft> loft> 
+=== capture_heap_types_run_once
+--- typed
+struct P { a: integer, b: integer }
+fn mk() -> P {
+  println("mk");
+  P { a: 7, b: 9 }
+}
+p = mk()
+p.a + p.b
+p.a + p.b
+fn vec() -> vector<integer> {
+  println("v!");
+  [10, 20, 30]
+}
+w = vec()
+w[2]
+w[2]
+:quit
+--- loft 0 repl
+mk
+16
+16
+v!
+30
+30
+loft REPL — :help for commands, :quit to exit
+loft> loft> ..... > ..... > ..... > loft> loft> loft> loft> ..... > ..... > ..... > loft> loft> loft> loft> 
+=== erroring_binding_runs_once_and_does_not_poison_session
+--- typed
+fn bad() -> integer { println("fired"); assert(false, "boom"); 42 }
+a = bad()
+9 + 9
+:quit
+--- loft 0 repl
+fired
+18
+loft REPL — :help for commands, :quit to exit
+loft> loft> Error: assertion failed: boom at <repl>:1:1
+loft> loft> 
+=== capture_typed_scalars
+--- typed
+big = 5000000000
+big
+f = 2.5
+f
+b = true
+b
+c = 'x'
+c
+s = 1.5f
+s
+:quit
+--- loft 0 repl
+5000000000
+2.5
+true
+x
+1.5
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== capture_enum_runs_once
+--- typed
+enum Color { Red, Green, Blue }
+fn pick() -> Color {
+  println("picked");
+  Color.Blue
+}
+c = pick()
+c == Color.Blue
+c == Color.Blue
+:quit
+--- loft 0 repl
+picked
+true
+true
+loft REPL — :help for commands, :quit to exit
+loft> loft> ..... > ..... > ..... > loft> loft> loft> loft> 
+=== a_value_by_its_name_is_the_value_written_afresh
+--- typed
+struct P { x: integer, y: integer }
+struct Line { a: P, b: P, tag: text }
+struct Bag { items: vector<P>, name: text }
+struct Big { id: integer, note: text }
+enum Shape { Circle { radius: float }, Rect { width: float, height: float }, Tagged { name: text } }
+v0 = [1, 2, 3, 4, 5]
+v1 = P { x: 7, y: 9 }
+v2 = Line { a: P{x:1,y:2}, b: P{x:3,y:4}, tag: "seg" }
+v3 = [P{x:1,y:2}, P{x:3,y:4}, P{x:5,y:6}]
+v4 = Bag { items: [P{x:1,y:2}, P{x:3,y:4}], name: "sack" }
+v5 = Big { id: 1, note: "a\"b\nc\\d ☃" }
+v6 = Big { id: 2, note: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }
+v7 = ["", "one", "two ☃"]
+v8 = Circle { radius: 1.5 }
+v9 = Rect { width: 3.0, height: 4.0 }
+v10 = Tagged { name: "a\"b ☃" }
+v0
+[1, 2, 3, 4, 5]
+v1
+P { x: 7, y: 9 }
+v2
+Line { a: P{x:1,y:2}, b: P{x:3,y:4}, tag: "seg" }
+v3
+[P{x:1,y:2}, P{x:3,y:4}, P{x:5,y:6}]
+v4
+Bag { items: [P{x:1,y:2}, P{x:3,y:4}], name: "sack" }
+v5
+Big { id: 1, note: "a\"b\nc\\d ☃" }
+v6
+Big { id: 2, note: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" }
+v7
+["", "one", "two ☃"]
+v8
+Circle { radius: 1.5 }
+v9
+Rect { width: 3.0, height: 4.0 }
+v10
+Tagged { name: "a\"b ☃" }
+:quit
+--- loft 0 repl
+[1,2,3,4,5]
+[1,2,3,4,5]
+{x:7,y:9}
+{x:7,y:9}
+{a:{x:1,y:2},b:{x:3,y:4},tag:"seg"}
+{a:{x:1,y:2},b:{x:3,y:4},tag:"seg"}
+[{x:1,y:2},{x:3,y:4},{x:5,y:6}]
+[{x:1,y:2},{x:3,y:4},{x:5,y:6}]
+{items:[{x:1,y:2},{x:3,y:4}],name:"sack"}
+{items:[{x:1,y:2},{x:3,y:4}],name:"sack"}
+{id:1,note:"a"b
+c\d ☃"}
+{id:1,note:"a"b
+c\d ☃"}
+{id:2,note:"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}
+{id:2,note:"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}
+["","one","two ☃"]
+["","one","two ☃"]
+Circle {radius:1.5}
+Circle {radius:1.5}
+Rect {width:3,height:4}
+Rect {width:3,height:4}
+Tagged {name:"a"b ☃"}
+Tagged {name:"a"b ☃"}
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== wide_numbers_in_a_list
+--- typed
+w = [9000000000, -9000000001, 0]
+w
+w[1]
+:quit
+--- loft 0 repl
+[9000000000,-9000000001,0]
+-9000000001
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> 
+=== values_stay_through_later_inputs
+--- typed
+struct P { x: integer, y: integer }
+struct Line { a: P, b: P, tag: text }
+struct Bag { items: vector<P>, name: text }
+struct Big { id: integer, note: text }
+enum Shape { Circle { radius: float }, Rect { width: float, height: float }, Tagged { name: text } }
+n = 41
+l = Line { a: P{x:1,y:2}, b: P{x:3,y:4}, tag: "seg" }
+t = "hi"
+fn twice(k: integer) -> integer { k + k }
+twice(n)
+struct Extra { z: integer }
+o = Extra { z: 3 }
+l.b.y
+l
+n
+t
+o
+:quit
+--- loft 0 repl
+82
+4
+{a:{x:1,y:2},b:{x:3,y:4},tag:"seg"}
+41
+hi
+{z:3}
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== a_name_bound_again_has_the_new_value
+--- typed
+v = [1, 2]
+v
+v = [7, 8, 9]
+v
+n = 1
+n = n + 1
+n = n * 10
+n
+:quit
+--- loft 0 repl
+[1,2]
+[7,8,9]
+20
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== a_name_bound_again_many_times
+--- typed
+v = [0]
+v = [0, 1, 2]
+v = [1, 2, 3]
+v = [2, 3, 4]
+v = [3, 4, 5]
+v = [4, 5, 6]
+v = [5, 6, 7]
+v = [6, 7, 8]
+v = [7, 8, 9]
+v = [8, 9, 10]
+v = [9, 10, 11]
+v = [10, 11, 12]
+v = [11, 12, 13]
+v = [12, 13, 14]
+v = [13, 14, 15]
+v = [14, 15, 16]
+v = [15, 16, 17]
+v = [16, 17, 18]
+v = [17, 18, 19]
+v = [18, 19, 20]
+v = [19, 20, 21]
+v = [20, 21, 22]
+v = [21, 22, 23]
+v = [22, 23, 24]
+v = [23, 24, 25]
+v = [24, 25, 26]
+v = [25, 26, 27]
+v = [26, 27, 28]
+v = [27, 28, 29]
+v = [28, 29, 30]
+v = [29, 30, 31]
+v = [30, 31, 32]
+v = [31, 32, 33]
+v = [32, 33, 34]
+v = [33, 34, 35]
+v = [34, 35, 36]
+v = [35, 36, 37]
+v = [36, 37, 38]
+v = [37, 38, 39]
+v = [38, 39, 40]
+v = [39, 40, 41]
+v = [40, 41, 42]
+v = [41, 42, 43]
+v = [42, 43, 44]
+v = [43, 44, 45]
+v = [44, 45, 46]
+v = [45, 46, 47]
+v = [46, 47, 48]
+v = [47, 48, 49]
+v = [48, 49, 50]
+v = [49, 50, 51]
+v = [50, 51, 52]
+v = [51, 52, 53]
+v = [52, 53, 54]
+v = [53, 54, 55]
+v = [54, 55, 56]
+v = [55, 56, 57]
+v = [56, 57, 58]
+v = [57, 58, 59]
+v = [58, 59, 60]
+v = [59, 60, 61]
+v
+len(v)
+:quit
+--- loft 0 repl
+[59,60,61]
+3
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== scalars_are_shown_as_they_are
+--- typed
+a = -9000000000
+f = 0.1 + 0.2
+w = 3.0
+g = 1.0 / 3.0
+h = 1.0e300
+b = false
+q = 'q'
+t = ""
+a
+f
+w
+g
+h
+b
+q
+t
+f == 0.1 + 0.2
+:quit
+--- loft 0 repl
+-9000000000
+0.30000000000000004
+3
+0.3333333333333333
+1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+false
+q
+
+true
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== a_plain_enum_is_shown_by_its_name
+--- typed
+enum Direction { North, East, South, West }
+d = Direction.South
+d
+d == Direction.South
+d = Direction.West
+d
+:quit
+--- loft 0 repl
+South
+true
+West
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> 
+=== every_kind_of_value_is_a_variable
+--- typed
+struct P { x: integer, y: integer }
+struct Line { a: P, b: P, tag: text }
+struct Bag { items: vector<P>, name: text }
+struct Big { id: integer, note: text }
+enum Shape { Circle { radius: float }, Rect { width: float, height: float }, Tagged { name: text } }
+n = 5
+f = 1.5
+b = true
+c = 'q'
+t = "hi"
+v = [1, 2, 3]
+p = P { x: 1, y: 2 }
+l = Line { a: P{x:1,y:2}, b: P{x:3,y:4}, tag: "seg" }
+:vars
+:quit
+--- loft 0 repl
+n = 5
+f = 1.5
+b = true
+c = q
+t = hi
+v = [1,2,3]
+p = {x:1,y:2}
+l = {a:{x:1,y:2},b:{x:3,y:4},tag:"seg"}
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== a_bind_that_faults_leaves_no_variable
+--- typed
+ok = 1
+bad = assert(false, "boom")
+:vars
+ok
+ok = 2
+ok
+:quit
+--- loft 0 repl
+ok = 1
+1
+2
+loft REPL — :help for commands, :quit to exit
+loft> loft> Error: `bad = …` binds nothing: the right-hand side answers no value at <repl>:1:7
+loft> loft> loft> loft> loft> 
+--- or
+ok = 1
+1
+2
+loft REPL — :help for commands, :quit to exit
+loft> loft> Error: `bad = …` binds nothing: the right-hand side answers no value — `assert` declares no result: give it one (`-> T`), or call it as a statement, `assert(…);` at <repl>:1:7
+Error: Cannot format type void at <repl>:3:15
+loft> loft> loft> loft> loft> 
+=== a_bind_that_does_not_parse_leaves_no_variable
+--- typed
+v = 1 2 3
+:vars
+v = 4
+v
+:quit
+--- loft 0 repl
+4
+loft REPL — :help for commands, :quit to exit
+loft> Error: Expect token ; at <repl>:1:8
+loft> no variables bound yet
+loft> loft> loft> 
+=== a_change_builds_on_the_value
+--- typed
+struct P { x: integer, y: integer }
+a = [1, 2, 3]
+n = 10
+assert(n == 10, "n")
+n = n + 5
+assert(n == 15, "n grew")
+n
+a
+:quit
+--- loft 0 repl
+15
+[1,2,3]
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== a_whole_session
+--- typed
+struct P { x: integer, y: integer }
+enum Direction { North, East, South, West }
+n = 5
+f = 1.5
+w = 3.0
+g = 1.0 / 3.0
+sg = 2.5f
+b = true
+c = 'q'
+t = "hi"
+u = t + " there"
+v = [1, 2, 3]
+vt = ["a", "b"]
+p = P { x: 7, y: 9 }
+d = Direction.South
+n
+f
+w
+g
+sg
+b
+c
+t
+u
+v
+vt
+p
+d
+:vars
+:quit
+--- loft 0 repl
+5
+1.5
+3
+0.3333333333333333
+2.5
+true
+q
+hi
+hi there
+[1,2,3]
+["a","b"]
+{x:7,y:9}
+South
+n = 5
+f = 1.5
+w = 3
+g = 0.3333333333333333
+sg = 2.5
+b = true
+c = q
+t = hi
+u = hi there
+v = [1,2,3]
+vt = ["a","b"]
+p = {x:7,y:9}
+d = South
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== a_whole_session_that_replays
+--- typed
+struct P { x: integer, y: integer }
+enum Direction { North, East, South, West }
+n = 5
+f = 1.5
+w = 3.0
+g = 1.0 / 3.0
+sg = 2.5f
+b = true
+c = 'q'
+t = "hi"
+u = t + " there"
+v = [1, 2, 3]
+vt = ["a", "b"]
+p = P { x: 7, y: 9 }
+d = Direction.South
+n
+f
+w
+g
+sg
+b
+c
+t
+u
+v
+vt
+p
+d
+:vars
+:quit
+--- loft 0 LOFT_NO_STORE_OBSERVE=1 repl
+5
+1.5
+3
+0.3333333333333333
+2.5
+true
+q
+hi
+hi there
+[1,2,3]
+["a","b"]
+{x:7,y:9}
+South
+n = 5
+f = 1.5
+w = 3
+g = 0.3333333333333333
+sg = 2.5
+b = true
+c = q
+t = hi
+u = hi there
+v = [1,2,3]
+vt = ["a","b"]
+p = {x:7,y:9}
+d = South
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== a_halted_function_shows_its_own_values
+--- typed
+struct P { x: integer, y: integer }
+n = 42
+fn probe() -> integer {
+  n = 42;
+  f = 1.5;
+  b = true;
+  c = 'q';
+  v = [1, 2, 3];
+  p = P { x: 7, y: 9 };
+  assert(b, "b");
+  assert(c == 'q', "c");
+  assert(f > 1.0, "f");
+  n + v[0] + p.x
+}
+:break probe:8
+probe()
+n
+f
+b
+c
+v
+p
+:continue
+n
+:quit
+--- loft 0 repl
+42
+1.5
+true
+'q'
+[1,2,3]
+P{x:7,y:9}
+50
+42
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> ..... > ..... > ..... > ..... > ..... > ..... > ..... > ..... > ..... > ..... > ..... > loft> breakpoint set: probe:8
+loft> ⏸ paused in probe | n = 42, f = 1.5, b = true, c = 'q', v = [1,2,3], p = P{x:7,y:9}   (+3 compiler temp(s) — `:vars all`)
+(dbg) (dbg) (dbg) (dbg) (dbg) (dbg) (dbg) ▶ resumed — run finished
+loft> loft> 
+=== a_value_set_in_a_halted_function_stays_in_it
+--- typed
+struct P { x: integer, y: integer }
+n = 42
+fn probe() -> integer {
+  n = 42;
+  f = 1.5;
+  b = true;
+  c = 'q';
+  v = [1, 2, 3];
+  p = P { x: 7, y: 9 };
+  assert(b, "b");
+  assert(c == 'q', "c");
+  assert(f > 1.0, "f");
+  n + v[0] + p.x
+}
+:break probe:8
+probe()
+n = 999
+n
+:continue
+n
+:quit
+--- loft 0 repl
+999
+1007
+42
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> ..... > ..... > ..... > ..... > ..... > ..... > ..... > ..... > ..... > ..... > ..... > loft> breakpoint set: probe:8
+loft> ⏸ paused in probe | n = 42, f = 1.5, b = true, c = 'q', v = [1,2,3], p = P{x:7,y:9}   (+3 compiler temp(s) — `:vars all`)
+(dbg) ⏸ paused in probe | n = 999, f = 1.5, b = true, c = 'q', v = [1,2,3], p = P{x:7,y:9}   (+3 compiler temp(s) — `:vars all`)
+(dbg) (dbg) ▶ resumed — run finished
+loft> loft> 
+=== a_library_text_and_a_value
+--- typed
+x = "a{1 + 1}b"
+x
+x.size()
+[1, 2, 3].map(|e| { e * 2 })
+1.0 / 0.0
+null ?? 4
+:quit
+--- loft 0 repl
+a2b
+3
+[2,4,6]
+inf
+4
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> 
+=== whole_statements_one_after_the_other
+--- typed
+struct ReplPair { a: integer, b: integer }
+ReplPair { a: 1, b: 2 }
+fn dbl(x: integer) -> integer { x + x }
+dbl(21)
+1 + 2
+struct Bad { ??? }
+Bad { }
+1 2 3
+dbl(4)
+struct ReplPoint { x: integer }
+fn px(p: ReplPoint) -> integer { p.x }
+px(ReplPoint { x: 7 })
+"a string"
+[1, 2, 3]
+if 2 > 1 { 1 } else { 2 }
+x = 1 // a note
+x
+:quit
+--- loft 0 repl
+{a:1,b:2}
+42
+3
+8
+7
+a string
+[1,2,3]
+1
+1
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> Error: Expect attribute at <repl>:1:16
+Error: Syntax error: unexpected '??' at <repl>:1:16
+loft> Error: unknown type 'Bad' at <repl>:1:1
+loft> Error: Expect token ; at <repl>:1:4
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== statements_typed_in_parts
+--- typed
+fn dbl(x: integer) -> integer {
+x + x
+}
+dbl(
+5)
+[1, 2,
+3]
+struct Pair {
+a: integer }
+Pair { a: 4 }
+x = 1 +
+2
+x
+x <
+9
+fn f() -> integer { // }
+6 }
+f()
+"a\"b"
+"unterminated
+"
+:quit
+--- loft 0 repl
+10
+[1,2,3]
+{a:4}
+3
+true
+6
+a"b
+loft REPL — :help for commands, :quit to exit
+loft> ..... > ..... > loft> ..... > loft> ..... > loft> ..... > loft> loft> ..... > loft> loft> ..... > loft> ..... > loft> loft> loft> ..... > Fatal: String not correctly terminated at <repl>:1:14
+loft> 

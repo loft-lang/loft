@@ -1,0 +1,44 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I73 — what a run keeps of a parse compiles to the bytecode of that parse: every fiftieth program of
+// `tests/scripts` is written out twice on what an earlier run kept, and once with nothing kept.
+//
+// CHANNEL: `loft introspect --bytecode` of the whole program.
+// HOLDS: the three are the same, byte for byte.
+#cwd
+use process;
+
+// The loft `LOFT_SELFHOST_LOFT` names, else the one beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// (Without the directory a driver handed THIS program: the one `loft` compiles reads its files beside itself.)
+fn bytecode(program: text, set: text) -> text {
+  c: process::Command = "env -u LOFT_SOURCE_DIR {process::args([set])} {process::path(beside())} introspect {process::path(program)} {process::flag("--bytecode")}";
+  r = c.run(timeout: 60000);
+  if r.code == 0 { r.stdout } else { "" }
+}
+
+// @falsified-by: a library with `+ 0` in `clamp` in place of the kept one: each of the 13 programs differed.
+#test
+fn test_a_kept_parse_compiles_as_it_did() {
+  // (`cargo test` runs this file in `selfhost/`, the port check at the root.)
+  scripts = if exists("tests/scripts") { "tests/scripts" } else { "../tests/scripts" };
+  names = [for n in list_dir(scripts) ?? [] if n.ends_with(".loft") { n }];
+  names.sort();
+  held = 0;
+  for n in names {
+    if n#index % 50 != 0 { continue; }
+    fresh = bytecode("{scripts}/{n}", "LOFT_NO_CACHE=1");
+    if fresh == "" { continue; }
+    for _ in 0..2 { assert(bytecode("{scripts}/{n}", "LOFT_KEPT_IMAGE=1") == fresh, n); }
+    held += 1;
+  }
+  assert(held >= 10, "{held} programs");
+}

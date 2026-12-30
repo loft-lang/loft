@@ -420,7 +420,10 @@ parameter (via `&`) is host, a genuinely-copied one is script-owned.
                 function ANSWERS is judged as a write into the place it is answered to, by
                 whatever road the reference came into the answer: a call, a local, an arm of a
                 choice, a tuple's member, an optional.  A record that lies in the answer itself
-                goes with it.  A call through a function value answers what its function does;
+                goes with it, and lasts as long as the answer: a call's buffer until its next
+                call, a variable that takes the answer over while each later assignment of it
+                is such a call again.  Any other assignment ends the record, so a second name
+                that is still read after it is refused.  A call through a function value answers what its function does;
                 where any function may be meant, it is taken to keep a reference to every
                 argument one could name.  A
                 record reached through a parameter has its home in the caller.  A local
@@ -515,7 +518,9 @@ through calls: what it cannot see, no `deps` can.
   which holds what each `return` and the tail put in the return buffer, `Walk::answer`; a call
   through a function value reads its one function's, or `Walk::handed`;
   `carried` for a callee's copy of one argument into another; a return buffer holds only until its
-  next call refills it).  `Walk::resolve` keeps an outlived home (`hoist`, `place`, `place_own`, `evacuate`) or refuses it.
+  next call refills it).  An answer that holds a reference into itself is a pair of the buffer with
+  itself (`Walk::holds_itself`); `Walk::taken_over` gives it the life of the variable that takes it,
+  and `Walk::assigned_later` asks whether another value may still come.  `Walk::resolve` keeps an outlived home (`hoist`, `place`, `place_own`, `evacuate`) or refuses it.
   `Walk::reassigned_after` (the walk's assignment order) declines `place_own` for a holder minted
   after the home and admits it to `evacuate`; a hold kept that way carries `evacuated_from`, so
   `Walk::copy` judges a copy taken inside the home's block by the home's life.

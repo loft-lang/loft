@@ -158,6 +158,7 @@ mod outlived_closures;
 mod par_writes;
 mod phase;
 pub(crate) mod places;
+pub(crate) mod read_beside_wrapper;
 mod rebound_captures;
 mod record_presence;
 mod replaced_builds;
@@ -179,7 +180,7 @@ mod value_struct;
 mod view_walk;
 mod witness;
 mod wrapped_builds;
-mod wrapper_chains;
+pub(crate) mod wrapper_chains;
 mod written_answers;
 pub(crate) use witness::{binds_a_moved_join, projection_roots, witnessed_mix_locals};
 
@@ -1096,6 +1097,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         let mut orig_vars = Function::copy(&data.def(d_nr).variables);
         held_places::address_where_used(&mut orig_code, &mut orig_vars, data, disturbed);
         value_names::one_name_per_value(&mut orig_code, &mut orig_vars, data);
+        read_beside_wrapper::name_later_reads(&mut orig_code, &mut orig_vars, data);
         wrapped_builds::name_each(&mut orig_code, &mut orig_vars, data);
         wrapper_chains::name_each(&mut orig_code, &mut orig_vars, data);
         capture_copy::own_copy_per_build(&mut orig_code, &mut orig_vars, data);

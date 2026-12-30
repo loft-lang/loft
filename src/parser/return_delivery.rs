@@ -273,6 +273,24 @@ impl Parser {
         Self::call_answers_own_store(tail, data, false)
     }
 
+    /// `@FR-F-Ret` — the value a block written as the tail answers (`{ mk().xs }`), read past any
+    /// number of them; any other tail is itself.  The record a call gave such a block ends with
+    /// the block, so its list is copied out inside it.
+    /// `LOFT_NO_WRITTEN_BLOCK_TAIL=1` reads the block as the value.
+    pub(super) fn written_tail(tail: &Value) -> &Value {
+        match tail.unspan() {
+            Value::Block(bl) if Self::is_written_block(bl) => {
+                bl.operators.last().map_or(tail, Self::written_tail)
+            }
+            _ => tail,
+        }
+    }
+
+    pub(super) fn is_written_block(bl: &crate::data::Block) -> bool {
+        bl.name == "block"
+            && !crate::env_once!(std::env::var_os("LOFT_NO_WRITTEN_BLOCK_TAIL").is_some())
+    }
+
     /// The question [`Self::tail_forwards_own_store`] asks, and with `exit` the one an EARLY
     /// exit of a vector function asks: a bodiless callee answering a VECTOR whose declared type
     /// names no argument, whatever its `?` (`list_dir` under its capability, `parse`).  A
@@ -386,8 +404,9 @@ impl Parser {
             // which is pass-stable (unlike its `returned` deps).
             let callee_forwards = matches!(last.unspan(), Value::Call(d, _)
                 if self.callee_forwards_foreign_store(*d));
-            let native_forwarder = Self::tail_forwards_own_store(last, &self.data)
-                || self.tail_calls_through_a_value(last);
+            let native_forwarder =
+                Self::tail_forwards_own_store(Self::written_tail(last), &self.data)
+                    || self.tail_calls_through_a_value(last);
             if !extra.is_empty() && !callee_forwards {
                 Delivery::Rename(extra)
             } else if native_forwarder {
@@ -1843,6 +1862,15 @@ impl Parser {
         let Some((buf_attr, buf_var)) = self.return_buffer() else {
             return;
         };
+        if let Some(Value::Block(bl)) = l.last_mut().map(Value::unspan_mut)
+            && Self::is_written_block(bl)
+        {
+            self.emit_forward_copy_409(elm, &mut bl.operators);
+            bl.result = Type::Vector(Box::new(elm_ty.clone()), Deps::frame1(buf_var));
+            let tail = l.len() - 1;
+            self.deliver_mid_vector_returns(&elm_ty, &mut l[..tail], buf_var);
+            return;
+        }
         let fwd = self.create_var(
             VarName::made("__fwd"),
             &Type::Vector(Box::new(elm_ty.clone()), Deps::none()),
@@ -1890,12 +1918,29 @@ impl Parser {
     }
 
     /// Does `Set(w, rhs)` bind the return buffer `buf` to a store the call MINTS?  Never a
-    /// projection (`OpGet…` answers a view into a store that already exists) and never a value
-    /// read out of the buffer itself, which clearing the buffer would empty before the adopt.
-    fn mints_into_buffer(data: &crate::data::Data, buf: u16, w: u16, rhs: &Value) -> bool {
-        w == buf
-            && Self::tail_forwards_own_store(rhs, data)
-            && !matches!(rhs.unspan(), Value::Call(d, _) if data.def(*d).name().starts_with("OpGet"))
+    /// projection (`OpGet…` answers a view into a store that already exists) and never a native's
+    /// value read out of the buffer itself, which clearing the buffer would empty before the adopt.
+    ///
+    /// A loft function mints it too where it forwards such a call, whatever buffer it is handed,
+    /// and where it takes no buffer, as an instance of a generic does (loft#3360).  The first pass
+    /// gave the local the buffer all the same where it could not see that: the callee is declared
+    /// below, or is a generic.
+    fn mints_into_buffer(&self, buf: u16, w: u16, rhs: &Value) -> bool {
+        if w != buf {
+            return false;
+        }
+        let Value::Call(d, _) = rhs.unspan() else {
+            return false;
+        };
+        let def = self.data.def(*d);
+        if self.data.loft_defined(*d) {
+            let handed = def.hidden_return_buffer_attr();
+            return matches!(def.returned().base(), Type::Vector(_, _))
+                && !def.returns_borrowed_view()
+                && (handed.is_none() || self.callee_forwards_foreign_store(*d));
+        }
+        Self::tail_forwards_own_store(rhs, &self.data)
+            && !def.name().starts_with("OpGet")
             && !rhs.reads_var(buf)
     }
 
@@ -1915,9 +1960,9 @@ impl Parser {
         let Type::Vector(elm, _) = self.vars.tp(buf_var).base().clone() else {
             return;
         };
-        let data = &self.data;
-        let fills = |w: u16, rhs: &Value| Self::mints_into_buffer(data, buf_var, w, rhs);
-        let bound = body.any_node(&mut |n| matches!(n, Value::Set(w, rhs) if fills(*w, rhs)));
+        let bound = body.any_node(
+            &mut |n| matches!(n, Value::Set(w, rhs) if self.mints_into_buffer(buf_var, *w, rhs)),
+        );
         if !bound {
             return;
         }
@@ -1929,11 +1974,9 @@ impl Parser {
             return;
         }
         let fill = self.fill_buffer_from(buf_var, fwd, &elm);
-        let data = &self.data;
-        let fills = |w: u16, rhs: &Value| Self::mints_into_buffer(data, buf_var, w, rhs);
         body.map_nodes(&mut |n| {
             if let Value::Set(w, rhs) = n
-                && fills(*w, rhs)
+                && self.mints_into_buffer(buf_var, *w, rhs)
             {
                 let call = std::mem::replace(rhs.as_mut(), Value::Null);
                 let mut ops = vec![crate::data::v_set(fwd, call)];

@@ -1620,7 +1620,8 @@ fn place_copy(n: &Value, ops: &Ops) -> Option<(u16, u16)> {
 }
 
 /// `if OpDistinctStore(buf, w) OpFreeRefIfDistinct(buf, …) else null` — the free a forward
-/// guards by the witness it keeps of its buffer.
+/// guards by the witness it keeps of its buffer, and the free of a lifted call's record that asks
+/// whether the return hands it up.
 fn is_buffer_guard(n: &Value, cond: &Value, buf: u16, ops: &Ops) -> bool {
     let is_buf = |a: &Value| matches!(a.unspan(), Value::Var(b) if *b == buf);
     let Value::If(_, then, other) = n else {
@@ -2216,10 +2217,15 @@ fn plan_function(data: &Data, w: &World, f: u32, tuple: bool) -> (Plan, Verdict)
         }
     }
     // A forward returns its local: a local that cannot carry the tuple leaves nothing to
-    // return one with, so the function keeps its record.
+    // return one with, so the function keeps its record — and so does one whose local may be
+    // absent while the function always answers.
     if tuple
         && let Some(c) = w.cands.get(&f)
-        && !c.forwards.iter().all(|l| plan.carriers.contains_key(l))
+        && !c.forwards.iter().all(|l| {
+            plan.carriers
+                .get(l)
+                .is_some_and(|k| *k == c.record || !w.layouts[k].presence)
+        })
     {
         if trace() {
             eprintln!(
@@ -2598,7 +2604,7 @@ fn dropped(n: &Value, ops: &Ops, plan: &Plan) -> bool {
                     && is_header(n.unspan(), *r, ops))
             }
             Value::Call(_, args) => {
-                matches!(args.first().map(Value::unspan), Some(Value::Var(b)) if plan.buffers.contains(b)
+                matches!(args.first().map(Value::unspan), Some(Value::Var(b)) if carried(b)
                     && is_buffer_guard(n.unspan(), cond, *b, ops))
             }
             _ => false,
@@ -2651,16 +2657,7 @@ impl Rewrite<'_> {
                     && let Value::Var(v) = a.unspan()
                     && let Some(record) = plan.carriers.get(v) =>
             {
-                // `if x`, `x == null`: the presence word; a dense tuple is present.
-                let present = match w.layouts[record].presence() {
-                    Some(i) => Value::TupleGet(*v, i),
-                    None => Value::Boolean(true),
-                };
-                *n = if *op == ops.ref_is_null {
-                    Value::Call(ops.not, vec![present])
-                } else {
-                    present
-                };
+                *n = presence_test(*v, &w.layouts[record], ops, *op == ops.ref_is_null);
             }
             Value::Call(op, _) => {
                 // A carrier's view field read whole: the tuple's reference IS the field.
@@ -2732,7 +2729,11 @@ impl Rewrite<'_> {
                 // store" — and the record it was lent as goes with it.  That record is a store
                 // of its own, never the witness's (which may be a buffer the rewrite dropped),
                 // so its release is the plain free.
-                if let Value::Call(op, a) = o.unspan()
+                let release = match o.unspan() {
+                    Value::If(_, free, _) => free.unspan(),
+                    free => free,
+                };
+                if let Value::Call(op, a) = release
                     && (*op == w.ops.free_ref || *op == w.ops.free_if_distinct)
                     && let Some(Value::Var(x)) = a.first().map(Value::unspan)
                     && let Some(&t) = self.lends.get(x)
@@ -2984,6 +2985,18 @@ fn rewrite_callee(data: &mut Data, w: &World, twins: &HashMap<u32, u32>, d: u32,
         Value::Block(b) => b.scope,
         _ => 0,
     };
+    let mut dense = HashSet::default();
+    if layout.presence {
+        dense_forwards(w, &code, &c.forwards, &mut dense);
+    }
+    let first = null_tuple(
+        if dense.contains(&c.buf) {
+            &w.layouts[&rec_of(c.record)]
+        } else {
+            layout
+        },
+        &w.ops,
+    );
     Exits {
         w,
         c,
@@ -2991,6 +3004,7 @@ fn rewrite_callee(data: &mut Data, w: &World, twins: &HashMap<u32, u32>, d: u32,
         tuple: tuple.clone(),
         twins,
         scope,
+        dense,
     }
     .body(&mut code, &mut def.variables);
     for &l in &c.delivered {
@@ -3004,8 +3018,7 @@ fn rewrite_callee(data: &mut Data, w: &World, twins: &HashMap<u32, u32>, d: u32,
     if c.forwards.contains(&c.buf)
         && let Value::Block(b) = def.code.unspan_mut()
     {
-        b.operators
-            .insert(0, Value::Set(c.buf, Box::new(null_tuple(layout, &w.ops))));
+        b.operators.insert(0, Value::Set(c.buf, Box::new(first)));
     }
     def.returned = tuple;
     let at = def
@@ -3028,6 +3041,45 @@ struct Exits<'a> {
     tuple: Type,
     twins: &'a HashMap<u32, u32>,
     scope: u16,
+    /// The forwards that carry a dense callee's tuple out of a function that may answer nothing.
+    dense: HashSet<u16>,
+}
+
+/// Collects into `out` the locals of `forwards` that `n` binds to the answer of a callee whose
+/// tuple has no presence word.
+fn dense_forwards(w: &World, n: &Value, forwards: &HashSet<u16>, out: &mut HashSet<u16>) {
+    if let Value::Set(l, e) = n.unspan()
+        && forwards.contains(l)
+        && let Value::Call(d, _) = e.unspan()
+        && w.cands
+            .get(d)
+            .is_some_and(|k| !w.layouts[&k.record].presence)
+    {
+        out.insert(*l);
+    }
+    n.for_each_child(&mut |c| dense_forwards(w, c, forwards, out));
+}
+
+/// The null test of tuple local `v` (`if x`, `x == null`): its presence word; a dense tuple is
+/// present.
+fn presence_test(v: u16, layout: &Layout, ops: &Ops, absent: bool) -> Value {
+    let present = match layout.presence() {
+        Some(i) => Value::TupleGet(v, i),
+        None => Value::Boolean(true),
+    };
+    if absent {
+        Value::Call(ops.not, vec![present])
+    } else {
+        present
+    }
+}
+
+/// The dense tuple `t` of `fields` words where one that says whether it is there is expected:
+/// a dense tuple is present.
+fn widened(t: u16, fields: usize) -> Value {
+    let mut elems: Vec<Value> = (0..fields).map(|i| Value::TupleGet(t, i as u16)).collect();
+    elems.push(Value::Boolean(true));
+    Value::Tuple(elems)
 }
 
 impl Exits<'_> {
@@ -3078,6 +3130,17 @@ impl Exits<'_> {
             matches!(v.unspan(), Value::Var(x) if *x == self.c.buf
                 || self.c.delivered.contains(x) || self.c.forwards.contains(x))
         };
+        // "Unless it is what the return hands up" (`Scopes::keep_returned_lifts`): a tuple is no
+        // store, so the free it guards stands alone.
+        if let Value::If(cond, free, other) = n.unspan_mut()
+            && matches!(cond.unspan(), Value::Call(op, a) if *op == ops.distinct_store
+                && a.len() == 2 && witness(&a[1]))
+            && matches!(free.unspan(), Value::Call(op, _)
+                if *op == ops.free_ref || *op == ops.free_if_distinct)
+            && matches!(other.unspan(), Value::Null)
+        {
+            *n = std::mem::replace(&mut **free, Value::Null);
+        }
         // A materialised view's return that ends in its own `return` is an exit where it stands.
         if mv_returns(n.unspan())
             && let Some((r, _)) = mv_parts(n.unspan(), ops)
@@ -3104,6 +3167,16 @@ impl Exits<'_> {
             Value::Call(op, a) if *op == ops.free_if_distinct && a.len() == 2 && witness(&a[1]) => {
                 let p = a[0].clone();
                 *n = Value::Call(ops.free_ref, vec![p]);
+            }
+            // A delivery local is the tuple: its null test reads the presence word.
+            Value::Call(op, a)
+                if (*op == ops.bool_from_ref || *op == ops.ref_is_null)
+                    && matches!(a.as_slice(), [x] if matches!(x.unspan(), Value::Var(l)
+                        if self.c.delivered.contains(l))) =>
+            {
+                if let Value::Var(l) = a[0].unspan() {
+                    *n = presence_test(*l, self.layout, ops, *op == ops.ref_is_null);
+                }
             }
             Value::Block(b) | Value::Loop(b) => self.stmts(&mut b.operators, vars, false),
             Value::Insert(l) => self.stmts(l, vars, false),
@@ -3167,6 +3240,8 @@ impl Exits<'_> {
                     } else {
                         *n = read_into_tuple(v, layout, ops);
                     }
+                } else if self.dense.contains(&v) {
+                    *n = widened(v, layout.fields.len());
                 }
             }
             Value::Block(b) => {
@@ -3194,12 +3269,9 @@ impl Exits<'_> {
                     let dense = self.w.layouts[&k].tuple_type();
                     let t = vars.add_unique("vr_w", &dense, self.scope);
                     let call = std::mem::replace(n, Value::Null);
-                    let mut elems: Vec<Value> = (0..self.w.layouts[&k].fields.len())
-                        .map(|i| Value::TupleGet(t, i as u16))
-                        .collect();
-                    elems.push(Value::Boolean(true));
+                    let widen = widened(t, self.w.layouts[&k].fields.len());
                     *n = crate::data::v_block(
-                        vec![Value::Set(t, Box::new(call)), Value::Tuple(elems)],
+                        vec![Value::Set(t, Box::new(call)), widen],
                         self.tuple.clone(),
                         "vr_widen",
                     );

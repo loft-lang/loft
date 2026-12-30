@@ -1,0 +1,81 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A value's memory goes when nothing reads it any more, not where its block ends (Goal E, @FR-H-FreeAll): a run of
+// values, each dead before the next, needs room for a few of them at a time.  And the guard that watches the pass
+// which arranges that, `LOFT_STORE_GUARD=1`, speaks when the pass is left out: its silence over a corpus is worth
+// something only so.
+//
+// CHANNEL: the most stores a run had at once (`LOFT_STORES=timeline`), and the compiler's own refusal.
+// WITNESS: with the pass left out (`LASTUSE_RECLAIM_OFF`) the eleven values are held together, 13 in all; the
+//          guard counts nine held too long.
+// HOLDS: what the programs print, which no reader could tell this by.
+// @falsified-at: 2ac7a8935 — on loft in loft, which had no guard
+// @ARGS: --lib lib/process/src
+use process;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+fn scratch(src: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-guard-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  _ = file("{d}/p.loft").write(src);
+  d
+}
+
+fn gone(d: text) {
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+fn ran(d: text, how: text, names: vector<text>) -> process::Run {
+  c: process::Command = "env LOFT_NO_CACHE=1 {process::args(names)} {process::path(beside())} --no-warnings {process::flag(how)} {process::path("{d}/p.loft")}";
+  c.run(timeout: 120000)
+}
+
+fn one_name() -> text {
+  lines = "";
+  for i in 0..11 { lines += "  v = [{i}, {i + 1}];\n"; }
+  "fn main() {{\n{lines}  println(\"{{v[0]}}\");\n}}\n"
+}
+
+fn many_names() -> text {
+  lines = "";
+  for i in 0..10 { lines += "  a{i}: vector<integer> = [{i}, {i + 1}]; total += a{i}[0];\n"; }
+  "fn main() {{\n  total = 0;\n{lines}  println(\"{{total}}\");\n}}\n"
+}
+
+fn peak(r: process::Run) -> integer {
+  at = r.stderr.find("SUMMARY: ") ?? -1;
+  assert(at >= 0, "a run told to says how many it had at once: {r.stdout}");
+  said = r.stderr[at..];
+  from = (said.find(" peak ") ?? 0) + 6;
+  said[from..].split(' ')[0]! as integer? ?? -1
+}
+
+fn test_a_value_that_is_replaced_goes_before_the_next_is_made() {
+  for case in [[one_name(), "10\n"], [many_names(), "45\n"]] {
+    d = scratch(case[0]!);
+    for how in ["--interpret", "--native"] {
+      r = ran(d, how, ["LOFT_STORES=timeline"]);
+      assert(r.stdout == case[1]!, "{how}: {r.stdout}{r.stderr}");
+      most = peak(r);
+      assert(most > 0 && most <= 6, "{how}: {most} at once");
+    }
+    gone(d);
+  }
+}
+
+fn test_the_guard_speaks_when_the_pass_is_left_out() {
+  d = scratch(one_name());
+  quiet = ran(d, "--interpret", ["LOFT_STORE_GUARD=1"]);
+  assert(quiet.code == 0 && quiet.stdout == "10\n" && !quiet.stderr.contains("eligible"), "{quiet.code} {quiet.stdout}{quiet.stderr}");
+  loud = ran(d, "--interpret", ["LOFT_STORE_GUARD=1", "LOFT_STORE_GUARD_INJECT=1"]);
+  assert(loud.code != 0 && loud.stdout == "" && loud.stderr.contains("reclaim-eligible store(s)"), "{loud.code} {loud.stdout}{loud.stderr}");
+  gone(d);
+}

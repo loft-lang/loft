@@ -1,0 +1,28 @@
+=== nullable_scalar_bare_cast_still_errors
+fn main(){ a = "5.7" as float?; b = a as integer; print("r={b}\n"); }
+--- run 3
+Error: cannot cast a possibly-null `float?` to the non-null `integer` — it may be null; use `as integer?` for a checked cast (value or null), or discharge first with `?` (the type's default) or `?? <default>` at nullable_scalar_bare_cast_still_errors.loft:1:50|39
+=== nullable_scalar_checked_cast_propagates_null
+fn main(){ n = sqrt(-1.0); m = n as integer?; print("r={m ?? -1}\n"); }
+--- run 0
+r=-1
+=== nullable_scalar_checked_cast_value_interpret
+fn main(){ a = "5.7" as float?; b = a as integer?; print("r={b ?? -99}\n"); }
+--- run 0
+r=5
+=== nullable_scalar_checked_cast_value_native
+fn main(){ a = "5.7" as float?; b = a as integer?; print("r={b ?? -99}\n"); }
+--- native 0
+r=5
+=== text_cast_checked_on_yields_null_on_bad_parse
+fn main() { s = "abc"; x = s as float?; print("r={x ?? -1.0}\n"); }
+--- run 0
+r=-1
+=== text_cast_coalesce_on_ok_interpret
+fn main() { s = "3.14"; x = s as float ?? 0.0; print("r={x}\n"); }
+--- run 0
+r=3.14
+=== text_cast_coalesce_on_ok_native
+fn main() { s = "3.14"; x = s as float ?? 0.0; print("r={x}\n"); }
+--- native 0
+r=3.14

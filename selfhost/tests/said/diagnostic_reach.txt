@@ -1,0 +1,12 @@
+=== a_consumers_own_code_still_lints
+struct Own {
+  a: integer,
+  b: integer
+}
+fn main() {
+  o = Own { a: 1 };
+  println("{o.a}");
+}
+--- run 0
+1
+Advice[omitted-field-zero]: `Own` literal omits the field `b`, which takes the type's zero — nothing in the declaration chose that value at a_consumers_own_code_still_lints.loft:6:14|12

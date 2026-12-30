@@ -265,7 +265,8 @@ local then names a record it does not own, and its release frees it
 that holds one in a slot its cascade frees releases the caller's store: a wrong end, the
 record having adopted a capture it only relays (`@FR-L-CapOwn`; one built in a struct's fn field
 or in what the frame answers has no release of its own here, so it is judged where the capture is
-written, `Run::report_relay_into_leaving`;
+written, `Run::report_relay_into_leaving`, a parameter captured there with it:
+`LOFT_RECORDS_NO_FIELD_SLOT_PARAM=1` leaves that one unreported;
 `LOFT_RECORDS_NO_CLOSURE_SLOT_PARAM=1` reads the slot as unknown).  A stored reference read
 off any other parameter (`h.link`) names the record that slot holds, a store of its own, not
 the holder's: a callee answering it beside a fresh store answers `JoinSlot`, and the caller
@@ -412,7 +413,8 @@ the end.
 A bind that joins at run time, first or a reassignment, copies what lies in its witness's
 store and adopts the rest, so a store the value names while another variable holds it (a branch arm's call that
 answered into the frame's buffer) has both as holders, and a free through each is a second
-free (`LOFT_RECORDS_NO_JOIN_ADOPT_HELD=1` reads every join as a copy).  The record a
+free (`LOFT_RECORDS_NO_JOIN_ADOPT_HELD=1` reads every join as a copy).  What it copies stays the
+witness's to release (`LOFT_RECORDS_NO_JOIN_LEAVES_WITNESS=1` reads it as handed over).  The record a
 parameter's stored reference names lies outside the witness's store unless the witness names
 that record itself, so such a join adopts it, and the bound local then names the caller's
 record (`@FR-H-RefHome`; `LOFT_RECORDS_NO_JOIN_ADOPT_SLOT=1` reads it as copied).

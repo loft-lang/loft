@@ -1,0 +1,346 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I70 — Database subsystem: what a collection bound to a database needs of the program
+//
+// A lookup that misses fetches the one record it asks for.  Two facts of the program say how, and
+// both backends read them here, so they cannot answer one miss in two ways: the program's own
+// drivers (`fn lazy_fetch…`) by the element type each serves, and the query derived from the
+// layout, where the kind of the collection is the shape of the query.
+use ir;
+use el_ir;
+use binds;
+use types;
+
+// Every native a program reaches a bound collection by.
+LAZY_NATIVES = ["n_store_bind_lazy", "n_store_lazy_query", "n_store_lazy_range", "n_store_lazy_error", "n_store_lazy_faults", "n_store_lazy_clear"];
+WANTED = "fn lazy_fetch…(coll: <a keyed collection>, source: text, key_int: integer, key_text: text) -> integer";
+
+// The equality query, the caller's own condition, and the range.
+SHAPE_EQUALITY = 0;
+SHAPE_FILTER = 1;
+SHAPE_RANGE = 2;
+
+// Fill the three facts of `b`, which stay empty in a program that binds nothing.
+pub fn fill(b: ir::Bundle) {
+  b.sql_plans = [];
+  b.lazy_drivers = [];
+  b.lazy_refusal = "";
+  if !binds_lazily(b) {
+    return;
+  }
+  for t in b.types {
+    plan = plan_of(b.types, t#index);
+    if plan.text != "" {
+      b.sql_plans += [plan];
+    }
+  }
+  b.lazy_refusal = drivers(b, b.lazy_drivers);
+}
+
+fn binds_lazily(b: ir::Bundle) -> boolean {
+  wanted = [for d in b.data.definitions if has_text(LAZY_NATIVES, d.name) { d#index }];
+  if len(wanted) == 0 {
+    return false;
+  }
+  for d in b.data.definitions {
+    if d.source != 0 && len(d.code) > 0 && calls_one(d.code[0]!, wanted) {
+      return true;
+    }
+  }
+  false
+}
+
+fn has_text(list: const vector<text>, name: text) -> boolean {
+  for l in list {
+    if l == name {
+      return true;
+    }
+  }
+  false
+}
+
+fn calls_one(n: ir::Node, wanted: const vector<integer>) -> boolean {
+  match n {
+    NdCall { def_nr, args: _ } => {
+      for w in wanted {
+        if w == def_nr {
+          return true;
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if calls_one(c, wanted) {
+      return true;
+    }
+  }
+  false
+}
+
+// ---- the program's drivers
+
+// The definition of the element a keyed collection holds, -1 for any other type.
+pub fn collection_element(t: ir::TypeT) -> integer {
+  match t {
+    TyOptional { inner } => collection_element(inner),
+    TyHash { n } => n,
+    TyIndex { n } => n,
+    TySorted { n } => n,
+    TyRadix { n } => n,
+    TyTrie { n } => n,
+    _ => -1
+  }
+}
+
+fn is_text(t: ir::TypeT) -> boolean {
+  match t {
+    TyOptional { inner } => is_text(inner),
+    TyText => true,
+    _ => false
+  }
+}
+
+fn is_int(t: ir::TypeT) -> boolean {
+  match t {
+    TyOptional { inner } => is_int(inner),
+    TyInteger => true,
+    _ => false
+  }
+}
+
+fn authored(def: ir::Definition) -> vector<ir::TypeT> {
+  [for a in def.attributes if !a.hidden { a.typedef[0] ?? ir::TyVoid }]
+}
+
+// Is `def` meant as a driver: `lazy_fetch`, or a `lazy_fetch_…` that takes a keyed collection first?
+pub fn is_candidate(def: ir::Definition) -> boolean {
+  if def.def_type != 1 {
+    return false;
+  }
+  if def.name == "n_lazy_fetch" {
+    return true;
+  }
+  if !starts_with(def.name, "n_lazy_fetch_") {
+    return false;
+  }
+  shown = authored(def);
+  len(shown) > 0 && collection_element(shown[0]!) >= 0
+}
+
+// Put the program's drivers in `out` and answer why they are refused, "" when they are not.  The
+// runtime hands a driver its arguments by place, so one of another shape would read bytes that are
+// not its own; and one driver for each element type, so that none fills a collection of another.
+fn drivers(b: ir::Bundle, out: vector<ir::ImageLazyDriver>) -> text {
+  found: vector<ir::ImageLazyDriver> = [];
+  for def in b.data.definitions {
+    if !is_candidate(def) {
+      continue;
+    }
+    nm = binds::original_name(def);
+    why = misshapen(def, nm);
+    if why != "" {
+      return why;
+    }
+    element = b.data.definitions[collection_element(authored(def)[0]!)]!.name;
+    for f in found {
+      if f.element == element {
+        other = binds::original_name(b.data.definitions[f.d]!);
+        return "`{other}` and `{nm}` are both lazy drivers for {element}; one collection type has one driver";
+      }
+    }
+    found += [ir::ImageLazyDriver { element: element, d: def#index }];
+  }
+  out += found;
+  ""
+}
+
+fn misshapen(def: ir::Definition, nm: text) -> text {
+  shown = authored(def);
+  if len(shown) != 4 {
+    return "`{nm}` takes {len(shown)} parameter(s); a lazy driver is `{WANTED}`";
+  }
+  if collection_element(shown[0]!) < 0 {
+    return "`{nm}`'s first parameter must be the keyed COLLECTION it fills; a lazy driver is `{WANTED}`";
+  }
+  if !is_text(shown[1]!) || !is_int(shown[2]!) || !is_text(shown[3]!) {
+    return "`{nm}`'s parameters after the collection must be `source: text, key_int: integer, key_text: text`; a lazy driver is `{WANTED}`";
+  }
+  if !is_int(def.returned[0] ?? ir::TyVoid) {
+    return "`{nm}` must answer an integer — 1 inserted, 0 absent; a lazy driver is `{WANTED}`";
+  }
+  ""
+}
+
+// ---- the collection that is bound
+
+fn is_keyed(ts: vector<ir::DbType>, tp: integer) -> boolean {
+  if tp < 0 || tp >= len(ts) || len(ts[tp]!.parts) == 0 {
+    return false;
+  }
+  match ts[tp]!.parts[0]! {
+    PtHash => true,
+    PtSorted => true,
+    PtOrdered => true,
+    PtIndex => true,
+    PtRadix => true,
+    PtTrie => true,
+    _ => false
+  }
+}
+
+fn fields_of(ts: vector<ir::DbType>, tp: integer) -> vector<ir::DbField> {
+  if tp < 0 || tp >= len(ts) || len(ts[tp]!.parts) == 0 {
+    return [];
+  }
+  match ts[tp]!.parts[0]! {
+    PtStruct { fields } => fields,
+    PtEnumValue { fields } => fields,
+    _ => []
+  }
+}
+
+// The collection a store of type `tp` is paged as: `tp` itself, or the one keyed collection among its
+// fields; -1 for none or several.
+pub fn collection_in(ts: vector<ir::DbType>, tp: integer) -> integer {
+  if is_keyed(ts, tp) {
+    return tp;
+  }
+  held = [for f in fields_of(ts, tp) if is_keyed(ts, f.content) { f.content }];
+  if len(held) == 1 { held[0]! } else { -1 }
+}
+
+// The collection that lies `at` bytes into a store of type `tp`, else the one it is paged as.
+pub fn collection_at(ts: vector<ir::DbType>, tp: integer, at: integer) -> integer {
+  if !is_keyed(ts, tp) {
+    for f in fields_of(ts, tp) {
+      if f.position == at && is_keyed(ts, f.content) {
+        return f.content;
+      }
+    }
+  }
+  collection_in(ts, tp)
+}
+
+// Can an image be read a page at a time into collection type `tp`?
+pub fn pages(ts: vector<ir::DbType>, tp: integer) -> boolean {
+  if tp < 0 || tp >= len(ts) || len(ts[tp]!.parts) == 0 {
+    return false;
+  }
+  match ts[tp]!.parts[0]! {
+    PtHash => true,
+    PtRadix => true,
+    PtTrie => true,
+    _ => false
+  }
+}
+
+pub fn unservable(name: text) -> text {
+  "a lazily-bound `.store` image is read a page at a time, which only a `hash`, a `trie` or a `spatial` supports, and `{name}` is none of them — read it whole with `store_load` (or `store_load_url_trusted` for a URL), which carries every kind"
+}
+
+// The runtime's number of the kind of collection `tp` (`LOFT_KEYED_…`).
+pub fn runtime_kind(ts: vector<ir::DbType>, tp: integer) -> integer {
+  match ts[tp]!.parts[0]! {
+    PtSorted => 1,
+    PtIndex => 2,
+    PtOrdered => 3,
+    PtRadix => 4,
+    PtTrie => 5,
+    _ => 0
+  }
+}
+
+// ---- the derived queries
+
+struct KeyShape {
+  keys: vector<ir::KeyField>,
+  ordered: boolean,
+  known: boolean
+}
+
+// What each kind of collection asks.  A spatial one has no query that means the same, and a hash no
+// order to range over; a trie asks what a sorted one does, by one key.
+fn key_shape(ts: vector<ir::DbType>, tp: integer) -> KeyShape {
+  none = KeyShape { keys: [], ordered: false, known: false };
+  if len(ts[tp]!.parts) == 0 {
+    return none;
+  }
+  match ts[tp]!.parts[0]! {
+    PtHash { fields } => KeyShape { keys: [for f in fields { ir::KeyField { nr: f, asc: true } }], ordered: false, known: true },
+    PtSorted { keys } => KeyShape { keys: keys, ordered: true, known: true },
+    PtOrdered { keys } => KeyShape { keys: keys, ordered: true, known: true },
+    PtIndex { keys } => KeyShape { keys: keys, ordered: true, known: true },
+    PtTrie { key } => KeyShape { keys: [ir::KeyField { nr: key, asc: true }], ordered: true, known: true },
+    _ => none
+  }
+}
+
+fn quoted(name: text) -> text {
+  "\"{name.replace("\"", "\"\"")}\""
+}
+
+// A field the program wrote, not one the compiler added.
+fn is_data(f: ir::DbField) -> boolean {
+  f.name != "enum" && f.position != 65535 && !starts_with(f.name, "#")
+}
+
+// The plan of collection type `tp`; its text is "" where the layout does not say what the query is.
+pub fn plan_of(ts: vector<ir::DbType>, tp: integer) -> ir::ImageSqlPlan {
+  plan = ir::ImageSqlPlan { tp: tp, text: "", params: 0, columns: [], filter: "", range: "", range_params: 0 };
+  shape = key_shape(ts, tp);
+  elem = types::content_of(ts, tp) ?? -1;
+  if !shape.known || len(shape.keys) == 0 || elem < 0 || elem >= len(ts) || len(ts[elem]!.parts) == 0 {
+    return plan;
+  }
+  fields: vector<ir::DbField> = match ts[elem]!.parts[0]! {
+    PtStruct { fields } => fields,
+    _ => []
+  };
+  for k in shape.keys {
+    if k.nr >= len(fields) {
+      return plan;
+    }
+  }
+  for f in fields {
+    if !is_data(f) {
+      continue;
+    }
+    // One column holds a number, a text or a truth, and no narrow number yet.
+    if f.content >= len(ts) || len(ts[f.content]!.parts) == 0 || !(ts[f.content]!.parts[0]! is PtBase) {
+      plan.columns = [];
+      return plan;
+    }
+    plan.columns += [ir::ImageSqlCol { column: quoted(f.name), field: f#index }];
+  }
+  if len(plan.columns) == 0 {
+    return plan;
+  }
+  plan.text = select(ts[elem]!.name, plan.columns, fields, shape.keys, SHAPE_EQUALITY);
+  plan.params = len(shape.keys);
+  plan.filter = select(ts[elem]!.name, plan.columns, fields, shape.keys, SHAPE_FILTER);
+  if shape.ordered {
+    plan.range = select(ts[elem]!.name, plan.columns, fields, shape.keys, SHAPE_RANGE);
+    plan.range_params = len(shape.keys) + 1;
+  }
+  plan
+}
+
+// The keys before the last are pinned, and a range bounds the last, in the order it is declared in.
+// The caller's own condition replaces the keys: the text ends where it is to be written.
+fn select(table: text, columns: vector<ir::ImageSqlCol>, fields: vector<ir::DbField>, keys: vector<ir::KeyField>, shape: integer) -> text {
+  cols = [for c in columns { c.column }];
+  wheres: vector<text> = [];
+  if shape != SHAPE_FILTER {
+    for k in keys {
+      col = quoted(fields[k.nr]!.name);
+      wheres += [if shape == SHAPE_RANGE && k#index == len(keys) - 1 { "{col} BETWEEN ? AND ?" } else { "{col} = ?" }];
+    }
+  }
+  out = "SELECT {cols.join(", ")} FROM {quoted(table.to_lowercase())} WHERE {wheres.join(" AND ")}";
+  if shape == SHAPE_RANGE {
+    last = keys[-1]!;
+    out += " ORDER BY {quoted(fields[last.nr]!.name)} {if last.asc { "ASC" } else { "DESC" }}";
+  }
+  out
+}

@@ -113,6 +113,11 @@ static int loft_win_console_event_ready(int is_key_event, int key_down, uint16_t
     return loft_win_translate_key_once(1, vk, wc, &hi, tmp) > 0;
 }
 
+#if defined(_WIN32) && !defined(LOFT_WIN_CONSOLE_MOCK)
+#include <fcntl.h>
+#include <io.h>
+#endif
+
 #if defined(_WIN32) || defined(LOFT_WIN_CONSOLE_MOCK)
 
 #ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
@@ -185,6 +190,13 @@ static int64_t loft_win_input_keys(int64_t on) {
 
 static int64_t loft_win_input_byte(void) {
     if (!loft_win_keys_held) {
+#if defined(_WIN32) && !defined(LOFT_WIN_CONSOLE_MOCK)
+        static int bin_in = 0;
+        if (!bin_in) {
+            (void) _setmode(0, _O_BINARY);
+            bin_in = 1;
+        }
+#endif
         unsigned char c = 0;
         return _read(0, &c, 1) == 1 ? (int64_t) c : -1;
     }

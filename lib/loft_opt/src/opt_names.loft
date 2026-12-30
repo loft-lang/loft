@@ -739,22 +739,60 @@ fn drive(path: text) -> integer {
   if letter && (after == '/' as integer || after == '\\' as integer) { 2 } else { 0 }
 }
 
+fn trim_trailing_slash(p: text) -> text {
+  n = p.size();
+  #decreases n
+  while n > 0 && p.byte_at(n - 1) == '/' as integer {
+    n -= 1;
+  }
+  p[0..n]
+}
+
 // The absolute path `path` with its `.` and `..` steps taken and its links followed
-// (`source_name::resolved`), and `/` between its parts; any other path as given.
+// (`source_name::resolved`), and `/` between its parts; any other path as given.  Where
+// nothing lies at the folded path, resolve the nearest existing directory above it so a
+// root and a missing file beneath it spell links and short names alike.
 fn resolved(path: text) -> text {
   n = drive(path);
-  if n > 0 {
-    return "{path[0..n]}{resolved(path[n..].replace("\\", "/"))}";
-  }
-  if !path.starts_with("/") {
+  if n == 0 && !path.starts_with("/") {
     return path;
   }
-  crt::followed_path(if path.find("/.") == null { path } else { folded(path) })
+  norm = if n > 0 { path.replace("\\", "/") } else { path };
+  direct = crt::real_path(norm);
+  if direct != "" {
+    return direct;
+  }
+  prefix = if n > 0 { norm[0..2] } else { "" };
+  clean = "{prefix}{folded(norm[n..norm.size()])}";
+  whole = crt::real_path(clean);
+  if whole != "" {
+    return whole;
+  }
+  cur = clean;
+  #ends "cur shortens to its parent before `/` on each round until it reaches the root"
+  while true {
+    at = cur.rfind("/") ?? -1;
+    if at < n {
+      break;
+    }
+    probe = if at == n { "{prefix}/" } else { cur[0..at] };
+    real = crt::real_path(probe);
+    if real != "" {
+      tail = clean[at + 1..clean.size()];
+      base = trim_trailing_slash(real);
+      return if tail == "" { real } else { "{base}/{tail}" };
+    }
+    if at == n {
+      break;
+    }
+    cur = cur[0..at];
+  }
+  clean
 }
 
 // `path` from the root of the file system, a relative one read from the working directory.
 pub fn absolute(path: text) -> text {
-  if path.starts_with("/") { resolved(path) } else { folded("{directory()}/{path}") }
+  if path.starts_with("/") || drive(path) > 0 { resolved(path) } else { resolved("{directory()}/{path}") }
 }
 
 fn folded(path: text) -> text {
@@ -786,9 +824,9 @@ pub fn name_from(given: text, given_main: text, given_std: text) -> text {
   if main_rest != null {
     return main_rest;
   }
-  cur = parent_of(file);
+  cur = if drive(file) > 0 && !crt::windows() { "" } else { parent_of(file) };
   #ends "cur climbs one directory per round (parent_of) until it is empty or the root; a loft.toml returns or breaks"
-  while cur != "" && cur != "/" {
+  while cur != "" && cur != "/" && !(cur.size() == 2 && cur.byte_at(1) == ':' as integer) {
     if exists("{cur}/loft.toml") {
       holder = parent_of(cur);
       rest = beneath(file, holder);

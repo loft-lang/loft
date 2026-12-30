@@ -1,0 +1,120 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — the programs behind the published pages: each sample of the tutorial, and every program the reference, the
+// comparisons and the guide quote from, run on both backends.
+//
+// CHANNEL: how the run ends; of the tutorial also what it prints, against the output the page shows below the sample.
+// WITNESS: each folder is held against how many programs it must have, and the tutorial against its samples.
+// HOLDS: a program that says which error it wants is refused with that text.
+// @falsified-by: `test_a_page_that_is_wrong_is_seen`, which gives each question a program that does not hold.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use process;
+use said;
+
+const BOTH = ["--interpret", "--native"];
+
+fn top() -> text { "{source_dir()}/../..".replace("\\", "/") }
+
+fn call(words: vector<text>) -> process::Run {
+  c: process::Command = "x";
+  // (From the root of the repository: some of the guide's programs read files of it.)
+  c.argv = ["sh", "-c", "cd \"$1\" && shift && exec \"$@\"", "sh", top(), said::beside()];
+  c.argv += words;
+  c.refused = "";
+  c.run(timeout: 300000)
+}
+
+// The texts a program says its refusal holds.
+fn wanted(src: text) -> vector<text> {
+  mark = "// @EXPECT_ERROR:";
+  [for l in src.split('\n') if l.trim().starts_with(mark) { l.trim()[size(mark)..].trim() }]
+}
+
+// What is wrong with the program `path` on `backend`, "" where it holds.
+fn amiss(path: text, backend: text) -> text {
+  errors = wanted(file(path).content() ?? "");
+  r = call(["--no-warnings", backend, path]);
+  // (A program of tests alone has nothing to run.)
+  if r.code == 0 && r.stderr.contains("defines no `main`") { r = call(if backend == "--native" { ["--no-warnings", "--tests", backend, path] } else { ["--no-warnings", "--tests", path] }); }
+  if len(errors) == 0 { return if r.code == 0 { "" } else { "\n{path} {backend}: ends with {r.code}\n{r.stdout}{r.stderr}" }; }
+  if r.code != 3 { return "\n{path} {backend}: is to be refused, and ends with {r.code}"; }
+  for e in errors { if !r.stderr.contains(e) { return "\n{path} {backend}: is refused without `{e}`:\n{r.stderr}"; } }
+  ""
+}
+
+fn holds(folder: text, least: integer, backend: text) {
+  files = [for f in file("{top()}/tests/{folder}").files() if f.path.ends_with(".loft") && !f.path.ends_with("/.loft") { f.path }];
+  assert(len(files) >= least, "{folder} holds {len(files)} programs");
+  wrong = "";
+  for p in files { wrong += amiss(p, backend); }
+  assert(wrong == "", wrong);
+}
+
+fn test_the_comparisons_interpreted() { holds("comparisons", 20, "--interpret"); }
+fn test_the_comparisons_compiled() { holds("comparisons", 20, "--native"); }
+fn test_the_reference_interpreted() { holds("reference", 50, "--interpret"); }
+fn test_the_reference_compiled() { holds("reference", 50, "--native"); }
+fn test_the_guide_interpreted() { holds("docs", 30, "--interpret"); }
+fn test_the_guide_compiled() { holds("docs", 30, "--native"); }
+fn test_the_features_interpreted() { holds("docs/features", 70, "--interpret"); }
+fn test_the_features_compiled() { holds("docs/features", 70, "--native"); }
+
+struct Sample { line: integer, code: text, shown: text? }
+
+// The samples of the tutorial: each block of loft, with the output a line `Output:` announces before the next.
+fn samples(page: text) -> vector<Sample> {
+  out: vector<Sample> = [];
+  within = "";
+  awaited = false;
+  block = "";
+  start = 0;
+  for l in page.split('\n') {
+    fence = l.trim();
+    if within != "" {
+      if fence != "```" { block += "{l}\n"; continue; }
+      if within == "loft" { out += [Sample { line: start, code: block, shown: null }]; }
+      else if awaited && len(out) > 0 { out[len(out) - 1]!.shown = block; awaited = false; }
+      within = "";
+    } else if fence.starts_with("```") {
+      within = if fence == "```loft" { "loft" } else { "other" };
+      if within == "loft" { awaited = false; }
+      block = "";
+      start = l#index + 2;
+    } else if fence == "Output:" { awaited = true; }
+  }
+  out
+}
+
+fn sample_amiss(s: Sample, backend: text) -> text {
+  d = "{(temp_dir() ?? ".").replace("\\", "/")}/loft_pages_{ticks()}";
+  _ = mkdir_all(d);
+  _ = file("{d}/sample.loft").write(s.code);
+  r = call([backend, "{d}/sample.loft"]);
+  said::clear_dir(d);
+  at = "\ndoc/learn-loft.md:{s.line} {backend}";
+  if r.code != 0 || r.stderr.trim() != "" { return "{at}: ends with {r.code}\n{r.stdout}{r.stderr}"; }
+  shown = s.shown;
+  if shown != null && shown.trim_end() != r.stdout.trim_end() { return "{at}: shows\n{shown}and prints\n{r.stdout}"; }
+  ""
+}
+
+fn test_the_tutorial_shows_what_its_samples_print() {
+  all = samples(file("{top()}/doc/learn-loft.md").content() ?? "");
+  assert(len(all) >= 10 && len([for s in all if s.shown != null { 1 }]) >= 5, "{len(all)} samples");
+  wrong = "";
+  for s in all { for b in BOTH { wrong += sample_amiss(s, b); } }
+  assert(wrong == "", wrong);
+}
+
+fn test_a_page_that_is_wrong_is_seen() {
+  d = "{(temp_dir() ?? ".").replace("\\", "/")}/loft_pages_{ticks()}";
+  _ = mkdir_all(d);
+  p = "{d}/p.loft";
+  for w in ["fn main() {{ assert(1 == 2, \"no\"); }}\n", "// @EXPECT_ERROR: something\nfn main() {{ }}\n", "// @EXPECT_ERROR: something\nfn main() {{ x = ; }}\n"] {
+    _ = file(p).write(w);
+    for b in BOTH { assert(amiss(p, b) != "", "{b} holds: {w}"); }
+  }
+  said::clear_dir(d);
+  assert(sample_amiss(Sample { line: 1, code: "fn main() {{ println(\"one\"); }}\n", shown: "two\n" }, "--interpret") != "", "another output");
+}

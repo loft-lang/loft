@@ -1052,6 +1052,8 @@ pub struct Function {
     /// a loop body may run zero times, so a write before the loop is never shown dead by one
     /// inside it, and the state comes back at `finish_loop` (loft#2676).
     loop_writes: Vec<Vec<(u16, (u32, u32))>>,
+    /// The variables of the `x#fields` walks whose bodies are being parsed, outermost first.
+    field_walks: Vec<u16>,
     pub(crate) current_loop: u16,
     loops: Vec<Iterator>,
     variables: Vec<Variable>,
@@ -1359,6 +1361,7 @@ impl Function {
             loop_ord_of: HashMap::new(),
             body_binds: HashMap::new(),
             loop_writes: Vec::new(),
+            field_walks: Vec::new(),
             current_loop: u16::MAX,
             loops: Vec::new(),
             work_text: 0,
@@ -1825,6 +1828,7 @@ impl Function {
             loop_ord_of: other.loop_ord_of.clone(),
             body_binds: other.body_binds.clone(),
             loop_writes: Vec::new(),
+            field_walks: Vec::new(),
             loops: other.loops.clone(),
             variables: other.variables.clone(),
             annotated: other.annotated.clone(),
@@ -2221,42 +2225,35 @@ impl Function {
     /// inner loop's own count var was left with no init and no stack slot, which
     /// aborted the compiler ("Incorrect var q#count[65535]") on both backends.
     ///
-    /// A `loop_var` that names no enclosing loop keeps the current-loop
-    /// behaviour — a `#count` on something that is not an enclosing iteration
-    /// variable is already diagnosed elsewhere, and this is not the place to
-    /// change what it compiles to.
-    pub fn loop_count_of(&mut self, loop_var: u16, count_var: u16) {
+    /// `false` where `loop_var` is the variable of no enclosing loop: it has no passes to count
+    /// (loft#3461), and the caller refuses the word.
+    pub fn loop_count_of(&mut self, loop_var: u16, count_var: u16) -> bool {
+        if self.field_walks.contains(&loop_var) {
+            return true;
+        }
         let mut c = self.current_loop;
         while c != u16::MAX {
             if self.loops[c as usize].variable == loop_var {
                 self.loops[c as usize].counter = count_var;
-                return;
+                return true;
             }
             c = self.loops[c as usize].inside;
         }
-        if self.current_loop != u16::MAX {
-            self.loops[self.current_loop as usize].counter = count_var;
-        }
+        false
     }
 
     pub fn loop_counter(&mut self) -> u16 {
         self.loops[self.current_loop as usize].counter
     }
 
-    /// The current loop's counter, or `None` outside every loop — saved around a body that is
-    /// not a runtime loop (the unrolled `#fields` walk), whose `#count` registers here.
-    #[must_use]
-    pub fn current_loop_counter(&self) -> Option<u16> {
-        (self.current_loop != u16::MAX).then(|| self.loops[self.current_loop as usize].counter)
+    /// The body of an unrolled `x#fields` walk over `var` starts.  The walk is no runtime loop and
+    /// numbers its passes itself, so no loop's counter is asked for `var#count`.
+    pub fn enter_field_walk(&mut self, var: u16) {
+        self.field_walks.push(var);
     }
 
-    /// Put back what [`Self::current_loop_counter`] saved.
-    pub fn restore_current_loop_counter(&mut self, saved: Option<u16>) {
-        if let Some(counter) = saved
-            && self.current_loop != u16::MAX
-        {
-            self.loops[self.current_loop as usize].counter = counter;
-        }
+    pub fn leave_field_walk(&mut self) {
+        self.field_walks.pop();
     }
 
     /// How many loops out `variable` names, counting from the innermost — the depth
@@ -6502,6 +6499,56 @@ impl Function {
                     concept_ref: "@F100",
                 });
             }
+        }
+    }
+
+    /// `@FR-T-Record` — a tuple's type is its members' types, and a written `null` names none.
+    /// Where a context gives one (a parameter, another arm, a declared local) the member has it;
+    /// a value the body still holds at `(null, integer)` has no layout, so it is refused here,
+    /// once, and the cure is to write the type.  Asked of what the body holds rather than of the
+    /// literal, which may still meet its context after it is parsed.
+    pub fn refuse_untyped_members(&self, lexer: &mut Lexer, data: &Data, body: &Value) {
+        for (nr, var) in self.variables.iter().enumerate() {
+            let nr = u16::try_from(nr).unwrap_or(u16::MAX);
+            if var.argument
+                || !Self::holds_untyped_member(data, &var.type_def, false)
+                || !body.reads_var(nr)
+            {
+                continue;
+            }
+            let spelled = self.written_name(nr);
+            let holder = if spelled.starts_with('_') || spelled.contains(['#', ' ']) {
+                "this tuple".to_string()
+            } else {
+                format!("the tuple in `{spelled}`")
+            };
+            lexer.to(var.source);
+            let said = Self::untyped_member_message(&holder);
+            diagnostic!(lexer, Level::Error, "{said}");
+            return;
+        }
+    }
+
+    /// What `refuse_untyped_members` says of `holder`, and a list literal of its element.
+    pub(crate) fn untyped_member_message(holder: &str) -> String {
+        format!(
+            "a member of {holder} is `null` and has no type — write the type of the tuple, \
+             as in `r: (text?, integer) = (null, 5)`"
+        )
+    }
+
+    /// Is a member of a tuple in `tp` typed by nothing but a written `null`?
+    pub(crate) fn holds_untyped_member(data: &Data, tp: &Type, member: bool) -> bool {
+        match tp.base() {
+            Type::Null => member,
+            Type::Tuple(elems) => elems
+                .iter()
+                .any(|e| Self::holds_untyped_member(data, e, true)),
+            Type::Vector(inner, _) => Self::holds_untyped_member(data, inner, false),
+            Type::Reference(d, _) => data
+                .boxed_tuple(*d)
+                .is_some_and(|t| Self::holds_untyped_member(data, &t, false)),
+            _ => false,
         }
     }
 

@@ -663,6 +663,19 @@ impl Parser {
         if ret_ref && !matches!(returned.base(), Type::Tuple(_)) {
             returned = returned.rewrap_deps(&crate::data::Deps::attrs(vec![p_attr]));
         }
+        // `@FR-O-Buffer` — the arms build their list in the buffer handed on to them, so the
+        // answer is the caller's own buffer, as any function's that hands on such a call: read
+        // as a store of the dispatcher's, the caller released the buffer and the answer
+        // (`LOFT_NO_DISPATCH_DELIVERY=1`).
+        if matches!(returned.base(), Type::Vector(..))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_DISPATCH_DELIVERY").is_some())
+            && let Some(buffer) = args[first_hidden..]
+                .iter()
+                .position(|a| matches!(a.typedef.base(), Type::Vector(..)))
+        {
+            let at = (first_hidden + buffer) as u16;
+            returned = returned.rewrap_deps(&crate::data::Deps::attrs(vec![at]));
+        }
         self.data.set_returned(fn_nr, returned.clone());
         self.data.definitions[fn_nr as usize].returned_ref = ret_ref;
         self.data.definitions[fn_nr as usize].returned_const = ret_const;
@@ -999,6 +1012,22 @@ impl Parser {
                         self.lexer.cont();
                     }
                 }
+            }
+            // `@FR-L-Enum` — a variant's name stands for one variant of its enum (loft#3447).
+            if self.data.def(d_nr).attr_names.contains_key(&value_name) && self.first_pass {
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "Duplicate variant `{value_name}` in enum `{}`",
+                    self.data.def(d_nr).name()
+                );
+                if self.lexer.has_token("{") {
+                    self.skip_object_body();
+                }
+                if !self.lexer.has_token(",") || self.lexer.peek_token("}") {
+                    break;
+                }
+                continue;
             }
             let v_nr = if self.first_pass {
                 // A forward reference may already have left a stub under this name:
@@ -1370,6 +1399,7 @@ impl Parser {
         if !header.is_empty() && !conflict {
             self.bind_type_header(&header);
             self.data.definitions[d_nr as usize].def_type = DefType::TypeTemplate;
+            self.note_walk_type(d_nr);
         }
         if !self.lexer.token("{") {
             return false;
@@ -2310,6 +2340,10 @@ impl Parser {
             let saved_expected = declared
                 .as_ref()
                 .map(|want| std::mem::replace(&mut self.expected, want.clone()));
+            // `@FR-N-Decl` — a constant is its value, so `const A = ;` declares nothing (loft#3448).
+            if self.first_pass && self.operand_absent() {
+                diagnostic!(self.lexer, Level::Error, "Expected a value after `=`");
+            }
             let mut tp = self.expression(&mut val);
             if let Some(saved) = saved_expected {
                 self.expected = saved;
@@ -3885,10 +3919,12 @@ impl Parser {
         let mut returned_not_null = false;
         let mut returned_const = false;
         let mut returned_ref = false;
-        self.pending_forward_return = None;
+        self.pending_forward_return.clear();
         self.type_fact = AliasFact::Plain;
         let mut result = if self.lexer.has_token("->") {
+            self.keeps_forward_args = true;
             let (tp, rr, rc, rnn) = self.parse_def_return_type(self.data.def_nr(&fn_name));
+            self.keeps_forward_args = false;
             returned_ref = rr;
             returned_const = rc;
             returned_not_null = rnn;
@@ -4131,7 +4167,7 @@ impl Parser {
                 let tp = self.data.def(self.context).returned.source_name(&self.data);
                 self.vp_report_named("return:const-amp", "", &at, &tp);
             }
-            if let Some((stub, args)) = self.pending_forward_return.take() {
+            for (stub, args) in self.take_forward_args() {
                 self.forward_generic_returns
                     .push((self.context, stub, args));
             }
@@ -4376,6 +4412,13 @@ impl Parser {
             // themselves, so no copy of the body is made per function.
             let ctx = self.context as usize;
             if !is_stub {
+                if self.lexer.diagnostics().error_count() == 0 {
+                    self.vars.refuse_untyped_members(
+                        &mut self.lexer,
+                        &self.data,
+                        &self.data.definitions[ctx].code,
+                    );
+                }
                 self.vars.test_used(
                     &mut self.lexer,
                     &self.data,
@@ -7466,6 +7509,7 @@ impl Parser {
         if !header.is_empty() {
             self.bind_type_header(&header);
             self.data.definitions[d_nr as usize].def_type = DefType::TypeTemplate;
+            self.note_walk_type(d_nr);
         }
         let context = self.context;
         self.context = d_nr;
@@ -9073,6 +9117,13 @@ impl Parser {
             let warn_pos = self.lexer.at();
             let ctx = tmpl_nr as usize;
             if !is_stub {
+                if self.lexer.diagnostics().error_count() == 0 {
+                    self.vars.refuse_untyped_members(
+                        &mut self.lexer,
+                        &self.data,
+                        &self.data.definitions[ctx].code,
+                    );
+                }
                 self.vars.test_used(
                     &mut self.lexer,
                     &self.data,
@@ -9478,7 +9529,12 @@ impl Parser {
                     self.lexer.token(")");
                 } else if let Some(tp) = {
                     self.type_fact = AliasFact::Plain;
-                    self.parse_type(d_nr, &id, false)
+                    self.pending_forward_return.clear();
+                    self.keeps_forward_args = true;
+                    let tp = self.parse_type(d_nr, &id, false);
+                    self.keeps_forward_args = false;
+                    self.note_forward_field(d_nr, a_name);
+                    tp
                 } {
                     field_fact = self.type_fact.clone();
                     defined = true;
@@ -9510,7 +9566,12 @@ impl Parser {
                 }
             } else if let Some(tp) = {
                 self.type_fact = AliasFact::Plain;
-                self.parse_type_full(d_nr, false)
+                self.pending_forward_return.clear();
+                self.keeps_forward_args = true;
+                let tp = self.parse_type_full(d_nr, false);
+                self.keeps_forward_args = false;
+                self.note_forward_field(d_nr, a_name);
+                tp
             } {
                 field_fact = self.type_fact.clone();
                 // Plan-06 phase 4d: tuple-typed struct fields are now
@@ -9768,9 +9829,31 @@ impl Parser {
     /// A RETURN type naming a generic struct declared below keeps its arguments until the
     /// declaration is seen: between the passes it becomes the instance (`between_passes`),
     /// early enough for the record return's `__retbuf` to be reserved there (@PLN165 D7).
+    /// So does one inside the return type (`-> vector<Box<T>>`, loft#3510).
     fn note_forward_return(&mut self, returned: bool, stub: u32, args: Vec<Type>) {
-        if returned && self.first_pass && !args.is_empty() {
-            self.pending_forward_return = Some((stub, args));
+        if (returned || self.keeps_forward_args) && self.first_pass && !args.is_empty() {
+            self.pending_forward_return.push((stub, args));
+        }
+    }
+
+    /// The forward generic structs the type just read names, each with its arguments.  The type
+    /// holds one stub per name, so a name written with two argument lists
+    /// (`(Box<integer>, Box<text>)`) has no single instance to become.
+    fn take_forward_args(&mut self) -> Vec<(u32, Vec<Type>)> {
+        let named = std::mem::take(&mut self.pending_forward_return);
+        named
+            .iter()
+            .filter(|(stub, args)| named.iter().all(|(s, a)| s != stub || a == args))
+            .cloned()
+            .collect()
+    }
+
+    /// The type of `d_nr`'s field `a_name` was read: keep the arguments of a generic struct
+    /// declared below, as a return type's are kept (`resolve_forward_generic_fields`).
+    fn note_forward_field(&mut self, d_nr: u32, a_name: &str) {
+        for (stub, args) in self.take_forward_args() {
+            self.forward_generic_fields
+                .push((d_nr, a_name.to_string(), stub, args));
         }
     }
 
@@ -10104,7 +10187,7 @@ impl Parser {
     }
 
     /// The name of the function that the default of `d_nr`'s field `a_name` becomes.
-    fn field_default_fn_name(&self, d_nr: u32, a_name: &str) -> String {
+    pub(super) fn field_default_fn_name(&self, d_nr: u32, a_name: &str) -> String {
         match self.data.def(d_nr) {
             // Two enums may each have a variant of this name.
             v if v.def_type() == DefType::EnumValue && v.parent != u32::MAX => {

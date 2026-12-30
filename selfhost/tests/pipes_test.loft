@@ -1,0 +1,69 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I90 — a run whose reader leaves (`loft … | head -3`) ends as any other: nothing on standard error, no crash
+// report, the code of the end.  A disk that is full is a failure all the same.
+//
+// CHANNEL: the exit code of the run, by `PIPESTATUS`, and what it wrote on standard error.
+// WITNESS: 20,000 lines, more than any pipe holds, so that the reader is gone while the program writes.
+// ARMED: the last test asks for a disk that is full, which Linux alone has (`/dev/full`).
+// HOLDS: a text with a newline, one without, and one before `exit`; the interpreter, a compiled program and the tool's own output.
+// @falsified-at: 540b23ab2 — the last test: a compiled program ended with 0, and said nothing.
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src --lib lib/loft_testkit/src
+use crt;
+use lil_bash;
+use process;
+use said;
+
+MANY = `fn main() {{
+  unused = 1;
+  for i in 0..20000 {{ println("line {{i}} padded to make the pipe buffer overflow"); }}
+}}
+`;
+
+// What `script` writes, run by bash in an empty directory that holds the program; `$L` is the running loft.
+fn of_script(script: text) -> text {
+  d = "{(temp_dir() ?? ".").replace("\\", "/")}/loft_pipes_{ticks()}";
+  _ = mkdir_all("{d}/.loft");
+  _ = file("{d}/p.loft").write(MANY);
+  _ = file("{d}/word.loft").write("fn main() {{ print(\"a word without a newline\"); }}\n");
+  _ = file("{d}/ends.loft").write("fn main() {{ print(\"a word\"); exit(0); }}\n");
+  c: process::Command = "x";
+  c.argv = [lil_bash::program(), "-c", "cd '{d}' || exit 9; L='{said::beside()}'; {script}"];
+  c.refused = "";
+  r = c.run(timeout: 300000);
+  assert(r.code == 0, "the script itself ends with {r.code}: {r.stderr}");
+  assert(len([for f in file("{d}/.loft").files() if f.path.contains("loft-crash-") { f.path }]) == 0, "no crash report");
+  said::clear_dir(d);
+  r.stdout
+}
+
+fn test_a_reader_that_leaves_ends_a_program_quietly() {
+  for how in ["--interpret", "--native"] {
+    got = of_script("$L --no-warnings {how} p.loft 2> err | head -3; echo $PIPESTATUS; cat err");
+    assert(got == "line 0 padded to make the pipe buffer overflow\nline 1 padded to make the pipe buffer overflow\nline 2 padded to make the pipe buffer overflow\n0\n", "{how}: {got}");
+  }
+}
+
+fn test_a_warning_goes_down_the_same_pipe() {
+  got = of_script("$L --interpret p.loft 2>&1 | head -1 > first; echo $PIPESTATUS; wc -l < first | tr -d ' '");
+  assert(got == "0\n1\n", got);
+}
+
+fn test_the_output_of_the_tool_itself_ends_quietly() {
+  for what in ["--version", "--help", "introspect p.loft"] {
+    got = of_script("(sleep 1; $L --no-warnings {what} 2> err; echo $? > code) | true; cat code err");
+    assert(got == "0\n", "{what}: {got}");
+  }
+}
+
+fn test_a_full_disk_is_a_failure() {
+  runs = ["--version"];
+  for how in ["--interpret", "--native"] {
+    for name in ["p", "word", "ends"] { runs += ["--no-warnings {how} {name}.loft"]; }
+  }
+  for what in runs {
+    got = of_script("test -e /dev/full || {{ echo refused; exit 0; }}; $L {what} > /dev/full 2> /dev/null; test $? -ne 0 && echo refused");
+    assert(got == "refused\n", "{what}: {got}");
+  }
+}

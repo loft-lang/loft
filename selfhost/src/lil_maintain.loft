@@ -4,6 +4,7 @@
 //
 // @I77 — `loft maintain-registry`, for whoever looks after the registry (PACKAGES.md).
 use crt;
+use lil_bash;
 
 const MAINTENANCE = "registry_maintain.sh";
 
@@ -26,7 +27,7 @@ pub fn run(args: const vector<text>, home: text) -> integer {
     eprintln("loft maintain-registry: cannot find scripts/{MAINTENANCE} — run from the loft repo, or set LOFT_MAINTAIN_REGISTRY_SCRIPT.");
     return 1;
   }
-  words = ["bash", script];
+  words = [lil_bash::program(), script];
   told = args.contains("--yes") || args.contains("--dry-run");
   if is_file("{home}/trust-root/registry-signing-key.bin") {
     if (env_variable("LOFT_REGISTRY_SIGNER") ?? "") == "" { crt::set_env("LOFT_REGISTRY_SIGNER", "file"); }

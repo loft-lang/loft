@@ -84,9 +84,9 @@ fn only_the_header_writer_writes_a_table_header() {
         for (at, _) in src.match_indices("loft_set_u32(") {
             let call = &src[at..at + src[at..].find(';').unwrap_or(0)];
             let fields = ["LOFT_H_STRIDE_FLD", "LOFT_H_SEED_FLD", "LOFT_AR_DIR_FLD"];
-            // the field is the call's third argument
-            let third = call.split(',').nth(2).unwrap_or("").trim();
-            if fields.iter().any(|f| third.starts_with(f))
+            // the field is the argument after the context, the store and the record
+            let field = call.split(',').nth(3).unwrap_or("").trim();
+            if fields.iter().any(|f| field.starts_with(f))
                 && enclosing_function(&src, at) != "loft_h_set_header"
             {
                 raw.push(format!(
@@ -122,12 +122,17 @@ fn every_store_content_replacement_gives_a_new_table_generation() {
     const KEEPS: [&str; 3] = ["loft_map_resize", "loft_resize_store", "loft_st_shrink_to"];
     // The store is gone after it: its slot's next store is made through `loft_store_make`.
     const RELEASES: [&str; 2] = ["loft_st_close_mapped", "loft_store_drop"];
+    // No store's buffer: the parts of one network request, copied into the pages and freed.
+    const NO_STORE: [&str; 1] = ["loft_pg_warm"];
     let mut unclassified = Vec::new();
     for (name, src) in runtime_headers() {
         for pat in ["->buf = ", ".buf = "] {
             for (at, _) in src.match_indices(pat) {
                 let f = enclosing_function(&src, at);
-                if KEEPS.contains(&f.as_str()) || RELEASES.contains(&f.as_str()) {
+                if KEEPS.contains(&f.as_str())
+                    || RELEASES.contains(&f.as_str())
+                    || NO_STORE.contains(&f.as_str())
+                {
                     continue;
                 }
                 let body = function_body(&src, &f);

@@ -139,6 +139,7 @@ impl Parser {
         // @PLN249 B18 — a lone member's functions are declared: its partners' marks bind.
         #[cfg(feature = "mmap")]
         self.bind_late_places();
+        self.resolve_forward_generic_returns(false);
         self.data.rewrite_adopted_stubs(&mut self.lexer);
         self.settle_swept_returns(&stubbed);
         for &d in self.swept_fns.values() {
