@@ -345,6 +345,14 @@ impl Attribute {
         }
     }
 
+    /// Is this a `&` collection parameter the function may write its caller's collection through?
+    #[must_use]
+    pub fn takes_member(&self) -> bool {
+        !self.value_const
+            && matches!(&self.typedef, Type::RefVar(inner)
+                if crate::data::is_collection(inner.base()))
+    }
+
     /// `@FR-B-Name` — what the compiler asks of this parameter's name: its label when the
     /// compiler made the parameter (a hidden buffer, a dispatcher's), empty when the program
     /// wrote it (C23-R12).  Every test of a compiler prefix reads this; a message reads `name`.
@@ -1829,13 +1837,32 @@ impl Definition {
         self.name.starts_with("n_") && self.name.contains("@st")
     }
 
+    /// Is this a version of a function for a member of a linked group (`<key>@of…`,
+    /// `parser/group_versions.rs`)?
+    #[must_use]
+    pub fn is_group_version(&self) -> bool {
+        self.def_type == DefType::Function
+            && self.name.contains("@of")
+            && !self.name.starts_with("n___lambda_")
+    }
+
+    /// Is this a copy of another function's body, whose calls are those of the function it was
+    /// made from?  A group version is read from the text again, and no copy.
+    #[must_use]
+    pub fn is_copied_body(&self) -> bool {
+        self.name
+            .rsplit_once('@')
+            .is_some_and(|(_, kind)| !kind.starts_with("of"))
+    }
+
     /// Is this made for the calls that need it — a generic's instance, a lambda
-    /// of one, or a store instance of a function?  No one file owns it: in a per-file build each unit that calls it holds
+    /// of one, a group version, or a store instance of a function?  No one file owns it: in a per-file build each unit that calls it holds
     /// its own copy (@PLN249 B10c).
     #[must_use]
     pub fn is_made_for_calls(&self) -> bool {
         self.is_instance()
             || self.is_store_text_instance()
+            || self.is_group_version()
             || self.synthetic == Some("lambda_instance")
     }
 

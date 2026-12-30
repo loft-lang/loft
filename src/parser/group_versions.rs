@@ -5,17 +5,17 @@
 //! parameter is the record the member lies in, and the name the body writes is a `&` link to
 //! the field.  It is what `fn add(s: S, k: integer) { v = &s.es; … }` would be, read from the
 //! function's own text, so every write in it keeps the other members right by the rules a
-//! written link has.  One version for each function and field, made after the last pass over the
+//! written link has.  One version for each function and field in a file that calls it, made after the last pass over the
 //! bodies, when every signature is final; a version's own calls ask for theirs in turn.
 
 use super::{Argument, Function, Parser, Type, Value};
-use crate::data::{Attribute, Data, DefType, Deps, STD_SOURCE};
+use crate::data::{Data, DefType, Deps, STD_SOURCE};
 use crate::diagnostics::{Level, diagnostic_format};
-use crate::lexer::Position;
+use crate::lexer::{LexItem, Position};
 
-/// A function and, for each parameter that is handed a member: its place, the member's struct
+/// A function, the file that calls it and, for each parameter that is handed a member: its place, the member's struct
 /// and field.
-pub(crate) type VersionKey = (u32, Vec<(usize, u32, String)>);
+pub(crate) type VersionKey = (u32, u16, Vec<(usize, u32, String)>);
 
 /// Parameter `at` of a call is handed the field `field` of a record of `def`; `record` reads
 /// that record where the call stands.
@@ -66,10 +66,7 @@ impl Parser {
 
     /// Does function `d` take a `&` link to a collection, and have a body to be read again?
     fn takes_member(&self, d: u32) -> bool {
-        let def = self.data.def(d);
-        matches!(def.def_type, DefType::Function)
-            && matches!(def.code, Value::Block(_))
-            && def.attributes().iter().any(written_through)
+        self.data.text_travels(d) && self.data.has_loft_body(d)
     }
 
     /// The versions the calls in function `c` ask for that are new, each call pointed at its own.
@@ -89,7 +86,7 @@ impl Parser {
                 && self.takes_member(*d)
             {
                 for (a, arg) in self.data.def(*d).attributes().iter().zip(args) {
-                    if written_through(a)
+                    if a.takes_member()
                         && let Some(v) = self.link_handed(arg)
                         && !handed.contains(&v)
                     {
@@ -261,7 +258,7 @@ impl Parser {
             .iter()
             .zip(args.iter())
             .enumerate()
-            .filter(|(_, (a, _))| written_through(a))
+            .filter(|(_, (a, _))| a.takes_member())
             .filter_map(|(i, (_, arg))| {
                 let v = self.link_handed(arg)?;
                 let l = links.iter().find(|l| l.link == v)?;
@@ -306,7 +303,7 @@ impl Parser {
         // author's function in every message, trace and profile.
         let mut name = format!("{}@of", self.data.def(written).original_name());
         if !def.name().starts_with("n_") {
-            name += def.name();
+            name += &def.name().replace('@', ".");
         }
         for h in handed {
             let _ = write!(
@@ -317,8 +314,13 @@ impl Parser {
                 h.field
             );
         }
+        let home = self.data.def(self.context).source;
+        if home != source {
+            let _ = write!(name, "_in_{}", self.data.source_label(home));
+        }
         let key = (
             d,
+            home,
             handed
                 .iter()
                 .map(|h| (h.at, h.def, h.field.clone()))
@@ -328,10 +330,10 @@ impl Parser {
             return (*known != u32::MAX).then_some(*known);
         }
         // Two structs of one name in two files each have their version.
-        while self.group_version_names.contains(&(source, name.clone())) {
+        while self.group_version_names.contains(&name) {
             name.push('_');
         }
-        self.group_version_names.insert((source, name.clone()));
+        self.group_version_names.insert(name.clone());
         let outer = std::mem::replace(&mut self.data.source, source);
         let t = self.read_as_version(d, &name, handed, call);
         made.extend(t);
@@ -397,7 +399,7 @@ impl Parser {
             .cloned()
             .unwrap_or((d, Vec::new()));
         let written = self.data.def(template).original_name().clone();
-        let Some(&from) = self.fn_rest_at.get(&template) else {
+        let Some(from) = self.text_after_parameters(template) else {
             diagnostic_at!(
                 self.lexer,
                 &call,
@@ -414,6 +416,7 @@ impl Parser {
             })
             .collect();
         let types = self.data.definitions();
+        let home = self.data.def(self.context).source;
         let mut made = u32::MAX;
         let lambdas = format!("{}:{name}", self.data.source);
         let mark = self.lexer.diagnostics().mark();
@@ -451,6 +454,7 @@ impl Parser {
                     .map(|e| (e.line, e.message.clone()))
             })
             .flatten();
+        self.give_to_the_caller(types, home);
         self.lexer.rewind_diagnostics(mark);
         if let Some((line, message)) = refused {
             diagnostic_at!(
@@ -466,6 +470,58 @@ impl Parser {
 }
 
 impl Parser {
+    /// Where the text after function `d`'s parameters starts: its result or its `{`.  Found from
+    /// where its definition says it was declared, so a function whose file was placed from its
+    /// header has one too.
+    fn text_after_parameters(&mut self, d: u32) -> Option<Position> {
+        let declared = *self.data.def(d).position();
+        let written = self.data.def(d).original_name().clone();
+        let mark = self.lexer.diagnostics().mark();
+        let mut found = None;
+        for line in (1..=declared.line).rev() {
+            let start = Position {
+                line,
+                pos: 1,
+                ..declared
+            };
+            if !self.lexer.resume_at(start) {
+                self.lexer.switch(declared.file.as_str());
+                if !self.lexer.resume_at(start) {
+                    break;
+                }
+            }
+            if !self.at_function(&written) {
+                continue;
+            }
+            let mut depth = 0;
+            while self.lexer.peek().has != LexItem::None {
+                let closes = self.lexer.peek_token(")");
+                if self.lexer.peek_token("(") {
+                    depth += 1;
+                } else if closes {
+                    depth -= 1;
+                }
+                self.lexer.cont();
+                if closes && depth == 0 {
+                    break;
+                }
+            }
+            if *self.lexer.pos() == declared {
+                found = Some(*self.lexer.peek_pos());
+                break;
+            }
+        }
+        self.lexer.rewind_diagnostics(mark);
+        found
+    }
+
+    /// Does the declaration of a function called `name` start here?  Its `fn` may stand on the
+    /// line before its name.
+    fn at_function(&mut self, name: &str) -> bool {
+        let _ = self.lexer.has_token("pub");
+        self.lexer.has_token("fn") && self.lexer.has_identifier().as_deref() == Some(name)
+    }
+
     /// A definition that names type `tp`, for a type variable to stand for.
     fn type_named(&mut self, tp: &Type) -> u32 {
         if let Type::Reference(d, _) | Type::Enum(d, _, _) = tp {
@@ -479,6 +535,23 @@ impl Parser {
         self.data.definitions[d as usize].returned = tp.without_deps();
         self.data.source = outer;
         d
+    }
+
+    /// A version, its lambdas and their closures are declared by the file whose call asked for
+    /// them, as those of a generic's instance are: the function's own file is built without them.
+    fn give_to_the_caller(&mut self, start: u32, home: u16) {
+        for d in start..self.data.definitions() {
+            let def = &mut self.data.definitions[d as usize];
+            if !def.made {
+                continue;
+            }
+            if def.label().starts_with("n___lambda_") {
+                def.synthetic = Some("lambda_instance");
+            } else if def.label().starts_with("__closure_") {
+                def.synthetic = Some("closure_instance");
+            }
+            self.data.declare_in(d, home);
+        }
     }
 
     /// The storage of the records declared from `start` on: the closures of a version.
@@ -506,11 +579,6 @@ impl Parser {
         };
         self.version_read
     }
-}
-
-/// Is this a parameter the function may write the caller's collection through?
-fn written_through(a: &Attribute) -> bool {
-    is_collection(&a.typedef) && !a.value_const
 }
 
 fn is_collection(tp: &Type) -> bool {
