@@ -275,6 +275,11 @@ Guard: `L-CapOwn/3401-a-chain-of-closures-a-loop-makes-is-kept-whole.loft`.
 only ever names one function, or closures of one lambda (`w = wrap; a = w(f)`, `w = mk(10)`), as a call through a function value (`wrapper_chains.rs`): what it
 makes is then unknown, and the pass releases `f`.
 
+**`LOFT_NO_READ_BESIDE_WRAPPER=1`** (`@FR-L-CapOwn`, before the scope pass, BOTH backends) reads a value the pass captured
+by its own name after a call wrapped the closure (`src/scopes/read_beside_wrapper.rs`): the frame then keeps the store, and
+the next pass releases it under the kept closure.
+Guard: `L-CapOwn/3481-a-value-read-after-a-wrapped-closure-took-it-stays-with-the-closure.loft`.
+
 **`LOFT_NO_CAPTURE_HANDED_ON=1`** (`@FR-L-CapOwn`, `@C180`, BOTH backends) reads no parameter that a function hands on to
 the call it answers (`fn nest(f) { wrap(f) }`, `src/capture_takeover.rs`): the caller then releases `f`.
 
