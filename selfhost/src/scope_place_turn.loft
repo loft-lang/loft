@@ -19,6 +19,7 @@ use binds;
 use scope_args;
 use scope_fn;
 use scope_held_places;
+use scope_link_keep;
 use scope_scan;
 
 // What goes ahead of a value: `link` is the type of the place a `-> &T` call answers, null where
@@ -91,7 +92,8 @@ fn link_answer_type(b: ir::Bundle, v: ir::Node) -> ir::TypeT? {
 }
 
 // port: moves_a_list — may `v` move the elements of a list the program names?  A record copied into a
-// buffer the compiler made, as a literal's member is, moves none.
+// buffer the compiler made, as a literal's member is, moves none.  A callee may move one through a
+// name of its own (`ds = &e.ds; ds += [x]`), which `disturbs` does not say.
 fn moves_a_list(b: ir::Bundle, v: ir::Node, f: ir::Function, disturbs: vector<boolean>) -> boolean {
   into_a_buffer = false;
   match v {
@@ -108,6 +110,15 @@ fn moves_a_list(b: ir::Bundle, v: ir::Node, f: ir::Function, disturbs: vector<bo
   }
   if !into_a_buffer && scope_held_places::moves_a_list_here(b, v, disturbs) {
     return true;
+  }
+  match v {
+    NdCall { def_nr: d, args } => for a in args {
+      seen: vector<text> = [];
+      if scope_link_keep::moves_through_a_name(b, d, a#index, seen) {
+        return true;
+      }
+    },
+    _ => {}
   }
   for c in scope_fn::children(v) {
     if moves_a_list(b, c, f, disturbs) {

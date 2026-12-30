@@ -14,7 +14,8 @@
 //! none.  `LOFT_NO_RECORD_PLACE_TURN=1` leaves the order the write was built in.
 
 use super::args::{
-    held_bind_at, held_element, lift_indices, may_move_here, receiver_type, runs_a_call,
+    held_bind_at, held_element, lift_indices, may_move_here, moves_an_argument, receiver_type,
+    runs_a_call,
 };
 use super::{DisturbedParams, Scopes};
 use crate::data::{Block, Data, Type, Value, v_set};
@@ -84,7 +85,8 @@ fn link_answer_type(v: &Value, data: &Data) -> Option<Type> {
 }
 
 /// May `v` move the elements of a list the program names?  A record copied into a buffer the
-/// compiler made, as a literal's member is, moves none.
+/// compiler made, as a literal's member is, moves none.  A callee may move one through a name of its
+/// own (`ds = &e.ds; ds += [x]`), which the disturbance summary does not say.
 fn moves_a_list(
     v: &Value,
     function: &Function,
@@ -103,6 +105,7 @@ fn moves_a_list(
             return !function.tp(*b).depend().is_empty();
         }
         may_move_here(n, data, disturbed)
+            || matches!(n, Value::Call(d, args) if moves_an_argument(*d, args, data))
     })
 }
 

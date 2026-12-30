@@ -807,7 +807,7 @@ fn callee_move(
 
 /// Does a call of `d` move a list below one of `args` through a name of its own
 /// ([`moves_through_a_name`])?  A callee that writes a scalar or a text of the record moves none.
-fn moves_an_argument(d: u32, args: &[Value], data: &Data) -> bool {
+pub(super) fn moves_an_argument(d: u32, args: &[Value], data: &Data) -> bool {
     args.iter().enumerate().any(|(i, a)| {
         u16::try_from(i).is_ok_and(|i| {
             call_arg_at(a, data).is_some()
