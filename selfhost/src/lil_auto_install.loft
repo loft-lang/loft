@@ -12,6 +12,7 @@ use lil_install;
 use lil_registry_cache;
 use lil_release;
 use lil_version;
+use loft_version::LOFT_VERSION;
 
 fn is_set(name: text) -> boolean {
   (env_variable(name) ?? "-") != "-"

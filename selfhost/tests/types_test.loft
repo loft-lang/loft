@@ -6,7 +6,7 @@
 // writes for the same program, row by row.  The harness writes the C generator's rows beside
 // each kernel's image (`<kernel>.ctypes`, tests/selfhost.rs).  P6 does the same for the default
 // images `OpNewRecord` fills an element with (`<kernel>.cdflt`).
-use loft_ir;
+// @ARGS: --lib lib/loft_ir/src
 use load;
 use types;
 use ir;

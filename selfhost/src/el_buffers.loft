@@ -11,6 +11,7 @@
 // and the transitive rounds promote a caller's buffer onward when it is only handed down.
 // Every walk's fallback is a decline; a shape the port cannot judge yet is refused by name.
 use ir;
+use ir_wrapper;
 use lazy_facts;
 use el_tret;
 use type_hooks;
@@ -651,67 +652,7 @@ fn scalar_accessor(nm: text) -> boolean {
 // parameters (`len(v)` is `OpLengthVector(v)`), its first operand the first parameter and no
 // other operand naming it — the op, or -1.
 fn one_op_wrapper(e: el::El, d: integer) -> integer {
-  def = el::def(e, d);
-  if def.rust != "" || def.source != 0 || el_ir::is_null(def.code[0] ?? ir::NdNull) {
-    return -1;
-  }
-  for a in def.attributes {
-    if a.hidden || el_types::base(a.typedef[0] ?? ir::TyVoid) is TyText {
-      return -1;
-    }
-  }
-  if el_types::base(def.returned[0] ?? ir::TyVoid) is TyText {
-    return -1;
-  }
-  stmt = ir::NdNull;
-  count = 0;
-  match el_ir::unspan(def.code[0] ?? ir::NdNull) {
-    NdBlock { block } => {
-      for op in block[0].operators {
-        if !(el_ir::unspan(op) is NdLine) {
-          stmt = op;
-          count += 1;
-        }
-      }
-    },
-    _ => {}
-  }
-  if count != 1 {
-    return -1;
-  }
-  // The one statement, through a `return` it may be wrapped in.
-  body = match el_ir::unspan(stmt) {
-    NdReturn { inner } => el_ir::unspan(inner),
-    other: _ => other
-  };
-  match body {
-    NdCall { def_nr, args } => {
-      cd = el::def(e, def_nr);
-      if !el_ir::is_null(cd.code[0] ?? ir::NdNull) || cd.rust == "" {
-        return -1;
-      }
-      for a in args {
-        match el_ir::unspan(a) {
-          NdVar { n: p } => {
-            if p >= len(def.attributes) || (p == 0 && a#index > 0) {
-              return -1;
-            }
-            if a#index == 0 && p != 0 {
-              return -1;
-            }
-          },
-          NdInt { n: _ } => {
-            if a#index == 0 {
-              return -1;
-            }
-          },
-          _ => { return -1; }
-        }
-      }
-      def_nr
-    },
-    _ => -1
-  }
+  ir_wrapper::first_arg_wrapper(e.b, d)
 }
 
 // A loft-bodied callee takes a tracked vector by value at parameter `i` when its answer cannot
