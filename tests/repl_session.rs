@@ -2553,9 +2553,24 @@ fn a_name_at_a_stop_is_the_stopped_functions() {
 #[test]
 fn a_session_declares_the_names_a_program_may_declare() {
     for (declare, make, read, want) in [
-        ("struct Other { z: integer }", "o = Other { z: 3 }", "o.z", "3"),
-        ("struct NotFound { z: integer }", "o = NotFound { z: 4 }", "o.z", "4"),
-        ("struct File { z: integer }", "o = File { z: 5 }", "o.z", "5"),
+        (
+            "struct Other { z: integer }",
+            "o = Other { z: 3 }",
+            "o.z",
+            "3",
+        ),
+        (
+            "struct NotFound { z: integer }",
+            "o = NotFound { z: 4 }",
+            "o.z",
+            "4",
+        ),
+        (
+            "struct File { z: integer }",
+            "o = File { z: 5 }",
+            "o.z",
+            "5",
+        ),
         ("enum Format { Aa, Bb }", "o = Format.Bb", "o", "Bb"),
         ("enum Other { Aa, Bb }", "o = Other.Bb", "o", "Bb"),
         ("type Format = integer;", "o: Format = 6", "o", "6"),

@@ -1229,6 +1229,22 @@ each member was stored before the next was read, in a field, a list element and 
 where a link, a call or a closure read the place.  The right side is evaluated whole first now
 (loft#3530).
 
+**An enum value in a stored tuple can be made absent.**  With `t: (Shape?, integer)` as a field,
+`b.t = (null, 7)` and `b.t.0 = null` left the shape that stood there, and so did any other value that was
+absent; in a loop, `(v[i], i)` with an absent element gave the shape of the round before.  The place holds
+`null` now (loft#3534).
+
+**The prompt takes the names a file takes.**  `struct Other { z: integer }` was refused at the prompt because
+the standard library has an enum variant of that name, while a file accepts it.  Your own names go first now,
+as in a file (loft#3516).
+
+**A mistake at the prompt changes nothing.**  A declaration that was refused still left its marks: a method
+with a typo could not be written again, and a second `struct` of the same name gave the first one its fields.
+What was declared before stays as it was now, and you can correct the mistake (loft#3543).
+
+**The prompt answers a method of a library's record.**  `b.big()` printed nothing where `b` is a library's
+record with a private field.  It prints the answer now (loft#3544).
+
 **A slice that nothing reads is warned about.**  `e.v[0..1];` as a statement of its own stopped the compiler.
 It now runs, and gives the warning that other unused values give (loft#3477).
 
