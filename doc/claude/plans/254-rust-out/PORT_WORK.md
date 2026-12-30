@@ -68,7 +68,9 @@ group by itself as soon as it passes: a small offer is joined the same evening.
   moves elements), and the early return of a generic's list.  Merge `origin/tuxedo-merger` before you go on.  Another
   hand had written the same step, unknown to either: push your branch at each step that compiles, also when it is not
   finished, so that others see what you are at.
-- **The ordinary programs**: all of them are reached, about four in a thousand are wrong, and those have an owner.  Leave them.
+- **The ordinary programs**: all of them are reached, about four in a thousand are wrong, and those have an owner.  One is yours, in the ground of your last cut, and holds the pull
+  request: `F-Ret/a-list-that-may-be-absent-is-answered-from-inside-a-block`, refused with "a function returning a
+  nullable vector from this tail: return".  Run it on the joined line first; it may be right by now.
 - **Yours, the tests that take too long** in the last run: `host_call_test` (811 s), `slot_matrix_test` (687 s),
   `run_test` (584 s), `called_test`, `base_names_test`, `places_test`, `free_order_test` and `store_records_test` (past
   their limit), and in the next group `lower_test`, `registry_cmd_test`, `loft_ir_test`, `bash_test` and `compat_test`
