@@ -13,6 +13,7 @@ use super::{Hold, Life, Walk};
 use crate::data::{Data, Definition, Type, Value};
 use crate::fxhash::FxHashSet as HashSet;
 use crate::use_analysis::collect_yielded;
+use crate::variables::Function;
 
 /// The function values of one body: what each can hold, and what the closures it was given
 /// captured.
@@ -20,6 +21,31 @@ use crate::use_analysis::collect_yielded;
 pub(super) struct FnValues {
     targets: crate::fxhash::FxHashMap<u16, u32>,
     captures: crate::fxhash::FxHashMap<u16, Vec<u16>>,
+}
+
+/// The buffer the call `value` delivers its own answer in.
+pub(super) fn delivered_in(data: &Data, function: &Function, value: &Value) -> Option<u16> {
+    let Value::Call(d, args) = value.unspan() else {
+        return None;
+    };
+    let slot = data.def(*d).hidden_return_buffer_attr()?;
+    match args.get(slot)?.unspan() {
+        Value::Var(w) if function.label(*w).starts_with("__ref") => Some(*w),
+        _ => None,
+    }
+}
+
+/// Every local of `def` a call delivers its answer in.
+pub(super) fn own_buffers(data: &Data, def: &Definition) -> HashSet<u16> {
+    let mut out = HashSet::default();
+    def.code().walk(&mut |n| {
+        if let Some(w) = delivered_in(data, &def.variables, n)
+            && !def.variables.is_argument(w)
+        {
+            out.insert(w);
+        }
+    });
+    out
 }
 
 /// The variables of the hidden parameters that are work buffers.
@@ -113,14 +139,18 @@ impl Walk<'_> {
         collect_yielded(value, &mut yielded);
         for one in yielded {
             for v in self.answers(one) {
+                let own = self.function_value_own(&v);
+                if !self.keep_own(buffer, &Life::Caller(buffer), &v, own, line) {
+                    continue;
+                }
                 let mut holds = self.function_value_holds(&v);
                 for a in self.answered_args(&v) {
                     if let Some(s) = self.source(a) {
-                        holds.extend(self.leaving_with(s));
+                        holds.extend(self.leaving_with(s, buffer));
                     }
                 }
                 if let Some(s) = self.source(&v) {
-                    holds.extend(self.leaving_with(s));
+                    holds.extend(self.leaving_with(s, buffer));
                 }
                 for hold in &mut holds {
                     hold.at = None;
@@ -132,21 +162,24 @@ impl Walk<'_> {
 
     /// The references a local `s` takes out of the function.  A parameter's are its caller's, who
     /// reads them off the dependencies of the answer; and a record that lies in what leaves
-    /// (`t.first = t.items[0]`, `t` answered), or is kept in its store, goes with it.
-    fn leaving_with(&self, s: u16) -> Vec<Hold> {
+    /// (`t.first = t.items[0]`, `t` answered), or is kept in its store, goes with it: the
+    /// answer then holds a reference into itself, which the caller is told.
+    fn leaving_with(&mut self, s: u16, buffer: u16) -> Vec<Hold> {
         let Ok(vars) = self.chain(s) else {
             return Vec::new();
         };
-        self.holds_of(s)
+        let inside = |v: u16| {
+            self.chain(v)
+                .is_ok_and(|home| home.iter().any(|o| vars.contains(o)))
+        };
+        let (within, out): (Vec<Hold>, Vec<Hold>) = self
+            .holds_of(s)
             .into_iter()
-            .filter(|h| {
-                let inside = |v: u16| {
-                    self.chain(v)
-                        .is_ok_and(|home| home.iter().any(|o| vars.contains(o)))
-                };
-                !inside(h.home) && !h.kept_in.is_some_and(inside)
-            })
-            .collect()
+            .partition(|h| inside(h.home) || h.kept_in.is_some_and(inside));
+        for h in within {
+            self.holds_itself(buffer, &h.field, h.root && h.home == s);
+        }
+        out
     }
 
     /// The function values of this body, read once.
@@ -254,7 +287,7 @@ impl Walk<'_> {
         };
         let mut out = Vec::new();
         for link in self.pairs.get(&d).into_iter().flatten() {
-            if usize::from(link.holder) != slot {
+            if usize::from(link.holder) != slot || link.home == link.holder {
                 continue;
             }
             let Some(a) = args.get(usize::from(link.home)) else {
@@ -272,6 +305,113 @@ impl Walk<'_> {
             }
         }
         out
+    }
+
+    /// The references the answer of a call through a function value holds to records in itself,
+    /// `value` as for [`Self::function_value_holds`]: the fields.
+    pub(super) fn function_value_own(&self, value: &Value) -> Vec<String> {
+        function_value_call(value, self.data)
+            .map_or_else(Vec::new, |(f, _)| self.own_of(&Value::Var(f)))
+    }
+
+    /// [`Self::function_value_own`] of the function value `f`; one nobody can name may answer
+    /// a reference into its answer wherever the type has one.
+    fn own_of(&self, f: &Value) -> Vec<String> {
+        let Value::Var(v) = f.unspan() else {
+            return Vec::new();
+        };
+        let Some(d) = self.target_of(*v) else {
+            let Type::Function(_, answer, ..) = self.function.tp(*v).peel_link().base() else {
+                return Vec::new();
+            };
+            return reference_targets(self.data, answer)
+                .into_iter()
+                .take(1)
+                .map(|(field, _)| field)
+                .collect();
+        };
+        let Some(slot) = self.data.def(d).hidden_return_buffer_attr() else {
+            return Vec::new();
+        };
+        self.pairs
+            .get(&d)
+            .into_iter()
+            .flatten()
+            .filter(|p| usize::from(p.holder) == slot && p.home == p.holder)
+            .map(|p| p.field.clone())
+            .collect()
+    }
+
+    /// The function `value` is handed to a callee that answers what it answers, and copies it:
+    /// a reference that answer holds into itself would name the original.  Refused here, where
+    /// the function is known; a parameter's is judged by the caller.
+    pub(super) fn handed_own(&mut self, h: u16, lasts: &Life, value: &Value, line: u32) -> bool {
+        for one in arms(value) {
+            let is_param = matches!(one.unspan(), Value::Var(v) if self.function.is_argument(*v));
+            if !is_param && let Some(field) = self.own_of(one).first() {
+                let msg = self.ends_here(h, field, lasts);
+                self.refuse(line, msg);
+                return false;
+            }
+        }
+        true
+    }
+
+    /// `h` takes `value`, an answer (or a part of one) that holds the references `own` into
+    /// itself.  The answer lies in a temporary of the call: a variable takes the whole of it
+    /// over, while a part, and an answer copied on to the caller, name a record that ends
+    /// with this block.  Answers whether `h` may keep it.
+    pub(super) fn keep_own(
+        &mut self,
+        h: u16,
+        lasts: &Life,
+        value: &Value,
+        own: Vec<String>,
+        line: u32,
+    ) -> bool {
+        let whole = matches!(value.unspan(), Value::CallRef(..));
+        let by_param = function_value_call(value, self.data)
+            .is_some_and(|(f, _)| self.function.is_argument(f));
+        for field in own {
+            if let Life::Caller(_) = lasts {
+                // The caller names the function: `handed_own`.
+                if by_param {
+                    continue;
+                }
+                let msg = self.ends_here(h, &field, lasts);
+                self.refuse(line, msg);
+                return false;
+            }
+            let Some(mut hold) = self.hold_for(h, field) else {
+                continue;
+            };
+            hold.root = true;
+            if !whole && Self::outlives(lasts, &self.path) {
+                let msg = self.ends_here(h, &hold.field, lasts);
+                self.refuse(line, msg);
+                return false;
+            }
+            hold.home_path.push(u32::MAX);
+            self.remember(h, &[hold]);
+        }
+        true
+    }
+
+    /// The refusal of a reference into a temporary that ends with the block walked now.
+    fn ends_here(&self, h: u16, field: &str, lasts: &Life) -> String {
+        let hold = Hold {
+            home: h,
+            home_path: self.path.clone(),
+            param: None,
+            field: field.to_string(),
+            root: true,
+            at: None,
+            target: u16::MAX,
+            evacuated_from: None,
+            kept_in: None,
+            carried: false,
+        };
+        self.message(h, &hold, lasts, "", false)
     }
 
     /// What a function nobody can name may keep of argument `a`: a reference to its record where

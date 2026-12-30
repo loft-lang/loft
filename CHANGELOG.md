@@ -46,6 +46,14 @@ the field the record type itself, `doc: Doc`, which holds a copy. A call through
 function is judged by what such a function could keep; call the function by its name where that is too strict
 (loft#3491).
 
+**A copy of a part of what a function hands back is checked too.** Where the answer itself holds the record its
+`reference<T>` names, as `Bag { h: Held { doc: Doc { n: 1 } } }` does, `keep = made(i).h` in a loop kept a
+reference into a value that the next pass replaced, and `keep.doc` read another record or none. The same went for
+`first = b.h` with `b` given another value afterwards, and for a function that puts another function's answer in a
+record of its own. These are refused now. Keep the whole answer (`b = made(i)`), or give the field the record type
+itself, `doc: Doc`. A loop that keeps a whole answer of an earlier pass, which read a wrong record as well, now
+reads the right one (loft#3498).
+
 **Every `match` needs an arm for every value, or a catch-all.**  An enum's always did; now a number, a
 character, a text, a boolean and a tuple do too.  Before, a value that no arm named made the match answer
 `null`, with only advice.  `match n { 1 => 10, 2 => 20 }` is refused: *"match on integer is not exhaustive —
