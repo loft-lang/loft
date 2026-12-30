@@ -79,6 +79,7 @@ pub(crate) mod args;
 mod arm_binds;
 mod arm_bodies;
 mod arm_lift;
+mod arm_takes;
 mod backings;
 mod branches;
 mod buffer_detach;
@@ -381,6 +382,9 @@ struct Scopes<'s> {
     /// native guards with its `_rb_w_` witness fires unguarded on the interpreter), so the
     /// caller's next turn reads a recycled store.  Reuse for this callee shape is @PLN164 B1b.
     minted_pairs: HashSet<u16>,
+    /// The locals whose store an arm hands to the return ([`arm_takes`]): no release of the body
+    /// asks one of these which buffer it was built in, so that buffer stays out of the pool.
+    handed_out: HashSet<u16>,
     /// loft#1317 — the `__ref_N` an inline record LITERAL minted, mapped to the local it was
     /// then aliased into.  Separate from [`Scopes::paired_witness`] because the free it
     /// governs is conditional on a fact only `get_free_vars` holds: whether that local is

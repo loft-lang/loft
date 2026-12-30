@@ -111,6 +111,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     literal_buffer: [],
     witness_buffer: [],
     minted_pairs: [],
+    handed_out: [],
     lift_join_witness: [],
     lift_decl_depth: [],
     lift_extra_witnesses: [],
@@ -588,11 +589,12 @@ pub fn hidden_return_buffer_var(b: ir::Bundle, d_nr: integer, f: ir::Function) -
   if v == own::MAX { -1 } else { v }
 }
 
-// Is `buf` a local the program named, renamed onto the return buffer, whose type runs a hook at
-// its release and which some path has not built where the body leaves with another answer or
+// Is `buf` a local the program named, or the temp a `??` binds its value to, renamed onto the
+// return buffer, whose type runs a hook at its release and which some path has not built where the body leaves with another answer or
 // builds it (loft#2976)?  `LOFT_NO_UNBUILT_LOCAL_NULL=1` answers no.
 fn starts_unbuilt(b: ir::Bundle, f: ir::Function, buf: integer, code: ir::Node) -> boolean {
-  if scope_fn::fn_label(f, buf) != "" || env_variable("LOFT_NO_UNBUILT_LOCAL_NULL") != null {
+  label = scope_fn::fn_label(f, buf);
+  if (label != "" && !label.starts_with("__ncc_")) || env_variable("LOFT_NO_UNBUILT_LOCAL_NULL") != null {
     return false;
   }
   cascade = match scope_fn::base(scope_fn::tp(f, buf)) {
