@@ -9,7 +9,7 @@
 //! bodies, when every signature is final; a version's own calls ask for theirs in turn.
 
 use super::{Argument, Function, Parser, Type, Value};
-use crate::data::{Data, DefType, Deps, STD_SOURCE};
+use crate::data::{Attribute, Data, DefType, Deps, STD_SOURCE};
 use crate::diagnostics::{Level, diagnostic_format};
 use crate::lexer::Position;
 
@@ -69,7 +69,7 @@ impl Parser {
         let def = self.data.def(d);
         matches!(def.def_type, DefType::Function)
             && matches!(def.code, Value::Block(_))
-            && def.attributes().iter().any(|a| is_collection(&a.typedef))
+            && def.attributes().iter().any(written_through)
     }
 
     /// The versions the calls in function `c` ask for that are new, each call pointed at its own.
@@ -77,11 +77,19 @@ impl Parser {
         let mut code = std::mem::replace(&mut self.data.definitions[c as usize].code, Value::Null);
         let mut handed = Vec::new();
         code.walk(&mut |n| {
+            if let Value::CallRef(f, args) = n {
+                let vars = &self.data.def(c).variables;
+                for (_, v) in self.links_of_callref(vars, *f, args) {
+                    if !handed.contains(&v) {
+                        handed.push(v);
+                    }
+                }
+            }
             if let Value::Call(d, args) = n
                 && self.takes_member(*d)
             {
                 for (a, arg) in self.data.def(*d).attributes().iter().zip(args) {
-                    if is_collection(&a.typedef)
+                    if written_through(a)
                         && let Some(v) = self.link_handed(arg)
                         && !handed.contains(&v)
                     {
@@ -112,11 +120,30 @@ impl Parser {
             self.context = outer;
             if !links.is_empty() {
                 let at = *self.data.def(c).position();
+                let outer = std::mem::replace(&mut self.context, c);
                 self.point_at_versions(&mut code, &links, at, &mut made);
+                self.context = outer;
             }
         }
         self.data.definitions[c as usize].code = code;
         made
+    }
+
+    /// The links a call through function variable `f` hands to its `&` collection parameters, each
+    /// with the parameter's place.
+    fn links_of_callref(&self, vars: &Function, f: u16, args: &[Value]) -> Vec<(usize, u16)> {
+        let tp = vars.tp(f).peel_link();
+        let Type::Function(params, ..) = tp.base() else {
+            return Vec::new();
+        };
+        let read_only = tp.function_consts().map_or(0, |c| c.bits());
+        params
+            .iter()
+            .zip(args)
+            .enumerate()
+            .filter(|(i, (p, _))| is_collection(p) && (*i >= 32 || read_only & (1 << *i) == 0))
+            .filter_map(|(i, (_, arg))| Some((i, self.link_handed(arg)?)))
+            .collect()
     }
 
     /// The link an argument hands over: `OpCreateStack(link)`.
@@ -201,6 +228,26 @@ impl Parser {
             return;
         }
         n.for_each_child_mut(&mut |c| self.point_at_versions(c, links, at, made));
+        if let Value::CallRef(f, args) = n {
+            let vars = &self.data.def(self.context).variables;
+            let refused = self
+                .links_of_callref(vars, *f, args)
+                .into_iter()
+                .find_map(|(_, v)| links.iter().find(|l| l.link == v));
+            if let Some(l) = refused {
+                let holder = self.data.def(l.handed.def).original_name();
+                let (name, field) = (vars.name(*f), &l.handed.field);
+                diagnostic_at!(
+                    self.lexer,
+                    &at,
+                    Level::Error,
+                    "`{field}` of `{holder}` keeps its records together with another collection, \
+                     and which function `{name}` holds is not known here, so what it writes would \
+                     miss that one — call the function by its name, or hand over the `{holder}`"
+                );
+            }
+            return;
+        }
         let Value::Call(d, args) = n else {
             return;
         };
@@ -214,7 +261,7 @@ impl Parser {
             .iter()
             .zip(args.iter())
             .enumerate()
-            .filter(|(_, (a, _))| is_collection(&a.typedef))
+            .filter(|(_, (a, _))| written_through(a))
             .filter_map(|(i, (_, arg))| {
                 let v = self.link_handed(arg)?;
                 let l = links.iter().find(|l| l.link == v)?;
@@ -251,11 +298,13 @@ impl Parser {
         made: &mut Vec<u32>,
     ) -> Option<u32> {
         use std::fmt::Write as _;
+        // An instance of a generic function is its template's text, in its template's file.
+        let written = self.instance_origins.get(&d).map_or(d, |(t, _)| *t);
         let def = self.data.def(d);
-        let source = def.source;
+        let source = self.data.def(written).source;
         // `@` occurs in no other key, and every name decoder cuts at it: the version is the
         // author's function in every message, trace and profile.
-        let mut name = format!("{}@of", def.original_name());
+        let mut name = format!("{}@of", self.data.def(written).original_name());
         if !def.name().starts_with("n_") {
             name += def.name();
         }
@@ -342,13 +391,21 @@ impl Parser {
         handed: &[Handed],
         call: Position,
     ) -> Option<u32> {
-        let written = self.data.def(d).original_name().clone();
         let (template, bindings) = self
             .instance_origins
             .get(&d)
             .cloned()
             .unwrap_or((d, Vec::new()));
-        let from = *self.fn_rest_at.get(&template)?;
+        let written = self.data.def(template).original_name().clone();
+        let Some(&from) = self.fn_rest_at.get(&template) else {
+            diagnostic_at!(
+                self.lexer,
+                &call,
+                Level::Error,
+                "`{written}` cannot be handed this collection: its text is not at hand"
+            );
+            return None;
+        };
         let type_vars: Vec<(String, u32)> = bindings
             .iter()
             .map(|(var, tp)| {
@@ -449,6 +506,11 @@ impl Parser {
         };
         self.version_read
     }
+}
+
+/// Is this a parameter the function may write the caller's collection through?
+fn written_through(a: &Attribute) -> bool {
+    is_collection(&a.typedef) && !a.value_const
 }
 
 fn is_collection(tp: &Type) -> bool {
