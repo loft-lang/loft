@@ -867,21 +867,13 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // (So is an `if` or a `match` whose every arm is such a call: the first arm's buffer is renamed
   // (`Rename`), the others keep their own (`SkipJoinArm`).)
   boxed_call_arms = btd >= 0 && btail_syn >= 0 && (e.p.nodes[btail_syn] is SIf || e.p.nodes[btail_syn] is SMatch) && arms_call_for(e, btail_syn, btd);
-  // (And a local that holds such a record, `r = mk(4); r`: a record local's delivery, the buffer
-  // renamed onto it or its view copied.)
-  boxed_named_tail = btd >= 0 && btail_syn >= 0 && match e.p.nodes[btail_syn] {
-    SName { name: bln, member: blm } => {
-      blv = if blm == "" { el_vars::var(vars, bln) } else { -1 };
-      blv >= 0 && !vars.vars[blv].argument && match el_vars::tp(vars, blv) { TyReference { n: blr } => blr == btd, _ => false }
-    },
-    _ => false
-  };
-  // (And so is a local that holds such a record, a `match` or an `if` over calls bound to it: the
-  // buffer is renamed onto the local, which the second pass meets as that hidden parameter.)
-  boxed_local_tail = boxed_named_tail || (btd >= 0 && match body_tail(code) {
+  // (And so is a local that holds such a record, `r = mk(4); r`, or one bound to a `match` or an
+  // `if` over calls: the buffer is renamed onto the local, which the second pass meets as that
+  // hidden parameter.)
+  boxed_local_tail = btd >= 0 && match body_tail(code) {
     NdVar { n: blv } => (!vars.vars[blv].argument || hidden_param(e, vars, blv)) && el_ex_tuple::record_tuple_def(e, el_vars::tp(vars, blv)) == btd,
     _ => false
-  });
+  };
   if boxed_call_tail || boxed_call_arms || boxed_local_tail {
     btd = -1;
   }

@@ -692,10 +692,8 @@ fn write_through_places(data: &mut Data, d: u32, found: &CaptureKeeps) -> Plan {
         }
         let own = Type::Reference(cell, crate::data::Deps::none());
         let spare = vars.add_temp_var(&format!("{KEEP}{}", vars.count()), &own);
-        let mut viewed = own.depending(spare);
-        for x in deps {
-            viewed = viewed.depending(x);
-        }
+        deps.insert(0, spare);
+        let viewed = own.with_deps(&crate::data::Deps::frame(deps));
         let place = vars.add_temp_var(&format!("{PLACE}{}", vars.count()), &viewed);
         vars.set_skip_free(place);
         plan.nulls.push(spare);
