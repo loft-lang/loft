@@ -97,6 +97,7 @@ selfhost_files! {
     the_selfhost_build_plan_tests_pass => "build_plan_test.loft",
     the_selfhost_debug_tests_pass => "debug_test.loft",
     the_selfhost_profile_tests_pass => "profile_test.loft",
+    the_selfhost_profile_inproc_tests_pass => "profile_inproc_test.loft",
     the_selfhost_width64_tests_pass => "width64_test.loft",
     the_selfhost_esp_tests_pass => "esp_test.loft",
     the_selfhost_android_tests_pass => "android_test.loft",

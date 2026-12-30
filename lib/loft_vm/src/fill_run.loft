@@ -13,8 +13,6 @@ use fill;
 use crt;
 use natives;
 use native_names;
-use binds;
-use own;
 use gen_facts;
 
 // The number of the definition named `name` in the program image `b`; -1 for none.
@@ -483,7 +481,7 @@ pub fn install_overrides(b: ir::Bundle, s: state::State) {
     for a in odef.attributes {
       atp = a.typedef[0] ?? ir::TyVoid;
       if !a.hidden {
-        plain_enum = match binds::base(atp) { TyEnum { is_ref: er } => !er, _ => false };
+        plain_enum = match gen_facts::peel(atp) { TyEnum { is_ref: er } => !er, _ => false };
         // `@FR-F-Spec` — a nested value has no hole of its own: the empty spec (3) and, for a
         // `to_text(self, spec, width)`, width 0 (5).
         // `@FR-F-Spec` — a nested value has no hole of its own: the empty spec, and width 0 for a three-parameter form.
@@ -706,7 +704,7 @@ pub fn prepare_def(b: ir::Bundle, img: ir::RunImage, s: state::State, d: integer
   io: vector<integer> = [state::NULL_STORE, 0, 0];
   next_tb = 0;
   for a in def!.attributes {
-    t = binds::base(a.typedef[0] ?? ir::TyVoid);
+    t = gen_facts::peel(a.typedef[0] ?? ir::TyVoid);
     if !a.hidden {
       if t is TyVector {
         crt::arguments_into(io);
@@ -751,7 +749,7 @@ pub fn release_halted_frames(b: ir::Bundle, s: state::State) {
       if v.argument || v.stack_pos == 65535 {
         continue;
       }
-      if binds::base(v.type_def[0] ?? ir::TyVoid) is TyText {
+      if gen_facts::peel(v.type_def[0] ?? ir::TyVoid) is TyText {
         crt::release_halted_text_slot(s.stk, fr.args_base + v.stack_pos);
       }
     }
@@ -761,9 +759,9 @@ pub fn release_halted_frames(b: ir::Bundle, s: state::State) {
 pub fn finish_def(b: ir::Bundle, s: state::State, d: integer, ef: DefEntryFrame) {
   def = b.data.definitions[d];
   if def != null && s.fault == "" {
-    ret_t = binds::base(def!.returned[0] ?? ir::TyVoid);
+    ret_t = gen_facts::peel(def!.returned[0] ?? ir::TyVoid);
     freed_ret = state::NULL_STORE;
-    if own::is_dbref(ret_t) && s.stack_pos >= ef.args_base + 16 {
+    if gen_facts::is_dbref(ret_t) && s.stack_pos >= ef.args_base + 16 {
       r = s.get_stack_dbref();
       if r.store_nr != state::NULL_STORE {
         freed_ret = r.store_nr;
