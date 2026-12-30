@@ -626,10 +626,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
       // `nrvo_collapse_defining_call`: the local's one defining call, a statement of the body,
       // is handed the buffer as its own (`v = make(n, v)`); any other call bind is refused.
       if bound_from_call(code, renamed) {
-        collapsed = el_ex_deliver_exit::collapse_defining_call(vars, bl, renamed);
-        if collapsed == null {
-          collapsed = el_ex_deliver_exit::fill_forwarder_binds(e, vars, bl, renamed);
-        }
+        collapsed = el_ex_deliver_exit::fill_from_calls(e, vars, bl, renamed);
         if collapsed == null {
           // A local renamed onto `__retbuf` that was re-pointed at a fresh `__vdb` store (e.g.
           // `v = a; v = v + [7]` in a plain function) is copied into `__retbuf` below, not refused.
@@ -728,10 +725,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
         return code;
       }
       if bound_from_call(code, vb0) {
-        fcoll0 = el_ex_deliver_exit::collapse_defining_call(vars, bl, vb0);
-        if fcoll0 == null {
-          fcoll0 = el_ex_deliver_exit::fill_forwarder_binds(e, vars, bl, vb0);
-        }
+        fcoll0 = el_ex_deliver_exit::fill_from_calls(e, vars, bl, vb0);
         if fcoll0 != null {
           bl = fcoll0!;
         }
@@ -758,10 +752,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     if al >= 0 && vars.vars[al]!.argument && hidden_param(e, vars, al) && atail is NdIf && arec >= 0 && !afresh {
       all_self = all_arms_var(atail, al);
       if bound_from_call(code, al) {
-        acoll = el_ex_deliver_exit::collapse_defining_call(vars, abl, al);
-        if acoll == null {
-          acoll = el_ex_deliver_exit::fill_forwarder_binds(e, vars, abl, al);
-        }
+        acoll = el_ex_deliver_exit::fill_from_calls(e, vars, abl, al);
         if acoll == null {
           el::refuse(e, "a vector local that takes the return buffer, bound from a call");
           return code;
@@ -802,10 +793,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
     ropt = result is TyOptional;
     if vb >= 0 && rb >= 0 && rrec >= 0 && built_arm(e, vars, rtail) && deliverable_arms(e, vars, rtail) && (!ropt || rtail is NdIf) {
       if bound_from_call(code, vb) {
-        rcoll = el_ex_deliver_exit::collapse_defining_call(vars, rbl, vb);
-        if rcoll == null {
-          rcoll = el_ex_deliver_exit::fill_forwarder_binds(e, vars, rbl, vb);
-        }
+        rcoll = el_ex_deliver_exit::fill_from_calls(e, vars, rbl, vb);
         if rcoll == null {
           el::refuse(e, "a vector local that takes the return buffer, bound from a call");
           return code;
@@ -1500,7 +1488,7 @@ pub fn vector_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: inte
   }
   // `classify_vector_delivery`'s `AsIs`: a tail call whose answer is a store of the callee's
   // own — a native's, or a function's that forwards one (`callee_forwards_foreign_store`) — is
-  // returned as it stands; the buffer goes unused.
+  // returned as it stands; the buffer goes unused (loft#3360).
   tcd = match tail { NdCall { def_nr: tdn } => tdn, _ => -1 };
   if tcd >= 0 && el_ex_text_return::forwards_foreign_store(e, tcd, 0) {
     return code;

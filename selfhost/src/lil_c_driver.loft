@@ -591,9 +591,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   _ = crt::chmod_exec(tmp_exe);
   if lint_asked() != "" { eprint(run_res.stderr); }
   if env_on("LOFT_KEEP_NATIVE_C") { eprintln("loft: C source preserved at {c_path}"); }
-  if no_cache {
-    return BuiltBinary { ok: true, exe_path: tmp_exe, stderr: "", exit_code: 0, opens: opens };
-  }
+  // (Also where nothing kept is asked for: a build is found under this name, and a run leaves nothing beside it.)
   if lil_kept_file::keep(tmp_exe, cached, tmp_tag) {
     _ = delete(tmp_exe);
     lil_kept_file::bound(cdir, "native-c-", exe_ext, lil_kept_file::PROGRAMS, true, [cached.basename()]);

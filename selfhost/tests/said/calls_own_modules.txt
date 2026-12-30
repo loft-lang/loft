@@ -375,6 +375,17 @@ error: `surfaces` is this package's own module, bound by `use self::surfaces;` �
   |                                         ^
 
 error: aborting due to 1 previous error
+--- or
+error: `surfaces` is this package's own module, bound by `use self::surfaces;` — it has no `surfaces::` qualifier.
+  The short qualifier is ONE slot shared by every package in the graph, and staying out of it is what `use self::` is for — so it is withheld on purpose, not missing.
+  fix: drop the qualifier (`use self::surfaces;` already imports its names bare), or bind one with `use self::surfaces as <alias>;` and write `<alias>::`.
+  note: an alias DOES take the shared slot, so choose a name no other package would — `qpkg_surfaces` rather than `surfaces`.
+  --> qpkg/src/qpkg.loft:2:%%
+  |
+2 | pub fn n() -> integer { surfaces::count() }
+%%^
+
+error: aborting due to 1 previous error
 === a_library_that_is_not_there
 --- file qpkg/loft.toml
 [package]
@@ -499,6 +510,14 @@ error: Expected a value after `+`
   |                                  ^
 
 error: aborting due to 1 previous error
+--- or
+error: Expected a value after `+`
+  --> libs/vers/src/vers.loft:1:%%
+  |
+1 | pub fn known() -> integer { 1 + }
+%%^
+
+error: aborting due to 1 previous error
 --- file libs/vers/src/vers.loft
 fn number() -> integer; #c "sqlite3_x"
 pub fn known() -> boolean { true }
@@ -508,6 +527,14 @@ error: Expect the C signature after the symbol, e.g. #c "sqlite3_x" "int(void*)"
   |
 1 | fn number() -> integer; #c "sqlite3_x"
   |                                       ^
+
+error: aborting due to 1 previous error
+--- or
+error: Expect the C signature after the symbol, e.g. #c "sqlite3_x" "int(void*)" — the signature is required because nothing at runtime can check the binding
+  --> libs/vers/src/vers.loft:1:%%
+  |
+1 | fn number() -> integer; #c "sqlite3_x"
+%%^
 
 error: aborting due to 1 previous error
 === a_program_answers_the_same_after_its_folder_moved
@@ -534,3 +561,44 @@ fn main() { println("{vers::known()}"); }
 8
 --- loft 0 @three --interpret --no-warnings --lib libs p.loft
 8
+=== one_name_of_two_modules_called_bare
+--- file lib/dep/loft.toml
+[package]
+name = "dep"
+version = "0.1.0"
+[library]
+entry = "src/dep.loft"
+--- file lib/dep/src/catalogue.loft
+pub fn part_list() -> integer { 7 }
+--- file lib/dep/src/dep.loft
+pub use catalogue::*;
+--- file taker/loft.toml
+[package]
+name = "taker"
+version = "0.1.0"
+[library]
+entry = "src/taker.loft"
+[dependencies]
+dep = { path = "../lib/dep" }
+--- file taker/src/catalogue.loft
+pub fn part_list() -> integer { 99 }
+--- file taker/src/taker.loft
+use catalogue::*;
+use dep::*;
+fn main() { println("{part_list()}"); }
+--- loft 3 LOFT_OFFLINE=1 --interpret taker/src/taker.loft
+error: `part_list` is declared by more than one module here — dep::catalogue::part_list and taker::catalogue::part_list. A package's own module is scoped to it and has no bare qualifier, so nothing here picks between them: alias yours (`use self::catalogue as m;` then `m::part_list`), or import the other one by name so only one `part_list` is in scope
+  --> taker/src/taker.loft:3:35
+  |
+3 | fn main() { println("{part_list()}"); }
+  |                                   ^
+
+error: aborting due to 1 previous error
+--- or
+error: `part_list` is declared by more than one module here — dep::catalogue::part_list and taker::catalogue::part_list. A package's own module is scoped to it and has no bare qualifier, so nothing here picks between them: alias yours (`use self::catalogue as m;` then `m::part_list`), or import the other one by name so only one `part_list` is in scope
+  --> taker/src/taker.loft:3:%%
+  |
+3 | fn main() { println("{part_list()}"); }
+%%^
+
+error: aborting due to 1 previous error

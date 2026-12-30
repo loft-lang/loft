@@ -205,6 +205,8 @@ selfhost_files! {
     the_selfhost_release_forms_tests_pass => "release_forms_test.loft",
     the_selfhost_placed_forms_tests_pass => "placed_forms_test.loft",
     the_selfhost_store_exchange_tests_pass => "store_exchange_test.loft",
+    the_selfhost_counted_notices_tests_pass => "counted_notices_test.loft",
+    the_selfhost_scripts_every_way_tests_pass => "scripts_every_way_test.loft",
     the_selfhost_rule_places_tests_pass => "rule_places_test.loft",
     the_selfhost_fmt_layout_tests_pass => "fmt_layout_test.loft",
     the_selfhost_pipes_tests_pass => "pipes_test.loft",

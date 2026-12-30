@@ -1888,12 +1888,29 @@ impl Parser {
     }
 
     /// Does `Set(w, rhs)` bind the return buffer `buf` to a store the call MINTS?  Never a
-    /// projection (`OpGet…` answers a view into a store that already exists) and never a value
-    /// read out of the buffer itself, which clearing the buffer would empty before the adopt.
-    fn mints_into_buffer(data: &crate::data::Data, buf: u16, w: u16, rhs: &Value) -> bool {
-        w == buf
-            && Self::tail_forwards_own_store(rhs, data)
-            && !matches!(rhs.unspan(), Value::Call(d, _) if data.def(*d).name().starts_with("OpGet"))
+    /// projection (`OpGet…` answers a view into a store that already exists) and never a native's
+    /// value read out of the buffer itself, which clearing the buffer would empty before the adopt.
+    ///
+    /// A loft function mints it too where it forwards such a call, whatever buffer it is handed,
+    /// and where it takes no buffer, as an instance of a generic does (loft#3360).  The first pass
+    /// gave the local the buffer all the same where it could not see that: the callee is declared
+    /// below, or is a generic.
+    fn mints_into_buffer(&self, buf: u16, w: u16, rhs: &Value) -> bool {
+        if w != buf {
+            return false;
+        }
+        let Value::Call(d, _) = rhs.unspan() else {
+            return false;
+        };
+        let def = self.data.def(*d);
+        if self.data.loft_defined(*d) {
+            let handed = def.hidden_return_buffer_attr();
+            return matches!(def.returned().base(), Type::Vector(_, _))
+                && !def.returns_borrowed_view()
+                && (handed.is_none() || self.callee_forwards_foreign_store(*d));
+        }
+        Self::tail_forwards_own_store(rhs, &self.data)
+            && !def.name().starts_with("OpGet")
             && !rhs.reads_var(buf)
     }
 
@@ -1913,9 +1930,9 @@ impl Parser {
         let Type::Vector(elm, _) = self.vars.tp(buf_var).base().clone() else {
             return;
         };
-        let data = &self.data;
-        let fills = |w: u16, rhs: &Value| Self::mints_into_buffer(data, buf_var, w, rhs);
-        let bound = body.any_node(&mut |n| matches!(n, Value::Set(w, rhs) if fills(*w, rhs)));
+        let bound = body.any_node(
+            &mut |n| matches!(n, Value::Set(w, rhs) if self.mints_into_buffer(buf_var, *w, rhs)),
+        );
         if !bound {
             return;
         }
@@ -1927,11 +1944,9 @@ impl Parser {
             return;
         }
         let fill = self.fill_buffer_from(buf_var, fwd, &elm);
-        let data = &self.data;
-        let fills = |w: u16, rhs: &Value| Self::mints_into_buffer(data, buf_var, w, rhs);
         body.map_nodes(&mut |n| {
             if let Value::Set(w, rhs) = n
-                && fills(*w, rhs)
+                && self.mints_into_buffer(buf_var, *w, rhs)
             {
                 let call = std::mem::replace(rhs.as_mut(), Value::Null);
                 let mut ops = vec![crate::data::v_set(fwd, call)];

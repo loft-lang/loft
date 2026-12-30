@@ -271,6 +271,15 @@ fn try_legacy_modes(raw_args: vector<text>, handled: &boolean) -> integer {
 // This loft, as another program is told of it.
 fn own_tool() -> text { "{program_directory()}/loft{if crt::windows() { ".exe" } else { "" }}" }
 
+// A program that is edited while it runs asks its next instance of the source, the libraries and the driver named here
+// (`engine_host::rebuild_start`); what the caller already named stands.
+fn tell_its_source(file_name: text, lib_dirs: vector<text>) {
+  for told in ["LOFT_LIVE_SRC={lil_test_run::canonical_path(file_name)}", "LOFT_LIVE_LIBS={lib_dirs.join(":")}", "LOFT_LIVE_DRIVER={lil_per_file::self_exe_path()}"] {
+    at = told.find("=")!;
+    if (env_variable(told[0..at]) ?? "") == "" { crt::set_env(told[0..at], told[at + 1..size(told)]); }
+  }
+}
+
 #long "inherited"
 pub fn run_cli(raw_args: vector<text>) -> integer {
   crt::settle_pwd();
@@ -1142,6 +1151,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   }
 
   if !use_native {
+    tell_its_source(file_name, lib_dirs);
     return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, no_warnings, denied);
   }
 
@@ -1202,6 +1212,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
         eprintln("loft: {why}; running interpreted instead.");
       }
       // (This build told the program's warnings.)
+      tell_its_source(file_name, lib_dirs);
       return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, true, false);
     }
     if rc_emit != 0 {
@@ -1232,10 +1243,6 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   if has_dist_dir {
     return lil_c_driver::write_dist(built, file_name, dist_dir);
   }
-  // What a program that is edited while it runs asks its next instance of.
-  for told in ["LOFT_LIVE_SRC={lil_test_run::canonical_path(file_name)}", "LOFT_LIVE_LIBS={lib_dirs.join(":")}", "LOFT_LIVE_DRIVER={lil_per_file::self_exe_path()}"] {
-    at = told.find("=")!;
-    if (env_variable(told[0..at]) ?? "") == "" { crt::set_env(told[0..at], told[at + 1..size(told)]); }
-  }
+  tell_its_source(file_name, lib_dirs);
   lil_c_driver::execute_binary(built.exe_path, file_name, prog_cwd, user_args, timeout_secs)
 }

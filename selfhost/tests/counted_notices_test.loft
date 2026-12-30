@@ -1,0 +1,146 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — how often a notice is told: `view-written-back` where a record is written back onto itself (`@FR-B-View`,
+// `@FR-B-Disturb`), and `slow-reference-parameter` where a `&` buys nothing (`@FR-F-ParamRef`, `@FR-F-ParamNoAssign`).
+//
+// CHANNEL: how many times the code stands in what `loft --interpret` tells, of a program that has to run.
+// WITNESS: the cells that must stay quiet stand beside cells of the same shape that must be told once.
+// HOLDS: where the notice points and what it says are not asked; `calls_codes` holds how a code is written.
+// The programs that write back run under `LOFT_NO_COPY_RULE=1`: by the copy rule (`@FR-B-Copy`, @C181) the local
+// is a copy, the write restores what it held, and there is nothing to tell.
+// @falsified-by: hand, 2026-12-30: without the switch nothing is told and three tests fail; with the reference handed
+// to a plain parameter it is told, and `test_a_reference_handed_on_is_needed` fails.  `test_a_write_back_that…` and
+// `test_a_copy…` are the quiet side of the first.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use process;
+use said;
+
+const VIEW = "warning[view-written-back]";
+const SLOW = "slow-reference-parameter";
+
+const TYPES = `struct Lib {{ name: text }}
+struct A {{ lib: Lib, k: integer }}
+struct State {{ lib: Lib, other: Lib, a: A, depth: integer }}
+struct N {{ lib: Lib? }}
+fn mk() -> State {{ State {{ lib: Lib {{ name: "core" }}, other: Lib {{ name: "o" }}, a: A {{ lib: Lib {{ name: "ai" }}, k: 0 }}, depth: 0 }} }}
+`;
+const ENUM = `enum T {{ Int {{ min: integer }}, Vec {{ inner: integer }}, Void }}
+struct V {{ pub expect: T = T::Void }}
+fn show(t: T) -> text {{ match t {{ Vec {{ inner }} => "vec {{inner}}", Int {{ min }} => "int {{min}}", Void => "void" }} }}
+`;
+const HOLDER = `struct B {{ items: vector<integer> }}
+fn replace_ref(b: &B) {{ b = B {{ items: [9, 9] }}; }}
+fn takes_plain(b: B) {{ b.items += [1]; }}
+`;
+
+// What `loft` answers for a program `source`, after the words `with`.
+fn ran(source: text, with: const vector<text>) -> process::Run {
+  at = "{(temp_dir() ?? ".").replace("\\", "/")}/loft_notices_{ticks()}";
+  _ = mkdir_all(at);
+  _ = file("{at}/p.loft").write(source);
+  c: process::Command = "env LOFT_NO_CACHE=1 LOFT_TIMEOUT=60";
+  c.argv += with;
+  c.argv += ["{at}/p.loft"];
+  c.refused = "";
+  r = c.run(timeout: 90000);
+  said::clear_dir(at);
+  r
+}
+
+fn count(t: text, what: text) -> integer { (size(t) - size(t.replace(what, ""))) / size(what) }
+
+// Every cell `name: program` of `cells` runs and tells `code` `times` times.
+fn each_tells(cells: const vector<text>, code: text, times: integer, before: text, with: const vector<text>) {
+  wrong = "";
+  for cell in cells {
+    colon = cell.find(": ") ?? 0;
+    r = ran(before + cell[colon + 2..], with + [said::beside(), "--interpret"]);
+    n = count(r.stderr, code);
+    if r.code != 0 || n != times { wrong += "{cell[0..colon]}: {n} for {times}, code {r.code} {r.stderr}\n"; }
+  }
+  assert(wrong == "", wrong);
+}
+
+#test
+fn test_a_write_back_onto_a_place_written_since() {
+  each_tells([
+    `field: fn main() {{ st = mk(); keep = st.lib; st.lib = Lib {{ name: "g" }}; st.lib = keep; println("{{st.lib.name}}"); }}`,
+    `field_of_the_place: fn main() {{ st = mk(); keep = st.lib; st.lib.name = "x"; st.lib = keep; println("{{st.lib.name}}"); }}`,
+    `then_arm: fn main() {{ st = mk(); keep = st.lib; if st.depth == 0 {{ st.lib = Lib {{ name: "g" }}; }} st.lib = keep; println("{{st.lib.name}}"); }}`,
+    `element: fn main() {{ v = [Lib {{ name: "a" }}, Lib {{ name: "b" }}]; keep = v[0]; v[0] = Lib {{ name: "g" }}; v[0] = keep; println("{{v[0].name}}"); }}`,
+    `loop_before: fn main() {{ st = mk(); keep = st.lib; for i in 0..3 {{ st.lib = Lib {{ name: "g{{i}}" }}; }} st.lib = keep; println("{{st.lib.name}}"); }}`,
+    `loop_next_turn: fn main() {{ st = mk(); keep = st.lib; for i in 0..2 {{ st.lib = keep; st.lib = Lib {{ name: "g{{i}}" }}; }} println("{{st.lib.name}}"); }}`,
+    `loop_inside: fn main() {{ st = mk(); for i in 0..2 {{ keep = st.lib; st.lib = Lib {{ name: "g{{i}}" }}; st.lib = keep; }} println("{{st.lib.name}}"); }}`,
+    `enclosing_record: fn main() {{ st = mk(); keep = st.a.lib; st.a = A {{ lib: Lib {{ name: "g" }}, k: 1 }}; st.a.lib = keep; println("{{st.a.lib.name}}"); }}`,
+    `parameter: fn f(st: State) {{ keep = st.lib; st.lib = Lib {{ name: "g" }}; st.lib = keep; }}
+fn main() {{ s = mk(); f(s); println("{{s.lib.name}}"); }}`,
+    `nullable_field: fn main() {{ n = N {{ lib: Lib {{ name: "core" }} }}; keep = n.lib; n.lib = Lib {{ name: "g" }}; n.lib = keep; println("{{n.lib!.name}}"); }}`,
+  ], VIEW, 1, TYPES, ["LOFT_NO_COPY_RULE=1"]);
+}
+
+#test
+fn test_a_write_back_that_restores_or_goes_elsewhere_is_quiet() {
+  each_tells([
+    `another_field_written: fn main() {{ st = mk(); keep = st.lib; st.depth = 1; st.lib = keep; println("{{st.lib.name}} {{st.depth}}"); }}`,
+    `else_arm: fn main() {{ st = mk(); keep = st.lib; if st.depth == 0 {{ st.lib = Lib {{ name: "g" }}; }} else {{ st.lib = keep; }} println("{{st.lib.name}}"); }}`,
+    `a_copy: fn main() {{ st = mk(); keep = Lib {{ ..st.lib }}; st.lib = Lib {{ name: "g" }}; st.lib = keep; println("{{st.lib.name}}"); }}`,
+    `another_element: fn main() {{ v = [Lib {{ name: "a" }}, Lib {{ name: "b" }}]; keep = v[0]; v[1] = Lib {{ name: "g" }}; v[0] = keep; println("{{v[0].name}} {{v[1].name}}"); }}`,
+    `another_place: fn main() {{ st = mk(); keep = st.lib; st.lib = Lib {{ name: "g" }}; st.other = keep; println("{{st.other.name}}"); }}`,
+    `view_rebound: fn main() {{ st = mk(); keep = st.lib; st.lib = Lib {{ name: "g" }}; keep = st.other; st.lib = keep; println("{{st.lib.name}}"); }}`,
+    `written_back_twice: fn main() {{ st = mk(); keep = st.lib; st.lib = keep; st.lib = keep; println("{{st.lib.name}}"); }}`,
+    `written_through_the_view: fn main() {{ v = [Lib {{ name: "a" }}, Lib {{ name: "b" }}]; e = v[0]; e.name = "x"; v[0] = e; println("{{v[0].name}}"); }}`,
+    `materialised: fn main() {{ st = mk(); keep = st.lib; st = mk(); st.lib.name = "z"; st.lib = keep; println("{{st.lib.name}}"); }}`,
+  ], VIEW, 0, TYPES, ["LOFT_NO_COPY_RULE=1"]);
+}
+
+#test
+fn test_a_copy_is_written_back_and_restores() {
+  for cell in [
+    `copy_field: fn main() {{ st = mk(); keep = st.lib; st.lib = Lib {{ name: "g" }}; st.lib = keep; println("{{st.lib.name}}"); }}`,
+    `copy_field_of_the_place: fn main() {{ st = mk(); keep = st.lib; st.lib.name = "x"; st.lib = keep; println("{{st.lib.name}}"); }}`,
+    `copy_element: fn main() {{ v = [Lib {{ name: "a" }}, Lib {{ name: "b" }}]; keep = v[0]; v[0] = Lib {{ name: "g" }}; v[0] = keep; println("{{v[0].name}}"); }}`,
+    `copy_loop_before: fn main() {{ st = mk(); keep = st.lib; for i in 0..3 {{ st.lib = Lib {{ name: "g{{i}}" }}; }} st.lib = keep; println("{{st.lib.name}}"); }}`,
+  ] {
+    colon = cell.find(": ") ?? 0;
+    r = ran(TYPES + cell[colon + 2..], [said::beside(), "--interpret"]);
+    want = if cell.starts_with("copy_element") { "a\n" } else { "core\n" };
+    assert(r.code == 0 && count(r.stderr, VIEW) == 0 && r.stdout == want, "{cell}: {r.stdout}{r.stderr}");
+  }
+}
+
+#test
+fn test_the_cure_names_a_copy_of_the_type() {
+  explained = ["LOFT_NO_COPY_RULE=1", said::beside(), "--explain", "--interpret"];
+  r = ran(ENUM + `fn bind(v: V) {{ outer = v.expect; v.expect = T::Int {{ min: 7 }}; v.expect = outer; }}
+fn main() {{ v = V {{ expect: T::Vec {{ inner: 3 }} }}; bind(v); println(show(v.expect)); }}
+`, explained);
+  assert(r.stderr.contains(`outer = T {{ ..<place> }}`) && !r.stderr.contains("fn keep("), "an enum: {r.stderr}");
+  r = ran(TYPES + `fn main() {{ st = mk(); keep = st.lib; st.lib = Lib {{ name: "g" }}; st.lib = keep; println("{{st.lib.name}}"); }}`, explained);
+  assert(r.stderr.contains(`keep = Lib {{ ..<place> }}`), "a struct: {r.stderr}");
+  r = ran(ENUM + `fn bind(v: V) {{ outer = T {{ ..v.expect }}; v.expect = T::Int {{ min: 7 }}; v.expect = outer; }}
+fn main() {{ v = V {{ expect: T::Vec {{ inner: 3 }} }}; bind(v); println("restored {{show(v.expect)}}"); }}
+`, explained);
+  assert(r.code == 0 && r.stdout == "restored vec 3\n" && count(r.stderr, VIEW) == 0, "the cure: {r.stdout}{r.stderr}");
+}
+
+#test
+fn test_a_reference_handed_on_is_needed() {
+  each_tells([
+    `once: fn forward(b: &B) {{ replace_ref(b); }}
+fn main() {{ a = B {{ items: [0] }}; forward(a); assert(a.items[0] == 9, "kept"); takes_plain(a); }}`,
+    `twice: fn lvl2(b: &B) {{ replace_ref(b); }}
+fn lvl1(b: &B) {{ lvl2(b); }}
+fn main() {{ a = B {{ items: [0] }}; lvl1(a); assert(a.items[0] == 9, "kept"); takes_plain(a); }}`,
+  ], SLOW, 0, HOLDER, []);
+}
+
+#test
+fn test_a_reference_that_buys_nothing_is_told() {
+  each_tells([
+    `written through: fn only_mutates(b: &B) {{ b.items += [1]; }}
+fn main() {{ a = B {{ items: [] }}; only_mutates(a); assert(len(a.items) == 1, "grew"); takes_plain(a); replace_ref(a); }}`,
+    `handed to a plain one: fn forward(b: &B) {{ takes_plain(b); }}
+fn main() {{ a = B {{ items: [] }}; forward(a); assert(len(a.items) == 1, "grew"); replace_ref(a); }}`,
+  ], SLOW, 1, HOLDER, []);
+}

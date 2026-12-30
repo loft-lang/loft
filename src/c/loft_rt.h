@@ -1263,17 +1263,16 @@ static void loft_panic(loft_cx *cx, loft_str message, loft_str file, int64_t lin
  * code's low byte; no program code runs after it, a release hook included.  Under a test it ends
  * the test as a failure naming the code. */
 static void loft_exit(loft_cx *cx, int64_t code) {
+    if (loft_print_rest()) code = 101;
     if (cx->in_test) {
         char m[48];
         sprintf(m, "exit(%lld)", (long long) code);
-        fflush(stdout);
         if (LOFT_SAYS_FAULT(cx)) fprintf(stderr, "error: %s\n", m);
         cx->fail_msg.len = 0;
         loft_push(cx, &cx->fail_msg, m, strlen(m));
         LOFT_RELEASE_HELD(0);
         LOFT_LONGJMP(cx->test_jmp);
     }
-    if (loft_print_rest()) code = 101;
     fflush(stderr);
     LOFT_EXIT((int) ((uint64_t) code & 0xFF));
 }
@@ -8727,6 +8726,9 @@ static void loft_init(loft_cx *cx);
 #if defined(_WIN32)
 #include <io.h>
 #include <fcntl.h>
+#include <process.h>
+#elif defined(LOFT_POSIX_HOST)
+#include <unistd.h>
 #endif
 
 #if (defined(LOFT_POSIX_HOST) && !defined(LOFT_ANDROID)) || defined(_WIN32)

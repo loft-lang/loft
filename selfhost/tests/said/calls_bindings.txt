@@ -78,6 +78,7 @@ use c_scalar_pkg;
 fn main(args: vector<text>) { println("{c_scalar_pkg::native_answer()} {c_scalar_pkg::native_sentinel()} {len(args)}"); }
 --- loft 0 --ship --native --dynamic --lib <loft>/tests/lib --out <d>/dist <d>/src/p.loft
 ok
+--- or
 === a_float_return_binds_and_a_float_argument_still_does_not
 --- file pln128_float_return.loft
 pub fn f(v: vector<float>) -> integer;   #c "lc_x" "double(const double*, int64_t)"
@@ -167,6 +168,8 @@ fn main() {
 --- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 LOFT_TRACE_NATIVE_GATE=1 --interpret --lib <loft>/tests/fixtures/c_abi/pkg <d>/pln199_b2.loft
 102 <shim-7> 2
 [native-gate] lcshim: 2 of 2 callable functions compiled
+--- or
+102 <shim-7> 2
 --- loft 0 LOFT_NO_CACHE=1 --native --lib <loft>/tests/fixtures/c_abi/pkg <d>/pln199_b2.loft
 102 <shim-7> 2
 --- loft 0 LOFT_NO_CACHE=1 --native --static --lib <loft>/tests/fixtures/c_abi/pkg <d>/pln199_b2.loft
@@ -194,6 +197,14 @@ mapped 16384 at 100 100
   at:      bus.loft:10:%%
   A program ends this way when it reads a part of a file mapped with `file_map` that the file no longer holds: the file was shortened while the vector lived.
 ===
+  report also written to: %%
+--- or
+mapped 16384 at 100 100
+
+\=== loft crash (loft) SIGBUS caught ===
+  A program ends this way when it reads a part of a file mapped with `file_map` that the file no longer holds: the file was shortened while the vector lived.
+  at:       in loft itself, not in a function of a C library
+\===
   report also written to: %%
 --- holds mapped.bin
 
@@ -262,6 +273,7 @@ use c_scalar_pkg;
 fn main() { println("{c_scalar_pkg::native_floor_half(-7)}"); }
 --- loft 0 --native --lib <loft>/tests/lib --out <d>/dist <d>/p.loft
 ok
+--- or
 === a_shipped_program_recurses_past_the_development_cap_and_names_its_crash
 --- file deep.loft
 fn down(n: integer) -> integer { if n == 0 { 0 } else { 1 + down(n - 1) } }

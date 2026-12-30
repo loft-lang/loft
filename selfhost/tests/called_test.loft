@@ -74,7 +74,7 @@ fn test_the_files_of_a_package() { called::holds("calls_package_layout", 2); }
 fn test_what_an_upgrade_goes_through() { called::holds("calls_upgrade_map", 24); }
 
 // What `use` finds of a package's own modules, of `use self::` and of another package's of the same name.
-fn test_the_modules_of_a_package() { called::holds("calls_own_modules", 24); }
+fn test_the_modules_of_a_package() { called::holds("calls_own_modules", 25); }
 
 // What the author of a package or of a library beside the program is told of it: the style of each name, a store
 // that does not fit, the lints of the package's own modules, and which functions the tests entered (loft#3496).

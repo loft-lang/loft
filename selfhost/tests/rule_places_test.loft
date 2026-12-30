@@ -73,7 +73,8 @@ fn test_the_answers_are_the_same_without_the_rules() {
     [APPENDER, "LOFT_NO_INLINE_APPENDER=1"], [READER, "LOFT_NO_INLINE_READER=1"], [READ, "LOFT_NO_SAME_READ=1"],
     [LOOKUP, "LOFT_NO_SAME_READ=1"], [COUNT, "LOFT_NO_SEQUENCE_READ=1", "LOFT_NO_SAME_READ=1"],
     [CALL, "LOFT_NO_PURE_REUSE=1"],
-    [BUILDER, "LOFT_NO_REBIND_OWN_BUFFER=1"], ["fixtures/rebind-view-across-call.loft", "LOFT_NO_WALK_REPLACE_COPY=1"]
+    ["scripts/a-call-two-wrappers-share-is-made-once.loft", "LOFT_NO_PURE_REUSE=1"],
+    [BUILDER, "LOFT_NO_REBIND_OWN_BUFFER=1"], ["fixtures/rebind-view-across-call.loft", "LOFT_NO_REBIND_PLACE=1"]
   ] {
     script = at(row[0]);
     want = forms::told(["LOFT_POISON=1", "--interpret", script]);

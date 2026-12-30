@@ -750,6 +750,34 @@ fn apart(key: &Key, f: u32, data: &Data) -> bool {
 const NOT_ALWAYS: &str = "no call of the pair runs on every path";
 const DISTURBED: &str = "the first call's own statement disturbs what the call reads";
 const NO_VARIANT: &str = "a sharing wrapper has no variant";
+const HANDED_OVER: &str = "a call's own store is given a name or returned";
+
+/// Is a bare call of `key` the value `v` ends in, on one of its paths?
+fn ends_in_site(v: &Value, key: &Key, r: &Rules, data: &Data) -> bool {
+    match v.unspan() {
+        Value::Return(x) => ends_in_site(x, key, r, data),
+        Value::If(_, a, b) => ends_in_site(a, key, r, data) || ends_in_site(b, key, r, data),
+        Value::Block(bl) => bl
+            .operators
+            .last()
+            .is_some_and(|o| ends_in_site(o, key, r, data)),
+        Value::Insert(ops) => ops.last().is_some_and(|o| ends_in_site(o, key, r, data)),
+        Value::Call(..) => {
+            site_of(v, r, data).is_some_and(|(k, s)| &k == key && matches!(s, Site::Bare))
+        }
+        _ => false,
+    }
+}
+
+/// Is a call of `key`, of a function that answers a native's own store, the value a statement
+/// in `s` assigns or returns?  Its taker then releases the store it is given; sharing the call
+/// gives it the buffer, which is released under its own name as well (loft#3539).
+fn hands_over(s: &Value, key: &Key, r: &Rules, data: &Data) -> bool {
+    s.any_node(&mut |n| match n {
+        Value::Set(_, v) | Value::Return(v) => ends_in_site(v, key, r, data),
+        _ => false,
+    })
+}
 
 /// A pair of calls of one pure function the rule matched and left as two, counted under the
 /// test that refused it.
@@ -835,6 +863,14 @@ fn reuse_in_block(
             }
             if disturbs(&ops[i], &key, data, r, &reach, true, false) {
                 refused(data, f, key.inner, DISTURBED);
+                continue;
+            }
+            if crate::parser::control::forwards_foreign_store(data, key.inner)
+                && std::iter::once(&i)
+                    .chain(&later)
+                    .any(|&at| hands_over(&ops[at], &key, r, data))
+            {
+                refused(data, f, key.inner, HANDED_OVER);
                 continue;
             }
             // A sharing wrapper's call needs the wrapper's variant.

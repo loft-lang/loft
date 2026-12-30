@@ -99,6 +99,18 @@ Not part of this: item 8 (the table of type names, with the type numbers of @PLN
 and 10 (speed).  Item 7 (`--ship`) is built; it stays listed until the comparison has run in
 that form.
 
+**The intermediate form of every program of `tests/scripts`** (618, `loft introspect` of both on the state of
+`d955780d5`, numbers left out): 499 are the same.  Of the 119 that differ most list a library's functions that the
+Rust leaves out, or write the same absence another way.  These are owed; each program answers the same on both:
+
+| # | Where the port does more work than the Rust | Seen in |
+|---|---|---|
+| a | `d = f(d)` gets a buffer of its own where the callee's inner call, its out-of-line children or a view it switches fill `d` (`@FR-R-Rebind`: `compose`, `hand_children`, the switched views of `src/rebind_place.rs`).  `LOFT_NO_REBIND_PLACE` is not read | `tests/fixtures/rebind-view-across-call.loft`, `1017b`, `return-borrow-of-mutated-arg` |
+| b | `x.f += [value]` whose value reads `x.f` or calls a function of `x` is built in a list apart; the Rust pushes one plain value in place | `1092`, `1259`, `1340`, `an-appending-leaf-is-inlined…` |
+| c | `[value; n]` with `n` no constant is a loop of pushes; the Rust writes one repeated copy | `2498`, `a-repeated-element-fills-in-one-block` |
+| d | A small function in a field's range default, or in a comprehension over a keyed list, is called; the Rust writes it out in place | `a-narrow-slot-is-checked…`, `a-comprehension-over-a-keyed-collection…` |
+| e | A buffer that was never filled is released once more, which does nothing | `1511`, `1512`, `164-in-place-literal`, `a-return-borrowing-two-parameters…` |
+
 ## Part 2 — The port's interpreter reports a defect when it is asked to
 
 A condition of the switch (S7, R21).

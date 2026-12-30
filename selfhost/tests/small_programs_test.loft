@@ -22,8 +22,8 @@ fn right(label: text, body: text) {
   long_body = "";
   for i in 0..STATEMENTS { long_body += "acc = acc + {i}; "; }
   dir = "{temp_dir() ?? "."}/loft_long_jump_{ticks()}_{label}";
-  _ = mkdir_all(dir);
   said::clear_dir(dir);
+  _ = mkdir_all(dir);
   at = "{dir}/{label}.loft";
   _ = file(at).write("fn main() {{\n  acc = 0;\n{body.replace("LONG", long_body)}\n}}\n");
   run: process::Command = "{process::path(said::beside())} --interpret {process::path(at)}";
