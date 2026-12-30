@@ -434,6 +434,17 @@ pub struct OpenAssign {
   pub written: boolean
 }
 
+// `Parser::handed_params`: parameter `param` of `caller`, or a view into it, handed to a callee as
+// its argument `slot`; `callee` is -1 for a name no definition held yet, then `name` in `source`.
+pub struct HandedParam {
+  pub caller: integer,
+  pub param: integer,
+  pub callee: integer,
+  pub source: integer,
+  pub name: text,
+  pub slot: integer
+}
+
 // A call handed what holds an assignment's place: the parameter, and the steps from it.
 pub struct HandedPlace {
   pub callee: integer,
@@ -1198,6 +1209,8 @@ pub struct El {
   pub pass1_ended: vector<integer>,
   pub unsettled_calls: integer,
   pub ret_site_unsettled: boolean,
+  // The parameters pass 1 saw a body hand on (`el_late_borrows::close_late_borrows`).
+  pub handed_params: vector<HandedParam> = [],
   pub reported_binding_clash: boolean,
   pub unsettled_sites: vector<text>,
   pub unresolved_pass1: vector<integer>,

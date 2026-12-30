@@ -730,6 +730,7 @@ impl Parser {
         );
         if self.first_pass {
             self.note_unsettled_call(named, &list, &types, &ret);
+            self.note_handed_params(named, source, name, &list, &types);
         }
         self.recall_vector_builtin(name, arg_aliases.first());
         self.check_call_arguments(name, val, &arg_aliases, &named_facts);

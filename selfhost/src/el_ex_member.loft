@@ -29,6 +29,7 @@ use el_length;
 use el_par;
 use el_definitions;
 use el_dispatch;
+use el_late_borrows;
 use el_trace;
 use own;
 use el_ex_assign;
@@ -2085,6 +2086,7 @@ fn call_expression_inner(e: el::El, vars: el_vars::Vars, at: integer, f: integer
     }
     return iterator_builtin_call(e, vars, name, list[0]!, types[0]!, at: at);
   }
+  el_late_borrows::note_handed_params(e, vars, source, name, list, types);
   // `@FR-Disp-Select` (@PLN162): a name that is an overload set reaches the member its argument
   // types select; any other name, the definition `find_fn` resolves.  A qualified call reaches
   // the overload set of the package it names alone (`source_set`, `@FR-Disp-Key`).

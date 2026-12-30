@@ -1,0 +1,197 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-O-Borrow-Final` (loft#3582) — the parameters a function answers by way of a call pass 1
+// read before its callee was settled.
+//
+// A function's return borrows a parameter when a function it calls answers what it was handed.
+// In a circle of calls one member is read before another, so the borrow that comes through the
+// later one is missing from the first, and a caller lowered above it takes a view of its own
+// record for a fresh one: it copies the answer and frees it.  Pass 1 therefore notes each
+// parameter a body hands on (`note_handed_params`), and between the passes the returns are
+// closed over those notes (`close_late_borrows`).
+use ir;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_ex_base;
+use el_dispatch;
+use ir_vr_shape;
+
+// A call from `caller` to `callee`, which is handed parameter `param` as its argument `slot`.
+struct HandedEdge {
+  caller: integer,
+  param: integer,
+  callee: integer,
+  slot: integer
+}
+
+// Can a value of this type be a view of a record or a collection somebody else owns?
+fn may_view(t: ir::TypeT) -> boolean {
+  b = el_types::base(t);
+  match b {
+    TyTuple { elems } => {
+      for x in elems {
+        if may_view(x) {
+          return true;
+        }
+      }
+      false
+    },
+    TyRefVar { inner } => may_view(inner),
+    TyEnum { is_ref } => is_ref,
+    _ => b is TyReference || b is TyVector || b is TySorted || b is TyHash || b is TyIndex || b is TyRadix || b is TyTrie
+  }
+}
+
+// The parameters of the body being read that `arg`, of type `tp`, is or looks into.
+fn viewed_params(e: el::El, vars: el_vars::Vars, arg: ir::Node, tp: ir::TypeT) -> vector<integer> {
+  seen: vector<integer> = [for d in el_types::deps(tp) { d }];
+  own = match el_ir::unspan(arg) { NdVar { n } => n, _ => -1 };
+  if own >= 0 && !seen.contains(own) {
+    seen += [own];
+  }
+  out: vector<integer> = [];
+  i = 0;
+  while i < len(seen) {
+    v = seen[i]!;
+    i += 1;
+    if v < 0 || v >= len(vars.vars) {
+      continue;
+    }
+    a = el_ex_base::attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
+    if a >= 0 {
+      out += [a];
+      continue;
+    }
+    for d in el_types::deps(vars.vars[v]!.type_def[0] ?? ir::TyVoid) {
+      if !seen.contains(d) {
+        seen += [d];
+      }
+    }
+  }
+  out
+}
+
+// Pass 1 reads a call written as `name` (in `source`, or -1) with `args` of `types`: note each
+// parameter of the body being read that it hands on.
+pub fn note_handed_params(e: el::El, vars: el_vars::Vars, source: integer, name: text, args: vector<ir::Node>, types: vector<ir::TypeT>) {
+  if !e.first_pass || e.context < 0 || len(env_variable("LOFT_NO_LATE_BORROWS")) > 0 {
+    return;
+  }
+  callee = -2;
+  for arg in args {
+    tp = types[arg#index] ?? ir::TyVoid;
+    if !may_view(tp) {
+      continue;
+    }
+    params = viewed_params(e, vars, arg, tp);
+    if len(params) > 0 && callee == -2 {
+      callee = el::written_nr(e, "n_{name}");
+    }
+    for p in params {
+      e.handed_params += [el::HandedParam {
+        caller: e.context,
+        param: p,
+        callee: callee,
+        source: if source < 0 { e.source } else { source },
+        name: if callee < 0 { "n_{name}" } else { "" },
+        slot: arg#index
+      }];
+    }
+  }
+}
+
+// The definitions the call of `h` may reach, now that every one is declared.
+fn handed_to(e: el::El, h: const el::HandedParam) -> vector<integer> {
+  if h.callee >= 0 {
+    return [h.callee];
+  }
+  d = el::source_nr(e, h.source, h.name);
+  if d < 0 {
+    d = el::def_nr(e, h.name);
+  }
+  if d >= 0 {
+    return [d];
+  }
+  bare = h.name[2..];
+  set = el::source_nr(e, h.source, bare);
+  if set >= 0 { el_dispatch::set_members(e, set) } else { el_dispatch::overload_routines(e, bare) }
+}
+
+fn return_of(e: el::El, d: integer) -> ir::TypeT {
+  el::def(e, d).returned[0] ?? ir::TyVoid
+}
+
+// `@FR-F-Ret` (loft#3586) — a list is answered in the hidden buffer the caller handed over, on
+// every exit, so the return of a function that has one names that buffer and no parameter.
+// Named, a caller took the answer for a view of its argument and copied it into the buffer it
+// already stood in: every element came back twice.
+pub fn settle_list_return(e: el::El, d: integer) {
+  df = el::def(e, d);
+  if df.def_type != el::DT_FUNCTION || df.returned_ref || len(env_variable("LOFT_NO_LATE_BORROWS")) > 0 {
+    return;
+  }
+  ret = return_of(e, d);
+  if !(el_types::base(ret) is TyVector) {
+    return;
+  }
+  buffer = ir_vr_shape::hidden_return_buffer_attr(df);
+  if buffer < 0 || !(el_types::base(df.attributes[buffer]!.typedef[0] ?? ir::TyVoid) is TyVector) {
+    return;
+  }
+  had = el_types::deps(ret);
+  kept: vector<integer> = [];
+  for a in had {
+    if a < 0 || a >= len(df.attributes) || df.attributes[a]!.hidden {
+      kept += [a];
+    }
+  }
+  if len(kept) == len(had) {
+    return;
+  }
+  if len(kept) == 0 {
+    kept += [buffer];
+  }
+  e.b.data.definitions[d].returned = [el_types::with_deps(ret, kept)];
+}
+
+// Between the passes, once every buffer is reserved: `settle_list_return` of all.
+pub fn settle_list_returns(e: el::El) {
+  for d in 0..len(e.b.data.definitions) {
+    settle_list_return(e, d);
+  }
+}
+
+// Between the passes: every return that may be a parameter by way of a call names it.
+pub fn close_late_borrows(e: el::El) {
+  edges: vector<HandedEdge> = [];
+  for h in e.handed_params {
+    if !may_view(return_of(e, h.caller)) {
+      continue;
+    }
+    for c in handed_to(e, h) {
+      if el::def(e, c).def_type == el::DT_FUNCTION && may_view(return_of(e, c)) {
+        edges += [HandedEdge { caller: h.caller, param: h.param, callee: c, slot: h.slot }];
+      }
+    }
+  }
+  e.handed_params = [];
+  grown = true;
+  while grown {
+    grown = false;
+    for g in edges {
+      if !el_types::deps(return_of(e, g.callee)).contains(g.slot) {
+        continue;
+      }
+      ret = return_of(e, g.caller);
+      had = el_types::deps(ret);
+      if had.contains(g.param) {
+        continue;
+      }
+      e.b.data.definitions[g.caller].returned = [el_types::with_deps(ret, had + [g.param])];
+      grown = true;
+    }
+  }
+}

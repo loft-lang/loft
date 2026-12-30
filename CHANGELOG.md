@@ -1214,6 +1214,16 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A list handed on by one function to another comes back once.**  `fn copy(o: vector<A>) -> vector<A> { l = o;
+either(l, l) }`, where `either` answers one of its parameters from a `return`, gave every element twice, or no element
+where the answer was a list made in `copy`.  Functions that call each other in a circle did the same.  Nothing was
+reported (loft#3586).
+
+**A record answered through functions that call each other is not freed under its owner.**  A function that answers its
+parameter by way of one declared below it, which calls back, was taken to answer a new record.  Its caller freed that
+record, and the list it came from then showed another value, or the program stopped with "a store was freed twice"
+(loft#3582).
+
 **A list written in parts reaches the hash beside it.**  In a struct whose list and hash share their records,
 `b.v = [x] + more` put `x` in the hash twice.  In a struct literal, `Box { h: [], v: [x] + more }` put only `x` in the
 hash, and `v: [for …]` put nothing there.  The hash now holds each record of the list once (loft#3549).

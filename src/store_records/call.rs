@@ -1730,11 +1730,15 @@ impl Run<'_> {
                     || "the value".to_string(),
                     |x| format!("`{}`", self.var_name(x)),
                 );
-                self.find(
-                    "wrong-end",
-                    u32::MAX,
-                    format!("{what} may be the caller's store, and {name} releases it"),
-                );
+                let detail = format!("{what} may be the caller's store, and {name} releases it");
+                // The store is the caller's, in another frame: the graphs of this one do not
+                // follow it, and may not veto the finding (loft#3582).
+                self.caller_contract_found.insert(super::Finding {
+                    kind: "wrong-end",
+                    site: u32::MAX,
+                    detail: detail.clone(),
+                });
+                self.find("wrong-end", u32::MAX, detail);
             }
             if let Some(x) = x {
                 let freed: BTreeSet<SKey> = Self::stores_of(&Self::pts(&s, x))
