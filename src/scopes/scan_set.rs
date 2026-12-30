@@ -2087,6 +2087,13 @@ impl Scopes<'_> {
             && matches!(function.tp(v).base(), Type::Reference(_, _))
             && !data.type_owns_droppable_anywhere(function.tp(v))
         {
+            // A lift made for the arm's own call (`ident(V { … })`) is hoisted by nobody, and `v`
+            // names its store on that path all the same.
+            for t in branch_tail_vars(&scanned) {
+                if t != v && !viewed.contains(&t) && function.is_lift_temp(t) {
+                    viewed.push(t);
+                }
+            }
             viewed.retain(|&t| {
                 let moves = function.is_lift_temp(t)
                     && arm_tail_names_store_of(&scanned, t, data)
@@ -3300,6 +3307,9 @@ fn arm_tail_names_store_of(value: &Value, t: u16, data: &Data) -> bool {
         }
         Value::Block(bl) => bl
             .operators
+            .last()
+            .is_some_and(|l| arm_tail_names_store_of(l, t, data)),
+        Value::Insert(ops) => ops
             .last()
             .is_some_and(|l| arm_tail_names_store_of(l, t, data)),
         Value::Var(x) => *x == t,

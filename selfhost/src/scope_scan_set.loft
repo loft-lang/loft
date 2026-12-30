@@ -920,6 +920,13 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     && !scope_fn::is_skip_free(f, v)
     && lvt is TyReference
     && !type_hooks::owns_droppable(b, scope_fn::tp(f, v)) {
+    // A lift made for the arm's own call (`ident(V { … })`) is hoisted by nobody, and `v` names its
+    // store on that path all the same.
+    for lt in branch_tail_vars(scanned) {
+      if lt != v && !scope_fn::has(viewed, lt) && scope_fn::fn_label(f, lt).starts_with("__lift_") {
+        viewed += [lt];
+      }
+    }
     still_viewed: vector<integer> = [];
     for lt in viewed {
       tt = scope_fn::tp(f, lt);
@@ -2488,6 +2495,7 @@ fn arm_tail_names_store_of(b: ir::Bundle, n: ir::Node, t: integer) -> boolean {
       ops = block[0].operators;
       len(ops) > 0 && arm_tail_names_store_of(b, ops[len(ops) - 1]!, t)
     },
+    NdInsert { items } => len(items) > 0 && arm_tail_names_store_of(b, items[len(items) - 1]!, t),
     NdVar { n: x } => x == t,
     _ => (binds::projection_container_var(b, u) ?? -1) == t
   }
