@@ -1488,6 +1488,7 @@ impl Run<'_> {
         let held = Self::join_adopts_held(s, arm, x, value);
         let mut owned = value.clone();
         owned.corr.retain(|k| !held.contains(k));
+        Self::join_leaves_witness(s, Self::join_base(arm), &mut owned);
         Self::consume(s, &owned);
         // `@FR-B-Copy` — both writers reset `x` to the null sentinel before the copy arm
         // (`gen_set_first_ref_join`, the C writer's `loft_ref_null`), so the copy is a store of
@@ -1529,6 +1530,32 @@ impl Run<'_> {
             .copied()
             .filter(|p| matches!(p, Pt::Slot(..)) && !witness.contains(p))
             .collect()
+    }
+
+    /// The witness of a join at a first bind; `u16::MAX` for none.
+    fn join_base(arm: crate::bind_lowering::FirstArm) -> u16 {
+        use crate::bind_lowering::FirstArm;
+        match arm {
+            FirstArm::CallRefJoin { base, .. }
+            | FirstArm::NullableCallJoin { base, .. }
+            | FirstArm::CallJoin { base, .. } => base,
+            _ => u16::MAX,
+        }
+    }
+
+    /// `@FR-H-FreeAll` — a join COPIES what lies in its witness's store, and the original stays
+    /// the witness's to release: it leaves `owned`, which the bind consumes.  Consumed, a local
+    /// answered through a temporary of its own (`__ret_1 = if c { t } else { null }`) was
+    /// released by nobody and no finding said so (loft#3500).
+    /// `LOFT_RECORDS_NO_JOIN_LEAVES_WITNESS=1` consumes it.
+    pub(super) fn join_leaves_witness(s: &State, base: u16, owned: &mut Val) {
+        if base == u16::MAX
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_JOIN_LEAVES_WITNESS").is_some())
+        {
+            return;
+        }
+        let witness = Self::pts(s, base);
+        owned.corr.retain(|k| !witness.contains(&Pt::Store(*k)));
     }
 
     /// A runtime join copies only what lies in its witness's store and ADOPTS everything
@@ -2091,6 +2118,7 @@ impl Run<'_> {
                 let held = Self::join_adopts_held_on(&s, base, x, &value);
                 let mut owned = value.clone();
                 owned.corr.retain(|k| !held.contains(k));
+                Self::join_leaves_witness(&s, base, &mut owned);
                 Self::consume(&mut s, &owned);
                 // `@FR-B-Copy` — with the old store stashed for its free after the bind, both
                 // writers reset `x` before the copy arm (`OpInitRefSentinel`, the C writer's

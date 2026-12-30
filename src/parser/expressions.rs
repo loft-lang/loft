@@ -12131,15 +12131,8 @@ use a separate collection or add after the loop"
         {
             return;
         }
-        if self.vars.is_argument(v) {
-            let def = self.data.def(self.context);
-            let hidden = def
-                .attr_names
-                .get(self.vars.name(v))
-                .is_some_and(|&a| def.attributes()[a].hidden);
-            if !hidden {
-                return;
-            }
+        if self.is_declared_parameter(v) {
+            return;
         }
         let tp = self.vars.tp(v).clone();
         let Some(temps) = self.owned_join_temps(rhs).or_else(|| {
@@ -12176,6 +12169,97 @@ use a separate collection or add after the loop"
             .set_type(v, tp.with_deps(&crate::data::Deps::frame(kept)));
         for t in temps {
             self.vars.set_join_moved(t);
+        }
+    }
+
+    /// Whether `v` is a parameter the program wrote; the hidden return buffer a local was renamed
+    /// onto is that local.
+    fn is_declared_parameter(&self, v: u16) -> bool {
+        if !self.vars.is_argument(v) {
+            return false;
+        }
+        let def = self.data.def(self.context);
+        !def.attr_names
+            .get(self.vars.name(v))
+            .is_some_and(|&a| def.attributes()[a].hidden)
+    }
+
+    /// `@FR-B-Copy` / `@FR-H-FreeAll` — a local that has a record of its own and is bound again
+    /// to a part of a call's answer, read through its tag (`keep = made(i).h!`), takes a COPY of
+    /// that part, as it does of a part that needs no tag: the answer lies in a work-ref the
+    /// frame releases (`emit_nullable_slot_read`).  A view of it left the local's own first
+    /// record to nobody, and a function that answered the local freed the work-ref's store twice.
+    /// Answers the temporary that names the part; a local bound once stays the view it is.
+    /// `LOFT_NO_REBOUND_PART_COPY=1` keeps the view.
+    fn rebound_to_answer_part(&mut self, code: &Value, first: bool) -> Option<u16> {
+        let Value::Set(v, rhs) = code.unspan() else {
+            return None;
+        };
+        let v = *v;
+        if first
+            || v >= self.vars.count()
+            || self.vars.is_compiler_generated(v)
+            || self.is_declared_parameter(v)
+            || !matches!(
+                self.vars.tp(v).base(),
+                Type::Reference(_, _) | Type::Enum(_, true, _)
+            )
+            || self
+                .earlier_views
+                .contains_key(&(self.first_pass, self.context, v))
+            || crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_PART_COPY").is_some())
+        {
+            return None;
+        }
+        let mut lent = Vec::new();
+        self.answer_part_deps(rhs, &mut lent);
+        let tp = self.vars.tp(v).clone();
+        let held = tp.depend();
+        if lent.is_empty() || held.is_empty() || !held.iter().all(|d| lent.contains(d)) {
+            return None;
+        }
+        // No work-ref: those own what they name, and this one views the answer's (`tp` says so).
+        let part = self.create_unique("_answer_part", &tp);
+        self.vars.defined(part);
+        self.vars
+            .set_type(v, tp.with_deps(&crate::data::Deps::none()));
+        Some(part)
+    }
+
+    /// Collects in `out` what a value that ends in a part of a call's answer lends: the
+    /// work-ref the answer lies in, and what else the blocks around the read say they view.
+    /// Nothing where no such part is read.
+    fn answer_part_deps(&self, n: &Value, out: &mut Vec<u16>) {
+        match n.unspan() {
+            Value::If(_, t, f) => {
+                self.answer_part_deps(t, out);
+                self.answer_part_deps(f, out);
+            }
+            Value::Block(bl) if bl.name == "nullable_slot_read" => {
+                if let Some(Value::Set(owner, _)) = bl.operators.first().map(Value::unspan)
+                    && bl.result.depend().contains(owner)
+                {
+                    out.push(*owner);
+                }
+            }
+            Value::Block(bl) => {
+                let before = out.len();
+                for op in &bl.operators {
+                    match op.unspan() {
+                        Value::Set(_, value) => self.answer_part_deps(value, out),
+                        other => self.answer_part_deps(other, out),
+                    }
+                }
+                if out.len() > before {
+                    out.extend(bl.result.depend());
+                }
+            }
+            Value::Insert(ops) => {
+                if let Some(tail) = ops.last() {
+                    self.answer_part_deps(tail, out);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -12275,6 +12359,9 @@ use a separate collection or add after the loop"
         let made = self.discard_slot.take();
         self.discard_slot = outer_discard;
         self.bind_moves_owned_join(code);
+        let first = matches!(code.unspan(), Value::Set(v, _)
+            if self.first_bind_at.get(&(self.context, *v)) == Some(&(at.line, at.pos)));
+        let part = self.rebound_to_answer_part(code, first);
         self.note_earlier_views(code);
         // `@FR-H-Move` — a `??` whose join borrows nothing makes its local an owner only when
         // it is that local's ONLY binding.  A local bound again (`x = mk(3); x = f() ?? d`,
@@ -12320,6 +12407,14 @@ use a separate collection or add after the loop"
         {
             self.vars.mark_user_named(*v);
             *code = v_block(vec![code.clone()], Type::Void, "discard");
+        }
+        if let Some(part) = part
+            && let Value::Set(v, rhs) = code.unspan()
+        {
+            *code = Value::Insert(vec![
+                v_set(part, (**rhs).clone()),
+                v_set(*v, Value::Var(part)),
+            ]);
         }
         tp
     }

@@ -892,6 +892,18 @@ fn tuple_witness(r: Run, s: State, arm: FirstArmDec, value: Val) {
   }
 }
 
+// A join COPIES what lies in its witness's store, and the original stays the witness's to release
+// (`@FR-H-FreeAll`): it leaves `owned`, which the bind consumes.  Consumed, a local answered through a
+// temporary of its own was released by nobody and no finding said so (loft#3500).
+// `LOFT_RECORDS_NO_JOIN_LEAVES_WITNESS=1` consumes it.
+fn join_leaves_witness(s: State, base: integer, owned: vector<integer>) -> vector<integer> {
+  if base < 0 || base == VMAX || env_on("LOFT_RECORDS_NO_JOIN_LEAVES_WITNESS") {
+    return owned;
+  }
+  witness = state_pts(s, base);
+  [for sk in owned if !pts_has(witness, pt_store(sk)) { sk }]
+}
+
 pub fn join_adopts_held_on(s: State, base: integer, x: integer, value: Val) -> vector<integer> {
   if env_on("LOFT_RECORDS_NO_JOIN_ADOPT_HELD") {
     return [];
@@ -933,7 +945,8 @@ fn join_bound(r: Run, s: State, arm: FirstArmDec, x: integer, node: ir::Node, no
     []
   };
   owned_corr: vector<integer> = [for sk in value.corr if !iset_has(held, sk) { sk }];
-  consume_val(s, Val { pts: value.pts, corr: owned_corr });
+  witnessed = if arm.arm == "F6" || arm.arm == "F7-join" || arm.arm == "F9a" { arm.base } else { VMAX };
+  consume_val(s, Val { pts: value.pts, corr: join_leaves_witness(s, witnessed, owned_corr) });
   bound = copied_store(r, s, node, node_nid);
   npts = bound.pts;
   ncorr = bound.corr;
@@ -1455,7 +1468,7 @@ fn reassign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::
   } else if rb.arm == "R1" {
     held = join_adopts_held_on(s, rb.base, x, value);
     owned_corr: vector<integer> = [for sk in value.corr if !iset_has(held, sk) { sk }];
-    consume_val(s, Val { pts: value.pts, corr: owned_corr });
+    consume_val(s, Val { pts: value.pts, corr: join_leaves_witness(s, rb.base, owned_corr) });
     bval = copied_store(r, s, node, node_nid);
     npts = bval.pts;
     ncorr = bval.corr;
