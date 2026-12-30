@@ -116,7 +116,8 @@ struct PathLiveState {
   // write), and whether it has it at the statement at hand (`PathLive::within`).
   keep: integer,
   held: boolean,
-  // `PathLive::capture`: the pattern capture that names what `v` holds, -1 for a local.
+  // `PathLive::capture`: the pattern capture that names what `v` holds, -1 where only stores count.  A length reads
+  // what an append did, and nothing of a store into an element (`writes_dead_after`).
   capture: integer
 }
 
@@ -1477,6 +1478,21 @@ fn writes_the_capture(b: ir::Bundle, node: ir::Node, st: PathLiveState, wm: &vec
   }
 }
 
+// Does `node` ask the length of what `group` holds?
+fn reads_a_length(b: ir::Bundle, node: ir::Node, group: vector<integer>) -> boolean {
+  u = el_ir::unspan(node);
+  match u {
+    NdCall { def_nr, args } => if len(args) > 0 && is_length_op(b, def_nr) && mentions_any(args[0]!, group) { return true; },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    if reads_a_length(b, c, group) {
+      return true;
+    }
+  }
+  false
+}
+
 fn path_stmt(b: ir::Bundle, f: ir::Function, body: ir::Node, node: ir::Node, out: boolean, report: boolean, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
   if holds_jump(node) {
     live = out || mentions_any(node, st.group);
@@ -1496,6 +1512,9 @@ fn path_stmt(b: ir::Bundle, f: ir::Function, body: ir::Node, node: ir::Node, out
   writes += path_call_writes(b, node, st.v, wm);
   if writes_the_capture(b, node, st, wm) {
     writes += 1;
+  }
+  if st.capture >= 0 && reads_a_length(b, node, st.group) {
+    reads += 1;
   }
   if report && writes > 0 && !out && (st.keep < 0 || st.held) {
     path_record_lost(st);
@@ -1741,6 +1760,10 @@ fn report_writes_dead_after(e: el::El, b: ir::Bundle, def: ir::Definition, mat: 
 // before it dies.  `capture` is the pattern capture that names what `v` holds, -1 for a local:
 // every operator that changes what it holds counts there, an append as well as a store.  With
 // `keep`, only a write that comes after that variable got its value.
+//
+// A length observes how many elements there are and none of their values, so it is no reader of a
+// store into one (`e[0] = 7; len(e)`).  It does read what an append, a removal or a clear did, so
+// for a capture the two kinds of write are judged apart.
 fn writes_dead_after(b: ir::Bundle, def: ir::Definition, mat: vector<integer>, vs_copies: vector<integer>, v: integer, capture: integer, keep: integer, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> vector<LostSite> {
   f = def.variables;
   body = def.code[0] ?? ir::NdNull;
@@ -1767,9 +1790,16 @@ fn writes_dead_after(b: ir::Bundle, def: ir::Definition, mat: vector<integer>, v
     reach: [],
     keep: keep,
     held: false,
-    capture: capture
+    capture: -1
   };
   _ = path_live_in(b, f, body, body, false, true, st, confined, apart, wm);
+  if capture >= 0 {
+    st.capture = capture;
+    st.has_span = false;
+    st.line = 0;
+    st.held = false;
+    _ = path_live_in(b, f, body, body, false, true, st, confined, apart, wm);
+  }
   [for x in st.lost { x }]
 }
 

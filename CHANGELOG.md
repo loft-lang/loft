@@ -1225,6 +1225,10 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A length reads what was appended to a captured list.**  In `match s.nodes[0] { N { xs } => { add(s); xs += [7]; len(xs) } }`,
+where `add` moves the list `xs` lies in, the warning `lost-write` said that nothing reads `xs` after the append, so a
+build that refuses warnings refused a right program.
+
 **A write through a link to a link is not called lost.**  `a = &v; c = &a; c[0] = 1` writes `v`, and got the
 warning `lost-write` all the same, so a build that refuses warnings refused it.  The same held for a link to a
 `value struct`: `q = &s.h; q.t += "?"` (loft#3446).

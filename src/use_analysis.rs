@@ -9564,6 +9564,10 @@ fn report_writes_dead_after(
 /// file (empty for the function's own), line and column, each place once.  `capture` is the pattern
 /// capture that names what `v` holds, `None` for a local: every operator that changes what it holds
 /// counts there, an append as well as a store.  With `within`, only the writes in those statements.
+///
+/// A length observes how many elements there are and none of their values, so it is no reader of a
+/// store into one (`e[0] = 7; len(e)`).  It does read what an append, a removal or a clear did, so
+/// for a capture the two kinds of write are judged apart.
 fn writes_dead_after(
     data: &Data,
     def: &crate::data::Definition,
@@ -9607,31 +9611,39 @@ fn writes_dead_after(
             break;
         }
     }
-    let mut walk = PathLive {
-        data,
-        func,
-        v,
-        capture,
-        group: &group,
-        cx: AccessCx::new(data, func),
-        distinct: data.def_nr("OpDistinctStore"),
-        breaks: Vec::new(),
-        continues: Vec::new(),
-        span: None,
-        line: None,
-        lost: Vec::new(),
-        within,
-        acc: Vec::new(),
-        params: HashMap::default(),
-        confined,
-        answer_apart,
-        code: &def.code,
-        reach: None,
-    };
-    walk.live_in(&def.code, false, true);
+    let mut lost = Vec::new();
+    for capture in std::iter::once(None).chain(capture.map(Some)) {
+        let mut cx = AccessCx::new(data, func);
+        if capture.is_some() {
+            cx.lens = std::sync::Arc::default();
+        }
+        let mut walk = PathLive {
+            data,
+            func,
+            v,
+            capture,
+            group: &group,
+            cx,
+            distinct: data.def_nr("OpDistinctStore"),
+            breaks: Vec::new(),
+            continues: Vec::new(),
+            span: None,
+            line: None,
+            lost: Vec::new(),
+            within,
+            acc: Vec::new(),
+            params: HashMap::default(),
+            confined,
+            answer_apart,
+            code: &def.code,
+            reach: None,
+        };
+        walk.live_in(&def.code, false, true);
+        lost.append(&mut walk.lost);
+    }
     let mut seen = HashSet::default();
     let mut out = Vec::new();
-    for at in walk.lost {
+    for at in lost {
         let (line, col) = at
             .as_ref()
             .map_or_else(|| func.var_source(v), |p| (p.line, p.pos));
