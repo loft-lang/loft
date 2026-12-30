@@ -574,6 +574,12 @@ pub fn late_borrows() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_LATE_BORROWS").is_some())
 }
 
+/// `LOFT_NO_CALLER_BUFFER_WITNESS=1` — a lift releases what its call answered also where that is
+/// the buffer this frame got from its own caller (`scopes::scan::callers_buffer`).
+pub fn caller_buffer_witness() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_CALLER_BUFFER_WITNESS").is_some())
+}
+
 /// `LOFT_UAF_SRC` — the cheap companion to `LOFT_UAF`: record each free's pc and
 /// report when `do_copy_record` reads a still-freed SOURCE, but SKIP the expensive
 /// per-op frame scan (which floods + slows a real-scale run past its timeout before

@@ -1978,6 +1978,15 @@ impl Scopes<'_> {
         {
             self.lift_join_witness.insert(tmp, holder);
         }
+        // `@FR-H-FreeTwice`, `@FR-O-Buffer` — a call handed the buffer this frame got from its
+        // own caller may answer in it, and that buffer is the caller's to release.  A buffer
+        // the caller left empty is made by the callee: the lift holds that record alone.
+        if crate::keys::caller_buffer_witness()
+            && !self.lift_join_witness.contains_key(&tmp)
+            && let Some(buffer) = callers_buffer(unspanned, function, data)
+        {
+            self.lift_join_witness.insert(tmp, buffer);
+        }
         if let Value::Call(fn_nr, _) = unspanned
             && (*fn_nr as usize) < data.definitions.len()
             && data.loft_defined(*fn_nr)
@@ -2357,4 +2366,16 @@ fn writes_of(node: &Value, x: u16, data: &Data) -> usize {
         _ => {}
     });
     n
+}
+
+/// The hidden parameter of this frame that `value`, a call, hands on as the buffer to answer in.
+fn callers_buffer(value: &Value, function: &Function, data: &Data) -> Option<u16> {
+    let Value::Call(callee, args) = value else {
+        return None;
+    };
+    let at = data.def(*callee).hidden_return_buffer_attr()?;
+    match args.get(at)?.unspan() {
+        Value::Var(b) if function.is_argument(*b) => Some(*b),
+        _ => None,
+    }
 }
