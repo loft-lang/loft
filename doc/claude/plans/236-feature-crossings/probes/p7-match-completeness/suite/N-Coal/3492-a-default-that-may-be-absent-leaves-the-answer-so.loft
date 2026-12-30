@@ -1,0 +1,36 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Its rule: `@FR-N-Coal`, crossed with `@FR-N-Store` (loft#3492).
+// `e ?? d` with a `d` that may be absent is a value that may be absent: a field of it, answered where a
+// number is declared, is warned about.  The other side of `3492-a-record-chosen-by-an-if-is-there…`.
+//
+// Axes it MOVES: the default, a choice with a `null` in it or a call that may answer none.
+// Axes it HOLDS: the subject is a choice with a record written out in it.
+//
+// @EXPECT_WARNING: a nullable `integer?` is stored into the return value
+// @falsified-at: none — it holds before and after the cure; it fails where the `?` is taken off too much.
+//   CHANNEL: a warning that must be there.
+
+struct R {
+  id: integer = 4,
+}
+
+fn may(k: integer) -> R? {
+  if k == 2 { R { id: 8 } } else { null }
+}
+
+fn by_choice(i: integer) -> integer {
+  y = (if i > 2 { R { id: i } } else { null }) ?? (if i == 2 { R { id: 8 } } else { null });
+  y.id
+}
+
+fn by_call(i: integer) -> integer {
+  y = (if i > 2 { R { id: i } } else { null }) ?? may(i);
+  y.id
+}
+
+fn main() {
+  assert(by_choice(2) == 8 and by_choice(3) == 3, "a choice");
+  assert(by_call(2) == 8 and by_call(3) == 3, "a call");
+}

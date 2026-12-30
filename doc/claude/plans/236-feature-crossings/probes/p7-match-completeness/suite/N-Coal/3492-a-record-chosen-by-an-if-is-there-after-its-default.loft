@@ -1,0 +1,108 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Its rule: `@FR-N-Coal` (loft#3492).
+// `e ?? d` is a value that is there, also where `e` is a record written out in an arm of an `if` beside
+// `null`: a field of the answer is read with no warning.  Its twin `3492-a-default-that-may-be-absent…` has the warning that stays.
+//
+// Axes it MOVES: which arm holds the `null`; an `else if`; what follows the `??` (a record, a call, `{}`, a
+//   second choice); a record in the record; an enum's variant; the answer bound,
+//   bound in a loop, declared with its type, or bound in a lambda.
+// Axes it HOLDS: the subject is a choice with a record written out in it; `!`, `?? return`, `?? break` and
+//   `?? continue` behind such a choice are loft#3525.
+//
+// @ARMED: LOFT_DENY_WARNINGS=1
+// @falsified-at: 8653e6f52 — by hand, for the channel is a warning: `a nullable `integer?` is stored into the
+//   return value`, both backends; with the deny switch the file stops there.
+//   CHANNEL: a false warning.
+//   WITNESS: `y = (if i > 2 { R { id: i } } else { null }) ?? R { id: 5 }; y.id`.
+// HOLDS: every value was right.
+
+struct R {
+  id: integer = 4,
+}
+
+struct P {
+  r: R,
+}
+
+enum V {
+  A { id: integer },
+  B { t: text },
+}
+
+fn make(k: integer) -> R {
+  R { id: k }
+}
+
+fn first(i: integer) -> integer {
+  y = (if i > 2 { R { id: i } } else { null }) ?? R { id: 5 };
+  y.id
+}
+
+fn second(i: integer) -> integer {
+  y = (if i < 3 { null } else { R { id: i } }) ?? R { id: 5 };
+  y.id
+}
+
+fn third(i: integer) -> integer {
+  y = (if i > 2 { R { id: i } } else if i == 2 { R { id: 8 } } else { null }) ?? R {};
+  y.id
+}
+
+fn by_call(i: integer) -> integer {
+  y = (if i > 2 { R { id: i } } else { null }) ?? make(5);
+  y.id
+}
+
+fn by_choice(i: integer) -> integer {
+  y = (if i > 2 { R { id: i } } else { null }) ?? (if i == 2 { R { id: 8 } } else { null }) ?? R { id: 5 };
+  y.id
+}
+
+fn declared(i: integer) -> integer {
+  y: R = (if i > 2 { R { id: i } } else { null }) ?? R { id: 5 };
+  y.id
+}
+
+fn nested(i: integer) -> integer {
+  y = (if i > 2 { P { r: R { id: i } } } else { null }) ?? P { r: R { id: 5 } };
+  y.r.id
+}
+
+fn variant(i: integer) -> integer {
+  y = (if i > 2 { A { id: i } } else { null }) ?? A { id: 5 };
+  y.id
+}
+
+fn in_a_loop(i: integer) -> integer {
+  s = 0;
+  for k in 0..3 {
+    y = (if i > k { R { id: i } } else { null }) ?? R { id: 10 };
+    y.id += k;
+    s += y.id;
+  }
+  s
+}
+
+#test
+fn test_a_record_or_its_default() {
+  assert(first(1) == 5 and first(3) == 3, "the null in the last arm");
+  assert(second(1) == 5 and second(3) == 3, "the null in the first arm");
+  assert(third(1) == 4 and third(2) == 8 and third(3) == 3, "an else if");
+  assert(by_call(1) == 5 and by_call(3) == 3, "a call");
+  assert(by_choice(1) == 5 and by_choice(2) == 8 and by_choice(3) == 3, "a second choice");
+  assert(declared(1) == 5 and declared(3) == 3, "a declared local");
+  assert(nested(1) == 5 and nested(3) == 3, "a record in a record");
+  assert(variant(1) == 5 and variant(3) == 3, "a variant");
+}
+
+#test
+fn test_loops_and_lambdas() {
+  assert(in_a_loop(1) == 24 and in_a_loop(3) == 12, "in a loop: {in_a_loop(1)}, {in_a_loop(3)}");
+  pick = fn(k: integer) -> integer {
+    y = (if k > 2 { R { id: k } } else { null }) ?? R { id: 5 };
+    y.id
+  };
+  assert(pick(1) == 5 and pick(3) == 3, "in a lambda");
+}

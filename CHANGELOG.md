@@ -1184,6 +1184,13 @@ and so did `(a, b) = f()` where `f` answers a list that may be absent (loft#3474
 **A hash, index or sorted list in a tuple takes what is written to it.**  `t.0 = [L { n: 7 }]` left it empty,
 or stopped the program, and records appended from a name or a `[for …]` were lost (loft#3504).
 
+**A record chosen by an `if` is there after `??`.**  `y = (if c { R { id: 1 } } else { null }) ?? R { id: 5 }`
+warned at `y.id` that `y` may be absent, which it cannot be (loft#3492).
+
+**An arm that writes `null` in its tuple goes beside a call in any order.**  `if c { pair() } else { (null, 5) }`
+was refused where `pair` answers a tuple with a record, a text or a list there; with the arms the other
+way round it was accepted.  The member may be absent now, whichever arm comes first (loft#3486).
+
 **A slice that nothing reads is warned about.**  `e.v[0..1];` as a statement of its own stopped the compiler.
 It now runs, and gives the warning that other unused values give (loft#3477).
 

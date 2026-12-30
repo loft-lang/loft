@@ -1,0 +1,23 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Its rule: `@FR-N-Store`, crossed with `@FR-B-Ref-Uniform` (loft#3513).
+// A `&integer` parameter holds no null, so a value that may be absent stored through it is warned about,
+// under a guard as without one.  The other side of `3513-a-write-through-a-nullable-link…`.
+//
+// Axes it MOVES: nothing: one store under a guard.
+// Axes it HOLDS: the place is a parameter that holds a number.
+//
+// @EXPECT_WARNING: a nullable `integer?` is stored into the parameter `p` of the non-null type `integer`
+// @falsified-at: none — it holds on main 8653e6f52; it fails where such a store is no longer judged.
+//   CHANNEL: a warning that must be there.
+
+fn plain(p: &integer, q: integer?) {
+  if p != 0 { p = q; }
+}
+
+fn main() {
+  k = 3;
+  plain(k, 4);
+  assert(k == 4, "a value goes through");
+}

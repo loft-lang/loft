@@ -283,6 +283,16 @@ impl Type {
         self.peel_optional().0
     }
 
+    /// `@FR-N-Coal` — the type a value of this one has once its absence is taken away: `base()`,
+    /// also under the `Rewritten` marker [`Type::optional`] keeps outermost, which stays.
+    #[must_use]
+    pub fn present(&self) -> Type {
+        match self {
+            Type::Rewritten(inner) => Type::Rewritten(Box::new(inner.present())),
+            other => other.base().clone(),
+        }
+    }
+
     /// The type's DATA SHAPE — `base()` with every `&` link peeled as well.
     ///
     /// @FR-C-Ref — a reference reads through to its referent, so a `&τ` is accepted

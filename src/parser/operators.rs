@@ -5129,7 +5129,7 @@ impl Parser {
         }
         *ctp = match &*ctp {
             Type::RefVar(inner) => inner.base().clone(),
-            other => other.base().clone(),
+            other => other.present(),
         };
         let lhs_type = ctp.clone();
         // @PLN17: boolean now has a real null sentinel (255), so `??` works — the
