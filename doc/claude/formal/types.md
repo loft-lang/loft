@@ -52,7 +52,6 @@ other channel for an expected type.
 
 ```
   (T-Chk-Vec)    Γ ⊢ [e₁ … eₙ] ⇐ vector<τ>   ⟸   ∀i. Γ ⊢ eᵢ ⇐ τ
-                 Γ ⊢ [for x in c { e }] ⇐ vector<τ>   ⟸   Γ, x:σ ⊢ e ⇐ τ      c's items have type σ
   (T-Chk-Lam)    Γ ⊢ (\x.e) ⇐ fn(σ)→τ         ⟸   Γ, x:σ ⊢ e ⇐ τ
   (T-Chk-Var)    Γ ⊢ V ⇐ Enum E               ⟸   V ∈ variants(E)
 ```

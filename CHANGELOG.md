@@ -27,14 +27,6 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
-**A `[for …]` given to a list of a narrow number is checked as a written list is.**  With `n = 300`,
-`m: vector<u8> = [for i in 0..2 { n + i }]` compiled and stored `[0,0]`, and an `i32` list lost the high part of
-each number.  It is refused now, as `m: vector<u8> = [n]` was, for a local, a field, `+=`, an argument and an answer:
-*"cannot implicitly narrow integer to u8"*.  A number that a loop counts is an `integer` too, so
-`[for i in 0..10 { i }]` needs a word: `i & 255`, `i ?? 0`, or a `vector<u8?>`, where a number that does not fit
-reads `null`.  A fallback was not used before, `[for i in 0..2 { (n + i) ?? 7 }]` gave `[0,0]`; it gives `[7,7]` now
-(loft#3575).
-
 **The name of a type is not a value.**  `x = Point`, `area(Shape)` and `return Color` compiled, and the name stood for
 `null`, so a forgotten `{ … }` or variant showed only much later.  All are refused now: *"`Point` is a type, not a
 value — `Point { … }` makes one"*.  Write the value that was meant, or `null` (loft#3456).

@@ -5502,14 +5502,6 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let body_resolved = !crate::data::Data::type_has_unresolved(&elem_type);
         let same_kind = body_resolved && elem_type.is_equal(in_t);
         let same = same_kind && elem_type.same_element_storage(in_t);
-        if declared
-            && same_kind
-            && !self.first_pass
-            && matches!(value_tp.base(), Type::Integer(_) | Type::Tuple(_))
-        {
-            let want = value_tp.clone();
-            self.fit_comprehension_item(&mut body, &elem_type, &want, &body_pos);
-        }
         if !nullable_hint
             && !boxed
             && (!declared || same || crate::data::Data::type_has_unresolved(in_t))
@@ -5840,25 +5832,6 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             block,
             tp,
         )
-    }
-
-    /// `@FR-I-Narrow` — a comprehension body's number meets the element's width as an item of a
-    /// literal does: it is refused where it may not fit, and a `?? d` written in the body answers
-    /// for the misfit.  The number is the last expression of the body's block.
-    fn fit_comprehension_item(
-        &mut self,
-        body: &mut Value,
-        have: &Type,
-        want: &Type,
-        at: &crate::lexer::Position,
-    ) {
-        if let Value::Block(bl) = body.unspan_mut()
-            && bl.name != "ncc"
-            && let Some(last) = bl.operators.last_mut()
-        {
-            return self.fit_comprehension_item(last, have, want, at);
-        }
-        self.convert_store_lenient(body, have, want, "the comprehension element", Some(at));
     }
 
     /// The type of `_comp_N`, the slot a comprehension's body is evaluated into.
