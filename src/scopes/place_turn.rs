@@ -106,15 +106,22 @@ fn moves_a_list(
     })
 }
 
-/// The type of the temp that takes the start of `place` ahead of `values`; `Some(None)` where
-/// `lift_indices` takes it.  `None` where nothing has to go ahead or nothing may.
+/// What takes the start of a place ahead of the value.
+enum Ahead {
+    /// A temp of this type, for the place a `-> &T` call answers.
+    Link(Type),
+    /// `lift_indices`, with the indices.
+    Lift,
+}
+
+/// How the start of `place` goes ahead of `values`; `None` where nothing has to or nothing may.
 fn taken_ahead(
     place: &Value,
     values: &[Value],
     function: &Function,
     data: &Data,
     disturbed: Option<&DisturbedParams>,
-) -> Option<Option<Type>> {
+) -> Option<Ahead> {
     let start = path_start(place, data)?;
     if matches!(start, Value::Var(_))
         || !runs_a_call(start, data)
@@ -131,7 +138,7 @@ fn taken_ahead(
     {
         return None;
     }
-    Some(link)
+    Some(link.map_or(Ahead::Lift, Ahead::Link))
 }
 
 /// Bind the start of `place`, which a `-> &T` call answers, to a temp that owns nothing.
@@ -170,11 +177,11 @@ impl Scopes<'_> {
         }
         let mut values = preamble[value_from..value_to].to_vec();
         values.push(ls[0].clone());
-        let Some(link) = taken_ahead(written, &values, function, data, self.disturbed) else {
+        let Some(ahead) = taken_ahead(written, &values, function, data, self.disturbed) else {
             return false;
         };
         let mut turn: Vec<Value> = preamble.drain(value_to..place_to).collect();
-        if let Some(tp) = link {
+        if let Ahead::Link(tp) = ahead {
             turn.extend(hold_link(&mut ls[1], &tp, function, data, &mut |f, tp| {
                 self.new_lift_var(f, tp)
             }));
@@ -232,9 +239,9 @@ fn turned_nullable(
     let Value::Set(to, place) = steps.first()?.unspan() else {
         return None;
     };
-    let link = taken_ahead(place, values, function, data, disturbed)?;
+    let ahead = taken_ahead(place, values, function, data, disturbed)?;
     if let Value::Call(d, _) = path_start(place, data)?.unspan()
-        && link.is_none()
+        && matches!(ahead, Ahead::Lift)
     {
         // A field of the record a call answers: no index, so the slot itself is bound first.  A
         // record the answer borrows may lie in a list the value moves.
@@ -252,7 +259,7 @@ fn turned_nullable(
     }
     let mut place = place.as_ref().clone();
     let mut out = Vec::new();
-    if let Some(tp) = link {
+    if let Ahead::Link(tp) = ahead {
         let bind = hold_link(&mut place, &tp, function, data, &mut at_temp)?;
         out.extend(viewed(bind));
     }
