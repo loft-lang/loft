@@ -267,9 +267,11 @@ link and cache coherent is [NATIVE_ARTIFACT_IDENTITY.md](NATIVE_ARTIFACT_IDENTIT
 **A rewrite both backends run lands with its switch A/B green.** The interpreter is the
 oracle only for a GENERATOR rewrite; one the parser or scope pass applies (the ownership /
 buffer family) gives both backends the same answer, right or wrong, so its falsifier is the
-switch itself: the corpus and the consumer suites run with it off and on, and any difference
-is a defect (`.github/workflows/switch-ab.yml`; the rule is `(R-Switch)`'s both-backend
-clause in [formal/rewrites.md](formal/rewrites.md)).  A C-only rewrite is checked against the
+switch itself: the script corpus and the language suite run with it off and on, and any
+difference is a defect (`scripts/switch_ab.py LOFT_NO_X`; the rule is `(R-Switch)`'s
+both-backend clause in [formal/rewrites.md](formal/rewrites.md)).  A new switch gets its word
+in `scripts/switch_kinds.tsv` (`optimisation`, `compiled`, `fix`, `other`); without one the PR is
+red.  A C-only rewrite is checked against the
 interpreter: `scripts/c_sweep.py` runs every corpus program both ways
 ([C_BACKEND.md](C_BACKEND.md) § Running it).
 
