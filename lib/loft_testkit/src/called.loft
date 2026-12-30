@@ -205,9 +205,20 @@ fn command(s: Step, d: text) -> process::Command {
   dir = if s.what == "root" { root() } else if len(within) > 0 { "{d}/{within[0]!}" } else { d };
   c: process::Command = "sh";
   c.argv += ["-c", "mkdir -p \"$1\" && cd \"$1\" && shift && exec env \"$@\"", "sh", dir];
+  // Scrub check-harness switches inherited from `lil_check.py` before applying the step's own settings.
+  for scrub in ["LOFT_LEAK_CHECK", "LOFT_NATIVE_LEAK_CHECK", "LOFT_NO_TEXT_BORROW", "LOFT_SCOPE_PORT", "LOFT_NO_WARNINGS", "LOFT_DENY_WARNINGS"] {
+    c.argv += ["-u", scrub];
+  }
   // (What the call names stands before the program, as `env` reads it.)
   given = leading_settings(words, d);
+  for g in given {
+    if g.starts_with("LOFT_KEEP_NATIVE_C=") || g.starts_with("LOFT_NO_CACHE=") {
+      c.argv += ["-u", "LOFT_NATIVE_CACHE_DIR"];
+      break;
+    }
+  }
   // (A case with a home of its own would compile the standard library's C once more.)
+  c.argv += ["TZ=UTC"];
   units = "{env_variable("HOME") ?? ""}/.cache/loft/stdlib-units";
   if env_variable("LOFT_STDLIB_UNIT_DIR") == null && is_dir(units) { c.argv += ["LOFT_STDLIB_UNIT_DIR={units}"]; }
   c.argv += given;
@@ -224,7 +235,7 @@ fn node_command(s: Step, d: text) -> process::Command {
   c: process::Command = "env";
   given = leading_settings(s.words, d);
   c.argv += given;
-  c.argv += ["node"];
+  c.argv += ["node", "--no-warnings"];
   for w in s.words {
     if w#index < len(given) { continue; }
     c.argv += [if w#index == len(given) && !w.starts_with("<d>") { "{root()}/{w}" } else { filled(w, d) }];
@@ -286,7 +297,7 @@ fn is_setting(w: text) -> boolean {
 }
 
 // Cases at a time; each has one call running.
-PLACES = 8;
+PLACES = 16;
 
 // Elsewhere than on Linux every eighth case is run, as in `said`.
 STEP_ELSEWHERE = 8;
@@ -302,21 +313,24 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
   mine = [for c in cases if c#index % parts == part && c#index / parts % every == 0 { c#index }];
   wrong = "";
   many = 0;
-  from = 0;
-  #ends "from grows by PLACES in each round"
-  while from < len(mine) {
-    batch = mine[from..min(from + PLACES, len(mine))];
-    next = [for _ in batch { 0 }];
-    #ends "each round takes a step of a case, or is the last"
-    while true {
-      open: vector<process::Lines> = [];
-      whose: vector<integer> = [];
-      for at in batch {
+  slots = min(PLACES, len(mine));
+  slot_case = [for i in 0..slots { mine[i]! }];
+  slot_step = [for _ in 0..slots { 0 }];
+  cursor = slots;
+  #ends "each round advances at least one active step or retires all slots"
+  while true {
+    open: vector<process::Lines> = [];
+    whose: vector<integer> = [];
+    for sl in 0..slots {
+      #ends "advances k in the current case, refills from mine[cursor], or retires the slot"
+      while slot_case[sl]! >= 0 {
+        at = slot_case[sl]!;
         c = cases[at]!;
         d = "{top}/{at}";
         _ = mkdir_all(d);
-        k = next[at#index]!;
+        k = slot_step[sl]!;
         typed = "";
+        spawned = false;
         #decreases len(c.steps) - k
         while k < len(c.steps) {
           s = c.steps[k]!;
@@ -324,7 +338,8 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
           if ["loft", "root", "node"].contains(s.what) {
             c_now = if s.what == "node" { node_command(s, d) } else { command(s, d) };
             open += [c_now.lines(typed)];
-            whose += [at#index];
+            whose += [sl];
+            spawned = true;
             break;
           }
           p = "{d}/{s.path}";
@@ -378,33 +393,43 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
           body = with_digests(s.body.replace("<d>", d).replace("<loft>", root()), d);
           _ = file(p).write(if s.what == "file-" && size(body) > 0 { body[0..size(body) - 1] } else { body });
         }
-        next[at#index] = k;
-      }
-      if len(open) == 0 { break; }
-      for p in open {
-        w = whose[p#index]!;
-        c = cases[batch[w]!]!;
-        s = c.steps[next[w]! - 1]!;
-        got = "";
-        #ends "the program's output ends when it does"
-        while true {
-          l = p.read_line();
-          if l == null { break; }
-          got += "{l}\n";
+        slot_step[sl] = k;
+        if spawned {
+          break;
         }
-        r = p.done();
-        got = plain("{got}{r.stderr}", "{top}/{batch[w]!}");
-        if got != "" && !got.ends_with("\n") { got += "\n"; }
-        if r.code != s.code && r.code != s.other || !holds_text(got, s.body) && (s.also == null || !holds_text(got, s.also ?? "")) {
-          many += 1;
-          nor = if s.also == null { "" } else { "nor:\n{s.also ?? ""}" };
-          if many <= 5 { wrong += "\n== {c.name}: {s.words.join(" ")}: exit {r.code}, not {s.code}\nsaid:\n{got}not:\n{s.body}{nor}"; }
-          // What follows rests on this call.
-          next[w] = len(c.steps);
+        if cursor < len(mine) {
+          slot_case[sl] = mine[cursor]!;
+          slot_step[sl] = 0;
+          cursor += 1;
+        } else {
+          slot_case[sl] = -1;
         }
       }
     }
-    from += PLACES;
+    if len(open) == 0 { break; }
+    for p in open {
+      sl = whose[p#index]!;
+      at = slot_case[sl]!;
+      c = cases[at]!;
+      s = c.steps[slot_step[sl]! - 1]!;
+      got = "";
+      #ends "the program's output ends when it does"
+      while true {
+        l = p.read_line();
+        if l == null { break; }
+        got += "{l}\n";
+      }
+      r = p.done();
+      got = plain("{got}{r.stderr}", "{top}/{at}");
+      if got != "" && !got.ends_with("\n") { got += "\n"; }
+      if r.code != s.code && r.code != s.other || !holds_text(got, s.body) && (s.also == null || !holds_text(got, s.also ?? "")) {
+        many += 1;
+        nor = if s.also == null { "" } else { "nor:\n{s.also ?? ""}" };
+        if many <= 5 { wrong += "\n== {c.name}: {s.words.join(" ")}: exit {r.code}, not {s.code}\nsaid:\n{got}not:\n{s.body}{nor}"; }
+        // What follows rests on this call.
+        slot_step[sl] = len(c.steps);
+      }
+    }
   }
   said::clear_dir(top);
   assert(many == 0, "{many} of the {len(cases)} of {name} differ{wrong}");

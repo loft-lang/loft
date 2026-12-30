@@ -414,7 +414,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   cdir = native_cache_dir_for(prog_path);
   lil_kept_file::folder(cdir);
   exe_ext = if crt::windows() { ".exe" } else { "" };
-  no_cache = (env_variable("LOFT_NO_CACHE") ?? "") != "" || (env_variable("LOFT_NATIVE_NO_CACHE") ?? "") != "" || lint_asked() != "";
+  no_cache = (env_variable("LOFT_NO_CACHE") ?? "") != "" || (env_variable("LOFT_NATIVE_NO_CACHE") ?? "") != "" || (env_variable("LOFT_KEEP_NATIVE_C") ?? "") != "" || lint_asked() != "";
   cached = "{cdir}/native-c-{key}{exe_ext}";
   if !no_cache && crt::own_file(cached) {
     crt::touch(cached);
