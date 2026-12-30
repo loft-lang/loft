@@ -207,6 +207,7 @@ impl Parser {
         };
         let v = *v;
         self.note_link_write(v);
+        self.end_proofs_of(v);
         let Some(binds) = self.link_binds.get(&(self.context, v)) else {
             return;
         };
@@ -227,9 +228,11 @@ impl Parser {
         let read =
             member(&binds[0]).filter(|r| binds.iter().all(|b| member(b).as_ref() == Some(r)));
         if let Some(read) = read {
+            self.link_handed_over = true;
             *code = read;
         } else if binds.len() == 1 {
             if let Some((read, _)) = &binds[0].origin {
+                self.link_handed_over = true;
                 *code = read.clone();
             }
         } else {
