@@ -206,31 +206,35 @@ pub fn contains_place_node(e: el::El, n: ir::Node, target: ir::Node) -> boolean 
 }
 
 pub fn replace_place_node(e: el::El, n: ir::Node, target: ir::Node, src: integer) -> ir::Node {
+  replace_with_node(e, n, target, ir::NdVar { n: src })
+}
+
+pub fn replace_with_node(e: el::El, n: ir::Node, target: ir::Node, rep: ir::Node) -> ir::Node {
   if same_place_node(e, n, target) {
-    return ir::NdVar { n: src };
+    return rep;
   }
   match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_place_node(e, inner, target, src) },
-    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for x in args { replace_place_node(e, x, target, src) }] },
-    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for x in args { replace_place_node(e, x, target, src) }] },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: replace_place_node(e, inner, target, src) },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: replace_place_node(e, inner, target, src) },
-    NdReturn { inner } => ir::NdReturn { inner: replace_place_node(e, inner, target, src) },
-    NdDrop { inner } => ir::NdDrop { inner: replace_place_node(e, inner, target, src) },
-    NdYield { inner } => ir::NdYield { inner: replace_place_node(e, inner, target, src) },
-    NdIf { cond, t, f } => ir::NdIf { cond: replace_place_node(e, cond, target, src), t: replace_place_node(e, t, target, src), f: replace_place_node(e, f, target, src) },
-    NdInsert { items } => ir::NdInsert { items: [for x in items { replace_place_node(e, x, target, src) }] },
-    NdTuple { items } => ir::NdTuple { items: [for x in items { replace_place_node(e, x, target, src) }] },
-    NdParallel { arms } => ir::NdParallel { arms: [for x in arms { replace_place_node(e, x, target, src) }] },
-    NdIter { var, create, next, init } => ir::NdIter { var: var, create: replace_place_node(e, create, target, src), next: replace_place_node(e, next, target, src), init: replace_place_node(e, init, target, src) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: replace_with_node(e, inner, target, rep) },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: [for x in args { replace_with_node(e, x, target, rep) }] },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: [for x in args { replace_with_node(e, x, target, rep) }] },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: replace_with_node(e, inner, target, rep) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: replace_with_node(e, inner, target, rep) },
+    NdReturn { inner } => ir::NdReturn { inner: replace_with_node(e, inner, target, rep) },
+    NdDrop { inner } => ir::NdDrop { inner: replace_with_node(e, inner, target, rep) },
+    NdYield { inner } => ir::NdYield { inner: replace_with_node(e, inner, target, rep) },
+    NdIf { cond, t, f } => ir::NdIf { cond: replace_with_node(e, cond, target, rep), t: replace_with_node(e, t, target, rep), f: replace_with_node(e, f, target, rep) },
+    NdInsert { items } => ir::NdInsert { items: [for x in items { replace_with_node(e, x, target, rep) }] },
+    NdTuple { items } => ir::NdTuple { items: [for x in items { replace_with_node(e, x, target, rep) }] },
+    NdParallel { arms } => ir::NdParallel { arms: [for x in arms { replace_with_node(e, x, target, rep) }] },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: replace_with_node(e, create, target, rep), next: replace_with_node(e, next, target, rep), init: replace_with_node(e, init, target, rep) },
     NdBlock { block } => {
       b = block[0]!;
-      b.operators = [for x in b.operators { replace_place_node(e, x, target, src) }];
+      b.operators = [for x in b.operators { replace_with_node(e, x, target, rep) }];
       ir::NdBlock { block: [b] }
     },
     NdLoop { block } => {
       b = block[0]!;
-      b.operators = [for x in b.operators { replace_place_node(e, x, target, src) }];
+      b.operators = [for x in b.operators { replace_with_node(e, x, target, rep) }];
       ir::NdLoop { block: [b] }
     },
     _ => n
