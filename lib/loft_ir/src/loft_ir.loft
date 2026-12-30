@@ -23,6 +23,7 @@ use own;
 use binds;
 use walk_view;
 use loop_shape;
+use ir_wrapper;
 use gen_facts;
 use ret_adopt;
 use lower;

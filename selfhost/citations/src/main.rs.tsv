@@ -3,6 +3,7 @@ port	selfhost/src/backslash_path.loft
 port	selfhost/src/el_def_fields.loft
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_definitions.loft
+port	selfhost/src/file_paths.loft
 port	selfhost/src/lil_api.loft
 port	selfhost/src/lil_api_items.loft
 port	selfhost/src/lil_cli.loft

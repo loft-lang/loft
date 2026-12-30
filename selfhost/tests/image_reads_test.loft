@@ -14,6 +14,8 @@ use process;
 
 // The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
 fn beside() -> text {
+  given = (env_variable("LOFT_SELFHOST_LOFT") ?? "").replace("\\", "/");
+  if given != "" && exists(given) { return given; }
   dir = program_directory();
   for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
   "{dir}/../../release/loft"
@@ -64,7 +66,7 @@ fn test_a_page_fetched_ahead_is_not_fetched_again() {
   at = "LOFT_PERSIST_TEST_PATH={d}/p";
   _ = ran("--interpret", src, [at, "P785_MODE=write"]);
   free = ran("--interpret", src, [at]);
-  tight = ran("--interpret", src, [at, "LOFT_PAGE_CACHE_BYTES=4194304"]);
+  tight = ran("--interpret", src, [at, "LOFT_PAGE_CACHE_BYTES=1048576"]);
   answer = from_key(free.stdout, "loaded=");
   assert(answer.contains("loaded=120") && answer.contains("verify=true") && answer == from_key(tight.stdout, "loaded="), "{free.stdout}{tight.stdout}");
   bytes = counted(free.stderr, "", "bytes_fetched");
