@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): the store an absent list is given.
 //
 // Expression elaboration, part: a collection that may be absent and is written in place.  The home
 // a local or a tuple's member that holds null gets before an append (`@FR-Col-Insert-Absent`), an
@@ -153,7 +154,8 @@ pub fn local_list_home(e: el::El, vars: el_vars::Vars, v: integer, elm: ir::Type
     return [];
   }
   // A local that names no store may hold one a call handed it, which it releases: it keeps doing
-  // so, and releases this one the same way (loft#1486).
+  // so, and releases this one the same way (loft#1486).  `@FR-O-Proxy` asks alloc: does the local
+  // name a store yet.
   fresh = len(el_types::deps(el_vars::tp(vars, v))) == 0;
   h = list_home(e, vars, elm);
   if h == null {

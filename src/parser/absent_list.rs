@@ -38,6 +38,7 @@ impl Parser {
             if self.vars.is_argument(v) || !self.appends_a_whole_list(appended, v) {
                 return None;
             }
+            // @FR-O-Proxy asks alloc  — does the local name a store yet; authorises no free
             let fresh = self.vars.tp(v).depend().is_empty();
             let ops = self.vector_db_init(&elm, v, absent, true);
             // A local that names no store may hold one a call handed it, which it releases: it
