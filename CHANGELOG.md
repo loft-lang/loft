@@ -1421,6 +1421,15 @@ generic both were right.
 **A part of an unwrapped or chosen answer is read from a record that is held, in a generic.**  Every part two
 steps below a `!` (`mo(x)!.b.xs`, `mo(x)!.b.n`) freed a store twice or read a released one, as did `w = mo(x)!.xs`
 where `w` is bound again or outlives the block (loft#3514).
+**Two kinds of lost write are reported now (`lost-write`).**  A name given a call's answer holds a copy,
+so after `b = whole(a)` a `b.n = 7` that nothing reads is lost, however the function hands its parameter
+back; only some forms were reported (loft#3488).  And in a pattern's arm a write to a captured number
+(`n += 1`), or to a captured list, hash or text whose place got a new value (`e = B; xs += [2]`), changes
+only what the capture holds; where no path reads it afterwards, the warning says so (loft#3132).  Your
+program answers as before; under `LOFT_DENY_WARNINGS=1` such a line now stops the build.
+**A part of an unwrapped or chosen answer is read from a record that is held, in a generic.**  `mo(x)!.b.xs` and
+`mo(x)!.b.n` freed a store twice or read a released one, as did `w = mo(x)!.xs` where `w` is bound again or outlives
+the block (loft#3514).
 
 **A list inside a chosen or unwrapped call's answer is released once in a generic.**  `w = (if c { mk(x) } else {
 mk(x) }).xs` and `w = mo(x)!.xs` in a generic function stopped the program with a store freed twice (loft#3509).
