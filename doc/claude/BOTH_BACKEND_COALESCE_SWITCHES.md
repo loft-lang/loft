@@ -43,9 +43,10 @@ the bisect step for a record released twice out of `r = if c { f() ?? d } else {
 Three more decide who runs the HOOK of such a value (`@FR-H-Drop`, default-ON, both backends).
 **`LOFT_NO_NCR_ARM_MOVE=1`** joins the bind on a `?? return` chain's `_ncr_N` again, so the
 binding takes a deep copy and the copy and the temp each run the type's `OpDrop`.
-**`LOFT_NO_LIFT_ARM_MOVE=1`** keeps an arm lift's copy as the lift's own: the binding assigned
-elsewhere too views it, and its frees decline where it names the lift (`OpDistinctStore`),
-instead of the copy moving into the owning binding (`scopes::arm_lift::lift_arm_moves`).
+**`LOFT_NO_LIFT_VIEW_MOVE=1`** keeps the store an arm's lift hands up, a copy or a part of a
+call's answer, as the lift's own: the binding views it, and its frees decline where it names the
+lift (`OpDistinctStore`), instead of the store moving into the owning binding
+(`Scopes::lift_moves_into`).
 **`LOFT_NO_WITNESS_NULL_PLAIN=1`**, **`LOFT_NO_WITNESS_SELF_PROJECTION=1`**,
 **`LOFT_NO_WITNESS_PARAM_PROJECTION=1`** and **`LOFT_NO_WITNESS_LOCAL_PROJECTION=1`** keep the
 identity test `OpDistinctStore(__own_x, x)` at a witnessed local's rebind to null, to a projection

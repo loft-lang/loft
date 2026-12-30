@@ -228,6 +228,36 @@ pub fn children(n: ir::Node) -> vector<ir::Node> {
   }
 }
 
+// `n` over new direct children, in `children`'s order (`for_each_child_mut`).
+pub fn with_kids(n: ir::Node, kids: vector<ir::Node>) -> ir::Node {
+  match n {
+    NdSpan { pos } => ir::NdSpan { pos: pos, inner: kids[0] ?? ir::NdNull },
+    NdCall { def_nr } => ir::NdCall { def_nr: def_nr, args: kids },
+    NdCallRef { var } => ir::NdCallRef { var: var, args: kids },
+    NdBlock { block } => {
+      bl = block[0]!;
+      bl.operators = kids;
+      ir::NdBlock { block: [bl] }
+    },
+    NdLoop { block } => {
+      bl = block[0]!;
+      bl.operators = kids;
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert => ir::NdInsert { items: kids },
+    NdTuple => ir::NdTuple { items: kids },
+    NdSet { var } => ir::NdSet { var: var, inner: kids[0] ?? ir::NdNull },
+    NdReturn => ir::NdReturn { inner: kids[0] ?? ir::NdNull },
+    NdDrop => ir::NdDrop { inner: kids[0] ?? ir::NdNull },
+    NdYield => ir::NdYield { inner: kids[0] ?? ir::NdNull },
+    NdIf => ir::NdIf { cond: kids[0] ?? ir::NdNull, t: kids[1] ?? ir::NdNull, f: kids[2] ?? ir::NdNull },
+    NdIter { var } => ir::NdIter { var: var, create: kids[0] ?? ir::NdNull, next: kids[1] ?? ir::NdNull, init: kids[2] ?? ir::NdNull },
+    NdTuplePut { var, idx } => ir::NdTuplePut { var: var, idx: idx, inner: kids[0] ?? ir::NdNull },
+    NdParallel => ir::NdParallel { arms: kids },
+    _ => n
+  }
+}
+
 // `Value::unspan`.
 // The last of a list of operators — a block's tail — or `NdNull` for an empty list.
 pub fn last(ops: vector<ir::Node>) -> ir::Node {

@@ -118,6 +118,7 @@ impl Parser {
             let errors_before_pattern = self.lexer.diagnostics().error_count();
             if self.lexer.has_token("null") {
                 null_head = true;
+                self.match_takes_null = true;
                 if !self.first_pass {
                     cond = self.null_test(Value::Var(v), subject_type, false);
                 }

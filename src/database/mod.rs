@@ -2373,7 +2373,7 @@ impl Stores {
             };
         }
         self.fault_line = line;
-        self.vec_get_raise_cold(index, len)
+        self.vec_get_raise_cold(db, index, len)
     }
 
     /// [`Self::vec_ref_or_raise_runtime`] for an index at source line `line`.
@@ -2491,13 +2491,22 @@ impl Stores {
                 pos: crate::vector::checked_vec_pos(f, size),
             };
         }
-        self.vec_get_raise_cold(index, len)
+        self.vec_get_raise_cold(db, index, len)
     }
 
     /// The out-of-range half of `vec_get_or_raise_runtime`: the raise, and `nullref`.
     #[cold]
     #[inline(never)]
-    fn vec_get_raise_cold(&mut self, index: i64, len: u32) -> crate::keys::DbRef {
+    fn vec_get_raise_cold(
+        &mut self,
+        db: &crate::keys::DbRef,
+        index: i64,
+        len: u32,
+    ) -> crate::keys::DbRef {
+        // A collection in a place whose absence was reported adds no line (`@FR-E-Report`).
+        if db.absence_reported() {
+            return crate::keys::DbRef::NULL_REPORTED;
+        }
         let _ = self.index_or_raise_runtime(index, len);
         // `nullref`, the one value spelling of absence (`DbRef::or_null`,
         // @FR-L-Null) — see `State::vec_get_or_raise`, its interpreter twin.

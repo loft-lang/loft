@@ -395,7 +395,7 @@ fn classify_written_back(
     if let Value::Call(get, gargs) = node.unspan()
         && gargs.len() == 2
         && cx.data.def(*get).name().starts_with("OpGet")
-        && gargs[0].unspan() == base.unspan()
+        && crate::data::same_read_place(cx.data, &gargs[0], base)
         && gargs[1].unspan() == off.unspan()
     {
         return;
@@ -764,8 +764,8 @@ impl Uses {
                 }
                 self.loop_depth -= 1;
             }
-            // Scope machinery, not a user mutation: a free of `x` or `Drop(x)` must not
-            // count as a use of `x` (a free placed AFTER the last read is exactly what we
+            // Scope machinery, not a user mutation: a free of `x` must not
+            // count as a use of `x` (placed AFTER the last read it is exactly what we
             // want; the scope pass repositions it post-elision anyway). Visit nothing —
             // recursing would mark the arg `Other`.  Every spelling of a free, not the plain
             // one alone: a `return x` of a loop-body local ends with `OpFreeRefIfDistinct(x,
@@ -776,7 +776,9 @@ impl Uses {
             // `return x` in the pass in program order although no path reaches both.
             Value::Call(d, _) if self.frees.contains(d) || self.drop_functions.contains(d) => {}
             Value::If(..) if self.is_hook_release(node) => {}
-            Value::Drop(_) => {}
+            // `@FR-B-Copy` — a statement whose answer nothing reads (`v.remove(0);`, `take(v);`)
+            // writes what it writes with the answer used: only the answer is thrown away.
+            Value::Drop(inner) => self.visit(inner, Ctx::ReaderArg),
             Value::Set(v, rhs) => {
                 let null_rhs = match rhs.unspan() {
                     Value::Null => true,
@@ -4046,26 +4048,11 @@ pub fn bracket_can_name(data: &Data, arg: &Value) -> bool {
 /// store IS the result's store, which is what makes a projection chain nameable by its root
 /// and lets the @P290 bracket protect `pick(b.s, …)`, `pick(w[0], …)` and `pick(h[k], …)`.
 ///
-/// ⚠ **The two NULLABLE element reads meet the criterion above and are deliberately NOT on
-/// the list, because adding them strands a store.** `OpGetVectorNullable` and
-/// `OpVectorRefNullable` are `v[i]` where an out-of-range index answers the null element
-/// instead of raising, and both are declared `-> reference[r]`, so the store they answer in
-/// is the receiver's exactly as their dense twins' is.
-///
-/// What blocks them is a disagreement one layer down, and it is `@FR-O-Proxy`'s named
-/// hazard in the ALLOCATE direction: the interpreter's materialise arm
-/// (`state/codegen.rs`, @PLN130 F1) fires on the deps PROXY — empty deps plus
-/// [`projection_container_var`] — while the free sweep reads the ORACLE.
-/// A `par` body's element bind is typed without a dep and classifies `Borrowed`, so it sits
-/// in the gap: adding the spellings makes the arm allocate a store the sweep then declines
-/// to free. Measured on `loft-suite/attic/scripts/1040-generic-par-worker-in-generic-fn.loft` — three
-/// leaked `Cell` records, both backends. The arm's own premise says why: it assumes empty
-/// deps mean `scopes.rs` STRIPPED them and a free therefore exists, which holds for the
-/// reassigned-container case it was written for and not for a dep that was never set.
-///
-/// Nothing today reads the wrong answer through the gap — `caller_arg_base` resolves a
-/// nullable element read by asking the oracle instead, which is why loft#1318 closed
-/// without this. Correcting the list needs the two sites to ask ONE question first.
+/// `OpGetVectorNullable` and `OpVectorRefNullable` are the same `v[i]`, read without a line for
+/// an index out of range because something guards the null (`@FR-E-Report`).  Which of the two a
+/// site emits is no property of the place, so every reader here takes both: a list that left
+/// the silent pair out let `if x == null` behind `x = v[i]` turn the copy `x` was due into a
+/// view.  `LOFT_NO_SILENT_PLACE=1` leaves them out.
 ///
 /// **The criterion is not "the return deps on parameter 0"**, which several more ops also
 /// satisfy: `OpNewRecord` and `OpInsertVector` both answer a `DbRef` in argument 0's store
@@ -4089,14 +4076,14 @@ pub fn is_projection_op(data: &Data, d_nr: u32) -> bool {
     matches!(
         data.def(d_nr).name(),
         "OpGetField" | "OpGetVector" | "OpVectorRef" | "OpGetRecord" | "OpRefFromChildRec"
-    )
+    ) || (matches!(
+        data.def(d_nr).name(),
+        "OpGetVectorNullable" | "OpVectorRefNullable"
+    ) && !crate::env_once!(std::env::var_os("LOFT_NO_SILENT_PLACE").is_some()))
 }
 
 /// `@FR-B-View` — does op `d_nr` answer a place inside its first argument?  The projections of
-/// [`is_projection_op`] and the NULLABLE element reads a discharged `v[i]!` / `v[i]?` /
-/// `v[i] ?? d` lowers to.  For a walk that only NAMES the place (which variable does this
-/// reach?); the strict list stays for the readers that drive the deps proxy, which strands a
-/// store on the nullable read.
+/// [`is_projection_op`], the silent element reads whatever its switch says.
 #[must_use]
 pub fn names_a_place(data: &Data, d_nr: u32) -> bool {
     is_projection_op(data, d_nr)
@@ -4309,22 +4296,13 @@ pub fn projection_container_place(data: &Data, value: &Value) -> Option<(u16, u3
 /// they are — the answer for a reader that asks *"which place does this value READ OUT OF?"*
 /// rather than *"may I trigger the deps proxy on it?"*.
 ///
-/// `OpGetVectorNullable` / `OpVectorRefNullable` are `v[i]` where an out-of-range index answers
-/// the null element instead of raising; they are declared `-> reference[r]` and meet
-/// [`is_projection_op`]'s criterion exactly, and that function's doc block says so at length.
-/// They are kept off ITS list for a reason one layer down — the interpreter's materialise arm
-/// fires on the deps PROXY while the free sweep reads the oracle, so widening the list there
-/// makes the arm allocate a store the sweep declines to free.  That hazard belongs to the
-/// PROXY, not to the notion, so a reader that only needs to NAME a place takes them.
-///
 /// The view-materialise walk is that reader: `@FR-N-Index` types `v[i]` as `τ?`, so a discharged
 /// element read is the ordinary spelling of a projection and its container has to be nameable,
 /// or the binding stays a live alias across a `remove` that renumbers it.  Nothing
 /// here reaches the proxy: the walk only records which place a view names, and the copy that
 /// pairs with it is emitted per ARM.
 ///
-/// Fold the two back together once the arm and the sweep ask one question — the split is a
-/// statement about today's readers, not about the language.
+/// With [`is_projection_op`] taking both reads the two answer alike.
 #[must_use]
 pub fn view_source_place(data: &Data, value: &Value) -> Option<(u16, u32)> {
     projection_place_of(data, value, true).map(|(c, f, _, _)| (c, f))
@@ -4341,7 +4319,7 @@ pub fn view_source_place(data: &Data, value: &Value) -> Option<(u16, u32)> {
 ///
 /// It is a second fact rather than a reading of `nullable_reads`, which the same walk already
 /// carries: that flag says WHICH OPS COUNT as projections at all (the two null-answering
-/// element reads, kept off `is_projection_op` for the deps proxy's sake), and both of its
+/// element reads, where `is_projection_op` leaves them out), and both of its
 /// settings admit element reads and field reads alike.  The two axes cross rather than nest.
 #[must_use]
 pub fn view_source_place_indexed(data: &Data, value: &Value) -> Option<((u16, u32), bool)> {

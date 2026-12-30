@@ -33,6 +33,7 @@
 
 use ir;
 use scope_fn;
+use scope_acting_links;
 use ir_pass_tree;
 use ir_type_deps;
 use own;
@@ -821,6 +822,8 @@ fn restore(n: ir::Node, form: integer, left: vector<ir::Node>, at: Counter) -> i
 // withdrawal, the copies of the captures whose place gets a new value (`@FR-P-Cap-View`).
 // @C191: a `&` element link is bound again after each append it follows, before any refusal reads the body.
 pub fn rewrite_with_link_reaims(b: ir::Bundle, std_end: integer) {
+  // `@FR-E-Place` — the form of each write to a linked group, now that what moves a list is known.
+  scope_acting_links::choose_group_writes(b, std_end);
   scope_link_keep::rewrite_program(b, std_end);
   forms = rewrite_program(b, std_end);
   scope_view_walk::rewrite_link_reaims(b, std_end);

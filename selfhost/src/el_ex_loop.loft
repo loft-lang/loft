@@ -348,7 +348,7 @@ fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     x = ex(checked!.code, x.tp);
     vars.links.walk_hold = checked!.ahead;
     vars.links.walk_from = [checked!.from];
-  } else if par == null && el_types::is_collection(el_types::base(x.tp)) && !el_ex_iter_attr::is_source_place(e, x.code) && len(el_types::deps(el_ex_vector::viewing_its_holder(e, x.code, el_types::without_deps(x.tp)))) > 0 {
+  } else if par == null && el_types::is_collection(el_types::base(x.tp)) && !el_ex_iter_attr::is_source_place(e, x.code) && (el_group::reads_a_link_answer(e, x.code) || len(el_types::deps(el_ex_vector::viewing_its_holder(e, x.code, el_types::without_deps(x.tp)))) > 0) {
     x = held_walk(e, vars, x);
   }
   if keyed_kind(x.tp) && !(x.tp is TyOptional) {
@@ -1847,6 +1847,94 @@ fn plain_vector_place(e: el::El, place: ir::Node) -> boolean {
   }
 }
 
+// `Parser::fit_comprehension_item` (`@C127`, `@FR-E-Uncomp-NN`): a comprehension's number that does
+// not fit the element takes the element's default, or null where the element has one; it is never
+// refused.  A `?? d` written in the body answers for the misfit instead, as in a list written out
+// (`@FR-I-Narrow`).  `told` takes the range of each number that may take the default.
+fn fit_comprehension_item(e: el::El, vars: el_vars::Vars, code: ir::Node, have: ir::TypeT, want: ir::TypeT, told: vector<el_vars::RangeAdvice>, at: integer) -> ir::Node {
+  match el_types::base(want) {
+    TyTuple { elems: ws } => match el_types::base(have) {
+      TyTuple { elems: hs } => { return fit_tuple_items(e, vars, code, hs, ws, told, at); },
+      _ => { return code; }
+    },
+    _ => {}
+  }
+  if !(want is TyInteger) || !el_convert::narrowing_store(el_types::base(have), want) || el_convert::discharge_guarded(code) || el_convert::value_fits(e, vars, code, want) {
+    return code;
+  }
+  discharged = el_convert::guard_discharge(e, vars, code, want);
+  if discharged != null {
+    return discharged!;
+  }
+  match code {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: fit_comprehension_item(e, vars, inner, have, want, told, at) },
+    // The number is the last expression of the body's block, or of the arm taken.
+    NdBlock { block } => {
+      b0 = block[0]!;
+      if b0.name == "ncc" || len(b0.operators) == 0 {
+        return fit_number(e, code, want, told, at);
+      }
+      b0.operators[len(b0.operators) - 1] = fit_comprehension_item(e, vars, b0.operators[-1]!, have, want, told, at);
+      ir::NdBlock { block: [b0] }
+    },
+    NdIf { cond, t, f } => {
+      yes = fit_comprehension_item(e, vars, t, have, want, told, at);
+      ir::NdIf { cond: cond, t: yes, f: fit_comprehension_item(e, vars, f, have, want, told, at) }
+    },
+    NdNull => code,
+    NdReturn => code,
+    NdBreak => code,
+    NdContinue => code,
+    _ => fit_number(e, code, want, told, at)
+  }
+}
+
+fn fit_tuple_items(e: el::El, vars: el_vars::Vars, code: ir::Node, hs: vector<ir::TypeT>, ws: vector<ir::TypeT>, told: vector<el_vars::RangeAdvice>, at: integer) -> ir::Node {
+  match code {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: fit_tuple_items(e, vars, inner, hs, ws, told, at) },
+    NdBlock { block } => {
+      b0 = block[0]!;
+      if len(b0.operators) == 0 {
+        return code;
+      }
+      b0.operators[len(b0.operators) - 1] = fit_tuple_items(e, vars, b0.operators[-1]!, hs, ws, told, at);
+      ir::NdBlock { block: [b0] }
+    },
+    NdTuple { items } => {
+      if len(items) != len(ws) || len(hs) != len(ws) {
+        return code;
+      }
+      ir::NdTuple { items: [for i in items { fit_comprehension_item(e, vars, i, hs[i#index]!, ws[i#index]!, told, at) }] }
+    },
+    _ => code
+  }
+}
+
+// The range check of one number (`@FR-I-Narrow-U32`: a `u32` takes any number, and nothing is said
+// about it).
+fn fit_number(e: el::El, code: ir::Node, want: ir::TypeT, told: vector<el_vars::RangeAdvice>, at: integer) -> ir::Node {
+  unsigned = el_convert::into_u32_with_default(e, code, want);
+  if unsigned != null {
+    return unsigned!;
+  }
+  guarded = el_convert::guard_compound(e, code, want, false);
+  if guarded == code {
+    return code;
+  }
+  match guarded {
+    NdCall { args } => match args[3]! {
+      NdLong { n: d } => if d != null {
+        lo = match args[1]! { NdLong { n: l } => l ?? 0, _ => 0 };
+        hi = match args[2]! { NdLong { n: h } => h ?? 0, _ => 0 };
+        told += [el_vars::RangeAdvice { lo: lo, hi: hi, dflt: d!, at: at }];
+      },
+      _ => {}
+    },
+    _ => {}
+  }
+  guarded
+}
+
 #long "inherited"
 pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer, declared: ir::TypeT = ir::TyUnknown { n: 0 }, as_value: boolean = false, append: boolean = false, tells_type: boolean = false, field_deps: vector<integer>? = null) -> Ex {
   binds: vector<text> = [];
@@ -2239,6 +2327,10 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     }
   }
   // `@FR-N-Guard` — the body runs again after its end, as a `for` statement's does.
+  range_facts = el_ex_proof::fact_mark(vars);
+  if rw != null {
+    el_ex_proof::assume_counter(vars, rw!.lo, rw!.last, lv);
+  }
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, body!);
   b = el_ex_for::loop_body(e, vars, filter, fc, body!, ir::TyUnknown { n: 0 });
   el_ex_proof::loop_writes_end(e, loop_writes);
@@ -2358,6 +2450,9 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
         conv_body = wide_code!;
         converted = true;
       }
+    } else if el_types::base(declared) is TyTuple && el_types::base(in_t) is TyTuple {
+      // (The members' numbers are as wide as declared: `fit_tuple_items` makes each fit.)
+      in_t = el_types::without_deps(declared);
     } else if declared is TyOptional && in_t is TyNull {
       // (A body that answers nothing but `null`: the element is the declared one, absent.)
       in_t = el_types::without_deps(declared);
@@ -2367,6 +2462,18 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       }
     }
   }
+  if !e.first_pass && !el_types::is_unknown(declared) && (el_types::base(declared) is TyInteger || el_types::base(declared) is TyTuple) {
+    told: vector<el_vars::RangeAdvice> = [];
+    fitted = fit_comprehension_item(e, vars, conv_body, b.tp, el_types::without_deps(declared), told, e.p.nodes[body!].at);
+    if fitted != conv_body {
+      conv_body = fitted;
+      converted = true;
+    }
+    if len(told) > 0 {
+      vars.ranges.advice += [told[-1]!];
+    }
+  }
+  forget_facts(vars, range_facts);
   if el_types::is_unknown(in_t) || el_types::is_unknown(elem) {
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -4255,9 +4362,14 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     rs_fmt = el_ex_walk::resume_by_key_step(e, vars, [ir::NdVar { n: state }, ksrc_fmt, ir::NdInt { n: on_fmt }, ir::NdInt { n: arg_fmt }], ir::NdKeys { keys: el_schema::key_descriptors(e, known_fmt) }, st, id, [], el_ex_walk::block_open_pos(e, body!));
   }
   // `@FR-N-Guard` — the body runs again after its end, as a `for` statement's does.
+  range_facts = el_ex_proof::fact_mark(vars);
+  if rw != null {
+    el_ex_proof::assume_counter(vars, rw!.lo, rw!.last, lv);
+  }
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, body!);
   b = el_ex_for::loop_body(e, vars, filter, fc, body!, ir::TyUnknown { n: 0 });
   el_ex_proof::loop_writes_end(e, loop_writes);
+  forget_facts(vars, range_facts);
   _ = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
   // (`change_var_type(append_value, format_type)`: the value takes the body's type as it is, a
