@@ -1499,7 +1499,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
   // A vector field of a local record is copied into the buffer at the tail, as such a local is.
   field_tail = calls(e, ptail_blk, "OpGetField") && place_root(e, ptail_blk) >= 0 && !vars.vars[place_root(e, ptail_blk)]!.argument;
   blk_val_v = if !e.first_pass && match tail { NdBlock { block: bvb } => bvb[0].name == "block", _ => false } {
-    match el_ex_deliver_exit::peel_block_insert(tail) { NdVar { n: bvn } => if bvn != rb && !vars.vars[bvn].argument && el_vars::tp(vars, bvn) is TyVector { bvn } else { -1 }, _ => -1 }
+    match el_ex_deliver_exit::peel_block_insert(tail) { NdVar { n: bvn } => if bvn != rb && !vars.vars[bvn].argument && (el_vars::tp(vars, bvn) is TyVector) { bvn } else { -1 }, _ => -1 }
   } else { -1 };
   // (So is a vector field of a user call's answer, `def(e, h).bounds` — `return_projects_into_local`'s
   // call leg, Rust's CopyBorrow — and a `reduce` block's accumulator, a fresh build

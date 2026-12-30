@@ -76,6 +76,15 @@ a `vector<T>?` function raw again: a view into a store the frame frees before th
 at the tail, with two or more child records, in its own store again where an earlier `return`
 answered through the buffer: that store leaks once per call (`calls/F-Ret/3072-…`).
 
+**`LOFT_NO_BLOCK_TAIL_DELIVERY=1`** (`@FR-F-Ret`, parse time, BOTH backends) answers a list that may
+be absent raw again where it stands in a block of its own at the tail (`{ { …; v } }`): the block's
+local keeps its store and one list leaks per call (`calls/F-Ret/a-list-that-may-be-absent-…`).
+
+**`LOFT_NO_DEFAULT_AWAITS_BUFFER=1`** (`@FR-F-Ret`, parse time, BOTH backends) lets the function a
+default became grow its buffer out of a local that may not be renamed (`{ v = if c { [7] } else
+{ [8] }; v }`): the bind drops the caller's list for the arm's, one leaked per construction
+(`calls/F-Default-Field/a-list-fields-default-…`).
+
 **`LOFT_NO_TEMP_PART_COPY=1`** (`@FR-O-Move`, parse time, BOTH backends) answers what a call with
 no loft body reads out of a temporary (`json_parse(raw).item(1)`) as the view it is again: the
 frame frees the temporary and the caller frees the same store (`ownership/O-Move/3071-…`).

@@ -1340,10 +1340,14 @@ impl Parser {
             let unread_call_buffers = self.unread_call_buffers(body);
             // (`@FR-F-Ret` — the function a default became reserves its buffer between the passes,
             // as a lambda does, so a local that may not be renamed waits for it: grown into the
-            // buffer, a local bound to a branch dropped the caller's list for the arm's.)
+            // buffer, a local bound to a branch dropped the caller's list for the arm's.
+            // `LOFT_NO_DEFAULT_AWAITS_BUFFER=1` lets it grow.)
             let def = self.data.def(self.context);
             let is_plain_fn = !def.name().contains("__lambda")
-                && !def.label().contains("___dflt_")
+                && (!def.label().contains("___dflt_")
+                    || crate::env_once!(
+                        std::env::var_os("LOFT_NO_DEFAULT_AWAITS_BUFFER").is_some()
+                    ))
                 && self.data.def_type(self.context) == crate::data::DefType::Function;
             // @PLN85 D-own-1 slice 3 — the per-var verdict sentinel (trace only):
             // one line per promotion verdict so the corpus's coverage of every

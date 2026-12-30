@@ -309,7 +309,7 @@ impl Parser {
 
     /// The value that a tail of plain blocks, `{ { …; v } }`, answers, through spans and a
     /// `return`: the last statement of the innermost block whose own answer may be null.  Any
-    /// other tail is itself.
+    /// other tail is itself.  `LOFT_NO_BLOCK_TAIL_DELIVERY=1` answers the tail as it stands.
     pub(super) fn nullable_block_tail(tail: &mut Value) -> &mut Value {
         let descends = match tail.unspan() {
             Value::Return(inner) => matches!(inner.unspan(), Value::Block(_)),
@@ -320,7 +320,8 @@ impl Parser {
             }
             _ => false,
         };
-        if !descends {
+        if !descends || crate::env_once!(std::env::var_os("LOFT_NO_BLOCK_TAIL_DELIVERY").is_some())
+        {
             return tail;
         }
         let last = match tail.unspan_mut() {
