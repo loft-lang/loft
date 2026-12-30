@@ -111,7 +111,7 @@ impl Parser {
         // A name is part of what the call says (`@FR-Disp-Applicable`): the arguments of a call of
         // an overload set are put in the order of the parameters, and the call is then chosen as
         // any other, among the definitions that have those names there.
-        if !named_args.is_empty() && !(self.default && is_op(name)) {
+        if !(named_args.is_empty() || self.default && is_op(name)) {
             use crate::parser::named_arguments::Named;
             let qualified = source != u16::MAX;
             match self.place_named(

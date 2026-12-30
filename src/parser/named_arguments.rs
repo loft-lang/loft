@@ -142,7 +142,7 @@ impl Parser {
         if set == u32::MAX || self.data.def_type(set) != DefType::Dynamic {
             return None;
         }
-        let names: Vec<&str> = named
+        let by_name: Vec<&str> = named
             .iter()
             .map(|(n, _, _)| n.as_str())
             .chain([name])
@@ -153,7 +153,7 @@ impl Parser {
                 continue;
             };
             let Some(at) = self
-                .named_places(*r, given, &names, false)
+                .named_places(*r, given, &by_name, false)
                 .and_then(|s| s.last().copied())
             else {
                 continue;
@@ -190,7 +190,7 @@ impl Parser {
                 return Named::Refused;
             }
         }
-        let names: Vec<&str> = named.iter().map(|(n, _, _)| n.as_str()).collect();
+        let by_name: Vec<&str> = named.iter().map(|(n, _, _)| n.as_str()).collect();
         let mut all: Vec<Type> = types.to_vec();
         all.extend(named.iter().map(|(_, _, t)| t.clone()));
         let routed = self.data.routed_types(&all);
@@ -200,7 +200,7 @@ impl Parser {
             .unwrap_or_default()
             .into_iter()
             .filter_map(|d| {
-                self.named_places(d, given, &names, true)
+                self.named_places(d, given, &by_name, true)
                     .map(|slots| (d, slots))
             })
             .collect();
@@ -212,7 +212,7 @@ impl Parser {
                 .candidates(source, called, &routed[0])
                 .into_iter()
                 .find_map(|d| {
-                    self.named_places(d, given, &names, true)
+                    self.named_places(d, given, &by_name, true)
                         .map(|slots| (d, slots))
                 })
         {
@@ -220,7 +220,7 @@ impl Parser {
         }
         // As the call reads, for a refusal.
         let mut written = vec![String::new(); given];
-        written.extend(names.iter().map(|n| (*n).to_string()));
+        written.extend(by_name.iter().map(|n| (*n).to_string()));
         let chosen = if fit.is_empty() {
             self.refuse_named(called, &all, &Selection::NoneApplicable, at, written);
             None
@@ -232,11 +232,11 @@ impl Parser {
         let Some((d, slots)) = chosen.map(|i| fit[i].clone()) else {
             return Named::Refused;
         };
-        let last = slots.iter().max().map_or(0, |m| m + 1);
+        let past_last = slots.iter().max().map_or(0, |m| m + 1);
         let mut placed = Placed {
-            list: vec![Value::Null; last],
-            types: vec![Type::Unknown(0); last],
-            names: vec![GAP.to_string(); last],
+            list: vec![Value::Null; past_last],
+            types: vec![Type::Unknown(0); past_last],
+            names: vec![GAP.to_string(); past_last],
         };
         let values = list.iter().chain(named.iter().map(|(_, v, _)| v));
         for (i, (s, v)) in slots.iter().zip(values).enumerate() {
@@ -245,13 +245,13 @@ impl Parser {
             placed.names[*s] = if i < given {
                 String::new()
             } else {
-                names[i - given].to_string()
+                by_name[i - given].to_string()
             };
         }
         // A call a variant decides is one of a function with a parameter for each argument, so
         // what was left out is filled in for it (`Parser::dynamic_dispatcher`).
         if placed.names.iter().any(|n| n == GAP) && self.by_variant(&fit, &routed) {
-            self.add_defaults_to(d, last, &mut placed.list, &mut placed.types);
+            self.add_defaults_to(d, past_last, &mut placed.list, &mut placed.types);
         }
         Named::Placed(placed)
     }
