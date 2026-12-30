@@ -3539,7 +3539,7 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
     TyOptional { inner: pe } => match pe {
       TyEnum { n: pen, is_ref } => {
         if !is_ref {
-          return el_schema::schema_type(e, "vector<{el::def(e, pen).name}>");
+          return el_schema::elem_vector_store(e, pe, el::def(e, pen).name);
         }
         penk = el::def(e, pen).known_type;
         return if penk < 0 || penk == el_schema::NO_TYPE { -1 } else { el_schema::vector_type(e, penk) };

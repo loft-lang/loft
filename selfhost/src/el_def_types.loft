@@ -805,6 +805,21 @@ fn iface_type(e: el::El, d: integer, tn: integer) -> ir::TypeT? {
   el_types::parse_type(e, tn)
 }
 
+// The types of a member's signature say what they hold (`@FR-F-Ret`), asked once every name is known.
+fn clear_signature(e: el::El, d: integer, params: vector<integer>, ret: integer?) {
+  for pn in params {
+    match e.p.nodes[pn] {
+      SParam { tp, init } => {
+        t = if tp == null || init != null { null } else { iface_type(e, d, tp!) };
+        if t != null { el_types::refuse_unclear(e, pn, t!); }
+      },
+      _ => {}
+    }
+  }
+  r = if ret == null { null } else { iface_type(e, d, ret!) };
+  if r != null { el_types::refuse_unclear(e, ret!, r!); }
+}
+
 // `interface Name (: Super (+ Super)*)? { member… }`               Parser::parse_interface
 #long "inherited"
 pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, members: vector<integer>, end: integer) {
@@ -894,6 +909,7 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
       },
       SIFn { kind, name: method, params, ret, ret_amp, ret_const, body, end: mend } => {
         member = if kind == "op" { "Op{op_rename(method)}" } else if kind == "operator" { el::op_key(method) } else { method };
+        if !e.first_pass && d >= 0 { clear_signature(e, d, params, ret); }
         if e.first_pass && d >= 0 {
           // The member's signature: its parameters as declared (`self: Self` among them) and
           // its result, `void` where it writes no `->` (loft#734).

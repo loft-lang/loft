@@ -1,0 +1,63 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-Ret` — the type after `->` says what the answer holds.  A `vector` without its element
+// type is refused there, as it is on a parameter (loft#3558): in a function, a method, an
+// interface, a generic, a lambda and a function type, bare or inside another type.  A list whose
+// elements have no size was read past its end where the answer went into another list.
+//
+// @falsified-at: 0a1dcdde8 — interpret exit 1 -> 0, native exit 1 -> 0
+// CHANNEL: the expected refusals.
+// ARMED: no instrument.
+// WITNESS: on 0a1dcdde8 the return types are taken as they stand, and `numbers(1)` alone, measured in a
+//   program of its own, stops in `vector_append` over a record that is not there.
+// HOLDS: every declaration below is refused where it is written, on both backends.
+
+struct H { n: integer }
+
+fn mk(n: integer) -> integer { n }
+
+// @EXPECT_ERROR: Expecting a clear type, found vector
+fn numbers(n: integer) -> vector { [mk(n), mk(n + 1)] }
+fn grid(n: integer) -> vector<vector<integer>> { [numbers(n), numbers(n + 10)] }
+
+// @EXPECT_ERROR: Expecting a clear type, found vector
+fn records(n: integer) -> vector { [H { n: n }, H { n: n + 1 }] }
+fn rows(n: integer) -> vector<vector<H>> { [records(n)] }
+
+// @EXPECT_ERROR: Expecting a clear type, found vector?
+fn maybe(n: integer) -> vector? { if n > 0 { [n] } else { null } }
+
+// @EXPECT_ERROR: Expecting a clear type, found vector<vector>
+fn nested(n: integer) -> vector<vector> { [[n]] }
+
+// @EXPECT_ERROR: Expecting a clear type, found (vector, integer)
+fn pair(n: integer) -> (vector, integer) { ([n], n) }
+
+// @EXPECT_ERROR: Expecting a clear type, found vector
+fn once<T>(x: T) -> vector { [x] }
+
+// @EXPECT_ERROR: Expecting a clear type, found vector
+fn all(self: H) -> vector { [self.n] }
+
+interface Listed {
+  // @EXPECT_ERROR: Expecting a clear type, found vector
+  fn listed(self: Self) -> vector
+}
+
+// @EXPECT_ERROR: Expecting a clear type, found vector
+fn takes_a_function(_f: fn(integer) -> vector) -> integer { 1 }
+
+// @EXPECT_ERROR: Expecting a clear type, found fn(vector) -> integer
+fn takes_a_reader(_f: fn(vector) -> integer) -> integer { 1 }
+
+// @EXPECT_ERROR: Expecting a clear type, found (vector, integer)
+fn takes_a_pair(p: (vector, integer)) -> integer { p.1 }
+
+// @EXPECT_ERROR: Expecting a clear type, found vector
+fn holds_a_lambda() -> integer {
+  f = fn(k: integer) -> vector { [k] };
+  len(f(1))
+}
+
+fn main() { println("{len(grid(1))} {len(rows(1))} {holds_a_lambda()}"); }

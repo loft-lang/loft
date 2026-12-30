@@ -491,7 +491,8 @@ pub fn elem_vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
     TyReference { n } => if n >= 0 && el_types::type_var(e, t) < 0 && el::def(e, n).known_type != NO_TYPE {
       return schema_type(e, "vector<{e.b.types[el::def(e, n).known_type].name}>");
     },
-    TyEnum { n, is_ref } => if is_ref && n >= 0 && el::def(e, n).known_type != NO_TYPE {
+    // (An enum named as a library's has its row under its qualified name, with fields or without.)
+    TyEnum { n } => if n >= 0 && el::def(e, n).known_type != NO_TYPE {
       return schema_type(e, "vector<{e.b.types[el::def(e, n).known_type].name}>");
     },
     TyTuple { elems } => {
