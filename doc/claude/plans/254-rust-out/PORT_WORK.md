@@ -32,7 +32,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Work | Done when |
 |---|---|---|
-| 1, before the rest | [The programs the corpus of the base finds wrong](#the-corpus-of-the-base): what is left, in five points | each passes interpreted and compiled |
+| 1, before the rest | [The programs the corpus of the base finds wrong](#the-corpus-of-the-base): what is left, in four points | each passes interpreted and compiled |
 | 2 | A load by key refuses a record whose stored null needs a calculated default, as the Rust does (`store_load_key` and the others that read a part of a file; `CHANGELOG.md` "A load by key says when it cannot compute a default").  The port loads it | the Rust's test of it passes on both halves of the port |
 | 3 | A struct pattern on a field that may be absent (`match p { P { t: q } => … }` with `t: text?`) is refused by the port and taken by the Rust | a cell, right in both halves |
 | 6 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform): the runs on Windows and macOS that are open there | as that section says |
@@ -69,7 +69,6 @@ group by itself as soon as it passes: a small offer is joined the same evening.
   passes.  Say what the word means there: a verdict the check could not make, or a fault.
 - **The corpus does not end.**  With four parts on GitHub, three stopped with 418, 736 and 331 programs not reached.
   Measure where the time goes after the eight are quick; say what the slowest ten cost.
-- **`selfhost/tests/keygen_test.loft`** passes in the port where the Rust ends with exit code 1: say which is right.
 
 Not yours: `B-RefType-Return/3430-…` and `E-Place-Held/an-element-of-a-called-links-list-…`, whose cure is on its
 way, and `tests/scripts/2707-collection-place-return-assign-and-append.loft`, which the Rust gets wrong too.
