@@ -126,6 +126,7 @@ pub(crate) use handoff::handle_handoff;
 mod index_proof;
 mod link_reaim;
 pub(crate) use link_reaim::rewrite_program as reaim_element_links;
+mod acting_links;
 mod held_answer;
 mod held_places;
 mod link_keep;

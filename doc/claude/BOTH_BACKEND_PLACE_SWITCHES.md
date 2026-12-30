@@ -60,10 +60,11 @@ answers before an index into one of its fields: `def(e, 1).list[0]!.n = 5` write
 off, the index reads through the place, and depends on the variable that holds it
 (`Parser::link_answer_holder`).
 
-**`LOFT_NO_LINK_KEEP=1`** (`@FR-E-Place-Held`, after parsing) hands an element of a called link's list
+**`LOFT_NO_LINK_KEEP=1`** (`@FR-E-Place-Held`, `@FR-E-Place`, after parsing) hands an element of a called link's list
 over in place where the function it goes to moves that list: `f(e, def(e, 0).list[1]!)`, with `f`
 growing the list, reads the room the element left, or is refused.  With it off, a function that only
-reads the element gets a copy (`scopes::link_keep`).
+reads the element gets a copy (`scopes::link_keep`), and so does a read beside an index that moves the
+list, `pick(e, 0).h[grow(e, 1)]`, where `pick` has an effect of its own.
 
 **`LOFT_NO_RECORD_PLACE_TURN=1`** (`@FR-E-Asgn`, parse time) copies a record or a struct-enum into
 an element with the value read before the place's index (`h.ps[next(h)] = made(h)` runs `made`
