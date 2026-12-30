@@ -151,6 +151,24 @@ at all.  A copy across files is the C compiler's work, in the one unit of a `--s
 debugger, live reload and the prompt keep every feature they have; whatever they read of a body is
 listed first (claim 11).
 
+### Inlining is never needed for the answer
+
+> **A program means the same with every copy of a function into its caller turned off.  Copying
+> only makes it faster.**
+
+(Owner.)  So no answer, refusal, message or release may hang on a copy, and a design step that drops one
+can only cost speed.  Two proofs, kept apart:
+
+- **the meaning**: the suite with copying off, every kind at once, against the suite with it on; same
+  output, same releases, no leak.  It runs by itself, not as part of this plan's unit comparisons;
+- **the speed**: the benches, on and off (claim 13).
+
+A function on a circle of calls is never force-inlined: `on_call_cycle` (`src/c/mod.rs`) sees to that
+today.  Inside a file it reads the file's own calls; for a circle across files the header's calls are
+enough.  The switches exist per rewrite (`LOFT_NO_INLINE_LEAF`, `LOFT_NO_WRAPPER_INLINE`,
+`LOFT_NO_GEN_INLINE`, `LOFT_NO_INLINE_READER`, `LOFT_NO_INLINE_APPENDER`, `LOFT_NO_INLINE_HOLDER_LINK`,
+`LOFT_NO_INLINE_HINT`); the first proof sets them together.
+
 ## What goes
 
 - the group job of the driver, `in_call_cycles` and `refuse_lone_cycles`;
@@ -185,6 +203,7 @@ a result: send the case.
 | 11 | nothing needs a body after its C or bytecode is written | list every reader after that point: the debugger, `introspect`, live reload, the prompt, `loft test`, the store checker | that reader gets a row of its own, or that mode keeps its bodies |
 | 12 | a template can travel as its source | instances of the suite's and the libraries' generics made from the header's source text against today's, the same C; with names, constants and private functions of its own file in it | the row carries what the text cannot say, or the template's file writes the instance on request |
 | 13 | loft copies nothing across files that a program needs for its speed | the rewrites that copy a body (`body_seen`, `(R-InlineLeaf)`, the frame-result and store twins), each with "same file" as its condition, in a `--ship` build: the benches before and after | the routine and its loss go to the owner |
+| 14 | no program needs a copy for its answer | the suite on both backends with all inlining switches of § Inlining set at once | that program is a defect of its own, cured before the copy across files goes |
 
 Claims 1, 2 and 9 come first: they are read and counted, and nothing has to be built for them.
 
