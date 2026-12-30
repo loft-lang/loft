@@ -49,6 +49,24 @@ printf '#!/bin/sh\necho planted\n' > other; chmod 700 other; rm "$b"; ln -s ../.
   assert(len([for x in l if x.contains("rejecting suspicious cached binary") { 1 }]) == 2, "it is said: {l}");
 }
 
+fn test_starts_at_one_time_leave_each_other_alone() {
+  if !exists("/bin/sh") { return; }
+  l = told(`mkdir home; export LOFT_HOME="$d/home" LOFT_STDLIB_CACHE=1 XDG_CACHE_HOME="$d/cache"
+for k in 1 2 3 4 5 6 7 8; do mkdir $k; cp p.loft $k/; done; (cd 1 && "$loft" p.loft)
+for round in 1 2 3; do pids=
+  for k in 1 2 3 4 5 6 7 8; do (cd $k && exec "$loft" p.loft > said 2>&1) & pids="$pids $!"; done
+  for p in $pids; do wait $p || echo "a start failed"; done
+  for k in 1 2 3 4 5 6 7 8; do [ "$(cat $k/said)" = ran ] || cat $k/said; done; done
+echo whole`, []);
+  assert(l == ["ran", "whole"], "{l}");
+}
+
+fn test_a_build_without_a_cache_keeps_nothing() {
+  if !exists("/bin/sh") { return; }
+  l = told(`LOFT_NATIVE_NO_CACHE=1 "$loft" --native p.loft; ls .loft/cache/native-* 2>/dev/null; echo looked`, []);
+  assert(l == ["ran", "looked"], "{l}");
+}
+
 // In a folder for temporary files that everyone writes, `loft-<user>` may be there already: open to all, or a link.
 // The third word is what is done with it, the second the way to run.
 const PLANT = `mkdir tmp elsewhere home; chmod 700 elsewhere; u="tmp/loft-$(id -u)"

@@ -159,3 +159,21 @@ fn test_what_a_time_bound_stops() { called::holds("calls_timeouts", 3); }
 
 // The exit code of each phase that stops a run.
 fn test_what_stops_a_run() { called::holds("calls_phases", 7); }
+
+// What a program loads: a library and its modules, two libraries with a type of one name, a file without `main`, a
+// stored standard library, and what a consumer is told of a library's code.
+fn test_what_a_program_loads() { called::holds("calls_loads", 23); }
+
+// What ends a program that recurses or nests too deep, faults inside a loop, or overflows without a word.
+fn test_what_ends_a_program_that_goes_too_deep() { called::holds("calls_depths", 11); }
+
+// Values that cross a file, a delivery, a closure, a cast, a format or a log, on both backends.
+fn test_what_values_become() { called::part_holds("calls_values", 32, 0, 2); }
+fn test_what_values_become_too() { called::part_holds("calls_values", 32, 1, 2); }
+
+// Programs that once left a store behind: none does.
+fn test_nothing_is_left_behind() { called::holds("calls_leaks", 1); }
+
+// Programs that are warned or refused, where each half of loft has a wording or a column of its own, and what they do
+// after it: the cases of `tests/error_messages/cases`, each of which ends with a code of loft and never by a signal.
+fn test_what_is_warned_or_refused_in_two_wordings() { called::holds("calls_warned", 7); }
