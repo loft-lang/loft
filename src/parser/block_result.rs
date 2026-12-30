@@ -983,6 +983,8 @@ impl Parser {
                 && let Type::Vector(elm, _) = result.ret_promo_base()
                 && l.last().is_some_and(|x| match x.unspan() {
                     Value::Return(x) => match x.unspan() {
+                        // @FR-O-Proxy asks copy: a local's own list is copied into the buffer;
+                        // nothing is freed here.
                         Value::Var(v) => {
                             !self.vars.is_argument(*v) && self.vars.tp(*v).depend().is_empty()
                         }
