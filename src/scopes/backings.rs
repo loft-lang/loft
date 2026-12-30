@@ -145,6 +145,11 @@ pub(super) fn producer_owned_vectors(
         {
             continue;
         }
+        // A local that names no producer owns what it holds itself: `fn h() -> vector<H> { g(mk) }`
+        // hands up the list a generic made, and leaves the buffer it was given alone (loft#3554).
+        if function.tp(v).depend().is_empty() && super::drops::owned_list_hook() {
+            continue;
+        }
         // Every bind is one the producers account for, and every call handed a buffer of
         // `v`'s is the value of a bind of `v`.
         let mut ok = true;

@@ -1227,12 +1227,13 @@ pub(super) fn drop_hook(function: &Function, v: u16, data: &Data) -> Option<Valu
         {
             v
         }
-        // A local a closure captured, bound to a function value's answer: no buffer names that
-        // store either, so where the frame releases it (the closure ends with its pass and only
-        // borrowed) the hooks are the frame's.
+        // A local that owns its list: a generic's answer, or a function value's, comes in a store
+        // no buffer names, so where the frame releases it the hooks are the frame's (loft#3554).
+        // One a closure captured is such a local where the closure ends with its pass and only
+        // borrowed.
         // @FR-O-Proxy asks free — the hook is that owner's release.
         Type::Vector(_, _)
-            if function.is_captured(v)
+            if (function.is_captured(v) || owned_list_hook())
                 && !function.is_argument(v)
                 && !function.is_compiler_generated(v)
                 && function.proxy_says_owned(v) =>
@@ -1248,6 +1249,12 @@ pub(super) fn drop_hook(function: &Function, v: u16, data: &Data) -> Option<Valu
         Box::new(Value::Call(nr, vec![Value::Var(subject)])),
         Box::new(Value::Null),
     ))
+}
+
+/// `LOFT_NO_OWNED_LIST_HOOK=1` runs no hook for a list a local owns without a buffer, and takes a local
+/// that names none of its call buffers for one they own (loft#3554).
+pub(super) fn owned_list_hook() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_OWNED_LIST_HOOK").is_some())
 }
 
 /// The variable whose scope-end hook `op` is — the guard [`drop_hook`] emits,
