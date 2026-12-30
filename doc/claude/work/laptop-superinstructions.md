@@ -2,11 +2,14 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-Your last offer is joined, all eleven cures; their cells stand in the language suite, so write the receipts there
-(or offer the changed cells as new ones, as below).  A pull request is open and takes only cures of its own
-regressions: what you offer now goes into the next one.
+**Offer what is finished now.**  Your branch holds the cures of the stored tuples and more (#3534 to #3537, #3548,
+#3516, #3543, #3544, #3471) and none of it is offered.  Mark the last commit of a finished set with `Ready-to-merge: yes`
+as soon as both halves are right; a set still in work, such as #3556 and #3557, follows in the next offer.  #3548 corrupts
+memory, so it should reach the others soon.
 
-Merge `tuxedo-merger` before you go on: it holds the merge of #3440, your #3385 with its cells in the language suite, and a second single-file cut that changes how tuples are answered and copied.  Before an offer, run the quick checks: `scripts/ir_walker_audit.py optional --check-ratchet`, `scripts/pr_checks.py`, and a lifetime scan of the new cells.
+Merge `tuxedo-merger` before you offer.  Then run the quick checks: `scripts/ir_walker_audit.py optional
+--check-ratchet`, `scripts/pr_checks.py`, and a lifetime scan of the new cells.  Strike the rows below that your offer
+cures.
 
 | Order | Work | Done when |
 |---|---|---|
@@ -17,6 +20,7 @@ Merge `tuxedo-merger` before you go on: it holds the merge of #3440, your #3385 
 | 11 | **#3492**, **#3513** and **#3529**, one set of false warnings beside the joined #3404: after `?? return` a local still counts as absent where the record is written out in an arm; `?? R { … }` leaves the `?` on a record chosen by an `if`, and a store through a `&T?` parameter is judged by what a guard showed of a read | no warning on both programs, and the right ones still there; both halves |
 | 12 | **#3516**: the prompt refuses a struct named like an enum variant of the standard library, which a file accepts | the prompt answers as the file does, both halves |
 | 13 | **#3517, #3518 and #3519**, one set: what is logged for an index out of range (rule `E-Report`). It is logged twice where the vector's records are referred to elsewhere, and in a vector of an enum with fields; a guarded read is logged there too, and in a library function that answers a text | a guarded read logs nothing, an unguarded one logs once, both halves |
+| 14 | **#3558**: a function may declare `-> vector` without an element type, and the program then corrupts memory. A parameter written that way is refused | the return gets the refusal of the parameter, at the declaration, both halves |
 
 ## Where new cells go
 
