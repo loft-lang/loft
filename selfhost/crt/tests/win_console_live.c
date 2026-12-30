@@ -34,6 +34,7 @@ static int g_failed = 0;
 #include <windows.h>
 #include <fcntl.h>
 #include <io.h>
+#include <wchar.h>
 #include "../shim/crt_win_console.h"
 #else
 
@@ -357,9 +358,8 @@ static void push_win_key(INPUT_RECORD *r, BOOL down, WORD vk, WCHAR wc, WORD rep
     r->Event.KeyEvent.uChar.UnicodeChar = wc;
 }
 
-static void test_live_win32_smoke(void) {
+static void test_live_win32_pipe(void) {
     HANDLE saved_in = GetStdHandle(STD_INPUT_HANDLE);
-    HANDLE saved_err = GetStdHandle(STD_ERROR_HANDLE);
     int saved_fd0 = _dup(0);
 
     /* 1. Real Win32 anonymous pipe on stdin: `PeekNamedPipe` readiness + `_O_BINARY` upgrade on
@@ -401,18 +401,20 @@ static void test_live_win32_smoke(void) {
         _close(saved_fd0);
     }
     (void) SetStdHandle(STD_INPUT_HANDLE, saved_in);
+}
 
-    /* 2. Real Win32 console (`conhost.exe` via `AllocConsole` + `CONIN$` / `CONOUT$`): verifies
-     *    column detection, VT output enablement, raw mode arm/restore, `WriteConsoleInputW` ->
-     *    `ReadConsoleInputW` editing keys + UTF-16 surrogates + repeat count + noise filtering,
-     *    cooked line-mode readiness, and `GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0)` pause. */
-    BOOL allocated = AllocConsole();
+/* Runs inside a child spawned with `CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP` so its
+ * `CONIN$` / `CONOUT$` and `GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, 0)` never touch the
+ * parent runner's shared console (`STATUS_CONTROL_C_EXIT` = `0xC000013A`). */
+static void test_live_win32_isolated_console(void) {
+    HANDLE saved_in = GetStdHandle(STD_INPUT_HANDLE);
+    HANDLE saved_err = GetStdHandle(STD_ERROR_HANDLE);
     HANDLE h_conin = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE,
                                  FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
     HANDLE h_conout = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE,
                                   FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0);
     CHECK(h_conin != INVALID_HANDLE_VALUE && h_conout != INVALID_HANDLE_VALUE,
-          "open CONIN$ and CONOUT$ on Windows runner");
+          "open private CONIN$ and CONOUT$ on Windows runner");
     if (h_conin != INVALID_HANDLE_VALUE && h_conout != INVALID_HANDLE_VALUE) {
         (void) SetStdHandle(STD_INPUT_HANDLE, h_conin);
         (void) SetStdHandle(STD_ERROR_HANDLE, h_conout);
@@ -499,16 +501,100 @@ static void test_live_win32_smoke(void) {
     if (h_conout != INVALID_HANDLE_VALUE) CloseHandle(h_conout);
     (void) SetStdHandle(STD_INPUT_HANDLE, saved_in);
     (void) SetStdHandle(STD_ERROR_HANDLE, saved_err);
-    if (allocated) (void) FreeConsole();
+}
+
+static void spawn_isolated_console_child(void) {
+    wchar_t exe[MAX_PATH];
+    DWORD n = GetModuleFileNameW(0, exe, MAX_PATH);
+    CHECK(n > 0 && n < MAX_PATH, "GetModuleFileNameW");
+    if (n == 0 || n >= MAX_PATH) return;
+
+    SECURITY_ATTRIBUTES sa;
+    memset(&sa, 0, sizeof sa);
+    sa.nLength = sizeof sa;
+    sa.bInheritHandle = TRUE;
+    HANDLE out_r = 0, out_w = 0, nul_in = 0;
+    CHECK(CreatePipe(&out_r, &out_w, &sa, 0) != 0, "CreatePipe child stdout");
+    if (!out_r || !out_w) return;
+    (void) SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
+    nul_in = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa,
+                         OPEN_EXISTING, 0, 0);
+
+    wchar_t cmd[MAX_PATH + 64];
+    swprintf(cmd, MAX_PATH + 63, L"\"%ls\" --isolated-console", exe);
+    cmd[MAX_PATH + 63] = 0;
+
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof si);
+    memset(&pi, 0, sizeof pi);
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    si.hStdInput = nul_in;
+    si.hStdOutput = out_w;
+    si.hStdError = out_w;
+
+    BOOL started = CreateProcessW(exe, cmd, 0, 0, TRUE,
+                                  CREATE_NEW_CONSOLE | CREATE_NEW_PROCESS_GROUP,
+                                  0, 0, &si, &pi);
+    CloseHandle(out_w);
+    if (nul_in && nul_in != INVALID_HANDLE_VALUE) CloseHandle(nul_in);
+    CHECK(started != 0, "CreateProcessW --isolated-console");
+    if (!started) {
+        CloseHandle(out_r);
+        return;
+    }
+    CloseHandle(pi.hThread);
+    char buf[2048];
+    size_t used = 0;
+    for (;;) {
+        DWORD got = 0;
+        if (!ReadFile(out_r, buf + used, (DWORD) (sizeof(buf) - 1 - used), &got, 0) || got == 0) {
+            break;
+        }
+        used += got;
+        if (used + 1 >= sizeof(buf)) break;
+    }
+    buf[used] = '\0';
+    CloseHandle(out_r);
+
+    DWORD wait_rc = WaitForSingleObject(pi.hProcess, 30000);
+    DWORD exit_code = 999;
+    (void) GetExitCodeProcess(pi.hProcess, &exit_code);
+    CloseHandle(pi.hProcess);
+    if (wait_rc != WAIT_OBJECT_0 || exit_code != 0) {
+        fprintf(stderr, "isolated console child failed (wait=%lu, code=%lu):\n%s\n",
+                (unsigned long) wait_rc, (unsigned long) exit_code, buf);
+    }
+    CHECK(wait_rc == WAIT_OBJECT_0 && exit_code == 0,
+          "isolated Win32 console child passed all live checks");
 }
 #endif
 
-int main(void) {
+int main(int argc, char **argv) {
+#if defined(_WIN32)
+    if (argc > 1 && strcmp(argv[1], "--isolated-console") == 0) {
+        test_live_win32_isolated_console();
+        if (g_failed) {
+            printf("FAILED isolated_console: %d failed, %d passed\n", g_failed, g_passed);
+            fflush(stdout);
+            return 1;
+        }
+        printf("isolated %d passed\n", g_passed);
+        fflush(stdout);
+        return 0;
+    }
+#else
+    (void) argc;
+    (void) argv;
+#endif
     test_pure_key_and_utf8_translation();
 #if !defined(_WIN32)
     test_mock_win32_console_session();
 #else
-    test_live_win32_smoke();
+    test_live_win32_pipe();
+    spawn_isolated_console_child();
 #endif
     if (g_failed) {
         printf("FAILED win_console: %d failed, %d passed\n", g_failed, g_passed);
