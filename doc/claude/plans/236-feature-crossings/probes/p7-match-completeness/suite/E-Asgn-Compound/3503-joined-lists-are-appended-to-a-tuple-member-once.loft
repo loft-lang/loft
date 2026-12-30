@@ -1,0 +1,52 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Lists joined with `+` are appended to a member of a tuple once, in order.
+//
+// The rule is E-Asgn-Compound (@FR-E-Asgn-Compound): the right side is one value, added to the place.
+// The first list was built in the member, and the member was then appended to itself.
+//
+// Axes it MOVES: the number of lists; which of them is a name, or the member itself; a member that
+//   holds null; a tuple in a tuple.
+// Axes it HOLDS: the element is a number.
+//
+// @falsified-at: 8653e6f52 — by hand: `[1,7,1,7,8]`, and nothing says so.
+//   CHANNEL: values; both backends.
+//   WITNESS: `t = ([1], 2); t.0 += [7] + [8];`
+//   ARMED: LOFT_LEAK_CHECK=1
+
+fn test_two_and_three_lists() {
+  t = ([1], 2);
+  t.0 += [7] + [8];
+  assert("{t.0}" == "[1,7,8]", "{t.0}");
+  t.0 += [4] + [5] + [6];
+  assert("{t.0}" == "[1,7,8,4,5,6]", "{t.0}");
+}
+
+fn test_a_name_in_the_chain() {
+  t = ([1], 2);
+  w = [8];
+  t.0 += [7] + w;
+  assert("{t.0}" == "[1,7,8]", "{t.0}");
+  t.0 += w + [9];
+  assert("{t.0} {w}" == "[1,7,8,8,9] [8]", "{t.0} {w}");
+}
+
+fn test_a_chain_that_reads_the_member() {
+  t = ([1], 2);
+  t.0 += [7] + t.0;
+  assert("{t.0}" == "[1,7,1]", "{t.0}");
+}
+
+fn test_a_member_that_holds_null() {
+  t: (vector<integer>?, integer) = (null, 2);
+  t.0 += [7] + [8];
+  t.0 += [9];
+  assert("{t.0}" == "[7,8,9]", "{t.0}");
+}
+
+fn test_a_tuple_in_a_tuple() {
+  t = (([9], 2), 3);
+  t.0.0 += [1] + [2];
+  assert("{t.0.0}" == "[9,1,2]", "{t.0.0}");
+}

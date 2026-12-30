@@ -187,7 +187,7 @@ impl Parser {
 
     /// `@FR-F-Unread` (@C201): a statement that calls a routine answering a value and reads
     /// nothing of it is warned; `_ = f()` says the drop is meant.  `callee` is the routine's
-    /// name as its author wrote it, or "a function value"; `at` is the statement's first
+    /// name as its author wrote it, "a function value" or "a slice"; `at` is the statement's first
     /// token, where the cure's `_ = ` goes.
     pub(super) fn warn_dropped_result(&mut self, callee: &str, at: &crate::lexer::Position) {
         if !crate::cs_census::dropped_result_warned()
@@ -195,21 +195,27 @@ impl Parser {
         {
             return;
         }
-        let shown = if callee == "a function value" {
-            "the call through a function value".to_string()
-        } else {
-            format!("`{callee}`")
+        let (shown, what) = match callee {
+            "a function value" => (
+                "the result of the call through a function value".to_string(),
+                "call to drop the result",
+            ),
+            "a slice" => ("the slice".to_string(), "slice to drop it"),
+            _ => (
+                format!("the result of `{callee}`"),
+                "call to drop the result",
+            ),
         };
         diagnostic_at!(
             self.lexer,
             at,
             Level::Warning,
             code = "dropped-result",
-            "the result of {shown} is dropped: nothing reads it"
+            "{shown} is dropped: nothing reads it"
         );
         self.lexer.fix_last(crate::diagnostics::Fix {
             kind: crate::diagnostics::FixKind::Mechanical,
-            title: "write `_ = ` before the call to drop the result on purpose".to_string(),
+            title: format!("write `_ = ` before the {what} on purpose"),
             condition: None,
             edit: Some(crate::diagnostics::Edit {
                 line: at.line,

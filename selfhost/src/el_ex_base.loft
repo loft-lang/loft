@@ -2175,7 +2175,7 @@ pub fn tuple_field_read_at(e: el::El, r: ir::Node, base: integer, td: integer) -
         items += [sub_rd!];
       },
       _ => {
-        if keyed_kind(mt) && !(ta.typedef[0] is TyOptional) {
+        if keyed_kind(mt) {
           items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: if e.first_pass { 0 } else { el_schema::keyed_type(e, mt) } }])];
         } else if el_types::struct_enum_def(mt) >= 0 && !(ta.typedef[0] is TyOptional) {
           items += [el::cl(e, "OpGetField", [r, mpos, ir::NdInt { n: el::def(e, el_types::struct_enum_def(mt)).known_type }])];
@@ -3215,6 +3215,10 @@ pub fn tuple_vector_rows(e: el::El, t: ir::TypeT, lit: integer, declared: boolea
       if rvd >= 0 && rtd >= 0 {
         e.b.data.definitions[rvd].parent = rtd;
       }
+    }
+    if len([for je in jelems if el_types::base(je) is TyNull { 1 }]) > 0 {
+      el::diag_past(e, diagnostics::DG_FATAL, "", cb + 1, "a member of this tuple is `null` and has no type — write the type of the tuple, as in `r: (text?, integer) = (null, 5)`");
+      return null;
     }
     el::refuse(e, "a vector of tuples with a member of this kind");
     return null;

@@ -1144,7 +1144,10 @@ impl Scopes<'_> {
                     // `member_write` kept the plain put, and the write's work-ref freed the
                     // member the tuple frees too, while the displaced member leaked.
                     // `LOFT_NO_NULL_MEMBER_OWNED=1` leaves it unpaired.
+                    // A list written there later stays in its buffer, which the member's type names
+                    // and which releases it (`Parser::member_names_its_list`).
                     if let Value::Tuple(members) = value.unspan()
+                        && let Type::Tuple(elems) = function.tp(v).base()
                         && !crate::env_once!(
                             std::env::var_os("LOFT_NO_NULL_MEMBER_OWNED").is_some()
                         )
@@ -1157,7 +1160,11 @@ impl Scopes<'_> {
                                 Value::Call(d, a) => a.is_empty() && *d == sentinel,
                                 _ => false,
                             };
-                            if null && self.written_tuple_members.contains(&(ov, idx)) {
+                            let buffered = elems
+                                .get(usize::from(idx))
+                                .is_some_and(|t| !t.depend().is_empty());
+                            if null && !buffered && self.written_tuple_members.contains(&(ov, idx))
+                            {
                                 m.entry(idx).or_insert(None);
                             }
                         }

@@ -1,6 +1,7 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+use super::expressions::{build_nested_tuple_assign, extract_nested_tuple_lhs};
 use super::{
     Argument, DefType, Function, Level, Parser, ToString, Type, Value, diagnostic_format, v_block,
     v_if, v_loop, v_set,
@@ -318,6 +319,44 @@ impl Parser {
         ops
     }
 
+    /// `@FR-E-Asgn-Compound` — `t.0 += [7] + [8]`: the first operand is built straight into the
+    /// member, so each later one is appended there too, read before the build where it reads the
+    /// tuple.  A vector made of the whole chain would hold what the member held, and the member
+    /// would then be appended to itself.  `None` where `code` is no literal built into a member.
+    fn append_after_tuple_literal(
+        &mut self,
+        code: &mut Value,
+        tp: &Type,
+        parts: &[(Value, Type)],
+        rec_tp: i32,
+    ) -> Option<Type> {
+        let Value::Block(bl) = code.unspan_mut() else {
+            return None;
+        };
+        let Some(Value::Set(acc, place)) = bl.operators.first().map(Value::unspan) else {
+            return None;
+        };
+        let (acc, root) = (*acc, extract_nested_tuple_lhs(place)?.root);
+        if !matches!(bl.operators.last().map(Value::unspan), Some(Value::Var(v)) if *v == acc) {
+            return None;
+        }
+        let rec = Value::Int(rec_tp);
+        let (mut before, mut after) = (Vec::new(), Vec::new());
+        for (val, part_tp) in parts {
+            self.refuse_mixed_elements(tp, part_tp);
+            let val = if !self.first_pass && val.reads_var(root) {
+                Value::Var(self.vector_copy_of(tp, val, &rec, &mut before))
+            } else {
+                val.clone()
+            };
+            after.push(self.cl("OpAppendVector", &[Value::Var(acc), val, rec.clone()]));
+        }
+        let end = bl.operators.len() - 1;
+        bl.operators.splice(end..end, after);
+        bl.operators.splice(1..1, before);
+        Some(tp.clone())
+    }
+
     /// loft#2407 — `[]` answered where only another arm names its element: an empty vector of
     /// `tp` in a store of its own, as a typed empty literal is built.
     pub(crate) fn empty_vector_value(&mut self, tp: &Type) -> Value {
@@ -393,13 +432,14 @@ impl Parser {
             return self.parse_append_vector(code, tp, parts, u16::MAX, None);
         }
         let mut ls = Vec::new();
-        let rec_tp = if let Type::Vector(cont, _) = tp {
+        let rec_tp = match tp {
             // The narrow-aware element type (see `append_elem_tp`).
-            let cont = (**cont).clone();
-            self.append_elem_tp(&cont)
-        } else {
-            i32::MIN
+            Type::Vector(cont, _) => self.append_elem_tp(cont),
+            _ => i32::MIN,
         };
+        if let Some(tp) = self.append_after_tuple_literal(code, tp, parts, rec_tp) {
+            return tp;
+        }
         let parts_own = self.copy_out_compound_reads(code, tp, parts, orig_var, rec_tp, &mut ls);
         let parts: &[(Value, Type)] = &parts_own;
         // Cluster I-d (@PLN85 cluster V) — the store `orig_var` ends up
@@ -2525,6 +2565,13 @@ that variable, field or element by its own name"
         } else if !crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_CLOSURE_PARENT").is_some()) {
             self.closure_parent_end(d_nr);
         }
+        if !self.first_pass && self.lexer.diagnostics().error_count() == 0 {
+            self.vars.refuse_untyped_members(
+                &mut self.lexer,
+                &self.data,
+                &self.data.definitions[d_nr as usize].code,
+            );
+        }
         self.body_end(d_nr);
         self.data.definitions[d_nr as usize]
             .variables
@@ -3097,6 +3144,13 @@ that variable, field or element by its own name"
                 .retire_capture_placeholders(self.data.def(d_nr).code());
         } else if !crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_CLOSURE_PARENT").is_some()) {
             self.closure_parent_end(d_nr);
+        }
+        if !self.first_pass && self.lexer.diagnostics().error_count() == 0 {
+            self.vars.refuse_untyped_members(
+                &mut self.lexer,
+                &self.data,
+                &self.data.definitions[d_nr as usize].code,
+            );
         }
         self.body_end(d_nr);
         self.data.definitions[d_nr as usize]
@@ -7242,6 +7296,26 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         self.keyed_place_materialise(&Value::Var(vec), kt, &keyed_tp)
     }
 
+    /// `@FR-Col-Insert-Absent` — the guarded build of the keyed local or tuple member `to` ahead
+    /// of a vector's records filed into it; `None` where its type holds no null.
+    pub(crate) fn absent_keyed_mint(&mut self, to: &Value, kt: u16, tp: &Type) -> Option<Value> {
+        match to.unspan() {
+            Value::Var(v) => self.keyed_local_materialise(*v),
+            _ if tp.peel_optional().1 && extract_nested_tuple_lhs(to).is_some() => {
+                self.keyed_place_materialise(to, kt, tp)
+            }
+            _ => None,
+        }
+    }
+
+    /// Is the `[` next in the source the start of a comprehension?
+    pub(crate) fn comprehension_follows(&mut self) -> bool {
+        let before = self.lexer.link();
+        let found = self.lexer.has_token("[") && self.lexer.peek_token("for");
+        self.lexer.revert(before);
+        found
+    }
+
     /// The same guarded build for a keyed PLACE rather than a keyed local — the emission
     /// itself, so the two place-kinds cannot drift about what "build the empty one first"
     /// produces.
@@ -7261,30 +7335,34 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         keyed_tp: &Type,
     ) -> Option<Value> {
         let test = self.cl("OpVectorIsNull", std::slice::from_ref(place));
-        let mint = match place.unspan() {
-            Value::Var(v) => self.cl("OpDatabase", &[Value::Var(*v), Value::Int(i32::from(kt))]),
-            Value::TupleGet(tuple_var, idx) => {
-                let (tuple_var, idx) = (*tuple_var, *idx);
-                let base = keyed_tp.base().clone();
-                let kvb = self.vars.work_keyed(&base, &mut self.lexer);
-                // `@FR-H-FreeTwice` — the TUPLE owns the store it is handed and releases it with
-                // its members, so this accumulator is only the vehicle of the mint: its null
-                // init names no store (`bind_lowering::keyed_null_mints`), `OpDatabase` mints
-                // one, and it frees nothing.  As an owner it minted a store at function entry,
-                // the build reclaimed it in place, and its exit free released the tuple's
-                // member a second time.  `LOFT_NO_TUPLE_PLACE_VEHICLE=1` keeps it an owner.
-                if !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PLACE_VEHICLE").is_some()) {
-                    self.vars.mark_inline_ref(kvb);
+        let mint = if let Value::Var(v) = place.unspan() {
+            self.cl("OpDatabase", &[Value::Var(*v), Value::Int(i32::from(kt))])
+        } else {
+            let lhs = extract_nested_tuple_lhs(place)?;
+            let base = keyed_tp.base().clone();
+            let kvb = self.vars.work_keyed(&base, &mut self.lexer);
+            // `@FR-H-FreeTwice` — the TUPLE owns the store it is handed and releases it with
+            // its members, so this accumulator is only the vehicle of the mint: its null
+            // init names no store (`bind_lowering::keyed_null_mints`), `OpDatabase` mints
+            // one, and it frees nothing.  As an owner it minted a store at function entry,
+            // the build reclaimed it in place, and its exit free released the tuple's
+            // member a second time.  `LOFT_NO_TUPLE_PLACE_VEHICLE=1` keeps it an owner.
+            if !crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_PLACE_VEHICLE").is_some()) {
+                self.vars.mark_inline_ref(kvb);
+                // A tuple in a tuple releases no member's store: there the vehicle stays the
+                // owner, and the member names it.
+                if lhs.chain.is_empty() {
                     self.vars.set_skip_free(kvb);
+                } else {
+                    self.set_member_deps(&lhs, &[kvb]);
                 }
-                let db = self.cl("OpDatabase", &[Value::Var(kvb), Value::Int(i32::from(kt))]);
-                Value::Insert(vec![
-                    v_set(kvb, Value::Null),
-                    db,
-                    Value::TuplePut(tuple_var, idx, Box::new(Value::Var(kvb))),
-                ])
             }
-            _ => return None,
+            let db = self.cl("OpDatabase", &[Value::Var(kvb), Value::Int(i32::from(kt))]);
+            Value::Insert(vec![
+                v_set(kvb, Value::Null),
+                db,
+                build_nested_tuple_assign(place, &lhs, Value::Var(kvb)),
+            ])
         };
         Some(crate::data::v_if(test, mint, Value::Null))
     }
@@ -10176,11 +10254,14 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // synthesised `never`, and naming that (or prescribing a `use` for it) points
             // at something the author never wrote.  Fatal because every caller below needs
             // a record shape, so the parse cannot usefully go on.
-            diagnostic!(
-                self.lexer,
-                Level::Fatal,
-                "cannot build this record — its type never resolved"
-            );
+            // (A tuple with a member that is a bare `null` names no undefined type: it says so.)
+            let said = if crate::variables::Function::holds_untyped_member(&self.data, in_t, false)
+            {
+                crate::variables::Function::untyped_member_message("this tuple")
+            } else {
+                "cannot build this record — its type never resolved".to_string()
+            };
+            diagnostic!(self.lexer, Level::Fatal, "{said}");
             return ls;
         }
         // P188: when the LHS local is a keyed collection

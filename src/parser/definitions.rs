@@ -4376,6 +4376,13 @@ impl Parser {
             // themselves, so no copy of the body is made per function.
             let ctx = self.context as usize;
             if !is_stub {
+                if self.lexer.diagnostics().error_count() == 0 {
+                    self.vars.refuse_untyped_members(
+                        &mut self.lexer,
+                        &self.data,
+                        &self.data.definitions[ctx].code,
+                    );
+                }
                 self.vars.test_used(
                     &mut self.lexer,
                     &self.data,
@@ -9073,6 +9080,13 @@ impl Parser {
             let warn_pos = self.lexer.at();
             let ctx = tmpl_nr as usize;
             if !is_stub {
+                if self.lexer.diagnostics().error_count() == 0 {
+                    self.vars.refuse_untyped_members(
+                        &mut self.lexer,
+                        &self.data,
+                        &self.data.definitions[ctx].code,
+                    );
+                }
                 self.vars.test_used(
                     &mut self.lexer,
                     &self.data,

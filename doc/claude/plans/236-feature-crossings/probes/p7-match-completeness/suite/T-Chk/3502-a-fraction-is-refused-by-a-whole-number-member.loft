@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A `float` written to an `integer` member of a tuple is refused.
+//
+// The rule is T-Chk (@FR-T-Chk): the value is checked against the type of the place, as for a local.
+// The member took any value, and read back its bits.
+//
+// @EXPECT_ERROR: expected integer, got float on assignment
+// @falsified-at: 8653e6f52 — by hand: the program compiles, and nothing says so.
+//   CHANNEL: diagnostic; both backends.
+
+fn main() {
+  t = (1, 2);
+  t.0 = 2.5;
+  println("{t.0}");
+}

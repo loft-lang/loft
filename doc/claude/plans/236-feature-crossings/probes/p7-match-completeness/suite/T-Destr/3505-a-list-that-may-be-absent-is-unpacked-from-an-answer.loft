@@ -1,0 +1,53 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A tuple with a list that may be absent is unpacked into names of its own.
+//
+// The rule is T-Destr (@FR-T-Destr): each name is bound to its member, a list by copy (@FR-B-Copy).
+// The name and the tuple released one list, and the program stopped on the second release.
+//
+// Axes it MOVES: a list that is there, and one that is not; a call and a function value; a loop; the
+//   name written after.
+// Axes it HOLDS: the tuple has one list and one number.
+//
+// @falsified-at: 8653e6f52 — by hand: the program stops on a store freed twice.
+//   CHANNEL: panic; both backends.
+//   WITNESS: `(a, b) = pair(2);` where `pair` answers `(vector<integer>?, integer)`.
+//   ARMED: LOFT_LEAK_CHECK=1
+
+fn pair(k: integer) -> (vector<integer>?, integer) { ([7], k) }
+
+fn none(k: integer) -> (vector<integer>?, integer) { (null, k) }
+
+fn test_a_list_that_is_there() {
+  (a, b) = pair(2);
+  assert("{a} {b}" == "[7] 2", "{a} {b}");
+  a += [8];
+  assert("{a}" == "[7,8]", "{a}");
+  (c, d) = pair(3);
+  c = [9];
+  assert("{c} {d}" == "[9] 3", "{c} {d}");
+}
+
+fn test_a_list_that_is_absent() {
+  (a, b) = none(2);
+  assert("{a} {b}" == "null 2", "{a} {b}");
+  x = [7];
+  a += x;
+  assert("{a}" == "[7]", "{a}");
+}
+
+fn test_each_round_of_a_loop() {
+  r = "";
+  for i in 0..3 {
+    (a, b) = if i == 1 { none(i) } else { pair(i) };
+    r += "{a} {b} ";
+  }
+  assert("{r}" == "[7] 0 null 1 [7] 2 ", "{r}");
+}
+
+fn test_a_function_held_in_a_name() {
+  mk = fn(k: integer) -> (vector<integer>?, integer) { ([7], k) };
+  (a, b) = mk(2);
+  assert("{a} {b}" == "[7] 2", "{a} {b}");
+}

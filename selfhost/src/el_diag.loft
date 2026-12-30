@@ -1342,6 +1342,8 @@ fn walk_fn_syn_diags(
         }
       }
       if filter != null {
+        // The filter's `is V { f }` binds its fields for the body, as a condition's does (`@FR-E-Is`).
+        collect_is_binders(cx.p, filter!, false, st);
         walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, st);
       }
       if body != null {
@@ -1372,7 +1374,10 @@ fn walk_fn_syn_diags(
         st.loop_vars += [bn];
         add_live_var(st, bn);
       }
-      if filter != null { walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, st); }
+      if filter != null {
+        collect_is_binders(cx.p, filter!, false, st);
+        walk_fn_syn_diags(cx, b, def, filter!, is_gen, false, st);
+      }
       if body != null {
         st.loop_depth += 1;
         walk_fn_syn_diags(cx, b, def, body!, is_gen, false, st);
@@ -2831,6 +2836,42 @@ pub fn binder_peek(e: el::El, body: integer, name: text, nth: integer) -> intege
     return el::name_tok(e, from, name) + 1;
   }
   found[if nth < len(found) { nth } else { len(found) - 1 }]!
+}
+
+// `@FR-T-Record` — a tuple's type is its members' types, and a written `null` names none.  A value the
+// body still holds at `(null, integer)` has no layout, so it is refused here, once; asked of what the
+// body holds rather than of the literal, which may still meet its context after it is parsed.
+pub fn refuse_untyped_members(e: el::El, vars: el_vars::Vars, d: integer, body_syn: integer) {
+  body_node = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  for v in vars.vars {
+    nr = v#index;
+    if v.argument || !holds_untyped_member(e, v.type_def[0] ?? ir::TyVoid, false) || !el_ir::reads_var(body_node, nr) {
+      continue;
+    }
+    spelled = el_vars::written_name_of(vars, nr);
+    unnamed = spelled.starts_with("_") || spelled.contains("#") || spelled.contains(" ");
+    tok_at = e.p.nodes[body_syn].at;
+    if !unnamed {
+      earlier = len([for w in vars.vars if w#index < nr && !w.argument && el_vars::written_name_of(vars, w#index) == spelled { 1 }]);
+      peek_at = binder_peek(e, body_syn, spelled, earlier);
+      if peek_at >= 0 {
+        tok_at = peek_at;
+      }
+    }
+    holder = if unnamed { "this tuple" } else { "the tuple in `{spelled}`" };
+    el::diag_past(e, diagnostics::DG_ERROR, "", tok_at, "a member of {holder} is `null` and has no type — write the type of the tuple, as in `r: (text?, integer) = (null, 5)`");
+    return;
+  }
+}
+
+// Is a member of a tuple in `tp` typed by nothing but a written `null`?
+fn holds_untyped_member(e: el::El, tp: ir::TypeT, member: boolean) -> boolean {
+  match el_types::base(tp) {
+    TyNull => member,
+    TyTuple { elems } => len([for m in elems if holds_untyped_member(e, m, true) { 1 }]) > 0,
+    TyVector { inner } => holds_untyped_member(e, inner, false),
+    _ => false
+  }
 }
 
 // Check unused parameters/locals (`never-read`) and unmodified `const` primitive parameters.

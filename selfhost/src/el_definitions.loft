@@ -2147,6 +2147,9 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     el_trace::fn_end(e, vars, e.context);
   }
   el_walk_replace::store(e, vars, e.context);
+  if !e.first_pass && body != null && len([for de in e.diags.entries if de.level >= diagnostics::DG_ERROR { 1 }]) == 0 {
+    el_diag::refuse_untyped_members(e, vars, e.context, body!);
+  }
   if !e.first_pass && body != null && e.source == el::MAIN_SOURCE && !made {
     bclean = len(e.refused) == body_ref0 && len([for de in e.diags.entries[body_diag0..] if de.level >= diagnostics::DG_ERROR { 1 }]) == 0;
     el_diag::check_fn_used_and_const(e, vars, e.context, body!, params, body_clean: bclean);
