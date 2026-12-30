@@ -1220,11 +1220,33 @@ fn base_type_name(show: &str) -> String {
     // (`ref(P)?`).  Strip the `?` before removing `[...]` and `ref(...)`, then re-attach
     // it so nullable types keep their `?` suffix (loft#1459).
     let (body, opt) = show.strip_suffix('?').map_or((show, ""), |b| (b, "?"));
-    let base = body.split('[').next().unwrap_or(body);
-    let base = base
-        .strip_prefix("ref(")
-        .and_then(|s| s.strip_suffix(')'))
-        .unwrap_or(base);
+    // Both decorations stand on an element's type as well (`vector<ref(P)["o"]>["o"]`).  What is
+    // left between brackets is a key, and ends the name: a keyed value has no literal.
+    let mut base = String::new();
+    let mut open: Vec<bool> = Vec::new();
+    let mut rest = body;
+    while let Some(c) = rest.chars().next() {
+        if let Some(deps) = rest.strip_prefix("[\"") {
+            rest = deps.split_once("\"]").map_or("", |(_, after)| after);
+            continue;
+        }
+        if let Some(inner) = rest.strip_prefix("ref(") {
+            open.push(true);
+            rest = inner;
+            continue;
+        }
+        match c {
+            '[' => break,
+            '(' => open.push(false),
+            ')' if open.pop() == Some(true) => {
+                rest = &rest[1..];
+                continue;
+            }
+            _ => {}
+        }
+        base.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
     format!("{base}{opt}")
 }
 
@@ -3934,6 +3956,18 @@ impl ReplSession {
             self.record_input(input); // a def changes session state — persist it
             return Eval::Ran;
         }
+        let parts = crate::source_scan::statements(input);
+        if parts.len() > 1 {
+            let mut bound: Vec<String> = Vec::new();
+            for name in parts.iter().filter_map(|p| Self::binding_name(p)) {
+                if !bound.contains(&name) {
+                    bound.push(name);
+                }
+            }
+            if !bound.is_empty() {
+                return self.eval_line(input, &bound);
+            }
+        }
         if let Some((var, declared)) = Self::binding_parts(input) {
             return self.eval_binding(input, &var, declared.as_ref());
         }
@@ -4297,6 +4331,22 @@ impl ReplSession {
             .map(|(_, r)| r.strip_suffix(';').unwrap_or(r))
     }
 
+    /// An input of several statements that binds `bound` at its top level
+    /// (`x = 4; println("{x}")`): it runs once, whole, and each name keeps the value it was left
+    /// with.  Bound to a value no literal can carry, the input is kept as source and runs now.
+    fn eval_line(&mut self, input: &str, bound: &[String]) -> Eval {
+        let done = if self.paused.is_none() && self.breakpoints.is_empty() {
+            self.run_and_rebind(input, bound)
+        } else {
+            None
+        };
+        match done.unwrap_or_else(|| self.keep_as_source(input, true, bound)) {
+            Err(diags) => Eval::Error(diags),
+            Ok(_) if self.is_debugging() => Eval::Paused,
+            Ok(_) => Eval::Ran,
+        }
+    }
+
     /// Keep `input` in the session as SOURCE: appended to `body`, replayed by every later
     /// generation, persisted.  `execute` runs it now as well (it has not run yet); a side
     /// effect in it then repeats on a later replay, which is the trade the binding path makes
@@ -4368,26 +4418,45 @@ impl ReplSession {
         if self.paused.is_some() || !self.breakpoints.is_empty() || !may_write(input) {
             return None;
         }
+        self.run_and_rebind(input, &[])
+    }
+
+    /// The run of [`eval_mutation`](Self::eval_mutation), for an input that binds `bound` as well:
+    /// those names are read at its end beside the variables it names, and it has no value.
+    fn run_and_rebind(
+        &mut self,
+        input: &str,
+        bound: &[String],
+    ) -> Option<Result<Option<String>, Vec<DiagEntry>>> {
         let idents = expr_idents(input);
-        let names: Vec<String> = self
-            .bound_var_names()
-            .into_iter()
-            .filter(|n| idents.contains(n.as_str()))
-            .collect();
+        let mut names = bound.to_vec();
+        names.extend(
+            self.bound_var_names()
+                .into_iter()
+                .filter(|n| idents.contains(n.as_str()) && !bound.contains(n)),
+        );
         if names.is_empty() {
             return None;
         }
         let mut fields = Vec::with_capacity(names.len() + 1);
         for (i, n) in names.iter().enumerate() {
-            let Some(tp) = self.infer_type(n) else {
+            let tp = if bound.is_empty() {
+                self.infer_type(n)
+            } else {
+                self.infer_after(input, n)
+            };
+            let Some(tp) = tp else {
                 return self.unsnapshotable(input, &names);
             };
             fields.push(format!("f{i}: {}", self.declared_type_name(&tp)));
         }
-        let value_tp = self
-            .infer_type(input)
-            .map(|t| self.declared_type_name(&t))
-            .filter(|t| !t.is_empty() && t != "void");
+        let value_tp = if bound.is_empty() {
+            self.infer_type(input)
+        } else {
+            None
+        }
+        .map(|t| self.declared_type_name(&t))
+        .filter(|t| !t.is_empty() && t != "void");
         if let Some(t) = &value_tp {
             fields.push(format!("v: {t}"));
         }
@@ -4409,11 +4478,11 @@ impl ReplSession {
             .collect();
         let run = if value_tp.is_some() {
             format!(
-                "{{\n__replval = {input};\n__ReplCap {{ {}, v: __replval }}\n}}",
+                "{{ __replval = {input};\n__ReplCap {{ {}, v: __replval }}\n}}",
                 build.join(", ")
             )
         } else {
-            format!("{{\n{input};\n__ReplCap {{ {} }}\n}}", build.join(", "))
+            format!("{{ {input};\n__ReplCap {{ {} }}\n}}", build.join(", "))
         };
         let record = match self.capture_typed(&run, "__ReplCap", false) {
             Capture::Done(lit) => lit,
@@ -4636,6 +4705,8 @@ impl ReplSession {
         }
         self.parser.data.rollback_to(sp.defs);
         self.parser.database.rollback_types_to(sp.types);
+        // A later input's function takes the number of a function that goes.
+        self.parser.forget_blocks_from(sp.defs);
         #[cfg(debug_assertions)]
         debug_assert_eq!(
             self.parser.database.schema_fingerprint(),
@@ -5839,8 +5910,13 @@ impl ReplSession {
     /// in a throwaway generation, reads the temp's inferred type from the
     /// function's variable table, and rolls the probe back — no execution.
     pub fn infer_type(&mut self, expr: &str) -> Option<String> {
+        self.infer_after("", expr)
+    }
+
+    /// [`infer_type`](Self::infer_type) of `expr` where the statements of `input` have run.
+    fn infer_after(&mut self, input: &str, expr: &str) -> Option<String> {
         let name = format!("replmain_{}", self.counter + 1);
-        let probe = format!("{}__t = {expr};\n", self.body);
+        let probe = format!("{}{input};\n__t = {expr};\n", self.body);
         let src = format!("fn {name}() {{\n{probe}}}\n");
         let sp = self.savepoint();
         let pre_diag = self.parser.diagnostics.entries().len();

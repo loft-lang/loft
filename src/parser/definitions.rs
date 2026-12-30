@@ -5444,7 +5444,8 @@ impl Parser {
             if let Some(token) = self.try_cap_link() {
                 self.pending_param_locks.push((arguments.len(), token));
             }
-            if val == Value::Null && (!self.default || !matches!(typedef.base(), Type::Vector(..))) {
+            if val == Value::Null && (!self.default || !matches!(typedef.base(), Type::Vector(..)))
+            {
                 self.refuse_unclear_type(&typedef);
             }
             self.pending_param_facts

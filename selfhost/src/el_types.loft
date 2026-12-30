@@ -11,6 +11,7 @@ use type_names;
 use el_ir;
 use el_ex_substitute;
 use el_dispatch;
+use el_convert;
 use type_key;
 
 // The `Deps` entry that names no variable: a `reference<T>` field's pointer marker, a share
@@ -91,6 +92,21 @@ pub fn enum_context(e: el::El, t: ir::TypeT) -> integer {
 pub fn is_unknown(t: ir::TypeT) -> boolean { type_key::is_unknown(t) }
 
 pub fn has_unknown(t: ir::TypeT) -> boolean { type_key::has_unknown(t) }
+
+// `@FR-F-Ret` — a parameter's type and the one after `->` (node `n`) say what they hold: a `vector`
+// without its element type is a list whose elements have no size, and was read past its end
+// (loft#3558).  The answer of a function type is refused where it is read.
+pub fn refuse_unclear(e: el::El, n: integer, t: ir::TypeT) {
+  if e.first_pass || !has_unknown(t) || match base(t) { TyFunction { result } => has_unknown(result), _ => false } { return; }
+  at = match e.p.nodes[n] {
+    SParam { at: x } => x,
+    STy { at: x } => x,
+    STyTuple { at: x } => x,
+    STyFn { at: x } => x,
+    _ => e.at
+  };
+  el::diag_error(e, at, "Expecting a clear type, found {el_convert::source_type_name(e, t)}");
+}
 
 // `Type::is_same`: one type, ignoring dependencies (the shapes compared, not the stores).
 pub fn is_same(a: ir::TypeT, b: ir::TypeT) -> boolean {
@@ -1632,6 +1648,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         if r == null {
           return null;
         }
+        if !e.default { refuse_unclear(e, ret!, r!); }
         rt = r!;
         // @FR-B-RefType-Return — `fn(…) -> &T` wraps scalar/text returns in `TyRefVar` and
         // records `ret_ref` / `ret_const` in `ConstParams` bits 32 and 33.

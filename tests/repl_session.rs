@@ -2691,6 +2691,58 @@ fn a_declaration_that_takes_a_held_values_type_is_refused() {
     assert!(matches!(s.eval("struct Other { z: integer }"), Eval::Ran));
 }
 
+/// `(E-Once)`: an input of several statements runs once, when it is typed, and every name it
+/// binds keeps its value; a list of records is no exception.
+#[test]
+fn a_line_of_several_statements_runs_once_and_keeps_what_it_binds() {
+    let log = std::env::temp_dir().join(format!("loft_once_{}.txt", std::process::id()));
+    let path = log.display().to_string().replace('\\', "/");
+    let mk = format!(
+        "fn mk() -> R {{ f = file(\"{path}\"); _ = f.write(\"{{f.content() ?? \"\"}}m\"); R {{ n: 2 }} }}"
+    );
+    let mut s = session();
+    for line in [
+        "struct R { n: integer }",
+        mk.as_str(),
+        "x = 4; mk(); y = x + 1",
+        "println(\"a;b\"); z: float = 1",
+        "v = [mk()]; w = v; v[0]!.n = 5",
+        "u = [mk()]",
+    ] {
+        let r = s.eval(line);
+        assert!(matches!(r, Eval::Ran), "`{line}`: {r:?}");
+    }
+    let ran = || fa::read_to_string(&log).expect("the log of the runs");
+    assert_eq!(ran(), "mmm", "each line ran when it was typed");
+    for (read, want) in [
+        ("x + y", "9"),
+        ("z", "1.0"),
+        ("v[0]!.n", "5"),
+        ("w[0]!.n", "2"),
+        ("u[0]!.n", "2"),
+    ] {
+        let got = s.eval_value(read).expect("read evaluates");
+        assert_eq!(got.as_deref(), Some(want), "`{read}`");
+    }
+    assert_eq!(ran(), "mmm", "a read runs nothing again");
+    let _ = fa::remove_file(&log);
+}
+
+/// A line that is refused leaves nothing of itself: the next one is told of an unknown name, not
+/// of a block that ended.
+#[test]
+fn a_refused_line_leaves_no_trace_of_what_it_bound() {
+    let mut s = session();
+    assert!(matches!(s.eval("x = 4; nope()"), Eval::Error(_)));
+    let Eval::Error(told) = s.eval("x") else {
+        panic!("`x` was never bound");
+    };
+    assert!(
+        told.iter().all(|d| d.message.contains("Unknown variable")),
+        "{told:?}"
+    );
+}
+
 /// loft#3543 — a declaration the session refuses leaves what stood before it as it was.  Each
 /// cell: the inputs that hold, the refused one, the inputs after it, and the answer.
 #[test]
