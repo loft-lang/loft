@@ -1101,6 +1101,12 @@ fn adopt_methods(data: &mut Data, lexer: &mut crate::lexer::Lexer, placed: &[u32
         let Some(name) = Data::split_key(def.name()).map(|k| k.rest.to_string()) else {
             continue;
         };
+        // `@FR-G-Gen-Scope` — what a bound asks of a type variable is a stub, no member of it: a
+        // variable is the record without fields (`Data::is_type_var_placeholder`), also where a
+        // second file's functions share it.
+        if Data::is_bound_stub_name(def.name()) {
+            continue;
+        }
         // A method of a lone job's member type is adopted once [`bind_late`] has bound it.
         if holds_late(&def.attributes[0].typedef) {
             continue;
@@ -2070,7 +2076,7 @@ fn late_prefixes(data: &Data, keys: &Keys) -> Vec<String> {
 /// `made` holds what an earlier read of this header made each of its stubs into
 /// ([`PlacedFile::made`]): read again, a stub is that definition, never one found by its key
 /// again — a made stub's key may be held by several definitions (a type variable's wrapper
-/// is keyed `main_vector{vector:vector<typevar>}` whichever generic's variable it holds).
+/// is keyed `main_vector{vector:vector<typevar:std::T#4>}` in every file that uses that variable).
 #[allow(clippy::too_many_arguments)]
 #[expect(
     clippy::too_many_lines,

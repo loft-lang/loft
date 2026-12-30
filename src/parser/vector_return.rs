@@ -457,6 +457,14 @@ impl Parser {
                 consumed.append(&mut cf);
                 a || b2
             }
+            // A template's field read, whose offset its instances fill in, is a projection too.
+            Value::Block(bl) if bl.name == crate::data::TV_FIELD => {
+                let read = std::mem::replace(op, Value::Null);
+                let mut seq = self.copy_view_into(w, read, elm);
+                seq.push(Value::Var(w));
+                *op = Value::Insert(seq);
+                true
+            }
             // loft#1491 — an arm that BINDS the buffer from a call before yielding it
             // (`{ buf = head(n); buf }`) has rebound `w` to the call's OWN `__ref_N`, so
             // the `Var(w)` tail below is no longer the buffer it names: the callee filled
@@ -1145,6 +1153,26 @@ impl Parser {
                 .any(|a| matches!(a.unspan(), Value::Var(w) if self.vars.is_caller_hidden_buf(*w)))
     }
 
+    /// Is `v` a projection of a place, or a template's read of a field?
+    fn hands_up_a_view(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Call(d, _) => crate::use_analysis::is_projection_op(&self.data, *d),
+            Value::Block(bl) => bl.name == crate::data::TV_FIELD,
+            _ => false,
+        }
+    }
+
+    /// Does an exit of the template being read hand up a call that fills a buffer of the
+    /// template's own?
+    pub(super) fn hands_on_a_filled_buffer(&self, body: &[Value]) -> bool {
+        let fills = |v: &Value| !Self::collect_hidden_ref_args(v, &self.data).is_empty();
+        let mut found = body.last().is_some_and(fills);
+        for op in body {
+            op.walk(&mut |v| found |= matches!(v, Value::Return(inner) if fills(inner)));
+        }
+        self.data.def_type(self.context) == crate::data::DefType::Generic && found
+    }
+
     fn deliver_mid_vector_walk(&mut self, elm: &Type, op: &mut Value, buf_var: u16) {
         match op {
             Value::Return(inner) => {
@@ -1210,7 +1238,11 @@ impl Parser {
                             Value::Return(Box::new(Value::Var(buf_var))),
                         ]);
                     }
-                } else if Self::is_branch_value(inner) {
+                } else if Self::is_branch_value(inner)
+                    || (self.data.def_type(self.context) == crate::data::DefType::Generic
+                        && (self.hands_up_a_view(inner)
+                            || !Self::collect_hidden_ref_args(inner, &self.data).is_empty()))
+                {
                     // A mid-body `return <branch>` — a `??` chain or a `match` is one — delivers ARM BY ARM,
                     // the same walk the tail takes: each arm's own value is copied into the
                     // buffer and the arm that yields a local frees the store it built

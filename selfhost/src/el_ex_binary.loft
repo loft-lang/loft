@@ -942,7 +942,9 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   held = el_vars::create_unique(vars, "_ncc", lhs);
   if is_never_absent(x.code) {
     el_vars::set_skip_free(vars, held, "build_null_coalesce_default_inner");
-    return ex(x.code, res_base);
+    // (A record written out borrows nothing, its own buffer included.)
+    written = match el_ir::unspan(x.code) { NdBlock { block: wb } => wb[0].name == "Object", _ => false };
+    return ex(x.code, if written { el_types::without_deps(res_base) } else { res_base });
   }
   holder_free(e, vars, held, x.code);
   if e.first_pass {

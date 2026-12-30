@@ -108,7 +108,11 @@ impl Data {
                 // — `fill_all` peels only a bare `Unknown` and its `?`.  Left in place, every
                 // caller read the call as `vector<unknown>`: `for m in chains(k) { m.name }`
                 // was refused and `v = chains(k);` broke the statement after it (loft#2497).
-                if self.definitions[d_nr].def_type == DefType::Function {
+                // A generic function's return is its instances' (loft#3510).
+                if matches!(
+                    self.definitions[d_nr].def_type,
+                    DefType::Function | DefType::Generic
+                ) {
                     let ret = &self.definitions[d_nr].returned;
                     // Rewrite only a return that names this stub: `rewrite_type_opt` builds a
                     // fresh argument list for a function type even when nothing in it

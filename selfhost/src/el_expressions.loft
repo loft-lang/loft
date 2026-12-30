@@ -1137,7 +1137,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // (A template lambda's vector join is delivered arm by arm, as any template's is below; its
   // other exits in each instance.)
   if tmpl_lam && rb >= 0 && !e.first_pass && el_types::base(result) is TyVector {
-    code = el_ex_deliver::template_join(e, vars, code, rb, result);
+    code = el_ex_deliver_exit::template_exits(e, vars, code, rb, result);
   }
   if lambda {
     rb = -1;
@@ -1145,7 +1145,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
   // (A template's: only a vector join is delivered, arm by arm.)
   if rb >= 0 && el_ex_return::template_body(e) {
     if !e.first_pass && el_types::base(result) is TyVector {
-      code = el_ex_deliver::template_join(e, vars, code, rb, result);
+      code = el_ex_deliver_exit::template_exits(e, vars, code, rb, result);
     }
     rb = -1;
   }
