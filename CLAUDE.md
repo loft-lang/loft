@@ -72,6 +72,10 @@ scripts/integration.py check             # the short check of what you changed, 
 scripts/lil_tools_fetch.py loft          # only target/release/loft, ready from GitHub: no Rust build
 ```
 
+**Before you build loft or a check tool, take GitHub's**: `scripts/integration.py update` costs a download of
+half a minute where the builds here cost up to an hour, and after an edit of a tool only the edited files
+are compiled ([DEVELOPMENT.md § Ready executables](doc/claude/DEVELOPMENT.md#ready-executables-also-in-a-cloud-container)).
+
 The rest — the release gate, the censuses, the perf portal and trend tools, `stats.py`, the
 profiler, disk and scratch housekeeping, `derive-ci.sh`, the viewer — and the longer form of
 each line above: [COMMANDS.md](doc/claude/COMMANDS.md).

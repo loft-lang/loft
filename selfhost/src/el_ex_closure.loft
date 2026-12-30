@@ -724,6 +724,9 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       saved_rec = e.closure_rec;
       saved_var = e.closure_var;
       e.captures = caps;
+      // A call named before the lambda is no tail of its body (`late_lambda_returns`).
+      outer_forward = e.last_forward_call;
+      e.last_forward_call = "";
       // (A lambda written into a fn field beside another shares that field's UNION record,
       // `unite_field_closure_records`: its captures are read at the union's positions.)
       own_ld = el::made_nr(e, "n_{nm}");
@@ -790,10 +793,10 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
           lrt = el::def(e, d).returned[0] ?? ir::TyVoid;
           if (lrt is TyVoid) || el_types::is_unknown(lrt) {
             e.late_lambda_returns += [el::LateLambdaRet { lambda: d, callee: e.last_forward_call, set_param0: false }];
-            e.last_forward_call = "";
           }
         }
       }
+      e.last_forward_call = outer_forward;
       if d < 0 {
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
       }

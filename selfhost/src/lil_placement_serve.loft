@@ -56,7 +56,7 @@ fn load_library_bundle(std: ir::Bundle, pkg_dir: text, err_out: &text) -> ir::Bu
       consumer_src += "use {st};\n";
     }
   }
-  consumer_src += "fn main() {}\n";
+  consumer_src += "fn main() {{}}\n";
 
   pdir = lil_test_run::parent_dir(abs_pkg);
   lib_dirs: vector<text> = [];
