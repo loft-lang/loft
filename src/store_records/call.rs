@@ -3391,7 +3391,7 @@ fn write_back_of_depth(data: &Data, d: u32, i: usize, depth: u8) -> WriteBack {
 }
 
 /// Does callee `d` run `OpReplaceKeyed` into its `&` parameter `i` (directly or forwarded)?
-fn replaces_keyed_in_place(data: &Data, d: u32, i: usize, depth: u8) -> bool {
+pub(super) fn replaces_keyed_in_place(data: &Data, d: u32, i: usize, depth: u8) -> bool {
     if depth > 6 || (d as usize) >= data.definitions.len() {
         return false;
     }
