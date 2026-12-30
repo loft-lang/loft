@@ -6375,6 +6375,35 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         t
     }
 
+    /// `@FR-N-List` — whether the items `res` are all `null` and nothing gives the element a type
+    /// (`in_t`), so the join over them has none; the second pass says so.  A local whose element
+    /// type a later append gave it is one of them: the list would hold that type's own value for
+    /// each `null`, where the rule asks for `T?`.  An item is also a `null` here where its own
+    /// error left it no type, and that error is then the one report.
+    fn untyped_nulls(&mut self, vec: u16, is_var: bool, in_t: &Type, res: &[Value]) -> bool {
+        let inferred = is_var && !self.has_declared_collection_type(vec);
+        let key = (self.context, self.lexer.at());
+        let typed_later = !self.first_pass
+            && self.null_lists.contains(&key)
+            && res.iter().all(|r| Self::written_null(&self.data, r));
+        if *in_t != Type::Null && !typed_later {
+            return false;
+        }
+        if self.first_pass {
+            if inferred {
+                self.null_lists.insert(key);
+            }
+        } else if self.lexer.diagnostics().level() < Level::Error {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "a list of only `null` has no element type — write the type where it goes, \
+                 as in `x: vector<integer?> = [null]`"
+            );
+        }
+        true
+    }
+
     /// An empty `[]` where a value of `want` is asked.  It has no element to be typed by, so only a
     /// place that holds a collection says what it is; any other place is the program's error.  Taken
     /// silently it wrote 0 into a number and handed a function a reference for one.  A type the first
@@ -6572,8 +6601,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         self.type_placeholder_element(elm, &in_t);
         // convert parts to the common type
-        if in_t == Type::Null {
-            return in_t;
+        if self.untyped_nulls(vec, is_var, &in_t, &res) {
+            self.lexer.token("]");
+            if self.first_pass {
+                return Type::Null;
+            }
+            *val = Value::Insert(Vec::new());
+            return Type::Unknown(0);
         }
         // loft#703 — a KEYED destination keeps its own type.  The elements are added
         // THROUGH it: `new_record` reads the local's type to pick `hash::add` /

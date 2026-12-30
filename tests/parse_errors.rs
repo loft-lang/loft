@@ -7005,3 +7005,53 @@ fn a_droppable_write_is_never_a_dead_assignment() {
     )
     .warning("Dead assignment — 'y' is overwritten before being read at a_droppable_write_is_never_a_dead_assignment:9:9");
 }
+
+// `@FR-M-Sep`, loft#3596 — a `match` whose arm ends at a stray `]` or `)` stops there: the arm
+// loop asks that each arm took a token, whatever the subject is.  Read again at the same token,
+// the arm kept one finding more per round, until the memory was gone.
+#[test]
+fn a_stray_bracket_after_an_arm_ends_the_match() {
+    for body in [
+        "match n { A => 1 ] }",
+        "match n { 1 => 1 ) }",
+        "n = 3; match n { 1 => 1 ] }",
+        "n = 3; match n { 1 => 1, ] => 2 }",
+        "v = [1]; match v { [a] => a ] }",
+        "t = (1, 2); match t { (a, 2) => a ] }",
+        "s = S { a: 1 }; match s { S { a } => a ] }",
+        "e = B; match e { B => 1 ] }",
+    ] {
+        let source =
+            format!("struct S {{ a: integer }}\nenum E {{ A, B }}\nfn test() {{\n  {body}\n}}\n");
+        let mut p = loft::parser::Parser::new();
+        p.parse_dir("default", true, false).expect("stdlib");
+        p.parse_str(&source, "stray", false);
+        assert!(
+            p.diagnostics.level() >= loft::diagnostics::Level::Error,
+            "{body}"
+        );
+        assert!(
+            p.diagnostics.lines().len() < 20,
+            "{body}: {}",
+            p.diagnostics.lines().len()
+        );
+    }
+}
+
+// `@FR-N-List` — a list of only `null` that no place gives a type has no element type, and the
+// refusal says so, also where a later append would name one: the list would hold that type's
+// own value for the `null`.
+#[test]
+fn a_list_of_only_null_asks_for_its_type() {
+    let refusal = "a list of only `null` has no element type — write the type where it goes, as \
+                   in `x: vector<integer?> = [null]`";
+    code!("fn test() { x = [null]; x += [3]; assert(x[1]! == 3); }")
+        .error(&format!(
+            "{refusal} at a_list_of_only_null_asks_for_its_type:1:23"
+        ))
+        .warning(
+            "`null` is stored into element 0 of this vector literal of the non-null scalar type \
+         `integer` — the slot holds null; declare it `integer?` to make that explicit at \
+         a_list_of_only_null_asks_for_its_type:1:18",
+        );
+}

@@ -1225,6 +1225,11 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A bracket too many in a `match` no longer hangs the compiler.**  `match n { 1 => 2 ] }` took
+memory until none was left; it is refused at the bracket now.  And `x = [null]`, a list of only
+`null` without a type, was refused with *"Expect token ;"*; the message now asks for the type, as in
+`x: vector<integer?> = [null]` (loft#3596).
+
 **A program that uses `engine_host` builds as a page.**  `loft --html` refused it and called the
 wasm toolchain incomplete.  `run_local` and `run_client` now run in a page as they do on a native
 seat, with `client_send`, `post` and `http_fetch`; a program that listens is told that a page cannot
@@ -1423,6 +1428,12 @@ cur.kids[0]! } else { … }` left a record for each step after the first in a co
 **A record a call hands back, with a default behind it, is released once.**  `r = ident(V { x: 1 }) ?? V { x: 9 }`,
 where `ident` answers its argument, stopped the program with a store freed twice, and so did the method form
 `V { x: 1 }.me() ?? …`.  2026.12.0 was right (loft#3538).
+
+**A returned choice with a default releases each record once.**  Inside a `for` loop, `return (if c {
+ident(V { … }) } else { V { … } }) ?? p` stopped the program with "a store was freed twice" where `ident`
+hands its argument back, and left one record behind where the arm made the record (loft#3588).  With a
+parameter in an arm and a call in the default, `return (if c { made(i) } else { p }) ?? ident(V { … })`,
+every call left one behind, in a loop or out of it.
 
 **A list read out of a default is answered as a copy.**  `return (may(k) ?? mk(7)).l;`, and the same as the
 last expression or given to a name that had a list already, answered a view of a record that was released

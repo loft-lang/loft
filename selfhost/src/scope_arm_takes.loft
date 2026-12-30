@@ -1,0 +1,216 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-H-FreeTwice` + `@FR-H-Move` — an arm that hands a temporary's store up by name takes it out
+// of the temporary, so the temporary's release after the value is plain on every path.  Part of
+// the scope and lifetime tracker (`@I60`).
+//
+// `(if c { ident(V { … }) } else { V { x: 3 } }) ?? d` returned as a block's value binds the `??`
+// temp to the store of whichever arm ran, and the frame's releases follow the value.  The arm that
+// hands a literal's work ref up reads the store out through an alias and leaves the work ref the
+// null sentinel, whose release does nothing.  Nothing is asked when the program runs
+// (doc/claude/RUNTIME_LIFETIME.md).
+//
+// A CALL's operands are not handed up by name: a call bound to a name of its own copies an answer
+// that lies in an operand, so the operand's release stays as it is.
+
+use ir;
+use ir_pass_tree;
+use scope_drops;
+use scope_fn;
+use scope_scan;
+
+// One rewrite: the locals the exit frees (`released`), the names a store may pass through on its way
+// to the return (`names`, the value's temp first), and the locals handed up where no arm can take
+// them (`undecided`), whose releases keep their guard.
+pub struct Takes {
+  released: vector<integer>,
+  names: vector<integer>,
+  pub undecided: vector<integer>,
+}
+
+// The one variable a leaf names: itself, or through `OpRefAlias`; -1 for any other value.
+fn leaf_name(b: ir::Bundle, n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdVar { n: v } => v,
+    NdCall { def_nr, args } => if len(args) > 0 && b.data.definitions[def_nr]!.name == "OpRefAlias" {
+      ir_pass_tree::var_of(args[0]!) ?? -1
+    } else { -1 },
+    _ => -1
+  }
+}
+
+fn take_leaf(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, t: Takes, to: integer, n: ir::Node) -> ir::Node {
+  from = leaf_name(b, n);
+  if from < 0 || from == to {
+    return n;
+  }
+  if !scope_fn::has(t.released, from) {
+    if !scope_fn::has(t.names, from) {
+      t.names += [from];
+    }
+    return n;
+  }
+  held = scope_fn::add_temp_var(f, "__took_{scope_fn::count(f)}", scope_fn::tp(f, from));
+  f.variables[held].skip_free = true;
+  scope_scan::set_scope_of(s, held, s.scope);
+  ir::NdInsert { items: [
+    scope_fn::v_set(held, scope_fn::op(b, "OpRefAlias", [ir::NdVar { n: from }])),
+    scope_fn::v_set(from, scope_fn::op(b, "OpNullRefSentinel", [])),
+    ir::NdVar { n: held }
+  ] }
+}
+
+// `ops` with the leaves of its value, its last op that is not a line marker, taken.
+fn take_last(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, t: Takes, to: integer, ops: vector<ir::Node>) -> vector<ir::Node> {
+  last = -1;
+  for op in ops {
+    if !(scope_fn::unspan(op) is NdLine) {
+      last = op#index;
+    }
+  }
+  [for op in ops { if op#index == last { take_value(s, b, f, t, to, op) } else { op } }]
+}
+
+// Each leaf of the value `n` hands up: a block's last value, each arm of a branch.
+fn take_value(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, t: Takes, to: integer, n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: take_value(s, b, f, t, to, inner) },
+    NdIf { cond, t: then, f: other } => {
+      first = take_value(s, b, f, t, to, then);
+      ir::NdIf { cond: cond, t: first, f: take_value(s, b, f, t, to, other) }
+    },
+    NdBlock { block } => {
+      bl = block[0]!;
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: take_last(s, b, f, t, to, bl.operators), result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    NdInsert { items } => ir::NdInsert { items: take_last(s, b, f, t, to, items) },
+    _ => take_leaf(s, b, f, t, to, n)
+  }
+}
+
+// Every bind of `to` in `n`.  A bare name on the right is a bind of its own, which copies.
+fn take_binds(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, t: Takes, to: integer, n: ir::Node) -> ir::Node {
+  here = match n {
+    NdSet { var, inner } => if var == to && !(scope_fn::unspan(inner) is NdVar) {
+      ir::NdSet { var: var, inner: take_value(s, b, f, t, to, inner) }
+    } else { n },
+    _ => n
+  };
+  if binds(here, to) == 0 {
+    return here;
+  }
+  ir_pass_tree::with_children(here, [for c in scope_fn::children(here) { take_binds(s, b, f, t, to, c) }])
+}
+
+// How often `n` binds `v` to a value.
+fn binds(n: ir::Node, v: integer) -> integer {
+  count = match n {
+    NdSet { var, inner } => if var == v && !scope_fn::is_null(inner) { 1 } else { 0 },
+    _ => 0
+  };
+  for c in scope_fn::children(n) {
+    count += binds(c, v);
+  }
+  count
+}
+
+// The null sentinel, as a value.
+fn is_no_record(b: ir::Bundle, n: ir::Node) -> boolean {
+  match scope_fn::unspan(n) {
+    NdCall { def_nr, args } => len(args) == 0 && b.data.definitions[def_nr]!.name == "OpNullRefSentinel",
+    _ => false
+  }
+}
+
+// The names the value `n` hands up, into `out`; -1 for a leaf that is a part of a value or a call.
+fn value_names(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
+  match scope_fn::unspan(n) {
+    NdIf { t: then, f: other } => {
+      value_names(b, then, out);
+      value_names(b, other, out);
+    },
+    NdBlock { block } => last_names(b, block[0]!.operators, out),
+    NdInsert { items } => last_names(b, items, out),
+    _ => {
+      v = leaf_name(b, n);
+      if v >= 0 || !(scope_fn::is_null(n) || is_no_record(b, n)) {
+        scope_scan::set_add(out, v);
+      }
+    }
+  }
+}
+
+fn last_names(b: ir::Bundle, ops: vector<ir::Node>, out: vector<integer>) {
+  for op in rev(ops) {
+    if !(scope_fn::unspan(op) is NdLine) {
+      value_names(b, op, out);
+      return;
+    }
+  }
+}
+
+// The names every bind of `to` in `n` hands up, into `out`.
+fn bound_names(b: ir::Bundle, n: ir::Node, to: integer, out: vector<integer>) {
+  if n is NdSet { var, inner } {
+    if var == to {
+      value_names(b, inner, out);
+    }
+  }
+  for c in scope_fn::children(n) {
+    bound_names(b, c, to, out);
+  }
+}
+
+// The names whose store the binds of `code` hand up into `v`, through any number of names.
+fn reached(b: ir::Bundle, code: ir::Node, v: integer) -> vector<integer> {
+  out = [v];
+  i = 0;
+  #ends "a name joins out once"
+  while i < len(out) {
+    to = out[i]!;
+    i += 1;
+    bound_names(b, code, to, out);
+  }
+  out
+}
+
+// The names the binds of `v` in `ops` hand up, where each of them hands up a whole local by name.
+// Empty where one reads a part of a value or is a call: its store is not `v`'s to give away.
+pub fn chosen_names(b: ir::Bundle, ops: vector<ir::Node>, v: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  for op in ops {
+    bound_names(b, op, v, out);
+  }
+  if scope_fn::has(out, -1) { [] } else { out }
+}
+
+// Take the store of each local `released` frees out of it where an arm of `ls` hands it up into
+// `ret`, directly or through a temp the arm's value was bound to.
+pub fn take_in_arms(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: vector<ir::Node>, ret: integer, released: vector<integer>) -> Takes {
+  t = Takes { released: released, names: [ret], undecided: [] };
+  i = 0;
+  #ends "a name joins names once"
+  while i < len(t.names) {
+    to = t.names[i]!;
+    i += 1;
+    here = 0;
+    for op in ls {
+      here += binds(op, to);
+    }
+    for k in 0..len(ls) {
+      ls[k] = take_binds(s, b, f, t, to, ls[k]!);
+    }
+    // A name another block binds too holds what those binds hand it.
+    if to != ret && binds(s.def_code, to) > here {
+      t.undecided += [for v in reached(b, s.def_code, to) if scope_fn::has(released, v) { v }];
+    }
+  }
+  for v in t.names {
+    if v != ret {
+      scope_scan::set_add(s.handed_out, v);
+    }
+  }
+  t
+}
