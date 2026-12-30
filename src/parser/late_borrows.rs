@@ -208,7 +208,7 @@ impl Parser {
         }
         let flow = walk.flow;
         self.trace_answer_flow(&flow);
-        if !flow.params.is_empty() && flow.edges.iter().any(|e| e.2.is_some()) {
+        if !flow.params.is_empty() {
             self.answer_flows.push(flow);
         }
     }
