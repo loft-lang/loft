@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-//! `@FR-Col-Group` — a call that hands a member of a linked group to a `&` parameter
+//! @I58 — `@FR-Col-Group`: a call that hands a member of a linked group to a `&` parameter
 //! (`add(s.es, 2)`, loft#3466) calls a version of the function made for that field: the
 //! parameter is the record the member lies in, and the name the body writes is a `&` link to
 //! the field.  It is what `fn add(s: S, k: integer) { v = &s.es; … }` would be, read from the
@@ -554,7 +554,10 @@ impl Parser {
 
     /// A definition that names type `tp`, for a type variable to stand for.
     fn type_named(&mut self, tp: &Type) -> u32 {
-        if let Type::Reference(d, _) | Type::Enum(d, _, _) = tp {
+        // A `S?` is a type of its own, and no name of `S` stands for it.
+        if std::ptr::eq(tp.base(), tp)
+            && let Type::Reference(d, _) | Type::Enum(d, _, _) = tp.base()
+        {
             return *d;
         }
         let outer = std::mem::replace(&mut self.data.source, STD_SOURCE);
@@ -612,5 +615,5 @@ impl Parser {
 }
 
 fn is_collection(tp: &Type) -> bool {
-    matches!(tp, Type::RefVar(inner) if crate::data::is_collection(inner.base()))
+    matches!(tp.base(), Type::RefVar(inner) if crate::data::is_collection(inner.base()))
 }

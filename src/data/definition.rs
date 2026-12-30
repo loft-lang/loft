@@ -349,7 +349,7 @@ impl Attribute {
     #[must_use]
     pub fn takes_member(&self) -> bool {
         !self.value_const
-            && matches!(&self.typedef, Type::RefVar(inner)
+            && matches!(self.typedef.base(), Type::RefVar(inner)
                 if crate::data::is_collection(inner.base()))
     }
 
