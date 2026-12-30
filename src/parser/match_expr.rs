@@ -118,11 +118,18 @@ impl Parser {
         let is_stmt = std::mem::replace(&mut self.stmt_if_pending, false);
         let outer_arms = std::mem::replace(&mut self.arms_of_statement_construct, is_stmt);
         let outer_void = std::mem::replace(&mut self.match_void_arm, false);
+        let outer_null = std::mem::replace(&mut self.match_takes_null, false);
         // @PLN187 — this match's subject and arm facts; a nested match keeps its own.
         let outer_subject = std::mem::take(&mut self.match_subject);
         let outer_arm_facts = std::mem::take(&mut self.match_arm_facts);
         let outer_root = std::mem::replace(&mut self.match_subject_root, u16::MAX);
         let mut r = self.parse_match_inner(code);
+        if std::mem::replace(&mut self.match_takes_null, outer_null)
+            && let Value::Block(bl) = code.unspan_mut()
+            && let Some(Value::Set(_, subject)) = bl.operators.first_mut().map(Value::unspan_mut)
+        {
+            Self::silence_guarded(subject, &self.data);
+        }
         // `@FR-C-Never` — a match never finishes only when EVERY arm does not: beside an arm
         // that finishes without a value it is a statement that finishes (loft#2499).  Typed
         // `never`, an enclosing `if` read it as its arm's diverging tail and put the sibling's
@@ -526,6 +533,7 @@ impl Parser {
                 && self.lexer.has_token("null")
             {
                 null_pattern_arm = true;
+                self.match_takes_null = true;
                 self.expect_match_arm_arrow();
                 let mut arm_body = Value::Null;
                 let arm_expected = self.match_arm_expected(&result_type);
@@ -1558,7 +1566,16 @@ impl Parser {
         // exhaustiveness fails, which is a compile error) — but it still has to
         // typecheck and balance the stack, so it carries the typed null.
         let mut chain = base;
-        for arm in arms.iter().rev() {
+        // `@FR-E-Report` — a subject read in place is named by every test: the first test
+        // reports a place that is not there, unless a `null` arm takes it, and the later ones
+        // ask again without a line.
+        let mut first_test = disc_expr.clone();
+        if null_pattern_arm {
+            Self::silence_tag_test(&mut first_test, &self.data);
+        }
+        let mut later_test = disc_expr;
+        super::report_once::silence_all(&self.data, &mut later_test);
+        for (nr, arm) in arms.iter().enumerate().rev() {
             if arm.discs.is_empty() && arm.cond.is_none() {
                 // Wildcard — always taken; becomes the else branch of the chain.
                 // guarded wildcard wraps body in If(guard, body, chain_rest).
@@ -1572,12 +1589,18 @@ impl Parser {
                 // HEAP subject is the first kind: absence is the store-pointer sentinel
                 // there, which no discriminant names.
                 let cmp = if let Some(c) = &arm.cond {
-                    c.clone()
+                    let mut c = c.clone();
+                    if nr > 0 {
+                        super::report_once::silence_all(&self.data, &mut c);
+                    } else if null_pattern_arm {
+                        Self::silence_tag_test(&mut c, &self.data);
+                    }
+                    c
                 } else {
-                    let mut cmp =
-                        self.cl("OpEqInt", &[disc_expr.clone(), Value::Int(arm.discs[0])]);
+                    let test = if nr == 0 { &first_test } else { &later_test };
+                    let mut cmp = self.cl("OpEqInt", &[test.clone(), Value::Int(arm.discs[0])]);
                     for &d in &arm.discs[1..] {
-                        let next = self.cl("OpEqInt", &[disc_expr.clone(), Value::Int(d)]);
+                        let next = self.cl("OpEqInt", &[later_test.clone(), Value::Int(d)]);
                         cmp = v_if(cmp, Value::Boolean(true), next);
                     }
                     cmp

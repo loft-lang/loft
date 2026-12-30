@@ -5134,7 +5134,12 @@ impl Stores {
     #[must_use]
     pub fn get_ref(&self, db: &DbRef, fld: u32) -> DbRef {
         if db.rec == 0 {
-            return DbRef::NULL;
+            // An absence that was reported stays so (`@FR-E-Report`).
+            return if db.absence_reported() {
+                DbRef::NULL_REPORTED
+            } else {
+                DbRef::NULL
+            };
         }
         let store = self.store(db);
         let res = store.get_u32_raw(db.rec, db.pos + fld);

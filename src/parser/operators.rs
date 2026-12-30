@@ -1628,8 +1628,20 @@ impl Parser {
                 // sub-reference whose own `rec` is the HOLDER's record, so it is non-null
                 // whatever the slot contains — which is why the read answered "present"
                 // for an absent field even once the write was right.
+                //
+                // The word of a place that is not there — an element past the end, a field of
+                // an absent record — is null and not `0`, so the place is asked first
+                // (`@FR-E-Truthy`: an absent element is falsy, and `== null` is true of it).
+                let place = self.slot_place_may_be_absent(&base).then(|| base.clone());
                 let word = self.cl("OpGetInt4", &[base, fld]);
-                self.cl("OpEqInt", &[word, Value::Int(0)])
+                let empty = self.cl("OpEqInt", &[word, Value::Int(0)]);
+                match place {
+                    Some(place) => {
+                        let there = self.cl("OpConvBoolFromRef", &[place]);
+                        v_if(there, empty, Value::Boolean(true))
+                    }
+                    None => empty,
+                }
             } else if Self::is_repeatable_place(&self.data, &operand) {
                 // A struct-enum reference in a HANDLE (a local, a parameter, a return):
                 // null is the store_nr sentinel, NOT `OpEqRef`'s `rec == 0` (a present
@@ -1665,6 +1677,15 @@ impl Parser {
         } else {
             is_null
         })
+    }
+
+    /// May the place a slot lies in be absent, so that its word answers null instead of `0`?
+    /// A record a local holds is there unless its type says it may not be.
+    fn slot_place_may_be_absent(&self, base: &Value) -> bool {
+        match base.unspan() {
+            Value::Var(v) => matches!(self.vars.tp(*v), Type::Optional(_)),
+            _ => true,
+        }
     }
 
     /// loft#953 — does this call hand back a buffer the CALLER already owns?
@@ -4854,104 +4875,6 @@ impl Parser {
         }
     }
 
-    /// C54.G-hybrid helper: if `code` is a direct call to an arithmetic
-    /// opcode (`OpAddInt` / `OpMulInt` / etc. or their `*Long` siblings),
-    /// swap its def number to the Nullable variant (`OpAddIntNullable` /
-    /// `OpMulIntNullable` / …).  Only the outermost call is rewritten;
-    /// nested sub-expressions keep trap semantics.  No-op if the Nullable
-    /// variant isn't registered (defensive — should always be, via
-    /// `default/01_code.loft`).
-    pub(crate) fn rewrite_outer_arith_to_nullable(code: &mut Value, data: &crate::data::Data) {
-        // Helper: try to swap the call's def_nr to its Nullable peer.
-        // Returns `true` if it found and applied a swap.
-        fn try_swap(def_nr: &mut u32, data: &crate::data::Data) -> bool {
-            let name = data.def(*def_nr).original_name();
-            let nullable_name = match name.as_str() {
-                "AddInt" => "OpAddIntNullable",
-                "MinInt" => "OpMinIntNullable",
-                "MulInt" => "OpMulIntNullable",
-                "DivInt" => "OpDivIntNullable",
-                "RemInt" => "OpRemIntNullable",
-                // Plan-07 phase 4d — vector / text indexing followed by `??`.
-                // Mirrors the C54.G-hybrid pattern: when codegen detects
-                // `??` immediately after a fault-prone op, swap to the
-                // Nullable peer so the op returns its sentinel silently
-                // (no log, no halt) and `??` discharges it.
-                "GetVector" => "OpGetVectorNullable",
-                "VectorRef" => "OpVectorRefNullable",
-                "TextCharacter" => "OpTextCharacterNullable",
-                // Plan-07 phase 4f.5 — float / single div / mod by zero
-                // peers.  Same defense-dispatch contract as integer.
-                "DivFloat" => "OpDivFloatNullable",
-                "RemFloat" => "OpRemFloatNullable",
-                "DivSingle" => "OpDivSingleNullable",
-                "RemSingle" => "OpRemSingleNullable",
-                _ => return false,
-            };
-            let new_nr = data.def_nr(nullable_name);
-            if new_nr == u32::MAX {
-                false
-            } else {
-                *def_nr = new_nr;
-                true
-            }
-        }
-        let Value::Call(def_nr, args) = code.unspan_mut() else {
-            return;
-        };
-        // First try the outer call.  Direct hits cover OpDivInt /
-        // OpRemInt / OpVectorRef / OpTextCharacter / arithmetic.
-        if try_swap(def_nr, data) {
-            return;
-        }
-        // Wrapped case: typed-vector indexing emits a type-specific
-        // element getter wrapping the inner `OpGetVector` —
-        // `OpGetInt(OpGetVector(v, size, idx), 0)` for `vector<integer>`
-        // and analogues for every other base element type.  The outer
-        // getter is null-tolerant (returns the type's null sentinel on a
-        // `rec == 0` DbRef per the Store-accessor guards); the inner
-        // `OpGetVector` is the one that raises.  Recurse into the first arg
-        // to swap the inner op.  Every element getter is listed, so
-        // `tv[i] ?? fb` over any element type (text / float / single / enum /
-        // char / nested collection / ref) is a guarded read that takes the
-        // silent op (`@FR-E-Report`).
-        let outer_name = data.def(*def_nr).original_name();
-        if matches!(
-            outer_name.as_str(),
-            "GetInt"
-                | "GetInt4"
-                | "GetByte"
-                | "GetShortRaw"
-                | "GetShort"
-                | "GetText"
-                | "GetSingle"
-                | "GetFloat"
-                | "GetEnum"
-                // A byte-stored boolean field/element read (single-level
-                // wrap of OpGetVector), so the inner OpGetVector swaps to its
-                // mutable form for `v[i] = bool` — same as GetEnum.
-                | "GetBoolean"
-                | "GetCharacter"
-                | "GetField"
-                | "GetDbRef"
-        ) && let Some(first_arg) = args.first_mut()
-            && let Value::Call(inner_nr, _) = first_arg.unspan_mut()
-        {
-            try_swap(inner_nr, data);
-        } else if outer_name == "EqInt"
-            // `vector<boolean>` is `OpEqInt(OpGetByte(OpGetVector(...)), 1)`
-            // — a TWO-level wrap, so descend through the `OpGetByte` to reach
-            // the inner `OpGetVector`.
-            && let Some(first_arg) = args.first_mut()
-            && let Value::Call(byte_nr, byte_args) = first_arg.unspan_mut()
-            && data.def(*byte_nr).original_name() == "GetByte"
-            && let Some(gv) = byte_args.first_mut()
-            && let Value::Call(inner_nr, _) = gv.unspan_mut()
-        {
-            try_swap(inner_nr, data);
-        }
-    }
-
     /// @PLN102 case-B flip grandfather — is `code` a call to a fn DECLARED nullable
     /// (`-> τ?`)?  The domain lattice may narrow such a call's result to non-null at a
     /// specific site (`sqrt(a*a + b*b)`), but a `??` / `== null` guarding it is still a
@@ -5092,7 +5015,7 @@ impl Parser {
         // `??` below then discharges the null to the RHS.  Only the
         // outermost op gets swapped; nested sub-expressions still trap.
         if !self.first_pass {
-            Self::rewrite_outer_arith_to_nullable(code, &self.data);
+            Self::silence_guarded(code, &self.data);
         }
 
         // @PLN25 slice (b): a `??` discharges null, so its RESULT is the non-null base. Peel
@@ -6667,7 +6590,7 @@ impl Parser {
         // it yields the sentinel silently instead of raising, then the fallback below
         // discharges it — making `x?` a true synonym for `x ?? <default>`.
         if !self.first_pass {
-            Self::rewrite_outer_arith_to_nullable(code, &self.data);
+            Self::silence_guarded(code, &self.data);
         }
         // `@FR-T-Absent` — `?` discharges an ABSENCE, and only the in-flight `(τ₁, …, τₙ)?` an
         // out-of-range read produces has one.  Every tuple a program writes down EXISTS, so
@@ -6803,7 +6726,7 @@ impl Parser {
     ) {
         self.read_through_tag(code, ctp);
         if !self.first_pass {
-            Self::rewrite_outer_arith_to_nullable(code, &self.data);
+            Self::silence_guarded(code, &self.data);
         }
         if self.expr_not_null
             && !self.first_pass
@@ -8280,7 +8203,9 @@ impl Parser {
                     } else {
                         n_code
                     };
-                } else if let Some(test) = self.null_test(n_code, &n_tp, operator == "!=") {
+                } else if let Some(mut test) = self.null_test(n_code, &n_tp, operator == "!=") {
+                    // `@FR-E-Report` — the test owns the null of the place it asks about.
+                    Self::silence_tag_test(&mut test, &self.data);
                     *code = test;
                 }
                 *ctp = Type::Boolean;
@@ -8324,6 +8249,11 @@ impl Parser {
                     &[code.clone(), second_code],
                     &[ctp.clone(), second_type],
                 );
+                // `@FR-E-Report` — `v[i] == null` owns the null of the read it asks about, wherever
+                // the comparison stands: an `if`, a value-`if`, a boolean kept in a local.
+                if !self.first_pass && matches!(operator, "==" | "!=") {
+                    Self::rewrite_direct_null_test(code, &self.data);
+                }
             }
             *parent_tp = tp;
         } else {

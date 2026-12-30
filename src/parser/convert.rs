@@ -106,10 +106,17 @@ impl Parser {
         }
         if Self::is_heap_handle(tp) {
             if !self.first_pass {
-                let not_null = self.coalesce_not_null(&code.clone(), tp.base());
+                let mut not_null = self.coalesce_not_null(&code.clone(), tp.base());
+                // `@FR-E-Report` — the test owns the null of the place it asks about.
+                Self::silence_tag_test(&mut not_null, &self.data);
                 *code = not_null;
             }
             return true;
+        }
+        // The truth of a number or a text IS its null test (`@FR-E-Truthy`), so it guards the
+        // read as `== null` does; a `boolean` is tested for its value and is no guard.
+        if !self.first_pass && !matches!(tp.base(), Type::Boolean) {
+            Self::silence_guarded(code, &self.data);
         }
         self.convert_admitting(code, tp, &Type::Boolean)
     }

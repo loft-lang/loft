@@ -954,6 +954,7 @@ impl Parser {
                 self.parse_store_else(&mut n);
                 t = Type::Void;
             }
+            self.report_reads_once(&mut n);
             if unreachable_rest {
                 // Behind a value that never arrives: parsed, not kept.
                 self.lexer.has_token(";");

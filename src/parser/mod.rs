@@ -888,6 +888,9 @@ pub struct Parser {
     /// the arms are joined and read once at the end, because "the running result is void" and
     /// "an arm was void" are different facts: the result starts void before any arm.
     pub(crate) match_void_arm: bool,
+    /// Has the match being read a `null` arm, which owns the null of an absent subject
+    /// (`@FR-E-Report`)?
+    pub(crate) match_takes_null: bool,
     /// `@FR-M-Sep` — whether the match arm just parsed had a block body (`=> { … }`), after
     /// which the separating comma may be left out.  Set by `parse_match_arm_body`.
     pub(crate) arm_body_was_block: bool,
@@ -2785,6 +2788,7 @@ mod place_values;
 mod places;
 mod qualifier_reach;
 mod read_values;
+pub(crate) mod report_once;
 mod return_collapse;
 mod return_copy;
 mod return_delivery;
@@ -3041,6 +3045,7 @@ impl Parser {
             lit_shape_refused: None,
             arms_of_statement_construct: false,
             match_void_arm: false,
+            match_takes_null: false,
             arm_body_was_block: false,
             amp_head: AmpHead::default(),
             amp_identity: None,

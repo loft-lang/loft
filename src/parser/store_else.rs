@@ -116,6 +116,9 @@ impl Parser {
         let mut absent: Option<Value> = None;
         if let Some((target, writes)) = shape.target {
             self.warn_else_never_runs(&at, &target, &steps);
+            if !self.first_pass {
+                self.silence_target(&target, &mut steps);
+            }
             // The place, bound once: a view of what it names, never freed by this frame.
             let tp = self.store_target_type(&target);
             let wt = self.create_unique("store_target", &tp);

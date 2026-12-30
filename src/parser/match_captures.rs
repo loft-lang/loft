@@ -2147,18 +2147,24 @@ impl Parser {
         arms: &[IsVariantArm],
         negated: bool,
     ) -> Value {
-        let eq_for = |this: &mut Self, disc: i32| -> Value {
-            let disc_expr = if is_struct {
+        // `@FR-E-Report` — the first test evaluated reports a place that is not there, each
+        // later one asks again without a line.
+        let eq_for = |this: &mut Self, nr: usize| -> Value {
+            let disc = arms[nr].disc;
+            let mut disc_expr = if is_struct {
                 let get_enum = this.cl("OpGetEnum", &[stable_subject.clone(), Value::Int(0)]);
                 this.cl("OpConvIntFromEnum", &[get_enum])
             } else {
                 this.cl("OpConvIntFromEnum", std::slice::from_ref(stable_subject))
             };
+            if nr > 0 {
+                super::report_once::silence_all(&this.data, &mut disc_expr);
+            }
             this.cl("OpEqInt", &[disc_expr, Value::Int(disc)])
         };
-        let mut pos_check = eq_for(self, arms[arms.len() - 1].disc);
-        for arm in arms[..arms.len() - 1].iter().rev() {
-            let eq = eq_for(self, arm.disc);
+        let mut pos_check = eq_for(self, arms.len() - 1);
+        for nr in (0..arms.len() - 1).rev() {
+            let eq = eq_for(self, nr);
             pos_check = v_if(eq, Value::Boolean(true), pos_check);
         }
         if negated {
