@@ -7783,7 +7783,7 @@ impl Parser {
                 if !nullable_cast && let Some(disc) = self.variant_cast_disc(ctp, &rt) {
                     let proven = self.variant_proven.iter().any(|(s, discs)| {
                         discs.as_slice() == [disc]
-                            && super::report_once::same_place(&self.data, s, &cast_operand)
+                            && crate::data::same_read_place(&self.data, s, &cast_operand)
                     });
                     let no_default = if proven {
                         None

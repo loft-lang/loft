@@ -999,6 +999,50 @@ fn span_unspan_strips_wrapper() {
     assert_eq!(wrapped_mut.unspan(), &Value::Int(100));
 }
 
+/// The silent twin of an operator that reports a fault: it answers the same null and writes no
+/// line.  `None` for an operator that has none.
+pub(crate) fn silent_twin(data: &Data, op: u32) -> Option<u32> {
+    let twin = match data.def(op).name() {
+        "OpAddInt" => "OpAddIntNullable",
+        "OpMinInt" => "OpMinIntNullable",
+        "OpMulInt" => "OpMulIntNullable",
+        "OpDivInt" => "OpDivIntNullable",
+        "OpRemInt" => "OpRemIntNullable",
+        "OpGetVector" => "OpGetVectorNullable",
+        "OpVectorRef" => "OpVectorRefNullable",
+        "OpTextCharacter" => "OpTextCharacterNullable",
+        "OpDivFloat" => "OpDivFloatNullable",
+        "OpRemFloat" => "OpRemFloatNullable",
+        "OpDivSingle" => "OpDivSingleNullable",
+        "OpRemSingle" => "OpRemSingleNullable",
+        _ => return None,
+    };
+    let nr = data.def_nr(twin);
+    (nr != u32::MAX).then_some(nr)
+}
+
+/// Do `a` and `b` name one place, where one of them may read it silently
+/// (`Parser::report_reads_once`)?  Source positions do not count.  A shape not named here
+/// compares by `==`, and unequal means that nothing is proven of the place: a diagnostic too
+/// many, never a null read in silence.
+#[must_use]
+pub(crate) fn same_read_place(data: &Data, a: &Value, b: &Value) -> bool {
+    match (a.unspan(), b.unspan()) {
+        (Value::Call(x, xs), Value::Call(y, ys)) => {
+            (x == y || silent_twin(data, *x) == Some(*y) || silent_twin(data, *y) == Some(*x))
+                && xs.len() == ys.len()
+                && xs.iter().zip(ys).all(|(p, q)| same_read_place(data, p, q))
+        }
+        // The read of a tagged slot, its tag's read and its payload's.
+        (Value::If(test, then, els), Value::If(test_b, then_b, els_b)) => {
+            same_read_place(data, test, test_b)
+                && same_read_place(data, then, then_b)
+                && same_read_place(data, els, els_b)
+        }
+        (x, y) => x == y,
+    }
+}
+
 /// The present arm of a tagged nullable slot's read — `Parser::nullable_pick`'s
 /// `if tag(slot) != 0 { slot.payload } else { OpNullRefSentinel() }` — or `None` for any
 /// other `if`.
@@ -1040,6 +1084,5 @@ pub(crate) fn tag_read_payload<'a>(
         return None;
     };
     // The payload's read of the slot may be the silent one (`@FR-E-Report`).
-    (is_zero(zero) && is_zero(at) && crate::parser::report_once::same_place(data, tag_slot, slot))
-        .then_some(then_arm)
+    (is_zero(zero) && is_zero(at) && same_read_place(data, tag_slot, slot)).then_some(then_arm)
 }

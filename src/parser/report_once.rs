@@ -12,30 +12,8 @@
 //! ([`Parser::report_reads_once`]).  A guard owns the null of the whole place, so it silences
 //! every copy ([`Parser::silence_guarded`]).
 
-use crate::data::{Data, Value};
+use crate::data::{Data, Value, silent_twin};
 use crate::parser::Parser;
-
-/// The silent twin of an operator that reports a fault: it answers the same null and writes no
-/// line.  `None` for an operator that has none.
-fn silent_twin(data: &Data, op: u32) -> Option<u32> {
-    let twin = match data.def(op).name() {
-        "OpAddInt" => "OpAddIntNullable",
-        "OpMinInt" => "OpMinIntNullable",
-        "OpMulInt" => "OpMulIntNullable",
-        "OpDivInt" => "OpDivIntNullable",
-        "OpRemInt" => "OpRemIntNullable",
-        "OpGetVector" => "OpGetVectorNullable",
-        "OpVectorRef" => "OpVectorRefNullable",
-        "OpTextCharacter" => "OpTextCharacterNullable",
-        "OpDivFloat" => "OpDivFloatNullable",
-        "OpRemFloat" => "OpRemFloatNullable",
-        "OpDivSingle" => "OpDivSingleNullable",
-        "OpRemSingle" => "OpRemSingleNullable",
-        _ => return None,
-    };
-    let nr = data.def_nr(twin);
-    (nr != u32::MAX).then_some(nr)
-}
 
 /// Is `op` a read at an index that reports when the index names nothing?
 fn reports_an_index(data: &Data, op: u32) -> bool {
@@ -221,28 +199,6 @@ fn give_line(node: &mut Value, quiet: &Value, loud: &Value) -> bool {
 
 fn same_call(read: &Value, op: u32, args: &[Value]) -> bool {
     matches!(read, Value::Call(o, a) if *o == op && a == args)
-}
-
-/// Do `a` and `b` name one place, where one of them may read it silently
-/// ([`Parser::report_reads_once`])?  Source positions do not count.  A shape not named here
-/// compares by `==`, and unequal means that nothing is proven of the place: a diagnostic too
-/// many, never a null read in silence.
-#[must_use]
-pub(crate) fn same_place(data: &Data, a: &Value, b: &Value) -> bool {
-    match (a.unspan(), b.unspan()) {
-        (Value::Call(x, xs), Value::Call(y, ys)) => {
-            (x == y || silent_twin(data, *x) == Some(*y) || silent_twin(data, *y) == Some(*x))
-                && xs.len() == ys.len()
-                && xs.iter().zip(ys).all(|(p, q)| same_place(data, p, q))
-        }
-        // The read of a tagged slot, its tag's read and its payload's.
-        (Value::If(test, then, els), Value::If(test_b, then_b, els_b)) => {
-            same_place(data, test, test_b)
-                && same_place(data, then, then_b)
-                && same_place(data, els, els_b)
-        }
-        (x, y) => x == y,
-    }
 }
 
 impl Parser {

@@ -706,6 +706,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     _ => false
   };
   told = false;
+  // `@FR-H-Materialise` — a view whose container is disturbed takes a copy.
   // A part of a choice (`(v[0] ?? d).inner`) has no one variable at its root: the walk names the
   // container that is disturbed, and the copy ends the borrow of every arm.
   from_choice = binds::projects_from_choice(b, unspanned);

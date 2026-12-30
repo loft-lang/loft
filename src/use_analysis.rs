@@ -395,7 +395,7 @@ fn classify_written_back(
     if let Value::Call(get, gargs) = node.unspan()
         && gargs.len() == 2
         && cx.data.def(*get).name().starts_with("OpGet")
-        && crate::parser::report_once::same_place(cx.data, &gargs[0], base)
+        && crate::data::same_read_place(cx.data, &gargs[0], base)
         && gargs[1].unspan() == off.unspan()
     {
         return;
