@@ -108,6 +108,22 @@ P3 in any order (P5 needs P3's per-local ownership; P4's fn-value convention hel
 that finds a static replacement false stops and comes back to the owner — it never adds a
 mechanism to get through (RUNTIME_LIFETIME.md § The rule).
 
+## Tests the cure of loft#3582 and loft#3586 added
+
+Each has to go: M2 asks whether two names hold one store, M3 frees unless a witness names the store
+(`RUNTIME_LIFETIME.md`).  Counted with `runtime_lifetime.py --emitted --c` over the cell, with the
+cures against without them.  The first two answered right without the cures and come first.
+
+| Function | Cell | Test | What the compiler would have to know |
+|---|---|---|---|
+| `passdown` | `F-Rec/a-recursive-call-gets-its-own-frame` | M2, on the answer of `passdown_again` | that `p = p_in` is a copy, already in pass 1; pass 2 knows it |
+| `main` | `O-Witness/1466-a-call-result-takes-the-callees-pass-two-borrow-list` | M2, on the answer of `head_local` | the reason is not known yet; `head_local` answers `x` after `x = a`, and with the cure its return names its parameter |
+| `pick`, `wrap` | `O-Borrow-Final/3582-a-parameter-answered-by-way-of-a-later-function-is-a-borrow` | M2, on the answer of the other one | on which of the callee's exits the answer is the argument (P4) |
+| `c8_f2` | `F-Ret/3586b-circles-of-list-functions-answer-each-element-once` | M2 and M3, on the work buffer handed to `c8_f0` | that the callee answers in the list buffer and never in the work buffer (P4) |
+| `pick_n@cp1` | `H-Free/a-coalesce-copied-into-the-answers-buffer-frees-what-its-call-answered` | M2 and M3, on the subject of `??` | that the answer is always the copy here, so the subject can be freed plainly |
+| `write` | `H-FreeTwice/a-call-whose-answer-is-copied-keeps-out-of-the-callers-buffer` | M2 and M3, on the buffer at the early `return null` | that nothing was built in the buffer on that path |
+| `write_dense` | the same | M2 and M3, on `g` at the end | that `g` never stands in the caller's buffer |
+
 ## Decisions for the owner
 
 Only a question that changes what a program means goes to the owner; a choice between
