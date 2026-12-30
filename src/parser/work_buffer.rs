@@ -43,8 +43,11 @@ impl Parser {
     /// order Phase A reads, and before the store-text instances clone their function's final
     /// signature.  Idempotent: a promoted local is an argument and never a candidate again,
     /// and a call already carrying its buffers is left alone.
+    ///
+    /// None in a program that is edited while it runs: a saved body that builds one list more
+    /// would take a frame its call sites do not make, and be refused as another signature.
     pub(crate) fn promote_work_buffers(&mut self) {
-        if !crate::keys::work_buffer_enabled() {
+        if !crate::keys::work_buffer_enabled() || super::dispatch::open_world() {
             return;
         }
         let addr_taken = address_taken_defs(&self.data);

@@ -4358,7 +4358,9 @@ declines — which is how the condition is falsified rather than asserted.  Swit
                  runtime enters, a host's call — takes the rebound-parameter road at
                  that same site: a store of its own, minted there and released at exit
                  against the entry witness (O-Buffer's callee half), so no route owes
-                 the callee a buffer and a null is never a wrong answer.  The mention
+                 the callee a buffer and a null is never a wrong answer.  A program that
+                 is edited while it runs (Disp-World) lends no list: a saved body that
+                 builds one more would need another frame of its call sites.  The mention
                  test IS the escape proof: with a scalar element every admitted operand
                  position yields a scalar or nothing, so no view, copy or link of the
                  store can leave the frame.  A loft-bodied callee may take the local BY

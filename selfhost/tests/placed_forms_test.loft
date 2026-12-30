@@ -39,7 +39,7 @@ fn test_a_list_that_stays_inside_is_a_buffer_of_the_caller() {
     "n_c3: n, xs, ks",
     "n_c4: n",
     "n_c5: salt, extra, v",
-    "n_c6: n, out",
+    "n_c6: n, out, t",
     "n_c7: n, v",
     "n_c7b: n, v",
     "n_c7c: n",

@@ -41,7 +41,12 @@ pub struct Pools {
 }
 
 // The whole pass, over the program's definitions (the standard library's came promoted).
+// None in a program that is edited while it runs: a saved body that builds one list more would take
+// a frame its call sites do not make, and be refused as another signature.
 pub fn promote_work_buffers(e: el::El) {
+  if (env_variable("LOFT_LIVE_RELOAD") ?? "0") != "0" {
+    return;
+  }
   promoted: vector<integer> = [];
   taken = address_taken(e);
   for d in e.b.data.definitions {
