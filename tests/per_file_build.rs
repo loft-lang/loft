@@ -7510,3 +7510,47 @@ fn a_library_built_alone_holds_the_dispatcher_of_its_variants_methods() {
     assert_eq!(moved.fronts, ["lib/one.loft"]);
     let _ = fa::remove_dir_all(&dir);
 }
+
+/// `@FR-F-Order` (@PLN249) — a program's own unit is the same text whether its library was read
+/// or placed.  A parameter's default that makes a list or a record is a function of its own,
+/// which takes its return buffer between the two passes: a caller of the placed file saw the
+/// buffer on its first pass already and numbered its variable elsewhere, so an edit of the
+/// library compiled the program's file again.  By hand: 1 + 3, 1 + 2 and 1 + 1; the edit adds 10
+/// to the first.
+/// @falsified-at e24c8a4820: the second build compiles `main.loft`.
+#[test]
+fn a_default_that_makes_a_list_leaves_the_callers_unit_as_it_was() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("default-buffer");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/one.loft",
+            "pub struct P { pub n: integer, pub s: text }\n\n\
+             pub fn mk(k: integer) -> P { P { n: k, s: \"m\" } }\n\n\
+             pub fn rec(k: integer, p: P = P { n: 3, s: \"d\" }) -> integer { k + p.n }\n\n\
+             pub fn list(k: integer, p: vector<P> = [mk(k), mk(2)]) -> integer { k + len(p) }\n\n\
+             pub fn block(k: integer, p: vector<P> = { v = [mk(k)]; v }) -> integer { k + len(p) }\n",
+        ),
+        (
+            "main.loft",
+            "use one;\n\nfn main() {\n  n = len(arguments()) + 1;\n  \
+             println(\"{one::rec(n)} {one::list(n)} {one::block(n)} {[\\\"z\\\"]}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    assert_eq!(build(loft, &dir).answer, "4 3 2 [\"z\"]");
+    edit(&dir, "lib/one.loft", "{ k + p.n }", "{ k + p.n + 10 }");
+    let moved = build(loft, &dir);
+    assert_eq!(moved.answer, "14 3 2 [\"z\"]");
+    assert_eq!(moved.fronts, ["lib/one.loft"]);
+    assert!(
+        !moved.compiled.iter().any(|u| u == "main.loft"),
+        "the program's file did not move: {:?}",
+        moved.compiled
+    );
+    let _ = fa::remove_dir_all(&dir);
+}

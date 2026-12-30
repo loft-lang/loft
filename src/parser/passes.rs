@@ -1799,6 +1799,13 @@ impl Parser {
             }) {
                 continue;
             }
+            // A first pass that calls a parameter's default gives it no buffer, for there is none
+            // yet.  Its file's header says so, or a caller that places the file numbers the
+            // buffer's variable elsewhere than one that reads it (`add_defaults_to`).
+            if self.data.def(d).label().contains("___dflt_") {
+                let n = u16::try_from(self.data.attributes(d)).unwrap_or(u16::MAX);
+                self.data.declared_attrs.insert(d, n);
+            }
             let a = self
                 .data
                 .add_attribute(&mut self.lexer, d, "__retbuf", ret.clone());

@@ -585,8 +585,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   for wa in def.attributes {
     nwb = if wa.work_buffer { nwb + 1 } else { 0 };
   }
-  // What a caller read before the callee's body sees: its declared parameters.
-  declared = if el_walk::walks_later(e, d) { per_file::declared_count(e.placed, d) } else { null };
+  // What a caller read before the callee's body sees: its declared parameters.  So does a first
+  // pass that calls a placed file's default (`el_definitions::reserve_late_return_buffers`).
+  placed_default = e.first_pass && ir::def_label(def).contains("___dflt_") && per_file::is_placed_bodied(e.placed, d);
+  declared = if placed_default || el_walk::walks_later(e, d) { per_file::declared_count(e.placed, d) } else { null };
   arity = (len(def.attributes) - nwb).min(declared ?? len(def.attributes));
   n = if arity < len(given) { len(given) } else { arity };
   // loft#850: arity and unknown-function diagnostics keep the method's receiver visible.

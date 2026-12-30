@@ -1362,8 +1362,13 @@ impl Parser {
                     self.data.def(d_nr).name()
                 );
             }
-            // What a caller read before the callee's body sees: its declared parameters.
-            let declared = if self.walks_later(d_nr) {
+            // What a caller read before the callee's body sees: its declared parameters.  So does
+            // a first pass that calls a placed file's default (`reserve_late_return_buffers`).
+            let declared = if self.walks_later(d_nr)
+                || (self.first_pass
+                    && self.data.bodied_elsewhere.contains(&d_nr)
+                    && self.data.def(d_nr).label().contains("___dflt_"))
+            {
                 self.data
                     .declared_attrs
                     .get(&d_nr)
