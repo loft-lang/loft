@@ -1690,12 +1690,16 @@ impl Parser {
                     && tv_typed(*v, &self.vars)
                     && !self.vars.is_argument(*v)
                     && (crate::use_analysis::projection_container_var(&self.data, rhs).is_some()
+                        || !matches!(rhs.unspan(), Value::Var(_))
+                            && crate::use_analysis::projected_source(&self.data, rhs, true)
+                                .is_some()
                         || self.answers_no_list(rhs, self.vars.tp(*v)))
                     && let Some(replace) = self.part_copy(*v, rhs)
                 {
                     // A name bound in more than one place owns one store, and a part read into it
-                    // (`m = x; for … { b = D { … }; m = b.d; }`) is copied there (loft#3195), as
-                    // is the `null` of a `r: T? = null`, which marks the store absent.
+                    // (`m = x; for … { b = D { … }; m = b.d; }`) is copied there (loft#3195), out of
+                    // a record no variable names (`mo(x)!.xs`) too, as is the `null` of a
+                    // `r: T? = null`, which marks the store absent.
                     let v = *v;
                     *node = self.owning_bind(v, replace, first);
                 } else if rebound.contains(v)
