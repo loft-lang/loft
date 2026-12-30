@@ -13,6 +13,7 @@ use ir;
 use own;
 use binds;
 use held;
+use scope_backings;
 use scope_fn;
 use scope_scan;
 use scope_variants;
@@ -952,10 +953,10 @@ pub fn ncc_fallback_holders(ops: vector<ir::Node>) -> vector<integer> {
 
 // The compiler temps of each owned-join `??` in `value`
 // a bind took (`is_join_moved`): the subject temp and the temps its defaults are held in.
-pub fn moved_join_holders(value: ir::Node, f: ir::Function) -> vector<integer> {
+pub fn moved_join_holders(b: ir::Bundle, value: ir::Node, f: ir::Function) -> vector<integer> {
   out: vector<integer> = [];
   arms: vector<integer> = [];
-  moved_join_walk(value, f, out, arms);
+  moved_join_walk(b, value, f, out, arms);
   // The local that took a join owns what the arms beside it answer too: a call's owner there is
   // reset with the join's temps (loft#3291).
   if len(out) > 0 {
@@ -968,8 +969,9 @@ pub fn moved_join_holders(value: ir::Node, f: ir::Function) -> vector<integer> {
   out
 }
 
-// The variables the binds of holder `jt` in `n` hand on, added to `out`.
-fn arm_holders(n: ir::Node, jt: integer, out: vector<integer>) {
+// The variables the binds of holder `jt` in `n` hand on, added to `out`: one an arm names, and the
+// buffer of a literal a call hands back whole (`ident(V { … }) ?? d`, loft#3538).
+fn arm_holders(b: ir::Bundle, n: ir::Node, jt: integer, f: ir::Function, out: vector<integer>) {
   match n {
     NdSet { var: t, inner: made } => if t == jt {
       arms: vector<ir::Node> = [];
@@ -977,25 +979,28 @@ fn arm_holders(n: ir::Node, jt: integer, out: vector<integer>) {
       for a in arms {
         match a {
           NdVar { n: h } => if h != jt { out += [h]; },
-          _ => {}
+          _ => {
+            w = scope_backings::delivered_work_ref(b, a, f);
+            if w >= 0 { out += [w]; }
+          }
         }
       }
     },
     _ => {}
   }
   for c in scope_fn::children(n) {
-    arm_holders(c, jt, out);
+    arm_holders(b, c, jt, f, out);
   }
 }
 
-fn moved_join_walk(val: ir::Node, f: ir::Function, out: vector<integer>, arms: vector<integer>) {
+fn moved_join_walk(b: ir::Bundle, val: ir::Node, f: ir::Function, out: vector<integer>, arms: vector<integer>) {
   match scope_fn::unspan(val) {
     NdIf { t, f: e } => {
-      moved_join_walk(t, f, out, arms);
-      moved_join_walk(e, f, out, arms);
+      moved_join_walk(b, t, f, out, arms);
+      moved_join_walk(b, e, f, out, arms);
     },
     NdInsert { items } => if len(items) > 0 {
-      moved_join_walk(items[len(items) - 1]!, f, out, arms);
+      moved_join_walk(b, items[len(items) - 1]!, f, out, arms);
     },
     NdBlock { block } => {
       bl = block[0]!;
@@ -1015,10 +1020,10 @@ fn moved_join_walk(val: ir::Node, f: ir::Function, out: vector<integer>, arms: v
         if jt >= 0 && scope_fn::is_join_moved(f, jt) {
           out += [jt];
           // The buffers of a literal the subject's own arms build move with it, as a default's
-          // do (loft#3177).
+          // do (loft#3177), and so does one a call hands back whole (loft#3538).
           holders = ncc_fallback_holders(bl.operators);
           for op in bl.operators {
-            arm_holders(op, jt, holders);
+            arm_holders(b, op, jt, f, holders);
           }
           for h in holders {
             // (`_ncr_N` holds the answer a default `b()!` checked, loft#3295.)
@@ -1030,7 +1035,7 @@ fn moved_join_walk(val: ir::Node, f: ir::Function, out: vector<integer>, arms: v
         }
       }
       if len(bl.operators) > 0 {
-        moved_join_walk(bl.operators[len(bl.operators) - 1]!, f, out, arms);
+        moved_join_walk(b, bl.operators[len(bl.operators) - 1]!, f, out, arms);
       }
     },
     _ => {}
