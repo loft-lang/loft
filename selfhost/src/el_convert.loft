@@ -2463,6 +2463,10 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
         own_cs = [for ta in el::def(e, ubtd_cs).attributes { el_types::without_deps(ta.typedef[0] ?? ir::TyVoid) }];
         ub_cs = el_ex_tuple::unbox_tuple_dbref(e, vars, code, ubtd_cs, own_cs);
         if ub_cs != null {
+          // (`@FR-I-Narrow` per member: one that may not fit is said once, here.)
+          if !quiet && len(refuse_narrow_members(e, want, own_cs)) > 0 {
+            return ub_cs!.code;
+          }
           return convert_store(e, vars, ub_cs!.code, ub_cs!.tp, should, quiet: quiet);
         }
       }

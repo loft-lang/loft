@@ -2934,6 +2934,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
   base_tw = if pw != "the slot" { pw } else { "this tuple" };
   prev_tw = e.nstore_what;
   held = -1;
+  value = x.code;
   if len(lit) != len(want) {
     lit_tails = tuple_literal_tails(x.code);
     needs_rebuild = tuple_needs_rebuild(e, have, want, lit_tails);
@@ -2964,6 +2965,8 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
       }
       return x.code;
     }
+    // (A list's element is a place: it is read into its members before it is converted.)
+    value = (el_ex_tuple::unbox_tuple_element(e, vars, x) ?? x).code;
     held = el_vars::create_unique(vars, "_tconv", x.tp);
     el_vars::set_var_type(vars, held, x.tp);
   }
@@ -3014,7 +3017,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
     return ir::NdTuple { items: out };
   }
   wt = ir::TyTuple { elems: tps };
-  el_ir::v_block([el_ir::v_set(held, x.code), ir::NdTuple { items: out }], wt, "tuple_convert")
+  el_ir::v_block([el_ir::v_set(held, value), ir::NdTuple { items: out }], wt, "tuple_convert")
 }
 
 // A bare name in the syntax at `n` that names a local of the enclosing body (`vars`) and no
