@@ -2525,7 +2525,7 @@ pub struct Parser {
     /// `narrowed_non_null`.  Read only to word a refusal: an assignment there fills a default.
     pub(crate) narrowed_null: Vec<u16>,
     /// `(subject, discriminants)` pairs an enclosing `is` / `is not` test proves — a variable or
-    /// a projection (`code[b]`), compared by IR shape (`same_projection`) — so `s as Variant`
+    /// a projection (`code[b]`), compared by IR shape (`report_once::same_place`) — so `s as Variant`
     /// and `s.field` are checked directly when every proven discriminant supports them.
     pub(crate) variant_proven: Vec<(Value, Vec<i32>)>,
     /// `@FR-N-Domain`'s guard licence for the domain-partial MATH family — local-var slots

@@ -1632,15 +1632,21 @@ impl Parser {
                 // The word of a place that is not there — an element past the end, a field of
                 // an absent record — is null and not `0`, so the place is asked first
                 // (`@FR-E-Truthy`: an absent element is falsy, and `== null` is true of it).
-                let place = self.slot_place_may_be_absent(&base).then(|| base.clone());
-                let word = self.cl("OpGetInt4", &[base, fld]);
-                let empty = self.cl("OpEqInt", &[word, Value::Int(0)]);
-                match place {
-                    Some(place) => {
-                        let there = self.cl("OpConvBoolFromRef", &[place]);
-                        v_if(there, empty, Value::Boolean(true))
-                    }
-                    None => empty,
+                let may_be_absent = self.slot_place_may_be_absent(&base);
+                let repeatable = Self::is_repeatable_place(&self.data, &base);
+                let word = self.cl("OpGetInt4", &[base.clone(), fld]);
+                if !may_be_absent {
+                    self.cl("OpEqInt", &[word, Value::Int(0)])
+                } else if repeatable {
+                    let empty = self.cl("OpEqInt", &[word, Value::Int(0)]);
+                    let there = self.cl("OpConvBoolFromRef", &[base]);
+                    v_if(there, empty, Value::Boolean(true))
+                } else {
+                    // `@FR-E-Once` — a place that runs code (`v[next(c)]`) is read once: `1 / word`
+                    // is null for a word of `0` and for a word that is null, and for no other.
+                    let some = self.cl("OpDivIntNullable", &[Value::Int(1), word]);
+                    let present = self.cl("OpConvBoolFromInt", &[some]);
+                    self.cl("OpNot", &[present])
                 }
             } else if Self::is_repeatable_place(&self.data, &operand) {
                 // A struct-enum reference in a HANDLE (a local, a parameter, a return):
@@ -7760,7 +7766,8 @@ impl Parser {
                 // `if s is Circle { … }`, or spelled `as Circle?` for null on a miss.
                 if !nullable_cast && let Some(disc) = self.variant_cast_disc(ctp, &rt) {
                     let proven = self.variant_proven.iter().any(|(s, discs)| {
-                        discs.as_slice() == [disc] && Self::same_projection(s, &cast_operand)
+                        discs.as_slice() == [disc]
+                            && super::report_once::same_place(&self.data, s, &cast_operand)
                     });
                     let no_default = if proven {
                         None

@@ -1092,7 +1092,7 @@ pub fn enum_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
     // `Sh?` field) is read through its slot's tag (`read_through_enum_slot`, `@FR-L-Null-Which`):
     // the null sentinel where the first word is zero, the record otherwise.  A dense one
     // (`v[1]`, a range loop's `v[i]`) is read through the nullable twin of its getter
-    // (`rewrite_outer_arith_to_nullable`); its absence is the test around `__ncc_N` alone.
+    // (`silence_guarded`); its absence is the test around `__ncc_N` alone.
     // The tag test and the read both name the slot, so a slot whose index runs code
     // (`v[step(c)] ?? d`) is computed once into a view of the root first (`@FR-E-Once`, P5-D6).
     spre: vector<ir::Node> = [];

@@ -114,8 +114,12 @@ impl Seen<'_> {
     fn visit(&mut self, node: &mut Value) {
         match node {
             Value::Span(b) => self.visit(&mut b.1),
-            // A statement of the source inside this one has its own reads.
-            Value::Line(_) => self.reads.clear(),
+            // The statements of a block of the source were each read on their own.
+            Value::Block(bl) | Value::Loop(bl)
+                if bl.operators.iter().any(|o| matches!(o, Value::Line(_))) =>
+            {
+                self.reads.clear();
+            }
             Value::Call(op, args) => {
                 let op = *op;
                 if self.reads.iter().any(|r| same_call(r, op, args)) {
@@ -191,12 +195,40 @@ impl Seen<'_> {
     }
 }
 
+/// The first copy of the silent place `quiet` that `node` evaluates becomes `loud`.  Answers
+/// whether one was met on some path; a path that met `loud` itself is served already.
+fn give_line(node: &mut Value, quiet: &Value, loud: &Value) -> bool {
+    if node == quiet {
+        node.clone_from(loud);
+        return true;
+    }
+    if node == loud {
+        return true;
+    }
+    match node {
+        Value::If(test, then, els) => {
+            if give_line(test, quiet, loud) {
+                return true;
+            }
+            let first = give_line(then, quiet, loud);
+            give_line(els, quiet, loud) || first
+        }
+        _ => {
+            let mut met = false;
+            node.for_each_child_mut(&mut |n| met = met || give_line(n, quiet, loud));
+            met
+        }
+    }
+}
+
 fn same_call(read: &Value, op: u32, args: &[Value]) -> bool {
     matches!(read, Value::Call(o, a) if *o == op && a == args)
 }
 
-/// Do `a` and `b` name one place, where one of them may be read silently
-/// ([`Parser::report_reads_once`])?
+/// Do `a` and `b` name one place, where one of them may read it silently
+/// ([`Parser::report_reads_once`])?  Source positions do not count.  A shape not named here
+/// compares by `==`, and unequal means that nothing is proven of the place: a diagnostic too
+/// many, never a null read in silence.
 #[must_use]
 pub(crate) fn same_place(data: &Data, a: &Value, b: &Value) -> bool {
     match (a.unspan(), b.unspan()) {
@@ -204,6 +236,10 @@ pub(crate) fn same_place(data: &Data, a: &Value, b: &Value) -> bool {
             (x == y || silent_twin(data, *x) == Some(*y) || silent_twin(data, *y) == Some(*x))
                 && xs.len() == ys.len()
                 && xs.iter().zip(ys).all(|(p, q)| same_place(data, p, q))
+        }
+        // The read of a tagged slot, its tag's read and its payload's.
+        (Value::If(t, p, n), Value::If(u, q, m)) => {
+            same_place(data, t, u) && same_place(data, p, q) && same_place(data, n, m)
         }
         (x, y) => x == y,
     }
@@ -223,6 +259,19 @@ impl Parser {
             reads: Vec::new(),
         }
         .visit(statement);
+    }
+
+    /// `@FR-E-Report` — the match `code` read its subject `place` silently wherever it names it:
+    /// the first of those reads that a path evaluates reports, unless a `null` arm `guards` it.
+    pub(crate) fn first_read_reports(&self, code: &mut Value, mut place: Value, guarded: bool) {
+        let mut quiet = place.unspan().clone();
+        silence_all(&self.data, &mut quiet);
+        if guarded {
+            Self::silence_guarded(&mut place, &self.data);
+        }
+        if quiet != *place.unspan() {
+            give_line(code, &quiet, place.unspan());
+        }
     }
 
     /// `@FR-E-Report` — `code` is GUARDED: something reads the null it answers, so the fault
@@ -293,6 +342,12 @@ impl Parser {
             Value::Call(op, args) => match data.def(*op).name() {
                 "OpNot" | "OpEqInt" | "OpConvIntFromEnum" => {
                     if let Some(a) = args.first_mut() {
+                        Self::silence_tag_test(a, data);
+                    }
+                }
+                // The test of a slot whose place is read once (`Parser::null_test`).
+                "OpConvBoolFromInt" | "OpDivIntNullable" => {
+                    if let Some(a) = args.last_mut() {
                         Self::silence_tag_test(a, data);
                     }
                 }

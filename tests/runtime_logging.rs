@@ -716,7 +716,7 @@ fn run_logged(name: &str, source: &str, leg: &str) -> String {
 /// `rewrite_defended_fault_sites` swaps a defended fault-prone op to its
 /// Nullable peer, which never calls `s.raise`, so the site stays silent while
 /// an undefended one reports.  The two defence spellings reach that swap by
-/// different routes: `v[i] ?? fb` through `rewrite_outer_arith_to_nullable`,
+/// different routes: `v[i] ?? fb` through `silence_guarded`,
 /// and `x = v[i]; if x == null {…}` through the defended-fault-site pass.
 ///
 /// Typed-vector indexing emits a type-specific getter WRAPPING the raw

@@ -445,14 +445,22 @@ impl Parser {
         // all — is bound to a temp, which the scope pass owns and frees like any local.  Spliced
         // into each test and binding, `match next(lx)` ran the call once for the variant and
         // again for each field.
-        let (subject_val, preamble): (Value, Option<(u16, Value)>) =
-            if !valid_enum || (is_struct && is_place(&subject, &self.data)) {
-                (subject, None)
-            } else {
-                let v = self.create_match_subject(&subject_type);
-                self.vars.defined(v);
-                (Value::Var(v), Some((v, subject)))
-            };
+        let read_in_place = is_struct && is_place(&subject, &self.data);
+        let (subject_val, preamble): (Value, Option<(u16, Value)>) = if !valid_enum || read_in_place
+        {
+            (subject, None)
+        } else {
+            let v = self.create_match_subject(&subject_type);
+            self.vars.defined(v);
+            (Value::Var(v), Some((v, subject)))
+        };
+        // `@FR-E-Report` — a place read in place is one access however many tests and bindings
+        // name it: they read it silently, and `first_read_reports` gives the line to the first.
+        let place = subject_val.clone();
+        let mut subject_val = subject_val;
+        if read_in_place && !self.first_pass {
+            super::report_once::silence_all(&self.data, &mut subject_val);
+        }
 
         // Build discriminant expression: integer representation of the active variant.
         let disc_expr = if is_struct {
@@ -1231,7 +1239,7 @@ impl Parser {
             {
                 let mut discs = all_discs.clone();
                 discs.extend(multi_branches.iter().map(|(d, _, _)| *d));
-                self.prove_variant(subject_val.clone(), discs);
+                self.prove_variant(place.clone(), discs);
             }
             let guard_opt = self.parse_optional_guard();
             // The guard alone, before the field conditions join it: it holds whichever
@@ -1327,7 +1335,7 @@ impl Parser {
             {
                 let mut discs = all_discs.clone();
                 discs.extend(multi_branches.iter().map(|(d, _, _)| *d));
-                self.prove_variant(subject_val.clone(), discs);
+                self.prove_variant(place.clone(), discs);
             }
             let mut arm_type = self.parse_match_arm_body(&arm_expected, &mut arm_body);
             self.forget_facts(facts);
@@ -1566,16 +1574,7 @@ impl Parser {
         // exhaustiveness fails, which is a compile error) — but it still has to
         // typecheck and balance the stack, so it carries the typed null.
         let mut chain = base;
-        // `@FR-E-Report` — a subject read in place is named by every test: the first test
-        // reports a place that is not there, unless a `null` arm takes it, and the later ones
-        // ask again without a line.
-        let mut first_test = disc_expr.clone();
-        if null_pattern_arm {
-            Self::silence_tag_test(&mut first_test, &self.data);
-        }
-        let mut later_test = disc_expr;
-        super::report_once::silence_all(&self.data, &mut later_test);
-        for (nr, arm) in arms.iter().enumerate().rev() {
+        for arm in arms.iter().rev() {
             if arm.discs.is_empty() && arm.cond.is_none() {
                 // Wildcard — always taken; becomes the else branch of the chain.
                 // guarded wildcard wraps body in If(guard, body, chain_rest).
@@ -1589,18 +1588,12 @@ impl Parser {
                 // HEAP subject is the first kind: absence is the store-pointer sentinel
                 // there, which no discriminant names.
                 let cmp = if let Some(c) = &arm.cond {
-                    let mut c = c.clone();
-                    if nr > 0 {
-                        super::report_once::silence_all(&self.data, &mut c);
-                    } else if null_pattern_arm {
-                        Self::silence_tag_test(&mut c, &self.data);
-                    }
-                    c
+                    c.clone()
                 } else {
-                    let test = if nr == 0 { &first_test } else { &later_test };
-                    let mut cmp = self.cl("OpEqInt", &[test.clone(), Value::Int(arm.discs[0])]);
+                    let mut cmp =
+                        self.cl("OpEqInt", &[disc_expr.clone(), Value::Int(arm.discs[0])]);
                     for &d in &arm.discs[1..] {
-                        let next = self.cl("OpEqInt", &[later_test.clone(), Value::Int(d)]);
+                        let next = self.cl("OpEqInt", &[disc_expr.clone(), Value::Int(d)]);
                         cmp = v_if(cmp, Value::Boolean(true), next);
                     }
                     cmp
@@ -1687,6 +1680,9 @@ impl Parser {
         } else {
             chain
         };
+        if read_in_place && !self.first_pass {
+            self.first_read_reports(code, place, null_pattern_arm);
+        }
         // loft#1019 — an arm that OWNS what it yields needs a home in this frame when
         // the merged type is a view (`Parser::own_joined_call_arms`).
         self.own_joined_call_arms(code, &mut result_type);

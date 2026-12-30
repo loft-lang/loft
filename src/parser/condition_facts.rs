@@ -56,29 +56,6 @@ fn capture_key(nr: usize) -> u16 {
 }
 
 impl Parser {
-    /// Are these the same projection, ignoring SOURCE POSITIONS?
-    ///
-    /// The proof is pushed from the CONDITION's parse and read at the field-read site, which
-    /// are different source positions, so the `Span` wrappers differ all the way down and a
-    /// plain `==` answers no for two spellings of one lookup.  Measured: the extractor fired
-    /// and the comparison never matched.
-    ///
-    /// Only `Call` is descended, which is all a projection chain is (`OpGetField` /
-    /// `OpGetRecord` / `OpGetVector` over a `Var`); everything else falls back to `==`.  That
-    /// makes the answer CONSERVATIVE by construction — a shape this cannot see through
-    /// compares unequal, and unequal means *do not narrow*, which costs a diagnostic on
-    /// correct code rather than silence on a null read.
-    pub(crate) fn same_projection(a: &Value, b: &Value) -> bool {
-        match (a.unspan(), b.unspan()) {
-            (Value::Call(da, aa), Value::Call(db, ba)) => {
-                da == db
-                    && aa.len() == ba.len()
-                    && aa.iter().zip(ba).all(|(x, y)| Self::same_projection(x, y))
-            }
-            (x, y) => x == y,
-        }
-    }
-
     /// The PROJECTION a condition proves non-null, and on which side — the expression twin of
     /// [`Self::narrowing_from_condition`], which answers for a NAME.
     ///
@@ -599,7 +576,7 @@ impl Parser {
                 .capture_proofs
                 .reads
                 .iter()
-                .position(|(r, _)| Self::same_projection(r, read))
+                .position(|(r, _)| super::report_once::same_place(&self.data, r, read))
                 .map(capture_key),
             _ => None,
         }
@@ -966,7 +943,8 @@ impl Parser {
                 let (s2, d2, true) = self.variant_proof_from_condition(b)? else {
                     return None;
                 };
-                if !Self::same_projection(&s1, &s2) {
+                // The later test of an alternation asks the place again silently (`@FR-E-Report`).
+                if !super::report_once::same_place(&self.data, &s1, &s2) {
                     return None;
                 }
                 for d in d2 {

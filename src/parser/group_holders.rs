@@ -182,7 +182,7 @@ impl Parser {
         self.variant_proven
             .iter()
             .rev()
-            .find(|(p, _)| Self::same_projection(p, value))
+            .find(|(p, _)| super::report_once::same_place(&self.data, p, value))
             .map_or_else(Vec::new, |(_, discs)| discs.clone())
     }
 
