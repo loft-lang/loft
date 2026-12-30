@@ -54,6 +54,16 @@ pub(super) fn bind_in_arms(data: &mut Data, fresh: &[u32]) {
             continue;
         }
         let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut owned_by_parser = HashSet::default();
+        if owned_lists() {
+            code.walk(&mut |n| {
+                if let Value::Set(q, value) = n
+                    && super::backings::value_call_owner(value).is_some()
+                {
+                    owned_by_parser.insert(*q);
+                }
+            });
+        }
         let mut arms = Arms {
             vars: data.definitions[d as usize].variables.clone(),
             data,
@@ -61,6 +71,7 @@ pub(super) fn bind_in_arms(data: &mut Data, fresh: &[u32]) {
             replace: data.def_nr("OpReplaceVector"),
             copy: data.def_nr("OpCopyRecord"),
             asked,
+            owned_by_parser,
             named: HashSet::default(),
             minted: Vec::new(),
         };
@@ -126,6 +137,8 @@ struct Arms<'a> {
     copy: u32,
     /// The locals a branch is asked of.
     asked: Vec<bool>,
+    /// The locals bound to a call the parser gave an owner, typed by their other binds alone.
+    owned_by_parser: HashSet<u16>,
     /// The locals an earlier statement names: a bind of any other declares it.
     named: HashSet<u16>,
     /// The producers made for calls through a function value, declared at the body's head.
@@ -157,10 +170,9 @@ impl Arms<'_> {
             views(&mut self.vars, *q, vec![w]);
         } else if let Value::Set(q, value) = n
             && self.asks(*q)
+            && self.owned_by_parser.contains(q)
             && let Some(w) = super::backings::value_call_owner(value)
-            && owned_lists()
         {
-            // The parser made this owner, and typed `q` by its other binds alone.
             views(&mut self.vars, *q, vec![w]);
         }
         if let Value::Call(d, args) = n
@@ -235,7 +247,11 @@ impl Arms<'_> {
     /// it is no branch, one literal's backing is all it fills, or an arm hands on what is not
     /// fresh.  Two literals fill a backing each, and both hand their elements on where `q` moves.
     fn in_arms(&mut self, q: u16, value: &Value) -> Option<(Value, Vec<u16>)> {
-        if !super::witness::is_value_branch(value) {
+        // A branch the parser wrote out binds its literal as one value: beside a call's owner the
+        // literal's backing is a producer too, so it is bound where it is made.
+        let literal = self.owned_by_parser.contains(&q)
+            && matches!(value.unspan(), Value::Block(bl) if is_literal_block(bl));
+        if !literal && !super::witness::is_value_branch(value) {
             return None;
         }
         let mut out = value.clone();
@@ -247,7 +263,7 @@ impl Arms<'_> {
             minted: Vec::new(),
             calls: false,
         };
-        if !sink.arm(&mut out) || !sink.calls && sink.producers.len() < 2 {
+        if !sink.arm(&mut out) || !literal && !sink.calls && sink.producers.len() < 2 {
             return None;
         }
         let (producers, minted) = (sink.producers, sink.minted);
