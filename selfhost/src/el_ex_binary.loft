@@ -58,12 +58,8 @@ use el_compare;
 use el_ex_tuple;
 use el_ex_call;
 use el_ex_slot;
-<<<<<<< HEAD
-use el_ex_deliver;
-use el_ex_report;
-=======
 use el_ex_deliver_syntax;
->>>>>>> origin/tuxedo-merger
+use el_ex_report;
 
 // The binary-operator site of `Parser::parse_operators` for a builtin comparison or arithmetic:
 // `a > b` resolves as `b < a` and `a >= b` as `b <= a` (the operands swapped, in that order);
