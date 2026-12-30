@@ -200,6 +200,7 @@ fn read_form(l: Layout, k: Kind, s: text) {
     }
     inner = rest[1..close + 1];
     args = rest[close + 2..size(rest)];
+    // (Held by `a-store-is-laid-out-as-the-golden-says.loft`.)
     k.placement = between("{args})", ",placement=", ")") ?? "";
     k.placement = k.placement[0..k.placement.find(",") ?? size(k.placement)];
     if k.form == "trie" {
@@ -241,6 +242,12 @@ fn read_fact(l: Layout, line: text) {
   what = line[0..tab];
   fact = line[tab + 1..size(line)] ?? "";
   if fact == "linked" {
+    return;
+  }
+  // (The functions a slot holds, by their number in the program that wrote the store: a load finds them
+  // by name, so no upgrade is refused for them.)
+  if fact.starts_with("functions=") {
+    if named(l, what) < 0 { l.problem = "no type `{what}`"; }
     return;
   }
   dot = what.rfind(".") ?? -1;

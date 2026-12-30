@@ -1,0 +1,163 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARGS: --lib lib/process/src --lib tests/fixtures/sqldb
+//
+// @I63 @PLN129 @PLN133 — a keyed collection bound to a source (`store_bind_lazy`): a lookup that misses
+// asks the source for one row, whether that is an SQLite database the compiler reads itself or a driver
+// written in loft (`lazy_fetch`).  Each program is run on both backends, and all it says is held.  What tells
+// a lazy read from an eager one is how many records are there after it, and what tells one record from a
+// second copy of it is `identity`: the names would be right in either case.
+// @falsified-by: a seed with the row of `grace` left out; a source that is asked again for a record that is
+//   there answers `ada` where `a_record_that_is_there_is_not_asked_for_again` expects the first name.
+use process;
+use sqlite;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// `tests`, from the directory this test runs in or one above it.
+fn tests() -> text {
+  at = ".";
+  for _ in 0..6 {
+    if exists("{at}/tests/fixtures/sqldb") { return "{at}/tests"; }
+    at = "{at}/..";
+  }
+  ""
+}
+
+fn room(name: text) -> text { "{temp_dir() ?? "."}/loft-lazy-{name}-{ticks()}" }
+
+// Whether this machine has an SQLite to ask.  Where it should have one (`LOFT_REQUIRE_SQLITE=1`), it has.
+fn asked() -> boolean {
+  have = sqlite::sqlite_available();
+  assert(have || env_variable("LOFT_REQUIRE_SQLITE") != "1", "no SQLite library on this machine");
+  if !have { println("no SQLite library: the databases are not asked"); }
+  have
+}
+
+fn seed(path: text, statements: vector<text>) {
+  db = sqlite::sqlite();
+  assert(db.db_open(path), "open {path}: {db.db_last_error()}");
+  for s in statements { assert(db.db_exec(s), "{s}: {db.db_last_error()}"); }
+  db.db_shut();
+}
+
+fn run(program: text, how: text, settings: vector<text>) -> text {
+  c: process::Command = "env LOFT_NATIVE_LEAK_CHECK=1 LOFT_STORES=warn {process::args(settings)} {process::path(beside())} {process::flag(how)} {process::flag("--no-warnings")} {process::path(program)}";
+  r = c.run(timeout: 60000);
+  "{if r.code == 0 { "" } else { "exit {r.code}\n" }}{r.stdout}{r.stderr}"
+}
+
+// `program` says `want`, on both backends and with nothing beside it.
+fn says(program: text, settings: vector<text>, want: text) {
+  for how in ["--interpret", "--native"] {
+    got = run(program, how, settings);
+    assert(got == want, "{program} {how} {settings} said\n{got}\nand not\n{want}");
+  }
+}
+
+fn drop(paths: vector<text>) { for p in paths { _ = delete(p); } }
+
+fn test_a_graph_is_read_as_it_is_walked() {
+  if !asked() { return; }
+  persons = room("persons");
+  companies = room("companies");
+  seed(companies, ["CREATE TABLE sqcompany(id INTEGER PRIMARY KEY, name TEXT)", "INSERT INTO sqcompany VALUES (7,'Acme'),(9,'Globex'),(11,'Initech')"]);
+  seed(persons, ["CREATE TABLE sqpersong(id INTEGER PRIMARY KEY, name TEXT, employer INTEGER)",
+    "INSERT INTO sqpersong VALUES (1,'ada',7),(2,'grace',7),(3,'alan',9),(4,'edsger',11)"]);
+  // (The second person's company is there already, and the fourth's was never asked for.)
+  says("{tests()}/scripts/129-lazy-sql-graph.loft", ["LOFT_SQL_PERSONS=sqlite:{persons}", "LOFT_SQL_COMPANIES=sqlite:{companies}"],
+    "start p=0 c=0\nhop1 ada@Acme p=1 c=1\nhop2 grace@Acme p=2 c=1\nidentity=true\nhop3 alan@Globex p=3 c=2\ntouched=5\nsound=true,true\nhealthy=\n");
+  drop([persons, companies]);
+}
+
+fn test_a_table_that_cannot_serve_the_lookup_says_why() {
+  if !asked() { return; }
+  program = "{tests()}/scripts/129-lazy-sql-schema.loft";
+  for (made, value, why) in [
+    ("CREATE TABLE sqchecked(id INTEGER PRIMARY KEY, name TEXT); 'grace'", "grace", ""),
+    ("CREATE TABLE sqchecked(id INTEGER PRIMARY KEY, naam TEXT); 'grace'", "null", "no column `name`"),
+    ("CREATE TABLE sqchecked(id INTEGER PRIMARY KEY, name INTEGER); 7", "null", "affinity"),
+    ("CREATE TABLE sqchecked(id INTEGER, name TEXT); 'grace'", "null", "no index")
+  ] {
+    path = room("schema");
+    at = made.find("; ") ?? 0;
+    seed(path, [made[..at], "INSERT INTO sqchecked VALUES (42,{made[at + 2..size(made)]})"]);
+    for how in ["--interpret", "--native"] {
+      got = run(program, how, ["LOFT_SQL_TARGET=sqlite:{path}"]);
+      assert(got.starts_with("value={value}\nwhy=[") && got.contains(why) && (why != "" || got == "value=grace\nwhy=[]\n"), "{how} {made}: {got}");
+      assert(why != "no index" || got.contains("SCAN"), "the plan that proves it: {got}");
+    }
+    drop([path]);
+  }
+}
+
+fn test_a_query_fills_the_collection() {
+  if !asked() { return; }
+  path = room("liked");
+  seed(path, ["CREATE TABLE sqliked(id INTEGER PRIMARY KEY, name TEXT)", "INSERT INTO sqliked VALUES (1,'ada'),(2,'adam'),(42,'grace'),(7,'alan')"]);
+  // (Two are added and not three: the one that came by its key is there.)
+  says("{tests()}/scripts/129-lazy-sql-query.loft", ["LOFT_SQL_TARGET=sqlite:{path}"],
+    "key=grace resident=1\nadded=2 resident=3\nerr=[]\nidentity=true name=grace\nbrought_in=ada,adam\nnone=0 still=3 err2=[]\nbad=0 err3_empty=false\nsound=true\n");
+  drop([path]);
+}
+
+fn test_a_range_is_placed_by_its_key() {
+  if !asked() { return; }
+  path = room("events");
+  rows = [for i in 1..=20 { "({i},'e{i}')" }].join(",");
+  seed(path, ["CREATE TABLE sqevent(at INTEGER PRIMARY KEY, what TEXT)", "INSERT INTO sqevent VALUES {rows}"]);
+  says("{tests()}/scripts/129-lazy-sql-range.loft", ["LOFT_SQL_TARGET=sqlite:{path}"],
+    "keyed=e12 resident=1\nadded=5 resident=6 err=[]\norder=5 6 7 8 9 12 \nagain=2 resident=8\nhash_range=0 why_empty=false\nsound=true\n");
+  drop([path]);
+}
+
+fn test_a_field_is_a_query_of_its_owner() {
+  if !asked() { return; }
+  path = room("hands");
+  seed(path, ["CREATE TABLE sqhand(id INTEGER PRIMARY KEY, name TEXT, company_id INTEGER)",
+    "INSERT INTO sqhand VALUES (1,'ada',7),(2,'grace',7),(3,'alan',7),(4,'edsger',9)", "CREATE INDEX ix_hand_company ON sqhand(company_id)"]);
+  says("{tests()}/scripts/129-lazy-sql-owner.loft", ["LOFT_SQL_TARGET=sqlite:{path}"],
+    "bound=true\nadded=3 resident=3 err=[]\nwho=ada grace alan \nother=1 resident=1 acme_unchanged=3\nkeyed=alan resident_after=3\nambiguous=4 why_empty=true\nsound=true,true\n");
+  drop([path]);
+}
+
+struct LsRow { id: integer, name: text }
+
+// The database changes under the program.  A record that is there answers as it was read, a slice (@C104) and a
+// walk read what is there and ask for nothing, and only a key that is not there sees the change.
+fn test_a_record_that_is_there_is_not_asked_for_again() {
+  if !asked() { return; }
+  path = room("again");
+  seed(path, ["CREATE TABLE lsrow(id INTEGER PRIMARY KEY, name TEXT)", "INSERT INTO lsrow VALUES (1,'one'),(2,'two'),(3,'three'),(4,'four')"]);
+  rows: sorted<LsRow[id]> = [];
+  assert(store_bind_lazy(rows, "sqlite:{path}"), "bound");
+  assert(rows[2].name == "two" && store_lazy_range(rows, 1, 2) == 1 && len(rows) == 2, "two are there: {rows}");
+  seed(path, ["UPDATE lsrow SET name = 'other'", "DELETE FROM lsrow WHERE id = 4"]);
+  walked = "";
+  for r in rows[1..=9] { walked += "{r.name} "; }
+  assert(walked == "one two " && len(rows) == 2, "a slice asks for nothing: {walked}");
+  assert(rows[2].name == "two" && rows[1].name == "one", "there already: {rows}");
+  assert(rows[3].name == "other" && len(rows) == 3, "asked for now: {rows}");
+  assert(rows[4] == null && store_lazy_error(rows) == "", "an absence is no failure: {store_lazy_error(rows)}");
+  // The database is only read: a predicate that would write is told to be wrong, and the table is there.
+  assert(store_lazy_query(rows, "1=1; DROP TABLE lsrow") == 0 || len(rows) == 3, "{rows}");
+  assert(store_lazy_query(rows, "id = 1") == 0 && store_lazy_error(rows) == "", "{store_lazy_error(rows)}");
+  drop([path]);
+}
+
+// A driver in loft: `tests/fixtures/133-*.loft`, with what each says beside it here.
+fn test_a_driver_in_loft_serves_its_own_type() {
+  fixtures = "{tests()}/fixtures";
+  for name in ["133-lazy-loft-driver", "133-lazy-driver-dispatch", "133-lazy-driver-refused", "133-lazy-driver-malformed", "133-lazy-unwind"] {
+    want = file("{fixtures}/{name}.stdout").content() ?? "";
+    assert(want != "", "{name}.stdout");
+    says("{fixtures}/{name}.loft", [], want);
+  }
+}

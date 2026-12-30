@@ -218,6 +218,8 @@ pub(super) struct ShapeRun {
     /// The parameters the records say an `OpFreeRef`'s local may name, read before the free
     /// (`Run::shapes_pre_free`).
     pub(super) free_params: BTreeSet<u16>,
+    /// The locals that name a store and never own it (`read_beside_wrapper::second_names`).
+    beside: std::cell::OnceCell<crate::fxhash::FxHashSet<u16>>,
     /// How deep the blocks being evaluated nest (`shapes_level_enter`).
     level: u16,
     /// Where a state first gave up: its line, and whether inside an arm the records rule out.
@@ -903,8 +905,14 @@ impl Run<'_> {
         // the node numbers of the graph it reads, only adding nodes.
         let mut out = Vec::new();
         let mut held: Vec<BTreeSet<u16>> = Vec::new();
+        let def = self.data.def(self.d_nr);
+        let beside = self.shape.beside.get_or_init(|| {
+            crate::scopes::read_beside_wrapper::second_names(&def.code, &def.variables, self.data)
+        });
+        // A name that owns nothing lets nothing go, whenever it is given another store.
+        let beside = beside.clone();
         for g in gs {
-            let in_slot: BTreeSet<u16> = g
+            let mut in_slot: BTreeSet<u16> = g
                 .nodes
                 .iter()
                 .flat_map(|n| n.slots.values())
@@ -913,6 +921,10 @@ impl Run<'_> {
                     _ => None,
                 })
                 .collect();
+            in_slot.extend(beside.iter().filter_map(|v| match g.names.get(v) {
+                Some(Tgt::Node(m)) => Some(*m),
+                _ => None,
+            }));
             let next = f(self, g);
             held.extend(std::iter::repeat_n(in_slot, next.len()));
             out.extend(next);

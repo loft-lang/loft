@@ -1,0 +1,883 @@
+=== local_var_return_leak
+struct S { v: vector<float> }
+fn inner(a: const S, b: const S) -> S {
+  r = S { v: [a.v[0] + b.v[0]] };
+  r
+}
+fn wrap(x: const S) -> S {
+  y = S { v: [1.0] };
+  inner(x, y)
+}
+pub fn test() {
+  p = S { v: [2.0] };
+  q = wrap(p);
+  assert(q.v[0] == 3.0, "q.v[0]={q.v[0]}");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== direct_return_no_leak
+struct S { v: vector<float> }
+fn inner(a: const S, b: const S) -> S {
+  S { v: [a.v[0] + b.v[0]] }
+}
+fn wrap(x: const S) -> S {
+  y = S { v: [1.0] };
+  inner(x, y)
+}
+pub fn test() {
+  p = S { v: [2.0] };
+  q = wrap(p);
+  assert(q.v[0] == 3.0, "q.v[0]={q.v[0]}");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== local_var_return_repeated
+struct S { v: vector<float> }
+fn inner(a: const S, b: const S) -> S {
+  r = S { v: [a.v[0] * b.v[0]] };
+  r
+}
+fn wrap(proj: const S, bx: float) -> S {
+  model = S { v: [bx] };
+  inner(proj, model)
+}
+pub fn test() {
+  proj = S { v: [2.0] };
+  m1 = wrap(proj, 3.0);
+  assert(m1.v[0] == 6.0, "m1: {m1.v[0]}");
+  m2 = wrap(proj, 5.0);
+  assert(m2.v[0] == 10.0, "m2: {m2.v[0]}");
+  m3 = wrap(proj, 7.0);
+  assert(m3.v[0] == 14.0, "m3: {m3.v[0]}");
+  assert(proj.v[0] == 2.0, "proj intact: {proj.v[0]}");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== local_var_return_shifted_var_nr
+struct S { v: vector<float> }
+fn inner(a: const S, b: const S) -> S {
+  r = S { v: [a.v[0] + b.v[0]] };
+  r
+}
+fn wrap(x: const S) -> S {
+  dummy1 = 42;
+  dummy2 = 99;
+  y = S { v: [1.0] };
+  result = inner(x, y);
+  assert(dummy1 == 42, "dummy1");
+  assert(dummy2 == 99, "dummy2");
+  result
+}
+pub fn test() {
+  p = S { v: [2.0] };
+  q = wrap(p);
+  assert(q.v[0] == 3.0, "q.v[0]={q.v[0]}");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== local_var_return_deep_chain
+struct S { v: vector<float> }
+fn inner(a: const S, b: const S) -> S {
+  r = S { v: [a.v[0] + b.v[0]] };
+  r
+}
+fn middle(x: const S) -> S {
+  y = S { v: [10.0] };
+  inner(x, y)
+}
+fn outer(x: const S) -> S {
+  z = S { v: [x.v[0] + 100.0] };
+  middle(z)
+}
+pub fn test() {
+  p = S { v: [1.0] };
+  q = outer(p);
+  assert(q.v[0] == 111.0, "q.v[0]={q.v[0]}");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== reassign_ref_call_in_loop
+struct S { v: vector<float> }
+fn inner(a: const S, b: const S) -> S {
+  r = S { v: [a.v[0] * b.v[0]] };
+  r
+}
+fn wrap(proj: const S, bx: float) -> S {
+  model = S { v: [bx] };
+  inner(proj, model)
+}
+pub fn test() {
+  proj = S { v: [2.0] };
+  mvp = wrap(proj, 1.0);
+  assert(mvp.v[0] == 2.0, "first: {mvp.v[0]}");
+  mvp = wrap(proj, 3.0);
+  assert(mvp.v[0] == 6.0, "second: {mvp.v[0]}");
+  mvp = wrap(proj, 5.0);
+  assert(mvp.v[0] == 10.0, "third: {mvp.v[0]}");
+  assert(proj.v[0] == 2.0, "proj: {proj.v[0]}");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p150_early_return_struct_orphans_caller_pre_alloc
+struct M { name: text }
+fn make_empty() -> M { M { name: "untitled" } }
+fn make_or_default(t: text) -> M {
+  if t == "" { return make_empty(); }
+  result = M.parse(t);
+  result
+}
+pub fn test() {
+  m = make_or_default("");
+  assert(m.name == "untitled", "name");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p291_vector_append_fn_call_result_no_leak
+struct Cell { c_color: u8, c_height: u8, c_age: u16 }
+struct Chunk { ck_cx: integer, ck_cz: integer, ck_cells: vector<Cell> }
+fn build_chunk(cx: integer, cz: integer) -> Chunk {
+  Chunk{ck_cx: cx, ck_cz: cz, ck_cells: []}
+}
+pub fn test() {
+  chunks: vector<Chunk> = [];
+  chunks += [build_chunk(0, 0)];
+  chunks += [build_chunk(1, 0)];
+  assert(len(chunks) == 2, "appended 2 chunks");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p291_vector_append_with_inner_vector_no_leak
+struct Cell { c_color: u8, c_height: u8, c_age: u16 }
+struct Chunk { ck_cx: integer, ck_cz: integer, ck_cells: vector<Cell> }
+struct World { chunks: vector<Chunk>, tick: integer }
+fn cell_empty() -> Cell { Cell{c_color: 0, c_height: 0, c_age: 0} }
+fn build_chunk(cx: integer, cz: integer) -> Chunk {
+  cs: vector<Cell> = [];
+  for _ in 0..4 { cs += [cell_empty()]; }
+  Chunk{ck_cx: cx, ck_cz: cz, ck_cells: cs}
+}
+fn ensure_chunk(w: &World, cx: integer, cz: integer) {
+  w.chunks += [build_chunk(cx, cz)];
+}
+pub fn test() {
+  w = World{chunks: [], tick: 0};
+  ensure_chunk(w, 0, 0);
+  ensure_chunk(w, 1, 0);
+  ensure_chunk(w, -1, 0);
+  assert(len(w.chunks) == 3, "3 alive chunks");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p290_iter_struct_hash_field_no_panic
+struct Cell { ck: text, x: integer, y: integer }
+struct World { cells: hash<Cell[ck]> }
+fn snap_xs(w: World) -> integer {
+  count = 0;
+  for cell in w.cells {
+    count = count + cell.x;
+  }
+  count
+}
+pub fn test() {
+  w = World{cells: []};
+  w.cells += [Cell{ck: "a", x: 1, y: 0}];
+  w.cells += [Cell{ck: "b", x: 2, y: 0}];
+  w.cells += [Cell{ck: "c", x: 3, y: 0}];
+  total = snap_xs(w);
+  assert(total == 6, "summed cells inside passed-in hash");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p290_sret_struct_with_hash_field_deep_copy_no_crash
+struct Cell { ck: text, x: integer, y: integer }
+struct World { cells: hash<Cell[ck]> }
+struct ChunkRef { ck: text, cx: integer, cy: integer }
+struct ChunkSet { chunks: hash<ChunkRef[ck]> }
+fn collect(w: World) -> ChunkSet {
+  cs = ChunkSet{chunks: []};
+  for cell in w.cells {
+    ck = "{cell.x}";
+    if cs.chunks[ck] == null {
+      cs.chunks += [ChunkRef{ck: ck, cx: cell.x, cy: cell.y}];
+    }
+  }
+  cs
+}
+pub fn test() {
+  w = World{cells: []};
+  w.cells += [Cell{ck: "a", x: 1, y: 0}];
+  w.cells += [Cell{ck: "b", x: 2, y: 0}];
+  w.cells += [Cell{ck: "c", x: 3, y: 0}];
+  cs = collect(w);
+  count = 0;
+  for _ in cs.chunks { count = count + 1; }
+  assert(count == 3, "deep-copied hash has 3 entries");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p15_phase03_closure_text_capture_field_no_leak
+        struct G { fmt: fn(integer) -> text }
+        fn one_call() -> text {
+            label = "z";
+            g = G { fmt: fn(n: integer) -> text { "{label}: {n}" } };
+            g.fmt(7)
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                r = one_call();
+                assert(r == "z: 7", "iter {i}: got '{r}'");
+                i = i + 1;
+            }
+        }
+        
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p15_phase03_closure_text_capture_local_no_leak
+        fn one_call() -> text {
+            label = "y";
+            f: fn(integer) -> text = fn(n: integer) -> text { "{label}: {n}" };
+            f(11)
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                r = one_call();
+                assert(r == "y: 11", "iter {i}: got '{r}'");
+                i = i + 1;
+            }
+        }
+        
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p15_phase04_closure_ref_capture_field_no_leak
+        struct Point { x: integer, y: integer }
+        struct Holder { cb: fn(integer) -> integer }
+        fn one_call() -> integer {
+            p = Point { x: 100, y: 0 };
+            h = Holder { cb: fn(dx: integer) -> integer { p.x + dx } };
+            h.cb(7)
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                r = one_call();
+                assert(r == 107, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p15_phase04_closure_ref_capture_local_no_leak
+        struct Point { x: integer, y: integer }
+        fn one_call() -> integer {
+            p = Point { x: 10, y: 20 };
+            f = fn(dx: integer) -> integer { p.x + dx };
+            f(5)
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                r = one_call();
+                assert(r == 15, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p22_phase02c_auto_reference_capture_no_leak
+        struct Counter { n: integer }
+        fn one_iteration() -> integer {
+            c = Counter { n: 0 };
+            bump = fn() { c.n = c.n + 1; };
+            bump();
+            bump();
+            bump();
+            c.n
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                r = one_iteration();
+                assert(r == 3, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p22_phase02d_iii_e_scalar_capture_no_leak
+        fn one_iteration() -> integer {
+            n = 0;
+            bump = fn() { n = n + 1; };
+            bump();
+            bump();
+            bump();
+            n
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                r = one_iteration();
+                assert(r == 3, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p22_phase02d_vi_text_capture_no_leak
+        fn one_iteration(seed: text) {
+            acc = seed;
+            f = fn() { acc = "after"; };
+            f();
+            assert(acc == "after", "got {acc}");
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                one_iteration("before");
+                i = i + 1;
+            }
+        }
+        
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p22_phase03_factory_no_leak
+        fn make() -> fn() -> integer {
+            n = 0;
+            fn() -> integer { n = n + 1; n }
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                f = make();
+                _ = f();
+                _ = f();
+                _ = f();
+                i = i + 1;
+            }
+        }
+        
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p22_phase03_multi_factory_no_leak
+        fn make() -> fn() -> integer {
+            n = 0;
+            fn() -> integer { n = n + 1; n }
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                f1 = make();
+                f2 = make();
+                _ = f1();
+                _ = f2();
+                _ = f1();
+                _ = f2();
+                i = i + 1;
+            }
+        }
+        
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p22_phase02d_vii_text_return_with_closure_no_leak
+        fn build() -> text {
+            acc = "";
+            f = fn(s: text) { acc += s; };
+            f("a");
+            f("bb");
+            acc
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                r = build();
+                assert(r == "abb", "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p22_phase02d_v_boolean_capture_no_leak
+        fn one_iteration() -> boolean {
+            flag = false;
+            toggle = fn() { flag = !flag; };
+            toggle();
+            toggle();
+            toggle();
+            toggle();
+            toggle();
+            flag
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                r = one_iteration();
+                assert(r == true, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p22_phase02d_iv_multi_type_capture_no_leak
+        fn one_iteration() -> integer {
+            n = 0;
+            x = 0.0;
+            c = 'a';
+            bump = fn() {
+                n = n + 1;
+                x = x + 0.5;
+                c = 'z';
+            };
+            bump();
+            bump();
+            assert(n == 2, "n: {n}");
+            assert(x == 1.0, "x: {x}");
+            assert(c == 'z', "c: {c}");
+            n
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                r = one_iteration();
+                assert(r == 2, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p15_phase05_nested_closure_no_leak
+        fn one_call() -> integer {
+            inner = fn(x: integer) -> integer { x + 5 };
+            outer = fn(y: integer) -> integer { inner(y) + 1 };
+            outer(10)
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                r = one_call();
+                assert(r == 16, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p295_keyed_reassign_no_leak
+struct Item { k: integer }
+fn test() {
+  s: sorted<Item[k]> = [];
+  s += [Item{k: 100}];
+  ns: sorted<Item[k]> = [];
+  ns += [Item{k: 1}];
+  ns += [Item{k: 2}];
+  s = ns;
+  assert(len(s) == 2, "s holds what ns holds");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p295_keyed_reassign_call_rhs_no_leak
+struct Item { k: integer }
+fn build(n: integer) -> sorted<Item[k]> {
+  r: sorted<Item[k]> = [];
+  for i in 0..n { r += [Item{k: n - i}]; }
+  r
+}
+fn test() {
+  s: sorted<Item[k]> = [];
+  s += [Item{k: 99}];
+  s = build(3);
+  assert(len(s) == 3, "s has 3 after call-RHS reassign");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p297_nested_call_arg_temp_no_leak
+struct V3 { x: float, y: float, z: float }
+fn mk(a: float, b: float, c: float) -> V3 { V3 { x: a, y: b, z: c } }
+fn add(p: const V3, q: const V3) -> V3 { V3 { x: p.x + q.x, y: p.y + q.y, z: p.z + q.z } }
+fn sx(p: const V3) -> float { p.x }
+pub fn test() {
+  a = mk(1.0, 2.0, 3.0);
+  b = mk(0.5, 0.5, 0.5);
+  total = 0.0;
+  for i in 0..50 { total += sx(add(a, b)); }
+  assert(total == 75.0, "total={total}");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p297_arg_temp_bound_local_control_no_leak
+struct V3 { x: float, y: float, z: float }
+fn mk(a: float, b: float, c: float) -> V3 { V3 { x: a, y: b, z: c } }
+fn add(p: const V3, q: const V3) -> V3 { V3 { x: p.x + q.x, y: p.y + q.y, z: p.z + q.z } }
+fn sx(p: const V3) -> float { p.x }
+pub fn test() {
+  a = mk(1.0, 2.0, 3.0);
+  b = mk(0.5, 0.5, 0.5);
+  total = 0.0;
+  for i in 0..50 { d = add(a, b); total += sx(d); }
+  assert(total == 75.0, "total={total}");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== p394_bare_unit_variant_no_leak_across_consumers
+enum Sigil { Glyph { s: text }, Blank }
+fn describe(e: Sigil) -> text { match e { Glyph { s } => "G", Blank => "X" } }
+pub fn test() {
+  // vector literal + element-assign in a loop (the filed repro)
+  v: vector<Sigil> = [Blank];
+  for i in 0..3 { v[0] = Glyph { s: "x-{i}" }; v[0] = Blank; }
+  assert(describe(v[0]) == "X", "vec elem");
+  // struct field
+  w = Holder { m: Blank };
+  assert(describe(w.m) == "X", "struct field");
+  // function argument
+  assert(describe(Blank) == "X", "fn arg");
+  // struct-in-vector (nested deep copy)
+  vw: vector<Holder> = [Holder { m: Blank }];
+  assert(describe(vw[0].m) == "X", "struct-in-vec");
+  // alias-transfer consumers must stay correct (and not double-free)
+  x: Sigil = Blank;
+  assert(describe(x) == "X", "plain var");
+}
+struct Holder { m: Sigil }
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== pln25_inline_struct_enum_payload_free
+enum Maybe { Has { s: text }, Gone { n: integer } }
+pub fn test() {
+  v: vector<Maybe> = [Gone { n: 0 }];
+  for i in 0..500 {
+    v[0] = Has { s: "payload-distinct-text-{i}" };
+    v[0] = Gone { n: i };
+  }
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== pln85_nullable_return_caller_binding_freed
+struct NRow { id: integer, tag: text }
+fn maybe(b: boolean) -> vector<integer> { if b { [10, 20] } else { null } }
+fn maybe_row(b: boolean) -> NRow { if b { NRow { id: 9, tag: "z" } } else { null } }
+pub fn test() {
+  n = maybe(false);
+  p = maybe(true);
+  assert(n == null, "n null");
+  assert(len(p) == 2, "p len");
+  r = maybe_row(false);
+  q = maybe_row(true);
+  assert(r == null, "r null");
+  assert(q.id == 9, "q id");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== pln87_struct_amp_writeback_is_leak_free
+struct Obj { x: integer }
+fn oamp(o: &Obj) { o = Obj { x: 9 }; }
+pub fn test() {
+  g = Obj { x: 1 };
+  oamp(g);
+  assert(g.x == 9, "& write-back is visible to the caller");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== pln87_vector_rebind_no_leak
+fn vr(v: vector<integer>) -> integer { w = v; w = [7,8,9]; len(w) } pub fn test(){ a=[1,2,3]; vr(a); }
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== pln87_vector_repeated_rebind_no_leak
+fn vm(v: vector<integer>) -> integer { w = v; w = [2]; w = [3,4]; len(w) } pub fn test(){ a=[1,2,3]; vm(a); }
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== pln87_vector_conditional_rebind_no_leak
+fn vc(v: vector<integer>, c: boolean) -> integer { w = v; if c { w = [9]; } len(w) } pub fn test(){ a=[1,2,3]; vc(a, true); }
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== pln87_vector_amp_writeback_no_leak
+fn va(v: &vector<integer>){ v = [7,8,9]; } pub fn test(){ a=[1,2,3]; va(a); }
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== pln87_element_reference_no_leak
+pub fn test(){ v = [10, 20]; c = &v[0]; c = 99; d = &v[1]; d = 7; }
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== pln87_field_reference_no_leak
+struct S{a:integer,b:integer} pub fn test(){ s=S{a:1,b:2}; r=&s.b; r=9; q=&s.a; q=7; }
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== pln87_heap_reference_no_leak
+struct S{x:integer} pub fn test(){ o=S{x:1}; p=&o; p.x=5; }
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== pln87_struct_amp_literal_writeback_no_leak
+struct Obj{x:integer} fn f(o:&Obj){o=Obj{x:9};} pub fn test(){g=Obj{x:1};f(g);}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== pln25_text_opt_reassign_no_leak
+fn maybe(b: boolean) -> text? { if b { "a heap string from the maybe call path here" } else { null } }
+pub fn test() {
+  s: text? = "a heap string long enough to actually allocate on the store here";
+  for i in 0..50 {
+    s = "a reallocating heap string that must be freed each loop iteration here";
+    s = maybe(false);
+  }
+  assert((s ?? "x") == "x", "s should be null at the end");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== pln25_text_opt_field_churn_no_leak
+struct Box { name: text? }
+pub fn test() {
+  b = Box { name: "a heap string long enough to allocate on the store here" };
+  for i in 0..50 {
+    b.name = "a reallocating heap field string that must be freed each iteration";
+    b.name = null;
+  }
+  assert((b.name ?? "x") == "x", "field should be null");
+}
+fn main() { test(); }
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== n3177_default_over_a_branch
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3177, `@FR-H-FreeTwice` / `@FR-O-Complete` — in `y = (if c { f() } else { g() }) ?? d` the record the
+// taken arm made has one owner.  The holder of the subject kept it beside `y`, and both freed it; with a
+// literal as an arm the literal's buffer was a third.
+//
+// Axes it MOVES: what the arms are (calls, a literal, `null`, calls through a function value), the shape
+// of the choice (`if`, `match`, nested), the default (a literal, a second `??`, a choice, the type's own, a
+// `return`), and where the value goes (a bind, a rebind, a loop, an argument, a member, an element, a
+// function's answer, a closure).
+// Axes it HOLDS FIXED: a record of one number, no drop hook (`H-DropOnce/3177-…` has one).
+//
+// Cross-backend; `main` runs every cell so the leak gate reads the file.
+//
+// Run by `tests/leak.rs`; the suite cell of this name takes over once loft in loft passes it.
+struct R3177 { id: integer = 4 }
+struct Box3177 { b: R3177 }
+fn mint3177(i: integer) -> R3177? { if i > 0 { R3177 { id: i } } else { null } }
+fn sure3177(i: integer) -> R3177 { R3177 { id: i } }
+fn see3177(r: const R3177) -> integer { r.id }
+fn given3177(i: integer) -> R3177 { (if i > 2 { R3177 { id: i } } else { mint3177(i - 1) }) ?? R3177 { id: 5 } }
+
+fn check(got: vector<integer>, want: vector<integer>) { assert(got == want, "got {got}, want {want}"); }
+
+fn calls3177(i: integer) -> integer { y = (if i > 2 { mint3177(0) } else { mint3177(i) }) ?? R3177 { id: 5 }; y.id }
+fn test_calls() { check([for i in 1..5 { calls3177(i) }], [1, 2, 5, 5]); }
+
+fn a_literal_arm3177(i: integer) -> integer { y = (if i > 2 { R3177 { id: i } } else { mint3177(i - 1) }) ?? R3177 { id: 5 }; y.id }
+fn test_a_literal_arm() { check([for i in 1..5 { a_literal_arm3177(i) }], [5, 1, 3, 4]); }
+
+fn a_null_arm3177(i: integer) -> integer { y = (if i > 2 { null } else { mint3177(i) }) ?? R3177 { id: 5 }; y.id }
+fn test_a_null_arm() { check([for i in 1..5 { a_null_arm3177(i) }], [1, 2, 5, 5]); }
+
+fn a_literal_beside_null3177(i: integer) -> integer { y = (if i > 2 { R3177 { id: i } } else { null }) ?? R3177 { id: 5 }; y.id }
+fn test_a_literal_beside_null() { check([for i in 1..5 { a_literal_beside_null3177(i) }], [5, 5, 3, 4]); }
+
+fn a_match3177(i: integer) -> integer { y = (match i { 1 => mint3177(11), 2 => mint3177(0), _ => R3177 { id: i + 20 } }) ?? R3177 { id: 5 }; y.id }
+fn test_a_match() { check([for i in 1..5 { a_match3177(i) }], [11, 5, 23, 24]); }
+
+fn nested3177(i: integer) -> integer { y = (if i > 2 { if i > 3 { mint3177(31) } else { R3177 { id: 32 } } } else { mint3177(i) }) ?? R3177 { id: 5 }; y.id }
+fn test_nested() { check([for i in 1..5 { nested3177(i) }], [1, 2, 32, 31]); }
+
+fn a_function_value3177(i: integer) -> integer { f = mint3177; y = (if i > 2 { f(0) } else { f(i) }) ?? R3177 { id: 5 }; y.id }
+fn test_a_function_value() { check([for i in 1..5 { a_function_value3177(i) }], [1, 2, 5, 5]); }
+
+fn a_chain3177(i: integer) -> integer { y = (if i > 2 { mint3177(0) } else { mint3177(i) }) ?? mint3177(i - 3) ?? R3177 { id: 5 }; y.id }
+fn test_a_chain() { check([for i in 1..5 { a_chain3177(i) }], [1, 2, 5, 1]); }
+
+fn a_branch_as_default3177(i: integer) -> integer { y = (if i > 2 { mint3177(0) } else { mint3177(i) }) ?? if i > 3 { sure3177(8) } else { R3177 { id: 9 } }; y.id }
+fn test_a_branch_as_default() { check([for i in 1..5 { a_branch_as_default3177(i) }], [1, 2, 9, 8]); }
+
+fn the_types_default3177(i: integer) -> integer { y = (if i > 2 { mint3177(0) } else { mint3177(i) })?; y.id }
+fn test_the_types_default() { check([for i in 1..5 { the_types_default3177(i) }], [1, 2, 4, 4]); }
+
+fn a_rebind3177(i: integer) -> integer { y = R3177 { id: 6 }; y = (if i > 2 { R3177 { id: i } } else { mint3177(i - 1) }) ?? R3177 { id: 5 }; y.id }
+fn test_a_rebind() { check([for i in 1..5 { a_rebind3177(i) }], [5, 1, 3, 4]); }
+
+fn a_loop3177(i: integer) -> integer { t = 0; for j in 0..3 { y = (if j > 1 { mint3177(0) } else { R3177 { id: i + j } }) ?? R3177 { id: 5 }; t += y.id; } t }
+fn test_a_loop() { check([for i in 1..5 { a_loop3177(i) }], [8, 10, 12, 14]); }
+
+fn an_argument3177(i: integer) -> integer { see3177((if i > 2 { R3177 { id: i } } else { mint3177(i - 1) }) ?? R3177 { id: 5 }) }
+fn test_an_argument() { check([for i in 1..5 { an_argument3177(i) }], [5, 1, 3, 4]); }
+
+fn unnamed3177(i: integer) -> integer { ((if i > 2 { R3177 { id: i } } else { mint3177(i - 1) }) ?? R3177 { id: 5 }).id }
+fn test_unnamed() { check([for i in 1..5 { unnamed3177(i) }], [5, 1, 3, 4]); }
+
+fn a_member3177(i: integer) -> integer { b = Box3177 { b: (if i > 2 { R3177 { id: i } } else { mint3177(i - 1) }) ?? R3177 { id: 5 } }; b.b.id }
+fn test_a_member() { check([for i in 1..5 { a_member3177(i) }], [5, 1, 3, 4]); }
+
+fn a_member_written3177(i: integer) -> integer { b = Box3177 { b: sure3177(3) }; b.b = (if i > 2 { R3177 { id: i } } else { mint3177(i - 1) }) ?? R3177 { id: 5 }; b.b.id }
+fn test_a_member_written() { check([for i in 1..5 { a_member_written3177(i) }], [5, 1, 3, 4]); }
+
+fn an_element3177(i: integer) -> integer { v = [R3177 { id: 2 }]; v += [(if i > 2 { R3177 { id: i } } else { mint3177(i - 1) }) ?? R3177 { id: 5 }]; v[1]!.id }
+fn test_an_element() { check([for i in 1..5 { an_element3177(i) }], [5, 1, 3, 4]); }
+
+fn a_return3177(i: integer) -> integer { given3177(i).id }
+fn test_a_return() { check([for i in 1..5 { a_return3177(i) }], [5, 1, 3, 4]); }
+
+fn a_capture3177(i: integer) -> integer { y = (if i > 2 { mint3177(0) } else { mint3177(i) }) ?? R3177 { id: 5 }; f = fn() -> integer { y.id }; f() }
+fn test_a_capture() { check([for i in 1..5 { a_capture3177(i) }], [1, 2, 5, 5]); }
+
+fn left_early3177(i: integer) -> integer { y = (if i > 2 { mint3177(0) } else { mint3177(i) }) ?? return 77; y.id }
+fn test_left_early() { check([for i in 1..5 { left_early3177(i) }], [1, 2, 77, 77]); }
+
+fn main() {
+  test_calls();
+  test_a_literal_arm();
+  test_a_null_arm();
+  test_a_literal_beside_null();
+  test_a_match();
+  test_nested();
+  test_a_function_value();
+  test_a_chain();
+  test_a_branch_as_default();
+  test_the_types_default();
+  test_a_rebind();
+  test_a_loop();
+  test_an_argument();
+  test_unnamed();
+  test_a_member();
+  test_a_member_written();
+  test_an_element();
+  test_a_return();
+  test_a_capture();
+  test_left_early();
+}
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings
+=== n3177_default_over_a_branch_hooks
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3177, `@FR-H-DropOnce` / `@FR-H-Drop` — in `y = (if c { f() } else { g() }) ?? d` the drop hook of the
+// record the taken arm made runs once, where `y` ends.  It ran twice, or not at all beside a leak.
+//
+// Axes it MOVES: what the arms are, the shape of the choice, the default, and where the value goes, as in
+// `H-FreeTwice/3177-…`.
+// Axes it HOLDS FIXED: every arm makes its record; none answers a place in another.
+//
+// Each trace is the ids released over four calls, in the order they happen.
+//
+// Cross-backend; `main` runs every cell so the leak gate reads the file.
+//
+// Run by `tests/leak.rs`; the suite cell of this name takes over once loft in loft passes it.
+fn trace_path() -> text { return "loft_3177_release_trace.tmp"; }
+
+fn note(s: text) {
+  f = file(trace_path());
+  cur = f.content() ?? "";
+  if cur != "" { cur += ","; }
+  cur += s;
+  bytes: vector<u8> = [];
+  for c in cur { bytes += [c as u8 ?? 0]; }
+  if !write_bytes(trace_path(), bytes) { println("trace write failed"); }
+}
+
+fn drain() -> text {
+  f = file(trace_path());
+  cur = f.content() ?? "";
+  empty: vector<u8> = [];
+  if !write_bytes(trace_path(), empty) { println("trace clear failed"); }
+  return cur;
+}
+
+// The harness runs the functions under test by themselves too, and those leave a trace.
+fn begin() { left = drain(); assert(len(left) < 100, "the trace of one function: {left}"); }
+fn check(got: text, want: text) { assert(got == want, "got {got}, want {want}"); }
+
+struct R3177 { id: integer = 4 }
+operator drop(self: R3177) { note("{self.id}"); }
+struct Box3177 { b: R3177 }
+fn mint3177(i: integer) -> R3177? { if i > 0 { R3177 { id: i } } else { null } }
+fn sure3177(i: integer) -> R3177 { R3177 { id: i } }
+fn see3177(r: const R3177) -> integer { r.id }
+fn given3177(i: integer) -> R3177 { (if i > 2 { R3177 { id: i } } else { mint3177(i - 1) }) ?? R3177 { id: 5 } }
+
+fn calls3177(i: integer) -> integer { y = (if i > 2 { mint3177(0) } else { mint3177(i) }) ?? R3177 { id: 5 }; y.id }
+fn test_calls() { begin(); for i in 1..5 { assert(calls3177(i) > 0, "a value"); } check(drain(), "1,2,5,5"); }
+
+fn a_literal_arm3177(i: integer) -> integer { y = (if i > 2 { R3177 { id: i } } else { mint3177(i - 1) }) ?? R3177 { id: 5 }; y.id }
+fn test_a_literal_arm() { begin(); for i in 1..5 { assert(a_literal_arm3177(i) > 0, "a value"); } check(drain(), "5,1,3,4"); }
+
+fn a_null_arm3177(i: integer) -> integer { y = (if i > 2 { null } else { mint3177(i) }) ?? R3177 { id: 5 }; y.id }
+fn test_a_null_arm() { begin(); for i in 1..5 { assert(a_null_arm3177(i) > 0, "a value"); } check(drain(), "1,2,5,5"); }
+
+fn a_literal_beside_null3177(i: integer) -> integer { y = (if i > 2 { R3177 { id: i } } else { null }) ?? R3177 { id: 5 }; y.id }
+fn test_a_literal_beside_null() { begin(); for i in 1..5 { assert(a_literal_beside_null3177(i) > 0, "a value"); } check(drain(), "5,5,3,4"); }
+
+fn a_match3177(i: integer) -> integer { y = (match i { 1 => mint3177(11), 2 => mint3177(0), _ => R3177 { id: i + 20 } }) ?? R3177 { id: 5 }; y.id }
+fn test_a_match() { begin(); for i in 1..5 { assert(a_match3177(i) > 0, "a value"); } check(drain(), "11,5,23,24"); }
+
+fn nested3177(i: integer) -> integer { y = (if i > 2 { if i > 3 { mint3177(31) } else { R3177 { id: 32 } } } else { mint3177(i) }) ?? R3177 { id: 5 }; y.id }
+fn test_nested() { begin(); for i in 1..5 { assert(nested3177(i) > 0, "a value"); } check(drain(), "1,2,32,31"); }
+
+fn a_function_value3177(i: integer) -> integer { f = mint3177; y = (if i > 2 { f(0) } else { f(i) }) ?? R3177 { id: 5 }; y.id }
+fn test_a_function_value() { begin(); for i in 1..5 { assert(a_function_value3177(i) > 0, "a value"); } check(drain(), "1,2,5,5"); }
+
+fn a_chain3177(i: integer) -> integer { y = (if i > 2 { mint3177(0) } else { mint3177(i) }) ?? mint3177(i - 3) ?? R3177 { id: 5 }; y.id }
+fn test_a_chain() { begin(); for i in 1..5 { assert(a_chain3177(i) > 0, "a value"); } check(drain(), "1,2,5,1"); }
+
+fn a_branch_as_default3177(i: integer) -> integer { y = (if i > 2 { mint3177(0) } else { mint3177(i) }) ?? if i > 3 { sure3177(8) } else { R3177 { id: 9 } }; y.id }
+fn test_a_branch_as_default() { begin(); for i in 1..5 { assert(a_branch_as_default3177(i) > 0, "a value"); } check(drain(), "1,2,9,8"); }
+
+fn the_types_default3177(i: integer) -> integer { y = (if i > 2 { mint3177(0) } else { mint3177(i) })?; y.id }
+fn test_the_types_default() { begin(); for i in 1..5 { assert(the_types_default3177(i) > 0, "a value"); } check(drain(), "1,2,4,4"); }
+
+fn a_rebind3177(i: integer) -> integer { y = R3177 { id: 6 }; y = (if i > 2 { R3177 { id: i } } else { mint3177(i - 1) }) ?? R3177 { id: 5 }; y.id }
+fn test_a_rebind() { begin(); for i in 1..5 { assert(a_rebind3177(i) > 0, "a value"); } check(drain(), "6,5,6,1,6,3,6,4"); }
+
+fn a_loop3177(i: integer) -> integer { t = 0; for j in 0..3 { y = (if j > 1 { mint3177(0) } else { R3177 { id: i + j } }) ?? R3177 { id: 5 }; t += y.id; } t }
+fn test_a_loop() { begin(); for i in 1..5 { assert(a_loop3177(i) > 0, "a value"); } check(drain(), "1,2,5,2,3,5,3,4,5,4,5,5"); }
+
+fn an_argument3177(i: integer) -> integer { see3177((if i > 2 { R3177 { id: i } } else { mint3177(i - 1) }) ?? R3177 { id: 5 }) }
+fn test_an_argument() { begin(); for i in 1..5 { assert(an_argument3177(i) > 0, "a value"); } check(drain(), "5,1,3,4"); }
+
+fn unnamed3177(i: integer) -> integer { ((if i > 2 { R3177 { id: i } } else { mint3177(i - 1) }) ?? R3177 { id: 5 }).id }
+fn test_unnamed() { begin(); for i in 1..5 { assert(unnamed3177(i) > 0, "a value"); } check(drain(), "5,1,3,4"); }
+
+fn a_member3177(i: integer) -> integer { b = Box3177 { b: (if i > 2 { R3177 { id: i } } else { mint3177(i - 1) }) ?? R3177 { id: 5 } }; b.b.id }
+fn test_a_member() { begin(); for i in 1..5 { assert(a_member3177(i) > 0, "a value"); } check(drain(), "5,1,3,4"); }
+
+fn a_member_written3177(i: integer) -> integer { b = Box3177 { b: sure3177(3) }; b.b = (if i > 2 { R3177 { id: i } } else { mint3177(i - 1) }) ?? R3177 { id: 5 }; b.b.id }
+fn test_a_member_written() { begin(); for i in 1..5 { assert(a_member_written3177(i) > 0, "a value"); } check(drain(), "5,1,3,4"); }
+
+fn an_element3177(i: integer) -> integer { v = [R3177 { id: 2 }]; v += [(if i > 2 { R3177 { id: i } } else { mint3177(i - 1) }) ?? R3177 { id: 5 }]; v[1]!.id }
+fn test_an_element() { begin(); for i in 1..5 { assert(an_element3177(i) > 0, "a value"); } check(drain(), "2,5,2,1,2,3,2,4"); }
+
+fn a_return3177(i: integer) -> integer { given3177(i).id }
+fn test_a_return() { begin(); for i in 1..5 { assert(a_return3177(i) > 0, "a value"); } check(drain(), "5,1,3,4"); }
+
+fn a_capture3177(i: integer) -> integer { y = (if i > 2 { mint3177(0) } else { mint3177(i) }) ?? R3177 { id: 5 }; f = fn() -> integer { y.id }; f() }
+fn test_a_capture() { begin(); for i in 1..5 { assert(a_capture3177(i) > 0, "a value"); } check(drain(), "1,2,5,5"); }
+
+fn left_early3177(i: integer) -> integer { y = (if i > 2 { mint3177(0) } else { mint3177(i) }) ?? return 77; y.id }
+fn test_left_early() { begin(); for i in 1..5 { assert(left_early3177(i) > 0, "a value"); } check(drain(), "1,2"); }
+
+fn main() {
+  test_calls();
+  test_a_literal_arm();
+  test_a_null_arm();
+  test_a_literal_beside_null();
+  test_a_match();
+  test_nested();
+  test_a_function_value();
+  test_a_chain();
+  test_a_branch_as_default();
+  test_the_types_default();
+  test_a_rebind();
+  test_a_loop();
+  test_an_argument();
+  test_unnamed();
+  test_a_member();
+  test_a_member_written();
+  test_an_element();
+  test_a_return();
+  test_a_capture();
+  test_left_early();
+}
+--- both 0 LOFT_LEAK_CHECK=1 LOFT_NATIVE_LEAK_CHECK=1 --no-warnings

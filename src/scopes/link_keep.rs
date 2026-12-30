@@ -71,7 +71,7 @@ fn held_links<'v>(v: &'v Value, data: &Data, out: &mut Vec<(&'v Value, u16)>) {
 }
 
 /// The call of a `-> &T` function the path `v` starts at, and the variable that holds its place.
-fn link_under<'v>(v: &'v Value, data: &Data) -> Option<(&'v Value, u16)> {
+pub(super) fn link_under<'v>(v: &'v Value, data: &Data) -> Option<(&'v Value, u16)> {
     match v.unspan() {
         n @ Value::Call(d, args) => {
             if data.def(*d).returned_ref {
@@ -203,10 +203,68 @@ fn loosely_moved(data: &Data) -> HashMap<u32, HashSet<u16>> {
 
 /// Does operator `name` move, remove or replace elements of its first argument?
 fn moves_first(name: &str) -> bool {
+    moves_the_room(name) || matches!(name, "OpReverseVector" | "OpSortVector")
+}
+
+/// [`moves_first`], without the two that put the elements in another order where they are: there a
+/// place still names a position of the list.
+pub(super) fn moves_the_room(name: &str) -> bool {
     name.starts_with("Op")
         && (super::disturbance::is_growth_op(name)
             || super::args::VECTOR_MUTATORS.contains(&name)
             || name == "OpHashRemove")
+}
+
+/// Does function `d` move a list that may hold a record of `target`, reached from its parameter
+/// `slot` through a name of its own (`v = &e.ds; v += [x]`, `for t in e.all { t.ds += [x]; }`)?  The
+/// disturbance summary names no such place.  Every record counts where `target` is `None`.
+pub(super) fn moves_through_a_name(
+    data: &Data,
+    d: u32,
+    slot: u16,
+    target: Option<u32>,
+    seen: &mut HashSet<(u32, u16)>,
+) -> bool {
+    if !seen.insert((d, slot)) || !data.def(d).is_loft_defined() {
+        return false;
+    }
+    let vars = &data.def(d).variables;
+    data.def(d).code.any_node(&mut |n| {
+        let Value::Call(c, args) = n else {
+            return false;
+        };
+        if data.loft_defined(*c) {
+            return args.iter().enumerate().any(|(i, a)| {
+                parameters_of(a, vars).contains(&slot)
+                    && u16::try_from(i)
+                        .is_ok_and(|i| moves_through_a_name(data, *c, i, target, seen))
+            });
+        }
+        let Some(list) = args.first().filter(|_| moves_the_room(data.def(*c).name())) else {
+            return false;
+        };
+        let Some(((root, _), _)) = super::places::call_arg_at(list, data) else {
+            return false;
+        };
+        !vars.is_argument(root)
+            && parameters_of(list, vars).contains(&slot)
+            && target.is_none_or(|t| may_hold(data, vars.tp(root), t))
+    })
+}
+
+/// May a list in a value of type `tp` hold a record of `target`?  A record is not in itself.
+fn may_hold(data: &Data, tp: &Type, target: u32) -> bool {
+    let reaches = |t: &Type| {
+        crate::typedef::type_reaches(data, t, target, &mut std::collections::HashSet::new())
+    };
+    match tp.base() {
+        Type::Reference(d, _) if *d == target => data
+            .def(*d)
+            .attributes()
+            .iter()
+            .any(|a| reaches(&a.typedef)),
+        _ => reaches(tp),
+    }
 }
 
 /// The parameters held by their place that `v` names, or views through locals.
@@ -345,7 +403,46 @@ impl Facts<'_> {
             }
         });
         self.names(code, vars, &mut out);
+        self.read_beside_a_move(code, vars, &mut memo, &mut out);
         out
+    }
+
+    /// The acting link calls an operator reads through before an operand of the same operator moves
+    /// something of their holder (`pick(e, 0).h[grow(e, 1)]`).  Where the place is written, it stays
+    /// and is refused (`acting_links`).
+    fn read_beside_a_move(
+        &self,
+        code: &Value,
+        vars: &Function,
+        memo: &mut HashMap<u32, HashSet<u16>>,
+        out: &mut Plan,
+    ) {
+        let mut found: Vec<(*const Value, *const Value, u16)> = Vec::new();
+        code.walk(&mut |n| {
+            if let Some(at) = super::acting_links::beside(n, self.data)
+                && at.later.iter().any(|v| self.moved_in(v, at.holder, vars))
+            {
+                found.push((
+                    std::ptr::from_ref(n),
+                    std::ptr::from_ref(at.link),
+                    at.holder,
+                ));
+            }
+        });
+        if found.is_empty() {
+            return;
+        }
+        let written = super::acting_links::written_places(code, vars, self.data, memo);
+        found.retain(|(n, ..)| !written.contains(n));
+        for &(_, link, holder) in &found {
+            out.links.insert(link, holder);
+        }
+        statements_around(
+            code,
+            &found.iter().map(|f| f.1).collect(),
+            code,
+            &mut out.args,
+        );
     }
 
     /// The locals that hold a called link's element or list while its holder is moved: the work
@@ -411,6 +508,27 @@ impl Facts<'_> {
             _ => false,
         })
     }
+}
+
+/// The innermost statement each of `links` lies in: what it binds views the copy.
+fn statements_around(
+    v: &Value,
+    links: &HashSet<*const Value>,
+    statement: &Value,
+    out: &mut HashSet<*const Value>,
+) {
+    if links.contains(&std::ptr::from_ref(v)) {
+        out.insert(std::ptr::from_ref(statement));
+    }
+    let of_its_own = match v {
+        Value::Span(b) => return statements_around(&b.1, links, statement, out),
+        Value::Block(b) => !matches!(b.name, "ncr" | "ncc"),
+        Value::Loop(_) => true,
+        _ => false,
+    };
+    v.for_each_child(&mut |c| {
+        statements_around(c, links, if of_its_own { c } else { statement }, out);
+    });
 }
 
 /// `held` and the locals bound out of it: the element of the walk and its names.
@@ -527,6 +645,7 @@ fn names_beside_copies(v: &Value, holder: u16) -> bool {
 }
 
 pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Stores) {
+    super::acting_links::name_idle_paths_again(data);
     if !crate::keys::link_in_place_enabled()
         || crate::env_once!(crate::keys::env_set("LOFT_NO_LINK_KEEP"))
     {

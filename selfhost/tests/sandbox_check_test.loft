@@ -85,6 +85,19 @@ fn test_an_undesignated_function_is_refused_beside_a_list_of_a_struct() {
   }
 }
 
+// A refusal is told once, of the function that does it and at its place: not again of a designated
+// caller, which is judged for what it does itself.
+// @falsified-at: 259ada3a6 — loft in loft told it three times, and a write at column 1.
+fn test_a_refusal_is_told_once_and_where_it_is() {
+  gated = "capability danger\nfn secret() -> integer danger#read {{ 42 }}\nstruct W {{ n: integer, m: integer }}\n";
+  s = checked("\"fn:reads\", \"fn:calls\"", "", "{gated}fn reads() -> integer {{ secret() }}\nfn calls() -> integer {{ reads() }}\n");
+  assert(s.code != 0 && len(s.out.split_text("which needs capability")) == 2, "once: {s.out}");
+  assert(s.out.contains("mod.loft:4:14: sandboxed `reads` reaches `secret`"), "its place: {s.out}");
+  s = checked("\"fn:writes\"", "", "{gated}fn writes(w: W) {{ w.n = 3; w.m = 4; }}\n");
+  assert(s.code != 0 && len(s.out.split_text("performs a raw write")) == 2, "once: {s.out}");
+  assert(s.out.contains("mod.loft:4:25: sandboxed `writes` performs") && s.out.contains("fix: mutate only through"), "its place and the cure: {s.out}");
+}
+
 // `@FR-Cap-Safe`: a load needs the grants of the defaults it runs, and one that computes needs none.
 fn test_a_load_needs_the_grants_of_the_defaults_it_runs() {
   load = "struct Q {{ ts: vector<T> }}\nstruct N {{ k: integer }}\nstruct R {{ q: Q, n: N }}\nfn f(r: R) -> boolean {{ store_load(r, \"w.store\") }}\nfn g(n: N) -> boolean {{ store_load(n, \"w.store\") }}\n";

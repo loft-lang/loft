@@ -1182,7 +1182,9 @@ pub fn plan_into(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, f: in
       }
     }
     for l in c.forwards {
-      if carrier(plan, l) < 0 {
+      // (A local that may be absent does not leave a function that always answers.)
+      lk = carrier(plan, l);
+      if lk < 0 || (lk != c.record && layout(w, lk).presence) {
         ir_vr_shape::add(v.bad_fns, f);
       }
     }

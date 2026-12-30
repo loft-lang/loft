@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-H-LongRef — a store read back whole is written together when an eighth of it or more is free
+// space between its records (DATABASE.md, `store_load`).  No save leaves such a file, so the program
+// here makes one: a hole of 6,000 words behind the records, closed by a record nothing names.
+//
+// CHANNEL: what `LOFT_LOADER_STATS` tells of the load, and the values read back.
+// HOLDS: the space goes, the values and the root stay, and `LOFT_NO_COMPACT_ON_LOAD` leaves the store alone.
+use process;
+
+struct Said { out: text, code: integer }
+
+fn room(name: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-compact-{name}-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  d
+}
+
+fn done(d: text) {
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+}
+
+// The loft `LOFT_SELFHOST_LOFT` names, else the one beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// (Without the directory a driver handed THIS program: the one `loft` compiles reads its files beside itself.)
+fn loft(flag: text, program: text, sets: vector<text>) -> Said {
+  c: process::Command = "env -u LOFT_SOURCE_DIR {process::args(sets)} {process::path(beside())} {process::flag(flag)} {process::path(program)}";
+  r = c.run(timeout: 60000);
+  Said { out: "{r.stdout}{r.stderr}", code: r.code }
+}
+
+// @falsified-at: 8c8904d6f — a compiled program read every value and kept the hole.
+#test
+fn test_a_loose_store_is_written_together_as_it_is_read() {
+  d = room("loose");
+  _ = file("{d}/a.loft").write("struct Rec {{ id: integer, data: vector<integer>, name: text }}\nstruct Pack {{ recs: hash<Rec[id]>, list: vector<text> }}\n\nfn digest(p: Pack) -> integer {{\n  d = 0;\n  for r in p.recs {{ d += r.id * 7 + len(r.data) + len(r.name); for v in r.data {{ d += v * r.id; }} }}\n  for t in p.list {{ d = (d * 31 + len(t)) % 1000000007; }}\n  d\n}}\n\n// The 32-bit number at byte `at`, lowest byte first.\nfn put(b: &vector<u8>, at: integer, v: integer) {{\n  for i in 0..4 {{ b[at + i] = ((v >> (8 * i)) & 255) as u8 ?? 0; }}\n}}\n\nfn main() {{\n  path = \"{{env_variable(\"LOFT_OUTCOMES_AT\") ?? \".\"}}/p.store\";\n  p = Pack {{ recs: [], list: [] }};\n  for i in 1..60 {{ p.recs += [Rec {{ id: i, data: [for j in 0..40 {{ i * j }}], name: \"name {{i}}\" }}]; p.list += [\"text {{i * i}}\"]; }}\n  assert(store_persist_copy(p, path));\n  b = read_bytes(path) ?? [];\n  // Free space inside the store: a hole of 6,000 words, and a record that nothing names behind it.\n  was = len(b) / 8;\n  b += [for _ in 0..6002 * 8 {{ 0 }}];\n  put(b, was * 8, -6000);\n  put(b, (was + 6000) * 8, 2);\n  put(b, 4, was + 6002);\n  assert(write_bytes(path, b));\n  q = Pack {{ recs: [], list: [] }};\n  println(\"{{store_load(q, path)}} {{digest(p) == digest(q)}} {{store_verify(q)}}\");\n  q.recs += [Rec {{ id: 99, data: [1], name: \"new\" }}];\n  println(\"{{len(q.recs)}} {{q.recs[7]!.name}} {{q.recs[99]!.name}} {{store_verify(q)}}\");\n}}\n");
+  for m in ["--interpret", "--native"] {
+    s = loft(m, "{d}/a.loft", ["LOFT_LOADER_STATS=1", "LOFT_OUTCOMES_AT={d}"]);
+    assert(s.code == 0 && s.out.contains("true true true\n60 name 7 new true"), "{m}: [{s.code}] {s.out}");
+    assert(s.out.contains("store_load: compacted #") && s.out.contains(" 5934 words returned"), "{m}: {s.out}");
+    s = loft(m, "{d}/a.loft", ["LOFT_LOADER_STATS=1", "LOFT_OUTCOMES_AT={d}", "LOFT_NO_COMPACT_ON_LOAD=1"]);
+    assert(s.code == 0 && s.out.contains("true true true\n60 name 7 new true") && !s.out.contains("compacted"), "{m}: [{s.code}] {s.out}");
+  }
+  done(d);
+}

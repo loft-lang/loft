@@ -1,0 +1,88 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — where a rewriting rule does something.  Each rule here has a switch, and a function whose form is another one
+// with the switch set is a function the rule rewrote; the script that is told about the rule says what those must be.
+// Guards @FR-R-PureReuse, @FR-R-Rebind, @FR-R-SameRead and @FR-R-InlineLeaf: a rule that fires in one place more may
+// answer wrong, and one that fires in one place less has been lost without a sound.
+// CHANNEL: the names of the changed functions, in the order of the program.
+// WITNESS: the script's other functions, which must keep their form; `none` below is a switch that no rule reads.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use forms;
+
+fn at(script: text) -> text { source_dir() + "/../../tests/" + script }
+
+fn places(script: text, switch: text, expected: text, with: const vector<text> = []) {
+  got = forms::changed(at(script), switch, with);
+  assert(got == expected, "{switch} in {script} changes\n  {got}\nand not\n  {expected}");
+}
+
+LEAF = "scripts/a-leaf-call-inlined-answers-what-the-call-answers.loft";
+APPENDER = "scripts/an-appending-leaf-is-inlined-into-its-callers-loop.loft";
+READER = "scripts/a-file-read-loop-holds-its-cursor.loft";
+READ = "scripts/a-read-a-statement-spells-twice-is-read-once.loft";
+LOOKUP = "scripts/a-lookup-a-get-or-insert-repeats-is-made-once.loft";
+COUNT = "scripts/a-count-a-run-of-statements-repeats-is-made-once.loft";
+CALL = "scripts/a-pure-call-made-twice-is-computed-once.loft";
+BUILDER = "scripts/a-builder-rebinds-into-its-own-return-buffer.loft";
+
+fn test_a_switch_no_rule_reads_changes_nothing() {
+  places(READ, "LOFT_NO_SUCH_RULE=1", "");
+}
+
+fn test_a_read_spelled_twice_is_bound_where_nothing_can_change_it() {
+  places(READ, "LOFT_NO_SAME_READ=1", "n_twice n_twice_float");
+  places(LOOKUP, "LOFT_NO_SAME_READ=1", "n_add n_add_moved n_probe_none n_count_absent n_add_index n_main");
+  places(COUNT, "LOFT_NO_SEQUENCE_READ=1", "n_place n_moved");
+}
+
+fn test_a_pure_call_made_twice_is_made_once() {
+  places(CALL, "LOFT_NO_PURE_REUSE=1", "n_check n_p6 n_check_n n_spanned n_check_s");
+}
+
+fn test_a_builder_hands_its_own_buffer_to_the_step() {
+  places(BUILDER, "LOFT_NO_REBIND_OWN_BUFFER=1", "n_build n_twice n_from n_held");
+}
+
+fn test_a_leaf_is_inlined_and_what_that_uncovers_is_folded() {
+  hash = "n_test_the_hash_by_literal_arguments n_test_the_hash_by_variable_arguments";
+  places(LEAF, "LOFT_NO_INLINE_LEAF=1", "{hash} n_test_the_hash_of_a_null_seed_is_its_fallback n_test_a_reassigned_parameter_is_never_substituted n_test_masks_that_must_stay n_test_a_value_read_twice_is_kept n_test_a_fallback_over_a_possible_null_stays n_test_scales_that_do_not_fold n_test_a_tuple_result n_test_arguments_evaluate_in_order");
+  places(LEAF, "LOFT_NO_MASK_RANGE=1", "{hash} n_test_masks_that_must_stay n_test_a_fallback_over_a_possible_null_stays");
+  places(LEAF, "LOFT_NO_SINGLE_USE=1", "{hash} n_test_a_reassigned_parameter_is_never_substituted");
+  places(LEAF, "LOFT_NO_SCALE_FOLD=1", "{hash} n_test_a_fallback_over_a_possible_null_stays");
+}
+
+// How often a program calls `leaf`; the function's own body is not a call.
+fn calls(listed: text, leaf: text) -> integer { forms::count(listed, "{leaf}(") - forms::count(listed, "fn {leaf}(") }
+
+fn test_a_leaf_that_appends_or_reads_is_inlined_in_its_callers_loop() {
+  places(APPENDER, "LOFT_NO_INLINE_APPENDER=1", "n_main");
+  places(READER, "LOFT_NO_INLINE_READER=1", "n_read_all n_h4 n_h18");
+  on = forms::body(forms::listing(at(APPENDER), []), "n_main");
+  for leaf in ["n_emit_narrow", "n_emit_scaled", "n_emit_twice"] {
+    assert(calls(on, leaf) == 0, "{leaf} is still called:\n{on}");
+  }
+  assert(calls(on, "n_emit") == 2, "the call on a field and the one with a call among its arguments stay, no other:\n{on}");
+  assert(calls(on, "n_emit_len") > 0, "a leaf that reads its record beside what it appends is not inlined:\n{on}");
+}
+
+// The answers are the same with each rule and without it, on both backends, and no store is left or read when freed.
+fn test_the_answers_are_the_same_without_the_rules() {
+  for row in [
+    [LEAF, "LOFT_NO_INLINE_LEAF=1", "LOFT_NO_MASK_RANGE=1", "LOFT_NO_SINGLE_USE=1", "LOFT_NO_SCALE_FOLD=1", "LOFT_NO_INLINE_APPENDER=1", "LOFT_NO_INLINE_READER=1"],
+    [APPENDER, "LOFT_NO_INLINE_APPENDER=1"], [READER, "LOFT_NO_INLINE_READER=1"], [READ, "LOFT_NO_SAME_READ=1"],
+    [LOOKUP, "LOFT_NO_SAME_READ=1"], [COUNT, "LOFT_NO_SEQUENCE_READ=1", "LOFT_NO_SAME_READ=1"],
+    [CALL, "LOFT_NO_PURE_REUSE=1"],
+    ["scripts/a-call-two-wrappers-share-is-made-once.loft", "LOFT_NO_PURE_REUSE=1"],
+    [BUILDER, "LOFT_NO_REBIND_OWN_BUFFER=1"], ["fixtures/rebind-view-across-call.loft", "LOFT_NO_REBIND_PLACE=1"]
+  ] {
+    script = at(row[0]);
+    want = forms::told(["LOFT_POISON=1", "--interpret", script]);
+    for backend in ["--interpret", "--native"] {
+      for k in 1..len(row) {
+        got = forms::told(["LOFT_POISON=1", row[k], backend, script]);
+        assert(got == want, "{row[k]} {backend} {script}:\n{got}\nand not\n{want}");
+      }
+    }
+  }
+}

@@ -29,12 +29,14 @@ use lil_test;
 use lil_test_run;
 use lil_build_times;
 use lil_test_armed;
+use lil_dep_tests;
 use lil_profile;
 use lil_c_driver;
 use lil_fmt;
 use lil_fix;
 use lil_intel;
 use lil_compat_cmd;
+use lil_help;
 use lil_project;
 use lil_new;
 use lil_doc;
@@ -50,6 +52,7 @@ use lil_registry;
 use lil_package;
 use lil_targets;
 use test_target;
+use lang_ask;
 use lang_server;
 use lil_dap;
 use lil_interactive;
@@ -122,8 +125,8 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
   if path_given {
     def_dir = "{path_dir}/default";
     if !exists("{def_dir}/01_code.loft") {
-      eprintln("loft: cannot read standard library from `{def_dir}`");
-      err_code = 2;
+      eprintln("loft: cannot load standard library from `{def_dir}`\n  the `default/` library directory was not found under the compiler path.\n  Pass `--path <dir>` pointing at the directory that contains `default/`,\n  or run `loft` from an installed location where the standard library is bundled.");
+      err_code = 1;
       return null;
     }
     why = "";
@@ -191,74 +194,6 @@ pub fn resolve_std_bundle(path_dir: text, path_given: boolean, err_code: &intege
   }
   err_code = 0;
   fresh
-}
-
-pub fn print_help() {
-  println("usage: loft [options] <file.loft> [args...]");
-  println("       loft <subcommand> [options]");
-  println("");
-  println("Execution & compilation:");
-  println("  <file.loft> [args...]       Compile to native C (or interpret if no C compiler) and run");
-  println("  --native, --native-c        Compile via the C backend and run");
-  println("  --interpret, --bytecode     Run on the bytecode interpreter");
-  println("  --ship                      Optimised release build (-O3)");
-  println("  --native-debug              Debug native build (-O0 -g)");
-  println("  --production                Production logging mode (LOFT_PRODUCTION=1)");
-  println("  --out <dir>                 Write compiled binary into <dir> without running");
-  println("  --check                     Parse, typecheck, and scope-check only (prints `ok`)");
-  println("  --script                    Force beginner script desugaring");
-  println("  --width <32|64>             Select integer/float default width regime");
-  println("  --timeout <secs>            Execution / compile watchdog timeout in seconds");
-  println("  --path <dir>                Directory containing `default/` standard library");
-  println("  --project <dir>             Project root directory");
-  println("  --lib <dir>                 Add an explicit library search directory");
-  println("");
-  println("Diagnostics & emission:");
-  println("  --no-warnings               Suppress compiler warnings");
-  println("  --deny-warnings             Treat compiler warnings as errors (exit 4)");
-  println("  --errors=<compact|pretty>   Select diagnostic formatting");
-  println("  --explain                   Show fix hints beneath diagnostics");
-  println("  --report-copies             Report unbound structure copies");
-  println("  --dev-soft-halt             Log development faults and continue");
-  println("  --log-conf <path>           Runtime log configuration path");
-  println("  --generate-log-config [f]   Write default runtime log config");
-  println("  --native-emit [out.c]       Write generated C source (default `.loft/<stem>.c`)");
-  println("  --emit-c <out.c>            Write generated C source and exit");
-  println("  --emit-c-lines              Emit `#line` directives with `--emit-c`");
-  println("  --emit-c-bodies <out.c>     Write compiled stdlib C bodies");
-  println("  --emit-image <out.store>    Write closed IR program image and exit");
-  println("  --emit-run-image <out.store> Write bytecode run image and exit");
-  println("  --dump                      Dump bytecode disassembly to stderr");
-  println("");
-  println("Subcommands:");
-  println("  test [target] [--native] [--deps[=direct|=transitive]] [--skip=a,b] [--strict-deps]");
-  println("  check [file.loft | target...]");
-  println("  build [target...] [entry.loft]");
-  println("  sandbox-check <file.loft>");
-  println("  introspect [--show-bytecode] [--show-slots] [--show-types] [--show-ownership] [--json] <file.loft>");
-  println("  fmt [--check | --write] <file.loft | dir | ->...");
-  println("  symbols <file.loft> [--json]");
-  println("  def <name> [file.loft] [--json]");
-  println("  hover <file.loft> <line> <col> [--json]");
-  println("  refs <name> [root] [--json]");
-  println("  lsp                         Answer an editor on standard input (Language Server Protocol)");
-  println("  dap                         Answer an editor's debugger on standard input (Debug Adapter Protocol)");
-  println("  tag <@TAG> [--json]");
-  println("  api [library]               List libraries or show public API surface");
-  println("  api-surface <file.loft> [--json]");
-  println("  layout <accept|check> <file.loft>");
-  println("  layout upgrade <file.loft> <store>…");
-  println("  targets [target]            Show per-target builtin availability");
-  println("  new <name> [--native] [--chunk]");
-  println("  cache <status|prune [--all]|warm>");
-  println("  develop [--done] <name> [--path <dir>]");
-  println("  verify-self                 Check this installation against the manifest it came with");
-  println("  self-update [--dry-run]     Replace this installation by a newer release, when there is one");
-  println("  self-update --from <dir> [--force]");
-  println("                              Install a release bundle you unpacked, without a network");
-  println("  doc [path] [-o <dir>]");
-  println("  -V, --version               Print version and native C toolchain");
-  println("  -h, --help                  Print this help text");
 }
 
 fn legacy_fail(why: vector<text>) -> integer {
@@ -340,6 +275,15 @@ fn try_legacy_modes(raw_args: vector<text>, handled: &boolean) -> integer {
 
 // This loft, as another program is told of it.
 fn own_tool() -> text { "{program_directory()}/loft{if crt::windows() { ".exe" } else { "" }}" }
+
+// A program that is edited while it runs asks its next instance of the source, the libraries and the driver named here
+// (`engine_host::rebuild_start`); what the caller already named stands.
+fn tell_its_source(file_name: text, lib_dirs: vector<text>) {
+  for told in ["LOFT_LIVE_SRC={lil_test_run::canonical_path(file_name)}", "LOFT_LIVE_LIBS={lib_dirs.join(":")}", "LOFT_LIVE_DRIVER={lil_per_file::self_exe_path()}"] {
+    at = told.find("=")!;
+    if (env_variable(told[0..at]) ?? "") == "" { crt::set_env(told[0..at], told[at + 1..size(told)]); }
+  }
+}
 
 fn resolve_placement_std(default_dir: text, err_code: &integer) -> ir::Bundle? {
   if default_dir == "" {
@@ -480,9 +424,12 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   introspect_fns: vector<text> = [];
   introspect_all_fns = false;
   introspect_json = false;
+  introspect_why = "";
+  introspect_against = "";
   introspect_bc_out = "";
   introspect_slots_out = "";
   introspect_types_out = "";
+  introspect_trace = false;
 
   has_tests = false;
   tests_dir = "";
@@ -518,7 +465,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       return 0;
     }
     if a == "--help" || a == "-h" || a == "-?" {
-      print_help();
+      lil_help::print_help();
       return 0;
     }
     if a == "--migrate-long" {
@@ -539,6 +486,10 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
         return 2;
       }
       project_dir = raw_args[i]!;
+      if !is_dir(project_dir) {
+        eprintln("loft: cannot change to the project directory {project_dir}: it is no directory");
+        return 1;
+      }
       i += 1;
     } else if a == "--lib" {
       if i >= len(raw_args) {
@@ -657,7 +608,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       if !introspect_sections.contains("resolution") { introspect_sections += ["resolution"]; }
     } else if a == "--why" {
       if !introspect_sections.contains("resolution") { introspect_sections += ["resolution"]; }
-      if i < len(raw_args) { i += 1; }
+      if i < len(raw_args) { introspect_why = raw_args[i]!; i += 1; }
     } else if a == "--json" {
       introspect_json = true;
     } else if a == "--bytecode-out" {
@@ -667,9 +618,9 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     } else if a == "--types-out" {
       if i < len(raw_args) { introspect_types_out = raw_args[i]!; i += 1; }
     } else if a == "--diff" {
-      if i < len(raw_args) { i += 1; }
+      if i < len(raw_args) { introspect_against = raw_args[i]!; i += 1; }
     } else if a == "--trace" {
-      crt::set_env("LOFT_LOG", "full");
+      introspect_trace = true;
     } else if a == "--fn" {
       if i < len(raw_args) { introspect_fns += [raw_args[i]!]; i += 1; }
     } else if a == "--all-fns" {
@@ -807,8 +758,10 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
         eprintln("--lock= requires a path to a lockfile");
         return 2;
       }
-      if !exists(v) {
-        eprintln("--lock: no lockfile at {v}");
+      // (Here, and not after the project's own tests: a mistyped path would cost their time.)
+      refused = lil_dep_tests::refused_lock(v);
+      if refused != "" {
+        eprintln(refused);
         return 2;
       }
       deps_lock = v;
@@ -882,20 +835,13 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
           return 1;
         }
       }
+      // The project's own `src/`, and for what it depends on the directory it lies in.
+      own = lil_test_run::OWN_DIR;
       if exists("loft.toml") {
-        m = lil_project::read_project_manifest(".");
-        if exists("src") && is_dir("src") && !lib_dirs.contains("src") {
-          lib_dirs += ["src"];
-        }
-        for dp in m.dep_paths {
-          if exists("{dp}/src") && !lib_dirs.contains("{dp}/src") {
-            lib_dirs += ["{dp}/src"];
-          } else if exists(dp) && !lib_dirs.contains(dp) {
-            lib_dirs += [dp];
-          }
-        }
-      } else if exists("src") && is_dir("src") && !lib_dirs.contains("src") {
-        lib_dirs += ["src"];
+        lib_dirs += ["{own}{lil_test_run::canonical_path(lil_project::source_dir("."))}"];
+        if lil_project::depends(".") { lib_dirs += ["{own}{lil_test_run::canonical_path("..")}"]; }
+      } else if is_dir("src") {
+        lib_dirs += ["{own}{lil_test_run::canonical_path("src")}"];
       }
       has_tests = true;
       tests_dir = ttarget;
@@ -923,27 +869,21 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       std = resolve_std_bundle(path_dir, path_given, std_rc);
       if std == null { return std_rc; }
       return lil_fix::run_fix(std!, rest, lib_dirs, project_dir);
-    } else if a == "symbols" {
-      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      return lil_intel::run_symbols(rest);
-    } else if a == "def" {
+    } else if ["symbols", "def", "hover"].contains(a) {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       std_rc = 0;
       std = resolve_std_bundle(path_dir, path_given, std_rc);
       if std == null { return std_rc; }
-      return lil_intel::run_def(std!, rest);
-    } else if a == "hover" {
-      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      std_rc = 0;
-      std = resolve_std_bundle(path_dir, path_given, std_rc);
-      if std == null { return std_rc; }
-      return lil_intel::run_hover(std!, rest);
+      r = lang_ask::Reader { std: std!, root: discover_loft_root(path_dir, path_given), libs: lib_dirs, project: project_dir };
+      return match a {
+        "symbols" => lang_ask::symbols(r, rest),
+        "def" => lang_ask::def(r, rest),
+        _ => lang_ask::hover(r, rest)
+      };
     } else if a == "refs" {
-      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      return lil_intel::run_refs(rest);
+      return lang_ask::refs([for k in i..len(raw_args) { raw_args[k]! }]);
     } else if a == "tag" {
-      rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      return lil_intel::run_tag(rest);
+      return lang_ask::tag([for k in i..len(raw_args) { raw_args[k]! }]);
     } else if a == "api-surface" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       std_rc = 0;
@@ -1101,24 +1041,8 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       eprintln("  note: {fl} has no effect without --deps");
     }
     if test_deps != "" {
-      dep_dirs = lil_project::collect_dep_dirs(".", test_deps == "transitive", deps_skip);
-      dep_warn_deny = strict_deps && deny_warnings;
-      for dd in dep_dirs {
-        println("\n=== dependency: {dd} ===");
-        dlibs = lib_dirs;
-        if exists("{dd}/src") && !dlibs.contains("{dd}/src") {
-          dlibs += ["{dd}/src"];
-        }
-        dtarget = if exists("{dd}/tests") { "{dd}/tests" } else { dd };
-        drc = if native_mode {
-          lil_native_tests::run_native_tests(std!, [dtarget], rt_dir, tier, dlibs, dd, !strict_deps, dep_warn_deny, eff_timeout, root)
-        } else {
-          lil_test_run::run_pure_batch_from_std(std!, [dtarget], dlibs, dd, leak_check, !strict_deps, dep_warn_deny, true)
-        };
-        if drc != 0 {
-          host_rc = lil_exit::worst(host_rc, 1);
-        }
-      }
+      asked = lil_dep_tests::Asked { transitive: test_deps == "transitive", native: native_mode, lock: deps_lock, skip: deps_skip, strict: strict_deps };
+      if lil_dep_tests::run(lil_test_run::canonical_path(own_tool()), asked) != 0 { host_rc = lil_exit::worst(host_rc, 1); }
     }
     return host_rc;
   }
@@ -1166,20 +1090,19 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       eprintln("loft: `{need_file_flag}` needs a `.loft` source file (`loft {need_file_flag} … <file.loft>`)");
       return 2;
     }
-    if fresh_repl {
-      std_rc = 0;
-      std = resolve_std_bundle(path_dir, path_given, std_rc);
-      if std == null { return std_rc; }
-      return lil_interactive::run_repl(std!, discover_loft_root(path_dir, path_given), true, lib_dirs, project_dir);
-    }
-    print_help();
-    return 0;
+    // Without a word loft is its prompt.
+    std_rc = 0;
+    std = resolve_std_bundle(path_dir, path_given, std_rc);
+    if std == null { return std_rc; }
+    return lil_interactive::run_repl(std!, discover_loft_root(path_dir, path_given), fresh_repl, lib_dirs, project_dir);
   }
 
   if !exists(file_name) {
     eprintln("loft: {file_name::absent(file_name)}");
     return 2;
   }
+  // (Before anything reads the advisories.)
+  if ship_build { lil_install::refresh_feed(lil_install::default_options(lil_install::running_version(LOFT_VERSION))); }
 
   std_rc = 0;
   std = resolve_std_bundle(path_dir, path_given, std_rc);
@@ -1214,7 +1137,10 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       introspect_slots_out,
       introspect_types_out,
       no_warnings,
-      denied
+      denied,
+      introspect_why,
+      introspect_against,
+      introspect_trace
     );
   }
   open_world = if has_html {
@@ -1234,7 +1160,8 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     return lil_test_run::emit_run_image_from_std(std!, file_name, emit_run_image, lib_dirs, project_dir, no_warnings, denied);
   }
 
-  if check_only && !native_requested {
+  // (Without a C compiler a program asked for native is still checked, as one that is not is.)
+  if check_only && (!native_requested || !lil_c_driver::has_c_compiler()) {
     placed_chk = per_file::empty_placed_state();
     rc_chk = 0;
     b_chk = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_chk, (env_variable("LOFT_CHECK_WORLD") ?? "") != "", rc_chk, true);
@@ -1250,6 +1177,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
 
   if has_emit_c || has_native_emit {
     placed_em = per_file::empty_placed_state();
+    placed_em.source_lines = emit_c_lines;
     rc_em = 0;
     b_em = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_em, open_world, rc_em, true);
     if b_em == null {
@@ -1272,14 +1200,15 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     ask = lil_targets::Ask { file_name: file_name, lib_dirs: lib_dirs, project_dir: project_dir, no_warnings: no_warnings, deny_warnings: denied, rt_dir: rt_dir, out: out_asked, ship: ships, names: html_names, threads: html_threads, host_provided: html_host_provided, assets: target_assets };
     return if has_native_esp { lil_targets::build_native_esp(std!, ask) } else if has_native_android { lil_targets::build_native_android(std!, ask) } else if has_native_wasm { lil_targets::build_native_wasm(std!, ask) } else { lil_targets::build_html_page(std!, ask, has_debug_flag) };
   }
-  // Native execution mode (with automatic interpreter fallback when no C compiler is present and
-  // `--native` / `--native-c` / `--out` / `--ship` was not explicitly requested).
+  // `@C102` — no C compiler never stops a run: it interprets, saying why where native was asked for or
+  // in a source checkout, and in silence from a release.  `LOFT_REQUIRE_NATIVE` makes it a refusal, and
+  // `--out` asked for a build, which nothing here can stand in for.
   use_native = native_mode;
-  require_native = lil_test_run::require_native_on();
+  require_native = lil_c_driver::native_required();
   if use_native && env_variable("LOFT_FORCE_NATIVE_BUILD_FAIL") != null {
     if require_native {
       eprintln("loft: LOFT_REQUIRE_NATIVE is set, but native execution was unavailable (LOFT_FORCE_NATIVE_BUILD_FAIL); refusing to fall back to the interpreter.  Fix what that names, or unset LOFT_REQUIRE_NATIVE to allow interpreter fallback.");
-      return 2;
+      return 3;
     }
     if native_requested || has_dist_dir || ship_build {
       eprintln("loft: native compilation failed (LOFT_FORCE_NATIVE_BUILD_FAIL)");
@@ -1288,18 +1217,23 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     use_native = false;
   }
   if use_native && !lil_c_driver::has_c_compiler() {
-    if require_native {
-      eprintln("loft: LOFT_REQUIRE_NATIVE is set, but native execution was unavailable (no C compiler found (set LOFT_CC or CC)); refusing to fall back to the interpreter.  Fix what that names, or unset LOFT_REQUIRE_NATIVE to allow interpreter fallback.");
-      return 2;
-    }
-    if native_requested || has_dist_dir || ship_build {
-      eprintln("loft: no C compiler found (set LOFT_CC or CC)");
+    why = lil_c_driver::no_compiler();
+    if has_dist_dir {
+      eprintln("loft: {why}");
       return 1;
+    }
+    if !check_only && lil_c_driver::native_required() {
+      eprintln("loft: LOFT_REQUIRE_NATIVE is set, but native execution was unavailable ({why}); refusing to fall back to the interpreter.  Fix what that names, or unset LOFT_REQUIRE_NATIVE to allow interpreter fallback.");
+      return 3;
+    }
+    if native_requested || ship_build || (root != "" && exists("{root}/selfhost/front/loft.loft")) {
+      eprintln("loft: {why}; running interpreted instead.");
     }
     use_native = false;
   }
 
   if !use_native {
+    tell_its_source(file_name, lib_dirs);
     return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, no_warnings, denied);
   }
 
@@ -1319,7 +1253,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   prog_cwd = false;
   times = lil_build_times::start();
   if auto_per_file {
-    pf = lil_per_file::build_program_per_file_c(std!, file_name, lib_dirs, project_dir, no_warnings, denied, rt_dir, root, c_tmp, times, native_requested || has_dist_dir || ship_build);
+    pf = lil_per_file::build_program_per_file_c(std!, file_name, lib_dirs, project_dir, no_warnings, denied, rt_dir, root, c_tmp, times, native_requested || has_dist_dir || ship_build, native_debug && !ship_build && !production);
     if pf.status == 0 {
       used_per_file = true;
       prog_cwd = pf.cwd;
@@ -1329,6 +1263,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   }
   if !used_per_file {
     placed_nat = per_file::empty_placed_state();
+    placed_nat.source_lines = native_debug && !ship_build && !production;
     rc_nat = 0;
     b_nat = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_nat, open_world, rc_nat, check_only);
     lil_c_driver::front_costs(times, placed_nat);
@@ -1348,15 +1283,31 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       return 1;
     }
     prog_cwd = b_nat!.cwd;
-    refused = "";
-    rc_emit = lil_c_driver::emit_program_c(b_nat!, placed_nat, rt_dir, c_tmp, refused);
-    if refused != "" && !native_requested && !ship_build && !has_dist_dir && env_variable("LOFT_REQUIRE_NATIVE") == null {
-      eprintln("loft: {refused}; running interpreted instead.");
+    not_carried = "";
+    rc_emit = lil_c_driver::write_program_c(b_nat!, placed_nat, rt_dir, c_tmp, not_carried);
+    if not_carried != "" {
+      if lil_c_driver::has_no_entry(not_carried) {
+        // A library, a file of declarations: nothing to run, and nothing wrong with it.
+        if check_only || has_dist_dir {
+          println("ok");
+        } else {
+          eprintln("loft: `{lil_test_run::canonical_path(file_name)}` defines no `main`, so there is nothing to run — it compiled cleanly.");
+        }
+        return 0;
+      }
+      // `@C102`: asked for native code, or for a build, the refusal is the answer; any other run interprets,
+      // saying why in a source checkout and in silence from a release.
+      why = lil_c_driver::refusal(not_carried);
+      if native_requested || ship_build || has_dist_dir || lil_c_driver::native_required() || per_file::headers_dir() != "" {
+        eprintln("loft: {why}");
+        return 2;
+      }
+      if root != "" && exists("{root}/selfhost/front/loft.loft") {
+        eprintln("loft: {why}; running interpreted instead.");
+      }
+      // (This build told the program's warnings.)
+      tell_its_source(file_name, lib_dirs);
       return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, true, false);
-    }
-    if refused != "" {
-      eprintln("loft: {refused}");
-      return 2;
     }
     if rc_emit != 0 {
       return rc_emit;
@@ -1386,10 +1337,6 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   if has_dist_dir {
     return lil_c_driver::write_dist(built, file_name, dist_dir);
   }
-  // What a program that is edited while it runs asks its next instance of.
-  for told in ["LOFT_LIVE_SRC={lil_test_run::canonical_path(file_name)}", "LOFT_LIVE_LIBS={lib_dirs.join(":")}", "LOFT_LIVE_DRIVER={lil_per_file::self_exe_path()}"] {
-    at = told.find("=")!;
-    if (env_variable(told[0..at]) ?? "") == "" { crt::set_env(told[0..at], told[at + 1..size(told)]); }
-  }
+  tell_its_source(file_name, lib_dirs);
   lil_c_driver::execute_binary(built.exe_path, file_name, prog_cwd, user_args, timeout_secs)
 }

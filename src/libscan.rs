@@ -80,82 +80,128 @@ fn is_ident_char(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_'
 }
 
+/// `content` with every byte a blank that is no code: comments, the words of a text (its quotes
+/// stay), a character and a backtick text (loft#3463).  What stands in a hole of a format string
+/// is code, at any depth, where `in_holes` asks for it.  As long as `content`, and cut only at
+/// ASCII bytes, so a name in it is a slice.
+fn code_of(content: &str, in_holes: bool) -> String {
+    let b = content.as_bytes();
+    let mut out = b.to_vec();
+    // The text we are in, `Some(true)` for one opened by `\"` inside a hole, which ends so too.
+    let mut text: Option<bool> = None;
+    // One entry per hole we are in: the braces open inside it, and the text it stands in.
+    let mut holes: Vec<(usize, bool)> = Vec::new();
+    let mut i = 0usize;
+    let blank = |out: &mut [u8], from: usize, to: usize| {
+        for byte in &mut out[from..to.min(b.len())] {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+    };
+    while i < b.len() {
+        let c = b[i];
+        let next = b.get(i + 1).copied();
+        if let Some(escaped) = text {
+            match c {
+                b'"' => text = None,
+                b'\\' if escaped && next == Some(b'"') => {
+                    text = None;
+                    i += 1;
+                }
+                b'{' if next != Some(b'{') => {
+                    holes.push((0, escaped));
+                    text = None;
+                    blank(&mut out, i, i + 1);
+                }
+                b'\\' | b'{' | b'}' => {
+                    blank(&mut out, i, i + 2);
+                    i += 1;
+                }
+                _ => blank(&mut out, i, i + 1),
+            }
+            i += 1;
+            continue;
+        }
+        let end = match c {
+            b'/' if next == Some(b'/') => b[i..].iter().position(|&x| x == b'\n').map(|n| i + n),
+            b'`' => b[i + 1..]
+                .iter()
+                .position(|&x| x == b'`')
+                .map(|n| i + n + 2),
+            b'\'' => character_end(b, i).or(Some(i + 1)),
+            _ => {
+                match c {
+                    b'"' => text = Some(i > 0 && b[i - 1] == b'\\'),
+                    b'{' => {
+                        if let Some((depth, _)) = holes.last_mut() {
+                            *depth += 1;
+                        }
+                    }
+                    b'}' => match holes.last_mut() {
+                        Some((0, escaped)) => {
+                            text = Some(*escaped);
+                            holes.pop();
+                            blank(&mut out, i, i + 1);
+                        }
+                        Some((depth, _)) => *depth -= 1,
+                        None => {}
+                    },
+                    _ => {}
+                }
+                if !in_holes && !holes.is_empty() {
+                    blank(&mut out, i, i + 1);
+                }
+                i += 1;
+                continue;
+            }
+        };
+        let end = end.unwrap_or(b.len());
+        blank(&mut out, i, end);
+        i = end;
+    }
+    String::from_utf8(out).unwrap_or_default()
+}
+
+/// Just past the character that starts at the `'` of `at`: `'x'`, `'\\n'`, `'\\u{1F600}'`, `'é'`.
+fn character_end(b: &[u8], at: usize) -> Option<usize> {
+    let from = if b.get(at + 1) == Some(&b'\\') {
+        at + 3
+    } else {
+        at + 2
+    };
+    let to = (from + 10).min(b.len());
+    (from..to)
+        .take_while(|&i| b[i] != b'\n')
+        .find(|&i| b[i] == b'\'')
+        .map(|i| i + 1)
+}
+
 /// Collect the distinct lowercase `name` prefixes that appear as `name::` in
 /// `content`, scanning code and format-string interpolations but skipping line
 /// comments and plain string text.  Order-preserving, de-duplicated.
 #[must_use]
 pub fn scan_qualified_lib_refs(content: &str) -> Vec<String> {
-    let b = content.as_bytes();
-    let n = b.len();
+    let code = code_of(content, true);
+    let b = code.as_bytes();
     let mut refs: Vec<String> = Vec::new();
     let mut i = 0usize;
-    // String state: when `in_string`, plain text is skipped; only code inside
-    // `{…}` interpolation (brace_depth > 0) is scanned.
-    let mut in_string = false;
-    let mut brace_depth = 0usize;
-
-    let record = |name: &str, refs: &mut Vec<String>| {
+    while i < b.len() {
+        if !is_ident_start(b[i]) {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < b.len() && is_ident_char(b[i]) {
+            i += 1;
+        }
+        let name = &code[start..i];
         // lowercase first char → library candidate (types are capitalised)
-        if name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+        if b[i..].starts_with(b"::")
+            && b[start].is_ascii_lowercase()
             && !refs.iter().any(|r| r == name)
         {
             refs.push(name.to_string());
-        }
-    };
-
-    while i < n {
-        let c = b[i];
-        if in_string {
-            match c {
-                b'\\' => i += 2, // escape — skip the next byte
-                b'{' => {
-                    brace_depth += 1;
-                    i += 1;
-                }
-                b'}' => {
-                    brace_depth = brace_depth.saturating_sub(1);
-                    i += 1;
-                }
-                b'"' if brace_depth == 0 => {
-                    in_string = false;
-                    i += 1;
-                }
-                _ if brace_depth > 0 && is_ident_start(c) => {
-                    let start = i;
-                    while i < n && is_ident_char(b[i]) {
-                        i += 1;
-                    }
-                    if i + 1 < n && b[i] == b':' && b[i + 1] == b':' {
-                        record(&content[start..i], &mut refs);
-                    }
-                }
-                _ => i += 1,
-            }
-        } else {
-            // line comment
-            if c == b'/' && i + 1 < n && b[i + 1] == b'/' {
-                while i < n && b[i] != b'\n' {
-                    i += 1;
-                }
-                continue;
-            }
-            if c == b'"' {
-                in_string = true;
-                brace_depth = 0;
-                i += 1;
-                continue;
-            }
-            if is_ident_start(c) {
-                let start = i;
-                while i < n && is_ident_char(b[i]) {
-                    i += 1;
-                }
-                if i + 1 < n && b[i] == b':' && b[i + 1] == b':' {
-                    record(&content[start..i], &mut refs);
-                }
-                continue;
-            }
-            i += 1;
         }
     }
     refs
@@ -169,74 +215,27 @@ pub fn scan_qualified_lib_refs(content: &str) -> Vec<String> {
 /// including stdlib ones); the caller filters against the trigger map.
 #[must_use]
 pub fn scan_method_calls(content: &str) -> Vec<String> {
-    let b = content.as_bytes();
-    let n = b.len();
+    let code = code_of(content, true);
+    let b = code.as_bytes();
     let mut calls: Vec<String> = Vec::new();
     let mut i = 0usize;
-    let mut in_string = false;
-    let mut brace_depth = 0usize;
-
-    let record = |name: &str, calls: &mut Vec<String>| {
-        if !name.is_empty() && !calls.iter().any(|c| c == name) {
-            calls.push(name.to_string());
-        }
-    };
-    // A `.name(` whose `.` is not part of `..` (range) or a float.
-    let try_method = |i: &mut usize, calls: &mut Vec<String>| {
-        // at b[*i] == b'.'
-        if *i + 1 < n && b[*i + 1] == b'.' {
-            *i += 2; // `..` range — skip
-            return;
-        }
-        let mut j = *i + 1;
-        let start = j;
-        while j < n && is_ident_char(b[j]) {
-            j += 1;
-        }
-        if j > start && j < n && b[j] == b'(' {
-            record(&content[start..j], calls);
-        }
-        *i = if j > start { j } else { *i + 1 };
-    };
-
-    while i < n {
-        let c = b[i];
-        if in_string {
-            match c {
-                b'\\' => i += 2,
-                b'{' => {
-                    brace_depth += 1;
-                    i += 1;
-                }
-                b'}' => {
-                    brace_depth = brace_depth.saturating_sub(1);
-                    i += 1;
-                }
-                b'"' if brace_depth == 0 => {
-                    in_string = false;
-                    i += 1;
-                }
-                b'.' if brace_depth > 0 => try_method(&mut i, &mut calls),
-                _ => i += 1,
-            }
-        } else {
-            if c == b'/' && i + 1 < n && b[i + 1] == b'/' {
-                while i < n && b[i] != b'\n' {
-                    i += 1;
-                }
-                continue;
-            }
-            if c == b'"' {
-                in_string = true;
-                brace_depth = 0;
-                i += 1;
-                continue;
-            }
-            if c == b'.' {
-                try_method(&mut i, &mut calls);
-                continue;
-            }
+    while i < b.len() {
+        if b[i] != b'.' {
             i += 1;
+            continue;
+        }
+        if b.get(i + 1) == Some(&b'.') {
+            i += 2; // `..` range — skip
+            continue;
+        }
+        let start = i + 1;
+        i = start;
+        while i < b.len() && is_ident_char(b[i]) {
+            i += 1;
+        }
+        let name = &code[start..i];
+        if !name.is_empty() && b.get(i) == Some(&b'(') && !calls.iter().any(|c| c == name) {
+            calls.push(name.to_string());
         }
     }
     calls
@@ -255,46 +254,22 @@ pub fn scan_method_calls(content: &str) -> Vec<String> {
 /// reported (`c: Command` in the file that declares `Command`); the caller drops the names
 /// it already knows, as it does for `lib::` references.  Deduplicated, in first-seen order.
 pub fn scan_type_refs(content: &str) -> Vec<String> {
-    let bytes = content.as_bytes();
+    let code = code_of(content, false);
+    let bytes = code.as_bytes();
     let len = bytes.len();
     let mut types: Vec<String> = Vec::new();
     let mut i = 0usize;
-    // The last token before the identifier, as a slice of `content` — the scan runs on
+    // The last token before the identifier, as a slice of `code` — the scan runs on
     // every file of every compile, so it allocates only for a hit.
     let mut prev: &str = "";
     while i < len {
         let ch = bytes[i];
-        if ch == b'/' && i + 1 < len && bytes[i + 1] == b'/' {
-            while i < len && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if ch == b'"' || ch == b'`' {
-            // A literal, with `{…}` interpolation nested inside a `"` one.
-            let quote = ch;
-            let mut depth = 0usize;
-            i += 1;
-            while i < len {
-                match bytes[i] {
-                    b'\\' if quote == b'"' => i += 1,
-                    b'{' if quote == b'"' => depth += 1,
-                    b'}' if quote == b'"' => depth = depth.saturating_sub(1),
-                    byte if byte == quote && depth == 0 => break,
-                    _ => {}
-                }
-                i += 1;
-            }
-            i += 1;
-            prev = "";
-            continue;
-        }
         if is_ident_start(ch) {
             let start = i;
             while i < len && is_ident_char(bytes[i]) {
                 i += 1;
             }
-            let word = &content[start..i];
+            let word = &code[start..i];
             if ch.is_ascii_uppercase() {
                 let mut after = i;
                 while after < len && (bytes[after] == b' ' || bytes[after] == b'\t') {
@@ -323,7 +298,7 @@ pub fn scan_type_refs(content: &str) -> Vec<String> {
         }
         // Only ASCII punctuation can be a "previous token"; a byte of a wider character is
         // skipped as one byte, never sliced — a slice inside `ä` or `→` is a panic.
-        prev = if ch.is_ascii() { &content[i..=i] } else { "" };
+        prev = if ch.is_ascii() { &code[i..=i] } else { "" };
         i += 1;
     }
     types
@@ -770,6 +745,31 @@ mod tests {
             scan_qualified_lib_refs("fn f() { x = regex::find(\"a\", line) }"),
             vec!["regex".to_string()]
         );
+    }
+
+    /// loft#3463.
+    /// @falsified-at: ba163d5d2 — a `'"'` ahead of it hid `zork`, and a text after one gave `el`.
+    #[test]
+    fn a_quote_that_is_no_text_hides_no_name_and_shows_none() {
+        for quote in [
+            r#"'"'"#,
+            r#"'\"'"#,
+            r#"`a " b`"#,
+            r#""{{""#,
+            r#""}}""#,
+            r#""\"""#,
+            r#""{f(\"a\")}""#,
+            r#""{f("a")}""#,
+            r#""{ {a: '"'} }""#,
+            "'é'",
+        ] {
+            let src =
+                format!("fn m() {{ c = {quote}; x = zork::one(\"el::a.b( as C\", p.q() as Td); }}");
+            assert_eq!(scan_qualified_lib_refs(&src), ["zork"], "{src}");
+            assert_eq!(scan_method_calls(&src), ["q"], "{src}");
+            assert_eq!(scan_type_refs(&src), ["Td"], "{src}");
+        }
+        assert_eq!(scan_method_calls(r#""{"{a.b()}"} c.d()""#), ["b"]);
     }
 
     #[test]

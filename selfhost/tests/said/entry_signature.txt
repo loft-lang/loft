@@ -1,0 +1,105 @@
+=== entry_returns_bare_local_vector_both_backends
+fn main() -> vector<integer> {
+  v = [1, 2, 3];
+  println("{v}");
+  v
+}
+--- both 0
+[1,2,3]
+=== entry_returns_struct_both_backends
+struct P { x: integer }
+fn main() -> P {
+  p = P { x: 1 };
+  println("{p}");
+  p
+}
+--- both 0
+{x:1}
+=== entry_returns_text_both_backends
+fn main() -> text {
+  println("go");
+  "hi"
+}
+--- both 0
+go
+=== entry_returns_text_both_backends.2
+fn main() -> text {
+  t = "hi";
+  println("{t}");
+  t
+}
+--- both 0
+hi
+=== entry_returns_text_both_backends.3
+fn main() -> text {
+  t = "hi" + "!";
+  println("{t}");
+  t
+}
+--- both 0
+hi!
+=== entry_returns_text_both_backends.4
+fn main() -> text {
+  n = 7;
+  t = "n={n}";
+  println("{t}");
+  t
+}
+--- both 0
+n=7
+=== entry_returns_text_both_backends.5
+fn build() -> text {
+  s = "made";
+  s
+}
+fn main() -> text {
+  t = build();
+  println("{t}");
+  t
+}
+--- both 0
+made
+=== entry_returns_vector_shapes_both_backends
+fn main() -> vector<text> {
+  v = ["a", "b"];
+  println("{v}");
+  v
+}
+--- both 0
+["a","b"]
+=== entry_returns_vector_shapes_both_backends.2
+fn main() -> vector<vector<integer>> {
+  v = [[1, 2], [3]];
+  println("{v}");
+  v
+}
+--- both 0
+[[1,2],[3]]
+=== entry_returns_vector_shapes_both_backends.3
+fn main() -> vector<integer> {
+  v: vector<integer> = [];
+  println("{v}");
+  v
+}
+--- both 0
+[]
+=== entry_returns_vector_shapes_both_backends.4
+fn main() -> vector<integer> {
+  v = [9000000000, 0];
+  println("{v}");
+  v
+}
+--- both 0
+[9000000000,0]
+=== entry_returns_vector_shapes_both_backends.5
+fn build() -> vector<integer> {
+  w = [4, 5];
+  w
+}
+fn main() -> vector<integer> {
+  v = build();
+  println("{v}");
+  v
+}
+--- both 0
+[4,5]

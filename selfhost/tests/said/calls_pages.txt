@@ -1,0 +1,884 @@
+=== p137_html_empty_main_does_not_trap
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn main() {}
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+exports: %%loft_start%%
+loft_start: OK
+=== p137_html_hello_world_does_not_trap
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn main() { println("hello from loft"); }
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+hello from loft
+exports: %%loft_start%%
+loft_start: OK
+=== a_shipped_page_answers_as_the_ordinary_page_does
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn main() {
+  t = 0;
+  for x in 0..1000 { t = (t * 31 + x) % 1000003; }
+  println("shipped {t}");
+}
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ --ship <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+shipped 729977
+exports: %%loft_start%%
+loft_start: OK
+=== p137_html_arithmetic_loop_runs
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn main() {
+    sum = 0;
+    for i in 0..10 { sum = sum + i; }
+    println("sum={sum}");
+}
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+sum=45
+exports: %%loft_start%%
+loft_start: OK
+=== q9_html_file_content_returns_empty_on_wasm
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn main() {
+    f = file("/definitely_missing_on_wasm.txt");
+    t = f.content();
+    println("missing={t == null}");
+}
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+missing=true
+exports: %%loft_start%%
+loft_start: OK
+=== html_page_has_a_filesystem
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn main() {
+    f = file("story.txt");
+    f += "hello";
+    f += "-page";
+    a = file("story.txt");
+    println("content={a.content() ?? "<null>"} size={a#size}");
+    write_bytes("blob.bin", [7, 8, 9]);
+    bs = read_bytes("blob.bin") ?? [];
+    println("bytes={len(bs)} first={bs[0] ?? -1}");
+    mkdir_all("d/sub");
+    g = file("d/sub/inner.txt");
+    g += "x";
+    println("dir={is_dir("d/sub")} list={list_dir("d/sub")}");
+    delete("story.txt");
+    println("gone={exists("story.txt")} still={exists("blob.bin")}");
+    empty = file("empty.txt");
+    empty += "";
+    println("empty_is_null={file("empty.txt").content() == null} absent_is_null={file("nope.txt").content() == null}");
+    mkdir("e");
+    println("rmdir={rmdir("e")} left={is_dir("e")} full={rmdir("d")} none={rmdir("nodir")}");
+    println("orphan={mkdir("no/parent")} deldir={delete("d")} dirmove={move("d", "empty.txt", over: true)}");
+    n = file("new.bin");
+    n += "new";
+    println("kept={move("new.bin", "blob.bin")} over={move("new.bin", "blob.bin", over: true)}");
+    println("self={move("blob.bin", "blob.bin", over: true)} now={file("blob.bin").content() ?? "<null>"}");
+}
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+warning[dropped-result]: the result of `write_bytes` is dropped: nothing reads it
+  --> p.loft:7:5
+  |
+7 |     write_bytes("blob.bin", [7, 8, 9]);
+  |     ^
+
+warning[dropped-result]: the result of `mkdir_all` is dropped: nothing reads it
+  --> p.loft:10:5
+   |
+10 |     mkdir_all("d/sub");
+   |     ^
+
+warning[dropped-result]: the result of `delete` is dropped: nothing reads it
+  --> p.loft:14:5
+   |
+14 |     delete("story.txt");
+   |     ^
+
+warning[dropped-result]: the result of `mkdir` is dropped: nothing reads it
+  --> p.loft:19:5
+   |
+19 |     mkdir("e");
+   |     ^
+
+note: 4 diagnostics above suggest what to write instead — re-run with `--explain`
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+content=hello-page size=10
+bytes=3 first=7
+dir=true list=["inner.txt"]
+gone=false still=true
+empty_is_null=false absent_is_null=true
+rmdir=Ok left=false full=NotEmpty none=NotFound
+orphan=NotFound deldir=IsDirectory dirmove=Other
+kept=Other over=Ok
+self=Ok now=new
+exports: %%loft_start%%
+loft_start: OK
+=== html_page_filesystem_cursor_matches_the_other_backends
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn main() {
+    f = file("cur.txt");
+    f += "abcde";
+    g = file("cur.txt");
+    g#after = 1;
+    s: text = g#read(3);
+    s2: text = g#read(1);
+    println("seek={s ?? "<null>"} continue={s2 ?? "<null>"} next={g#after}");
+    h = file("cur.txt");
+    h#after = 3;
+    short: text = h#read(99);
+    println("short={short ?? "<null>"}");
+    w = file("cur.txt");
+    w#after = 0;
+    w += "XY";
+    println("overwrite={file("cur.txt").content() ?? "<null>"}");
+    t = file("cur.txt");
+    ok = t.set_file_size(2);
+    println("resize={ok} left={file("cur.txt").content() ?? "<null>"}");
+    move("cur.txt", "moved.txt");
+    println("moved={file("moved.txt").content() ?? "<null>"} old={exists("cur.txt")}");
+}
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+warning[dropped-result]: the result of `move` is dropped: nothing reads it
+  --> p.loft:20:5
+   |
+20 |     move("cur.txt", "moved.txt");
+   |     ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+seek=bcd continue=e next=5
+short=de
+overwrite=XYcde
+resize=Ok left=XY
+moved=XY old=false
+exports: %%loft_start%%
+loft_start: OK
+=== p137_html_vector_iteration_runs
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn main() {
+    items = [10, 20, 30];
+    total = 0;
+    for x in items { total = total + x; }
+    println("total={total}");
+}
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+total=60
+exports: %%loft_start%%
+loft_start: OK
+=== moros_editor_html_smoke
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+use moros_editor::*;
+fn main() {
+    m = map_empty();
+    us = undo_empty();
+
+    paint_material_with_undo(us, m, 0, 0, 0, 1);
+    set_height_with_undo(us, m, 0, 0, 0, 3);
+    set_wall_with_undo(us, m, 0, 0, 0, 0, 7);
+
+    batch_begin(us);
+    stencil_stamp_with_undo(us, m, stencil_house_small(), 2, 2, 0, 0);
+    batch_end(us);
+
+    undo_pop(us, m);
+
+    d = undo_depth(us);
+    h = map_get_hex(m, 0, 0, 0).h_material;
+    println("depth={d} mat={h}");
+}
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ --lib <loft>/tests/fixtures/libs <d>/p.loft
+wrote p.html (%%)
+warning[dropped-result]: the result of `undo_pop` is dropped: nothing reads it
+  --> p.loft:14:5
+   |
+14 |     undo_pop(us, m);
+   |     ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+depth=3 mat=1
+exports: %%loft_start%%
+loft_start: OK
+=== a_typed_read_on_wasm_takes_512_levels_and_refuses_513
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+
+struct Item { a: integer, next: Item?, sub: vector<Item> }
+enum Shape { Leaf { n: integer }, Group { n: integer, items: vector<Shape>, inner: Shape? } }
+struct Wide { f0: text, f1: integer, f2: float, f3: text, f4: integer, f5: float, f6: text, f7: integer, f8: float, f9: text, f10: integer, f11: float, f12: text, f13: integer, f14: float, f15: text, f16: integer, f17: float, f18: text, f19: integer, f20: float, f21: text, f22: integer, f23: float, f24: text, f25: integer, f26: float, f27: text, f28: integer, f29: float, f30: text, f31: integer, f32: float, f33: text, f34: integer, f35: float, f36: text, f37: integer, f38: float, f39: text, f40: integer, f41: float, f42: text, f43: integer, f44: float, f45: text, f46: integer, f47: float, f48: text, f49: integer, f50: float, f51: text, f52: integer, f53: float, f54: text, f55: integer, f56: float, f57: text, f58: integer, f59: float, f60: text, f61: integer, f62: float, f63: text, f64: integer, f65: float, f66: text, f67: integer, f68: float, f69: text, f70: integer, f71: float, f72: text, f73: integer, f74: float, f75: text, f76: integer, f77: float, f78: text, f79: integer, f80: float, f81: text, f82: integer, f83: float, f84: text, f85: integer, f86: float, f87: text, f88: integer, f89: float, f90: text, f91: integer, f92: float, f93: text, f94: integer, f95: float, f96: text, f97: integer, f98: float, f99: text, f100: integer, f101: float, f102: text, f103: integer, f104: float, f105: text, f106: integer, f107: float, f108: text, f109: integer, f110: float, f111: text, f112: integer, f113: float, f114: text, f115: integer, f116: float, f117: text, f118: integer, f119: float, f120: text, f121: integer, f122: float, f123: text, f124: integer, f125: float, f126: text, f127: integer, f128: float, f129: text, f130: integer, f131: float, f132: text, f133: integer, f134: float, f135: text, f136: integer, f137: float, f138: text, f139: integer, f140: float, f141: text, f142: integer, f143: float, f144: text, f145: integer, f146: float, f147: text, f148: integer, f149: float, f150: text, f151: integer, f152: float, f153: text, f154: integer, f155: float, f156: text, f157: integer, f158: float, f159: text, f160: integer, f161: float, f162: text, f163: integer, f164: float, f165: text, f166: integer, f167: float, f168: text, f169: integer, f170: float, f171: text, f172: integer, f173: float, f174: text, f175: integer, f176: float, f177: text, f178: integer, f179: float, f180: text, f181: integer, f182: float, f183: text, f184: integer, f185: float, f186: text, f187: integer, f188: float, f189: text, f190: integer, f191: float, f192: text, f193: integer, f194: float, f195: text, f196: integer, f197: float, f198: text, f199: integer,  next: Wide?, sub: vector<Wide> }
+struct Outer { a: integer, mid: Mid }
+struct Mid { b: text, inner: Inner }
+struct Inner { sub: vector<Outer> }
+
+fn times(t: text, n: integer) -> text { r = ""; for _ in 0..n { r += t; } r }
+
+fn list(n: integer) -> text { "{{\"x\":" + times("[", n - 1) + times("]", n - 1) + ",\"a\":7}}" }
+fn object(n: integer) -> text { "{{\"a\":7,\"next\":" + times("{{\"next\":", n - 2) + "{{}}" + times("}}", n - 1) }
+fn both(n: integer) -> text {
+  "{{\"a\":7,\"sub\":[" + times("{{\"sub\":[", n / 2 - 1) + (if n % 2 == 1 { "{{}}" } else { "" }) + times("]}}", n / 2)
+}
+fn variant(n: integer) -> text {
+  times("{{\"Group\":{{\"items\":[", n / 3) + (if n % 3 == 0 { "" } else { "{{\"Leaf\":{{\"n\":1}}}}" }) + times("]}}}}", n / 3)
+}
+fn wide(n: integer) -> text {
+  "{{\"f1\":7,\"sub\":[" + times("{{\"f0\":\"t\",\"sub\":[", n / 2 - 1) + (if n % 2 == 1 { "{{}}" } else { "" }) + times("]}}", n / 2)
+}
+// Records held inside one another, the list innermost: a level of each is a level of the document.
+fn inline(n: integer) -> text {
+  times("{{\"mid\":{{\"inner\":{{\"sub\":[", n / 4) + (if n % 4 == 1 { "{{}}" } else { "" }) + times("]}}}}}}", n / 4)
+}
+// A member the type has not, whose value is written with a type's name before each level.
+fn named(n: integer) -> text { "{{zz: " + times("Foo {{ q: ", n - 1) + "1" + times(" }}", n - 1) + ", a: 7}}" }
+// Variants written by name, whose value is read whole before it is placed.
+fn tagged(n: integer) -> text { times("Group {{ items: [", n / 2) + (if n % 2 == 1 { "Leaf {{ n: 1 }}" } else { "" }) + times("]}}", n / 2) }
+fn as_refused(got: text, broken: text, e: vector<text>) -> text {
+  if got == broken && len(e) == 1 && e[0]! == "nested more than 512 deep" { "as refused" } else { "{got} {e}" }
+}
+
+fn main() {
+  a = Item.parse(list(512));
+  println("list {a.a} {len(a#errors)}");
+  b = Item.parse(object(512));
+  println("object {b.a} {b.next == null} {len(b#errors)}");
+  c = Item.parse(both(512));
+  println("both {c.a} {len(c.sub)} {len(c#errors)}");
+  d = Shape.parse(variant(512));
+  println("variant {len(d#errors)}");
+  e = Wide.parse(wide(512));
+  es = len(e#errors);
+  f = e;
+  println("wide {e.f1} {len(e.sub)} {len("{f:j}") > 1000} {f == e} {es}");
+
+  g = Outer.parse(inline(512));
+  println("inline {len(g.mid.inner.sub)} {len(g#errors)}");
+  h = Item.parse(named(512));
+  println("named {h.a} {len(h#errors)}");
+  k = Shape.parse(tagged(512));
+  println("tagged {k is Group} {len(k#errors)}");
+
+  // What a document that is cut short answers.
+  bi = Item.parse("["); bs = Shape.parse("["); bw = Wide.parse("[");
+  broken = "{bi}";
+  a = Item.parse(list(513));
+  println("list {as_refused("{a}", broken, a#errors)}");
+  b = Item.parse(object(513));
+  println("object {as_refused("{b}", broken, b#errors)}");
+  c = Item.parse(both(513));
+  println("both {as_refused("{c}", broken, c#errors)}");
+  d = Shape.parse(variant(513));
+  println("variant {as_refused("{d}", "{bs}", d#errors)}");
+  e = Wide.parse(wide(513));
+  println("wide {as_refused("{e}", "{bw}", e#errors)}");
+  go = Outer.parse("[");
+  g = Outer.parse(inline(513));
+  println("inline {as_refused("{g}", "{go}", g#errors)}");
+  h = Item.parse(named(513));
+  println("named {as_refused("{h}", broken, h#errors)}");
+  k = Shape.parse(tagged(513));
+  println("tagged {as_refused("{k}", "{bs}", k#errors)}");
+}
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+list 7 0
+object 7 false 0
+both 7 1 0
+variant 0
+wide 7 1 true true 0
+inline 1 0
+named 7 0
+tagged true 0
+list as refused
+object as refused
+both as refused
+variant as refused
+wide as refused
+inline as refused
+named as refused
+tagged as refused
+exports: %%loft_start%%
+loft_start: OK
+=== host_output_input_roundtrip_queue
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn main() {
+  host_output("fetch http://unit.test/tile");
+  reply = host_input();
+  println("reply=[{reply}]");
+  second = host_input();
+  println("second=[{second}]");
+}
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+reply=[echo:fetch http://unit.test/tile]
+second=[]
+exports: %%loft_start%%
+loft_start: OK
+=== issue620_html_browser_clocks_are_real_not_zero
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn burn(seed: integer) -> integer {
+  h = seed + 1;
+  for _ in 0..2000000 { h = (h * 1103515245 + 12345) % 2147483647; }
+  h
+}
+fn main() {
+  t0 = ticks(); n0 = now();
+  guard = burn(1);
+  t1 = ticks();
+  println("ticks_moved={t1 - t0 > 0}");
+  println("now_is_epoch={n0 > 1600000000000}");
+  println("guard={guard}");
+}
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+ticks_moved=true
+now_is_epoch=true
+guard=152472650
+exports: %%loft_start%%
+loft_start: OK
+=== pln24_html_c_library_available_compiles_and_answers_false
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn main() { println("avail {c_library_available("libc.so.6")}") }
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+avail false
+exports: %%loft_start%%
+loft_start: OK
+=== html_panic_names_itself_and_its_loft_frames
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn inner950(n: integer) -> integer {
+    assert(n < 5, "distinctive950 text");
+    n
+}
+fn middle950(n: integer) -> integer { inner950(n + 1) }
+fn main() {
+    println("before950");
+    x = middle950(9);
+    println("after {x}");
+}
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 1 tools/wasm_repro.mjs <d>/p.wasm
+before950
+exports: %%loft_start%%
+error: assertion failed: distinctive950 text
+  --> p.loft:2:1
+  in fn inner950() ← called from
+        fn middle950()
+        fn main()
+TRAP: loft: the program exited with status 1
+%%%
+=== html_loft_panic_renders_its_diagnostic
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn main() {
+    println("before950b");
+    panic("distinctive950b message");
+}
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 1 tools/wasm_repro.mjs <d>/p.wasm
+before950b
+exports: %%loft_start%%
+error: panic: distinctive950b message
+  --> p.loft:3:1
+TRAP: loft: the program exited with status 1
+%%%
+=== html_a_clean_page_reports_no_panic
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn main() { println("clean950"); }
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+clean950
+exports: %%loft_start%%
+loft_start: OK
+=== the_c_page_answers_what_the_rust_page_answers
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn sq(x: integer) -> integer { x * x }
+fn label(x: integer) -> text { "<{x}>" }
+fn main() {
+  s = 0;
+  for x in [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] par(y = sq(x), 4) { s += y; }
+  t = "";
+  for x in [1, 2, 3] par(y = label(x), 2) { t += y; }
+  println("sum={s} text={t}");
+}
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+loft: --html: this page runs `par` on the main thread — no WASI sysroot for wasm32-wasip1-threads was found (`make wasi-threads-sysroot` installs one)
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+sum=385 text=<1><2><3>
+exports: %%loft_start%%
+loft_start: OK
+=== html_names_flag_makes_loft_functions_resolvable_in_a_backtrace
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn ring_of(radius: float, steps: integer) -> vector<float> {
+  out: vector<float> = [];
+  for i in 0..steps {
+    out += [radius * (i as float)];
+  }
+  out
+}
+fn thumb_wire(rings: integer) -> integer {
+  total = 0;
+  for r in 1..rings {
+    for v in ring_of(r as float, 4) { if v > 0.0 { total += 1 } }
+  }
+  total
+}
+fn main() {
+  print("wire={thumb_wire(6)}")
+}
+--- file names.mjs
+import fs from "node:fs";
+const m = new WebAssembly.Module(fs.readFileSync(process.argv[2]));
+const kept = WebAssembly.Module.customSections(m, "name").map((b) => Buffer.from(b).toString("latin1")).join("");
+for (const n of ["n_thumb_wire", "n_ring_of"]) console.log(n, kept.includes(n));
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ --names <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+wire=15
+exports: %%loft_start%%
+loft_start: OK
+--- node 0 <d>/names.mjs <d>/p.wasm
+n_thumb_wire true
+n_ring_of true
+--- file q.loft
+fn ring_of(radius: float, steps: integer) -> vector<float> {
+  out: vector<float> = [];
+  for i in 0..steps {
+    out += [radius * (i as float)];
+  }
+  out
+}
+fn thumb_wire(rings: integer) -> integer {
+  total = 0;
+  for r in 1..rings {
+    for v in ring_of(r as float, 4) { if v > 0.0 { total += 1 } }
+  }
+  total
+}
+fn main() {
+  print("wire={thumb_wire(6)}")
+}
+--- loft 0 --native-c --html <d>/q.html --path <loft>/ <d>/q.loft
+wrote q.html (%%)
+--- module q.html q.wasm
+--- node 0 tools/wasm_repro.mjs <d>/q.wasm
+wire=15
+exports: %%loft_start%%
+loft_start: OK
+--- node 0 <d>/names.mjs <d>/q.wasm
+n_thumb_wire false
+n_ring_of false
+=== pln24_a_reachable_c_binding_is_refused_end_to_end_on_wasm
+--- needs node clang wasm-ld wasm-opt
+--- file used.loft
+fn c_len(s: text) -> integer;  #c "strlen" "size_t(const char*)"
+fn main() { println("len {c_len("hello")}") }
+--- file unused.loft
+fn c_len(s: text) -> integer;  #c "strlen" "size_t(const char*)"
+fn main() { println("no c call") }
+--- loft 2 --native-c --html <d>/r.html <d>/used.loft
+loft: `c_len` is bound to the C symbol 'strlen' with #c, and the browser target has no C ABI to reach it — a wasm module cannot open a shared library.  Give the library a wasm implementation (a `[c] shim`), host it out of process, or drop the --html claim
+--- loft 0 --native-c --html <d>/un_r.html <d>/unused.loft
+wrote un_r.html (%%)
+--- loft 2 --native-c --native-wasm <d>/r.wasm <d>/used.loft
+loft: `c_len` is bound to the C symbol 'strlen' with #c, and the wasm (wasip2) target has no C ABI to reach it — a wasm module cannot open a shared library.  Give the library a wasm implementation (a `[c] shim`), host it out of process, or drop the --native-wasm claim
+=== html_page_filesystem_unit_checks
+--- needs node
+--- node 0 tools/loft_fs_unit.mjs
+base tree + delta
+  ok   base file reads through
+  ok   base dirs exist without mkdir
+  ok   base listing
+  ok   a write shadows the base
+  ok   the base itself is untouched
+  ok   deleting a base file hides it
+  ok   and drops it from the listing
+  ok   resetToBase restores the edit
+  ok   resetToBase restores the deletion
+persistence
+  ok   the delta reached localStorage
+  ok   500 writes schedule, none save yet
+  ok   and they collapse into one save
+  ok   with every byte present
+  ok   a written file survives
+  ok   a created directory survives
+  ok   a deletion survives
+  ok   the base tree is still there
+one save per page
+  ok   an older shared save is carried over
+  ok   under the page's own key
+  ok   another page does not see it
+  ok   nor overwrite it
+  ok   the first page reads its own back
+paths and cursor
+  ok   a relative path resolves against the cwd
+  ok   `..` is folded, not passed through
+  ok   a sized read starts at the cursor
+  ok   and advances it
+  ok   a read past the end is short
+  ok   a cursor write patches in place
+  ok   a write past the end zero-fills
+  ok   the gap really is zero
+  ok   an absent file reads as null, not empty
+  ok   an empty file that exists is not null
+
+loft-fs: all checks passed
+=== html_a_trap_is_reported_to_the_page
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn rec1059(n: integer) -> integer { if n <= 0 { return 0 } return rec1059(n - 1) + 1 }
+fn main() { print("depth={rec1059(8000)}\n") }
+--- file trap.mjs
+import fs from "node:fs";
+// The reporter the page ships, handed what an engine throws.
+globalThis.document = { getElementById: () => null };
+const page = fs.readFileSync(process.argv[2], "utf8");
+const at = page.indexOf("function loftReportTrap(e){");
+const report = new Function(`${page.slice(at, page.indexOf("\n}\n", at) + 3)} return loftReportTrap;`)();
+console.log("wired", page.includes(".catch(loftReportTrap)"));
+const deep = new RangeError("call stack exhausted");
+deep.stack = "at wasm://wasm/0168beca:wasm-function[1073]:0x56a035";
+report(deep);
+console.log("--");
+const other = new Error("something else entirely");
+other.stack = "at here";
+report(other);
+--- loft 0 --native-c --html <d>/p.html <d>/p.loft
+wrote p.html (%%)
+--- node 0 <d>/trap.mjs <d>/p.html
+wired true
+--
+
+[loft] call stack exhausted
+[loft] the stack ran out before loft's own frame cap could report it.
+[loft] That bound belongs to this wasm engine, not to loft — the same
+[loft] program halts with a loft diagnostic on --interpret and --native.
+at wasm://wasm/0168beca:wasm-function[1073]:0x56a035
+[loft] rebuild with `loft --html --names` to resolve the frame numbers above.
+
+[loft] something else entirely
+at here
+[loft] rebuild with `loft --html --names` to resolve the frame numbers above.
+=== a_browser_build_builds_no_host_native_library
+--- needs node clang wasm-ld wasm-opt
+--- file uses_random.loft
+use random;
+fn main() {
+  println("ok");
+}
+--- root 0 LOFT_NO_CACHE=1 --native-c --html <d>/uses_random.html --lib tests/fixtures/libs <d>/uses_random.loft
+wrote uses_random.html (%%)
+=== issue623_routeless_native_answers_one_diagnostic_on_a_page
+--- needs node clang wasm-ld wasm-opt
+--- file nobridge/loft.toml
+[package]
+name = "nobridge"
+version = "0.1.0"
+
+[library]
+entry = "src/nobridge.loft"
+--- file nobridge/src/nobridge.loft
+pub fn hash_b64(data: text) -> text;
+#native
+--- file called.loft
+use nobridge::*;
+fn main() {
+  h = hash_b64("abc");
+  println("h={h}");
+}
+--- loft 2 <d>/called.loft --lib <d>/nobridge --native --html <d>/called.html
+loft: the C backend does not carry this program yet: hash_b64: native hash_b64 (its library, nobridge, has only a Rust native part, which loft does not build — that release is deprecated; take a newer nobridge with a C part: loft install nobridge)
+--- or
+loft: no native library provides 1 #native function(s) of 'nobridge' (n_hash_b64), and a program that calls one does not start.  A library's native part is C: its `[c] shim` sources, bound by `#c` declarations.
+loft: this program calls `hash_b64` with no implementation — its library's native code did not load (see the note above, which says what to install or rebuild).  Refusing to start rather than stop partway through.
+--- file uncalled.loft
+use nobridge::*;
+fn main() {
+  println("no native call here");
+}
+--- loft 0 <d>/uncalled.loft --lib <d>/nobridge --native --html <d>/uncalled.html
+wrote uncalled.html (%%)
+--- file nobridge/src/nobridge.loft
+pub fn scalar_op(n: integer) -> integer;
+#native "loft_gl_key_pressed"
+--- file distinct.loft
+use nobridge::*;
+fn main() {
+  n = scalar_op(2);
+  println("n={n}");
+}
+--- loft 0 <d>/distinct.loft --lib <d>/nobridge --native --html <d>/distinct.html
+wrote distinct.html (%%)
+=== the_asyncify_save_region_is_outside_the_shadow_stack
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn main() {
+  v: vector<integer> = [];
+  for i in 0..64 { v += [i]; }
+  print("len {len(v)}\n");
+}
+--- file region.mjs
+import fs from "node:fs";
+// Where the page saves a suspended stack, against the top of the stack the module begins with.
+const bytes = fs.readFileSync(process.argv[2]);
+let p = 8;
+const uleb = () => { let v = 0, s = 0, b; do { b = bytes[p++]; v += (b & 127) * 2 ** s; s += 7; } while (b & 128); return v; };
+let top = 0;
+while (p < bytes.length) {
+  const id = bytes[p++], end = uleb() + p;
+  // (The first global is the stack pointer: a type, whether it changes, `i32.const` and the address.)
+  if (id === 6) { uleb(); p += 3; top = uleb(); }
+  p = end;
+}
+const module = new WebAssembly.Module(bytes);
+const none = {};
+for (const i of WebAssembly.Module.imports(module)) (none[i.module] ??= {})[i.name] = i.kind === "memory" ? new WebAssembly.Memory({ initial: 512, maximum: 65536, shared: true }) : () => 0;
+const own = new WebAssembly.Instance(module, none).exports;
+const at = own.loft_asyncify_data.value ?? own.loft_asyncify_data(), size = own.loft_asyncify_size.value ?? own.loft_asyncify_size();
+console.log("the stack begins", top > 0, "and the region is above it", at >= top, "holding", size > 1024, "not at 65536", at !== 65536);
+--- loft 0 --native-c --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+len 64
+exports: %%loft_start%%
+loft_start: OK
+--- node 0 <d>/region.mjs <d>/p.wasm
+the stack begins true and the region is above it true holding true not at 65536 true
+=== html_debug_is_refused
+--- file dbg.loft
+fn main() { println("hi"); }
+--- loft 2 --native --html <d>/dbg.html --debug <d>/dbg.loft
+loft: --html: a page has no debug channel; drop --debug, and debug the program with `loft debug <file>`
+--- or
+loft: --html: a page has no debug channel; drop --debug, and debug the program natively
+--- loft 2 --native --html <d>/dbg.html --debug=alice <d>/dbg.loft
+loft: --html: a page has no debug channel; drop --debug, and debug the program with `loft debug <file>`
+=== issue620_wasip2_clocks_are_real_not_zero
+--- needs node wasi
+--- file p.loft
+fn burn(seed: integer) -> integer {
+  h = seed + 1;
+  for _ in 0..2000000 { h = (h * 1103515245 + 12345) % 2147483647; }
+  h
+}
+fn main() {
+  t0 = ticks(); n0 = now();
+  guard = burn(1);
+  t1 = ticks();
+  println("ticks_moved={t1 - t0 > 0}");
+  println("now_is_epoch={n0 > 1600000000000}");
+  println("guard={guard}");
+}
+--- file run.mjs
+import fs from "node:fs";
+import { WASI } from "node:wasi";
+process.removeAllListeners("warning");
+const wasi = new WASI({ version: "preview1", args: ["p"], env: {}, preopens: {} });
+const { instance } = await WebAssembly.instantiate(fs.readFileSync(process.argv[2]), wasi.getImportObject());
+process.exitCode = wasi.start(instance);
+--- loft 0 --native-c --native-wasm <d>/p.wasm <d>/p.loft
+--- node 0 <d>/run.mjs <d>/p.wasm
+ticks_moved=true
+now_is_epoch=true
+guard=152472650
+=== wasip2_print_writes_stdout_p268
+--- needs node wasi
+--- file p.loft
+fn main() { print("p268_ok\n"); }
+--- file run.mjs
+import fs from "node:fs";
+import { WASI } from "node:wasi";
+process.removeAllListeners("warning");
+const wasi = new WASI({ version: "preview1", args: ["p"], env: {}, preopens: {} });
+const { instance } = await WebAssembly.instantiate(fs.readFileSync(process.argv[2]), wasi.getImportObject());
+process.exitCode = wasi.start(instance);
+--- loft 0 --native-c --native-wasm <d>/p.wasm <d>/p.loft
+--- node 0 <d>/run.mjs <d>/p.wasm
+p268_ok
+=== native_wasm_main_runs_without_main_stack_thread_521
+--- needs node wasi
+--- file p.loft
+fn main() { println("wasm521_ok") }
+--- file run.mjs
+import fs from "node:fs";
+import { WASI } from "node:wasi";
+process.removeAllListeners("warning");
+const wasi = new WASI({ version: "preview1", args: ["p"], env: {}, preopens: {} });
+const { instance } = await WebAssembly.instantiate(fs.readFileSync(process.argv[2]), wasi.getImportObject());
+process.exitCode = wasi.start(instance);
+--- loft 0 --native-c --native-wasm <d>/p.wasm <d>/p.loft
+--- node 0 <d>/run.mjs <d>/p.wasm
+wasm521_ok
+=== a_typed_read_on_wasm_takes_512_levels_and_refuses_513.wasi
+--- needs node wasi
+--- file p.loft
+
+struct Item { a: integer, next: Item?, sub: vector<Item> }
+enum Shape { Leaf { n: integer }, Group { n: integer, items: vector<Shape>, inner: Shape? } }
+struct Wide { f0: text, f1: integer, f2: float, f3: text, f4: integer, f5: float, f6: text, f7: integer, f8: float, f9: text, f10: integer, f11: float, f12: text, f13: integer, f14: float, f15: text, f16: integer, f17: float, f18: text, f19: integer, f20: float, f21: text, f22: integer, f23: float, f24: text, f25: integer, f26: float, f27: text, f28: integer, f29: float, f30: text, f31: integer, f32: float, f33: text, f34: integer, f35: float, f36: text, f37: integer, f38: float, f39: text, f40: integer, f41: float, f42: text, f43: integer, f44: float, f45: text, f46: integer, f47: float, f48: text, f49: integer, f50: float, f51: text, f52: integer, f53: float, f54: text, f55: integer, f56: float, f57: text, f58: integer, f59: float, f60: text, f61: integer, f62: float, f63: text, f64: integer, f65: float, f66: text, f67: integer, f68: float, f69: text, f70: integer, f71: float, f72: text, f73: integer, f74: float, f75: text, f76: integer, f77: float, f78: text, f79: integer, f80: float, f81: text, f82: integer, f83: float, f84: text, f85: integer, f86: float, f87: text, f88: integer, f89: float, f90: text, f91: integer, f92: float, f93: text, f94: integer, f95: float, f96: text, f97: integer, f98: float, f99: text, f100: integer, f101: float, f102: text, f103: integer, f104: float, f105: text, f106: integer, f107: float, f108: text, f109: integer, f110: float, f111: text, f112: integer, f113: float, f114: text, f115: integer, f116: float, f117: text, f118: integer, f119: float, f120: text, f121: integer, f122: float, f123: text, f124: integer, f125: float, f126: text, f127: integer, f128: float, f129: text, f130: integer, f131: float, f132: text, f133: integer, f134: float, f135: text, f136: integer, f137: float, f138: text, f139: integer, f140: float, f141: text, f142: integer, f143: float, f144: text, f145: integer, f146: float, f147: text, f148: integer, f149: float, f150: text, f151: integer, f152: float, f153: text, f154: integer, f155: float, f156: text, f157: integer, f158: float, f159: text, f160: integer, f161: float, f162: text, f163: integer, f164: float, f165: text, f166: integer, f167: float, f168: text, f169: integer, f170: float, f171: text, f172: integer, f173: float, f174: text, f175: integer, f176: float, f177: text, f178: integer, f179: float, f180: text, f181: integer, f182: float, f183: text, f184: integer, f185: float, f186: text, f187: integer, f188: float, f189: text, f190: integer, f191: float, f192: text, f193: integer, f194: float, f195: text, f196: integer, f197: float, f198: text, f199: integer,  next: Wide?, sub: vector<Wide> }
+struct Outer { a: integer, mid: Mid }
+struct Mid { b: text, inner: Inner }
+struct Inner { sub: vector<Outer> }
+
+fn times(t: text, n: integer) -> text { r = ""; for _ in 0..n { r += t; } r }
+
+fn list(n: integer) -> text { "{{\"x\":" + times("[", n - 1) + times("]", n - 1) + ",\"a\":7}}" }
+fn object(n: integer) -> text { "{{\"a\":7,\"next\":" + times("{{\"next\":", n - 2) + "{{}}" + times("}}", n - 1) }
+fn both(n: integer) -> text {
+  "{{\"a\":7,\"sub\":[" + times("{{\"sub\":[", n / 2 - 1) + (if n % 2 == 1 { "{{}}" } else { "" }) + times("]}}", n / 2)
+}
+fn variant(n: integer) -> text {
+  times("{{\"Group\":{{\"items\":[", n / 3) + (if n % 3 == 0 { "" } else { "{{\"Leaf\":{{\"n\":1}}}}" }) + times("]}}}}", n / 3)
+}
+fn wide(n: integer) -> text {
+  "{{\"f1\":7,\"sub\":[" + times("{{\"f0\":\"t\",\"sub\":[", n / 2 - 1) + (if n % 2 == 1 { "{{}}" } else { "" }) + times("]}}", n / 2)
+}
+// Records held inside one another, the list innermost: a level of each is a level of the document.
+fn inline(n: integer) -> text {
+  times("{{\"mid\":{{\"inner\":{{\"sub\":[", n / 4) + (if n % 4 == 1 { "{{}}" } else { "" }) + times("]}}}}}}", n / 4)
+}
+// A member the type has not, whose value is written with a type's name before each level.
+fn named(n: integer) -> text { "{{zz: " + times("Foo {{ q: ", n - 1) + "1" + times(" }}", n - 1) + ", a: 7}}" }
+// Variants written by name, whose value is read whole before it is placed.
+fn tagged(n: integer) -> text { times("Group {{ items: [", n / 2) + (if n % 2 == 1 { "Leaf {{ n: 1 }}" } else { "" }) + times("]}}", n / 2) }
+fn as_refused(got: text, broken: text, e: vector<text>) -> text {
+  if got == broken && len(e) == 1 && e[0]! == "nested more than 512 deep" { "as refused" } else { "{got} {e}" }
+}
+
+fn main() {
+  a = Item.parse(list(512));
+  println("list {a.a} {len(a#errors)}");
+  b = Item.parse(object(512));
+  println("object {b.a} {b.next == null} {len(b#errors)}");
+  c = Item.parse(both(512));
+  println("both {c.a} {len(c.sub)} {len(c#errors)}");
+  d = Shape.parse(variant(512));
+  println("variant {len(d#errors)}");
+  e = Wide.parse(wide(512));
+  es = len(e#errors);
+  f = e;
+  println("wide {e.f1} {len(e.sub)} {len("{f:j}") > 1000} {f == e} {es}");
+
+  g = Outer.parse(inline(512));
+  println("inline {len(g.mid.inner.sub)} {len(g#errors)}");
+  h = Item.parse(named(512));
+  println("named {h.a} {len(h#errors)}");
+  k = Shape.parse(tagged(512));
+  println("tagged {k is Group} {len(k#errors)}");
+
+  // What a document that is cut short answers.
+  bi = Item.parse("["); bs = Shape.parse("["); bw = Wide.parse("[");
+  broken = "{bi}";
+  a = Item.parse(list(513));
+  println("list {as_refused("{a}", broken, a#errors)}");
+  b = Item.parse(object(513));
+  println("object {as_refused("{b}", broken, b#errors)}");
+  c = Item.parse(both(513));
+  println("both {as_refused("{c}", broken, c#errors)}");
+  d = Shape.parse(variant(513));
+  println("variant {as_refused("{d}", "{bs}", d#errors)}");
+  e = Wide.parse(wide(513));
+  println("wide {as_refused("{e}", "{bw}", e#errors)}");
+  go = Outer.parse("[");
+  g = Outer.parse(inline(513));
+  println("inline {as_refused("{g}", "{go}", g#errors)}");
+  h = Item.parse(named(513));
+  println("named {as_refused("{h}", broken, h#errors)}");
+  k = Shape.parse(tagged(513));
+  println("tagged {as_refused("{k}", "{bs}", k#errors)}");
+}
+--- file run.mjs
+import fs from "node:fs";
+import { WASI } from "node:wasi";
+process.removeAllListeners("warning");
+const wasi = new WASI({ version: "preview1", args: ["p"], env: {}, preopens: {} });
+const { instance } = await WebAssembly.instantiate(fs.readFileSync(process.argv[2]), wasi.getImportObject());
+process.exitCode = wasi.start(instance);
+--- loft 0 --native-c --native-wasm <d>/p.wasm <d>/p.loft
+--- node 0 <d>/run.mjs <d>/p.wasm
+list 7 0
+object 7 false 0
+both 7 1 0
+variant 0
+wide 7 1 true true 0
+inline 1 0
+named 7 0
+tagged true 0
+list as refused
+object as refused
+both as refused
+variant as refused
+wide as refused
+inline as refused
+named as refused
+tagged as refused
+=== wasm_library_suite
+--- needs node clang wasm-ld wasm-opt
+--- root 0 LOFT_OFFLINE=1 --no-warnings --native-c --html <d>/p.html lib/audience_crystal/tests/01-editor-helpers.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+audience_crystal editor helpers: all passed
+exports: %%loft_start%%
+loft_start: OK
+=== wasm_library_suite.process
+--- needs node clang wasm-ld wasm-opt
+--- root 0 --native-c --html <d>/p.html lib/process/tests/command.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/wasm_repro.mjs <d>/p.wasm
+ok
+exports: %%loft_start%%
+loft_start: OK

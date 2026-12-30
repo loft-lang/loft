@@ -12,14 +12,13 @@ use el_ex_base;
 use el_ex_substitute;
 use el_types;
 use ir;
+use lang_construct::in_word;
 use lang_names;
 use lil_api_surface;
 use script;
 use syntax::*;
 
 // ── Lines and words ──
-
-pub fn in_word(c: character) -> boolean { c.is_alphanumeric() || c == '_' }
 
 pub struct Word { pub name: text, pub from: integer, pub upto: integer }
 

@@ -288,7 +288,9 @@ binding.md `(B-OutOfLine)`.
               bytes answer null.
   (L-Struct)  a struct record packs its fields by DESCENDING alignment; off(τ, fᵢ) is the packed
               position; size(τ) is the packed total rounded up to align(τ) (L-Align).  A field
-              access is H[r ⊕ off(τ, f)].
+              access is H[r ⊕ off(τ, f)].  A fn field that can hold a closure is ONE block of
+              8 bytes, its function's number and right after it its closure record's (L-Escape),
+              so no other field comes between the two.
   (L-Enum)    an enum is a 1-byte discriminant; a data-carrying variant (EnumValue) is a
               record whose first 8-byte word holds the tag at offset 0; its fields fill the
               rest of that word and then follow it, each at an offset its alignment divides

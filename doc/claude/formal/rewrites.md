@@ -8004,6 +8004,10 @@ native: 4 stores, 30 claims and 10 deletes → 3, 17 and 5, and −43 % time.  S
                  its VARIANT's: the wrapper taking the vector as one more parameter,
                  standing where its body called `f`.  An `if` arm that leaves the
                  function is not between: no later call is reached from it.
+                 Where `f` answers a store a native made, and not the buffer it is
+                 handed, no call of `f` is shared whose value a name or a `return`
+                 takes, on any path of its arms: the taker releases that store, and
+                 of a shared call it would be given the buffer.
 ```
 
 **In words.** Applies in: the IR phase, beside the projection clause, both backends; not where a
@@ -8020,7 +8024,8 @@ cannot change what the call would answer.  What it removes: a request that valid
 base64 payload (`pa_is_base64`) and then decoded it again to use (`pa_cbytes`) decoded every
 payload twice; native `request` 6.88 → 4.72 ms (−31 %), the hand-written form exactly.
 Trace `LOFT_TRACE_PURE_REUSE=1` (`…, shared`).  Site: `shared_call.rs`.  Guard
-`tests/scripts/a-call-two-wrappers-share-is-made-once.loft`, pin `tests/pure_reuse.rs`.
+`tests/scripts/a-call-two-wrappers-share-is-made-once.loft`, pin `tests/pure_reuse.rs`,
+and for an answer that is taken the cell `3539-an-answer-a-name-takes-is-not-shared.loft`.
 
 ### A loop counts a text's length once, until the text is written
 

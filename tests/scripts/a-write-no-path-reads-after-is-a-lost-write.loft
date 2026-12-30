@@ -18,6 +18,7 @@
 //   `lost-write` reports there, 5 here (bk_c cu_c rb_c vc_v vw_c), on both backends;
 //   `tests/dead_code_lint.rs` asserts the exact set.  CHANNEL: the warnings.  ARMED: nothing.
 //   HOLDS: exit 0 and every assertion on both trees and both backends.
+// @ARMED: LOFT_DENY_WARNINGS=1
 
 struct Q { x: integer }
 struct Tree { k: integer, q: Q, left: Tree?, right: Tree? }

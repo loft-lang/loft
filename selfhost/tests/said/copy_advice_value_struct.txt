@@ -1,0 +1,336 @@
+=== a_copied_field_is_not_advised_as_its_record_interpret
+
+struct M { ks: vector<integer>, vs: vector<integer> }
+struct H { v: vector<integer> }
+struct In { a: vector<integer> }
+struct O { inner: In, n: integer }
+fn app(dst: M, src: const M) {
+  dst.ks += src.ks;
+  dst.vs += src.vs;
+}
+fn hold(xs: vector<integer>) -> integer {
+  h = H { v: xs };
+  len(h.v) + len(xs)
+}
+fn main() {
+  a = M { ks: [1], vs: [2] };
+  b = M { ks: [3, 4], vs: [5] };
+  app(a, b);
+  o = M { ks: [6, 7, 8], vs: [] };
+  h = H { v: o.ks };
+  r = O { inner: In { a: [9] }, n: 2 };
+  xs: vector<In> = [In { a: [] }];
+  xs[0] = r.inner;
+  ks = [10, 11];
+  k = H { v: ks };
+  nk = len(ks);
+  print("{len(a.ks)} {len(a.vs)} {len(h.v)} {len(o.ks)} {len(xs[0].a)} {r.n} {len(k.v)} {nk} {hold([12, 13, 14])}\n");
+}
+--- run 0
+3 2 3 3 1 2 2 2 6
+Advice[avoidable-copy]: copy of vector<integer> — `ks` is used again at line 25, so it could not be moved at a_copied_field_is_not_advised_as_its_record_interpret.loft:24:0
+=== a_copied_field_is_not_advised_as_its_record_native
+
+struct M { ks: vector<integer>, vs: vector<integer> }
+struct H { v: vector<integer> }
+struct In { a: vector<integer> }
+struct O { inner: In, n: integer }
+fn app(dst: M, src: const M) {
+  dst.ks += src.ks;
+  dst.vs += src.vs;
+}
+fn hold(xs: vector<integer>) -> integer {
+  h = H { v: xs };
+  len(h.v) + len(xs)
+}
+fn main() {
+  a = M { ks: [1], vs: [2] };
+  b = M { ks: [3, 4], vs: [5] };
+  app(a, b);
+  o = M { ks: [6, 7, 8], vs: [] };
+  h = H { v: o.ks };
+  r = O { inner: In { a: [9] }, n: 2 };
+  xs: vector<In> = [In { a: [] }];
+  xs[0] = r.inner;
+  ks = [10, 11];
+  k = H { v: ks };
+  nk = len(ks);
+  print("{len(a.ks)} {len(a.vs)} {len(h.v)} {len(o.ks)} {len(xs[0].a)} {r.n} {len(k.v)} {nk} {hold([12, 13, 14])}\n");
+}
+--- native 0
+3 2 3 3 1 2 2 2 6
+Advice[avoidable-copy]: copy of vector<integer> — `ks` is used again at line 25, so it could not be moved at a_copied_field_is_not_advised_as_its_record_native.loft:24:0
+=== a_moved_droppable_is_not_advised_as_a_copy_interpret
+
+struct H { id: integer }
+operator drop(self: H) { print("D{self.id} "); }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, tag: integer }
+struct Holder { v: vector<integer> }
+fn a1() { a = mk(1); s = S { h: a, tag: a.id }; print("R{s.h.id} T{s.tag} "); }
+fn a9(c: boolean) { a = mk(9); if c { s = S { h: a, tag: 0 }; print("R{s.h.id} "); } else { print("A{a.id} "); } }
+fn a10(c: boolean) { a = mk(10); v: vector<H> = []; if c { s = S { h: a, tag: 0 }; print("S{s.h.id} "); } else { v += [a]; print("V{len(v)} "); } }
+fn use_it(s: vector<integer>) -> integer { len(s) }
+fn main() {
+  a1(); a9(true); a9(false); a10(true); a10(false);
+  src = [1, 2, 3]; h = Holder { v: src };
+  n = use_it(src);
+  println("| {n} {len(h.v)}");
+}
+--- run 0
+R1 T1 D1 R9 D9 A9 D9 S10 D10 V1 D10 | 3 3
+Advice[avoidable-copy]: copy of vector<integer> — `src` is used again at line 14, so it could not be moved at a_moved_droppable_is_not_advised_as_a_copy_interpret.loft:13:0
+=== a_moved_droppable_is_not_advised_as_a_copy_native
+
+struct H { id: integer }
+operator drop(self: H) { print("D{self.id} "); }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, tag: integer }
+struct Holder { v: vector<integer> }
+fn a1() { a = mk(1); s = S { h: a, tag: a.id }; print("R{s.h.id} T{s.tag} "); }
+fn a9(c: boolean) { a = mk(9); if c { s = S { h: a, tag: 0 }; print("R{s.h.id} "); } else { print("A{a.id} "); } }
+fn a10(c: boolean) { a = mk(10); v: vector<H> = []; if c { s = S { h: a, tag: 0 }; print("S{s.h.id} "); } else { v += [a]; print("V{len(v)} "); } }
+fn use_it(s: vector<integer>) -> integer { len(s) }
+fn main() {
+  a1(); a9(true); a9(false); a10(true); a10(false);
+  src = [1, 2, 3]; h = Holder { v: src };
+  n = use_it(src);
+  println("| {n} {len(h.v)}");
+}
+--- native 0
+R1 T1 D1 R9 D9 A9 D9 S10 D10 V1 D10 | 3 3
+Advice[avoidable-copy]: copy of vector<integer> — `src` is used again at line 14, so it could not be moved at a_moved_droppable_is_not_advised_as_a_copy_native.loft:13:0
+=== a_read_past_a_return_is_no_later_use_interpret
+
+struct Ex { code: integer, tag: text }
+fn mk(n: integer) -> Ex? { if n > 0 { Ex { code: n, tag: "t" } } else { null } }
+fn pick(n: integer, early: boolean) -> Ex {
+  r = mk(n);
+  if r == null { return Ex { code: 0, tag: "" }; }
+  c = r!;
+  if early {
+    return c;
+  }
+  Ex { code: c.code + 1, tag: c.tag }
+}
+fn pick_else(n: integer, early: boolean) -> Ex {
+  r = mk(n);
+  if r == null { return Ex { code: 0, tag: "" }; }
+  c = r!;
+  if early {
+    return c;
+  } else {
+    return Ex { code: c.code + 2, tag: c.tag };
+  }
+}
+fn pick_loop(n: integer) -> Ex {
+  r = mk(n);
+  if r == null { return Ex { code: 0, tag: "" }; }
+  c = r!;
+  s = 0;
+  for i in 0..4 {
+    if i == 2 { return c; }
+    s += c.code;
+  }
+  Ex { code: s, tag: c.tag }
+}
+fn pick_match(n: integer, k: integer) -> Ex {
+  r = mk(n);
+  if r == null { return Ex { code: 0, tag: "" }; }
+  c = r!;
+  match k {
+    0 => { return c; },
+    _ => { return Ex { code: c.code * 10, tag: c.tag }; }
+  }
+}
+fn copy_then_read(n: integer) -> integer {
+  r = mk(n);
+  if r == null { return 0; }
+  c = r!;
+  holder = [c];
+  t = c.code;
+  len(holder) + t
+}
+fn main() {
+  a = pick(3, true);
+  b = pick(3, false);
+  e1 = pick_else(3, true);
+  e2 = pick_else(3, false);
+  l = pick_loop(3);
+  m0 = pick_match(3, 0);
+  m1 = pick_match(3, 1);
+  print("{a.code} {b.code}{b.tag} {e1.code} {e2.code} {l.code} {m0.code} {m1.code}{m1.tag} {copy_then_read(5)}\n");
+}
+--- run 0
+3 4t 3 5 3 3 30t 6
+Advice[avoidable-copy]: copy of Ex — `c` is used again at line 48, so it could not be moved at a_read_past_a_return_is_no_later_use_interpret.loft:47:0
+=== a_read_past_a_return_is_no_later_use_native_c
+
+struct Ex { code: integer, tag: text }
+fn mk(n: integer) -> Ex? { if n > 0 { Ex { code: n, tag: "t" } } else { null } }
+fn pick(n: integer, early: boolean) -> Ex {
+  r = mk(n);
+  if r == null { return Ex { code: 0, tag: "" }; }
+  c = r!;
+  if early {
+    return c;
+  }
+  Ex { code: c.code + 1, tag: c.tag }
+}
+fn pick_else(n: integer, early: boolean) -> Ex {
+  r = mk(n);
+  if r == null { return Ex { code: 0, tag: "" }; }
+  c = r!;
+  if early {
+    return c;
+  } else {
+    return Ex { code: c.code + 2, tag: c.tag };
+  }
+}
+fn pick_loop(n: integer) -> Ex {
+  r = mk(n);
+  if r == null { return Ex { code: 0, tag: "" }; }
+  c = r!;
+  s = 0;
+  for i in 0..4 {
+    if i == 2 { return c; }
+    s += c.code;
+  }
+  Ex { code: s, tag: c.tag }
+}
+fn pick_match(n: integer, k: integer) -> Ex {
+  r = mk(n);
+  if r == null { return Ex { code: 0, tag: "" }; }
+  c = r!;
+  match k {
+    0 => { return c; },
+    _ => { return Ex { code: c.code * 10, tag: c.tag }; }
+  }
+}
+fn copy_then_read(n: integer) -> integer {
+  r = mk(n);
+  if r == null { return 0; }
+  c = r!;
+  holder = [c];
+  t = c.code;
+  len(holder) + t
+}
+fn main() {
+  a = pick(3, true);
+  b = pick(3, false);
+  e1 = pick_else(3, true);
+  e2 = pick_else(3, false);
+  l = pick_loop(3);
+  m0 = pick_match(3, 0);
+  m1 = pick_match(3, 1);
+  print("{a.code} {b.code}{b.tag} {e1.code} {e2.code} {l.code} {m0.code} {m1.code}{m1.tag} {copy_then_read(5)}\n");
+}
+--- run 0 --native-c
+3 4t 3 5 3 3 30t 6
+Advice[avoidable-copy]: copy of Ex — `c` is used again at line 48, so it could not be moved at a_read_past_a_return_is_no_later_use_native_c.loft:47:0
+=== a_second_loops_variable_is_advised_by_its_written_name_interpret
+
+struct R { id: integer, ws: vector<integer> }
+struct Q { id: integer, ks: vector<integer> }
+fn mk_r(n: integer) -> vector<R> { out: vector<R> = []; for i in 0..n { out += [R { id: i + 1, ws: [i] }]; } out }
+fn mk_q(n: integer) -> vector<Q> { out: vector<Q> = []; for i in 0..n { out += [Q { id: (i + 1) * 10, ks: [i, i] }]; } out }
+fn main() {
+  a: vector<R> = [];
+  for f in mk_r(2) { a += [f]; }
+  b: vector<R> = [];
+  s = 0;
+  for f in mk_r(3) { b += [f]; s += f.id; }
+  c: vector<Q> = [];
+  t = 0;
+  for f in mk_q(2) { c += [f]; t += f.id; }
+  print("{len(a)} {len(b)} {s} {len(c)} {t}\n");
+}
+--- run 0
+2 3 6 2 30
+Advice[avoidable-copy]: copy of R — `f` is used again at line 11, so it could not be moved at a_second_loops_variable_is_advised_by_its_written_name_interpret.loft:11:18|0
+Advice[avoidable-copy]: copy of Q — `f` is used again at line 14, so it could not be moved at a_second_loops_variable_is_advised_by_its_written_name_interpret.loft:14:18|0
+=== a_second_loops_variable_is_advised_by_its_written_name_native
+
+struct R { id: integer, ws: vector<integer> }
+struct Q { id: integer, ks: vector<integer> }
+fn mk_r(n: integer) -> vector<R> { out: vector<R> = []; for i in 0..n { out += [R { id: i + 1, ws: [i] }]; } out }
+fn mk_q(n: integer) -> vector<Q> { out: vector<Q> = []; for i in 0..n { out += [Q { id: (i + 1) * 10, ks: [i, i] }]; } out }
+fn main() {
+  a: vector<R> = [];
+  for f in mk_r(2) { a += [f]; }
+  b: vector<R> = [];
+  s = 0;
+  for f in mk_r(3) { b += [f]; s += f.id; }
+  c: vector<Q> = [];
+  t = 0;
+  for f in mk_q(2) { c += [f]; t += f.id; }
+  print("{len(a)} {len(b)} {s} {len(c)} {t}\n");
+}
+--- native 0
+2 3 6 2 30
+Advice[avoidable-copy]: copy of R — `f` is used again at line 11, so it could not be moved at a_second_loops_variable_is_advised_by_its_written_name_native.loft:11:18|0
+Advice[avoidable-copy]: copy of Q — `f` is used again at line 14, so it could not be moved at a_second_loops_variable_is_advised_by_its_written_name_native.loft:14:18|0
+=== inline_value_copies_are_not_advised_interpret
+
+value struct Stamp { ms: integer, tick: integer }
+value struct Wrapped { at: Stamp, id: integer }
+value struct Heapy { xs: vector<integer>, n: integer }
+struct Recorded { ms: integer }
+
+fn main() {
+  a = Stamp { ms: 1, tick: 10 };
+  v = [a];
+  print("{v[0].ms}{a.tick}");
+
+  s = Stamp { ms: 7, tick: 70 };
+  w = Wrapped { at: s, id: 3 };
+  print("{w.at.ms}{s.tick}");
+
+  n = Wrapped { at: s, id: 4 };
+  ns = [n];
+  print("{ns[0].at.tick}{n.id}");
+
+  h = Heapy { xs: [1, 2], n: 1 };
+  hv = [h];
+  hn = h.n;
+  print("{len(hv[0].xs)}{hn}");
+
+  r = Recorded { ms: 1 };
+  rv = [r];
+  print("{rv[0].ms}{r.ms}\n");
+}
+--- run 0
+1107707042111
+Advice[avoidable-copy]: copy of Heapy — `h` is used again at line 22, so it could not be moved at inline_value_copies_are_not_advised_interpret.loft:21:0
+=== inline_value_copies_are_not_advised_native
+
+value struct Stamp { ms: integer, tick: integer }
+value struct Wrapped { at: Stamp, id: integer }
+value struct Heapy { xs: vector<integer>, n: integer }
+struct Recorded { ms: integer }
+
+fn main() {
+  a = Stamp { ms: 1, tick: 10 };
+  v = [a];
+  print("{v[0].ms}{a.tick}");
+
+  s = Stamp { ms: 7, tick: 70 };
+  w = Wrapped { at: s, id: 3 };
+  print("{w.at.ms}{s.tick}");
+
+  n = Wrapped { at: s, id: 4 };
+  ns = [n];
+  print("{ns[0].at.tick}{n.id}");
+
+  h = Heapy { xs: [1, 2], n: 1 };
+  hv = [h];
+  hn = h.n;
+  print("{len(hv[0].xs)}{hn}");
+
+  r = Recorded { ms: 1 };
+  rv = [r];
+  print("{rv[0].ms}{r.ms}\n");
+}
+--- native 0
+1107707042111
+Advice[avoidable-copy]: copy of Heapy — `h` is used again at line 22, so it could not be moved at inline_value_copies_are_not_advised_native.loft:21:0

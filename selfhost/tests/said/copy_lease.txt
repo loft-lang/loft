@@ -1,0 +1,847 @@
+=== a_copy_of_a_leasing_type_runs_its_hook_and_drops_twice
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn keep(p: H) { x = p; println("R{x.id}"); }
+fn main() { a = mk(1); keep(a); println("back {a.id}"); }
+--- both 0
+C1
+R101
+D101
+back 1
+D1
+=== a_copy_of_a_leasing_type_runs_its_hook_and_drops_twice.2
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn main() { s = S { h: mk(1), n: 0 }; t = S { h: s.h, n: 1 }; println("R{t.h.id} {s.h.id}"); }
+--- both 0
+C1
+R101 1
+D101
+D1
+Warning[double-move]: a member of `s` is copied into a container here, and `s` still owns that member and releases it when `s` goes — each owner releases what it owns, so this value is released TWICE at a_copy_of_a_leasing_type_runs_its_hook_and_drops_twice.2.loft:6:52
+=== a_copy_of_a_leasing_type_runs_its_hook_and_drops_twice.3
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn main() { s = S { h: mk(1), n: 0 }; v: vector<H> = []; v += [s.h]; println("R{v[0].id} {s.h.id}"); }
+--- both 0
+C1
+R101 1
+D101
+D1
+Warning[double-move]: a member of `s` is copied into a container here, and `s` still owns that member and releases it when `s` goes — each owner releases what it owns, so this value is released TWICE at a_copy_of_a_leasing_type_runs_its_hook_and_drops_twice.3.loft:6:66
+=== a_copy_of_a_leasing_type_runs_its_hook_and_drops_twice.4
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn pick(p: H?) { x = p ?? mk(9); println("R{x.id}"); }
+fn main() { a = mk(1); pick(a); println("back {a.id}"); }
+--- both 0
+C1
+R101
+D101
+back 1
+D1
+=== a_copy_of_a_leasing_type_runs_its_hook_and_drops_twice.5
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn cp(p: S) { s2 = p; println("R{s2.h.id}"); }
+fn main() { s = S { h: mk(1), n: 0 }; cp(s); println("back {s.h.id}"); }
+--- both 0
+C1
+R101
+D101
+back 1
+D1
+=== a_copy_of_a_leasing_type_runs_its_hook_and_drops_twice.6
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+enum W { WH { h: H }, WNone }
+fn cp(p: W) { w2 = p; match w2 { WH { h } => println("R{h.id}"), WNone => {} } }
+fn main() { w = WH { h: mk(1) }; cp(w); println("back"); }
+--- both 0
+C1
+R101
+D101
+back
+D1
+=== a_copy_of_a_leasing_type_runs_its_hook_and_drops_twice.7
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct S2 { h: H, n: integer }
+operator drop(self: S2) { println("DS{self.n}"); }
+operator copy(self: S2) { println("CS{self.n}"); self.n += 100; }
+fn cp(p: S2) { x = p; println("R{x.n} {x.h.id}"); }
+fn main() { s = S2 { h: mk(1), n: 5 }; cp(s); println("back"); }
+--- both 0
+CS5
+C1
+R105 101
+DS105
+D101
+back
+DS5
+D1
+=== a_copy_that_cannot_lease_stays_refused
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct K { id: integer }
+operator drop(self: K) { println("DK{self.id}"); }
+struct S3 { h: H, k: K }
+fn cp(p: S3) { x = p; println("R{x.h.id}"); }
+fn main() { s = S3 { h: mk(1), k: K { id: 7 } }; cp(s); println("back"); }
+--- both 3
+Error[copy-of-droppable]: cannot copy `p` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner at a_copy_that_cannot_lease_stays_refused.loft:9:0|20
+=== a_copy_the_lowering_would_view_is_materialised_and_leases
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn tup(p: H) { t = (p, 1); println("R{t.0.id}"); }
+fn main() { a = mk(1); tup(a); println("back {a.id}"); s = S { h: mk(2), n: 0 }; u = (s.h, 5); println("R{u.0.id} {s.h.id}"); }
+--- both 0
+C1
+R101
+D101
+back 1
+C2
+R102 2
+D102
+D2
+D1
+=== a_copy_the_lowering_would_view_is_materialised_and_leases.2
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn same(p: H) -> H { return p; }
+fn tail(p: H) -> H { p }
+fn inner(s: S) -> H { return s.h; }
+fn own() -> H { a = mk(9); a }
+fn main() { a = mk(1); b = same(a); println("R{b.id} {a.id}"); c = tail(a); println("R{c.id}"); s = S { h: mk(2), n: 0 }; d = inner(s); println("R{d.id} {s.h.id}"); e = own(); println("R{e.id}"); }
+--- both 0
+C1
+R101 1
+C1
+R101
+C2
+R102 2
+R9
+D9
+D102
+D2
+D101
+D101
+D1
+=== a_copy_the_lowering_would_view_is_materialised_and_leases.3
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn pick(p: H?) -> H { return p ?? mk(9); }
+fn main() { a = mk(1); b = pick(a); println("R{b.id} {a.id}"); c = pick(null); println("R{c.id}"); }
+--- both 0
+C1
+R101 1
+R9
+D9
+D101
+D1
+=== a_copy_the_lowering_would_view_is_materialised_and_leases.4
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn cp(p: vector<H>) { u = p; u += [mk(3)]; println("R{len(u)} {u[0].id} {u[1].id} {u[2].id}"); }
+fn main() { w: vector<H> = [mk(1), mk(2)]; cp(w); println("back {w[0].id}"); }
+--- both 0
+C1
+C2
+R3 101 102 3
+D101
+D102
+D3
+back 1
+D1
+D2
+=== a_copy_the_lowering_would_view_is_materialised_and_leases.5
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn cat(p: vector<H>) { v: vector<H> = [mk(7)]; v += p; println("R{len(v)} {v[0].id} {v[1].id} {v[2].id}"); }
+fn main() { w: vector<H> = [mk(1), mk(2)]; cat(w); println("back {w[0].id}"); }
+--- both 0
+C1
+C2
+R3 7 101 102
+D7
+D101
+D102
+back 1
+D1
+D2
+=== a_copy_the_lowering_would_view_is_materialised_and_leases.6
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn cp(p: vector<H>) { u = p; println("R{len(u)} {u[0].id}"); }
+fn main() { w: vector<H> = [mk(1), mk(2)]; cp(w); println("back {w[0].id}"); }
+--- both 0
+R2 1
+back 1
+D1
+D2
+=== a_copy_under_a_branch_or_a_loop_leases_per_path_and_drops_at_its_block
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn b(p: H, c: boolean) { if c { x = p; println("R{x.id}"); } println("Rafter{p.id}"); }
+fn main() { a = mk(1); b(a, true); println("back {a.id}"); }
+--- both 0
+C1
+R101
+D101
+Rafter1
+back 1
+D1
+=== a_copy_under_a_branch_or_a_loop_leases_per_path_and_drops_at_its_block.2
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn b(p: H, c: boolean) { if c { x = p; println("R{x.id}"); } println("Rafter{p.id}"); }
+fn main() { a = mk(1); b(a, false); println("back {a.id}"); }
+--- both 0
+Rafter1
+back 1
+D1
+=== a_copy_under_a_branch_or_a_loop_leases_per_path_and_drops_at_its_block.3
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn l(p: H) { for i in 0..2 { x = p; println("R{x.id}"); } }
+fn main() { a = mk(1); l(a); println("back {a.id}"); }
+--- both 0
+C1
+R101
+D101
+C1
+R101
+D101
+back 1
+D1
+Warning[never-read]: Variable i is never read at a_copy_under_a_branch_or_a_loop_leases_per_path_and_drops_at_its_block.3.loft:6:29
+=== a_member_copied_out_leases_and_its_owner_keeps_its_release
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn mk_s(i: integer) -> S { S { h: mk(i), n: 0 } }
+fn main() { r = mk_s(1).h; println("R{r.id}"); println("R{mk_s(2).h.id}"); }
+--- both 0
+C1
+D1
+R101
+R2
+D2
+D101
+=== a_member_copied_out_leases_and_its_owner_keeps_its_release.2
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn mk_s(i: integer) -> S { S { h: mk(i), n: 0 } }
+fn take(h: H) -> integer { h.id }
+fn main() { println("R{take(mk_s(1).h)}"); }
+--- both 0
+R1
+D1
+=== a_member_copied_out_leases_and_its_owner_keeps_its_release.3
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn f() -> H { s = S { h: mk(1), n: 0 }; return s.h; }
+fn main() { r = f(); println("R{r.id}"); }
+--- both 0
+C1
+D1
+R101
+D101
+=== an_elided_copy_reads_its_own_value_when_the_callers_store_is_written
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct SI { v: vector<integer>, n: integer }
+struct O { inn: SI }
+fn grow(s: SI) { s.v[0] = 9; }
+fn f(s: SI, t: SI) { u = s.v; t.v[0] = 9; println("R{u[0]} {s.v[0]}"); }
+fn main() { s = SI { v: [1, 2], n: 0 }; f(s, s); println("back {s.v[0]}"); }
+--- both 0
+R1 9
+back 9
+=== an_elided_copy_reads_its_own_value_when_the_callers_store_is_written.2
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct SI { v: vector<integer>, n: integer }
+struct O { inn: SI }
+fn grow(s: SI) { s.v[0] = 9; }
+fn f(s: SI, t: SI) { u = s.v; grow(t); println("R{u[0]} {s.v[0]}"); }
+fn main() { s = SI { v: [1, 2], n: 0 }; f(s, s); println("back {s.v[0]}"); }
+--- both 0
+R1 9
+back 9
+=== an_elided_copy_reads_its_own_value_when_the_callers_store_is_written.3
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct SI { v: vector<integer>, n: integer }
+struct O { inn: SI }
+fn grow(s: SI) { s.v[0] = 9; }
+fn f(p: vector<integer>, q: vector<integer>) { u = p; q[0] = 9; println("R{u[0]} {p[0]}"); }
+fn main() { w: vector<integer> = [1, 2]; f(w, w); println("back {w[0]}"); }
+--- both 0
+R1 9
+back 9
+=== an_elided_copy_reads_its_own_value_when_the_callers_store_is_written.4
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct SI { v: vector<integer>, n: integer }
+struct O { inn: SI }
+fn grow(s: SI) { s.v[0] = 9; }
+fn f(s: SI, t: O) { u = s.v; w = &t.inn; w.v[0] = 9; println("R{u[0]} {s.v[0]}"); }
+fn main() { o = O { inn: SI { v: [1, 2], n: 0 } }; f(o.inn, o); println("back {o.inn.v[0]}"); }
+--- both 0
+R1 9
+back 9
+=== an_elided_copy_reads_its_own_value_when_the_callers_store_is_written.5
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct SI { v: vector<integer>, n: integer }
+struct O { inn: SI }
+fn grow(s: SI) { s.v[0] = 9; }
+fn f(s: SI, t: O) { u = s.v; w = &t.inn; grow(w); println("R{u[0]} {s.v[0]}"); }
+fn main() { o = O { inn: SI { v: [1, 2], n: 0 } }; f(o.inn, o); println("back {o.inn.v[0]}"); }
+--- both 0
+R1 9
+back 9
+=== an_elided_copy_reads_its_own_value_when_the_callers_store_is_written.6
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct SI { v: vector<integer>, n: integer }
+struct O { inn: SI }
+fn grow(s: SI) { s.v[0] = 9; }
+fn f(s: SI) { u = s.v; m = fn() { s.v[0] = 9; }; m(); println("R{u[0]} {s.v[0]}"); }
+fn main() { s = SI { v: [1, 2], n: 0 }; f(s); println("back {s.v[0]}"); }
+--- both 0
+R1 9
+back 9
+=== an_elided_copy_reads_its_own_value_when_the_callers_store_is_written.7
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct SI { v: vector<integer>, n: integer }
+struct O { inn: SI }
+fn grow(s: SI) { s.v[0] = 9; }
+fn apply(cb: fn()) { cb(); }
+fn f(s: SI) { u = s.v; apply(fn() { s.v[0] = 9; }); println("R{u[0]} {s.v[0]}"); }
+fn main() { s = SI { v: [1, 2], n: 0 }; f(s); println("back {s.v[0]}"); }
+--- both 0
+R1 9
+back 9
+=== an_elided_copy_reads_its_own_value_when_the_callers_store_is_written.8
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct SI { v: vector<integer>, n: integer }
+struct O { inn: SI }
+fn grow(s: SI) { s.v[0] = 9; }
+fn f(s: SI, cb: fn()) { u = s.v; cb(); println("R{u[0]} {s.v[0]}"); }
+fn main() { s = SI { v: [1, 2], n: 0 }; f(s, fn() { s.v[0] = 9; }); println("back {s.v[0]}"); }
+--- both 0
+R1 9
+back 9
+=== an_elided_copy_reads_its_own_value_when_the_callers_store_is_written.9
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct SI { v: vector<integer>, n: integer }
+struct O { inn: SI }
+fn grow(s: SI) { s.v[0] = 9; }
+fn g(s: SI) -> iterator<integer> { u = s.v; yield 0; yield u[0]; }
+fn main() { s = SI { v: [1, 2], n: 0 }; out = ""; for x in g(s) { s.v[0] = 9; out += "-{x}"; } println("R{out}"); }
+--- both 0
+R-0-1
+Warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it at an_elided_copy_reads_its_own_value_when_the_callers_store_is_written.9.loft:10:51
+=== an_elided_copy_reads_its_own_value_when_the_callers_store_is_written.10
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct SI { v: vector<integer>, n: integer }
+struct O { inn: SI }
+fn grow(s: SI) { s.v[0] = 9; }
+fn cp(p: vector<H>) { u = p; println("R{len(u)} {u[0].id}"); }
+fn main() { w: vector<H> = [mk(1), mk(2)]; cp(w); println("back {w[0].id}"); }
+--- both 0
+R2 1
+back 1
+D1
+D2
+=== an_elided_copy_reads_its_own_value_when_the_callers_store_is_written.11
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct SI { v: vector<integer>, n: integer }
+struct O { inn: SI }
+fn grow(s: SI) { s.v[0] = 9; }
+fn cp(p: vector<H>, n: integer) { u = p; n += 1; println("R{len(u)} {u[0].id} {n}"); }
+fn main() { w: vector<H> = [mk(1), mk(2)]; cp(w, 3); println("back {w[0].id}"); }
+--- both 0
+R2 1 4
+back 1
+D1
+D2
+=== an_elided_copy_reads_its_own_value_when_the_callers_store_is_written.12
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct SI { v: vector<integer>, n: integer }
+struct O { inn: SI }
+fn grow(s: SI) { s.v[0] = 9; }
+struct SV { v: vector<H>, n: integer }
+fn ids(s: SV) -> vector<integer> { u = s.v; out: vector<integer> = []; for i in 0..len(u) { out += [u[i].id]; } out }
+fn main() { w = SV { v: [mk(1), mk(2)], n: 0 }; r = ids(w); println("R{r} back {w.v[0].id}"); }
+--- both 0
+R[1,2] back 1
+D1
+D2
+=== an_elided_copy_reads_its_own_value_when_the_callers_store_is_written.13
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct SI { v: vector<integer>, n: integer }
+struct O { inn: SI }
+fn grow(s: SI) { s.v[0] = 9; }
+fn key(p: vector<H>) -> text { s = "k"; u = p; s = s + "{u[0].id},{u[1].id}"; s }
+fn main() { w: vector<H> = [mk(1), mk(2)]; println("R{key(w)} back {w[0].id}"); }
+--- both 0
+Rk1,2 back 1
+D1
+D2
+=== an_enum_or_lambda_return_leases_like_a_record
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+enum EL { EL1 { h: H }, EL0 }
+fn rd(e: EL) -> integer { match e { EL1 { h } => h.id, EL0 => 0 } }
+fn e(p: EL) -> EL { return p; }
+fn main() { a = EL1 { h: mk(1) }; b = e(a); println("R{rd(b)} {rd(a)}"); }
+--- both 0
+C1
+R101 1
+D101
+D1
+=== an_enum_or_lambda_return_leases_like_a_record.2
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+enum EL { EL1 { h: H }, EL0 }
+fn rd(e: EL) -> integer { match e { EL1 { h } => h.id, EL0 => 0 } }
+fn e(p: EL) -> EL { p }
+fn main() { a = EL1 { h: mk(2) }; b = e(a); println("R{rd(b)} {rd(a)}"); }
+--- both 0
+C2
+R102 2
+D102
+D2
+=== an_enum_or_lambda_return_leases_like_a_record.3
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+enum EL { EL1 { h: H }, EL0 }
+fn rd(e: EL) -> integer { match e { EL1 { h } => h.id, EL0 => 0 } }
+struct SW { e: EL }
+fn e(s: SW) -> EL { return s.e; }
+fn main() { s = SW { e: EL1 { h: mk(3) } }; b = e(s); println("R{rd(b)} {rd(s.e)}"); }
+--- both 0
+C3
+R103 3
+D103
+D3
+=== an_enum_or_lambda_return_leases_like_a_record.4
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+enum EL { EL1 { h: H }, EL0 }
+fn rd(e: EL) -> integer { match e { EL1 { h } => h.id, EL0 => 0 } }
+fn e(p: EL, c: boolean) -> EL { if c { p } else { EL1 { h: mk(9) } } }
+fn main() { a = EL1 { h: mk(4) }; b = e(a, true); println("R{rd(b)}"); c = e(a, false); println("R{rd(c)}"); }
+--- both 0
+C4
+R104
+R9
+D9
+D104
+D4
+=== an_enum_or_lambda_return_leases_like_a_record.5
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+enum EL { EL1 { h: H }, EL0 }
+fn rd(e: EL) -> integer { match e { EL1 { h } => h.id, EL0 => 0 } }
+fn e(p: EL) -> EL { return p; }
+fn main() { a: EL = EL0; b = e(a); println("R{rd(b)}"); }
+--- both 0
+R0
+=== an_enum_or_lambda_return_leases_like_a_record.6
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+enum EL { EL1 { h: H }, EL0 }
+fn rd(e: EL) -> integer { match e { EL1 { h } => h.id, EL0 => 0 } }
+fn main() { c = mk(1); f = fn() -> H { c }; a = f(); println("R{a.id}"); b = f(); println("R{b.id}"); }
+--- both 0
+C1
+R101
+C1
+R101
+D101
+D101
+D1
+=== an_enum_or_lambda_return_leases_like_a_record.7
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+enum EL { EL1 { h: H }, EL0 }
+fn rd(e: EL) -> integer { match e { EL1 { h } => h.id, EL0 => 0 } }
+fn main() { c = mk(1); f = fn() -> H { x = c; x }; a = f(); println("R{a.id}"); }
+--- both 0
+C1
+R101
+D101
+D1
+=== an_enum_or_lambda_return_leases_like_a_record.8
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+enum EL { EL1 { h: H }, EL0 }
+fn rd(e: EL) -> integer { match e { EL1 { h } => h.id, EL0 => 0 } }
+fn main() { c = EL1 { h: mk(2) }; f = fn() -> EL { x = c; x }; a = f(); println("R{rd(a)}"); }
+--- both 0
+C2
+R102
+D102
+D2
+=== an_enum_or_lambda_return_leases_like_a_record.9
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+enum EL { EL1 { h: H }, EL0 }
+fn rd(e: EL) -> integer { match e { EL1 { h } => h.id, EL0 => 0 } }
+fn main() { f = fn() -> H { x = mk(7); x }; a = f(); println("R{a.id}"); }
+--- both 0
+R7
+D7
+=== an_enum_or_lambda_return_leases_like_a_record.10
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+enum EL { EL1 { h: H }, EL0 }
+fn rd(e: EL) -> integer { match e { EL1 { h } => h.id, EL0 => 0 } }
+fn g(c: H) -> H { x = c; x }
+fn main() { a = mk(1); b = g(a); println("R{b.id} {a.id}"); }
+--- both 0
+C1
+R101 1
+D101
+D1
+=== an_owned_collection_placed_in_a_field_releases_once
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct T { v: vector<H> }
+struct O { inn: T }
+enum E { E1 { v: vector<H> }, E0 }
+fn main() { u: vector<H> = [mk(1)]; u[0].id = 7; t = T { v: u }; println("R{len(t.v)}"); }
+--- both 0
+R1
+D7
+=== an_owned_collection_placed_in_a_field_releases_once.2
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct T { v: vector<H> }
+struct O { inn: T }
+enum E { E1 { v: vector<H> }, E0 }
+fn main() { u: vector<H> = [mk(1)]; u[0].id = 7; o = O { inn: T { v: u } }; println("R{len(o.inn.v)}"); }
+--- both 0
+R1
+D7
+=== an_owned_collection_placed_in_a_field_releases_once.3
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct T { v: vector<H> }
+struct O { inn: T }
+enum E { E1 { v: vector<H> }, E0 }
+fn main() { u: vector<H> = [mk(1)]; u[0].id = 7; e = E1 { v: u }; println("R{e is E1}"); }
+--- both 0
+Rtrue
+D7
+=== an_owned_collection_placed_in_a_field_releases_once.4
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct T { v: vector<H> }
+struct O { inn: T }
+enum E { E1 { v: vector<H> }, E0 }
+fn main() { o = T { v: [mk(2)] }; u: vector<H> = [mk(1)]; u[0].id = 7; o.v += u; println("R{len(o.v)}"); }
+--- both 0
+R2
+D2
+D7
+=== an_owned_collection_placed_in_a_field_releases_once.5
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct T { v: vector<H> }
+struct O { inn: T }
+enum E { E1 { v: vector<H> }, E0 }
+fn b(c: boolean) { u: vector<H> = [mk(1)]; u[0].id = 7; if c { t = T { v: u }; println("R{len(t.v)}"); } println("Rafter"); }
+fn main() { b(true); b(false); }
+--- both 0
+R1
+D7
+Rafter
+Rafter
+D7
+=== an_owned_collection_placed_in_a_field_releases_once.6
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct T { v: vector<H> }
+struct O { inn: T }
+enum E { E1 { v: vector<H> }, E0 }
+fn f(p: vector<H>) { u = p; u += [mk(3)]; t = T { v: u }; println("R{len(t.v)} {t.v[0].id}"); }
+fn main() { w: vector<H> = [mk(1), mk(2)]; f(w); println("back"); }
+--- both 0
+C1
+C2
+R3 101
+D101
+D102
+D3
+back
+D1
+D2
+=== an_owned_collection_placed_in_a_field_releases_once.7
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct T { v: vector<H> }
+struct O { inn: T }
+enum E { E1 { v: vector<H> }, E0 }
+fn main() { o = T { v: [] }; u: vector<H> = [mk(1)]; u[0].id = 7; o.v = u; println("R{len(o.v)}"); }
+--- both 0
+R1
+D7
+=== an_owned_collection_placed_in_a_field_releases_once.8
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct T { v: vector<H> }
+struct O { inn: T }
+enum E { E1 { v: vector<H> }, E0 }
+fn main() { u: vector<H> = [mk(1)]; u[0].id = 7; t = (u, 1); println("R{len(t.0)}"); }
+--- both 0
+R1
+D7
+=== an_owned_collection_placed_in_a_field_releases_once.9
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+struct T { v: vector<H> }
+struct O { inn: T }
+enum E { E1 { v: vector<H> }, E0 }
+fn main() { u: vector<H> = [mk(1)]; u += [mk(2)]; t = T { v: u }; println("R{len(t.v)}"); }
+--- both 0
+R2
+D1
+D2
+=== what_is_not_a_copy_runs_no_hook
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn main() { s = S { h: mk(1), n: 0 }; x = s.h; println("R{x.id}"); }
+--- both 0
+R1
+D1
+=== what_is_not_a_copy_runs_no_hook.2
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn main() { a = mk(1); b = a; println("R{b.id}"); }
+--- both 0
+R1
+D1
+=== what_is_not_a_copy_runs_no_hook.3
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn view(t: (H, integer)) { x = t.0; println("R{x.id} {t.1}"); }
+fn main() { a = (mk(1), 5); view(a); println("back {a.0.id}"); }
+--- both 0
+R1 5
+back 1
+D1
+=== what_is_not_a_copy_runs_no_hook.4
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn show(p: H) { println("R{p.id}"); }
+fn main() { a = mk(1); show(a); println("back {a.id}"); }
+--- both 0
+R1
+back 1
+D1
+=== what_is_not_a_copy_runs_no_hook.5
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn main() { a = mk(1); a = mk(2); println("R{a.id}"); }
+--- both 0
+D1
+R2
+D2
+=== what_is_not_a_copy_runs_no_hook.6
+struct H { id: integer }
+operator drop(self: H) { println("D{self.id}"); }
+operator copy(self: H) { println("C{self.id}"); self.id += 100; }
+fn mk(i: integer) -> H { H { id: i } }
+struct S { h: H, n: integer }
+fn main() { s = S { h: mk(1), n: 0 }; v: vector<H> = []; v += [s.h]; for i in 2..5 { v += [mk(i * 10)]; } println("R{v[0].id} {len(v)}"); }
+--- both 0
+C1
+R101 4
+D101
+D20
+D30
+D40
+D1
+Warning[double-move]: a member of `s` is copied into a container here, and `s` still owns that member and releases it when `s` goes — each owner releases what it owns, so this value is released TWICE at what_is_not_a_copy_runs_no_hook.6.loft:6:66

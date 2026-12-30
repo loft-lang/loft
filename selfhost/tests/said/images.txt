@@ -1,0 +1,92 @@
+# What one run writes into a store image and another reads out of it.
+#
+# `=== <program>` names a file of `tests/scripts/`.  Its first line is the run that writes, interpreted.  Every
+# other one is run interpreted and compiled, over that image.  A line is `<mode>: <text> | <text> ...`: each text
+# is in what the run prints, `!<text>` is not, `~<text>` is on its error output.  `<program>/<mode>` runs another
+# program over the image.
+
+=== store_persist_smoke.loft
+fresh: fresh keys=7,13,42 | !FAIL
+reload: reload keys=7,13,42 | reload lookup h[13]=1300
+
+=== store_persist_sorted.loft
+fresh: fresh keys=7,13,42
+reload: reload keys=7,13,42 | reload lookup s[13]=1300
+
+=== 134-trie-paged-layout.loft
+fresh: fresh len=72 | fresh kerk=kerk,kerkdijk,kerkhof,kerklaan,kerkpad,kerkplein,kerksloot,kerkstraat,kerkweg | fresh lookup=3 | fresh absent=null | ~laid out 1 tree(s) for paging
+reload: reload len=72 | reload kerk=kerk,kerkdijk,kerkhof,kerklaan,kerkpad,kerkplein,kerksloot,kerkstraat,kerkweg | reload lookup=3 | reload absent=null
+
+=== store_load_smoke.loft
+write: write keys=7,13,42
+load: load keys=7,13,42 | load lookup h[13]=1300
+loadkey: loadkey keys=13 | loadkey lookup h[13]=1300 | loadkey len=1 | loadkey verify=true
+loadkeys: loadkeys got=2 | h7=700 h42=4200 h13=null | loadkeys len=2
+loadwalked: walked keys=7,13,42 | walked lookup h[13]=1300 | walked verify=true
+
+=== store_load_text.loft
+write: write ok
+loadkey: text loadkey=true | text name13=thirteen-longer-string-spanning | text name7=ABSENT | text len=1 | text verify=true
+
+=== store_load_vec.loft
+write: write ok
+loadkey: vec loadkey=true | vec tags_len=3 | vec tags=10,20,30 | vec len=1 | vec verify=true
+
+=== store_load_nested.loft
+write: write ok
+loadkey: nest loadkey=true | nest sub.a=42 | nest sub.b=deep-nested-string | nest len=1 | nest verify=true
+
+=== store_load_vecstruct.loft
+write: write ok
+loadkey: vs loadkey=true | vs items_len=3 | vs e0=10,ten | vs e2=30,thirty | vs len=1 | vs verify=true
+
+=== store_load_vectext_refuse.loft
+write: write ok
+loadkey: vt loadkey=false | vt len=0 | vt verify=true
+
+=== store_load_textkey.loft
+write: write ok
+loadkey: tk loadkey=true | tk berlin=3700000 | tk amsterdam=-1 | tk len=1 | tk verify=true
+
+=== store_load_range.loft
+write: write ok
+range: rng loaded=3 | rng keys=13,20,42 | rng name20=twenty | rng g7=absent | rng len=3 | rng verify=true
+
+=== store_load_prefix.loft
+write: write ok
+one: one ok=true | one hits=5 | one len=1 | one miss=false | one miss_len=0
+prefix: pre loaded=4 | pre keys=kerk,kerklaan,kerkstraat,kerkweg | pre hits=9 | pre absent=true | pre verify=true
+cap: cap loaded=2 | cap keys=kerk,kerklaan | cap none=0 | cap past=0 | cap all=6
+bind: bind ok=true | bind hits=3 | bind quiet=true | bind faults=0 | bind absent=true | still_quiet=true
+
+=== store_load_layout_gate.loft
+write: write ok
+load: gate ok=true | gate name=forty-two | gate len=1
+store_load_layout_gate_changed.loft/load: changed ok=false | changed len=0
+whole: gate whole ok=true | gate whole len=2 | gate whole name=forty-two
+store_load_layout_gate_changed.loft/whole: changed whole ok=true | changed whole len=2 | changed whole tile=42/forty-two/7
+store_load_layout_gate_refused.loft/whole: refused whole ok=false | refused whole len=0
+
+=== store_handoff_residency.loft
+write: write ok
+readimage: readimage load=true | h short=zeta-42 len=7 | h long=300 match=true | h built=R-0#1#2#3#4# | h utf8=héllo-π len=7 | h words=3 w0=kappa w1=lambda-9 w2=mu | h nums=4 n3=44 | h narrow b=217 w=-31000 | h absent=null | !h ABSENT
+
+=== store_load_field_refusal.loft
+write: write ok
+loadkey: field loadkey=true len=1 n=7717 verify=true | !refusing
+
+=== store_load_field_refusal.loft
+write_sorted: write ok
+loadrange_sorted: sorted loadrange=0 len=0 | ~refusing | ~not an absent key | ~SWrap | ~annotated local
+
+=== 129-lazy-bind.loft
+write: seeded=3
+read: unbound_miss=true unbound_len=0 | bound=true | fetched=true name=grace resident=1 | same=true after_hit=1 | second=alan resident2=2 | absent=true resident3=2 | verify=true | err_after_absent=[] | gone_bound=true | gone_faults=1 | mixed_ok=true mixed_still_faulted=true | cleared=true after_clear=0 | clear_again=false | ev_filled=grace ev_len=1 | ev_emptied=0 | ev_held=grace | ev_refaulted=alan ev_len2=1 | stable=grace,alan stable_faults=0 | gone_null=true gone_err_empty=false
+
+=== 802-lazy-refusal-visible.loft
+write: seeded=2,1,1,1,1,2
+read: idx_bound=false | idx_null=true idx_speaks=true | idx_faults=1 | idx_names_kind=true | idx_names_cure=true | spatial_bound=true | spatial_v=1020 | spatial_quiet=true | spatial_faults=0 | spatial_absent=true | spatial_still_quiet=true | sorted_bound=false | sorted_speaks=true | trie_bound=true | trie_hits=3 | trie_quiet=true trie_faults=0 | trie_absent=true trie_still_quiet=true | foreign_bound=true | foreign_null=true foreign_speaks=true | foreign_faults=1 | big_bound=true | big_null=true big_speaks=true | hash_hit=4200 hash_quiet=true | hash_absent=true hash_still_quiet=true | hash_faults=0 | ur_null=true ur_speaks=true | ur_specific=true | direct_refused=false | clean_hit=4200 clean_quiet=true | cleared=true after_clear=true
+
+=== 129-lazy-graph.loft
+write: seeded companies=3 persons=4
+read: start p=0 c=0 | hop1 ada@Acme p=1 c=1 | hop2 grace@Acme p=2 c=1 | identity=true | hop3 alan@Globex p=3 c=2 | touched=5 | sound=true,true

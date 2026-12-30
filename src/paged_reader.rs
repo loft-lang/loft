@@ -1120,12 +1120,50 @@ pub fn find_hash_entry<P: PageProvider>(
     key: &[crate::keys::Content],
     keys: &[crate::keys::Key],
 ) -> (u32, u32) {
-    let claim = reader.u32_at(root_rec, root_pos);
-    let Some(room) = reader.record_extent(claim) else {
+    let Some(t) = image_table(reader, root_rec, root_pos) else {
         return (0, 0);
     };
+    let mut index = crate::hash::home_bucket(crate::keys::key_hash(key, t.seed), t.elms);
+    let mut slot = t.slot(reader, index);
+    for _ in 0..t.elms {
+        if slot == 0 {
+            return (0, 0);
+        }
+        let (rec, pos) = t.place(reader, index, slot);
+        if rec != 0 && key_compare_reader(reader, key, rec, pos, keys) == std::cmp::Ordering::Equal
+        {
+            return (rec, pos);
+        }
+        index = (index + 1) % t.elms;
+        slot = t.slot(reader, index);
+    }
+    (0, 0)
+}
+
+/// A hash of the image, as its table says it is laid out.
+struct ImageTable {
+    claim: u32,
+    /// The bytes of a bucket and of an entry.
+    sb: u32,
+    stride: u32,
+    elms: u32,
+    places: u32,
+    narrow: bool,
+    inline: bool,
+    dense: bool,
+    seed: u64,
+}
+
+/// The table at `(root_rec, root_pos)`, or `None` when the image does not hold one whole.
+fn image_table<P: PageProvider>(
+    reader: &mut PagedReader<P>,
+    root_rec: u32,
+    root_pos: u32,
+) -> Option<ImageTable> {
+    let claim = reader.u32_at(root_rec, root_pos);
+    let room = reader.record_extent(claim)?;
     if room < crate::hash::RESERVED_WORDS {
-        return (0, 0);
+        return None;
     }
     // `(Col-Tag)` — the table's slot width is in its header.
     let flags = reader.u32_at(claim, crate::hash::STRIDE_FLD);
@@ -1137,9 +1175,6 @@ pub fn find_hash_entry<P: PageProvider>(
         crate::hash::SLOT_BYTES
     };
     let stride = crate::hash::stride_of(flags);
-    // `(Col-Inline)` — an inline table's entry is in the table record: entry number `slot` of
-    // a dense one (`(S-Inline)`), at its bucket in one written before (no `DENSE`), read as
-    // it was written.
     let inline = flags & crate::hash::INLINE != 0;
     let dense = flags & crate::hash::DENSE != 0;
     let elms = if inline {
@@ -1159,42 +1194,54 @@ pub fn find_hash_entry<P: PageProvider>(
             + u64::from(places) * u64::from(stride)
             > u64::from(room) * 8
     {
-        return (0, 0);
+        return None;
     }
     let seed = reader.i64_at(claim, crate::hash::SEED_FLD) as u64;
-    let hash_val = crate::keys::key_hash(key, seed);
-    let mut index = crate::hash::home_bucket(hash_val, elms);
-    let mut slot = crate::hash::bucket_seq(
-        reader.u32_at(claim, crate::hash::BUCKET0 + index * sb),
+    Some(ImageTable {
+        claim,
+        sb,
+        stride,
+        elms,
+        places,
         narrow,
-    );
-    for _ in 0..elms {
-        if slot == 0 {
-            return (0, 0);
-        }
-        let (rec, pos) = if !inline {
-            entry_at(reader, claim, slot, stride)
-        } else if slot == crate::hash::TOMB || (dense && slot > places) {
+        inline,
+        dense,
+        seed,
+    })
+}
+
+impl ImageTable {
+    /// What bucket `index` holds, 0 for an empty one.
+    fn slot<P: PageProvider>(&self, reader: &mut PagedReader<P>, index: u32) -> u32 {
+        let word = reader.u32_at(self.claim, crate::hash::BUCKET0 + index * self.sb);
+        crate::hash::bucket_seq(word, self.narrow)
+    }
+
+    /// Where the entry that bucket `index` names as `slot` lies, `(0, 0)` for none.
+    ///
+    /// `(Col-Inline)` — an inline table's entry is in the table record: entry number `slot` of
+    /// a dense one (`(S-Inline)`), at its bucket in one written before (no `DENSE`), read as
+    /// it was written.
+    fn place<P: PageProvider>(
+        &self,
+        reader: &mut PagedReader<P>,
+        index: u32,
+        slot: u32,
+    ) -> (u32, u32) {
+        let first = || crate::hash::ent0(self.elms, self.sb);
+        if !self.inline {
+            entry_at(reader, self.claim, slot, self.stride)
+        } else if slot == crate::hash::TOMB || (self.dense && slot > self.places) {
             (0, 0)
-        } else if dense {
+        } else if self.dense {
             (
-                claim,
-                crate::hash::inline_pos(crate::hash::ent0(elms, sb), slot, stride),
+                self.claim,
+                crate::hash::inline_pos(first(), slot, self.stride),
             )
         } else {
-            (claim, crate::hash::ent0(elms, sb) + index * stride)
-        };
-        if rec != 0 && key_compare_reader(reader, key, rec, pos, keys) == std::cmp::Ordering::Equal
-        {
-            return (rec, pos);
+            (self.claim, first() + index * self.stride)
         }
-        index = (index + 1) % elms;
-        slot = crate::hash::bucket_seq(
-            reader.u32_at(claim, crate::hash::BUCKET0 + index * sb),
-            narrow,
-        );
     }
-    (0, 0)
 }
 
 /// Decode one bucket slot of the paged image — the read-only twin of `hash.rs`'s
@@ -1224,55 +1271,64 @@ fn entry_at<P: PageProvider>(
     if chunk == 0 { (0, 0) } else { (chunk, off) }
 }
 
-/// loft#782 — the byte address of each key's FIRST bucket slot, without a read per key.
+/// Fetch ahead what the lookups of `key_sets` in a hash will read (loft#782, loft#3478).
 ///
-/// The hash walk looks sequential and mostly is not: `claim`, `elms` and the `seed` are
-/// properties of the TABLE, identical for every key, so once they are known each key's slot
-/// is `key_hash(key, seed) % elms` — arithmetic. The whole set of first probes is therefore
-/// knowable up front and can be fetched in one round trip instead of N.
+/// A lookup finds its pages one after another, and over a link each is a round trip.  They do not
+/// wait for one another across keys: the bucket of each follows from its digest, the entry's place
+/// from the bucket, and a text key's record from the entry.  So each of the three is one batch.
 ///
-/// Empty when the table is absent or malformed; the caller then simply walks as before. A
-/// probe that collides still costs its own read — this warms the first slot, which is the
-/// one every lookup takes.
-pub fn hash_bucket_addrs<P: PageProvider>(
+/// The first candidate of a key is enough: a probe that goes on reads the next bucket, most often on
+/// the same page.  Warming only fills the page table with pages the walk asks for, so it cannot make
+/// a load wrong.
+pub fn warm_hash_keys<P: PageProvider>(
     reader: &mut PagedReader<P>,
     root_rec: u32,
     root_pos: u32,
     key_sets: &[Vec<crate::keys::Content>],
-) -> Vec<(u64, usize)> {
-    let claim = reader.u32_at(root_rec, root_pos);
-    if claim == 0 {
-        return Vec::new();
+    keys: &[crate::keys::Key],
+) {
+    if key_sets.len() < 2 {
+        return;
     }
-    let room = reader.record_words(claim);
-    if room < crate::hash::RESERVED_WORDS {
-        return Vec::new();
-    }
-    let flags = reader.u32_at(claim, crate::hash::STRIDE_FLD);
-    let sb = if flags & crate::hash::TAGGED != 0 && flags & crate::hash::NARROW == 0 {
-        8
-    } else {
-        crate::hash::SLOT_BYTES
+    let Some(t) = image_table(reader, root_rec, root_pos).filter(|t| t.elms > 0) else {
+        return;
     };
-    let elms = if flags & crate::hash::INLINE != 0 {
-        crate::hash::inline_count_of(flags)
-    } else {
-        crate::hash::slots_in(room - crate::hash::RESERVED_WORDS, sb)
-    };
-    if elms == 0 {
-        return Vec::new();
-    }
-    let seed = reader.i64_at(claim, crate::hash::SEED_FLD) as u64;
-    key_sets
+    let homes: Vec<u32> = key_sets
         .iter()
-        .map(|k| {
-            let index = crate::hash::home_bucket(crate::keys::key_hash(k, seed), elms);
-            (
-                u64::from(claim) * 8 + u64::from(crate::hash::BUCKET0 + index * sb),
-                sb as usize,
-            )
+        .map(|k| crate::hash::home_bucket(crate::keys::key_hash(k, t.seed), t.elms))
+        .collect();
+    let buckets: Vec<(u64, usize)> = homes
+        .iter()
+        .map(|&i| {
+            let at = u64::from(t.claim) * 8 + u64::from(crate::hash::BUCKET0 + i * t.sb);
+            (at, t.sb as usize)
         })
-        .collect()
+        .collect();
+    reader.warm(&buckets);
+    let mut entries: Vec<(u64, usize)> = Vec::new();
+    for index in homes {
+        let slot = t.slot(reader, index);
+        if slot == 0 {
+            continue;
+        }
+        let (rec, pos) = t.place(reader, index, slot);
+        if rec != 0 {
+            let at = u64::from(rec) * 8 + u64::from(pos);
+            entries.push((at, t.stride.max(8) as usize));
+        }
+    }
+    reader.warm(&entries);
+    if let Some(key) = keys.first().filter(|k| k.type_nr.abs() == 6) {
+        let mut texts: Vec<(u64, usize)> = Vec::new();
+        for (at, _) in entries {
+            let b = reader.resolve(at + u64::from(key.position), 4);
+            let rec = u32::from_ne_bytes([b[0], b[1], b[2], b[3]]);
+            if rec != 0 {
+                texts.push((u64::from(rec) * 8, 8));
+            }
+        }
+        reader.warm(&texts);
+    }
 }
 
 /// Read the string at string-record `rec` over the paged reader (fld 4 = length,

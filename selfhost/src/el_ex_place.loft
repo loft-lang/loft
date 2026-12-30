@@ -4,6 +4,7 @@
 // Expression elaboration, part: assignments to places (fields, elements, keyed slots), declarations
 // and record field defaults.
 // A compound write through a name that stands for a place is part of references `&T` (`@F21`).
+use el_binder_refusal;
 use el_fn_sources;
 use el_ex_base::*;
 use ir;
@@ -519,8 +520,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   if !e.first_pass && op != "=" && e.p.nodes[target] is SIndex {
     match el_ir::unspan(p.code) {
       NdCall { def_nr: gd, args: ga } => {
+        // (An element that is a list itself, `def(e, 1).vv[0] += w`, the same: read as field 0 of the
+        // element.  `field_append` holds the place of a list written out.)
+        appends_whole = op == "+=" && el::def(e, gd).name == "OpGetField" && el_ir::unspan(ga[1]!) == ir::NdInt { n: 0 } && el_types::base(p.tp) is TyVector && !(e.p.nodes[rhs] is SVecLit);
         // (So where the accessor writes — a block index with a side effect, loft#2581.)
-        if starts_with(el::def(e, gd).name, "OpGet") && (len(ga) == 2 || len(ga) == 3 && scope_nested_refs::is_narrow_get_op(el::def(e, gd).name)) && calls(e, el_ir::unspan(ga[0]!), "OpGetVector") && (el_ex_into::any_user_call(e, [el_ir::unspan(ga[0]!)]) || addressing_has_effects(e, el_ir::unspan(ga[0]!))) {
+        if starts_with(el::def(e, gd).name, "OpGet") && (len(ga) == 2 || len(ga) == 3 && (scope_nested_refs::is_narrow_get_op(el::def(e, gd).name) || appends_whole)) && calls(e, el_ir::unspan(ga[0]!), "OpGetVector") && (el_ex_into::any_user_call(e, [el_ir::unspan(ga[0]!)]) || addressing_has_effects(e, el_ir::unspan(ga[0]!))) {
           // (Typed as the vector itself — `parent_tp.base()` — its element's own `?` kept.)
           f2vt = match el_ir::unspan(ga[0]!) { NdCall { args: f2a } => el_types::base(place_type(e, vars, f2a[0] ?? ir::NdNull)), _ => ir::TyVoid };
           f2in = match f2vt { TyVector { inner: f2i } => el_types::without_deps(f2i), _ => el_types::without_deps(el_types::base(p.tp)) };
@@ -1018,7 +1022,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   // (An element at an index nothing proves reads as `τ?`; a literal is still written into it
   // field by field, a record there or a fault.)
   // (So is an embedded struct field of such an element, `os[k].f = It { … }`.)
-  if !peeled_bang && op == "=" && match e.p.nodes[rhs] { SStructLit { base: sb } => sb == null, _ => false } && !el_ex_link::is_place_return_call(e, vars, el_ir::unspan(p.code)) && (!(p.tp is TyOptional) || element_rooted(e, el_ir::unspan(p.code))) && !grouped_vector_elem(e, vars, el_ir::unspan(p.code)) && struct_ref(e, el_types::base(p.tp)) >= 0 {
+  // (A template's field has its offset from the instance: its literal is built apart, as a value.)
+  // (…and so is a record with a function in it: the write releases the closure that was there, `@FR-L-CapOwn`.)
+  if !peeled_bang && !is_tvfield && op == "=" && match e.p.nodes[rhs] { SStructLit { base: sb } => sb == null, _ => false } && !el_ex_link::is_place_return_call(e, vars, el_ir::unspan(p.code)) && (!(p.tp is TyOptional) || element_rooted(e, el_ir::unspan(p.code))) && !grouped_vector_elem(e, vars, el_ir::unspan(p.code)) && struct_ref(e, el_types::base(p.tp)) >= 0 && !holds_functions(e, struct_ref(e, el_types::base(p.tp))) {
     return literal_into_place(e, vars, el_ir::unspan(p.code), struct_ref(e, el_types::base(p.tp)), rhs);
   }
   // `assign_var_nr`'s text arm: `o.s += t` appends to a `_field_N` local and writes it back.
@@ -1262,6 +1268,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       p1wr = el::cl(e, "OpCopyRecord", [ir::NdNull, p1pl, ir::NdInt { n: 0 }]);
     }
     return ex(p1wr ?? ir::NdNull, ir::TyVoid);
+  }
+  // An element of a type variable takes what its bound's operator composed as `v[i] = x` does.
+  if op != "=" && el_ex_substitute::generic_holder(e, el_types::base(pt)) >= 0 && (calls(e, el_ir::unspan(p.code), "OpGetVector") || calls(e, el_ir::unspan(p.code), "OpVectorRef")) {
+    return record_place_write(e, vars, el_ir::unspan(p.code), el_types::base(pt), x);
   }
   // A compound step into an integer slot is written as the slot's type, its composed value
   // guarded by the slot's range (`guard_compound_range`) rather than refused as a narrowing: a
@@ -1586,7 +1596,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
           _ = el_convert::nstore_unwrap_report(e, pin, el_types::base(pt), "the assignment target", e.at, past: vars.past, cure_for: pcure);
         },
         // (A `reference<T>` field names a record or none: taking the name away is no lost value.)
-        TyNull => if !el_types::is_pointer(pt) { _ = el_convert::nstore_null_report(e, el_types::base(pt), "the assignment target", e.at); },
+        TyNull => if !el_types::is_pointer(pt) && !el_ex_null::names_a_record(e, p.code) { _ = el_convert::nstore_null_report(e, el_types::base(pt), "the assignment target", e.at); },
         _ => {}
       }
     }
@@ -1809,7 +1819,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   ex(w!, ir::TyVoid)
 }
 
-fn check_compound_result(e: el::El, bin: text, place_tp: ir::TypeT, rhs_tp: ir::TypeT, composed: ir::TypeT) -> boolean {
+pub fn check_compound_result(e: el::El, bin: text, place_tp: ir::TypeT, rhs_tp: ir::TypeT, composed: ir::TypeT) -> boolean {
   pl = match el_types::base(place_tp) { TyRefVar { inner } => inner, _ => place_tp };
   cb = el_types::base(composed);
   pb = el_types::base(pl);
@@ -3578,6 +3588,10 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   opt_elem = match vt { TyOptional { inner: oi } => match oi { TyVector { inner: oe } => oe, _ => ir::TyVoid }, _ => ir::TyVoid };
   if !(opt_elem is TyVoid) && !vars.vec_links.contains(v) && !vars.amp_vectors.contains(v) && bin == "+" && e.p.nodes[rhs] is SVecLit && !vars.vars[v].argument {
     el_vars::drop_use(vars, v);
+    // (An append of nothing leaves the local absent.)
+    if match e.p.nodes[rhs] { SVecLit { items: ois } => len(ois) == 0, _ => false } {
+      return ex(ir::NdInsert { items: [] }, ir::TyVoid);
+    }
     if e.first_pass {
       return el_ex_literal::vector_append(e, vars, v, rhs);
     }
@@ -3861,7 +3875,8 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // link).
   amp_place = vars.amp_places.contains(v) && !(vt is TyRefVar);
   into_place = compound_writes_place(e, vars, v, el_types::base(lk));
-  if (struct_ref(e, el_types::base(lk)) >= 0 || el_convert::struct_enum(el_types::base(lk))) && (el_ex_operator::operator_member(e, el_ex_operator::arith_form(bin), el_types::base(lk), x.tp) >= 0 || el_ex_base::programs_own_type(e, vt) >= 0) {
+  // (A value of a type variable composes through its bound, `T: Addable`, as `v + x` does.)
+  if el_ex_substitute::generic_holder(e, el_types::base(lk)) >= 0 || (struct_ref(e, el_types::base(lk)) >= 0 || el_convert::struct_enum(el_types::base(lk))) && (el_ex_operator::operator_member(e, el_ex_operator::arith_form(bin), el_types::base(lk), x.tp) >= 0 || el_ex_base::programs_own_type(e, vt) >= 0) {
     el_vars::drop_use(vars, v);
     // (Not on the first pass beside a struct-literal operand, as at a record place.)
     if e.first_pass && e.p.nodes[rhs] is SStructLit {
@@ -4145,7 +4160,7 @@ pub fn amp_declaration(e: el::El, vars: el_vars::Vars, name: text, tn: integer, 
   if !vars.annotated.contains(v) {
     vars.annotated += [v];
   }
-  _ = el_ex_assign::refuse_bind_of_binder(e, vars, rhs);
+  _ = el_binder_refusal::refuse_bind_of_binder(e, vars, rhs);
   x = el_ex_link::amp_decl_rhs(e, vars, v, declared!, rhs);
   if e.first_pass {
     el_head_cells::note_amp_bind_pass1(e, vars, v, rhs, x.code, x.tp);
@@ -4457,7 +4472,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
     }
   }
   // (A keyed local is filed record by record from a vector of its own: `comprehension_filed`.)
-  if e.p.nodes[rhs!] is SComprehension && keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) && !(declared! is TyOptional) {
+  if e.p.nodes[rhs!] is SComprehension && keyed_kind(el_types::base(declared!)) && !(el_types::base(declared!) is TyVector) {
     return el_ex_loop::comprehension_filed(e, vars, rhs!, declared!, [el_ir::v_set(v, ir::NdNull)], ir::NdVar { n: v });
   }
   // A `vector<T>?` is built in place as its base is.
@@ -4928,4 +4943,9 @@ fn compound_root(e: el::El, vars: el_vars::Vars, n: integer) -> integer {
     SParen { e: pe } => if pe == null { -1 } else { compound_root(e, vars, pe!) },
     _ => -1
   }
+}
+
+// Does record `d` have a field that is a function value?
+fn holds_functions(e: el::El, d: integer) -> boolean {
+  len([for a in el::def(e, d).attributes if !a.hidden && el_types::base(a.typedef[0] ?? ir::TyVoid) is TyFunction { 1 }]) > 0
 }

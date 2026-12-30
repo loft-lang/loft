@@ -517,7 +517,10 @@ fn program_laid_out_sources(data: &Data) -> std::collections::HashMap<u16, Strin
     let mut relaid: Vec<u32> = Vec::new();
     for s in 0..data.definitions() {
         let def = data.def(s);
-        if def.def_type() != crate::data::DefType::Struct {
+        if !matches!(
+            def.def_type(),
+            crate::data::DefType::Struct | crate::data::DefType::EnumValue
+        ) {
             continue;
         }
         let foreign = def.attributes().iter().any(|a| {

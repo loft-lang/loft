@@ -1,0 +1,229 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F134 — a local that is given a call's answer takes the answer's store and gives up its own, where it would have been
+// emptied and filled by a copy (@FR-H-SwapRebind, @FR-R-Rebind).  The answer is the same either way, so the exchanges
+// are counted: the running program tells each (`LOFT_TRACE_STORE_SWAP`), interpreted and built.
+// CHANNEL: the number of exchanges beside what the program writes, stores strictly checked.
+// WITNESS: `reference`, a record a link lies in, exchanges nothing, nor does a rebind within a walk.
+// FALSIFIED: with `loft_swap_in` of `src/c/loft_rt.h` answering 0 every built program exchanges nothing, and with
+// `LOFT_NO_STORE_SWAP` set neither does one the loft written in Rust interprets.
+// HOLDS: the compiler is a loft program too when it is the loft written in loft, and tells its own exchanges under the
+// same name; there the interpreted program is asked by `LOFT_CRT_TRACE_STORE_SWAP`.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use process;
+use said;
+use forms;
+
+// How many exchanges a run told of, and what it wrote.
+struct Run { swaps: integer, out: text }
+
+fn run(words: const vector<text>, says: boolean = true) -> Run {
+  c: process::Command = "x";
+  c.argv = ["env", "LOFT_NO_CACHE=1", "LOFT_STRICT_STORES=1"];
+  c.argv += words;
+  c.refused = "";
+  r = c.run(timeout: 240000);
+  assert(r.code == 0, "{words}: {r.code}\n{r.stderr}");
+  assert(!r.stderr.contains("[strict-store]"), "{words}: {r.stderr}");
+  Run { swaps: if says { forms::count(r.stderr, "[swap-in]") } else { 0 }, out: r.stdout.trim() }
+}
+
+// The name under which the loft beside this one tells the exchanges of a program it interprets.
+fn told_as(dir: text) -> text {
+  _ = file("{dir}/none.loft").write("fn main() {{ println(\"0\"); }}");
+  if run(["LOFT_TRACE_STORE_SWAP=1", said::beside(), "--interpret", "{dir}/none.loft"]).swaps > 0 { "LOFT_CRT_TRACE_STORE_SWAP=1" } else { "LOFT_TRACE_STORE_SWAP=1" }
+}
+
+fn folder(name: text) -> text {
+  d = "{temp_dir() ?? "."}/loft_exchange_{name}_{ticks()}";
+  _ = mkdir_all(d);
+  d
+}
+
+fn interpreted(dir: text, name: text, program: text, with: const vector<text>) -> Run {
+  path = "{dir}/{name}.loft";
+  _ = file(path).write(program);
+  run([told_as(dir)] + with + [said::beside(), "--interpret", path])
+}
+
+// The program built, and then run by itself: what the compiler does is not among what is told.
+fn built(dir: text, name: text, program: text, with: const vector<text>) -> Run {
+  own = "{dir}/{name}";
+  _ = mkdir_all(own);
+  _ = file("{own}/p.loft").write(program);
+  _ = run(with + [said::beside(), "build", "{own}/p.loft"], says: false);
+  made = "";
+  for f in file("{own}/.loft/cache").files() { if f.path.contains("/native-c-") && !f.path.ends_with(".key") { made = f.path; } }
+  assert(made != "", "{name}: nothing was built in {own}/.loft/cache");
+  run(["LOFT_TRACE_STORE_SWAP=1"] + with + [made])
+}
+
+fn both(name: text, program: text, with: const vector<text>, swaps: integer, out: text) {
+  dir = folder(name);
+  i = interpreted(dir, name, program, with);
+  assert(i.out == out && i.swaps == swaps, "{name} {with} interpreted: {i.swaps} exchanges, not {swaps}\n{i.out}");
+  b = built(dir, name, program, with);
+  assert(b.out == out && b.swaps == swaps, "{name} {with} built: {b.swaps} exchanges, not {swaps}\n{b.out}");
+  said::clear_dir(dir);
+}
+
+// (The copying variant of a callee is switched off, or it copies into the local's store and nothing is left to exchange.)
+const APART = "LOFT_NO_COPY_BRACKET=1";
+
+fn keyed(kind: text) -> text {
+  `
+struct Item {{ k: integer, name: text }}
+struct Inv {{ title: text, stock: COLL<Item[k]> }}
+fn load(n: integer) -> Inv {{
+  r = Inv {{ title: "inv{{n}}", stock: [] }};
+  for i in 0..n {{ r.stock += [Item {{ k: i * 10, name: "i{{i}}" }}]; }}
+  r
+}}
+fn pick(a: Inv, b: Inv, i: integer) -> Inv {{ if i % 2 == 1 {{ a }} else {{ b }} }}
+fn main() {{
+  p = load(2);
+  q = load(3);
+  x = load(1);
+  total = 0;
+  for r in 0..6 {{
+    x = pick(p, q, r);
+    total += if x.stock[10] {{ x.stock[10].k }} else {{ -1 }};
+    total += if x.stock[999] {{ 1 }} else {{ 5 }};
+    for it in x.stock {{ total += len(it.name); }}
+    x.stock += [Item {{ k: 77, name: "new" }}];
+    total += if x.stock[77] {{ x.stock[77].k }} else {{ -1 }};
+    x.stock[0] = null;
+    total += (if x.stock[0] {{ 1 }} else {{ 3 }}) + len(x.stock);
+  }}
+  println("{{total}} {{len(p.stock)}} {{len(q.stock)}} {{x.title}}");
+}}
+`.replace("COLL", kind)
+}
+
+fn test_a_record_with_a_keyed_collection_moves_whole() {
+  for kind in ["hash", "sorted", "index"] { both(kind, keyed(kind), [APART], 6, "615 2 3 inv2"); }
+}
+
+fn test_a_record_with_children_moves_whole() {
+  both("children", `
+struct Node {{ key: integer, name: text, left: Node?, right: Node? }}
+struct Holder {{ title: text, root: Node }}
+fn grow(n: integer) -> Holder {{
+  h = Holder {{ title: "h{{n}}", root: Node {{ key: n, name: "r{{n}}" }} }};
+  h.root.left = Node {{ key: n * 10, name: "L" }};
+  h.root.right = Node {{ key: n * 100, name: "RR" }};
+  h
+}}
+fn pick(a: Holder, b: Holder, i: integer) -> Holder {{ if i % 2 == 1 {{ a }} else {{ b }} }}
+fn main() {{
+  p = grow(1);
+  q = grow(2);
+  x = grow(3);
+  total = 0;
+  for r in 0..6 {{
+    x = pick(p, q, r);
+    total += x.root.key + x.root.left.key + x.root.right.key + len(x.root.right.name);
+    x.root.left = Node {{ key: 7, name: "seven" }};
+    total += x.root.left.key + len(x.root.left.name);
+  }}
+  println("{{total}} {{p.root.left.key}} {{q.root.left.key}} {{x.title}}");
+}}
+`, [APART], 6, "1083 10 20 h1");
+}
+
+fn test_a_record_a_link_lies_in_is_copied() {
+  both("reference", `
+struct Item {{ k: integer, name: text }}
+struct Holder {{ title: text, items: vector<Item>, fav: reference<Item>? }}
+fn mk(n: integer) -> Holder {{
+  h = Holder {{ title: "h{{n}}", items: [Item {{ k: n, name: "a" }}, Item {{ k: n + 1, name: "bb" }}] }};
+  h.fav = h.items[1];
+  h
+}}
+fn pick(a: Holder, b: Holder, i: integer) -> Holder {{ if i % 2 == 1 {{ a }} else {{ b }} }}
+fn main() {{
+  p = mk(1);
+  q = mk(5);
+  x = mk(9);
+  total = 0;
+  for r in 0..6 {{
+    x = pick(p, q, r);
+    total += x.fav.k + len(x.fav.name) + len(x.items);
+  }}
+  println("{{total}} {{p.fav.k}} {{q.fav.k}} {{x.title}}");
+}}
+`, [APART], 0, "48 2 6 h1");
+}
+
+fn test_a_returned_local_takes_its_calls_answer() {
+  both("returned", `
+struct P {{ pts: vector<float>, n: integer = 0 }}
+fn mk_loc(i: integer) -> P {{ o = P {{ pts: [], n: i }}; o.pts += [i as float, 0.25]; o }}
+fn via(i: integer) -> P {{ n = mk_loc(i); n.n += 100; n }}
+fn main() {{ r = via(4); println("{{r.n}} {{len(r.pts)}} {{r.pts[0]?}}"); }}
+`, [APART], 1, "104 2 4");
+}
+
+fn copied() -> text {
+  `
+struct S {{ v: integer, t: text }}
+fn either(a: S, b: S, i: integer) -> S {{ if i % 2 == 1 {{ a }} else {{ b }} }}
+fn one_of_two(u: S, w: S) -> integer {{
+  tot = 0;
+  for i in 0..2 {{
+    x = S {{ v: 1, t: "x{{i}}" }};
+    tot += x.v;
+    x = either(u, w, i);
+    x.v += 1;
+    tot += x.v;
+  }}
+  tot
+}}
+fn main() {{ u = S {{ v: 5, t: "u" }}; w = S {{ v: 7, t: "w" }}; println("{{one_of_two(u, w)}} {{u.v}} {{w.v}}"); }}
+`
+}
+
+fn test_a_copied_answer_goes_into_the_store_the_local_holds() {
+  both("copied", copied(), [APART], 2, "16 5 7");
+}
+
+fn walks(rebinds: text) -> text {
+  `
+struct E {{ k: integer, v: integer }}
+fn mk(n: integer, base: integer) -> hash<E[k]> {{
+  h: hash<E[k]> = [];
+  for i in 0..n {{ h += [E {{ k: i, v: base + i }}]; }}
+  h
+}}
+fn sumh(h: hash<E[k]>) -> integer {{ t = 0; for e in h {{ t += e.v; }} t }}
+fn main() {{
+  c = mk(1, 0);
+  w = mk(3, 0);
+  REBINDS
+  println("sum {{sumh(c)}} len {{len(c)}}");
+}}
+`.replace("REBINDS", rebinds)
+}
+
+fn test_nothing_is_exchanged_while_a_walk_is_live() {
+  dir = folder("walks");
+  inside = walks("for e in w {{ c = mk(3, e.k * 10); }}");
+  after = walks("for e in w {{ t = e.k; }} for r in 0..3 {{ c = mk(3, r * 10); }}");
+  a = interpreted(dir, "inside", inside, []);
+  b = interpreted(dir, "after", after, []);
+  assert(a.out == "sum 63 len 3" && b.out == a.out && b.swaps - a.swaps == 3, "interpreted: {a.swaps} {a.out}, {b.swaps} {b.out}");
+  a = built(dir, "inside", inside, []);
+  b = built(dir, "after", after, []);
+  assert(a.out == "sum 63 len 3" && b.out == a.out && b.swaps - a.swaps == 3, "built: {a.swaps} {a.out}, {b.swaps} {b.out}");
+  said::clear_dir(dir);
+}
+
+fn test_the_rule_fires_in_the_script_of_the_rule() {
+  // (An answer that is always new is taken over as it is, which leaves nothing to exchange: switched off here.)
+  program = file("{source_dir()}/../../tests/scripts/a-rebind-from-a-fresh-result-exchanges-the-stores.loft").content() ?? "";
+  dir = folder("cells");
+  on = interpreted(dir, "on", program, ["LOFT_NO_REBIND_ADOPTS_MINTED=1"]);
+  assert(on.out.contains("done") && on.swaps >= 100000, "{on.swaps} exchanges\n{on.out}");
+  said::clear_dir(dir);
+}

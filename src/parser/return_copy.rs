@@ -24,12 +24,6 @@ impl Parser {
     /// not parsed yet (forward ref, `code == Null`) is assumed to CONSUME —
     /// the common multi-site wrapper case #355 needs.
     pub(super) fn callee_forwards_foreign_store(&self, d_nr: u32) -> bool {
-        // @PLN249 B10 — a callee placed from its header answers what its body answered.
-        if let Some(fact) =
-            crate::scopes::placed_fact(&self.data, d_nr, crate::scopes::FACT_FORWARDS_FOREIGN)
-        {
-            return fact.is_some();
-        }
         forwards_foreign_store(&self.data, d_nr)
     }
 
@@ -219,10 +213,13 @@ impl Parser {
                     let def = this.data.def(*d);
                     !def.name.starts_with("Op")
                         && matches!(def.returned().base(), Type::Vector(_, _))
-                        && !args.iter().any(|a| {
-                            matches!(a.unspan(), Value::Var(b)
-                                if this.vars.label(*b).starts_with("__ref_"))
-                        })
+                        // A function that forwards such a call is handed a buffer and leaves it
+                        // alone: its answer is the store of the call it forwards (loft#3360).
+                        && (this.callee_forwards_foreign_store(*d)
+                            || !args.iter().any(|a| {
+                                matches!(a.unspan(), Value::Var(b)
+                                    if this.vars.label(*b).starts_with("__ref_"))
+                            }))
                 }
                 _ => false,
             }
@@ -460,6 +457,10 @@ impl Parser {
                     _ => false,
                 }
             }
+            Value::Block(bl) if Self::is_written_block(bl) => bl
+                .operators
+                .last()
+                .is_some_and(|last| self.expr_borrows_local(last)),
             _ => false,
         }
     }

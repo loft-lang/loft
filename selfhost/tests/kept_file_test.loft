@@ -173,6 +173,41 @@ fn test_the_least_used_go_until_the_rest_fits() {
   _ = c.run();
 }
 
+// The build directories of programs that lie where their user cannot write.  Each holds 700000 bytes; `own` is
+// used now, the others were last used in 2020, on the first, second and third.
+fn left_of(hours: text, megabytes: text) -> text {
+  d = room();
+  own = "{d}/00000000000000ff";
+  for n in ["00000000000000aa", "00000000000000bb", "00000000000000cc", "someone-elses", "00000000000000ff"] {
+    _ = mkdir_all("{d}/{n}/units");
+    _ = file("{d}/{n}/units/one.o").write([for i in 0..70000 { "0123456789" }].join(""));
+    if n#index == 4 { continue; }
+    old: process::Command = "touch -t 2020010{n#index + 1}0000 {process::path("{d}/{n}/used")}";
+    assert(old.run().ok, "a time of its own");
+  }
+  crt::set_env("LOFT_CACHE_TTL_HOURS", hours);
+  crt::set_env("LOFT_CACHE_MAX_MB", megabytes);
+  lil_kept_file::bound_dirs(own);
+  crt::unset_env("LOFT_CACHE_MAX_MB");
+  crt::unset_env("LOFT_CACHE_TTL_HOURS");
+  got = [for n in list_dir(d) ?? [] if !n.starts_with(".") { if n.starts_with("00000000000000") { n[14..] } else { n } }];
+  got.sort();
+  assert(exists("{own}/used"), "the use of its own is noted");
+  c: process::Command = "rm -rf {process::path(d)}";
+  _ = c.run();
+  got.join(" ")
+}
+
+// @falsified-at: b910f24c1 — the port left every such directory.
+#test
+fn test_the_build_directories_of_programs_keep_to_the_limits() {
+  if !has_modes() { return; }
+  assert(left_of("24", "512") == "ff someone-elses", "a day unused");
+  assert(left_of("999999", "2") == "cc ff someone-elses", "the least used: {left_of("999999", "2")}");
+  assert(left_of("999999", "0") == "ff someone-elses", "its own stays");
+  assert(left_of("999999", "512") == "aa bb cc ff someone-elses", "all fit");
+}
+
 // A kept file is never written again in its place, where a program may still run from it: the one of an earlier
 // build stays as it is, and one that is not to be trusted goes and leaves its room to a new file.
 #test

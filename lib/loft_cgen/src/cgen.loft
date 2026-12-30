@@ -223,6 +223,8 @@ pub struct Cx {
   pub fn_values: vector<boolean>,
   // The types the unit renders (`Cx::show_types`), per type number: one `loft_show{tp}` each.
   pub shows: vector<boolean>,
+  // The world types a `swap_world` call names: each gets the JSON render the runtime hands it over with.
+  pub swap_worlds: vector<boolean>,
   // The Unicode tables the unit carries (`Cx::unicode`), in name order: `lower`, `upper`.
   pub unicode: vector<text>,
   // The constants the unit's bodies read (`Cx::consts`), per definition number.
@@ -324,6 +326,7 @@ pub fn new_cx_with_placed(b: ir::Bundle, placed: per_file::PlacedState, split: b
     tables: cgen_tables::new_tables(b),
     fn_values: [for _ in 0..len(b.data.definitions) { false }],
     shows: [for _ in 0..len(b.types) { false }],
+    swap_worlds: [for _ in 0..len(b.types) { false }],
     unicode: [],
     consts: [for _ in 0..len(b.data.definitions) { false }],
     eqs: [for _ in 0..len(b.types) { false }],
@@ -382,11 +385,12 @@ fn empty_body(code: vector<ir::Node>) -> boolean {
 }
 
 // The unit's defines (`unit_defines`) for a unit that reaches nothing but an empty `main`: no
-// thread, none of the optional runtimes.
-fn unit_defines(shipped: boolean = false) -> text {
+// thread, none of the optional runtimes, and on a page no jump.
+fn unit_defines(shipped: boolean, target: integer) -> text {
   w32 = if (env_variable("LOFT_WIDTH") ?? "") == "32" { "#ifndef LOFT_WIDTH32\n#define LOFT_WIDTH32\n#endif\n" } else { "" };
   depth = if shipped || ir::shipped_units() { "" } else { "#define LOFT_MAX_CALL_DEPTH {MAX_CALL_DEPTH}\n#define LOFT_STACK_OVERFLOW_HELP \"{STACK_OVERFLOW_HELP}\"\n" };
-  "{w32}#define LOFT_NO_THREADS 1\n{depth}"
+  jumps = if target == ir::PAGE { "#define LOFT_NO_JUMPS 1\n" } else { "" };
+  "{w32}#define LOFT_NO_THREADS 1\n{jumps}{depth}"
 }
 
 // Always written (`Cx::type_name_table`): the heap ceiling's report names a type by it too.
@@ -569,22 +573,47 @@ fn def_index(b: ir::Bundle, name: text) -> integer {
   -1
 }
 
+// Does this program run other programs, in the runtime library beside it?  `LOFT_MEMORY_LIMIT` is
+// for the program that is run, whose stores that library counts: not for the one running it.
+fn runs_programs(b: ir::Bundle) -> boolean {
+  for d in b.data.definitions {
+    if d.c_symbol == "loft_crt_enter_source_dir" {
+      return true;
+    }
+  }
+  false
+}
+
 // Where what the C is built into starts it.
-fn entry(target: integer, anchor: integer, call: text) -> text {
+fn entry(target: integer, anchor: integer, call: text, runs: boolean) -> text {
   if target == ir::PAGE {
     return cgen_page::entry(anchor, call);
   }
   if target == ir::DEVICE {
     return cgen_device::entry(anchor, call);
   }
-  "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n"
+  "\nint main(int argc, char **argv) {{\n    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, argc, argv);\n{if runs { "    loft_heap_limit = 0;\n" } else { "" }}    loft_set_anchor(cx, {anchor});\n    {call}\n    loft_leak_report(cx);\n    return loft_fatal_status(cx);\n}}\n"
+}
+
+// The comment that ends a function's run of `#line` markers in a unit that marks its loft lines
+// (`PlacedState.source_lines`): `resolve_line_resets` turns each into a `#line` back to the C file.
+LINE_RESET = "/*@loft-c-line*/";
+
+// The unit `c` with each `LINE_RESET` turned into `#line <the next line> "<c_path>"`: the code
+// between the loft functions belongs to the C file it is written in, not to the last loft line
+// before it.
+pub fn resolve_line_resets(c: text, c_path: text) -> text {
+  path = cgen_w::c_string(c_path);
+  out: vector<text> = [];
+  lines = c.split('\n');
+  for l in lines {
+    out += [if l.trim() == LINE_RESET { "#line {l#index + 2} {path}" } else { l }];
+  }
+  out.join("\n")
 }
 
 // The unit of the program in `b` (`emit_program`): the runtime — whole, so the unit compiles
-// alone (`@C169`) — the program's functions and a `main` that calls the program's.  `runtime_text` is `runtime`'s answer.  The debug unit
-// (`emit_program_with_source_lines`) marks each statement with a `#line`: a function without a
-// statement has none, so what is carried today is the same text in both forms, and the form
-// becomes a parameter with the first statement written.
+// alone (`@C169`) — the program's functions and a `main` that calls the program's.  `runtime_text` is `runtime`'s answer.
 pub fn emit_program(b: ir::Bundle, runtime_text: text) -> Unit {
   emit_program_placed(b, per_file::empty_placed_state(), runtime_text)
 }
@@ -674,7 +703,7 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
     cgen_wide_ledger::write(b, a.fns, "{cgen_tidy::RUNTIME_END}{prog_body}");
     unit = "{a.defines}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{cgen_tidy::RUNTIME_END}{prog_body}";
     anchor = if load::program_relative(b) { 1 } else { 0 };
-    unit += entry(b.target, anchor, call);
+    unit += entry(b.target, anchor, call, runs_programs(b));
     tidied = cgen_tidy::drop_unnamed_keeping(unit, cgen_tidy::RUNTIME_END, keep);
     return Unit { code: if split { cgen_units::into_units_exporting(tidied, cgen_tidy::RUNTIME_END, keep) } else { tidied }, refused: "", left_out: a.left_out };
   }
@@ -684,9 +713,9 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
   written = "{cgen_clibs::tables(b, st, [])}{type_name_table(b.types)}static void loft_init(loft_cx *cx) {{\n}}\n{decls}{bodies}{bind_tables()}";
   prog_empty = cgen_tidy::tidy_unit(written);
   cgen_wide_ledger::write(b, [mi], "{cgen_tidy::RUNTIME_END}{prog_empty}");
-  out = "{unit_defines(shipped)}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{cgen_tidy::RUNTIME_END}{prog_empty}";
+  out = "{unit_defines(shipped, b.target)}{RUNTIME_START}{cgen_split::above_define()}{runtime_text}{cgen_tidy::RUNTIME_END}{prog_empty}";
   anchor = if load::program_relative(b) { 1 } else { 0 };
-  out += entry(b.target, anchor, call);
+  out += entry(b.target, anchor, call, runs_programs(b));
   // The finished program names what it uses: what nothing names is not written.
   Unit { code: cgen_tidy::drop_unnamed(out, cgen_tidy::RUNTIME_END), refused: "" }
 }

@@ -1,0 +1,22 @@
+// loft#3458 — no declaration here names a type of the entry file: each stands in an expression alone.
+pub fn f3458_local() -> text {
+  c = F3458Colour.F3458Green;
+  "{c}"
+}
+
+pub fn f3458_hole() -> text { "{F3458Colour.F3458Blue}" }
+
+pub fn f3458_scope() -> text {
+  c = F3458Colour::F3458Red;
+  "{c}"
+}
+
+pub fn f3458_compared() -> boolean {
+  c = F3458Colour.F3458Red;
+  c == F3458Colour.F3458Red && c != F3458Colour.F3458Blue
+}
+
+pub fn f3458_payload() -> integer {
+  s = F3458Round { r: 4 };
+  match s { F3458Round { r } => r, _ => 0 }
+}

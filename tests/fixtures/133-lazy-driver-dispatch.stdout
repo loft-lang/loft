@@ -1,0 +1,17 @@
+  driver=person source=postgres://db/people key=7
+person person-7
+  driver=order source=duckdb:orders.db key=9
+order order-9
+  driver=ticket source=maria://db/tickets key=3
+ticket seat-3
+again person-7
+orphan <none>
+orphan-why `postgres://db/orphans` needs a loft driver for LddNoDriver — define `fn lazy_fetch(coll: <the LddNoDriver collection>, source: text, key_int: integer, key_text: text) -> integer` and bind the collection again
+  driver=person source=postgres://db/people key=8
+after person-8
+  driver=order source=duckdb:orders.db key=400
+absent <none> why=
+  driver=order source=duckdb:orders.db key=66
+unreachable <none> why=the duckdb:orders.db order service is not answering
+helper label-4
+dispatch ok

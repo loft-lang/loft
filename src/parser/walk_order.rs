@@ -23,6 +23,7 @@
 //! its file when the body read ahead is in another file.
 
 use super::Parser;
+use crate::data::{DefType, Value};
 use crate::lexer::Position;
 use std::collections::{HashMap, HashSet};
 
@@ -310,14 +311,43 @@ impl Parser {
         self.walk.last = Some(d);
     }
 
-    /// The header sweep read the item that starts at `start`: if it declared a function, index
-    /// where the item starts and ends.
+    /// The header sweep is reading the fields of generic type `d`.  A default there that became a
+    /// function is a generic function, whose body is read with the type: the walk orders such a
+    /// type as it orders a function, so that a body that builds an instance is read after it.
+    pub(super) fn note_walk_type(&mut self, d: u32) {
+        if self.sweeping_headers() {
+            self.walk.last = Some(d);
+            self.lexer.mentions = Some(std::collections::BTreeSet::new());
+        }
+    }
+
+    /// Does a field of generic type `d`, or of a variant of it, hold a default that became a
+    /// function?
+    fn has_default_function(&self, d: u32) -> bool {
+        let calls = |at: u32| {
+            self.data.def(at).attributes().iter().any(|a| {
+                matches!(a.value.unspan(), Value::Call(f, _)
+                    if self.data.def_type(*f) == DefType::Generic)
+            })
+        };
+        calls(d) || (0..self.data.definitions()).any(|v| self.data.def(v).parent == d && calls(v))
+    }
+
+    /// The header sweep read the item that starts at `start`: if it declared a function, or a
+    /// generic type whose default is one, index where the item starts and ends.
     pub(super) fn note_walk_item(&mut self, start: Position) {
         let Some(d) = self.walk.last.take() else {
             return;
         };
         if !self.sweeping_headers() {
             return;
+        }
+        if self.data.def_type(d) == DefType::TypeTemplate {
+            let names = self.lexer.mentions.take().unwrap_or_default();
+            if !self.has_default_function(d) {
+                return;
+            }
+            self.mentions.insert(d, names);
         }
         let end = *self.lexer.peek_pos();
         let key = (self.data.source, start.line, start.pos);
@@ -343,9 +373,12 @@ impl Parser {
                 .get(d)
                 .map(|m| m.iter().cloned().collect())
                 .unwrap_or_default();
-            self.data
-                .walk_marks
-                .insert(*d, (at.line, at.pos, names.clone()));
+            // (A header names functions alone.)
+            if self.data.def_type(*d) != DefType::TypeTemplate {
+                self.data
+                    .walk_marks
+                    .insert(*d, (at.line, at.pos, names.clone()));
+            }
             let file = canon
                 .entry(at.file.as_str())
                 .or_insert_with(|| crate::file_access::plain_canonical_str(at.file.as_str()))

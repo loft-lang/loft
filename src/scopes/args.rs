@@ -297,10 +297,24 @@ pub(super) fn lies_in_a_list(place: &Value, data: &Data) -> bool {
     }
 }
 
+/// Does the path `place` start at a pattern's capture that names a heap place?
+fn starts_at_a_capture(place: &Value, function: &Function, data: &Data) -> bool {
+    match place.unspan() {
+        Value::Var(v) => super::capture_keep::views_a_place(function, *v),
+        Value::Call(d, args) if crate::use_analysis::names_a_place(data, *d) => args
+            .first()
+            .is_some_and(|b| starts_at_a_capture(b, function, data)),
+        Value::Block(b) => {
+            held_element(b, data).is_some_and(|held| starts_at_a_capture(held, function, data))
+        }
+        _ => false,
+    }
+}
+
 /// Is `d` a `-> &T` function whose call may stand where its place is used?  It answers the same
 /// place then as where it was written, and running it has no other effect.  One with an effect of
 /// its own (`e.n += 1; e.defs[e.n]!`) is run once, where it was written.
-fn place_call_repeats(data: &Data, d: u32) -> bool {
+pub(super) fn place_call_repeats(data: &Data, d: u32) -> bool {
     data.def(d).returned_ref && only_reads(data, d, 0)
 }
 
@@ -324,6 +338,7 @@ fn only_reads(data: &Data, d: u32, depth: u8) -> bool {
             let name = data.def(*c).name();
             if name == "n_panic"
                 || crate::pure_reuse::reads_only(name)
+                || crate::use_analysis::names_a_place(data, *c)
                 || crate::shared_call::pure_native(data, *c)
             {
                 false
@@ -1544,7 +1559,10 @@ impl Scopes<'_> {
     /// the write through it was lost.  Up to the last operand that may move a list
     /// ([`may_move_a_list`]) each index of a path and each other value is evaluated into a
     /// temp, in source order, and the call takes the addresses.  A path whose later operands move
-    /// nothing keeps its place.  `LOFT_NO_MOVED_PLACE_LIFT=1` leaves every path where it stands.
+    /// nothing keeps its place, and so does one that starts at a pattern's capture: `c` in
+    /// `if e.ds[0]!.s is Box { c } { c[0]!.l = grow(e, 9) }` names a list whose own place lies in the
+    /// room `grow` empties, so `c[0]` is found before it.  `LOFT_NO_MOVED_PLACE_LIFT=1` leaves every
+    /// path where it stands.
     fn lift_moved_places(
         &mut self,
         preamble: &mut Vec<Value>,
@@ -1552,7 +1570,9 @@ impl Scopes<'_> {
         function: &mut Function,
         data: &Data,
     ) {
-        if ls.len() < 2 || !ls.iter().any(|o| lies_in_a_list(o, data)) {
+        let moves =
+            |o: &Value, f: &Function| lies_in_a_list(o, data) && !starts_at_a_capture(o, f, data);
+        if ls.len() < 2 || !ls.iter().any(|o| moves(o, function)) {
             return;
         }
         let Some(last) = (1..ls.len())
@@ -1562,12 +1582,12 @@ impl Scopes<'_> {
             return;
         };
         if !crate::keys::moved_place_lift_enabled()
-            || !ls[..last].iter().any(|o| lies_in_a_list(o, data))
+            || !ls[..last].iter().any(|o| moves(o, function))
         {
             return;
         }
         for operand in &mut ls[..=last] {
-            if lies_in_a_list(operand, data) {
+            if moves(operand, function) {
                 self.lift_place_indices(operand, preamble, function, data, true);
                 continue;
             }

@@ -1,0 +1,327 @@
+=== an_index_fault_through_a_held_header_logs_on_every_backend
+struct Pt { x: float, n: integer, b: boolean, c: character, u: u8 }
+fn oob(x: const vector<float>) -> float {
+  a = x[7];
+  b = x[-9];
+  (a ?? 1.0) + (b ?? 2.0)
+}
+fn oobf(p: const vector<Pt>) -> integer {
+  q = p[5].n;
+  r = p[-4].n;
+  (q ?? 10) + (r ?? 20)
+}
+fn oobb(p: const vector<Pt>) -> integer {
+  t = 0;
+  if p[6].b { t += 1; }
+  if p[6].c == 'z' { t += 2; }
+  w = p[6].u;
+  t + (w ?? 100)
+}
+fn oobl(x: const vector<integer>) -> integer {
+  s = 0;
+  for i in 0..5 { s += x[i] ?? 1000; }
+  s
+}
+fn quiet(x: const vector<float>) -> float {
+  if x[9] == null { 5.0 } else { 6.0 }
+}
+fn main() {
+  v = [1.0, 2.0, 3.0, 4.0];
+  println("{oob(v)}");
+  ps = [Pt { x: 1.0, n: 3, b: true, c: 'a', u: 7 }, Pt { x: 2.0, n: 4, b: false, c: 'b', u: 8 }];
+  println("{oobf(ps)}");
+  println("{oobb(ps)}");
+  println("{oobl([1, 2, 3])}");
+  println("{quiet(v)}");
+}
+--- run 0
+3
+30
+100
+2006
+5
+=== an_index_fault_through_a_held_header_logs_on_every_backendn
+struct Pt { x: float, n: integer, b: boolean, c: character, u: u8 }
+fn oob(x: const vector<float>) -> float {
+  a = x[7];
+  b = x[-9];
+  (a ?? 1.0) + (b ?? 2.0)
+}
+fn oobf(p: const vector<Pt>) -> integer {
+  q = p[5].n;
+  r = p[-4].n;
+  (q ?? 10) + (r ?? 20)
+}
+fn oobb(p: const vector<Pt>) -> integer {
+  t = 0;
+  if p[6].b { t += 1; }
+  if p[6].c == 'z' { t += 2; }
+  w = p[6].u;
+  t + (w ?? 100)
+}
+fn oobl(x: const vector<integer>) -> integer {
+  s = 0;
+  for i in 0..5 { s += x[i] ?? 1000; }
+  s
+}
+fn quiet(x: const vector<float>) -> float {
+  if x[9] == null { 5.0 } else { 6.0 }
+}
+fn main() {
+  v = [1.0, 2.0, 3.0, 4.0];
+  println("{oob(v)}");
+  ps = [Pt { x: 1.0, n: 3, b: true, c: 'a', u: 7 }, Pt { x: 2.0, n: 4, b: false, c: 'b', u: 8 }];
+  println("{oobf(ps)}");
+  println("{oobb(ps)}");
+  println("{oobl([1, 2, 3])}");
+  println("{quiet(v)}");
+}
+--- native 0
+3
+30
+100
+2006
+5
+=== an_index_fault_through_a_held_header_logs_on_every_backendn
+struct Pt { x: float, n: integer, b: boolean, c: character, u: u8 }
+fn oob(x: const vector<float>) -> float {
+  a = x[7];
+  b = x[-9];
+  (a ?? 1.0) + (b ?? 2.0)
+}
+fn oobf(p: const vector<Pt>) -> integer {
+  q = p[5].n;
+  r = p[-4].n;
+  (q ?? 10) + (r ?? 20)
+}
+fn oobb(p: const vector<Pt>) -> integer {
+  t = 0;
+  if p[6].b { t += 1; }
+  if p[6].c == 'z' { t += 2; }
+  w = p[6].u;
+  t + (w ?? 100)
+}
+fn oobl(x: const vector<integer>) -> integer {
+  s = 0;
+  for i in 0..5 { s += x[i] ?? 1000; }
+  s
+}
+fn quiet(x: const vector<float>) -> float {
+  if x[9] == null { 5.0 } else { 6.0 }
+}
+fn main() {
+  v = [1.0, 2.0, 3.0, 4.0];
+  println("{oob(v)}");
+  ps = [Pt { x: 1.0, n: 3, b: true, c: 'a', u: 7 }, Pt { x: 2.0, n: 4, b: false, c: 'b', u: 8 }];
+  println("{oobf(ps)}");
+  println("{oobb(ps)}");
+  println("{oobl([1, 2, 3])}");
+  println("{quiet(v)}");
+}
+--- run 0 --native-c
+3
+30
+100
+2006
+5
+=== every_unguarded_fault_logs_on_both_backends
+fn half(n: integer, d: integer) -> integer {
+  return n / d;
+}
+
+fn main() {
+  z = 0;
+  v = [1, 2];
+  t = "ab";
+  a = 10 / z;
+  r = 7 % z;
+  h = half(9, z);
+  f = 1.0 / 0.0;
+  e = v[5];
+  c = t[8];
+  println("s {20 / z} {v[7]} {t[9]} {3 % z}");
+  g = (30 / z) ?? 4;
+  k = v[6] ?? 0;
+  println("{a ?? -1} {r ?? -1} {h ?? -1} {f} {e ?? -1} {g} {k} {len(c)}");
+}
+--- run 0
+s null null  null
+-1 -1 -1 inf -1 4 0 0
+Warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `integer?` (`?` takes the type's default — only when that default is the answer) at every_unguarded_fault_logs_on_both_backends.loft:2:13
+=== every_unguarded_fault_logs_on_both_backendsn
+fn half(n: integer, d: integer) -> integer {
+  return n / d;
+}
+
+fn main() {
+  z = 0;
+  v = [1, 2];
+  t = "ab";
+  a = 10 / z;
+  r = 7 % z;
+  h = half(9, z);
+  f = 1.0 / 0.0;
+  e = v[5];
+  c = t[8];
+  println("s {20 / z} {v[7]} {t[9]} {3 % z}");
+  g = (30 / z) ?? 4;
+  k = v[6] ?? 0;
+  println("{a ?? -1} {r ?? -1} {h ?? -1} {f} {e ?? -1} {g} {k} {len(c)}");
+}
+--- native 0
+s null null  null
+-1 -1 -1 inf -1 4 0 0
+Warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `integer?` (`?` takes the type's default — only when that default is the answer) at every_unguarded_fault_logs_on_both_backendsn.loft:2:13
+=== every_unguarded_fault_logs_on_both_backendsn
+fn half(n: integer, d: integer) -> integer {
+  return n / d;
+}
+
+fn main() {
+  z = 0;
+  v = [1, 2];
+  t = "ab";
+  a = 10 / z;
+  r = 7 % z;
+  h = half(9, z);
+  f = 1.0 / 0.0;
+  e = v[5];
+  c = t[8];
+  println("s {20 / z} {v[7]} {t[9]} {3 % z}");
+  g = (30 / z) ?? 4;
+  k = v[6] ?? 0;
+  println("{a ?? -1} {r ?? -1} {h ?? -1} {f} {e ?? -1} {g} {k} {len(c)}");
+}
+--- run 0 --native-c
+s null null  null
+-1 -1 -1 inf -1 4 0 0
+Warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `integer?` (`?` takes the type's default — only when that default is the answer) at every_unguarded_fault_logs_on_both_backendsn.loft:2:13
+=== prod_assertion_failed_logs_and_continues
+fn main() {
+  print("before\n");
+  assert(2 + 2 == 5, "math is broken");
+  print("after\n");
+}
+--- run 1 --production
+before
+after
+=== prod_clean_run_logs_nothing_runtime
+fn main() {
+  print("hello\n");
+}
+--- run 0 --production
+hello
+=== prod_divide_by_zero_logs_and_continues
+fn main() {
+  print("before\n");
+  a = 10;
+  b = 0;
+  c = a / b;
+  print("after\n");
+}
+--- run 0 --production
+before
+after
+Warning[never-read]: Variable c is never read at prod_divide_by_zero_logs_and_continues.loft:5:6
+=== prod_format_string_div_by_zero_logs
+fn main() {
+  z = 0;
+  print("a={1 / z}\n");
+  print("b={2 % z}\n");
+}
+--- run 0 --production
+a=null
+b=null
+=== prod_format_string_vector_oob_logs
+fn main() {
+  v = [10, 20, 30];
+  print("v[999]={v[999]}\n");
+}
+--- run 0 --production
+v[999]=null
+=== prod_index_out_of_bounds_text_logs_and_continues
+fn main() {
+  print("before\n");
+  s = "abc";
+  _c = s[100];
+  print("after\n");
+}
+--- run 0 --production
+before
+after
+=== prod_index_out_of_bounds_vector_logs_and_continues
+fn main() {
+  print("before\n");
+  v = [10, 20, 30];
+  _x = v[5];
+  print("after\n");
+}
+--- run 0 --production
+before
+after
+=== prod_range_defaulted_logs_and_continues
+fn main() {
+  print("before\n");
+  v: integer limit(10, 20) = 12;
+  n = 87;
+  v += n;
+  print("v={v}\n");
+  print("after\n");
+}
+--- run 0 --production
+before
+v=10
+after
+Advice[narrow-fallback]: a step past `10..20` takes this type's default, `10` — nothing here says which values the step may produce at prod_range_defaulted_logs_and_continues.loft:5:10
+=== prod_struct_ref_vector_oob_with_nullable_rescue_does_not_log
+struct P { v: integer }
+fn main() {
+  vp = [P{v:1}, P{v:2}];
+  q = vp[5] ?? null;
+  if q == null { print("rescued\n"); }
+}
+--- run 0 --production
+rescued
+=== prod_text_oob_with_nullable_rescue_does_not_log
+fn main() {
+  s = "abc";
+  c = s[100] ?? null;
+  if c == null { print("rescued\n"); }
+}
+--- run 0 --production
+rescued
+=== prod_user_panic_logs_and_continues
+fn main() {
+  print("before\n");
+  panic("boom");
+  print("after\n");
+}
+--- run 1 --production
+before
+after
+=== prod_vector_oob_with_bare_null_check_does_not_log
+fn main() {
+  v = [10, 20, 30];
+  x = v[5];
+  if x != null { print("hit\n"); }
+  else { print("rescued\n"); }
+}
+--- run 0 --production
+rescued
+=== prod_vector_oob_with_bare_truthy_check_does_not_log
+fn main() {
+  v = [10, 20, 30];
+  x = v[5];
+  if x { print("hit\n"); }
+  else { print("rescued\n"); }
+}
+--- run 0 --production
+rescued
+=== prod_vector_oob_with_nullable_rescue_does_not_log
+fn main() {
+  v = [10, 20, 30];
+  x = v[5] ?? null;
+  if x == null { print("rescued\n"); }
+}
+--- run 0 --production
+rescued

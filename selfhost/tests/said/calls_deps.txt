@@ -1,0 +1,1871 @@
+=== a_deps_lint_debt_fails_the_consumer_only_under_strict_deps
+--- file home/.loft/registry/chain-1.0.0/loft.toml
+[package]
+name = "chain"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/chain.loft"
+
+[dependencies]
+leaf = ">=1.0"
+--- file home/.loft/registry/chain-1.0.0/src/chain.loft
+pub fn who() -> text { "chain-v1" }
+--- file home/.loft/registry/chain-1.0.0/tests/t.loft
+use chain;
+
+fn test_identity() {
+  assert(chain::who() == "chain-v1", "chain-v1");
+}
+--- file home/.loft/registry/leaf-1.0.0/loft.toml
+[package]
+name = "leaf"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/leaf.loft"
+--- file home/.loft/registry/leaf-1.0.0/src/leaf.loft
+pub fn who() -> text { "leaf-v1" }
+--- file home/.loft/registry/leaf-1.0.0/tests/t.loft
+use leaf;
+
+fn test_identity() {
+  unused_local = 42;
+  assert(leaf::who() == "leaf-v1", "leaf-v1");
+}
+--- file home/.loft/registry/pinned-1.0.0/loft.toml
+[package]
+name = "pinned"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/pinned.loft"
+--- file home/.loft/registry/pinned-1.0.0/src/pinned.loft
+pub fn who() -> text { "pinned-v1" }
+--- file home/.loft/registry/pinned-1.0.0/tests/t.loft
+use pinned;
+
+fn test_identity() {
+  assert(pinned::who() == "pinned-v1", "pinned-v1");
+}
+--- file home/.loft/registry/pinned-2.0.0/loft.toml
+[package]
+name = "pinned"
+version = "2.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/pinned.loft"
+--- file home/.loft/registry/pinned-2.0.0/src/pinned.loft
+pub fn who() -> text { "pinned-v2" }
+--- file home/.loft/registry/pinned-2.0.0/tests/t.loft
+use pinned;
+
+fn test_identity() {
+  assert(pinned::who() == "pinned-v2", "pinned-v2");
+}
+--- file home/.loft/registry/sibling-0.0.1/loft.toml
+[package]
+name = "sibling"
+version = "0.0.1"
+loft = ">=0.8"
+
+[library]
+entry = "src/sibling.loft"
+--- file home/.loft/registry/sibling-0.0.1/src/sibling.loft
+pub fn who() -> text { "sibling-FROM-CACHE" }
+--- file home/.loft/registry/sibling-0.0.1/tests/t.loft
+use sibling;
+
+fn test_identity() {
+  assert(sibling::who() == "sibling-FROM-CACHE", "sibling-FROM-CACHE");
+}
+--- file proj/root/badpin.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "9.9.9"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/candidate.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "2.0.0"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/loft.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "1.0.0"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/loft.toml
+[package]
+name = "root"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/root.loft"
+
+[dependencies]
+sibling = ">=0.0.1"
+pinned = ">=1.0"
+chain = ">=1.0"
+unpinned = ">=1.0"
+--- file proj/root/src/root.loft
+pub fn who() -> text { "root" }
+--- file proj/root/tests/t.loft
+use root;
+
+fn test_identity() {
+  assert(root::who() == "root", "root");
+}
+--- file proj/sibling/loft.toml
+[package]
+name = "sibling"
+version = "0.0.1"
+loft = ">=0.8"
+
+[library]
+entry = "src/sibling.loft"
+--- file proj/sibling/src/sibling.loft
+pub fn who() -> text { "sibling-WORKING-COPY" }
+--- file proj/sibling/tests/t.loft
+use sibling;
+
+fn test_identity() {
+  assert(sibling::who() == "sibling-WORKING-COPY", "sibling-WORKING-COPY");
+}
+--- loft 0 @proj/root LOFT_DENY_WARNINGS=1 LOFT_HOME=<d>/home test --deps
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing sibling
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing pinned-1.0.0
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing chain-1.0.0
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing leaf-1.0.0
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: 4 dep(s) tested, 0 failed
+  --deps: skipping unpinned (no path-dep and no lockfile pin — `loft install` writes one)
+--- loft 1 @proj/root LOFT_DENY_WARNINGS=1 LOFT_HOME=<d>/home test --deps --strict-deps
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing sibling
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing pinned-1.0.0
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing chain-1.0.0
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing leaf-1.0.0
+  Warning[never-read]: Variable unused_local is never read at home/.loft/registry/leaf-1.0.0/tests/t.loft:4:17
+  FAIL  tests/t.loft  (--deny-warnings: 1 unexpected warning(s))
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: 4 dep(s) tested, 1 failed
+  --deps: skipping unpinned (no path-dep and no lockfile pin — `loft install` writes one)
+  --deps: FAILED leaf-1.0.0
+=== a_skip_that_matches_nothing_says_so
+--- file home/.loft/registry/chain-1.0.0/loft.toml
+[package]
+name = "chain"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/chain.loft"
+
+[dependencies]
+leaf = ">=1.0"
+--- file home/.loft/registry/chain-1.0.0/src/chain.loft
+pub fn who() -> text { "chain-v1" }
+--- file home/.loft/registry/chain-1.0.0/tests/t.loft
+use chain;
+
+fn test_identity() {
+  assert(chain::who() == "chain-v1", "chain-v1");
+}
+--- file home/.loft/registry/leaf-1.0.0/loft.toml
+[package]
+name = "leaf"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/leaf.loft"
+--- file home/.loft/registry/leaf-1.0.0/src/leaf.loft
+pub fn who() -> text { "leaf-v1" }
+--- file home/.loft/registry/leaf-1.0.0/tests/t.loft
+use leaf;
+
+fn test_identity() {
+  assert(leaf::who() == "leaf-v1", "leaf-v1");
+}
+--- file home/.loft/registry/pinned-1.0.0/loft.toml
+[package]
+name = "pinned"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/pinned.loft"
+--- file home/.loft/registry/pinned-1.0.0/src/pinned.loft
+pub fn who() -> text { "pinned-v1" }
+--- file home/.loft/registry/pinned-1.0.0/tests/t.loft
+use pinned;
+
+fn test_identity() {
+  assert(pinned::who() == "pinned-v1", "pinned-v1");
+}
+--- file home/.loft/registry/pinned-2.0.0/loft.toml
+[package]
+name = "pinned"
+version = "2.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/pinned.loft"
+--- file home/.loft/registry/pinned-2.0.0/src/pinned.loft
+pub fn who() -> text { "pinned-v2" }
+--- file home/.loft/registry/pinned-2.0.0/tests/t.loft
+use pinned;
+
+fn test_identity() {
+  assert(pinned::who() == "pinned-v2", "pinned-v2");
+}
+--- file home/.loft/registry/sibling-0.0.1/loft.toml
+[package]
+name = "sibling"
+version = "0.0.1"
+loft = ">=0.8"
+
+[library]
+entry = "src/sibling.loft"
+--- file home/.loft/registry/sibling-0.0.1/src/sibling.loft
+pub fn who() -> text { "sibling-FROM-CACHE" }
+--- file home/.loft/registry/sibling-0.0.1/tests/t.loft
+use sibling;
+
+fn test_identity() {
+  assert(sibling::who() == "sibling-FROM-CACHE", "sibling-FROM-CACHE");
+}
+--- file proj/root/badpin.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "9.9.9"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/candidate.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "2.0.0"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/loft.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "1.0.0"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/loft.toml
+[package]
+name = "root"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/root.loft"
+
+[dependencies]
+sibling = ">=0.0.1"
+pinned = ">=1.0"
+chain = ">=1.0"
+unpinned = ">=1.0"
+--- file proj/root/src/root.loft
+pub fn who() -> text { "root" }
+--- file proj/root/tests/t.loft
+use root;
+
+fn test_identity() {
+  assert(root::who() == "root", "root");
+}
+--- file proj/sibling/loft.toml
+[package]
+name = "sibling"
+version = "0.0.1"
+loft = ">=0.8"
+
+[library]
+entry = "src/sibling.loft"
+--- file proj/sibling/src/sibling.loft
+pub fn who() -> text { "sibling-WORKING-COPY" }
+--- file proj/sibling/tests/t.loft
+use sibling;
+
+fn test_identity() {
+  assert(sibling::who() == "sibling-WORKING-COPY", "sibling-WORKING-COPY");
+}
+--- loft 0 @proj/root LOFT_HOME=<d>/home test --deps --skip=chian
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing sibling
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing pinned-1.0.0
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing chain-1.0.0
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing leaf-1.0.0
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: 4 dep(s) tested, 0 failed
+  --deps: skipping unpinned (no path-dep and no lockfile pin — `loft install` writes one)
+  --deps: --skip named chian which no dependency matched — check the spelling
+=== a_skipped_package_still_has_its_dependencies_walked
+--- file home/.loft/registry/chain-1.0.0/loft.toml
+[package]
+name = "chain"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/chain.loft"
+
+[dependencies]
+leaf = ">=1.0"
+--- file home/.loft/registry/chain-1.0.0/src/chain.loft
+pub fn who() -> text { "chain-v1" }
+--- file home/.loft/registry/chain-1.0.0/tests/t.loft
+use chain;
+
+fn test_identity() {
+  assert(chain::who() == "chain-v1", "chain-v1");
+}
+--- file home/.loft/registry/leaf-1.0.0/loft.toml
+[package]
+name = "leaf"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/leaf.loft"
+--- file home/.loft/registry/leaf-1.0.0/src/leaf.loft
+pub fn who() -> text { "leaf-v1" }
+--- file home/.loft/registry/leaf-1.0.0/tests/t.loft
+use leaf;
+
+fn test_identity() {
+  assert(leaf::who() == "leaf-v1", "leaf-v1");
+}
+--- file home/.loft/registry/pinned-1.0.0/loft.toml
+[package]
+name = "pinned"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/pinned.loft"
+--- file home/.loft/registry/pinned-1.0.0/src/pinned.loft
+pub fn who() -> text { "pinned-v1" }
+--- file home/.loft/registry/pinned-1.0.0/tests/t.loft
+use pinned;
+
+fn test_identity() {
+  assert(pinned::who() == "pinned-v1", "pinned-v1");
+}
+--- file home/.loft/registry/pinned-2.0.0/loft.toml
+[package]
+name = "pinned"
+version = "2.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/pinned.loft"
+--- file home/.loft/registry/pinned-2.0.0/src/pinned.loft
+pub fn who() -> text { "pinned-v2" }
+--- file home/.loft/registry/pinned-2.0.0/tests/t.loft
+use pinned;
+
+fn test_identity() {
+  assert(pinned::who() == "pinned-v2", "pinned-v2");
+}
+--- file home/.loft/registry/sibling-0.0.1/loft.toml
+[package]
+name = "sibling"
+version = "0.0.1"
+loft = ">=0.8"
+
+[library]
+entry = "src/sibling.loft"
+--- file home/.loft/registry/sibling-0.0.1/src/sibling.loft
+pub fn who() -> text { "sibling-FROM-CACHE" }
+--- file home/.loft/registry/sibling-0.0.1/tests/t.loft
+use sibling;
+
+fn test_identity() {
+  assert(sibling::who() == "sibling-FROM-CACHE", "sibling-FROM-CACHE");
+}
+--- file proj/root/badpin.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "9.9.9"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/candidate.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "2.0.0"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/loft.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "1.0.0"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/loft.toml
+[package]
+name = "root"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/root.loft"
+
+[dependencies]
+sibling = ">=0.0.1"
+pinned = ">=1.0"
+chain = ">=1.0"
+unpinned = ">=1.0"
+--- file proj/root/src/root.loft
+pub fn who() -> text { "root" }
+--- file proj/root/tests/t.loft
+use root;
+
+fn test_identity() {
+  assert(root::who() == "root", "root");
+}
+--- file proj/sibling/loft.toml
+[package]
+name = "sibling"
+version = "0.0.1"
+loft = ">=0.8"
+
+[library]
+entry = "src/sibling.loft"
+--- file proj/sibling/src/sibling.loft
+pub fn who() -> text { "sibling-WORKING-COPY" }
+--- file proj/sibling/tests/t.loft
+use sibling;
+
+fn test_identity() {
+  assert(sibling::who() == "sibling-WORKING-COPY", "sibling-WORKING-COPY");
+}
+--- loft 0 @proj/root LOFT_HOME=<d>/home test --deps --skip=chain
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing sibling
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing pinned-1.0.0
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: skipping chain (--skip)
+  --deps: testing leaf-1.0.0
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: 3 dep(s) tested, 0 failed
+  --deps: skipping unpinned (no path-dep and no lockfile pin — `loft install` writes one)
+=== an_explicit_lock_outranks_the_working_copy
+--- file home/.loft/registry/chain-1.0.0/loft.toml
+[package]
+name = "chain"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/chain.loft"
+
+[dependencies]
+leaf = ">=1.0"
+--- file home/.loft/registry/chain-1.0.0/src/chain.loft
+pub fn who() -> text { "chain-v1" }
+--- file home/.loft/registry/chain-1.0.0/tests/t.loft
+use chain;
+
+fn test_identity() {
+  assert(chain::who() == "chain-v1", "chain-v1");
+}
+--- file home/.loft/registry/leaf-1.0.0/loft.toml
+[package]
+name = "leaf"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/leaf.loft"
+--- file home/.loft/registry/leaf-1.0.0/src/leaf.loft
+pub fn who() -> text { "leaf-v1" }
+--- file home/.loft/registry/leaf-1.0.0/tests/t.loft
+use leaf;
+
+fn test_identity() {
+  assert(leaf::who() == "leaf-v1", "leaf-v1");
+}
+--- file home/.loft/registry/pinned-1.0.0/loft.toml
+[package]
+name = "pinned"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/pinned.loft"
+--- file home/.loft/registry/pinned-1.0.0/src/pinned.loft
+pub fn who() -> text { "pinned-v1" }
+--- file home/.loft/registry/pinned-1.0.0/tests/t.loft
+use pinned;
+
+fn test_identity() {
+  assert(pinned::who() == "pinned-v1", "pinned-v1");
+}
+--- file home/.loft/registry/pinned-2.0.0/loft.toml
+[package]
+name = "pinned"
+version = "2.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/pinned.loft"
+--- file home/.loft/registry/pinned-2.0.0/src/pinned.loft
+pub fn who() -> text { "pinned-v2" }
+--- file home/.loft/registry/pinned-2.0.0/tests/t.loft
+use pinned;
+
+fn test_identity() {
+  assert(pinned::who() == "pinned-v2", "pinned-v2");
+}
+--- file home/.loft/registry/sibling-0.0.1/loft.toml
+[package]
+name = "sibling"
+version = "0.0.1"
+loft = ">=0.8"
+
+[library]
+entry = "src/sibling.loft"
+--- file home/.loft/registry/sibling-0.0.1/src/sibling.loft
+pub fn who() -> text { "sibling-FROM-CACHE" }
+--- file home/.loft/registry/sibling-0.0.1/tests/t.loft
+use sibling;
+
+fn test_identity() {
+  assert(sibling::who() == "sibling-FROM-CACHE", "sibling-FROM-CACHE");
+}
+--- file proj/root/badpin.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "9.9.9"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/candidate.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "2.0.0"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/loft.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "1.0.0"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/loft.toml
+[package]
+name = "root"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/root.loft"
+
+[dependencies]
+sibling = ">=0.0.1"
+pinned = ">=1.0"
+chain = ">=1.0"
+unpinned = ">=1.0"
+--- file proj/root/src/root.loft
+pub fn who() -> text { "root" }
+--- file proj/root/tests/t.loft
+use root;
+
+fn test_identity() {
+  assert(root::who() == "root", "root");
+}
+--- file proj/sibling/loft.toml
+[package]
+name = "sibling"
+version = "0.0.1"
+loft = ">=0.8"
+
+[library]
+entry = "src/sibling.loft"
+--- file proj/sibling/src/sibling.loft
+pub fn who() -> text { "sibling-WORKING-COPY" }
+--- file proj/sibling/tests/t.loft
+use sibling;
+
+fn test_identity() {
+  assert(sibling::who() == "sibling-WORKING-COPY", "sibling-WORKING-COPY");
+}
+--- loft 0 @proj/root LOFT_HOME=<d>/home test --deps --lock=candidate.lock
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing sibling-0.0.1
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing pinned-2.0.0
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing chain-1.0.0
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing leaf-1.0.0
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: 4 dep(s) tested, 0 failed
+  --deps: skipping unpinned (no path-dep and no lockfile pin — `loft install` writes one)
+=== an_unreadable_lock_is_a_usage_error_not_a_test_failure
+--- file home/.loft/registry/chain-1.0.0/loft.toml
+[package]
+name = "chain"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/chain.loft"
+
+[dependencies]
+leaf = ">=1.0"
+--- file home/.loft/registry/chain-1.0.0/src/chain.loft
+pub fn who() -> text { "chain-v1" }
+--- file home/.loft/registry/chain-1.0.0/tests/t.loft
+use chain;
+
+fn test_identity() {
+  assert(chain::who() == "chain-v1", "chain-v1");
+}
+--- file home/.loft/registry/leaf-1.0.0/loft.toml
+[package]
+name = "leaf"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/leaf.loft"
+--- file home/.loft/registry/leaf-1.0.0/src/leaf.loft
+pub fn who() -> text { "leaf-v1" }
+--- file home/.loft/registry/leaf-1.0.0/tests/t.loft
+use leaf;
+
+fn test_identity() {
+  assert(leaf::who() == "leaf-v1", "leaf-v1");
+}
+--- file home/.loft/registry/pinned-1.0.0/loft.toml
+[package]
+name = "pinned"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/pinned.loft"
+--- file home/.loft/registry/pinned-1.0.0/src/pinned.loft
+pub fn who() -> text { "pinned-v1" }
+--- file home/.loft/registry/pinned-1.0.0/tests/t.loft
+use pinned;
+
+fn test_identity() {
+  assert(pinned::who() == "pinned-v1", "pinned-v1");
+}
+--- file home/.loft/registry/pinned-2.0.0/loft.toml
+[package]
+name = "pinned"
+version = "2.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/pinned.loft"
+--- file home/.loft/registry/pinned-2.0.0/src/pinned.loft
+pub fn who() -> text { "pinned-v2" }
+--- file home/.loft/registry/pinned-2.0.0/tests/t.loft
+use pinned;
+
+fn test_identity() {
+  assert(pinned::who() == "pinned-v2", "pinned-v2");
+}
+--- file home/.loft/registry/sibling-0.0.1/loft.toml
+[package]
+name = "sibling"
+version = "0.0.1"
+loft = ">=0.8"
+
+[library]
+entry = "src/sibling.loft"
+--- file home/.loft/registry/sibling-0.0.1/src/sibling.loft
+pub fn who() -> text { "sibling-FROM-CACHE" }
+--- file home/.loft/registry/sibling-0.0.1/tests/t.loft
+use sibling;
+
+fn test_identity() {
+  assert(sibling::who() == "sibling-FROM-CACHE", "sibling-FROM-CACHE");
+}
+--- file proj/root/badpin.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "9.9.9"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/candidate.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "2.0.0"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/loft.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "1.0.0"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/loft.toml
+[package]
+name = "root"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/root.loft"
+
+[dependencies]
+sibling = ">=0.0.1"
+pinned = ">=1.0"
+chain = ">=1.0"
+unpinned = ">=1.0"
+--- file proj/root/src/root.loft
+pub fn who() -> text { "root" }
+--- file proj/root/tests/t.loft
+use root;
+
+fn test_identity() {
+  assert(root::who() == "root", "root");
+}
+--- file proj/sibling/loft.toml
+[package]
+name = "sibling"
+version = "0.0.1"
+loft = ">=0.8"
+
+[library]
+entry = "src/sibling.loft"
+--- file proj/sibling/src/sibling.loft
+pub fn who() -> text { "sibling-WORKING-COPY" }
+--- file proj/sibling/tests/t.loft
+use sibling;
+
+fn test_identity() {
+  assert(sibling::who() == "sibling-WORKING-COPY", "sibling-WORKING-COPY");
+}
+--- loft 2 @proj/root LOFT_HOME=<d>/home test --deps --lock=nope.lock
+--lock: no lockfile at nope.lock
+--- file proj/root/garbage.lock
+not a lockfile
+[[bogus]]
+--- loft 2 @proj/root LOFT_HOME=<d>/home test --deps --lock=garbage.lock
+--lock: cannot read garbage.lock — unknown section `[[bogus]]` in loft.lock
+=== pinned_but_uninstalled_reads_differently_from_never_pinned
+--- file home/.loft/registry/chain-1.0.0/loft.toml
+[package]
+name = "chain"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/chain.loft"
+
+[dependencies]
+leaf = ">=1.0"
+--- file home/.loft/registry/chain-1.0.0/src/chain.loft
+pub fn who() -> text { "chain-v1" }
+--- file home/.loft/registry/chain-1.0.0/tests/t.loft
+use chain;
+
+fn test_identity() {
+  assert(chain::who() == "chain-v1", "chain-v1");
+}
+--- file home/.loft/registry/leaf-1.0.0/loft.toml
+[package]
+name = "leaf"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/leaf.loft"
+--- file home/.loft/registry/leaf-1.0.0/src/leaf.loft
+pub fn who() -> text { "leaf-v1" }
+--- file home/.loft/registry/leaf-1.0.0/tests/t.loft
+use leaf;
+
+fn test_identity() {
+  assert(leaf::who() == "leaf-v1", "leaf-v1");
+}
+--- file home/.loft/registry/pinned-1.0.0/loft.toml
+[package]
+name = "pinned"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/pinned.loft"
+--- file home/.loft/registry/pinned-1.0.0/src/pinned.loft
+pub fn who() -> text { "pinned-v1" }
+--- file home/.loft/registry/pinned-1.0.0/tests/t.loft
+use pinned;
+
+fn test_identity() {
+  assert(pinned::who() == "pinned-v1", "pinned-v1");
+}
+--- file home/.loft/registry/pinned-2.0.0/loft.toml
+[package]
+name = "pinned"
+version = "2.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/pinned.loft"
+--- file home/.loft/registry/pinned-2.0.0/src/pinned.loft
+pub fn who() -> text { "pinned-v2" }
+--- file home/.loft/registry/pinned-2.0.0/tests/t.loft
+use pinned;
+
+fn test_identity() {
+  assert(pinned::who() == "pinned-v2", "pinned-v2");
+}
+--- file home/.loft/registry/sibling-0.0.1/loft.toml
+[package]
+name = "sibling"
+version = "0.0.1"
+loft = ">=0.8"
+
+[library]
+entry = "src/sibling.loft"
+--- file home/.loft/registry/sibling-0.0.1/src/sibling.loft
+pub fn who() -> text { "sibling-FROM-CACHE" }
+--- file home/.loft/registry/sibling-0.0.1/tests/t.loft
+use sibling;
+
+fn test_identity() {
+  assert(sibling::who() == "sibling-FROM-CACHE", "sibling-FROM-CACHE");
+}
+--- file proj/root/badpin.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "9.9.9"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/candidate.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "2.0.0"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/loft.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "1.0.0"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/loft.toml
+[package]
+name = "root"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/root.loft"
+
+[dependencies]
+sibling = ">=0.0.1"
+pinned = ">=1.0"
+chain = ">=1.0"
+unpinned = ">=1.0"
+--- file proj/root/src/root.loft
+pub fn who() -> text { "root" }
+--- file proj/root/tests/t.loft
+use root;
+
+fn test_identity() {
+  assert(root::who() == "root", "root");
+}
+--- file proj/sibling/loft.toml
+[package]
+name = "sibling"
+version = "0.0.1"
+loft = ">=0.8"
+
+[library]
+entry = "src/sibling.loft"
+--- file proj/sibling/src/sibling.loft
+pub fn who() -> text { "sibling-WORKING-COPY" }
+--- file proj/sibling/tests/t.loft
+use sibling;
+
+fn test_identity() {
+  assert(sibling::who() == "sibling-WORKING-COPY", "sibling-WORKING-COPY");
+}
+--- loft 0 @proj/root LOFT_HOME=<d>/home test --deps --lock=badpin.lock
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing sibling-0.0.1
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing chain-1.0.0
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing leaf-1.0.0
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: 3 dep(s) tested, 0 failed
+  --deps: skipping pinned (locked, but not installed at home/.loft/registry/pinned-9.9.9) — run `loft install`
+  --deps: skipping unpinned (no path-dep and no lockfile pin — `loft install` writes one)
+=== the_working_copy_outranks_an_implicit_lock
+--- file home/.loft/registry/chain-1.0.0/loft.toml
+[package]
+name = "chain"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/chain.loft"
+
+[dependencies]
+leaf = ">=1.0"
+--- file home/.loft/registry/chain-1.0.0/src/chain.loft
+pub fn who() -> text { "chain-v1" }
+--- file home/.loft/registry/chain-1.0.0/tests/t.loft
+use chain;
+
+fn test_identity() {
+  assert(chain::who() == "chain-v1", "chain-v1");
+}
+--- file home/.loft/registry/leaf-1.0.0/loft.toml
+[package]
+name = "leaf"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/leaf.loft"
+--- file home/.loft/registry/leaf-1.0.0/src/leaf.loft
+pub fn who() -> text { "leaf-v1" }
+--- file home/.loft/registry/leaf-1.0.0/tests/t.loft
+use leaf;
+
+fn test_identity() {
+  assert(leaf::who() == "leaf-v1", "leaf-v1");
+}
+--- file home/.loft/registry/pinned-1.0.0/loft.toml
+[package]
+name = "pinned"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/pinned.loft"
+--- file home/.loft/registry/pinned-1.0.0/src/pinned.loft
+pub fn who() -> text { "pinned-v1" }
+--- file home/.loft/registry/pinned-1.0.0/tests/t.loft
+use pinned;
+
+fn test_identity() {
+  assert(pinned::who() == "pinned-v1", "pinned-v1");
+}
+--- file home/.loft/registry/pinned-2.0.0/loft.toml
+[package]
+name = "pinned"
+version = "2.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/pinned.loft"
+--- file home/.loft/registry/pinned-2.0.0/src/pinned.loft
+pub fn who() -> text { "pinned-v2" }
+--- file home/.loft/registry/pinned-2.0.0/tests/t.loft
+use pinned;
+
+fn test_identity() {
+  assert(pinned::who() == "pinned-v2", "pinned-v2");
+}
+--- file home/.loft/registry/sibling-0.0.1/loft.toml
+[package]
+name = "sibling"
+version = "0.0.1"
+loft = ">=0.8"
+
+[library]
+entry = "src/sibling.loft"
+--- file home/.loft/registry/sibling-0.0.1/src/sibling.loft
+pub fn who() -> text { "sibling-FROM-CACHE" }
+--- file home/.loft/registry/sibling-0.0.1/tests/t.loft
+use sibling;
+
+fn test_identity() {
+  assert(sibling::who() == "sibling-FROM-CACHE", "sibling-FROM-CACHE");
+}
+--- file proj/root/badpin.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "9.9.9"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/candidate.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "2.0.0"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/loft.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "1.0.0"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/loft.toml
+[package]
+name = "root"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/root.loft"
+
+[dependencies]
+sibling = ">=0.0.1"
+pinned = ">=1.0"
+chain = ">=1.0"
+unpinned = ">=1.0"
+--- file proj/root/src/root.loft
+pub fn who() -> text { "root" }
+--- file proj/root/tests/t.loft
+use root;
+
+fn test_identity() {
+  assert(root::who() == "root", "root");
+}
+--- file proj/sibling/loft.toml
+[package]
+name = "sibling"
+version = "0.0.1"
+loft = ">=0.8"
+
+[library]
+entry = "src/sibling.loft"
+--- file proj/sibling/src/sibling.loft
+pub fn who() -> text { "sibling-WORKING-COPY" }
+--- file proj/sibling/tests/t.loft
+use sibling;
+
+fn test_identity() {
+  assert(sibling::who() == "sibling-WORKING-COPY", "sibling-WORKING-COPY");
+}
+--- loft 0 @proj/root LOFT_HOME=<d>/home test --deps
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing sibling
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing pinned-1.0.0
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing chain-1.0.0
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing leaf-1.0.0
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: 4 dep(s) tested, 0 failed
+  --deps: skipping unpinned (no path-dep and no lockfile pin — `loft install` writes one)
+=== with_no_lockfile_only_path_and_sibling_deps_resolve
+--- file home/.loft/registry/chain-1.0.0/loft.toml
+[package]
+name = "chain"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/chain.loft"
+
+[dependencies]
+leaf = ">=1.0"
+--- file home/.loft/registry/chain-1.0.0/src/chain.loft
+pub fn who() -> text { "chain-v1" }
+--- file home/.loft/registry/chain-1.0.0/tests/t.loft
+use chain;
+
+fn test_identity() {
+  assert(chain::who() == "chain-v1", "chain-v1");
+}
+--- file home/.loft/registry/leaf-1.0.0/loft.toml
+[package]
+name = "leaf"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/leaf.loft"
+--- file home/.loft/registry/leaf-1.0.0/src/leaf.loft
+pub fn who() -> text { "leaf-v1" }
+--- file home/.loft/registry/leaf-1.0.0/tests/t.loft
+use leaf;
+
+fn test_identity() {
+  assert(leaf::who() == "leaf-v1", "leaf-v1");
+}
+--- file home/.loft/registry/pinned-1.0.0/loft.toml
+[package]
+name = "pinned"
+version = "1.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/pinned.loft"
+--- file home/.loft/registry/pinned-1.0.0/src/pinned.loft
+pub fn who() -> text { "pinned-v1" }
+--- file home/.loft/registry/pinned-1.0.0/tests/t.loft
+use pinned;
+
+fn test_identity() {
+  assert(pinned::who() == "pinned-v1", "pinned-v1");
+}
+--- file home/.loft/registry/pinned-2.0.0/loft.toml
+[package]
+name = "pinned"
+version = "2.0.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/pinned.loft"
+--- file home/.loft/registry/pinned-2.0.0/src/pinned.loft
+pub fn who() -> text { "pinned-v2" }
+--- file home/.loft/registry/pinned-2.0.0/tests/t.loft
+use pinned;
+
+fn test_identity() {
+  assert(pinned::who() == "pinned-v2", "pinned-v2");
+}
+--- file home/.loft/registry/sibling-0.0.1/loft.toml
+[package]
+name = "sibling"
+version = "0.0.1"
+loft = ">=0.8"
+
+[library]
+entry = "src/sibling.loft"
+--- file home/.loft/registry/sibling-0.0.1/src/sibling.loft
+pub fn who() -> text { "sibling-FROM-CACHE" }
+--- file home/.loft/registry/sibling-0.0.1/tests/t.loft
+use sibling;
+
+fn test_identity() {
+  assert(sibling::who() == "sibling-FROM-CACHE", "sibling-FROM-CACHE");
+}
+--- file proj/root/badpin.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "9.9.9"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/candidate.lock
+schema_version = 1
+
+[[package]]
+name = "sibling"
+version = "0.0.1"
+url = "https://example.invalid/sibling.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "pinned"
+version = "2.0.0"
+url = "https://example.invalid/pinned.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "chain"
+version = "1.0.0"
+url = "https://example.invalid/chain.tar.gz"
+sha256 = "00"
+source = "registry"
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+url = "https://example.invalid/leaf.tar.gz"
+sha256 = "00"
+source = "registry"
+--- file proj/root/loft.toml
+[package]
+name = "root"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/root.loft"
+
+[dependencies]
+sibling = ">=0.0.1"
+pinned = ">=1.0"
+chain = ">=1.0"
+unpinned = ">=1.0"
+--- file proj/root/src/root.loft
+pub fn who() -> text { "root" }
+--- file proj/root/tests/t.loft
+use root;
+
+fn test_identity() {
+  assert(root::who() == "root", "root");
+}
+--- file proj/sibling/loft.toml
+[package]
+name = "sibling"
+version = "0.0.1"
+loft = ">=0.8"
+
+[library]
+entry = "src/sibling.loft"
+--- file proj/sibling/src/sibling.loft
+pub fn who() -> text { "sibling-WORKING-COPY" }
+--- file proj/sibling/tests/t.loft
+use sibling;
+
+fn test_identity() {
+  assert(sibling::who() == "sibling-WORKING-COPY", "sibling-WORKING-COPY");
+}
+--- loft 0 @proj/root LOFT_HOME=<d>/home test --deps
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: testing sibling
+  ok    tests/t.loft  (1 fn: test_identity)
+
+coverage: all 1 functions were entered by these tests
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+  --deps: 1 dep(s) tested, 0 failed
+  --deps: skipping pinned (no path-dep and no lockfile pin — `loft install` writes one)
+  --deps: skipping chain (no path-dep and no lockfile pin — `loft install` writes one)
+  --deps: skipping unpinned (no path-dep and no lockfile pin — `loft install` writes one)

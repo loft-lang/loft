@@ -8064,7 +8064,7 @@ struct Census<'a> {
     /// The site an APPEND is about to be judged at: the node, the collection appended to, the
     /// appended source, and the collection's element definition.  The lease runs over the
     /// appended tail only.
-    pending_tail: Option<(Value, Value, Value, u32)>,
+    pending_tail: Option<(Value, Value, Value, Type, u32)>,
     /// `(H-Copy-Lease)` — the copies of a type that declares `OpCopy`: the copy's node and the call
     /// to insert after it ([`crate::lease::copy_cascade_nr`], or a collection's tail walk).
     lease_sites: Vec<(Value, Value)>,
@@ -8104,6 +8104,62 @@ impl Census<'_> {
                 crate::copy_manifest::note_lease_return(self.data, self.d_nr);
             }
         }
+    }
+
+    /// The type of the elements that `OpAppendVector(dst, …, tp)` adds: of the variable `dst`, or
+    /// where `dst` is a place of a variable, of the type the op names.
+    fn append_element(&self, dst: &Value, tp: Option<&Value>) -> Option<Type> {
+        if let Value::Var(v) = dst.unspan() {
+            return match self.func.tp(*v).base() {
+                Type::Vector(elm, _) => Some((**elm).clone()),
+                _ => None,
+            };
+        }
+        place_root(dst, self.data)?;
+        let d = copied_record_def(self.data, tp?)?;
+        Some(self.data.def(d).returned.clone())
+    }
+
+    /// Is `src` a list its own block builds (`q += [x]` on a place)?  Its elements are new, and
+    /// one of them that copies a value is judged at that copy.  The list's name may stand for the
+    /// destination first, so the name's other bindings say nothing of what is appended.
+    fn built_here(&self, src: &Value) -> bool {
+        let Value::Block(bl) = src.unspan() else {
+            return false;
+        };
+        let Some(Value::Var(v)) = bl.operators.last().map(Value::unspan) else {
+            return false;
+        };
+        self.func.is_compiler_generated(*v)
+            && bl
+                .operators
+                .iter()
+                .rev()
+                .find_map(|op| match op.unspan() {
+                    Value::Set(to, from) if to == v => Some(from),
+                    _ => None,
+                })
+                .and_then(|from| place_root(from, self.data))
+                .is_some_and(|root| self.func.label(root).starts_with("__vdb_"))
+    }
+
+    /// The hook of each element the append `node` added to `dst`, or `None` where the type has
+    /// no walk.
+    fn tail_lease(
+        &self,
+        node: Value,
+        dst: Value,
+        src: Value,
+        elm: &Type,
+    ) -> Option<(Value, Value)> {
+        let walk = crate::lease::copy_tail_nr(self.data, self.data.collection_def_nr(elm));
+        let len = self.data.def_nr("OpLengthVector");
+        (walk != u32::MAX && len != u32::MAX).then(|| {
+            (
+                node,
+                Value::Call(walk, vec![dst, Value::Call(len, vec![src])]),
+            )
+        })
     }
 
     #[expect(clippy::too_many_lines, reason = "inherited")]
@@ -8254,34 +8310,54 @@ impl Census<'_> {
             //
             // The SOURCE decides, not the op: one parts loop emits this node both for a copy
             // (`v = a + b`) and for a fresh literal (`v += [mk()]`), and `written_verdict` answers
-            // `move` for the literal because `leaves` reads it as `Leaf::Fresh`.  An append into a
-            // FIELD (`OpAppendVector(OpGetField(rec, fld), src)`) is a different site, recorded by
-            // `Uses::construct_copy`, and is not listed here.
+            // `move` for the literal because `leaves` reads it as `Leaf::Fresh`.  A FIELD that
+            // receives the elements (`OpAppendVector(OpGetField(rec, fld), src)`) is judged as a
+            // variable is (loft#3507): the record holds the new structure, wherever it goes.
             Value::Call(d, args)
                 if *d == self.op_append
                     && args.len() >= 2
                     && !self.member_of_whole_tuple(&args[1])
-                    && matches!(args[0].unspan(), Value::Var(v)
-                        // `__vsnap_N` sets aside what a `&vector` write displaces (loft#3004).
-                        if !self.func.label(*v).starts_with("__vsnap_")
-                            && crate::lease::copy_observed(self.data, self.func.tp(*v).base())) =>
+                    && (matches!(args[0].unspan(), Value::Var(_)) || !self.built_here(&args[1]))
+                    // `__vsnap_N` sets aside what a `&vector` write displaces (loft#3004).
+                    && !matches!(args[0].unspan(), Value::Var(v)
+                        if self.func.label(*v).starts_with("__vsnap_"))
+                    && self
+                        .append_element(&args[0], args.get(2))
+                        .is_some_and(|elm| crate::lease::copy_observed(self.data, &elm)) =>
             {
-                let Some(Value::Var(dest)) = args.first().map(Value::unspan) else {
-                    unreachable!("matched above")
-                };
+                let elm = self
+                    .append_element(&args[0], args.get(2))
+                    .expect("matched above");
                 let mut from = Vec::new();
                 copy_source_roots(&args[1], self.data, self.func, &mut from);
-                let tp = self.data.display_type_name(self.func.tp(*dest));
-                let into = self.func.name(*dest).to_string();
-                let lease = self.frame.written_verdict(&args[1], self.placement);
+                let (tp, into, placement, itself) = if let Value::Var(dest) = args[0].unspan() {
+                    (
+                        self.data.display_type_name(self.func.tp(*dest)),
+                        self.func.name(*dest).to_string(),
+                        self.placement,
+                        from.contains(dest),
+                    )
+                } else {
+                    (
+                        format!("vector<{}>", self.data.display_type_name(&elm)),
+                        place_root(&args[0], self.data)
+                            .map_or_else(|| "-".to_string(), |r| self.func.name(r).to_string()),
+                        Placement::Structure,
+                        args[0].unspan() == args[1].unspan(),
+                    )
+                };
+                let lease = self.frame.written_verdict(&args[1], placement);
                 let liveness = lease_column(self.func, self.frame.liveness_verdict(node, &args[1]));
                 // A self-append (`v += v`) re-reads the grown collection, so its tail length is not
                 // the source's: it is not given a lease site, and stays refused.
-                if !from.contains(dest)
-                    && let Type::Vector(elm, _) = self.func.tp(*dest).base()
-                    && let Some(ed) = elm.heap_def_nr()
-                {
-                    self.pending_tail = Some((node.clone(), args[0].clone(), args[1].clone(), ed));
+                if !itself && let Some(ed) = elm.heap_def_nr() {
+                    self.pending_tail = Some((
+                        node.clone(),
+                        args[0].clone(),
+                        args[1].clone(),
+                        elm.clone(),
+                        ed,
+                    ));
                 }
                 self.note_destination(&args[0]);
                 self.emit(
@@ -8522,22 +8598,11 @@ impl Census<'_> {
         if matches!(lease, Some(crate::lease::Lease::Move)) && !fresh {
             let unleased =
                 |d: u32| crate::lease::leases_whole(self.data, d) && !self.data.owns_droppable(d);
-            if let Some((node, dst, src, ed)) = tail.clone()
+            if let Some((node, dst, src, elm, ed)) = tail.clone()
                 && unleased(ed)
             {
-                if let Value::Var(dv) = dst.unspan()
-                    && let Type::Vector(elm, _) = self.func.tp(*dv).base()
-                {
-                    let walk =
-                        crate::lease::copy_tail_nr(self.data, self.data.collection_def_nr(elm));
-                    let len = self.data.def_nr("OpLengthVector");
-                    if walk != u32::MAX && len != u32::MAX {
-                        self.lease_sites.push((
-                            node,
-                            Value::Call(walk, vec![dst.clone(), Value::Call(len, vec![src])]),
-                        ));
-                    }
-                }
+                self.lease_sites
+                    .extend(self.tail_lease(node, dst, src, &elm));
             } else if let Some((node, dst, d)) = site.clone()
                 && unleased(d)
             {
@@ -8552,24 +8617,10 @@ impl Census<'_> {
             // `(H-Copy-Lease)`: a copy of a type whose every droppable declares `OpCopy` is not
             // refused — the new structure takes its own lease.  Only at a site the rewrite can
             // reach; anywhere else the copy stays refused rather than silently unleased.
-            let tail_call = tail.and_then(|(node, dst, src, ed)| {
-                if !crate::lease::leases_whole(self.data, ed) {
-                    return None;
-                }
-                let Some(Value::Var(dv)) = Some(dst.unspan()) else {
-                    return None;
-                };
-                let Type::Vector(elm, _) = self.func.tp(*dv).base() else {
-                    return None;
-                };
-                let walk = crate::lease::copy_tail_nr(self.data, self.data.collection_def_nr(elm));
-                let len = self.data.def_nr("OpLengthVector");
-                (walk != u32::MAX && len != u32::MAX).then(|| {
-                    (
-                        node,
-                        Value::Call(walk, vec![dst, Value::Call(len, vec![src])]),
-                    )
-                })
+            let tail_call = tail.and_then(|(node, dst, src, elm, ed)| {
+                crate::lease::leases_whole(self.data, ed)
+                    .then(|| self.tail_lease(node, dst, src, &elm))
+                    .flatten()
             });
             match site {
                 _ if tail_call.is_some() => {

@@ -1,0 +1,18 @@
+=== a_false_assertion_fails_the_script
+struct Y { q: integer, r: integer }
+fn ymake(n: integer) -> hash<Y[q, r]> {
+  yv: hash<Y[q, r]> = [];
+  for yi in 0..n { yv[yi + 7, 0] = Y { q: yi + 7, r: 0 }; }
+  yv
+}
+fn ybound(n: integer) -> Y { yb = ymake(n); yb[7, 0] ?? Y { q: -1, r: -1 } }
+fn main() {
+  assert(ybound(3).q == 999, "deliberately wrong: it is 7");
+  println("890 consumed-lift double free OK");
+}
+--- run 1
+error: assertion failed: deliberately wrong: it is 7
+  --> a_false_assertion_fails_the_script.loft:9:1
+  |
+9 |   assert(ybound(3).q == 999, "deliberately wrong: it is 7");
+  | ^

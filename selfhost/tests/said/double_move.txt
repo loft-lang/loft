@@ -1,0 +1,772 @@
+=== f1_parameter_member_into_a_field
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn g(q: S) { c = Hold { h: q.h }; println("{c.h.id}"); }
+fn main() { s = S { h: mk(31) }; g(s); println("{s.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+31
+DROP:31
+31
+DROP:31
+Warning[double-move]: `q` is a parameter, so the caller still owns what `q` holds and releases it, and this container releases its copy too — each owner releases what it owns, so this value is released TWICE at f1_parameter_member_into_a_field.loft:8:30
+=== f2_whole_parameter_appended
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn g(p: H) { v: vector<H> = []; v += [p]; println("{v[0].id}"); }
+fn main() { a = mk(71); g(a); println("{a.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+71
+DROP:71
+71
+DROP:71
+Warning[double-move]: `p` is a parameter, so the caller still owns what `p` holds and releases it, and this container releases its copy too — each owner releases what it owns, so this value is released TWICE at f2_whole_parameter_appended.loft:7:0
+=== f3_whole_parameter_into_an_enum_payload
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+enum W { WH { h: H }, WNone }
+fn g(p: H) { w: W = WH { h: p }; match w { WH { h } => println("{h.id}"), WNone => {} } }
+fn main() { a = mk(72); g(a); println("{a.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+72
+DROP:72
+72
+DROP:72
+Warning[double-move]: `p` is a parameter, so the caller still owns what `p` holds and releases it, and this container releases its copy too — each owner releases what it owns, so this value is released TWICE at f3_whole_parameter_into_an_enum_payload.loft:8:0
+=== f4_tuple_parameter_member_into_a_field
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn g(p: (H, integer)) { c = Hold { h: p.0 }; println("{c.h.id}"); }
+fn main() { t = (mk(73), 1); g(t); println("{t.0.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+73
+DROP:73
+73
+DROP:73
+Warning[double-move]: `p` is a parameter, so the caller still owns what `p` holds and releases it, and this container releases its copy too — each owner releases what it owns, so this value is released TWICE at f4_tuple_parameter_member_into_a_field.loft:8:41
+=== f5_parameter_member_returned
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn g(p: S) -> H { return p.h; }
+fn main() { s = S { h: mk(74) }; x = g(s); println("{x.id}{s.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+7474
+DROP:74
+DROP:74
+Warning[double-move]: a member of the parameter `p` is returned here — the caller still owns that member through the argument it passed, and the caller's copy of the result releases it too, so this value is released TWICE at f5_parameter_member_returned.loft:7:28
+=== f6_copy_inside_an_arm
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn g(p: H, k: integer) { if k > 0 { c = Hold { h: p }; println("{c.h.id}"); } }
+fn main() { a = mk(75); g(a, 1); println("{a.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+75
+DROP:75
+75
+DROP:75
+Warning[double-move]: `p` is a parameter, so the caller still owns what `p` holds and releases it, and this container releases its copy too — each owner releases what it owns, so this value is released TWICE at f6_copy_inside_an_arm.loft:8:0
+=== f7_copy_inside_a_loop
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn g(p: H) { for _i in 0..2 { c = Hold { h: p }; println("{c.h.id}"); } }
+fn main() { a = mk(76); g(a); println("{a.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+76
+DROP:76
+76
+DROP:76
+76
+DROP:76
+Warning[double-move]: `p` is a parameter, so the caller still owns what `p` holds and releases it, and this container releases its copy too — each owner releases what it owns, so this value is released TWICE at f7_copy_inside_a_loop.loft:8:0
+=== f8_parameter_into_two_containers
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn g(p: H) { c1 = Hold { h: p }; c2 = Hold { h: p }; println("{c1.h.id}{c2.h.id}"); }
+fn main() { a = mk(77); g(a); println("{a.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+7777
+DROP:77
+DROP:77
+77
+DROP:77
+Warning[double-move]: `p` is a parameter, so the caller still owns what `p` holds and releases it, and this container releases its copy too — each owner releases what it owns, so this value is released TWICE at f8_parameter_into_two_containers.loft:8:0
+Warning[double-move]: `p` is a parameter, so the caller still owns what `p` holds and releases it, and this container releases its copy too — each owner releases what it owns, so this value is released TWICE at f8_parameter_into_two_containers.loft:8:0
+=== f9_member_of_a_local_holding_the_callers_record
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn g(p: S) { x = p; c = Hold { h: x.h }; println("{c.h.id}"); }
+fn main() { s = S { h: mk(93) }; g(s); println("{s.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+93
+DROP:93
+DROP:93
+93
+DROP:93
+Warning[double-move]: `x` holds its caller's record, copied off a parameter, so the caller still owns what `x` holds and releases it, and this container releases its copy too — each owner releases what it owns, so this value is released TWICE at f9_member_of_a_local_holding_the_callers_record.loft:8:37
+=== g1_parameter_member_overwritten_after_the_copy
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn g(p: S) { c = Hold { h: p.h }; p.h = mk(79); println("{c.h.id}"); }
+fn main() { s = S { h: mk(78) }; g(s); println("{s.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+78
+DROP:78
+79
+DROP:79
+=== g2_whole_parameter_bound_to_a_local
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn g(p: H) { t = p; println("{t.id}"); }
+fn main() { a = mk(80); g(a); println("{a.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+80
+DROP:80
+80
+DROP:80
+=== g3_plain_parameter_member_into_a_mixed_container
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct N { x: integer }
+struct PS { h: H, n: N }
+struct Mix { h: H, n: N }
+fn g(p: PS) { m = Mix { h: mk(83), n: p.n }; println("{m.h.id}"); }
+fn main() { s = PS { h: mk(82), n: N { x: 1 } }; g(s); println("{s.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+83
+DROP:83
+82
+DROP:82
+=== g4_plain_parameter_member_returned
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct N { x: integer }
+struct PS { h: H, n: N }
+fn g(p: PS) -> N { return p.n; }
+fn main() { s = PS { h: mk(84), n: N { x: 2 } }; n = g(s); println("{n.x}{s.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+284
+DROP:84
+=== g5_plain_member_into_a_mixed_container
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct N { x: integer }
+struct Src { n: N }
+struct Mix { h: H, n: N }
+fn main() { s = Src { n: N { x: 5 } }; m = Mix { h: mk(85), n: s.n }; println("{m.h.id}{s.n.x}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+855
+DROP:85
+=== g5_plain_member_into_a_mixed_container.2
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct N { x: integer }
+struct Src { n: N }
+struct Mix { h: H, n: N }
+fn main() { ns: vector<N> = [N { x: 8 }]; m = Mix { h: mk(86), n: ns[0] }; println("{m.h.id}{ns[0].x}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+868
+DROP:86
+=== g5_plain_member_into_a_mixed_container.3
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct N { x: integer }
+struct Src { n: N }
+struct Mix { h: H, n: N }
+fn main() { t = (N { x: 9 }, 1); m = Mix { h: mk(87), n: t.0 }; println("{m.h.id}{t.0.x}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+879
+DROP:87
+=== g6_written_copy_of_a_parameter_releases_its_member_twice_and_is_named
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn g(p: S) { x = p; x.h = mk(96); c = Hold { h: x.h }; println("{c.h.id}"); }
+fn main() { s = S { h: mk(95) }; g(s); println("{s.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+96
+DROP:96
+DROP:96
+95
+DROP:95
+Warning[double-move]: a member of `x` is copied into a container here, and `x` still owns that member and releases it when `x` goes — each owner releases what it owns, so this value is released TWICE at g6_written_copy_of_a_parameter_releases_its_member_twice_and_is_named.loft:8:51
+=== g7_copy_of_a_parameter_copy_handed_on_twice
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn g(p: H) { x = p; t = x; u = x; println("{t.id}{u.id}"); }
+fn main() { a = mk(97); g(a); println("{a.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+9797
+DROP:97
+DROP:97
+DROP:97
+97
+DROP:97
+=== m10_two_handoffs_inside_one_arm
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn main() { c = mk(10); p = true; if p { s1 = S { h: c }; s2 = S { h: c }; println("{s1.h.id}{s2.h.id}"); } }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+1010
+DROP:10
+DROP:10
+Warning[double-move]: `c` is handed to a second owner here — a container or a copy already took ownership of it earlier on this line, and each owner releases what it owns, so this one H value is released TWICE at m10_two_handoffs_inside_one_arm.loft:7:0
+=== m11_distinct_inline_temps
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn main() { s1 = S { h: mk(11) }; s2 = S { h: mk(110) }; println("{s1.h.id}{s2.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+11110
+DROP:110
+DROP:11
+=== m12_nested_container_is_one_owner
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn main() { c = mk(12); n = Nest { s: S { h: c } }; println("{n.s.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+12
+DROP:12
+=== m13_conditional_second_handoff
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn main() { c = mk(13); s1 = S { h: c }; p = true; if p { s2 = S { h: c }; println("{s2.h.id}"); } println("{s1.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+13
+DROP:13
+13
+DROP:13
+=== m14_conditional_reassignment_kills_the_pair
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn main() { c = mk(14); s1 = S { h: c }; p = true; if p { c = mk(140); } s2 = S { h: c }; println("{s1.h.id}{s2.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+14140
+DROP:140
+DROP:14
+=== m1_two_fields_from_one_local
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn main() { c = mk(1); s1 = S { h: c }; s2 = S { h: c }; println("{s1.h.id}{s2.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+11
+DROP:1
+DROP:1
+Warning[double-move]: `c` is handed to a second owner here — a container or a copy already took ownership of it earlier on this line, and each owner releases what it owns, so this one H value is released TWICE at m1_two_fields_from_one_local.loft:7:0
+=== m2_single_handoff
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn main() { c = mk(2); s1 = S { h: c }; println("{s1.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+2
+DROP:2
+=== m3_opposite_arms
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn main() { c = mk(3); p = true; if p { s1 = S { h: c }; println("{s1.h.id}"); } else { s2 = S { h: c }; println("{s2.h.id}"); } }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+3
+DROP:3
+=== m4_reassigned_between_handoffs
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn main() { c = mk(4); s1 = S { h: c }; c = mk(40); s2 = S { h: c }; println("{s1.h.id}{s2.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+440
+DROP:40
+DROP:4
+=== m5_two_distinct_sources
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn main() { a = mk(5); b = mk(50); s1 = S { h: a }; s2 = S { h: b }; println("{s1.h.id}{s2.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+550
+DROP:50
+DROP:5
+=== m6_same_local_into_two_elements
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn main() { c = mk(6); v: vector<H> = [c, c]; println("{len(v)}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+2
+DROP:6
+DROP:6
+Warning[double-move]: `c` is handed to a second owner here — a container or a copy already took ownership of it earlier on this line, and each owner releases what it owns, so this one H value is released TWICE at m6_same_local_into_two_elements.loft:7:21
+=== m7_field_then_element
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn main() { c = mk(7); s1 = S { h: c }; v: vector<H> = [c]; println("{s1.h.id}{len(v)}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+71
+DROP:7
+DROP:7
+Warning[double-move]: `c` is handed to a second owner here — a container or a copy already took ownership of it earlier on this line, and each owner releases what it owns, so this one H value is released TWICE at m7_field_then_element.loft:7:0
+=== m8_loop_iteration_is_invisible
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn main() { c = mk(8); for i in 0..2 { s = S { h: c }; println("{s.h.id}"); } }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+8
+DROP:8
+8
+DROP:8
+Warning[never-read]: Variable i is never read at m8_loop_iteration_is_invisible.loft:7:39
+=== m9_no_droppable_control
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn main() { n = 9; v: vector<integer> = [n, n]; println("{len(v)}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+2
+=== opt_out_silences_without_changing_behaviour
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn main() { c = mk(1); s1 = S { h: c }; s2 = S { h: c }; println("{s1.h.id}{s2.h.id}"); }
+--- run 0 LOFT_NO_DOUBLE_MOVE=1 LOFT_NO_LEASE_REFUSE=1
+11
+DROP:1
+DROP:1
+=== p10_copy_inside_a_loop
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+
+fn main() { s = S { h: mk(10) }; v: vector<H> = []; for _i in 0..2 { v += [s.h]; } println("{len(v)}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+2
+DROP:10
+DROP:10
+DROP:10
+Warning[double-move]: a member of `s` is copied into a container here, and `s` still owns that member and releases it when `s` goes — each owner releases what it owns, so this value is released TWICE at p10_copy_inside_a_loop.loft:8:78
+=== p11_root_returned_after_the_copy
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn g() -> S { s = S { h: mk(11) }; c = Hold { h: s.h }; println("{c.h.id}"); return s; }
+fn main() { t = g(); println("{t.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+11
+DROP:11
+11
+DROP:11
+Warning[double-move]: a member of `s` is copied into a container here, and `s` still owns that member and releases it when `s` goes — each owner releases what it owns, so this value is released TWICE at p11_root_returned_after_the_copy.loft:8:52
+=== p12_self_assignment_keeps_the_copy_pending
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn main() { s = S { h: mk(12) }; c = Hold { h: s.h }; s = s; println("{c.h.id}{s.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+1212
+DROP:12
+DROP:12
+Warning[double-move]: a member of `s` is copied into a container here, and `s` still owns that member and releases it when `s` goes — each owner releases what it owns, so this value is released TWICE at p12_self_assignment_keeps_the_copy_pending.loft:8:50
+=== p13_member_of_a_view_root
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn main() { n = Nest { s: S { h: mk(13) } }; x = n.s; c = Hold { h: x.h }; println("{c.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+13
+DROP:13
+DROP:13
+Warning[double-move]: a member of `x` is copied into a container here, and `x` still owns that member and releases it when `x` goes — each owner releases what it owns, so this value is released TWICE at p13_member_of_a_view_root.loft:8:71
+=== p1_field_into_a_field
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn main() { s = S { h: mk(1) }; c = Hold { h: s.h }; println("{c.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+1
+DROP:1
+DROP:1
+Warning[double-move]: a member of `s` is copied into a container here, and `s` still owns that member and releases it when `s` goes — each owner releases what it owns, so this value is released TWICE at p1_field_into_a_field.loft:8:49
+=== p2_field_into_an_enum_payload
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+enum W { WH { h: H }, WNone }
+fn main() { s = S { h: mk(2) }; w: W = WH { h: s.h }; match w { WH { h } => println("{h.id}"), WNone => {} } }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+2
+DROP:2
+DROP:2
+Warning[double-move]: a member of `s` is copied into a container here, and `s` still owns that member and releases it when `s` goes — each owner releases what it owns, so this value is released TWICE at p2_field_into_an_enum_payload.loft:8:50
+=== p3_field_appended
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+
+fn main() { s = S { h: mk(3) }; v: vector<H> = []; v += [s.h]; println("{v[0].id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+3
+DROP:3
+DROP:3
+Warning[double-move]: a member of `s` is copied into a container here, and `s` still owns that member and releases it when `s` goes — each owner releases what it owns, so this value is released TWICE at p3_field_appended.loft:8:60
+=== p4_field_in_a_vector_literal
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+
+fn main() { s = S { h: mk(4) }; v: vector<H> = [s.h]; println("{v[0].id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+4
+DROP:4
+DROP:4
+Warning[double-move]: a member of `s` is copied into a container here, and `s` still owns that member and releases it when `s` goes — each owner releases what it owns, so this value is released TWICE at p4_field_in_a_vector_literal.loft:8:51
+=== p5_element_into_a_field
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn main() { vs: vector<H> = [mk(5)]; c = Hold { h: vs[0] }; println("{c.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+5
+DROP:5
+DROP:5
+Warning[double-move]: a member of `vs` is copied into a container here, and `vs` still owns that member and releases it when `vs` goes — each owner releases what it owns, so this value is released TWICE at p5_element_into_a_field.loft:8:55
+=== p6_tuple_member_into_a_field
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn main() { tt = (mk(6), 1); c = Hold { h: tt.0 }; println("{c.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+6
+DROP:6
+DROP:6
+Warning[double-move]: a member of `tt` is copied into a container here, and `tt` still owns that member and releases it when `tt` goes — each owner releases what it owns, so this value is released TWICE at p6_tuple_member_into_a_field.loft:8:47
+=== p7_nested_field_into_a_field
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn main() { n = Nest { s: S { h: mk(7) } }; c = Hold { h: n.s.h }; println("{c.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+7
+DROP:7
+DROP:7
+Warning[double-move]: a member of `n` is copied into a container here, and `n` still owns that member and releases it when `n` goes — each owner releases what it owns, so this value is released TWICE at p7_nested_field_into_a_field.loft:8:61
+=== p8_source_rebuilt_after_the_copy
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn main() { s = S { h: mk(8) }; c = Hold { h: s.h }; println("{c.h.id}"); s = S { h: mk(80) }; println("{s.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+8
+DROP:8
+80
+DROP:8
+DROP:80
+Warning[double-move]: a member of `s` is copied into a container here, and `s` still owns that member and releases it when `s` goes — each owner releases what it owns, so this value is released TWICE at p8_source_rebuilt_after_the_copy.loft:8:49
+=== p9_copy_inside_an_arm
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn main() { s = S { h: mk(9) }; p = true; if p { c = Hold { h: s.h }; println("{c.h.id}"); } }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+9
+DROP:9
+DROP:9
+Warning[double-move]: a member of `s` is copied into a container here, and `s` still owns that member and releases it when `s` goes — each owner releases what it owns, so this value is released TWICE at p9_copy_inside_an_arm.loft:8:66
+=== q2_member_bound_to_a_local
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+
+fn main() { s = S { h: mk(22) }; x = s.h; println("{x.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+22
+DROP:22
+=== q3_member_overwritten_after_the_copy
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn main() { s = S { h: mk(23) }; c = Hold { h: s.h }; s.h = mk(24); println("{c.h.id}{s.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+2324
+DROP:23
+DROP:24
+=== q4_member_overwritten_after_an_arm
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn main() { s = S { h: mk(25) }; p = true; if p { c = Hold { h: s.h }; println("{c.h.id}"); } s.h = mk(26); println("{s.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+25
+DROP:25
+26
+DROP:26
+=== q5_member_overwritten_inside_an_arm
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn main() { s = S { h: mk(27) }; c = Hold { h: s.h }; p = true; if p { s.h = mk(28); } println("{c.h.id}{s.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+2728
+DROP:27
+DROP:28
+=== z1_parameter_passed_on_after_the_copy_is_outside
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn look(q: S) { println("{q.h.id}"); }
+fn g(p: S) { c = Hold { h: p.h }; look(p); println("{c.h.id}"); }
+fn main() { s = S { h: mk(88) }; g(s); println("{s.h.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+88
+88
+DROP:88
+88
+DROP:88
+=== z2_loop_variable_is_outside
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+fn main() { vs: vector<H> = [mk(32)]; for e in vs { c = Hold { h: e }; println("{c.h.id}"); } }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+32
+DROP:32
+DROP:32
+=== z3_match_payload_is_outside
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+struct Hold { h: H }
+enum W { WH { h: H }, WNone }
+fn main() { w: W = WH { h: mk(33) }; match w { WH { h } => { c = Hold { h: h }; println("{c.h.id}"); }, WNone => {} } }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+33
+DROP:33
+DROP:33
+=== z5_tuple_member_into_a_tuple_is_outside
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+
+fn main() { tt = (mk(35), 1); t2 = (tt.0, 2); println("{t2.0.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+35
+DROP:35
+DROP:35
+=== z7_whole_parameter_returned_is_not_a_warning
+struct H { id: integer }
+operator drop(self: H) { println("DROP:{self.id}"); }
+fn mk(id: integer) -> H { return H { id: id }; }
+struct S { h: H }
+struct Nest { s: S }
+
+fn g(p: H) -> H { return p; }
+fn main() { a = mk(81); x = g(a); println("{x.id}{a.id}"); }
+--- run 0 LOFT_NO_LEASE_REFUSE=1
+8181
+DROP:81
+DROP:81

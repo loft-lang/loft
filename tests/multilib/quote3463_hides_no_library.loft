@@ -1,0 +1,12 @@
+// `(Disp-Trigger)`, `(F-Reach)` — a library a file names as `lib::` is loaded whatever quotes stand before it, and a
+// name in a text loads none (loft#3463).
+//
+// @falsified-at: ba163d5d2 — the Rust: `time::` names a library this file does not `use`.
+//   CHANNEL: this program, on both backends.
+fn main() {
+  c = '"';
+  n = time::year(time::from_ymd(1970, 1, 1));
+  words = `one " and shapes::x`;
+  hole = "{{ {"in \"a\" text"} }}";
+  assert(n == 1970 && c == '"' && words.len() == 19 && hole.len() == 15, "{n} {words.len()} {hole.len()}");
+}

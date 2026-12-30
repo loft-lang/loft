@@ -5,9 +5,8 @@
 // @PLN91 — scope-pass-port.md step 4: Plan-57's last-use
 // reclaim — the vector stores (`__vdb_N`) whose data dies before their scope ends, their
 // null-init relocated down to the build and an early free before the next store's build.  The
-// store-identity tags (`tag_stores`) and the guards (`reclaim_unfreed_eligible`,
-// `last_use_guard`) run only under a switch and are not carried.  Part of the scope and lifetime
-// tracker (`@I60`).
+// store-identity tags (`tag_stores`) and `last_use_guard` run only under a switch and are not
+// carried.  Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
 use type_hooks;
@@ -444,6 +443,30 @@ pub fn reclaim_free_intent(code: ir::Node, f: ir::Function, db: integer, gf: int
     }
   }
   plan
+}
+
+// `LOFT_STORE_GUARD`: how many stores of the plan are still held when the sibling that comes after their
+// last read is built.  Asked of the body `lastuse_reclaim` answered: any but 0 is a fault of that pass.
+pub fn reclaim_unfreed(code: ir::Node, f: ir::Function, db: integer, gf: integer, fr: integer, drop_bearing: vector<integer>) -> integer {
+  plan = reclaim_free_intent(code, f, db, gf, fr, drop_bearing);
+  if len(plan.intent_st) == 0 { return 0; }
+  match scope_fn::unspan(code) {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      left = 0;
+      for st in plan.intent_st {
+        later = plan.intent_later[st#index]!;
+        freed = false;
+        for o in ops {
+          if contains_alloc(o, later, db) { break; }
+          if freed_var(o, fr) == st { freed = true; break; }
+        }
+        if !freed { left += 1; }
+      }
+      left
+    },
+    _ => 0
+  }
 }
 
 // The locals whose record type has a drop cascade,

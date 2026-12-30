@@ -5,6 +5,7 @@
 // @PLN249 — per-file compile type keys and C type identifiers
 
 use ir;
+use binds;
 
 pub const BASE_TYPES = 7;
 
@@ -25,6 +26,8 @@ pub struct TypeNames {
   pub declared: hash<DeclaredType[tp]>,
   pub labels: vector<SourceKeyLabel>,
   pub has_labels: boolean,
+  // The type variable of each placeholder row, for a header's keys (`header_type_names`).
+  pub type_vars: hash<DeclaredType[tp]>,
 }
 
 // One `(key, id)` entry in `HostIds`.
@@ -97,7 +100,7 @@ fn is_better_decl(b: ir::Bundle, tn: TypeNames, cand: integer, cur: integer) -> 
 
 // Build `TypeNames` with optional explicit `(source, label)` overrides.
 pub fn type_names_with_labels(b: ir::Bundle, labels: vector<SourceKeyLabel>, has_labels: boolean) -> TypeNames {
-  tn = TypeNames { declared: [], labels: labels, has_labels: has_labels };
+  tn = TypeNames { declared: [], labels: labels, has_labels: has_labels, type_vars: [] };
   for d in b.data.definitions {
     tp = d.known_type;
     // DefType: Struct = 5, Enum = 3, EnumValue = 4.
@@ -112,6 +115,20 @@ pub fn type_names_with_labels(b: ir::Bundle, labels: vector<SourceKeyLabel>, has
       tn.declared += [DeclaredType { tp: tp, def_nr: d#index }];
     } else if is_better_decl(b, tn, d#index, cur.def_nr) {
       tn.declared += [DeclaredType { tp: tp, def_nr: d#index }];
+    }
+  }
+  tn
+}
+
+// `type_names_with_labels` for the keys of a header (`TypeNames::with_labels`): these name the
+// type variable whose placeholder row a type is.  An instance replaces the row of the variable it
+// binds, and no other one.
+pub fn header_type_names(b: ir::Bundle, labels: vector<SourceKeyLabel>, has_labels: boolean) -> TypeNames {
+  tn = type_names_with_labels(b, labels, has_labels);
+  for d in b.data.definitions {
+    tp = d.known_type;
+    if tp >= 0 && tp != 65535 && tn.type_vars[tp] == null && binds::is_type_var_placeholder(b, d#index) {
+      tn.type_vars += [DeclaredType { tp: tp, def_nr: d#index }];
     }
   }
   tn
@@ -177,7 +194,12 @@ fn write_type_key(tn: TypeNames, b: ir::Bundle, tp: integer, path: vector<intege
     PtTrie { content, key } => "trie<{write_type_key(tn, b, content, next_path, ident)}>[{key}]",
     PtStruct { fields } => {
       if row.name.starts_with("__typevar_") {
-        return "typevar";
+        holder = tn.type_vars[tp];
+        if holder == null {
+          return "typevar";
+        }
+        hd = b.data.definitions[holder.def_nr]!;
+        return "typevar:{label_of_source(tn, b, hd.source)}::{hd.name}";
       }
       lt = row.name.find("<") ?? row.name.size();
       stem = row.name[0..lt];

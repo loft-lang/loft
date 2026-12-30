@@ -162,10 +162,16 @@ struct RefWalk {
   // The parameters that are WORK buffers, handed down through a recursive group: no part of the
   // answer, so what is written into one is a local's.
   work_buffer: vector<boolean>,
+  // The locals a call builds its answer in: each has a store of its own, also where joining the
+  // arms of a choice gave it the dependencies of the other arm.
+  own_buffer: vector<boolean>,
   // Per variable, whether every value it is given is a place of others, and those others.
   views_only: vector<boolean>,
   view_roots: vector<vector<integer>>,
   assignments: integer,
+  // Each assignment walked: the variable, and the blocks it stands in.
+  assigned_var: vector<integer>,
+  assigned_at: vector<vector<integer>>,
   holds_var: vector<integer>,
   holds_list: vector<RefHold>,
   hoists: vector<RefHoist>,
@@ -190,7 +196,7 @@ struct RefWalk {
   refusals: vector<RefRefusal>,
   // The parameter pairs this function links, as the walk finds them.
   found: vector<ParamPair>,
-  // The functions it hands two arguments or more, whose pairs it asked.
+  // The functions it hands an argument, whose pairs it asked.
   callees: vector<integer>,
   // The function values of this body (`note_fn_values`), read once: per variable the one
   // definition it can hold (-1 none, or any), and what the closures it was given captured.
@@ -235,9 +241,12 @@ fn new_walk(b: ir::Bundle) -> RefWalk {
     replaced_homes: [],
     made_in: [],
     work_buffer: [],
+    own_buffer: [],
     views_only: [],
     view_roots: [],
     assignments: 0,
+    assigned_var: [],
+    assigned_at: [],
     holds_var: [],
     holds_list: [],
     hoists: [],
@@ -290,6 +299,10 @@ fn walk_function(b: ir::Bundle, w: RefWalk, d_nr: integer, code: ir::Node) {
   w.replaced_homes = [];
   w.made_in = [for _ in 0..vc { -1 }];
   w.work_buffer = work_buffers(def);
+  w.own_buffer = [for _ in 0..vc { false }];
+  note_own_buffers(b, w, def.variables, code);
+  w.assigned_var = [];
+  w.assigned_at = [];
   w.views_only = [for _ in 0..vc { true }];
   w.view_roots = [for _ in 0..vc { [] }];
   w.assignments = 0;
@@ -333,8 +346,9 @@ fn no_site(w: RefWalk) {
 // that reads them.  A function that hands its own parameters to a callee which links them links
 // them too.  A function placed from its header (@PLN249) starts from what its header says.
 //
-// A pair names two parameters, so a function of one has none; and a walk answers the same until
-// the pairs of a function it calls grow, so only then is it walked again.
+// A pair names two parameters, or the answer twice where it holds a reference into itself, so a
+// function without parameters has none; and a walk answers the same until the pairs of a function
+// it calls grow, so only then is it walked again.
 fn param_pairs(b: ir::Bundle) -> RefWalk {
   w = new_walk(b);
   nd = len(b.data.definitions);
@@ -347,7 +361,7 @@ fn param_pairs(b: ir::Bundle) -> RefWalk {
     fact = own::placed_fact(b, d, "stored_pairs");
     if fact != null {
       w.pairs[d] = decode_pairs(fact!);
-    } else if len(def.attributes) >= 2 && len(def.code) > 0 && !(def.code[0]! is NdNull) {
+    } else if len(def.attributes) >= 1 && len(def.code) > 0 && !(def.code[0]! is NdNull) {
       functions += [d];
     }
   }
@@ -1026,6 +1040,11 @@ fn note_home_removal(w: RefWalk, bl: ir::Block) {
 #long "inherited"
 fn walk_ref_node(b: ir::Bundle, w: RefWalk, code: ir::Node) {
   match code { NdSpan { inner } => { walk_ref_node(b, w, inner); return; }, _ => {} }
+  given = assigns(b, code);
+  if given >= 0 {
+    w.assigned_var += [given];
+    w.assigned_at += [w.path];
+  }
   match code {
     NdLine { n: ln } => {
       if ln > 0 {
@@ -1130,7 +1149,11 @@ fn walk_ref_node(b: ir::Bundle, w: RefWalk, code: ir::Node) {
       walk_ref_node(b, w, inner);
       w.replaced = if len(homes) == 0 { -1 } else { sv };
       w.replaced_homes = homes;
-      walk_assigned(w, sv);
+      // `v = f(…, v)`, `v` the buffer `f` delivers in: its value began at the call, which has
+      // written into it by now.
+      if delivered_in(b, f, inner) != sv {
+        walk_assigned(w, sv);
+      }
       vt = f.variables[sv]!.type_def[0] ?? ir::TyVoid;
       if el_types::base(vt) is TyReference {
         log_write(w, sv, 0, 65535, [if is_null_node(b, inner) { WROTE_NULL } else { WROTE_OTHER }], true);
@@ -1214,15 +1237,20 @@ fn bring_arm(b: ir::Bundle, w: RefWalk, v: integer, rhs: ir::Node) {
       wt = f.variables[rw]!.type_def[0] ?? ir::TyVoid;
       v_rec = match el_types::base(vt) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
       w_rec = match el_types::base(wt) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
-      if v_rec && len(el_types::deps(vt)) == 0 && w_rec {
+      if v_rec && len(el_types::deps(vt)) == 0 && w_rec && delivers(b, w, f, rhs, 0) < 0 {
         walk_copy(b, w, rhs, ir::NdVar { n: v });
       }
     },
     _ => {}
   }
   refused = len(w.refusals);
-  if len(answered_args(b, rhs)) > 0 {
-    walk_copy(b, w, rhs, ir::NdVar { n: v });
+  // One that answers in its own buffer (`fn relay(i) -> Bag { lit(i) }`) copies nothing: the bind
+  // takes the buffer over.
+  buffer = delivered_in(b, f, rhs);
+  for a in answered_args(b, rhs) {
+    if buffer < 0 || el_ir::unspan(a) != (ir::NdVar { n: buffer }) {
+      walk_copy(b, w, a, ir::NdVar { n: v });
+    }
   }
   // A callee that answers its argument on one path only brings what its fresh result holds too.
   if len(w.refusals) == refused {
@@ -1448,12 +1476,15 @@ fn view_bind(b: ir::Bundle, w: RefWalk, v: integer, rhs: ir::Node) {
   if !own::type_holds_stored_ref(b, vt) {
     return;
   }
+  answers_own = fn_value_own(b, w, f, rhs);
   through = fn_value_holds(b, w, f, rhs);
-  if len(through) > 0 {
+  if len(answers_own) + len(through) > 0 {
     tcx = carry_ctx(w, f, v, "", false);
     if tcx != null {
-      no_site(w);
-      walk_carry(b, w, tcx!, through);
+      if keep_own(b, w, f, tcx!, rhs, answers_own) && len(through) > 0 {
+        no_site(w);
+        walk_carry(b, w, tcx!, through);
+      }
       return;
     }
   }
@@ -1461,16 +1492,20 @@ fn view_bind(b: ir::Bundle, w: RefWalk, v: integer, rhs: ir::Node) {
   // references came from.  The copy stands in the value (`k = f(h).h`), or in a temporary that
   // is the tail of a block (`k = Bag { h: h }.h`).
   copied = match el_ir::unspan(rhs) { NdBlock => true, NdInsert => true, NdCall => true, _ => false };
-  if !fresh && !copied && len(el_types::deps(vt)) == 0 {
+  taken = delivers(b, w, f, rhs, 0);
+  if !fresh && !copied && taken < 0 && len(el_types::deps(vt)) == 0 {
     return;
   }
-  viewed = copy_source(b, f, rhs);
-  if viewed < 0 || viewed == v {
-    return;
-  }
+  buffer = delivered_in(b, f, rhs);
   reach: vector<integer> = [];
-  if ref_chain(w, f, viewed, reach) < 0 {
-    return;
+  for viewed in copy_sources(b, f, rhs) {
+    if viewed == v {
+      continue;
+    }
+    one: vector<integer> = [];
+    if ref_chain(w, f, viewed, one) >= 0 {
+      reach += one;
+    }
   }
   // A field at a fixed place (`k = b.h`) brings the references of that field alone, each at its
   // own offset, so a later `k.doc = o` replaces the one it brought.
@@ -1496,6 +1531,13 @@ fn view_bind(b: ir::Bundle, w: RefWalk, v: integer, rhs: ir::Node) {
         hm.at_var = -1;
         hm.at_off = 0;
       }
+      // `b = made()` takes the whole answer over, and with it the records in it.
+      if taken >= 0 && hm.home == taken {
+        own = taken_over(b, w, f, v, hm);
+        if own != null {
+          hm = own!;
+        }
+      }
       if len([for h in holds if hold_same(h, hm) { 1 }]) == 0 {
         holds += [hm];
       }
@@ -1504,7 +1546,9 @@ fn view_bind(b: ir::Bundle, w: RefWalk, v: integer, rhs: ir::Node) {
   if len(holds) == 0 {
     return;
   }
-  cx = carry_ctx(w, f, v, "", false);
+  // A callee that answers in its buffer under its own name hands `v` the record itself.
+  direct = buffer >= 0 && answered_args(b, rhs).contains(ir::NdVar { n: buffer });
+  cx = carry_ctx(w, f, v, "", direct);
   if cx == null {
     return;
   }
@@ -1544,7 +1588,7 @@ fn ref_chain(w: RefWalk, f: ir::Function, v: integer, out: vector<integer>) -> i
       return -1 - cur;
     }
     within = w.made_in[cur] ?? -1;
-    lies_in = if within >= 0 { [within] } else { el_types::deps(f.variables[cur]!.type_def[0] ?? ir::TyVoid) };
+    lies_in = if within >= 0 { [within] } else if w.own_buffer[cur] ?? false { [] } else { el_types::deps(f.variables[cur]!.type_def[0] ?? ir::TyVoid) };
     for d in lies_in {
       if d >= 0 && d < len(f.variables) && !out.contains(d) {
         out += [d];
@@ -1564,7 +1608,7 @@ fn holder_block_life(w: RefWalk, f: ir::Function, h: integer) -> vector<integer>
   for v in vars {
     fp0: vector<integer>? = null;
     // (The store a local collection is built in is made anew where the collection is.)
-    if starts_with(own::var_label(f, v), "__ref") || starts_with(own::var_label(f, v), "__vdb") {
+    if starts_with(own::var_label(f, v), "__ref") || starts_with(own::var_label(f, v), "__vdb") || starts_with(own::var_label(f, v), "__ncc") {
       fp0 = home_life(w, f, v);
     } else if w.has_first[v]! {
       fp0 = w.first_set[v]!;
@@ -1946,21 +1990,196 @@ fn fixed_place(b: ir::Bundle, f: ir::Function, place: ir::Node) -> vector<intege
   }
 }
 
+// The buffer the call `value` delivers its own answer in (-1 none).
+fn delivered_in(b: ir::Bundle, f: ir::Function, value: ir::Node) -> integer {
+  match el_ir::unspan(value) {
+    NdCall { def_nr, args } => {
+      slot = binds::hidden_return_buffer_attr(b.data.definitions[def_nr]!) ?? -1;
+      if slot >= 0 && slot < len(args) {
+        match el_ir::unspan(args[slot]!) {
+          NdVar { n: bv } => if starts_with(own::var_label(f, bv), "__ref") { return bv; },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+  -1
+}
+
+// Marks every local a call in `n` delivers its answer in (`RefWalk.own_buffer`).
+fn note_own_buffers(b: ir::Bundle, w: RefWalk, f: ir::Function, n: ir::Node) {
+  buffer = delivered_in(b, f, n);
+  if buffer >= 0 && !f.variables[buffer]!.argument {
+    w.own_buffer[buffer] = true;
+  }
+  for c in el_ir::children(n) {
+    note_own_buffers(b, w, f, c);
+  }
+}
+
+// `hold`, a reference inside a call's answer to a record of that answer, once `v` has taken the
+// answer over.  The record stays while each assignment of `v` refills it in place; any other one
+// ends it, and then no second name may take the reference (`Walk::taken_over`).  A temporary of the
+// compiler takes nothing over: the reference stays at the buffer.
+fn taken_over(b: ir::Bundle, w: RefWalk, f: ir::Function, v: integer, hold: RefHold) -> RefHold? {
+  if ref_hidden(f, v) || is_unwrap(f, v) {
+    return null;
+  }
+  own0 = hold_for(w, f, v, hold.field);
+  if own0 == null {
+    return null;
+  }
+  own_hold = own0!;
+  own_hold.root = hold.root;
+  counts = [0, 0];
+  count_assignments(b, f, b.data.definitions[w.d_nr]!.code[0] ?? ir::NdNull, v, counts);
+  if counts[1]! > 0 {
+    // Kept where it is: moved out of a loop, the next pass would end it.
+    own_hold.root = true;
+    if counts[0]! + counts[1]! > 1 {
+      own_hold.home_path += [NO_BLOCK];
+    }
+  }
+  own_hold
+}
+
+// Adds to `counts` how many assignments of `v` in `n` refill it in place — a call that builds its
+// answer in the buffer it is offered, and does not read `v` — and how many do anything else.
+fn count_assignments(b: ir::Bundle, f: ir::Function, n: ir::Node, v: integer, counts: vector<integer>) {
+  match n {
+    NdSet { var: sv, inner } => if sv == v {
+      for arm in value_arms(inner) {
+        at = if refills(b, f, v, arm) { 0 } else { 1 };
+        counts[at] = counts[at]! + 1;
+      }
+    },
+    _ => if assigns(b, n) == v { counts[1] = counts[1]! + 1; }
+  }
+  for c in el_ir::children(n) {
+    count_assignments(b, f, c, v, counts);
+  }
+}
+
+// The buffer whose whole answer `value` hands on (-1 none): a call's own, or that of the call a
+// temporary of the compiler took it from (`made(i)!`, `made(i) ?? other`).
+fn delivers(b: ir::Bundle, w: RefWalk, f: ir::Function, value: ir::Node, depth: integer) -> integer {
+  match el_ir::unspan(value) {
+    NdCall => { return delivered_in(b, f, value); },
+    NdBlock { block } => {
+      n = len(block[0]!.operators);
+      return if n == 0 { -1 } else { delivers(b, w, f, block[0]!.operators[n - 1]!, depth) };
+    },
+    NdInsert { items } => {
+      n = len(items);
+      return if n == 0 { -1 } else { delivers(b, w, f, items[n - 1]!, depth) };
+    },
+    NdVar { n: named } => {
+      if depth > 4 || !(ref_hidden(f, named) || is_unwrap(f, named)) {
+        return -1;
+      }
+      from: vector<integer> = [];
+      delivered_to(b, w, f, b.data.definitions[w.d_nr]!.code[0] ?? ir::NdNull, named, depth + 1, from);
+      if len(from) == 1 { return from[0]!; }
+    },
+    _ => {}
+  }
+  -1
+}
+
+// Adds to `from` the buffer each value given to `named` in `n` delivers.
+fn delivered_to(b: ir::Bundle, w: RefWalk, f: ir::Function, n: ir::Node, named: integer, depth: integer, from: vector<integer>) {
+  match n {
+    NdSet { var: v, inner } => if v == named && !is_null_node(b, inner) { from += [delivers(b, w, f, inner, depth)]; },
+    _ => if assigns(b, n) == named { from += [-1]; }
+  }
+  for c in el_ir::children(n) {
+    delivered_to(b, w, f, c, named, depth, from);
+  }
+}
+
+fn refills(b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node) -> boolean {
+  buffer = delivered_in(b, f, value);
+  buffer >= 0 && !names_var(value, v) && len([for a in answered_args(b, value) if el_ir::unspan(a) != (ir::NdVar { n: buffer }) { 1 }]) == 0
+}
+
+fn names_var(n: ir::Node, v: integer) -> boolean {
+  if n == (ir::NdVar { n: v }) {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if names_var(c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// The variable the node `n` gives a new value: `v = …`, or a record minted into it (-1 none).
+fn assigns(b: ir::Bundle, n: ir::Node) -> integer {
+  match n {
+    NdSet { var: v } => v,
+    NdCall { def_nr, args } => {
+      if len(args) > 0 && b.data.definitions[def_nr]!.name == "OpDatabase" {
+        match el_ir::unspan(args[0]!) { NdVar { n: v } => { return v; }, _ => {} }
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
+fn count_assigned(b: ir::Bundle, n: ir::Node, v: integer) -> integer {
+  found = if assigns(b, n) == v { 1 } else { 0 };
+  for c in el_ir::children(n) {
+    found += count_assigned(b, c, v);
+  }
+  found
+}
+
+// May `v` get another value after this point, while the holder of `cx` is still read: by an
+// assignment not walked yet, or by the next pass of a loop inside the holder's life?
+fn assigned_later(b: ir::Bundle, w: RefWalk, f: ir::Function, v: integer, cx: CarryCtx) -> boolean {
+  if ref_hidden(f, v) {
+    return true;
+  }
+  walked = 0;
+  again = false;
+  for av in w.assigned_var {
+    if av != v {
+      continue;
+    }
+    walked += 1;
+    for bk in w.path {
+      if w.loops.contains(bk) && (cx.caller || !cx.p.contains(bk)) && w.assigned_at[av#index]!.contains(bk) {
+        again = true;
+      }
+    }
+  }
+  again || walked != count_assigned(b, b.data.definitions[w.d_nr]!.code[0] ?? ir::NdNull, v)
+}
+
+// The parameter `p` holds a reference to a record that lies in `p` itself, or, with `root`, to `p`
+// as a whole.
+fn holds_itself(w: RefWalk, f: ir::Function, p: integer, field: text, root: boolean) {
+  at = arg_at(f, p);
+  w.found += [ParamPair { holder: at, home: at, field: field, root: root, carried: false }];
+}
+
 fn value_home(b: ir::Bundle, f: ir::Function, val: ir::Node) -> integer {
   u = el_ir::unspan(val);
   match u {
     NdCall { def_nr, args } => {
       if !starts_with(b.data.definitions[def_nr]!.name, "Op") {
-        slot = binds::hidden_return_buffer_attr(b.data.definitions[def_nr]!) ?? -1;
-        if slot >= 0 && slot < len(args) {
-          match el_ir::unspan(args[slot]!) {
-            NdVar { n: bv } => if starts_with(own::var_label(f, bv), "__ref") { return bv; },
-            _ => {}
-          }
+        buffer = delivered_in(b, f, u);
+        if buffer >= 0 {
+          return buffer;
         }
         for a in rev(args) {
           match el_ir::unspan(a) {
             NdVar { n: bv } => if starts_with(own::var_label(f, bv), "__ref") { return bv; },
+            // `id(made(i))`: what the inner call answers.
+            NdCall => { inner_home = value_home(b, f, a); if inner_home >= 0 { return inner_home; } },
             _ => {}
           }
         }
@@ -1988,6 +2207,34 @@ fn copy_source(b: ir::Bundle, f: ir::Function, value: ir::Node) -> integer {
     _ => {}
   }
   value_home(b, f, value)
+}
+
+// Every variable `value` may bring references from: its `copy_source`, and what each argument
+// brings that a call in it may answer (`id(made(i)).h`).
+fn copy_sources(b: ir::Bundle, f: ir::Function, value: ir::Node) -> vector<integer> {
+  s = copy_source(b, f, value);
+  out: vector<integer> = if s >= 0 { [s] } else { [] };
+  for a in answered_args(b, read_from(b, value)) {
+    for more in copy_sources(b, f, a) {
+      if !out.contains(more) {
+        out += [more];
+      }
+    }
+  }
+  out
+}
+
+// The value a chain of reads (`f(h).hs[0]!.h`) starts at.
+fn read_from(b: ir::Bundle, value: ir::Node) -> ir::Node {
+  match el_ir::unspan(value) {
+    NdCall { def_nr, args } => {
+      if len(args) > 0 && starts_with(b.data.definitions[def_nr]!.name, "OpGet") {
+        return read_from(b, args[0]!);
+      }
+    },
+    _ => {}
+  }
+  el_ir::unspan(value)
 }
 
 // The value a block answers, through every block it ends in.
@@ -2088,7 +2335,8 @@ fn remember_holds(w: RefWalk, f: ir::Function, h: integer, kept: vector<RefHold>
   }
   for v in ch {
     for kh in kept {
-      known = false;
+      // What `h` holds of itself is no other variable's.
+      known = v != h && kh.home == h;
       for hv in w.holds_var {
         if !known && hv == v && hold_same(w.holds_list[hv#index]!, kh) {
           known = true;
@@ -2174,11 +2422,13 @@ fn outlive_message(w: RefWalk, f: ir::Function, cx: CarryCtx, hold: RefHold) -> 
   } else {
     "the `{hold.field}` field inside `{written_var_name(f, named)}`"
   };
-  home_name = if ref_hidden(f, hold.home) || is_unwrap(f, hold.home) { "a temporary" } else { "`{written_var_name(f, hold.home)}`" };
+  home_name = if hold.home == cx.h || ref_hidden(f, hold.home) || is_unwrap(f, hold.home) { "a temporary" } else { "`{written_var_name(f, hold.home)}`" };
   ends = if cx.caller {
     "when this function returns"
   } else if len([for hb in hold.home_path if w.loops.contains(hb) && !cx.p.contains(hb) { 1 }]) > 0 {
     "with this loop pass"
+  } else if len(hold.home_path) > 0 && hold.home_path[len(hold.home_path) - 1]! == NO_BLOCK {
+    "when it is given another value"
   } else {
     "with its block"
   };
@@ -2298,14 +2548,18 @@ fn walk_copy(b: ir::Bundle, w: RefWalk, src: ir::Node, dst: ir::Node) {
     }
     return;
   }
-  through = fn_value_holds(b, w, b.data.definitions[w.d_nr]!.variables, src);
-  if len(through) > 0 {
+  fv = b.data.definitions[w.d_nr]!.variables;
+  answers_own = fn_value_own(b, w, fv, src);
+  through = fn_value_holds(b, w, fv, src);
+  if len(answers_own) + len(through) > 0 {
     td = walk_root(b, dst);
     if td >= 0 {
-      tcx = carry_ctx(w, b.data.definitions[w.d_nr]!.variables, td, "", false);
+      tcx = carry_ctx(w, fv, td, "", false);
       if tcx != null {
-        no_site(w);
-        walk_carry(b, w, tcx!, through);
+        if keep_own(b, w, fv, tcx!, src, answers_own) && len(through) > 0 {
+          no_site(w);
+          walk_carry(b, w, tcx!, through);
+        }
       }
     }
     return;
@@ -2318,12 +2572,18 @@ fn walk_copy(b: ir::Bundle, w: RefWalk, src: ir::Node, dst: ir::Node) {
     return;
   }
   f = b.data.definitions[w.d_nr]!.variables;
-  // (A call's fresh result carries what the callee put into its return buffer.)
-  s = copy_source(b, f, src);
   d = walk_root(b, dst);
-  if s < 0 || d < 0 {
+  if d < 0 {
     return;
   }
+  // (A call's fresh result carries what the callee put into its return buffer.)
+  for s in copy_sources(b, f, src) {
+    copy_from(b, w, f, s, d, src, dst);
+  }
+}
+
+// `walk_copy` of what `s`, a source of `src`, holds into the holder `d` of `dst`.
+fn copy_from(b: ir::Bundle, w: RefWalk, f: ir::Function, s: integer, d: integer, src: ir::Node, dst: ir::Node) {
   // (A record with no reference in it brings none, whatever else its source holds.)
   hs = if tree_no_stored_refs(b, place_record_kt(b, f, dst), []) { [] } else { holds_of(w, f, s) };
   // (A literal's temporary is the tail of the block that builds it.)
@@ -2423,7 +2683,7 @@ fn walk_call_writes(b: ir::Bundle, w: RefWalk, callee: integer, args: vector<ir:
 
 // `Walk::call`: a callee that stores a reference between two of its arguments.
 fn walk_call(b: ir::Bundle, w: RefWalk, callee: integer, args: vector<ir::Node>) {
-  if len(args) < 2 {
+  if len(args) < 1 {
     return;
   }
   if !w.callees.contains(callee) {
@@ -2446,6 +2706,9 @@ fn walk_call(b: ir::Bundle, w: RefWalk, callee: integer, args: vector<ir::Node>)
     }
     holds: vector<RefHold> = [];
     if link.home < len(b.data.definitions[callee]!.attributes) && el_types::base(b.data.definitions[callee]!.attributes[link.home]!.typedef[0] ?? ir::TyVoid) is TyFunction {
+      if !handed_own(b, w, f, cx!, args[link.home]!) {
+        return;
+      }
       holds = closure_holds(b, w, f, args[link.home]!, link.field);
     }
     // An argument that is a choice (`(a ?? b).f()`) hands on any record it may answer.
@@ -2611,16 +2874,19 @@ fn walk_answer(b: ir::Bundle, w: RefWalk, value: ir::Node) {
   yielded_values(value, yielded);
   for one in yielded {
     for v in ref_answers(f, w.staged_var, w.staged_of, one) {
+      if !keep_own(b, w, f, CarryCtx { h: buffer, caller: true, param: buffer, p: [], via: "", direct: false }, v, fn_value_own(b, w, f, v)) {
+        continue;
+      }
       holds = fn_value_holds(b, w, f, v);
       for a in answered_args(b, v) {
         s = copy_source(b, f, a);
         if s >= 0 {
-          holds += leaving_with(w, f, s);
+          holds += leaving_with(w, f, s, buffer);
         }
       }
       s = copy_source(b, f, v);
       if s >= 0 {
-        holds += leaving_with(w, f, s);
+        holds += leaving_with(w, f, s, buffer);
       }
       for h in holds {
         holds[h#index].at_var = -1;
@@ -2635,12 +2901,20 @@ fn walk_answer(b: ir::Bundle, w: RefWalk, value: ir::Node) {
 // The references a local `s` takes out of the function.  A parameter's are its caller's, who reads
 // them off the dependencies of the answer; and a record that lies in what leaves
 // (`t.first = t.items[0]`, `t` answered), or is kept in its store, goes with it.
-fn leaving_with(w: RefWalk, f: ir::Function, s: integer) -> vector<RefHold> {
+fn leaving_with(w: RefWalk, f: ir::Function, s: integer, buffer: integer) -> vector<RefHold> {
   vars: vector<integer> = [];
   if ref_chain(w, f, s, vars) < 0 {
     return [];
   }
-  [for h in holds_of(w, f, s) if !lies_in(w, f, h.home, vars) && !(h.kept_in >= 0 && lies_in(w, f, h.kept_in, vars)) { h }]
+  out: vector<RefHold> = [];
+  for h in holds_of(w, f, s) {
+    if lies_in(w, f, h.home, vars) || (h.kept_in >= 0 && lies_in(w, f, h.kept_in, vars)) {
+      holds_itself(w, f, buffer, h.field, h.root && h.home == s);
+    } else {
+      out += [h];
+    }
+  }
+  out
 }
 
 fn lies_in(w: RefWalk, f: ir::Function, v: integer, vars: vector<integer>) -> boolean {
@@ -2766,6 +3040,103 @@ fn fn_value_call(b: ir::Bundle, value: ir::Node) -> ir::Node {
   }
 }
 
+// The references the answer of a call through a function value holds to records in itself, `value`
+// as for `fn_value_holds`: the fields.
+fn fn_value_own(b: ir::Bundle, w: RefWalk, f: ir::Function, value: ir::Node) -> vector<text> {
+  match fn_value_call(b, value) {
+    NdCallRef { var: fv } => { return own_of(b, w, f, ir::NdVar { n: fv }); },
+    _ => {}
+  }
+  []
+}
+
+// `fn_value_own` of the function value `value`; one nobody can name may answer a reference into its
+// answer wherever the type has one.
+fn own_of(b: ir::Bundle, w: RefWalk, f: ir::Function, value: ir::Node) -> vector<text> {
+  out: vector<text> = [];
+  match el_ir::unspan(value) {
+    NdVar { n: fv } => {
+      read_fn_values(b, w, f);
+      d = w.fn_target[fv]!;
+      if d < 0 {
+        answer = match el_types::base(el_types::peel_link(f.variables[fv]!.type_def[0] ?? ir::TyVoid)) { TyFunction { result } => result, _ => ir::TyVoid };
+        named = reference_targets(b, answer);
+        if len(named) > 0 {
+          out += [named[0]!.field];
+        }
+        return out;
+      }
+      if !w.callees.contains(d) {
+        w.callees += [d];
+      }
+      slot = binds::hidden_return_buffer_attr(b.data.definitions[d]!) ?? -1;
+      for link in w.pairs[d]! {
+        if slot >= 0 && link.holder == slot && link.home == slot {
+          out += [link.field];
+        }
+      }
+    },
+    _ => {}
+  }
+  out
+}
+
+// The function `value` is handed to a callee that answers what it answers, and copies it: a
+// reference that answer holds into itself would name the original.  Refused here, where the
+// function is known; a parameter's is judged by the caller (`Walk::handed_own`).
+fn handed_own(b: ir::Bundle, w: RefWalk, f: ir::Function, cx: CarryCtx, value: ir::Node) -> boolean {
+  for one in value_arms(value) {
+    is_param = match el_ir::unspan(one) { NdVar { n: v } => f.variables[v]!.argument, _ => false };
+    if !is_param {
+      fields = own_of(b, w, f, one);
+      if len(fields) > 0 {
+        refuse_ends_here(w, f, cx, fields[0]!);
+        return false;
+      }
+    }
+  }
+  true
+}
+
+// The holder of `cx` takes `value`, an answer (or a part of one) that holds the references `fields`
+// into itself.  The answer lies in a temporary of the call: a variable takes the whole of it over,
+// while a part, and an answer copied on to the caller, name a record that ends with this block.
+// Answers whether the holder may keep it (`Walk::keep_own`).
+fn keep_own(b: ir::Bundle, w: RefWalk, f: ir::Function, cx: CarryCtx, value: ir::Node, fields: vector<text>) -> boolean {
+  whole = el_ir::unspan(value) is NdCallRef;
+  by_param = match fn_value_call(b, value) { NdCallRef { var: fv } => f.variables[fv]!.argument, _ => false };
+  for field in fields {
+    if cx.caller {
+      // The caller names the function: `handed_own`.
+      if by_param {
+        continue;
+      }
+      refuse_ends_here(w, f, cx, field);
+      return false;
+    }
+    hold0 = hold_for(w, f, cx.h, field);
+    if hold0 == null {
+      continue;
+    }
+    if !whole && life_outlives(false, cx.p, w.path) {
+      refuse_ends_here(w, f, cx, field);
+      return false;
+    }
+    hold = hold0!;
+    hold.root = true;
+    hold.home_path += [NO_BLOCK];
+    remember_holds(w, f, cx.h, [hold]);
+  }
+  true
+}
+
+// The refusal of a reference into a temporary that ends with the block walked now.
+fn refuse_ends_here(w: RefWalk, f: ir::Function, cx: CarryCtx, field: text) {
+  plain = CarryCtx { h: cx.h, caller: cx.caller, param: cx.param, p: cx.p, via: "", direct: false };
+  hold = RefHold { home: cx.h, home_path: w.path, param: -1, field: field, root: true, at_var: -1, at_off: 0, target: -1, evacuated_from: [], carried: false, kept_in: -1 };
+  w.refusals += [RefRefusal { line: w.cur_line, msg: outlive_message(w, f, plain, hold) }];
+}
+
 // The references a call through a function value answers with, `value` being that call or a part
 // read out of its answer (`Walk::function_value_holds`).
 fn fn_value_holds(b: ir::Bundle, w: RefWalk, f: ir::Function, value: ir::Node) -> vector<RefHold> {
@@ -2791,7 +3162,7 @@ fn fn_value_holds(b: ir::Bundle, w: RefWalk, f: ir::Function, value: ir::Node) -
       }
       slot = binds::hidden_return_buffer_attr(b.data.definitions[d]!) ?? -1;
       for link in w.pairs[d]! {
-        if slot < 0 || link.holder != slot {
+        if slot < 0 || link.holder != slot || link.home == link.holder {
           continue;
         }
         if link.home >= len(args) {
@@ -2915,12 +3286,22 @@ fn walk_carry(b: ir::Bundle, w: RefWalk, cx: CarryCtx, holds: vector<RefHold>) {
     if hold.param >= 0 {
       if !cx.caller {
         kept += [hold];
-      } else if cx.param != hold.param {
+      } else {
         w.found += [ParamPair { holder: arg_at(f, cx.param), home: arg_at(f, hold.param), field: hold.field, root: hold.root, carried: hold.carried }];
       }
       continue;
     }
-    if !life_outlives(cx.caller, cx.p, hold.home_path) {
+    // What a holder keeps of itself ends with it.
+    if !cx.caller && hold.home == cx.h {
+      kept += [hold];
+      continue;
+    }
+    // Judged as what it is now; the mark stays for a copy made elsewhere.
+    now = hold.home_path;
+    if len(now) > 0 && now[len(now) - 1]! == NO_BLOCK && !assigned_later(b, w, f, hold.home, cx) {
+      now = now[0..len(now) - 1];
+    }
+    if !life_outlives(cx.caller, cx.p, now) {
       kept += [hold];
       continue;
     }
@@ -2943,6 +3324,9 @@ fn walk_carry(b: ir::Bundle, w: RefWalk, cx: CarryCtx, holds: vector<RefHold>) {
     nh.evacuated_from = if resolved == 3 { hold.home_path } else { [] };
     if resolved >= 2 {
       nh.kept_in = cx.h;
+      if cx.caller {
+        holds_itself(w, f, cx.param, hold.field, false);
+      }
     }
     kept += [nh];
   }
@@ -2951,6 +3335,9 @@ fn walk_carry(b: ir::Bundle, w: RefWalk, cx: CarryCtx, holds: vector<RefHold>) {
 
 // 0 = refuse, 1 = hoist, 2 = place (`@FR-R-Place`), 3 = evacuate (`@FR-O-Proxy`).
 fn resolve_hold(b: ir::Bundle, w: RefWalk, cx: CarryCtx, hold: RefHold, msg: text) -> integer {
+  if len(hold.home_path) > 0 && hold.home_path[len(hold.home_path) - 1]! == NO_BLOCK {
+    return 0;
+  }
   f = b.data.definitions[w.d_nr]!.variables;
   site = w.cur_site;
   refilled = len([for hb in hold.home_path if w.loops.contains(hb) && !cx.p.contains(hb) { 1 }]) > 0;

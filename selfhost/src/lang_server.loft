@@ -141,7 +141,7 @@ fn word_size(lines: const vector<text>, line: integer, col: integer) -> integer 
   cs = [for c in (lines[line] ?? "").char_slice(max(col, 0), (lines[line] ?? "").len()) { c }];
   n = 0;
   #decreases len(cs) - n
-  while n < len(cs) && lang_buffer::in_word(cs[n]!) { n += 1; }
+  while n < len(cs) && lang_construct::in_word(cs[n]!) { n += 1; }
   max(n, 1)
 }
 
@@ -333,7 +333,7 @@ fn hover(s: Server, uri: text, line: integer, col: integer) -> text {
   look(s, uri);
   about = construct(s, lines, line, col);
   here = (lines[line - 1] ?? "").char_slice(col - 1, col);
-  on_word = here != "" && lang_buffer::in_word(here[0]!);
+  on_word = here != "" && lang_construct::in_word(here[0]!);
   what = if about != "" && !on_word { null } else { lang_buffer::under(s.read!, s.seen, lines, s.root, line, col) };
   body = about;
   if what != null {

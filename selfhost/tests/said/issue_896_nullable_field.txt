@@ -1,0 +1,136 @@
+=== a_bare_read_reaches_the_payload
+struct Inner { z: integer }
+struct H { maybe: Inner?, tag: integer }
+fn main() { h = H { maybe: Inner{z:7}, tag: 1 }; println("bare {h.maybe.z}"); }
+--- both 0
+bare 7
+=== a_copy_carries_presence_in_both_states
+struct Inner { z: integer }
+struct H { maybe: Inner?, tag: integer }
+fn main() {
+a = H { maybe: null, tag: 1 };
+b = a;
+println("absent {b.maybe == null}");
+c = H { maybe: Inner{z:5}, tag: 2 };
+d = c;
+println("present {d.maybe == null} z {(d.maybe ?? Inner{z:-1}).z}");
+}
+--- both 0
+absent true
+present false z 5
+=== a_host_inside_a_vector_still_answers_absent
+struct Inner { z: integer }
+struct H { maybe: Inner?, tag: integer }
+fn main() { v: vector<H> = [H{maybe:null,tag:1}]; println("v {v[0].tag} isnull {v[0].maybe == null}"); }
+--- both 0
+v 1 isnull true
+=== a_non_nullable_struct_field_stays_dense
+struct Inner { z: integer }
+struct D { inner: Inner, tag: integer }
+fn main() { d = D { inner: Inner{z:5}, tag: 1 }; println("dense {d.inner.z}"); }
+--- both 0
+dense 5
+=== a_nullable_field_nests_inside_a_nullable_payload
+struct Leaf { z: integer }
+struct Mid { leaf: Leaf?, m: integer }
+struct Top { mid: Mid?, t: integer }
+fn main() {
+x = Top { mid: null, t: 1 };
+println("outer {x.mid == null}");
+y = Top { mid: Mid{leaf:null, m:2}, t: 1 };
+println("inner {(y.mid ?? Mid{leaf:null,m:0}).leaf == null}");
+}
+--- both 0
+outer true
+inner true
+=== a_text_payload_survives_clear_and_reuse
+struct Inner { s: text }
+struct H { maybe: Inner?, tag: integer }
+fn main() {
+h = H { maybe: Inner{s:"alpha"}, tag: 1 };
+println("1 {(h.maybe ?? Inner{s:\"none\"}).s}");
+h.maybe = null;
+println("2 {(h.maybe ?? Inner{s:\"none\"}).s}");
+h.maybe = Inner{s:"beta"};
+println("3 {(h.maybe ?? Inner{s:\"none\"}).s}");
+}
+--- both 0
+1 alpha
+2 none
+3 beta
+=== a_vector_payload_is_released_on_clear
+struct Inner { v: vector<integer> }
+struct H { maybe: Inner?, tag: integer }
+fn main() {
+h = H { maybe: Inner{v:[1,2,3]}, tag: 1 };
+h.maybe = null;
+println("len {len((h.maybe ?? Inner{v:[]}).v)}");
+}
+--- both 0
+len 0
+=== assigning_a_value_makes_the_field_present
+struct Inner { z: integer }
+struct H { maybe: Inner?, tag: integer }
+fn main() { h = H { maybe: null, tag: 1 }; h.maybe = Inner{z:9}; println("z {(h.maybe ?? Inner{z:-1}).z} isnull {h.maybe == null}"); }
+--- both 0
+z 9 isnull false
+=== assigning_null_clears_the_field
+struct Inner { z: integer }
+struct H { maybe: Inner?, tag: integer }
+fn main() { h = H { maybe: Inner{z:9}, tag: 1 }; h.maybe = null; println("z {(h.maybe ?? Inner{z:-1}).z} isnull {h.maybe == null}"); }
+--- both 0
+z -1 isnull true
+=== coalesce_keeps_the_value_when_present
+struct Inner { z: integer }
+struct H { maybe: Inner?, tag: integer }
+fn main() { h = H { maybe: Inner{z:9}, tag: 1 }; println("z {(h.maybe ?? Inner{z:-1}).z}"); }
+--- both 0
+z 9
+=== coalesce_takes_the_default_when_absent
+struct Inner { z: integer }
+struct H { maybe: Inner?, tag: integer }
+fn main() { h = H { maybe: null, tag: 1 }; println("z {(h.maybe ?? Inner{z:-1}).z}"); }
+--- both 0
+z -1
+=== construct_with_field_omitted_compiles_on_both_backends
+struct Inner { z: integer }
+struct H { maybe: Inner?, tag: integer }
+fn main() { h = H { tag: 1 }; println("tag {h.tag}"); }
+--- both 0
+tag 1
+=== construct_with_null_is_accepted
+struct Inner { z: integer }
+struct H { maybe: Inner?, tag: integer }
+fn main() { h = H { maybe: null, tag: 1 }; println("tag {h.tag}"); }
+--- both 0
+tag 1
+=== construct_with_value_is_accepted
+struct Inner { z: integer }
+struct H { maybe: Inner?, tag: integer }
+fn main() { h = H { maybe: Inner{z:9}, tag: 1 }; println("tag {h.tag}"); }
+--- both 0
+tag 1
+=== equality_against_null_answers_false_when_present
+struct Inner { z: integer }
+struct H { maybe: Inner?, tag: integer }
+fn main() { h = H { maybe: Inner{z:9}, tag: 1 }; println("isnull {h.maybe == null}"); }
+--- both 0
+isnull false
+=== equality_against_null_answers_true_when_absent
+struct Inner { z: integer }
+struct H { maybe: Inner?, tag: integer }
+fn main() { h = H { maybe: null, tag: 1 }; println("isnull {h.maybe == null}"); }
+--- both 0
+isnull true
+=== presence_survives_a_call_in_both_directions
+struct Inner { z: integer }
+struct H { maybe: Inner?, tag: integer }
+fn take(h: H) -> boolean { h.maybe == null }
+fn make(present: boolean) -> H { if present { H{maybe:Inner{z:4},tag:1} } else { H{maybe:null,tag:1} } }
+fn main() {
+println("param {take(H{maybe:null,tag:1})} {take(H{maybe:Inner{z:1},tag:1})}");
+println("ret {make(false).maybe == null} {make(true).maybe == null}");
+}
+--- both 0
+param true false
+ret true false

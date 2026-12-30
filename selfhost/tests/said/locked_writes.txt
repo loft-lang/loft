@@ -1,0 +1,126 @@
+=== a_write_into_an_exposed_value_lands_in_a_release_build
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.n = 5;
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- native 0
+RAN
+5 ab [1,2]
+Warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`) at a_write_into_an_exposed_value_lands_in_a_release_build.loft:6:0
+=== a_write_into_an_exposed_value_lands_in_a_release_build.2
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.v += [3];
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- native 0
+RAN
+1 ab [1,2,3]
+Warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`) at a_write_into_an_exposed_value_lands_in_a_release_build.2.loft:6:0
+=== a_write_into_an_exposed_value_lands_in_a_release_build.3
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.v.insert(0, 9);
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- native 0
+RAN
+1 ab [9,1,2]
+Warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`) at a_write_into_an_exposed_value_lands_in_a_release_build.3.loft:6:7
+=== a_write_into_an_exposed_value_lands_in_a_release_build.4
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.v.clear();
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- native 0
+RAN
+1 ab []
+Warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`) at a_write_into_an_exposed_value_lands_in_a_release_build.4.loft:6:7
+=== a_write_into_an_exposed_value_lands_in_a_release_build.5
+struct D { n: integer, t: text, v: vector<integer> }
+fn main() {
+  d = D { n: 1, t: "ab", v: [1, 2] };
+  expose(7, d);
+  println("RAN");
+  d.t += "cd";
+  println("{d.n} {d.t} {d.v}");
+  release(7, d);
+}
+--- native 0
+RAN
+1 abcd [1,2]
+Warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 4) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`) at a_write_into_an_exposed_value_lands_in_a_release_build.5.loft:6:0
+=== read_only_data_is_refused_when_built_interpreted
+fn main() {
+  src: vector<u8> = [1, 2, 3];
+  assert(write_bytes("locked_fm.tmp", src), "write");
+  m = file_map("locked_fm.tmp") ?? [];
+  m += [4 as u8];
+  println("reached {m}");
+}
+--- run 3
+Error: Cannot modify 'm': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = m`, a bind copies) and write the copy at read_only_data_is_refused_when_built_interpreted.loft:5:9|3
+=== read_only_data_is_refused_when_built_interpreted.2
+struct D { n: integer }
+fn main() {
+  println("RAN");
+  d = D { n: 1 };
+  d#lock = true;
+  println("{d.n}");
+}
+--- run 3
+Error: `d#lock` is removed — declare the value `const` to make it read-only (a write to it is then refused when the program is built), or bind a copy (`w = d`) to change at read_only_data_is_refused_when_built_interpreted.2.loft:5:11
+=== read_only_data_is_refused_when_built_interpreted.3
+fn main() {
+  println("RAN");
+  v = [1, 2];
+  if v#lock { println("locked"); }
+}
+--- run 3
+Error: `v#lock` is removed — declare the value `const` to make it read-only (a write to it is then refused when the program is built), or bind a copy (`w = v`) to change at read_only_data_is_refused_when_built_interpreted.3.loft:4:14
+=== read_only_data_is_refused_when_built_native
+fn main() {
+  src: vector<u8> = [1, 2, 3];
+  assert(write_bytes("locked_fm.tmp", src), "write");
+  m = file_map("locked_fm.tmp") ?? [];
+  m += [4 as u8];
+  println("reached {m}");
+}
+--- native 3
+Error: Cannot modify 'm': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = m`, a bind copies) and write the copy at read_only_data_is_refused_when_built_native.loft:5:9|3
+=== read_only_data_is_refused_when_built_native.2
+struct D { n: integer }
+fn main() {
+  println("RAN");
+  d = D { n: 1 };
+  d#lock = true;
+  println("{d.n}");
+}
+--- native 3
+Error: `d#lock` is removed — declare the value `const` to make it read-only (a write to it is then refused when the program is built), or bind a copy (`w = d`) to change at read_only_data_is_refused_when_built_native.2.loft:5:11
+=== read_only_data_is_refused_when_built_native.3
+fn main() {
+  println("RAN");
+  v = [1, 2];
+  if v#lock { println("locked"); }
+}
+--- native 3
+Error: `v#lock` is removed — declare the value `const` to make it read-only (a write to it is then refused when the program is built), or bind a copy (`w = v`) to change at read_only_data_is_refused_when_built_native.3.loft:4:14

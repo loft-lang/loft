@@ -1295,7 +1295,7 @@ fn test() {
   ns += [Item{k: 1}];
   ns += [Item{k: 2}];
   s = ns;
-  assert(len(s) == 3, "s has 3 after reassign");
+  assert(len(s) == 2, "s holds what ns holds");
 }
 "#,
     );

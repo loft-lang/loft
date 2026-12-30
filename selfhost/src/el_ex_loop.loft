@@ -441,6 +441,12 @@ fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         _ = el_vars::pop_loop(vars);
         return ex(el_ir::v_block([], ir::TyVoid, "par (clause not parsed)"), ir::TyVoid);
       }
+      if el_convert::plain_scalar(el_types::base(x.tp)) || el_convert::plain_enum(el_types::base(x.tp)) || struct_ref(e, el_types::base(x.tp)) >= 0 {
+        if !e.first_pass {
+          el::diag_error(e, -1, "cannot iterate over {el_convert::source_type_name(e, x.tp)}; expected vector, sorted, index, hash, text, or range");
+        }
+        return ex(ir::NdNull, ir::TyVoid);
+      }
       el::refuse(e, "a `for` over this type: {type_kind(x.tp)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -481,6 +487,17 @@ fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     TyVector { inner } => { elem = inner; },
     _ => {}
   }
+  // The hoisted vector's store is made of its wrapper's type, which a vector that only a call answers
+  // (`stack_trace()`) has had no other reason for.
+  if vec >= 0 && in_type is TyVector && !el_types::has_unknown(elem) && el_types::type_var(e, el_types::base(elem)) < 0 {
+    enm = el_types::elem_name(e, elem);
+    if enm != "" && struct_ref(e, elem) >= 0 && el_schema::wants_vector_def(e, enm, elem) {
+      el_schema::make_vector_def(e, elem, enm, el::pos_at(e, e.p.nodes[source].at), true);
+      if !e.first_pass && el_schema::wrapper_def_of(e, elem, enm) >= 0 {
+        el_schema::lay_out_late(e, el_schema::wrapper_def_of(e, elem, enm));
+      }
+    }
+  }
   // `for_type`: the element, borrowing the hoisted vector; a tuple element as its record.
   var_tp = el_types::element_type(e, if vec < 0 { elem } else { el_types::with_deps(elem, [vec]) });
   members: vector<ir::TypeT> = [];
@@ -488,9 +505,7 @@ fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     members = match elem { TyTuple { elems } => elems, _ => [] };
     td = el_types::tuple_def_of(e, members);
     if len(members) != len(binds) || td < 0 {
-      if !e.first_pass || !el_types::is_unknown(elem) {
-        el::refuse(e, "a `for` destructuring something other than a tuple of its arity");
-      }
+      no_such_pattern(e, elem, len(binds));
       return ex(ir::NdNull, ir::TyVoid);
     }
     var_tp = ir::TyReference { n: td, dep: [vec] };
@@ -742,6 +757,14 @@ pub fn yield_slot(t: ir::TypeT) -> integer {
   }
 }
 
+// `@FR-I-For` — a `for` whose pattern of `names` names does not fit its element type.
+fn no_such_pattern(e: el::El, elem: ir::TypeT, names: integer) {
+  if e.first_pass || el_types::is_unknown(elem) { return; }
+  held = match el_types::base(elem) { TyTuple { elems } => len(elems), _ => 0 };
+  if held == names { el::refuse(e, "a `for` destructuring a tuple with no record type"); return; }
+  el::diag_error(e, -1, if held > 0 { "for-destructure: pattern has {names} names but iterated tuple has {held} elements" } else { "for-destructure requires a tuple element type, got {el_convert::source_type_name(e, elem)}" });
+}
+
 // `parse_for` over a generator (`Type::Iterator` of a call): the coroutine held in a `___gen_N`,
 // each turn its next value (`OpCoroutineNext`, the element's size), the loop left once it is
 // exhausted (`OpCoroutineExhausted`).
@@ -754,7 +777,7 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
   if len(h.binds) > 1 {
     members = match step { TyTuple { elems } => elems, _ => [] };
     if len(members) != len(h.binds) {
-      el::refuse(e, "a `for` destructuring something other than a tuple of its arity");
+      no_such_pattern(e, step, len(h.binds));
       return ex(ir::NdNull, ir::TyVoid);
     }
   }
@@ -853,9 +876,8 @@ pub fn generator_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex) -> Ex {
 
 // `parse_for` over a type's own `operator next` (@F32): the source held in `___iter_obj_N`, a
 // view of it; each step binds the loop's variable to `next(___iter_obj_N)` and leaves at the
-// element type's null, then runs the body.  A `next` taking hidden buffers (a heap item), a
-// destructured or filtered walk, and an element whose null is no plain integer's are refused by
-// name.
+// element type's null, passes over what the filter refuses, then runs the body.  A `next` with
+// more parameters than its cursor and a destructured walk are refused by name.
 pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: integer) -> Ex {
   held_v = match el_ir::unspan(x.code) { NdVar { n: hv } => hv, _ => -1 };
   // (`@FR-I-Cursor`: a `for` over a variable steps that variable, and a value-`const` cursor
@@ -878,8 +900,8 @@ pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: inte
     step = ir::TyUnknown { n: 0 };
   }
   vis = if nd < 0 { 1 } else { len([for na in el::def(e, nd).attributes if !na.hidden && !starts_with(own::attr_label(na), "__") { 1 }]) };
-  if len(h.binds) > 1 || h.filter != null || vis != 1 {
-    el::refuse(e, "a `for` over a user `next` that destructures, filters or takes a buffer");
+  if len(h.binds) > 1 || vis != 1 {
+    el::refuse(e, "a `for` over a user `next` that destructures or takes a buffer");
     return ex(ir::NdNull, ir::TyVoid);
   }
   lv = loop_var(vars, h.src_id, h.id, step);
@@ -897,6 +919,7 @@ pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: inte
   el_vars::push_loop(vars, lv);
   vars.active_values += [x.code];
   el_ex_iter_attr::push_last_err(vars, lv, h.filter != null, el_ex_iter_attr::SNAPSHOT_LAST_ERR);
+  fc = el_ex_for::loop_filter(e, vars, h.filter);
   // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
   // start, the range's own facts included.
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
@@ -919,9 +942,12 @@ pub fn user_next_for(e: el::El, vars: el_vars::Vars, h: ForHead, x: Ex, nd: inte
   brk = el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break");
   steps: vector<ir::Node> = [
     el_ir::v_set(lv, cr!.code),
-    el_ir::v_if(absent, brk, ir::NdNull),
-    b.code
+    el_ir::v_if(absent, brk, ir::NdNull)
   ];
+  if fc != null {
+    steps += [fc!];
+  }
+  steps += [b.code];
   setup = if held_v >= 0 { ir::NdInsert { items: [] } } else { el_ir::v_set(io, x.code) };
   el_ex_null::counted(e, cnt, ex(el_ir::v_block([setup, el_ir::v_loop(steps, "For loop")], ir::TyVoid, "For block"), ir::TyVoid))
 }
@@ -1026,11 +1052,17 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
     record = true;
     marked = true;
   }
+  // (A `S?` of a struct on a size cycle, `vector<Tree?>`, is stored as its link word.)
+  link_word = el_ex_into::link_word_elem_def(e, elem) >= 0;
+  if link_word {
+    size = 4;
+    record = true;
+  }
   if (size < 0 && !marked) || (op == "" && !record) {
     return null;
   }
   i = ir::NdVar { n: idx };
-  get = if record && !e.first_pass && el_ex_substitute::linked_record(e, elem) { el::cl(e, "OpVectorRefNullable", [ir::NdVar { n: vec }, i]) } else { el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: vec }, ir::NdInt { n: size }, i]) };
+  get = if link_word || record && !e.first_pass && el_ex_substitute::linked_record(e, elem) { el::cl(e, "OpVectorRefNullable", [ir::NdVar { n: vec }, i]) } else { el::cl(e, "OpGetVectorNullable", [ir::NdVar { n: vec }, ir::NdInt { n: size }, i]) };
   if !record {
     get = elem_read(e, elem, get);
   }
@@ -1040,7 +1072,7 @@ pub fn vector_step(e: el::El, vec: integer, idx: integer, elem: ir::TypeT, rev: 
   // (A tagged `__nullable<S>` element is the slot itself: its tag is at the element's start.)
   // (A LINKED element is read through its id, `OpVectorRefNullable`: the record itself — a
   // struct-enum element a `reference<E>` field links among them, `@FR-H-LongRef`.)
-  if record && !marked && pk >= 0 && !e.first_pass && !is_nullable_wrapper(e, elem) && !el_ex_substitute::linked_record(e, elem) {
+  if record && !marked && !link_word && pk >= 0 && !e.first_pass && !is_nullable_wrapper(e, elem) && !el_ex_substitute::linked_record(e, elem) {
     get = el::cl(e, "OpGetField", [get, ir::NdInt { n: 0 }, ir::NdInt { n: pk }]);
   }
   // A tuple element is read as its record.
@@ -1111,15 +1143,7 @@ pub fn yield_expr(e: el::El, vars: el_vars::Vars, from: boolean, ye: integer?) -
   }
   outer_boxed = vars.boxed_tuple_at;
   vars.boxed_tuple_at = match e.p.nodes[ye!] { SCall { at: yca } => yca, _ => -1 };
-  saved_expect_node = vars.expect_node;
-  saved_expect = ex(ir::NdNull, vars.expect);
-  if keyed_kind(el_types::base(step)) && e.p.nodes[ye!] is SVecLit {
-    vars.expect_node = ye!;
-    vars.expect = step;
-  }
-  x = el_ex_assign::expression(e, vars, ye!);
-  vars.expect_node = saved_expect_node;
-  vars.expect = saved_expect.tp;
+  x = el_ex_literal::read_against(e, vars, ye!, step);
   vars.boxed_tuple_at = outer_boxed;
   if step is TyVoid {
     el::refuse(e, "a `yield` outside a generator");
@@ -1275,7 +1299,7 @@ pub fn yield_from(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   sub = el_ex_assign::expression(e, vars, n);
   if !(sub.tp is TyIterator) {
     if !e.first_pass && !cursor_vector_mismatch(e, sub, ir::TyIterator { step: match el_types::base(sub.tp) { TyVector { inner: yfi } => yfi, _ => ir::TyVoid }, inner: ir::TyNull }) {
-      el::refuse(e, "a `yield from` of something other than a generator");
+      if !el_types::is_unknown(sub.tp) { el::diag_error(e, n, "yield from requires an iterator expression"); }
     }
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -1690,9 +1714,9 @@ pub fn comprehension_apart(e: el::El, vars: el_vars::Vars, n: integer, elem: ir:
 // `comprehension_filed`.  Null where the position expects no dense keyed collection.
 pub fn comprehension_keyed_value(e: el::El, vars: el_vars::Vars, n: integer) -> Ex? {
   result = if e.context >= 0 { el::def(e, e.context).returned[0] ?? ir::TyVoid } else { ir::TyVoid };
-  ct = if vars.expect_node == n && keyed_kind(el_types::base(vars.expect)) && !(vars.expect is TyOptional) {
+  ct = if vars.expect_node == n && keyed_kind(el_types::base(vars.expect)) {
     el_types::without_deps(el_types::base(vars.expect))
-  } else if keyed_kind(el_types::base(result)) && !(result is TyOptional) && el_ex_deliver::tail_syntax(e, vars.body) == n {
+  } else if keyed_kind(el_types::base(result)) && el_ex_deliver::tail_syntax(e, vars.body) == n {
     el_types::without_deps(el_types::base(result))
   } else {
     ir::TyVoid
@@ -1824,7 +1848,7 @@ fn plain_vector_place(e: el::El, place: ir::Node) -> boolean {
 }
 
 #long "inherited"
-pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer, declared: ir::TypeT = ir::TyUnknown { n: 0 }, as_value: boolean = false, append: boolean = false, field_deps: vector<integer>? = null) -> Ex {
+pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer, declared: ir::TypeT = ir::TyUnknown { n: 0 }, as_value: boolean = false, append: boolean = false, tells_type: boolean = false, field_deps: vector<integer>? = null) -> Ex {
   binds: vector<text> = [];
   source = 0;
   filter: integer? = null;
@@ -2107,9 +2131,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   if destructure {
     cmembers = match elem { TyTuple { elems: dmes } => dmes, _ => [] };
     if len(cmembers) != len(binds) || (!gen && ctd < 0) {
-      if !e.first_pass || !el_types::is_unknown(elem) {
-        el::refuse(e, "a comprehension destructuring something other than a tuple of its arity");
-      }
+      no_such_pattern(e, elem, len(binds));
       return ex(ir::NdNull, ir::TyVoid);
     }
   }
@@ -2324,6 +2346,13 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       converted = true;
     } else if declared is TyOptional && el_types::is_equal(e, el_types::without_deps(el_types::base(declared)), in_t) {
       in_t = el_types::without_deps(declared);
+    } else if declared is TyOptional && in_t is TyNull {
+      // (A body that answers nothing but `null`: the element is the declared one, absent.)
+      in_t = el_types::without_deps(declared);
+      if !e.first_pass && (el_convert::plain_scalar(el_types::base(declared)) || el_types::base(declared) is TyText) {
+        conv_body = stored(e, vars, b, in_t) ?? b.code;
+        converted = true;
+      }
     }
   }
   if el_types::is_unknown(in_t) || el_types::is_unknown(elem) {
@@ -2386,6 +2415,10 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   // (So is a vector element: its handle zeroed, the body's vector copied in, `OpCopyRecord` —
   // a `vector<τ>?` one too, the shape asked of its base, `@FR-N-Shape`.)
   made_vec = el_types::base(in_t) is TyVector && (el_types::elem_name(e, in_t) != "" || el_ex_base::has_nullable_vec_elem(in_t)) && (!(b.tp is TyOptional) || in_t is TyOptional);
+  // (A body that is a null alone, for a vector that may be absent: the null vector, typed as the element.)
+  if made_vec && in_t is TyOptional && b.tp is TyNull {
+    b = ex(if e.first_pass { b.code } else { el::cl(e, "OpNullRefSentinel", []) }, el_types::without_deps(in_t));
+  }
   made_narrow = push == "" && el_types::base(in_t) is TyInteger;
   made = apart || (text_el || made_d >= 0 || made_vec || made_narrow) && (!(b.tp is TyOptional) || own_null || (made_vec && in_t is TyOptional) || (made_narrow && in_t is TyOptional));
   // (So is a TUPLE element: the body into `_comp_N`, each member written at its offset in the
@@ -2420,7 +2453,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     return ex(ir::NdNull, ir::TyVoid);
   }
   // (A declared element that may be absent keeps its `?` where the body's vector has none.)
-  elem_tp = if made_vec && in_t is TyOptional && !(b.tp is TyOptional) { ir::TyOptional { inner: b.tp } } else if text_el || made_vec { b.tp } else { rec_t };
+  elem_tp = if (b.tp is TyNull && in_t is TyOptional) { in_t } else if made_vec && in_t is TyOptional && !(b.tp is TyOptional) { ir::TyOptional { inner: b.tp } } else if text_el || made_vec { b.tp } else { rec_t };
   has_decl = !el_types::is_unknown(declared) && !(declared is TyVoid);
   if v >= 0 && !append && !el_vars::change_var_type(e, vars, v, ir::TyVector { inner: if as_value && has_decl { el_types::without_deps(in_t) } else { elem_tp }, dep: [] }) {
     el_convert::refuse_retype(e, vars);
@@ -2437,7 +2470,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   rows = if v >= 0 && made_tup { el_ex_base::tuple_vector_rows(e, in_t, n, vars.annotated.contains(v)) } else if v >= 0 { vector_rows(e, in_t, n, vars.annotated.contains(v)) } else { field_rows(dest) };
   if e.first_pass {
-    return ex(ir::NdNull, if as_value && v >= 0 { ir::TyVector { inner: elem_tp, dep: el_types::deps(el_vars::tp(vars, v)) } } else { ir::TyVoid });
+    return ex(ir::NdNull, if v >= 0 && (as_value || tells_type) { ir::TyVector { inner: elem_tp, dep: el_types::deps(el_vars::tp(vars, v)) } } else { ir::TyVoid });
   }
   if v >= 0 && !made_tup {
     el_ex_literal::vector_of(e, in_t);
@@ -2576,7 +2609,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       el::refuse(e, "a comprehension of this element type: {type_kind(in_t)}");
       return ex(ir::NdNull, ir::TyVoid);
     }
-    steps += [el_ir::v_set(comp, b_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, tek, ir::NdInt { n: 65535 }])), tfs_c!, el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, tek, ir::NdInt { n: 65535 }])];
+    steps += [el_ir::v_set(comp, b_code), el_ir::v_set(celm, el::cl(e, "OpNewRecord", [dest, tek, ir::NdInt { n: 65535 }])), el_ex_instance_rewrite::mark_copies_fresh(e, tfs_c!), el::cl(e, "OpFinishRecord", [dest, ir::NdVar { n: celm }, tek, ir::NdInt { n: 65535 }])];
   } else if made {
     ek = ir::NdInt { n: el_ex_base::made_row(e, r) };
     wr = if text_el {

@@ -371,7 +371,7 @@ fn trace_plain_call_borrow(
 /// returns not be read — `None`?  Each value it returns is asked as an argument is
 /// ([`arg_references_element_in_at`]) against the parameter's own place in the callee, so an
 /// answer the callee cannot place stays "names", and a call in it is asked one callee deeper.
-fn callee_answers_element_in(
+pub(super) fn callee_answers_element_in(
     d_nr: u32,
     param: u16,
     field: u32,
@@ -687,6 +687,7 @@ pub fn reshape_refusals(data: &Data, database: &crate::database::Stores) -> Vec<
             data, d_nr, database, disturbed,
         ));
         out.extend(super::capture_home::refusals(data, d_nr));
+        out.extend(super::acting_links::refusals(data, d_nr, disturbed));
     }
     out
 }
@@ -1192,7 +1193,10 @@ pub(super) fn def_reshape_hazards(
         // The copy rule's two events are a PLAIN bind's: a `&` link written through is what it
         // asked for, so it is refused only for the disturbances that end its place.
         let copy_event = matches!(d.cause, ViewCause::Written | ViewCause::WrittenThrough);
-        if (!amp && !drops) || (amp && copy_event) {
+        // The record a write to a linked group holds is refused in the write's own words
+        // (`scopes::acting_links`).
+        let held_for_a_group = function.label(view).starts_with(super::acting_links::HELD);
+        if (!amp && !drops) || (amp && copy_event) || held_for_a_group {
             continue;
         }
         // The names the author wrote: a second binding of one name carries a `#N` suffix.

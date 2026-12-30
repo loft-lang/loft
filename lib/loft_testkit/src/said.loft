@@ -15,12 +15,15 @@
 // A place written `3:52|17` is said at either column.  The loft written in Rust names the place its reader had
 // come to, which is often behind the fault; the loft written in loft names the fault.
 //
+// Where the two lofts say a fault in different words, each as good as the other, the case has both: what the loft
+// written in Rust says, a line `--- or`, and what the loft written in loft says.
+//
 // `said/owed.txt` holds the cases the loft written in loft still answers otherwise, with the answer they are
 // owed; no test runs it, and it goes when it is empty (PORT_WORK, Part 10).
 
 use process;
 
-struct Case { name: text, how: text, code: integer, more: vector<text>, program: text, want: text }
+struct Case { name: text, how: text, code: integer, more: vector<text>, program: text, want: text, also: text }
 
 // One run of a case: its number and the words before the program.
 struct Go { at: integer, words: vector<text> }
@@ -40,7 +43,7 @@ fn kind_of(line: text) -> text {
   ""
 }
 
-fn beside() -> text {
+pub fn beside() -> text {
   dir = program_directory();
   for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
   "{dir}/../../release/loft"
@@ -50,22 +53,28 @@ fn cases_of(name: text) -> vector<Case> {
   dir = "said";
   for at in ["selfhost/tests/said", "tests/said"] { if exists(at) { dir = at; } }
   cases: vector<Case> = [];
-  now = Case { name: "", how: "", code: 0, more: [], program: "", want: "" };
+  now = Case { name: "", how: "", code: 0, more: [], program: "", want: "", also: "" };
   below = false;
+  other = false;
   lines = (file("{dir}/{name}.txt").content() ?? "").split('\n');
   // The file ends in a line end, behind which no line follows.
   if len(lines) > 0 && lines[len(lines) - 1] == "" { lines.remove(len(lines) - 1); }
   for line in lines {
     if line.starts_with("=== ") {
       if now.name != "" { cases += [now]; }
-      now = Case { name: line[4..], how: "", code: 0, more: [], program: "", want: "" };
+      now = Case { name: line[4..], how: "", code: 0, more: [], program: "", want: "", also: "" };
       below = false;
+      other = false;
     } else if !below && kind_of(line) != "" {
       now.how = kind_of(line);
       words = line.split(' ');
       now.code = (words[2] ?? "") as integer? ?? -1;
       for w in words { if w#index > 2 { now.more += [w]; } }
       below = true;
+    } else if below && line == "--- or" {
+      other = true;
+    } else if other {
+      now.also += "{line}\n";
     } else if below {
       now.want += "{line}\n";
     } else if now.name != "" {
@@ -77,13 +86,14 @@ fn cases_of(name: text) -> vector<Case> {
 }
 
 // The folder with all that is in it: a program run there leaves its log and its build.
-fn clear_dir(d: text) {
-  for f in file(d).files() { if f.format == Format.Directory { clear_dir(f.path); } else { _ = delete(f.path); } }
-  _ = delete(d);
+pub fn clear_dir(d: text) {
+  // (A link to a folder is deleted as the link it is, and never entered.)
+  for f in file(d).files() { if delete(f.path) == FileResult.IsDirectory { clear_dir(f.path); } }
+  _ = rmdir(d);
 }
 
 // Is `got` the line `want`, at the one column or at the other?
-fn same_line(got: text, want: text) -> boolean {
+pub fn same_line(got: text, want: text) -> boolean {
   if got == want { return true; }
   bar = want.rfind("|") ?? -1;
   if bar < 0 { return false; }
@@ -163,9 +173,9 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
       }
       r = p.done();
       got = without_folder("{got}{r.stderr}", own);
-      if !same(got, c.want) || r.code != c.code {
+      if (!same(got, c.want) && (c.also == "" || !same(got, c.also))) || r.code != c.code {
         many += 1;
-        if many <= 5 { wrong += "\n== {c.name} {g.words.join(" ")}: exit {r.code}, not {c.code}\nsaid:\n{got}not:\n{c.want}"; }
+        if many <= 5 { wrong += "\n== {c.name} {g.words.join(" ")}: exit {r.code}, not {c.code}\nsaid:\n{got}not:\n{c.want}{if c.also == "" { "" } else { "nor:\n{c.also}" }}"; }
       }
     }
     from += PLACES;

@@ -1,0 +1,269 @@
+=== issue618_entry_fn_returns_bare_local_vector
+fn main() -> vector<integer> {
+  v = [1, 2, 3];
+  println("{v}");
+  v
+}
+--- both 0
+[1,2,3]
+=== issue618_entry_fn_returns_vector_shapes.1
+fn main() -> vector<text> {
+  v = ["a", "b"];
+  println("{v}");
+  v
+}
+--- both 0
+["a","b"]
+=== issue618_entry_fn_returns_vector_shapes.2
+fn main() -> vector<vector<integer>> {
+  v = [[1, 2], [3]];
+  println("{v}");
+  v
+}
+--- both 0
+[[1,2],[3]]
+=== issue618_entry_fn_returns_vector_shapes.3
+fn main() -> vector<integer> {
+  v: vector<integer> = [];
+  println("{v}");
+  v
+}
+--- both 0
+[]
+=== issue618_entry_fn_returns_vector_shapes.4
+fn main() -> vector<integer> {
+  v = [9000000000, 0];
+  println("{v}");
+  v
+}
+--- both 0
+[9000000000,0]
+=== issue618_entry_fn_returning_struct_still_works
+struct P { x: integer }
+fn main() -> P {
+  p = P { x: 1 };
+  println("{p}");
+  p
+}
+--- both 0
+{x:1}
+=== issue_655_ampersand_boolean_reads_and_writes.1
+fn flip(b: &boolean) { b = !b; } fn main() { x = false; flip(x); assert(x == true, "negate"); }
+--- both 0
+=== issue_655_ampersand_boolean_reads_and_writes.2
+fn setit(b: &boolean) { b = true; } fn main() { x = false; setit(x); assert(x == true, "const"); }
+--- both 0
+=== issue_655_ampersand_boolean_reads_and_writes.3
+fn flip(b: &boolean) { b = !b; } fn main() { x = true; flip(x); assert(x == false, "from true"); }
+--- both 0
+=== issue_655_ampersand_boolean_reads_and_writes.4
+fn both(a: &boolean, b: &boolean) { a = true; b = false; } fn main() { p = false; q = true; both(p, q); assert(p == true, "first"); assert(q == false, "second"); }
+--- both 0
+=== issue_655_ampersand_boolean_reads_and_writes.5
+fn do_wall(open: &boolean, ax: &float, n: &integer) { open = true; ax = ax + 1.5; n = n + 1; } fn main() { o = false; x = 1.0; c = 0; do_wall(o, x, c); assert(o == true, "flag"); assert(x == 2.5, "float"); assert(c == 1, "int"); }
+--- both 0
+=== issue_655_ampersand_boolean_reads_and_writes.6
+fn main() { a = false; b = &a; b = true; assert(a == true, "local link"); }
+--- both 0
+=== issue_655_ampersand_boolean_reads_and_writes.7
+fn setpair(b: &boolean, out: &integer) { if b { out = 1; } else { out = 2; } b = !b; } fn main() { x = true; n = 0; setpair(x, n); assert(x == false, "flipped"); assert(n == 1, "read as true"); }
+--- both 0
+=== issue_664_element_in_enum_payload_is_not_owning
+struct L664 { n: integer }
+enum B664 { NilB, Items { items: vector<L664> } }
+enum E664 { NilE, Val { v: B664 } }
+
+fn build664() -> E664 {
+  return Val { v: Items { items: [ L664 { n: 7 }, L664 { n: 9 } ] } };
+}
+fn main() {
+  a = build664();
+  b = build664();
+  println("{a}");
+  println("{b}");
+}
+--- both 0
+Val {v:Items {items:[{n:7},{n:9}]}}
+Val {v:Items {items:[{n:7},{n:9}]}}
+=== issue_677_returned_mutated_param_keeps_its_borrow
+struct I677 { x: float }
+struct S677 { name: text, tags: vector<integer>, items: vector<I677> }
+fn one677(o: S677, t: integer) -> S677 { o.tags += [t]; o }
+fn two677(o: S677, t: integer, it: I677) -> S677 { o.tags += [t]; o.items += [it]; o }
+fn same677(o: S677, t: integer) -> S677 { o.tags += [t]; o.tags += [t]; o }
+fn fresh677(o: S677) -> S677 { S677 { name: o.name, tags: [], items: [] } }
+fn main() {
+  s = S677 { name: "c", tags: [], items: [] };
+  a = one677(s, 1);
+  println("{a}");
+  b = two677(s, 2, I677 { x: 1.0 });
+  println("{b}");
+  c = same677(s, 3);
+  println("{c}");
+  d = fresh677(s);
+  println("{d}");
+  println("{s}");
+}
+--- both 0
+{name:"c",tags:[1],items:[]}
+{name:"c",tags:[1,2],items:[{x:1}]}
+{name:"c",tags:[1,2,3,3],items:[{x:1}]}
+{name:"c",tags:[],items:[]}
+{name:"c",tags:[1,2,3,3],items:[{x:1}]}
+=== issue_682_closure_capture_ownership_marker
+struct P682C { v: float }
+struct P682W { cells: vector<P682C>, tick: integer }
+fn p682_param(w: P682W, x: float) -> float { f = fn(s: float) -> float { w.tick as float * s }; f(x) }
+fn p682_proj(w: P682W, x: float) -> float { c = &w.cells[0]; f = fn(s: float) -> float { c.v * s }; f(x) }
+fn p682_owned(x: float) -> float { o = P682W { cells: [], tick: 3 }; f = fn(s: float) -> float { o.tick as float * s }; f(x) }
+fn p682_cell(x: integer) -> integer { acc = 0; b = fn(n: integer) { acc = acc + n; }; b(x); acc }
+fn main() {
+  w = P682W { cells: [P682C { v: 1.5 }], tick: 7 };
+  for _ in 0..3 { println("{p682_param(w, 2.0)} {p682_proj(w, 2.0)} {p682_owned(2.0)} {p682_cell(2)}"); }
+  println("{w}");
+}
+--- both 0
+14 3 6 2
+14 3 6 2
+14 3 6 2
+{cells:[{v:1.5}],tick:7}
+=== issue_685_mutated_scalar_param_is_boxed_like_a_local
+fn arg(n: integer) -> integer { b = fn(k: integer) { n = n + k; }; b(1); n }
+fn loc(s: integer) -> integer { n = s; b = fn(k: integer) { n = n + k; }; b(1); n }
+fn main() { println("{arg(1)} {loc(1)}"); }
+--- both 0
+2 2
+=== issue_687_mutated_text_capture_storage_is_per_binding
+fn ret(seed: text) -> text { keep = seed; b = fn(k: text) { keep = keep + k; }; b("x"); keep }
+fn side(seed: text) -> text { side = seed; b = fn(k: text) { side = side + k; }; b("x"); "p" + side }
+fn par(n: text) -> text { b = fn(k: text) { n = n + k; }; b("x"); n }
+fn main() { println("{ret("a")} {side("a")} {par("a")} {ret("a")}"); }
+--- both 0
+ax pax ax ax
+=== issue_685_const_scalar_param_mutated_by_closure_is_rejected
+fn c685(n: const integer) -> integer { b = fn(k: integer) { n = n + k; }; b(1); n }
+fn main() { c685(1); }
+--- both 3
+Error: Cannot modify const parameter 'n' from a closure; remove 'const' or capture a local copy at issue_685_const_scalar_param_mutated_by_closure_is_rejected.loft:1:39
+Warning[dropped-result]: the result of `c685` is dropped: nothing reads it at issue_685_const_scalar_param_mutated_by_closure_is_rejected.loft:2:13
+--- or
+Error: Cannot modify const parameter 'n' from a closure; remove 'const' or capture a local copy at issue_685_const_scalar_param_mutated_by_closure_is_rejected.loft:1:44
+=== issue_686_forward_declared_capture_is_typed_and_positioned
+fn q(w: W) -> float { ch = w.inner; f = fn(x: float) -> float { ch.q * x }; f(2.0) }
+struct I { q: float }
+struct W { inner: I, tick: integer }
+fn main() { w = W { inner: I { q: 5.0 }, tick: 7 }; println("{q(w)}"); }
+--- both 0
+10
+=== issue_686_nameless_unknown_is_not_resolved_against_def_zero
+fn s(w: W) -> float { p = w.inner; f = fn(x: float) -> float { p.q * x }; f(1.0) }
+struct I { q: float }
+struct W { inner: I }
+fn main() { w = W { inner: I { q: 2.0 } }; println("{s(w)}"); }
+--- both 0
+2
+=== issue_683_wrong_index_key_is_still_rejected_in_both_orders.1
+struct K683 { k: integer, v: integer }
+fn t683() -> text { "z" }
+fn u683(h: hash<K683[k]>) -> integer { r = h[t683()]; if r != null { return r.v; } 0 }
+fn main() { h: hash<K683[k]> = []; u683(h); }
+--- both 3
+Error: Invalid index key at issue_683_wrong_index_key_is_still_rejected_in_both_orders.1.loft:3:53|46
+Warning[dropped-result]: the result of `u683` is dropped: nothing reads it at issue_683_wrong_index_key_is_still_rejected_in_both_orders.1.loft:4:36
+=== issue_683_wrong_index_key_is_still_rejected_in_both_orders.2
+struct K683 { k: integer, v: integer }
+fn u683(h: hash<K683[k]>) -> integer { r = h[t683()]; if r != null { return r.v; } 0 }
+fn t683() -> text { "z" }
+fn main() { h: hash<K683[k]> = []; u683(h); }
+--- both 3
+Error: Invalid index key at issue_683_wrong_index_key_is_still_rejected_in_both_orders.2.loft:2:53|46
+Warning[dropped-result]: the result of `u683` is dropped: nothing reads it at issue_683_wrong_index_key_is_still_rejected_in_both_orders.2.loft:4:36
+=== issue_689_range_is_refused_on_an_unordered_collection.1
+struct H689 { k: integer, v: integer }
+fn main() { h: hash<H689[k]> = []; n = 0; for r in h[1..3] { n += r.v; } }
+--- both 3
+Error: a range needs an ordered collection, and `hash` is unordered — use `sorted<…>` or `index<…>` for a range, look one key up with `h[key]`, or iterate the whole collection with `for x in h` at issue_689_range_is_refused_on_an_unordered_collection.1.loft:2:58
+Warning[never-read]: Variable n is never read at issue_689_range_is_refused_on_an_unordered_collection.1.loft:2:39
+=== issue_689_range_is_refused_on_an_unordered_collection.2
+struct H689 { k: integer, v: integer }
+fn main() { h: hash<H689[k]> = []; n = 0; for r in h[..] { n += r.v; } }
+--- both 3
+Error: a range needs an ordered collection, and `hash` is unordered — use `sorted<…>` or `index<…>` for a range, look one key up with `h[key]`, or iterate the whole collection with `for x in h` at issue_689_range_is_refused_on_an_unordered_collection.2.loft:2:57
+Warning[never-read]: Variable n is never read at issue_689_range_is_refused_on_an_unordered_collection.2.loft:2:39
+=== issue_689_range_is_refused_on_an_unordered_collection.3
+struct S689 { x: integer, y: integer, v: integer }
+fn main() { s: spatial<S689[x,y]> = []; n = 0; for r in s[1..3] { n += r.v; } }
+--- both 3
+Error: a `spatial` range is a COORDINATE slice, not a scalar one — write `s[(x1, y1)..(x2, y2)]` (the bounding box), or iterate the whole collection with `for x in s` at issue_689_range_is_refused_on_an_unordered_collection.3.loft:2:63
+Warning[never-read]: Variable n is never read at issue_689_range_is_refused_on_an_unordered_collection.3.loft:2:44
+=== issue_689_range_is_refused_on_an_unordered_collection.4
+struct H689 { k: integer, v: integer }
+fn main() { h: hash<H689[k]> = []; r = h[1]; if r != null { } }
+--- both 0
+=== issue_689_range_is_refused_on_an_unordered_collection.5
+struct H689 { k: integer, v: integer }
+fn main() { h: hash<H689[k]> = []; n = 0; for r in h { n += r.v; } }
+--- both 0
+Warning[never-read]: Variable n is never read at issue_689_range_is_refused_on_an_unordered_collection.5.loft:2:39
+=== issue_689_range_is_refused_on_an_unordered_collection.6
+struct S689 { x: integer, y: integer, v: integer }
+fn main() { s: spatial<S689[x,y]> = []; n = 0; for r in s[(0,0)..(5,5)] { n += r.v; } }
+--- both 0
+Warning[never-read]: Variable n is never read at issue_689_range_is_refused_on_an_unordered_collection.6.loft:2:44
+=== issue_690_loop_variable_binds_its_own_type.1
+struct A690 { k: integer, av: integer }
+struct B690 { k: text, bv: integer }
+fn main() { a: vector<A690> = [A690{k:1,av:10}]; b: vector<B690> = [B690{k:"x",bv:1}];
+n = 0; for r in a { n += r.av; } for r in b { n += r.bv; } println("{n}"); }
+--- both 0
+11
+=== issue_690_loop_variable_binds_its_own_type.2
+struct A690 { k: integer, av: integer }
+struct C690 { k: integer, cv: integer }
+fn main() { a: vector<A690> = [A690{k:1,av:10}]; c: vector<C690> = [C690{k:2,cv:20}];
+n = 0; for r in a { n += r.av; } for r in c { n += r.cv; } println("{n}"); }
+--- both 0
+30
+=== issue_690_loop_variable_binds_its_own_type.3
+enum E690 { Red, Green }
+enum F690 { Up, Down }
+fn main() { a: vector<E690> = [E690.Red]; b: vector<F690> = [F690.Up];
+n = 0; for r in a { if r == E690.Red { n += 1; } } for r in b { if r == F690.Up { n += 1; } } println("{n}"); }
+--- both 0
+2
+=== issue_690_loop_variable_binds_its_own_type.4
+struct A690 { av: integer }
+struct B690 { bv: integer }
+fn main() { a: vector<vector<A690>> = [[A690{av:1}]]; b: vector<vector<B690>> = [[B690{bv:2}]];
+n = 0; for r in a { for e in r { n += e.av; } } for r in b { for e in r { n += e.bv; } } println("{n}"); }
+--- both 0
+3
+=== issue_690_loop_variable_binds_its_own_type.5
+struct A690 { v: integer }
+fn main() { a: vector<A690> = [A690{v:1}]; b: vector<A690> = [A690{v:2}];
+n = 0; for r in a { n += r.v; } for r in b { n += r.v; } }
+--- both 0
+Warning[never-read]: Variable n is never read at issue_690_loop_variable_binds_its_own_type.5.loft:3:4
+=== issue_690_loop_variable_binds_its_own_type.6
+struct A690 { k: integer, v: integer }
+fn main() { a: vector<A690> = [A690{k:1,v:10}]; s: sorted<A690[k]> = []; s += A690{k:2,v:20};
+n = 0; for r in a { n += r.v; } for r in s { n += r.v; } }
+--- both 0
+Warning[never-read]: Variable n is never read at issue_690_loop_variable_binds_its_own_type.6.loft:3:4
+=== issue_690_loop_variable_binds_its_own_type.7
+fn main() { a: vector<integer> = [1,2]; b: vector<integer> = [3];
+n = 0; for r in a { n += r; } for r in b { n += r; } }
+--- both 0
+Warning[never-read]: Variable n is never read at issue_690_loop_variable_binds_its_own_type.7.loft:2:4
+=== issue_690_loop_variable_binds_its_own_type.8
+fn main() { a: vector<text> = ["xy"]; b: vector<text> = ["z"];
+n = 0; for r in a { n += len(r); } for r in b { n += len(r); } }
+--- both 0
+Warning[never-read]: Variable n is never read at issue_690_loop_variable_binds_its_own_type.8.loft:2:4
+=== issue_690_loop_variable_binds_its_own_type.9
+struct A690 { v: integer }
+struct B690 { v: integer }
+fn main() { a: vector<A690> = [A690{v:1}]; b: vector<B690> = [B690{v:2}];
+n = 0; for _ in a { n += 1; } for _ in b { n += 1; } }
+--- both 0
+Warning[never-read]: Variable n is never read at issue_690_loop_variable_binds_its_own_type.9.loft:4:4

@@ -1,0 +1,69 @@
+=== a_field_every_variant_declares_is_not_reported
+enum T { A { p1: integer, p2: integer, p3: float, tag: text }, B { tag: text } }
+fn main() {
+  b: T = B { tag: "bee" };
+  a: T = A { p1: 1, p2: 2, p3: 3.0, tag: "ay" };
+  print("{b.tag} {a.tag}\n");
+}
+--- run 0
+bee ay
+=== a_field_only_some_variants_declare_is_reported
+enum Node { Named { label: text, n: integer }, Anon { k: integer } }
+fn main() {
+  a: Node = Anon { k: 7 };
+  print("{a.n}\n");
+}
+--- run 0
+null
+Warning[variant-field-unchecked]: only `Named` of `Node`'s 2 variants declare `n`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { n } { … }`, or `match` at a_field_only_some_variants_declare_is_reported.loft:4:15|11
+=== a_nullable_payload_access_is_not_reported
+struct P { hp: integer, name: text }
+fn main() {
+  v: vector<P> = [];
+  v += [P { hp: 3, name: "p" }];
+  e = v[0];
+  print("{e.hp}\n");
+}
+--- run 0
+3
+=== a_root_capture_inside_its_arm_is_settled
+enum Shape { Circle { r: integer }, Rect { w: integer, h: integer } }
+fn main() {
+s = Shape::Circle { r: 1 };
+match s {
+w: Circle { r } => { w.r = 10; }
+_ => {}
+}
+println("{s.r ?? 0}");
+}
+--- run 0
+10
+=== match_and_is_bindings_are_not_reported
+enum Node { Named { label: text, n: integer }, Anon { k: integer } }
+fn main() {
+  a: Node = Named { label: "hi", n: 1 };
+  match a { Named { label, n } => print("{label}{n}\n"), Anon { k } => print("{k}\n") }
+  if a is Named { label } { print("{label}\n") }
+}
+--- run 0
+hi1
+hi
+=== the_opt_out_silences_it
+enum Node { Named { label: text, n: integer }, Anon { k: integer } }
+fn main() {
+  a: Node = Anon { k: 7 };
+  print("{a.n}\n");
+}
+--- run 0 LOFT_NO_VARIANT_FIELD=1
+null
+=== writing_a_field_the_variant_does_not_have_is_reported
+enum Node { Named { label: text, n: integer }, Anon { k: integer } }
+fn main() {
+  a: Node = Anon { k: 7 };
+  a.label = "written";
+  print("{a.k}\n");
+}
+--- run 0
+7
+Warning[variant-field-unchecked]: only `Named` of `Node`'s 2 variants declare `label`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { label } { … }`, or `match` at writing_a_field_the_variant_does_not_have_is_reported.loft:4:12|3
+Warning[variant-field-unchecked]: only `Anon` of `Node`'s 2 variants declare `k`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Anon { k } { … }`, or `match` at writing_a_field_the_variant_does_not_have_is_reported.loft:5:15|11

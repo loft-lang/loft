@@ -1,0 +1,43 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what loft says, to the letter, about the programs of `said/`: what a warning or an advice says of a program, and what it is silent about.
+// `lib/loft_testkit/src/said.loft` tells how the cases are written.
+//
+// CHANNEL: the text and the exit code of each case.
+// WITNESS: a case that differs prints both texts.
+// HOLDS: every case of every file; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use said;
+
+fn test_branch_join() { said::holds("branch_join", 1); }
+
+fn test_callee_disturb() { said::holds("callee_disturb", 3); }
+
+fn test_constant_condition_lint() { said::holds("constant_condition_lint", 11); }
+
+fn test_copy_advice_value_struct() { said::holds("copy_advice_value_struct", 10); }
+
+fn test_dead_code_lint() { said::holds("dead_code_lint", 11); }
+
+fn test_diagnostic_reach() { said::holds("diagnostic_reach", 1); }
+
+fn test_double_move() { said::holds("double_move", 55); }
+
+fn test_entry_signature() { said::holds("entry_signature", 12); }
+
+fn test_group_apart_lint() { said::holds("group_apart_lint", 21); }
+
+fn test_log_source_path() { said::holds("log_source_path", 6); }
+
+fn test_runtime_logging() { said::holds("runtime_logging", 20); }
+
+fn test_runtime_warnings_1() { said::part_holds("runtime_warnings", 76, 0, 2); }
+
+fn test_runtime_warnings_2() { said::part_holds("runtime_warnings", 76, 1, 2); }
+
+fn test_script_mode() { said::holds("script_mode", 3); }
+
+fn test_suggestions() { said::holds("suggestions", 3); }
+
+fn test_variant_field() { said::holds("variant_field", 7); }

@@ -157,6 +157,25 @@ fn cc_flags(tier: Tier) -> Vec<String> {
     if env_on("LOFT_STRICT_STORES") {
         flags.push("-DLOFT_STRICT_STORES".into());
     }
+    // `LOFT_STORES`, `LOFT_TRACE_DB`, `LOFT_NO_SLOT_REUSE`: the program tells of its stores, or
+    // gives no number out twice, and asks its environment which (loft_rt.h `loft_told_ask`).
+    // `LOFT_REFREE_FAILS`: one that frees a store twice names both places (`loft_refree_fail`).
+    if [
+        "LOFT_STORES",
+        "LOFT_TRACE_DB",
+        "LOFT_NO_SLOT_REUSE",
+        "LOFT_REFREE_FAILS",
+    ]
+    .iter()
+    .any(|name| std::env::var_os(name).is_some())
+    {
+        flags.push("-DLOFT_STORE_REPORT".into());
+    }
+    // `LOFT_TRACE_ASSERTS=<path>`: the program adds the place of each assert it runs to that
+    // file (loft_rt.h `loft_assert_ran`), as the interpreter does.
+    if std::env::var_os("LOFT_TRACE_ASSERTS").is_some() {
+        flags.push("-DLOFT_ASSERT_TRACE".into());
+    }
     // `LOFT_DOUBLE_FREE` (any value, as `keys::double_free_audit` reads it): the census of
     // re-frees and of freed slots made again, each naming the sites (loft_rt.h).
     if std::env::var_os("LOFT_DOUBLE_FREE").is_some() {

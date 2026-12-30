@@ -35,6 +35,7 @@ use el_ex_null;
 use el_ex_binary;
 use el_ex_match;
 use el_ex_member;
+use el_ex_absent;
 use el_ex_link;
 use el_ex_literal;
 use el_ex_vector;
@@ -78,6 +79,9 @@ fn seeds_a_fn(t: ir::TypeT) -> boolean {
 // null, a call's record — is refused by name.
 #long "inherited"
 pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
+  if len(elems) < 2 {
+    el::mistake(e, vars.site, "Tuple literals require at least 2 elements");
+  }
   if e.first_pass && len(elems) > 300 {
     el::diag_error(e, e.p.nodes[vars.site].at, "a tuple holds at most 300 elements, this literal has {len(elems)} — use a struct");
   }
@@ -958,6 +962,10 @@ fn hold_projection_root(e: el::El, vars: el_vars::Vars, code: ir::Node) -> HeldR
   if rt == null {
     return HeldRoot { code: code, holder: -1 };
   }
+  linked = match code { NdCall { def_nr, args } => link_answer_holder(e, def_nr, args), _ => -1 };
+  if linked >= 0 {
+    return HeldRoot { code: code, holder: linked };
+  }
   held = el_vars::work_ref_p2(vars, rt!);
   el_vars::mark_inline(vars, held, "bind_inline_container");
   HeldRoot { code: el_ir::v_block([el_ir::v_set(held, code), ir::NdVar { n: held }], el_types::with_deps(rt!, [held]), "inline_container"), holder: held }
@@ -1215,6 +1223,10 @@ pub fn eval_tuple_member_rhs(e: el::El, vars: el_vars::Vars, op: text, mt: ir::T
     if el_types::base(mt) is TyFunction && (e.p.nodes[rhs] is SLambda || e.p.nodes[rhs] is SName) {
       vars.lambda_node = rhs;
       vars.lambda_hint = el_types::base(mt);
+    }
+    // (An empty `[]` is a list of the member's own element.)
+    if el_types::base(mt) is TyVector && match e.p.nodes[rhs] { SVecLit { items } => len(items) == 0, _ => false } {
+      vars.empty_tail = rhs;
     }
   }
   tx = el_ex_assign::expression(e, vars, rhs);
@@ -1977,7 +1989,7 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
   app_in = match bmt { TyVector { inner: ai_t } => ai_t, _ => ir::TyVoid };
   vec_mt = op == "+=" && !(app_in is TyVoid) && (el_ex_literal::push_op(app_in) != "" || app_in is TyText) && match e.p.nodes[rhs] { SVecLit { items: ais_t } => len(ais_t) > 0 && len([for aii_t in ais_t if (e.p.nodes[aii_t] is SRepeat) { aii_t }]) == 0, _ => false };
   // A collection written whole, `t.0.0 = mv(4)`.
-  coll_mt = op == "=" && !(mt is TyOptional) && (bmt is TyVector || keyed_kind(bmt));
+  coll_mt = op == "=" && (bmt is TyVector || keyed_kind(bmt));
   if !(el_convert::plain_scalar(bmt) || mt is TyText || bmt is TyFunction || rec_mt || vec_mt || coll_mt) {
     return null;
   }
@@ -2041,6 +2053,9 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);
   }
+  if op == "=" && el_convert::refuse_member_apart(e, tx.tp, mt, el_ex_null::node_start(e, rhs)) {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   w = -1;
   reads: vector<ir::Node> = [];
   match el_ir::unspan(lx.code) {
@@ -2080,6 +2095,9 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
     if el_types::is_unknown(cx.tp) {
       return null;
     }
+    if !el_ex_place::check_compound_result(e, op[..-1], mt, tx.tp, cx.tp) {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
     cx = el_ex_binary::width32_op(e, op[..-1], mt, tx.tp, cx);
     guarded = el_convert::guard_compound(e, cx.code, mt, mt is TyOptional);
     ops = reads;
@@ -2110,11 +2128,15 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
     return ex(el_ir::v_block(rops, ir::TyVoid, "nested_tuple_assign"), ir::TyVoid);
   }
   if coll_mt {
-    if !el_types::is_equal(e, bmt, el_types::peel_link(tx.tp)) {
+    absent = mt is TyOptional && tx.tp is TyNull;
+    if !absent && !el_types::is_equal(e, bmt, el_types::base(el_types::peel_link(tx.tp))) {
       return null;
     }
     built = (e.p.nodes[rhs] is SVecLit) || (e.p.nodes[rhs] is SComprehension);
-    cval = if built { tx } else { tuple_member_copy(e, vars, tx) ?? tx };
+    cval = if absent { ex(el::cl(e, "OpNullRefSentinel", []), mt) } else if built { tx } else { tuple_member_copy(e, vars, tx) ?? tx };
+    if !absent {
+      el_ex_absent::member_names_its_list(e, vars, el_ex_absent::MemberPlace { root: root, path: [i0, tix], works: [w], at: lx.code }, cval.code, cval.tp);
+    }
     cops = reads + [ir::NdTuplePut { var: w, idx: tix, inner: cval.code }, ir::NdTuplePut { var: root, idx: i0, inner: ir::NdVar { n: w } }];
     return ex(el_ir::v_block(cops, ir::TyVoid, "nested_tuple_assign"), ir::TyVoid);
   }

@@ -1,0 +1,72 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@C102` — a machine without a C compiler (@I68): a run is interpreted and says why where native was
+// asked for, `LOFT_REQUIRE_NATIVE` makes that a refusal, and a check needs no compiler at all.
+//
+// CHANNEL: the output and the exit code of the command, with a search path that holds no compiler.
+// @ARGS: --lib lib/process/src
+use process;
+
+struct Said { out: text, code: integer }
+
+// The loft `LOFT_SELFHOST_LOFT` names, else the one beside this program.
+fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// (`--no-warnings` stands for no option at all.)
+fn run(first: text, second: text = "--no-warnings", set: text = "LOFT_NO_COMPILER_TEST=1") -> Said {
+  d = "{temp_dir() ?? "."}/loft-no-compiler-{now()}-{ticks()}";
+  assert(mkdir_all("{d}/empty").ok(), d);
+  _ = file("{d}/p.loft").write("fn main() {{ println(\"sum {{1 + 7}}\"); }}\n");
+  // (`env` is found before the search path it sets is.)
+  c: process::Command = "env -u LOFT_CC -u CC {process::args(["PATH={d}/empty", "LOFT_NO_CACHE=1", set])} {process::path(beside())} {process::flag(first)} {process::flag(second)} {process::path("{d}/p.loft")}";
+  r = c.run(timeout: 120000);
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+  Said { out: "{r.stdout}{r.stderr}", code: r.code }
+}
+
+// @falsified-at: b026b4078 — loft in loft stopped with `no C compiler found`, exit 1.
+#test
+fn test_native_without_a_compiler_interprets_and_says_why() {
+  for m in ["--native", "--ship"] {
+    s = run(m);
+    assert(s.code == 0 && s.out.contains("sum 8"), "{m}: {s}");
+    assert(s.out.contains("the C backend needs a C compiler") && s.out.contains("LOFT_CC") && s.out.contains("running interpreted instead"), "{m}: {s}");
+  }
+  s = run("--interpret");
+  assert(s.code == 0 && s.out.contains("sum 8") && !s.out.contains("C compiler"), "it needs none: {s}");
+}
+
+// @falsified-at: b026b4078 — loft in loft interpreted the program, exit 0.
+#test
+fn test_a_run_that_must_be_native_is_refused() {
+  for v in ["1", "true"] {
+    s = run("--no-warnings", set: "LOFT_REQUIRE_NATIVE={v}");
+    assert(s.code == 3 && !s.out.contains("sum 8"), "{v}: {s}");
+    assert(s.out.contains("LOFT_REQUIRE_NATIVE is set") && s.out.contains("needs a C compiler"), "{v}: {s}");
+  }
+}
+
+#test
+fn test_a_check_needs_no_compiler() {
+  for m in ["--no-warnings", "--native"] {
+    s = run("--check", m, "LOFT_REQUIRE_NATIVE=1");
+    assert(s.code == 0 && s.out.contains("ok"), "{m}: {s}");
+  }
+}
+
+// A compiler that refuses the program and says nothing of its own.
+// @falsified-at: b026b4078 — loft in loft ended with 1 and not a word.
+#test
+fn test_a_compiler_that_refuses_the_program_is_named() {
+  s = run("--native", set: "LOFT_CC=/bin/false");
+  assert(s.code == 1 && !s.out.contains("sum 8"), "{s}");
+  assert(s.out.contains("rejected the C this program was written as") && s.out.contains("/bin/false"), "{s}");
+}

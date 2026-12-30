@@ -1,0 +1,1603 @@
+=== a_compile_error_does_not_emit_a_false_lost_write
+--- file amb883.loft
+use slot883::*;
+use other883::*;
+fn main() {
+  s = Slot883 { idx: 0, taken: false };
+  println("{s.idx} {mutate_through_a_loop_variable()}");
+}
+--- file lib/other883.loft
+pub struct Slot883 { other: text }
+--- file lib/slot883.loft
+pub struct Slot883 { idx: integer, taken: boolean }
+pub fn mutate_through_a_loop_variable() -> boolean {
+  lw_v: vector<Slot883> = [];
+  for lw_i in 0..3 { lw_v += [Slot883 { idx: lw_i, taken: false }]; }
+  lw_at = 0;
+  for lw_t in lw_v {
+    if lw_at == 1 { lw_t.taken = true; }
+    lw_at = lw_at + 1;
+  }
+  (lw_v[1] ?? Slot883 {}).taken
+}
+--- loft 3 LOFT_NO_CACHE=1 --interpret --check --lib <d>/lib <d>/amb883.loft
+error: `Slot883` is declared by more than one package here — write other883::Slot883 or slot883::Slot883 to say which
+  --> amb883.loft:4:%%
+  |
+4 |   s = Slot883 { idx: 0, taken: false };
+%%^
+
+error: aborting due to 1 previous error
+--- file ok883.loft
+use slot883::*;
+fn main() {
+  println("{mutate_through_a_loop_variable()}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --check --lib <d>/lib <d>/ok883.loft
+ok
+=== a_copy_written_by_a_call_and_dropped_is_a_lost_write_interpret
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft
+told 1
+told 1
+call-copy ok
+warning[lost-write]: 'cw_call' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`cw_call = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft:84:%%
+   |
+84 |   put(cw_call, 7);
+%%^
+
+warning[lost-write]: 'cw_hand' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`cw_hand = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft:88:%%
+   |
+88 |   put_on(cw_hand, 7);
+%%^
+
+warning[lost-write]: 'cw_meth' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`cw_meth = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft:92:%%
+   |
+92 |   cw_meth.bump(7);
+%%^
+
+warning[lost-write]: 'cw_loop' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`cw_loop = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft:96:%%
+   |
+96 |   for i in 0..3 { put(cw_loop, i); }
+%%^
+
+warning[lost-write]: 'fl_loop' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`fl_loop = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft:100
+    |
+100 |   for i in 0..3 { fl_loop.n += i; }
+%%^
+
+warning[lost-write]: 'cw_kept' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`cw_kept = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft:104
+    |
+104 |   o.marks += [put_at(cw_kept, 9)];
+%%^
+
+warning[lost-write]: 'kp_loop' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`kp_loop = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft:108
+    |
+108 |   for i in 0..3 { o.gs += [guard(kp_loop, i, i + 1)]; }
+%%^
+
+warning[lost-write]: 'kz_loop' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`kz_loop = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft:113
+    |
+113 |   for i in 0..3 { o.gs += [guard_mid(kz_loop, f(i), i)]; }
+%%^
+
+note: 8 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_copy_written_by_a_call_and_dropped_is_a_lost_write_native_c
+--- loft 0 LOFT_NO_CACHE=1 --native-c <loft>/tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft
+told 1
+told 1
+call-copy ok
+warning[lost-write]: 'cw_call' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`cw_call = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft:84:%%
+   |
+84 |   put(cw_call, 7);
+%%^
+
+warning[lost-write]: 'cw_hand' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`cw_hand = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft:88:%%
+   |
+88 |   put_on(cw_hand, 7);
+%%^
+
+warning[lost-write]: 'cw_meth' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`cw_meth = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft:92:%%
+   |
+92 |   cw_meth.bump(7);
+%%^
+
+warning[lost-write]: 'cw_loop' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`cw_loop = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft:96:%%
+   |
+96 |   for i in 0..3 { put(cw_loop, i); }
+%%^
+
+warning[lost-write]: 'fl_loop' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`fl_loop = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft:100
+    |
+100 |   for i in 0..3 { fl_loop.n += i; }
+%%^
+
+warning[lost-write]: 'cw_kept' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`cw_kept = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft:104
+    |
+104 |   o.marks += [put_at(cw_kept, 9)];
+%%^
+
+warning[lost-write]: 'kp_loop' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`kp_loop = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft:108
+    |
+108 |   for i in 0..3 { o.gs += [guard(kp_loop, i, i + 1)]; }
+%%^
+
+warning[lost-write]: 'kz_loop' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`kz_loop = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-copy-written-by-a-call-and-dropped-is-a-lost-write.loft:113
+    |
+113 |   for i in 0..3 { o.gs += [guard_mid(kz_loop, f(i), i)]; }
+%%^
+
+note: 8 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_copy_written_through_its_own_view_is_a_lost_write_interpret
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft
+1864 ok
+advice[slow-reference-parameter]: `&` on parameter `w` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:70:%%
+   |
+70 | fn borrowed_base(w: &W1864) { bb_es = w.es; e = bb_es[0]; e.awake = false; bb_es[0] = e; }
+%%^
+
+warning[lost-write]: 'rmw_es' is mutated but its value is never read — the write is LOST. A whole-value bind (`rmw_es = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:44:%%
+   |
+44 | fn read_modify_write(w: W1864) { rmw_es = w.es; e = rmw_es[0]; e.awake = false; rmw_es[0] = e; }
+%%^
+
+warning[lost-write]: 'nv_es' is mutated but its value is never read — the write is LOST. A whole-value bind (`nv_es = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:46:%%
+   |
+46 | fn view_never_read(w: W1864) { nv_es = w.es; _nv = nv_es[0]; nv_es[0] = E1864 { hp: 7, awake: false, inn: In1864 { x: 0 } }; }
+%%^
+
+warning[lost-write]: 'th_e' is mutated but its value is never read — the write is LOST. A whole-value bind (`th_e = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:48:%%
+   |
+48 | fn through_the_view(w: W1864) { th_es = w.es; th_e = th_es[0]; th_e.awake = false; }
+%%^
+
+warning[lost-write]: 'vv_s' is mutated but its value is never read — the write is LOST. A whole-value bind (`vv_s = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:50:%%
+   |
+50 | fn view_of_a_view(w: W1864) { vv_es = w.es; e = vv_es[0]; vv_s = e.inn; vv_s.x = 9; }
+%%^
+
+warning[lost-write]: 'cw_es' is mutated but its value is never read — the write is LOST. A whole-value bind (`cw_es = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:52:%%
+   |
+52 | fn copy_within_the_copy(w: W1864) { cw_es = w.es; cw_es[1] = cw_es[0]; }
+%%^
+
+warning[lost-write]: 'ln_es' is mutated but its value is never read — the write is LOST. A whole-value bind (`ln_es = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:55:%%
+   |
+55 | fn len_after(w: W1864) -> integer { ln_es = w.es; e = ln_es[0]; e.awake = false; ln_es[0] = e; len(ln_es) }
+%%^
+
+warning[lost-write]: 'vr_es' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`vr_es = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:58
+   |
+58 | fn view_read(w: W1864) -> integer { vr_es = w.es; e = vr_es[0]; v = e.hp; vr_es[0] = E1864 { hp: 7, awake: false, inn: In1864 { x: 0 } }; v }
+%%^
+
+warning[lost-write]: 'tv_a' is mutated but its value is never read — the write is LOST. A whole-value bind (`tv_a = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:67:%%
+   |
+67 | fn two_views(w: W1864) -> integer { tv_es = w.es; tv_a = tv_es[0]; b = tv_es[1]; tv_a.hp = 5; b.hp }
+%%^
+
+warning[lost-write]: 'bb_es' is mutated but its value is never read — the write is LOST. A whole-value bind (`bb_es = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:70:%%
+   |
+70 | fn borrowed_base(w: &W1864) { bb_es = w.es; e = bb_es[0]; e.awake = false; bb_es[0] = e; }
+%%^
+
+note: 10 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_copy_written_through_its_own_view_is_a_lost_write_native
+--- loft 0 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft
+1864 ok
+advice[slow-reference-parameter]: `&` on parameter `w` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:70:%%
+   |
+70 | fn borrowed_base(w: &W1864) { bb_es = w.es; e = bb_es[0]; e.awake = false; bb_es[0] = e; }
+%%^
+
+warning[lost-write]: 'rmw_es' is mutated but its value is never read — the write is LOST. A whole-value bind (`rmw_es = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:44:%%
+   |
+44 | fn read_modify_write(w: W1864) { rmw_es = w.es; e = rmw_es[0]; e.awake = false; rmw_es[0] = e; }
+%%^
+
+warning[lost-write]: 'nv_es' is mutated but its value is never read — the write is LOST. A whole-value bind (`nv_es = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:46:%%
+   |
+46 | fn view_never_read(w: W1864) { nv_es = w.es; _nv = nv_es[0]; nv_es[0] = E1864 { hp: 7, awake: false, inn: In1864 { x: 0 } }; }
+%%^
+
+warning[lost-write]: 'th_e' is mutated but its value is never read — the write is LOST. A whole-value bind (`th_e = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:48:%%
+   |
+48 | fn through_the_view(w: W1864) { th_es = w.es; th_e = th_es[0]; th_e.awake = false; }
+%%^
+
+warning[lost-write]: 'vv_s' is mutated but its value is never read — the write is LOST. A whole-value bind (`vv_s = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:50:%%
+   |
+50 | fn view_of_a_view(w: W1864) { vv_es = w.es; e = vv_es[0]; vv_s = e.inn; vv_s.x = 9; }
+%%^
+
+warning[lost-write]: 'cw_es' is mutated but its value is never read — the write is LOST. A whole-value bind (`cw_es = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:52:%%
+   |
+52 | fn copy_within_the_copy(w: W1864) { cw_es = w.es; cw_es[1] = cw_es[0]; }
+%%^
+
+warning[lost-write]: 'ln_es' is mutated but its value is never read — the write is LOST. A whole-value bind (`ln_es = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:55:%%
+   |
+55 | fn len_after(w: W1864) -> integer { ln_es = w.es; e = ln_es[0]; e.awake = false; ln_es[0] = e; len(ln_es) }
+%%^
+
+warning[lost-write]: 'vr_es' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`vr_es = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:58
+   |
+58 | fn view_read(w: W1864) -> integer { vr_es = w.es; e = vr_es[0]; v = e.hp; vr_es[0] = E1864 { hp: 7, awake: false, inn: In1864 { x: 0 } }; v }
+%%^
+
+warning[lost-write]: 'tv_a' is mutated but its value is never read — the write is LOST. A whole-value bind (`tv_a = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:67:%%
+   |
+67 | fn two_views(w: W1864) -> integer { tv_es = w.es; tv_a = tv_es[0]; b = tv_es[1]; tv_a.hp = 5; b.hp }
+%%^
+
+warning[lost-write]: 'bb_es' is mutated but its value is never read — the write is LOST. A whole-value bind (`bb_es = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1864-a-copy-written-through-its-own-view-is-a-lost-write.loft:70:%%
+   |
+70 | fn borrowed_base(w: &W1864) { bb_es = w.es; e = bb_es[0]; e.awake = false; bb_es[0] = e; }
+%%^
+
+note: 10 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_dependency_dead_store_does_not_reach_a_consumer
+--- file lib/dstore1260.loft
+// 1
+pub struct Data1260 { items: vector<integer> }
+// 3
+pub fn lose_it(s: Data1260) -> integer {
+  d = s.items;
+  d[0] = 99;
+  return len(s.items);
+}
+--- file main1260ds.loft
+use dstore1260::*;
+// 2
+// 3
+// 4
+const UNRELATED1260 = 1;
+// 6
+fn main() {
+  s = Data1260 { items: [1, 2, 3] };
+  println("{lose_it(s)}");
+}
+--- loft 3 LOFT_NO_CACHE=1 --interpret --check --lib <d>/lib <d>/main1260ds.loft
+error: `Data1260` cannot be built outside `dstore1260`: its field `items` is not `pub`.
+  fix: declare every field of `Data1260` `pub` in `dstore1260`, or build it with `dstore1260`'s functions
+  --> main1260ds.loft:8:%%
+  |
+8 |   s = Data1260 { items: [1, 2, 3] };
+%%^
+
+error: aborting due to 1 previous error
+=== a_dependency_dead_store_is_reported_against_the_dependency_file
+--- file lib/dstore781.loft
+// 1
+pub struct Data781 { pub items: vector<integer> }
+// 3
+pub fn lose_it(s: Data781) -> integer {
+  d = s.items;
+  d[0] = 99;
+  return len(s.items);
+}
+--- file loft.toml
+[package]
+name = "probe781ds"
+version = "0.1.0"
+categories = ["testing"]
+--- file main781ds.loft
+use dstore781::*;
+// 2
+// 3
+// 4
+const UNRELATED781 = 1;
+// 6
+fn main() {
+  s = Data781 { items: [1, 2, 3] };
+  println("{lose_it(s)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --check --lib <d>/lib <d>/main781ds.loft
+ok
+warning[lost-write]: 'd' is mutated but its value is never read — the write is LOST. A whole-value bind (`d = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> lib/dstore781.loft:5:%%
+  |
+5 |   d = s.items;
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_field_written_into_a_copy_and_never_read_is_a_lost_write_interpret
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft
+field-copy ok
+warning[lost-write]: 'fc_v' holds a COPY, and this field written into it is never read — the write is LOST. A whole-value bind copies the place it reads, and so does a call that returns one, so the write lands in the copy, not the source.
+  --> %%tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft:37
+   |
+37 | fn field_of_a_call(f: Func) -> text { fc_v = pick(f, 0); fc_v.on = true; fc_v.name }
+%%^
+
+warning[lost-write]: 'ne_v' holds a COPY, and this field written into it is never read — the write is LOST. A whole-value bind copies the place it reads, and so does a call that returns one, so the write lands in the copy, not the source.
+  --> %%tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft:39
+   |
+39 | fn nested_field(f: Func) -> text { ne_v = pick(f, 0); ne_v.pos.x = 9; ne_v.name }
+%%^
+
+warning[lost-write]: 'ap_v' holds a COPY, and this field written into it is never read — the write is LOST. A whole-value bind copies the place it reads, and so does a call that returns one, so the write lands in the copy, not the source.
+  --> %%tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft:41
+   |
+41 | fn append_into_a_field(f: Func) -> text { ap_v = pick(f, 0); ap_v.items += [5]; ap_v.name }
+%%^
+
+warning[lost-write]: 'tx_v' holds a COPY, and this field written into it is never read — the write is LOST. A whole-value bind copies the place it reads, and so does a call that returns one, so the write lands in the copy, not the source.
+  --> %%tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft:43
+   |
+43 | fn text_field(f: Func) -> boolean { tx_v = pick(f, 0); tx_v.name = "lost"; tx_v.on }
+%%^
+
+warning[lost-write]: 'cl_v' holds a COPY, and this field written into it is never read — the write is LOST. A whole-value bind copies the place it reads, and so does a call that returns one, so the write lands in the copy, not the source.
+  --> %%tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft:45
+   |
+45 | fn copy_of_a_local(f: Func) -> text { u = pick(f, 0); cl_v = u; cl_v.on = true; "{cl_v.name} {u.on}" }
+%%^
+
+warning[lost-write]: 'vs_m' holds a COPY, and this field written into it is never read — the write is LOST. A whole-value bind copies the place it reads, and so does a call that returns one, so the write lands in the copy, not the source.
+  --> %%tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft:47
+   |
+47 | fn value_struct_copy(f: Func) -> integer { w = f.vars[0]!; vs_m = w.vp; vs_m.x = 9; vs_m.y }
+%%^
+
+warning[lost-write]: 'pj_v' holds a COPY, and this field written into it is never read — the write is LOST. A whole-value bind copies the place it reads, and so does a call that returns one, so the write lands in the copy, not the source.
+  --> %%tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft:49
+   |
+49 | fn projection(f: Func) -> text { pj_v = f.vars[0]!; pj_v.items += [3]; pj_v.name }
+%%^
+
+note: 7 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_field_written_into_a_copy_and_never_read_is_a_lost_write_native
+--- loft 0 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft
+field-copy ok
+warning[lost-write]: 'fc_v' holds a COPY, and this field written into it is never read — the write is LOST. A whole-value bind copies the place it reads, and so does a call that returns one, so the write lands in the copy, not the source.
+  --> %%tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft:37
+   |
+37 | fn field_of_a_call(f: Func) -> text { fc_v = pick(f, 0); fc_v.on = true; fc_v.name }
+%%^
+
+warning[lost-write]: 'ne_v' holds a COPY, and this field written into it is never read — the write is LOST. A whole-value bind copies the place it reads, and so does a call that returns one, so the write lands in the copy, not the source.
+  --> %%tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft:39
+   |
+39 | fn nested_field(f: Func) -> text { ne_v = pick(f, 0); ne_v.pos.x = 9; ne_v.name }
+%%^
+
+warning[lost-write]: 'ap_v' holds a COPY, and this field written into it is never read — the write is LOST. A whole-value bind copies the place it reads, and so does a call that returns one, so the write lands in the copy, not the source.
+  --> %%tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft:41
+   |
+41 | fn append_into_a_field(f: Func) -> text { ap_v = pick(f, 0); ap_v.items += [5]; ap_v.name }
+%%^
+
+warning[lost-write]: 'tx_v' holds a COPY, and this field written into it is never read — the write is LOST. A whole-value bind copies the place it reads, and so does a call that returns one, so the write lands in the copy, not the source.
+  --> %%tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft:43
+   |
+43 | fn text_field(f: Func) -> boolean { tx_v = pick(f, 0); tx_v.name = "lost"; tx_v.on }
+%%^
+
+warning[lost-write]: 'cl_v' holds a COPY, and this field written into it is never read — the write is LOST. A whole-value bind copies the place it reads, and so does a call that returns one, so the write lands in the copy, not the source.
+  --> %%tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft:45
+   |
+45 | fn copy_of_a_local(f: Func) -> text { u = pick(f, 0); cl_v = u; cl_v.on = true; "{cl_v.name} {u.on}" }
+%%^
+
+warning[lost-write]: 'vs_m' holds a COPY, and this field written into it is never read — the write is LOST. A whole-value bind copies the place it reads, and so does a call that returns one, so the write lands in the copy, not the source.
+  --> %%tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft:47
+   |
+47 | fn value_struct_copy(f: Func) -> integer { w = f.vars[0]!; vs_m = w.vp; vs_m.x = 9; vs_m.y }
+%%^
+
+warning[lost-write]: 'pj_v' holds a COPY, and this field written into it is never read — the write is LOST. A whole-value bind copies the place it reads, and so does a call that returns one, so the write lands in the copy, not the source.
+  --> %%tests/scripts/a-field-written-into-a-copy-and-never-read-is-a-lost-write.loft:49
+   |
+49 | fn projection(f: Func) -> text { pj_v = f.vars[0]!; pj_v.items += [3]; pj_v.name }
+%%^
+
+note: 7 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_forgotten_amp_in_a_walk_warns_interpret
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft
+walk-or-write ok
+warning[walk-or-write]: to step down, write `fg_c = &fg_c.left` — `fg_c = fg_c.left` writes the field `fg_c` names and drops `fg_c.right` with the node; to drop it on purpose, write `fg_c.right = null;` first
+  --> %%tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft:44:%%
+   |
+44 |     if k < fg_c.k { fg_c = fg_c.left; } else { fg_c = &fg_c.right; }
+%%^
+
+warning[walk-or-write]: to step down, write `tr_c = &tr_c.right` — `tr_c = tr_c.right` writes the field `tr_c` names and drops `tr_c.left` with the node; to drop it on purpose, write `tr_c.left = null;` first
+  --> %%tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft:71:%%
+   |
+71 |   while tr_c != null && tr_c.k < 75 { tr_c = tr_c.right; }
+%%^
+
+warning[walk-or-write]: to step down, write `fp_s = &fp_s.left` — `fp_s = fp_s.left` writes the field `fp_s` names and drops `fp_s.right` with the node; to drop it on purpose, write `fp_s.right = null;` first
+  --> %%tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft:94:%%
+   |
+94 |     if k < fp_s.k { fp_s = fp_s.left; } else { fp_s = &fp_s.right; }
+%%^
+
+warning: a nullable `Tree?` is stored into the parameter `fp_s` of the non-null type `Tree` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the parameter `fp_s` `Tree?` (`?` takes the type's default — only when that default is the answer)
+  --> %%tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft:94:%%
+   |
+94 |     if k < fp_s.k { fp_s = fp_s.left; } else { fp_s = &fp_s.right; }
+%%^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_forgotten_amp_in_a_walk_warns_native_c
+--- loft 0 LOFT_NO_CACHE=1 --native-c <loft>/tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft
+walk-or-write ok
+warning[walk-or-write]: to step down, write `fg_c = &fg_c.left` — `fg_c = fg_c.left` writes the field `fg_c` names and drops `fg_c.right` with the node; to drop it on purpose, write `fg_c.right = null;` first
+  --> %%tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft:44:%%
+   |
+44 |     if k < fg_c.k { fg_c = fg_c.left; } else { fg_c = &fg_c.right; }
+%%^
+
+warning[walk-or-write]: to step down, write `tr_c = &tr_c.right` — `tr_c = tr_c.right` writes the field `tr_c` names and drops `tr_c.left` with the node; to drop it on purpose, write `tr_c.left = null;` first
+  --> %%tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft:71:%%
+   |
+71 |   while tr_c != null && tr_c.k < 75 { tr_c = tr_c.right; }
+%%^
+
+warning[walk-or-write]: to step down, write `fp_s = &fp_s.left` — `fp_s = fp_s.left` writes the field `fp_s` names and drops `fp_s.right` with the node; to drop it on purpose, write `fp_s.right = null;` first
+  --> %%tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft:94:%%
+   |
+94 |     if k < fp_s.k { fp_s = fp_s.left; } else { fp_s = &fp_s.right; }
+%%^
+
+warning: a nullable `Tree?` is stored into the parameter `fp_s` of the non-null type `Tree` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the parameter `fp_s` `Tree?` (`?` takes the type's default — only when that default is the answer)
+  --> %%tests/scripts/a-forgotten-amp-in-a-walk-warns-walk-or-write.loft:94:%%
+   |
+94 |     if k < fp_s.k { fp_s = fp_s.left; } else { fp_s = &fp_s.right; }
+%%^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_mutated_copy_of_a_parameter_is_a_lost_write
+--- file interpret.loft
+struct Foo { a: integer, b: integer }
+fn plain(s: Foo) { snap = s; snap.a = 7; }
+fn linked(s: &Foo) { snap = s; snap.a = 7; s.b = 1; }
+fn main() { f = Foo { a: 0, b: 5 }; plain(f); linked(f); print("r={f.a},{f.b}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/interpret.loft
+r=0,1
+advice[slow-reference-parameter]: `&` on parameter `s` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> interpret.loft:3:%%
+  |
+3 | fn linked(s: &Foo) { snap = s; snap.a = 7; s.b = 1; }
+%%^
+
+warning[lost-write]: 'snap' is mutated but its value is never read — the write is LOST. A whole-value bind (`snap = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> interpret.loft:2:%%
+  |
+2 | fn plain(s: Foo) { snap = s; snap.a = 7; }
+%%^
+
+warning[lost-write]: 'snap' is mutated but its value is never read — the write is LOST. A whole-value bind (`snap = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> interpret.loft:3:%%
+  |
+3 | fn linked(s: &Foo) { snap = s; snap.a = 7; s.b = 1; }
+%%^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+--- file native.loft
+struct Foo { a: integer, b: integer }
+fn plain(s: Foo) { snap = s; snap.a = 7; }
+fn linked(s: &Foo) { snap = s; snap.a = 7; s.b = 1; }
+fn main() { f = Foo { a: 0, b: 5 }; plain(f); linked(f); print("r={f.a},{f.b}"); }
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/native.loft
+r=0,1
+advice[slow-reference-parameter]: `&` on parameter `s` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> native.loft:3:%%
+  |
+3 | fn linked(s: &Foo) { snap = s; snap.a = 7; s.b = 1; }
+%%^
+
+warning[lost-write]: 'snap' is mutated but its value is never read — the write is LOST. A whole-value bind (`snap = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> native.loft:2:%%
+  |
+2 | fn plain(s: Foo) { snap = s; snap.a = 7; }
+%%^
+
+warning[lost-write]: 'snap' is mutated but its value is never read — the write is LOST. A whole-value bind (`snap = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> native.loft:3:%%
+  |
+3 | fn linked(s: &Foo) { snap = s; snap.a = 7; s.b = 1; }
+%%^
+
+note: 3 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_mutated_projection_of_a_parameter_is_lost_and_its_link_stays_silent
+--- file interpret.loft
+struct Foo { a: integer, b: integer }
+struct W { f: Foo }
+fn g(w: W) { m = w.f; m.a = 7; }
+fn h(w: W) { n = &w.f; n.b = 9; }
+fn main() { x = W { f: Foo { a: 0, b: 5 } }; g(x); h(x); print("r={x.f.a},{x.f.b}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/interpret.loft
+r=0,9
+warning[lost-write]: 'm' is mutated but its value is never read — the write is LOST. A whole-value bind (`m = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> interpret.loft:3:%%
+  |
+3 | fn g(w: W) { m = w.f; m.a = 7; }
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file native.loft
+struct Foo { a: integer, b: integer }
+struct W { f: Foo }
+fn g(w: W) { m = w.f; m.a = 7; }
+fn h(w: W) { n = &w.f; n.b = 9; }
+fn main() { x = W { f: Foo { a: 0, b: 5 } }; g(x); h(x); print("r={x.f.a},{x.f.b}"); }
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/native.loft
+r=0,9
+warning[lost-write]: 'm' is mutated but its value is never read — the write is LOST. A whole-value bind (`m = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> native.loft:3:%%
+  |
+3 | fn g(w: W) { m = w.f; m.a = 7; }
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_parameter_read_by_a_later_default_is_not_dead
+--- file arith.loft
+fn window(rows: integer, height: integer = rows * 10) -> integer { height }
+fn main() { println("{window(4)} {window(4, 7)}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/arith.loft
+40 7
+--- file call.loft
+fn twice(n: integer) -> integer { n * 2 }
+fn window(rows: integer, height: integer = twice(rows)) -> integer { height }
+fn main() { println("{window(4)}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/call.loft
+8
+--- file lifted.loft
+fn window(rows: integer, tags: vector<integer> = [rows, rows]) -> integer { len(tags) + rows }
+fn main() { println("{window(4)}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/lifted.loft
+6
+--- file unused.loft
+fn window(rows: integer, height: integer = 40) -> integer { height }
+fn main() { println("{window(4)}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/unused.loft
+40
+warning[never-read]: Parameter rows is never read
+  --> unused.loft:1:%%
+  |
+1 | fn window(rows: integer, height: integer = 40) -> integer { height }
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file beside.loft
+fn window(rows: integer, spare: integer, height: integer = rows * 10) -> integer { height }
+fn main() { println("{window(4, 9)}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/beside.loft
+40
+warning[never-read]: Parameter spare is never read
+  --> beside.loft:1:%%
+  |
+1 | fn window(rows: integer, spare: integer, height: integer = rows * 10) -> integer { height }
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/arith.loft
+40 7
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/call.loft
+8
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/lifted.loft
+6
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/unused.loft
+40
+warning[never-read]: Parameter rows is never read
+  --> unused.loft:1:%%
+  |
+1 | fn window(rows: integer, height: integer = 40) -> integer { height }
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/beside.loft
+40
+warning[never-read]: Parameter spare is never read
+  --> beside.loft:1:%%
+  |
+1 | fn window(rows: integer, spare: integer, height: integer = rows * 10) -> integer { height }
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_whole_write_through_a_keyed_link_is_not_a_dead_store
+--- file dcl_keyed_link.loft
+struct Ek { k: integer }
+fn linked() -> integer { n: hash<Ek[k]> = [Ek { k: 7 }]; c = &n; c = [Ek { k: 2 }, Ek { k: 3 }]; len(n) }
+fn copied() -> integer { m: hash<Ek[k]> = [Ek { k: 7 }]; d = m; d = [Ek { k: 2 }]; len(d) }
+fn main() { print("r={linked()},{copied()}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/dcl_keyed_link.loft
+r=2,1
+warning[dead-assignment]: Dead assignment — 'd' is overwritten before being read
+  --> dcl_keyed_link.loft:3:%%
+  |
+3 | fn copied() -> integer { m: hash<Ek[k]> = [Ek { k: 7 }]; d = m; d = [Ek { k: 2 }]; len(d) }
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_write_no_path_reads_after_is_a_lost_write_interpret
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/a-write-no-path-reads-after-is-a-lost-write.loft
+path-copy ok
+warning[lost-write]: 'cu_c' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`cu_c = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-write-no-path-reads-after-is-a-lost-write.loft:42
+   |
+42 |       if cu_c.left == null { cu_c.left = leaf(k); return; }
+%%^
+
+warning[lost-write]: 'cu_c' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`cu_c = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-write-no-path-reads-after-is-a-lost-write.loft:45
+   |
+45 |       if cu_c.right == null { cu_c.right = leaf(k); return; }
+%%^
+
+warning[lost-write]: 'bk_c' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`bk_c = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-write-no-path-reads-after-is-a-lost-write.loft:53
+   |
+53 |   for i in 0..10 { if bk_c.k > 3 { bk_c.k = 99; break; } bk_c.k += i; }
+%%^
+
+warning[lost-write]: 'vw_c' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`vw_c = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-write-no-path-reads-after-is-a-lost-write.loft:59
+   |
+59 |   if vw_c.k > 0 { n = &vw_c.q; n.x = 5; }
+%%^
+
+warning[lost-write]: 'rb_c' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`rb_c = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-write-no-path-reads-after-is-a-lost-write.loft:65
+   |
+65 |   if rb_c.k > 0 { rb_c.k = 5; }
+%%^
+
+warning[lost-write]: 'vc_v' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`vc_v = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-write-no-path-reads-after-is-a-lost-write.loft:72
+   |
+72 |   if vc_v[0] > 0 { vc_v[0] = 9; }
+%%^
+
+note: 6 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_write_no_path_reads_after_is_a_lost_write_native_c
+--- loft 0 LOFT_NO_CACHE=1 --native-c <loft>/tests/scripts/a-write-no-path-reads-after-is-a-lost-write.loft
+path-copy ok
+warning[lost-write]: 'cu_c' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`cu_c = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-write-no-path-reads-after-is-a-lost-write.loft:42
+   |
+42 |       if cu_c.left == null { cu_c.left = leaf(k); return; }
+%%^
+
+warning[lost-write]: 'cu_c' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`cu_c = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-write-no-path-reads-after-is-a-lost-write.loft:45
+   |
+45 |       if cu_c.right == null { cu_c.right = leaf(k); return; }
+%%^
+
+warning[lost-write]: 'bk_c' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`bk_c = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-write-no-path-reads-after-is-a-lost-write.loft:53
+   |
+53 |   for i in 0..10 { if bk_c.k > 3 { bk_c.k = 99; break; } bk_c.k += i; }
+%%^
+
+warning[lost-write]: 'vw_c' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`vw_c = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-write-no-path-reads-after-is-a-lost-write.loft:59
+   |
+59 |   if vw_c.k > 0 { n = &vw_c.q; n.x = 5; }
+%%^
+
+warning[lost-write]: 'rb_c' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`rb_c = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-write-no-path-reads-after-is-a-lost-write.loft:65
+   |
+65 |   if rb_c.k > 0 { rb_c.k = 5; }
+%%^
+
+warning[lost-write]: 'vc_v' holds a COPY, and nothing reads it after this write — the write is LOST. A whole-value bind (`vc_v = …`) copies the place it reads, so the write lands in the copy, which is freed unread.
+  --> %%tests/scripts/a-write-no-path-reads-after-is-a-lost-write.loft:72
+   |
+72 |   if vc_v[0] > 0 { vc_v[0] = 9; }
+%%^
+
+note: 6 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_write_through_a_null_bound_local_is_not_a_lost_write
+--- file loft.loft
+struct P { x: integer }
+fn main() {
+  p: P? = null;
+  p.x = 5;
+  println("done");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/loft.loft
+done
+=== a_written_value_struct_parameter_nothing_reads_is_a_lost_write
+--- file c198.loft
+value struct V198 { x: integer }
+struct S198 { x: integer }
+fn set198(p: V198) { p.x = 4; }
+fn bump198(p: V198) { p.x += 1; }
+fn read198(p: V198) -> integer { p.x = 4; p.x }
+fn ref198(p: &V198) { p.x = 4; }
+fn plain198(p: S198) { p.x = 4; }
+fn main() { a = V198 { x: 1 }; set198(a); bump198(a); r = read198(a); ref198(a);
+  s = S198 { x: 1 }; plain198(s);
+  println("{a.x} {r} {s.x}"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/c198.loft
+4 4 4
+warning[lost-write]: 'p' is written but never read — the write is LOST. A value-struct parameter is the argument's value, so the write stays in this function and the caller's value does not change.
+  --> c198.loft:3:%%
+  |
+3 | fn set198(p: V198) { p.x = 4; }
+%%^
+
+warning[lost-write]: 'p' is written but never read — the write is LOST. A value-struct parameter is the argument's value, so the write stays in this function and the caller's value does not change.
+  --> c198.loft:4:%%
+  |
+4 | fn bump198(p: V198) { p.x += 1; }
+%%^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/c198.loft
+4 4 4
+warning[lost-write]: 'p' is written but never read — the write is LOST. A value-struct parameter is the argument's value, so the write stays in this function and the caller's value does not change.
+  --> c198.loft:3:%%
+  |
+3 | fn set198(p: V198) { p.x = 4; }
+%%^
+
+warning[lost-write]: 'p' is written but never read — the write is LOST. A value-struct parameter is the argument's value, so the write stays in this function and the caller's value does not change.
+  --> c198.loft:4:%%
+  |
+4 | fn bump198(p: V198) { p.x += 1; }
+%%^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+=== alias_and_element_assign_670_interpret
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/data/dead_store_670.loft
+elem_assign=0
+field_write=0
+ref_local=7.25
+ref_field=9.25
+element_view=7.25
+warning[lost-write]: 'copy_elem_assign' is mutated but its value is never read — the write is LOST. A whole-value bind (`copy_elem_assign = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/data/dead_store_670.loft:17:%%
+   |
+17 |   copy_elem_assign = v;
+%%^
+
+warning[lost-write]: 'copy_field_write' is mutated but its value is never read — the write is LOST. A whole-value bind (`copy_field_write = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/data/dead_store_670.loft:26:%%
+   |
+26 |   copy_field_write = v;
+%%^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+=== alias_and_element_assign_670_native
+--- loft 0 LOFT_NO_CACHE=1 --native <loft>/tests/data/dead_store_670.loft
+elem_assign=0
+field_write=0
+ref_local=7.25
+ref_field=9.25
+element_view=7.25
+warning[lost-write]: 'copy_elem_assign' is mutated but its value is never read — the write is LOST. A whole-value bind (`copy_elem_assign = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/data/dead_store_670.loft:17:%%
+   |
+17 |   copy_elem_assign = v;
+%%^
+
+warning[lost-write]: 'copy_field_write' is mutated but its value is never read — the write is LOST. A whole-value bind (`copy_field_write = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/data/dead_store_670.loft:26:%%
+   |
+26 |   copy_field_write = v;
+%%^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+=== an_append_to_an_unread_copy_is_a_lost_write_interpret
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft
+1840 ok
+warning[lost-write]: 'fl_xs' is mutated but its value is never read — the write is LOST. A whole-value bind (`fl_xs = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:44:%%
+   |
+44 | fn field_copy_literal(s: S1840) { fl_xs = s.items; fl_xs += [7]; }
+%%^
+
+warning[lost-write]: 'fv_xs' is mutated but its value is never read — the write is LOST. A whole-value bind (`fv_xs = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:46:%%
+   |
+46 | fn field_copy_vector(s: S1840) { fv_xs = s.items; fv_xs += s.more; }
+%%^
+
+warning[lost-write]: 'kc_h' is mutated but its value is never read — the write is LOST. A whole-value bind (`kc_h = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:48:%%
+   |
+48 | fn keyed_copy(s: S1840) { kc_h = s.keyed; kc_h += [K1840 { k: 5, v: 6 }]; }
+%%^
+
+warning[lost-write]: 'pc_w' is mutated but its value is never read — the write is LOST. A whole-value bind (`pc_w = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:50:%%
+   |
+50 | fn param_copy(v: vector<integer>) { pc_w = v; pc_w += [3]; }
+%%^
+
+warning[lost-write]: 'lc_b' is mutated but its value is never read — the write is LOST. A whole-value bind (`lc_b = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:52:%%
+   |
+52 | fn local_copy() -> integer { lc_a: vector<integer> = [1, 2]; lc_b = lc_a; lc_b += [9]; len(lc_a) }
+%%^
+
+warning[lost-write]: 'lp_xs' is mutated but its value is never read — the write is LOST. A whole-value bind (`lp_xs = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:54:%%
+   |
+54 | fn in_a_loop(s: S1840) { lp_xs = s.items; for i in 0..3 { lp_xs += [i]; } }
+%%^
+
+warning[lost-write]: 'br_xs' is mutated but its value is never read — the write is LOST. A whole-value bind (`br_xs = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:56:%%
+   |
+56 | fn in_a_branch(s: S1840, c: boolean) { br_xs = s.items; if c { br_xs += [4]; } }
+%%^
+
+warning[lost-write]: 'vs_m' is mutated but its value is never read — the write is LOST. A whole-value bind (`vs_m = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:58:%%
+   |
+58 | fn value_struct_copy(w: W1840) { vs_m = w.v; vs_m.items += [1]; }
+%%^
+
+warning[lost-write]: 'tx_f' is mutated but its value is never read — the write is LOST. A whole-value bind (`tx_f = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:61:%%
+   |
+61 | fn text_field_copy(s: S1840) { tx_f = s.name; tx_f += "x"; }
+%%^
+
+warning[lost-write]: 'tx_p' is mutated but its value is never read — the write is LOST. A whole-value bind (`tx_p = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:63:%%
+   |
+63 | fn text_param_copy(v: text) { tx_p = v; tx_p += "y"; }
+%%^
+
+warning[lost-write]: 'tx_m' is mutated but its value is never read — the write is LOST. A whole-value bind (`tx_m = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:65:%%
+   |
+65 | fn text_formatted(s: S1840, n: integer) { tx_m = s.name; tx_m += "{n}"; }
+%%^
+
+note: 11 diagnostics above suggest what to write instead — re-run with `--explain`
+=== an_append_to_an_unread_copy_is_a_lost_write_native
+--- loft 0 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft
+1840 ok
+warning[lost-write]: 'fl_xs' is mutated but its value is never read — the write is LOST. A whole-value bind (`fl_xs = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:44:%%
+   |
+44 | fn field_copy_literal(s: S1840) { fl_xs = s.items; fl_xs += [7]; }
+%%^
+
+warning[lost-write]: 'fv_xs' is mutated but its value is never read — the write is LOST. A whole-value bind (`fv_xs = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:46:%%
+   |
+46 | fn field_copy_vector(s: S1840) { fv_xs = s.items; fv_xs += s.more; }
+%%^
+
+warning[lost-write]: 'kc_h' is mutated but its value is never read — the write is LOST. A whole-value bind (`kc_h = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:48:%%
+   |
+48 | fn keyed_copy(s: S1840) { kc_h = s.keyed; kc_h += [K1840 { k: 5, v: 6 }]; }
+%%^
+
+warning[lost-write]: 'pc_w' is mutated but its value is never read — the write is LOST. A whole-value bind (`pc_w = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:50:%%
+   |
+50 | fn param_copy(v: vector<integer>) { pc_w = v; pc_w += [3]; }
+%%^
+
+warning[lost-write]: 'lc_b' is mutated but its value is never read — the write is LOST. A whole-value bind (`lc_b = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:52:%%
+   |
+52 | fn local_copy() -> integer { lc_a: vector<integer> = [1, 2]; lc_b = lc_a; lc_b += [9]; len(lc_a) }
+%%^
+
+warning[lost-write]: 'lp_xs' is mutated but its value is never read — the write is LOST. A whole-value bind (`lp_xs = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:54:%%
+   |
+54 | fn in_a_loop(s: S1840) { lp_xs = s.items; for i in 0..3 { lp_xs += [i]; } }
+%%^
+
+warning[lost-write]: 'br_xs' is mutated but its value is never read — the write is LOST. A whole-value bind (`br_xs = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:56:%%
+   |
+56 | fn in_a_branch(s: S1840, c: boolean) { br_xs = s.items; if c { br_xs += [4]; } }
+%%^
+
+warning[lost-write]: 'vs_m' is mutated but its value is never read — the write is LOST. A whole-value bind (`vs_m = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:58:%%
+   |
+58 | fn value_struct_copy(w: W1840) { vs_m = w.v; vs_m.items += [1]; }
+%%^
+
+warning[lost-write]: 'tx_f' is mutated but its value is never read — the write is LOST. A whole-value bind (`tx_f = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:61:%%
+   |
+61 | fn text_field_copy(s: S1840) { tx_f = s.name; tx_f += "x"; }
+%%^
+
+warning[lost-write]: 'tx_p' is mutated but its value is never read — the write is LOST. A whole-value bind (`tx_p = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:63:%%
+   |
+63 | fn text_param_copy(v: text) { tx_p = v; tx_p += "y"; }
+%%^
+
+warning[lost-write]: 'tx_m' is mutated but its value is never read — the write is LOST. A whole-value bind (`tx_m = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/1840-an-append-to-an-unread-copy-is-a-lost-write.loft:65:%%
+   |
+65 | fn text_formatted(s: S1840, n: integer) { tx_m = s.name; tx_m += "{n}"; }
+%%^
+
+note: 11 diagnostics above suggest what to write instead — re-run with `--explain`
+=== an_unknown_method_with_a_named_argument_reports_one_error
+--- file recover.loft
+struct S986 { a: integer }
+fn main() { s = S986 { a: 1 }; println("{s.nosuch(width: 3)}"); }
+--- loft 3 LOFT_NO_CACHE=1 --interpret <d>/recover.loft
+error: Unknown field S986.nosuch
+  --> recover.loft:2:%%
+  |
+2 | fn main() { s = S986 { a: 1 }; println("{s.nosuch(width: 3)}"); }
+%%^
+
+error: aborting due to 1 previous error
+=== default_on_warns_w_copy_interpret
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/doc/claude/plans/107-dead-code-lint/spec.loft
+W-copy   b.data[0] = 1  (0-index still 1 → write was dead)
+W-reassign first a = 3
+W-vsfld  p.lo.n = 1  (1 → write was dead)
+W-vselm  cc.cs[1].n = 20  (20 → write was dead)
+N-read   d[0] = 9  (9 → observed, not dead)
+N-wthru  b.data[0] = 9  (9 → persisted)
+N-fresh  use_vec(e) = 9  (9 → e observed)
+N-cpread use_vec(d) = 1  (1 → copy observed)
+N-vsread vr.n = 99  (99 → copy observed)
+N-refals rv.cells[0].rn = 42  (42 → alias write persisted)
+N-effect (binding x unread; RHS effect would stay)
+N-escape-call r = 9
+N-cond-read d[0] = 9
+N-loop-read buf[3] = 4
+N-escape-return er[0] = 9
+warning[never-read]: Variable a is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:26:%%
+   |
+26 |   a = 3;
+%%^
+
+warning[never-read]: Variable total is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:42:%%
+   |
+42 |   total = 0;
+%%^
+
+warning[never-read]: Variable x is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:128:%%
+    |
+128 |   x = use_int(42);   // pretend use_int had side effects: x is the dead part, not the call
+%%^
+
+warning[never-read]: Variable z is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:140:%%
+    |
+140 |   z = Box { data: [1, 2, 3] };
+%%^
+
+warning[lost-write]: 'd' is mutated but its value is never read — the write is LOST. A whole-value bind (`d = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:35:%%
+   |
+35 |   d = b.data;      // copy
+%%^
+
+warning[lost-write]: 'vf' is mutated but its value is never read — the write is LOST. A whole-value bind (`vf = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:61:%%
+   |
+61 |   vf = p.lo;      // value-struct field COPY
+%%^
+
+warning[lost-write]: 've' is mutated but its value is never read — the write is LOST. A whole-value bind (`ve = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:69:%%
+   |
+69 |   ve = cc.cs[1];  // value-struct element COPY
+%%^
+
+note: 7 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 0 LOFT_EXPLAIN=1 LOFT_NO_CACHE=1 --interpret <loft>/doc/claude/plans/107-dead-code-lint/spec.loft
+W-copy   b.data[0] = 1  (0-index still 1 → write was dead)
+W-reassign first a = 3
+W-vsfld  p.lo.n = 1  (1 → write was dead)
+W-vselm  cc.cs[1].n = 20  (20 → write was dead)
+N-read   d[0] = 9  (9 → observed, not dead)
+N-wthru  b.data[0] = 9  (9 → persisted)
+N-fresh  use_vec(e) = 9  (9 → e observed)
+N-cpread use_vec(d) = 1  (1 → copy observed)
+N-vsread vr.n = 99  (99 → copy observed)
+N-refals rv.cells[0].rn = 42  (42 → alias write persisted)
+N-effect (binding x unread; RHS effect would stay)
+N-escape-call r = 9
+N-cond-read d[0] = 9
+N-loop-read buf[3] = 4
+N-escape-return er[0] = 9
+warning[never-read]: Variable a is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:26:%%
+   |
+26 |   a = 3;
+%%^
+  fix  delete `a`   needs: computing it has no effect you are relying on   [dead-code lint · @F100]
+
+warning[never-read]: Variable total is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:42:%%
+   |
+42 |   total = 0;
+%%^
+  fix  delete `total`   needs: computing it has no effect you are relying on   [dead-code lint · @F100]
+
+warning[never-read]: Variable x is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:128:%%
+    |
+128 |   x = use_int(42);   // pretend use_int had side effects: x is the dead part, not the call
+%%^
+  fix  delete `x`   needs: computing it has no effect you are relying on   [dead-code lint · @F100]
+
+warning[never-read]: Variable z is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:140:%%
+    |
+140 |   z = Box { data: [1, 2, 3] };
+%%^
+  fix  delete `z`   needs: computing it has no effect you are relying on   [dead-code lint · @F100]
+
+warning[lost-write]: 'd' is mutated but its value is never read — the write is LOST. A whole-value bind (`d = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:35:%%
+   |
+35 |   d = b.data;      // copy
+%%^
+  fix  bind a live reference: `d = &…`   needs: the write is meant to reach the source `d` was bound from   [reference · @F21]
+  fix  read `d` after the mutation   needs: a copy WAS intended — then the mutated `d` is what should be read   [copy · @F106]
+
+warning[lost-write]: 'vf' is mutated but its value is never read — the write is LOST. A whole-value bind (`vf = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:61:%%
+   |
+61 |   vf = p.lo;      // value-struct field COPY
+%%^
+  fix  bind a live reference: `vf = &…`   needs: the write is meant to reach the source `vf` was bound from   [reference · @F21]
+  fix  read `vf` after the mutation   needs: a copy WAS intended — then the mutated `vf` is what should be read   [copy · @F106]
+
+warning[lost-write]: 've' is mutated but its value is never read — the write is LOST. A whole-value bind (`ve = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:69:%%
+   |
+69 |   ve = cc.cs[1];  // value-struct element COPY
+%%^
+  fix  bind a live reference: `ve = &…`   needs: the write is meant to reach the source `ve` was bound from   [reference · @F21]
+  fix  read `ve` after the mutation   needs: a copy WAS intended — then the mutated `ve` is what should be read   [copy · @F106]
+=== default_on_warns_w_copy_native
+--- loft 0 LOFT_NO_CACHE=1 --native <loft>/doc/claude/plans/107-dead-code-lint/spec.loft
+W-copy   b.data[0] = 1  (0-index still 1 → write was dead)
+W-reassign first a = 3
+W-vsfld  p.lo.n = 1  (1 → write was dead)
+W-vselm  cc.cs[1].n = 20  (20 → write was dead)
+N-read   d[0] = 9  (9 → observed, not dead)
+N-wthru  b.data[0] = 9  (9 → persisted)
+N-fresh  use_vec(e) = 9  (9 → e observed)
+N-cpread use_vec(d) = 1  (1 → copy observed)
+N-vsread vr.n = 99  (99 → copy observed)
+N-refals rv.cells[0].rn = 42  (42 → alias write persisted)
+N-effect (binding x unread; RHS effect would stay)
+N-escape-call r = 9
+N-cond-read d[0] = 9
+N-loop-read buf[3] = 4
+N-escape-return er[0] = 9
+warning[never-read]: Variable a is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:26:%%
+   |
+26 |   a = 3;
+%%^
+
+warning[never-read]: Variable total is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:42:%%
+   |
+42 |   total = 0;
+%%^
+
+warning[never-read]: Variable x is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:128:%%
+    |
+128 |   x = use_int(42);   // pretend use_int had side effects: x is the dead part, not the call
+%%^
+
+warning[never-read]: Variable z is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:140:%%
+    |
+140 |   z = Box { data: [1, 2, 3] };
+%%^
+
+warning[lost-write]: 'd' is mutated but its value is never read — the write is LOST. A whole-value bind (`d = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:35:%%
+   |
+35 |   d = b.data;      // copy
+%%^
+
+warning[lost-write]: 'vf' is mutated but its value is never read — the write is LOST. A whole-value bind (`vf = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:61:%%
+   |
+61 |   vf = p.lo;      // value-struct field COPY
+%%^
+
+warning[lost-write]: 've' is mutated but its value is never read — the write is LOST. A whole-value bind (`ve = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:69:%%
+   |
+69 |   ve = cc.cs[1];  // value-struct element COPY
+%%^
+
+note: 7 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 0 LOFT_EXPLAIN=1 LOFT_NO_CACHE=1 --native <loft>/doc/claude/plans/107-dead-code-lint/spec.loft
+W-copy   b.data[0] = 1  (0-index still 1 → write was dead)
+W-reassign first a = 3
+W-vsfld  p.lo.n = 1  (1 → write was dead)
+W-vselm  cc.cs[1].n = 20  (20 → write was dead)
+N-read   d[0] = 9  (9 → observed, not dead)
+N-wthru  b.data[0] = 9  (9 → persisted)
+N-fresh  use_vec(e) = 9  (9 → e observed)
+N-cpread use_vec(d) = 1  (1 → copy observed)
+N-vsread vr.n = 99  (99 → copy observed)
+N-refals rv.cells[0].rn = 42  (42 → alias write persisted)
+N-effect (binding x unread; RHS effect would stay)
+N-escape-call r = 9
+N-cond-read d[0] = 9
+N-loop-read buf[3] = 4
+N-escape-return er[0] = 9
+warning[never-read]: Variable a is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:26:%%
+   |
+26 |   a = 3;
+%%^
+  fix  delete `a`   needs: computing it has no effect you are relying on   [dead-code lint · @F100]
+
+warning[never-read]: Variable total is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:42:%%
+   |
+42 |   total = 0;
+%%^
+  fix  delete `total`   needs: computing it has no effect you are relying on   [dead-code lint · @F100]
+
+warning[never-read]: Variable x is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:128:%%
+    |
+128 |   x = use_int(42);   // pretend use_int had side effects: x is the dead part, not the call
+%%^
+  fix  delete `x`   needs: computing it has no effect you are relying on   [dead-code lint · @F100]
+
+warning[never-read]: Variable z is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:140:%%
+    |
+140 |   z = Box { data: [1, 2, 3] };
+%%^
+  fix  delete `z`   needs: computing it has no effect you are relying on   [dead-code lint · @F100]
+
+warning[lost-write]: 'd' is mutated but its value is never read — the write is LOST. A whole-value bind (`d = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:35:%%
+   |
+35 |   d = b.data;      // copy
+%%^
+  fix  bind a live reference: `d = &…`   needs: the write is meant to reach the source `d` was bound from   [reference · @F21]
+  fix  read `d` after the mutation   needs: a copy WAS intended — then the mutated `d` is what should be read   [copy · @F106]
+
+warning[lost-write]: 'vf' is mutated but its value is never read — the write is LOST. A whole-value bind (`vf = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:61:%%
+   |
+61 |   vf = p.lo;      // value-struct field COPY
+%%^
+  fix  bind a live reference: `vf = &…`   needs: the write is meant to reach the source `vf` was bound from   [reference · @F21]
+  fix  read `vf` after the mutation   needs: a copy WAS intended — then the mutated `vf` is what should be read   [copy · @F106]
+
+warning[lost-write]: 've' is mutated but its value is never read — the write is LOST. A whole-value bind (`ve = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:69:%%
+   |
+69 |   ve = cc.cs[1];  // value-struct element COPY
+%%^
+  fix  bind a live reference: `ve = &…`   needs: the write is meant to reach the source `ve` was bound from   [reference · @F21]
+  fix  read `ve` after the mutation   needs: a copy WAS intended — then the mutated `ve` is what should be read   [copy · @F106]
+=== len_guard_does_not_silence_dead_store_interpret
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/data/dead_store_len_guard.loft
+guarded_copy=1
+guarded_ref=8
+read_back=42
+source_intact=1
+warning[lost-write]: 'gc_d' is mutated but its value is never read — the write is LOST. A whole-value bind (`gc_d = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/data/dead_store_len_guard.loft:26:%%
+   |
+26 |   gc_d = self.items;
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== len_guard_does_not_silence_dead_store_native
+--- loft 0 LOFT_NO_CACHE=1 --native <loft>/tests/data/dead_store_len_guard.loft
+guarded_copy=1
+guarded_ref=8
+read_back=42
+source_intact=1
+warning[lost-write]: 'gc_d' is mutated but its value is never read — the write is LOST. A whole-value bind (`gc_d = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/data/dead_store_len_guard.loft:26:%%
+   |
+26 |   gc_d = self.items;
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== opt_out_silences_interpret
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_DEAD_STORES=1 --interpret <loft>/doc/claude/plans/107-dead-code-lint/spec.loft
+W-copy   b.data[0] = 1  (0-index still 1 → write was dead)
+W-reassign first a = 3
+W-vsfld  p.lo.n = 1  (1 → write was dead)
+W-vselm  cc.cs[1].n = 20  (20 → write was dead)
+N-read   d[0] = 9  (9 → observed, not dead)
+N-wthru  b.data[0] = 9  (9 → persisted)
+N-fresh  use_vec(e) = 9  (9 → e observed)
+N-cpread use_vec(d) = 1  (1 → copy observed)
+N-vsread vr.n = 99  (99 → copy observed)
+N-refals rv.cells[0].rn = 42  (42 → alias write persisted)
+N-effect (binding x unread; RHS effect would stay)
+N-escape-call r = 9
+N-cond-read d[0] = 9
+N-loop-read buf[3] = 4
+N-escape-return er[0] = 9
+warning[never-read]: Variable a is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:26:%%
+   |
+26 |   a = 3;
+%%^
+
+warning[never-read]: Variable total is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:42:%%
+   |
+42 |   total = 0;
+%%^
+
+warning[never-read]: Variable x is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:128:%%
+    |
+128 |   x = use_int(42);   // pretend use_int had side effects: x is the dead part, not the call
+%%^
+
+warning[never-read]: Variable z is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:140:%%
+    |
+140 |   z = Box { data: [1, 2, 3] };
+%%^
+
+note: 4 diagnostics above suggest what to write instead — re-run with `--explain`
+=== opt_out_silences_native
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_DEAD_STORES=1 --native <loft>/doc/claude/plans/107-dead-code-lint/spec.loft
+W-copy   b.data[0] = 1  (0-index still 1 → write was dead)
+W-reassign first a = 3
+W-vsfld  p.lo.n = 1  (1 → write was dead)
+W-vselm  cc.cs[1].n = 20  (20 → write was dead)
+N-read   d[0] = 9  (9 → observed, not dead)
+N-wthru  b.data[0] = 9  (9 → persisted)
+N-fresh  use_vec(e) = 9  (9 → e observed)
+N-cpread use_vec(d) = 1  (1 → copy observed)
+N-vsread vr.n = 99  (99 → copy observed)
+N-refals rv.cells[0].rn = 42  (42 → alias write persisted)
+N-effect (binding x unread; RHS effect would stay)
+N-escape-call r = 9
+N-cond-read d[0] = 9
+N-loop-read buf[3] = 4
+N-escape-return er[0] = 9
+warning[never-read]: Variable a is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:26:%%
+   |
+26 |   a = 3;
+%%^
+
+warning[never-read]: Variable total is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:42:%%
+   |
+42 |   total = 0;
+%%^
+
+warning[never-read]: Variable x is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:128:%%
+    |
+128 |   x = use_int(42);   // pretend use_int had side effects: x is the dead part, not the call
+%%^
+
+warning[never-read]: Variable z is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:140:%%
+    |
+140 |   z = Box { data: [1, 2, 3] };
+%%^
+
+note: 4 diagnostics above suggest what to write instead — re-run with `--explain`
+=== s1_classifier_isolates_w_copy_dead_store
+--- loft 0 LOFT_DUMP_READS=1 LOFT_NO_CACHE=1 --interpret <loft>/doc/claude/plans/107-dead-code-lint/spec.loft
+W-copy   b.data[0] = 1  (0-index still 1 → write was dead)
+W-reassign first a = 3
+W-vsfld  p.lo.n = 1  (1 → write was dead)
+W-vselm  cc.cs[1].n = 20  (20 → write was dead)
+N-read   d[0] = 9  (9 → observed, not dead)
+N-wthru  b.data[0] = 9  (9 → persisted)
+N-fresh  use_vec(e) = 9  (9 → e observed)
+N-cpread use_vec(d) = 1  (1 → copy observed)
+N-vsread vr.n = 99  (99 → copy observed)
+N-refals rv.cells[0].rn = 42  (42 → alias write persisted)
+N-effect (binding x unread; RHS effect would stay)
+N-escape-call r = 9
+N-cond-read d[0] = 9
+N-loop-read buf[3] = 4
+N-escape-return er[0] = 9
+dead-store-dbg: fn=t_6vector_contains var=x uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=n_min_of var=result uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=n_min_of var=i uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=n_max_of var=result uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=n_max_of var=i uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=n_sum var=result uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=n_sum var=x uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_6vector_sort var=n uses=5 reads=5 write_targets=0
+dead-store-dbg: fn=t_6vector_sort var=src uses=8 reads=7 write_targets=1
+dead-store-dbg: fn=t_6vector_sort var=width uses=3 reads=4 write_targets=0
+dead-store-dbg: fn=t_6vector_sort var=dst uses=4 reads=3 write_targets=0
+dead-store-dbg: fn=t_6vector_sort var=lo uses=4 reads=4 write_targets=0
+dead-store-dbg: fn=t_6vector_sort var=mid uses=3 reads=3 write_targets=0
+dead-store-dbg: fn=t_6vector_sort var=hi uses=3 reads=3 write_targets=0
+dead-store-dbg: fn=t_6vector_sort var=i uses=5 reads=6 write_targets=0
+dead-store-dbg: fn=t_6vector_sort var=j uses=5 reads=6 write_targets=0
+dead-store-dbg: fn=t_6vector_sort var=at uses=1 reads=2 write_targets=0
+dead-store-dbg: fn=t_6vector_sort var=e uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_6vector_sort_by var=n uses=6 reads=6 write_targets=0
+dead-store-dbg: fn=t_6vector_sort_by var=keys uses=7 reads=6 write_targets=1
+dead-store-dbg: fn=t_6vector_sort_by var=x uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_6vector_sort_by var=pos uses=6 reads=5 write_targets=1
+dead-store-dbg: fn=t_6vector_sort_by var=i uses=2 reads=1 write_targets=0
+dead-store-dbg: fn=t_6vector_sort_by var=width uses=3 reads=4 write_targets=0
+dead-store-dbg: fn=t_6vector_sort_by var=kd uses=4 reads=3 write_targets=0
+dead-store-dbg: fn=t_6vector_sort_by var=pd uses=4 reads=3 write_targets=0
+dead-store-dbg: fn=t_6vector_sort_by var=lo uses=4 reads=4 write_targets=0
+dead-store-dbg: fn=t_6vector_sort_by var=mid uses=3 reads=3 write_targets=0
+dead-store-dbg: fn=t_6vector_sort_by var=hi uses=3 reads=3 write_targets=0
+dead-store-dbg: fn=t_6vector_sort_by var=j uses=7 reads=8 write_targets=0
+dead-store-dbg: fn=t_6vector_sort_by var=out uses=3 reads=2 write_targets=0
+dead-store-dbg: fn=t_6vector_sort_by var=p uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=t_6vector_sort_by var=at uses=1 reads=2 write_targets=0
+dead-store-dbg: fn=t_6vector_sort_by var=e uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_6vector_min_by var=at uses=3 reads=3 write_targets=0
+dead-store-dbg: fn=t_6vector_min_by var=keys uses=4 reads=4 write_targets=0
+dead-store-dbg: fn=t_6vector_min_by var=x uses=3 reads=1 write_targets=0
+dead-store-dbg: fn=t_6vector_max_by var=at uses=3 reads=3 write_targets=0
+dead-store-dbg: fn=t_6vector_max_by var=keys uses=4 reads=4 write_targets=0
+dead-store-dbg: fn=t_6vector_max_by var=x uses=3 reads=1 write_targets=0
+dead-store-dbg: fn=t_6vector_sum_by var=result uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=t_6vector_sum_by var=x uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_6vector_reduce var=acc uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=t_6vector_reduce var=x uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=n_tree_walk var=wk_order uses=6 reads=6 write_targets=0
+dead-store-dbg: fn=n_tree_walk var=wk_i uses=3 reads=2 write_targets=0
+dead-store-dbg: fn=n_tree_walk var=wk_cur uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=n_tree_walk var=wk_kid uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_4File_content var=txt uses=3 reads=2 write_targets=0
+dead-store-dbg: fn=t_4File_lines var=result uses=5 reads=7 write_targets=0
+dead-store-dbg: fn=t_4File_lines var=c uses=7 reads=6 write_targets=0
+dead-store-dbg: fn=t_4File_lines var=p uses=4 reads=4 write_targets=0
+dead-store-dbg: fn=t_4File_lines var=prev_cr uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_4File_lines var=ch uses=4 reads=2 write_targets=0
+dead-store-dbg: fn=t_4File_lines var=e uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=t_4text_split var=result uses=4 reads=5 write_targets=0
+dead-store-dbg: fn=t_4text_split var=p uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=t_4text_split var=c uses=3 reads=1 write_targets=0
+dead-store-dbg: fn=t_4text_split_text var=out uses=7 reads=9 write_targets=0
+dead-store-dbg: fn=t_4text_split_text var=n uses=3 reads=3 write_targets=0
+dead-store-dbg: fn=t_4text_split_text var=sl uses=4 reads=4 write_targets=0
+dead-store-dbg: fn=t_4text_split_text var=p uses=3 reads=3 write_targets=0
+dead-store-dbg: fn=t_4text_split_text var=i uses=6 reads=6 write_targets=0
+dead-store-dbg: fn=n_move var=there uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=t_12Release#text_#compare var=p uses=7 reads=3 write_targets=0
+dead-store-dbg: fn=t_12Release#text_#compare var=major uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=t_12Release#text_#compare var=minor uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=t_12Release#text_#compare var=patch uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=n_path_inside var=segs uses=5 reads=5 write_targets=0
+dead-store-dbg: fn=n_path_inside var=seg uses=5 reads=3 write_targets=0
+dead-store-dbg: fn=n_path_inside var=first uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=n_path_inside var=c uses=4 reads=4 write_targets=0
+dead-store-dbg: fn=n_path_inside var=rest uses=8 reads=6 write_targets=0
+dead-store-dbg: fn=n_path_inside var=up uses=2 reads=4 write_targets=0
+dead-store-dbg: fn=n_path_inside var=n uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=n_path_inside var=i uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=n_path_inside var=name uses=6 reads=5 write_targets=0
+dead-store-dbg: fn=t_4text_dir var=n uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_4text_dir var=i uses=4 reads=4 write_targets=0
+dead-store-dbg: fn=t_4text_basename var=n uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=t_4text_basename var=i uses=4 reads=4 write_targets=0
+dead-store-dbg: fn=t_4text_resolve var=base uses=8 reads=5 write_targets=0
+dead-store-dbg: fn=t_4text_resolve var=bn uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_4text_resolve var=cut uses=5 reads=5 write_targets=0
+dead-store-dbg: fn=t_4text_resolve var=walked uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_4text_starts_with_at var=pl uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=t_4text_starts_with_at var=sl uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_4text_char_slice var=cs_n uses=4 reads=4 write_targets=0
+dead-store-dbg: fn=t_4text_char_slice var=cs_lo uses=5 reads=5 write_targets=0
+dead-store-dbg: fn=t_4text_char_slice var=cs_hi uses=5 reads=5 write_targets=0
+dead-store-dbg: fn=t_4text_char_slice var=cs_k uses=3 reads=3 write_targets=0
+dead-store-dbg: fn=t_4text_char_slice var=cs_c uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_4text_is_lowercase var=c uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_4text_is_uppercase var=c uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_4text_is_numeric var=c uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_4text_is_alphanumeric var=c uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_4text_is_alphabetic var=c uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_4text_is_whitespace var=c uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_4text_is_control var=c uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_6vector_join var=p uses=2 reads=1 write_targets=0
+dead-store-dbg: fn=n___cursor_vector var=e uses=3 reads=1 write_targets=0
+dead-store-dbg: fn=n___cursor_vector_rev var=e uses=3 reads=1 write_targets=0
+dead-store-dbg: fn=n___cursor_vector_plain var=e uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=n___cursor_vector_rev_plain var=e uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=n___cursor_slice var=n uses=7 reads=7 write_targets=0
+dead-store-dbg: fn=n___cursor_slice var=f0 uses=3 reads=3 write_targets=0
+dead-store-dbg: fn=n___cursor_slice var=lo uses=4 reads=4 write_targets=0
+dead-store-dbg: fn=n___cursor_slice var=hi uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=n___cursor_slice var=t0 uses=3 reads=3 write_targets=0
+dead-store-dbg: fn=n___cursor_slice var=t1 uses=3 reads=3 write_targets=0
+dead-store-dbg: fn=n___cursor_slice var=e uses=3 reads=1 write_targets=0
+dead-store-dbg: fn=n___cursor_text var=c uses=3 reads=1 write_targets=0
+dead-store-dbg: fn=n___cursor_text_plain var=c uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=n___cursor_text_slice var=c uses=3 reads=1 write_targets=0
+dead-store-dbg: fn=n___cursor_steps var=x uses=1 reads=2 write_targets=0
+dead-store-dbg: fn=t_8iterator_map var=x uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_8iterator_filter var=x uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=t_6vector_filter var=x uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=t_6vector_map var=x uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=n_w_scalar var=a uses=0 reads=1 write_targets=0
+dead-store-dbg: fn=n_w_copy var=b uses=3 reads=3 write_targets=1
+dead-store-dbg: fn=n_w_copy var=d uses=2 reads=0 write_targets=1
+dead-store-dbg: fn=n_w_accumulator var=total uses=0 reads=1 write_targets=0
+dead-store-dbg: fn=n_w_accumulator var=xs uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=n_w_accumulator var=i uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=n_w_reassign var=a uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=n_w_vstruct_field var=p uses=3 reads=3 write_targets=2
+dead-store-dbg: fn=n_w_vstruct_field var=vf uses=1 reads=0 write_targets=1
+dead-store-dbg: fn=n_w_vstruct_elem var=cc uses=3 reads=5 write_targets=1
+dead-store-dbg: fn=n_w_vstruct_elem var=ve uses=1 reads=0 write_targets=1
+dead-store-dbg: fn=n_n_read var=b uses=2 reads=2 write_targets=1
+dead-store-dbg: fn=n_n_read var=d uses=3 reads=1 write_targets=1
+dead-store-dbg: fn=n_n_write_through var=b uses=3 reads=2 write_targets=2
+dead-store-dbg: fn=n_n_fresh_used var=e uses=3 reads=2 write_targets=1
+dead-store-dbg: fn=n_n_copy_read var=b uses=2 reads=2 write_targets=1
+dead-store-dbg: fn=n_n_copy_read var=d uses=2 reads=1 write_targets=0
+dead-store-dbg: fn=n_n_vstruct_read var=p uses=2 reads=2 write_targets=2
+dead-store-dbg: fn=n_n_vstruct_read var=vr uses=2 reads=1 write_targets=1
+dead-store-dbg: fn=n_n_ref_alias var=rv uses=3 reads=4 write_targets=1
+dead-store-dbg: fn=n_n_ref_alias var=al uses=1 reads=0 write_targets=1
+dead-store-dbg: fn=n_n_effectful var=x uses=0 reads=0 write_targets=0
+dead-store-dbg: fn=n_n_construct_unread var=z uses=1 reads=1 write_targets=1
+dead-store-dbg: fn=n_n_escape_return var=d uses=3 reads=1 write_targets=1
+dead-store-dbg: fn=n_n_escape_call var=b uses=2 reads=2 write_targets=1
+dead-store-dbg: fn=n_n_escape_call var=d uses=3 reads=1 write_targets=1
+dead-store-dbg: fn=n_n_escape_call var=r uses=1 reads=1 write_targets=0
+dead-store-dbg: fn=n_n_cond_read var=b uses=2 reads=2 write_targets=1
+dead-store-dbg: fn=n_n_cond_read var=d uses=3 reads=1 write_targets=1
+dead-store-dbg: fn=n_n_loop_read var=b uses=2 reads=2 write_targets=1
+dead-store-dbg: fn=n_n_loop_read var=buf uses=5 reads=2 write_targets=2
+dead-store-dbg: fn=n_n_loop_read var=i uses=2 reads=2 write_targets=0
+dead-store-dbg: fn=n_main var=showln uses=15 reads=15 write_targets=0
+dead-store-dbg: fn=n_main var=eb uses=2 reads=2 write_targets=1
+dead-store-dbg: fn=n_main var=er uses=2 reads=1 write_targets=0
+warning[never-read]: Variable a is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:26:%%
+   |
+26 |   a = 3;
+%%^
+
+warning[never-read]: Variable total is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:42:%%
+   |
+42 |   total = 0;
+%%^
+
+warning[never-read]: Variable x is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:128:%%
+    |
+128 |   x = use_int(42);   // pretend use_int had side effects: x is the dead part, not the call
+%%^
+
+warning[never-read]: Variable z is never read
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:140:%%
+    |
+140 |   z = Box { data: [1, 2, 3] };
+%%^
+
+warning[lost-write]: 'd' is mutated but its value is never read — the write is LOST. A whole-value bind (`d = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:35:%%
+   |
+35 |   d = b.data;      // copy
+%%^
+
+warning[lost-write]: 'vf' is mutated but its value is never read — the write is LOST. A whole-value bind (`vf = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:61:%%
+   |
+61 |   vf = p.lo;      // value-struct field COPY
+%%^
+
+warning[lost-write]: 've' is mutated but its value is never read — the write is LOST. A whole-value bind (`ve = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%doc/claude/plans/107-dead-code-lint/spec.loft:69:%%
+   |
+69 |   ve = cc.cs[1];  // value-struct element COPY
+%%^
+
+note: 7 diagnostics above suggest what to write instead — re-run with `--explain`
+=== s4a_aliases_stay_silent
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/434-pln87-scalar-reference.loft
+pln87 scalar reference ok
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/25-index-elision-borrower.loft
+index-elision-borrower ok
+warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; `e` is `Item?`, and so is its field — line 33 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `e` here (`if e == null { … }` makes it `Item` after), or declare the return value `integer?`
+  --> %%tests/scripts/25-index-elision-borrower.loft:34:%%
+   |
+34 |   e.v
+%%^
+
+warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element
+  --> %%tests/scripts/25-index-elision-borrower.loft:43:%%
+   |
+43 |   g.c[i].v
+%%^
+
+warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; `e` is `Item?`, and so is what this computes from it — line 59 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `e` here (`if e == null { … }` makes it `Item` after), or declare the return value `integer?`
+  --> %%tests/scripts/25-index-elision-borrower.loft:61:%%
+   |
+61 |   other.v + e.v
+%%^
+
+warning[lost-write]: 'e' is mutated but its value is never read — the write is LOST. A whole-value bind (`e = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/25-index-elision-borrower.loft:41:%%
+   |
+41 |   e = xs[i];
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/85-borrow-elision-element-borrower.loft
+borrow-elision element-borrower ok
+warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; `e` is `Item?`, and so is its field — line 28 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `e` here (`if e == null { … }` makes it `Item` after), or declare the return value `integer?`
+  --> %%tests/scripts/85-borrow-elision-element-borrower.loft:29:%%
+   |
+29 |   e.v
+%%^
+
+warning: a nullable `integer?` is stored into the return value of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element
+  --> %%tests/scripts/85-borrow-elision-element-borrower.loft:39:%%
+   |
+39 |   g.c[i].v
+%%^
+
+warning[lost-write]: 'e' is mutated but its value is never read — the write is LOST. A whole-value bind (`e = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> %%tests/scripts/85-borrow-elision-element-borrower.loft:37:%%
+   |
+37 |   e = xs[i];
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`

@@ -98,7 +98,8 @@ impl Parser {
                     && !self.vars.is_argument(*o)
                     && (self.var_views_local(*o)
                         || self.var_defined_by_projection(body, *o)
-                        || self.call_bound_view_of_argument(body, *o))
+                        || self.call_bound_view_of_argument(body, *o)
+                        || self.views_an_argument_list(*o))
                     && matches!(self.vars.tp(*o).ret_promo_base(), Type::Vector(_, _)) =>
             {
                 Some(vec![*o])
@@ -132,6 +133,17 @@ impl Parser {
         matches!(self.vars.tp(o).ret_promo_base(), Type::Vector(_, d) if d.iter().any(|&a| {
             self.vars.is_argument(a) && attrs.get(a as usize).is_some_and(|at| !at.hidden)
         })) && body.iter().any(|s| any_call_def(s, o))
+    }
+
+    /// `@FR-F-Ret` — does the local `o` name a list that lies in what the caller passed (`w = p[0]!`,
+    /// `w = if c { p[0]! } else { … }`)?  Answered, it is copied out, as the tail `w` is.
+    /// `LOFT_NO_LIST_PART_ANSWER_COPY=1` hands up the caller's own list.
+    fn views_an_argument_list(&self, o: u16) -> bool {
+        let attrs = self.data.def(self.context).attributes();
+        Self::lists_answered_whole(self.vars.tp(o))
+            && self.vars.tp(o).depend().iter().any(|&a| {
+                self.vars.is_argument(a) && attrs.get(a as usize).is_some_and(|at| !at.hidden)
+            })
     }
 
     /// #448 — is the fn's `returned` type already classified to deliver into the
@@ -444,6 +456,14 @@ impl Parser {
                 consumed.append(&mut ct);
                 consumed.append(&mut cf);
                 a || b2
+            }
+            // A template's field read, whose offset its instances fill in, is a projection too.
+            Value::Block(bl) if bl.name == crate::data::TV_FIELD => {
+                let read = std::mem::replace(op, Value::Null);
+                let mut seq = self.copy_view_into(w, read, elm);
+                seq.push(Value::Var(w));
+                *op = Value::Insert(seq);
+                true
             }
             // loft#1491 — an arm that BINDS the buffer from a call before yielding it
             // (`{ buf = head(n); buf }`) has rebound `w` to the call's OWN `__ref_N`, so
@@ -1133,6 +1153,26 @@ impl Parser {
                 .any(|a| matches!(a.unspan(), Value::Var(w) if self.vars.is_caller_hidden_buf(*w)))
     }
 
+    /// Is `v` a projection of a place, or a template's read of a field?
+    fn hands_up_a_view(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Call(d, _) => crate::use_analysis::is_projection_op(&self.data, *d),
+            Value::Block(bl) => bl.name == crate::data::TV_FIELD,
+            _ => false,
+        }
+    }
+
+    /// Does an exit of the template being read hand up a call that fills a buffer of the
+    /// template's own?
+    pub(super) fn hands_on_a_filled_buffer(&self, body: &[Value]) -> bool {
+        let fills = |v: &Value| !Self::collect_hidden_ref_args(v, &self.data).is_empty();
+        let mut found = body.last().is_some_and(fills);
+        for op in body {
+            op.walk(&mut |v| found |= matches!(v, Value::Return(inner) if fills(inner)));
+        }
+        self.data.def_type(self.context) == crate::data::DefType::Generic && found
+    }
+
     fn deliver_mid_vector_walk(&mut self, elm: &Type, op: &mut Value, buf_var: u16) {
         match op {
             Value::Return(inner) => {
@@ -1198,7 +1238,11 @@ impl Parser {
                             Value::Return(Box::new(Value::Var(buf_var))),
                         ]);
                     }
-                } else if Self::is_branch_value(inner) {
+                } else if Self::is_branch_value(inner)
+                    || (self.data.def_type(self.context) == crate::data::DefType::Generic
+                        && (self.hands_up_a_view(inner)
+                            || !Self::collect_hidden_ref_args(inner, &self.data).is_empty()))
+                {
                     // A mid-body `return <branch>` — a `??` chain or a `match` is one — delivers ARM BY ARM,
                     // the same walk the tail takes: each arm's own value is copied into the
                     // buffer and the arm that yields a local frees the store it built

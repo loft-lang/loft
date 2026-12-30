@@ -1,0 +1,5 @@
+uncarried	0
+port	lib/loft_ir/src/lazy_facts.loft
+registered	BINDING.md	the names a database owns are mapped by the Rust's own callers; a program has no such mapping
+registered	DATABASE.md	how a collection kind is added, for the Rust's table of kinds
+registered	QUERIES.md	a condition of the caller's own, whose rows the shared C runtime files

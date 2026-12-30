@@ -21,9 +21,9 @@ fn is_set(name: text) -> boolean {
 // in the lock that governs it, and nor does one a project's `loft check` started (`LOFT_NO_LOCK_WRITE`).
 pub fn registry(looks_only: boolean = false) -> el_ask_registry::Registry {
   if looks_only || is_set("LOFT_NO_LOCK_WRITE") {
-    return el_ask_registry::Registry { install: look, advise: advise, kept: el_ask_registry::nothing_kept() };
+    return el_ask_registry::Registry { install: look, advise: advise, newest: newest, kept: el_ask_registry::nothing_kept() };
   }
-  el_ask_registry::Registry { install: install, advise: advise, kept: el_ask_registry::nothing_kept() }
+  el_ask_registry::Registry { install: install, advise: advise, newest: newest, kept: el_ask_registry::nothing_kept() }
 }
 
 fn install(ask: el_ask_registry::Ask, kept: el_ask_registry::Kept) -> el_ask_registry::Answer {
@@ -162,7 +162,9 @@ pub fn installed(ask: el_ask_registry::Ask, kept: el_ask_registry::Kept, o: lil_
         return el_ask_registry::Answer { version: version_in(p, ask.name) };
       }
     } else {
-      why = p.problem;
+      // (What an index says that is not to be trusted is no reason: that it is not, is.)
+      checked = lil_install::load_index(asking(o, false), false);
+      why = if checked.problem != "" { checked.problem } else { p.problem };
     }
   }
   // (What follows may still find a copy, so this is a notice and no error.)
@@ -205,4 +207,32 @@ fn advise(name: text, version: text, kept: el_ask_registry::Kept) -> el_ask_regi
   }
   a = lil_advisory::assess(kept.feed, name, version, is_set("LOFT_STRICT_SECURITY"), lil_install::waived());
   el_ask_registry::Said { lines: a.lines, refusal: a.refusal }
+}
+
+// The newest release of `name` by the index as it lies on this machine: nothing is fetched for it.
+fn newest(name: text, kept: el_ask_registry::Kept) -> text {
+  if is_set("LOFT_OFFLINE") || is_set("LOFT_NO_UPGRADE_NOTICE") {
+    return "";
+  }
+  newest_known(name, kept, lil_install::default_options(LOFT_VERSION))
+}
+
+pub fn newest_known(name: text, kept: el_ask_registry::Kept, o: const lil_install::Options) -> text {
+  if !kept.have_index {
+    raw = el_ask_registry::index_text(kept, "{lil_registry_cache::cache_in(o.home)}/{lil_registry_cache::index_document(o.url).file}");
+    if raw == "" {
+      return "";
+    }
+    skipped: vector<text> = [];
+    kept.index = lil_release::readable(json_parse(raw), skipped);
+    if lil_release::index_problem(kept.index) != "" {
+      return "";
+    }
+  }
+  pkg = lil_release::package_of(kept.index, name);
+  if pkg == null {
+    return "";
+  }
+  at = lil_release::newest(pkg!, "*", lil_release::Rules { running: "", prereleases: false });
+  if at < 0 { "" } else { pkg!.releases[at]!.version }
 }

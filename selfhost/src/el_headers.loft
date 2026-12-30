@@ -492,9 +492,9 @@ fn map_placed_node(n: ir::Node, own: integer, placed_own: vector<integer>, stub_
 }
 
 fn is_parsed_source(e: el::El, path: text) -> boolean {
-  canon = el::absolute(path);
+  canon = el::place(path);
   for sf in e.source_files {
-    if el::absolute(sf.name) == canon && !e.placed.placed_sources.contains(sf.source) {
+    if el::place(sf.name) == canon && !e.placed.placed_sources.contains(sf.source) {
       return true;
     }
   }
@@ -848,10 +848,10 @@ pub fn try_place_library(
   if is_parsed_source(e, f) {
     return false;
   }
-  canon = el::absolute(f);
+  canon = el::place(f);
   // Already placed on an earlier `use` or pass: bind `id` / `alias` immediately without recursing.
   for sf in e.source_files {
-    if el::absolute(sf.name) == canon && e.placed.placed_sources.contains(sf.source) {
+    if el::place(sf.name) == canon && e.placed.placed_sources.contains(sf.source) {
       rebind_placed(e, sf.source, canon, load_dep);
       el::use_alias(e, id, sf.source);
       if alias != "" {
@@ -904,7 +904,7 @@ pub fn try_place_library(
         cycle_prefixes += ["{u.label}::"];
         continue;
       }
-      ucanon = el::absolute(u.path);
+      ucanon = el::place(u.path);
       if e.placing_files.contains(ucanon) {
         cycle_prefixes += ["{u.label}::"];
         continue;
@@ -925,7 +925,7 @@ pub fn try_place_library(
     if r.path == "" || is_parsed_source(e, r.path) {
       continue;
     }
-    if e.placing_files.contains(el::absolute(r.path)) {
+    if e.placing_files.contains(el::place(r.path)) {
       cycle_prefixes += ["{r.label}::"];
       continue;
     }
@@ -940,7 +940,7 @@ pub fn try_place_library(
   e.placing_files.remove(len(e.placing_files) - 1);
 
   for sf in e.source_files {
-    if el::absolute(sf.name) == canon && e.placed.placed_sources.contains(sf.source) {
+    if el::place(sf.name) == canon && e.placed.placed_sources.contains(sf.source) {
       el::use_alias(e, id, sf.source);
       if alias != "" {
         el::use_alias(e, alias, sf.source);
@@ -949,7 +949,7 @@ pub fn try_place_library(
     }
   }
 
-  tn = lib_ids::type_names_with_labels(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0);
+  tn = lib_ids::header_type_names(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0);
   def_lu = build_def_lookup(e, tn);
   tp_lu = build_type_lookup(e, tn);
 
@@ -1027,6 +1027,8 @@ pub fn try_place_library(
   names = per_file::placing_names(hdir, f);
   nums = per_file::def_number_args(e.b);
 
+  // (`@FR-G-Gen-Scope`: what a bound asks of a type variable is a stub, registered by its key as
+  // any function and never a member of the variable, which stays the record without fields.)
   for i in 0..hdr.own {
     decl = placed_declaration(hdr, i, f, placed_src, names, nums, tp_lu, placed_own, stub_map);
     new_d = len(e.b.data.definitions);
@@ -1129,7 +1131,7 @@ pub fn try_place_library(
   }
 
   // Rebuild lookup with newly placed definitions so internal `@calls` resolve immediately.
-  tn2 = lib_ids::type_names_with_labels(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0);
+  tn2 = lib_ids::header_type_names(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0);
   def_lu2 = build_def_lookup(e, tn2);
   from_defs: vector<integer> = [for idx2 in 0..total_defs { idx2 }];
   to_defs: vector<integer> = placed_own + stub_map;
@@ -1230,7 +1232,7 @@ pub fn settle_rows(e: el::El) {
   }
   rows = type_rows::row_args(e.b);
   for pr in e.placed_rows {
-    lu = build_type_lookup(e, lib_ids::type_names_with_labels(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0));
+    lu = build_type_lookup(e, lib_ids::header_type_names(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0));
     to: hash<type_rows::RowTo[old]> = [];
     for k in pr.keys {
       hit = lu[k];
@@ -1294,7 +1296,7 @@ pub fn bind_late(e: el::El) {
   if len(e.late_stub_keys) == 0 && len(e.late_call_edges) == 0 {
     return;
   }
-  tn = lib_ids::type_names_with_labels(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0);
+  tn = lib_ids::header_type_names(e.b, e.placed.source_labels, len(e.placed.source_labels) > 0);
   def_lu = build_def_lookup(e, tn);
 
   resolved: vector<integer> = [];

@@ -464,7 +464,10 @@ fn changed(p: Program, base: Baseline, roots: vector<integer>, out: Report) -> l
     return old;
   }
   c = lil_layout_change::between(old, now, names, mine);
-  out.made = c.made;
+  // (Told in the order of their names, each once, however the walk came by them.)
+  made = [for m in c.made { m }];
+  made.sort();
+  out.made = [for m in made if m#index == 0 || made[m#index - 1] != m { m }];
   out.refused = c.refused;
   old
 }

@@ -1280,6 +1280,24 @@ impl Parser {
         get_rec: &Value,
         f_type: &Type,
     ) -> Option<Value> {
+        let mut held_coll = coll.clone();
+        let read_from = |place: &Value| {
+            let mut read = get_rec.clone();
+            read.map_nodes(&mut |n| {
+                if n.unspan() == coll.unspan() {
+                    *n = place.clone();
+                }
+            });
+            read
+        };
+        let key = read_from(&Value::Null);
+        let held = self.hold_calling_place(&mut held_coll, f_type, &[key]);
+        let get_rec = if held.is_some() {
+            read_from(&held_coll)
+        } else {
+            get_rec.clone()
+        };
+        let coll = &held_coll;
         let holders = self.group_holders(coll, None);
         if !self.in_group(&holders) {
             return None;
@@ -1297,7 +1315,8 @@ impl Parser {
         // assertions.  The doc above says the record belongs to the collection and is
         // freed once; this is the flag that makes that true.
         self.vars.set_skip_free(found);
-        let mut ops = vec![Value::Set(found, Box::new(get_rec.clone()))];
+        let mut ops: Vec<Value> = held.into_iter().collect();
+        ops.push(Value::Set(found, Box::new(get_rec)));
         ops.extend(self.group_sibling_unlinks(&holders, &Value::Var(found)));
         ops.push(self.cl(
             "OpHashRemove",
@@ -1349,11 +1368,13 @@ impl Parser {
     ///
     /// `build` receives the bound element (a `Var`) and the element place with its index
     /// hoisted, for a write that needs the index rather than the element (`remove`).
-    /// `None` when `to` is not a group member's element, so the caller keeps its own form.
+    /// `val` is what the write gives the element.  `None` when `to` is not a group member's
+    /// element, so the caller keeps its own form.
     pub(crate) fn group_elem_write(
         &mut self,
         to: &Value,
         elem_tp: &Type,
+        val: &Value,
         relink: bool,
         build: impl FnOnce(&mut Self, Value, &Value) -> Value,
     ) -> Option<Vec<Value>> {
@@ -1366,11 +1387,16 @@ impl Parser {
         ) {
             return None;
         }
+        let (nr, mut args) = (*nr, args.clone());
+        let (coll, index) = args.split_first_mut()?;
+        let beside = [index, std::slice::from_ref(val)].concat();
+        let held = self.hold_calling_place(coll, elem_tp, &beside);
         let holders = self.group_holders(args.first()?, None);
         if !self.in_group(&holders) {
             return None;
         }
-        let (to, mut ops) = self.hoist_index_arg(to.clone());
+        let (to, index) = self.hoist_index_arg(Value::Call(nr, args));
+        let mut ops: Vec<Value> = held.into_iter().chain(index).collect();
         // The element is a BORROW of the vector, exactly as `keyed_group_remove`'s temporary
         // is a borrow of the collection: it must not be freed at scope exit.
         let found = self.vars.work_refs(elem_tp, &mut self.lexer);
@@ -1384,6 +1410,21 @@ impl Parser {
             ops.extend(self.group_relink(&holders, &Value::Var(found)));
         }
         Some(ops)
+    }
+
+    /// Is `source` a path that starts at what a `-> &T` call answers (`pick(e, 0).es`)?  That place
+    /// is the caller's, and no value of the walk's own (`@FR-B-RefType-Return`).
+    fn reads_a_link_answer(source: &Value, data: &crate::data::Data) -> bool {
+        match source.unspan() {
+            Value::Call(d, args) => {
+                data.def(*d).returned_ref
+                    || crate::use_analysis::names_a_place(data, *d)
+                        && args
+                            .first()
+                            .is_some_and(|base| Self::reads_a_link_answer(base, data))
+            }
+            _ => false,
+        }
     }
 
     /// The `(struct type, byte offset)` of the struct FIELD a collection expression
@@ -2158,7 +2199,7 @@ impl Parser {
             && !matches!(to, Value::Var(_))
         {
             let syn = *syn;
-            if let Some(ops) = self.group_elem_write(to, f_type, false, |p, t, _| {
+            if let Some(ops) = self.group_elem_write(to, f_type, val, false, |p, t, _| {
                 p.build_nullable_set_null(syn, t)
             }) {
                 return Value::Insert(ops);
@@ -2224,7 +2265,7 @@ impl Parser {
             && self.needs_nullable_wrap(*syn, src_tp)
         {
             let syn = *syn;
-            if let Some(ops) = self.group_elem_write(to, f_type.base(), true, |p, t, _| {
+            if let Some(ops) = self.group_elem_write(to, f_type.base(), val, true, |p, t, _| {
                 let write = p.emit_nullable_slot_write(syn, &t, val.clone(), false);
                 v_block(write, Type::Void, "nullable_elem_convert")
             }) {
@@ -2299,9 +2340,10 @@ impl Parser {
             }
             self.check_compound_result(op, f_type, src_tp, &tp);
             if setup.is_empty()
-                && let Some(ops) = self.group_elem_write(to, f_type.base(), true, |p, t, _| {
-                    p.copy_ref(&t, &composed, f_type.base())
-                })
+                && let Some(ops) =
+                    self.group_elem_write(to, f_type.base(), &composed, true, |p, t, _| {
+                        p.copy_ref(&t, &composed, f_type.base())
+                    })
             {
                 return Value::Insert(ops);
             }
@@ -2392,7 +2434,7 @@ impl Parser {
             if crate::env_once!(std::env::var("LOFT_PROBE_TS").is_ok()) {
                 eprintln!("TS   -> copy_ref branch TAKEN");
             }
-            if let Some(ops) = self.group_elem_write(to, f_type.base(), true, |p, t, _| {
+            if let Some(ops) = self.group_elem_write(to, f_type.base(), val, true, |p, t, _| {
                 p.copy_ref(&t, val, f_type.base())
             }) {
                 return Value::Insert(ops);
@@ -2460,12 +2502,17 @@ impl Parser {
             // (`RefVar(Reference)`) — `h.f = inc` inside `fn f(h: &Holder)` is the same
             // write, and reading only the first shape sent it to the four-byte path
             // below, which is wrong the moment the field is split.
-            let host_def = match parent_tp.base() {
+            let host_tp = match parent_tp.base() {
+                Type::RefVar(inner) => inner.base(),
+                own => own,
+            };
+            let host_def = match host_tp {
                 Type::Reference(d, _) => Some(*d),
-                Type::RefVar(inner) => match inner.base() {
-                    Type::Reference(d, _) => Some(*d),
-                    _ => None,
-                },
+                // The variant the read found the field in: the others that declare it lay it out
+                // alike, or the read would be a tag switch and the write refused above.
+                Type::Enum(e, true, _) => lhs_fn_attr
+                    .map(|(d, _)| d)
+                    .filter(|d| self.data.def(*d).parent() == *e),
                 _ => None,
             };
             if let Some(d_nr) = host_def {
@@ -3112,7 +3159,28 @@ impl Parser {
         // Register the counter on the loop `name` iterates, which is
         // not necessarily the loop being parsed: `for p { for q { p#count } }`
         // reads the OUTER attribute from inside the INNER body.
-        self.vars.loop_count_of(loop_var, count);
+        if !self.vars.loop_count_of(loop_var, count) {
+            // `@FR-I-Count` — the passes are those of the loop that binds `name`; no loop does.
+            if !self.first_pass {
+                let word = if is_first { "first" } else { "count" };
+                diagnostic!(
+                    self.lexer,
+                    Level::Error,
+                    "`{name}#{word}` is only available on an active `for` loop variable"
+                );
+            }
+            *t = if is_first {
+                Type::Boolean
+            } else {
+                self.count_type()
+            };
+            *code = if is_first {
+                Value::Boolean(false)
+            } else {
+                Value::Int(0)
+            };
+            return;
+        }
         self.vars.defined(count);
         if is_first {
             *code = self.cl("OpEqInt", &[Value::Var(count), Value::Int(0)]);
@@ -3299,7 +3367,7 @@ use #count instead"
                     diagnostic!(
                         self.lexer,
                         Level::Error,
-                        "Incorrect #index variable on {}",
+                        "`{}#index` is only available on an active `for` loop variable",
                         name
                     );
                     *t = Type::Unknown(0);
@@ -3397,7 +3465,7 @@ use #count instead"
                 diagnostic!(
                     self.lexer,
                     Level::Error,
-                    "Incorrect #after variable on {} (only valid in text loops)",
+                    "`{}#after` is only available on the variable of a loop over a text",
                     name
                 );
                 *t = Type::Unknown(0);
@@ -5893,10 +5961,11 @@ use #count instead"
             } else if is_par
                 || Self::is_source_place(&expr, &self.data)
                 // @FR-O-Proxy asks alloc — a source no local holds is a fresh value of the walk
-                || self
-                    .viewing_its_holder(&expr, in_type.without_deps())
-                    .depend()
-                    .is_empty()
+                || !Self::reads_a_link_answer(&expr, &self.data)
+                    && self
+                        .viewing_its_holder(&expr, in_type.without_deps())
+                        .depend()
+                        .is_empty()
             {
                 None
             } else {
@@ -9474,12 +9543,11 @@ use #count instead"
         self.vars.defined(loop_var);
 
         let mut body = Value::Null;
-        // `@FR-I-Count` — the walk is unrolled, not a runtime loop, so a `f#count` / `f#first` in the body
-        // registers its counter on whatever loop encloses this one: kept for that loop, and
-        // the walk sets `f#count` itself, once per field block (below).
-        let enclosing_counter = self.vars.current_loop_counter();
+        // `@FR-I-Count` — the walk is unrolled, not a runtime loop: it sets `f#count` itself, once per
+        // field block (below), and no enclosing loop counts for it.
+        self.vars.enter_field_walk(loop_var);
         self.parse_block("fields", &mut body, &Type::Void);
-        self.vars.restore_current_loop_counter(enclosing_counter);
+        self.vars.leave_field_walk();
 
         // `@FR-G-Mono` — when `struct_def_nr` is a type-variable placeholder or an open generic
         // struct (`Grid<T>`), defer field unrolling until each monomorph supplies the concrete
@@ -10073,7 +10141,7 @@ use #count instead"
         // on a `vector<u8>` a silent 0.  A monomorph lowers a template's site with the element
         // already its type (`TV_INSERT` passes the vector alone).
         let mut opened = list.to_vec();
-        let mut steps_ahead = self.open_checked(&mut opened[0], &types[0]);
+        let mut steps_ahead = self.open_checked(&mut opened[0], &types[0], &list[1..]);
         let list = opened.as_slice();
         let mut elem = list[2].clone();
         let elem_given = types.get(2).cloned().unwrap_or_else(|| elm_tp.clone());

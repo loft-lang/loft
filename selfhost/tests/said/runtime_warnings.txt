@@ -1,0 +1,741 @@
+=== a_field_only_ref_parameter_is_still_advised_1286
+struct S { a: integer }
+fn f(s: &S) { s.a = 1; }
+fn main() { v = S { a: 0 }; f(v); print("a={v.a}\n"); }
+--- run 0
+a=1
+Advice[slow-reference-parameter]: `&` on parameter `s` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it at a_field_only_ref_parameter_is_still_advised_1286.loft:2:14
+=== a_seek_to_a_warning_site_does_not_shift_later_positions
+fn scaled(n: const integer) -> integer {
+  n * 2
+}
+fn main() {
+  assert(scaled(2) == 5, "MARK");
+}
+--- run 1
+Warning[needless-const-parameter]: Parameter 'n' is const but is never modified; 'const' has no effect on an unmodified primitive parameter at a_seek_to_a_warning_site_does_not_shift_later_positions.loft:1:14|11
+error: assertion failed: MARK
+  --> a_seek_to_a_warning_site_does_not_shift_later_positions.loft:5:1
+  |
+5 |   assert(scaled(2) == 5, "MARK");
+  | ^
+=== coalesce_after_fault_op_not_redundant
+struct M { m: vector<float> not null }
+struct S { stride: integer not null }
+struct T { steep: float not null }
+fn pick(x: const M, i: integer) -> float { x.m[i] ?? 0.0 }
+fn cnt(s: const S, n: integer) -> integer { (n / s.stride) ?? 0 }
+fn relief(t: const T) -> float { sqrt(max(t.steep, 0.01)) ?? 0.0 }
+fn main() {
+  a = pick(M { m: [1.0, 2.0] }, 0);
+  b = cnt(S { stride: 2 }, 10);
+  c = relief(T { steep: 4.0 });
+  print("a={a} b={b} c={c}\n");
+}
+--- run 0
+a=1 b=5 c=2
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at coalesce_after_fault_op_not_redundant.loft:1:39|15
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at coalesce_after_fault_op_not_redundant.loft:2:38|20
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at coalesce_after_fault_op_not_redundant.loft:3:35|19
+=== defended_bare_null_check_quiet
+fn main() {
+  v = [10, 20, 30];
+  i = 1;
+  x = v[i];
+  if x != null { print("got\n"); }
+}
+--- run 0
+got
+=== defended_format_string_quiet
+fn main() {
+  z = 5;
+  v = [10, 20, 30];
+  i = 1;
+  print("div={10 / z} vec={v[i]}\n");
+}
+--- run 0
+div=2 vec=20
+=== defended_nullable_rescue_quiet
+fn main() {
+  z = 5;
+  v = [10, 20, 30];
+  i = 1;
+  a = (10 / z) ?? 0;
+  b = v[i] ?? 0;
+  print("a={a} b={b}\n");
+}
+--- run 0
+a=2 b=20
+=== div_by_var_no_warn_retired_dn3
+fn main() {
+  z = 5;
+  x = 10 / z;
+  print("x={x}\n");
+}
+--- run 0
+x=2
+=== f4f_float_div_by_zero_reports_and_continues
+fn main() {
+  z = 0.0;
+  bad = 1.0 / z;
+  print("bad={bad}\n");
+}
+--- run 0
+bad=inf
+=== f4f_float_div_with_nullable_does_not_raise
+fn main() {
+  z = 0.0;
+  good = (1.0 / z) ?? 99.0;
+  print("good={good}\n");
+}
+--- run 0
+good=inf
+=== f4f_float_mod_by_zero_null_continues
+fn main() {
+  z = 0.0;
+  bad = 5.0 % z;
+  print("bad={bad}\n");
+}
+--- run 0
+bad=null
+=== f4f_float_nan_with_nullable_returns_default
+fn main() {
+  z = 0.0;
+  good = (0.0 / z) ?? 42.0;
+  print("good={good}\n");
+}
+--- run 0
+good=42
+=== f4f_single_div_by_zero_reports_and_continues
+fn main() {
+  z = 0.0f;
+  bad = 1.0f / z;
+  print("bad={bad}\n");
+}
+--- run 0
+bad=inf
+=== f4f_stack_overflow_raises_typed_error
+fn recurse(n: integer) -> integer {
+  return 1 + recurse(n + 1);
+}
+
+fn main() {
+  x = recurse(0);
+  print("x={x}\n");
+}
+--- run 1
+error: call stack overflow — exceeded 10000 stack frames
+  --> f4f_stack_overflow_raises_typed_error.loft:1:1
+  |
+1 | fn recurse(n: integer) -> integer {
+  | ^
+  in fn recurse() ← called from
+        fn recurse()
+        fn recurse()
+        fn recurse()
+        fn recurse()
+        … (9995 more frames)
+help: a call that is the last thing its function does runs as a loop and needs no frame; a walk over deep data keeps the work still to do in a vector and loops over it
+=== field_vec_index_no_warn_retired
+struct S { v: vector<text> not null }
+fn rd(self: S, i: integer) -> boolean {
+  x = self.v[i];
+  x != null
+}
+fn main() {
+  s = S { v: ["a"] };
+  print("{rd(s, 0)}\n");
+}
+--- run 0
+true
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at field_vec_index_no_warn_retired.loft:1:38|15
+=== fmt43_div_by_zero_renders_plain_null
+fn main() {
+  z = 0;
+  print("a={1 / z}\n");
+}
+--- run 0
+a=null
+=== fmt43_genuine_null_renders_bare_null
+fn main() {
+  z = null as integer?;
+  print("a={z}\n");
+}
+--- run 0
+a=null
+=== fmt43_mod_by_zero_renders_plain_null
+fn main() {
+  z = 0;
+  print("a={5 % z}\n");
+}
+--- run 0
+a=null
+=== fmt43_vec_oob_renders_plain_null
+fn main() {
+  v = [10, 20, 30];
+  print("a={v[999]}\n");
+}
+--- run 0
+a=null
+=== forwarded_ref_parameter_is_not_advised_away_1286
+struct B { items: vector<integer> }
+fn reassign(b: &B) { b = B { items: [9] }; }
+fn fieldonly(b: &B) { b.items = [7]; }
+fn fwd1(b: &B) { reassign(b); }
+fn fwd2(b: &B) { fwd1(b); }
+fn fwd3(b: &B) { fwd2(b); }
+fn fwd_field(b: &B) { fieldonly(b); }
+fn main() {
+  a = B { items: [0] };  fwd3(a);       print("fwd3={a.items}\n");
+  b = B { items: [0] };  fwd1(b);       print("fwd1={b.items}\n");
+  c = B { items: [0] };  fwd_field(c);  print("fwdfield={c.items}\n");
+  d = B { items: [0] };  reassign(d);   print("direct={d.items}\n");
+}
+--- run 0
+fwd3=[9]
+fwd1=[9]
+fwdfield=[7]
+direct=[9]
+Advice[slow-reference-parameter]: `&` on parameter `b` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it at forwarded_ref_parameter_is_not_advised_away_1286.loft:3:22
+=== g4g_explicit_signal_halts_in_dev
+fn main() {
+  assert(false, "first");
+  print("done\n");
+}
+--- run 1
+error: assertion failed: first
+  --> g4g_explicit_signal_halts_in_dev.loft:2:1
+  |
+2 |   assert(false, "first");
+  | ^
+=== hint_4h_already_not_null_quiet
+struct Player {
+  id: integer not null,
+  name: text
+}
+
+fn use_player(p: Player) -> integer {
+  s = p.id + p.id + p.id + p.id + p.id + p.id + p.id + p.id + p.id + p.id + p.id;
+  return s;
+}
+
+fn main() {
+  p = Player { id: 1, name: "alice" };
+  print("score={use_player(p)}\n");
+}
+--- run 0
+score=11
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at hint_4h_already_not_null_quiet.loft:2:24|7
+=== hint_4h_defended_with_nullable_quiet
+struct Player {
+  id: integer,
+  name: text
+}
+
+fn use_player(p: Player) -> integer {
+  s = (p.id ?? 0);
+  s += p.id + p.id + p.id + p.id + p.id + p.id + p.id + p.id + p.id + p.id;
+  return s;
+}
+
+fn main() {
+  p = Player { id: 1, name: "alice" };
+  print("score={use_player(p)}\n");
+}
+--- run 0
+score=11
+=== hint_4h_env_silences
+struct Player {
+  id: integer,
+  name: text
+}
+
+fn use_player(p: Player) -> integer {
+  s = p.id + p.id + p.id + p.id + p.id + p.id + p.id + p.id + p.id + p.id + p.id;
+  return s;
+}
+
+fn main() {
+  p = Player { id: 1, name: "alice" };
+  print("score={use_player(p)}\n");
+}
+--- run 0 LOFT_NO_HINT_NOT_NULL=1 LOFT_NO_WARN_RUNTIME=1
+score=11
+=== hint_4h_high_read_count_hint_retired
+struct Player {
+  id: integer,
+  name: text
+}
+
+fn use_player(p: Player) -> integer {
+  s = p.id + p.id + p.id + p.id;
+  s += p.id + p.id + p.id + p.id;
+  s += p.id + p.id + p.id + p.id;
+  return s;
+}
+
+fn main() {
+  p = Player { id: 1, name: "alice" };
+  print("score={use_player(p)}\n");
+}
+--- run 0
+score=12
+=== loop_arith_index_no_warn_retired
+fn main() {
+  m = [for k in 0..16 { k * 1.0 }];
+  sum = 0.0;
+  for i in 0..4 {
+    for j in 0..4 {
+      sum += m[i * 4 + j] ?? 0.0;
+    }
+  }
+  print("sum={sum}\n");
+}
+--- run 0
+sum=120
+=== loop_arith_index_no_warn_retired.2
+fn at(v: vector<integer>, base: integer) -> integer {
+  total = 0;
+  for k in 0..3 { total += v[base + k] ?? 0; }
+  total
+}
+fn main() { print("{at([1,2,3,4], 1)}\n"); }
+--- run 0
+9
+=== mod_by_var_no_warn_retired_dn3
+fn main() {
+  z = 5;
+  x = 10 % z;
+  print("x={x}\n");
+}
+--- run 0
+x=0
+=== never_null_lints_are_quiet_on_an_overflowed_integer_field
+struct S { i: integer }
+fn big() -> integer { 4611686018427387904 }
+fn main() { s = S { i: 1 }; s.i = big() * 4; print("<{!s.i} {s.i == null} {s.i ?? 7}>"); }
+--- run 0
+<true true 7>
+=== never_null_lints_speak_only_where_the_slot_has_no_null
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: integer }
+fn main() { s = S { f: null }; print("<{!s.f}>"); }
+--- run 0
+<true>
+Warning: `null` is stored into the field of the non-null scalar type `integer` — the slot holds null; declare it `integer?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.loft:4:24
+=== never_null_lints_speak_only_where_the_slot_has_no_null.2
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: integer }
+fn main() { s = S { f: null }; print("<{s.f == null}>"); }
+--- run 0
+<true>
+Warning: `null` is stored into the field of the non-null scalar type `integer` — the slot holds null; declare it `integer?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.2.loft:4:24
+=== never_null_lints_speak_only_where_the_slot_has_no_null.3
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: integer }
+fn main() { s = S { f: null }; print("<{s.f ?? 7}>"); }
+--- run 0
+<7>
+Warning: `null` is stored into the field of the non-null scalar type `integer` — the slot holds null; declare it `integer?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.3.loft:4:24
+=== never_null_lints_speak_only_where_the_slot_has_no_null.4
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: integer }
+fn main() { s = S { f: null }; print("<{s.f?}>"); }
+--- run 0
+<0>
+Warning: `null` is stored into the field of the non-null scalar type `integer` — the slot holds null; declare it `integer?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.4.loft:4:24
+=== never_null_lints_speak_only_where_the_slot_has_no_null.5
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: float }
+fn main() { s = S { f: null }; print("<{!s.f}>"); }
+--- run 0
+<true>
+Warning: `null` is stored into the field of the non-null scalar type `float` — the slot holds null; declare it `float?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.5.loft:4:24
+=== never_null_lints_speak_only_where_the_slot_has_no_null.6
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: float }
+fn main() { s = S { f: null }; print("<{s.f == null}>"); }
+--- run 0
+<true>
+Warning: `null` is stored into the field of the non-null scalar type `float` — the slot holds null; declare it `float?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.6.loft:4:24
+=== never_null_lints_speak_only_where_the_slot_has_no_null.7
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: float }
+fn main() { s = S { f: null }; print("<{s.f ?? 7.5}>"); }
+--- run 0
+<7.5>
+Warning: `null` is stored into the field of the non-null scalar type `float` — the slot holds null; declare it `float?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.7.loft:4:24
+=== never_null_lints_speak_only_where_the_slot_has_no_null.8
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: float }
+fn main() { s = S { f: null }; print("<{s.f?}>"); }
+--- run 0
+<0>
+Warning: `null` is stored into the field of the non-null scalar type `float` — the slot holds null; declare it `float?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.8.loft:4:24
+=== never_null_lints_speak_only_where_the_slot_has_no_null.9
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: text }
+fn main() { s = S { f: null }; print("<{!s.f}>"); }
+--- run 0
+<true>
+Warning: `null` is stored into the field of the non-null scalar type `text` — the slot holds null; declare it `text?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.9.loft:4:24
+=== never_null_lints_speak_only_where_the_slot_has_no_null.10
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: text }
+fn main() { s = S { f: null }; print("<{s.f == null}>"); }
+--- run 0
+<true>
+Warning: `null` is stored into the field of the non-null scalar type `text` — the slot holds null; declare it `text?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.10.loft:4:24
+=== never_null_lints_speak_only_where_the_slot_has_no_null.11
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: text }
+fn main() { s = S { f: null }; print("<{s.f ?? "d"}>"); }
+--- run 0
+<d>
+Warning: `null` is stored into the field of the non-null scalar type `text` — the slot holds null; declare it `text?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.11.loft:4:24
+=== never_null_lints_speak_only_where_the_slot_has_no_null.12
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: text }
+fn main() { s = S { f: null }; print("<{s.f?}>"); }
+--- run 0
+<>
+Warning: `null` is stored into the field of the non-null scalar type `text` — the slot holds null; declare it `text?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.12.loft:4:24
+=== never_null_lints_speak_only_where_the_slot_has_no_null.13
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: Col }
+fn main() { s = S { f: null }; print("<{!s.f}>"); }
+--- run 0
+<true>
+Warning: `null` is stored into the field of the non-null type `Col` — the slot holds null; declare it `Col?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.13.loft:4:24
+=== never_null_lints_speak_only_where_the_slot_has_no_null.14
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: Col }
+fn main() { s = S { f: null }; print("<{s.f == null}>"); }
+--- run 0
+<true>
+Warning: `null` is stored into the field of the non-null type `Col` — the slot holds null; declare it `Col?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.14.loft:4:24
+=== never_null_lints_speak_only_where_the_slot_has_no_null.15
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: Col }
+fn main() { s = S { f: null }; print("<{s.f ?? Col.Green}>"); }
+--- run 0
+<Green>
+Warning: `null` is stored into the field of the non-null type `Col` — the slot holds null; declare it `Col?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.15.loft:4:24
+=== never_null_lints_speak_only_where_the_slot_has_no_null.16
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: Col }
+fn main() { s = S { f: null }; print("<{s.f?}>"); }
+--- run 0
+<Red>
+Warning: `null` is stored into the field of the non-null type `Col` — the slot holds null; declare it `Col?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.16.loft:4:24
+=== never_null_lints_speak_only_where_the_slot_has_no_null.17
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: u8 }
+fn main() { s = S { f: 5 }; print("<{!s.f}>"); }
+--- run 0
+<false>
+Warning[redundant-null-negation]: '!' on a 'not null' u8 is always false — '!x' tests whether x is null, and a 'not null' value is never null at never_null_lints_speak_only_where_the_slot_has_no_null.17.loft:4:43|38
+=== never_null_lints_speak_only_where_the_slot_has_no_null.18
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: u8 }
+fn main() { s = S { f: 5 }; print("<{s.f == null}>"); }
+--- run 0
+<false>
+Warning[redundant-null-check]: Redundant null check — 'f' is 'not null', so this is false unless a null reached the slot anyway (an overflow, a NaN, or an out-of-range read) at never_null_lints_speak_only_where_the_slot_has_no_null.18.loft:4:50|42
+=== never_null_lints_speak_only_where_the_slot_has_no_null.19
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: u8 }
+fn main() { s = S { f: 5 }; print("<{s.f ?? 7}>"); }
+--- run 0
+<5>
+Warning[redundant-coalesce]: Redundant null coalescing — 'f' is 'not null', default is never used at never_null_lints_speak_only_where_the_slot_has_no_null.19.loft:4:46|39
+=== never_null_lints_speak_only_where_the_slot_has_no_null.20
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: u8 }
+fn main() { s = S { f: 5 }; print("<{s.f?}>"); }
+--- run 0
+<5>
+Warning[redundant-default-fallback]: Redundant `?` — 'f' is 'not null', so the type default is never used at never_null_lints_speak_only_where_the_slot_has_no_null.20.loft:4:43
+=== never_null_lints_speak_only_where_the_slot_has_no_null.21
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: P }
+fn main() { s = S { f: null }; print("<{!s.f}>"); }
+--- run 0
+<false>
+Warning: `null` is stored into the field of the non-null type `P` — the slot holds null; declare it `P?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.21.loft:4:24
+Warning[redundant-null-negation]: '!' on a 'not null' P is always false — '!x' tests whether x is null, and a 'not null' value is never null at never_null_lints_speak_only_where_the_slot_has_no_null.21.loft:4:46|41
+=== never_null_lints_speak_only_where_the_slot_has_no_null.22
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: P }
+fn main() { s = S { f: null }; print("<{s.f == null}>"); }
+--- run 0
+<false>
+Warning: `null` is stored into the field of the non-null type `P` — the slot holds null; declare it `P?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.22.loft:4:24
+Warning[redundant-null-check]: Redundant null check — 'f' is 'not null', so this is false unless a null reached the slot anyway (an overflow, a NaN, or an out-of-range read) at never_null_lints_speak_only_where_the_slot_has_no_null.22.loft:4:53|45
+=== never_null_lints_speak_only_where_the_slot_has_no_null.23
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: P }
+fn main() { s = S { f: null }; print("<{s.f ?? P { x: 7 }}>"); }
+--- run 0
+<{x:0}>
+Warning: `null` is stored into the field of the non-null type `P` — the slot holds null; declare it `P?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.23.loft:4:24
+Warning[redundant-coalesce]: Redundant null coalescing — 'f' is 'not null', default is never used at never_null_lints_speak_only_where_the_slot_has_no_null.23.loft:4:49|42
+=== never_null_lints_speak_only_where_the_slot_has_no_null.24
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: P }
+fn main() { s = S { f: null }; print("<{s.f?}>"); }
+--- run 0
+<{x:0}>
+Warning: `null` is stored into the field of the non-null type `P` — the slot holds null; declare it `P?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.24.loft:4:24
+Warning[redundant-default-fallback]: Redundant `?` — 'f' is 'not null', so the type default is never used at never_null_lints_speak_only_where_the_slot_has_no_null.24.loft:4:46
+=== never_null_lints_speak_only_where_the_slot_has_no_null.25
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: vector<integer> }
+fn main() { s = S { f: null }; print("<{!s.f}>"); }
+--- run 0
+<false>
+Warning: `null` is stored into the field of the non-null type `vector<integer>` — the slot holds null; declare it `vector<integer>?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.25.loft:4:24
+Warning[redundant-null-negation]: '!' on a 'not null' vector<integer> is always false — '!x' tests whether x is null, and a 'not null' value is never null at never_null_lints_speak_only_where_the_slot_has_no_null.25.loft:4:46|41
+=== never_null_lints_speak_only_where_the_slot_has_no_null.26
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: vector<integer> }
+fn main() { s = S { f: null }; print("<{s.f == null}>"); }
+--- run 0
+<false>
+Warning: `null` is stored into the field of the non-null type `vector<integer>` — the slot holds null; declare it `vector<integer>?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.26.loft:4:24
+Warning[redundant-null-check]: Redundant null check — 'f' is 'not null', so this is false unless a null reached the slot anyway (an overflow, a NaN, or an out-of-range read) at never_null_lints_speak_only_where_the_slot_has_no_null.26.loft:4:53|45
+=== never_null_lints_speak_only_where_the_slot_has_no_null.27
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: vector<integer> }
+fn main() { s = S { f: null }; print("<{s.f ?? [7]}>"); }
+--- run 0
+<[]>
+Warning: `null` is stored into the field of the non-null type `vector<integer>` — the slot holds null; declare it `vector<integer>?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.27.loft:4:24
+Warning[redundant-coalesce]: Redundant null coalescing — 'f' is 'not null', default is never used at never_null_lints_speak_only_where_the_slot_has_no_null.27.loft:4:49|42
+=== never_null_lints_speak_only_where_the_slot_has_no_null.28
+enum Col { Red, Green }
+struct P { x: integer }
+struct S { f: vector<integer> }
+fn main() { s = S { f: null }; print("<{s.f?}>"); }
+--- run 0
+<[]>
+Warning: `null` is stored into the field of the non-null type `vector<integer>` — the slot holds null; declare it `vector<integer>?` to make that explicit at never_null_lints_speak_only_where_the_slot_has_no_null.28.loft:4:24
+Warning[redundant-default-fallback]: Redundant `?` — 'f' is 'not null', so the type default is never used at never_null_lints_speak_only_where_the_slot_has_no_null.28.loft:4:46
+=== nstore_return_position_names_offending_fn
+struct S { v: vector<text>, w: vector<text> }
+fn read_off(self: S, i: integer) -> text {
+  if i < len(self.v) { self.w[i] } else { "" }
+}
+fn other_fn(x: integer) -> integer {
+  x + 1
+}
+fn main() {
+  s = S { v: ["a"], w: ["b"] };
+  print("{read_off(s, 0)} {other_fn(2)}\n");
+}
+--- run 0
+b 3
+Warning: a nullable `text?` is stored into the return value of the non-null type `text` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `text?` (`?` takes the type's default — only when that default is the answer) at nstore_return_position_names_offending_fn.loft:3:3
+=== nstore_tail_arg_position_names_offending_fn
+fn sink(n: integer) -> integer { n }
+fn pass_off(v: vector<integer>, i: integer) -> integer {
+  sink(v[i])
+}
+fn other_fn(x: integer) -> integer {
+  x + 1
+}
+fn main() {
+  a: vector<integer> = [7];
+  print("{pass_off(a, 0)} {other_fn(2)}\n");
+}
+--- run 0
+7 3
+Warning: a nullable `integer?` is stored into parameter 1 of `sink` of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element at nstore_tail_arg_position_names_offending_fn.loft:3:10
+=== null_check_after_fault_op_not_redundant
+struct T { steep: float not null }
+fn is_bad(t: const T) -> boolean { sqrt(t.steep) == null }
+fn main() { print("{is_bad(T { steep: 4.0 })}\n"); }
+--- run 0
+false
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at null_check_after_fault_op_not_redundant.loft:1:35|19
+=== null_safe_does_not_leak_through_nested_call
+fn outer(b: boolean) -> boolean { b }
+#null_safe
+fn raw(c: character) -> boolean { c == 'a' }
+fn scan(line: text, j: integer) -> boolean { outer(raw(line[j])) }
+fn main() -> integer { 0 }
+--- run 0
+=== null_safe_only_skips_annotated
+fn no_annotation(c: character) -> boolean { c == 'a' }
+fn scan(line: text, j: integer) -> boolean { no_annotation(line[j]) }
+fn main() -> integer { 0 }
+--- run 0
+=== pattern_captures_do_not_leak_not_null_into_arm_body
+enum E { A { p: integer }, B { q: integer }, C { r: integer } }
+fn f(v: vector<E>) -> integer {
+  match v { [(A { p } B { q } |A { p } C { r })] => (p ?? 0) + (q ?? 0), _ => -1, }
+}
+fn main() { print("x={f([E::A { p: 1 }, E::B { q: 2 }])}\n"); }
+--- run 0
+x=3
+=== redundant_coalesce_inside_arm_body_still_warns
+struct S { x: u8 }
+enum E { A { p: integer }, C { r: integer } }
+fn f(v: vector<E>, s: S) -> integer {
+  match v { [(A { p } |C { r })] => (s.x ?? 0) + (p ?? 0) + (r ?? 0), _ => -1, }
+}
+fn main() { print("x={f([E::A { p: 1 }], S { x: 5 })}\n"); }
+--- run 0
+x=6
+Warning[redundant-coalesce]: Redundant null coalescing — 'x' is 'not null', default is never used at redundant_coalesce_inside_arm_body_still_warns.loft:4:46|39
+=== silenced_by_env
+fn main() {
+  z = 5;
+  x = 10 / z;
+  print("x={x}\n");
+}
+--- run 0 LOFT_NO_WARN_RUNTIME=1
+x=2
+=== skip_constant_index
+fn main() {
+  v = [10, 20, 30];
+  s = "abc";
+  print("v[1]={v[1]} s[0]={s[0]}\n");
+}
+--- run 0
+v[1]=20 s[0]=a
+=== skip_constant_nonzero_divisor
+fn main() {
+  x = 10 / 3;
+  y = 10 % 7;
+  print("x={x} y={y}\n");
+}
+--- run 0
+x=3 y=3
+=== skip_field_guarded_captured_len
+struct S { v: vector<text> not null }
+fn rd(self: S, i: integer) -> text {
+  n = len(self.v);
+  if i < n { self.v[i] } else { "" }
+}
+fn main() {
+  s = S { v: ["a"] };
+  print("{rd(s, 0)}\n");
+}
+--- run 0
+a
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at skip_field_guarded_captured_len.loft:1:38
+Warning: a nullable `text?` is stored into the return value of the non-null type `text` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `text?` (`?` takes the type's default — only when that default is the answer) at skip_field_guarded_captured_len.loft:4:3
+--- or
+a
+Warning: a nullable `text?` is stored into the return value of the non-null type `text` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `text?` (`?` takes the type's default — only when that default is the answer) at skip_field_guarded_captured_len.loft:4:3
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at skip_field_guarded_captured_len.loft:1:15
+=== skip_field_guarded_vec_index
+struct S { v: vector<text> not null }
+fn rd(self: S, i: integer) -> text {
+  if i < len(self.v) { self.v[i] } else { "" }
+}
+fn main() {
+  s = S { v: ["a", "b"] };
+  print("{rd(s, 0)}\n");
+}
+--- run 0
+a
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at skip_field_guarded_vec_index.loft:1:38|15
+=== skip_for_loop_iter_var
+fn main() {
+  v = [10, 20, 30];
+  for i in 0..len(v) {
+    x = v[i];
+    print("x={x}\n");
+  }
+}
+--- run 0
+x=10
+x=20
+x=30
+=== skip_null_safe_arg
+fn handles_null(c: character) -> boolean { c == 'a' }
+#null_safe
+fn scan(line: text, j: integer) -> boolean { handles_null(line[j]) }
+fn main() -> integer { 0 }
+--- run 0
+=== stdlib_char_predicate_is_null_safe
+fn scan(line: text, j: integer) -> boolean { line[j].is_numeric() }
+fn raw(line: text, j: integer) -> character { line[j] }
+fn main() -> integer { 0 }
+--- run 0
+=== text_index_by_var_no_warn_retired
+fn main() {
+  s = "abc";
+  i = 1;
+  c = s[i];
+  print("c={c}\n");
+}
+--- run 0
+c=b
+=== vec_index_by_var_no_warn_retired
+fn main() {
+  v = [10, 20, 30];
+  i = 1;
+  x = v[i];
+  print("x={x}\n");
+}
+--- run 0
+x=20
+=== w3_entry_guard_infers_null_safe
+fn g(c: character) -> boolean { if c == null { return false } c == 'a' }
+fn use_g(line: text, j: integer) -> boolean { g(line[j]) }
+fn main() -> integer { 0 }
+--- run 0
+=== w3_partial_guard_stays_warning
+fn h(a: character, b: character) -> boolean { if a == null { return false } a == b }
+fn use_h(line: text, j: integer) -> boolean { h('x', line[j]) }
+fn main() -> integer { 0 }
+--- run 0
+=== wrong_field_guard_still_rejects
+struct S { v: vector<text> not null, w: vector<text> not null }
+fn rd(self: S, i: integer) -> text {
+  if i < len(self.v) { self.w[i] } else { "" }
+}
+fn main() {
+  s = S { v: ["a"], w: ["b"] };
+  print("{rd(s, 0)}\n");
+}
+--- run 0
+b
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at wrong_field_guard_still_rejects.loft:1:37
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at wrong_field_guard_still_rejects.loft:1:64
+Warning: a nullable `text?` is stored into the return value of the non-null type `text` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `text?` (`?` takes the type's default — only when that default is the answer) at wrong_field_guard_still_rejects.loft:3:3
+--- or
+b
+Warning: a nullable `text?` is stored into the return value of the non-null type `text` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the return value `text?` (`?` takes the type's default — only when that default is the answer) at wrong_field_guard_still_rejects.loft:3:3
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at wrong_field_guard_still_rejects.loft:1:15
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at wrong_field_guard_still_rejects.loft:1:41

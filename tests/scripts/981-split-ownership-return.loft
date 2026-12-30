@@ -38,6 +38,9 @@
 //     the call (freeing it is what poisoned tests/scripts/882-…).
 // Every cell reads its container back AFTER the calls, because a store freed early is
 // usually still intact: only a later claim of the recycled slot makes it answer wrong.
+// @ARMED: default
+// @ARMED: LOFT_POISON=1
+// @ARMED: LOFT_STRICT_STORES=1
 
 struct I981Inner { i_v: vector<integer> }
 struct I981Outer { o_in: I981Inner, o_n: integer }

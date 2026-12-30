@@ -13,6 +13,7 @@ use ir;
 use lil_api_diff;
 
 const STD_SOURCE = 0;
+const MAIN_SOURCE = 1;
 const DEF_FUNCTION = 1;
 const DEF_DYNAMIC = 2;
 const DEF_ENUM = 3;
@@ -347,6 +348,8 @@ pub fn passed_on(b: const ir::Bundle, entry: text) -> Passed {
       add(own, x.source);
     }
   }
+  // (A library that only hands names on declares nothing in its entry file, which is the program read: loft#3483.)
+  if len(own) == 0 { own += [MAIN_SOURCE]; }
   singles: vector<ir::AppliedImport> = [];
   every = whole(b, own, singles);
   out = Passed { every: [for s in every if !own.contains(s) { s }], names: [], named_sources: [] };
