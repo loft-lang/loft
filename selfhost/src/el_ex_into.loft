@@ -3782,6 +3782,13 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
           return [el::cl(e, "OpSetChildRec", [fk[0]!, rehome_variant_default(at.value[0]!, cown, cfresh), fk[1]!])];
         }
       },
+      NdEnum { ord } => if ord > 0 && !e.first_pass {
+        cued = el_types::struct_enum_def(el_types::base(ft));
+        if cued >= 0 && ord - 1 < len(el::def(e, cued).attributes) {
+          cuvd = el::variant_of(e, cued, el::def(e, cued).attributes[ord - 1]!.name);
+          return [el::cl(e, "OpSetChildRec", [fk[0]!, el_ex_name::unit_variant(e, vars, cued, cuvd).code, fk[1]!])];
+        }
+      },
       NdNull => {},
       _ => {
         if !e.first_pass {
@@ -3875,6 +3882,16 @@ pub fn field_default(e: el::El, vars: el_vars::Vars, d: integer, a: integer, r: 
             ukt = el::def(e, ued).known_type;
             return [el::cl(e, "OpCopyRecord", [moved, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: ukt }]), ir::NdInt { n: ukt }])];
           }
+        }
+      },
+      // A struct further down in the file still holds the first pass's tag (`NdEnum`) until the
+      // second pass reaches its own declaration: build the unit variant's record here.
+      NdEnum { ord } => if ord > 0 {
+        ued = el_types::struct_enum_def(el_types::base(ft));
+        if ued >= 0 && ord - 1 < len(el::def(e, ued).attributes) {
+          uvd = el::variant_of(e, ued, el::def(e, ued).attributes[ord - 1]!.name);
+          ukt = el::def(e, ued).known_type;
+          return [el::cl(e, "OpCopyRecord", [el_ex_name::unit_variant(e, vars, ued, uvd).code, el::cl(e, "OpGetField", [r, ir::NdInt { n: pos }, ir::NdInt { n: ukt }]), ir::NdInt { n: ukt }])];
         }
       },
       _ => {}
