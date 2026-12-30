@@ -58,9 +58,8 @@ The corpus jobs on `integration-ready` name these; the next pull request is cut 
 the current base first, since some may be right by then, and take the groups in this order.  Offer each
 group by itself as soon as it passes: a small offer is joined the same evening.
 
-- **The corpus does not end**: this one first, since it hides the rest.  Four parts on GitHub stop at their time
-  after 2,161 of 4,290 programs; 2,129 are not reached, 826 of them in one part.  Measure where the time goes and
-  say what the slowest ten cost.  Programs that run into their limit hold a place all that while.
+- **The corpus does not end**: your batches and the runner beside the stages are joined.  The next run on GitHub says
+  how many of the 4,290 programs it reaches; read it first, and take the slowest ten when it still stops at its time.
 - **Past their time limit**, in `selfhost/tests/`, both halves: `lower_test`, `run_test`, `type_names_test`,
   `release_order_test`, `slot_check_test`, `store_records_test`, `load_test`, `narrow_test` and `source_name_test`.
   Interpreted past the limit and compiled with a failing test: `abstract_alias_test`, `env_switches_test`,
@@ -73,7 +72,9 @@ group by itself as soon as it passes: a small offer is joined the same evening.
 - **`E-Place/a-write-beside-a-key-that-leaves-its-list-lands`**: the two tests of a member of a group write another value
   than the Rust.  The half of `src/parser/group_holders.rs` for a linked group is registered as not ported
   (`selfhost/citations/src/parser/group_holders.rs.tsv`): port it, and see whether the `Col-Group` cell above goes with it.
-  **Not yet:** the Rust file is about to change (issue #3550), and this line says so when it is joined.
+  **The Rust is ready for it now**: a write finds its place before its value when the write goes deeper than the
+  element (issue #3550).  The node that keeps two forms of a group write carries that place, and
+  `acting_links::choose_group_writes` picks the form.  Port the two together; the cells of `E-Place` hold them.
 
 Not yours any more: `F-Default-Held/3240-…` ("unwritten"), which `cloud-no-rust` has cured on its branch.
 
