@@ -161,6 +161,7 @@ selfhost_files! {
     the_selfhost_leak_report_tests_pass => "leak_report_test.loft",
     the_selfhost_loft_root_tests_pass => "loft_root_test.loft",
     the_selfhost_page_cap_tests_pass => "page_cap_test.loft",
+    the_selfhost_placed_library_tests_pass => "placed_library_test.loft",
     the_selfhost_per_file_state_tests_pass => "per_file_state_test.loft",
     the_selfhost_self_update_tests_pass => "self_update_test.loft",
     the_selfhost_type_names_tests_pass => "type_names_test.loft",

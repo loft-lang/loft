@@ -1,0 +1,894 @@
+=== an_unchanged_layout_is_the_identity
+--- file a.loft
+struct T { k: integer, n: text }
+struct W { items: hash<T[k]>, c: integer }
+fn main() {
+  w = W { items: [T { k: 2, n: "two" }], c: 5 };
+  println("{w.items[2].n} {w.c}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 --interpret a.loft
+two 5
+saved true
+--- file b.loft
+struct T { k: integer, n: text }
+struct W { items: hash<T[k]>, c: integer }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w.items[2].n} {w.c}"); }
+}
+--- loft 0 b.loft
+loaded true
+two 5
+--- loft 0 --native b.loft
+loaded true
+two 5
+--- loft 0 layout upgrade b.loft a.store
+--- loft 0 b.loft
+loaded true
+two 5
+=== an_added_field_takes_its_default
+--- file a.loft
+struct W { a: integer }
+fn main() {
+  w = W { a: 5 };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 --interpret a.loft
+{a:5}
+saved true
+--- file b.loft
+struct W { a: integer, b: text, c: float = 1.5 }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 b.loft
+loaded true
+{a:5,b:"",c:1.5}
+--- loft 0 --native b.loft
+loaded true
+{a:5,b:"",c:1.5}
+--- loft 0 layout upgrade b.loft a.store
+a.store: upgraded (the old store is kept as a.store.old)
+  W.b added: filled with its default
+  W.c added: filled with its default
+--- loft 0 b.loft
+loaded true
+{a:5,b:"",c:1.5}
+=== a_removed_field_is_not_kept
+--- file a.loft
+struct W { a: integer, b: text }
+fn main() {
+  w = W { a: 5, b: "x" };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 --interpret a.loft
+{a:5,b:"x"}
+saved true
+--- file b.loft
+struct W { a: integer }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 b.loft
+loaded true
+{a:5}
+--- loft 0 --native b.loft
+loaded true
+{a:5}
+--- loft 0 layout upgrade b.loft a.store
+a.store: upgraded (the old store is kept as a.store.old)
+  W.b removed: its values are not kept
+--- loft 0 b.loft
+loaded true
+{a:5}
+=== a_removed_and_an_added_field_look_like_a_rename
+--- file a.loft
+struct W { a: integer, old_name: text }
+fn main() {
+  w = W { a: 5, old_name: "x" };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 --interpret a.loft
+{a:5,old_name:"x"}
+saved true
+--- file b.loft
+struct W { a: integer, new_name: text }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W: `W` loses old_name and gains new_name in one upgrade, which looks like a rename; keep the old field, give the new one a default that reads it (`new: T = $.old`), upgrade, then remove the old one.
+--- loft 0 --native b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W: `W` loses old_name and gains new_name in one upgrade, which looks like a rename; keep the old field, give the new one a default that reads it (`new: T = $.old`), upgrade, then remove the old one.
+--- loft 1 layout upgrade b.loft a.store
+a.store: not upgraded — W: `W` loses old_name and gains new_name in one upgrade, which looks like a rename; keep the old field, give the new one a default that reads it (`new: T = $.old`), upgrade, then remove the old one
+--- loft 0 b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W: `W` loses old_name and gains new_name in one upgrade, which looks like a rename; keep the old field, give the new one a default that reads it (`new: T = $.old`), upgrade, then remove the old one.
+=== a_widened_number_is_converted
+--- file a.loft
+struct W { a: u8, b: i16, c: single }
+fn main() {
+  w = W { a: 200, b: -300, c: 1.25f };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 --interpret a.loft
+{a:200,b:-300,c:1.25}
+saved true
+--- file b.loft
+struct W { a: integer, b: i32, c: float }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 b.loft
+loaded true
+{a:200,b:-300,c:1.25}
+--- loft 0 --native b.loft
+loaded true
+{a:200,b:-300,c:1.25}
+--- loft 0 layout upgrade b.loft a.store
+a.store: upgraded (the old store is kept as a.store.old)
+  W.a: widened from `byte` to `integer`
+  W.b: widened from `short_raw<-32768,false>` to `int<-2147483647,false>`
+  W.c: widened from single to float
+--- loft 0 b.loft
+loaded true
+{a:200,b:-300,c:1.25}
+=== a_narrowed_number_is_refused
+--- file a.loft
+struct W { a: integer }
+fn main() {
+  w = W { a: 5 };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 --interpret a.loft
+{a:5}
+saved true
+--- file b.loft
+struct W { a: u8 }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.a: narrows from `integer` to `byte`: a stored value may not fit.
+--- loft 0 --native b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.a: narrows from `integer` to `byte`: a stored value may not fit.
+--- loft 1 layout upgrade b.loft a.store
+a.store: not upgraded — W.a: narrows from `integer` to `byte`: a stored value may not fit
+--- loft 0 b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.a: narrows from `integer` to `byte`: a stored value may not fit.
+=== a_shifted_range_of_the_same_width_is_refused
+--- file a.loft
+struct W { a: u8 }
+fn main() {
+  w = W { a: 5 };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 --interpret a.loft
+{a:5}
+saved true
+--- file b.loft
+struct W { a: i8 }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.a: narrows from `byte` to `byte<-128,false>`: a stored value may not fit.
+--- loft 0 --native b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.a: narrows from `byte` to `byte<-128,false>`: a stored value may not fit.
+--- loft 1 layout upgrade b.loft a.store
+a.store: not upgraded — W.a: narrows from `byte` to `byte<-128,false>`: a stored value may not fit
+--- loft 0 b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.a: narrows from `byte` to `byte<-128,false>`: a stored value may not fit.
+=== a_value_that_lost_its_question_mark_is_admitted
+--- file a.loft
+struct S { x: integer }
+struct W { a: u8?, b: vector<i32?>, c: S?, d: vector<vector<integer?>>, e: (integer, i32?) }
+fn main() {
+  w = W { a: null, b: [4, null], c: null, d: [[1, null], []], e: (3, null) };
+  println("{w.a} {w.b} {w.c} {w.d} {w.e.0} {w.e.1}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 --interpret a.loft
+null [4,null] null [[1,null],[]] 3 null
+saved true
+--- file b.loft
+struct S { x: integer }
+struct W { a: integer limit(0, 255), b: vector<i32>, c: S, d: vector<vector<integer>>, e: (integer, i32) }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w.a} {w.b} {w.c} {w.d} {w.e.0} {w.e.1}"); }
+}
+--- loft 0 b.loft
+loaded true
+0 [4,0] {x:0} [[1,0],[]] 3 0
+--- loft 0 --native b.loft
+loaded true
+0 [4,0] {x:0} [[1,0],[]] 3 0
+--- loft 0 layout upgrade b.loft a.store
+a.store: upgraded (the old store is kept as a.store.old)
+  W.a holds no null: a stored one becomes its default
+  W.b[] holds no null: a stored one becomes its default
+  W.c holds no null: a stored one becomes its default
+  W.d[][] holds no null: a stored one becomes its default
+  __tuple<integer,integer>._1 holds no null: a stored one becomes its default
+--- loft 0 b.loft
+loaded true
+0 [4,0] {x:0} [[1,0],[]] 3 0
+=== an_out_of_line_record_of_another_type_is_refused_by_its_kind
+--- file a.loft
+struct A { v: integer, next: A? }
+struct W { t: A? }
+fn main() {
+  w = W { t: A { v: 1, next: null } };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 --interpret a.loft
+{t:{v:1,next:null}}
+saved true
+--- file b.loft
+struct B { v: integer, next: B? }
+struct W { t: B? }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.t: holds an out-of-line record, which an upgrade does not convert.
+--- loft 0 --native b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.t: holds an out-of-line record, which an upgrade does not convert.
+--- loft 1 layout upgrade b.loft a.store
+a.store: not upgraded — W.t: holds an out-of-line record, which an upgrade does not convert
+--- loft 0 b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.t: holds an out-of-line record, which an upgrade does not convert.
+=== a_changed_enum_that_holds_itself_is_converted
+--- file a.loft
+enum Ty { Wrap { inner: Ty }, Leaf { v: integer } }
+struct W { t: Ty }
+fn main() {
+  w = W { t: Wrap { inner: Leaf { v: 7 } } };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 --interpret a.loft
+{t:Wrap {inner:Leaf {v:7}}}
+saved true
+--- file b.loft
+enum Ty { Wrap { inner: Ty }, Leaf { v: integer, w: integer } }
+struct W { t: Ty }
+fn main() {
+  w = W { t: Leaf { v: 0, w: 0 } };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 b.loft
+loaded true
+{t:Wrap {inner:Leaf {v:7,w:0}}}
+--- loft 0 --native b.loft
+loaded true
+{t:Wrap {inner:Leaf {v:7,w:0}}}
+--- loft 0 layout upgrade b.loft a.store
+a.store: upgraded (the old store is kept as a.store.old)
+  Leaf.w added: filled with its default
+--- loft 0 b.loft
+loaded true
+{t:Wrap {inner:Leaf {v:7,w:0}}}
+=== a_changed_kind_is_refused
+--- file a.loft
+struct W { a: text }
+fn main() {
+  w = W { a: "x" };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 --interpret a.loft
+{a:"x"}
+saved true
+--- file b.loft
+struct W { a: integer }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.a: changes from text to an integer.
+--- loft 0 --native b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.a: changes from text to an integer.
+--- loft 1 layout upgrade b.loft a.store
+a.store: not upgraded — W.a: changes from text to an integer
+--- loft 0 b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.a: changes from text to an integer.
+=== a_field_holding_another_struct_is_refused
+--- file a.loft
+struct A { x: integer }
+struct B { x: integer }
+struct W { f: A }
+fn main() {
+  w = W { f: A { x: 1 } };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 --interpret a.loft
+{f:{x:1}}
+saved true
+--- file b.loft
+struct A { x: integer }
+struct B { x: integer }
+struct W { f: B }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.f: now holds a `B` where the store holds a `A`.
+--- loft 0 --native b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.f: now holds a `B` where the store holds a `A`.
+--- loft 1 layout upgrade b.loft a.store
+a.store: not upgraded — W.f: now holds a `B` where the store holds a `A`
+--- loft 0 b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.f: now holds a `B` where the store holds a `A`.
+=== a_value_held_out_of_line_is_carried
+--- file 1/a.loft
+struct N { v: integer, next: N? }
+struct W { t: N }
+fn main() {
+  w = W { t: N { v: 1, next: N { v: 2, next: null } } };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 @1 --interpret a.loft
+{t:{v:1,next:{v:2,next:null}}}
+saved true
+--- file 1/b.loft
+struct N { v: integer, next: N?, tag: text }
+struct W { t: N }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 @1 b.loft
+loaded true
+{t:{v:1,next:{v:2,next:null,tag:""},tag:""}}
+--- loft 0 @1 --native b.loft
+loaded true
+{t:{v:1,next:{v:2,next:null,tag:""},tag:""}}
+--- loft 0 @1 layout upgrade b.loft a.store
+a.store: upgraded (the old store is kept as a.store.old)
+  N.tag added: filled with its default
+--- loft 0 @1 b.loft
+loaded true
+{t:{v:1,next:{v:2,next:null,tag:""},tag:""}}
+--- file 2/a.loft
+enum Ty { Leaf { v: integer } }
+struct A { t: Ty }
+struct W { a: A }
+fn main() {
+  w = W { a: A { t: Leaf { v: 8 } } };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 @2 --interpret a.loft
+{a:{t:Leaf {v:8}}}
+saved true
+--- file 2/b.loft
+enum Ty { Leaf { v: integer }, Up { a: A } }
+struct A { t: Ty }
+struct W { a: A }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 @2 b.loft
+loaded true
+{a:{t:Leaf {v:8}}}
+--- loft 0 @2 --native b.loft
+loaded true
+{a:{t:Leaf {v:8}}}
+--- loft 0 @2 layout upgrade b.loft a.store
+a.store: upgraded (the old store is kept as a.store.old)
+  Ty.Up added
+  W.a.t: the `Ty` moves into a record of its own, because it can now hold itself
+--- loft 0 @2 b.loft
+loaded true
+{a:{t:Leaf {v:8}}}
+--- file 3/a.loft
+enum Ty { Leaf { v: integer }, Up { a: A } }
+struct A { t: Ty }
+struct W { a: A }
+fn main() {
+  w = W { a: A { t: Leaf { v: 8 } } };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 @3 --interpret a.loft
+{a:{t:Leaf {v:8}}}
+saved true
+--- file 3/b.loft
+enum Ty { Leaf { v: integer } }
+struct A { t: Ty }
+struct W { a: A }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 @3 b.loft
+loaded true
+{a:{t:Leaf {v:8}}}
+--- loft 0 @3 --native b.loft
+loaded true
+{a:{t:Leaf {v:8}}}
+--- loft 0 @3 layout upgrade b.loft a.store
+a.store: upgraded (the old store is kept as a.store.old)
+  Ty.Up removed: such a value becomes null
+  W.a.t: the `Ty` moves back inline, because it can no longer hold itself
+--- loft 0 @3 b.loft
+loaded true
+{a:{t:Leaf {v:8}}}
+=== a_closure_with_other_captures_is_still_refused
+--- file a.loft
+struct W { f: fn(integer) -> integer, n: integer }
+fn mk(k: integer) -> W { W { f: fn(x: integer) -> integer { x + k }, n: 1 } }
+fn main() {
+  w = mk(3);
+  println("{w.n}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 --interpret a.loft
+1
+saved true
+--- file b.loft
+struct W { f: fn(integer) -> integer, n: integer }
+fn mk(k: integer, j: integer) -> W { W { f: fn(x: integer) -> integer { x + k + j }, n: 1 } }
+fn main() {
+  w = W { f: fn(x: integer) -> integer { x }, n: 0 };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w.n}"); }
+}
+--- loft 0 b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.f__closure_rec: the variables this function captures changed, so it can no longer be read back.
+--- loft 0 --native b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.f__closure_rec: the variables this function captures changed, so it can no longer be read back.
+--- loft 1 layout upgrade b.loft a.store
+a.store: not upgraded — W.f__closure_rec: the variables this function captures changed, so it can no longer be read back
+--- loft 0 b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.f__closure_rec: the variables this function captures changed, so it can no longer be read back.
+=== a_nested_struct_change_is_found_through_its_field
+--- file a.loft
+struct In { x: integer }
+struct W { inner: In, items: vector<In> }
+fn main() {
+  w = W { inner: In { x: 1 }, items: [In { x: 2 }, In { x: 3 }] };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 --interpret a.loft
+{inner:{x:1},items:[{x:2},{x:3}]}
+saved true
+--- file b.loft
+struct In { x: integer, y: integer }
+struct W { inner: In, items: vector<In> }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 b.loft
+loaded true
+{inner:{x:1,y:0},items:[{x:2,y:0},{x:3,y:0}]}
+--- loft 0 --native b.loft
+loaded true
+{inner:{x:1,y:0},items:[{x:2,y:0},{x:3,y:0}]}
+--- loft 0 layout upgrade b.loft a.store
+a.store: upgraded (the old store is kept as a.store.old)
+  In.y added: filled with its default
+--- loft 0 b.loft
+loaded true
+{inner:{x:1,y:0},items:[{x:2,y:0},{x:3,y:0}]}
+=== an_enum_variant_added_or_removed
+--- file 1/a.loft
+enum C { Red, Green }
+struct W { c: C }
+fn main() {
+  w = W { c: Green };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 @1 --interpret a.loft
+{c:Green}
+saved true
+--- file 1/b.loft
+enum C { Red, Green, Blue }
+struct W { c: C }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 @1 b.loft
+loaded true
+{c:Green}
+--- loft 0 @1 --native b.loft
+loaded true
+{c:Green}
+--- loft 0 @1 layout upgrade b.loft a.store
+a.store: upgraded (the old store is kept as a.store.old)
+  C.Blue added
+--- loft 0 @1 b.loft
+loaded true
+{c:Green}
+--- file 2/a.loft
+enum C { Red, Green, Blue }
+struct W { c: C? }
+fn main() {
+  w = W { c: Green };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 @2 --interpret a.loft
+{c:Green}
+saved true
+--- file 2/b.loft
+enum C { Red, Blue }
+struct W { c: C? }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 @2 b.loft
+loaded true
+{c:null}
+--- loft 0 @2 --native b.loft
+loaded true
+{c:null}
+--- loft 0 @2 layout upgrade b.loft a.store
+a.store: upgraded (the old store is kept as a.store.old)
+  C.Green removed: such a value becomes null
+--- loft 0 @2 b.loft
+loaded true
+{c:null}
+=== a_changed_key_rebuilds_the_collection
+--- file a.loft
+struct T { a: integer, b: text }
+struct W { h: hash<T[a]> }
+fn main() {
+  w = W { h: [T { a: 1, b: "x" }, T { a: 2, b: "y" }] };
+  println("{len(w.h)}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 --interpret a.loft
+2
+saved true
+--- file b.loft
+struct T { a: integer, b: text }
+struct W { h: hash<T[b]> }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w.h["y"].a} {w.h["x"].a} {w.h["z"] == null}"); }
+}
+--- loft 0 b.loft
+loaded true
+2 1 true
+--- loft 0 --native b.loft
+loaded true
+2 1 true
+--- loft 0 layout upgrade b.loft a.store
+a.store: upgraded (the old store is kept as a.store.old)
+  W.h: rebuilt under the key [b] (was [a])
+--- loft 0 b.loft
+loaded true
+2 1 true
+=== a_changed_collection_kind_is_refused
+--- file a.loft
+struct T { a: integer }
+struct W { h: hash<T[a]> }
+fn main() {
+  w = W { h: [T { a: 1 }] };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 --interpret a.loft
+{h:[{a:1}]}
+saved true
+--- file b.loft
+struct T { a: integer }
+struct W { h: index<T[a]> }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.h: changes from a hash to an index.
+--- loft 0 --native b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.h: changes from a hash to an index.
+--- loft 1 layout upgrade b.loft a.store
+a.store: not upgraded — W.h: changes from a hash to an index
+--- loft 0 b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.h: changes from a hash to an index.
+=== the_linked_flip_both_directions
+--- file 1/a.loft
+struct T { k: integer, n: text }
+struct W { items: vector<T> }
+fn main() {
+  w = W { items: [T { k: 1, n: "x" }, T { k: 2, n: "y" }] };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 @1 --interpret a.loft
+{items:[{k:1,n:"x"},{k:2,n:"y"}]}
+saved true
+--- file 1/b.loft
+struct T { k: integer, n: text }
+struct W { items: vector<T> }
+struct X { by_k: index<T[k]> }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 @1 b.loft
+loaded true
+{items:[{k:1,n:"x"},{k:2,n:"y"}]}
+--- loft 0 @1 --native b.loft
+loaded true
+{items:[{k:1,n:"x"},{k:2,n:"y"}]}
+--- loft 0 @1 layout upgrade b.loft a.store
+a.store: upgraded (the old store is kept as a.store.old)
+  W.items: each `T` moves into a record of its own, because a keyed collection over `T` now exists
+--- loft 0 @1 b.loft
+loaded true
+{items:[{k:1,n:"x"},{k:2,n:"y"}]}
+--- file 2/a.loft
+struct T { k: integer, n: text }
+struct W { items: vector<T> }
+struct X { by_k: index<T[k]> }
+fn main() {
+  w = W { items: [T { k: 1, n: "x" }, T { k: 2, n: "y" }] };
+  println("{w}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 @2 --interpret a.loft
+{items:[{k:1,n:"x"},{k:2,n:"y"}]}
+saved true
+--- file 2/b.loft
+struct T { k: integer, n: text }
+struct W { items: vector<T> }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w}"); }
+}
+--- loft 0 @2 b.loft
+loaded true
+{items:[{k:1,n:"x"},{k:2,n:"y"}]}
+--- loft 0 @2 --native b.loft
+loaded true
+{items:[{k:1,n:"x"},{k:2,n:"y"}]}
+--- loft 0 @2 layout upgrade b.loft a.store
+a.store: upgraded (the old store is kept as a.store.old)
+  W.items: each `T` moves back inline, because no keyed collection over `T` is left
+--- loft 0 @2 b.loft
+loaded true
+{items:[{k:1,n:"x"},{k:2,n:"y"}]}
+=== a_reference_with_its_recorded_target_is_carried
+--- file a.loft
+struct T { k: integer }
+struct W { items: vector<T>, r: reference<T>?, n: integer }
+fn main() {
+  w = W { items: [T { k: 1 }, T { k: 2 }], n: 5 }; w.r = &w.items[1];
+  println("{w.items} {w.r.k ?? -1} {w.n}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 --interpret a.loft
+[{k:1},{k:2}] 2 5
+saved true
+--- file b.loft
+struct T { k: integer, tag: text }
+struct W { items: vector<T>, r: reference<T>?, n: integer, m: integer }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w.items} {w.r.k ?? -1} {w.n} {w.m}"); }
+}
+--- loft 0 b.loft
+loaded true
+[{k:1,tag:""},{k:2,tag:""}] 2 5 0
+--- loft 0 --native b.loft
+loaded true
+[{k:1,tag:""},{k:2,tag:""}] 2 5 0
+--- loft 0 layout upgrade b.loft a.store
+a.store: upgraded (the old store is kept as a.store.old)
+  T.tag added: filled with its default
+  W.m added: filled with its default
+--- loft 0 b.loft
+loaded true
+[{k:1,tag:""},{k:2,tag:""}] 2 5 0
+=== a_reference_without_its_recorded_target_is_refused
+--- file a.loft
+struct T { k: integer }
+struct W { items: vector<T>, r: reference<T>?, n: integer }
+fn main() {
+  w = W { items: [T { k: 1 }, T { k: 2 }], n: 5 }; w.r = &w.items[1];
+  println("{w.items} {w.r.k ?? -1} {w.n}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 --interpret a.loft
+[{k:1},{k:2}] 2 5
+saved true
+--- file a.store.dschema
+LOFT-DSCHEMA v3
+hash=13324016736904804242
+root=W
+slot=3
+--
+@endian	little
+T	size=8	struct{k@0:integer}
+W	size=24	struct{items@8:array<T>, r@12:dbref, n@0:integer}
+array<T>	size=4	array<T>(elem_size=8)
+dbref	size=12	dbref12
+integer	size=8	base
+--facts--
+T	linked
+W.r	nullable
+--- file b.loft
+struct T { k: integer, tag: text }
+struct W { items: vector<T>, r: reference<T>?, n: integer, m: integer }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w.items} {w.r.k ?? -1} {w.n} {w.m}"); }
+}
+--- loft 0 b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.r: the store's recorded layout does not say what `W.r` points at — it was written before stores recorded it; load and save it once with the program that wrote it.
+--- loft 0 --native b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.r: the store's recorded layout does not say what `W.r` points at — it was written before stores recorded it; load and save it once with the program that wrote it.
+--- loft 1 layout upgrade b.loft a.store
+a.store: not upgraded — W.r: the store's recorded layout does not say what `W.r` points at — it was written before stores recorded it; load and save it once with the program that wrote it
+--- loft 0 b.loft
+loaded false
+store_load: refusing a.store — it was written with a different layout, and it cannot be converted to this program's: W.r: the store's recorded layout does not say what `W.r` points at — it was written before stores recorded it; load and save it once with the program that wrote it.
+=== an_added_or_removed_child_field_upgrades
+--- file 1/a.loft
+struct T { k: integer, n: text }
+struct W { items: hash<T[k]> }
+fn main() {
+  w = W { items: [T { k: 1, n: "x" }, T { k: 2, n: "y" }] };
+  println("{w.items[2].n}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 @1 --interpret a.loft
+y
+saved true
+--- file 1/b.loft
+struct T { k: integer, n: text, next: T? }
+struct W { items: hash<T[k]> }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w.items[2].n} {w.items[2].next}"); }
+}
+--- loft 0 @1 b.loft
+loaded true
+y null
+--- loft 0 @1 --native b.loft
+loaded true
+y null
+--- loft 0 @1 layout upgrade b.loft a.store
+a.store: upgraded (the old store is kept as a.store.old)
+  T.next added: filled with its default
+--- loft 0 @1 b.loft
+loaded true
+y null
+--- file 2/a.loft
+struct T { k: integer, n: text, next: T? }
+struct W { items: hash<T[k]> }
+fn main() {
+  w = W { items: [T { k: 1, n: "x" }, T { k: 2, n: "y" }] };
+  println("{w.items[2].n} {w.items[2].next}");
+  println("saved {store_persist_copy(w, "a.store")}");
+}
+--- loft 0 @2 --interpret a.loft
+y null
+saved true
+--- file 2/b.loft
+struct T { k: integer, n: text }
+struct W { items: hash<T[k]> }
+fn main() {
+  w = W { };
+  loaded = store_load(w, "a.store");
+  println("loaded {loaded}");
+  if loaded { println("{w.items[2].n} {len(w.items)}"); }
+}
+--- loft 0 @2 b.loft
+loaded true
+y 2
+--- loft 0 @2 --native b.loft
+loaded true
+y 2
+--- loft 0 @2 layout upgrade b.loft a.store
+a.store: upgraded (the old store is kept as a.store.old)
+  T.next removed: its values are not kept
+--- loft 0 @2 b.loft
+loaded true
+y 2

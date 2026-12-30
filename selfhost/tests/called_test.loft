@@ -195,3 +195,7 @@ fn test_what_each_half_says_its_own_way() { called::holds("calls_reworded", 16);
 fn test_what_programs_answer() { called::part_holds("calls_programs", 58, 0, 3); }
 fn test_what_programs_answer_next() { called::part_holds("calls_programs", 58, 1, 3); }
 fn test_what_programs_answer_last() { called::part_holds("calls_programs", 58, 2, 3); }
+fn test_what_replayed_programs_answer() { called::part_holds("calls_replayed", 22, 0, 2); }
+fn test_what_replayed_programs_answer_next() { called::part_holds("calls_replayed", 22, 1, 2); }
+fn test_each_change_of_a_layout_is_told() { called::part_holds("calls_upgrade_maps", 22, 0, 2); }
+fn test_each_change_of_a_layout_is_told_next() { called::part_holds("calls_upgrade_maps", 22, 1, 2); }

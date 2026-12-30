@@ -19,6 +19,7 @@
 //   `--- loft <code> [@<path>] [NAME=value…] <word…>`  the call, with its exit code; below it all it writes, first what
 //                       goes to its output and then the rest.  `--- root <code> …` calls it from the root of
 //                       the repository, and `@<path>` in that folder of the case.  The call after it finds what this one left.
+//                       `101/1` for the code: either is good, where the two halves end a run their own way.
 //   `--- typed`         the lines below it are what the next call reads (`--- typed-`: the last does not end); without it
 //                       a call reads nothing.
 //   `--- needs <tool…>`  the case ends here, and holds, on a machine where one of these programs is not found; `wasi`
@@ -38,18 +39,19 @@
 use process;
 use said;
 
-struct Step { what: text, path: text, code: integer, words: vector<text>, body: text, also: text? }
+struct Step { what: text, path: text, code: integer, other: integer, words: vector<text>, body: text, also: text? }
 
 struct Case { name: text, steps: vector<Step> }
 
 fn step_of(line: text) -> Step? {
-  if line == "--- typed" || line == "--- typed-" { return Step { what: line[4..], path: "", code: 0, words: [], body: "", also: null }; }
+  if line == "--- typed" || line == "--- typed-" { return Step { what: line[4..], path: "", code: 0, other: 0, words: [], body: "", also: null }; }
   for what in ["file", "file-", "dir", "gone", "move", "copy", "holds", "has", "lacks", "counts", "same", "needs", "module", "loft", "root", "node"] {
     if line.starts_with("--- {what} ") {
       rest = line[5 + size(what)..];
-      if !["loft", "root", "node"].contains(what) { return Step { what: what, path: rest, code: 0, words: [], body: "", also: null }; }
+      if !["loft", "root", "node"].contains(what) { return Step { what: what, path: rest, code: 0, other: 0, words: [], body: "", also: null }; }
       words = rest.split(' ');
-      return Step { what: what, path: "", code: words[0]! as integer? ?? -1, words: [for w in words if w#index > 0 && w != "" { w }], body: "", also: null };
+      codes = words[0]!.split('/');
+      return Step { what: what, path: "", code: codes[0]! as integer? ?? -1, other: codes[len(codes) - 1]! as integer? ?? -1, words: [for w in words if w#index > 0 && w != "" { w }], body: "", also: null };
     }
   }
   null
@@ -393,7 +395,7 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
         r = p.done();
         got = plain("{got}{r.stderr}", "{top}/{batch[w]!}");
         if got != "" && !got.ends_with("\n") { got += "\n"; }
-        if r.code != s.code || !holds_text(got, s.body) && (s.also == null || !holds_text(got, s.also ?? "")) {
+        if r.code != s.code && r.code != s.other || !holds_text(got, s.body) && (s.also == null || !holds_text(got, s.also ?? "")) {
           many += 1;
           nor = if s.also == null { "" } else { "nor:\n{s.also ?? ""}" };
           if many <= 5 { wrong += "\n== {c.name}: {s.words.join(" ")}: exit {r.code}, not {s.code}\nsaid:\n{got}not:\n{s.body}{nor}"; }
