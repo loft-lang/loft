@@ -175,6 +175,7 @@ selfhost_files! {
     the_selfhost_kept_image_tests_pass => "kept_image_test.loft",
     the_selfhost_host_paths_tests_pass => "host_paths_test.loft",
     the_selfhost_host_input_tests_pass => "host_input_test.loft",
+    the_selfhost_odd_files_tests_pass => "odd_files_test.loft",
     the_selfhost_bash_tests_pass => "bash_test.loft",
     the_selfhost_own_code_advice_tests_pass => "own_code_advice_test.loft",
     the_selfhost_base_names_tests_pass => "base_names_test.loft",
