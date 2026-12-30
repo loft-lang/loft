@@ -28,14 +28,16 @@ fn bytecode(program: text, set: text) -> text {
 // @falsified-by: a library with `+ 0` in `clamp` in place of the kept one: each of the 13 programs differed.
 #test
 fn test_a_kept_parse_compiles_as_it_did() {
-  names = [for n in list_dir("tests/scripts") ?? [] if n.ends_with(".loft") { n }];
+  // (`cargo test` runs this file in `selfhost/`, the port check at the root.)
+  scripts = if exists("tests/scripts") { "tests/scripts" } else { "../tests/scripts" };
+  names = [for n in list_dir(scripts) ?? [] if n.ends_with(".loft") { n }];
   names.sort();
   held = 0;
   for n in names {
     if n#index % 50 != 0 { continue; }
-    fresh = bytecode("tests/scripts/{n}", "LOFT_NO_CACHE=1");
+    fresh = bytecode("{scripts}/{n}", "LOFT_NO_CACHE=1");
     if fresh == "" { continue; }
-    for _ in 0..2 { assert(bytecode("tests/scripts/{n}", "LOFT_KEPT_IMAGE=1") == fresh, n); }
+    for _ in 0..2 { assert(bytecode("{scripts}/{n}", "LOFT_KEPT_IMAGE=1") == fresh, n); }
     held += 1;
   }
   assert(held >= 10, "{held} programs");

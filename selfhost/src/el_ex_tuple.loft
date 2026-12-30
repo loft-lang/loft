@@ -1118,7 +1118,7 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, x: Ex, bind: boolean 
     nested = len([for nm in elems if el_types::base(nm) is TyTuple { 1 }]) > 0;
     // (Read as it stands in the element, the bind would take the element's address for its value.)
     if root >= 0 && !e.first_pass && !bind && len([for nm in elems if (el_types::base(nm) is TyTuple) && !nested_reads_as_value(nm) { 1 }]) > 0 {
-      el::refuse(e, "a tuple element bound to a local, with a list or a record in a tuple inside it (loft#3386)");
+      el::refuse(e, "a tuple element bound to a local, with a list or a record in a tuple inside it");
       return null;
     }
     if !bind || !nested || td < 0 {
