@@ -1747,7 +1747,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
   if tail is NdBlock && rb >= 0 && ba >= 0 && len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0 && len(hidden_ref_args(e, vars, tail)) == 0 && match wtail { NdCall { def_nr: wtd } => el_ex_base::tail_answers_own_store(e, wtd), _ => false } {
     return el_ex_deliver_exit::forward_copy_tail(e, vars, bl, wtail, rb, ba, result);
   }
-  if rb >= 0 && ba >= 0 && (el_ex_base::calls_through_a_value(vars, tail) || (tcd >= 0 && el_ex_base::tail_answers_own_store(e, tcd) && len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0)) {
+  if rb >= 0 && ba >= 0 && (el_ex_base::calls_through_a_value(vars, tail) || (len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0 && el_ex_base::arms_answer_own_lists(e, tail)) || (tcd >= 0 && el_ex_base::tail_answers_own_store(e, tcd) && len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0)) {
     return el_ex_deliver_exit::forward_copy_tail(e, vars, bl, tail, rb, ba, result);
   }
   if delivers_apart(e, tail, rb) {
@@ -2221,6 +2221,12 @@ pub fn lambda_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
   tail = el_ir::unspan(bl.operators[-1]);
   match tail {
     NdReturn { inner: ri } => {
+      // (A list in a store of its own, called for or named, is delivered as at an earlier exit.)
+      if match el_ir::unspan(ri) { NdVar { n: rv } => rv != rb && !vars.vars[rv]!.argument && (el_types::base(el_vars::tp(vars, rv)) is TyVector) && len(el_types::deps(el_vars::tp(vars, rv))) == 0, _ => el_ex_base::answers_apart(e, vars, ri) } {
+        bl.operators[-1] = mid_deliver(e, vars, bl.operators[-1]!, rb, row);
+        e.b.data.definitions[e.context].returned = [el_types::with_deps(el_types::without_deps(ret), [ba])];
+        return LambdaExits { code: ir::NdBlock { block: [bl] }, done: true };
+      }
       is_lit = match el_ir::unspan(ri) { NdBlock { block: rlb } => literal_backing_store(rlb[0]) >= 0, _ => false };
       if is_lit || el_ir::unspan(ri) is NdVar {
         tail = el_ir::unspan(ri);
@@ -2308,6 +2314,10 @@ fn lambda_arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integ
   done
 }
 
+fn match_tail(n: ir::Node) -> boolean {
+  match n { NdBlock { block } => ["scalar_match", "match", "vector_match", "ncc"].contains(block[0].name), _ => false }
+}
+
 // A lambda's literal (or comprehension) tail copied into its buffer `rb`, the body clearing it
 // first and answering it; the result borrows the buffer.  Any other tail is left as it is.
 #long "inherited"
@@ -2323,7 +2333,8 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
   // (`Delivery::ForwardCopy`, as a function's tail is in `vector_return`; `@FR-O-Opaque`).
   fwd_tail = el_ir::unspan(bl.operators[-1]);
   fwd_ba = attr_nr(el::def(e, e.context), "__retbuf");
-  if !e.first_pass && rb >= 0 && fwd_ba >= 0 && el_ex_base::calls_through_a_value(vars, fwd_tail) {
+  fwd_tail = el_ex_base::written_tail(fwd_tail);
+  if !e.first_pass && rb >= 0 && fwd_ba >= 0 && (el_ex_base::calls_through_a_value(vars, fwd_tail) || (!(fwd_tail is NdIf) && len(el_types::deps(bl.result[0] ?? ir::TyVoid)) == 0 && el_ex_base::answers_apart(e, vars, fwd_tail) && !match_tail(fwd_tail))) {
     // (The body keeps the type it had: Rust copies in place, `emit_forward_copy_409`.)
     fwd_out = match el_ex_deliver_exit::forward_copy_tail(e, vars, bl, fwd_tail, rb, fwd_ba, result) { NdBlock { block: fwb } => fwb[0], _ => bl };
     fwd_out.result = bl.result;
@@ -2441,7 +2452,7 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
     // (So is a `match` tail — each arm delivered into the buffer, an empty `[]` arm copied in
     // too — which this port left as it stood: a silent differ.)
     ltail = el_ir::unspan(bl.operators[-1]);
-    lmatch = match ltail { NdBlock { block: lmb } => lmb[0].name == "scalar_match" || lmb[0].name == "match" || lmb[0].name == "vector_match" || lmb[0].name == "ncc", _ => false };
+    lmatch = match_tail(ltail);
     // (A branch, `ncc` coalesce, or `match` tail is delivered arm by arm into the late buffer, as
     // a function's is — `arm_delivery` — where that road takes it; otherwise refused by name.)
     if (ltail is NdIf || lmatch) && (env_variable("LOFT_ELAB_REFUSE_LAMBDA_ARMS") ?? "") == "" {
@@ -2449,6 +2460,9 @@ pub fn lambda_vector_copy(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: in
       if lad != null {
         return lad!;
       }
+    }
+    if !e.first_pass && fwd_ba >= 0 && el_ex_base::arms_answer_own_lists(e, ltail) {
+      return el_ex_deliver_exit::forward_copy_tail(e, vars, bl, ltail, rb, fwd_ba, result);
     }
     if ltail is NdIf || ltail is NdVar || lmatch {
       el::refuse(e, "a lambda returning a vector from a branch or a variable");
@@ -2560,9 +2574,10 @@ pub fn proxy_says_owned(vars: el_vars::Vars, v: integer) -> boolean {
 }
 
 // `@FR-O-Opaque`: an arm calling through a function value answers the store that call made
-// (`materialize_vector_arms_collect`'s value-call leg).
-fn value_call_arm(vars: el_vars::Vars, n: ir::Node) -> boolean {
-  !(n is NdSpan) && !(n is NdReturn) && el_ex_base::calls_through_a_value(vars, n) && env_variable("LOFT_NO_VALUE_CALL_ARM_COPY") == null
+// (`materialize_vector_arms_collect`'s value-call leg).  So does a generic's call: no buffer names
+// its list (loft#3554).
+fn value_call_arm(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  !(n is NdSpan) && !(n is NdReturn) && ((el_ex_base::calls_through_a_value(vars, n) && env_variable("LOFT_NO_VALUE_CALL_ARM_COPY") == null) || match n { NdCall { def_nr } => own::answers_unnamed_list(el::def(e, def_nr)), _ => false })
 }
 
 // Such an arm runs into a `__fwd` local that fills the buffer `rb`, as the tail's forward copy
@@ -2583,7 +2598,7 @@ fn copied_value_call(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, r
 // rebinding the buffer) do.
 pub fn vector_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, rec: integer, consumed: vector<integer>) -> ir::Node {
   b = ir::NdVar { n: rb };
-  if value_call_arm(vars, n) {
+  if value_call_arm(e, vars, n) {
     return copied_value_call(e, vars, n, rb, rec);
   }
   match n {
@@ -3357,7 +3372,7 @@ pub fn literal_arms(e: el::El, n: ir::Node) -> boolean {
 
 // `literal_arms`, an arm answering a visible vector parameter admitted beside the literals.
 pub fn deliverable_arms(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
-  if value_call_arm(vars, n) {
+  if value_call_arm(e, vars, n) {
     return true;
   }
   match n {
@@ -3859,7 +3874,7 @@ fn fresh_vector_build(b: ir::Block) -> boolean {
 }
 
 fn built_arm(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
-  if value_call_arm(vars, n) {
+  if value_call_arm(e, vars, n) {
     return true;
   }
   match n {
@@ -4167,7 +4182,7 @@ pub fn deliver_arms(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, re
 
 #long "inherited"
 fn deliver_arms_into(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer, rec: integer, consumed: vector<integer>) -> ir::Node {
-  if value_call_arm(vars, n) {
+  if value_call_arm(e, vars, n) {
     return copied_value_call(e, vars, n, rb, rec);
   }
   match n {

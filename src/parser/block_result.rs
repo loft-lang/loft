@@ -976,6 +976,30 @@ impl Parser {
                 let tail_at = l.len() - 1;
                 self.deliver_mid_vector_returns(&elm_ty, &mut l[..tail_at], buf_var);
                 self.dispatch_vector_delivery(Delivery::Materialize, &elm_ty, l);
+            } else if !self.first_pass
+                && !vec_arm_handled
+                && context == "return from block"
+                && self.in_lambda_body()
+                && let Type::Vector(elm, _) = result.ret_promo_base()
+                && l.last().is_some_and(|x| match x.unspan() {
+                    Value::Return(x) => match x.unspan() {
+                        Value::Var(v) => {
+                            !self.vars.is_argument(*v) && self.vars.tp(*v).depend().is_empty()
+                        }
+                        x => self.answers_apart(x),
+                    },
+                    _ => false,
+                })
+                && let Some((buf_attr, buf_var)) = self.return_buffer()
+                && !crate::env_once!(std::env::var_os("LOFT_NO_MID_FORWARD_DELIVERY").is_some())
+            {
+                // `@FR-O-Buffer` — a lambda answers its buffer on every exit, and a body that
+                // closes with `return h(n);` is typed as one that never ends, so no arm here
+                // read that exit.  The call's list went out in a store of its own beside the
+                // buffer, and nobody released it (loft#3554).
+                let elm_ty = (**elm).clone();
+                self.deliver_mid_vector_returns(&elm_ty, l, buf_var);
+                self.set_delivered_vector_return(elm_ty, buf_attr);
             } else if let Type::Text(ls) = t.base() {
                 // @PLN25 slice (c): `.base()` — a `-> text?` return dispatches to the same
                 // work-buffer conversion as `-> text` (text_return re-applies the `?`).
