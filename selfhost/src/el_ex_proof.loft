@@ -481,7 +481,7 @@ pub fn push_nonzero(vars: el_vars::Vars, v: integer) {
 }
 
 pub fn fact_mark(vars: el_vars::Vars) -> FactMark {
-  FactMark { nonzero: len(vars.nonzero), present: len(vars.present), present_exprs: len(vars.present_exprs), proven: len(vars.proven), bounded: len(vars.bounded), signs: len(vars.sign_vars), absent: len(vars.absent) }
+  FactMark { nonzero: len(vars.nonzero), present: len(vars.present), present_exprs: len(vars.present_exprs), proven: len(vars.proven), bounded: len(vars.bounded), signs: len(vars.sign_vars), absent: len(vars.absent), counters: len(vars.ranges.counters) }
 }
 
 // `Parser::assume_condition` (`@FR-N-Guard`): what `test` proves on its `side` (true: where it
@@ -671,7 +671,8 @@ pub struct Facts {
   pub sign_vars: vector<integer>,
   pub sign_vals: vector<integer>,
   pub proven: vector<el_vars::Proven>,
-  pub bounded: vector<el_vars::Bound>
+  pub bounded: vector<el_vars::Bound>,
+  pub counters: vector<el_vars::CounterRange> = []
 }
 
 pub fn facts_snapshot(vars: el_vars::Vars) -> Facts {
@@ -683,7 +684,8 @@ pub fn facts_snapshot(vars: el_vars::Vars) -> Facts {
     sign_vars: [for x in vars.sign_vars { x }],
     sign_vals: [for x in vars.sign_vals { x }],
     proven: [for x in vars.proven { el_vars::Proven { place: x.place, disc: x.disc, discs: [for d in x.discs { d }], then: x.then } }],
-    bounded: [for x in vars.bounded { el_vars::Bound { var: x.var, vec: x.vec } }]
+    bounded: [for x in vars.bounded { el_vars::Bound { var: x.var, vec: x.vec } }],
+    counters: [for x in vars.ranges.counters { el_vars::CounterRange { var: x.var, lo: x.lo, hi: x.hi } }]
   }
 }
 
@@ -698,6 +700,7 @@ pub fn restore_facts(vars: el_vars::Vars, f: Facts) {
   vars.sign_vals = c.sign_vals;
   vars.proven = c.proven;
   vars.bounded = c.bounded;
+  vars.ranges.counters = c.counters;
 }
 
 fn facts_snapshot_of(f: Facts) -> Facts {
@@ -709,7 +712,8 @@ fn facts_snapshot_of(f: Facts) -> Facts {
     sign_vars: [for x in f.sign_vars { x }],
     sign_vals: [for x in f.sign_vals { x }],
     proven: [for x in f.proven { el_vars::Proven { place: x.place, disc: x.disc, discs: [for d in x.discs { d }], then: x.then } }],
-    bounded: [for x in f.bounded { el_vars::Bound { var: x.var, vec: x.vec } }]
+    bounded: [for x in f.bounded { el_vars::Bound { var: x.var, vec: x.vec } }],
+    counters: [for x in f.counters { el_vars::CounterRange { var: x.var, lo: x.lo, hi: x.hi } }]
   }
 }
 
@@ -921,6 +925,16 @@ pub fn variant_proof(e: el::El, test: ir::Node) -> el_vars::Proven? {
     _ => {}
   }
   null
+}
+
+// `Parser::assume_counter` (`@FR-N-Guard` × `@FR-N-Arith`): between two constant ends the loop's
+// variable lies in the range: `for i in 0..10` gives a `u8` an `i` that fits.  `last` is the highest
+// value the walk yields.  The proof ends where the body writes the variable (`i += 300`), as every
+// proof does.
+pub fn assume_counter(vars: el_vars::Vars, lo: integer?, last: integer?, counter: integer) {
+  if lo != null && last != null && lo! <= last! && counter >= 0 && el_types::base(el_vars::tp(vars, counter)) is TyInteger {
+    vars.ranges.counters += [el_vars::CounterRange { var: counter, lo: lo!, hi: last! }];
+  }
 }
 
 // `Parser::assume_range` (`@FR-N-Guard`): a `for` over `lo..n`, `lo` a constant, runs its body only

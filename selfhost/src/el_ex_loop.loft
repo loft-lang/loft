@@ -2327,6 +2327,10 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     }
   }
   // `@FR-N-Guard` — the body runs again after its end, as a `for` statement's does.
+  range_facts = el_ex_proof::fact_mark(vars);
+  if rw != null {
+    el_ex_proof::assume_counter(vars, rw!.lo, rw!.last, lv);
+  }
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, body!);
   b = el_ex_for::loop_body(e, vars, filter, fc, body!, ir::TyUnknown { n: 0 });
   el_ex_proof::loop_writes_end(e, loop_writes);
@@ -2466,9 +2470,10 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       converted = true;
     }
     if len(told) > 0 {
-      vars.range_advice += [told[-1]!];
+      vars.ranges.advice += [told[-1]!];
     }
   }
+  forget_facts(vars, range_facts);
   if el_types::is_unknown(in_t) || el_types::is_unknown(elem) {
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -4357,9 +4362,14 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     rs_fmt = el_ex_walk::resume_by_key_step(e, vars, [ir::NdVar { n: state }, ksrc_fmt, ir::NdInt { n: on_fmt }, ir::NdInt { n: arg_fmt }], ir::NdKeys { keys: el_schema::key_descriptors(e, known_fmt) }, st, id, [], el_ex_walk::block_open_pos(e, body!));
   }
   // `@FR-N-Guard` — the body runs again after its end, as a `for` statement's does.
+  range_facts = el_ex_proof::fact_mark(vars);
+  if rw != null {
+    el_ex_proof::assume_counter(vars, rw!.lo, rw!.last, lv);
+  }
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, body!);
   b = el_ex_for::loop_body(e, vars, filter, fc, body!, ir::TyUnknown { n: 0 });
   el_ex_proof::loop_writes_end(e, loop_writes);
+  forget_facts(vars, range_facts);
   _ = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
   // (`change_var_type(append_value, format_type)`: the value takes the body's type as it is, a

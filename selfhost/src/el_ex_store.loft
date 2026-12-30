@@ -354,7 +354,7 @@ pub fn reserve_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>)
 
 // One statement's expression, and its store `else` arm when it has one (`parse_store_else`).
 pub fn statement(e: el::El, vars: el_vars::Vars, se: integer, orelse: integer?, tail: boolean = false) -> Ex {
-  told = len(vars.range_advice);
+  told = len(vars.ranges.advice);
   x = el_ex_assign::expression(e, vars, se);
   code = if orelse == null { x.code } else { store_else(e, vars, x.code, orelse!, se, told) };
   if !tail {
@@ -366,15 +366,15 @@ pub fn statement(e: el::El, vars: el_vars::Vars, se: integer, orelse: integer?, 
 // `Parser::tell_range_advice` (`@C127`): the advice for each comprehension read since `from` whose
 // number may take the default.
 pub fn tell_range_advice(e: el::El, vars: el_vars::Vars, from: integer) {
-  if len(vars.range_advice) <= from {
+  if len(vars.ranges.advice) <= from {
     return;
   }
   if env_variable("LOFT_NO_NARROW_FALLBACK") == null {
-    for r in vars.range_advice[from..] {
+    for r in vars.ranges.advice[from..] {
       el::diag_advice(e, "narrow-fallback", r.at, "a number past `{r.lo}..{r.hi}` takes this type's default, `{r.dflt}` — nothing here says which values the number may have");
     }
   }
-  vars.range_advice = vars.range_advice[..from];
+  vars.ranges.advice = vars.ranges.advice[..from];
 }
 
 // What `store_else` knows of the comprehensions a statement gives to its place: whether a number
@@ -752,7 +752,7 @@ pub fn store_else(e: el::El, vars: el_vars::Vars, code: ir::Node, orelse: intege
   out: vector<ir::Node> = [];
   if look.found {
     // The arm answers for the misfits: the advice of this statement's comprehensions goes.
-    vars.range_advice = vars.range_advice[..advice_from];
+    vars.ranges.advice = vars.ranges.advice[..advice_from];
     mark = Misfits { flag: el_vars::create_unique(vars, "misfit", ir::TyBoolean), found: false };
     el_vars::set_defined(vars, mark.flag);
     steps = [for st in steps { step_misfits(e, vars, st, mark) }];

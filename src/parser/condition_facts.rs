@@ -14,7 +14,7 @@ use crate::variables::VarName;
 /// ([`Parser::assume_condition`]); [`Parser::forget_facts`] truncates them back to it.
 #[must_use]
 #[derive(Clone, Copy)]
-pub(crate) struct FactMark([usize; 7]);
+pub(crate) struct FactMark([usize; 8]);
 
 /// The fact stacks of one function, held aside while a lambda's body is parsed.
 #[derive(Clone)]
@@ -26,6 +26,7 @@ pub(crate) struct Facts {
     variants: Vec<(Value, Vec<i32>)>,
     indices: Vec<(u16, crate::variables::VecKey)>,
     null_side: Vec<u16>,
+    counters: Vec<(u16, (i64, i64))>,
 }
 
 /// `@FR-N-Guard` × `@FR-L-CapScalar` — what a lambda's body knows of its captures.  A capture is
@@ -426,7 +427,28 @@ impl Parser {
         if lo >= 1 && counter != u16::MAX && !self.divisor_nonzero.contains(&counter) {
             self.divisor_nonzero.push(counter);
         }
+        self.assume_counter(bounds, counter);
         mark
+    }
+
+    /// `@FR-N-Guard` × `@FR-N-Arith` — between two constant ends the loop's variable lies in
+    /// the range: `for i in 0..10` gives a `u8` an `i` that fits.  The proof ends where the
+    /// body writes the variable (`i += 300`), as every proof does.
+    pub(crate) fn assume_counter(&mut self, bounds: &(Option<Value>, Option<Value>), v: u16) {
+        let Some((lo, end)) = bounds
+            .0
+            .as_ref()
+            .and_then(|f| self.const_int(f))
+            .zip(bounds.1.as_ref().and_then(|t| self.const_int(t)))
+        else {
+            return;
+        };
+        if lo < end
+            && v != u16::MAX
+            && matches!(self.vars.tp(v).base(), crate::data::Type::Integer(_))
+        {
+            self.counter_ranges.push((v, (lo, end - 1)));
+        }
     }
 
     /// Where every fact stack stands now.
@@ -439,6 +461,7 @@ impl Parser {
             self.variant_proven.len(),
             self.index_bounded.len(),
             self.narrowed_null.len(),
+            self.counter_ranges.len(),
         ])
     }
 
@@ -454,6 +477,7 @@ impl Parser {
             variants: std::mem::take(&mut self.variant_proven),
             indices: std::mem::take(&mut self.index_bounded),
             null_side: std::mem::take(&mut self.narrowed_null),
+            counters: std::mem::take(&mut self.counter_ranges),
         }
     }
 
@@ -602,6 +626,7 @@ impl Parser {
         self.variant_proven = f.variants;
         self.index_bounded = f.indices;
         self.narrowed_null = f.null_side;
+        self.counter_ranges = f.counters;
     }
 
     /// A copy of every fact stack, for code that runs before what was parsed since: an update's
@@ -615,6 +640,7 @@ impl Parser {
             variants: self.variant_proven.clone(),
             indices: self.index_bounded.clone(),
             null_side: self.narrowed_null.clone(),
+            counters: self.counter_ranges.clone(),
         }
     }
 
@@ -655,6 +681,7 @@ impl Parser {
                 variants,
                 indices,
                 nulls,
+                counters,
             ],
         ) = mark;
         self.narrowed_non_null.truncate(present);
@@ -664,6 +691,7 @@ impl Parser {
         self.variant_proven.truncate(variants);
         self.index_bounded.truncate(indices);
         self.narrowed_null.truncate(nulls);
+        self.counter_ranges.truncate(counters);
     }
 
     /// `@FR-N-Guard` — a write to `v` ends every proof about it: present, a divisor not zero,
@@ -716,6 +744,11 @@ impl Parser {
         for x in &mut self.narrowed_null {
             if *x == v {
                 *x = GONE;
+            }
+        }
+        for (counter, _) in &mut self.counter_ranges {
+            if *counter == v {
+                *counter = GONE;
             }
         }
         for (slot, _) in &mut self.math_sign_proven {

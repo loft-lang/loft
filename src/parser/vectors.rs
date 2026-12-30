@@ -5128,10 +5128,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         Self::walk_link_as_vector(&mut in_type);
         let orig_coll_expr = expr.clone();
         let iterable_fact = std::mem::take(&mut self.operand_fact);
-        let range_bounds = self
-            .last_range_from
-            .clone()
-            .zip(self.last_range_till.clone());
+        let range_ends = (self.last_range_from.take(), self.last_range_till.take());
+        let range_bounds = range_ends.0.clone().zip(range_ends.1.clone());
         let walk_src = self.extract_walk_source(&expr, &in_type);
         let mut comp_scratch_var: u16 = u16::MAX;
         let mut fill = Value::Null;
@@ -5291,6 +5289,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let taken_body = self.capture_took_body.is_some();
         // `@FR-N-Guard` — the body runs again after its end, as a `for` statement's does.
         let body_at = self.lexer.peek().position;
+        let range_facts = self.fact_mark();
+        self.assume_counter(&range_ends, for_var);
         let loop_writes = self.loop_writes_begin(&body_at);
         let filter_facts = self.assume_filter(&if_step);
         let body_type = self.parse_block("for", &mut body, &body_expected);
@@ -5468,6 +5468,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 }
             }
         }
+        self.forget_facts(range_facts);
         if !nullable_hint
             && !boxed
             && (!declared || same || crate::data::Data::type_has_unresolved(in_t))

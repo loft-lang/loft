@@ -76,6 +76,28 @@ impl Parser {
         }
     }
 
+    /// Every write a statement's steps make to `target` goes through `wt`, the place bound once.
+    fn write_through(
+        &self,
+        target: &Value,
+        wt: u16,
+        writes: &[(usize, usize)],
+        steps: &mut [Value],
+    ) {
+        for &(at, arg) in writes {
+            if let Some(args) = step_call_args(&mut steps[at]) {
+                args[arg] = Value::Var(wt);
+            }
+        }
+        for step in steps {
+            self.each_push(step, false, &mut |args| {
+                if args[0].unspan() == target {
+                    args[0] = Value::Var(wt);
+                }
+            });
+        }
+    }
+
     /// The `else { B }` after an assignment statement `n` (the lexer is ON `else`): parse the
     /// arm and rewrite `n` into the lowering above.  A statement that is no store is refused,
     /// naming the cure; the arm is still parsed so the block reads on.
@@ -131,18 +153,7 @@ impl Parser {
                 let viewed = self.vars.tp(wt).clone().depending(src);
                 self.vars.set_type(wt, viewed);
             }
-            for &(at, arg) in &writes {
-                if let Some(args) = step_call_args(&mut steps[at]) {
-                    args[arg] = Value::Var(wt);
-                }
-            }
-            for step in &mut steps {
-                self.each_push(step, false, &mut |args| {
-                    if *args[0].unspan() == target {
-                        args[0] = Value::Var(wt);
-                    }
-                });
-            }
+            self.write_through(&target, wt, &writes, &mut steps);
             // `@FR-H-WriteLocked` under an arm: a locked store is a write that does not take,
             // in both run modes.  An absent or locked target becomes the REPORTED null
             // (`OpNullReported`, @FR-E-Report): the setter skips through its own `rec == 0` test
