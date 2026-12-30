@@ -2446,6 +2446,9 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
         conv_body = wide_code!;
         converted = true;
       }
+    } else if el_types::base(declared) is TyTuple && el_types::base(in_t) is TyTuple {
+      // (The members' numbers are as wide as declared: `fit_tuple_items` makes each fit.)
+      in_t = el_types::without_deps(declared);
     } else if declared is TyOptional && in_t is TyNull {
       // (A body that answers nothing but `null`: the element is the declared one, absent.)
       in_t = el_types::without_deps(declared);

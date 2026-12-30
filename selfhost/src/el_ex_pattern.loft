@@ -2389,10 +2389,15 @@ pub fn condition(e: el::El, vars: el_vars::Vars, c: Ex, place: text, at: integer
     }
     return ex(ir::NdBoolean { b: false }, ir::TyBoolean);
   }
+  // A struct enum is present by its own null test (`coalesce_not_null`'s enum arm).
+  if el_convert::struct_enum(b) {
+    absent = el_ex_null::enum_null_test(e, vars, c.code, b);
+    return if absent == null { null } else { ex(el::cl(e, "OpNot", [if e.first_pass { absent! } else { el_ex_report::silence_tag_test(e, absent!) }]), ir::TyBoolean) };
+  }
   // `@FR-E-Report` — the condition owns the null it asks about.
   held = if e.first_pass { c.code } else { el_ex_report::silence_guarded(e, c.code) };
   // `coalesce_not_null`: a collection is present where it is not null, a record where its
-  // reference is; a record tuple (present by its members) and a struct enum are not carried.
+  // reference is; a record tuple (present by its members) is not carried.
   if b is TyVector || keyed_kind(b) {
     return ex(el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [held])]), ir::TyBoolean);
   }
@@ -2405,7 +2410,7 @@ pub fn condition(e: el::El, vars: el_vars::Vars, c: Ex, place: text, at: integer
     },
     _ => {}
   }
-  if el_types::struct_enum_def(b) >= 0 || b is TyVoid || b is TyTuple {
+  if b is TyVoid || b is TyTuple {
     return null;
   }
   op = match b {

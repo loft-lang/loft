@@ -383,13 +383,6 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // the second resolves it to the bound's stub.
   if !(e.first_pass && el_ex_substitute::generic_holder(e, c.tp) >= 0) {
     cc = el_ex_pattern::condition(e, vars, c, "`if`", el_ex_null::node_start(e, cond));
-    // A struct enum value is present by its own null test (`coalesce_not_null`'s enum arm).
-    if cc == null && el_convert::struct_enum(el_types::base(el_types::peel_link(c.tp))) {
-      absent = el_ex_null::enum_null_test(e, vars, c.code, el_types::base(el_types::peel_link(c.tp)));
-      if absent != null {
-        cc = ex(el::cl(e, "OpNot", [if e.first_pass { absent! } else { el_ex_report::silence_tag_test(e, absent!) }]), ir::TyBoolean);
-      }
-    }
     if cc == null {
       el::refuse(e, "an `if` condition that is not a boolean: {type_kind(c.tp)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
