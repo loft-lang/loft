@@ -1205,7 +1205,8 @@ and so did `(a, b) = f()` where `f` answers a list that may be absent (loft#3474
 or stopped the program, and records appended from a name or a `[for …]` were lost (loft#3504).
 
 **A record chosen by an `if` is there after `??`.**  `y = (if c { R { id: 1 } } else { null }) ?? R { id: 5 }`
-warned at `y.id` that `y` may be absent, which it cannot be (loft#3492).
+warned at `y.id` that `y` may be absent, which it cannot be (loft#3492).  So did `?? return`, `?? break` and
+`?? continue` (loft#3529).
 
 **An arm that writes `null` in its tuple goes beside a call in any order.**  `if c { pair() } else { (null, 5) }`
 was refused where `pair` answers a tuple with a record, a text or a list there; with the arms the other
@@ -1218,6 +1219,11 @@ tuple goes in as well now: answered, bound, passed, put in a list or written int
 things that went wrong beside it are cured: a record with an `operator drop` in a tuple whose number
 was widened (`t: (Res, float) = make()`) ran its hook twice, and a generic answering `(T?, T, integer)`
 from a call that answers `(T, T, integer)` gave wrong values (loft#3524).
+
+**A tuple written from its own members swaps them.**  `b.t = (b.t.1, b.t.0)` on `(1, 2)` gave `(2, 2)`:
+each member was stored before the next was read, in a field, a list element and a nested tuple, and also
+where a link, a call or a closure read the place.  The right side is evaluated whole first now
+(loft#3530).
 
 **A slice that nothing reads is warned about.**  `e.v[0..1];` as a statement of its own stopped the compiler.
 It now runs, and gives the warning that other unused values give (loft#3477).

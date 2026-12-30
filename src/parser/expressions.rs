@@ -12601,7 +12601,7 @@ use a separate collection or add after the loop"
                 if !rhs_type.is_unknown() && !self.convert(&mut rhs, &rhs_type, &want) {
                     self.validate_convert("assignment", &rhs_type, &want, &rhs_pos);
                 }
-                let ops = self.emit_tuple_set_ops(&host_ref, host_field_pos, &elems_vec, rhs);
+                let ops = self.tuple_place_write(&host_ref, host_field_pos, &elems_vec, rhs);
                 *code = crate::data::v_block(ops, Type::Void, "tuple_field_set_via_assign");
                 // P17-R1 stage 1 — the first write of a tuple a closure writes makes its cell.
                 *code = self.maybe_prepend_cell_alloc(code.clone(), &host_ref);

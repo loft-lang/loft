@@ -2144,7 +2144,13 @@ impl Parser {
                 let Type::Tuple(elems) = bl.result.base().clone() else {
                     return Value::Null;
                 };
-                let ops = self.emit_tuple_set_ops(&elm, base_pos, &elems, src);
+                // An element being appended is a new one: no member of its value reads it.
+                let appended = matches!(elm.unspan(), Value::Var(v) if self.vars.is_inline_ref(*v));
+                let ops = if appended {
+                    self.emit_tuple_set_ops(&elm, base_pos, &elems, src)
+                } else {
+                    self.tuple_place_write(&elm, base_pos, &elems, src)
+                };
                 v_block(ops, Type::Void, "tuple_elem_set")
             }
             // `@FR-G-Mono` — the deferred `== null` / `!= null`.  `bl.result` came through

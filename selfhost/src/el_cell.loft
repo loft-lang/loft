@@ -23,6 +23,7 @@ use el_ex_assign;
 use el_ex_object;
 use el_ex_place;
 use el_ex_vector;
+use el_place_write;
 
 // `cell_value_type`: what the cell's `value` field holds — a canonical 8-byte integer without its
 // bounds (`integer` and `integer not null` share one cell), a text without its borrows, a plain
@@ -387,7 +388,7 @@ fn assign_place(e: el::El, vars: el_vars::Vars, op: text, c: Place, rhs: integer
       return ex(ir::NdNull, ir::TyVoid);
     }
     tel = match vt { TyTuple { elems } => elems, _ => [] };
-    tset = el_ex_object::tuple_field_set(e, vars, tel, c.place, 0, x.code, x.tp, "tuple_field_set_via_assign");
+    tset = el_place_write::tuple_place_write(e, vars, tel, c.place, 0, x.code, x.tp, "tuple_field_set_via_assign");
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
     }

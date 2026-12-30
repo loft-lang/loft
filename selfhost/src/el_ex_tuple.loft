@@ -50,6 +50,7 @@ use diagnostics;
 use opt_lease;
 use el_ex_text_return;
 use el_ex_slot;
+use el_place_write;
 
 // `tp.heap_def_nr().is_some_and(|r| leases_whole(&data, r))`: a record or a struct enum whose
 // copy takes a lease (its type, or a member's, declares `operator copy`).
@@ -4246,7 +4247,7 @@ pub fn assign_tuple_field(e: el::El, vars: el_vars::Vars, op: text, p: Ex, tuple
   tw: ir::Node? = null;
   if op == "=" && fpos >= 0 {
     m0_off = if e.first_pass { 0 } else { first_member_offset(e, pe) };
-    tw = el_ex_object::tuple_field_set(e, vars, pe, first[0]!, fpos - m0_off, tx.code, tx.tp, "tuple_field_set_via_assign");
+    tw = el_place_write::tuple_place_write(e, vars, pe, first[0]!, fpos - m0_off, tx.code, tx.tp, "tuple_field_set_via_assign");
   }
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);

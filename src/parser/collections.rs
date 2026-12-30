@@ -2468,7 +2468,7 @@ impl Parser {
             // is left alone: it is a place read (a var or a field chain), pure address
             // arithmetic that costs nothing to repeat.
             let (dest, mut ops) = self.hoist_index_arg(dest);
-            ops.extend(self.emit_tuple_set_ops(&dest, 0, &elems, val.clone()));
+            ops.extend(self.tuple_place_write(&dest, 0, &elems, val.clone()));
             return v_block(ops, Type::Void, "tuple_elem_index_set");
         }
         // `@FR-L-Escape` — `h.f = inc` on a fn-typed struct FIELD, and `v[0] = inc` on a
