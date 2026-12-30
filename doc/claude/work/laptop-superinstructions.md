@@ -10,7 +10,6 @@ Merge `tuxedo-merger` before you go on: it holds the merge of #3440, your #3385 
 
 | Order | Work | Done when |
 |---|---|---|
-| first, small | Fourteen of your fifteen new cells miss a line in their receipt: `python3 scripts/falsify-review.py --check` names each with what it lacks (`HOLDS:`, what must not move; `WITNESS:`, what the control answers; one `CHANNEL:`) | the command prints none of them |
 | 7 | **#3524** with **#3486**, one set.  #3524: a call that answers `(L, integer)` is refused where `(L?, integer)` is declared, for a record, a text or a list.  #3486, the rest of the set of the joined #3479 and #3480: an arm that writes `null` in a tuple is refused after a call whose tuple has a plain record there | a cell for the order that is left, on both halves |
 | 7a | **#3530**: a tuple in a field or a list element, built from its own members (`b.t = (b.t.1, b.t.0)`), reads what it just wrote; wrong without a word | as the issue says: a local, a field, an element and a nested tuple, both halves |
 | 7b | **#3534**, **#3535**, **#3536** and **#3537**, the rest of the stored tuples, one set with 7 and 7a.  #3534 first, it answers wrong without a word: `b.t = (null, 7)` keeps the old enum value.  Then a tuple with a list written into a list element (compiled), and two refusals in a generic | each program of the issues answers as it says, for a field, an element and a link to one, both halves |

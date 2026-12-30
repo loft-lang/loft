@@ -342,7 +342,7 @@ pub fn coalesce_jump(e: el::El, vars: el_vars::Vars, x_in: Ex, j: Ex) -> Ex {
     _ => {}
   }
   b = el_types::base(x.tp);
-  record = record_ref(e, b) >= 0;
+  record = is_record(e, b);
   boxed = if struct_ref(e, b) >= 0 && starts_with(el::def(e, struct_ref(e, b)).name, "__tuple<") { struct_ref(e, b) } else { -1 };
   vec = b is TyVector || keyed_kind(b);
   // A text is tested by its own truth (`OpConvBoolFromText`), held as read.

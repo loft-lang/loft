@@ -1821,6 +1821,22 @@ impl Definition {
             .unwrap_or(0)
     }
 
+    /// The `&` parameters whose closure this twin (`<key>@rl<mask>`) releases at each write that
+    /// replaces it (`scopes::release_written`); 0 for every other definition.
+    #[must_use]
+    pub fn released_params(&self) -> u64 {
+        self.name
+            .rsplit_once("@rl")
+            .and_then(|(_, m)| m.parse::<u64>().ok())
+            .unwrap_or(0)
+    }
+
+    /// Does this function release what `&` parameter `i` holds where it writes another closure there?
+    #[must_use]
+    pub fn releases_param(&self, i: usize) -> bool {
+        i < 64 && self.released_params() & (1u64 << i) != 0
+    }
+
     /// Is this a STORE instance of a function (`<key>@st<mask>`, @PLN167 C3)?  Never a function
     /// value: it is reached only through the call or dispatch arm that names the function it
     /// copies, so a candidate walk over function values must pass it by.

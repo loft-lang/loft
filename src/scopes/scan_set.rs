@@ -2098,12 +2098,14 @@ impl Scopes<'_> {
         // releases what `v` now owns.
         let moved_joins = moved_join_holders(value, function, data);
         viewed.retain(|t| !moved_joins.contains(t));
+        self.keep_copied_arguments_buffer(v, &scanned, &moved_joins, function, data);
         for t in moved_joins {
             self.moved_join_vars.insert(t);
             if !self.moved_temps.contains(&(ov, t)) {
                 self.moved_temps.push((ov, t));
             }
         }
+        self.move_discharged_literals(v, ov, value, function);
         // @PLN239 P3 S5 (A2) — an arm that reads a projection out of a lifted call (`d = if c {
         // mk(5).x } else { fresh(6) }`) leaves `d` naming the lift's store on that path, and `d`
         // owns what the other arms hand it.  The lift MOVES into `d` — reset behind the bind,
@@ -3714,6 +3716,61 @@ impl Scopes<'_> {
         }
     }
 
+    /// `@FR-H-Move` — a record written out behind `!` or `?? return` moves into the `v` that is
+    /// bound from it (loft#3525): the buffer it was built in is reset behind the bind of `ov`.
+    /// The temporary it passed through hands its store on too, so it no longer answers for the
+    /// buffer of a call in an arm beside the literal, and that buffer is not kept for reuse.
+    fn move_discharged_literals(&mut self, v: u16, ov: u16, value: &Value, function: &Function) {
+        // @FR-O-Proxy asks free — only a `v` that owns releases what moves in.
+        if function.is_skip_free(v) || !function.tp(v).depend().is_empty() {
+            return;
+        }
+        let (buffers, temps) = discharged_literals(value, function);
+        if buffers.is_empty() {
+            return;
+        }
+        for t in buffers {
+            if t != ov && !self.moved_temps.contains(&(ov, t)) {
+                self.moved_temps.push((ov, t));
+            }
+        }
+        for t in temps {
+            self.witness_buffer.remove(&t);
+        }
+    }
+
+    /// `@FR-O-Buffer` — a default `ident(V { … })` that a moved join answers through its lift: the
+    /// lift copies what the call hands back, so `v` takes the COPY and the literal's buffer stays
+    /// the owner of its own record.  Paired with `v` ahead of the lift, it was released by nobody
+    /// once `v` was assigned more than once.
+    fn keep_copied_arguments_buffer(
+        &mut self,
+        v: u16,
+        scanned: &Value,
+        lifts: &[u16],
+        function: &Function,
+        data: &Data,
+    ) {
+        let mut copied = Vec::new();
+        scanned.walk(&mut |n| {
+            if let Value::Set(t, call) = n
+                && lifts.contains(t)
+                && function.label(*t).starts_with("__lift_")
+                && matches!(call.unspan(), Value::Call(..))
+                && let Some(av) = delivered_work_ref(call, function, data)
+                && crate::bind_lowering::first_arm(data, self.d_nr, function, *t, call)
+                    .holds_own_store()
+            {
+                copied.push(av);
+            }
+        });
+        for av in copied {
+            if self.literal_buffer.get(&av) == Some(&v) {
+                self.literal_buffer.remove(&av);
+            }
+        }
+    }
+
     /// `@FR-O-Owner` — what a bind means to the owner witness of `v`, once the literals it moves
     /// into `v` are left out of the temps that may hold the store.  Such a buffer is reset behind
     /// the bind (`pair_adopted_literal_buffers`), so the witness takes the literal's store: read as
@@ -4132,6 +4189,69 @@ pub(super) fn release_moved_subject_on_default(set: &mut Value, resets: &[u16], 
     if !crate::keys::env_set("LOFT_NO_MOVED_JOIN_DEFAULT_FREE") {
         walk(set, resets, data);
     }
+}
+
+/// `@FR-H-Move`, `@FR-O-Owner` — the buffers of the records written out in `value` that a discharge
+/// (`e!`, `e ?? return`: an "ncr" block) hands on through its temporary.  The temporary hands
+/// the store to what binds the block, and the buffer, a name of the same store, released it a
+/// second time (loft#3525).  Answers those buffers, and the temporaries.
+/// `LOFT_NO_DISCHARGED_LITERAL_MOVE=1` answers none.
+fn discharged_literals(value: &Value, function: &Function) -> (Vec<u16>, Vec<u16>) {
+    fn walk(
+        val: &Value,
+        function: &Function,
+        inside: bool,
+        out: &mut Vec<u16>,
+        temps: &mut Vec<u16>,
+    ) {
+        match val.unspan() {
+            Value::If(_, t, f) => {
+                walk(t, function, inside, out, temps);
+                walk(f, function, inside, out, temps);
+            }
+            Value::Insert(ops) => {
+                if let Some(last) = ops.last() {
+                    walk(last, function, inside, out, temps);
+                }
+            }
+            Value::Block(b) => {
+                let Some(last) = b.operators.last() else {
+                    return;
+                };
+                let &Value::Var(tail) = last.unspan() else {
+                    walk(last, function, inside, out, temps);
+                    return;
+                };
+                if b.name == "ncr" {
+                    temps.push(tail);
+                    // Each arm of a branch may bind the temporary itself.
+                    for op in &b.operators {
+                        op.walk(&mut |n| {
+                            if let Value::Set(x, held) = n
+                                && *x == tail
+                            {
+                                walk(held, function, true, out, temps);
+                            }
+                        });
+                    }
+                } else if inside
+                    && matches!(b.name, "Object" | "materialized_view_return")
+                    && function.label(tail).starts_with("__")
+                    && !function.is_argument(tail)
+                    && !function.is_skip_free(tail)
+                    && !out.contains(&tail)
+                {
+                    out.push(tail);
+                }
+            }
+            _ => {}
+        }
+    }
+    let (mut out, mut temps) = (Vec::new(), Vec::new());
+    if !crate::keys::env_set("LOFT_NO_DISCHARGED_LITERAL_MOVE") {
+        walk(value, function, false, &mut out, &mut temps);
+    }
+    (out, temps)
 }
 
 pub(super) fn moved_join_holders(value: &Value, function: &Function, data: &Data) -> Vec<u16> {

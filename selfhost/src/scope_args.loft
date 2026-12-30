@@ -608,7 +608,7 @@ pub fn lift_join_arm_tails(s: scope_scan::Scopes, b: ir::Bundle, node: ir::Node,
   // `@FR-H-Move` — a temp whose store the bind takes is reset behind it: the binding borrows none of
   // those, and releases what it took.
   if env_variable("LOFT_NO_MOVED_ARM_STORE") == null {
-    moved = scope_inline_returns::moved_join_holders(out, f);
+    moved = scope_inline_returns::moved_join_holders(b, out, f);
     deps = [for d in deps if !moved.contains(d) { d }];
   }
   depend_on_all(f, bound, deps);

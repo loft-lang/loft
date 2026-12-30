@@ -2225,32 +2225,32 @@ parse_errors.rs	unreachable_after_break	closed: selfhost/tests/said_two_wordings
 parse_errors.rs	unreachable_after_continue	closed: selfhost/tests/said_two_wordings_test.loft::test_two_wordings (the case of that name, in the words of either)
 parse_errors.rs	use_before_define	closed: selfhost/tests/said_two_wordings_test.loft::test_two_wordings_more (the case of that name, in the words of either)
 slot_v2_baseline.rs	p185_late_local_after_inner_loop	closed: selfhost/tests/said_two_wordings_test.loft::test_two_wordings (the case of that name, in the words of either)
-threading.rs	parallel_returns_correct_values_single_thread	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_row_is_answered_in_its_place
-threading.rs	parallel_returns_correct_values_multi_thread	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_row_is_answered_in_its_place
-threading.rs	par_queue_returns_results_in_input_order	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_row_is_answered_in_its_place
-threading.rs	par_queue_single_thread_matches_multi	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_row_is_answered_in_its_place
-threading.rs	parallel_worker_computes_expression	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_the_fields_beside_the_value_reach_the_worker
-threading.rs	parallel_three_field_struct_sum	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_the_fields_beside_the_value_reach_the_worker
-threading.rs	parallel_struct_with_context_factor	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_the_fields_beside_the_value_reach_the_worker
-threading.rs	parallel_conditional_context_threshold	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_the_fields_beside_the_value_reach_the_worker
-threading.rs	parallel_long_return_type	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_each_kind_of_answer
-threading.rs	parallel_boolean_return_type	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_each_kind_of_answer
-threading.rs	parallel_text_return_type	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_each_kind_of_answer
-threading.rs	par_queue_ref_adopts_and_rebases	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_each_kind_of_answer
-threading.rs	parallel_empty_vector_returns_empty	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
-threading.rs	par_discard_runs_without_panic	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
-threading.rs	par_discard_empty_input	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
-threading.rs	par_fused_empty_body_runs_through_discard	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
-threading.rs	par_queue_empty_input	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
-threading.rs	par_queue_ref_empty_input	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
-threading.rs	par_result_diagnostic_skips_compiler_generated_bindings	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
-threading.rs	parallel_stack_trace_non_empty	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_worker_knows_its_own_frames
-threading.rs	parallel_stack_trace_resolves_worker_name	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_worker_knows_its_own_frames
-threading.rs	par_fold_int_sum	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_fold_counts_each_row_once
-threading.rs	par_fold_empty_input	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_fold_counts_each_row_once
-threading.rs	par_fold_max	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_fold_counts_each_row_once
-threading.rs	par_fold_single_thread_matches_multi_thread	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_fold_counts_each_row_once
-threading.rs	par_warning_fires_for_direct_parent_write_worker	closed: doc/claude/plans/254-rust-out/cells/rules/concurrency/C-Det/a-par-worker-that-empties-the-list-it-is-given-is-refused.loft (refused, naming the worker)
+threading.rs	parallel_returns_correct_values_single_thread	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_row_is_answered_in_its_place
+threading.rs	parallel_returns_correct_values_multi_thread	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_row_is_answered_in_its_place
+threading.rs	par_queue_returns_results_in_input_order	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_row_is_answered_in_its_place
+threading.rs	par_queue_single_thread_matches_multi	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_row_is_answered_in_its_place
+threading.rs	parallel_worker_computes_expression	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_the_fields_beside_the_value_reach_the_worker
+threading.rs	parallel_three_field_struct_sum	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_the_fields_beside_the_value_reach_the_worker
+threading.rs	parallel_struct_with_context_factor	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_the_fields_beside_the_value_reach_the_worker
+threading.rs	parallel_conditional_context_threshold	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_the_fields_beside_the_value_reach_the_worker
+threading.rs	parallel_long_return_type	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_each_kind_of_answer
+threading.rs	parallel_boolean_return_type	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_each_kind_of_answer
+threading.rs	parallel_text_return_type	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_each_kind_of_answer
+threading.rs	par_queue_ref_adopts_and_rebases	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_each_kind_of_answer
+threading.rs	parallel_empty_vector_returns_empty	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
+threading.rs	par_discard_runs_without_panic	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
+threading.rs	par_discard_empty_input	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
+threading.rs	par_fused_empty_body_runs_through_discard	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
+threading.rs	par_queue_empty_input	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
+threading.rs	par_queue_ref_empty_input	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
+threading.rs	par_result_diagnostic_skips_compiler_generated_bindings	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_no_row_and_no_reader
+threading.rs	parallel_stack_trace_non_empty	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_worker_knows_its_own_frames
+threading.rs	parallel_stack_trace_resolves_worker_name	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_worker_knows_its_own_frames
+threading.rs	par_fold_int_sum	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_fold_counts_each_row_once
+threading.rs	par_fold_empty_input	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_fold_counts_each_row_once
+threading.rs	par_fold_max	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_fold_counts_each_row_once
+threading.rs	par_fold_single_thread_matches_multi_thread	closed: loft-suite rules/concurrency/C-Det/a-par-loop-answers-the-same-for-any-number-of-workers.loft::test_a_fold_counts_each_row_once
+threading.rs	par_warning_fires_for_direct_parent_write_worker	closed: loft-suite rules/concurrency/C-Det/a-par-worker-that-empties-the-list-it-is-given-is-refused.loft (refused, naming the worker)
 threading.rs	par_result_random_access_emits_materialise_error	leaves: The test asks something only if a program may call `parallel_for`, the function a `par` loop is written to inside the compiler; a program may not, and both halves refuse the call
 threading.rs	par_result_unused_emits_unused_error	leaves: The test asks something only if a program may call `parallel_for`, the function a `par` loop is written to inside the compiler; a program may not, and both halves refuse the call
 threading.rs	par_queue_does_not_grow_parent_stores	closed: loft-suite/rules/concurrency/C-Adopt/3048-a-par-loop-answers-more-rows-than-there-are-stores.loft (a store kept for a loop would end the table)

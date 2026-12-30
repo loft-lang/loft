@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// loft#3452 — what `deliver` (@F103) hands over: a record, a list of each kind, a field, what a `&`
+// @FR-B-Ref-Uniform, loft#3452 — what `deliver` (@F103) hands over: a record, a list of each kind, a field, what a `&`
 // parameter names, what a test showed to be there, and the value of a generic function.
 // An element past the end is null, which the host is told; the program ended inside the runtime there.
-// CHANNEL: the printed lines.
 // @falsified-at: ba163d5d2 — the two lines through a `&` parameter said `type=#65535 error=type 65535 not
 //   in descriptor`; loft in loft (259ada3a6) refused every list.
+//   CHANNEL: the printed lines.
 //   HOLDS: the lines that go through no `&` parameter read the same on both trees of the Rust.
 
 struct K { n: integer }

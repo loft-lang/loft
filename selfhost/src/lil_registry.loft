@@ -20,15 +20,27 @@ use lil_verify_self;
 use lil_self_update;
 use lil_host;
 use lil_install;
-use loft_version;
+use lil_release;
+use lil_version;
 
 
 pub fn loft_exe_identity() -> text {
   pdir = program_directory();
-  exe = if pdir != "" && exists("{pdir}/loft") { "{pdir}/loft" } else { "" };
+  ver = lil_version::effective_version();
+  if pdir != "" && is_file("{pdir}/../BUILD-INFO") {
+    bi = file("{pdir}/../BUILD-INFO").content() ?? "";
+    return lil_release::u64_from_hex(lil_c_driver::fnv_hex(["bundle", ver, lil_host::host_triple(), bi]));
+  }
+  exe = if pdir != "" && exists("{pdir}/loft.exe") {
+    "{pdir}/loft.exe"
+  } else if pdir != "" && exists("{pdir}/loft") {
+    "{pdir}/loft"
+  } else {
+    ""
+  };
   sz = if exe != "" { "{len(read_bytes(exe) ?? [])}" } else { "0" };
   mt = if exe != "" { "{mtime(exe)}" } else { "0" };
-  lil_c_driver::fnv_hex([loft_version::LOFT_VERSION, lil_host::host_triple(), sz, mt])
+  lil_release::u64_from_hex(lil_c_driver::fnv_hex([ver, lil_host::host_triple(), sz, mt]))
 }
 
 // `loft build-native [--identity | path]`
