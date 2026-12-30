@@ -64,8 +64,7 @@ the current base first, since some may be right by then, and take the groups in 
 group by itself as soon as it passes: a small offer is joined the same evening.
 
 - **Joined, and out of this list**: the refusal of "a vector `return` before the body's end", the absent list of a
-  lambda in a generic, and the module lists of nine slow tests.  `places_test` and `base_names_test` take 184 and 194 of their 300 s: they are next for the time.
-- **`B-Scope/a-read-in-its-own-binding-names-its-ways-out-refused`** ends with another text than the Rust.
+  lambda in a generic, the message of a name read in its own binding, and the module lists of nine slow tests.  `places_test` and `base_names_test` take 184 and 194 of their 300 s: they are next for the time.
 - **The corpus does not end, and the ordinary programs are not the reason.**  In the last run one part of four came to
   its end: 1153 of 1159 programs right, at 50 to 60 programs a minute.  Another part reached 44 of 1123, since the long
   tests of `selfhost/tests/` stand first and took its whole time.  The order of the run is changed by another hand;
