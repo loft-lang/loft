@@ -56,9 +56,11 @@ unit, whatever the switch says.
   and `--against <table>` what moved since another build.  The builds of the check tools made on
   GitHub keep their tables in the `tools` pre-release (`scripts/unit_times.py github:lil_vm`).
 - **What one build cost:** `LOFT_BUILD_TIMES=1` prints, when a split or per-file build ends, a
-  line per phase: the library front ends, the program's front end, the headers it writes,
-  the C compiles and the link.  Each gives the phase's wall time, how many processes it ran and how many at once, the
-  sum of their wall times (its ratio to the phase's is what running them side by side gained),
+  line per phase: the library front ends, the program's parse, the facts its headers carry, its
+  scope pass, its lints, its headers, its bytecode, the writing of its C, the C compiles and the
+  link.  Each part of the program begins where the one before it ended, so the lines together
+  are the total.  Each gives the phase's wall time, how many processes it ran and how many at
+  once, the sum of their wall times (its ratio to the phase's is what running them side by side gained),
   their processor time, the largest peak resident size and the slowest process, and what was
   reused (objects from the cache, headers of files that did not change).  A last line gives
   the whole build's wall time and the loft process's own processor time and peak.  On a first
@@ -207,7 +209,8 @@ names agree with every other unit's.
   written to `rerun.sh` in its job directory (`.loft/per-file/<program>/jobs/<n>/`), kept with
   the job's root after the build: `sh rerun.sh` runs that one job again, alone.  The build hands its
   library processes `LOFT_UNIT_USE=<id>=<label>=<file>` (the root's `use <id>;` is that file,
-  labelled as the program labels it), `LOFT_SOURCE_ROOTS` ([REPRODUCIBLE_OUTPUT.md](REPRODUCIBLE_OUTPUT.md)),
+  labelled as the program labels it), `LOFT_SOURCE_ROOTS` ([REPRODUCIBLE_OUTPUT.md](REPRODUCIBLE_OUTPUT.md);
+  its first line also says whose author the job's warnings speak to, `per_file::addressed_entry`),
   and the header directories (`LOFT_HEADERS`, `LOFT_WRITE_HEADERS`).  `LOFT_C_LINK_SEED=<file>`
   hands a link build the `extern const` lines and dispatcher prototypes of the units it links,
   when a build is driven by hand.  A header another `loft` binary wrote (its `@build` line) is

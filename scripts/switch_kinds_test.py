@@ -137,9 +137,9 @@ class Kinds(unittest.TestCase):
 class Loft:
     """A corpus of one program whose output follows the switches."""
 
-    def __init__(self, answer, header="", known=()):
+    def __init__(self, answer, header="", known=None):
         self.answer, self.files, self.text, self.tmp = answer, ["a.loft"], {"a.loft": header}, "/tmp/"
-        self.known = known
+        self.known = known or {}
         self.normal = self.side()
 
     def run(self, _file, off=(), armed=False):
@@ -151,7 +151,7 @@ class Loft:
     same = ab.Corpus.same
 
 
-def said(answer, *group, header="", known=()):
+def said(answer, *group, header="", known=None):
     return [(word, s) for word, _, s, _ in ab.compare(Loft(answer, header, known), group)]
 
 
@@ -178,9 +178,13 @@ class Compare(unittest.TestCase):
         self.assertEqual(said(first, "LOFT_NO_A"), [("NOISE", "LOFT_NO_A")])
 
     def test_a_listed_text_is_no_defect(self):
-        self.assertEqual(said(lambda off, _: str(len(off)), "LOFT_NO_A", known={("LOFT_NO_A", "a.loft")}),
+        self.assertEqual(said(lambda off, _: str(len(off)), "LOFT_NO_A", known={("LOFT_NO_A", "a.loft"): "@FR-X-Y: 1 is right"}),
                          [("OBSERVED", "LOFT_NO_A")])
-        self.assertEqual(said(lambda off, _: str(len(off)), "LOFT_NO_A", known={("LOFT_NO_B", "a.loft")}),
+        self.assertEqual(said(lambda off, _: str(len(off)), "LOFT_NO_A", known={("LOFT_NO_B", "a.loft"): "@FR-X-Y: 1 is right"}),
+                         [("DEFECT", "LOFT_NO_A")])
+
+    def test_a_known_wrong_answer_stays_a_defect(self):
+        self.assertEqual(said(lambda off, _: str(len(off)), "LOFT_NO_A", known={("LOFT_NO_A", "a.loft"): "loft#1: 0 is wrong"}),
                          [("DEFECT", "LOFT_NO_A")])
 
     def test_nothing_moves(self):

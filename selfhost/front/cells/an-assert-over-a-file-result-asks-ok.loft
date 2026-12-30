@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Gate E cell: `assert(delete(p).ok(), …)`: the result of a file operation is asked with `ok()`.
+// @FR-E-Assert: `assert(c, m)` continues when its condition holds.
+// @FR-E-Truthy: a value without a `?` stands for no test, a `FileResult` neither.
+// Prints:
+
+fn main() {
+  p = "zz_probe_assert_enum.txt";
+  f = file(p); _ = f.write("x");
+  assert(delete(p).ok(), "cleanup");
+}

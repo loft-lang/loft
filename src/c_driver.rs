@@ -1311,7 +1311,7 @@ fn split_build(
         .cloned()
         .collect();
     let cache = cache.filter(|dir| cache_dir_ready(dir));
-    crate::build_times::since_mark("program front end", "this process");
+    crate::build_times::since_mark("C written", "this process");
     let front = loft::timeout::file_samples();
     let units: Vec<&str> = text
         .split(loft::c::SPLIT_UNIT)

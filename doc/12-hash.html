@@ -50,7 +50,7 @@
 }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
 <h2 id="basic-lookup">Basic Lookup</h2>
-<p>Fill a hash the same way you fill a vector. Look up by key with square brackets. A found record is truthy; a missing key returns null.</p>
+<p>Fill a hash the same way you fill a vector. Look up by key with square brackets. A lookup asks whether the record is there: <code>if d.h["one"]</code>; a missing key returns null.</p>
 <pre><code>  d = <span class="en">Data</span> { };
   d.h =[ {name: <span class="st">"one"</span> }, {name: <span class="st">"two"</span> }];
   d.h +=[ {name: <span class="st">"three"</span> }, {name: <span class="st">"four"</span> }];
@@ -145,7 +145,7 @@ fn fill(c: Counting) {
 fn main() {
   // ## Basic Lookup
   // Fill a hash the same way you fill a vector. Look up by key with square brackets.
-  // A found record is truthy; a missing key returns null.
+  // A lookup asks whether the record is there: `if d.h["one"]`; a missing key returns null.
   d = Data { };
   d.h =[ {name: "one" }, {name: "two" }];
   d.h +=[ {name: "three" }, {name: "four" }];

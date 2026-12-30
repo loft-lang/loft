@@ -700,7 +700,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
   }
   vars.coalesce_is_bind = is_bind_coalesce || (e.first_pass && vars.bind_rhs && (coalesce_ends(e, vars.expect_node, l) || coalesce_ends(e, vars.copy_into, l)));
   vars.coalesce_past = el::past_node(e, r);
-  cw = el_ex_null::coalesce_with(e, vars, x, d);
+  cw = el_ex_null::coalesce_with(e, vars, x, d, el_ex_null::node_start(e, r));
   if warned_diag >= 0 && warned_diag < len(e.diags.entries) {
     ncc_v = match el_ir::unspan(cw.code) {
       NdBlock { block } => if len(block) > 0 && block[0].name == "ncc" && len(block[0].operators) > 0 {

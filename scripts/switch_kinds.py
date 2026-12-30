@@ -179,8 +179,8 @@ class Tree:
 
 
 def texts():
-    """{(switch, program's file name)} of the differences a rule was read for."""
-    out = set()
+    """{(switch, program's file name): the rule, or the issue} of the differences that were read."""
+    out = {}
     if not os.path.exists(TEXTS):
         return out
     with open(TEXTS, encoding="utf-8") as fh:
@@ -188,9 +188,9 @@ def texts():
             if line.startswith("#") or not line.strip():
                 continue
             cols = line.rstrip("\n").split("\t")
-            if len(cols) != 5 or not all(cols) or not cols[4].startswith("@FR-"):
-                fail(f"{os.path.relpath(TEXTS, HERE)}:{n}: want switch, program, both texts and the rule (`@FR-…`), by tabs")
-            out.add((cols[0], cols[1]))
+            if len(cols) != 5 or not all(cols) or not re.match(r"@FR-|loft#\d", cols[4]):
+                fail(f"{os.path.relpath(TEXTS, HERE)}:{n}: want switch, program, both texts and the rule (`@FR-…`) or the issue (`loft#…`), by tabs")
+            out[cols[0], cols[1]] = cols[4]
     return out
 
 

@@ -21,11 +21,19 @@ language suite now; merge `tuxedo-merger` before you go on.  What you finish nex
 
 | Order | Work | Done when |
 |---|---|---|
+| **0, first** | **Three of your tests are red on macOS on `main`** (the job "Test (macos-latest) [heavy]" of its newest CI run). `no_compiler_test`: `/bin/false` is not there on a Mac (it is `/usr/bin/false`), and the message ends in "install the Xcode command-line tools (`xcode-select --install`)". `lang_server_test::test_an_overview_is_offered_and_opened`: a count comes with spaces before or after it from the Mac's `wc` or `uniq`, `"127        1"`. `https_test`: more than 120 s in `test_a_paged_load_says_what_it_does_not_trust` | each asks the same on Linux and macOS, none skips there, and `https_test` takes under 30 s here without losing a case; no limit is raised |
+| **0b, with it** | **Six of your tests are red on Windows on `main`** (the job "Test (windows-latest) [heavy]" of the same run). `git_test`: the working tree and "not a git repository" print Windows paths and line ends. `introspect_test::test_the_names_a_source_can_see`: `D:\a\…` with `\` and `/` mixed. `no_compiler_test`: `cl.exe` is found where the test expects no compiler, and it is given what `cc` would take. `pipes_test::test_a_full_disk_is_a_failure`: there is no `/dev/full`. `store_trace_test`: `NAME=C:/…` is read as a path. `processes_test`: more than 120 s | each asks the same there; what Windows does not have is named in the test and left out there only. A place where loft itself is wrong is an issue, not a changed test |
 | **1, the main work (owner)** | **The Rust tests that have no loft test yet**: the rows of [test-ledger-tests.tsv](../plans/254-rust-out/test-ledger-tests.tsv) whose status is `open`.  First class `wrapper` (they run a `.loft` file that is there), then `language`, those with a candidate in the column `first` before the rest.  Per test: read what it asserts; name the cell or `.loft` test that asserts all of it, or write that cell; run it on both backends and through both halves of loft in loft; then its row in `test-ledger-closed.tsv` | no row of class `wrapper` or `language` is `open` |
 | 2 | Class `output`, the tests of the emitted C and of dumps: which can be asked of loft in loft's own output today, through `cgen` and `lil_middle`; the others name what they wait for | each row is closed or names what it waits for |
 | 3 | The 29 rows of `src-ledger-judged.tsv` marked `made`, Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |
 | 4 | Issue #3593: the refusal of a sandboxed call names `fn:t_4Held_go`, a selector that does nothing for a method or a `drop` hook | the selector in the message works when it is followed, in both halves |
 | waits | Class `host`: it moves with the tool it tests, when there is one `loft` program | |
+
+**Every batch of programs closes its rows in the same commit.**  Your groups `calls_loads`, `calls_depths`,
+`calls_values`, `calls_leaks` and `calls_warned` hold 67 programs of the Rust tests, and the ledger still counts those
+tests as `open`: close their rows first, each with the file and case that asserts all of it.  Where a program holds
+only a part of its test, the row stays open and says which part is missing.  The count of open rows is how the owner
+sees this work.
 
 Offer the ledger often, about every fifty rows, with the count of open rows per class before and after in the commit
 text.  A program that answers wrong in loft in loft on the way: write it down for `tuxedo-porter` in the commit text

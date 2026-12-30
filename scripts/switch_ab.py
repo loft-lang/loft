@@ -176,7 +176,10 @@ def verdict(corpus, file, switch, on, off):
         return "CAUGHT", None
     if corpus.same(on, corpus.run(file, (switch,))):
         return "NOISE", "    once, and not when asked again\n" + moved_lines(corpus, on, off)
-    if names(corpus.text[file], "observes", switch) or (switch, os.path.basename(file)) in corpus.known:
+    line = corpus.known.get((switch, os.path.basename(file)), "")
+    if line.startswith("loft#"):
+        return "DEFECT", f"    known, {line}\n" + moved_lines(corpus, on, off)
+    if line or names(corpus.text[file], "observes", switch):
         return "OBSERVED", None
     return "DEFECT", moved_lines(corpus, on, off)
 

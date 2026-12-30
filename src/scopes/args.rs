@@ -444,11 +444,75 @@ fn element_of(row: i32, data: &Data) -> Option<Type> {
 /// What holds the element a `!` (`ncr`) or a `?` (`ncc`) reads: the bind its block starts with.
 /// A `?? d` whose default runs a call is no such read, as that call has a turn of its own.
 fn held_element<'a>(b: &'a crate::data::Block, data: &Data) -> Option<&'a Value> {
-    let Some(Value::Set(_, held)) = b.operators.first().map(Value::unspan) else {
+    let at = held_bind_at(b)?;
+    let Value::Set(_, held) = b.operators[at].unspan() else {
         return None;
     };
-    (b.name == "ncr" || b.name == "ncc" && !b.operators[1..].iter().any(|op| runs_a_call(op, data)))
-        .then_some(held)
+    (b.name == "ncr"
+        || b.name == "ncc" && !b.operators[at + 1..].iter().any(|op| runs_a_call(op, data)))
+    .then_some(held)
+}
+
+/// Where in `b` the bind of the element stands: behind the null starts of the names its path uses.
+fn held_bind_at(b: &crate::data::Block) -> Option<usize> {
+    let at = b
+        .operators
+        .iter()
+        .position(|op| !matches!(op.unspan(), Value::Set(_, v) if matches!(**v, Value::Null)))?;
+    matches!(b.operators[at].unspan(), Value::Set(..)).then_some(at)
+}
+
+/// `@FR-E-Left` — the receiver a place's path starts at, when it runs a call or chooses a value
+/// (`mk(c)[i]`, `[f(), 2][i]`, `(if a { v } else { w })[i]`): the type of the name that holds it, so
+/// that it runs before the indices and before the value.  `None` for a variable, and for a value
+/// whose address does not stand while a list is moved, as the place a `-> &T` call answers.
+fn receiver_type(v: &Value, function: &Function, data: &Data) -> Option<Type> {
+    if !(runs_a_call(v, data) || matches!(v.unspan(), Value::If(..)))
+        || !receiver_stands(v, function, data)
+    {
+        return None;
+    }
+    built_value_type(v, data)
+}
+
+/// Does the address `v` answers stand while the lists of the program are changed?  It does in a
+/// buffer of this frame, and in a field of a record that lies in no list.
+fn receiver_stands(v: &Value, function: &Function, data: &Data) -> bool {
+    // Every variable it views is a buffer the compiler made in this frame.
+    let in_buffers = |tp: &Type| {
+        let mut own = Vec::new();
+        for d in tp.depend() {
+            owners(d, function, &mut own);
+        }
+        !own.is_empty()
+            && own
+                .iter()
+                .all(|&o| function.is_compiler_generated(o) && !function.is_argument(o))
+    };
+    match v.unspan() {
+        // @FR-O-Proxy asks copy: a name that views nothing keeps its address; no free is decided here.
+        Value::Var(x) => function.tp(*x).depend().is_empty(),
+        Value::Call(d, args) if crate::use_analysis::names_a_place(data, *d) => {
+            !lies_in_a_list(v, data)
+                && args
+                    .first()
+                    .is_some_and(|a| receiver_stands(a, function, data))
+        }
+        Value::Block(b) => {
+            in_buffers(&b.result)
+                || b.name != "inline_container"
+                    && b.operators
+                        .last()
+                        .is_some_and(|l| receiver_stands(l, function, data))
+        }
+        Value::Insert(ops) => ops
+            .last()
+            .is_some_and(|l| receiver_stands(l, function, data)),
+        Value::If(_, t, e) => {
+            receiver_stands(t, function, data) && receiver_stands(e, function, data)
+        }
+        _ => false,
+    }
 }
 
 fn runs_a_call(v: &Value, data: &Data) -> bool {
@@ -624,7 +688,7 @@ pub(super) fn list_move(
             if let Value::Call(d, args) = n {
                 if data.loft_defined(*d) && args.iter().any(|a| call_arg_at(a, data).is_some()) {
                     let appends = callee_appends_only(data, *d, seen);
-                    let writes = appends && writes_a_place_it_is_handed(*d, args, data);
+                    let writes = appends && moves_an_argument(*d, args, data);
                     if !appends {
                         does = ListMove::Other;
                     } else if writes {
@@ -733,32 +797,25 @@ fn callee_move(
     if does != ListMove::Renews && !callee_appends_only(data, d, seen) {
         does = ListMove::Other;
     }
-    stands &= !args.iter().enumerate().any(|(i, a)| {
+    stands &= !moves_an_argument(d, args, data);
+    (does, stands)
+}
+
+/// Does a call of `d` move a list below one of `args` through a name of its own
+/// ([`moves_through_a_name`])?  A callee that writes a scalar or a text of the record moves none.
+fn moves_an_argument(d: u32, args: &[Value], data: &Data) -> bool {
+    args.iter().enumerate().any(|(i, a)| {
         u16::try_from(i).is_ok_and(|i| {
             call_arg_at(a, data).is_some()
                 && moves_through_a_name(data, d, i, None, &mut crate::fxhash::FxHashSet::default())
         })
-    });
-    (does, stands)
-}
-
-/// Does a call of `d` write through one of `args` that names a place?
-fn writes_a_place_it_is_handed(d: u32, args: &[Value], data: &Data) -> bool {
-    let written = crate::use_analysis::callee_written_params(
-        data,
-        d,
-        &mut std::collections::HashMap::default(),
-        &mut Vec::new(),
-    );
-    args.iter().enumerate().any(|(i, a)| {
-        u16::try_from(i).is_ok_and(|i| written.contains(&i)) && call_arg_at(a, data).is_some()
     })
 }
 
 /// Evaluate the indices of `place` into temps `temp` makes, their binds pushed on `before` in
-/// source order: each one that runs a call and, with `every`, each one that is no literal.  The
-/// arguments of a `-> &T` call address the place it answers (`@FR-B-RefType-Return`), so they
-/// count as indices.
+/// source order: each one that runs a call and, with `every`, each one that is no literal, and
+/// before them the receiver the path starts at ([`receiver_type`]).  The arguments of a `-> &T` call
+/// address the place it answers (`@FR-B-RefType-Return`), so they count as indices.
 pub(super) fn lift_indices(
     place: &mut Value,
     before: &mut Vec<Value>,
@@ -767,12 +824,26 @@ pub(super) fn lift_indices(
     every: bool,
     temp: &mut dyn FnMut(&mut Function, &Type) -> u16,
 ) {
+    if let Some(tp) = receiver_type(place, function, data) {
+        let held = temp(function, &tp);
+        // The buffer the value stands in is released by its own owner.
+        function.set_skip_free(held);
+        before.push(v_set(held, std::mem::replace(place, Value::Var(held))));
+        return;
+    }
     let target = place.unspan_mut();
     if let Value::Block(b) = target {
         if held_element(b, data).is_some()
-            && let Some(Value::Set(_, held)) = b.operators.first_mut().map(Value::unspan_mut)
+            && let Some(at) = held_bind_at(b)
         {
-            lift_indices(held, before, function, data, every, temp);
+            let starts = before.len();
+            if let Value::Set(_, held) = b.operators[at].unspan_mut() {
+                lift_indices(held, before, function, data, every, temp);
+            }
+            if before.len() > starts {
+                // A name that starts at null inside starts before what now runs ahead.
+                before.splice(starts..starts, b.operators.drain(..at));
+            }
         }
         return;
     }

@@ -2592,7 +2592,7 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
 
 // port: built_value_type — the type of a heap value an operand builds where it stands: a call's
 // answer, a literal or a block's last value, or a choice of them.  Null for a variable or a path.
-fn built_value_type(b: ir::Bundle, operand: ir::Node) -> ir::TypeT? {
+pub fn built_value_type(b: ir::Bundle, operand: ir::Node) -> ir::TypeT? {
   match scope_fn::unspan(operand) {
     NdBlock { block } => {
       t = block[0]!.result[0] ?? ir::TyVoid;

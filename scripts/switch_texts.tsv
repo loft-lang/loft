@@ -3,6 +3,9 @@
 # Columns: switch, program, what it says with the optimisation, without it, the rule that decides.
 # A program written from what it printed cannot show that the print was wrong, so a line is added
 # after the rule was read, never from the two texts alone.
+# Where the optimisation answers wrong and an issue has it, the last column is `loft#<nr>: <what is wrong>`:
+# that stays a DEFECT, with the issue beside it, until the cure drops the line.
+LOFT_NO_FORMAT_APPEND	a-break-ends-the-loop-walking-the-cursor.loft	" 5:a 4:a 3:" where the third value leaves by `break`	" 5:a 4:a 3"	loft#3604: neither is right; the assignment that is left does not happen, " 5:a 4:a"
 LOFT_NO_HASH_INLINE	a-copied-text-that-is-not-utf8-reads-as-absent.loft	store_verify{inline}.name: text record 51	store_verify{#23}.name: text record 219	@FR-Col-Inline: a message names where the entry lies
 LOFT_NO_HASH_INLINE	a-hash-that-lost-most-of-its-rows-shrinks-at-the-next-add.loft	ok	the room of the lost rows comes back: 161640	@FR-Col-Inline: the cell measures the room of an inline table
 LOFT_NO_HASH_INLINE	an-enum-byte-that-names-no-variant-is-refused.loft	store_verify{inline}.c: … at record 3	store_verify{#23}.c: … at record 23	@FR-Col-Inline: a message names where the entry lies
@@ -15,5 +18,5 @@ LOFT_NO_PARK	947-feature-worked-examples.loft	under 100 free blocks	1617 free bl
 LOFT_NO_PARK	store_iter_scratch.loft	free-blocks 6	free-blocks 55	@FR-R-Switch: a store census
 LOFT_NO_TEXT_APPEND	06-structs.loft	lost-write at `b = a`	lost-write at `b.name += …`	@FR-B-Copy: the same warning, on the line before
 LOFT_NO_TEXT_APPEND	a-callee-that-may-answer-an-argument-or-make-a-record-copies-the-argument-itself.loft	lost-write on `x.tag += "!"`	silent	@FR-B-Copy: `x` is a copy and its `tag` is never read, so the warning is right
-LOFT_NO_TEXT_APPEND	a-value-struct-element-or-field-is-a-place-a-link-names.loft	lost-write on `q = &s.h; q.t += "?"`	silent	@FR-B-Ref-Alias: the write lands, so the warning is wrong (loft#3446)
+LOFT_NO_TEXT_APPEND	a-value-struct-element-or-field-is-a-place-a-link-names.loft	lost-write on `q = &s.h; q.t += "?"`	silent	loft#3446: the write lands (@FR-B-Ref-Alias), so the warning is wrong
 LOFT_NO_WALK_FIXUP	a-walk-follows-a-removal-through-a-function-value-that-may-hold-any-function.loft	silent	view-copied: `e` was copied out of `v`	@FR-I-Position: with the fix-up the walk needs no copy

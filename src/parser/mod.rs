@@ -656,6 +656,9 @@ pub struct Parser {
     /// @PLN187 — the locals declared with a PLAIN type annotation: an abstract value is not
     /// one of those.
     pub(crate) plain_declared: std::collections::HashSet<(u32, u16)>,
+    /// `@FR-N-List` — the lists of only `null` the first pass gave a local while no element type
+    /// was known: the function and the place of the closing `]`.
+    pub(crate) null_lists: std::collections::HashSet<(u32, (u32, u32))>,
     /// `@FR-F-Ret` (loft#2179) — the parameters an early `return` has merged into the return's
     /// deps, by `(function, first_pass)`.  A mid-body `return` site sees only its own value, so
     /// it cannot tell a parameter another `return` borrows from a stale one; this is how it
@@ -1150,6 +1153,8 @@ pub struct Parser {
     /// constraint and the versions the cache holds, so "library not found" can say which
     /// declaration was unmet instead of implying nothing is there.
     cache_unmet: std::collections::HashMap<String, String>,
+    /// The packages found and refused by their own manifest (`refuse_package`).
+    refused_packages: HashSet<String>,
     /// The `use` ids an auto-install asked the registry for and was refused — the index it
     /// decided on was fetched in that call — so the "not found" message says the registry
     /// has nothing in range rather than that it could not be asked.
@@ -2803,6 +2808,7 @@ pub(super) mod store_text;
 mod suggest;
 mod sweep_check;
 mod text_return;
+mod truth;
 mod tuple_return;
 mod type_intrinsics;
 mod variant_answers;
@@ -2989,6 +2995,7 @@ impl Parser {
             operand_fact: crate::data::AliasFact::Plain,
             abstract_vars: std::collections::HashMap::new(),
             plain_declared: std::collections::HashSet::new(),
+            null_lists: std::collections::HashSet::new(),
             mid_return_param_deps: std::collections::HashSet::new(),
             mid_return_justified: std::collections::HashSet::new(),
             mid_return_prune_pending: std::collections::HashSet::new(),
@@ -3240,6 +3247,7 @@ impl Parser {
             main_file: None,
             own_lines: 0,
             cache_unmet: std::collections::HashMap::new(),
+            refused_packages: HashSet::new(),
             #[cfg(feature = "registry")]
             registry_refused: std::collections::HashSet::new(),
             auto_use_trigger_map: None,
@@ -4193,8 +4201,9 @@ impl Parser {
                     // speak alone.
                     let level_before = self.lexer.diagnostics().level();
                     let f = self.lib_path(&id);
-                    let refused = self.lexer.diagnostics().level() == Level::Fatal
-                        && level_before != Level::Fatal;
+                    let refused = self.refused_packages.contains(&id)
+                        || (self.lexer.diagnostics().level() == Level::Fatal
+                            && level_before != Level::Fatal);
                     let f_exists = file_exists(&f) || { self.lexer.page_file(&f).is_some() };
                     if f_exists && self.is_main_file(&f) {
                         // A `use` cycle through the program: its file is loaded already, as the

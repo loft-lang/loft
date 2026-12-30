@@ -22,6 +22,7 @@ use el_rebind;
 use el_types;
 use el_schema;
 use el_convert;
+use el_truth;
 use frame;
 use el_length;
 use el_par;
@@ -879,6 +880,14 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     l = l[..-1] + [esnode];
   }
   converted = false;
+  if context == "return from block" && len(l) > 0 {
+    flag = el_truth::answered_flag(e, vars, l[-1]!, t, result, el_ex_null::node_start(e, stmts[-1] ?? n));
+    if flag != null {
+      l = l[..-1] + [flag!];
+      t = result;
+      converted = true;
+    }
+  }
   // A function body's tail is a store into its result (`convert_store`): converted to it, and
   // the body typed as the result even where the two are equal (a `u8` tail of `-> integer`).
   if context == "return from block" && len(l) > 0 && el_convert::plain_scalar(el_types::base(result)) && (el_convert::plain_scalar(el_types::base(t)) || el_convert::asks_flag(t, result) || (el_types::base(result) is TyBoolean && el_convert::plain_enum(el_types::base(t)))) {
@@ -1010,7 +1019,7 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
       vec_empty_ok = el_types::base(result) is TyVector && el_ex_literal::syntax_tail_empty(e, n);
       nullable_slot_join = (is_nullable_wrapper(e, result) != is_nullable_wrapper(e, t)) && struct_ref(e, el_types::base(if is_nullable_wrapper(e, result) { t } else { result })) == el_ex_into::nullable_payload(e, el_types::struct_enum_def(if is_nullable_wrapper(e, result) { result } else { t }));
       if !(t is TyNull || t is TyNever || el_types::is_unknown(t) || el_ex_if::ends_in_halt(e, l[-1]!) || el_ex_match::sibling_variants(e, t, result) || num_widen || (el_types::base(t) is TyRefVar) || (el_types::base(result) is TyRefVar) || stmt_arm || tuple_join_ok || vec_empty_ok || nullable_slot_join) {
-        ca = el_convert::convert_admitting(e, vars, l[-1]!, t, result);
+        ca = el_truth::convert_joined(e, vars, l[-1]!, t, result, "this arm", el_truth::tail_start(e, n));
         if ca != null {
           l = l[..-1] + [ca!];
           res_base = el_types::with_deps(el_types::base(result), el_types::deps(t));

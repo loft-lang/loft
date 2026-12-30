@@ -380,7 +380,7 @@ fn test_arithmetic_safety_answers_null_for_integers_and_infinity_for_floats() {
   assert((1 / iz947 ?? -9) == -9, "and `??` reaches it, got {1 / iz947 ?? -9}");
   assert(!(7 % iz947), "the same for a remainder by zero");
   big947 = 9000000000000000000;
-  assert(!(big947 + big947), "an integer overflow is null");
+  assert((big947 + big947) == null, "an integer overflow is null");
   assert((big947 + big947 ?? -9) == -9, "and `??` reaches that too");
 
   // Floats: the guard is written the same way and does not fire.  What comes out
