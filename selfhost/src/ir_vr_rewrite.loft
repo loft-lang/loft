@@ -197,7 +197,7 @@ fn dropped(n: ir::Node, ops: ir_vr_shape::Ops, p: ir_vr_plan::Plan) -> boolean {
       }
       if c is NdCall && len(a) > 0 {
         bv = match scope_fn::unspan(a[0]!) { NdVar { n: x } => x, _ => -1 };
-        return bv >= 0 && scope_fn::has(p.buffers, bv) && ir_vr_shape::is_buffer_guard(u, bv, ops);
+        return bv >= 0 && carried(p, bv) && ir_vr_shape::is_buffer_guard(u, bv, ops);
       }
       false
     },
@@ -317,8 +317,9 @@ fn statements(b: ir::Bundle, r: Rw, list: vector<ir::Node>) -> vector<ir::Node> 
   for o in list {
     u = scope_fn::unspan(o);
     if dropped(o, ops, r.plan) {
-      a = ir_vr_shape::args(u);
-      if (ir_vr_shape::call_of(u, ops.free_ref) || ir_vr_shape::call_of(u, ops.free_if_distinct)) && len(a) > 0 && scope_fn::is_var(a[0]!) {
+      release = match u { NdIf { cond: _, t, f: _ } => scope_fn::unspan(t), _ => u };
+      a = ir_vr_shape::args(release);
+      if (ir_vr_shape::call_of(release, ops.free_ref) || ir_vr_shape::call_of(release, ops.free_if_distinct)) && len(a) > 0 && scope_fn::is_var(a[0]!) {
         t = pair_get(r.lends, ir_vr_shape::var_of(a[0]!));
         if t >= 0 {
           out += [call(ops.free_ref, [var(t)])];
@@ -650,12 +651,31 @@ fn ex_stmts(b: ir::Bundle, e: Ex, list: vector<ir::Node>, tail: boolean) -> vect
   out
 }
 
+// Is `n` a name the function answers by: its buffer, a delivery local or a forward's?
+fn ex_answer(e: Ex, n: ir::Node) -> boolean {
+  wv = match scope_fn::unspan(n) { NdVar { n: x } => x, _ => -1 };
+  wv >= 0 && (wv == e.c.buf || scope_fn::has(e.c.delivered, wv) || scope_fn::has(e.c.forwards, wv))
+}
+
 // `Exits::walk`: a statement — its `return`s, the sets of delivery locals and the frees they
 // witness.  A literal built into a local buffer that ends in its own `return` is an exit where it
 // stands, and a delivery local's plain free goes, the local being a tuple (loft#2490).
 fn ex_walk(b: ir::Bundle, e: Ex, n: ir::Node) -> ir::Node {
   ops = e.w.ops;
   u = scope_fn::unspan(n);
+  // "Unless it is what the return hands up": a tuple is no store, so the free it guards stands
+  // alone.
+  match u {
+    NdIf { cond, t, f } => {
+      c = scope_fn::unspan(cond);
+      a = ir_vr_shape::args(c);
+      th = scope_fn::unspan(t);
+      if ir_vr_shape::call_of(c, ops.distinct_store) && len(a) == 2 && ex_answer(e, a[1]!) && (ir_vr_shape::call_of(th, ops.free_ref) || ir_vr_shape::call_of(th, ops.free_if_distinct)) && scope_fn::is_null(f) {
+        return ex_walk(b, e, t);
+      }
+    },
+    _ => {}
+  }
   if ir_vr_shape::mv_returns(u) {
     r = ir_vr_shape::mv_parts(u, ops);
     if r >= 0 {
@@ -678,8 +698,7 @@ fn ex_walk(b: ir::Bundle, e: Ex, n: ir::Node) -> ir::Node {
     },
     NdCall { def_nr, args: a } => {
       if def_nr == ops.free_if_distinct && len(a) == 2 {
-        wv = match scope_fn::unspan(a[1]!) { NdVar { n: x } => x, _ => -1 };
-        if wv >= 0 && (wv == e.c.buf || scope_fn::has(e.c.delivered, wv) || scope_fn::has(e.c.forwards, wv)) {
+        if ex_answer(e, a[1]!) {
           // `*n = …` on the statement itself: its span goes with it.
           return call(ops.free_ref, [a[0]!]);
         }
