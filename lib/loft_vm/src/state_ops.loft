@@ -214,11 +214,7 @@ pub fn try_lazy_fetch(self: state::State, rs: integer, rr: integer, rp: integer,
   if lki < 0 {
     return false;
   }
-  if len(self.sidecar_ix) == 0 {
-    for sc0 in self.sidecars {
-      self.sidecar_ix += [crt::sidecar_add(sc0.tp, sc0.hash, sc0.walks, sc0.before, sc0.after, sc0.dump, self.oldest, self.bridge)];
-    }
-  }
+  natives::ensure_sidecars_of(self.types, self.sidecars, self.upgrades, self.oldest, self.bridge, self.version, self.sidecar_ix, self.ptold);
   sc = self.sidecars[lki]!;
   rc = crt::pg_lazy_key(rs, rr, rp, self.bind_src[bix]!, self.sidecar_ix[lki] ?? -1, sc.prefusal, sc.pcontent, sc.pcoll, sc.pkind, ikey, tkey, is_text);
   if rc < 0 {

@@ -202,7 +202,7 @@ pub fn post_step_dispatch(img: ir::RunImage, s: state::State, ctx: StepCtx, trac
     } else {
       // The natives are the hand-built runner's ports, over the same stack store.
       ctx.tl[0] = s.table_loaded;
-      sp = natives::call_native(s.handlers[idx] ?? -1, idx, img, s.stk, s.stack_pos, ctx.io, ctx.tl, ctx.sidecar_ix, s.ptold, ctx.why);
+      sp = natives::call_native(s.handlers[idx] ?? -1, idx, img, s.stk, s.stack_pos, ctx.io, ctx.tl, s.sidecar_ix, s.ptold, ctx.why);
       s.table_loaded = ctx.tl[0] ?? false;
       s.check_crt_fault();
       if s.stopped {

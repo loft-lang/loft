@@ -2403,7 +2403,7 @@ pub fn set_field_computed(e: el::El, s: integer, f: integer) {
   set_fields(e, s, fields);
 }
 
-fn set_field_elem_null(e: el::El, s: integer, f: integer, levels: integer) {
+pub fn set_field_elem_null(e: el::El, s: integer, f: integer, levels: integer) {
   fields = struct_fields(e, s);
   fields[f].elem_null = (levels & 255) as u8;
   set_fields(e, s, fields);
@@ -2419,7 +2419,7 @@ fn nullable_elements(tp: ir::TypeT) -> integer {
   }
 }
 
-fn set_field_range(e: el::El, s: integer, f: integer, range: vector<integer>) {
+pub fn set_field_range(e: el::El, s: integer, f: integer, range: vector<integer>) {
   fields = struct_fields(e, s);
   fields[f].range = range;
   set_fields(e, s, fields);
