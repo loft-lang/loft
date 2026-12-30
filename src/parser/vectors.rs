@@ -5819,8 +5819,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
             return told;
         }
-        let Type::Integer(spec) = *want else {
-            return None;
+        let spec = match want {
+            Type::Integer(spec) => *spec,
+            // An element with a `?` stores the null of a misfit by itself.
+            Type::Optional(_) => return None,
+            _ => return None,
         };
         // `@FR-I-Narrow-U32`: a `u32` takes any number, and nothing is said about it.
         if !Self::is_narrowing_int_store(have.base(), want)

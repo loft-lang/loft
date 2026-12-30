@@ -659,7 +659,7 @@ pub fn defend_faults(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> v
 // of a value-`if` it is made of (`r = if x == null { 0 } else { x.n }`) — or a null test whose
 // answer is the value (`absent = x == null`)?
 //
-// A later `x ?? d` is none: `(E-Report)` guards the OPERAND of `??`, and a read bound to a name before
+// A later `x ?? d` is none: `@FR-E-Report` guards the OPERAND of `??`, and a read bound to a name before
 // it is no operand, so it reports.
 fn first_read_is_a_test(e: el::El, vars: el_vars::Vars, n: ir::Node, var: integer) -> boolean {
   if null_test_of(e, n, var) {

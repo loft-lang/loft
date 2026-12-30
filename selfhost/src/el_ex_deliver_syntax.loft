@@ -14,6 +14,8 @@ use el_types;
 use el_length;
 use el_retpromo;
 use el_ex_tail_view;
+use el_walk;
+use binds;
 
 fn syn_is_projection(e: el::El, n: integer) -> boolean {
   if n < 0 { return false; }
@@ -113,7 +115,7 @@ fn syntax_deliverable_arm(e: el::El, vars: el_vars::Vars, n: integer) -> boolean
         if re < 0 {
           return false;
         }
-        return e.p.nodes[re] is SNull || e.p.nodes[re] is SVecLit || (match e.p.nodes[re] { SPostfix { op: rpop } => rpop == "!", _ => false }) || match e.p.nodes[re] {
+        return e.p.nodes[re] is SNull || e.p.nodes[re] is SVecLit || (match e.p.nodes[re] { SPostfix { op: rpop } => rpop == "!", _ => false }) || (match e.p.nodes[re] { SCall { f: rtf } => syntax_value_call(e, vars, rtf), _ => false }) || match e.p.nodes[re] {
           SName { name: rnm, member: rmb } => {
             rv = el_vars::var(vars, rnm);
             rmb == "" && rv >= 0 && el_types::base(el_vars::tp(vars, rv)) is TyVector && (!(el_vars::tp(vars, rv) is TyOptional) || (el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyOptional)
@@ -153,6 +155,16 @@ fn syntax_value_call(e: el::El, vars: el_vars::Vars, f: integer?) -> boolean {
     for cc in e.captures {
       if cc.name == nm {
         tp = cc.tp;
+      }
+    }
+  }
+  if v < 0 && tp is TyVoid && exits_fill_the_buffer() {
+    gd = el::def_nr(e, "n_{nm}");
+    if gd >= 0 {
+      gdef = el::def(e, gd);
+      gret = gdef.returned[0] ?? ir::TyVoid;
+      if (gdef.def_type == el::DT_GENERIC && el_types::base(gret) is TyVector) || (el_walk::native_here(e, gd) && (binds::hidden_return_buffer_attr(gdef) ?? -1) < 0 && el_types::base(gret) is TyVector && len(el_types::deps(gret)) == 0) {
+        return true;
       }
     }
   }

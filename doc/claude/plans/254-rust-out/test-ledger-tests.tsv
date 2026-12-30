@@ -3696,12 +3696,12 @@ store_paged_hostile.rs	a_type_that_holds_itself_is_refused_by_the_entry_and_load
 store_persist_loft.rs	paged_load_carries_enum_fields_both_backends	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
 store_persist_loft.rs	compaction_on_load_returns_both_backends	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
 store_persist_loft.rs	fresh_then_reload_round_trip	wrapper	—	#523	2	tests/scripts/store_persist_sorted.loft	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
-store_persist_loft.rs	a_written_image_reports_a_trustworthy_mark	wrapper	—	—	0	—	closed: selfhost/tests/images_more_test.loft::test_an_image_cut_short_is_refused (it walks the blocks of the file, which tile it)
+store_persist_loft.rs	a_written_image_reports_a_trustworthy_mark	wrapper	—	—	0	—	closed: selfhost/tests/image_refusals_test.loft::test_an_image_cut_short_is_refused (it walks the blocks of the file, which tile it)
 store_persist_loft.rs	sorted_fresh_then_reload_round_trip	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
 store_persist_loft.rs	trie_persist_lays_out_and_keeps_every_answer	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
 store_persist_loft.rs	store_load_reads_persisted_image_both_backends	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
-store_persist_loft.rs	store_load_rejects_garbage_file	language	—	—	0	—	closed: selfhost/tests/images_more_test.loft::test_what_is_no_image_is_refused
-store_persist_loft.rs	a_store_image_cut_short_is_refused_on_every_backend	host	—	—	0	—	closed: selfhost/tests/images_more_test.loft::test_an_image_cut_short_is_refused
+store_persist_loft.rs	store_load_rejects_garbage_file	language	—	—	0	—	closed: selfhost/tests/image_refusals_test.loft::test_what_is_no_image_is_refused
+store_persist_loft.rs	a_store_image_cut_short_is_refused_on_every_backend	host	—	—	0	—	closed: selfhost/tests/image_refusals_test.loft::test_an_image_cut_short_is_refused
 store_persist_loft.rs	store_load_key_loads_only_the_requested_key_both_backends	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
 store_persist_loft.rs	store_load_keys_loads_the_requested_subset_both_backends	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
 store_persist_loft.rs	an_image_sheds_the_slack_its_vectors_grew_to	wrapper	@FR-H-LazyFree	—	0	—	closed: selfhost/tests/image_content_test.loft::test_an_image_sheds_the_room_a_vector_grew_to
@@ -3723,7 +3723,7 @@ store_persist_loft.rs	store_load_url_verifies_sha_before_adopting_both_backends	
 store_persist_loft.rs	store_load_walks_before_adopting_both_backends	wrapper	@FR-S-Sound	—	13	tests/scripts/store_load_range.loft	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
 store_persist_loft.rs	store_load_url_trusted_fetches_over_http_both_backends	wrapper	@FR-S-Gate	—	7	tests/scripts/store_load_layout_gate_refused.loft	closed: selfhost/tests/https_test.loft::test_an_image_of_another_run_is_read_over_http
 store_persist_loft.rs	fresh_returns_true_and_file_appears	wrapper	—	—	0	—	closed: selfhost/tests/images_more_test.loft::test_a_run_reads_its_own_image
-store_persist_loft.rs	reload_on_missing_file_refuses_and_writes_nothing	wrapper	—	—	0	—	closed: selfhost/tests/images_more_test.loft::test_what_is_no_image_is_refused
+store_persist_loft.rs	reload_on_missing_file_refuses_and_writes_nothing	wrapper	—	—	0	—	closed: selfhost/tests/image_refusals_test.loft::test_what_is_no_image_is_refused
 store_persist_loft.rs	handoff_text_residency_survives_a_separate_process	wrapper	—	—	0	—	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
 store_persist_loft.rs	handoff_text_residency_reads_on_native_backend	wrapper	—	#632	4	tests/scripts/129-lazy-sql-owner.loft	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)
 store_persist_loft.rs	paged_load_accepts_a_hash_declared_as_a_struct_field	wrapper	—	#632	4	tests/scripts/129-lazy-sql-owner.loft	closed: selfhost/tests/images_test.loft::test_an_image_is_read_by_another_run_1 (its table `said/images.txt`, in four parts)

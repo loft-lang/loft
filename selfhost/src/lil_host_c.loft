@@ -216,8 +216,31 @@ fn dummy_arg_expr(t: ir::TypeT) -> text {
         "0"
       }
     },
-    _ => "panic(\"unreachable\")"
+    _ => if is_compound(t) { "null!" } else { "panic(\"unreachable\")" }
   }
+}
+
+// Can the host call `d`: does each parameter and the answer have a kind it can hand over?
+fn callable(d: ir::Definition) -> boolean {
+  for a in d.attributes {
+    if !a.hidden && hv_kind(a.typedef[0] ?? ir::TyVoid) <= HV_VOID {
+      return false;
+    }
+  }
+  !d.returned_ref && hv_kind(d.returned[0] ?? ir::TyVoid) >= HV_VOID
+}
+
+// The line of a keep function that has the C writer emit `d`, written `name` there.  The host
+// calls the function from another C unit and in its plain form, so it is called as a value: a
+// call by name leaves it `static` in its file's unit, and may ask only for another form of it
+// (a text written into the caller's buffer).  One the host cannot call is called by name.
+fn keep_line(d: ir::Definition, d_nr: integer, name: text, args: text) -> text {
+  ret_t = peel(d.returned[0] ?? ir::TyVoid);
+  answer = if (ret_t is TyVoid) || (ret_t is TyNull) { "" } else { "_ = " };
+  if callable(d) {
+    return "    keep_{d_nr} = {name};\n    {answer}keep_{d_nr}({args});\n";
+  }
+  "    {answer}{name}({args});\n"
 }
 
 // Generate a `MAIN_SOURCE` keep function referencing every `pub fn` of a library bundle so `cgen`
@@ -244,28 +267,24 @@ pub fn library_keep_source(b: ir::Bundle, stems: vector<text>, pkg_name: text, h
         args += [dummy_arg_expr(a.typedef[0] ?? ir::TyVoid)];
       }
     }
-    ret_t = peel(d.returned[0] ?? ir::TyVoid);
-    if (ret_t is TyVoid) || (ret_t is TyNull) {
-      out += "    {qual}({args.join(\", \")});\n";
-    } else {
-      out += "    _ = {qual}({args.join(\", \")});\n";
-    }
+    out += keep_line(d, d_nr, qual, args.join(", "));
   }
   "{out}  }}\n}}\n"
 }
 
-// Generate a trailing `fn main()` keep block for a single-file source without `main` when emitted
-// through `--native-emit`.
-pub fn source_keep_tail(b: ir::Bundle) -> text {
-  for d in b.data.definitions {
-    if d.source == MAIN_SOURCE && d.def_type == DT_FUNCTION && d.name == "n_main" {
-      return "";
-    }
-  }
-  out = "\nfn main() {{\n  if (env_variable(\"__LOFT_HOST_NEVER__\") ?? \"\") == \"1\" {{\n";
+// The program `src`, whose bundle is `b`, with a block that has `--native-emit` write each
+// function the host may call: in a `main` of its own, or called by the one `src` has.
+pub fn with_source_keep(b: ir::Bundle, src: text) -> text {
+  has_main = false;
+  keep = "  if (env_variable(\"__LOFT_HOST_NEVER__\") ?? \"\") == \"1\" {{\n";
   for d_nr in host_entries(b, false) {
     d = b.data.definitions[d_nr]!;
     if d.source != MAIN_SOURCE {
+      continue;
+    }
+    if d.name == "n_main" {
+      // The runtime's unit calls it.
+      has_main = true;
       continue;
     }
     orig = d.name[2..size(d.name)];
@@ -275,14 +294,39 @@ pub fn source_keep_tail(b: ir::Bundle) -> text {
         args += [dummy_arg_expr(a.typedef[0] ?? ir::TyVoid)];
       }
     }
-    ret_t = peel(d.returned[0] ?? ir::TyVoid);
-    if (ret_t is TyVoid) || (ret_t is TyNull) {
-      out += "    {orig}({args.join(\", \")});\n";
-    } else {
-      out += "    _ = {orig}({args.join(\", \")});\n";
+    keep += keep_line(d, d_nr, orig, args.join(", "));
+  }
+  keep += "  }}\n}}\n";
+  if !has_main {
+    return "{src}\nfn main() {{\n{keep}";
+  }
+  // On the line of the body's brace: a fault names the lines of `src`.
+  at = body_of_main(src);
+  if at < 0 {
+    return src;
+  }
+  "{src[0..at]} __loft_host_keep(); {src[at..size(src)]}\nfn __loft_host_keep() {{\n{keep}"
+}
+
+// Where the body of `src`'s `main` starts, behind its brace; -1 where no line declares one.
+fn body_of_main(src: text) -> integer {
+  for lead in ["fn main(", "pub fn main("] {
+    start = if src.starts_with(lead) { 0 } else { (src.find("\n{lead}") ?? -2) + 1 };
+    if start >= 0 {
+      depth = 0;
+      for i in start + size(lead) - 1..size(src) {
+        c = src.byte_at(i);
+        if c == 40 {
+          depth += 1;
+        } else if c == 41 {
+          depth -= 1;
+        } else if c == 123 && depth == 0 {
+          return i + 1;
+        }
+      }
     }
   }
-  "{out}  }}\n}}\n"
+  -1
 }
 
 fn emit_entry_body(d: ir::Definition, c_fn: text, idx: integer, user_kinds: vector<integer>, rkind: integer, emit_proto: boolean) -> text {

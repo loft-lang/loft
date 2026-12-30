@@ -1260,6 +1260,11 @@ real reason (loft#3595), and a program with a function the C backend refuses cou
 **A library file keeps its warnings after you edit it.**  In a program without a `loft.toml`, the build after an edit of
 a file it imports said none of that file's warnings, and neither did any later `--native` run (loft#3590).
 
+**A changed copy of a list leaves the list it was copied from alone, also where the answer of the
+change is not used.**  In a function that copies its parameter, `v = list; v.remove(0);` took the
+element out of the caller's list, and so did a call of a function that changes `v` through a `&`
+parameter, when nothing read its answer (#3602).
+
 **A bracket too many in a `match` no longer hangs the compiler.**  `match n { 1 => 2 ] }` took
 memory until none was left; it is refused at the bracket now.  And `x = [null]`, a list of only
 `null` without a type, was refused with *"Expect token ;"*; the message now asks for the type, as in

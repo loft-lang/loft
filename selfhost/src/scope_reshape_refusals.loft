@@ -268,8 +268,11 @@ fn trace_set_rhs(b: ir::Bundle, rhs: ir::Node, pv: integer, pf: integer, f: ir::
 
 // `callee_answers_element_in`: does callee `d`, handed a container whole at parameter `param`,
 // answer an element of the container's field `field` on some return (1), on none (0), or can
-// its returns not be read (-1)?  Each value it returns is asked as an argument is, against the
-// parameter's own place in the callee; a call in it is asked one callee deeper.
+// its returns not be read (-1)?
+pub fn callee_answers_element(b: ir::Bundle, d: integer, param: integer, field: integer) -> integer {
+  callee_answers(b, d, param, field, 0)
+}
+
 fn callee_answers(b: ir::Bundle, d: integer, param: integer, field: integer, depth: integer) -> integer {
   if depth >= CALLEE_DEPTH || field == ANY {
     return -1;
@@ -1022,7 +1025,8 @@ fn view_refusals(b: ir::Bundle, walker: scope_view_walk::VWCache, cx: Ctx, line:
     vt = f.variables[view]!.type_def[0] ?? ir::TyVoid;
     drops = owns_droppable_cx(b, cx, vt);
     copy_event = d.cause == scope_view_walk::WRITTEN || d.cause == scope_view_walk::WRITTEN_THROUGH;
-    if (!amp && !drops) || (amp && copy_event) {
+    held_for_a_group = scope_fn::fn_label(f, view).starts_with("_called_");
+    if (!amp && !drops) || (amp && copy_event) || held_for_a_group {
       continue;
     }
     container = scope_fn::shown_name(f, d.container);

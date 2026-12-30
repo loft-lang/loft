@@ -2,24 +2,26 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Your four cures of the prompt and of `-> vector` are joined**, and the new cell stands in the language suite.  Merge
-`origin/tuxedo-merger` before you go on.  `B-Ref-Intro/a-link-to-a-fn-value-is-a-link-like-any-other`, which you saw
-fail, passes for another hand on the tree you merged with, one more cure in it, a release build, both backends, the store checks on.  So
-say in your next commit text how you ran it: the sha of the tree, the backend, the kind of build, the switches, and the
-line and message it ends with.
+**Your five cures (#3517, #3518, #3519, #3575, #3601) are joined**, and their cells stand in the language suite.  Merge
+`origin/tuxedo-merger` before you go on.  Two things changed on the way: the comparison of two reads of a place is
+`crate::data::same_read_place` now, since `src/data` may not name the parser, and the port cites the rules it carries.
+So run `scripts/crate_layers.py check` and `scripts/port_citations.py check` before you offer, too; both were red.  A new
+`LOFT_NO_` switch needs its word in `scripts/switch_kinds.tsv` (`scripts/switch_kinds.py check`).
 
 Merge `tuxedo-merger` before you offer.  Then run the quick checks: `scripts/ir_walker_audit.py optional
 --check-ratchet`, `scripts/pr_checks.py`, and a lifetime scan of the new cells.  Strike the rows below that your offer
 cures.
 
-**#3517, #3518, #3519 and #3575 are offered**, with #3601, found on the way: a list took the range of a `[for …]` in its
-source for its own.  #3171 stands first and waits until its design is read; #3604 goes on meanwhile,
-with #3606, on which its cure stands: a local built into a place whose store does not run.
+The order: #3606 with #3604 first, since a store that is made although the program skips it is a wrong answer; offer it on
+its own.  Then #3171, whose design is read and may be built.
 
 | Order | Work | Done when |
 |---|---|---|
-| first, one of the oldest | **#3171**, one of the oldest, a design first: a function that answers a part of its argument hands up a copy, so a walk over a nested value costs the square of its depth. The meaning stays, the answer is the caller's own; the question is when the compiler may leave the copy out, because the caller only reads the answer and drops it. #3147 and #3165 changed that place, so measure again on the base. No run-time test and no counter may decide it, and the plain spelling is the one to make fast | on the issue: the rule in a few lines, what each side must know at compile time, two or three small programs that would break a wrong rule, and what it wins in the walk of the issue. Build it only after that is read **The design stands on the issue** and waits to be read; nothing is built. |
-| 16 | **#3604**: a `break`, `continue` or `return` inside the value of an assignment leaves the half that was built (`v += [x, if x == 3 { continue; } else { 9 }]` keeps a lone 3). (E-Asgn) and (E-Asgn-Compound) settle it: the value comes first, and nothing is written when it is left. Each rewrite that builds in place says when it holds, and none asks whether the value can leave the statement: one question for all of them, asked in one place, not a test per rewrite. A value that cannot be left keeps its rewrite, so no program gets slower | all rows of the issue's table right in both halves and on both backends; the expected text of `I-Break/a-break-ends-the-loop-walking-the-cursor` corrected to ` 5:a 4:a 3`; the C of programs without such a value unchanged |
+| first | **#3606**, a local built into a place whose store does not run, and **#3604**: a `break`, `continue` or `return` inside the value of an assignment leaves the half that was built (`v += [x, if x == 3 { continue; } else { 9 }]` keeps a lone 3). (E-Asgn) and (E-Asgn-Compound) settle it: the value comes first, and nothing is written when it is left. Each rewrite that builds in place says when it holds, and none asks whether the value can leave the statement: one question for all of them, asked in one place, not a test per rewrite. A value that cannot be left keeps its rewrite, so no program gets slower | all rows of the issue's table right in both halves and on both backends; the expected text of `I-Break/a-break-ends-the-loop-walking-the-cursor` corrected to ` 5:a 4:a 3`; the C of programs without such a value unchanged |
+| second, holds the pull request | **Four programs that loft in loft gets wrong and the Rust half gets right**, found by the first check of every program: `B-Ref-Write/3193-a-generic-writes-a-whole-tuple-through-a-link` and `F-Ret/3169-a-generic-reads-the-tuple-another-generic-answers` (both: "refused a `!` on this type: TyTuple", so the question whether a tuple is there, inside a generic), `C-Tuple/3537-a-generics-list-of-tuples-takes-a-member-that-may-be-absent` (a comprehension and a record: 1 and 2 stores too many) and `T-Proj/102b-pass1-expected-errors` (the refusals differ). `make lil-diff P=…` names the first layer that differs | all four right through both halves of `lil_check.py`; offered on their own, before #3171 |
+| third, one of the oldest | **#3171**: build step 1 of the design on the issue, an answer that is a place in one argument is handed up as a view when the caller only reads it. The rule is right: it is (B-Copy) and (F-Ret) left out where no program can see it, decided at compile time. Four conditions. The body `f@ln<mask>` is asked for only where `variants::in_reach` allows a body today, so a file built alone never needs the inside of another file. A fact the caller needs about a function of another file comes from that file's header, and where the header does not say it the call keeps its copy. A body is made only for a call that uses it. `param_writes` answers for a plain parameter in `copy_view::disturbs` too, as you propose. Step 2 (A or B) waits for numbers | P1 to P5 are cells, right in both halves and on both backends; the table of the issue measured again; on the issue, for `lil_middle`: its build time, the size of its C and the number of extra bodies, before and after |
+| fourth | **What is left of #3516**, two places that still read a program in the scope of the standard library. `src/live_reload.rs`, where it parses its shadow of the program: a program that takes a name of the standard library may lose live reload; found by reading, so try it first. And the loft half of `loft debug --native`: the Rust half built its unit in that scope, found no routine and ran everything interpreted; that is cured, the loft half was not looked at | each is tried with a program that defines a name of the standard library; what is wrong is cured in both halves with a test |
+| last | **#3609**: `x is Variant { field }` reads a field that its library did not declare `pub`, where `match` refuses it | both spellings refuse with the same words, in both halves |
 
 ## Where new cells go
 

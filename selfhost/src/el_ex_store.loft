@@ -209,9 +209,6 @@ fn record_elem_def(e: el::El, t: ir::TypeT) -> integer {
 pub fn vector_insert(e: el::El, vars: el_vars::Vars, into: ir::Node, index: ir::Node, elem: Ex, inner: ir::TypeT, vec_tp: ir::TypeT = ir::TyVoid) -> ir::Node? {
   it = el_types::without_deps(inner);
   ib = el_types::base(it);
-  opened = el_group::open_checked(e, vars, into, vec_tp);
-  vec = opened.place;
-  root = place_root(e, el_ir::unspan(vec));
   // (A tuple element read — `tv[1]` — is the stack tuple its members are, unboxed from the
   // element's record (`tuple_unbox`), before it is stored or staged.)
   xel = elem;
@@ -228,7 +225,25 @@ pub fn vector_insert(e: el::El, vars: el_vars::Vars, into: ir::Node, index: ir::
   if val0 == null || stride < 0 || db < 0 || ed < 0 {
     return null;
   }
-  staged = stage_insert_arguments(e, vars, root, index, val0!, it);
+  opened = el_group::open_checked(e, vars, into, vec_tp, beside: [index, elem.code]);
+  vec = opened.place;
+  grouped = !e.first_pass && el_group::grouped(e, vars, el_ir::unspan(vec));
+  write = insert_at(e, vars, opened.ahead, vec, index, val0!, xel.tp, it, ib, vec_tp, stride, db, ed, true);
+  if write == null {
+    return null;
+  }
+  if grouped && el_group::needs_alone_form(e, vars, into, [index, val0!]) {
+    alone = insert_at(e, vars, [], into, index, val0!, xel.tp, it, ib, vec_tp, stride, db, ed, false);
+    if alone != null {
+      return el_group::wrap_group_write(into, [index, val0!], write!, alone!, ir::TyVoid);
+    }
+  }
+  write
+}
+
+fn insert_at(e: el::El, vars: el_vars::Vars, ahead: vector<ir::Node>, vec: ir::Node, index: ir::Node, val0: ir::Node, xel_tp: ir::TypeT, it: ir::TypeT, ib: ir::TypeT, vec_tp: ir::TypeT, stride: integer, db: integer, ed: integer, grouped: boolean) -> ir::Node? {
+  root = place_root(e, el_ir::unspan(vec));
+  staged = stage_insert_arguments(e, vars, root, index, val0, it);
   val = staged.elem;
   vdeps: vector<integer> = [for vd in el_types::deps(vec_tp) { vd }];
   match el_ir::unspan(vec) {
@@ -257,7 +272,7 @@ pub fn vector_insert(e: el::El, vars: el_vars::Vars, into: ir::Node, index: ir::
     },
     _ => {
       if len(telems) > 0 {
-        vt = match ib { TyTuple { elems: _ } => xel.tp, _ => it };
+        vt = match ib { TyTuple { elems: _ } => xel_tp, _ => it };
         tw = el_ex_object::tuple_field_set(e, vars, telems, at, 0, val, if staged.staged { ir::TyTuple { elems: telems } } else { vt }, if ib is TyTuple { "tuple_field_set" } else { "tuple_elem_set" });
         if tw == null {
           return null;
@@ -278,8 +293,10 @@ pub fn vector_insert(e: el::El, vars: el_vars::Vars, into: ir::Node, index: ir::
   // `@FR-Col-Group`: a record entering through any member is in every member.  An insert
   // reaches no `OpFinishRecord`, so the new element is handed to the keyed siblings here, once
   // its fields (and so its key) are written (`group_elem_write`'s relink, loft#1670).
-  ops += el_group::owed_where_present(e, vars, vec, el_group::relink(e, vars, el_ir::unspan(vec), at));
-  el_ir::v_block(opened.ahead + ops, ir::TyVoid, "insert")
+  if grouped {
+    ops += el_group::owed_where_present(e, vars, vec, el_group::relink(e, vars, el_ir::unspan(vec), at));
+  }
+  el_ir::v_block(ahead + ops, ir::TyVoid, "insert")
 }
 
 // `Parser::parse_reverse`: `reverse(v)` / `v.reverse()` reverses the vector in place at its

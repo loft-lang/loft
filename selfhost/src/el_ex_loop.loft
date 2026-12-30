@@ -348,7 +348,7 @@ fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     x = ex(checked!.code, x.tp);
     vars.links.walk_hold = checked!.ahead;
     vars.links.walk_from = [checked!.from];
-  } else if par == null && el_types::is_collection(el_types::base(x.tp)) && !el_ex_iter_attr::is_source_place(e, x.code) && len(el_types::deps(el_ex_vector::viewing_its_holder(e, x.code, el_types::without_deps(x.tp)))) > 0 {
+  } else if par == null && el_types::is_collection(el_types::base(x.tp)) && !el_ex_iter_attr::is_source_place(e, x.code) && (el_group::reads_a_link_answer(e, x.code) || len(el_types::deps(el_ex_vector::viewing_its_holder(e, x.code, el_types::without_deps(x.tp)))) > 0) {
     x = held_walk(e, vars, x);
   }
   if keyed_kind(x.tp) && !(x.tp is TyOptional) {

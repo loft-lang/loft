@@ -598,7 +598,7 @@ impl Parser {
         self.capture_proofs
             .proven
             .iter()
-            .any(|r| super::report_once::same_place(&self.data, r, n))
+            .any(|r| crate::data::same_read_place(&self.data, r, n))
     }
 
     /// The number the proofs about `n` are kept under: a variable's own, or the key of a capture
@@ -611,7 +611,7 @@ impl Parser {
                 .capture_proofs
                 .reads
                 .iter()
-                .position(|(r, _)| super::report_once::same_place(&self.data, r, read))
+                .position(|(r, _)| crate::data::same_read_place(&self.data, r, read))
                 .map(capture_key),
             _ => None,
         }
@@ -988,7 +988,7 @@ impl Parser {
                     return None;
                 };
                 // The later test of an alternation asks the place again silently (`@FR-E-Report`).
-                if !super::report_once::same_place(&self.data, &s1, &s2) {
+                if !crate::data::same_read_place(&self.data, &s1, &s2) {
                     return None;
                 }
                 for d in d2 {

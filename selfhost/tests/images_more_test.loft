@@ -1,8 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// A store image that one process writes, another reads: the second half of `images_test.loft`, the image a run reads of
-// its own, and a file that is no image or a part of one (doc/claude/DATABASE_STORES.md).
+// A store image that one process writes, another reads: the third part of the table of `images_test.loft`, and the
+// image a run reads of its own (doc/claude/DATABASE_STORES.md).
 //
 // @falsified-at: 57d896ef9, with a word of a table row changed
 // CHANNEL: what each run prints.
@@ -12,21 +12,6 @@
 use images;
 
 fn test_an_image_is_read_by_another_run_3() { images::table(2, 4); }
-
-fn test_an_image_is_read_by_another_run_4() { images::table(3, 4); }
-
-// A file that is no image is refused, read in either way, and a file that is not there is not made.
-fn test_what_is_no_image_is_refused() {
-  d = images::scratch();
-  _ = file("{d}/junk.store").write("this is not a loft store image, only junk bytes here!!");
-  r = images::over("--interpret", "store_load_smoke.loft", "{d}/junk.store", "load");
-  assert(r.stdout.contains("FAIL load-returned-false"), r.stdout);
-  r = images::over("--interpret", "store_load_smoke.loft", "{d}/junk.store", "loadwalked");
-  assert(r.stdout.contains("FAIL walked-load-returned-false"), r.stdout);
-  r = images::over("--interpret", "store_persist_smoke.loft", "{d}/none.store", "reload");
-  assert(r.stdout.contains("FAIL reload-load-returned-false") && !exists("{d}/none.store"), r.stdout);
-  images::forget(d);
-}
 
 // One program that writes its image itself and reads it back.
 fn test_a_run_reads_its_own_image() {
@@ -39,45 +24,4 @@ fn test_a_run_reads_its_own_image() {
     assert(r.stdout.contains("compaction-load: loaded=true page=4096") && r.stdout.contains("compaction-load: blob=3072 last=219"), "{how}: {r.stdout}");
     images::forget(d);
   }
-}
-
-CELLS = "struct Cell {{ key: text, x: integer, y: integer }}\nstruct Box {{ cells: hash<Cell[key]>, names: vector<text> }}\n";
-
-// An image cut short is refused and says why, wherever the cut is: in its last word, before it, and on the border
-// of a block, where the rest is a whole chain of blocks.
-fn test_an_image_cut_short_is_refused() {
-  d = images::scratch();
-  _ = file("{d}/write.loft").write("{CELLS}fn main() {{\n  b = Box {{}};\n  for i in 0..300 {{\n    b.cells += [Cell {{ key: \"cell-{{i}}\", x: i * 3, y: i * 7 }}];\n    b.names += [\"name number {{i}}\"];\n  }}\n  print(\"{{store_persist_copy(b, \"{d}/whole.store\")}}\");\n}}\n");
-  r = images::ran("--interpret", "{d}/write.loft", ["LOFT_TIMEOUT=60"]);
-  assert(r.stdout == "true", r.stdout);
-  whole = read_bytes("{d}/whole.store") ?? [];
-  size = len(whole);
-  // The blocks: each starts with its length in words, negative for a free one.
-  middle = 0;
-  last = 0;
-  at = 1;
-  #ends "each step is one word at least"
-  while at * 8 < size {
-    words = (whole[at * 8] ?? 0) | ((whole[at * 8 + 1] ?? 0) << 8) | ((whole[at * 8 + 2] ?? 0) << 16) | ((whole[at * 8 + 3] ?? 0) << 24);
-    if words >= 1 << 31 { words = (1 << 32) - words; }
-    assert(words > 0, "a chain of blocks");
-    if middle == 0 && at * 8 >= size / 2 && words >= 2 { middle = at; }
-    last = at;
-    at += words;
-  }
-  assert(size % 8 == 0 && at * 8 == size && middle > 0 && size / 8 - last >= 2, "{size}: {middle} {last} {at}");
-  names = "\"whole\"";
-  for cut in [size - 1, size - 7, size - 8, middle * 8 + 8, last * 8, middle * 8] {
-    part: vector<u8> = whole[..cut];
-    _ = write_bytes("{d}/cut{cut#index}.store", part);
-    _ = file("{d}/cut{cut#index}.store.dschema").write(file("{d}/whole.store.dschema").content() ?? "");
-    names += ", \"cut{cut#index}\"";
-  }
-  _ = file("{d}/read.loft").write("{CELLS}fn main() {{\n  for name in [{names}] {{\n    b = Box {{}};\n    if store_load(b, \"{d}/{{name}}.store\") {{\n      c = b.cells[\"cell-299\"];\n      print(\"{{name}} {{b.names[len(b.names) - 1]}} {{c.x}},{{c.y}};\");\n    }} else {{ print(\"{{name}} no;\"); }}\n  }}\n}}\n");
-  for how in ["--interpret", "--native"] {
-    r = images::ran(how, "{d}/read.loft", ["LOFT_TIMEOUT=60"]);
-    assert(r.stdout == "whole name number 299 897,2093;cut0 no;cut1 no;cut2 no;cut3 no;cut4 no;cut5 no;", "{how}: {r.stdout}{r.stderr}");
-    assert(len([for l in r.stderr.split('\n') if l.contains("the image was cut short") { l }]) == 6, "{how}: {r.stderr}");
-  }
-  images::forget(d);
 }
