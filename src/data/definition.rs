@@ -1856,8 +1856,8 @@ impl Definition {
     }
 
     /// Is this made for the calls that need it — a generic's instance, a lambda
-    /// of one, a group version, or a store instance of a function?  No one file owns it: in a per-file build each unit that calls it holds
-    /// its own copy (@PLN249 B10c).
+    /// of one, a group version, or a store instance of a function?  No one file owns it: in a
+    /// per-file build each unit that calls it holds its own copy (@PLN249 B10c).
     #[must_use]
     pub fn is_made_for_calls(&self) -> bool {
         self.is_instance()

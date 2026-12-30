@@ -735,8 +735,8 @@ impl Data {
     }
 
     /// Fill [`Data::copied_callees`] from the parsed bodies, in a per-file build.  Every body
-    /// that travels, as it is or as text, is read, copied by this program or not: what a file's unit offers is a
-    /// fact of the file alone.
+    /// that travels, as it is or as text, is read, copied by this program or not: what a file's unit
+    /// offers is a fact of the file alone.
     pub fn note_copied_callees(&mut self) {
         if !self.per_file {
             return;

@@ -5,16 +5,17 @@
 //! parameter is the record the member lies in, and the name the body writes is a `&` link to
 //! the field.  It is what `fn add(s: S, k: integer) { v = &s.es; … }` would be, read from the
 //! function's own text, so every write in it keeps the other members right by the rules a
-//! written link has.  One version for each function and field in a file that calls it, made after the last pass over the
-//! bodies, when every signature is final; a version's own calls ask for theirs in turn.
+//! written link has.  One version for each function and field in a file that calls it, made after the
+//! last pass over the bodies, when every signature is final; a version's own calls ask for theirs in
+//! turn.
 
 use super::{Argument, Function, Parser, Type, Value};
 use crate::data::{Data, DefType, Deps, STD_SOURCE};
 use crate::diagnostics::{Level, diagnostic_format};
 use crate::lexer::{LexItem, Position};
 
-/// A function, the file that calls it and, for each parameter that is handed a member: its place, the member's struct
-/// and field.
+/// A function, the file that calls it and, for each parameter that is handed a member: its place, the
+/// member's struct and field.
 pub(crate) type VersionKey = (u32, u16, Vec<(usize, u32, String)>);
 
 /// Parameter `at` of a call is handed the field `field` of a record of `def`; `record` reads
@@ -443,6 +444,7 @@ impl Parser {
             })
             .collect();
         let types = self.data.definitions();
+        let walks = self.loop_walks.len();
         let home = self.data.def(self.context).source;
         let mut made = u32::MAX;
         let lambdas = format!("{}:{name}", self.data.source);
@@ -467,6 +469,7 @@ impl Parser {
                 self.lay_out_new_records(types);
             }
         }
+        self.loop_walks.truncate(walks);
         self.group_version = None;
         self.default = outer_default;
         self.context = outer_context;
