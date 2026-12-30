@@ -41,6 +41,17 @@ impl Run<'_> {
         if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_VALUE_CALL_FRESH").is_some()) {
             return Val::unknown();
         }
+        // A name that holds one lambda or function on every run answers as a call of
+        // that one does.
+        if let crate::data::Type::Function(_, ret, ..) =
+            self.data.def(self.d_nr).variables.tp(g).base()
+            && matches!(ret.base(), crate::data::Type::Function(..))
+            && let Some((d, _)) =
+                crate::scopes::wrapper_chains::called(self.data, self.d_nr, g, vals.len())
+            && let Some(answer) = self.factory_answer(d, vals)
+        {
+            return answer;
+        }
         let keyed = crate::use_analysis::keyed_value_call(self.data, self.d_nr, node).is_some();
         let resolved = crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some();
         if keyed && resolved || !keyed && !self.fresh_value_call(g, resolved) {
@@ -60,6 +71,34 @@ impl Run<'_> {
             pts,
             corr: [k].into(),
         }
+    }
+
+    /// The answer of a call of `d` where it is a closure over arguments of the call: it names their
+    /// stores.
+    fn factory_answer(&mut self, d: u32, vals: &[Val]) -> Option<Val> {
+        if !matches!(
+            self.data.def(d).returned().base(),
+            crate::data::Type::Function(..)
+        ) || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FACTORY_CAPTURE").is_some())
+        {
+            return None;
+        }
+        let captured = crate::capture_takeover::captured_params(self.data, d);
+        if captured.is_empty() {
+            return None;
+        }
+        let pts: Pts = captured
+            .iter()
+            .filter_map(|i| vals.get(*i))
+            .flat_map(|v| v.pts.iter().copied())
+            .collect();
+        for k in Self::stores_of(&pts) {
+            self.factory_shared.insert(k.site);
+        }
+        Some(Val {
+            pts,
+            corr: BTreeSet::new(),
+        })
     }
 
     /// Does a call through `g` answer a store of its own (no place return): a vector in the
@@ -2465,34 +2504,13 @@ impl Run<'_> {
         // @C180 — a factory's closure shares the arguments it captured (`(L-CapHeap)`): the
         // answer names their stores, so the owner's release before a read through the closure
         // is a read after the end.  `LOFT_RECORDS_NO_FACTORY_CAPTURE=1` reads it as holding none.
-        let captured = if matches!(def.returned().base(), crate::data::Type::Function(..))
-            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FACTORY_CAPTURE").is_some())
-        {
-            crate::capture_takeover::captured_params(self.data, d)
-        } else {
-            Vec::new()
-        };
-        if !captured.is_empty() {
+        if let Some(answer) = self.factory_answer(d, &vals) {
             if bodied {
                 self.call_write_backs(&mut s, d, args);
             }
             // A factory may take over one argument while it captures another.
             self.take_moved(d, &vals, &mut s);
-            let pts: Pts = captured
-                .iter()
-                .filter_map(|i| vals.get(*i))
-                .flat_map(|v| v.pts.iter().copied())
-                .collect();
-            for k in Self::stores_of(&pts) {
-                self.factory_shared.insert(k.site);
-            }
-            return Some((
-                s,
-                Val {
-                    pts,
-                    corr: BTreeSet::new(),
-                },
-            ));
+            return Some((s, answer));
         }
         // loft#2831 — a closure the callee builds and answers (`Fresh`) is a store of its own:
         // the holder releases it or hands it on, and a factory's answer that captured it reads

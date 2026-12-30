@@ -1044,12 +1044,8 @@ def _attic_cli_lib_flags(f):
 def _lib_flags(f):
     """The `--lib` directories the file's `@ARGS` names: without them a downloaded package of the same
     name as the module it uses is taken in its place."""
-    found = re.findall(r"^// @ARGS:(.*)$", open(f, encoding="utf-8", errors="replace").read(), re.M)
-    dirs = re.findall(r"--lib[ =](\S+)", " ".join(found))
-    out = [x for d in dirs for x in ("--lib", os.path.join(ROOT, d))]
-    for fl in _attic_cli_lib_flags(f):
-        out.append(fl)
-    return out
+    src = open(f, encoding="utf-8", errors="replace").read()
+    return [x for d in elab_gate.lib_dirs(src, f) for x in ("--lib", d)]
 
 
 def _parse_stage_row(line):

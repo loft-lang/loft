@@ -2125,9 +2125,16 @@ pub fn note_source_file(el: El, source: integer, file: text) {
 // A path as one space to compare in: relative to the working directory made absolute, `.` and
 // `..` steps folded and its links followed (`file_access::plain_canonical`).
 pub fn absolute(p: text) -> text {
-  full = if starts_with(p, "/") { p } else { "{env_variable("PWD") ?? ""}/{p}" };
+  win_abs = p.size() > 1 && p.byte_at(1) == 58;
+  cwd = if starts_with(p, "/") || win_abs { "" } else {
+    here = crt::real_path(".");
+    if here != "" { here } else { env_variable("PWD") ?? "" }
+  };
+  full = if starts_with(p, "/") || win_abs { p } else { "{cwd}/{p}" };
+  drive = if full.size() > 1 && full.byte_at(1) == 58 { full[..2] } else { "" };
+  rest = if drive != "" { full[2..] } else { full };
   parts: vector<text> = [];
-  for seg in full.split('/') {
+  for seg in rest.split('/') {
     if seg == "" || seg == "." {
       continue;
     }
@@ -2139,7 +2146,7 @@ pub fn absolute(p: text) -> text {
     }
     parts += [seg];
   }
-  crt::followed_path("/{join(parts, "/")}")
+  crt::followed_path("{drive}/{join(parts, "/")}")
 }
 
 // `#package` (`@FR-F-Package`, `Data::note_package_file`).

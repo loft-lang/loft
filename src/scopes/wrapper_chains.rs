@@ -127,46 +127,63 @@ pub(crate) fn name_inner_calls(data: &mut Data, d_nr: u32) {
     def.variables = vars;
 }
 
-/// `w = wrap; a = w(f)` in a loop: a call through a name that holds one function on every run is a
-/// call of that function, which tells what its closure is made over.  Only where the function takes
-/// no more than the text gives it.  `LOFT_NO_NAMED_WRAPPER_CALL=1` leaves the call as it is.
+/// `w = wrap; a = w(f)` in a loop: a call through a name that holds one function, or closures of one
+/// lambda, on every run is a call of that one, which tells what its closure is made over; a lambda
+/// takes the closure the name holds behind the arguments.  Only where it takes no more than that.
+/// `LOFT_NO_NAMED_WRAPPER_CALL=1` leaves the call as it is.
 pub(crate) fn call_by_name(data: &mut Data, d_nr: u32) {
     if crate::env_once!(crate::keys::env_set("LOFT_NO_NAMED_WRAPPER_CALL"))
         || !matches!(data.def(d_nr).def_type, DefType::Function)
     {
         return;
     }
-    let mut target: HashMap<u16, u32> = HashMap::default();
+    let mut target: HashMap<u16, (u32, bool)> = HashMap::default();
     let def = data.def(d_nr);
     def.code.walk(&mut |n| {
         if let Value::Set(_, rhs) = n
             && let Value::CallRef(w, args) = rhs.unspan()
-            && let Some(g) = crate::closure_copy::known_target(data, d_nr, *w)
-            && data.def(g).attributes().len() == args.len()
-            && !super::wrapped_builds::wrapped_params(data, g).is_empty()
+            && let Some((g, closure)) = called(data, d_nr, *w, args.len())
+            && matches!(data.def(g).returned().base(), Type::Function(..))
         {
-            target.insert(*w, g);
+            target.insert(*w, (g, closure));
         }
     });
     if !target.is_empty() {
         let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
-        by_name(&mut code, false, &target);
+        let half = data.def_nr("OpFnRefClosure");
+        by_name(&mut code, false, &target, half);
         data.definitions[d_nr as usize].code = code;
     }
 }
 
-fn by_name(n: &mut Value, looped: bool, target: &HashMap<u16, u32>) {
+/// The function a call through `w` with `given` arguments reaches on every run, and whether it takes
+/// the closure `w` holds behind them.
+pub(crate) fn called(data: &Data, d_nr: u32, w: u16, given: usize) -> Option<(u32, bool)> {
+    let takes = |g: u32| data.def(g).attributes();
+    if let Some(g) = crate::closure_copy::known_target(data, d_nr, w) {
+        return (takes(g).len() == given).then_some((g, false));
+    }
+    let g = crate::closure_copy::known_lambda(data, d_nr, w)?;
+    let of = takes(g);
+    (of.len() == given + 1 && of.last().is_some_and(|a| a.label() == "__closure"))
+        .then_some((g, true))
+}
+
+fn by_name(n: &mut Value, looped: bool, target: &HashMap<u16, (u32, bool)>, half: u32) {
     let n = n.unspan_mut();
     let looped = looped || matches!(n, Value::Loop(_));
     if looped
         && let Value::Set(_, rhs) = n
         && let Value::CallRef(w, args) = rhs.unspan_mut()
-        && let Some(g) = target.get(w)
+        && let Some((g, closure)) = target.get(w)
     {
-        let args = std::mem::take(args);
+        let mut args = std::mem::take(args);
+        if *closure {
+            args.push(Value::Call(half, vec![Value::Var(*w)]));
+        }
         *rhs.unspan_mut() = Value::Call(*g, args);
     }
-    n.for_each_child_mut(&mut |c| by_name(c, looped, target));
+    n.for_each_child_mut(&mut |c| by_name(c, looped, target, half));
 }
 
 /// The argument of the call `n` that [`name_inner_calls`] names.

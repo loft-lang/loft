@@ -81,6 +81,7 @@ use scope_capture_copy;
 use scope_loop_captures;
 use scope_value_names;
 use scope_replaced_builds;
+use scope_read_beside_wrapper;
 use scope_wrapped_builds;
 use scope_wrapper_chains;
 use scope_loop_names;
@@ -244,8 +245,10 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       placed = scope_held_places::address_where_used(b, d.code[0]!, vars, ops.disturbs);
       // `@FR-L-CapOne` — each captured value of a rebound fn local has a name of its own.
       named = scope_value_names::one_name_per_value(b, placed, vars);
+      // `@FR-L-CapOwn` — a value read after a wrapped closure took it is read by a second name.
+      beside = scope_read_beside_wrapper::name_later_reads(b, named, vars);
       // `@FR-L-CapOwn` — a closure written in a wrapping call has a name to move to.
-      wrapped = scope_wrapped_builds::name_each(b, named, vars);
+      wrapped = scope_wrapped_builds::name_each(b, beside, vars);
       // …and one a call makes over a closure another call made has a name beside that one's.
       chained = scope_wrapper_chains::name_each(b, wrapped, vars);
       // `@FR-L-CapOwn` — a closure built in a loop owns a copy of a plain closure it captures.

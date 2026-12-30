@@ -105,6 +105,29 @@ pub fn copies_slot(e: el::El, x: Ex, syn: integer, r: ir::Node) -> boolean {
   is_nullable_wrapper(e, x.tp) && el_types::struct_enum_def(x.tp) == syn && (root < 0 || !el_ir::reads_var(x.code, root))
 }
 
+// `@FR-L-Null-Which` — does `val` hold `S?` as the slot `__nullable<S>` stores it, tag first?
+pub fn in_slot_form(e: el::El, vars: el_vars::Vars, syn: integer, val: ir::Node) -> boolean {
+  tp = match el_ir::unspan(val) {
+    NdVar { n: v } => if v >= 0 && v < len(vars.vars) { el_vars::tp(vars, v) } else { return false },
+    NdBlock { block: bl } => bl[0].result[0] ?? ir::TyVoid,
+    NdTupleGet { var: tv, idx: ti } => if tv >= 0 && tv < len(vars.vars) {
+      match el_types::base(el_vars::tp(vars, tv)) { TyTuple { elems: te } => te[ti] ?? ir::TyVoid, _ => ir::TyVoid }
+    } else { return false },
+    NdCall { def_nr: d, args } => if d >= 0 && d < len(e.b.data.definitions) {
+      if el::def(e, d).name == "OpGetField" && len(args) == 3 {
+        skt = el::def(e, syn).known_type;
+        return skt != el_schema::NO_TYPE && el_ir::unspan(args[2]!) == ir::NdInt { n: skt };
+      }
+      el::def(e, d).returned[0] ?? ir::TyVoid
+    } else { return false },
+    _ => return false
+  };
+  match el_types::base(tp) {
+    TyEnum { n: s, is_ref: true } => s == syn,
+    _ => false
+  }
+}
+
 // `Parser::stash_views` (`@FR-B-View`): the stash `src` of `value` views the root of a projection
 // (`a.1`, `s.h`), or what the read of a slot through its tag views.  A payload that can hold
 // itself keeps a copy of its own: its source may lie in the slot that is written.

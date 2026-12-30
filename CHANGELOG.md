@@ -32,6 +32,12 @@ accepted and stored the bits of the fraction, and `t.0 = ["x"]` put texts in a l
 refused now, as they are for a field: *"expected integer, got float on assignment"*.  Convert the value first.
 A whole number given to a `float` member is converted; it read `0` before (loft#3502).
 
+**A write behind a counting link call is refused where its key moves the list.**  With `fn pick(e: E, i: integer) ->
+&D { e.hits += 1; e.ds[i]! }` and a `grow` that adds to `e.ds`, `pick(e, 0).h[grow(e, 1)] = null` and
+`pick(e, 0).l[grow(e, 0)] = 9` compiled, and the write was lost.  Take the key first: `k = grow(e, 1);`, then
+`pick(e, 0).h[k] = null`.  A read, `pick(e, 0).h[grow(e, 1)]`, answers from the record `pick` found, and a key that
+does not move the list is accepted as before.
+
 **`coll[key] = record` is refused on a hash that shares its records with a list, by every path.**
 `shop.by_id[7] = item` was refused already; `town.shops[0]!.by_id[7] = item`, and a write through a link, were accepted
 and left the list without the record.  Write `by_id += [item]`, which files it in both (loft#3467).
@@ -45,6 +51,14 @@ inside `keep` would outlive the record it names"*. Make the record beside its ho
 the field the record type itself, `doc: Doc`, which holds a copy. A call through a variable that may hold any
 function is judged by what such a function could keep; call the function by its name where that is too strict
 (loft#3491).
+
+**A copy of a part of what a function hands back is checked too.** Where the answer itself holds the record its
+`reference<T>` names, as `Bag { h: Held { doc: Doc { n: 1 } } }` does, `keep = made(i).h` in a loop kept a
+reference into a value that the next pass replaced, and `keep.doc` read another record or none. The same went for
+`first = b.h` with `b` given another value afterwards, and for a function that puts another function's answer in a
+record of its own. These are refused now. Keep the whole answer (`b = made(i)`), or give the field the record type
+itself, `doc: Doc`. A loop that keeps a whole answer of an earlier pass, which read a wrong record as well, now
+reads the right one (loft#3498).
 
 **Every `match` needs an arm for every value, or a catch-all.**  An enum's always did; now a number, a
 character, a text, a boolean and a tuple do too.  Before, a value that no arm named made the match answer
@@ -1171,6 +1185,12 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A write to a list that shares its records with a hash works its path out once.**  With `rs: vector<R>` and
+`h: hash<R[a]>` in one struct, `pick(e, 0).rs.clear()` and `pick(e, 0).h[2] = null` called `pick` twice, and it is
+called once now.  A call in the index, the key or the value that is itself handed a record or a list can still
+make the path run again.  And `x#remove` in a loop over `pick(e, 0).rs` takes the record out of every member; a
+`sorted` one kept it.
 
 **A list appended to nothing is no longer lost.**  Where a member of a tuple held `null`, `t.0 += [7]` left it
 `null`, and where a local did, `x = [7]; v += x` did the same.  Each now starts from an empty list (loft#3473, loft#3501).

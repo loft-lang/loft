@@ -1158,6 +1158,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
   }
   vars.start_ret_deps = el_types::deps(el::def(e, tmpl_nr).returned[0] ?? ir::TyVoid);
   vars.start_attr_names = [for sa in el::def(e, tmpl_nr).attributes { sa.name }];
+  reading = el_rows::open(e);
   code = el_cell::seed_cells(el_expressions::parse_code(e, vars, body), seeds);
   el_held_defaults::check(e, vars, code);
   if e.first_pass {
@@ -1191,6 +1192,8 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
   el_walk_replace::store(e, vars, tmpl_nr);
   e.b.data.definitions[tmpl_nr].variables = el_vars::stored(vars);
   el::body_end(e, tmpl_nr);
+  el_rows::walked(e);
+  el_rows::close(e, reading);
   e.type_vars = saved_tvs;
   e.context = saved_ctx;
 }
