@@ -284,8 +284,16 @@ where the callee's final return borrows a parameter the text names and the decla
 So a stage that answers with the declaration would tell 123 calls of the elaborator that a list or record is
 theirs when it is a view of what they handed in.  The first reading is nearly right: of the 19062 functions it
 differs from the end in 80, of which 12 are in a circle.  In 11 the end borrows MORE, 4 of them in a circle
-(`convert_arm_tail`, `nested_first_pass`, `staged_arms`, `own_handed_binds`).  What a caller read before
-the end makes of those is not looked at.
+(`convert_arm_tail`, `nested_first_pass`, `staged_arms`, `own_handed_binds`).
+
+**Those are wrong answers, in the whole build of today too.**  A function that answers its parameter by way of a
+member read later in its circle is taken to answer a fresh record; the caller copies it and frees it, and with it
+its own list.  Of 800 generated programs of 3 to 5 functions that call each other, 194 had such a late borrow and
+2 used a freed record, on both backends (`probes/late_borrow.loft`, twelve lines).  So the first reading is no
+answer for a circle either.  What a return borrows has to be solved like the other facts: a function's own part
+says which parameter it answers itself, and which call it answers with which of its parameters handed on; the
+borrows are the smallest set that satisfies those of the whole circle.  Nothing in that has a "not".  When the
+solved answer comes too late for the parser, that is the stage before P again.
 
 ### Claims 4 and 5: solving from the rows
 
@@ -304,9 +312,14 @@ read.  It was compared exactly with the answer of the whole build.
   among the callees outside its circle.  It is the largest and not the sum, as one frame lends the same buffer to
   each call in turn.  What a function shares with its own recursion is not handed on.  A function that can take no
   buffer keeps its own number.
-- **One input of that rule reads callers**: "its address is taken" looks at every body of the program.  Two
-  programs that take the address of a library's function changed neither its unit nor its answer.  The rule still
-  has to go, or become the declaration's: a library built alone cannot see its users.
+- **One input of that rule reads callers, and there a file's code depends on its user**: "its address is taken"
+  looks at every body of the program.  A function passed by name does not count, but the worker of a `par` loop
+  does.  With a user that runs `sum_sq` as a worker the library's unit has `sum_sq(it)`, with any other user
+  `sum_sq(it, v)` (`probes/par_worker/`).  The answers are right, only because each program keeps units of its own.
+- **No declaration says it, and none has to.**  To take every public function as a worker costs the buffer of
+  about 1470 of the elaborator's 3526 functions.  The cure is at the loop: the user's file writes a small function
+  that hands the worker its buffers, as a call through a function value does, and the loop runs that one.  The
+  question then goes from the rule, and what it costs is one call for each element of a `par` loop.
 
 **A chain past each bound.**  Chains of 1 to 12 calls through one file, called from a second file that was built
 alone and whole, for `vector_writes`, `forwards_foreign`, `return_places`, `rebind_safe` and `buffer_complete`:
