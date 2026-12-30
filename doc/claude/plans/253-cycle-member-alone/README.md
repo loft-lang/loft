@@ -8,6 +8,16 @@ Open, [@PLN253](https://github.com/loft-lang/plans/issues/253).  Built in Rust: 
 its cut alone (census on `7b173d8a74`; § The census is the older one of 79); both switches are
 off by default.  Open: the two defaults, P1, P3b, P3c, P4, P5 and P6, each by its steps below.
 
+**Built after `a0a8774d02`, beside the steps' own rows.**  A file that names a module only its program
+loads is built again when that module changes (`0a0276fb8b`); generics, linked groups and closures build
+alone (`fa7da1832f`); a library's generics build in every order (`4a6d718d40`); a default that makes a list
+or a record leaves the numbers of its caller's unit alone (`7a9c6e8fa7`).
+
+**What stands between today and one file per edit, in Rust:** 4a, 6a, 6b, 7, 8b, 5o and 8a, in that order.
+8b comes before 8a: a unit that is stale without a word is worse than a slow build.  8d is the proof over
+every file.  5j, 5n, 8c, 4b and the end of 3c do not hold up the switch, only the plan's close.  Loft in
+loft needs the same steps except 6a, and 3a, 3b, 3d–3f, the rest of 5a, 5g, 5i, 5l, 5m and 9.
+
 This plan is @PLN249's open item 4 (an edit inside a `use` cycle), taken out of that plan
 because it changes what a build concludes, not only how it is scheduled.
 
@@ -42,9 +52,9 @@ for that value of `m`'s, are `X`'s too.  Where they differ, the group is built, 
 | 3d | a body moved into its store twin (`f@hs`): the callee it only reads asked as placed, and its calls in the header's `@calls`, without which `in_call_cycles` missed the cycle too | guard `a_lone_member_sees_through_a_body_moved_into_its_store_twin` | built | the first half open; loft in loft splits no body |
 | 3e | a frame-result twin called across files (`Cx::body_seen`) | guard `no_unit_calls_a_frame_result_twin_of_another_files_function` | built | open |
 | 3f | the borrows the body sweep gave a return, where the final walk drops them: the header line `@swept` | guard `a_lone_member_reads_the_borrows_the_sweep_gave_its_partners_return`; no line where the two agree | built | open |
-| 4a | `LOFT_RENUMBER_VARS` and `LOFT_PIN_RETURN_CLASS` on by default | the speed of the compiled programs before and after (slower anywhere: stop and ask); every program's C compared; the suite in both modes; a guard for each that is red without it | open | 5b |
+| 4a | `LOFT_RENUMBER_VARS` and `LOFT_PIN_RETURN_CLASS` on by default | the speed of the compiled programs before and after (slower anywhere: stop and ask); every program's C compared; the suite in both modes; a guard for each that is red without it | building: the suite with both on passes, 3309 of 3309 on each backend (29 December); the speed comparison, the comparison of every program's C and the two guards are open | 5b |
 | 4b | both switches removed | no site reads them; NATIVE_SWITCHES.md and the like name neither | open | 5b |
-| 5a | the header lines loft in loft lacks, written and read: most `@fact`s, `@value @holders @mentions @declared @closure_params @shared @vector @keyed`, `@components` | the checks and the state of each line: [placed-facts.md](placed-facts.md) | building | building: the open header differences are in [placed-facts.md](placed-facts.md) § Open; `@swept` is step 3f, `@components` comes with native components, and the `par` worker's parameters are open in both |
+| 5a | the header lines loft in loft lacks, written and read: most `@fact`s, `@value @holders @mentions @declared @closure_params @shared @vector @keyed`, `@components` | the checks and the state of each line: [placed-facts.md](placed-facts.md) | building | building: the open header differences are in [placed-facts.md](placed-facts.md) § Open; `@swept` is step 3f, `@components` comes with native components, and the `par` worker's parameters are open in both ; of 1207 suite programs both halves write the same C for 1046, 160 differ and one is refused (28 December) |
 | 5b | the work-buffer pool per call cycle, the numbering and the pinned class | units equal to Rust's on the suite's programs; with the switches on, no program that was equal differs | built, switches off | built, switches off; the C that differs from Rust's differs with them off too |
 | 5c | the lone job's walk order, from `@mentions` | lone units equal to Rust's on the cycle probe: `probes/lil/alone.sh`, each of its three files | built | built |
 | 5d | a file with a parse error answers alone as in a whole build | the same diagnostics at the same place and the same exit code (`a_library_that_does_not_parse_answers_alone_as_in_a_whole_build`); a panic seen once (`types.rs`, index 65535, `el_ex_assign_link.loft` with `if … is NdBlock {`, on `a15298cbee`) found and cured, which that edit alone does not give again | the exit code: built; the panic: open | open |

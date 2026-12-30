@@ -2916,13 +2916,33 @@ use a separate collection or add after the loop"
             }
             return VecBind::CopyVar;
         }
-        if owned_field_read || owned_tuple_member {
+        if owned_field_read
+            || owned_tuple_member
+            || (self.has_no_one_lift(var_nr) && self.reads_a_made_choice(code))
+        {
             return VecBind::CopyOwnedField;
         }
         if let Some(v) = self.place_call_bind_source(code, var_nr, 0) {
             return v;
         }
         VecBind::NotABind
+    }
+
+    /// Does `code` read a member of a `??` whose subject is a record made for it
+    /// (`(may(k) ?? mk(7)).l`)?  A local bound to it alone views the subject's temporary; one that
+    /// another bind gives a value too owns its store, so the member is copied into it, as
+    /// [`Parser::name_rebound_record`] has a call's (`@FR-B-Copy`).
+    fn reads_a_made_choice(&self, code: &Value) -> bool {
+        let Value::Call(d, args) = code.unspan() else {
+            return false;
+        };
+        *d == self.data.def_nr("OpGetField")
+            && matches!(args.first().map(Value::unspan), Some(Value::Block(bl))
+                if bl.name == "ncc"
+                    && matches!(bl.operators.last().map(Value::unspan), Some(Value::If(_, subject, _))
+                        if matches!(subject.unspan(), Value::Var(t)
+                            // @FR-O-Proxy asks copy — chooses copy-vs-alias; authorises no free.
+                            if self.vars.tp(*t).depend().is_empty())))
     }
 
     /// Does the copy refill a FRESH store of the local's own, rather than the one the local
@@ -3893,25 +3913,17 @@ use a separate collection or add after the loop"
     /// statement is exactly that receipt; a `+=` has none, so it gets one here. Resetting a
     /// VIEW frees only its spine — its hash table, `Ordered` slot list, or b-tree root — and
     /// never a record, so rebuilding it costs nothing the group owns.
+    ///
+    /// A record made in the field AFTER that clear is filed in every view as it is finished
+    /// (`o.v = [E { … }] + more` makes its first operand so), and the walk would file it again:
+    /// the views are reset once more ahead of it (`@FR-Col-Group`).
+    /// `LOFT_NO_GROUP_RESET_AFTER_FILING=1` keeps the first reset only.
     fn group_reindex_after_vector_write(&mut self, code: &mut Value, to: &Value, parent_tp: &Type) {
-        // An optional list takes its value with `OpReplaceVector`; a `[for …]` makes each element in
-        // the list and files it in no other member.
-        let append_nr = self.data.def_nr("OpAppendVector");
-        let replace_nr = self.data.def_nr("OpReplaceVector");
-        let record_nr = self.data.def_nr("OpNewRecord");
         let clear_keyed_nr = self.data.def_nr("OpClearKeyed");
-        let writes_field = |v: &Value| {
-            matches!(v.unspan(), Value::Call(d, args)
-                if (*d == append_nr || *d == replace_nr)
-                    && args.len() == 3 && *args[0].unspan() == *to.unspan())
-        };
-        let comprehends = |v: &Value| {
-            matches!(v.unspan(), Value::Loop(_))
-                && v.any_node(&mut |n| {
-                    matches!(n.unspan(), Value::Call(d, args)
-                        if *d == record_nr && *args[0].unspan() == *to.unspan()
-                            && matches!(args[2].unspan(), Value::Int(65535)))
-                })
+        let holders = self.group_holders(to, Some(parent_tp));
+        // (A list written through a `&` link is named by the link or by the record that holds it.)
+        let in_bulk = |v: &Value| {
+            self.writes_in_bulk(v, to) || holders.iter().any(|h| self.writes_in_bulk(v, &h.place))
         };
         // @PLN164 C2 — the second way a statement fills this field: it handed the place to a
         // call as its RETURN BUFFER, so the elements arrive through the callee and no
@@ -3924,18 +3936,14 @@ use a separate collection or add after the loop"
             matches!(v.unspan(), Value::Set(w, rhs)
                 if p.vars.is_caller_hidden_buf(*w) && *rhs.unspan() == *to.unspan())
         };
-        let looped = match &*code {
-            Value::Insert(ls) => ls.iter().any(comprehends),
-            other => comprehends(other),
-        };
         let (wrote, mut already_reset) = match &*code {
             Value::Insert(ls) => (
-                looped
-                    || ls.iter().any(writes_field)
-                    || ls.iter().any(|o| fills_via_buffer(self, o)),
-                ls.iter().any(|o| resets_a_member(o, clear_keyed_nr)),
+                ls.iter().any(in_bulk) || ls.iter().any(|o| fills_via_buffer(self, o)),
+                ls.iter()
+                    .rposition(|o| resets_a_member(o, clear_keyed_nr))
+                    .is_some_and(|at| !self.files_in_group(&ls[at..], &holders)),
             ),
-            other => (looped || writes_field(other), false),
+            other => (in_bulk(other), false),
         };
         // A whole write through a `&` link empties the list by the link's own clear.
         if !already_reset && matches!(to.unspan(), Value::Var(_)) {
@@ -10310,13 +10318,19 @@ use a separate collection or add after the loop"
             || matches!(to.unspan(), Value::Block(bl) if bl.name == Self::TV_FIELD);
         // Built INTO the place means the block's accumulator is bound to the place and kept:
         // a comprehension binds it there and then re-points it at a fresh store, and that
-        // vector still has to be appended.
+        // vector still has to be appended.  What the literal's items read of the place is taken
+        // ahead of the bind (`snapshot_read_destination`), so the bind need not come first.
         let rhs_built_into_place = place_builds_literals
             && matches!(code.unspan(), Value::Block(bl)
-                if matches!(bl.operators.first().map(Value::unspan), Some(Value::Set(acc, adopted))
-                    if adopted.unspan() == to.unspan()
-                        && !bl.operators[1..].iter().any(|o|
-                            matches!(o.unspan(), Value::Set(w, _) if w == acc))));
+            if matches!(bl.operators.last().map(Value::unspan), Some(Value::Var(acc))
+                if {
+                    let mut binds = bl.operators.iter().filter_map(|o| match o.unspan() {
+                        Value::Set(w, from) if w == acc => Some(from),
+                        _ => None,
+                    });
+                    binds.next().is_some_and(|from| from.unspan() == to.unspan())
+                        && binds.next().is_none()
+                }));
         if !self.first_pass
             && op == "+="
             && let Type::Vector(elm_tp, _) = &f_type.base().clone()

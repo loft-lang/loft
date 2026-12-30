@@ -1704,13 +1704,30 @@ pub fn held_discharge(n: ir::Node) -> boolean {
   }
 }
 
+// The local that holds the subject of the `??` a member is read out of (`(boxed(i) ?? dense(5)).w`),
+// the default's work ref beside it; -1 where `n` is no such value.
+pub fn coalesce_subject(n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdBlock { block } => {
+      if block[0]!.name != "ncc" || len(block[0]!.operators) == 0 {
+        return -1;
+      }
+      match el_ir::unspan(block[0]!.operators[-1]!) {
+        NdIf { t } => match el_ir::unspan(t) { NdVar { n: subject } => subject, _ => -1 },
+        _ => -1
+      }
+    },
+    _ => -1
+  }
+}
+
 // The work ref that holds the record a member is read out of (`boxed(i)!.w`, or a member of such a
 // member, `boxed(i)!.d.v`), or -1.
 pub fn held_record_root(e: el::El, n: ir::Node) -> integer {
   match el_ir::unspan(n) {
     NdCall { def_nr, args } => if el::def(e, def_nr).name != "OpGetField" || len(args) != 3 { -1 } else {
       match el_ir::unspan(args[0]!) {
-        NdBlock { block } => if held_discharge(args[0]!) { el_types::deps(block[0]!.result[0] ?? ir::TyVoid)[0] ?? -1 } else { -1 },
+        NdBlock { block } => if held_discharge(args[0]!) { el_types::deps(block[0]!.result[0] ?? ir::TyVoid)[0] ?? -1 } else { coalesce_subject(args[0]!) },
         _ => held_record_root(e, args[0]!)
       }
     },

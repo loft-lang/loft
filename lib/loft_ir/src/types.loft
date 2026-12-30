@@ -997,3 +997,106 @@ pub fn functions_read(ts: vector<ir::DbType>) -> vector<integer> {
   out.sort();
   [for o in out if o#index == 0 || out[o#index - 1]! != o { o }]
 }
+
+pub fn show_refusal(ts: vector<ir::DbType>, tp: integer, seen: vector<boolean>) -> text {
+  if tp <= 6 || (seen[tp] ?? false) {
+    return "";
+  }
+  #decreases tp - len(seen)
+  while len(seen) <= tp {
+    seen += [false];
+  }
+  seen[tp] = true;
+  t = ts[tp];
+  if t == null {
+    return "a format of an unknown type";
+  }
+  match t.parts[0]! {
+    PtEnum { values } => {
+      for v in values {
+        if v.nr != 65535 {
+          r = show_refusal(ts, v.nr, seen);
+          if r != "" {
+            return r;
+          }
+        }
+      }
+      ""
+    }
+    PtStruct { fields } => show_fields_refusal(ts, fields, seen),
+    PtEnumValue { value: _, fields } => show_fields_refusal(ts, fields, seen),
+    PtVector { content } => show_refusal(ts, content, seen),
+    PtArray { content } => show_refusal(ts, content, seen),
+    PtHash { content, fields: _ } => show_refusal(ts, content, seen),
+    PtIndex { content, keys: _ } => show_refusal(ts, content, seen),
+    PtSorted { content, keys: _ } => show_refusal(ts, content, seen),
+    PtOrdered { content, keys: _ } => show_refusal(ts, content, seen),
+    PtRadix { content, fields: _ } => show_refusal(ts, content, seen),
+    PtTrie { content, key: _ } => show_refusal(ts, content, seen),
+    PtByte { start: _, nullable: _ } => "",
+    PtShort { start: _, nullable: _ } => "",
+    PtShortRaw { start: _, nullable: _ } => "",
+    PtInt { start: _, nullable: _ } => "",
+    PtIntRaw { start: _, nullable: _ } => "",
+    PtDbRef => "",
+    PtChildRec { content: _ } => "",
+    PtBase => "a format of a base type {t.name}",
+    _ => "a format of a keyed collection the interpreter does not render yet: {t.name}",
+  }
+}
+
+fn show_fields_refusal(ts: vector<ir::DbType>, fields: vector<ir::DbField>, seen: vector<boolean>) -> text {
+  for f in fields {
+    r = show_refusal(ts, f.content, seen);
+    if r != "" {
+      return r;
+    }
+  }
+  ""
+}
+
+// `Stores::reaches_reference`: can a value of `tp` hold a stored reference?
+pub fn reaches_reference(ts: vector<ir::DbType>, tp: integer, seen: vector<integer>) -> boolean {
+  t = ts[tp];
+  if t == null {
+    return false;
+  }
+  for s in seen {
+    if s == tp {
+      return false;
+    }
+  }
+  seen += [tp];
+  match t.parts[0]! {
+    PtDbRef => true,
+    PtStruct { fields } => any_field_reaches_ref(ts, fields, seen),
+    PtEnumValue { value: _, fields } => any_field_reaches_ref(ts, fields, seen),
+    PtEnum { values } => {
+      for v in values {
+        if v.nr != 65535 && reaches_reference(ts, v.nr, seen) {
+          return true;
+        }
+      }
+      false
+    }
+    PtVector { content } => reaches_reference(ts, content, seen),
+    PtArray { content } => reaches_reference(ts, content, seen),
+    PtSorted { content, keys: _ } => reaches_reference(ts, content, seen),
+    PtOrdered { content, keys: _ } => reaches_reference(ts, content, seen),
+    PtHash { content, fields: _ } => reaches_reference(ts, content, seen),
+    PtIndex { content, keys: _ } => reaches_reference(ts, content, seen),
+    PtRadix { content, fields: _ } => reaches_reference(ts, content, seen),
+    PtTrie { content, key: _ } => reaches_reference(ts, content, seen),
+    PtChildRec { content } => reaches_reference(ts, content, seen),
+    _ => false,
+  }
+}
+
+fn any_field_reaches_ref(ts: vector<ir::DbType>, fields: vector<ir::DbField>, seen: vector<integer>) -> boolean {
+  for f in fields {
+    if reaches_reference(ts, f.content, seen) {
+      return true;
+    }
+  }
+  false
+}

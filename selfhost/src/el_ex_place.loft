@@ -761,7 +761,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   // (What a call may read or write through the place's holder is built apart from the place.)
   apart = !is_tvfield && el_ex_append::built_apart(e, vars, op, p, rhs);
   if op == "+=" && !is_tvfield && !apart && e.p.nodes[rhs] is SVecLit && el_types::is_collection(el_types::base(p.tp)) {
-    return el_ex_append::field_append(e, vars, p, rhs);
+    return el_group::reindexed(e, vars, el_ir::unspan(p.code), el_ex_append::field_append(e, vars, p, rhs));
   }
   // A comprehension appended to a vector FIELD (`b.ops += [for o in b.ops { … }]`): the first pass
   // reads it into the field, as `parse_vector_for` enters with `is_field` — the element temp
@@ -804,12 +804,12 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   if op == "=" && p.tp is TyVector && vec_lit_len(e, rhs) > 0 {
     fvl = el_ex_append::field_vec_lit_assign(e, vars, p, rhs);
     if fvl != null {
-      return fvl!;
+      return el_group::reindexed(e, vars, el_ir::unspan(p.code), fvl!);
     }
   }
-  fvl_chain = if apart { null } else { el_ex_append::field_vec_chain_assign(e, vars, op, p, rhs) };
+  fvl_chain = if apart || (is_tvfield && op == "+=") { null } else { el_ex_append::field_vec_chain_assign(e, vars, op, p, rhs) };
   if fvl_chain != null {
-    return fvl_chain!;
+    return el_group::reindexed(e, vars, el_ir::unspan(p.code), fvl_chain!);
   }
   // A comprehension assigned or appended to a vector FIELD (`t.es = [for x in t.es …]`): `parse_vector`
   // enters as `is_field` on both passes (minting its `skip_free` element temp), and on pass 2 a
@@ -891,8 +891,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   // group is emptied as one (`keyed_group_clear`, loft#898: every view's spine reset, then the
   // primary that owns the records), then each item appended as `+=` builds it.
   if op == "=" && keyed_kind(p.tp) && !(p.tp is TyOptional) && vec_lit_len(e, rhs) > 0 && calls(e, el_ir::unspan(p.code), "OpGetField") {
-    kfa = el_ex_append::field_append(e, vars, p, rhs);
-    if e.first_pass {
+    kfa = el_ex_append::field_append(e, vars, p, rhs, replaces: true);
+    // (A literal built apart is cleared for as it is filed.)
+    if e.first_pass || vars.keyed_stage_len < 0 {
       return kfa;
     }
     kclears = el_group::group_clear(e, vars, el_ir::unspan(p.code));
@@ -1031,9 +1032,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   }
   // `assign_var_nr`'s text arm: `o.s += t` appends to a `_field_N` local and writes it back.
   // (An element at an index nothing proves reads as `text?`: its `_field_N` is `text?` too.)
+  // (Through `!` it is there: its halt stands behind the bind of the `_field_N`.)
   unproven = p.tp is TyOptional && el_types::base(p.tp) is TyText;
   if op == "+=" && (p.tp is TyText || unproven) {
-    f = el_vars::create_unique(vars, "field", if unproven { ir::TyOptional { inner: ir::TyText { dep: [] } } } else { ir::TyText { dep: [] } });
+    f = el_vars::create_unique(vars, "field", if unproven && vars.present_place != target { ir::TyOptional { inner: ir::TyText { dep: [] } } } else { ir::TyText { dep: [] } });
     x = el_ex_assign::expression(e, vars, rhs);
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);
@@ -1737,19 +1739,9 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     if el_types::base(x.tp) is TyVector && !(x.tp is TyOptional) {
       kfelem = match el_types::base(x.tp) { TyVector { inner: kfi } => kfi, _ => ir::TyVoid };
       if struct_ref(e, el_types::base(kfelem)) >= 0 && el_types::keyed_elem(el_types::base(pt)) == struct_ref(e, el_types::base(kfelem)) {
-        kclears = el_group::group_clear(e, vars, kplace);
-        kstage: vector<ir::Node> = [];
-        ksrc = x.code;
-        kowned_var = match el_ir::unspan(x.code) { NdVar { n: ksv } => len(el_types::deps(el_vars::tp(vars, ksv))) == 0, _ => false };
-        if !kowned_var {
-          krow = el_ex_vector::append_row(e, kfelem);
-          ktmp = el_vars::create_unique(vars, "_kfill_rhs", ir::TyVector { inner: kfelem, dep: [] });
-          kstage = [el_ir::v_set(ktmp, ir::NdNull), el::cl(e, "OpAppendVector", [ir::NdVar { n: ktmp }, x.code, ir::NdInt { n: krow }])];
-          ksrc = ir::NdVar { n: ktmp };
-        }
-        kfop = keyed_fill_op(e, vars, kplace, ksrc);
-        if kfop != null {
-          return ex(ir::NdInsert { items: kstage + kclears + [kfop!] }, ir::TyVoid);
+        kfilled = el_group::replaced_by_list(e, vars, kplace, x.code, kfelem);
+        if kfilled != null {
+          return kfilled!;
         }
       }
     }
@@ -2622,17 +2614,12 @@ fn builds_into_element(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: inte
   }
 }
 
+// Is `place` a part of a variable's record: a chain of field and element reads, through a `!` and
+// a call that answers a place?
 fn projection_place_chain(e: el::El, place: ir::Node) -> boolean {
   match el_ir::unspan(place) {
     NdVar { n: _ } => false,
-    NdCall { def_nr, args } => {
-      nm = el::def(e, def_nr).name;
-      if !(nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpGetRecord") || len(args) == 0 {
-        return false;
-      }
-      el_ir::unspan(args[0]!) is NdVar || projection_place_chain(e, args[0]!)
-    },
-    _ => false
+    _ => opt_vr_disturb::projection_place(e.b, place).v >= 0
   }
 }
 
@@ -2770,6 +2757,10 @@ pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: i
       },
       _ => {}
     }
+  }
+  // (…and one inside what a `-> &T` call answers, at the variable that call answers a place of.)
+  if aroot < 0 && !e.first_pass {
+    aroot = opt_vr_disturb::projection_place(e.b, place).v;
   }
   // `@FR-H-RefSet`: a `reference<T>` field (`h.r`, the pointer read `OpGetDbRef(<owner>,
   // <pos>)`) is RE-POINTED by a literal: the record built apart in its own `__ref_p2_N` — its
@@ -3010,6 +3001,12 @@ pub fn has_keyed_field(e: el::El, d: integer) -> boolean {
 // `reads_destination_by_another_name`'s alias half: an item of `items` names a local that views
 // `rec` (or what `rec` views) and whose type can hold the field's vector or its record element.
 pub fn alias_reads(e: el::El, vars: el_vars::Vars, rec: integer, inner: ir::TypeT, items: vector<integer>) -> boolean {
+  held = aliases_of(e, vars, rec, inner);
+  len(held) > 0 && len([for it in items if names_one_of(e, vars, it, held) { 1 }]) > 0
+}
+
+// The locals that view `rec`, or what `rec` views, and whose type can hold a vector of `inner`.
+pub fn aliases_of(e: el::El, vars: el_vars::Vars, rec: integer, inner: ir::TypeT) -> vector<integer> {
   base = [rec] + viewed_by(vars, rec);
   // Through the deps of every bind a local had on this pass (`views_of_any_bind`): a call
   // rebind clears the type's list, and a path that skips the rebind still reaches this write
@@ -3032,15 +3029,7 @@ pub fn alias_reads(e: el::El, vars: el_vars::Vars, rec: integer, inner: ir::Type
       held += [a];
     }
   }
-  if len(held) == 0 {
-    return false;
-  }
-  for it in items {
-    if names_one_of(e, vars, it, held) {
-      return true;
-    }
-  }
-  false
+  held
 }
 
 pub fn names_one_of(e: el::El, vars: el_vars::Vars, n: integer, vs: vector<integer>) -> boolean {
@@ -3632,7 +3621,7 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
   // loft#1196 — a comprehension appended to the vector it reads is not built in place.  (The first
   // pass reads every one of them into it, self-reading or not.)
   if (vt is TyVector || linked_vec) && bin == "+" && e.p.nodes[rhs] is SComprehension {
-    own_build = !e.first_pass && ((vars.captured.contains(v) && el_ex_append::calls_value(e, vars, rhs)) || el_ex_assign_link::reads_linked_place(e, vars, v, rhs) || (vars.vec_links.contains(v) && starts_with(el_vars::label(vars, v), "__vplace_") && el_ex_bind::runs_a_call(e, rhs)));
+    own_build = !e.first_pass && ((vars.captured.contains(v) && el_ex_append::calls_value(e, vars, rhs)) || el_ex_assign_link::reads_linked_place(e, vars, v, rhs) || el_ex_assign_link::reads_answered_place(e, vars, v, rhs));
     if !own_build {
       el_vars::drop_use(vars, v);
       cinner = match vt { TyVector { inner: ci } => ci, TyRefVar { inner: lvi } => match el_types::base(lvi) { TyVector { inner: ci } => ci, _ => ir::TyUnknown { n: 0 } }, _ => ir::TyUnknown { n: 0 } };
@@ -4678,7 +4667,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
       _ => {}
     }
   }
-  if el_types::base(x.tp) is TyVector && copies_whole_vector(e, vars, x.code) && !el_ex_bind::is_link(e, rhs!) {
+  if el_types::base(x.tp) is TyVector && (copies_whole_vector(e, vars, x.code) || el_ex_member::copies_a_made_choice(e, vars, v, x.code)) && !el_ex_bind::is_link(e, rhs!) {
     return el_ex_bind::vec_copy_bind(e, vars, v, x);
   }
   x = el_ex_member::name_branch_records(e, vars, v, x);

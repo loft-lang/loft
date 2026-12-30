@@ -13,12 +13,29 @@ implementation leaves this repository, and the work [@PLN91](../91-self-host/REA
 list for that.
 
 **It waits for [@PLN253](../253-cycle-member-alone/README.md)** (R11): every loft file compiles on
-its own first.  Until then only what measures goes on (R13): the readiness table, the reports
-behind it, and the ledgers of P3 and P3b.
+its own first.  Until then no Rust leaves; the work of
+[the list](#the-list-before-the-rust-can-go) goes on beside it, line by line (owner).
 
 **It has two thresholds, not one.**  At [the switch](#the-switch--loft-in-loft-decides-the-rust-runs-beside-it)
 loft in loft becomes the check that decides, with the Rust still here; what stands before it is
 speed.  At the cut (P7) the Rust leaves; what stands before that is the checks written in Rust.
+
+## The list before the Rust can go
+
+**The highest priority of the project (owner).**  `tuxedo-loft2` and `tuxedo-porter` work on this list and on
+nothing else.  Work that serves no line of it goes to another hand.
+
+| # | What | Who | Done when |
+|---|---|---|---|
+| L1 | Each file compiles on its own, in any order | `tuxedo-loft2`, @PLN253 | that plan is closed |
+| L2 | Loft in loft is fast enough | `tuxedo-porter` | every program of the corpus is reached within the job's time, and S6 below holds |
+| L3 | Loft in loft compiles itself | `tuxedo-porter` | P1 below: its own sources give the C it was built from |
+| L4 | One `loft` program, no script around the stages | `tuxedo-porter`, after L3 | P2 below |
+| L5 | The other tools: the editor server, the debug adapter, the documentation, the keys | after L4 | P4 below |
+| L6 | The build without cargo, here and in the libraries | after L4 | P6 and P5L below |
+| L7 | The Rust tests that have no loft twin yet | `cloud-no-rust` | the ledgers of P3 and P3b have no open row |
+
+The same answers and the same C (S2, S3) belong to each line: a program that answers wrong goes before speed.
 
 ## Goal
 

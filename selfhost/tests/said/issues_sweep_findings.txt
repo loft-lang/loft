@@ -198,7 +198,7 @@ fn hold_it() {
     v: vector<K> = [K { cb: fn() { w.n = w.n + 1; } }];
 }
 --- check 3
-Error: collection of a struct type that holds a capturing closure is not supported — element copies would dangle into the constructing function's frame; keep closure holders in local variables and pass them down as arguments at issue_318_vector_of_closure_carrying_struct_rejected.loft:5:19|8
+Error: a collection cannot hold `K`: its field `cb` stores a closure with captures — keep the value in a local variable and pass it as an argument, or store a function without captures and put the captured value in a field beside it at issue_318_vector_of_closure_carrying_struct_rejected.loft:5:19|8
 Warning[never-read]: Variable v is never read at issue_318_vector_of_closure_carrying_struct_rejected.loft:5:7
 === issue_323_factory_closure_reference_capture_survives_reuse
 struct Counter { n: integer }

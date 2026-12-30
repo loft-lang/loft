@@ -1934,7 +1934,7 @@ fn assignment_at(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op
   // (The value of an append: a branch arm answering a vector takes the append itself.)
   was_appended = vars.appended_value;
   vars.appended_value = op == "+=";
-  counts = e.first_pass && (op == "=" || op == "+=");
+  counts = e.first_pass && (op == "=" || op == "+=" && !el_ex_member::builds_into(e, vars, fb_known, rhs));
   if counts && fb_known >= 0 {
     el_ex_member::count_bind(e, fb_known);
   }
@@ -2662,47 +2662,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
         // naming it, sized, each item pushed, and the member set to it where it was null.
         app_inner = match el_types::base(mt) { TyVector { inner: ai } => ai, _ => ir::TyVoid };
         if op == "+=" && !(app_inner is TyVoid) && (el_ex_literal::push_op(app_inner) != "" || el_types::base(app_inner) is TyText) && match e.p.nodes[rhs!] { SVecLit { items: ais } => len(ais) > 0 && len([for aii in ais if (e.p.nodes[aii] is SRepeat) { aii }]) == 0, _ => false } {
-          aitems = match e.p.nodes[rhs!] { SVecLit { items: ais2 } => ais2, _ => [] };
-          vt2 = el_types::with_deps(el_types::without_deps(el_types::base(mt)), [tvar]);
-          av = el_vars::create_unique(vars, "vec", vt2);
-          el_vars::set_defined(vars, av);
-          // (`parse_vector`'s accumulator SEEDED from the tuple place: an inline ref, so its null
-          // init claims no store the seed overwrites — on the second pass, as Rust marks it.  The
-          // literal's element temp is minted beside it, an inline ref borrowing the tuple.)
-          if !e.first_pass {
-            el_vars::mark_inline(vars, av, "build_vector_list");
-          }
-          aelm = el_vars::create_unique(vars, "elm", ir::TyReference { n: 0, dep: [tvar] });
-          el_vars::mark_inline(vars, aelm, "unique_elm_var");
-          axs: vector<Ex> = [];
-          for ai2 in aitems {
-            axs += [expression(e, vars, ai2)];
-          }
-          if e.first_pass {
-            return ex(ir::NdNull, ir::TyVoid);
-          }
-          el_vars::in_use(vars, tvar, true);
-          aat = ir::NdVar { n: av };
-          aops: vector<ir::Node> = [el_ir::v_set(av, ir::NdTupleGet { var: tvar, idx: tix }), el::cl(e, "OpPreAllocVector", [aat, ir::NdInt { n: len(aitems) }, ir::NdInt { n: elem_size(app_inner) }])];
-          tvk = if el_types::base(app_inner) is TyText { el_ex_base::vector_store(e, el_types::base(app_inner), "text") } else { -1 };
-          for ax in axs {
-            asv = stored(e, vars, ax, app_inner);
-            if asv == null {
-              refuse_known(e, ax.tp, "an item appended to a tuple member of another type: {type_kind(ax.tp)}");
-              return ex(ir::NdNull, ir::TyVoid);
-            }
-            if el_types::base(app_inner) is TyText {
-              aops += [
-                el_ir::v_set(aelm, el::cl(e, "OpNewRecord", [aat, ir::NdInt { n: tvk }, ir::NdInt { n: 65535 }])),
-                el::cl(e, "OpSetText", [ir::NdVar { n: aelm }, ir::NdInt { n: 0 }, asv!]),
-                el::cl(e, "OpFinishRecord", [aat, ir::NdVar { n: aelm }, ir::NdInt { n: tvk }, ir::NdInt { n: 65535 }])
-              ];
-            } else {
-              aops += [el::cl(e, el_ex_literal::push_op(app_inner), el_ex_literal::push_args(e, vars, app_inner, aat, asv!))];
-            }
-          }
-          aops += [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdTupleGet { var: tvar, idx: tix }]), ir::NdTuplePut { var: tvar, idx: tix, inner: aat }, ir::NdNull), aat];
-          return ex(el_ir::v_block(aops, vt2, "Vector"), ir::TyVoid);
+          return el_ex_absent::member_pushes(e, vars, tvar, tix, mt, app_inner, rhs!);
         }
         // `b.0 += [[6]]`: an item that is itself built in its element (a nested vector) takes the
         // same accumulator seeded from the member, the literal's own build appending into it.
@@ -2724,6 +2684,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
           }
           el_vars::in_use(vars, tvar, true);
           nat = ir::NdVar { n: nav };
+          nops = el_ex_literal::member_snapshot(e, vars, nops, ir::NdTupleGet { var: tvar, idx: tix }, app_inner);
           nops = nops[..-1] + [el_ir::v_if(el::cl(e, "OpVectorIsNull", [ir::NdTupleGet { var: tvar, idx: tix }]), ir::NdTuplePut { var: tvar, idx: tix, inner: nat }, ir::NdNull), nat];
           return ex(el_ir::v_block(nops, nvt, "Vector"), ir::TyVoid);
         }
@@ -4153,7 +4114,7 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // `@FR-B-Copy` (`collection_bind_source`): a whole vector local, or a vector field read off an
   // owned record, bound to a local is COPIED into a store of the local's own
   // (`lower_vec_copy_bind`).  A `&` asks for the view.
-  if el_types::base(el_types::peel_link(x.tp)) is TyVector && copies_whole_vector(e, vars, x.code) && !el_ex_bind::is_link(e, rhs!) {
+  if el_types::base(el_types::peel_link(x.tp)) is TyVector && (copies_whole_vector(e, vars, x.code) || el_ex_member::copies_a_made_choice(e, vars, v, x.code)) && !el_ex_bind::is_link(e, rhs!) {
     el_ex_bind::first_vector_bind(e, vars, v, el_types::base(el_types::peel_link(x.tp)), at);
     return el_ex_bind::whole_vector_bind(e, vars, v, ex(x.code, el_types::unlink(x.tp)));
   }

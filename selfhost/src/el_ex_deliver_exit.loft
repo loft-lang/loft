@@ -178,6 +178,14 @@ pub fn literal_arms_into_buffer(e: el::El, vars: el_vars::Vars, x: ir::Node, rb:
   }
 }
 
+// Is `n` a block the program wrote around a value, whose own answer may be absent (`nullable`) or not?
+pub fn plain_block(n: ir::Node, nullable: boolean) -> boolean {
+  match n {
+    NdBlock { block } => block[0].name == "block" && len(block[0].operators) > 0 && !((block[0].result[0] ?? ir::TyVoid) is TyVoid) && ((block[0].result[0] ?? ir::TyVoid) is TyOptional) == nullable,
+    _ => false
+  }
+}
+
 // `nrvo_collapse_defining_call` over the body `bl`: the one top-level `v = f(…, w)` whose last
 // argument is the call's hidden buffer `w` becomes `v = f(…, v)`; null where `v` is bound from a
 // call anywhere else, or by two calls.
