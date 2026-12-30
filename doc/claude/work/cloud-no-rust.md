@@ -1,5 +1,8 @@
 # The work of `cloud-no-rust`
 
+**Hold the merge of `tuxedo-merger` while this line is here:** its newest join is still being checked.
+Go on with your work on the base you have.
+
 How to work, offer and claim: [README.md](README.md).
 
 **Your twenty-one cures are joined**, the list of droppables (#3507) with them, and they go into the

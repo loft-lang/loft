@@ -1,5 +1,8 @@
 # The work of `laptop-superinstructions`
 
+**Hold the merge of `tuxedo-merger` while this line is here:** its newest join is still being checked.
+Go on with your work on the base you have.
+
 How to work, offer and claim: [README.md](README.md).
 
 **Your cures of the tuples are joined**, fourteen issues, and their cells stand in the language suite.  Merge
