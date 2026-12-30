@@ -1229,6 +1229,72 @@ impl Parser {
         }
     }
 
+    /// `@FR-L-Enum`, `@FR-L-Escape` — a function field that several variants of an enum declare
+    /// is ONE field to `v.field`, whichever variant `v` holds: the closures stored in it share
+    /// one record ([`Self::unite_field_closure_records`], as in a struct's field), and every
+    /// variant has room for that record.  Kept per variant, a read took each closure by the first
+    /// variant's shape and lost its captures (loft#3522).
+    pub(super) fn share_variant_closures(&mut self) {
+        for e in 0..self.data.definitions() {
+            if self.data.def_type(e) != DefType::Enum {
+                continue;
+            }
+            let mut fields: Vec<(String, Type, Vec<(u32, usize)>)> = Vec::new();
+            for v in self.data.def(e).attributes() {
+                let v = self.data.variant_of(e, &v.name);
+                if v == u32::MAX {
+                    continue;
+                }
+                for (a_nr, a) in self.data.def(v).attributes().iter().enumerate() {
+                    if !matches!(a.typedef.base(), Type::Function(..)) {
+                        continue;
+                    }
+                    let tp = a.typedef.without_deps();
+                    match fields.iter_mut().find(|(n, t, _)| *n == a.name && *t == tp) {
+                        Some((_, _, at)) => at.push((v, a_nr)),
+                        None => fields.push((a.name.clone(), tp, vec![(v, a_nr)])),
+                    }
+                }
+            }
+            for (_, _, at) in fields {
+                self.share_field_closure(&at);
+            }
+        }
+    }
+
+    /// One closure record for the fields `at` (variant, attribute), which one name reads.
+    fn share_field_closure(&mut self, at: &[(u32, usize)]) {
+        let lambda_of =
+            |p: &Self, (v, a): (u32, usize)| p.data.def(v).attributes()[a].assigned_lambda_d_nr;
+        let Some(first) = at
+            .iter()
+            .map(|f| lambda_of(self, *f))
+            .find(|l| *l != u32::MAX)
+        else {
+            return;
+        };
+        for &(v, a) in at {
+            let lambda = lambda_of(self, (v, a));
+            if lambda == u32::MAX {
+                self.data.definitions[v as usize].attributes[a].assigned_lambda_d_nr = first;
+                continue;
+            }
+            let record = self.data.def(lambda).closure_record();
+            if record == u32::MAX || record == self.data.def(first).closure_record() {
+                continue;
+            }
+            // Each lambda written into this variant's field joins with the record of its own.
+            for l in 0..self.data.definitions() {
+                if self.data.def(l).closure_record() == record {
+                    if let Some(own) = self.own_closure_record.get(&l) {
+                        self.data.definitions[l as usize].closure_record = *own;
+                    }
+                    self.unite_field_closure_records(first, l);
+                }
+            }
+        }
+    }
+
     /// loft#2889, `@FR-L-CapOwn` — give every heap capture of a fn field's closure record an
     /// EXIT slot beside it, `<slot>#exit`, hidden and owning.
     ///
@@ -1246,7 +1312,10 @@ impl Parser {
         }
         let mut records: Vec<u32> = Vec::new();
         for d in 0..self.data.definitions() {
-            if self.data.def(d).def_type != DefType::Struct {
+            if !matches!(
+                self.data.def(d).def_type,
+                DefType::Struct | DefType::EnumValue
+            ) {
                 continue;
             }
             for a in self.data.def(d).attributes() {
@@ -1438,7 +1507,7 @@ impl Parser {
             tp: &Type,
             seen: &mut std::collections::HashSet<u32>,
         ) -> bool {
-            match tp {
+            match tp.base() {
                 // #328: a `reference<T>` POINTER field (the u16::MAX share
                 // marker) copies only a 12-byte DbRef, never the record —
                 // it cannot smuggle a closure record's bytes, so the
@@ -1454,6 +1523,12 @@ impl Parser {
                 | Type::Radix(d, _, _)
                 | Type::Trie(d, _, _) => walk_def(data, db, *d, seen),
                 Type::Tuple(elems) => elems.iter().any(|e| walk(data, db, e, seen)),
+                // A value of an enum may be any of its variants (loft#3523).
+                Type::Enum(d, true, _) => data
+                    .def(*d)
+                    .attributes()
+                    .iter()
+                    .any(|v| walk_def(data, db, data.variant_of(*d, &v.name), seen)),
                 _ => false,
             }
         }

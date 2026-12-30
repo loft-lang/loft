@@ -878,7 +878,9 @@ impl Parser {
                 if let Value::Var(nr) = code {
                     t = t.depending(*nr);
                 }
-                if self.first_pass && self.amp_pending {
+                if self.first_pass && (self.amp_pending || matches!(t.base(), Type::Function(..))) {
+                    // `@FR-L-Escape` — a closure assigned to a function field is recorded on the
+                    // field in this pass, which finds it by the read on the left.
                     // `@FR-B-Ref-Lvalue` — under a `&` bind the first pass needs the field as
                     // the PLACE it is, because a scalar or text link is typed from the read's
                     // shape (`scalar_place_ref`, `is_text_place`): a placeholder there typed

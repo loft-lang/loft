@@ -1190,7 +1190,10 @@ impl Parser {
     /// union of several lambdas' records (`unite_field_closure_records`) read it.
     fn record_deferred_lambda_fields(&mut self) {
         for (d_nr, field, lambda) in std::mem::take(&mut self.deferred_lambda_fields) {
-            if self.data.def_type(d_nr) != DefType::Struct {
+            if !matches!(
+                self.data.def_type(d_nr),
+                DefType::Struct | DefType::EnumValue
+            ) {
                 continue;
             }
             let f_nr = self.data.attr(d_nr, &field);
@@ -1240,6 +1243,7 @@ impl Parser {
         // @FR-L-Escape (loft#2749) — the layout pass 1 deferred, now that every file's
         // assignments into a fn field are recorded (`Parser::lay_out_types`).
         self.record_deferred_lambda_fields();
+        self.share_variant_closures();
         self.add_field_exit_slots();
         if let Some(start) = self.deferred_layout_from.take() {
             self.lay_out_types(start);

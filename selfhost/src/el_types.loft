@@ -333,6 +333,17 @@ fn type_carries_closure_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> 
       }
       false
     },
+    // (A value of an enum may be any of its variants, loft#3523.)
+    TyEnum { n, is_ref } => {
+      if is_ref {
+        for v in el::def(e, n).attributes {
+          if def_carries_closure_in(e, el::variant_of(e, n, v.name), seen) {
+            return true;
+          }
+        }
+      }
+      false
+    },
     _ => false
   }
 }
