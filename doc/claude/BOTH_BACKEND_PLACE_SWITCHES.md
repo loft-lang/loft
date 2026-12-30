@@ -66,11 +66,17 @@ growing the list, reads the room the element left, or is refused.  With it off, 
 reads the element gets a copy (`scopes::link_keep`), and so does a read beside an index that moves the
 list, `pick(e, 0).h[grow(e, 1)]`, where `pick` has an effect of its own.
 
-**`LOFT_NO_RECORD_PLACE_TURN=1`** (`@FR-E-Asgn`, parse time) copies a record or a struct-enum into
+**`LOFT_NO_RECORD_PLACE_TURN=1`** (`@FR-E-Asgn`) copies a record or a struct-enum into
 an element with the value read before the place's index (`h.ps[next(h)] = made(h)` runs `made`
 first).  With it off, an index that runs code or that the value can change is taken into an
-`__index_N` ahead of the write (`Parser::record_place_turn`).  A local the value writes is
+`__index_N` ahead of the write (`Parser::record_place_turn`), and so are a call or a choice the place starts at
+and the indices below it (`scopes::place_turn`).  A local the value writes is
 `fix_place_before_value`'s, which no switch turns off.
+
+**`LOFT_NO_PLACE_HOLDER=1`** (`@FR-B-View`, parse time) types the name a write's place is bound to
+(`mk().y[1] = [9]`) without the temp that holds the call's answer.  The name views that
+temp (`Parser::held_answer`) otherwise; without it the scope pass releases the answer twice
+(`@FR-H-FreeTwice`).
 
 **`LOFT_NO_HELD_SLOT=1`** (`@FR-E-Once`, parse time) writes a `T?` record slot by naming its place
 in every step, the clear, the tag and the payload: `slot(h) = null` calls `slot` twice, a present

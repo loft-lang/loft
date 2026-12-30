@@ -38,8 +38,7 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Work | Done when |
 |---|---|---|
-| 0, now | **The offered cut "an early return of a generic's list" is not joined: the line has a cure of the same shapes.**  Merge `origin/tuxedo-merger` into your branch (`git merge origin/tuxedo-merger`, the suite at its pin), which is newer than `integration-ready`.  Take the line's side in `el_ex_base.loft` and `el_ex_deliver*.loft`, then run your new cell `an-early-return-of-a-generics-list-answers-it.loft`.  `own_list_tail`, `written_exits`, `exits_delivered` and `answers_beside_buffer` there do what your `own_store_vector_call` and the wider `fresh_tail_call` do.  Where a shape of the cell still fails, widen those functions; add no second one that asks the same | the cell passes interpreted and compiled, `F-Ret` and `H-Drop` stay as they are, and the cut holds only what the line did not have |
-| 1, before the rest | [The programs the corpus of the base finds wrong](#the-corpus-of-the-base): what is left, in five points | each passes interpreted and compiled |
+| 1, now | **The tests of loft in loft that do not end in time.**  In the check of every program the ordinary programs are all reached now, and nearly all are right; what is left are the tests of `selfhost/tests/` ([the list](#the-corpus-of-the-base)).  Find for each what takes the time.  A slow step of loft in loft is a fault and is cured; a test that asks too much at once is split by subject | each ends within 120 s on GitHub, interpreted and compiled, with the time before and after in the commit text |
 | 2, an old issue | **#3142**: `promote_work_buffers` copies every child of a node, whole, at every level of its walk.  Your cures made `lifetime_report_test` and `op_names_test` quick by reading less source; look whether `load_test` stays within its limit too, and whether the walk still copies.  Measure its part of the time on a large program, for instance the elaborator read by itself | the three programs pass both halves within 300 s, and the walk visits a child without a copy, or the measurement says that it costs nothing that counts; `Fixes #3142` |
 | 3, a measurement | **Does loft in loft compile itself?**  Give the front end and the C writer of loft in loft their own sources: `cgen`, `lil_vm`, `lil_middle`, then `lil_elab`, under a memory cap, one at a time.  Cure nothing yet | a table: per tool what is refused (the message and the first place), the time and the peak memory, and whether the C equals the one the Rust writes.  It is step P0 of [toolchain-seed.md](../91-self-host/toolchain-seed.md), and the size of the rest hangs on it |
 | 4 | S6 there, the start: an empty program takes 8.7 times the Rust's processor time.  Measure it again on the base, name the three largest causes, cure them one by one | the same answers and the same C, with the time before and after in the commit text |
@@ -48,11 +47,11 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 | 7 | A local that is answered at two places after two `+=`, or as `T?` by `if c { t } else { null }`, is copied out by the port where the Rust builds it in the answer.  So a program whose record holds a reference into itself is refused by the port and taken by the Rust (seen with issue #3491) | both forms are built in the answer, with a cell right in both halves and the same C |
 | 8 | Three programs the port got wrong when they were found; run each on the current base first and cure what is still wrong: a lambda that answers a copy of its record parameter (`fn(h: S) -> S { y = h; y }`) leaves a store; a generic that answers `vector<U>`, or a struct that holds one, with a variant given for `U`, is refused; `v.by_k[11] = E { … }` on a struct with two keyed members is taken where the Rust refuses it | a cell for each, right in both halves |
 | 9 | Three things the port accepts or refuses otherwise than the Rust: `&x[i].es` and `&x[0]!.es` are accepted; an append to a captured list whose items are no plain scalars is refused; a list written into a link to an optional hash (`b = &x.q.by_k; b = g`) is accepted | a cell for each, the same answer on both |
+| 9b | Four writes below a call, with `fn mk() -> H { H { t: [(1, [1]), (2, [2])], u: [(1, 1)], r: [(1, R { n: 1 })] } }`.  The port refuses `mk().t[0]!.1 = [9]`, `mk().u[0]!.1 += 9` and `mk().r[0]!.1 = R { n: 9 }`, which the Rust takes; it takes `mk().w[0] = tx()` on a `w: vector<text>`, which the Rust refuses | a cell for each, the same answer on both |
 | 10 | A generic record inside a generic record: in an instance the port keeps the rows of the template. `struct In<T> { xs: vector<T>, m: integer }  struct Out<T> { b: In<T>, bs: vector<In<T>>, v: T }`: in a generic, `"{o.b}"` prints `{}`, `o.bs[0]!` reads garbage, and a function that takes `o: Out<T>` can end with signal 11 | both programs answer as the Rust does, with `T` a number, a text and a record; a cell for each |
 | 11 | S4 of [README § The switch](README.md#the-switch--loft-in-loft-decides-the-rust-runs-beside-it): a test that names a `LOFT_*` switch on its `ARMED` line must fail with that switch on, through both halves of the port.  A list first: which switches work, which are named nowhere in the port; then the missing ones, each beside the cure it turns off | every such test fails with its switch on, or its line says why the port has nothing to turn off |
 | 12 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform): the runs on Windows and macOS that are open there | as that section says |
 | 13 | Part 8, row 18: `LOFT_LIVE_FLIP` | a function is handed over while the program runs, both ways |
-| 14 | Part 8, row 19: a host program that loads a loft program | the tests of `src/host.rs` pass over the port |
 
 The rows have no order among themselves but this one: when a row waits for something, take the next and say so in
 the offer.  When fewer than three are left, say that too.
@@ -66,38 +65,19 @@ The corpus jobs on `integration-ready` name these; the next pull request is cut 
 the current base first, since some may be right by then, and take the groups in this order.  Offer each
 group by itself as soon as it passes: a small offer is joined the same evening.
 
-- **Joined, and out of this list**: the refusal of "a vector `return` before the body's end", the absent list of a
-  lambda in a generic, the message of a name read in its own binding, and the module lists of nine slow tests.  `places_test` and `base_names_test` take 184 and 194 of their 300 s: they are next for the time.
-- **The corpus does not end, and the ordinary programs are not the reason.**  In the last run one part of four came to
-  its end: 1153 of 1159 programs right, at 50 to 60 programs a minute.  Another part reached 44 of 1123, since the long
-  tests of `selfhost/tests/` stand first and took its whole time.  The order of the run is changed by another hand;
-  yours are the long tests: `called_test`, `pages_run_test`, `env_switches_test`, `placement_test` and `images_test`
-  took five minutes or more each, `op_names_test` and `publish_test` came past their limit or near it.
-- **Joined since**: one home for `one_op_wrapper` in `lib/loft_ir`, `debug_reverse_test` and `profile_inproc_test`, the
-  package and registry tests without the elaborator, `image_reads_test`, `serve_test`, and shorter module lists for
-  `types_test`, `frame_test` and `lazy_facts_test`.  The next round on the base says what is still past its limit: read
-  that first.  The limit stays, and a module list is cut by moving a shared rule to where both can read it.
-- **Perhaps left of that run**: `bodies`, and interpreted only `slot_matrix_test`; interpreted past the limit and compiled
-  with a failing test: `abstract_alias_test`, `env_switches_test`, `superseded_lib_test` and `placement_test`.  Read that
-  failure first, it may be the limit inside the test.  `said_lints_test` and `small_programs_test` failed there with
-  the Rust loft too: those are not yours.
-- **A right program is refused**: `return g(mk, n);` before the end of a named function that answers a list.  The Rust
-  runs it; three cells of `H-Drop` with a generic that answers a list show it.
-- **`E-Place/a-read-beside-a-key-that-moves-its-list-has-the-record-as-it-was`**: `test_a_hash` fails, "bound null".
-- **`Col-Group/a-write-to-a-member-of-a-group-works-its-path-out-once`**: refused, "an assignment to a nullable
-  place: an element of TyReference given TyNull".  Compiled the same.
-
-- **`E-Place/a-write-beside-a-key-that-leaves-its-list-lands`**: the two tests of a member of a group write another value
-  than the Rust.  The half of `src/parser/group_holders.rs` for a linked group is registered as not ported
-  (`selfhost/citations/src/parser/group_holders.rs.tsv`): port it, and see whether the `Col-Group` cell above goes with it.
-  **The Rust is ready for it now**: a write finds its place before its value when the write goes deeper than the
-  element (issue #3550).  The node that keeps two forms of a group write carries that place, and
-  `acting_links::choose_group_writes` picks the form.  Port the two together; the cells of `E-Place` hold them.
-
-Not yours any more: `F-Default-Held/3240-…` ("unwritten"), which `cloud-no-rust` has cured on its branch.
-
-Not yours: `B-RefType-Return/3430-…` and `E-Place-Held/an-element-of-a-called-links-list-…`, whose cure is on its
-way, and `tests/scripts/2707-collection-place-return-assign-and-append.loft`, which the Rust gets wrong too.
+- **Joined**: the places beside a value that moves its list (`scope_acting_links.loft`, the group writes, a value that
+  moves elements), and the early return of a generic's list.  Merge `origin/tuxedo-merger` before you go on.  Another
+  hand had written the same step, unknown to either: push your branch at each step that compiles, also when it is not
+  finished, so that others see what you are at.
+- **The ordinary programs**: all of them are reached, about four in a thousand are wrong, and those have an owner.  One is yours, in the ground of your last cut, and holds the pull
+  request: `F-Ret/a-list-that-may-be-absent-is-answered-from-inside-a-block`, refused with "a function returning a
+  nullable vector from this tail: return".  Run it on the joined line first; it may be right by now.
+- **Yours, the tests that take too long** in the last run: `host_call_test` (811 s), `slot_matrix_test` (687 s),
+  `run_test` (584 s), `called_test`, `base_names_test`, `places_test`, `free_order_test` and `store_records_test` (past
+  their limit), and in the next group `lower_test`, `registry_cmd_test`, `loft_ir_test`, `bash_test` and `compat_test`
+  (one to three minutes).
+- `selfhost/src/el_ex_place.loft` stands at 4990 lines, just under the ceiling of 5000: put nothing new into it.  Its
+  split is yours too, once the write that follows its element (issue #3532) is joined.
 
 ## Part 0 — The check says "pass" for a program the port refuses
 

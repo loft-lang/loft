@@ -36,8 +36,7 @@ fn main(raw_args: vector<text>) {
       eprintln("host_cgen: cannot read {raw_args[2]!}");
       exit(2);
     }
-    tail = lil_host_c::source_keep_tail(b!);
-    if !file(raw_args[3]!).write("{orig!}{tail}").ok() {
+    if !file(raw_args[3]!).write(lil_host_c::with_source_keep(b!, orig!)).ok() {
       eprintln("host_cgen: cannot write {raw_args[3]!}");
       exit(2);
     }
