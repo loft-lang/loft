@@ -9,7 +9,11 @@
                    `scripts/switch_ab.py` compares the two forms
     compiled       only the C the compiler writes changes: the interpreter is its second answer
     fix            the off form is a defect a cure removed; the cells that say `@catches:` or `@caught-by:` hold it
-    other          a diagnostic, a cache, an install or a build step: no program's code changes
+    other          a checking mode, a diagnostic, a cache, an install or a build step: no program's code changes
+
+An optimisation whose off form alone is refused has the reason in a third column and is not
+compared.  `scripts/switch_texts.tsv` lists the programs whose text rightly differs with a compared
+one, with both texts and the rule that decides.
 
     scripts/switch_kinds.py check                 # every switch has a word, and a true one
     scripts/switch_kinds.py list [KIND]           # the switches of one kind (optimisation)
@@ -38,6 +42,7 @@ import tarfile
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REGISTER = os.path.join(HERE, "scripts", "switch_kinds.tsv")
+TEXTS = os.path.join(HERE, "scripts", "switch_texts.tsv")
 KINDS = ("optimisation", "compiled", "fix", "other")
 SWITCH = re.compile(r"\bLOFT_NO_[A-Z0-9_]+\b")
 CATCHES = re.compile(r"^// @(?:catches|caught-by): (LOFT_NO_[A-Z0-9_]+)(?![A-Z0-9_+])", re.M)
@@ -173,20 +178,41 @@ class Tree:
         return {path for path, _ in self.asked(switch)}
 
 
+def texts():
+    """{(switch, program's file name)} of the differences a rule was read for."""
+    out = set()
+    if not os.path.exists(TEXTS):
+        return out
+    with open(TEXTS, encoding="utf-8") as fh:
+        for n, line in enumerate(fh, 1):
+            if line.startswith("#") or not line.strip():
+                continue
+            cols = line.rstrip("\n").split("\t")
+            if len(cols) != 5 or not all(cols) or not cols[4].startswith("@FR-"):
+                fail(f"{os.path.relpath(TEXTS, HERE)}:{n}: want switch, program, both texts and the rule (`@FR-…`), by tabs")
+            out.add((cols[0], cols[1]))
+    return out
+
+
 def register():
-    kinds, order = {}, []
+    """The word of each switch, the switches in the file's order, and those not compared."""
+    kinds, order, apart = {}, [], set()
     with open(REGISTER, encoding="utf-8") as fh:
         for n, line in enumerate(fh, 1):
             if line.startswith("#") or not line.strip():
                 continue
             cols = line.rstrip("\n").split("\t")
-            if len(cols) != 2 or cols[1] not in KINDS:
+            if len(cols) not in (2, 3) or cols[1] not in KINDS or not cols[-1]:
                 fail(f"{os.path.relpath(REGISTER, HERE)}:{n}: want `<switch><tab><{'|'.join(KINDS)}>`")
+            if len(cols) == 3:
+                if cols[1] != "optimisation":
+                    fail(f"{os.path.relpath(REGISTER, HERE)}:{n}: only an optimisation says why it is not compared")
+                apart.add(cols[0])
             if cols[0] in kinds:
                 fail(f"{os.path.relpath(REGISTER, HERE)}:{n}: {cols[0]} is listed twice")
             kinds[cols[0]] = cols[1]
             order.append(cols[0])
-    return kinds, order
+    return kinds, order, apart
 
 
 def caught():
@@ -204,7 +230,7 @@ def caught():
 
 
 def check():
-    kinds, order = register()
+    kinds, order, apart = register()
     asked = {s for text in tree_sources().values() for s in SWITCH.findall(text)}
     bad = []
     for s in sorted(asked - set(kinds)):
@@ -217,14 +243,18 @@ def check():
     for s, program in sorted(caught().items()):
         if kinds.get(s) == "optimisation":
             bad.append(f"{s} is called an optimisation, and {program} says it catches a defect with it off: a fix")
+    for s, program in sorted(texts()):
+        if kinds.get(s) != "optimisation" or s in apart:
+            bad.append(f"{os.path.relpath(TEXTS, HERE)} lists {program} for {s}, which is not compared: drop the line")
     for line in bad:
         print(f"switch_kinds: {line}")
     return 1 if bad else 0
 
 
 def optimisations():
-    kinds, order = register()
-    return [s for s in order if kinds[s] == "optimisation"]
+    """The optimisations that are compared."""
+    kinds, order, apart = register()
+    return [s for s in order if kinds[s] == "optimisation" and s not in apart]
 
 
 def before(days):
@@ -287,7 +317,7 @@ def main():
     if a.cmd == "check":
         return check()
     if a.cmd == "list":
-        kinds, order = register()
+        kinds, order, _ = register()
         lines = [s for s in order if kinds[s] == a.kind]
     elif a.cmd == "changed":
         lines = grouped(changed(a.since or before(a.days), a.verbose), a.size)

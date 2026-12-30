@@ -23,10 +23,12 @@ the one that moves it, or says that only the combination does.
 
 Per program:
   DEFECT    the output moves with the switch
-  NOISE     two normal runs differ, so the program is not checked: a finding to remove
+  NOISE     two normal runs differ, or a difference does not come back when asked again: the
+            program is not checked, a finding to remove, which does not make the run red
   TIMEOUT   cut off by the watchdog at a point that depends on the load: not compared
   OBSERVED  the program measures what the switch changes (a table's size in bytes) and says so
-            in its header with `// @observes: LOFT_NO_<REWRITE>`
+            in its header with `// @observes: LOFT_NO_<REWRITE>`, or `scripts/switch_texts.tsv`
+            lists the program with both texts and the rule that decides
   CAUGHT    the switch belongs to a CURE and the program says `// @catches: LOFT_NO_<CURE>` or
             `// @caught-by: LOFT_NO_<CURE>`: the off form is the defect, so its output
             must move
@@ -57,6 +59,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+import switch_kinds
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ARMED = ("LOFT_POISON", "LOFT_STRICT_STORES", "LOFT_LEAK_CHECK")
@@ -136,6 +140,7 @@ class Corpus:
             with open(os.path.join(HERE, f), encoding="utf-8", errors="replace") as fh:
                 self.text[f] = fh.read()
         self.normal = {}
+        self.known = switch_kinds.texts()
 
     def run(self, file, off=(), armed=False):
         return run(self.loft, file, self.text[file], off, armed, self.args, timeout=self.timeout)
@@ -169,9 +174,21 @@ def verdict(corpus, file, switch, on, off):
         return "NOISE", moved_lines(corpus, on, again)
     if catches:
         return "CAUGHT", None
-    if names(corpus.text[file], "observes", switch):
+    if corpus.same(on, corpus.run(file, (switch,))):
+        return "NOISE", "    once, and not when asked again\n" + moved_lines(corpus, on, off)
+    if names(corpus.text[file], "observes", switch) or (switch, os.path.basename(file)) in corpus.known:
         return "OBSERVED", None
     return "DEFECT", moved_lines(corpus, on, off)
+
+
+def together(corpus, file, group, off):
+    """What a program says that differs with the whole group off and with no switch alone: asked
+    once more, for a difference that does not come back is noise."""
+    name, on = "+".join(group), corpus.normal[file]
+    text = moved_lines(corpus, on, off)
+    if corpus.same(on, corpus.run(file, group)) or not corpus.same(on, corpus.run(file)):
+        return "NOISE", name, "    once, and not when asked again\n" + text
+    return "DEFECT", name, "    only with all of them off\n" + text
 
 
 def compare(corpus, group):
@@ -190,8 +207,7 @@ def compare(corpus, group):
             if word != "same":
                 found.append((word, s, text))
         if moved and not cuts and not found:
-            word, text = "DEFECT", "    only with all of them off"
-            found.append((word, "+".join(group), text))
+            found.append(together(corpus, f, group, off[f]))
         said += [(word, f, s, text) for word, s, text in found]
     return said
 

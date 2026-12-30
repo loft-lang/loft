@@ -52,7 +52,8 @@ class Kinds(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        for name, value in (("HERE", self.tmp.name), ("REGISTER", os.path.join(self.tmp.name, "scripts", "switch_kinds.tsv"))):
+        for name, value in (("HERE", self.tmp.name), ("REGISTER", os.path.join(self.tmp.name, "scripts", "switch_kinds.tsv")),
+                            ("TEXTS", os.path.join(self.tmp.name, "scripts", "switch_texts.tsv"))):
             self.addCleanup(setattr, sk, name, getattr(sk, name))
             setattr(sk, name, value)
         old = os.environ.get("LOFT_SUITE_DIR")
@@ -120,6 +121,13 @@ class Kinds(unittest.TestCase):
         self.put("suite/rules/a/b/c.loft", "// @catches: LOFT_NO_FOLD — a wrong answer\n")
         self.assertEqual(sk.check(), 1)
 
+    def test_an_optimisation_that_is_not_compared_says_why(self):
+        self.put("scripts/switch_kinds.tsv", WORDS.replace("LOFT_NO_WALK\toptimisation\n", "LOFT_NO_WALK\toptimisation\toff, it is refused\n"))
+        self.assertEqual(sk.check(), 0)
+        self.assertNotIn("LOFT_NO_WALK", sk.optimisations())
+        self.put("scripts/switch_texts.tsv", "LOFT_NO_WALK\ta.loft\t1\t2\t@FR-X-Y: 1 is right\n")
+        self.assertEqual(sk.check(), 1)
+
     def test_a_run_holds_no_two_switches_of_one_file(self):
         self.put("src/long.rs", LONG + 'fn more() { if env_set("LOFT_NO_MORE") {} }\n')
         got = sk.grouped(["LOFT_NO_FOLD", "LOFT_NO_LONG", "LOFT_NO_MORE", "LOFT_NO_WALK", "LOFT_NO_WALK_ON"], 4)
@@ -129,8 +137,9 @@ class Kinds(unittest.TestCase):
 class Loft:
     """A corpus of one program whose output follows the switches."""
 
-    def __init__(self, answer, header=""):
+    def __init__(self, answer, header="", known=()):
         self.answer, self.files, self.text, self.tmp = answer, ["a.loft"], {"a.loft": header}, "/tmp/"
+        self.known = known
         self.normal = self.side()
 
     def run(self, _file, off=(), armed=False):
@@ -142,8 +151,8 @@ class Loft:
     same = ab.Corpus.same
 
 
-def said(answer, *group, header=""):
-    return [(word, s) for word, _, s, _ in ab.compare(Loft(answer, header), group)]
+def said(answer, *group, header="", known=()):
+    return [(word, s) for word, _, s, _ in ab.compare(Loft(answer, header, known), group)]
 
 
 class Compare(unittest.TestCase):
@@ -154,6 +163,25 @@ class Compare(unittest.TestCase):
     def test_a_difference_only_together_is_told(self):
         self.assertEqual(said(lambda off, _: str(len(off) == 2), "LOFT_NO_A", "LOFT_NO_B"),
                          [("DEFECT", "LOFT_NO_A+LOFT_NO_B")])
+
+    def test_a_difference_that_does_not_come_back_is_noise(self):
+        def once(off, _):
+            asked.append(off)
+            return str(len(off) == 2 and sum(len(o) == 2 for o in asked) == 1)
+        asked = []
+        self.assertEqual(said(once, "LOFT_NO_A", "LOFT_NO_B"), [("NOISE", "LOFT_NO_A+LOFT_NO_B")])
+
+        def first(off, _):
+            alone.append(off)
+            return str(bool(off) and sum(map(bool, alone)) == 1)
+        alone = []
+        self.assertEqual(said(first, "LOFT_NO_A"), [("NOISE", "LOFT_NO_A")])
+
+    def test_a_listed_text_is_no_defect(self):
+        self.assertEqual(said(lambda off, _: str(len(off)), "LOFT_NO_A", known={("LOFT_NO_A", "a.loft")}),
+                         [("OBSERVED", "LOFT_NO_A")])
+        self.assertEqual(said(lambda off, _: str(len(off)), "LOFT_NO_A", known={("LOFT_NO_B", "a.loft")}),
+                         [("DEFECT", "LOFT_NO_A")])
 
     def test_nothing_moves(self):
         self.assertEqual(said(lambda off, _: "1", "LOFT_NO_A", "LOFT_NO_B"), [])

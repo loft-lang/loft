@@ -271,7 +271,9 @@ switch itself: the script corpus and the language suite run with it off and on, 
 difference is a defect (`scripts/switch_ab.py LOFT_NO_X`; the rule is `(R-Switch)`'s
 both-backend clause in [formal/rewrites.md](formal/rewrites.md)).  A new switch gets its word
 in `scripts/switch_kinds.tsv` (`optimisation`, `compiled`, `fix`, `other`); without one the PR is
-red.  A C-only rewrite is checked against the
+red.  A program whose text rightly differs has a line in `scripts/switch_texts.tsv`, with both
+texts and the rule that decides; read the rule first, since a program written from what the
+rewrite printed cannot show that the print is wrong.  A C-only rewrite is checked against the
 interpreter: `scripts/c_sweep.py` runs every corpus program both ways
 ([C_BACKEND.md](C_BACKEND.md) § Running it).
 

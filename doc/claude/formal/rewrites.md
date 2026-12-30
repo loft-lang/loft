@@ -48,7 +48,8 @@ assumption.  A site enforcing a rule cites its `@FR-R-…` tag
                  script corpus and the language suite run with the switch off and
                  on, and any output difference is a defect.  Every switch has a word
                  in `scripts/switch_kinds.tsv`, and `optimisation` is the word this
-                 clause asks about.  The A/B of a rewrite runs before it lands, by hand
+                 clause asks about; a difference a rule was read for stands in
+                 `scripts/switch_texts.tsv`.  The A/B of a rewrite runs before it lands, by hand
                  (`scripts/switch_ab.py`, or `.github/workflows/switch-ab.yml` with
                  `switch=`); in the week it is added or changed; and for every
                  release, with every other optimisation.  The A/B
