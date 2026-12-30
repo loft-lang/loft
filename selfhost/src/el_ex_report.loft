@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): the port of `Parser::report_reads_once`.
 //
 // `@FR-E-Report` — an index read out of range writes one line, and none where the program guards
 // it.
