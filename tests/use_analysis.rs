@@ -351,23 +351,25 @@ struct E { hp: integer not null, name: text }
 enum Cell { Empty, Filled { items: vector<E> } }
 fn deliver(e: Cell) -> vector<E> { match e { Filled { items } => { items }, _ => { [] } } }
 
-// field-view family (all FIXED / clean on the boundary map): a struct-field view
-// and a whole-arg view are plain BORROWS of a parameter — safe to return.
+// field-view family (all FIXED / clean on the boundary map): a function ending in a
+// field or in its whole argument answers a copy, made in the caller's return buffer.
 struct Box { items: vector<integer> }
 fn getf(b: Box) -> vector<integer> { b.items }
 fn whole(v: vector<integer>) -> vector<integer> { v }
-// a nested-field view roots its base through the projection chain to `o`.
+// a list two records below the parameter is copied like one directly in it.
 struct Inner { rows: vector<E> }
 struct Outer { inner: Inner }
 fn nested(o: Outer) -> vector<E> { o.inner.rows }
+// an element there is a view, whose base roots through the projection chain to `o`.
+fn nested_row(o: Outer, i: integer) -> E { o.inner.rows[i] ?? E{hp:0, name:""} }
 
 fn main() {
   t: vector<M> = []; for k in 0..3 { t += [M{hp:k, name:"m"}]; }
   a = pick(t, 0); b = pick_cond(t, 1); c = pick_uncond(t, 0); cc = collect(t);
   cell = Filled { items: [] }; d = deliver(cell);
   bx = Box{ items: [1, 2, 3] }; r = getf(bx); w = whole([4, 5]);
-  oo = Outer{ inner: Inner{ rows: [] } }; nn = nested(oo);
-  print("{a.hp} {b.hp} {c.hp} {len(cc)} {len(d)} {len(r)} {len(w)} {len(nn)}\n");
+  oo = Outer{ inner: Inner{ rows: [] } }; nn = nested(oo); nr = nested_row(oo, 0);
+  print("{a.hp} {b.hp} {c.hp} {len(cc)} {len(d)} {len(r)} {len(w)} {len(nn)} {nr.hp}\n");
 }
 "#;
 
@@ -462,7 +464,7 @@ fn ownership_resolves_the_borrow_base() {
     // direct projection / `??` join roots its base to the borrowed PARAM.
     assert_return_own(&stderr, "pick", "Join(base=t)"); // t[i] ?? dflt()
     assert_return_own(&stderr, "deliver", "Join(base=e)"); // match arm of e
-    assert_return_own(&stderr, "nested", "Borrowed(base=o)"); // o.inner.rows — chain → o
+    assert_return_own(&stderr, "nested_row", "Join(base=o)"); // o.inner.rows[i] ?? E{…} — chain → o
 
     // `out += [pick(t,i)]` no longer HAS an over-free site, so there is none to pin
     // (loft#1647 + the split that followed it): `pick` may hand back an element view
@@ -509,12 +511,13 @@ fn ownership_resolves_the_borrow_base() {
         "pick_cond chosen rhs base: {cond_line}"
     );
 
-    // KNOWN APPROXIMATION (retbuf delivery): a whole-field / whole-arg return is
-    // delivered through `__retbuf`, whose fill is not a tracked Set — so the base
-    // resolves to `__retbuf`, not the true source `b`/`v`. Harmless: these are clean
+    // KNOWN APPROXIMATION (retbuf delivery): a whole-field / whole-arg return, the
+    // field at any depth, is delivered through `__retbuf`, whose fill is not a tracked
+    // Set — so the base resolves to `__retbuf`, not the true source `b`/`v`/`o`. Harmless: these are clean
     // field-return sites, never an over-free. Pinned so a future fix is a visible diff.
     assert_return_own(&stderr, "getf", "Borrowed(base=__retbuf)");
     assert_return_own(&stderr, "whole", "Borrowed(base=__retbuf)");
+    assert_return_own(&stderr, "nested", "Borrowed(base=__retbuf)");
 }
 
 // ── @PLN85 match_return — the resisting case, pinned against the oracle ─────────
