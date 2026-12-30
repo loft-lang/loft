@@ -1,0 +1,571 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-Col-Group` — a call that hands a member of a linked group to a `&` parameter (`add(s.es, 2)`,
+// loft#3466) calls a version of the function made for that field: the parameter is the record the
+// member lies in, and the name the body writes is a `&` link to the field.  It is what
+// `fn add(s: S, k: integer) { v = &s.es; … }` would be, read from the function's own text, so every
+// write in it keeps the other members right by the rules a written link has.  One version for each
+// function and field in a file that calls it, made after the last pass over the bodies, when every signature is final; a
+// version's own calls ask for theirs in turn.  Part of the parser (`@I58`).
+use syntax::*;
+use ir;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_rows;
+use el_schema;
+use el_group;
+use el_definitions;
+use el_dispatch;
+use el_link_records;
+use lex;
+use per_file;
+use diagnostics;
+
+// Parameter `at` of a call is handed the field `field` of a record of `def`; `record` reads that
+// record where the call stands.
+struct Handed { at: integer, def: integer, field: text, record: ir::Node }
+
+// What one function's body asks for: the links handed to a call, each with its held record.
+struct HandedLink { link: integer, handed: Handed, bind: ir::Node, read: ir::Node }
+
+pub fn mint_group_versions(e: el::El) {
+  if len([for t in e.b.types if t.linked { 1 }]) == 0 || diagnostics::error_count(e.diags) > 0 || env_variable("LOFT_NO_GROUP_VERSIONS") != null {
+    return;
+  }
+  ctx = e.context;
+  fp = e.first_pass;
+  e.first_pass = false;
+  work = [for d in e.b.data.definitions if d.def_type == el::DT_FUNCTION && len(d.code) > 0 && (d.code[0]! is NdBlock) { d#index }];
+  #ends "each round takes one function; a version is added once for a function and its fields"
+  while len(work) > 0 {
+    c = work[-1]!;
+    work = work[0..len(work) - 1];
+    work += versions_for(e, c);
+  }
+  e.first_pass = fp;
+  e.context = ctx;
+}
+
+// Does function `d` take a `&` link to a collection it may write, and have a body to be read again?
+fn takes_member(e: el::El, d: integer) -> boolean {
+  if d < 0 || d >= len(e.b.data.definitions) {
+    return false;
+  }
+  per_file::text_travels(e.b, d) && len(el::def(e, d).code) > 0 && (el::def(e, d).code[0]! is NdBlock)
+}
+
+// The links a call through function variable `f` hands to its `&` collection parameters.
+fn links_of_callref(e: el::El, vars: el_vars::Vars, f: integer, args: vector<ir::Node>) -> vector<integer> {
+  out: vector<integer> = [];
+  match el_types::base(el_types::peel_link(el_vars::tp(vars, f))) {
+    TyFunction { args: params, consts } => {
+      for p in params {
+        if p#index < len(args) && per_file::links_collection(p) && (p#index >= 32 || (consts >> p#index) & 1 == 0) {
+          v = link_handed(e, args[p#index]!);
+          if v >= 0 {
+            out += [v];
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  out
+}
+
+fn calls_one(e: el::El, n: ir::Node) -> boolean {
+  match n {
+    NdCall { def_nr } => if takes_member(e, def_nr) { return true; },
+    NdCallRef => { return true; },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if calls_one(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// The link an argument hands over: `OpCreateStack(link)`, -1 for any other.
+fn link_handed(e: el::El, arg: ir::Node) -> integer {
+  match el_ir::unspan(arg) {
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpCreateStack" && len(args) == 1 {
+      match el_ir::unspan(args[0]!) { NdVar { n } => n, _ => -1 }
+    } else {
+      -1
+    },
+    NdInsert { items } => if len(items) > 0 { link_handed(e, items[-1]!) } else { -1 },
+    _ => -1
+  }
+}
+
+// Every value link `v` is bound to in `n`.
+fn binds_of(n: ir::Node, v: integer, out: &vector<ir::Node>) {
+  match n {
+    NdSet { var, inner } => if var == v && !el_ir::is_null(el_ir::unspan(inner)) && len([for o in out if el_ir::unspan(o) == el_ir::unspan(inner) { 1 }]) == 0 { out += [inner]; },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    binds_of(c, v, out);
+  }
+}
+
+// The versions the calls in function `c` ask for that are new, each call pointed at its own.
+fn versions_for(e: el::El, c: integer) -> vector<integer> {
+  made: vector<integer> = [];
+  code = el::def(e, c).code[0]!;
+  if !calls_one(e, code) {
+    return made;
+  }
+  e.context = c;
+  vars = el_vars::load(el::def(e, c).variables);
+  handed: vector<integer> = [];
+  collect(e, vars, code, handed);
+  keep_closure = e.closure_var;
+  e.closure_var = -1;
+  for x in vars.vars {
+    if el_vars::label(vars, x#index) == "__closure" {
+      e.closure_var = x#index;
+    }
+  }
+  links: vector<HandedLink> = [];
+  for v in handed {
+    l = handed_link(e, vars, code, v);
+    if l != null {
+      links += [l!];
+    }
+  }
+  e.closure_var = keep_closure;
+  if len(links) == 0 {
+    return made;
+  }
+  code = point(e, vars, code, links, ir::Position { ..el::def(e, c).position }, made);
+  e.b.data.definitions[c].code = [code];
+  e.b.data.definitions[c].variables = el_vars::stored(vars);
+  made
+}
+
+// The links `n` hands to a call that may write through them, in the order they are met.
+fn collect(e: el::El, vars: el_vars::Vars, n: ir::Node, handed: &vector<integer>) {
+  match n {
+    NdCallRef { var, args } => {
+      for v in links_of_callref(e, vars, var, args) {
+        if !handed.contains(v) {
+          handed += [v];
+        }
+      }
+    },
+    NdCall { def_nr, args } => if takes_member(e, def_nr) {
+      for a in el::def(e, def_nr).attributes {
+        if a#index < len(args) && per_file::takes_member(a) {
+          v = link_handed(e, args[a#index]!);
+          if v >= 0 && !handed.contains(v) {
+            handed += [v];
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    collect(e, vars, c, handed);
+  }
+}
+
+fn in_group(e: el::El, vars: el_vars::Vars, bind: ir::Node) -> boolean {
+  hs = el_group::holders(e, vars, el_group::checked_read(bind) ?? bind);
+  len(hs) > 0 && len(el_group::members(e, hs[0]!)) >= 2
+}
+
+// What link `v` names, where it is a member of a linked group: the record is held in a variable, as
+// a written link holds it.
+fn handed_link(e: el::El, vars: el_vars::Vars, whole: ir::Node, v: integer) -> HandedLink? {
+  // A link the function wrote was handed over as the member it names (`el_link_records::hand_over`),
+  // except in an instance of a generic function, whose template knew no group.
+  if el_vars::label(vars, v) == "" && origin_of(e, e.context) < 0 {
+    return null;
+  }
+  binds: vector<ir::Node> = [];
+  binds_of(whole, v, binds);
+  if len(binds) == 0 {
+    return null;
+  }
+  if len(binds) > 1 && len([for b in binds if in_group(e, vars, b) { 1 }]) > 0 {
+    nm = el_vars::written_name_of(vars, v);
+    p = el::def(e, e.context).position;
+    el::diag_error_pos(e, p.file, p.line, p.pos, "`{nm}` links one of several lists where it is handed over, and what is written enters the other lists of its struct as well — give each list a link of its own");
+    return null;
+  }
+  bind = binds[0]!;
+  hs = el_group::holders(e, vars, el_group::checked_read(bind) ?? bind);
+  if len(hs) == 0 || len(el_group::members(e, hs[0]!)) < 2 {
+    return null;
+  }
+  h = hs[0]!;
+  def = el_group::record_def(e, h.tp);
+  if def < 0 {
+    return null;
+  }
+  field = el_schema::struct_fields(e, h.tp)[el_group::field_at(e, h.tp, h.off)]!.name;
+  kept = e.held_record;
+  none: vector<ir::Node> = [];
+  e.held_record = none;
+  read = el_group::hold(e, vars, bind, el_vars::tp(vars, v), v);
+  hold_set = if len(e.held_record) > 0 { e.held_record[0]! } else { ir::NdNull };
+  e.held_record = kept;
+  record = match hold_set {
+    NdSet { var } => ir::NdVar { n: var },
+    _ => match el_ir::unspan(el_group::checked_read(bind) ?? bind) {
+      NdCall { args } => args[0]!,
+      _ => ir::NdNull
+    }
+  };
+  HandedLink { link: v, handed: Handed { at: -1, def: def, field: field, record: record }, bind: hold_set, read: read ?? bind }
+}
+
+// `n` with each link of `links` bound through its held record, and each call that is handed one
+// pointed at the version for its fields.
+fn point(e: el::El, vars: el_vars::Vars, n: ir::Node, links: const vector<HandedLink>, at: ir::Position, made: &vector<integer>) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: point(e, vars, inner, links, pos, made) },
+    NdSet { var, inner } => {
+      for l in links {
+        if l.link == var && !(l.bind is NdNull) && !el_ir::is_null(el_ir::unspan(inner)) {
+          held = l;
+          return ir::NdInsert { items: [point(e, vars, held.bind, links, at, made), el_ir::v_set(var, held.read)] };
+        }
+      }
+      ir::NdSet { var: var, inner: point(e, vars, inner, links, at, made) }
+    },
+    NdCall { def_nr, args } => {
+      na = [for a in args { point(e, vars, a, links, at, made) }];
+      handed: vector<Handed> = [];
+      if takes_member(e, def_nr) {
+        for a in el::def(e, def_nr).attributes {
+          if a#index < len(args) && per_file::takes_member(a) {
+            v = link_handed(e, args[a#index]!);
+            for l in links {
+              if l.link == v {
+                handed += [Handed { at: a#index, def: l.handed.def, field: l.handed.field, record: l.handed.record }];
+              }
+            }
+          }
+        }
+      }
+      if len(handed) == 0 {
+        return ir::NdCall { def_nr: def_nr, args: na };
+      }
+      to = version(e, def_nr, handed, at, made);
+      if to < 0 {
+        return ir::NdCall { def_nr: def_nr, args: na };
+      }
+      for h in handed {
+        na[h.at] = match el_ir::unspan(na[h.at]!) {
+          NdInsert { items } => ir::NdInsert { items: items[0..len(items) - 1] + [h.record] },
+          _ => h.record
+        };
+      }
+      ir::NdCall { def_nr: to, args: na }
+    },
+    NdCallRef { var, args } => {
+      na = [for a in args { point(e, vars, a, links, at, made) }];
+      for v in links_of_callref(e, vars, var, args) {
+        for l in links {
+          if l.link == v {
+            refuse_unknown(e, vars, var, l, at);
+            return ir::NdCallRef { var: var, args: na };
+          }
+        }
+      }
+      ir::NdCallRef { var: var, args: na }
+    },
+    NdBlock { block } => {
+      b = block[0]!;
+      b.operators = [for o in b.operators { point(e, vars, o, links, at, made) }];
+      ir::NdBlock { block: [b] }
+    },
+    NdLoop { block } => {
+      b = block[0]!;
+      b.operators = [for o in b.operators { point(e, vars, o, links, at, made) }];
+      ir::NdLoop { block: [b] }
+    },
+    NdInsert { items } => ir::NdInsert { items: [for o in items { point(e, vars, o, links, at, made) }] },
+    NdIf { cond, t, f } => ir::NdIf { cond: point(e, vars, cond, links, at, made), t: point(e, vars, t, links, at, made), f: point(e, vars, f, links, at, made) },
+    NdReturn { inner } => ir::NdReturn { inner: point(e, vars, inner, links, at, made) },
+    NdDrop { inner } => ir::NdDrop { inner: point(e, vars, inner, links, at, made) },
+    NdTuple { items } => ir::NdTuple { items: [for o in items { point(e, vars, o, links, at, made) }] },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: point(e, vars, inner, links, at, made) },
+    NdYield { inner } => ir::NdYield { inner: point(e, vars, inner, links, at, made) },
+    NdParallel { arms } => ir::NdParallel { arms: [for o in arms { point(e, vars, o, links, at, made) }] },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: point(e, vars, create, links, at, made), next: point(e, vars, next, links, at, made), init: point(e, vars, init, links, at, made) },
+    _ => n
+  }
+}
+
+// `f(s.es, 2)`: what the function in variable `f` writes is not known where the call is.
+fn refuse_unknown(e: el::El, vars: el_vars::Vars, f: integer, l: const HandedLink, at: ir::Position) {
+  holder = el_dispatch::original_name(el::def(e, l.handed.def).name);
+  nm = el_vars::written_name_of(vars, f);
+  el::diag_error_pos(e, at.file, at.line, at.pos, "`{l.handed.field}` of `{holder}` keeps its records together with another collection, and which function `{nm}` holds is not known here, so what it writes would miss that one — call the function by its name, or hand over the `{holder}`");
+}
+
+// The entry of `e.instance_origins` for instance `d` of a generic function, -1 for any other.
+fn origin_of(e: el::El, d: integer) -> integer {
+  for o in e.instance_origins {
+    if o.d == d {
+      return o#index;
+    }
+  }
+  -1
+}
+
+// The version of function `d` whose parameters `handed` are the records those fields lie in.
+fn version(e: el::El, d: integer, handed: const vector<Handed>, call: ir::Position, made: &vector<integer>) -> integer {
+  // An instance of a generic function is its template's text, in its template's file.
+  o = origin_of(e, d);
+  written = if o >= 0 { e.instance_origins[o]!.template } else { d };
+  home = el::def(e, e.context).source;
+  // `@` occurs in no other key, and every name decoder cuts at it: the version is the author's
+  // function in every message, trace and profile.
+  name = "{el_dispatch::original_name(el::def(e, written).name)}@of";
+  if !el::def(e, d).name.starts_with("n_") {
+    name += el::def(e, d).name.replace("@", ".");
+  }
+  key = "{d}:{home}";
+  for h in handed {
+    name += "_{h.at}_{el::def(e, h.def).name}_{h.field}";
+    key += ":{h.at}:{h.def}:{h.field}";
+  }
+  if home != el::def(e, written).source {
+    name += "_in_{per_file::get_source_label(e.placed, e.b, home)}";
+  }
+  for v in e.group_versions {
+    if v.key == key {
+      return v.d;
+    }
+  }
+  // Two structs of one name in two files each have their version.
+  #ends "each round adds a character, and finitely many names are taken"
+  while len([for v in e.group_versions if v.name == name { 1 }]) > 0 {
+    name += "_";
+  }
+  e.group_versions += [el::GroupVersion { key: key, name: name, d: -1 }];
+  mine = len(e.group_versions) - 1;
+  t = read_as_version(e, d, written, name, handed, home, call);
+  e.group_versions[mine].d = t;
+  if t >= 0 {
+    made += [t];
+  }
+  t
+}
+
+// The syntax node of function `d` in the file being read, -1 for none.
+fn written_as(e: el::El, d: integer) -> integer {
+  def = el::def(e, d);
+  name = ir::source_name_of_key(def.name);
+  for n in e.p.nodes {
+    match n {
+      SFn { name: fname, ret, ret_const, ret_amp, body } => if fname == name && body != null {
+        after = if ret != null {
+          match e.p.nodes[ret!] {
+            STy { at } => at,
+            STyFn { at } => at,
+            STyTuple { at } => at,
+            _ => 0
+          } - 1 - (if ret_const { 1 } else { 0 }) - (if ret_amp { 1 } else { 0 })
+        } else {
+          match e.p.nodes[body!] { SBlock { at } => at, _ => 0 }
+        };
+        p = el::pos_at(e, after);
+        if p.line == def.position.line && p.pos == def.position.pos {
+          return n#index;
+        }
+      },
+      _ => {}
+    }
+  }
+  -1
+}
+
+// Read the file of `w` as the one being elaborated: as a walk left it, else from its text.
+fn enter_file(e: el::El, d: integer) -> boolean {
+  w = el_rows::file_at(e, el::def(e, d).source);
+  if w >= 0 {
+    e.p = Syntax { ..e.walk_files[w]!.p };
+    e.file = e.walk_files[w]!.file;
+    e.lines = [for l in e.walk_files[w]!.lines { l }];
+    return true;
+  }
+  path = el::def(e, d).position.file;
+  src = el::source_text(e, path) ?? return false;
+  p = syntax::prepare(lex::lex(src));
+  if syntax::parse_file(p) == null {
+    return false;
+  }
+  e.p = p;
+  e.file = path;
+  e.lines = src.split('\n');
+  true
+}
+
+// Function `d` is read again, from the file of `written`, through the two passes a function takes.
+fn read_as_version(e: el::El, d: integer, written: integer, name: text, handed: const vector<Handed>, home: integer, call: ir::Position) -> integer {
+  keep_p = Syntax { ..e.p };
+  keep_file = e.file;
+  keep_lines = [for l in e.lines { l }];
+  keep_source = e.source;
+  keep_line = e.line;
+  keep_ctx = e.context;
+  keep_default = e.default;
+  keep_at = e.at;
+  t = -1;
+  node = if enter_file(e, written) { written_as(e, written) } else { -1 };
+  e.source = el::def(e, written).source;
+  e.default = e.source == el::STD_SOURCE;
+  _ = per_file::work_on(e.placed, e.file);
+  if node >= 0 {
+    t = read_node(e, d, node, name, handed, home, call);
+  } else {
+    said = el_dispatch::original_name(el::def(e, written).name);
+    el::diag_error_pos(e, call.file, call.line, call.pos, "`{said}` cannot be handed this collection: its text is not at hand");
+  }
+  _ = per_file::work_on(e.placed, keep_file);
+  e.p = keep_p;
+  e.file = keep_file;
+  e.lines = keep_lines;
+  e.source = keep_source;
+  e.line = keep_line;
+  e.context = keep_ctx;
+  e.default = keep_default;
+  e.at = keep_at;
+  t
+}
+
+fn read_node(e: el::El, d: integer, node: integer, name: text, handed: const vector<Handed>, home: integer, call: ir::Position) -> integer {
+  open = match e.p.nodes[node] { SFn { body } => match e.p.nodes[body!] { SBlock { at: bat } => bat, _ => 0 }, _ => 0 };
+  args: vector<el_definitions::Argument> = [];
+  links: vector<integer> = [];
+  for a in el::def(e, d).attributes {
+    if a.hidden || starts_with(el::param_label(e, d, a#index), "__") {
+      continue;
+    }
+    label = el::param_label(e, d, a#index);
+    at_h = -1;
+    for h in handed {
+      if h.at == a#index {
+        at_h = h#index;
+      }
+    }
+    if at_h < 0 {
+      args += [el_definitions::Argument { name: label, typedef: el_types::without_deps(a.typedef[0] ?? ir::TyVoid), constant: a.value_const }];
+      continue;
+    }
+    held = "__of_{label}";
+    args += [el_definitions::Argument { name: held, typedef: ir::TyReference { n: handed[at_h]!.def, dep: [] }, constant: false, name_made: true }];
+    // `v = &<record>.<field>;` ahead of the body.
+    e.p.nodes += [SName { at: open, name: held, member: "", via: "", made: true }];
+    e.p.nodes += [SMember { at: open, e: len(e.p.nodes) - 1, name: handed[at_h]!.field, args: [], call: false }];
+    e.p.nodes += [SUnary { at: open, op: "&", e: len(e.p.nodes) - 1 }];
+    value = len(e.p.nodes) - 1;
+    e.p.nodes += [SName { at: open, name: label, member: "", via: "", made: false }];
+    e.p.nodes += [SAssign { at: open, fixed: false, op: "=", target: len(e.p.nodes) - 1, e: value }];
+    e.p.nodes += [SStmt { at: open, e: len(e.p.nodes) - 1, semi: true, orelse: null }];
+    links += [len(e.p.nodes) - 1];
+  }
+  key = "";
+  match e.p.nodes[node] {
+    SFn { at, ret, ret_const, ret_amp, body } => {
+      match e.p.nodes[body!] {
+        SBlock { at: bat, stmts, end } => { e.p.nodes += [SBlock { at: bat, stmts: links + stmts, end: end }]; },
+        _ => {}
+      }
+      text_of = len(e.p.nodes) - 1;
+      said = len(e.diags.entries);
+      level = e.diags.max_level;
+      from = len(e.b.data.definitions);
+      keep_bound = e.bound_vars;
+      e.bound_vars = [];
+      o = origin_of(e, d);
+      if o >= 0 {
+        origin = e.instance_origins[o]!;
+        for tv in origin.vars {
+          spelled = el::def(e, tv).name;
+          cut = spelled.find("#");
+          e.bound_vars += [el::BoundVar { spelling: if cut != null { spelled[..cut!] } else { spelled }, tp: origin.types[tv#index]! }];
+        }
+      }
+      e.type_vars = [];
+      e.version_links_at = open;
+      for first in [true, false] {
+        if !first && key == "" {
+          break;
+        }
+        // Both passes number the body's lambdas from the first.
+        el::lambda_restart(e, name);
+        e.line = 0;
+        e.first_pass = first;
+        key = el_definitions::parse_function(e, at, name, [], ret, text_of, pre_args: args, made: true, ret_const: ret_const, ret_amp: ret_amp);
+        if first {
+          lay_out_new_records(e, from);
+        }
+      }
+      e.version_links_at = -1;
+      e.bound_vars = keep_bound;
+      made = if key == "" { -1 } else { el::made_nr(e, key) };
+      give_to_the_caller(e, from, home);
+      answer_for_call(e, el_dispatch::original_name(el::def(e, d).name), said, level, call);
+      return made;
+    },
+    _ => {}
+  }
+  -1
+}
+
+// The storage of the records declared from `from` on: the closures of a version.
+fn lay_out_new_records(e: el::El, from: integer) {
+  for d in from..len(e.b.data.definitions) {
+    if el::def(e, d).def_type == el::DT_STRUCT && el::def(e, d).known_type == el_schema::NO_TYPE {
+      el_schema::lay_out_late(e, d);
+    }
+  }
+}
+
+// A version, its lambdas and their closures are declared by the file whose call asked for them, as
+// those of a generic's instance are: the function's own file is built without them.
+fn give_to_the_caller(e: el::El, from: integer, home: integer) {
+  for d in from..len(e.b.data.definitions) {
+    if !el::def(e, d).made {
+      continue;
+    }
+    label = ir::def_label(el::def(e, d));
+    if label.starts_with("n___lambda_") {
+      e.b.data.definitions[d].synthetic = "lambda_instance";
+    } else if label.starts_with("__closure_") {
+      e.b.data.definitions[d].synthetic = "closure_instance";
+    }
+    e.b.data.definitions[d].source = home;
+    el::name_in(e, home, el::made_key(el::def(e, d).name, true), d);
+  }
+}
+
+// What reading it again says was said of the function already.  Only an error is new: a write in it
+// has no form for a member of a group, and that is for the call to hear.
+fn answer_for_call(e: el::El, written: text, said: integer, level: integer, call: ir::Position) {
+  line = 0;
+  message = "";
+  for x in e.diags.entries {
+    if x#index >= said && x.level >= diagnostics::DG_ERROR && message == "" {
+      line = x.line;
+      message = x.message;
+    }
+  }
+  e.diags.entries = [for x in e.diags.entries if x#index < said { x }];
+  e.diags.max_level = level;
+  if message != "" {
+    el::diag_error_pos(e, call.file, call.line, call.pos, "`{written}` cannot be handed this collection, for what it does at line {line}: {message}");
+  }
+}

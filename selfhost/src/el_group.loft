@@ -370,7 +370,7 @@ pub fn held_of(vars: el_vars::Vars, link: integer) -> integer {
 }
 
 // The struct or variant whose records have schema type `tp`, -1 for none.
-fn record_def(e: el::El, tp: integer) -> integer {
+pub fn record_def(e: el::El, tp: integer) -> integer {
   for d in e.b.data.definitions {
     if d.known_type == tp && (d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM_VALUE) {
       return d#index;

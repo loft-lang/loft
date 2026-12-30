@@ -293,6 +293,11 @@ pub fn type_name_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer? =
     return ex(ir::NdText { s: display_type_name(e, aft!) }, text_t);
   }
   tv_holder = -1;
+  for bv in e.bound_vars {
+    if bv.spelling == plain_name && sty_assoc == "" {
+      return ex(ir::NdText { s: if e.first_pass { "" } else { display_type_name(e, bv.tp) } }, text_t);
+    }
+  }
   for tv in e.type_vars {
     if tv.spelling == plain_name {
       tv_holder = tv.holder;
