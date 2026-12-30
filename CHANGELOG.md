@@ -1218,6 +1218,15 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A list handed on by one function to another comes back once.**  `fn copy(o: vector<A>) -> vector<A> { l = o;
+either(l, l) }`, where `either` answers one of its parameters from a `return`, gave every element twice, or no element
+where the answer was a list made in `copy`.  Functions that call each other in a circle did the same.  Nothing was
+reported (loft#3586).
+
+**A record answered through functions that call each other is not freed under its owner.**  A function that answers its
+parameter by way of one declared below it, which calls back, was taken to answer a new record.  Its caller freed that
+record, and the list it came from then showed another value, or the program stopped with "a store was freed twice"
+(loft#3582).
 **A program that uses `engine_host` builds as a page.**  `loft --html` refused it and called the
 wasm toolchain incomplete.  `run_local` and `run_client` now run in a page as they do on a native
 seat, with `client_send`, `post` and `http_fetch`; a program that listens is told that a page cannot

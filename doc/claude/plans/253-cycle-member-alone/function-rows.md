@@ -267,8 +267,12 @@ can be counted twice, as two traces see them.  `sub_rule_pure` was asked only af
 `return_places`, met a function whose own walk had not ended.
 
 **The smallest change to the design** is one stage before P, for these answers, under the group rule of
-@PLN251: a function outside the asker's circle answers with its conclusion.  One inside it has no safe answer
-today: neither its declaration nor what its first reading found is enough (below).
+@PLN251: a function outside the asker's circle answers with its conclusion.  One inside it answers with what its
+first reading found, closed over the calls whose answer reaches the return (loft#3582); a list answered in a
+buffer borrows no parameter (loft#3586).  Over the elaborator that misses no borrow the last reading finds (10
+without it) and names 20 too many (69 without it): a local that looks into a parameter, which the last reading copies.
+A call whose answer goes elsewhere must not count: a first form that counted every call added 3417 borrows, and the
+elaborator was refused at 55 places for handing an answer on beside its container (`@FR-B-Disturb`).
 They stay closed answers in the header, and the list of asked answers rebuilds a file when one moves.  Within a
 circle nothing is taken from a conclusion, so nothing can support itself.  The price: an edit that moves
 such an answer parses the files that asked again, callees first, instead of once.  Between the stages the facts
@@ -310,7 +314,12 @@ read.  It was compared exactly with the answer of the whole build.
 | the same | the elaborator: 3526 functions with a buffer, 2265 of them only through what they call | all equal |
 
 - **How far claim 5 goes**: the order was shuffled for `disturbs` on suite programs and the small circle, and for
-  `appends_only` on paper.  Not for the hidden buffers, and there is no result yet for the elaborator.
+  `appends_only` on paper.  The hidden buffers were solved again from the same rows in shuffled order: 20 orders of
+  the elaborator (19233 functions) and 3 of each of the 37 suite programs, no function differs.
+- **On the elaborator the order does show**, in one field: the `cause` of `disturbs` is `Overwritten` in one order and
+  `Grown` in another (419 places, and 18 in a third order).  The merge keeps the cause it met first, unless the second
+  is `Reshaped`.  Every other field is equal.  The cause is read (`end_variant_views`), so a header needs a fixed
+  choice between the two; 14 pairs of small programs showed no difference in what they answer.
 - **The rows need a function's file or number, not its name alone**: 4098 functions of the elaborator share a name
   with another.  A row found by name joins two functions into one, and the solver then did not stop.
 - **The term of the hidden buffers** is, for each element type: a function's own number, plus the largest number

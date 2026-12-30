@@ -1,0 +1,290 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-O-Borrow-Final` (loft#3582) — the parameters a function answers by way of a call pass 1
+// read before its callee was settled.
+//
+// A function's return borrows a parameter when a call it ANSWERS hands that parameter back.  In
+// a circle of calls one member is read before another, so the borrow that comes through the
+// later one is missing from the first, and a caller lowered above it takes a view of its own
+// record for a fresh one: it copies the answer and frees it.  At the end of each body pass 1
+// therefore keeps the way its answer comes (`note_answer_flow`), and between the passes the
+// returns are closed over those (`close_late_borrows`).
+//
+// Only a call whose answer reaches the return counts.  A borrow too many is no safe guess: a
+// caller that hands the answer on beside its argument is refused for it (`@FR-B-Disturb`), and
+// a list is copied into itself (loft#3586).
+use ir;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_ex_base;
+use ir_vr_shape;
+
+// The walk that builds a flow: the values each local is set to, and the step it stands at.
+struct LocalStep { var: integer, step: integer }
+struct LocalSet { var: integer, values: vector<ir::Node> }
+struct AnswerWalk {
+  sets: hash<LocalSet[var]>,
+  stood: hash<LocalStep[var]>,
+  steps: integer,
+  flow: el::AnswerFlow
+}
+
+// Can a value of this type be a view of a record or a collection somebody else owns?
+fn may_view(t: ir::TypeT) -> boolean {
+  b = el_types::base(t);
+  match b {
+    TyTuple { elems } => {
+      for x in elems {
+        if may_view(x) {
+          return true;
+        }
+      }
+      false
+    },
+    TyRefVar { inner } => may_view(inner),
+    TyEnum { is_ref } => is_ref,
+    _ => b is TyReference || b is TyVector || b is TySorted || b is TyHash || b is TyIndex || b is TyRadix || b is TyTrie
+  }
+}
+
+fn edge(w: AnswerWalk, from: integer, to: integer, callee: integer, slot: integer) {
+  if from == to {
+    return;
+  }
+  for x in w.flow.edges {
+    if x.from == from && x.to == to && x.callee == callee && x.slot == slot {
+      return;
+    }
+  }
+  w.flow.edges += [el::AnswerEdge { from: from, to: to, callee: callee, slot: slot }];
+}
+
+// `v` is what step `from` may be, when `callee` (-1: always) answers its argument `slot`.
+fn flow_value(e: el::El, vars: el_vars::Vars, w: AnswerWalk, from: integer, v: ir::Node, callee: integer, slot: integer) {
+  match v {
+    NdSpan { inner } => flow_value(e, vars, w, from, inner, callee, slot),
+    NdVar { n } => flow_local(e, vars, w, from, n, callee, slot),
+    NdTupleGet { var } => flow_local(e, vars, w, from, var, callee, slot),
+    NdReturn { inner } => flow_value(e, vars, w, from, inner, callee, slot),
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) > 0 {
+        flow_value(e, vars, w, from, ops[-1]!, callee, slot);
+      }
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        flow_value(e, vars, w, from, items[-1]!, callee, slot);
+      }
+    },
+    NdIf { t, f } => {
+      flow_value(e, vars, w, from, t, callee, slot);
+      flow_value(e, vars, w, from, f, callee, slot);
+    },
+    NdTuple { items } => {
+      for m in items {
+        flow_value(e, vars, w, from, m, callee, slot);
+      }
+    },
+    NdCall { def_nr, args } => flow_call(e, vars, w, from, def_nr, args, callee, slot),
+    _ => {}
+  }
+}
+
+// A call answers what its callee's return names: an operator's is declared, a function's is
+// known once the returns are closed.
+fn flow_call(e: el::El, vars: el_vars::Vars, w: AnswerWalk, from: integer, d: integer, args: vector<ir::Node>, callee: integer, slot: integer) {
+  if d < 0 {
+    return;
+  }
+  df = el::def(e, d);
+  if df.def_type != el::DT_FUNCTION || !may_view(return_of(e, d)) {
+    return;
+  }
+  fixed = df.native != "" || df.rust != "";
+  at = from;
+  if callee >= 0 {
+    w.steps += 1;
+    at = w.steps;
+    edge(w, from, at, callee, slot);
+  }
+  named = el_types::deps(return_of(e, d));
+  for a in args {
+    if fixed {
+      if named.contains(a#index) {
+        flow_value(e, vars, w, at, a, -1, 0);
+      }
+    } else if a#index < len(df.attributes) && lends(df.attributes[a#index]!) {
+      flow_value(e, vars, w, at, a, d, a#index);
+    }
+  }
+}
+
+fn lends(a: const ir::Attribute) -> boolean {
+  !a.hidden && may_view(a.typedef[0] ?? ir::TyVoid)
+}
+
+fn flow_local(e: el::El, vars: el_vars::Vars, w: AnswerWalk, from: integer, n: integer, callee: integer, slot: integer) {
+  if n < 0 || n >= len(vars.vars) {
+    return;
+  }
+  known = w.stood[n];
+  if known != null {
+    edge(w, from, known!.step, callee, slot);
+    return;
+  }
+  w.steps += 1;
+  to = w.steps;
+  w.stood += [LocalStep { var: n, step: to }];
+  edge(w, from, to, callee, slot);
+  df = el::def(e, w.flow.caller);
+  a = el_ex_base::attr_nr(df, el_vars::name_of(vars, n));
+  if a >= 0 && !df.attributes[a]!.hidden {
+    w.flow.params += [el::AnswerParam { step: to, param: a }];
+  }
+  for d in el_types::deps(vars.vars[n]!.type_def[0] ?? ir::TyVoid) {
+    flow_local(e, vars, w, to, d, -1, 0);
+  }
+  given = w.sets[n];
+  if given != null {
+    for v in given!.values {
+      flow_value(e, vars, w, to, v, -1, 0);
+    }
+  }
+}
+
+// The values each local is set to, and the answers of every `return`.
+fn gather(n: ir::Node, sets: hash<LocalSet[var]>, exits: vector<ir::Node>) {
+  match n {
+    NdSet { var, inner } => {
+      at = sets[var];
+      if at == null {
+        sets += [LocalSet { var: var, values: [inner] }];
+      } else {
+        at!.values += [inner];
+      }
+    },
+    NdReturn { inner } => { exits += [inner]; },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    gather(c, sets, exits);
+  }
+}
+
+// Pass 1 read the body of `d`: keep how its answer comes about, where a call has a part in it.
+pub fn note_answer_flow(e: el::El, vars: el_vars::Vars, d: integer) {
+  df = el::def(e, d);
+  if !e.first_pass || df.def_type != el::DT_FUNCTION || len(df.code) == 0 || !may_view(return_of(e, d)) || len(env_variable("LOFT_NO_LATE_BORROWS")) > 0 {
+    return;
+  }
+  if match el_types::base(return_of(e, d)) { TyTuple => true, TyReference { n } => starts_with(el::def(e, n).name, "__tuple<"), _ => false } {
+    // (A tuple is answered in a record of its own, its members copied in, `@FR-F-Ret`.)
+    return;
+  }
+  lent = false;
+  for a in df.attributes {
+    if lends(a) {
+      lent = true;
+    }
+  }
+  if !lent {
+    return;
+  }
+  w = AnswerWalk { sets: [], stood: [], steps: 0, flow: el::AnswerFlow { caller: d, edges: [], params: [] } };
+  exits: vector<ir::Node> = [df.code[0]!];
+  gather(df.code[0]!, w.sets, exits);
+  for x in exits {
+    flow_value(e, vars, w, 0, x, -1, 0);
+  }
+  by_call = false;
+  for x in w.flow.edges {
+    if x.callee >= 0 {
+      by_call = true;
+    }
+  }
+  if by_call && len(w.flow.params) > 0 {
+    e.answer_flows += [w.flow];
+  }
+}
+
+fn return_of(e: el::El, d: integer) -> ir::TypeT {
+  el::def(e, d).returned[0] ?? ir::TyVoid
+}
+
+// `@FR-F-Ret` (loft#3586) — a list is answered in the hidden buffer the caller handed over, on
+// every exit, so the return of a function that has one names that buffer and no parameter.
+// Named, a caller took the answer for a view of its argument and copied it into the buffer it
+// already stood in: every element came back twice.
+pub fn settle_list_return(e: el::El, d: integer) {
+  df = el::def(e, d);
+  if df.def_type != el::DT_FUNCTION || df.returned_ref || len(env_variable("LOFT_NO_LATE_BORROWS")) > 0 {
+    return;
+  }
+  ret = return_of(e, d);
+  if !(el_types::base(ret) is TyVector) {
+    return;
+  }
+  buffer = ir_vr_shape::hidden_return_buffer_attr(df);
+  if buffer < 0 || !(el_types::base(df.attributes[buffer]!.typedef[0] ?? ir::TyVoid) is TyVector) {
+    return;
+  }
+  had = el_types::deps(ret);
+  kept: vector<integer> = [];
+  for a in had {
+    if a < 0 || a >= len(df.attributes) || df.attributes[a]!.hidden {
+      kept += [a];
+    }
+  }
+  if len(kept) == len(had) {
+    return;
+  }
+  if len(kept) == 0 {
+    kept += [buffer];
+  }
+  e.b.data.definitions[d].returned = [el_types::with_deps(ret, kept)];
+}
+
+// Between the passes, once every buffer is reserved: `settle_list_return` of all.
+pub fn settle_list_returns(e: el::El) {
+  for d in 0..len(e.b.data.definitions) {
+    settle_list_return(e, d);
+  }
+}
+
+// Between the passes: every return that is a parameter by way of a call names it.
+pub fn close_late_borrows(e: el::El) {
+  grown = true;
+  while grown {
+    grown = false;
+    for f in e.answer_flows {
+      ret = return_of(e, f.caller);
+      had = el_types::deps(ret);
+      reached = [0];
+      i = 0;
+      while i < len(reached) {
+        at = reached[i]!;
+        i += 1;
+        for x in f.edges {
+          if x.from == at && !reached.contains(x.to) && (x.callee < 0 || el_types::deps(return_of(e, x.callee)).contains(x.slot)) {
+            reached += [x.to];
+          }
+        }
+      }
+      now: vector<integer> = [for d in had { d }];
+      for p in f.params {
+        if reached.contains(p.step) && !now.contains(p.param) {
+          now += [p.param];
+        }
+      }
+      if len(now) > len(had) {
+        e.b.data.definitions[f.caller].returned = [el_types::with_deps(ret, now)];
+        grown = true;
+      }
+    }
+  }
+  e.answer_flows = [];
+}

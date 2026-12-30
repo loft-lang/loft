@@ -1356,6 +1356,8 @@ pub struct Parser {
     /// through such a call: they copy into the buffer on BOTH passes, so the protocol pass 1
     /// hands a caller lowered above is the one pass 2 keeps.
     pub(crate) unsettled_sites: crate::fxhash::FxHashSet<(u32, u32, u32)>,
+    /// `@FR-O-Borrow-Final` — the parameters pass 1 saw a body hand on (`close_late_borrows`).
+    pub(crate) answer_flows: Vec<late_borrows::AnswerFlow>,
     /// The return site being delivered reads its value through such a call (`ret_site_reads`).
     pub(crate) ret_site_unsettled: bool,
     /// `@FR-O-Borrow-Final` — how many constructs pass 1 could not lower because a type was not
@@ -2764,6 +2766,7 @@ mod held_defaults;
 mod hints;
 mod if_expr;
 mod imports;
+mod late_borrows;
 pub(crate) mod length_locals;
 mod link_records;
 mod link_write;
@@ -3097,6 +3100,7 @@ impl Parser {
             fitted: crate::fxhash::FxHashMap::default(),
             pass2_repeating: false,
             pass1_ended: crate::fxhash::FxHashSet::default(),
+            answer_flows: Vec::new(),
             unsettled_calls: 0,
             unsettled_sites: crate::fxhash::FxHashSet::default(),
             pass1_unresolved: 0,
