@@ -805,7 +805,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       return el_group::reindexed(e, vars, el_ir::unspan(p.code), fvl!);
     }
   }
-  fvl_chain = if apart { null } else { el_ex_append::field_vec_chain_assign(e, vars, op, p, rhs) };
+  fvl_chain = if apart || (is_tvfield && op == "+=") { null } else { el_ex_append::field_vec_chain_assign(e, vars, op, p, rhs) };
   if fvl_chain != null {
     return el_group::reindexed(e, vars, el_ir::unspan(p.code), fvl_chain!);
   }
@@ -1030,9 +1030,10 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   }
   // `assign_var_nr`'s text arm: `o.s += t` appends to a `_field_N` local and writes it back.
   // (An element at an index nothing proves reads as `text?`: its `_field_N` is `text?` too.)
+  // (Through `!` it is there: its halt stands behind the bind of the `_field_N`.)
   unproven = p.tp is TyOptional && el_types::base(p.tp) is TyText;
   if op == "+=" && (p.tp is TyText || unproven) {
-    f = el_vars::create_unique(vars, "field", if unproven { ir::TyOptional { inner: ir::TyText { dep: [] } } } else { ir::TyText { dep: [] } });
+    f = el_vars::create_unique(vars, "field", if unproven && vars.present_place != target { ir::TyOptional { inner: ir::TyText { dep: [] } } } else { ir::TyText { dep: [] } });
     x = el_ex_assign::expression(e, vars, rhs);
     if e.first_pass {
       return ex(ir::NdNull, ir::TyVoid);

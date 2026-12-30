@@ -8,6 +8,7 @@
 // omitted field takes is LOFT.md § constructors; a linked collection group's members are
 // DATABASE.md § Clearing one member.
 use el_ex_base::*;
+use el_ex_append;
 use el_ex_format;
 use el_group;
 use el_vp_census;
@@ -1793,6 +1794,22 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
                 vpl_eb = el::cl(e, "OpGetField", [r, ir::NdInt { n: field_position(e, d, fname) }, ir::NdInt { n: vkt_eb }]);
                 list += [el::cl(e, "OpAppendVector", [vpl_eb, vpl_eb, ir::NdInt { n: vrec_eb }])];
               }
+              found += [fname];
+              continue;
+            }
+            later = [for lf in fields if lf#index > fi#index { lf }];
+            if el_ex_append::chain_in_field(e, vars, fe!, later) {
+              grown = el_ex_append::chain_built_in_field(e, vars, v, r, d, fname, fe!, inner);
+              if grown == null {
+                return null;
+              }
+              if !e.first_pass && len(vars.lit_place) == 1 {
+                primed_place_check(e, vars, fname, v, mask_field_receiver(grown!, el_ex_base::field_get(e, d, a, r) ?? ir::NdNull));
+              }
+              if group.contains(field_position(e, d, fname)) {
+                bulk += [field_position(e, d, fname)];
+              }
+              list += [ir::NdInsert { items: grown! }];
               found += [fname];
               continue;
             }
