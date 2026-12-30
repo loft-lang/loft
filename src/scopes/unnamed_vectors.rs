@@ -28,7 +28,12 @@ struct Namer<'a> {
     count: usize,
     /// The locals the reader's block declares, for a bind that stands in a block of its own.
     declared: Vec<u16>,
+    /// The owners made for lists no buffer names, declared at the body's head.
+    minted: Vec<u16>,
 }
+
+/// Stands for the buffer of a call that names none, until [`Namer::own_lists`] makes its owner.
+const UNOWNED: u16 = u16::MAX;
 
 /// Name every droppable vector `code` reads straight out of a call.
 /// `LOFT_NO_UNNAMED_VECTOR=1` leaves them out.
@@ -36,18 +41,20 @@ pub(super) fn name_read_answers(code: &mut Value, vars: &mut Function, data: &Da
     if crate::keys::no_unnamed_vector() {
         return;
     }
-    let mut any = false;
-    for v in 0..vars.count() {
-        any |= droppable_vector(vars.tp(v), data) && vars.label(v).starts_with("__ref_");
-    }
-    if any {
+    if (0..vars.count()).any(|v| droppable_vector(vars.tp(v), data)) {
         let mut namer = Namer {
             data,
             vars,
             count: 0,
             declared: Vec::new(),
+            minted: Vec::new(),
         };
         namer.visit(code);
+        if let Value::Block(bl) = code.unspan_mut() {
+            for &w in namer.minted.iter().rev() {
+                bl.operators.insert(0, v_set(w, Value::Null));
+            }
+        }
     }
 }
 
@@ -149,7 +156,7 @@ impl Namer<'_> {
         matches!(value.unspan(), Value::Block(bl) if bl.name == "ncr"
             && !matches!(bl.operators.first().map(Value::unspan), Some(Value::Set(_, s))
                 if call_buffer_of(s, self.vars).is_some()))
-            && self.answer_type(value).is_some()
+            && self.buffers_of(value, &mut Vec::new())
     }
 
     /// The type of a call that reads its arguments and keeps nothing of them, or `None`.
@@ -196,10 +203,12 @@ impl Namer<'_> {
             Value::Block(bl) => {
                 // The subject of a `!` or a `??`, read through its holder.
                 if is_holder_block(bl.name)
-                    && let Some(Value::Set(_, subject)) =
+                    && let Some(Value::Set(holder, subject)) =
                         bl.operators.first_mut().map(Value::unspan_mut)
                 {
+                    let before = self.minted.len();
                     any |= self.name_arg(subject, true);
+                    self.holder_views(*holder, before);
                 }
                 if let Some(tail) = bl.operators.last_mut() {
                     any |= self.name_arg(tail, true);
@@ -236,16 +245,72 @@ impl Namer<'_> {
     }
 
     /// The type of a local that names `value`, where that is a droppable vector its calls deliver.
-    fn answer_type(&self, value: &Value) -> Option<Type> {
+    /// A list no buffer names is given its owner here.
+    fn answer_type(&mut self, value: &mut Value) -> Option<Type> {
         let mut buffers = Vec::new();
         self.buffers_of(value, &mut buffers).then_some(())?;
+        if buffers.contains(&UNOWNED) {
+            self.own_lists(value);
+            buffers.clear();
+            self.buffers_of(value, &mut buffers);
+            if buffers.contains(&UNOWNED) {
+                return None;
+            }
+        }
         let tp = self.vars.tp(*buffers.first()?);
         droppable_vector(tp, self.data).then(|| tp.base().with_deps(&Deps::frame(buffers)))
     }
 
+    /// Each call [`Self::buffers_of`] found unowned is held in an owner of its own
+    /// (`@FR-O-Owner`, loft#3554): `g(1)` becomes `{ __ref_p2_N = g(1); __ref_p2_N }`.
+    fn own_lists(&mut self, value: &mut Value) {
+        let value = value.unspan_mut();
+        match value {
+            Value::Call(..) | Value::CallRef(..) if self.data.answers_own_list(value) => {
+                let tp = match value {
+                    Value::Call(d, _) => self.data.def(*d).returned(),
+                    Value::CallRef(f, _) => match self.vars.tp(*f).base() {
+                        Type::Function(_, ret, _, consts) if !consts.ret_ref() => ret,
+                        _ => return,
+                    },
+                    _ => return,
+                };
+                let tp = tp.base().without_deps();
+                if droppable_vector(&tp, self.data) {
+                    let w = super::arm_binds::owned_list(self.vars, &tp, value);
+                    self.minted.push(w);
+                }
+            }
+            Value::If(_, then, other) => {
+                self.own_lists(then);
+                self.own_lists(other);
+            }
+            Value::Block(bl) if bl.name != "Object" => {
+                if is_holder_block(bl.name)
+                    && let Some(Value::Set(_, subject)) =
+                        bl.operators.first_mut().map(Value::unspan_mut)
+                {
+                    self.own_lists(subject);
+                }
+                if let Some(tail) = bl.operators.last_mut() {
+                    self.own_lists(tail);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The buffers `value` is delivered through; false where some path answers anything else.
     fn buffers_of(&self, value: &Value, out: &mut Vec<u16>) -> bool {
+        if let Some(owner) = super::backings::value_call_owner(value) {
+            out.push(owner);
+            return true;
+        }
         match value.unspan() {
+            n if self.data.answers_own_list(n) => {
+                out.push(UNOWNED);
+                true
+            }
             Value::Call(d, _) => {
                 let def = self.data.def(*d);
                 // A read of the buffer (`OpLengthVector(__ref_1)`) is handed it as well.
@@ -287,6 +352,9 @@ impl Namer<'_> {
     /// `v = value` as statements, each call of `value` ([`Self::buffers_of`]) bound by a `Set` of
     /// its own: a holder is `v` itself, and a choice writes the bind out into its arms.
     fn bound_by(&mut self, value: &Value, v: u16) -> Vec<Value> {
+        if super::backings::value_call_owner(value).is_some() {
+            return vec![v_set(v, value.clone())];
+        }
         match value.unspan() {
             Value::If(test, then, other) => {
                 let mut arm = |a: &Value| {
@@ -329,6 +397,25 @@ impl Namer<'_> {
             Value::Var(_) => Vec::new(),
             _ => vec![v_set(v, value.clone())],
         }
+    }
+
+    /// Holder `h` of a value read out of lists that were given owners (those minted from `before`
+    /// on) views the owners: typed as owning its value, it released what they release.
+    // @FR-O-Proxy asks free — given the owners as deps, `h` leaves the release to them.
+    fn holder_views(&mut self, h: u16, before: usize) {
+        let owners = self.minted[before..].to_vec();
+        let tp = self.vars.tp(h);
+        if owners.is_empty()
+            || !tp.depend().is_empty()
+            || !matches!(
+                tp.base(),
+                Type::Reference(..) | Type::Vector(..) | Type::Enum(_, true, _)
+            )
+        {
+            return;
+        }
+        let tp = tp.with_deps(&Deps::frame(owners));
+        self.vars.set_type(h, tp);
     }
 
     /// What viewed the holder `h` views `v`, which took its place.

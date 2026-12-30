@@ -880,12 +880,60 @@ pub fn is_written_block(bl: ir::Block) -> boolean {
 pub fn tail_answers_own_store(e: el::El, d: integer) -> boolean {
   def = el::def(e, d);
   dret = def.returned[0] ?? ir::TyVoid;
-  el_ir::is_null(def.code[0] ?? ir::NdNull) && (def.rust != "" || def.native != "") && match dret {
+  own::answers_unnamed_list(def) || el_ir::is_null(def.code[0] ?? ir::NdNull) && (def.rust != "" || def.native != "") && match dret {
     TyReference { } => true,
     TyVector { } => true,
     TyEnum { is_ref: er } => er,
     _ => false
   }
+}
+
+// Is `tail` a choice each arm of which answers a list in a store of its own (`match n { 1 => g(n), _ =>
+// gg(n) }` over generics, loft#3554)?  An arm that answers `null` or leaves the function answers no store.
+pub fn arms_answer_own_lists(e: el::El, tail: ir::Node) -> boolean {
+  !(el_ir::unspan(tail) is NdCall) && own_list_arm(e, tail) && calls_own_list(e, tail)
+}
+
+fn own_list_arm(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdNull => true,
+    NdReturn => true,
+    NdCall { def_nr } => {
+      callee = el::def(e, def_nr);
+      callee.name == "OpNullRefSentinel" || (starts_with(callee.name, "OpConv") && ends_with(callee.name, "FromNull")) || own::answers_unnamed_list(callee)
+    },
+    NdIf { t, f } => own_list_arm(e, t) && own_list_arm(e, f),
+    NdBlock { block } => if block[0].name == "ncr" { calls_own_list(e, n) } else { (block[0].result[0] ?? ir::TyVoid) is TyNever || (len(block[0].operators) > 0 && own_list_arm(e, block[0].operators[-1]!)) },
+    _ => false
+  }
+}
+
+fn calls_own_list(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdCall { def_nr } => own::answers_unnamed_list(el::def(e, def_nr)),
+    NdIf { t, f } => calls_own_list(e, t) || calls_own_list(e, f),
+    NdBlock { block } => if block[0].name == "ncr" { len(el_types::deps(block[0].result[0] ?? ir::TyVoid)) == 0 && calls_own_list(e, null_tested(n)) } else { !((block[0].result[0] ?? ir::TyVoid) is TyNever) && len(block[0].operators) > 0 && calls_own_list(e, block[0].operators[-1]!) },
+    _ => false
+  }
+}
+
+// What a null test (`o(n)!`) reads, where its block names that value and borrows nothing; any other
+// value is itself.
+fn null_tested(n: ir::Node) -> ir::Node {
+  match el_ir::unspan(n) {
+    NdBlock { block } => if block[0].name == "ncr" && len(el_types::deps(block[0].result[0] ?? ir::TyVoid)) == 0 {
+      match el_ir::unspan(block[0].operators[0] ?? ir::NdNull) { NdSet { inner } => el_ir::unspan(inner), _ => ir::NdNull }
+    } else { el_ir::unspan(n) },
+    _ => el_ir::unspan(n)
+  }
+}
+
+// `Parser::answers_apart`: does `n` answer a list in a store of its own, that no buffer names (a
+// call through a function value, a generic's or a native one, also behind its null test, or a
+// choice between a generic's lists)?
+pub fn answers_apart(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
+  call = null_tested(n);
+  calls_through_a_value(vars, call) || calls_without_a_buffer(e, vars, call) || match call { NdCall { def_nr, args } => answers_own_store(e, def_nr, len(args)), _ => false } || arms_answer_own_lists(e, n)
 }
 
 // `tail_calls_through_a_value`: a call through a function value for a vector its own — a
@@ -894,7 +942,7 @@ pub fn tail_answers_own_store(e: el::El, d: integer) -> boolean {
 pub fn calls_through_a_value(vars: el_vars::Vars, n: ir::Node) -> boolean {
   call = match el_ir::unspan(n) { NdBlock { block: cb } => if cb[0].name == "captured_fn_ref_call" && len(cb[0].operators) > 0 { el_ir::unspan(cb[0].operators[-1]!) } else { el_ir::unspan(n) }, _ => el_ir::unspan(n) };
   cv = match call { NdCallRef { var: cr } => cr, _ => -1 };
-  cv >= 0 && !own::vector_value_body_off() && match el_types::base(el_vars::tp(vars, cv)) { TyFunction { result: tfr, consts: tfc } => el_types::base(tfr) is TyVector && len(el_types::deps(el_types::base(tfr))) == 0 && (tfc & (1 << 32)) == 0, _ => false }
+  cv >= 0 && !own::vector_value_body_off() && match el_types::base(el_types::peel_link(el_vars::tp(vars, cv))) { TyFunction { result: tfr, consts: tfc } => el_types::base(tfr) is TyVector && (tfc & (1 << 32)) == 0, _ => false }
 }
 
 // Is `n` the block that names the closure a call answered and calls it (`made(3)()`)?
@@ -1003,7 +1051,7 @@ pub fn mid_deliver(e: el::El, vars: el_vars::Vars, n: ir::Node, buf: integer, ro
       // under its capability's `?` too) never writes the buffer: its answer is bound to a local
       // the scope frees and copied in, as a returned local is (`r = read_bytes(p); return r;`).
       // `LOFT_NO_MID_FORWARD_DELIVERY=1` returns the call's store again.
-      _ if (match el_ir::unspan(inner) { NdCall { def_nr: fcd, args: fca } => answers_own_store(e, fcd, len(fca)), _ => false } || calls_without_a_buffer(e, vars, inner) || calls_through_a_value(vars, inner)) && env_variable("LOFT_NO_MID_FORWARD_DELIVERY") == null => {
+      _ if answers_apart(e, vars, inner) && env_variable("LOFT_NO_MID_FORWARD_DELIVERY") == null => {
         // (Typed by the function's own element, the buffer's: a cast answers a bare `vector`.)
         // (A literal's backing taken for the buffer is typed as its wrapper: the result says it.)
         fwd_elm = match el_types::base(el_vars::tp(vars, buf)) { TyVector { inner: fwe } => fwe, _ => match el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) { TyVector { inner: fre } => fre, _ => ir::TyVoid } };
@@ -1704,13 +1752,30 @@ pub fn held_discharge(n: ir::Node) -> boolean {
   }
 }
 
+// The local that holds the subject of the `??` a member is read out of (`(boxed(i) ?? dense(5)).w`),
+// the default's work ref beside it; -1 where `n` is no such value.
+pub fn coalesce_subject(n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdBlock { block } => {
+      if block[0]!.name != "ncc" || len(block[0]!.operators) == 0 {
+        return -1;
+      }
+      match el_ir::unspan(block[0]!.operators[-1]!) {
+        NdIf { t } => match el_ir::unspan(t) { NdVar { n: subject } => subject, _ => -1 },
+        _ => -1
+      }
+    },
+    _ => -1
+  }
+}
+
 // The work ref that holds the record a member is read out of (`boxed(i)!.w`, or a member of such a
 // member, `boxed(i)!.d.v`), or -1.
 pub fn held_record_root(e: el::El, n: ir::Node) -> integer {
   match el_ir::unspan(n) {
     NdCall { def_nr, args } => if el::def(e, def_nr).name != "OpGetField" || len(args) != 3 { -1 } else {
       match el_ir::unspan(args[0]!) {
-        NdBlock { block } => if held_discharge(args[0]!) { el_types::deps(block[0]!.result[0] ?? ir::TyVoid)[0] ?? -1 } else { -1 },
+        NdBlock { block } => if held_discharge(args[0]!) { el_types::deps(block[0]!.result[0] ?? ir::TyVoid)[0] ?? -1 } else { coalesce_subject(args[0]!) },
         _ => held_record_root(e, args[0]!)
       }
     },
@@ -1764,6 +1829,25 @@ pub fn checked_list_element(n: ir::Node) -> boolean {
       block[0]!.name == "ncr" && ct is TyVector && len(el_types::deps(ct)) > 0
     },
     _ => false
+  }
+}
+
+// The local a `??` between two of its parts leans on (`h.m ?? h.k`), read off the type of the choice,
+// which is all the first pass knows of it, where `n` reads a member of that choice; -1 for any
+// other value.
+pub fn leaning_choice_root(vars: el_vars::Vars, n: ir::Node) -> integer {
+  read = match el_ir::unspan(n) { NdCall { args } => if len(args) > 0 { args[0]! } else { ir::NdNull }, _ => ir::NdNull };
+  match el_ir::unspan(read) {
+    NdBlock { block } => {
+      if block[0]!.name != "ncc" { return -1; }
+      for d in el_types::deps(block[0]!.result[0] ?? ir::TyVoid) {
+        if d >= 0 && d < len(vars.vars) && !vars.vars[d]!.argument && !starts_with(el_vars::label(vars, d), "_") {
+          return d;
+        }
+      }
+      -1
+    },
+    _ => -1
   }
 }
 
@@ -3455,7 +3539,7 @@ pub fn vector_store(e: el::El, t: ir::TypeT, nm: text) -> integer {
     TyOptional { inner: pe } => match pe {
       TyEnum { n: pen, is_ref } => {
         if !is_ref {
-          return el_schema::schema_type(e, "vector<{el::def(e, pen).name}>");
+          return el_schema::elem_vector_store(e, pe, el::def(e, pen).name);
         }
         penk = el::def(e, pen).known_type;
         return if penk < 0 || penk == el_schema::NO_TYPE { -1 } else { el_schema::vector_type(e, penk) };

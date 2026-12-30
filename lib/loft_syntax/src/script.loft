@@ -107,6 +107,34 @@ pub fn statement_incomplete(input: text) -> boolean {
   depth > 0 || [43, 45, 42, 47, 37, 38, 124, 94, 61, 60, 62, 44, 46].contains(last)
 }
 
+// The statements of `input`: what its `;` outside every bracket part, trimmed, the empty ones left out.
+pub fn statements(input: text) -> vector<text> {
+  out: vector<text> = [];
+  depth = 0;
+  start = 0;
+  i = 0;
+  #decreases input.size() - i
+  while i < input.size() {
+    end = opaque_end(input, i);
+    if end > i {
+      i = min(end, input.size());
+      continue;
+    }
+    c = input.byte_at(i);
+    if c == 40 || c == 91 || c == 123 {
+      depth += 1;
+    } else if c == 41 || c == 93 || c == 125 {
+      depth -= 1;
+    } else if c == 59 && depth == 0 {
+      out += [input[start..i].trim()];
+      start = i + 1;
+    }
+    i += 1;
+  }
+  out += [input[start..input.size()].trim()];
+  [for s in out if s != "" { s }]
+}
+
 fn skip_trivia(src: text, pos: integer) -> integer {
   n = src.size();
   i = pos;

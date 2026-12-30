@@ -846,6 +846,27 @@ pub fn has_no_one_lift(e: el::El, vars: el_vars::Vars, local: integer) -> boolea
   bind_count(e, local) > 1 || vars.captured.contains(local)
 }
 
+// port: reads_a_made_choice — is `code`, bound to `local`, a member of a `??` whose subject is a record
+// made for it (`(may(k) ?? mk(7)).l`)?  A local bound to it alone views the subject's temporary; one
+// that another bind gives a value too owns its store, so the member is copied into it, as
+// `name_rebound_record` has a call's (`@FR-B-Copy`).
+pub fn copies_a_made_choice(e: el::El, vars: el_vars::Vars, local: integer, code: ir::Node) -> boolean {
+  if !has_no_one_lift(e, vars, local) {
+    return false;
+  }
+  match el_ir::unspan(code) {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name != "OpGetField" || len(args) == 0 {
+        return false;
+      }
+      subject = el_ex_base::coalesce_subject(args[0]!);
+      // @FR-O-Proxy asks copy: a subject that borrows nothing is a record made for this read.
+      subject >= 0 && len(el_types::deps(el_vars::tp(vars, subject))) == 0
+    },
+    _ => false
+  }
+}
+
 // How many `=` and `+=` pass 1 read into `local`.
 fn bind_count(e: el::El, local: integer) -> integer {
   site = "{e.context}:{local}";
@@ -1310,7 +1331,9 @@ pub fn call_ref(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer
   cl = ir::NdVar { n: e.closure_var };
   ftp = el_types::without_deps(el::def(e, cr).attributes[ca]!.typedef[0] ?? ir::TyVoid);
   load = el_ir::v_block([el::cl(e, "OpGetInt4", [cl, ir::NdInt { n: field_position(e, cr, cslot) }]), el::cl(e, "OpGetDbRef", [cl, ir::NdInt { n: field_position(e, cr, "{cslot}__clos") }])], ftp, "fn_ref_field_read");
-  ex(el_ir::v_block([el_ir::v_set(v, load), r.code], r.tp, "captured_fn_ref_call"), r.tp)
+  // (A list answered by value is in a store of its own: it borrows nothing from the capture.)
+  rtp = if el_ex_base::calls_through_a_value(vars, r.code) { el_types::with_deps(r.tp, []) } else { r.tp };
+  ex(el_ir::v_block([el_ir::v_set(v, load), r.code], rtp, "captured_fn_ref_call"), rtp)
 }
 
 // (`Parser::convert_fn_value_arg`.)

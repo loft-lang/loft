@@ -425,16 +425,12 @@ pub fn free_vars(s: scope_scan::Scopes, b: ir::Bundle, is_return: boolean, expr_
       result = bind_return_temp(s, b, tmp, expr, f);
     }
     if scope_fn::is_record(tp) {
-      // Any record local's store may be the value returned — a lifted argument a callee answers
-      // (`@FR-O-Derived`, loft#2295) — so each is freed only where it is not.
-      distinct_frees(s, b, f, ls, tmp, true, true, expr);
       // loft#2671 — a buffer kept where a source that owns nothing still names it is keyed on
       // the value returned instead (`@FR-O-Buffer`, `@FR-O-Move`).
       for k in 0..len(ls) {
         ls[k] = rekey_guard(ls[k]!, view_sources, tmp, s.ops.free_if_distinct);
       }
-      keep_returned_lifts(s, f, ls, tmp, expr);
-      hooks_follow_returned_frees(s, ls, tmp);
+      guard_on_returned(s, b, f, ls, tmp, expr);
     }
     result += ls;
     guarded_sources = if per_arm != null { [] } else { null_arm };
@@ -863,6 +859,15 @@ fn distinct_frees(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: vec
       _ => {}
     }
   }
+}
+
+// `@FR-H-FreeTwice` — the record frees `ls` that run behind `tmp = <expr>`, the value a return hands
+// out: any record local's store may be that value — a lifted argument a callee answers
+// (`@FR-O-Derived`, loft#2295) — so each is freed only where it is not.
+fn guard_on_returned(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, ls: vector<ir::Node>, tmp: integer, expr: ir::Node) {
+  distinct_frees(s, b, f, ls, tmp, true, true, expr);
+  keep_returned_lifts(s, f, ls, tmp, expr);
+  hooks_follow_returned_frees(s, ls, tmp);
 }
 
 // `@FR-H-FreeTwice` — a lifted call result guarded against the buffer it may name can hold the
@@ -1896,6 +1901,20 @@ fn hand_up_unreleased_locals(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Functi
   }
 }
 
+// Does an arm of the written-out branch `n` hand a local up itself (`hand_up_unreleased_locals`)?
+fn hands_up(b: ir::Bundle, n: ir::Node, tmp: integer) -> boolean {
+  match n {
+    NdSet { var, inner } => if var == tmp {
+      match inner { NdCall { def_nr } => b.data.definitions[def_nr]!.name == "OpRefAlias", _ => false }
+    } else { false },
+    NdSpan { inner } => hands_up(b, inner, tmp),
+    NdIf { t, f: e } => hands_up(b, t, tmp) || hands_up(b, e, tmp),
+    NdBlock { block } => len([for op in block[0]!.operators if hands_up(b, op, tmp) { 1 }]) > 0,
+    NdInsert { items } => len([for op in items if hands_up(b, op, tmp) { 1 }]) > 0,
+    _ => false
+  }
+}
+
 // Does no free in `pending` release `x` or a local it views, and is none of them the caller's?
 fn left_to_the_return(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, x: integer, pending: vector<ir::Node>) -> boolean {
   named: vector<integer> = [x];
@@ -1990,6 +2009,7 @@ fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vec
     is_heap_ref_result = match scope_fn::base(result) { TyReference => true, TyVector => true, TyEnum { is_ref } => is_ref, _ => scope_fn::is_keyed(result) };
     is_fnref_result = answers_a_function(result);
     hoist_tmp = -1;
+    handed_up = false;
     // The text of a `??` temp goes through the caller's buffer though nothing else is freed here
     // (loft#3144).
     answers_ncc = is_text_result && (block.name == "ncc" || scope_convert::answers_ncc_text(o, f)) && any_text_return_buffer(b, f, s.d_nr) >= 0;
@@ -2013,8 +2033,15 @@ fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vec
         // out per arm, as the tail's is.
         sunk: vector<ir::Node> = if is_heap_ref_result { sink_borrowing_branch(s, b, tmp, o, f) } else { [] };
         if len(sunk) > 0 {
-          ls += [for arm in sunk { hand_up_unreleased_locals(s, b, f, arm, tmp, pending) }];
+          for arm in sunk {
+            up = hand_up_unreleased_locals(s, b, f, arm, tmp, pending);
+            handed_up = handed_up || hands_up(b, up, tmp);
+            ls += [up];
+          }
         } else {
+          // (A list's arms hand up the return buffer alone.)
+          is_record_result = match scope_fn::base(result) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
+          handed_up = is_record_result && scope_args::is_value_branch(o);
           ls += [scope_fn::v_set(tmp, o)];
         }
         if is_text_result {
@@ -2042,6 +2069,11 @@ fn insert_free(s: scope_scan::Scopes, b: ir::Bundle, block: ir::Block, free: vec
         continue;
       }
       ret_frees += [fr];
+    }
+    // A local an arm hands up may hold what one of these releases: a buffer an arm of its own bind
+    // was built in.
+    if handed_up && hoist_tmp >= 0 {
+      guard_on_returned(s, b, f, ret_frees, hoist_tmp, o);
     }
     is_refvar_text = match scope_fn::base(result) { TyRefVar { inner } => scope_fn::is_text(inner), _ => false };
     if hoist_tmp < 0 && is_return && is_refvar_text && len(ret_frees) > 0 && scope_fn::is_if(o) {

@@ -2916,13 +2916,33 @@ use a separate collection or add after the loop"
             }
             return VecBind::CopyVar;
         }
-        if owned_field_read || owned_tuple_member {
+        if owned_field_read
+            || owned_tuple_member
+            || (self.has_no_one_lift(var_nr) && self.reads_a_made_choice(code))
+        {
             return VecBind::CopyOwnedField;
         }
         if let Some(v) = self.place_call_bind_source(code, var_nr, 0) {
             return v;
         }
         VecBind::NotABind
+    }
+
+    /// Does `code` read a member of a `??` whose subject is a record made for it
+    /// (`(may(k) ?? mk(7)).l`)?  A local bound to it alone views the subject's temporary; one that
+    /// another bind gives a value too owns its store, so the member is copied into it, as
+    /// [`Parser::name_rebound_record`] has a call's (`@FR-B-Copy`).
+    fn reads_a_made_choice(&self, code: &Value) -> bool {
+        let Value::Call(d, args) = code.unspan() else {
+            return false;
+        };
+        *d == self.data.def_nr("OpGetField")
+            && matches!(args.first().map(Value::unspan), Some(Value::Block(bl))
+                if bl.name == "ncc"
+                    && matches!(bl.operators.last().map(Value::unspan), Some(Value::If(_, subject, _))
+                        if matches!(subject.unspan(), Value::Var(t)
+                            // @FR-O-Proxy asks copy — chooses copy-vs-alias; authorises no free.
+                            if self.vars.tp(*t).depend().is_empty())))
     }
 
     /// Does the copy refill a FRESH store of the local's own, rather than the one the local
@@ -11310,6 +11330,38 @@ use a separate collection or add after the loop"
         binds
     }
 
+    /// `@FR-O-Owner` (loft#3554) — a list that no buffer names (a generic's answer, a function value's) and
+    /// that a pattern takes apart, `(a, c) = (g(1), g(2))`, is held in an owner of its own, as a
+    /// plain call's is in its buffer: the tuple's member and the name bound to it both view that
+    /// owner.  Typed as owning it, each released the one store.  Answers whether a member was.
+    fn own_unnamed_members(&mut self, rhs: &mut Value, types: &mut [Type]) -> bool {
+        let Value::Tuple(items) = rhs.unspan_mut() else {
+            return false;
+        };
+        let mut any = false;
+        for (item, tp) in items.iter_mut().zip(types) {
+            if !matches!(tp.base(), Type::Vector(..))
+                || !tp.depend().is_empty()
+                || !self.data.answers_own_list(item)
+            {
+                continue;
+            }
+            let w = self
+                .vars
+                .work_refs_p2(&tp.base().without_deps(), &mut self.lexer);
+            self.vars.mark_inline_ref(w);
+            *tp = tp.with_deps(&Deps::frame1(w));
+            let call = std::mem::replace(item, Value::Null);
+            *item = v_block(
+                vec![v_set(w, call), Value::Var(w)],
+                tp.clone(),
+                Self::JOIN_ARM_OWNER,
+            );
+            any = true;
+        }
+        any
+    }
+
     /// `(T-Destr)` — a CONSTANT member of a tuple-literal right-hand side, read as itself
     /// rather than off the pattern's temp.  A constant cannot depend on the order the members
     /// are stored in, so `(O-Detach)` holds either way, and the store then sees the literal:
@@ -12897,6 +12949,9 @@ use a separate collection or add after the loop"
                     for (i, e) in rhs_elems.iter_mut().enumerate() {
                         *e = Self::nested_member_type(&rhs, i, e);
                     }
+                }
+                if !self.first_pass && self.own_unnamed_members(&mut rhs, &mut rhs_elems) {
+                    rhs_type = Type::Tuple(rhs_elems.clone());
                 }
                 // T1.4: create a temp variable for the RHS tuple, then read elements.
                 let tmp_tp = rhs_type.clone();

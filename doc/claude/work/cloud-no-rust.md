@@ -1,8 +1,5 @@
 # The work of `cloud-no-rust`
 
-**Hold the merge of `tuxedo-merger` while this line is here:** its newest join is still being checked.
-Go on with your work on the base you have.
-
 How to work, offer and claim: [README.md](README.md).
 
 **Your twenty-one cures are joined**, the list of droppables (#3507) with them, and they go into the
@@ -25,14 +22,15 @@ language suite now; merge `tuxedo-merger` before you go on.  What you finish nex
 
 | Order | Work | Done when |
 |---|---|---|
-| first | **The rest you named yourself**: the cure of `v: vector<text> not null` on the built port, and the 2 of 431 cases in which `said_parse` differs | offered with a `Ready-to-merge:` line |
-| next | **#3540**: a list of a native that a function hands on is never released where a field, a tuple or an `if` takes it.  It belongs to #3360 and #3539, which are joined; claim it | the program of the issue leaves nothing behind, on both backends and in both halves |
-| after it | **#3456**, the name of a type written as a value is taken for `null`: claim it, and look at it with #3454 as one set (a value where a type stands, and the reverse) | cured in both halves with a refusal cell |
-| with #3460 | **#3462**: a named argument takes no part in the choice of an overload.  One set with #3460, the choice of an overload; claim it first | both forms answer alike in both halves, with a cell |
-| after those | **#3476**: `loft --html` with `engine_host` says the toolchain is incomplete.  The message first: it names what a page has not; then `run_local` and `run_client` in a page, as the library says of itself | the program of the issue, as a page |
-| after those too | **#3567**: `a = same(n.es)`, where `same` takes a list by `&` and hands the link back, shares the list of the field where it must copy it; with a variable as the argument it is right | the table of the issue answers right, both backends and both halves |
-| 1 | **The ledger**: verify each row of `src-ledger.tsv` and bring it to the state of today.  First the rows marked `leaves`, and what the Rust does without a row: [PORT_WORK Part 13, 12](../plans/254-rust-out/PORT_WORK.md#12-the-ledger-says-what-is-there-today) | as that part says |
-| 2 | What the ledger shows as `made` in Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |
+| now | **Offer what is right in both halves already**: of #3540, #3456, #3462, #3476 and #3567, and of the two rests you named yourself (`v: vector<text> not null`, the 2 of 431 cases of `said_parse`).  What is not right yet: leave it on your branch, name it and what is missing in the commit text, and it goes to another hand.  Start no other issue | a commit with its `Ready-to-merge:` line |
+| **1, the main work (owner)** | **The Rust tests that have no loft test yet**: the rows of [test-ledger-tests.tsv](../plans/254-rust-out/test-ledger-tests.tsv) whose status is `open`.  First class `wrapper` (they run a `.loft` file that is there), then `language`, those with a candidate in the column `first` before the rest.  Per test: read what it asserts; name the cell or `.loft` test that asserts all of it, or write that cell; run it on both backends and through both halves of loft in loft; then its row in `test-ledger-closed.tsv` | no row of class `wrapper` or `language` is `open` |
+| 2 | Class `output`, the tests of the emitted C and of dumps: which can be asked of loft in loft's own output today, through `cgen` and `lil_middle`; the others name what they wait for | each row is closed or names what it waits for |
+| 3 | The 29 rows of `src-ledger-judged.tsv` marked `made`, Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |
+| waits | Class `host`: it moves with the tool it tests, when there is one `loft` program | |
+
+Offer the ledger often, about every fifty rows, with the count of open rows per class before and after in the commit
+text.  A program that answers wrong in loft in loft on the way: write it down for `tuxedo-porter` in the commit text
+and go on with the next row; a wrong answer of the Rust is an issue, filed and left free.
 
 Cells that you cannot push to `loft-suite`: `doc/claude/plans/254-rust-out/cells/rules/<chapter>/<Rule>/`.
 

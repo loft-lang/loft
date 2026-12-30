@@ -23,9 +23,13 @@ pub trait StoreTypeOf {
     /// [`Parser::get_type`]: crate::parser::Parser
     #[must_use]
     fn keyed_type(&self, data: &Data, tp: &Type) -> u16;
-    /// The store type a dump names for a collection of type `tp`, or `u16::MAX` for one this
-    /// program never registered.  A question only: a debug note that registered what it looked
-    /// up put a type of no value into every table written after it.
+    /// The store type a value of type `tp` is held at, or `u16::MAX` for one this program never
+    /// registered.  A question only: a debug note that registered what it looked up put a type
+    /// of no value into every table written after it.
+    ///
+    /// A record's and an enum's is asked of its DEFINITION: by name, a program's `struct File`
+    /// found the standard library's, and a stop of the debugger read the one with the other's
+    /// fields (loft#3516).
     #[must_use]
     fn noted_type(&self, data: &Data, tp: &Type) -> u16;
 }
@@ -118,8 +122,10 @@ impl StoreTypeOf for Stores {
     }
 
     fn noted_type(&self, data: &Data, tp: &Type) -> u16 {
-        let Type::Vector(elem, _) = tp.base() else {
-            return self.keyed_type(data, tp);
+        let elem = match tp.base() {
+            Type::Reference(d, _) | Type::Enum(d, _, _) => return data.def(*d).known_type(),
+            Type::Vector(elem, _) => elem,
+            _ => return self.keyed_type(data, tp),
         };
         let content = if let Some(row) = Data::narrow_element_name(elem) {
             self.name(&row)
@@ -127,6 +133,8 @@ impl StoreTypeOf for Stores {
             self.noted_type(data, elem)
         } else if crate::data::is_keyed(elem.base()) {
             self.keyed_type(data, elem)
+        } else if let Type::Reference(..) | Type::Enum(..) = elem.base() {
+            self.noted_type(data, elem)
         } else {
             let row = self.name(&elem.base().name(data));
             if row == u16::MAX && data.type_def_nr(elem) != u32::MAX {

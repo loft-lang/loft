@@ -568,6 +568,11 @@ impl Parser {
         }
     }
 
+    /// Forget where the locals of the functions from `first` on were bound, as those go.
+    pub(crate) fn forget_blocks_from(&mut self, first: u32) {
+        self.bound_in_block.retain(|&(_, d, _), _| d < first);
+    }
+
     /// `local-out-of-scope` — `name` is read where the binding it names has ended.
     fn report_out_of_scope(&mut self, name: &str, name_pos: &Position) {
         diagnostic_at!(

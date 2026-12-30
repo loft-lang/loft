@@ -21,6 +21,7 @@ use crate::interp::compile;
 use crate::interp::introspect::{Options, Section};
 use crate::interp::state::State;
 use crate::parser::Parser;
+use crate::type_schema::StoreTypeOf;
 #[cfg(not(target_arch = "wasm32"))]
 use std::collections::HashMap;
 use std::fs::File;
@@ -1197,6 +1198,31 @@ fn parse_assign(s: &str) -> Option<(&str, &str)> {
     Some((name, rhs))
 }
 
+/// Is `name = null` the last statement of `input` that binds `name`?
+fn binds_null(input: &str, name: &str) -> bool {
+    crate::source_scan::statements(input)
+        .iter()
+        .rev()
+        .find_map(|s| s.split_once('=').filter(|(n, _)| n.trim() == name))
+        .is_some_and(|(_, value)| value.trim() == "null")
+}
+
+/// `input`, run in a block that answers the `__ReplCap` of what it left in `names`, and of its
+/// own value where it has one.
+fn capture_run(input: &str, names: &[String], has_value: bool) -> String {
+    let build: Vec<String> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| format!("f{i}: {n}, "))
+        .collect();
+    let build = build.concat();
+    if has_value {
+        format!("{{ __replval = {input};\n__ReplCap {{ {build}ran: true, v: __replval }}\n}}")
+    } else {
+        format!("{{ {input};\n__ReplCap {{ {build}ran: true }}\n}}")
+    }
+}
+
 /// Whether a base type name is an INLINE scalar (rides the call frame base, so
 /// [`State::eval_frame_reenter`] can read it straight back), as opposed to a
 /// heap value (struct / vector / collection — destination-passed, serialised via
@@ -1219,11 +1245,33 @@ fn base_type_name(show: &str) -> String {
     // (`ref(P)?`).  Strip the `?` before removing `[...]` and `ref(...)`, then re-attach
     // it so nullable types keep their `?` suffix (loft#1459).
     let (body, opt) = show.strip_suffix('?').map_or((show, ""), |b| (b, "?"));
-    let base = body.split('[').next().unwrap_or(body);
-    let base = base
-        .strip_prefix("ref(")
-        .and_then(|s| s.strip_suffix(')'))
-        .unwrap_or(base);
+    // Both decorations stand on an element's type as well (`vector<ref(P)["o"]>["o"]`).  What is
+    // left between brackets is a key, and ends the name: a keyed value has no literal.
+    let mut base = String::new();
+    let mut open: Vec<bool> = Vec::new();
+    let mut rest = body;
+    while let Some(c) = rest.chars().next() {
+        if let Some(deps) = rest.strip_prefix("[\"") {
+            rest = deps.split_once("\"]").map_or("", |(_, after)| after);
+            continue;
+        }
+        if let Some(inner) = rest.strip_prefix("ref(") {
+            open.push(true);
+            rest = inner;
+            continue;
+        }
+        match c {
+            '[' => break,
+            '(' => open.push(false),
+            ')' if open.pop() == Some(true) => {
+                rest = &rest[1..];
+                continue;
+            }
+            _ => {}
+        }
+        base.push(c);
+        rest = &rest[c.len_utf8()..];
+    }
     format!("{base}{opt}")
 }
 
@@ -1245,8 +1293,8 @@ fn escape_loft_text(raw: &str) -> String {
 
 /// Render the return value (read off `state`'s stack top) of type `ret_ty` as an
 /// own-format loft literal — the per-type half of [`ReplSession::capture_binding`].
-/// `name` is the type's loft-source name (for the `show_loft` / enum schema
-/// lookup).  Covers **every** value type:
+/// `name` is the type's loft-source name, which a simple enum's literal writes; `row` is its
+/// store type ([`StoreTypeOf::noted_type`]).  Covers **every** value type:
 ///
 /// - **inline** values read at their width and rendered directly: `integer`
 ///   (64-bit), `single`, `float`, `boolean`, `character`, `text`, and a simple
@@ -1268,6 +1316,7 @@ fn render_capture(
     state: &mut State,
     ret_ty: &Type,
     name: &str,
+    row: u16,
     json: bool,
     captured: &mut Option<Captured>,
 ) -> Option<String> {
@@ -1366,26 +1415,24 @@ fn render_capture(
         // that backs `T.to_json()`) for the wire protocol, `show_loft` (own-format
         // `P{a:7,b:9}`) for the REPL.  (Not `json_to_text`: that one serializes loft's
         // `JValue` JSON-AST type, so an arbitrary struct misreads its first field as a
-        // discriminant.)  Both need the schema index `tp` from `Stores::name`.
+        // discriminant.)  Both need the store type, `row`.
         Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _) => {
-            let tp = state.database.name(name);
-            if tp == u16::MAX {
+            if row == u16::MAX {
                 return None;
             }
             let db = state.get_stack::<crate::keys::DbRef>();
             *captured = Some(Captured::Heap(db));
             let mut out = String::new();
             if json {
-                state.database.show_json(&mut out, &db, tp, false);
+                state.database.show_json(&mut out, &db, row, false);
             } else {
-                state.database.show_loft(&mut out, &db, tp);
+                state.database.show_loft(&mut out, &db, row);
             }
             Some(out)
         }
         // Simple enum: an inline 1-based discriminant byte → `Enum.Variant`.
         Type::Enum(_, false, _) => {
-            let tp = state.database.name(name);
-            if tp == u16::MAX {
+            if row == u16::MAX {
                 return None;
             }
             let disc = state.get_stack::<u8>();
@@ -1393,9 +1440,9 @@ fn render_capture(
             if crate::database::Stores::enum_is_null(disc) {
                 Some("null".to_string())
             } else if json {
-                Some(format!("\"{name}.{}\"", state.database.enum_val(tp, disc)))
+                Some(format!("\"{name}.{}\"", state.database.enum_val(row, disc)))
             } else {
-                Some(format!("{name}.{}", state.database.enum_val(tp, disc)))
+                Some(format!("{name}.{}", state.database.enum_val(row, disc)))
             }
         }
         // A `τ?` shares `τ`'s runtime layout — no wrapper, no moved offset (`Type::Optional`
@@ -1408,13 +1455,12 @@ fn render_capture(
         // delivery — which is why the hole read as an `integer?` edge rather than as the
         // whole family.
         //
-        // `name` is the loft SOURCE type name, and it is the base type's schema that the
-        // heap arms look up: `Stores::name("P?")` is `u16::MAX`, so the `?` has to come off
-        // the name as well as off the type.
+        // `name` is the loft SOURCE type name, so the `?` comes off it as well as off the type.
         Type::Optional(inner) => render_capture(
             state,
             inner,
             name.strip_suffix('?').unwrap_or(name),
+            row,
             json,
             captured,
         ),
@@ -1852,8 +1898,8 @@ pub struct ReplSession {
 /// `a_session_store_survives_re_adoption_at_a_different_slot`.
 #[derive(Debug, Clone)]
 struct SessionValue {
-    /// The loft-source type name, for the `show_loft` / enum schema lookup on
-    /// read-back.
+    /// The type, by a name its store type is found by on read-back
+    /// ([`ReplSession::stored_row`]).
     type_name: String,
     rec: u32,
     pos: u32,
@@ -3935,6 +3981,18 @@ impl ReplSession {
             self.record_input(input); // a def changes session state — persist it
             return Eval::Ran;
         }
+        let parts = crate::source_scan::statements(input);
+        if parts.len() > 1 {
+            let mut bound: Vec<String> = Vec::new();
+            for name in parts.iter().filter_map(|p| Self::binding_name(p)) {
+                if !bound.contains(&name) {
+                    bound.push(name);
+                }
+            }
+            if !bound.is_empty() {
+                return self.eval_line(input, &bound);
+            }
+        }
         if let Some((var, declared)) = Self::binding_parts(input) {
             return self.eval_binding(input, &var, declared.as_ref());
         }
@@ -4298,6 +4356,22 @@ impl ReplSession {
             .map(|(_, r)| r.strip_suffix(';').unwrap_or(r))
     }
 
+    /// An input of several statements that binds `bound` at its top level
+    /// (`x = 4; println("{x}")`): it runs once, whole, and each name keeps the value it was left
+    /// with.  Bound to a value no literal can carry, the input is kept as source and runs now.
+    fn eval_line(&mut self, input: &str, bound: &[String]) -> Eval {
+        let done = if self.paused.is_none() && self.breakpoints.is_empty() {
+            self.run_and_rebind(input, bound)
+        } else {
+            None
+        };
+        match done.unwrap_or_else(|| self.keep_as_source(input, true, bound)) {
+            Err(diags) => Eval::Error(diags),
+            Ok(_) if self.is_debugging() => Eval::Paused,
+            Ok(_) => Eval::Ran,
+        }
+    }
+
     /// Keep `input` in the session as SOURCE: appended to `body`, replayed by every later
     /// generation, persisted.  `execute` runs it now as well (it has not run yet); a side
     /// effect in it then repeats on a later replay, which is the trade the binding path makes
@@ -4369,29 +4443,58 @@ impl ReplSession {
         if self.paused.is_some() || !self.breakpoints.is_empty() || !may_write(input) {
             return None;
         }
+        self.run_and_rebind(input, &[])
+    }
+
+    /// The run of [`eval_mutation`](Self::eval_mutation), for an input that binds `bound` as well:
+    /// those names are read at its end beside the variables it names, and it has no value.
+    fn run_and_rebind(
+        &mut self,
+        input: &str,
+        bound: &[String],
+    ) -> Option<Result<Option<String>, Vec<DiagEntry>>> {
         let idents = expr_idents(input);
-        let names: Vec<String> = self
-            .bound_var_names()
-            .into_iter()
-            .filter(|n| idents.contains(n.as_str()))
-            .collect();
+        let mut names = bound.to_vec();
+        names.extend(
+            self.bound_var_names()
+                .into_iter()
+                .filter(|n| idents.contains(n.as_str()) && !bound.contains(n)),
+        );
         if names.is_empty() {
             return None;
         }
         let mut fields = Vec::with_capacity(names.len() + 1);
-        for (i, n) in names.iter().enumerate() {
-            let Some(tp) = self.infer_type(n) else {
+        // A name bound to a bare `null` has no type a field could be declared with, and one value.
+        let mut absent = Vec::new();
+        for (i, n) in names.clone().iter().enumerate() {
+            let tp = if bound.is_empty() {
+                self.infer_type(n)
+            } else {
+                self.infer_after(input, n)
+            };
+            if tp.as_deref().is_none_or(|t| t == "null") && binds_null(input, n) {
+                absent.push(n.clone());
+                names.retain(|o| o != n);
+                continue;
+            }
+            let Some(tp) = tp else {
                 return self.unsnapshotable(input, &names);
             };
+            let i = i - absent.len();
             fields.push(format!("f{i}: {}", self.declared_type_name(&tp)));
         }
-        let value_tp = self
-            .infer_type(input)
-            .map(|t| self.declared_type_name(&t))
-            .filter(|t| !t.is_empty() && t != "void");
+        let value_tp = if bound.is_empty() {
+            self.infer_type(input)
+        } else {
+            None
+        }
+        .map(|t| self.declared_type_name(&t))
+        .filter(|t| !t.is_empty() && t != "void");
         if let Some(t) = &value_tp {
             fields.push(format!("v: {t}"));
         }
+        // A record has at least one field.
+        fields.push("ran: boolean".to_string());
         let sp = self.savepoint();
         let pre_diag = self.parser.diagnostics.entries().len();
         let def = format!("struct __ReplCap {{ {} }}\n", fields.join(", "));
@@ -4403,19 +4506,7 @@ impl ReplSession {
             self.rewind(sp);
             return self.unsnapshotable(input, &names);
         }
-        let build: Vec<String> = names
-            .iter()
-            .enumerate()
-            .map(|(i, n)| format!("f{i}: {n}"))
-            .collect();
-        let run = if value_tp.is_some() {
-            format!(
-                "{{\n__replval = {input};\n__ReplCap {{ {}, v: __replval }}\n}}",
-                build.join(", ")
-            )
-        } else {
-            format!("{{\n{input};\n__ReplCap {{ {} }}\n}}", build.join(", "))
-        };
+        let run = capture_run(input, &names, value_tp.is_some());
         let record = match self.capture_typed(&run, "__ReplCap", false) {
             Capture::Done(lit) => lit,
             Capture::Failed(diags) => {
@@ -4468,6 +4559,7 @@ impl ReplSession {
             }
             return Some(self.keep_as_source(input, false, &names).map(|_| value));
         }
+        snaps.extend(absent.into_iter().map(|n| (n, "null".to_string(), None)));
         self.rebind_moved(snaps);
         Some(Ok(value))
     }
@@ -4570,14 +4662,13 @@ impl ReplSession {
         // *string* above is only for the fn signature + the schema lookup).
         let cap_d = self.parser.data.def_nr(&format!("n_{name}"));
         let ret_ty = self.parser.data.def(cap_d).returned.clone();
-        // `ty` is the SOURCE spelling and it wrote the fn signature; the schema lookup
-        // downstream asks a different question and must not be handed the same string.
-        // `Type::name` is the schema spelling of the type the parser actually RESOLVED
-        // (loft#1449's `name`-vs-`source_name` split), so a `?` the source wrote — or one
-        // resolution dropped — cannot reach `Stores::name` as part of a key: `vector<text?>`
-        // is not a registered type and the capture answered `None`, which the debugger
-        // cannot tell from "this does not evaluate" (loft#1459).
-        let schema_name = ret_ty.name(&self.parser.data);
+        // `ty` is the SOURCE spelling and it wrote the fn signature.  A literal says `std::`
+        // where the session took a library type's name; JSON has no such name to tell apart.
+        let shown = if ty.starts_with("std::") && !json {
+            ty.trim_end_matches('?').to_string()
+        } else {
+            ret_ty.name(&self.parser.data)
+        };
         crate::scopes::check(&mut self.parser.data, &mut self.parser.database);
         let mut state = self.runnable_state();
         state.keep_entry_return();
@@ -4591,12 +4682,16 @@ impl ReplSession {
             return Capture::Failed(vec![err.to_diag_entry()]);
         }
         let mut captured = None;
-        let lit = render_capture(&mut state, &ret_ty, &schema_name, json, &mut captured);
+        // The value's store type is asked of the type the parser RESOLVED: its spelling is no key
+        // (`vector<text?>` is held as a `vector<text>`, and a session's own `Format` has the
+        // library's name), and a lookup by it answered nothing, or the wrong type.
+        let row = state.database.noted_type(&self.parser.data, &ret_ty);
+        let lit = render_capture(&mut state, &ret_ty, &shown, row, json, &mut captured);
         // Store the captured value in the session store (copying heap records or
         // boxing scalars) so observing reads can serve it directly.
         self.pending_materialized = None;
         match captured {
-            Some(Captured::Heap(root)) => self.materialize_into_session(&mut state, root, ty),
+            Some(Captured::Heap(root)) => self.materialize_into_session(&mut state, root, row),
             Some(Captured::Scalar(v)) => self.box_scalar_into_session(&mut state, &v, ty),
             None => {}
         }
@@ -4634,6 +4729,8 @@ impl ReplSession {
         }
         self.parser.data.rollback_to(sp.defs);
         self.parser.database.rollback_types_to(sp.types);
+        // A later input's function takes the number of a function that goes.
+        self.parser.forget_blocks_from(sp.defs);
         #[cfg(debug_assertions)]
         debug_assert_eq!(
             self.parser.database.schema_fingerprint(),
@@ -4668,22 +4765,17 @@ impl ReplSession {
     /// taken straight back out, so it survives the throwaway `State`.  The slot it
     /// lands at is not recorded — it differs run to run and a materialized value's
     /// interior references do not depend on it.
-    fn materialize_into_session(
-        &mut self,
-        state: &mut State,
-        root: crate::keys::DbRef,
-        type_name: &str,
-    ) {
-        let tp = state.database.name(type_name);
-        if tp == u16::MAX {
+    fn materialize_into_session(&mut self, state: &mut State, root: crate::keys::DbRef, tp: u16) {
+        let Some(row) = state.database.types.get(tp as usize) else {
             return;
-        }
+        };
+        let type_name = row.name.clone();
         let slot = self.session_slot(state);
         let copy = state.database.materialize(&root, tp, slot);
         self.session_store = Some(state.database.take_store(slot));
         if copy.rec != 0 {
             self.pending_materialized = Some(SessionValue {
-                type_name: type_name.to_string(),
+                type_name,
                 rec: copy.rec,
                 pos: copy.pos,
                 shape: SessionShape::Heap,
@@ -4797,6 +4889,24 @@ impl ReplSession {
         }
     }
 
+    /// The store type of a value this session holds.  A record's is kept under the name it is
+    /// registered with; an enum's variant is kept as its literal says it, so its name is read as
+    /// a program reads one: the session's own type first, the library's behind `std::`.
+    fn stored_row(&self, entry: &SessionValue) -> u16 {
+        let (data, stores) = (&self.parser.data, &self.parser.database);
+        if entry.shape == SessionShape::Scalar(ScalarKind::SimpleEnum) {
+            let name = entry.type_name.as_str();
+            let d = match name.strip_prefix("std::") {
+                Some(bare) => data.source_nr(STD_SOURCE, bare),
+                None => data.source_nr(crate::data::MAIN_SOURCE, name),
+            };
+            if d != u32::MAX {
+                return data.def(d).known_type();
+            }
+        }
+        stores.name(&entry.type_name)
+    }
+
     /// Read a binding back **from the session store** (not from the replayed body),
     /// rendered own-format.  `None` when the name has no store-resident value (an
     /// unbound name, or a bind the snapshot path declined).
@@ -4810,7 +4920,7 @@ impl ReplSession {
             rec: entry.rec,
             pos: entry.pos,
         };
-        let tp = state.database.name(&entry.type_name);
+        let tp = self.stored_row(&entry);
         let out = Self::render_session_value(&mut state, &entry, &db, tp);
         self.session_store = Some(state.database.take_store(slot));
         out
@@ -5131,7 +5241,7 @@ impl ReplSession {
             rec: entry.rec,
             pos: entry.pos,
         };
-        let tp = state.database.name(&entry.type_name);
+        let tp = self.stored_row(&entry);
         let out = Self::render_session_display(&mut state, &entry, &db, tp);
         self.session_store = Some(state.database.take_store(slot));
         out
@@ -5214,7 +5324,7 @@ impl ReplSession {
     fn env_layout_key(&self) -> Option<u64> {
         let mut roots: Vec<u16> = Vec::new();
         for entry in self.env.values() {
-            let tp = self.parser.database.name(&entry.type_name);
+            let tp = self.stored_row(entry);
             if tp == u16::MAX {
                 // A scalar's type name is not a schema type; it carries no layout.
                 if matches!(entry.shape, SessionShape::Scalar(_)) {
@@ -5824,8 +5934,13 @@ impl ReplSession {
     /// in a throwaway generation, reads the temp's inferred type from the
     /// function's variable table, and rolls the probe back — no execution.
     pub fn infer_type(&mut self, expr: &str) -> Option<String> {
+        self.infer_after("", expr)
+    }
+
+    /// [`infer_type`](Self::infer_type) of `expr` where the statements of `input` have run.
+    fn infer_after(&mut self, input: &str, expr: &str) -> Option<String> {
         let name = format!("replmain_{}", self.counter + 1);
-        let probe = format!("{}__t = {expr};\n", self.body);
+        let probe = format!("{}{input};\n__t = {expr};\n", self.body);
         let src = format!("fn {name}() {{\n{probe}}}\n");
         let sp = self.savepoint();
         let pre_diag = self.parser.diagnostics.entries().len();
