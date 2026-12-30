@@ -1,0 +1,1562 @@
+en-app-v-call	RIGHT
+en-app-v-clos	DAMAGE stop thread 'main' (711567) panicked at src/vector.rs:408:5:
+en-app-v-cut	RIGHT
+en-app-v-deep	RIGHT
+en-app-v-inl	RIGHT
+en-app-v-name	RIGHT
+en-app-v-nest	RIGHT
+en-app-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5},{a:12884901937,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box
+en-appc-v-call	RIGHT
+en-appc-v-clos	DAMAGE stop thread 'main' (711612) panicked at src/vector.rs:408:5:
+en-appc-v-cut	RIGHT
+en-appc-v-deep	RIGHT
+en-appc-v-inl	RIGHT
+en-appc-v-name	RIGHT
+en-appc-v-nest	RIGHT
+en-appc-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 3 Box {c:[{a:1,l:5},{a:2,l:5},{a:12884901937,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box
+en-arg-b-call	DAMAGE stop error: panic: c[grow(e, 0)] is null
+en-arg-b-inl	RIGHT
+en-arg-b-name	DAMAGE stop error: panic: c[by_name(e, 0)] is null
+en-arg-k-call	DAMAGE stop error: panic: c[grow(e, 0)] is null
+en-arg-k-clos	LOST 0
+en-arg-k-cut	RIGHT
+en-arg-k-deep	DAMAGE stop error: panic: c[deep(e, 0)] is null
+en-arg-k-inl	RIGHT
+en-arg-k-name	DAMAGE stop error: panic: c[by_name(e, 0)] is null
+en-arg-k-nest	DAMAGE stop error: panic: c[id(id(grow(e, 0)))] is null
+en-arg-k-repl	RIGHT
+en-arg-v-call	RIGHT
+en-arg-v-clos	RIGHT
+en-arg-v-cut	RIGHT
+en-arg-v-deep	RIGHT
+en-arg-v-inl	RIGHT
+en-arg-v-name	RIGHT
+en-arg-v-nest	RIGHT
+en-arg-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,
+en-cmp-b-call	DAMAGE stop error: panic: c[grow(e, 0)] is null
+en-cmp-b-inl	RIGHT
+en-cmp-b-name	DAMAGE stop error: panic: c[by_name(e, 0)] is null
+en-cmp-k-call	DAMAGE stop error: panic: c[grow(e, 0)] is null
+en-cmp-k-clos	LOST 0
+en-cmp-k-cut	RIGHT
+en-cmp-k-deep	DAMAGE stop error: panic: c[deep(e, 0)] is null
+en-cmp-k-inl	RIGHT
+en-cmp-k-name	DAMAGE stop error: panic: c[by_name(e, 0)] is null
+en-cmp-k-nest	DAMAGE stop error: panic: c[id(id(grow(e, 0)))] is null
+en-cmp-k-repl	RIGHT
+en-cmp-v-call	RIGHT
+en-cmp-v-clos	RIGHT
+en-cmp-v-cut	RIGHT
+en-cmp-v-deep	RIGHT
+en-cmp-v-inl	RIGHT
+en-cmp-v-name	RIGHT
+en-cmp-v-nest	RIGHT
+en-cmp-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:14},{a:2
+en-fld-b-call	DAMAGE stop error: panic: c[grow(e, 0)] is null
+en-fld-b-inl	RIGHT
+en-fld-b-name	DAMAGE stop error: panic: c[by_name(e, 0)] is null
+en-fld-k-call	DAMAGE stop error: panic: c[grow(e, 0)] is null
+en-fld-k-clos	LOST 0
+en-fld-k-cut	RIGHT
+en-fld-k-deep	DAMAGE stop error: panic: c[deep(e, 0)] is null
+en-fld-k-inl	RIGHT
+en-fld-k-name	DAMAGE stop error: panic: c[by_name(e, 0)] is null
+en-fld-k-nest	DAMAGE stop error: panic: c[id(id(grow(e, 0)))] is null
+en-fld-k-repl	RIGHT
+en-fld-v-call	RIGHT
+en-fld-v-clos	RIGHT
+en-fld-v-cut	RIGHT
+en-fld-v-deep	RIGHT
+en-fld-v-inl	RIGHT
+en-fld-v-name	RIGHT
+en-fld-v-nest	RIGHT
+en-fld-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,
+en-ins-b-call	DAMAGE other 0 82 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2
+en-ins-b-inl	DAMAGE other 0 4 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:3,l:3},{a:85899345918,l:-8589934592}]}][6 6 t [6,6] {a:0,l:6} 6 Box
+en-ins-b-name	DAMAGE other 0 82 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2
+en-ins-k-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2
+en-ins-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][3 3 t [3,3]
+en-ins-k-cut	RIGHT
+en-ins-k-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2
+en-ins-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][3 3 t [3,3]
+en-ins-k-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2
+en-ins-k-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2
+en-ins-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][7 7 t [7,7]
+en-ins-v-call	RIGHT
+en-ins-v-clos	RIGHT
+en-ins-v-cut	RIGHT
+en-ins-v-deep	RIGHT
+en-ins-v-inl	RIGHT
+en-ins-v-name	RIGHT
+en-ins-v-nest	RIGHT
+en-ins-v-repl	DAMAGE other 0 3 [3 9 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,
+en-insc-b-call	DAMAGE other 0 82 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2
+en-insc-b-inl	DAMAGE other 0 4 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:3,l:3},{a:85899345918,l:-8589934592}]}][6 6 t [6,6] {a:0,l:6} 6 Box
+en-insc-b-name	DAMAGE other 0 82 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2
+en-insc-k-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2
+en-insc-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][3 3 t [3,3]
+en-insc-k-cut	RIGHT
+en-insc-k-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2
+en-insc-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][3 3 t [3,3]
+en-insc-k-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2
+en-insc-k-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2
+en-insc-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][7 7 t [7,7]
+en-insc-v-call	RIGHT
+en-insc-v-clos	RIGHT
+en-insc-v-cut	RIGHT
+en-insc-v-deep	RIGHT
+en-insc-v-inl	RIGHT
+en-insc-v-name	RIGHT
+en-insc-v-nest	RIGHT
+en-insc-v-repl	DAMAGE other 0 3 [3 9 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,
+en-lnk-k-call	DAMAGE stop error: panic: c[grow(e, 0)] is null
+en-lnk-k-clos	RIGHT
+en-lnk-k-cut	RIGHT
+en-lnk-k-deep	DAMAGE stop error: panic: c[deep(e, 0)] is null
+en-lnk-k-inl	RIGHT
+en-lnk-k-name	DAMAGE stop error: panic: c[by_name(e, 0)] is null
+en-lnk-k-nest	DAMAGE stop error: panic: c[id(id(grow(e, 0)))] is null
+en-lnk-k-repl	RIGHT
+en-null-k-call	LOST 0
+en-null-k-clos	LOST 0
+en-null-k-cut	RIGHT
+en-null-k-deep	LOST 0
+en-null-k-inl	RIGHT
+en-null-k-name	LOST 0
+en-null-k-nest	LOST 0
+en-null-k-repl	RIGHT
+en-old-b-call	LOST 0
+en-old-b-inl	LOST 0
+en-old-b-name	LOST 0
+en-old-k-call	LOST 0
+en-old-k-clos	RIGHT
+en-old-k-cut	RIGHT
+en-old-k-deep	LOST 0
+en-old-k-inl	RIGHT
+en-old-k-name	LOST 0
+en-old-k-nest	LOST 0
+en-old-k-repl	RIGHT
+en-old-v-call	RIGHT
+en-old-v-clos	RIGHT
+en-old-v-cut	RIGHT
+en-old-v-deep	RIGHT
+en-old-v-inl	RIGHT
+en-old-v-name	RIGHT
+en-old-v-nest	RIGHT
+en-old-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,
+en-rec-b-call	LOST 0
+en-rec-b-inl	LOST 0
+en-rec-b-name	LOST 0
+en-rec-k-call	LOST 0
+en-rec-k-clos	RIGHT
+en-rec-k-cut	RIGHT
+en-rec-k-deep	LOST 0
+en-rec-k-inl	RIGHT
+en-rec-k-name	LOST 0
+en-rec-k-nest	LOST 0
+en-rec-k-repl	RIGHT
+en-rec-v-call	RIGHT
+en-rec-v-clos	RIGHT
+en-rec-v-cut	RIGHT
+en-rec-v-deep	RIGHT
+en-rec-v-inl	RIGHT
+en-rec-v-name	RIGHT
+en-rec-v-nest	RIGHT
+en-rec-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,
+en-recc-b-call	LOST 0
+en-recc-b-inl	LOST 0
+en-recc-b-name	LOST 0
+en-recc-k-call	LOST 0
+en-recc-k-clos	RIGHT
+en-recc-k-cut	RIGHT
+en-recc-k-deep	LOST 0
+en-recc-k-inl	RIGHT
+en-recc-k-name	LOST 0
+en-recc-k-nest	LOST 0
+en-recc-k-repl	RIGHT
+en-recc-v-call	LOST 0
+en-recc-v-clos	RIGHT
+en-recc-v-cut	RIGHT
+en-recc-v-deep	LOST 0
+en-recc-v-inl	RIGHT
+en-recc-v-name	LOST 0
+en-recc-v-nest	LOST 0
+en-recc-v-repl	RIGHT
+en-rem-k-call	REFUSED error: If-expression produces a value but has no else clause; add an else branch or make the body a statement
+en-rem-k-clos	REFUSED error: If-expression produces a value but has no else clause; add an else branch or make the body a statement
+en-rem-k-cut	REFUSED error: If-expression produces a value but has no else clause; add an else branch or make the body a statement
+en-rem-k-deep	REFUSED error: If-expression produces a value but has no else clause; add an else branch or make the body a statement
+en-rem-k-inl	REFUSED error: If-expression produces a value but has no else clause; add an else branch or make the body a statement
+en-rem-k-name	REFUSED error: If-expression produces a value but has no else clause; add an else branch or make the body a statement
+en-rem-k-nest	REFUSED error: If-expression produces a value but has no else clause; add an else branch or make the body a statement
+en-rem-k-repl	REFUSED error: If-expression produces a value but has no else clause; add an else branch or make the body a statement
+en-whole-v-call	REFUSED error: `c` is a pattern capture and is not assigned: give the new value a name of its own (`next = …`)
+en-whole-v-clos	REFUSED error: `c` is a pattern capture and is not assigned: give the new value a name of its own (`next = …`)
+en-whole-v-cut	REFUSED error: `c` is a pattern capture and is not assigned: give the new value a name of its own (`next = …`)
+en-whole-v-deep	REFUSED error: `c` is a pattern capture and is not assigned: give the new value a name of its own (`next = …`)
+en-whole-v-inl	REFUSED error: `c` is a pattern capture and is not assigned: give the new value a name of its own (`next = …`)
+en-whole-v-name	REFUSED error: `c` is a pattern capture and is not assigned: give the new value a name of its own (`next = …`)
+en-whole-v-nest	REFUSED error: `c` is a pattern capture and is not assigned: give the new value a name of its own (`next = …`)
+en-whole-v-repl	REFUSED error: `c` is a pattern capture and is not assigned: give the new value a name of its own (`next = …`)
+gh-app-v-call	RIGHT
+gh-app-v-clos	RIGHT
+gh-app-v-cut	RIGHT
+gh-app-v-deep	RIGHT
+gh-app-v-inl	RIGHT
+gh-app-v-name	RIGHT
+gh-app-v-nest	RIGHT
+gh-app-v-repl	RIGHT
+gh-appc-v-call	RIGHT
+gh-appc-v-clos	RIGHT
+gh-appc-v-cut	RIGHT
+gh-appc-v-deep	RIGHT
+gh-appc-v-inl	RIGHT
+gh-appc-v-name	RIGHT
+gh-appc-v-nest	RIGHT
+gh-appc-v-repl	RIGHT
+gh-arg-b-call	RIGHT
+gh-arg-b-inl	RIGHT
+gh-arg-b-name	RIGHT
+gh-arg-k-call	RIGHT
+gh-arg-k-clos	RIGHT
+gh-arg-k-cut	RIGHT
+gh-arg-k-deep	RIGHT
+gh-arg-k-inl	RIGHT
+gh-arg-k-name	RIGHT
+gh-arg-k-nest	RIGHT
+gh-arg-k-repl	RIGHT
+gh-arg-v-call	RIGHT
+gh-arg-v-clos	RIGHT
+gh-arg-v-cut	RIGHT
+gh-arg-v-deep	RIGHT
+gh-arg-v-inl	RIGHT
+gh-arg-v-name	RIGHT
+gh-arg-v-nest	RIGHT
+gh-arg-v-repl	RIGHT
+gh-cmp-b-call	RIGHT
+gh-cmp-b-inl	RIGHT
+gh-cmp-b-name	RIGHT
+gh-cmp-k-call	RIGHT
+gh-cmp-k-clos	RIGHT
+gh-cmp-k-cut	RIGHT
+gh-cmp-k-deep	RIGHT
+gh-cmp-k-inl	RIGHT
+gh-cmp-k-name	RIGHT
+gh-cmp-k-nest	RIGHT
+gh-cmp-k-repl	RIGHT
+gh-cmp-v-call	RIGHT
+gh-cmp-v-clos	RIGHT
+gh-cmp-v-cut	RIGHT
+gh-cmp-v-deep	RIGHT
+gh-cmp-v-inl	RIGHT
+gh-cmp-v-name	RIGHT
+gh-cmp-v-nest	RIGHT
+gh-cmp-v-repl	RIGHT
+gh-fld-b-call	RIGHT
+gh-fld-b-inl	RIGHT
+gh-fld-b-name	RIGHT
+gh-fld-k-call	RIGHT
+gh-fld-k-clos	RIGHT
+gh-fld-k-cut	RIGHT
+gh-fld-k-deep	RIGHT
+gh-fld-k-inl	RIGHT
+gh-fld-k-name	RIGHT
+gh-fld-k-nest	RIGHT
+gh-fld-k-repl	RIGHT
+gh-fld-v-call	RIGHT
+gh-fld-v-clos	RIGHT
+gh-fld-v-cut	RIGHT
+gh-fld-v-deep	RIGHT
+gh-fld-v-inl	RIGHT
+gh-fld-v-name	RIGHT
+gh-fld-v-nest	RIGHT
+gh-fld-v-repl	RIGHT
+gh-lnk-k-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}] [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:
+gh-lnk-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}] [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6
+gh-lnk-k-cut	DAMAGE other 0 1 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}] [{a:1,l:9},{a:2,l:5}]]
+gh-lnk-k-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}] [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:
+gh-lnk-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}] [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6
+gh-lnk-k-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}] [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:
+gh-lnk-k-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}] [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:
+gh-lnk-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}] [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6
+gh-null-k-call	RIGHT
+gh-null-k-clos	RIGHT
+gh-null-k-cut	RIGHT
+gh-null-k-deep	RIGHT
+gh-null-k-inl	RIGHT
+gh-null-k-name	RIGHT
+gh-null-k-nest	RIGHT
+gh-null-k-repl	RIGHT
+gh-old-b-call	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-old-b-inl	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-old-b-name	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-old-k-call	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-old-k-clos	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-old-k-cut	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-old-k-deep	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-old-k-inl	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-old-k-name	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-old-k-nest	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-old-k-repl	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-old-v-call	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-old-v-clos	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-old-v-cut	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-old-v-deep	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-old-v-inl	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-old-v-name	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-old-v-nest	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-old-v-repl	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-b-call	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-b-inl	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-b-name	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-k-call	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-k-clos	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-k-cut	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-k-deep	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-k-inl	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-k-name	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-k-nest	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-k-repl	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-v-call	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-v-clos	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-v-cut	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-v-deep	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-v-inl	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-v-name	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-v-nest	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-rec-v-repl	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-b-call	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-b-inl	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-b-name	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-k-call	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-k-clos	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-k-cut	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-k-deep	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-k-inl	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-k-name	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-k-nest	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-k-repl	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-v-call	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-v-clos	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-v-cut	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-v-deep	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-v-inl	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-v-name	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-v-nest	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-recc-v-repl	REFUSED error: `coll[key] = value` is not supported on a multi-indexed field (a struct with two-or-more keyed fields sha
+gh-whole-v-call	RIGHT
+gh-whole-v-clos	RIGHT
+gh-whole-v-cut	RIGHT
+gh-whole-v-deep	RIGHT
+gh-whole-v-inl	RIGHT
+gh-whole-v-name	RIGHT
+gh-whole-v-nest	RIGHT
+gh-whole-v-repl	RIGHT
+gv-app-v-call	RIGHT
+gv-app-v-clos	RIGHT
+gv-app-v-cut	RIGHT
+gv-app-v-deep	RIGHT
+gv-app-v-inl	RIGHT
+gv-app-v-name	RIGHT
+gv-app-v-nest	RIGHT
+gv-app-v-repl	RIGHT
+gv-appc-v-call	RIGHT
+gv-appc-v-clos	RIGHT
+gv-appc-v-cut	RIGHT
+gv-appc-v-deep	RIGHT
+gv-appc-v-inl	RIGHT
+gv-appc-v-name	RIGHT
+gv-appc-v-nest	RIGHT
+gv-appc-v-repl	RIGHT
+gv-arg-b-call	RIGHT
+gv-arg-b-inl	RIGHT
+gv-arg-b-name	RIGHT
+gv-arg-k-call	RIGHT
+gv-arg-k-clos	RIGHT
+gv-arg-k-cut	RIGHT
+gv-arg-k-deep	RIGHT
+gv-arg-k-inl	RIGHT
+gv-arg-k-name	RIGHT
+gv-arg-k-nest	RIGHT
+gv-arg-k-repl	RIGHT
+gv-arg-v-call	RIGHT
+gv-arg-v-clos	RIGHT
+gv-arg-v-cut	RIGHT
+gv-arg-v-deep	RIGHT
+gv-arg-v-inl	RIGHT
+gv-arg-v-name	RIGHT
+gv-arg-v-nest	RIGHT
+gv-arg-v-repl	RIGHT
+gv-cmp-b-call	RIGHT
+gv-cmp-b-inl	RIGHT
+gv-cmp-b-name	RIGHT
+gv-cmp-k-call	RIGHT
+gv-cmp-k-clos	RIGHT
+gv-cmp-k-cut	RIGHT
+gv-cmp-k-deep	RIGHT
+gv-cmp-k-inl	RIGHT
+gv-cmp-k-name	RIGHT
+gv-cmp-k-nest	RIGHT
+gv-cmp-k-repl	RIGHT
+gv-cmp-v-call	RIGHT
+gv-cmp-v-clos	RIGHT
+gv-cmp-v-cut	RIGHT
+gv-cmp-v-deep	RIGHT
+gv-cmp-v-inl	RIGHT
+gv-cmp-v-name	RIGHT
+gv-cmp-v-nest	RIGHT
+gv-cmp-v-repl	RIGHT
+gv-fld-b-call	RIGHT
+gv-fld-b-inl	RIGHT
+gv-fld-b-name	RIGHT
+gv-fld-k-call	RIGHT
+gv-fld-k-clos	RIGHT
+gv-fld-k-cut	RIGHT
+gv-fld-k-deep	RIGHT
+gv-fld-k-inl	RIGHT
+gv-fld-k-name	RIGHT
+gv-fld-k-nest	RIGHT
+gv-fld-k-repl	RIGHT
+gv-fld-v-call	RIGHT
+gv-fld-v-clos	RIGHT
+gv-fld-v-cut	RIGHT
+gv-fld-v-deep	RIGHT
+gv-fld-v-inl	RIGHT
+gv-fld-v-name	RIGHT
+gv-fld-v-nest	RIGHT
+gv-fld-v-repl	RIGHT
+gv-ins-b-call	RIGHT
+gv-ins-b-inl	RIGHT
+gv-ins-b-name	RIGHT
+gv-ins-k-call	RIGHT
+gv-ins-k-clos	RIGHT
+gv-ins-k-cut	RIGHT
+gv-ins-k-deep	RIGHT
+gv-ins-k-inl	RIGHT
+gv-ins-k-name	RIGHT
+gv-ins-k-nest	RIGHT
+gv-ins-k-repl	RIGHT
+gv-ins-v-call	RIGHT
+gv-ins-v-clos	RIGHT
+gv-ins-v-cut	RIGHT
+gv-ins-v-deep	RIGHT
+gv-ins-v-inl	RIGHT
+gv-ins-v-name	RIGHT
+gv-ins-v-nest	RIGHT
+gv-ins-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5},{a:3,l:9}]][6 6 t [6,6] {a:0,l:6} 6
+gv-insc-b-call	RIGHT
+gv-insc-b-inl	RIGHT
+gv-insc-b-name	RIGHT
+gv-insc-k-call	RIGHT
+gv-insc-k-clos	RIGHT
+gv-insc-k-cut	RIGHT
+gv-insc-k-deep	RIGHT
+gv-insc-k-inl	RIGHT
+gv-insc-k-name	RIGHT
+gv-insc-k-nest	RIGHT
+gv-insc-k-repl	RIGHT
+gv-insc-v-call	RIGHT
+gv-insc-v-clos	RIGHT
+gv-insc-v-cut	RIGHT
+gv-insc-v-deep	RIGHT
+gv-insc-v-inl	RIGHT
+gv-insc-v-name	RIGHT
+gv-insc-v-nest	RIGHT
+gv-insc-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5},{a:3,l:9}]][6 6 t [6,6] {a:0,l:6} 6
+gv-lnk-k-call	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a li
+gv-lnk-k-clos	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a li
+gv-lnk-k-cut	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a li
+gv-lnk-k-deep	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a li
+gv-lnk-k-inl	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a li
+gv-lnk-k-name	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a li
+gv-lnk-k-nest	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a li
+gv-lnk-k-repl	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a li
+gv-null-k-call	RIGHT
+gv-null-k-clos	RIGHT
+gv-null-k-cut	RIGHT
+gv-null-k-deep	RIGHT
+gv-null-k-inl	RIGHT
+gv-null-k-name	RIGHT
+gv-null-k-nest	RIGHT
+gv-null-k-repl	RIGHT
+gv-old-b-call	RIGHT
+gv-old-b-inl	RIGHT
+gv-old-b-name	RIGHT
+gv-old-k-call	RIGHT
+gv-old-k-clos	RIGHT
+gv-old-k-cut	RIGHT
+gv-old-k-deep	RIGHT
+gv-old-k-inl	RIGHT
+gv-old-k-name	RIGHT
+gv-old-k-nest	RIGHT
+gv-old-k-repl	RIGHT
+gv-old-v-call	RIGHT
+gv-old-v-clos	RIGHT
+gv-old-v-cut	RIGHT
+gv-old-v-deep	RIGHT
+gv-old-v-inl	RIGHT
+gv-old-v-name	RIGHT
+gv-old-v-nest	RIGHT
+gv-old-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9
+gv-rec-b-call	RIGHT
+gv-rec-b-inl	RIGHT
+gv-rec-b-name	RIGHT
+gv-rec-k-call	RIGHT
+gv-rec-k-clos	RIGHT
+gv-rec-k-cut	RIGHT
+gv-rec-k-deep	RIGHT
+gv-rec-k-inl	RIGHT
+gv-rec-k-name	RIGHT
+gv-rec-k-nest	RIGHT
+gv-rec-k-repl	RIGHT
+gv-rec-v-call	RIGHT
+gv-rec-v-clos	RIGHT
+gv-rec-v-cut	RIGHT
+gv-rec-v-deep	RIGHT
+gv-rec-v-inl	RIGHT
+gv-rec-v-name	RIGHT
+gv-rec-v-nest	RIGHT
+gv-rec-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5},{a:3,l:9}]][6 6 t [6,6] {a:0,l:6} 6
+gv-recc-b-call	RIGHT
+gv-recc-b-inl	RIGHT
+gv-recc-b-name	RIGHT
+gv-recc-k-call	RIGHT
+gv-recc-k-clos	RIGHT
+gv-recc-k-cut	RIGHT
+gv-recc-k-deep	RIGHT
+gv-recc-k-inl	RIGHT
+gv-recc-k-name	RIGHT
+gv-recc-k-nest	RIGHT
+gv-recc-k-repl	RIGHT
+gv-recc-v-call	RIGHT
+gv-recc-v-clos	RIGHT
+gv-recc-v-cut	RIGHT
+gv-recc-v-deep	RIGHT
+gv-recc-v-inl	RIGHT
+gv-recc-v-name	RIGHT
+gv-recc-v-nest	RIGHT
+gv-recc-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5},{a:3,l:9}]][6 6 t [6,6] {a:0,l:6} 6
+gv-rem-k-call	RIGHT
+gv-rem-k-clos	RIGHT
+gv-rem-k-cut	RIGHT
+gv-rem-k-deep	RIGHT
+gv-rem-k-inl	RIGHT
+gv-rem-k-name	RIGHT
+gv-rem-k-nest	RIGHT
+gv-rem-k-repl	RIGHT
+gv-whole-v-call	RIGHT
+gv-whole-v-clos	RIGHT
+gv-whole-v-cut	RIGHT
+gv-whole-v-deep	RIGHT
+gv-whole-v-inl	RIGHT
+gv-whole-v-name	RIGHT
+gv-whole-v-nest	RIGHT
+gv-whole-v-repl	RIGHT
+ha-app-v-call	RIGHT
+ha-app-v-clos	RIGHT
+ha-app-v-cut	RIGHT
+ha-app-v-deep	RIGHT
+ha-app-v-inl	RIGHT
+ha-app-v-name	RIGHT
+ha-app-v-nest	RIGHT
+ha-app-v-repl	RIGHT
+ha-appc-v-call	RIGHT
+ha-appc-v-clos	RIGHT
+ha-appc-v-cut	RIGHT
+ha-appc-v-deep	RIGHT
+ha-appc-v-inl	RIGHT
+ha-appc-v-name	RIGHT
+ha-appc-v-nest	RIGHT
+ha-appc-v-repl	RIGHT
+ha-arg-b-call	RIGHT
+ha-arg-b-inl	RIGHT
+ha-arg-b-name	RIGHT
+ha-arg-k-call	RIGHT
+ha-arg-k-clos	RIGHT
+ha-arg-k-cut	RIGHT
+ha-arg-k-deep	RIGHT
+ha-arg-k-inl	RIGHT
+ha-arg-k-name	RIGHT
+ha-arg-k-nest	RIGHT
+ha-arg-k-repl	RIGHT
+ha-arg-v-call	RIGHT
+ha-arg-v-clos	RIGHT
+ha-arg-v-cut	RIGHT
+ha-arg-v-deep	RIGHT
+ha-arg-v-inl	RIGHT
+ha-arg-v-name	RIGHT
+ha-arg-v-nest	RIGHT
+ha-arg-v-repl	RIGHT
+ha-cmp-b-call	RIGHT
+ha-cmp-b-inl	RIGHT
+ha-cmp-b-name	RIGHT
+ha-cmp-k-call	RIGHT
+ha-cmp-k-clos	RIGHT
+ha-cmp-k-cut	RIGHT
+ha-cmp-k-deep	RIGHT
+ha-cmp-k-inl	RIGHT
+ha-cmp-k-name	RIGHT
+ha-cmp-k-nest	RIGHT
+ha-cmp-k-repl	RIGHT
+ha-cmp-v-call	RIGHT
+ha-cmp-v-clos	RIGHT
+ha-cmp-v-cut	RIGHT
+ha-cmp-v-deep	RIGHT
+ha-cmp-v-inl	RIGHT
+ha-cmp-v-name	RIGHT
+ha-cmp-v-nest	RIGHT
+ha-cmp-v-repl	RIGHT
+ha-fld-b-call	RIGHT
+ha-fld-b-inl	RIGHT
+ha-fld-b-name	RIGHT
+ha-fld-k-call	RIGHT
+ha-fld-k-clos	RIGHT
+ha-fld-k-cut	RIGHT
+ha-fld-k-deep	RIGHT
+ha-fld-k-inl	RIGHT
+ha-fld-k-name	RIGHT
+ha-fld-k-nest	RIGHT
+ha-fld-k-repl	RIGHT
+ha-fld-v-call	RIGHT
+ha-fld-v-clos	RIGHT
+ha-fld-v-cut	RIGHT
+ha-fld-v-deep	RIGHT
+ha-fld-v-inl	RIGHT
+ha-fld-v-name	RIGHT
+ha-fld-v-nest	RIGHT
+ha-fld-v-repl	RIGHT
+ha-lnk-k-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+ha-lnk-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3
+ha-lnk-k-cut	DAMAGE other 0 1 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]]
+ha-lnk-k-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+ha-lnk-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3
+ha-lnk-k-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+ha-lnk-k-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+ha-lnk-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][7 7 t [7
+ha-null-k-call	RIGHT
+ha-null-k-clos	RIGHT
+ha-null-k-cut	RIGHT
+ha-null-k-deep	RIGHT
+ha-null-k-inl	RIGHT
+ha-null-k-name	RIGHT
+ha-null-k-nest	RIGHT
+ha-null-k-repl	RIGHT
+ha-old-b-call	RIGHT
+ha-old-b-inl	RIGHT
+ha-old-b-name	RIGHT
+ha-old-k-call	RIGHT
+ha-old-k-clos	RIGHT
+ha-old-k-cut	RIGHT
+ha-old-k-deep	RIGHT
+ha-old-k-inl	RIGHT
+ha-old-k-name	RIGHT
+ha-old-k-nest	RIGHT
+ha-old-k-repl	RIGHT
+ha-old-v-call	RIGHT
+ha-old-v-clos	RIGHT
+ha-old-v-cut	RIGHT
+ha-old-v-deep	RIGHT
+ha-old-v-inl	RIGHT
+ha-old-v-name	RIGHT
+ha-old-v-nest	RIGHT
+ha-old-v-repl	RIGHT
+ha-rec-b-call	RIGHT
+ha-rec-b-inl	RIGHT
+ha-rec-b-name	RIGHT
+ha-rec-k-call	RIGHT
+ha-rec-k-clos	RIGHT
+ha-rec-k-cut	RIGHT
+ha-rec-k-deep	RIGHT
+ha-rec-k-inl	RIGHT
+ha-rec-k-name	RIGHT
+ha-rec-k-nest	RIGHT
+ha-rec-k-repl	RIGHT
+ha-rec-v-call	RIGHT
+ha-rec-v-clos	RIGHT
+ha-rec-v-cut	RIGHT
+ha-rec-v-deep	RIGHT
+ha-rec-v-inl	RIGHT
+ha-rec-v-name	RIGHT
+ha-rec-v-nest	RIGHT
+ha-rec-v-repl	RIGHT
+ha-recc-b-call	RIGHT
+ha-recc-b-inl	RIGHT
+ha-recc-b-name	RIGHT
+ha-recc-k-call	RIGHT
+ha-recc-k-clos	RIGHT
+ha-recc-k-cut	RIGHT
+ha-recc-k-deep	RIGHT
+ha-recc-k-inl	RIGHT
+ha-recc-k-name	RIGHT
+ha-recc-k-nest	RIGHT
+ha-recc-k-repl	RIGHT
+ha-recc-v-call	RIGHT
+ha-recc-v-clos	RIGHT
+ha-recc-v-cut	RIGHT
+ha-recc-v-deep	RIGHT
+ha-recc-v-inl	RIGHT
+ha-recc-v-name	RIGHT
+ha-recc-v-nest	RIGHT
+ha-recc-v-repl	RIGHT
+ha-whole-v-call	RIGHT
+ha-whole-v-clos	RIGHT
+ha-whole-v-cut	RIGHT
+ha-whole-v-deep	RIGHT
+ha-whole-v-inl	RIGHT
+ha-whole-v-name	RIGHT
+ha-whole-v-nest	RIGHT
+ha-whole-v-repl	RIGHT
+ix-app-v-call	RIGHT
+ix-app-v-clos	RIGHT
+ix-app-v-cut	RIGHT
+ix-app-v-deep	RIGHT
+ix-app-v-inl	RIGHT
+ix-app-v-name	RIGHT
+ix-app-v-nest	RIGHT
+ix-app-v-repl	RIGHT
+ix-appc-v-call	RIGHT
+ix-appc-v-clos	RIGHT
+ix-appc-v-cut	RIGHT
+ix-appc-v-deep	RIGHT
+ix-appc-v-inl	RIGHT
+ix-appc-v-name	RIGHT
+ix-appc-v-nest	RIGHT
+ix-appc-v-repl	RIGHT
+ix-arg-b-call	RIGHT
+ix-arg-b-inl	RIGHT
+ix-arg-b-name	RIGHT
+ix-arg-k-call	RIGHT
+ix-arg-k-clos	RIGHT
+ix-arg-k-cut	RIGHT
+ix-arg-k-deep	RIGHT
+ix-arg-k-inl	RIGHT
+ix-arg-k-name	RIGHT
+ix-arg-k-nest	RIGHT
+ix-arg-k-repl	RIGHT
+ix-arg-v-call	RIGHT
+ix-arg-v-clos	RIGHT
+ix-arg-v-cut	RIGHT
+ix-arg-v-deep	RIGHT
+ix-arg-v-inl	RIGHT
+ix-arg-v-name	RIGHT
+ix-arg-v-nest	RIGHT
+ix-arg-v-repl	RIGHT
+ix-cmp-b-call	RIGHT
+ix-cmp-b-inl	RIGHT
+ix-cmp-b-name	RIGHT
+ix-cmp-k-call	RIGHT
+ix-cmp-k-clos	RIGHT
+ix-cmp-k-cut	RIGHT
+ix-cmp-k-deep	RIGHT
+ix-cmp-k-inl	RIGHT
+ix-cmp-k-name	RIGHT
+ix-cmp-k-nest	RIGHT
+ix-cmp-k-repl	RIGHT
+ix-cmp-v-call	RIGHT
+ix-cmp-v-clos	RIGHT
+ix-cmp-v-cut	RIGHT
+ix-cmp-v-deep	RIGHT
+ix-cmp-v-inl	RIGHT
+ix-cmp-v-name	RIGHT
+ix-cmp-v-nest	RIGHT
+ix-cmp-v-repl	RIGHT
+ix-fld-b-call	RIGHT
+ix-fld-b-inl	RIGHT
+ix-fld-b-name	RIGHT
+ix-fld-k-call	RIGHT
+ix-fld-k-clos	RIGHT
+ix-fld-k-cut	RIGHT
+ix-fld-k-deep	RIGHT
+ix-fld-k-inl	RIGHT
+ix-fld-k-name	RIGHT
+ix-fld-k-nest	RIGHT
+ix-fld-k-repl	RIGHT
+ix-fld-v-call	RIGHT
+ix-fld-v-clos	RIGHT
+ix-fld-v-cut	RIGHT
+ix-fld-v-deep	RIGHT
+ix-fld-v-inl	RIGHT
+ix-fld-v-name	RIGHT
+ix-fld-v-nest	RIGHT
+ix-fld-v-repl	RIGHT
+ix-lnk-k-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+ix-lnk-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3
+ix-lnk-k-cut	DAMAGE other 0 1 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]]
+ix-lnk-k-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+ix-lnk-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3
+ix-lnk-k-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+ix-lnk-k-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+ix-lnk-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][7 7 t [7
+ix-null-k-call	RIGHT
+ix-null-k-clos	RIGHT
+ix-null-k-cut	RIGHT
+ix-null-k-deep	RIGHT
+ix-null-k-inl	RIGHT
+ix-null-k-name	RIGHT
+ix-null-k-nest	RIGHT
+ix-null-k-repl	RIGHT
+ix-old-b-call	RIGHT
+ix-old-b-inl	RIGHT
+ix-old-b-name	RIGHT
+ix-old-k-call	RIGHT
+ix-old-k-clos	RIGHT
+ix-old-k-cut	RIGHT
+ix-old-k-deep	RIGHT
+ix-old-k-inl	RIGHT
+ix-old-k-name	RIGHT
+ix-old-k-nest	RIGHT
+ix-old-k-repl	RIGHT
+ix-old-v-call	RIGHT
+ix-old-v-clos	RIGHT
+ix-old-v-cut	RIGHT
+ix-old-v-deep	RIGHT
+ix-old-v-inl	RIGHT
+ix-old-v-name	RIGHT
+ix-old-v-nest	RIGHT
+ix-old-v-repl	RIGHT
+ix-rec-b-call	RIGHT
+ix-rec-b-inl	RIGHT
+ix-rec-b-name	RIGHT
+ix-rec-k-call	RIGHT
+ix-rec-k-clos	RIGHT
+ix-rec-k-cut	RIGHT
+ix-rec-k-deep	RIGHT
+ix-rec-k-inl	RIGHT
+ix-rec-k-name	RIGHT
+ix-rec-k-nest	RIGHT
+ix-rec-k-repl	RIGHT
+ix-rec-v-call	RIGHT
+ix-rec-v-clos	RIGHT
+ix-rec-v-cut	RIGHT
+ix-rec-v-deep	RIGHT
+ix-rec-v-inl	RIGHT
+ix-rec-v-name	RIGHT
+ix-rec-v-nest	RIGHT
+ix-rec-v-repl	RIGHT
+ix-recc-b-call	RIGHT
+ix-recc-b-inl	RIGHT
+ix-recc-b-name	RIGHT
+ix-recc-k-call	RIGHT
+ix-recc-k-clos	RIGHT
+ix-recc-k-cut	RIGHT
+ix-recc-k-deep	RIGHT
+ix-recc-k-inl	RIGHT
+ix-recc-k-name	RIGHT
+ix-recc-k-nest	RIGHT
+ix-recc-k-repl	RIGHT
+ix-recc-v-call	RIGHT
+ix-recc-v-clos	RIGHT
+ix-recc-v-cut	RIGHT
+ix-recc-v-deep	RIGHT
+ix-recc-v-inl	RIGHT
+ix-recc-v-name	RIGHT
+ix-recc-v-nest	RIGHT
+ix-recc-v-repl	RIGHT
+ix-whole-v-call	RIGHT
+ix-whole-v-clos	RIGHT
+ix-whole-v-cut	RIGHT
+ix-whole-v-deep	RIGHT
+ix-whole-v-inl	RIGHT
+ix-whole-v-name	RIGHT
+ix-whole-v-nest	RIGHT
+ix-whole-v-repl	RIGHT
+so-app-v-call	RIGHT
+so-app-v-clos	RIGHT
+so-app-v-cut	RIGHT
+so-app-v-deep	RIGHT
+so-app-v-inl	RIGHT
+so-app-v-name	RIGHT
+so-app-v-nest	RIGHT
+so-app-v-repl	RIGHT
+so-appc-v-call	RIGHT
+so-appc-v-clos	RIGHT
+so-appc-v-cut	RIGHT
+so-appc-v-deep	RIGHT
+so-appc-v-inl	RIGHT
+so-appc-v-name	RIGHT
+so-appc-v-nest	RIGHT
+so-appc-v-repl	RIGHT
+so-arg-b-call	RIGHT
+so-arg-b-inl	RIGHT
+so-arg-b-name	DAMAGE stop error: panic: pick(e, 0).c[by_name(e, 1)] is null
+so-arg-k-call	RIGHT
+so-arg-k-clos	RIGHT
+so-arg-k-cut	RIGHT
+so-arg-k-deep	RIGHT
+so-arg-k-inl	RIGHT
+so-arg-k-name	DAMAGE stop error: panic: pick(e, 0).c[by_name(e, 1)] is null
+so-arg-k-nest	RIGHT
+so-arg-k-repl	RIGHT
+so-arg-v-call	RIGHT
+so-arg-v-clos	RIGHT
+so-arg-v-cut	RIGHT
+so-arg-v-deep	RIGHT
+so-arg-v-inl	RIGHT
+so-arg-v-name	RIGHT
+so-arg-v-nest	RIGHT
+so-arg-v-repl	RIGHT
+so-cmp-b-call	RIGHT
+so-cmp-b-inl	RIGHT
+so-cmp-b-name	DAMAGE stop error: panic: pick(e, 0).c[by_name(e, 1)] is null
+so-cmp-k-call	RIGHT
+so-cmp-k-clos	RIGHT
+so-cmp-k-cut	RIGHT
+so-cmp-k-deep	RIGHT
+so-cmp-k-inl	RIGHT
+so-cmp-k-name	DAMAGE stop error: panic: pick(e, 0).c[by_name(e, 1)] is null
+so-cmp-k-nest	RIGHT
+so-cmp-k-repl	RIGHT
+so-cmp-v-call	RIGHT
+so-cmp-v-clos	RIGHT
+so-cmp-v-cut	RIGHT
+so-cmp-v-deep	RIGHT
+so-cmp-v-inl	RIGHT
+so-cmp-v-name	RIGHT
+so-cmp-v-nest	RIGHT
+so-cmp-v-repl	RIGHT
+so-fld-b-call	RIGHT
+so-fld-b-inl	RIGHT
+so-fld-b-name	DAMAGE stop error: panic: pick(e, 0).c[by_name(e, 1)] is null
+so-fld-k-call	RIGHT
+so-fld-k-clos	RIGHT
+so-fld-k-cut	RIGHT
+so-fld-k-deep	RIGHT
+so-fld-k-inl	RIGHT
+so-fld-k-name	DAMAGE stop error: panic: pick(e, 0).c[by_name(e, 1)] is null
+so-fld-k-nest	RIGHT
+so-fld-k-repl	RIGHT
+so-fld-v-call	RIGHT
+so-fld-v-clos	RIGHT
+so-fld-v-cut	RIGHT
+so-fld-v-deep	RIGHT
+so-fld-v-inl	RIGHT
+so-fld-v-name	RIGHT
+so-fld-v-nest	RIGHT
+so-fld-v-repl	RIGHT
+so-lnk-k-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+so-lnk-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3
+so-lnk-k-cut	DAMAGE other 0 1 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]]
+so-lnk-k-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+so-lnk-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3
+so-lnk-k-name	DAMAGE stop error: panic: pick(e, 0).c[by_name(e, 1)] is null
+so-lnk-k-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+so-lnk-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][7 7 t [7
+so-null-k-call	RIGHT
+so-null-k-clos	RIGHT
+so-null-k-cut	RIGHT
+so-null-k-deep	RIGHT
+so-null-k-inl	RIGHT
+so-null-k-name	LOST 0
+so-null-k-nest	RIGHT
+so-null-k-repl	RIGHT
+so-old-b-call	RIGHT
+so-old-b-inl	RIGHT
+so-old-b-name	DAMAGE stop thread 'main' (718670) panicked at src/store.rs:5579:9:
+so-old-k-call	RIGHT
+so-old-k-clos	RIGHT
+so-old-k-cut	RIGHT
+so-old-k-deep	RIGHT
+so-old-k-inl	RIGHT
+so-old-k-name	DAMAGE stop thread 'main' (718774) panicked at src/store.rs:5579:9:
+so-old-k-nest	RIGHT
+so-old-k-repl	RIGHT
+so-old-v-call	RIGHT
+so-old-v-clos	RIGHT
+so-old-v-cut	RIGHT
+so-old-v-deep	RIGHT
+so-old-v-inl	RIGHT
+so-old-v-name	DAMAGE stop thread 'main' (718835) panicked at src/store.rs:5579:9:
+so-old-v-nest	RIGHT
+so-old-v-repl	RIGHT
+so-rec-b-call	RIGHT
+so-rec-b-inl	RIGHT
+so-rec-b-name	DAMAGE stop thread 'main' (718961) panicked at src/store.rs:5579:9:
+so-rec-k-call	RIGHT
+so-rec-k-clos	RIGHT
+so-rec-k-cut	RIGHT
+so-rec-k-deep	RIGHT
+so-rec-k-inl	RIGHT
+so-rec-k-name	DAMAGE stop thread 'main' (719067) panicked at src/store.rs:5579:9:
+so-rec-k-nest	RIGHT
+so-rec-k-repl	RIGHT
+so-rec-v-call	RIGHT
+so-rec-v-clos	RIGHT
+so-rec-v-cut	RIGHT
+so-rec-v-deep	RIGHT
+so-rec-v-inl	RIGHT
+so-rec-v-name	DAMAGE stop thread 'main' (719121) panicked at src/store.rs:5579:9:
+so-rec-v-nest	RIGHT
+so-rec-v-repl	RIGHT
+so-recc-b-call	RIGHT
+so-recc-b-inl	RIGHT
+so-recc-b-name	DAMAGE other 0 82 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,4294967302] {a:0,l:6} 6 []][0 0 t [0,0] {a:0,
+so-recc-k-call	RIGHT
+so-recc-k-clos	RIGHT
+so-recc-k-cut	RIGHT
+so-recc-k-deep	RIGHT
+so-recc-k-inl	RIGHT
+so-recc-k-name	DAMAGE stop thread 'main' (719246) panicked at src/store.rs:5579:9:
+so-recc-k-nest	RIGHT
+so-recc-k-repl	RIGHT
+so-recc-v-call	RIGHT
+so-recc-v-clos	RIGHT
+so-recc-v-cut	RIGHT
+so-recc-v-deep	RIGHT
+so-recc-v-inl	RIGHT
+so-recc-v-name	RIGHT
+so-recc-v-nest	RIGHT
+so-recc-v-repl	RIGHT
+so-whole-v-call	RIGHT
+so-whole-v-clos	RIGHT
+so-whole-v-cut	RIGHT
+so-whole-v-deep	RIGHT
+so-whole-v-inl	RIGHT
+so-whole-v-name	RIGHT
+so-whole-v-nest	RIGHT
+so-whole-v-repl	RIGHT
+tu-app-v-call	RIGHT
+tu-app-v-clos	RIGHT
+tu-app-v-cut	RIGHT
+tu-app-v-deep	RIGHT
+tu-app-v-inl	RIGHT
+tu-app-v-name	RIGHT
+tu-app-v-nest	RIGHT
+tu-app-v-repl	RIGHT
+tu-appc-v-call	RIGHT
+tu-appc-v-clos	RIGHT
+tu-appc-v-cut	RIGHT
+tu-appc-v-deep	RIGHT
+tu-appc-v-inl	RIGHT
+tu-appc-v-name	RIGHT
+tu-appc-v-nest	RIGHT
+tu-appc-v-repl	RIGHT
+tu-arg-b-call	RIGHT
+tu-arg-b-inl	RIGHT
+tu-arg-b-name	DAMAGE stop error: panic: pick(e, 0).t.1[by_name(e, 0)] is null
+tu-arg-k-call	RIGHT
+tu-arg-k-clos	RIGHT
+tu-arg-k-cut	RIGHT
+tu-arg-k-deep	RIGHT
+tu-arg-k-inl	RIGHT
+tu-arg-k-name	DAMAGE stop error: panic: pick(e, 0).t.1[by_name(e, 0)] is null
+tu-arg-k-nest	RIGHT
+tu-arg-k-repl	RIGHT
+tu-arg-v-call	RIGHT
+tu-arg-v-clos	RIGHT
+tu-arg-v-cut	RIGHT
+tu-arg-v-deep	RIGHT
+tu-arg-v-inl	RIGHT
+tu-arg-v-name	RIGHT
+tu-arg-v-nest	RIGHT
+tu-arg-v-repl	RIGHT
+tu-cmp-b-call	RIGHT
+tu-cmp-b-inl	RIGHT
+tu-cmp-b-name	DAMAGE stop error: panic: pick(e, 0).t.1[by_name(e, 0)] is null
+tu-cmp-k-call	RIGHT
+tu-cmp-k-clos	RIGHT
+tu-cmp-k-cut	RIGHT
+tu-cmp-k-deep	RIGHT
+tu-cmp-k-inl	RIGHT
+tu-cmp-k-name	DAMAGE stop error: panic: pick(e, 0).t.1[by_name(e, 0)] is null
+tu-cmp-k-nest	RIGHT
+tu-cmp-k-repl	RIGHT
+tu-cmp-v-call	RIGHT
+tu-cmp-v-clos	RIGHT
+tu-cmp-v-cut	RIGHT
+tu-cmp-v-deep	RIGHT
+tu-cmp-v-inl	RIGHT
+tu-cmp-v-name	RIGHT
+tu-cmp-v-nest	RIGHT
+tu-cmp-v-repl	RIGHT
+tu-fld-b-call	RIGHT
+tu-fld-b-inl	RIGHT
+tu-fld-b-name	DAMAGE stop error: panic: pick(e, 0).t.1[by_name(e, 0)] is null
+tu-fld-k-call	RIGHT
+tu-fld-k-clos	RIGHT
+tu-fld-k-cut	RIGHT
+tu-fld-k-deep	RIGHT
+tu-fld-k-inl	RIGHT
+tu-fld-k-name	DAMAGE stop error: panic: pick(e, 0).t.1[by_name(e, 0)] is null
+tu-fld-k-nest	RIGHT
+tu-fld-k-repl	RIGHT
+tu-fld-v-call	RIGHT
+tu-fld-v-clos	RIGHT
+tu-fld-v-cut	RIGHT
+tu-fld-v-deep	RIGHT
+tu-fld-v-inl	RIGHT
+tu-fld-v-name	RIGHT
+tu-fld-v-nest	RIGHT
+tu-fld-v-repl	RIGHT
+tu-ins-b-call	RIGHT
+tu-ins-b-inl	RIGHT
+tu-ins-b-name	RIGHT
+tu-ins-k-call	RIGHT
+tu-ins-k-clos	RIGHT
+tu-ins-k-cut	RIGHT
+tu-ins-k-deep	RIGHT
+tu-ins-k-inl	RIGHT
+tu-ins-k-name	DAMAGE stop thread 'main' (720550) panicked at src/store.rs:5579:9:
+tu-ins-k-nest	RIGHT
+tu-ins-k-repl	RIGHT
+tu-ins-v-call	RIGHT
+tu-ins-v-clos	RIGHT
+tu-ins-v-cut	RIGHT
+tu-ins-v-deep	RIGHT
+tu-ins-v-inl	RIGHT
+tu-ins-v-name	RIGHT
+tu-ins-v-nest	RIGHT
+tu-ins-v-repl	RIGHT
+tu-insc-b-call	RIGHT
+tu-insc-b-inl	RIGHT
+tu-insc-b-name	RIGHT
+tu-insc-k-call	RIGHT
+tu-insc-k-clos	RIGHT
+tu-insc-k-cut	RIGHT
+tu-insc-k-deep	RIGHT
+tu-insc-k-inl	RIGHT
+tu-insc-k-name	DAMAGE stop thread 'main' (720679) panicked at src/store.rs:5579:9:
+tu-insc-k-nest	RIGHT
+tu-insc-k-repl	RIGHT
+tu-insc-v-call	RIGHT
+tu-insc-v-clos	RIGHT
+tu-insc-v-cut	RIGHT
+tu-insc-v-deep	RIGHT
+tu-insc-v-inl	RIGHT
+tu-insc-v-name	RIGHT
+tu-insc-v-nest	RIGHT
+tu-insc-v-repl	RIGHT
+tu-lnk-k-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:6},{a:2,l:6}]][0 0
+tu-lnk-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:6},{a:2,l:6}]][3 3 
+tu-lnk-k-cut	DAMAGE other 0 1 [5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:9},{a:2,l:5}]]
+tu-lnk-k-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:6},{a:2,l:6}]][0 0
+tu-lnk-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:6},{a:2,l:6}]][3 3 
+tu-lnk-k-name	DAMAGE stop error: panic: pick(e, 0).t.1[by_name(e, 0)] is null
+tu-lnk-k-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:6},{a:2,l:6}]][0 0
+tu-lnk-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:6},{a:2,l:6}]][7 7 
+tu-null-k-call	RIGHT
+tu-null-k-clos	RIGHT
+tu-null-k-cut	RIGHT
+tu-null-k-deep	RIGHT
+tu-null-k-inl	RIGHT
+tu-null-k-name	LOST 0
+tu-null-k-nest	RIGHT
+tu-null-k-repl	RIGHT
+tu-old-b-call	RIGHT
+tu-old-b-inl	RIGHT
+tu-old-b-name	RIGHT
+tu-old-k-call	RIGHT
+tu-old-k-clos	RIGHT
+tu-old-k-cut	RIGHT
+tu-old-k-deep	RIGHT
+tu-old-k-inl	RIGHT
+tu-old-k-name	LOST 0
+tu-old-k-nest	RIGHT
+tu-old-k-repl	RIGHT
+tu-old-v-call	RIGHT
+tu-old-v-clos	RIGHT
+tu-old-v-cut	RIGHT
+tu-old-v-deep	RIGHT
+tu-old-v-inl	RIGHT
+tu-old-v-name	RIGHT
+tu-old-v-nest	RIGHT
+tu-old-v-repl	RIGHT
+tu-rec-b-call	RIGHT
+tu-rec-b-inl	RIGHT
+tu-rec-b-name	RIGHT
+tu-rec-k-call	RIGHT
+tu-rec-k-clos	RIGHT
+tu-rec-k-cut	RIGHT
+tu-rec-k-deep	RIGHT
+tu-rec-k-inl	RIGHT
+tu-rec-k-name	LOST 0
+tu-rec-k-nest	RIGHT
+tu-rec-k-repl	RIGHT
+tu-rec-v-call	RIGHT
+tu-rec-v-clos	RIGHT
+tu-rec-v-cut	RIGHT
+tu-rec-v-deep	RIGHT
+tu-rec-v-inl	RIGHT
+tu-rec-v-name	RIGHT
+tu-rec-v-nest	RIGHT
+tu-rec-v-repl	RIGHT
+tu-recc-b-call	RIGHT
+tu-recc-b-inl	RIGHT
+tu-recc-b-name	RIGHT
+tu-recc-k-call	RIGHT
+tu-recc-k-clos	RIGHT
+tu-recc-k-cut	RIGHT
+tu-recc-k-deep	RIGHT
+tu-recc-k-inl	RIGHT
+tu-recc-k-name	LOST 0
+tu-recc-k-nest	RIGHT
+tu-recc-k-repl	RIGHT
+tu-recc-v-call	RIGHT
+tu-recc-v-clos	RIGHT
+tu-recc-v-cut	RIGHT
+tu-recc-v-deep	RIGHT
+tu-recc-v-inl	RIGHT
+tu-recc-v-name	RIGHT
+tu-recc-v-nest	RIGHT
+tu-recc-v-repl	RIGHT
+tu-rem-k-call	RIGHT
+tu-rem-k-clos	RIGHT
+tu-rem-k-cut	RIGHT
+tu-rem-k-deep	RIGHT
+tu-rem-k-inl	RIGHT
+tu-rem-k-name	LOST 0
+tu-rem-k-nest	RIGHT
+tu-rem-k-repl	RIGHT
+tu-whole-v-call	RIGHT
+tu-whole-v-clos	RIGHT
+tu-whole-v-cut	RIGHT
+tu-whole-v-deep	RIGHT
+tu-whole-v-inl	RIGHT
+tu-whole-v-name	RIGHT
+tu-whole-v-nest	RIGHT
+tu-whole-v-repl	RIGHT
+ve-app-v-call	RIGHT
+ve-app-v-clos	RIGHT
+ve-app-v-cut	RIGHT
+ve-app-v-deep	RIGHT
+ve-app-v-inl	RIGHT
+ve-app-v-name	RIGHT
+ve-app-v-nest	RIGHT
+ve-app-v-repl	RIGHT
+ve-appc-v-call	RIGHT
+ve-appc-v-clos	RIGHT
+ve-appc-v-cut	RIGHT
+ve-appc-v-deep	RIGHT
+ve-appc-v-inl	RIGHT
+ve-appc-v-name	RIGHT
+ve-appc-v-nest	RIGHT
+ve-appc-v-repl	RIGHT
+ve-arg-b-call	RIGHT
+ve-arg-b-inl	RIGHT
+ve-arg-b-name	DAMAGE stop error: panic: pick(e, 0).c[by_name(e, 0)] is null
+ve-arg-k-call	RIGHT
+ve-arg-k-clos	RIGHT
+ve-arg-k-cut	RIGHT
+ve-arg-k-deep	RIGHT
+ve-arg-k-inl	RIGHT
+ve-arg-k-name	DAMAGE stop error: panic: pick(e, 0).c[by_name(e, 0)] is null
+ve-arg-k-nest	RIGHT
+ve-arg-k-repl	RIGHT
+ve-arg-v-call	RIGHT
+ve-arg-v-clos	RIGHT
+ve-arg-v-cut	RIGHT
+ve-arg-v-deep	RIGHT
+ve-arg-v-inl	RIGHT
+ve-arg-v-name	RIGHT
+ve-arg-v-nest	RIGHT
+ve-arg-v-repl	RIGHT
+ve-cmp-b-call	RIGHT
+ve-cmp-b-inl	RIGHT
+ve-cmp-b-name	DAMAGE stop error: panic: pick(e, 0).c[by_name(e, 0)] is null
+ve-cmp-k-call	RIGHT
+ve-cmp-k-clos	RIGHT
+ve-cmp-k-cut	RIGHT
+ve-cmp-k-deep	RIGHT
+ve-cmp-k-inl	RIGHT
+ve-cmp-k-name	DAMAGE stop error: panic: pick(e, 0).c[by_name(e, 0)] is null
+ve-cmp-k-nest	RIGHT
+ve-cmp-k-repl	RIGHT
+ve-cmp-v-call	RIGHT
+ve-cmp-v-clos	RIGHT
+ve-cmp-v-cut	RIGHT
+ve-cmp-v-deep	RIGHT
+ve-cmp-v-inl	RIGHT
+ve-cmp-v-name	RIGHT
+ve-cmp-v-nest	RIGHT
+ve-cmp-v-repl	RIGHT
+ve-fld-b-call	RIGHT
+ve-fld-b-inl	RIGHT
+ve-fld-b-name	DAMAGE stop error: panic: pick(e, 0).c[by_name(e, 0)] is null
+ve-fld-k-call	RIGHT
+ve-fld-k-clos	RIGHT
+ve-fld-k-cut	RIGHT
+ve-fld-k-deep	RIGHT
+ve-fld-k-inl	RIGHT
+ve-fld-k-name	DAMAGE stop error: panic: pick(e, 0).c[by_name(e, 0)] is null
+ve-fld-k-nest	RIGHT
+ve-fld-k-repl	RIGHT
+ve-fld-v-call	RIGHT
+ve-fld-v-clos	RIGHT
+ve-fld-v-cut	RIGHT
+ve-fld-v-deep	RIGHT
+ve-fld-v-inl	RIGHT
+ve-fld-v-name	RIGHT
+ve-fld-v-nest	RIGHT
+ve-fld-v-repl	RIGHT
+ve-ins-b-call	RIGHT
+ve-ins-b-inl	RIGHT
+ve-ins-b-name	RIGHT
+ve-ins-k-call	RIGHT
+ve-ins-k-clos	RIGHT
+ve-ins-k-cut	RIGHT
+ve-ins-k-deep	RIGHT
+ve-ins-k-inl	RIGHT
+ve-ins-k-name	DAMAGE stop thread 'main' (722391) panicked at src/store.rs:5579:9:
+ve-ins-k-nest	RIGHT
+ve-ins-k-repl	RIGHT
+ve-ins-v-call	RIGHT
+ve-ins-v-clos	RIGHT
+ve-ins-v-cut	RIGHT
+ve-ins-v-deep	RIGHT
+ve-ins-v-inl	RIGHT
+ve-ins-v-name	RIGHT
+ve-ins-v-nest	RIGHT
+ve-ins-v-repl	RIGHT
+ve-insc-b-call	RIGHT
+ve-insc-b-inl	RIGHT
+ve-insc-b-name	RIGHT
+ve-insc-k-call	RIGHT
+ve-insc-k-clos	RIGHT
+ve-insc-k-cut	RIGHT
+ve-insc-k-deep	RIGHT
+ve-insc-k-inl	RIGHT
+ve-insc-k-name	DAMAGE stop thread 'main' (722841) panicked at src/store.rs:5579:9:
+ve-insc-k-nest	RIGHT
+ve-insc-k-repl	RIGHT
+ve-insc-v-call	RIGHT
+ve-insc-v-clos	RIGHT
+ve-insc-v-cut	RIGHT
+ve-insc-v-deep	RIGHT
+ve-insc-v-inl	RIGHT
+ve-insc-v-name	RIGHT
+ve-insc-v-nest	RIGHT
+ve-insc-v-repl	RIGHT
+ve-l-b-call	RIGHT
+ve-l-b-inl	RIGHT
+ve-l-b-name	LOST 0
+ve-l-k-call	RIGHT
+ve-l-k-clos	RIGHT
+ve-l-k-cut	RIGHT
+ve-l-k-deep	RIGHT
+ve-l-k-inl	RIGHT
+ve-l-k-name	LOST 0
+ve-l-k-nest	RIGHT
+ve-l-k-repl	RIGHT
+ve-l-v-call	RIGHT
+ve-l-v-clos	RIGHT
+ve-l-v-cut	RIGHT
+ve-l-v-deep	RIGHT
+ve-l-v-inl	RIGHT
+ve-l-v-name	RIGHT
+ve-l-v-nest	RIGHT
+ve-l-v-repl	RIGHT
+ve-lapp-v-call	RIGHT
+ve-lapp-v-clos	RIGHT
+ve-lapp-v-cut	RIGHT
+ve-lapp-v-deep	RIGHT
+ve-lapp-v-inl	RIGHT
+ve-lapp-v-name	RIGHT
+ve-lapp-v-nest	RIGHT
+ve-lapp-v-repl	RIGHT
+ve-lcmp-b-call	RIGHT
+ve-lcmp-b-inl	RIGHT
+ve-lcmp-b-name	LOST 0
+ve-lcmp-k-call	RIGHT
+ve-lcmp-k-clos	RIGHT
+ve-lcmp-k-cut	RIGHT
+ve-lcmp-k-deep	RIGHT
+ve-lcmp-k-inl	RIGHT
+ve-lcmp-k-name	LOST 0
+ve-lcmp-k-nest	RIGHT
+ve-lcmp-k-repl	RIGHT
+ve-lcmp-v-call	RIGHT
+ve-lcmp-v-clos	RIGHT
+ve-lcmp-v-cut	RIGHT
+ve-lcmp-v-deep	RIGHT
+ve-lcmp-v-inl	RIGHT
+ve-lcmp-v-name	RIGHT
+ve-lcmp-v-nest	RIGHT
+ve-lcmp-v-repl	RIGHT
+ve-lins-b-call	RIGHT
+ve-lins-b-inl	RIGHT
+ve-lins-b-name	RIGHT
+ve-lins-k-call	RIGHT
+ve-lins-k-clos	RIGHT
+ve-lins-k-cut	RIGHT
+ve-lins-k-deep	RIGHT
+ve-lins-k-inl	RIGHT
+ve-lins-k-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+ve-lins-k-nest	RIGHT
+ve-lins-k-repl	RIGHT
+ve-lins-v-call	RIGHT
+ve-lins-v-clos	RIGHT
+ve-lins-v-cut	RIGHT
+ve-lins-v-deep	RIGHT
+ve-lins-v-inl	RIGHT
+ve-lins-v-name	RIGHT
+ve-lins-v-nest	RIGHT
+ve-lins-v-repl	RIGHT
+ve-lnk-k-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+ve-lnk-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3
+ve-lnk-k-cut	DAMAGE other 0 1 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]]
+ve-lnk-k-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+ve-lnk-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3
+ve-lnk-k-name	DAMAGE stop error: panic: pick(e, 0).c[by_name(e, 0)] is null
+ve-lnk-k-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+ve-lnk-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:9},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][7 7 t [7
+ve-lrem-k-call	RIGHT
+ve-lrem-k-clos	RIGHT
+ve-lrem-k-cut	RIGHT
+ve-lrem-k-deep	RIGHT
+ve-lrem-k-inl	RIGHT
+ve-lrem-k-name	LOST 0
+ve-lrem-k-nest	RIGHT
+ve-lrem-k-repl	RIGHT
+ve-lwh-v-call	RIGHT
+ve-lwh-v-clos	RIGHT
+ve-lwh-v-cut	RIGHT
+ve-lwh-v-deep	RIGHT
+ve-lwh-v-inl	RIGHT
+ve-lwh-v-name	RIGHT
+ve-lwh-v-nest	RIGHT
+ve-lwh-v-repl	RIGHT
+ve-n-v-call	RIGHT
+ve-n-v-clos	RIGHT
+ve-n-v-cut	RIGHT
+ve-n-v-deep	RIGHT
+ve-n-v-inl	RIGHT
+ve-n-v-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+ve-n-v-nest	RIGHT
+ve-n-v-repl	RIGHT
+ve-ncmp-v-call	RIGHT
+ve-ncmp-v-clos	RIGHT
+ve-ncmp-v-cut	RIGHT
+ve-ncmp-v-deep	RIGHT
+ve-ncmp-v-inl	RIGHT
+ve-ncmp-v-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+ve-ncmp-v-nest	RIGHT
+ve-ncmp-v-repl	RIGHT
+ve-null-k-call	RIGHT
+ve-null-k-clos	RIGHT
+ve-null-k-cut	RIGHT
+ve-null-k-deep	RIGHT
+ve-null-k-inl	RIGHT
+ve-null-k-name	LOST 0
+ve-null-k-nest	RIGHT
+ve-null-k-repl	RIGHT
+ve-old-b-call	RIGHT
+ve-old-b-inl	RIGHT
+ve-old-b-name	LOST 0
+ve-old-k-call	RIGHT
+ve-old-k-clos	RIGHT
+ve-old-k-cut	RIGHT
+ve-old-k-deep	RIGHT
+ve-old-k-inl	RIGHT
+ve-old-k-name	LOST 0
+ve-old-k-nest	RIGHT
+ve-old-k-repl	RIGHT
+ve-old-v-call	RIGHT
+ve-old-v-clos	RIGHT
+ve-old-v-cut	RIGHT
+ve-old-v-deep	RIGHT
+ve-old-v-inl	RIGHT
+ve-old-v-name	RIGHT
+ve-old-v-nest	RIGHT
+ve-old-v-repl	RIGHT
+ve-rec-b-call	RIGHT
+ve-rec-b-inl	RIGHT
+ve-rec-b-name	LOST 0
+ve-rec-k-call	RIGHT
+ve-rec-k-clos	RIGHT
+ve-rec-k-cut	RIGHT
+ve-rec-k-deep	RIGHT
+ve-rec-k-inl	RIGHT
+ve-rec-k-name	LOST 0
+ve-rec-k-nest	RIGHT
+ve-rec-k-repl	RIGHT
+ve-rec-v-call	RIGHT
+ve-rec-v-clos	RIGHT
+ve-rec-v-cut	RIGHT
+ve-rec-v-deep	RIGHT
+ve-rec-v-inl	RIGHT
+ve-rec-v-name	RIGHT
+ve-rec-v-nest	RIGHT
+ve-rec-v-repl	RIGHT
+ve-recc-b-call	RIGHT
+ve-recc-b-inl	RIGHT
+ve-recc-b-name	LOST 0
+ve-recc-k-call	RIGHT
+ve-recc-k-clos	RIGHT
+ve-recc-k-cut	RIGHT
+ve-recc-k-deep	RIGHT
+ve-recc-k-inl	RIGHT
+ve-recc-k-name	LOST 0
+ve-recc-k-nest	RIGHT
+ve-recc-k-repl	RIGHT
+ve-recc-v-call	RIGHT
+ve-recc-v-clos	RIGHT
+ve-recc-v-cut	RIGHT
+ve-recc-v-deep	RIGHT
+ve-recc-v-inl	RIGHT
+ve-recc-v-name	RIGHT
+ve-recc-v-nest	RIGHT
+ve-recc-v-repl	RIGHT
+ve-rem-k-call	RIGHT
+ve-rem-k-clos	RIGHT
+ve-rem-k-cut	RIGHT
+ve-rem-k-deep	RIGHT
+ve-rem-k-inl	RIGHT
+ve-rem-k-name	LOST 0
+ve-rem-k-nest	RIGHT
+ve-rem-k-repl	RIGHT
+ve-sub-v-call	RIGHT
+ve-sub-v-clos	RIGHT
+ve-sub-v-cut	RIGHT
+ve-sub-v-deep	RIGHT
+ve-sub-v-inl	RIGHT
+ve-sub-v-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+ve-sub-v-nest	RIGHT
+ve-sub-v-repl	RIGHT
+ve-subc-v-call	RIGHT
+ve-subc-v-clos	RIGHT
+ve-subc-v-cut	RIGHT
+ve-subc-v-deep	RIGHT
+ve-subc-v-inl	RIGHT
+ve-subc-v-name	RIGHT
+ve-subc-v-nest	RIGHT
+ve-subc-v-repl	RIGHT
+ve-subw-v-call	RIGHT
+ve-subw-v-clos	RIGHT
+ve-subw-v-cut	RIGHT
+ve-subw-v-deep	RIGHT
+ve-subw-v-inl	RIGHT
+ve-subw-v-name	RIGHT
+ve-subw-v-nest	RIGHT
+ve-subw-v-repl	RIGHT
+ve-tw-v-call	RIGHT
+ve-tw-v-clos	RIGHT
+ve-tw-v-cut	RIGHT
+ve-tw-v-deep	RIGHT
+ve-tw-v-inl	RIGHT
+ve-tw-v-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+ve-tw-v-nest	RIGHT
+ve-tw-v-repl	RIGHT
+ve-tx-v-call	RIGHT
+ve-tx-v-clos	RIGHT
+ve-tx-v-cut	RIGHT
+ve-tx-v-deep	RIGHT
+ve-tx-v-inl	DAMAGE other 0 2 [5 5 { e.ds += [d(3)]; 9 } [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},
+ve-tx-v-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [
+ve-tx-v-nest	RIGHT
+ve-tx-v-repl	RIGHT
+ve-txa-v-call	RIGHT
+ve-txa-v-clos	RIGHT
+ve-txa-v-cut	RIGHT
+ve-txa-v-deep	RIGHT
+ve-txa-v-inl	DAMAGE other 0 2 [5 5 t{ e.ds += [d(3)]; 9 } [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6}
+ve-txa-v-name	DAMAGE hits 14708 42 [5 5 t [5,5] {a:0,l
+ve-txa-v-nest	RIGHT
+ve-txa-v-repl	RIGHT
+ve-whole-v-call	RIGHT
+ve-whole-v-clos	RIGHT
+ve-whole-v-cut	RIGHT
+ve-whole-v-deep	RIGHT
+ve-whole-v-inl	RIGHT
+ve-whole-v-name	RIGHT
+ve-whole-v-nest	RIGHT
+ve-whole-v-repl	RIGHT
+GRIDEND
