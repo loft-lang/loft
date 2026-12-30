@@ -494,6 +494,11 @@ fn value(b: ir::Bundle, v: ir::Node, pos: integer, epi: vector<ir::Node>, depth:
     NdIf { cond, t, f } => return ir::NdIf { cond: cond, t: value(b, t, pos, epi, depth, cx), f: value(b, f, pos, epi, depth, cx) },
     NdBlock { block } => {
       bl = block[0]!;
+      // The self-call delivered into the return buffer, which the next pass is handed as it is.
+      chain = ir_tail_frame::buffer_chain(v);
+      if chain != null && match scope_fn::unspan(chain!.call) { NdCall { def_nr: chained } => chained == cx.d, _ => false } {
+        return value(b, chain!.call, pos, epi, depth, cx);
+      }
       // In `Return` position a block that ends in releases keeps its value in place and is
       // returned whole, so the path that does not jump runs them too (`value_block`).
       if pos == P_RETURN && value_before_releases(b, bl.operators, b.data.definitions[cx.dv]!.variables) >= 0 {

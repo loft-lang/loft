@@ -523,7 +523,49 @@ pub fn delivery(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function, in_value:
       return [k, j, tmp];
     }
   }
-  if is_delivery_place(x, f) { [m, j, x] } else { [] }
+  if is_delivery_place(x, f) || chain_writes(ops[m]!, x) { [m, j, x] } else { [] }
+}
+
+// `buffer_chain`: the call the parser writes into the function's one buffer at a `return` or the
+// tail, where the source has the bare call: `{ w = f(…, w); w }`, a block named
+// `one_buffer_chain`.  `w` may be the author's own local, whose bind (`w = f(…); w`) is no such
+// block.  Null for any other.
+struct BufferChain { w: integer, call: ir::Node }
+pub fn buffer_chain(v: ir::Node) -> BufferChain? {
+  match scope_fn::unspan(v) {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if block[0]!.name != "one_buffer_chain" || len(ops) != 2 {
+        return null;
+      }
+      match scope_fn::unspan(ops[0]!) {
+        NdSet { var: w, inner: call } => BufferChain { w: w, call: call },
+        _ => null
+      }
+    },
+    _ => null
+  }
+}
+
+// `chain_writes`: does `v` write `x` by such a block, itself or in an arm?
+fn chain_writes(v: ir::Node, x: integer) -> boolean {
+  chain = buffer_chain(v);
+  if chain != null {
+    return chain!.w == x;
+  }
+  match scope_fn::unspan(v) {
+    NdIf { t, f } => chain_writes(t, x) || chain_writes(f, x),
+    NdBlock { block } => {
+      if block[0]!.name == "one_buffer_chain" { return false; }
+      for op in block[0]!.operators {
+        if chain_writes(op, x) {
+          return true;
+        }
+      }
+      false
+    },
+    _ => false
+  }
 }
 
 // `two_step`: the temporary of a `tmp = E; x = tmp` starting at `ops[i]`, line markers and
@@ -720,7 +762,10 @@ fn fd_value(b: ir::Bundle, f: ir::Function, v: ir::Node, s: Finder) {
       fd_value(b, f, t, s);
       fd_value(b, f, e, s);
     },
-    NdBlock { block } => fd_ops(b, f, block[0]!.operators, true, s),
+    NdBlock { block } => {
+      chain = buffer_chain(v);
+      if chain != null { fd_value(b, f, chain!.call, s); } else { fd_ops(b, f, block[0]!.operators, true, s); }
+    },
     NdInsert { items } => fd_ops(b, f, items, true, s),
     NdReturn { inner } => fd_value(b, f, inner, s),
     _ => fd_statement(b, f, v, s)
