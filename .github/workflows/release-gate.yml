@@ -13,12 +13,13 @@ name: Release gate
 # can be green on every PR and red on the legs that only run
 # after the merge.  A release needs the other answer: THIS commit, EVERY leg, NOW.
 #
-# What it runs: six nightlies, called as reusable workflows, so this file cannot
+# What it runs: seven of them, called as reusable workflows, so this file cannot
 # drift from what the nightly actually tests.  Each takes the path its own
 # `workflow_dispatch` takes — every OS and the differential oracle in
 # `ci.yml`; every sanitizer and invariant gate in `miri.yml`; every shipped
 # library against this tree, on both backends (`revalidate-libs.yml`); the threaded browser leg
-# (`browser-threads.yml`); the reproducible-build check (`repro-build.yml`); and the
+# (`browser-threads.yml`); the reproducible-build check (`repro-build.yml`); every optimisation
+# on against off (`switch-ab.yml`); and the
 # APPLICATIONS built with loft — every package of moros, dryopea, crawler and the
 # economy model, on both backends (`consumer-main-health.yml`, loft#1653).  The apps
 # are the consumers the dogfood loop makes the instrument, and until this leg they were
@@ -121,6 +122,14 @@ jobs:
     uses: ./.github/workflows/repro-build.yml
     secrets: inherit
 
+  # Every optimisation both backends run, on against off.  The gate's own weekly run leaves this to
+  # switch-ab's weekly run, which asks what changed.
+  switches:
+    name: switch-ab.yml
+    uses: ./.github/workflows/switch-ab.yml
+    with:
+      what: ${{ github.event_name == 'schedule' && 'none' || 'all' }}
+
   # A consumer's red is either loft moving under it or the consumer's own tip; which one
   # is read from its job, and a red that is the consumer's own is waived on the record
   # (`--waive consumer-main-health.yml --note '<why>'`), never ignored.
@@ -139,7 +148,7 @@ jobs:
   verdict:
     # @windows-exempt: platform-free — aggregates the release gate
     name: verdict
-    needs: [ci, miri, libs, browser, repro, consumers]
+    needs: [ci, miri, libs, browser, repro, switches, consumers]
     if: always()
     runs-on: ubuntu-latest
     steps:

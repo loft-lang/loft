@@ -2276,6 +2276,27 @@ fn every_rule_citation_resolves() {
     );
 }
 
+/// Every `LOFT_NO_*` switch the code reads has its word in `scripts/switch_kinds.tsv`:
+/// an optimisation is compared on against off (`switch-ab`), a fix is held by the programs that
+/// say `@catches:`.  A switch without a word would be checked by neither.
+///
+/// @falsified-at: none — new with its register; checked by hand: a line taken out of the
+/// register fails it, and so does an optimisation a program says it catches.
+#[test]
+fn every_switch_says_what_it_turns_off() {
+    let out = loft::platform::process::harness_command("python3")
+        .args(["scripts/switch_kinds.py", "check"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("cannot run scripts/switch_kinds.py");
+    assert!(
+        out.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// A test program names the rule it tests, so the per-rule curation can weigh it
 /// (TESTING.md § Curating the suite): no home under `tests/scripts`, `tests/docs` or
 /// `selfhost/front/cells` holds more programs citing no `@FR-` rule than

@@ -1,7 +1,7 @@
 # Suite cells whose @catches switch the store records do not read as CAUGHT today:
 # <cell>\t<switch>\t<verdict>.  Written by scripts/catches_records.py --update; it only
 # shrinks (a cure whose defect is a stale value, not a store's lifetime, stays here).
-rules/binding/B-Copy/2910-a-join-bind-whose-field-a-later-coalesce-reads-is-a-copy.loft	LOFT_NO_RESERVED_FIRST_LIFT	MISS
+rules/binding/B-Copy/2910-a-join-bind-whose-field-a-later-coalesce-reads-is-a-copy.loft	LOFT_NO_RESERVED_FIRST_LIFT	NOTHING
 rules/binding/B-Copy/a-bind-written-back-into-its-place-answers-as-its-copy.loft	LOFT_NO_COPY_RULE	MISS
 rules/binding/B-Copy/a-bind-written-inside-a-match-a-statement-hands-on-is-a-copy.loft	LOFT_NO_LEADING_VALUE_WALK	MISS
 rules/binding/B-Copy/a-body-local-bound-in-two-loops-copies-in-each.loft	LOFT_NO_OTHER_BIND_DEP	MISS
@@ -10,9 +10,9 @@ rules/binding/B-Disturb/2358-a-view-of-a-ref-parameter-materialises-when-the-par
 rules/binding/B-Disturb/a-callee-that-clears-its-container-is-refused-without-the-index-cure.loft	LOFT_NO_CALLEE_DISTURB	CLEAN
 rules/binding/B-Disturb/a-growth-ends-the-places-one-element-read-below-its-container.loft	LOFT_NO_CALLEE_DISTURB	CLEAN
 rules/binding/B-Disturb/a-variant-payload-capture-keeps-what-it-bound-when-the-enum-is-overwritten.loft	LOFT_NO_CALLEE_DISTURB	MISS
-rules/binding/B-Disturb/a-variant-payload-capture-keeps-what-it-bound-when-the-enum-is-overwritten.loft	LOFT_NO_VARIANT_VIEW_END	MISS
+rules/binding/B-Disturb/a-variant-payload-capture-keeps-what-it-bound-when-the-enum-is-overwritten.loft	LOFT_NO_VARIANT_VIEW_END	NOTHING
 rules/binding/B-Disturb/a-variant-payload-capture-keeps-what-it-bound-when-the-enum-is-written-through-a-link.loft	LOFT_NO_CALLEE_DISTURB	MISS
-rules/binding/B-Disturb/a-variant-payload-capture-keeps-what-it-bound-when-the-enum-is-written-through-a-link.loft	LOFT_NO_VARIANT_VIEW_END	MISS
+rules/binding/B-Disturb/a-variant-payload-capture-keeps-what-it-bound-when-the-enum-is-written-through-a-link.loft	LOFT_NO_VARIANT_VIEW_END	NOTHING
 rules/binding/B-Disturb/a-view-is-copied-only-where-it-is-live-across-a-disturbance.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/binding/B-Disturb/a-view-of-an-element-outlives-a-removal.loft	LOFT_NO_CALLEE_DISTURB+LOFT_NO_COPY_RULE	MISS
 rules/binding/B-Disturb/a-whole-write-through-a-ref-parameter-ends-what-the-record-owned-for-a-view-beside-it.loft	LOFT_NO_CALLEE_DISTURB	MISS
@@ -41,24 +41,24 @@ rules/binding/B-Scope/a-link-and-a-plain-bind-of-one-name-in-ended-scopes-are-tw
 rules/calls/F-ParamHeap/2735-a-walk-over-one-parameter-follows-a-removal-through-another-bound-to-the-same-vector.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/calls/F-ParamHeap/a-heap-argument-shares-the-callers-store-and-nothing-in-the-frame-releases-it.loft	LOFT_NO_ARG_BRANCH_ROOTS	MISS
 rules/calls/F-ParamTuple/a-by-value-tuple-parameter-is-the-callees-own-value.loft	LOFT_NO_TUPLE_PARAM_COPY	MISS
-rules/calls/F-Ret/2673-a-coalesce-tail-answers-the-record-its-call-answered.loft	LOFT_NO_NCC_ENTRY_GUARD	STATIC
+rules/calls/F-Ret/2673-a-coalesce-tail-answers-the-record-its-call-answered.loft	LOFT_NO_NCC_ENTRY_GUARD	NOTHING
 rules/calls/F-Ret/a-nullable-return-hands-out-a-fresh-owned-value-as-its-dense-twin-does.loft	LOFT_NO_OWNER_WITNESS	MISS
 rules/closures/L-CapHeap/a-captured-fn-local-chosen-by-a-branch-is-compared-by-its-closure.loft	LOFT_NO_CAPTURE_STORE_CLOSURE	STATIC
 rules/closures/L-CapOne/3007-a-closure-over-a-place-in-a-value-owns-the-value.loft	LOFT_NO_OWNER_WITNESS	MISS
 rules/closures/L-CapRebind/a-rebind-of-a-captured-local-leaves-the-record-the-store-its-build-named.loft	LOFT_NO_LAZY_BUFFER	MISS
 rules/closures/L-CapWrite/a-closure-that-writes-its-capture-writes-the-copy-its-bind-made.loft	LOFT_NO_CLOSURE_WRITE_THROUGH	MISS
-rules/collections/Col-Concat/a-concatenation-is-a-new-vector-and-neither-operand-changes-wherever-it-stands.loft	LOFT_NO_SELF_SLICE_DEPS	MISS
+rules/collections/Col-Concat/a-concatenation-is-a-new-vector-and-neither-operand-changes-wherever-it-stands.loft	LOFT_NO_SELF_SLICE_DEPS	NOTHING
 rules/concurrency/C-Own/a-walk-inside-a-par-worker-follows-its-elements-in-the-workers-own-table.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/coroutines/G-Arg-Share/a-payload-capture-held-across-a-yield-keeps-what-it-bound.loft	LOFT_NO_VARIANT_VIEW_END	MISS
 rules/heap/H-Drop/2741-a-coalesce-read-inline-releases-at-its-statements-end.loft	LOFT_NO_NCC_STATEMENT_SCOPE	MISS
-rules/heap/H-Drop/2742-a-null-answer-runs-no-hook.loft	LOFT_NO_OPTIONAL_ANSWER_UNPOOLED	MISS
+rules/heap/H-Drop/2742-a-null-answer-runs-no-hook.loft	LOFT_NO_OPTIONAL_ANSWER_UNPOOLED	NOTHING
 rules/heap/H-Drop/2743-a-coalesce-a-local-receives-is-that-locals.loft	LOFT_NO_NCC_BOUND_SCOPE	MISS
 rules/heap/H-Drop/2743-a-coalesce-a-local-receives-is-that-locals.loft	LOFT_NO_NCC_REBIND_TURN	MISS
 rules/heap/H-Drop/2979-a-blocks-local-it-may-return-drops-at-the-blocks-end.loft	LOFT_NO_BLOCK_LOCAL_UNRENAME	MISS
 rules/heap/H-Drop/2979-a-blocks-local-it-may-return-drops-at-the-blocks-end.loft	LOFT_NO_RETURNED_ARM_LOCAL	MISS
 rules/heap/H-Drop/2992-a-vector-rebound-in-an-arm-keeps-its-turn-at-the-scope-end.loft	LOFT_NO_NAMED_TURN	MISS
-rules/heap/H-Drop/a-coalesce-local-releases-in-reverse-binding-order.loft	LOFT_NO_NCC_BINDING_TURN	MISS
-rules/heap/H-Drop/a-coalesce-that-keeps-the-local-it-rebinds-drops-nothing.loft	LOFT_NO_SELF_REBIND_MAPPED	MISS
+rules/heap/H-Drop/a-coalesce-local-releases-in-reverse-binding-order.loft	LOFT_NO_NCC_BINDING_TURN	NOTHING
+rules/heap/H-Drop/a-coalesce-that-keeps-the-local-it-rebinds-drops-nothing.loft	LOFT_NO_SELF_REBIND_MAPPED	NOTHING
 rules/heap/H-Free/a-tail-match-answer-materialised-into-a-work-ref-is-freed-once.loft	LOFT_NO_ADOPT_FIRST_BIND	MISS
 rules/heap/H-Handle/a-file-dying-anywhere-releases-its-handle.loft	LOFT_NO_CLEAR_RELEASE	MISS
 rules/heap/H-LongRef/a-linked-type-held-inline-moves-out-with-its-holder.loft	LOFT_NO_CLEAR_RELEASE	MISS
@@ -74,7 +74,6 @@ rules/iteration/I-Comp/a-build-that-reads-its-destination-reads-what-it-held.lof
 rules/iteration/I-Position/2840-a-walk-follows-a-move-a-closure-over-the-walked-vector-makes.loft	LOFT_NO_FN_PARAM_TARGETS	CLEAN
 rules/iteration/I-Position/a-record-walk-follows-its-elements-when-a-call-moves-them.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/iteration/I-Position/a-walk-follows-a-removal-through-a-function-value-that-may-hold-any-function.loft	LOFT_NO_CALLEE_DISTURB	MISS
-rules/iteration/I-Replace/3084-the-item-of-a-round-keeps-its-value-when-the-body-gives-its-record-a-new-one.loft	LOFT_NO_OWNER_WITNESS	MISS
 rules/iteration/I-Replace/a-walk-over-a-payload-a-record-returning-match-handed-down-keeps-its-vector.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/iteration/I-Replace/a-walk-over-a-payload-a-record-returning-match-handed-down-keeps-its-vector.loft	LOFT_NO_LEADING_VALUE_WALK	MISS
 rules/iteration/I-Write/2733-a-removal-through-another-name-for-the-walked-vector-keeps-the-item.loft	LOFT_NO_CALLEE_DISTURB	MISS
@@ -82,12 +81,12 @@ rules/operational/E-Asgn/a-keyed-literal-that-reads-the-collection-it-replaces-r
 rules/operational/E-Record/an-update-in-a-generic-function-copies-its-base-in-every-instance.loft	LOFT_NO_UPDATE_THROUGH_LINK	MISS
 rules/operational/E-Record/an-update-whose-fields-name-no-type-variable-takes-its-bases-instance.loft	LOFT_NO_UPDATE_THROUGH_LINK	MISS
 rules/ownership/O-Buffer/164-a-chain-of-chains-adopts-its-callees-answer.loft	LOFT_NO_ADOPT_FIRST_BIND	MISS
-rules/ownership/O-Buffer/2686-a-renamed-buffer-rebound-from-a-call-keeps-the-callers-store.loft	LOFT_NO_C_JOIN_ENTRY_GUARD	CLEAN
-rules/ownership/O-Buffer/a-returned-adopter-of-a-delivered-literal-releases-it-once.loft	LOFT_NO_RETURNED_ADOPTER_DISARM	STATIC
+rules/ownership/O-Buffer/2686-a-renamed-buffer-rebound-from-a-call-keeps-the-callers-store.loft	LOFT_NO_C_JOIN_ENTRY_GUARD	NOTHING
+rules/ownership/O-Buffer/a-returned-adopter-of-a-delivered-literal-releases-it-once.loft	LOFT_NO_RETURNED_ADOPTER_DISARM	NOTHING
 rules/ownership/O-Detach/2397-a-literal-reads-its-field-under-another-name.loft	LOFT_NO_APPEND_STAGING	MISS
 rules/ownership/O-Detach/a-rebind-or-a-build-reads-its-destination-through-any-view-first.loft	LOFT_NO_TRANSITIVE_VIEW_READ+LOFT_NO_COPY_RULE	MISS
-rules/rewrites/R-DeferredCopy/no-deferred-copy-is-taken-in-an-exit-release-after-the-local-is-dead.loft	LOFT_NO_SCAFFOLD_SITE	CLEAN
+rules/rewrites/R-DeferredCopy/no-deferred-copy-is-taken-in-an-exit-release-after-the-local-is-dead.loft	LOFT_NO_SCAFFOLD_SITE	NOTHING
 rules/rewrites/R-RefillText/a-kept-elements-text-write-blocks-the-mint-hoist-and-reads-stay-right.loft	LOFT_NO_WORK_BUFFER_POOL	MISS
-rules/types/N-Join/2478-an-inferred-local-bound-from-a-function-declared-below-joins-its-null.loft	LOFT_NO_LATE_CALL_JOIN	MISS
+rules/types/N-Join/2478-an-inferred-local-bound-from-a-function-declared-below-joins-its-null.loft	LOFT_NO_LATE_CALL_JOIN	NOTHING
 rules/types/N-Road/2951-a-record-copied-from-a-value-calls-answer-is-absent-where-the-answer-is.loft	LOFT_NO_RET_CALL_TEST	MISS
 rules/types/N-Shape/a-nullable-element-of-a-generic-instance-holds-absence.loft	LOFT_NO_INSTANCE_ELEM_ORIGIN	MISS

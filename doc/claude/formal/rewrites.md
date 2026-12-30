@@ -45,9 +45,14 @@ assumption.  A site enforcing a rule cites its `@FR-R-…` tag
                  it also has no checking form (the ownership / buffer family:
                  O-LazyBuffer, O-Move's adopt, O-Buffer's reuse, R-Place,
                  R-InPlaceLiteral, R-ValueRecord) its falsifier is the SWITCH A/B: the
-                 script corpus and the consumer suites run with the switch off and
-                 on, and any output difference is a defect.  Such a rewrite lands
-                 only with that A/B green (`.github/workflows/switch-ab.yml`).  The A/B
+                 script corpus and the language suite run with the switch off and
+                 on, and any output difference is a defect.  Every switch has a word
+                 in `scripts/switch_kinds.tsv`, and `optimisation` is the word this
+                 clause asks about; a difference a rule was read for stands in
+                 `scripts/switch_texts.tsv`.  The A/B of a rewrite runs before it lands, by hand
+                 (`scripts/switch_ab.py`, or `.github/workflows/switch-ab.yml` with
+                 `switch=`); in the week it is added or changed; and for every
+                 release, with every other optimisation.  The A/B
                  compares SEMANTICS, per (R-Escape): an `advice[avoidable-copy]` and a
                  store dump's `bc:` offset report a representation and are not compared.
                  CURE CLAUSE: a switch whose off form is a DEFECT a cure removed (kept as
@@ -55,8 +60,9 @@ assumption.  A site enforcing a rule cites its `@FR-R-…` tag
                  LOFT_NO_APPEND_STAGING) cannot be A/B-clean.  Its falsifier is the
                  reverse: each guard written to catch that defect declares it
                  (`// @catches: LOFT_NO_<CURE>`) and MUST move with the switch, and a
-                 declared guard that stops moving is a defect of its own.  Every other
-                 program is compared under the cure's switch as under a rewrite's.
+                 declared guard that stops moving is a defect of its own
+                 (`scripts/catches_records.py`, in every PR).  Its word is `fix`, and no
+                 other program is run under it.
                  CENSUS CLAUSE: a rewrite counts each site it ADMITS
                  (`rewrite_census::fired("R-…", n)`, never at a decline), and the
                  counts over the benches, per compiled writer (the Rust and the C
@@ -6430,7 +6436,7 @@ FROM a value local derives its destination once (seven element lookups for one r
 
 **Landing (R-Switch).**  `(R-Rebind)`, `(R-Compact)` and `(R-Const)` are parse- or
 scope-pass rewrites the interpreter shares, so their falsifier is the switch A/B over
-the corpus and the consumer suites — `LOFT_NO_REBIND_PLACE`, `LOFT_NO_COMPACT`,
+the script corpus and the language suite — `LOFT_NO_REBIND_PLACE`, `LOFT_NO_COMPACT`,
 `LOFT_NO_CONST_VIEW` — with `LOFT_POISON` / `LOFT_STRICT_STORES` / the native leak check
 armed on every cell, since three of the four move a RELEASE (the old field's heap, the
 dropped elements, the copy that is no longer made).  `(R-ValueLocal)` is generation-time
