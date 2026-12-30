@@ -63,10 +63,8 @@ The corpus jobs on `integration-ready` name these; the next pull request is cut 
 the current base first, since some may be right by then, and take the groups in this order.  Offer each
 group by itself as soon as it passes: a small offer is joined the same evening.
 
-- **Joined, and out of this list**: the refusal of "a vector `return` before the body's end", and the module lists of
-  nine slow tests.  `places_test` and `base_names_test` take 184 and 194 of their 300 s: they are next for the time.
-- **`G-Mono`, a lambda in a generic**: `2947-a-lambda-in-a-generic-answers-what-its-twin-answers-whatever-it-captured`
-  answers "nullable 42", and `a-lambda-in-a-generic-answers-an-absent-list-as-absent` a list of 2233 where there is none.
+- **Joined, and out of this list**: the refusal of "a vector `return` before the body's end", the absent list of a
+  lambda in a generic, and the module lists of nine slow tests.  `places_test` and `base_names_test` take 184 and 194 of their 300 s: they are next for the time.
 - **`B-Scope/a-read-in-its-own-binding-names-its-ways-out-refused`** ends with another text than the Rust.
 - **The corpus does not end, and the ordinary programs are not the reason.**  In the last run one part of four came to
   its end: 1153 of 1159 programs right, at 50 to 60 programs a minute.  Another part reached 44 of 1123, since the long
