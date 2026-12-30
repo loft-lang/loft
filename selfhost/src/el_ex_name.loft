@@ -2417,7 +2417,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
               nsed1 = el_types::struct_enum_def(at);
               nkt1 = ir::NdInt { n: el::def(e, nsed1).known_type };
               nslot1 = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, nkt1]);
-              list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }])];
+              // (The record is newly made, so the slot is empty already.)
               if ftp is TyNull {
                 list += [el_ex_slot::nullable_set_null(e, vars, nsed1, nslot1)];
               } else if is_nullable_wrapper(e, ftp) {

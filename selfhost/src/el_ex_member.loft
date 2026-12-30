@@ -3579,7 +3579,11 @@ pub fn fill_named_gap(e: el::El, vars: el_vars::Vars, d: integer, np: integer, l
     ka = el::def(e, d).attributes[k]!;
     kv = el_ir::unspan(ka.value[0] ?? ir::NdNull);
     khd = match kv { NdCall { def_nr: hdn, args: hda } => if len(hda) == 0 && el::is_default_fn(e, hdn) { hdn } else { -1 }, _ => -1 };
-    if khd >= 0 {
+    if e.first_pass && !(kv is NdNull) && !gap_constant(kv) {
+      // (The first pass leaves the slot open: what the default needs is declared by the second.)
+      list += [ir::NdNull];
+      types += [ka.typedef[0] ?? ir::TyVoid];
+    } else if khd >= 0 {
       khc = el_ex_call::call_args(e, vars, khd, [], []);
       list += [if khc == null { ir::NdNull } else { khc!.code }];
       types += [if khc == null { ka.typedef[0] ?? ir::TyVoid } else { khc!.tp }];

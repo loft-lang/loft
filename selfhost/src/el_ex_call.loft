@@ -193,10 +193,11 @@ pub fn omitted_argument(e: el::El, vars: el_vars::Vars, callee: integer, nr: int
   if el_ir::is_null(dv) && pt is TyOptional {
     return ex(ir::NdNull, pt);
   }
-  el_held_args::hold(e, vars, callee, dv, given, types, r);
+  // (An argument an earlier default filled is one the later ones read, and is held as any is.)
   for r_nr in len(r.seen)..len(given) {
     r.seen += [given[r_nr]!];
   }
+  el_held_args::hold(e, vars, callee, dv, given, types, r);
   // (A `null` handed over is read there as the null of its parameter's type: the default uses it as a
   // value, where no parameter gives a bare null its type.)
   for n_nr in 0..len(r.seen) {
