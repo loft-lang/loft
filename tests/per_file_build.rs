@@ -7121,6 +7121,14 @@ fn a_timed_build_keeps_the_cost_of_each_file() {
         "12",
         "{err}"
     );
+    // every part of the front end has its own line, so no time stands in none (loft#3597)
+    for part in ["parse", "scope pass", "lints", "bytecode", "C written"] {
+        assert!(
+            err.lines()
+                .any(|l| l.starts_with(&format!("  {part} ")) && l.ends_with("this process")),
+            "{part}: {err}"
+        );
+    }
     let table = files_below(&dir)
         .into_iter()
         .find(|f| fa::file_name(f).is_some_and(|n| n == "times.tsv"))
