@@ -22,7 +22,6 @@ const SHARED_TRACE: &[&str] = &[
     "[pure-reuse] n_c8: n_names computed once, shared",
     "[pure-reuse] n_c10: n_names computed once, shared",
     "[pure-reuse] n_c11: n_names computed once, shared",
-    "[pure-reuse] n_c13: n_names computed once, shared",
 ];
 
 /// Every reuse the cells make, in order: the request-check shape, the two projections, the

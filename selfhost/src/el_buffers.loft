@@ -317,31 +317,12 @@ fn promote_in(e: el::El, d: integer) -> integer {
     if dead_store(e, vars, code, v) {
       continue;
     }
-    // `move_after_arguments`: a local numbered before an argument takes the table's last
-    // number — unless that last variable is the local itself or an argument, or the result
-    // names frame variables; then the local keeps its store.  The swap itself is not carried.
-    before_arg = false;
-    for a in vars.vars {
-      if a.argument && a#index > v {
-        before_arg = true;
-      }
-    }
-    if before_arg && el_ir::renumbers_vars() {
+    if args_after(vars, v) {
       moved = past_arguments(vars, code, v);
       vars = moved.vars;
       code = promote_one(e, d, vars, moved.code, moved.v, db);
       promoted += 1;
       continue;
-    }
-    if before_arg {
-      last = len(vars.vars) - 1;
-      if last == v || vars.vars[last].argument || len(el_types::deps(e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid)) > 0 {
-        continue;
-      }
-      e.b.data.definitions[d].code = [code];
-      e.b.data.definitions[d].variables = el_vars::stored(vars);
-      el::refuse(e, "a work-buffer candidate numbered before an argument");
-      return promoted;
     }
     code = promote_one(e, d, vars, code, v, db);
     promoted += 1;
@@ -1169,20 +1150,14 @@ fn promote_refs_in(e: el::El, d: integer, fresh: vector<integer>, calls: call_gr
     if t is TyOptional || !(t is TyVector) {
       continue;
     }
-    numbered_before = false;
-    for a in vars.vars {
-      if a.argument && a#index > r && !el_ir::renumbers_vars() {
-        numbered_before = true;
-      }
-    }
-    if numbered_before || top_null_inits(code, r) != 1 || el_ex_base::sets(code, r) != 1 {
+    if top_null_inits(code, r) != 1 || el_ex_base::sets(code, r) != 1 {
       continue;
     }
     handed = handed_down(e, d, code, r, calls);
     if handed <= 0 || handed != el_ir::mentions(code, r) {
       continue;
     }
-    if el_ir::renumbers_vars() && args_after(vars, r) {
+    if args_after(vars, r) {
       moved = past_arguments(vars, code, r);
       vars = moved.vars;
       code = moved.code;
@@ -1391,7 +1366,7 @@ fn promote_result_refs_in(e: el::El, d: integer, again: boolean, calls: call_gro
     elem = admit_result_ref(e, d, vars, code, r, calls);
     if elem != null {
       at = r;
-      if el_ir::renumbers_vars() && args_after(vars, r) {
+      if args_after(vars, r) {
         moved = past_arguments(vars, code, r);
         vars = moved.vars;
         code = moved.code;

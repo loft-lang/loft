@@ -658,7 +658,7 @@
 18_consumer_crawler	-	c	R-CTail	3
 18_consumer_crawler	-	c	R-Callee	2
 18_consumer_crawler	-	c	R-CharWalk	3
-18_consumer_crawler	-	c	R-CompleteWrite	22
+18_consumer_crawler	-	c	R-CompleteWrite	21
 18_consumer_crawler	-	c	R-Counter	391
 18_consumer_crawler	-	c	R-DischargeInto	7
 18_consumer_crawler	-	c	R-ExitVector	1

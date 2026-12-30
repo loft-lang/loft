@@ -1379,6 +1379,8 @@ impl Parser {
         }
         // Register the new definition.
         let d_nr = self.data.add_def(&mangled, &tmpl_pos, DefType::Function);
+        self.instance_origins
+            .insert(d_nr, (g_nr, var_bindings.clone()));
         // `@FR-Cap-Call` — the instance is the template at these types, behind the same gate.
         let gate = self.data.def(g_nr).cap.clone();
         self.data.definitions[d_nr as usize].cap = gate;

@@ -23,6 +23,7 @@ use el_tret;
 use el_buffers;
 use el_headers;
 use el_schema;
+use el_group_versions;
 use el_store_text;
 use el_walk_position;
 use el_walk_replace;
@@ -95,6 +96,7 @@ fn settle(e: el::El) {
   el_loop_walk::decide(e);
   el_ex_instance::rebuild_stale(e);
   el_ex_match_checks::check_match_post_pass2(e);
+  el_group_versions::mint_group_versions(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);

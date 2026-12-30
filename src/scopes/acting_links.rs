@@ -15,6 +15,7 @@
 //! record the call answered over the key and the value ([`HELD`]).  Where one of them may move that
 //! record the write is refused too.
 
+use super::args::{ListMove, MoveFacts, PlaceLists, list_move};
 use super::disturbance::{CAPTURE_SLOT_BIT, ContainerAt, DisturbedParams, ViewCause};
 use super::link_keep::{link_under, moves_the_room, moves_through_a_name};
 use super::places::{ParamPlace, call_arg_at, compose_param_at};
@@ -359,6 +360,69 @@ fn group_writes<'v>(ops: &'v [Value], vars: &Function, data: &Data) -> Vec<Group
 /// The local that holds the record of a group's list over a key or a value that may move it
 /// (`Parser::hold_calling_place`).
 pub(super) const HELD: &str = "_called_";
+
+/// The node that keeps two forms of a write to a member of a linked group, and what stands beside its place
+/// (`Parser::grouped_or_alone`).
+pub(crate) const GROUP_WRITE: &str = "group_write";
+/// [`GROUP_WRITE`] of an element given a whole value: its grouped form names the element before the value is
+/// made.
+pub(crate) const GROUP_ELEM_WRITE: &str = "group_elem_write";
+
+/// `@FR-E-Place` — settles each [`GROUP_WRITE`].  The record is found again, for every member, unless what
+/// stands beside the place moves elements between their places and the address of the member stands meanwhile
+/// ([`super::args::PlaceLists`]): the index would name another record then, and the write goes to the member
+/// it was written through.  So does the write of a whole element beside a value that renews the list.
+pub(crate) fn choose_group_writes(data: &mut Data, database: &crate::database::Stores) {
+    let choice = |n: &Value| matches!(n, Value::Block(b) if b.name == GROUP_WRITE || b.name == GROUP_ELEM_WRITE);
+    let writing: Vec<u32> = (0..data.definitions())
+        .filter(|&d| {
+            let def = data.def(d);
+            !def.variables.done && def.code.any_node(&mut |n| choice(n))
+        })
+        .collect();
+    if writing.is_empty() {
+        return;
+    }
+    let disturbed = {
+        let _param_writes = crate::parser::param_writes_summary_lazy(data);
+        let _written_params = crate::use_analysis::written_params_summary_lazy(data);
+        super::disturbance::disturbed_params_map(data, Some(database))
+    };
+    let mut seen = std::collections::HashMap::default();
+    for d in writing {
+        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let targets = super::phase::collect_fnref_targets(&code, &data.def(d).variables);
+        code.map_nodes(&mut |n| {
+            let Value::Block(b) = n else { return };
+            let element = b.name == GROUP_ELEM_WRITE;
+            if !element && b.name != GROUP_WRITE {
+                return;
+            }
+            let last = b.operators.len() - 1;
+            let places = PlaceLists::of(b.operators[2..3].iter(), data);
+            let facts = MoveFacts {
+                data,
+                vars: &data.def(d).variables,
+                disturbed: Some(&disturbed),
+                targets: &targets,
+            };
+            let (mut moves, mut stands) = (false, true);
+            for (k, v) in b.operators.iter().enumerate().skip(3) {
+                let (does, stood) = list_move(v, None, &places, &facts, &mut seen);
+                moves |= does == ListMove::Other;
+                stands &= stood;
+                if does == ListMove::Renews && element && k == last {
+                    (moves, stands) = (true, true);
+                    break;
+                }
+            }
+            let moves = moves && stands;
+            let form = b.operators.swap_remove(usize::from(moves));
+            *n = form;
+        });
+        data.definitions[d as usize].code = code;
+    }
+}
 
 /// Only a link call with an effect of its own is held over what may move its record: the path of any
 /// other is written out again where the held name stands, and finds the record where it is then.

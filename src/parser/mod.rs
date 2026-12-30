@@ -1328,6 +1328,17 @@ pub struct Parser {
     /// may repeat: a repeated body starts from it, so it lowers as it did on pass 2.  Only the
     /// bodies pass 2 parses (the main file's), so the stdlib's definitions cost nothing.
     pub(crate) pass2_start: crate::fxhash::FxHashMap<u32, BodyStart>,
+    /// The version of a function `parse_function` is to read (`group_versions`).
+    pub(crate) group_version: Option<group_versions::GroupVersion>,
+    /// The template each instance of a generic function was made of, and what its variables are.
+    pub(crate) instance_origins: crate::fxhash::FxHashMap<u32, (u32, Vec<(u32, Type)>)>,
+    /// The definition of the version `parse_function` read last.
+    pub(crate) version_read: u32,
+    /// The `{` whose place the links ahead of a version's body bear.
+    pub(crate) version_links_at: Option<crate::lexer::Position>,
+    /// The versions made, by function and the fields its parameters are handed.
+    pub(crate) group_versions: crate::fxhash::FxHashMap<group_versions::VersionKey, u32>,
+    pub(crate) group_version_names: crate::fxhash::FxHashSet<String>,
     /// `@FR-F-Default-Fit` — the small function made for a function named where a type with
     /// this many parameters is written.
     pub(crate) fitted: crate::fxhash::FxHashMap<(u32, usize), u32>,
@@ -2361,6 +2372,10 @@ pub struct Parser {
     pub(crate) link_structs: HashMap<(u32, String), u32>,
     /// The links the lambda being read captured, by name.
     pub(crate) capture_links: HashMap<String, link_records::CapturedLink>,
+    /// The `&` argument being converted was a link on the first pass (`hand_over_link`).
+    pub(crate) link_handed_over: bool,
+    /// The records lambdas hand a list of over, by lambda and closure slot.
+    pub(crate) captured_records: HashMap<(u32, i32), Type>,
     pub(crate) capture_links_saved: Vec<HashMap<String, link_records::CapturedLink>>,
     /// `@FR-O-Detach` for a tuple — the snapshot an assignment's value must read instead of
     /// the tuple it writes (`Parser::snapshot_tuple_self_read`), run as a statement of its own
@@ -2739,6 +2754,7 @@ mod generics;
 mod given_answers;
 mod given_closure;
 mod group_holders;
+mod group_versions;
 mod head_cells;
 mod header_sweep;
 mod held_defaults;
@@ -3068,6 +3084,12 @@ impl Parser {
             pass1_defs: u32::MAX,
             body_order: Vec::new(),
             pass2_start: crate::fxhash::FxHashMap::default(),
+            group_version: None,
+            instance_origins: crate::fxhash::FxHashMap::default(),
+            version_read: u32::MAX,
+            version_links_at: None,
+            group_versions: crate::fxhash::FxHashMap::default(),
+            group_version_names: crate::fxhash::FxHashSet::default(),
             fitted: crate::fxhash::FxHashMap::default(),
             pass2_repeating: false,
             pass1_ended: crate::fxhash::FxHashSet::default(),
@@ -3373,6 +3395,8 @@ impl Parser {
             links_moved_in_loop: HashSet::new(),
             link_structs: HashMap::new(),
             capture_links: HashMap::new(),
+            link_handed_over: false,
+            captured_records: HashMap::new(),
             capture_links_saved: Vec::new(),
             tuple_self_snapshot: None,
             ncc_default_end: None,

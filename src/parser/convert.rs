@@ -193,8 +193,12 @@ impl Parser {
     /// In a lambda it is numbered apart from the `__ref_N` that hold values: pass 1 reads a
     /// captured record as a local and pass 2 as a place in the closure record, so one pass takes
     /// a carrier where the other links directly.  Counted together, the return buffer behind it
-    /// was `__ref_1` on one pass and `__ref_3` on the other.
+    /// was `__ref_1` on one pass and `__ref_3` on the other.  A link handed over as the member it
+    /// names is one more such argument (`hand_over_link`).
     fn link_carrier(&mut self, tp: &Type) -> u16 {
+        if std::mem::take(&mut self.link_handed_over) {
+            return self.vars.work_refs_p2(tp, &mut self.lexer);
+        }
         // A constant of the file is read outside every definition.
         if self.context != u32::MAX
             && self

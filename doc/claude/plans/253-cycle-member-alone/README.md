@@ -59,6 +59,7 @@ for that value of `m`'s, are `X`'s too.  Where they differ, the group is built, 
 | 5m | loft in loft: what a build cost, `times.tsv` beside the headers and the report of `LOFT_BUILD_TIMES`, and `loft --measure`, which starts a program so that its peak memory is its own | `a_timed_build_keeps_the_cost_of_each_file`, `a_child_of_a_large_process_reports_its_own_peak` and `a_per_file_build_keeps_one_row_for_each_file` in `per_file_tests.py` | built | building |
 | 5n | a unit holds the body of a function its generic's instance calls, so the instance takes the function's twin (`__wr`) again: a unit built apart sees no other file's body (`Cx::body_seen`) and makes an ordinary call.  The design says which units an edit of that body then builds again.  What it wins, in instructions of a per-file `--native` build: 8.5% where the function also builds a list, 21.7% where the loop does little but the call; `--ship` builds one unit and has the twin | units built alone equal their cut, and both programs are back at the lower count | open | open: loft in loft makes no difference between files here |
 | 5o | a closure that captures, written into a record another file declares, is ordinary code, and the per-file build carries it: the header names the layout the closure gives the record. Until then the C backend refuses such a program (`layout_from_another_file`) and the whole build answers without a word. The front of loft in loft did so by one line, `lil_compat::Tools.read`: at the tier of a plain `--native` its one C unit passed 16 GB in the C compiler, killed at a cap of 18 GB after 96 minutes. A constructor beside the record (`tools_over`) keeps it out of that shape | a program of two files, the closure in the second and the record in the first, is built per file and answers as the whole build does, before and after an edit of the closure's captures; a build that does fall back says so | open | open |
+| 5p | the design [one row per function](function-rows.md): a header holds what a function's own body gives and a term over its callees, and the answers are solved from the headers; validated before 6a, since it would replace 6a and 6b, most of 7 and the audit of 8b | its § What would prove it wrong, claims 1, 2 and 9 first | open | open |
 | 6a | how many of the cycle's files have facts that hang on their call cycle, by the condition above | a count over the elaborator's files, with the facts that differ | open | n/a |
 | 6b | P4 for an edit of a body: a member whose facts do not hang on the cycle is built alone | a wrapper counts one front end, for a member of a call cycle too; an edit that takes away a fact's only support builds the group, and is red where the condition is not asked; the units equal a fresh whole build's | open | open |
 | 7 | P1, and P4 for an edit that moves a header; until then that edit builds its group whole: slower, and exact | the composition matrix, a fact added and a fact removed, from every member; the front ends counted | open | open |
@@ -317,11 +318,8 @@ What the 57 units and the 2 refusals hold, by blocker:
     the whole program's walk read it before this body (`read_later`)
     (`el_ex_pattern`, `el_ex_loop`: a local kept a dep, so its null init was hoisted ahead
     of a statement and its release moved).
-  Open, `el_ex_deliver`: the number test in `admit_result_ref` and the swap in
-  `move_after_arguments` (183 Phase A locals and 765 result refs declined on it in the whole
-  build of the elaborator).  The swap cannot simply be made always: it renumbers frame
-  numbers, and a return type's deps are attribute numbers that can equal them
-  (`@FR-R-WorkBuffer`'s return-deps clause).
+  `el_ex_deliver`: a local that becomes a buffer takes a new number past the arguments
+  (`past_arguments`), in every build, so no number test decides an admission.
 - **B8 — a text work buffer and one parameter fewer.**  Built alone, `el_ex_member`'s
   `parse_unfillable` takes a `loft_text *` work buffer its cut does not, and `el_ex_call`'s
   `call_args_at` takes 18 parameters against 19.  `call_args_at`'s half is traced

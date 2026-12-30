@@ -173,12 +173,10 @@ fn test_abstract_aliases_bind_store_compare_and_flow_through_vectors_and_generic
       + "  p2 = over(v, |x| {{ x }});\n"
       + "  p3 = mixed(v, 3);\n"
       + "  sb = units::many(); sb.sort_by(|x| {{ -units::id_of(x) }});\n"
-      + "  si = units::many(); si.sort_by(|x| {{ x }});\n"
-      + "  sm = v.sum_by(|x| {{ x }});\n"
-      + "  mx = len(mixed([1], v[0]!));\n"
-      + "  println(\"{{units::id_of(m1[1])}} {{units::id_of(m2[1])}} {{units::id_of(m3[0])}} {{units::id_of(m4[0])}} {{units::id_of(m5[0])}} {{units::id_of(m6[0])}} {{units::id_of(km[0])}} {{units::id_of(kf[0].id)}} {{ci}} {{ay}} {{al}} {{units::id_of(p1[1])}} {{units::id_of(p2[1])}} {{units::id_of(p3[1])}} {{units::id_of(sb[0]!)}} {{units::id_of(si[0]!)}} {{sm}} {{mx}}\");\n"
+      + "  sm = v.sum_by(|x| {{ units::id_of(x) }});\n"
+      + "  println(\"{{units::id_of(m1[1])}} {{units::id_of(m2[1])}} {{units::id_of(m3[0])}} {{units::id_of(m4[0])}} {{units::id_of(m5[0])}} {{units::id_of(m6[0])}} {{units::id_of(km[0])}} {{units::id_of(kf[0].id)}} {{ci}} {{ay}} {{al}} {{units::id_of(p1[1])}} {{units::id_of(p2[1])}} {{units::id_of(p3[1])}} {{units::id_of(sb[0]!)}} {{sm}}\");\n"
       + "}}\n",
-    "2 2 2 2 2 2 7 7 1 true false 2 2 2 2 1 3 1"
+    "2 2 2 2 2 2 7 7 1 true false 2 2 2 2 3"
   );
 
   drop_tmp(dir);
@@ -260,6 +258,24 @@ fn test_abstract_aliases_refuse_representation_reads_and_plain_builds() {
     "neg_own_bound",
     "use units;\nfn most<T: Ordered>(v: vector<T>) -> T {{ m = v[0]!; for x in v {{ if m < x {{ m = x; }} }} m }}\nfn main() {{ h = most(units::many()); println(\"{{h}}\"); }}\n",
     ["parameter `v` of `most`"]
+  );
+  assert_refused(
+    driver,
+    dir,
+    "neg_second_bound_and_key_lambdas",
+    "use units;\n"
+      + "fn mixed<T, K: Ordered>(v: vector<T>, k: K) -> vector<T> {{ if k < k {{ [] }} else {{ [for x in v {{ x }}] }} }}\n"
+      + "fn main() {{\n"
+      + "  v = units::many();\n"
+      + "  si = units::many(); si.sort_by(|x| {{ x }});\n"
+      + "  _ = v.sum_by(|x| {{ x }});\n"
+      + "  _ = mixed([1], v[0]!);\n"
+      + "}}\n",
+    [
+      "parameter `key` of `sort_by` takes its underlying type",
+      "parameter `key` of `sum_by` takes its underlying type",
+      "parameter `k` of `mixed` takes its underlying type"
+    ]
   );
   assert_refused(
     driver,

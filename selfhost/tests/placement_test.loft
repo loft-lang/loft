@@ -159,14 +159,15 @@ fn test_inproc_process_and_remote_parity() {
   assert(proc_res.err == inproc.err, "process stderr mismatch:\n--- inproc ---\n{inproc.err}\n--- process ---\n{proc_res.err}");
 
   // Remote placement via `--lib-server 127.0.0.1:0`, managed inside one python child so the server
-  // is guaranteed to be terminated on exit.
+  // process group (including its `lil_vm --serve-server` grandchild) is terminated on exit.
   write_pkg(d, "remote", LIB_SOURCE);
-  rem_py = "import os, subprocess, sys\n"
+  rem_py = "import os, signal, subprocess, sys\n"
     + "for k in ('LOFT_LEAK_CHECK', 'LOFT_NATIVE_LEAK_CHECK', 'LOFT_NO_TEXT_BORROW', 'LOFT_SCOPE_PORT', 'LOFT_NO_WARNINGS', 'LOFT_DENY_WARNINGS'):\n"
     + "    os.environ.pop(k, None)\n"
     + "drv, pkg, libs, cons = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]\n"
     + "srv = subprocess.Popen([sys.executable, drv, '--local-tools', '--lib-server', '127.0.0.1:0', pkg],\n"
-    + "                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)\n"
+    + "                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,\n"
+    + "                       start_new_session=(os.name != 'nt'))\n"
     + "try:\n"
     + "    line = srv.stdout.readline().strip()\n"
     + "    assert ' on ' in line, 'no server banner: ' + line + ' / ' + srv.stderr.read()\n"
@@ -175,7 +176,13 @@ fn test_inproc_process_and_remote_parity() {
     + "    p = subprocess.run([sys.executable, drv, '--local-tools', '--interpret', '--lib', libs, cons], env=env)\n"
     + "    sys.exit(p.returncode)\n"
     + "finally:\n"
-    + "    srv.kill()\n"
+    + "    if os.name != 'nt':\n"
+    + "        try:\n"
+    + "            os.killpg(srv.pid, signal.SIGKILL)\n"
+    + "        except ProcessLookupError:\n"
+    + "            pass\n"
+    + "    else:\n"
+    + "        srv.kill()\n"
     + "    srv.wait()\n";
   rem_script = "{d}/run_remote.py";
   put(rem_script, rem_py);

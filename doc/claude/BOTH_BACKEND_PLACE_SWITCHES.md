@@ -77,6 +77,13 @@ in every step, the clear, the tag and the payload: `slot(h) = null` calls `slot`
 value three times.  With it off, a place whose address runs code is bound to a view first
 (`Parser::held_slot`).
 
+**`LOFT_NO_GROUP_VERSIONS=1`** (`@FR-Col-Group`, after parsing) calls the function as it was written where
+it is handed a member of a linked group by `&`: `add(s.es, 2)` appends to the list and the hash beside
+it misses the record, and `f(s.es, 2)` through a function value compiles.  With it off the
+call goes to a version of the function for that field, read from the function's own text
+(`Parser::mint_group_versions`): its key is the function's with `@of_<parameter>_<struct>_<field>`, one
+for each file that calls it.  A program with no linked group makes none.
+
 **`LOFT_NO_COMPOUND_OLD_VALUE=1`** (`@FR-E-Asgn-Compound`, scope pass) lets a text append read
 its variable after a function VALUE its right side hands it to: `s += f(s)`, with `f` a held
 `fn(&text)` that appends `x` and answers `y`, is `axy` where the rule says `ay`.  With it off the

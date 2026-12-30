@@ -84,6 +84,36 @@ pub struct LinkBind {
   pub target: integer = -1
 }
 
+// A version of a function for a member of a linked group (`el_group_versions`): the function, its caller's
+// file and the fields it is made for (`key`), its name, and its definition, -1 where it was refused.
+pub struct GroupVersion {
+  pub key: text,
+  pub name: text,
+  pub d: integer
+}
+
+// `Parser::instance_origins`: the template instance `d` was made of, and what its variables are.
+pub struct InstanceOrigin {
+  pub d: integer,
+  pub template: integer,
+  pub vars: vector<integer>,
+  pub types: vector<ir::TypeT>
+}
+
+// What the variable `spelling` of a generic function is in a version of one of its instances.
+pub struct BoundVar {
+  pub spelling: text,
+  pub tp: ir::TypeT
+}
+
+// `Parser::captured_records`: the type of the record lambda `ctx` hands a list of over, read from the
+// slot at `off` of its closure record.
+pub struct CapturedRecord {
+  pub ctx: integer,
+  pub off: integer,
+  pub tp: ir::TypeT
+}
+
 // The binds of link `link` that reach a point of the body.
 pub struct LinkReach {
   pub link: integer,
@@ -1194,6 +1224,14 @@ pub struct El {
   // of another struct, in a loop they were not bound in first.
   pub link_structs: vector<LinkStruct> = [],
   pub links_moved: vector<LinkStruct> = [],
+  // A `&` argument that was a link on the first pass is the member it names here (`el_link_records`).
+  pub link_handed_over: boolean = false,
+  pub captured_records: vector<CapturedRecord> = [],
+  pub group_versions: vector<GroupVersion> = [],
+  pub instance_origins: vector<InstanceOrigin> = [],
+  pub bound_vars: vector<BoundVar> = [],
+  // The token at which the links ahead of a version's body stand: the function did not write them.
+  pub version_links_at: integer = -1,
   pub par_deferred: vector<DeferredPar>,
   pub forward_bound_holders: vector<integer> = [],
   // `Parser::iface_super_names`: the interfaces whose header names a superinterface the first pass
@@ -3131,6 +3169,16 @@ pub fn lambda_peek(el: El, root: text) -> integer {
     }
   }
   0
+}
+
+// `Parser::lambda_counters`' entry of `root` dropped: its lambdas are numbered from the first again.
+pub fn lambda_restart(el: El, root: text) {
+  key = "{el.source}:{root}";
+  for r in el.lambda_roots {
+    if r == key {
+      el.lambda_next[r#index] = 0;
+    }
+  }
 }
 
 // The next lambda number of `root`, taken.

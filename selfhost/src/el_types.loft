@@ -1516,6 +1516,11 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       }
       // `def_nr_in_scope`: a header variable of the function being read is its placeholder — the
       // header introduces the spelling (`@FR-G-Gen`), so it wins over any definition of that name.
+      for bv in e.bound_vars {
+        if bv.spelling == name {
+          return if nullable && !(bv.tp is TyOptional) { ir::TyOptional { inner: bv.tp } } else { bv.tp };
+        }
+      }
       for tv in e.type_vars {
         if tv.spelling == name {
           h = ir::TyReference { n: tv.holder, dep: [] };
