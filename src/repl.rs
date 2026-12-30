@@ -1198,6 +1198,22 @@ fn parse_assign(s: &str) -> Option<(&str, &str)> {
     Some((name, rhs))
 }
 
+/// `input`, run in a block that answers the `__ReplCap` of what it left in `names`, and of its
+/// own value where it has one.
+fn capture_run(input: &str, names: &[String], has_value: bool) -> String {
+    let build: Vec<String> = names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| format!("f{i}: {n}"))
+        .collect();
+    let build = build.join(", ");
+    if has_value {
+        format!("{{ __replval = {input};\n__ReplCap {{ {build}, v: __replval }}\n}}")
+    } else {
+        format!("{{ {input};\n__ReplCap {{ {build} }}\n}}")
+    }
+}
+
 /// Whether a base type name is an INLINE scalar (rides the call frame base, so
 /// [`State::eval_frame_reenter`] can read it straight back), as opposed to a
 /// heap value (struct / vector / collection — destination-passed, serialised via
@@ -4471,19 +4487,7 @@ impl ReplSession {
             self.rewind(sp);
             return self.unsnapshotable(input, &names);
         }
-        let build: Vec<String> = names
-            .iter()
-            .enumerate()
-            .map(|(i, n)| format!("f{i}: {n}"))
-            .collect();
-        let run = if value_tp.is_some() {
-            format!(
-                "{{ __replval = {input};\n__ReplCap {{ {}, v: __replval }}\n}}",
-                build.join(", ")
-            )
-        } else {
-            format!("{{ {input};\n__ReplCap {{ {} }}\n}}", build.join(", "))
-        };
+        let run = capture_run(input, &names, value_tp.is_some());
         let record = match self.capture_typed(&run, "__ReplCap", false) {
             Capture::Done(lit) => lit,
             Capture::Failed(diags) => {
