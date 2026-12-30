@@ -4071,7 +4071,7 @@ fn a_read_past_a_shortened_mapped_file_names_its_cause() -> std::io::Result<()> 
              \x20 m = file_map(p) ?? [];\n\
              \x20 println(\"mapped {{len(m)}} at 100 {{m[100]}}\");\n\
              \x20 g = file(p);\n\
-             \x20 assert(g.set_file_size(0), \"shortened\");\n\
+             \x20 assert(g.set_file_size(0).ok(), \"shortened\");\n\
              \x20 println(\"after the cut {{m[12000]}}\");\n\
              }}\n",
             data.display()

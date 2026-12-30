@@ -4,7 +4,7 @@
 // A store image that one process writes, another reads: whole, one key of it, a range, or not at all
 // (doc/claude/DATABASE_STORES.md).  The programs are in `tests/scripts/`, for each says what it holds; what is
 // asked of them here takes two runs, and a run that compiles.  `said/images.txt` says how it is written;
-// half of its programs run here, half in `images_more_test.loft`.
+// half of its programs run here, a quarter each in `images_more_test.loft` and `image_refusals_test.loft`.
 //
 // @falsified-at: 2db43aa97, with a word of a table row changed
 // CHANNEL: what each run prints.

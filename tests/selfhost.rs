@@ -189,6 +189,7 @@ selfhost_files! {
     the_selfhost_swap_tests_pass => "swap_test.loft",
     the_selfhost_images_tests_pass => "images_test.loft",
     the_selfhost_images_more_tests_pass => "images_more_test.loft",
+    the_selfhost_image_refusals_tests_pass => "image_refusals_test.loft",
     the_selfhost_image_content_tests_pass => "image_content_test.loft",
     the_selfhost_image_reads_tests_pass => "image_reads_test.loft",
     the_selfhost_image_order_tests_pass => "image_order_test.loft",
@@ -321,6 +322,9 @@ fn selfhost_file_passes(file: &str) {
     if module_dirs.is_empty() || source.lines().any(|l| l.trim() == "use crt;") {
         warm_libraries();
     }
+    if source.contains("\"--native\"") || source.contains("use images;") {
+        warm_runtime();
+    }
     let tmp = std::env::temp_dir().join(format!("loft_selfhost_{}_{file}", std::process::id()));
     let _ = fa::remove_dir_all(&tmp);
     fa::create_dir_all(&tmp).expect("scratch");
@@ -412,6 +416,44 @@ fn built_once(dir: PathBuf, build: impl FnOnce(&std::path::Path)) -> PathBuf {
     }
     let _ = lock.unlock();
     dir
+}
+
+/// The C runtime and the standard library's unit, compiled once before any test's `loft test`
+/// starts its bound.  A program compiled with `--native` links a runtime that every program like it
+/// shares, so the test that ran first paid for all.  The runtime is built apart for a program with no
+/// store image, for one that has, and for one that binds a collection to a file (`c_driver::unit_cache`).
+fn warm_runtime() {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    binary_key(&mut h);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("selfhost-runtime-{:016x}", h.finish()));
+    built_once(dir, |dir| {
+        let plain = dir.join("plain.loft");
+        fa::write(&plain, "fn main() { println(\"warm\"); }\n").expect("the warm-up program");
+        let scripts = root().join("tests/scripts");
+        for program in [
+            plain,
+            scripts.join("store_load_smoke.loft"),
+            scripts.join("129-lazy-bind.loft"),
+        ] {
+            // A mode no program knows: it is compiled, and writes nothing.
+            let run = loft::platform::process::harness_command(loft())
+                .args(["--no-warnings", "--native"])
+                .arg(&program)
+                .env("LOFT_PERSIST_TEST_PATH", dir.join("none.store"))
+                .env("LOFT_PERSIST_TEST_MODE", "none")
+                .env("LOFT_LAZY_MODE", "none")
+                .output()
+                .expect("run loft --native");
+            assert!(
+                run.status.success(),
+                "{}: {}",
+                program.display(),
+                String::from_utf8_lossy(&run.stderr)
+            );
+        }
+    });
 }
 
 /// The libraries the selfhost tests use, compiled once before any test's `loft test` starts its
