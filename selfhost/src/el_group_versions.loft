@@ -453,7 +453,7 @@ fn read_node(e: el::El, d: integer, node: integer, name: text, handed: const vec
     if a.hidden || starts_with(el::param_label(e, d, a#index), "__") {
       continue;
     }
-    label = el::param_label(e, d, a#index);
+    label = a.name;
     at_h = -1;
     for h in handed {
       if h.at == a#index {
