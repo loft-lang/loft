@@ -15,6 +15,7 @@ struct E { k: integer }
 struct K { k: integer, v: integer }
 struct S { k: integer, v: integer }
 struct M { x: integer, ms: vector<E>, hs: hash<K[k]>, ss: sorted<S[k]> }
+struct F { f: fn(&M) -> &M, g: fn(&vector<E>) -> &vector<E> }
 struct N { es: vector<E>, js: vector<integer>, hs: hash<K[k]>, mm: M }
 
 fn same(v: &vector<E>) -> &vector<E> { v }
@@ -128,6 +129,61 @@ fn test_every_turn_takes_its_own() {
     total += len(a);
   }
   assert("{len(n.es)} {total}" == "1 10000", "every turn: {len(n.es)} {total}");
+}
+
+fn test_a_function_value_in_a_choice() {
+  n = one();
+  o: M? = null;
+  f = inner;
+  a = if n.mm.x == 1 { f(n.mm) } else { inner(n.mm) };
+  a.x = 2;
+  b = match n.mm.x { 1 => f(n.mm), _ => inner(n.mm) };
+  b.x = 3;
+  c = { f(n.mm) };
+  c.x = 4;
+  d = o ?? f(n.mm);
+  d.x = 5;
+  e = o ?? inner(n.mm);
+  e.x = 6;
+  assert("{n.mm.x} {a.x} {b.x} {c.x} {d.x} {e.x}" == "1 2 3 4 5 6", "in a choice: {n.mm.x} {a.x} {b.x} {c.x} {d.x} {e.x}");
+}
+
+fn test_a_function_in_a_field_or_a_list() {
+  n = one();
+  h = F { f: inner, g: same };
+  a = h.f(n.mm);
+  a.x = 2;
+  b = h.g(n.es);
+  b += [E { k: 3 }];
+  all = [inner];
+  g = all[0]!;
+  c = g(n.mm);
+  c.x = 3;
+  d = all[0]!(n.mm);
+  d.x = 4;
+  assert("{n.mm.x} {a.x} {len(n.es)} {len(b)} {c.x} {d.x}" == "1 2 1 2 3 4", "in a field: {n.mm.x} {a.x} {len(n.es)} {len(b)} {c.x} {d.x}");
+}
+
+fn through_a_value(f: fn(&M) -> &M, m: &M) -> integer {
+  r = f(m);
+  r.x = 7;
+  r.x + m.x
+}
+
+fn test_a_function_value_every_turn() {
+  n = one();
+  f = inner;
+  h = F { f: inner, g: same };
+  total = 0;
+  r = one().mm;
+  for i in 0..5000 {
+    a = if i % 2 == 0 { f(n.mm) } else { h.f(n.mm) };
+    a.x = i;
+    r = f(n.mm);
+    r.x += 1;
+    total += r.x + through_a_value(f, n.mm);
+  }
+  assert("{n.mm.x} {r.x} {total}" == "1 2 50000", "every turn: {n.mm.x} {r.x} {total}");
 }
 
 fn test_a_link_and_a_variable() {

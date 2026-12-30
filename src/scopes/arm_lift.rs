@@ -1680,6 +1680,23 @@ impl Scopes<'_> {
         let Value::CallRef(v_nr, _) = val.unspan() else {
             return None;
         };
+        // `@FR-B-RefType-Return` — a function value that answers a place gives the arm a record
+        // copied from it, as [`Self::call_arm_bind`] gives the same call by name; a collection
+        // is copied where the walk names the binding ([`Self::arm_bind`]).
+        if crate::use_analysis::callref_answers_a_place(function, val) {
+            let Type::Function(_, ret, ..) = function.tp(*v_nr).peel_link() else {
+                return None;
+            };
+            let rec = ret.heap_def_nr()?;
+            if crate::keys::lent_answer_copy()
+                && data.drop_cascade_nr(rec) != u32::MAX
+                && !crate::lease::leases_whole(data, rec)
+            {
+                return None;
+            }
+            let (returned, opt) = ret.peel_optional();
+            return Some(Self::reopt(opt, returned.with_deps(&Deps::none())));
+        }
         let d_nr = match self.fnref_target.get(v_nr).copied() {
             Some(d) if d != u32::MAX => d,
             // `@FR-O-Owner` — a function value nothing resolves (a parameter, a local bound to

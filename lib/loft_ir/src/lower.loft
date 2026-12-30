@@ -2871,8 +2871,13 @@ fn set_again(l: Lowering, b: ir::Bundle, var: integer, x: ir::Node) {
     if hd != null && src != null && src != var {
       sd = own::record_copy_source(b, f, var, src!);
     }
-    if owned_ref && !witnessed && opaque_call_destination(b, l.def_nr, f, var, entry_w)
-        && !v.view_elided && binds::opaque_callref_bind(b, l.defs, t, x) != null {
+    if binds::has_no_deps(t) && opaque_call_destination(b, l.def_nr, f, var, entry_w)
+        && !own::is_skip_free(f, var) && !v.view_elided && hd != null
+        && binds::callref_answers_a_place(f, x) {
+      // The place a function value answers is copied (`@FR-B-RefType-Return`).
+      arm = "R2d";
+    } else if owned_ref && !witnessed && opaque_call_destination(b, l.def_nr, f, var, entry_w)
+        && !v.view_elided && binds::opaque_callref_bind(b, l.defs, f, t, x) != null {
       arm = "R2a";
     } else if hd != null
         && (!v.argument || (binds::is_promoted_return_buffer(b, l.def_nr, f, var) && (!reads_v || fresh)))
