@@ -1847,6 +1847,25 @@ fn plain_vector_place(e: el::El, place: ir::Node) -> boolean {
   }
 }
 
+// `@FR-I-Narrow` — a comprehension body's number meets the element's width as an item of a literal
+// does: it is refused where it may not fit, and a `?? d` written in the body answers for the misfit.
+// The number is the last expression of the body's block.
+fn fit_comprehension_item(e: el::El, vars: el_vars::Vars, code: ir::Node, have: ir::TypeT, want: ir::TypeT) -> ir::Node {
+  match code {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: fit_comprehension_item(e, vars, inner, have, want) },
+    NdBlock { block } => {
+      b0 = block[0];
+      if b0.name == "ncc" || len(b0.operators) == 0 {
+        return stored(e, vars, ex(code, have), want) ?? code;
+      }
+      last = len(b0.operators) - 1;
+      b0.operators[last] = fit_comprehension_item(e, vars, b0.operators[last]!, have, want);
+      ir::NdBlock { block: [b0] }
+    },
+    _ => stored(e, vars, ex(code, have), want) ?? code
+  }
+}
+
 #long "inherited"
 pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer, declared: ir::TypeT = ir::TyUnknown { n: 0 }, as_value: boolean = false, append: boolean = false, tells_type: boolean = false, field_deps: vector<integer>? = null) -> Ex {
   binds: vector<text> = [];
@@ -2341,6 +2360,11 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       // (`@FR-I-Narrow-Opt`: a nullable narrow element is checked against its range, null outside it.)
       if declared is TyOptional {
         conv_body = stored(e, vars, b, in_t) ?? b.code;
+      } else if !e.first_pass {
+        prev_at = e.at;
+        e.at = e.p.nodes[body!].at;
+        conv_body = fit_comprehension_item(e, vars, b.code, b.tp, in_t);
+        e.at = prev_at;
       }
     } else if (el_types::base(declared) is TyFloat || el_types::base(declared) is TySingle) && el_types::base(in_t) is TyInteger {
       in_t = el_types::without_deps(declared);
@@ -2358,6 +2382,11 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
         conv_body = wide_code!;
         converted = true;
       }
+    } else if !e.first_pass && el_types::base(declared) is TyTuple && el_types::base(in_t) is TyTuple {
+      prev_at = e.at;
+      e.at = e.p.nodes[body!].at;
+      conv_body = el_convert::narrow_tuple_members(e, vars, conv_body, match el_types::base(declared) { TyTuple { elems } => elems, _ => [] }, match el_types::base(b.tp) { TyTuple { elems } => elems, _ => [] });
+      e.at = prev_at;
     } else if declared is TyOptional && in_t is TyNull {
       // (A body that answers nothing but `null`: the element is the declared one, absent.)
       in_t = el_types::without_deps(declared);
