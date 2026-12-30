@@ -1298,6 +1298,9 @@ struct SiteRec {
     yields: Pts,
     /// A vector literal's backing: what it holds is what is put in it (`State::placeholders`).
     backing: bool,
+    /// The empty store a collection's null gives it (`null_init_mints`): it holds what is put in it
+    /// too, and a path that puts nothing there owes no hook.
+    of_null: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]

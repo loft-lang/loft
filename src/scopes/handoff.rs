@@ -966,6 +966,19 @@ pub(crate) fn appends_to_element(dest: &Value, function: &Function, data: &Data)
     }
 }
 
+/// Is `dest` a list of droppables held as an element (`[g(1), g(5)]`, loft#3554)?  The outer list
+/// releases what a lifted call's answer hands it there.  A list a local names is the collector's
+/// own question ([`copy_record_handoff`]), which settles it by the local's buffer.
+pub(super) fn is_list_element(dest: &Value, function: &Function, data: &Data) -> bool {
+    let Value::Var(v) = dest.unspan() else {
+        return false;
+    };
+    let list = function.tp(*v).base();
+    function.label(*v).starts_with("_elm_")
+        && matches!(list, Type::Vector(..))
+        && data.type_owns_droppable_anywhere(list)
+}
+
 /// The variable a copy SOURCE ultimately names, or `None` when it names no slot.
 ///
 /// A plain `Var` is the named-local case. An `Object` construction reaches here as the block

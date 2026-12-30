@@ -485,3 +485,11 @@ in one of several stores: the others stay behind, or the one handed up is releas
 the return copies it into the instance's one `__ret_copy` (`Parser::locals_returned_from_another_store`).
 Guard: the suite cell
 `rules/ownership/O-Complete/3271-a-generic-that-answers-a-chosen-list-releases-the-others.loft`.
+
+**`LOFT_NO_OWNED_LIST=1`** (`@FR-H-Drop`, `@FR-O-Owner`, `@FR-H-FreeTwice`, default-ON, parser and
+scope pass, BOTH backends) leaves the list a generic answers without an owner.  Such a call is handed
+no return buffer, so nothing names the store it answers: a list bound again never ran its elements'
+hooks, and one handed on by a plain function was released twice.  By default the call is recognised
+as one through a function value is (`Data::answers_own_list`): its list is held in a `__ref_p2_N`,
+which runs the hooks and gives the store back.  Guard: the suite cell
+`rules/heap/H-Drop/3554-the-list-a-generic-answers-runs-its-hooks-once.loft`.

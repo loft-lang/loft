@@ -1656,7 +1656,8 @@ impl Run<'_> {
         let (mut s, vals) = evaluated?;
         if !Self::reads_no_element(self.data.def(d).name(), args) {
             for k in vals.iter().flat_map(|v| Self::stores_of(&v.pts)) {
-                if self.sites[k.site as usize].backing {
+                let site = &self.sites[k.site as usize];
+                if site.backing || site.of_null {
                     s.placeholders.remove(&k);
                 }
             }

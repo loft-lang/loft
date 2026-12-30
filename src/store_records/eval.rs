@@ -1117,7 +1117,11 @@ impl Run<'_> {
             }
             return;
         }
+        // `@FR-H-Copy-Refuse`: a function hands back neither the droppable it was lent nor one it
+        // captured, so what a call through a function value answers is its callee's own, and its
+        // copy, whose source is freed bare, is a move.
         if own_lease
+            || matches!(val.unspan(), Value::CallRef(..))
             || matches!(val.unspan(), Value::Var(src)
                 if function.var(crate::variables::VarName::made(&format!("__hoff_{}", function.name(*src)))) != u16::MAX)
         {
@@ -1364,6 +1368,18 @@ impl Run<'_> {
         }
     }
 
+    /// The store a collection local's null init gives it: empty until something is stored in it.
+    fn null_init_store(&mut self, s: &mut State, node: &Value) -> Val {
+        let val = self.copied(s, node);
+        if super::placeholder_on() {
+            for k in Self::stores_of(&val.pts) {
+                self.sites[k.site as usize].of_null = true;
+                s.placeholders.insert(k);
+            }
+        }
+        val
+    }
+
     /// [`Self::assign`] once a tuple local's members are settled.
     fn assign_bound(
         &mut self,
@@ -1461,7 +1477,7 @@ impl Run<'_> {
                 // `keyed_null_mints`): a lift temporary, a lazy buffer or a borrowed view gets no
                 // store at its null init.
                 FirstArm::VectorNull | FirstArm::KeyedNull if null_init_mints(arm, function, x) => {
-                    self.copied(&mut s, node)
+                    self.null_init_store(&mut s, node)
                 }
                 FirstArm::VectorNull | FirstArm::KeyedNull => Val::null(),
                 FirstArm::RecordCopyCall { .. }

@@ -689,7 +689,8 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       }
       ncr_ret_p1 = e.first_pass && !(result is TyOptional) && match e.p.nodes[x!] { SPostfix { op: rpop } => rpop == "!", _ => false };
       ncr_ret_p2 = !e.first_pass && !(result is TyOptional) && match el_ir::unspan(v.code) {
-        NdBlock { block: rnb } => rnb[0].name == "ncr" && el_ex_deliver::deliverable_arms(e, vars, v.code),
+        // (A lambda's list in a store of its own runs into `__fwd` at the body's end, `lambda_exits`.)
+        NdBlock { block: rnb } => rnb[0].name == "ncr" && !(starts_with(el::def(e, e.context).name, "n___lambda") && el_ex_base::answers_apart(e, vars, v.code)) && el_ex_deliver::deliverable_arms(e, vars, v.code),
         _ => false
       };
       arm_ret_p1 = (e.first_pass && (e.p.nodes[x!] is SIf || e.p.nodes[x!] is SMatch) && el_ex_deliver::syntax_deliverable_arms(e, vars, x!)) || ncr_ret_p1;
@@ -992,7 +993,7 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     }
     // (A call answering a store of its own — a bodiless native, `parse`, a call through a function value — is returned as it
     // stands: the body's exit walk copies it into the buffer, `mid_deliver`.)
-    if el_types::base(result) is TyVector && (match el_ir::unspan(v.code) { NdCall { def_nr: rcd, args: rca } => el_ex_base::answers_own_store(e, rcd, len(rca)), _ => false } || el_ex_base::calls_without_a_buffer(e, vars, v.code) || el_ex_base::calls_through_a_value(vars, v.code) || el_ex_base::calls(e, v.code, "OpCoroutineNext")) {
+    if el_types::base(result) is TyVector && (match el_ir::unspan(v.code) { NdCall { def_nr: rcd, args: rca } => el_ex_base::answers_own_store(e, rcd, len(rca)), _ => false } || el_ex_base::calls_without_a_buffer(e, vars, v.code) || el_ex_base::calls_through_a_value(vars, v.code) || (starts_with(el::def(e, e.context).name, "n___lambda") && el_ex_base::answers_apart(e, vars, v.code)) || el_ex_base::calls(e, v.code, "OpCoroutineNext")) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     // (A captured list, or a place in one, belongs to the frame that built the closure: it is

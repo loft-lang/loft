@@ -302,7 +302,7 @@ impl Parser {
         data: &crate::data::Data,
         exit: bool,
     ) -> bool {
-        matches!(tail.unspan(), Value::Call(d, _) if {
+        matches!(tail.unspan(), Value::Call(d, _) if data.answers_unnamed_list(*d) || {
             let cd = data.def(*d);
             *cd.code() == Value::Null
                 && (!cd.native().is_empty() || !cd.rust().is_empty())
@@ -316,6 +316,32 @@ impl Parser {
                     )
                 }
         })
+    }
+
+    /// Is `tail` a choice each arm of which answers a list in a store of its own
+    /// (`match n { 1 => g(n), _ => gg(n) }` over generics, loft#3554)?  An arm that answers `null` or
+    /// leaves the function answers no store.
+    fn arms_answer_own_lists(tail: &Value, data: &crate::data::Data) -> bool {
+        fn arm(n: &Value, data: &crate::data::Data, any: &mut bool) -> bool {
+            match n.unspan() {
+                Value::Return(_) => true,
+                v if Parser::written_null(data, v) => true,
+                Value::Call(d, _) if data.answers_unnamed_list(*d) => {
+                    *any = true;
+                    true
+                }
+                Value::If(_, t, f) => arm(t, data, any) && arm(f, data, any),
+                Value::Block(bl) if matches!(bl.result.base(), Type::Never) => true,
+                // (A tested value that borrows names no store of its own, and is itself here.)
+                Value::Block(bl) if bl.name == "ncr" => {
+                    bl.result.depend().is_empty() && arm(Parser::null_tested(n), data, any)
+                }
+                Value::Block(bl) => bl.operators.last().is_some_and(|l| arm(l, data, any)),
+                _ => false,
+            }
+        }
+        let mut any = false;
+        !matches!(tail.unspan(), Value::Call(..)) && arm(tail, data, &mut any) && any
     }
 
     /// `@FR-O-Opaque`'s vector exception — does the tail call through a function value for a
@@ -341,6 +367,31 @@ impl Parser {
             Type::Function(_, ret, _, _) => Some(ret),
             _ => None,
         }
+    }
+
+    /// What a null test (`o(n)!`) reads, where its block names that value and borrows nothing; any
+    /// other value is itself.
+    fn null_tested(v: &Value) -> &Value {
+        match v.unspan() {
+            Value::Block(bl) if bl.name == "ncr" && bl.result.depend().is_empty() => {
+                match bl.operators.first().map(Value::unspan) {
+                    Some(Value::Set(_, call)) => call,
+                    _ => &Value::Null,
+                }
+            }
+            _ => v,
+        }
+    }
+
+    /// Does `v` answer a list in a store of its own, that no buffer names: a call through a
+    /// function value, a generic's or a `#native` one, also behind its null test (`o(n)!`), or a
+    /// choice between a generic's lists?
+    pub(super) fn answers_apart(&self, v: &Value) -> bool {
+        let call = Self::null_tested(v);
+        self.tail_calls_through_a_value(call)
+            || self.calls_without_a_buffer(call)
+            || Self::call_answers_own_store(call, &self.data, true)
+            || Self::arms_answer_own_lists(v, &self.data)
     }
 
     pub(super) fn tail_calls_through_a_value(&self, tail: &Value) -> bool {
@@ -406,7 +457,11 @@ impl Parser {
                 if self.callee_forwards_foreign_store(*d));
             let native_forwarder =
                 Self::tail_forwards_own_store(Self::written_tail(last), &self.data)
-                    || self.tail_calls_through_a_value(last);
+                    || self.tail_calls_through_a_value(last)
+                    || Self::arms_answer_own_lists(last, &self.data)
+                    || (self.in_lambda_body()
+                        && matches!(last.unspan(), Value::Block(_))
+                        && self.answers_apart(last));
             if !extra.is_empty() && !callee_forwards {
                 Delivery::Rename(extra)
             } else if native_forwarder {
@@ -1871,13 +1926,25 @@ impl Parser {
             self.deliver_mid_vector_returns(&elm_ty, &mut l[..tail], buf_var);
             return;
         }
-        let fwd = self.create_var(
-            VarName::made("__fwd"),
-            &Type::Vector(Box::new(elm_ty.clone()), Deps::none()),
-        );
+        // An arm that leaves delivers through a `__fwd` of its own, inside this tail: the tail's then
+        // takes another name, or that exit would leave the arm's list in it, unreleased.
+        let fwd_tp = Type::Vector(Box::new(elm_ty.clone()), Deps::none());
+        let leaves = l
+            .last()
+            .is_some_and(|t| t.any_node(&mut |n| matches!(n, Value::Return(_))));
+        let fwd = if leaves {
+            self.create_unique("__fwd", &fwd_tp)
+        } else {
+            self.create_var(VarName::made("__fwd"), &fwd_tp)
+        };
         if fwd == u16::MAX {
             return;
         }
+        // A buffer-bound function delivers at EVERY return (`returned_uses_buffer`): an
+        // early `return own` beside this tail, `own` a view of a lifted call's record, was
+        // handed back raw while the frame freed that record (loft#2443).  So does one in an arm of
+        // the tail itself (`if c { return g(1); } else { g(2) }`, loft#3554).
+        self.deliver_mid_vector_returns(&elm_ty, l, buf_var);
         let fill = self.fill_buffer_from(buf_var, fwd, &elm_ty);
         let Some(last) = l.last_mut() else {
             return;
@@ -1891,11 +1958,6 @@ impl Parser {
             Type::Vector(Box::new(elm_ty.clone()), Deps::frame1(buf_var)),
             "fwd_copy_409",
         );
-        // A buffer-bound function delivers at EVERY return (`returned_uses_buffer`): an
-        // early `return own` beside this tail, `own` a view of a lifted call's record, was
-        // handed back raw while the frame freed that record (loft#2443).
-        let tail = l.len() - 1;
-        self.deliver_mid_vector_returns(&elm_ty, &mut l[..tail], buf_var);
         self.set_delivered_vector_return(elm_ty, buf_attr);
     }
 

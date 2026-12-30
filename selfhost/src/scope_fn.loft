@@ -584,6 +584,15 @@ pub fn value_call(n: ir::Node) -> integer {
   }
 }
 
+// Is `n` a call whose list needs an owner made for it where it is bound: one through a function value
+// (loft#2984), or a generic's (`own::answers_unnamed_list`, loft#3554)?
+pub fn answers_own_list(b: ir::Bundle, n: ir::Node) -> boolean {
+  value_call(n) >= 0 || match unspan(n) {
+    NdCall { def_nr } => own::answers_unnamed_list(b.data.definitions[def_nr]!),
+    _ => false
+  }
+}
+
 // An existing name is handed back (re-typed where a
 // generated temp's type changed), else a new variable with that name.
 pub fn add_temp_var(f: ir::Function, nm: text, t: ir::TypeT) -> integer {
