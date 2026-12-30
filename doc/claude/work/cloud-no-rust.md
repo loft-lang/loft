@@ -19,6 +19,13 @@ by itself.  A feature goes only when it is unstable in the Rust version too, and
 Your offers up to the said cases on the interpreter are merged, the Windows and macOS cures with them, and the cells you wrote under `cells/rules/` stand in the
 language suite now; merge `tuxedo-merger` before you go on.  What you finish next needs a `Ready-to-merge:` line of its own.
 
+**Offer what is finished now.**  The next pull request waits for your macOS and Windows cures (rows 0 and 0b), your cure
+of #3593 and the pipe of the C runtime.  Merge `origin/tuxedo-merger`, run the quick checks and end the commit text with
+`Ready-to-merge:`.  Go on with row 1 after that, and offer each finished batch the same way, once a day at least.
+
+A new test names every folder its modules come from in its `// @ARGS:` line, also the ones they use themselves:
+`build_times_test` was red on Linux and Windows without `lib/loft_ir/src`, and is repaired.
+
 | Order | Work | Done when |
 |---|---|---|
 | **0, first** | **Three of your tests are red on macOS on `main`** (the job "Test (macos-latest) [heavy]" of its newest CI run). `no_compiler_test`: `/bin/false` is not there on a Mac (it is `/usr/bin/false`), and the message ends in "install the Xcode command-line tools (`xcode-select --install`)". `lang_server_test::test_an_overview_is_offered_and_opened`: a count comes with spaces before or after it from the Mac's `wc` or `uniq`, `"127        1"`. `https_test`: more than 120 s in `test_a_paged_load_says_what_it_does_not_trust` | each asks the same on Linux and macOS, none skips there, and `https_test` takes under 30 s here without losing a case; no limit is raised |
