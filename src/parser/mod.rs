@@ -2368,6 +2368,8 @@ pub struct Parser {
     pub(crate) link_structs: HashMap<(u32, String), u32>,
     /// The links the lambda being read captured, by name.
     pub(crate) capture_links: HashMap<String, link_records::CapturedLink>,
+    /// The records lambdas hand a list of over, by lambda and closure slot.
+    pub(crate) captured_records: HashMap<(u32, i32), Type>,
     pub(crate) capture_links_saved: Vec<HashMap<String, link_records::CapturedLink>>,
     /// `@FR-O-Detach` for a tuple — the snapshot an assignment's value must read instead of
     /// the tuple it writes (`Parser::snapshot_tuple_self_read`), run as a statement of its own
@@ -3386,6 +3388,7 @@ impl Parser {
             links_moved_in_loop: HashSet::new(),
             link_structs: HashMap::new(),
             capture_links: HashMap::new(),
+            captured_records: HashMap::new(),
             capture_links_saved: Vec::new(),
             tuple_self_snapshot: None,
             ncc_default_end: None,

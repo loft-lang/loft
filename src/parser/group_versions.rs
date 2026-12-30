@@ -50,7 +50,10 @@ pub(crate) struct GroupVersion {
 
 impl Parser {
     pub(crate) fn mint_group_versions(&mut self) {
-        if !self.database.links_records() {
+        if !self.database.links_records()
+            || self.lexer.diagnostics().level() >= Level::Error
+            || crate::env_once!(std::env::var_os("LOFT_NO_GROUP_VERSIONS").is_some())
+        {
             return;
         }
         let mut work: Vec<u32> = (0..self.data.definitions())
@@ -160,17 +163,37 @@ impl Parser {
     /// What link `v` names, where it is a member of a linked group: the record is held in a
     /// variable, as a written link holds it.
     fn handed_link(&mut self, code: &Value, v: u16) -> Option<HandedLink> {
-        let mut bind = None;
+        // A link the function wrote was handed over as the member it names (`hand_over_link`),
+        // except in an instance of a generic function, whose template knew no group.
+        if self.vars.label(v).is_empty() && !self.instance_origins.contains_key(&self.context) {
+            return None;
+        }
+        let mut binds: Vec<Value> = Vec::new();
         code.walk(&mut |n| {
             if let Value::Set(x, value) = n
                 && *x == v
-                && bind.is_none()
                 && !matches!(value.unspan(), Value::Null)
+                && !binds.iter().any(|b| b.unspan() == value.unspan())
             {
-                bind = Some((**value).clone());
+                binds.push((**value).clone());
             }
         });
-        let mut read = bind?;
+        let grouped = |b: &Value| {
+            self.in_group(&self.group_holders(Self::checked_read(b).unwrap_or(b), None))
+        };
+        if binds.len() > 1 && binds.iter().any(grouped) {
+            let name = self.vars.shown_name(v).to_string();
+            let at = *self.data.def(self.context).position();
+            diagnostic_at!(
+                self.lexer,
+                &at,
+                Level::Error,
+                "`{name}` links one of several lists where it is handed over, and what is written \
+                 enters the other lists of its struct as well — give each list a link of its own"
+            );
+            return None;
+        }
+        let mut read = binds.into_iter().next()?;
         let holders = self.group_holders(Self::checked_read(&read).unwrap_or(&read), None);
         if !self.in_group(&holders) {
             return None;
@@ -220,7 +243,11 @@ impl Parser {
         {
             if let Some(bind) = &l.bind {
                 let link = Value::Set(*v, Box::new(l.read.clone()));
-                *n = Value::Insert(vec![bind.clone(), link]);
+                let mut bind = bind.clone();
+                self.point_at_versions(&mut bind, links, at, made);
+                *n = Value::Insert(vec![bind, link]);
+            } else {
+                self.point_at_versions(value, links, at, made);
             }
             return;
         }
@@ -233,7 +260,7 @@ impl Parser {
                 .find_map(|(_, v)| links.iter().find(|l| l.link == v));
             if let Some(l) = refused {
                 let holder = self.data.def(l.handed.def).original_name();
-                let (name, field) = (vars.name(*f), &l.handed.field);
+                let (name, field) = (vars.shown_name(*f), &l.handed.field);
                 diagnostic_at!(
                     self.lexer,
                     &at,

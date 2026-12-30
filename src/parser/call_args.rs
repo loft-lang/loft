@@ -9,6 +9,7 @@
 use super::{
     ConstHandOff, Deps, Level, Parser, Position, Type, Value, diagnostic_format, v_block, v_set,
 };
+use crate::data::Attribute;
 use std::collections::BTreeSet;
 
 impl Parser {
@@ -199,6 +200,11 @@ impl Parser {
                 && let Value::TupleGet(t, i) = actual_code.unspan()
             {
                 self.record_heap_member_link(*t, *i);
+            }
+            if report
+                && (self.data.def(d_nr).attributes().get(nr)).is_some_and(Attribute::takes_member)
+            {
+                self.hand_over_link(&mut actual_code);
             }
             let scalar_place = matches!(tp.base(), Type::RefVar(inner) if crate::data::is_scalar(inner))
                 && !matches!(actual_code.unspan(), Value::Var(_))
