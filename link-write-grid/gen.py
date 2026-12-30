@@ -14,7 +14,10 @@ W={'rec':'@P[@N] = R { a: @n, l: @V }','recc':'@P[@N] = mkr(@n, @V)','old':'@P[@
  'lnk':'r = &@P[@K]!; r.l = 9','arg':'bump(@P[@K]!, @V)','app':'@P += [R { a: 3, l: @V }]','appc':'@P += [mkr(3, @V)]','whole':'@P = [R { a: 3, l: @V }]'}
 WV={'ins':'@P.insert(@K, R { a: 3, l: @V })','insc':'@P.insert(@K, mkr(3, @V))','rem':'@P.remove(@K)'}
 WS={'n':'@D.n = @V','ncmp':'@D.n += @V','tx':'@D.tx = "{@V}"','txa':'@D.tx += "{@V}"','l':'@D.l[@K] = @V','lcmp':'@D.l[@K] += @V','lapp':'@D.l += [@V]','lins':'@D.l.insert(@K, @V)','lrem':'@D.l.remove(@K)','lwh':'@D.l = [@V]','sub':'@D.r.l = @V','subw':'@D.r = R { a: 3, l: @V }','subc':'@D.r = mkr(3, @V)','lc':'@D.l.clear()','tw':'@D.tu.0 = @V'}
-M={'call':'grow(e, @)','nest':'id(id(grow(e, @)))','name':'by_name(e, @)','inl':'{ e.ds += [d(3)]; @ }','cut':'cut(e, @)','repl':'repl(e, @)','clos':'adds(@)','deep':'deep(e, @)'}
+M={'call':'grow(e, @)','nest':'id(id(grow(e, @)))','name':'by_name(e, @)','inl':'{ e.ds += [d(3)]; @ }','cut':'cut(e, @)','repl':'repl(e, @)','clos':'adds(@)','deep':'deep(e, @)',
+ # movers that change which record an index names, or write the record anew in its place
+ 'front':'front(e, @)','cutf':'cut_front(e, @)','rev':'turned(e, @)','sort':'sorted_down(e, @)','set':'renew(e, @)'}
+LATE=('front','cutf','rev','sort','set')
 HEAD='''struct R { a: integer, l: integer }
 enum Shape { Dot, Box { c: vector<R> } }
 struct D { id: integer, n: integer, tx: text, l: vector<integer>, r: R, tu: (integer, integer), %s }
@@ -29,6 +32,11 @@ fn grow(e: E, i: integer) -> integer { for q in 0..40 { e.ds += [d(q)]; } i }
 fn deep(e: E, i: integer) -> integer { grow(e, i) }
 fn by_name(e: E, i: integer) -> integer { ds = &e.ds; for q in 0..40 { ds += [d(q)]; } i }
 fn cut(e: E, i: integer) -> integer { e.ds.remove(1); i }
+fn front(e: E, i: integer) -> integer { e.ds.insert(0, d(8)); i }
+fn cut_front(e: E, i: integer) -> integer { e.ds.remove(0); i }
+fn turned(e: E, i: integer) -> integer { e.ds.reverse(); i }
+fn sorted_down(e: E, i: integer) -> integer { e.ds.sort_by(fn(x: D) -> integer { 0 - x.id }); i }
+fn renew(e: E, i: integer) -> integer { e.ds[0] = d(8); i }
 fn repl(e: E, i: integer) -> integer { e.ds = [d(5), d(6), d(7)]; i }
 fn main() {
   e = E { ds: [d(5), d(6)], hits: 0 };
@@ -47,6 +55,7 @@ for ho,(dec,lit,suf,keyed) in HO.items():
     if not keyed: ws.update(WV)
     if ho=='ve': ws.update(WS)
     for w,t in ws.items():
+        if (ho,w) in (('en','rem'),('en','whole')) or ho=='gh' and w in('rec','old','recc'): continue  # no form of it compiles
         haskey='@K' in t or '@N' in t; hasval='@V' in t
         for slot in ('k','v','b'):
             if slot in 'kb' and not haskey or slot in 'vb' and not hasval: continue
@@ -63,6 +72,22 @@ for ho,(dec,lit,suf,keyed) in HO.items():
                 put(nm+'.w',ho,'',fill(kx,vx,nx))
                 pre=''
                 usesN='@N' in t
+                if m in LATE:
+                    # The place comes first, so the write reaches the record found before the move.
+                    z=f'z = {mt.replace("@","0")};\n'
+                    st=fill(K,'9',N)
+                    # A record written anew stands where the old one did, so a write to it comes after `renew`.
+                    # An element of the list it held is gone with that list, as is what a capture names, and
+                    # `op=` reads its old value first (E-Asgn, E-Asgn-Compound, P-Cap-View).
+                    gone=ho=='en' or slot=='v' and (w in ('fld','cmp','arg','l','lcmp') or w in ('rec','recc') and not keyed)
+                    if m=='set' and w in ('ncmp','txa'):
+                        at='pick(e, 0).'+('n' if w=='ncmp' else 'tx')
+                        put(nm+'.t',ho,'  was = '+at+';\n  '+z,at+(' = was + 9' if w=='ncmp' else ' = "{was}9"'))
+                    elif m=='set' and not gone: put(nm+'.t',ho,'  '+z,st)
+                    else: put(nm+'.t',ho,'',st+';\n  '+z.rstrip(';\n'))
+                    put(nm+'.b',ho,'  '+z,'y = pick(e, 0).id')
+                    n+=1
+                    continue
                 if slot in 'kb': pre+=f'  k = {nx if usesN else kx};\n'
                 if slot in 'vb': pre+=f'  v = {vx};\n'
                 put(nm+'.t',ho,pre,fill('k' if slot in 'kb' else K,'v' if slot in 'vb' else '9','k' if slot in 'kb' else N))

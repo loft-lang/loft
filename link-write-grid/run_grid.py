@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """A write behind a `-> &T` call beside an operand that moves the list its place lies in (@FR-E-Place).
 
-    python3 run_grid.py LOFT TREE OUT.tsv [--native] [--no-effect] [--only PREFIX] [--jobs N]
+    python3 run_grid.py LOFT TREE OUT.tsv [--native] [--no-effect | --plain] [--only PREFIX] [--list FILE] [--jobs N]
     python3 run_grid.py --compare A.tsv B.tsv
 
-`gen.py` writes 1561 programs, `<holder>-<write>-<slot>-<mover>`: eight holders (a list, hash, index,
+`gen.py` writes 2313 programs, `<holder>-<write>-<slot>-<mover>`: eight holders (a list, hash, index,
 sorted, either member of a linked group, a list in a tuple, a list in an enum), each write to the element
-or the record, the mover in the key (`k`), the value (`v`) or both (`b`), and eight ways to move the outer
-list.  `expected.json.gz` holds for each the output with the path written out (`e.ds[0]!`) and one call
+or the record, the mover in the key (`k`), the value (`v`) or both (`b`), and thirteen ways to move the
+outer list.  `expected.json.gz` holds for each the output with the path written out (`e.ds[0]!`) and one call
 counted, and the output of the program without the write.
+`oracle.py` made those of the movers that change which record an index names, and of the link writes.
 
 A verdict: RIGHT, REFUSED (an error at compile time), RUNS n (right, but the call ran n times), LOST
 (as if nothing was written), DAMAGE (it stopped, or wrote something else).  Only RIGHT and REFUSED are good.
-`--no-effect` takes the counter out of `pick`.  There the `lnk` cells read DAMAGE while they are right: the
-expected answer cannot be written out for them.  So do `ve-tx-v-inl` and `ve-txa-v-inl` in both: a block in a
-format string is text.
+`--no-effect` takes the counter out of `pick`, `--plain` writes the path out in place of the call.  `ve-tx-v-inl` and `ve-txa-v-inl` read DAMAGE while they are
+right: a block in a format string is text.
 
 Every program runs under 8 GB of address space, a 2 GB store and 60 s.
 """
@@ -96,7 +96,8 @@ def main():
     loft, tree, out = args[:3]
     rest = args[3:]
     mode = "--native" if "--native" in rest else "--interpret"
-    effect = "--no-effect" not in rest
+    plain = "--plain" in rest
+    effect = not plain and "--no-effect" not in rest
     only = rest[rest.index("--only") + 1] if "--only" in rest else ""
     jobs = int(rest[rest.index("--jobs") + 1]) if "--jobs" in rest else 4
     want = json.load(gzip.open(os.path.join(HERE, "expected.json.gz")))
@@ -105,13 +106,19 @@ def main():
 
         def cell(name):
             path = os.path.join(work, name + ".w.loft")
-            if not effect:
+            if plain:
+                text = open(path).read().replace("pick(e, 0)", "e.ds[0]!")
+                open(path, "w").write(text)
+            elif not effect:
                 text = open(path).read().replace("-> &D { e.hits += 1; ", "-> &D { ")
                 open(path, "w").write(text)
             expected, _, base = want[name]
             return name, verdict(run(loft, tree, mode, path), expected, base, effect)
 
         names = sorted(n for n in want if n.startswith(only))
+        if "--list" in rest:
+            chosen = set(open(rest[rest.index("--list") + 1]).read().split())
+            names = [n for n in names if n in chosen]
         with ThreadPoolExecutor(jobs) as pool, open(out, "w") as o:
             rows = {}
             for name, v in pool.map(cell, names):

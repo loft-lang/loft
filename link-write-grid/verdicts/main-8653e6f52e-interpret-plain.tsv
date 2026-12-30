@@ -1,0 +1,2313 @@
+en-app-v-call	RIGHT
+en-app-v-clos	DAMAGE stop thread 'main' (1807797) panicked at src/vector.rs:408:5:
+en-app-v-cut	RIGHT
+en-app-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6},{a:4294967283,l:0}]}]
+en-app-v-deep	RIGHT
+en-app-v-front	RIGHT
+en-app-v-inl	RIGHT
+en-app-v-name	RIGHT
+en-app-v-nest	RIGHT
+en-app-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5},{a:12884901937,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][7 7 t [7,7] 
+en-app-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6},{a:8589934605,l:1}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-app-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:1,l:8},{a:2,l:8},{a:4294967298,l:116}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}]
+en-app-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6},{a:4294967298,l:-8589934476}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-appc-v-call	RIGHT
+en-appc-v-clos	DAMAGE stop thread 'main' (1807862) panicked at src/vector.rs:408:5:
+en-appc-v-cut	RIGHT
+en-appc-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6},{a:4294967283,l:0}]}]
+en-appc-v-deep	RIGHT
+en-appc-v-front	RIGHT
+en-appc-v-inl	RIGHT
+en-appc-v-name	RIGHT
+en-appc-v-nest	RIGHT
+en-appc-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 3 Box {c:[{a:1,l:5},{a:2,l:5},{a:12884901937,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][7 7 t [7,7] 
+en-appc-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6},{a:8589934605,l:1}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-appc-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:1,l:8},{a:2,l:8},{a:4294967298,l:116}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}]
+en-appc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6},{a:4294967298,l:-8589934476}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-arg-b-call	DAMAGE stop error: panic: c[grow(e, 0)] is null
+en-arg-b-inl	RIGHT
+en-arg-b-name	DAMAGE stop error: panic: c[by_name(e, 0)] is null
+en-arg-k-call	DAMAGE stop error: panic: c[grow(e, 0)] is null
+en-arg-k-clos	LOST 0
+en-arg-k-cut	RIGHT
+en-arg-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}]
+en-arg-k-deep	DAMAGE stop error: panic: c[deep(e, 0)] is null
+en-arg-k-front	RIGHT
+en-arg-k-inl	RIGHT
+en-arg-k-name	DAMAGE stop error: panic: c[by_name(e, 0)] is null
+en-arg-k-nest	DAMAGE stop error: panic: c[id(id(grow(e, 0)))] is null
+en-arg-k-repl	RIGHT
+en-arg-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-arg-k-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:1,l:9},{a:2,l:8}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}]
+en-arg-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-arg-v-call	RIGHT
+en-arg-v-clos	RIGHT
+en-arg-v-cut	RIGHT
+en-arg-v-cutf	RIGHT
+en-arg-v-deep	RIGHT
+en-arg-v-front	RIGHT
+en-arg-v-inl	RIGHT
+en-arg-v-name	RIGHT
+en-arg-v-nest	RIGHT
+en-arg-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}][7 7 t [7,7] {a:0,l:7} 7 Box {c:[
+en-arg-v-rev	RIGHT
+en-arg-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:1,l:9},{a:2,l:8}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}]
+en-arg-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-cmp-b-call	DAMAGE stop error: panic: c[grow(e, 0)] is null
+en-cmp-b-inl	RIGHT
+en-cmp-b-name	DAMAGE stop error: panic: c[by_name(e, 0)] is null
+en-cmp-k-call	DAMAGE stop error: panic: c[grow(e, 0)] is null
+en-cmp-k-clos	LOST 0
+en-cmp-k-cut	RIGHT
+en-cmp-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:15},{a:2,l:6}]}]
+en-cmp-k-deep	DAMAGE stop error: panic: c[deep(e, 0)] is null
+en-cmp-k-front	RIGHT
+en-cmp-k-inl	RIGHT
+en-cmp-k-name	DAMAGE stop error: panic: c[by_name(e, 0)] is null
+en-cmp-k-nest	DAMAGE stop error: panic: c[id(id(grow(e, 0)))] is null
+en-cmp-k-repl	RIGHT
+en-cmp-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:15},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-cmp-k-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:1,l:17},{a:2,l:8}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}]
+en-cmp-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:15},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-cmp-v-call	RIGHT
+en-cmp-v-clos	RIGHT
+en-cmp-v-cut	RIGHT
+en-cmp-v-cutf	RIGHT
+en-cmp-v-deep	RIGHT
+en-cmp-v-front	RIGHT
+en-cmp-v-inl	RIGHT
+en-cmp-v-name	RIGHT
+en-cmp-v-nest	RIGHT
+en-cmp-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:14},{a:2,l:6}]}][7 7 t [7,7] {a:0,l:7} 7 Box {c:
+en-cmp-v-rev	RIGHT
+en-cmp-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:1,l:14},{a:2,l:8}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}]
+en-cmp-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:14},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-fld-b-call	DAMAGE stop error: panic: c[grow(e, 0)] is null
+en-fld-b-inl	RIGHT
+en-fld-b-name	DAMAGE stop error: panic: c[by_name(e, 0)] is null
+en-fld-k-call	DAMAGE stop error: panic: c[grow(e, 0)] is null
+en-fld-k-clos	LOST 0
+en-fld-k-cut	RIGHT
+en-fld-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}]
+en-fld-k-deep	DAMAGE stop error: panic: c[deep(e, 0)] is null
+en-fld-k-front	RIGHT
+en-fld-k-inl	RIGHT
+en-fld-k-name	DAMAGE stop error: panic: c[by_name(e, 0)] is null
+en-fld-k-nest	DAMAGE stop error: panic: c[id(id(grow(e, 0)))] is null
+en-fld-k-repl	RIGHT
+en-fld-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-fld-k-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:1,l:9},{a:2,l:8}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}]
+en-fld-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-fld-v-call	RIGHT
+en-fld-v-clos	RIGHT
+en-fld-v-cut	RIGHT
+en-fld-v-cutf	RIGHT
+en-fld-v-deep	RIGHT
+en-fld-v-front	RIGHT
+en-fld-v-inl	RIGHT
+en-fld-v-name	RIGHT
+en-fld-v-nest	RIGHT
+en-fld-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}][7 7 t [7,7] {a:0,l:7} 7 Box {c:[
+en-fld-v-rev	RIGHT
+en-fld-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:1,l:9},{a:2,l:8}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}]
+en-fld-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-ins-b-call	DAMAGE other 0 82 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][0 0 t [0,0] {a:0,l:0} 0 Box {c:
+en-ins-b-inl	DAMAGE other 0 4 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:3,l:3},{a:85899345918,l:-8589934592}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][3 3 t [3,3] 
+en-ins-b-name	DAMAGE other 0 82 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][0 0 t [0,0] {a:0,l:0} 0 Box {c:
+en-ins-k-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][0 0 t [0,0] {a:0,l:0} 0 Box {c:
+en-ins-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][3 3 t [3,3] {a:0,l:3} 3 Box {c:[{a:1,l:3},{a:2,l:3}
+en-ins-k-cut	RIGHT
+en-ins-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:3,l:9},{a:1,l:6},{a:2,l:6}]}]
+en-ins-k-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][0 0 t [0,0] {a:0,l:0} 0 Box {c:
+en-ins-k-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:1,l:8},{a:2,l:8}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}
+en-ins-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][3 3 t [3,3] {a:0,l:3} 3 Box {c:[{a:1,l:3},{a:2,l:3}
+en-ins-k-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][0 0 t [0,0] {a:0,l:0} 0 Box {c:
+en-ins-k-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][0 0 t [0,0] {a:0,l:0} 0 Box {c:
+en-ins-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][7 7 t [7,7] {a:0,l:7} 7 Box {c:[{a:1,l:7},{a:2,l:7}
+en-ins-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:3,l:9},{a:1,l:6},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-ins-k-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:3,l:9},{a:1,l:8},{a:2,l:8}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}]
+en-ins-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:3,l:9},{a:1,l:6},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-ins-v-call	RIGHT
+en-ins-v-clos	RIGHT
+en-ins-v-cut	RIGHT
+en-ins-v-cutf	RIGHT
+en-ins-v-deep	RIGHT
+en-ins-v-front	RIGHT
+en-ins-v-inl	RIGHT
+en-ins-v-name	RIGHT
+en-ins-v-nest	RIGHT
+en-ins-v-repl	DAMAGE other 0 3 [3 9 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][7 7 t [7,7] {a:0,l:7} 7 Box {c:[
+en-ins-v-rev	RIGHT
+en-ins-v-set	RIGHT
+en-ins-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:0,l:0},{a:1,l:5},{a:2,l:5}]}]
+en-insc-b-call	DAMAGE other 0 82 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][0 0 t [0,0] {a:0,l:0} 0 Box {c:
+en-insc-b-inl	DAMAGE other 0 4 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:3,l:3},{a:85899345918,l:-8589934592}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][3 3 t [3,3] 
+en-insc-b-name	DAMAGE other 0 82 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][0 0 t [0,0] {a:0,l:0} 0 Box {c:
+en-insc-k-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][0 0 t [0,0] {a:0,l:0} 0 Box {c:
+en-insc-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][3 3 t [3,3] {a:0,l:3} 3 Box {c:[{a:1,l:3},{a:2,l:3}
+en-insc-k-cut	RIGHT
+en-insc-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:3,l:9},{a:1,l:6},{a:2,l:6}]}]
+en-insc-k-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][0 0 t [0,0] {a:0,l:0} 0 Box {c:
+en-insc-k-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:1,l:8},{a:2,l:8}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}
+en-insc-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][3 3 t [3,3] {a:0,l:3} 3 Box {c:[{a:1,l:3},{a:2,l:3}
+en-insc-k-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][0 0 t [0,0] {a:0,l:0} 0 Box {c:
+en-insc-k-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][0 0 t [0,0] {a:0,l:0} 0 Box {c:
+en-insc-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][7 7 t [7,7] {a:0,l:7} 7 Box {c:[{a:1,l:7},{a:2,l:7}
+en-insc-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:3,l:9},{a:1,l:6},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-insc-k-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:3,l:9},{a:1,l:8},{a:2,l:8}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}]
+en-insc-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:3,l:9},{a:1,l:6},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-insc-v-call	RIGHT
+en-insc-v-clos	RIGHT
+en-insc-v-cut	RIGHT
+en-insc-v-cutf	RIGHT
+en-insc-v-deep	RIGHT
+en-insc-v-front	RIGHT
+en-insc-v-inl	RIGHT
+en-insc-v-name	RIGHT
+en-insc-v-nest	RIGHT
+en-insc-v-repl	DAMAGE other 0 3 [3 9 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][7 7 t [7,7] {a:0,l:7} 7 Box {c:[
+en-insc-v-rev	RIGHT
+en-insc-v-set	RIGHT
+en-insc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:0,l:0},{a:1,l:5},{a:2,l:5}]}]
+en-lnk-k-call	DAMAGE stop error: panic: c[grow(e, 0)] is null
+en-lnk-k-clos	RIGHT
+en-lnk-k-cut	RIGHT
+en-lnk-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}]
+en-lnk-k-deep	DAMAGE stop error: panic: c[deep(e, 0)] is null
+en-lnk-k-front	RIGHT
+en-lnk-k-inl	RIGHT
+en-lnk-k-name	DAMAGE stop error: panic: c[by_name(e, 0)] is null
+en-lnk-k-nest	DAMAGE stop error: panic: c[id(id(grow(e, 0)))] is null
+en-lnk-k-repl	RIGHT
+en-lnk-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-lnk-k-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:1,l:9},{a:2,l:8}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}]
+en-lnk-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-null-k-call	LOST 0
+en-null-k-clos	LOST 0
+en-null-k-cut	RIGHT
+en-null-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:0,l:0},{a:2,l:6}]}]
+en-null-k-deep	LOST 0
+en-null-k-front	RIGHT
+en-null-k-inl	RIGHT
+en-null-k-name	LOST 0
+en-null-k-nest	LOST 0
+en-null-k-repl	RIGHT
+en-null-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:0,l:0},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-null-k-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:0,l:0},{a:2,l:8}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}]
+en-null-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:0,l:0},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-old-b-call	LOST 0
+en-old-b-inl	LOST 0
+en-old-b-name	LOST 0
+en-old-k-call	LOST 0
+en-old-k-clos	RIGHT
+en-old-k-cut	RIGHT
+en-old-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}]
+en-old-k-deep	LOST 0
+en-old-k-front	RIGHT
+en-old-k-inl	RIGHT
+en-old-k-name	LOST 0
+en-old-k-nest	LOST 0
+en-old-k-repl	RIGHT
+en-old-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-old-k-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:1,l:9},{a:2,l:8}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}]
+en-old-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-old-v-call	RIGHT
+en-old-v-clos	RIGHT
+en-old-v-cut	RIGHT
+en-old-v-cutf	RIGHT
+en-old-v-deep	RIGHT
+en-old-v-front	RIGHT
+en-old-v-inl	RIGHT
+en-old-v-name	RIGHT
+en-old-v-nest	RIGHT
+en-old-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}][7 7 t [7,7] {a:0,l:7} 7 Box {c:[
+en-old-v-rev	RIGHT
+en-old-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:1,l:9},{a:2,l:8}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}]
+en-old-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-rec-b-call	LOST 0
+en-rec-b-inl	LOST 0
+en-rec-b-name	LOST 0
+en-rec-k-call	LOST 0
+en-rec-k-clos	RIGHT
+en-rec-k-cut	RIGHT
+en-rec-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:3,l:9},{a:2,l:6}]}]
+en-rec-k-deep	LOST 0
+en-rec-k-front	RIGHT
+en-rec-k-inl	RIGHT
+en-rec-k-name	LOST 0
+en-rec-k-nest	LOST 0
+en-rec-k-repl	RIGHT
+en-rec-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:3,l:9},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-rec-k-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:3,l:9},{a:2,l:8}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}]
+en-rec-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:3,l:9},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-rec-v-call	RIGHT
+en-rec-v-clos	RIGHT
+en-rec-v-cut	RIGHT
+en-rec-v-cutf	RIGHT
+en-rec-v-deep	RIGHT
+en-rec-v-front	RIGHT
+en-rec-v-inl	RIGHT
+en-rec-v-name	RIGHT
+en-rec-v-nest	RIGHT
+en-rec-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}][7 7 t [7,7] {a:0,l:7} 7 Box {c:[
+en-rec-v-rev	RIGHT
+en-rec-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:1,l:9},{a:2,l:8}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}]
+en-rec-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:9},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:3,l:5},{a:2,l:5}]}]
+en-recc-b-call	LOST 0
+en-recc-b-inl	LOST 0
+en-recc-b-name	LOST 0
+en-recc-k-call	LOST 0
+en-recc-k-clos	RIGHT
+en-recc-k-cut	RIGHT
+en-recc-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:3,l:9},{a:2,l:6}]}]
+en-recc-k-deep	LOST 0
+en-recc-k-front	RIGHT
+en-recc-k-inl	RIGHT
+en-recc-k-name	LOST 0
+en-recc-k-nest	LOST 0
+en-recc-k-repl	RIGHT
+en-recc-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:3,l:9},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-recc-k-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:3,l:9},{a:2,l:8}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}]
+en-recc-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:3,l:9},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-recc-v-call	LOST 0
+en-recc-v-clos	RIGHT
+en-recc-v-cut	RIGHT
+en-recc-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:3,l:9},{a:2,l:6}]}]
+en-recc-v-deep	LOST 0
+en-recc-v-front	RIGHT
+en-recc-v-inl	RIGHT
+en-recc-v-name	LOST 0
+en-recc-v-nest	LOST 0
+en-recc-v-repl	RIGHT
+en-recc-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:3,l:9},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+en-recc-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 Box {c:[{a:3,l:9},{a:2,l:8}]}][6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:1,l:6},{a:2,l:6}]}]
+en-recc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 Box {c:[{a:3,l:9},{a:2,l:6}]}][5 5 t [5,5] {a:0,l:5} 5 Box {c:[{a:1,l:5},{a:2,l:5}]}]
+gh-app-v-call	LOST 0
+gh-app-v-clos	LOST 0
+gh-app-v-cut	LOST 0
+gh-app-v-cutf	RIGHT
+gh-app-v-deep	LOST 0
+gh-app-v-front	LOST 0
+gh-app-v-inl	LOST 0
+gh-app-v-name	RIGHT
+gh-app-v-nest	LOST 0
+gh-app-v-repl	LOST 0
+gh-app-v-rev	RIGHT
+gh-app-v-set	RIGHT
+gh-app-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}] [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l
+gh-appc-v-call	LOST 0
+gh-appc-v-clos	LOST 0
+gh-appc-v-cut	LOST 0
+gh-appc-v-cutf	RIGHT
+gh-appc-v-deep	LOST 0
+gh-appc-v-front	LOST 0
+gh-appc-v-inl	LOST 0
+gh-appc-v-name	RIGHT
+gh-appc-v-nest	LOST 0
+gh-appc-v-repl	LOST 0
+gh-appc-v-rev	RIGHT
+gh-appc-v-set	RIGHT
+gh-appc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}] [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l
+gh-arg-b-call	RIGHT
+gh-arg-b-inl	RIGHT
+gh-arg-b-name	RIGHT
+gh-arg-k-call	RIGHT
+gh-arg-k-clos	RIGHT
+gh-arg-k-cut	RIGHT
+gh-arg-k-cutf	DAMAGE stop thread 'main' (2042139) panicked at src/store.rs:4899:9:
+gh-arg-k-deep	RIGHT
+gh-arg-k-front	RIGHT
+gh-arg-k-inl	RIGHT
+gh-arg-k-name	RIGHT
+gh-arg-k-nest	RIGHT
+gh-arg-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][7 7 
+gh-arg-k-rev	RIGHT
+gh-arg-k-set	RIGHT
+gh-arg-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gh-arg-v-call	RIGHT
+gh-arg-v-clos	RIGHT
+gh-arg-v-cut	RIGHT
+gh-arg-v-cutf	RIGHT
+gh-arg-v-deep	RIGHT
+gh-arg-v-front	RIGHT
+gh-arg-v-inl	RIGHT
+gh-arg-v-name	RIGHT
+gh-arg-v-nest	RIGHT
+gh-arg-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][7 7 
+gh-arg-v-rev	RIGHT
+gh-arg-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:9},{a:2,l:8}] [{a:1,l:9},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]]
+gh-arg-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gh-cmp-b-call	RIGHT
+gh-cmp-b-inl	RIGHT
+gh-cmp-b-name	RIGHT
+gh-cmp-k-call	RIGHT
+gh-cmp-k-clos	RIGHT
+gh-cmp-k-cut	RIGHT
+gh-cmp-k-cutf	DAMAGE stop thread 'main' (2042300) panicked at src/store.rs:4899:9:
+gh-cmp-k-deep	RIGHT
+gh-cmp-k-front	RIGHT
+gh-cmp-k-inl	RIGHT
+gh-cmp-k-name	RIGHT
+gh-cmp-k-nest	RIGHT
+gh-cmp-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:15},{a:2,l:6}] [{a:1,l:15},{a:2,l:6}]][7 
+gh-cmp-k-rev	RIGHT
+gh-cmp-k-set	RIGHT
+gh-cmp-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:15},{a:2,l:6}] [{a:1,l:15},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gh-cmp-v-call	RIGHT
+gh-cmp-v-clos	RIGHT
+gh-cmp-v-cut	LOST 0
+gh-cmp-v-cutf	RIGHT
+gh-cmp-v-deep	RIGHT
+gh-cmp-v-front	RIGHT
+gh-cmp-v-inl	RIGHT
+gh-cmp-v-name	RIGHT
+gh-cmp-v-nest	RIGHT
+gh-cmp-v-repl	LOST 0
+gh-cmp-v-rev	RIGHT
+gh-cmp-v-set	RIGHT
+gh-cmp-v-sort	LOST 0
+gh-fld-b-call	RIGHT
+gh-fld-b-inl	RIGHT
+gh-fld-b-name	RIGHT
+gh-fld-k-call	RIGHT
+gh-fld-k-clos	RIGHT
+gh-fld-k-cut	RIGHT
+gh-fld-k-cutf	DAMAGE stop thread 'main' (2042468) panicked at src/store.rs:4899:9:
+gh-fld-k-deep	RIGHT
+gh-fld-k-front	RIGHT
+gh-fld-k-inl	RIGHT
+gh-fld-k-name	RIGHT
+gh-fld-k-nest	RIGHT
+gh-fld-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][7 7 
+gh-fld-k-rev	RIGHT
+gh-fld-k-set	RIGHT
+gh-fld-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gh-fld-v-call	RIGHT
+gh-fld-v-clos	RIGHT
+gh-fld-v-cut	RIGHT
+gh-fld-v-cutf	RIGHT
+gh-fld-v-deep	RIGHT
+gh-fld-v-front	RIGHT
+gh-fld-v-inl	RIGHT
+gh-fld-v-name	RIGHT
+gh-fld-v-nest	RIGHT
+gh-fld-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][7 7 
+gh-fld-v-rev	RIGHT
+gh-fld-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:9},{a:2,l:8}] [{a:1,l:9},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]]
+gh-fld-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gh-lnk-k-call	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gh-lnk-k-clos	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gh-lnk-k-cut	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gh-lnk-k-cutf	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gh-lnk-k-deep	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gh-lnk-k-front	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gh-lnk-k-inl	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gh-lnk-k-name	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gh-lnk-k-nest	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gh-lnk-k-repl	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gh-lnk-k-rev	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gh-lnk-k-set	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gh-lnk-k-sort	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gh-null-k-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:2,l:5}] [{a:0,l:-12884901883},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][0 
+gh-null-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:2,l:5}] [{a:0,l:-12884901883},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][3 3
+gh-null-k-cut	DAMAGE other 0 1 [5 5 t [5,5] {a:0,l:5} 5 [{a:2,l:5}] [{a:77,l:-12884901883},{a:2,l:5}]]
+gh-null-k-cutf	DAMAGE stop thread 'main' (2042756) panicked at src/store.rs:4899:9:
+gh-null-k-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:2,l:5}] [{a:0,l:-12884901883},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][0 
+gh-null-k-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8}] [{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 [{a:2,l:5}] [{a:0,l:-12884901883},{a:2,l:5}]][6 6
+gh-null-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:2,l:5}] [{a:0,l:-12884901883},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][3 3
+gh-null-k-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:2,l:5}] [{a:0,l:-12884901883},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][0 
+gh-null-k-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:2,l:5}] [{a:0,l:-12884901883},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][0 
+gh-null-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:2,l:6}] [{a:0,l:-12884901882},{a:2,l:6}]][7 7
+gh-null-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:2,l:5}] [{a:0,l:-12884901883},{a:2,l:5}]]
+gh-null-k-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:2,l:8}] [{a:0,l:-12884901880},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]]
+gh-null-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:2,l:6}] [{a:0,l:-12884901882},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gh-whole-v-call	LOST 0
+gh-whole-v-clos	LOST 0
+gh-whole-v-cut	LOST 0
+gh-whole-v-cutf	RIGHT
+gh-whole-v-deep	LOST 0
+gh-whole-v-front	LOST 0
+gh-whole-v-inl	LOST 0
+gh-whole-v-name	RIGHT
+gh-whole-v-nest	LOST 0
+gh-whole-v-repl	LOST 0
+gh-whole-v-rev	RIGHT
+gh-whole-v-set	RIGHT
+gh-whole-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9}] [{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-app-v-call	LOST 0
+gv-app-v-clos	LOST 0
+gv-app-v-cut	LOST 0
+gv-app-v-cutf	RIGHT
+gv-app-v-deep	LOST 0
+gv-app-v-front	LOST 0
+gv-app-v-inl	LOST 0
+gv-app-v-name	RIGHT
+gv-app-v-nest	LOST 0
+gv-app-v-repl	LOST 0
+gv-app-v-rev	RIGHT
+gv-app-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8},{a:3,l:9}] [{a:1,l:8},{a:1,l:8},{a:2,l:8},{a:2,l:8},{a:3,l:9}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6
+gv-app-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}] [{a:1,l:6},{a:1,l:6},{a:2,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5
+gv-appc-v-call	LOST 0
+gv-appc-v-clos	LOST 0
+gv-appc-v-cut	LOST 0
+gv-appc-v-cutf	RIGHT
+gv-appc-v-deep	LOST 0
+gv-appc-v-front	LOST 0
+gv-appc-v-inl	LOST 0
+gv-appc-v-name	RIGHT
+gv-appc-v-nest	LOST 0
+gv-appc-v-repl	LOST 0
+gv-appc-v-rev	RIGHT
+gv-appc-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8},{a:3,l:9}] [{a:1,l:8},{a:1,l:8},{a:2,l:8},{a:2,l:8},{a:3,l:9}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6
+gv-appc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}] [{a:1,l:6},{a:1,l:6},{a:2,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5
+gv-arg-b-call	RIGHT
+gv-arg-b-inl	RIGHT
+gv-arg-b-name	RIGHT
+gv-arg-k-call	RIGHT
+gv-arg-k-clos	RIGHT
+gv-arg-k-cut	RIGHT
+gv-arg-k-cutf	DAMAGE stop error: panic: e.ds[0]!.c[cut_front(e, 0)] is null
+gv-arg-k-deep	RIGHT
+gv-arg-k-front	RIGHT
+gv-arg-k-inl	RIGHT
+gv-arg-k-name	RIGHT
+gv-arg-k-nest	RIGHT
+gv-arg-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][7 7 
+gv-arg-k-rev	RIGHT
+gv-arg-k-set	RIGHT
+gv-arg-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-arg-v-call	RIGHT
+gv-arg-v-clos	RIGHT
+gv-arg-v-cut	RIGHT
+gv-arg-v-cutf	RIGHT
+gv-arg-v-deep	RIGHT
+gv-arg-v-front	RIGHT
+gv-arg-v-inl	RIGHT
+gv-arg-v-name	RIGHT
+gv-arg-v-nest	RIGHT
+gv-arg-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][7 7 
+gv-arg-v-rev	RIGHT
+gv-arg-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:9},{a:2,l:8}] [{a:1,l:9},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]]
+gv-arg-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-cmp-b-call	RIGHT
+gv-cmp-b-inl	RIGHT
+gv-cmp-b-name	RIGHT
+gv-cmp-k-call	RIGHT
+gv-cmp-k-clos	RIGHT
+gv-cmp-k-cut	RIGHT
+gv-cmp-k-cutf	DAMAGE stop error: panic: e.ds[0]!.c[cut_front(e, 0)] is null
+gv-cmp-k-deep	RIGHT
+gv-cmp-k-front	RIGHT
+gv-cmp-k-inl	RIGHT
+gv-cmp-k-name	RIGHT
+gv-cmp-k-nest	RIGHT
+gv-cmp-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:15},{a:2,l:6}] [{a:1,l:15},{a:2,l:6}]][7 
+gv-cmp-k-rev	RIGHT
+gv-cmp-k-set	RIGHT
+gv-cmp-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:15},{a:2,l:6}] [{a:1,l:15},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-cmp-v-call	RIGHT
+gv-cmp-v-clos	RIGHT
+gv-cmp-v-cut	LOST 0
+gv-cmp-v-cutf	RIGHT
+gv-cmp-v-deep	RIGHT
+gv-cmp-v-front	RIGHT
+gv-cmp-v-inl	RIGHT
+gv-cmp-v-name	RIGHT
+gv-cmp-v-nest	RIGHT
+gv-cmp-v-repl	LOST 0
+gv-cmp-v-rev	RIGHT
+gv-cmp-v-set	RIGHT
+gv-cmp-v-sort	LOST 0
+gv-fld-b-call	RIGHT
+gv-fld-b-inl	RIGHT
+gv-fld-b-name	RIGHT
+gv-fld-k-call	RIGHT
+gv-fld-k-clos	RIGHT
+gv-fld-k-cut	RIGHT
+gv-fld-k-cutf	DAMAGE stop error: panic: e.ds[0]!.c[cut_front(e, 0)] is null
+gv-fld-k-deep	RIGHT
+gv-fld-k-front	RIGHT
+gv-fld-k-inl	RIGHT
+gv-fld-k-name	RIGHT
+gv-fld-k-nest	RIGHT
+gv-fld-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][7 7 
+gv-fld-k-rev	RIGHT
+gv-fld-k-set	RIGHT
+gv-fld-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-fld-v-call	RIGHT
+gv-fld-v-clos	RIGHT
+gv-fld-v-cut	RIGHT
+gv-fld-v-cutf	RIGHT
+gv-fld-v-deep	RIGHT
+gv-fld-v-front	RIGHT
+gv-fld-v-inl	RIGHT
+gv-fld-v-name	RIGHT
+gv-fld-v-nest	RIGHT
+gv-fld-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][7 7 
+gv-fld-v-rev	RIGHT
+gv-fld-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:9},{a:2,l:8}] [{a:1,l:9},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]]
+gv-fld-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-ins-b-call	DAMAGE other 0 82 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-ins-b-inl	DAMAGE other 0 4 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l
+gv-ins-b-name	DAMAGE other 0 82 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-ins-k-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-ins-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l
+gv-ins-k-cut	DAMAGE other 0 1 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-ins-k-cutf	RIGHT
+gv-ins-k-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-ins-k-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8}] [{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l
+gv-ins-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l
+gv-ins-k-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-ins-k-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-ins-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l
+gv-ins-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l
+gv-ins-k-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:3,l:9},{a:1,l:8},{a:2,l:8}] [{a:1,l:8},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l
+gv-ins-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l
+gv-ins-v-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-ins-v-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l
+gv-ins-v-cut	DAMAGE other 0 1 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-ins-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]]
+gv-ins-v-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-ins-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:3,l:9},{a:1,l:8},{a:2,l:8}] [{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l
+gv-ins-v-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l
+gv-ins-v-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-ins-v-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-ins-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l
+gv-ins-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l
+gv-ins-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:3,l:9},{a:1,l:8},{a:2,l:8}] [{a:1,l:8},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l
+gv-ins-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l
+gv-insc-b-call	DAMAGE other 0 82 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-insc-b-inl	DAMAGE other 0 4 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l
+gv-insc-b-name	DAMAGE other 0 82 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-insc-k-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-insc-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l
+gv-insc-k-cut	DAMAGE other 0 1 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-insc-k-cutf	RIGHT
+gv-insc-k-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-insc-k-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8}] [{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l
+gv-insc-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l
+gv-insc-k-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-insc-k-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-insc-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l
+gv-insc-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l
+gv-insc-k-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:3,l:9},{a:1,l:8},{a:2,l:8}] [{a:1,l:8},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l
+gv-insc-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l
+gv-insc-v-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-insc-v-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l
+gv-insc-v-cut	DAMAGE other 0 1 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-insc-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]]
+gv-insc-v-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-insc-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:3,l:9},{a:1,l:8},{a:2,l:8}] [{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l
+gv-insc-v-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l
+gv-insc-v-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-insc-v-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,
+gv-insc-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:3,l:9},{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l
+gv-insc-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l
+gv-insc-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:3,l:9},{a:1,l:8},{a:2,l:8}] [{a:1,l:8},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l
+gv-insc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l
+gv-lnk-k-call	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gv-lnk-k-clos	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gv-lnk-k-cut	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gv-lnk-k-cutf	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gv-lnk-k-deep	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gv-lnk-k-front	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gv-lnk-k-inl	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gv-lnk-k-name	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gv-lnk-k-nest	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gv-lnk-k-repl	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gv-lnk-k-rev	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gv-lnk-k-set	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gv-lnk-k-sort	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+gv-null-k-call	RIGHT
+gv-null-k-clos	RIGHT
+gv-null-k-cut	RIGHT
+gv-null-k-cutf	RIGHT
+gv-null-k-deep	RIGHT
+gv-null-k-front	RIGHT
+gv-null-k-inl	RIGHT
+gv-null-k-name	RIGHT
+gv-null-k-nest	RIGHT
+gv-null-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:0,l:0},{a:2,l:6}] [{a:0,l:0},{a:2,l:6}]][7 7 
+gv-null-k-rev	RIGHT
+gv-null-k-set	RIGHT
+gv-null-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:0,l:0},{a:2,l:6}] [{a:0,l:0},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-old-b-call	RIGHT
+gv-old-b-inl	RIGHT
+gv-old-b-name	RIGHT
+gv-old-k-call	RIGHT
+gv-old-k-clos	RIGHT
+gv-old-k-cut	RIGHT
+gv-old-k-cutf	RIGHT
+gv-old-k-deep	RIGHT
+gv-old-k-front	RIGHT
+gv-old-k-inl	RIGHT
+gv-old-k-name	RIGHT
+gv-old-k-nest	RIGHT
+gv-old-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][7 7 
+gv-old-k-rev	RIGHT
+gv-old-k-set	RIGHT
+gv-old-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-old-v-call	RIGHT
+gv-old-v-clos	RIGHT
+gv-old-v-cut	RIGHT
+gv-old-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]]
+gv-old-v-deep	RIGHT
+gv-old-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:9},{a:2,l:8}] [{a:1,l:9},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 
+gv-old-v-inl	RIGHT
+gv-old-v-name	RIGHT
+gv-old-v-nest	RIGHT
+gv-old-v-repl	RIGHT
+gv-old-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-old-v-set	RIGHT
+gv-old-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}] [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-rec-b-call	RIGHT
+gv-rec-b-inl	RIGHT
+gv-rec-b-name	RIGHT
+gv-rec-k-call	RIGHT
+gv-rec-k-clos	RIGHT
+gv-rec-k-cut	RIGHT
+gv-rec-k-cutf	RIGHT
+gv-rec-k-deep	RIGHT
+gv-rec-k-front	RIGHT
+gv-rec-k-inl	RIGHT
+gv-rec-k-name	RIGHT
+gv-rec-k-nest	RIGHT
+gv-rec-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}] [{a:2,l:6},{a:3,l:9}]][7 7 
+gv-rec-k-rev	RIGHT
+gv-rec-k-set	RIGHT
+gv-rec-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}] [{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-rec-v-call	RIGHT
+gv-rec-v-clos	RIGHT
+gv-rec-v-cut	RIGHT
+gv-rec-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}] [{a:2,l:6},{a:3,l:9}]]
+gv-rec-v-deep	RIGHT
+gv-rec-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:3,l:9},{a:2,l:8}] [{a:2,l:8},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 
+gv-rec-v-inl	RIGHT
+gv-rec-v-name	RIGHT
+gv-rec-v-nest	RIGHT
+gv-rec-v-repl	RIGHT
+gv-rec-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}] [{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-rec-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:3,l:9},{a:2,l:8}] [{a:2,l:8},{a:3,l:9}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]]
+gv-rec-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}] [{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-recc-b-call	RIGHT
+gv-recc-b-inl	RIGHT
+gv-recc-b-name	RIGHT
+gv-recc-k-call	RIGHT
+gv-recc-k-clos	RIGHT
+gv-recc-k-cut	RIGHT
+gv-recc-k-cutf	RIGHT
+gv-recc-k-deep	RIGHT
+gv-recc-k-front	RIGHT
+gv-recc-k-inl	RIGHT
+gv-recc-k-name	RIGHT
+gv-recc-k-nest	RIGHT
+gv-recc-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}] [{a:2,l:6},{a:3,l:9}]][7 7 
+gv-recc-k-rev	RIGHT
+gv-recc-k-set	RIGHT
+gv-recc-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}] [{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-recc-v-call	RIGHT
+gv-recc-v-clos	RIGHT
+gv-recc-v-cut	RIGHT
+gv-recc-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}] [{a:2,l:6},{a:3,l:9}]]
+gv-recc-v-deep	RIGHT
+gv-recc-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:3,l:9},{a:2,l:8}] [{a:2,l:8},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 
+gv-recc-v-inl	RIGHT
+gv-recc-v-name	RIGHT
+gv-recc-v-nest	RIGHT
+gv-recc-v-repl	RIGHT
+gv-recc-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}] [{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-recc-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:3,l:9},{a:2,l:8}] [{a:2,l:8},{a:3,l:9}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]]
+gv-recc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}] [{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-rem-k-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:2,l:5}] [{a:0,l:-12884901883},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][0 
+gv-rem-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:2,l:5}] [{a:0,l:-12884901883},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][3 3
+gv-rem-k-cut	DAMAGE other 0 1 [5 5 t [5,5] {a:0,l:5} 5 [{a:2,l:5}] [{a:2,l:5},{a:77,l:-12884901883}]]
+gv-rem-k-cutf	RIGHT
+gv-rem-k-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:2,l:5}] [{a:0,l:-12884901883},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][0 
+gv-rem-k-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8}] [{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 [{a:2,l:5}] [{a:0,l:-12884901883},{a:2,l:5}]][6 6
+gv-rem-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:2,l:5}] [{a:0,l:-12884901883},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][3 3
+gv-rem-k-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:2,l:5}] [{a:0,l:-12884901883},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][0 
+gv-rem-k-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:2,l:5}] [{a:0,l:-12884901883},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][0 
+gv-rem-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:2,l:6}] [{a:0,l:-12884901882},{a:2,l:6}]][7 7
+gv-rem-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:2,l:5}] [{a:0,l:-12884901883},{a:2,l:5}]]
+gv-rem-k-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:2,l:8}] [{a:0,l:-12884901880},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}] [{a:1,l:6},{a:2,l:6}]]
+gv-rem-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:2,l:6}] [{a:0,l:-12884901882},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+gv-whole-v-call	LOST 0
+gv-whole-v-clos	LOST 0
+gv-whole-v-cut	LOST 0
+gv-whole-v-cutf	RIGHT
+gv-whole-v-deep	LOST 0
+gv-whole-v-front	LOST 0
+gv-whole-v-inl	LOST 0
+gv-whole-v-name	RIGHT
+gv-whole-v-nest	LOST 0
+gv-whole-v-repl	LOST 0
+gv-whole-v-rev	RIGHT
+gv-whole-v-set	RIGHT
+gv-whole-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9}] [{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}] [{a:1,l:5},{a:2,l:5}]]
+ha-app-v-call	LOST 0
+ha-app-v-clos	LOST 0
+ha-app-v-cut	LOST 0
+ha-app-v-cutf	RIGHT
+ha-app-v-deep	LOST 0
+ha-app-v-front	LOST 0
+ha-app-v-inl	LOST 0
+ha-app-v-name	RIGHT
+ha-app-v-nest	LOST 0
+ha-app-v-repl	LOST 0
+ha-app-v-rev	RIGHT
+ha-app-v-set	RIGHT
+ha-app-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ha-appc-v-call	LOST 0
+ha-appc-v-clos	LOST 0
+ha-appc-v-cut	LOST 0
+ha-appc-v-cutf	RIGHT
+ha-appc-v-deep	LOST 0
+ha-appc-v-front	LOST 0
+ha-appc-v-inl	LOST 0
+ha-appc-v-name	RIGHT
+ha-appc-v-nest	LOST 0
+ha-appc-v-repl	LOST 0
+ha-appc-v-rev	RIGHT
+ha-appc-v-set	RIGHT
+ha-appc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ha-arg-b-call	RIGHT
+ha-arg-b-inl	RIGHT
+ha-arg-b-name	RIGHT
+ha-arg-k-call	RIGHT
+ha-arg-k-clos	RIGHT
+ha-arg-k-cut	RIGHT
+ha-arg-k-cutf	DAMAGE stop error: panic: e.ds[0]!.c[cut_front(e, 1)] is null
+ha-arg-k-deep	RIGHT
+ha-arg-k-front	RIGHT
+ha-arg-k-inl	RIGHT
+ha-arg-k-name	RIGHT
+ha-arg-k-nest	RIGHT
+ha-arg-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ha-arg-k-rev	RIGHT
+ha-arg-k-set	RIGHT
+ha-arg-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ha-arg-v-call	RIGHT
+ha-arg-v-clos	RIGHT
+ha-arg-v-cut	RIGHT
+ha-arg-v-cutf	RIGHT
+ha-arg-v-deep	RIGHT
+ha-arg-v-front	RIGHT
+ha-arg-v-inl	RIGHT
+ha-arg-v-name	RIGHT
+ha-arg-v-nest	RIGHT
+ha-arg-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:9,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ha-arg-v-rev	RIGHT
+ha-arg-v-set	DAMAGE other 0 2 [8 8 t [8,9] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ha-arg-v-sort	DAMAGE other 0 2 [6 6 t [6,9] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ha-cmp-b-call	RIGHT
+ha-cmp-b-inl	RIGHT
+ha-cmp-b-name	RIGHT
+ha-cmp-k-call	RIGHT
+ha-cmp-k-clos	RIGHT
+ha-cmp-k-cut	RIGHT
+ha-cmp-k-cutf	DAMAGE stop error: panic: e.ds[0]!.c[cut_front(e, 1)] is null
+ha-cmp-k-deep	RIGHT
+ha-cmp-k-front	RIGHT
+ha-cmp-k-inl	RIGHT
+ha-cmp-k-name	RIGHT
+ha-cmp-k-nest	RIGHT
+ha-cmp-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:15},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ha-cmp-k-rev	RIGHT
+ha-cmp-k-set	RIGHT
+ha-cmp-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:15},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ha-cmp-v-call	RIGHT
+ha-cmp-v-clos	RIGHT
+ha-cmp-v-cut	LOST 0
+ha-cmp-v-cutf	RIGHT
+ha-cmp-v-deep	RIGHT
+ha-cmp-v-front	RIGHT
+ha-cmp-v-inl	RIGHT
+ha-cmp-v-name	RIGHT
+ha-cmp-v-nest	RIGHT
+ha-cmp-v-repl	LOST 0
+ha-cmp-v-rev	RIGHT
+ha-cmp-v-set	RIGHT
+ha-cmp-v-sort	LOST 0
+ha-fld-b-call	RIGHT
+ha-fld-b-inl	RIGHT
+ha-fld-b-name	RIGHT
+ha-fld-k-call	RIGHT
+ha-fld-k-clos	RIGHT
+ha-fld-k-cut	RIGHT
+ha-fld-k-cutf	DAMAGE stop error: panic: e.ds[0]!.c[cut_front(e, 1)] is null
+ha-fld-k-deep	RIGHT
+ha-fld-k-front	RIGHT
+ha-fld-k-inl	RIGHT
+ha-fld-k-name	RIGHT
+ha-fld-k-nest	RIGHT
+ha-fld-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ha-fld-k-rev	RIGHT
+ha-fld-k-set	RIGHT
+ha-fld-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ha-fld-v-call	RIGHT
+ha-fld-v-clos	RIGHT
+ha-fld-v-cut	RIGHT
+ha-fld-v-cutf	RIGHT
+ha-fld-v-deep	RIGHT
+ha-fld-v-front	RIGHT
+ha-fld-v-inl	RIGHT
+ha-fld-v-name	RIGHT
+ha-fld-v-nest	RIGHT
+ha-fld-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:9,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ha-fld-v-rev	RIGHT
+ha-fld-v-set	RIGHT
+ha-fld-v-sort	DAMAGE other 0 2 [6 6 t [6,9] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ha-lnk-k-call	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ha-lnk-k-clos	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ha-lnk-k-cut	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ha-lnk-k-cutf	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ha-lnk-k-deep	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ha-lnk-k-front	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ha-lnk-k-inl	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ha-lnk-k-name	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ha-lnk-k-nest	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ha-lnk-k-repl	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ha-lnk-k-rev	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ha-lnk-k-set	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ha-lnk-k-sort	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ha-null-k-call	RIGHT
+ha-null-k-clos	RIGHT
+ha-null-k-cut	RIGHT
+ha-null-k-cutf	RIGHT
+ha-null-k-deep	RIGHT
+ha-null-k-front	RIGHT
+ha-null-k-inl	RIGHT
+ha-null-k-name	RIGHT
+ha-null-k-nest	RIGHT
+ha-null-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ha-null-k-rev	RIGHT
+ha-null-k-set	RIGHT
+ha-null-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ha-old-b-call	RIGHT
+ha-old-b-inl	RIGHT
+ha-old-b-name	RIGHT
+ha-old-k-call	RIGHT
+ha-old-k-clos	RIGHT
+ha-old-k-cut	RIGHT
+ha-old-k-cutf	RIGHT
+ha-old-k-deep	RIGHT
+ha-old-k-front	RIGHT
+ha-old-k-inl	RIGHT
+ha-old-k-name	RIGHT
+ha-old-k-nest	RIGHT
+ha-old-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ha-old-k-rev	RIGHT
+ha-old-k-set	RIGHT
+ha-old-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ha-old-v-call	RIGHT
+ha-old-v-clos	RIGHT
+ha-old-v-cut	RIGHT
+ha-old-v-cutf	RIGHT
+ha-old-v-deep	RIGHT
+ha-old-v-front	RIGHT
+ha-old-v-inl	RIGHT
+ha-old-v-name	RIGHT
+ha-old-v-nest	RIGHT
+ha-old-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ha-old-v-rev	RIGHT
+ha-old-v-set	RIGHT
+ha-old-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ha-rec-b-call	RIGHT
+ha-rec-b-inl	RIGHT
+ha-rec-b-name	RIGHT
+ha-rec-k-call	RIGHT
+ha-rec-k-clos	RIGHT
+ha-rec-k-cut	RIGHT
+ha-rec-k-cutf	RIGHT
+ha-rec-k-deep	RIGHT
+ha-rec-k-front	RIGHT
+ha-rec-k-inl	RIGHT
+ha-rec-k-name	RIGHT
+ha-rec-k-nest	RIGHT
+ha-rec-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:
+ha-rec-k-rev	RIGHT
+ha-rec-k-set	RIGHT
+ha-rec-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ha-rec-v-call	RIGHT
+ha-rec-v-clos	RIGHT
+ha-rec-v-cut	RIGHT
+ha-rec-v-cutf	RIGHT
+ha-rec-v-deep	RIGHT
+ha-rec-v-front	RIGHT
+ha-rec-v-inl	RIGHT
+ha-rec-v-name	RIGHT
+ha-rec-v-nest	RIGHT
+ha-rec-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:
+ha-rec-v-rev	RIGHT
+ha-rec-v-set	RIGHT
+ha-rec-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ha-recc-b-call	RIGHT
+ha-recc-b-inl	RIGHT
+ha-recc-b-name	RIGHT
+ha-recc-k-call	RIGHT
+ha-recc-k-clos	RIGHT
+ha-recc-k-cut	RIGHT
+ha-recc-k-cutf	RIGHT
+ha-recc-k-deep	RIGHT
+ha-recc-k-front	RIGHT
+ha-recc-k-inl	RIGHT
+ha-recc-k-name	RIGHT
+ha-recc-k-nest	RIGHT
+ha-recc-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:
+ha-recc-k-rev	RIGHT
+ha-recc-k-set	RIGHT
+ha-recc-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ha-recc-v-call	RIGHT
+ha-recc-v-clos	RIGHT
+ha-recc-v-cut	RIGHT
+ha-recc-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]]
+ha-recc-v-deep	RIGHT
+ha-recc-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:
+ha-recc-v-inl	RIGHT
+ha-recc-v-name	RIGHT
+ha-recc-v-nest	RIGHT
+ha-recc-v-repl	RIGHT
+ha-recc-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ha-recc-v-set	RIGHT
+ha-recc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ha-whole-v-call	LOST 0
+ha-whole-v-clos	LOST 0
+ha-whole-v-cut	LOST 0
+ha-whole-v-cutf	RIGHT
+ha-whole-v-deep	LOST 0
+ha-whole-v-front	LOST 0
+ha-whole-v-inl	LOST 0
+ha-whole-v-name	RIGHT
+ha-whole-v-nest	LOST 0
+ha-whole-v-repl	LOST 0
+ha-whole-v-rev	RIGHT
+ha-whole-v-set	RIGHT
+ha-whole-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ix-app-v-call	LOST 0
+ix-app-v-clos	LOST 0
+ix-app-v-cut	LOST 0
+ix-app-v-cutf	RIGHT
+ix-app-v-deep	LOST 0
+ix-app-v-front	LOST 0
+ix-app-v-inl	LOST 0
+ix-app-v-name	RIGHT
+ix-app-v-nest	LOST 0
+ix-app-v-repl	LOST 0
+ix-app-v-rev	RIGHT
+ix-app-v-set	RIGHT
+ix-app-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ix-appc-v-call	LOST 0
+ix-appc-v-clos	LOST 0
+ix-appc-v-cut	LOST 0
+ix-appc-v-cutf	RIGHT
+ix-appc-v-deep	LOST 0
+ix-appc-v-front	LOST 0
+ix-appc-v-inl	LOST 0
+ix-appc-v-name	RIGHT
+ix-appc-v-nest	LOST 0
+ix-appc-v-repl	LOST 0
+ix-appc-v-rev	RIGHT
+ix-appc-v-set	RIGHT
+ix-appc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ix-arg-b-call	RIGHT
+ix-arg-b-inl	RIGHT
+ix-arg-b-name	RIGHT
+ix-arg-k-call	RIGHT
+ix-arg-k-clos	RIGHT
+ix-arg-k-cut	RIGHT
+ix-arg-k-cutf	DAMAGE stop error: panic: e.ds[0]!.c[cut_front(e, 1)] is null
+ix-arg-k-deep	RIGHT
+ix-arg-k-front	RIGHT
+ix-arg-k-inl	RIGHT
+ix-arg-k-name	RIGHT
+ix-arg-k-nest	RIGHT
+ix-arg-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ix-arg-k-rev	RIGHT
+ix-arg-k-set	RIGHT
+ix-arg-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ix-arg-v-call	RIGHT
+ix-arg-v-clos	RIGHT
+ix-arg-v-cut	RIGHT
+ix-arg-v-cutf	RIGHT
+ix-arg-v-deep	RIGHT
+ix-arg-v-front	RIGHT
+ix-arg-v-inl	RIGHT
+ix-arg-v-name	RIGHT
+ix-arg-v-nest	RIGHT
+ix-arg-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ix-arg-v-rev	RIGHT
+ix-arg-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:9},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ix-arg-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ix-cmp-b-call	RIGHT
+ix-cmp-b-inl	RIGHT
+ix-cmp-b-name	RIGHT
+ix-cmp-k-call	RIGHT
+ix-cmp-k-clos	RIGHT
+ix-cmp-k-cut	RIGHT
+ix-cmp-k-cutf	DAMAGE stop error: panic: e.ds[0]!.c[cut_front(e, 1)] is null
+ix-cmp-k-deep	RIGHT
+ix-cmp-k-front	RIGHT
+ix-cmp-k-inl	RIGHT
+ix-cmp-k-name	RIGHT
+ix-cmp-k-nest	RIGHT
+ix-cmp-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:15},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ix-cmp-k-rev	RIGHT
+ix-cmp-k-set	RIGHT
+ix-cmp-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:15},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ix-cmp-v-call	RIGHT
+ix-cmp-v-clos	RIGHT
+ix-cmp-v-cut	LOST 0
+ix-cmp-v-cutf	RIGHT
+ix-cmp-v-deep	RIGHT
+ix-cmp-v-front	RIGHT
+ix-cmp-v-inl	RIGHT
+ix-cmp-v-name	RIGHT
+ix-cmp-v-nest	RIGHT
+ix-cmp-v-repl	LOST 0
+ix-cmp-v-rev	RIGHT
+ix-cmp-v-set	RIGHT
+ix-cmp-v-sort	LOST 0
+ix-fld-b-call	RIGHT
+ix-fld-b-inl	RIGHT
+ix-fld-b-name	RIGHT
+ix-fld-k-call	RIGHT
+ix-fld-k-clos	RIGHT
+ix-fld-k-cut	RIGHT
+ix-fld-k-cutf	DAMAGE stop error: panic: e.ds[0]!.c[cut_front(e, 1)] is null
+ix-fld-k-deep	RIGHT
+ix-fld-k-front	RIGHT
+ix-fld-k-inl	RIGHT
+ix-fld-k-name	RIGHT
+ix-fld-k-nest	RIGHT
+ix-fld-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ix-fld-k-rev	RIGHT
+ix-fld-k-set	RIGHT
+ix-fld-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ix-fld-v-call	RIGHT
+ix-fld-v-clos	RIGHT
+ix-fld-v-cut	RIGHT
+ix-fld-v-cutf	RIGHT
+ix-fld-v-deep	RIGHT
+ix-fld-v-front	RIGHT
+ix-fld-v-inl	RIGHT
+ix-fld-v-name	RIGHT
+ix-fld-v-nest	RIGHT
+ix-fld-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ix-fld-v-rev	RIGHT
+ix-fld-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:9},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ix-fld-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ix-lnk-k-call	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ix-lnk-k-clos	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ix-lnk-k-cut	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ix-lnk-k-cutf	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ix-lnk-k-deep	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ix-lnk-k-front	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ix-lnk-k-inl	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ix-lnk-k-name	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ix-lnk-k-nest	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ix-lnk-k-repl	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ix-lnk-k-rev	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ix-lnk-k-set	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ix-lnk-k-sort	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ix-null-k-call	RIGHT
+ix-null-k-clos	RIGHT
+ix-null-k-cut	RIGHT
+ix-null-k-cutf	RIGHT
+ix-null-k-deep	RIGHT
+ix-null-k-front	RIGHT
+ix-null-k-inl	RIGHT
+ix-null-k-name	RIGHT
+ix-null-k-nest	RIGHT
+ix-null-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ix-null-k-rev	RIGHT
+ix-null-k-set	RIGHT
+ix-null-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ix-old-b-call	RIGHT
+ix-old-b-inl	RIGHT
+ix-old-b-name	RIGHT
+ix-old-k-call	RIGHT
+ix-old-k-clos	RIGHT
+ix-old-k-cut	RIGHT
+ix-old-k-cutf	RIGHT
+ix-old-k-deep	RIGHT
+ix-old-k-front	RIGHT
+ix-old-k-inl	RIGHT
+ix-old-k-name	RIGHT
+ix-old-k-nest	RIGHT
+ix-old-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ix-old-k-rev	RIGHT
+ix-old-k-set	RIGHT
+ix-old-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ix-old-v-call	RIGHT
+ix-old-v-clos	RIGHT
+ix-old-v-cut	RIGHT
+ix-old-v-cutf	RIGHT
+ix-old-v-deep	RIGHT
+ix-old-v-front	RIGHT
+ix-old-v-inl	RIGHT
+ix-old-v-name	RIGHT
+ix-old-v-nest	RIGHT
+ix-old-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ix-old-v-rev	RIGHT
+ix-old-v-set	RIGHT
+ix-old-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ix-rec-b-call	RIGHT
+ix-rec-b-inl	RIGHT
+ix-rec-b-name	RIGHT
+ix-rec-k-call	RIGHT
+ix-rec-k-clos	RIGHT
+ix-rec-k-cut	RIGHT
+ix-rec-k-cutf	RIGHT
+ix-rec-k-deep	RIGHT
+ix-rec-k-front	RIGHT
+ix-rec-k-inl	RIGHT
+ix-rec-k-name	RIGHT
+ix-rec-k-nest	RIGHT
+ix-rec-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:
+ix-rec-k-rev	RIGHT
+ix-rec-k-set	RIGHT
+ix-rec-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ix-rec-v-call	RIGHT
+ix-rec-v-clos	RIGHT
+ix-rec-v-cut	RIGHT
+ix-rec-v-cutf	RIGHT
+ix-rec-v-deep	RIGHT
+ix-rec-v-front	RIGHT
+ix-rec-v-inl	RIGHT
+ix-rec-v-name	RIGHT
+ix-rec-v-nest	RIGHT
+ix-rec-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:
+ix-rec-v-rev	RIGHT
+ix-rec-v-set	RIGHT
+ix-rec-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ix-recc-b-call	RIGHT
+ix-recc-b-inl	RIGHT
+ix-recc-b-name	RIGHT
+ix-recc-k-call	RIGHT
+ix-recc-k-clos	RIGHT
+ix-recc-k-cut	RIGHT
+ix-recc-k-cutf	RIGHT
+ix-recc-k-deep	RIGHT
+ix-recc-k-front	RIGHT
+ix-recc-k-inl	RIGHT
+ix-recc-k-name	RIGHT
+ix-recc-k-nest	RIGHT
+ix-recc-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:
+ix-recc-k-rev	RIGHT
+ix-recc-k-set	RIGHT
+ix-recc-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ix-recc-v-call	RIGHT
+ix-recc-v-clos	RIGHT
+ix-recc-v-cut	RIGHT
+ix-recc-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]]
+ix-recc-v-deep	RIGHT
+ix-recc-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:
+ix-recc-v-inl	RIGHT
+ix-recc-v-name	RIGHT
+ix-recc-v-nest	RIGHT
+ix-recc-v-repl	RIGHT
+ix-recc-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ix-recc-v-set	RIGHT
+ix-recc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ix-whole-v-call	LOST 0
+ix-whole-v-clos	LOST 0
+ix-whole-v-cut	LOST 0
+ix-whole-v-cutf	RIGHT
+ix-whole-v-deep	LOST 0
+ix-whole-v-front	LOST 0
+ix-whole-v-inl	LOST 0
+ix-whole-v-name	RIGHT
+ix-whole-v-nest	LOST 0
+ix-whole-v-repl	LOST 0
+ix-whole-v-rev	RIGHT
+ix-whole-v-set	RIGHT
+ix-whole-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-app-v-call	LOST 0
+so-app-v-clos	LOST 0
+so-app-v-cut	LOST 0
+so-app-v-cutf	RIGHT
+so-app-v-deep	LOST 0
+so-app-v-front	LOST 0
+so-app-v-inl	LOST 0
+so-app-v-name	DAMAGE stop thread 'main' (1815249) panicked at src/store.rs:5579:9:
+so-app-v-nest	LOST 0
+so-app-v-repl	LOST 0
+so-app-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-app-v-set	RIGHT
+so-app-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-appc-v-call	LOST 0
+so-appc-v-clos	LOST 0
+so-appc-v-cut	LOST 0
+so-appc-v-cutf	RIGHT
+so-appc-v-deep	LOST 0
+so-appc-v-front	LOST 0
+so-appc-v-inl	LOST 0
+so-appc-v-name	DAMAGE stop thread 'main' (1815331) panicked at src/store.rs:5579:9:
+so-appc-v-nest	LOST 0
+so-appc-v-repl	LOST 0
+so-appc-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-appc-v-set	RIGHT
+so-appc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-arg-b-call	DAMAGE stop error: panic: e.ds[0]!.c[grow(e, 1)] is null
+so-arg-b-inl	RIGHT
+so-arg-b-name	DAMAGE stop error: panic: e.ds[0]!.c[by_name(e, 1)] is null
+so-arg-k-call	DAMAGE stop error: panic: e.ds[0]!.c[grow(e, 1)] is null
+so-arg-k-clos	RIGHT
+so-arg-k-cut	RIGHT
+so-arg-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]]
+so-arg-k-deep	DAMAGE stop error: panic: e.ds[0]!.c[deep(e, 1)] is null
+so-arg-k-front	RIGHT
+so-arg-k-inl	RIGHT
+so-arg-k-name	DAMAGE stop error: panic: e.ds[0]!.c[by_name(e, 1)] is null
+so-arg-k-nest	DAMAGE stop error: panic: e.ds[0]!.c[id(id(grow(e, 1)))] is null
+so-arg-k-repl	RIGHT
+so-arg-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-arg-k-set	RIGHT
+so-arg-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-arg-v-call	RIGHT
+so-arg-v-clos	RIGHT
+so-arg-v-cut	RIGHT
+so-arg-v-cutf	RIGHT
+so-arg-v-deep	RIGHT
+so-arg-v-front	RIGHT
+so-arg-v-inl	RIGHT
+so-arg-v-name	RIGHT
+so-arg-v-nest	RIGHT
+so-arg-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+so-arg-v-rev	RIGHT
+so-arg-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:9},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+so-arg-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-cmp-b-call	DAMAGE stop error: panic: e.ds[0]!.c[grow(e, 1)] is null
+so-cmp-b-inl	RIGHT
+so-cmp-b-name	DAMAGE stop error: panic: e.ds[0]!.c[by_name(e, 1)] is null
+so-cmp-k-call	DAMAGE stop error: panic: e.ds[0]!.c[grow(e, 1)] is null
+so-cmp-k-clos	RIGHT
+so-cmp-k-cut	RIGHT
+so-cmp-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:15},{a:2,l:6}]]
+so-cmp-k-deep	DAMAGE stop error: panic: e.ds[0]!.c[deep(e, 1)] is null
+so-cmp-k-front	RIGHT
+so-cmp-k-inl	RIGHT
+so-cmp-k-name	DAMAGE stop error: panic: e.ds[0]!.c[by_name(e, 1)] is null
+so-cmp-k-nest	DAMAGE stop error: panic: e.ds[0]!.c[id(id(grow(e, 1)))] is null
+so-cmp-k-repl	RIGHT
+so-cmp-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:15},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-cmp-k-set	RIGHT
+so-cmp-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:15},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-cmp-v-call	RIGHT
+so-cmp-v-clos	RIGHT
+so-cmp-v-cut	LOST 0
+so-cmp-v-cutf	RIGHT
+so-cmp-v-deep	RIGHT
+so-cmp-v-front	RIGHT
+so-cmp-v-inl	RIGHT
+so-cmp-v-name	RIGHT
+so-cmp-v-nest	RIGHT
+so-cmp-v-repl	LOST 0
+so-cmp-v-rev	RIGHT
+so-cmp-v-set	RIGHT
+so-cmp-v-sort	LOST 0
+so-fld-b-call	DAMAGE stop error: panic: e.ds[0]!.c[grow(e, 1)] is null
+so-fld-b-inl	RIGHT
+so-fld-b-name	DAMAGE stop error: panic: e.ds[0]!.c[by_name(e, 1)] is null
+so-fld-k-call	DAMAGE stop error: panic: e.ds[0]!.c[grow(e, 1)] is null
+so-fld-k-clos	RIGHT
+so-fld-k-cut	RIGHT
+so-fld-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]]
+so-fld-k-deep	DAMAGE stop error: panic: e.ds[0]!.c[deep(e, 1)] is null
+so-fld-k-front	RIGHT
+so-fld-k-inl	RIGHT
+so-fld-k-name	DAMAGE stop error: panic: e.ds[0]!.c[by_name(e, 1)] is null
+so-fld-k-nest	DAMAGE stop error: panic: e.ds[0]!.c[id(id(grow(e, 1)))] is null
+so-fld-k-repl	RIGHT
+so-fld-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-fld-k-set	RIGHT
+so-fld-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-fld-v-call	RIGHT
+so-fld-v-clos	RIGHT
+so-fld-v-cut	RIGHT
+so-fld-v-cutf	RIGHT
+so-fld-v-deep	RIGHT
+so-fld-v-front	RIGHT
+so-fld-v-inl	RIGHT
+so-fld-v-name	RIGHT
+so-fld-v-nest	RIGHT
+so-fld-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+so-fld-v-rev	RIGHT
+so-fld-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:9},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+so-fld-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-lnk-k-call	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+so-lnk-k-clos	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+so-lnk-k-cut	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+so-lnk-k-cutf	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+so-lnk-k-deep	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+so-lnk-k-front	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+so-lnk-k-inl	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+so-lnk-k-name	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+so-lnk-k-nest	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+so-lnk-k-repl	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+so-lnk-k-rev	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+so-lnk-k-set	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+so-lnk-k-sort	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+so-null-k-call	LOST 0
+so-null-k-clos	RIGHT
+so-null-k-cut	RIGHT
+so-null-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:2,l:6}]]
+so-null-k-deep	LOST 0
+so-null-k-front	RIGHT
+so-null-k-inl	RIGHT
+so-null-k-name	LOST 0
+so-null-k-nest	LOST 0
+so-null-k-repl	RIGHT
+so-null-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-null-k-set	RIGHT
+so-null-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-old-b-call	DAMAGE stop thread 'main' (1816261) panicked at src/store.rs:5579:9:
+so-old-b-inl	DAMAGE stop thread 'main' (1816278) panicked at src/store.rs:5579:9:
+so-old-b-name	DAMAGE stop thread 'main' (1816280) panicked at src/store.rs:5579:9:
+so-old-k-call	DAMAGE stop thread 'main' (1816282) panicked at src/store.rs:5579:9:
+so-old-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3,3] {a:0,l:3} 3 [{a:1,l:3},{a:2,l:3}]]
+so-old-k-cut	RIGHT
+so-old-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]]
+so-old-k-deep	DAMAGE stop thread 'main' (1816330) panicked at src/store.rs:5579:9:
+so-old-k-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+so-old-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3,3] {a:0,l:3} 3 [{a:1,l:3},{a:2,l:3}]]
+so-old-k-name	DAMAGE stop thread 'main' (1816365) panicked at src/store.rs:5579:9:
+so-old-k-nest	DAMAGE stop thread 'main' (1816367) panicked at src/store.rs:5579:9:
+so-old-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+so-old-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-old-k-set	RIGHT
+so-old-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-old-v-call	DAMAGE stop thread 'main' (1816424) panicked at src/store.rs:5579:9:
+so-old-v-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3,3] {a:0,l:3} 3 [{a:1,l:3},{a:2,l:3}]]
+so-old-v-cut	RIGHT
+so-old-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]]
+so-old-v-deep	DAMAGE stop thread 'main' (1816460) panicked at src/store.rs:5579:9:
+so-old-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+so-old-v-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3,3] {a:0,l:3} 3 [{a:1,l:3},{a:2,l:3}]]
+so-old-v-name	DAMAGE stop thread 'main' (1816478) panicked at src/store.rs:5579:9:
+so-old-v-nest	DAMAGE stop thread 'main' (1816480) panicked at src/store.rs:5579:9:
+so-old-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+so-old-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-old-v-set	RIGHT
+so-old-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-rec-b-call	DAMAGE stop thread 'main' (1816539) panicked at src/store.rs:5579:9:
+so-rec-b-inl	DAMAGE stop thread 'main' (1816548) panicked at src/store.rs:5579:9:
+so-rec-b-name	DAMAGE stop thread 'main' (1816551) panicked at src/store.rs:5579:9:
+so-rec-k-call	DAMAGE stop thread 'main' (1816552) panicked at src/store.rs:5579:9:
+so-rec-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3,3] {a:0,l:3} 3 [{a:1,l:3},{a:2,l:3}]]
+so-rec-k-cut	RIGHT
+so-rec-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]]
+so-rec-k-deep	DAMAGE stop thread 'main' (1816593) panicked at src/store.rs:5579:9:
+so-rec-k-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+so-rec-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3,3] {a:0,l:3} 3 [{a:1,l:3},{a:2,l:3}]]
+so-rec-k-name	DAMAGE stop thread 'main' (1816625) panicked at src/store.rs:5579:9:
+so-rec-k-nest	DAMAGE stop thread 'main' (1816630) panicked at src/store.rs:5579:9:
+so-rec-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+so-rec-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-rec-k-set	RIGHT
+so-rec-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-rec-v-call	DAMAGE stop thread 'main' (1816683) panicked at src/store.rs:5579:9:
+so-rec-v-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3,3] {a:0,l:3} 3 [{a:1,l:3},{a:2,l:3}]]
+so-rec-v-cut	RIGHT
+so-rec-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]]
+so-rec-v-deep	DAMAGE stop thread 'main' (1816722) panicked at src/store.rs:5579:9:
+so-rec-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+so-rec-v-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3,3] {a:0,l:3} 3 [{a:1,l:3},{a:2,l:3}]]
+so-rec-v-name	DAMAGE stop thread 'main' (1816755) panicked at src/store.rs:5579:9:
+so-rec-v-nest	DAMAGE stop thread 'main' (1816760) panicked at src/store.rs:5579:9:
+so-rec-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+so-rec-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-rec-v-set	RIGHT
+so-rec-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-recc-b-call	DAMAGE other 0 82 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,4294967302] {a:0,l:6} 6 []][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][1 1 t [1,1
+so-recc-b-inl	RIGHT
+so-recc-b-name	DAMAGE other 0 82 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,4294967302] {a:0,l:6} 6 []][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][1 1 t [1,1
+so-recc-k-call	DAMAGE stop thread 'main' (1816811) panicked at src/store.rs:5579:9:
+so-recc-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3,3] {a:0,l:3} 3 [{a:1,l:3},{a:2,l:3}]]
+so-recc-k-cut	RIGHT
+so-recc-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]]
+so-recc-k-deep	DAMAGE stop thread 'main' (1816868) panicked at src/store.rs:5579:9:
+so-recc-k-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+so-recc-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3,3] {a:0,l:3} 3 [{a:1,l:3},{a:2,l:3}]]
+so-recc-k-name	DAMAGE stop thread 'main' (1816890) panicked at src/store.rs:5579:9:
+so-recc-k-nest	DAMAGE stop thread 'main' (1816907) panicked at src/store.rs:5579:9:
+so-recc-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+so-recc-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-recc-k-set	RIGHT
+so-recc-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-recc-v-call	RIGHT
+so-recc-v-clos	RIGHT
+so-recc-v-cut	RIGHT
+so-recc-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]]
+so-recc-v-deep	RIGHT
+so-recc-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:
+so-recc-v-inl	RIGHT
+so-recc-v-name	RIGHT
+so-recc-v-nest	RIGHT
+so-recc-v-repl	RIGHT
+so-recc-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-recc-v-set	RIGHT
+so-recc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-whole-v-call	LOST 0
+so-whole-v-clos	LOST 0
+so-whole-v-cut	LOST 0
+so-whole-v-cutf	RIGHT
+so-whole-v-deep	LOST 0
+so-whole-v-front	LOST 0
+so-whole-v-inl	LOST 0
+so-whole-v-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+so-whole-v-nest	LOST 0
+so-whole-v-repl	LOST 0
+so-whole-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+so-whole-v-set	RIGHT
+so-whole-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+tu-app-v-call	DAMAGE stop thread 'main' (1817183) panicked at src/vector.rs:408:5:
+tu-app-v-clos	DAMAGE stop thread 'main' (1817222) panicked at src/vector.rs:408:5:
+tu-app-v-cut	DAMAGE stop thread 'main' (1817234) panicked at src/vector.rs:408:5:
+tu-app-v-cutf	DAMAGE stop thread 'main' (1817255) panicked at src/vector.rs:408:5:
+tu-app-v-deep	DAMAGE stop thread 'main' (1817269) panicked at src/vector.rs:408:5:
+tu-app-v-front	DAMAGE stop thread 'main' (1817271) panicked at src/vector.rs:408:5:
+tu-app-v-inl	DAMAGE stop thread 'main' (1817273) panicked at src/vector.rs:408:5:
+tu-app-v-name	DAMAGE stop thread 'main' (1817283) panicked at src/vector.rs:408:5:
+tu-app-v-nest	DAMAGE stop thread 'main' (1817286) panicked at src/vector.rs:408:5:
+tu-app-v-repl	DAMAGE stop thread 'main' (1817307) panicked at src/vector.rs:408:5:
+tu-app-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-app-v-set	RIGHT
+tu-app-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-appc-v-call	DAMAGE stop thread 'main' (1817348) panicked at src/vector.rs:408:5:
+tu-appc-v-clos	DAMAGE stop thread 'main' (1817370) panicked at src/vector.rs:408:5:
+tu-appc-v-cut	DAMAGE stop thread 'main' (1817374) panicked at src/vector.rs:408:5:
+tu-appc-v-cutf	DAMAGE stop thread 'main' (1817383) panicked at src/vector.rs:408:5:
+tu-appc-v-deep	DAMAGE stop thread 'main' (1817385) panicked at src/vector.rs:408:5:
+tu-appc-v-front	DAMAGE stop thread 'main' (1817387) panicked at src/vector.rs:408:5:
+tu-appc-v-inl	DAMAGE stop thread 'main' (1817391) panicked at src/vector.rs:408:5:
+tu-appc-v-name	DAMAGE stop thread 'main' (1817400) panicked at src/vector.rs:408:5:
+tu-appc-v-nest	DAMAGE stop thread 'main' (1817404) panicked at src/vector.rs:408:5:
+tu-appc-v-repl	DAMAGE stop thread 'main' (1817412) panicked at src/vector.rs:408:5:
+tu-appc-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-appc-v-set	RIGHT
+tu-appc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-arg-b-call	DAMAGE stop error: panic: e.ds[0]!.t.1[grow(e, 0)] is null
+tu-arg-b-inl	DAMAGE stop thread 'main' (1817455) panicked at src/store.rs:4899:9:
+tu-arg-b-name	DAMAGE stop error: panic: e.ds[0]!.t.1[by_name(e, 0)] is null
+tu-arg-k-call	DAMAGE stop error: panic: e.ds[0]!.t.1[grow(e, 0)] is null
+tu-arg-k-clos	DAMAGE stop thread 'main' (1817488) panicked at src/store.rs:4899:9:
+tu-arg-k-cut	RIGHT
+tu-arg-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:9},{a:2,l:6}]]
+tu-arg-k-deep	DAMAGE stop error: panic: e.ds[0]!.t.1[deep(e, 0)] is null
+tu-arg-k-front	DAMAGE stop thread 'main' (1817518) panicked at src/store.rs:4899:9:
+tu-arg-k-inl	DAMAGE stop thread 'main' (1817526) panicked at src/store.rs:4899:9:
+tu-arg-k-name	DAMAGE stop error: panic: e.ds[0]!.t.1[by_name(e, 0)] is null
+tu-arg-k-nest	DAMAGE stop error: panic: e.ds[0]!.t.1[id(id(grow(e, 0)))] is null
+tu-arg-k-repl	DAMAGE stop thread 'main' (1817545) panicked at src/store.rs:4899:9:
+tu-arg-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-arg-k-set	RIGHT
+tu-arg-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-arg-v-call	RIGHT
+tu-arg-v-clos	RIGHT
+tu-arg-v-cut	RIGHT
+tu-arg-v-cutf	RIGHT
+tu-arg-v-deep	RIGHT
+tu-arg-v-front	RIGHT
+tu-arg-v-inl	RIGHT
+tu-arg-v-name	RIGHT
+tu-arg-v-nest	RIGHT
+tu-arg-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:9},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 0 [{a:1,l:7},{a:2,l:
+tu-arg-v-rev	RIGHT
+tu-arg-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 0 [{a:1,l:9},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:6},{a:2,l:6}]]
+tu-arg-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-cmp-b-call	DAMAGE stop error: panic: e.ds[0]!.t.1[grow(e, 0)] is null
+tu-cmp-b-inl	DAMAGE stop thread 'main' (1817665) panicked at src/store.rs:4899:9:
+tu-cmp-b-name	DAMAGE stop error: panic: e.ds[0]!.t.1[by_name(e, 0)] is null
+tu-cmp-k-call	DAMAGE stop error: panic: e.ds[0]!.t.1[grow(e, 0)] is null
+tu-cmp-k-clos	DAMAGE stop thread 'main' (1817678) panicked at src/store.rs:4899:9:
+tu-cmp-k-cut	RIGHT
+tu-cmp-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:15},{a:2,l:6}]]
+tu-cmp-k-deep	DAMAGE stop error: panic: e.ds[0]!.t.1[deep(e, 0)] is null
+tu-cmp-k-front	DAMAGE stop thread 'main' (1817698) panicked at src/store.rs:4899:9:
+tu-cmp-k-inl	DAMAGE stop thread 'main' (1817710) panicked at src/store.rs:4899:9:
+tu-cmp-k-name	DAMAGE stop error: panic: e.ds[0]!.t.1[by_name(e, 0)] is null
+tu-cmp-k-nest	DAMAGE stop error: panic: e.ds[0]!.t.1[id(id(grow(e, 0)))] is null
+tu-cmp-k-repl	DAMAGE stop thread 'main' (1817719) panicked at src/store.rs:4899:9:
+tu-cmp-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:15},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-cmp-k-set	RIGHT
+tu-cmp-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:15},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-cmp-v-call	RIGHT
+tu-cmp-v-clos	RIGHT
+tu-cmp-v-cut	LOST 0
+tu-cmp-v-cutf	RIGHT
+tu-cmp-v-deep	RIGHT
+tu-cmp-v-front	RIGHT
+tu-cmp-v-inl	RIGHT
+tu-cmp-v-name	RIGHT
+tu-cmp-v-nest	RIGHT
+tu-cmp-v-repl	LOST 0
+tu-cmp-v-rev	RIGHT
+tu-cmp-v-set	RIGHT
+tu-cmp-v-sort	LOST 0
+tu-fld-b-call	DAMAGE stop error: panic: e.ds[0]!.t.1[grow(e, 0)] is null
+tu-fld-b-inl	DAMAGE stop thread 'main' (1817833) panicked at src/store.rs:4899:9:
+tu-fld-b-name	DAMAGE stop error: panic: e.ds[0]!.t.1[by_name(e, 0)] is null
+tu-fld-k-call	DAMAGE stop error: panic: e.ds[0]!.t.1[grow(e, 0)] is null
+tu-fld-k-clos	DAMAGE stop thread 'main' (1817849) panicked at src/store.rs:4899:9:
+tu-fld-k-cut	RIGHT
+tu-fld-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:9},{a:2,l:6}]]
+tu-fld-k-deep	DAMAGE stop error: panic: e.ds[0]!.t.1[deep(e, 0)] is null
+tu-fld-k-front	DAMAGE stop thread 'main' (1817859) panicked at src/store.rs:4899:9:
+tu-fld-k-inl	DAMAGE stop thread 'main' (1817864) panicked at src/store.rs:4899:9:
+tu-fld-k-name	DAMAGE stop error: panic: e.ds[0]!.t.1[by_name(e, 0)] is null
+tu-fld-k-nest	DAMAGE stop error: panic: e.ds[0]!.t.1[id(id(grow(e, 0)))] is null
+tu-fld-k-repl	DAMAGE stop thread 'main' (1817892) panicked at src/store.rs:4899:9:
+tu-fld-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-fld-k-set	RIGHT
+tu-fld-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-fld-v-call	RIGHT
+tu-fld-v-clos	RIGHT
+tu-fld-v-cut	RIGHT
+tu-fld-v-cutf	RIGHT
+tu-fld-v-deep	RIGHT
+tu-fld-v-front	RIGHT
+tu-fld-v-inl	RIGHT
+tu-fld-v-name	RIGHT
+tu-fld-v-nest	RIGHT
+tu-fld-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:9},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 0 [{a:1,l:7},{a:2,l:
+tu-fld-v-rev	RIGHT
+tu-fld-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 0 [{a:1,l:9},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:6},{a:2,l:6}]]
+tu-fld-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-ins-b-call	RIGHT
+tu-ins-b-inl	RIGHT
+tu-ins-b-name	RIGHT
+tu-ins-k-call	DAMAGE stop thread 'main' (1818025) panicked at src/store.rs:5579:9:
+tu-ins-k-clos	DAMAGE stop thread 'main' (1818035) panicked at src/store.rs:4899:9:
+tu-ins-k-cut	RIGHT
+tu-ins-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]]
+tu-ins-k-deep	DAMAGE stop thread 'main' (1818041) panicked at src/store.rs:5579:9:
+tu-ins-k-front	DAMAGE stop thread 'main' (1818051) panicked at src/store.rs:4899:9:
+tu-ins-k-inl	DAMAGE stop thread 'main' (1818053) panicked at src/store.rs:4899:9:
+tu-ins-k-name	DAMAGE stop thread 'main' (1818055) panicked at src/store.rs:5579:9:
+tu-ins-k-nest	DAMAGE stop thread 'main' (1818057) panicked at src/store.rs:5579:9:
+tu-ins-k-repl	DAMAGE stop thread 'main' (1818065) panicked at src/store.rs:4899:9:
+tu-ins-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-ins-k-set	RIGHT
+tu-ins-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-ins-v-call	RIGHT
+tu-ins-v-clos	RIGHT
+tu-ins-v-cut	RIGHT
+tu-ins-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]]
+tu-ins-v-deep	RIGHT
+tu-ins-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 0 [{a:3,l:9},{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:
+tu-ins-v-inl	RIGHT
+tu-ins-v-name	RIGHT
+tu-ins-v-nest	RIGHT
+tu-ins-v-repl	RIGHT
+tu-ins-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-ins-v-set	RIGHT
+tu-ins-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-insc-b-call	RIGHT
+tu-insc-b-inl	RIGHT
+tu-insc-b-name	RIGHT
+tu-insc-k-call	DAMAGE stop thread 'main' (1818204) panicked at src/store.rs:5579:9:
+tu-insc-k-clos	DAMAGE stop thread 'main' (1818205) panicked at src/store.rs:4899:9:
+tu-insc-k-cut	RIGHT
+tu-insc-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]]
+tu-insc-k-deep	DAMAGE stop thread 'main' (1818236) panicked at src/store.rs:5579:9:
+tu-insc-k-front	DAMAGE stop thread 'main' (1818243) panicked at src/store.rs:4899:9:
+tu-insc-k-inl	DAMAGE stop thread 'main' (1818251) panicked at src/store.rs:4899:9:
+tu-insc-k-name	DAMAGE stop thread 'main' (1818255) panicked at src/store.rs:5579:9:
+tu-insc-k-nest	DAMAGE stop thread 'main' (1818257) panicked at src/store.rs:5579:9:
+tu-insc-k-repl	DAMAGE stop thread 'main' (1818261) panicked at src/store.rs:4899:9:
+tu-insc-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-insc-k-set	RIGHT
+tu-insc-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-insc-v-call	RIGHT
+tu-insc-v-clos	RIGHT
+tu-insc-v-cut	RIGHT
+tu-insc-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]]
+tu-insc-v-deep	RIGHT
+tu-insc-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 0 [{a:3,l:9},{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:
+tu-insc-v-inl	RIGHT
+tu-insc-v-name	RIGHT
+tu-insc-v-nest	RIGHT
+tu-insc-v-repl	RIGHT
+tu-insc-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-insc-v-set	RIGHT
+tu-insc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-lnk-k-call	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+tu-lnk-k-clos	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+tu-lnk-k-cut	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+tu-lnk-k-cutf	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+tu-lnk-k-deep	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+tu-lnk-k-front	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+tu-lnk-k-inl	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+tu-lnk-k-name	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+tu-lnk-k-nest	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+tu-lnk-k-repl	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+tu-lnk-k-rev	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+tu-lnk-k-set	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+tu-lnk-k-sort	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+tu-null-k-call	LOST 0
+tu-null-k-clos	DAMAGE stop thread 'main' (1818466) panicked at src/store.rs:4899:9:
+tu-null-k-cut	RIGHT
+tu-null-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:0,l:0},{a:2,l:6}]]
+tu-null-k-deep	LOST 0
+tu-null-k-front	DAMAGE stop thread 'main' (1818484) panicked at src/store.rs:4899:9:
+tu-null-k-inl	DAMAGE stop thread 'main' (1818486) panicked at src/store.rs:4899:9:
+tu-null-k-name	LOST 0
+tu-null-k-nest	LOST 0
+tu-null-k-repl	DAMAGE stop thread 'main' (1818498) panicked at src/store.rs:4899:9:
+tu-null-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:0,l:0},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-null-k-set	RIGHT
+tu-null-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:0,l:0},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-old-b-call	RIGHT
+tu-old-b-inl	RIGHT
+tu-old-b-name	RIGHT
+tu-old-k-call	LOST 0
+tu-old-k-clos	DAMAGE stop thread 'main' (1818563) panicked at src/store.rs:4899:9:
+tu-old-k-cut	RIGHT
+tu-old-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:9},{a:2,l:6}]]
+tu-old-k-deep	LOST 0
+tu-old-k-front	DAMAGE stop thread 'main' (1818581) panicked at src/store.rs:4899:9:
+tu-old-k-inl	DAMAGE stop thread 'main' (1818596) panicked at src/store.rs:4899:9:
+tu-old-k-name	LOST 0
+tu-old-k-nest	LOST 0
+tu-old-k-repl	DAMAGE stop thread 'main' (1818620) panicked at src/store.rs:4899:9:
+tu-old-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-old-k-set	RIGHT
+tu-old-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-old-v-call	RIGHT
+tu-old-v-clos	RIGHT
+tu-old-v-cut	RIGHT
+tu-old-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:9},{a:2,l:6}]]
+tu-old-v-deep	RIGHT
+tu-old-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 0 [{a:1,l:9},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:6},{a:2,l:
+tu-old-v-inl	RIGHT
+tu-old-v-name	RIGHT
+tu-old-v-nest	RIGHT
+tu-old-v-repl	RIGHT
+tu-old-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-old-v-set	RIGHT
+tu-old-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-rec-b-call	RIGHT
+tu-rec-b-inl	RIGHT
+tu-rec-b-name	RIGHT
+tu-rec-k-call	LOST 0
+tu-rec-k-clos	DAMAGE stop thread 'main' (1818733) panicked at src/store.rs:4899:9:
+tu-rec-k-cut	RIGHT
+tu-rec-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:2,l:6}]]
+tu-rec-k-deep	LOST 0
+tu-rec-k-front	DAMAGE stop thread 'main' (1818761) panicked at src/store.rs:4899:9:
+tu-rec-k-inl	DAMAGE stop thread 'main' (1818766) panicked at src/store.rs:4899:9:
+tu-rec-k-name	LOST 0
+tu-rec-k-nest	LOST 0
+tu-rec-k-repl	DAMAGE stop thread 'main' (1818780) panicked at src/store.rs:4899:9:
+tu-rec-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-rec-k-set	RIGHT
+tu-rec-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-rec-v-call	RIGHT
+tu-rec-v-clos	RIGHT
+tu-rec-v-cut	RIGHT
+tu-rec-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:2,l:6}]]
+tu-rec-v-deep	RIGHT
+tu-rec-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 0 [{a:3,l:9},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:6},{a:2,l:
+tu-rec-v-inl	RIGHT
+tu-rec-v-name	RIGHT
+tu-rec-v-nest	RIGHT
+tu-rec-v-repl	RIGHT
+tu-rec-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-rec-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 0 [{a:3,l:9},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:6},{a:2,l:6}]]
+tu-rec-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-recc-b-call	RIGHT
+tu-recc-b-inl	RIGHT
+tu-recc-b-name	RIGHT
+tu-recc-k-call	LOST 0
+tu-recc-k-clos	DAMAGE stop thread 'main' (1818910) panicked at src/store.rs:4899:9:
+tu-recc-k-cut	RIGHT
+tu-recc-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:2,l:6}]]
+tu-recc-k-deep	LOST 0
+tu-recc-k-front	DAMAGE stop thread 'main' (1818955) panicked at src/store.rs:4899:9:
+tu-recc-k-inl	DAMAGE stop thread 'main' (1818959) panicked at src/store.rs:4899:9:
+tu-recc-k-name	LOST 0
+tu-recc-k-nest	LOST 0
+tu-recc-k-repl	DAMAGE stop thread 'main' (1818976) panicked at src/store.rs:4899:9:
+tu-recc-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-recc-k-set	RIGHT
+tu-recc-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-recc-v-call	RIGHT
+tu-recc-v-clos	RIGHT
+tu-recc-v-cut	RIGHT
+tu-recc-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:2,l:6}]]
+tu-recc-v-deep	RIGHT
+tu-recc-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 0 [{a:3,l:9},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:6},{a:2,l:
+tu-recc-v-inl	RIGHT
+tu-recc-v-name	RIGHT
+tu-recc-v-nest	RIGHT
+tu-recc-v-repl	RIGHT
+tu-recc-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-recc-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 0 [{a:3,l:9},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 0 [{a:1,l:6},{a:2,l:6}]]
+tu-recc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-rem-k-call	LOST 0
+tu-rem-k-clos	DAMAGE stop thread 'main' (1819083) panicked at src/store.rs:4899:9:
+tu-rem-k-cut	RIGHT
+tu-rem-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:2,l:6}]]
+tu-rem-k-deep	LOST 0
+tu-rem-k-front	DAMAGE stop thread 'main' (1819117) panicked at src/store.rs:4899:9:
+tu-rem-k-inl	DAMAGE stop thread 'main' (1819119) panicked at src/store.rs:4899:9:
+tu-rem-k-name	LOST 0
+tu-rem-k-nest	LOST 0
+tu-rem-k-repl	DAMAGE stop thread 'main' (1819129) panicked at src/store.rs:4899:9:
+tu-rem-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-rem-k-set	RIGHT
+tu-rem-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-whole-v-call	DAMAGE stop thread 'main' (1819148) panicked at src/vector.rs:408:5:
+tu-whole-v-clos	DAMAGE stop thread 'main' (1819154) panicked at src/vector.rs:408:5:
+tu-whole-v-cut	DAMAGE stop thread 'main' (1819162) panicked at src/vector.rs:408:5:
+tu-whole-v-cutf	DAMAGE stop thread 'main' (1819164) panicked at src/vector.rs:408:5:
+tu-whole-v-deep	DAMAGE stop thread 'main' (1819174) panicked at src/vector.rs:408:5:
+tu-whole-v-front	DAMAGE stop thread 'main' (1819179) panicked at src/vector.rs:408:5:
+tu-whole-v-inl	DAMAGE stop thread 'main' (1819183) panicked at src/vector.rs:408:5:
+tu-whole-v-name	DAMAGE stop thread 'main' (1819185) panicked at src/vector.rs:408:5:
+tu-whole-v-nest	DAMAGE stop thread 'main' (1819194) panicked at src/vector.rs:408:5:
+tu-whole-v-repl	DAMAGE stop thread 'main' (1819197) panicked at src/vector.rs:408:5:
+tu-whole-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+tu-whole-v-set	RIGHT
+tu-whole-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 0 [{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 0 [{a:1,l:5},{a:2,l:5}]]
+ve-app-v-call	LOST 0
+ve-app-v-clos	LOST 0
+ve-app-v-cut	LOST 0
+ve-app-v-cutf	RIGHT
+ve-app-v-deep	LOST 0
+ve-app-v-front	LOST 0
+ve-app-v-inl	LOST 0
+ve-app-v-name	DAMAGE stop thread 'main' (1819289) panicked at src/vector.rs:408:5:
+ve-app-v-nest	LOST 0
+ve-app-v-repl	LOST 0
+ve-app-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-app-v-set	RIGHT
+ve-app-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-appc-v-call	LOST 0
+ve-appc-v-clos	LOST 0
+ve-appc-v-cut	LOST 0
+ve-appc-v-cutf	RIGHT
+ve-appc-v-deep	LOST 0
+ve-appc-v-front	LOST 0
+ve-appc-v-inl	LOST 0
+ve-appc-v-name	DAMAGE stop thread 'main' (1819359) panicked at src/vector.rs:408:5:
+ve-appc-v-nest	LOST 0
+ve-appc-v-repl	LOST 0
+ve-appc-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-appc-v-set	RIGHT
+ve-appc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6},{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-arg-b-call	DAMAGE stop error: panic: e.ds[0]!.c[grow(e, 0)] is null
+ve-arg-b-inl	RIGHT
+ve-arg-b-name	DAMAGE stop error: panic: e.ds[0]!.c[by_name(e, 0)] is null
+ve-arg-k-call	DAMAGE stop error: panic: e.ds[0]!.c[grow(e, 0)] is null
+ve-arg-k-clos	RIGHT
+ve-arg-k-cut	RIGHT
+ve-arg-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]]
+ve-arg-k-deep	DAMAGE stop error: panic: e.ds[0]!.c[deep(e, 0)] is null
+ve-arg-k-front	RIGHT
+ve-arg-k-inl	RIGHT
+ve-arg-k-name	DAMAGE stop error: panic: e.ds[0]!.c[by_name(e, 0)] is null
+ve-arg-k-nest	DAMAGE stop error: panic: e.ds[0]!.c[id(id(grow(e, 0)))] is null
+ve-arg-k-repl	RIGHT
+ve-arg-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-arg-k-set	RIGHT
+ve-arg-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-arg-v-call	RIGHT
+ve-arg-v-clos	RIGHT
+ve-arg-v-cut	RIGHT
+ve-arg-v-cutf	RIGHT
+ve-arg-v-deep	RIGHT
+ve-arg-v-front	RIGHT
+ve-arg-v-inl	RIGHT
+ve-arg-v-name	RIGHT
+ve-arg-v-nest	RIGHT
+ve-arg-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ve-arg-v-rev	RIGHT
+ve-arg-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:9},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-arg-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-cmp-b-call	DAMAGE stop error: panic: e.ds[0]!.c[grow(e, 0)] is null
+ve-cmp-b-inl	RIGHT
+ve-cmp-b-name	DAMAGE stop error: panic: e.ds[0]!.c[by_name(e, 0)] is null
+ve-cmp-k-call	DAMAGE stop error: panic: e.ds[0]!.c[grow(e, 0)] is null
+ve-cmp-k-clos	RIGHT
+ve-cmp-k-cut	RIGHT
+ve-cmp-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:15},{a:2,l:6}]]
+ve-cmp-k-deep	DAMAGE stop error: panic: e.ds[0]!.c[deep(e, 0)] is null
+ve-cmp-k-front	RIGHT
+ve-cmp-k-inl	RIGHT
+ve-cmp-k-name	DAMAGE stop error: panic: e.ds[0]!.c[by_name(e, 0)] is null
+ve-cmp-k-nest	DAMAGE stop error: panic: e.ds[0]!.c[id(id(grow(e, 0)))] is null
+ve-cmp-k-repl	RIGHT
+ve-cmp-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:15},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-cmp-k-set	RIGHT
+ve-cmp-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:15},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-cmp-v-call	RIGHT
+ve-cmp-v-clos	RIGHT
+ve-cmp-v-cut	LOST 0
+ve-cmp-v-cutf	RIGHT
+ve-cmp-v-deep	RIGHT
+ve-cmp-v-front	RIGHT
+ve-cmp-v-inl	RIGHT
+ve-cmp-v-name	RIGHT
+ve-cmp-v-nest	RIGHT
+ve-cmp-v-repl	LOST 0
+ve-cmp-v-rev	RIGHT
+ve-cmp-v-set	RIGHT
+ve-cmp-v-sort	LOST 0
+ve-fld-b-call	DAMAGE stop error: panic: e.ds[0]!.c[grow(e, 0)] is null
+ve-fld-b-inl	RIGHT
+ve-fld-b-name	DAMAGE stop error: panic: e.ds[0]!.c[by_name(e, 0)] is null
+ve-fld-k-call	DAMAGE stop error: panic: e.ds[0]!.c[grow(e, 0)] is null
+ve-fld-k-clos	RIGHT
+ve-fld-k-cut	RIGHT
+ve-fld-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]]
+ve-fld-k-deep	DAMAGE stop error: panic: e.ds[0]!.c[deep(e, 0)] is null
+ve-fld-k-front	RIGHT
+ve-fld-k-inl	RIGHT
+ve-fld-k-name	DAMAGE stop error: panic: e.ds[0]!.c[by_name(e, 0)] is null
+ve-fld-k-nest	DAMAGE stop error: panic: e.ds[0]!.c[id(id(grow(e, 0)))] is null
+ve-fld-k-repl	RIGHT
+ve-fld-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-fld-k-set	RIGHT
+ve-fld-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-fld-v-call	RIGHT
+ve-fld-v-clos	RIGHT
+ve-fld-v-cut	RIGHT
+ve-fld-v-cutf	RIGHT
+ve-fld-v-deep	RIGHT
+ve-fld-v-front	RIGHT
+ve-fld-v-inl	RIGHT
+ve-fld-v-name	RIGHT
+ve-fld-v-nest	RIGHT
+ve-fld-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ve-fld-v-rev	RIGHT
+ve-fld-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:9},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-fld-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-ins-b-call	RIGHT
+ve-ins-b-inl	RIGHT
+ve-ins-b-name	RIGHT
+ve-ins-k-call	DAMAGE stop thread 'main' (1819995) panicked at src/store.rs:5579:9:
+ve-ins-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3,3] {a:0,l:3} 3 [{a:1,l:3},{a:2,l:3}]]
+ve-ins-k-cut	RIGHT
+ve-ins-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]]
+ve-ins-k-deep	DAMAGE stop thread 'main' (1820029) panicked at src/store.rs:5579:9:
+ve-ins-k-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-ins-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3,3] {a:0,l:3} 3 [{a:1,l:3},{a:2,l:3}]]
+ve-ins-k-name	DAMAGE stop thread 'main' (1820052) panicked at src/store.rs:5579:9:
+ve-ins-k-nest	DAMAGE stop thread 'main' (1820060) panicked at src/store.rs:5579:9:
+ve-ins-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ve-ins-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-ins-k-set	RIGHT
+ve-ins-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-ins-v-call	RIGHT
+ve-ins-v-clos	RIGHT
+ve-ins-v-cut	RIGHT
+ve-ins-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]]
+ve-ins-v-deep	RIGHT
+ve-ins-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:3,l:9},{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:
+ve-ins-v-inl	RIGHT
+ve-ins-v-name	RIGHT
+ve-ins-v-nest	RIGHT
+ve-ins-v-repl	RIGHT
+ve-ins-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-ins-v-set	RIGHT
+ve-ins-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-insc-b-call	RIGHT
+ve-insc-b-inl	RIGHT
+ve-insc-b-name	RIGHT
+ve-insc-k-call	DAMAGE stop thread 'main' (1820215) panicked at src/store.rs:5579:9:
+ve-insc-k-clos	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3,3] {a:0,l:3} 3 [{a:1,l:3},{a:2,l:3}]]
+ve-insc-k-cut	RIGHT
+ve-insc-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]]
+ve-insc-k-deep	DAMAGE stop thread 'main' (1820242) panicked at src/store.rs:5579:9:
+ve-insc-k-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-insc-k-inl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3,3] {a:0,l:3} 3 [{a:1,l:3},{a:2,l:3}]]
+ve-insc-k-name	DAMAGE stop thread 'main' (1820273) panicked at src/store.rs:5579:9:
+ve-insc-k-nest	DAMAGE stop thread 'main' (1820275) panicked at src/store.rs:5579:9:
+ve-insc-k-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 []][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ve-insc-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-insc-k-set	RIGHT
+ve-insc-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-insc-v-call	RIGHT
+ve-insc-v-clos	RIGHT
+ve-insc-v-cut	RIGHT
+ve-insc-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]]
+ve-insc-v-deep	RIGHT
+ve-insc-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:3,l:9},{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:
+ve-insc-v-inl	RIGHT
+ve-insc-v-name	RIGHT
+ve-insc-v-nest	RIGHT
+ve-insc-v-repl	RIGHT
+ve-insc-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-insc-v-set	RIGHT
+ve-insc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-l-b-call	LOST 0
+ve-l-b-inl	RIGHT
+ve-l-b-name	LOST 0
+ve-l-k-call	LOST 0
+ve-l-k-clos	RIGHT
+ve-l-k-cut	RIGHT
+ve-l-k-cutf	DAMAGE other 0 1 [6 6 t [9,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-l-k-deep	LOST 0
+ve-l-k-front	RIGHT
+ve-l-k-inl	RIGHT
+ve-l-k-name	LOST 0
+ve-l-k-nest	LOST 0
+ve-l-k-repl	RIGHT
+ve-l-k-rev	DAMAGE other 0 2 [6 6 t [9,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-l-k-set	RIGHT
+ve-l-k-sort	DAMAGE other 0 2 [6 6 t [9,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-l-v-call	RIGHT
+ve-l-v-clos	RIGHT
+ve-l-v-cut	RIGHT
+ve-l-v-cutf	RIGHT
+ve-l-v-deep	RIGHT
+ve-l-v-front	RIGHT
+ve-l-v-inl	RIGHT
+ve-l-v-name	RIGHT
+ve-l-v-nest	RIGHT
+ve-l-v-repl	DAMAGE other 0 3 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [9,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ve-l-v-rev	RIGHT
+ve-l-v-set	DAMAGE other 0 2 [8 8 t [9,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-l-v-sort	DAMAGE other 0 2 [6 6 t [9,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-lapp-v-call	LOST 0
+ve-lapp-v-clos	LOST 0
+ve-lapp-v-cut	LOST 0
+ve-lapp-v-cutf	RIGHT
+ve-lapp-v-deep	LOST 0
+ve-lapp-v-front	LOST 0
+ve-lapp-v-inl	LOST 0
+ve-lapp-v-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-lapp-v-nest	LOST 0
+ve-lapp-v-repl	LOST 0
+ve-lapp-v-rev	DAMAGE other 0 2 [6 6 t [6,6,9] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-lapp-v-set	RIGHT
+ve-lapp-v-sort	DAMAGE other 0 2 [6 6 t [6,6,9] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-lcmp-b-call	LOST 0
+ve-lcmp-b-inl	RIGHT
+ve-lcmp-b-name	LOST 0
+ve-lcmp-k-call	LOST 0
+ve-lcmp-k-clos	RIGHT
+ve-lcmp-k-cut	RIGHT
+ve-lcmp-k-cutf	DAMAGE other 0 1 [6 6 t [15,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-lcmp-k-deep	LOST 0
+ve-lcmp-k-front	RIGHT
+ve-lcmp-k-inl	RIGHT
+ve-lcmp-k-name	LOST 0
+ve-lcmp-k-nest	LOST 0
+ve-lcmp-k-repl	RIGHT
+ve-lcmp-k-rev	DAMAGE other 0 2 [6 6 t [15,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-lcmp-k-set	RIGHT
+ve-lcmp-k-sort	DAMAGE other 0 2 [6 6 t [15,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-lcmp-v-call	RIGHT
+ve-lcmp-v-clos	RIGHT
+ve-lcmp-v-cut	LOST 0
+ve-lcmp-v-cutf	RIGHT
+ve-lcmp-v-deep	RIGHT
+ve-lcmp-v-front	RIGHT
+ve-lcmp-v-inl	RIGHT
+ve-lcmp-v-name	RIGHT
+ve-lcmp-v-nest	RIGHT
+ve-lcmp-v-repl	LOST 0
+ve-lcmp-v-rev	RIGHT
+ve-lcmp-v-set	RIGHT
+ve-lcmp-v-sort	LOST 0
+ve-lins-b-call	RIGHT
+ve-lins-b-inl	RIGHT
+ve-lins-b-name	RIGHT
+ve-lins-k-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-lins-k-clos	DAMAGE other 0 3 [5 5 t [] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3,3] {a:0,l:3} 3 [{a:1,l:3},{a:2,l:3}]]
+ve-lins-k-cut	RIGHT
+ve-lins-k-cutf	DAMAGE other 0 1 [6 6 t [9,6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-lins-k-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-lins-k-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8}]][5 5 t [] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-lins-k-inl	DAMAGE other 0 3 [5 5 t [] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][3 3 t [3,3] {a:0,l:3} 3 [{a:1,l:3},{a:2,l:3}]]
+ve-lins-k-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-lins-k-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-lins-k-repl	DAMAGE other 0 3 [5 5 t [] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][7 7 t [7,7] {a:0,l:7} 7 [{a:1,l:7},{a:2,l:7}]]
+ve-lins-k-rev	DAMAGE other 0 2 [6 6 t [9,6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-lins-k-set	RIGHT
+ve-lins-k-sort	DAMAGE other 0 2 [6 6 t [9,6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-lins-v-call	RIGHT
+ve-lins-v-clos	RIGHT
+ve-lins-v-cut	RIGHT
+ve-lins-v-cutf	DAMAGE other 0 1 [6 6 t [9,6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-lins-v-deep	RIGHT
+ve-lins-v-front	DAMAGE other 0 3 [8 8 t [9,8,8] {a:0,l:8} 8 [{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-lins-v-inl	RIGHT
+ve-lins-v-name	RIGHT
+ve-lins-v-nest	RIGHT
+ve-lins-v-repl	RIGHT
+ve-lins-v-rev	DAMAGE other 0 2 [6 6 t [9,6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-lins-v-set	RIGHT
+ve-lins-v-sort	DAMAGE other 0 2 [6 6 t [9,6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-lnk-k-call	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ve-lnk-k-clos	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ve-lnk-k-cut	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ve-lnk-k-cutf	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ve-lnk-k-deep	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ve-lnk-k-front	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ve-lnk-k-inl	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ve-lnk-k-name	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ve-lnk-k-nest	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ve-lnk-k-repl	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ve-lnk-k-rev	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ve-lnk-k-set	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ve-lnk-k-sort	REFUSED error: `&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)
+ve-lrem-k-call	LOST 0
+ve-lrem-k-clos	RIGHT
+ve-lrem-k-cut	RIGHT
+ve-lrem-k-cutf	DAMAGE other 0 1 [6 6 t [6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-lrem-k-deep	LOST 0
+ve-lrem-k-front	RIGHT
+ve-lrem-k-inl	RIGHT
+ve-lrem-k-name	LOST 0
+ve-lrem-k-nest	LOST 0
+ve-lrem-k-repl	RIGHT
+ve-lrem-k-rev	DAMAGE other 0 2 [6 6 t [6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-lrem-k-set	RIGHT
+ve-lrem-k-sort	DAMAGE other 0 2 [6 6 t [6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-lwh-v-call	LOST 0
+ve-lwh-v-clos	LOST 0
+ve-lwh-v-cut	LOST 0
+ve-lwh-v-cutf	RIGHT
+ve-lwh-v-deep	LOST 0
+ve-lwh-v-front	LOST 0
+ve-lwh-v-inl	LOST 0
+ve-lwh-v-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-lwh-v-nest	LOST 0
+ve-lwh-v-repl	LOST 0
+ve-lwh-v-rev	DAMAGE other 0 2 [6 6 t [9] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-lwh-v-set	RIGHT
+ve-lwh-v-sort	DAMAGE other 0 2 [6 6 t [9] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-n-v-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-n-v-clos	LOST 0
+ve-n-v-cut	RIGHT
+ve-n-v-cutf	DAMAGE other 0 1 [6 9 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-n-v-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-n-v-front	LOST 0
+ve-n-v-inl	LOST 0
+ve-n-v-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-n-v-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-n-v-repl	LOST 0
+ve-n-v-rev	DAMAGE other 0 2 [6 9 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-n-v-set	RIGHT
+ve-n-v-sort	DAMAGE other 0 2 [6 9 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-ncmp-v-call	LOST 0
+ve-ncmp-v-clos	LOST 0
+ve-ncmp-v-cut	LOST 0
+ve-ncmp-v-cutf	RIGHT
+ve-ncmp-v-deep	LOST 0
+ve-ncmp-v-front	LOST 0
+ve-ncmp-v-inl	LOST 0
+ve-ncmp-v-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-ncmp-v-nest	LOST 0
+ve-ncmp-v-repl	LOST 0
+ve-ncmp-v-rev	DAMAGE other 0 2 [6 14 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-ncmp-v-set	RIGHT
+ve-ncmp-v-sort	DAMAGE other 0 2 [6 14 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-null-k-call	LOST 0
+ve-null-k-clos	RIGHT
+ve-null-k-cut	RIGHT
+ve-null-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:0,l:0},{a:2,l:6}]]
+ve-null-k-deep	LOST 0
+ve-null-k-front	RIGHT
+ve-null-k-inl	RIGHT
+ve-null-k-name	LOST 0
+ve-null-k-nest	LOST 0
+ve-null-k-repl	RIGHT
+ve-null-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:0,l:0},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-null-k-set	RIGHT
+ve-null-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:0,l:0},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-old-b-call	LOST 0
+ve-old-b-inl	RIGHT
+ve-old-b-name	LOST 0
+ve-old-k-call	LOST 0
+ve-old-k-clos	RIGHT
+ve-old-k-cut	RIGHT
+ve-old-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]]
+ve-old-k-deep	LOST 0
+ve-old-k-front	RIGHT
+ve-old-k-inl	RIGHT
+ve-old-k-name	LOST 0
+ve-old-k-nest	LOST 0
+ve-old-k-repl	RIGHT
+ve-old-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-old-k-set	RIGHT
+ve-old-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-old-v-call	RIGHT
+ve-old-v-clos	RIGHT
+ve-old-v-cut	RIGHT
+ve-old-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]]
+ve-old-v-deep	RIGHT
+ve-old-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:1,l:9},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-old-v-inl	RIGHT
+ve-old-v-name	RIGHT
+ve-old-v-nest	RIGHT
+ve-old-v-repl	RIGHT
+ve-old-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-old-v-set	RIGHT
+ve-old-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-rec-b-call	LOST 0
+ve-rec-b-inl	RIGHT
+ve-rec-b-name	LOST 0
+ve-rec-k-call	LOST 0
+ve-rec-k-clos	RIGHT
+ve-rec-k-cut	RIGHT
+ve-rec-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}]]
+ve-rec-k-deep	LOST 0
+ve-rec-k-front	RIGHT
+ve-rec-k-inl	RIGHT
+ve-rec-k-name	LOST 0
+ve-rec-k-nest	LOST 0
+ve-rec-k-repl	RIGHT
+ve-rec-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-rec-k-set	RIGHT
+ve-rec-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-rec-v-call	RIGHT
+ve-rec-v-clos	RIGHT
+ve-rec-v-cut	RIGHT
+ve-rec-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}]]
+ve-rec-v-deep	RIGHT
+ve-rec-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:3,l:9},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-rec-v-inl	RIGHT
+ve-rec-v-name	RIGHT
+ve-rec-v-nest	RIGHT
+ve-rec-v-repl	RIGHT
+ve-rec-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-rec-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:3,l:9},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-rec-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-recc-b-call	LOST 0
+ve-recc-b-inl	RIGHT
+ve-recc-b-name	LOST 0
+ve-recc-k-call	LOST 0
+ve-recc-k-clos	RIGHT
+ve-recc-k-cut	RIGHT
+ve-recc-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}]]
+ve-recc-k-deep	LOST 0
+ve-recc-k-front	RIGHT
+ve-recc-k-inl	RIGHT
+ve-recc-k-name	LOST 0
+ve-recc-k-nest	LOST 0
+ve-recc-k-repl	RIGHT
+ve-recc-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-recc-k-set	RIGHT
+ve-recc-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-recc-v-call	RIGHT
+ve-recc-v-clos	RIGHT
+ve-recc-v-cut	RIGHT
+ve-recc-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}]]
+ve-recc-v-deep	RIGHT
+ve-recc-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:0,l:8} 8 [{a:3,l:9},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-recc-v-inl	RIGHT
+ve-recc-v-name	RIGHT
+ve-recc-v-nest	RIGHT
+ve-recc-v-repl	RIGHT
+ve-recc-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-recc-v-set	DAMAGE other 0 2 [8 8 t [8,8] {a:0,l:8} 8 [{a:3,l:9},{a:2,l:8}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-recc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-rem-k-call	LOST 0
+ve-rem-k-clos	RIGHT
+ve-rem-k-cut	RIGHT
+ve-rem-k-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 6 [{a:2,l:6}]]
+ve-rem-k-deep	LOST 0
+ve-rem-k-front	RIGHT
+ve-rem-k-inl	RIGHT
+ve-rem-k-name	LOST 0
+ve-rem-k-nest	LOST 0
+ve-rem-k-repl	RIGHT
+ve-rem-k-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-rem-k-set	RIGHT
+ve-rem-k-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-sub-v-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-sub-v-clos	LOST 0
+ve-sub-v-cut	RIGHT
+ve-sub-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:9} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-sub-v-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-sub-v-front	LOST 0
+ve-sub-v-inl	LOST 0
+ve-sub-v-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-sub-v-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-sub-v-repl	LOST 0
+ve-sub-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:9} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-sub-v-set	RIGHT
+ve-sub-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:9} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-subc-v-call	RIGHT
+ve-subc-v-clos	RIGHT
+ve-subc-v-cut	RIGHT
+ve-subc-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:3,l:9} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-subc-v-deep	RIGHT
+ve-subc-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:3,l:9} 8 [{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-subc-v-inl	RIGHT
+ve-subc-v-name	RIGHT
+ve-subc-v-nest	RIGHT
+ve-subc-v-repl	RIGHT
+ve-subc-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:3,l:9} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-subc-v-set	RIGHT
+ve-subc-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:3,l:9} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-subw-v-call	RIGHT
+ve-subw-v-clos	RIGHT
+ve-subw-v-cut	RIGHT
+ve-subw-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:3,l:9} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-subw-v-deep	RIGHT
+ve-subw-v-front	DAMAGE other 0 3 [8 8 t [8,8] {a:3,l:9} 8 [{a:1,l:8},{a:2,l:8}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-subw-v-inl	RIGHT
+ve-subw-v-name	RIGHT
+ve-subw-v-nest	RIGHT
+ve-subw-v-repl	RIGHT
+ve-subw-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:3,l:9} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-subw-v-set	RIGHT
+ve-subw-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:3,l:9} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-tw-v-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-tw-v-clos	LOST 0
+ve-tw-v-cut	RIGHT
+ve-tw-v-cutf	DAMAGE other 0 1 [6 6 t [6,6] {a:0,l:6} 9 [{a:1,l:6},{a:2,l:6}]]
+ve-tw-v-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-tw-v-front	LOST 0
+ve-tw-v-inl	LOST 0
+ve-tw-v-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-tw-v-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-tw-v-repl	LOST 0
+ve-tw-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 9 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-tw-v-set	RIGHT
+ve-tw-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 9 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-tx-v-call	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-tx-v-clos	LOST 0
+ve-tx-v-cut	RIGHT
+ve-tx-v-cutf	DAMAGE other 0 1 [6 6 9 [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-tx-v-deep	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-tx-v-front	LOST 0
+ve-tx-v-inl	DAMAGE other 0 2 [5 5 { e.ds += [d(3)]; 9 } [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-tx-v-name	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-tx-v-nest	DAMAGE other 0 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0}]][
+ve-tx-v-repl	LOST 0
+ve-tx-v-rev	DAMAGE other 0 2 [6 6 9 [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-tx-v-set	RIGHT
+ve-tx-v-sort	DAMAGE other 0 2 [6 6 9 [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-txa-v-call	LOST 0
+ve-txa-v-clos	LOST 0
+ve-txa-v-cut	LOST 0
+ve-txa-v-cutf	RIGHT
+ve-txa-v-deep	LOST 0
+ve-txa-v-front	LOST 0
+ve-txa-v-inl	DAMAGE other 0 2 [5 5 t{ e.ds += [d(3)]; 9 } [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]]
+ve-txa-v-name	DAMAGE other 14708 42 [5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]][6 6 t [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][0 0 t [0,0] {a:0,l:0} 0 [{a:1,l:0},{a:2,l:0
+ve-txa-v-nest	LOST 0
+ve-txa-v-repl	LOST 0
+ve-txa-v-rev	DAMAGE other 0 2 [6 6 t9 [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-txa-v-set	RIGHT
+ve-txa-v-sort	DAMAGE other 0 2 [6 6 t9 [6,6] {a:0,l:6} 6 [{a:1,l:6},{a:2,l:6}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-whole-v-call	LOST 0
+ve-whole-v-clos	LOST 0
+ve-whole-v-cut	LOST 0
+ve-whole-v-cutf	RIGHT
+ve-whole-v-deep	LOST 0
+ve-whole-v-front	LOST 0
+ve-whole-v-inl	LOST 0
+ve-whole-v-name	DAMAGE stop thread 'main' (1823676) panicked at src/vector.rs:408:5:
+ve-whole-v-nest	LOST 0
+ve-whole-v-repl	LOST 0
+ve-whole-v-rev	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
+ve-whole-v-set	RIGHT
+ve-whole-v-sort	DAMAGE other 0 2 [6 6 t [6,6] {a:0,l:6} 6 [{a:3,l:9}]][5 5 t [5,5] {a:0,l:5} 5 [{a:1,l:5},{a:2,l:5}]]
