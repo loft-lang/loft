@@ -1,0 +1,262 @@
+## The programs of several files in `tests/lib`, and what the command says of each
+## (`library_programs_test.loft`): the exit code, then every line, `%` for the version of loft.
+
+= bad_import_main.loft
+exit 3
+Error: Name 'nope' not found in library at bad_import_main.loft:2
+
+= c97_shadow_main.loft
+exit 0
+Warning[shadowed-by-method]: `clamp` is also a method on `float` (defined at 01_code.loft and a call `clamp(<float>, …)` resolves the method — so this function is unreachable by its bare name, here and in anything that imports it at c97_shadowlib.loft:3
+Warning[never-read]: Parameter lo is never read at c97_shadowlib.loft:3
+Warning[never-read]: Parameter hi is never read at c97_shadowlib.loft:3
+
+= callback_main.loft
+exit 0
+hold 220
+nested 15
+text 12 float 6 rec 45
+capture 101
+returned 15 back 16
+loop 15
+par 606
+text [t8] [p9] [v3!] 6445
+closure 34 46
+heap 33 15 7 6 10 60 5497500
+holders 14
+
+= dupmethod_ab_main.loft
+exit 0
+106 206 306 112 206
+
+= dupmethod_ba_main.loft
+exit 0
+106 206 306 112 206
+
+= dupmethod_hint_main.loft
+exit 3
+Error: Unknown function go — did you mean the method `x.go(…)` on dupmethod_b::Thing? (`go` is a method: `go(x, …)` reaches it for a receiver of that type once the name is in scope — a package's method is imported by name, `use <package>::(go)`; see LOFT_DATA.md § Methods and function calls) at dupmethod_hint_main.loft:18
+
+= dupname_ab_main.loft
+exit 3
+Error: `Chunk` is declared by more than one package here — write dupname_a::Chunk or dupname_b::Chunk to say which at dupname_ab_main.loft:8
+Error: `shared` is declared by more than one package here — write dupname_a::shared or dupname_b::shared to say which at dupname_ab_main.loft:9
+Error: `SHARED_C` is declared by more than one package here — write dupname_a::SHARED_C or dupname_b::SHARED_C to say which at dupname_ab_main.loft:9
+
+= dupname_ba_main.loft
+exit 3
+Error: `Chunk` is declared by more than one package here — write dupname_a::Chunk or dupname_b::Chunk to say which at dupname_ba_main.loft:7
+? Error: Unknown field Chunk.ck_cells at dupname_ba_main.loft:7
+Error: `shared` is declared by more than one package here — write dupname_a::shared or dupname_b::shared to say which at dupname_ba_main.loft:8
+Error: `SHARED_C` is declared by more than one package here — write dupname_a::SHARED_C or dupname_b::SHARED_C to say which at dupname_ba_main.loft:8
+
+= dupname_qualified_main.loft
+exit 0
+9 5 1 2
+
+= dupname_unused_main.loft
+exit 0
+10 20
+
+= entrylib.loft
+exit 1
+error: assertion failed: the MODULE's main ran in place of the importing program's
+  --> entrylib.loft:20:1
+   |
+20 |   assert(false, "the MODULE's main ran in place of the importing program's");
+   | ^
+
+= fwdpriv_ab_main.loft
+exit 0
+7 18
+
+= fwdpriv_ac_main.loft
+exit 3
+Error: type 'W' is private — declare it `pub` to construct it outside its library at fwdpriv_c.loft:3
+
+= fwdpriv_ba_main.loft
+exit 0
+7 18
+
+= gatefull_main.loft
+exit 0
+plain 21
+ret_sorted 3 22
+ret_index 3 11
+ret_hash 3 22
+ret_sorted_loop 13000
+ret_field_text hello [hello] 5
+ret_lit [fixed] 5 <fixedhello
+stdlib [tool] bin] 14 <tool
+ret_tuple 8 t4
+ret_pair 6 15 1999000
+ret_fpair 1.5 3.25
+ret_mixed 6 -6 true
+ret_nested 36 1.5 true
+ret_pair_null -1 7
+arg_tuple 304
+arg_tuple_var 709 x7
+arg_tuple_nested 6 0
+arg_tuple_ref 33
+arg_ref 6
+arg_ref_more 3 true 12 13
+arg_ref_field 7 5000
+arg_ref_rec 1015
+arg_ref_rec_rebind 0 77
+arg_ref_vec 3 [1,3,6]
+arg_ref_hash 10 93
+arg_fn 11
+measure_gpt 6 0
+style_gpt 4.5
+ret_fn 21
+local_lambda 11 n4 15
+gen 60
+gen_text t0t7t14 <s0><s1><s2> <t0><t7>
+gen_float 3 gen_bool 3
+gen_rec 614 gen_buf 3000
+sum_gen 60
+total_gen 10 60 6 30
+par_sum 18
+arm 14
+par_block 15
+uses_generic 20
+Warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it at gatefull_main.loft:100
+Warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it at gatefull_main.loft:103
+Warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it at gatefull_main.loft:106
+Warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it at gatefull_main.loft:108
+Warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it at gatefull_main.loft:111
+Warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it at gatefull_main.loft:114
+
+= hostedcallback_main.loft
+exit 0
+11 16 3 3
+
+= hostedfield_main.loft
+exit 0
+8.5 12.5 16 t
+
+= hostedlib_main.loft
+exit 0
+alpha 27 54 20100 201 2 32
+Warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it at hostedlib_main.loft:125
+Warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it at hostedlib_main.loft:129
+Warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it at hostedlib_main.loft:131
+
+= hostedlib_shift_main.loft
+exit 0
+alpha 27 54 20100 201 2 32 7
+
+= hostedmods_main.loft
+exit 0
+quad -0.5 0.5
+
+= hostedshim_main.loft
+exit 0
+9 count 9
+Warning[dropped-result]: the result of `bump` is dropped: nothing reads it at hostedshim_main.loft:9
+Warning[dropped-result]: the result of `bump` is dropped: nothing reads it at hostedshim_main.loft:10
+
+= issue1080_main.loft
+exit 3
+Error: Library 'grid1080' not found — searched , lib_dirs, and sibling packages at issue1080_main.loft:10
+Error: Library 'user1080' not found — searched , lib_dirs, and sibling packages at issue1080_main.loft:11
+
+= issue852_main.loft
+exit 0
+turn=42 call=200 other=300
+
+= issue853_main.loft
+exit 0
+qualified=5 stdlib_free=3 stdlib_method=true
+Warning[shadowed-by-method]: `split` is also a method on `text` (defined at 02_files.loft and a call `split(<text>, …)` resolves the method — so this function is unreachable by its bare name, here and in anything that imports it at issue853lib.loft:8
+
+= issue940_main.loft
+exit 0
+bare=0 qualified=10 private=1 free=903 own=8
+Warning[shadowed-by-method]: `clamp` is also a method on `float` (defined at 01_code.loft and a call `clamp(<float>, …)` resolves the method — so this function is unreachable by its bare name, here and in anything that imports it at issue940lib.loft:17
+Warning[shadowed-by-method]: `floor_mod` is also a method on `integer` (defined at 01_code.loft and a call `floor_mod(<integer>, …)` resolves the method — so this function is unreachable by its bare name, here and in anything that imports it at issue940lib.loft:23
+
+= match_lib_enum_main.loft
+exit 0
+
+= p143_main.loft
+exit 0
+
+= p144_main.loft
+exit 0
+Advice[slow-reference-parameter]: `&` on parameter `b` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it at p144_entry.loft:3
+
+= p144_test.loft
+exit 3
+Error: unknown type Box — `p144_pkg` uses it from `p144_types` but does not pass it on, because a plain `use` binds for its own file only: write `p144_types::Box`, or have `p144_pkg` pass it on with `pub use p144_types::(Box);` at p144_test.loft:5
+Error: unknown type Box — `p144_pkg` uses it from `p144_types` but does not pass it on, because a plain `use` binds for its own file only: write `p144_types::Box`, or have `p144_pkg` pass it on with `pub use p144_types::(Box);` at p144_test.loft:12
+
+= p145_main2.loft
+exit 0
+Advice[slow-reference-parameter]: `&` on parameter `m` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it at p145_entry2.loft:15
+
+= p173_cycle_main.loft
+exit 0
+
+= p178_slot_alias.loft
+exit 0
+Advice[slow-reference-parameter]: `&` on parameter `tools` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it at p178_slot_alias.loft:27
+
+= p180_single_to_float_field.loft
+exit 0
+
+= p181_inline_field_access.loft
+exit 0
+
+= p3_alias_main.loft
+exit 0
+
+= p4_flat_rejected.loft
+exit 3
+Error: import multiple names with parentheses: `use enumlib::(a, b, …)` at p4_flat_rejected.loft:4
+
+= p4_group_main.loft
+exit 0
+
+= package_absent_test_main.loft
+exit 3
+Error: Library 'no_such_package_anywhere' not found — searched , lib_dirs, and sibling packages at package_absent_test_main.loft:1
+
+= package_badconstraint_test_main.loft
+exit 3
+Fatal: Package 'testpkg_badconstraint' has an invalid loft version requirement '^0.9': unsupported version constraint '^0.9' — use >=, <=, >, <, =, or a comma-separated range at package_badconstraint_test_main.loft:3
+
+= package_contract_future_test_main.loft
+exit 3
+Fatal: Package 'testpkg_contract_future' requires loft contract >= 1 but this loft is contract 0 at package_contract_future_test_main.loft:3
+
+= package_contract_ok_test_main.loft
+exit 0
+
+= package_test_main.loft
+exit 0
+
+= package_upperbound_test_main.loft
+exit 3
+Fatal: Package 'testpkg_upperbound' requires loft <=0.1 but interpreter is % at package_upperbound_test_main.loft:3
+
+= package_version_order_test_main.loft
+exit 3
+Fatal: Package 'testpkg_future' requires loft >=99999.0 but interpreter is % at testpkg_uses_future.loft:1
+
+= package_version_test_main.loft
+exit 3
+Fatal: Package 'testpkg_future' requires loft >=99999.0 but interpreter is % at package_version_test_main.loft:2
+
+= pkg714_main.loft
+exit 0
+pkg714 ok
+
+= selective_import_main.loft
+exit 0
+
+= struct_order_main.loft
+exit 0
+
+= wildcard_import_main.loft
+exit 0

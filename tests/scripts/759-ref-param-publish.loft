@@ -21,6 +21,8 @@
 //
 // @FR-F-ParamRef: `b = mk_adopt(n)` writes through to the caller, who then reads 23, 34, 104, n22.
 // @FR-O-Derived: a buffer published through `&` is transferred, so it is not freed at the callee's exit.
+// @ARMED: default
+// @ARMED: LOFT_POISON=1
 
 // @PLN9: cwd-relative paths — the File cell does cwd-relative file I/O.
 #cwd

@@ -1,0 +1,200 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I77 — the effective version this loft answers to:
+//   1. `LOFT_VERSION` in the environment overrides outright.
+//   2. A shipped release or daily bundle carries `version = …` in `BUILD-INFO` beside `bin/loft`.
+//   3. A git checkout of loft itself answers `loft_version::LOFT_VERSION` when `HEAD` carries
+//      `v<release>`, or `<last release's YYYY.M>.<yyyymmdd of HEAD in UTC>` on any other commit.
+//   4. Any other directory (e.g. an unpacked source archive without `.git`) answers `LOFT_VERSION`.
+
+use crt;
+use process;
+use loft_root;
+use loft_version;
+
+fn is_digits(t: text) -> boolean {
+  if t == "" {
+    return false;
+  }
+  for i in 0..size(t) {
+    b = t.byte_at(i);
+    if b < 48 || b > 57 {
+      return false;
+    }
+  }
+  true
+}
+
+fn is_three_part_version(t: text) -> boolean {
+  parts = t.trim().split('.');
+  if len(parts) != 3 {
+    return false;
+  }
+  for p in parts {
+    if !is_digits(p) {
+      return false;
+    }
+  }
+  true
+}
+
+fn pad2(n: integer) -> text {
+  if n < 10 { "0{n}" } else { "{n}" }
+}
+
+fn pad4(n: integer) -> text {
+  if n < 10 { "000{n}" } else if n < 100 { "00{n}" } else if n < 1000 { "0{n}" } else { "{n}" }
+}
+
+// Howard Hinnant's civil-from-days algorithm: UTC epoch seconds -> `YYYYMMDD` (`""` when < 0).
+pub fn utc_day_from_epoch(epoch_secs: integer) -> text {
+  if epoch_secs < 0 {
+    return "";
+  }
+  z = epoch_secs / 86400 + 719468;
+  era = z / 146097;
+  doe = z - era * 146097;
+  yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  y = yoe + era * 400;
+  doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  mp = (5 * doy + 2) / 153;
+  d = doy - (153 * mp + 2) / 5 + 1;
+  m = if mp < 10 { mp + 3 } else { mp - 9 };
+  year = y + if m <= 2 { 1 } else { 0 };
+  "{pad4(year)}{pad2(m)}{pad2(d)}"
+}
+
+// Extract `version = <X.Y.Z>` from a bundle's `BUILD-INFO` (`scripts/make-release.sh`).
+pub fn build_info_version(content: text) -> text {
+  for line in content.replace("\r\n", "\n").split('\n') {
+    l = line.trim();
+    eq = l.find("=") ?? -1;
+    if eq > 0 && l[0..eq].trim() == "version" {
+      v = l[eq + 1..size(l)].trim();
+      if is_three_part_version(v) {
+        return v;
+      }
+    }
+  }
+  ""
+}
+
+// Combine `release` (`Cargo.toml` / `LOFT_VERSION`), tags on `HEAD`, the newest reachable release
+// tag `base_tag`, and `HEAD`'s 8-digit UTC commit day into the effective version.
+pub fn compose_daily_version(release: text, head_tags: text, base_tag: text, day: text) -> text {
+  want_tag = "v{release}";
+  for t in head_tags.replace("\r\n", "\n").split('\n') {
+    if t.trim() == want_tag {
+      return release;
+    }
+  }
+  if size(day) != 8 || !is_digits(day) {
+    return release;
+  }
+  raw_base = base_tag.replace("\r\n", "\n").split('\n')[0] ?? "";
+  trimmed = raw_base.trim();
+  base = if trimmed.starts_with("v") { trimmed[1..size(trimmed)] } else if trimmed != "" { trimmed } else { release };
+  parts = base.split('.');
+  if len(parts) >= 2 && is_digits(parts[0]!) && is_digits(parts[1]!) {
+    return "{parts[0]!}.{parts[1]!}.{day}";
+  }
+  release
+}
+
+fn norm_dir(p: text) -> text {
+  if p == "" {
+    return "";
+  }
+  rp = crt::real_path(p).replace("\\", "/");
+  s = if size(rp) > 1 && rp.ends_with("/") { rp[0..size(rp) - 1] } else { rp };
+  if crt::windows() { s.to_lowercase() } else { s }
+}
+
+fn git_in(root: text, args: vector<text>) -> text {
+  flags = [for a in args { if a.starts_with("-") { process::flag(a) } else { process::flag(a) } }];
+  _ = flags;
+  // Build argv explicitly through `process::Command` with vouched git flags.
+  c: process::Command = "git -C {process::path(root)}";
+  for a in args {
+    if a.starts_with("-") {
+      more: process::Command = "{process::flag(a)}";
+      c.argv += more.argv;
+    } else {
+      c.argv += [a];
+    }
+  }
+  r = c.run(timeout: 5000);
+  if !r.ok { "" } else { r.stdout.replace("\r\n", "\n").trim() }
+}
+
+fn candidate_loft_root(repo_hint: text) -> text {
+  if repo_hint != "" && exists("{repo_hint}/default/01_code.loft") {
+    return crt::real_path(repo_hint).replace("\\", "/");
+  }
+  pdir = program_directory();
+  if pdir != "" {
+    by_exe = loft_root::above(crt::real_path(pdir).replace("\\", "/"));
+    if by_exe != "" {
+      return by_exe;
+    }
+  }
+  here = crt::real_path(".").replace("\\", "/");
+  by_cwd = loft_root::above(here);
+  if by_cwd != "" {
+    return by_cwd;
+  }
+  ""
+}
+
+pub fn effective_version_in(root: text) -> text {
+  release = loft_version::LOFT_VERSION;
+  if root == "" || !exists("{root}/default/01_code.loft") {
+    return release;
+  }
+  if is_file("{root}/BUILD-INFO") {
+    bv = build_info_version(file("{root}/BUILD-INFO").content() ?? "");
+    if bv != "" {
+      return bv;
+    }
+  }
+  top = git_in(root, ["rev-parse", "--show-toplevel"]);
+  if top == "" || norm_dir(top) != norm_dir(root) {
+    return release;
+  }
+  tagged = git_in(root, ["tag", "--points-at", "HEAD"]);
+  ct_raw = git_in(root, ["log", "-1", "--format=%ct"]);
+  if !is_digits(ct_raw) {
+    return release;
+  }
+  ct = ct_raw as integer? ?? -1;
+  day = utc_day_from_epoch(ct);
+  if day == "" {
+    return release;
+  }
+  base = git_in(root, ["describe", "--tags", "--abbrev=0", "--match", "v[0-9]*"]);
+  if base == "" {
+    base = git_in(root, ["tag", "-l", "v[0-9]*", "--sort=-v:refname"]);
+  }
+  compose_daily_version(release, tagged, base, day)
+}
+
+pub fn effective_version(repo_hint: text = "") -> text {
+  ov = (env_variable("LOFT_VERSION") ?? "").trim();
+  if ov != "" {
+    return ov;
+  }
+  pdir = program_directory();
+  if pdir != "" {
+    for bi in ["{pdir}/../BUILD-INFO", "{pdir}/BUILD-INFO"] {
+      if is_file(bi) {
+        bv = build_info_version(file(bi).content() ?? "");
+        if bv != "" {
+          return bv;
+        }
+      }
+    }
+  }
+  effective_version_in(candidate_loft_root(repo_hint))
+}

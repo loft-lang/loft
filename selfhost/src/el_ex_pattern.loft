@@ -2259,6 +2259,10 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
         return null;
       }
       lit = pattern_literal(e, vars, le!);
+      if !e.first_pass && !(lit.tp is TyNull) && el_convert::apart(e, lit.tp, st) {
+        el::diag_error(e, el_ex_null::node_start(e, le!), "cannot match {el_convert::source_type_name(e, st)} against pattern of type {el_convert::source_type_name(e, lit.tp)}");
+        return ir::NdBoolean { b: false };
+      }
       r = call_op(e, vars, "==", [ir::NdVar { n: v }, lit.code], [st, st]);
       if el_types::is_unknown(r.tp) {
         return null;

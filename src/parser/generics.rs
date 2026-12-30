@@ -2275,6 +2275,22 @@ impl Parser {
                 );
                 return;
             }
+            if args.len() == 4
+                && matches!(args[2].unspan(), Value::Int(Self::HANDED_PENDING))
+                && let Value::Block(asked) = args[3].unspan()
+            {
+                let (a0, a1) = (args[0].clone(), args[1].clone());
+                let concrete = concrete_from(self, None, &asked.result);
+                let name = match self.data.def(d_nr).name() {
+                    "OpDeliver" => "deliver",
+                    "OpExpose" => "expose",
+                    _ => "release",
+                };
+                let at = *self.lexer.pos();
+                let row = self.handed_row(name, &concrete, &at).unwrap_or(u16::MAX);
+                *code = Value::Call(d_nr, vec![a0, a1, Value::Int(i32::from(row))]);
+                return;
+            }
             if args.len() == 2
                 && matches!(args[0].unspan(), Value::Int(Self::TYPE_NAME_PENDING))
                 && let Value::Block(asked) = args[1].unspan()

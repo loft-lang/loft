@@ -21,6 +21,7 @@ use el_ex_copy;
 use ir_pass_tree;
 use scope_fn;
 use binds;
+use own;
 use el_ex_deliver;
 use el_ex_text_return;
 use el_ex_tail_view;
@@ -317,12 +318,23 @@ pub fn collapse_defining_call(vars: el_vars::Vars, bl: ir::Block, v: integer) ->
   out
 }
 
-// `@FR-O-Buffer` (`fill_buffer_bound_to_forwarder`): a vector return buffer bound to a native/rust
-// call delivering its own store (`OpCastVectorFromText`) runs into `__fwd` and adopts its elements.
+// Every bind of the return buffer `v` from a call fills the buffer the caller handed in: a call that makes a store of its
+// own runs into `__fwd` first, any other is handed the buffer.  Null where one of them can do neither.
+pub fn fill_from_calls(e: el::El, vars: el_vars::Vars, bl: ir::Block, v: integer) -> ir::Block? {
+  filled = fill_forwarder_binds(e, vars, bl, v);
+  if filled == null {
+    return collapse_defining_call(vars, bl, v);
+  }
+  if !bound_from_call(ir::NdBlock { block: [filled!] }, v) {
+    return filled;
+  }
+  collapse_defining_call(vars, filled!, v)
+}
+
+// `@FR-O-Buffer` (`fill_buffer_bound_to_forwarder`): a vector return buffer bound to a call that answers a store of its
+// own (`OpCastVectorFromText`) runs into `__fwd` and adopts its elements.  Null where no bind is one.
 pub fn fill_forwarder_binds(e: el::El, vars: el_vars::Vars, bl: ir::Block, v: integer) -> ir::Block? {
-  state = [0, 0]; // [good_count, bad_count]
-  check_forwarder_binds(e, ir::NdBlock { block: [bl] }, v, state);
-  if state[0]! == 0 || state[1]! > 0 {
+  if !some_forwarder_bind(e, ir::NdBlock { block: [bl] }, v) {
     return null;
   }
   elm = match el_types::base(el_vars::tp(vars, v)) { TyVector { inner: ei } => ei, _ => return null };
@@ -337,35 +349,36 @@ pub fn fill_forwarder_binds(e: el::El, vars: el_vars::Vars, bl: ir::Block, v: in
   out
 }
 
+// `Parser::mints_into_buffer`.  A loft function makes the store too where it forwards such a call, whatever buffer it is
+// handed, and where it takes no buffer, as an instance of a generic does (loft#3360).
 fn mints_into_buffer(e: el::El, buf: integer, var: integer, rhs: ir::Node) -> boolean {
-  if var != buf || el_ir::reads_var(rhs, buf) {
+  if var != buf {
     return false;
   }
   match el_ir::unspan(rhs) {
     NdCall { def_nr } => {
       cd = el::def(e, def_nr);
-      ((cd.code[0] ?? ir::NdNull) is NdNull) && (cd.native != "" || cd.rust != "") && !starts_with(cd.name, "OpGet")
+      if binds::loft_defined(e.b, def_nr) {
+        handed = binds::hidden_return_buffer_attr(cd) ?? -1;
+        return el_types::base(cd.returned[0] ?? ir::TyVoid) is TyVector && !own::returns_borrowed_view(cd) && (handed < 0 || el_ex_text_return::forwards_foreign_store(e, def_nr, 0));
+      }
+      ((cd.code[0] ?? ir::NdNull) is NdNull) && (cd.native != "" || cd.rust != "") && !starts_with(cd.name, "OpGet") && !el_ir::reads_var(rhs, buf)
     },
     _ => false
   }
 }
 
-fn check_forwarder_binds(e: el::El, n: ir::Node, v: integer, state: vector<integer>) {
+fn some_forwarder_bind(e: el::El, n: ir::Node, v: integer) -> boolean {
   match el_ir::unspan(n) {
-    NdSet { var, inner } => {
-      if var == v && !(el_ir::unspan(inner) is NdNull) {
-        if mints_into_buffer(e, v, var, inner) {
-          state[0] = state[0]! + 1;
-        } else if el_ir::unspan(inner) is NdCall {
-          state[1] = state[1]! + 1;
-        }
-      }
-    },
+    NdSet { var, inner } => if mints_into_buffer(e, v, var, inner) { return true; },
     _ => {}
   }
   for c in el_ir::children(el_ir::unspan(n)) {
-    check_forwarder_binds(e, c, v, state);
+    if some_forwarder_bind(e, c, v) {
+      return true;
+    }
   }
+  false
 }
 
 // `Parser::emit_forward_copy_409`: the tail `tail` of the body block `bl`, a call answering a
@@ -417,6 +430,7 @@ fn rewrite_forwarder_bind(e: el::El, n: ir::Node, v: integer, fwd: integer, rec_
     } else {
       ir::NdSet { var: var, inner: rewrite_forwarder_bind(e, inner, v, fwd, rec_tp) }
     },
+    NdReturn { inner } => ir::NdReturn { inner: rewrite_forwarder_bind(e, inner, v, fwd, rec_tp) },
     NdIf { cond, t, f } => ir::NdIf { cond: cond, t: rewrite_forwarder_bind(e, t, v, fwd, rec_tp), f: rewrite_forwarder_bind(e, f, v, fwd, rec_tp) },
     NdBlock { block } => {
       bl = block[0];
@@ -807,6 +821,10 @@ pub fn exit_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rbuf: integer
 // so the callee answers one store whichever exit it takes; any other exit keeps every per-exit
 // store.  A buffer only chains renamed is taken alike (`exit_buffer`).
 pub fn literal_exits_into_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rbuf: integer, result: ir::TypeT) -> ir::Node {
+  // (`LOFT_NO_LITERAL_EXIT_BUFFER=1` leaves every such `return` its own store.)
+  if env_variable("LOFT_NO_LITERAL_EXIT_BUFFER") != null {
+    return code;
+  }
   // A `null` tail is no record: Rust's delivery arms, which run this pass, are never reached.
   if e.first_pass || el::def(e, e.context).name.contains("__lambda") || el_ex_copy::null_sentinel_tail(e, code) || el_ir::unspan(el_expressions::body_tail(code)) is NdNull {
     return code;
@@ -1272,4 +1290,79 @@ pub fn template_exits(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: intege
   delivered = ir::TyVector { inner: elem, dep: [attr_nr(el::def(e, e.context), "__retbuf")] };
   e.b.data.definitions[e.context].returned = [if result is TyOptional { ir::TyOptional { inner: delivered } } else { delivered }];
   ir::NdBlock { block: [bl] }
+}
+
+// The value the plain blocks of `n` end in: `n` itself where it is no such block.
+pub fn block_value(n: ir::Node) -> ir::Node {
+  u = el_ir::unspan(n);
+  match u {
+    NdBlock { block } => if block[0].name == "block" && len(block[0].operators) > 0 { block_value(block[0].operators[-1]!) } else { u },
+    _ => u
+  }
+}
+
+// `n` with every way through that ends in `null` ending in `OpNullRefSentinel()`.
+pub fn absent_ends(e: el::El, n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: absent_ends(e, inner) },
+    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: absent_ends(e, t), f: absent_ends(e, f) },
+    NdBlock { block } => {
+      b = block[0];
+      if len(b.operators) > 0 {
+        b.operators[-1] = absent_ends(e, b.operators[-1]!);
+      }
+      ir::NdBlock { block: [b] }
+    },
+    NdInsert { items } => {
+      if len(items) > 0 {
+        items[len(items) - 1] = absent_ends(e, items[-1]!);
+      }
+      ir::NdInsert { items: items }
+    },
+    _ => if el_ex_deliver::all_leaves_null(e, n) { el::cl(e, "OpNullRefSentinel", []) } else { n }
+  }
+}
+
+// Does every way through `n` answer the buffer `rb`, or null?
+pub fn answers_buffer(e: el::El, n: ir::Node, rb: integer) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar { n: v } => v == rb,
+    NdReturn { inner } => answers_buffer(e, inner, rb),
+    NdIf { t, f } => answers_buffer(e, t, rb) && answers_buffer(e, f, rb),
+    NdBlock { block } => len(block[0].operators) > 0 && answers_buffer(e, block[0].operators[-1]!, rb),
+    NdInsert { items } => len(items) > 0 && answers_buffer(e, items[-1]!, rb),
+    NdCall { def_nr } => el::def(e, def_nr).name == "OpNullRefSentinel",
+    _ => false
+  }
+}
+
+// A returned value whose ways through all end in a vector literal, or in `null` beside one: a
+// block (`return { k = 7; [k] }`), or, for a `vector<T>?`, an `if` or a `match` too.
+pub fn returned_literals(e: el::El, n: integer, optional: boolean) -> boolean {
+  (e.p.nodes[n] is SBlock || (optional && (e.p.nodes[n] is SIf || e.p.nodes[n] is SMatch))) && literal_ends(e, n, optional) == 1
+}
+
+// 1 where some way through `n` ends in a literal and every other in one or in `null`, 0 where all
+// end in `null`, -1 otherwise.
+fn literal_ends(e: el::El, n: integer, optional: boolean) -> integer {
+  ends: vector<integer> = [];
+  match e.p.nodes[n] {
+    SNull { at: _ } => return if optional { 0 } else { -1 },
+    SVecLit { items } => return if len(items) > 0 { 1 } else { -1 },
+    SBlock { at: _ } => {
+      t = el_ex_deliver::tail_syntax(e, n);
+      return if t >= 0 && t != n { literal_ends(e, t, optional) } else { -1 };
+    },
+    SIf { then, other } => {
+      if other == null { return -1; }
+      ends = [literal_ends(e, then, optional), literal_ends(e, other!, optional)];
+    },
+    SMatch { arms } => {
+      for a in arms {
+        ends += [match e.p.nodes[a] { SArm { body } => if body == null { -1 } else { literal_ends(e, body!, optional) }, _ => -1 }];
+      }
+    },
+    _ => return -1
+  }
+  if ends.contains(-1) || len(ends) == 0 { -1 } else if ends.contains(1) { 1 } else { 0 }
 }

@@ -2748,6 +2748,15 @@ impl Parser {
         let mut code = Value::Var(w);
         let found: std::collections::HashSet<String> =
             given.iter().map(|(n, _, _)| n.clone()).collect();
+        // `@FR-Col-Group` — a linked group is written here as `parse_object` writes it: its
+        // headers first, what is given, the defaults, and then what the other members are owed.
+        let primed = self.linked_group_offsets(d);
+        let mut offsets: Vec<u16> = primed.iter().copied().collect();
+        offsets.sort_unstable();
+        for off in offsets {
+            let zero = [code.clone(), Value::Int(i32::from(off)), Value::Int(0)];
+            list.push(self.cl("OpSetInt4", &zero));
+        }
         let mut fills = Vec::new();
         let mut before = std::collections::HashSet::new();
         for (name, mut value, value_tp) in given {
@@ -2768,14 +2777,7 @@ impl Parser {
                 fills.push(bulk);
             }
         }
-        self.object_init(
-            &mut list,
-            d,
-            0,
-            &code,
-            &found,
-            &std::collections::HashSet::new(),
-        );
+        self.object_init(&mut list, d, 0, &code, &found, &primed);
         let filled = before
             .into_iter()
             .filter(|f| {

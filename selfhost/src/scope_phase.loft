@@ -1643,7 +1643,7 @@ fn literal_buffers_of(b: ir::Bundle, v: integer, rhs: ir::Node, f: ir::Function,
   if len(buffers) == 0 {
     return;
   }
-  moved = scope_inline_returns::moved_join_holders(rhs, f);
+  moved = scope_inline_returns::moved_join_holders(b, rhs, f);
   for t in buffers {
     if t != v && !scope_fn::has(moved, t) {
       scope_scan::list_add(out, v, t);

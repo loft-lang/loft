@@ -1,0 +1,84 @@
+=== a_mutated_copy_of_a_parameter_is_a_lost_write
+struct Foo { a: integer, b: integer }
+fn plain(s: Foo) { snap = s; snap.a = 7; }
+fn linked(s: &Foo) { snap = s; snap.a = 7; s.b = 1; }
+fn main() { f = Foo { a: 0, b: 5 }; plain(f); linked(f); print("r={f.a},{f.b}"); }
+--- both 0
+r=0,1
+Advice[slow-reference-parameter]: `&` on parameter `s` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it at a_mutated_copy_of_a_parameter_is_a_lost_write.loft:3:21
+Warning[lost-write]: 'snap' is mutated but its value is never read — the write is LOST. A whole-value bind (`snap = …`) COPIES the heap value, so the mutation lands in the copy, not the source. at a_mutated_copy_of_a_parameter_is_a_lost_write.loft:2:26|19
+Warning[lost-write]: 'snap' is mutated but its value is never read — the write is LOST. A whole-value bind (`snap = …`) COPIES the heap value, so the mutation lands in the copy, not the source. at a_mutated_copy_of_a_parameter_is_a_lost_write.loft:3:28|21
+=== a_mutated_projection_of_a_parameter_is_lost_and_its_link_stays_silent
+struct Foo { a: integer, b: integer }
+struct W { f: Foo }
+fn g(w: W) { m = w.f; m.a = 7; }
+fn h(w: W) { n = &w.f; n.b = 9; }
+fn main() { x = W { f: Foo { a: 0, b: 5 } }; g(x); h(x); print("r={x.f.a},{x.f.b}"); }
+--- both 0
+r=0,9
+Warning[lost-write]: 'm' is mutated but its value is never read — the write is LOST. A whole-value bind (`m = …`) COPIES the heap value, so the mutation lands in the copy, not the source. at a_mutated_projection_of_a_parameter_is_lost_and_its_link_stays_silent.loft:3:17|13
+=== a_parameter_read_by_a_later_default_is_not_dead
+fn window(rows: integer, height: integer = rows * 10) -> integer { height }
+fn main() { println("{window(4)} {window(4, 7)}"); }
+--- both 0
+40 7
+=== a_parameter_read_by_a_later_default_is_not_dead.2
+fn twice(n: integer) -> integer { n * 2 }
+fn window(rows: integer, height: integer = twice(rows)) -> integer { height }
+fn main() { println("{window(4)}"); }
+--- both 0
+8
+=== a_parameter_read_by_a_later_default_is_not_dead.3
+fn window(rows: integer, tags: vector<integer> = [rows, rows]) -> integer { len(tags) + rows }
+fn main() { println("{window(4)}"); }
+--- both 0
+6
+=== a_parameter_read_by_a_later_default_is_not_dead.4
+fn window(rows: integer, height: integer = 40) -> integer { height }
+fn main() { println("{window(4)}"); }
+--- both 0
+40
+Warning[never-read]: Parameter rows is never read at a_parameter_read_by_a_later_default_is_not_dead.4.loft:1:60
+=== a_parameter_read_by_a_later_default_is_not_dead.5
+fn window(rows: integer, spare: integer, height: integer = rows * 10) -> integer { height }
+fn main() { println("{window(4, 9)}"); }
+--- both 0
+40
+Warning[never-read]: Parameter spare is never read at a_parameter_read_by_a_later_default_is_not_dead.5.loft:1:83
+=== a_whole_write_through_a_keyed_link_is_not_a_dead_store
+struct Ek { k: integer }
+fn linked() -> integer { n: hash<Ek[k]> = [Ek { k: 7 }]; c = &n; c = [Ek { k: 2 }, Ek { k: 3 }]; len(n) }
+fn copied() -> integer { m: hash<Ek[k]> = [Ek { k: 7 }]; d = m; d = [Ek { k: 2 }]; len(d) }
+fn main() { print("r={linked()},{copied()}"); }
+--- run 0
+r=2,1
+Warning[dead-assignment]: Dead assignment — 'd' is overwritten before being read at a_whole_write_through_a_keyed_link_is_not_a_dead_store.loft:3:64
+=== a_write_through_a_null_bound_local_is_not_a_lost_write
+struct P { x: integer }
+fn main() {
+  p: P? = null;
+  p.x = 5;
+  println("done");
+}
+--- run 0
+done
+=== a_written_value_struct_parameter_nothing_reads_is_a_lost_write
+value struct V198 { x: integer }
+struct S198 { x: integer }
+fn set198(p: V198) { p.x = 4; }
+fn bump198(p: V198) { p.x += 1; }
+fn read198(p: V198) -> integer { p.x = 4; p.x }
+fn ref198(p: &V198) { p.x = 4; }
+fn plain198(p: S198) { p.x = 4; }
+fn main() { a = V198 { x: 1 }; set198(a); bump198(a); r = read198(a); ref198(a);
+  s = S198 { x: 1 }; plain198(s);
+  println("{a.x} {r} {s.x}"); }
+--- both 0
+4 4 4
+Warning[lost-write]: 'p' is written but never read — the write is LOST. A value-struct parameter is the argument's value, so the write stays in this function and the caller's value does not change. at a_written_value_struct_parameter_nothing_reads_is_a_lost_write.loft:3:21|12
+Warning[lost-write]: 'p' is written but never read — the write is LOST. A value-struct parameter is the argument's value, so the write stays in this function and the caller's value does not change. at a_written_value_struct_parameter_nothing_reads_is_a_lost_write.loft:4:22|13
+=== an_unknown_method_with_a_named_argument_reports_one_error
+struct S986 { a: integer }
+fn main() { s = S986 { a: 1 }; println("{s.nosuch(width: 3)}"); }
+--- run 3
+Error: Unknown field S986.nosuch at an_unknown_method_with_a_named_argument_reports_one_error.loft:2:51|43

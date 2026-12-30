@@ -1,0 +1,70 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Every `.loft` file of this repository is a program somebody may hand to the compiler: a library,
+// a test, a fixture that is wrong on purpose (@I58).  Each ends in an answer — it is taken, or it is
+// refused in words — and never in a crash, a signal or a compiler that does not come back.
+//
+// The files are taken at a fixed stride, so that a run is short and the same files are read again.
+// `LOFT_EVERY_SOURCE=<stride>` takes another one; `1` reads them all.
+//
+// CHANNEL: the exit code of the command.
+use process;
+
+// The loft `LOFT_SELFHOST_LOFT` names, else the one beside this program.
+fn beside() -> text {
+  given = env_variable("LOFT_SELFHOST_LOFT") ?? "";
+  if given != "" { return given; }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// The root of the checkout, from wherever the test is started.
+fn root() -> text {
+  for up in [".", "../..", "../../.."] { if exists("{up}/.github/workflows") { return up; } }
+  assert(false, "no checkout around this test");
+  ""
+}
+
+// The sources under `d`, a directory's own first.  What a run of loft left (`.loft/`) is no source,
+// and the compiler's own libraries (`lib/loft_ir`, `lib/loft_opt`, …) are read by its own build.
+#recursive "the depth of the directory tree"
+fn sources(d: text) -> vector<text> {
+  own: vector<text> = [];
+  below: vector<text> = [];
+  for f in file(d).files() {
+    p = f.path;
+    if f.format == Directory {
+      if !p.ends_with("/.loft") && !p.ends_with("/target") && !p.contains("/lib/loft_") { below += [p]; }
+    } else if p.ends_with(".loft") {
+      own += [p];
+    }
+  }
+  for b in below { own += sources(b); }
+  own
+}
+
+// @falsified-by: a loft that ends in a signal for one of the files (`kill -SEGV $$` in its place).
+#test
+fn test_every_source_is_answered() {
+  all: vector<text> = [];
+  top = root();
+  for dir in ["tests", "doc", "examples", "lib"] { all += sources("{top}/{dir}"); }
+  assert(len(all) > 500, "only {len(all)} sources: the walk of the directories is broken");
+  sort(all);
+  stride = (env_variable("LOFT_EVERY_SOURCE") ?? "53") as integer ?? 53;
+  taken = 0;
+  read = 0;
+  wrong: vector<text> = [];
+  for p in all {
+    if p#index % stride != 0 { continue; }
+    c: process::Command = "{process::path(beside())} --check {process::path(p)}";
+    r = c.run(timeout: 60000);
+    read += 1;
+    if r.code == 0 { taken += 1; }
+    if r.code != 0 && r.code != 1 && r.code != 3 { wrong += ["[{r.code}] {p}: {r.stderr}"]; }
+  }
+  assert(taken * 2 > read, "{taken} of {read} sources are taken");
+  assert(len(wrong) == 0, "{len(wrong)} sources without an answer: {wrong}");
+}

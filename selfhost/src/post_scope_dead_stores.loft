@@ -13,6 +13,8 @@ use ir;
 use own;
 use el;
 use el_ir;
+use el_length;
+use el_own_files;
 use el_schema;
 use syntax;
 use diagnostics;
@@ -162,7 +164,9 @@ fn is_mat_or_copy(f: ir::Function, mat: vector<integer>, v: integer) -> boolean 
     return false;
   }
   vr = f.variables[v]!;
-  vr.copy_bound || vr.materialised || (v < len(mat) && mat[v]! >= 0)
+  // (An `=` through a link writes the place it names, so a link holds no copy whatever its bind was.)
+  link = vr.amp_link || vr.amp_container_link || vr.store_text_link;
+  (vr.copy_bound && !link) || vr.materialised || (v < len(mat) && mat[v]! >= 0)
 }
 
 fn projection_root(b: ir::Bundle, rhs: ir::Node) -> integer {
@@ -526,8 +530,12 @@ fn is_synth_buffer_label(lbl: text) -> boolean {
   starts_with(lbl, "__vdb") || starts_with(lbl, "__ref") || starts_with(lbl, "__kvb") || starts_with(lbl, "__lift") || starts_with(lbl, "__work")
 }
 
+// `v = p` from a record parameter copies it, and `v`'s type keeps nothing of it; a projection's local
+// (`m = w.f`), a `&` link and a local with an owner witness lean on the parameter, so their write reaches it.
 fn copies_a_parameter(f: ir::Function, v: integer, base: integer) -> boolean {
-  base >= 0 && base < scope_fn::count(f) && scope_fn::is_argument(f, base) && !(scope_fn::base(scope_fn::tp(f, base)) is TyRefVar) && v != base && (scope_fn::base(scope_fn::tp(f, v)) is TyVector || scope_fn::is_keyed(scope_fn::tp(f, v)))
+  t = scope_fn::base(scope_fn::tp(f, v));
+  record = (t is TyReference) || (match t { TyEnum { is_ref } => is_ref, _ => false });
+  base >= 0 && base < scope_fn::count(f) && scope_fn::is_argument(f, base) && !scope_fn::is_argument(f, v) && record && len(scope_fn::deps(f, v)) == 0 && scope_fn::owner_witness(f, v) < 0
 }
 
 fn local_owns_copy(b: ir::Bundle, d_nr: integer, f: ir::Function, mat: vector<integer>, v: integer) -> boolean {
@@ -539,11 +547,31 @@ fn local_owns_copy(b: ir::Bundle, d_nr: integer, f: ir::Function, mat: vector<in
   match ow {
     Owned => true,
     Unknown => true,
-    Borrowed { base } => base == v || (base >= 0 && base < scope_fn::count(f) && is_synth_buffer_label(scope_fn::fn_label(f, base))) || copies_a_parameter(f, v, base),
-    Join { base } => base == v || (base >= 0 && base < scope_fn::count(f) && is_synth_buffer_label(scope_fn::fn_label(f, base))) || copies_a_parameter(f, v, base)
+    Borrowed { base } => owns_through(b, d_nr, f, v, base),
+    Join { base } => owns_through(b, d_nr, f, v, base)
   }
 }
 
+// Does a local that borrows from `base` own what it holds all the same?
+fn owns_through(b: ir::Bundle, d_nr: integer, f: ir::Function, v: integer, base: integer) -> boolean {
+  buffer = base >= 0 && base < scope_fn::count(f) && is_synth_buffer_label(scope_fn::fn_label(f, base));
+  base == v || (buffer && !is_shared_backing(b, d_nr, f, v, base)) || copies_a_parameter(f, v, base)
+}
+
+// Does another variable resolve to the same made buffer as `v`?  `w = &v` on a local vector takes `v`'s
+// buffer (loft#670), so a write through `w` reaches `v`; a copy has a buffer to itself.
+fn is_shared_backing(b: ir::Bundle, d_nr: integer, f: ir::Function, v: integer, base: integer) -> boolean {
+  for u in 0..scope_fn::count(f) {
+    if u == v || u == base { continue; }
+    same = match own::ownership_of(b, own::ops_of(b), d_nr, ir::NdVar { n: u }) {
+      Borrowed { base: x } => x == base,
+      Join { base: x } => x == base,
+      _ => false
+    };
+    if same { return true; }
+  }
+  false
+}
 fn lookup_bool_memo(memo: vector<MemoBool>, k: integer) -> integer {
   for m in memo {
     if m.key == k {
@@ -1154,6 +1182,17 @@ fn check_path_eligibility_walk(b: ir::Bundle, f: ir::Function, mat: vector<integ
   }
 }
 
+// What a block answers: its last expression.  (A variable set within it is walked on its own.)
+fn block_value(n: ir::Node) -> ir::Node {
+  match el_ir::unspan(n) {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if len(ops) == 0 { n } else { block_value(ops[len(ops) - 1]!) }
+    },
+    _ => n
+  }
+}
+
 fn grow_path_group_walk(b: ir::Bundle, f: ir::Function, mat: vector<integer>, node: ir::Node, group: &vector<integer>) {
   u = el_ir::unspan(node);
   match u {
@@ -1162,7 +1201,7 @@ fn grow_path_group_walk(b: ir::Bundle, f: ir::Function, mat: vector<integer>, no
         mat_proj = is_mat_or_copy(f, mat, to) && to != group[0]! && place_root(b, rhs) >= 0;
         bt = scope_fn::base(scope_fn::tp(f, to));
         plain_sc = (bt is TyInteger) || (bt is TyBoolean) || (bt is TyFloat) || (bt is TySingle) || (bt is TyCharacter) || (bt is TyText) || match bt { TyEnum { is_ref } => !is_ref, _ => false };
-        if !mat_proj && !plain_sc && mentions_any(rhs, group) && !answers_apart(b, rhs, group) {
+        if !mat_proj && !plain_sc && mentions_any(block_value(rhs), group) && !answers_apart(b, rhs, group) {
           group += [to];
         }
       }
@@ -1310,9 +1349,30 @@ fn writes_only_copy_walk(b: ir::Bundle, node: ir::Node, is_top_outward: boolean,
   true
 }
 
+// A call whose answer is copied into a place, `o.gs += [guard(q, …)]`, as the bind of that answer it becomes:
+// the answer gets a variable of its own only later.
+fn answer_kept(b: ir::Bundle, top: ir::Node) -> ir::Node {
+  match top {
+    NdCall { def_nr: d, args } => {
+      if def_name(b, d) != "OpCopyRecord" || len(args) < 2 { return top; }
+      match el_ir::unspan(args[1]!) {
+        NdVar { n } => {
+          match el_ir::unspan(args[0]!) {
+            NdCall { def_nr: from } => if !starts_with(def_name(b, from), "Op") { return ir::NdSet { var: n, inner: args[0]! }; },
+            _ => {}
+          }
+        },
+        _ => {}
+      }
+    },
+    _ => {}
+  }
+  top
+}
+
 // PathLive::writes_only_the_copy
 fn writes_only_the_copy(b: ir::Bundle, body: ir::Node, node: ir::Node, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
-  top = el_ir::unspan(node);
+  top = answer_kept(b, el_ir::unspan(node));
   outward = match top {
     NdSet { var: to, inner: rhs } => !st.group.contains(to) && match el_ir::unspan(rhs) {
       NdCall { def_nr: d } => d >= 0 && d < len(b.data.definitions) && !starts_with(def_name(b, d), "Op") && !binds::native_callee(b, d),
@@ -1515,72 +1575,40 @@ fn built_apart(b: ir::Bundle, node: ir::Node, group: vector<integer>) -> vector<
   }
 }
 
+// Where `name` was first given its value: the parser stood at `peek` once it had read it.
+fn record_place(e: el::El, name: text, peek: integer, out: &vector<VarDeclPos>) {
+  for vp in out { if vp.name == name { return; } }
+  pos = el::pos_at(e, peek);
+  out += [VarDeclPos { name: name, line: pos.line, col: pos.pos }];
+}
+
 fn scan_var_decl_pos_node(e: el::El, node: integer, out: &vector<VarDeclPos>) {
-  if node < 0 || node >= len(e.p.nodes) {
-    return;
-  }
-  record_nm = "";
-  record_at = -1;
-  match e.p.nodes[node]! {
-    SParam { at, name } => { record_nm = name; record_at = at; },
-    SLet { at, name, e: rhs } => {
-      record_nm = name;
-      record_at = at;
-      if rhs != null { scan_var_decl_pos_node(e, rhs!, out); }
-    },
-    SAssign { at, target, e: rhs } => {
+  if node < 0 || node >= len(e.p.nodes) { return; }
+  n = e.p.nodes[node]!;
+  // (What a function inside this one declares is its own.)
+  if n is SLambda || n is SFn { return; }
+  for k in el_length::children(e, node) { scan_var_decl_pos_node(e, k, out); }
+  match n {
+    SParam { at, name } => record_place(e, name, at, out),
+    SLet { at, name } => record_place(e, name, el::name_tok(e, at, name) + 1, out),
+    SAssign { at, target } => {
       match e.p.nodes[target]! {
-        SName { name, member } => if member == "" { record_nm = name; record_at = at; },
-        _ => scan_var_decl_pos_node(e, target, out)
+        SName { name, member } => if member == "" { record_place(e, name, el::name_tok(e, at, name) + 1, out); },
+        _ => {}
       }
-      if rhs != null { scan_var_decl_pos_node(e, rhs!, out); }
     },
-    SFor { at, binds, source, filter, body } => {
-      if len(binds) > 0 {
-        record_nm = binds[0]!;
-        record_at = at;
+    SDestructure { places } => {
+      for q in places {
+        match e.p.nodes[q]! {
+          SName { at, name, member } => if member == "" { record_place(e, name, at + 1, out); },
+          _ => {}
+        }
       }
-      scan_var_decl_pos_node(e, source, out);
-      if filter != null { scan_var_decl_pos_node(e, filter!, out); }
-      if body != null { scan_var_decl_pos_node(e, body!, out); }
     },
-    SBlock { stmts } => { for it in stmts { scan_var_decl_pos_node(e, it, out); } },
-    SIf { cond, then: tb, other: ob } => {
-      scan_var_decl_pos_node(e, cond, out);
-      scan_var_decl_pos_node(e, tb, out);
-      if ob != null { scan_var_decl_pos_node(e, ob!, out); }
-    },
-    SWhile { cond, body } => {
-      scan_var_decl_pos_node(e, cond, out);
-      if body != null { scan_var_decl_pos_node(e, body!, out); }
-    },
-    SMatch { subject, arms } => {
-      scan_var_decl_pos_node(e, subject, out);
-      for ar in arms { scan_var_decl_pos_node(e, ar, out); }
-    },
-    SArm { guard, body } => {
-      if guard != null { scan_var_decl_pos_node(e, guard!, out); }
-      if body != null { scan_var_decl_pos_node(e, body!, out); }
-    },
+    // (A loop's variable at its body's `{`.)
+    SFor { at, binds, body } => for x in binds { record_place(e, x, if body != null { e.p.nodes[body!].at } else { at }, out); },
+    SComprehension { at, binds, body } => for x in binds { record_place(e, x, if body != null { e.p.nodes[body!].at } else { at }, out); },
     _ => {}
-  }
-  if record_nm != "" && record_at >= 0 {
-    already = false;
-    for vp in out {
-      if vp.name == record_nm {
-        already = true;
-      }
-    }
-    if !already {
-      // (Where the parser stood once it had read the name; a loop's variable at its body's `{`.)
-      peek = match e.p.nodes[node]! {
-        SFor { body } => if body != null { e.p.nodes[body!].at } else { record_at },
-        SParam => record_at,
-        _ => el::name_tok(e, record_at, record_nm) + 1
-      };
-      pos = el::pos_at(e, peek);
-      out += [VarDeclPos { name: record_nm, line: pos.line, col: pos.pos }];
-    }
   }
 }
 
@@ -1820,17 +1848,41 @@ fn struct_of(b: ir::Bundle, a: ir::Attribute) -> integer {
 }
 
 // warn_dead_stores
+// The dead stores of the program's own files: each file's functions with that file's tree in place, which
+// says where a local got its first value.
 pub fn warn_all_dead_stores(e: el::El, b: ir::Bundle, tree: integer, std_end: integer) {
+  if diagnostics::switched_off("LOFT_NO_DEAD_STORES") {
+    return;
+  }
   dmap = opt_vr_disturb::params_map(b, std_end);
   confined: vector<MemoBool> = [];
   apart: vector<MemoApart> = [];
   wm: vector<WrittenParamsMemo> = [];
-  nd = len(b.data.definitions);
   walker = scope_view_walk::new_walker(b, dmap);
+  for w in el_own_files::others(e) {
+    stood = el_own_files::enter(e, w);
+    warn_dead_stores_here(e, b, el_own_files::root(e), std_end, walker, confined, apart, wm);
+    el_own_files::leave(e, stood);
+  }
+  warn_dead_stores_here(e, b, tree, std_end, walker, confined, apart, wm);
+}
+
+// `LOFT_DUMP_READS`: how each local that was written by name is used.
+fn print_accesses(fn_name: text, f: ir::Function, acc: const vector<ReadWrite>) {
+  for w in f.variables {
+    v = w#index;
+    if (starts_with(w.name, "_") && !w.user_named) || w.name.contains("#") || scope_fn::is_argument(f, v) { continue; }
+    eprintln("dead-store-dbg: fn={fn_name} var={w.name} uses={w.uses} reads={acc[v]!.reads} write_targets={acc[v]!.writes}");
+  }
+}
+
+fn warn_dead_stores_here(e: el::El, b: ir::Bundle, tree: integer, std_end: integer, walker: scope_view_walk::VWCache, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) {
+  dumps = env_variable("LOFT_DUMP_READS") != null;
+  nd = len(b.data.definitions);
   for d_nr in std_end..nd {
     def = &b.data.definitions[d_nr]!;
     body = def.code[0] ?? ir::NdNull;
-    if def.def_type != el::DT_FUNCTION || def.source != el::MAIN_SOURCE || (el_ir::unspan(body) is NdNull) || starts_with(ir::def_label(def), "n___drop_") {
+    if def.def_type != el::DT_FUNCTION || def.source != e.source || (el_ir::unspan(body) is NdNull) || starts_with(ir::def_label(def), "n___drop_") {
       continue;
     }
     def_file = if def.position.file == "" { e.file } else { def.position.file };
@@ -1839,6 +1891,7 @@ pub fn warn_all_dead_stores(e: el::El, b: ir::Bundle, tree: integer, std_end: in
     mat = scope_view_walk::collect_views_on(walker, b, d_nr, body, f);
     vs_copies = compute_vs_copies(b, f);
     raw = dead_store_accesses(b, body, f, mat, vs_copies);
+    if dumps { print_accesses(def.name, f, raw); }
     acc = with_view_groups(b, body, f, mat, raw);
     vpos = collect_fn_var_positions(e, tree, def.name, def.position);
     for v in 0..n {

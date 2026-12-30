@@ -7,9 +7,9 @@
 // @SEEN-FROM: 00-vs-rust.html#null · 00-vs-python.html#null
 // @RATIONALE: DESIGN_DECISIONS.md C90, C80
 //
-// The warning below is part of the claim, not noise: loft KNOWS `x` cannot be absent and says
-// so, which is the half a Rust reader asks about when told the absence is in the type.
-// @EXPECT_WARNING: Warning[redundant-null-check]
+// The warning below is part of the claim, not noise: loft KNOWS `age` was declared never absent and
+// says so where null is written into it.
+// @EXPECT_WARNING: `null` is stored into the assignment target of the non-null scalar type `integer`
 //
 // Rust, for the same shape:
 //     struct Point { label: Option<String>, x: i32 }

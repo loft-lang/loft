@@ -262,5 +262,11 @@ BRIDGE(ssh_close) { UNUSED; n_ssh_close(cx, I(0)); r->tag = LOFT_FFI_TAG_VOID; }
 #define REG_BRIDGE(name) cb((const uint8_t *) "n_" #name, sizeof("n_" #name) - 1, (const void *) b_##name, ctx);
 
 NET_EXPORT void loft_register_v1(loft_ffi_register_cb cb, void *ctx) { NATIVES(REG_TYPED) }
+/* The TLS client on its own (`tls/loft_tls.c`), for a loft whose HTTP client is its own and which has
+ * no C compiler to build this into it: the interpreter's.  They take no context. */
+NET_EXPORT void loft_register_tls_v1(loft_ffi_register_cb cb, void *ctx) {
+#define REG_TLS(name) cb((const uint8_t *) #name, sizeof(#name) - 1, (const void *) name, ctx);
+    REG_TLS(loft_tls_open) REG_TLS(loft_tls_read) REG_TLS(loft_tls_pending) REG_TLS(loft_tls_write_all) REG_TLS(loft_tls_close)
+}
 /* The bridges, each taking the caller's component context first (`loft_cx_make_v1`). */
 NET_EXPORT void loft_register_bridges_cx_v1(loft_ffi_register_cb cb, void *ctx) { NATIVES(REG_BRIDGE) }

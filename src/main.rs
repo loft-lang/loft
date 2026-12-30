@@ -12273,6 +12273,7 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
             std::process::exit(1);
         }
     }
+    loft::host_print::finish_stdout();
     if let Some(err) = runtime_err {
         // `exit(code)` is the program's own verdict: no message, the code as the status,
         // the same way the generated binary's `exit_program` ends (@PLN179 finding 009).

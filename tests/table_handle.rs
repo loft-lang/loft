@@ -84,9 +84,9 @@ fn only_the_header_writer_writes_a_table_header() {
         for (at, _) in src.match_indices("loft_set_u32(") {
             let call = &src[at..at + src[at..].find(';').unwrap_or(0)];
             let fields = ["LOFT_H_STRIDE_FLD", "LOFT_H_SEED_FLD", "LOFT_AR_DIR_FLD"];
-            // the field is the call's third argument
-            let third = call.split(',').nth(2).unwrap_or("").trim();
-            if fields.iter().any(|f| third.starts_with(f))
+            // the field is the argument after the context, the store and the record
+            let field = call.split(',').nth(3).unwrap_or("").trim();
+            if fields.iter().any(|f| field.starts_with(f))
                 && enclosing_function(&src, at) != "loft_h_set_header"
             {
                 raw.push(format!(

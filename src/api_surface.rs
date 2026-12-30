@@ -227,11 +227,16 @@ fn whole_closure(
 /// whole.
 #[must_use]
 pub fn passed_on(data: &Data, lib_file: &str) -> PassedOn {
-    let own: HashSet<u16> = (0..data.definitions())
+    let mut own: HashSet<u16> = (0..data.definitions())
         .filter(|&d| data.def(d).position.file == lib_file)
         .map(|d| data.def(d).source)
         .filter(|&src| src != crate::data::STD_SOURCE)
         .collect();
+    // A library that only hands names on declares nothing in its entry file: that file is the program
+    // read, whose source is the one the parse ends with (loft#3483).
+    if own.is_empty() {
+        own.insert(data.source);
+    }
     let (mut every, singles) = whole_closure(data, own.clone());
     every.retain(|src| !own.contains(src));
     let mut names = std::collections::HashMap::new();

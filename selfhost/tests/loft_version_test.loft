@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I77 — the two requirements a `loft.toml` puts on the loft that loads it.
+// @ARGS: --lib selfhost/src --lib selfhost/crt --lib lib/process/src
+use crt;
 use loft_version;
+use lil_version;
 
 fn same(got: text, want: text) { assert(got == want, "got `{got}`, not `{want}`"); }
 
@@ -106,12 +109,47 @@ fn test_a_contract_is_a_window_of_whole_numbers() {
 
 // This loft's own version is a release (`2026.12.0`) or the build of a day (`2026.12.20261212`), the version
 // a package may ask for by its month, and what the tool says when it is asked.
+#test
 fn test_the_running_version_is_a_release_or_the_build_of_a_day() {
-  v = loft_version::LOFT_VERSION;
-  p = v.split('.');
-  assert(len(p) == 3 && len([for n in p if n as integer? == null { 1 }]) == 0, v);
-  patch = p[2] ?? "";
-  assert(patch.size() < 4 || (patch.size() == 8 && patch.starts_with(p[0] ?? "")), v);
-  assert(loft_version::floor_problem("p", ">={p[0]!}.{p[1]!}.0", v) == "", "a floor at its own month");
-  assert(loft_version::floor_problem("p", ">={(p[0]! as integer? ?? 0) + 1}.1", v) != "", "and none at next year's");
+  for v in [loft_version::LOFT_VERSION, lil_version::effective_version()] {
+    p = v.split('.');
+    assert(len(p) == 3 && len([for n in p if n as integer? == null { 1 }]) == 0, v);
+    patch = p[2] ?? "";
+    assert(patch.size() < 4 || (patch.size() == 8 && patch.starts_with("20")), v);
+    assert(loft_version::floor_problem("p", ">={p[0]!}.{p[1]!}.0", v) == "", "a floor at its own month: {v}");
+    assert(loft_version::floor_problem("p", ">={(p[0]! as integer? ?? 0) + 1}.1", v) != "", "and none at next year's: {v}");
+  }
+  // On an untagged commit of this checkout (when LOFT_VERSION is unset), the running version carries HEAD's day.
+  if (env_variable("LOFT_VERSION") ?? "").trim() == "" {
+    ev = lil_version::effective_version();
+    ep = ev.split('.');
+    assert(len(ep) == 3 && (ep[2] ?? "").size() == 8, "checkout carries 8-digit day: {ev}");
+  }
+}
+
+#test
+fn test_daily_version_stamping_and_build_info() {
+  same(lil_version::utc_day_from_epoch(0), "19700101");
+  same(lil_version::utc_day_from_epoch(1709208000), "20240229");
+  same(lil_version::utc_day_from_epoch(1798588800), "20261230");
+  same(lil_version::utc_day_from_epoch(-1), "");
+
+  same(lil_version::build_info_version("version = 2026.12.20261230\ntarget = x86_64-unknown-linux-gnu\n"), "2026.12.20261230");
+  same(lil_version::build_info_version("target = x86_64-unknown-linux-gnu\nversion = 2026.12.0\r\n"), "2026.12.0");
+  same(lil_version::build_info_version("target = x86_64-unknown-linux-gnu\n"), "");
+
+  // Tagged HEAD reproduces the release version verbatim; untagged commits stamp `<base YYYY.M>.<yyyymmdd>`.
+  same(lil_version::compose_daily_version("2026.12.0", "v2026.12.0\ndaily", "v2026.12.0", "20261230"), "2026.12.0");
+  same(lil_version::compose_daily_version("2026.12.0", "", "v2026.12.0", "20261230"), "2026.12.20261230");
+  // When `Cargo.toml` / `LOFT_VERSION` already names the next release, the daily builds on the last reachable tag.
+  same(lil_version::compose_daily_version("2027.1.0", "", "v2026.12.1", "20261230"), "2026.12.20261230");
+  same(lil_version::compose_daily_version("2026.12.0", "", "v2026.12.0\nv2026.11.0", "20261215"), "2026.12.20261215");
+  // Without a valid 8-digit day, fall back to the release version.
+  same(lil_version::compose_daily_version("2026.12.0", "", "v2026.12.0", ""), "2026.12.0");
+
+  // `LOFT_VERSION` overrides outright.
+  prev = env_variable("LOFT_VERSION") ?? "";
+  crt::set_env("LOFT_VERSION", "2026.12.20261207");
+  same(lil_version::effective_version(), "2026.12.20261207");
+  crt::set_env("LOFT_VERSION", prev);
 }

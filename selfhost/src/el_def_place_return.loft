@@ -4,6 +4,7 @@
 // A `-> &T` function's return places: which parameter each exit roots in, and
 // the rewrite that hands the place back instead of a copy (`finalize_place_return`).
 // Part of `el_definitions` (@I58).
+use el_binder_refusal;
 use el_rows;
 use ir;
 use el_vp_census;
@@ -22,7 +23,6 @@ use el_ex_generic;
 use el_ex_closure;
 use el_ex_base;
 use consts;
-use el_ex_assign;
 use el_dispatch;
 use el_op_def;
 use el_schema;
@@ -147,7 +147,7 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
       if direct && v >= 0 && v < len(vars.vars) {
         vb = el_types::base(el_vars::tp(vars, v));
         roots = vb is TyRefVar || vb is TyReference || vb is TyVector || el_definitions::keyed(vb) || match vb { TyEnum { is_ref } => is_ref, _ => false };
-        if (!vars.vars[v].argument || roots) && el_ex_assign::refuse_binder_link(e, vars, v, "return", -1) {
+        if (!vars.vars[v].argument || roots) && el_binder_refusal::refuse_binder_link(e, vars, v, "return", -1) {
           marks[1] = PLACE_REFUSED;
           return;
         }

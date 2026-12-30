@@ -1,0 +1,92 @@
+=== anon_literal_into_hash_field_and_forloop_over_shared_array
+struct Count { t: text, v: integer }
+struct Counting { entries: vector<Count?>, lookup: hash<Count[t]> }
+fn fill(c: Counting) {
+  c.entries = [ {t:"One",v:1}, {t:"Two",v:2}, {t:"Three",v:3}, {t:"Four",v:4} ]
+}
+fn main() {
+  c = Counting { };
+  fill(c);
+  add = 0;
+  for item in c.entries { add += item.v; }
+  print("add={add} three={c.lookup[\"Three\"].v}\n");
+}
+--- both 0 LOFT_E2_SYNTH=1
+add=10 three=3
+=== hash_over_nullable_vector_lookup_and_field_access
+struct Count { t: text, v: integer }
+struct Counting { entries: vector<Count?>, lookup: hash<Count[t]> }
+fn fill(c: Counting) {
+  c.entries = [ Count{t: "One", v: 1}, Count{t: "Two", v: 2}, Count{t: "Three", v: 3} ];
+}
+fn main() {
+  c = Counting { };
+  fill(c);
+  print("len={len(c.entries)} ");
+  print("three={c.lookup[\"Three\"].v} one={c.lookup[\"One\"].v} ");
+  print("missing={c.lookup[\"Five\"] == null}\n");
+}
+--- both 0 LOFT_E2_SYNTH=1
+len=3 three=3 one=1 missing=true
+=== keyed_set_into_nullable_hash_inserts_iterates_and_looks_up
+struct Pair { q: integer, v: integer }
+struct Bag { items: hash<Pair[q]> }
+fn main() {
+  bag = Bag { };
+  bag.items[1] = Pair{q: 1, v: 10};
+  bag.items[2] = Pair{q: 2, v: 20};
+  bag.items[3] = Pair{q: 3, v: 30};
+  s = 0;
+  for e in bag.items { s += e.v; }
+  print("sum={s} l1={bag.items[1].v} l3={bag.items[3].v}\n");
+}
+--- both 0 LOFT_E2_SYNTH=1
+sum=60 l1=10 l3=30
+=== lone_nullable_hash_field_constructs_and_misses_cleanly
+struct Count { t: text, v: integer }
+struct Box { lookup: hash<Count[t]> }
+fn main() {
+  c = Box { };
+  print("missing={c.lookup[\"x\"] == null}\n");
+}
+--- both 0 LOFT_E2_SYNTH=1
+missing=true
+=== method_on_nullable_vector_element_native
+struct P { x: integer }
+fn val(self: P) -> integer { self.x * 10 }
+fn main() {
+  ps = [ P{x:1}, P{x:2} ];
+  print("v0={ps[0].val()} v1={ps[1].val()}\n");
+}
+--- both 0 LOFT_E2_SYNTH=1
+v0=10 v1=20
+=== null_in_shared_vector_is_not_indexed_by_the_hash
+struct Count { t: text, v: integer }
+struct Counting { entries: vector<Count?>, lookup: hash<Count[t]> }
+fn main() {
+  c = Counting { };
+  c.entries = [ Count{t:"One",v:1}, null, Count{t:"Three",v:3} ];
+  print("veclen={len(c.entries)} hashlen={len(c.lookup)} ");
+  print("one={c.lookup[\"One\"].v} three={c.lookup[\"Three\"].v} ");
+  print("missnull={c.lookup[\"Two\"] == null}\n");
+}
+--- both 0 LOFT_E2_SYNTH=1
+veclen=3 hashlen=2 one=1 three=3 missnull=true
+=== typed_local_keyed_append_builds_some_in_place
+struct Ent { ck: integer not null, v: integer not null }
+fn mk() -> hash<Ent[ck]> {
+  r: hash<Ent[ck]> = [];
+  r += [Ent{ck: 1, v: 10}];
+  r += [Ent{ck: 2, v: 20}];
+  r
+}
+fn main() {
+  h = mk();
+  s = 0;
+  for e in h { s += e.v; }
+  print("len={len(h)} sum={s} l1={h[1].v} l2={h[2].v}\n");
+}
+--- both 0 LOFT_E2_SYNTH=1
+len=2 sum=30 l1=10 l2=20
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at typed_local_keyed_append_builds_some_in_place.loft:1:35|18
+Advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now at typed_local_keyed_append_builds_some_in_place.loft:1:57|39

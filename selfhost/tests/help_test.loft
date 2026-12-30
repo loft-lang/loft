@@ -1,0 +1,61 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I90 — `loft --help` names what the command line takes: every word `lil_cli` compares an argument with is in
+// it.
+//
+// CHANNEL: the text itself against the source of the command line.
+// WITNESS: the words are counted, so a command line that is read differently fails instead of having none.
+// @falsified-at: c4ca867f4 — `install`, `--html` and forty more were taken and not named.
+// @ARGS: --lib selfhost/src
+use lil_help;
+
+// What no person types: channels loft opens to itself, and words that are taken to say what replaced them.
+const UNSAID: vector<text> = ["--lib-worker", "--lib-server", "--native-rust", "--show-rust", "--rust-out", "--bc-roundtrip", "--repl", "--debug", "--debug=", "generate", "--"];
+
+fn command_line() -> text {
+  for up in [".", "../..", "../../..", ".."] {
+    at = "{up}/selfhost/src/lil_cli.loft";
+    if exists(at) { return file(at).content() ?? ""; }
+  }
+  assert(false, "no checkout around this test");
+  ""
+}
+
+// The words an argument is compared with: `a == "--ship"`, `a.starts_with("--skip=")`, and the list of commands
+// that go to one place.
+fn words(source: text) -> vector<text> {
+  out: vector<text> = [];
+  for l in source.split('\n') {
+    if l.contains("].contains(a)") {
+      for w in l.split('"') { if w#index % 2 == 1 { out += [w]; } }
+    }
+    for mark in ["a == \"", "a.starts_with(\""] {
+      rest = l;
+      #decreases rest.size()
+      while true {
+        at = rest.find(mark) ?? break;
+        rest = rest[at + mark.size()..];
+        end = rest.find("\"") ?? break;
+        if end > 1 && !out.contains(rest[..end]) { out += [rest[..end]]; }
+        rest = rest[end..];
+      }
+    }
+  }
+  out
+}
+
+fn test_help_names_every_command_and_option() {
+  took = words(command_line());
+  assert(len(took) > 100, "the command line takes many words: {took}");
+  said = lil_help::said();
+  for w in took {
+    if UNSAID.contains(w) { continue; }
+    word = if w.ends_with("=") { w[..w.size() - 1] } else { w };
+    assert(said.contains(word), "`{w}` is taken, and `loft --help` does not name it");
+  }
+}
+
+fn test_a_line_fits_a_terminal() {
+  for l in lil_help::said().split('\n') { assert(len(l) <= 100, "{len(l)} wide: {l}"); }
+}

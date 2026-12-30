@@ -1,0 +1,315 @@
+=== a_file_is_compiled_once_however_many_tests_it_has
+--- file once/subject.loft
+fn test_a() { v: vector<integer> = [1, 2]; v += [3]; assert(len(v) == 3, "a"); }
+fn test_b() { v: vector<integer> = [7]; assert(len(v) == 1, "b sees its own heap"); }
+fn test_c() { panic("c fails alone"); }
+--- loft 1 @once --tests subject.loft
+  FAIL  subject.loft::test_c  —  panic: c fails alone
+  FAIL  subject.loft  (1 failed, 2 passed)
+
+test result: FAILED. 1 failed; 2 passed; 3 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- file each/subject.loft
+fn test_a() { v: vector<integer> = [1, 2]; v += [3]; assert(len(v) == 3, "a"); }
+fn test_b() { v: vector<integer> = [7]; assert(len(v) == 1, "b sees its own heap"); }
+fn test_c() { panic("c fails alone"); }
+=== a_file_with_no_test_underscore_keeps_arity
+--- file subject.loft
+fn first_entry() { assert(1 + 1 == 2, "runs"); }
+fn second_entry() { println("SECOND RAN"); }
+fn opted_out(unused: integer) { println("PARAM RAN"); assert(unused < 0, "must not run"); }
+--- loft 0 --tests subject.loft
+SECOND RAN
+  ok    subject.loft  (2 fns: first_entry, second_entry)
+
+test result: ok. 2 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_mark_makes_the_rest_helpers_whatever_their_name
+--- file subject.loft
+fn test_data() -> integer { println("HELPER RAN"); 7 }
+fn setup() { println("SETUP RAN"); }
+#test
+fn reads_the_helper() { assert(test_data() == 7, "the helper answers"); }
+--- loft 0 --tests subject.loft
+HELPER RAN
+  ok    subject.loft  (1 fn: reads_the_helper)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_name_makes_no_test
+--- file subject.loft
+fn helper_that_is_not_a_test() { println("HELPER RAN"); }
+fn testify() { println("NO_UNDERSCORE RAN"); }
+fn test() { println("BARE_TEST RAN"); }
+fn test_the_only_one() { assert(1 + 1 == 2, "the named test runs"); }
+--- loft 0 --tests subject.loft
+HELPER RAN
+NO_UNDERSCORE RAN
+BARE_TEST RAN
+  ok    subject.loft  (4 fns: helper_that_is_not_a_test, testify, test, test_the_only_one)
+
+test result: ok. 4 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_native_failure_names_the_test_that_failed
+--- file interp/subject.loft
+fn test_ok() { assert(1 + 1 == 2, "ok"); }
+fn test_bad() { assert(1 + 1 == 3, "the bad one"); }
+fn test_also_ok() { assert(2 * 2 == 4, "also ok"); }
+--- loft 1 @interp --tests subject.loft
+  FAIL  subject.loft::test_bad  —  assertion failed: the bad one
+  FAIL  subject.loft  (1 failed, 2 passed)
+
+test result: FAILED. 1 failed; 2 passed; 3 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- file native/subject.loft
+fn test_ok() { assert(1 + 1 == 2, "ok"); }
+fn test_bad() { assert(1 + 1 == 3, "the bad one"); }
+fn test_also_ok() { assert(2 * 2 == 4, "also ok"); }
+--- loft 1 @native --tests --native subject.loft
+  FAIL  subject.loft::test_bad  —  assertion failed: the bad one
+  FAIL  subject.loft  (1 failed, 2 passed)
+
+test result: FAILED. 1 failed; 2 passed; 3 total; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+error: assertion failed: the bad one
+FAIL test_bad
+=== a_test_that_leaves_a_store_is_told_once_and_still_passes
+--- file interp/subject.loft
+struct V { x: integer }
+fn mk(i: integer) -> V { V { x: i } }
+fn mixed(from: integer) -> integer {
+  vs = [V { x: 1 }, V { x: 2 }];
+  c = vs[0]!;
+  n = 0;
+  for i in from..4 { if i % 2 == 0 { c = mk(i); } else { c = vs[1]!; } n += c.x; }
+  n
+}
+fn test_first() { assert(mixed(0) == 6, "first"); }
+fn test_clean() { assert(1 == 1, "clean"); }
+fn test_number() -> integer { mixed(0) }
+fn test_last() { assert(mixed(0) == 6, "last"); }
+// @EXPECT_FAIL: on purpose
+fn test_a_fault_is_not_asked() { assert(mixed(0) == 7, "on purpose"); }
+--- loft 0 @interp LOFT_NO_OWNER_WITNESS=1 --tests --deny-warnings subject.loft
+  ok    subject.loft  (5 fns: test_first, test_clean, test_number, test_last, test_a_fault_is_not_asked)
+  Notice: subject.loft: loft did not free 6 stores made by test_first and 2 more tests (V×2). This is a defect in loft, not in your program; please report it: https://github.com/loft-lang/loft/issues
+
+test result: ok. 5 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 @interp LOFT_NO_OWNER_WITNESS=1 --tests --deny-warnings --no-warnings subject.loft
+  ok    subject.loft  (5 fns: test_first, test_clean, test_number, test_last, test_a_fault_is_not_asked)
+
+test result: ok. 5 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 1 @interp LOFT_LEAK_CHECK=1 LOFT_NO_OWNER_WITNESS=1 --tests --deny-warnings subject.loft
+  FAIL  subject.loft::test_first  —  2 store(s) not freed at exit: kt=%% V×2
+  FAIL  subject.loft::test_number  —  2 store(s) not freed at exit: kt=%% V×2
+  FAIL  subject.loft::test_last  —  2 store(s) not freed at exit: kt=%% V×2
+  FAIL  subject.loft  (3 failed, 2 passed)
+
+test result: FAILED. 3 failed; 2 passed; 5 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- file native/subject.loft
+struct V { x: integer }
+fn mk(i: integer) -> V { V { x: i } }
+fn mixed(from: integer) -> integer {
+  vs = [V { x: 1 }, V { x: 2 }];
+  c = vs[0]!;
+  n = 0;
+  for i in from..4 { if i % 2 == 0 { c = mk(i); } else { c = vs[1]!; } n += c.x; }
+  n
+}
+fn test_first() { assert(mixed(0) == 6, "first"); }
+fn test_clean() { assert(1 == 1, "clean"); }
+fn test_number() -> integer { mixed(0) }
+fn test_last() { assert(mixed(0) == 6, "last"); }
+// @EXPECT_FAIL: on purpose
+fn test_a_fault_is_not_asked() { assert(mixed(0) == 7, "on purpose"); }
+--- loft 0 @native LOFT_NO_OWNER_WITNESS=1 --tests --native --deny-warnings subject.loft
+  ok    subject.loft  (5 fns: test_first, test_clean, test_number, test_last, test_a_fault_is_not_asked)
+  Notice: subject.loft: loft did not free 6 stores made by test_first and 2 more tests (V×2). This is a defect in loft, not in your program; please report it: https://github.com/loft-lang/loft/issues
+
+test result: ok. 5 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+error: assertion failed: on purpose
+--- loft 0 @native LOFT_NO_OWNER_WITNESS=1 --tests --native --deny-warnings --no-warnings subject.loft
+  ok    subject.loft  (5 fns: test_first, test_clean, test_number, test_last, test_a_fault_is_not_asked)
+
+test result: ok. 5 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+error: assertion failed: on purpose
+--- loft 1 @native LOFT_LEAK_CHECK=1 LOFT_NO_OWNER_WITNESS=1 --tests --native --deny-warnings subject.loft
+  FAIL  subject.loft::test_first  —  Warning: 2 stores not freed at program exit: kt=102 V×2
+  FAIL  subject.loft::test_number  —  Warning: 2 stores not freed at program exit: kt=102 V×2
+  FAIL  subject.loft::test_last  —  Warning: 2 stores not freed at program exit: kt=102 V×2
+  FAIL  subject.loft  (3 failed, 2 passed)
+
+test result: FAILED. 3 failed; 2 passed; 5 total; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+Warning: 2 stores not freed at program exit: kt=102 V×2
+Warning: 2 stores not freed at program exit: kt=102 V×2
+Warning: 2 stores not freed at program exit: kt=102 V×2
+error: assertion failed: on purpose
+=== the_corpus_witness_reports_the_name_based_count
+--- file subject.loft
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What runs, and which runner is asking (loft#1010, @F89).
+//
+// THREE runners, and they do not use one rule:
+//
+//   `loft --tests` / `loft test` (src/test_runner.rs), and a program without `main` run
+//   directly, on either backend (`Data::narrow_to_tests`, @FR-F-Test): a file that marks
+//   any function `#test` has said which functions are tests, so those are the whole set
+//   (this release, a file that marks none still narrows to its `test_*`).  A file with
+//   no test keeps arity — every zero-parameter function runs, `main` and value-returning
+//   ones included, and a parameter is the only way out.
+//
+//   The wrap harness that runs THIS file: `main` if there is one, otherwise every
+//   zero-parameter function that returns Void, with no name filter at all
+//   (`entry_point_names`, the P147 return filter).
+//
+// This file has no `main` and does mark a test, so the two runners disagree about
+// it on purpose: `--tests` reports `(1 fn: test_the_ordinary_shape)`, and the wrap
+// harness runs that one AND `records_that_it_ran`.
+//
+// The counted total is the half a loft file cannot check about itself. An earlier
+// version of this header said so and predicted its own failure: "if the runner's rule
+// ever becomes name-based, this file keeps passing". It did, and it did. The count now
+// lives in `tests/test_discovery_rule.rs`, which asserts both cases and that the native
+// generator picks the same set.
+//
+// `not_a_test_by_arity` is a NEGATIVE control: its assertion is deliberately false, so the
+// file goes red by name if arity stops being a filter.  `returns_something` cannot be one,
+// because the four runners disagree about whether it is an entry point at all — see its
+// comment.
+
+// @FTR-056 — which functions a run picks up: the functions a file marks `#test` are the whole set, and where a file has no test, a parameter is what opts out
+#test
+fn test_the_ordinary_shape() {
+  assert(1 + 1 == 2, "a marked test runs, which is the undisputed half");
+}
+
+// No `test_` prefix, no parameters, returns nothing — an entry point under the WRAP harness,
+// which applies no name filter, and not one under `--tests`, which sees the marked test above.
+// A helper that asserts a precondition is an ordinary thing to write, and which runner is
+// asking decides whether it becomes a test.
+fn records_that_it_ran() {
+  // Nothing to compare against a previous run — each entry point gets a fresh program — so
+  // this asserts only that it can execute, which is what being CALLED means.
+  n = 0;
+  for i in 1..4 { n += i; }
+  assert(n == 6, "a zero-parameter function with no test_ prefix runs too, got {n}");
+}
+
+// Takes a parameter, so it is NOT an entry point.  The assertion is deliberately false: if
+// arity ever stops being the filter, this file goes red and says so by name.
+fn not_a_test_by_arity(unused: integer) {
+  assert(unused == unused + 1, "loft#1010: a function WITH a parameter must not be run");
+}
+
+// Returns a value and takes none, and the four runners do NOT agree about it:
+//
+//   `--tests` and the shipped native generator skip it, because this file marks a test.
+//   `tests/wrap.rs` skips it, because its P147 filter excludes value-returning entry points
+//   — calling one discards the store it answers, which leaks.
+//   `tests/native.rs` RUNS it: the native corpus harness has neither filter.
+//
+// So its assertion is executed on the native pass of the corpus and on no other, which is
+// why it is written to hold rather than to fail (loft#1293 — 165 such functions across 66
+// main-less corpus files run on one half of the differential only).
+fn returns_something() -> integer {
+  v = 21 * 2;
+  assert(v == 42, "a value-returning zero-parameter function is an entry point for the NATIVE corpus harness alone, got {v}");
+  v
+}
+--- loft 0 --tests subject.loft
+  ok    subject.loft  (1 fn: test_the_ordinary_shape)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== the_leak_gate_asks_a_clean_return_and_not_a_fault
+--- file interp/subject.loft
+struct Node { value: integer, next: reference<Node>? }
+fn test_a_walk_frees_what_it_built() {
+  c = Node { value: 4, next: null };
+  b = Node { value: 2, next: c };
+  a = Node { value: 1, next: b };
+  cur: Node? = a;
+  total = 0;
+  while cur != null { total = total + cur.value; cur = cur.next; }
+  assert(total == 7, "walked 1+2+4");
+}
+// @EXPECT_FAIL: held on purpose
+fn test_a_fault_is_not_asked() {
+  held = [1, 2, 3];
+  assert(len(held) == 0, "held on purpose");
+}
+--- loft 0 @interp LOFT_LEAK_CHECK=1 --tests subject.loft
+  Warning[loop-without-end]: this `while` has no end of its own and does not say what ends it at interp/subject.loft:8:3
+  ok    subject.loft  (2 fns: test_a_walk_frees_what_it_built, test_a_fault_is_not_asked)
+
+test result: ok. 2 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- file native/subject.loft
+struct Node { value: integer, next: reference<Node>? }
+fn test_a_walk_frees_what_it_built() {
+  c = Node { value: 4, next: null };
+  b = Node { value: 2, next: c };
+  a = Node { value: 1, next: b };
+  cur: Node? = a;
+  total = 0;
+  while cur != null { total = total + cur.value; cur = cur.next; }
+  assert(total == 7, "walked 1+2+4");
+}
+// @EXPECT_FAIL: held on purpose
+fn test_a_fault_is_not_asked() {
+  held = [1, 2, 3];
+  assert(len(held) == 0, "held on purpose");
+}
+--- loft 0 @native LOFT_LEAK_CHECK=1 --tests --native subject.loft
+  Warning[loop-without-end]: this `while` has no end of its own and does not say what ends it at native/subject.loft:8:3
+  ok    subject.loft  (2 fns: test_a_walk_frees_what_it_built, test_a_fault_is_not_asked)
+
+test result: ok. 2 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+error: assertion failed: held on purpose
+--- file unarmed/subject.loft
+struct Node { value: integer, next: reference<Node>? }
+fn test_a_walk_frees_what_it_built() {
+  c = Node { value: 4, next: null };
+  b = Node { value: 2, next: c };
+  a = Node { value: 1, next: b };
+  cur: Node? = a;
+  total = 0;
+  while cur != null { total = total + cur.value; cur = cur.next; }
+  assert(total == 7, "walked 1+2+4");
+}
+// @EXPECT_FAIL: held on purpose
+fn test_a_fault_is_not_asked() {
+  held = [1, 2, 3];
+  assert(len(held) == 0, "held on purpose");
+}
+--- loft 0 @unarmed --tests subject.loft
+  Warning[loop-without-end]: this `while` has no end of its own and does not say what ends it at unarmed/subject.loft:8:3
+  ok    subject.loft  (2 fns: test_a_walk_frees_what_it_built, test_a_fault_is_not_asked)
+
+test result: ok. 2 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== the_native_entry_point_runs_the_same_set
+--- file named_native/subject.loft
+fn helper_that_is_not_a_test() { println("HELPER RAN"); }
+fn testify() { println("NO_UNDERSCORE RAN"); }
+fn test() { println("BARE_TEST RAN"); }
+fn test_the_only_one() { assert(1 + 1 == 2, "the named test runs"); }
+--- loft 0 @named_native --tests --native subject.loft
+HELPER RAN
+NO_UNDERSCORE RAN
+BARE_TEST RAN
+  ok    subject.loft  (4 fns: helper_that_is_not_a_test, testify, test, test_the_only_one)
+
+test result: ok. 4 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+--- file marked_native/subject.loft
+fn test_data() -> integer { println("HELPER RAN"); 7 }
+fn setup() { println("SETUP RAN"); }
+#test
+fn reads_the_helper() { assert(test_data() == 7, "the helper answers"); }
+--- loft 0 @marked_native --tests --native subject.loft
+HELPER RAN
+  ok    subject.loft  (1 fn: reads_the_helper)
+
+test result: ok. 1 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+--- file unnamed_native/subject.loft
+fn first_entry() { assert(1 + 1 == 2, "runs"); }
+fn second_entry() { println("SECOND RAN"); }
+fn opted_out(unused: integer) { println("PARAM RAN"); assert(unused < 0, "must not run"); }
+--- loft 0 @unnamed_native --tests --native subject.loft
+SECOND RAN
+  ok    subject.loft  (2 fns: first_entry, second_entry)
+
+test result: ok. 2 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]

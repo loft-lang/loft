@@ -1718,7 +1718,9 @@ pub fn target_mention_open(e: el::El, vars: el_vars::Vars, op: text, target: int
   outer = TargetMark { name: vars.assign_discounted, counted: vars.assign_counted, taken: vars.assign_taken, counted_var: vars.assign_counted_var };
   tn = if op != "=" { "" } else { match e.p.nodes[target] { SName { name: nm, member: tm } => if tm == "" { nm } else { "" }, _ => "" } };
   tv = if tn == "" { -1 } else { match e.p.nodes[target] { SName { made } => el_vars::var(vars, tn, el_vars::node_kind(made)), _ => el_vars::var(vars, tn) } };
-  if tv >= 0 && (writes_through(vars, tv) || vars.vars[tv].argument) {
+  // (A local that the first pass made the return buffer is a hidden argument, and its write is a
+  // local's all the same.)
+  if tv >= 0 && (writes_through(vars, tv) || (vars.vars[tv].argument && !hidden_param(e, vars, tv))) {
     tn = "";
   }
   vars.assign_discounted = tn;

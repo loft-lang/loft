@@ -27,6 +27,12 @@ use cgen_page;
 // not, and the sentence behind it is the whole message.
 pub const CONTRACT = "contract: ";
 
+// What a refusal of that kind tells the user, without the function it was met in; "" for another.
+pub fn contract_of(refused: text) -> text {
+  at = refused.find(CONTRACT) ?? return "";
+  refused[at + CONTRACT.size()..]
+}
+
 fn lines(t: text) -> vector<text> {
   out: vector<text> = [];
   if t != "" {
@@ -52,6 +58,15 @@ pub fn owner_pkg(b: ir::Bundle, named: text) -> text {
     }
   }
   best
+}
+
+// What the C calls the package in folder `pkg`: its name and version, as its manifest gives them.  A unit is kept
+// for a later build and says this name, so it may not say where the package lies (loft#3528).
+fn told_package(b: ir::Bundle, pkg: text) -> text {
+  for c in b.c_libraries {
+    if c.pkg_dir == pkg { return c_string("{c.package} {c.version}"); }
+  }
+  c_string("")
 }
 
 // `Data::c_symbol_is_lazy`: the package of `file` declares an optional library.
@@ -186,7 +201,7 @@ pub fn binding(x: Cx, d: integer) -> Written {
   when = bound_by(x.b, file);
   if is_lazy(x.b, file) {
     // The symbol found once, published to every thread (`LOFT_PUB_GET` / `LOFT_PUB_SET`).
-    decl = "    static void *loft_cfs = 0;\n    {rt} (*loft_cfp)({params_text});\n    void *loft_p;\n    LOFT_PUB_GET(loft_cfs, loft_p);\n    if (!loft_p) {{ loft_p = loft_c_lazy_sym(cx, {sym}, {c_string(owner_pkg(x.b, file))}); LOFT_PUB_SET(loft_cfs, loft_p); }}\n    memcpy(&loft_cfp, &loft_p, sizeof loft_p);\n    if (!loft_cfp) loft_c_missing_symbol(cx, {sym});";
+    decl = "    static void *loft_cfs = 0;\n    {rt} (*loft_cfp)({params_text});\n    void *loft_p;\n    LOFT_PUB_GET(loft_cfs, loft_p);\n    if (!loft_p) {{ loft_p = loft_c_lazy_sym(cx, {sym}, {told_package(x.b, owner_pkg(x.b, file))}); LOFT_PUB_SET(loft_cfs, loft_p); }}\n    memcpy(&loft_cfp, &loft_p, sizeof loft_p);\n    if (!loft_cfp) loft_c_missing_symbol(cx, {sym});";
   } else if when != "" {
     decl = "#if defined({when})\n    static void *loft_cfs = 0;\n    {rt} (*loft_cfp)({params_text});\n    void *loft_p;\n    LOFT_PUB_GET(loft_cfs, loft_p);\n    if (!loft_p) {{ loft_p = loft_c_bound_sym(cx, {sym}); LOFT_PUB_SET(loft_cfs, loft_p); }}\n    memcpy(&loft_cfp, &loft_p, sizeof loft_p);\n    if (!loft_cfp) loft_c_missing_symbol(cx, {sym});\n#else\n    extern {rt} ({def.c_symbol})({params_text});\n    {rt} (*const loft_cfp)({params_text}) = ({def.c_symbol});\n#endif";
   } else {
@@ -328,7 +343,7 @@ pub fn tables(b: ir::Bundle, st: per_file::PlacedState, roots: vector<integer>) 
       own += ["0"];
       i = len(optional);
       out += "static const char *const loft_coptc{i}[] = {{ {cands.join(", ")} }};\nstatic const char *const loft_copts{i}[] = {{ {own.join(", ")} }};\n";
-      optional += ["{{ {c_string(lib.name)}, {c_string(lib.pkg_dir)}, loft_coptc{i}, loft_copts{i} }}"];
+      optional += ["{{ {c_string(lib.name)}, {told_package(b, lib.pkg_dir)}, loft_coptc{i}, loft_copts{i} }}"];
       continue;
     }
     for l in lines(lib.bound) {

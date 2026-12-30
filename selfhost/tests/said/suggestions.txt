@@ -1,0 +1,42 @@
+=== fix_lines_are_opt_in
+struct Holder { v: vector<integer> }
+
+fn use_it(h: Holder) -> integer { len(h.v) }
+
+fn main() {
+  src = [1, 2, 3];
+  h = Holder { v: src };
+  n = len(src);
+  println("{use_it(h)} {n}");
+}
+--- check 0
+ok
+Advice[avoidable-copy]: copy of vector<integer> — `src` is used again at line 8, so it could not be moved at fix_lines_are_opt_in.loft:7:0
+=== the_copy_notice_carries_its_code
+struct Holder { v: vector<integer> }
+
+fn use_it(h: Holder) -> integer { len(h.v) }
+
+fn main() {
+  src = [1, 2, 3];
+  h = Holder { v: src };
+  n = len(src);
+  println("{use_it(h)} {n}");
+}
+--- check 0
+ok
+Advice[avoidable-copy]: copy of vector<integer> — `src` is used again at line 8, so it could not be moved at the_copy_notice_carries_its_code.loft:7:0
+=== the_message_does_not_repeat_its_own_fix
+struct Holder { v: vector<integer> }
+
+fn use_it(h: Holder) -> integer { len(h.v) }
+
+fn main() {
+  src = [1, 2, 3];
+  h = Holder { v: src };
+  n = len(src);
+  println("{use_it(h)} {n}");
+}
+--- check 0
+ok
+Advice[avoidable-copy]: copy of vector<integer> — `src` is used again at line 8, so it could not be moved at the_message_does_not_repeat_its_own_fix.loft:7:0

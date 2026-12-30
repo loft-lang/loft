@@ -172,6 +172,8 @@ pub struct Gen {
   // number: where each block's scope is open, and where each local's store is written.
   scopes: vector<u32>,
   stores: vector<u32>,
+  // The most the evaluation position may come to (`frame::most`).
+  most: integer,
   why: text,
   // `ConstTexts.numbers`.
   pub numbers: vector<integer> = [],
@@ -345,6 +347,9 @@ pub fn last_line(g: Gen) -> integer {
   if n >= 2 { (g.lines[n - 1] ?? 0) as integer } else { -1 }
 }
 
+// What stops the writer at a function whose frame and pending values are past what one holds.
+pub const TOO_LARGE = "a frame past the most one holds";
+
 fn stop(g: Gen, why: text) {
   if g.why == "" {
     g.why = why;
@@ -458,6 +463,9 @@ fn stack_effect(g: Gen, op: integer) {
     return;
   }
   g.position += pushed(def.returned[0] ?? ir::TyVoid) - popped;
+  if g.position > g.most {
+    stop(g, TOO_LARGE);
+  }
 }
 
 // `@FR-B-Ref-Intro` (loft#3270) — is `v` a `&fn(…)` link?  Its slot holds a reference to the function
@@ -3502,7 +3510,7 @@ fn call_ref(g: Gen, v: integer, args: vector<ir::Node>) -> ir::TypeT {
     declared += pushed(p);
   }
   for a in args {
-    p = params[a#index];
+    p = params[a#index] ?? null;
     function_param = p != null && match base(p!) {
       TyFunction { args: _, result: _, dep: _, consts: _ } => true,
       _ => false,
@@ -3705,7 +3713,7 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
   ret = def.returned[0] ?? ir::TyVoid;
   fn_start = (starts[d] ?? 0) as integer;
   tviews = mark_text_views(b, d);
-  g = Gen { b: b, starts: starts, natives: natives, d: d, o: Out { code: [] }, position: 0, arguments: 0, slots: [], allocated: [], skip_free: [], text_views: tviews, loop_start: [], loop_stack: [], loop_rotated: [], breaks: [], continues: [], ops: ops, defs: own::new_defs(), owned_reassigned: [], walks: [], walks_known: false, adopt: ret_adopt::RetAdopt {}, linked: [], text_mode: texts.mode, calls: [], text_rec: texts.next_rec, text_strs: [], fn_start: fn_start, numbers: texts.numbers, lines: [], dbg_on: texts.dbg_on && texts.mode == 2, stacks: [], types: [], vars: [], scopes: [], stores: [], why: "" };
+  g = Gen { b: b, starts: starts, natives: natives, d: d, o: Out { code: [] }, position: 0, arguments: 0, slots: [], allocated: [], skip_free: [], text_views: tviews, loop_start: [], loop_stack: [], loop_rotated: [], breaks: [], continues: [], ops: ops, defs: own::new_defs(), owned_reassigned: [], walks: [], walks_known: false, adopt: ret_adopt::RetAdopt {}, linked: [], text_mode: texts.mode, calls: [], text_rec: texts.next_rec, text_strs: [], fn_start: fn_start, numbers: texts.numbers, lines: [], dbg_on: texts.dbg_on && texts.mode == 2, stacks: [], types: [], vars: [], scopes: [], stores: [], most: frame::most(), why: "" };
   if !body_null(def) {
     // The ownership oracle's whole-function walk, done once for the body rather than once per
     // question the writer asks (loft#1697).

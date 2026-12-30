@@ -12,6 +12,7 @@ use ir;
 use syntax;
 use lex;
 use el;
+use el_own_files;
 use el_ir;
 use el_advice;
 use post_scope_double_move;
@@ -20,12 +21,15 @@ use el_types;
 use el_definitions;
 use el_standard;
 use binds;
+use type_hooks;
 use front_bundle;
 use diagnostics;
 use scope_nested_refs;
 use scope_kept_closure;
+use scope_lease_calls;
 use scope_outlived_closures;
 use scope_written_answers;
+use scope_written_releases;
 use scope_loop_captures;
 use scope_capture_home;
 use scope_reshape_refusals;
@@ -245,75 +249,6 @@ fn def_has_copy(b: ir::Bundle, n: integer) -> boolean {
   def_exists_named(b, "t_{tlen}{tnm}_#copy") || def_exists_named(b, "t_{tlen}{tnm}_OpCopyAll")
 }
 
-fn def_has_drop(b: ir::Bundle, n: integer) -> boolean {
-  if n < 0 || n >= len(b.data.definitions) {
-    return false;
-  }
-  tnm = b.data.definitions[n]!.name;
-  tlen = len(tnm);
-  def_exists_named(b, "t_{tlen}{tnm}_#drop") || def_exists_named(b, "t_{tlen}{tnm}_OpDropAll")
-}
-
-fn type_refuses_copy_in(b: ir::Bundle, tp: ir::TypeT, seen: &vector<integer>) -> boolean {
-  bt = el_types::base(tp);
-  match bt {
-    TyIterator => { return true; }
-    TyTuple { elems } => {
-      for el_tp in elems {
-        if type_refuses_copy_in(b, el_tp, seen) {
-          return true;
-        }
-      }
-      return false;
-    }
-    TyVector { inner } => {
-      return type_refuses_copy_in(b, inner, seen);
-    }
-    TyHash { n } | TySorted { n } | TyIndex { n } | TyRadix { n } | TyTrie { n } => {
-      return type_refuses_copy_in(b, ir::TyReference { n: n, dep: [] }, seen);
-    }
-    TyReference { n, dep } => {
-      if dep.contains(el_types::MARKER) || n < 0 || n >= len(b.data.definitions) || seen.contains(n) {
-        return false;
-      }
-      seen += [n];
-      if def_has_copy(b, n) {
-        return false;
-      }
-      if def_has_drop(b, n) {
-        return true;
-      }
-      for attr in b.data.definitions[n]!.attributes {
-        if len(attr.typedef) > 0 && type_refuses_copy_in(b, attr.typedef[0]!, seen) {
-          return true;
-        }
-      }
-      return false;
-    }
-    TyEnum { n, is_ref } => {
-      if !is_ref || n < 0 || n >= len(b.data.definitions) || seen.contains(n) {
-        return false;
-      }
-      seen += [n];
-      if def_has_copy(b, n) {
-        return false;
-      }
-      if def_has_drop(b, n) {
-        return true;
-      }
-      for vd in b.data.definitions {
-        if vd.def_type == el::DT_ENUM_VALUE && vd.parent == n {
-          if type_refuses_copy_in(b, ir::TyReference { n: vd#index, dep: [] }, seen) {
-            return true;
-          }
-        }
-      }
-      return false;
-    }
-    _ => { return false; }
-  }
-}
-
 // True when `tp` owns a droppable resource (declares `OpDrop`/`OpDropAll`, directly or deeply,
 // or holds a generator, whose handle owns its frame without any hook, `@FR-G-Hold`) and does NOT
 // lease copies via `OpCopy`/`OpCopyAll` (`@FR-H-Copy-Refuse`, `@FR-H-Copy-Lease`).
@@ -321,12 +256,23 @@ pub fn type_refuses_copy(b: ir::Bundle, tp: ir::TypeT) -> boolean {
   if el_types::base(tp) is TyIterator {
     return false;
   }
-  seen: vector<integer> = [];
-  type_refuses_copy_in(b, tp, seen)
+  // (A type that leases its own copy still refuses one that holds a member which cannot.)
+  type_hooks::copy_reach(b, tp).refused
 }
 
+// A type that releases what it holds and leases no copy, so its value moves (`@FR-H-Move`): beside
+// what refuses a copy, a record whose closure owns what it captured (`@FR-L-CapOwn`), whose release
+// function the scope pass made.
 fn type_spends_on_move(b: ir::Bundle, tp: ir::TypeT) -> boolean {
-  type_refuses_copy(b, tp) || (el_types::base(tp) is TyIterator)
+  if type_refuses_copy(b, tp) || el_types::base(tp) is TyIterator {
+    return true;
+  }
+  n = match el_types::base(tp) { TyReference { n: rn } => rn, TyEnum { n: en, is_ref } => if is_ref { en } else { -1 }, _ => -1 };
+  if n < 0 || n >= len(b.data.definitions) || def_has_copy(b, n) {
+    return false;
+  }
+  tnm = b.data.definitions[n]!.name;
+  def_exists_named(b, "t_{len(tnm)}{tnm}_OpDropAll")
 }
 
 fn syn_is_owned_generator_source(b: ir::Bundle, p: syntax::Syntax, def: ir::Definition, idx0: integer) -> boolean {
@@ -418,9 +364,13 @@ fn is_captured_var(f: ir::Function, name: text) -> boolean {
 // A refusal that reaches only a compiler temp describes the value by its type, never by the
 // temp's name (loft#1453).
 pub fn emit_copy_refusal(e: el::El, at: integer, kind: text, who: text, tp_name: text) {
+  el::diag_error_coded(e, "copy-of-droppable", at, copy_refusal_text(kind, who, tp_name));
+}
+
+fn copy_refusal_text(kind: text, who: text, tp_name: text) -> text {
   twice = "so the copy releases it a second time";
   it = if who == "" { "a value of `{tp_name}`" } else { "`{who}`" };
-  msg = if kind == "container" {
+  if kind == "container" {
     owner = if who == "" || who.contains("#") { "the container" } else { "`{who}`" };
     "cannot copy a member of {owner} here — {owner} still owns that member and releases it when it goes, {twice}. Read it where it lives, or build a new value here"
   } else if kind == "caller" {
@@ -429,8 +379,7 @@ pub fn emit_copy_refusal(e: el::El, at: integer, kind: text, who: text, tp_name:
     "cannot copy {it} here — the closure that captured it still owns it, {twice}. Read it where it lives, or build a new value here"
   } else {
     "cannot copy {it} here — `{tp_name}` owns a resource, and a copy is a second structure that releases it a second time. Use it where it is, pass it as an argument, or build a new value here"
-  };
-  el::diag_error_coded(e, "copy-of-droppable", at, msg);
+  }
 }
 
 // The refusal of a bind that would copy a captured record of type `tp` (`@FR-H-Copy-Refuse`),
@@ -1661,7 +1610,7 @@ fn walk_fn_lints(
         SMember { e: recv, call: tcall } => {
           if !tcall && recv != null {
             rc_fn = temp_copy_return_callee(cx.p, b, recv!);
-            if rc_fn != "" && env_variable("LOFT_NO_LOST_TEMP_WRITE") == null {
+            if rc_fn != "" && !diagnostics::switched_off("LOFT_NO_LOST_TEMP_WRITE") {
               el::diag_warn(
                 cx,
                 "lost-write",
@@ -1973,7 +1922,11 @@ fn walk_expr_structures(
   match nd {
     SStructLit { at, name: sname, member: smember, base, fields } => {
       lit_name = if smember != "" { smember } else { sname };
-      lit_n = -1;
+      // (As the file that writes it reads the name: two libraries may each have a type of it.)
+      reading = cx.source;
+      cx.source = def.source;
+      lit_n = el::literal_named_def(cx, sname, smember);
+      cx.source = reading;
       for sd in b.data.definitions {
         if lit_n < 0 && (sd.def_type == el::DT_STRUCT || sd.def_type == el::DT_ENUM_VALUE || sd.def_type == el::DT_ENUM) && sd.name == lit_name {
           lit_n = sd#index;
@@ -2052,7 +2005,7 @@ fn walk_expr_structures(
               }
             }
             cbody = cdef.code[0] ?? ir::NdNull;
-            if pvar >= 0 && !(cbody is NdNull) && (cdef.returned[0] ?? ir::TyVoid) is TyVoid && body_writes_param_field(b, cbody, pvar) && env_variable("LOFT_NO_LOST_TEMP_WRITE") == null {
+            if pvar >= 0 && !(cbody is NdNull) && (cdef.returned[0] ?? ir::TyVoid) is TyVoid && body_writes_param_field(b, cbody, pvar) && !diagnostics::switched_off("LOFT_NO_LOST_TEMP_WRITE") {
               el::diag_warn(
                 cx,
                 "lost-write",
@@ -2289,7 +2242,7 @@ fn called_name(e: el::El, name: text, line: integer, col: integer) -> integer {
     ln = e.p.line[i] ?? 0;
     if ln > line { break; }
     if ln < line || (e.p.col[i] ?? 0) <= col { here = i; }
-    if ln == line && e.p.src[i + 1] is LParen && names(e.p.src[i], name) { on_line += [i]; }
+    if ln == line && i + 1 < len(e.p.src) && e.p.src[i + 1] is LParen && names(e.p.src[i], name) { on_line += [i]; }
   }
   if here >= 0 && names(e.p.src[here], name) { return here; }
   deep = 0;
@@ -2470,10 +2423,11 @@ fn warn_written_back_views(e: el::El, b: ir::Bundle, std_end: integer) {
   dmap = scope_view_walk::disturbed_params(b, std_end);
   nd = len(b.data.definitions);
   walker = scope_view_walk::new_walker(b, dmap);
+  own = el_own_files::sources(e);
   for d_nr in std_end..nd {
     def = &b.data.definitions[d_nr]!;
     body = def.code[0] ?? ir::NdNull;
-    if def.def_type != el::DT_FUNCTION || def.source != el::MAIN_SOURCE || (el_ir::unspan(body) is NdNull) {
+    if def.def_type != el::DT_FUNCTION || !own.contains(def.source) || (el_ir::unspan(body) is NdNull) {
       continue;
     }
     def_file = if def.position.file == "" { e.file } else { def.position.file };
@@ -2605,10 +2559,11 @@ fn advise_copied_views(e: el::El, b: ir::Bundle, std_end: integer) {
   dmap = scope_view_walk::disturbed_params(b, std_end);
   nd = len(b.data.definitions);
   walker = scope_view_walk::new_walker(b, dmap);
+  own = el_own_files::sources(e);
   for d_nr in std_end..nd {
     def = b.data.definitions[d_nr]!;
     body = def.code[0] ?? ir::NdNull;
-    if def.def_type != el::DT_FUNCTION || def.source != el::MAIN_SOURCE || (el_ir::unspan(body) is NdNull) {
+    if def.def_type != el::DT_FUNCTION || !own.contains(def.source) || (el_ir::unspan(body) is NdNull) {
       continue;
     }
     keeps: vector<integer> = [];
@@ -2646,16 +2601,21 @@ fn advise_copied_views(e: el::El, b: ir::Bundle, std_end: integer) {
 // read whose closure each name holds.  `b` keeps the binds; the lints read a snapshot of it.
 pub fn bind_and_lint(e: el::El, b: ir::Bundle, tree: integer, std_end: integer) {
   scope_written_answers::bind_written(b, std_end);
+  // One a call may replace is released where the callee writes.
+  scope_written_releases::release_written(b, std_end);
   run_post_scope_lints(e, front_bundle::lint_snapshot(b), tree);
 }
 
 fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
-  if tree >= 0 && tree < len(e.p.nodes) {
-    check_routine_lengths(e, match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] });
-  }
   if tree < 0 || tree >= len(e.p.nodes) {
     return;
   }
+  for w in el_own_files::others(e) {
+    stood = el_own_files::enter(e, w);
+    check_routine_lengths(e, file_items(e, el_own_files::root(e)));
+    el_own_files::leave(e, stood);
+  }
+  check_routine_lengths(e, file_items(e, tree));
   std_end = 0;
   for sd in b.data.definitions {
     if sd.source == el::STD_SOURCE {
@@ -2714,7 +2674,30 @@ fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   if !refuse_lease {
     return;
   }
-  items: vector<integer> = match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] };
+  for w in el_own_files::others(e) {
+    stood = el_own_files::enter(e, w);
+    walk_file_lints(e, b, file_items(e, el_own_files::root(e)));
+    el_own_files::leave(e, stood);
+  }
+  walk_file_lints(e, b, file_items(e, tree));
+  // What the walk over the text does not see as a copy: a list bound, appended or placed whole.
+  for ra in scope_lease_calls::refused_appends(b, std_end) {
+    msg = copy_refusal_text(ra.kind, ra.who, ra.tp_name);
+    told = [for de in e.diags.entries if de.line == ra.line && de.message == msg && de.file == ra.file { 1 }];
+    if len(told) == 0 {
+      diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "copy-of-droppable", msg, ra.file, ra.line, 0);
+    }
+  }
+}
+
+fn file_items(e: el::El, tree: integer) -> vector<integer> {
+  if tree < 0 { return []; }
+  match e.p.nodes[tree]! { SFile { items } => [for i in items { i }], _ => [] }
+}
+
+// The lints that read a function's tree beside its code, for the file that is current.
+fn walk_file_lints(e: el::El, b: ir::Bundle, items: vector<integer>) {
+  own_fns = [for d in b.data.definitions if d.def_type == el::DT_FUNCTION && d.source == e.source { d#index }];
   superseded_fns: vector<VarMove> = [];
 
   for item in items {
@@ -2724,9 +2707,10 @@ fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
           continue;
         }
         def_idx = -1;
-        for d in b.data.definitions {
-          if d.def_type == 1 && d.source == el::MAIN_SOURCE && d.name == "n_{fnm}" {
-            def_idx = d#index;
+        key = "n_{fnm}";
+        for own in own_fns {
+          if b.data.definitions[own]!.name == key {
+            def_idx = own;
             break;
           }
         }

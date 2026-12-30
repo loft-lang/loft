@@ -1,0 +1,12 @@
+1 null=true
+2 during=true after=kept-2
+3 during=true after=built-3-from-duckdb:unwind
+4 during=true after=vec-4/alpha/beta/gamma
+5 during=true after=made-5
+6 during=true after=six-a sibling=six-b
+8 null=true
+9 ok-9
+late 2=kept-2 3=built-3-from-duckdb:unwind 4=vec-4/alpha/beta/gamma 5=made-5
+late 6=six-a 7=six-b 9=ok-9
+resident=7 faults=57
+sound=true

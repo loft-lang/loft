@@ -332,7 +332,9 @@ fn type_struct_names(b: ir::Bundle, tp: ir::TypeT, out: &vector<text>) {
     TyReference { n } => {
       if n >= 0 && n < len(b.data.definitions) {
         sn = b.data.definitions[n]!.name;
-        if !out.contains(sn) { out += [sn]; }
+        // (A type may hold itself: what it holds is asked once.)
+        if out.contains(sn) { return; }
+        out += [sn];
         for attr in b.data.definitions[n]!.attributes {
           if len(attr.typedef) > 0 {
             type_struct_names(b, attr.typedef[0]!, out);
@@ -368,7 +370,7 @@ fn check_sandboxed_syn_body(
     SandboxProfile { name: dfn.profile, allow_libs: [], allow: [], native_ffi: false, max_input_n: 0, max_depth: 0, max_string_len: 0, data_budget: 0 }
   };
   def = b.data.definitions[dfn.def_nr]!;
-  pos_str = "{def.position.file}:{def.position.line}:1";
+  pos_str = "{def.position.file}:{def.position.line}:{if def.position.pos > 0 { def.position.pos } else { 1 }}";
 
   // Track which variables are script-owned locals (constructed from a struct/vector literal) vs
   // host parameters (`@FR-Cap-Own`: parameters are host data; fresh literals are script-owned).
@@ -1267,28 +1269,66 @@ fn sort_cap_errors(errs: vector<text>) -> vector<text> {
   }]
 }
 
+// Judge what `dfn` reaches under its own profile; with `hooks`, of that only the hooks a release runs.
+fn judge_reached(e: el::El, b: ir::Bundle, cfg: SandboxConfig, cap_info: SyntaxCapInfo, dfn: DesigFn, desig_nrs: vector<integer>, hooks: boolean, cap_errs: &vector<text>) {
+  pidx = find_profile(cfg, dfn.profile);
+  has_prof = pidx >= 0;
+  prof = if has_prof {
+    cfg.profiles[pidx]!
+  } else {
+    SandboxProfile { name: dfn.profile, allow_libs: [], allow: [], native_ffi: false, max_input_n: 0, max_depth: 0, max_string_len: 0, data_budget: 0 }
+  };
+  def = b.data.definitions[dfn.def_nr]!;
+  pos_str = "{if def.position.file != "" { def.position.file } else { e.file }}:{def.position.line}:{if def.position.pos > 0 { def.position.pos } else { 1 }}";
+
+  called = sandbox_total::named_in(b, dfn.def_nr);
+  for made in upgrade_names::judged_with(b, dfn.def_nr) {
+    for r in sandbox_total::named_in(b, made) {
+      if !called.contains(r) {
+        called += [r];
+      }
+    }
+  }
+  // (Another designated function is judged under its own profile, not under its caller's.)
+  for sym_nr in called {
+    if !desig_nrs.contains(sym_nr) && (!hooks || b.data.definitions[sym_nr]!.name.ends_with("_#drop")) {
+      check_reached_symbol(e, b, cfg, cap_info, dfn, sym_nr, has_prof, prof, pos_str, dfn.def_nr, cap_errs);
+    }
+  }
+}
+
+// `@FR-Cap-Call` — a release runs the hook of what it frees, and which releases a function has the
+// scope pass decides: so this asks after that pass what `run_admission` could not see before it.
+pub fn judge_releases(e: el::El, b: ir::Bundle, cfg: SandboxConfig, cap_info: SyntaxCapInfo) -> vector<text> {
+  errs: vector<text> = [];
+  if !cfg.active { return errs; }
+  designated = designated_in(e, b, cfg);
+  nrs = [for d in designated { d.def_nr }];
+  for dfn in designated { judge_reached(e, b, cfg, cap_info, dfn, nrs, true, errs); }
+  [for err in sort_cap_errors(errs) { "{ADMISSION}{err}" }]
+}
+
+// The functions of the program that a line of the policy names, by themselves or by their file.
+fn designated_in(e: el::El, b: ir::Bundle, cfg: SandboxConfig) -> vector<DesigFn> {
+  out: vector<DesigFn> = [];
+  for d in b.data.definitions {
+    if d.def_type != 1 || d.name.starts_with("Op") || d.name.starts_with("n___") { continue; }
+    fnm = display_def_name(d.name);
+    prof_name = designation_for(cfg, fnm, if d.position.file != "" { d.position.file } else { e.file });
+    if prof_name != "" { out += [DesigFn { def_nr: d#index, fn_name: fnm, profile: prof_name }]; }
+  }
+  out
+}
+
 // Run `[sandbox]` admission over `e` + `b` when a `[sandbox]` policy is active, returning formatted
 // `"Sandbox admission: ..."` lines ready for `round_errors`.
 pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig, cap_info: SyntaxCapInfo) -> SandboxCheckResult {
   if !cfg.active {
     return SandboxCheckResult { policy_seen: false, checked_file: false, errors: [] };
   }
-  designated: vector<DesigFn> = [];
-  desig_nrs: vector<integer> = [];
-  desig_names: vector<text> = [];
-  for d in b.data.definitions {
-    if d.def_type != 1 || d.name.starts_with("Op") || d.name.starts_with("n___") {
-      continue;
-    }
-    fnm = display_def_name(d.name);
-    f_path = if d.position.file != "" { d.position.file } else { e.file };
-    prof_name = designation_for(cfg, fnm, f_path);
-    if prof_name != "" {
-      designated += [DesigFn { def_nr: d#index, fn_name: fnm, profile: prof_name }];
-      desig_nrs += [d#index];
-      desig_names += [fnm];
-    }
-  }
+  designated = designated_in(e, b, cfg);
+  desig_nrs = [for d in designated { d.def_nr }];
+  desig_names = [for d in designated { d.fn_name }];
   if len(designated) == 0 {
     return SandboxCheckResult { policy_seen: true, checked_file: false, errors: [] };
   }
@@ -1305,30 +1345,7 @@ pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig
   cap_errs: vector<text> = [];
   // 1. Check reachable call graph from each designated function (`@FR-Cap-Call`, `@FR-Cap-Trusted`, `@FR-F-Order`).
   for dfn in designated {
-    pidx = find_profile(cfg, dfn.profile);
-    has_prof = pidx >= 0;
-    prof = if has_prof {
-      cfg.profiles[pidx]!
-    } else {
-      SandboxProfile { name: dfn.profile, allow_libs: [], allow: [], native_ffi: false, max_input_n: 0, max_depth: 0, max_string_len: 0, data_budget: 0 }
-    };
-    def = b.data.definitions[dfn.def_nr]!;
-    pos_str = "{if def.position.file != "" { def.position.file } else { e.file }}:{def.position.line}:{if def.position.pos > 0 { def.position.pos } else { 1 }}";
-
-    // Another sandboxed function is judged by itself, under its own profile.
-    called = sandbox_total::named_in(b, dfn.def_nr);
-    for made in upgrade_names::judged_with(b, dfn.def_nr) {
-      for r in sandbox_total::named_in(b, made) {
-        if !called.contains(r) {
-          called += [r];
-        }
-      }
-    }
-    for sym_nr in called {
-      if !desig_nrs.contains(sym_nr) {
-        check_reached_symbol(e, b, cfg, cap_info, dfn, sym_nr, has_prof, prof, pos_str, dfn.def_nr, cap_errs);
-      }
-    }
+    judge_reached(e, b, cfg, cap_info, dfn, desig_nrs, false, cap_errs);
   }
   raw_errs += sort_cap_errors(cap_errs);
 
@@ -1364,7 +1381,7 @@ pub fn run_admission(e: el::El, b: ir::Bundle, tree: integer, cfg: SandboxConfig
     }
   }
   for g in undeclared {
-    raw_errs += ["undeclared capability `{g}` — a `group#right` link references it but no matching `capability` is declared."];
+    raw_errs += ["undeclared capability `{g}` — a `group#right` link references it but no matching `capability` is declared.\n  fix: add `capability {g}` at top level, or correct the link."];
   }
 
   raw_errs += sandbox_total::envelope(b, judged, [for p in cfg.profiles { sandbox_total::Envelope { name: p.name, budget: p.data_budget, max_n: p.max_input_n, max_string: p.max_string_len } }]);

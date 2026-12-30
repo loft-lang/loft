@@ -1,0 +1,13 @@
+bound=true
+  driver source=postgres://localhost/loft key=7
+hit=row-7
+again=row-7 same=true
+  driver source=postgres://localhost/loft key=200
+absent=true err=[]
+  driver source=postgres://localhost/loft key=99
+unreachable=true err=[the postgres://localhost/loft server is not answering] faults=1
+  driver source=postgres://localhost/loft key=1
+contained=true err=[the postgres://localhost/loft server is not answering]
+outer n=111 v=7,9
+  driver source=postgres://localhost/loft key=8
+after=row-8 faults=2

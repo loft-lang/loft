@@ -318,6 +318,7 @@ pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = fals
   if cv < 0 && froot < 0 {
     return null;
   }
+  if cv >= 0 { el_vars::in_use(vars, cv, true); }
   fie = if froot >= 0 { match e.p.nodes[n] { SIndex { e: fie0 } => fie0 ?? -1, _ => -1 } } else { -1 };
   cx = key_range_coll(e, vars, cv, froot, fie);
   coll = cx.code;

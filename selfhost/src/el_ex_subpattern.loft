@@ -499,7 +499,7 @@ pub fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<
     return r;
   }
   if !(e.p.nodes[pn] is PTuple) {
-    el::refuse(e, "a tuple match arm of this pattern: {syn_kind(e, pn)}");
+    el::mistake(e, pn, "a tuple is matched by `(…)` with a pattern for each element, separated by commas, or by `_`");
     return null;
   }
   pes: vector<integer> = match e.p.nodes[pn] { PTuple { elems: tes } => tes, _ => [] };

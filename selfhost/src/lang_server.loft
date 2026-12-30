@@ -26,7 +26,7 @@ use lil_fix;
 use fmt;
 use lil_install;
 use lil_test_run;
-use loft_version;
+use lil_version;
 
 const CODES = "https://github.com/loft-lang/loft/blob/main/doc/claude/DIAGNOSTICS.md#the-codes";
 const OVERVIEW = "source.loft.overview";
@@ -141,7 +141,7 @@ fn word_size(lines: const vector<text>, line: integer, col: integer) -> integer 
   cs = [for c in (lines[line] ?? "").char_slice(max(col, 0), (lines[line] ?? "").len()) { c }];
   n = 0;
   #decreases len(cs) - n
-  while n < len(cs) && lang_buffer::in_word(cs[n]!) { n += 1; }
+  while n < len(cs) && lang_construct::in_word(cs[n]!) { n += 1; }
   max(n, 1)
 }
 
@@ -333,7 +333,7 @@ fn hover(s: Server, uri: text, line: integer, col: integer) -> text {
   look(s, uri);
   about = construct(s, lines, line, col);
   here = (lines[line - 1] ?? "").char_slice(col - 1, col);
-  on_word = here != "" && lang_buffer::in_word(here[0]!);
+  on_word = here != "" && lang_construct::in_word(here[0]!);
   what = if about != "" && !on_word { null } else { lang_buffer::under(s.read!, s.seen, lines, s.root, line, col) };
   body = about;
   if what != null {
@@ -527,7 +527,7 @@ fn overview(s: Server, id: text, params: const JsonValue) {
 
 fn greeting() -> text {
   kinds = listed([for c in lang_buffer::COLOURS { said(c) }]);
-  "{{\"capabilities\":{{\"textDocumentSync\":{{\"openClose\":true,\"change\":1,\"save\":true}},\"documentSymbolProvider\":true,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"codeActionProvider\":{{\"codeActionKinds\":[\"quickfix\",\"refactor.extract\",\"source.fixAll\",\"{OVERVIEW}\"]}},\"executeCommandProvider\":{{\"commands\":[\"{COMMAND}\"]}},\"inlayHintProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\",\"@\"],\"resolveProvider\":true}},\"semanticTokensProvider\":{{\"legend\":{{\"tokenTypes\":{kinds},\"tokenModifiers\":[]}},\"full\":true}},\"renameProvider\":{{\"prepareProvider\":true}},\"documentFormattingProvider\":true,\"documentLinkProvider\":{{\"resolveProvider\":false}}}},\"serverInfo\":{{\"name\":\"loft-lsp\",\"version\":{said(lil_install::running_version(loft_version::LOFT_VERSION))}}}}}"
+  "{{\"capabilities\":{{\"textDocumentSync\":{{\"openClose\":true,\"change\":1,\"save\":true}},\"documentSymbolProvider\":true,\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"codeActionProvider\":{{\"codeActionKinds\":[\"quickfix\",\"refactor.extract\",\"source.fixAll\",\"{OVERVIEW}\"]}},\"executeCommandProvider\":{{\"commands\":[\"{COMMAND}\"]}},\"inlayHintProvider\":true,\"completionProvider\":{{\"triggerCharacters\":[\".\",\"@\"],\"resolveProvider\":true}},\"semanticTokensProvider\":{{\"legend\":{{\"tokenTypes\":{kinds},\"tokenModifiers\":[]}},\"full\":true}},\"renameProvider\":{{\"prepareProvider\":true}},\"documentFormattingProvider\":true,\"documentLinkProvider\":{{\"resolveProvider\":false}}}},\"serverInfo\":{{\"name\":\"loft-lsp\",\"version\":{said(lil_install::running_version(lil_version::effective_version()))}}}}}"
 }
 
 // What needs no answer.

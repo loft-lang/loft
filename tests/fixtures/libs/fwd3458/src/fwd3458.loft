@@ -1,0 +1,5 @@
+// loft#3458 — the entry file: the types a module it loads names only in its expressions.
+pub use fwd3458_inner::*;
+
+pub enum F3458Colour { F3458Red, F3458Green, F3458Blue }
+pub enum F3458Shape { F3458Dot, F3458Round { pub r: integer } }

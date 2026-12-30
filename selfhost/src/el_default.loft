@@ -89,7 +89,7 @@ fn default_choices(e: el::El, d: integer, stored: boolean) -> hash<Choice[en]> {
 
 // The record of the variant `choice` gives enum `d`: null past the last variant.
 fn chosen(e: el::El, d: integer, choice: hash<Choice[en]>) -> integer? {
-  variants_of(e, d)[choice[d]!.at]
+  variants_of(e, d)[choice[d]!.at] ?? null
 }
 
 // `Data::default_stuck`: does the variant `choice` gives enum `d` lead back to `d`, or to a type

@@ -7,6 +7,7 @@
 // (`crt::own_file`); anything else under its name makes way for a fresh one.
 
 use crt;
+use scratch;
 
 pub fn copy(src: text, dst: text) -> boolean {
   bs = read_bytes(src);
@@ -83,5 +84,48 @@ pub fn bound(dir: text, front: text, end: text, most: integer, runs: boolean, sp
     bytes -= file("{dir}/{n}").size ?? 0;
     _ = delete("{dir}/{n}");
     _ = delete("{dir}/{n}.dschema");
+  }
+}
+
+// The file in a program's own build directory whose time says when the program was last run or built, and how
+// long that time holds, in seconds, before the next run writes it again.
+USED = "used";
+NOTED_FOR = 3600;
+
+fn bytes_in(dir: text) -> integer {
+  sum = 0;
+  for n in list_dir(dir) ?? [] {
+    if n == "." || n == ".." { continue; }
+    p = "{dir}/{n}";
+    if is_symlink(p) { continue; }
+    sum += if is_dir(p) { bytes_in(p) } else { file(p).size ?? 0 };
+  }
+  sum
+}
+
+// Note that `own`, the build directory of a program that lies where its user cannot write, is used now, and
+// hold the ones beside it to the same limits as what a run keeps: one that lay unused too long goes, and then
+// the least used until the rest fits.  `own` stays, and so does what has no key for a name.
+pub fn bound_dirs(own: text) {
+  since = now() / 1000;
+  mark = "{own}/{USED}";
+  if exists(mark) && since - mtime(mark) < NOTED_FOR { return; }
+  if exists(mark) { crt::touch(mark); } else { _ = file(mark).write(""); }
+  at = own.rfind("/") ?? 0;
+  all = own[..at];
+  used: vector<text> = [];
+  for n in list_dir(all) ?? [] {
+    d = "{all}/{n}";
+    if !is_key(n) || d == own || is_symlink(d) || !is_dir(d) { continue; }
+    when = if exists("{d}/{USED}") { mtime("{d}/{USED}") } else { mtime(d) };
+    used += ["{when:012}{n}"];
+  }
+  used.sort();
+  used.reverse();
+  bytes = bytes_in(own);
+  for u in used {
+    d = "{all}/{u[12..u.size()]}";
+    bytes += bytes_in(d);
+    if bytes > bytes_most() || (u[..12] as integer? ?? since) < since - idle_most() { scratch::remove_tree(d); }
   }
 }

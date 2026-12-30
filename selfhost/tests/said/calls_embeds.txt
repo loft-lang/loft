@@ -1,0 +1,138 @@
+=== a_librarys_declaration_brings_the_librarys_own_file
+--- file- app/assets/lib.pack
+CONSUMER-DECOY-BYTES
+--- file app/loft.toml
+[package]
+name = "app"
+--- file app/main.loft
+use embedlib;
+fn main() { println("{embedlib::lib_greeting()}") }
+--- file- libs/embedlib/assets/lib.pack
+LIBRARY-OWN-BYTES
+--- file libs/embedlib/loft.toml
+[package]
+name = "embedlib"
+version = "0.1.0"
+
+[[embed]]
+path = "assets/lib.pack"
+--- file libs/embedlib/src/embedlib.loft
+pub fn lib_greeting() -> text { "from the library" }
+--- loft 0 @app --native --html app.html --lib ../libs main.loft
+wrote app.html %%
+--- has app/app.html
+"/assets/lib.pack":
+TElCUkFSWS1PV04tQllURVM=
+--- lacks app/app.html
+Q09OU1VNRVItREVDT1ktQllURVM=
+=== a_librarys_declaration_brings_the_librarys_own_file_on_the_c
+--- file- app/assets/lib.pack
+CONSUMER-DECOY-BYTES
+--- file app/loft.toml
+[package]
+name = "app"
+--- file app/main.loft
+use embedlib;
+fn main() { println("{embedlib::lib_greeting()}") }
+--- file- libs/embedlib/assets/lib.pack
+LIBRARY-OWN-BYTES
+--- file libs/embedlib/loft.toml
+[package]
+name = "embedlib"
+version = "0.1.0"
+
+[[embed]]
+path = "assets/lib.pack"
+--- file libs/embedlib/src/embedlib.loft
+pub fn lib_greeting() -> text { "from the library" }
+--- loft 0 @app --native-c --html app.html --lib ../libs main.loft
+wrote app.html %%
+--- has app/app.html
+"/assets/lib.pack":
+TElCUkFSWS1PV04tQllURVM=
+--- lacks app/app.html
+Q09OU1VNRVItREVDT1ktQllURVM=
+=== a_page_carries_only_the_files_its_program_names
+--- file loft.toml
+[package]
+name = "named"
+
+[android]
+keystore = "release.jks"
+key_alias = "r"
+ks_pass = "env:PASS"
+--- file named.loft
+fn main() { log_info("up"); assert(1 + 1 == 2, "sum"); }
+--- file- release.jks
+key
+--- loft 0 --native-c --html out.html named.loft
+wrote out.html %%
+--- lacks out.html
+"/loft.toml":Uint8Array
+"/named.loft":Uint8Array
+"/release.jks":Uint8Array
+--- file named.loft
+fn main() { println(file("loft.toml").content() ?? "none"); }
+--- gone out.html
+--- loft 0 --native-c --html out.html named.loft
+wrote out.html %%
+--- has out.html
+"/loft.toml":Uint8Array
+--- lacks out.html
+"/release.jks":Uint8Array
+--- file named.loft
+fn main() { println("hi"); }
+--- gone out.html
+--- loft 1 --native-c --html out.html --assets release.jks named.loft
+loft: --assets: `release.jks` cannot be packed: `[android]` in loft.toml names it to sign the app, and what is packed can be read by everyone who has the app or the page
+--- file loft.toml
+[package]
+name = "named"
+
+[android]
+keystore = "release.jks"
+key_alias = "r"
+ks_pass = "env:PASS"
+
+[[embed]]
+path = "release.jks"
+--- loft 1 --native-c --html out.html named.loft
+loft.toml: [[embed]]: `/release.jks` cannot be packed: `[android]` in loft.toml names it to sign the app, and what is packed can be read by everyone who has the app or the page
+=== the_embedded_file_is_the_one_the_program_would_open
+--- file- assets/game.pack
+BESIDE-THE-MANIFEST
+--- file loft.toml
+[package]
+name = "layout"
+
+[[embed]]
+path = "assets/game.pack"
+--- file- src/assets/game.pack
+BESIDE-THE-PROGRAM
+--- file src/layout.loft
+fn main() { println("page") }
+--- loft 0 --native --html page.html src/layout.loft
+wrote page.html %%
+--- has page.html
+QkVTSURFLVRIRS1QUk9HUkFN
+--- lacks page.html
+QkVTSURFLVRIRS1NQU5JRkVTVA==
+=== the_embedded_file_is_the_one_the_program_would_open_on_the_c
+--- file- assets/game.pack
+BESIDE-THE-MANIFEST
+--- file loft.toml
+[package]
+name = "layout"
+
+[[embed]]
+path = "assets/game.pack"
+--- file- src/assets/game.pack
+BESIDE-THE-PROGRAM
+--- file src/layout.loft
+fn main() { println("page") }
+--- loft 0 --native-c --html page.html src/layout.loft
+wrote page.html %%
+--- has page.html
+QkVTSURFLVRIRS1QUk9HUkFN
+--- lacks page.html
+QkVTSURFLVRIRS1NQU5JRkVTVA==

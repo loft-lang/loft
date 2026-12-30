@@ -38,6 +38,8 @@ pub struct Stream {
   pub scopes: vector<u32>,
   pub stores: vector<u32>,
   pub why: text,
+  // The definition whose frame is past what one holds, where that stopped the writer.
+  pub too_large: integer = -1,
 }
 
 // `Definition::is_operator`: a function named `Op` and a capital.
@@ -163,6 +165,7 @@ pub fn stream_debug(b: ir::Bundle, natives: vector<text>, dbg: boolean) -> Strea
       bytes = bgen::function_texts(b, ops, d, starts, natives, why, t2);
       if bytes == null {
         out.why = "{b.data.definitions[d]!.name}: {why[0] ?? ""}";
+        if why[0] == bgen::TOO_LARGE { out.too_large = d; }
         return out;
       }
       code += bytes!;

@@ -68,7 +68,7 @@ typedef struct { int unused; } loft_no_jmp_buf;
 /* `stack_trace()` reads the frames, so a unit that reaches it keeps them in every build; any
  * other unit keeps them where the build asks for the call chain a fault prints
  * (`-DLOFT_CALL_CHAIN`, the semantics tier) and compiles the pushes away where it does not. */
-#if (defined(LOFT_FRAMES) || defined(LOFT_LEAK_SITES) || defined(LOFT_STRICT_STORES) || defined(LOFT_DOUBLE_FREE) \
+#if (defined(LOFT_FRAMES) || defined(LOFT_LEAK_SITES) || defined(LOFT_STRICT_STORES) || defined(LOFT_STORE_REPORT) || defined(LOFT_DOUBLE_FREE) \
      || defined(LOFT_ALLOC_TRACE)) \
     && !defined(LOFT_CALL_CHAIN)
 #define LOFT_CALL_CHAIN 1
@@ -192,11 +192,11 @@ struct loft_cx {
 #elif !defined(LOFT_CALL_CHAIN) && defined(LOFT_MAX_CALL_DEPTH)
     uint32_t cdepth;  /* the lean tier's call depth (`cr_call_push_lean`) */
 #endif
-#if (defined(LOFT_STRICT_STORES) || defined(LOFT_DOUBLE_FREE))
+#if (defined(LOFT_STRICT_STORES) || defined(LOFT_DOUBLE_FREE) || defined(LOFT_STORE_REPORT))
     struct loft_free_site *freed_at;
     uint32_t nfreed_at;
 #endif
-#if defined(LOFT_STRICT_STORES)
+#if defined(LOFT_STRICT_STORES) || defined(LOFT_STORE_REPORT)
     uint32_t strict_floor;
 #endif
 #if defined(LOFT_LEAK_SITES)

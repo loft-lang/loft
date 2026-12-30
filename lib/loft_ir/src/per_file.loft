@@ -253,6 +253,9 @@ pub struct PlacedState {
   // No stage file holds these: a header the middle tool writes has a template's body with the
   // buffers in its calls, which answers the same and numbers an instance's variables otherwise.
   pub templates_before: vector<TemplateBody>,
+  // The unit marks each statement with its loft line (`#line`), for a debugger.  No stage file
+  // holds it: the build that writes the unit asks for it.
+  pub source_lines: boolean = false,
 }
 
 pub struct FileCost {

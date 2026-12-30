@@ -23,11 +23,14 @@ CHECKED = ["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]
 # What a test file is built with, beside the default: the switches that turn one policy of the
 # allocator off, the poison that makes a stale address loud, and the build that checks its proofs.
 SETTINGS = {
+    # (No sanitizer in one of them: only there does a context keep a block.)
+    "scratch": [["-fno-sanitize=all"], ["-DLOFT_STRICT"], ["-DLOFT_VERIFY"], ["-DLOFT_POISON", "-fno-sanitize=all"],
+                ["-DLOFT_NO_TEXT_POOL", "-fno-sanitize=all"], ["-DLOFT_NO_KEEP", "-fno-sanitize=all"]],
     "replay": [["-DLOFT_NO_WILDERNESS"], ["-DLOFT_VERIFY"]],
     "store": [["-DLOFT_NO_WILDERNESS"], ["-DLOFT_NO_CARVE_IN_PLACE"], ["-DLOFT_POISON"]],
 }
 # Tests over sockets and child processes as Unix has them.
-UNIX_ONLY = {"bytes"}
+UNIX_ONLY = {"bytes", "told"}
 # The builds whose `<test> layout` must print the same: they differ in the structure that holds a
 # free block, never in which block a claim takes.
 SAME_LAYOUT = {"store": [[], ["-DLOFT_NO_WILDERNESS"], ["-DLOFT_NO_CARVE_IN_PLACE"]]}

@@ -80,7 +80,7 @@ pub fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: v
         e.b.data.definitions[td].position = tpos;
         e.adopted += [td];
       } else if td >= 0 {
-        el::refuse(e, "a struct over an existing name");
+        el_diag::clash_with(e, "struct", name, at, td);
         return;
       } else {
         td = el::add_def(e, name, tpos, el::DT_STRUCT);
@@ -153,7 +153,7 @@ pub fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: v
       e.b.data.definitions[d].position = el::pos_at(e, nt + 1);
       e.adopted += [d];
     } else if d >= 0 {
-      el::refuse(e, "a struct over an existing name");
+      el_diag::clash_with(e, "struct", name, at, d);
       return;
     } else {
       d = el::add_def(e, name, el::pos_at(e, nt + 1), el::DT_STRUCT);
@@ -226,7 +226,7 @@ fn stored_default(e: el::El, d: integer, fname: text, tn: integer, t: ir::TypeT,
   of_record = reads_dollar(e, init) || (dflt_nr >= 0 && el::def(e, dflt_nr).attributes[0]?.name == el::RECORD_PARAM);
   // Each instance of a generic enum lays its variants out for itself.
   laid_out_apart = of_record && rec != d && el::def(e, d).def_type == el::DT_ENUM_VALUE;
-  if below || laid_out_apart || (of_record && dollar_hoists(e, init, t)) || (!of_record && (hoists_field_default(e, d, init, t) || builds_nullable_record(e, init, t))) {
+  if below || laid_out_apart || (of_record && dollar_hoists(e, init, t)) || (!of_record && (hoists_field_default(e, d, init, t) || builds_nullable_record(e, init, t) || needs_a_frame(e, init, t))) {
     // (A value of type `vector<T>` names its `T` through the record.)
     if of_record || el_types::field_names_type_var(e, d, t) {
       dollar_as_param(e, init, false);
@@ -646,6 +646,17 @@ fn field_type_node(e: el::El, mods: vector<integer>) -> integer? {
       }
     }
   }
+  // (A collection's `not null` is told as deprecated and has no effect; it is written after the type,
+  // so it stands on the type itself, `v: vector<text> not null`.)
+  if ty != null {
+    match e.p.nodes[ty!] {
+      STy { at, name, member, args, elem_null, keys, deps, limit, inline_size, not_null, assoc, nullable, keyed } => if not_null && len(args) > 0 {
+        e.p.nodes += [STy { at: at, name: name, member: member, args: args, elem_null: elem_null, keys: keys, deps: deps, limit: limit, inline_size: inline_size, not_null: false, assoc: assoc, nullable: nullable, keyed: keyed }];
+        ty = len(e.p.nodes) - 1;
+      },
+      _ => {}
+    }
+  }
   ty
 }
 
@@ -788,6 +799,10 @@ pub fn hoists_default(e: el::El, init: integer, t: ir::TypeT, params: vector<tex
       _ => true
     };
   }
+  // (A record read from a text, or picked by a branch, is built in a place of the function's own.)
+  if (el_types::base(t) is TyReference || el_types::struct_enum_def(el_types::base(t)) >= 0) && (e.p.nodes[init] is SAs || e.p.nodes[init] is SIf) {
+    return true;
+  }
   // (A number read off a list, a record or a text the default builds, `len([1, 2])`: what it
   // builds stands in a temporary of the default's own.)
   if el_convert::plain_scalar(el_types::base(t)) && builds_temporary(e, init) {
@@ -828,6 +843,8 @@ fn has_declared_callable(e: el::El, cn: text) -> boolean {
 pub fn calls_undeclared(e: el::El, n: integer, params: vector<text>) -> boolean {
   known: vector<text> = [for pn in params { pn }];
   match e.p.nodes[n] {
+    // (A lambda is a function of its own: what its body calls is read with it, on the second pass.)
+    SLambda => { return false; },
     SCall { f, args } => {
       if f != null {
         match e.p.nodes[f!] {
@@ -866,8 +883,6 @@ pub fn calls_undeclared(e: el::El, n: integer, params: vector<text>) -> boolean 
     // (A loop's own names are no names declared below: `[for x in 0..4 { x }]`.)
     SComprehension { binds } => { known += binds; },
     SFor { binds } => { known += binds; },
-    // (A lambda is a function of its own: what its body calls is read there.)
-    SLambda { at: _ } => { return false; },
     _ => {}
   }
   for c in el_length::children(e, n) {
@@ -942,6 +957,39 @@ fn builds_nullable_record(e: el::El, init: integer, t: ir::TypeT) -> boolean {
   }
 }
 
+// Does field default `init` need a temporary or a buffer, which only a function has
+// (`@FR-F-Default-Field`)?  A branch, a match or a block does, a part taken from a call's answer
+// (`q().e`, `f()[0]`), and a text or an enum's record that is computed.
+fn needs_a_frame(e: el::El, init: integer, t: ir::TypeT) -> boolean {
+  if el_types::base(t) is TyFunction || e.p.nodes[init] is SNull || e.p.nodes[init] is SName {
+    return false;
+  }
+  if builds_value(e, init) || part_of_an_answer(e, init) {
+    return true;
+  }
+  if el_types::struct_enum_def(el_types::base(t)) >= 0 && e.p.nodes[init] is SCall {
+    return true;
+  }
+  el_types::base(t) is TyText && !(e.p.nodes[init] is SString)
+}
+
+// Is there a field, an element or a tuple member under `n` that is read from anything but a name
+// (`E.Aa` and a constant's field are read where they stand)?
+#recursive "the depth of the syntax tree"
+fn part_of_an_answer(e: el::El, n: integer) -> boolean {
+  kids = el_length::children(e, n);
+  part = match e.p.nodes[n] { SMember { call } => !call, SIndex => true, STupleGet { index: _ } => true, _ => false };
+  if part && len(kids) > 0 && !(e.p.nodes[kids[0]!] is SName) {
+    return true;
+  }
+  for c in kids {
+    if part_of_an_answer(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
 // Does a `$`-reading default build a value no construction site replays in place?  A text
 // (other than a field read), a vector, a record literal, a branch, a match or a `??` does; plain
 // arithmetic, a scalar call (`len($.name)`) and a tuple of plain values (`($.n, 2)`) do not.
@@ -949,8 +997,9 @@ fn dollar_hoists(e: el::El, init: integer, t: ir::TypeT) -> boolean {
   if builds_value(e, init) || has_coalesce(e, init) {
     return true;
   }
-  // (A call that answers a record or a collection answers into a buffer: `p: P? = some($.x)`.)
-  if e.p.nodes[init] is SCall && match el_types::base(t) { TyReference { } => true, TyVector { } => true, TyEnum { is_ref } => is_ref, _ => el_ex_base::keyed_kind(el_types::base(t)) } {
+  // (A call that answers a record or a collection answers into a buffer: `p: P? = some($.x)`; another
+  // field of the record, `j: I = $.i`, is copied into one.)
+  if (e.p.nodes[init] is SCall || e.p.nodes[init] is SMember) && match el_types::base(t) { TyReference { } => true, TyVector { } => true, TyEnum { is_ref } => is_ref, _ => el_ex_base::keyed_kind(el_types::base(t)) } {
     return true;
   }
   el_types::base(t) is TyText && !(e.p.nodes[init] is SMember || e.p.nodes[init] is SName || e.p.nodes[init] is SDollar)
@@ -1638,16 +1687,17 @@ pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<
   }
   if el_types::base(x.tp) is TyTuple && el_types::base(pt) is TyTuple {
     tc = el_convert::convert_store(e, vars, x.code, x.tp, el_types::base(pt));
-    if tc == null {
-      el::refuse(e, "a parameter default its parameter's type does not take");
-    }
+    if tc == null { default_does_not_fit(e, init, pt, x.tp); }
     return tc;
   }
   c = el_convert::convert_store(e, vars, x.code, x.tp, pt);
-  if c == null {
-    el::refuse(e, "a parameter default its parameter's type does not take");
-  }
+  if c == null { default_does_not_fit(e, init, pt, x.tp); }
   c
+}
+
+// `@FR-F-Default` — a parameter's default is a value of the parameter's type.
+fn default_does_not_fit(e: el::El, init: integer, wants: ir::TypeT, has: ir::TypeT) {
+  el::diag_error(e, el_ex_null::node_start(e, init), "expected {el_convert::source_type_name(e, wants)}, got {el_convert::source_type_name(e, has)} on default value");
 }
 
 // A value of literals and calls alone: no block, no branch, no local beyond `param_count`.

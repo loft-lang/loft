@@ -281,9 +281,24 @@ pub fn end_only(r: Run, st: State, v: integer, how: text, report: boolean, has_o
   }
 }
 
+// Is `p` the closure behind a `&` parameter that this twin releases at each write
+// (`binds::released_params`)?  That one is its own to free there.
+fn lets_go(r: Run, v: integer, p: Pt) -> boolean {
+  if p.kind != PT_PARAM || p.param == v {
+    return false;
+  }
+  def = r.b.data.definitions[r.d_nr]!;
+  for q in r.params {
+    if q == p.param {
+      return binds::releases_param(def, q#index);
+    }
+  }
+  false
+}
+
 fn report_param_ends(r: Run, v: integer, how: text, report: boolean, has_only: boolean, pts: vector<Pt>) {
   params: vector<Pt> = if how == "OpFreeRef" {
-    [for p in pts if p.kind != PT_NULL { p }]
+    [for p in pts if p.kind != PT_NULL && !lets_go(r, v, p) { p }]
   } else {
     pts
   };

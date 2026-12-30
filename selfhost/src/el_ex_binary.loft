@@ -147,8 +147,8 @@ pub fn binary(e: el::El, vars: el_vars::Vars, at: integer, op: text, l: integer,
   vars.lit_hint_node = -1;
   ordering_of_a_nullable(e, at, op, a.tp, b.tp);
   if !e.first_pass && (op == "==" || op == "!=") {
-    nn_lhs = if (b.tp is TyNull) && !(a.tp is TyOptional) { el_ex_null::not_null_field_name(e, l, a.tp) } else { "" };
-    nn_rhs = if (a.tp is TyNull) && !(b.tp is TyOptional) { el_ex_null::not_null_field_name(e, r, b.tp) } else { "" };
+    nn_lhs = if (b.tp is TyNull) && !(a.tp is TyOptional) { el_ex_null::not_null_field_name(e, l, a) } else { "" };
+    nn_rhs = if (a.tp is TyNull) && !(b.tp is TyOptional) { el_ex_null::not_null_field_name(e, r, b) } else { "" };
     nn_name = if nn_lhs != "" { nn_lhs } else { nn_rhs };
     if nn_name != "" {
       always = if op == "==" { "false" } else { "true" };
@@ -546,7 +546,7 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     el::diag_warn(e, "coalesce-of-a-test", e.p.nodes[r].at, "the left side of this `??` is a whole test — a comparison, `&&` or `||` — which is never null, so its default never runs; `??` binds looser than all three, so parenthesise the coalesce where its default belongs: `a && (b ?? d) > c`");
   } else if !e.first_pass && !(e.p.nodes[l] is SAs) && !(x.tp is TyOptional) && !(x.tp is TyNull) && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(el_types::base(x.tp) is TyFunction) && !(el_types::base(x.tp) is TyTuple) {
     // loft#2302: only this `??`'s own left operand, a not-null field read, makes the coalesce redundant.
-    nn_fld = el_ex_null::not_null_field_name(e, l, x.tp);
+    nn_fld = el_ex_null::not_null_field_name(e, l, x);
     there = if nn_fld != "" { "" } else { always_there(e, l, x.code) };
     if nn_fld != "" || there != "" {
       warned_diag = len(e.diags.entries);
@@ -625,7 +625,8 @@ pub fn coalesce(e: el::El, vars: el_vars::Vars, l: integer, r: integer) -> Ex {
     SVecLit { items } => if len(items) > 0 && el_types::base(x.tp) is TyVector { el_ex_literal::vector_value(e, vars, r, borrows: [], elem: match el_types::base(x.tp) { TyVector { inner } => inner, _ => ir::TyUnknown { n: 0 } }).x } else { el_ex_assign::expression(e, vars, r) },
     // (A tuple literal is read against the subject's members: `v[1] ?? (0, [])`.)
     STupleLit { at: _ } => if el_types::base(x.tp) is TyTuple { tuple_default(e, vars, r, el_types::base(x.tp)) } else { el_ex_assign::expression(e, vars, r) },
-    _ => el_ex_assign::expression(e, vars, r)
+    // (…and so is a comprehension, a template string or a branch, against the subject's type.)
+    _ => if keyed_kind(el_types::base(x.tp)) || el_ex_format::interpolation_target(e, el_types::base(x.tp)) >= 0 { el_ex_literal::read_against(e, vars, r, el_types::without_deps(el_types::base(x.tp))) } else { el_ex_assign::expression(e, vars, r) }
   } };
   vars.enum_hint = prev_ceh;
   // (The first pass builds a literal default's value into a `_vec_N` whose code it leaves out;
@@ -976,7 +977,10 @@ pub fn record_coalesce(e: el::El, vars: el_vars::Vars, x: Ex, d: Ex) -> Ex {
   // (A callee handing back a view of an argument made no store: its answer needs no owner,
   // `materialise_owned_call`.)
   lends = match el_ir::unspan(d.code) { NdCall { def_nr: ldc } => returns_argument_view(el::def(e, ldc)), _ => false };
-  dflt = if dbuf >= 0 && !lends { el_ir::v_block([el_ir::v_set(dbuf, d.code), ir::NdVar { n: dbuf }], arm_tp, "join-arm-owner") } else { d.code };
+  // Nor does one beside a subject that borrows nothing: the join is no view, and the call's buffer
+  // is reset behind the bind that takes its store (loft#3208).
+  views = owned || len(el_types::deps(res_base)) > 0;
+  dflt = if dbuf >= 0 && !lends && views { el_ir::v_block([el_ir::v_set(dbuf, d.code), ir::NdVar { n: dbuf }], arm_tp, "join-arm-owner") } else { d.code };
   // A record converts to no boolean of its own: its presence is its reference's `rec != 0`
   // (`OpConvBoolFromRef`, value-block-borrow-cleanup cluster IV).
   test = el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [subject]), subject, dflt);

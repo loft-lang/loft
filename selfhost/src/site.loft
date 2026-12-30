@@ -8,6 +8,7 @@
 use doc_page;
 use lil_install;
 use lil_registry_cache;
+use lil_version;
 use loft_version;
 use site_libs;
 use site_pages;
@@ -111,7 +112,7 @@ fn map(s: Site) {
 // out of reach when its index is in the cache; without either there are no library pages, and every
 // other page links them, so nothing is written then.
 pub fn write(root: text) -> text {
-  options = lil_install::default_options(lil_install::running_version(loft_version::LOFT_VERSION));
+  options = lil_install::default_options(lil_install::running_version(lil_version::effective_version(root)));
   options.allow_unsigned = true;
   got = lil_install::load_index(options, true);
   if got.problem != "" { return "the registry's index is out of reach and there is no copy here: {got.problem}\nRun `loft api --registry` once, then this again."; }

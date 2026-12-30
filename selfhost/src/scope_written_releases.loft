@@ -1,0 +1,208 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-L-CapOwn` (loft#3443) — a closure a call replaces is released where the callee writes.
+//
+// `fn some(l: &fn() -> integer, j: integer, c: boolean) { if c { l = made(j); } }`: whether
+// `some(a, 7, c)` replaces what `a` holds is a fact of the run, so no release beside the call is right.
+// The write inside is, where `a` alone names its closure: the caller then calls a twin of `some` that
+// lets go of the old closure at each write.  Both halves are read from the text by the walk of
+// `scope_displaced_closure`: in the caller, that every path to the call leaves `a` the one name of a
+// closure a call answered, or of none; in the callee, that each write replaces such a closure and gives
+// another one.  Where either does not hold, the call stays as it is.
+//
+// A function that writes two such parameters gets a twin for the first and one of that for the second.
+// `LOFT_NO_WRITTEN_RELEASE=1` keeps every call.
+// Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use binds;
+use scope_fn;
+use scope_scan;
+use ir_pass_tree;
+use scope_variants;
+use scope_displaced_closure;
+
+// Per function and `&` parameter: does each write there replace a closure the caller owns?
+struct Asked { g: integer, at: integer, yes: boolean }
+
+struct Known { of: vector<Asked> }
+
+// Hand each closure a call replaces to a callee that releases it, in every function from `from` on.
+pub fn release_written(b: ir::Bundle, from: integer) {
+  if env_variable("LOFT_NO_WRITTEN_RELEASE") != null {
+    return;
+  }
+  ops = scope_scan::ops_of(b);
+  known = Known { of: [] };
+  for d in from..len(b.data.definitions) {
+    def = b.data.definitions[d]!;
+    if def.def_type != 1 || len(def.code) == 0 {
+      continue;
+    }
+    calls: vector<scope_displaced_closure::Lent> = [];
+    lending_calls(b, def.code[0]!, calls);
+    if len(calls) == 0 {
+      continue;
+    }
+    settle(b, ops, from, d, calls, known);
+    if len([for c in calls if is_able(known, c.g, c.at) { 1 }]) > 0 {
+      release_in(b, ops, d, known);
+    }
+  }
+}
+
+fn is_able(known: Known, g: integer, at: integer) -> boolean {
+  for a in known.of {
+    if a.g == g && a.at == at {
+      return a.yes;
+    }
+  }
+  false
+}
+
+fn able_of(known: Known) -> vector<scope_displaced_closure::Lent> {
+  [for a in known.of if a.yes { scope_displaced_closure::Lent { g: a.g, at: a.at } }]
+}
+
+// The calls of `n` that have a closure as a `&` parameter: the function and the parameter's place.
+fn lending_calls(b: ir::Bundle, n: ir::Node, out: vector<scope_displaced_closure::Lent>) {
+  match n {
+    NdCall { def_nr: g, args } => for a in b.data.definitions[g]!.attributes {
+      if a#index < len(args) && links_a_closure(a.typedef[0] ?? ir::TyVoid) && len([for c in out if c.g == g && c.at == a#index { 1 }]) == 0 {
+        out += [scope_displaced_closure::Lent { g: g, at: a#index }];
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    lending_calls(b, c, out);
+  }
+}
+
+fn links_a_closure(t: ir::TypeT) -> boolean {
+  match t { TyRefVar { inner } => inner is TyFunction, _ => false }
+}
+
+// Is `name` one without a twin's suffix, or with those of the two passes over written closures alone?
+// A version for a member of a linked group (`@of…`) is read from the text, and is no twin.
+fn copied_name(name: text) -> boolean {
+  for part in name.split('@') {
+    if part#index > 0 && !part.starts_with("of") && !part.starts_with("wa") && !part.starts_with("rl") {
+      return false;
+    }
+  }
+  true
+}
+
+struct Open { caller: integer, g: integer, at: integer }
+
+// Ask it of `calls` and of what those lend their parameter to.  Each is taken to hold until its body
+// says no, so a function that lends the parameter to itself is asked for the rest of its body.
+fn settle(b: ir::Bundle, ops: scope_scan::Ops, from: integer, caller: integer, calls: vector<scope_displaced_closure::Lent>, known: Known) {
+  open = [for c in calls { Open { caller: caller, g: c.g, at: c.at } }];
+  first = len(known.of);
+  i = 0;
+  #ends "each function and parameter is asked once, and the program holds finitely many"
+  while i < len(open) {
+    o = open[i]!;
+    i += 1;
+    if len([for a in known.of if a.g == o.g && a.at == o.at { 1 }]) > 0 {
+      continue;
+    }
+    copied = o.at <= 62 && scope_variants::copied_callee(b, from, o.caller, o.g) && copied_name(b.data.definitions[o.g]!.name);
+    known.of += [Asked { g: o.g, at: o.at, yes: copied }];
+    if copied {
+      below: vector<scope_displaced_closure::Lent> = [];
+      lending_calls(b, b.data.definitions[o.g]!.code[0]!, below);
+      open += [for c in below { Open { caller: o.g, g: c.g, at: c.at } }];
+    }
+  }
+  changed = true;
+  #ends "a round goes on only where an answer became no, and none becomes yes again"
+  while changed {
+    changed = false;
+    no = [for k in first..len(known.of) if known.of[k]!.yes && !replaces(b, ops, known.of[k]!.g, known.of[k]!.at, known) { k }];
+    for k in no {
+      known.of[k].yes = false;
+      changed = true;
+    }
+  }
+}
+
+// Does `g` give its parameter `at` closures of the caller's alone, and lose none it held?
+fn replaces(b: ir::Bundle, ops: scope_scan::Ops, g: integer, at: integer, known: Known) -> boolean {
+  def = b.data.definitions[g]!;
+  v = scope_fn::var_by_own_name(def.variables, def.attributes[at]!.name);
+  if v < 0 {
+    return false;
+  }
+  got = scope_displaced_closure::follow(b, ops, def.code[0]!, def.variables, v, true, able_of(known));
+  got.sole && (len(got.found) > 0 || writes(def.code[0]!, v))
+}
+
+fn writes(n: ir::Node, v: integer) -> boolean {
+  here = match n { NdSet { var } => var == v, _ => false };
+  if here {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if writes(c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// Call the releasing twins in `d`, for each of its fn locals in turn.
+fn release_in(b: ir::Bundle, ops: scope_scan::Ops, d: integer, known: Known) {
+  f = b.data.definitions[d]!.variables;
+  locals = [for v in 0..scope_fn::count(f) if !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) && (scope_fn::tp(f, v) is TyFunction) { v }];
+  for v in locals {
+    call_twins(b, ops, d, v, false, known);
+  }
+}
+
+// Each call of `d` that lends `v` to a parameter it lets go of calls the twin instead.
+fn call_twins(b: ir::Bundle, ops: scope_scan::Ops, d: integer, v: integer, through: boolean, known: Known) {
+  def = b.data.definitions[d]!;
+  got = scope_displaced_closure::follow(b, ops, def.code[0]!, def.variables, v, through, able_of(known));
+  if len(got.found) == 0 {
+    return;
+  }
+  to = [for l in got.found { releasing_twin(b, ops, l.g, l.at, known) }];
+  b.data.definitions[d].code = [numbered(got.code, to)];
+}
+
+// `n` with the function `to` names in each call that `follow` numbered.
+fn numbered(n: ir::Node, to: vector<integer>) -> ir::Node {
+  kids = scope_fn::children(n);
+  mine = match n {
+    NdCall { def_nr, args } if def_nr <= scope_displaced_closure::FIRST_FOUND => ir::NdCall { def_nr: to[scope_displaced_closure::FIRST_FOUND - def_nr]!, args: args },
+    _ => n
+  };
+  if len(kids) == 0 { mine } else { ir_pass_tree::with_children(mine, [for c in kids { numbered(c, to) }]) }
+}
+
+// The twin of `g` that releases what its parameter `at` held at each write to it, beside those `g`
+// releases already: a copy, in which `scope_displaced_closure` places the releases after the scan.
+fn releasing_twin(b: ir::Bundle, ops: scope_scan::Ops, g: integer, at: integer, known: Known) -> integer {
+  def = b.data.definitions[g]!;
+  mask = binds::released_params(def) | (1 << at);
+  own = def.name.find("@rl");
+  base = if own == null { def.name } else { def.name[0..own] };
+  name = "{base}@rl{mask}";
+  for d in b.data.definitions {
+    // An earlier file of the program may have made it.
+    if d.name == name && d.source == def.source {
+      return d#index;
+    }
+  }
+  t = scope_variants::add_twin(b, g, name, "a closure a write to a `&` parameter replaces is released there (loft#3443)");
+  // What holds of the other parameters of `g` holds of the twin's.
+  known.of += [for a in known.of if a.g == g { Asked { g: t, at: a.at, yes: a.yes } }];
+  twin = b.data.definitions[t]!;
+  call_twins(b, ops, t, scope_fn::var_by_own_name(twin.variables, twin.attributes[at]!.name), true, known);
+  t
+}

@@ -1,0 +1,418 @@
+=== a_loop_over_a_returned_locals_name_parses_alike_on_both_passes
+struct Rg { lo: integer, hi: integer }
+enum Nd { NCall { nm: text, args: vector<Nd> }, NInt { n: integer } }
+fn rng(c: Nd) -> Rg? {
+match c {
+NInt { n } => Rg { lo: n, hi: n },
+NCall { nm, args } => {
+if nm == "add" { a = rng(args[0]); b = rng(args[1]); if a == null || b == null { return null; } return Rg { lo: a!.lo + b!.lo, hi: a!.hi + b!.hi }; }
+if nm == "and" { hi = 0 - 1; for a in args { r = rng(a); if r != null && (hi < 0 || r!.hi < hi) { hi = r!.hi; } } return if hi < 0 { null } else { Rg { lo: 0, hi: hi } }; }
+if nm == "narrow" { a = rng(args[0]); return if a != null && a!.lo > 0 { a } else { null }; }
+null
+},
+_ => null
+}
+}
+fn main() { r = rng(Nd::NCall { nm: "narrow", args: [Nd::NInt { n: 3 }] }); println("{r!.lo}"); }
+--- run 0
+3
+=== a_loop_over_a_returned_locals_name_parses_alike_on_both_passesn
+struct Rg { lo: integer, hi: integer }
+enum Nd { NCall { nm: text, args: vector<Nd> }, NInt { n: integer } }
+fn rng(c: Nd) -> Rg? {
+match c {
+NInt { n } => Rg { lo: n, hi: n },
+NCall { nm, args } => {
+if nm == "add" { a = rng(args[0]); b = rng(args[1]); if a == null || b == null { return null; } return Rg { lo: a!.lo + b!.lo, hi: a!.hi + b!.hi }; }
+if nm == "and" { hi = 0 - 1; for a in args { r = rng(a); if r != null && (hi < 0 || r!.hi < hi) { hi = r!.hi; } } return if hi < 0 { null } else { Rg { lo: 0, hi: hi } }; }
+if nm == "narrow" { a = rng(args[0]); return if a != null && a!.lo > 0 { a } else { null }; }
+null
+},
+_ => null
+}
+}
+fn main() { r = rng(Nd::NCall { nm: "narrow", args: [Nd::NInt { n: 3 }] }); println("{r!.lo}"); }
+--- run 0 --native-c
+3
+=== a_null_arm_beside_a_value_arm_keeps_both_interpret
+enum Ty2626 { TyInt { lo: integer }, TyFlt, TySgl }
+struct Nd2626 { name: text }
+fn cl2626(n: text) -> Nd2626 { Nd2626 { name: n } }
+fn wa(at: Ty2626, pt: Ty2626) -> Nd2626? {
+  match at {
+    TyInt { lo: _ } => match pt { TyInt { lo: d } => { if d < 0 { return cl2626("narrow"); } null }, _ => null },
+    TyFlt => cl2626("cast"),
+    _ => null
+  }
+}
+fn main() { a = wa(Ty2626::TyFlt, Ty2626::TySgl); b = wa(Ty2626::TyInt { lo: 0 - 5 }, Ty2626::TyInt { lo: 0 - 5 }); println("{if a == null { "null" } else { a!.name }} {if b == null { "null" } else { b!.name }}"); }
+--- run 0
+cast narrow
+=== a_null_arm_beside_a_value_arm_keeps_both_interpret.2
+enum Ty2626 { TyInt { lo: integer }, TyFlt, TySgl }
+struct Nd2626 { name: text }
+fn cl2626(n: text) -> Nd2626 { Nd2626 { name: n } }
+fn wa(at: Ty2626, pt: Ty2626) -> text? {
+  match at {
+    TyInt { lo: _ } => match pt { TyInt { lo: d } => { if d < 0 { return "narrow"; } null }, _ => null },
+    TyFlt => "cast",
+    _ => null
+  }
+}
+fn main() { a = wa(Ty2626::TyFlt, Ty2626::TySgl); b = wa(Ty2626::TyInt { lo: 0 - 5 }, Ty2626::TyInt { lo: 0 - 5 }); println("{a} {b}"); }
+--- run 0
+cast narrow
+=== a_null_arm_beside_a_value_arm_keeps_both_interpret.3
+enum Ty2626 { TyInt { lo: integer }, TyFlt, TySgl }
+struct Nd2626 { name: text }
+fn cl2626(n: text) -> Nd2626 { Nd2626 { name: n } }
+fn wa(at: Ty2626, pt: Ty2626) -> vector<integer>? {
+  match at {
+    TyInt { lo: _ } => match pt { TyInt { lo: d } => { if d < 0 { return [1]; } null }, _ => null },
+    TyFlt => [2, 3],
+    _ => null
+  }
+}
+fn main() { a = wa(Ty2626::TyFlt, Ty2626::TySgl); b = wa(Ty2626::TyInt { lo: 0 - 5 }, Ty2626::TyInt { lo: 0 - 5 }); println("{a} {b}"); }
+--- run 0
+[2,3] [1]
+=== a_null_arm_beside_a_value_arm_keeps_both_interpret.4
+enum Ty2626 { TyInt { lo: integer }, TyFlt, TySgl }
+struct Nd2626 { name: text }
+fn cl2626(n: text) -> Nd2626 { Nd2626 { name: n } }
+fn wa(at: Ty2626, pt: Ty2626) -> Nd2626? {
+  r = match at {
+    TyInt { lo: _ } => match pt { TyInt { lo: d } => { if d < 0 { return cl2626("narrow"); } null }, _ => null },
+    TyFlt => cl2626("cast"),
+    _ => null
+  };
+  r
+}
+fn main() { a = wa(Ty2626::TyFlt, Ty2626::TySgl); b = wa(Ty2626::TyInt { lo: 0 - 5 }, Ty2626::TyInt { lo: 0 - 5 }); println("{if a == null { "null" } else { a!.name }} {if b == null { "null" } else { b!.name }}"); }
+--- run 0
+cast narrow
+=== a_null_arm_beside_a_value_arm_keeps_both_interpret.5
+enum Ty2626 { TyInt { lo: integer }, TyFlt, TySgl }
+struct Nd2626 { name: text }
+fn cl2626(n: text) -> Nd2626 { Nd2626 { name: n } }
+fn wa(at: Ty2626, pt: Ty2626) -> Nd2626? {
+  if at is TyInt { match pt { TyInt { lo: d } => { if d < 0 { return cl2626("narrow"); } null }, _ => null } } else if at is TyFlt { cl2626("cast") } else { null }
+}
+fn main() { a = wa(Ty2626::TyFlt, Ty2626::TySgl); b = wa(Ty2626::TyInt { lo: 0 - 5 }, Ty2626::TyInt { lo: 0 - 5 }); println("{if a == null { "null" } else { a!.name }} {if b == null { "null" } else { b!.name }}"); }
+--- run 0
+cast narrow
+=== a_null_arm_beside_a_value_arm_keeps_both_native_c
+enum Ty2626 { TyInt { lo: integer }, TyFlt, TySgl }
+struct Nd2626 { name: text }
+fn cl2626(n: text) -> Nd2626 { Nd2626 { name: n } }
+fn wa(at: Ty2626, pt: Ty2626) -> Nd2626? {
+  match at {
+    TyInt { lo: _ } => match pt { TyInt { lo: d } => { if d < 0 { return cl2626("narrow"); } null }, _ => null },
+    TyFlt => cl2626("cast"),
+    _ => null
+  }
+}
+fn main() { a = wa(Ty2626::TyFlt, Ty2626::TySgl); b = wa(Ty2626::TyInt { lo: 0 - 5 }, Ty2626::TyInt { lo: 0 - 5 }); println("{if a == null { "null" } else { a!.name }} {if b == null { "null" } else { b!.name }}"); }
+--- run 0 --native-c
+cast narrow
+=== a_null_arm_beside_a_value_arm_keeps_both_native_c.2
+enum Ty2626 { TyInt { lo: integer }, TyFlt, TySgl }
+struct Nd2626 { name: text }
+fn cl2626(n: text) -> Nd2626 { Nd2626 { name: n } }
+fn wa(at: Ty2626, pt: Ty2626) -> text? {
+  match at {
+    TyInt { lo: _ } => match pt { TyInt { lo: d } => { if d < 0 { return "narrow"; } null }, _ => null },
+    TyFlt => "cast",
+    _ => null
+  }
+}
+fn main() { a = wa(Ty2626::TyFlt, Ty2626::TySgl); b = wa(Ty2626::TyInt { lo: 0 - 5 }, Ty2626::TyInt { lo: 0 - 5 }); println("{a} {b}"); }
+--- run 0 --native-c
+cast narrow
+=== a_null_arm_beside_a_value_arm_keeps_both_native_c.3
+enum Ty2626 { TyInt { lo: integer }, TyFlt, TySgl }
+struct Nd2626 { name: text }
+fn cl2626(n: text) -> Nd2626 { Nd2626 { name: n } }
+fn wa(at: Ty2626, pt: Ty2626) -> vector<integer>? {
+  match at {
+    TyInt { lo: _ } => match pt { TyInt { lo: d } => { if d < 0 { return [1]; } null }, _ => null },
+    TyFlt => [2, 3],
+    _ => null
+  }
+}
+fn main() { a = wa(Ty2626::TyFlt, Ty2626::TySgl); b = wa(Ty2626::TyInt { lo: 0 - 5 }, Ty2626::TyInt { lo: 0 - 5 }); println("{a} {b}"); }
+--- run 0 --native-c
+[2,3] [1]
+=== a_null_arm_beside_a_value_arm_keeps_both_native_c.4
+enum Ty2626 { TyInt { lo: integer }, TyFlt, TySgl }
+struct Nd2626 { name: text }
+fn cl2626(n: text) -> Nd2626 { Nd2626 { name: n } }
+fn wa(at: Ty2626, pt: Ty2626) -> Nd2626? {
+  r = match at {
+    TyInt { lo: _ } => match pt { TyInt { lo: d } => { if d < 0 { return cl2626("narrow"); } null }, _ => null },
+    TyFlt => cl2626("cast"),
+    _ => null
+  };
+  r
+}
+fn main() { a = wa(Ty2626::TyFlt, Ty2626::TySgl); b = wa(Ty2626::TyInt { lo: 0 - 5 }, Ty2626::TyInt { lo: 0 - 5 }); println("{if a == null { "null" } else { a!.name }} {if b == null { "null" } else { b!.name }}"); }
+--- run 0 --native-c
+cast narrow
+=== a_null_arm_beside_a_value_arm_keeps_both_native_c.5
+enum Ty2626 { TyInt { lo: integer }, TyFlt, TySgl }
+struct Nd2626 { name: text }
+fn cl2626(n: text) -> Nd2626 { Nd2626 { name: n } }
+fn wa(at: Ty2626, pt: Ty2626) -> Nd2626? {
+  if at is TyInt { match pt { TyInt { lo: d } => { if d < 0 { return cl2626("narrow"); } null }, _ => null } } else if at is TyFlt { cl2626("cast") } else { null }
+}
+fn main() { a = wa(Ty2626::TyFlt, Ty2626::TySgl); b = wa(Ty2626::TyInt { lo: 0 - 5 }, Ty2626::TyInt { lo: 0 - 5 }); println("{if a == null { "null" } else { a!.name }} {if b == null { "null" } else { b!.name }}"); }
+--- run 0 --native-c
+cast narrow
+=== a_self_tail_return_in_an_arm_releases_the_frame_once_interpret
+struct Rg2629 { lo: integer, name: text }
+enum Nd2629 { NA { v: integer }, NB }
+fn mk2629(v: integer) -> Rg2629 { Rg2629 { lo: v, name: "r{v}" } }
+fn r2629(n: integer, c: Nd2629) -> Rg2629? {
+  p = mk2629(n);
+  match c {
+    NA { v } => {
+      if n > 0 { return r2629(n - 1, c); }
+      Rg2629 { lo: p.lo + v, name: p.name }
+    },
+    _ => null
+  }
+}
+fn deep2629(n: integer, c: Nd2629) -> Rg2629? {
+  p = mk2629(n);
+  match c {
+    NA { v } => {
+      if n > 0 { if v > 0 { return deep2629(n - 1, c); } }
+      Rg2629 { lo: p.lo + v, name: p.name }
+    },
+    _ => null
+  }
+}
+fn txt2629(n: integer, c: Nd2629) -> text {
+  s = "s{n}";
+  match c {
+    NA { v } => {
+      if n > 0 { return txt2629(n - 1, c); }
+      "{s}/{v}"
+    },
+    _ => ""
+  }
+}
+fn main() {
+  x = r2629(3, Nd2629::NA { v: 10 });
+  d = deep2629(2, Nd2629::NA { v: 5 });
+  println("{x!.lo} {x!.name} {d!.lo} {d!.name} {txt2629(3, Nd2629::NA { v: 7 })}");
+}
+--- run 0
+10 r0 5 r0 s0/7
+=== a_self_tail_return_in_an_arm_releases_the_frame_once_native_c
+struct Rg2629 { lo: integer, name: text }
+enum Nd2629 { NA { v: integer }, NB }
+fn mk2629(v: integer) -> Rg2629 { Rg2629 { lo: v, name: "r{v}" } }
+fn r2629(n: integer, c: Nd2629) -> Rg2629? {
+  p = mk2629(n);
+  match c {
+    NA { v } => {
+      if n > 0 { return r2629(n - 1, c); }
+      Rg2629 { lo: p.lo + v, name: p.name }
+    },
+    _ => null
+  }
+}
+fn deep2629(n: integer, c: Nd2629) -> Rg2629? {
+  p = mk2629(n);
+  match c {
+    NA { v } => {
+      if n > 0 { if v > 0 { return deep2629(n - 1, c); } }
+      Rg2629 { lo: p.lo + v, name: p.name }
+    },
+    _ => null
+  }
+}
+fn txt2629(n: integer, c: Nd2629) -> text {
+  s = "s{n}";
+  match c {
+    NA { v } => {
+      if n > 0 { return txt2629(n - 1, c); }
+      "{s}/{v}"
+    },
+    _ => ""
+  }
+}
+fn main() {
+  x = r2629(3, Nd2629::NA { v: 10 });
+  d = deep2629(2, Nd2629::NA { v: 5 });
+  println("{x!.lo} {x!.name} {d!.lo} {d!.name} {txt2629(3, Nd2629::NA { v: 7 })}");
+}
+--- run 0 --native-c
+10 r0 5 r0 s0/7
+=== a_view_bound_twice_under_one_name_keeps_its_base_interpret
+struct In2627 { name: text, ops: vector<integer> }
+struct Ex2627 { items: vector<In2627>, tp: text }
+fn mk2627(s: text) -> Ex2627 { Ex2627 { items: [In2627 { name: s, ops: [1, 2, 3] }], tp: "orig" } }
+fn f(other: Ex2627, c: boolean) -> Ex2627 {
+  b = mk2627("first");
+  if c {
+    it = b.items[0];
+    it.ops += [4];
+    b = Ex2627 { items: [it], tp: "new" };
+  }
+  if c {
+    it = other.items[0];
+    println("second {it.name}");
+  }
+  b
+}
+fn main() { r = f(mk2627("other"), true); println("{r.tp} {r.items[0].name} {r.items[0].ops}"); }
+--- run 0
+second other
+new first [1,2,3,4]
+=== a_view_bound_twice_under_one_name_keeps_its_base_interpret.2
+struct Blk2627 { name: text, ops: vector<integer> }
+enum Nd2627 { NBlock { block: vector<Blk2627> }, NInt { n: integer } }
+struct Ex2627 { code: Nd2627, tp: text }
+fn ex2627(c: Nd2627, t: text) -> Ex2627 { Ex2627 { code: c, tp: t } }
+fn f(code: Nd2627) -> Ex2627 {
+  b = ex2627(Nd2627::NBlock { block: [Blk2627 { name: "first", ops: [1, 2, 3] }] }, "orig");
+  match b.code {
+    NBlock { block } => {
+      bl = block[0];
+      n = len(bl.ops);
+      bl.ops = bl.ops[0..n - 1] + [70, 80];
+      b = ex2627(Nd2627::NBlock { block: [bl] }, "new");
+    },
+    _ => {}
+  }
+  match code {
+    NBlock { block } => {
+      bl = block[0];
+      println("second {bl.name}");
+    },
+    _ => {}
+  }
+  b
+}
+fn main() {
+  r = f(Nd2627::NBlock { block: [Blk2627 { name: "other", ops: [9] }] });
+  match r.code { NBlock { block } => println("{r.tp} {block[0].name} {block[0].ops}"), _ => println("other") }
+}
+--- run 0
+second other
+new first [1,2,70,80]
+=== a_view_bound_twice_under_one_name_keeps_its_base_native_c
+struct In2627 { name: text, ops: vector<integer> }
+struct Ex2627 { items: vector<In2627>, tp: text }
+fn mk2627(s: text) -> Ex2627 { Ex2627 { items: [In2627 { name: s, ops: [1, 2, 3] }], tp: "orig" } }
+fn f(other: Ex2627, c: boolean) -> Ex2627 {
+  b = mk2627("first");
+  if c {
+    it = b.items[0];
+    it.ops += [4];
+    b = Ex2627 { items: [it], tp: "new" };
+  }
+  if c {
+    it = other.items[0];
+    println("second {it.name}");
+  }
+  b
+}
+fn main() { r = f(mk2627("other"), true); println("{r.tp} {r.items[0].name} {r.items[0].ops}"); }
+--- run 0 --native-c
+second other
+new first [1,2,3,4]
+=== a_view_bound_twice_under_one_name_keeps_its_base_native_c.2
+struct Blk2627 { name: text, ops: vector<integer> }
+enum Nd2627 { NBlock { block: vector<Blk2627> }, NInt { n: integer } }
+struct Ex2627 { code: Nd2627, tp: text }
+fn ex2627(c: Nd2627, t: text) -> Ex2627 { Ex2627 { code: c, tp: t } }
+fn f(code: Nd2627) -> Ex2627 {
+  b = ex2627(Nd2627::NBlock { block: [Blk2627 { name: "first", ops: [1, 2, 3] }] }, "orig");
+  match b.code {
+    NBlock { block } => {
+      bl = block[0];
+      n = len(bl.ops);
+      bl.ops = bl.ops[0..n - 1] + [70, 80];
+      b = ex2627(Nd2627::NBlock { block: [bl] }, "new");
+    },
+    _ => {}
+  }
+  match code {
+    NBlock { block } => {
+      bl = block[0];
+      println("second {bl.name}");
+    },
+    _ => {}
+  }
+  b
+}
+fn main() {
+  r = f(Nd2627::NBlock { block: [Blk2627 { name: "other", ops: [9] }] });
+  match r.code { NBlock { block } => println("{r.tp} {block[0].name} {block[0].ops}"), _ => println("other") }
+}
+--- run 0 --native-c
+second other
+new first [1,2,70,80]
+=== return_in_every_arm_releases_once_interpret
+struct L992 { id: integer }
+operator drop(self: L992) { println("RELEASE {self.id}"); }
+fn take992(id: integer) -> L992 { return L992 { id: id }; }
+fn d992() { x = take992(32); match 0 { 0 => { println("arm {x.id}"); return }, _ => { return } } }
+fn main() { d992(); println("done"); }
+--- run 0
+arm 32
+RELEASE 32
+done
+=== return_in_every_arm_releases_once_native
+struct L992 { id: integer }
+operator drop(self: L992) { println("RELEASE {self.id}"); }
+fn take992(id: integer) -> L992 { return L992 { id: id }; }
+fn d992() { x = take992(32); match 0 { 0 => { println("arm {x.id}"); return }, _ => { return } } }
+fn main() { d992(); println("done"); }
+--- native 0
+arm 32
+RELEASE 32
+done
+=== taken_return_arm_releases_once_interpret
+struct L992 { id: integer }
+operator drop(self: L992) { println("RELEASE {self.id}"); }
+fn take992(id: integer) -> L992 { return L992 { id: id }; }
+fn d992() { x = take992(32); match 0 { 0 => { println("arm {x.id}"); return }, _ => { } } }
+fn main() { d992(); println("done"); }
+--- run 0
+arm 32
+RELEASE 32
+done
+=== taken_return_arm_releases_once_native
+struct L992 { id: integer }
+operator drop(self: L992) { println("RELEASE {self.id}"); }
+fn take992(id: integer) -> L992 { return L992 { id: id }; }
+fn d992() { x = take992(32); match 0 { 0 => { println("arm {x.id}"); return }, _ => { } } }
+fn main() { d992(); println("done"); }
+--- native 0
+arm 32
+RELEASE 32
+done
+=== untaken_return_arm_releases_once_interpret
+struct L992 { id: integer }
+operator drop(self: L992) { println("RELEASE {self.id}"); }
+fn take992(id: integer) -> L992 { return L992 { id: id }; }
+fn d992() { x = take992(32); match 0 { 0 => { println("arm {x.id}") }, _ => { return } } }
+fn main() { d992(); println("done"); }
+--- run 0
+arm 32
+RELEASE 32
+done
+=== untaken_return_arm_releases_once_native
+struct L992 { id: integer }
+operator drop(self: L992) { println("RELEASE {self.id}"); }
+fn take992(id: integer) -> L992 { return L992 { id: id }; }
+fn d992() { x = take992(32); match 0 { 0 => { println("arm {x.id}") }, _ => { return } } }
+fn main() { d992(); println("done"); }
+--- native 0
+arm 32
+RELEASE 32
+done

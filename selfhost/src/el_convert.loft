@@ -1025,7 +1025,7 @@ pub fn implicit_checked_narrow(e: el::El, vars: el_vars::Vars, code: ir::Node, s
     return code;
   }
   // `@FR-N-Reserve`: a constant outside the nullable narrow slot's usable range would store as null.
-  if e.source == el::MAIN_SOURCE {
+  if e.source != el::STD_SOURCE {
     ur = declared_range(should, true, aliases: true);
     cv = if ur.some { unfitting_constant(e, code, ur.lo, ur.hi) } else { null };
     if cv != null {
@@ -1149,7 +1149,7 @@ pub fn narrow_tuple_members(e: el::El, vars: el_vars::Vars, code: ir::Node, slot
   }
   // Any other tuple is asked by its member types: nothing here can choose what a member that does
   // not fit becomes.
-  if e.source == el::MAIN_SOURCE {
+  if e.source != el::STD_SOURCE {
     for slot in slots {
       if !(slot is TyOptional) && narrowing_store(el_types::base(values[slot#index]!), slot) {
         dst = int_alias_name(e, slot);
@@ -1645,7 +1645,7 @@ pub fn present_list_cure(e: el::El, from: ir::TypeT, to: ir::TypeT) -> text {
 // A local given a value of another type (`change_var_type` said no): the program's error where the two
 // types are `apart`; a pair they leave open is the port's own refusal.
 pub fn refuse_retype(e: el::El, vars: el_vars::Vars) {
-  if vars.retype_var >= 0 && len(vars.retype_from) > 0 && len(vars.retype_to) > 0 && apart(e, vars.retype_to[0]!, vars.retype_from[0]!) {
+  if vars.retype_var >= 0 && len(vars.retype_from) > 0 && len(vars.retype_to) > 0 && (apart(e, vars.retype_to[0]!, vars.retype_from[0]!) || (el_ex_base::keyed_kind(el_types::base(vars.retype_from[0]!)) && el_types::base(vars.retype_to[0]!) is TyVector)) {
     el::diag_error(e, e.at, "Variable '{el_vars::written_name_of(vars, vars.retype_var)}' cannot change type from {source_type_name(e, vars.retype_from[0]!)} to {source_type_name(e, vars.retype_to[0]!)}; use a new variable name or cast with 'as'");
   } else {
     el::refuse(e, "a local that changes type: {el_ex_base::retype_note(e, vars)}");
@@ -1679,10 +1679,10 @@ fn is_nullable_slot(e: el::El, tp: ir::TypeT) -> boolean {
   }
 }
 
-// `@FR-N-Store` is reported where the program is the author's, outside the first pass, unless
+// `@FR-N-Store` is reported outside the standard library and the first pass, unless
 // `LOFT_NO_NULLFLOW` restores the model without it.
 fn nstore_asked(e: el::El, should: ir::TypeT) -> boolean {
-  !e.first_pass && e.source == el::MAIN_SOURCE && !is_nullable_slot(e, should) && (env_variable("LOFT_NO_NULLFLOW") ?? "") == ""
+  !e.first_pass && e.source != el::STD_SOURCE && !is_nullable_slot(e, should) && (env_variable("LOFT_NO_NULLFLOW") ?? "") == ""
 }
 
 // The width half of `@FR-N-Store`'s warn/error split: a
@@ -2182,7 +2182,7 @@ pub fn report_narrowing_if_applicable(e: el::El, vars: el_vars::Vars, code: ir::
   if !narrowing_store(el_types::base(src), el_types::base(should)) {
     return false;
   }
-  if e.first_pass || e.source != el::MAIN_SOURCE {
+  if e.first_pass || e.source == el::STD_SOURCE {
     return true;
   }
   src_nm = int_alias_name(e, src);
@@ -2502,14 +2502,15 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
 
 // `@FR-N-Store` on an index or slice bound (`"the index"`, lenient on narrow ints): a seam first
 // covered after it compiled warns, never refuses; raising its tier is COMPATIBILITY.md's process.
-pub fn check_nullable_index(e: el::El, at_tok: integer, tp: ir::TypeT) {
-  if e.first_pass || e.source != el::MAIN_SOURCE || (env_variable("LOFT_NO_NULLFLOW") ?? "") != "" {
+pub fn check_nullable_index(e: el::El, vars: el_vars::Vars, at_tok: integer, code: ir::Node, tp: ir::TypeT) {
+  if e.first_pass || e.source == el::STD_SOURCE || (env_variable("LOFT_NO_NULLFLOW") ?? "") != "" {
     return;
   }
   match tp {
     TyOptional { inner } => {
       nm = source_type_name(e, inner);
-      cure = "write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`";
+      told = null_cure(e, vars, code, "the index", nm, false);
+      cure = if told != "" { told } else { "write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`" };
       el::diag_warn(e, "", at_tok, "a nullable `{nm}?` is stored into the index of the non-null type `integer` — it becomes null there; {cure}");
     },
     _ => {}

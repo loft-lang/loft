@@ -23,6 +23,9 @@
 //   `walk-or-write` there (the code did not exist), 3 here (fg_c fp_s tr_c), on both backends.
 //   CHANNEL: the warnings.  ARMED: nothing.
 //   HOLDS: exit 0 and every assertion on both backends.
+// @EXPECT_WARNING: to step down, write `fg_c = &fg_c.left`
+// @EXPECT_WARNING: to step down, write `tr_c = &tr_c.right`
+// @EXPECT_WARNING: to step down, write `fp_s = &fp_s.left`
 
 struct Tree { k: integer, left: Tree?, right: Tree? }
 struct Node { v: integer, next: Node? }

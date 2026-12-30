@@ -1075,6 +1075,11 @@ fn returns_in(n: ir::Node, out: vector<ir::Node>) {
 // A function of this compilation with a body of its own
 // that a variant can copy.
 pub fn movable_callee(b: ir::Bundle, from: integer, caller: integer, g: integer) -> boolean {
+  copied_callee(b, from, caller, g) && !per_file::is_copied_body(b.data.definitions[g]!)
+}
+
+// `movable_callee`, or a twin of one: the caller says which twins it takes.
+pub fn copied_callee(b: ir::Bundle, from: integer, caller: integer, g: integer) -> boolean {
   if g < from || g >= len(b.data.definitions) || !in_reach(b, caller, g) {
     return false;
   }
@@ -1087,7 +1092,6 @@ pub fn movable_callee(b: ir::Bundle, from: integer, caller: integer, g: integer)
     && len(def.type_params) == 0
     && (def.closure_record < 0 || def.closure_record >= NONE)
     && !def.returned_ref
-    && !per_file::is_copied_body(def)
     && !has_yield(body_of(b, g))
 }
 

@@ -1,0 +1,356 @@
+=== a_view_of_a_ref_parameter_materialises_when_it_is_reassigned_interpret
+--- file ref_param_reassign.loft
+
+struct N { xs: vector<integer> }
+struct S { nodes: vector<N> }
+fn mk() -> S { S { nodes: [N { xs: [1, 2] }, N { xs: [3, 4] }] } }
+fn fresh() -> S { S { nodes: [N { xs: [9] }] } }
+fn reset(s: &S) -> integer { s = fresh(); len(s.nodes) * 100 }
+fn p_callee(s: &S) -> integer { xs = s.nodes[0].xs; r = reset(s); r + xs[0] * 10 + xs[1] }
+fn p_inline(s: &S) -> integer { xs = s.nodes[0].xs; s = fresh(); len(s.nodes) * 100 + xs[0] * 10 + xs[1] }
+fn p_loop(s: &S) -> integer { xs = s.nodes[0].xs; t = 0; for _ in 0..2 { t += reset(s) + xs[0]; } t }
+fn c_dead(s: &S) -> integer { xs = s.nodes[0].xs; a = xs[0] * 10 + xs[1]; r = reset(s); r + a }
+fn p_write(s: &S) -> integer { xs = s.nodes[0].xs; r = reset(s); xs += [5]; r + len(xs) }
+fn k_write(s: &S) -> integer { match s.nodes[0] { N { xs } => { r = reset(s); xs += [5]; r + len(xs) } } }
+fn main() {
+  s1 = mk(); s2 = mk(); s3 = mk(); s4 = mk(); s5 = mk(); s6 = mk();
+  print("{p_callee(s1)} {p_inline(s2)} {p_loop(s3)} {c_dead(s4)} {s1.nodes[0].xs} {p_write(s5)} {k_write(s6)}\n");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --interpret <d>/ref_param_reassign.loft
+112 112 202 112 [9] 103 103
+advice[view-copied]: in `k_write`, `xs` was copied out of `s` because the part of `s` that holds it is given a whole new value inside the call to `reset` while `xs` is in use — the write releases what the old value owned, and `xs` names a piece of it. Writes through `xs` no longer reach `s`.
+  --> ref_param_reassign.loft:12
+   |
+12 | fn k_write(s: &S) -> integer { match s.nodes[0] { N { xs } => { r = reset(s); xs += [5]; r + len(xs) } } }
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_view_of_a_ref_parameter_materialises_when_it_is_reassigned_native_c
+--- file ref_param_reassign.loft
+
+struct N { xs: vector<integer> }
+struct S { nodes: vector<N> }
+fn mk() -> S { S { nodes: [N { xs: [1, 2] }, N { xs: [3, 4] }] } }
+fn fresh() -> S { S { nodes: [N { xs: [9] }] } }
+fn reset(s: &S) -> integer { s = fresh(); len(s.nodes) * 100 }
+fn p_callee(s: &S) -> integer { xs = s.nodes[0].xs; r = reset(s); r + xs[0] * 10 + xs[1] }
+fn p_inline(s: &S) -> integer { xs = s.nodes[0].xs; s = fresh(); len(s.nodes) * 100 + xs[0] * 10 + xs[1] }
+fn p_loop(s: &S) -> integer { xs = s.nodes[0].xs; t = 0; for _ in 0..2 { t += reset(s) + xs[0]; } t }
+fn c_dead(s: &S) -> integer { xs = s.nodes[0].xs; a = xs[0] * 10 + xs[1]; r = reset(s); r + a }
+fn p_write(s: &S) -> integer { xs = s.nodes[0].xs; r = reset(s); xs += [5]; r + len(xs) }
+fn k_write(s: &S) -> integer { match s.nodes[0] { N { xs } => { r = reset(s); xs += [5]; r + len(xs) } } }
+fn main() {
+  s1 = mk(); s2 = mk(); s3 = mk(); s4 = mk(); s5 = mk(); s6 = mk();
+  print("{p_callee(s1)} {p_inline(s2)} {p_loop(s3)} {c_dead(s4)} {s1.nodes[0].xs} {p_write(s5)} {k_write(s6)}\n");
+}
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native-c <d>/ref_param_reassign.loft
+112 112 202 112 [9] 103 103
+advice[view-copied]: in `k_write`, `xs` was copied out of `s` because the part of `s` that holds it is given a whole new value inside the call to `reset` while `xs` is in use — the write releases what the old value owned, and `xs` names a piece of it. Writes through `xs` no longer reach `s`.
+  --> ref_param_reassign.loft:12
+   |
+12 | fn k_write(s: &S) -> integer { match s.nodes[0] { N { xs } => { r = reset(s); xs += [5]; r + len(xs) } } }
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== the_advice_names_a_payload_binding_as_written
+--- file payload.loft
+struct N { xs: vector<integer> }
+struct S { nodes: vector<N> }
+fn add(s: S, n: N) -> integer { s.nodes += [n]; len(s.nodes) - 1 }
+fn live_after(s: S) -> integer {
+match s.nodes[0] { N { xs } => { k = add(s, N { xs: [] }); xs += [7]; k + len(xs) } }
+}
+fn main() { s = S { nodes: [N { xs: [1, 2] }] }; assert(live_after(s) == 4, "k + len"); }
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/payload.loft
+advice[view-copied]: in `live_after`, `xs` was copied out of `s` because `s` grows inside the call to `add` while `xs` is in use — a container that outgrows its allocation moves every element, so the view could not stay valid. Writes through `xs` no longer reach `s`.
+  --> payload.loft:5
+  |
+5 | match s.nodes[0] { N { xs } => { k = add(s, N { xs: [] }); xs += [7]; k + len(xs) } }
+%%^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== the_advice_names_the_callee_the_disturbance_came_through
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/164-callee-disturb.loft
+164-callee-disturb: 24 pairs, inline and callee agree
+advice[view-copied]: in `k_write_inline`, `e` was copied out of `sc` because `sc` grows while `e` is in use — a container that outgrows its allocation moves every element, so the view could not stay valid. Writes through `e` no longer reach `sc`.
+  --> %%tests/scripts/164-callee-disturb.loft:317
+    |
+317 |   sc = mk(); match sc.els { [e, ..] => { for _i in 0..n { sc.els += [El { nm: "g", a: 999, b: 999 }]; } e.a = 50; (sc.els[0]?.a) * 100 + e.a }, _ => -1 }
+%%^
+
+advice[view-copied]: in `k_write_callee`, `e` was copied out of `sc` because `sc` grows inside the call to `grow_field` while `e` is in use — a container that outgrows its allocation moves every element, so the view could not stay valid. Writes through `e` no longer reach `sc`.
+  --> %%tests/scripts/164-callee-disturb.loft:319
+    |
+319 | fn k_write_callee(n: integer) -> integer { sc = mk(); match sc.els { [e, ..] => { grow_field(sc, n); e.a = 50; (sc.els[0]?.a) * 100 + e.a }, _ => -1 } }
+%%^
+
+advice[view-copied]: in `k_rm_write_inline`, `e` was copied out of `sc` because `sc` is modified while `e` is in use — removing an element renumbers the others, so the view could not stay valid. Writes through `e` no longer reach `sc`.
+  --> %%tests/scripts/164-callee-disturb.loft:320
+    |
+320 | fn k_rm_write_inline() -> integer { sc = mk(); match sc.els { [_, _, e, ..] => { sc.els.remove(0); e.a = 70; (sc.els[1]?.a) * 100 + e.a }, _ => -1 } }
+%%^
+
+advice[view-copied]: in `k_rm_write_callee`, `e` was copied out of `sc` because `sc` is modified inside the call to `remove_first` while `e` is in use — removing an element renumbers the others, so the view could not stay valid. Writes through `e` no longer reach `sc`.
+  --> %%tests/scripts/164-callee-disturb.loft:321
+    |
+321 | fn k_rm_write_callee() -> integer { sc = mk(); match sc.els { [_, _, e, ..] => { remove_first(sc); e.a = 70; (sc.els[1]?.a) * 100 + e.a }, _ => -1 } }
+%%^
+
+note: 4 diagnostics above suggest what to write instead — re-run with `--explain`
+=== the_pairs_agree_on_both_backends_under_every_falsifier
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --interpret <loft>/tests/scripts/164-callee-disturb.loft
+164-callee-disturb: 24 pairs, inline and callee agree
+advice[view-copied]: in `k_write_inline`, `e` was copied out of `sc` because `sc` grows while `e` is in use — a container that outgrows its allocation moves every element, so the view could not stay valid. Writes through `e` no longer reach `sc`.
+  --> %%tests/scripts/164-callee-disturb.loft:317
+    |
+317 |   sc = mk(); match sc.els { [e, ..] => { for _i in 0..n { sc.els += [El { nm: "g", a: 999, b: 999 }]; } e.a = 50; (sc.els[0]?.a) * 100 + e.a }, _ => -1 }
+%%^
+
+advice[view-copied]: in `k_write_callee`, `e` was copied out of `sc` because `sc` grows inside the call to `grow_field` while `e` is in use — a container that outgrows its allocation moves every element, so the view could not stay valid. Writes through `e` no longer reach `sc`.
+  --> %%tests/scripts/164-callee-disturb.loft:319
+    |
+319 | fn k_write_callee(n: integer) -> integer { sc = mk(); match sc.els { [e, ..] => { grow_field(sc, n); e.a = 50; (sc.els[0]?.a) * 100 + e.a }, _ => -1 } }
+%%^
+
+advice[view-copied]: in `k_rm_write_inline`, `e` was copied out of `sc` because `sc` is modified while `e` is in use — removing an element renumbers the others, so the view could not stay valid. Writes through `e` no longer reach `sc`.
+  --> %%tests/scripts/164-callee-disturb.loft:320
+    |
+320 | fn k_rm_write_inline() -> integer { sc = mk(); match sc.els { [_, _, e, ..] => { sc.els.remove(0); e.a = 70; (sc.els[1]?.a) * 100 + e.a }, _ => -1 } }
+%%^
+
+advice[view-copied]: in `k_rm_write_callee`, `e` was copied out of `sc` because `sc` is modified inside the call to `remove_first` while `e` is in use — removing an element renumbers the others, so the view could not stay valid. Writes through `e` no longer reach `sc`.
+  --> %%tests/scripts/164-callee-disturb.loft:321
+    |
+321 | fn k_rm_write_callee() -> integer { sc = mk(); match sc.els { [_, _, e, ..] => { remove_first(sc); e.a = 70; (sc.els[1]?.a) * 100 + e.a }, _ => -1 } }
+%%^
+
+note: 4 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --native <loft>/tests/scripts/164-callee-disturb.loft
+164-callee-disturb: 24 pairs, inline and callee agree
+advice[view-copied]: in `k_write_inline`, `e` was copied out of `sc` because `sc` grows while `e` is in use — a container that outgrows its allocation moves every element, so the view could not stay valid. Writes through `e` no longer reach `sc`.
+  --> %%tests/scripts/164-callee-disturb.loft:317
+    |
+317 |   sc = mk(); match sc.els { [e, ..] => { for _i in 0..n { sc.els += [El { nm: "g", a: 999, b: 999 }]; } e.a = 50; (sc.els[0]?.a) * 100 + e.a }, _ => -1 }
+%%^
+
+advice[view-copied]: in `k_write_callee`, `e` was copied out of `sc` because `sc` grows inside the call to `grow_field` while `e` is in use — a container that outgrows its allocation moves every element, so the view could not stay valid. Writes through `e` no longer reach `sc`.
+  --> %%tests/scripts/164-callee-disturb.loft:319
+    |
+319 | fn k_write_callee(n: integer) -> integer { sc = mk(); match sc.els { [e, ..] => { grow_field(sc, n); e.a = 50; (sc.els[0]?.a) * 100 + e.a }, _ => -1 } }
+%%^
+
+advice[view-copied]: in `k_rm_write_inline`, `e` was copied out of `sc` because `sc` is modified while `e` is in use — removing an element renumbers the others, so the view could not stay valid. Writes through `e` no longer reach `sc`.
+  --> %%tests/scripts/164-callee-disturb.loft:320
+    |
+320 | fn k_rm_write_inline() -> integer { sc = mk(); match sc.els { [_, _, e, ..] => { sc.els.remove(0); e.a = 70; (sc.els[1]?.a) * 100 + e.a }, _ => -1 } }
+%%^
+
+advice[view-copied]: in `k_rm_write_callee`, `e` was copied out of `sc` because `sc` is modified inside the call to `remove_first` while `e` is in use — removing an element renumbers the others, so the view could not stay valid. Writes through `e` no longer reach `sc`.
+  --> %%tests/scripts/164-callee-disturb.loft:321
+    |
+321 | fn k_rm_write_callee() -> integer { sc = mk(); match sc.els { [_, _, e, ..] => { remove_first(sc); e.a = 70; (sc.els[1]?.a) * 100 + e.a }, _ => -1 } }
+%%^
+
+note: 4 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_call_before_its_blocks_frees_is_the_blocks_value_in_a_shipped_unit
+--- loft 0 LOFT_NATIVE_NO_CACHE=1 --interpret --no-warnings <loft>/tests/c_split/ship_value_before_frees.loft
+ship_value_before_frees ok
+--- loft 0 LOFT_NATIVE_NO_CACHE=1 --native-c --ship --no-warnings <loft>/tests/c_split/ship_value_before_frees.loft
+ship_value_before_frees ok
+=== a_unit_carries_its_runtime_and_compiles_alone
+--- file small.loft
+fn main() {
+    println("{1 + 2}");
+}
+--- loft 0 --native-c --no-warnings --native-emit <d>/small.0.c <d>/small.loft
+--- loft 0 --native-c --no-warnings --ship --native-emit <d>/small.10.c <d>/small.loft
+=== a_freed_store_closes_its_files_and_deletes_no_record
+--- file files.loft
+
+fn main() {
+  f = file("c_alloc_order.txt");
+  f.write("abc");
+  g = file("c_alloc_order.txt");
+  println("{g.size} {g.content()}");
+  delete("c_alloc_order.txt");
+}
+--- loft 0 --emit-c <d>/files.c <d>/files.loft
+warning[dropped-result]: the result of `write` is dropped: nothing reads it
+  --> files.loft:4:%%
+  |
+4 |   f.write("abc");
+%%^
+
+warning[dropped-result]: the result of `delete` is dropped: nothing reads it
+  --> files.loft:7:%%
+  |
+7 |   delete("c_alloc_order.txt");
+%%^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_par_regions_record_results_are_the_workers_stores
+--- file par-adopt.loft
+
+struct Doc { name: text, n: integer }
+fn mk(i: integer) -> Doc { Doc { name: "d{i}", n: i * 5 } }
+fn main() {
+  t = 0;
+  for a in [1, 2, 3, 4] par(b = mk(a), 2) { t += b.n; }
+  println("{t}");
+}
+--- loft 0 --emit-c <d>/par-adopt.c <d>/par-adopt.loft
+=== a_windowed_push_keeps_the_reservation_before_the_growth_step
+--- file window.loft
+
+fn main() {
+  out: vector<integer> = [];
+  i = 0;
+  while i < 20 { out += [i * 3]; i = i + 1; }
+  println("{len(out)} {out[19]?}");
+}
+--- loft 0 --emit-c <d>/window.c <d>/window.loft
+=== a_borrowed_view_is_not_over_freed
+--- file borrowed_on.loft
+
+fn view(v: vector<integer>, n: integer) -> vector<integer>? { if n != 0 { v } else { null } }
+fn main() {
+  base = [71, 82, 93];
+  c = 0;
+  for i in 0..40 { if view(base, i + 1) != null { c += 1; } }
+  println("c={c} base={len(base)} base0={base[0]}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/borrowed_on.loft
+c=40 base=3 base0=71
+=== a_nullable_function_answers_as_its_dense_twin_on_both_backends
+--- file twins.loft
+
+struct S { a: integer, b: text }
+struct P { x: integer }
+fn get_rec(p: vector<S>) -> S { p[0] }
+fn get_rec_n(p: vector<S>, i: integer) -> S? { if i < len(p) { p[i] } else { null } }
+fn get_vec(p: vector<vector<S>>) -> vector<S> { p[0] }
+fn get_vec_n(p: vector<vector<S>>, i: integer) -> vector<S>? { if i < len(p) { p[i] } else { null } }
+fn read_par(s: S) -> integer { s.a + 1 }
+fn read_par_n(s: S?) -> integer { (s.a ?? 40) + 1 }
+fn bump(n: integer) -> integer { n + 1 }
+fn bump_n(n: integer?) -> integer? { n + 1 }
+fn make(n: integer) -> P { P { x: n } }
+fn make_n(n: integer) -> P? { if n > 0 { P { x: n } } else { null } }
+fn echo(s: P) -> P { s }
+fn main() {
+  q: vector<S> = [S { a: 7, b: "x" }];
+  qq: vector<vector<S>> = [[S { a: 7, b: "x" }, S { a: 8, b: "y" }]];
+  r = get_rec(q); rn = get_rec_n(q, 0); rz = get_rec_n(q, 5);
+  println("{r.a}{r.b} {rn.a ?? -1} {rz.a ?? -1}");
+  v = get_vec(qq); vn = get_vec_n(qq, 0); vz = get_vec_n(qq, 3);
+  println("{len(v)} {vn[1].a ?? -1} {vz == null}");
+  s = S { a: 7, b: "x" }; sn: S? = S { a: 1, b: "q" }; sz: S? = null;
+  println("{read_par(s)} {read_par_n(sn)} {read_par_n(sz)}");
+  a: integer? = 4; z: integer? = null;
+  println("{bump(4)} {bump_n(a) ?? -9} {bump_n(z) ?? -9}");
+  m = make(7); mn = make_n(3); mz = make_n(0);
+  println("{m.x} {mn.x ?? -1} {mz == null}");
+  p = P { x: 7 }; t = echo(p); t.x = 99;
+  println("{t.x} {p.x}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/twins.loft
+7x 7 -1
+2 8 true
+8 2 41
+5 5 -9
+7 3 true
+99 7
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/twins.loft
+7x 7 -1
+2 8 true
+8 2 41
+5 5 -9
+7 3 true
+99 7
+=== dispatch_arm_returning_a_local_delivers_into_the_buffer
+--- file two_site.loft
+
+struct VD { step: integer }
+struct VL { step: integer }
+fn src(i: integer, step: integer) -> vector<integer>? { if i == 0 { return null } return [i, i + step]; }
+pub fn take(self: VD, i: integer) -> vector<integer>? { return src(i, self.step); }
+pub fn take(self: VL, i: integer) -> vector<integer>? { v = src(i, self.step); return v; }
+enum Any { AD { d: VD }, AL { l: VL } }
+pub fn take(self: Any, i: integer) -> vector<integer>? {
+  match self { AD { d } => d.take(i), AL { l } => l.take(i) }
+}
+fn main() {
+  vl: Any = AL { l: VL { step: 20 } };
+  gl = vl.take(6) ?? [];
+  println("gl={gl[1] ?? -1}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_STRICT_STORES=1 --interpret <d>/two_site.loft
+gl=26
+=== forwarding_return_delivers_and_keeps_null
+--- file forward_interpret.loft
+
+fn a1(i: integer) -> vector<integer>? { if i == 0 { return null } return [i, i + 10]; }
+fn tail(i: integer) -> vector<integer>? { a1(i) }
+fn expl(i: integer) -> vector<integer>? { return a1(i); }
+fn main() {
+  c = 0;
+  for i in 0..40 { r = tail(i + 1); c += len(r ?? []); }
+  for i in 0..40 { r = expl(i + 1); c += len(r ?? []); }
+  n = 0;
+  if tail(0) == null { n += 1; }
+  if expl(0) == null { n += 1; }
+  println("c={c} n={n}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/forward_interpret.loft
+c=160 n=2
+--- file forward_native.loft
+
+fn a1(i: integer) -> vector<integer>? { if i == 0 { return null } return [i, i + 10]; }
+fn tail(i: integer) -> vector<integer>? { a1(i) }
+fn expl(i: integer) -> vector<integer>? { return a1(i); }
+fn main() {
+  c = 0;
+  for i in 0..40 { r = tail(i + 1); c += len(r ?? []); }
+  for i in 0..40 { r = expl(i + 1); c += len(r ?? []); }
+  n = 0;
+  if tail(0) == null { n += 1; }
+  if expl(0) == null { n += 1; }
+  println("c={c} n={n}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native <d>/forward_native.loft
+c=160 n=2
+=== mixed_arms_deliver_into_the_buffer
+--- file mixed_on.loft
+
+fn pick(v: vector<integer>, n: integer) -> vector<integer>? {
+  if n == 0 { null } else if n == 1 { v } else { [n, n + 1] }
+}
+fn main() {
+  base = [71, 82, 93];
+  c = 0;
+  for i in 0..40 { r = pick(base, i); c += len(r ?? []); }
+  println("c={c} base={len(base)} base0={base[0]}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/mixed_on.loft
+c=79 base=3 base0=71
+=== native_optional_unify_compiles_correctly
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NULLABLE_RETBUF=1 --interpret <loft>/tests/scripts/pln133-optional-unify.loft
+pln133-optional-unify ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NULLABLE_RETBUF=1 --native <loft>/tests/scripts/pln133-optional-unify.loft
+pln133-optional-unify ok
+=== the_boundary_matrix_passes_on_both_backends
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NULLABLE_RETBUF=1 --interpret <loft>/tests/probes/938-nullable-collection-return-buffer.loft
+938 ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NULLABLE_RETBUF=1 --native <loft>/tests/probes/938-nullable-collection-return-buffer.loft
+938 ok
+=== the_filed_leak_is_fixed
+--- file filed_on.loft
+
+fn gives(n: integer) -> vector<integer>? { if n != 0 { [n] } else { null } }
+fn main() {
+  c = 0;
+  for i in 0..40 { if gives(i + 1) != null { c += 1; } }
+  println("c={c}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/filed_on.loft
+c=40

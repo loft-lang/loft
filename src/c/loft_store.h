@@ -975,8 +975,12 @@ static void loft_resize_store(loft_cx *cx, loft_store_t *s, uint32_t to_size) {
 
 /* `Store::poison_range` (`LOFT_POISON_CLAIM`): `len` bytes at byte `pos` of `rec` read
  * 0xDEADBEEF, whole words only — a record id, a handle or a length read out of a claim nothing
- * wrote is then loud.  Compiled only into a poison build. */
+ * wrote is then loud.  Compiled only into a poison build, which always does it unless
+ * `LOFT_POISON_CLAIM_ON` asks (the shim, one build for every program it interprets). */
 #ifdef LOFT_POISON_CLAIM
+#ifndef LOFT_POISON_CLAIM_ON
+#define LOFT_POISON_CLAIM_ON 1
+#endif
 static void loft_st_poison_range(loft_cx *cx, loft_store_t *s, uint32_t rec, uint32_t pos, uint32_t len) {
     const uint32_t v = 0xDEADBEEFu;
     for (uint32_t i = 0; i < len / 4; i++) memcpy(s->buf + (size_t) rec * 8 + pos + 4 * i, &v, 4);
@@ -988,7 +992,7 @@ static void loft_st_poison_range(loft_cx *cx, loft_store_t *s, uint32_t rec, uin
  * with poison, so a reader of a byte nobody wrote is loud (c_sweep's `claim-unwritten`). */
 static void loft_st_fresh(loft_cx *cx, loft_store_t *s, uint32_t rec, uint32_t pos, uint32_t len) {
 #ifdef LOFT_POISON_CLAIM
-    if (!s->defined) { loft_st_poison_range(cx, s, rec, pos, len); return; }
+    if (LOFT_POISON_CLAIM_ON && !s->defined) { loft_st_poison_range(cx, s, rec, pos, len); return; }
 #endif
     if (s->defined) memset(s->buf + (size_t) rec * 8 + pos, 0, len);
 }
@@ -1236,7 +1240,7 @@ LOFT_HOT_INLINE uint32_t loft_st_claim(loft_cx *cx, loft_store_t *s, uint32_t si
     if (pos == LOFT_ST_PRIMARY) s->released_root = 0;
     LOFT_TRACE("C %s %d %u\n", loft_trace_name(cx, s), loft_st_i32(cx, s, pos, 0), pos);
 #ifdef LOFT_POISON_CLAIM
-    loft_st_poison_range(cx, s, pos, 4, (uint32_t) loft_st_i32(cx, s, pos, 0) * 8 - 4);
+    if (LOFT_UNLIKELY(LOFT_POISON_CLAIM_ON)) loft_st_poison_range(cx, s, pos, 4, (uint32_t) loft_st_i32(cx, s, pos, 0) * 8 - 4);
 #endif
     return pos;
 }
@@ -1334,7 +1338,8 @@ static uint32_t loft_st_resize_inner(loft_cx *cx, loft_store_t *s, uint32_t rec,
             }
 #ifdef LOFT_POISON_CLAIM
             /* The absorbed region promises nothing, as a claim's payload does not. */
-            loft_st_poison_range(cx, s, rec, (uint32_t) claim * 8, (uint32_t) (loft_st_i32(cx, s, rec, 0) - claim) * 8);
+            if (LOFT_POISON_CLAIM_ON)
+                loft_st_poison_range(cx, s, rec, (uint32_t) claim * 8, (uint32_t) (loft_st_i32(cx, s, rec, 0) - claim) * 8);
 #endif
             LOFT_TRACE("R %s %u %d %u\n", loft_trace_name(cx, s), rec, loft_st_i32(cx, s, rec, 0), rec);
             return rec;
