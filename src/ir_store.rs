@@ -547,6 +547,11 @@ fn write_definition(
     r.set_field_str(stores, ds::DEF_NO_PREFILL, &d.no_prefill.encode()); // @FR-R-CompleteWrite
     r.set_field_bool(stores, ds::DEF_RETURNED_CONST, d.returned_const); // @FR-Const-Foreign
     r.set_field_bool(stores, ds::DEF_RETURNED_REF, d.returned_ref); // @FR-B-RefType-Return
+    r.set_field_int(
+        stores,
+        ds::DEF_RETURNED_REF_PARAM,
+        i64::from(d.returned_ref_param),
+    );
     r.set_field_bool(stores, ds::DEF_TEST_MARK, d.test_mark); // @FR-F-Test
     r.set_field_bool(stores, ds::DEF_MADE, d.made); // C23-R7
     r.set_field_str(stores, ds::DEF_STORE_FACTS, &d.store_facts); // @PLN237
@@ -949,12 +954,9 @@ pub fn materialize_bundle(
     materialize_schema(stores, &Record::new(root), ds::BUNDLE_TYPES, schema);
     Record::new(root).set_field_bool(stores, ds::BUNDLE_CWD, cwd);
     Record::new(root).set_field_bool(stores, ds::BUNDLE_OPEN_WORLD, data.open_world);
-    let admitted = Record::new(root).field_recvec(ds::BUNDLE_TAIL_SELF_ADMITTED, ds::INT_STRIDE);
-    let mut admitted_defs: Vec<u32> = data.tail_self_admitted.iter().copied().collect();
-    admitted_defs.sort_unstable();
-    for d in admitted_defs {
-        admitted.push(stores).set_field_int(stores, 0, i64::from(d));
-    }
+    Record::new(root).set_field_bool(stores, ds::BUNDLE_PER_FILE, data.per_file);
+    Record::new(root).set_field_bool(stores, ds::BUNDLE_SCOPED, data.scoped);
+    materialize_call_facts(stores, root, data);
     // @PLN91 strand 12 — the program's C libraries, which the loft-written C writer reads for
     // a `#c` binding; a shim's sources travel one path per line.
     let libs = Record::new(root).field_recvec(ds::BUNDLE_C_LIBRARIES, ds::IMAGECLIB_STRIDE);
@@ -1039,6 +1041,58 @@ pub fn materialize_bundle(
         r.set_field_int(stores, ds::IMAGECONST_D, i64::from(*d));
         r.set_field_int(stores, ds::IMAGECONST_N, i64::from(*n));
         r.set_field_str(stores, ds::IMAGECONST_WORDS, words);
+    }
+}
+
+/// The facts a C unit of one file needs about functions it does not hold: which callees it copies,
+/// the sources of its package, and the return class of each function.
+fn materialize_call_facts(stores: &mut Stores, root: DbRef, data: &Data) {
+    if data.per_file {
+        let mut callees: Vec<u32> = data.copied_callees.iter().copied().collect();
+        callees.sort_unstable();
+        let sources: std::collections::BTreeSet<u16> = data
+            .definitions
+            .iter()
+            .filter(|def| data.file_shares_package(def.position.file.as_str()))
+            .map(|def| def.source)
+            .collect();
+        let lists: [(u32, Vec<i64>); 2] = [
+            (
+                ds::BUNDLE_COPIED_CALLEES,
+                callees.into_iter().map(i64::from).collect(),
+            ),
+            (
+                ds::BUNDLE_PACKAGE_SOURCES,
+                sources.into_iter().map(i64::from).collect(),
+            ),
+        ];
+        for (at, values) in lists {
+            let list = Record::new(root).field_recvec(at, ds::INT_STRIDE);
+            for v in values {
+                list.push(stores).set_field_int(stores, 0, v);
+            }
+        }
+    }
+    for (at, classes) in [
+        (ds::BUNDLE_RETURN_CLASSES, &data.settled_classes),
+        (ds::BUNDLE_PARSED_CLASSES, &data.pinned_classes),
+    ] {
+        let Some(&top) = classes.keys().max() else {
+            continue;
+        };
+        let list = Record::new(root).field_recvec(at, ds::INT_STRIDE);
+        for d in 0..=top {
+            let held = classes
+                .get(&d)
+                .map_or(0, |&(kind, base)| 1 + i64::from(kind) + 4 * i64::from(base));
+            list.push(stores).set_field_int(stores, 0, held);
+        }
+    }
+    let admitted = Record::new(root).field_recvec(ds::BUNDLE_TAIL_SELF_ADMITTED, ds::INT_STRIDE);
+    let mut admitted_defs: Vec<u32> = data.tail_self_admitted.iter().copied().collect();
+    admitted_defs.sort_unstable();
+    for d in admitted_defs {
+        admitted.push(stores).set_field_int(stores, 0, i64::from(d));
     }
 }
 

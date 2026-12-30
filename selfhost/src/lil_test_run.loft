@@ -76,6 +76,7 @@ use lil_reload;
 use lil_auto_install;
 use lil_layout;
 use lil_layout_base;
+use lil_placement_rt;
 
 pub struct TestOutcome {
   pub fn_name: text,
@@ -174,21 +175,24 @@ pub fn base_name(f: text) -> text {
 // Resolve a `--lib` or `--project` directory from `@ARGS` / CLI against the invocation directory,
 // falling back to the language-suite root when `f` lies inside `<suite>/rules/...` (`elab_gate.py`).
 fn resolve_dir_for(f: text, raw: text) -> text {
-  if raw == "" || raw.starts_with("/") || exists(raw) {
+  if raw == "" || raw.starts_with("/") {
     return raw;
+  }
+  if exists(raw) {
+    return el::absolute(raw);
   }
   rules_at = f.find("/rules/") ?? -1;
   if rules_at > 0 {
     suite_cand = "{f[0..rules_at]}/{raw}";
     if exists(suite_cand) {
-      return suite_cand;
+      return el::absolute(suite_cand);
     }
   }
   fdir = parent_dir(f);
   if fdir != "" {
     rel_cand = "{fdir}/{raw}";
     if exists(rel_cand) {
-      return rel_cand;
+      return el::absolute(rel_cand);
     }
   }
   raw
@@ -236,6 +240,12 @@ fn resolve_libs(f: text, cli_libs: vector<text>, cli_project: text, ann: lil_tes
     }
   }
   ResolvedLibs { lib_dirs: lib_dirs, flag_lib_dirs: flag_dirs }
+}
+
+// The directories the libraries of test file `f` are found in: the run's, the project's and the ones
+// its annotations add.
+pub fn library_dirs(f: text, cli_libs: vector<text>, cli_project: text, ann: lil_test_ann::Annotations) -> vector<text> {
+  resolve_libs(canonical_path(f), cli_libs, cli_project, ann).lib_dirs
 }
 
 // `leading_use_region` (`loft#925`): verbatim optional top-of-file `#directive`
@@ -452,7 +462,8 @@ fn env_store_limit() -> integer {
   if ev == "" { 0 } else { ev.trim() as integer ?? 0 }
 }
 
-// Normalize `.` and `..` segments in an absolute POSIX path (`plain_canonical_str`).
+// An absolute POSIX path with its `.` and `..` steps folded and its links followed
+// (`plain_canonical_str`).
 fn normalize_abs_path(p: text) -> text {
   segs: vector<text> = [];
   for part in p.split('/') {
@@ -467,7 +478,7 @@ fn normalize_abs_path(p: text) -> text {
     }
     segs += [part];
   }
-  if len(segs) == 0 { "/" } else { "/{segs.join("/")}" }
+  if len(segs) == 0 { "/" } else { crt::followed_path("/{segs.join("/")}") }
 }
 
 pub fn canonical_path(p: text) -> text {
@@ -497,6 +508,7 @@ fn copy_placed_state(dst: &per_file::PlacedState, src: per_file::PlacedState) {
   if src.per_file {
     dst = per_file::clone_placed(src);
   }
+  dst.file_costs = [for c in src.file_costs { c }];
 }
 
 pub fn compile_bundle_with_diags(
@@ -660,17 +672,15 @@ pub fn compile_bundle_with_placed(
     if open_world || e.placed.per_file {
       b_for_lint.open_world = true;
     }
+    front_bundle::built_apart(b_for_lint, e.placed);
     lil_layout::warn(e.diags, b_for_lint, f);
-    post_scope_lints::run_post_scope_lints(e, front_bundle::lint_snapshot(b_for_lint), tree ?? 0);
+    post_scope_lints::bind_and_lint(e, b_for_lint, tree ?? 0, upto);
     if !diagnostics::has_errors(e.diags) {
       b = b_for_lint;
       if !diagnostics::has_errors(e.diags) {
         port = (env_variable("LOFT_SCOPE_PORT") ?? "1") != "0";
         with_headers = per_file::write_dir() != "" || (env_variable("LOFT_CHECK_HEADERS") ?? "") != "";
-        bodies: hash<header_write::ParseBody[d]> = [];
-        if with_headers {
-          bodies = header_write::parse_bodies(b, e.placed);
-        }
+        parsed = header_write::as_parsed(b, e.placed);
         sr = if port { scope_check::check(b, upto) } else { scope::scope_bundle(b) };
         if len(sr) > 0 {
           rep.stop_code = 5;
@@ -679,7 +689,8 @@ pub fn compile_bundle_with_placed(
         }
         e.placed.scoped = true;
         if with_headers {
-          header_write::write_or_check_headers(b, bodies, e.placed);
+          header_write::write_or_check_headers(b, parsed, e.placed);
+          el_headers::write_diagnostics(e, b);
         }
         pr = ir_passes::close_program(b, filled: scope_placed_facts::filled_elsewhere(e.placed));
         if len(pr) > 0 {
@@ -824,6 +835,49 @@ pub fn find_pkg_root(f: text) -> text {
   ""
 }
 
+pub fn require_native_on() -> boolean {
+  rv = (env_variable("LOFT_REQUIRE_NATIVE") ?? "").to_lowercase();
+  rv == "1" || rv == "true"
+}
+
+pub fn require_native_libs_refusal(b: ir::Bundle, prog_path: text) -> text {
+  if !require_native_on() {
+    return "";
+  }
+  abs_prog = canonical_path(prog_path);
+  own_raw = find_pkg_root(abs_prog);
+  own_pkg = if own_raw != "" { canonical_path(own_raw) } else { "" };
+  first_lib = "";
+  count = 0;
+  for d in b.data.definitions {
+    if d.source <= el::MAIN_SOURCE || d.def_type != el::DT_FUNCTION || d.c_sig != "" || d.native != "" || d.synthetic != "" {
+      continue;
+    }
+    if el_ir::unspan(d.code[0] ?? ir::NdNull) is NdNull {
+      continue;
+    }
+    df = canonical_path(d.position.file);
+    if own_pkg != "" && (df == own_pkg || df.starts_with("{own_pkg}/")) {
+      continue;
+    }
+    ld = find_pkg_root(df);
+    if ld != "" && lil_placement_rt::is_placed_pkg(ld) {
+      continue;
+    }
+    lib_id = if ld != "" { canonical_path(ld) } else { df };
+    if first_lib == "" {
+      first_lib = lib_id;
+    }
+    if lib_id == first_lib {
+      count += 1;
+    }
+  }
+  if first_lib == "" {
+    return "";
+  }
+  "loft: LOFT_REQUIRE_NATIVE is set, but library '{first_lib}' has no compiled unit ({count} function(s) would run interpreted) — refusing to silently interpret it. Run with `--native`, or unset LOFT_REQUIRE_NATIVE."
+}
+
 fn coverage_rel_path(src: text, test_file: text, pkg_root: text) -> text {
   if src == "" || pkg_root == "" {
     return "";
@@ -904,6 +958,22 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
     rep.failed = 1;
     return rep;
   }
+  why_rp = lil_placement_rt::require_placement_refusal(b, f, false);
+  if why_rp != "" {
+    rep.stop_code = 1;
+    rep.stop_reason = why_rp;
+    rep.failed = 1;
+    return rep;
+  }
+  pl_cwd = if !b.cwd { anchor_dir } else { "" };
+  pl_slots: vector<integer> = [];
+  why_pl = lil_placement_rt::install_slots(b, img, f, pl_cwd, pl_slots);
+  if why_pl != "" {
+    rep.stop_code = 1;
+    rep.stop_reason = "loft: {why_pl}";
+    rep.failed = 1;
+    return rep;
+  }
   crt::clear_args();
   for ua in ann.user_args {
     crt::add_arg(ua);
@@ -916,7 +986,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
   crt::test_arm(true);
   log_cfg = debug_log::from_env();
   profiled = lil_profile::armed();
-  dbg_st = if log_cfg.active || profiled { bgen_image::stream_debug(b, img.natives, true) } else { bgen_image::Stream { code: [], starts: [], const_texts: [], lines: [], stacks: [], types: [], vars: [], scopes: [], stores: [], why: "" } };
+  dbg_st = if log_cfg.active { bgen_image::stream_debug(b, img.natives, true) } else { bgen_image::Stream { code: [], starts: [], const_texts: [], lines: [], stacks: [], types: [], vars: [], scopes: [], stores: [], why: "" } };
   strict_env = env_variable("LOFT_STRICT_STORES");
   strict_stores = strict_env != null && strict_env != "0";
   text_tl_on = env_variable("LOFT_TEXT_TIMELINE") != null;
@@ -939,13 +1009,14 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
       s.ebase = ebase;
       s.elen = ndefs;
     }
+    lil_placement_rt::apply_slots(s, pl_slots);
     mark = crt::serial_now();
     live_before = crt::live_stores();
     texts_before = crt::live_texts();
     ok = if log_cfg.active {
       debug_log::run_def_logged(b, img, dbg_st, s, d, fn_name, log_cfg, true)
     } else if profiled {
-      lil_profile::run(b, img, dbg_st, s, d, rep.profile, true)
+      lil_profile::run(b, img, s, d, rep.profile, true)
     } else {
       fill_run::run_def(b, img, s, d)
     };
@@ -1015,6 +1086,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
   if text_tl_on {
     crt::text_tl_summary();
   }
+  lil_placement_rt::shutdown();
   crt::test_arm(false);
   crt::set_store_limit(0);
   crt::leave_source_dir();
@@ -1224,6 +1296,16 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
     return if rc != 0 { rc } else { 3 };
   }
   b = compiled!;
+  why_rn = require_native_libs_refusal(b, prog_path);
+  if why_rn != "" {
+    eprintln(why_rn);
+    return 1;
+  }
+  why_rp = lil_placement_rt::require_placement_refusal(b, prog_path, false);
+  if why_rp != "" {
+    eprintln(why_rp);
+    return 1;
+  }
   if start != "" {
     for d in b.data.definitions { if d.name == "n_{start}" { img.main = d#index; } }
   }
@@ -1234,6 +1316,13 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   why_c = lil_components::load(b);
   if why_c != "" {
     eprintln("loft: {why_c}");
+    return 1;
+  }
+  pl_cwd = if !b.cwd { anchor_dir } else { "" };
+  pl_slots: vector<integer> = [];
+  why_pl = lil_placement_rt::install_slots(b, img, prog_path, pl_cwd, pl_slots);
+  if why_pl != "" {
+    eprintln("loft: {why_pl}");
     return 1;
   }
   crt::clear_args();
@@ -1263,13 +1352,13 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   live_before = crt::live_stores();
   texts_before = crt::live_texts();
   fill_run::install_overrides(b, s);
+  lil_placement_rt::apply_slots(s, pl_slots);
   log_cfg = debug_log::from_env();
   ok = if log_cfg.active {
     dbg_st = bgen_image::stream_debug(b, img.natives, true);
     debug_log::run_def_logged(b, img, dbg_st, s, img.main, "main", log_cfg, false)
   } else if lil_profile::armed() {
-    dbg_st = bgen_image::stream_debug(b, img.natives, true);
-    lil_profile::run(b, img, dbg_st, s, img.main, lil_profile::totals(), false)
+    lil_profile::run(b, img, s, img.main, lil_profile::totals(), false)
   } else if live {
     host = lil_reload::watch(b, lil_reload::Made { std: std, path: at, libs: libs, project: project }, src, compiled_again);
     ran = lil_reload::run(host, b, img, s);
@@ -1296,6 +1385,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   if text_tl_on {
     crt::text_tl_summary();
   }
+  lil_placement_rt::shutdown();
   crt::release_stores_since(mark);
   s.free_state();
   crt::test_arm(false);
@@ -1828,8 +1918,7 @@ pub fn read_in_memory(std: ir::Bundle, raw_src: text, raw_f: text, cli_libs: vec
     post_scope_lints::c_binding_call_unsupported(e, e.b);
     if len(e.refused) == 0 {
       b = front_bundle::graft(std, e.b);
-      b_lint = front_bundle::lint_snapshot(b);
-      post_scope_lints::run_post_scope_lints(e, b_lint, tree!);
+      post_scope_lints::bind_and_lint(e, b, tree!, upto);
       if world != "" { lil_layout::warn_running(e.diags, b, f, world); }
     }
   }

@@ -11,3 +11,4 @@ registered	@FR-H-View-Drop	the port runs the reshape refusal in its own pass, wh
 registered	loft#2879	the port runs the reshape refusal in its own pass, which keeps it	selfhost/src/scope_reshape_refusals.loft
 registered	@FR-P-Cursor	the port parses a match into its syntax tree (lib/loft_syntax) before it knows the subject is a cursor, so it has no cursor mode for a guard or a nested match to leave
 registered	loft#2322	the port parses a match into its syntax tree (lib/loft_syntax) before it knows the subject is a cursor, so it has no cursor mode for a nested match to clear
+registered	@FR-L-CapOwn	the port binds a written closure in the pass that opens its refusals, which keeps it	selfhost/src/post_scope_lints.loft

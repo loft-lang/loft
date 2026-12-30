@@ -9,6 +9,7 @@
 // one of them is copied at its bind (`@FR-B-Copy`), and a call that writes one shakes its
 // views.
 
+use binds;
 use ir;
 use type_hooks;
 use own;
@@ -264,6 +265,17 @@ pub fn callee_written_mask(b: ir::Bundle, callee: integer, cw_done: vector<boole
   known = callee < len(cw_done) / 2;
   if known && cw_done[callee]! {
     return cw_mask[callee]!;
+  }
+  // A function placed from its header has no body here: the header says what it writes.
+  placed = own::placed_numbers(b, callee, "writes");
+  if placed != null {
+    of_header = 0;
+    for p in placed! {
+      if p < 60 {
+        of_header = of_header | (1 << p);
+      }
+    }
+    return of_header;
   }
   def = &b.data.definitions[callee]!;
   if len(def.code) == 0 || (def.code[0]! is NdNull) || scope_fn::has(visiting, callee) {
@@ -547,7 +559,7 @@ fn call_written_args(b: ir::Bundle, n: ir::Node, cw_done: vector<boolean>, cw_ma
       pmask = callee_written_mask(b, callee, cw_done, cw_mask, []);
       // A native writes what it is handed, but for a parameter it declares `const` and the walk
       // over a hash, which builds its scratch beside the records.
-      native = (len(def.code) == 0 || (def.code[0]! is NdNull)) && def.name != "n_hash_sorted" && def.name != "n_hash_unsorted";
+      native = binds::native_callee(b, callee) && def.name != "n_hash_sorted" && def.name != "n_hash_unsorted";
       for i in 0..len(args) {
         constant = i < len(def.attributes) && def.attributes[i]!.constant;
         is_ref_param = i < len(def.attributes) && (scope_fn::base(def.attributes[i]!.typedef[0] ?? ir::TyVoid) is TyRefVar);

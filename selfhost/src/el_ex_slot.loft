@@ -98,16 +98,80 @@ pub fn nullable_slot_write_from(e: el::El, vars: el_vars::Vars, syn: integer, sl
   el_ir::v_if(test, ir::NdInsert { items: present }, absent)
 }
 
+// Is `x` another slot of the tagged type `syn`, copied as it lies, tag and payload?  Not where it
+// reads the record `r` under construction: that record's own slot is cleared first (`@FR-E-Asgn`).
+pub fn copies_slot(e: el::El, x: Ex, syn: integer, r: ir::Node) -> boolean {
+  root = place_root(e, r);
+  is_nullable_wrapper(e, x.tp) && el_types::struct_enum_def(x.tp) == syn && (root < 0 || !el_ir::reads_var(x.code, root))
+}
+
+// `@FR-L-Null-Which` — does `val` hold `S?` as the slot `__nullable<S>` stores it, tag first?
+pub fn in_slot_form(e: el::El, vars: el_vars::Vars, syn: integer, val: ir::Node) -> boolean {
+  tp = match el_ir::unspan(val) {
+    NdVar { n: v } => if v >= 0 && v < len(vars.vars) { el_vars::tp(vars, v) } else { return false },
+    NdBlock { block: bl } => bl[0].result[0] ?? ir::TyVoid,
+    NdTupleGet { var: tv, idx: ti } => if tv >= 0 && tv < len(vars.vars) {
+      match el_types::base(el_vars::tp(vars, tv)) { TyTuple { elems: te } => te[ti] ?? ir::TyVoid, _ => ir::TyVoid }
+    } else { return false },
+    NdCall { def_nr: d, args } => if d >= 0 && d < len(e.b.data.definitions) {
+      if el::def(e, d).name == "OpGetField" && len(args) == 3 {
+        skt = el::def(e, syn).known_type;
+        return skt != el_schema::NO_TYPE && el_ir::unspan(args[2]!) == ir::NdInt { n: skt };
+      }
+      el::def(e, d).returned[0] ?? ir::TyVoid
+    } else { return false },
+    _ => return false
+  };
+  match el_types::base(tp) {
+    TyEnum { n: s, is_ref: true } => s == syn,
+    _ => false
+  }
+}
+
+// `Parser::stash_views` (`@FR-B-View`): the stash `src` of `value` views the root of a projection
+// (`a.1`, `s.h`), or what the read of a slot through its tag views.  A payload that can hold
+// itself keeps a copy of its own: its source may lie in the slot that is written.
+fn stash_views(e: el::El, vars: el_vars::Vars, src: integer, sd: integer, value: ir::Node) {
+  if e.first_pass || el_schema::on_size_cycle(e, sd) {
+    return;
+  }
+  match el_ir::unspan(value) {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      at = if nm.starts_with("OpGet") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" { 0 } else if nm == "OpStep" || nm == "OpStepKey" { 1 } else { -1 };
+      root = if at >= 0 && at < len(args) { place_root(e, args[at]!) } else { -1 };
+      if root >= 0 {
+        el_vars::depend(vars, src, root);
+      }
+    },
+    NdTupleGet { var } => { el_vars::depend(vars, src, var); },
+    NdBlock { block } => if block[0].name == "tuple_member_copy" || block[0].name == "tuple_member_move" {
+      // (A tuple's member stands in a holder of its own, which the block ends in and which releases it.)
+      match el_ir::unspan(block[0].operators[-1] ?? ir::NdNull) { NdVar { n } => { el_vars::depend(vars, src, n); }, _ => {} }
+    } else if block[0].name == "nullable_slot_read" {
+      for d in el_types::deps(block[0].result[0] ?? ir::TyVoid) {
+        if d >= 0 && d < len(vars.vars) {
+          el_vars::depend(vars, src, d);
+        }
+      }
+      if len(block[0].operators) > 0 {
+        match block[0].operators[0]! {
+          NdSet { var } => { el_vars::depend(vars, src, var); },
+          _ => {}
+        }
+      }
+    },
+    _ => {}
+  }
+}
+
 // `emit_nullable_slot_write` (@PLN25): `value` held in a work-ref, then written through
 // `nullable_slot_write_from`.
 pub fn nullable_slot_write(e: el::El, vars: el_vars::Vars, syn: integer, slot_ref: ir::Node, value: ir::Node, fresh: boolean = false) -> vector<ir::Node> {
   sd = el_ex_into::nullable_payload(e, syn);
   src = el_vars::work_ref(vars, ir::TyReference { n: sd, dep: [] });
   write = nullable_slot_write_from(e, vars, syn, slot_ref, src, fresh);
-  if !e.first_pass {
-    root = el_ex_link::stash_views(e, value);
-    if root >= 0 { el_vars::depend(vars, src, root); }
-  }
+  stash_views(e, vars, src, sd, value);
   named: vector<ir::Node> = [];
   bound = name_coalesced(e, vars, value, sd, named);
   named + [el_ir::v_set(src, bound), write]
@@ -185,7 +249,7 @@ fn name_coalesced(e: el::El, vars: el_vars::Vars, value: ir::Node, sd: integer, 
 // says present, else the reference null sentinel; the view keeps the slot's deps.  Any other
 // value is answered as it is.  The slot is read twice, so it must be a place; a value that is
 // not (a block that builds one) is refused by name.  Pass 1 answers the type only.
-pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
+pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex, src_tp: ir::TypeT = ir::TyVoid) -> Ex? {
   // (A view of a keyed member over a `vector<S?>` group's records — its loop variable, its
   // element — is typed as the `__nullable<S>` record itself; its slot is the same tagged one,
   // `@FR-Col-Group`, `@FR-L-Null-Tag`.)
@@ -230,7 +294,7 @@ pub fn read_through_tag(e: el::El, vars: el_vars::Vars, x: Ex) -> Ex? {
     }
   }
   // Anything else is named first, in a work-ref that borrows the slot's store.
-  named = el_vars::work_ref(vars, x.tp);
+  named = el_vars::work_ref(vars, if !(src_tp is TyVoid) { src_tp } else { x.tp });
   el_vars::set_skip_free(vars, named, "emit_nullable_slot_read");
   el_vars::mark_inline(vars, named, "emit_nullable_slot_read");
   // The view borrows the store `named` holds: with no deps of its source to inherit, it names
@@ -277,7 +341,7 @@ pub fn record_item(e: el::El, vars: el_vars::Vars, raw: Ex, to: ir::TypeT, nth: 
   ex(x.code, el_types::base(x.tp))
 }
 
-fn slot_call_def(e: el::El, n: ir::Node) -> integer {
+pub fn slot_call_def(e: el::El, n: ir::Node) -> integer {
   match el_ir::unspan(n) {
     NdCall { def_nr: d, args } => if el::def(e, d).name == "OpGetField" && len(args) > 0 {
       match el_ir::unspan(args[0]!) {
@@ -345,6 +409,20 @@ pub fn enum_slot_name(e: el::El, vars: el_vars::Vars, value: ir::Node, wanted: b
   }
 }
 
+// A struct enum's `E?` slot made absent (`@FR-L-Null`): its word cleared, at the slot's own
+// position in the record it is a field of.
+pub fn enum_slot_clear(e: el::El, slot: ir::Node) -> ir::Node {
+  match el_ir::unspan(slot) {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name == "OpGetField" && len(args) == 3 {
+        return el::cl(e, "OpSetInt4", [args[0]!, args[1]!, ir::NdInt { n: 0 }]);
+      }
+    },
+    _ => {}
+  }
+  el::cl(e, "OpSetInt4", [slot, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])
+}
+
 // `read_through_enum_slot` (`@FR-L-Null-Which`, loft#1529): a struct enum's `E?` FIELD read
 // leaving its slot for a position that is no slot (a field read's base, a local) is the pointer —
 // the null sentinel where the slot's first word is zero: `if OpGetInt4(r, pos) == 0 nullref else
@@ -354,7 +432,7 @@ pub fn enum_slot_read(e: el::El, code: ir::Node, tp: ir::TypeT, vars: el_vars::V
     return code;
   }
   if vars != null && el_ex_link::call_returns_enum_slot(e, vars, code) {
-    named_c = el_vars::work_ref(vars!, el_types::without_deps(el_types::base(tp)));
+    named_c = el_vars::work_ref(vars!, el_types::base(tp));
     el_vars::set_skip_free(vars!, named_c, "enum_slot_read");
     el_vars::mark_inline(vars!, named_c, "enum_slot_read");
     absent_c = el_ir::v_if(el::cl(e, "OpRefIsNull", [ir::NdVar { n: named_c }]), ir::NdBoolean { b: true }, el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [ir::NdVar { n: named_c }, ir::NdInt { n: 0 }]), ir::NdInt { n: 0 }]));

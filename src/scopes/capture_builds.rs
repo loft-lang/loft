@@ -2543,9 +2543,11 @@ pub(super) fn captured_local(
         // A `skip_free` local is a copy made for the slot, named as what it copies, unless a
         // witness releases its stores by identity: then it is the program's own.
         let own = || {
-            caps.iter()
-                .map(|&(c, _)| c)
-                .filter(|&c| !function.is_skip_free(c) || function.owner_witness(c).is_some())
+            caps.iter().map(|&(c, _)| c).filter(|&c| {
+                !function.is_skip_free(c)
+                    || function.owner_witness(c).is_some()
+                    || function.holds_record_of(c).is_some()
+            })
         };
         own()
             .find(|&c| function.name(c) == name)
@@ -2592,9 +2594,10 @@ pub(super) fn took_a_namesake(function: &Function, builds: &CaptureBuilds, w: u1
 }
 
 /// Is `name`, a capture's, the name of local `c`: its own, or the one the program wrote where no
-/// other local has that name (`@FR-B-Scope`, loft#3017)?
+/// other local has that name (`@FR-B-Scope`, loft#3017), or that of the link whose record it holds?
 pub(super) fn goes_by(function: &Function, c: u16, name: &str) -> bool {
     function.name(c) == name
+        || function.holds_record_of(c) == Some(name)
         || function.written_name(c) == name
             && !(0..function.next_var())
                 .any(|v| v != c && !function.is_argument(v) && function.name(v) == name)

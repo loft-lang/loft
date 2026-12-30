@@ -320,6 +320,23 @@ pub fn tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, elems: vector
   if len(pre) == 0 { cond } else { el_ir::v_block(pre + [cond], ir::TyBoolean, "ncc tuple members") }
 }
 
+// The names the test of a tuple held in a record takes for the tuples inside it, taken on the first
+// pass so that they are numbered where that pass meets them.
+pub fn record_test_names(e: el::El, vars: el_vars::Vars, elems: vector<ir::TypeT>) {
+  for k in rev(0..len(elems)) {
+    et = el_types::base(elems[k]!);
+    match et {
+      TyTuple { elems: sub } => {
+        inner = el_vars::create_unique(vars, "ncc_rec_inner", et);
+        el_vars::set_defined(vars, inner);
+        el_vars::set_skip_free(vars, inner, "coalesce_not_null");
+        _ = tuple_not_null(e, vars, inner, sub);
+      },
+      _ => {}
+    }
+  }
+}
+
 pub fn record_tuple_not_null(e: el::El, vars: el_vars::Vars, tv: integer, td: integer) -> ir::Node? {
   attrs = el::def(e, td).attributes;
   pre: vector<ir::Node> = [];
@@ -473,6 +490,15 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
       // `@FR-N-Index` — an element read at a trusted index carries no `?` and can still miss:
       // the element's place answers (`tuple_element_ref`).
       at = el_ex_null::tuple_element_ref(e, v.code);
+      // (The element is unboxed as any read of it is; the test asks its place and leaves the
+      // temporary unused.)
+      lte = match vb { TyTuple { elems } => elems, _ => [] };
+      if len(lte) > 0 && at != null && el_ir::unspan(v.code) is NdCall {
+        ltd = el_types::tuple_def_of(e, [for ltm in lte { el_types::without_deps(ltm) }]);
+        if ltd >= 0 {
+          _ = el_ex_tuple::unbox_tuple_dbref(e, vars, el_ir::unspan(v.code), ltd, lte, force_p1: true);
+        }
+      }
       f = if at != null { el::cl(e, "OpRefIsNull", [at!]) } else { ir::NdBoolean { b: false } };
       return ex(if op == "==" { f } else { el::cl(e, "OpNot", [f]) }, ir::TyBoolean);
     }
@@ -556,10 +582,13 @@ pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelle
     // (Two values of a `value struct` compare field by field in Rust's image — each field's
     // own test, a literal operand held in a `___veq_N` — not through `OpEqContent`: not
     // carried, refused by name.)
-    if ad >= 0 && ad == struct_ref(e, el_types::base(rhs.tp)) && e.value_structs.contains(ad) && !e.first_pass {
+    if ad >= 0 && ad == struct_ref(e, el_types::base(rhs.tp)) && e.value_structs.contains(ad) {
       vse = value_struct_eq(e, vars, op, ad, lhs, rhs);
       if vse == null {
-        el::refuse(e, "a comparison of two value structs (field by field)");
+        // (The first pass has minted the held operands, and has no field layout to compare by.)
+        if !e.first_pass {
+          el::refuse(e, "a comparison of two value structs (field by field)");
+        }
         return ex(ir::NdNull, ir::TyBoolean);
       }
       return vse!;

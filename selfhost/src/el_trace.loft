@@ -261,3 +261,13 @@ pub fn retpromo(e: el::El, vars: el_vars::Vars, v: integer, verdict: text) {
   }
   eprintln("[retpromo] fn={el::def(e, e.context).name} name={el_vars::name_of(vars, v)} pass={if e.first_pass { 1 } else { 2 }} => {verdict}");
 }
+
+// `LOFT_TRACE_RETPROMO=1`: what the running function's result borrows, by attribute, at `stage`
+// of its tail's delivery.
+pub fn returned(e: el::El, stage: text) {
+  if e.source == el::STD_SOURCE || len(env_variable("LOFT_TRACE_RETPROMO")) == 0 {
+    return;
+  }
+  d = el::def(e, e.context);
+  eprintln("[retpromo] returned fn={d.name} pass={if e.first_pass { 1 } else { 2 }} {stage} borrows={el_types::deps(d.returned[0] ?? ir::TyVoid)}");
+}

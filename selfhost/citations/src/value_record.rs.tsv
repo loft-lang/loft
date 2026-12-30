@@ -1,7 +1,7 @@
 uncarried	0
 port	lib/loft_cgen/src/cgen_value.loft
+port	lib/loft_opt/src/opt_tuple_reads.loft
 port	selfhost/src/ir_value_record.loft
 port	selfhost/src/ir_vr_plan.loft
 port	selfhost/src/ir_vr_rewrite.loft
 port	selfhost/src/ir_vr_shape.loft
-registered	@PLN249	the port owes it: under the per-file build (not reached by the probe: probes/per-file/value_record) `split_public` (selfhost/src/ir_value_record.loft) keeps the written signature only for `pub` functions, not for every function another file can call in a per-file build — loft-in-loft parity, @PLN91

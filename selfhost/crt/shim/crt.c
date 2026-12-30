@@ -173,6 +173,24 @@ static uint32_t loft_crt_nptypes = 0;
 #include "loft_ffi.h"
 #include "loft_ffi_host.h"
 
+/* A program under this runtime may carry a copy of it (the tests of loft in loft do): each copy calls
+ * its own functions, never those of the one that was loaded first.  The system's headers come before it:
+ * their functions are the system's. */
+#if defined(__ELF__) && defined(__GNUC__) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <sys/file.h>
+#include <sys/ioctl.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <termios.h>
+#pragma GCC visibility push(protected)
+#endif
+
 /* Leaf fault containment for the self-hosted test runner (`@PLN91` Sub-arc A): while
  * `loft_crt_test_armed` is set, a C-runtime halt (`loft_assert`, `loft_panic`, `loft_exit`,
  * `loft_locked_write_on`, `loft_drop_twice`, `loft_refree_fail`) inside a `crt` leaf jumps back
@@ -1778,10 +1796,15 @@ void loft_crt_libraries_clear(void) {
     memset(loft_fs_loft_c_optlib_open_tried, 0, sizeof loft_fs_loft_c_optlib_open_tried);
 #endif
 }
-/* A `#c` symbol: what the process has and the opened libraries export, then an optional library
- * whose package names it, opened now (`loft_c_lazy_sym`). */
+/* A `#c` symbol: what the program's own libraries export, then what the process has, then an optional
+ * library whose package names it, opened now (`loft_c_lazy_sym`).  Its own come first, for the process is
+ * the interpreter's: a program that carries a copy of this runtime means the copy. */
 static void *loft_crt_c_sym(loft_cx *cx, const char *sym) {
-    void *p = loft_c_bound_sym(cx, sym);
+    void *p = 0;
+#if defined(LOFT_DL)
+    for (uint32_t i = 0; !p && i < loft_ncbl_handles; i++) p = loft_dl_sym(cx, loft_cbl_handles[i], sym);
+#endif
+    if (!p) p = loft_c_bound_sym(cx, sym);
     for (uint32_t i = 0; !p && i < loft_ncol; i++) {
         for (const char *const *s = loft_col[i].syms; !p && *s; s++) {
             if (strcmp(*s, sym) == 0) p = loft_c_lazy_sym(cx, sym, loft_col[i].pkg);
@@ -5915,6 +5938,103 @@ int64_t loft_crt_foreground(const char *words, int64_t len, int64_t ms) {
 #endif
 }
 
+#if defined(LOFT_POSIX)
+#include <sys/resource.h>
+#include <sys/wait.h>
+
+static int64_t loft_crt_peak_kib(const struct rusage *ru) {
+#if defined(__APPLE__)
+    return (int64_t) ru->ru_maxrss / 1024;
+#else
+    return (int64_t) ru->ru_maxrss;
+#endif
+}
+
+static int64_t loft_crt_cpu_ms(const struct rusage *ru) {
+    return ((int64_t) ru->ru_utime.tv_sec + ru->ru_stime.tv_sec) * 1000
+        + ((int64_t) ru->ru_utime.tv_usec + ru->ru_stime.tv_usec) / 1000;
+}
+#endif
+
+static int64_t loft_crt_run_peak, loft_crt_run_cpu;
+
+/* Run the program `words` names, each word ended by a NUL, with this one's streams, and keep what the
+ * end of it told: its peak resident size and its processor time, with those of the processes it
+ * waited for.  `fork` and no `vfork`: a child that shares this one's memory counts it as its own.
+ * Its exit code, 1 where a signal ended it, or -1 when it cannot be started. */
+int64_t loft_crt_measured_run(const char *words, int64_t len) {
+    loft_crt_run_peak = loft_crt_run_cpu = 0;
+#if defined(LOFT_POSIX) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+    int n = 0;
+    for (int64_t i = 0; i < len; i++) n += words[i] == 0;
+    if (!n || words[len - 1]) return -1;
+    char **argv = (char **) calloc((size_t) n + 1, sizeof *argv);
+    if (!argv) return -1;
+    const char *w = words;
+    for (int i = 0; i < n; i++, w += strlen(w) + 1) argv[i] = (char *) w;
+    fflush(0);
+    int report[2];
+    if (pipe(report) != 0) {
+        free(argv);
+        return -1;
+    }
+    fcntl(report[1], F_SETFD, FD_CLOEXEC);
+    pid_t parent = getpid(), pid = fork();
+    if (pid == 0) {
+        signal(SIGPIPE, SIG_DFL);
+#if defined(__linux__)
+        prctl(PR_SET_PDEATHSIG, SIGTERM);
+        if (getppid() != parent) _exit(0);
+#endif
+        close(report[0]);
+        execvp(argv[0], argv);
+        ssize_t told = write(report[1], "x", 1);
+        (void) told;
+        _exit(127);
+    }
+    (void) parent;
+    free(argv);
+    close(report[1]);
+    char not_there;
+    int failed = pid < 0 || read(report[0], &not_there, 1) == 1;
+    close(report[0]);
+    if (pid < 0) return -1;
+    int status = 0;
+    struct rusage ru;
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR) return -1;
+    /* (The one child this process has.) */
+    if (failed || getrusage(RUSAGE_CHILDREN, &ru) != 0) return -1;
+    loft_crt_run_peak = loft_crt_peak_kib(&ru);
+    loft_crt_run_cpu = loft_crt_cpu_ms(&ru);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+#else
+    (void) words;
+    (void) len;
+    return -1;
+#endif
+}
+
+int64_t loft_crt_measured_peak(void) { return loft_crt_run_peak; }
+int64_t loft_crt_measured_cpu(void) { return loft_crt_run_cpu; }
+
+/* What this process has cost so far: 0 where the system does not say. */
+int64_t loft_crt_own_peak(void) {
+#if defined(LOFT_POSIX) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+    struct rusage ru;
+    if (getrusage(RUSAGE_SELF, &ru) == 0) return loft_crt_peak_kib(&ru);
+#endif
+    return 0;
+}
+
+int64_t loft_crt_own_cpu(void) {
+#if defined(LOFT_POSIX) && !defined(__wasi__) && !defined(__EMSCRIPTEN__)
+    struct rusage ru;
+    if (getrusage(RUSAGE_SELF, &ru) == 0) return loft_crt_cpu_ms(&ru);
+#endif
+    return 0;
+}
+
 #if defined(_WIN32)
 #include <fcntl.h>
 #include <io.h>
@@ -6517,6 +6637,17 @@ int64_t loft_crt_close_file(const char *path, int64_t plen) {
 #include <sys/file.h>
 #endif
 
+/* This process's number: no other process that runs now has it. */
+int64_t loft_crt_process_id(void) {
+#if defined(_WIN32)
+    return (int64_t) GetCurrentProcessId();
+#elif defined(LOFT_POSIX)
+    return (int64_t) getpid();
+#else
+    return 0;
+#endif
+}
+
 /* `n` (at most 32) bytes of the system's own chance in a new file only its owner reads: the file is made
  * closed, so there is no moment another could look, and one that is there is left alone.  1, or 0 when it
  * cannot be made.  Windows has no such file mode and answers 0. */
@@ -6571,8 +6702,15 @@ int64_t loft_crt_claim(const char *path, int64_t plen, int64_t wait_ms) {
 #elif defined(LOFT_POSIX)
     int fd = open(pb, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
     if (fd < 0) return -2;
-    if (flock(fd, LOCK_EX | LOCK_NB) == 0) return fd;
-    int held = errno == EWOULDBLOCK || errno == EINTR;
+    int held = 1;
+    if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
+        /* The file the last holder deleted between the open and the lock claims nothing: the next
+         * build makes it again and claims that one. */
+        struct stat mine, named;
+        if (fstat(fd, &mine) == 0 && stat(pb, &named) == 0 && mine.st_ino == named.st_ino && mine.st_dev == named.st_dev) return fd;
+    } else {
+        held = errno == EWOULDBLOCK || errno == EINTR;
+    }
     close(fd);
     if (!held) return -2;
     if (wait_ms > 0) {
@@ -6624,3 +6762,4 @@ int64_t loft_crt_pid_alive(int64_t pid) {
     return kill((pid_t) pid, 0) == 0 || errno == EPERM;
 }
 #endif
+#include "crt_placement.h"

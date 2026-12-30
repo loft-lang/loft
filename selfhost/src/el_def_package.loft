@@ -39,6 +39,7 @@ use per_file;
 use el_headers;
 use el_auto_use;
 use lil_manifest;
+use lil_integrity;
 use loft_version;
 use el_ask_registry;
 use diagnostics;
@@ -111,6 +112,9 @@ pub fn reach_by_name(e: el::El, name: text) -> boolean {
     if el::absolute(road.entry) == el::absolute(e.file) {
       el::use_alias(e, name, e.source);
     } else {
+      if road.pinned {
+        pin_behind_notice(e, name, road.version);
+      }
       heed_advisories(e, name, road.version, -1);
       if road.registry {
         undeclared_registry_dep(e, name, -1);
@@ -265,6 +269,9 @@ fn use_decl(e: el::El, it: integer) {
     if refused_by_its_floor(e, lib, road.entry) {
       return;
     }
+    if road.pinned {
+      pin_behind_notice(e, lib, road.version);
+    }
     heed_advisories(e, lib, road.version, use_at);
     if road.registry {
       undeclared_registry_dep(e, lib, use_at);
@@ -310,6 +317,31 @@ fn source_loaded_from(e: el::El, f: text) -> integer {
   -1
 }
 
+fn check_library_placement(e: el::El, f: text) {
+  root = package_root(f);
+  if root == "" {
+    return;
+  }
+  prog = if e.entry != "" { e.entry } else { e.file };
+  if package_root(prog) == root {
+    return;
+  }
+  raw_p = toml_unquote(toml_raw("{root}/loft.toml", "[library]", 0, "placement")).trim();
+  if raw_p == "" || raw_p == "inproc" {
+    return;
+  }
+  if raw_p == "process" || raw_p == "remote" {
+    e.b.open_world = true;
+    return;
+  }
+  key = "bad-placement\t{root}";
+  if e.ambiguity_reported.contains(key) {
+    return;
+  }
+  e.ambiguity_reported += [key];
+  el::diag_error(e, -1, "`[library] placement` for `{root}`: unknown placement \"{raw_p}\" — expected \"inproc\", \"process\" or \"remote\"");
+}
+
 // The library `id` read from `f` and elaborated (this pass) under a new source, then this
 // file's state back.  A file already loaded under another name is that library: the name is
 // aliased onto it, never read a second time (loft#1080).  Its name is bound before its body is
@@ -328,6 +360,10 @@ fn load_library_labeled(e: el::El, id: text, alias: text, f: text, forced_lbl: t
     }
     return;
   }
+  if env_variable("LOFT_LIB_ORDER") != null {
+    eprintln("[liborder] switch {e.file} -> {f.basename()} (from selfhost/src/el_def_package.loft)");
+  }
+  check_library_placement(e, f);
   pk = package_key(f);
   eff_lbl = if forced_lbl != "" { forced_lbl } else if pk != "" { pk } else { id };
   if el_headers::try_place_library(e, id, alias, f, eff_lbl, load_library) {
@@ -826,6 +862,7 @@ pub fn manifest_entry_in(dir: text, id: text) -> text {
 pub struct Road {
   pub entry: text = "",
   pub registry: boolean = false,
+  pub pinned: boolean = false,
   // …at which version.
   pub version: text = "",
   pub unmet: text = ""
@@ -901,7 +938,7 @@ pub fn library_road(e: el::El, id: text, use_end: integer = -1) -> Road {
     }
     f = pinned_entry(e, id);
     if f != "" {
-      return Road { entry: f, registry: !exists(el_ask_registry::lock_beside(prog)), version: lock_pin_in_force(e, id) };
+      return Road { entry: f, registry: !exists(el_ask_registry::lock_beside(prog)), pinned: true, version: lock_pin_in_force(e, id) };
     }
     return cached_road(e, id);
   }
@@ -993,7 +1030,7 @@ fn cached_road(e: el::El, id: text) -> Road {
   held = cached_versions(id);
   version = if got.version != "" { got.version } else { newest_cached(id, held, ranges, line) };
   if version != "" {
-    return Road { entry: package_entry("{registry_dir()}/{id}-{version}", "{id}-{version}"), registry: true, version: version };
+    return Road { entry: package_entry("{registry_dir()}/{id}-{version}", "{id}-{version}"), registry: true, pinned: lock_pin_in_force(e, id) == version, version: version };
   }
   if len(ranges) == 0 || len(held) == 0 {
     return Road {};
@@ -1115,6 +1152,81 @@ fn refused_by_its_floor(e: el::El, id: text, f: text) -> boolean {
     }
   }
   why != ""
+}
+
+// `Parser::pin_behind_notice` (PKG_REGISTRY_RESOLUTION.md): a governing lock pin behind the newest
+// release in the cached registry index says so once per run on stderr, naming `loft pin <script>`
+// for a sidecar lock or `loft install <id>` for a package manifest.  Silent under `LOFT_OFFLINE`
+// and `LOFT_NO_UPGRADE_NOTICE`, for transitive dependencies inside the registry cache, and when
+// the cached index is missing, malformed or fails its signature check.
+pub fn pin_behind_notice(e: el::El, id: text, version: text) {
+  if version == "" || (env_variable("LOFT_NO_UPGRADE_NOTICE") ?? "-") != "-" || (env_variable("LOFT_OFFLINE") ?? "-") != "-" {
+    return;
+  }
+  cur = el::absolute(e.file);
+  if starts_with(cur, "{el::absolute(registry_dir())}/") {
+    return;
+  }
+  key = "pin-behind\t{id}";
+  if e.ambiguity_reported.contains(key) {
+    return;
+  }
+  e.ambiguity_reported += [key];
+  newest = newest_cached_release(e.registry.kept, id);
+  if newest == "" || semver::semver_cmp(newest, version) <= 0 {
+    return;
+  }
+  prog = if e.entry != "" { e.entry } else { e.file };
+  cure = if exists(el_ask_registry::lock_beside(prog)) { "loft pin {el::absolute(prog)}" } else { "loft install {id}" };
+  eprintln("[registry] {id} {version} is pinned; {newest} is the newest release — run: {cure}");
+}
+
+pub fn newest_cached_release(kept: el_ask_registry::Kept, id: text) -> text {
+  if !kept.notice_checked {
+    kept.notice_checked = true;
+    idx_path = "{registry_dir()}/index.json";
+    doc_bytes = read_bytes(idx_path) ?? [];
+    if len(doc_bytes) > 0 {
+      raw_sig = read_bytes("{idx_path}.sig") ?? [];
+      pref_sig = read_bytes("{idx_path}.sig2") ?? [];
+      sig_ok = true;
+      if len(raw_sig) > 0 || len(pref_sig) > 0 {
+        v = lil_integrity::document_verdict(lil_integrity::trusted_keys(), lil_integrity::FOR_INDEX, doc_bytes, raw_sig, pref_sig, true);
+        sig_ok = (v is Signed) || (v is NoKeys);
+      }
+      if sig_ok {
+        parsed = json_parse(text_from_bytes(doc_bytes));
+        if parsed.kind() == "JObject" && (parsed.field("schema_version").as_long() ?? 0) == 1 && parsed.has_field("packages") {
+          kept.notice_packages = parsed.field("packages");
+        }
+      }
+    }
+  }
+  if kept.notice_packages.kind() != "JObject" || !kept.notice_packages.has_field(id) {
+    return "";
+  }
+  pkg = kept.notice_packages.field(id);
+  yanked: vector<text> = [];
+  marks = pkg.field("yanked");
+  for yi in 0..marks.len() {
+    yanked += [marks.item(yi).as_text() ?? ""];
+  }
+  versions = pkg.field("versions");
+  best = "";
+  for v in versions.keys() {
+    row = versions.field(v);
+    if yanked.contains(v) || (row.has_field("deprecated") && (row.field("deprecated").as_text() ?? "") != "") || (row.field("prerelease").as_bool() ?? false) || v.find("-") != null {
+      continue;
+    }
+    floor = row.field("loft").as_text() ?? "";
+    if id != "loft" && floor != "" && loft_version::floor_problem(id, floor, loft_version::LOFT_VERSION) != "" {
+      continue;
+    }
+    if best == "" || semver::semver_cmp(v, best) > 0 {
+      best = v;
+    }
+  }
+  best
 }
 
 // @C167 — what the advisories say about a published release this program loads: a critical one is an

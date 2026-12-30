@@ -427,6 +427,16 @@ impl Parser {
         true
     }
 
+    /// At a nested `fn` an earlier reading of these tokens made a bind of (`@FR-L-FnNested`): a
+    /// calculated default is read where it stands and again in a function of its own.
+    fn nested_fn_read_again(&mut self) -> bool {
+        !self.nested_fns.is_empty()
+            && self.lexer.fn_bind_open().is_some_and(|open| {
+                self.nested_fns
+                    .contains_key(&super::vectors::nested_fn_key(&open))
+            })
+    }
+
     /// Does `name` name a local or parameter whose binding has not ended (`@FR-B-Scope`)?
     fn names_live_local(&self, name: &str) -> bool {
         self.vars.name_exists(VarName::written(name)) && {
@@ -523,8 +533,15 @@ impl Parser {
                 }
             }
         }
+        let links = self.link_binds.clone();
         let cc_ret = self.parse_block_inner(context, val, result);
         self.block_path.pop();
+        if !self.first_pass {
+            let left = std::mem::take(&mut self.link_binds);
+            self.links_left = (!self.leaves_function(val)).then_some(left);
+            self.join_link_binds(links, self.links_left.clone());
+            self.report_link_writes(self.block_path.is_empty());
+        }
         // A binding started after an earlier one ended (loft#1700) ends with this block: the
         // spelling names what it named before, so pass 2 opens every function on the same
         // variables pass 1 did.
@@ -741,7 +758,11 @@ impl Parser {
             // errors like "Expect token =" + "Expect constants to be in
             // upper case".  `fn` is special-cased because `fn(args) {...}`
             // is also a lambda expression — only reject `fn <name>(...)`.
-            let nested_fn = self.lexer.peek_token("fn") && self.nested_fn_statement();
+            let nested_fn = if self.lexer.peek_token("fn") {
+                self.nested_fn_statement()
+            } else {
+                self.nested_fn_read_again()
+            };
             let bad_kw: Option<&'static str> = if self.lexer.peek_token("struct") {
                 Some("struct")
             } else if self.lexer.peek_token("enum") {
@@ -1050,69 +1071,10 @@ impl Parser {
                 && let Value::Block(bl) = true_code.unspan()
                 && guard_cannot_fall_through(&self.data, &bl.operators)
             {
-                for d in disjuncts(test) {
-                    match self.narrowing_from_condition(d) {
-                        Some((v, false)) if !self.narrowed_non_null.contains(&v) => {
-                            self.narrowed_non_null.push(v);
-                        }
-                        // `if v != null { return … }`: the fall-through is where `v` is null.
-                        Some((v, true)) if !self.narrowed_null.contains(&v) => {
-                            self.narrowed_null.push(v);
-                        }
-                        _ => {}
-                    }
-                }
-            }
-            // The INDEX twin of the guard clause above, on the same three conditions — no else,
-            // an unconditionally divergent body, and a condition that proves the fact on the
-            // FALL-THROUGH.  `if idx < 0 or idx >= len(v) { return … }` states the bad case and
-            // leaves, so the rest of this block has `v[idx]` in-bounds; `@FR-N-Domain` names a
-            // GUARD among its elisions and this is one, but only the `if idx < len(v) { … }`
-            // spelling was ever read, so the promise depended on which way the test was written
-            // (published `stage` 0.18.1 `frame_of` writes the second).
-            if let Value::If(test, true_code, false_code) = n.unspan()
-                && matches!(false_code.unspan(), Value::Null)
-                && let Value::Block(bl) = true_code.unspan()
-                && guard_cannot_fall_through(&self.data, &bl.operators)
-            {
-                let caps = std::collections::HashMap::new();
-                for d in disjuncts(test) {
-                    for pair in
-                        crate::parser::operators::collect_guard_pairs_negated(d, &self.data, &caps)
-                    {
-                        if !self.index_bounded.contains(&pair) {
-                            self.index_bounded.push(pair);
-                        }
-                    }
-                }
-                // The DIVISOR twin, and the reason all three of these sit together: `if d == 0 {
-                // return … } … a / d` is the index gap one family over, and the fact was already
-                // being computed — `divisor_proof_from_condition` answers "proven on the ELSE
-                // side" for `d == 0` — with nothing consuming it on the fall-through.  Walking
-                // `@FR-N-Domain` as a RULE rather than as a site is what turned that up: one
-                // promise, three families, three sets of admissible spellings.
-                for d in disjuncts(test) {
-                    if let Some((v, false)) = self.divisor_proof_from_condition(d)
-                        && !self.divisor_nonzero.contains(&v)
-                    {
-                        self.divisor_nonzero.push(v);
-                    }
-                    // …and the MATH twin: `if x < 0.0 { return … } … sqrt(x)` is the same
-                    // guard clause one family over.
-                    if let Some((v, sg, false)) = self.math_sign_proof_from_condition(d)
-                        && !self.math_sign_proven.iter().any(|(slot, _)| *slot == v)
-                    {
-                        self.math_sign_proven.push((v, sg));
-                    }
-                    // …and the VARIANT twin (`@FR-N-Guard` × `@FR-E-Is`): `if s is not Circle {
-                    // return … }` (or `if !(s is Circle) { return … }`) proves `s` is `Circle`
-                    // (or in `V₁ | … | Vₖ`) for the rest of this block.
-                    if let Some((subj, discs, false)) = self.variant_proof_from_condition(d) {
-                        self.prove_variant(subj, discs);
-                    }
-                }
+                // A null test, an index, a divisor, a sign and a variant alike: `if i < 0 or i >=
+                // len(v) { return … }`, `if d == 0 { … }`, `if s is not Circle { … }`.
                 let test = test.clone();
-                self.end_proofs_written_in(&test);
+                self.assume_rest(&test, false);
             }
             let guard_capture_binds =
                 if let Some((caps, binds)) = self.pending_guard_captures.take() {
@@ -1129,36 +1091,7 @@ impl Parser {
             // families as the guard clause above, from the condition's THEN side.
             if let Some(test) = self.assert_condition(&n) {
                 let test = test.clone();
-                // Every fact the condition proves where it holds — `assert(a != null && b !=
-                // null)` proves BOTH (`t₁ && t₂` proves what each tᵢ proves).  The single-fact
-                // `narrowing_from_condition` answers a compound with its FIRST fact only, which
-                // narrowed `a` and left `b` nullable: two reads of one shape answered apart.
-                for (v, p) in self.narrowings_from_condition(&test) {
-                    if p && !self.narrowed_non_null.contains(&v) {
-                        self.narrowed_non_null.push(v);
-                    }
-                }
-                let caps = std::collections::HashMap::new();
-                for pair in crate::parser::operators::collect_guard_pairs(&test, &self.data, &caps)
-                {
-                    if !self.index_bounded.contains(&pair) {
-                        self.index_bounded.push(pair);
-                    }
-                }
-                if let Some((v, true)) = self.divisor_proof_from_condition(&test)
-                    && !self.divisor_nonzero.contains(&v)
-                {
-                    self.divisor_nonzero.push(v);
-                }
-                if let Some((v, sg, true)) = self.math_sign_proof_from_condition(&test)
-                    && !self.math_sign_proven.iter().any(|(slot, _)| *slot == v)
-                {
-                    self.math_sign_proven.push((v, sg));
-                }
-                if let Some((subj, discs, true)) = self.variant_proof_from_condition(&test) {
-                    self.prove_variant(subj, discs);
-                }
-                self.end_proofs_written_in(&test);
+                self.assume_rest(&test, true);
             }
             // `@FR-I-Replace` — a statement that may replace an enclosing walk's source is
             // bracketed by two empty `walk replace` blocks, where the isolation puts the walk's
@@ -2061,19 +1994,6 @@ pub(super) fn is_match_wrapper(name: &str) -> bool {
             | "stream match"
             | "cursor match"
     )
-}
-
-/// The tests an `||` chain is made of — `a || b` lowers to `if a { true } else { b }` — or the
-/// test itself: what a guard clause's fall-through proves false, one by one (`@FR-N-Guard`).
-fn disjuncts(test: &Value) -> Vec<&Value> {
-    match test.unspan() {
-        Value::If(a, t, b) if matches!(t.unspan(), Value::Boolean(true)) => {
-            let mut out = disjuncts(a);
-            out.extend(disjuncts(b));
-            out
-        }
-        _ => vec![test],
-    }
 }
 
 /// The operators a presence test is spelled with, by definition number.

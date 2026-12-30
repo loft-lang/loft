@@ -10,6 +10,7 @@ use super::{
     DefType, Level, LexItem, Parser, Type, Value, diagnostic_format, v_block, v_if, v_loop, v_set,
 };
 use crate::data::Deps;
+use crate::variables::VarName;
 use std::collections::HashSet;
 
 impl Parser {
@@ -1986,6 +1987,74 @@ impl Parser {
         }
     }
 
+    /// The filter of a loop, `for x in c if t { … }`, or null where there is none — in the
+    /// statement, a comprehension and a formatted text alike.  It is a CONDITION, read as `if` and
+    /// `while` read theirs (@C130): a store is refused, a heap handle is present or absent.  The
+    /// fields an `is V { f }` in it binds are the body's ([`Self::take_is_captures`]).
+    pub(crate) fn loop_filter(&mut self) -> Value {
+        if !self.lexer.has_token("if") {
+            return Value::Null;
+        }
+        let mut test = Value::Null;
+        let at = self.lexer.peek().position;
+        let tp = self.expression(&mut test);
+        self.convert_condition_at(&mut test, &tp, Some(&at));
+        self.refuse_negated_captures();
+        test
+    }
+
+    /// The fields an `is not V { f }` binds are for the `else` of an `if`, or for what follows it
+    /// (`@FR-E-Is`): a loop has neither, so there they are refused.
+    pub(crate) fn refuse_negated_captures(&mut self) {
+        if self.is_neg_captures.is_empty() {
+            return;
+        }
+        let names: Vec<String> = self.is_neg_captures.drain(..).map(|(n, _)| n).collect();
+        self.is_neg_capture_bindings.clear();
+        let pos = self.is_neg_capture_pos.take();
+        if self.first_pass {
+            return;
+        }
+        let msg = diagnostic_format(
+            Level::Error,
+            format_args!(
+                "`is not … {{ {} }}` field capture is only supported in an `if` statement",
+                names.join(", ")
+            ),
+        );
+        if let Some(p) = pos {
+            self.lexer.pos_diagnostic(Level::Error, &p, &msg);
+        } else {
+            diagnostic!(self.lexer, Level::Error, "{msg}");
+        }
+    }
+
+    /// `@FR-E-Is` — the fields the condition just read binds, taken before the body it guards is
+    /// parsed, so that a test inside the body does not find them.
+    pub(crate) fn take_is_captures(&mut self) -> IsCaptures {
+        IsCaptures {
+            aliases: std::mem::take(&mut self.is_capture_aliases),
+            bindings: std::mem::take(&mut self.is_capture_bindings),
+        }
+    }
+
+    /// `@FR-E-Is` — `body` ran where the condition holds: it reads the fields first, and their
+    /// names end with it.
+    pub(crate) fn place_is_captures(&mut self, captures: IsCaptures, body: &mut Value) {
+        if !captures.bindings.is_empty()
+            && let Value::Block(bl) = body
+        {
+            bl.operators.splice(0..0, captures.bindings);
+        }
+        for (name, old) in &captures.aliases {
+            if let Some(old_nr) = old {
+                self.vars.set_name(VarName::written(name), *old_nr);
+            } else {
+                self.vars.remove_name(VarName::written(name));
+            }
+        }
+    }
+
     fn push_is_capture_var(
         &mut self,
         field_name: &str,
@@ -2098,6 +2167,13 @@ impl Parser {
             pos_check
         }
     }
+}
+
+/// What the `is V { f }` of a condition binds for the body behind it: each name with the variable
+/// it hid, and the reads that fill them.
+pub(crate) struct IsCaptures {
+    aliases: Vec<(String, Option<u16>)>,
+    bindings: Vec<Value>,
 }
 
 struct IsVariantArm {

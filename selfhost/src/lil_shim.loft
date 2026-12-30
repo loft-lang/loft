@@ -240,8 +240,15 @@ fn wants_bodies(sources: vector<text>) -> boolean {
   false
 }
 
+// The `loft` beside this program.  A tool of the toolchain kept by itself has none there: then the one
+// `LOFT_SELFHOST_LOFT` names.
 pub fn own_program() -> text {
-  "{program_directory()}/loft"
+  loft_of(program_directory())
+}
+
+pub fn loft_of(dir: text) -> text {
+  beside = "{dir}/loft";
+  if exists(beside) { beside } else { env_variable("LOFT_SELFHOST_LOFT") ?? beside }
 }
 
 // What a build of `sources` is made from, for its key: each source and header by name and content,
@@ -347,7 +354,7 @@ pub fn library(pkg_dir: text, sources: vector<text>, all: vector<text>, runtime_
   }
   // Built under its final name in a directory of its own and moved: a linker records the name it was
   // given (WINDOWS.md), and a reader sees the whole library or none.
-  at = "{out_dir}/.stage.{ticks()}";
+  at = "{out_dir}/.stage.{crt::scratch_tag()}";
   if !mkdir_all(at).ok() {
     why = "cannot make `{at}` for the `[c] shim` of `{pkg_dir}`";
     return "";

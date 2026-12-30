@@ -9,9 +9,14 @@ use ir;
 use crt;
 use show;
 use ptypes;
-use binds;
-use bgen;
 use types;
+
+fn peel_opt(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyOptional { inner } => peel_opt(inner),
+    _ => t,
+  }
+}
 
 // How much of a value is written, and for whom.  `depth` levels of records and lists, `elements`
 // of each list (-1: all).  `source`: a text's braces are doubled, so that the literal is the same
@@ -250,7 +255,7 @@ fn integer_source(b: ir::Bundle, s: ir::IntegerSpec, from: integer) -> text {
     if d.def_type != DT_TYPE || (d.source != 0 && d.source != from) {
       continue;
     }
-    match binds::base(d.returned[0] ?? ir::TyVoid) {
+    match peel_opt(d.returned[0] ?? ir::TyVoid) {
       TyInteger { spec } => {
         if spec.min == s.min && spec.max == s.max && (spec.forced_size == s.forced_size || d.forced_size == s.forced_size) {
           return d.name;

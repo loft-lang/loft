@@ -110,6 +110,8 @@ pub struct VWCache {
   pub pd_memo: hash<ParamDeadEntry[key]>, pub ss_done: vector<boolean>,
   pub ss_start: vector<integer>, pub ss_end: vector<integer>, pub ss_p: vector<integer>, pub ss_q: vector<integer>,
   pub ev: scope_copy_events::Facts,
+  // What the walk of definition `plain_of` condemns with no parameter seeded, -1 for none kept.
+  pub plain_of: integer = -1, pub plain_out: vector<integer> = [],
   // The children of every definition, read at the first question that needs them.
   pub kids: scope_fn::Kids
 }
@@ -472,20 +474,6 @@ pub fn copy_rule_locals(b: ir::Bundle, code: ir::Node, f: ir::Function, cw_done:
   copy_rule_set(b, code, f, cw_done, cw_mask)
 }
 
-// `param_dead_at_disturbance`'s two walks: is parameter `param`,
-// opened as a view into `(c, fld)`, dead where the body disturbs that place?  Dead only when
-// the seeded walk saw the disturbance reach `param`, never used it after, and condemned no
-// view the plain walk does not.  This walk spares less than Rust's (see the header), which
-// moves all three tests, so its answer can differ from Rust's either way: the refusal cells
-// and the programs Rust spares are the check.
-pub fn param_dead(b: ir::Bundle, code: ir::Node, f: ir::Function, dmap: vector<opt_vr_disturb::DPlace>, param: integer, c: integer, fld: integer) -> boolean {
-  if param < 0 || param >= scope_fn::count(f) {
-    return false;
-  }
-  cache = new_walker(b, dmap);
-  param_dead_with(cache, b, -1, code, f, param, c, fld)
-}
-
 fn reset_walk_vars(w: VW, n: integer) {
   w.nframes = 1;
   w.open = [];
@@ -554,6 +542,12 @@ fn blank_vw(f: ir::Function) -> VW {
   }
 }
 
+// `dead_params`: is parameter `param`, opened as a view into `(c, fld)`, dead where the body
+// disturbs that place?  Dead only when the seeded walk saw the disturbance reach `param`, never
+// used it after, and condemned no view the walk without the seed does not.  That walk is kept for
+// the last body asked (`VWCache::plain_out`): a header asks one body of each of its places.  This
+// walk spares less than Rust's (see the header), which moves all three tests, so its answer can
+// differ from Rust's either way: the refusal cells and the programs Rust spares are the check.
 fn param_dead_with(cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function, param: integer, c: integer, fld: integer) -> boolean {
   n = scope_fn::count(f);
   if param < 0 || param >= n {
@@ -561,9 +555,13 @@ fn param_dead_with(cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Node,
   }
   sub = blank_vw(f);
   reset_walk(sub, cache, b, d_nr, code, f, false, true);
-  sub.judge_dead = false;
-  walk_root_id(sub, cache, b, code, scope_link_reaim::empty_id_tree());
-  plain_out: vector<integer> = [for o in sub.out { o }];
+  if d_nr < 0 || cache.plain_of != d_nr {
+    sub.judge_dead = false;
+    walk_root_id(sub, cache, b, code, scope_link_reaim::empty_id_tree());
+    cache.plain_out = [for o in sub.out { o }];
+    cache.plain_of = d_nr;
+  }
+  plain_out: vector<integer> = [for o in cache.plain_out { o }];
   reset_walk_vars(sub, n);
   sub.judge_dead = false;
   sub.open += [Entry { frame: 0, view: param, c: c, f: fld }];
@@ -619,6 +617,7 @@ pub fn new_walker(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>) -> VWCach
 
 pub fn clear_pd_memo(c: VWCache) {
   c.pd_memo = [];
+  c.plain_of = -1;
 }
 
 fn ensure_kids(c: VWCache, b: ir::Bundle) {
@@ -2229,7 +2228,7 @@ fn view_holds_slot(w: VW, b: ir::Bundle, view: integer, slot: integer) -> boolea
 // A tagged slot of row `slot` written null: the views of its payload end.  A handle typed as the
 // slot itself is spared, and so is a view of the record the slot lies in (`@FR-I-Item`: `k` in
 // `for k in x.m { k.o = null }`): it holds the place written, not what the old value owned.
-fn shake_payload_views_at(w: VW, b: ir::Bundle, c: integer, f: integer, depth: integer, ri: scope_view_places::ElemIdx?, slot: integer) {
+fn shake_payload_views_at(w: VW, b: ir::Bundle, c: integer, f: integer, depth: integer, ri: opt_vr_disturb::ElemIdx?, slot: integer) {
   sv: vector<integer> = [];
   ssh: vector<integer> = [];
   sby: vector<integer> = [];
@@ -2282,7 +2281,7 @@ fn producers_seq(w: VW, b: ir::Bundle, ops: vector<ir::Node>) {
           kt_vw = scope_view_places::int_arg(args, 1);
           sz_vw = if kt_vw != null && kt_vw! >= 0 && kt_vw! < len(b.types) { b.types[kt_vw!]!.size } else { -1 };
           q_vw = arg_place(b, args, 0);
-          ri_vw = scope_view_places::root_elem_idx(b, args[0]!);
+          ri_vw = opt_vr_disturb::root_element_index(b, args[0]!);
           w.cause = OVERWRITTEN;
           if q_vw.v >= 0 {
             for sl_vw in overwritten_slots(w, q_vw.v, q_vw.f, sz_vw) {
@@ -2367,7 +2366,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
         if p.v >= 0 && ((vb is NdBlock) || (vb is NdInsert)) {
           // An overwrite of the child slot (4 bytes), one level in.
           w.cause = OVERWRITTEN;
-          ri0 = scope_view_places::root_elem_idx(b, args[0]!);
+          ri0 = opt_vr_disturb::root_element_index(b, args[0]!);
           for sl in overwritten_slots(w, p.v, p.f, 4) {
             shake_deeper(w, p.v, sl, p.depth + 1, true, has_idx: ri0 != null, idx_run: if ri0 != null { ri0!.run } else { ANY }, idx_val: if ri0 != null { ri0!.idx } else { 0 });
           }
@@ -2380,7 +2379,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
           tpn = raw! & 16383;
           sz = if tpn >= 0 && tpn < len(b.types) { b.types[tpn]!.size } else { -1 };
           q = arg_place(b, args, 1);
-          ri1 = scope_view_places::root_elem_idx(b, args[1]!);
+          ri1 = opt_vr_disturb::root_element_index(b, args[1]!);
           w.cause = OVERWRITTEN;
           if q.v >= 0 {
             for sl in overwritten_slots(w, q.v, q.f, sz) {
@@ -2391,7 +2390,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
         }
       } else if nm == "OpChildRecInPlace" && len(args) == 2 {
         q = arg_place(b, args, 0);
-        ri0 = scope_view_places::root_elem_idx(b, args[0]!);
+        ri0 = opt_vr_disturb::root_element_index(b, args[0]!);
         w.cause = OVERWRITTEN;
         if q.v >= 0 {
           for sl in overwritten_slots(w, q.v, q.f, 4) {
@@ -2406,7 +2405,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
         if kt_ck != null && kt_ck! >= 0 && kt_ck! < len(b.types) && b.types[kt_ck!]!.name.starts_with("__nullable<") {
           sz_ck = b.types[kt_ck!]!.size;
           q = arg_place(b, args, 0);
-          ri_ck = scope_view_places::root_elem_idx(b, args[0]!);
+          ri_ck = opt_vr_disturb::root_element_index(b, args[0]!);
           if q.v >= 0 {
             for sl_ck in overwritten_slots(w, q.v, q.f, sz_ck) {
               shake_payload_views_at(w, b, q.v, sl_ck, q.depth, ri_ck, kt_ck!);
@@ -2430,7 +2429,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
           // The grown field's offset needs the record's type; unknown, the whole variable.
           off = scope_view_places::new_record_offset(b, w.f, args, fld!);
           if off < 0 {
-            ri_nr = scope_view_places::root_elem_idx(b, args[0]!);
+            ri_nr = opt_vr_disturb::root_element_index(b, args[0]!);
             shake_deeper(w, p.v, ANY, p.depth, false, deepest: p.depth, has_idx: ri_nr != null, idx_run: if ri_nr != null { ri_nr!.run } else { ANY }, idx_val: if ri_nr != null { ri_nr!.idx } else { 0 });
             p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
           } else if p.depth == 0 {
@@ -2441,7 +2440,7 @@ fn producers(w: VW, b: ir::Bundle, n: ir::Node) {
         }
       }
       if p.v >= 0 {
-        ri_p: scope_view_places::ElemIdx? = if p_arg >= 0 && p_arg < len(args) { scope_view_places::root_elem_idx(b, args[p_arg]!) } else { null };
+        ri_p: opt_vr_disturb::ElemIdx? = if p_arg >= 0 && p_arg < len(args) { opt_vr_disturb::root_element_index(b, args[p_arg]!) } else { null };
         dp_p = if w.cause == GROWN { p.depth } else { -1 };
         shake_deeper(w, p.v, p.f, p.depth, true, deepest: dp_p, has_idx: ri_p != null, idx_run: if ri_p != null { ri_p!.run } else { ANY }, idx_val: if ri_p != null { ri_p!.idx } else { 0 });
       }
@@ -2727,12 +2726,13 @@ fn shake_callee(w: VW, cache: VWCache, b: ir::Bundle, d: integer, args: vector<i
     if base.v < 0 {
       continue;
     }
-    cf = if base.depth == 0 { opt_vr_disturb::add_offset(base.f, e.f) } else { base.f };
-    cd = base.depth + e.depth;
+    comp = opt_vr_disturb::compose(base, e.f, e.depth, e.at);
+    cf = comp.f;
+    cd = comp.depth;
+    ri_c: opt_vr_disturb::ElemIdx? = if comp.at.idx == opt_vr_disturb::NO_IDX { null } else { comp.at };
     if slot != e.slot {
       at_n = opt_vr_disturb::Place { v: base.v, f: cf, depth: if cd > MAXD { MAXD } else { cd } };
-      ri_n: scope_view_places::ElemIdx? = if fv < 0 { scope_view_places::root_elem_idx(b, args[slot]!) } else { null };
-      end_covered_captures(w, b, at_n, e.span, ri_n, scope_capture_keep::UNKNOWN, d);
+      end_covered_captures(w, b, at_n, e.span, ri_c, scope_capture_keep::UNKNOWN, d);
       continue;
     }
     saved_sh: vector<integer> = [];
@@ -2752,10 +2752,10 @@ fn shake_callee(w: VW, cache: VWCache, b: ir::Bundle, d: integer, args: vector<i
     // A whole record the callee writes ends the views at every slot inside it, not only at the
     // place's offset (`overwritten_slots` over the fact's span).
     slots: vector<integer> = if e.span >= 0 && base.depth == 0 { overwritten_slots(w, base.v, cf, e.span) } else { [cf] };
-    ri_c: scope_view_places::ElemIdx? = if fv < 0 && e.slot >= 0 && e.slot < len(args) { scope_view_places::root_elem_idx(b, args[e.slot]!) } else { null };
+    has_c = ri_c != null;
     dp_c = if w.cause == GROWN { if base.depth + e.deepest > MAXD { MAXD } else { base.depth + e.deepest } } else { -1 };
     for sl in slots {
-      shake_deeper(w, base.v, sl, if cd > MAXD { MAXD } else { cd }, true, deepest: dp_c, has_idx: ri_c != null, idx_run: if ri_c != null { ri_c!.run } else { ANY }, idx_val: if ri_c != null { ri_c!.idx } else { 0 });
+      shake_deeper(w, base.v, sl, if cd > MAXD { MAXD } else { cd }, true, deepest: dp_c, has_idx: has_c, idx_run: comp.at.run, idx_val: comp.at.idx);
     }
     w.via = -1;
     w.opaque = false;
@@ -2764,7 +2764,7 @@ fn shake_callee(w: VW, cache: VWCache, b: ir::Bundle, d: integer, args: vector<i
       w.shaken_by[vw] = saved_by[vw#index]!;
     }
     if e.cause == opt_vr_disturb::OVERWRITTEN {
-      end_variant_views(w, base.v, cf, if base.depth == 0 { e.span } else { -1 }, if cd > MAXD { MAXD } else { cd }, d, has_idx: ri_c != null, idx_run: if ri_c != null { ri_c!.run } else { ANY }, idx_val: if ri_c != null { ri_c!.idx } else { 0 });
+      end_variant_views(w, base.v, cf, if base.depth == 0 { e.span } else { -1 }, if cd > MAXD { MAXD } else { cd }, d, has_idx: has_c, idx_run: comp.at.run, idx_val: comp.at.idx);
     }
     if w.keeps.on {
       at_c = opt_vr_disturb::Place { v: base.v, f: cf, depth: if cd > MAXD { MAXD } else { cd } };
@@ -2947,7 +2947,7 @@ fn callees_established_walk(w: VW, cache: VWCache, b: ir::Bundle, n: ir::Node) {
   match n {
     NdSpan { inner } => callees_established_walk(w, cache, b, inner),
     NdCall { def_nr, args } => {
-      m = reassigned_ref_mask(w, cache, b, def_nr);
+      m = reassigned_ref_mask(cache, b, def_nr);
       if m != 0 {
         lim = if len(args) < 60 { len(args) } else { 60 };
         for i in 0..lim {
@@ -3229,7 +3229,12 @@ pub fn callee_param_dead_on(cache: VWCache, b: ir::Bundle, callee: integer, k: i
   if k < opt_vr_fnvalue::CAPTURE && k < len(cdef.attributes) && j < len(cdef.attributes) && !place_holds_memo(cache, b, cdef.attributes[k]!.typedef[0] ?? ir::TyVoid, fld, cdef.attributes[j]!.typedef[0] ?? ir::TyVoid) {
     return true;
   }
-  if len(cdef.code) == 0 || (scope_fn::is_null(cdef.code[0]!)) {
+  // A callee placed from its header (@PLN249 B10) answers as its header carries it.
+  fact = own::placed_fact(b, callee, "dead_at");
+  if fact != null {
+    return fact!.split(' ').contains("{k},{fld}:{j}");
+  }
+  if len(cdef.code) == 0 || scope_fn::is_null(cdef.code[0]!) {
     return false;
   }
   mkey = "{callee}:{k}:{j}:{fld}";
@@ -3252,26 +3257,56 @@ pub fn callee_param_dead_on(cache: VWCache, b: ir::Bundle, callee: integer, k: i
   res
 }
 
-pub fn callee_param_dead(b: ir::Bundle, dmap: vector<opt_vr_disturb::DPlace>, callee: integer, k: integer, j: integer, fld: integer) -> boolean {
-  cdef = b.data.definitions[callee]!;
-  // A disturbance of a place that cannot hold the element `j` names ends no reference to it
-  // (`place_holds`), whatever the callee does with `j` after it: asked first, so a callee
-  // placed from its header and one walked here answer alike.
-  if k < opt_vr_fnvalue::CAPTURE && k < len(cdef.attributes) && j < len(cdef.attributes) && !place_holds(b, cdef.attributes[k]!.typedef[0] ?? ir::TyVoid, fld, cdef.attributes[j]!.typedef[0] ?? ir::TyVoid) {
-    return true;
+// `reshape_refusals::dead_at_facts`: loft function `d`'s `dead_at` answer for its header, "" for
+// none: each place it disturbs, or removes from (`removes`, its header answer), with each
+// parameter already dead there, as `slot,offset:param`.
+pub fn dead_at_fact(cache: VWCache, b: ir::Bundle, d: integer, removes: text) -> text {
+  if d >= len(cache.dend) {
+    return "";
   }
-  if len(cdef.code) == 0 || (scope_fn::is_null(cdef.code[0]!)) {
-    return false;
+  def = &b.data.definitions[d]!;
+  places: vector<integer> = [];
+  for ei in cache.dstart[d]!..cache.dend[d]! {
+    e = cache.dmap[ei]!;
+    places += [e.slot * 8589934592 + e.f];
   }
-  if k < opt_vr_fnvalue::CAPTURE {
-    return param_dead(b, cdef.code[0]!, cdef.variables, dmap, j, k, fld);
+  for x in removes.split(' ') {
+    slot = x as integer ?? continue;
+    places += [slot * 8589934592 + ANY];
   }
-  cv = opt_vr_fnvalue::capture_view(b, callee);
-  if cv == null {
-    return false;
+  places.sort();
+  dead: vector<text> = [];
+  for pl in places {
+    if pl#index > 0 && places[pl#index - 1]! == pl {
+      continue;
+    }
+    slot = pl / 8589934592;
+    fld = pl % 8589934592;
+    for a in def.attributes {
+      j = a#index;
+      tp = a.typedef[0] ?? ir::TyVoid;
+      if j == slot || !may_name_element(tp) {
+        continue;
+      }
+      // A parameter whose record the place holds no value of is never asked (`place_holds`).
+      if slot < opt_vr_fnvalue::CAPTURE && slot < len(def.attributes) && !place_holds_memo(cache, b, def.attributes[slot]!.typedef[0] ?? ir::TyVoid, fld, tp) {
+        continue;
+      }
+      if callee_param_dead_on(cache, b, d, slot, j, fld) {
+        dead += ["{slot},{fld}:{j}"];
+      }
+    }
   }
-  c = opt_vr_fnvalue::var_of_slot(cv!, k);
-  c >= 0 && param_dead(b, cv!.code, cv!.vars, dmap, j, c, fld)
+  dead.join(" ")
+}
+
+// `reshape_refusals::may_name_element`: can a parameter of type `ptype` name an element of a
+// container, whatever it is handed?
+fn may_name_element(ptype: ir::TypeT) -> boolean {
+  match scope_fn::base(ptype) {
+    TyRefVar { inner } => (scope_fn::base(inner) is TyText) || is_scalar_param_type(inner) || own::heap_def_nr(inner) != null,
+    _ => own::heap_def_nr(scope_fn::base(ptype)) != null
+  }
 }
 
 // `reshape_refusals::param_names_an_element` — can a parameter of type `ptype`, handed `arg`,
@@ -3412,7 +3447,7 @@ fn call_disturbs_below(w: VW, cache: VWCache, b: ir::Bundle, def_nr: integer, ar
   if def_nr >= 0 && def_nr < len(cache.dhas) && cache.dhas[def_nr]! {
     return true;
   }
-  m = reassigned_ref_mask(w, cache, b, def_nr);
+  m = reassigned_ref_mask(cache, b, def_nr);
   if m != 0 {
     lim = if len(args) < 60 { len(args) } else { 60 };
     for i in 0..lim {
@@ -3514,7 +3549,7 @@ fn callee_argument_uses(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node) ->
 // The `&` parameters (`< 60`) a body reassigns wholesale
 // (@PLN130 F8): a whole write through one builds a fresh store and frees the one the caller
 // held (@PLN87 P2.2), so the caller's views into it end.
-fn reassigned_ref_mask(w: VW, cache: VWCache, b: ir::Bundle, def_nr: integer) -> integer {
+fn reassigned_ref_mask(cache: VWCache, b: ir::Bundle, def_nr: integer) -> integer {
   if def_nr < 0 || def_nr >= len(b.data.definitions) {
     return 0;
   }
@@ -3524,6 +3559,17 @@ fn reassigned_ref_mask(w: VW, cache: VWCache, b: ir::Bundle, def_nr: integer) ->
   }
   if cache.rr_done[def_nr]! {
     return cache.rr_mask[def_nr]!;
+  }
+  // A callee placed from its header (@PLN249 B10) answers as its body did.
+  placed = own::placed_numbers(b, def_nr, "reassigns_ref");
+  if placed != null {
+    got = 0;
+    for p in placed! {
+      got = got | (1 << p);
+    }
+    cache.rr_done[def_nr] = true;
+    cache.rr_mask[def_nr] = got;
+    return got;
   }
   d = &b.data.definitions[def_nr]!;
   if !binds::is_loft_defined(d) || len(d.code) == 0 {
@@ -3547,6 +3593,13 @@ fn reassigned_ref_mask(w: VW, cache: VWCache, b: ir::Bundle, def_nr: integer) ->
   cache.rr_done[def_nr] = true;
   cache.rr_mask[def_nr] = mask;
   mask
+}
+
+// Loft function `d`'s `reassigns_ref` answer for its header, "" for none.
+pub fn reassigns_ref_fact(cache: VWCache, b: ir::Bundle, d: integer) -> text {
+  mask = reassigned_ref_mask(cache, b, d);
+  ps = [for i in 0..60 if (mask & (1 << i)) != 0 { "{i}" }];
+  ps.join(" ")
 }
 
 fn ref_sets_mask(b: ir::Bundle, d: &ir::Definition, n: ir::Node, cand: integer, mask: &integer) {
@@ -3585,8 +3638,10 @@ pub fn link_set_repoints(b: ir::Bundle, f: ir::Function, var: integer, value: ir
 }
 
 // A shaken view read or written by `stmt` is condemned; a
-// captured one at once.  The group-member element (loft#1664, `group_write_views`, not in the
-// image) is read as every vector its type names.
+// captured one at once.  The element a write to a linked group builds (loft#1664,
+// `group_write_views`, not in the image) is read as every vector its type names; any other local
+// is read as itself, so `cur` beside a capture of it (`match cur { C { args: a } => … }`) is no
+// read of `a`.
 fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
   any = false;
   for x in w.shaken {
@@ -3631,6 +3686,9 @@ fn note_uses(w: VW, b: ir::Bundle, stmt: ir::Node, before: vector<integer>) {
   }
   extra: vector<integer> = [];
   for x in used {
+    if !scope_fn::fn_label(w.f, x).starts_with("_elm_") {
+      continue;
+    }
     for d in scope_fn::deps(w.f, x) {
       if scope_fn::base(scope_fn::tp(w.f, d)) is TyVector {
         extra += [d];
@@ -3856,7 +3914,7 @@ fn record_target_at(w: VW, b: ir::Bundle, stmt: ir::Node) {
     open_const_view(w, var, idx);
   } else {
     w.view_key[var] = lit_key_sig(b, rhs);
-    ri_rhs = scope_view_places::root_elem_idx(b, rhs);
+    ri_rhs = opt_vr_disturb::root_element_index(b, rhs);
     if ri_rhs != null {
       w.idx_has[var] = true;
       w.idx_run[var] = ri_rhs!.run;
@@ -4380,7 +4438,7 @@ fn shake_written_inline_at(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node)
     NdCall { def_nr, args } => {
       nm = scope_args::def_name(b, def_nr);
       p = opt_vr_disturb::Place { v: -1, f: ANY, depth: 0 };
-      ri_w: scope_view_places::ElemIdx? = null;
+      ri_w: opt_vr_disturb::ElemIdx? = null;
       self_copy = false;
       // The bytes the write covers (`place_writes`): a field set one, a whole record its size.
       span = 1;
@@ -4391,7 +4449,7 @@ fn shake_written_inline_at(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node)
         raw = scope_view_places::int_arg(args, 2);
         if raw != null && raw! >= 0 && raw! <= 65535 && (raw! & 16384) == 0 {
           p = arg_place(b, args, 1);
-          ri_w = scope_view_places::root_elem_idx(b, args[1]!);
+          ri_w = opt_vr_disturb::root_element_index(b, args[1]!);
           span = scope_view_places::type_size(b, raw!);
           src_k = match scope_fn::unspan(args[0]!) { NdVar { n: sk } => sk, _ => -1 };
           if in_range(w, src_k) && w.temp_names[src_k]! >= 0 {
@@ -4400,7 +4458,7 @@ fn shake_written_inline_at(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node)
           if p.v >= 0 && in_range(w, src_k) && w.shaken[src_k]! < 0 {
             rc0 = resolve(w, p.v, p.f);
             ri0 = if rc0.has_outer_idx {
-              if rc0.outer_idx_has { scope_view_places::ElemIdx { run: rc0.outer_idx_run, idx: rc0.outer_idx_val } } else { null }
+              if rc0.outer_idx_has { opt_vr_disturb::ElemIdx { run: rc0.outer_idx_run, idx: rc0.outer_idx_val } } else { null }
             } else {
               ri_w
             };
@@ -4433,7 +4491,7 @@ fn shake_written_inline_at(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node)
         }
       } else if nm.starts_with("OpSet") || nm.starts_with("OpPush") || nm == "OpPreAllocVector" || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" || nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector" || nm == "OpMoveChildRec" || nm == "OpClearVector" || nm == "OpChildRecInPlace" || nm == "OpNewRecord" || nm == "OpHashRemove" {
         p = arg_place(b, args, 0);
-        ri_w = scope_view_places::root_elem_idx(b, args[0]!);
+        ri_w = opt_vr_disturb::root_element_index(b, args[0]!);
         if nm.starts_with("OpSet") && nm != "OpSetChildRec" && len(args) >= 2 && p.depth == 0 {
           off = scope_view_places::int_arg(args, 1);
           if off != null {
@@ -4451,7 +4509,7 @@ fn shake_written_inline_at(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node)
         }
       } else if nm == "OpRemove" && len(args) >= 2 {
         p = arg_place(b, args, 1);
-        ri_w = scope_view_places::root_elem_idx(b, args[1]!);
+        ri_w = opt_vr_disturb::root_element_index(b, args[1]!);
       }
       if p.v >= 0 && !self_copy {
         r = resolve(w, p.v, p.f);
@@ -4660,7 +4718,7 @@ fn end_written_place(w: VW, b: ir::Bundle, dst: ir::Node, span: integer, below: 
   }
   deeper = p.depth + below;
   at = opt_vr_disturb::Place { v: p.v, f: p.f, depth: if deeper > MAXD { MAXD } else { deeper } };
-  end_covered_captures(w, b, at, span, scope_view_places::root_elem_idx(b, dst), if below == 0 { inner_offset(w, b, dst) } else { 0 }, -1);
+  end_covered_captures(w, b, at, span, opt_vr_disturb::root_element_index(b, dst), if below == 0 { inner_offset(w, b, dst) } else { 0 }, -1);
 }
 
 // A text's write `n` names the record and the offset in it.
@@ -4670,7 +4728,7 @@ fn end_written_text(w: VW, b: ir::Bundle, n: ir::Node, args: vector<ir::Node>) {
     return;
   }
   at = opt_vr_disturb::Place { v: p.v, f: opt_vr_disturb::text_field(p.f, p.depth, args[1]!), depth: p.depth };
-  end_covered_captures(w, b, at, COLLECTION_SLOT, scope_view_places::root_elem_idx(b, args[0]!), inner_offset(w, b, n), -1);
+  end_covered_captures(w, b, at, COLLECTION_SLOT, opt_vr_disturb::root_element_index(b, args[0]!), inner_offset(w, b, n), -1);
 }
 
 // Where the place `n` names lies in the record its last element read answers, in bytes: the
@@ -4705,7 +4763,7 @@ fn inner_offset(w: VW, b: ir::Bundle, n: ir::Node) -> integer {
 // OF the places it covers, where a view that is no capture reads the new value (`@FR-B-Disturb`).
 // `inner` is `inner_offset` of the place.  A capture the write was made through (`p += V { … }`)
 // stays: such a write reaches the subject, and the capture answers it.
-fn end_covered_captures(w: VW, b: ir::Bundle, p: opt_vr_disturb::Place, span: integer, idx: scope_view_places::ElemIdx?, inner: integer, via: integer) {
+fn end_covered_captures(w: VW, b: ir::Bundle, p: opt_vr_disturb::Place, span: integer, idx: opt_vr_disturb::ElemIdx?, inner: integer, via: integer) {
   through = written_through(w, p.v);
   end_captures_at(w, b, p, span, idx, inner, via, through);
   r = resolve(w, p.v, p.f);
@@ -4733,7 +4791,7 @@ fn written_through(w: VW, v: integer) -> vector<integer> {
   out
 }
 
-fn end_captures_at(w: VW, b: ir::Bundle, p: opt_vr_disturb::Place, span: integer, idx: scope_view_places::ElemIdx?, inner: integer, via: integer, through: vector<integer>) {
+fn end_captures_at(w: VW, b: ir::Bundle, p: opt_vr_disturb::Place, span: integer, idx: opt_vr_disturb::ElemIdx?, inner: integer, via: integer, through: vector<integer>) {
   // One read into a collection the variable itself is, the place's field is the element's own
   // (`v[0].k`), which `inner` says; a collection in a record is told by that field.
   held = match scope_fn::base(scope_fn::tp(w.f, p.v)) { TyRefVar { inner } => scope_fn::base(inner), _ => scope_fn::base(scope_fn::tp(w.f, p.v)) };
@@ -4815,15 +4873,17 @@ pub fn rewrite_capture_keeps(b: ir::Bundle, std_end: integer) {
     walker.line = b.data.definitions[d_nr]!.position.line;
     walker.keeps = scope_capture_keep::new_keeps(scope_fn::count(f));
     walk_root_id(walker, cache, b, code, idt);
+    plan = scope_capture_keep::write_through_places(b, d_nr, idt, walker.keeps);
     if len(walker.keeps.past) > 0 {
-      b.data.definitions[d_nr].code = [scope_capture_keep::drop_write_backs(code, idt, walker.keeps.past)];
+      placed = b.data.definitions[d_nr]!.code[0]!;
+      b.data.definitions[d_nr].code = [scope_capture_keep::drop_write_backs(placed, idt, walker.keeps.past)];
     }
     if len(walker.keeps.grouped) > 0 {
       appended = b.data.definitions[d_nr]!.code[0]!;
       b.data.definitions[d_nr].code = [scope_capture_keep::respell_appends(b, f, appended, idt, walker.keeps.grouped)];
     }
-    if len(walker.keeps.confirmed) > 0 {
-      scope_capture_keep::write_keeps(b, d_nr, idt, walker.keeps.confirmed);
+    if len(walker.keeps.confirmed) > 0 || len(plan.stmts) > 0 {
+      scope_capture_keep::write_keeps(b, d_nr, idt, walker.keeps.confirmed, plan);
     }
   }
 }

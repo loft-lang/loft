@@ -119,6 +119,13 @@ pub(crate) fn gives(data: &Data, g: u32, asked: &mut HashSet<u32>) -> Gives {
     for a in answers(data, g) {
         value_gives(data, &d.variables, d.code(), a, asked, &mut seen, &mut out);
     }
+    // The places of the arguments: a twin that dropped a parameter keeps the variables' numbers.
+    for p in &mut out.params {
+        let name = d.variables.name(*p);
+        if let Some(at) = d.attributes().iter().position(|a| a.name == name) {
+            *p = u16::try_from(at).unwrap_or(*p);
+        }
+    }
     out
 }
 
@@ -150,6 +157,32 @@ pub(crate) fn answered_records(data: &Data, g: u32) -> Vec<u32> {
     out.sort_unstable();
     out.dedup();
     out
+}
+
+/// The calls whose answer an exit of function `g` answers, itself or by a local's name.
+pub(crate) fn answering_calls(data: &Data, g: u32) -> Vec<(u32, &[Value])> {
+    let d = data.def(g);
+    let mut names = HashSet::default();
+    let mut todo = answers(data, g);
+    let mut out = Vec::new();
+    while let Some(n) = todo.pop() {
+        match n.unspan() {
+            Value::Var(v) if !d.variables.is_argument(*v) && names.insert(*v) => {
+                for x in given_to(d.code(), *v) {
+                    arms(x, &mut todo);
+                }
+            }
+            Value::Call(f, args) => out.push((*f, args.as_slice())),
+            // Every other value is no call: a closure built here, a name of the caller's, null.
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Is `v` given a value anywhere in function `g`?
+pub(crate) fn is_given(data: &Data, g: u32, v: u16) -> bool {
+    !given_to(data.def(g).code(), v).is_empty()
 }
 
 /// The function a call of the local `v` reaches, where every value given to `v` in `d` is that one.
@@ -554,6 +587,7 @@ fn factory_of(
     cx: &Caller,
     v: u16,
     in_reach: &dyn Fn(&Data, u32) -> bool,
+    asked: &mut Vec<u16>,
 ) -> Option<u32> {
     if v >= cx.vars.count() || cx.vars.is_argument(v) || !is_fn(cx.vars.tp(v)) {
         return None;
@@ -568,13 +602,21 @@ fn factory_of(
     }
     let mut g = None;
     for x in given_to(cx.body, v) {
-        let Value::Call(d, _) = x else {
-            return None;
+        let d = match x {
+            Value::Call(d, _) => *d,
+            // `g = f`: the closure is the one `f` holds.
+            Value::Var(f) if !asked.contains(f) => {
+                asked.push(v);
+                let of = factory_of(data, cx, *f, in_reach, asked);
+                asked.pop();
+                of?
+            }
+            _ => return None,
         };
-        if g.is_some_and(|had| had != *d) || !in_reach(data, *d) {
+        if g.is_some_and(|had| had != d) || !in_reach(data, d) {
             return None;
         }
-        g = Some(*d);
+        g = Some(d);
     }
     g
 }
@@ -594,7 +636,7 @@ fn copied(
             let inner = copied(data, cx, &s.1, like, in_reach, made);
             Value::Span(Box::new((s.0, inner)))
         }
-        Value::Var(v) => factory_of(data, cx, *v, in_reach)
+        Value::Var(v) => factory_of(data, cx, *v, in_reach, &mut vec![*v])
             .and_then(|g| copier(data, g, like, made))
             .map_or_else(|| n.clone(), |c| Value::Call(c, vec![n.clone()])),
         Value::If(cond, t, e) => Value::If(

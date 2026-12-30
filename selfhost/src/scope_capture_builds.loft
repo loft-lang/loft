@@ -355,7 +355,7 @@ pub fn captured_local(b: ir::Bundle, f: ir::Function, builds: CaptureBuilds, rec
       }
       // A `skip_free` local is a copy made for the slot, named as what it copies, unless a witness
       // releases its stores by identity: then it is the program's own.
-      if scope_fn::is_skip_free(f, c) && scope_fn::owner_witness(f, c) < 0 {
+      if scope_fn::is_skip_free(f, c) && scope_fn::owner_witness(f, c) < 0 && scope_fn::holds_record_of(f, c) == "" {
         if copied < 0 {
           copied = c;
         }
@@ -416,9 +416,9 @@ fn took_a_namesake(f: ir::Function, builds: CaptureBuilds, w: integer, c: intege
 }
 
 // Is `nm`, a capture's, the name of local `c`: its own, or the one the program wrote where no other
-// local has that name (`@FR-B-Scope`, loft#3017)?
+// local has that name (`@FR-B-Scope`, loft#3017), or that of the link whose record it holds?
 pub fn goes_by(f: ir::Function, c: integer, nm: text) -> boolean {
-  if scope_fn::name(f, c) == nm {
+  if scope_fn::name(f, c) == nm || (nm != "" && scope_fn::holds_record_of(f, c) == nm) {
     return true;
   }
   if scope_fn::written_name(f, c) != nm {

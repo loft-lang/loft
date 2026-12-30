@@ -414,12 +414,12 @@ pub fn key_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, kr: KeyRange) -
   // `@FR-N-Guard` — the body runs again after its end: what it writes is not proven at its
   // start, the range's own facts included.
   loop_writes = el_ex_proof::loop_writes_begin(e, vars, h.body);
-  b = el_ex_assign::parse_block(e, vars, h.body, "for", ir::TyVoid);
+  b = el_ex_for::loop_body(e, vars, h.filter, fc, h.body, ir::TyVoid);
   el_ex_proof::loop_writes_end(e, loop_writes);
   step_v = if e.first_pass {
     -1
   } else {
-    el_ex_walk::split_loop_item_view(e, vars, lv, kr.elem, kr.ct, false, el_ex_walk::block_after_pos(e, h.body), el_ex_walk::body_and_filter(b.code, fc))
+    el_ex_walk::split_loop_item_view(e, vars, lv, kr.elem, el_ex_walk::range_type(kr.elem), false, el_ex_walk::block_after_pos(e, h.body), el_ex_walk::body_and_filter(b.code, fc))
   };
   el_walk_replace::finish(e, vars, walk_active, el_walk_replace::direct(kr.iter, kr.coll, el_types::without_deps(el_types::peel_link(kr.ct)), lv, step_v));
   cnt = el_vars::pop_loop(vars);

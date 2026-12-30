@@ -10,27 +10,16 @@
 use ir;
 use el;
 use el_ir;
-
-fn clean_ident(s: text) -> text {
-  out = "";
-  for c in s {
-    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
-      out += "{c}";
-    } else {
-      out += "_";
-    }
-  }
-  out
-}
+use opt_names;
 
 pub fn fill_name(b: ir::Bundle, d_nr: integer, a_nr: integer) -> text {
   d = &b.data.definitions[d_nr]!;
-  owner = if d.def_type == el::DT_ENUM_VALUE { "{clean_ident(b.data.definitions[d.parent]!.name)}_" } else { "" };
-  "__fill_{owner}{clean_ident(d.name)}__{clean_ident(d.attributes[a_nr]!.name)}"
+  owner = if d.def_type == el::DT_ENUM_VALUE { "{opt_names::clean_ident(b.data.definitions[d.parent]!.name)}_" } else { "" };
+  "__fill_{owner}{opt_names::clean_ident(d.name)}__{opt_names::clean_ident(d.attributes[a_nr]!.name)}"
 }
 
 pub fn routine_name(d: const ir::Definition) -> text {
-  "__upgrade_{clean_ident(d.name)}"
+  "__upgrade_{opt_names::clean_ident(d.name)}"
 }
 
 // @PLN196, `STORE_LOADS`: the loaders the drain follows, by name in every source (`swap_world` is the

@@ -158,8 +158,8 @@ fn allow_listing_a_host_library_is_still_admitted() {
 }
 
 /// #631 shape 1 — the laundering itself.  With the module's own file designated,
-/// the escaping mutation is caught wherever it is written: moving `out.v += [i]`
-/// into a one-line helper must NOT change the verdict.
+/// a write to a record a function was given is caught wherever it is written: moving
+/// `out.v += [i]` into a one-line helper must NOT open it.
 #[test]
 fn a_same_library_helper_cannot_launder_an_escaping_raw_write() {
     let cfg = |file: &str, _lib: &str| {
@@ -169,8 +169,18 @@ fn a_same_library_helper_cannot_launder_an_escaping_raw_write() {
     let inline = parse_admit_file(
         cfg,
         "struct S { v: vector<integer> }\n\
+         fn build(out: S, n: integer) -> S { \
+         for i in 0..n { out.v += [i]; } return out }\n",
+    );
+    let own = parse_admit_file(
+        cfg,
+        "struct S { v: vector<integer> }\n\
          fn build(n: integer) -> S { out = S { v: [] }; \
          for i in 0..n { out.v += [i]; } return out }\n",
+    );
+    assert!(
+        own.sandbox_raw_writes().is_empty(),
+        "a record the function made is its own, also where it answers it"
     );
     assert!(
         !inline.sandbox_raw_writes().is_empty(),

@@ -1,0 +1,95 @@
+// Which `LOFT_*` variables a stored unit is named by (`cache::env_signature` for a unit,
+// `@FR-Art-Key`, `@FR-Art-Inert`).  Part of the startup cache (`@I86`).
+
+// The variables that change no generated unit (`cache::INERT_ENV`, both of its keys).  An allow-list:
+// a switch it does not name counts, so a new one never lets a unit serve another setting.
+const INERT_ENV = [
+  "LOFT_NATIVE_BACKEND",
+  "LOFT_PER_FILE",
+  "LOFT_TIMING",
+  "LOFT_TIMING_LEDGER",
+  "LOFT_TIMING_TEST",
+  "LOFT_TIMEOUT",
+  "LOFT_TIMEOUT_GRACE",
+  "LOFT_MEMORY_LIMIT",
+  "LOFT_PROGRAM_CACHE",
+  "LOFT_STDLIB_CACHE",
+  "LOFT_STDLIB_UNIT_DIR",
+  "LOFT_NATIVE_CACHE_DIR",
+  "LOFT_CACHE_MAX_MB",
+  "LOFT_CACHE_TTL_HOURS",
+  "LOFT_ERRORS",
+  "LOFT_TMPDIR",
+  "LOFT_TMPFS_MIN_FREE_MB",
+  "LOFT_SOURCE_DIR",
+  "LOFT_BUILD_ID",
+  "LOFT_BUILD_RUSTC",
+  "LOFT_BUILD_REMAPPED",
+  "LOFT_BUILD_RUSTFLAGS",
+  "LOFT_BUILD_STAMP",
+  "LOFT_BUILD_TARGET",
+  "LOFT_FFI_FINGERPRINT",
+  "LOFT_TRACE_WARM",
+  "LOFT_NO_BUNDLE_IDENTITY",
+  "LOFT_HOME",
+  "LOFT_LIB",
+  "LOFT_LIB_PATH",
+  "LOFT_COMPONENTS",
+  "LOFT_SUITE_DIR",
+  "LOFT_REGISTRY_URL",
+  "LOFT_REGISTRY_SEED",
+  "LOFT_OFFLINE",
+  "LOFT_LOG",
+  "LOFT_LOG_CONF",
+  "LOFT_TRACE_NATIVE_GATE",
+  "LOFT_CC",
+  "LOFT_REQUIRE_NATIVE",
+  "LOFT_NO_NATIVE_LIBS",
+  "LOFT_NATIVE_NO_CACHE",
+  "LOFT_KEEP_NATIVE_C",
+  "LOFT_NO_CACHE",
+  "LOFT_VERSION",
+  "LOFT_FAKE_NOW_MS",
+  "LOFT_FAKE_TICKS_US",
+  "LOFT_FAULT_LOG",
+  "LOFT_FORCE_PROBE_RELOCATE_FAIL",
+  "LOFT_STORE_GUARD",
+  "LOFT_DEBUG_TOKEN",
+  "LOFT_DEBUG_CONTROL",
+  "LOFT_C_UNITS_JOBS",
+  "LOFT_BUILD_TIMES",
+  "LOFT_TRACE_PER_FILE",
+  "LOFT_TRACE_HEADERS",
+  "LOFT_TRACE_SCOPE_SLOW",
+  "LOFT_LIL_BUILD_JOBS",
+  "LOFT_LIL_CGEN",
+  "LOFT_LIL_ELAB",
+  "LOFT_LIL_KEEP_STAGES",
+  "LOFT_LIL_MIDDLE",
+  "LOFT_LIL_RUNNER",
+  "LOFT_LIL_STAGES",
+  "LOFT_LIL_STAGE_TOOL_BUILD",
+  "LOFT_LIL_STD_STORE",
+  "LOFT_LIL_TOOLS",
+  "LOFT_LIL_VM",
+  "LOFT_HOST_BIN",
+  "LOFT_TOOL_CACHE",
+  "LOFT_TOOL_CACHE_MB",
+  "LOFT_NO_TOOL_CACHE",
+  "LOFT_NO_VERDICT_CACHE",
+];
+
+// Every `LOFT_*` variable set that counts for a unit, with its value, sorted by name.
+pub fn unit_signature() -> text {
+  vars: sorted<EnvVariable[name]> = [];
+  for v in env_variables() {
+    if v.name.starts_with("LOFT_") && !INERT_ENV.contains(v.name) {
+      vars += [v];
+    }
+  }
+  sig = "";
+  for v in vars {
+    sig += "{v.name}={v.value};";
+  }
+  sig
+}

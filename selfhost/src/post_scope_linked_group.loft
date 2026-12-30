@@ -50,44 +50,44 @@ fn collection_element(t: ir::TypeT) -> integer {
   }
 }
 
-fn scan_block(w: Blocks, e: el::El, f: ir::Function, n: ir::Node) {
+fn scan_block(b: ir::Bundle, w: Blocks, e: el::El, f: ir::Function, n: ir::Node) {
   here: vector<Append> = [];
   saved = w.cur;
   saved_has = w.has_cur;
-  collect(e.b, w, n, true, here);
+  collect(b, w, n, true, here);
   report(w, e, f, here);
   w.cur = saved;
   w.has_cur = saved_has;
-  scan_nested(w, e, f, n, true);
+  scan_nested(b, w, e, f, n, true);
 }
 
-fn scan_nested(w: Blocks, e: el::El, f: ir::Function, n: ir::Node, top: boolean) {
+fn scan_nested(b: ir::Bundle, w: Blocks, e: el::El, f: ir::Function, n: ir::Node, top: boolean) {
   match n {
     NdSpan { inner } => {
-      scan_nested(w, e, f, inner, top);
+      scan_nested(b, w, e, f, inner, top);
       return;
     },
     _ => {}
   }
   if !top && n is NdBlock {
-    scan_block(w, e, f, n);
+    scan_block(b, w, e, f, n);
     return;
   }
   match n {
-    NdCall { args: kids } => for kid in kids { scan_nested(w, e, f, kid, false); },
-    NdCallRef { args: kids } => for kid in kids { scan_nested(w, e, f, kid, false); },
-    NdBlock { block: blk } => for kid in blk[0]!.operators { scan_nested(w, e, f, kid, false); },
-    NdLoop { block: blk } => for kid in blk[0]!.operators { scan_nested(w, e, f, kid, false); },
-    NdInsert { items: kids } => for kid in kids { scan_nested(w, e, f, kid, false); },
-    NdTuple { items: kids } => for kid in kids { scan_nested(w, e, f, kid, false); },
-    NdParallel { arms: kids } => for kid in kids { scan_nested(w, e, f, kid, false); },
-    NdSet { inner: sub } => { scan_nested(w, e, f, sub, false); },
-    NdReturn { inner: sub } => { scan_nested(w, e, f, sub, false); },
-    NdDrop { inner: sub } => { scan_nested(w, e, f, sub, false); },
-    NdYield { inner: sub } => { scan_nested(w, e, f, sub, false); },
-    NdTuplePut { inner: sub } => { scan_nested(w, e, f, sub, false); },
-    NdIf { cond: when, t: yes, f: no } => { scan_nested(w, e, f, when, false); scan_nested(w, e, f, yes, false); scan_nested(w, e, f, no, false); },
-    NdIter { create: made, next: walked, init: start } => { scan_nested(w, e, f, made, false); scan_nested(w, e, f, walked, false); scan_nested(w, e, f, start, false); },
+    NdCall { args: kids } => for kid in kids { scan_nested(b, w, e, f, kid, false); },
+    NdCallRef { args: kids } => for kid in kids { scan_nested(b, w, e, f, kid, false); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { scan_nested(b, w, e, f, kid, false); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { scan_nested(b, w, e, f, kid, false); },
+    NdInsert { items: kids } => for kid in kids { scan_nested(b, w, e, f, kid, false); },
+    NdTuple { items: kids } => for kid in kids { scan_nested(b, w, e, f, kid, false); },
+    NdParallel { arms: kids } => for kid in kids { scan_nested(b, w, e, f, kid, false); },
+    NdSet { inner: sub } => { scan_nested(b, w, e, f, sub, false); },
+    NdReturn { inner: sub } => { scan_nested(b, w, e, f, sub, false); },
+    NdDrop { inner: sub } => { scan_nested(b, w, e, f, sub, false); },
+    NdYield { inner: sub } => { scan_nested(b, w, e, f, sub, false); },
+    NdTuplePut { inner: sub } => { scan_nested(b, w, e, f, sub, false); },
+    NdIf { cond: when, t: yes, f: no } => { scan_nested(b, w, e, f, when, false); scan_nested(b, w, e, f, yes, false); scan_nested(b, w, e, f, no, false); },
+    NdIter { create: made, next: walked, init: start } => { scan_nested(b, w, e, f, made, false); scan_nested(b, w, e, f, walked, false); scan_nested(b, w, e, f, start, false); },
     _ => {}
   }
 }
@@ -201,6 +201,6 @@ pub fn warn_linked_group_append(e: el::El, b: ir::Bundle, std_end: integer) {
       continue;
     }
     w = Blocks { file: if def.position.file == "" { e.file } else { def.position.file }, cur: def.position, has_cur: false };
-    scan_block(w, e, def.variables, body);
+    scan_block(b, w, e, def.variables, body);
   }
 }

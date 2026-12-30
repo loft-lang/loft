@@ -22,6 +22,7 @@ use el_ex_instance;
 use el_expressions;
 use el_ex_substitute;
 use el_walk;
+use el_ex_tail_view;
 
 // `admit`'s first declines, read off the body before `finish_body` adds the backing's `= null`:
 // the local declared once as a vector (`trio_sites`, the backing's mint, the bind, the length
@@ -286,6 +287,11 @@ pub fn forwards_foreign_store(e: el::El, d: integer, depth: integer) -> boolean 
   if !starts_with(def.name, "n_") && !starts_with(def.name, "t_") {
     return false;
   }
+  // A callee placed from its header (@PLN249 B10) answers what its body answered.
+  fact = own::placed_fact(e.b, d, "forwards_foreign");
+  if fact != null {
+    return fact! != own::ABSENT;
+  }
   code = def.code[0] ?? ir::NdNull;
   // (A function whose body this walk has not read yet has one: it takes the buffer it is handed.)
   if code is NdNull {
@@ -441,7 +447,7 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   match_deps: vector<integer> = [];
   if e.first_pass {
     match tail {
-      NdBlock { block: mb } => if mb[0].name == "scalar_match" && len(mb[0].operators) > 0 && el_ir::unspan(mb[0].operators[-1]!) is NdIf { tail = el_ir::unspan(mb[0].operators[-1]!); was_match = true; match_deps = el_types::deps(mb[0].result[0] ?? ir::TyVoid); },
+      NdBlock { block: mb } => if (mb[0].name == "scalar_match" || mb[0].name == "match") && len(mb[0].operators) > 0 && el_ir::unspan(mb[0].operators[-1]!) is NdIf { tail = el_ir::unspan(mb[0].operators[-1]!); was_match = true; match_deps = el_types::deps(mb[0].result[0] ?? ir::TyVoid); },
       _ => {}
     }
     // A match over a struct enum answers `null` on the first pass: its arms, kept by the match,
@@ -466,6 +472,11 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   vars.match_tail = was_match;
   v = if tail is NdIf { el_expressions::arms_rename_candidate(e, vars, code, tail) } else { el_expressions::rename_candidate(e, vars, code, tail) };
   vars.match_tail = false;
+  // (A call that answers a local handed to it names that local, not its own buffer.)
+  lent = if tail is NdCall { el_ex_tail_view::call_lent_local(e, vars, tail, vars.tail_tp[0] ?? ir::TyVoid) } else { -1 };
+  if lent >= 0 && v >= 0 {
+    v = el_expressions::rename_candidate(e, vars, code, ir::NdVar { n: lent });
+  }
   // (A match whose arms all stand aside — a call of this function itself, `null`, a fresh
   // literal — names the self-call's buffer: Rust's `ls` is `["__ref_1"]` there, and only a local
   // answered by another arm takes the buffer from it.)
@@ -556,8 +567,9 @@ pub fn rename_ret_buffer(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: int
   // (`ref_return`'s `ls` is the tail's own type deps: where every one is a parameter the caller
   // sees, the classifier answers `MergeAttr` before any placement rung, and no arm's store is
   // renamed onto the buffer — a call arm's answer is bound by the scope pass, copied where it
-  // is a store of this frame (`@FR-F-Ret`).)
-  if tail is NdIf && el_expressions::visible_params_only(e, vars, el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) {
+  // is a store of this frame (`@FR-F-Ret`).  A call tail answering one of them keeps its own work
+  // ref beside the buffer in the same way.)
+  if (tail is NdIf || tail is NdCall) && el_expressions::visible_params_only(e, vars, el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) {
     v = -1;
   }
   if v >= 0 {

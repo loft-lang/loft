@@ -1,0 +1,96 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F12 — Expression elaboration, part: which capture a slot of a lambda's closure record holds, and
+// the type of the record read from it (`@FR-L-CapRef`, `@FR-L-CapHeap`).  A walk over a place asks
+// here when it meets the read of a slot, at whatever depth that read stands.
+
+use el_ex_base::*;
+use ir;
+use el;
+use el_ir;
+
+// `Parser::own_slot`: the slot name of lambda `lambda`'s capture spelled `name`.  An instance of a
+// template's lambda captures what the template's does.
+pub fn own_slot(e: el::El, lambda: integer, name: text) -> text {
+  at = lambda;
+  // (A definition is made after the one it is an instance of.)
+  #decreases at + 1
+  while at >= 0 && at < len(e.b.data.definitions) {
+    for co in e.captured_own {
+      if co.lambda == at && co.name == name {
+        return co.own;
+      }
+    }
+    at = el::def(e, at).instance_of;
+  }
+  name
+}
+
+// The attribute name of closure record `rd` that holds lambda `lambda`'s capture `spelled`: the
+// variable's own name (`<name>__<lambda>` when aliased in the union closure record every lambda
+// written into one fn field shares, loft#1874).
+pub fn capture_slot(e: el::El, lambda: integer, rd: integer, spelled: text) -> text {
+  // (The slots of a union record are named after the lambda, and the frame, the program wrote.)
+  written = el::written_lambda(e, lambda);
+  name = own_slot(e, written, spelled);
+  if written >= 0 && rd >= 0 && attr_nr(el::def(e, rd), "{name}__{written}") >= 0 {
+    return "{name}__{written}";
+  }
+  // `@FR-L-CapOwn` (loft#2886): a frame's own slot of a union record, `f<frame>__<name>`.
+  fr = if written >= 0 { el::lambda_frame(e, written) } else { -1 };
+  if fr >= 0 && rd >= 0 && attr_nr(el::def(e, rd), "f{fr}__{name}") >= 0 {
+    return "f{fr}__{name}";
+  }
+  name
+}
+
+// The capture whose slot of this lambda's closure record `place` reads.
+pub fn slot_capture(e: el::El, place: ir::Node) -> el::Capture? {
+  if e.closure_var < 0 || e.closure_rec < 0 {
+    return null;
+  }
+  off = match el_ir::unspan(place) {
+    NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetDbRef" && len(args) == 2 && el_ir::unspan(args[0]!) == ir::NdVar { n: e.closure_var } {
+      match el_ir::unspan(args[1]!) { NdInt { n } => n, _ => -1 }
+    } else {
+      -1
+    },
+    _ => -1
+  };
+  if off < 0 {
+    return null;
+  }
+  for c in e.captures {
+    slot = capture_slot(e, e.context, e.closure_rec, c.name);
+    if attr_nr(el::def(e, e.closure_rec), slot) >= 0 && field_position(e, e.closure_rec, slot) == off {
+      return c;
+    }
+  }
+  null
+}
+
+// The type of the record held for the captured link `c`.
+pub fn link_record(e: el::El, c: el::Capture) -> ir::TypeT {
+  if el::def(e, c.link.def).def_type == el::DT_ENUM {
+    ir::TyEnum { n: c.link.def, is_ref: true, dep: [e.closure_var] }
+  } else {
+    ir::TyReference { n: c.link.def, dep: [e.closure_var] }
+  }
+}
+
+// `Parser::captured_record_type`: the type of what a lambda reads by `place` from a slot of its
+// closure record: the record held for a captured link, else the type the slot is declared with.
+// Null where `place` reads no slot.
+pub fn slot_type(e: el::El, place: ir::Node) -> ir::TypeT? {
+  c = slot_capture(e, place);
+  if c == null {
+    return null;
+  }
+  if c!.link.held >= 0 {
+    return link_record(e, c!);
+  }
+  rec = el::def(e, e.closure_rec);
+  at = attr_nr(rec, capture_slot(e, e.context, e.closure_rec, c!.name));
+  if at < 0 { null } else { rec.attributes[at]!.typedef[0] }
+}

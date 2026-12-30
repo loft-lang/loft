@@ -67,6 +67,9 @@ def _find_tools():
     w32 = env.get("LOFT_WIDTH") == "32"
     if not std or not os.path.isfile(std):
         std_name = "std-w32.store" if w32 else "std.store"
+        std_tag = os.path.basename(os.path.dirname(runner)) if runner else ""
+        if std_tag:
+            std_name = f"{std_tag}-{std_name}"
         std = os.path.join(ROOT, "target", "selfhost-tools", std_name)
         os.makedirs(os.path.dirname(std), exist_ok=True)
         if not os.path.isfile(std):
@@ -713,6 +716,39 @@ def main(argv=None):
 
     # Standard error is the program's: a harness that reads it must not find the tools' lines.
     scratch.QUIET = not sys.stderr.isatty()
+    if raw_args and raw_args[0] == "--lib-worker":
+        std_idx = raw_args.index("--default") if "--default" in raw_args else -1
+        stdlib_arg = raw_args[std_idx + 1] if 0 <= std_idx < len(raw_args) - 1 else ""
+        w_arg = raw_args[1] if len(raw_args) > 1 else ""
+        p_arg = raw_args[2] if len(raw_args) > 2 else ""
+        if not w_arg or not p_arg or not stdlib_arg or w_arg == "--default" or p_arg == "--default":
+            print("loft: --lib-worker is internal; usage: --lib-worker <wire> <pkg_dir> --default <stdlib_dir>", file=sys.stderr)
+            return 2
+        _, runner, _, std, env = _find_tools()
+        env = dict(env, PWD=os.getcwd())
+        env.setdefault("LOFT_WORKER_EXE", os.path.abspath(__file__))
+        return subprocess.run([runner, "--lib-worker", std, w_arg, p_arg], env=env).returncode
+    if raw_args and raw_args[0] == "--lib-server":
+        a_arg = raw_args[1] if len(raw_args) > 1 else ""
+        p_arg = raw_args[2] if len(raw_args) > 2 else ""
+        if not a_arg or not p_arg or a_arg == "--default" or p_arg == "--default":
+            print(
+                "loft: usage: --lib-server <host:port> <pkg_dir> [--default <stdlib_dir>]\n\n"
+                "Serves ONE library's `pub fn` surface to consumers that declare\n"
+                "`placement = \"remote\"`.  Point them at it with\n"
+                "LOFT_REMOTE_<NAME>=<host:port>.\n\n"
+                "The address is yours to choose and there is no default.  This is\n"
+                "not an authenticated or encrypted channel and it is not a sandbox:\n"
+                "it runs the library's functions for whoever connects, so bind it\n"
+                "where only what should reach it can — 127.0.0.1 for a local test,\n"
+                "a private network or a tunnel otherwise.",
+                file=sys.stderr,
+            )
+            return 2
+        _, runner, _, std, env = _find_tools()
+        env = dict(env, PWD=os.getcwd())
+        env.setdefault("LOFT_WORKER_EXE", os.path.abspath(__file__))
+        return subprocess.run([runner, "--lib-server", std, a_arg, p_arg], env=env).returncode
     args, _ = _strip_global_flags(raw_args)
     # Check CLI path arguments before building tools (`@PLN254` R18): stop at target program's user args.
     pre_paths = []
@@ -745,6 +781,7 @@ def main(argv=None):
             os.environ["LOFT_WIDTH"] = args[idx_w + 1]
     _, runner, cgen, std, env = _find_tools()
     env = dict(env, PWD=os.getcwd())
+    env.setdefault("LOFT_WORKER_EXE", os.path.abspath(__file__))
     timeout = int(os.environ.get("LOFT_TIMEOUT") or "300")
 
     if "--emit-image" in args or "--emit-run-image" in args or "--check" in args:
@@ -1107,9 +1144,16 @@ def main(argv=None):
     if not _check_no_backslash_paths([prog, cli_project, *cli_libs]):
         return 2
     lflags = [a for lb in cli_libs for a in ("--lib", lb)] + (["--project", cli_project] if cli_project else [])
+    require_native = env.get("LOFT_REQUIRE_NATIVE", "").lower() in ("1", "true")
     if not native_prog:
         p = subprocess.run([runner, "--pure", *lflags, std, prog, *prog_args], env=env, timeout=timeout)
         return p.returncode
+    if env.get("LOFT_FORCE_NATIVE_BUILD_FAIL") is not None:
+        if require_native:
+            print("loft: LOFT_REQUIRE_NATIVE is set, but native execution was unavailable (LOFT_FORCE_NATIVE_BUILD_FAIL); refusing to fall back to the interpreter.  Fix what that names, or unset LOFT_REQUIRE_NATIVE to allow interpreter fallback.", file=sys.stderr)
+            return 2
+        print("loft: native compilation failed (LOFT_FORCE_NATIVE_BUILD_FAIL)", file=sys.stderr)
+        return 1
     run_env = dict(env)
     if ship_build:
         run_env["LOFT_SHIP"] = "1"
@@ -1117,6 +1161,8 @@ def main(argv=None):
     elif not lean:
         lflags.append("--open-world")
         run_env["LOFT_INLINE_OPEN_LAMBDAS"] = "1"
+    if env.get("LOFT_REQUIRE_PLACEMENT") in ("1", "true"):
+        lflags.append("--require-placement-native")
     tmp = scratch.run_dir("loft-lil-native-prog-")
     try:
         st_path = os.path.join(tmp, "prog.store")
@@ -1130,6 +1176,9 @@ def main(argv=None):
             return p_c.returncode or 3
         rc_cc, bin_path, err_cc, _ = scratch.compile_emitted_c(ROOT, c_path, lil_check.RUNTIME_DIR, run_env, timeout)
         if rc_cc != 0 or not bin_path:
+            if require_native:
+                print(f"loft: LOFT_REQUIRE_NATIVE is set, but native execution was unavailable ({(err_cc or 'no C compiler').strip()}); refusing to fall back to the interpreter.  Fix what that names, or unset LOFT_REQUIRE_NATIVE to allow interpreter fallback.", file=sys.stderr)
+                return 2
             sys.stderr.write(err_cc)
             return rc_cc or 1
         p_x = subprocess.run([bin_path, *prog_args], env=env, timeout=timeout)

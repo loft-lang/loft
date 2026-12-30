@@ -715,7 +715,8 @@ impl Parser {
                             matches!(self.vars.tp(*bv).peel_optional().0, Type::Reference(_, _))
                         }
                         // loft#2585 — an ELEMENT of an argument (`{ h[0] }`, read as
-                        // `OpGetField(OpGetVector(h, …), 0, <vector>)`): `(F-Ret)` makes the
+                        // `OpGetField(OpGetVector(h, …), 0, <vector>)`), or a field further
+                        // down one (`{ o.inner.items }`): `(F-Ret)` makes the
                         // answer the caller's own, and the caller adopts the one-buffer result
                         // it is published as, so a write through it wrote the argument.  The
                         // store-reuse hazard #426 met on this path was the premature free
@@ -732,29 +733,23 @@ impl Parser {
         }
     }
 
-    /// Is `v` a vector ELEMENT read (`OpGetVector`) on a projection chain whose root is an
-    /// argument of this function?
+    /// Is `v` a projection chain — fields and vector elements, at any depth — whose root is an
+    /// argument of this function?  A discharge on the way (`o?.items`, `o!.items`,
+    /// `(o ?? d).items`) reads from whichever arm it takes, so one arm rooted there is enough:
+    /// the other is a record this frame builds and frees.
     fn projection_rooted_at_argument(&self, v: &Value) -> bool {
-        let mut v = v;
-        let mut through_element = false;
-        loop {
-            match v.unspan() {
-                Value::Var(bv) => return through_element && self.vars.is_argument(*bv),
-                Value::Call(d, args) => {
-                    let name = self.data.def(*d).name();
-                    if name == "OpGetVector" {
-                        through_element = true;
-                    } else if name != "OpGetField" {
-                        return false;
-                    }
-                    let Some(first) = args.first() else {
-                        return false;
-                    };
-                    v = first;
-                }
-                _ => return false,
+        self.an_arm_answers(v, &[], &|e| match e.unspan() {
+            Value::Var(bv) => self.vars.is_argument(*bv),
+            Value::Call(d, args) => {
+                matches!(
+                    self.data.def(*d).name(),
+                    "OpGetVector" | "OpGetVectorNullable" | "OpGetField"
+                ) && args
+                    .first()
+                    .is_some_and(|a| self.projection_rooted_at_argument(a))
             }
-        }
+            _ => false,
+        })
     }
 
     /// Row-104 funnel: does the body tail return a WHOLE vector PARAMETER

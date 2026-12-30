@@ -72,6 +72,10 @@ scripts/integration.py check             # the short check of what you changed, 
 scripts/lil_tools_fetch.py loft          # only target/release/loft, ready from GitHub: no Rust build
 ```
 
+**Before you build loft or a check tool, take GitHub's**: `scripts/integration.py update` costs a download of
+half a minute where the builds here cost up to an hour, and after an edit of a tool only the edited files
+are compiled ([DEVELOPMENT.md § Ready executables](doc/claude/DEVELOPMENT.md#ready-executables-also-in-a-cloud-container)).
+
 The rest — the release gate, the censuses, the perf portal and trend tools, `stats.py`, the
 profiler, disk and scratch housekeeping, `derive-ci.sh`, the viewer — and the longer form of
 each line above: [COMMANDS.md](doc/claude/COMMANDS.md).
@@ -160,7 +164,7 @@ src/main.rs            CLI; loads default/ then user file
 
 | Type | File | Purpose |
 |---|---|---|
-| `Value` / `Type` / `Data` | `src/data.rs` | IR node / static type / table of named defs |
+| `Value` / `Type` / `Data` | `src/data/value.rs` / `types.rs` / `src/data.rs` | IR node / static type / table of named defs |
 | `State` | `src/state/mod.rs` | bytecode stream + runtime stack |
 | `Stores` / `Store` | `src/database/mod.rs` / `src/store.rs` | all stores+schema / raw word-addressed heap |
 | `DbRef` | `src/keys.rs` | universal pointer (store_nr, rec, pos) |

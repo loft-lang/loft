@@ -156,6 +156,7 @@ impl Parser {
                     .get(1)
                     .filter(|t| !t.is_unknown())
                     .map_or(Type::Unknown(0), |t| t.unrewritten().without_deps());
+                let acc = self.fold_by_answers(arg_idx, acc);
                 Some(Type::Function(
                     vec![acc.clone(), elem],
                     Box::new(acc),
@@ -389,6 +390,7 @@ impl Parser {
         // loft#2409 — the arguments are read with expectations of their own; the caller's
         // (an `if` arm's, a return's) is what it was once the call is read.
         let ambient = self.expected.clone();
+        let sorted = matches!(name.as_str(), "sort" | "sort_by").then(|| on.clone());
         let tp = self.parse_method_selecting_inner(val, hint_nr, on, select, &name);
         self.expected = ambient;
         let (positional, named) = std::mem::replace(&mut self.method_facts, outer);
@@ -396,6 +398,9 @@ impl Parser {
             self.recall_vector_builtin(&name, positional.first());
             self.check_call_arguments(&name, val, &positional, &named);
             self.method_checked = true;
+        }
+        if let Some(list) = sorted {
+            self.refile_after_sort(val, &list);
         }
         self.width32_call_result(val, tp)
     }
@@ -452,7 +457,9 @@ impl Parser {
             return self.call_nr(val, md_nr, &list, &types, true, &arg_pos, None);
         }
         let mut reduce_fwd_init: Option<String> = None;
+        let given_at = Self::call_at(&arg_pos[0]);
         loop {
+            self.variant_answers.at = Some(given_at);
             if let Some(arg_name) = self.lexer.peek_named_arg() {
                 in_named = true;
                 self.lexer.has_identifier(); // consume name
@@ -471,7 +478,9 @@ impl Parser {
                     }
                 }
                 let mut p = Value::Null;
+                let opens = self.argument_opens();
                 let t = self.expression(&mut p);
+                self.note_given(given_at, usize::MAX, &arg_name, opens, &t);
                 self.expected = Type::Unknown(0);
                 let fact = std::mem::take(&mut self.operand_fact);
                 self.method_facts.1.push((arg_name.clone(), fact));
@@ -551,7 +560,9 @@ impl Parser {
                     None
                 },
             );
+            let opens = self.argument_opens();
             let t = self.expression(&mut p);
+            self.note_given(given_at, list.len(), "", opens, &t);
             self.pending_reduce_fwd_init = prev_fwd_init;
             if self.first_pass && is_reduce_method && list.len() == 1 && t.is_unknown() {
                 reduce_fwd_init = self.last_forward_call.take();

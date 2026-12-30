@@ -20,9 +20,12 @@ use el_types;
 use el_definitions;
 use el_standard;
 use binds;
+use front_bundle;
 use diagnostics;
 use scope_nested_refs;
 use scope_kept_closure;
+use scope_outlived_closures;
+use scope_written_answers;
 use scope_loop_captures;
 use scope_capture_home;
 use scope_reshape_refusals;
@@ -30,6 +33,7 @@ use scope_par_writes;
 use scope_handoff;
 use post_scope_dead_stores;
 use post_scope_avoidable_copy;
+use post_scope_api_advice;
 use scope_view_walk;
 use scope_fn;
 use vp_census;
@@ -1657,7 +1661,7 @@ fn walk_fn_lints(
         SMember { e: recv, call: tcall } => {
           if !tcall && recv != null {
             rc_fn = temp_copy_return_callee(cx.p, b, recv!);
-            if rc_fn != "" {
+            if rc_fn != "" && env_variable("LOFT_NO_LOST_TEMP_WRITE") == null {
               el::diag_warn(
                 cx,
                 "lost-write",
@@ -2048,7 +2052,7 @@ fn walk_expr_structures(
               }
             }
             cbody = cdef.code[0] ?? ir::NdNull;
-            if pvar >= 0 && !(cbody is NdNull) && (cdef.returned[0] ?? ir::TyVoid) is TyVoid && body_writes_param_field(b, cbody, pvar) {
+            if pvar >= 0 && !(cbody is NdNull) && (cdef.returned[0] ?? ir::TyVoid) is TyVoid && body_writes_param_field(b, cbody, pvar) && env_variable("LOFT_NO_LOST_TEMP_WRITE") == null {
               el::diag_warn(
                 cx,
                 "lost-write",
@@ -2638,7 +2642,14 @@ fn advise_copied_views(e: el::El, b: ir::Bundle, std_end: integer) {
   }
 }
 
-pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
+// `@FR-L-CapOwn` — a closure a call writes to its `&` parameter is a bind here: the refusals and the scope pass
+// read whose closure each name holds.  `b` keeps the binds; the lints read a snapshot of it.
+pub fn bind_and_lint(e: el::El, b: ir::Bundle, tree: integer, std_end: integer) {
+  scope_written_answers::bind_written(b, std_end);
+  run_post_scope_lints(e, front_bundle::lint_snapshot(b), tree);
+}
+
+fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   if tree >= 0 && tree < len(e.p.nodes) {
     check_routine_lengths(e, match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] });
   }
@@ -2672,6 +2683,10 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   for kc in scope_kept_closure::kept_closure_refusals(b, std_end) {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", kc.message, kc.file, kc.line, 1);
   }
+  // `@FR-L-CapOwn` — a struct, or a `&` closure, that a call gives a closure over one that ends first.
+  for oc in scope_outlived_closures::refusals(b, std_end) {
+    diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", oc.message, oc.file, oc.line, 1);
+  }
   // `@FR-L-CapOwn` — one kept past its pass whose outer value no copy can stand for.
   for lc in scope_loop_captures::refusals(b, std_end) {
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", lc.message, lc.file, lc.line, 1);
@@ -2686,7 +2701,7 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   superseded_fold_diagnostics(e, b);
   superseded_call_diagnostics(e, b);
   post_scope_dead_stores::warn_upgrade_nulls(e, b);
-  if !env_on_flag("LOFT_NO_DEAD_STORE_WARN") {
+  if env_variable("LOFT_NO_DEAD_STORES") == null && !env_on_flag("LOFT_NO_DEAD_STORE_WARN") {
     post_scope_dead_stores::warn_all_dead_stores(e, b, tree, std_end);
   }
   post_scope_double_move::warn_double_move(e, b, std_end);
@@ -2694,6 +2709,7 @@ pub fn run_post_scope_lints(e: el::El, b: ir::Bundle, tree: integer) {
   warn_written_back_views(e, b, std_end);
   advise_copied_views(e, b, std_end);
   post_scope_avoidable_copy::advise_avoidable_copies(e, b, std_end);
+  post_scope_api_advice::advise_api_per_call_work(e, b, std_end);
   refuse_lease = !env_on_flag("LOFT_NO_LEASE_REFUSE");
   if !refuse_lease {
     return;

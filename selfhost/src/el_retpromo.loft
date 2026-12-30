@@ -1017,7 +1017,8 @@ pub fn syn_param_copy_bind(e: el::El, vars: el_vars::Vars, body: integer, v: int
       continue;
     }
     av = assigns(e, x, name, ["="]);
-    if av >= 0 {
+    // (A record literal is built in the local's own record: it binds nothing.)
+    if av >= 0 && !(e.p.nodes[el_ex_base::unparen(e, av)] is SStructLit) {
       if at >= 0 {
         return false;
       }
@@ -1053,10 +1054,14 @@ pub fn syn_param_copy_bind(e: el::El, vars: el_vars::Vars, body: integer, v: int
   true
 }
 
-// Does the syntax at `n` assign `name` (by any operator) anywhere?
+// Does the syntax at `n` bind `name` (by any operator) anywhere?  A record literal given with `=` is
+// built in the local's own record, and is no bind.
 fn syn_assigns_name(e: el::El, n: integer, name: text) -> boolean {
   match e.p.nodes[n] {
-    SAssign { target } => { if e.p.nodes[target] is SName && root_target(e, target) == name { return true; } },
+    SAssign { op, target, e: av } => {
+      built = op == "=" && av != null && e.p.nodes[el_ex_base::unparen(e, av!)] is SStructLit;
+      if !built && e.p.nodes[target] is SName && root_target(e, target) == name { return true; }
+    },
     SLet { name: ln } => { if ln == name { return true; } },
     _ => {}
   }
@@ -1225,7 +1230,7 @@ fn pass1_call_refs(e: el::El, vars: el_vars::Vars, code: ir::Node) -> vector<int
 
 // A call's result deps as variables: each attribute the callee's result depends on, read as the
 // variable this call hands it (an argument that is itself a call answers that call's deps).
-fn call_result_deps(e: el::El, call: ir::Node) -> vector<integer> {
+pub fn call_result_deps(e: el::El, call: ir::Node) -> vector<integer> {
   r: vector<integer> = [];
   match call {
     NdCall { def_nr, args } => {
@@ -1610,19 +1615,63 @@ fn borrows_local(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 }
 
 fn syn_defined_by_projection(e: el::El, vars: el_vars::Vars, n: integer, name: text) -> boolean {
+  av = first_bind(e, n, name);
+  (av >= 0 && syn_projects_local(e, vars, av)) || bound_deeper(e, n, name)
+}
+
+// Is the local `name` bound anywhere under `n` to a part of a part (`w = make().a.xs`,
+// `w = make().rows[0]!.xs`)?  Its holder is itself read in place, so the bind stays a view of it
+// wherever it stands.
+pub fn bound_deeper(e: el::El, n: integer, name: text) -> boolean {
   if n < 0 || e.p.nodes[n] is SLambda {
     return false;
   }
   av = assigns(e, n, name, ["="]);
-  if av >= 0 && syn_projects_local(e, vars, av) {
-    return true;
+  if av >= 0 {
+    outer = part_of(e, av);
+    if outer >= 0 && part_of(e, outer) >= 0 {
+      return true;
+    }
   }
   for c in el_length::children(e, n) {
-    if syn_defined_by_projection(e, vars, c, name) {
+    if bound_deeper(e, c, name) {
       return true;
     }
   }
   false
+}
+
+// What a field or element read is a part of, read past a parenthesis and a discharge; -1 for any
+// other expression.
+fn part_of(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SMember { e: me, call } => if call { -1 } else { me ?? -1 },
+    SIndex { e: ie, range } => if range { -1 } else { ie ?? -1 },
+    SParen { e: pe } => if pe == null { -1 } else { part_of(e, pe!) },
+    SPostfix { op, e: qe } => if (op == "!" || op == "?") && qe != null { part_of(e, qe!) } else { -1 },
+    _ => -1
+  }
+}
+
+// The value of the first `=` that binds the local `name` under `n`, or -1.  Of the binds
+// to a part of a local it alone can leave a vector local viewing what it reads: a later
+// `w = m.xs` clears `w` and appends the elements, so Rust's IR holds no bind for
+// `var_defined_by_projection` to read there.
+pub fn first_bind(e: el::El, n: integer, name: text) -> integer {
+  if n < 0 || e.p.nodes[n] is SLambda {
+    return -1;
+  }
+  av = assigns(e, n, name, ["="]);
+  if av >= 0 {
+    return av;
+  }
+  for c in el_length::children(e, n) {
+    found = first_bind(e, c, name);
+    if found >= 0 {
+      return found;
+    }
+  }
+  -1
 }
 
 // A field or an element read (`x.f`, `x[i]`) rooted at a local that is no parameter.
@@ -2004,7 +2053,7 @@ fn branch_reads_capture(e: el::El, n: integer) -> boolean {
   false
 }
 
-fn peel_postfix(e: el::El, n: integer) -> integer {
+pub fn peel_postfix(e: el::El, n: integer) -> integer {
   match e.p.nodes[n] {
     SPostfix { e: pe } => if pe != null { peel_postfix(e, pe!) } else { n },
     _ => n

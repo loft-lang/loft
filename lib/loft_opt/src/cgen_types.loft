@@ -81,7 +81,7 @@ pub fn ctype(t: ir::TypeT) -> text? {
 }
 
 pub fn returned_ref_param_of(d: ir::Definition) -> integer {
-  own::depend_of(d.returned[0] ?? ir::TyVoid)[0] ?? 0
+  own::borrowed_param(d)
 }
 
 // `@FR-B-RefType-Return` (`Cx::return_ctype`): C return shape of `d` under place-twin mask `places`.

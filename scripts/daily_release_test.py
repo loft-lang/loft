@@ -9,6 +9,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import tempfile
 import unittest
@@ -16,7 +17,7 @@ from unittest import mock
 
 import daily_release as daily
 
-LINUX, WINDOWS = "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"
+LINUX, WINDOWS, MAC = "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc", "aarch64-apple-darwin"
 
 
 
@@ -170,6 +171,31 @@ class Daily(unittest.TestCase):
         self.assertIn("they stay", self.run_(1, {LINUX: "built again", WINDOWS: "win"}))
         self.assertEqual([self.text(f"loft-{t}.zip", 1) for t in (LINUX, WINDOWS)], ["one", "win"])
         self.assertEqual(self.files(), self.files(1))
+
+    def test_the_text_names_a_system_that_is_missing_until_a_rerun_adds_it(self):
+        def body(day=None):
+            return self.gh.releases[f"daily-2026.12.{DAYS[day]}" if day is not None else "daily"]["body"]
+        self.run_(1, {LINUX: "one", WINDOWS: "win", MAC: "mac"})
+        self.assertNotIn("**No ", body(1) + body())
+        self.run_(2, {LINUX: "two", WINDOWS: "win two"})
+        self.assertIn("**No macOS (Apple silicon) build:**", body(2))
+        self.assertIn("**No macOS (Apple silicon) build of 2026.12.20261228:** the files here are still those of "
+                      "2026.12.20261227.", body())
+        self.assertEqual((body(2) + body()).count("**No "), 2)
+        name = f"loft-{MAC}.txt"
+        self.files()[name] = self.files()[name].replace(b"version: 2026.12.20261227\n", b"")
+        self.gh.releases["daily"]["body"] = ""
+        self.run_(2, {LINUX: "two"})
+        self.assertIn("still those of 2026.12.20261227.", body())
+        self.run_(2, {MAC: "mac two"})
+        self.assertNotIn("**No ", body(2) + body())
+        self.assertEqual([self.text(f"loft-{t}.zip", 2) for t in (LINUX, WINDOWS, MAC)], ["two", "win two", "mac two"])
+        self.assertEqual(self.files(), self.files(2))
+
+    def test_the_systems_are_those_the_workflow_builds(self):
+        with open(os.path.join(daily.ROOT, ".github", "workflows", "daily-build.yml"), encoding="utf-8") as fh:
+            built = re.findall(r"^ +- target: (\S+)$", fh.read(), re.M)
+        self.assertEqual(sorted(built), sorted(daily.SYSTEMS))
 
     def test_a_rerun_gives_daily_the_released_files_not_the_new_ones(self):
         self.run_(1, {LINUX: "one"})

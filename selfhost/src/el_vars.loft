@@ -87,7 +87,7 @@ pub struct LoopLenBound {
   pub key: text
 }
 
-// A work ref and the syntax node it was minted at.
+// A work ref and the site it was minted at (`Vars::mint_site`).
 pub struct RefSite {
   pub nr: integer,
   pub site: integer
@@ -103,7 +103,7 @@ pub struct LoopCounter {
 pub struct BoundAt {
   pub nr: integer,
   pub block: integer,
-  // The loop the binding was made in (its loop variable on this pass), -1 outside every loop.
+  // The loop the binding was made in (its ordinal on this pass), -1 outside every loop.
   pub in_loop: integer,
   // (The loop it was first bound in: `Variable::created_in_loop` for the per-loop split.)
   pub first_loop: integer = -1,
@@ -135,11 +135,43 @@ pub struct CapSlot {
 }
 
 // A `for` loop's per-pass ordinal (`Function::loop_ord_of`): `depth` the open loops below it
-// when it began (an open entry), or `lv` its loop variable once it closed.
+// when it began.
 pub struct LoopOrd {
   pub ord: integer,
-  pub depth: integer,
-  pub lv: integer
+  pub depth: integer
+}
+
+// The ids of the open loops (`open_loops`): one per open `for`, one per open `while`, and the last
+// id given.
+pub struct LoopReach {
+  pub ids: vector<integer>,
+  pub while_ids: vector<integer>,
+  pub seq: integer
+}
+
+// The ended binding the bind being read may split from per loop (loft#1145), or -1, and the ordinal
+// of the loop that binding was made in, read before this bind records it.
+pub struct LoopSplit {
+  pub old: integer,
+  pub was: integer
+}
+
+// The tuple member an assignment writes: its subject node, or -1, and whether the element may be null.
+pub struct PlaceTuple {
+  pub subject: integer,
+  pub opt: boolean
+}
+
+// The closure records built and the outer local each captured, pairwise.
+pub struct CapturePairs {
+  pub w: vector<integer>,
+  pub v: vector<integer>
+}
+
+// The rebound heap parameters and the entry witness of each, pairwise.
+pub struct RebindWitness {
+  pub params: vector<integer>,
+  pub origs: vector<integer>
 }
 
 pub struct LoopSpelling {
@@ -168,6 +200,9 @@ pub struct LoopLast {
 pub struct LoopColl {
   pub lv: integer,
   pub coll_var: integer = -1,
+  // The type of the collection walked: a field of a struct enum's value has none its place can
+  // tell, since each variant lays out its own.
+  pub coll_tp: ir::TypeT = ir::TyVoid,
   // The place the loop walks, as the program reads it.
   pub place: ir::Node = ir::NdNull,
   pub scratch_var: integer = -1,
@@ -249,6 +284,8 @@ pub struct Vars {
   pub assign_counted: boolean = false,
   pub assign_taken: boolean = false,
   pub in_par_body: boolean = false,
+  pub inferring_short_lambda: boolean = false,
+  pub invalid_short_return_tp: vector<ir::TypeT> = [],
   // The local whose use the target's route counted: the one the mention is taken back from.
   pub assign_counted_var: integer = -1,
   // The token after the assignment being lowered; -1 outside one.
@@ -314,15 +351,23 @@ pub struct Vars {
   pub work_ref: integer = 0,
   pub work_ref_p2: integer = 0,
   pub work_refs: vector<integer>,
+  // `Function::work_claims`: the work refs in the order this pass claimed each, the source order of
+  // their sites, which the numbers the first pass gave can disagree with (`LOFT_RENUMBER_VARS`).
+  pub work_claims: vector<integer>,
   // The work refs the first pass made parameters, each with the site that minted it: `work_ref`
   // steps over one at any other site (`argument_of_another_site`).
   pub step_over: vector<RefSite>,
   // The work refs this pass minted, each with its site (`Variable::source`).
   pub ref_sites: vector<RefSite>,
-  // The syntax node being elaborated: where a work ref is minted (`lexer.at()` in Rust).
+  // The syntax node entered last.
   pub site: integer = -1,
-  // Pass 1 alone: the body of the loop just read where it builds a closure, else empty.  The loop
-  // keeps it as its code, for the question whether two closures are built on one run (`@FR-L-CapOne`).
+  // Where a work ref is minted (`lexer.at()` in Rust): the syntax node entered last, or past a
+  // call's arguments that call, by its token and below zero.  A call and the one that is its last
+  // argument are two sites, as the reader stands past another `)` at each.
+  pub mint_site: integer = -1,
+  // Pass 1 alone: the body of the loop just read where it builds a closure or steps a view of a
+  // parameter, else empty.  The loop keeps it as its code, for the question whether two closures are
+  // built on one run (`@FR-L-CapOne`) and whether the local walks that parameter.
   pub closure_loop: vector<ir::Node> = [],
   // An `if` test is being read, whose `is` may capture fields (`Parser::is_capture_*`): the
   // captures' bindings for the then-block, and each captured name with what it named before.
@@ -387,24 +432,20 @@ pub struct Vars {
   pub loop_made: vector<integer>,
   // `Function::start_loop`'s count on this pass: the loops begun so far.
   pub loops_started: integer = 0,
-  // The ordinals of the loops begun and not closed, and of each closed `for` by its variable.
+  // The ordinals of the loops begun and not closed.
   pub ord_stack: vector<LoopOrd>,
+  // The ordinals of the loops whose body is being read, outermost first: every `for` and `while`
+  // (`Function::current_loop` through `loop_ord_of`).
+  pub loop_ords: vector<integer> = [],
   // The open loops, each by an id no other loop of this body has (`open_loops`): one per
   // `active_loops` entry, given when something inside it first asks, and one per open `while`.
-  pub reach_ids: vector<integer> = [],
-  pub while_ids: vector<integer> = [],
-  pub reach_seq: integer = 0,
-  // The ended binding the bind being read may split from per loop (loft#1145), or -1.
-  pub loop_split_old: integer = -1,
-  // …and the loop that binding was made in (its loop variable), read before this bind records it.
-  pub loop_split_was: integer = -1,
-  pub lv_ords: vector<LoopOrd>,
+  pub reach: LoopReach = LoopReach { ids: [], while_ids: [], seq: 0 },
+  pub loop_split: LoopSplit = LoopSplit { old: -1, was: -1 },
   // `ended_spelling`: per open loop, the spelling to give back to its ended binding.
   pub loop_spellings: vector<LoopSpelling>,
   // The subject node of a tuple member an assignment writes (`v[i].1 += 5`): its element is
   // read dense there, the write's place.
-  pub place_tuple_subject: integer = -1,
-  pub place_tuple_opt: boolean = false,
+  pub place_tuple: PlaceTuple = PlaceTuple { subject: -1, opt: false },
   // `MemberWalk::only_read`'s answer, approximated: the tuple shadows a body writes a heap
   // member of (their seed is the copy; any other is the alias).
   pub heap_member_written: vector<integer>,
@@ -517,8 +558,7 @@ pub struct Vars {
   // `Function::rebind_orig`: each rebound heap parameter, by number, and the entry witness
   // that holds the caller's store (`ensure_rebind_witness`), pairwise — a list, so the releases
   // emitted from it come in one order on every run (loft#1685)
-  pub rebind_params: vector<integer>,
-  pub rebind_origs: vector<integer>,
+  pub rebind_witness: RebindWitness = RebindWitness { params: [], origs: [] },
   // the place the place assignment being lowered read, as parsed (`fix_place_before_value`'s `to`)
   pub last_place: vector<ir::Node>,
   // `Function::promoted_text_args`: each written text PARAMETER and the owned shadow local
@@ -532,8 +572,7 @@ pub struct Vars {
   pub clos_w: vector<integer>,
   // `Parser::closure_captures` (`@FR-L-CapTuple`): each closure record built and an outer
   // local it captured, pairwise.
-  pub cap_of_w: vector<integer>,
-  pub cap_of_v: vector<integer>,
+  pub cap_of: CapturePairs = CapturePairs { w: [], v: [] },
   // `Parser::yield_copied_captures`: each capture a yielded lambda's record took a copy of, once
   // per copy (`el_yield_fn::yield_owned_closure`).
   pub yield_copied: vector<integer>,
@@ -558,6 +597,9 @@ pub struct Vars {
   pub cast_bind_read: boolean = false,
   // A destructure's right-hand call may answer a BOXED tuple (`boxed_tuple_return`): its record.
   pub boxed_tuple_at: integer = -1,
+  // The tuple literal a destructure takes apart (its node): a member read off an `S?` slot stays
+  // that slot, which each name then reads through its tag (`@FR-L-Null-Which`).
+  pub raw_members_at: integer = -1,
   // The member an assignment writes (its token): a fn field there is a place, not a read
   // that keeps the closure (`@FR-L-FieldCall`).
   pub field_place_at: integer = -1,
@@ -582,6 +624,9 @@ pub struct Vars {
   pub exit_value: integer = -1,
   // The place a comprehension pushes into where it fills a FIELD (one node), else empty.
   pub comp_place: vector<ir::Node> = [],
+  // The comprehension read next is built in a buffer of its own because it reads the place it is
+  // assigned to (`comprehension_needs_own_buffer`).
+  pub comp_own: boolean = false,
   // A keyed write's collection root while its value is read (-1 outside one), and the field
   // values staged ahead of the value's record because they read that collection.
   // A record literal being written into a place (one node), and what it stages ahead of its
@@ -641,6 +686,11 @@ pub struct Vars {
   // (`set_amp_link`'s place) — the field's syntax, by local.
   // The empty `[]` tail of a vector body with early returns, built into a store of its own.
   pub empty_tail: integer = -1,
+  // `literal_exits_into_buffer` built the arms of the branch tail into the return buffer, their
+  // reads still to be staged (`stage_exits`).
+  pub tail_arms_built: boolean = false,
+  // The return buffer the tail call was handed in place of a work ref of another number, or -1.
+  pub moved_tail_buffer: integer = -1,
   // The place of a `place! op= e` being read (`@FR-E-Asgn-Discharge`), by syntax node: it is there.
   pub present_place: integer = -1,
   // The place the last scalar `place op= e` read and wrote, as read, and its type.
@@ -648,6 +698,8 @@ pub struct Vars {
   pub compound_type: ir::TypeT = ir::TyVoid,
   pub field_links: vector<integer> = [],
   pub field_link_syn: vector<integer> = [],
+  // The `&` links to collections (`el_link_records`).
+  pub links: el::LinkTable = el::LinkTable {},
   // `mv_field_origin` (loft#1160): a variant payload binding, the field read it projects and the
   // variant — a write through the binding to a member of a linked group is spelled against the
   // field (`resolved_group_write`).  Second pass only.
@@ -682,6 +734,8 @@ pub struct Vars {
   pub retype_to: vector<ir::TypeT>,
   // The bind `object_into` builds into declares its local (`assignment`'s `declaring`).
   pub bind_declares: boolean = false,
+  // The local a record literal read next is built in, in place of a buffer of its own; -1 for none.
+  pub literal_home: integer = -1,
   // The local whose binding the slice bind being lowered STARTS (`binding_starts`), or -1.
   pub bind_starts: integer = -1,
   // loft#1540 — the value-const variable the `for` being read walks the elements of, or -1:
@@ -716,11 +770,6 @@ pub struct Vars {
   // `Parser::assign_target`: the local the statement being read assigns (-1: none) — a closure
   // built in its right-hand side does not release that local's previous capture
   pub assign_target: integer = -1,
-  // The local a vector match sank its bind into (`r = match v { [_, ..t] => t, _ => [] }`): each
-  // arm wrote it, so the bind declares it and takes the match as it stands; -1 for none.
-  pub sunk_bind: integer = -1,
-  // …and the type the local takes from it (the match itself is a statement, `void`).
-  pub sunk_tp: ir::TypeT = ir::TyVoid,
   // A slice arm's element binding was copied into the buffer through its own null check
   // (`materialize_arm`): the match and the body answer the buffer.
   pub mat_binding: boolean = false,
@@ -1348,9 +1397,118 @@ pub fn mark_adopted(v: Vars, nr: integer) {
   }
 }
 
+fn note_claim(v: Vars, nr: integer) {
+  if !v.work_claims.contains(nr) {
+    v.work_claims += [nr];
+  }
+}
+
+// `Function::reclaim_after`: work ref `nr`'s claim moves to just after `after`'s, to the front for
+// -1: a buffer a later step adds takes the place its site has among the claims the parse made.
+pub fn reclaim_after(v: Vars, nr: integer, after: integer) {
+  kept: vector<integer> = if after < 0 { [nr] } else { [] };
+  for w in v.work_claims {
+    if w != nr {
+      kept += [w];
+      if w == after {
+        kept += [nr];
+      }
+    }
+  }
+  if !kept.contains(nr) {
+    kept = [nr] + kept;
+  }
+  v.work_claims = kept;
+}
+
+// `Function::work_claim`: where this pass claimed work ref `nr` among the others, -1 for one it
+// never claimed.
+pub fn work_claim(v: Vars, nr: integer) -> integer {
+  for w in v.work_claims {
+    if w == nr {
+      return w#index;
+    }
+  }
+  -1
+}
+
+// `in_claim_order`: `refs` by the claim of each, those without one last and by number.
+pub fn in_claim_order(v: Vars, refs: vector<integer>) -> vector<integer> {
+  if !el_ir::renumbers_vars() {
+    return refs;
+  }
+  keys: vector<integer> = [];
+  for r in refs {
+    c = work_claim(v, r);
+    keys += [(if c < 0 { 65535 } else { c }) * 65536 + r];
+  }
+  keys.sort();
+  [for k in keys { k % 65536 }]
+}
+
+// `order_head_work_inits` (`@FR-H-Drop`): under `LOFT_RENUMBER_VARS`, the null inits of the work
+// refs that open a body in the order this pass claimed each, where a number can follow which callees
+// the first pass had read.  A buffer's place in the release sweep is its init's.  Each init is put
+// at the front, so they stand in reverse claim order; a ref never claimed stands by where the body
+// first uses it.  A value the body stages first stays where it was written (`@FR-F-Order`).
+pub fn order_head_inits(v: Vars, ops: vector<ir::Node>) -> vector<ir::Node> {
+  if !el_ir::renumbers_vars() {
+    return ops;
+  }
+  heads: vector<integer> = [];
+  for op in ops {
+    r = match op { NdSet { var, inner } => if inner is NdNull { var } else { -1 }, _ => -1 };
+    if r < 0 || !v.work_refs.contains(r) {
+      break;
+    }
+    heads += [r];
+  }
+  if len(heads) < 2 {
+    return ops;
+  }
+  o = el_ir::VarOrder { seen: [], vars: [] };
+  for op in ops {
+    el_ir::vars_by_use(o, op, []);
+  }
+  used = el_ir::places_of(o.vars, len(v.vars));
+  keys: vector<integer> = [];
+  for r in heads {
+    c = work_claim(v, r);
+    place = if c >= 0 { c * 65536 } else { 65535 * 65536 + (if used[r]! < 0 { 65535 } else { used[r]! }) };
+    keys += [place * 65536 + r];
+  }
+  keys.sort();
+  out: vector<ir::Node> = [];
+  for i in rev(0..len(keys)) {
+    for r in heads {
+      if r == keys[i]! % 65536 {
+        out += [ops[r#index]!];
+      }
+    }
+  }
+  out + ops[len(heads)..]
+}
+
+// `Function::promoted_at_this_site`: under `LOFT_RENUMBER_VARS`, the argument the first pass
+// promoted from the work ref THIS site minted — the same storage, not claimed yet on this pass — or
+// -1.  Its name finds it only where both passes minted as many refs before the site.
+fn promoted_at_this_site(v: Vars, t: ir::TypeT) -> integer {
+  if !el_ir::renumbers_vars() || v.mint_site == -1 {
+    return -1;
+  }
+  found = -1;
+  for s in v.step_over {
+    if s.nr >= 0 && s.site == v.mint_site && (found < 0 || s.nr < found) && v.vars[s.nr].argument && starts_with(v.vars[s.nr].name, "__ref_") && !v.work_claims.contains(s.nr) && el_types::without_deps(tp(v, s.nr)) == el_types::without_deps(t) {
+      found = s.nr;
+    }
+  }
+  found
+}
+
 // `Function::register_work_ref`: a work reference the body's head sets to null.
 pub fn register_work_ref(v: Vars, nr: integer) {
   v.work_refs = sorted_in(v.work_refs, nr);
+  note_claim(v, nr);
 }
 
 // `Function::unregister_work_ref`: a work ref substituted out by the return buffer gets no null
@@ -1901,8 +2059,8 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.inline_refs = kept.inline_refs;
   v.annotated = [];
   v.rebuilt = [];
-  v.rebind_params = [];
-  v.rebind_origs = [];
+  v.rebind_witness.params = [];
+  v.rebind_witness.origs = [];
   v.last_place = [];
   // `parse_function`'s second-pass remap: a parameter the first pass promoted reads as its
   // shadow from the first statement on, the shadow defined (it is seeded at entry).
@@ -1927,12 +2085,15 @@ pub fn take_over(v: Vars, kept: ir::Function) {
   v.work_ref = 0;
   v.work_ref_p2 = 0;
   v.work_refs = [];
+  v.work_claims = [];
   v.ref_sites = [];
   v.site = -1;
+  v.mint_site = -1;
   v.active_loops = [];
-  v.reach_ids = [];
-  v.while_ids = [];
-  v.reach_seq = 0;
+  v.loop_ords = [];
+  v.reach.ids = [];
+  v.reach.while_ids = [];
+  v.reach.seq = 0;
   v.loop_counts = [];
   v.whiles = 0;
   v.reversed = [];
@@ -1968,7 +2129,11 @@ pub fn take_over(v: Vars, kept: ir::Function) {
 // binding (loft#915), scoped to the loop's body (LOFT.md, the `for` loop), so a second loop
 // cannot inherit the first's type, deps or storage (loft#690); the suffix is on the name
 // because the C names a local by it, where two locals of one name would collide (loft#928).
+// (`_` names nothing a body can read: every loop over it takes the one spelling.)
 pub fn loop_binding(v: Vars, name: text) -> text {
+  if name == "_" {
+    return name;
+  }
   e = v.loop_binds[name];
   if e == null {
     v.loop_binds += [LoopCount { name: name, n: 1 }];
@@ -2082,7 +2247,8 @@ pub fn mark_loop_vars(v: Vars, on: vector<ir::Variable>) {
 // `Function::was_loop_var`: has `nr` served as a loop's variable in this function?  Its own header
 // assigns it, inside its own loop, so the scope pass reserves no slot for it elsewhere (loft#1135).
 pub fn was_loop_var(v: Vars, nr: integer) -> boolean {
-  v.loop_vars.contains(nr)
+  // (An instance of a generic has its template's variables, the mark on each.)
+  v.loop_vars.contains(nr) || (nr >= 0 && nr < len(v.vars) && v.vars[nr]!.was_loop_var)
 }
 
 // `Function::is_active_loop_var`: the variable of a loop still open.
@@ -2382,6 +2548,7 @@ pub fn work_format(v: Vars, t: ir::TypeT) -> integer {
   v.work_fmt += 1;
   nr = add_variable(v, "__fmt_{v.work_fmt}", t, NameKind::Made);
   v.work_refs = sorted_in(v.work_refs, nr);
+  note_claim(v, nr);
   nr
 }
 
@@ -2389,6 +2556,7 @@ pub fn work_vec_db(v: Vars, t: ir::TypeT) -> integer {
   v.work_vdb += 1;
   nr = add_variable(v, "__vdb_{v.work_vdb}", t, NameKind::Made);
   v.work_refs = sorted_in(v.work_refs, nr);
+  note_claim(v, nr);
   nr
 }
 
@@ -2422,12 +2590,17 @@ pub fn sorted_in(l: vector<integer>, nr: integer) -> vector<integer> {
 // among the work references the body's head sets to null.
 // A name that now denotes another site's return buffer is stepped over, not reused (loft#848).
 pub fn work_ref(v: Vars, t: ir::TypeT) -> integer {
-  v.work_ref += 1;
-  #ends "v.work_ref climbs one per round past the finitely many `__ref_N` arguments that can stop it"
-  while another_sites_parameter(v, "__ref_{v.work_ref}", t) {
+  nr = promoted_at_this_site(v, t);
+  if nr >= 0 {
+    set_type(v, nr, t);
+  } else {
     v.work_ref += 1;
+    #ends "v.work_ref climbs one per round past the finitely many `__ref_N` arguments that can stop it"
+    while another_sites_parameter(v, "__ref_{v.work_ref}", t) {
+      v.work_ref += 1;
+    }
+    nr = add_variable(v, "__ref_{v.work_ref}", t, NameKind::Made);
   }
-  nr = add_variable(v, "__ref_{v.work_ref}", t, NameKind::Made);
   // (A `__ref_N` name is a site within one pass only: the mint claims the flags, and a
   // `skip_free` a substitution left on the name the other pass used is no longer true —
   // a freshly minted buffer has a use, loft#1082.  `inline_ref` and `caller_hidden_buf` the
@@ -2437,7 +2610,8 @@ pub fn work_ref(v: Vars, t: ir::TypeT) -> integer {
   v.vars[nr].caller_hidden_buf = false;
   v.inline_refs = [for x in v.inline_refs if x != nr { x }];
   v.work_refs = sorted_in(v.work_refs, nr);
-  v.ref_sites += [RefSite { nr: nr, site: v.site }];
+  note_claim(v, nr);
+  v.ref_sites += [RefSite { nr: nr, site: v.mint_site }];
   nr
 }
 
@@ -2456,7 +2630,7 @@ fn another_sites_parameter(v: Vars, name: text, t: ir::TypeT) -> boolean {
   }
   for s in v.step_over {
     if s.nr == nr {
-      return s.site != v.site;
+      return s.site != v.mint_site;
     }
   }
   false
@@ -2494,9 +2668,9 @@ pub fn promote_tuple_param(v: Vars, p: integer) -> integer {
 
 // `Function::rebind_orig`: the entry witness of parameter `p` a whole rebind took, or -1.
 pub fn rebind_orig(v: Vars, p: integer) -> integer {
-  for x in v.rebind_params {
+  for x in v.rebind_witness.params {
     if x == p {
-      return v.rebind_origs[x#index] ?? -1;
+      return v.rebind_witness.origs[x#index] ?? -1;
     }
   }
   -1
@@ -2505,16 +2679,16 @@ pub fn rebind_orig(v: Vars, p: integer) -> integer {
 // `Parser::ensure_rebind_witness`: the work-ref that witnesses parameter `p`'s entry store —
 // never freed and never owning one (skip-free, inline), filled by the function's entry stash.
 pub fn rebind_witness(v: Vars, p: integer) -> integer {
-  for x in v.rebind_params {
+  for x in v.rebind_witness.params {
     if x == p {
-      return v.rebind_origs[x#index] ?? -1;
+      return v.rebind_witness.origs[x#index] ?? -1;
     }
   }
   orig = work_ref(v, tp(v, p));
   set_skip_free(v, orig, "ensure_rebind_witness");
   mark_inline(v, orig, "ensure_rebind_witness");
-  v.rebind_params += [p];
-  v.rebind_origs += [orig];
+  v.rebind_witness.params += [p];
+  v.rebind_witness.origs += [orig];
   orig
 }
 
@@ -2553,6 +2727,7 @@ pub fn work_ref_p2(v: Vars, t: ir::TypeT) -> integer {
     }
   }
   v.work_refs = sorted_in(v.work_refs, nr);
+  note_claim(v, nr);
   nr
 }
 
@@ -2681,8 +2856,8 @@ pub fn stored(v: Vars) -> ir::Function {
     f.variables += [y];
   }
   // `Function::rebind_orig` is stored per variable: the witness of each rebound parameter.
-  for p in v.rebind_params {
-    f.variables[p].rebind_orig = v.rebind_origs[p#index] ?? 65535;
+  for p in v.rebind_witness.params {
+    f.variables[p].rebind_orig = v.rebind_witness.origs[p#index] ?? 65535;
   }
   // `Variable::captured`: a local a closure built in this body captures (`set_captured`).
   for c in v.captured {
@@ -2722,6 +2897,7 @@ pub fn is_unknown(t: ir::TypeT) -> boolean { type_key::is_unknown(t) }
 // A loop over `lv` opens (`Function::start_loop`).
 pub fn push_loop(v: Vars, lv: integer) {
   v.active_loops += [lv];
+  v.loop_ords += [begun_ord(v)];
   v.loop_writes += [set_writes_aside(v)];
 }
 
@@ -2739,16 +2915,15 @@ pub fn loop_len_bound(v: Vars, lv: integer) -> text {
 pub fn pop_loop(v: Vars) -> integer {
   lv = v.active_loops[-1] ?? -1;
   v.active_loops = v.active_loops[..-1];
+  v.loop_ords = v.loop_ords[..-1];
   v.loop_len_bounds = [for lb in v.loop_len_bounds if lb.lv != lv { lb }];
   if len(v.loop_writes) > 0 {
     put_writes_back(v, v.loop_writes[-1]!);
     v.loop_writes = v.loop_writes[..-1];
   }
-  if len(v.reach_ids) > len(v.active_loops) {
-    v.reach_ids = v.reach_ids[..len(v.active_loops)];
+  if len(v.reach.ids) > len(v.active_loops) {
+    v.reach.ids = v.reach.ids[..len(v.active_loops)];
   }
-  // (The closed loop's ordinal is kept by its variable: a later split registers the binding it
-  // splits from under it.)
   od = len(v.active_loops);
   oi = -1;
   for os in v.ord_stack {
@@ -2757,12 +2932,11 @@ pub fn pop_loop(v: Vars) -> integer {
     }
   }
   if oi >= 0 {
-    v.lv_ords += [LoopOrd { ord: v.ord_stack[oi]!.ord, depth: od, lv: lv }];
     v.ord_stack = v.ord_stack[..oi];
   }
   for ls in v.loop_spellings {
     if ls.lv == lv {
-      set_name(v, ls.name, ls.prior, if ls.name == "_" { NameKind::Made } else { loop_kind(v, ls.name) });
+      set_name(v, ls.name, ls.prior, loop_kind(v, ls.name));
     }
   }
   v.loop_spellings = [for ls2 in v.loop_spellings if ls2.lv != lv { ls2 }];
@@ -2881,7 +3055,7 @@ pub fn loop_count(v: Vars, lv: integer) -> integer {
 // `Parser::record_binding`: `nr` is bound here, in the innermost open block.
 pub fn record_binding(v: Vars, nr: integer) {
   b = if len(v.block_path) > 0 { v.block_path[-1]! } else { 0 };
-  l = current_loop(v);
+  l = current_loop_ord(v);
   for x in v.bound_in {
     if x.nr == nr {
       v.bound_in[x#index].block = b;
@@ -2916,24 +3090,18 @@ pub fn first_binding_loop(v: Vars, nr: integer) -> integer {
   -1
 }
 
-// The per-pass ordinal of the innermost open `for` loop, or -1.
+// The per-pass ordinal of the innermost open loop, a `for` or a `while`, or -1.
 pub fn current_loop_ord(v: Vars) -> integer {
+  v.loop_ords[-1] ?? -1
+}
+
+// The ordinal the loop over the innermost loop variable began with, or -1.
+fn begun_ord(v: Vars) -> integer {
   d = len(v.active_loops) - 1;
   r = -1;
   for os in v.ord_stack {
     if os.depth == d {
       r = os.ord;
-    }
-  }
-  r
-}
-
-// The ordinal of the closed loop over `lv`, or -1.
-pub fn loop_ord_of(v: Vars, lv: integer) -> integer {
-  r = -1;
-  for lo in v.lv_ords {
-    if lo.lv == lv {
-      r = lo.ord;
     }
   }
   r
@@ -2947,15 +3115,15 @@ pub fn current_loop(v: Vars) -> integer {
 // The loops open here — every `for` and `while` around this point — each by an id of its own:
 // what `Function::loops_meet` reads as a loop and the loops around it.
 pub fn open_loops(v: Vars) -> vector<integer> {
-  if len(v.reach_ids) > len(v.active_loops) {
-    v.reach_ids = v.reach_ids[..len(v.active_loops)];
+  if len(v.reach.ids) > len(v.active_loops) {
+    v.reach.ids = v.reach.ids[..len(v.active_loops)];
   }
-  need = len(v.active_loops) - len(v.reach_ids);
+  need = len(v.active_loops) - len(v.reach.ids);
   for k in 0..need {
-    v.reach_ids += [v.reach_seq + k + 1];
+    v.reach.ids += [v.reach.seq + k + 1];
   }
-  v.reach_seq += need;
-  v.reach_ids + v.while_ids
+  v.reach.seq += need;
+  v.reach.ids + v.reach.while_ids
 }
 
 // `Parser::binding_loop`: the loop `nr`'s binding was last recorded in, or -1.

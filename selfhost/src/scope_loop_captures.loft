@@ -28,6 +28,7 @@ use scope_capture_adoption;
 use scope_capture_builds;
 use scope_closure_keep;
 use scope_kept_closure;
+use scope_wrapper_chains;
 use scope_nameless_parts;
 use scope_place_result;
 use scope_reshape_refusals;
@@ -183,6 +184,7 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
   rebound: vector<integer> = [];
   scope_capture_builds::captures_rebound_in_a_loop(code, scope_fn::def_nr(b, "OpSetDbRef"), scope_fn::def_nr(b, "OpFnRefClosure"), rebound);
   lifted = copied_loop_vars(b, code, f, vw, d_nr, w);
+  wrapped = scope_wrapper_chains::kept_under_a_wrapper(b, body, code, f);
   // A struct that stays borrows what the frame names for as long as it lives.
   ops = scope_scan::ops_of(b);
   borrowed = scope_capture_adoption::borrowed_beside_its_own(ops, b, f, code, scope_capture_adoption::handed_host_records(ops, b, f, code));
@@ -209,7 +211,8 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
         break;
       }
     }
-    copies = crossed >= 0 || (kept && scope_kept_closure::kept_twice(body, m.record, m.loops, m.after, f));
+    for_all = crossed >= 0 || (kept && scope_kept_closure::kept_twice(body, m.record, m.loops, m.after, f));
+    copies = for_all || scope_fn::has(wrapped, m.record);
     // The captures that are copies, whichever rule makes them so.
     copied = [for x in m.captures if copies || kinds[x#index]! != 0 || scope_fn::has(lifted, x) { x }];
     left_out = [for x in m.captures if (kinds[x#index]! != 0 || (kept && !own_of_pass(w, m, x, f, lifted))) && only_behind_copies(b, m, x#index, copied, f) { x }];
@@ -222,7 +225,7 @@ fn plan(b: ir::Bundle, code: ir::Node, f: ir::Function, vw: scope_view_walk::VWC
       own = kept && own_of_pass(w, m, x, f, lifted);
       twinned = kept && shared(x, f) && twin(w, body, m, x, own, code, f);
       by = if kept { own_beside(w, m, x, f, lifted) } else { -1 };
-      if scope_fn::has(left_out, x) || (!part && (scope_fn::has(borrowed, record * 65536 + x) || (!twinned && by < 0 && (!copies || own || !shared(x, f))))) {
+      if scope_fn::has(left_out, x) || (!part && (scope_fn::has(borrowed, record * 65536 + x) || (!twinned && by < 0 && (!copies || own_of_pass(w, m, x, f, lifted) || (!for_all && set_in_pass(body, m, x)) || !shared(x, f))))) {
         continue;
       }
       why = refused(b, code, m#index, x, w, f, cw_done, cw_mask);
@@ -440,6 +443,12 @@ fn own_of_pass(w: Walked, m: Build, x: integer, f: ir::Function, lifted: vector<
     }
   }
   made > 0
+}
+
+// Does the pass that builds `m` give `x` its value?  A closure under another one that is kept has the
+// pass's values to itself.
+fn set_in_pass(body: scope_kept_closure::Body, m: Build, x: integer) -> boolean {
+  len([for s in body.sets if s.var == x && len(m.loops) > 0 && scope_fn::has(s.loops, m.loops[-1]!) { 1 }]) > 0
 }
 
 // Is `x` a value in a store of this frame?  What an argument lends is the caller's to release.
@@ -902,7 +911,7 @@ fn copy_into(b: ir::Bundle, to: integer, from: integer, t: ir::TypeT, row: ir::N
   }
   steps = match t {
     TyVector { inner } => [
-      scope_fn::op(b, "OpDatabase", [own, kt(b, scope_fn::def_nr(b, lower::wrapper_name_of(b, inner) ?? ""))]),
+      scope_fn::op(b, "OpDatabase", [own, kt(b, scope_fn::def_nr(b, lower::wrapper_name_of(b, inner)))]),
       scope_fn::op(b, "OpSetInt4", [own, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]),
       scope_fn::op(b, "OpAppendVector", [own, source, kt(b, scope_place_result::type_def_nr(b, inner))])
     ],

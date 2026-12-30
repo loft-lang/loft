@@ -14,6 +14,7 @@ use own;
 use cgen_types;
 use cgen_names;
 use cgen_natives;
+use opt_native_refusal;
 use cgen_clibs;
 use cgen::(Cx);
 use cgen_w::*;
@@ -84,7 +85,7 @@ pub fn serves(b: ir::Bundle, d: integer) -> boolean {
   if (cgen_natives::native_c(cgen_names::runtime_name(b, d)) ?? "") != "" {
     return false;
   }
-  web_native(def.native) != "" || imported(def) || cgen_clibs::in_binary(def.native) == ""
+  web_native(def.native) != "" || imported(def) || opt_native_refusal::in_binary(def.native) == ""
 }
 
 pub fn native(x: Cx, d: integer) -> Written {

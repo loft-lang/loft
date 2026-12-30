@@ -270,6 +270,9 @@ lowering change.  The full order is
 [CODEGEN_METHOD.md § The order of a lowering change](../../../doc/claude/CODEGEN_METHOD.md#the-order-of-a-lowering-change-and-what-each-build-is-for);
 the checklist:
 
+0. **Start from GitHub's builds**: `scripts/integration.py update` brings a ready loft and the loft-in-loft
+   check tools, and after an edit of `src/` alone those tools still serve
+   ([DEBUG_LOFT_IN_LOFT.md](../../../doc/claude/DEBUG_LOFT_IN_LOFT.md#after-an-edit-of-the-compiler)).
 1. **The cause named from an artefact, not a guess** — the IR and the emitted C of
    the failing function (`loft introspect`, `--native-emit` for the C),
    pointing at the wrong node or line,

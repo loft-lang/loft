@@ -15,6 +15,7 @@ use el_convert;
 use el_dispatch;
 use el_trace;
 use el_ex_assign;
+use el_group;
 use el_ex_object;
 use el_ex_member;
 use el_ex_generic;
@@ -82,9 +83,18 @@ pub fn has_method_slot(e: el::El, recv: ir::TypeT, name: text) -> boolean {
   false
 }
 
-pub fn reduce_decl_takes(e: el::El, types: vector<ir::TypeT>) -> boolean {
-  if len(types) != 3 {
+// Does the library's `reduce<T, U>` take a call with these argument types?  Asked with the
+// accumulator the fold names: a bare `[]` init says nothing (loft#956).
+pub fn reduce_decl_takes(e: el::El, given: vector<ir::TypeT>) -> boolean {
+  if len(given) != 3 {
     return false;
+  }
+  types: vector<ir::TypeT> = [for t in given { t }];
+  if el_types::is_unknown(el_types::base(given[1]!)) {
+    match el_types::base(given[2]!) {
+      TyFunction { args: fa } => if len(fa) > 0 { types[1] = fa[0]!; },
+      _ => {}
+    }
   }
   g = el::def_nr(e, "t_6vector_reduce");
   if g < 0 {
@@ -115,7 +125,7 @@ pub fn reduce_signature_fits(e: el::El, vars: el_vars::Vars, init_code: ir::Node
   acc = el_types::without_deps(params[0]!);
   elem_param = el_types::without_deps(params[1]!);
   ret_bare = el_types::without_deps(ret);
-  init_bare = el_types::without_deps(init_tp);
+  init_bare = el_types::without_deps(el_types::unrewritten(init_tp));
   if is_empty_lit || el_types::is_unknown(init_bare) {
     if !el_types::is_unknown(acc) && !el_types::is_collection(el_types::base(acc)) {
       el::diag_error(e, at, "reduce: the initial value gives no type, and the fold accumulates `{el_convert::source_type_name(e, acc)}`; the fold is `fn(accumulator, element) -> accumulator`");
@@ -135,7 +145,8 @@ pub fn reduce_signature_fits(e: el::El, vars: el_vars::Vars, init_code: ir::Node
     }
   }
   if !el_types::is_unknown(acc) {
-    if !el_types::is_equal(e, init_bare, acc) {
+    // (`@FR-C-Var`: a variant's record is a value of its enum as it stands.)
+    if !el_types::is_equal(e, init_bare, acc) && !(el_types::base(acc) is TyEnum && el_ex_call::takes(e, acc, init_bare)) {
       c = el_convert::convert(e, vars, out_init, init_bare, acc, false);
       if c == null {
         el::diag_error(e, at, "reduce: the initial value is `{el_convert::source_type_name(e, init_bare)}`, but the fold's accumulator parameter takes `{el_convert::source_type_name(e, acc)}`; the fold is `fn(accumulator, element) -> accumulator`");
@@ -286,11 +297,10 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
   }
   // `@FR-Col-Group` (`group_elem_remove`, loft#1669): a vector member of a linked collection
   // group unlinks the removed element from every keyed sibling before `OpRemoveVector`.
-  coll = el_ir::unspan(x.code);
-  site = if match coll { NdCall { def_nr: fd } => el::def(e, fd).name == "OpGetField", _ => false } { el_ex_object::keyed_field_site(e, vars, coll) } else { null };
-  members = if site != null { el_ex_object::keyed_group_members(e, site!.tp, site!.off) } else { [] };
-  if len(members) >= 2 {
-    ops: vector<ir::Node> = [];
+  opened = el_group::open_checked(e, vars, x.code, x.tp);
+  coll = el_ir::unspan(opened.place);
+  if el_group::grouped(e, vars, coll) {
+    ops: vector<ir::Node> = opened.ahead;
     idx_val = i.code;
     if !(el_ir::unspan(i.code) is NdVar || el_ir::unspan(i.code) is NdInt) {
       idx_tmp = el_vars::create_unique(vars, "__elm_idx", count_type(e));
@@ -304,11 +314,7 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
     el_vars::mark_inline(vars, found, "group_elem_write");
     el_vars::set_skip_free(vars, found, "group_elem_write");
     ops += [el_ir::v_set(found, el::cl(e, "OpVectorRef", [coll, idx_val]))];
-    for m in members {
-      if m.off != site!.off {
-        ops += [el::cl(e, "OpHashRemove", [el_ex_object::keyed_field_at(coll, m.off, m.content), ir::NdVar { n: found }, ir::NdInt { n: m.content + CLEAR_KEYED_VIEW }])];
-      }
-    }
+    ops += el_group::sibling_unlinks(e, vars, coll, ir::NdVar { n: found });
     ops += [el::cl(e, "OpRemoveVector", [coll, ir::NdInt { n: et }, idx_val])];
     return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: el_ir::v_block(ops, ir::TyBoolean, "group_elem_remove") }, ir::TyBoolean);
   }

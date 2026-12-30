@@ -14,6 +14,7 @@ use el_types;
 use el_vars;
 use el_ex_base;
 use el_ex_call;
+use el_ex_closure;
 use el_ex_tuple;
 use scope_fn;
 
@@ -371,6 +372,17 @@ fn narrowing_int_store(src: ir::TypeT, dst: ir::TypeT) -> boolean {
     },
     _ => false
   }
+}
+
+// Does the subject of this `??` already pass through a checked cast (`dn4_cast`)?  The store it
+// goes into then adds no second one.
+pub fn discharge_guarded(code: ir::Node) -> boolean {
+  subject = match el_ir::unspan(code) {
+    NdBlock { block } => match (if block[0].name == "ncc" { block[0].operators[0] ?? ir::NdNull } else { ir::NdNull }) { NdSet { inner } => inner, _ => ir::NdNull },
+    NdIf { t } => t,
+    _ => ir::NdNull
+  };
+  match el_ir::unspan(subject) { NdBlock { block: sb } => sb[0].name == "dn4cast", _ => false }
 }
 
 // `Parser::range_guard_inside_discharge` (@PLN152): a `??` discharge stored into a non-nullable
@@ -922,10 +934,43 @@ pub fn absent_tuple(e: el::El, t: ir::TypeT) -> ir::Node? {
   match el_types::base(t) {
     TyTuple { elems } => ir::NdTuple { items: [for m in elems {
       mb = el_types::base(m);
-      if mb is TyTuple { absent_tuple(e, mb) ?? ir::NdNull } else { null_of(e, el_types::without_deps(if struct_enum(mb) { ir::TyReference { n: 0, dep: [] } } else { mb })) ?? ir::NdNull }
+      if mb is TyTuple { absent_tuple(e, mb) ?? ir::NdNull } else { null_value(e, m) ?? ir::NdNull }
     }] },
     _ => null
   }
+}
+
+// `Parser::null_value`: the typed null a value position delivers for `tp` (`@FR-L-Null`,
+// `@FR-Disp-Return`, loft#793, loft#936, loft#3434) — peels `τ?`, answers the reference sentinel
+// for struct enums, records, and collections, a zero function reference for `fn(…)`, the absent
+// tuple for an unboxed tuple, and `null_of` for scalars, text, and plain enums.
+pub fn null_value(e: el::El, tp: ir::TypeT) -> ir::Node? {
+  rb = el_types::without_deps(el_types::base(tp));
+  if rb is TyReference && el_types::type_var(e, rb) >= 0 {
+    return el_ir::v_block([el::cl(e, "OpNullRefSentinel", [])], el_types::without_deps(tp), "tvnullvalue");
+  }
+  if rb is TyFunction {
+    return ir::NdFnRef { def_nr: 0, var: el::NO_TYPE, t: [rb] };
+  }
+  match rb {
+    TyRefVar { inner } => {
+      if el_types::base(inner) is TyText {
+        d = el::def_nr(e, "OpConvTextFromNull");
+        return if d < 0 { null } else { ir::NdCall { def_nr: d, args: [] } };
+      }
+      d2 = el::def_nr(e, "OpNullRefSentinel");
+      return if d2 < 0 { null } else { ir::NdCall { def_nr: d2, args: [] } };
+    },
+    _ => {}
+  }
+  if rb is TyReference || el_types::keyed_elem(rb) >= 0 || rb is TyVector || rb is TyIterator || struct_enum(rb) {
+    d = el::def_nr(e, "OpNullRefSentinel");
+    return if d < 0 { null } else { ir::NdCall { def_nr: d, args: [] } };
+  }
+  if rb is TyTuple {
+    return ir::NdNull;
+  }
+  null_of(e, rb)
 }
 
 // A plain scalar or a text: the values whose null is a sentinel of their own type.
@@ -1017,6 +1062,43 @@ pub fn narrow_tuple_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: i
   }
 }
 
+// `narrow_tuple_members` asked of a tuple the conversion has already typed as its slot: a `null`
+// member is that member's own null by then (`OpConvIntFromNull`), a value like any other to
+// `guard_declared_range`, which finds no constant in it.  The store of a local and of a vector's
+// element ask it so; an argument, a return and a field are converted once.
+pub fn guard_null_members(e: el::El, code: ir::Node, slots: vector<ir::TypeT>) -> ir::Node {
+  if e.first_pass {
+    return code;
+  }
+  match code {
+    NdSpan { pos: sp, inner: si } => ir::NdSpan { pos: sp, inner: guard_null_members(e, si, slots) },
+    NdTuple { items } => {
+      if len(items) != len(slots) {
+        return code;
+      }
+      out: vector<ir::Node> = [];
+      for m in items {
+        slot = slots[m#index]!;
+        out += [match el_types::base(slot) {
+          TyTuple { elems: sub } => guard_null_members(e, m, sub),
+          _ => if slot is TyOptional && calls_op(e, m, "OpConvIntFromNull") { guard_range(e, m, slot, slot, true) } else { m }
+        }];
+      }
+      ir::NdTuple { items: out }
+    },
+    NdIf { cond: ic, t: it, f: iff } => ir::NdIf { cond: ic, t: guard_null_members(e, it, slots), f: guard_null_members(e, iff, slots) },
+    NdBlock { block: bl } => {
+      if bl[0].name == "ncc" || len(bl[0].operators) == 0 {
+        return code;
+      }
+      b0 = bl[0];
+      b0.operators[len(b0.operators) - 1] = guard_null_members(e, b0.operators[len(b0.operators) - 1]!, slots);
+      ir::NdBlock { block: [b0] }
+    },
+    _ => code
+  }
+}
+
 // `Parser::narrow_tuple_members` (`@FR-N-Reserve`, `@FR-I-Narrow`): a tuple literal stored into a
 // declared tuple is stored member by member, and each NULLABLE narrow member is a slot of its
 // own — the checked narrowing where the member narrows, else the slot's declared-range guard
@@ -1039,7 +1121,7 @@ pub fn narrow_tuple_members(e: el::El, vars: el_vars::Vars, code: ir::Node, slot
         value = values[m#index]!;
         nm = m;
         if slot is TyOptional {
-          cn = implicit_checked_narrow(e, vars, m, value, slot);
+          cn = if null_source(e, m) { null } else { implicit_checked_narrow(e, vars, m, value, slot) };
           if cn != null {
             nm = cn!;
           } else if !(el_types::base(value) is TyNull) && !null_source(e, m) {
@@ -2313,7 +2395,9 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
     TyTuple { elems: want } => {
       ubtd_cs = if e.first_pass { -1 } else { match src { TyReference { n: ubn } => if starts_with(el::def(e, ubn).name, "__tuple<") { ubn } else { -1 }, _ => -1 } };
       if ubtd_cs >= 0 {
-        ub_cs = el_ex_tuple::unbox_tuple_dbref(e, vars, code, ubtd_cs, want);
+        // (Read at its OWN members: the conversion below then sees what each one is.)
+        own_cs = [for ta in el::def(e, ubtd_cs).attributes { el_types::without_deps(ta.typedef[0] ?? ir::TyVoid) }];
+        ub_cs = el_ex_tuple::unbox_tuple_dbref(e, vars, code, ubtd_cs, own_cs);
         if ub_cs != null {
           return convert_store(e, vars, ub_cs!.code, ub_cs!.tp, should, quiet: quiet);
         }
@@ -2348,6 +2432,15 @@ pub fn convert_store(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::Ty
             return ir::NdTuple { items: conv_items };
           },
           _ => {}
+        }
+      }
+      // `convert`'s tuple arm over a value that is no literal, one whose members change
+      // representation on the way: held once and rebuilt from its members (`tuple_convert`).  A
+      // stored tuple (`__tuple<…>`) is read out at its OWN members first.
+      if !e.first_pass && !(src is TyOptional) && changes_representation(e, src, should) {
+        held = el_ex_tuple::unbox_for_declared(e, vars, el_ex_base::ex(code, src), should);
+        if held.tp is TyTuple {
+          return el_ex_closure::tuple_declared(e, vars, held, want);
         }
       }
     },

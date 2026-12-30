@@ -191,9 +191,15 @@ impl Parser {
         }
     }
 
-    /// Read a single source line from a file (or VirtFS under WASM).
+    /// Read a single source line: from the text this parse read, else from a file (or VirtFS
+    /// under WASM).  The disk comes last because a name as short as `default/01_code.loft` is
+    /// found from one working directory and not from another, and the C must not tell them apart.
     fn read_source_line(&self, file: &str, line: u32) -> String {
-        if let Some(content) = self.lexer.page_file(file) {
+        if let Some(content) = self
+            .lexer
+            .source_text(file)
+            .or_else(|| self.lexer.page_file(file))
+        {
             return content
                 .lines()
                 .nth(line as usize - 1)
@@ -478,7 +484,10 @@ impl Parser {
         let mut named_args: Vec<(String, Value, Type)> = Vec::new();
         let mut in_named = false;
         let mut reduce_fwd_init: Option<String> = None;
+        // `@FR-C-Var` — an argument may hold a call of its own, so the place is set per argument.
+        let given_at = Self::call_at(&call_pos);
         loop {
+            self.variant_answers.at = Some(given_at);
             // @F17 — collect named arguments (`name: expr`) at the call site
             // Check for named argument: `name: expr`
             if let Some(arg_name) = self.lexer.peek_named_arg() {
@@ -504,7 +513,9 @@ impl Parser {
                     }
                 }
                 let mut p = Value::Null;
+                let opens = self.argument_opens();
                 let t = self.expression(&mut p);
+                self.note_given(given_at, usize::MAX, &arg_name, opens, &t);
                 self.expected = Type::Unknown(0);
                 let fact = std::mem::take(&mut self.operand_fact);
                 if self.abstract_on() {
@@ -631,7 +642,9 @@ impl Parser {
                     None
                 },
             );
+            let opens = self.argument_opens();
             let mut t = self.expression(&mut p);
+            self.note_given(given_at, arg_idx, "", opens, &t);
             self.pending_reduce_fwd_init = prev_fwd_init;
             if self.first_pass && name == "reduce" && arg_idx == 1 && t.is_unknown() {
                 reduce_fwd_init = self.last_forward_call.take();
@@ -720,6 +733,11 @@ impl Parser {
         }
         self.recall_vector_builtin(name, arg_aliases.first());
         self.check_call_arguments(name, val, &arg_aliases, &named_facts);
+        if matches!(name, "sort" | "sort_by")
+            && let Some(list) = types.first()
+        {
+            self.refile_after_sort(val, list);
+        }
         // Plan-07 phase 1, step 1.13 — wrap user-typed Call / CallRef
         // at the `(` token position so runtime errors inside the call
         // (panic, divide-by-zero in callee, etc.) can be reported with
@@ -968,6 +986,12 @@ impl Parser {
         };
         self.check_persist_copy_root(name, list, arg_pos);
         self.note_store_handoff(name, types);
+        if matches!(
+            special,
+            "map" | "filter" | "reduce" | "any" | "all" | "count_if"
+        ) {
+            self.open_calls = self.open_calls.saturating_add(1);
+        }
         match special {
             // @PLN105 Phase 1 — deliver(tag, value): hand the value's descriptor
             // handle to the host. Lower to OpDeliver(tag, value, db_tp), filling
@@ -1186,6 +1210,7 @@ impl Parser {
                 return self.parse_reduce(val, list, types);
             }
             "sort" if self.sort_is_special(source, types) => {
+                self.note_list_write("sort", list, types);
                 return self.parse_sort(val, list, types);
             }
             "clear"
@@ -1194,11 +1219,18 @@ impl Parser {
                     && let Some(ops) = self.vector_clear_lowering(&list[0], &types[0]) =>
             {
                 self.state_route("call:clear");
+                self.note_list_write("clear", list, types);
                 *val = Value::Insert(ops);
                 return Type::Void;
             }
-            "insert" => return self.parse_insert(val, list, types, arg_pos),
-            "reverse" => return self.parse_reverse(val, list, types),
+            "insert" => {
+                self.note_list_write("insert", list, types);
+                return self.parse_insert(val, list, types, arg_pos);
+            }
+            "reverse" => {
+                self.note_list_write("reverse", list, types);
+                return self.parse_reverse(val, list, types);
+            }
             "reserve" => return self.parse_reserve(val, list, types),
             "any" => return self.parse_any(val, list, types),
             "all" => return self.parse_all(val, list, types),

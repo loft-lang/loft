@@ -1,4 +1,5 @@
 uncarried	0
+port	selfhost/src/el_group.loft
 port	selfhost/src/el_ex_into.loft
 port	selfhost/src/el_ex_slot.loft
 port	selfhost/src/el_ex_link.loft
@@ -21,7 +22,6 @@ registered	loft#1159	A keyed tuple member is cleared and filled from a vector va
 registered	@FR-F-Ret	A keyed tuple member is copied in (`OpReplaceKeyed`) or cleared and filled from a vector value in the port's `el_expressions`.	selfhost/src/el_expressions.loft
 registered	@C75	The refusal of a copy of a type that owns a release is the port's scope lints.	selfhost/src/post_scope_lints.loft
 registered	@FR-H-Move	A stored reference's owned field taking the record is the port's `el_ex_assign`.	selfhost/src/el_ex_assign.loft
-registered	@FR-L-CapRebind	A closure's capture record sharing the local it captures is the port's `el_ex_assign`.	selfhost/src/el_ex_assign.loft
 registered	STORE_RECORDS.md	Names the use of a `LOFT_*` switch, which the port does not carry.
 registered	loft#796	The port lays a forward-typed field out before any read of it, so the Rust's backstop error for a field with no storage has no trigger there.
 registered	@C79	A key field written through an explicit `&` link into a keyed local is refused, never quietly made a copy, by the port's `note_key_write` (the plan 246 cell w47a passes both halves).	selfhost/src/el_ex_place.loft

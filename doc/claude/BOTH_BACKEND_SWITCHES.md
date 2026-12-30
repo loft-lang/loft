@@ -322,6 +322,11 @@ to the other: a plain bind writes through the ended link, and a `&` makes the ea
 a copy into an unbound variable.  It is the falsifier of
 `binding/B-Scope/a-link-and-a-plain-bind-of-one-name-in-ended-scopes-are-two-bindings`.
 
+**`LOFT_NO_LINK_NULL_IN_PLACE=1`** (`@FR-B-Ref-Uniform`, parser, BOTH backends) writes `p = null`
+on a `&` collection as the null reference, not into the slot the link names: a local's store is
+released twice and a field keeps its list.  It is the falsifier of
+`binding/B-Ref-Uniform/a-null-written-through-a-link-to-a-collection-reaches-the-slot`.
+
 The copy rule meets a CAPTURED local at three switches, each the falsifier of a cell in
 `closures/L-CapHeap` or `closures/L-CapWrite`:
 
@@ -419,6 +424,9 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
 - **`LOFT_NO_CAPTURE_KEEP=1`** (`@FR-P-Cap-View`, before the scope pass, BOTH backends) writes no
   copy in front of a new value of a captured place: `match b { B { k } => { b.k = mk(50); k.n } }`
   reads the new value (`scopes::capture_keep`).
+- **`LOFT_NO_TEXT_CAPTURE_PLACE=1`** (`@FR-P-Cap-View`, before the scope pass, BOTH backends) drops
+  a write to a captured text on every path once one path gave its place a new value: `if c { e = B; }
+  t += "y"` reaches `e` on none (`scopes::capture_keep`).
 - **`LOFT_NO_CAPTURE_BOUND_WITHIN=1`** (`@FR-P-Cap-View`, before the scope pass, BOTH backends)
   counts a read of a capture its own statement binds first as a read of what the last turn of a
   loop ended: the copy is written in front of the bind and reads an unwritten slot.
@@ -435,6 +443,13 @@ The copy rule meets a CAPTURED local at three switches, each the falsifier of a 
   `(a, c) = t; t.0 = mk(50); a.n` reads the record the write released.
 - **`LOFT_NO_UNWRAPPED_MEMBER_COPY=1`** (`@FR-T-Cons`, parse time, BOTH backends) puts a place read
   through `!`, `?` or `??` into a tuple as it is: `t = (y.b!, 2); t.0.n = 9` writes into `y`.
+- **`LOFT_NO_NESTED_MEMBER_OWNER=1`** (`@FR-H-FreeTwice`, parse time, BOTH backends) leaves, in
+  an instance of a generic, the copy of a tuple inside a returned tuple without its owner:
+  `m = (v, 2); (m, 5)` releases the copy of `v` twice.
+- **`LOFT_NO_HANDED_COPY=1`** (`@FR-B-Copy`, `@FR-T-Cons`, parse time, BOTH backends) leaves, in an
+  instance of a generic, what a nested call lends uncopied: `y = id(x)` over a list, `(id(x), 2)`.
+- **`LOFT_NO_BUFFERLESS_MINT=1`** (`@FR-F-Ret`, `@FR-O-Witness`, scope pass, BOTH backends) reads a call
+  that takes no return buffer as one that lends: a local bound from it in one arm leaks.
 - **`LOFT_NO_WITNESSED_COPY=1`** (`@FR-B-Copy`, scope pass, BOTH backends) leaves a plain bind a
   view when the name takes a branch in another bind: `x = k.o; x.n = 3; x = k.q ?? o` writes
   3 into `k.o`.

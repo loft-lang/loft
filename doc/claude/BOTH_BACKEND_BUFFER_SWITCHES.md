@@ -142,9 +142,13 @@ frame and the stores its `frame_holds` retain leak past the call (`unfreed` in t
 backends) lets a rebind of a captured vector local that reads the local itself (`a = a + [3]`,
 `a = a[0..1]`) work in the local's store again, and drops the detach that keeps a loop pass's
 closure record on the store it was built with (`scopes::rebound_captures`, records confined to
-the pass).  The first bisect step for a closure that sees its local's later rebind;
-`LOFT_STRICT_STORES=1` and the leak gate are the falsifiers, since an escaping closure then reads
-a freed store.  **`LOFT_NO_CAPREBIND_KEEP=1`** lets the last-use pass free a store a captured
+the pass).  The closure then reads the new value.  The first bisect step for a closure that sees
+its local's later rebind; `LOFT_STRICT_STORES=1` and the leak gate are the falsifiers, since an
+escaping closure then reads a freed store.  **`LOFT_NO_READ_REBUILD_LET_GO=1`** (`@FR-E-Asgn`,
+scope pass) leaves the store of a new record literal with the work record it was built in
+(`x = P { k: f(fn… x.k …) }`): in a loop the lambda reads an emptied record from the second pass
+on, and an enum is released twice.
+**`LOFT_NO_CAPREBIND_KEEP=1`** lets the last-use pass free a store a captured
 local was bound to at its last read here (`scopes::last_use`), while the closure record still
 reads it: a use after free the next allocation exposes (`--native-c` under
 `LOFT_STRICT_STORES=1` names it; the interpreter under `LOFT_POISON=1` reads a corrupt

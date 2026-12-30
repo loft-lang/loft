@@ -19,13 +19,13 @@ port	selfhost/src/el_par.loft
 port	selfhost/src/scope_view_walk.loft
 port	selfhost/src/el_ex_object.loft
 port	selfhost/src/el_diag.loft
+port	selfhost/src/sandbox.loft
 registered	loft#1692	A nullable narrow element is read with its declared nullability in the port's shared element read.	selfhost/src/el_ex_base.loft
 registered	loft#1225	The port refuses a keyed write whose collection is no plain local, a tuple element among them (`el_ex_place`: "a keyed write into a field or a nullable keyed local").
 registered	BOTH_BACKEND_SWITCHES.md	Names the home of the `LOFT_NO_HOLE_SUBJECT_BORROWS` switch, which the port does not have.
 registered	loft#1950	The port refuses a loop over a struct with a plain `fn next` before its body is read (`el_ex_loop::for_expr`), so the body raises no type error of its own.
 registered	loft#2630	A loop variable's spelling and the ended binding it gives back are the port's loop binding (`ended_spelling`, `restore_loop_spelling`).	selfhost/src/el_ex_base.loft
 registered	loft#762	A `_` loop binding gets a fresh `___N` slot per loop in the port's `loop_var`.	selfhost/src/el_ex_base.loft
-registered	@C130	The port refuses a `for` filter that is no boolean (`el_ex_for::loop_filter`: "a `for` filter that is not a boolean") rather than coercing it as a condition.
 registered	@FR-R-LiteralWalk	A `for` over a short scalar literal is walked through its temps in the port's `literal_walk`.	selfhost/src/el_ex_for.loft
 registered	@PLN115	The port records no resolution index: recording a loop binder's declaration is host tooling it does not replace.
 registered	loft#808	The port refuses a `par` worker answering a type with no lane, a tuple among them (`el_par::par_for`: "a `par` worker answering this type: …"), so no worker's answer is boxed into a `__tuple` record.
@@ -44,4 +44,4 @@ registered	@FR-F-Args	The port refuses an `insert` whose element reads the vecto
 registered	loft#1548	The port refuses an `insert` whose element reads the vector it goes into (`insert_call`: "an `insert` into this collection or of this element: …"), so nothing is staged.
 registered	@PLN135	A hash reserves its bucket table (`OpReserveHash`) in the port's reserve call.	selfhost/src/el_ex_store.loft
 registered	loft#1868	read as missing in the port (no stride marker for a tuple element in `vector_step`), but the cell a-generic-over-a-vector-of-tuples-of-its-type-variables.loft, which walks such vectors, passes on both: no difference measured
-registered	@FR-O-Proxy	the port answers as Rust on a `for` over a generator of `(integer, S)` tuples (measured); no single function carries the rule
+port	selfhost/src/el_walk_places.loft

@@ -36,7 +36,8 @@ fn told_at(s: state::State, defs: const vector<ir::Definition>) -> state_ops::Pl
 // file is named from `root`, the directory of the program, and not from the root of this machine.
 pub fn shown(s: state::State, defs: const vector<ir::Definition>, root: text) -> text {
   at = told_at(s, defs);
-  e = diagnostics::DiagEntry { level: diagnostics::DG_ERROR, code: "", message: s.fault, file: at.path, line: at.line, col: 1 };
+  col = if s.asked_path != "" && s.asked_col > 0 { s.asked_col } else { 1 };
+  e = diagnostics::DiagEntry { level: diagnostics::DG_ERROR, code: "", message: s.fault, file: at.path, line: at.line, col: col };
   out = diagnostics_text::entry_text(e, diagnostics_text::look(crt::error_is_terminal()));
   if at.path != "" {
     out = out.replace("  --> {at.path}:", "  --> {opt_names::name_from(at.path, root, "")}:");

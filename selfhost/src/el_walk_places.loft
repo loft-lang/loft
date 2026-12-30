@@ -17,6 +17,9 @@ use el_types;
 use el_vars;
 use own;
 use el_ex_walk;
+use el_captured_slot;
+use el_ex_substitute;
+use el_schema;
 use ir_pass_tree;
 use scope_fn;
 use scope_pure_reuse;
@@ -305,27 +308,109 @@ pub fn through_null_arm(e: el::El, node: ir::Node) -> ir::Node {
   cur
 }
 
-fn holder_struct_tp_of_expr(e: el::El, f: ir::Function, expr: ir::Node) -> integer {
-  match el_ir::unspan(expr) {
-    NdVar { n: v } => {
-      tp = el_types::base(el_types::peel_link(fn_var_tp(f, v)));
-      match tp {
-        TyReference { n: d } => el::def(e, d).known_type,
-        TyEnum { n: d, is_ref } => if is_ref { el::def(e, d).known_type } else { 65535 },
-        _ => 65535
-      }
+// The struct a place's field step names (`PlaceStep::Field`): 65535 where no type is known.
+fn holder_or_none(e: el::El, f: ir::Function, base: ir::Node) -> integer {
+  tp = holder_type(e, f.variables, base);
+  if tp < 0 { 65535 } else { tp }
+}
+
+// Variable `v`'s type among a function's `vars`, unknown for none.
+fn var_tp(vars: const vector<ir::Variable>, v: integer) -> ir::TypeT {
+  if v >= 0 && v < len(vars) && len(vars[v]!.type_def) > 0 {
+    vars[v]!.type_def[0]!
+  } else {
+    ir::TyUnknown { n: 0 }
+  }
+}
+
+// `Parser::holder_type`: the schema type a field-access base evaluates to — a record local's
+// type, the type a nested field read names as its third operand, or a vector ELEMENT's type —
+// a record of the vector's element type, its key owner; -1 for any other base.
+// loft#1367: a `vector<S?>` element read is matched through its present arm to find the holder.
+pub fn holder_type(e: el::El, vars: const vector<ir::Variable>, base: ir::Node) -> integer {
+  match through_null_arm(e, base) {
+    NdVar { n } => {
+      d = match el_types::base(var_tp(vars, n)) {
+        TyReference { n: r } => r,
+        TyRefVar { inner } => match el_types::base(inner) { TyReference { n: r } => r, _ => -1 },
+        _ => -1
+      };
+      kt = if d < 0 { el::NO_TYPE } else { el::def(e, d).known_type };
+      if kt == el::NO_TYPE { -1 } else { kt }
+    },
+    // A value tested as it is read (`v[0]!`, `r.q!`) or held in a tuple: its type says it.
+    NdBlock { block } => if len(block) > 0 && len(block[0]!.result) > 0 { record_type(e, block[0]!.result[0]!) } else { -1 },
+    NdTupleGet { var: t, idx: i } => match el_types::base(el_types::peel_link(var_tp(vars, t))) {
+      TyTuple { elems } => record_type(e, elems[i] ?? ir::TyVoid),
+      _ => -1
     },
     NdCall { def_nr, args } => {
-      if len(args) >= 3 && el::def(e, def_nr).name == "OpGetField" {
-        match el_ir::unspan(args[2]!) {
-          NdInt { n: kt } => if kt >= 0 && kt < 65535 { kt } else { 65535 },
-          _ => 65535
+      hnm = el::def(e, def_nr).name;
+      // A call that answers a record, or a link to one.
+      if !starts_with(hnm, "Op") {
+        return record_type(e, el::def(e, def_nr).returned[0] ?? ir::TyVoid);
+      }
+      if hnm == "OpVectorRef" || hnm == "OpVectorRefNullable" || hnm == "OpGetVector" || hnm == "OpGetVectorNullable" {
+        helem = vector_element_type(e, vars, args[0] ?? ir::NdNull);
+        return if helem < 0 { -1 } else { el_schema::key_owner(e, helem) };
+      }
+      // A record a lambda captured, read from its slot.
+      if hnm == "OpGetDbRef" {
+        held = el_captured_slot::slot_type(e, through_null_arm(e, base));
+        return if held == null { -1 } else { record_type(e, held!) };
+      }
+      if hnm != "OpGetField" {
+        return -1;
+      }
+      match el_ir::unspan(args[2] ?? ir::NdNull) {
+        NdInt { n } if n >= 0 && n != el::NO_TYPE => n,
+        _ => {
+          outer = holder_type(e, vars, args[0] ?? ir::NdNull);
+          off = match el_ir::unspan(args[1] ?? ir::NdNull) { NdInt { n } => n, _ => -1 };
+          if outer < 0 || off < 0 { -1 } else { field_content_at(e, outer, off) }
         }
-      } else {
-        65535
       }
     },
-    _ => 65535
+    _ => -1
+  }
+}
+
+// `Parser::record_type`: the schema type of the record a value of type `tp` is, -1 for any other.
+pub fn record_type(e: el::El, tp: ir::TypeT) -> integer {
+  d = match el_types::base(el_types::peel_link(tp)) { TyReference { n } => n, TyEnum { n, is_ref } => if is_ref { n } else { -1 }, _ => -1 };
+  kt = if d < 0 { el::NO_TYPE } else { el::def(e, d).known_type };
+  if kt == el::NO_TYPE { -1 } else { kt }
+}
+
+// `Stores::field_content_at`: the type of the field at byte `off` of struct `s`, -1 for none.
+fn field_content_at(e: el::El, s: integer, off: integer) -> integer {
+  for f in el_schema::struct_fields(e, s) {
+    if f.position == off {
+      return f.content;
+    }
+  }
+  -1
+}
+
+// `Parser::vector_element_type`: the schema type of the ELEMENT of a vector expression — a
+// local's, or a vector field's reached through `holder_type`; -1 for any other.
+pub fn vector_element_type(e: el::El, vars: const vector<ir::Variable>, vec: ir::Node) -> integer {
+  match through_null_arm(e, vec) {
+    NdVar { n } => match el_types::base(var_tp(vars, n)) {
+      TyVector { inner } => {
+        vd = el_ex_substitute::type_def_nr(e, el_types::base(inner));
+        if vd < 0 || el::def(e, vd).known_type == el::NO_TYPE { -1 } else { el::def(e, vd).known_type }
+      },
+      _ => -1
+    },
+    NdCall { def_nr } => {
+      if el::def(e, def_nr).name != "OpGetField" {
+        return -1;
+      }
+      vt = holder_type(e, vars, vec);
+      if vt < 0 { -1 } else { el_schema::element_of(e, vt) }
+    },
+    _ => -1
   }
 }
 
@@ -401,7 +486,7 @@ pub fn replace_place_of(e: el::El, f: ir::Function, node: ir::Node) -> ReplacePl
         if !base_p.valid {
           return no_place();
         }
-        st = if nm == "OpGetField" { holder_struct_tp_of_expr(e, f, args[0]!) } else { 65535 };
+        st = if nm == "OpGetField" { holder_or_none(e, f, args[0]!) } else { 65535 };
         base_p.steps += [field_step(st, off)];
         return base_p;
       }

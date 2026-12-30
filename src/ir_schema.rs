@@ -1154,6 +1154,7 @@ fn write_definition(out: &mut String, d: &Definition) {
     write_str(out, &d.no_prefill.encode());
     let _ = write!(out, ",\"returned_const\":{}", d.returned_const);
     let _ = write!(out, ",\"returned_ref\":{}", d.returned_ref);
+    let _ = write!(out, ",\"returned_ref_param\":{}", d.returned_ref_param);
     out.push_str(",\"store_facts\":"); // @PLN237
     write_str(out, &d.store_facts);
     // forced_size: Option<u8>, n ∈ {1,2,4,8}; 0 is never valid → encodes None.
@@ -1496,7 +1497,10 @@ fn definition_from_parsed(p: &Parsed) -> Result<Definition, TypeDecodeError> {
             Ok(f) => as_bool(f)?,
             Err(_) => false,
         }, // @FR-B-RefType-Return
-        returned_ref_param: u16::MAX,
+        returned_ref_param: match field(p, "returned_ref_param") {
+            Ok(f) => as_u16(f)?,
+            Err(_) => u16::MAX,
+        },
         returned_ref_ool: false,
         // Tolerant of older JSON without the field, as `returned_fact` is.
         store_facts: match field(p, "store_facts") {
@@ -2569,7 +2573,7 @@ mod tests {
             no_prefill: crate::data::NoPrefill::decode("l3,5;m7"),
             returned_const: true,
             returned_ref: true,
-            returned_ref_param: u16::MAX,
+            returned_ref_param: 1,
             returned_ref_ool: false,
             store_facts: String::new(),
             const_ref: None,

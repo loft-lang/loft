@@ -27,6 +27,7 @@ use lower;
 use run;
 use lil_test;
 use lil_test_run;
+use lil_build_times;
 use lil_test_armed;
 use lil_profile;
 use lil_c_driver;
@@ -42,6 +43,7 @@ use lil_migrate_long;
 use lil_kept_file;
 use lil_layout;
 use lil_library_image;
+use lil_native_tests;
 use lil_image_name;
 use lil_per_file;
 use lil_registry;
@@ -51,6 +53,8 @@ use test_target;
 use lang_server;
 use lil_dap;
 use lil_interactive;
+use lil_placement_rt;
+use lil_placement_serve;
 use loft_root;
 use loft_version::LOFT_VERSION;
 
@@ -336,9 +340,76 @@ fn try_legacy_modes(raw_args: vector<text>, handled: &boolean) -> integer {
 // This loft, as another program is told of it.
 fn own_tool() -> text { "{program_directory()}/loft{if crt::windows() { ".exe" } else { "" }}" }
 
+fn resolve_placement_std(default_dir: text, err_code: &integer) -> ir::Bundle? {
+  if default_dir == "" {
+    return resolve_std_bundle("", false, err_code);
+  }
+  root = discover_loft_root("", false);
+  if root != "" && lil_test_run::canonical_path(default_dir) == lil_test_run::canonical_path("{root}/default") {
+    return resolve_std_bundle("", false, err_code);
+  }
+  if !exists("{default_dir}/01_code.loft") {
+    eprintln("loft: cannot read standard library from `{default_dir}`");
+    err_code = 2;
+    return null;
+  }
+  why = "";
+  given = lil_library_image::made(default_dir, why);
+  if given == null { eprintln("loft: {why}"); }
+  err_code = if given == null { 3 } else { 0 };
+  given
+}
+
 #long "inherited"
 pub fn run_cli(raw_args: vector<text>) -> integer {
   crt::settle_pwd();
+  if len(raw_args) > 0 && raw_args[0]! == "--lib-worker" {
+    if crt::windows() {
+      eprintln("loft: --lib-worker: out-of-process placement needs a Unix host");
+      return 2;
+    }
+    std_arg = "";
+    for k in 1..len(raw_args) {
+      if raw_args[k]! == "--default" && k + 1 < len(raw_args) {
+        std_arg = raw_args[k + 1]!;
+      }
+    }
+    w_arg = if len(raw_args) > 1 { raw_args[1]! } else { "" };
+    p_arg = if len(raw_args) > 2 { raw_args[2]! } else { "" };
+    if w_arg == "" || p_arg == "" || std_arg == "" || w_arg == "--default" || p_arg == "--default" {
+      eprintln("loft: --lib-worker is internal; usage: --lib-worker <wire> <pkg_dir> --default <stdlib_dir>");
+      return 2;
+    }
+    std_rc = 0;
+    std_b = resolve_placement_std(std_arg, std_rc);
+    if std_b == null { return std_rc; }
+    return lil_placement_serve::run_worker(std_b!, w_arg, p_arg);
+  }
+  if len(raw_args) > 0 && raw_args[0]! == "--lib-server" {
+    if crt::windows() {
+      eprintln("loft: --lib-server: out-of-process placement needs a Unix host");
+      return 2;
+    }
+    std_arg = "";
+    for k in 1..len(raw_args) {
+      if raw_args[k]! == "--default" && k + 1 < len(raw_args) {
+        std_arg = raw_args[k + 1]!;
+      }
+    }
+    a_arg = if len(raw_args) > 1 { raw_args[1]! } else { "" };
+    p_arg = if len(raw_args) > 2 { raw_args[2]! } else { "" };
+    if a_arg == "" || p_arg == "" || a_arg == "--default" || p_arg == "--default" {
+      eprintln("loft: usage: --lib-server <host:port> <pkg_dir> [--default <stdlib_dir>]\n\nServes ONE library's `pub fn` surface to consumers that declare\n`placement = \"remote\"`.  Point them at it with\nLOFT_REMOTE_<NAME>=<host:port>.\n\nThe address is yours to choose and there is no default.  This is\nnot an authenticated or encrypted channel and it is not a sandbox:\nit runs the library's functions for whoever connects, so bind it\nwhere only what should reach it can — 127.0.0.1 for a local test,\na private network or a tunnel otherwise.");
+      return 2;
+    }
+    std_rc = 0;
+    std_b = resolve_placement_std(std_arg, std_rc);
+    if std_b == null { return std_rc; }
+    return lil_placement_serve::run_server(std_b!, a_arg, p_arg);
+  }
+  if len(raw_args) > 0 && raw_args[0]! == lil_build_times::MEASURE {
+    return lil_build_times::measure(raw_args[1..]);
+  }
   was_legacy = false;
   leg_rc = try_legacy_modes(raw_args, was_legacy);
   if was_legacy {
@@ -696,9 +767,6 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       html_host_provided = true;
     } else if a == "--fresh" {
       fresh_repl = true;
-    } else if a == "--lib-worker" || a == "--lib-server" {
-      eprintln("loft: {a}: out-of-process library placement channel closed");
-      return 0;
     } else if a == "--tests" {
       tpath = ".";
       #decreases len(raw_args) - i
@@ -1020,9 +1088,9 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     tier = if production { lil_c_driver::TIER_PRODUCTION } else if native_debug { lil_c_driver::TIER_DEBUG } else { lil_c_driver::TIER_CHECK };
     leak_check = (env_variable("LOFT_LEAK_CHECK") ?? "") != "" || (env_variable("LOFT_NATIVE_LEAK_CHECK") ?? "") != "";
     host_rc = if lil_test_armed::needs_armed_runner([tests_dir]) {
-      lil_test_armed::run_cli_tests(std!, [tests_dir], rt_dir, tier, native_mode, lib_dirs, project_dir, leak_check, no_warnings, deny_warnings, eff_timeout)
+      lil_test_armed::run_cli_tests(std!, [tests_dir], rt_dir, tier, native_mode, lib_dirs, project_dir, leak_check, no_warnings, deny_warnings, eff_timeout, root)
     } else if native_mode {
-      lil_c_driver::run_native_tests(std!, [tests_dir], rt_dir, tier, lib_dirs, project_dir, no_warnings, deny_warnings, eff_timeout)
+      lil_native_tests::run_native_tests(std!, [tests_dir], rt_dir, tier, lib_dirs, project_dir, no_warnings, deny_warnings, eff_timeout, root)
     } else {
       lil_test_run::run_pure_batch_from_std(std!, [tests_dir], lib_dirs, project_dir, leak_check, no_warnings, deny_warnings, true)
     };
@@ -1041,7 +1109,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
         }
         dtarget = if exists("{dd}/tests") { "{dd}/tests" } else { dd };
         drc = if native_mode {
-          lil_c_driver::run_native_tests(std!, [dtarget], rt_dir, tier, dlibs, dd, !strict_deps, dep_warn_deny, eff_timeout)
+          lil_native_tests::run_native_tests(std!, [dtarget], rt_dir, tier, dlibs, dd, !strict_deps, dep_warn_deny, eff_timeout, root)
         } else {
           lil_test_run::run_pure_batch_from_std(std!, [dtarget], dlibs, dd, leak_check, !strict_deps, dep_warn_deny, true)
         };
@@ -1205,7 +1273,23 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   // Native execution mode (with automatic interpreter fallback when no C compiler is present and
   // `--native` / `--native-c` / `--out` / `--ship` was not explicitly requested).
   use_native = native_mode;
+  require_native = lil_test_run::require_native_on();
+  if use_native && env_variable("LOFT_FORCE_NATIVE_BUILD_FAIL") != null {
+    if require_native {
+      eprintln("loft: LOFT_REQUIRE_NATIVE is set, but native execution was unavailable (LOFT_FORCE_NATIVE_BUILD_FAIL); refusing to fall back to the interpreter.  Fix what that names, or unset LOFT_REQUIRE_NATIVE to allow interpreter fallback.");
+      return 2;
+    }
+    if native_requested || has_dist_dir || ship_build {
+      eprintln("loft: native compilation failed (LOFT_FORCE_NATIVE_BUILD_FAIL)");
+      return 1;
+    }
+    use_native = false;
+  }
   if use_native && !lil_c_driver::has_c_compiler() {
+    if require_native {
+      eprintln("loft: LOFT_REQUIRE_NATIVE is set, but native execution was unavailable (no C compiler found (set LOFT_CC or CC)); refusing to fall back to the interpreter.  Fix what that names, or unset LOFT_REQUIRE_NATIVE to allow interpreter fallback.");
+      return 2;
+    }
     if native_requested || has_dist_dir || ship_build {
       eprintln("loft: no C compiler found (set LOFT_CC or CC)");
       return 1;
@@ -1227,11 +1311,13 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     && per_file::write_dir() == ""
     && per_file::check_dir() == ""
     && (env_variable("LOFT_CHECK_WORLD") ?? "") == ""
+    && !lil_placement_rt::require_placement_on()
     && !lil_test_run::is_sandboxed(file_name);
   used_per_file = false;
   prog_cwd = false;
+  times = lil_build_times::start();
   if auto_per_file {
-    pf = lil_per_file::build_program_per_file_c(std!, file_name, lib_dirs, project_dir, no_warnings, denied, rt_dir, root, c_tmp);
+    pf = lil_per_file::build_program_per_file_c(std!, file_name, lib_dirs, project_dir, no_warnings, denied, rt_dir, root, c_tmp, times, native_requested || has_dist_dir || ship_build);
     if pf.status == 0 {
       used_per_file = true;
       prog_cwd = pf.cwd;
@@ -1243,14 +1329,33 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     placed_nat = per_file::empty_placed_state();
     rc_nat = 0;
     b_nat = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_nat, open_world, rc_nat, check_only);
+    lil_c_driver::front_costs(times, placed_nat);
     if b_nat == null {
       return rc_nat;
+    }
+    if native_requested || has_dist_dir || ship_build {
+      why_rp = lil_placement_rt::require_placement_refusal(b_nat!, file_name, true);
+      if why_rp != "" {
+        eprintln(why_rp);
+        return 1;
+      }
+    } else if len(lil_placement_rt::placed_libs_of(b_nat!, file_name)) > 0 {
+      return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, no_warnings, denied);
     }
     if !lil_layout::can_take_over(b_nat!, file_name) {
       return 1;
     }
     prog_cwd = b_nat!.cwd;
-    rc_emit = lil_c_driver::emit_program_c_file(b_nat!, placed_nat, rt_dir, c_tmp);
+    refused = "";
+    rc_emit = lil_c_driver::emit_program_c(b_nat!, placed_nat, rt_dir, c_tmp, refused);
+    if refused != "" && !native_requested && !ship_build && !has_dist_dir && env_variable("LOFT_REQUIRE_NATIVE") == null {
+      eprintln("loft: {refused}; running interpreted instead.");
+      return lil_test_run::run_pure_program_from_std(std!, file_name, lib_dirs, project_dir, user_args, true, false);
+    }
+    if refused != "" {
+      eprintln("loft: {refused}");
+      return 2;
+    }
     if rc_emit != 0 {
       return rc_emit;
     }
@@ -1264,7 +1369,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   } else {
     lil_c_driver::TIER_CHECK
   };
-  built = lil_c_driver::compile_c_to_binary(c_tmp, rt_dir, tier, file_name, lib_dirs, timeout_secs, has_dist_dir);
+  built = lil_c_driver::compile_c_to_binary(c_tmp, rt_dir, tier, file_name, lib_dirs, timeout_secs, times, has_dist_dir);
   if !built.ok {
     if built.stderr != "" {
       eprint(built.stderr);

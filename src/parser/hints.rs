@@ -264,6 +264,57 @@ impl Parser {
         });
     }
 
+    /// The library functions that write the list they are called on, and nothing else of the
+    /// caller's.
+    const WRITES_ITS_LIST: [&'static str; 6] =
+        ["clear", "insert", "remove", "reverse", "sort", "sort_by"];
+
+    /// `d_nr` is called with `list` as its first argument: judge the write where it is one of
+    /// the library's that make one (`@FR-Cap-Write`).  A generic one is an instance registered
+    /// under the caller's source (the `sort` of a list of records), and keeps its template's
+    /// position.
+    pub(crate) fn note_list_call(&mut self, d_nr: u32, list: &Value, tp: &Type) {
+        if !self.in_sandbox || self.first_pass {
+            return;
+        }
+        let def = self.data.def(d_nr);
+        let library = def.source == 0 || (def.is_instance() && def.is_stdlib());
+        let Some(callee) = Self::WRITES_ITS_LIST
+            .into_iter()
+            .find(|n| library && def.original_name() == *n)
+        else {
+            return;
+        };
+        self.judge_list_write(callee, list, tp);
+    }
+
+    /// A library function that writes the vector it is called on, lowered here instead of called:
+    /// `insert`, `remove`, `reverse`, `sort`, and the `clear` of a vector whose records others
+    /// name.  No argument is bound to its declared `self`, so what the binding asks is asked here,
+    /// and every such lowering asks it: may a `const` list be handed to it (`@C124`,
+    /// [`Self::report_const_argument`]), and is the list a sandboxed function's to change
+    /// (`@FR-Cap-Write`).
+    pub(crate) fn note_list_write(&mut self, callee: &str, args: &[Value], types: &[Type]) {
+        let (Some(list), Some(tp)) = (args.first(), types.first()) else {
+            return;
+        };
+        if self.first_pass || !matches!(tp.peel_link().base(), Type::Vector(..)) {
+            return;
+        }
+        self.judge_list_write(callee, list, tp);
+        let tp = tp.peel_link();
+        self.report_const_argument(
+            list,
+            tp,
+            false,
+            ConstHandOff::Declared {
+                callee,
+                nr: 0,
+                param: Some("self"),
+            },
+        );
+    }
+
     /// May this expected type seed a short lambda's parameter types?
     ///
     /// The one predicate behind every `⇐` push site that can carry a `fn(…)`, so the

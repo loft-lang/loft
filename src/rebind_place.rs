@@ -103,7 +103,8 @@ struct Order {
     switched: Vec<(usize, usize, Vec<u16>)>,
 }
 
-/// Does `code` hold an `x = f(…, x, …)` with `f` a loft-bodied function?
+/// Does `code` hold an `x = f(…, x, …)` with `f` a loft-bodied function, here or in the file its
+/// header was written from ([`admit_callee`] admits both)?
 fn has_candidate(data: &Data, code: &Value) -> bool {
     code.any_node(&mut |n| {
         let Value::Set(x, val) = n else {
@@ -114,7 +115,7 @@ fn has_candidate(data: &Data, code: &Value) -> bool {
         };
         (*f as usize) < data.definitions.len()
             && data.def(*f).rust().is_empty()
-            && *data.def(*f).code() != Value::Null
+            && (*data.def(*f).code() != Value::Null || placed_with_answer(data, *f))
             && args
                 .iter()
                 .any(|a| matches!(a.unspan(), Value::Var(v) if v == x))

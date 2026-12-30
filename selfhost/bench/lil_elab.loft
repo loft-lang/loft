@@ -66,21 +66,24 @@ struct ResolvedLibs {
 }
 
 fn resolve_dir_for(f: text, raw: text) -> text {
-  if raw == "" || raw.starts_with("/") || exists(raw) {
+  if raw == "" || raw.starts_with("/") {
     return raw;
+  }
+  if exists(raw) {
+    return el::absolute(raw);
   }
   rules_at = f.find("/rules/") ?? -1;
   if rules_at > 0 {
     suite_cand = "{f[0..rules_at]}/{raw}";
     if exists(suite_cand) {
-      return suite_cand;
+      return el::absolute(suite_cand);
     }
   }
   fdir = lil_stage_wire::parent_dir(f);
   if fdir != "" {
     rel_cand = "{fdir}/{raw}";
     if exists(rel_cand) {
-      return rel_cand;
+      return el::absolute(rel_cand);
     }
   }
   raw
@@ -397,7 +400,8 @@ fn elaborate_one_spec(
     if open_world || e.placed.per_file {
       b_for_lint.open_world = true;
     }
-    post_scope_lints::run_post_scope_lints(e, front_bundle::lint_snapshot(b_for_lint), tree ?? 0);
+    front_bundle::built_apart(b_for_lint, e.placed);
+    post_scope_lints::bind_and_lint(e, b_for_lint, tree ?? 0, upto);
     if !diagnostics::has_errors(e.diags) {
       b = b_for_lint;
       sb_res = sandbox::run_admission(e, b, tree ?? 0, sb_cfg, cap_info);

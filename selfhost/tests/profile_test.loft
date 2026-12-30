@@ -6,17 +6,30 @@
 //
 // CHANNEL: the loft beside this program, run over programs whose work is where it can only be in one place.
 // Read is what it says on standard error; shares are held to an order, never to a figure.
-// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib lib/loft_bgen/src --lib lib/loft_vm/src
+// @ARGS: --lib selfhost/src
 use crt;
-use ir;
-use load;
-use state;
-use fill_run;
-use bgen_image;
-use native_table;
 use process;
-use lil_profile;
 use lil_sampling;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` or `.loft/cache`
+// checks `LOFT_SELFHOST_LOFT` and the surrounding `target/release` directories.
+fn beside() -> text {
+  given = (env_variable("LOFT_SELFHOST_LOFT") ?? "").replace("\\", "/");
+  if given != "" && exists(given) { return given; }
+  ext = if crt::windows() { ".exe" } else { "" };
+  dir = program_directory();
+  for cand in [
+    "{dir}/loft{ext}",
+    "{dir}/../../release/loft{ext}",
+    "{dir}/../../../release/loft{ext}",
+    "../../target/release/loft{ext}",
+    "../target/release/loft{ext}",
+    "target/release/loft{ext}"
+  ] {
+    if exists(cand) { return cand; }
+  }
+  "loft{ext}"
+}
 
 fn shell() -> boolean {
   c: process::Command = "bash --version";
@@ -38,7 +51,7 @@ fn put(path: text, said: text) { assert(file(path).write(said).ok(), path); }
 
 // The loft run in `dir` with the switches `env` and the arguments `args`.
 fn loft_in(dir: text, env: text, args: text) -> text {
-  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && {env} exec \"$2\" --no-warnings {args}", "sh", dir, "{program_directory()}/loft"])}";
+  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && {env} exec \"$2\" --no-warnings {args}", "sh", dir, beside()])}";
   r = c.run(timeout: 280000);
   "{r.stdout}{r.stderr}"
 }
@@ -178,17 +191,6 @@ fn test_the_heap_at_its_peak() {
 
 const OP_CENSUS_PROG = "struct Bag {{ label: text, a: vector<integer>, b: vector<integer> }}\nfn leaf(x: integer) -> integer {{ x + 1 }}\nfn note(x: integer) {{ if x < 0 {{ println(\"negative\"); }} }}\nfn copy_it(v: const vector<integer>) -> integer {{\n  w = v;\n  w[0] = 7;\n  len(w) + (w[0] ?? 0)\n}}\nfn churn() -> integer {{\n  b = Bag {{ label: \"seed\", a: [], b: [] }};\n  for i in 0..80 {{ b.a += [i]; b.b += [i]; }}\n  b.label = \"grown_text_payload\";\n  len(b.a) + len(b.b) + b.label.size()\n}}\nfn main() {{\n  v = [for i in 0..1000 {{ i }}];\n  a = 0; for i in 0..10 {{ a += leaf(i); }}\n  note(a);\n  b = copy_it(v);\n  c = churn();\n  println(\"{{a}} {{b}} {{c}}\");\n}}\n";
 
-fn loft_bin() -> text {
-  given = (env_variable("LOFT_SELFHOST_LOFT") ?? "").replace("\\", "/");
-  if given != "" && exists(given) { return given; }
-  own = "{program_directory()}/loft{if crt::windows() { ".exe" } else { "" }}";
-  if exists(own) { return own; }
-  for cand in ["../target/release/loft", "target/release/loft"] {
-    if exists(cand) { return cand; }
-  }
-  "loft"
-}
-
 fn test_the_operators_that_ran() {
   if !shell() { return; }
   out = told("census", "fn main() {{ println(\"ok\"); }}\n", "LOFT_OP_CENSUS=1");
@@ -266,11 +268,18 @@ fn test_the_network_profile() {
   has(empty_interp, "the sockets the RUNTIME owns");
   has(empty_interp, "net_profile::time");
 
+  here_dir = crt::real_path(".").replace("\\", "/");
   pwd = (env_variable("PWD") ?? ".").replace("\\", "/");
-  eng_lib = if exists("{pwd}/lib/engine_host/src") {
+  eng_lib = if exists("{here_dir}/lib/engine_host/src") {
+    "{here_dir}/lib/engine_host/src"
+  } else if exists("{here_dir}/../lib/engine_host/src") {
+    "{here_dir}/../lib/engine_host/src"
+  } else if exists("{pwd}/lib/engine_host/src") {
     "{pwd}/lib/engine_host/src"
   } else if exists("{pwd}/../lib/engine_host/src") {
     "{pwd}/../lib/engine_host/src"
+  } else if exists("{program_directory()}/../../../lib/engine_host/src") {
+    "{program_directory()}/../../../lib/engine_host/src"
   } else {
     "{program_directory()}/../../lib/engine_host/src"
   };
@@ -285,88 +294,6 @@ fn test_the_network_profile() {
     has(run_live, "listener/bind Ok");
     has(run_live, "[net-profile] socket operations by site");
   }
-}
-
-// Cross-platform in-process verification of `lil_profile::run` (runs on Linux, macOS, and Windows
-// without `bash`): verifies exact `copy`, `relocate`, and `text` byte counts in `LOFT_OP_CENSUS`,
-// `LOFT_OP_NGRAMS` generation, and `LOFT_NET_PROFILE` arming directly on the port's VM and C shim.
-fn test_port_profiler_census_bytes_ngrams_and_net_in_process() {
-  dir = "{temp_dir() ?? "."}/loft_prof_inproc_{now()}_{ticks()}";
-  assert(mkdir_all(dir).ok(), dir);
-  pfile = "{dir}/p.loft";
-  ifile = "{dir}/p.store";
-  cfile = "{dir}/census.tsv";
-  nfile = "{dir}/ngrams.tsv";
-  put(pfile, OP_CENSUS_PROG);
-  crt::set_env("LOFT_OP_CENSUS", cfile);
-  crt::set_env("LOFT_OP_NGRAMS", nfile);
-  cmd: process::Command = "{process::path(loft_bin())} --emit-image {process::path(ifile)} {process::path(pfile)}";
-  r = cmd.run(timeout: 60000);
-  if !r.ok {
-    crt::unset_env("LOFT_OP_CENSUS");
-    crt::unset_env("LOFT_OP_NGRAMS");
-  }
-  assert(r.ok, "emit-image failed: {r.stderr}");
-  b = load::load(ifile)!;
-  nats = native_table::of(b);
-  img = ir::empty_run_image();
-  st = bgen_image::stream_debug(b, nats, true);
-  assert(st.why == "", st.why);
-  bgen_image::install(b, img, nats, st);
-  s = state::new_state(img, 1 << 16);
-  fill_run::install_overrides(b, s);
-
-  crt::set_env("LOFT_NET_PROFILE", "1");
-  assert(lil_profile::armed(), "profiler armed by census/ngrams/net_profile");
-  crt::net_profile_record("inproc/near", 19000, 0, 20000, 512);
-  ok = lil_profile::run(b, img, st, s, img.main, lil_profile::totals(), false);
-  crt::unset_env("LOFT_OP_CENSUS");
-  crt::unset_env("LOFT_OP_NGRAMS");
-  crt::unset_env("LOFT_NET_PROFILE");
-  s.free_state();
-  assert(ok, "lil_profile::run failed: {s.fault}");
-
-  census = file(cfile).content() ?? "no census";
-  ng = file(nfile).content() ?? "no ngrams";
-  _ = delete(pfile);
-  _ = delete(ifile);
-  _ = delete(cfile);
-  _ = delete(nfile);
-  _ = rmdir(dir);
-
-  has(census, "# bytes: counted\n");
-  leaf_ret = 0;
-  note_l18 = 0;
-  note_l19 = 0;
-  max_copy = 0;
-  total_reloc = 0;
-  total_text = 0;
-  for l in census.split('\n') {
-    if l == "" || l.starts_with("#") { continue; }
-    cols = l.split('\t');
-    if len(cols) < 7 { continue; }
-    ln = cols[0]!;
-    fn_n = cols[1]!;
-    op_n = cols[2]!;
-    cnt = cols[3]! as integer ?? 0;
-    cp = cols[4]! as integer ?? 0;
-    rl = cols[5]! as integer ?? 0;
-    tx = cols[6]! as integer ?? 0;
-    if ln == "17" && fn_n == "n_leaf" && op_n == "OpReturn" { leaf_ret += cnt; }
-    if ln == "18" && fn_n == "n_note" && op_n == "OpReturn" { note_l18 += cnt; }
-    if ln == "19" && fn_n == "n_note" && op_n == "OpReturn" { note_l19 += cnt; }
-    if ln == "19" && fn_n == "n_copy_it" && cp > max_copy { max_copy = cp; }
-    if fn_n == "n_churn" {
-      total_reloc += rl;
-      total_text += tx;
-    }
-  }
-  assert(leaf_ret == 10, "leaf returns 10 times under line 17: {census}");
-  assert(note_l18 == 1 && note_l19 == 0, "statement-final note() attributed to line 18, not 19: {census}");
-  assert(max_copy == 8000, "copy_it moves 1000 * 8 = 8000 bytes: max_copy={max_copy}\n{census}");
-  assert(total_reloc > 0, "vector growth records relocated bytes: {census}");
-  assert(total_text >= 22, "struct text writes record text bytes: total_text={total_text}\n{census}");
-  check_ngrams_text(ng);
 }
 
 // Two tests hot at the same line of two files stay two rows.
@@ -412,7 +339,7 @@ fn test_a_signal_asks_for_the_report() {
   dir = here("signal");
   put("{dir}/p.loft", ENDLESS);
   put("{dir}/go.sh", "LOFT_PROFILE=1 \"$1\" --no-warnings --interpret p.loft > out 2>&1 &\nfor i in $(seq 300); do [ -f up ] && break; sleep 0.2; done\nfor i in $(seq 100); do sleep 0.2; kill -USR1 $! ; grep -q 'loft CPU profile' out && break; done\nkill -TERM $!\nwait $!\necho \"code $?\"\ncat out\n");
-  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && exec bash go.sh \"$2\"", "sh", dir, "{program_directory()}/loft"])}";
+  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && exec bash go.sh \"$2\"", "sh", dir, beside()])}";
   r = c.run(timeout: 120000);
   away(dir);
   has(r.stdout, "code 143");

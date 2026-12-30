@@ -15,7 +15,7 @@
 //! compiler is started so that its peak is its own (`platform::process::measured`).  Nothing
 //! is printed.
 //!
-//! The table lies beside the headers (`LOFT_WRITE_HEADERS`, else `LOFT_HEADERS`), or in the
+//! The table lies beside the headers (`per_file::write_dir`, else `LOFT_HEADERS`), or in the
 //! unit cache of a split build that has no header directory.  Written under a temporary name
 //! and renamed, so a reader never sees half a table; two builds writing at once keep the
 //! later one's rows, which costs a measurement, never a build.
@@ -41,9 +41,10 @@ pub(crate) struct Row {
 /// The directory the table lies in: the header directory, else `fallback` (a split build's
 /// unit cache).
 pub(crate) fn table_dir(fallback: Option<&Path>) -> Option<PathBuf> {
-    ["LOFT_WRITE_HEADERS", "LOFT_HEADERS"]
-        .iter()
-        .find_map(|v| std::env::var_os(v).filter(|d| !d.is_empty()))
+    loft::per_file::write_dir()
+        .into_iter()
+        .chain(std::env::var("LOFT_HEADERS"))
+        .find(|d| !d.is_empty())
         .map(PathBuf::from)
         .or_else(|| fallback.map(Path::to_path_buf))
 }

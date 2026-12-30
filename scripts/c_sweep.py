@@ -107,7 +107,7 @@ MSVC = Path(HOST_CC).stem.lower() in ("cl", "clang-cl")
 
 def msvc_args(gnu: list[str]) -> list[str]:
     spelled = {"-std=c11": "/std:c11", "-w": "/W0", "-Wall": "/W3", "-Werror": "/WX",
-               "-O0": "/Od", "-O1": "/O1", "-O2": "/O2", "-O3": "/O2", "-g": "/Z7"}
+               "-O0": "/Od", "-Og": "/O1", "-O1": "/O1", "-O2": "/O2", "-O3": "/O2", "-g": "/Z7"}
     out = []
     for f in gnu:
         if f in spelled:
@@ -134,10 +134,13 @@ def host_build(flags: list[str], c: str, exe: str, links: list[str]) -> list[str
     # `-lm` after the shim archives, as the driver links them: a static archive's math calls
     # (an OGG decoder's `cos`) resolve only against a library named after it.
     return CC + flags + [c, "-o", exe] + links + ["-lm"] + SYSTEM_LIBS + stack
+# `default` is built as `loft --native` builds, at -O1.  The other two are about what the C MEANS
+# (no compiler extension left, every proof checked again), and gcc's -Og compiles the same unit in
+# half the time: the compiles are nearly all of a sweep.
 MODES = {
-    "strict": ["-DLOFT_STRICT", "-pedantic", "-Werror"],
+    "strict": ["-Og", "-DLOFT_STRICT", "-pedantic", "-Werror"],
     "default": ["-w"],
-    "verify": ["-DLOFT_VERIFY", "-w"],
+    "verify": ["-Og", "-DLOFT_VERIFY", "-w"],
 }
 # The store's own falsifiers, which a sanitizer cannot be: a store is one allocation, so a read
 # of a freed store, of a record a growth moved, or of a claim nothing wrote is valid memory to

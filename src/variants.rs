@@ -62,6 +62,13 @@ pub fn rewrite_program(
         let caller = queue[at];
         at += 1;
         settle_exits(data, caller);
+        crate::scopes::call_by_name(data, caller);
+        crate::scopes::name_inner_calls(data, caller);
+        crate::scopes::name_built_arguments(data, caller);
+        for c in lend_kept_deep(data, caller) {
+            queue.push(c);
+            made.push(c);
+        }
         for c in lend_copies(data, caller) {
             queue.push(c);
             made.push(c);
@@ -94,7 +101,7 @@ pub fn rewrite_program(
         if decisions.iter().all(Option::is_none) {
             continue;
         }
-        let mut targets: Vec<Option<(u32, Vec<u16>)>> = Vec::with_capacity(decisions.len());
+        let mut targets: Vec<Option<(u32, Vec<u16>, usize)>> = Vec::with_capacity(decisions.len());
         for d in decisions {
             targets.push(d.map(|m| {
                 let v = *built.entry((m.callee, m.mask, m.copy)).or_insert_with(|| {
@@ -107,7 +114,7 @@ pub fn rewrite_program(
                     made.push(v);
                     v
                 });
-                (v, m.let_go)
+                (v, m.let_go, m.after)
             }));
         }
         let mut code = std::mem::replace(&mut data.definitions[caller as usize].code, Value::Null);
@@ -170,7 +177,7 @@ fn given_at_exits(data: &Data, caller: u32) -> HashMap<usize, Vec<u16>> {
             is_fn_ref(vars.tp(v))
                 && !vars.is_argument(v)
                 && read.iter().filter(|&&x| x == v).count() == 1
-                && !fnref_shared(vars, v)
+                && (!fnref_shared(vars, v) || built_argument(data, vars, &def.code, v))
                 && owns_store(vars, v, true)
         };
         let mut may: Vec<u16> = read.iter().copied().filter(|&v| sole(v)).collect();
@@ -270,6 +277,72 @@ fn lend_copies(data: &mut Data, caller: u32) -> Vec<u32> {
     };
     let mut code = body.clone();
     lend(data, &cx, &mut code, false, &mut made);
+    data.definitions[caller as usize].code = code;
+    made
+}
+
+/// `@FR-L-CapOwn` — `a = nest(f); f()`: the closure `nest` answers holds `f`'s deep, and `f` cannot
+/// let its own go there (it is read again, has another name, or is handed twice).  The call is
+/// given a copy of `f`'s (`closure_copy`), which the answer owns, and `f` keeps its closure.
+/// Answers the functions made for it.
+fn lend_kept_deep(data: &mut Data, caller: u32) -> Vec<u32> {
+    fn copy(
+        data: &mut Data,
+        cx: &crate::closure_copy::Caller,
+        n: &mut Value,
+        wanted: &mut impl Iterator<Item = bool>,
+        made: &mut Vec<u32>,
+    ) {
+        if let Value::Set(_, rhs) = n
+            && answers_fn(data, rhs.unspan())
+            && wanted.next().unwrap_or(false)
+            && let Value::Call(f, args) = rhs.unspan()
+        {
+            let reach = |d: &Data, g: u32| in_reach(d, cx.nr, g);
+            let out = crate::closure_copy::copied_call(data, cx, *f, args, &reach, made);
+            if moved_closures(data, cx.nr, cx.vars, &out, &[], &[]).is_some() {
+                *rhs.unspan_mut() = out;
+            }
+        }
+        n.for_each_child_mut(&mut |c| copy(data, cx, c, wanted, made));
+    }
+    let mut made = Vec::new();
+    if crate::closure_copy::off() {
+        return made;
+    }
+    let mut wanted: Vec<bool> = Vec::new();
+    {
+        let def = data.def(caller);
+        let kept = HashSet::default();
+        let cx = SiteCx {
+            data,
+            caller,
+            function: &def.variables,
+            loop_kept: &kept,
+            mixed: std::cell::OnceCell::new(),
+        };
+        def.code.walk(&mut |n| {
+            if let Value::Set(u, rhs) = n
+                && let Value::Call(f, args) = rhs.unspan()
+                && answers_fn(data, rhs.unspan())
+            {
+                let decided = decide_bound_closure(&cx, *u, *f, args, n, &mut Vec::new());
+                wanted.push(decided.is_err_and(|why| why != NOT_DEEP));
+            }
+        });
+    }
+    if !wanted.contains(&true) {
+        return made;
+    }
+    let body = data.def(caller).code.clone();
+    let vars = data.def(caller).variables.clone();
+    let cx = crate::closure_copy::Caller {
+        nr: caller,
+        vars: &vars,
+        body: &body,
+    };
+    let mut code = body.clone();
+    copy(data, &cx, &mut code, &mut wanted.into_iter(), &mut made);
     data.definitions[caller as usize].code = code;
     made
 }
@@ -447,6 +520,8 @@ struct Moved {
     callee: u32,
     mask: u64,
     let_go: Vec<u16>,
+    /// How many statements further they are let go: they are read until there.
+    after: usize,
     /// The copy variant (`f@cp<mask>`, [`decide_copy`]) rather than the moved one.
     copy: bool,
 }
@@ -570,6 +645,7 @@ fn sites(cx: &SiteCx, node: &Value, out: &mut Vec<Option<Moved>>) {
                     callee,
                     mask,
                     let_go: Vec::new(),
+                    after: 0,
                     copy: false,
                 })
                 .or_else(|moved| {
@@ -589,7 +665,7 @@ fn sites(cx: &SiteCx, node: &Value, out: &mut Vec<Option<Moved>>) {
         } else {
             decide_bound(cx, *v, val, node).or_else(|moved| {
                 decide_copy(data, caller, function, Some(*v), val, false).map_err(|copied| {
-                    if copied == "not a join" {
+                    if copied == "not a join" || is_fn_ref(function.tp(*v)) {
                         moved
                     } else {
                         copied
@@ -659,7 +735,7 @@ fn answers_no_store(data: &Data, p: u32) -> bool {
 fn retarget(
     data: &Data,
     node: &mut Value,
-    targets: &[Option<(u32, Vec<u16>)>],
+    targets: &[Option<(u32, Vec<u16>, usize)>],
     k: &mut usize,
     owners: &mut Vec<u16>,
 ) {
@@ -672,7 +748,7 @@ fn retarget(
         return;
     }
     if let Value::Set(v, val) = node {
-        if let Some(Some((t, _))) = targets.get(*k) {
+        if let Some(Some((t, ..))) = targets.get(*k) {
             owners.push(*v);
             let mut call = &mut **val;
             while let Value::Span(b) = call {
@@ -690,7 +766,7 @@ fn retarget(
     {
         for a in args.iter_mut() {
             if let Value::Call(f, _) = a.unspan_mut() {
-                if let Some(Some((t, _))) = targets.get(*k) {
+                if let Some(Some((t, ..))) = targets.get(*k) {
                     *f = *t;
                 }
                 *k += 1;
@@ -706,14 +782,19 @@ fn retarget(
     };
     if let Some(list) = list {
         let mut out = Vec::with_capacity(list.len());
-        for mut op in std::mem::take(list) {
+        let mut later: Vec<(usize, Vec<u16>)> = Vec::new();
+        for (i, mut op) in std::mem::take(list).into_iter().enumerate() {
             let at = *k;
             retarget(data, &mut op, targets, k, owners);
-            let let_go: &[u16] = match (op.unspan(), targets.get(at)) {
-                (Value::Set(..), Some(Some((_, g)))) => g,
-                _ => &[],
-            };
+            if let (Value::Set(..), Some(Some((_, g, after)))) = (op.unspan(), targets.get(at)) {
+                later.push((i + after, g.clone()));
+            }
             out.push(op);
+            let let_go: Vec<u16> = later
+                .iter()
+                .filter(|(due, _)| *due == i)
+                .flat_map(|(_, g)| g.iter().copied())
+                .collect();
             if !let_go.is_empty() {
                 let sets = let_go
                     .iter()
@@ -935,6 +1016,9 @@ fn decide_bound(cx: &SiteCx, u: u16, val: &Value, at: &Value) -> Result<Moved, &
     if !in_reach(data, caller, *f) {
         return Err("the callee's body is in another unit");
     }
+    if is_fn_ref(data.def(*f).returned()) {
+        return decide_bound_closure(cx, u, *f, args, at, &mut Vec::new());
+    }
     let mut handed = args.iter().filter_map(|a| match a.unspan() {
         Value::Var(t)
             if *t != u
@@ -977,11 +1061,212 @@ fn decide_bound(cx: &SiteCx, u: u16, val: &Value, at: &Value) -> Result<Moved, &
             callee: *f,
             mask: 1u64 << i,
             let_go: holders(data, caller, function, t, at),
+            after: 0,
             copy: false,
         }),
         Some(true) => Err("the local is read after the call"),
         None => Err("not a statement of its own"),
     }
+}
+
+/// `@FR-L-CapOwn` — `u = nest(t)`, where the closure `nest` answers holds `t`'s two or more
+/// closures deep (`fn nest(f) { wrap(wrap(f)) }`): no name of this frame reaches the one made over
+/// `t`'s directly, so `t`'s end cannot ask who keeps it.  The callee takes it instead, and the
+/// answer owns the whole chain.  Declined where `t` is read after the call.
+/// `LOFT_NO_NESTED_CLOSURE_MOVE=1` leaves the shared body.
+fn decide_bound_closure(
+    cx: &SiteCx,
+    u: u16,
+    f: u32,
+    args: &[Value],
+    at: &Value,
+    open: &mut Vec<u16>,
+) -> Result<Moved, &'static str> {
+    let (data, caller, function) = (cx.data, cx.caller, cx.function);
+    if crate::env_once!(crate::keys::env_set("LOFT_NO_NESTED_CLOSURE_MOVE")) {
+        return Err(NOT_DEEP);
+    }
+    // `b = wrap(t); a = nest(b)`: where `b` moves on, `t`'s closure goes with it.
+    let kept_deep = moves_on(data, caller, u);
+    let mut handed: Vec<u16> = Vec::new();
+    for (i, a) in args.iter().enumerate() {
+        if let Value::Var(t) = a.unspan()
+            && *t != u
+            && !function.is_argument(*t)
+            && is_fn_ref(function.tp(*t))
+            && (kept_deep || crate::closure_depth::buried(data, f, i))
+        {
+            handed.push(*t);
+        }
+    }
+    if handed.is_empty() {
+        return Err(NOT_DEEP);
+    }
+    let mut at_params = 0u64;
+    let mut after = 0;
+    for &t in &handed {
+        let another_name = (0..function.count())
+            .any(|w| w != t && is_fn_ref(function.tp(w)) && function.tp(w).depend().contains(&t));
+        // `f = fn() { … }`: the closure is in the record local the build fills, which leaves with it.
+        let own_build = function
+            .tp(t)
+            .depend()
+            .iter()
+            .all(|&d| d == t || d & 0x8000 != 0 || function.label(d).starts_with("___clos_"));
+        if !own_build
+            || function.is_skip_free(t)
+            || function.is_captured(t)
+            || function.rebind_keeps_displaced(t)
+            || another_name
+            || !crate::scopes::leaves_with(data, function, data.def(caller).code(), t)
+                && !takes_over_each(cx, t, open)
+        {
+            return Err("the local is not the closure's one name");
+        }
+        if cx.mixes_ownership(t) {
+            return Err(MIXED);
+        }
+        let i = handed_at(data, caller, function, f, t, args, true)?;
+        at_params |= 1u64 << i;
+        match crate::spent::read_after_move(data, caller, at, t) {
+            Some(false) => {}
+            // `a = nest(f); f()`: the answer owns the closure, and `f` calls it until its last read.
+            Some(true) if crate::closure_depth::kept_by_each_exit(data, f, i, &mut Vec::new()) => {
+                after = after.max(
+                    called_until(data.def(caller).code(), at, t, u)
+                        .ok_or("the closure is read after the call")?,
+                );
+            }
+            Some(true) => return Err("the closure is read after the call"),
+            None => return Err("not a statement of its own"),
+        }
+    }
+    let call = Value::Call(f, args.to_vec());
+    let mask = moved_closures(data, caller, function, &call, &handed, &[])
+        .filter(|mask| mask & at_params == at_params)
+        .ok_or("the moved body cannot take the closure")?;
+    Ok(Moved {
+        callee: f,
+        mask,
+        let_go: handed,
+        after,
+        copy: false,
+    })
+}
+
+/// How many statements after `at` (`u = nest(t)`), in its own list, the last read of `t` is, where
+/// `u` keeps what `t` holds until there: nothing in between binds `u` or `t`, hands either on or
+/// leaves the list, and no run of the list reads a `t` it did not bind.
+fn called_until(code: &Value, at: &Value, t: u16, u: u16) -> Option<usize> {
+    let mut found = None;
+    let mut mentions = 0;
+    let names_t = |n: &Value| {
+        let mut count = 0usize;
+        n.walk(&mut |x| {
+            count += usize::from(match x {
+                Value::Var(v)
+                | Value::CallRef(v, _)
+                | Value::FnRef(_, v, _)
+                | Value::FnRefDnr(v) => *v == t,
+                Value::Set(v, _) => *v == t,
+                _ => false,
+            });
+        });
+        count
+    };
+    code.walk(&mut |n| {
+        let ops = match n.unspan() {
+            Value::Block(b) | Value::Loop(b) => &b.operators,
+            Value::Insert(ops) => ops,
+            _ => return,
+        };
+        let Some(here) = ops.iter().position(|op| std::ptr::eq(op.unspan(), at)) else {
+            return;
+        };
+        let first = ops.iter().position(|op| names_t(op) > 0);
+        let binds_first = first.is_some_and(|i| {
+            i < here
+                && matches!(ops[i].unspan(), Value::Set(v, rhs)
+            if *v == t && !rhs.reads_var(t))
+        });
+        let last = ops.iter().rposition(|op| names_t(op) > 0);
+        let stays = |op: &Value| {
+            !op.any_node(&mut |x| match x {
+                Value::Set(v, _) | Value::Var(v) | Value::FnRef(_, v, _) | Value::FnRefDnr(v) => {
+                    *v == t || *v == u
+                }
+                Value::Return(_) | Value::Break(_) | Value::Continue(_) | Value::Yield(_) => true,
+                _ => false,
+            })
+        };
+        if binds_first
+            && let Some(last) = last
+            && ops[here + 1..=last].iter().all(stays)
+        {
+            mentions = ops.iter().map(names_t).sum();
+            found = Some(last - here);
+        }
+    });
+    found.filter(|_| mentions == names_t(code))
+}
+
+/// The answer holds no closure of a local more than one deep: the shared body serves.
+const NOT_DEEP: &str = "no closure local handed that the answer holds deep";
+
+/// `b = wrap(f); a = nest(b)`: is every closure `t` is bound to a call's, one that takes over what it
+/// is handed?  `open` are the locals being asked about: one met again is not known to.
+fn takes_over_each(cx: &SiteCx, t: u16, open: &mut Vec<u16>) -> bool {
+    if open.contains(&t) {
+        return false;
+    }
+    open.push(t);
+    let mut each = true;
+    cx.data.def(cx.caller).code().walk(&mut |n| {
+        if each
+            && let Value::Set(x, rhs) = n
+            && *x == t
+            && !matches!(rhs.unspan(), Value::Null)
+        {
+            each = match rhs.unspan() {
+                Value::Call(g, args) if answers_fn(cx.data, rhs.unspan()) => {
+                    !args
+                        .iter()
+                        .any(|a| crate::scopes::value_may_carry_fnref(a, cx.function, cx.data))
+                        || decide_bound_closure(cx, t, *g, args, n, open).is_ok()
+                }
+                _ => false,
+            };
+        }
+    });
+    open.pop();
+    each
+}
+
+/// Is the closure local `u` handed to a call that keeps it deep, itself or by a name that a call
+/// made over it?
+fn moves_on(data: &Data, caller: u32, u: u16) -> bool {
+    let mut names = vec![u];
+    let mut at = 0;
+    let mut found = false;
+    while at < names.len() && !found {
+        let from = names[at];
+        at += 1;
+        data.def(caller).code().walk(&mut |n| {
+            if let Value::Set(b, rhs) = n
+                && let Value::Call(g, args) = rhs.unspan()
+                && is_fn_ref(data.def(*g).returned())
+                && let Some(i) = args
+                    .iter()
+                    .position(|a| matches!(a.unspan(), Value::Var(x) if *x == from))
+            {
+                found |= crate::closure_depth::buried(data, *g, i);
+                if !names.contains(b) {
+                    names.push(*b);
+                }
+            }
+        });
+    }
+    found
 }
 
 /// Every slot of `caller` that holds the store `t` hands a moved variant at `at`: `t` itself,
@@ -1170,6 +1455,7 @@ fn decide_copy(
         callee: *f,
         mask,
         let_go: Vec::new(),
+        after: 0,
         copy: true,
     })
 }
@@ -1823,7 +2109,7 @@ fn copy_leaf(node: &mut Value, params: &[(u16, u32, u16)], w: u16, ops: &CopyOps
 /// A function of this compilation with a body of its own that a variant can copy: not native,
 /// not an operator, not a template, a closure body, a place-returning function or a variant.
 /// And one [`in_reach`] of `caller`.
-fn movable_callee(data: &Data, caller: u32, f: u32) -> bool {
+pub(crate) fn movable_callee(data: &Data, caller: u32, f: u32) -> bool {
     let def = data.def(f);
     in_reach(data, caller, f)
         && matches!(def.def_type, DefType::Function)
@@ -2632,6 +2918,12 @@ pub(crate) fn exit_by_arm(body: &mut Value) {
     {
         leave(last);
     }
+}
+
+/// Is `v` the name of a closure the author wrote inside a call (`scopes::name_built_arguments`),
+/// whose record can leave this frame with it?
+fn built_argument(data: &Data, function: &Function, code: &Value, v: u16) -> bool {
+    function.is_compiler_generated(v) && crate::scopes::leaves_with(data, function, code, v)
 }
 
 /// Can a name other than `v` hold the closure `v` holds?  Another fn-ref local whose deps name

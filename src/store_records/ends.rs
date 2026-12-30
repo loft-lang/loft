@@ -1703,3 +1703,187 @@ impl Run<'_> {
 fn slot_store_kept() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_SLOT_STORE_KEPT").is_some())
 }
+
+/// Does function `d` write a closure through its `&` parameter `i` on every run, itself or by a
+/// call it hands that parameter to?  A write inside a branch or a loop answers no: whether it leaves
+/// a closure behind is a fact of the run.  `asked` are the functions being answered
+/// already.
+fn writes_closure(data: &crate::data::Data, d: u32, i: usize, asked: &mut Vec<u32>) -> bool {
+    let def = data.def(d);
+    let Ok(link) = u16::try_from(i) else {
+        return false;
+    };
+    if asked.contains(&d)
+        || !def.variables.is_argument(link)
+        || !matches!(def.variables.tp(link).base(), crate::data::Type::RefVar(inner)
+            if matches!(inner.base(), crate::data::Type::Function(..)))
+    {
+        return false;
+    }
+    let Value::Block(body) = def.code.unspan() else {
+        return false;
+    };
+    asked.push(d);
+    let hit = body.operators.iter().any(|n| match n.unspan() {
+        Value::Set(x, _) => *x == link,
+        Value::Call(callee, args) if !data.def(*callee).name().starts_with("Op") => {
+            args.iter().enumerate().any(|(at, a)| {
+                matches!(a.unspan(), Value::Var(v) if *v == link)
+                    && writes_closure(data, *callee, at, asked)
+            })
+        }
+        _ => false,
+    });
+    asked.pop();
+    hit
+}
+
+impl Run<'_> {
+    /// `@FR-L-CapOwn` — a call that writes a closure through its `&` argument: nothing
+    /// releases the one the caller's name held, which no other name of the frame has.
+    /// `LOFT_RECORDS_NO_WRITTEN_CLOSURE=1` reads the call as writing none.
+    pub(super) fn closures_written(&mut self, s: &mut State, d: u32, args: &[Value]) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_WRITTEN_CLOSURE").is_some()) {
+            return;
+        }
+        for (i, a) in args.iter().enumerate() {
+            let Value::Call(op, of) = a.unspan() else {
+                continue;
+            };
+            if self.data.def(*op).name() != "OpCreateStack"
+                || !writes_closure(self.data, d, i, &mut Vec::new())
+            {
+                continue;
+            }
+            let Some(Value::Var(w)) = of.first().map(Value::unspan) else {
+                continue;
+            };
+            let held = Self::pts(s, *w);
+            for k in Self::stores_of(&held) {
+                let elsewhere = s
+                    .vars
+                    .iter()
+                    .any(|(v, p)| v != w && p.contains(&Pt::Store(k)));
+                if !info_of(s, k).has(LIVE) || elsewhere {
+                    continue;
+                }
+                let name = self.var_name(*w);
+                let detail = format!(
+                    "`{name}` is given another closure through a `&` argument, and nothing \
+                     releases the one it held"
+                );
+                self.sibling_write_found.insert(Finding {
+                    kind: "leak",
+                    site: k.site,
+                    detail: detail.clone(),
+                });
+                self.find("leak", k.site, detail);
+            }
+            // What it holds now, the callee made or was given: this frame does not know.
+            Self::hand_on(
+                s,
+                &Val {
+                    pts: held,
+                    corr: BTreeSet::new(),
+                },
+            );
+            self.bind(s, *w, &Val::null());
+        }
+    }
+
+    /// `@FR-L-CapOwn` — a call that puts a closure it is handed in a struct: the struct
+    /// names that closure's store and does not own it.  `to` is the local the call is bound to,
+    /// where the struct is its answer.  `LOFT_RECORDS_NO_PUT_CLOSURE=1` reads the struct as naming
+    /// none.
+    pub(super) fn closures_put(&self, s: &mut State, d: u32, args: &[Value], to: Option<u16>) {
+        if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_PUT_CLOSURE").is_some()) {
+            return;
+        }
+        let vars = &self.data.def(self.d_nr).variables;
+        let hands = |a: &Value| {
+            Self::tail_var(a).filter(|&v| {
+                v < vars.count() && matches!(vars.tp(v).base(), crate::data::Type::Function(..))
+            })
+        };
+        if !args.iter().any(|a| hands(a).is_some()) {
+            return;
+        }
+        for h in crate::scopes::held_by(self.data, d) {
+            let Some(f) = args.get(h.closure).and_then(hands) else {
+                continue;
+            };
+            let answered = self.data.def(d).attributes()[h.holder].hidden;
+            let holder = if answered {
+                to.or_else(|| self.holder_root(args.get(h.holder)))
+            } else {
+                match args.get(h.holder).map(Value::unspan) {
+                    Some(Value::Call(_, of)) => self.holder_root(of.first()),
+                    place => self.holder_root(place),
+                }
+            };
+            if let Some(holder) = holder {
+                let held: Pts = Self::stores_of(&Self::pts(s, f))
+                    .into_iter()
+                    .map(Pt::Store)
+                    .collect();
+                s.points.entry(holder).or_default().extend(held);
+            }
+        }
+    }
+}
+
+impl Run<'_> {
+    /// `@FR-L-CapOwn` — `x = nest(f)`: the closure `x` holds keeps the one of `f` behind another
+    /// closure.  It names that store and does not own it, so a call through `x` after its end is
+    /// a read after the end.  One a moved variant takes over is not the caller's any more.
+    /// `LOFT_RECORDS_NO_DEEP_CLOSURE=1` reads the answer as naming none.
+    pub(super) fn closures_deep(&self, s: &mut State, d: u32, args: &[Value], x: u16) {
+        let def = self.data.def(d);
+        if !matches!(def.returned().base(), crate::data::Type::Function(..))
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DEEP_CLOSURE").is_some())
+        {
+            return;
+        }
+        let vars = &self.data.def(self.d_nr).variables;
+        let moved = def.moved_params();
+        for (i, a) in args.iter().enumerate() {
+            let Some(f) = Self::tail_var(a).filter(|&v| {
+                v < vars.count() && matches!(vars.tp(v).base(), crate::data::Type::Function(..))
+            }) else {
+                continue;
+            };
+            if (i < 64 && moved & (1 << i) != 0) || !crate::closure_depth::buried(self.data, d, i) {
+                continue;
+            }
+            let held: Pts = Self::stores_of(&Self::pts(s, f))
+                .into_iter()
+                .map(Pt::Store)
+                .collect();
+            if !held.is_empty() {
+                s.points.entry(x).or_default().extend(held);
+            }
+        }
+    }
+
+    /// What a call of `d` answers.  A closure that keeps the one of an argument behind another is a
+    /// store of its own: the callee's body names only what it reaches through that argument, and
+    /// reads as the argument handed back.
+    pub(super) fn call_summary(&self, d: u32) -> Option<super::Summary> {
+        let found = self.summaries.get(&d).copied();
+        let def = self.data.def(d);
+        let own = matches!(
+            found,
+            Some(super::Summary::Arg(_) | super::Summary::Args(_) | super::Summary::Join(_))
+        ) && matches!(def.returned().base(), crate::data::Type::Function(..))
+            && !crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_DEEP_CLOSURE").is_some())
+            && (0..def.attributes().len()).any(|i| {
+                (i >= 64 || def.moved_params() & (1 << i) == 0)
+                    && crate::closure_depth::buried(self.data, d, i)
+            });
+        if own {
+            Some(super::Summary::Fresh)
+        } else {
+            found
+        }
+    }
+}

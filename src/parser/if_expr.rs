@@ -379,12 +379,14 @@ impl Parser {
         let neg_pos = self.is_neg_capture_pos.take();
         // `@FR-N-Guard`: the THEN branch reads with what the condition proves where it holds.
         let then_facts = self.assume_condition(&test, true);
-        let is_aliases: Vec<(String, Option<u16>)> = std::mem::take(&mut self.is_capture_aliases);
-        let is_bindings: Vec<Value> = std::mem::take(&mut self.is_capture_bindings);
+        let captures = self.take_is_captures();
         let mut true_code = Value::Null;
         let write_state = self.vars.save_and_clear_write_state();
         self.vars.clear_write_state();
+        // The binds that reach the arms, and what each arm leaves (`Parser::link_binds`).
+        let links = self.link_binds.clone();
         let mut true_type = self.parse_block("if", &mut true_code, expected);
+        let true_links = self.links_left.take();
         // loft#2407, `@FR-Col-Cons` — an untyped `[]` (`Insert([Null])`, typed by an expectation
         // there is none of) takes its element from the other arm: read as unknown, as a `null`
         // arm is, so the `else` is read for its own type and the `[]` built as that vector.
@@ -395,20 +397,7 @@ impl Parser {
         // The then arm IS a null: the literal, or a value typed `null` (a constant).  On pass 1
         // the code cannot say so — see `first_pass_null_arm`.
         let true_is_null = true_is_null_literal || matches!(true_type.base(), Type::Null);
-        if !is_bindings.is_empty()
-            && let Value::Block(bl) = &mut true_code
-        {
-            let mut new_ops = is_bindings;
-            new_ops.append(&mut bl.operators);
-            bl.operators = new_ops;
-        }
-        for (name, old) in &is_aliases {
-            if let Some(old_nr) = old {
-                self.vars.set_name(VarName::written(name), *old_nr);
-            } else {
-                self.vars.remove_name(VarName::written(name));
-            }
-        }
+        self.place_is_captures(captures, &mut true_code);
         // …and the ELSE branch with what it proves where it fails (`if v == null { … } else {
         // v.f }`, `if b == 0 { … } else { a / b }`, `if i >= len(v) { … } else { v[i] }`).
         self.forget_facts(then_facts);
@@ -439,6 +428,7 @@ impl Parser {
                 let old = self.name_capture(name, *v_nr);
                 neg_aliases.push((name.clone(), old));
             }
+            self.set_link_binds(links);
             self.vars.restore_write_state(&write_state);
             self.vars.clear_write_state();
             // A bare-`null` THEN arm has no type of its own — it adopts the sibling's,
@@ -490,6 +480,8 @@ impl Parser {
                     self.sibling_arm_expectation(&true_type)
                 };
                 let mut chain_type = self.parse_if_expecting(&mut false_code, &chain_expected);
+                let chain_links = std::mem::take(&mut self.link_binds);
+                self.join_link_binds(true_links.unwrap_or_default(), Some(chain_links));
                 // The same rule for an `else if` chain: its value is the nested `if`.
                 if self.mixed_null_spellings(&true_type, &chain_type, false) {
                     self.read_arm_through_tag(&mut true_code, &mut true_type);
@@ -545,6 +537,8 @@ impl Parser {
                     &mut false_code,
                     &self.sibling_arm_expectation(&true_type),
                 );
+                let false_links = self.links_left.take();
+                self.join_link_binds(true_links.unwrap_or_default(), false_links);
                 false_fact = std::mem::take(&mut self.operand_fact);
                 false_is_null_literal = self.block_tail_null_literal;
                 // `@FR-L-Null-Which` — a tagged `__nullable<S>` arm joined with a bare `null` leaves
@@ -658,7 +652,11 @@ impl Parser {
                     // only answers whether it converted and reports nothing, so leaving it to
                     // that read `(Tri {…}, 2)` at `(Circle, integer)`'s offsets in silence.  The
                     // sibling's type is kept for recovery.
-                    let joined = if let Some(j) = self.join_tuple_arms(orig, &false_type) {
+                    let joined = if let Some(j) =
+                        self.join_record_beside_open(orig, &mut false_code, &mut false_type)
+                    {
+                        j
+                    } else if let Some(j) = self.join_tuple_arms(orig, &false_type) {
                         j
                     } else {
                         if !self.first_pass
@@ -678,10 +676,12 @@ impl Parser {
                         }
                         false_type.clone()
                     };
-                    self.convert_arm_tail(&mut true_code, orig, &joined);
-                    let false_orig = false_type.clone();
-                    self.convert_arm_tail(&mut false_code, &false_orig, &joined);
-                    false_type = joined;
+                    let first = self.convert_arm_tail(&mut true_code, orig, &joined);
+                    if Self::record_tuple_def(&self.data, &joined).is_none() {
+                        let false_orig = false_type.clone();
+                        self.convert_arm_tail(&mut false_code, &false_orig, &joined);
+                    }
+                    false_type = joined.joined_deps(&self.arm_join_type(&true_code, &first));
                 } else if let Value::Block(bl) = &mut true_code
                     // The empty arm a capture list took the place of (`never`) holds nothing
                     // to give the sibling's type.

@@ -10,6 +10,9 @@
 use ir;
 use scope_fn;
 use lower;
+use per_file;
+use cgen_link;
+use cgen_names;
 
 // `ir::Definition::def_type` of a function.
 const DT_FUNCTION = 1;
@@ -824,6 +827,21 @@ pub fn populate(b: ir::Bundle) {
   if open {
     minted_roots(b, tps);
   }
+  add_rows(b, tps);
+}
+
+// The rows of the types whose sidecars the units of the link seed name: a file placed from its
+// header has no body here that names them.
+pub fn add_seeded(b: ir::Bundle, st: per_file::PlacedState) {
+  seed = cgen_link::read_seed();
+  if len(seed.sidecars) == 0 {
+    return;
+  }
+  have = [for s in b.sidecars { s.tp }];
+  add_rows(b, [for id in cgen_names::type_idents_for(b, st) if !have.contains(id#index) && seed.sidecars.contains("loft_sidecar__{id}") { id#index }]);
+}
+
+fn add_rows(b: ir::Bundle, tps: const vector<integer>) {
   if len(tps) == 0 {
     return;
   }

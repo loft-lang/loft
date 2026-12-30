@@ -12,6 +12,74 @@ cycles.  Moved here whole; headings are kept, so anchors resolve.
 
 ---
 
+## The find rate of late December, decomposed
+
+The record behind [README § Reading the soak](STABILITY_ROADMAP.md#reading-the-soak--measure-wa-not-the-ticket-rate)'s
+burst cut.  Read on `tuxedo-merger` at `53928c45a` (2026-12-28) from the tracker and the
+commit log; the per-worktree counts come from the `claim:` line each stream's filing leaves.
+
+**The burst.**  Issues filed a day, and fixes pushed a day (`Fixes #N` trailers in the commits):
+
+| day | 12-21 | 12-22 | 12-23 | 12-24 | 12-25 | 12-26 | 12-27 | 12-28 (part) |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| issues filed | 9 | 7 | 11 | 22 | 55 | 85 | 119 | 40 |
+| fixes pushed | 11 | 26 | 26 | 48 | 63 | 117 | 128 | 6 |
+| commits | 213 | 345 | 227 | 314 | 502 | 506 | 377 | 69 |
+
+Of the 321 issues of 12-24 to 12-28: 144 `area:store-lifetime`, 65 `area:parser`, 46
+`area:closures`; 182 `silent-wrong` (56 %, against 37 % the three days before); 22 `regression`
+(against 0).
+
+**Decomposed.**  The markers in the bodies, the three quiet days against the five of the burst:
+
+| marker | 12-21 to 12-23 (27 issues) | 12-24 to 12-28 (321 issues) |
+|---|--:|--:|
+| carries a `claim:` line | 9 (33 %) | 192 (59 %) |
+| distinct claiming worktrees | 5 | 36 (30 on one machine) |
+| says *found while curing / next to* another | 9 (33 %) | 100 (31 %) |
+| carries `Found-via:` | 17 (62 %) | 125 (38 %) |
+| `operator drop` in the repro | — | 47 (14 %) |
+| names the loft-in-loft port | 2 | 32 |
+| names a matrix or a cell count | 5 | 29 |
+| names a library | 9 | 20 |
+
+The two largest streams: `tuxedo/speed@wt-speed` filed 45 (26 store-lifetime, 18 closures: a
+closure over a `&fn(…)` parameter, a closure in a function field, a closure returned through a
+name) and `laptop/cmp-wt@detached` 39 (16 store-lifetime, 11 parser: a field of an `if`, `match`
+or `??` value bound to a local, a generic's list through an arm).  `laptop/loft@laptop-work`
+filed 22 on 12-24 and 12-25 alone, 20 of them store-lifetime, before the other worktrees came
+on.  The 129 issues with no claim line are the plan passes' own filings: 34 name a pass, 29 the
+port (@PLN254, @PLN246), 26 a library.
+
+**The three effects, apart.**
+
+1. *More workers.*  Five claiming worktrees became 36 on two machines, 30 of them detached
+   worktrees on one box (`wt-late`, `wt-nd`, `wt-ur`, …), most filing one to four issues and
+   gone again: a worktree per issue, each holding its one issue through `scripts/claim.py` and
+   landing through `integration-ready` (the flow of 2026-12-25) in hours.  The 100 *found while curing* issues are the per-stream yield
+   multiplied by the number of streams; their share, 31 %, is the same as the quiet days' 33 %.
+   So the number of workers scales the rate and leaves each stream's yield where it was.
+2. *More efficient finding.*  47 repros use `operator drop` as the witness: a double free or a
+   missed release is one line of output, not a crash that happens on some runs.  The store
+   records and `scripts/lifetime_scan.py` (2026-12-25) ask that question of every program of the
+   suite at compile time.  `scripts/pattern_matrix.py` (2026-12-25) and the generated crossing
+   cells (one closure matrix of 1,344 programs) turn a question into a matrix in minutes.
+   This raises the yield of each stream on the lifetime family, which is why 144 of 321 are in it.
+3. *The analysis already deep.*  The loft-in-loft port is a compiler of 100k lines written in
+   loft: closures, generics, nullable fields and `??` chains in shapes no test wrote, and
+   `scripts/emit_compare.py` (2026-12-25) diffs its C against the Rust writer's.  32 issues
+   name it, and the port's own worktrees (`wt-late`, `wt-nd`, `wt-ur`) file what the port's own
+   code shows: *"the loft-in-loft compiler has this shape itself"*.  The crossing passes of
+   @PLN236 had already mapped the families, so a stream that opens one finds its neighbours by
+   the map rather than by chance.
+
+**The reading.**  Nearly all of these defects were in the language before 12-24; the burst is
+the finding, not the breaking.  The 22 `regression` issues against 0 are the cost of 500
+commits a day across dozens of worktrees, and the one cut that says the tree moved.  The rate is
+bounded by the number of streams and the fix queue, since each fix exposes the next neighbour,
+and it falls when the lifetime family runs dry: the day the *found while curing* share drops
+below the `Found-via` share.
+
 ## The owner's directive as it read from 2026-09-23 to 2026-11-12
 
 **Attention goes to the engine; loft's job is to stop needing it.** No hurry: the end of

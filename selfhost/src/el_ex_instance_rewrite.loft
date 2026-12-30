@@ -53,7 +53,6 @@ use el_ex_append;
 use el_ex_bind;
 use opt_length;
 use el_ex_proof;
-use el_ex_format;
 use el_walk_replace;
 use el_compare;
 use el_ex_tuple;
@@ -73,7 +72,7 @@ pub fn writes_carried(e: el::El, bound: ir::TypeT) -> boolean {
   if bound is TyOptional && !el_convert::plain_scalar(b) && !(b is TyText) && !(b is TyEnum) {
     return false;
   }
-  el_ex_generic::scalar_type(b) || b is TyText || b is TyEnum || (b is TyReference && struct_ref(e, b) >= 0) || b is TyVector || b is TyTuple || b is TyFunction
+  el_ex_generic::scalar_type(b) || b is TyText || b is TyEnum || (b is TyReference && (struct_ref(e, b) >= 0 || match b { TyReference { n: vdn } => vdn > 0 && el::def(e, vdn).def_type == el::DT_ENUM_VALUE && len(el::def(e, vdn).attributes) > 0, _ => false })) || b is TyVector || b is TyTuple || b is TyFunction
 }
 
 // `Parser::nullable_element_binding`: is `t` an element whose null asks for more than its value's own
@@ -245,8 +244,22 @@ pub fn rewrite_vector_writes(e: el::El, vars: el_vars::Vars, n: ir::Node, stale:
 }
 
 // `primitive_setter_call`: the write of a primitive element at offset 0 of its record.
-pub fn primitive_setter(e: el::El, t: ir::TypeT, at: ir::Node, src: ir::Node) -> ir::Node {
+pub fn primitive_setter(e: el::El, t: ir::TypeT, at: ir::Node, src_in: ir::Node) -> ir::Node {
   zero = ir::NdInt { n: 0 };
+  src = if calls(e, el_ir::unspan(src_in), "OpNullRefSentinel") {
+    match el_types::base(t) {
+      TyInteger { spec: _ } => el::cl(e, "OpConvIntFromNull", []),
+      TyFloat => el::cl(e, "OpConvFloatFromNull", []),
+      TySingle => el::cl(e, "OpConvSingleFromNull", []),
+      TyBoolean => el::cl(e, "OpConvBoolFromNull", []),
+      TyCharacter => el::cl(e, "OpConvCharacterFromNull", []),
+      TyFunction { args: _ } => zero,
+      TyEnum { n: en } => el::cl(e, "OpConvEnumFromNull", [ir::NdInt { n: el::def(e, en).known_type }]),
+      _ => el::cl(e, "OpConvTextFromNull", [])
+    }
+  } else {
+    src_in
+  };
   match el_types::base(t) {
     TyInteger { spec } => {
       if ((t is TyOptional) && el_types::narrow_width(spec) > 0) || el_types::narrow_width(spec) == 2 || el_types::uint4(spec) {
@@ -359,12 +372,12 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
     if reserved {
       out = out[0..len(out) - 1];
     }
-    if reserved || w is NdVar {
+    if reserved || (!tagged && w is NdVar) {
       out += [el::cl(e, "OpPreAllocVector", [w, ir::NdInt { n: 1 }, ir::NdInt { n: size }])];
     }
     out += [el_ir::v_set(elm, el::cl(e, "OpNewRecord", [w, ir::NdInt { n: vec_tp }, ir::NdInt { n: 65535 }]))];
     if tagged {
-      out += nullable_element_write(e, vars, concrete, at, src, true);
+      out += [el_ir::v_block(nullable_element_write(e, vars, concrete, at, src, true), ir::TyVoid, "nullable_elem_set")];
     } else if cb is TyVector {
       out += [el::cl(e, "OpSetInt4", [at, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
       out += [el::cl(e, "OpCopyRecord", [src, at, ir::NdInt { n: content }])];
@@ -383,6 +396,19 @@ fn write_triplets(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>, stale: 
     }
     out += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: vec_tp }, ir::NdInt { n: 65535 }])];
     skip = 2;
+    // (`[x; n]`: the copies are made by the same row, `@FR-B-Copy` — an element that owns heap is
+    // copied with what it owns.)
+    if i + 3 < len(ops) {
+      match el_ir::unspan(ops[i + 3]!) {
+        NdCall { def_nr: rd, args: ra } => {
+          if el::def(e, rd).name == "OpAppendCopy" && len(ra) == 3 && el_ir::unspan(ra[0]!) == place {
+            out += [el::cl(e, "OpAppendCopy", [ra[0]!, ra[1]!, ir::NdInt { n: vec_tp }])];
+            skip = 3;
+          }
+        },
+        _ => {}
+      }
+    }
   }
   out
 }
@@ -403,10 +429,30 @@ pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::No
         match a2[0]! {
           NdVar { n: pv } => {
             match el_types::base(el_vars::tp(vars, pv)) {
-              TyVector { inner: pin } => {
+              // (Sized in the round that binds the last type variable: the width of a half-bound
+              // element is nobody's, and asking for it would lay that element out.)
+              TyVector { inner: pin } => if !el_types::names_type_var(e, pin) {
                 row = el_schema::content_type(e, el_types::without_deps(pin));
                 if row >= 0 && row < len(e.b.types) {
                   a2[2] = ir::NdInt { n: e.b.types[row]!.size };
+                }
+              },
+              _ => {}
+            }
+          },
+          _ => {}
+        }
+      }
+      // (…and the copies of a repeat literal, whose element may own heap in the instance.)
+      if el::def(e, def_nr).name == "OpAppendCopy" && len(a2) == 3 {
+        match el_ir::unspan(a2[0]!) {
+          NdVar { n: rpv } => {
+            match el_types::base(el_vars::tp(vars, rpv)) {
+              TyVector { inner: rpin } => if !el_types::names_type_var(e, rpin) {
+                rperow = el_schema::content_type(e, el_types::without_deps(rpin));
+                rpvrow = if rperow >= 0 { el_schema::vector_type(e, rperow) } else { -1 };
+                if rpvrow >= 0 {
+                  a2[2] = ir::NdInt { n: rpvrow };
                 }
               },
               _ => {}
@@ -419,7 +465,9 @@ pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::No
         match el_ir::unspan(a2[0]!) {
           NdVar { n: nrv } => {
             match el_types::base(el_vars::tp(vars, nrv)) {
-              TyVector { inner: nrin } => {
+              // (An element that still names a type variable waits for the round that binds it:
+              // a row written now would stay, and be a half-bound element's.)
+              TyVector { inner: nrin } => if !el_types::names_type_var(e, nrin) {
                 match el_types::base(nrin) {
                   TyTuple { elems: nrte } => {
                     nrtd = el_types::tuple_def_of(e, [for nm0 in nrte { el_types::without_deps(nm0) }]);
@@ -468,7 +516,7 @@ pub fn instance_preallocs(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::No
         match el_ir::unspan(a2[0]!) {
           NdVar { n: gpv } => {
             match el_types::base(el_vars::tp(vars, gpv)) {
-              TyVector { inner: gpin } => {
+              TyVector { inner: gpin } => if !el_types::names_type_var(e, gpin) {
                 match el_types::base(gpin) {
                   TyTuple { elems: gpte } => {
                     gptd = el_types::tuple_def_of(e, [for gm in gpte { el_types::without_deps(gm) }]);
@@ -684,31 +732,32 @@ pub fn promote_monomorph_vector_return(e: el::El, d: integer, g: integer = -1) {
   } else {
     match ret_base { TyVector { inner: rve } => rve, _ => ir::TyVoid }
   };
-  owned = if listed || ret_base is TyVector { ir::TyVector { inner: elm, dep: [] } } else { ret_base };
+  // (Where only views are copied the copy is of the declared type, its `?` with it: a leaf that
+  // answers nothing leaves the copy absent.)
+  ret_whole = el_types::without_deps(el::def(e, d).returned[0] ?? ir::TyVoid);
+  owned = if listed { ir::TyVector { inner: elm, dep: [] } } else { ret_whole };
   ctx = e.context;
   e.context = d;
-  bl = fill_return_copy(e, vars, bl, owned, yielded, views, locals: len(yielded) > 0 || len(rebound) > 0);
+  bl = fill_return_copy(e, vars, bl, owned, yielded, views);
   e.context = ctx;
-  e.b.data.definitions[d].returned = [if (el::def(e, d).returned[0] ?? ir::TyVoid) is TyOptional { ir::TyOptional { inner: owned } } else { owned }];
+  e.b.data.definitions[d].returned = [if ret_whole is TyOptional && !(owned is TyOptional) { ir::TyOptional { inner: owned } } else { owned }];
   e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
   e.b.data.definitions[d].variables = el_vars::stored(vars);
 }
 
-// The body `bl` with each local of `yielded` it answers — and, where `locals`, every other vector
-// local answered there, and where `views` every leaf that views a store — filled into one
-// `___ret_copy_N` of the type `owned`, which is what it answers.
-pub fn fill_return_copy(e: el::El, vars: el_vars::Vars, body: ir::Block, owned: ir::TypeT, yielded: vector<integer>, views: boolean, locals: boolean = true) -> ir::Block {
+// The body `bl` with each local of `yielded` it answers, every other vector local answered there,
+// and where `views` every leaf that views a store, filled into one `___ret_copy_N` of the type
+// `owned`, which is what it answers: every exit hands up the one store the instance made.
+pub fn fill_return_copy(e: el::El, vars: el_vars::Vars, body: ir::Block, owned: ir::TypeT, yielded: vector<integer>, views: boolean) -> ir::Block {
   bl = body;
   copy = el_vars::create_unique(vars, "__ret_copy", owned);
   el_vars::set_defined(vars, copy);
-  rec = match owned { TyVector { inner } => el_ex_vector::append_row(e, inner), _ => -1 };
+  rec = match el_types::base(owned) { TyVector { inner } => el_ex_vector::append_row(e, inner), _ => -1 };
   ops: vector<ir::Node> = [for o0 in bl.operators { o0 }];
-  if locals {
-    for p in yielded {
-      ops = copy_pass(e, vars, ops, p, yielded, copy, rec, false, owned);
-    }
-    ops = copy_pass(e, vars, ops, -1, yielded, copy, rec, true, owned);
+  for p in yielded {
+    ops = copy_pass(e, vars, ops, p, yielded, copy, rec, false, owned);
   }
+  ops = copy_pass(e, vars, ops, -1, yielded, copy, rec, true, owned);
   if views {
     n = len(ops);
     ops = [for vo in ops { el_ex_generic::copy_returned_views_into(e, vars, vo, copy, owned, rec, vo#index + 1 == n) }];
@@ -817,7 +866,7 @@ fn yields_leaf(n: ir::Node, x: integer, tail: boolean) -> boolean {
 }
 
 // `copy_returned_var_into` (`other` false: the parameter `x`) and `copy_other_returned_locals`
-// (`other` true: any vector local but the copy, the yielded parameters and the arguments).
+// (`other` true: any collection local but the copy, the yielded parameters and the arguments).
 fn copy_returned_into(e: el::El, vars: el_vars::Vars, n: ir::Node, x: integer, params: vector<integer>, copy: integer, rec: integer, tail: boolean, other: boolean, owned: ir::TypeT) -> ir::Node {
   match n {
     NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: copy_returned_into(e, vars, inner, x, params, copy, rec, tail, other, owned) },
@@ -876,7 +925,7 @@ fn returned_hit(vars: el_vars::Vars, y: integer, x: integer, params: vector<inte
   if !other {
     return y == x;
   }
-  y != copy && !params.contains(y) && y < len(vars.vars) && !vars.vars[y].argument && el_types::base(el_vars::tp(vars, y)) is TyVector
+  y != copy && !params.contains(y) && y < len(vars.vars) && !vars.vars[y].argument && el_types::is_collection(el_types::base(el_vars::tp(vars, y)))
 }
 
 // Does an early `return` inside `op` hand back text this frame owns, or a forwarded argument's

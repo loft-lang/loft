@@ -714,6 +714,8 @@ impl Parser {
         } else if self.return_views_local(ls)
             || (context == "return from block" && self.return_views_a_capture(ls, l))
             || !self.ls_can_be_record_buffer(ls)
+            || Self::tail_bare_var(l)
+                .is_some_and(|v| !self.vars.is_argument(v) && self.var_bound_to_unnamed_part(l, v))
         {
             // #306: the tail borrows a LOCAL's store — copy it before it escapes.
             RefDelivery::MaterializeView

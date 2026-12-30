@@ -121,7 +121,7 @@ fn reads_var(node: &Value, v: u16) -> bool {
 }
 
 /// The right-hand side of every `Set` of `v` inside `node`.
-fn binds_of<'a>(node: &'a Value, v: u16, out: &mut Vec<&'a Value>) {
+pub(super) fn binds_of<'a>(node: &'a Value, v: u16, out: &mut Vec<&'a Value>) {
     if let Value::Set(w, value) = node.unspan()
         && *w == v
     {
@@ -202,23 +202,23 @@ impl Scopes<'_> {
         nv
     }
 
+    /// Has every binding of the name `ov` ended?  An existing split is replaced only once its own
+    /// scope has ended too.
+    pub(super) fn name_has_ended(&self, ov: u16) -> bool {
+        let ended = |v: &u16| {
+            self.var_scope
+                .get(v)
+                .is_some_and(|at| *at != self.scope && !self.stack.contains(at))
+        };
+        ended(&ov) && self.var_mapping.get(&ov).is_none_or(ended)
+    }
+
     /// Split `ov` for a bind of `value` where the name's earlier binding has ENDED (`(B-Scope)`),
     /// so that `var_mapping` answers the variable this bind writes.  A statement's bind is split
     /// ahead of the questions asked of its target (does it displace a value?), which the ended
     /// binding would answer for the new one (loft#2977).
     pub(super) fn split_ended_name(&mut self, ov: u16, value: &Value, function: &mut Function) {
-        let ended = |s: &Self, v: u16| {
-            s.var_scope
-                .get(&v)
-                .is_some_and(|at| *at != s.scope && !s.stack.contains(at))
-        };
-        // An existing split is replaced only once its own scope has ended too.
-        if !ended(self, ov)
-            || self
-                .var_mapping
-                .get(&ov)
-                .is_some_and(|&copy| !ended(self, copy))
-        {
+        if !self.name_has_ended(ov) {
             return;
         }
         if crate::env_once!(std::env::var("LOFT_LOG").as_deref() == Ok("scope_debug")) {

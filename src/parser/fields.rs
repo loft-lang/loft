@@ -30,6 +30,22 @@ fn literal_tails<'a>(code: &'a Value, out: &mut Vec<&'a [Value]>) {
     }
 }
 
+/// The stores the member copy `item` was made in, read off the copy itself: an instance of a generic
+/// carries the copies of its template, with types that name no owner (loft#3130).
+fn copy_backing(item: &Value, out: &mut Vec<u16>) {
+    let Value::Block(b) = item.unspan() else {
+        return;
+    };
+    if b.name != "tuple_member_copy" {
+        return;
+    }
+    match b.operators.last().map(Value::unspan) {
+        Some(Value::Var(o)) => out.push(*o),
+        Some(Value::Tuple(items)) => items.iter().for_each(|i| copy_backing(i, out)),
+        _ => {}
+    }
+}
+
 /// What the copy a block hands on for its own local (`{ w = (L { … }, 5); w }`,
 /// `Parser::block_result`) was made in, for member `i` of the tuple `code` answers.
 fn copied_member_owners(code: &Value, i: usize, out: &mut Vec<u16>) {
@@ -38,7 +54,15 @@ fn copied_member_owners(code: &Value, i: usize, out: &mut Vec<u16>) {
             if let Type::Tuple(elems) = b.result.base()
                 && let Some(e) = elems.get(i)
             {
-                out.extend(e.depend());
+                let named = e.depend();
+                if named.is_empty()
+                    && !crate::env_once!(crate::keys::env_set("LOFT_NO_NESTED_MEMBER_OWNER"))
+                    && let Some(Value::Tuple(items)) = b.operators.last().map(Value::unspan)
+                    && let Some(item) = items.get(i)
+                {
+                    copy_backing(item, out);
+                }
+                out.extend(named);
             }
         }
         Value::Block(b) if b.name != "tuple_unbox" => {
@@ -495,6 +519,11 @@ impl Parser {
             && self.lexer.peek_token("(")
             && let Some(ops) = self.vector_clear_lowering(code, &t)
         {
+            self.note_list_write(
+                "clear",
+                std::slice::from_ref(code),
+                std::slice::from_ref(&t),
+            );
             self.lexer.token("(");
             self.lexer.token(")");
             *code = Value::Insert(ops);
@@ -569,6 +598,9 @@ impl Parser {
             self.first_pass,
         );
         if fnr == usize::MAX {
+            if self.first_pass && self.init_field_tracking && self.is_dollar(code) {
+                self.default_reads_later = true;
+            }
             // `ix.len()` — the method spelling of `len(ix)`, which no stdlib definition can
             // carry (see `index_len`).  Both passes, so first-pass inference sees `integer`.
             if field == "len"
@@ -1766,17 +1798,14 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         if self.first_pass {
             return None;
         }
-        let site = self.keyed_field_site(place);
-        let grouped =
-            site.is_some_and(|(st, off)| !self.database.keyed_group_members(st, off).is_empty());
-        if !grouped
-            && self
-                .linked_clear_release(place, site, Some(vec_tp))
-                .is_none()
-        {
+        let mut place = place.clone();
+        let mut ops = self.open_checked(&mut place, vec_tp, &[]);
+        let holders = self.group_holders(&place, None);
+        if !self.in_group(&holders) && self.linked_clear_release(&place, Some(vec_tp)).is_none() {
             return None;
         }
-        Some(self.clear_vector_at(place, site, Some(vec_tp)))
+        ops.extend(self.clear_vector_at(&place, &holders, Some(vec_tp)));
+        Some(ops)
     }
 
     /// `v.remove(i)` — answers whether `i` named an element.  On the vector member of a
@@ -1807,11 +1836,17 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             };
             self.lexer.token("(");
             let (tps, ls) = self.parse_parameters();
+            self.note_list_write(
+                "remove",
+                std::slice::from_ref(code),
+                std::slice::from_ref(vec_tp),
+            );
             let mut cd = ls[0].clone();
             // validate types
             if tps.len() != 1 || !self.convert(&mut cd, &tps[0], &crate::data::I32) {
                 diagnostic!(self.lexer, Level::Error, "Invalid index in remove");
             }
+            let opened = self.open_checked(code, vec_tp, std::slice::from_ref(&cd));
             let elem = self.cl("OpVectorRef", &[code.clone(), cd.clone()]);
             // Typed as the element PLACE resolves — deps included — so the temporary that
             // binds it is a borrow of the vector on both backends; without the deps the
@@ -1822,13 +1857,16 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 elem_tp = elem_tp.depending(on);
             }
             let coll = code.clone();
-            if let Some(ops) = self.group_elem_write(&elem, &elem_tp, false, |p, _, place| {
-                let idx = match place.unspan() {
-                    Value::Call(_, a) => a.last().cloned().unwrap_or(Value::Null),
-                    _ => Value::Null,
-                };
-                p.cl("OpRemoveVector", &[coll.clone(), Value::Int(e_tp), idx])
-            }) {
+            if let Some(ops) =
+                self.group_elem_write(&elem, &elem_tp, &Value::Null, false, |p, _, place| {
+                    let idx = match place.unspan() {
+                        Value::Call(_, a) => a.last().cloned().unwrap_or(Value::Null),
+                        _ => Value::Null,
+                    };
+                    p.cl("OpRemoveVector", &[coll.clone(), Value::Int(e_tp), idx])
+                })
+            {
+                let ops = [opened, ops].concat();
                 *code = v_block(ops, Type::Boolean, "group_elem_remove");
             } else if !self.first_pass
                 && self.data.type_holds_generator(&elem_tp)
@@ -4482,7 +4520,13 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             // One naming a visible parameter is dropped: the bind copies what a borrowing callee
             // answers (`@FR-O-Move`), and read as a caller variable it made the work-ref look
             // borrowed, so the copy had no owner (loft#2376).
+            // A `-> &T` call IS the place its body returns (`@FR-B-RefType-Return`), and that place
+            // lives in one argument: the read borrows what holds the argument, as a path through it
+            // does, and copies nothing.  An argument no variable holds is a temporary, copied below.
             let def = self.data.def(*d_nr);
+            if let Some(holder) = self.link_answer_holder(def, args) {
+                return Some(holder);
+            }
             let buffers: Vec<u16> = def
                 .returned()
                 .depend()
@@ -4514,6 +4558,38 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             return None;
         }
         Some(self.bind_inline_container(code, typedef))
+    }
+
+    /// The variable that holds the place a call of `def`, a `-> &T` function, answers
+    /// (`@FR-B-RefType-Return`): the root of the argument the place lives in, through further such
+    /// calls.  `None` for any other call, and where the argument is a temporary.
+    /// `LOFT_NO_LINK_IN_PLACE=1` answers `None`, and the read takes a copy of the record.
+    fn link_answer_holder(&self, def: &crate::data::Definition, args: &[Value]) -> Option<u16> {
+        if !def.returned_ref || !crate::keys::link_in_place_enabled() {
+            return None;
+        }
+        let mut lives_in = def.returned().depend().into_iter().filter(|&a| {
+            def.attributes()
+                .get(a as usize)
+                .is_some_and(|at| !at.hidden)
+        });
+        let (Some(at), None) = (lives_in.next(), lives_in.next()) else {
+            return None;
+        };
+        self.link_argument_root(args.get(at as usize)?)
+    }
+
+    fn link_argument_root(&self, v: &Value) -> Option<u16> {
+        if let Value::Call(d, args) = v.unspan() {
+            let def = self.data.def(*d);
+            if def.returned_ref {
+                return self.link_answer_holder(def, args);
+            }
+            if def.name() == "OpCreateStack" || crate::use_analysis::names_a_place(&self.data, *d) {
+                return self.link_argument_root(args.first()?);
+            }
+        }
+        self.held_place_root(v)
     }
 
     /// The innermost base of a chain of field projections, when `code` IS such a chain

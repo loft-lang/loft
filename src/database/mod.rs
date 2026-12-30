@@ -253,10 +253,10 @@ impl Field {
     }
 
     /// Is field `i` one a record's text and its comparison go through: a field outside every
-    /// linked group, or the group's first declared member (`@FR-Col-Group`).  The member that
-    /// owns the records may be another one ([`Self::group_owner`]).
+    /// linked group, or the member that owns the group's records (`@FR-Col-Group`): its first
+    /// vector, which alone holds every record, or its first member where it has none.
     pub(crate) fn group_written(fields: &[Field], i: usize) -> bool {
-        fields[i].other_indexes.iter().all(|m| usize::from(*m) > i)
+        Self::group_owner(fields, i).is_none_or(|owner| owner == i)
     }
 
     /// `@FR-F-Render-Fields` (@C143) — a record renders EVERY field it declares, a null one as
@@ -264,7 +264,7 @@ impl Field {
     /// record holds.  The fields left out are the ones that are not values of the record at
     /// all: the `enum` discriminator (the variant name already says it), an internal
     /// `#`-named field, the captures beside a function field, and every member of a linked group
-    /// but its first ([`Self::group_written`]).  None of them is about null.
+    /// but the one that owns its records ([`Self::group_written`]).  None of them is about null.
     pub(crate) fn is_shown(fields: &[Field], i: usize) -> bool {
         let f = &fields[i];
         f.name != "enum"

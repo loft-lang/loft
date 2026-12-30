@@ -13,3 +13,4 @@ registered	loft#788	A bare name two imports bind is refused at its use, naming b
 registered	COMPATIBILITY.md	The port keeps the split the doc justifies: an ambiguity is recorded at the import (`note_ambiguity`) and refused only at a bare use (`refuse_ambiguous_import`), so a program that never writes the shared name bare compiles.	selfhost/src/el_ex_name.loft
 port	selfhost/src/program_layouts.loft
 port	selfhost/src/el_auto_use.loft
+registered	@PLN253	A plan tag, which the port does not write; the port keeps the rule: a partner of a call cycle is placed.

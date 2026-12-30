@@ -485,10 +485,12 @@ pub fn build_const_vectors(
             continue;
         }
         let vec_tp = data.def(vec_struct_dnr).known_type();
-        let size = u32::from(stores.size(vec_tp));
+        // The record in words: its header and the payload's bytes rounded up, as every mint
+        // claims it (`State::alloc_record_into`).
+        let words = 1 + u32::from(stores.size(vec_tp)).div_ceil(8);
         // Every byte defined (`Store::defined`): the C backend writes this store's words into
         // the unit as they are, so a stale byte would make the unit differ run to run.
-        let db = stores.database_defined(size);
+        let db = stores.database_defined(words);
         stores
             .store_mut(&db)
             .set_u32_raw(db.rec, 4, u32::from(vec_tp));
