@@ -12,28 +12,55 @@ use process;
 
 // The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
 fn beside() -> text {
-  dir = program_directory();
-  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  given = (env_variable("LOFT_SELFHOST_LOFT") ?? "").replace("\\", "/");
+  if given != "" && exists(given) { return given; }
+  dir = program_directory().replace("\\", "/");
+  for own in [
+    "{dir}/loft",
+    "{dir}/loft.exe",
+    "{dir}/../../release/loft.exe",
+    "{dir}/../../release/loft",
+    "../target/release/loft.exe",
+    "../target/release/loft",
+    "target/release/loft.exe",
+    "target/release/loft"
+  ] {
+    if exists(own) { return own; }
+  }
   "{dir}/../../release/loft"
+}
+
+// Git for Windows' `bash.exe` when present (avoiding `C:\Windows\System32\bash.exe`, the WSL
+// launcher `CreateProcessW` finds first on Windows even when Git Bash is on `PATH`).
+fn bash_bin() -> text {
+  for p in [
+    "C:/Program Files/Git/bin/bash.exe",
+    "C:/Program Files/Git/usr/bin/bash.exe",
+    "C:/Program Files (x86)/Git/bin/bash.exe"
+  ] {
+    if exists(p) { return p; }
+  }
+  "bash"
 }
 
 // What each line of `typed` is answered, one text for all of it, without the prompts.
 fn drive(typed: vector<text>) -> text {
-  d = "{temp_dir() ?? "."}/loft-repl-{now()}-{ticks()}";
+  d = "{(temp_dir() ?? ".").replace("\\", "/")}/loft-repl-{now()}-{ticks()}";
   assert(mkdir_all("{d}/lib").ok() && file("{d}/lib/counted.loft").write(LIBRARY).ok(), d);
-  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && HOME=\"$1\" exec \"$2\" repl --lib \"$1/lib\" 2>&1", "sh", d, beside()])}";
+  sh = bash_bin();
+  c: process::Command = "{process::path(sh)} {process::flag("-c")} {process::args(["cd \"$1\" && HOME=\"$1\" exec \"$2\" repl --lib \"$1/lib\" 2>&1", "sh", d, beside()])}";
   r = c.run(input: "{typed.join("\n")}\n", timeout: 200000);
   left = exists("{d}/.loft_session");
-  all: process::Command = "rm -rf {process::path(d)}";
+  all: process::Command = "{process::path(sh)} {process::flag("-c")} {process::args(["rm -rf \"$1\"", "sh", d])}";
   _ = all.run();
   assert(!left, "a piped session is not kept");
-  r.stdout.replace("loft> ", "").replace("..... > ", "").replace("(dbg) ", "")
+  r.stdout.replace("\r\n", "\n").replace("loft> ", "").replace("..... > ", "").replace("(dbg) ", "")
 }
 
 const LIBRARY = "pub struct Tally {{ pub n: integer }}\npub fn tally(n: integer) -> Tally {{ Tally {{ n: n }} }}\npub fn more(t: &Tally) {{ t.n += 1; }}\n";
 
 fn shell() -> boolean {
-  c: process::Command = "bash --version";
+  c: process::Command = "{process::path(bash_bin())} {process::flag("--version")}";
   c.run().ok
 }
 
@@ -47,7 +74,10 @@ fn answers(typed: vector<text>, want: text) {
 }
 
 fn test_a_variable_is_there_for_the_next_input() {
-  if !shell() { return; }
+  if !shell() {
+    assert((env_variable("CI") ?? "") == "", "CI runner must have a working bash shell");
+    return;
+  }
   answers(["x = 5", "y = x * 2", "y", "x = 7", "x", "y", "t = \"a{{x}}b\"", "t", "t.size()"], "10\n7\n10\na7b\n3");
 }
 

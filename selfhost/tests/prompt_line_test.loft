@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @F49 — what a key does to the line typed at the prompt (`lil_line`), and what a word under the cursor can
-// be (`lil_complete`; the Rust's `completion_tests`).
+// be (`lil_complete`; the Rust's `completion_tests`), plus the C console shim (`crt_win_console.h`).
+// @ARGS: --lib lib/process/src --lib selfhost/src
+use process;
 use lil_complete;
 use lil_line;
 
@@ -105,4 +107,48 @@ fn test_what_all_can_be_is_written() {
   r = typed("db + 1", 2);
   lil_line::offer(r, 0, ["dbl"]);
   assert(r.line == "dbl + 1" && r.at == 3, "{r.line}");
+}
+
+fn find_win_console_c() -> text {
+  pdir = program_directory().replace("\\", "/");
+  for p in [
+    "selfhost/crt/tests/win_console_live.c",
+    "crt/tests/win_console_live.c",
+    "{pdir}/../../selfhost/crt/tests/win_console_live.c",
+    "{pdir}/../../../selfhost/crt/tests/win_console_live.c"
+  ] {
+    if exists(p) { return p; }
+  }
+  ""
+}
+
+fn find_cc() -> text {
+  for cc in ["gcc", "cc", "clang"] {
+    c: process::Command = "{cc} {process::flag("--version")}";
+    if c.run().ok { return cc; }
+  }
+  ""
+}
+
+fn test_windows_console_shim_c_suite() {
+  src = find_win_console_c();
+  if src == "" { return; }
+  cc = find_cc();
+  if cc == "" {
+    assert((env_variable("CI") ?? "") == "", "CI runner must have a C compiler");
+    return;
+  }
+  is_win = (env_variable("OS") ?? "") == "Windows_NT";
+  ext = if is_win { ".exe" } else { "" };
+  dir = "{(temp_dir() ?? ".").replace("\\", "/")}/loft-win-con-{now()}-{ticks()}";
+  assert(mkdir_all(dir).ok(), dir);
+  out = "{dir}/win_console_live{ext}";
+  build: process::Command = "{cc} {process::flag("-O1")} {process::flag("-std=c99")} {process::path(src)} {process::flag("-o")} {process::path(out)}";
+  rb = build.run(timeout: 60000);
+  assert(rb.ok, "compile win_console_live.c failed: {rb.stderr}");
+  run_bin: process::Command = "{process::path(out)}";
+  rr = run_bin.run(timeout: 60000);
+  _ = delete(out);
+  _ = rmdir(dir);
+  assert(rr.ok && rr.stdout.contains("passed"), "win_console_live failed ({rr.code}):\n{rr.stdout}\n{rr.stderr}");
 }
