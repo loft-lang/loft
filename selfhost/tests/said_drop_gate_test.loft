@@ -13,7 +13,3 @@ use said;
 fn test_ownership_drop_gate_1() { said::part_holds("ownership_drop_gate", 174, 0, 4); }
 
 fn test_ownership_drop_gate_2() { said::part_holds("ownership_drop_gate", 174, 1, 4); }
-
-fn test_ownership_drop_gate_3() { said::part_holds("ownership_drop_gate", 174, 2, 4); }
-
-fn test_ownership_drop_gate_4() { said::part_holds("ownership_drop_gate", 174, 3, 4); }

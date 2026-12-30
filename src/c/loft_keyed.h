@@ -1113,7 +1113,7 @@ static int loft_walk_removed_at(loft_cx *cx, int64_t state, int reverse, uint32_
 /* OpRefFromChildRec (Stores::ref_from_child_rec): the child record field `f` names, or null. */
 static loft_ref loft_ref_from_child_rec(loft_cx *cx, loft_ref f) {
     if (f.store_nr == 0xFFFF || f.rec == 0) return loft_ref_null(cx);
-    uint32_t rec = loft_u32(cx, loft_store_of(cx, f), f.rec, f.pos);
+    uint32_t rec = loft_u32_own(cx, loft_store_of(cx, f), f.rec, f.pos);
     if (rec == 0) return loft_ref_null(cx);
     loft_ref r = { f.store_nr, rec, 8, 0 };
     return r;

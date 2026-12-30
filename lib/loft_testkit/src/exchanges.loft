@@ -1,0 +1,66 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — how many exchanges of stores a program tells of, interpreted and built (`LOFT_TRACE_STORE_SWAP`).  The tests
+// are `selfhost/tests/store_exchange_test.loft` and `store_rebind_test.loft`.
+
+use process;
+use said;
+use forms;
+
+// How many exchanges a run told of, and what it wrote.
+pub struct Exchanged { pub swaps: integer, pub out: text }
+
+pub fn run(words: const vector<text>, says: boolean = true) -> Exchanged {
+  c: process::Command = "x";
+  c.argv = ["env", "LOFT_NO_CACHE=1", "LOFT_STRICT_STORES=1"];
+  c.argv += words;
+  c.refused = "";
+  r = c.run(timeout: 240000);
+  assert(r.code == 0, "{words}: {r.code}\n{r.stderr}");
+  assert(!r.stderr.contains("[strict-store]"), "{words}: {r.stderr}");
+  Exchanged { swaps: if says { forms::count(r.stderr, "[swap-in]") } else { 0 }, out: r.stdout.trim() }
+}
+
+// The name under which the loft beside this one tells the exchanges of a program it interprets.
+pub fn told_as(dir: text) -> text {
+  _ = file("{dir}/none.loft").write("fn main() {{ println(\"0\"); }}");
+  if run(["LOFT_TRACE_STORE_SWAP=1", said::beside(), "--interpret", "{dir}/none.loft"]).swaps > 0 { "LOFT_CRT_TRACE_STORE_SWAP=1" } else { "LOFT_TRACE_STORE_SWAP=1" }
+}
+
+pub fn folder(name: text) -> text {
+  d = "{temp_dir() ?? "."}/loft_exchange_{name}_{ticks()}";
+  _ = mkdir_all(d);
+  d
+}
+
+pub fn interpreted(dir: text, name: text, program: text, with: const vector<text>) -> Exchanged {
+  path = "{dir}/{name}.loft";
+  _ = file(path).write(program);
+  run([told_as(dir)] + with + [said::beside(), "--interpret", path])
+}
+
+// The program built, and then run by itself: what the compiler does is not among what is told.
+pub fn built(dir: text, name: text, program: text, with: const vector<text>) -> Exchanged {
+  own = "{dir}/{name}";
+  _ = mkdir_all(own);
+  _ = file("{own}/p.loft").write(program);
+  _ = run(with + [said::beside(), "build", "{own}/p.loft"], says: false);
+  made = "";
+  for f in file("{own}/.loft/cache").files() { if f.path.contains("/native-c-") && !f.path.ends_with(".key") { made = f.path; } }
+  assert(made != "", "{name}: nothing was built in {own}/.loft/cache");
+  run(["LOFT_TRACE_STORE_SWAP=1"] + with + [made])
+}
+
+pub fn both(name: text, program: text, with: const vector<text>, swaps: integer, out: text) {
+  dir = folder(name);
+  i = interpreted(dir, name, program, with);
+  assert(i.out == out && i.swaps == swaps, "{name} {with} interpreted: {i.swaps} exchanges, not {swaps}\n{i.out}");
+  b = built(dir, name, program, with);
+  assert(b.out == out && b.swaps == swaps, "{name} {with} built: {b.swaps} exchanges, not {swaps}\n{b.out}");
+  said::clear_dir(dir);
+}
+
+// (The copying variant of a callee is switched off, or it copies into the local's store and nothing is left to exchange.)
+pub const APART = "LOFT_NO_COPY_BRACKET=1";

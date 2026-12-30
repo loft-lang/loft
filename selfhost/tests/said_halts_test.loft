@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what loft says, to the letter, about the programs of `said/`: what becomes of a program that is halted, and its exit code.
+// `lib/loft_testkit/src/said.loft` tells how the cases are written.
+//
+// CHANNEL: the text and the exit code of each case.
+// WITNESS: a case that differs prints both texts.
+// HOLDS: every case of every file; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use said;
+
+fn test_exit_codes() { said::holds("exit_codes", 12); }
+
+fn test_math_domain() { said::holds("math_domain", 8); }
+
+fn test_panic_halts_both_backends() { said::holds("panic_halts_both_backends", 13); }
+
+fn test_runtime_errors() { said::holds("runtime_errors", 41); }
