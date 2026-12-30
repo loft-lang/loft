@@ -722,7 +722,10 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     mat_c = if is_loop_view || from_choice || scope_fn::is_const_view(f, scope_scan::get(s.views_to_materialise, v)) {
       scope_scan::get(s.views_to_materialise, v)
     } else {
-      binds::projection_container_var(b, unspanned)
+      // `@FR-B-RefType-Return` — a call that answers a place reads out of its argument, which a
+      // `&` parameter takes through a temp (`__ref_n = n.m`) that names no container: the walk
+      // followed it, so its answer stands (loft#3567).
+      binds::projection_container_var(b, unspanned) ?? if scope_inline_returns::answers_a_place(b, f, unspanned) { scope_scan::get(s.views_to_materialise, v) } else { null }
     };
     if mat_c != null && mat_c! >= 0 {
       // Every dep names the container or what the container itself views (`@FR-P-Cap-View`);

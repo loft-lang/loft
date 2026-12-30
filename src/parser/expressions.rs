@@ -2521,27 +2521,12 @@ use a separate collection or add after the loop"
     /// Is this keyed bind's source a PROJECTION that `@FR-B-View-Depth` / `@FR-B-View-Base`
     /// make a view — a field read or a tuple member that `collection_bind_source` does not
     /// answer as a copy?  Only projections are asked: a call or a branch is a value of its
-    /// own, whatever the classifier says about it.
+    /// own, whatever the classifier says about it.  So is a call that answers a place
+    /// (`@FR-B-RefType-Return`): a plain bind of it copies what the place holds.
     fn keyed_projection_views(&self, code: &Value, var_nr: u16) -> bool {
         let projection = matches!(code.unspan(), Value::TupleGet(_, _))
-            || matches!(code.unspan(), Value::Call(d, _) if *d == self.data.def_nr("OpGetField"))
-            || self.is_place_returning_call_expr(code);
+            || matches!(code.unspan(), Value::Call(d, _) if *d == self.data.def_nr("OpGetField"));
         projection && matches!(self.collection_bind_source(code, var_nr), VecBind::NotABind)
-    }
-
-    /// `@FR-B-RefType-Return` — is `code` a call to a `-> &…` place-returning function or fn-ref?
-    fn is_place_returning_call_expr(&self, code: &Value) -> bool {
-        match code.unspan() {
-            Value::Call(d, _) => {
-                (*d as usize) < self.data.definitions.len() && self.data.def(*d).returned_ref
-            }
-            Value::CallRef(fv, _) => self
-                .vars
-                .tp(*fv)
-                .function_consts()
-                .is_some_and(crate::data::ConstParams::ret_ref),
-            _ => false,
-        }
     }
 
     fn owned_base_place_arg(&self, arg: &Value) -> bool {

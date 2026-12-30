@@ -134,6 +134,19 @@ fn drop_unread(node: &Value, copied: &[(u16, u16)], left: &[u16], deps: &mut Vec
     deps.retain(|d| !gone(*d) || tails.iter().any(|t| t.reads_var(*d)));
 }
 
+/// `@FR-B-RefType-Return` — does the block `value` end in a call that answers a place
+/// (`b = { f(n.es) }`)?  It is bound as the call alone is, in a temp of its own.
+fn block_answers_a_place(data: &Data, function: &Function, value: &Value) -> bool {
+    let mut tail = match value.unspan() {
+        Value::Block(bl) => bl.operators.last(),
+        _ => None,
+    };
+    while let Some(Value::Insert(ops)) = tail.map(Value::unspan) {
+        tail = ops.last();
+    }
+    tail.is_some_and(|t| super::places::answers_a_place(data, function, t))
+}
+
 /// Does `tail` read a place inside another value: a projection, or a tuple's member?
 fn names_a_member(data: &Data, tail: &Value) -> bool {
     match tail {
@@ -503,6 +516,8 @@ impl Scopes<'_> {
         !function.is_place_temp(v)
             && (Self::is_value_branch(value)
                 || local_tail
+                || self.views_to_materialise.contains_key(&v)
+                    && block_answers_a_place(data, function, value)
                 || self.witnessed_copy(value, v, function, data))
             && self.arm_tails_need_binding(value, v, data, function)
     }
@@ -1459,9 +1474,6 @@ impl Scopes<'_> {
         materialised: &mut bool,
     ) -> Option<ArmBind> {
         match tail.unspan() {
-            Value::CallRef(_, _) => self
-                .arm_callref_lift_type(tail, data, function)
-                .map(ArmBind::Bind),
             // A PROJECTION tail, when the joined binding is one `(B-View)`'s materialise clause
             // names: this arm VIEWS a container that is disturbed while the binding is live, so
             // this path needs a store of its own — `(O-Complete)`, per binding and per PATH.
@@ -1474,10 +1486,12 @@ impl Scopes<'_> {
             // and copying it would lose a write that lands today.  Only the ARM is rewritten;
             // an arm that mints keeps its own store and the join reconciles them as before.
             // A tuple's member is such a place too: the tuple releases it (loft#3074).
-            Value::Call(..) | Value::TupleGet(..)
+            Value::Call(..) | Value::CallRef(..) | Value::TupleGet(..)
                 if bound != u16::MAX
                     && self.views_to_materialise.contains_key(&bound)
-                    && names_a_member(data, tail.unspan()) =>
+                    && (names_a_member(data, tail.unspan())
+                        || matches!(function.tp(bound).base(), Type::Vector(_, _))
+                            && super::places::answers_a_place(data, function, tail)) =>
             {
                 *materialised = true;
                 let (base, opt) = function.tp(bound).peel_optional();
@@ -1509,6 +1523,9 @@ impl Scopes<'_> {
                     _ => None,
                 }
             }
+            Value::CallRef(_, _) => self
+                .arm_callref_lift_type(tail, data, function)
+                .map(ArmBind::Bind),
             Value::Call(d, _) => self.call_arm_bind(*d, tail, bound, data, function),
             Value::Var(x) => {
                 // A branch consumed as a call ARGUMENT binds nothing: the argument ALIASES

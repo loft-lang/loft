@@ -1,0 +1,140 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-B-RefType-Return @FR-B-Copy — `a = f(x)`, where `f` takes a list by `&` and answers that link, copies the list
+// (or the record), whatever place `x` is: a variable, a field, a field's field, a field of an element.  Neither side
+// sees what is written to the other after it.
+// @falsified-at: 0a1dcdde8 — both backends: every test but the last answers `2 2`, `9 9` or the like: `a` shared the
+// list of the record, and nothing was reported (loft#3567).
+// CHANNEL: the values, on both sides of the bind.
+// ARMED: no instrument.
+// WITNESS: the last test, a list in a variable, answered right on that build.
+// HOLDS: a link taken with `&` still writes through (`test_a_link_and_a_variable`).
+
+struct E { k: integer }
+struct K { k: integer, v: integer }
+struct S { k: integer, v: integer }
+struct M { x: integer, ms: vector<E>, hs: hash<K[k]>, ss: sorted<S[k]> }
+struct N { es: vector<E>, js: vector<integer>, hs: hash<K[k]>, mm: M }
+
+fn same(v: &vector<E>) -> &vector<E> { v }
+fn numbers(v: &vector<integer>) -> &vector<integer> { v }
+fn through(v: &vector<E>) -> &vector<E> { same(v) }
+fn hashed(v: &hash<K[k]>) -> &hash<K[k]> { v }
+fn sorting(v: &sorted<S[k]>) -> &sorted<S[k]> { v }
+fn inner(m: &M) -> &M { m }
+fn any<T>(v: &vector<T>) -> &vector<T> { v }
+fn part(self: &M) -> &vector<E> { self.ms }
+
+fn one() -> N {
+  N { es: [E { k: 1 }], js: [1], hs: [K { k: 1, v: 1 }], mm: M { x: 1, ms: [E { k: 1 }], hs: [K { k: 1, v: 1 }], ss: [S { k: 1, v: 1 }] } }
+}
+
+fn test_the_bound_list_grows() {
+  n = one();
+  a = same(n.es);
+  a += [E { k: 3 }];
+  b = numbers(n.js);
+  b += [3];
+  c = through(n.es);
+  c += [E { k: 3 }];
+  assert("{len(n.es)} {len(a)} {len(n.js)} {len(b)} {len(c)}" == "1 2 1 2 2", "a field: {len(n.es)} {len(a)} {len(n.js)} {len(b)} {len(c)}");
+}
+
+fn test_a_place_further_in() {
+  n = one();
+  a = same(n.mm.ms);
+  a += [E { k: 3 }];
+  q = [n];
+  b = same(q[0].es);
+  b += [E { k: 3 }];
+  assert("{len(n.mm.ms)} {len(a)} {len(q[0]!.es)} {len(b)}" == "1 2 1 2", "further in: {len(n.mm.ms)} {len(a)} {len(q[0]!.es)} {len(b)}");
+}
+
+fn test_an_element_is_written() {
+  n = one();
+  a = same(n.es);
+  a[0]!.k = 9;
+  b = same(n.mm.ms);
+  b[0]!.k = 9;
+  r = inner(n.mm);
+  r.ms[0]!.k = 8;
+  assert("{n.es[0]!.k} {a[0]!.k} {n.mm.ms[0]!.k} {b[0]!.k} {r.ms[0]!.k}" == "1 9 1 9 8", "written: {n.es[0]!.k} {a[0]!.k} {n.mm.ms[0]!.k} {b[0]!.k} {r.ms[0]!.k}");
+}
+
+fn test_the_place_grows() {
+  n = one();
+  a = same(n.es);
+  n.es += [E { k: 3 }];
+  b = same(n.mm.ms);
+  n.mm.ms += [E { k: 3 }];
+  assert("{len(n.es)} {len(a)} {len(n.mm.ms)} {len(b)}" == "2 1 2 1", "the place grows: {len(n.es)} {len(a)} {len(n.mm.ms)} {len(b)}");
+}
+
+fn test_a_list_with_a_key() {
+  n = one();
+  a = hashed(n.hs);
+  a += [K { k: 3, v: 3 }];
+  b = hashed(n.mm.hs);
+  b += [K { k: 3, v: 3 }];
+  c = sorting(n.mm.ss);
+  n.mm.ss += [S { k: 3, v: 3 }];
+  assert("{len(n.hs)} {len(a)} {len(n.mm.hs)} {len(b)} {len(n.mm.ss)} {len(c)}" == "1 2 1 2 2 1", "with a key: {len(n.hs)} {len(a)} {len(n.mm.hs)} {len(b)} {len(n.mm.ss)} {len(c)}");
+}
+
+fn test_in_an_arm_and_bound_again() {
+  n = one();
+  a = if len(n.es) == 1 { same(n.es) } else { [] };
+  a += [E { k: 3 }];
+  b = [E { k: 5 }];
+  had = len(b);
+  b = same(n.es);
+  b += [E { k: 3 }];
+  assert("{had} {len(n.es)} {len(a)} {len(b)}" == "1 1 2 2", "in an arm: {had} {len(n.es)} {len(a)} {len(b)}");
+}
+
+fn test_each_way_to_call() {
+  n = one();
+  a = any(n.js);
+  a += [3];
+  b = n.mm.part();
+  b += [E { k: 3 }];
+  f = same;
+  c = f(n.es);
+  c += [E { k: 3 }];
+  g = inner;
+  r = g(n.mm);
+  r.x = 2;
+  assert("{len(n.js)} {len(a)} {len(n.mm.ms)} {len(b)} {len(n.es)} {len(c)} {n.mm.x} {r.x}" == "1 2 1 2 1 2 1 2", "each call: {len(n.js)} {len(a)} {len(n.mm.ms)} {len(b)} {len(n.es)} {len(c)} {n.mm.x} {r.x}");
+}
+
+fn test_out_of_a_match_and_a_block() {
+  n = one();
+  a = match n.mm.x { 1 => same(n.es), _ => [] };
+  a += [E { k: 3 }];
+  b = { same(n.es) };
+  b += [E { k: 3 }];
+  r = inner(n.mm);
+  r.x = 2;
+  assert("{len(n.es)} {len(a)} {len(b)} {n.mm.x} {r.x}" == "1 2 2 1 2", "a match, a block: {len(n.es)} {len(a)} {len(b)} {n.mm.x} {r.x}");
+}
+
+fn test_every_turn_takes_its_own() {
+  n = one();
+  total = 0;
+  for i in 0..5000 {
+    a = same(n.es);
+    a += [E { k: i }];
+    total += len(a);
+  }
+  assert("{len(n.es)} {total}" == "1 10000", "every turn: {len(n.es)} {total}");
+}
+
+fn test_a_link_and_a_variable() {
+  p = [E { k: 1 }];
+  a = same(p);
+  a += [E { k: 3 }];
+  l = &same(p);
+  l[0]!.k = 7;
+  assert("{len(p)} {len(a)} {p[0]!.k} {a[0]!.k}" == "1 2 7 1", "a variable: {len(p)} {len(a)} {p[0]!.k} {a[0]!.k}");
+}

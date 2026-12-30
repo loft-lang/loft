@@ -672,7 +672,25 @@ pub fn lifts_arm_tails(s: scope_scan::Scopes, b: ir::Bundle, value: ir::Node, v:
     _ => false
   };
   // (A write place is the record the write lands in, `@FR-E-Asgn-Compound`: never lifted.)
-  !scope_fn::is_place_temp(f, v) && (is_value_branch(value) || local_tail || witnessed_copy(s, b, value, v, f)) && arm_tails_need_binding(s, b, value, v, f)
+  place_tail = scope_scan::get(s.views_to_materialise, v) >= 0 && block_answers_a_place(b, value, f);
+  !scope_fn::is_place_temp(f, v) && (is_value_branch(value) || local_tail || place_tail || witnessed_copy(s, b, value, v, f)) && arm_tails_need_binding(s, b, value, v, f)
+}
+
+// `@FR-B-RefType-Return` — does the block `value` end in a call that answers a place
+// (`b = { f(n.m) }`)?  It is bound as the call alone is, in a temp of its own (loft#3567).
+fn block_answers_a_place(b: ir::Bundle, value: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(value) {
+    NdBlock { block } => last_answers_a_place(b, block[0]!.operators, f),
+    _ => false
+  }
+}
+
+fn last_answers_a_place(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function) -> boolean {
+  tail = scope_fn::unspan(ops[-1] ?? ir::NdNull);
+  match tail {
+    NdInsert { items } => last_answers_a_place(b, items, f),
+    _ => scope_inline_returns::answers_a_place(b, f, tail)
+  }
 }
 
 // `@FR-B-Copy` — a plain read of a place that has to be a copy, into a record local whose stores

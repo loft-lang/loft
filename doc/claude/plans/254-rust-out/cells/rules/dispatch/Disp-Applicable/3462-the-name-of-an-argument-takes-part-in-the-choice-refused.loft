@@ -4,8 +4,8 @@
 // @FR-Disp-Applicable — a call whose names no definition has, or whose name would fill a parameter twice, is refused
 // and says which definitions there are.  Where the definition is known only at run time, or for each type of a generic,
 // every definition must have the named parameter at the same place (loft#3462).
-// @falsified-at: ba163d5d2 — the first two said that `f()` was taken by no definition, without the names; the
-// definitions of `h` were called with the arguments of another.
+// @falsified-at: 0a1dcdde8 — the first two read "`f(unknown)` is ambiguous", without the name the call gives; the
+// fourth said that `h` has no definition for the variant, and `f(b: 1, a: 3)` of the last test was refused.
 // CHANNEL: the compile (the expected diagnostic).
 // ARMED: no instrument.
 // WITNESS: each message names the argument as it was written.

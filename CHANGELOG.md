@@ -1209,6 +1209,10 @@ be connected to (loft#3476).
 `f(s: text)` was called ambiguous.  Each named argument is now held against the parameter it names, for a method
 too (loft#3462).
 
+**What a call answers by `&` is copied by a plain `a = f(n.es)`, whatever was given to it.**  Where `f` takes a list or
+a record by `&` and answers that link, a variable was copied and a field was shared: a write to `a` changed `n`, in
+silence.  Write `a = &f(x)` where the link is wanted (loft#3567).
+
 **A write to a list that shares its records with a hash works its path out once.**  With `rs: vector<R>` and
 `h: hash<R[a]>` in one struct, `pick(e, 0).rs.clear()` and `pick(e, 0).h[2] = null` called `pick` twice, and it is
 called once now.  A call in the index, the key or the value that is itself handed a record or a list can still

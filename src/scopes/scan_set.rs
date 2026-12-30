@@ -17,7 +17,7 @@ use super::drops::drop_hook;
 use super::handles::{handle_rhs_kinds, tag_handle_leaves};
 use super::handoff::{copy_moves_drop_from, per_path_stops, value_moves_its_target, var_copy_owns};
 use super::join_rewrite::branch_tail_vars;
-use super::places::keyed_payload_view;
+use super::places::{answers_a_place, keyed_payload_view};
 use super::returns::projection_root;
 use super::tuple_members::{
     MemberFacts, branch_tuple_call_mints, tuple_call_mints, tuple_owned_elem_frees,
@@ -1744,7 +1744,12 @@ impl Scopes<'_> {
             {
                 Some(cause.container)
             } else {
-                base_container_var(unspanned_value, data)
+                // `@FR-B-RefType-Return` — a call that answers a place reads out of its
+                // argument, which a `&` parameter takes through a temp (`__ref_n = n.es`)
+                // that names no container: the walk followed it, so its answer stands.
+                base_container_var(unspanned_value, data).or_else(|| {
+                    answers_a_place(data, function, unspanned_value).then_some(cause.container)
+                })
             }
             // Every dep this binding carries names the container being disturbed — a VIEW
             // test, not an ownership one, and deliberately not the empty-deps proxy: what

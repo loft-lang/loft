@@ -345,14 +345,7 @@ pub fn view_place_in(b: ir::Bundle, value: ir::Node, f: ir::Function, env: Env, 
       };
       if ret_ref {
         for arg in args {
-          arg_in = scope_fn::unspan(arg);
-          match arg_in {
-            NdCall { def_nr: cs, args: cargs } => if scope_args::def_name(b, cs) == "OpCreateStack" && len(cargs) > 0 {
-              arg_in = cargs[0]!;
-            },
-            _ => {}
-          }
-          ap = opt_vr_disturb::named_place(b, arg_in);
+          ap = opt_vr_disturb::call_arg_place(b, arg);
           if ap.v >= 0 && !scope_fn::is_hidden_container(f, ap.v) {
             ed = if ap.depth < 1 { 1 } else { ap.depth };
             merged_cr = false;
