@@ -1249,6 +1249,17 @@ had three items whatever `more` answered: the outer list took the inner range fo
 **An element outside a list of an enum with fields counts as absent.**  `if v[9] { … }`, `!v[9]` and a `match` with
 a `null` arm took it for a value that is there (loft#3519).
 
+**Editing a library file no longer makes a right program refused.**  A module that names a type of the file that loads
+it (`pub use inner::*;`) ran the first time, and after an edit of the library `--native` answered `Undefined type …` at
+every run (loft#3598).
+
+**What a build says, it says once.**  A package that needs a newer loft was also called not found, after four times the
+real reason (loft#3595), and a program with a function the C backend refuses could say each of its warnings twice
+(loft#3594).
+
+**A library file keeps its warnings after you edit it.**  In a program without a `loft.toml`, the build after an edit of
+a file it imports said none of that file's warnings, and neither did any later `--native` run (loft#3590).
+
 **A bracket too many in a `match` no longer hangs the compiler.**  `match n { 1 => 2 ] }` took
 memory until none was left; it is refused at the bracket now.  And `x = [null]`, a list of only
 `null` without a type, was refused with *"Expect token ;"*; the message now asks for the type, as in
