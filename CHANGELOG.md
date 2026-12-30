@@ -1219,6 +1219,10 @@ word (loft#3561).
 pointing at nothing, and a program built with `--native` was refused.  In a list that shares its records with a hash,
 the copies now reach the hash as well (loft#3562).
 
+**A field of one variant is asked for through a tuple too.**  `t.0.n`, where `n` belongs to another variant than the
+one `t.0` holds, read the bytes that stood there, and a write changed them.  It now answers `null` and ignores the
+write, as it does for a variable (loft#3563).
+
 **A closure in a field of an enum keeps what it captured.**  It answered a wrong value where the field stood before a
 number, where another variant had a function in the same place, and after the value was copied.  Two functions that
 stored a closure over the same name in one field released its list twice (loft#3522, loft#3523, loft#3527).

@@ -116,6 +116,15 @@ fn loose_place(e: el::El, n: ir::Node) -> Loose {
   Loose { root: -1, steps: [] }
 }
 
+// Is `n` a member of a tuple local, at any depth: `t.0`, or `t.0.1` through a work variable?
+pub fn is_tuple_member(n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdTupleGet => true,
+    NdBlock { block } => len(block[0].operators) == 2 && block[0].operators[0]! is NdSet && is_tuple_member(block[0].operators[1]!),
+    _ => false
+  }
+}
+
 fn elem_step(s: const Step) -> boolean {
   s.kind == BY_CONST || s.kind == BY_VAR || s.kind == UNNAMED
 }

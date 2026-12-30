@@ -1438,6 +1438,13 @@ impl Parser {
         self.lexer.token(")");
     }
 
+    /// May the variant tag of the value `recv` be asked beside its field — is it read twice without
+    /// an effect?  A place is, and so is a tuple member at any depth.
+    fn tag_may_be_asked(&self, recv: &Value) -> bool {
+        recv.is_place_read(&self.data)
+            || crate::parser::expressions::extract_nested_tuple_lhs(recv).is_some()
+    }
+
     /// loft#980 — a struct-enum field access that only SOME variants answer.
     ///
     /// `c.field` resolves at COMPILE time to the first variant declaring the name, and
@@ -1596,7 +1603,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         {
             return recv;
         }
-        let guarded = recv.is_place_read(&self.data);
+        let guarded = self.tag_may_be_asked(&recv);
         self.warn_unchecked_variant_field(enum_d, field, &owning, total, &recv, guarded);
         if !guarded {
             return recv;
@@ -1686,7 +1693,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             let a = self.data.attr(v, field);
             return Some(self.get_field(v, a, place.clone()));
         }
-        if !place.is_place_read(&self.data) {
+        if !self.tag_may_be_asked(place) {
             let display = self.data.def(enum_d).original_name().clone();
             diagnostic!(
                 self.lexer,
