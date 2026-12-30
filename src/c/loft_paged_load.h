@@ -208,12 +208,12 @@ static uint32_t loft_pg_hash_find(loft_cx *cx, loft_pg *r, uint32_t root_rec, ui
 
 /* What the lookups of `n` keys in a hash will read, fetched ahead of them (`loft_pg_warm`): the bucket
  * of each, which its digest gives; then the entry each bucket names; then the text a key is compared by. */
-static void loft_pg_warm_keys(loft_cx *cx, loft_pg *r, uint32_t root_rec, uint32_t root_pos, const loft_kv *kv, int64_t n,
+static void loft_pg_warm_keys(loft_cx *cx, loft_pg *r, uint32_t root_rec, uint32_t root_pos, const loft_kv *kv, loft_word n,
                               const loft_key *keys, int nk) {
     loft_pg_table h;
     if (!r->url || n < 2 || !loft_pg_hash_table(cx, r, root_rec, root_pos, &h) || h.elms == 0) return;
     loft_pg_spans s = { 0, 0, 0 };
-    for (int64_t i = 0; i < n; i++) {
+    for (loft_word i = 0; i < n; i++) {
         uint32_t index = loft_h_home(cx, loft_kv_digest(cx, &kv[i], 1, h.seed), h.elms);
         loft_pg_span_add(cx, &s, (uint64_t) h.claim * 8 + LOFT_H_BUCKET0 + (uint64_t) index * h.sb, h.sb);
     }
