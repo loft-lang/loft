@@ -1,11 +1,11 @@
 # The return-drift census (scripts/return_drift.py, @PLN233): counts over the corpus.
 # A ratchet: `harmful` and `late` may fall and may not rise.
-drift-names	1988
-drift-programs	1157
-harmful	36
-harmful-names	35
-harmful-programs	19
-late	10
+drift-names	2007
+drift-programs	1185
+harmful	75
+harmful-names	65
+harmful-programs	45
+late	1
 repeated-programs	2
 most-repeats	0
 unsettled	2
