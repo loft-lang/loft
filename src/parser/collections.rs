@@ -10637,7 +10637,7 @@ use #count instead"
             Value::Insert(brk)
         } else {
             let mut test_for = Value::Var(step_var);
-            self.convert(&mut test_for, &var_tp, &Type::Boolean);
+            self.convert_admitting(&mut test_for, &var_tp, &Type::Boolean);
             let not_test = self.cl("OpNot", &[test_for]);
             v_if(
                 not_test,

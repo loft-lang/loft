@@ -54,7 +54,7 @@ fn inc29_bang_boolean_catches_false() {
 fn inc29_bang_integer_zero_is_not_null() {
     code!(
         "fn run() -> boolean {
-    count = 0;
+    count: integer? = 0;
     !count
 }"
     )
@@ -552,11 +552,11 @@ fn inc9_character_plus_is_arithmetic_not_concat() {
 // lock the six most-common shapes so a future unification
 // refactor cannot silently flip any mode.
 #[test]
-fn inc17_any_to_boolean_is_implicit() {
-    // Non-zero integer is truthy in `if` without a cast.
+fn inc17_a_value_with_a_question_mark_to_boolean_is_implicit() {
+    // `@FR-E-Truthy` — an `integer?` in `if` asks whether it is there, without a cast.
     code!(
         "fn run_bool() -> integer {
-    x_bool = 5;
+    x_bool: integer? = 5;
     if x_bool { 1 } else { 0 }
 }"
     )

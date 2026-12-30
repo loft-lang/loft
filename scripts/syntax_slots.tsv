@@ -225,9 +225,12 @@ en-elem	write	E-Asgn	first	1	enum	vcol[i] = <S>;
 en-push	write	Col-Insert	first	1	enum	vcol += [<S>];
 en-eq	operator	E-Eq	once	1	enum	if <S> == en { s = 1; } else { s = 2; }
 en-ne	operator	E-Eq	once	1	enum	if <S> != en { s = 1; } else { s = 2; }
-ct-truthy-int	control	E-Truthy	once	1	int	if <S> { s = 1; } else { s = 2; }
-ct-truthy-text	control	E-Truthy	once	1	text	if <S> { s = 1; } else { s = 2; }
-op-not-int	operator	E-Truthy	once	1	int	if !<S> { s = 1; } else { s = 2; }
+ct-truthy-int	control	E-Truthy	once	1	int	if (<S> as integer?) { s = 1; } else { s = 2; }
+ct-truthy-text	control	E-Truthy	once	1	text	if (<S> as text?) { s = 1; } else { s = 2; }
+op-not-int	operator	E-Truthy	once	1	int	if !(<S> as integer?) { s = 1; } else { s = 2; }
+ct-there-item	control	E-Truthy	once	1	nitem	if <S> { s = 1; } else { s = 2; }
+op-not-item	operator	E-Truthy	once	1	nitem	if !<S> { s = 1; } else { s = 2; }
+cl-there-arg	call	E-Truthy	once	1	nitem	s = flag(<S>);	fn flag(b: boolean) -> integer { if b { 1 } else { 2 } }
 it-map-source	iteration	I-Map	once	1	vint	q = map(<S>, inc1); s = q[0] + len(q);
 it-map-fn	iteration	I-Map	once	1	fn	q = map(vi, <S>); s = q[1];
 it-filter-fn-source	iteration	I-Filter	once	1	vint	q = filter(<S>, big); s = len(q);

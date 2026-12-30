@@ -93,7 +93,7 @@ fn main() {
   assert(tv2[0] == "{alphabet}0", "long-text first");
   assert(len(tv2[0]) == 27, "long-text length {len(tv2[0])}");
   for s in tv2 { s#remove; }
-  assert(!tv2[0], "long-text vector empty");
+  assert(tv2[0] == null, "long-text vector empty");
   // ====== SORTED ======
   // Section A: key-null removal of N records.
   sdb_a = SortedDb { rows: [] };
