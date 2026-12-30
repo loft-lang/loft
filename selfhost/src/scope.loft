@@ -13,9 +13,7 @@
 
 use ir;
 use frame;
-use lower;
 use scope_wrapper;
-use own;
 
 // The scope pass over every function of the program; a refusal names its function and reason.
 pub fn scope_bundle(b: ir::Bundle) -> vector<text> {
@@ -140,17 +138,26 @@ fn needs_free(t: ir::TypeT) -> boolean {
   }
 }
 
+fn find_op(b: ir::Bundle, name: text) -> integer {
+  for d in b.data.definitions {
+    if d.name == name {
+      return d#index;
+    }
+  }
+  -1
+}
+
 // The definitions the interval walk and the alias recognise by number.
 pub fn ops_of(b: ir::Bundle) -> Ops {
   Ops {
-    free_text: lower::find(b, "OpFreeText") ?? -1,
-    free_ref: lower::find(b, "OpFreeRef") ?? -1,
-    create_stack: lower::find(b, "OpCreateStack") ?? -1,
-    var_ref: lower::find(b, "OpVarRef") ?? -1,
-    add_int: lower::find(b, "OpAddInt") ?? -1,
-    lt_int: lower::find(b, "OpLtInt") ?? -1,
-    le_int: lower::find(b, "OpLeInt") ?? -1,
-    eq_int: lower::find(b, "OpEqInt") ?? -1
+    free_text: find_op(b, "OpFreeText"),
+    free_ref: find_op(b, "OpFreeRef"),
+    create_stack: find_op(b, "OpCreateStack"),
+    var_ref: find_op(b, "OpVarRef"),
+    add_int: find_op(b, "OpAddInt"),
+    lt_int: find_op(b, "OpLtInt"),
+    le_int: find_op(b, "OpLeInt"),
+    eq_int: find_op(b, "OpEqInt")
   }
 }
 
@@ -474,7 +481,7 @@ fn extend_entry_witnesses(f: ir::Function, iv: Intervals) {
   nv = len(f.variables);
   for w in 0..nv {
     nm = f.variables[w]!.name;
-    if own::label_of(f.variables[w]!).starts_with("__rbw_") {
+    if f.variables[w]!.made && nm.starts_with("__rbw_") {
       buf_nm = nm[6..nm.size()];
       for b_idx in 0..nv {
         if f.variables[b_idx]!.name == buf_nm && iv.last_use[w]! < iv.last_use[b_idx]! {

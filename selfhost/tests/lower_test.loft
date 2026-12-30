@@ -3,7 +3,8 @@
 //
 // The lowering of a function's IR tree into ops (@PLN91 S1.1).  The images are the ones
 // `tests/selfhost.rs` emits of `selfhost/kernels/*.loft`, in `LOFT_SELFHOST_KERNELS`.
-use loft_ir;
+// @ARGS: --lib lib/loft_ir/src
+use ir;
 use load;
 use lower;
 

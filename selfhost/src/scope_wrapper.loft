@@ -11,12 +11,114 @@
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
-use lower;
-use opt_split_table;
+
+fn find_op(b: ir::Bundle, name: text) -> integer {
+  for d in b.data.definitions {
+    if d.name == name {
+      return d#index;
+    }
+  }
+  -1
+}
+
+fn hidden_return_buffer(d: ir::Definition) -> boolean {
+  for a in d.attributes {
+    if a.hidden && !a.work_buffer {
+      heap = match a.typedef[0]! {
+        TyReference { n: _, dep: _ } => true,
+        TyVector { inner: _, dep: _ } => true,
+        TyEnum { n: _, is_ref, dep: _ } => is_ref,
+        _ => false,
+      };
+      if heap {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+fn is_text_tp(t: ir::TypeT) -> boolean {
+  match t {
+    TyOptional { inner } => is_text_tp(inner),
+    TyRewritten { inner } => is_text_tp(inner),
+    TyText { dep: _ } => true,
+    _ => false,
+  }
+}
+
+fn one_op_wrapper(b: ir::Bundle, d: integer, operands: vector<ir::Node>) -> integer {
+  if d < 0 || d >= len(b.data.definitions) {
+    return -1;
+  }
+  def = b.data.definitions[d]!;
+  if def.rust != "" || len(def.code) == 0 || def.code[0] == ir::Node.NdNull || hidden_return_buffer(def) {
+    return -1;
+  }
+  if def.source != 0 || !ir::is_stdlib_source(def.position.file) {
+    return -1;
+  }
+  for a in def.attributes {
+    if is_text_tp(a.typedef[0]!) {
+      return -1;
+    }
+  }
+  if len(def.returned) > 0 && is_text_tp(def.returned[0]!) {
+    return -1;
+  }
+  params = len(def.attributes);
+  stmt: ir::Node = NdNull;
+  found = 0;
+  match unspan(def.code[0]!) {
+    NdBlock { block } => {
+      for op in block[0].operators {
+        match unspan(op) {
+          NdLine { n: _ } => {},
+          _ => {
+            found += 1;
+            stmt = unspan(op);
+          },
+        }
+      }
+    },
+    _ => {
+      found = 1;
+      stmt = unspan(def.code[0]!);
+    },
+  }
+  if found != 1 {
+    return -1;
+  }
+  match stmt {
+    NdReturn { inner } => stmt = unspan(inner),
+    _ => {},
+  }
+  match stmt {
+    NdCall { def_nr, args } => {
+      callee = b.data.definitions[def_nr]!;
+      if (len(callee.code) > 0 && callee.code[0] != ir::Node.NdNull) || callee.rust == "" {
+        return -1;
+      }
+      for a in args {
+        fits = match unspan(a) {
+          NdVar { n } => n < params,
+          NdInt { n: _ } => true,
+          _ => false,
+        };
+        if !fits {
+          return -1;
+        }
+        operands += [a];
+      }
+      def_nr
+    },
+    _ => -1,
+  }
+}
 
 // Every admitted wrapper call of `code`, replaced by its op.
 pub fn rewrite(b: ir::Bundle, code: ir::Node) -> ir::Node {
-  get_field = lower::find(b, "OpGetField") ?? -1;
+  get_field = find_op(b, "OpGetField");
   node(b, code, get_field)
 }
 
@@ -54,7 +156,7 @@ fn node(b: ir::Bundle, n: ir::Node, gf: integer) -> ir::Node {
 
 fn call(b: ir::Bundle, d: integer, args: vector<ir::Node>, gf: integer) -> ir::Node {
   operands: vector<ir::Node> = [];
-  op = opt_split_table::one_op_wrapper(b, d, operands);
+  op = one_op_wrapper(b, d, operands);
   if op < 0 {
     return ir::NdCall { def_nr: d, args: args };
   }
