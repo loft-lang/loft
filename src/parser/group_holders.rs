@@ -18,7 +18,7 @@ pub(crate) struct GroupHolder {
     tag: i32,
     value: Value,
     /// The field read, its guard kept: `OpGetField(base, off, ..)`.
-    place: Value,
+    pub(crate) place: Value,
     pub(crate) tp: u16,
     pub(crate) off: u16,
 }
@@ -571,15 +571,17 @@ impl Parser {
     }
 
     /// Does `op` fill the list `to` past its group's other members?  `OpAppendVector` moves records
-    /// in bulk, an optional list takes its value with `OpReplaceVector`, and a `[for …]` makes each
+    /// in bulk, an optional list takes its value with `OpReplaceVector`, `[x; n]` repeats `x` with
+    /// `OpAppendCopy`, and a `[for …]` makes each
     /// element in the list and files it in no other member.
     pub(crate) fn writes_in_bulk(&self, op: &Value, to: &Value) -> bool {
         let append = self.data.def_nr("OpAppendVector");
         let replace = self.data.def_nr("OpReplaceVector");
+        let repeat = self.data.def_nr("OpAppendCopy");
         let record = self.data.def_nr("OpNewRecord");
         match op.unspan() {
             Value::Call(d, args) => {
-                (*d == append || *d == replace)
+                (*d == append || *d == replace || *d == repeat)
                     && args.len() == 3
                     && *args[0].unspan() == *to.unspan()
             }
