@@ -1,0 +1,82 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): the header sweep held against the finished program
+//
+// `@FR-F-Order` — a call may stand above what it names, so all that a caller reads of a definition is known
+// before any body is read: its kind, its parameters and fields by name and type, which are `const`, and what
+// it answers.  The header sweep declares that, and the finished program must hold the same.
+// `LOFT_CHECK_SWEEP=1` says on stderr which definition does not (DEBUG_TRACE.md).
+use ir;
+use el;
+use el_types;
+use diagnostics;
+
+pub fn on() -> boolean { (env_variable("LOFT_CHECK_SWEEP") ?? "") == "1" }
+
+// The program's definitions as the header sweep left them, kept for `report`.
+pub fn keep(e: el::El) {
+  if on() { e.swept = [for d in e.b.data.definitions[e.base_def_count..] { d }]; }
+}
+
+struct Member { name: text, tp: ir::TypeT, constant: boolean }
+
+// What a caller reads.  Left out: a parameter the compiler adds, a lambda's captures and an enum's dispatch,
+// which are made with the bodies, and the number a variant without fields gets when the types are laid out.
+fn members(d: const ir::Definition) -> vector<Member> {
+  [for a in d.attributes if !a.hidden && a.name != "__closure" && !(d.def_type == el::DT_ENUM_VALUE && a.name == "enum") && !(el_types::base(a.typedef[0] ?? ir::TyVoid) is TyRoutine) {
+    Member { name: a.name, tp: a.typedef[0] ?? ir::TyVoid, constant: a.constant || a.value_const }
+  }]
+}
+
+fn base(t: ir::TypeT) -> ir::TypeT {
+  match t { TyOptional { inner } => base(inner), TyRewritten { inner } => base(inner), _ => t }
+}
+
+// The sweep's type `was` is the finished type `now`, or what a later step makes of it: a name whose type stood
+// further down, an optional record as the enum it is held as, a tuple as its record.
+fn agrees(was: ir::TypeT, now: ir::TypeT) -> boolean {
+  match was {
+    TyUnknown => true,
+    TyRewritten { inner } => agrees(inner, now),
+    TyOptional { inner } => match now {
+      TyEnum { is_ref } => is_ref && (base(inner) is TyReference || base(inner) is TyUnknown),
+      TyOptional { inner: held } => agrees(inner, held),
+      _ => false
+    },
+    TyRefVar { inner } => match now { TyRefVar { inner: held } => agrees(inner, held), _ => false },
+    TyVector { inner } => match now { TyVector { inner: held } => agrees(inner, held), _ => false },
+    TyTuple { elems } => match now {
+      TyReference => true,
+      TyTuple { elems: held } => len(elems) == len(held) && len([for x in elems if !agrees(x, held[x#index]!) { 1 }]) == 0,
+      _ => false
+    },
+    _ => el_types::without_deps(was) == el_types::without_deps(now)
+  }
+}
+
+// The part of `was` that `now` does not hold, "" where they are alike.
+fn difference(was: const ir::Definition, now: const ir::Definition) -> text {
+  if was.name != now.name { return "its name"; }
+  if was.def_type != now.def_type { return "its kind"; }
+  if !agrees(was.returned[0] ?? ir::TyVoid, now.returned[0] ?? ir::TyVoid) { return "what it answers"; }
+  a = members(was);
+  b = members(now);
+  for m in a {
+    if m#index >= len(b) || m.name != b[m#index]!.name { return "`{m.name}`"; }
+    if m.constant != b[m#index]!.constant { return "the `const` of `{m.name}`"; }
+    if !agrees(m.tp, b[m#index]!.tp) { return "the type of `{m.name}`"; }
+  }
+  if len(b) > len(a) { "`{b[len(a)]!.name}`" } else { "" }
+}
+
+// One line for each definition that the program ended with otherwise.
+pub fn report(e: el::El) {
+  if !on() || len([for d in e.diags.entries if d.level >= diagnostics::DG_ERROR { 1 }]) > 0 { return; }
+  eprintln("sweep: {len([for d in e.swept if d.source != el::STD_SOURCE { 1 }])} definitions declared before any body");
+  for was in e.swept {
+    now = e.b.data.definitions[e.base_def_count + was#index]!;
+    if was.def_type == el::DT_UNKNOWN || was.source == el::STD_SOURCE { continue; }
+    differs = difference(was, now);
+    if differs != "" { eprintln("sweep: `{was.name}` ends with another header: {differs}"); }
+  }
+}

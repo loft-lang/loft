@@ -24,6 +24,7 @@ use el_buffers;
 use el_headers;
 use el_schema;
 use el_store_text;
+use el_sweep_check;
 use el_walk_position;
 use el_walk_replace;
 use el_chain_settle;
@@ -178,5 +179,6 @@ pub fn program(e: el::El, f: text) -> boolean {
     return false;
   }
   settle(e);
+  el_sweep_check::report(e);
   true
 }

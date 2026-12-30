@@ -1662,12 +1662,28 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       // template's to box at instantiation, `@FR-G-Mono` — asked of the type, never of the
       // context, which in a generic's own parameter list is not that generic yet.)
       rt = boxed_fn_result(e, rt);
+      // `@FR-B-RefType-Return` — the parameters that place can lie in, by position: a call through the
+      // value borrows from the arguments given there (loft#3567).
+      if (bits & (1 << 32)) != 0 {
+        lenders: vector<integer> = [for t in ts if may_hold_a_place(t) { t#index }];
+        if len(lenders) > 0 { rt = with_deps(rt, lenders); }
+      }
       ir::TyFunction { args: ts, result: rt, dep: [], consts: bits }
     },
     _ => {
       el::refuse(e, "a type of this form");
       null
     }
+  }
+}
+
+// Can an argument of type `t` hold a place that a call hands on?  Not one handed over by value.
+fn may_hold_a_place(t: ir::TypeT) -> boolean {
+  match base(t) {
+    TyInteger => false, TySingle => false, TyFloat => false, TyBoolean => false, TyCharacter => false,
+    TyText => false, TyTuple => false,
+    TyEnum { is_ref } => is_ref,
+    _ => true
   }
 }
 

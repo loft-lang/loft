@@ -1833,8 +1833,8 @@ pub struct Parser {
     /// @PLN251 H2 — the item index's mention sets: each identifier the body of a function the
     /// header sweep declared mentions, by that function.  `LOFT_TRACE_MENTIONS=1` prints them.
     mentions: std::collections::BTreeMap<u32, std::collections::BTreeSet<String>>,
-    /// What the header sweep declared, read by `header_sweep_tests` against the finished parse.
-    #[cfg(test)]
+    /// What the header sweep declared, held against the finished parse by `sweep_check`; empty
+    /// where nothing asks.
     swept_declarations: Vec<crate::data::Definition>,
     /// How many identifiers pass 1 could not resolve to anything, and so turned into a
     /// fresh variable of unknown type.
@@ -2785,6 +2785,7 @@ mod store_check;
 pub(super) mod store_else;
 pub(super) mod store_text;
 mod suggest;
+mod sweep_check;
 mod text_return;
 mod tuple_return;
 mod type_intrinsics;
@@ -2920,7 +2921,6 @@ impl Parser {
             read_untyped_constant: false,
             walk: walk_order::Walk::default(),
             mentions: std::collections::BTreeMap::new(),
-            #[cfg(test)]
             swept_declarations: Vec::new(),
             unresolved_names: 0,
             unresolved_types: 0,

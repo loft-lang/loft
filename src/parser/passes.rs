@@ -321,6 +321,7 @@ impl Parser {
         self.strip_ship_assertions(default);
         // The coding standard's census, for a program whose error stops it before the scope pass.
         crate::cs_census::report_refused(&self.data, default, self.lexer.diagnostics().level());
+        self.report_sweep();
         self.fill_diagnostics_in_walk_order();
         self.diagnostics.is_empty()
     }
