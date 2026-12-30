@@ -1,0 +1,276 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F134 — where a value is made: which local is a buffer of the caller, which record is written into the place it is
+// for, and which one a loop keeps from pass to pass (@FR-R-WorkBuffer, @FR-R-Place, @FR-R-InPlaceLiteral,
+// @FR-R-LoopRecord).  The answers of these programs are held by the scripts themselves; here stands how they come to
+// them.  Asked of the loft beside this one.
+// CHANNEL: the text of the listing, by the name of the function and the forms in its body; and the last line the program
+// writes, with freed memory overwritten, stores strictly checked and leaks told.
+// WITNESS: in every table functions that take the form stand beside functions of the same program that must not.
+// HOLDS: the numbers of types and of variables in the listing are not asked.
+// FALSIFIED: the test of each table fails on a loft with the form switched off: `LOFT_NO_WORK_BUFFER` and
+// `LOFT_NO_RESULT_BUFFER` (the parameters), `LOFT_NO_ELEMENT_IN_PLACE` (a place written into); the tests of the other
+// tables set their switch themselves and ask for the older form.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use forms;
+
+const SCRIPTS = "../../tests/scripts/";
+const CELLS = "../../doc/claude/plans/164-activation-arena/bytecode-comparisons/B2-place-move-cells.loft";
+
+fn at(name: text) -> text { "{source_dir()}/{SCRIPTS}{name}.loft" }
+
+// A local that is a buffer of its caller is one of the function's parameters.
+fn parameters_are(l: text, want: const vector<text>) {
+  for w in want {
+    name = w[..(w.find(":") ?? 0)];
+    has = "{name}: {forms::parameters(l, name)}".trim_end();
+    assert(has == w.trim_end(), "`{has}` is not `{w}`");
+  }
+}
+
+fn test_a_list_that_stays_inside_is_a_buffer_of_the_caller() {
+  // `c4` is declared in a loop, `c6` has a return buffer beside it, `c7c` hands it to a `&` parameter, `c8` has texts,
+  // `c9` is assigned twice, `c10` is copied whole and `c12w` is a worker.  From `c17` on a callee's buffer climbs to the
+  // frame that loops, one buffer for all calls of a frame that never overlap; `c20w` is called back with it live.
+  parameters_are(forms::listing(at("a-non-escaping-vector-local-is-a-caller-buffer"), []), [
+    "n_c1: salt, v",
+    "n_c2: n, v",
+    "n_c3: n, xs, ks",
+    "n_c4: n",
+    "n_c5: salt, extra, v",
+    "n_c6: n, out",
+    "n_c7: n, v",
+    "n_c7b: n, v",
+    "n_c7c: n",
+    "n_c8: n",
+    "n_c9: n",
+    "n_c10: n, __retbuf",
+    "t_3Acc_bump: self, n, v",
+    "n_c12w: x",
+    "n_c12: out",
+    "n_c13: n, v",
+    "n_c15: n, acc, __ref_2",
+    "n_c16: n, v",
+    "n_c17leaf: n, v",
+    "n_c17: n, __ref_1",
+    "n_c17o: m, __ref_1",
+    "n_c18: n, __ref_1",
+    "n_c19: n, __ref_1",
+    "n_c20c: n, v",
+    "n_c20w: n",
+    "n_c21: n, w, __ref_2",
+    "n_c21o: m, __ref_1, __ref_2"
+  ]);
+}
+
+fn test_an_answer_that_is_only_read_is_a_buffer_of_the_caller() {
+  parameters_are(forms::listing(at("a-result-read-in-place-is-a-caller-buffer"), []), [
+    "n_weigh: shift, k, __ref_1",
+    "n_weigh_q: shift, k, __ref_1",
+    "n_sizes: shift, k, __ref_1",
+    "n_heavy: shift, k, __ref_1",
+    "n_sum_evens: n, __ref_1",
+    "n_cross: s1, k1, s2, k2, __ref_1, __ref_2",
+    "n_styles: shift, k, __ref_1",
+    "n_first_word: shift, k, ___tret_1",
+    "n_note: k, shift, n, __ref_1",
+    "n_deep: n, __ref_1",
+    "n_pass: shift, k, rs",
+    "n_grown: shift, k",
+    "n_bag: shift, k, __retbuf",
+    "n_via: shift, k",
+    "n_bump: shift, k",
+    "n_guarded: skip, shift, k, __ref_1",
+    "n_once: shift, k",
+    "n_c14w: x",
+    "n_mix: __ref_1, __ref_3"
+  ]);
+}
+
+fn test_every_literal_a_function_leaves_with_is_in_the_buffer_it_was_handed() {
+  b = forms::body(forms::listing("{source_dir()}/{CELLS}", []), "n_read_paint");
+  assert(forms::count(b, "{{#Object(") == 4 && forms::count(b, "}}#Object(") == 4, b);
+  assert(forms::count(b, ":ref(Paint)[\"__retbuf\"]") >= 8, b);
+  forms::lacks(b, ["[\"__ref_p2_"]);
+  b = forms::body(forms::listing("{source_dir()}/{CELLS}", ["LOFT_NO_LITERAL_EXIT_BUFFER=1"]), "n_read_paint");
+  assert(forms::count(b, "{{#Object(") == 4, b);
+  assert(forms::count(b, "OpDatabase(__ref_p2_") == 3, b);
+}
+
+fn test_a_literal_beside_a_named_local_keeps_its_own_store() {
+  // (That local is the buffer: two records would share one place.)
+  forms::has(forms::body(forms::listing(at("164-adopt-first-bind"), []), "n_mk_mix"), ["[\"__ref_p2_"]);
+}
+
+fn test_a_literal_beside_a_chain_writes_the_chains_buffer() {
+  chain = at("164-a-literal-exit-writes-its-chains-buffer");
+  l = forms::listing(chain, []);
+  for f in ["n_scan", "n_outer2", "n_tail_lit"] {
+    b = forms::body(l, f);
+    forms::has(b, ["return {{#Object(", "):ref(Mk)[\"__ref_1\"]"]);
+    forms::lacks(b, ["OpDatabase(__ref_p2_"]);
+  }
+  forms::has(forms::body(l, "n_pick"), ["OpDatabase(__ref_p2_"]);
+  forms::has(forms::body(forms::listing(chain, ["LOFT_NO_LITERAL_EXIT_BUFFER=1"]), "n_scan"), ["OpDatabase(__ref_p2_"]);
+}
+
+fn test_a_variant_is_built_in_the_buffer_too() {
+  // (`opt2` leaves a `?` field out, which is null only in a record that is new.)
+  path = at("a-variant-exit-builds-into-the-callers-buffer");
+  on = forms::listing(path, []);
+  off = forms::listing(path, ["LOFT_NO_LITERAL_EXIT_BUFFER=1"]);
+  assert(made(on, "n_hit") == "4 0" && made(on, "n_shape") == "3 0" && made(on, "n_opt2") == "0 3", "{made(on, "n_hit")}, {made(on, "n_shape")}, {made(on, "n_opt2")}");
+  assert(made(off, "n_hit") == "1 3" && made(off, "n_shape") == "1 2", "{made(off, "n_hit")}, {made(off, "n_shape")}");
+}
+
+// How many records `f` makes in the buffer it was handed, and how many in stores of its own.
+fn made(l: text, f: text) -> text {
+  b = forms::body(l, f);
+  "{forms::count(b, "OpDatabase(__retbuf(")} {forms::count(b, "OpDatabase(__ref_")}"
+}
+
+fn test_a_literal_assigned_to_a_place_is_written_into_it() {
+  l = forms::listing(at("164-in-place-literal"), []);
+  b = forms::body(l, "n_f_partial");
+  forms::lacks(b, ["OpDatabase(", "OpCopyRecord"]);
+  forms::has(b, ["OpGetField(bx(0)"]);
+  b = forms::body(l, "n_e_partial");
+  forms::lacks(b, ["OpDatabase(", "OpCopyRecord"]);
+  assert(b.contains("OpGetVector(") || b.contains("OpVectorRef("), b);
+  // An index with an effect, one that is computed, a field that is a list, and a member of a linked group.
+  for f in ["n_e_effect_index", "n_e_computed_index", "n_e_self_heap", "n_e_grouped"] {
+    forms::has(forms::body(l, f), ["OpCopyRecord"]);
+  }
+}
+
+fn test_what_a_literal_reads_of_its_own_place_is_read_first() {
+  l = forms::listing(at("164-in-place-literal"), []);
+  b = forms::body(l, "n_f_swap");
+  first = b.find("OpSet") ?? -1;
+  assert(first > 0 && forms::count(b[..first], "OpGetInt(OpGetField(bx(0)") == 2, b);
+  assert(forms::count(b, "OpGetInt(OpGetField(bx(0)") == 2, b);
+  // Reading the place beside it asks for nothing; a read through a function might be of the place itself.
+  forms::lacks(forms::body(l, "n_f_sibling"), ["__work_", "__ref_"]);
+  forms::has(forms::body(l, "n_f_container"), ["__ref_1(1):integer"]);
+}
+
+fn test_a_record_is_made_where_it_will_stay() {
+  b = forms::body(forms::listing("{source_dir()}/{CELLS}", []), "n_add_poly");
+  assert(forms::count(b, "= OpPlaceRecord(sc(0), ") == 1 && forms::count(b, "OpMoveRecord(pp(") == 2 && forms::count(b, "OpFreeRecordIn(pp(") == 1, b);
+  forms::lacks(b, ["OpCopyRecord(pp(", "OpFreeRefIfDistinct(", "OpFreeRef(pp("]);
+  b = forms::body(forms::listing("{source_dir()}/{CELLS}", ["LOFT_NO_PLACE_RESULT=1", "LOFT_NO_BUFFER_GUARDS=1"]), "n_add_poly");
+  assert(forms::count(b, "OpCopyRecord(pp(") == 2 && forms::count(b, "OpFreeRefIfDistinct(__ref_1(1), pp(1))") == 3, b);
+  forms::has(b, ["__ref_1(1):ref(Paint) = null;"]);
+  forms::lacks(b, ["OpPlaceRecord", "OpMoveRecord", "OpFreeRecordIn"]);
+}
+
+fn test_a_chain_and_a_list_are_made_where_they_will_stay() {
+  path = at("a-chain-exit-hands-the-placed-buffer-through");
+  l = forms::listing(path, []);
+  for f in ["n_slot_mk", "n_slot_chain"] {
+    b = forms::body(l, f);
+    assert(forms::count(b, "= OpPlaceRecord(") == 1 && forms::count(b, "OpMoveRecord(") == 1, b);
+    forms::lacks(b, ["OpCopyRecord("]);
+  }
+  for f in ["n_slot_bound", "n_slot_view", "n_slot_chain_bound", "n_add_chain"] { forms::lacks(forms::body(l, f), ["OpPlaceRecord(", "OpMoveRecord("]); }
+  w1 = forms::body(l, "n_w1");
+  assert(forms::count(w1, "= OpPlaceRecord(items(") == 1 && forms::count(w1, "OpMoveField(") == 1, w1);
+  forms::lacks(w1, ["OpCopyRecord("]);
+  // The function, how many lists it moves into the buffer, and how many wrappers it releases as a block.
+  for r in ["n_v1 1 1", "n_v9 2 2", "n_w1 1 1", "n_l3 1 1", "n_read_list 1 2"] {
+    p = r.split(' ');
+    b = forms::body(l, p[0]!);
+    assert("{forms::count(b, "= OpPlaceRecord(__retbuf(")}" == p[1]! && "{forms::count(b, "OpMoveVector(")}" == p[1]!, b);
+    assert("{forms::count(b, "OpFreeRecordIn(__vdb")}" == p[2]!, b);
+    forms::lacks(b, ["OpDatabase(__vdb"]);
+  }
+  // And those that keep the store of the wrapper.
+  for r in ["n_v2 1", "n_v3 1", "n_v7 2", "n_v10 1", "n_v13 1"] {
+    p = r.split(' ');
+    b = forms::body(l, p[0]!);
+    forms::lacks(b, ["OpMoveVector("]);
+    assert("{forms::count(b, "OpDatabase(__vdb")}" == p[1]!, b);
+  }
+}
+
+fn test_each_switch_brings_its_own_copy_back() {
+  path = at("a-chain-exit-hands-the-placed-buffer-through");
+  l = forms::listing(path, ["LOFT_NO_PLACE_RESULT=1"]);
+  b = forms::body(l, "n_slot_chain");
+  forms::lacks(b, ["OpPlaceRecord(", "OpMoveRecord("]);
+  assert(forms::count(b, "OpCopyRecord(") == 1, b);
+  w1 = forms::body(l, "n_w1");
+  assert(forms::count(w1, "OpPlaceRecord(") == 1 && forms::count(w1, "OpCopyRecord(") == 1 && forms::count(w1, "OpMoveVector(") == 1, w1);
+  forms::lacks(w1, ["OpMoveField("]);
+  w1 = forms::body(forms::listing(path, ["LOFT_NO_EXIT_VECTOR=1"]), "n_w1");
+  forms::lacks(w1, ["OpMoveVector("]);
+  assert(forms::count(w1, "OpDatabase(__vdb") == 1 && forms::count(w1, "= OpPlaceRecord(items(") == 1, w1);
+}
+
+fn test_a_call_answers_into_the_place_its_list_is_for() {
+  path = at("164-buffer-is-the-place");
+  l = forms::listing(path, []);
+  a1 = forms::body(l, "n_a1");
+  forms::lacks(a1, ["OpAppendVector", "OpFreeRef", "_p154_rhs"]);
+  forms::has(a1, ["__ref_1(1):vector<integer> = OpGetField(h(0)"]);
+  // An argument that reaches the place, and a field of a variant.
+  for f in ["n_d1", "n_d8"] { forms::has(forms::body(l, f), ["OpAppendVector"]); }
+  // A callee that answers a literal, one that answers a member, and a member of a linked group.
+  for f in ["n_a4", "n_d7", "n_d6"] { forms::lacks(forms::body(l, f), ["OpAppendVector"]); }
+  for f in ["n_a4", "n_d7"] { forms::has(forms::body(l, f), ["= OpGetField(h2(0)"]); }
+  forms::has(forms::body(l, "n_mkproj"), ["OpClearVector(__retbuf(0))"]);
+  forms::lacks(forms::body(l, "n_mkproj"), ["OpDatabase(__retbuf"]);
+  forms::has(forms::body(l, "n_d6"), ["OpClearKeyed", "OpIndexGroup"]);
+  forms::has(forms::body(forms::listing(path, ["LOFT_NO_BUFFER_IS_PLACE=1"]), "n_a1"), ["OpAppendVector", "OpFreeRef", "_p154_rhs"]);
+  // A constant is copied in by the callee, so the caller asks nothing about its answer.
+  for with in [[], ["LOFT_NO_PLACE_FOREIGN_EXIT=1"]] {
+    foreign = forms::listing(at("a-placed-call-copies-an-answer-from-elsewhere"), with);
+    for f in ["n_main", "n_panel"] { forms::lacks(forms::body(foreign, f), ["OpEqRef("]); }
+  }
+}
+
+fn test_a_loop_keeps_its_record() {
+  // (Its first pass makes the record, the others find it there.)
+  path = at("157-loop-record");
+  l = forms::listing(path, []);
+  for f in ["n_lt_kept_arg", "n_lt_kept_walk", "n_lt_kept_vector", "n_lt_kept_appended", "n_lt_kept_return"] { forms::has(forms::body(l, f), ["{{#loop record mint"]); }
+  for f in ["n_lt_declined_borrowed", "n_lt_declined_text"] { forms::lacks(forms::body(l, f), ["loop record mint"]); }
+  assert(forms::count(forms::listing(path, ["LOFT_NO_LOOP_RECORD=1"]), "loop record mint") == 0, "a record is kept with the switch set");
+}
+
+fn test_a_record_of_an_inner_loop_is_kept_by_the_outer_one() {
+  path = at("a-loop-record-is-kept-across-its-whole-nest");
+  assert(before_the_loop(forms::body(forms::listing(path, []), "n_n1")), "made anew by every pass of the outer loop");
+  assert(!before_the_loop(forms::body(forms::listing(path, ["LOFT_NO_LOOP_RECORD_NEST=1"]), "n_n1")), "kept with the switch set");
+}
+
+// Is the record that `b` keeps declared ahead of its first loop?
+fn before_the_loop(b: text) -> boolean {
+  mint = b[(b.find("{{#loop record mint") ?? 0)..];
+  from = mint[(mint.find("OpDatabase(") ?? 0) + 11..];
+  v = from[..(from.find("(") ?? 0)];
+  (b.find("  {v}(") ?? 999999) < (b.find("loop {{") ?? 0)
+}
+
+fn test_the_programs_answer_the_same_whatever_is_switched_off() {
+  hard = ["LOFT_POISON=1", "LOFT_POISON_CLAIM=1", "LOFT_STRICT_STORES=1", "LOFT_NATIVE_LEAK_CHECK=1"];
+  cells = "{source_dir()}/{CELLS}";
+  places = at("164-in-place-literal");
+  kept = at("157-loop-record");
+  a = forms::told(hard + ["--interpret", cells]);
+  assert(a.trim_end().ends_with("ok"), a);
+  for way in [["--native"], ["LOFT_NO_PLACE_RESULT=1", "--interpret"], ["LOFT_NO_LITERAL_EXIT_BUFFER=1", "--native"]] {
+    said = forms::told(hard + way + [cells]);
+    assert(said == a, "{way}: {said}");
+  }
+  p = forms::told(hard + ["--interpret", places]);
+  assert(p.contains("25 cells") && forms::told(hard + ["--native", places]) == p, p);
+  list = at("164-buffer-is-the-place");
+  p = forms::told(hard + ["--interpret", list]);
+  assert(p.contains("14 cells") && forms::told(hard + ["--native", list]) == p, p);
+  for way in [["--interpret"], ["--native"], ["LOFT_NO_LOOP_RECORD=1", "--native"]] {
+    said = forms::told(hard + way + [kept]);
+    assert(said.trim_end().ends_with("ok"), "{way}: {said}");
+  }
+}

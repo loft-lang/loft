@@ -1,0 +1,164 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I91 — what an editor asks of the language server, asked at a command line: `loft symbols`, `def`, `hover`,
+// `refs` and `tag`.  The answers are the server's own (`lang_buffer`, `lang_workspace`, `lang_tags`), as lines
+// or, with `--json`, as one value.
+use el;
+use ir;
+use lang_buffer;
+use lang_names;
+use lang_tags;
+use lang_workspace;
+use lil_test_run;
+
+// What these commands read with: the standard library and the directory that holds its `default/`.
+pub struct Reader { pub std: ir::Bundle, pub root: text, pub libs: vector<text>, pub project: text }
+
+struct Asked { json: boolean, words: vector<text> }
+
+fn asked(args: const vector<text>) -> Asked {
+  Asked { json: args.contains("--json"), words: [for a in args if !a.starts_with("-") { a }] }
+}
+
+fn read_of(r: Reader, source: text, path: text) -> el::El { lil_test_run::read_in_memory(r.std, source, path, r.libs, r.project, telling: true) }
+
+fn number(n: integer) -> JsonValue { json_number(n as float) }
+
+fn or_null(t: text) -> JsonValue { if t == "" { json_null() } else { json_string(t) } }
+
+fn place_of(c: const lang_buffer::Card, path: text) -> text { if c.place == "" { path } else { c.place } }
+
+fn card_json(c: const lang_buffer::Card, path: text) -> JsonValue {
+  json_object([
+    JsonField { name: "name", value: json_string(c.name) },
+    JsonField { name: "signature", value: json_string(c.signature) },
+    JsonField { name: "doc", value: json_array([for d in c.doc { json_string(d) }]) },
+    JsonField { name: "file", value: json_string(place_of(c, path)) },
+    JsonField { name: "line", value: number(c.line) },
+    JsonField { name: "col", value: number(c.col) },
+  ])
+}
+
+fn card_lines(c: const lang_buffer::Card, path: text) -> text {
+  "{c.signature}\n{[for d in c.doc { "    {d}\n" }].join("")}  → {place_of(c, path)}:{c.line}"
+}
+
+pub fn symbols(r: Reader, args: const vector<text>) -> integer {
+  q = asked(args);
+  if len(q.words) == 0 { eprintln("loft symbols: usage: loft symbols <file.loft> [--json]"); return 2; }
+  path = q.words[0]!;
+  source = file(path).content();
+  if source == null { eprintln("loft symbols: cannot read {path}"); return 1; }
+  all = lang_buffer::outline(read_of(r, source!, path));
+  if q.json {
+    println(json_array([for s in all { json_object([
+      JsonField { name: "name", value: json_string(s.name) },
+      JsonField { name: "kind", value: json_string(s.kind) },
+      JsonField { name: "line", value: number(s.line) },
+      JsonField { name: "col", value: number(s.col) },
+    ]) }]).to_json());
+    return 0;
+  }
+  for s in all { println("{s.line:>5}:{s.col:<3} {s.kind:<9} {s.name}"); }
+  0
+}
+
+pub fn def(r: Reader, args: const vector<text>) -> integer {
+  q = asked(args);
+  if len(q.words) == 0 { eprintln("loft def: usage: loft def <name> [file.loft] [--json]"); return 2; }
+  name = q.words[0]!;
+  path = q.words[1] ?? "query.loft";
+  source = if len(q.words) > 1 { file(path).content() } else { "" };
+  if source == null { eprintln("loft def: cannot read {path}"); return 1; }
+  all = lang_buffer::every(read_of(r, source!, path), source!.split('\n'), r.root, name);
+  if q.json {
+    println(json_array([for c in all { card_json(c, path) }]).to_json());
+    return 0;
+  }
+  if len(all) == 0 { eprintln("loft def: '{name}' not found"); return 1; }
+  println([for c in all { card_lines(c, path) }].join("\n\n"));
+  0
+}
+
+pub fn hover(r: Reader, args: const vector<text>) -> integer {
+  q = asked(args);
+  if len(q.words) < 3 { eprintln("loft hover: usage: loft hover <file.loft> <line> <col> [--json]  (1-based)"); return 2; }
+  path = q.words[0]!;
+  line = q.words[1]! as integer ?? -1;
+  col = q.words[2]! as integer ?? -1;
+  if line < 0 || col < 0 { eprintln("loft hover: line and col must be positive integers"); return 2; }
+  source = file(path).content();
+  if source == null { eprintln("loft hover: cannot read {path}"); return 1; }
+  e = read_of(r, source!, path);
+  c = lang_buffer::under(e, lang_names::all(e), source!.split('\n'), r.root, line, col);
+  if c == null {
+    if q.json { println("null"); return 0; }
+    eprintln("loft hover: no symbol at {path}:{line}:{col}");
+    return 1;
+  }
+  println(if q.json { card_json(c!, path).to_json() } else { card_lines(c!, path) });
+  0
+}
+
+pub fn refs(args: const vector<text>) -> integer {
+  q = asked(args);
+  if len(q.words) == 0 { eprintln("loft refs: usage: loft refs <name> [root] [--json]"); return 2; }
+  name = q.words[0]!;
+  root = if len(q.words) > 1 { q.words[1]! } else { lil_test_run::canonical_path(".") };
+  all = lang_workspace::spelled(lang_workspace::over(root), [], name);
+  if q.json {
+    println(json_array([for p in all { json_object([
+      JsonField { name: "file", value: json_string(p.file) },
+      JsonField { name: "line", value: number(p.line) },
+      JsonField { name: "col", value: number(p.col) },
+    ]) }]).to_json());
+    return 0;
+  }
+  if len(all) == 0 { eprintln("loft refs: no references to '{name}' under {root}"); return 1; }
+  for p in all { println("{p.file}:{p.line}:{p.col}"); }
+  0
+}
+
+// The directory at or above this one whose `index/` knows the tags; "" for none.
+fn indexed() -> text {
+  at = lil_test_run::canonical_path(".");
+  #decreases at.size()
+  while at != "" {
+    if exists("{at}/index/tags.json") { return at; }
+    up = at.dir();
+    if up.size() >= at.size() { break; }
+    at = up;
+  }
+  ""
+}
+
+pub fn tag(args: const vector<text>) -> integer {
+  q = asked(args);
+  if len(q.words) == 0 { eprintln("loft tag: usage: loft tag <@TAG> [--json]   (e.g. loft tag @F7)"); return 2; }
+  root = indexed();
+  if root == "" { eprintln("loft tag: no index/tags.json found (run `make index` at the repo root)"); return 1; }
+  x = lang_tags::none();
+  lang_tags::refresh(x, root);
+  if !x.read { eprintln("loft tag: could not read {root}/index/tags.json"); return 1; }
+  a = lang_tags::about(x, q.words[0]!);
+  if a == null {
+    if q.json { println("null"); return 0; }
+    eprintln("loft tag: '{q.words[0]!}' — unknown or not indexed");
+    return 1;
+  }
+  if q.json {
+    println(json_object([
+      JsonField { name: "tag", value: json_string(a!.name) },
+      JsonField { name: "kind", value: json_string(a!.kind) },
+      JsonField { name: "title", value: or_null(a!.title) },
+      JsonField { name: "summary", value: or_null(a!.summary) },
+      JsonField { name: "url", value: or_null(a!.url) },
+      JsonField { name: "references", value: number(a!.uses) },
+    ]).to_json());
+  } else {
+    println(lang_tags::markdown(a!));
+  }
+  0
+}

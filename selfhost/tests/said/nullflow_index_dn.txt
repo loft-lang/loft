@@ -1,0 +1,55 @@
+=== custom_iter_element_non_null_interpret
+struct Counter { current: integer, limit: integer }
+fn new_counter(limit: integer) -> Counter { Counter { current: 0, limit: limit } }
+operator next(self: Counter) -> integer? { val = self.current; self.current = val + 1;
+if val >= self.limit { return null; } val }
+fn main(){ c = new_counter(3); total = 0; for x in c { total = total + x; }
+print("r={total}\n"); }
+--- run 0
+r=3
+Warning[loop-without-end]: this `for` over the program's own iterator has no end of its own and does not say what ends it at custom_iter_element_non_null_interpret.loft:5:43
+=== custom_iter_element_non_null_native
+struct Counter { current: integer, limit: integer }
+fn new_counter(limit: integer) -> Counter { Counter { current: 0, limit: limit } }
+operator next(self: Counter) -> integer? { val = self.current; self.current = val + 1;
+if val >= self.limit { return null; } val }
+fn main(){ c = new_counter(3); total = 0; for x in c { total = total + x; }
+print("r={total}\n"); }
+--- native 0
+r=3
+Warning[loop-without-end]: this `for` over the program's own iterator has no end of its own and does not say what ends it at custom_iter_element_non_null_native.loft:5:43
+=== custom_iter_unchanged_off
+struct Counter { current: integer, limit: integer }
+fn new_counter(limit: integer) -> Counter { Counter { current: 0, limit: limit } }
+operator next(self: Counter) -> integer? { val = self.current; self.current = val + 1;
+if val >= self.limit { return null; } val }
+fn main(){ c = new_counter(3); total = 0; for x in c { total = total + x; }
+print("r={total}\n"); }
+--- run 0 LOFT_NO_NULLFLOW=1
+r=3
+Warning[loop-without-end]: this `for` over the program's own iterator has no end of its own and does not say what ends it at custom_iter_unchanged_off.loft:5:43
+=== matrix_index_non_null_interpret
+fn main(){ v=[10,20,30,40]; sum=0;
+for a in 0..2 { for b in 0..2 { sum = sum + v[a * 2 + b]; } }
+print("r={sum}\n"); }
+--- run 0
+r=100
+=== matrix_index_non_null_native
+fn main(){ v=[10,20,30,40]; sum=0;
+for a in 0..2 { for b in 0..2 { sum = sum + v[a * 2 + b]; } }
+print("r={sum}\n"); }
+--- native 0
+r=100
+=== matrix_index_unchanged_off
+fn main(){ v=[10,20,30,40]; sum=0;
+for a in 0..2 { for b in 0..2 { sum = sum + v[a * 2 + b]; } }
+print("r={sum}\n"); }
+--- run 0 LOFT_NO_NULLFLOW=1
+r=100
+=== untrusted_arith_index_stays_nullable
+fn main(){ v=[10,20,30,40]; w=[1,1]; sum: integer = 0;
+for a in 0..2 { sum = sum + v[a * 2 + w[0]]; }
+print("r={sum}\n"); }
+--- run 0
+r=60
+Warning: a nullable `integer?` is stored into the local `sum` of the non-null type `integer` — it becomes null there; an index loft cannot prove in range may be past the end: index with a shape it proves (`v[-1]`, the loop's own element, `v[x#index]`, an index tested against `len(v)`), or write `!` after the read when the program guarantees the element at untrusted_arith_index_stays_nullable.loft:2:31|28

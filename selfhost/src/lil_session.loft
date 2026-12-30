@@ -117,8 +117,11 @@ fn binding(t: text) -> vector<text>? {
 
 // ── What is compiled ──
 
+// `source` as a statement: a comment at its end does not take the `;` in.
+fn ended(source: text) -> text { if source.contains("//") { "{source}\n;" } else { "{source};" } }
+
 fn line_source(l: const Line) -> text {
-  if l.name == "" { "{l.source};\n" } else { "{l.name}{if l.typed == "" { "" } else { ": {l.typed}" }} = {l.value};\n" }
+  if l.name == "" { "{ended(l.source)}\n" } else { "{l.name}{if l.typed == "" { "" } else { ": {l.typed}" }} = {ended(l.value)}\n" }
 }
 
 fn lines_in(t: text) -> integer { len(t.split_text("\n")) - 1 }
@@ -345,7 +348,7 @@ pub fn started(p: Prompt, typed: text, t: &Turn) -> lil_debug::Session? {
     }
   }
   // An expression shows its value; what has none is run as it stands.
-  ways: vector<text> = if assigns_at(input) >= 0 { ["{input};"] } else { ["{VALUE} =\n{input};\nprintln(\"{{{VALUE}}}\");", "{input};"] };
+  ways: vector<text> = if assigns_at(input) >= 0 { [ended(input)] } else { ["{VALUE} =\n{ended(input)}\nprintln(\"{{{VALUE}}}\");", ended(input)] };
   for w in ways {
     at = program(p, w, names);
     if w.starts_with(VALUE) { at.from += 1; }
@@ -413,7 +416,7 @@ pub fn finished(p: Prompt, ses: lil_debug::Session, t: const Turn) {
 
 // The type of `e` as source, "" when it has none.
 pub fn type_of(p: Prompt, e: text) -> text {
-  m = program(p, "{VALUE} =\n{e};", [VALUE]);
+  m = program(p, "{VALUE} =\n{ended(e)}", [VALUE]);
   why = "";
   wrong: vector<diagnostics::DiagEntry> = [];
   ses = opened(p, m, why, wrong);
@@ -498,7 +501,7 @@ pub fn restored(p: Prompt, path: text) -> vector<integer> {
 
 fn take_in(p: Prompt, e: text) -> boolean {
   if script::starts_top_level_def(e) { return defined(p, e).how == RAN; }
-  if checked(p, "{e};") != "" { return false; }
+  if checked(p, ended(e)) != "" { return false; }
   b = binding(e);
   at = assigns_at(e);
   if b == null || at < 0 {

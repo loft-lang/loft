@@ -207,7 +207,7 @@ pub fn next(r: Reader, prompt: text) -> integer {
     eprint("\r\n");
     _ = crt::input_keys(false);
     r.fresh = true;
-    if what == LINE && r.line.trim() != "" && r.past[-1] != r.line {
+    if what == LINE && r.line.trim() != "" && (r.past[-1] ?? "") != r.line {
       r.past += [r.line];
       if len(r.past) > PAST_KEPT { r.past.remove(0); }
     }

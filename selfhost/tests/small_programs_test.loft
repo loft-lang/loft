@@ -1,0 +1,111 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — small programs whose answer is a value: what a program hands back at its end, a jump over a long body,
+// a call with null, the frames of a call, and the variants of a JSON value.
+//
+// CHANNEL: the values, and for a program the text and the exit code.
+// WITNESS: an assertion prints the value that differs.
+// HOLDS: every function; the group `entry_returns` holds its number of cases.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use said;
+use process;
+
+#test
+fn test_what_a_program_hands_back() { said::holds("entry_returns", 38); }
+
+// A total built by so many statements that a jump over them needs more than 16 bits.
+const STATEMENTS = 2400;
+const ONCE = 2878800;
+
+fn right(label: text, body: text) {
+  long_body = "";
+  for i in 0..STATEMENTS { long_body += "acc = acc + {i}; "; }
+  dir = "{temp_dir() ?? "."}/loft_long_jump_{ticks()}_{label}";
+  said::clear_dir(dir);
+  _ = mkdir_all(dir);
+  at = "{dir}/{label}.loft";
+  _ = file(at).write("fn main() {{\n  acc = 0;\n{body.replace("LONG", long_body)}\n}}\n");
+  run: process::Command = "{process::path(said::beside())} --interpret {process::path(at)}";
+  r = run.run();
+  said::clear_dir(dir);
+  assert(r.code == 0 && r.stdout == "right\n", "{label}: exit {r.code}, {r.stdout}{r.stderr}");
+}
+
+#test
+fn test_a_jump_over_a_long_body() {
+  right("while", "  i = 0;\n  #ends \"the break once i passes 3\"\n  while true {{ i = i + 1; if i > 3 {{ break; }} LONG }}\n  if i == 4 && acc == {ONCE * 3} {{ println(\"right\"); }}");
+  right("for", "  n = 0;\n  for _ in 0..4 {{ n = n + 1; LONG }}\n  if n == 4 && acc == {ONCE * 4} {{ println(\"right\"); }}");
+  right("break", "  i = 0;\n  #ends \"the break once i passes 2\"\n  while true {{ i = i + 1; if i > 2 {{ break; }} LONG }}\n  if i == 3 && acc == {ONCE * 2} {{ println(\"right\"); }}");
+  right("if", "  x = 0;\n  if x > 100 {{ LONG }}\n  if acc == 0 && x == 0 {{ println(\"right\"); }}");
+  right("else", "  taken = 0;\n  if acc < 100 {{ taken = 1; }} else {{ LONG taken = 2; }}\n  if taken == 1 && acc == 0 {{ println(\"right\"); }}");
+}
+
+fn add(a: integer, b: integer?) -> integer? { a + b }
+
+fn note(a: integer) -> text? {
+  if a > 2 { return null; }
+  "#{a}#"
+}
+
+fn next(a: integer) -> integer? {
+  if a > 2 { return null; }
+  a + 1
+}
+
+#test
+fn test_a_call_with_null() {
+  assert(add(1, null) == null, "a sum with null is null");
+  assert(add(1, 2) == 3, "a sum");
+  assert(note(5) == null && note(1) == "#1#", "a text or null");
+  assert(next(5) == null && next(1) == 2, "a number or null");
+  zero = add(3, -3);
+  assert((2 / zero ?? null) == null, "a division by zero is null");
+  a = "12";
+  b = if a.len() > 2 { null } else { "error" };
+  c = if a.len() == 2 { null } else { "error" };
+  assert(b == "error" && c == null, "an arm that is null");
+}
+
+fn inner(n: integer) -> integer { frames = stack_trace(); len(frames) + n - n }
+
+fn outer(n: integer) -> integer { inner(n) }
+
+fn function_of(f: StackFrame) -> text { f.function }
+
+#test
+fn test_the_frames_of_a_call() {
+  assert(outer(0) - inner(0) == 1, "one frame for each call");
+  frames = stack_trace();
+  assert(function_of(frames[len(frames) - 1]) == "test_the_frames_of_a_call", "a frame's function");
+}
+
+struct Box { val: integer }
+
+struct BoxList { items: vector<Box> }
+
+fn count_up() -> iterator<integer> { yield 1; yield 2; yield 3; }
+
+#test
+fn test_a_generator_beside_a_growing_list() {
+  lst = BoxList {};
+  lst.items += [Box { val: 0 }];
+  total = 0;
+  for n in count_up() {
+    lst.items += [Box { val: n }];
+    total += n;
+  }
+  assert(total == 6 && lst.items.len() == 4, "{total} {lst}");
+}
+
+#test
+fn test_a_json_value_gives_back_what_it_was_made_of() {
+  assert(json_bool(true).as_bool() == true && json_bool(false).as_bool() == false, "a boolean");
+  assert(json_number(2.75).as_number() == 2.75 && json_number(-2.5).as_number() == -2.5, "a number");
+  assert(json_string("hello world").as_text() == "hello world" && json_string("").as_text() == "", "a text");
+  assert(json_number(1.0).as_bool() == null && json_bool(true).as_text() == null, "another variant");
+  named = [for v in [json_bool(true), json_number(1.0), json_string("a"), json_null()] {
+    match v { JBool => "boolean", JNumber => "number", JString => "text", _ => "other" }
+  }];
+  assert("{named}" == "[\"boolean\",\"number\",\"text\",\"other\"]", "the variants: {named}");
+}

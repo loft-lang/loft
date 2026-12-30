@@ -1,0 +1,367 @@
+What stops a run, by its exit code, and what a run says of a file it cannot read.
+
+=== parse_error_exits_nonzero
+--- file p.loft
+fn main() { x = 1
+--- loft 3 --interpret p.loft
+error: Expect token ;
+  --> p.loft:1:%%
+  |
+1 | fn main() { x = 1
+%%^
+
+error: Expect token }
+  --> p.loft:1:%%
+  |
+1 | fn main() { x = 1
+%%^
+
+error: aborting due to 2 previous errors
+--- or
+error: Expect token ;
+  --> p.loft:1:%%
+  |
+1 | fn main() { x = 1
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --native p.loft
+error: Expect token ;
+  --> p.loft:1:%%
+  |
+1 | fn main() { x = 1
+%%^
+
+error: Expect token }
+  --> p.loft:1:%%
+  |
+1 | fn main() { x = 1
+%%^
+
+error: aborting due to 2 previous errors
+--- or
+error: Expect token ;
+  --> p.loft:1:%%
+  |
+1 | fn main() { x = 1
+%%^
+
+error: aborting due to 1 previous error
+=== loft_test_reports_a_compile_error_instead_of_a_scope_panic
+--- file break_outside.loft
+fn test_wrong_break() {
+  break;
+}
+--- loft 3 test <d>/break_outside.loft
+  Error: Cannot break outside a loop at break_outside.loft:2:3|9
+  FAIL  break_outside.loft  (parse errors)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== p166_content_on_binary_file_warns
+--- file make.loft
+fn main() {
+  f = file("b.bin");
+  f#format = LittleEndian;
+  for x in [255, 254, 253, 252, 251] { f += (x & 255) as u8; }
+}
+--- file p.loft
+fn main() {
+  c = file("b.bin").content();
+  println("null={c == null}");
+}
+--- file text.txt
+hello world
+--- file t.loft
+fn main() {
+  c = file("text.txt").content() ?? "";
+  println("{len(c)}");
+}
+--- loft 0 --interpret make.loft
+--- loft 0 --interpret p.loft
+null=true
+warning: file("b.bin").content() got non-UTF-8 bytes (5 bytes in file) — returning null. Read the bytes exactly with `read_bytes(path)`, or a field at a time with `f#format = LittleEndian; f#read(n)` (or `BigEndian`); see the loft-write skill § File I/O.
+--- loft 0 --native p.loft
+null=true
+warning: file("b.bin").content() got non-UTF-8 bytes (5 bytes in file) — returning null. Read the bytes exactly with `read_bytes(path)`, or a field at a time with `f#format = LittleEndian; f#read(n)` (or `BigEndian`); see the loft-write skill § File I/O.
+--- loft 0 --interpret t.loft
+12
+=== the_exit_code_names_the_phase_that_stopped_the_run
+--- file parse.loft
+fn main() { x = ; }
+--- file typed.loft
+fn main() { a: integer = "t"; }
+--- file assert.loft
+fn main() { assert(false, "boom"); }
+--- file clean.loft
+fn main() { println("hi"); }
+--- file warn.loft
+fn f(x: integer) -> integer { y = 3; x }
+fn main() { println("{f(1)}"); }
+--- file mixed/fail.loft
+#test
+fn test_a() { assert(false, "x"); }
+--- file mixed/refused.loft
+#test
+fn test_b() { x = ; }
+--- file failing/fail.loft
+#test
+fn test_a() { assert(false, "x"); }
+--- file warned/w.loft
+#test
+fn test_ok() { y = 3; assert(true, "x"); }
+--- loft 3 --interpret parse.loft
+error: Expected a value after `=`
+  --> parse.loft:1:%%
+  |
+1 | fn main() { x = ; }
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --interpret typed.loft
+error: Variable 'a' cannot change type from integer to text; use a new variable name or cast with 'as'
+  --> typed.loft:1:30
+  |
+1 | fn main() { a: integer = "t"; }
+  |                              ^
+
+error: aborting due to 1 previous error
+--- or
+error: Variable 'a' cannot change type from integer to text; use a new variable name or cast with 'as'
+  --> typed.loft:1:13
+  |
+1 | fn main() { a: integer = "t"; }
+  |             ^
+
+warning[never-read]: Variable a is never read
+  --> typed.loft:1:15
+  |
+1 | fn main() { a: integer = "t"; }
+  |               ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- loft 1 --interpret assert.loft
+error: assertion failed: boom
+  --> assert.loft:1:1
+  |
+1 | fn main() { assert(false, "boom"); }
+  | ^
+--- loft 0 --interpret clean.loft
+hi
+--- loft 3 --native parse.loft
+error: Expected a value after `=`
+  --> parse.loft:1:%%
+  |
+1 | fn main() { x = ; }
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --native typed.loft
+error: Variable 'a' cannot change type from integer to text; use a new variable name or cast with 'as'
+  --> typed.loft:1:30
+  |
+1 | fn main() { a: integer = "t"; }
+  |                              ^
+
+error: aborting due to 1 previous error
+--- or
+error: Variable 'a' cannot change type from integer to text; use a new variable name or cast with 'as'
+  --> typed.loft:1:13
+  |
+1 | fn main() { a: integer = "t"; }
+  |             ^
+
+warning[never-read]: Variable a is never read
+  --> typed.loft:1:15
+  |
+1 | fn main() { a: integer = "t"; }
+  |               ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- loft 1 --native assert.loft
+error: assertion failed: boom
+  --> assert.loft:1:1
+  |
+1 | fn main() { assert(false, "boom"); }
+  | ^
+--- loft 0 --native clean.loft
+hi
+--- loft 4 LOFT_DENY_WARNINGS=1 --check warn.loft
+warning[never-read]: Variable y is never read
+  --> warn.loft:1:34
+  |
+1 | fn f(x: integer) -> integer { y = 3; x }
+  |                                  ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+loft: --check failed: 1 warning(s) with warnings denied
+--- loft 0 --check warn.loft
+ok
+warning[never-read]: Variable y is never read
+  --> warn.loft:1:34
+  |
+1 | fn f(x: integer) -> integer { y = 3; x }
+  |                                  ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- loft 3 --check parse.loft
+error: Expected a value after `=`
+  --> parse.loft:1:%%
+  |
+1 | fn main() { x = ; }
+%%^
+
+error: aborting due to 1 previous error
+--- loft 3 --tests mixed
+  FAIL  mixed/fail.loft::test_a  —  assertion failed: x
+  FAIL  mixed/fail.loft  (1 failed, 0 passed)
+  Error: Expected a value after `=` at mixed/refused.loft:2:19|20
+  FAIL  mixed/refused.loft  (parse errors)
+
+test result: FAILED. 2 failed; 0 passed; 2 total; 2 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 1 --tests failing
+  FAIL  failing/fail.loft::test_a  —  assertion failed: x
+  FAIL  failing/fail.loft  (1 failed, 0 passed)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 4 LOFT_DENY_WARNINGS=1 --tests warned
+  Warning[never-read]: Variable y is never read at warned/w.loft:2:19
+  FAIL  warned/w.loft  (--deny-warnings: 1 unexpected warning(s))
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 0 --tests warned
+  Warning[never-read]: Variable y is never read at warned/w.loft:2:19
+  ok    warned/w.loft  (1 fn: test_ok)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- loft 2 --tests no_such_dir
+loft: --tests path 'no_such_dir' does not exist
+--- loft 2 --no-such-option
+unknown option: --no-such-option
+usage: loft [options] <file>
+Try `loft --help` for more information.
+--- loft 2 no_such_program.loft
+loft: no such file: no_such_program.loft
+=== a_build_without_an_entry_names_the_key_that_states_one
+--- file loft.toml
+[package]
+name = "x"
+version = "0.1.0"
+--- file prog.loft
+fn main() { println("hi"); }
+--- loft 1 build
+loft build: entry `src/x.loft` not found — run in a project dir (with a loft.toml declaring [library] entry or [package] name), or pass a .loft file.
+--- file loft.toml
+[package]
+name = "x"
+version = "0.1.0"
+
+[library]
+entry = "prog.loft"
+--- loft 0 build
+ok
+loft build: prog.loft → target(s): native
+loft build: building `native` (Native) …
+loft build: `native` ✓
+--- or
+loft build: prog.loft → target(s): native
+loft build: building `native` (Native) …
+loft build: `native` ✓
+=== the_listing_names_every_unguarded_site_and_no_guarded_one
+--- file sites.loft
+fn main(args: vector<text>) {
+  a = len(args) + 7;
+  b = len(args);
+  v = [1, 2, 3];
+  q1 = a / b;
+  q2 = a / b ?? 0;
+  q3 = a / b;
+  if q3 == null { q3 = 0; }
+  r1 = v[a];
+  r2 = v[a] ?? 0;
+  m = a % b;
+  p = a * 3;
+  println("{q1} {q2} {q3} {r1} {r2} {m} {p}");
+}
+--- loft 0 --emit-image sites.store sites.loft
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --no-warnings --lib <loft>/lib/loft_ir/src <loft>/tools/analyze/listing.loft <d>/sites.store
+sites.loft:2:18 overflow
+sites.loft:5:11 divide
+sites.loft:9:10 index
+sites.loft:11:10 remainder
+sites.loft:12:10 overflow
+--- loft 1 --dev-soft-halt --interpret sites.loft
+null 0 0 null 0 null 21
+soft-halt: divide by zero at sites.loft:5:11
+soft-halt: index 7 out of bounds for length 3 at sites.loft:9:10
+soft-halt: divide by zero at sites.loft:11:10
+=== introspect_show_types_trace_renders_per_expression
+--- file p.loft
+struct A { v: (text, text) }
+fn first() -> text {
+  a = A { v: ("hello", "world") };
+  a.v.0
+}
+fn main() { println("{first()}") }
+--- loft 0 introspect --show-types --trace p.loft
+
+\=== types ===
+fn n_first -> text["a"]:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0         a                        ref(A)
+  1    arg  ___tret_1                &text
+
+  trace (per-expression types):
+    3:6        ref(A)["a"]
+    3:23       text
+    3:32       text
+    3:34       (text, text)
+    3:35       rewritten(reference(%%, deps { items: [] }))
+    4:5        ref(A)["a"]
+    4:7        (text["a"], text["a"])
+    5:2        text["a"]
+
+fn n_main -> void:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0         __work_1                 text
+  1         __work_c1                text
+
+  trace (per-expression types):
+    6:31       text
+    6:33       text["__work_1"]
+    6:35       void
+
+--- or
+
+\=== types ===
+fn n_first -> text["a"]:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0         a                        ref(A)
+  1    arg  ___tret_1                &text
+
+  trace (per-expression types):
+    3:6        ref(A)
+    3:23       text
+    3:32       text
+    3:34       (text, text)
+    4:5        ref(A)["a"]
+    5:2        (text["a"], text["a"])
+    5:2        text["a"]
+
+fn n_main -> void:
+  #    arg  name                     type [deps]
+  ----------------------------------------------------------------------
+  0         __work_1                 text
+  1         __work_c1                text
+
+  trace (per-expression types):
+    6:31       text
+    6:33       text["__work_1"]
+    6:35       void
+

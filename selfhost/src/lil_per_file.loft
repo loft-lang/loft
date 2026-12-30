@@ -17,6 +17,7 @@ use crt;
 use process;
 use ir;
 use per_file;
+use cgen;
 use cgen_names;
 use el;
 use lil_test_run;
@@ -527,12 +528,7 @@ fn remove_tree(dir_path: text) {
 // The directories a run looks for libraries in, in order, as `main.uses` keeps them: which file
 // a `use` found holds only while the same directories are asked.
 fn looked_in(hdr_dir: text, lib_dirs: vector<text>) -> text {
-  dirs = lib_dirs;
-  for d in (env_variable("LOFT_LIB") ?? "").split(':') {
-    if d != "" {
-      dirs += [d];
-    }
-  }
+  dirs = lib_dirs + el::directories(env_variable("LOFT_LIB") ?? "", el::on_windows());
   [for d in dirs { "@lib {per_file::stored_file(hdr_dir, d)}\n" }].join("")
 }
 
@@ -1374,7 +1370,8 @@ fn build_held(
   loft_root: text,
   out_c: text,
   times: lil_build_times::Report,
-  native_requested: boolean = true
+  native_requested: boolean = true,
+  source_lines: boolean = false
 ) -> PerFileResult {
   prep = prepare(std, file_name, lib_dirs, loft_root, times);
   if prep.status == 1 {
@@ -1388,16 +1385,17 @@ fn build_held(
   }
 
   placed = per_file::empty_placed_state();
+  placed.source_lines = source_lines;
   rc_cmp = 0;
   b_main = lil_test_run::compile_for_cli(std, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, placed, true, rc_cmp);
   lil_c_driver::front_costs(times, placed);
   raw_main_c = "{prep.state}/main.raw.c";
   // A unit generated with another layout of a type than this program gives it is not linked.
   layouts = if b_main != null { layouts_of(prep, b_main!, placed) } else { LAYOUTS_AGREE };
-  main_refused = "";
+  not_carried = "";
   rc_em = if b_main != null && layouts == LAYOUTS_AGREE {
-    // A refusal is said once, by the whole build that follows it.
-    lil_c_driver::emit_program_c(b_main!, placed, rt_dir, raw_main_c, main_refused)
+    // (The whole build that follows a refusal says it.)
+    lil_c_driver::write_program_c(b_main!, placed, rt_dir, raw_main_c, not_carried)
   } else {
     rc_cmp
   };
@@ -1416,7 +1414,7 @@ fn build_held(
   }
   if layouts == LAYOUTS_MOVED {
     // This build said the program's warnings already.
-    return build_held(std, file_name, lib_dirs, project_dir, true, false, rt_dir, loft_root, out_c, times, native_requested);
+    return build_held(std, file_name, lib_dirs, project_dir, true, false, rt_dir, loft_root, out_c, times, native_requested, source_lines);
   }
   if rc_em != 0 {
     _ = delete("{raw_main_c}.refused");
@@ -1437,7 +1435,7 @@ fn build_held(
   if out_dir != "" {
     _ = mkdir_all(out_dir);
   }
-  if !file(out_c).write(spliced).ok() {
+  if !file(out_c).write(if source_lines { cgen::resolve_line_resets(spliced, out_c) } else { spliced }).ok() {
     eprintln("loft: cannot write {out_c}");
     return PerFileResult { status: 2, err_code: 2, cwd: main_cwd, msg: "" };
   }
@@ -1474,10 +1472,11 @@ pub fn build_program_per_file_c(
   loft_root: text,
   out_c: text,
   times: lil_build_times::Report,
-  native_requested: boolean = true
+  native_requested: boolean = true,
+  source_lines: boolean = false
 ) -> PerFileResult {
   held = hold_state(file_name);
-  r = build_held(std, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir, loft_root, out_c, times, native_requested);
+  r = build_held(std, file_name, lib_dirs, project_dir, no_warnings, deny_warnings, rt_dir, loft_root, out_c, times, native_requested, source_lines);
   let_go(file_name, held);
   r
 }

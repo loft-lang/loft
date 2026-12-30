@@ -505,10 +505,10 @@ pub fn proxy_says_owned(f: ir::Function, v: integer) -> boolean {
   (has_no_deps(tp(f, v)) || deps_are_guarded_backings(f, v)) && !own::is_skip_free(f, v)
 }
 
-// `LOFT_NO_BUFFER_VETO` unset
-// (`keys::buffer_veto_enabled`, default ON).
+// A rebind does not release the store its construction buffer still names (loft#1522); `LOFT_NO_BUFFER_VETO` turns the
+// rule off.
 pub fn rebind_keeps_displaced(f: ir::Function, v: integer) -> boolean {
-  is_buffer_witnessed(f, v)
+  is_buffer_witnessed(f, v) && env_variable("LOFT_NO_BUFFER_VETO") == null
 }
 
 // May the store `v` DISPLACES at `v = value` be freed?  One predicate both emitters ask, so they

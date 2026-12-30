@@ -1,0 +1,100 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I61 — the files of a program that are its author's own: the one asked for, and each other file that
+// `diagnostics::reaches_author` finds beside it.  What is told of the program's own code is told of all
+// of them; a library's own findings are told where that library is the program.
+//
+// The header sweep keeps each file it read (`El::walk_files`).  `enter` puts one in the place of the
+// file that is current, and `leave` puts that one back.
+
+use el;
+use syntax;
+use lex;
+use diagnostics;
+
+// The file that was current when another was entered.
+pub struct Stood {
+  p: syntax::Syntax,
+  file: text,
+  lines: vector<text>,
+  source: integer
+}
+
+// Is the file that is being read the program's own?  The answer costs a walk up the directories, so it is
+// kept for the file it was asked of last.
+pub fn is_own(e: el::El) -> boolean {
+  if e.default || e.source == el::STD_SOURCE { return false; }
+  if e.source == el::MAIN_SOURCE { return true; }
+  if e.own_asked != e.file {
+    e.own_asked = e.file;
+    e.own_answer = beside(e, e.file);
+  }
+  e.own_answer
+}
+
+// (A reading without a scope tells everything of every file, a library's too: the file asked for stays
+// the whole of what is walked here.)
+fn beside(e: el::El, file: text) -> boolean {
+  e.diags.scope_kind != diagnostics::SCOPE_NONE && file != "" && diagnostics::reaches_author(e.diags, file)
+}
+
+// The own files beside the one asked for, as places in `walk_files`.
+pub fn others(e: el::El) -> vector<integer> {
+  [for f in e.walk_files if f.source != el::MAIN_SOURCE && f.source != el::STD_SOURCE && beside(e, f.file) { f#index }]
+}
+
+// Every file beside the one asked for, a library's too: what refuses a program refuses it wherever it stands.
+pub fn all_others(e: el::El) -> vector<integer> {
+  [for f in e.walk_files if f.source != el::MAIN_SOURCE && f.source != el::STD_SOURCE { f#index }]
+}
+
+// The source of each own file, the one asked for first.
+pub fn sources(e: el::El) -> vector<integer> {
+  r: vector<integer> = [el::MAIN_SOURCE];
+  for w in others(e) { r += [e.walk_files[w]!.source]; }
+  r
+}
+
+pub fn enter(e: el::El, w: integer) -> Stood {
+  s = Stood { p: syntax::Syntax { ..e.p }, file: e.file, lines: [for l in e.lines { l }], source: e.source };
+  e.p = syntax::Syntax { ..e.walk_files[w]!.p };
+  e.file = e.walk_files[w]!.file;
+  e.lines = [for l in e.walk_files[w]!.lines { l }];
+  e.source = e.walk_files[w]!.source;
+  s
+}
+
+pub fn leave(e: el::El, s: Stood) {
+  e.p = syntax::Syntax { ..s.p };
+  e.file = s.file;
+  e.lines = [for l in s.lines { l }];
+  e.source = s.source;
+}
+
+// The node of the whole file in the tree that is current, or -1.
+pub fn root(e: el::El) -> integer {
+  for i in rev(0..len(e.p.nodes)) {
+    if e.p.nodes[i]! is SFile { return i; }
+  }
+  -1
+}
+
+// The rewrite of the warning just told about the parameter named at token `name`: the mark after the name is
+// taken out, the `const` with the space behind it, or else the `&`.
+pub fn drop_mark(e: el::El, name: integer, fixed: boolean) {
+  if name < 0 { return; }
+  for at in name + 1..len(e.p.src) {
+    found = match e.p.src[at]! {
+      Amp => !fixed,
+      Ident { name: word } => fixed && word == "const",
+      Comma | RParen => return,
+      _ => false
+    };
+    if found {
+      from = el::start_pos_at(e, at);
+      diagnostics::edit_last(e.diags, from.line, from.pos, if fixed { size("const ") } else { size("&") }, "");
+      return;
+    }
+  }
+}

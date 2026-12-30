@@ -35,6 +35,7 @@ use el_ex_object;
 use el_ex_member;
 use el_ex_call;
 use el_ex_null;
+use el_handover;
 use el_ex_return;
 use el_ex_match;
 use el_ex_literal;
@@ -55,6 +56,7 @@ use el_ex_deliver_exit;
 use el_ex_generic;
 use el_ex_substitute;
 use el_ex_slot;
+use diagnostics;
 
 // `type_name(T)` of a plain declared struct; anything else is refused by name.
 pub fn sizeof_expr(e: el::El, vars: el_vars::Vars, kind: text, st: integer?) -> Ex {
@@ -234,7 +236,7 @@ pub fn fn_number_value(e: el::El, d: integer, tp: ir::TypeT) -> ir::Node {
 
 // The type a pending reflection asks of, carried in the body: an empty block whose result it is,
 // so a header renumbers it with the block (`Parser::pending_type`).
-fn pending_type(t: ir::TypeT) -> ir::Node {
+pub fn pending_type(t: ir::TypeT) -> ir::Node {
   el_ir::v_block([], el_types::without_deps(t), "tvtype")
 }
 
@@ -368,7 +370,9 @@ pub fn sizeof_of(e: el::El, vars: el_vars::Vars, st0: integer?, se0: integer?) -
       if t == null {
         return ex(ir::NdNull, int_t);
       }
-      return sizeof_value(e, t!, d, int_t);
+      // (In a file of 32 bits the two bare names mean a narrower type than the definition they name.)
+      narrowed = (plain_name == "integer" || plain_name == "float") && e.width32_files.contains(e.file);
+      return sizeof_value(e, t!, if narrowed { -1 } else { d }, int_t);
     }
     value = st;
   }
@@ -634,6 +638,10 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
     }
   }
   if en < 0 || (captures && (sd < 0 || len(first_caps) == 0)) {
+    if en < 0 && !el_types::is_unknown(stp) {
+      el::mistake(e, e.at, "'is' requires an enum type, got {el_convert::source_type_name(e, stp)}");
+      return ex(ir::NdNull, ir::TyBoolean);
+    }
     refuse_known(e, stp, "an `is` on this subject, or with captures: {type_kind(stp)}");
     return ex(ir::NdNull, ir::TyBoolean);
   }
@@ -1502,6 +1510,9 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
     // An enum-qualified value (`Color::Red`, `Ch::Alpha`) is that enum's — as the lexer resolves
     // it for Rust: read as the plain name with the qualifier's enum preferred (`enum_hint`).
     qen = visible_def_nr(e, name);
+    if qen < 0 && !el::use_exists(e, name) {
+      qen = el::qualifier_def(e, name);
+    }
     if !el::use_exists(e, name) && qen >= 0 && el::def(e, qen).def_type == el::DT_ENUM && el::variant_of(e, qen, member) >= 0 {
       kept_hint = vars.enum_hint;
       vars.enum_hint = qen;
@@ -1527,7 +1538,17 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
         el_def_package::unknown_library(e, name, e.at);
         return ex(ir::NdNull, ir::TyNever);
       }
-      el::refuse(e, "a qualified name");
+      if !e.first_pass && qen >= 0 && el::def(e, qen).def_type == el::DT_ENUM {
+        vnames: vector<text> = [for qv in e.b.data.definitions if qv.def_type == el::DT_ENUM_VALUE && qv.parent == qen { qv.name }];
+        near = diagnostics::suggest_similar_capped(member, vnames);
+        el::diag_error(e, e.at, "unknown variant {el::def(e, qen).name}::{member}{if near != "" { " — did you mean '{near}'?" } else { "" }}");
+        return ex(ir::NdNull, el::def(e, qen).returned[0] ?? ir::TyNever);
+      }
+      if !e.first_pass && (qen < 0 || el::def(e, qen).def_type == el::DT_UNKNOWN) {
+        el::diag_error(e, e.at, "Unknown variable '{name}'");
+        return ex(ir::NdNull, ir::TyNever);
+      }
+      if !e.first_pass { el::refuse(e, "a qualified name"); }
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     return global_name(e, vars, el::get_source(e, name), member, qual_lib: name);
@@ -1810,7 +1831,7 @@ pub fn reflect_type_id(e: el::El, tp: ir::TypeT) -> integer {
   if kt < 0 { 0 } else { kt }
 }
 
-fn unwrap_sarg(e: el::El, n: integer) -> integer {
+pub fn unwrap_sarg(e: el::El, n: integer) -> integer {
   match e.p.nodes[n] {
     SArg { e: inner } => inner,
     _ => n
@@ -1873,7 +1894,7 @@ pub fn reflect_call_evaluated(e: el::El, name: text, list: vector<ir::Node>, typ
     };
     path_form = path_stride != 0;
     if !path_form && !(el_types::peel_link(types[1]!) is TyInteger) {
-      el::refuse(e, "`field_value` position that is neither an integer nor an integer vector");
+      el::mistake(e, e.at, "field_value takes a position or a path of positions — {el_convert::source_type_name(e, types[1]!)} is neither");
       return ex(ir::NdNull, ret_fv);
     }
     fname = if path_form { "n_reflect_field_path" } else { "n_reflect_field" };
@@ -1938,7 +1959,7 @@ pub fn reflect_call(e: el::El, vars: el_vars::Vars, at: integer, name: text, arg
     };
     path_form = path_stride != 0;
     if !path_form && !(el_types::peel_link(a1.tp) is TyInteger) {
-      el::refuse(e, "`field_value` position that is neither an integer nor an integer vector");
+      el::mistake(e, e.at, "field_value takes a position or a path of positions — {el_convert::source_type_name(e, a1.tp)} is neither");
       return ex(ir::NdNull, ret_fv);
     }
     fname = if path_form { "n_reflect_field_path" } else { "n_reflect_field" };
@@ -2001,6 +2022,16 @@ pub fn resolve_pending_reflection(e: el::El, n: ir::Node, h: integer, bound: ir:
           }
           kt3 = reflect_type_id(e, tp3);
           return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ir::NdInt { n: stride3 * 65536 + kt3 }] });
+        }
+      }
+      if el_handover::is_pending(ra) {
+        asked4 = asked_type(ra[3]!);
+        if asked4 != null {
+          tp4 = el_ex_substitute::bind_holders(e, asked4!, [h], [bound]);
+          if el_types::names_type_var(e, tp4) {
+            return el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: [ra[0]!, ra[1]!, ra[2]!, pending_type(tp4)] });
+          }
+          return el_ir::respan(n, el_handover::settled(e, def_nr, ra, tp4)!);
         }
       }
       el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: ra })
@@ -2472,7 +2503,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
       if a.constant || found.contains(a.name) {
         continue;
       }
-      dflts = el_ex_into::field_default(e, vars, cd, a#index, r, 0);
+      dflts = if linked.contains(field_position(e, cd, a.name)) { el_ex_into::grouped_default(e, vars, cd, a#index, r, 0) } else { el_ex_into::field_default(e, vars, cd, a#index, r, 0) };
       if dflts != null {
         list += dflts!;
       }

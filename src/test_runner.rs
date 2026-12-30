@@ -2245,9 +2245,12 @@ pub(crate) fn run_tests(
                         // Fold this test's entries into the file's tally.  A function
                         // reached by any one test in the file counts as reached.
                         if let Some(seen) = state.entered_fns.take() {
-                            for (i, hit) in seen.iter().enumerate() {
-                                if *hit && i < file_entered.len() {
-                                    file_entered[i] = true;
+                            // A form a pass made of a function (`@FR-Fact-Twin`) is that function:
+                            // the calls went to the form, and the author wrote the function.
+                            for (i, hit) in (0u32..).zip(seen.iter()) {
+                                let of = data_copy.twins.origin_of(i) as usize;
+                                if *hit && of < file_entered.len() {
+                                    file_entered[of] = true;
                                 }
                             }
                         }

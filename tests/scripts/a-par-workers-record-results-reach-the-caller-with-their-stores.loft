@@ -13,6 +13,8 @@
 //   it stood, naming a slot of the worker's freed table: c1 exits 1 with no message on the C.
 //   CHANNEL: the exit status and the assertions.  WITNESS: `--native` exit 1, no output.
 //   HOLDS: every cell on `--interpret`; c4 and c5 (no stored reference) on the C before the fix.
+// @ARMED: default
+// @ARMED: LOFT_POISON=1
 
 struct Doc { name: text, n: integer }
 struct Linked { label: text, other: reference<Doc> }

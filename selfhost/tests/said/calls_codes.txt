@@ -1,0 +1,1578 @@
+=== value_struct_drop_without_copy
+--- file e.loft
+value struct Dv { v: integer }
+operator drop(self: Dv) { print("d"); }
+fn main() { d = Dv { v: 1 }; print("{d.v}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[value-struct-drop-without-copy]: `Dv` is a value struct, copied at every call and every read out of a record, so its `operator drop` needs an `operator copy` beside it: declare `operator copy(self: Dv)`, or make `Dv` a `struct`, which is read where it lives
+  --> e.loft:2:%%
+  |
+2 | operator drop(self: Dv) { print("d"); }
+  |%%^
+  fix  declare `operator copy(self: Dv)` beside the drop   needs: each copy may hold the resource on a lease of its own   [drop hooks · @F115]
+  fix  declare `Dv` a `struct`   needs: a parameter may share the caller's value, and a read out of a record is a view   [drop hooks · @F115]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== exposed_write
+--- file e.loft
+struct D { n: integer }
+fn main() { d = D { n: 1 }; expose(1, d); d.n = 2; release(1, d); print("{d.n}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 2) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> e.loft:2
+  |
+2 | fn main() { d = D { n: 1 }; expose(1, d); d.n = 2; release(1, d); print("{d.n}"); }
+  | ^
+  fix  call `release` before this write   needs: the host no longer reads the value here; otherwise write a copy   [a value exposed to the host · @F103]
+--- loft 0 fix e.loft
+=== else_never_runs
+--- file e.loft
+struct Mark { n: integer = 0 }
+fn main() { k: vector<Mark> = []; e = 0; k[5]?.n = 3 else { e = 1 }; print("{e}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[else-never-runs]: this `else` never runs: the place is discharged with a record (`?` or `?? Type { … }`), so the write always lands — in that record when the element is absent; drop the discharge to run the arm when the element is absent
+  --> e.loft:2:%%
+  |
+2 | fn main() { k: vector<Mark> = []; e = 0; k[5]?.n = 3 else { e = 1 }; print("{e}"); }
+  |%%^
+  fix  drop the `?` / `?? Type { … }` from the place   needs: if the arm should run when the element is absent; otherwise drop the `else`   [a store's failure arm · @F126]
+--- loft 0 fix e.loft
+=== both_receiver_deprecated
+--- file e.loft
+fn twice(both: integer) -> integer { both * 2 }
+fn main() { print("{twice(2)}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[both-receiver-deprecated]: `both` as a first parameter is deprecated — `self` already gives `twice` both call spellings, `x.twice(…)` and `twice(x, …)`; rename the parameter to `self`
+  --> e.loft:1:%%
+  |
+1 | fn twice(both: integer) -> integer { both * 2 }
+  |%%^
+  fix  rename the parameter to `self`, and its uses in the body   needs: every `both` the body reads is renamed with it — the calls do not change   [functions · @F16]
+--- loft 0 fix e.loft
+=== match_scalar_hole
+--- file e.loft
+fn main() { k = match 7 { 1 => "one", 2 => "two" }; print("{k}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+advice[match-scalar-hole]: this `match` over integer names 2 values and no `_` arm — a value none of them names selects no arm, and the match answers null (its type is `text?`)
+  --> e.loft:1:%%
+  |
+1 | fn main() { k = match 7 { 1 => "one", 2 => "two" }; print("{k}"); }
+  |%%^
+  fix  add a `_ =>` arm for the values the arms do not name   needs: every value the arms do not name should take that arm's answer   [pattern matching · @F29]
+--- loft 0 fix e.loft
+=== avoidable_copy
+--- file e.loft
+struct H { v: vector<integer> }
+fn u(h: H) -> integer { len(h.v) }
+fn main() { s = [1, 2, 3]; h = H { v: s }; n = len(s); print("{u(h)} {n}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+advice[avoidable-copy]: copy of vector<integer> — `s` is used again at line 3, so it could not be moved
+  --> e.loft:3
+  |
+3 | fn main() { s = [1, 2, 3]; h = H { v: s }; n = len(s); print("{u(h)} {n}"); }
+  | ^
+  fix  move the statement that reads `s` again above the copy   needs: the two statements may run in the other order   [move · @F106]
+--- loft 0 fix e.loft
+=== view_copied
+--- file e.loft
+// view model
+struct B { n: integer }
+struct H { b: B, t: integer }
+fn main() { h = H { b: B { n: 3 }, t: 1 }; w = h.b; h = H { b: B { n: 4 }, t: 2 }; w.n = 5; print("{w.n} {h.b.n}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+--- loft 0 fix e.loft
+=== view_written_back
+--- file e.loft
+// view model
+struct B { n: integer }
+struct H { b: B, t: integer }
+fn main() { h = H { b: B { n: 3 }, t: 1 }; keep = h.b; h.b = B { n: 4 }; h.b = keep; print("{h.b.n}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+--- loft 0 fix e.loft
+=== api_copies_collection
+--- file e.loft
+struct S { v: vector<integer> }
+pub fn items(s: S) -> vector<integer> { s.v }
+fn main() { s = S { v: [1, 2] }; print("{len(items(s))}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+advice[api-copies-collection]: `items` answers a COPY of `s.v` at every call — a caller cannot borrow across an API, so each call copies every element, and a caller that reads it per element copies it per element
+  --> e.loft:2:22
+  |
+2 | pub fn items(s: S) -> vector<integer> { s.v }
+  |                      ^
+  fix  expose the field, or answer an index and read the elements where they live   needs: callers only READ what is answered   [copy · @F106]
+--- or
+ok
+advice[api-copies-collection]: `items` answers a COPY of `s.v` at every call — a caller cannot borrow across an API, so each call copies every element, and a caller that reads it per element copies it per element
+  --> e.loft:2:%%
+  |
+2 | pub fn items(s: S) -> vector<integer> { s.v }
+%%^
+  fix  expose the field, or answer an index and read the elements where they live   needs: callers only READ what is answered   [copy · @F106]
+--- loft 0 fix e.loft
+=== api_redoes_per_field
+--- file e.loft
+struct D { f: vector<integer> }
+fn dec(x: vector<integer>) -> D { D { f: x } }
+pub fn n(x: vector<integer>) -> integer { len(dec(x).f) }
+fn main() { print("{n([1, 2])}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+advice[api-redoes-per-field]: `n` builds a `D` from `x` with `dec` and answers one value of it — a caller that needs three values builds it three times
+  --> e.loft:3:32
+  |
+3 | pub fn n(x: vector<integer>) -> integer { len(dec(x).f) }
+  |                                ^
+  fix  answer the built record once, and let the caller read its fields where it needs them   needs: the record is what a caller keeps between reads   [copy · @F106]
+--- or
+ok
+advice[api-redoes-per-field]: `n` builds a `D` from `x` with `dec` and answers one value of it — a caller that needs three values builds it three times
+  --> e.loft:3:%%
+  |
+3 | pub fn n(x: vector<integer>) -> integer { len(dec(x).f) }
+%%^
+  fix  answer the built record once, and let the caller read its fields where it needs them   needs: the record is what a caller keeps between reads   [copy · @F106]
+--- loft 0 fix e.loft
+=== double_move
+--- file e.loft
+struct H { id: integer }
+operator drop(self: H) { print("{self.id}"); }
+struct S { h: H }
+fn main() { c = H { id: 1 }; a = S { h: c }; b = S { h: c }; print("{a.h.id}{b.h.id}"); }
+--- loft 3 --interpret --check --explain e.loft
+warning[double-move]: `c` is handed to a second owner here — a container or a copy already took ownership of it earlier on this line, and each owner releases what it owns, so this one H value is released TWICE
+  --> e.loft:4
+  |
+4 | fn main() { c = H { id: 1 }; a = S { h: c }; b = S { h: c }; print("{a.h.id}{b.h.id}"); }
+  | ^
+  fix  build a second H for the second container   needs: the two containers are meant to hold separate values — `c` holds one   [move · @F106]
+  fix  give the value to one container only   needs: the containers are meant to SHARE — then only one may own `c`, and the other must read it from that one   [move · @F106]
+
+error[read-after-move]: `c` is read after its value moved at line 4 — the structure it moved into releases it now
+  --> e.loft:4%%
+  |
+4 | fn main() { c = H { id: 1 }; a = S { h: c }; b = S { h: c }; print("{a.h.id}{b.h.id}"); }
+  |%%^
+  fix  read it through the structure it moved into   needs: the value is still needed after it moved   [move · @F106]
+  fix  give `c` a new value before this read   needs: this line means a new value of its own   [move · @F106]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== double_move_2
+--- file e.loft
+struct H { id: integer }
+operator drop(self: H) { print("{self.id}"); }
+struct S { h: H }
+fn wrap(c: H) -> S { return S { h: c }; }
+fn main() { s = wrap(H { id: 1 }); print("{s.h.id}"); }
+--- loft 3 --interpret --check --explain e.loft
+warning[double-move]: `c` is a parameter, so the caller still owns what `c` holds and releases it, and this container releases its copy too — each owner releases what it owns, so this value is released TWICE
+  --> e.loft:4
+  |
+4 | fn wrap(c: H) -> S { return S { h: c }; }
+  | ^
+  fix  build a new value for the container   needs: the container is meant to hold a resource of its own   [move · @F106]
+  fix  let the caller build the container from its own value   needs: the caller is meant to hand its resource over — only its owner can give it away   [move · @F106]
+
+error[copy-of-droppable]: cannot copy `c` here — the caller still owns what it passed and releases it, so the copy releases it a second time. Read it where it lives, or return the owner
+  --> e.loft:4%%
+  |
+4 | fn wrap(c: H) -> S { return S { h: c }; }
+  |%%^
+  fix  build the value where it belongs   needs: the new structure is meant to hold a value of its own   [move · @F106]
+  fix  use the value where it is, or pass it as an argument   needs: the value is only being READ here — an argument binds without copying   [move · @F106]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== read_after_move
+--- file e.loft
+struct H { id: integer }
+operator drop(self: H) { print("{self.id}"); }
+struct Hold { h: H }
+fn main() { a = H { id: 1 }; k = Hold { h: a }; print("{a.id}{k.h.id}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[read-after-move]: `a` is read after its value moved at line 4 — the structure it moved into releases it now
+  --> e.loft:4:57
+  |
+4 | fn main() { a = H { id: 1 }; k = Hold { h: a }; print("{a.id}{k.h.id}"); }
+  |                                                         ^
+  fix  read it through the structure it moved into   needs: the value is still needed after it moved   [move · @F106]
+  fix  give `a` a new value before this read   needs: this line means a new value of its own   [move · @F106]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== link_of_a_copy
+--- file e.loft
+struct S { n: integer }
+struct O { s: S }
+fn main() { o = O { s: S { n: 1 } }; x = o.s; x.n = 2; x = &o.s; x.n = 3; print("{x.n}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[link-of-a-copy]: `x` was bound without `&`, so it holds a copy of its own; it cannot also link a place. Spell its first bind `&` to link both places in turn, or use a second name for the link
+  --> e.loft:3:65
+  |
+3 | fn main() { o = O { s: S { n: 1 } }; x = o.s; x.n = 2; x = &o.s; x.n = 3; print("{x.n}"); }
+  |                                                                 ^
+  fix  bind the link under a second name: `x_link = &…`   needs: `x` is meant to keep its own copy, and the place is wanted beside it   [references · @F21]
+  fix  spell `x`'s first bind with `&`   needs: `x` is meant to name places in turn, writing through to each   [references · @F21]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== text_link_kind
+--- file e.loft
+struct O { s: text }
+fn main() { v = "ab"; o = O { s: "cd" }; t = &v; t = &o.s; print("{t}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[text-link-kind]: `t` links a text variable, so it cannot also link a text field or element — a text field or element and a text variable are different places to a link. Use a second link for the other one
+  --> e.loft:2:%%
+  |
+2 | fn main() { v = "ab"; o = O { s: "cd" }; t = &v; t = &o.s; print("{t}"); }
+  |%%^
+  fix  bind a second `&` link for the other place   needs: both places are wanted: a link keeps the kind of place it was first bound to (a text variable, or a text field or element), so one link cannot serve both   [references · @F21]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== record_link_kind
+--- file e.loft
+struct S { n: integer, t: text }
+struct H { h: hash<S[t]> }
+fn main() { x = H { h: [] }; x.h += [S { n: 1, t: "a" }]; l = S { n: 2, t: "l" }; p = &l; p = &x.h["a"]; print("{l.n}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[record-link-kind]: `p` links a record of another kind of place, so it cannot also link this one — a link to a variable and a link to an element of a keyed collection are different places to a link. Use a second link for it
+  --> e.loft:3:105
+  |
+3 | fn main() { x = H { h: [] }; x.h += [S { n: 1, t: "a" }]; l = S { n: 2, t: "l" }; p = &l; p = &x.h["a"]; print("{l.n}"); }
+  |                                                                                                         ^
+  fix  bind a second `&` link for the element: `p_elem = &…`   needs: both places are wanted: a link keeps the kind of place it was first bound to (a record variable, a field or vector element, or an element of a keyed collection), so one link cannot serve both   [references · @F21]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== walk_or_write
+--- file e.loft
+struct T { k: integer, left: T?, right: T? }
+fn f(t: T) { c = &t.left; while c != null { c = c.left; } }
+fn main() { t = T { k: 1, left: T { k: 2 } }; f(t); print("{t.k}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[walk-or-write]: to step down, write `c = &c.left` — `c = c.left` writes the field `c` names and drops `c.right` with the node; to drop it on purpose, write `c.right = null;` first
+  --> e.loft:2:56
+  |
+2 | fn f(t: T) { c = &t.left; while c != null { c = c.left; } }
+  |                                                        ^
+  fix  step with `c = &c.left`   needs: the loop walks down the tree   [references `&T` · @F21]
+  fix  write `c.right = null;` before it   needs: the node and `c.right` are meant to go   [references `&T` · @F21]
+
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> e.loft:2:27
+  |
+2 | fn f(t: T) { c = &t.left; while c != null { c = c.left; } }
+  |                           ^
+  fix  write on the line above it `#decreases <a measure that falls every round>`, `#ends "<what ends it>"`, `#bound <most rounds>` or `#endless "<why it runs on>"`   needs: a reason a reader can check: the variable that reaches its limit, the input that runs out   [loops · @F16]
+--- or
+ok
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> e.loft:2:27
+  |
+2 | fn f(t: T) { c = &t.left; while c != null { c = c.left; } }
+  |                           ^
+  fix  write on the line above it `#decreases <a measure that falls every round>`, `#ends "<what ends it>"`, `#bound <most rounds>` or `#endless "<why it runs on>"`   needs: a reason a reader can check: the variable that reaches its limit, the input that runs out   [loops · @F16]
+
+warning[walk-or-write]: to step down, write `c = &c.left` — `c = c.left` writes the field `c` names and drops `c.right` with the node; to drop it on purpose, write `c.right = null;` first
+  --> e.loft:2:56
+  |
+2 | fn f(t: T) { c = &t.left; while c != null { c = c.left; } }
+  |                                                        ^
+  fix  step with `c = &c.left`   needs: the loop walks down the tree   [references `&T` · @F21]
+  fix  write `c.right = null;` before it   needs: the node and `c.right` are meant to go   [references `&T` · @F21]
+--- loft 0 fix e.loft
+=== lost_write
+--- file e.loft
+struct D { items: vector<integer> }
+fn f(s: D) -> integer { d = s.items; d[0] = 9; return len(s.items); }
+fn main() { s = D { items: [1, 2] }; print("{f(s)}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[lost-write]: 'd' is mutated but its value is never read — the write is LOST. A whole-value bind (`d = …`) COPIES the heap value, so the mutation lands in the copy, not the source.
+  --> e.loft:2:%%
+  |
+2 | fn f(s: D) -> integer { d = s.items; d[0] = 9; return len(s.items); }
+  |%%^
+  fix  bind a live reference: `d = &…`   needs: the write is meant to reach the source `d` was bound from   [reference · @F21]
+  fix  read `d` after the mutation   needs: a copy WAS intended — then the mutated `d` is what should be read   [copy · @F106]
+--- loft 0 fix e.loft
+=== literal_wider_than_32
+--- file e.loft
+#width 32
+fn main() { x = 5000000000; print("{x}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[literal-wider-than-32]: `5000000000` does not fit a 32-bit integer, and this file is under the 32-bit regime — write `5000000000l` for a 64-bit literal, or give the binding the type (`x: i64 = 5000000000`)
+  --> e.loft:2:%%
+  |
+2 | fn main() { x = 5000000000; print("{x}"); }
+  |%%^
+  fix  write `5000000000l`, a 64-bit literal   needs: the number is meant to be 64-bit here   [integer width · @F4]
+  fix  give the binding the type `i64`: `x: i64 = 5000000000`   needs: the value is meant to stay 64-bit   [integer width · @F4]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== local_out_of_scope
+--- file e.loft
+fn main() { if true { w = 5; } print("{w}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[local-out-of-scope]: `w` was bound inside a block that has ended, so it does not exist here — bind it before the block, or give the block a value: `w = if … { … } else { … }`
+  --> e.loft:1:40
+  |
+1 | fn main() { if true { w = 5; } print("{w}"); }
+  |                                        ^
+  fix  bind `w` before the block and assign it inside   needs: if every path should leave a value behind; the binding before the block is the value on a path that assigns nothing   [`if` as an expression · @F27]
+  fix  make the block's value `w`: `w = if … { … } else { … }`   needs: if each arm computes the value, so the `if` itself can answer it   [`if` as an expression · @F27]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== read_in_own_binding
+--- file e.loft
+fn main() { x: integer = x + 1; print("{x}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[read-in-own-binding]: `x` is read in the statement that binds it, before it holds a value — compute the value from other variables, or bind `x` first and change it after
+  --> e.loft:1:26
+  |
+1 | fn main() { x: integer = x + 1; print("{x}"); }
+  |                          ^
+  fix  compute the value without reading `x`   needs: if the part that reads it can be written from the values it was built from   [declarations · @F16]
+  fix  bind `x` first, then assign the part that reads it   needs: if the value refers to another part of itself   [declarations · @F16]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== loop_source_written
+--- file e.loft
+fn main() { m = 3; n = 0; for _ in 0..m { n += 1; m = 10; } print("{n} {m}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[loop-source-written]: the loop read `m` once, before its first round, so this write does not change what the loop walks — to loop until a condition changes, use `while`
+  --> e.loft:1:57
+  |
+1 | fn main() { m = 3; n = 0; for _ in 0..m { n += 1; m = 10; } print("{n} {m}"); }
+  |                                                         ^
+  fix  take `m` into a local before the loop   needs: if the loop is meant to run over the value it started with, the local says so and the write no longer reads as if it moved the loop   [for loops · @F28]
+  fix  loop with `while`, testing the end each round   needs: if the loop is meant to follow the end as the body moves it — a queue that grows while it is read   [for loops · @F28]
+--- loft 0 fix e.loft
+=== cast_constant_out_of_range
+--- file e.loft
+fn main() { x = 1e30 as integer; print("{x}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[cast-constant-out-of-range]: the constant 1000000000000000000000000000000 is out of range for `integer` — a bare cast asserts the value fits
+  --> e.loft:1:33
+  |
+1 | fn main() { x = 1e30 as integer; print("{x}"); }
+  |                                 ^
+  fix  give the cast a fallback: `?? <default>`   needs: `<default>` is the right value when 1000000000000000000000000000000 does not fit `integer`   [null coalescing · @F2]
+  fix  make the cast checked   insert `?`   needs: the result may be nullable here — if the target is declared non-null (`x: τ`), widen it or take the fix above instead   [checked cast · @F5]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+e.loft
+  e.loft:1  make the cast checked  [verified — yours to accept (see the condition)]
+=== c_binding_not_interpretable
+--- file e.loft
+fn big(p0: integer, p1: integer, p2: integer, p3: integer, p4: integer, p5: integer, p6: integer, p7: integer, p8: integer, p9: integer, p10: integer, p11: integer, p12: integer, p13: integer, p14: integer, p15: integer, p16: integer, p17: integer, p18: integer, p19: integer, p20: integer, p21: integer, p22: integer, p23: integer, p24: integer, p25: integer, p26: integer, p27: integer, p28: integer, p29: integer, p30: integer, p31: integer, p32: integer) -> integer; #c "big" "int(int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int)"
+fn main() { print("{big(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33)}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[c-binding-not-interpretable]: `big` is bound to the C symbol `big` with `#c`, which no backend can call: it takes 33 C arguments and a `#c` binding covers 0..=32
+  --> e.loft:1:462
+  |
+1 | fn big(p0: integer, p1: integer, p2: integer, p3: integer, p4: integer, p5: integer, p6: integer, p7: integer, p8: integer, p9: integer, p10: integer, p11: integer, p12: integer, p13: integer, p14: integer, p15: integer, p16: integer, p17: integer, p18: integer, p19: integer, p20: integer, p21: integer, p22: integer, p23: integer, p24: integer, p25: integer, p26: integer, p27: integer, p28: integer, p29: integer, p30: integer, p31: integer, p32: integer) -> integer; #c "big" "int(int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int,int)"
+  |                                                                                                                                                                                                                                                                                                                                                                                                                                                                              ^
+  fix  wrap it in an ANSI-C shim taking at most 32 parameters   [direct C binding · @F92]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== coalesce_of_a_test
+--- file e.loft
+fn main() { k = 3; print("{k == 1 ?? 5}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[coalesce-of-a-test]: the left side of this `??` is a whole test — a comparison, `&&` or `||` — which is never null, so its default never runs; `??` binds looser than all three, so parenthesise the coalesce where its default belongs: `a && (b ?? d) > c`
+  --> e.loft:1:%%
+  |
+1 | fn main() { k = 3; print("{k == 1 ?? 5}"); }
+  |%%^
+  fix  parenthesise the coalesce around the operand it gives a default to   needs: the default is meant for the last operand of the test — if the whole test was meant, the `?? <default>` can never run and is deleted instead   [null coalescing · @F2]
+--- loft 0 fix e.loft
+=== ordering_of_a_nullable
+--- file e.loft
+fn get() -> integer? { null } fn main() { x = get(); print("{x < 3}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[ordering-of-a-nullable]: the left operand of this `<` may be null (`integer?`), and a null orders below every value, so the test answers for a missing value as for the lowest one
+  --> e.loft:1:65
+  |
+1 | fn get() -> integer? { null } fn main() { x = get(); print("{x < 3}"); }
+  |                                                                 ^
+  fix  give a missing value the value it stands for: `(x ?? <value>) < y`   needs: a missing value has a meaningful stand-in   [null coalescing · @F2]
+  fix  test it first: `x != null && x < y`, or `x!` where it cannot be null   needs: a missing value should take neither branch   [nullable values · @F1]
+--- loft 0 fix e.loft
+=== default_as_divisor
+--- file e.loft
+fn get() -> integer? { null } fn main() { b = get(); x = 6 / b?; print("{x}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[default-as-divisor]: the `?` belongs to `b`, and its default of 0 cannot be a divisor; write `(6 / b)?`
+  --> e.loft:1:65
+  |
+1 | fn get() -> integer? { null } fn main() { b = get(); x = 6 / b?; print("{x}"); }
+  |                                                                 ^
+  fix  give the answer the default — `(6 / b)?`   needs: 0 is the right answer when `b` is missing or 0   [null coalescing · @F2]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== coalesce_default_type_mismatch
+--- file e.loft
+fn main() { n: integer? = null; print("{n ?? \"x\"}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[coalesce-default-type-mismatch]: `??` default of type `text` is not assignable to `integer` — a default must be usable where the value's type is expected
+  --> e.loft:1:52
+  |
+1 | fn main() { n: integer? = null; print("{n ?? \"x\"}"); }
+  |                                                    ^
+  fix  give the default a value of type `integer`   needs: the `??` is meant to produce `integer` — if it should produce `text`, the VALUE's type is what to change instead   [null coalescing · @F2]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== format_unescaped_brace
+--- file e.loft
+fn main() { print("a } b"); }
+--- loft 3 --interpret --check --explain e.loft
+error[format-unescaped-brace]: a literal `}` in a format string — `}` closes an interpolation hole, and none is open
+  --> e.loft:1:23
+  |
+1 | fn main() { print("a } b"); }
+  |                       ^
+  fix  double the brace   write `}}`   [interpolation · @F35]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+e.loft
+  e.loft:1  double the brace  [verified]
+=== format_unclosed_hole
+--- file e.loft
+fn main() { print("a { b"); }
+--- loft 3 --interpret --check --explain e.loft
+error[format-unclosed-hole]: a literal `{` in a format string — `{` opens an interpolation hole, and nothing closes it
+  --> e.loft:1:22
+  |
+1 | fn main() { print("a { b"); }
+  |                      ^
+  fix  double the brace   write `{{`   [interpolation · @F35]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+e.loft
+  e.loft:1  double the brace  [verified]
+=== shift_amount_out_of_range
+--- file e.loft
+fn main() { x = 1 << 100; print("{x}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[shift-amount-out-of-range]: shift by 100 is out of the valid range 0..=63 — a constant out-of-range shift has no defined result
+  --> e.loft:1:26
+  |
+1 | fn main() { x = 1 << 100; print("{x}"); }
+  |                          ^
+  fix  shift by an amount inside `0..=63`   needs: 100 is not the amount you meant   [shift operators · @F37]
+  fix  give the shift a fallback: `?? <default>`   needs: shifting by 100 is deliberate and `<default>` is the right result when it has none   [null coalescing · @F2]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== superseded_call
+--- file e.loft
+fn scaled(v: integer, by: integer) -> integer { v * by }
+fn doubled(v: integer) -> integer { scaled(v, 2) }  #superseded "scaled"
+fn main() { print("{doubled(21)}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+advice[superseded-call]: `doubled` is superseded — use `scaled` (the old form keeps working)
+  --> e.loft:3:21
+  |
+3 | fn main() { print("{doubled(21)}"); }
+  |                     ^
+  fix  call `scaled` instead   write `scaled`   [superseded · @F109]
+--- loft 0 fix e.loft
+e.loft
+  e.loft:3  call `scaled` instead  [REJECTED (the rewrite introduces an error or a warning)]
+=== superseded_call_2
+--- file e.loft
+fn old_way(v: integer) -> integer { v + 1 }  #superseded "no_such_fn"
+fn main() { print("{old_way(1)}"); }
+--- loft 3 --interpret --check --explain e.loft
+advice[superseded-call]: `old_way` is superseded — use `no_such_fn` (the old form keeps working)
+  --> e.loft:2:21
+  |
+2 | fn main() { print("{old_way(1)}"); }
+  |                     ^
+  fix  call `no_such_fn` instead   write `no_such_fn`   [superseded · @F109]
+
+error[superseded-unknown-successor]: `#superseded "no_such_fn"` on `old_way`: no such successor `no_such_fn` — the steer would ship dangling
+  --> e.loft:1:26
+  |
+1 | fn old_way(v: integer) -> integer { v + 1 }  #superseded "no_such_fn"
+  |                          ^
+  fix  name a successor that exists, in place of `no_such_fn`   needs: `old_way` really is superseded — the successor is a bare symbol name, so a renamed or not-yet-written `no_such_fn` reads the same as a wrong one   [superseded · @F109]
+  fix  drop the `#superseded` attribute from `old_way`   needs: `old_way` is not actually superseded by anything   [superseded · @F109]
+
+error: aborting due to 1 previous error
+--- or
+error[superseded-unknown-successor]: `#superseded "no_such_fn"` on `old_way`: no such successor `no_such_fn` — the steer would ship dangling
+  --> e.loft:1:26
+  |
+1 | fn old_way(v: integer) -> integer { v + 1 }  #superseded "no_such_fn"
+  |                          ^
+  fix  name a successor that exists, in place of `no_such_fn`   needs: `old_way` really is superseded — the successor is a bare symbol name, so a renamed or not-yet-written `no_such_fn` reads the same as a wrong one   [superseded · @F109]
+  fix  drop the `#superseded` attribute from `old_way`   needs: `old_way` is not actually superseded by anything   [superseded · @F109]
+
+advice[superseded-call]: `old_way` is superseded — use `no_such_fn` (the old form keeps working)
+  --> e.loft:2:21
+  |
+2 | fn main() { print("{old_way(1)}"); }
+  |                     ^
+  fix  call `no_such_fn` instead   write `no_such_fn`   [superseded · @F109]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+e.loft
+  e.loft:2  call `no_such_fn` instead  [REJECTED (the rewrite introduces an error or a warning)]
+=== superseded_call_3
+--- file e.loft
+fn new_way(v: integer) -> integer { v + 1 }
+fn old_way(v: integer) -> integer { v + 2 }  #superseded "new_way"
+fn main() { print("{old_way(1)}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+advice[superseded-call]: `old_way` is superseded — use `new_way` (the old form keeps working)
+  --> e.loft:3:21
+  |
+3 | fn main() { print("{old_way(1)}"); }
+  |                     ^
+  fix  call `new_way` instead   write `new_way`   [superseded · @F109]
+
+warning[superseded-not-folded]: `old_way` is `#superseded` by `new_way` but its body never calls `new_way` — two implementations of one idea, and they will drift
+  --> e.loft:2:26
+  |
+2 | fn old_way(v: integer) -> integer { v + 2 }  #superseded "new_way"
+  |                          ^
+  fix  reimplement `old_way` as a shim that calls `new_way`   needs: `new_way` can express what `old_way` does — a successor that CANNOT is not a supersession, and belongs behind a contract bump instead   [superseded · @F109]
+  fix  drop the `#superseded` attribute from `old_way`   needs: `old_way` is meant to stay an independent implementation, not a shim   [superseded · @F109]
+--- or
+ok
+warning[superseded-not-folded]: `old_way` is `#superseded` by `new_way` but its body never calls `new_way` — two implementations of one idea, and they will drift
+  --> e.loft:2:26
+  |
+2 | fn old_way(v: integer) -> integer { v + 2 }  #superseded "new_way"
+  |                          ^
+  fix  reimplement `old_way` as a shim that calls `new_way`   needs: `new_way` can express what `old_way` does — a successor that CANNOT is not a supersession, and belongs behind a contract bump instead   [superseded · @F109]
+  fix  drop the `#superseded` attribute from `old_way`   needs: `old_way` is meant to stay an independent implementation, not a shim   [superseded · @F109]
+
+advice[superseded-call]: `old_way` is superseded — use `new_way` (the old form keeps working)
+  --> e.loft:3:21
+  |
+3 | fn main() { print("{old_way(1)}"); }
+  |                     ^
+  fix  call `new_way` instead   write `new_way`   [superseded · @F109]
+--- loft 0 fix e.loft
+e.loft
+  e.loft:3  call `new_way` instead  [verified]
+=== enum_parse_default
+--- file e.loft
+enum D { N, E }
+fn main() { t = "x"; d = t as D; print("{d}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[enum-parse-default]: `as D` answers `N`, the first variant, when the text names no variant of `D`
+  --> e.loft:2:33
+  |
+2 | fn main() { t = "x"; d = t as D; print("{d}"); }
+  |                                 ^
+  fix  give the parse a fallback: `?? <variant>`   needs: another variant than `N` is the right answer for a text that names none   [null coalescing · @F2]
+  fix  make the cast checked   insert `?`   needs: the result is then null on a miss, and every use of it must handle that   [checked cast · @F5]
+--- loft 0 fix e.loft
+e.loft
+  e.loft:2  make the cast checked  [verified — yours to accept (see the condition)]
+=== variant_cast_default
+--- file e.loft
+enum Sh { C { r: integer }, R { w: integer } }
+fn main() { s: Sh = R { w: 1 }; c = s as C; print("{c.r}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[variant-cast-default]: `as C` answers a `C` with every field at its default when s holds another variant
+  --> e.loft:2:44
+  |
+2 | fn main() { s: Sh = R { w: 1 }; c = s as C; print("{c.r}"); }
+  |                                            ^
+  fix  check the variant first: `if s is C { … }`   needs: the other variants need a path of their own rather than a default `C`   [is variant check · @F30]
+  fix  make the cast checked   insert `?`   needs: the result is then null on a miss, and every use of it must handle that   [checked cast · @F5]
+--- loft 0 fix e.loft
+e.loft
+  e.loft:2  make the cast checked  [verified — yours to accept (see the condition)]
+=== text_parse_may_fail
+--- file e.loft
+fn main() { x: integer = "5" as integer; print("{x}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[text-parse-may-fail]: a text parse `as integer` may fail, and a bare cast asserts it cannot
+  --> e.loft:1:41
+  |
+1 | fn main() { x: integer = "5" as integer; print("{x}"); }
+  |                                         ^
+  fix  give the parse a fallback: `?? <default>`   needs: `<default>` is the right value when the text does not parse   [null coalescing · @F2]
+  fix  fall back to the type's default: `(… as integer?)?`   needs: an unparseable text becoming the `integer` default is the result you want   [default fallback · @F96]
+  fix  make the cast checked   insert `?`   needs: the result may be nullable here — if the target is declared non-null (`x: τ`), widen it or take one of the fixes above instead   [checked cast · @F5]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+e.loft
+  e.loft:1  make the cast checked  [REJECTED (the rewrite introduces an error or a warning)]
+=== text_parse_may_leave_a_field_unfilled
+--- file e.loft
+enum C { R { c: C }, G { d: C } }
+struct P { c: C, x: integer }
+fn main() { p = "{{}}" as P; print("{p.x}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[text-parse-may-leave-a-field-unfilled]: `as P` asserts the text fills every field, and it cannot: record `P` has no default: field `c: C` is an enum with no default — add `c: C = <variant>`, or make it `C?` (defaults null); or cast with `as P?`, which answers null when the text leaves such a field out
+  --> e.loft:3:%%
+  |
+3 | fn main() { p = "{{}}" as P; print("{p.x}"); }
+  |%%^
+  fix  make the cast checked   insert `?`   needs: a text that leaves the field out is an expected input — the result is then nullable, so a non-null target needs a discharge   [checked cast · @F5]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+e.loft
+  e.loft:3  make the cast checked  [verified — yours to accept (see the condition)]
+=== redundant_coalesce
+--- file e.loft
+struct S { a: u8 }
+fn main() { s = S { a: 1 }; print("{s.a ?? 0}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[redundant-coalesce]: Redundant null coalescing — 'a' is 'not null', default is never used
+  --> e.loft:2:%%
+  |
+2 | fn main() { s = S { a: 1 }; print("{s.a ?? 0}"); }
+  |%%^
+  fix  delete the `?? <default>`   write ``   [null coalescing · @F2]
+--- loft 0 fix e.loft
+e.loft
+  e.loft:2  delete the `?? <default>`  [verified]
+=== redundant_default_fallback
+--- file e.loft
+struct S { a: u8 }
+fn main() { s = S { a: 1 }; print("{s.a?}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[redundant-default-fallback]: Redundant `?` — 'a' is 'not null', so the type default is never used
+  --> e.loft:2:42
+  |
+2 | fn main() { s = S { a: 1 }; print("{s.a?}"); }
+  |                                          ^
+  fix  delete the `?`   [default fallback · @F96]
+--- loft 0 fix e.loft
+=== redundant_present
+--- file e.loft
+struct S { a: u8 }
+fn main() { s = S { a: 1 }; print("{s.a!}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[redundant-present]: Redundant `!` — 'a' is 'not null', so it is never absent
+  --> e.loft:2:%%
+  |
+2 | fn main() { s = S { a: 1 }; print("{s.a!}"); }
+  |%%^
+  fix  delete the `!`   [present discharge · @F96]
+--- loft 0 fix e.loft
+=== redundant_null_check
+--- file e.loft
+struct S { a: u8 }
+fn main() { s = S { a: 1 }; if s.a == null { print("n") } }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[redundant-null-check]: Redundant null check — 'a' is 'not null', so this is false unless a null reached the slot anyway (an overflow, a NaN, or an out-of-range read)
+  --> e.loft:2:%%
+  |
+2 | fn main() { s = S { a: 1 }; if s.a == null { print("n") } }
+  |%%^
+  fix  delete the check   needs: no overflow, NaN or out-of-range read can have reached this slot   [nullable values · @F1]
+  fix  compare the VALUE instead (`x == 0`)   needs: you meant to test what the value IS, not whether it is present   [nullable values · @F1]
+--- loft 0 fix e.loft
+=== redundant_null_negation
+--- file e.loft
+struct S { a: u8 }
+fn main() { s = S { a: 1 }; if !s.a { print("n") } }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[redundant-null-negation]: '!' on a 'not null' u8 is always false — '!x' tests whether x is null, and a 'not null' value is never null
+  --> e.loft:2:%%
+  |
+2 | fn main() { s = S { a: 1 }; if !s.a { print("n") } }
+  |%%^
+  fix  compare the VALUE instead (`x == 0`)   needs: you meant to test what the value IS, not whether it is present   [nullable values · @F1]
+--- loft 0 fix e.loft
+=== constant_condition
+--- file e.loft
+fn main() { v: vector<integer> = [1]; if v { print("x") } }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[constant-condition]: a non-null `vector<integer>` is always true in a `if` condition — a heap value is falsy only when absent, and this one cannot be
+  --> e.loft:1:42
+  |
+1 | fn main() { v: vector<integer> = [1]; if v { print("x") } }
+  |                                          ^
+  fix  compare explicitly — `if d != 0`, `if len(v) > 0`, `if s != ""`   needs: a value of this type has no `false` state, so the branch it guards always runs   [truthiness · @F12]
+  fix  for a PRESENCE test the value must be nullable (`d: integer?`)   needs: `(E-Truthy)` reads an absent value as false, which is the two-state test this spelling looks like   [truthiness · @F12]
+--- loft 0 fix e.loft
+=== dead_assignment
+--- file e.loft
+fn main() { x = 1; x = 2; print("{x}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[dead-assignment]: Dead assignment — 'x' is overwritten before being read
+  --> e.loft:1:19
+  |
+1 | fn main() { x = 1; x = 2; print("{x}"); }
+  |                   ^
+  fix  delete the assignment, or read it before the next one   needs: nothing between the two writes needs the first value   [dead-code lint · @F100]
+--- loft 0 fix e.loft
+=== never_read
+--- file e.loft
+fn main() { x = 1; print("hi"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[never-read]: Variable x is never read
+  --> e.loft:1:16
+  |
+1 | fn main() { x = 1; print("hi"); }
+  |                ^
+  fix  delete `x`   needs: computing it has no effect you are relying on   [dead-code lint · @F100]
+--- loft 0 fix e.loft
+=== upper_case_local
+--- file e.loft
+fn main() { FOO = 1; print("{FOO}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+advice[upper-case-local]: Variable 'FOO' is UPPER_CASE — that style is reserved for constants
+  --> e.loft:1:%%
+  |
+1 | fn main() { FOO = 1; print("{FOO}"); }
+  |%%^
+  fix  declare it `const` to make it immutable   needs: the value never changes after this point   [const · @F18]
+  fix  rename it to lower_case   [const · @F18]
+--- loft 0 fix e.loft
+=== unreachable_code
+--- file e.loft
+fn f() -> integer { return 1; return 2 }
+fn main() { print("{f()}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[unreachable-code]: Unreachable code after return
+  --> e.loft:1:31
+  |
+1 | fn f() -> integer { return 1; return 2 }
+  |                               ^
+  fix  delete the unreachable statements   [functions · @F16]
+--- loft 0 fix e.loft
+=== unreachable_match_arm
+--- file e.loft
+enum E { A, B }
+fn main() { e: E = A; match e { A => print("a"), A => print("a2"), B => print("b") } }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[unreachable-match-arm]: unreachable arm: A already matched
+  --> e.loft:2:%%
+  |
+2 | fn main() { e: E = A; match e { A => print("a"), A => print("a2"), B => print("b") } }
+  |%%^
+  fix  delete the arm — an earlier one already matches   [pattern matching · @F29]
+--- loft 0 fix e.loft
+=== empty_parallel_block
+--- file e.loft
+fn main() { parallel { } }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[empty-parallel-block]: Empty parallel block
+  --> e.loft:1:27
+  |
+1 | fn main() { parallel { } }
+  |                           ^
+  fix  delete the empty `parallel` block   [par · @F33]
+--- loft 0 fix e.loft
+=== char_slice_byte_bound
+--- file e.loft
+fn main() { s = "ab"; print(s.char_slice(0, s.find("b") ?? 0)); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[char-slice-byte-bound]: `char_slice` counts characters, but this bound is a byte offset (`find`, `rfind`, `size`, `#index` and `#after` answer one) — it lands too far on multi-byte text
+  --> e.loft:1:63
+  |
+1 | fn main() { s = "ab"; print(s.char_slice(0, s.find("b") ?? 0)); }
+  |                                                               ^
+  fix  slice by bytes: `text[a..b]`, or `text[a..]` for the rest   [len vs size · @F97]
+  fix  turn the offset into a count with `text[0..i].len()`   needs: you meant a number of CHARACTERS from there   [len vs size · @F97]
+--- loft 0 fix e.loft
+=== text_slice_char_bound
+--- file e.loft
+fn main() { s = "ab"; print("{s[0..len(s)]}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[text-slice-char-bound]: a text slice ends at `len(text)` (a character count) but slice bounds are byte offsets — this stops short on multi-byte text
+  --> e.loft:1:%%
+  |
+1 | fn main() { s = "ab"; print("{s[0..len(s)]}"); }
+  |%%^
+  fix  use `size(text)` for the byte length   [len vs size · @F97]
+  fix  take the rest with `text[i..]`   write ``   [len vs size · @F97]
+--- loft 0 fix e.loft
+e.loft
+  e.loft:1  take the rest with `text[i..]`  [verified]
+=== text_index_char_bound
+--- file e.loft
+fn main() { s = "ab"; for i in 0..len(s) { print("{s[i]}") } }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[text-index-char-bound]: index `i` walks `0..len(text)` (a character count) but `text[i]` is byte-indexed — this under-runs / misreads multi-byte text
+  --> e.loft:1:%%
+  |
+1 | fn main() { s = "ab"; for i in 0..len(s) { print("{s[i]}") } }
+  |%%^
+  fix  iterate the characters with `for c in text`   [len vs size · @F97]
+  fix  walk bytes with `0..size(text)`   needs: you meant BYTES, not characters   [len vs size · @F97]
+--- loft 0 fix e.loft
+=== index_bounds_other_vector
+--- file e.loft
+fn main() { a = [1]; b = [2]; for i in 0..len(a) { print("{b[i]}") } }
+--- loft 0 --interpret --check --explain e.loft
+ok
+--- loft 0 fix e.loft
+=== function_complexity
+--- file e.loft
+fn main() {
+x = 0;
+for a in 0..3 { for b in 0..3 { for c in 0..3 { for d in 0..3 { for e in 0..3 {
+if a > 0 { if b > 0 { if c > 0 { if d > 0 { if e > 0 { x += 1 } } } } }
+} } } } }
+print("{x}");
+}
+--- loft 0 --interpret --check --explain e.loft
+ok
+advice[function-complexity]: `main` scores 55 for control-flow complexity (nudge at 40) — its deepest nesting is 10 levels, at line 4
+  --> e.loft:1:4
+  |
+1 | fn main() {
+  |    ^
+  fix  lift the innermost part at line 4 into its own function   needs: nesting is what the score charges — a long flat sequence of branches costs almost nothing   [functions · @F16]
+--- loft 0 fix e.loft
+=== long_routine
+--- file e.loft
+fn main() {
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+}
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[long-routine]: `main` is 101 lines, over the 100-line bar for a routine, and does not say why it is one
+  --> e.loft:1:4
+  |
+1 | fn main() {
+  |    ^
+  fix  split it into routines of at most 100 lines, or write `#long "<why it is one routine>"` on the line above it   needs: a reason a reader can check against the code: one arm per opcode, one table   [functions · @F16]
+--- loft 0 fix e.loft
+=== stale_long_mark
+--- file e.loft
+#long "once a table"
+fn main() { }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[stale-long-mark]: `main` is 1 line, within the 100-line bar for a routine, and still says `#long`
+  --> e.loft:2:4
+  |
+2 | fn main() { }
+  |    ^
+  fix  remove the `#long` line above the routine   [functions · @F16]
+--- loft 0 fix e.loft
+=== loop_without_end
+--- file e.loft
+fn main() { s = 1; i = 0; while i < 3 { i += s; } }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[loop-without-end]: this `while` has no end of its own and does not say what ends it
+  --> e.loft:1:27
+  |
+1 | fn main() { s = 1; i = 0; while i < 3 { i += s; } }
+  |                           ^
+  fix  write on the line above it `#decreases <a measure that falls every round>`, `#ends "<what ends it>"`, `#bound <most rounds>` or `#endless "<why it runs on>"`   needs: a reason a reader can check: the variable that reaches its limit, the input that runs out   [loops · @F16]
+--- loft 0 fix e.loft
+=== stale_loop_mark
+--- file e.loft
+fn main() { n = 0;
+#ends "three rounds"
+for i in 0..3 { n += i; }
+print("{n}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[stale-loop-mark]: this `for` ends of its own (a closed range) and still says what ends it
+  --> e.loft:3:1
+  |
+3 | for i in 0..3 { n += i; }
+  | ^
+  fix  remove the loop marker on the line above the loop   [loops · @F16]
+--- loft 0 fix e.loft
+=== dropped_result
+--- file e.loft
+fn f() -> integer { 3 }
+fn main() { f(); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[dropped-result]: the result of `f` is dropped: nothing reads it
+  --> e.loft:2:13
+  |
+2 | fn main() { f(); }
+  |             ^
+  fix  write `_ = ` before the call to drop the result on purpose   insert `_ = `   [functions · @F16]
+--- loft 0 fix e.loft
+e.loft
+  e.loft:2  write `_ = ` before the call to drop the result on purpose  [verified]
+=== too_many_parameters
+--- file e.loft
+fn f(a: integer, b: integer, c: integer, d: integer, e: integer, g: integer, h: integer, i: integer) -> integer { a+b+c+d+e+g+h+i }
+fn main() { print("{f(1,2,3,4,5,6,7,8)}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+advice[too-many-parameters]: `f` takes 8 required parameters (nudge at 8) — every caller has to get all 8 right, in order
+  --> e.loft:1:4
+  |
+1 | fn f(a: integer, b: integer, c: integer, d: integer, e: integer, g: integer, h: integer, i: integer) -> integer { a+b+c+d+e+g+h+i }
+  |    ^
+  fix  group the parameters that travel together into a struct   needs: some of them are one thing the caller already has   [struct records · @F12]
+  fix  give the optional ones defaults so callers can leave them out   needs: some have a value that is right most of the time   [default parameters · @F17]
+--- loft 0 fix e.loft
+=== trailing_boolean_parameters
+--- file e.loft
+fn f(a: integer, b: boolean, c: boolean) -> integer { if b { a } else if c { a } else { 0 } }
+fn main() { print("{f(1,true,false)}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+advice[trailing-boolean-parameters]: `f` ends with 2 boolean parameters — a call reading `f(…, true, false)` says nothing about which flag is which
+  --> e.loft:1:4
+  |
+1 | fn f(a: integer, b: boolean, c: boolean) -> integer { if b { a } else if c { a } else { 0 } }
+  |    ^
+  fix  give them defaults (`loud: boolean = false`) so callers pass only what they change   [default parameters · @F17]
+--- loft 0 fix e.loft
+=== narrow_fallback
+--- file e.loft
+fn main() { x: u8 = 250; x += 10; print("{x}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+advice[narrow-fallback]: a step past `0..255` takes this type's default, `0` — nothing here says which values the step may produce
+  --> e.loft:1:34
+  |
+1 | fn main() { x: u8 = 250; x += 10; print("{x}"); }
+  |                                  ^
+  fix  handle the failure: `<place> += n else { … }`   needs: the step can leave the range and the program must know — the arm runs exactly when the value did not fit (`@FR-H-Write-Else`), and nothing is stored beside the value   [ranged integer types · @F4]
+  fix  choose the value: `<place> = (<place> + n) ?? <d>`   needs: a different fallback than the type's default is wanted   [ranged integer types · @F4]
+--- loft 0 fix e.loft
+=== omitted_field_zero
+--- file e.loft
+struct S { hover: integer, palette_pick: integer }
+fn main() { s = S { hover: 3 }; print("{s.palette_pick}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+advice[omitted-field-zero]: `S` literal omits the field `palette_pick`, which takes the type's zero — nothing in the declaration chose that value
+  --> e.loft:2:%%
+  |
+2 | fn main() { s = S { hover: 3 }; print("{s.palette_pick}"); }
+  |%%^
+  fix  declare the field's default on `S` (`palette_pick: integer = …`)   needs: the zero is not what an omitting caller should get — adding a default is additive, so existing callers keep working   [struct records · @F12]
+  fix  write the field at this literal   needs: only this one site wants a value other than the zero   [struct records · @F12]
+--- loft 0 fix e.loft
+=== linked_group_double_fill
+--- file e.loft
+struct E { k: integer, v: integer }
+struct S { by_k: hash<E[k]>, by_v: sorted<E[v]> }
+fn main() { s = S { by_k: [E { k: 1, v: 10 }], by_v: [E { k: 2, v: 20 }] }; print("{len(s.by_k)}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[linked-group-double-fill]: `by_v` is a second route to `by_k`'s records, not a collection of its own — this literal fills both, so one record set ends up holding everything they were given
+  --> e.loft:3:%%
+  |
+3 | fn main() { s = S { by_k: [E { k: 1, v: 10 }], by_v: [E { k: 2, v: 20 }] }; print("{len(s.by_k)}"); }
+  |%%^
+  fix  give each field its own element type so they stay independent   needs: the fields were meant to be two separate collections   [keyed collections · @F7]
+  fix  fill the group once, through one member   needs: the fields were meant as two routes to one record set   [keyed collections · @F7]
+
+warning[linked-group-double-fill]: `by_v` is a second route to `by_k`'s records, not collections of their own — this block appends to both, so one record set ends up holding everything they were given
+  --> e.loft:3
+  |
+3 | fn main() { s = S { by_k: [E { k: 1, v: 10 }], by_v: [E { k: 2, v: 20 }] }; print("{len(s.by_k)}"); }
+  | ^
+--- loft 0 fix e.loft
+=== linked_group_same_key
+--- file e.loft
+struct E { k: integer }
+struct S { a: hash<E[k]>, b: hash<E[k]> }
+fn main() { s = S { }; s.a += [E { k: 1 }]; print("{len(s.b)}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+advice[linked-group-same-key]: `b` and `a` are both `hash<E[k]>` in one struct, so they are one record set — two collections over one element type in one struct are two routes to the same records — and `b` holds exactly what `a` holds
+  --> e.loft:2:%%
+  |
+2 | struct S { a: hash<E[k]>, b: hash<E[k]> }
+  |%%^
+  fix  give `b` its own element type so the two tables stay apart   needs: they were meant to be separate tables   [keyed collections · @F7]
+  fix  remove `b`: it answers what `a` does   needs: a second route to the same records was meant   [keyed collections · @F7]
+--- loft 0 fix e.loft
+=== linked_group_apart
+--- file e.loft
+struct E { k: integer }
+struct S { a: vector<E>, tick: integer, b: hash<E[k]> }
+fn main() { s = S { }; s.a += [E { k: 1 }]; print("{len(s.b)}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+advice[linked-group-apart]: `b` shares one record set with `a`, which is declared further up — two collections over one element type in one struct are two routes to the same records, so filling either fills both
+  --> e.loft:2:%%
+  |
+2 | struct S { a: vector<E>, tick: integer, b: hash<E[k]> }
+  |%%^
+  fix  give `b` its own element type so the two stay independent   needs: they were meant to be separate collections   [keyed collections · @F7]
+  fix  declare them next to each other so the pairing reads as deliberate   needs: they were meant as two routes to one record set   [keyed collections · @F7]
+--- loft 0 fix e.loft
+=== tail_call_not_jumped
+--- file e.loft
+fn build(n: integer, acc: text) -> integer { if n == 0 { len(acc) } else { build(n - 1, acc + "x") } }
+fn main() { print("{build(3, "")}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[tail-call-not-jumped]: `build` calls itself in tail position, but this call stays an ordinary call, which a development build stops at 10 000 frames: parameter `acc` (a `text`) can only be passed through as itself here.  Write the recursion as a loop (`while`), or keep that value outside the frame
+  --> e.loft:1:83
+  |
+1 | fn build(n: integer, acc: text) -> integer { if n == 0 { len(acc) } else { build(n - 1, acc + "x") } }
+  |                                                                                   ^
+  fix  keep it an ordinary call on purpose: bind its value first, `r = build(…); r`   needs: the recursion stays well under 10 000 frames for every input it is given   [functions · @F16]
+--- loft 0 fix e.loft
+=== variant_field_unchecked
+--- file e.loft
+enum Node { Named { label: text, n: integer }, Anon { k: integer } }
+fn main() { a: Node = Anon { k: 7 }; print("{a.n}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[variant-field-unchecked]: only `Named` of `Node`'s 2 variants declare `n`, and this access does not check which variant `a` holds — on any other one the read answers null and a write to it is IGNORED. Reach it per-variant: `if a is Named { n } { … }`, or `match`
+  --> e.loft:2:%%
+  |
+2 | fn main() { a: Node = Anon { k: 7 }; print("{a.n}"); }
+  |%%^
+  fix  bind `n` inside `if a is Named { n }`   needs: if `a` can only ever be `Named` here, the read is already right — say so with the pattern and the compiler checks it for you   [pattern matching · @F29]
+--- loft 0 fix e.loft
+=== needless_reference_parameter
+--- file e.loft
+fn f(x: &(integer, integer)) -> integer { x.0 }
+fn main() { v = (1, 2); print("{f(&v)}"); }
+--- loft 3 --interpret --check --explain e.loft
+warning[needless-reference-parameter]: Parameter 'x' does not need to be a reference
+  --> e.loft:1:%%
+  |
+1 | fn f(x: &(integer, integer)) -> integer { x.0 }
+  |%%^
+  fix  drop the `&`   write ``   [reference · @F21]
+
+error: `&` is not a general operator — it binds a reference only as the whole right-hand side of an assignment (`a = &b`). Pass a `&` parameter WITHOUT `&` (`f(x)`, the reference comes from the parameter type); do not use `&` in an argument or sub-expression
+  --> e.loft:2:38
+  |
+2 | fn main() { v = (1, 2); print("{f(&v)}"); }
+  |                                      ^
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+e.loft
+  e.loft:1  drop the `&`  [verified]
+=== needless_const_parameter
+--- file e.loft
+fn f(a: const integer) -> integer { a }
+fn main() { print("{f(1)}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[needless-const-parameter]: Parameter 'a' is const but is never modified; 'const' has no effect on an unmodified primitive parameter
+  --> e.loft:1:%%
+  |
+1 | fn f(a: const integer) -> integer { a }
+  |%%^
+  fix  drop the `const`   write ``   [const parameters · @F18]
+--- loft 0 fix e.loft
+e.loft
+  e.loft:1  drop the `const`  [verified]
+=== const_to_plain_parameter
+--- file e.loft
+struct S { a: integer }
+fn show(s: S) -> integer { s.a }
+fn f(s: const S) -> integer { show(s) }
+fn main() { print("{f(S { a: 1 })}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[const-to-plain-parameter]: Cannot pass const parameter 's' to parameter 1 `s` of `show`, which is not `const`: its value is read-only, and a plain parameter names the caller's value — declare the parameter `const` if `show` only reads it, or pass a local copy
+  --> e.loft:3:%%
+  |
+3 | fn f(s: const S) -> integer { show(s) }
+  |%%^
+  fix  declare parameter `s` of `show` `const`   needs: `show` only reads that parameter   [const parameters · @F18]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== slow_reference_parameter
+--- file e.loft
+struct S { a: integer }
+fn f(s: &S) { s.a = 1 }
+fn main() { v = S { a: 0 }; f(v); print("{v.a}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+advice[slow-reference-parameter]: `&` on parameter `s` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> e.loft:2:14
+  |
+2 | fn f(s: &S) { s.a = 1 }
+  |              ^
+  fix  drop the `&`   needs: you never REASSIGN the whole binding (`x = …`), which is the one thing `&` is for   [reference · @F21]
+--- loft 0 fix e.loft
+=== not_null_deprecated
+--- file e.loft
+struct S { a: integer not null }
+fn main() { s = S { a: 1 }; print("{s.a}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+advice[not-null-deprecated]: `not null` is deprecated and has no effect — a type is non-null by default now
+  --> e.loft:1:%%
+  |
+1 | struct S { a: integer not null }
+  |%%^
+  fix  delete `not null`   write ``   [struct records · @F12]
+  fix  write `T?` instead   needs: the type SHOULD allow null — `not null` was hiding that it already did not   [nullable values · @F1]
+--- loft 0 fix e.loft
+e.loft
+  e.loft:1  delete `not null`  [verified]
+=== const_reevaluated
+--- file e.loft
+fn mk() -> integer { 7 }
+const K = mk();
+fn main() { print("{K}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+advice[const-reevaluated]: constant 'K' is re-evaluated at EVERY reference — a file-scope constant is an inlined expression, not a once-computed value, so `mk()` runs again for each use
+  --> e.loft:2:%%
+  |
+2 | const K = mk();
+  |%%^
+  fix  compute it once in a function that caches: `fn k() -> … { … }`   needs: the initialiser is expensive or has an effect you want to happen once   [const · @F18]
+--- loft 0 fix e.loft
+=== digit_separator_grouping
+--- file e.loft
+fn main() { x = 1_00; print("{x}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[digit-separator-grouping]: Digit separators '_' are not on thousands boundaries (expected groups of 3)
+  --> e.loft:1:%%
+  |
+1 | fn main() { x = 1_00; print("{x}"); }
+  |%%^
+  fix  regroup the separators in threes   needs: you meant thousands — a different grouping may be deliberate   [numeric literals · @F3]
+
+warning[digit-separator-grouping]: Digit separators '_' are not on thousands boundaries (expected groups of 3)
+  --> e.loft:1:%%
+  |
+1 | fn main() { x = 1_00; print("{x}"); }
+  |%%^
+  fix  regroup the separators in threes   needs: you meant thousands — a different grouping may be deliberate   [numeric literals · @F3]
+--- or
+ok
+warning[digit-separator-grouping]: Digit separators '_' are not on thousands boundaries (expected groups of 3)
+  --> e.loft:1:17
+  |
+1 | fn main() { x = 1_00; print("{x}"); }
+  |                 ^
+  fix  regroup the separators in threes   needs: you meant thousands — a different grouping may be deliberate   [numeric literals · @F3]
+--- loft 0 fix e.loft
+=== empty_braces_not_collection
+--- file e.loft
+struct S { v: vector<integer> }
+fn main() { s = S { v: {} }; print("{len(s.v)}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[empty-braces-not-collection]: empty `{}` is not a collection literal
+  --> e.loft:2:%%
+  |
+2 | fn main() { s = S { v: {} }; print("{len(s.v)}"); }
+  |%%^
+  fix  write `[]` for an empty collection   write `[]`   [vector · @F6]
+--- loft 0 fix e.loft
+e.loft
+  e.loft:2  write `[]` for an empty collection  [verified]
+=== divide_by_constant_zero
+--- file e.loft
+fn main() { print("{1 / 0}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[divide-by-constant-zero]: Division by constant zero — result is always null
+  --> e.loft:1:27
+  |
+1 | fn main() { print("{1 / 0}"); }
+  |                           ^
+  fix  divide by a value that can be non-zero   needs: the zero is a mistake — a deliberate null is better written as `null`   [arithmetic safety · @F38]
+--- loft 0 fix e.loft
+=== unary_minus_binds_tighter
+--- file e.loft
+fn main() { x = 2; print("{-x ** 2}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[unary-minus-binds-tighter]: `-x ** y` parses as `(-x) ** y` — the leading `-` binds to `x` as a sign (tighter than `**`), not `-(x ** y)`
+  --> e.loft:1:%%
+  |
+1 | fn main() { x = 2; print("{-x ** 2}"); }
+  |%%^
+  fix  parenthesise as `-(x ** y)`   needs: you meant to negate the POWER, not the base   [operators · @F37]
+--- loft 0 fix e.loft
+=== read_size_not_type_size
+--- file e.loft
+fn main() { f = file("loft_trig.bin"); f#format = LittleEndian; v = f#read(4) as integer; print("{v}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[read-size-not-type-size]: `integer` takes 8 bytes, not 4; use `f#read as integer`, or `f#read as i32` for 4 bytes
+  --> e.loft:1:90
+  |
+1 | fn main() { f = file("loft_trig.bin"); f#format = LittleEndian; v = f#read(4) as integer; print("{v}"); }
+  |                                                                                          ^
+  fix  leave the size out — `f#read as integer`   needs: the file holds a `integer` there — otherwise name the type of 4 bytes   [file I/O · @F40]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== read_size_not_element_multiple
+--- file e.loft
+fn main() { f = file("loft_trig.bin"); f#format = LittleEndian; v = f#read(6) as vector<i32>; print("{len(v)}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[read-size-not-element-multiple]: f#read(6) as vector<T> counts BYTES, and 6 is not a multiple of the 4-byte element width; this drops the trailing 2 byte(s) and reads 1 element(s)
+  --> e.loft:1:%%
+  |
+1 | fn main() { f = file("loft_trig.bin"); f#format = LittleEndian; v = f#read(6) as vector<i32>; print("{len(v)}"); }
+  |%%^
+  fix  pass the byte length — `element_count * 4`   [file I/O · @F40]
+--- loft 0 fix e.loft
+=== file_write_width
+--- file e.loft
+fn main() { f = file("loft_trig.bin"); f#format = LittleEndian; f += 1; }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[file-write-width]: `f += <integer>` without a width cast writes 8 bytes, and a binary file (BigEndian / LittleEndian) usually wants an exact width
+  --> e.loft:1:72
+  |
+1 | fn main() { f = file("loft_trig.bin"); f#format = LittleEndian; f += 1; }
+  |                                                                        ^
+  fix  cast to the width you mean (`as i32`, `as u8`, …)   needs: 8 bytes is not the record width the reader expects — `as integer` says the 8-byte write is deliberate   [file I/O · @F40]
+--- loft 0 fix e.loft
+=== unknown_function
+--- file e.loft
+fn helper(v: integer) -> integer { v }
+fn main() { print("{helpr(1)}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[unknown-function]: Unknown function helpr — did you mean 'helper'?
+  --> e.loft:2:21
+  |
+2 | fn main() { print("{helpr(1)}"); }
+  |                     ^
+  fix  rename to `helper`   write `helper`   [functions · @F16]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+e.loft
+  e.loft:2  rename to `helper`  [verified]
+=== unknown_field
+--- file e.loft
+fn main() { s = "hi"; print("{s.starts_wit(\"h\")}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[unknown-field]: Unknown field text.starts_wit — did you mean 'starts_with'?
+  --> e.loft:1:%%
+  |
+1 | fn main() { s = "hi"; print("{s.starts_wit(\"h\")}"); }
+  |%%^
+  fix  rename to `starts_with`   write `starts_with`   [struct fields · @F12]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+e.loft
+  e.loft:1  rename to `starts_with`  [verified]
+=== unknown_variable
+--- file e.loft
+fn main() { value = 1; print("{valu}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[unknown-variable]: Unknown variable 'valu' — did you mean 'value'?
+  --> e.loft:1:32
+  |
+1 | fn main() { value = 1; print("{valu}"); }
+  |                                ^
+  fix  rename to `value`   write `value`   [declarations · @F16]
+
+warning[never-read]: Variable value is never read
+  --> e.loft:1:20
+  |
+1 | fn main() { value = 1; print("{valu}"); }
+  |                    ^
+  fix  delete `value`   needs: computing it has no effect you are relying on   [dead-code lint · @F100]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+e.loft
+  e.loft:1  rename to `value`  [verified]
+=== upgrade_null_dropped
+--- file e.loft
+struct T { k: integer, i: i32 }
+struct Old { i: i32? }
+fn upgrade(from: Release, old: Old, item: T) { if from < "2.0" { print("{old.i}"); } }
+fn main() { t = T { k: 1, i: 2 }; print("{t.i}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[upgrade-null-dropped]: `i` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> e.loft:3:47
+  |
+3 | fn upgrade(from: Release, old: Old, item: T) { if from < "2.0" { print("{old.i}"); } }
+  |                                               ^
+  fix  write `item.i = old.i ?? <value>`   needs: an old record without a value needs one   [null coalescing · @F2]
+
+warning[never-read]: Parameter item is never read
+  --> e.loft:3:47
+  |
+3 | fn upgrade(from: Release, old: Old, item: T) { if from < "2.0" { print("{old.i}"); } }
+  |                                               ^
+  fix  drop the parameter `item` — and its callers' argument   needs: the parameter is not part of a signature you must keep   [dead-code lint · @F100]
+--- or
+ok
+warning[never-read]: Parameter item is never read
+  --> e.loft:3:47
+  |
+3 | fn upgrade(from: Release, old: Old, item: T) { if from < "2.0" { print("{old.i}"); } }
+  |                                               ^
+  fix  drop the parameter `item` — and its callers' argument   needs: the parameter is not part of a signature you must keep   [dead-code lint · @F100]
+
+warning[upgrade-null-dropped]: `i` lost its `?`, and this routine does not give it a value: a stored null becomes its default
+  --> e.loft:3:47
+  |
+3 | fn upgrade(from: Release, old: Old, item: T) { if from < "2.0" { print("{old.i}"); } }
+  |                                               ^
+  fix  write `item.i = old.i ?? <value>`   needs: an old record without a value needs one   [null coalescing · @F2]
+--- loft 0 fix e.loft
+=== persist_through_field
+--- file e.loft
+struct Inner { k: integer }
+struct Outer { items: hash<Inner[k]> }
+fn main() { o = Outer { items: [] }; store_persist_copy(o.items, "loft_trig.store"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+advice[persist-through-field]: store_persist_copy writes the whole store this collection lives in, and a collection reached through a field shares its container's store — so the file is written for the container (with every sibling collection in it) and will not load back into a bare collection of this type
+  --> e.loft:3:%%
+  |
+3 | fn main() { o = Outer { items: [] }; store_persist_copy(o.items, "loft_trig.store"); }
+  |%%^
+  fix  copy a local of the collection's own type   needs: another program loads this file — it is fine as-is when the same container reads it back   [store image · @F40]
+
+warning[dropped-result]: the result of `store_persist_copy` is dropped: nothing reads it
+  --> e.loft:3:38
+  |
+3 | fn main() { o = Outer { items: [] }; store_persist_copy(o.items, "loft_trig.store"); }
+  |                                      ^
+  fix  write `_ = ` before the call to drop the result on purpose   insert `_ = `   [functions · @F16]
+--- loft 0 fix e.loft
+e.loft
+  e.loft:3  write `_ = ` before the call to drop the result on purpose  [verified]
+=== retired_operator_function
+--- file e.loft
+value struct D { ms: integer }
+fn OpLt(self: D, other: D) -> boolean { self.ms < other.ms }
+fn main() { a = D { ms: 1 }; print("{a.ms}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[retired-operator-function]: `fn OpLt` does not define `<`, `<=`, `>` or `>=`, and a function's name is lower case: write `operator compare(self: T, other: T) -> Ordering`
+  --> e.loft:2:%%
+  |
+2 | fn OpLt(self: D, other: D) -> boolean { self.ms < other.ms }
+  |%%^
+  fix  write `operator compare(self: T, other: T) -> Ordering`   needs: `OpLt` was written to give the type its operator   [operators · @F37]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== hook_written_as_fn
+--- file e.loft
+struct H { n: integer }
+fn OpDrop(self: H) { print("d{self.n}"); }
+fn main() { h = H { n: 1 }; print("{h.n}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[hook-written-as-fn]: `fn OpDrop` is not a hook: write `operator drop`, which the compiler calls on its own and no program calls by name
+  --> e.loft:2:%%
+  |
+2 | fn OpDrop(self: H) { print("d{self.n}"); }
+  |%%^
+  fix  write `operator drop` where `fn OpDrop` stands   write `operator drop`   [drop hooks · @F115]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+e.loft
+  e.loft:2  write `operator drop` where `fn OpDrop` stands  [verified]
+=== step_written_as_call
+--- file e.loft
+fn gen() -> iterator<integer> { yield 1; }
+fn main() { g = gen(); a = next(g); print("{a}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[step-written-as-call]: `next(g)` is not the step: a cursor steps with `#next` after the place that holds it, `g#next`
+  --> e.loft:2:28
+  |
+2 | fn main() { g = gen(); a = next(g); print("{a}"); }
+  |                            ^
+  fix  step the cursor with `#next`   write `g#next`   [custom iterators · @F32]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+e.loft
+  e.loft:2  step the cursor with `#next`  [verified]
+=== ambiguous_call
+--- file e.loft
+fn f(a: float) -> text { "F {a}" }
+fn f(a: single) -> text { "S {a}" }
+fn main() { i = 3; print(f(i)); }
+--- loft 3 --interpret --check --explain e.loft
+error[ambiguous-call]: `f(integer)` is ambiguous — it is taken by f(float) and f(single) and nothing ranks them; give the call the arguments that pick one, or drop one definition
+  --> e.loft:3:26
+  |
+3 | fn main() { i = 3; print(f(i)); }
+  |                          ^
+  fix  convert the argument to the type one definition declares (`i as float`)   needs: that definition is the one meant — the compiler cannot tell which   [multiple dispatch · @F122]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== untyped_lambda_at_overload_set
+--- file e.loft
+fn ap(f: fn(integer) -> integer) -> integer { f(2) }
+fn ap(f: fn(text) -> text) -> text { f("a") }
+fn main() { print("{ap(|x| { x })}"); }
+--- loft 3 --interpret --check --explain e.loft
+error[untyped-lambda-at-overload-set]: cannot infer the type of lambda parameter 'x': `ap` is ap(fn(integer) -> integer) and ap(fn(text) -> text), so no single definition types the lambda — write its types, `fn(x: <type>) -> <ret> { … }`
+  --> e.loft:3:%%
+  |
+3 | fn main() { print("{ap(|x| { x })}"); }
+  |%%^
+  fix  spell the lambda `fn(x: <type>) -> <ret> { … }` with the types the intended definition takes   needs: the type picks the definition the call is meant to reach   [multiple dispatch · @F122]
+
+error: aborting due to 1 previous error
+--- loft 0 fix e.loft
+=== empty_body_return
+--- file e.loft
+fn stub() -> float { }
+fn main() { print("{stub()}"); }
+--- loft 0 --interpret --check --explain e.loft
+ok
+warning[empty-body-return]: empty body on `stub` implicitly returns the default `float`
+  --> e.loft:1:%%
+  |
+1 | fn stub() -> float { }
+  |%%^
+  fix  return `stub`'s `float` result   needs: the function is meant to compute a result   [functions · @F16]
+  fix  write `{ 0.0 }` as the body   needs: answering the type's default is intended   [functions · @F16]
+--- loft 0 fix e.loft

@@ -1,0 +1,279 @@
+=== deliver_reconstructs_nested_value_in_js
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+struct Inner { a: integer, b: float }
+struct Outer { name: text, inner: Inner, nums: vector<integer>, ok: boolean }
+fn main() {
+  o = Outer { name: "hi", inner: Inner { a: 7, b: 1.5 }, nums: [10, 20, 30], ok: true };
+  deliver(1, o);
+}
+--- loft 0 --native --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/deliver_repro.mjs <d>/p.wasm
+DELIVER {"tag":1,"type":%%,"value":{"name":"hi","inner":{"a":7,"b":1.5},"nums":[10,20,30],"ok":true}}
+=== deliver_flattens_top_level_hash_in_js
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+struct Item { ik: integer, name: text }
+fn main() {
+  h: hash<Item[ik]> = [];
+  h[30] = Item { ik: 30, name: "thirty" };
+  h[10] = Item { ik: 10, name: "ten" };
+  h[20] = Item { ik: 20, name: "twenty" };
+  deliver(1, h);
+}
+--- loft 0 --native --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/deliver_repro.mjs <d>/p.wasm
+DELIVER {"tag":1,"type":%%,"value":[{"ik":10,"name":"ten"},{"ik":20,"name":"twenty"},{"ik":30,"name":"thirty"}]}
+=== deliver_flattens_nested_hash_field_in_js
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+struct Item { ik: integer, name: text }
+struct Bag { label: text, items: hash<Item[ik]>, count: integer }
+fn main() {
+  b: Bag = Bag { label: "mybag", items: [], count: 3 };
+  b.items[20] = Item { ik: 20, name: "twenty" };
+  b.items[10] = Item { ik: 10, name: "ten" };
+  deliver(1, b);
+}
+--- loft 0 --native --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/deliver_repro.mjs <d>/p.wasm
+DELIVER {"tag":1,"type":%%,"value":{"label":"mybag","items":[{"ik":10,"name":"ten"},{"ik":20,"name":"twenty"}],"count":3}}
+=== deliver_flattens_top_level_spatial_in_js
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+struct Pt { x: integer, y: integer }
+fn main() {
+  xs: spatial<Pt[x, y]> = [];
+  xs += [Pt{x: 3, y: 3}];
+  xs += [Pt{x: 1, y: 2}];
+  xs += [Pt{x: 0, y: 0}];
+  deliver(1, xs);
+}
+--- loft 0 --native --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/deliver_repro.mjs <d>/p.wasm
+DELIVER {"tag":1,"type":%%,"value":[{"x":0,"y":0},{"x":1,"y":2},{"x":3,"y":3}]}
+=== deliver_reads_top_level_sorted_in_js
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+struct Item { k: integer, name: text }
+fn main() {
+  s: sorted<Item[k]> = [];
+  s += [Item{k: 30, name: "thirty"}];
+  s += [Item{k: 10, name: "ten"}];
+  s += [Item{k: 20, name: "twenty"}];
+  deliver(1, s);
+}
+--- loft 0 --native --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/deliver_repro.mjs <d>/p.wasm
+DELIVER {"tag":1,"type":%%,"value":[{"k":10,"name":"ten"},{"k":20,"name":"twenty"},{"k":30,"name":"thirty"}]}
+=== deliver_reads_nested_sorted_field_in_js
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+struct Item { k: integer, name: text }
+struct Cat { title: text, items: sorted<Item[k]>, n: integer }
+fn main() {
+  c: Cat = Cat { title: "cat", items: [], n: 5 };
+  c.items += [Item{k: 30, name: "thirty"}];
+  c.items += [Item{k: 10, name: "ten"}];
+  deliver(1, c);
+}
+--- loft 0 --native --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/deliver_repro.mjs <d>/p.wasm
+DELIVER {"tag":1,"type":%%,"value":{"title":"cat","items":[{"k":10,"name":"ten"},{"k":30,"name":"thirty"}],"n":5}}
+=== deliver_flattens_top_level_index_in_js
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+struct IRec { ik: integer, name: text }
+fn main() {
+  ix: index<IRec[ik]> = [];
+  ix += [IRec{ik: 30, name: "thirty"}];
+  ix += [IRec{ik: 10, name: "ten"}];
+  ix += [IRec{ik: 20, name: "twenty"}];
+  deliver(1, ix);
+}
+--- loft 0 --native --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/deliver_repro.mjs <d>/p.wasm
+DELIVER {"tag":1,"type":%%,"value":[{"ik":10,"name":"ten"},{"ik":20,"name":"twenty"},{"ik":30,"name":"thirty"}]}
+=== deliver_flattens_nested_index_field_in_js
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+struct IRec { ik: integer, name: text }
+struct Db { label: text, idx: index<IRec[ik]>, n: integer }
+fn main() {
+  d: Db = Db { label: "db", idx: [], n: 7 };
+  d.idx += [IRec{ik: 20, name: "twenty"}];
+  d.idx += [IRec{ik: 10, name: "ten"}];
+  deliver(1, d);
+}
+--- loft 0 --native --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/deliver_repro.mjs <d>/p.wasm
+DELIVER {"tag":1,"type":%%,"value":{"label":"db","idx":[{"ik":10,"name":"ten"},{"ik":20,"name":"twenty"}],"n":7}}
+=== deliver_flattens_keyed_in_substruct_in_js
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+struct Item { ik: integer, name: text }
+struct Inner { count: integer, items: hash<Item[ik]> }
+struct Outer { label: text, inner: Inner, n: integer }
+fn main() {
+  o: Outer = Outer { label: "top", inner: Inner { count: 2, items: [] }, n: 9 };
+  o.inner.items[20] = Item { ik: 20, name: "twenty" };
+  o.inner.items[10] = Item { ik: 10, name: "ten" };
+  deliver(1, o);
+}
+--- loft 0 --native --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/deliver_repro.mjs <d>/p.wasm
+DELIVER {"tag":1,"type":%%,"value":{"label":"top","inner":{"count":2,"items":[{"ik":10,"name":"ten"},{"ik":20,"name":"twenty"}]},"n":9}}
+=== deliver_flattens_keyed_in_vector_elements_in_js
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+struct Item { ik: integer, name: text }
+struct Bag { tag: integer, items: hash<Item[ik]> }
+fn main() {
+  bags: vector<Bag> = [];
+  b0: Bag = Bag { tag: 0, items: [] };
+  b0.items[10] = Item { ik: 10, name: "ten" };
+  bags += [b0];
+  b1: Bag = Bag { tag: 1, items: [] };
+  b1.items[21] = Item { ik: 21, name: "twentyone" };
+  b1.items[20] = Item { ik: 20, name: "twenty" };
+  bags += [b1];
+  deliver(1, bags);
+}
+--- loft 0 --native --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/deliver_repro.mjs <d>/p.wasm
+DELIVER {"tag":1,"type":%%,"value":[{"tag":0,"items":[{"ik":10,"name":"ten"}]},{"tag":1,"items":[{"ik":20,"name":"twenty"},{"ik":21,"name":"twentyone"}]}]}
+=== deliver_expose_and_release_a_value_in_js
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+struct Item { ik: integer, name: text }
+fn main() {
+  h: hash<Item[ik]> = [];
+  h[20] = Item { ik: 20, name: "twenty" };
+  h[10] = Item { ik: 10, name: "ten" };
+  expose(1, h);
+  release(1, h);
+}
+--- loft 0 --native --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/deliver_repro.mjs <d>/p.wasm
+EXPOSE {"tag":1,"type":%%,"value":[{"ik":10,"name":"ten"},{"ik":20,"name":"twenty"}]}
+RELEASE 1
+=== deliver_survives_memory_grow_after_expose
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+struct Item { ik: integer, name: text }
+fn main() {
+  h: hash<Item[ik]> = [];
+  h[20] = Item { ik: 20, name: "twenty" };
+  h[10] = Item { ik: 10, name: "ten" };
+  expose(1, h);
+  release(1, h);
+}
+--- loft 0 --native --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 LOFT_DELIVER_GROW=1 tools/deliver_repro.mjs <d>/p.wasm
+EXPOSE {"tag":1,"type":%%,"value":[{"ik":10,"name":"ten"},{"ik":20,"name":"twenty"}]}
+GROW-SAFE {"grew":true,"stale_detached":true,"reread_matches":true,"value":[{"ik":10,"name":"ten"},{"ik":20,"name":"twenty"}]}
+RELEASE 1
+=== deliver_reconstructs_narrow_ints_in_js
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+struct Narrow { u: u8, sb: i8, us: u16, ss: i16, i: i32 }
+fn main() {
+  n = Narrow { u: 200, sb: -5, us: 40000, ss: -1000, i: 100000 };
+  deliver(1, n);
+}
+--- loft 0 --native --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/deliver_repro.mjs <d>/p.wasm
+DELIVER {"tag":1,"type":%%,"value":{"u":200,"sb":-5,"us":40000,"ss":-1000,"i":100000}}
+=== deliver_reconstructs_value_enum_in_js
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+enum Format { Text, Number, FileName }
+struct Rec { name: text, fmt: Format, n: integer }
+fn main() {
+  r = Rec { name: "hi", fmt: Format.Number, n: 42 };
+  deliver(1, r);
+}
+--- loft 0 --native --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/deliver_repro.mjs <d>/p.wasm
+DELIVER {"tag":1,"type":%%,"value":{"name":"hi","fmt":"Number","n":42}}
+=== deliver_reads_by_ref_array_synthetic_in_js
+--- needs node
+--- node 0 tools/reader_array_unit.mjs
+ARRAY-UNIT OK 100,200,300
+=== deliver_expose_survives_cross_frame_yield_in_js
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+struct Item { ik: integer, name: text }
+fn main() {
+  h: hash<Item[ik]> = [];
+  h[20] = Item { ik: 20, name: "twenty" };
+  h[10] = Item { ik: 10, name: "ten" };
+  expose(1, h);
+  world: hash<Item[ik]> = [];
+  ok = store_load_url_trusted(world, "http://x/y");
+  release(1, h);
+}
+--- loft 0 --native --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+warning[never-read]: Variable ok is never read
+  --> p.loft:8:7
+  |
+8 |   ok = store_load_url_trusted(world, "http://x/y");
+  |       ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- module p.html p.wasm
+--- node 0 tools/deliver_crossframe.mjs <d>/p.wasm
+EXPOSE {"tag":1,"type":%%}
+CROSSFRAME {"tag":1,"type":%%,"value":[{"ik":10,"name":"ten"},{"ik":20,"name":"twenty"}]}
+RELEASE 1
+store_load_url_trusted: refusing http://x/y — its layout sidecar cannot be read.
+=== deliver_scalar_vector_is_zero_copy_o1_in_js
+--- needs node clang wasm-ld wasm-opt
+--- file p.loft
+fn fill(n: integer) -> vector<single> {
+  v: vector<single> = [];
+  i = 0;
+  while i < n { v += [i as single]; i += 1; }
+  v
+}
+fn main() {
+  deliver(9, fill(2048));      // JIT warmup — tag 9 ignored below
+  deliver(1, fill(65536));     // small
+  deliver(2, fill(1048576));   // large
+}
+--- loft 0 --native --html <d>/p.html --path <loft>/ <d>/p.loft
+wrote p.html (%%)
+--- module p.html p.wasm
+--- node 0 tools/deliver_perf.mjs <d>/p.wasm
+PERF tag=9 n=2048 kind=vector shared=true first=0 last=2047 o1=true (%%checksum=2096128)
+PERF tag=1 n=65536 kind=vector shared=true first=0 last=65535 o1=true (%%checksum=2147450880)
+PERF tag=2 n=1048576 kind=vector shared=true first=0 last=1048575 o1=true (%%checksum=549755289600)

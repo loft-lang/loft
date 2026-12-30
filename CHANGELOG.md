@@ -27,6 +27,11 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**A list of values with a drop hook is not copied into a field.**  `b = Pool { open: a.open }` and
+`b.open += a.open` compiled, and each element was released twice; both are refused now, as `d = a.open`
+was.  Build new values, `Pool { open: [for h in a.open { Handle { id: h.id } }] }`, or read the list
+where it is (loft#3507).
+
 **A value written to a member of a tuple must have the member's type.**  `t = (1, 2); t.0 = 2.5` was
 accepted and stored the bits of the fraction, and `t.0 = ["x"]` put texts in a list of numbers.  Both are
 refused now, as they are for a field: *"expected integer, got float on assignment"*.  Convert the value first.

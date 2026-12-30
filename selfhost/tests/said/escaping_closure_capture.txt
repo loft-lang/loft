@@ -1,0 +1,27 @@
+=== a_captured_parameter_is_still_borrowed
+fn mk(v: vector<integer>) -> fn() -> integer { fn() -> integer { s=0; for e in v { s+=e; } s } }
+fn main() { v=[7,2,3]; g = mk(v); println("got {g()}"); assert(len(v) == 3, "caller intact"); }
+--- both 0 LOFT_STRICT_STORES=1
+got 12
+=== a_returned_closure_indexes_its_captured_vector
+fn mk() -> fn() -> integer { v = [7,2,3]; fn() -> integer { v[0] } }
+fn main() { g = mk(); println("got {g()}"); }
+--- both 0 LOFT_STRICT_STORES=1
+got 7
+=== a_returned_closure_keeps_a_captured_call_result
+fn src() -> vector<integer> { [7,2,3] }
+fn mk() -> fn() -> integer { v = src(); fn() -> integer { s=0; for e in v { s+=e; } s } }
+fn main() { g = mk(); println("got {g()}"); }
+--- both 0 LOFT_STRICT_STORES=1
+got 12
+=== a_returned_closure_keeps_a_captured_keyed_collection
+struct R { k: text, n: integer }
+fn mk() -> fn() -> integer { h: hash<R[k]> = [R{k:"a",n:7}]; fn() -> integer { c=0; for e in h { c+=e.n; } c } }
+fn main() { g = mk(); println("got {g()}"); }
+--- both 0 LOFT_STRICT_STORES=1
+got 7
+=== a_returned_closure_keeps_a_captured_vector
+fn mk() -> fn() -> integer { v = [7,2,3]; fn() -> integer { s=0; for e in v { s+=e; } s } }
+fn main() { g = mk(); println("got {g()}"); }
+--- both 0 LOFT_STRICT_STORES=1
+got 12

@@ -612,6 +612,8 @@ fn holds_trie_walk(ts: vector<ir::DbType>, tp: integer, seen: vector<integer>) -
 
 fn is_store_sidecar_native(nm: text) -> boolean {
   nm == "n_store_persist_copy"
+    // (The world handed to the next build goes over as an image, read by its layout.)
+    || nm == "n_swap_world"
     || nm == "n_store_load"
     || nm == "n_store_verify"
     || nm == "n_store_load_url"

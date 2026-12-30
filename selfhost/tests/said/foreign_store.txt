@@ -1,0 +1,39 @@
+=== a_write_into_a_mapped_file_is_refused_at_compile_time_with_the_copy_advice
+fn wr_path() -> text { return "loft_174_refused.tmp"; }
+fn main() {
+  assert(write_bytes(wr_path(), [1, 2, 3, 4]), "write");
+  m = file_map(wr_path()) ?? [];
+  assert(len(m) == 4 && m[1] == 2, "mapped {len(m)}");
+  m[1] = 9;
+  println("reached: the write landed ({m[1]})");
+}
+--- both 3
+Error: Cannot modify 'm': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = m`, a bind copies) and write the copy at a_write_into_a_mapped_file_is_refused_at_compile_time_with_the_copy_advice.loft:6:12|3
+=== a_write_into_a_view_is_refused_at_compile_time_and_lands_on_the_copy
+fn vw_path() -> text { return "loft_174_view_refused.tmp"; }
+fn main() {
+  assert(write_bytes(vw_path(), [1, 2, 3, 4, 5, 6]), "write");
+  m = file_map(vw_path()) ?? [];
+  s = m[1..4];
+  assert(len(s) == 3 && s[0] == 2, "the slice {len(s)}");
+  s[0] = 9;
+  s += [7];
+  println("reached: the writes landed ({s[0]} {len(s)})");
+}
+--- both 3
+Error: Cannot modify 's': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = s`, a bind copies) and write the copy at a_write_into_a_view_is_refused_at_compile_time_and_lands_on_the_copy.loft:7:12|3
+Error: Cannot modify 's': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = s`, a bind copies) and write the copy at a_write_into_a_view_is_refused_at_compile_time_and_lands_on_the_copy.loft:8:9|3
+=== a_write_into_a_view_is_refused_at_compile_time_and_lands_on_the_copy.2
+fn vw_path() -> text { return "loft_174_view_refused.tmp"; }
+fn main() {
+  assert(write_bytes(vw_path(), [1, 2, 3, 4, 5, 6]), "write");
+  m = file_map(vw_path()) ?? [];
+  s = m[1..4];
+  assert(len(s) == 3 && s[0] == 2, "the slice {len(s)}");
+  s[0] = 9;
+  s += [7];
+  println("reached: the writes landed ({s[0]} {len(s)})");
+}
+--- both 3 LOFT_NO_FOREIGN_VIEW=1
+Error: Cannot modify 's': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = s`, a bind copies) and write the copy at a_write_into_a_view_is_refused_at_compile_time_and_lands_on_the_copy.2.loft:7:12|3
+Error: Cannot modify 's': it holds read-only data the program does not own (a mapped file or a library's buffer) — copy it first (`w = s`, a bind copies) and write the copy at a_write_into_a_view_is_refused_at_compile_time_and_lands_on_the_copy.2.loft:8:9|3

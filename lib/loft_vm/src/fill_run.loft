@@ -149,6 +149,9 @@ pub fn post_step_dispatch(img: ir::RunImage, s: state::State, ctx: StepCtx, trac
   } else if s.native == state::DISPLAY_OVERRIDE {
     s.native = -1;
     run_display_overrides(img, s);
+  } else if s.native == state::LAZY_DRIVER {
+    s.native = -1;
+    run_lazy_driver(img, s);
   } else if s.native == state::STOPPED_DROPS {
     s.native = -1;
     run_stopped_drops(img, s);
@@ -164,7 +167,7 @@ pub fn post_step_dispatch(img: ir::RunImage, s: state::State, ctx: StepCtx, trac
     if more {
       back = s.code_pos;
       s.code_pos = ctx.regs[1] ?? 0;
-      s.enter(-1, back);
+      s.enter(state::worker_at(s.code_pos), back);
     } else {
       s.par_depths.remove(len(s.par_depths) - 1);
     }
@@ -461,6 +464,7 @@ fn override_def_for(b: ir::Bundle, type_nr: integer) -> integer {
 // the same program, each generator's stopped-frame drop routines (`install_gen_drops`).
 pub fn install_overrides(b: ir::Bundle, s: state::State) {
   install_gen_drops(b, s);
+  install_drivers(b, s);
   s.ov_tps = [];
   s.ov_fns = [];
   s.ov_plans = [];
@@ -574,6 +578,113 @@ fn run_stopped_drops(img: ir::RunImage, s: state::State) {
   s.native = -1;
   s.stack_pos = saved_sp;
   s.code_pos = saved_ip;
+}
+
+// The program's own driver of the lookup that missed (`state::lazy_missed`): an ordinary call, between
+// two operators.  A fault in it ends the driver and not the program: what its frames held is released
+// and the reason is the collection's, as the compiled lookup has it (`loft_lazy_miss`).
+fn run_lazy_driver(img: ir::RunImage, s: state::State) {
+  at = s.lazy_at;
+  key = s.lazy_key ?? "";
+  rs = at[0]!;
+  rr = at[1]!;
+  rp = at[2]!;
+  d = s.lazy_driver_for(at[3]!);
+  saved_sp = s.stack_pos;
+  saved_ip = s.code_pos;
+  depth = s.depth;
+  pars = s.par_depths;
+  work = s.fn_work;
+  dests = s.dest_calls;
+  running = s.co_active;
+  mark = crt::serial_now();
+  texts: vector<integer> = [];
+  for v in [crt::lazy_source(rs, rr, rp), key] {
+    s.ensure_stack(24);
+    crt::slot_text_init(s.stk, s.stack_pos);
+    crt::slot_text_append(s.stk, s.stack_pos, v);
+    texts += [s.stack_pos];
+    s.stack_pos += 24;
+  }
+  args_base = s.stack_pos;
+  s.put_stack_dbref(state::DbRef { store_nr: rs, rec: rr, pos: rp });
+  put_text_of(s, texts[0]!);
+  s.put_stack_i64(at[5]!);
+  put_text_of(s, texts[1]!);
+  end = len(img.code);
+  s.code_pos = end;
+  s.lazy_at = [];
+  was = crt::lazy_driver(true);
+  s.fn_call(d, s.stack_pos - args_base, img.starts[d] ?? 0);
+  run_to(img, s, end);
+  crt::lazy_driver(was);
+  if s.stopped {
+    why = if s.fault == state::OVERFLOW { "stack_overflow: {s.fault}" } else { s.fault };
+    // (A program that ends in its driver ends.)
+    if s.fault.starts_with("exit(") { return; }
+    s.stopped = false;
+    s.fault = "";
+    s.overflowed = -1;
+    s.asked_path = "";
+    release_frames_above(s, depth);
+    s.depth = depth;
+    s.par_depths = pars;
+    s.fn_work = work;
+    s.dest_calls = dests;
+    s.co_active = running;
+    crt::release_stores_since(mark);
+    crt::lazy_fail(rs, rr, rp, why);
+  } else {
+    answer = s.get_stack_i64();
+    if answer != 0 && answer != 1 {
+      crt::lazy_fail(rs, rr, rp, "`lazy_fetch` answered {answer}; it must answer 1 (inserted) or 0 (absent)");
+    }
+  }
+  for tb in texts {
+    crt::slot_text_free(s.stk, tb);
+  }
+  s.native = -1;
+  s.stack_pos = saved_sp;
+  s.code_pos = saved_ip;
+  s.lazy_at = at;
+  s.lazy_key = key;
+  s.lazy_answered();
+}
+
+// The text kept in the slot at `at`, pushed as an argument.
+fn put_text_of(s: state::State, at: integer) {
+  s.ensure_stack(16);
+  crt::stack_str_of_text(s.stk, s.stack_pos, at);
+  s.stack_pos += 16;
+}
+
+// The texts owned by the frames past `depth`, which a driver that faulted leaves behind.
+fn release_frames_above(s: state::State, depth: integer) {
+  for fk in depth..s.depth {
+    fr = s.frame_at(fk);
+    for i in 0..len(s.text_slots) / 2 {
+      if s.text_slots[2 * i]! == fr.d_nr {
+        crt::release_halted_text_slot(s.stk, fr.args_base + s.text_slots[2 * i + 1]!);
+      }
+    }
+  }
+}
+
+// The program's drivers, and the texts of its functions while it has one.
+fn install_drivers(b: ir::Bundle, s: state::State) {
+  s.lazy_drivers = b.lazy_drivers;
+  s.lazy_refusal = b.lazy_refusal;
+  s.text_slots = [];
+  if len(b.lazy_drivers) == 0 {
+    return;
+  }
+  for d in b.data.definitions {
+    for v in d.variables.variables {
+      if !v.argument && v.stack_pos != 65535 && binds::base(v.type_def[0] ?? ir::TyVoid) is TyText {
+        s.text_slots += [d#index, v.stack_pos];
+      }
+    }
+  }
 }
 
 fn run_display_overrides(img: ir::RunImage, s: state::State) {

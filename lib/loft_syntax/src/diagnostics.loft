@@ -63,11 +63,11 @@ fn diag_parent_dir(p: text) -> text {
   if last < 0 { "" } else if last == 0 { "/" } else { p[0..last] }
 }
 
-// Nearest ancestor directory (climbing up to 6 levels) holding a `loft.toml`, or `""`.
+// Nearest ancestor directory holding a `loft.toml`, or `""`.
 pub fn nearest_project_root(f: text) -> text {
   d = diag_parent_dir(f);
   steps = 0;
-  while d != "" && steps < 6 {
+  while d != "" && steps < 64 {
     cand = if d == "/" { "/loft.toml" } else { "{d}/loft.toml" };
     if exists(cand) && !is_dir(cand) {
       return d;
@@ -81,7 +81,17 @@ pub fn nearest_project_root(f: text) -> text {
   ""
 }
 
-pub fn set_lint_scope_for(d: Diagnostics, entry: text) {
+// `p`, a file that was named from the working directory, with that directory before it.
+fn from_here(p: text) -> text {
+  here = env_variable("PWD") ?? "";
+  if here == "" || p.starts_with("/") || p.starts_with("<") || p.contains(":") || !exists(p) {
+    return p;
+  }
+  "{here}/{if p.starts_with("./") { p[2..] } else { p }}"
+}
+
+pub fn set_lint_scope_for(d: Diagnostics, named: text) {
+  entry = from_here(named);
   proj = nearest_project_root(entry);
   if proj != "" {
     d.scope_kind = SCOPE_PROJECT;
@@ -100,10 +110,11 @@ pub fn set_lint_scope_for(d: Diagnostics, entry: text) {
 
 // A warning or advice reaches only whoever owns the file
 // its cure edits (`loft#1260`), excluding nested path-dependency packages (`loft#2364`).
-pub fn reaches_author(d: Diagnostics, target_file: text) -> boolean {
-  if d.scope_kind == SCOPE_NONE || target_file == "" {
+pub fn reaches_author(d: Diagnostics, named: text) -> boolean {
+  if d.scope_kind == SCOPE_NONE || named == "" {
     return true;
   }
+  target_file = from_here(named);
   if d.scope_kind == SCOPE_VIRTUAL {
     return target_file == d.scope_path;
   }
@@ -184,8 +195,20 @@ fn said_already(d: Diagnostics, lvl: integer, msg: text, target_file: text, ln: 
   false
 }
 
+// The switch that turns the warning `code` off by itself, "" for none (DIAGNOSTICS.md § Switches).
+fn switch_of(code: text) -> text {
+  match code {
+    "constant-condition" => "LOFT_NO_CONSTANT_CONDITION",
+    "narrow-fallback" => "LOFT_NO_NARROW_FALLBACK",
+    "variant-field-unchecked" => "LOFT_NO_VARIANT_FIELD",
+    _ => ""
+  }
+}
+
+pub fn switched_off(name: text) -> boolean { name != "" && env_variable(name) != null }
+
 pub fn add_at_coded(d: Diagnostics, lvl: integer, code: text, msg: text, target_file: text, ln: integer, cl: integer) {
-  drop_it = if lvl == DG_ADVICE || lvl == DG_WARNING { !reaches_author(d, target_file) } else { said_already(d, lvl, msg, target_file, ln, cl) };
+  drop_it = if lvl == DG_ADVICE || lvl == DG_WARNING { switched_off(switch_of(code)) || !reaches_author(d, target_file) } else { said_already(d, lvl, msg, target_file, ln, cl) };
   d.last_dropped = drop_it;
   if drop_it {
     return;
@@ -211,6 +234,7 @@ pub fn fix_last(d: Diagnostics, title: text, condition: text, door: text) {
   if d.last_dropped || len(d.entries) == 0 {
     return;
   }
+  if [for f in d.entries[-1]!.fixes { f.title }].contains(title) { return; }
   d.entries[-1]!.fixes += [Fix { title: title, condition: condition, door: door }];
 }
 

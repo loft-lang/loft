@@ -702,6 +702,24 @@ static char *loft_cpath(loft_cx *cx, loft_str p, const char *suffix) {
 
 static uint8_t loft_store_verify_image(loft_cx *cx, const loft_tdesc *T, uint32_t nt, loft_ref r, uint16_t tp, long recorded);
 
+/* `Stores::rebuild_into_scratch`: what is rooted in store `nr`, whose root record is `header` words,
+ * copied into a scratch store, one record behind the other.  The root stands at record 1 there too.
+ * 0xFFFF when the scratch does not hand that record out. */
+static uint16_t loft_image_rebuild(loft_cx *cx, const loft_tdesc *T, uint16_t nr, uint16_t tp, uint32_t header) {
+    uint16_t dst = loft_store_scratch(cx, header + 2);
+    loft_store_t *d = &cx->stores[dst];
+    if (loft_st_claim(cx, d, header) != 1) {
+        loft_store_drop(cx, dst);
+        return 0xFFFF;
+    }
+    int32_t dst_header = loft_st_i32(cx, d, 1, 0);
+    memcpy(d->buf + 8, cx->stores[nr].buf + 8, (size_t) header * 8);
+    loft_st_set_i32(cx, d, 1, 0, dst_header);
+    loft_ref src = { nr, 1, 8, 0 }, to = { dst, 1, 8, 0 };
+    loft_copy_claims(cx, T, tp, src, to);
+    return dst;
+}
+
 /* Stores::persist_copy (`store_persist_copy`): the collection rooted in `r`'s store rebuilt into
  * a scratch store, its trees laid out, written to `path` sized to its content, and the sidecar
  * beside it.  0 on a store with no root, a type no sidecar was prepared for, or an I/O error. */
@@ -711,7 +729,7 @@ static int loft_image_write(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes, l
     int32_t header = loft_st_i32(cx, &cx->stores[r.store_nr], 1, 0);
     if (tp == 0xFFFF || header <= 0 || sc == 0 || sc->tp != tp) return 0;
     uint16_t dst;
-    loft_ref to;
+    loft_ref to = { 0, 1, 8, 0 };
     if (loft_type_has_dbref(cx, T, ntypes, tp, 0)) {
         /* The deep copy below moves records and rewrites no pointer, so a stored reference
          * would still name the LIVE store: such a type is carried through the converter at the
@@ -734,32 +752,20 @@ static int loft_image_write(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes, l
         loft_ub_free(cx, &why);
         if (dst == 0xFFFF) return 0;
         to.store_nr = dst;
-        to.rec = 1;
-        to.pos = 8;
 #else
         return 0;
 #endif
     } else {
-        dst = loft_store_scratch(cx, (uint32_t) header + 2);
-        loft_store_t *d0 = &cx->stores[dst];
-        if (loft_st_claim(cx, d0, (uint32_t) header) != 1) {
-            loft_store_drop(cx, dst);
-            return 0;
-        }
-        int32_t dst_header = loft_st_i32(cx, d0, 1, 0);
-        memcpy(d0->buf + 8, cx->stores[r.store_nr].buf + 8, (size_t) header * 8);
-        loft_st_set_i32(cx, d0, 1, 0, dst_header);
-        loft_ref src = { r.store_nr, 1, 8, 0 };
+        dst = loft_image_rebuild(cx, T, r.store_nr, tp, (uint32_t) header);
+        if (dst == 0xFFFF) return 0;
         to.store_nr = dst;
-        to.rec = 1;
-        to.pos = 8;
-        loft_copy_claims(cx, T, tp, src, to);
     }
     loft_store_t *d = &cx->stores[dst];
     LOFT_SET_KNOWN(*d, tp);
+    uint32_t laid = 0;
     if (loft_type_has_tree(cx, T, ntypes, tp, 0)) {
         uint32_t budget = 200000;
-        (void) loft_relayout_walk(cx, T, ntypes, tp, to, &budget);
+        laid = loft_relayout_walk(cx, T, ntypes, tp, to, &budget);
     }
     d = &cx->stores[dst];
     uint32_t live_end = loft_image_live_end(cx, d);
@@ -798,8 +804,14 @@ static int loft_image_write(loft_cx *cx, const loft_tdesc *T, uint32_t ntypes, l
                 if (!ok) (void) remove(stmp);
             }
         }
-        if (!ok) (void) remove(ptmp);
-        else ok = loft_rename(cx, ptmp, p) == 0 && loft_rename(cx, stmp, side) == 0;
+        int told = getenv("LOFT_LOADER_STATS") != 0;
+        if (!ok) {
+            (void) remove(ptmp);
+            if (told) fprintf(stderr, "store_persist_copy: not written \xe2\x80\x94 %s\n", p);
+        } else ok = loft_rename(cx, ptmp, p) == 0 && loft_rename(cx, stmp, side) == 0;
+        if (ok && told)
+            fprintf(stderr, "store_persist_copy: wrote %llu bytes, laid out %u tree(s) for paging\n",
+                    (unsigned long long) target * 8, (unsigned) laid);
         /* `@FR-S-Guard`: a guard is written by whoever wants one, not by a save: the one an
          * earlier writer left names another image now, and goes. */
         if (ok) {

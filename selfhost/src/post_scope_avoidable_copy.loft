@@ -8,19 +8,26 @@
 
 use ir;
 use el;
+use el_own_files;
 use el_ir;
 use el_ex_base;
 use scope_fn;
 use opt_length;
+use opt_lease;
+use cgen_deferred;
+use scope_const_fn;
 use diagnostics;
 
 const COPY_MOVED = 32768;
 
-struct CopyCand {
-  site_id: integer,
+pub struct CopyCand {
+  // The number of the innermost statement the copy stands in (`cgen_deferred::numbered`).
+  stmt: integer,
   src: integer,
   projection: boolean,
   into_structure: boolean,
+  // The copy is made in a loop and its source outside it: one copy for every pass.
+  outside_loop: boolean,
   end_pos: integer,
   file: text,
   line: integer,
@@ -29,8 +36,11 @@ struct CopyCand {
 
 struct SurvivalWalk {
   pos: integer,
-  site_seq: integer,
+  stmt: integer,
   in_yield: boolean,
+  // Where each loop around the current node starts, and the first place each variable is set.
+  loops: vector<integer>,
+  first_def: vector<integer>,
   cur_file: text,
   cur_line: integer,
   cur_col: integer,
@@ -82,10 +92,20 @@ fn ensure_var(w: &SurvivalWalk, v: integer) {
   #decreases v + 1 - len(w.last_use_pos)
   while len(w.last_use_pos) <= v {
     w.def_count += [0];
+    w.first_def += [-1];
     w.database_vars += [false];
     w.last_use_pos += [-1];
     w.mut_max_pos += [-1];
   }
+}
+
+// Is `src` set before the innermost loop at this node?  (A parameter is set nowhere.)
+fn outside_loop(w: SurvivalWalk, src: integer) -> boolean {
+  if src < 0 || len(w.loops) == 0 {
+    return false;
+  }
+  at = w.first_def[src] ?? -1;
+  at < 0 || at < w.loops[len(w.loops) - 1]!
 }
 
 fn walk_survival(b: ir::Bundle, w: &SurvivalWalk, node: ir::Node) {
@@ -94,12 +114,18 @@ fn walk_survival(b: ir::Bundle, w: &SurvivalWalk, node: ir::Node) {
       pf = w.cur_file;
       pl = w.cur_line;
       pc = w.cur_col;
+      ps = w.stmt;
+      if opt_lease::dc_id(node) > 0 { w.stmt = opt_lease::dc_id(node); }
       if pos.file != "" { w.cur_file = pos.file; }
       if pos.line > 0 { w.cur_line = pos.line; w.cur_col = pos.pos; }
       walk_survival(b, w, inner);
-      w.cur_file = pf;
-      w.cur_line = pl;
-      w.cur_col = pc;
+      // (A statement's number is no place: the line marker it holds is that of the statements after it.)
+      if pos.line > 0 {
+        w.cur_file = pf;
+        w.cur_line = pl;
+        w.cur_col = pc;
+      }
+      w.stmt = ps;
       return;
     }
     NdLine { n } => {
@@ -113,8 +139,6 @@ fn walk_survival(b: ir::Bundle, w: &SurvivalWalk, node: ir::Node) {
   }
   pos = w.pos;
   w.pos += 1;
-  w.site_seq += 1;
-  my_site = w.site_seq;
   n = scope_fn::unspan(node);
   match n {
     NdVar { n: v } => {
@@ -132,6 +156,14 @@ fn walk_survival(b: ir::Bundle, w: &SurvivalWalk, node: ir::Node) {
       return;
     }
     NdDrop => { return; }
+    NdLoop { block } => {
+      w.loops += [pos];
+      for o in block[0]!.operators {
+        walk_survival(b, w, o);
+      }
+      w.loops.remove(len(w.loops) - 1);
+      return;
+    }
     NdSet { var: v, inner: rhs } => {
       ensure_var(w, v);
       r = scope_fn::unspan(rhs);
@@ -141,6 +173,7 @@ fn walk_survival(b: ir::Bundle, w: &SurvivalWalk, node: ir::Node) {
         _ => false
       };
       w.def_count[v] = w.def_count[v]! + 1;
+      if w.first_def[v]! < 0 { w.first_def[v] = pos; }
       if w.def_count[v]! > 1 && !is_null {
         w.mut_max_pos[v] = pos;
       }
@@ -174,7 +207,7 @@ fn walk_survival(b: ir::Bundle, w: &SurvivalWalk, node: ir::Node) {
           if is_field && len(args) > 1 {
             src = base_var(args[1]!, w.op_get_field);
             proj = !(scope_fn::unspan(args[1]!) is NdVar);
-            w.cands += [CopyCand { site_id: my_site, src: src, projection: proj, into_structure: true, end_pos: w.pos, file: w.cur_file, line: w.cur_line, col: w.cur_col }];
+            w.cands += [CopyCand { stmt: w.stmt, src: src, projection: proj, into_structure: true, outside_loop: outside_loop(w, src), end_pos: w.pos, file: w.cur_file, line: w.cur_line, col: w.cur_col }];
           }
         }
         return;
@@ -193,7 +226,7 @@ fn walk_survival(b: ir::Bundle, w: &SurvivalWalk, node: ir::Node) {
           walk_survival(b, w, a);
         }
         if !(dest >= 0 && dest == src) && !w.in_yield && !moved {
-          w.cands += [CopyCand { site_id: my_site, src: src, projection: proj, into_structure: into_struct, end_pos: w.pos, file: w.cur_file, line: w.cur_line, col: w.cur_col }];
+          w.cands += [CopyCand { stmt: w.stmt, src: src, projection: proj, into_structure: into_struct, outside_loop: outside_loop(w, src), end_pos: w.pos, file: w.cur_file, line: w.cur_line, col: w.cur_col }];
         }
         return;
       }
@@ -202,6 +235,13 @@ fn walk_survival(b: ir::Bundle, w: &SurvivalWalk, node: ir::Node) {
         if dv >= 0 {
           ensure_var(w, dv);
           w.database_vars[dv] = true;
+        }
+      }
+      if len(args) > 0 && scope_const_fn::is_first_arg_write_name(b.data.definitions[d]!.name) {
+        wv = base_var(args[0]!, w.op_get_field);
+        if wv >= 0 {
+          ensure_var(w, wv);
+          w.mut_max_pos[wv] = pos;
         }
       }
       if !b.data.definitions[d]!.name.starts_with("Op") {
@@ -305,6 +345,25 @@ fn count_var_reads(node: ir::Node, target: integer) -> integer {
   }
 }
 
+// The reads of `target` in `node`, its releases left out: those the compiler wrote.
+fn count_uses(w: SurvivalWalk, node: ir::Node, target: integer) -> integer {
+  n = scope_fn::unspan(node);
+  match n {
+    NdVar { n: v } => if v == target { 1 } else { 0 },
+    NdDrop => 0,
+    NdCall { def_nr } => if scope_fn::has(w.frees, def_nr) || scope_fn::has(w.drops, def_nr) { 0 } else { sum_uses(w, n, target) },
+    _ => sum_uses(w, n, target)
+  }
+}
+
+fn sum_uses(w: SurvivalWalk, n: ir::Node, target: integer) -> integer {
+  sum = 0;
+  for c in scope_fn::children(n) {
+    sum += count_uses(w, c, target);
+  }
+  sum
+}
+
 fn first_read_line(node: ir::Node, target: integer, cur_line: integer) -> integer {
   match node {
     NdSpan { pos, inner } => first_read_line(inner, target, if pos.line > 0 { pos.line } else { cur_line }),
@@ -343,60 +402,48 @@ fn first_read_line(node: ir::Node, target: integer, cur_line: integer) -> intege
   }
 }
 
-fn holds_copy_at(b: ir::Bundle, w: SurvivalWalk, node: ir::Node, end_pos: integer, src: integer) -> boolean {
-  // Check by walking with a temp counter? Simpler: match the exact OpAppendVector / OpCopyRecord of `src`!
-  n = scope_fn::unspan(node);
-  match n {
-    NdCall { def_nr: d, args } => {
-      if d == w.op_append && len(args) > 1 && !(scope_fn::unspan(args[0]!) is NdVar) && base_var(args[1]!, w.op_get_field) == src {
-        return true;
+fn holds_statement(node: ir::Node, stmt: integer) -> boolean {
+  match node {
+    NdSpan { inner } => opt_lease::dc_id(node) == stmt || holds_statement(inner, stmt),
+    _ => {
+      for c in scope_fn::children(node) {
+        if holds_statement(c, stmt) { return true; }
       }
-      if d == w.op_copy_record && len(args) > 1 && base_var(args[0]!, w.op_get_field) == src {
-        return true;
-      }
-    }
-    _ => {}
-  }
-  for c in scope_fn::children(n) {
-    if holds_copy_at(b, w, c, end_pos, src) {
-      return true;
+      false
     }
   }
-  false
 }
 
 struct StmtSpan {
   ops: vector<ir::Node>,
   copy_i: integer,
   use_j: integer,
-  in_loop: boolean,
   found: boolean
 }
 
-fn find_copy_stmts(b: ir::Bundle, w: SurvivalWalk, node: ir::Node, end_pos: integer, src: integer, in_loop: boolean, out: &StmtSpan) {
+// The statement that holds the copy made in statement `stmt`, and the next one of its list that reads `src`.
+fn find_copy_stmts(w: SurvivalWalk, node: ir::Node, stmt: integer, src: integer, out: &StmtSpan) {
   n = scope_fn::unspan(node);
   ops: vector<ir::Node> = [];
-  here_loop = in_loop;
   match n {
     NdBlock { block } => if !is_expr_lowering_block(block[0]!.name) { ops = block[0]!.operators; },
-    NdLoop { block } => if !is_expr_lowering_block(block[0]!.name) { ops = block[0]!.operators; here_loop = true; },
+    NdLoop { block } => if !is_expr_lowering_block(block[0]!.name) { ops = block[0]!.operators; },
     _ => {}
   }
   if len(ops) > 0 {
     ci = -1;
     for op in ops {
-      if holds_copy_at(b, w, op, end_pos, src) {
+      if holds_statement(op, stmt) {
         ci = op#index;
         break;
       }
     }
     if ci >= 0 {
       for k in ci + 1..len(ops) {
-        if count_var_reads(ops[k]!, src) > 0 {
+        if count_uses(w, ops[k]!, src) > 0 {
           out.ops = ops;
           out.copy_i = ci;
           out.use_j = k;
-          out.in_loop = here_loop;
           out.found = true;
           break;
         }
@@ -404,7 +451,7 @@ fn find_copy_stmts(b: ir::Bundle, w: SurvivalWalk, node: ir::Node, end_pos: inte
     }
   }
   for c in scope_fn::children(n) {
-    find_copy_stmts(b, w, c, end_pos, src, here_loop, out);
+    find_copy_stmts(w, c, stmt, src, out);
   }
 }
 
@@ -516,86 +563,135 @@ fn written_closure(b: ir::Bundle, def: ir::Definition, ops: vector<ir::Node>) ->
   out
 }
 
-fn sets_var_before_read(node: ir::Node, target: integer) -> integer {
-  // 1 = sets target before reading it, -1 = reads target first, 0 = neither
-  n = scope_fn::unspan(node);
-  match n {
-    NdSet { var: v, inner } => {
-      r = sets_var_before_read(inner, target);
-      if r != 0 { return r; }
-      if v == target { return 1; }
-      0
-    }
-    NdVar { n: v } => if v == target { -1 } else { 0 },
-    NdBlock { block } => {
-      for op in block[0]!.operators {
-        r = sets_var_before_read(op, target);
-        if r != 0 { return r; }
-      }
-      0
-    }
-    _ => {
-      for c in scope_fn::children(n) {
-        r = sets_var_before_read(c, target);
-        if r < 0 { return -1; }
-      }
-      0
-    }
-  }
-}
-
-fn loop_redefines_before_read(node: ir::Node, target: integer) -> boolean {
-  n = scope_fn::unspan(node);
-  match n {
-    NdLoop { block } => {
-      for op in block[0]!.operators {
-        r = sets_var_before_read(op, target);
-        if r == 1 { return true; }
-        if r == -1 { break; }
-      }
-    }
-    _ => {}
-  }
-  for c in scope_fn::children(n) {
-    if loop_redefines_before_read(c, target) {
-      return true;
-    }
-  }
-  false
-}
-
-pub fn advise_avoidable_copies(e: el::El, b: ir::Bundle, std_end: integer) {
-  op_append = scope_fn::def_nr(b, "OpAppendVector");
-  op_copy_record = scope_fn::def_nr(b, "OpCopyRecord");
-  op_database = scope_fn::def_nr(b, "OpDatabase");
-  op_get_field = scope_fn::def_nr(b, "OpGetField");
-  null_ops = [scope_fn::def_nr(b, "OpNullRefSentinel"), scope_fn::def_nr(b, "OpConvRefFromNull")];
-  frees = nrs(b, ["OpFreeRef", "OpFreeRefTag", "OpFreeRecordIn", "OpFreeRefIfDistinct", "OpFreeText"]);
-  projections = nrs(b, ["OpGetVector", "OpGetVectorNullable", "OpGetField", "OpVectorRef", "OpVectorRefNullable", "OpGetRecord", "OpGetDbRef"]);
+// What the walk asks of the program: its operators and its drop routines, by number.
+fn fresh_walk(b: ir::Bundle) -> SurvivalWalk {
   drops: vector<integer> = [];
   for dd in b.data.definitions {
     if dd.def_type == el::DT_FUNCTION && (dd.name.ends_with("_#drop") || dd.name.ends_with("_OpDropAll") || dd.name.ends_with("_OpDropAllExcept")) {
       drops += [dd#index];
     }
   }
+  SurvivalWalk {
+    pos: 0, stmt: 0, in_yield: false, loops: [], first_def: [],
+    cur_file: "", cur_line: 0, cur_col: 0,
+    op_append: scope_fn::def_nr(b, "OpAppendVector"), op_copy_record: scope_fn::def_nr(b, "OpCopyRecord"),
+    op_database: scope_fn::def_nr(b, "OpDatabase"), op_get_field: scope_fn::def_nr(b, "OpGetField"),
+    null_ops: [scope_fn::def_nr(b, "OpNullRefSentinel"), scope_fn::def_nr(b, "OpConvRefFromNull")],
+    frees: nrs(b, ["OpFreeRef", "OpFreeRefTag", "OpFreeRecordIn", "OpFreeRefIfDistinct", "OpFreeText"]),
+    drops: drops,
+    projections: nrs(b, ["OpGetVector", "OpGetVectorNullable", "OpGetField", "OpVectorRef", "OpVectorRefNullable", "OpGetRecord", "OpGetDbRef"]),
+    def_count: [], database_vars: [], last_use_pos: [], mut_max_pos: [], cands: []
+  }
+}
 
+// Walks the body `body` of `def`, its file `file`, with nothing kept of the walk before.
+fn walk_body(b: ir::Bundle, w: &SurvivalWalk, def: ir::Definition, body: ir::Node, file: text) {
+  w.pos = 0;
+  w.stmt = 0;
+  w.in_yield = false;
+  w.loops = [];
+  w.first_def = [];
+  w.cur_file = file;
+  w.cur_line = def.position.line;
+  w.cur_col = 0;
+  w.def_count = [];
+  w.database_vars = [];
+  w.last_use_pos = [];
+  w.mut_max_pos = [];
+  w.cands = [];
+  ensure_var(w, scope_fn::count(def.variables));
+  walk_survival(b, w, body);
+}
+
+struct CopyRow { place: text, fun: text, ty: text, avoidable: boolean, reason: text }
+
+// `--report-copies`: every copy of a value that lives on, written to the error output.  Avoidable
+// where nothing writes the source after it, forced where the program asks for two; a move, a
+// literal and a value of the compiler's own are not told.
+pub fn report_copies(e: el::El, b: ir::Bundle, std_end: integer) {
+  if (env_variable("LOFT_REPORT_COPIES") ?? "0") == "0" || env_variable("LOFT_REPORT_COPIES") == "" {
+    return;
+  }
+  rows: vector<CopyRow> = [];
+  w = fresh_walk(b);
   for d_nr in std_end..len(b.data.definitions) {
     def = b.data.definitions[d_nr]!;
     body = def.code[0] ?? ir::NdNull;
-    if def.def_type != el::DT_FUNCTION || def.source != el::MAIN_SOURCE || (el_ir::unspan(body) is NdNull) {
+    if def.def_type != el::DT_FUNCTION || (el_ir::unspan(body) is NdNull) {
+      continue;
+    }
+    walk_body(b, w, def, body, def.position.file);
+    for c in w.cands {
+      row = copy_row(e, b, w, def, c);
+      if row != null {
+        rows += [row!];
+      }
+    }
+  }
+  eprintln("loft copy report — unbound structure copies (a copy the alias-default did not make silently)");
+  if len(rows) == 0 {
+    eprintln("  none — every structure copy is a move, a literal, or already borrowed.");
+    return;
+  }
+  avoidable = 0;
+  for r in rows {
+    if r.avoidable { avoidable += 1; }
+    eprintln("  {r.place}  fn {r.fun}  copies {r.ty}  [{if r.avoidable { "avoidable" } else { "forced " }}]  {r.reason}");
+  }
+  eprintln("  ── {len(rows)} unbound {if len(rows) == 1 { "copy" } else { "copies" }}: {avoidable} avoidable, {len(rows) - avoidable} forced (moves & literals are silent)");
+  if avoidable > 0 {
+    eprintln("  Avoidable — a `&` borrow or a small restructure would remove these:");
+    for r in rows {
+      if r.avoidable { eprintln("    {r.place}  {r.ty}"); }
+    }
+  }
+}
+
+// The row of copy `c`; null where there is nothing to tell.
+fn copy_row(e: el::El, b: ir::Bundle, w: SurvivalWalk, def: ir::Definition, c: CopyCand) -> CopyRow? {
+  f = def.variables;
+  if c.src < 0 {
+    return null;
+  }
+  ty = el_ex_base::display_type_name(e, scope_fn::tp(f, c.src));
+  // A place without a column is the line marker's: its file is the function's own.
+  place = if c.col == 0 { "line {c.line}" } else { "{c.file}:{c.line}:{c.col}" };
+  if c.projection {
+    return CopyRow { place: place, fun: def.name, ty: "a field of {ty}", avoidable: false, reason: "a field of a record is copied — the record keeps its own, so no move can take it" };
+  }
+  if scope_fn::is_argument(f, c.src) {
+    return CopyRow { place: place, fun: def.name, ty: ty, avoidable: false, reason: "a parameter is copied — its store is the caller's, so no move can take it" };
+  }
+  lives_on = (w.last_use_pos[c.src] ?? -1) > c.end_pos;
+  if copy_allocates_nothing(b, scope_fn::tp(f, c.src), c.into_structure) || !(lives_on || c.outside_loop) || scope_fn::is_compiler_generated(f, c.src) {
+    return null;
+  }
+  if (w.mut_max_pos[c.src] ?? -1) > c.end_pos {
+    return CopyRow { place: place, fun: def.name, ty: ty, avoidable: false, reason: "unbound: source survives AND is written after — an independent copy is required" };
+  }
+  CopyRow { place: place, fun: def.name, ty: ty, avoidable: true, reason: if lives_on {
+    "unbound: source survives read-only — a borrow/move would avoid this copy"
+  } else {
+    "in-loop copy of a value defined outside the loop — duplicated every iteration; a borrow would avoid it"
+  } }
+}
+
+pub fn advise_avoidable_copies(e: el::El, b: ir::Bundle, std_end: integer) {
+  w = fresh_walk(b);
+  own = el_own_files::sources(e);
+  for d_nr in std_end..len(b.data.definitions) {
+    def = b.data.definitions[d_nr]!;
+    body = def.code[0] ?? ir::NdNull;
+    if def.def_type != el::DT_FUNCTION || !own.contains(def.source) || (el_ir::unspan(body) is NdNull) {
       continue;
     }
     def_file = if def.position.file == "" { e.file } else { def.position.file };
-    w = SurvivalWalk {
-      pos: 0, site_seq: 0, in_yield: false,
-      cur_file: def_file, cur_line: def.position.line, cur_col: 0,
-      op_append: op_append, op_copy_record: op_copy_record, op_database: op_database, op_get_field: op_get_field,
-      null_ops: null_ops, frees: frees, drops: drops, projections: projections,
-      def_count: [], database_vars: [], last_use_pos: [], mut_max_pos: [], cands: []
-    };
-    ensure_var(w, scope_fn::count(def.variables));
-    walk_survival(b, w, body);
+    body = cgen_deferred::numbered(body);
+    walk_body(b, w, def, body, def_file);
 
+    if len(w.cands) == 0 {
+      continue;
+    }
     f = def.variables;
     seen_sites: vector<text> = [];
     for cand in w.cands {
@@ -612,36 +708,17 @@ pub fn advise_avoidable_copies(e: el::El, b: ir::Bundle, std_end: integer) {
       if (w.mut_max_pos[src] ?? -1) > cand.end_pos {
         continue;
       }
-      sp = StmtSpan { ops: [], copy_i: -1, use_j: -1, in_loop: false, found: false };
-      find_copy_stmts(b, w, body, cand.end_pos, src, false, sp);
+      sp = StmtSpan { ops: [], copy_i: -1, use_j: -1, found: false };
+      find_copy_stmts(w, body, cand.stmt, src, sp);
       if !sp.found {
         continue;
       }
-      if count_var_reads(sp.ops[sp.copy_i]!, src) != 1 {
+      if count_uses(w, sp.ops[sp.copy_i]!, src) != 1 {
         continue;
       }
-      // `use_j` must be the last read of `src` in this statement list and in the body after it.
-      later_in_list = false;
-      for k in sp.use_j + 1..len(sp.ops) {
-        if count_var_reads(sp.ops[k]!, src) > 0 {
-          later_in_list = true;
-          break;
-        }
-      }
-      if later_in_list {
-        continue;
-      }
-      // Total reads of `src` in `body` minus reads up through `use_j` in `sp.ops` (or inside a
-      // loop that redefines `src` at the top of each turn).
-      reads_in_span = 0;
-      for k in 0..sp.use_j + 1 {
-        reads_in_span += count_var_reads(sp.ops[k]!, src);
-      }
-      total_reads = count_var_reads(body, src);
-      if total_reads > reads_in_span {
-        continue;
-      }
-      if sp.in_loop && !loop_redefines_before_read(body, src) {
+      // The statement at `use_j` must be the source's last use, on every path (loft#2342): a read in
+      // an arm beside it, or one after the source is set again, is no later use.
+      if opt_lease::read_after_in(b, f, body, opt_lease::dc_id(sp.ops[sp.use_j]!), src, false) != 0 {
         continue;
       }
 

@@ -316,7 +316,7 @@ pub fn typedefs(x: Cx, names: text) -> text {
     out += "static loft_tup{to_id} loft_tup{from_id}_as{to_id}(loft_cx *cx, loft_tup{from_id} t) {{\n    (void) cx;\n    return (loft_tup{to_id}) {{ {mems.join(", ")} }};\n}}\n";
   }
   // …the render functions (`show_code`), then the Unicode tables (`unicode_code`).
-  out + cgen_show::show_code(x) + deliver_code(x) + cgen_eq::eq_code(x) + cgen_ser::ser_code(x) + cgen_unicode::unicode_code(x) + const_code(x)
+  out + cgen_show::show_code(x) + cgen_store::swap_show_code(x) + deliver_code(x) + cgen_eq::eq_code(x) + cgen_ser::ser_code(x) + cgen_unicode::unicode_code(x) + const_code(x)
 }
 
 // ── `deliver(tag, value)`: one `loft_dlv{tp}` walker per type the value reaches;

@@ -705,6 +705,58 @@ fn sites_in(b: ir::Bundle, n: ir::Node, key: Key, r: Rules) -> Sites {
   out
 }
 
+// Does `d` answer a store a native made, its own body's tail being that native's call or a call of another such function?
+// The buffer it is handed is then never its answer.  (Past a chain of eight, where a recursion ends, it does not.)
+fn answers_a_natives_store(b: ir::Bundle, d: integer, depth: integer) -> boolean {
+  if depth >= 8 || !has_body(b.data.definitions[d]!) { return false; }
+  tail_is_a_natives(b, b.data.definitions[d]!.code[0]!, b.data.definitions[d]!.variables, depth)
+}
+
+fn tail_is_a_natives(b: ir::Bundle, n: ir::Node, vars: ir::Function, depth: integer) -> boolean {
+  match n {
+    NdSpan { inner } => tail_is_a_natives(b, inner, vars, depth),
+    NdReturn { inner } => tail_is_a_natives(b, inner, vars, depth),
+    NdBlock { block } => len(block[0].operators) > 0 && tail_is_a_natives(b, block[0].operators[len(block[0].operators) - 1]!, vars, depth),
+    NdInsert { items } => len(items) > 0 && tail_is_a_natives(b, items[len(items) - 1]!, vars, depth),
+    NdCall { def_nr, args } => {
+      handed = false;
+      for a in args {
+        if match scope_fn::unspan(a) { NdVar { n: x } => scope_fn::fn_label(vars, x).starts_with("__ref_"), _ => false } { handed = true; }
+      }
+      !handed || answers_a_natives_store(b, def_nr, depth + 1)
+    },
+    _ => false
+  }
+}
+
+// Is a call of `key` itself the value `n` ends in, on one of its paths?
+fn ends_in_site(b: ir::Bundle, n: ir::Node, key: Key, r: Rules) -> boolean {
+  match n {
+    NdSpan { inner } => ends_in_site(b, inner, key, r),
+    NdReturn { inner } => ends_in_site(b, inner, key, r),
+    NdIf { t, f } => ends_in_site(b, t, key, r) || ends_in_site(b, f, key, r),
+    NdBlock { block } => len(block[0].operators) > 0 && ends_in_site(b, block[0].operators[len(block[0].operators) - 1]!, key, r),
+    NdInsert { items } => len(items) > 0 && ends_in_site(b, items[len(items) - 1]!, key, r),
+    NdCall => {
+      st = site_of(b, n, r);
+      st != null && st!.kind == SITE_BARE && same_key(st!.key, key)
+    },
+    _ => false
+  }
+}
+
+// Is a call of `key` the value `n` assigns or returns?  Its taker then releases the store it is given, which for a
+// shared call would be the buffer, released by its own name as well (loft#3539).
+fn hands_over(b: ir::Bundle, n: ir::Node, key: Key, r: Rules) -> boolean {
+  if match n { NdSet { inner } => ends_in_site(b, inner, key, r), NdReturn { inner } => ends_in_site(b, inner, key, r), _ => false } {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if hands_over(b, c, key, r) { return true; }
+  }
+  false
+}
+
 // An `if` arm that ends in a `return`.
 fn leaves(arm: ir::Node) -> boolean {
   match scope_fn::unspan(arm) {
@@ -1592,6 +1644,11 @@ fn reuse_in_block(b: ir::Bundle, ops: vector<ir::Node>, f: integer, r: Rules, va
       }
       if disturbs(b, ops[i]!, key, r, fresh, ap, true, false) {
         continue;
+      }
+      if answers_a_natives_store(b, key.inner, 0) {
+        handed = hands_over(b, ops[i]!, key, r);
+        for at in later { if hands_over(b, ops[at]!, key, r) { handed = true; } }
+        if handed { continue; }
       }
       need: vector<integer> = [];
       collect_needed_variants(b, ops[i]!, key, r, variants, need);

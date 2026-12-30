@@ -1,0 +1,198 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I11 — the collections filed by a key answer as a plain list does: one seeded run of puts, removals, lookups
+// and walks goes through the collection and through a list that is searched from its start, and every answer is
+// the same.  The runs are long enough to grow, split, merge and empty what lies under each collection.
+//
+// CHANNEL: the first operation whose answers differ, by its number.
+// WITNESS: a lookup that misses a filed record, a walk out of order or with a record twice, a wrong length.
+// HOLDS: every operation of every run; each run puts, replaces, removes and misses more than a hundred times.
+
+struct Num { k: integer, v: integer }
+struct Word { w: text, v: integer }
+struct Pair { a: integer, b: integer, v: integer }
+struct Pin { x: integer, y: integer, id: integer }
+
+struct Dice { seed: integer }
+
+fn roll(self: Dice, sides: integer) -> integer {
+  self.seed = (self.seed * 1103515245 + 12345) & 2147483647;
+  (self.seed / 1024) % sides
+}
+
+// A word of a few that begin alike: the nodes of a tree of words keep what words share.
+fn word(self: Dice) -> text {
+  heads = ["", "a", "an", "ant", "anti", "b", "ba", "zebra crossing "];
+  "{heads[self.roll(8)]!}{self.roll(40)}"
+}
+
+// How often each thing happened, so a run that never replaced anything is no run.
+struct Seen { put: integer, replaced: integer, removed: integer, missed: integer }
+
+fn enough(self: Seen, what: text) {
+  assert(self.put > 100 && self.replaced > 100 && self.removed > 100 && self.missed > 100, "{what}: {self}");
+}
+
+fn at_num(m: const vector<Num>, k: integer) -> integer { for e in m { if e.k == k { return e#index; } } -1 }
+
+fn at_word(m: const vector<Word>, w: text) -> integer { for e in m { if e.w == w { return e#index; } } -1 }
+
+fn at_pair(m: const vector<Pair>, a: integer, b: integer) -> integer {
+  for e in m { if e.a == a && e.b == b { return e#index; } }
+  -1
+}
+
+fn test_a_table_of_numbers() {
+  d = Dice { seed: 7 };
+  s = Seen { put: 0, replaced: 0, removed: 0, missed: 0 };
+  h: hash<Num[k]> = [];
+  i: index<Num[k]> = [];
+  o: sorted<Num[k]> = [];
+  m: vector<Num> = [];
+  for n in 0..4000 {
+    k = d.roll(700) - 350;
+    at = at_num(m, k);
+    // (Each stretch of the run grows what it holds, or shrinks it.)
+    if d.roll(10) < (if n / 500 % 2 == 0 { 7 } else { 3 }) {
+      if at >= 0 { m[at].v = n; s.replaced += 1; } else { m += [Num { k: k, v: n }]; s.put += 1; }
+      h[k] = Num { k: k, v: n };
+      i[k] = Num { k: k, v: n };
+      o[k] = Num { k: k, v: n };
+    } else {
+      if at >= 0 { m.remove(at); s.removed += 1; } else { s.missed += 1; }
+      h[k] = null;
+      i[k] = null;
+      o[k] = null;
+    }
+    q = d.roll(700) - 350;
+    found = at_num(m, q);
+    want = if found < 0 { -1 } else { m[found]!.v };
+    for got in [h[q]?.v ?? -1, i[q]?.v ?? -1, o[q]?.v ?? -1] { assert_eq(if found < 0 { -1 } else { got }, want, "{n}: {q}"); }
+    assert((h[q] == null) == (found < 0) && (i[q] == null) == (found < 0) && (o[q] == null) == (found < 0), "{n}: is {q} there");
+    assert(len(h) == len(m) && len(i) == len(m) && len(o) == len(m), "{n}: {len(h)} {len(i)} {len(o)}, not {len(m)}");
+    if n % 50 == 0 {
+      keys = [for e in m { e.k }];
+      keys.sort();
+      assert_eq("{[for e in i { e.k }]}", "{keys}", "{n}: the index in order");
+      assert_eq("{[for e in o { e.k }]}", "{keys}", "{n}: the sorted list in order");
+      assert_eq("{[for e in rev(i) { e.k }]}", "{[for x in rev(keys) { x }]}", "{n}: the index from its end");
+      lo = q;
+      hi = q + d.roll(200);
+      part = "{[for x in keys if x >= lo && x < hi { x }]}";
+      assert_eq("{[for e in i[lo..hi] { e.k }]}", part, "{n}: {lo}..{hi} of the index");
+      assert_eq("{[for e in o[lo..hi] { e.k }]}", part, "{n}: {lo}..{hi} of the sorted list");
+      mine = [for e in h { e.k }];
+      mine.sort();
+      assert_eq("{mine}", "{keys}", "{n}: each of the table once");
+    }
+  }
+  s.enough("numbers");
+}
+
+fn test_a_table_of_words() {
+  d = Dice { seed: 11 };
+  s = Seen { put: 0, replaced: 0, removed: 0, missed: 0 };
+  h: hash<Word[w]> = [];
+  i: index<Word[w]> = [];
+  t: trie<Word[w]> = [];
+  m: vector<Word> = [];
+  for n in 0..4000 {
+    w = d.word();
+    at = at_word(m, w);
+    if d.roll(10) < (if n / 500 % 2 == 0 { 7 } else { 3 }) {
+      if at >= 0 { m[at].v = n; s.replaced += 1; } else { m += [Word { w: w, v: n }]; s.put += 1; }
+      h[w] = Word { w: w, v: n };
+      i[w] = Word { w: w, v: n };
+      t[w] = Word { w: w, v: n };
+    } else {
+      if at >= 0 { m.remove(at); s.removed += 1; } else { s.missed += 1; }
+      h[w] = null;
+      i[w] = null;
+      t[w] = null;
+    }
+    q = d.word();
+    found = at_word(m, q);
+    want = if found < 0 { -1 } else { m[found]!.v };
+    if found >= 0 { for got in [h[q]!.v, i[q]!.v, t[q]!.v] { assert_eq(got, want, "{n}: {q}"); } }
+    assert((h[q] == null) == (found < 0) && (i[q] == null) == (found < 0) && (t[q] == null) == (found < 0), "{n}: is {q} there");
+    assert(len(h) == len(m) && len(i) == len(m) && len(t) == len(m), "{n}: {len(h)} {len(i)} {len(t)}, not {len(m)}");
+    if n % 50 == 0 {
+      keys = [for e in m { e.w }];
+      keys.sort();
+      assert_eq("{[for e in i { e.w }]}", "{keys}", "{n}: the index in order");
+      assert_eq("{[for e in t { e.w }]}", "{keys}", "{n}: the trie in order");
+      for pre in ["a", "an", "ant", "zebra", "nothing"] {
+        assert_eq("{[for e in t[pre..] { e.w }]}", "{[for x in keys if x.starts_with(pre) { x }]}", "{n}: what begins with {pre}");
+      }
+    }
+  }
+  s.enough("words");
+}
+
+// A key of two parts, the first from high to low.
+fn test_an_index_of_two_parts() {
+  d = Dice { seed: 13 };
+  s = Seen { put: 0, replaced: 0, removed: 0, missed: 0 };
+  i: index<Pair[-a, b]> = [];
+  m: vector<Pair> = [];
+  for n in 0..4000 {
+    a = d.roll(20);
+    b = d.roll(30);
+    at = at_pair(m, a, b);
+    if d.roll(10) < (if n / 500 % 2 == 0 { 7 } else { 3 }) {
+      if at >= 0 { m[at].v = n; s.replaced += 1; } else { m += [Pair { a: a, b: b, v: n }]; s.put += 1; }
+      i[a, b] = Pair { a: a, b: b, v: n };
+    } else {
+      if at >= 0 { m.remove(at); s.removed += 1; } else { s.missed += 1; }
+      i[a, b] = null;
+    }
+    qa = d.roll(20);
+    qb = d.roll(30);
+    found = at_pair(m, qa, qb);
+    assert((i[qa, qb] == null) == (found < 0), "{n}: is {qa},{qb} there");
+    if found >= 0 { assert_eq(i[qa, qb]!.v, m[found]!.v, "{n}: {qa},{qb}"); }
+    assert_eq(len(i), len(m), "{n}: the length");
+    if n % 50 == 0 {
+      keys = [for e in m { (19 - e.a) * 100 + e.b }];
+      keys.sort();
+      assert_eq("{[for e in i { (19 - e.a) * 100 + e.b }]}", "{keys}", "{n}: the index in order");
+      assert_eq("{[for e in i[qa] { e.b }]}", "{[for x in keys if x / 100 == 19 - qa { x % 100 }]}", "{n}: all of {qa}");
+    }
+  }
+  s.enough("pairs");
+}
+
+// Points may lie on one place; each is a record of its own.  A box holds its edges, whichever corner is
+// written first (`@FR-Slice-Box`), and a walk with a cap answers as many as there are (`@FR-Slice-Cap`).
+fn test_points_in_a_plane() {
+  d = Dice { seed: 17 };
+  xs: spatial<Pin[x, y]> = [];
+  m: vector<Pin> = [];
+  for n in 0..1500 {
+    p = Pin { x: d.roll(60) - 30, y: d.roll(60) - 30, id: n };
+    m += [p];
+    xs += [p];
+    if d.roll(3) == 0 {
+      gone = m[d.roll(len(m))]!.id;
+      for e in xs { if e.id == gone { e#remove; } }
+      for e in m { if e.id == gone { e#remove; } }
+    }
+    assert_eq(len(xs), len(m), "{n}: the length");
+    if n % 25 == 0 {
+      x = d.roll(60) - 30;
+      y = d.roll(60) - 30;
+      w = d.roll(20);
+      got = [for e in xs[(x, y)..(x + w, y + w)] { e.id }];
+      got.sort();
+      assert_eq("{got}", "{[for e in m if e.x >= x && e.x <= x + w && e.y >= y && e.y <= y + w { e.id }]}", "{n}: the box at {x},{y} of {w}");
+      swapped = [for e in xs[(x + w, y)..(x, y + w)] { e.id }];
+      swapped.sort();
+      assert_eq("{swapped}", "{got}", "{n}: the box from another corner");
+      assert_eq(len([for e in xs[(x, y)..:w] { e.id }]), min(w, len(m)), "{n}: {w} from {x},{y}");
+      all = [for e in xs { e.id }];
+      all.sort();
+      assert_eq("{all}", "{[for e in m { e.id }]}", "{n}: each point once");
+    }
+  }
+}

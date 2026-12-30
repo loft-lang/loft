@@ -1,0 +1,147 @@
+=== the_outline_of_a_file
+--- file p.loft
+struct Pos {
+  x: integer,
+}
+enum Way { East, West }
+fn main() {
+  print("{Pos { x: 1 }.x}\n");
+}
+--- loft 0 symbols p.loft
+    1:13  struct    Pos
+    4:11  enum      Way
+    5:12  fn        main
+--- loft 0 symbols p.loft --json
+[{"name":"Pos","kind":"struct","line":1,"col":13},{"name":"Way","kind":"enum","line":4,"col":11},{"name":"main","kind":"fn","line":5,"col":12}]
+=== an_empty_file_declares_nothing
+--- file p.loft
+
+--- loft 0 symbols p.loft
+--- loft 0 symbols p.loft --json
+[]
+=== a_name_is_found_in_the_standard_library
+--- loft 0 def starts_with
+fn text.starts_with(self: text, value: text) -> boolean
+    Returns true if self begins with value. Use for prefix matching (e.g., protocol detection).
+  → %%default/02_files.loft:%%
+=== an_unknown_name_is_not_found
+--- loft 1 def zzz_not_a_symbol_anywhere
+loft def: 'zzz_not_a_symbol_anywhere' not found
+=== a_plain_comment_documents_what_is_below_it
+--- file p.loft
+// --- Numbers -----------------
+
+// Its double.
+
+pub fn dbl(x: integer) -> integer { x * 2 }
+
+// ── Palette ─────────────
+
+pub fn bare(x: integer) -> integer { x }
+--- loft 0 def dbl p.loft
+fn dbl(x: integer) -> integer
+    Its double.
+  → p.loft:5
+--- loft 0 def bare p.loft
+fn bare(x: integer) -> integer
+  → p.loft:9
+=== a_head_between_a_comment_and_its_function
+--- file p.loft
+/// Adds one to its argument.
+#long "inherited"
+pub fn inc(x: integer) -> integer { x + 1 }
+
+/// Checks inc.
+#test
+fn test_inc() { assert(inc(1) == 2, "inc"); }
+--- loft 0 def inc p.loft
+fn inc(x: integer) -> integer
+    Adds one to its argument.
+  → p.loft:3
+--- loft 0 def test_inc p.loft
+fn test_inc() -> void
+    Checks inc.
+  → p.loft:7
+=== the_comment_of_another_function_is_not_read
+--- file p.loft
+// The first one.
+pub fn first() -> integer;
+#rust "1"
+pub fn after() -> integer { 2 }
+--- loft 0 def after p.loft
+fn after() -> integer
+  → p.loft:4
+=== what_stands_at_a_place
+--- file p.loft
+struct Point { x: integer }
+
+// Its size.
+fn size_of(self: Point) -> integer { self.x }
+fn main() {
+  p = Point { x: 1 };
+  n = p.size_of();
+  print("{n}\n");
+}
+--- loft 0 hover p.loft 6 7 --json
+{"name":"Point","signature":"struct Point { x: integer }","doc":[],"file":"p.loft","line":1,"col":8}
+--- loft 1 hover p.loft 5 1
+loft hover: no symbol at p.loft:5:1
+--- loft 0 hover p.loft 5 1 --json
+null
+--- loft 2 hover p.loft x 1
+loft hover: line and col must be positive integers
+--- loft 2 hover p.loft
+loft hover: usage: loft hover <file.loft> <line> <col> [--json]  (1-based)
+--- loft 0 def size_of p.loft --json
+[{"name":"Point.size_of","signature":"fn Point.size_of(self: Point) -> integer","doc":["Its size."],"file":"p.loft","line":4,"col":4}]
+=== every_place_of_a_name
+--- file src/a.loft
+fn area(w: integer) -> integer { w * w }
+--- file src/deep/b.loft
+// area is named here too
+fn main() { print("{area(3)}\n"); }
+--- file target/c.loft
+fn area() {}
+--- loft 0 refs area src
+src/a.loft:1:4
+src/deep/b.loft:2:21
+--- loft 0 refs area
+src/a.loft:1:4
+src/deep/b.loft:2:21
+--- loft 0 refs area src --json
+[{"file":"src/a.loft","line":1,"col":4},{"file":"src/deep/b.loft","line":2,"col":21}]
+--- loft 1 refs nowhere src
+loft refs: no references to 'nowhere' under src
+--- loft 2 refs
+loft refs: usage: loft refs <name> [root] [--json]
+=== what_a_tag_is
+--- file index/tags.json
+{"@F1":[{"file":"a.md","line":1,"context":"@F1"}],"@GH5":[{"file":"a.md","line":2,"context":" @GH5 the fifth"},{"file":"b.md","line":2,"context":"@GH5"}],"broken":[]}
+--- file index/features.json
+[{"number":1,"title":"Keyed collections","kind":"feature","body":"## What\n\nLook up records\nby key.\n\nMore."}]
+--- file deep/p.loft
+fn main() { }
+--- loft 0 tag @F1
+**@F1** · feature  ·  [issue](https://github.com/loft-lang/features/issues/1)
+
+**Keyed collections**
+
+Look up records by key.
+
+_1 reference indexed_
+--- loft 0 tag @F1 --json
+{"tag":"@F1","kind":"feature","title":"Keyed collections","summary":"Look up records by key.","url":"https://github.com/loft-lang/features/issues/1","references":1}
+--- loft 0 tag @GH5
+**@GH5** · github  ·  [issue](https://github.com/loft-lang/loft/issues/5)
+
+@GH5 the fifth
+
+_2 references indexed_
+--- loft 0 tag @GH5 --json @deep
+{"tag":"@GH5","kind":"github","title":null,"summary":"@GH5 the fifth","url":"https://github.com/loft-lang/loft/issues/5","references":2}
+--- loft 1 tag @ZZ5
+loft tag: '@ZZ5' — unknown or not indexed
+--- loft 0 tag @ZZ5 --json
+null
+--- loft 2 tag
+loft tag: usage: loft tag <@TAG> [--json]   (e.g. loft tag @F7)

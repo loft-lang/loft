@@ -115,6 +115,10 @@ static void *loft_tls_dup(const void *p, size_t n) {
     return q;
 }
 
+/* What the store named and nothing could be made of: a source that could not be read, and a
+ * certificate no key was found in.  Each is skipped, and said once the store is read. */
+static int loft_tls_unread, loft_tls_unusable;
+
 /* One DER certificate as a trust anchor: its subject DN and public key, CA-flagged when its
  * basic constraints say so (BearSSL's own `brssl` reads a store the same way). */
 static void loft_tls_add_der(const unsigned char *der, size_t n) {
@@ -124,6 +128,7 @@ static void loft_tls_add_der(const unsigned char *der, size_t n) {
     br_x509_decoder_push(&dc, der, n);
     const br_x509_pkey *pk = br_x509_decoder_get_pkey(&dc);
     if (!pk || dn.n == 0) {
+        loft_tls_unusable = 1;
         free(dn.p);
         return;
     }
@@ -143,6 +148,7 @@ static void loft_tls_add_der(const unsigned char *der, size_t n) {
         ta.pkey.key.ec.q = (unsigned char *) loft_tls_dup(pk->key.ec.q, pk->key.ec.qlen);
         ta.pkey.key.ec.qlen = pk->key.ec.qlen;
     } else {
+        loft_tls_unusable = 1;
         free(dn.p);
         return;
     }
@@ -215,7 +221,7 @@ static void loft_tls_add_entry(const char *dir, const char *name) {
     if (name[0] == '.') return;
     char path[4096];
     snprintf(path, sizeof path, "%s/%s", dir, name);
-    if (loft_tls_is_file(path)) loft_tls_add_file(path);
+    if (loft_tls_is_file(path) && !loft_tls_add_file(path)) loft_tls_unread = 1;
 }
 
 static void loft_tls_add_dir(const char *dir) {
@@ -224,12 +230,18 @@ static void loft_tls_add_dir(const char *dir) {
     snprintf(pattern, sizeof pattern, "%s/*", dir);
     struct _finddata_t fd;
     intptr_t h = _findfirst(pattern, &fd);
-    if (h == -1) return;
+    if (h == -1) {
+        loft_tls_unread = 1;
+        return;
+    }
     do loft_tls_add_entry(dir, fd.name); while (_findnext(h, &fd) == 0);
     _findclose(h);
 #else
     DIR *d = opendir(dir);
-    if (!d) return;
+    if (!d) {
+        loft_tls_unread = 1;
+        return;
+    }
     struct dirent *e;
     while ((e = readdir(d)) != 0) loft_tls_add_entry(dir, e->d_name);
     closedir(d);
@@ -251,12 +263,12 @@ static int loft_tls_add_system_store(void) {
 
 /* `rustls-native-certs` reads the store the same way: the environment's when it names one
  * (and then only that), else the system bundle. */
-static void loft_tls_load(void) {
+static void loft_tls_read_store(void) {
     const char *file = getenv("SSL_CERT_FILE"), *dir = getenv("SSL_CERT_DIR");
     if ((file && *file) || (dir && *dir)) {
         snprintf(loft_tls_where, sizeof loft_tls_where, "SSL_CERT_FILE=%s, SSL_CERT_DIR=%s", file ? file : "",
                  dir ? dir : "");
-        if (file && *file) loft_tls_add_file(file);
+        if (file && *file && !loft_tls_add_file(file)) loft_tls_unread = 1;
         if (dir && *dir) {
             /* OpenSSL's separator: several directories, `:`-separated (`;` on Windows). */
             size_t dl = strlen(dir);
@@ -277,7 +289,7 @@ static void loft_tls_load(void) {
     }
 #if defined(_WIN32)
     snprintf(loft_tls_where, sizeof loft_tls_where, "the Windows certificate store (ROOT; SSL_CERT_FILE names a bundle)");
-    loft_tls_add_system_store();
+    if (!loft_tls_add_system_store()) loft_tls_unread = 1;
 #elif defined(__ANDROID__)
     /* Android keeps no bundle: its store is a directory of PEM files, one CA each (`<hash>.0`,
      * the certificate's text dump after it).  Since Android 14 the store the system trusts is
@@ -304,6 +316,19 @@ static void loft_tls_load(void) {
     }
     loft_tls_add_dir("/etc/ssl/certs");
 #endif
+}
+
+/* The store, and what of it was skipped (`tls::client_config`): a proxy's certificate that does not
+ * load is what somebody with a refused server is looking for.  Nothing read from the store is
+ * printed. */
+static void loft_tls_load(void) {
+    loft_tls_read_store();
+    if (loft_tls_unread)
+        fputs("loft: a certificate source in the machine's trust store could not be read and is skipped (check "
+              "SSL_CERT_FILE / SSL_CERT_DIR)\n",
+              stderr);
+    if (loft_tls_unusable)
+        fputs("loft: a certificate in the machine's trust store could not be used and is skipped\n", stderr);
 }
 
 /* The trust store is read once, on the first session, by whichever thread opens it. */

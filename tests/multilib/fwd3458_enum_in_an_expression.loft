@@ -1,0 +1,14 @@
+// `(F-Surface)`, `(B-Scope)` — a module may name an enum its entry file declares, also where nothing in the
+// module but an expression names it (loft#3458).
+//
+// @falsified-at: 73fd3a8f4 — `Unknown variable 'c'` and `Field of unknown variable`.
+//   CHANNEL: this program, on both backends.
+use fwd3458::*;
+
+fn main() {
+  assert(f3458_local() == "F3458Green", "a local: {f3458_local()}");
+  assert(f3458_hole() == "F3458Blue", "in a text: {f3458_hole()}");
+  assert(f3458_scope() == "F3458Red", "written with `::`: {f3458_scope()}");
+  assert(f3458_compared(), "compared");
+  assert(f3458_payload() == 4, "a variant with a field: {f3458_payload()}");
+}

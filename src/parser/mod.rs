@@ -3621,6 +3621,8 @@ impl Parser {
     /// `C.Item` included): `OpNot(item, NULL_PENDING, holder)`, decided per instance by
     /// `item_absent` with the concrete type (`@FR-G-Mono`, `resolve_pending_absent`).
     pub(crate) const NULL_PENDING: i32 = i32::MIN + 7;
+    /// Pending row of the value a `deliver`, `expose` or `release` inside a generic body names.
+    pub(crate) const HANDED_PENDING: i32 = i32::MIN + 8;
 
     fn cl(&mut self, op: &str, list: &[Value]) -> Value {
         let d_nr = self.data.def_nr(op);

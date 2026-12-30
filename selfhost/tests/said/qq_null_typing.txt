@@ -1,0 +1,25 @@
+=== chain_discharges_on_last_fallback
+fn main() {
+  x = "z" as integer?;
+  a = 10; b = 0;
+y: integer = x ?? (a / b) ?? 7;
+  print("y={y}");
+}
+--- both 0
+y=7
+=== nonnull_fallback_still_discharges
+fn main() {
+  x = "z" as integer?;
+  y: integer = x ?? 0;
+  print("y={y}");
+}
+--- both 0
+y=0
+=== nullable_slot_accepts
+fn main() {
+  x = "z" as integer?;
+  y: integer? = x ?? null;
+  print("y={y}");
+}
+--- both 0
+y=null

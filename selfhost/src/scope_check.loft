@@ -234,6 +234,8 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       }
     }
   }
+  // A store freed later than it has to be is a fault of these passes, which a program does not show.
+  guarded = env_variable("LOFT_STORE_GUARD") != null;
   for d_nr in order {
     for d in b.data.definitions[d_nr..d_nr + 1] {
       if d.def_type != 1 || len(d.code) == 0 || d_nr < from {
@@ -356,7 +358,14 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       // Plan-57 last-use freeing — null-init relocation and early free.
       if why == "" {
         drop_bearing = scope_last_use::drop_bearing_stores(b, ph.function);
-        ph.code = scope_last_use::lastuse_reclaim(ph.code, ph.function, ops.database, ops.get_field, ops.free_ref, drop_bearing, ops.free_if_distinct);
+        // (`LOFT_STORE_GUARD_INJECT` leaves the pass out, which shows that the guard speaks.)
+        if !guarded || env_variable("LOFT_STORE_GUARD_INJECT") == null {
+          ph.code = scope_last_use::lastuse_reclaim(ph.code, ph.function, ops.database, ops.get_field, ops.free_ref, drop_bearing, ops.free_if_distinct);
+        }
+        if guarded {
+          held = scope_last_use::reclaim_unfreed(ph.code, ph.function, ops.database, ops.get_field, ops.free_ref, drop_bearing);
+          if held > 0 { why = "[store-guard] {held} reclaim-eligible store(s) held past a later one's build"; }
+        }
       }
       if why == "" {
         why = settled_rewrites(b, ph.code, ph.function);
@@ -447,6 +456,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       code = scope_wrapper::rewrite(b, code);
       b.data.definitions[d_nr].variables = ph.function;
       b.data.definitions[d_nr].code = [code];
+      if guarded { scope_confinement::tell_late(code, ph.function, ops.free_ref, ops.get_field, d.name); }
       // `compute_function_intervals`, `assign_function_slots`.
       f = &b.data.definitions[d_nr].variables;
       if f == null {

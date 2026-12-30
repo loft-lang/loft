@@ -15,7 +15,6 @@ port	selfhost/src/lil_publish.loft
 port	selfhost/src/lil_self_update.loft
 port	selfhost/src/lil_yank.loft
 registered	@C200	the exit codes of the command line, which the port does not replace; its test runner keeps the same table	selfhost/src/lil_test_run.loft
-registered	@C102	The native toolchain line of `--version` and the fall-back to interpreting without a C compiler belong to the command line, which the port's driver does not replace.
 registered	@C164	The files an `--html` page carries; the port builds no page.
 registered	@C170	The refusal of the retired rustc writer's flags and the interpreter's live control channel are the command line's, which the port's driver does not replace.
 registered	@C3	The threaded `--html` build and its `--threads` flags; the port builds no page.

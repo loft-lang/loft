@@ -40,6 +40,23 @@ static void a_copy_that_leaves_its_store_stops(void) {
     loft_copy_bytes(cx, b, 0, a, 0, whole);
 }
 
+/* Under the check no number is used again but the last one made, so a program that frees every store, each after
+ * the next is made, fills the table too: it is told that the check did it, and how few are live. */
+static void each_freed_after_the_next(void) {
+    uint32_t before = loft_store_new(cx);
+    for (int i = 0; i < 66000; i++) {
+        uint32_t next = loft_store_new(cx);
+        loft_ref r = { 0, 0, 8, 0 };
+        r.store_nr = (uint16_t) before;
+        r.rec = loft_st_claim(cx, &cx->stores[before], 1);
+        loft_free_ref(cx, r);
+        before = next;
+    }
+}
+static void a_table_the_check_filled_says_so(void) {
+    STOPS(each_freed_after_the_next, "store table exhausted by the checking mode, not by a leak: this run made 65535 stores and 3 are live");
+}
+
 int main(void) {
     loft_ref none = { 0, 0, 8, 0 };
     a = b = none;
@@ -50,6 +67,7 @@ int main(void) {
     RUN(a_number_that_names_no_place_stops);
     RUN(the_last_word_is_in_the_store);
     RUN(a_copy_that_leaves_its_store_stops);
+    RUN(a_table_the_check_filled_says_so);
     loft_free_ref(cx, a);
     loft_free_ref(cx, b);
     DONE();

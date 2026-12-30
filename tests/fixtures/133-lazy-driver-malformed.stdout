@@ -1,0 +1,3 @@
+value <none>
+why `lazy_fetch` takes 3 parameter(s); a lazy driver is `fn lazy_fetch…(coll: <a keyed collection>, source: text, key_int: integer, key_text: text) -> integer`
+malformed ok

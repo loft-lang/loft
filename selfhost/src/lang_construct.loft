@@ -7,7 +7,6 @@
 // for `??` would find thirteen of them; the name finds the one.
 //
 // `[ ]` and a slice are named by what stands before them: `v[1]` and `h[1]` are two constructs.
-use lang_buffer::in_word;
 
 // Every name this file answers with.
 pub const ALL = [
@@ -46,6 +45,8 @@ const FORMS = [
 ];
 
 const SIGNS = "?=!<>+-*/%&|^.";
+
+pub fn in_word(c: character) -> boolean { c.is_alphanumeric() || c == '_' }
 
 struct Line { cs: vector<character>, whole: text }
 

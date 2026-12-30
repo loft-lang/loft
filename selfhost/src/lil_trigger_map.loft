@@ -69,6 +69,22 @@ pub fn derived(index: const JsonValue, rules: const lil_release::Rules, length: 
   "{{\"index_len\":{length},\"index_mtime\":{time},\"derivation\":3,\"triggers\":{map_of(methods)},\"builders\":{map_of(builders)},\"ambiguous\":{map_of(both)}}}"
 }
 
+// The map beside the index in `dir`, made first when it is not there or was made from another index: that
+// reads the whole index, once for each index.  "" without an index that can be read.
+pub fn current(dir: text, rules: const lil_release::Rules) -> text {
+  path = "{dir}/index.json";
+  if !exists(path) { return ""; }
+  length = file(path).size;
+  at = mtime(path);
+  kept = file("{dir}/triggers.json").content() ?? "";
+  if el_triggers::is_derived_from(kept, length, at) { return kept; }
+  index = json_parse(file(path).content() ?? "");
+  if lil_release::index_problem(index) != "" { return ""; }
+  made = derived(index, rules, length, at);
+  _ = lil_registry_cache::replace_file("{dir}/triggers.json", lil_registry_cache::bytes_of(made));
+  made
+}
+
 // Bring the map in `dir` in line with its index, just read from `length` bytes.  Nothing is said when
 // it cannot be written: the next command does it.
 pub fn refresh(dir: text, index: const JsonValue, length: integer, rules: const lil_release::Rules) {

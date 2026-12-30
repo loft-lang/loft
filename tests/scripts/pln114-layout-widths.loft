@@ -72,3 +72,22 @@ fn test_record_small_field_mix() {
   assert(s.c == 'Z', "character field");
   assert(s.d == 2.5f, "single field");
 }
+
+// The rule's own sums (`(L-Align)`, `(L-Tuple)`), by hand: the widest alignment first, and the tail filled up to
+// the record's own.
+struct NumberFlag { a: boolean, b: integer }
+struct TextNumber { a: text, b: integer }
+struct Inlined { n: integer, l: NumberFlag }
+enum Often { Daily, Hourly, Weekly }
+struct EachKind { name: text, category: Often, size: integer, amount: float, percentage: single, calc: integer }
+
+#test
+fn test_a_record_and_a_tuple_are_as_wide_as_their_parts_and_their_filling() {
+  // 8 and 1; 8 and 4; the inner record whole, then 8; and 8 + 8 + 8 + 4 + 4 + 1.
+  assert(sizeof(NumberFlag) == 16 && sizeof(TextNumber) == 16, "{sizeof(NumberFlag)} {sizeof(TextNumber)}");
+  assert(sizeof(Inlined) == 24 && sizeof(EachKind) == 40, "{sizeof(Inlined)} {sizeof(EachKind)}");
+  // 2 and 1; 4, 2 and 1; 8 and 4; 8, then the inner tuple's 4, then 1.
+  assert(sizeof((u8, u16)) == 4 && sizeof((u8, u32, u16)) == 8, "{sizeof((u8, u16))} {sizeof((u8, u32, u16))}");
+  assert(sizeof((text, integer)) == 16, "{sizeof((text, integer))}");
+  assert(sizeof((u8, (u16, u8), integer)) == 16, "{sizeof((u8, (u16, u8), integer))}");
+}

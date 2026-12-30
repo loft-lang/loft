@@ -2730,7 +2730,7 @@ fn copy_written_text_operands(s: scope_scan::Scopes, b: ir::Bundle, callee: inte
     if x < 0 {
       continue;
     }
-    at = d!.attributes[j];
+    at = d!.attributes[j] ?? null;
     by_value = at != null && scope_fn::is_text(at!.typedef[0] ?? ir::TyVoid);
     xtp = scope_fn::base(scope_fn::tp(f, x));
     text_var = scope_fn::is_text(xtp) || match xtp { TyRefVar { inner } => scope_fn::is_text(inner), _ => false };

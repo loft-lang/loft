@@ -17,6 +17,7 @@ use lil_test_leaks;
 use lil_test_run;
 use lil_tls;
 use per_file;
+use program_end_words;
 use scratch;
 use sidecars;
 
@@ -76,10 +77,11 @@ const LEFT_ASKED = "LOFT_NATIVE_LEAK_CHECK";
 // In-process `loft test --native` / `--tests --native` runner.
 #long "inherited"
 pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text, tier: integer, cli_libs: vector<text>, cli_project: text, no_warnings: boolean, deny_warnings: boolean, timeout_secs: integer, loft_root: text) -> integer {
+  lil_test_run::cap_test_memory();
   specs = lil_test_run::collect_test_specs(inputs);
-  if len(specs) == 0 {
-    eprintln("loft: no test files found");
-    return 1;
+  missed = lil_test_run::nothing_to_test(inputs, specs);
+  if missed != 0 {
+    return missed;
   }
   missing = "";
   rt = cgen::runtime(runtime_dir, missing);
@@ -92,7 +94,10 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
   bases: vector<lil_test_run::TestBaseSlot> = [];
   total_pass = 0;
   total_fail = 0;
-  total_skipped = 0;
+  dirs: vector<lil_test_run::DirSum> = [];
+  counted = "";
+  pass_then = 0;
+  fail_then = 0;
   files_failed = 0;
   sb_seen = false;
   sb_files = 0;
@@ -109,9 +114,17 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     at += 1;
     whole = whole_next;
     whole_next = false;
+    crt::timeout_again();
     spec = specs[idx]!;
     sel = lil_test_ann::parse_selector(spec);
     path_part = sel.path;
+    // (Each file is counted with its directory when the next one starts.)
+    if !whole {
+      lil_test_run::count_dir(dirs, counted, total_pass - pass_then, total_fail - fail_then);
+      counted = path_part;
+      pass_then = total_pass;
+      fail_then = total_fail;
+    }
     raw_src = file(path_part).content();
     if raw_src == null {
       eprintln("stopped: cannot read {path_part}");
@@ -204,18 +217,15 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
       }
       continue;
     }
-    if len(ann.expect_fail_file) > 0 {
-      total_skipped += 1;
-      if len(specs) == 1 {
-        println("  ok    {path_part}  (0 fns)");
-      }
-      continue;
-    }
     b = compiled!;
     if b.target == ir::HOST && b.tls_lines == "" && lil_tls::bundle_uses_tls(b) {
       b.tls_lines = lil_tls::unit_lines(runtime_dir, lil_c_driver::cc_program());
     }
-    is_script = rep.is_script || (len(ann.user_args) > 0 && !sel.has_filter);
+    // A `main` alone is run as the program it is: it has an exit status, and may take arguments.
+    // (`@ARGS`: each test that takes them is given them, as `main` is.)
+    tested = if len(ann.user_args) == 0 { cgen::test_functions(b) } else { [for d in lil_test_run::discover_tests(b, true, lil_test_ann::Selector { path: "", has_filter: false, names: [] }) if b.data.definitions[d]!.native == "" { d }] };
+    is_script = rep.is_script
+      || (len(tested) == 1 && b.data.definitions[tested[0]!]!.name == "n_main" && !lil_test_ann::is_ignored_fn(ann, "main"));
     lil_c_driver::resolve_c_library_facts(b);
     sidecars::add_seeded(b, placed);
     unit = if is_script {
@@ -231,9 +241,14 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
         }
       }
       if len(fns) == 0 {
-        fns = cgen::test_functions(b);
+        fns = tested;
       }
       expected: vector<cgen::ExpectedFail> = [];
+      for d in fns {
+        named = b.data.definitions[d]!.name[2..];
+        subs = lil_test_ann::expect_fail_subs(ann, named);
+        if len(subs) > 0 { expected += [cgen::ExpectedFail { fn_name: named, subs: subs }]; }
+      }
       cgen::emit_tests_of_placed(b, placed, rt!, fns, expected)
     };
     unit_c = unit.code;
@@ -258,6 +273,11 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
         println("  ok    {path_part}  ({rep.passed} fn{plural})");
         continue;
       }
+      // (A file of comments has nothing to run, as the interpreter finds.)
+      if lil_c_driver::has_no_entry(unit.refused) {
+        println("  ok    {path_part}  (0 fns)");
+        continue;
+      }
       eprintln("cgen: not carried: {unit.refused}");
       println("  FAIL  {path_part}  —  cgen refused");
       files_failed += 1;
@@ -267,8 +287,9 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     }
     c_path = "{tmp_base}/t_{idx}.c";
     _ = file(c_path).write(unit_c);
-    built = lil_c_driver::compile_c_to_binary(c_path, runtime_dir, tier, path_part, cli_libs, timeout_secs, lil_build_times::start());
-    _ = delete(c_path);
+    built = lil_c_driver::compile_c_to_binary(c_path, runtime_dir, tier, path_part, lil_test_run::named_libs(cli_libs), timeout_secs, lil_build_times::start());
+    // (C a compiler refused stays: the message names it.)
+    if built.ok { _ = delete(c_path); }
     if !built.ok {
       if built.stderr != "" {
         eprint(built.stderr);
@@ -278,20 +299,7 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
       total_fail += 1;
       continue;
     }
-    if is_script {
-      rc_x = lil_c_driver::execute_binary(built.exe_path, path_part, b.cwd, ann.user_args, timeout_secs);
-      if rc_x == 0 {
-        total_pass += 1;
-        println("  ok    {path_part}  (1 fn: main)");
-      } else {
-        println("  FAIL  {path_part}::main  —  exit {rc_x}");
-        println("  FAIL  {path_part}  (1 failed, 0 passed)");
-        total_fail += 1;
-        files_failed += 1;
-      }
-      continue;
-    }
-    emitted_fns = extract_emitted_test_fns(unit.code);
+    emitted_fns = if is_script { ["main"] } else { extract_emitted_test_fns(unit.code) };
     file_pass = rep.passed;
     file_fail = 0;
     file_ign = 0;
@@ -302,21 +310,17 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
       if passed_names.contains(fn_nm) {
         continue;
       }
-      if sel.has_filter && !sel.names.contains(fn_nm) {
+      if !is_script && sel.has_filter && !sel.names.contains(fn_nm) {
         continue;
       }
       if lil_test_ann::is_ignored_fn(ann, fn_nm) {
         file_ign += 1;
         continue;
       }
-      if lil_test_ann::should_fail(ann, fn_nm) {
-        total_skipped += 1;
-        continue;
-      }
       made = cgen::test_fn_named(b, fn_nm);
       if made >= 0 && lil_test_leaks::asks(b.data.definitions[made]!) { crt::set_env(LEFT_ASKED, "1"); }
       held = crt::errors_to("{tmp_base}/said");
-      rc_fn = lil_c_driver::execute_binary(built.exe_path, path_part, b.cwd, [fn_nm], timeout_secs);
+      rc_fn = lil_c_driver::execute_binary(built.exe_path, path_part, b.cwd, if is_script { ann.user_args } else { [fn_nm] + ann.user_args }, timeout_secs);
       crt::errors_back();
       if !left_asked { crt::unset_env(LEFT_ASKED); }
       errs = if held { file("{tmp_base}/said").content() ?? "" } else { "" };
@@ -327,12 +331,18 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
         errs = errs.replace("{report}\n", "");
       }
       eprint(errs);
+      // (A unit of tests judges an expected failure itself; a program cannot.)
+      if is_script && lil_test_ann::should_fail(ann, fn_nm) {
+        met = rc_fn != 0 && lil_test_ann::matches_expect_fail(ann, fn_nm, program_end_words::failure(errs, rc_fn));
+        if rc_fn == 0 { eprintln("FAIL {fn_nm} (expected to fail)"); }
+        rc_fn = if met { 0 } else { max(rc_fn, 1) };
+      }
       if rc_fn == 0 && (report == "" || !leak_gate) {
         file_pass += 1;
         passed_names += [fn_nm];
       } else {
         file_fail += 1;
-        fail_lines += ["  FAIL  {path_part}::{fn_nm}  —  {if report != "" { report } else { "exit {rc_fn}" }}"];
+        fail_lines += ["  FAIL  {path_part}::{fn_nm}  —  {if report != "" { report } else { program_end_words::failure(errs, rc_fn) }}"];
       }
     }
     total_pass += file_pass;
@@ -354,7 +364,8 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
   }
   _ = delete("{tmp_base}/said");
   _ = rmdir(tmp_base);
-  skip_note = if total_skipped > 0 { ", {total_skipped} skipped" } else { "" };
+  lil_test_run::count_dir(dirs, counted, total_pass - pass_then, total_fail - fail_then);
+  lil_test_run::told_dirs(dirs);
   adm_note = if sb_files > 0 {
     "; admission checked on {sb_files} file{if sb_files == 1 { "" } else { "s" }}"
   } else if sb_seen {
@@ -363,12 +374,12 @@ pub fn run_native_tests(std: ir::Bundle, inputs: vector<text>, runtime_dir: text
     "; no [sandbox] policy — admission not exercised"
   };
   fword = if len(specs) == 1 { "file" } else { "files" };
-  scope = "[ran on native only{skip_note} — the interpreter not exercised: loft test{adm_note}]";
+  scope = "[ran on native only — the interpreter not exercised: loft test{adm_note}]";
   if files_failed == 0 && total_fail == 0 {
-    println("\ntest result: ok. {total_pass} passed; {len(specs)} {fword}  {scope}");
+    println("test result: ok. {total_pass} passed; {len(specs)} {fword}  {scope}");
     return 0;
   }
   tot = total_pass + total_fail;
-  println("\ntest result: FAILED. {total_fail} failed; {total_pass} passed; {tot} total; {len(specs)} {fword}  {scope}");
+  println("test result: FAILED. {total_fail} failed; {total_pass} passed; {tot} total; {len(specs)} {fword}  {scope}");
   if worst_code > 1 { worst_code } else { 1 }
 }

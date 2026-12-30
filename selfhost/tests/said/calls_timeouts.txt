@@ -1,0 +1,66 @@
+What `LOFT_TIMEOUT` does: the bound of a run, of each file of a test run, and of a compiled program.
+
+=== a_run_stops_at_its_bound
+--- file p.loft
+fn spin(n: integer) -> integer {
+  t = 0;
+  for i in 0..n { t += i; }
+  t
+}
+fn main() {
+  x = spin(100000000000);
+  println("never {x}");
+}
+--- loft 124 LOFT_TIMEOUT=2 --interpret p.loft
+[timeout] deadline reached after 2s (graceful)%%
+--- loft 124 LOFT_TIMEOUT=20 --native p.loft
+[timeout] deadline reached after %%s (graceful)
+=== a_fast_program_reports_nothing
+--- file p.loft
+fn main() { println("ran"); }
+--- loft 0 LOFT_TIMEOUT=60 --interpret p.loft
+ran
+=== each_test_file_gets_the_whole_budget
+--- file loft.toml
+[package]
+name = "suite"
+version = "0.1.0"
+--- file tests/t1.loft
+fn spin(ms: integer) -> integer {
+  t0 = ticks();
+  n = 0;
+  for _i in 0..2000000000 {
+    n += 1;
+    if ticks() - t0 > ms * 1000 { break; }
+  }
+  n
+}
+fn test_waits() { assert(spin(4000) > 0, "spun"); }
+--- file tests/t2.loft
+fn spin(ms: integer) -> integer {
+  t0 = ticks();
+  n = 0;
+  for _i in 0..2000000000 {
+    n += 1;
+    if ticks() - t0 > ms * 1000 { break; }
+  }
+  n
+}
+fn test_waits() { assert(spin(4000) > 0, "spun"); }
+--- file tests/t3.loft
+fn spin(ms: integer) -> integer {
+  t0 = ticks();
+  n = 0;
+  for _i in 0..2000000000 {
+    n += 1;
+    if ticks() - t0 > ms * 1000 { break; }
+  }
+  n
+}
+fn test_waits() { assert(spin(4000) > 0, "spun"); }
+--- loft 0 LOFT_TIMEOUT=8 test --interpret
+  ok    tests/t1.loft  (1 fn: test_waits)
+  ok    tests/t2.loft  (1 fn: test_waits)
+  ok    tests/t3.loft  (1 fn: test_waits)
+
+test result: ok. 3 passed; 3 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]

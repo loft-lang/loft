@@ -167,7 +167,7 @@ pub fn ask(url: text, scratch_dir: text, seconds: integer) -> Answer {
     p = url[7..size(url)];
     b = read_bytes(p);
     if b == null {
-      return Answer { bytes: [], problem: "file:// read error for {p}", absent: true };
+      return Answer { bytes: [], problem: "file:// read error for {p}{if exists(p) { "" } else { ": No such file or directory (os error 2)" }}", absent: true };
     }
     return Answer { bytes: b!, problem: "", absent: false };
   }

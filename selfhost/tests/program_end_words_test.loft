@@ -1,0 +1,70 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I68 — what is said of a compiled program that did not end by itself, on a system with signals and
+// on Windows, which ends a crashed program with a status (`program_end_words`).
+use program_end_words;
+
+fn end(rc: integer, system: text) -> program_end_words::Ended {
+  program_end_words::of(rc, system, "p.loft", "C:/b", ["p.exe", "sql.DLL", "a.dll"])
+}
+
+#test
+fn test_a_code_of_its_own_is_passed_on_in_silence() {
+  for rc in [0, 1, 7, 255] {
+    for w in ["Windows", "Darwin", "Linux"] {
+      e = end(rc, w);
+      assert(e.code == rc && len(e.said) == 0, "{rc} {w}: {e}");
+    }
+  }
+}
+
+#test
+fn test_a_signal_names_the_crash() {
+  e = end(256 + 11, "Linux");
+  assert(e.code == 139 && e.said[0] == "error: the program crashed: a segmentation fault (SIGSEGV)", "{e}");
+  assert((e.said[1] ?? "").contains("`loft --interpret p.loft` stops such a recursion"), "{e}");
+  b = end(256 + 7, "Linux");
+  assert(b.code == 135 && (b.said[1] ?? "").contains("file_map") && (b.said[2] ?? "").contains("It also ends"), "{b}");
+  m = end(256 + 10, "Darwin");
+  assert(m.code == 138 && m.said == b.said, "{m}");
+  assert((end(256 + 10, "Linux").said[0] ?? "").ends_with("signal 10"), "another signal on Linux");
+  a = end(256 + 6, "Linux");
+  assert(a.code == 134 && len(a.said) == 1, "{a}");
+}
+
+#test
+fn test_a_program_told_to_stop_did_not_crash() {
+  for s in [1, 2, 13, 15] {
+    e = end(256 + s, "Linux");
+    assert(e.code == 1 && len(e.said) == 0, "{s}: {e}");
+  }
+}
+
+// Read as `256 and a signal`, a status of Windows was told as `signal 3221225221`.
+#test
+fn test_a_status_of_windows_names_the_crash() {
+  e = end(3221225477, "Windows");
+  assert(e.code == 3221225477 && e.said[0] == "error: the program crashed: a memory fault (STATUS_ACCESS_VIOLATION)", "{e}");
+  s = end(3221225725, "Windows");
+  assert(s.said[0] == "error: the program crashed: its stack ran out (STATUS_STACK_OVERFLOW)" && len(s.said) == 2, "{s}");
+  o = end(300, "Windows");
+  assert(o.code == 300 && len(o.said) == 0, "{o}");
+}
+
+#test
+fn test_a_library_that_is_not_found_says_what_lies_beside_the_program() {
+  e = end(3221225781, "Windows");
+  assert(len(e.said) == 3 && (e.said[0] ?? "").contains("STATUS_DLL_NOT_FOUND"), "{e}");
+  assert(e.said[1] == "loft:   staged beside `C:/b`: sql.DLL, a.dll", "{e}");
+  n = program_end_words::of(3221225781, "Windows", "p.loft", "C:/b", ["p.exe"]);
+  assert(n.said[1] == "loft:   no DLLs are staged beside `C:/b`", "{n}");
+}
+
+// @falsified-at: b026b4078 — loft in loft answered `exit 1` for a failed assertion.
+#test
+fn test_a_failed_test_is_told_by_its_first_error() {
+  said = "counting\nerror: assertion failed: not two\n  --> t.loft:3:1\nerror: second\nFAIL b\n";
+  assert(program_end_words::failure(said, 1) == "assertion failed: not two", "the assertion");
+  assert(program_end_words::failure("no errors here\n", 7) == "native run failed (exit 7)", "the code");
+}

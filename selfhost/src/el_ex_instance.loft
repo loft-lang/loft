@@ -291,6 +291,30 @@ pub fn report_binding_clash(e: el::El, g: integer, types: vector<ir::TypeT>) -> 
   false
 }
 
+// The type variables `b` holds a type for.
+fn named_by(b: el_ex_generic::Binding) -> vector<integer> {
+  [for v in b.vars if !el_types::is_unknown(b.types[v#index] ?? ir::TyUnknown { n: 0 }) { v }]
+}
+
+// The type variables the parameters of `tmpl` name and `known` does not hold, as they are written.
+fn unnamed_vars(e: el::El, tmpl: ir::Definition, known: vector<integer>) -> vector<text> {
+  named: vector<integer> = [];
+  for a in tmpl.attributes {
+    if !a.hidden && !a.work_buffer { el_dispatch::collect_type_vars(e, a.typedef[0] ?? ir::TyVoid, named); }
+  }
+  // (A type an interface names beside its own follows from the variable: it is not asked for.)
+  spelled = [for v in named if !known.contains(v) && (len(tmpl.type_params) == 0 || tmpl.type_params.contains(v)) { el_dispatch::type_var_spelling(el::def(e, v).name) }];
+  // (Only a companion's name has a point: `Source.Item`.)
+  [for n in spelled if !n.contains(".") { n }]
+}
+
+// `@FR-G-Gen` — a call binds every variable of its generic: one that only a `null` stands at, or a lambda that
+// answers nothing else, is told by its name.
+fn names_no_type(e: el::El, g: integer, silent: vector<text>) {
+  el::diag_error(e, e.at, "`{el_dispatch::original_name(el::def(e, g).name)}` cannot tell what {silent.join(" and ")} is — no argument's type names it (a `null`, or a lambda that answers only `null`, names none)");
+  e.reported_binding_clash = true;
+}
+
 pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   if el_trace::on() {
     el_trace::route(e, "try_generic_instantiation");
@@ -302,7 +326,19 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
       e.reported_binding_clash = true;
       return -1;
     }
-    el::refuse(e, "a generic call whose argument types bind no type");
+    // (An argument with a mistake of its own names none either, and that one was told; two that name different
+    // types are no silence.)
+    met = el_ex_generic::Binding { vars: [], types: [], ok: true };
+    for a in tmpl.attributes {
+      if a#index < len(types) { el_ex_generic::bind_type_vars(e, a.typedef[0] ?? ir::TyVoid, types[a#index] ?? ir::TyUnknown { n: 0 }, met); }
+    }
+    mistaken = len([for ty in types if (ty is TyNever) || el_types::is_unknown(ty) { 1 }]) > 0;
+    silent0 = unnamed_vars(e, tmpl, named_by(met));
+    if e.first_pass || mistaken || !met.ok || len(silent0) == 0 {
+      el::refuse(e, "a generic call whose argument types bind no type");
+    } else {
+      names_no_type(e, g, silent0);
+    }
     return -1;
   }
   if el_variant_answers::report_one_variant(e, g, types, b!) {
@@ -335,6 +371,13 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   if len(unbound) > 0 {
     if (in_template && !renamed) || (e.first_pass && !in_template) {
       return g;
+    }
+  }
+  if !e.first_pass && !in_template {
+    silent = unnamed_vars(e, tmpl, named_by(b!));
+    if len(silent) > 0 {
+      names_no_type(e, g, silent);
+      return -1;
     }
   }
   if len(unbound) > 0 && !renamed {

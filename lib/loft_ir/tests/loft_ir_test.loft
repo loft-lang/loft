@@ -6,6 +6,7 @@
 use per_file;
 use ir;
 use narrow;
+use types;
 
 #test
 fn test_ir_schema_and_narrow_slots() {
@@ -29,4 +30,21 @@ fn test_a_stored_name_is_read_from_its_home() {
   assert(per_file::found_file("/a", "../x.loft") == "/x.loft", "as far as the root");
   assert(!exists(per_file::found_file("/a", "../../etc/passwd")) && per_file::found_file("/a", "../../../x.loft") == "<../../../x.loft>", per_file::found_file("/a", "../../../x.loft"));
   assert(per_file::found_file("/a", "<probe>") == "<probe>" && per_file::found_file("/a", "default/01_code.loft") == "default/01_code.loft", "names that are no path");
+}
+
+fn row(name: text) -> vector<ir::DbType> {
+  [ir::DbType { name: name, parts: [ir::PtBase], keys: [], complex: false, linked: false, size: 24, align: 8, field_groups: [] }]
+}
+
+#test
+fn test_a_record_is_made_at_the_size_of_its_type() {
+  assert(types::enum_parent_size(row("T"), 0) == 24);
+}
+
+// loft#1070 — the row of a generic's type variable makes no record.
+// @falsified-at: 71a1e2977 — it answered the row's own size.
+// @EXPECT_FAIL: TYPE VARIABLE's row (__typevar_T
+#test
+fn test_no_record_is_made_with_the_row_of_a_type_variable() {
+  println("{types::enum_parent_size(row("__typevar_T"), 0)}");
 }

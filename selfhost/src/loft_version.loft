@@ -13,6 +13,12 @@ pub const CONTRACT = 0;
 // A patch number this large is the day of a build, `2026.12.20261212`.
 const FIRST_DAY = 19000101;
 
+// A version of the month alone does not say which of its days this loft has: no package is kept from it
+// for a floor inside the month.
+pub fn with_day(own: text) -> text {
+  if own.ends_with(".0") { "{own[0..size(own) - 2]}.99999999" } else { own }
+}
+
 fn number(t: text) -> integer? {
   if t == "" {
     return null;

@@ -52,20 +52,7 @@ pub fn enum_parent_size(b: ir::Bundle, tp: integer) -> integer {
   if tp < 0 || tp >= len(b.types) {
     return 0;
   }
-  own = b.types[tp].size;
-  for t in b.types {
-    match t.parts[0] {
-      PtEnum { values } => {
-        for v in values {
-          if v.nr == tp && t.size > own {
-            return t.size;
-          }
-        }
-      },
-      _ => {},
-    }
-  }
-  own
+  types::enum_parent_size(b.types, tp)
 }
 
 // `Stores::is_vector_wrapper`: the record a vector local's store is rooted in.
@@ -1761,7 +1748,7 @@ fn ref_ops_9(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
 }
 
 // `Cx::show_type`: can a value of type `tp` be rendered — "" when it can, else the refusal.
-fn show_refusal(b: ir::Bundle, tp: integer, seen: vector<integer>) -> text {
+pub fn show_refusal(b: ir::Bundle, tp: integer, seen: vector<integer>) -> text {
   if tp <= 6 {
     return "";
   }
