@@ -1186,6 +1186,19 @@ fn tail_node_of(val: ir::Node) -> ir::Node {
   cur
 }
 
+// Does a local other than `x` name the store `t` in `g`?
+fn shared_name(g: Graph, x: integer, t: integer) -> boolean {
+  if !is_node_tgt(t) {
+    return false;
+  }
+  for e in g.names {
+    if e.v != x && e.v != RESULT_VAR && e.tgt == t {
+      return true;
+    }
+  }
+  false
+}
+
 pub fn shapes_bind(r: Run, st: State, set_nid: integer, x: integer, val: ir::Node, val_nid: integer, before: vector<MintEntry>, alone_before: integer?) {
   if st.shapes.mode != SHAPES_SET {
     return;
@@ -1203,9 +1216,15 @@ pub fn shapes_bind(r: Run, st: State, set_nid: integer, x: integer, val: ir::Nod
   is_fn = tp_x is TyFunction;
   is_first = set_nid >= 0 && set_nid < len(r.first_sets) && r.first_sets[set_nid]!;
   stash = false;
-  if !is_first && !env_on("LOFT_RECORDS_SHAPES_NO_DISPLACED") {
+  // A null written to a keyed local empties the store it holds (arm `B0`): the local goes on
+  // naming that store (`LOFT_RECORDS_SHAPES_NO_KEYED_CLEAR=1` binds it to null).  A store another
+  // local names too was handed on (`t.0 = __kvb`); what kept it from being emptied is a test the
+  // graphs do not read (`OpVectorIsNull(t.0)`), so there the local is bound to null.
+  cleared_in_place = false;
+  if !is_first {
     rb = sr_re_bind(r, x, val);
-    stash = rb.free == "stash" && rb.arm != "B0";
+    stash = rb.free == "stash" && rb.arm != "B0" && !env_on("LOFT_RECORDS_SHAPES_NO_DISPLACED");
+    cleared_in_place = rb.arm == "B0" && !env_on("LOFT_RECORDS_SHAPES_NO_KEYED_CLEAR");
   }
   xname = var_name(r, x);
   bound_pts = state_pts(st, x);
@@ -1255,8 +1274,8 @@ pub fn shapes_bind(r: Run, st: State, set_nid: integer, x: integer, val: ir::Nod
       if bt == null {
         continue;
       }
-      t = host_record(r, g, val, reduce_allowed(allowed, g, bt!));
       old = g_get(g, x);
+      t = host_record(r, g, val, reduce_allowed(allowed, g, if cleared_in_place && !shared_name(g, x, old) { old } else { bt! }));
       if stash && is_node_tgt(old) && (is_node_tgt(t) || t == TGT_NULL) && old != t {
         op = g.nodes[old]!.param;
         if op == VMAX || (alone != null && op == alone! && visible_param(r, op)) {
@@ -2018,10 +2037,12 @@ pub fn shapes_walk_bind(r: Run, st: State, x: integer, val: ir::Node) {
       if nm == "OpIterate" && len(args) > 0 {
         has_src = true;
         src_node = args[0]!;
-      } else if hold {
+      } else if hold && nm != "OpNullRefSentinel" {
         has_src = true;
       }
     }
+    // A hold bound to null (its declaration, or its reset past the walk) walks nothing.
+    NdNull => {}
     _ => {
       if hold {
         has_src = true;
@@ -2141,6 +2162,15 @@ fn shapes_walk_reads(r: Run, st: State, args: vector<ir::Node>) {
   }
 }
 
+// Does the call `d`, which writes back no whole value, write only entries of the keyed collection
+// `w` it takes as its `&` argument `i` (`s[k] = null`)?  A walk over `w` goes on over the
+// collection it started with.
+fn writes_an_entry(r: Run, d: integer, i: integer, w: integer) -> boolean {
+  f = r.b.data.definitions[r.d_nr]!.variables;
+  w >= 0 && w < len(f.variables) && binds::is_keyed(binds::base(f.variables[w]!.type_def[0] ?? ir::TyVoid))
+    && !replaces_keyed_in_place(r.b, d, i, 0)
+}
+
 // A call that may write back through a `&` argument (`@FR-F-ParamRef`) rebinds it where the
 // graphs do not follow: the store it named is one they cannot vouch for (`lost`),
 // maybe freed from here on.
@@ -2161,6 +2191,7 @@ fn shapes_write_backs(r: Run, st: State, d: integer, args: vector<ir::Node>) {
             w = wv!;
             cause = "`{callee}` replaced `{var_name(r, w)}`";
             releases = may_write_back(r.b, r.ops.own_ops, d, a#index);
+            entry_only = !releases && writes_an_entry(r, d, a#index, w);
             out: vector<Graph> = [];
             for g0 in st.shapes.gs {
               g = clone_graph(g0);
@@ -2176,7 +2207,7 @@ fn shapes_write_backs(r: Run, st: State, d: integer, args: vector<ir::Node>) {
                   g.nodes[wt] = GraphNode { site: nd.site, freed: ND_MAYBE, slots: nd.slots, param: nd.param, slot_of: nd.slot_of, hosted: nd.hosted };
                 }
               }
-              if !below_walked(r, g, w, wt) {
+              if !entry_only && !below_walked(r, g, w, wt) {
                 replace_walked(r, g, wt, cause);
               }
               out += [g];

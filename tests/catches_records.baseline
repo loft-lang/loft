@@ -74,7 +74,6 @@ rules/iteration/I-Comp/a-build-that-reads-its-destination-reads-what-it-held.lof
 rules/iteration/I-Position/2840-a-walk-follows-a-move-a-closure-over-the-walked-vector-makes.loft	LOFT_NO_FN_PARAM_TARGETS	CLEAN
 rules/iteration/I-Position/a-record-walk-follows-its-elements-when-a-call-moves-them.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/iteration/I-Position/a-walk-follows-a-removal-through-a-function-value-that-may-hold-any-function.loft	LOFT_NO_CALLEE_DISTURB	MISS
-rules/iteration/I-Replace/3084-the-item-of-a-round-keeps-its-value-when-the-body-gives-its-record-a-new-one.loft	LOFT_NO_OWNER_WITNESS	MISS
 rules/iteration/I-Replace/a-walk-over-a-payload-a-record-returning-match-handed-down-keeps-its-vector.loft	LOFT_NO_CALLEE_DISTURB	MISS
 rules/iteration/I-Replace/a-walk-over-a-payload-a-record-returning-match-handed-down-keeps-its-vector.loft	LOFT_NO_LEADING_VALUE_WALK	MISS
 rules/iteration/I-Write/2733-a-removal-through-another-name-for-the-walked-vector-keeps-the-item.loft	LOFT_NO_CALLEE_DISTURB	MISS

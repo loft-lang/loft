@@ -38,6 +38,9 @@ most of them — an unknown local draws no finding, so this too only drops findi
   a visible by-value parameter the local named alone before the bind, rebound to a value that
   cannot be that store
   (`LOFT_RECORDS_SHAPES_NO_DISPLACED=1` frees nothing);
+- a null written to a keyed local empties the store it holds (`ReArm::KeyedNull`): the local
+  goes on naming it, so a later free of the local ends it
+  (`LOFT_RECORDS_SHAPES_NO_KEYED_CLEAR=1` binds the local to null);
 - a whole write through a `&` link to a local (`l = &e; l = Empty`) gives the target what the
   link was bound to and frees the store the target named where the graph knows it is not the
   value's, as the records' `link_write` releases it (`@FR-B-Ref-Write`,
