@@ -152,8 +152,8 @@ fn c12(j: JsonValue, w: vector<integer>) -> integer {
   bump_count(j, w) * 10 + len(w)
 }
 
-// c13: a wrapper that binds the vector and grows it — shares, and its variant grows a COPY:
-// 3 * 10 + 2, the caller's later count unchanged.
+// c13: a wrapper that binds the vector and grows it — not shared: it copies the native's list
+// and releases it, so its body has an effect.  3 * 10 + 2, the caller's later count unchanged.
 fn c13(j: JsonValue) -> integer {
   if !has(j) { return -1; }
   g = grown(j);
