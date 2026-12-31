@@ -443,7 +443,17 @@ fn live_range<'a>(
         return None;
     }
     let whole = !matches!(ops[i].unspan(), Value::Set(x, _) if *x == v);
-    Some(ops[if whole { i } else { i + 1 }..=j].iter().collect())
+    let mut range: Vec<&Value> = ops[if whole { i } else { i + 1 }..=j].iter().collect();
+    // What the last statement does after the last read inside it is past the range too.
+    while let Some(last) = range.last().copied()
+        && let Value::Block(b) = last.unspan()
+        && let Some(k) = b.operators.iter().rposition(|o| mentions(o, views) > 0)
+        && !(whole && range.len() == 1)
+    {
+        range.pop();
+        range.extend(&b.operators[..=k]);
+    }
+    Some(range)
 }
 
 /// Can statement `s` write, move or free a record of the reach, or end one of `kept`?
@@ -470,10 +480,22 @@ fn disturbs(
                 if reads_store(name) || reads_length(data, *op) || names_a_place(data, *op) {
                     return;
                 }
+                // A local that holds nothing the roots borrow holds no record of the answer: a
+                // call fills it as its buffer, or it is released.
+                let apart = |a: &Value| {
+                    var_of(a).is_some_and(|x| {
+                        !kept.contains(&x) && !views.contains(&x) && !vars.is_argument(x)
+                    })
+                };
+                if name == "OpFreeRef" && args.iter().all(&apart) {
+                    return;
+                }
                 let loft_fn = data.loft_defined(*op) && !name.starts_with("Op");
                 for (i, a) in args.iter().enumerate() {
+                    let hidden = data.def(*op).attributes().get(i).is_some_and(|p| p.hidden);
                     if operand_reaches(a, vars, data, reach)
                         && !(loft_fn && reads_parameter(data, *op, i))
+                        && !(loft_fn && hidden && apart(a))
                     {
                         why = Err(if loft_fn {
                             "a call before its last read can write a record of its type"
