@@ -22,24 +22,8 @@
 
 use crate::bind_lowering::{DisplacedFree, ReArm};
 use crate::data::{Data, DefType, Value};
+use crate::ir_shape::stores_compared;
 use crate::variables::Function;
-
-/// `OpDistinctStore(a, b)` of two locals: does `a` hold another store than `b`?
-pub(super) fn stores_compared(cond: &Value, data: &Data) -> Option<(u16, u16)> {
-    let Value::Call(d, args) = cond.unspan() else {
-        return None;
-    };
-    if data.def(*d).name() != "OpDistinctStore" {
-        return None;
-    }
-    match args.as_slice() {
-        [a, b] => match (a.unspan(), b.unspan()) {
-            (Value::Var(a), Value::Var(b)) => Some((*a, *b)),
-            _ => None,
-        },
-        _ => None,
-    }
-}
 
 /// `if OpDistinctStore(v, l) null else v = null` — the let-go of one lift `l` by `v`.
 fn let_go_of(op: &Value, data: &Data) -> Option<u16> {

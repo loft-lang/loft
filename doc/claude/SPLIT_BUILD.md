@@ -57,8 +57,10 @@ can run somewhat slower.  `--ship`, a hosted unit, a page and a wasm module buil
   GitHub keep their tables in the `tools` pre-release (`scripts/unit_times.py github:lil_vm`).
 - **What one build cost:** `LOFT_BUILD_TIMES=1` prints, when a split or per-file build ends, a
   line per phase: the library front ends, the program's parse, the facts its headers carry, its
-  scope pass, its lints, its headers, its bytecode, the writing of its C, the C compiles and the
-  link.  Each part of the program begins where the one before it ended, so the lines together
+  scope pass, its lints, its headers, the program closed (the whole-program rewrites, the types
+  its bodies mint, its constants), the writing of its C, the C compiles and the link.  A run that
+  listens to the bytecode generator (`compile::generation_is_observed`) generates the bytecode
+  too, and its line says `bytecode` instead.  Each part of the program begins where the one before it ended, so the lines together
   are the total.  Each gives the phase's wall time, how many processes it ran and how many at
   once, the sum of their wall times (its ratio to the phase's is what running them side by side gained),
   their processor time, the largest peak resident size and the slowest process, and what was
