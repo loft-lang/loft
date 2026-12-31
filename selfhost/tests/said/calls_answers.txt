@@ -509,6 +509,81 @@ Warning: a nullable `text?` is stored into the return value of the non-null type
 Warning: a nullable `integer?` is stored into the tuple element of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the tuple element `integer?` (`?` takes the type's default — only when that default is the answer) at caret.loft:54:9
 Warning: a nullable `integer?` is stored into the element `insert` stores of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 58 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after), or declare the element `insert` stores `integer?` at caret.loft:59:16
 Warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it at caret.loft:68:3
+=== a_write_inside_a_constant_is_refused_at_every_depth
+--- file whole.loft
+struct P { n: integer, s: text }
+PRIMES = [2, 3, 5, 7];
+ROWS = [P { n: 1, s: "a" }];
+fn main() {
+  println("RAN");
+  PRIMES = [9];
+}
+--- file add.loft
+struct P { n: integer, s: text }
+PRIMES = [2, 3, 5, 7];
+ROWS = [P { n: 1, s: "a" }];
+fn main() {
+  println("RAN");
+  PRIMES[0] += 9;
+}
+--- file text.loft
+struct P { n: integer, s: text }
+PRIMES = [2, 3, 5, 7];
+ROWS = [P { n: 1, s: "a" }];
+fn main() {
+  println("RAN");
+  ROWS[0].s += "q";
+}
+--- file row.loft
+struct P { n: integer, s: text }
+PRIMES = [2, 3, 5, 7];
+ROWS = [P { n: 1, s: "a" }];
+fn main() {
+  println("RAN");
+  ROWS[0] = P { n: 9, s: "" };
+}
+--- file rows.loft
+struct P { n: integer, s: text }
+PRIMES = [2, 3, 5, 7];
+ROWS = [P { n: 1, s: "a" }];
+fn main() {
+  println("RAN");
+  ROWS += [P { n: 9, s: "" }];
+}
+--- file pair.loft
+struct P { n: integer, s: text }
+PRIMES = [2, 3, 5, 7];
+ROWS = [P { n: 1, s: "a" }];
+fn main() {
+  println("RAN");
+  (PRIMES[0], ROWS[0].n) = (1, 2);
+}
+--- loft 3 LOFT_ERRORS=compact --interpret whole.loft
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at whole.loft:6:13
+--- loft 3 LOFT_ERRORS=compact --interpret add.loft
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at add.loft:6:17
+--- loft 3 LOFT_ERRORS=compact --interpret text.loft
+Error: Cannot modify constant 'ROWS': a constant is read-only — bind it to a local first (`v = ROWS`), which copies, and write through the local at text.loft:6:19
+--- loft 3 LOFT_ERRORS=compact --interpret row.loft
+Error: Cannot modify constant 'ROWS': a constant is read-only — bind it to a local first (`v = ROWS`), which copies, and write through the local at row.loft:6:14
+--- loft 3 LOFT_ERRORS=compact --interpret rows.loft
+Error: Cannot modify constant 'ROWS': a constant is read-only — bind it to a local first (`v = ROWS`), which copies, and write through the local at rows.loft:6:12
+--- loft 3 LOFT_ERRORS=compact --interpret pair.loft
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at pair.loft:6:14
+Error: Cannot modify constant 'ROWS': a constant is read-only — bind it to a local first (`v = ROWS`), which copies, and write through the local at pair.loft:6:25
+--- loft 3 LOFT_ERRORS=compact --native whole.loft
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at whole.loft:6:13
+--- loft 3 LOFT_ERRORS=compact --native add.loft
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at add.loft:6:17
+--- loft 3 LOFT_ERRORS=compact --native text.loft
+Error: Cannot modify constant 'ROWS': a constant is read-only — bind it to a local first (`v = ROWS`), which copies, and write through the local at text.loft:6:19
+--- loft 3 LOFT_ERRORS=compact --native row.loft
+Error: Cannot modify constant 'ROWS': a constant is read-only — bind it to a local first (`v = ROWS`), which copies, and write through the local at row.loft:6:14
+--- loft 3 LOFT_ERRORS=compact --native rows.loft
+Error: Cannot modify constant 'ROWS': a constant is read-only — bind it to a local first (`v = ROWS`), which copies, and write through the local at rows.loft:6:12
+--- loft 3 LOFT_ERRORS=compact --native pair.loft
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at pair.loft:6:14
+Error: Cannot modify constant 'ROWS': a constant is read-only — bind it to a local first (`v = ROWS`), which copies, and write through the local at pair.loft:6:25
 === a_write_into_a_constant_is_refused_when_built_interpreted
 --- file element.loft
 PRIMES = [2, 3, 5, 7];
