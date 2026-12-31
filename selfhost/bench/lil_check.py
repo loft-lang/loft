@@ -343,6 +343,14 @@ def _is_wrong_answer(fr, co):
     return fr.startswith("differ") or co.startswith("fail")
 
 
+def _of_oracle_exit(rc, passes_here):
+    """The verdict where the Rust loft ended with `rc`, not 0.  One that was killed (-9)
+    answered nothing, so there is nothing to differ from."""
+    if rc == -9:
+        return "not measured (the Rust loft was stopped: timeout or out of memory)"
+    return f"differ silent-pass (oracle exit {rc})" if passes_here else f"oracle-fail exit {rc}"
+
+
 def _proc(cmd, env, timeout, cwd=None):
     start = time.monotonic()
     rc, out, err = _proc_untimed(cmd, env, timeout, cwd)
@@ -1199,7 +1207,7 @@ def _eval_vm_output(is_script, check_df, rc_w, out_w, rc_g, out_g, err_g, *,
             return "differ log mismatch", discovered_fns
         return "agree", discovered_fns
     if rc_w != 0:
-        return (f"differ silent-pass (oracle exit {rc_w})" if rc_g == 0 else f"oracle-fail exit {rc_w}"), None
+        return _of_oracle_exit(rc_w, rc_g == 0), None
     return _fmt_runner_fault(out_g, err_g, rc_g), None
 
 
@@ -1670,11 +1678,11 @@ def _run_special_defined(f, src, libs, loft, cgen, std, stages, tmp, env, timeou
                     oracle_cmd.extend([*lib_flags, "--interpret", f, *user_args] if is_prog else [*_lib_flags(f), "--tests", f])
                     rc_w, out_w, _ = _proc(oracle_cmd, cenv, cell_timeout, cwd=run_cwd)
                     if row["diag_done"] and row["failed"] == 0 and row["stop_code"] == 0:
-                        fr = "agree" if rc_w == 0 else f"differ silent-pass (oracle exit {rc_w})"
+                        fr = "agree" if rc_w == 0 else _of_oracle_exit(rc_w, True)
                         co = "pass"
                     else:
                         rc_sim = row["stop_code"] if row["stop_code"] >= 2 else 1
-                        fr = f"oracle-fail exit {rc_w}" if rc_w != 0 else _fmt_runner_fault("\n".join(row["diag_lines"]), "", rc_sim)
+                        fr = _of_oracle_exit(rc_w, False) if rc_w != 0 else _fmt_runner_fault("\n".join(row["diag_lines"]), "", rc_sim)
                         co = f"refused (exit {rc_sim})"
                     if fr != "agree" and agg_front == "agree":
                         agg_front = fr
@@ -1892,11 +1900,11 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                 rc_w, out_w, _ = _run_oracle()
                 if row["diag_done"]:
                     if row["failed"] == 0 and row["stop_code"] == 0:
-                        front = "agree" if rc_w == 0 else f"differ silent-pass (oracle exit {rc_w})"
+                        front = "agree" if rc_w == 0 else _of_oracle_exit(rc_w, True)
                         comp = "skipped (front held)" if (skip_cgen_on_hold and front != "agree") else "pass"
                     else:
                         rc_sim = row["stop_code"] if row["stop_code"] >= 2 else 1
-                        front = f"oracle-fail exit {rc_w}" if rc_w != 0 else _fmt_runner_fault("\n".join(row["diag_lines"]), "", rc_sim)
+                        front = _of_oracle_exit(rc_w, False) if rc_w != 0 else _fmt_runner_fault("\n".join(row["diag_lines"]), "", rc_sim)
                         comp = "skipped (front held)" if skip_cgen_on_hold else f"refused (exit {rc_sim})"
                 else:
                     m2_diag = os.path.join(job_tmp, "m2_diag.tsv")
@@ -1972,7 +1980,7 @@ def _check_defined_non_plain(f, loft, runner, cgen, std, tmp, env, timeout, suit
                 front = mid_stop
             else:
                 rc_w, _, _ = _run_oracle()
-                front = f"oracle-fail exit {rc_w}" if rc_w != 0 else f"fault {mid_stop}"
+                front = _of_oracle_exit(rc_w, False) if rc_w != 0 else f"fault {mid_stop}"
             comp = "skipped (front held)" if skip_cgen_on_hold else f"refused ({mid_stop})"
             if use_vc and "timeout" not in front and "timeout" not in comp:
                 fd, cd = verdict_cache.lil_def_digests(cl, osig)

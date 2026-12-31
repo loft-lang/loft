@@ -901,7 +901,7 @@ def _of_a_failed_run(rec):
     if not isinstance(rec, dict):
         return False
     said = str(rec.get("v") or rec.get("fr") or rec.get("co") or rec.get("stop") or "")
-    return "oracle exit" in said or said.startswith(("oracle-fail", "fault", "nobuild", "exit ", "refused (exit "))
+    return "oracle exit" in said or said.startswith(("oracle-fail", "not measured", "fault", "nobuild", "exit ", "refused (exit "))
 
 
 def _stage_records(root, cl, pk):
