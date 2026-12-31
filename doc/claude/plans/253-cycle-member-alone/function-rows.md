@@ -595,8 +595,9 @@ The 28 of 95 files of the elaborator that are not their cut when built alone (RE
 |---|---|
 | 12 refused: whether a call only reads is asked of the body | needed for correct code, so it is a field of the definition |
 | `el_ex_binary`: the growth of a callee's own return buffer is seen in its body and not in its header | the same: what a call moves is one field, read for a parsed and a placed callee alike |
-| the class of an answer, told differently in a circle | how a circle's facts are held, which is open |
-| the rest of the 15 with other C | not traced to a cause yet |
+| `el_ex_place`: the class of an answer; the whole build reads a callee outside the circle as parsed, a file alone reads its finished class | a compile has only definitions, so every build reads the same field; which of the two classes that is, is to be chosen |
+| `el_ex_slot`: the borrows known late | equal with `LOFT_NO_LATE_BORROWS=1`: such a borrow belongs in the definition its callers read |
+| the other 12 with other C | not traced to a cause; `el_ex_generic`, `el_ex_member` and `scope_scan` differ with either of the two switches tried |
 | `el_ex_tuple`: a name clash | cured by another name |
 
 ## The order of building, if it holds
