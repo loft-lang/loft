@@ -267,8 +267,71 @@ pub fn settle_list_returns(e: el::El) {
   }
 }
 
-// Between the passes: every return that is a parameter by way of a call names it.
+// Pass 2 read the body of `d`: a parameter only pass 1's borrows named leaves the return again
+// where every exit answers the function's own buffer (`fn cp(h: S) -> S { k = h; k }`: `k` is
+// built in the buffer, a copy of `h`).  An exit of any other form keeps it.
+pub fn settle_late_borrows(e: el::El, vars: el_vars::Vars, d: integer) {
+  if e.first_pass || len(e.answer_flows) == 0 {
+    return;
+  }
+  df = el::def(e, d);
+  if df.def_type != el::DT_FUNCTION || len(df.code) == 0 || el_types::base(return_of(e, d)) is TyVector {
+    return;
+  }
+  late: vector<integer> = [];
+  for f in e.answer_flows {
+    if f.caller == d {
+      late += [for p in f.params { p.param }];
+    }
+  }
+  if len(late) == 0 {
+    return;
+  }
+  exits: vector<ir::Node> = [df.code[0]!];
+  gather_exits(df.code[0]!, exits);
+  for x in exits {
+    if !answers_the_buffer(e, vars, df, x) {
+      return;
+    }
+  }
+  ret = return_of(e, d);
+  e.b.data.definitions[d].returned = [el_types::with_deps(ret, [for a in el_types::deps(ret) if !late.contains(a) { a }])];
+}
+
+fn gather_exits(n: ir::Node, exits: vector<ir::Node>) {
+  match n {
+    NdReturn { inner } => { exits += [inner]; },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    gather_exits(c, exits);
+  }
+}
+
+// Is every value `v` may be the function's own buffer, or null?
+fn answers_the_buffer(e: el::El, vars: el_vars::Vars, df: ir::Definition, v: ir::Node) -> boolean {
+  match v {
+    NdSpan { inner } => answers_the_buffer(e, vars, df, inner),
+    NdReturn { inner } => answers_the_buffer(e, vars, df, inner),
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      len(ops) > 0 && answers_the_buffer(e, vars, df, ops[-1]!)
+    },
+    NdInsert { items } => len(items) > 0 && answers_the_buffer(e, vars, df, items[-1]!),
+    NdIf { t, f } => answers_the_buffer(e, vars, df, t) && answers_the_buffer(e, vars, df, f),
+    NdVar { n } => {
+      a = if n >= 0 && n < len(vars.vars) { el_ex_base::attr_nr(df, el_vars::name_of(vars, n)) } else { -1 };
+      a >= 0 && df.attributes[a]!.hidden && len(el_types::deps(vars.vars[n]!.type_def[0] ?? ir::TyVoid)) == 0
+    },
+    NdCall { def_nr } => def_nr >= 0 && el::def(e, def_nr).name == "OpNullRefSentinel",
+    _ => false
+  }
+}
+
+// Between the passes: every return that is a parameter by way of a call names it.  What this adds
+// is kept for `settle_late_borrows`.
 pub fn close_late_borrows(e: el::El) {
+  late: vector<el::AnswerFlow> = [];
   grown = true;
   while grown {
     grown = false;
@@ -293,10 +356,11 @@ pub fn close_late_borrows(e: el::El) {
         }
       }
       if len(now) > len(had) {
+        late += [el::AnswerFlow { caller: f.caller, edges: [], params: [for a in now[len(had)..] { el::AnswerParam { step: -1, param: a } }] }];
         e.b.data.definitions[f.caller].returned = [el_types::with_deps(ret, now)];
         grown = true;
       }
     }
   }
-  e.answer_flows = [];
+  e.answer_flows = late;
 }

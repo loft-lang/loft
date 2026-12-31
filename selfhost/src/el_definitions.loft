@@ -2286,6 +2286,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   if e.context >= 0 {
     el_late_borrows::settle_list_return(e, e.context);
     el_late_borrows::note_answer_flow(e, vars, e.context);
+    el_late_borrows::settle_late_borrows(e, vars, e.context);
   }
   if len(annots) > 0 && !apply_annotations(e, e.context, annots, body != null) {
     e.context = -1;
