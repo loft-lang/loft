@@ -721,6 +721,27 @@ the construction states what it answers.
 `loft-suite/rules/closures/L-CapFields/two-closure-fields-of-one-struct-over-one-value-are-refused.loft`.
 **Catalogue:** `formal/operational.md` `(E-Asgn-Compound)` · `formal/closures.md` `(L-CapFields)`.
 
+## C221 — A name that still exists is not declared again
+
+**Decision.** `x: T = e` is refused where a variable `x` still exists: in the same block and in an inner one, at the
+same type and at another.  The message names both ways out: `x = e` to change the variable that is there, or another
+name for a new one.  After the block that bound `x` has ended the name is free, and two arms may each declare it.  A
+loop variable, a pattern's name and a parameter keep the refusal they have.
+**Why.** The line reads as a new variable and was a write to the outer one: `total: integer = 9` in a block changed the
+`total` around it.  At another type it gave the outer variable that type without a word, so a `u8` held 900.  Making it
+a new variable instead would let one name mean two things a few lines apart, which a loop variable may not either.
+**What it costs.** A program that declares a name twice on purpose, to empty a list again, drops the type from the
+second line.
+**Not decided.** Whether a lambda's local may have the name of a captured one; both compilers refuse the declaration
+today, with a message about the syntax.  And `const x = e`, with no type written, over a live `x`: it is a write to
+that `x` today, with the warning that the value before it is never read.
+Decided 2026-12-31 (owner, loft#3668).
+**Holds at:** `@C221` — `src/parser/binder_assign.rs` (`refuse_redeclared_local`),
+`selfhost/src/el_binder_refusal.loft` (`refuse_redeclared`); `(B-Declare)` in
+[formal/binding.md](formal/binding.md); guard
+`doc/claude/plans/254-rust-out/cells/rules/binding/B-Declare/3668-a-second-declaration-of-a-live-name-is-refused.loft`.
+**Catalogue:** `formal/binding.md` `(B-Declare)`.
+
 ## C220 — What a call puts a closure in does not outlive the closure it calls
 
 **Decision.** `fn held(f: fn() -> integer) -> H { H { h: fn() -> integer { f() } } }` answers a struct

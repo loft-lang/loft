@@ -758,7 +758,7 @@ impl Parser {
         if self.took_part_in_a_closure(old) {
             return true;
         }
-        if tp.is_unknown() || self.vars.is_declared(old) {
+        if tp.is_unknown() || self.vars.is_argument(old) {
             return false;
         }
         if self.first_pass {
@@ -946,7 +946,39 @@ impl Parser {
     /// known value type.
     pub(crate) fn loop_split_unforced(&self, old: u16) -> bool {
         self.took_part_in_a_closure(old)
-            || self.first_pass && !self.vars.is_declared(old) && self.vars.tp(old).is_unknown()
+            || self.first_pass && !self.vars.is_argument(old) && self.vars.tp(old).is_unknown()
+    }
+
+    /// `body_local_binding` for the ended binding `old` (loft#1145): this loop's own binding of the
+    /// name, at type `tp`, bound here.
+    pub(crate) fn loop_rebind(&mut self, old: u16, tp: &Type) -> u16 {
+        // The SOURCE spelling, not the bound one.  A variable already split once is
+        // named `e#b1`, and registering the next split under that would key the third
+        // loop by a name no `names` lookup ever asks for — measured: two loops worked
+        // and the third re-typed the second's binding.  `#` cannot occur in a loft
+        // identifier, so the prefix before `#b` is exactly what the program wrote.
+        self.rebound_at.remove(&(self.context, old));
+        let bound = self.vars.name(old).to_string();
+        let name = bound.split("#b").next().unwrap_or(&bound).to_string();
+        let v = self.vars.body_local_binding(
+            crate::variables::VarName::new(&name, self.vars.name_kind(old)),
+            old,
+            tp,
+            &mut self.lexer,
+        );
+        // Bound HERE, in this loop's body (`@FR-B-Scope`): without the record the new
+        // binding never ended, and a later loop could not take the spelling for its
+        // variable ("shadows a local still in scope").
+        self.record_binding(v);
+        // The store's target from here on, so it is the one this `=` defines.  The write
+        // below marks the name's FIRST resolution, which is the ended binding: a split
+        // first met on pass 2 — two loops whose values differ only in absence, which pass
+        // 1 cannot see yet — left the new binding undefined, and every read of it was
+        // "Unknown variable 'l#b1'".
+        if !self.first_pass {
+            self.vars.defined(v);
+        }
+        v
     }
 
     /// `@FR-B-Scope`, loft#1700 — a bind after the block that bound `old`'s name has ended

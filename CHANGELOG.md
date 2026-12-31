@@ -32,6 +32,12 @@ against the signed index (loft#3663).
 
 ### May need a change in your code
 
+**A name that still exists is not declared again.**  `total: integer = 9` in a block, with a `total` around it, read as a
+new variable and changed the outer one; with another type it changed that variable's type, so a `u8` could hold 900
+without a word.  It is refused now: *"`total` is declared already and still exists here"*.  Write `total = 9` to change
+the variable that is there, or give the new one a name of its own.  After the block that declared it a name is free
+again, and two arms of an `if` or a `match` may each declare it (loft#3668).
+
 **Only a value whose type has a `?` is a test by itself.**  `if n`, `!n`, `while len(v)` and a number, text, list or record
 stored where a `boolean` is declared asked whether the value was *there*, not what it held, so `if n` was true for `0`.
 With a `?` in its type (`n: integer?`) a value still answers that question.  Any other is refused, and the message writes
@@ -1251,6 +1257,10 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A name whose block ended takes any type again, also when it was written with one.**  After `{ v: integer = 1; }` a
+`v = "a"` in a later block was refused with *"Variable 'v' cannot change type"*, and so was a list of another kind.  The
+later one is a variable of its own, as it was already for a name bound without a type (loft#3661).
 
 **A function that answers a list inside a member of its argument answers a copy.**  Where two structs
 contain each other (`struct Bx { inn: In }`, `struct In { ps: vector<integer>, up: Bx? }`),

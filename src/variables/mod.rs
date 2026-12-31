@@ -3966,7 +3966,7 @@ impl Function {
         let Some(v) = self.variables.get(var_nr as usize) else {
             return false;
         };
-        if self.is_declared(var_nr) {
+        if self.is_argument(var_nr) {
             return false;
         }
         match (&v.type_def, type_def) {
@@ -3986,12 +3986,12 @@ impl Function {
     /// under a later `match` over `code`.  The rule makes them two bindings, each with its
     /// own type, and a dep list is part of the type.  Bound onto one variable, that variable
     /// kept the LAST bind's deps, so the first `bl` read as a view of `code`, and a rebind of
-    /// `b` released the store `bl` still viewed.  A declared local keeps its declaration.
+    /// `b` released the store `bl` still viewed.
     pub fn rebind_views_another_base(&self, var_nr: u16, type_def: &Type) -> bool {
         let Some(v) = self.variables.get(var_nr as usize) else {
             return false;
         };
-        if self.is_declared(var_nr) {
+        if self.is_argument(var_nr) {
             return false;
         }
         let old = v.type_def.depend();
@@ -4017,10 +4017,10 @@ impl Function {
         let Some(v) = self.variables.get(var_nr as usize) else {
             return false;
         };
-        if self.is_declared(var_nr) {
-            // An explicitly ANNOTATED local's type is a contract the author wrote down, and
-            // a parameter's belongs to the signature.  Neither is a candidate for a silent
-            // rebind, whatever the loop structure says.
+        // A parameter's type belongs to the signature, and its binding does not end.  A local
+        // written with a type keeps it for its own binding, which is the one that ended
+        // (loft#3661).
+        if self.is_argument(var_nr) {
             return false;
         }
         let cur = &v.type_def;
@@ -4041,7 +4041,12 @@ impl Function {
             matches!(t, Type::Tuple(_) | Type::Vector(_, _) | Type::Iterator(..))
                 || crate::data::is_collection(t)
         };
-        if (shaped(cur) && shaped(type_def)) || data.same_nullable_struct(cur, type_def).is_some() {
+        // (Two whose parts are all known are told apart below, loft#3661.)
+        let open =
+            |t: &Type| matches!(t, Type::Iterator(..)) || t.any_node(&mut |n| n.is_unknown());
+        if (shaped(cur) && shaped(type_def) && (open(cur) || open(type_def)))
+            || data.same_nullable_struct(cur, type_def).is_some()
+        {
             return false;
         }
         !cur.is_equal(type_def)

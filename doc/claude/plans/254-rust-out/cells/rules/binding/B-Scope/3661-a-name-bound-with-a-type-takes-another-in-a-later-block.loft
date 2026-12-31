@@ -1,0 +1,45 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Scope` (loft#3661): a bind after the block that bound the name starts a new binding, which may have another
+// type, also where the ended one was written with a type or holds a list.  Each line has a pair of types: a number, a
+// text, a float, a record, a list, a hash and an absent value, written with a type or not; in bare blocks, in the arms
+// of an `if` and in two loops; and the ended one's own block still reads its own value.
+//
+// @falsified-at: f460269edc
+//   CHANNEL: both compilers, on both backends
+//   WITNESS: "Variable 'v' cannot change type from integer to text".
+//   HOLDS: an ended name without a type, whose value was a number or a text.
+struct P { a: integer }
+struct K { id: integer, v: integer }
+
+fn arms(c: boolean) -> text {
+  if c { x: integer = 3; return "{x + 1}"; } else { x: text = "four"; return x + "!"; }
+}
+
+fn main() {
+  out: vector<text> = [];
+  { v: integer = 1; out += ["{v + 1}"]; }
+  { v: text = "a"; out += [v + "b"]; }
+  { v: float = 1.5; out += ["{v * 2.0}"]; }
+  { v = "plain"; out += [v]; }
+  { v: P = P { a: 7 }; v.a += 1; out += ["{v.a}"]; }
+  { v: vector<integer> = [1, 2]; v += [3]; out += ["{len(v)}"]; }
+  { v: vector<text> = ["x", "y"]; out += [v[1] ?? "-"]; }
+  { v: integer? = null; out += ["{v ?? 5}"]; }
+  { v: integer = 6; out += ["{v}"]; }
+  { v: hash<K[id]> = [K { id: 4, v: 40 }]; out += ["{v[4]?.v ?? 0}"]; }
+  assert(out.join(" ") == "2 ab 3 plain 8 3 y 5 6 40", "blocks, written with a type: {out.join(" ")}");
+  assert(arms(true) == "4" && arms(false) == "four!", "two arms");
+  got = "";
+  for i in 0..2 { w: integer = i + 1; got += "{w}"; }
+  for i in 0..2 { w: text = "t{i}"; got += w; }
+  for i in 0..2 { w: vector<integer> = [i, i]; got += "{len(w)}"; }
+  assert(got == "12t0t122", "loops: {got}");
+  { l = [1]; got = "{l[0] ?? 0}"; }
+  { l = ["a", "b"]; got += l[1] ?? "-"; }
+  { l: vector<float> = [2.5]; got += "{l[0] ?? 0.0}"; }
+  for i in 0..2 { l = [P { a: i }]; got += "{l[0]!.a}"; }
+  assert(got == "1b2.501", "lists: {got}");
+  println("ok");
+}
