@@ -4403,6 +4403,14 @@ pub fn handed_host_borrows() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_HANDED_HOST_BORROW").is_some())
 }
 
+/// `@FR-L-CapOwn` — `LOFT_NO_BUILT_RECORDS_ONLY=1` lets a closure-record local nothing builds count
+/// as a closure of its type that is in no staying struct: the type then keeps the release of its
+/// captures, and the frame releases them again.
+#[must_use]
+pub fn built_records_only_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_BUILT_RECORDS_ONLY").is_some())
+}
+
 /// `LOFT_NO_FRAME_HOST_BORROW=1` — a closure record built in a field of a struct that stays in
 /// the frame adopts what it captured, unless the frame hands the struct to a call
 /// (`scopes::capture_adoption::handed_host_records`, loft#2961): the struct's end and the frame
