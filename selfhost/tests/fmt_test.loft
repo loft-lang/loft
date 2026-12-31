@@ -5,6 +5,7 @@
 //
 // CHANNEL: the loft beside this program, run over a directory made for the test.  How a source is laid
 // out is held by the package itself, `tools/fmt/tests`.
+use lil_bash;
 use process;
 
 const TIDY = "fn main() {{\n  x = 1;\n}}\n";
@@ -12,12 +13,13 @@ const UNTIDY = "fn main(){{\n      x=1 ;\n}}\n";
 
 // The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
 fn beside() -> text {
-  own = "{program_directory()}/loft";
-  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
 }
 
 fn shell() -> boolean {
-  c: process::Command = "bash --version";
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("--version")}";
   c.run().ok
 }
 
@@ -36,7 +38,7 @@ fn put(path: text, said: text) { assert(file(path).write(said).ok(), path); }
 
 // `script` in `dir`, with `$LOFT` for the loft beside this program.
 fn sh(dir: text, script: text) -> process::Run {
-  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && LOFT=\"$2\" && {script}", "sh", dir, beside()])}";
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["cd \"$1\" && LOFT=\"$2\" && {script}", "sh", dir, beside()])}";
   c.run(timeout: 120000)
 }
 

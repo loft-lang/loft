@@ -776,7 +776,7 @@ pub fn stack_trace(self: state::State) {
     ep = self.lio[2] ?? 0;
     crt::fill(es, er, ep, self.images[sf]!);
     crt::set_text(es, er, ep, fpos, if d < 0 { "<worker>" } else { self.names[d] ?? "<worker>" });
-    crt::set_text(es, er, ep, filepos, if d < 0 { "" } else { self.files[self.def_files[d] ?? 0] ?? "" });
+    crt::set_text(es, er, ep, filepos, if d < 0 { "" } else { self.frame_files[self.def_files[d] ?? 0] ?? self.files[self.def_files[d] ?? 0] ?? "" });
     line = if k == first { 0 } else { self.call_line(fr.call_pos) };
     if lwide {
       crt::set_int(es, er, ep, lpos, line);

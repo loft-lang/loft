@@ -9217,7 +9217,8 @@ pub fn warn_dead_stores(
             }
             // A `&`-reference (`RefVar`) explicitly aliases its target; a write through it always
             // propagates, so never a dead store — exclude regardless of the ownership verdict.
-            if matches!(func.tp(v), crate::data::Type::RefVar(_)) {
+            // @FR-B-Ref-Alias: a link to a value struct (`q = &s.h`) has the type of what it names.
+            if matches!(func.tp(v), crate::data::Type::RefVar(_)) || func.names_a_place(v) {
                 continue;
             }
             let (reads, write_targets) = acc.get(i).copied().unwrap_or((0, 0));
@@ -9266,8 +9267,8 @@ pub fn warn_dead_stores(
             // (m unread) is a lost write, the same footgun as the vector copy. `ownership_of`
             // conservatively reports `Borrowed{source-view}` there, so without this explicit
             // value-struct test it is a false NEGATIVE. A plain reference `struct` ALIASES (the
-            // write propagates) and correctly stays `Borrowed` → silent; `&value struct` is a
-            // `RefVar`, already excluded above.
+            // write propagates) and correctly stays `Borrowed` → silent; a link to a value struct
+            // is excluded above.
             // The parser's own `(B-Copy)` verdict comes first: a bind it lowered as a COPY of a
             // place owns that copy, whatever dep the local's type keeps for its lifetime — a
             // text local bound from a field (`t = s.name`) carries the field's base (loft#1840).
@@ -9541,6 +9542,10 @@ fn report_writes_dead_after(
 /// file (empty for the function's own), line and column, each place once.  `capture` is the pattern
 /// capture that names what `v` holds, `None` for a local: every operator that changes what it holds
 /// counts there, an append as well as a store.  With `within`, only the writes in those statements.
+///
+/// A length observes how many elements there are and none of their values, so it is no reader of a
+/// store into one (`e[0] = 7; len(e)`).  It does read what an append, a removal or a clear did, so
+/// for a capture the two kinds of write are judged apart.
 fn writes_dead_after(
     data: &Data,
     def: &crate::data::Definition,
@@ -9584,31 +9589,39 @@ fn writes_dead_after(
             break;
         }
     }
-    let mut walk = PathLive {
-        data,
-        func,
-        v,
-        capture,
-        group: &group,
-        cx: AccessCx::new(data, func),
-        distinct: data.def_nr("OpDistinctStore"),
-        breaks: Vec::new(),
-        continues: Vec::new(),
-        span: None,
-        line: None,
-        lost: Vec::new(),
-        within,
-        acc: Vec::new(),
-        params: HashMap::default(),
-        confined,
-        answer_apart,
-        code: &def.code,
-        reach: None,
-    };
-    walk.live_in(&def.code, false, true);
+    let mut lost = Vec::new();
+    for capture in std::iter::once(None).chain(capture.map(Some)) {
+        let mut cx = AccessCx::new(data, func);
+        if capture.is_some() {
+            cx.lens = std::sync::Arc::default();
+        }
+        let mut walk = PathLive {
+            data,
+            func,
+            v,
+            capture,
+            group: &group,
+            cx,
+            distinct: data.def_nr("OpDistinctStore"),
+            breaks: Vec::new(),
+            continues: Vec::new(),
+            span: None,
+            line: None,
+            lost: Vec::new(),
+            within,
+            acc: Vec::new(),
+            params: HashMap::default(),
+            confined,
+            answer_apart,
+            code: &def.code,
+            reach: None,
+        };
+        walk.live_in(&def.code, false, true);
+        lost.append(&mut walk.lost);
+    }
     let mut seen = HashSet::default();
     let mut out = Vec::new();
-    for at in walk.lost {
+    for at in lost {
         let (line, col) = at
             .as_ref()
             .map_or_else(|| func.var_source(v), |p| (p.line, p.pos));
@@ -10375,8 +10388,12 @@ fn binds_a_returned_place(data: &Data, func: &Function, code: &Value, v: u16) ->
 
 /// A bind source that copies a place the program can still reach: another named local
 /// (`w = u`, `(B-Copy)`), or a call that returns a projection of an argument the caller named
-/// ([`copies_a_reachable_place`], `(F-Ret)`).
+/// ([`copies_a_reachable_place`], `(F-Ret)`).  A link names the place and copies nothing (`a = &v`,
+/// `@FR-B-Ref-Alias`).
 fn copies_a_place(data: &Data, func: &Function, rhs: &Value, v: u16) -> bool {
+    if func.names_a_place(v) {
+        return false;
+    }
     matches!(rhs.unspan(), Value::Var(x) if *x != v && !func.label(*x).starts_with('_') && !func.is_loop_step_view(*x))
         || copies_a_reachable_place(data, func, rhs)
 }

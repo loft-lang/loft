@@ -1,0 +1,158 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — what a tuple costs and names once it is lowered (`@FR-T-Record`, `@FR-B-Tuple-Own`, `@FR-L-Tuple`): an answered
+// tuple copies a list it holds once, into its record; a tuple bound to a local copies it for itself; and no type
+// that outlives a function names a store of that function's frame.  Beside them, what every way out of a loop frees.
+//
+// CHANNEL: `loft introspect`, the body of one function; the types in the image `--emit-image` writes; the C.
+// WITNESS: a second `OpAppendVector` of an answered list, none for a local; a member's type that names a variable.
+// HOLDS: the answers, which every program here prints and the test compares first.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_ir/src
+use process;
+use forms;
+use ir;
+use load;
+
+const TUPLES = `fn answered() -> (vector<integer>, integer) {{ vl: vector<integer> = [10, 20]; (vl, 9) }}
+fn bound() -> integer {{ vl: vector<integer> = [10, 20]; t = (vl, 9); len(t.0) }}
+fn handed_on(v: vector<integer>) -> (vector<integer>, integer) {{ (v, 9) }}
+fn main() {{
+  t = answered();
+  w: vector<integer> = [1, 2, 3];
+  u = handed_on(w);
+  println("{{len(t.0)}} {{bound()}} {{len(u.0)}}");
+}}
+`;
+
+const MEMBERS = `enum Tag {{ TNone, TVal {{ k: integer }} }}
+struct Rec {{ v: integer }}
+struct KeyRec {{ k: integer, w: text }}
+struct Node {{ n: integer, p: (integer, Rec?) }}
+fn mk() -> vector<(integer, text)> {{
+  [for i in 0..3 {{ (i, "x{{i}}") }}]
+}}
+fn seed(a: integer, b: integer, c: integer) -> integer {{
+  xs = [for i in 0..2 {{ (i + a + b + c, "x{{i}}") }}];
+  zs = [(0, "z{{a}}"), (1, "b")];
+  ms = [0, 1].map(|i| {{ (i, "m{{i}}") }});
+  h: hash<KeyRec[k]> = [KeyRec {{ k: a, w: "hk" }}];
+  r = Rec {{ v: b }};
+  ys = [(a, "s{{b}}", [a, b], r, Tag::TVal {{ k: c }}, h, (a, "t{{c}}"))];
+  len(xs) + len(zs) + len(ms) + len(ys)
+}}
+fn main() {{
+  leaf = Node {{ n: 1, p: (0, null) }};
+  println("{{seed(1, 2, 3)}} {{leaf.n}} {{len(mk())}}");
+}}
+`;
+
+const WAYS_OUT = `fn f(name: text) -> integer {{
+  for stem in ["a", "b"] {{
+    if name == "{{stem}}x" {{ return 1; }}
+    if name == "{{stem}}y" {{ return 2; }}
+  }}
+  0
+}}
+fn main() {{ println("{{f("ax")}} {{f("by")}} {{f("q")}}"); }}
+`;
+
+// A program of its own, that prints `says` first.
+fn program(name: text, source: text, says: text) -> text {
+  d = "{temp_dir() ?? "."}/loft-lowered-{ticks()}-{name}";
+  assert(mkdir_all(d).ok() && file("{d}/p.loft").write(source).ok(), d);
+  assert(forms::told(["{d}/p.loft"]).trim() == says, "the answers: {forms::told(["{d}/p.loft"])}");
+  d
+}
+
+fn gone(d: text) {
+  away: process::Command = "rm -rf {process::path(d)}";
+  _ = away.run();
+}
+
+fn test_an_answered_tuple_copies_its_list_once() {
+  d = program("copies", TUPLES, "2 2 3");
+  l = forms::listing("{d}/p.loft", []);
+  for f in ["n_answered", "n_handed_on"] {
+    b = forms::body(l, f);
+    assert(forms::count(b, "OpAppendVector(") == 1, "{f} copies its list once, into the record:\n{b}");
+  }
+  b = forms::body(l, "n_bound");
+  assert(forms::count(b, "OpAppendVector(") == 1, "a tuple of its own holds a copy:\n{b}");
+  forms::has(b, ["_tupcopy_1"]);
+  gone(d);
+}
+
+fn test_a_list_of_tuples_names_no_work_text_of_the_frame() {
+  d = program("types", MEMBERS, "7 1 3");
+  l = forms::listing("{d}/p.loft", []);
+  for f in ["n_mk", "n_seed"] {
+    b = forms::body(l, f);
+    assert(b.contains("vector<(integer, text)>["), "{f} builds a list of tuples:\n{b}");
+    forms::lacks(b, ["vector<(integer, text["]);
+  }
+  gone(d);
+}
+
+fn test_a_stored_tuple_type_names_no_store_of_a_frame() {
+  d = program("stored", MEMBERS, "7 1 3");
+  _ = forms::told(["--emit-image", "{d}/p.store", "{d}/p.loft"]);
+  b = load::load("{d}/p.store")!;
+  seen = 0;
+  for def in b.data.definitions {
+    if !def.name.starts_with("__tuple<") { continue; }
+    seen += 1;
+    for a in def.attributes {
+      // (65535 is the type of what the host made: no variable.)
+      t = "{a.typedef}".replace(" ", "");
+      assert(forms::count(t, "dep:[") == forms::count(t, "dep:[]") + forms::count(t, "dep:[65535]"), "{def.name}.{a.name}: {t}");
+    }
+  }
+  assert(seen >= 3, "{seen} tuple types");
+  gone(d);
+}
+
+// loft#2313: a text that a LATER statement of the loop makes still holds what the round before it left there.
+fn test_every_way_out_of_a_loop_frees_the_texts_of_all_its_statements() {
+  d = program("ways", WAYS_OUT, "1 2 0");
+  _ = forms::told(["--native-emit", "{d}/p.c", "{d}/p.loft"]);
+  c = file("{d}/p.c").content() ?? "";
+  from = c.find("static int64_t n_f__fr(") ?? -1;
+  // (The first is the line that declares it, where the body follows.)
+  for at in 0..2 {
+    head = c[from..].find("\n")!;
+    if c[from..from + head].ends_with("{{") { break; }
+    from += 1 + (c[from + 1..].find("static int64_t n_f__fr(") ?? 0);
+    assert(at == 0, "the body of f");
+  }
+  body: vector<text> = [];
+  for line in c[from..].split('\n') {
+    if line == "}}" { break; }
+    body += [line.trim()];
+  }
+  texts = [for x in body if x.starts_with("loft_text t") { x[10..].split(' ')[0]! }];
+  assert(len(texts) >= 2, "a text for each question: {body.join("\n")}");
+  outs = 0;
+  for x in body {
+    label = if x.starts_with("goto loft_rt") { "{x[5..size(x) - 1]}:" } else { "" };
+    if label == "" && !x.starts_with("return ") { continue; }
+    outs += 1;
+    // What is freed before it, and behind the label it goes to, up to the way out.
+    freed = "";
+    for k in rev(0..x#index) {
+      if !body[k]!.contains("_free(cx, &") && !body[k]!.contains("loft_wpark_put(") && !body[k]!.starts_with("loft_rt") { break; }
+      freed += body[k]!;
+    }
+    if label != "" {
+      begun = false;
+      for y in body {
+        if y == label { begun = true; }
+        if begun && y.starts_with("return ") { break; }
+        if begun { freed += y; }
+      }
+    }
+    for t in texts { assert(freed.contains("loft_text_free(cx, &{t});"), "way out {outs} (`{x}`) frees {t}:\n{body.join("\n")}"); }
+  }
+  assert(outs >= 3, "two ways out of the loop and the end: {body.join("\n")}");
+  gone(d);
+}

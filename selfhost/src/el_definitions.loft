@@ -66,7 +66,6 @@ use el_diag;
 use el_advice;
 use el_own_files;
 use el_name_style;
-use el_api_advice;
 use el_ex_instance;
 use el_ex_literal;
 use el_ex_null;
@@ -2264,7 +2263,6 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     name_at = el::name_tok(e, at, name);
     el_advice::check_complexity(e, e.context, body!, name_at);
     el_advice::check_signature(e, e.context, name_at);
-    if bclean { el_api_advice::check(e, vars, e.context, name_at); }
   }
   // `@FR-M-Fixed` — carry `&` link edges past function body storage so `check_match_guards`
   // sees every name of a matched place (`@FR-M-Absent` tracks absent-subject matches on `El`).

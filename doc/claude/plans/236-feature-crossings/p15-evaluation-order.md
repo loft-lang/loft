@@ -164,7 +164,7 @@ silent; D1 ends the run with "a store was freed twice" on every configuration.
   `layout.md` `(L-Null)` drops a write to a place that names no record, raising nothing.  A
   right side that grows the vector past a reallocation, or clears it, answers by the same two
   rules on both backends.  Suite
-  `E-Asgn/an-element-write-whose-right-side-moves-the-end-past-its-index-is-dropped`.
+  `E-Asgn/an-element-write-whose-right-side-takes-its-element-is-dropped`.
 
 ## The docs and the catalogue, checked
 

@@ -7,16 +7,18 @@
 // CHANNEL: the loft beside this program, run with `--native-esp` over a stand-in ESP-IDF made here: an
 // `idf.py` that leaves a map and an app, and an `objdump` that prints a disassembly.  Read are the files of
 // the project, the report, the exit code and what is said.
+use lil_bash;
 use process;
 
 // The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
 fn beside() -> text {
-  own = "{program_directory()}/loft";
-  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
 }
 
 fn shell() -> boolean {
-  c: process::Command = "bash --version";
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("--version")}";
   c.run().ok
 }
 
@@ -39,7 +41,8 @@ fn away(dir: text) {
   assert(c.run().ok, dir);
 }
 
-fn has(whole: text, part: text) { assert(whole.contains(part), "`{part}` is not in: {whole}"); }
+// (A path is shown the way the host writes it.)
+fn has(whole: text, part: text) { assert(whole.contains(part) || whole.replace("\\", "/").contains(part), "`{part}` is not in: {whole}"); }
 
 const PROGRAM = "fn main() {{\n  println(file(\"level.txt\").content() ?? \"none\");\n}}\n";
 
@@ -55,7 +58,7 @@ fn project(name: text) -> text {
   put("{dir}/app/game.loft", PROGRAM);
   put("{dir}/app/level.txt", "ab\"");
   put("{dir}/app/other.txt", "nobody opens it");
-  put("{dir}/idf/export.sh", "echo a banner\nPATH=\"$IDF_PATH/bin:$PATH\"\n");
+  put("{dir}/idf/export.sh", "echo a banner\nPATH=\"$(cd \"$IDF_PATH/bin\" && pwd):$PATH\"\n");
   put("{dir}/idf/map", MAP);
   put("{dir}/idf/disasm", DISASM);
   script("{dir}/idf/bin/idf.py", "[ \"$1\" = -C ] && [ \"$3\" = -B ] && [ \"$5\" = build ] || exit 9\nif [ -f \"$IDF_PATH/broken\" ]; then echo 'main/loft_app.c: no such luck' >&2; exit 2; fi\nmkdir -p \"$4\"\ncp \"$IDF_PATH/map\" \"$4/application.map\"\necho app > \"$4/application.bin\"\necho elf > \"$4/application.elf\"\n");
@@ -65,7 +68,7 @@ fn project(name: text) -> text {
 
 // A device is 32 bits wide unless the build says otherwise.  Through a shell, which starts words with `-`.
 fn build(dir: text, idf: text, options: text) -> process::Run {
-  c: process::Command = "bash {process::flag("-c")} {process::args(["IDF_PATH=\"$1\" HOME=\"$2\" exec \"$3\" --no-warnings {options} --native-esp \"$2/out\" \"$2/app/game.loft\"", "sh", idf, dir, beside()])}";
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["IDF_PATH=\"$1\" HOME=\"$2\" exec \"$3\" --no-warnings {options} --native-esp \"$2/out\" \"$2/app/game.loft\"", "sh", idf, dir, beside()])}";
   c.run(timeout: 280000)
 }
 
