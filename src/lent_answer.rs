@@ -163,7 +163,7 @@ fn find_calls<'a>(n: &'a Value, data: &Data, out: &mut Vec<(Option<u16>, &'a Val
         matches!(v.unspan(), Value::Call(f, _)
             if !data.def(*f).is_operator() && element_of(data.def(*f).returned()).is_some())
     };
-    match n.unspan() {
+    match n {
         Value::Set(v, rhs) if answers(rhs) => out.push((Some(*v), rhs)),
         Value::Call(op, args)
             if reads_length(data, *op) && args.len() == 1 && answers(&args[0]) =>
