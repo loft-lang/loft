@@ -1241,10 +1241,6 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
-**A list chosen beside a call through a function value is freed once.**  `a = if c { [E { k: 5 }] } else { f(p) }`, with
-`f` a function value that answers its `&` argument, released `p`'s list with `a`, and a later write to `p` could show in
-`a`.  `a` has a list of its own now, as where the function is called by its name (loft#3624).
-
 **A loop over a key range reads its source once.**  `for p in made().a[1..9] { … }` called `made` again at
 every step, and `v[i]!.a[1..9]` went on in another collection when the loop's body changed `i`.  The same
 held for a partial key, `rev(…)`, a comprehension and a loop in a format string.  A closure in such a loop

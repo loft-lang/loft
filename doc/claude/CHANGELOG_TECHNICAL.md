@@ -16,13 +16,6 @@ A field typed `T?` of a record, or as an enum whose variants carry fields, is wr
 is zeroed.  `rebuild_watch` in `parser/objects.rs` (in loft `el_ex_place::variant_field_reads`) builds the literal apart
 where such a field names the place, as it did for a collection field (`@FR-E-Asgn`).
 
-### A loop over a key range holds its source in a local (loft#3281, loft#3283)
-
-`parser/collections.rs::hold_range_source` (in loft `el_ex_key_range::range_source`) binds the source of a key range or a
-partial key ahead of the walk, as `hold_loop_value` does for a whole collection, so `OpIterate` and every `OpStep` read
-one place (`@FR-I-For`).  A place that cannot move is read as it was.  `viewing_its_holder` names the record a `!` or a
-`??` holds as what such a local borrows, so it frees nothing of its own (`@FR-H-FreeTwice`).
-
 ### A place a function value answers keeps its owner in an arm (loft#3624)
 
 `a = if c { [E { k: 5 }] } else { f(p) }`, `f` a function value that answers its `&` argument (`@FR-B-RefType-Return`,
