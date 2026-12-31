@@ -10,14 +10,6 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
-### `operator copy` does not copy the closure a field holds (loft#3628)
-
-A copy of a struct with `operator copy` was allowed whatever its function field held.  The copy got the pointer to the
-closure, so a closure that adopted a store was released by both structs, or read after the first was gone.
-`lease::copy_reach` asks each field for its closure record now, as `Data::owns_droppable` does, in both halves
-(`@FR-H-Copy-Refuse`, `@FR-H-Lease`), and the refusal names the field.  No release carried `operator copy`.
-`LOFT_NO_CLOSURE_FIELD_REFUSE=1` allows the copy.
-
 ### A field written through its variant is watched for the place it replaces (loft#3278)
 
 A field typed `T?` of a record, or as an enum whose variants carry fields, is written through its place after its variant

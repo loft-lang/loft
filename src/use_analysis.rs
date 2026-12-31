@@ -7942,7 +7942,7 @@ fn raise_copy_refusals(
         diags.add_at_coded(
             crate::diagnostics::Level::Error,
             Some("copy-of-droppable"),
-            &(refusal.message(who.as_deref(), &tp) + &crate::lease::uncopied_closure(cx.data, &tp)),
+            &refusal.message(who.as_deref(), &tp),
             file,
             line,
             col,

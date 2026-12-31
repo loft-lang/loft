@@ -144,13 +144,6 @@ fn reach_def(b: ir::Bundle, d_nr: integer, iter_d: integer, seen: &vector<intege
   }
   for a in b.data.definitions[d_nr]!.attributes {
     reach_type(b, a.typedef[0] ?? ir::TyVoid, iter_d, seen, out);
-    // `@FR-H-Copy-Refuse` — a closure that adopted a store has no copy: the hook of the struct that
-    // holds it copies the pointer, and both structs release the closure (loft#3628).
-    // `LOFT_NO_CLOSURE_FIELD_REFUSE=1` (BOTH_BACKEND_CLOSURE_SWITCHES.md) lets it be copied.
-    if !out.refused && binds::base(a.typedef[0] ?? ir::TyVoid) is TyFunction && env_variable("LOFT_NO_CLOSURE_FIELD_REFUSE") == null
-      && fn_field_record_with(b, a, hooks_of(b)) >= 0 {
-      out.refused = true;
-    }
   }
   // An enum's variants are its children, each with its own payload fields.
   if b.data.definitions[d_nr]!.def_type == 3 {
@@ -160,21 +153,6 @@ fn reach_def(b: ir::Bundle, d_nr: integer, iter_d: integer, seen: &vector<intege
       }
     }
   }
-}
-
-// What a refused copy of the type named `tp` says beside the refusal, where the type declares
-// `operator copy`: which of its fields holds the closure the hook cannot copy.
-pub fn uncopied_closure(b: ir::Bundle, tp: text) -> text {
-  for d in b.data.definitions {
-    if d.name == tp && len(d.attributes) > 0 && copy_hook_nr(b, d#index) != NONE && env_variable("LOFT_NO_CLOSURE_FIELD_REFUSE") == null {
-      for a in d.attributes {
-        if fn_field_record_with(b, a, hooks_of(b)) >= 0 {
-          return ". `operator copy` does not copy the closure that `{tp}.{a.name}` holds";
-        }
-      }
-    }
-  }
-  ""
 }
 
 // `Data::type_owns_droppable_anywhere`.

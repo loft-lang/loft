@@ -942,8 +942,7 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
              members'.  The copy is then a structure the function OWNS — a local it fills is
              not the caller's record, and placing or returning it is a move.
   (H-Copy-Refuse) a COPY of a type that owns a droppable without `operator copy` — the type itself,
-             or a member at any depth, a closure that adopted a store among them (H-Lease; no
-             hook copies a closure) — is a COMPILE-TIME ERROR on the line that writes it,
+             or a member at any depth — is a COMPILE-TIME ERROR on the line that writes it,
              whatever the program does after that line.  A copy places a value the function
              does NOT own — a parameter, or a local holding the caller's record, since the
              caller releases it; a member of a container (`s.h`, `v[i]`, `t.0`, `mk().h`),

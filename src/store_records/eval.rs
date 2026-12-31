@@ -1086,19 +1086,15 @@ impl Run<'_> {
             return;
         };
         // A type with no release function runs no hook on either structure.
-        // One whose field holds a closure that adopted a store releases that store, hook or none.
-        let closure = self.holds_closure_field(&tp, &mut Vec::new());
-        if !data.any_drop_hook() && !closure
+        if !data.any_drop_hook()
             || !data.type_owns_droppable_anywhere(&tp)
             || data.drop_cascade_nr(def) == u32::MAX
         {
             return;
         }
         // A type that declares `OpCopy` gives a copy a lease of its own (the hook runs on it).
-        // But no hook copies a closure (loft#3628), so such a copy shares it with its source.
-        let own_lease = !closure
-            && (crate::lease::copy_cascade_nr(data, def) != u32::MAX
-                || crate::lease::copy_hook_nr(data, def) != u32::MAX);
+        let own_lease = crate::lease::copy_cascade_nr(data, def) != u32::MAX
+            || crate::lease::copy_hook_nr(data, def) != u32::MAX;
         if let Value::Var(src) = val.unspan()
             && !function.is_argument(*src)
         {
@@ -1135,18 +1131,10 @@ impl Run<'_> {
         self.find(
             "copied-lease",
             u32::MAX,
-            if closure {
-                format!(
-                    "`{name}` is a copy of a `{ty}`, whose field holds a closure no copy is made \
-                     of: the copy and its source each release it"
-                )
-            } else {
-                format!(
-                    "`{name}` is a copy the code generator makes of a `{ty}`, which owns a \
-                     droppable and declares no `operator copy`: the copy and its source each run \
-                     the drop hook"
-                )
-            },
+            format!(
+                "`{name}` is a copy the code generator makes of a `{ty}`, which owns a droppable \
+                 and declares no `operator copy`: the copy and its source each run the drop hook"
+            ),
         );
     }
 
