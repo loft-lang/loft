@@ -146,7 +146,7 @@ fn walk_fresh_buffer(b: ir::Bundle, n: ir::Node, buf: integer, free_op: integer,
 }
 
 fn fresh_buffer(b: ir::Bundle, code: ir::Node, buf: integer, d: integer, free_op: integer) -> boolean {
-  f = b.data.definitions[d]!.variables;
+  f = b.data.bodies[d]!.variables;
   if buf < 0 || buf >= len(f.variables) {
     return false;
   }
@@ -199,7 +199,7 @@ fn walk_minted_only(b: ir::Bundle, n: ir::Node, x: integer, mint: integer) -> bo
 }
 
 fn minted_only(b: ir::Bundle, code: ir::Node, d: integer, x: integer, ops: Ops) -> boolean {
-  f = b.data.definitions[d]!.variables;
+  f = b.data.bodies[d]!.variables;
   if x < 0 || x >= len(f.variables) {
     return false;
   }
@@ -213,7 +213,7 @@ fn minted_only(b: ir::Bundle, code: ir::Node, d: integer, x: integer, ops: Ops) 
 // Is `val` another variable bound as the copy the bind lowering answers — a fresh store or null
 // (`@C181`, `@FR-B-Copy`)?
 fn is_var_copy_rebind(b: ir::Bundle, own_ops: own::Ops, d: integer, param: integer, val: ir::Node, src: integer) -> boolean {
-  f = b.data.definitions[d]!.variables;
+  f = b.data.bodies[d]!.variables;
   if param < 0 || param >= len(f.variables) || src < 0 || src >= len(f.variables) || src == param {
     return false;
   }
@@ -966,7 +966,8 @@ fn fold_kept_params(b: ir::Bundle, ops: Ops, report: boolean) -> integer {
   }
   total = 0;
   for d in b.data.definitions {
-    if !ir_pass_tree::has_body(d)
+    d_body = &b.data.bodies[d#index]!;
+    if !ir_pass_tree::has_body(d, d_body)
       || d.name.starts_with("Op")
       || d.rust != ""
       || d.native != ""
@@ -974,12 +975,12 @@ fn fold_kept_params(b: ir::Bundle, ops: Ops, report: boolean) -> integer {
       continue;
     }
     d_nr = d#index;
-    code = d.code[0]!;
+    code = d_body.code[0]!;
     top0 = list_of(code);
     if top0 == null {
       continue;
     }
-    candidates = entry_puts(top0!, d.variables, ops);
+    candidates = entry_puts(top0!, d_body.variables, ops);
     if len(candidates) == 0 {
       continue;
     }
@@ -1020,10 +1021,10 @@ fn fold_kept_params(b: ir::Bundle, ops: Ops, report: boolean) -> integer {
       folded += [cand.c];
     }
     if len(folded) > 0 {
-      b.data.definitions[d_nr].code = [code];
+      b.data.bodies[d_nr].code = [code];
       if report {
         for c in folded {
-          eprintln("param-kept\t{d.name}\t{scope_fn::name(d.variables, c)}");
+          eprintln("param-kept\t{d.name}\t{scope_fn::name(d_body.variables, c)}");
         }
       }
       total += len(folded);
@@ -1054,7 +1055,8 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     return total;
   }
   for d in b.data.definitions {
-    if !ir_pass_tree::has_body(d)
+    d_body = &b.data.bodies[d#index]!;
+    if !ir_pass_tree::has_body(d, d_body)
       || d.name.starts_with("Op")
       || d.rust != ""
       || d.native != ""
@@ -1062,9 +1064,9 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
       continue;
     }
     d_nr = d#index;
-    code = d.code[0]!;
+    code = d_body.code[0]!;
     pairs: vector<WitnessPair> = [];
-    collect_entry_witnesses(code, d.variables, ops, pairs);
+    collect_entry_witnesses(code, d_body.variables, ops, pairs);
     if len(pairs) == 0 {
       continue;
     }
@@ -1081,9 +1083,9 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
     for pr in accepted {
       before = code;
       apply_in(b, before, d_nr, code, pr.c, pr.w, ops);
-      b.data.definitions[d_nr].variables.variables[pr.w].skip_free = false;
+      b.data.bodies[d_nr].variables.variables[pr.w].skip_free = false;
     }
-    b.data.definitions[d_nr].code = [code];
+    b.data.bodies[d_nr].code = [code];
   }
   total
 }

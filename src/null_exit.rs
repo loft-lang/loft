@@ -170,7 +170,7 @@ pub fn rewrite(data: &mut Data, database: &mut Stores, d_nr: u32) {
     if cx.sentinel == u32::MAX || cx.replace == u32::MAX {
         return;
     }
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     cx.walk(&mut code, true);
     // A local the answer is bound to (`__ret_N = if … { null } else { … }; return __ret_N`)
     // answers through its assignments, when its exits are all that read it: a local read
@@ -194,5 +194,5 @@ pub fn rewrite(data: &mut Data, database: &mut Stores, d_nr: u32) {
     if !cx.temps.is_empty() {
         cx.walk(&mut code, true);
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
 }

@@ -422,7 +422,7 @@ fn apart_mint(
     if !(tiers.mint && tiers.record_push && tiers.push && crate::keys::apart_mint_enabled()) {
         return None;
     }
-    let vars = data.def(def_nr).variables();
+    let vars = data.body(def_nr).variables();
     let mut target: Option<MintTarget> = None;
     let mut ok = true;
     for op in &body.operators {
@@ -645,12 +645,12 @@ fn apart_hoist(
         super::apart::Callees {
             fx,
             owned,
-            code: data.def(def_nr).code(),
+            code: data.body(def_nr).code(),
         },
     );
     crate::rewrite_census::fired("R-Header/apart", vectors.len());
     if !vectors.is_empty() && std::env::var("LOFT_TRACE_HOIST_DECLINE").is_ok() {
-        let vars = data.def(def_nr).variables();
+        let vars = data.body(def_nr).variables();
         eprintln!(
             "hoist: {} loop {} keeps {} header(s) apart from what declined it: {:?}",
             data.def(def_nr).name(),
@@ -692,7 +692,7 @@ pub(crate) fn rebound_apart_headers(
     if crate::env_once!(std::env::var("LOFT_NO_REBOUND_HEADER").is_ok_and(|v| v != "0")) {
         return Vec::new();
     }
-    let vars = data.def(def_nr).variables();
+    let vars = data.body(def_nr).variables();
     let rebound = super::body_writes::rebound_vars(body, data, vars);
     let navigates = |v: u16| {
         let mut ok = true;
@@ -750,7 +750,7 @@ pub(crate) fn rebound_apart_headers(
         super::apart::Callees {
             fx,
             owned,
-            code: data.def(def_nr).code(),
+            code: data.body(def_nr).code(),
         },
     );
     if trace {
@@ -785,7 +785,7 @@ pub(crate) fn grown_apart_headers(
     if crate::env_once!(std::env::var("LOFT_NO_GROWN_HEADER").is_ok_and(|v| v != "0")) {
         return Vec::new();
     }
-    let vars = data.def(def_nr).variables();
+    let vars = data.body(def_nr).variables();
     let rebound = super::body_writes::rebound_vars(body, data, vars);
     let candidates: Vec<(PathKey, Value)> = indexed_vectors(body, data, def_nr)
         .into_iter()
@@ -803,7 +803,7 @@ pub(crate) fn grown_apart_headers(
         super::apart::Callees {
             fx,
             owned,
-            code: data.def(def_nr).code(),
+            code: data.body(def_nr).code(),
         },
     );
     if std::env::var("LOFT_TRACE_HOIST_DECLINE").is_ok() {
@@ -894,7 +894,7 @@ pub fn hoistable(
         movers: Vec::new(),
         apart_mint: false,
     };
-    let vars = data.def(def_nr).variables();
+    let vars = data.body(def_nr).variables();
     let rebound = rebound_vars(body, data, vars);
     // (key, the (record type, offset) pairs a write evicts it by, the call) in
     // first-appearance order.  A bare variable's field has one pair; a field reached through
@@ -924,7 +924,7 @@ pub fn hoistable(
             op.any_node(&mut |n| {
                 if let Value::Call(f, args) = n
                     && (*f as usize) < data.definitions.len()
-                    && matches!(data.def(*f).code(), Value::Block(_))
+                    && matches!(data.body(*f).code(), Value::Block(_))
                     && let Some(fi) = callee_inputs(*f, data, stores, fx)
                 {
                     for (pf, offs, path) in &fi.headers {
@@ -1433,7 +1433,8 @@ fn callee_inputs_inner(
         return None;
     }
     let def = data.def(d_nr);
-    let Value::Block(body) = def.code().unspan() else {
+    let def_body = data.body(d_nr);
+    let Value::Block(body) = def_body.code().unspan() else {
         return None;
     };
     // `.base()`: the shape question sees through a `τ?` result (`@FR-N-Shape`).
@@ -1445,7 +1446,7 @@ fn callee_inputs_inner(
     {
         return None;
     }
-    let vars = def.variables();
+    let vars = def_body.variables();
     let params = u16::try_from(def.attributes().len()).ok()?;
     let rebound = rebound_vars(body, data, vars);
     // What the body writes, as the caller's gate accounts it (`@FR-R-Callee`): a
@@ -1490,7 +1491,7 @@ fn callee_inputs_inner(
             && (!offs.is_empty() || matches!(vars.tp(root).peel_link(), Type::Vector(_, _)))
     };
     let mut out = CalleeInputs::default();
-    def.code().any_node(&mut |n| {
+    def_body.code().any_node(&mut |n| {
         match n {
             Value::Call(g, args) if (*g as usize) < data.definitions.len() => {
                 if let Some((p, fld)) = scalar_read(data.def(*g).name(), args) {
@@ -1526,10 +1527,10 @@ fn callee_inputs_inner(
         false
     });
     // What a callee this body passes a parameter on to reads of it.
-    def.code().any_node(&mut |n| {
+    def_body.code().any_node(&mut |n| {
         if let Value::Call(f, args) = n
             && (*f as usize) < data.definitions.len()
-            && matches!(data.def(*f).code(), Value::Block(_))
+            && matches!(data.body(*f).code(), Value::Block(_))
             && let Some(fi) = callee_inputs(*f, data, stores, fx)
         {
             for (pf, fld, getter) in &fi.scalars {
@@ -1647,7 +1648,7 @@ pub fn view_def_header(
     let Value::Set(d, rhs) = stmts.get(at)?.unspan() else {
         return None;
     };
-    let vars = data.def(def_nr).variables();
+    let vars = data.body(def_nr).variables();
     if !matches!(vars.tp(*d).peel_link(), Type::Vector(_, _)) {
         return None;
     }
@@ -1814,7 +1815,7 @@ pub fn record_view_ptr(
         return Err("not a binding");
     };
     let r = &r;
-    let vars = data.def(def_nr).variables();
+    let vars = data.body(def_nr).variables();
     // A NULLABLE view (`e = v[i]` without `?`, a `for e in v` loop variable whose null is
     // the loop's end signal) is the same record or the null DbRef: the address is null
     // there and every read through it answers the getter's own sentinel, exactly as the
@@ -1892,7 +1893,7 @@ pub fn param_view_ptr(
     facts: Option<&StoreFacts>,
     owned: Option<&HoistOwned>,
 ) -> Result<u16, &'static str> {
-    let vars = data.def(def_nr).variables();
+    let vars = data.body(def_nr).variables();
     if !vars.is_argument(p) {
         return Err("not a parameter");
     }
@@ -1990,7 +1991,7 @@ pub fn mint_window(
     // The element is a fresh record whatever its type: the window's writes carry the
     // offsets the literal's lowering resolved, so the address asks no layout.  (A
     // struct-enum element's variable is typed by a placeholder record, not by the enum.)
-    let e_tp = data.def(def_nr).variables().tp(*e);
+    let e_tp = data.body(def_nr).variables().tp(*e);
     // `.base()`: the shape question sees through a `τ?` slot (`@FR-N-Shape`).
     let is_record = matches!(e_tp.base(), Type::Reference(_, _) | Type::Enum(_, true, _));
     if !is_record || (plain_record_type(data, e_tp).is_none() && !enum_record_enabled()) {
@@ -2257,9 +2258,10 @@ fn view_extent_verdict(
     );
     if let Err(why) = verdict {
         let def = data.def(def_nr);
+        let def_body = data.body(def_nr);
         crate::rewrite_census::declined(
             "R-RecPtr",
-            &format!("{}:{}", def.name(), def.variables().name(r)),
+            &format!("{}:{}", def.name(), def_body.variables().name(r)),
             why,
         );
     }
@@ -2285,7 +2287,7 @@ fn view_extent_verdict_inner(
     fresh_e: Option<u16>,
     extra_use: bool,
 ) -> Result<(), &'static str> {
-    let vars = data.def(def_nr).variables();
+    let vars = data.body(def_nr).variables();
     let r = &r;
     // A mint window's own element is FRESH for its extent: a copy into it is a write of
     // its bytes, not a growth (`fresh_copy` in `blocks_header_hoist`).
@@ -2785,8 +2787,9 @@ pub fn borrowed_discharge_temps(
     tables: &BTreeMap<u16, SplitTable>,
 ) -> HashMap<u16, TextBorrow> {
     let def = data.def(def_nr);
-    let vars = def.variables();
-    let body = def.code();
+    let def_body = data.body(def_nr);
+    let vars = def_body.variables();
+    let body = def_body.code();
     let trace = std::env::var("LOFT_TRACE_TEXT_BORROW").is_ok();
     let mut out = HashMap::new();
     if tables.is_empty() || body.any_node(&mut |n| matches!(n, Value::Yield(_))) {
@@ -3128,7 +3131,7 @@ pub fn push_windows_ok(
     stores: Option<&Stores>,
     fx: &mut Facts,
 ) -> Result<(), crate::rewrite_census::Refusal> {
-    let vars = data.def(def_nr).variables();
+    let vars = data.body(def_nr).variables();
     let retbuf = retbuf_var(data, def_nr);
     let roots: Vec<u16> = ps.iter().map(|p| p.path.0).collect();
     for &root in &roots {
@@ -3247,7 +3250,7 @@ pub fn deep_window_ok(
             }
         }
     }
-    let vars = data.def(def_nr).variables();
+    let vars = data.body(def_nr).variables();
     let root = path.0;
     let root_is_retbuf = retbuf_var(data, def_nr) == Some(root);
     if root >= vars.count()
@@ -3613,8 +3616,9 @@ fn text_set_roots(body: &Block, data: &Data) -> Option<Vec<u16>> {
 #[must_use]
 pub fn split_tables(data: &Data, def_nr: u32) -> BTreeMap<u16, SplitTable> {
     let def = data.def(def_nr);
-    let vars = def.variables();
-    let body = def.code();
+    let def_body = data.body(def_nr);
+    let vars = def_body.variables();
+    let body = def_body.code();
     let trace = std::env::var("LOFT_TRACE_SPLIT_TABLE").is_ok();
     let mut out: BTreeMap<u16, SplitTable> = BTreeMap::new();
     if body.any_node(&mut |n| matches!(n, Value::Yield(_))) {
@@ -3948,6 +3952,7 @@ fn lit_part_invariant(
                 return false;
             }
             let def = data.def(*d);
+            let def_body = data.body(*d);
             let name = def.name();
             // A scalar-getter read of a VALUE-CONST record parameter.
             if LIT_HOIST_GETTERS.contains(&name)
@@ -3963,7 +3968,7 @@ fn lit_part_invariant(
                 return true;
             }
             // A pure or primitive scalar op over invariant parts.
-            let primitive = matches!(def.code(), Value::Null) && !def.rust().is_empty();
+            let primitive = matches!(def_body.code(), Value::Null) && !def.rust().is_empty();
             (primitive || def.purity == crate::data::Purity::Pure)
                 && args
                     .iter()
@@ -4104,8 +4109,9 @@ pub fn flat_lit_member(
 #[expect(clippy::too_many_lines, reason = "inherited")]
 pub fn invariant_literals(data: &Data, def_nr: u32) -> LitHoist {
     let def = data.def(def_nr);
-    let vars = def.variables();
-    let body = def.code();
+    let def_body = data.body(def_nr);
+    let vars = def_body.variables();
+    let body = def_body.code();
     // A coroutine's locals persist as state-machine fields, and a `par` body's captures
     // run beside the loop: both break the plain-frame assumptions of the fn-top guard.
     if body.any_node(&mut |n| matches!(n, Value::Yield(_) | Value::Parallel(_))) {
@@ -4484,11 +4490,12 @@ pub fn fills_its_buffer(data: &Data, g: u32) -> bool {
         return fact.is_some();
     }
     let def = data.def(g);
-    if !def.is_loft_defined() || matches!(def.code(), Value::Null) {
+    let def_body = data.body(g);
+    if !def.is_loft_defined() || matches!(def_body.code(), Value::Null) {
         return false;
     }
-    let vars = def.variables();
-    !def.code().any_node(&mut |n| {
+    let vars = def_body.variables();
+    !def_body.code().any_node(&mut |n| {
         call_named(n, data, "OpDatabase")
             .or_else(|| call_named(n, data, "OpDatabaseNP"))
             .is_some_and(|a| as_var(a.first()).is_some_and(|w| vars.is_argument(w)))
@@ -4604,8 +4611,9 @@ pub fn element_first(
     views: Option<&ViewPlan>,
 ) -> ElemFirstMap {
     let def = data.def(def_nr);
-    let vars = def.variables();
-    let body = def.code();
+    let def_body = data.body(def_nr);
+    let vars = def_body.variables();
+    let body = def_body.code();
     if body.any_node(&mut |n| matches!(n, Value::Yield(_) | Value::Parallel(_))) {
         return ElemFirstMap::default();
     }
@@ -5624,8 +5632,9 @@ fn walk_loops(v: &Value, in_loop: bool, f: &mut impl FnMut(&Value, bool)) {
 #[must_use]
 pub fn loop_buffers(data: &Data, stores: &Stores, def_nr: u32) -> HashSet<u16> {
     let def = data.def(def_nr);
-    let vars = def.variables();
-    let body = def.code();
+    let def_body = data.body(def_nr);
+    let vars = def_body.variables();
+    let body = def_body.code();
     let mut out = HashSet::new();
     if matches!(body, Value::Null)
         || body.any_node(&mut |n| matches!(n, Value::Yield(_) | Value::Parallel(_)))
@@ -5892,7 +5901,7 @@ fn widened_leaves(
         fnref: &vr.fnref_sites,
         sp: &vr.sp,
     };
-    let body = data.def(d_nr).code();
+    let body = data.body(d_nr).code();
     let key = vr
         .fns
         .get(&d_nr)
@@ -5969,7 +5978,7 @@ pub fn value_leaves(
     locals: &HashMap<u16, u16>,
 ) -> ValueLeaves {
     let mut leaves = if vr.fns.contains_key(&def_nr) {
-        collect_leaves(data.def(def_nr).code(), locals, true, data)
+        collect_leaves(data.body(def_nr).code(), locals, true, data)
     } else {
         ValueLeaves::default()
     };

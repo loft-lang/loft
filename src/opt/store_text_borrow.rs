@@ -66,8 +66,9 @@ pub fn borrowed_store_texts(
     local_roots: bool,
 ) -> StoreTextBorrows {
     let def = data.def(def_nr);
-    let vars = def.variables();
-    let body = def.code();
+    let def_body = data.body(def_nr);
+    let vars = def_body.variables();
+    let body = def_body.code();
     let trace = std::env::var("LOFT_TRACE_TEXT_BORROW").is_ok();
     let mut out = StoreTextBorrows::default();
     if body.any_node(&mut |n| matches!(n, Value::Yield(_))) {
@@ -505,7 +506,8 @@ fn own_call_work(body: &Value, to: &Value, data: &Data) -> Option<u16> {
         return None;
     }
     let callee = data.def(*d);
-    if matches!(callee.code(), Value::Null)
+    let callee_body = data.body(*d);
+    if matches!(callee_body.code(), Value::Null)
         || !matches!(callee.returned().base(), Type::Text(_))
         || callee.text_work_buffers() != 1
     {
@@ -514,19 +516,18 @@ fn own_call_work(body: &Value, to: &Value, data: &Data) -> Option<u16> {
     let wi = callee.attributes().iter().position(|a| {
         a.hidden && matches!(a.typedef.base(), Type::RefVar(t) if matches!(t.base(), Type::Text(_)))
     })?;
-    let out = callee.variables().var(callee.attributes()[wi].var_name());
+    let out = callee_body.variables().var(callee.attributes()[wi].var_name());
     if out == u16::MAX {
         return None;
     }
     // Every return of the callee answers its work buffer.
     let is_out = |v: &Value| matches!(v.unspan(), Value::Var(x) if *x == out);
-    if callee
-        .code()
+    if callee_body.code()
         .any_node(&mut |n| matches!(n, Value::Return(r) if !is_out(r)))
     {
         return None;
     }
-    if let Value::Block(top) = callee.code().unspan()
+    if let Value::Block(top) = callee_body.code().unspan()
         && let Some(tail) = top.operators.last()
         && !matches!(tail.unspan(), Value::Return(_))
         && !is_out(tail)
@@ -992,12 +993,13 @@ impl crate::opt::facts::Kind for BufferOnly {
         _ctx: Option<&()>,
     ) -> bool {
         let def = data.def(d);
+        let def_body = data.body(d);
         let Some(rb) = retbuf_var(data, d) else {
             return false;
         };
-        let cvars = def.variables();
-        let inner = frame_minted_locals(data, cvars, def.code(), &[rb]);
-        foreign_store_writer(def.code(), data, &inner, fx, Some(cvars)).is_none()
+        let cvars = def_body.variables();
+        let inner = frame_minted_locals(data, cvars, def_body.code(), &[rb]);
+        foreign_store_writer(def_body.code(), data, &inner, fx, Some(cvars)).is_none()
     }
 }
 

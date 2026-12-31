@@ -496,7 +496,7 @@ fn walk<'a>(
         declined: HashMap::default(),
         calls: HashMap::default(),
     };
-    w.node(data.def(f).code());
+    w.node(data.body(f).code());
     for (elm, _) in std::mem::take(&mut w.open) {
         let owner = w.elems[&elm].0;
         w.decline(owner, "a push group left open");
@@ -522,7 +522,8 @@ pub fn plan(data: &Data, stores: &Stores) -> RecPlan {
     let mut refused: Vec<u32> = Vec::new();
     for (&f, &(i, rec)) in &candidates {
         let def = data.def(f);
-        let v = def.variables().var(def.attributes()[i].var_name());
+        let def_body = data.body(f);
+        let v = def_body.variables().var(def.attributes()[i].var_name());
         let mut t = HashMap::default();
         t.insert(v, rec);
         let w = walk(data, &types, &candidates, f, t, true);
@@ -585,13 +586,14 @@ fn owners_of(
     f: u32,
 ) -> Option<HashMap<u16, u32>> {
     let def = data.def(f);
+    let def_body = data.body(f);
     if !matches!(def.def_type, DefType::Function)
         || data.is_placeholder_instance(f)
-        || *def.code() == Value::Null
+        || *def_body.code() == Value::Null
     {
         return None;
     }
-    let vars = def.variables();
+    let vars = def_body.variables();
     let tracked: HashMap<u16, u32> = (0..vars.count())
         .filter(|&v| !vars.is_argument(v))
         .filter_map(|v| record_of(vars.tp(v), types).map(|rec| (v, rec)))
@@ -612,7 +614,7 @@ fn owners_of(
             crate::rewrite_census::declined_in(
                 "R-Apart/records",
                 def.name(),
-                def.variables().name(v),
+                def_body.variables().name(v),
                 why,
             );
             if trace_on() {
@@ -633,19 +635,21 @@ fn owners_of(
 fn trace_plan(data: &Data, plan: &RecPlan) {
     for (f, (v, _, _)) in &plan.twins {
         let def = data.def(*f);
+        let def_body = data.body(*f);
         eprintln!(
             "[apart-records] twin {}__apr takes `{}` apart",
             def.name(),
-            def.variables().name(*v)
+            def_body.variables().name(*v)
         );
     }
     for (f, o) in &plan.owners {
         let def = data.def(*f);
+        let def_body = data.body(*f);
         for v in o.keys() {
             eprintln!(
                 "[apart-records] {}: `{}` is apart",
                 def.name(),
-                def.variables().name(*v)
+                def_body.variables().name(*v)
             );
         }
     }

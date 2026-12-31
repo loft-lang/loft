@@ -638,7 +638,8 @@ fn position_read(s: CScan, nm: text, args: vector<ir::Node>) -> boolean {
 // A position handed to, or answered by, another consumer (`consumer_call`).
 fn consumer_call(s: CScan, callee: integer, args: vector<ir::Node>, answers: boolean, up: text) {
   def = s.b.data.definitions[callee]!;
-  if def.def_type != 1 || len(def.code) == 0 || (def.code[0]! is NdNull) {
+  def_body = s.b.data.bodies[callee]!;
+  if def.def_type != 1 || len(def_body.code) == 0 || (def_body.code[0]! is NdNull) {
     fail(s, "a position reaches `{def.name}`, which is no loft function");
     return;
   }
@@ -1486,7 +1487,7 @@ fn vector_field(s: CScan, src: ir::Node, vtp: integer) -> integer? {
     return if len(a) > 1 { int_of(a[1]!) } else { null };
   }
   local = match loop_shape::unspan(src) { NdVar { n } => n, _ => return null };
-  found = last_field_set(s.b, s.b.data.definitions[s.d]!.code[0] ?? ir::NdNull, local, null);
+  found = last_field_set(s.b, s.b.data.bodies[s.d]!.code[0] ?? ir::NdNull, local, null);
   if found == null {
     only = -1;
     count = 0;
@@ -1631,8 +1632,9 @@ pub fn tag_test_with_prelude(b: ir::Bundle, cond: ir::Node) -> TagPrelude {
 fn consumer(b: ir::Bundle, dv: DvPlan, plan: PsPlan, pd: integer, d: integer, root: boolean, why: &text) -> Consumer {
   p = opt_decode_structure::producer_of(plan, pd)!;
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   c = Consumer { d: d, producer: pd, reps: [], skip: [], walks: [], retbuf: -1, returns: R_NONE, frame: -1, callees: [] };
-  s = CScan { b: b, plan: plan, p: p, pd: pd, d: d, c: c, depth_of: [for _ in def.variables.variables { -1 }], depth: 0, arms: [], arm_vars: [], active_walks: [], callees: [], why: "", in_walk: 0, uses: [] };
+  s = CScan { b: b, plan: plan, p: p, pd: pd, d: d, c: c, depth_of: [for _ in def_body.variables.variables { -1 }], depth: 0, arms: [], arm_vars: [], active_walks: [], callees: [], why: "", in_walk: 0, uses: [] };
   frames = opt_decode_view::bparams(dv, d);
   if root {
     s.c.frame = opt_decode_view::root_of(dv, d);
@@ -1661,7 +1663,7 @@ fn consumer(b: ir::Bundle, dv: DvPlan, plan: PsPlan, pd: integer, d: integer, ro
     }
   }
   any = false;
-  for v in def.variables.variables {
+  for v in def_body.variables.variables {
     r = rep_of(b, p, v.type_def[0] ?? ir::TyVoid);
     s.c.reps += [r];
     if r != R_NONE {
@@ -1672,12 +1674,12 @@ fn consumer(b: ir::Bundle, dv: DvPlan, plan: PsPlan, pd: integer, d: integer, ro
     why = "holds no decoded value";
     return copy_consumer(s.c);
   }
-  for v in def.variables.variables {
+  for v in def_body.variables.variables {
     if v.argument {
       s.depth_of[v#index] = 0;
     }
   }
-  code = def.code[0] ?? ir::NdNull;
+  code = def_body.code[0] ?? ir::NdNull;
   match code {
     NdBlock { block } => {
       for o in block[0].operators {

@@ -105,7 +105,7 @@ impl Parser {
         loop {
             let before = binds.len();
             binds.retain(|(f, link, root, path)| {
-                let vars = &self.data.definitions[*f as usize].variables;
+                let vars = &self.data.bodies[*f as usize].variables;
                 let start = if vars.exists(*root) {
                     node_def(&self.data, &self.late_local_type(*f, *root)).or_else(|| {
                         (vars.name(*root) == link)
@@ -170,14 +170,13 @@ impl Parser {
     fn settle_late_links(&mut self) {
         for (f, link, src) in std::mem::take(&mut self.late_link_binds) {
             let tp = self.late_local_type(f, src);
-            let vars = &self.data.definitions[f as usize].variables;
+            let vars = &self.data.bodies[f as usize].variables;
             if !matches!(tp.base(), Type::Reference(..))
                 || !matches!(vars.tp(link).base(), Type::Unknown(0) | Type::Null)
             {
                 continue;
             }
-            self.data.definitions[f as usize]
-                .variables
+            self.data.bodies[f as usize].variables
                 .set_type(link, Type::RefVar(Box::new(tp.depending(src))));
         }
     }
@@ -225,7 +224,7 @@ impl Parser {
     /// End of pass 1 — the type local `v` of function `f` has: its own, or, when pass 1 left it
     /// unknown, that of the item declared below it was bound to (`note_forward_bind`).
     pub(crate) fn late_local_type(&self, f: u32, v: u16) -> Type {
-        let vars = &self.data.definitions[f as usize].variables;
+        let vars = &self.data.bodies[f as usize].variables;
         let own = vars.tp(v).clone();
         if !matches!(own.base(), Type::Unknown(0)) {
             return own;

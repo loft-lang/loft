@@ -62,6 +62,7 @@ pub(crate) fn held(data: &Data, fns: &[u32]) -> BTreeMap<Entry, u32> {
             continue;
         }
         let def = data.def(d);
+        let def_body = data.body(d);
         let mut note = |what: String, tp: &Type| {
             if let Some(declared) = wide_by_declaration(tp) {
                 // A name the compiler made (`__dn4_1`, `_walk_at_6`, `x#index`) is no
@@ -80,7 +81,7 @@ pub(crate) fn held(data: &Data, fns: &[u32]) -> BTreeMap<Entry, u32> {
             }
         };
         note("the result".to_string(), def.returned());
-        let vars = def.variables();
+        let vars = def_body.variables();
         for v in 0..vars.count() {
             note(vars.name(v).to_string(), vars.tp(v));
         }

@@ -532,11 +532,12 @@ pub fn warn_double_move(e: el::El, b: ir::Bundle, std_end: integer) {
   }
   for d_nr in std_end..len(b.data.definitions) {
     def = b.data.definitions[d_nr]!;
-    body = def.code[0] ?? ir::NdNull;
+    def_body = b.data.bodies[d_nr]!;
+    body = def_body.code[0] ?? ir::NdNull;
     if def.def_type != el::DT_FUNCTION || (el_ir::unspan(body) is NdNull) {
       continue;
     }
-    f = def.variables;
+    f = def_body.variables;
     rt = own::heap_def_nr(def.returned[0] ?? ir::TyVoid);
     w = Walk {
       f: f,

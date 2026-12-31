@@ -22,10 +22,11 @@ pub(super) fn answer_in_place(data: &mut Data, fresh: &[u32]) {
     for &d_nr in fresh {
         bind_first_closures(data, d_nr);
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         if matches!(def.def_type, DefType::Function) {
-            let names = unread_arm_names(&def.code, def.variables());
+            let names = unread_arm_names(&def_body.code, def_body.variables());
             if !names.is_empty() {
-                unname(&mut data.definitions[d_nr as usize].code, &names);
+                unname(&mut data.bodies[d_nr as usize].code, &names);
             }
         }
     }
@@ -42,23 +43,26 @@ pub(crate) fn fold_held_answer(data: &mut Data, d_nr: u32) {
         return;
     }
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     if !matches!(def.def_type, DefType::Function)
         || !matches!(def.returned().base(), Type::Function(..))
     {
         return;
     }
-    if vars_with_default(&def.code, def.variables()) {
+    if vars_with_default(&def_body.code, def_body.variables()) {
         let def = &mut data.definitions[d_nr as usize];
-        let mut code = std::mem::replace(&mut def.code, Value::Null);
-        fold_defaults(&mut code, &def.variables);
-        def.code = code;
+        let def_body = &mut data.bodies[d_nr as usize];
+        let mut code = std::mem::replace(&mut def_body.code, Value::Null);
+        fold_defaults(&mut code, &def_body.variables);
+        def_body.code = code;
     }
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let mut held = Vec::new();
-    find(&def.code, true, def.variables(), &mut held);
-    held.retain(|&r| mentions(&def.code, r) == 2);
+    find(&def_body.code, true, def_body.variables(), &mut held);
+    held.retain(|&r| mentions(&def_body.code, r) == 2);
     if !held.is_empty() {
-        write(&mut data.definitions[d_nr as usize].code, &held);
+        write(&mut data.bodies[d_nr as usize].code, &held);
     }
 }
 
@@ -71,23 +75,24 @@ pub(crate) fn fold_held_answer(data: &mut Data, d_nr: u32) {
 /// `LOFT_NO_MIXED_NAME_RELEASE=1` keeps the one exit.
 fn answer_chosen_apart(data: &mut Data, d_nr: u32) {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     if crate::keys::mixed_name_release_off()
         || !matches!(def.def_type, DefType::Function)
         || !matches!(def.returned().base(), Type::Function(..))
     {
         return;
     }
-    let vars = def.variables();
-    if any_exit(&def.code, &mut |e| {
+    let vars = def_body.variables();
+    if any_exit(&def_body.code, &mut |e| {
         matches!(e, Value::Var(v) if !vars.is_argument(*v)
-        && super::capture_adoption::captured_record(vars, &def.code, *v).is_none()
+        && super::capture_adoption::captured_record(vars, &def_body.code, *v).is_none()
         && !super::capture_adoption::built_in_a_loop(
             data,
-            &def.code,
-            &super::capture_adoption::possible_records(vars, &def.code, *v),
+            &def_body.code,
+            &super::capture_adoption::possible_records(vars, &def_body.code, *v),
         ))
     }) {
-        crate::variants::exit_by_arm(&mut data.definitions[d_nr as usize].code);
+        crate::variants::exit_by_arm(&mut data.bodies[d_nr as usize].code);
     }
 }
 
@@ -103,13 +108,14 @@ fn name_handed_back(data: &mut Data, d_nr: u32) {
     }
     name_made_for_locals(data, d_nr);
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     if !matches!(def.returned().base(), Type::Function(..))
-        || !any_exit(&def.code, &mut |e| to_name(e, def.variables(), data))
+        || !any_exit(&def_body.code, &mut |e| to_name(e, def_body.variables(), data))
     {
         return;
     }
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
-    let mut vars = data.definitions[d_nr as usize].variables.clone();
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
+    let mut vars = data.bodies[d_nr as usize].variables.clone();
     let tp = data.def(d_nr).returned().without_deps();
     crate::variants::exit_by_arm(&mut code);
     name_returns(&mut code, &tp, &mut vars, data);
@@ -122,8 +128,9 @@ fn name_handed_back(data: &mut Data, d_nr: u32) {
         body.operators.push(Value::Var(r));
     }
     let def = &mut data.definitions[d_nr as usize];
-    def.code = code;
-    def.variables = vars;
+    let def_body = &mut data.bodies[d_nr as usize];
+    def_body.code = code;
+    def_body.variables = vars;
 }
 
 /// [`hands_back`], and no closure of the frame captured what `call` is handed.
@@ -167,18 +174,19 @@ fn name_made_for_locals(data: &mut Data, d_nr: u32) {
         n.for_each_child_mut(&mut |c| name(c, vars, data));
     }
     let def = data.def(d_nr);
-    if !def
-        .code
-        .any_node(&mut |n| takes_made(n, def.variables(), data))
+    let def_body = data.body(d_nr);
+    if !def_body.code
+        .any_node(&mut |n| takes_made(n, def_body.variables(), data))
     {
         return;
     }
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
-    let mut vars = data.definitions[d_nr as usize].variables.clone();
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
+    let mut vars = data.bodies[d_nr as usize].variables.clone();
     name(&mut code, &mut vars, data);
     let def = &mut data.definitions[d_nr as usize];
-    def.code = code;
-    def.variables = vars;
+    let def_body = &mut data.bodies[d_nr as usize];
+    def_body.code = code;
+    def_body.variables = vars;
 }
 
 /// Which arguments of `call` are themselves calls that answer a function value, and are lent to
@@ -365,14 +373,15 @@ fn bind_first_closures(data: &mut Data, d_nr: u32) {
         done
     }
     let def = &mut data.definitions[d_nr as usize];
+    let def_body = &mut data.bodies[d_nr as usize];
     if !matches!(def.def_type, DefType::Function) {
         return;
     }
-    let pairs: Vec<(u16, u16)> = def.variables.first_closures().to_vec();
+    let pairs: Vec<(u16, u16)> = def_body.variables.first_closures().to_vec();
     for (x, name) in pairs {
-        if mentions(&def.code, name) > 0
-            && bind(&mut def.code, x, name, def.variables.tp(x))
-            && let Value::Block(body) = def.code.unspan_mut()
+        if mentions(&def_body.code, name) > 0
+            && bind(&mut def_body.code, x, name, def_body.variables.tp(x))
+            && let Value::Block(body) = def_body.code.unspan_mut()
         {
             body.operators.insert(0, v_set(name, Value::Null));
         }

@@ -1629,8 +1629,9 @@ fn binds_a_temps_view(e: el::El, n: ir::Node, v: integer) -> boolean {
       match el_ir::unspan(inner) {
         NdCall { def_nr, args } => {
           callee = el::def(e, def_nr);
+          callee_body = el::body(e, def_nr);
           if !starts_with(callee.name, "Op") {
-            unread = def_nr != e.context && callee.rust == "" && callee.native == "" && el_ir::is_null(callee.code[0] ?? ir::NdNull);
+            unread = def_nr != e.context && callee.rust == "" && callee.native == "" && el_ir::is_null(callee_body.code[0] ?? ir::NdNull);
             answers = el_types::deps(callee.returned[0] ?? ir::TyVoid);
             for a in args {
               if (unread || answers.contains(a#index)) && lives_in_a_temp(e, a) {

@@ -617,15 +617,16 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
   };
   total = 0;
   for d in b.data.definitions {
-    if !ir_pass_tree::has_body(d) || !ir_pass_tree::has_block(d.code[0]!, "ncc") {
+    d_body = &b.data.bodies[d#index]!;
+    if !ir_pass_tree::has_body(d, d_body) || !ir_pass_tree::has_block(d_body.code[0]!, "ncc") {
       continue;
     }
     own = opt_length::own_length_locals(b, d#index);
     c = Count { n: 0 };
-    code = d.code[0]!;
-    rewrite_in(b, ops, d.variables, own, code, c);
+    code = d_body.code[0]!;
+    rewrite_in(b, ops, d_body.variables, own, code, c);
     if c.n > 0 {
-      b.data.definitions[d#index].code = [code];
+      b.data.bodies[d#index].code = [code];
       ir_pass_tree::relayout(b, d#index);
       total += c.n;
     }

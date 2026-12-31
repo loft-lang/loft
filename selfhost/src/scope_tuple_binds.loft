@@ -50,23 +50,24 @@ pub fn bind_members(b: ir::Bundle, from: integer) {
   }
   for d_nr in from..len(b.data.definitions) {
     for d in b.data.definitions[d_nr..d_nr + 1] {
-      if d.def_type != 1 || len(d.code) == 0 || !builds_a_tuple(d.code[0]!) {
+      d_body = &b.data.bodies[d_nr]!;
+      if d.def_type != 1 || len(d_body.code) == 0 || !builds_a_tuple(d_body.code[0]!) {
         continue;
       }
       c = Binds { get_field: scope_fn::def_nr(b, "OpGetField"), clear_vector: scope_fn::def_nr(b, "OpClearVector"), snaps: [], members: [], named: [], ahead: [], minted: [] };
-      for t in 0..len(d.variables.variables) {
-        if is_asked(d.variables, t) && literals_only(d.code[0]!, d.variables, t) {
-          typed = typed_members(b, d.variables, t, scope_fn::tp(d.variables, t), [], c);
-          d.variables.variables[t].type_def = [typed];
+      for t in 0..len(d_body.variables.variables) {
+        if is_asked(d_body.variables, t) && literals_only(d_body.code[0]!, d_body.variables, t) {
+          typed = typed_members(b, d_body.variables, t, scope_fn::tp(d_body.variables, t), [], c);
+          d_body.variables.variables[t].type_def = [typed];
         }
       }
-      snapshots(d.code[0]!, d.variables, c);
+      snapshots(d_body.code[0]!, d_body.variables, c);
       for sn in c.snaps {
-        typed = snapshot_type(b, d.variables, sn, c);
-        d.variables.variables[sn.snap].type_def = [typed];
+        typed = snapshot_type(b, d_body.variables, sn, c);
+        d_body.variables.variables[sn.snap].type_def = [typed];
       }
-      code = walk(b, d.code[0]!, d.variables, c);
-      d.code = [scope_arm_binds::declared(code, c.minted)];
+      code = walk(b, d_body.code[0]!, d_body.variables, c);
+      d_body.code = [scope_arm_binds::declared(code, c.minted)];
     }
   }
 }

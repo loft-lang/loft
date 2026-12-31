@@ -97,7 +97,7 @@ fn char_walk(b: ir::Bundle, d_nr: integer, lp: ir::Block) -> CharWalk? {
     return null;
   }
   src = var_value(read![0]!);
-  if src == null || var_value(read![1]!) != next || !(binds::base(b.data.definitions[d_nr]!.variables.variables[src!]!.type_def[0]!) is TyText) {
+  if src == null || var_value(read![1]!) != next || !(binds::base(b.data.bodies[d_nr]!.variables.variables[src!]!.type_def[0]!) is TyText) {
     return null;
   }
   // next = next + OpLengthCharacter(res)
@@ -224,7 +224,7 @@ fn gather(b: ir::Bundle, d: integer, n: ir::Node, out: vector<CharWalk>, yields:
 pub fn walks(b: ir::Bundle, d: integer) -> vector<CharWalk> {
   out: vector<CharWalk> = [];
   yields: vector<boolean> = [false];
-  code = b.data.definitions[d]!.code[0];
+  code = b.data.bodies[d]!.code[0];
   if code != null {
     gather(b, d, code!, out, yields);
   }

@@ -304,7 +304,8 @@ impl Parser {
     ) -> bool {
         matches!(tail.unspan(), Value::Call(d, _) if data.answers_unnamed_list(*d) || {
             let cd = data.def(*d);
-            *cd.code() == Value::Null
+            let cd_body = data.body(*d);
+            *cd_body.code() == Value::Null
                 && (!cd.native().is_empty() || !cd.rust().is_empty())
                 && if exit {
                     let ret = cd.returned().ret_promo_base();
@@ -2110,9 +2111,10 @@ impl Parser {
         // A native registered under its own name (`keys`) has no text that says so.
         let by_name = if let Value::Call(d, _) = v.unspan() {
             let def = self.data.def(*d);
+            let def_body = self.data.body(*d);
             !def.name.starts_with("Op")
                 && def.loft_named()
-                && *def.code() == Value::Null
+                && *def_body.code() == Value::Null
                 && def.hidden_return_buffer_attr().is_none()
                 && matches!(def.returned().base(), Type::Vector(_, deps) if deps.is_empty())
         } else {

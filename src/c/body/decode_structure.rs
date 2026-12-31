@@ -401,9 +401,10 @@ impl FnWriter<'_> {
         ind: usize,
     ) -> Result<String, String> {
         let def = self.cx.data.def(pd);
+        let def_body = self.cx.data.body(pd);
         let mut out = Vec::new();
         for (i, a) in args.iter().enumerate() {
-            let v = def.variables().var(def.attributes()[i].var_name());
+            let v = def_body.variables().var(def.attributes()[i].var_name());
             if v == prod.frame || v == prod.retbuf {
                 continue;
             }
@@ -983,7 +984,8 @@ impl FnWriter<'_> {
             .ok_or("a consumer twin without its plan")?
             .clone();
         let def = self.cx.data.def(g);
-        let vars = def.variables();
+        let def_body = self.cx.data.body(g);
+        let vars = def_body.variables();
         if args.len() != def.attributes().len() {
             return Err("a consumer call whose arguments do not match".into());
         }
@@ -1443,9 +1445,10 @@ fn ps_function(cx: &Cx, d: u32, mode: PsMode) -> Result<(String, String), String
     let plan = cx.ps_plan();
     let data = cx.data;
     let def = data.def(d);
-    let vars = def.variables();
+    let def_body = data.body(d);
+    let vars = def_body.variables();
     let args = vars.arguments();
-    let mut shapes = crate::c::variable_shapes(cx, vars, def.code(), &args, data.body_width32(d))?;
+    let mut shapes = crate::c::variable_shapes(cx, vars, def_body.code(), &args, data.body_width32(d))?;
     let (suffix, ret, dropped, lead, trail) = match mode {
         PsMode::Shape(pd) => {
             let prod = &plan.producers[&pd];
@@ -1535,7 +1538,8 @@ fn ps_function(cx: &Cx, d: u32, mode: PsMode) -> Result<(String, String), String
 /// the position — the answer for a text field only the built value holds.
 fn ps_slow_text(cx: &Cx, pd: u32, prod: &Producer) -> (String, String) {
     let def = cx.data.def(pd);
-    let vars = def.variables();
+    let def_body = cx.data.body(pd);
+    let vars = def_body.variables();
     let mut params = vec!["loft_cx *cx".to_string(), "loft_ref b".to_string()];
     for (i, (_, r)) in prod.params.iter().enumerate() {
         params.push(format!("{} p{i}", held(cx, param_ctype(r))));

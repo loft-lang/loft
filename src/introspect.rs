@@ -477,6 +477,7 @@ fn emit_bytecode(
 fn emit_slots(w: &mut dyn Write, data: &Data, end_def: u32, opts: &Options) -> std::io::Result<()> {
     for d_nr in 0..end_def {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         if def.def_type != DefType::Function {
             continue;
         }
@@ -497,11 +498,11 @@ fn emit_slots(w: &mut dyn Write, data: &Data, end_def: u32, opts: &Options) -> s
         {
             continue;
         }
-        if def.variables.count() == 0 {
+        if def_body.variables.count() == 0 {
             continue;
         }
         writeln!(w, "fn {}:", def.name)?;
-        variables::dump_variables(w, &def.variables, data)
+        variables::dump_variables(w, &def_body.variables, data)
             .map_err(|e| std::io::Error::other(format!("dump_variables: {e}")))?;
         writeln!(w)?;
     }
@@ -539,7 +540,7 @@ fn emit_slots(w: &mut dyn Write, data: &Data, end_def: u32, opts: &Options) -> s
 /// `__retbuf` parameter and `buf` was allocated at a shallower loop depth, then flag
 /// any `OpFreeRef` of that var deeper than `buf`'s allocation.
 #[expect(clippy::too_many_lines, reason = "inherited")]
-fn per_iteration_frees(data: &Data, def: &crate::data::Definition) -> Vec<(String, String)> {
+fn per_iteration_frees(data: &Data, def: &crate::data::Definition, def_body: &crate::data::Body) -> Vec<(String, String)> {
     let sets = data.op_sets();
     let free_nrs = &sets.unconditional_ref_frees;
     let db_nr = data.def_nr("OpDatabase");
@@ -654,12 +655,12 @@ fn per_iteration_frees(data: &Data, def: &crate::data::Definition) -> Vec<(Strin
     }
 
     walk(
-        def.code(),
+        def_body.code(),
         0,
         data,
         free_nrs,
         db_nr,
-        &def.variables,
+        &def_body.variables,
         &mut alloc_depth,
         &mut aliases,
         &mut found,
@@ -758,13 +759,15 @@ fn emit_ownership(
         None;
     for d_nr in 0..end_def {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
+        let def_body = data.body(d_nr);
         if def.def_type != DefType::Function {
             continue;
         }
         if !def.name.starts_with("n_") || def.label().starts_with("n___lambda_") {
             continue;
         }
-        for (var, why) in per_iteration_frees(data, def) {
+        for (var, why) in per_iteration_frees(data, def, def_body) {
             writeln!(w, "!! {}: `{var}` {why}", def.name)?;
         }
         if !opts.all_fns && crate::compile::is_default_file(def.position.file.as_str()) {
@@ -778,10 +781,10 @@ fn emit_ownership(
         {
             continue;
         }
-        if def.variables.count() == 0 {
+        if def_body.variables.count() == 0 {
             continue;
         }
-        let vars = &def.variables;
+        let vars = &def_body.variables;
         let ret = crate::use_analysis::return_ownership(data, d_nr);
         writeln!(
             w,
@@ -803,9 +806,9 @@ fn emit_ownership(
         // @PLN239 P1c — one line per closure build: the class its release reads.
         // `pass` names a build whose record type today's per-pass confinement admits
         // (`pass_confined_records`): each such build must class `Confined`.
-        let classes = crate::scopes::closure_classes(data, vars, def.code());
+        let classes = crate::scopes::closure_classes(data, vars, def_body.code());
         if !classes.is_empty() {
-            let pass = crate::scopes::pass_confined_records(data, vars, def.code());
+            let pass = crate::scopes::pass_confined_records(data, vars, def_body.code());
             for (rec, class) in classes {
                 let admitted = matches!(vars.tp(rec).base(),
                     crate::data::Type::Reference(r, _) if pass.contains(r));
@@ -899,7 +902,7 @@ fn emit_ownership(
         }
         let by_fn =
             lifetime_lines.get_or_insert_with(|| crate::lifetime_check::lines_by_function(data));
-        if let Some(lines) = by_fn.get(&(def.variables.file.clone(), def.name().to_string())) {
+        if let Some(lines) = by_fn.get(&(def_body.variables.file.clone(), def.name().to_string())) {
             for line in lines {
                 writeln!(w, "  {line}")?;
             }
@@ -912,6 +915,7 @@ fn emit_ownership(
 fn emit_types(w: &mut dyn Write, data: &Data, end_def: u32, opts: &Options) -> std::io::Result<()> {
     for d_nr in 0..end_def {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         if def.def_type != DefType::Function {
             continue;
         }
@@ -931,21 +935,21 @@ fn emit_types(w: &mut dyn Write, data: &Data, end_def: u32, opts: &Options) -> s
         }
         // Skip empty native-only fns (no user variables), which clutter
         // the output without adding signal.
-        if def.variables.count() == 0 {
+        if def_body.variables.count() == 0 {
             continue;
         }
-        let ret_str = def.returned.show(data, &def.variables);
+        let ret_str = def.returned.show(data, &def_body.variables);
         writeln!(w, "fn {} -> {ret_str}:", def.name)?;
         writeln!(w, "  {:<4} {:<4} {:<24} type [deps]", "#", "arg", "name")?;
         writeln!(w, "  {}", "-".repeat(70))?;
-        for idx in 0..def.variables.count() {
-            let arg_flag = if def.variables.is_argument(idx) {
+        for idx in 0..def_body.variables.count() {
+            let arg_flag = if def_body.variables.is_argument(idx) {
                 "arg"
             } else {
                 ""
             };
-            let var_name = def.variables.name(idx).to_string();
-            let type_str = def.variables.tp(idx).show(data, &def.variables);
+            let var_name = def_body.variables.name(idx).to_string();
+            let type_str = def_body.variables.tp(idx).show(data, &def_body.variables);
             writeln!(w, "  {idx:<4} {arg_flag:<4} {var_name:<24} {type_str}")?;
         }
         // Per-expression trace from the parser, if any was recorded.

@@ -291,7 +291,7 @@ fn yielded_has(ks: Keeps, f: integer, p: integer) -> boolean {
 // a local assigned from the parameter, or YIELDED by a generator (`@FR-G-Own`, loft#2909).  Each
 // fn-typed parameter passed on as another call's argument is a forward, for the fixpoint.
 fn kept_here(b: ir::Bundle, function: integer, ks: Keeps) {
-  def = b.data.definitions[function]!;
+  def = b.data.bodies[function]!;
   f = def.variables;
   k = KeptWalk { written: [] };
   walk(b, f, def.code[0] ?? ir::NdNull, k);
@@ -418,8 +418,9 @@ pub fn check_closure_keeps(e: el::El) {
       continue;
     }
     def = el::def(e, c);
+    def_body = el::body(e, c);
     callee = el_dispatch::original_name(def.name);
-    param = if arg < len(def.variables.variables) { def.variables.variables[arg]!.name } else { "" };
+    param = if arg < len(def_body.variables.variables) { def_body.variables.variables[arg]!.name } else { "" };
     at = ats[i]!;
     if yielded_has(ks, c, arg) {
       diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "a capturing closure cannot be passed to '{callee}' as '{param}': '{callee}' yields it, and the consumer then owns the closure this caller still holds — pass a function that captures nothing, or let '{callee}' yield the lambda written in place", at.file, at.line, at.pos);
@@ -546,9 +547,10 @@ fn walk_carriers(e: el::El, n: ir::Node, sc: CarrierScan) {
 
 fn carriers_of(e: el::El, function: integer) -> Carriers {
   def = el::def(e, function);
+  def_body = el::body(e, function);
   sc = CarrierScan { lam_t: [], lam_d: [], w_root: [], w_t: [], from_to: [], from_x: [] };
-  if len(def.code) > 0 {
-    walk_carriers(e, def.code[0]!, sc);
+  if len(def_body.code) > 0 {
+    walk_carriers(e, def_body.code[0]!, sc);
   }
   lam_t = sc.lam_t;
   lam_d = sc.lam_d;
@@ -630,13 +632,14 @@ fn walk_worker_params(e: el::El, n: ir::Node, sc: WorkerParamScan) {
     NdCall { def_nr: d, args } => {
       if d >= 0 && d < len(e.b.data.definitions) {
         callee = el::def(e, d);
+        callee_body = el::body(e, d);
         if starts_with(callee.name, "n_parallel_") && ir::is_stdlib_source(callee.position.file) {
           for a in args {
             if a#index >= 5 {
               sources(a, sc.extras);
             }
           }
-        } else if binds::is_loft_defined(callee) {
+        } else if binds::is_loft_defined(callee, callee_body) {
           for a in args {
             s2: vector<integer> = [];
             sources(a, s2);
@@ -682,10 +685,11 @@ fn walk_worker_params(e: el::El, n: ir::Node, sc: WorkerParamScan) {
 // worker's arguments follow the worker's number in the stdlib's `parallel_*` call.
 fn worker_params_here(e: el::El, function: integer, ks: Keeps) -> vector<integer> {
   def = el::def(e, function);
-  f = &def.variables;
+  def_body = el::body(e, function);
+  f = &def_body.variables;
   sc = WorkerParamScan { from_to: [], from_x: [], extras: [], call_d: [], call_k: [], call_x: [] };
-  if len(def.code) > 0 {
-    walk_worker_params(e, def.code[0]!, sc);
+  if len(def_body.code) > 0 {
+    walk_worker_params(e, def_body.code[0]!, sc);
   }
   from_to = sc.from_to;
   from_x = sc.from_x;
@@ -793,8 +797,9 @@ pub fn check_worker_carriers(e: el::El) {
       continue;
     }
     def = el::def(e, r.callee);
+    def_body = el::body(e, r.callee);
     callee_name = if starts_with(def.name, "n_") { def.name[2..] } else { def.name };
-    param = if r.arg < len(def.variables.variables) { def.variables.variables[r.arg]!.name } else { "" };
+    param = if r.arg < len(def_body.variables.variables) { def_body.variables.variables[r.arg]!.name } else { "" };
     diagnostics::add_at_coded(e.diags, diagnostics::DG_ERROR, "", "a closure that writes captured `{name}` cannot be passed to '{callee_name}' as '{param}': '{callee_name}' runs it in a par worker, whose captured state is READ-ONLY — pass a closure that only reads, or make the write outside the parallel loop", r.at.file, r.at.line, r.at.pos);
   }
 }

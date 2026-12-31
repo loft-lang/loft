@@ -551,11 +551,11 @@ pub fn snapshot_parse_facts(data: &mut Data, stores: &Stores, hooks: FactHooks) 
     data.nn_memo = crate::data::PassAny::default();
     data.parse_facts_taken = true;
     data.parse_bodies = (0..data.definitions())
-        .filter(|&d| data.body_carried(d) && *data.def(d).code() != crate::data::Value::Null)
+        .filter(|&d| data.body_carried(d) && *data.body(d).code() != crate::data::Value::Null)
         .map(|d| {
             let before = data.templates_before_late_text.get(&d).cloned();
             let body = before
-                .unwrap_or_else(|| (data.def(d).code().clone(), data.def(d).variables().clone()));
+                .unwrap_or_else(|| (data.body(d).code().clone(), data.body(d).variables().clone()));
             (d, body)
         })
         .collect();

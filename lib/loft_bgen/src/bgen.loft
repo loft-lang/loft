@@ -94,7 +94,7 @@ fn put_op(g: Gen, op: integer) {
 }
 
 // Does the function have no body (a native, a declaration): its code is `Value::Null`.
-fn body_null(def: ir::Definition) -> boolean {
+fn body_null(def: ir::Body) -> boolean {
   match def.code[0] {
     null => true,
     NdNull => true,
@@ -426,7 +426,7 @@ fn def_of(g: Gen, d: integer) -> &ir::Definition {
 
 // Variable `v` of the function being written.
 fn var_of(g: Gen, v: integer) -> &ir::Variable {
-  def_of(g, g.d).variables.variables[v]!
+  body_of(g, g.d).variables.variables[v]!
 }
 
 // `Stack::var_pos`: how far under the evaluation position variable `v` lies.
@@ -1508,6 +1508,7 @@ fn gather_key(g: Gen, args: vector<ir::Node>, from: integer) {
 #long "inherited"
 fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
   def = def_of(g, op);
+  def_body = body_of(g, op);
   ret = def.returned[0] ?? ir::TyVoid;
   fused = fusable(g, op, args);
   if fused.ok {
@@ -1754,7 +1755,7 @@ fn call(g: Gen, op: integer, args: vector<ir::Node>) -> ir::TypeT {
     }
     return if has_vec_ret { vec_ret } else { ret };
   }
-  body = match def.code[0] {
+  body = match def_body.code[0] {
     null => false,
     NdNull => false,
     _ => true,
@@ -1831,7 +1832,7 @@ fn format_only_walk(n: ir::Node, v: integer) -> boolean {
 
 // `State::mark_text_views` (`@FR-R-TextBorrow`, `@FR-R-SliceBorrow`).
 pub fn mark_text_views(b: ir::Bundle, d: integer) -> vector<boolean> {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   vars = def.variables.variables;
   count = len(vars);
   none: vector<boolean> = [for _ in 0..count { false }];
@@ -1996,7 +1997,7 @@ fn owned_vector_store(g: Gen, v: integer) {
 // overwrites with its projection allocates nothing to orphan (loft#1155).  A reassignment
 // (`s = []`) emits `OpDatabase` alone, which empties the store the slot already holds (@P302).
 fn keyed_null(g: Gen, v: integer, first: boolean) {
-  f = def_of(g, g.d).variables;
+  f = body_of(g, g.d).variables;
   if first {
     reserve_ref_slot(g, v);
   }
@@ -2135,7 +2136,7 @@ fn caller_hidden_args(g: Gen, v: integer, value: ir::Node) -> vector<integer> {
 // it is its entry's store, so a forwarded caller's buffer is left to the caller (loft#1706) —
 // and its slot reset.
 fn release_hidden(g: Gen, av: integer) {
-  f = def_of(g, g.d).variables;
+  f = body_of(g, g.d).variables;
   if var_of(g, av).argument {
     witness = binds::entry_witness(f, av);
     if witness == null {
@@ -2272,7 +2273,7 @@ fn join_bind(g: Gen, v: integer, value: ir::Node, rec: integer, base_var: intege
 // under its name.
 #long "inherited"
 fn first_bind(g: Gen, v: integer, value: ir::Node) {
-  f = def_of(g, g.d).variables;
+  f = body_of(g, g.d).variables;
   var = var_of(g, v);
   tp = var.type_def[0] ?? ir::TyVoid;
   bs = base(tp);
@@ -3731,35 +3732,36 @@ pub fn function(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u32>, n
 #long "inherited"
 pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u32>, natives: vector<text>, why: vector<text>, texts: ConstTexts) -> vector<u8>? {
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   ret = def.returned[0] ?? ir::TyVoid;
   fn_start = (starts[d] ?? 0) as integer;
   tviews = mark_text_views(b, d);
   g = Gen { b: b, starts: starts, natives: natives, d: d, o: Out { code: [] }, position: 0, arguments: 0, slots: [], allocated: [], skip_free: [], text_views: tviews, loop_start: [], loop_stack: [], loop_rotated: [], breaks: [], continues: [], ops: ops, defs: own::new_defs(), owned_reassigned: [], walks: [], walks_known: false, adopt: ret_adopt::RetAdopt {}, linked: [], text_mode: texts.mode, calls: [], text_rec: texts.next_rec, text_strs: [], fn_start: fn_start, numbers: texts.numbers, lines: [], dbg_on: texts.dbg_on && texts.mode == 2, stacks: [], types: [], vars: [], scopes: [], stores: [], most: frame::most(), why: "" };
-  if !body_null(def) {
+  if !body_null(def_body) {
     // The ownership oracle's whole-function walk, done once for the body rather than once per
     // question the writer asks (loft#1697).
     g.defs = own::function_defs(b, d, ops);
-    if def.code[0] != null {
-      bgen_tuple::linked_members(g, def.code[0]!, g.linked);
+    if def_body.code[0] != null {
+      bgen_tuple::linked_members(g, def_body.code[0]!, g.linked);
     }
     a = ret_adopt::ret_adopt(b, d);
-    if a.v >= 0 && def.code[0] != null && adopt_bound(g, def.code[0]!, a) {
+    if a.v >= 0 && def_body.code[0] != null && adopt_bound(g, def_body.code[0]!, a) {
       g.adopt = a;
     }
   }
-  if body_null(def) {
+  if body_null(def_body) {
     // No body: the arguments, the return slot, and a return of the declared size.
     g.arguments = arguments_size(def);
     g.position = g.arguments + 8;
     add_return_at(g, g.fn_start, false);
   } else {
     hwm = 0;
-    for v in def.variables.variables {
+    for v in def_body.variables.variables {
       g.slots += [v.stack_pos];
       g.allocated += [v.argument || v.stack_allocated];
       g.skip_free += [v.skip_free];
     }
-    for v in def.variables.variables {
+    for v in def_body.variables.variables {
       t = v.type_def[0] ?? ir::TyVoid;
       if v.argument {
         g.slots[v#index] = g.position;
@@ -3773,7 +3775,7 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
     }
     g.arguments = g.position;
     g.position += 8;
-    empty = match def.code[0] {
+    empty = match def_body.code[0] {
       NdBlock { block: bl } => len(bl[0]?.operators ?? []) == 0,
       _ => false,
     };
@@ -3853,7 +3855,7 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
     // In variable order, as `def_code`'s entry loop: a record a literal is built in (`__vdb…`)
     // starts as the sentinel null; a narrow by-value argument a link names arrives as the
     // caller's 8-byte value and is re-encoded in place once (`@PLN167` decision 1).
-    for v in def.variables.variables {
+    for v in def_body.variables.variables {
       if !v.argument && own::label_of(v).starts_with("__vdb") && v.stack_pos != 65535 {
         at = var_pos(g, v#index);
         add_op(g, "OpInitRefSentinel");
@@ -3873,7 +3875,7 @@ pub fn function_texts(b: ir::Bundle, ops: own::Ops, d: integer, starts: vector<u
         }
       }
     }
-    _ = generate(g, def.code[0]!, true);
+    _ = generate(g, def_body.code[0]!, true);
   }
   why[0] = g.why;
   if g.why != "" {

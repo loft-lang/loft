@@ -2109,7 +2109,8 @@ fn callref_delivers_collection(s: scope_scan::Scopes, b: ir::Bundle, t: ir::Type
     return false;
   }
   def = b.data.definitions[callee!]!;
-  if !binds::has_code(def) || own::returns_borrowed_view(def) || scope_fn::has(scope_fn::depend(def.returned[0] ?? ir::TyVoid), scope_fn::NONE) {
+  def_body = b.data.bodies[callee!]!;
+  if !binds::has_code(def_body) || own::returns_borrowed_view(def) || scope_fn::has(scope_fn::depend(def.returned[0] ?? ir::TyVoid), scope_fn::NONE) {
     return false;
   }
   if scope_inline_returns::callref_capture_blocks(s, b, value) {
@@ -2856,7 +2857,7 @@ fn local_projection_apart(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function,
   if r == null || r! == v || r! == ov || scope_fn::is_argument(f, r!) {
     return false;
   }
-  code = b.data.definitions[s.d_nr]!.code[0];
+  code = b.data.bodies[s.d_nr]!.code[0];
   if code == null || has_fn_value(code!) {
     return false;
   }

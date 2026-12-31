@@ -267,9 +267,9 @@ struct State {
 impl State {
     /// A function's state at its start: nothing named yet, and the graph set's one empty
     /// graph where it is on (`shapes.rs`).
-    fn start(def: &crate::data::Definition) -> State {
+    fn start(def: &crate::data::Definition, def_body: &crate::data::Body) -> State {
         State {
-            shapes: shapes::Shapes::start(def),
+            shapes: shapes::Shapes::start(def_body),
             ..State::default()
         }
     }
@@ -1657,6 +1657,7 @@ impl Run<'_> {
     /// to the caller — in the records and in the heap graphs alike.  A nullable one may be null.
     fn own_moved_params(&mut self, st: &mut State) {
         let def = self.data.def(self.d_nr);
+        let def_body = self.data.body(self.d_nr);
         let mask = def.moved_params();
         if mask == 0 {
             return;
@@ -1680,7 +1681,7 @@ impl Run<'_> {
                 }
             }
             let mut pts: Pts = [Pt::Store(k)].into();
-            if matches!(def.variables.tp(p), crate::data::Type::Optional(_)) {
+            if matches!(def_body.variables.tp(p), crate::data::Type::Optional(_)) {
                 pts.insert(Pt::Null);
             }
             st.vars.insert(p, pts);
@@ -1740,7 +1741,7 @@ impl Run<'_> {
     /// member's holder for a member key): what a test of a compiler prefix reads, empty for a
     /// name the program wrote and for the placeholder keys.
     fn var_label(&self, v: u16) -> &str {
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         if v == FREED_NAME || v == FREED_NAME - 1 {
             ""
         } else if v >= MEMBER_BASE {
@@ -1759,9 +1760,9 @@ impl Run<'_> {
         }
         if v >= MEMBER_BASE {
             let (t, i) = ((v & !MEMBER_BASE) >> 4, v & 15);
-            return format!("{}.{i}", self.data.def(self.d_nr).variables.name(t));
+            return format!("{}.{i}", self.data.body(self.d_nr).variables.name(t));
         }
-        self.data.def(self.d_nr).variables.name(v).to_string()
+        self.data.body(self.d_nr).variables.name(v).to_string()
     }
 
     /// The members of tuple local `t` this state follows, with what each names.
@@ -1803,8 +1804,9 @@ impl Run<'_> {
     /// frame of its own (`@FR-G-Hold`).
     fn is_generator(&self, d: u32) -> bool {
         let def = self.data.def(d);
+        let def_body = self.data.body(d);
         self.data.loft_defined(d)
-            && !matches!(def.code.unspan(), Value::Null)
+            && !matches!(def_body.code.unspan(), Value::Null)
             && matches!(def.returned.base(), crate::data::Type::Iterator(..))
     }
 
@@ -1861,7 +1863,7 @@ impl Run<'_> {
         // A scalar local holds no store: `n = r` through a `&integer` link copies the value out
         // of the record, and reading `n` later reads nothing that record's end touches.
         let none = Val::null();
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         let val = if v < function.count() && crate::data::is_scalar(function.tp(v)) {
             &none
         } else {
@@ -2082,16 +2084,18 @@ fn run_fn<'a>(
     d_nr: u32,
 ) -> Run<'a> {
     let def = data.def(d_nr);
-    let params = def.variables.arguments();
-    let mut st = State::start(def);
+    let def_body = data.body(d_nr);
+    let def_body = data.body(d_nr);
+    let params = def_body.variables.arguments();
+    let mut st = State::start(def, def_body);
     for &p in &params {
         st.vars.insert(p, [Pt::Param(p)].into());
         st.carried.insert(p, [p].into());
     }
-    st.records = (0..def.variables.count())
-        .filter(|&v| def.variables.label(v).starts_with("___clos_"))
+    st.records = (0..def_body.variables.count())
+        .filter(|&v| def_body.variables.label(v).starts_with("___clos_"))
         .collect();
-    let plain_records = crate::scopes::closure_classes(data, &def.variables, &def.code)
+    let plain_records = crate::scopes::closure_classes(data, &def_body.variables, &def_body.code)
         .into_iter()
         .filter(|&(_, k)| {
             matches!(
@@ -2188,7 +2192,7 @@ fn run_fn<'a>(
     if run.buffer.is_some() {
         st.entry_buffer.insert(unbuilt::Unbuilt::Nothing);
     }
-    let body = def.code.clone();
+    let body = def_body.code.clone();
     run.par_rows_unhooked(&body);
     run.pairs = run.pair_places(&body);
     run.elem_hosts = run.element_hosts(&body);
@@ -2199,14 +2203,14 @@ fn run_fn<'a>(
         if let Value::Call(f, args) = n {
             for i in crate::capture_takeover::captured_params(data, *f) {
                 if let Some(Value::Var(v)) = args.get(i).map(Value::unspan)
-                    && matches!(def.variables.tp(*v).base(), crate::data::Type::Function(..))
+                    && matches!(def_body.variables.tp(*v).base(), crate::data::Type::Function(..))
                 {
                     handed.insert(*v);
                 }
             }
         }
     });
-    run.fn_over = ends::made_over(&body, data, &def.variables);
+    run.fn_over = ends::made_over(&body, data, &def_body.variables);
     // And every call whose closure is the caller's, bound, called through or handed
     // on: the assignment that displaces it, or the frame, releases it
     // (`scopes::displaced_closure`).  `LOFT_RECORDS_NO_DISPLACED_FN=1` follows none of them.
@@ -2215,7 +2219,7 @@ fn run_fn<'a>(
         let own = match n {
             Value::Set(x, val) if handed.contains(x) => val.unspan(),
             Value::Call(..)
-                if follow_own && crate::scopes::answer_is_the_callers(n, &def.variables, data) =>
+                if follow_own && crate::scopes::answer_is_the_callers(n, &def_body.variables, data) =>
             {
                 n
             }
@@ -2229,7 +2233,7 @@ fn run_fn<'a>(
     // and the frees the code generator follows with a reset to null.
     let mut seen: BTreeSet<u16> = run.params.iter().copied().collect();
     let mut owned_reassigned: BTreeSet<u16> = BTreeSet::new();
-    let vars = &def.variables;
+    let vars = &def_body.variables;
     body.walk(&mut |n| {
         let at = std::ptr::from_ref(n) as usize;
         match n {
@@ -2436,15 +2440,16 @@ fn built_record(data: &Data, rhs: &Value) -> Option<u16> {
 
 fn is_analysed(data: &Data, d: u32) -> bool {
     let def = data.def(d);
+    let def_body = data.body(d);
     matches!(def.def_type, DefType::Function)
-        && !matches!(def.code.unspan(), Value::Null)
+        && !matches!(def_body.code.unspan(), Value::Null)
         && !def.name().starts_with("Op")
 }
 
 /// The analysed functions `d`'s body calls.
 fn callees(data: &Data, d: u32) -> Vec<u32> {
     let mut out = BTreeSet::new();
-    data.def(d).code.walk(&mut |v| {
+    data.body(d).code.walk(&mut |v| {
         if let Value::Call(c, _) = v
             && is_analysed(data, *c)
         {

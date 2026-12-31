@@ -266,7 +266,7 @@ fn lazy_bind(x: Cx, w: W, l: opt_lazy_split::LazySplit, value: ir::Node, ind: in
     w.decls += ["uint8_t lsd{v} = 0;"];
   }
   p = loop_shape::var_of(loop_shape::unspan(src));
-  code = x.b.data.definitions[w.index]!.code[0] ?? ir::NdNull;
+  code = x.b.data.bodies[w.index]!.code[0] ?? ir::NdNull;
   in_place = p >= 0 && (w.params[p] ?? false) && !(w.links[p] ?? false) && (w.shapes[p] ?? "") == "text" && !char_walk::text_written(x.b, code, p);
   view = as_view(w, cgen_fn::expr(x, w, src, ind));
   if in_place {

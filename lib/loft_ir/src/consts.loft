@@ -202,7 +202,7 @@ fn fused_setter(name: text) -> text? {
 // What stops `literal` for definition `d`, as `const_vector_blocker` names it: a noun phrase the
 // declaration's refusal places after "is built from".
 pub fn blocker(b: ir::Bundle, d: integer) -> text {
-  code = b.data.definitions[d]!.code;
+  code = b.data.bodies[d]!.code;
   if len(code) > 0 {
     match lower::unspan(code[0]!) {
       NdBlock { block } => {
@@ -236,7 +236,7 @@ pub fn blocker(b: ir::Bundle, d: integer) -> text {
 // so a program image holds none).  `OpNewRecord` opens an element and `OpFinishRecord` closes
 // it; the writes before the first belong to the vector's own header.
 pub fn literal(b: ir::Bundle, d: integer) -> Literal? {
-  code = b.data.definitions[d]!.code;
+  code = b.data.bodies[d]!.code;
   if len(code) == 0 {
     return null;
   }

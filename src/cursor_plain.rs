@@ -102,10 +102,11 @@ impl Pass<'_> {
         match node {
             Value::Call(f, args) => {
                 let callee = self.data.def(*f);
-                if callee.def_type == DefType::Function && !matches!(callee.code(), Value::Null) {
-                    let params = callee.variables.arguments();
+                let callee_body = self.data.body(*f);
+                if callee.def_type == DefType::Function && !matches!(callee_body.code(), Value::Null) {
+                    let params = callee_body.variables.arguments();
                     for (a, &p) in args.iter_mut().zip(&params) {
-                        let t = callee.variables.tp(p).clone();
+                        let t = callee_body.variables.tp(p).clone();
                         self.receive(a, &t);
                     }
                 }
@@ -131,26 +132,27 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let mut total = 0;
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
-            || matches!(def.code(), Value::Null)
-            || def.variables.done
-            || !def
-                .code()
+            || matches!(def_body.code(), Value::Null)
+            || def_body.variables.done
+            || !def_body.code()
                 .any_node(&mut |n| matches!(n, Value::Call(c, _) if plain_twin(data, *c).is_some()))
         {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         let def = data.def(d);
+        let def_body = data.body(d);
         let mut pass = Pass {
             data,
-            vars: &def.variables,
+            vars: &def_body.variables,
             fname: &def.name,
             done: 0,
         };
         pass.walk(&mut code);
         total += pass.done;
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
     }
     crate::rewrite_census::fired("R-CursorPlain", total);
     total

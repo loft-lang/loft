@@ -254,7 +254,8 @@ pub fn register(state: &mut crate::state::State, data: &crate::data::Data) {
     let mut table = Vec::new();
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
-        if def.c_sig.is_empty() || *def.code() != crate::data::Value::Null {
+        let def_body = data.body(d_nr);
+        if def.c_sig.is_empty() || *def_body.code() != crate::data::Value::Null {
             continue;
         }
         let Some(Ok(sig)) = crate::c_signature::of(data, d_nr, target) else {

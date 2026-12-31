@@ -62,6 +62,7 @@ pub fn held(b: ir::Bundle, fns: vector<integer>, entries: &hash<WideEntry[key]>,
       continue;
     }
     def = b.data.definitions[d]!;
+    def_body = b.data.bodies[d]!;
     if !def.width32 {
       continue;
     }
@@ -70,7 +71,7 @@ pub fn held(b: ir::Bundle, fns: vector<integer>, entries: &hash<WideEntry[key]>,
       rcls = if rdecl == 0 { "undeclared" } else { "declared" };
       add_entry(entries, keys, def.name, rcls, "the result");
     }
-    for v in def.variables.variables {
+    for v in def_body.variables.variables {
       vdecl = wide_by_declaration(v.type_def[0] ?? ir::TyVoid);
       if vdecl >= 0 {
         made = v.name.starts_with("_") || v.name.find("#") != null;

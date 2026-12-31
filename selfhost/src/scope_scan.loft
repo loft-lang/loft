@@ -1135,7 +1135,7 @@ pub fn lift_set(s: Scopes, b: ir::Bundle, tmp: integer, value: ir::Node, f: ir::
   // The stores the lift's leaves are, each a variable nothing rebinds before
   // the lift ends: assigned once, or written only inside this value and the prologue.
   sl = lift_store_leaves(b, unspanned, [], []);
-  bodies = b.data.definitions[s.d_nr]!.code;
+  bodies = b.data.bodies[s.d_nr]!.code;
   if sl.v == 1 && len(bodies) > 0 {
     body = bodies[0]!;
     stable = true;
@@ -1281,8 +1281,8 @@ fn tuple_member_backing(s: Scopes, base: integer, i: integer, f: ir::Function) -
 
 // Is `d` a function written in loft, with a body the compiler lowered itself, rather than a native
 // stub?  Only for one of those do the return-ownership facts mean anything.
-pub fn is_loft_defined(d: ir::Definition) -> boolean {
-  (d.name.starts_with("n_") || d.name.starts_with("t_") || d.name.starts_with("i_") || d.name.starts_with("f_")) && len(d.code) > 0 && !(d.code[0]! is NdNull)
+pub fn is_loft_defined(d: ir::Definition, d_body: ir::Body) -> boolean {
+  (d.name.starts_with("n_") || d.name.starts_with("t_") || d.name.starts_with("i_") || d.name.starts_with("f_")) && len(d_body.code) > 0 && !(d_body.code[0]! is NdNull)
 }
 
 // Scan one node: rewrite it for the scopes it opens and the bindings it makes.

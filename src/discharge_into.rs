@@ -162,25 +162,25 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let mut total = 0;
     for d in 0..data.definitions() {
         let def = data.def(d);
-        if def.def_type != DefType::Function || matches!(def.code(), Value::Null) {
+        let def_body = data.body(d);
+        if def.def_type != DefType::Function || matches!(def_body.code(), Value::Null) {
             continue;
         }
-        if !def
-            .code()
+        if !def_body.code()
             .any_node(&mut |n| matches!(n, Value::Block(b) if b.name == "ncc"))
         {
             continue;
         }
         let name = def.name().to_string();
-        let snapshot = def.code().clone();
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let snapshot = def_body.code().clone();
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         let n = rewrite_in(&ops, &name, &snapshot, &mut code);
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
         if n > 0 {
             if trace() {
                 eprintln!("discharge-into: {name} — {n} read(s) straight into their local");
             }
-            data.definitions[d as usize].variables.reset_intervals();
+            data.bodies[d as usize].variables.reset_intervals();
             crate::scopes::compute_function_intervals(data, d);
             crate::scopes::assign_function_slots(data, d);
             total += n;

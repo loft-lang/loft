@@ -84,7 +84,7 @@ fn judged_at(all: vector<Judged>, nr: integer) -> boolean {
 }
 
 fn body_of(b: ir::Bundle, nr: integer) -> ir::Node {
-  b.data.definitions[nr]!.code[0] ?? ir::NdNull
+  b.data.bodies[nr]!.code[0] ?? ir::NdNull
 }
 
 fn note(out: &vector<integer>, nr: integer) {
@@ -116,7 +116,7 @@ fn referenced(b: ir::Bundle, nr: integer, n: ir::Node, out: &vector<integer>) {
     NdCall { def_nr, args } => {
       note(out, def_nr);
       i = 0;
-      for p in b.data.definitions[def_nr]!.variables.variables {
+      for p in b.data.bodies[def_nr]!.variables.variables {
         if !p.argument {
           continue;
         }
@@ -127,7 +127,7 @@ fn referenced(b: ir::Bundle, nr: integer, n: ir::Node, out: &vector<integer>) {
       }
     },
     NdSet { var, inner } => {
-      v = b.data.definitions[nr]!.variables.variables[var];
+      v = b.data.bodies[nr]!.variables.variables[var];
       if v != null && is_fn_type(v!) {
         note(out, named_fn(inner));
       }
@@ -345,7 +345,7 @@ fn grows(b: ir::Bundle, nr: integer, spanned: ir::Node, nesting: integer, st: Sp
       if name.starts_with("OpAppend") || name.starts_with("OpPreAlloc") || name.starts_with("OpFormat") {
         to = if len(args) > 0 { match el_ir::unspan(args[0]!) { NdVar { n: v } => v, _ => -1 } } else { -1 };
         if nesting > 0 && to >= 0 && !st.fresh.contains(to) {
-          tp = b.data.definitions[nr]!.variables.variables[to]!.type_def[0] ?? ir::TyVoid;
+          tp = b.data.bodies[nr]!.variables.variables[to]!.type_def[0] ?? ir::TyVoid;
           st.deepest = max(st.deepest, nesting);
           st.size += element_bytes(tp);
           if is_text(tp) {

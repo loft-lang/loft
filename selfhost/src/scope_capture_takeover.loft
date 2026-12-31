@@ -233,8 +233,9 @@ fn answer_records(b: ir::Bundle, fn_nr: integer, every_exit: boolean) -> vector<
     return [for t in fact!.split(' ') if t.starts_with("#") { t[1..t.size()] as integer ?? continue }];
   }
   def = b.data.definitions[fn_nr]!;
+  def_body = b.data.bodies[fn_nr]!;
   out: vector<integer> = [];
-  if !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) {
+  if !binds::is_loft_defined(def, def_body) || !ir_pass_tree::has_body(def, def_body) {
     return out;
   }
   deps: vector<integer> = match scope_fn::base(def.returned[0] ?? ir::TyVoid) {
@@ -246,10 +247,10 @@ fn answer_records(b: ir::Bundle, fn_nr: integer, every_exit: boolean) -> vector<
       continue;
     }
     w = raw - 32768;
-    if w < 0 || w >= scope_fn::count(def.variables) {
+    if w < 0 || w >= scope_fn::count(def_body.variables) {
       continue;
     }
-    record = match scope_fn::base(scope_fn::tp(def.variables, w)) { TyReference { n } => n, _ => -1 };
+    record = match scope_fn::base(scope_fn::tp(def_body.variables, w)) { TyReference { n } => n, _ => -1 };
     if record >= 0 && record < len(b.data.definitions) && !scope_fn::has(out, record) {
       out += [record];
     }
@@ -274,16 +275,17 @@ struct HandedOn { param: integer, callee: integer, at: integer }
 fn handed_on(b: ir::Bundle, fn_nr: integer) -> vector<HandedOn> {
   out: vector<HandedOn> = [];
   def = b.data.definitions[fn_nr]!;
-  if env_variable("LOFT_NO_CAPTURE_HANDED_ON") != null || !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) || !(scope_fn::base(def.returned[0] ?? ir::TyVoid) is TyFunction) {
+  def_body = b.data.bodies[fn_nr]!;
+  if env_variable("LOFT_NO_CAPTURE_HANDED_ON") != null || !binds::is_loft_defined(def, def_body) || !ir_pass_tree::has_body(def, def_body) || !(scope_fn::base(def.returned[0] ?? ir::TyVoid) is TyFunction) {
     return out;
   }
   for c in scope_closure_copy::answering_calls(b, fn_nr) {
     for arg in c.args {
       v = match scope_fn::unspan(arg) { NdVar { n: x } => x, _ => -1 };
-      if v < 0 || !scope_fn::is_argument(def.variables, v) || scope_closure_copy::is_given(b, fn_nr, v) {
+      if v < 0 || !scope_fn::is_argument(def_body.variables, v) || scope_closure_copy::is_given(b, fn_nr, v) {
         continue;
       }
-      p = attr_nr(def, scope_fn::name(def.variables, v));
+      p = attr_nr(def, scope_fn::name(def_body.variables, v));
       q = arg#index;
       if p >= 0 && !def.attributes[p]!.hidden && len([for o in out if o.param == p && o.callee == c.callee && o.at == q { 1 }]) == 0 {
         out += [HandedOn { param: p, callee: c.callee, at: q }];
@@ -1294,7 +1296,7 @@ fn place_escape_moves(b: ir::Bundle, ops: Ops, f: ir::Function, candidates: vect
 }
 
 fn escape_moves(b: ir::Bundle, ops: Ops, d_nr: integer, owners: vector<OwnerEntry>, moved_out: &vector<integer>) -> ir::Node {
-  def = b.data.definitions[d_nr]!;
+  def = b.data.bodies[d_nr]!;
   f = def.variables;
   code = def.code[0]!;
   candidates: vector<integer> = [];
@@ -1804,14 +1806,14 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code_in: ir::Node, f: ir::Function)
   }
   code = code_in;
   if env_variable("LOFT_NO_ESCAPE_MOVE") == null {
-    saved_code: vector<ir::Node> = [for c in b.data.definitions[d_nr]!.code { c }];
-    saved_vars = b.data.definitions[d_nr]!.variables;
-    b.data.definitions[d_nr].code = [code];
-    b.data.definitions[d_nr].variables = f;
+    saved_code: vector<ir::Node> = [for c in b.data.bodies[d_nr]!.code { c }];
+    saved_vars = b.data.bodies[d_nr]!.variables;
+    b.data.bodies[d_nr].code = [code];
+    b.data.bodies[d_nr].variables = f;
     moved: vector<integer> = [];
     code = escape_moves(b, ops, d_nr, owners, moved);
-    b.data.definitions[d_nr].code = saved_code;
-    b.data.definitions[d_nr].variables = saved_vars;
+    b.data.bodies[d_nr].code = saved_code;
+    b.data.bodies[d_nr].variables = saved_vars;
     if len(moved) > 0 {
       owners = [for oe in owners if !scope_fn::has(moved, oe.o) { oe }];
       if len(owners) == 0 {

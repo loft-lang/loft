@@ -2452,7 +2452,7 @@ that variable, field or element by its own name"
         }
 
         self.vars
-            .append(&mut self.data.definitions[d_nr as usize].variables);
+            .append(&mut self.data.bodies[d_nr as usize].variables);
         // `@FR-O-Borrow-Final`: a lambda's pass 2 starts from clean lists, as a function's does.
         if !self.first_pass {
             self.vars.strip_carried_deps();
@@ -2558,7 +2558,7 @@ that variable, field or element by its own name"
             // A capture read on pass 1 made a placeholder variable; pass 2 reads the closure
             // record instead, so the placeholders its code does not name are retired.
             self.vars
-                .retire_capture_placeholders(self.data.def(d_nr).code());
+                .retire_capture_placeholders(self.data.body(d_nr).code());
         } else if !crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_CLOSURE_PARENT").is_some()) {
             self.closure_parent_end(d_nr);
         }
@@ -2566,12 +2566,11 @@ that variable, field or element by its own name"
             self.vars.refuse_untyped_members(
                 &mut self.lexer,
                 &self.data,
-                &self.data.definitions[d_nr as usize].code,
+                &self.data.bodies[d_nr as usize].code,
             );
         }
         self.body_end(d_nr);
-        self.data.definitions[d_nr as usize]
-            .variables
+        self.data.bodies[d_nr as usize].variables
             .append(&mut self.vars);
 
         // Plan-22 phase 02c (2026-05-12): collect mutations BEFORE
@@ -2732,7 +2731,7 @@ that variable, field or element by its own name"
             self.closure_param,
             Box::new(self.vars.tp(v).clone()),
         );
-        let code = &mut self.data.definitions[d_nr as usize].code;
+        let code = &mut self.data.bodies[d_nr as usize].code;
         if code.reads_var(v)
             && let Value::Block(body) = code.unspan_mut()
         {
@@ -3046,7 +3045,7 @@ that variable, field or element by its own name"
         }
 
         self.vars
-            .append(&mut self.data.definitions[d_nr as usize].variables);
+            .append(&mut self.data.bodies[d_nr as usize].variables);
         // `@FR-O-Borrow-Final`: a lambda's pass 2 starts from clean lists, as a function's does.
         if !self.first_pass {
             self.vars.strip_carried_deps();
@@ -3139,7 +3138,7 @@ that variable, field or element by its own name"
             // A capture read on pass 1 made a placeholder variable; pass 2 reads the closure
             // record instead, so the placeholders its code does not name are retired.
             self.vars
-                .retire_capture_placeholders(self.data.def(d_nr).code());
+                .retire_capture_placeholders(self.data.body(d_nr).code());
         } else if !crate::env_once!(std::env::var_os("LOFT_NO_LAMBDA_CLOSURE_PARENT").is_some()) {
             self.closure_parent_end(d_nr);
         }
@@ -3147,12 +3146,11 @@ that variable, field or element by its own name"
             self.vars.refuse_untyped_members(
                 &mut self.lexer,
                 &self.data,
-                &self.data.definitions[d_nr as usize].code,
+                &self.data.bodies[d_nr as usize].code,
             );
         }
         self.body_end(d_nr);
-        self.data.definitions[d_nr as usize]
-            .variables
+        self.data.bodies[d_nr as usize].variables
             .append(&mut self.vars);
 
         // synthesize closure record if any captures were detected.
@@ -4691,7 +4689,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             // `@FR-L-CapOne` — closures that cannot both be built on one run (opposite arms, or
             // an arm that returns and the code after it) leave the cell one owner on each run,
             // which is all @C74 asks for (P17-G4).  Refused where two of them can coexist.
-            let body = self.data.def(parent_d).code().clone();
+            let body = self.data.body(parent_d).code().clone();
             let cell = self.vars.var_by_own_name(name);
             let coexist = |a: u32, b: u32| {
                 crate::env_once!(std::env::var_os("LOFT_NO_EXCLUSIVE_CAPTURERS").is_some())
@@ -7860,8 +7858,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             |s: &[Option<PlaceStep>]| s == steps.as_slice() && s.iter().all(Option::is_some);
         let loft_fn = |d: u32| {
             let def = self.data.def(d);
+            let def_body = self.data.body(d);
             !def.name().starts_with("Op")
-                && (!matches!(def.code(), Value::Null) || def.rust().is_empty())
+                && (!matches!(def_body.code(), Value::Null) || def.rust().is_empty())
         };
         // A function argument naming a place that may hold the destination: a prefix of it.
         // An EXACT prefix of a destination named in full, inside a part that is itself a
@@ -8084,9 +8083,10 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             part.any_node(&mut |n| match n {
                 Value::Call(d, args) => {
                     let def = self.data.def(*d);
+                    let def_body = self.data.body(*d);
                     let params = def.attributes();
                     // (A keyed lookup has no `#rust` body, the generators write it; it only reads.)
-                    let primitive = matches!(def.code(), Value::Null)
+                    let primitive = matches!(def_body.code(), Value::Null)
                         && (!def.rust().is_empty() || def.name() == "OpGetRecord");
                     !(primitive || def.purity == crate::data::Purity::Pure)
                         && args.iter().enumerate().any(|(i, a)| {
@@ -13532,10 +13532,11 @@ fn accumulate_scalars_to_box(
 /// body reads a capture through a placeholder local of the capture's name.
 fn capture_written(data: &crate::data::Data, lambda_d_nr: u32, name: &str) -> bool {
     let def = data.def(lambda_d_nr);
-    let vars = def.variables();
+    let def_body = data.body(lambda_d_nr);
+    let vars = def_body.variables();
     let mut written = crate::fxhash::FxHashSet::default();
     let mut cache = crate::fxhash::FxHashMap::default();
-    let body = through_the_links(def.code(), vars, data);
+    let body = through_the_links(def_body.code(), vars, data);
     crate::parser::find_written_vars(&body, data, vars, &mut written, &mut cache);
     written
         .iter()
@@ -13624,7 +13625,7 @@ fn collect_mutated_captures(
     // no captures, and listed as mutated they read as written to a caller matching names
     // (`lambda_mutated_captures`) and differ from the self-hosted front end (@PLN91 R2).
     let closure_d_nr = data.def(lambda_d_nr).closure_record();
-    let variables = data.def(lambda_d_nr).variables().clone();
+    let variables = data.body(lambda_d_nr).variables().clone();
     let captured_names: Vec<String> = if closure_d_nr == u32::MAX {
         captures.iter().map(|(n, _)| n.clone()).collect()
     } else {
@@ -13637,7 +13638,7 @@ fn collect_mutated_captures(
     if captured_names.is_empty() {
         return;
     }
-    let body = through_the_links(data.def(lambda_d_nr).code(), &variables, data);
+    let body = through_the_links(data.body(lambda_d_nr).code(), &variables, data);
     // Resolve the closure-param's var slot — it's the `__closure`
     // argument added at lambda parse time (vectors.rs:417-421).
     // In the body's IR, captured-name reads are

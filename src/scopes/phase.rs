@@ -841,7 +841,7 @@ pub(super) fn run_scan_phase(
     super::capture_builds::insert_lift_let_go(&mut code, &function, data, &scopes.lift_let_go);
     function.set_capture_builds(std::mem::take(&mut scopes.capture_build_backing));
     function.set_adopter_released(scopes.adopter_released.drain().collect());
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
     data.set_body(d_nr, function);
     crate::data::checkpoint_def("scopes/scan/checks", data, d_nr);
     // The locals the exit sweep passes over because their store moved on: to a bind, or (a closure
@@ -880,7 +880,7 @@ pub(super) fn run_scan_phase(
     let late: HashSet<u16> = if crate::keys::late_owner_rescan_off() {
         HashSet::default()
     } else {
-        let vars = &data.definitions[d_nr as usize].variables;
+        let vars = &data.bodies[d_nr as usize].variables;
         scopes
             .skipped_viewers
             .iter()
@@ -891,8 +891,7 @@ pub(super) fn run_scan_phase(
             .collect()
     };
     for (v_nr, scope) in scopes.var_scope {
-        data.definitions[d_nr as usize]
-            .variables
+        data.bodies[d_nr as usize].variables
             .set_scope(v_nr, scope);
     }
     (written_out, late)
@@ -1442,9 +1441,10 @@ fn literal_owning_bind(rhs: &Value, v: u16, vars: &Function, data: &Data) -> boo
         Value::Var(x) => *x == v || copied_whole(*x, vars),
         Value::Call(d, _) => {
             let def = data.def(*d);
+            let def_body = data.body(*d);
             def.name == "OpNullRefSentinel"
                 || (def.name.starts_with("n_")
-                    && (def.code != Value::Null || data.bodied_elsewhere.contains(d)))
+                    && (def_body.code != Value::Null || data.bodied_elsewhere.contains(d)))
         }
         // loft#3293 — a choice owns where every arm of it does: each arm's store is the
         // local's, and an arm's literal is moved out of its buffer as one bound directly is.

@@ -186,7 +186,8 @@ fn gather(n: ir::Node, sets: hash<LocalSet[var]>, exits: vector<ir::Node>) {
 // Pass 1 read the body of `d`: keep how its answer comes about, where a call has a part in it.
 pub fn note_answer_flow(e: el::El, vars: el_vars::Vars, d: integer) {
   df = el::def(e, d);
-  if !e.first_pass || df.def_type != el::DT_FUNCTION || len(df.code) == 0 || !may_view(return_of(e, d)) || len(env_variable("LOFT_NO_LATE_BORROWS")) > 0 {
+  df_body = el::body(e, d);
+  if !e.first_pass || df.def_type != el::DT_FUNCTION || len(df_body.code) == 0 || !may_view(return_of(e, d)) || len(env_variable("LOFT_NO_LATE_BORROWS")) > 0 {
     return;
   }
   if match el_types::base(return_of(e, d)) { TyTuple => true, TyReference { n } => starts_with(el::def(e, n).name, "__tuple<"), _ => false } {
@@ -203,8 +204,8 @@ pub fn note_answer_flow(e: el::El, vars: el_vars::Vars, d: integer) {
     return;
   }
   w = AnswerWalk { sets: [], stood: [], steps: 0, flow: el::AnswerFlow { caller: d, edges: [], params: [] } };
-  exits: vector<ir::Node> = [df.code[0]!];
-  gather(df.code[0]!, w.sets, exits);
+  exits: vector<ir::Node> = [df_body.code[0]!];
+  gather(df_body.code[0]!, w.sets, exits);
   for x in exits {
     flow_value(e, vars, w, 0, x, -1, 0);
   }
@@ -277,7 +278,8 @@ pub fn settle_late_borrows(e: el::El, vars: el_vars::Vars, d: integer) {
     return;
   }
   df = el::def(e, d);
-  if df.def_type != el::DT_FUNCTION || len(df.code) == 0 || el_types::base(return_of(e, d)) is TyVector {
+  df_body = el::body(e, d);
+  if df.def_type != el::DT_FUNCTION || len(df_body.code) == 0 || el_types::base(return_of(e, d)) is TyVector {
     return;
   }
   late: vector<integer> = [];
@@ -289,8 +291,8 @@ pub fn settle_late_borrows(e: el::El, vars: el_vars::Vars, d: integer) {
   if len(late) == 0 {
     return;
   }
-  exits: vector<ir::Node> = [df.code[0]!];
-  gather_exits(df.code[0]!, exits);
+  exits: vector<ir::Node> = [df_body.code[0]!];
+  gather_exits(df_body.code[0]!, exits);
   for x in exits {
     if !answers_the_buffer(e, vars, df, x) {
       return;

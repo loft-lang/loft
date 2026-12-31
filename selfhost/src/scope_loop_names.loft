@@ -74,15 +74,16 @@ pub fn one_local_per_scope(b: ir::Bundle, from: integer) {
   get_field = scope_fn::def_nr(b, "OpGetField");
   for d_nr in from..len(b.data.definitions) {
     for d in b.data.definitions[d_nr..d_nr + 1] {
-      if d.def_type != 1 || len(d.code) == 0 {
+      d_body = &b.data.bodies[d_nr]!;
+      if d.def_type != 1 || len(d_body.code) == 0 {
         continue;
       }
-      split = [for x in d.variables.variables { how_split(b, d.variables, x#index, per_loop, per_block) }];
+      split = [for x in d_body.variables.variables { how_split(b, d_body.variables, x#index, per_loop, per_block) }];
       if len([for k in split if k != SPLIT_NONE { k }]) == 0 {
         continue;
       }
       found = Found { b: b, scopes: 0, split: split, names: [], database: database, capture: capture, get_field: get_field };
-      d.code = [split_names(d.code[0]!, d.variables, found)];
+      d_body.code = [split_names(d_body.code[0]!, d_body.variables, found)];
     }
   }
 }

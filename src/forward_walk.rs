@@ -428,11 +428,11 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let mut total = 0;
     for d in 0..data.definitions() {
         let def = data.def(d);
-        if def.def_type != DefType::Function || matches!(def.code(), Value::Null) {
+        let def_body = data.body(d);
+        if def.def_type != DefType::Function || matches!(def_body.code(), Value::Null) {
             continue;
         }
-        let walks = def
-            .code()
+        let walks = def_body.code()
             .any_node(&mut |n| {
                 matches!(n, Value::Block(b) if b.name == "For block" || b.name == "Vector comprehension")
             });
@@ -440,13 +440,13 @@ pub fn rewrite_program(data: &mut Data) -> usize {
             continue;
         }
         let fname = def.name().to_string();
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
-        let mut vars = data.definitions[d as usize].variables.clone();
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
+        let mut vars = data.bodies[d as usize].variables.clone();
         let n = rewrite_in(data, &ops, &mut vars, &mut code, &fname);
         data.set_body(d, vars);
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
         if n > 0 {
-            data.definitions[d as usize].variables.reset_intervals();
+            data.bodies[d as usize].variables.reset_intervals();
             crate::scopes::compute_function_intervals(data, d);
             crate::scopes::assign_function_slots(data, d);
             total += n;

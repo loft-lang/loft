@@ -360,8 +360,9 @@ pub fn held_push_run(x: Cx, w: W, ops: vector<ir::Node>, at: integer, end: integ
     return -1;
   }
   def = x.b.data.definitions[w.index]!;
+  def_body = x.b.data.bodies[w.index]!;
   for p in run {
-    if !opt_push::run_value_plain(x.b, def, p.root, p.val) {
+    if !opt_push::run_value_plain(x.b, def_body, p.root, p.val) {
       return -1;
     }
   }
@@ -423,7 +424,7 @@ pub fn pushed_op(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, 
       return none();
     }
     vtp = 0;
-    _ = opt_push::mint_target(x.b, x.b.data.definitions[w.index]!, name, args, path, root, vtp);
+    _ = opt_push::mint_target(x.b, x.b.data.bodies[w.index]!, name, args, path, root, vtp);
     if path == "" {
       return none();
     }
@@ -1127,7 +1128,7 @@ fn assigns_any(body: ir::Node, vars: vector<integer>) -> boolean {
 // expression wherever the block that binds it encloses the read.
 pub fn grid_bind(x: Cx, w: W, var: integer, value: ir::Node) {
   if len(w.set_many) == 0 {
-    def = x.b.data.definitions[w.index]!;
+    def = x.b.data.bodies[w.index]!;
     counts: vector<integer> = [for _ in 0..len(def.variables.variables) + 1 { 0 }];
     if len(def.code) > 0 {
       opt_non_sentinel::walk(def.code[0]!, fn(n: ir::Node) {

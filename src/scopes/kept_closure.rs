@@ -398,15 +398,16 @@ fn builds_a_closure(vars: &Function) -> bool {
 /// or a block gives its name another ([`super::wrapper_chains`]).
 pub(super) fn chain_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let mut any = false;
     if crate::env_once!(std::env::var_os("LOFT_NO_KEPT_CLOSURE_REFUSAL").is_some())
         || !matches!(def.def_type, DefType::Function)
-        || matches!(def.code, Value::Null)
+        || matches!(def_body.code, Value::Null)
     {
         return Vec::new();
     }
-    let vars = &def.variables;
-    def.code.walk(&mut |n| {
+    let vars = &def_body.variables;
+    def_body.code.walk(&mut |n| {
         if let Value::Set(t, rhs) = n {
             any |= matches!(vars.tp(*t).base(), Type::Function(..))
                 && matches!(rhs.unspan(), Value::Call(..));
@@ -421,7 +422,7 @@ pub(super) fn chain_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
         line: def.position.line,
         in_arm: false,
     };
-    body.walk(&def.code, &start, data);
+    body.walk(&def_body.code, &start, data);
     let spelled = |v: u16| {
         let name = vars.name(v);
         name.split('#').next().unwrap_or(name).to_string()
@@ -452,7 +453,7 @@ pub(super) fn chain_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
     {
         return out;
     }
-    for r in super::wrapper_chains::rebound(&def.code, &body, vars, data) {
+    for r in super::wrapper_chains::rebound(&def_body.code, &body, vars, data) {
         let (keeper, name) = (spelled(r.keeper), spelled(r.name));
         out.push(refusal(
             r.line,
@@ -470,26 +471,27 @@ pub(super) fn chain_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
 pub(super) fn kept_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
     let mut out: Vec<ReshapeRefusal> = Vec::new();
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     if crate::env_once!(std::env::var_os("LOFT_NO_KEPT_CLOSURE_REFUSAL").is_some())
         || !matches!(def.def_type, DefType::Function)
-        || matches!(def.code, Value::Null)
-        || !builds_a_closure(&def.variables)
+        || matches!(def_body.code, Value::Null)
+        || !builds_a_closure(&def_body.variables)
     {
         return out;
     }
-    let vars = &def.variables;
+    let vars = &def_body.variables;
     let mut body = Body::default();
     let start = At {
         loops: Vec::new(),
         line: def.position.line,
         in_arm: false,
     };
-    body.walk(&def.code, &start, data);
+    body.walk(&def_body.code, &start, data);
     body.captures.retain(|c| !c.at.loops.is_empty());
     if body.captures.is_empty() {
         return out;
     }
-    let given = Held::of(&def.code, vars);
+    let given = Held::of(&def_body.code, vars);
     let returns_a_closure = matches!(def.returned().base(), Type::Function(..));
     let mut told: HashSet<(u16, u16)> = HashSet::default();
     for c in &body.captures {
@@ -834,21 +836,22 @@ fn chosen_refusal(
 /// has one name, so which record releases it is read off the text.
 pub(super) fn rebound_closure_refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     if crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_CLOSURE_REFUSAL").is_some())
         || !matches!(def.def_type, DefType::Function)
-        || matches!(def.code, Value::Null)
-        || !builds_a_closure(&def.variables)
+        || matches!(def_body.code, Value::Null)
+        || !builds_a_closure(&def_body.variables)
     {
         return Vec::new();
     }
-    let vars = &def.variables;
+    let vars = &def_body.variables;
     let mut body = Body::default();
     let start = At {
         loops: Vec::new(),
         line: def.position.line,
         in_arm: false,
     };
-    body.walk(&def.code, &start, data);
+    body.walk(&def_body.code, &start, data);
     let spelled = |v: u16| {
         let name = vars.name(v);
         name.split('#').next().unwrap_or(name).to_string()

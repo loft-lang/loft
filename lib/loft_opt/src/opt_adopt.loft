@@ -43,7 +43,8 @@ fn names_as_operand(args: vector<ir::Node>, v: integer) -> boolean {
 #long "inherited"
 pub fn ret_adopt(b: ir::Bundle, d: integer) -> RetAdopt? {
   def = b.data.definitions[d]!;
-  if !binds::is_loft_defined(def) || len(def.code) == 0 {
+  def_body = b.data.bodies[d]!;
+  if !binds::is_loft_defined(def, def_body) || len(def_body.code) == 0 {
     return null;
   }
   vector_result = match opt_names::peel_link(def.returned[0] ?? ir::TyVoid) {
@@ -54,12 +55,12 @@ pub fn ret_adopt(b: ir::Bundle, d: integer) -> RetAdopt? {
     return null;
   }
   attr = binds::hidden_return_buffer_attr(def) ?? return null;
-  f = def.variables;
+  f = def_body.variables;
   buf = binds::var_named(f, def.attributes[attr]!.name);
   if buf < 0 || buf >= len(f.variables) {
     return null;
   }
-  body = def.code[0]!;
+  body = def_body.code[0]!;
   // state: 0 bad, 1 delivery source (-1 none), 2 init v (-1), 3 init vdb, 4 appends,
   // 5 appends in a copy block
   state = [0, -1, -1, -1, 0, 0];

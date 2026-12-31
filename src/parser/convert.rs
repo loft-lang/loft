@@ -909,7 +909,7 @@ impl Parser {
         if op_stage == u32::MAX {
             return;
         }
-        let Some(&c_var) = self.data.def(d).variables.arguments().first() else {
+        let Some(&c_var) = self.data.body(d).variables.arguments().first() else {
             return;
         };
         let coll_tp = source.without_deps();
@@ -917,9 +917,9 @@ impl Parser {
         if coll_db_tp == u16::MAX {
             return;
         }
-        let mut code = std::mem::replace(&mut self.data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d as usize].code, Value::Null);
         inject_keyed_stage_before_yield(&mut code, op_stage, c_var, coll_db_tp);
-        self.data.definitions[d as usize].code = code;
+        self.data.bodies[d as usize].code = code;
     }
 
     /// The generator lambda [`Self::keyed_cursor_cast`] calls: parsed from its source by a lexer

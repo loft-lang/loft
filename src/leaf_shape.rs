@@ -240,7 +240,7 @@ fn record_uses(data: &Data, v: &Value, r: u16) -> (usize, usize) {
 /// assignment or a push onto a record parameter's field, and each record read for nothing else.
 fn admit_appender(
     data: &Data,
-    def: &crate::data::Definition,
+    def: &crate::data::Definition, def_body: &crate::data::Body,
     params: Vec<u16>,
     vars: Vec<(String, Type)>,
     records: Vec<u16>,
@@ -260,7 +260,7 @@ fn admit_appender(
         if assigned.contains(&r) {
             return Err("an appender that rebinds its record");
         }
-        let (all, pushed) = record_uses(data, def.code(), r);
+        let (all, pushed) = record_uses(data, def_body.code(), r);
         if all != pushed {
             return Err("an appender that reads its record other than to push");
         }
@@ -288,10 +288,10 @@ fn admit_appender(
 #[expect(clippy::type_complexity, reason = "three plain lists, built together")]
 fn variables(
     data: &Data,
-    def: &crate::data::Definition,
+    def_body: &crate::data::Body,
     appender: bool,
 ) -> Result<(Vec<(String, Type)>, Vec<u16>, Vec<u16>), &'static str> {
-    let fv = &def.variables;
+    let fv = &def_body.variables;
     let mut vars = Vec::new();
     let mut records = Vec::new();
     let mut unused = Vec::new();
@@ -315,8 +315,7 @@ fn variables(
                 records.push(v);
             } else if appender
                 && !fv.is_argument(v)
-                && !def
-                    .code()
+                && !def_body.code()
                     .any_node(&mut |n| matches!(n, Value::Var(x) if *x == v))
             {
                 // Parser-declared temporary unreferenced after fused push
@@ -346,10 +345,13 @@ pub(crate) fn is_scalar_leaf(data: &Data, d: u32) -> bool {
 
 pub(crate) fn admit(data: &Data, d: u32) -> Result<Leaf, &'static str> {
     let def = data.def(d);
+    let def_body = data.body(d);
+    let def_body = data.body(d);
+    let def_body = data.body(d);
     if def.def_type != DefType::Function {
         return Err("not a function");
     }
-    let Value::Block(b) = def.code() else {
+    let Value::Block(b) = def_body.code() else {
         return Err("no loft body");
     };
     // A `#c_twin`'s call is how the C backend reaches its C routine: inlined, the body would
@@ -370,8 +372,8 @@ pub(crate) fn admit(data: &Data, d: u32) -> Result<Leaf, &'static str> {
     if !scalar(&def.returned) && !tuple_of_scalars && !appender {
         return Err("a non-scalar result");
     }
-    let fv = &def.variables;
-    let (vars, records, unused) = variables(data, def, appender)?;
+    let fv = &def_body.variables;
+    let (vars, records, unused) = variables(data, def_body, appender)?;
     if appender && records.is_empty() {
         return Err("a void body with no record to append to");
     }
@@ -394,7 +396,7 @@ pub(crate) fn admit(data: &Data, d: u32) -> Result<Leaf, &'static str> {
     let mut assigned = HashSet::new();
     let mut nodes = 0usize;
     if appender {
-        return admit_appender(data, def, params, vars, records, unused, &body);
+        return admit_appender(data, def, def_body, params, vars, records, unused, &body);
     }
     // The line markers go with the call, so each value the body computes carries its own
     // line as a `Span`: a fault inside it reports the leaf's line, not the call's.
@@ -427,7 +429,7 @@ pub(crate) fn admit(data: &Data, d: u32) -> Result<Leaf, &'static str> {
         return Err("a body too large to copy into every call site");
     }
     for &f in &records {
-        let (all, read) = file_uses(data, def.code(), f);
+        let (all, read) = file_uses(data, def_body.code(), f);
         if all != read {
             return Err("a reader that uses its file other than to read a scalar");
         }

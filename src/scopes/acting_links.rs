@@ -377,7 +377,8 @@ pub(crate) fn choose_group_writes(data: &mut Data, database: &crate::database::S
     let writing: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
-            !def.variables.done && def.code.any_node(&mut |n| choice(n))
+            let def_body = data.body(d);
+            !def_body.variables.done && def_body.code.any_node(&mut |n| choice(n))
         })
         .collect();
     if writing.is_empty() {
@@ -390,8 +391,8 @@ pub(crate) fn choose_group_writes(data: &mut Data, database: &crate::database::S
     };
     let mut seen = std::collections::HashMap::default();
     for d in writing {
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
-        let targets = super::phase::collect_fnref_targets(&code, &data.def(d).variables);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
+        let targets = super::phase::collect_fnref_targets(&code, &data.body(d).variables);
         code.map_nodes(&mut |n| {
             let Value::Block(b) = n else { return };
             let element = b.name == GROUP_ELEM_WRITE;
@@ -402,7 +403,7 @@ pub(crate) fn choose_group_writes(data: &mut Data, database: &crate::database::S
             let places = PlaceLists::of(b.operators[2..3].iter(), data);
             let facts = MoveFacts {
                 data,
-                vars: &data.def(d).variables,
+                vars: &data.body(d).variables,
                 disturbed: Some(&disturbed),
                 targets: &targets,
             };
@@ -420,7 +421,7 @@ pub(crate) fn choose_group_writes(data: &mut Data, database: &crate::database::S
             let form = b.operators.swap_remove(usize::from(moves));
             *n = form;
         });
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
     }
 }
 
@@ -430,12 +431,13 @@ pub(crate) fn choose_group_writes(data: &mut Data, database: &crate::database::S
 pub(super) fn name_idle_paths_again(data: &mut Data) {
     for d in 0..data.definitions() {
         let def = data.def(d);
-        let vars = &def.variables;
+        let def_body = data.body(d);
+        let vars = &def_body.variables;
         if vars.done || !(0..vars.count()).any(|v| vars.name(v).starts_with(HELD)) {
             continue;
         }
         let mut idle: HashMap<u16, Value> = HashMap::default();
-        def.code.walk(&mut |n| {
+        def_body.code.walk(&mut |n| {
             if let Value::Set(v, path) = n
                 && vars.name(*v).starts_with(HELD)
                 && link_under(path, data).is_none_or(|(link, _)| {
@@ -456,7 +458,7 @@ pub(super) fn name_idle_paths_again(data: &mut Data) {
         if idle.is_empty() {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         code.map_nodes(&mut |n| {
             if let Value::Set(v, _) = n
                 && idle.contains_key(v)
@@ -468,7 +470,7 @@ pub(super) fn name_idle_paths_again(data: &mut Data) {
                 *n = path.clone();
             }
         });
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
     }
 }
 
@@ -507,27 +509,27 @@ pub(super) fn refusals(
     disturbed: Option<&DisturbedParams>,
 ) -> Vec<ReshapeRefusal> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let mut out: Vec<ReshapeRefusal> = Vec::new();
     let Some(disturbed) = disturbed else {
         return out;
     };
     if !matches!(def.def_type, DefType::Function)
         || !crate::keys::link_in_place_enabled()
-        || !def
-            .code
+        || !def_body.code
             .any_node(&mut |n| matches!(n, Value::Call(..)) && beside(n, data).is_some())
     {
         return out;
     }
-    let vars = &def.variables;
-    let written = written_places(&def.code, vars, data, &mut HashMap::default());
+    let vars = &def_body.variables;
+    let written = written_places(&def_body.code, vars, data, &mut HashMap::default());
     let values = if (0..vars.count()).any(|v| matches!(vars.tp(v).base(), Type::Function(..))) {
         Values {
-            targets: super::phase::collect_fnref_targets(&def.code, vars)
+            targets: super::phase::collect_fnref_targets(&def_body.code, vars)
                 .into_iter()
                 .filter(|&(_, d)| d != u32::MAX)
                 .collect(),
-            captures: super::phase::collect_fnref_captures(&def.code, vars, data),
+            captures: super::phase::collect_fnref_captures(&def_body.code, vars, data),
         }
     } else {
         Values {
@@ -535,7 +537,7 @@ pub(super) fn refusals(
             captures: HashMap::default(),
         }
     };
-    walk_lined(&def.code, def.position.line, &mut |n, line| {
+    walk_lined(&def_body.code, def.position.line, &mut |n, line| {
         let ops: &[Value] = match n.unspan() {
             Value::Block(b) | Value::Loop(b) => &b.operators,
             Value::Insert(ops) => ops,

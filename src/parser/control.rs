@@ -2160,7 +2160,7 @@ pub(crate) fn forwards_foreign_store(data: &crate::data::Data, d_nr: u32) -> boo
             return fact.is_some();
         }
         data.trace_row_read(d_nr, "code", "forwards_foreign_store");
-        let code = data.def(d_nr).code();
+        let code = data.body(d_nr).code();
         *code != Value::Null && depth < 8 && tail_forwards(code, data, depth)
     }
     fn tail_forwards(node: &Value, data: &crate::data::Data, depth: u8) -> bool {

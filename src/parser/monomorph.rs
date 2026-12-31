@@ -255,11 +255,11 @@ impl Parser {
                 && matches!(args.last().map(Value::unspan), Some(Value::Block(bl))
                     if bl.name == Self::TV_STEP_ITEM))
         };
-        if !self.data.def(d_nr).code.any_node(&mut |v| is_step(v)) {
+        if !self.data.body(d_nr).code.any_node(&mut |v| is_step(v)) {
             return;
         }
         let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         code.map_nodes(&mut |v| {
             if is_step(v)
                 && let Value::Call(_, args) = v
@@ -270,7 +270,7 @@ impl Parser {
                 args.extend(ops);
             }
         });
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
     }
 
     /// Row `stale` of the template is row `fresh` of the instance.
@@ -296,7 +296,7 @@ impl Parser {
         let mut unnamed: Vec<Type> = Vec::new();
         let template = self.data.instance_key_target(d_nr);
         if template != u32::MAX {
-            self.data.def(template).code.walk(&mut |v| match v {
+            self.data.body(template).code.walk(&mut |v| match v {
                 Value::Call(d, _) if (*d as usize) < self.data.definitions.len() => {
                     Self::vector_parts(self.data.def(*d).returned(), &mut unnamed);
                 }
@@ -397,7 +397,7 @@ impl Parser {
             // (`Self::instance_vector_wrapper`), at the same variable number.
             if let Type::Reference(stale_w, _) = tmpl_tp.base()
                 && let Type::Reference(fresh_w, _) =
-                    self.data.definitions[d_nr as usize].variables.tp(v).base()
+                    self.data.bodies[d_nr as usize].variables.tp(v).base()
                 && stale_w != fresh_w
                 && self.data.def(*stale_w).name().starts_with("main_vector<")
             {
@@ -443,7 +443,7 @@ impl Parser {
         // kept the template's row.
         let copy_record = self.data.def_nr("OpCopyRecord");
         let mask = i32::from(crate::keys::COPY_TP_MASK);
-        let mut code = self.data.definitions[d_nr as usize].code.clone();
+        let mut code = self.data.bodies[d_nr as usize].code.clone();
         code.map_nodes(&mut |v| {
             if let Value::Call(d, args) = v
                 && let Some(at) = row_arg.get(d)
@@ -490,7 +490,7 @@ impl Parser {
             self.data.def(d_nr).name(),
             surviving.unwrap_or(-1)
         );
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
     }
 
     /// The vector types in `tp`, itself included, without the borrows no row says.
@@ -541,10 +541,9 @@ impl Parser {
     /// member actually holds is then freed by nobody.  So the dep goes with the copy, which
     /// is what leaves a collapsed member exactly as the pre-guess compiler had it.
     pub(super) fn collapse_parametric_tuple_member_copies(&mut self, d_nr: u32) {
-        let mut code = self.data.definitions[d_nr as usize].code.clone();
+        let mut code = self.data.bodies[d_nr as usize].code.clone();
         let this = &*self;
-        let origins = &this.data.definitions[d_nr as usize]
-            .variables
+        let origins = &this.data.bodies[d_nr as usize].variables
             .tuphold_origin;
         // (backing the element depended on, the local the member now IS a view of — if any)
         let mut dropped: Vec<(u16, Option<u16>)> = Vec::new();
@@ -585,8 +584,8 @@ impl Parser {
         if dropped.is_empty() {
             return;
         }
-        self.data.definitions[d_nr as usize].code = code;
-        let vars = &mut self.data.definitions[d_nr as usize].variables;
+        self.data.bodies[d_nr as usize].code = code;
+        let vars = &mut self.data.bodies[d_nr as usize].variables;
         for v in 0..vars.count() {
             for (backing, view_of) in &dropped {
                 vars.retarget_tuple_member_deps(v, &[*backing], *view_of);
@@ -654,7 +653,7 @@ impl Parser {
         // A row is name-keyed on its content, so one stale row can only have come from one
         // element type, and the map is well defined.
         let mut want: Vec<(u16, Type)> = Vec::new();
-        self.data.def(d_nr).code.walk(&mut |v| {
+        self.data.body(d_nr).code.walk(&mut |v| {
             if let Value::Call(d, args) = v
                 && ops.contains(d)
                 && args.len() == 4
@@ -662,7 +661,7 @@ impl Parser {
                 && let Value::Int(row) = &args[2]
                 && let Ok(stale) = u16::try_from(*row)
                 && !want.iter().any(|(r, _)| *r == stale)
-                && let Type::Vector(cont, _) = self.data.def(d_nr).variables.tp(*n).base()
+                && let Type::Vector(cont, _) = self.data.body(d_nr).variables.tp(*n).base()
             {
                 want.push((stale, (**cont).clone()));
             }
@@ -675,7 +674,7 @@ impl Parser {
         if fixes.is_empty() {
             return;
         }
-        let mut code = self.data.definitions[d_nr as usize].code.clone();
+        let mut code = self.data.bodies[d_nr as usize].code.clone();
         code.map_nodes(&mut |v| {
             if let Value::Call(d, args) = v
                 && ops.contains(d)
@@ -688,7 +687,7 @@ impl Parser {
                 args[2] = Value::Int(i32::from(*fresh));
             }
         });
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
     }
 
     /// The template of `d` when `d` is an instance bound to a type VARIABLE — minted while
@@ -759,8 +758,8 @@ impl Parser {
         // binds `inner`'s variable to `S`).  That instance is keyed by `S`, so no lookup by
         // the outer binding finds it; its call is aimed through the template it names.
         let mut via_template: Vec<(u32, u32)> = Vec::new();
-        let mono_vars = self.data.def(d_nr).variables.clone();
-        self.data.def(d_nr).code.walk(&mut |v| {
+        let mono_vars = self.data.body(d_nr).variables.clone();
+        self.data.body(d_nr).code.walk(&mut |v| {
             if let Value::Call(d, args) = v
                 && *d != u32::MAX
                 && (*d as usize) < self.data.definitions.len()
@@ -827,7 +826,7 @@ impl Parser {
         // layout's own business at the build site.
         let par_workers: Vec<(u32, Type)> = {
             let mut found: Vec<(u32, Type)> = Vec::new();
-            self.data.def(d_nr).code.walk(&mut |v| {
+            self.data.body(d_nr).code.walk(&mut |v| {
                 if let Value::Call(d, args) = v
                     && *d != u32::MAX
                     && (*d as usize) < self.data.definitions.len()
@@ -932,7 +931,7 @@ impl Parser {
         // set is every call this body makes that is short of its target's arity.
         let mut short_calls: crate::fxhash::FxHashSet<u32> = crate::fxhash::FxHashSet::default();
         let mut needs_abi_reconcile = false;
-        self.data.def(d_nr).code.walk(&mut |v| {
+        self.data.body(d_nr).code.walk(&mut |v| {
             if let Value::Call(d, args) = v {
                 let target = remap.get(d).copied().unwrap_or(*d);
                 if target != u32::MAX
@@ -991,13 +990,13 @@ impl Parser {
         let saved_ctx = self.context;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
         let before: std::collections::HashSet<u16> = self.vars.work_texts().into_iter().collect();
         self.vars.sync_work_counters();
         let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         Self::retarget_calls(&mut code, &remap);
         self.unbox_record_answers(&mut code, &remap, d_nr);
         // …and the par-worker d_nr INTEGERS, which `retarget_calls` does not reach
@@ -1043,10 +1042,10 @@ impl Parser {
                 }
             }
         }
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = saved_ctx;
     }
@@ -3039,14 +3038,14 @@ impl Parser {
     /// `&` place slot directly.
     pub(super) fn lower_monomorph_place_calls(&mut self, d_nr: u32) {
         let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
-        let mono_vars = self.data.def(d_nr).variables.clone();
+            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
+        let mono_vars = self.data.body(d_nr).variables.clone();
         let ret_ref = self.data.def(d_nr).returned_ref;
         let saved_ctx = std::mem::replace(&mut self.context, d_nr);
         let mut seen_refvar_init = std::collections::HashSet::new();
         self.lower_place_calls_in(&mut code, &mono_vars, ret_ref, &mut seen_refvar_init);
         self.context = saved_ctx;
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
     }
 
     #[expect(

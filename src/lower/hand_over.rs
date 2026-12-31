@@ -180,13 +180,14 @@ fn touches_field_or_calls(data: &Data, stmt: &Value, owner: u16, pos: i64) -> bo
 /// statement this cannot read might observe the element the rotate kept in place.
 fn keep_of(data: &Data, f: u32) -> Option<(i64, i64, u16)> {
     let def = data.def(f);
-    let vars = def.variables();
+    let def_body = data.body(f);
+    let vars = def_body.variables();
     if !(vars.is_argument(0) && vars.is_argument(1))
         || (2..vars.count()).any(|v| vars.is_argument(v))
     {
         return None;
     }
-    let Value::Block(b) = def.code() else {
+    let Value::Block(b) = def_body.code() else {
         return None;
     };
     let ops = flat(&b.operators);
@@ -415,7 +416,7 @@ fn plain_vector(stores: &Stores, vtp: i64) -> bool {
 
 /// The keep statement of a suffix-keep callee (by node address), which its `__nk` twin skips.
 pub fn keep_statement(data: &Data, g: u32) -> Option<usize> {
-    let Value::Block(b) = data.def(g).code() else {
+    let Value::Block(b) = data.body(g).code() else {
         return None;
     };
     let mut found = None;

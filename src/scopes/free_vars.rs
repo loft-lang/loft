@@ -195,7 +195,7 @@ impl Scopes<'_> {
                 let null_ref = data.def_nr("OpNullRefSentinel");
                 let distinct = data.def_nr("OpDistinctStore");
                 let fn_closure = data.def_nr("OpFnRefClosure");
-                let body = data.def(self.d_nr).code();
+                let body = data.body(self.d_nr).code();
                 // A record handed out through a `&fn(…)` LINK never appears in the tail, so the
                 // tail cannot witness that it was delivered.  `arm_value_delivers_record` reads
                 // the RETURN route only and would answer "this arm omits it" for every arm —
@@ -838,7 +838,7 @@ impl Scopes<'_> {
         {
             let w = super::capture_adoption::captured_record(
                 function,
-                data.def(self.d_nr).code(),
+                data.body(self.d_nr).code(),
                 ret_var,
             );
             let let_go = self.captors_let_go(data, function, w, ret_var, &[]);
@@ -1951,7 +1951,7 @@ impl Scopes<'_> {
         if self.d_nr == u32::MAX {
             return None;
         }
-        let body = data.def(self.d_nr).code();
+        let body = data.body(self.d_nr).code();
         let named = |s: u16| body.any_node(&mut |n| matches!(n, Value::Var(v) if *v == s));
         if !sources.iter().all(|&s| named(s)) {
             return None;

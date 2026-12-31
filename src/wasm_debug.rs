@@ -442,7 +442,8 @@ fn infer_ret(sess: &mut Session, sig: &str, expr: &str) -> Option<String> {
         (d != u32::MAX)
             .then(|| {
                 let def = sess.parser.data.def(d);
-                let vars = &def.variables;
+                let def_body = sess.parser.data.body(d);
+                let vars = &def_body.variables;
                 (0..vars.count())
                     .find(|&i| vars.name(i) == "__t")
                     .map(|i| vars.tp(i).show(&sess.parser.data, vars))

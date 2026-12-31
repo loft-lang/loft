@@ -32,7 +32,7 @@ fn before(ops: vector<ir::Node>, from: integer = 0) -> boolean {
     ir::Variable { name: "view", type_def: [rec] },
     ir::Variable { name: "other", type_def: [rec] }
   ], names: [], inline_refs: [] } };
-  ir_free_order::free_before_use(ir::Bundle { data: ir::Data { definitions: [d] } }, d, ops, from, 0)
+  ir_free_order::free_before_use(ir::Bundle { data: ir::Data { definitions: [d] } }, d, d_body, ops, from, 0)
 }
 
 #test

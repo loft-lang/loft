@@ -1631,7 +1631,7 @@ impl Parser {
                 };
                 ls.push(Value::Return(Box::new(null)));
             }
-            self.data.definitions[fn_nr as usize].code = v_block(ls, ret, "dynamic_fn");
+            self.data.bodies[fn_nr as usize].code = v_block(ls, ret, "dynamic_fn");
             self.data.set_body(fn_nr, self.vars.clone());
             Some(fn_nr)
         };

@@ -592,14 +592,14 @@ pub(super) fn callee_appends_only(data: &Data, d: u32, seen: &mut HashMap<u32, b
     if let Some(fact) = super::placed_fact(data, d, super::FACT_APPENDS_ONLY) {
         return fact.is_some();
     }
-    let code = &data.def(d).code;
+    let code = &data.body(d).code;
     if matches!(code, Value::Null) {
         // An operator or a native with no body: only the ones named above reshape.
         return true;
     }
     // A cycle answers true while it is open: the bodies around it decide.
     seen.insert(d, true);
-    let vars = &data.def(d).variables;
+    let vars = &data.body(d).variables;
     let mut calls: Vec<u32> = Vec::new();
     let mut unseen = false;
     code.walk(&mut |n| match n {
@@ -1096,8 +1096,8 @@ fn link_states(
             let (size, k) = (place.read.size.cloned(), place.read.index.clone());
             let container = place.read.container.clone();
             let fields = owned_fields(&place);
-            let link_tp = data.definitions[d as usize].variables.tp(r.link).clone();
-            let vars = &mut data.definitions[d as usize].variables;
+            let link_tp = data.bodies[d as usize].variables.tp(r.link).clone();
+            let vars = &mut data.bodies[d as usize].variables;
             let n = vars.count();
             let ix = vars.add_temp_var(&format!("__link_ix_{n}"), &crate::data::I32);
             plan.after.entry(r.bind.at).or_default().push((ix, k));
@@ -1169,7 +1169,7 @@ fn kept_link(data: &mut Data, d: u32, r: &RemovalFollow, plan: &mut Plan) -> Opt
     };
     let place = link_place(&r.bind.rhs, data)?;
     let fields = owned_fields(&place);
-    let vars = &data.definitions[d as usize].variables;
+    let vars = &data.bodies[d as usize].variables;
     let (elem, kt, outer) = match r.keep {
         Keep::Named => {
             let Type::Reference(elem, _) = vars.tp(r.link).base() else {
@@ -1196,7 +1196,7 @@ fn kept_link(data: &mut Data, d: u32, r: &RemovalFollow, plan: &mut Plan) -> Opt
         }
         Keep::None => return None,
     };
-    let vars = &mut data.definitions[d as usize].variables;
+    let vars = &mut data.bodies[d as usize].variables;
     let n = vars.count();
     let gone = vars.add_temp_var(&format!("__link_gone_{n}"), &Type::Boolean);
     let var = vars.add_temp_var(
@@ -1298,7 +1298,7 @@ fn removal_fixup(
     let Some((container, tp, j)) = removal_args(data, d, stmt) else {
         return;
     };
-    let vars = &mut data.definitions[d as usize].variables;
+    let vars = &mut data.bodies[d as usize].variables;
     let n = vars.count();
     let rm = vars.add_temp_var(&format!("__link_rm_{n}"), &crate::data::I32);
     let removed = vars.add_temp_var(&format!("__link_removed_{n}"), &Type::Boolean);
@@ -1376,7 +1376,7 @@ fn insert_fixup(
         return;
     };
     let (container, j) = (args[0].clone(), args[2].clone());
-    let vars = &mut data.definitions[d as usize].variables;
+    let vars = &mut data.bodies[d as usize].variables;
     let n = vars.count();
     let at = vars.add_temp_var(&format!("__link_ins_{n}"), &crate::data::I32);
     let n0 = vars.add_temp_var(&format!("__link_len_{n}"), &crate::data::I32);
@@ -1418,7 +1418,7 @@ fn insert_fixup(
 /// `link_reaims` walked, which is unchanged until `insert_rebinds` writes the plan.
 fn find_stmt(data: &Data, d: u32, stmt: *const Value) -> Option<Value> {
     let mut found = None;
-    data.definitions[d as usize].code.walk(&mut |n| {
+    data.bodies[d as usize].code.walk(&mut |n| {
         if found.is_none() && (std::ptr::eq(n, stmt) || std::ptr::eq(n.unspan(), stmt)) {
             found = Some(n.unspan().clone());
         }
@@ -1435,7 +1435,7 @@ fn call(data: &Data, op: &str, args: Vec<Value>) -> Value {
 /// `insert_rebinds` writes the plan.
 fn removal_args(data: &Data, d: u32, stmt: *const Value) -> Option<(Value, Value, Value)> {
     let mut found = None;
-    data.definitions[d as usize].code.walk(&mut |n| {
+    data.bodies[d as usize].code.walk(&mut |n| {
         if found.is_none()
             && (std::ptr::eq(n, stmt) || std::ptr::eq(n.unspan(), stmt))
             && let Value::Drop(inner) = n.unspan()
@@ -1461,10 +1461,11 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
     let candidates: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
+            let def_body = data.body(d);
             matches!(def.def_type, crate::data::DefType::Function)
-                && !def.variables.done
-                && !matches!(def.code, Value::Null)
-                && (0..def.variables.count()).any(|v| followable_link(&def.variables, v))
+                && !def_body.variables.done
+                && !matches!(def_body.code, Value::Null)
+                && (0..def_body.variables.count()).any(|v| followable_link(&def_body.variables, v))
         })
         .collect();
     if candidates.is_empty() {
@@ -1480,9 +1481,10 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
     for d in candidates {
         crate::data::checkpoint_def("parse/reshape-refusals/element-links", data, d);
         let def = data.def(d);
+        let def_body = data.body(d);
         let found = super::view_walk::ViewWalk::link_reaims(
-            &def.code,
-            &def.variables,
+            &def_body.code,
+            &def_body.variables,
             data,
             &removed,
             disturbed.as_ref(),
@@ -1502,7 +1504,7 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
             let mut map = HashMap::new();
             for &x in &r.bind.saved {
                 let c = *copies.entry((r.bind.at, x)).or_insert_with(|| {
-                    let vars = &mut data.definitions[d as usize].variables;
+                    let vars = &mut data.bodies[d as usize].variables;
                     let tp = vars.tp(x).clone();
                     let c = vars.add_temp_var(&format!("__link_at_{x}_{}", vars.count()), &tp);
                     plan.before.entry(r.bind.at).or_default().push((c, x));
@@ -1513,7 +1515,7 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
             let rhs = renamed(&r.bind.rhs, &map);
             plan.after.entry(r.after).or_default().push((r.link, rhs));
         }
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         insert_rebinds(&mut code, &plan);
         // Each keep is null from the function's entry, so its release at the end is
         // unconditional whether a removal filled it or not.
@@ -1522,6 +1524,6 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
                 b.operators.insert(0, v_set(k, Value::Null));
             }
         }
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
     }
 }

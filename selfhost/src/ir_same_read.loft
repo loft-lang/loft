@@ -1467,23 +1467,24 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
   }
   total = 0;
   for d in b.data.definitions {
-    if !ir_pass_tree::has_body(d) {
+    d_body = &b.data.bodies[d#index]!;
+    if !ir_pass_tree::has_body(d, d_body) {
       continue;
     }
     p = Pre { found: 0, reads: 0, guard: false };
-    precheck(b, d.code[0]!, p);
+    precheck(b, d_body.code[0]!, p);
     if p.found < 2 && !p.guard && p.reads < 2 {
       continue;
     }
-    f = &b.data.definitions[d#index].variables;
+    f = &b.data.bodies[d#index].variables;
     if f == null {
       continue;
     }
     c = Count { n: 0 };
-    code = d.code[0]!;
+    code = d_body.code[0]!;
     rewrite_in(b, f, code, c);
     if c.n > 0 {
-      b.data.definitions[d#index].code = [code];
+      b.data.bodies[d#index].code = [code];
       ir_pass_tree::relayout(b, d#index);
       total += c.n;
     }

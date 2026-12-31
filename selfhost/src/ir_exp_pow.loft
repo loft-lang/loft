@@ -103,14 +103,15 @@ pub fn rewrite_program(b: ir::Bundle) {
   }
   powers = ops.pow_float + ops.pow_single;
   for d in b.data.definitions {
-    if d.def_type != 1 || !binds::is_loft_defined(d) || !scope_fn::calls_any(d.code[0]!, powers) {
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type != 1 || !binds::is_loft_defined(d, d_body) || !scope_fn::calls_any(d_body.code[0]!, powers) {
       continue;
     }
     c = Count { n: 0 };
-    code = d.code[0]!;
+    code = d_body.code[0]!;
     fold(ops, code, c);
     if c.n > 0 {
-      b.data.definitions[d#index].code = [code];
+      b.data.bodies[d#index].code = [code];
     }
   }
 }

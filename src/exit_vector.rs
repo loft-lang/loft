@@ -91,29 +91,31 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
     let Some((plans, rb, guard)) = admitted(data, d_nr, &ops) else {
         return;
     };
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     for plan in &plans {
         apply(&mut code, plan, rb, &guard, &ops);
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
 }
 
 pub(crate) fn own_return_buffer(data: &Data, d_nr: u32) -> Option<u16> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let idx = def.hidden_return_buffer_attr()?;
     let name = def.attributes().get(idx)?.var_name();
-    let v = def.variables().var(name);
-    (v != u16::MAX && def.variables().is_argument(v)).then_some(v)
+    let v = def_body.variables().var(name);
+    (v != u16::MAX && def_body.variables().is_argument(v)).then_some(v)
 }
 
 fn admitted(data: &Data, d_nr: u32, ops: &Ops) -> Option<(Vec<Plan>, u16, Value)> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     if !def.is_loft_defined() {
         return None;
     }
     let rb = own_return_buffer(data, d_nr)?;
-    let function = def.variables();
-    let code = def.code();
+    let function = def_body.variables();
+    let code = def_body.code();
     let mut cands = Vec::new();
     find_mints(
         data,

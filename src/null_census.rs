@@ -49,12 +49,13 @@ pub fn nested_optionals_in(tp: &Type, is_tagged: &dyn Fn(u32) -> bool) -> usize 
 fn each_type(data: &Data, mut f: impl FnMut(String, &Type)) {
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         let name = def.name().to_string();
         f(format!("{name} -> return"), def.returned());
         for (i, a) in def.attributes().iter().enumerate() {
             f(format!("{name}.{} (attr {i})", a.name), &a.typedef);
         }
-        let vars = &def.variables;
+        let vars = &def_body.variables;
         for v in 0..vars.count() {
             f(format!("{name}::{} (var {v})", vars.name(v)), vars.tp(v));
         }

@@ -518,11 +518,10 @@ impl Parser {
         }
         let any_sites = (0..self.data.definitions()).any(|d| {
             matches!(self.data.def(d).def_type, DefType::Function)
-                && !self.data.def(d).variables.done
+                && !self.data.body(d).variables.done
                 && self
                     .data
-                    .def(d)
-                    .variables
+                    .body(d).variables
                     .walk_replace
                     .as_ref()
                     .is_some_and(|wr| !wr.walks.is_empty() || !wr.cursors.is_empty())
@@ -552,12 +551,11 @@ impl Parser {
         let def_count = self.data.definitions();
         for d_nr in 0..def_count {
             if !matches!(self.data.def(d_nr).def_type, DefType::Function)
-                || self.data.def(d_nr).variables.done
+                || self.data.body(d_nr).variables.done
             {
                 continue;
             }
-            let Some(wr) = self.data.definitions[d_nr as usize]
-                .variables
+            let Some(wr) = self.data.bodies[d_nr as usize].variables
                 .walk_replace
                 .clone()
             else {
@@ -579,12 +577,13 @@ impl Parser {
                 continue;
             }
             let def = self.data.def(d_nr);
-            if matches!(def.code.unspan(), Value::Null) {
+            let def_body = self.data.body(d_nr);
+            if matches!(def_body.code.unspan(), Value::Null) {
                 continue;
             }
-            let links = collect_link_places(&def.code, &def.variables, self);
-            if !def.variables.done
-                && let Some(wr) = def.variables.walk_replace.as_ref()
+            let links = collect_link_places(&def_body.code, &def_body.variables, self);
+            if !def_body.variables.done
+                && let Some(wr) = def_body.variables.walk_replace.as_ref()
             {
                 for w in &wr.walks {
                     for sp in &w.src_places {
@@ -619,7 +618,8 @@ impl Parser {
                 continue;
             }
             let def = self.data.def(d_nr);
-            let Some(wr) = def.variables.walk_replace.as_ref() else {
+            let def_body = self.data.body(d_nr);
+            let Some(wr) = def_body.variables.walk_replace.as_ref() else {
                 continue;
             };
             let empty_links = LinkPlaces::default();
@@ -629,7 +629,7 @@ impl Parser {
                     record_param_or_capture_replace(
                         d_nr,
                         &resolved,
-                        &def.variables,
+                        &def_body.variables,
                         max_steps,
                         &mut out,
                     );
@@ -649,16 +649,17 @@ impl Parser {
                     continue;
                 }
                 let def = self.data.def(d_nr);
-                if matches!(def.code.unspan(), Value::Null) {
+                let def_body = self.data.body(d_nr);
+                if matches!(def_body.code.unspan(), Value::Null) {
                     continue;
                 }
                 let links = fn_links.get(&d_nr);
-                let call_places = self.collect_call_replaced_places(d_nr, &def.code, &out, links);
+                let call_places = self.collect_call_replaced_places(d_nr, &def_body.code, &out, links);
                 for place in call_places {
                     if record_param_or_capture_replace(
                         d_nr,
                         &place,
-                        &def.variables,
+                        &def_body.variables,
                         max_steps,
                         &mut out,
                     ) {
@@ -689,10 +690,11 @@ impl Parser {
         let mut deepest = 0;
         for d_nr in 0..self.data.definitions() {
             let def = self.data.def(d_nr);
-            if !matches!(def.def_type, DefType::Function) || def.variables.done {
+            let def_body = self.data.body(d_nr);
+            if !matches!(def.def_type, DefType::Function) || def_body.variables.done {
                 continue;
             }
-            def.code.walk(&mut |node| {
+            def_body.code.walk(&mut |node| {
                 if let Value::Call(_, args) = node {
                     for a in args {
                         if let Some(p) = self.replace_place_of(a) {
@@ -713,8 +715,9 @@ impl Parser {
         links: Option<&LinkPlaces>,
     ) -> Vec<ReplacePlace> {
         let def = self.data.def(d_nr);
-        let full_code = &def.code;
-        let vars = &def.variables;
+        let def_body = self.data.body(d_nr);
+        let full_code = &def_body.code;
+        let vars = &def_body.variables;
         let fnref_targets = collect_fnref_targets(full_code);
         let clos_builds = collect_closure_builds(full_code, &self.vars, &self.data, self);
         let mut found = Vec::new();
@@ -793,22 +796,23 @@ impl Parser {
 
         for d_nr in 0..self.data.definitions() {
             if !matches!(self.data.def(d_nr).def_type, DefType::Function)
-                || self.data.def(d_nr).variables.done
+                || self.data.body(d_nr).variables.done
             {
                 continue;
             }
             let def = self.data.def(d_nr);
-            let Some(wr) = def.variables.walk_replace.as_ref() else {
+            let def_body = self.data.body(d_nr);
+            let Some(wr) = def_body.variables.walk_replace.as_ref() else {
                 continue;
             };
             if wr.cursors.is_empty() {
                 continue;
             }
-            let links = collect_link_places(&def.code, &def.variables, self);
-            let cursor_vars = collect_cursor_var_places(&def.code, &wr.cursors, &links);
+            let links = collect_link_places(&def_body.code, &def_body.variables, self);
+            let cursor_vars = collect_cursor_var_places(&def_body.code, &wr.cursors, &links);
             let file = def.position.file;
 
-            walk_lined_ir(&def.code, def.position.line, &mut |node, line| {
+            walk_lined_ir(&def_body.code, def.position.line, &mut |node, line| {
                 let Value::Call(callee, args) = node else {
                     return;
                 };
@@ -852,7 +856,7 @@ impl Parser {
                         {
                             reported_pair.insert((k, j));
                             refused_sites.insert((d_nr, line));
-                            let cname = def.variables.written_name(write_place.root);
+                            let cname = def_body.variables.written_name(write_place.root);
                             let fname = cdef.original_name();
                             let cparam = &cdef.attributes[k].name;
                             let vparam = &attr.name;
@@ -886,9 +890,9 @@ impl Parser {
         replaced: &ReplacedMap,
         refused_calls: &HashSet<(u32, u32)>,
     ) {
-        let mut code = self.data.definitions[d_nr as usize].code.clone();
-        let links = collect_link_places(&code, &self.data.def(d_nr).variables, self);
-        let view_aliases = collect_local_view_aliases(&code, &self.data.def(d_nr).variables, self);
+        let mut code = self.data.bodies[d_nr as usize].code.clone();
+        let links = collect_link_places(&code, &self.data.body(d_nr).variables, self);
+        let view_aliases = collect_local_view_aliases(&code, &self.data.body(d_nr).variables, self);
 
         // The `walk replace` blocks, numbered in source order: the n-th is `wr.marks[n]`.  A
         // count that disagrees leaves every walk its copy at the start.
@@ -942,7 +946,7 @@ impl Parser {
 
         if walks_to_apply.is_empty() && cursors_to_apply.is_empty() {
             clear_walk_marks(&mut code);
-            self.data.definitions[d_nr as usize].code = code;
+            self.data.bodies[d_nr as usize].code = code;
             return;
         }
 
@@ -953,7 +957,7 @@ impl Parser {
         let saved_vars = std::mem::replace(
             &mut self.vars,
             std::mem::replace(
-                &mut self.data.definitions[d_nr as usize].variables,
+                &mut self.data.bodies[d_nr as usize].variables,
                 Function::new("", ""),
             ),
         );
@@ -983,7 +987,7 @@ impl Parser {
 
         let updated_vars = std::mem::replace(&mut self.vars, saved_vars);
         self.data.set_body(d_nr, updated_vars);
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
         self.context = prev_context;
         self.first_pass = prev_first_pass;
     }
@@ -1011,7 +1015,7 @@ impl Parser {
             for cur in &wr.cursors {
                 let src_places = resolved_src_places(&cur.src_places, links, view_aliases);
                 let in_loop = cur.loop_nr != u16::MAX;
-                let loops = &self.data.def(d_nr).variables;
+                let loops = &self.data.body(d_nr).variables;
                 // `@FR-I-Replace` — a write reaches a cursor it follows in the text, or one
                 // it shares a loop with, whose next turn runs it again.  One that stands
                 // before the cursor and outside every loop around it has run for the last

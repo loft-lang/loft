@@ -376,14 +376,15 @@ pub(crate) fn vr_param_read_only(data: &crate::data::Data, body: &Value, a: u16)
 /// `tuple_reads` fact (`scopes::FACT_TUPLE_READS`), which carries this answer.
 pub(crate) fn tuple_read_params(data: &crate::data::Data, d: u32) -> Vec<usize> {
     let def = data.def(d);
-    let vars = def.variables();
+    let def_body = data.body(d);
+    let vars = def_body.variables();
     vars.arguments()
         .iter()
         .enumerate()
         .filter(|&(_, &a)| {
             matches!(vars.tp(a).base(), crate::data::Type::Tuple(es)
                 if es.len() >= 3 && es.iter().all(crate::data::is_scalar))
-                && vr_param_read_only(data, def.code(), a)
+                && vr_param_read_only(data, def_body.code(), a)
         })
         .map(|(i, _)| i)
         .collect()
@@ -520,7 +521,8 @@ fn lendable_params(data: &Data) -> HashMap<(u32, usize), u32> {
     let mut out = HashMap::default();
     for d in 0..data.definitions() {
         let def = data.def(d);
-        if def.def_type != DefType::Function || matches!(def.code(), Value::Null) {
+        let def_body = data.body(d);
+        if def.def_type != DefType::Function || matches!(def_body.code(), Value::Null) {
             continue;
         }
         for (i, a) in def.attributes.iter().enumerate() {
@@ -532,7 +534,7 @@ fn lendable_params(data: &Data) -> HashMap<(u32, usize), u32> {
             if matches!(a.typedef, Type::Optional(_)) {
                 continue;
             }
-            let p = def.variables.var(a.var_name());
+            let p = def_body.variables.var(a.var_name());
             if !a.hidden && p != u16::MAX && !def.returned().depend().contains(&p) {
                 out.insert((d, i), *rec);
             }
@@ -545,8 +547,9 @@ fn lendable_params(data: &Data) -> HashMap<(u32, usize), u32> {
         let before = out.len();
         out.retain(|&(d, i), _| {
             let def = data.def(d);
-            let p = def.variables.var(def.attributes[i].var_name());
-            param_read_only(data, def.code(), p, Some(&ro), None, 0)
+            let def_body = data.body(d);
+            let p = def_body.variables.var(def.attributes[i].var_name());
+            param_read_only(data, def_body.code(), p, Some(&ro), None, 0)
         });
         if out.len() == before {
             break;
@@ -658,7 +661,8 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
     let functions: Vec<u32> = (0..data.definitions())
         .filter(|&f| {
             let def = data.def(f);
-            def.def_type == DefType::Function && !matches!(def.code(), Value::Null)
+            let def_body = data.body(f);
+            def.def_type == DefType::Function && !matches!(def_body.code(), Value::Null)
         })
         .collect();
     laps.lap("vr_shapes");
@@ -798,7 +802,7 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
     touched.sort_unstable();
     for d in touched {
         let _census_body = crate::rewrite_census::InBody::enter("ir", data.def(d).name());
-        data.definitions[d as usize].variables.reset_intervals();
+        data.bodies[d as usize].variables.reset_intervals();
         crate::scopes::compute_function_intervals(data, d);
         crate::scopes::assign_function_slots(data, d);
     }
@@ -906,10 +910,11 @@ fn split_public(data: &mut Data, vr: &crate::opt::value_records::layout::ValueRe
         .collect();
     for f in 0..data.definitions() {
         let def = &mut data.definitions[f as usize];
+        let def_body = &mut data.bodies[f as usize];
         if def.def_type != DefType::Function {
             continue;
         }
-        redirect_calls(&mut def.code, &to);
+        redirect_calls(&mut def_body.code, &to);
     }
     // `@FR-R-TailSelf`: the function's own tail self-call now calls the copy, so the copy is
     // the one that loops and the API reaches it once.  The parser's admission names the loop,
@@ -971,6 +976,7 @@ fn callee_shape(
     tp: u16,
 ) -> Result<Callee, &'static str> {
     let def = data.def(d);
+    let def_body = data.body(d);
     if def.def_type != DefType::Function {
         return Err("no function");
     }
@@ -981,13 +987,13 @@ fn callee_shape(
     }
     // The return buffer is the LAST attribute or followed only by hidden work buffers (`Ops::ret_arg`).
     let idx = def.hidden_return_buffer_attr().ok_or("no return buffer")?;
-    let buf = def.variables.var(def.attributes[idx].var_name());
+    let buf = def_body.variables.var(def.attributes[idx].var_name());
     // Only hidden work buffers may follow it (`Ops::ret_arg`): every site drops the argument
     // at the buffer's index, and no parameter after it is one a site reads by number.
     if (idx + 1 != def.attributes.len()
         && ops.ret_arg.get(d as usize).copied().flatten() != Some(idx))
         || buf == u16::MAX
-        || !def.variables.is_argument(buf)
+        || !def_body.variables.is_argument(buf)
     {
         return Err("the return buffer is not the last parameter");
     }
@@ -998,7 +1004,7 @@ fn callee_shape(
         flat_layout(data, stores, *record, tp, vr.view_offs.get(&tp)).ok_or("no flat layout")?;
     let key = key_of(*record, tp);
     let mut sh = BodyShape::default();
-    if !body_shape(def.code(), buf, &layout, ops, true, &mut sh) {
+    if !body_shape(def_body.code(), buf, &layout, ops, true, &mut sh) {
         return Err("a body shape the tuple cannot spell");
     }
     if sh.buf_reads && !sh.bound.contains(&buf) {
@@ -1007,7 +1013,7 @@ fn callee_shape(
     // A returned local that no call handed `buf` binds: a delivery local when every set of it
     // is an exit value, else a VIEW of a record, read field-wise where it is returned.
     let mut delivered: HashSet<u16> = HashSet::default();
-    let minted = minted_locals(def.code(), ops);
+    let minted = minted_locals(def_body.code(), ops);
     let mut tail_calls = sh.tail_calls.clone();
     let mut returned = sh.returned.clone();
     let mut todo: Vec<u16> = returned.difference(&sh.bound).copied().collect();
@@ -1016,13 +1022,13 @@ fn callee_shape(
             sh.sets.iter().filter(|(x, ..)| *x == l).collect();
         if sets.is_empty() {
             if l == buf
-                || !matches!(def.variables.tp(l).base(), Type::Reference(r, _) if r == record)
+                || !matches!(def_body.variables.tp(l).base(), Type::Reference(r, _) if r == record)
             {
                 if trace() {
                     eprintln!(
                         "[ir-valuerec] {}: returned `{}` is no forward, delivery or view",
                         def.name(),
-                        def.variables.name(l)
+                        def_body.variables.name(l)
                     );
                 }
                 return Err("a returned local that is no forward, delivery or view");
@@ -1038,7 +1044,7 @@ fn callee_shape(
                     }
                 }
             }
-        } else if !matches!(def.variables.tp(l).base(), Type::Reference(r, _) if r == record) {
+        } else if !matches!(def_body.variables.tp(l).base(), Type::Reference(r, _) if r == record) {
             return Err("a returned local set from a value the tuple cannot spell");
         }
         // Otherwise a VIEW, set from any record: its fields are read where it is returned.
@@ -1061,7 +1067,7 @@ fn callee_shape(
         // A forward's exit returns its local's tuple whole — the view the callee proved —
         // so only the literals need leaves here.
         let why = if let Some(plan) = vr.views.get(&d) {
-            view_leaves(def.code(), buf, &layout, ops, stores, plan).ok_or("an exit without a leaf")
+            view_leaves(def_body.code(), buf, &layout, ops, stores, plan).ok_or("an exit without a leaf")
         } else {
             Err("no view plan")
         };
@@ -1205,6 +1211,7 @@ fn param_shape(
     tp: u16,
 ) -> Option<u32> {
     let def = data.def(d);
+    let def_body = data.body(d);
     if def.pub_visible || def.def_type != DefType::Function {
         return None;
     }
@@ -1212,8 +1219,8 @@ fn param_shape(
     let Type::Reference(record, _) = a.typedef.base() else {
         return None;
     };
-    let v = def.variables.var(a.var_name());
-    if v == u16::MAX || !def.variables.is_argument(v) || def.variables.is_captured(v) {
+    let v = def_body.variables.var(a.var_name());
+    if v == u16::MAX || !def_body.variables.is_argument(v) || def_body.variables.is_captured(v) {
         return None;
     }
     let layout = flat_layout(data, stores, *record, tp, None)?;
@@ -1932,7 +1939,8 @@ struct Scan {
 )]
 fn plan_function(data: &Data, w: &World, f: u32, tuple: bool) -> (Plan, Verdict) {
     let def = data.def(f);
-    let vars = &def.variables;
+    let def_body = data.body(f);
+    let vars = &def_body.variables;
     let mut s = Scan {
         own: w.cands.get(&f).filter(|_| tuple).map(|c| (c.buf, c.record)),
         own_results: w
@@ -1943,7 +1951,7 @@ fn plan_function(data: &Data, w: &World, f: u32, tuple: bool) -> (Plan, Verdict)
             .unwrap_or_default(),
         ..Scan::default()
     };
-    match def.code().unspan() {
+    match def_body.code().unspan() {
         Value::Block(b) => {
             let last = b.operators.len().saturating_sub(1);
             for (i, op) in b.operators.iter().enumerate() {
@@ -2530,7 +2538,8 @@ fn scan(n: &Value, stmt: bool, w: &World, s: &mut Scan) {
 /// it copied, which is the function the plan was made for.
 fn rewrite_function(data: &mut Data, w: &World, twins: &HashMap<u32, u32>, f: u32, plan: &Plan) {
     let def = &mut data.definitions[f as usize];
-    let mut code = std::mem::replace(&mut def.code, Value::Null);
+    let def_body = &mut data.bodies[f as usize];
+    let mut code = std::mem::replace(&mut def_body.code, Value::Null);
     // The body's own block — found inside the `Insert([Set(w, null), Block])` a hoisted
     // result reference wraps it in, too: a bare `Block` match left the lend records of such
     // a body undeclared, in scope 0, with no frame slot.
@@ -2542,7 +2551,7 @@ fn rewrite_function(data: &mut Data, w: &World, twins: &HashMap<u32, u32>, f: u3
     lent.sort_unstable();
     for x in lent {
         let rec = Type::Reference(rec_of(plan.carriers[&x]), crate::data::Deps::default());
-        lends.insert(x, def.variables.add_unique("vr_lend", &rec, scope));
+        lends.insert(x, def_body.variables.add_unique("vr_lend", &rec, scope));
     }
     let mut decls: Vec<Value> = lends
         .values()
@@ -2556,7 +2565,7 @@ fn rewrite_function(data: &mut Data, w: &World, twins: &HashMap<u32, u32>, f: u3
         w,
         plan,
         twins,
-        vars: &mut def.variables,
+        vars: &mut def_body.variables,
         scope,
         lends,
     }
@@ -2571,9 +2580,9 @@ fn rewrite_function(data: &mut Data, w: &World, twins: &HashMap<u32, u32>, f: u3
             b.operators.splice(0..0, decls);
         }
     }
-    def.code = code;
+    def_body.code = code;
     for (v, record) in &plan.carriers {
-        def.variables.set_type(*v, w.layouts[record].tuple_type());
+        def_body.variables.set_type(*v, w.layouts[record].tuple_type());
     }
     for (&(d, idx), record) in &w.params {
         if d == f {
@@ -2967,14 +2976,15 @@ fn rewrite_callee(data: &mut Data, w: &World, twins: &HashMap<u32, u32>, d: u32,
     let tuple = layout.tuple_type();
     let old = data.def(d).returned().clone();
     let def = &mut data.definitions[d as usize];
-    let mut code = std::mem::replace(&mut def.code, Value::Null);
+    let def_body = &mut data.bodies[d as usize];
+    let mut code = std::mem::replace(&mut def_body.code, Value::Null);
     let mut at = 0;
     literals_to_tuples(
         &mut code,
         c.buf,
         layout,
         &w.ops,
-        &mut def.variables,
+        &mut def_body.variables,
         (&c.leaves, &mut at),
     );
     debug_assert!(
@@ -3006,17 +3016,17 @@ fn rewrite_callee(data: &mut Data, w: &World, twins: &HashMap<u32, u32>, d: u32,
         scope,
         dense,
     }
-    .body(&mut code, &mut def.variables);
+    .body(&mut code, &mut def_body.variables);
     for &l in &c.delivered {
-        def.variables.set_type(l, tuple.clone());
+        def_body.variables.set_type(l, tuple.clone());
     }
-    def.code = code;
-    retype_results(&mut def.code, c.record, &old, &tuple);
+    def_body.code = code;
+    retype_results(&mut def_body.code, c.record, &old, &tuple);
     // A one-buffer chain made the buffer itself the forward's local.  As a parameter it was
     // declared by the signature; as a local it is declared by its first bind, which sits in
     // a branch — so it is bound to the null tuple first, at the body's own level.
     if c.forwards.contains(&c.buf)
-        && let Value::Block(b) = def.code.unspan_mut()
+        && let Value::Block(b) = def_body.code.unspan_mut()
     {
         b.operators.insert(0, Value::Set(c.buf, Box::new(first)));
     }
@@ -3024,10 +3034,10 @@ fn rewrite_callee(data: &mut Data, w: &World, twins: &HashMap<u32, u32>, d: u32,
     let at = def
         .attributes
         .iter()
-        .position(|a| def.variables.var(a.var_name()) == c.buf)
+        .position(|a| def_body.variables.var(a.var_name()) == c.buf)
         .unwrap_or(def.attributes.len() - 1);
     def.attributes.remove(at);
-    def.variables.drop_argument(c.buf);
+    def_body.variables.drop_argument(c.buf);
 }
 
 /// The exits of an admitted function, each delivered as its tuple ([`exit_value`] judged

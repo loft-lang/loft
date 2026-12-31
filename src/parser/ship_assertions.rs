@@ -54,7 +54,7 @@ pub(crate) fn strip(data: &mut Data) {
         return;
     }
     let fns: Vec<u32> = (0..data.definitions())
-        .filter(|&d| !matches!(data.def(d).code, Value::Null))
+        .filter(|&d| !matches!(data.body(d).code, Value::Null))
         .collect();
     let mut helpers: HashSet<u32> = HashSet::default();
     loop {
@@ -62,13 +62,13 @@ pub(crate) fn strip(data: &mut Data) {
         let asserting: HashSet<u32> = fns
             .iter()
             .copied()
-            .filter(|&f| holds_assertion(data, &data.def(f).code, assert_nr, &helpers))
+            .filter(|&f| holds_assertion(data, &data.body(f).code, assert_nr, &helpers))
             .collect();
         for &f in &fns {
-            let mut code = std::mem::replace(&mut data.definitions[f as usize].code, Value::Null);
+            let mut code = std::mem::replace(&mut data.bodies[f as usize].code, Value::Null);
             strip_body(data, f, &mut code, assert_nr, &helpers, &effectful);
             drop_unused_work_buffers(data, f, &mut code);
-            data.definitions[f as usize].code = code;
+            data.bodies[f as usize].code = code;
         }
         let found: Vec<u32> = asserting
             .into_iter()
@@ -106,7 +106,7 @@ fn is_helper(data: &Data, d: u32, helpers: &HashSet<u32>) -> bool {
 fn drop_unused_work_buffers(data: &Data, f: u32, code: &mut Value) {
     // The set the parser keeps while it parses a function is not stored with it; the name
     // is what the C writer reads a work buffer by too.
-    let vars = data.def(f).variables();
+    let vars = data.body(f).variables();
     let is_work = |x: u16| {
         let l = vars.label(x);
         l.starts_with("__work") || l.starts_with("__ref_")
@@ -294,7 +294,7 @@ fn effect_in(
             if (*d as usize) >= data.definitions.len() {
                 return true;
             }
-            if !matches!(data.def(*d).code, Value::Null) {
+            if !matches!(data.body(*d).code, Value::Null) {
                 return effectful.contains(d);
             }
             native_effect(data, *d)
@@ -311,7 +311,8 @@ fn effect_in(
 /// rooted at a parameter (its own return buffer excepted) counted as one?
 fn body_effect(data: &Data, f: u32, effectful: &HashSet<u32>) -> bool {
     let def = data.def(f);
-    let vars = def.variables();
+    let def_body = data.body(f);
+    let vars = def_body.variables();
     let retbuf = def.hidden_return_buffer_attr();
     let params: HashSet<u16> = def
         .attributes()
@@ -325,7 +326,7 @@ fn body_effect(data: &Data, f: u32, effectful: &HashSet<u32>) -> bool {
     // caller's variable.  A store rooted at any parameter is the caller's.
     effect_in(
         data,
-        &def.code,
+        &def_body.code,
         effectful,
         &|x| params.contains(&x) && matches!(vars.tp(x).base(), Type::RefVar(_)),
         &|x| params.contains(&x),
@@ -336,7 +337,7 @@ fn body_effect(data: &Data, f: u32, effectful: &HashSet<u32>) -> bool {
 /// condition's own when it is a compiler temporary (`__…`) or its first mention in the
 /// condition is a `Set` that does not read it; any other is outside.
 fn condition_effect(data: &Data, f: u32, test: &Value, effectful: &HashSet<u32>) -> bool {
-    let vars = data.def(f).variables();
+    let vars = data.body(f).variables();
     let mut read: HashSet<u16> = HashSet::default();
     let mut own: HashSet<u16> = HashSet::default();
     test.walk(&mut |n| match n {

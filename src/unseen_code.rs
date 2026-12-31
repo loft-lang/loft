@@ -70,7 +70,7 @@ impl Unseen {
     pub(crate) fn body(&mut self, data: &Data, d: u32) {
         let mut called = HashSet::default();
         let mut itself = false;
-        data.def(d).code().walk(&mut |n| match n {
+        data.body(d).code().walk(&mut |n| match n {
             Value::CallRef(..) | Value::Parallel(_) => itself = true,
             Value::Call(c, _) => {
                 let name = data.def(*c).name();
@@ -106,7 +106,7 @@ impl Unseen {
             hooks = rest;
             for (_, of) in run {
                 self.yes.extend(self.calls.keys().copied().filter(|&f| {
-                    let vars = data.def(f).variables();
+                    let vars = data.body(f).variables();
                     (0..vars.count()).any(|v| {
                         crate::data::type_may_hold(data, vars.tp(v), std::slice::from_ref(&of))
                     })

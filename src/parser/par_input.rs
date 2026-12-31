@@ -118,7 +118,8 @@ impl Parser {
                 continue;
             }
             let def = self.data.def(c.def_nr);
-            let written = written_by_closures(&c.body, def.code(), def.variables(), &self.data);
+            let def_body = self.data.body(c.def_nr);
+            let written = written_by_closures(&c.body, def_body.code(), def_body.variables(), &self.data);
             if let Some((_, message)) = c.read.iter().find(|(n, _)| written.contains(n)) {
                 diagnostic_at!(self.lexer, &c.at, Level::Error, "{message}");
             }

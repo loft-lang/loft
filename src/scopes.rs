@@ -990,7 +990,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // than the cold run that took the image.
     let mut fresh: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
-            matches!(data.def(d).def_type, DefType::Function) && !data.def(d).variables.done
+            matches!(data.def(d).def_type, DefType::Function) && !data.body(d).variables.done
         })
         .collect();
     // `@FR-C-Arms` — an arm of a `parallel` block is a function of its own, before any pass here
@@ -1099,7 +1099,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     let disturbed = disturbed.as_ref();
     let mut slow = SlowScopes::from_env();
     for d_nr in scope_order(data) {
-        if !matches!(data.def(d_nr).def_type, DefType::Function) || data.def(d_nr).variables.done {
+        if !matches!(data.def(d_nr).def_type, DefType::Function) || data.body(d_nr).variables.done {
             continue;
         }
         if let Some(s) = slow.as_mut() {
@@ -1109,8 +1109,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         let _census_body = crate::rewrite_census::InBody::enter("ir", data.def(d_nr).name());
         let free_ref_nr = data.def_nr("OpFreeRef");
         crate::data::checkpoint_def("scopes/prepare", data, d_nr);
-        let mut orig_code = data.definitions[d_nr as usize].code.clone();
-        let mut orig_vars = Function::copy(&data.def(d_nr).variables);
+        let mut orig_code = data.bodies[d_nr as usize].code.clone();
+        let mut orig_vars = Function::copy(&data.body(d_nr).variables);
         held_places::address_where_used(&mut orig_code, &mut orig_vars, data, disturbed);
         value_names::one_name_per_value(&mut orig_code, &mut orig_vars, data);
         read_beside_wrapper::name_later_reads(&mut orig_code, &mut orig_vars, data);
@@ -1207,16 +1207,16 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         // so the block-exit `free_vars` sweep frees the store there, then relocate the
         // null-init into that block (so its `first_def` / codegen free live there too).
         let confined = store_confinement(
-            &data.definitions[d_nr as usize].code,
-            &data.definitions[d_nr as usize].variables,
+            &data.bodies[d_nr as usize].code,
+            &data.bodies[d_nr as usize].variables,
             free_ref_nr,
             data.def_nr("OpGetField"),
         );
         // @PLN35 — the `..rest` store-lifetime OBSERVER (reporting only; no IR change).
         if crate::env_once!(std::env::var("LOFT_REST_ORACLE").is_ok()) {
             rest_store_oracle(
-                &data.definitions[d_nr as usize].code,
-                &data.definitions[d_nr as usize].variables,
+                &data.bodies[d_nr as usize].code,
+                &data.bodies[d_nr as usize].variables,
                 free_ref_nr,
                 data.def_nr("OpDatabase"),
                 data.def(d_nr).name(),
@@ -1236,7 +1236,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
                 // rebound in four sibling loops was registered at their common block,
                 // the rescan never split it, and `--native` declared it in the first
                 // loop only.
-                if data.def(d_nr).variables.tp(local).depend() == [vdb] {
+                if data.body(d_nr).variables.tp(local).depend() == [vdb] {
                     cmap.insert(local, b);
                 }
             }
@@ -1249,14 +1249,13 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
                 // moved stands first; moved latest-used first, they stand in the order the
                 // body first uses each, where the variable numbers follow what was parsed.
                 let (mut seen, mut first) = (Vec::new(), Vec::new());
-                data.def(d_nr)
-                    .code
+                data.body(d_nr).code
                     .frame_vars_by_use(&mut seen, &mut first, &[]);
                 let rank = |v: u16| first.iter().position(|&u| u == v).unwrap_or(usize::MAX);
                 moves.sort_by_key(|&(v, _)| std::cmp::Reverse((rank(v), v)));
             }
             for (vdb, b) in moves {
-                relocate_null_init(&mut data.definitions[d_nr as usize].code, vdb, b);
+                relocate_null_init(&mut data.bodies[d_nr as usize].code, vdb, b);
             }
         }
         // `@FR-L-CapOwn` — a closure an assignment displaces, released there where the text
@@ -1278,9 +1277,10 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             if !inject_unfreed {
                 let if_distinct_nr = data.def_nr("OpFreeRefIfDistinct");
                 let d = &mut data.definitions[d_nr as usize];
+                let d_body = &mut data.bodies[d_nr as usize];
                 lastuse_reclaim(
-                    &mut d.code,
-                    &d.variables,
+                    &mut d_body.code,
+                    &d_body.variables,
                     db_nr,
                     gf_nr,
                     free_ref_nr,
@@ -1296,9 +1296,10 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             // LOFT_STORE_GUARD (`reclaim_guard`); zero-cost otherwise.
             if reclaim_guard {
                 let d = &data.definitions[d_nr as usize];
+                let d_body = &data.bodies[d_nr as usize];
                 let unfreed = reclaim_unfreed_eligible(
-                    &d.code,
-                    &d.variables,
+                    &d_body.code,
+                    &d_body.variables,
                     db_nr,
                     gf_nr,
                     free_ref_nr,
@@ -1396,9 +1397,10 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             // verifies exactly the frees reclaim is responsible for and cannot
             // false-positive on legitimate store-sharing.
             let d = &data.definitions[d_nr as usize];
+            let d_body = &data.bodies[d_nr as usize];
             let (owning, _intent) = reclaim_free_intent(
-                &d.code,
-                &d.variables,
+                &d_body.code,
+                &d_body.variables,
                 db_nr,
                 gf_nr,
                 free_ref_nr,
@@ -1407,7 +1409,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             let tagset: HashSet<u16> = owning.into_iter().collect();
             let mut ids: HashMap<u16, u16> = HashMap::default();
             tag_stores(
-                &mut data.definitions[d_nr as usize].code,
+                &mut data.bodies[d_nr as usize].code,
                 db_nr,
                 free_ref_nr,
                 store_tag_nr,
@@ -1421,7 +1423,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         if crate::env_once!(std::env::var("LOFT_STORE_GUARD").is_ok()) {
             let gf_nr = data.def_nr("OpGetField");
             let d = &data.definitions[d_nr as usize];
-            store_lifetime_guard(&d.code, &d.variables, free_ref_nr, gf_nr, &d.name);
+            let d_body = &data.bodies[d_nr as usize];
+            store_lifetime_guard(&d_body.code, &d_body.variables, free_ref_nr, gf_nr, &d.name);
         }
         crate::data::checkpoint_def("scopes/intervals", data, d_nr);
         // Compute live intervals so validate_slots can check for slot conflicts after codegen.
@@ -1434,7 +1437,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             let db_nr = data.def_nr("OpDatabase");
             let gf_nr = data.def_nr("OpGetField");
             let d = &data.definitions[d_nr as usize];
-            last_use_guard(&d.code, &d.variables, db_nr, gf_nr, free_ref_nr, &d.name);
+            let d_body = &data.bodies[d_nr as usize];
+            last_use_guard(&d_body.code, &d_body.variables, db_nr, gf_nr, free_ref_nr, &d.name);
         }
         crate::data::checkpoint_def("scopes/slots", data, d_nr);
         assign_function_slots(data, d_nr);
@@ -1493,14 +1497,14 @@ fn lay_out_closure_frames(data: &mut Data, fresh: &[u32]) {
         return;
     }
     for &d_nr in fresh {
-        let vars = &data.definitions[d_nr as usize].variables;
+        let vars = &data.bodies[d_nr as usize].variables;
         if (0..vars.count()).any(|v| capture_builds::is_record_local(vars, v)) {
             let laid_out = vars.clone();
             compute_function_intervals(data, d_nr);
-            if record_shares_a_live_slot(&data.definitions[d_nr as usize].variables) {
+            if record_shares_a_live_slot(&data.bodies[d_nr as usize].variables) {
                 assign_function_slots(data, d_nr);
             } else {
-                data.definitions[d_nr as usize].variables = laid_out;
+                data.bodies[d_nr as usize].variables = laid_out;
             }
         }
     }
@@ -1540,9 +1544,10 @@ pub(crate) fn compute_function_intervals(data: &mut Data, d_nr: u32) {
     // The body is read and the variables written: two fields of one definition, so
     // neither needs a copy of the other.
     let def = &mut data.definitions[d_nr as usize];
+    let def_body = &mut data.bodies[d_nr as usize];
     compute_intervals(
-        &def.code,
-        &mut def.variables,
+        &def_body.code,
+        &mut def_body.variables,
         free_text_nr,
         free_ref_nr,
         create_stack_nr,
@@ -1552,21 +1557,19 @@ pub(crate) fn compute_function_intervals(data: &mut Data, d_nr: u32) {
     // `@FR-B-Ref-Lvalue` — a `&` link names a PLACE, so its target's slot may not be
     // handed to another local while the link is live.  Runs right after the intervals
     // are computed and before `assign_slots` reads them.
-    data.definitions[d_nr as usize]
-        .variables
+    data.bodies[d_nr as usize].variables
         .extend_links_to_their_targets();
     // `@FR-O-Buffer` — the interpreter reads a promoted buffer's entry witness at every
     // rebind of the buffer, outside the IR, so the witness lives as long as the buffer: a
     // slot handed on after the snapshot's own initialisation would answer another
     // variable's store.
     let witnessed = {
-        let vars = &data.definitions[d_nr as usize].variables;
+        let vars = &data.bodies[d_nr as usize].variables;
         hidden_return_buffer_var(d_nr, vars, data)
             .and_then(|buf| vars.entry_witness(buf).map(|w| (buf, w)))
     };
     if let Some((buf, w)) = witnessed {
-        data.definitions[d_nr as usize]
-            .variables
+        data.bodies[d_nr as usize].variables
             .extend_last_use_to(w, buf);
     }
 }
@@ -1579,7 +1582,7 @@ pub(crate) fn assign_function_slots(data: &mut Data, d_nr: u32) {
     // step(4) — matching codegen's stepped args loop + return slot, which
     // keeps the frame base (args_base) 8-aligned.  Identity when off.
     let local_start: u16 = {
-        let vars = &data.definitions[d_nr as usize].variables;
+        let vars = &data.bodies[d_nr as usize].variables;
         let step = |s: u16| crate::variables::aligned_stack_step(u32::from(s));
         let arg_size: u32 = vars
             .arguments()
@@ -1601,15 +1604,17 @@ pub(crate) fn assign_function_slots(data: &mut Data, d_nr: u32) {
     let result = {
         let aliases = crate::slot_alias::range_slot_aliases(data, d_nr);
         let d = &data.definitions[d_nr as usize];
-        crate::variables::assign_slots_v2(&d.variables, local_start, &aliases)
+        let d_body = &data.bodies[d_nr as usize];
+        crate::variables::assign_slots_v2(&d_body.variables, local_start, &aliases)
     };
     if result.frame_end > data.limits.frame {
         data.frame_too_large(d_nr);
     }
     {
         let d = &mut data.definitions[d_nr as usize];
-        d.variables.reset_local_slots();
-        crate::variables::apply_v2_result(&mut d.variables, &mut d.code, &result);
+        let d_body = &mut data.bodies[d_nr as usize];
+        d_body.variables.reset_local_slots();
+        crate::variables::apply_v2_result(&mut d_body.variables, &mut d_body.code, &result);
     }
     #[cfg(debug_assertions)]
     {

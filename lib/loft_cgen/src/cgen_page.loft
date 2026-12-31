@@ -83,7 +83,8 @@ fn imported(def: const ir::Definition) -> boolean {
 // Is `d` a native a page's module writes its own way?  Loft's own keep the runtime's function.
 pub fn serves(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
-  if b.target != ir::PAGE || def.native == "" || def.c_sig != "" || len(def.code) > 0 && def.code[0]! != NdNull {
+  def_body = b.data.bodies[d]!;
+  if b.target != ir::PAGE || def.native == "" || def.c_sig != "" || len(def_body.code) > 0 && def_body.code[0]! != NdNull {
     return false;
   }
   if (cgen_natives::native_c(cgen_names::runtime_name(b, d)) ?? "") != "" {

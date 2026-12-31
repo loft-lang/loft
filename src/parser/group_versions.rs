@@ -64,7 +64,7 @@ impl Parser {
         let mut work: Vec<u32> = (0..self.data.definitions())
             .filter(|&d| {
                 matches!(self.data.def_type(d), DefType::Function)
-                    && matches!(self.data.def(d).code, Value::Block(_))
+                    && matches!(self.data.body(d).code, Value::Block(_))
             })
             .collect();
         while let Some(c) = work.pop() {
@@ -79,11 +79,11 @@ impl Parser {
 
     /// The versions the calls in function `c` ask for that are new, each call pointed at its own.
     fn versions_for(&mut self, c: u32) -> Vec<u32> {
-        let mut code = std::mem::replace(&mut self.data.definitions[c as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[c as usize].code, Value::Null);
         let mut handed = Vec::new();
         code.walk(&mut |n| {
             if let Value::CallRef(f, args) = n {
-                let vars = &self.data.def(c).variables;
+                let vars = &self.data.body(c).variables;
                 for (_, v) in self.links_of_callref(c, vars, *f, args) {
                     if !handed.contains(&v) {
                         handed.push(v);
@@ -108,7 +108,7 @@ impl Parser {
             let outer = std::mem::replace(&mut self.context, c);
             std::mem::swap(
                 &mut self.vars,
-                &mut self.data.definitions[c as usize].variables,
+                &mut self.data.bodies[c as usize].variables,
             );
             let closure = (0..self.vars.count()).find(|&v| self.vars.label(v) == "__closure");
             let outer_closure =
@@ -119,7 +119,7 @@ impl Parser {
                 .collect();
             std::mem::swap(
                 &mut self.vars,
-                &mut self.data.definitions[c as usize].variables,
+                &mut self.data.bodies[c as usize].variables,
             );
             self.closure_param = outer_closure;
             self.context = outer;
@@ -130,7 +130,7 @@ impl Parser {
                 self.context = outer;
             }
         }
-        self.data.definitions[c as usize].code = code;
+        self.data.bodies[c as usize].code = code;
         made
     }
 
@@ -302,7 +302,7 @@ impl Parser {
         }
         n.for_each_child_mut(&mut |c| self.point_at_versions(c, links, at, made));
         if let Value::CallRef(f, args) = n {
-            let vars = &self.data.def(self.context).variables;
+            let vars = &self.data.body(self.context).variables;
             let refused = self
                 .links_of_callref(self.context, vars, *f, args)
                 .into_iter()
