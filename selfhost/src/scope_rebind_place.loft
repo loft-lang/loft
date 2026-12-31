@@ -970,7 +970,6 @@ fn leaves(v: ir::Node) -> boolean {
 }
 
 struct Cx {
-  b: ir::Bundle,
   f: integer,
   td: integer,
   depth: integer,
@@ -1083,13 +1082,13 @@ fn callee_safe(b: ir::Bundle, fnr: integer, k: integer, td: integer, depth: inte
   }
   code = callee_body.code[0]!;
   viewers: vector<integer> = if p_var < 0 { [] } else { scope_fn::param_record_readers(vars, p_var) };
-  cx = Cx { b: b, f: fnr, td: td, depth: depth, slot: k, vars: vars, buf_var: buf_var, p_var: p_var, viewers: viewers, vec_offs: vec_offs, get_field: scope_fn::def_nr(b, "OpGetField") };
+  cx = Cx { f: fnr, td: td, depth: depth, slot: k, vars: vars, buf_var: buf_var, p_var: p_var, viewers: viewers, vec_offs: vec_offs, get_field: scope_fn::def_nr(b, "OpGetField") };
   body = match scope_fn::unspan(code) { NdBlock { block } => block[0]!, _ => return false };
   pc = param_copy(b, callee_body, buf_var);
   if len(pc) > 0 && !param_copy_ok(vars, body, buf_var, p_var, pc[0]!, pc[1]!) {
     return false;
   }
-  if !returns_ok(cx, code) {
+  if !returns_ok(b, cx, code) {
     return false;
   }
   n = len(body.operators);
@@ -1097,10 +1096,10 @@ fn callee_safe(b: ir::Bundle, fnr: integer, k: integer, td: integer, depth: inte
     return false;
   }
   last = body.operators[n - 1]!;
-  if !(scope_fn::is_return(last)) && !exit_ok(cx, last) {
+  if !(scope_fn::is_return(last)) && !exit_ok(b, cx, last) {
     return false;
   }
-  objects_ok(cx, code) && (p_var < 0 || whole_writes_ok(cx, code))
+  objects_ok(b, cx, code) && (p_var < 0 || whole_writes_ok(b, cx, code))
 }
 
 // Handed its parameter's record as its buffer, the callee may write that record whole only inside a
@@ -1111,17 +1110,17 @@ struct Whole {
   judged: integer = 0
 }
 
-fn whole_writes_ok(cx: Cx, code: ir::Node) -> boolean {
+fn whole_writes_ok(b: ir::Bundle, cx: Cx, code: ir::Node) -> boolean {
   w = Whole {};
-  count_whole(cx, code, w);
+  count_whole(b, cx, code, w);
   w.all <= w.judged
 }
 
-fn count_whole(cx: Cx, n: ir::Node, w: Whole) {
-  if whole_write(cx, n) {
+fn count_whole(b: ir::Bundle, cx: Cx, n: ir::Node, w: Whole) {
+  if whole_write(b, cx, n) {
     w.all += 1;
   }
-  if guarded_mint(cx.b, n, cx.buf_var) {
+  if guarded_mint(b, n, cx.buf_var) {
     w.judged += 1;
   }
   match n {
@@ -1130,8 +1129,8 @@ fn count_whole(cx: Cx, n: ir::Node, w: Whole) {
       if bl.name == "Object" && yields_buffer(cx, bl) {
         // (Its guarded mint, a statement of its own, is counted where the walk meets it.)
         for op in bl.operators {
-          if !guarded_mint(cx.b, op, cx.buf_var) {
-            w.judged += whole_writes_in(cx, op);
+          if !guarded_mint(b, op, cx.buf_var) {
+            w.judged += whole_writes_in(b, cx, op);
           }
         }
       }
@@ -1139,24 +1138,24 @@ fn count_whole(cx: Cx, n: ir::Node, w: Whole) {
     _ => {}
   }
   for c in scope_fn::children(n) {
-    count_whole(cx, c, w);
+    count_whole(b, cx, c, w);
   }
 }
 
-fn whole_writes_in(cx: Cx, n: ir::Node) -> integer {
-  total = if whole_write(cx, n) { 1 } else { 0 };
+fn whole_writes_in(b: ir::Bundle, cx: Cx, n: ir::Node) -> integer {
+  total = if whole_write(b, cx, n) { 1 } else { 0 };
   for c in scope_fn::children(n) {
-    total += whole_writes_in(cx, c);
+    total += whole_writes_in(b, cx, c);
   }
   total
 }
 
 // A write that replaces the buffer's whole record where the buffer may be the parameter's: a mint, a
 // clear, or a whole copy into it from anything but the parameter itself (`@FR-H-CopySelf`).
-fn whole_write(cx: Cx, n: ir::Node) -> boolean {
+fn whole_write(b: ir::Bundle, cx: Cx, n: ir::Node) -> boolean {
   match n {
     NdCall { def_nr, args } => {
-      name = scope_args::def_name(cx.b, def_nr);
+      name = scope_args::def_name(b, def_nr);
       if name == "OpDatabase" || name == "OpClear" {
         return len(args) > 0 && is_var(args[0]!, cx.buf_var);
       }
@@ -1259,14 +1258,14 @@ fn field_position(b: ir::Bundle, tp: integer, name: text) -> integer {
 }
 
 // Every `return`, wherever it stands.
-fn returns_ok(cx: Cx, n: ir::Node) -> boolean {
+fn returns_ok(b: ir::Bundle, cx: Cx, n: ir::Node) -> boolean {
   u = scope_fn::unspan(n);
   match u {
-    NdReturn { inner } => if !exit_ok(cx, inner) { return false; },
+    NdReturn { inner } => if !exit_ok(b, cx, inner) { return false; },
     _ => {}
   }
   for c in scope_fn::children(u) {
-    if !returns_ok(cx, c) {
+    if !returns_ok(b, cx, c) {
       return false;
     }
   }
@@ -1274,19 +1273,19 @@ fn returns_ok(cx: Cx, n: ir::Node) -> boolean {
 }
 
 // Every literal that yields the buffer.
-fn objects_ok(cx: Cx, n: ir::Node) -> boolean {
+fn objects_ok(b: ir::Bundle, cx: Cx, n: ir::Node) -> boolean {
   u = scope_fn::unspan(n);
   match u {
     NdBlock { block } => {
       bl = block[0]!;
-      if bl.name == "Object" && yields_buffer(cx, bl) && !object_ok(cx, bl) {
+      if bl.name == "Object" && yields_buffer(cx, bl) && !object_ok(b, cx, bl) {
         return false;
       }
     },
     _ => {}
   }
   for c in scope_fn::children(u) {
-    if !objects_ok(cx, c) {
+    if !objects_ok(b, cx, c) {
       return false;
     }
   }
@@ -1339,18 +1338,18 @@ fn yields_buffer(cx: Cx, bl: ir::Block) -> boolean {
 // An exit answers the parameter, the buffer, or a literal that yields the buffer; a chain does
 // (`chain_ok`), and a branch does where each arm does.  An arm that leaves through a `return` of its
 // own is judged at that `return`.
-fn exit_ok(cx: Cx, e: ir::Node) -> boolean {
+fn exit_ok(b: ir::Bundle, cx: Cx, e: ir::Node) -> boolean {
   match scope_fn::unspan(e) {
     NdVar { n: v } => {
       if v == cx.p_var || v == cx.buf_var {
         return true;
       }
-      called = top_level_call(cx.b.data.bodies[cx.f]!.code[0]!, v);
-      called != null && chain_ok(cx, called!)
+      called = top_level_call(b.data.bodies[cx.f]!.code[0]!, v);
+      called != null && chain_ok(b, cx, called!)
     },
-    NdReturn { inner } => exit_ok(cx, inner),
-    NdCall { def_nr, args } => is_loft_fn(cx.b, def_nr) && chain_ok(cx, Called { f: def_nr, args: args }),
-    NdIf { t, f } => exit_ok(cx, t) && exit_ok(cx, f),
+    NdReturn { inner } => exit_ok(b, cx, inner),
+    NdCall { def_nr, args } => is_loft_fn(b, def_nr) && chain_ok(b, cx, Called { f: def_nr, args: args }),
+    NdIf { t, f } => exit_ok(b, cx, t) && exit_ok(b, cx, f),
     NdBlock { block } => {
       bl = block[0]!;
       if bl.name == "Object" {
@@ -1362,7 +1361,7 @@ fn exit_ok(cx: Cx, e: ir::Node) -> boolean {
         }
       }
       n = len(bl.operators);
-      n > 0 && exit_ok(cx, bl.operators[n - 1]!)
+      n > 0 && exit_ok(b, cx, bl.operators[n - 1]!)
     },
     _ => false
   }
@@ -1372,8 +1371,8 @@ fn exit_ok(cx: Cx, e: ir::Node) -> boolean {
 // site the buffer is the parameter's record, so `g` must be safe with its parameter as its buffer
 // where it receives `a`, and `a` is that record: the parameter itself, or the result of an inner
 // call that `compose` handed the same buffer.  No other argument may read the parameter's record.
-fn chain_ok(cx: Cx, outer: Called) -> boolean {
-  gb = buffer_index(cx.b, outer.f, outer.args);
+fn chain_ok(b: ir::Bundle, cx: Cx, outer: Called) -> boolean {
+  gb = buffer_index(b, outer.f, outer.args);
   if gb < 0 || !is_var(outer.args[gb]!, cx.buf_var) || outer.f == cx.f {
     return false;
   }
@@ -1384,7 +1383,7 @@ fn chain_ok(cx: Cx, outer: Called) -> boolean {
       continue;
     }
     v = match scope_fn::unspan(a) { NdVar { n } => n, _ => -1 };
-    composed = if v < 0 || v == cx.p_var { null } else { composed_inner(cx, v) };
+    composed = if v < 0 || v == cx.p_var { null } else { composed_inner(b, cx, v) };
     if v >= 0 && (v == cx.p_var || composed != null) {
       if slot >= 0 {
         return false;
@@ -1395,13 +1394,13 @@ fn chain_ok(cx: Cx, outer: Called) -> boolean {
       return false;
     }
   }
-  if slot < 0 || !callee_safe(cx.b, outer.f, slot, cx.td, cx.depth + 1) {
+  if slot < 0 || !callee_safe(b, outer.f, slot, cx.td, cx.depth + 1) {
     return false;
   }
   if inner == null {
     return true;
   }
-  fb = buffer_index(cx.b, inner!.f, inner!.args);
+  fb = buffer_index(b, inner!.f, inner!.args);
   pk = NO_PARAM;
   for a in inner!.args {
     if a#index == fb {
@@ -1414,27 +1413,27 @@ fn chain_ok(cx: Cx, outer: Called) -> boolean {
     }
   }
   // Not handed the parameter, the inner call must answer the buffer on every exit.
-  callee_safe(cx.b, inner!.f, pk, cx.td, cx.depth + 1)
+  callee_safe(b, inner!.f, pk, cx.td, cx.depth + 1)
 }
 
 // The call `a` is bound to, once at the top of the body, where `compose` handed it this frame's
 // buffer; null for none.
-fn composed_inner(cx: Cx, a: integer) -> Called? {
+fn composed_inner(b: ir::Bundle, cx: Cx, a: integer) -> Called? {
   if !scope_fn::is_compiler_generated(cx.vars, a) {
     return null;
   }
-  called = top_level_call(cx.b.data.bodies[cx.f]!.code[0]!, a);
+  called = top_level_call(b.data.bodies[cx.f]!.code[0]!, a);
   if called == null || called!.f == cx.f {
     return null;
   }
-  fb = buffer_index(cx.b, called!.f, called!.args);
+  fb = buffer_index(b, called!.f, called!.args);
   if fb >= 0 && is_var(called!.args[fb]!, cx.buf_var) { called } else { null }
 }
 
 // `OpRefFromChildRec(OpGetField(Var(v), off, …))`: the field offset of `v`'s child, null for none.
-fn child_of(cx: Cx, a: ir::Node, v: integer) -> integer? {
+fn child_of(b: ir::Bundle, cx: Cx, a: ir::Node, v: integer) -> integer? {
   match scope_fn::unspan(a) {
-    NdCall { def_nr, args } => if len(args) == 1 && scope_args::def_name(cx.b, def_nr) == "OpRefFromChildRec" { field_off(cx, args[0]!, v) } else { null },
+    NdCall { def_nr, args } => if len(args) == 1 && scope_args::def_name(b, def_nr) == "OpRefFromChildRec" { field_off(cx, args[0]!, v) } else { null },
     _ => null
   }
 }
@@ -1444,7 +1443,7 @@ fn child_of(cx: Cx, a: ir::Node, v: integer) -> integer? {
 // safe where `g` is for the slot receiving it, and a call that reads the parameter otherwise would
 // see its child rewritten under it.  Direct recursion on this frame's own slot is the question being
 // answered, assumed.
-fn handed_ok(cx: Cx, g: Called, gb: integer, off: integer, seen_write: boolean) -> boolean {
+fn handed_ok(b: ir::Bundle, cx: Cx, g: Called, gb: integer, off: integer, seen_write: boolean) -> boolean {
   if cx.p_var < 0 {
     return true;
   }
@@ -1456,7 +1455,7 @@ fn handed_ok(cx: Cx, g: Called, gb: integer, off: integer, seen_write: boolean) 
     if a#index == gb {
       continue;
     }
-    if slot < 0 && child_of(cx, a, cx.p_var) == off {
+    if slot < 0 && child_of(b, cx, a, cx.p_var) == off {
       slot = a#index;
     } else if reads_viewer(cx, a) || scope_fn::names_var(a, cx.buf_var) {
       return false;
@@ -1465,14 +1464,14 @@ fn handed_ok(cx: Cx, g: Called, gb: integer, off: integer, seen_write: boolean) 
   if slot < 0 || (g.f == cx.f && slot == cx.slot) {
     return true;
   }
-  child_td = buffer_td(cx.b, g.f);
-  child_td != null && callee_safe(cx.b, g.f, slot, child_td!, cx.depth + 1)
+  child_td = buffer_td(b, g.f);
+  child_td != null && callee_safe(b, g.f, slot, child_td!, cx.depth + 1)
 }
 
 // The literal's writes are safe when the buffer IS the parameter's record: a field whose value is
 // the parameter's same field is a copy onto itself (`@FR-H-CopySelf`), and a field built in a
 // store of its own replaces the old one, its heap released (`@FR-H-ClearRelease`).
-fn object_ok(cx: Cx, bl: ir::Block) -> boolean {
+fn object_ok(b: ir::Bundle, cx: Cx, bl: ir::Block) -> boolean {
   n = len(bl.operators);
   if n == 0 {
     return false;
@@ -1480,17 +1479,17 @@ fn object_ok(cx: Cx, bl: ir::Block) -> boolean {
   seen_write = false;
   for op in bl.operators[0..n - 1] {
     match scope_fn::unspan(op) {
-      NdIf => if !guarded_mint(cx.b, op, cx.buf_var) { return false; },
+      NdIf => if !guarded_mint(b, op, cx.buf_var) { return false; },
       NdSet { var: target, inner } => {
         if scope_fn::is_argument(cx.vars, target) {
           return false;
         }
         called = called_by(op);
         if called != null {
-          gb = buffer_index(cx.b, called!.f, called!.args);
-          off = if gb < 0 { null } else { child_of(cx, called!.args[gb]!, cx.buf_var) };
+          gb = buffer_index(b, called!.f, called!.args);
+          off = if gb < 0 { null } else { child_of(b, cx, called!.args[gb]!, cx.buf_var) };
           if off != null {
-            if !handed_ok(cx, called!, gb, off!, seen_write) {
+            if !handed_ok(b, cx, called!, gb, off!, seen_write) {
               return false;
             }
             seen_write = true;
@@ -1502,7 +1501,7 @@ fn object_ok(cx: Cx, bl: ir::Block) -> boolean {
         }
       },
       NdCall { def_nr, args } => {
-        name = scope_args::def_name(cx.b, def_nr);
+        name = scope_args::def_name(b, def_nr);
         // An update of the parameter, `S { f: e, ..p }` (@PLN236): its base copy into the buffer, ahead of
         // every write, is a record copied onto itself at a rebind site.
         if name == "OpCopyRecord" && !seen_write && len(args) == 3 && cx.p_var >= 0 && is_var(args[0]!, cx.p_var) && is_var(args[1]!, cx.buf_var) {
