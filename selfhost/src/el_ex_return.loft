@@ -999,6 +999,9 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     if (e.first_pass || el::def(e, e.context).def_type == el::DT_GENERIC) && (el_types::base(result) is TyVector || keyed_kind(el_types::base(result))) {
+      if e.first_pass && e.p.nodes[unparen(e, x!)] is SBlock && !(result is TyOptional && el_ex_deliver_syntax::returned_last(e, vars, x!)) && !e.owed_buffer.contains(e.context) {
+        e.owed_buffer += [e.context];
+      }
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
     // (A call answering a store of its own — a bodiless native, `parse`, a call through a function value — is returned as it
@@ -1006,14 +1009,32 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
     if el_types::base(result) is TyVector && (el_ex_base::answers_beside_buffer(e, vars, v.code) || (starts_with(el::def(e, e.context).name, "n___lambda") && el_ex_base::answers_apart(e, vars, v.code)) || el_ex_base::calls(e, v.code, "OpCoroutineNext")) {
       return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
     }
+    // (A trailing `return { … };` of a `vector<T>?` body is delivered at the body's end through
+    // its block spine, as `{ { … } }` is, so any store built inside the block is released.)
+    from_block = e.p.nodes[unparen(e, x!)] is SBlock && match el_ir::unspan(v.code) { NdBlock => true, _ => false };
+    if from_block && result is TyOptional && el_types::base(result) is TyVector && el_ex_deliver_syntax::returned_last(e, vars, x!) {
+      return ex(ir::NdReturn { inner: v.code }, ir::TyNever);
+    }
     // (A captured list, or a place in one, belongs to the frame that built the closure: it is
     // copied into the buffer, as a tail reading it is, `@FR-F-Ret`.  So is a member of a call's
     // answer, `return mk(k).ys`, whose record this frame frees, and what a block answers.)
-    from_block = e.p.nodes[unparen(e, x!)] is SBlock && match el_ir::unspan(v.code) { NdBlock => true, _ => false };
     if el_types::base(result) is TyVector && (from_block || el_ex_deliver_exit::closure_rooted(e, v.code) || (result is TyOptional && el_ex_slot::slot_call_def(e, v.code) >= 0)) {
       cbuf = vector_buffer(e, vars);
       crow = el_ex_vector::append_row(e, match el_types::base(result) { TyVector { inner } => inner, _ => ir::TyVoid });
       if cbuf >= 0 && crow >= 0 {
+        cba_blk = attr_nr(el::def(e, e.context), "__retbuf");
+        if cba_blk < 0 {
+          cba_blk = attr_nr(el::def(e, e.context), el_vars::name_of(vars, cbuf));
+        }
+        if cba_blk >= 0 {
+          cret_blk = el::def(e, e.context).returned[0] ?? result;
+          cdel_blk = el_types::with_deps(el_types::without_deps(el_types::base(cret_blk)), [cba_blk]);
+          e.b.data.definitions[e.context].returned = [if cret_blk is TyOptional { ir::TyOptional { inner: cdel_blk } } else { cdel_blk }];
+        }
+        if from_block && el_ex_deliver_arms::known_opt_arms(e, vars, v.code) {
+          ccons_blk: vector<integer> = [];
+          return ex(ir::NdReturn { inner: el_ex_deliver_arms::opt_arms_into(e, vars, v.code, cbuf, crow, ccons_blk) }, ir::TyNever);
+        }
         cb = ir::NdVar { n: cbuf };
         return ex(ir::NdInsert { items: [el::cl(e, "OpReplaceVector", [cb, v.code, ir::NdInt { n: crow }]), ir::NdReturn { inner: cb }] }, ir::TyNever);
       }
