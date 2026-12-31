@@ -4425,6 +4425,13 @@ pub fn handed_host_borrows() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_HANDED_HOST_BORROW").is_some())
 }
 
+/// `@FR-H-Drop` — `LOFT_NO_COMP_SOURCE_SCOPE=1` leaves the walk of a comprehension over a value no
+/// name holds in the block around it, whose end then runs the value's hooks (loft#3301).
+#[must_use]
+pub fn comp_source_scope_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_COMP_SOURCE_SCOPE").is_some())
+}
+
 /// `@FR-L-CapOwn` — `LOFT_NO_BUILT_RECORDS_ONLY=1` lets a closure-record local nothing builds count
 /// as a closure of its type that is in no staying struct: the type then keeps the release of its
 /// captures, and the frame releases them again.
