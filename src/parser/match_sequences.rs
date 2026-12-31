@@ -1800,6 +1800,7 @@ impl Parser {
                 );
             }
 
+            let arm_pos = *self.lexer.pos();
             let mut is_wildcard = false;
             // A pattern that was REFUSED binds nothing and tests nothing, which reads
             // exactly like `(_, _, _)` at the classification below — and a wildcard arm
@@ -1947,8 +1948,13 @@ impl Parser {
             if bad_pattern {
                 // Refused by name already: what it takes is not known, so nothing is said of it.
                 rows.push(Cover::Every);
-            } else if guard_opt.is_none() {
-                rows.append(&mut arm_rows);
+            } else {
+                if !after_total {
+                    self.warn_unreachable(&rows, &arm_rows, &arm_pos);
+                }
+                if guard_opt.is_none() {
+                    rows.append(&mut arm_rows);
+                }
             }
             after_total |= guard_opt.is_none()
                 && (is_wildcard

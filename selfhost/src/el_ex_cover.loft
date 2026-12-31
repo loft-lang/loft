@@ -1,7 +1,8 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// Expression elaboration, part: which values the arms of a `match` leave out (`@FR-M-Total`).
+// Expression elaboration, part: which values the arms of a `match` leave out (`@FR-M-Total`), and
+// which arm none can reach (`@FR-M-Match`).
 // Each unguarded pattern is a row, each position (an element, a field, one deeper too) a column; a
 // position over an enum or a boolean has a finite domain, so arms that together name all of it
 // leave nothing out: `(A, _)` and `(B, _)` cover an `(E, integer)`
@@ -17,11 +18,16 @@ use el_ex_pattern;
 use el_ex_iter_attr;
 
 // What one sub-pattern takes at its position: every value; some values, and which is not known here
-// (a literal, a range), which covers nothing; the value the position's domain has under a name,
-// with what its fields take; a tuple, with what each element takes; what any of several takes.
+// (a constant, a slice's length), which covers nothing; the whole numbers, or the characters, from
+// the first to the last; the decimals from the first to the last, that one too where `closed`; one
+// text; the value the position's domain has under a name, with what its fields take; a tuple, with
+// what each element takes; what any of several takes.
 pub enum Cover {
   CvEvery,
   CvPart,
+  CvSpan { chars: boolean, lo: integer, hi: integer },
+  CvDecimals { from: float, to: float, closed: boolean },
+  CvText { s: text },
   CvNamed { name: text, fields: vector<CoverField> },
   CvTuple { cells: vector<Cover> },
   CvAny { covers: vector<Cover> }
@@ -109,15 +115,7 @@ pub fn cover_of(e: el::El, pn: integer, t: ir::TypeT) -> Cover {
       values = domain(e, t);
       known = values.contains(named);
       record = record_of(e, t, if known { named } else { "_" });
-      takes: vector<CoverField> = [];
-      for f in fields {
-        match e.p.nodes[f] {
-          PFieldPat { name: fnm, pat: fp } => {
-            takes += [CoverField { field: fnm, takes: if fp == null { CvEvery } else { cover_of(e, fp!, field_type(e, record, fnm)) } }];
-          },
-          _ => return CvPart
-        }
-      }
+      takes = field_covers(e, fields, record);
       // What is left is the position's own struct: its pattern takes the values that are present.
       if known { CvNamed { name: named, fields: takes } } else if values.contains("_") { CvNamed { name: "_", fields: takes } } else { CvPart }
     },
@@ -150,11 +148,205 @@ pub fn cover_of(e: el::El, pn: integer, t: ir::TypeT) -> Cover {
       }
       match e.p.nodes[le!] {
         SBool { b } => CvNamed { name: "{b}", fields: [] },
-        _ => CvPart
+        _ => literal_cover(e, le!)
       }
+    },
+    PRange { lo, hi, inclusive } => if lo == null || hi == null { CvPart } else { range_cover(literal_cover(e, lo!), literal_cover(e, hi!), inclusive) },
+    _ => CvPart
+  }
+}
+
+// What the fields a record's pattern names take, `record` being -1 where it is not known.
+fn field_covers(e: el::El, fields: vector<integer>, record: integer) -> vector<CoverField> {
+  takes: vector<CoverField> = [];
+  for f in fields {
+    match e.p.nodes[f] {
+      PFieldPat { name, pat } => {
+        takes += [CoverField { field: name, takes: if pat == null { CvEvery } else { cover_of(e, pat!, field_type(e, record, name)) } }];
+      },
+      _ => {}
+    }
+  }
+  takes
+}
+
+// What the pattern `pn` of an arm over the enum `en` takes, where `cover_of` would list its variants
+// for every arm.
+pub fn variant_cover(e: el::El, pn: integer, en: integer, t: ir::TypeT) -> Cover {
+  match e.p.nodes[pn] {
+    PCap { pat } => if pat == null { CvEvery } else { variant_cover(e, pat!, en, t) },
+    PAlt { alts } => CvAny { covers: [for a in alts { variant_cover(e, a, en, t) }] },
+    PGroup { seqs, quant } => if quant != "" { CvPart } else {
+      CvAny { covers: [for s in seqs { variant_cover(e, match e.p.nodes[s] { PSeq { items } => items[0] ?? s, _ => s }, en, t) }] }
+    },
+    PName { name, member, fields } => {
+      named = if member != "" { member } else { name };
+      CvNamed { name: named, fields: field_covers(e, fields, el::variant_of(e, en, named)) }
+    },
+    _ => cover_of(e, pn, t)
+  }
+}
+
+// What a pattern over the plain record `d` takes.
+pub fn whole_cover(e: el::El, pn: integer, d: integer) -> Cover {
+  match e.p.nodes[pn] {
+    PName { fields } => CvNamed { name: "_", fields: field_covers(e, fields, d) },
+    _ => cover_of(e, pn, ir::TyReference { n: d, dep: [] })
+  }
+}
+
+// The one value the literal `n` takes.
+fn literal_cover(e: el::El, n: integer) -> Cover {
+  lit = n;
+  sign = 1;
+  match e.p.nodes[n] {
+    SUnary { op, e: inner } => if op == "-" && inner != null {
+      lit = inner!;
+      sign = -1;
+    },
+    _ => {}
+  }
+  match e.p.nodes[lit] {
+    SInt { v } => CvSpan { chars: false, lo: sign * v, hi: sign * v },
+    SLong { v } => CvSpan { chars: false, lo: sign * v, hi: sign * v },
+    SFloat { v } => one_decimal(if el_types::regime32(e) { (v as single) as float } else { v }, sign),
+    SDouble { v } => one_decimal(v, sign),
+    SSingle { v } => one_decimal(v as float, sign),
+    SChar { c } => if sign < 0 { CvPart } else { CvSpan { chars: true, lo: c, hi: c } },
+    SString { parts } => {
+      if sign < 0 || len(parts) > 1 {
+        return CvPart;
+      }
+      if len(parts) == 0 {
+        return CvText { s: "" };
+      }
+      match e.p.nodes[parts[0]] { SText { s } => CvText { s: s }, _ => CvPart }
     },
     _ => CvPart
   }
+}
+
+fn one_decimal(v: float, sign: integer) -> Cover {
+  n = if sign < 0 { 0.0 - v } else { v };
+  CvDecimals { from: n, to: n, closed: true }
+}
+
+// What the range between two literals takes; nothing is known of one with another bound.
+fn range_cover(low: Cover, high: Cover, inclusive: boolean) -> Cover {
+  match (low, high) {
+    (CvSpan { chars, lo }, CvSpan { chars: other, hi }) => {
+      last = if inclusive { hi } else { hi - 1 };
+      if chars == other && lo <= last {
+        return CvSpan { chars: chars, lo: lo, hi: last };
+      }
+    },
+    (CvDecimals { from }, CvDecimals { to }) => if from < to || (inclusive && from <= to) {
+      return CvDecimals { from: from, to: to, closed: inclusive };
+    },
+    _ => {}
+  }
+  CvPart
+}
+
+// Does `a` take every value `b` takes?  Answered pattern against pattern: what `a` and a third take
+// only together is no.
+fn takes_all(a: Cover, b: Cover) -> boolean {
+  match b {
+    CvAny { covers } => {
+      for one in covers {
+        if !takes_all(a, one) {
+          return false;
+        }
+      }
+      return true;
+    },
+    _ => {}
+  }
+  match a {
+    CvEvery => true,
+    CvPart => false,
+    CvAny { covers } => {
+      for one in covers {
+        if takes_all(one, b) {
+          return true;
+        }
+      }
+      false
+    },
+    CvSpan { chars, lo, hi } => match b { CvSpan { chars: other, lo: from, hi: to } => chars == other && lo <= from && to <= hi, _ => false },
+    CvDecimals { from, to, closed } => match b { CvDecimals { from: low, to: high, closed: with } => from <= low && (high < to || (high == to && (closed || !with))), _ => false },
+    CvText { s } => match b { CvText { s: other } => s == other, _ => false },
+    CvNamed { name, fields } => match b {
+      CvNamed { name: other, fields: there } => {
+        if name != other {
+          return false;
+        }
+        for f in fields {
+          if !takes_all(f.takes, field_takes(there, f.field)) {
+            return false;
+          }
+        }
+        true
+      },
+      _ => false
+    },
+    CvTuple { cells } => match b {
+      CvTuple { cells: others } => {
+        if len(cells) != len(others) {
+          return false;
+        }
+        for c in cells {
+          if !takes_all(c, others[c#index]!) {
+            return false;
+          }
+        }
+        true
+      },
+      _ => false
+    }
+  }
+}
+
+// `@FR-M-Match` — selection takes the first arm that matches, so an arm whose every pattern (`arm`)
+// a pattern of an `earlier` arm takes whole is never selected.  The earlier ones are the unguarded
+// ones: a guard can say no.  One that takes every value has its own error.
+pub fn warn_unreachable(e: el::El, earlier: vector<Cover>, arm: vector<Cover>, at: integer) {
+  if e.first_pass || len(arm) == 0 || len(earlier) == 0 {
+    return;
+  }
+  ones: vector<Cover> = [];
+  for c in arm {
+    alternatives(c, ones);
+  }
+  for one in ones {
+    taken = false;
+    if !(one is CvEvery) {
+      for before in earlier {
+        if !(before is CvEvery) && takes_all(before, one) {
+          taken = true;
+          break;
+        }
+      }
+    }
+    if !taken {
+      return;
+    }
+  }
+  whole = "";
+  if len(ones) == 1 {
+    match ones[0] {
+      CvNamed { name, fields } => {
+        part = false;
+        for f in fields {
+          part = part || !(f.takes is CvEvery);
+        }
+        whole = if part || name == "_" { "" } else { name };
+      },
+      _ => {}
+    }
+  }
+  what = if whole != "" { "{whole} already matched" } else { "an earlier arm already takes every value it names" };
+  el::diag_warn(e, "unreachable-match-arm", at, "unreachable arm: {what}");
 }
 
 // The patterns an alternation lists, each a row of its own.

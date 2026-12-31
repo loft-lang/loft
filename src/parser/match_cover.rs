@@ -1,13 +1,14 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-//! Which values the arms of a `match` leave out (`@FR-M-Total`).
+//! Which values the arms of a `match` leave out (`@FR-M-Total`), and which arm none can reach
+//! (`@FR-M-Match`).
 //! Each unguarded pattern is a row, each position (an element, a field, one deeper too) a column; a
 //! position over an enum or a boolean has a finite domain, so arms that together name all of it
 //! leave nothing out: `(A, _)` and `(B, _)` cover an `(E, integer)`.
 //! A part of the match subject split out of `control.rs`; the others are listed there (`@F29`).
 
-use super::{DefType, Level, Parser, Type, diagnostic_format};
+use super::{DefType, Level, Parser, Type, Value, diagnostic_format};
 use crate::data::Deps;
 use crate::diagnostics::{Fix, FixKind};
 use crate::lexer::Position;
@@ -17,8 +18,14 @@ use crate::lexer::Position;
 pub(super) enum Cover {
     /// Every value.
     Every,
-    /// Some values, and which is not known here (a literal, a range): it covers nothing.
+    /// Some values, and which is not known here (a constant, a slice's length): it covers nothing.
     Part,
+    /// The whole numbers from the first to the last, or the characters where the flag is set.
+    Span(bool, i64, i64),
+    /// The decimals from the first to the last, the last one too where the flag is set.
+    Decimals(f64, f64, bool),
+    /// One text.
+    Text(String),
     /// The value the position's domain has under this name, with what its fields take.
     Named(String, StructRow),
     /// A tuple, with what each element takes.
@@ -28,7 +35,7 @@ pub(super) enum Cover {
 }
 
 impl Cover {
-    fn named(name: &str) -> Self {
+    pub(super) fn named(name: &str) -> Self {
         Cover::Named(name.to_string(), Vec::new())
     }
 
@@ -37,6 +44,32 @@ impl Cover {
         match self {
             Cover::Any(of) => of.into_iter().flat_map(Cover::alternatives).collect(),
             one => vec![one],
+        }
+    }
+
+    /// Does this take every value `other` takes?  Answered pattern against pattern: what this and a
+    /// third take only together is no.
+    fn takes(&self, other: &Cover) -> bool {
+        match (self, other) {
+            (_, Cover::Any(of)) => of.iter().all(|one| self.takes(one)),
+            (Cover::Any(of), _) => of.iter().any(|one| one.takes(other)),
+            (Cover::Every, _) => true,
+            (Cover::Span(a, lo, hi), Cover::Span(b, from, to)) => a == b && lo <= from && to <= hi,
+            (Cover::Decimals(lo, hi, last), Cover::Decimals(from, to, with)) => {
+                lo <= from && (to < hi || (to == hi && (*last || !with)))
+            }
+            (Cover::Text(a), Cover::Text(b)) => a == b,
+            (Cover::Named(a, fields), Cover::Named(b, named)) => {
+                a == b
+                    && fields.iter().all(|(field, cover)| {
+                        let last = named.iter().rev().find(|(name, _)| name == field);
+                        cover.takes(last.map_or(&Cover::Every, |(_, there)| there))
+                    })
+            }
+            (Cover::Tuple(cells), Cover::Tuple(others)) => {
+                cells.len() == others.len() && cells.iter().zip(others).all(|(a, b)| a.takes(b))
+            }
+            _ => false,
         }
     }
 }
@@ -155,8 +188,8 @@ impl Parser {
         while self.lexer.has_token("|") {
             covers.push(self.read_one_cover(tp));
         }
-        // Anything else before the pattern's end (a range's second bound, a call) is a test.
-        if [",", ")", "}", "=>"]
+        // Anything else before the pattern's end (an operator, a call) is a test.
+        if [",", ")", "}", "=>", "if"]
             .iter()
             .any(|t| self.lexer.peek_token(t))
         {
@@ -200,6 +233,9 @@ impl Parser {
                 return Cover::named(value);
             }
         }
+        if let Some(literal) = self.read_literal_cover() {
+            return literal;
+        }
         let constant = self.peek_constant_pattern(tp);
         let Some(mut name) = self.lexer.has_identifier() else {
             self.lexer.recover_to(&["|", ",", ")", "}", "=>"]);
@@ -230,6 +266,98 @@ impl Parser {
         } else {
             Cover::Part
         }
+    }
+
+    /// What the literal at the cursor takes, or the range it opens; `None` where no literal stands.
+    fn read_literal_cover(&mut self) -> Option<Cover> {
+        let first = self.read_literal_value()?;
+        if !self.lexer.has_token("..") {
+            return Some(first);
+        }
+        let last_too = self.lexer.has_token("=");
+        Some(match (first, self.read_literal_value()) {
+            (Cover::Span(a, lo, _), Some(Cover::Span(b, hi, _))) if a == b => {
+                let last = if last_too { hi } else { hi.saturating_sub(1) };
+                if lo <= last {
+                    Cover::Span(a, lo, last)
+                } else {
+                    Cover::Part
+                }
+            }
+            (Cover::Decimals(lo, _, _), Some(Cover::Decimals(hi, _, _)))
+                if lo < hi || (last_too && lo <= hi) =>
+            {
+                Cover::Decimals(lo, hi, last_too)
+            }
+            _ => Cover::Part,
+        })
+    }
+
+    /// The one value the literal at the cursor takes, as the pattern's own reader takes it.
+    fn read_literal_value(&mut self) -> Option<Cover> {
+        let negate = self.lexer.has_token("-");
+        if let Some(n) = self.lexer.has_long() {
+            let n = n as i64;
+            let n = if negate { n.wrapping_neg() } else { n };
+            return Some(Cover::Span(false, n, n));
+        }
+        let decimal = match self.pattern_decimal(negate) {
+            Some((Value::Float(n), _)) => Some(n),
+            Some((Value::Single(n), _)) => Some(f64::from(n)),
+            _ => None,
+        };
+        if let Some(n) = decimal {
+            return Some(Cover::Decimals(n, n, true));
+        }
+        if negate {
+            return Some(Cover::Part);
+        }
+        if let Some(c) = self.lexer.has_char() {
+            return Some(Cover::Span(true, i64::from(c), i64::from(c)));
+        }
+        self.lexer.has_cstring().map(Cover::Text)
+    }
+
+    /// `@FR-M-Match` — selection takes the first arm that matches, so an arm whose every pattern
+    /// (`arm`) a pattern of an `earlier` arm takes whole is never selected.  The earlier ones are
+    /// the unguarded ones: a guard can say no.  One that takes every value has its own error.
+    pub(super) fn warn_unreachable(&mut self, earlier: &[Cover], arm: &[Cover], at: &Position) {
+        if self.first_pass || arm.is_empty() {
+            return;
+        }
+        let arm: Vec<Cover> = arm.iter().cloned().flat_map(Cover::alternatives).collect();
+        let taken = |one: &Cover| {
+            !matches!(one, Cover::Every)
+                && earlier
+                    .iter()
+                    .any(|e| !matches!(e, Cover::Every) && e.takes(one))
+        };
+        if !arm.iter().all(taken) {
+            return;
+        }
+        let what = match arm.as_slice() {
+            [Cover::Named(name, fields)]
+                if name != "_" && fields.iter().all(|(_, c)| matches!(c, Cover::Every)) =>
+            {
+                format!("{name} already matched")
+            }
+            _ => "an earlier arm already takes every value it names".to_string(),
+        };
+        diagnostic_at!(
+            self.lexer,
+            at,
+            Level::Warning,
+            code = "unreachable-match-arm",
+            "unreachable arm: {what}"
+        );
+        self.lexer.fix_last(Fix {
+            kind: FixKind::Mechanical,
+            title: "delete the arm — an earlier one already matches".to_string(),
+            condition: None,
+            edit: None,
+            concept: "pattern matching",
+            concept_ref: "@F29",
+        });
     }
 
     /// `@FR-M-Total` — a value no row is sure to take, a name for each column (`_` where any value
