@@ -59,6 +59,17 @@ class Parts(unittest.TestCase):
             if part:
                 self.assertEqual("report_only: true" in block, part[1] in night.OUTSIDE, part[1])
 
+    def test_only_a_run_of_the_default_branch_writes_an_issue_a_branch_or_a_pull_request(self):
+        writes = re.compile(r"gh (?:issue|pr) (?:create|close|comment|merge)|git push|issue --publish|gh workflow run (?!.*--ref)")
+        seen = 0
+        for part in sorted({f for f in re.findall(r"uses: \./\.github/workflows/(\S+)", SOURCE)}):
+            for block in re.split(r"(?m)^(?=  [a-z][a-z0-9-]*:\n)", nightly.workflow(part)):
+                code = "\n".join(row for row in block.splitlines() if not row.lstrip().startswith("#"))
+                if writes.search(code):
+                    seen += 1
+                    self.assertIn("github.event.repository.default_branch", code, f"{part}: {block.splitlines()[0]}")
+        self.assertGreater(seen, 3)
+
     def test_the_result_waits_for_every_job(self):
         jobs = re.findall(r"(?m)^  ([a-z][a-z0-9-]*):\n", SOURCE.split("\njobs:\n", 1)[1])
         needs = re.search(r"needs: \[(which,[^\]]*)\]\n    if: \$\{\{ always", SOURCE)[1]

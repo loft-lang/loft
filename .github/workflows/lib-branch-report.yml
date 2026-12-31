@@ -71,6 +71,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/lib-branch-audit.sh --markdown doc/claude/LIBRARY_BRANCHES.md
       - name: Open / update the doc PR on change
+        # The PR carries the commit this run stands on, so only a run of the default branch opens one.
+        if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

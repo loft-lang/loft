@@ -257,12 +257,15 @@ jobs:
         # names each sentence with the guard that says which way its issue went.
         env:
           GH_TOKEN: ${{ github.token }}
+          ON_MAIN: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set +e
           out=$(python3 scripts/rule_tags.py claims --issues --gate 2>&1); rc=$?
           set -e
           echo "$out"
+          # The issue is about the default branch's pages; a run of another branch only prints.
+          [ "$ON_MAIN" = true ] || exit 0
           gh label create stale-claim --color 5319e7 \
             --description "A reference doc states a limitation whose issue has closed (@PLN176)" --force >/dev/null 2>&1 || true
           existing=$(gh issue list --state open --label stale-claim \
