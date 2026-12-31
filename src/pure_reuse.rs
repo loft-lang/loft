@@ -145,9 +145,10 @@ fn candidates(data: &Data) -> Vec<u32> {
     (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
+            let def_body = data.body(d);
             matches!(def.def_type, DefType::Function)
                 && def.name().starts_with("n_")
-                && !matches!(def.code(), Value::Null)
+                && !matches!(def_body.code(), Value::Null)
         })
         .collect()
 }
@@ -155,12 +156,13 @@ fn candidates(data: &Data) -> Vec<u32> {
 /// The variables of `f` that are its parameters, its own hidden return buffer excluded.
 pub(crate) fn params(data: &Data, f: u32) -> HashSet<u16> {
     let def = data.def(f);
+    let def_body = data.body(f);
     let retbuf = def.hidden_return_buffer_attr();
     def.attributes()
         .iter()
         .enumerate()
         .filter(|(i, _)| Some(*i) != retbuf)
-        .map(|(_, a)| def.variables().var(a.var_name()))
+        .map(|(_, a)| def_body.variables().var(a.var_name()))
         .filter(|&v| v != u16::MAX)
         .collect()
 }
@@ -169,7 +171,7 @@ pub(crate) fn params(data: &Data, f: u32) -> HashSet<u16> {
 fn body_ok(data: &Data, f: u32, free: &HashSet<u32>, cands: &HashSet<u32>) -> bool {
     let ps = params(data, f);
     let mut ok = true;
-    data.def(f).code().any_node(&mut |n| {
+    data.body(f).code().any_node(&mut |n| {
         match n {
             Value::Call(d, args) => {
                 if (*d as usize) >= data.definitions.len() {
@@ -261,6 +263,7 @@ fn inner_call(data: &Data, w: u32, free: &HashSet<u32>, call: &Value) -> Option<
         return None;
     }
     let def = data.def(w);
+    let def_body = data.body(w);
     let iret = data.def(*inner).hidden_return_buffer_attr();
     let wattrs = def.attributes();
     let mut args = Vec::new();
@@ -273,7 +276,7 @@ fn inner_call(data: &Data, w: u32, free: &HashSet<u32>, call: &Value) -> Option<
         };
         let pos = wattrs
             .iter()
-            .position(|at| def.variables().var(at.var_name()) == *x)?;
+            .position(|at| def_body.variables().var(at.var_name()) == *x)?;
         args.push(pos);
     }
     Some((*inner, args))
@@ -385,10 +388,11 @@ fn natural_projection(
 /// The [`Projection`] a wrapper's body spells, if it is one.
 pub fn projection_of(data: &Data, w: u32, free: &HashSet<u32>) -> Option<Projection> {
     let def = data.def(w);
-    if def.hidden_return_buffer_attr().is_some() && !returns_field_copy(def.code()) {
+    let def_body = data.body(w);
+    if def.hidden_return_buffer_attr().is_some() && !returns_field_copy(def_body.code()) {
         return None;
     }
-    let Value::Block(bl) = def.code().unspan() else {
+    let Value::Block(bl) = def_body.code().unspan() else {
         return None;
     };
     let body = significant(&bl.operators);
@@ -674,7 +678,7 @@ fn contains_site(v: &Value, key: &Key, data: &Data, r: &Rules) -> bool {
 /// literal, or a field, element or new record of another such local (the greatest fixed
 /// point: a local leaves the set once one assignment gives it anything else).
 fn fresh_locals(ops: &[Value], f: u32, data: &Data) -> HashSet<u16> {
-    let vars = &data.def(f).variables;
+    let vars = &data.body(f).variables;
     let mut sets: Vec<(u16, &Value)> = Vec::new();
     for op in ops {
         op.walk(&mut |n| {
@@ -733,7 +737,7 @@ fn fresh_value(v: &Value, fresh: &HashSet<u16>, data: &Data) -> bool {
 /// Can no store write reach the call's arguments except through a parameter's store: is
 /// every argument a parameter of `f`, or a scalar?
 fn apart(key: &Key, f: u32, data: &Data) -> bool {
-    let vars = &data.def(f).variables;
+    let vars = &data.body(f).variables;
     key.args.iter().all(|&a| {
         vars.is_argument(a)
             || matches!(
@@ -934,7 +938,7 @@ fn rewrite(
     let buf_tp = kbuf.map(|k| inner.attributes()[k].typedef.clone());
     let vector = crate::shared_call::vector_buffer(data, key.inner).is_some();
     let in_buffer = !inner.returned.depend().is_empty();
-    let vars = &mut data.definitions[f as usize].variables;
+    let vars = &mut data.bodies[f as usize].variables;
     let mut args: Vec<Value> = key.args.iter().map(|a| Value::Var(*a)).collect();
     let mut prelude = Vec::new();
     let mut prologue = None;
@@ -1054,12 +1058,13 @@ fn dump(data: &Data) {
     let name = name.to_string_lossy().into_owned();
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         if def.name() != name && def.name() != format!("n_{name}") {
             continue;
         }
-        let mut vars = def.variables.clone();
+        let mut vars = def_body.variables.clone();
         let mut buf: Vec<u8> = Vec::new();
-        let _ = data.show_code(&mut buf, &mut vars, def.code(), 0, true);
+        let _ = data.show_code(&mut buf, &mut vars, def_body.code(), 0, true);
         eprintln!(
             "[pure-reuse] {}:\n{}",
             def.name(),
@@ -1103,8 +1108,8 @@ pub fn rewrite_program(data: &mut Data, db: &mut crate::database::Stores) {
             for f in candidates(data) {
                 // Most bodies call nothing this pass reuses: a scan that allocates nothing
                 // skips them before anything is set up for them.
-                if data.def(f).variables.done
-                    || !data.def(f).code().any_node(&mut |n| {
+                if data.body(f).variables.done
+                    || !data.body(f).code().any_node(&mut |n| {
                         matches!(n, Value::Call(d, _)
                             if wrappers.contains_key(d)
                                 || sharers.contains_key(d)
@@ -1115,8 +1120,7 @@ pub fn rewrite_program(data: &mut Data, db: &mut crate::database::Stores) {
                     continue;
                 }
                 let _in = crate::rewrite_census::InBody::enter("ir", &data.def(f).name.clone());
-                let mut code =
-                    std::mem::replace(&mut data.definitions[f as usize].code, Value::Null);
+                let mut code = std::mem::replace(&mut data.bodies[f as usize].code, Value::Null);
                 if let Value::Block(bl) = &mut code {
                     let mut ops = std::mem::take(&mut bl.operators);
                     let mut done = Vec::new();
@@ -1132,7 +1136,7 @@ pub fn rewrite_program(data: &mut Data, db: &mut crate::database::Stores) {
                     ) {}
                     bl.operators = ops;
                 }
-                data.definitions[f as usize].code = code;
+                data.bodies[f as usize].code = code;
             }
         }
     }

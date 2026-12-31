@@ -1238,8 +1238,9 @@ pub fn own_join_arm(e: el::El, vars: el_vars::Vars, arm: ir::Node, tp: ir::TypeT
     },
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
+      d_body = el::body(e, def_nr);
       // `@FR-G-Own` — a generator step hands over a store of its own, as an owning call does.
-      if d.name != "OpCoroutineNext" && (!binds::loft_named(d.name) || el_ir::is_null(d.code[0] ?? ir::NdNull) || returns_argument_view(d)) {
+      if d.name != "OpCoroutineNext" && (!binds::loft_named(d.name) || el_ir::is_null(d_body.code[0] ?? ir::NdNull) || returns_argument_view(d)) {
         return arm;
       }
       // (A vector call that delivers into this frame's buffer has its home there.)

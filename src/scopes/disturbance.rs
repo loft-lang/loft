@@ -840,11 +840,12 @@ pub(super) fn named_place(arg: &Value, data: &Data) -> Option<(u16, u32)> {
 /// down reaches the caller through [`removed_params_map`], which closes it over the call graph.
 fn removed_ref_params(data: &Data, d_nr: u32) -> HashSet<u16> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let mut out: HashSet<u16> = HashSet::default();
     if def.attributes.is_empty() {
         return out;
     }
-    def.code.walk(&mut |v| {
+    def_body.code.walk(&mut |v| {
         let Value::Call(d, args) = v else { return };
         let arg = match data.def(*d).name() {
             "OpRemoveVector" | "OpKeepVectorRange" | "OpPrependVector" => args.first(),
@@ -886,6 +887,7 @@ pub(super) fn removed_params_map(data: &Data) -> RemovedParams {
     let mut forwards: HashMap<(u32, u16), Vec<(u32, u16)>> = HashMap::default();
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         // @PLN249 B10 — a function placed from its header removes what its header says,
         // already closed over what it hands on.
         if let Some(removed) = super::placed_params(data, d_nr, super::FACT_REMOVES) {
@@ -896,7 +898,7 @@ pub(super) fn removed_params_map(data: &Data) -> RemovedParams {
             }
             continue;
         }
-        if !def.is_loft_defined() {
+        if !def.is_loft_defined(def_body) {
             continue;
         }
         for k in removed_ref_params(data, d_nr) {
@@ -907,7 +909,7 @@ pub(super) fn removed_params_map(data: &Data) -> RemovedParams {
         if def.attributes.is_empty() {
             continue;
         }
-        def.code.walk(&mut |v| {
+        def_body.code.walk(&mut |v| {
             let Value::Call(callee, args) = v else { return };
             if !data.loft_defined(*callee) {
                 return;
@@ -1159,17 +1161,18 @@ fn disturbed_param_places(
     database: Option<&crate::database::Stores>,
 ) -> HashMap<ParamPlace, ParamDisturbance> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let mut out: HashMap<ParamPlace, ParamDisturbance> = HashMap::default();
-    if def.attributes.is_empty() || matches!(def.code, Value::Null) {
+    if def.attributes.is_empty() || matches!(def_body.code, Value::Null) {
         return out;
     }
-    let function = &def.variables;
+    let function = &def_body.variables;
     // A REBUILD of a field the callee was handed (`p.els = [x]`: a clear, then the appends)
     // ends the caller's views into its elements and not its view of the field, which is the
     // depth rule the caller's walk applies to every event read off this map — so the clear is
     // reported as what it does to those elements, a removal of all of them.  Subtracted as an
     // overwrite before, which spared the views into the elements too (loft#2161).
-    let cleared = cleared_collections(&def.code, data, database);
+    let cleared = cleared_collections(&def_body.code, data, database);
     // A hidden attribute is COMPILER-GENERATED, which is the one test that covers the return
     // buffer and every other `__`-named slot alike; a user parameter is never one.  A promoted
     // result buffer keeps its author's name (`result` in `File.files`), so the name alone does
@@ -1188,7 +1191,7 @@ fn disturbed_param_places(
     // written inline would end.  Kept to depth 0 before, which dropped `p[0].remove(0)` — a
     // removal `main` had reported as one of the whole parameter — and the caller's view of
     // the element that shifted in read the wrong record (loft#2161).
-    for (place, at) in grown_containers(&def.code, data, function, database) {
+    for (place, at) in grown_containers(&def_body.code, data, function, database) {
         if visible(place.0) {
             let cause = ViewCause::Grown;
             record_param(
@@ -1208,7 +1211,7 @@ fn disturbed_param_places(
     }
     // A place reached by both reports the RESHAPE — the cause with something to act on at the
     // container ([`record_cause`]); [`ParamDisturbance::merge`] keeps it.
-    for (place, at) in reshaped_containers(&def.code, data, function) {
+    for (place, at) in reshaped_containers(&def_body.code, data, function) {
         if visible(place.0) {
             let cause = ViewCause::Reshaped;
             record_param(
@@ -1233,7 +1236,7 @@ fn disturbed_param_places(
     }
     // A whole record written into a field of a parameter releases what the old value owned,
     // as the same write inline does (`@FR-B-Disturb`'s fifth event).
-    for w in overwritten_records(&def.code, data, database) {
+    for w in overwritten_records(&def_body.code, data, database) {
         if visible(w.place.0) {
             let d = ParamDisturbance::event(ViewCause::Overwritten, w.at, w.size);
             record_param(&mut out, w.place, d);
@@ -1245,7 +1248,8 @@ fn disturbed_param_places(
                 record_param(&mut out, place, d);
             }
         }
-        for (w, value_write) in cleared_tagged_slots(&def.code, data, database, &HashSet::default())
+        for (w, value_write) in
+            cleared_tagged_slots(&def_body.code, data, database, &HashSet::default())
         {
             if !value_write && visible(w.place.0) {
                 let d = ParamDisturbance::event(ViewCause::Overwritten, w.at, w.size);
@@ -1257,7 +1261,9 @@ fn disturbed_param_places(
     // whose payload is a record of its own frees that record, as `t.left = null` frees an
     // out-of-line child: a view of the payload the caller handed in beside the holder ends.
     // An inline payload's bytes stay, and its view reads them (`@FR-L-Null-Which`).
-    for (w, value_write) in cleared_tagged_slots(&def.code, data, database, &HashSet::default()) {
+    for (w, value_write) in
+        cleared_tagged_slots(&def_body.code, data, database, &HashSet::default())
+    {
         if let Some(pos) = w.homed
             && !value_write
             && visible(w.place.0)
@@ -1282,10 +1288,10 @@ fn values_in_place(
     d_nr: u32,
     database: Option<&crate::database::Stores>,
 ) -> Vec<(ParamPlace, ParamDisturbance)> {
-    let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let mut out = Vec::new();
     let Some(db) = database else { return out };
-    for (&root, noted) in &def.variables.place_literals {
+    for (&root, noted) in &def_body.variables.place_literals {
         for p in noted {
             let at = ContainerAt::at(p.depth, None);
             let size = Some(u32::from(db.size(p.row)));
@@ -1293,11 +1299,11 @@ fn values_in_place(
             out.push(((root, p.field), d));
         }
     }
-    def.code.walk(&mut |v| {
+    def_body.code.walk(&mut |v| {
         if let Value::Call(d, args) = v
             && data.def(*d).name() == "OpSetTextReplace"
             && let [holder, off, _] = &args[..]
-            && holds_a_variant(holder, data, &def.variables, db)
+            && holds_a_variant(holder, data, &def_body.variables, db)
             && let Some(((var, field), depth)) = named_place_depth(holder, data)
         {
             let field = super::places::text_field(field, depth, off);
@@ -1393,15 +1399,15 @@ pub(crate) struct CaptureView {
 }
 
 pub(crate) fn capture_view(data: &Data, d_nr: u32) -> Option<CaptureView> {
-    let def = data.def(d_nr);
-    let function = &def.variables;
+    let def_body = data.body(d_nr);
+    let function = &def_body.variables;
     let clos_var = (0..function.count())
         .find(|&v| function.is_argument(v) && function.label(v) == "__closure")?;
     let get_dbref = data.def_nr("OpGetDbRef");
     let mut fn_caps = Function::copy(function);
     let mut slot_of_var: HashMap<u16, u16> = HashMap::default();
     let mut var_of_off: HashMap<i32, u16> = HashMap::default();
-    let mut code = def.code.clone();
+    let mut code = def_body.code.clone();
     let cap_tp = Type::Sorted(0, Vec::new(), crate::data::Deps::none());
     code.map_nodes(&mut |n| {
         if let Value::Call(cd, args) = n
@@ -1526,15 +1532,15 @@ fn through_fn_values(
     forwards: &mut HashMap<(u32, u16), Vec<(u32, ParamPlace, ContainerAt)>>,
     param_targets: &mut super::fn_param_targets::FnParamTargets<'_>,
 ) -> Vec<(ParamPlace, ParamDisturbance)> {
-    let def = data.def(d_nr);
-    let function = &def.variables;
+    let def_body = data.body(d_nr);
+    let function = &def_body.variables;
     let mut opaque = Vec::new();
     if !(0..function.count()).any(|v| matches!(function.tp(v).base(), Type::Function(..))) {
         return opaque;
     }
-    let targets = super::phase::collect_fnref_targets(&def.code, function);
-    let captures = super::phase::collect_fnref_captures(&def.code, function, data);
-    def.code.walk(&mut |v| {
+    let targets = super::phase::collect_fnref_targets(&def_body.code, function);
+    let captures = super::phase::collect_fnref_captures(&def_body.code, function, data);
+    def_body.code.walk(&mut |v| {
         let Value::CallRef(fv, args) = v.unspan() else {
             return;
         };
@@ -1626,6 +1632,7 @@ fn trace_disturbance(
     via: Option<u32>,
 ) {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let field = if off == ANY_FIELD {
         "whole".to_string()
     } else {
@@ -1635,7 +1642,7 @@ fn trace_disturbance(
     let pname = if slot & CAPTURE_SLOT_BIT != 0 {
         format!("capture+{}", (slot & !CAPTURE_SLOT_BIT) * 4)
     } else {
-        def.variables.name(slot & !NULLED_SLOT_BIT).to_string()
+        def_body.variables.name(slot & !NULLED_SLOT_BIT).to_string()
     };
     eprintln!(
         "[disturb] {} {:?} through parameter `{pname}` ({field}, depth {}){via}",
@@ -1675,6 +1682,7 @@ pub(super) fn nulled_params_map(
     let mut param_targets = super::fn_param_targets::FnParamTargets::new(data);
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         // @PLN249 B10 — a function placed from its header disturbs what its header says,
         // already closed over what it hands on; its callers forward it as any callee's.
         if let Some(fact) = super::placed_fact(data, d_nr, super::FACT_DISTURBS) {
@@ -1685,7 +1693,7 @@ pub(super) fn nulled_params_map(
             }
             continue;
         }
-        if !def.is_loft_defined() {
+        if !def.is_loft_defined(def_body) {
             continue;
         }
         // By reference: consuming the map runs `RawIntoIter::drop`, whose test of an
@@ -1704,8 +1712,8 @@ pub(super) fn nulled_params_map(
         if def.attributes.is_empty() {
             continue;
         }
-        let function = &def.variables;
-        def.code.walk(&mut |v| {
+        let function = &def_body.variables;
+        def_body.code.walk(&mut |v| {
             let Value::Call(callee, args) = v else { return };
             if !data.loft_defined(*callee) {
                 return;

@@ -52,7 +52,8 @@ pub fn guarded_indices(data: &Data, d: u32) -> HashSet<usize> {
         return HashSet::new();
     }
     let def = data.def(d);
-    let vars = def.variables();
+    let def_body = data.body(d);
+    let vars = def_body.variables();
     let mut cx = Cx {
         data,
         vars,
@@ -60,7 +61,7 @@ pub fn guarded_indices(data: &Data, d: u32) -> HashSet<usize> {
         own_len: crate::parser::length_locals::own_length_locals(data, d, vars),
         out: HashSet::new(),
     };
-    cx.visit(def.code(), &mut Vec::new());
+    cx.visit(def_body.code(), &mut Vec::new());
     cx.out
 }
 

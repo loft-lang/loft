@@ -1273,7 +1273,7 @@ impl Parser {
     /// each value it returns, at any exit.
     fn key_of_answer(&self, offset: i64, frame: &CalleeFrame) -> Option<(String, String)> {
         let mut found = None;
-        self.data.def(frame.def).code().walk(&mut |n| {
+        self.data.body(frame.def).code().walk(&mut |n| {
             if found.is_none()
                 && let Value::Return(v) = n
             {
@@ -1281,7 +1281,7 @@ impl Parser {
             }
         });
         // The body's last value is an answer too: the scope pass has not made it a `return` yet.
-        found.or_else(|| match self.data.def(frame.def).code().unspan() {
+        found.or_else(|| match self.data.body(frame.def).code().unspan() {
             Value::Block(b) => self.key_of_lookup(b.operators.last()?, offset, Some(frame)),
             tail => self.key_of_lookup(tail, offset, Some(frame)),
         })
@@ -1351,7 +1351,7 @@ impl Parser {
                 }
                 f.followed.borrow_mut().push(*v);
                 let mut found = None;
-                self.data.def(f.def).code().walk(&mut |n| {
+                self.data.body(f.def).code().walk(&mut |n| {
                     if found.is_none()
                         && let Value::Set(w, x) = n
                         && w == v

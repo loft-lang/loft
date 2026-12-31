@@ -189,8 +189,9 @@ pub fn keep_captures_at_loop_returns(b: ir::Bundle, from: integer, settled: vect
     return;
   }
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     i = d#index;
-    if i < from || !(settled[i] ?? false) || d.def_type != 1 || len(d.code) == 0 || !returns_in_a_loop(d.code[0]!, false) {
+    if i < from || !(settled[i] ?? false) || d.def_type != 1 || len(d_body.code) == 0 || !returns_in_a_loop(d_body.code[0]!, false) {
       continue;
     }
     x = Exits {
@@ -208,9 +209,9 @@ pub fn keep_captures_at_loop_returns(b: ir::Bundle, from: integer, settled: vect
       continues: []
     };
     h = Held { backings: [], closure: [] };
-    code = exit_walk(b, d.variables, x, d.code[0]!, h, false);
+    code = exit_walk(b, d_body.variables, x, d_body.code[0]!, h, false);
     if x.changed {
-      b.data.definitions[i].code = [code];
+      b.data.bodies[i].code = [code];
     }
   }
 }

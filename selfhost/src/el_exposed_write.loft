@@ -104,7 +104,7 @@ fn walk(e: el::El, vars: el_vars::Vars, n: ir::Node, w: Walk) {
 fn check(e: el::El, vars: el_vars::Vars, n: ir::Node, w: Walk) {
   if len(w.exposed) == 0 { return; }
   written: vector<boolean> = [for _ in vars.vars { false }];
-  opt_length::written_vars(e.b, el::def(e, e.context), n, written, w.callees);
+  opt_length::written_vars(e.b, el::body(e, e.context), n, written, w.callees);
   for x in w.exposed {
     if written[x.v] ?? false { w.hits += [Hit { v: x.v, exposed_at: x.line, at: w.at, line: w.line }]; }
   }

@@ -441,16 +441,18 @@ impl Walk<'_> {
     /// expression over the caller's terms, or `None`.  One level: a callee calls nothing.
     fn call_leaf(&mut self, d: u32, args: &[Value]) -> Result<Option<Lin>, String> {
         let def = self.data.def(d);
+        let def_body = self.data.body(d);
         let name = def.original_name();
         if self.callee {
             return Err(format!("calls {name} from a called leaf"));
         }
-        if def.def_type != crate::data::DefType::Function || matches!(def.code(), Value::Null) {
+        if def.def_type != crate::data::DefType::Function || matches!(def_body.code(), Value::Null)
+        {
             return Err(format!("calls {name}"));
         }
-        let vars = def.variables();
+        let vars = def_body.variables();
         let mut rebound = HashSet::new();
-        assigned(def.code(), &mut rebound);
+        assigned(def_body.code(), &mut rebound);
         let mut env = HashMap::new();
         let mut alias = HashMap::new();
         for (p, arg) in vars.arguments().into_iter().zip(args) {
@@ -473,9 +475,9 @@ impl Walk<'_> {
             std::mem::replace(&mut self.alias, alias),
         );
         self.callee = true;
-        let r = self.walk(def.code());
+        let r = self.walk(def_body.code());
         // The value the callee answers: its last statement, or what that returns.
-        let value = r.is_ok().then(|| match def.code().unspan() {
+        let value = r.is_ok().then(|| match def_body.code().unspan() {
             Value::Block(b) => b
                 .operators
                 .iter()
@@ -615,10 +617,11 @@ pub fn leaf(data: &Data, d: u32, inputs: &Inputs) -> Option<Leaf> {
         return None;
     }
     let def = data.def(d);
-    let vars = def.variables();
+    let def_body = data.body(d);
+    let vars = def_body.variables();
     // A parameter the body assigns does not hold its argument after that assignment.
     let mut rebound = HashSet::new();
-    assigned(def.code(), &mut rebound);
+    assigned(def_body.code(), &mut rebound);
     let params: HashSet<u16> = vars
         .arguments()
         .into_iter()
@@ -634,7 +637,7 @@ pub fn leaf(data: &Data, d: u32, inputs: &Inputs) -> Option<Leaf> {
         alias: HashMap::new(),
         callee: false,
     };
-    let r = w.walk(def.code());
+    let r = w.walk(def_body.code());
     let name = def.original_name();
     match r {
         Err(why) => {

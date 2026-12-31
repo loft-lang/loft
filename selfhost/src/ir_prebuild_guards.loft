@@ -181,13 +181,14 @@ pub fn rewrite_program(b: ir::Bundle) {
     return;
   }
   for d in b.data.definitions {
-    if d.def_type != 1 || !binds::is_loft_defined(d) || len(d.code) == 0 {
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type != 1 || !binds::is_loft_defined(d, d_body) || len(d_body.code) == 0 {
       continue;
     }
-    f = d.variables;
+    f = d_body.variables;
     once: vector<integer> = [];
     for w in 0..scope_fn::count(f) {
-      if scope_fn::fn_label(f, w).starts_with("___clos_") && !scope_fn::is_argument(f, w) && built_once(ops, d.code[0]!, w) {
+      if scope_fn::fn_label(f, w).starts_with("___clos_") && !scope_fn::is_argument(f, w) && built_once(ops, d_body.code[0]!, w) {
         once += [w];
       }
     }
@@ -195,10 +196,10 @@ pub fn rewrite_program(b: ir::Bundle) {
       continue;
     }
     c = Count { n: 0 };
-    code = d.code[0]!;
+    code = d_body.code[0]!;
     patch_node(ops, code, once, c);
     if c.n > 0 {
-      b.data.definitions[d#index].code = [code];
+      b.data.bodies[d#index].code = [code];
     }
   }
 }

@@ -101,7 +101,7 @@ fn place_op(name: text) -> boolean {
 }
 
 // `param_rooted`: a place rooted at a value parameter the body never rebinds.
-fn param_rooted(b: ir::Bundle, def: ir::Definition, r: ir::Node, rebound: vector<boolean>) -> boolean {
+fn param_rooted(b: ir::Bundle, def: ir::Body, r: ir::Node, rebound: vector<boolean>) -> boolean {
   a = loop_shape::var_of(loop_shape::unspan(r));
   if a >= 0 {
     var = def.variables.variables[a]!;
@@ -116,7 +116,7 @@ fn param_rooted(b: ir::Bundle, def: ir::Definition, r: ir::Node, rebound: vector
 }
 
 // `local_root`: the frame local a place is rooted at, -1 for none.
-fn local_root(b: ir::Bundle, def: ir::Definition, r: ir::Node) -> integer {
+fn local_root(b: ir::Bundle, def: ir::Body, r: ir::Node) -> integer {
   a = loop_shape::var_of(loop_shape::unspan(r));
   if a >= 0 {
     return if def.variables.variables[a]!.argument { -1 } else { a };
@@ -142,7 +142,7 @@ fn text_read_of(b: ir::Bundle, to: ir::Node, hit: &boolean) -> ir::Node {
 fn param_read(b: ir::Bundle, st: St, to: ir::Node) -> boolean {
   hit = false;
   r = text_read_of(b, to, hit);
-  hit && param_rooted(b, b.data.definitions[st.d]!, r, st.rebound)
+  hit && param_rooted(b, b.data.bodies[st.d]!, r, st.rebound)
 }
 
 // The local a discharge temp's text read is rooted at (the C writer's local-root clause).
@@ -152,11 +152,11 @@ fn local_read(b: ir::Bundle, st: St, to: ir::Node) -> integer {
   }
   hit = false;
   r = text_read_of(b, to, hit);
-  if hit { local_root(b, b.data.definitions[st.d]!, r) } else { -1 }
+  if hit { local_root(b, b.data.bodies[st.d]!, r) } else { -1 }
 }
 
 fn text_local(b: ir::Bundle, st: St, v: integer) -> boolean {
-  var = b.data.definitions[st.d]!.variables.variables[v]!;
+  var = b.data.bodies[st.d]!.variables.variables[v]!;
   !var.argument && !(st.already[v] ?? false) && is_text(var.type_def[0]!)
 }
 
@@ -165,7 +165,7 @@ fn plain_text_arg(b: ir::Bundle, st: St, s: integer) -> boolean {
   if s < 0 {
     return false;
   }
-  var = b.data.definitions[st.d]!.variables.variables[s]!;
+  var = b.data.bodies[st.d]!.variables.variables[s]!;
   var.argument && is_text(var.type_def[0]!) && !(st.rebound[s] ?? true)
 }
 
@@ -270,7 +270,8 @@ fn own_call_work(b: ir::Bundle, body: ir::Node, to: ir::Node) -> integer {
     return -1;
   }
   callee = b.data.definitions[d]!;
-  if !binds::has_code(callee) || len(callee.returned) == 0 || !is_text(callee.returned[0]!) {
+  callee_body = b.data.bodies[d]!;
+  if !binds::has_code(callee_body) || len(callee.returned) == 0 || !is_text(callee.returned[0]!) {
     return -1;
   }
   // The callee's hidden `&text` parameters: its work buffers.
@@ -295,12 +296,12 @@ fn own_call_work(b: ir::Bundle, body: ir::Node, to: ir::Node) -> integer {
   if buffers != 1 || wi < 0 {
     return -1;
   }
-  out = binds::var_named(callee.variables, callee.attributes[wi]!.name);
-  if out < 0 || out >= len(callee.variables.variables) {
+  out = binds::var_named(callee_body.variables, callee.attributes[wi]!.name);
+  if out < 0 || out >= len(callee_body.variables.variables) {
     return -1;
   }
   // Every return of the callee answers its work buffer.
-  code = callee.code[0]!;
+  code = callee_body.code[0]!;
   if !only_returns(code, out) {
     return -1;
   }
@@ -365,7 +366,7 @@ fn source_ok(b: ir::Bundle, st: St, body: ir::Node, to: ir::Node) -> boolean {
     NdText { s: _ } => true,
     NdBlock { block: _ } => fmt_own(b, body, to),
     NdVar { n: s } => {
-      var = b.data.definitions[st.d]!.variables.variables[s]!;
+      var = b.data.bodies[st.d]!.variables.variables[s]!;
       ((st.admitted[s] ?? false) && st.local_temp[s]! < 0) || (var.argument && is_text(var.type_def[0]!))
     },
     _ => {
@@ -439,12 +440,13 @@ fn return_buffer_attr(def: ir::Definition) -> integer {
 // `retbuf_var`: the variable that is function `d`'s hidden return buffer, -1 for none.
 pub fn retbuf_var(b: ir::Bundle, d: integer) -> integer {
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   at = return_buffer_attr(def);
   if at < 0 {
     return -1;
   }
-  v = binds::var_named(def.variables, def.attributes[at]!.name);
-  if v < 0 || v >= len(def.variables.variables) { -1 } else { v }
+  v = binds::var_named(def_body.variables, def.attributes[at]!.name);
+  if v < 0 || v >= len(def_body.variables.variables) { -1 } else { v }
 }
 
 // `minted_expr`: a value in a store the frame minted.
@@ -475,7 +477,7 @@ fn minted_expr(b: ir::Bundle, e: ir::Node, minted: vector<boolean>) -> boolean {
 // this frame minted — never handed out by slot, never bound from a value that is not minted.
 // A fresh store is distinct from every live one (`@FR-H-Alloc`), so none is a parameter's.
 fn frame_minted_locals(b: ir::Bundle, d: integer, body: ir::Node, seed: integer) -> vector<boolean> {
-  vars = b.data.definitions[d]!.variables.variables;
+  vars = b.data.bodies[d]!.variables.variables;
   count = len(vars);
   minted: vector<boolean> = [for v in 0..count { (!vars[v]!.argument || v == seed) && names_a_store(vars[v]!.type_def[0]!) }];
   opt_non_sentinel::walk(body, fn(n: ir::Node) {
@@ -527,6 +529,7 @@ fn frame_minted_locals(b: ir::Bundle, d: integer, body: ir::Node, seed: integer)
 // (`@FR-Fact-Kind`): a recursion cycle answers yes, the greatest fixpoint; nothing is kept.
 fn callee_writes_only_its_buffer(b: ir::Bundle, w: opt_writes::Writes, d: integer, args: vector<ir::Node>, minted: vector<boolean>) -> boolean {
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   at = return_buffer_attr(def);
   if at < 0 || at >= len(args) {
     return false;
@@ -543,8 +546,8 @@ fn callee_writes_only_its_buffer(b: ir::Bundle, w: opt_writes::Writes, d: intege
     return true;
   }
   w.buffer_guard[d] = true;
-  inner = frame_minted_locals(b, d, def.code[0]!, rb);
-  clean = !foreign_store_writer(b, w, def.code[0]!, inner, d);
+  inner = frame_minted_locals(b, d, def_body.code[0]!, rb);
+  clean = !foreign_store_writer(b, w, def_body.code[0]!, inner, d);
   w.buffer_guard[d] = false;
   clean
 }
@@ -564,7 +567,7 @@ fn foreign_call(b: ir::Bundle, w: opt_writes::Writes, callee: integer, args: vec
   text_ref = false;
   if vd >= 0 && name == "OpCreateStack" {
     t = opt_writes::first_var(args);
-    text_ref = t >= 0 && (match opt_names_peel(b.data.definitions[vd]!.variables.variables[t]!.type_def[0]!) { TyText { dep: _ } => true, _ => false });
+    text_ref = t >= 0 && (match opt_names_peel(b.data.bodies[vd]!.variables.variables[t]!.type_def[0]!) { TyText { dep: _ } => true, _ => false });
   }
   if opt_writes::native_op_is_store_free(def) || opt_writes::in_place_set(name) || text_ref || (vd >= 0 && name == "OpPutRef") {
     return false;
@@ -770,7 +773,7 @@ fn collect_plain_blocks(node: ir::Node, out: vector<ir::Node>) {
 
 // The roots of the tested clause (`param_roots_of`): the parameters every non-literal bind of
 // `v` reads a text field of; empty where a bind is rooted in none.
-fn param_roots_of(b: ir::Bundle, def: ir::Definition, body: ir::Node, v: integer) -> vector<integer> {
+fn param_roots_of(b: ir::Bundle, def: ir::Body, body: ir::Node, v: integer) -> vector<integer> {
   roots: vector<integer> = [];
   ok = [true];
   opt_non_sentinel::walk(body, fn(n: ir::Node) {
@@ -811,7 +814,7 @@ fn param_roots_of(b: ir::Bundle, def: ir::Definition, body: ir::Node, v: integer
 }
 
 // The parameter a chain of calls' first operands is rooted at, -1 for none.
-fn root_param(b: ir::Bundle, def: ir::Definition, r: ir::Node) -> integer {
+fn root_param(b: ir::Bundle, def: ir::Body, r: ir::Node) -> integer {
   p = loop_shape::var_of(loop_shape::unspan(r));
   if p >= 0 {
     return if def.variables.variables[p]!.argument { p } else { -1 };
@@ -837,7 +840,7 @@ fn admit(st: St, tested: vector<Tested>) {
 // `already` admitted.  `local_roots` is the C writer's local-root clause.
 #long "inherited"
 pub fn borrowed_store_texts(b: ir::Bundle, d: integer, already: vector<boolean>, local_roots: boolean) -> Borrows {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   vars = def.variables.variables;
   count = len(vars);
   out = Borrows { borrows: [for _ in 0..count { false }], tested: [], work: [for _ in 0..count { false }], slices: [for _ in 0..count { false }] };
@@ -1213,7 +1216,7 @@ fn single_dep_param_root(vars: vector<ir::Variable>, v: integer) -> integer {
 // `@FR-R-Alias`'s versioned copy tests.
 pub fn versioned_text_walks(b: ir::Bundle, d: integer, sliced: vector<boolean>, tables: vector<opt_split_table::SplitTable>) -> vector<VersionedWalk> {
   out: vector<VersionedWalk> = [];
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   if len(def.code) == 0 {
     return out;
   }

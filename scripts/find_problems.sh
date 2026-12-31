@@ -142,9 +142,16 @@ OUT_DEFAULT=/tmp/loft_problems.$REPO_TAG.txt
 OUT_STABLE=/tmp/loft_problems.txt
 PID_FILE=/tmp/loft_test.$REPO_TAG.pid
 # The hard cap: no single run passes 20 minutes (scripts/hard_cap.sh; CI_BUDGET.md).  Counted
-# from this invocation, so the native-fixture rebuild is inside it.
+# from this invocation or its turn for cargo, so the native-fixture rebuild is inside it.
 HARD_CAP_SECS=1200
 INVOKED_AT=$(date +%s)
+# This run's place in the machine's waiting line, held until its last test has ended.  The cap counts
+# from the turn: a wait behind a check is not this run's time.
+take_turn() {
+  LOFT_CARGO_TURN=$("$REPO_ROOT/scripts/cargo_turn.py" take --for $$ --what find_problems.sh)
+  export LOFT_CARGO_TURN
+  INVOKED_AT=$(date +%s)
+}
 # Milliseconds since the epoch.  `date +%s%N` is GNU-only: BSD date (macOS) prints a literal
 # `N`, and every timing line this script wrote there was garbage.
 now_ms() { perl -MTime::HiRes=time -e 'printf "%d", time * 1000'; }
@@ -827,6 +834,7 @@ if [[ "${1:-}" == "--bg" ]]; then
   # Remove stale bytecode caches so tests always compile fresh.
   find tests/ -name '*.loftc' -delete 2>/dev/null || true
   find /tmp -maxdepth 1 -name '*.loftc' -delete 2>/dev/null || true
+  take_turn
   # Build what the run needs before forking; see rebuild_native_cdylibs
   # for the rationale.  Runs in the foreground so the caller sees build
   # errors immediately, not 90 s later inside the test log.
@@ -857,14 +865,16 @@ if [[ "${1:-}" == "--bg" ]]; then
     prune_native_cache "$LOG" >> "$LOG" 2>&1
     rm -f "$PID_FILE"
   ) > /dev/null 2>&1 &
+  run_pid=$!
+  scripts/cargo_turn.py pass --to "$run_pid"
   # The hard cap: the run ends at HARD_CAP_SECS from this invocation's start (hard_cap.sh).
-  scripts/hard_cap.sh "$!" "$(( HARD_CAP_SECS - ($(date +%s) - INVOKED_AT) ))" "$LOG" \
+  scripts/hard_cap.sh "$run_pid" "$(( HARD_CAP_SECS - ($(date +%s) - INVOKED_AT) ))" "$LOG" \
     --stop-run > /dev/null 2>&1 &
   # ^ stdio detached: the subshell writes only to files, but an inherited
   #   stdout keeps a caller's pipe (`--bg | tail`) open until the whole
   #   suite ends — silently serialising the "background" run.
-  echo "$!" > "$PID_FILE"
-  echo "background run started (pid $!), log: $LOG, summary on finish: $OUT"
+  echo "$run_pid" > "$PID_FILE"
+  echo "background run started (pid $run_pid), log: $LOG, summary on finish: $OUT"
   echo "use --peek to inspect in flight, --wait to block until done"
   exit 0
 fi
@@ -873,6 +883,7 @@ fi
 LOG="${1:-$LOG_DEFAULT}"
 OUT="${2:-$OUT_DEFAULT}"
 : > "$LOG"
+take_turn
 # The cap ends the running step AND this shell (`--stop-run`): this shell runs more steps after
 # the one it stops, and a step started after the cap fired would run with no cap at all.  The
 # trap reports what finished and exits.

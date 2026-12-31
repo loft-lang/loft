@@ -407,7 +407,7 @@ pub fn note_amp_bind_pass1(e: el::El, vars: el_vars::Vars, link_v: integer, oper
   }
 }
 
-fn find_def_var(def: ir::Definition, name: text) -> integer {
+fn find_def_var(def: ir::Body, name: text) -> integer {
   for vr in def.variables.variables {
     if vr.name == name {
       return vr#index;
@@ -422,8 +422,9 @@ fn late_local_type(e: el::El, ctx: integer, name: text) -> ir::TypeT {
     return ir::TyUnknown { n: 0 };
   }
   def = el::def(e, ctx);
-  v = find_def_var(def, name);
-  own_tp = if v >= 0 { def.variables.variables[v]!.type_def[0] ?? ir::TyUnknown { n: 0 } } else { ir::TyUnknown { n: 0 } };
+  def_body = el::body(e, ctx);
+  v = find_def_var(def_body, name);
+  own_tp = if v >= 0 { def_body.variables.variables[v]!.type_def[0] ?? ir::TyUnknown { n: 0 } } else { ir::TyUnknown { n: 0 } };
   own_unknown = match el_types::base(own_tp) { TyUnknown { n } => n == 0, _ => false };
   if !own_unknown {
     return own_tp;
@@ -475,15 +476,16 @@ fn settle_late_links(e: el::El) {
       continue;
     }
     def = el::def(e, lb.ctx);
-    lv = find_def_var(def, lb.link);
-    sv = find_def_var(def, lb.target);
+    def_body = el::body(e, lb.ctx);
+    lv = find_def_var(def_body, lb.link);
+    sv = find_def_var(def_body, lb.target);
     if lv < 0 || sv < 0 {
       continue;
     }
-    cur_base = el_types::base(def.variables.variables[lv]!.type_def[0] ?? ir::TyUnknown { n: 0 });
+    cur_base = el_types::base(def_body.variables.variables[lv]!.type_def[0] ?? ir::TyUnknown { n: 0 });
     is_unk_or_null = (cur_base is TyNull) || match cur_base { TyUnknown { n } => n == 0, _ => false };
     if is_unk_or_null {
-      e.b.data.definitions[lb.ctx].variables.variables[lv].type_def = [ir::TyRefVar { inner: el_types::with_deps(tp, [sv]) }];
+      e.b.data.bodies[lb.ctx].variables.variables[lv].type_def = [ir::TyRefVar { inner: el_types::with_deps(tp, [sv]) }];
     }
   }
   e.late_link_binds = [];
@@ -669,7 +671,7 @@ pub fn mint_head_cells(e: el::El) {
     if hm.ctx < 0 || hm.ctx >= len(e.b.data.definitions) {
       continue;
     }
-    fdef = el::def(e, hm.ctx);
+    fdef = el::body(e, hm.ctx);
     v = find_def_var(fdef, hm.name);
     if v < 0 || fdef.variables.variables[v]!.argument {
       continue;
@@ -1246,11 +1248,11 @@ pub fn close_cursor_breaks(e: el::El) {
       na.hidden = true;
       na.name_made = true;
       e.b.data.definitions[ed.caller].attributes += [na];
-      fvars = el_vars::load(el::def(e, ed.caller).variables);
+      fvars = el_vars::load(el::body(e, ed.caller).variables);
       fv = el_vars::add_variable(fvars, flag_name, flag_tp, el_vars::Made);
       el_vars::become_argument(fvars, fv);
       el_vars::in_use(fvars, fv, true);
-      e.b.data.definitions[ed.caller].variables = el_vars::stored(fvars);
+      e.b.data.bodies[ed.caller].variables = el_vars::stored(fvars);
       grown = true;
     }
     if !grown {

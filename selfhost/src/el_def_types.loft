@@ -99,7 +99,7 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
         e.forward_constants += [d];
       }
       el::set_returned(e, d, declared!);
-      e.b.data.definitions[d].code = [x.code];
+      e.b.data.bodies[d].code = [x.code];
       return;
     }
     el::set_returned(e, d, x.tp);
@@ -125,7 +125,7 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
       el_schema::make_vector_def(e, cst, cnm, el::pos_at(e, csemi), true);
     }
     el::set_returned(e, d, if e.first_pass { x.tp } else { el_types::without_deps(x.tp) });
-    e.b.data.definitions[d].code = [x.code];
+    e.b.data.bodies[d].code = [x.code];
     if e.first_pass {
       return;
     }
@@ -140,7 +140,7 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
       el_diag::report_struct_constant_refusal(e, at, name, "is not built from its fields", el_dispatch::source_type_name(e, cst));
       return;
     }
-    e.b.data.definitions[d].code = [built!];
+    e.b.data.bodies[d].code = [built!];
     // (Rust's `const_vector_blocker`: a field the constant store cannot write — a value known
     // only at run time, a nullable field — is refused, never pre-built empty.)
     if consts::literal(e.b, d) == null {
@@ -156,7 +156,7 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
   ctp = if declared != null { declared! } else { x.tp };
   if el_types::base(ctp) is TyVector && el_types::base(x.tp) is TyVector {
     el::set_returned(e, d, ctp);
-    e.b.data.definitions[d].code = [x.code];
+    e.b.data.bodies[d].code = [x.code];
     velem = match el_types::base(ctp) { TyVector { inner: vei } => vei, _ => ir::TyVoid };
     unsup_v = if !e.first_pass { const_elem_unsupported(e, velem) } else { "" };
     // (Rust's `const_vector_blocker`: an element the constant store cannot build is refused,
@@ -228,8 +228,8 @@ pub fn parse_constant(e: el::El, at: integer, name: text, tp: integer?, value: i
     return;
   }
   el::set_returned(e, d, el_types::without_deps(x.tp));
-  e.b.data.definitions[d].variables = el_vars::stored(vars);
-  e.b.data.definitions[d].code = [x.code];
+  e.b.data.bodies[d].variables = el_vars::stored(vars);
+  e.b.data.bodies[d].code = [x.code];
   if !e.first_pass {
     advise_const_reevaluated(e, at, name, x.code);
   }
@@ -1120,7 +1120,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
     return;
   }
   e.context = tmpl_nr;
-  el_vars::take_over(vars, el::def(e, tmpl_nr).variables);
+  el_vars::take_over(vars, el::body(e, tmpl_nr).variables);
   if !e.first_pass {
     for up in e.unresolved_pass1 {
       if up / 65536 == tmpl_nr {
@@ -1202,7 +1202,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
     }
     e.loops_p1 += [tmpl_nr * 65536 + vars.loops_started];
   }
-  e.b.data.definitions[tmpl_nr].code = [code];
+  e.b.data.bodies[tmpl_nr].code = [code];
   el_retpromo::report(e, vars, code, body, el_retpromo::body_end(e, body), inferred: false);
   if e.first_pass {
     el_definitions::add_capture_owner_slots(e, vars, tmpl_nr);
@@ -1225,7 +1225,7 @@ fn parse_iface_default_body(e: el::El, iface_nr: integer, iface_name: text, meth
     }
   }
   el_walk_replace::store(e, vars, tmpl_nr);
-  e.b.data.definitions[tmpl_nr].variables = el_vars::stored(vars);
+  e.b.data.bodies[tmpl_nr].variables = el_vars::stored(vars);
   el::body_end(e, tmpl_nr);
   el_rows::walked(e);
   el_rows::close(e, reading);
@@ -1283,10 +1283,10 @@ pub fn link_literal(e: el::El, code: ir::Node, tw: integer) {
   if lit == null {
     return;
   }
-  was = e.b.data.definitions[tw]!.code;
-  e.b.data.definitions[tw].code = [lit!];
+  was = e.b.data.bodies[tw]!.code;
+  e.b.data.bodies[tw].code = [lit!];
   if consts::literal(e.b, tw) == null {
-    e.b.data.definitions[tw].code = was;
+    e.b.data.bodies[tw].code = was;
     return;
   }
   e.b.data.definitions[e.context].const_linked = true;

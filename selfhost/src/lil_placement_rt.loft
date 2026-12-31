@@ -379,7 +379,7 @@ fn is_synth_buffer(nm: text) -> boolean {
 }
 
 // `use_analysis::heap_return_delivery`: 0 NotHeap, 1 Owned, 2 RetBuf, 3 View.
-pub fn delivery_code(d: ir::Definition) -> integer {
+pub fn delivery_code(d: ir::Definition, d_body: ir::Body) -> integer {
   ret_t = peel_opt(d.returned[0] ?? ir::TyVoid);
   is_heap = match ret_t {
     TyText { dep: _ } => true,
@@ -400,7 +400,7 @@ pub fn delivery_code(d: ir::Definition) -> integer {
   if len(deps) == 0 {
     return 1;
   }
-  vars = d.variables.variables;
+  vars = d_body.variables.variables;
   for dep in deps {
     if dep >= 0 && dep != MAX_DEP && dep < len(vars) {
       v = vars[dep]!;
@@ -435,6 +435,7 @@ fn empty_spec() -> CallSpec {
 
 pub fn classify_def(b: ir::Bundle, d_nr: integer, require_pub: boolean) -> CallSpec {
   d = b.data.definitions[d_nr]!;
+  d_body = b.data.bodies[d_nr]!;
   if d.def_type != DT_FUNCTION || (require_pub && !d.pub_visible) || d.native != "" || d.c_sig != "" {
     return empty_spec();
   }
@@ -476,7 +477,7 @@ pub fn classify_def(b: ir::Bundle, d_nr: integer, require_pub: boolean) -> CallS
   parts: vector<text> = [];
   has_work_buf = false;
   has_ret_buf = false;
-  vars = d.variables.variables;
+  vars = d_body.variables.variables;
   for a in d.attributes {
     ai = a#index;
     aty = a.typedef[0] ?? ir::TyVoid;
@@ -521,7 +522,7 @@ pub fn classify_def(b: ir::Bundle, d_nr: integer, require_pub: boolean) -> CallS
     }
   }
 
-  deliv = delivery_code(d);
+  deliv = delivery_code(d, d_body);
   if require_pub {
     if rkind == RET_TEXT && !has_work_buf {
       return empty_spec();

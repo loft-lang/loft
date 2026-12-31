@@ -3241,6 +3241,7 @@ fn open_view(w: VW, x: integer) -> boolean {
 // question both the call-site refusal and `dead_handed_views` ask.
 pub fn callee_param_dead_on(cache: VWCache, b: ir::Bundle, callee: integer, k: integer, j: integer, fld: integer) -> boolean {
   cdef = &b.data.definitions[callee]!;
+  cdef_body = &b.data.bodies[callee]!;
   if k < opt_vr_fnvalue::CAPTURE && k < len(cdef.attributes) && j < len(cdef.attributes) && !place_holds_memo(cache, b, cdef.attributes[k]!.typedef[0] ?? ir::TyVoid, fld, cdef.attributes[j]!.typedef[0] ?? ir::TyVoid) {
     return true;
   }
@@ -3249,7 +3250,7 @@ pub fn callee_param_dead_on(cache: VWCache, b: ir::Bundle, callee: integer, k: i
   if fact != null {
     return fact!.split(' ').contains("{k},{fld}:{j}");
   }
-  if len(cdef.code) == 0 || scope_fn::is_null(cdef.code[0]!) {
+  if len(cdef_body.code) == 0 || scope_fn::is_null(cdef_body.code[0]!) {
     return false;
   }
   mkey = "{callee}:{k}:{j}:{fld}";
@@ -3258,7 +3259,7 @@ pub fn callee_param_dead_on(cache: VWCache, b: ir::Bundle, callee: integer, k: i
     return hit!.dead;
   }
   res = if k < opt_vr_fnvalue::CAPTURE {
-    param_dead_with(cache, b, callee, cdef.code[0]!, cdef.variables, j, k, fld)
+    param_dead_with(cache, b, callee, cdef_body.code[0]!, cdef_body.variables, j, k, fld)
   } else {
     cv = opt_vr_fnvalue::capture_view(b, callee);
     if cv == null {
@@ -3587,7 +3588,8 @@ fn reassigned_ref_mask(cache: VWCache, b: ir::Bundle, def_nr: integer) -> intege
     return got;
   }
   d = &b.data.definitions[def_nr]!;
-  if !binds::is_loft_defined(d) || len(d.code) == 0 {
+  d_body = &b.data.bodies[def_nr]!;
+  if !binds::is_loft_defined(d, d_body) || len(d_body.code) == 0 {
     cache.rr_done[def_nr] = true;
     cache.rr_mask[def_nr] = 0;
     return 0;
@@ -3604,7 +3606,7 @@ fn reassigned_ref_mask(cache: VWCache, b: ir::Bundle, def_nr: integer) -> intege
     return 0;
   }
   mask = 0;
-  ref_sets_mask(b, d, d.code[0]!, cand, mask);
+  ref_sets_mask(b, d_body, d_body.code[0]!, cand, mask);
   cache.rr_done[def_nr] = true;
   cache.rr_mask[def_nr] = mask;
   mask
@@ -3617,7 +3619,7 @@ pub fn reassigns_ref_fact(cache: VWCache, b: ir::Bundle, d: integer) -> text {
   ps.join(" ")
 }
 
-fn ref_sets_mask(b: ir::Bundle, d: &ir::Definition, n: ir::Node, cand: integer, mask: &integer) {
+fn ref_sets_mask(b: ir::Bundle, d: &ir::Body, n: ir::Node, cand: integer, mask: &integer) {
   if mask == cand {
     return;
   }
@@ -4865,11 +4867,12 @@ pub fn rewrite_capture_keeps(b: ir::Bundle, std_end: integer) {
   todo: vector<integer> = [];
   for d_nr in std_end..len(b.data.definitions) {
     def = &b.data.definitions[d_nr]!;
-    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::is_null(def.code[0]!)) {
+    def_body = &b.data.bodies[d_nr]!;
+    if def.def_type != 1 || len(def_body.code) == 0 || (scope_fn::is_null(def_body.code[0]!)) {
       continue;
     }
-    for x in def.variables.variables {
-      if scope_capture_keep::ends_with_its_place(def.variables, x#index) {
+    for x in def_body.variables.variables {
+      if scope_capture_keep::ends_with_its_place(def_body.variables, x#index) {
         todo += [d_nr];
         break;
       }
@@ -4880,8 +4883,8 @@ pub fn rewrite_capture_keeps(b: ir::Bundle, std_end: integer) {
   }
   cache = new_walker(b, opt_vr_disturb::callee_places(b, std_end, nulls: true));
   for d_nr in todo {
-    code = b.data.definitions[d_nr]!.code[0]!;
-    f = b.data.definitions[d_nr]!.variables;
+    code = b.data.bodies[d_nr]!.code[0]!;
+    f = b.data.bodies[d_nr]!.variables;
     idt = scope_capture_keep::number(code);
     walker = blank_vw(f);
     reset_walk(walker, cache, b, d_nr, code, f, true, true);
@@ -4890,12 +4893,12 @@ pub fn rewrite_capture_keeps(b: ir::Bundle, std_end: integer) {
     walk_root_id(walker, cache, b, code, idt);
     plan = scope_capture_keep::write_through_places(b, d_nr, idt, walker.keeps);
     if len(walker.keeps.past) > 0 {
-      placed = b.data.definitions[d_nr]!.code[0]!;
-      b.data.definitions[d_nr].code = [scope_capture_keep::drop_write_backs(placed, idt, walker.keeps.past)];
+      placed = b.data.bodies[d_nr]!.code[0]!;
+      b.data.bodies[d_nr].code = [scope_capture_keep::drop_write_backs(placed, idt, walker.keeps.past)];
     }
     if len(walker.keeps.grouped) > 0 {
-      appended = b.data.definitions[d_nr]!.code[0]!;
-      b.data.definitions[d_nr].code = [scope_capture_keep::respell_appends(b, f, appended, idt, walker.keeps.grouped)];
+      appended = b.data.bodies[d_nr]!.code[0]!;
+      b.data.bodies[d_nr].code = [scope_capture_keep::respell_appends(b, f, appended, idt, walker.keeps.grouped)];
     }
     if len(walker.keeps.confirmed) > 0 || len(plan.stmts) > 0 {
       scope_capture_keep::write_keeps(b, d_nr, idt, walker.keeps.confirmed, plan);
@@ -4914,12 +4917,13 @@ pub fn rewrite_link_reaims(b: ir::Bundle, std_end: integer) {
   cache = new_walker(b, dmap);
   for d_nr in std_end..nd_all {
     def = &b.data.definitions[d_nr]!;
-    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::is_null(def.code[0]!)) {
+    def_body = &b.data.bodies[d_nr]!;
+    if def.def_type != 1 || len(def_body.code) == 0 || (scope_fn::is_null(def_body.code[0]!)) {
       continue;
     }
     has_amp = false;
-    for vr in def.variables.variables {
-      if scope_link_reaim::followable_link(def.variables, vr#index) {
+    for vr in def_body.variables.variables {
+      if scope_link_reaim::followable_link(def_body.variables, vr#index) {
         has_amp = true;
         break;
       }
@@ -4927,11 +4931,11 @@ pub fn rewrite_link_reaims(b: ir::Bundle, std_end: integer) {
     if !has_amp {
       continue;
     }
-    code = def.code[0]!;
+    code = def_body.code[0]!;
     idt = scope_link_reaim::number_root(code);
-    walker = blank_vw(def.variables);
-    reset_walk(walker, cache, b, d_nr, code, def.variables, false, false);
-    if has_fn_var_in(def.variables) {
+    walker = blank_vw(def_body.variables);
+    reset_walk(walker, cache, b, d_nr, code, def_body.variables, false, false);
+    if has_fn_var_in(def_body.variables) {
       walker.defs = own::function_defs(b, d_nr, ops);
       walker.fn_defs_on = true;
     }

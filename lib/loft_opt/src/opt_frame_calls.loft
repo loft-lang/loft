@@ -17,7 +17,7 @@ fn is_store_entry(name: text) -> boolean {
 }
 
 // Does `d` have a loft body — any code: a rewrite roots some bodies in a sequence, not a block.
-fn has_code(d: ir::Definition) -> boolean {
+fn has_code(d: ir::Body) -> boolean {
   if len(d.code) == 0 {
     return false;
   }
@@ -36,10 +36,11 @@ pub fn calls_a_frame(b: ir::Bundle, code: ir::Node) -> boolean {
     match n {
       NdCall { def_nr, args: _ } => {
         callee = b.data.definitions[def_nr]!;
+        callee_body = b.data.bodies[def_nr]!;
         name = callee.name;
         if !is_store_entry(name) {
           kind = binds::split_key_kind(name);
-          if name.starts_with("n_") || kind == binds::KEY_FREE_OVERLOAD || ((name.starts_with("t_") || kind == binds::KEY_INSTANCE) && has_code(callee)) {
+          if name.starts_with("n_") || kind == binds::KEY_FREE_OVERLOAD || ((name.starts_with("t_") || kind == binds::KEY_INSTANCE) && has_code(callee_body)) {
             hit[0] = true;
           }
         }
@@ -59,7 +60,7 @@ pub fn calls_a_frame(b: ir::Bundle, code: ir::Node) -> boolean {
 // has no calls of its own.
 fn direct_callees(b: ir::Bundle, st: per_file::PlacedState, d: integer) -> vector<integer> {
   out: vector<integer> = [];
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   if len(def.code) == 0 {
     return per_file::callees_elsewhere(st, d);
   }

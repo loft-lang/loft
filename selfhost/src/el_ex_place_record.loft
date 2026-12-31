@@ -69,7 +69,8 @@ pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, p
   match el_ir::unspan(x.code) {
     NdCall { def_nr } => {
       d = el::def(e, def_nr);
-      if starts_with(d.name, "n_") && !el_ir::is_null(d.code[0] ?? ir::NdNull) && !returns_argument_view(d) {
+      d_body = el::body(e, def_nr);
+      if starts_with(d.name, "n_") && !el_ir::is_null(d_body.code[0] ?? ir::NdNull) && !returns_argument_view(d) {
         bit = 32768;
       }
     },

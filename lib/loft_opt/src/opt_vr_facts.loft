@@ -66,8 +66,9 @@ pub fn facts(b: ir::Bundle, ops: own::Ops, vr: opt_vr_layout::ValueRecords, d: i
   out.locals = opt_vr_locals::value_locals_in(b, ops, d, vr, vr.fns, vr.sp);
   out.dead = dead_buffers(b, vr, d, out.locals);
   def = b.data.definitions[d]!;
-  if len(def.code) > 0 {
-    fbody = def.code[0]!;
+  def_body = b.data.bodies[d]!;
+  if len(def_body.code) > 0 {
+    fbody = def_body.code[0]!;
     for fb in forward_sites(b, vr, d, out.locals, fbody, opt_vr_shape::sizes(fbody)) {
       if fb >= 0 && !out.fwd_bufs.contains(fb) {
         out.fwd_bufs += [fb];
@@ -77,7 +78,7 @@ pub fn facts(b: ir::Bundle, ops: own::Ops, vr: opt_vr_layout::ValueRecords, d: i
   if out.key >= 0 {
     a = opt_vr_shape::ret_buffer_attr(def);
     if a >= 0 {
-      out.phantom = var_named(def.variables, def.attributes[a]!.name);
+      out.phantom = var_named(def_body.variables, def.attributes[a]!.name);
     }
   }
   out
@@ -202,7 +203,7 @@ fn fw_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, d: integer, locals: v
 // among them the pool's release of a reused buffer never minted (loft#1549), and the null test
 // in front of a lazy buffer's mint, which goes with the mint (`@FR-O-LazyBuffer`).
 pub fn dead_buffers(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, d: integer, locals: vector<integer>) -> vector<boolean> {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   nv = len(def.variables.variables);
   out: vector<boolean> = [for _ in 0..nv { false }];
   any_fn = false;
@@ -256,7 +257,7 @@ fn drop1(w: integer, dropped: vector<integer>, seen: vector<boolean>) {
   }
 }
 
-fn db_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, def: ir::Definition, locals: vector<integer>, forwards: vector<integer>, n: ir::Node, num: integer, sz: vector<integer>, minted: vector<boolean>, mentions: vector<integer>, dropped: vector<integer>, seen: vector<boolean>, assigned: vector<boolean>) {
+fn db_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, def: ir::Body, locals: vector<integer>, forwards: vector<integer>, n: ir::Node, num: integer, sz: vector<integer>, minted: vector<boolean>, mentions: vector<integer>, dropped: vector<integer>, seen: vector<boolean>, assigned: vector<boolean>) {
   match n { NdSpan { inner } => { db_walk(b, vr, def, locals, forwards, inner, num, sz, minted, mentions, dropped, seen, assigned); return; }, _ => {} }
   match n {
     NdVar { n: w } => mentions[w] += 1,
@@ -475,7 +476,7 @@ fn wl_walk(b: ir::Bundle, c: opt_vr_shape::Ctx, n: ir::Node, num: integer, sz: v
 // The marked code of `d` under facts `f`: every node-keyed fact of the Rust writer a marker span
 // around its node.
 pub fn marked_code(b: ir::Bundle, ops: own::Ops, vr: opt_vr_layout::ValueRecords, d: integer, f: VrFn) -> ir::Node {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   body = def.code[0]!;
   sz = opt_vr_shape::sizes(body);
   m = Marks { nodes: [], codes: [] };

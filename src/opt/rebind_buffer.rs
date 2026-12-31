@@ -222,8 +222,9 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let mut total = 0usize;
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
             || def.is_operator()
             || !def.rust().is_empty()
             || !def.native().is_empty()
@@ -236,15 +237,15 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         let at_sets = {
             let _own = crate::use_analysis::ownership_memo_scope(data);
             let _defs = crate::use_analysis::defs_memo_scope(data, d);
-            chosen(def.code(), data, d, def.variables())
+            chosen(def_body.code(), data, d, def_body.variables())
         };
         if at_sets.is_empty() {
             continue;
         }
-        let mut code = def.code().clone();
-        let n = patch(&mut code, data, &at_sets, def.variables(), &mut 0);
+        let mut code = def_body.code().clone();
+        let n = patch(&mut code, data, &at_sets, def_body.variables(), &mut 0);
         if n > 0 {
-            data.definitions[d as usize].code = code;
+            data.bodies[d as usize].code = code;
         }
         total += n;
     }

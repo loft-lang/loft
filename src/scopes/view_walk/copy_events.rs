@@ -770,16 +770,17 @@ impl ViewWalk<'_> {
     /// hook that may run a function value (loft#3627)?  A new value releases the one before it,
     /// and the end of the block the last.  That end is no event of its own: it follows the bind,
     /// and a place bound between the two ends with the block too.
+    ///
+    /// Asked for every statement, so it reads the answer at hand and never the program: a look
+    /// through all definitions here costs the square of the program's size.
     fn releases_unseen(&self, stmt: &Value) -> bool {
-        (!self.closure_written.is_empty() || !self.names().foreign.is_empty())
-            && self.data.any_drop_hook()
-            && stmt.any_node(&mut |n| {
-                matches!(n, Value::Set(v, _)
-                if crate::use_analysis::release_runs_unseen_code(
-                    self.data,
-                    self.function.tp(*v),
-                ))
-            })
+        stmt.any_node(&mut |n| {
+            matches!(n, Value::Set(v, _)
+            if crate::use_analysis::release_runs_unseen_code(
+                self.data,
+                self.function.tp(*v),
+            ))
+        }) && (!self.closure_written.is_empty() || !self.names().foreign.is_empty())
     }
 
     /// `@FR-G-Arg-Share` — a generator's arguments are its consumer's too, which may write them

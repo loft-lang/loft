@@ -35,7 +35,7 @@ fn some_strip(n: ir::Node) -> StripRes {
   StripRes { matched: true, node: n }
 }
 
-fn has_body(d: ir::Definition) -> boolean {
+fn has_body(d: ir::Body) -> boolean {
   len(d.code) > 0 && !(d.code[0]! is NdNull)
 }
 
@@ -133,7 +133,7 @@ fn mark_used_work(vars: ir::Function, v: ir::Node, used: &vector<boolean>) {
 }
 
 fn drop_unused_work_buffers(e: el::El, f: integer, code: ir::Node) -> ir::Node {
-  vars = e.b.data.definitions[f]!.variables;
+  vars = e.b.data.bodies[f]!.variables;
   nvars = len(vars.variables);
   used: vector<boolean> = [for _ in 0..nvars { false }];
   mark_used_work(vars, code, used);
@@ -320,7 +320,8 @@ fn effect_in(e: el::El, v: ir::Node, effectful: vector<boolean>, set_out: vector
         return true;
       }
       cdef = e.b.data.definitions[def_nr]!;
-      self_eff = if has_body(cdef) {
+      cdef_body = e.b.data.bodies[def_nr]!;
+      self_eff = if has_body(cdef_body) {
         def_nr < len(effectful) && effectful[def_nr]!
       } else if native_effect(cdef) {
         true
@@ -388,10 +389,11 @@ fn effect_in(e: el::El, v: ir::Node, effectful: vector<boolean>, set_out: vector
 
 fn body_effect(e: el::El, f: integer, effectful: vector<boolean>) -> boolean {
   def = e.b.data.definitions[f]!;
-  if !has_body(def) {
+  def_body = e.b.data.bodies[f]!;
+  if !has_body(def_body) {
     return false;
   }
-  vars = def.variables;
+  vars = def_body.variables;
   nvars = len(vars.variables);
   retbuf = binds::hidden_return_buffer_attr(def) ?? -1;
   params: vector<boolean> = [for _ in 0..nvars { false }];
@@ -407,7 +409,7 @@ fn body_effect(e: el::El, f: integer, effectful: vector<boolean>) -> boolean {
     }
   }
   set_out: vector<boolean> = [for x in 0..nvars { params[x]! && (el_types::base(vars.variables[x]!.type_def[0] ?? ir::TyVoid) is TyRefVar) }];
-  effect_in(e, def.code[0]!, effectful, set_out, params)
+  effect_in(e, def_body.code[0]!, effectful, set_out, params)
 }
 
 fn effectful_functions(e: el::El, fns: vector<integer>, ndefs: integer) -> vector<boolean> {
@@ -523,7 +525,7 @@ fn walk_cond_vars(v: ir::Node, read: &vector<boolean>, own_set: &vector<boolean>
 }
 
 fn condition_effect(e: el::El, f: integer, test: ir::Node, effectful: vector<boolean>) -> boolean {
-  vars = e.b.data.definitions[f]!.variables;
+  vars = e.b.data.bodies[f]!.variables;
   nvars = len(vars.variables);
   read: vector<boolean> = [for _ in 0..nvars { false }];
   own_set: vector<boolean> = [for _ in 0..nvars { false }];
@@ -640,7 +642,7 @@ pub fn strip(e: el::El) {
   }
   ndefs = len(e.b.data.definitions);
   fns: vector<integer> = [];
-  for d in e.b.data.definitions {
+  for d in e.b.data.bodies {
     if has_body(d) {
       fns += [d#index];
     }
@@ -651,15 +653,15 @@ pub fn strip(e: el::El) {
     effectful = effectful_functions(e, fns, ndefs);
     asserting: vector<boolean> = [for _ in 0..ndefs { false }];
     for f in fns {
-      if holds_assertion(e, e.b.data.definitions[f]!.code[0]!, a0, a1, helpers) {
+      if holds_assertion(e, e.b.data.bodies[f]!.code[0]!, a0, a1, helpers) {
         asserting[f] = true;
       }
     }
     for f in fns {
-      code = e.b.data.definitions[f]!.code[0]!;
+      code = e.b.data.bodies[f]!.code[0]!;
       code = strip_body(e, f, code, a0, a1, helpers, effectful);
       code = drop_unused_work_buffers(e, f, code);
-      e.b.data.definitions[f].code = [code];
+      e.b.data.bodies[f].code = [code];
     }
     found: vector<integer> = [];
     for f in fns {

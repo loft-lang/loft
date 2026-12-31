@@ -303,10 +303,10 @@ locked_cargo() { # <dir> <target-dir> <cargo subcommand> <its arguments…>
   [ "$tgt" = "$ROOT/target" ] && mkdir -p "$tgt" && lock="$tgt/.falsify.lock"
   if have_flock; then
     ( flock 9 || exit 1
-      cd "$dir" && cargo "$sub" --target-dir "$tgt" "$@" >/dev/null 2>&1
+      cd "$dir" && "$ROOT/scripts/cargo_turn.py" run -- cargo "$sub" --target-dir "$tgt" "$@" >/dev/null 2>&1
     ) 9>"$lock"
   else
-    ( cd "$dir" && cargo "$sub" --target-dir "$tgt" "$@" >/dev/null 2>&1 )
+    ( cd "$dir" && "$ROOT/scripts/cargo_turn.py" run -- cargo "$sub" --target-dir "$tgt" "$@" >/dev/null 2>&1 )
   fi
 }
 
@@ -552,10 +552,10 @@ if [ -n "$BULK" ]; then
     # sweeps at once would write it together.
     if have_flock; then
       ( flock 9 || exit 1
-        cd "$wt" && cargo build --bin loft --target-dir "$SHARED" >/dev/null 2>&1 </dev/null
+        cd "$wt" && "$ROOT/scripts/cargo_turn.py" run -- cargo build --bin loft --target-dir "$SHARED" >/dev/null 2>&1 </dev/null
       ) 9>"$SHARED.lock"; bulk_built=$?
     else
-      ( cd "$wt" && cargo build --bin loft --target-dir "$SHARED" >/dev/null 2>&1 </dev/null ); bulk_built=$?
+      ( cd "$wt" && "$ROOT/scripts/cargo_turn.py" run -- cargo build --bin loft --target-dir "$SHARED" >/dev/null 2>&1 </dev/null ); bulk_built=$?
     fi
     if [ "$bulk_built" -ne 0 ]; then
       awk -F'\t' -v r="$ref" '$2==r {printf "%s\t%s\tno-build\t\n", $1, r}' "$BULK"

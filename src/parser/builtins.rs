@@ -789,7 +789,7 @@ impl Parser {
             vec![Value::Return(Box::new(call))]
         };
         let body = crate::data::v_block(ops, ret_type.clone(), "nullable_par_wrapper");
-        self.data.definitions[w_d_nr as usize].code = body;
+        self.data.bodies[w_d_nr as usize].code = body;
         self.data.set_body(w_d_nr, wvars);
         self.data.def_used(w_d_nr);
         w_d_nr
@@ -857,7 +857,7 @@ impl Parser {
             vec![Value::Return(Box::new(call))]
         };
         let body = crate::data::v_block(ops, ret_type.clone(), "linked_par_wrapper");
-        self.data.definitions[w_d_nr as usize].code = body;
+        self.data.bodies[w_d_nr as usize].code = body;
         self.data.set_body(w_d_nr, wvars);
         self.data.def_used(w_d_nr);
         w_d_nr
@@ -940,7 +940,7 @@ impl Parser {
             vec![Value::Return(Box::new(call))]
         };
         let body = crate::data::v_block(ops, ret_type.clone(), "narrow_par_wrapper");
-        self.data.definitions[w_d_nr as usize].code = body;
+        self.data.bodies[w_d_nr as usize].code = body;
         self.data.set_body(w_d_nr, wvars);
         self.data.def_used(w_d_nr);
         w_d_nr

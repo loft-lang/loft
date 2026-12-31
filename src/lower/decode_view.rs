@@ -111,10 +111,11 @@ fn loft_fn(data: &Data, d: u32) -> bool {
         return false;
     }
     let def = data.def(d);
+    let def_body = data.body(d);
     matches!(def.def_type, DefType::Function)
         && !def.name().starts_with("Op")
         && def.rust.is_empty()
-        && !matches!(def.code, Value::Null)
+        && !matches!(def_body.code, Value::Null)
         && !matches!(def.returned.base(), Type::Iterator(..))
 }
 
@@ -309,7 +310,7 @@ impl Types<'_> {
     /// The element store type of a vector expression.
     fn elem_tp(&self, def_nr: u32, vec: &Value) -> Option<u16> {
         match vec.unspan() {
-            Value::Var(v) => match self.data.def(def_nr).variables().tp(*v).base() {
+            Value::Var(v) => match self.data.body(def_nr).variables().tp(*v).base() {
                 Type::Vector(e, _) => self.record_tp(e),
                 _ => None,
             },
@@ -327,7 +328,7 @@ impl Types<'_> {
     /// The record store type of a record expression.
     fn rec_tp(&self, def_nr: u32, x: &Value) -> Option<u16> {
         match x.unspan() {
-            Value::Var(v) => self.record_tp(self.data.def(def_nr).variables().tp(*v)),
+            Value::Var(v) => self.record_tp(self.data.body(def_nr).variables().tp(*v)),
             Value::Call(d, args) => match op_name(self.data, *d) {
                 "OpGetField" => u16::try_from(int_of(args.get(2)?)?).ok(),
                 "OpGetVector" | "OpGetVectorNullable" => self.elem_tp(def_nr, args.first()?),
@@ -346,13 +347,13 @@ impl Types<'_> {
         let Some(Value::Var(v)) = args.first().map(Value::unspan) else {
             return false;
         };
-        matches!(self.data.def(def_nr).variables().tp(*v).base(),
+        matches!(self.data.body(def_nr).variables().tp(*v).base(),
             Type::Vector(e, _) if self.holds_type(e) == Holds::No)
     }
 
     fn holds(&self, def_nr: u32, x: &Value) -> Holds {
         match x.unspan() {
-            Value::Var(v) => self.holds_type(self.data.def(def_nr).variables().tp(*v)),
+            Value::Var(v) => self.holds_type(self.data.body(def_nr).variables().tp(*v)),
             Value::Call(d, args) => match op_name(self.data, *d) {
                 // An element of a vector of numbers holds nothing.
                 "OpGetVector" | "OpGetVectorNullable"
@@ -601,7 +602,7 @@ impl<'a> Scan<'a> {
             Value::TupleGet(v, _) | Value::TuplePut(v, _, _)
                 if self
                     .t
-                    .holds_type(self.data().def(self.def_nr).variables().tp(*v))
+                    .holds_type(self.data().body(self.def_nr).variables().tp(*v))
                     != Holds::No =>
             {
                 self.decline("a tuple holding a decoded value");
@@ -835,8 +836,9 @@ const ALLOWED: &[&str] = &[
 /// The parameter variable of `d` at argument position `i`.
 fn param_var(data: &Data, d: u32, i: usize) -> Option<u16> {
     let def = data.def(d);
+    let def_body = data.body(d);
     let a = def.attributes().get(i)?;
-    let v = def.variables().var(a.var_name());
+    let v = def_body.variables().var(a.var_name());
     (v != u16::MAX).then_some(v)
 }
 
@@ -881,7 +883,7 @@ fn region_of(
             why: None,
             sites: 0,
         };
-        scan.walk(&data.def(g).code);
+        scan.walk(&data.body(g).code);
         if let Some(why) = scan.why {
             crate::rewrite_census::declined("R-DecodeView", data.def(g).name(), why.clause);
             return Err(format!("{}: {why}", data.def(g).name()));
@@ -898,7 +900,7 @@ fn region_of(
                 };
                 if *is_b {
                     r.frame.entry(callee).or_default().insert(pv);
-                } else if byte_vector(data.def(callee).variables().tp(pv)) {
+                } else if byte_vector(data.body(callee).variables().tp(pv)) {
                     r.not_frame.entry(callee).or_default().insert(pv);
                 }
             }
@@ -918,13 +920,14 @@ fn region_of(
 fn root_frame(t: &Types<'_>, d: u32) -> Result<u16, Option<&'static str>> {
     let data = t.data;
     let def = data.def(d);
+    let def_body = data.body(d);
     let refuse = |why: &'static str| Err(hands_bytes_to_decoder(t, d).then_some(why));
     let mut frame = None;
     for (i, a) in def.attributes().iter().enumerate() {
         let Some(pv) = param_var(data, d, i) else {
             return Err(None);
         };
-        let tp = def.variables().tp(pv);
+        let tp = def_body.variables().tp(pv);
         // The shape question sees through `τ?` (`@FR-N-Shape`); whether a NULLABLE byte
         // string may be the frame is a nullability question, spelled here: it may not, a
         // view over an absent frame has nothing to point into.
@@ -954,7 +957,7 @@ fn root_frame(t: &Types<'_>, d: u32) -> Result<u16, Option<&'static str>> {
         return refuse("the decoded bytes are not a parameter");
     };
     // It hands the frame to a call that answers a decoded value.
-    let hands = def.code.any_node(&mut |n| {
+    let hands = def_body.code.any_node(&mut |n| {
         matches!(n, Value::Call(g, args) if loft_fn(data, *g)
             && t.holds_type(&data.def(*g).returned) == Holds::Yes
             && args.iter().any(|a| matches!(a.unspan(), Value::Var(v) if *v == b)))
@@ -963,7 +966,7 @@ fn root_frame(t: &Types<'_>, d: u32) -> Result<u16, Option<&'static str>> {
         format!(
             "{}: frame candidate `{}`, hands it to a decoder: {hands}",
             def.name(),
-            def.variables().name(b)
+            def_body.variables().name(b)
         )
     });
     if hands {
@@ -977,8 +980,8 @@ fn root_frame(t: &Types<'_>, d: u32) -> Result<u16, Option<&'static str>> {
 /// call that answers a decoded value.  A function that does not is no root and no refusal.
 fn hands_bytes_to_decoder(t: &Types<'_>, d: u32) -> bool {
     let data = t.data;
-    let vars = data.def(d).variables();
-    data.def(d).code.any_node(&mut |n| {
+    let vars = data.body(d).variables();
+    data.body(d).code.any_node(&mut |n| {
         matches!(n, Value::Call(g, args) if loft_fn(data, *g)
             && t.holds_type(&data.def(*g).returned) == Holds::Yes
             && args.iter().any(|a| matches!(a.unspan(), Value::Var(v) if byte_vector(vars.tp(*v)))))
@@ -998,7 +1001,7 @@ fn span_locals(
     lazy: &mut HashMap<usize, Value>,
 ) -> HashSet<u16> {
     let mut out = HashSet::default();
-    let code = &data.def(d).code;
+    let code = &data.body(d).code;
     let mut cands: Vec<u16> = Vec::new();
     code.any_node(&mut |n| {
         if let Value::Call(g, args) = n
@@ -1289,7 +1292,7 @@ pub fn plan(data: &Data, stores: &Stores) -> DvPlan {
                     format!(
                         "{}: a root over `{}`, region {}",
                         data.def(d).name(),
-                        data.def(d).variables().name(b),
+                        data.body(d).variables().name(b),
                         r.members.len()
                     )
                 });
@@ -1320,7 +1323,7 @@ pub fn plan(data: &Data, stores: &Stores) -> DvPlan {
                 let names = |vs: &HashSet<u16>| {
                     let mut n: Vec<&str> = vs
                         .iter()
-                        .map(|v| data.def(g).variables().name(*v))
+                        .map(|v| data.body(g).variables().name(*v))
                         .collect();
                     n.sort_unstable();
                     n.join(",")

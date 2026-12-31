@@ -216,21 +216,27 @@ pub fn rewrite_program(data: &mut Data) {
     let mut undone: Vec<(u32, Value, Vec<(u16, u16)>)> = Vec::new();
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if !matches!(def.def_type, DefType::Function) {
             continue;
         }
-        let copies: Vec<(u16, u16)> = (0..def.variables.count())
-            .filter_map(|own| def.variables.param_copy_of(own, data).map(|p| (own, p)))
+        let copies: Vec<(u16, u16)> = (0..def_body.variables.count())
+            .filter_map(|own| {
+                def_body
+                    .variables
+                    .param_copy_of(own, data)
+                    .map(|p| (own, p))
+            })
             .collect();
         if copies.is_empty() {
             continue;
         }
-        let mut code = def.code().clone();
+        let mut code = def_body.code().clone();
         let mut dropped = Vec::new();
         let mut verdicts = Vec::new();
         for (own, param) in copies {
-            let name = def.variables.name(param).to_string();
-            let captured = def.variables.is_captured(own);
+            let name = def_body.variables.name(param).to_string();
+            let captured = def_body.variables.is_captured(own);
             let mut trial = code.clone();
             let shaped = strip_entry(&mut trial, own, param, &ops);
             if shaped {
@@ -268,7 +274,7 @@ pub fn rewrite_program(data: &mut Data) {
             );
         }
         if !dropped.is_empty() {
-            let original = std::mem::replace(&mut data.definitions[d as usize].code, code);
+            let original = std::mem::replace(&mut data.bodies[d as usize].code, code);
             undone.push((d, original, dropped));
         }
     }
@@ -284,9 +290,10 @@ fn settle_undone(data: &mut Data, undone: Vec<(u32, Value, Vec<(u16, u16)>)>, tr
         fx.set_home(data, d);
         let writes = fx.fresh_guard(|fx| call_writes_store(d, data, fx, None));
         let def = data.def(d);
+        let def_body = data.body(d);
         let names: Vec<String> = dropped
             .iter()
-            .map(|(_, p)| def.variables.name(*p).to_string())
+            .map(|(_, p)| def_body.variables.name(*p).to_string())
             .collect();
         if trace {
             crate::loft_eprintln!(
@@ -302,10 +309,10 @@ fn settle_undone(data: &mut Data, undone: Vec<(u32, Value, Vec<(u16, u16)>)>, tr
             );
         }
         if writes {
-            data.definitions[d as usize].code = original;
+            data.bodies[d as usize].code = original;
             continue;
         }
-        let vars = &mut data.definitions[d as usize].variables;
+        let vars = &mut data.bodies[d as usize].variables;
         for (own, param) in dropped {
             for x in 0..vars.count() {
                 let mut tp = vars.tp(x).clone();

@@ -675,10 +675,11 @@ fn is_program_type(b: ir::Bundle, tp: integer) -> boolean {
 // a store named only by an untyped `reference` may be.
 fn minted_roots(b: ir::Bundle, out: &vector<integer>) {
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     if d.def_type != DT_FUNCTION || ir::is_stdlib_source(d.position.file) {
       continue;
     }
-    for v in d.variables.variables {
+    for v in d_body.variables.variables {
       tp = minted_as(b, v.type_def[0] ?? ir::TyVoid);
       if is_program_type(b, tp) && !scope_fn::has(out, tp) {
         out += [tp];
@@ -821,7 +822,7 @@ pub fn populate(b: ir::Bundle) {
   }
   tps: vector<integer> = [];
   open = false;
-  for d in b.data.definitions {
+  for d in b.data.bodies {
     if len(d.code) > 0 {
       collect_store_roots(b, d.variables, d.code[0]!, tps, open);
     }

@@ -38,13 +38,13 @@ fn peel_link(t: ir::TypeT) -> ir::TypeT {
 }
 
 // The variable of `d`'s hidden return-buffer argument, or -1 when it has none.
-fn own_return_buffer(d: ir::Definition) -> integer {
+fn own_return_buffer(d: ir::Definition, d_body: ir::Body) -> integer {
   idx = binds::hidden_return_buffer_attr(d);
   if idx == null {
     return -1;
   }
-  v = binds::var_named(d.variables, d.attributes[idx!]!.name);
-  if v == own::MAX || !scope_fn::is_argument(d.variables, v) {
+  v = binds::var_named(d_body.variables, d.attributes[idx!]!.name);
+  if v == own::MAX || !scope_fn::is_argument(d_body.variables, v) {
     return -1;
   }
   v
@@ -436,10 +436,11 @@ pub fn rewrite(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) ->
     return code;
   }
   def = b.data.definitions[d_nr]!;
-  if def.def_type != 1 || !binds::is_loft_defined(def) || !(peel_link(def.returned[0] ?? ir::TyVoid) is TyVector) {
+  def_body = b.data.bodies[d_nr]!;
+  if def.def_type != 1 || !binds::is_loft_defined(def, def_body) || !(peel_link(def.returned[0] ?? ir::TyVoid) is TyVector) {
     return code;
   }
-  rb = own_return_buffer(def);
+  rb = own_return_buffer(def, def_body);
   if rb < 0 || has_par_or_yield(code) {
     return code;
   }

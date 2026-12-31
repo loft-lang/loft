@@ -1,0 +1,14 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-O-Buffer`.  Each round of the circle adds to the list it got back from the next one: its own buffer, never the caller's half-filled one.
+// EXPECT: 0,1,2,3, 0,1,
+
+fn down(n: integer) -> vector<integer> { r = if n > 0 { across(n - 1) } else { [] }; r += [n]; r }
+fn across(n: integer) -> vector<integer> { r = if n > 0 { down(n - 1) } else { [] }; r += [n]; r }
+fn show(v: const vector<integer>) -> text { t = ""; for x in v { t += "{x},"; } t }
+fn main() {
+  a = down(3);
+  b = across(1);
+  println("{show(a)} {show(b)}");
+}

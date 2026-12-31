@@ -173,11 +173,12 @@ pub fn detach_owned_buffers(b: ir::Bundle, d_nr: integer) {
   }
   sentinel = scope_fn::def_nr(b, "OpNullRefSentinel");
   d = b.data.definitions[d_nr]!;
-  if sentinel < 0 || d.def_type != 1 || len(d.code) == 0 {
+  d_body = b.data.bodies[d_nr]!;
+  if sentinel < 0 || d.def_type != 1 || len(d_body.code) == 0 {
     return;
   }
-  code = d.code[0]!;
-  f = d.variables;
+  code = d_body.code[0]!;
+  f = d_body.variables;
   freed: vector<integer> = [];
   freed_vars(b, code, freed);
   owned: vector<integer> = [];
@@ -186,5 +187,5 @@ pub fn detach_owned_buffers(b: ir::Bundle, d_nr: integer) {
     return;
   }
   nc = detach_walk(b, code, f, freed, owned, sentinel);
-  b.data.definitions[d_nr].code = [nc];
+  b.data.bodies[d_nr].code = [nc];
 }

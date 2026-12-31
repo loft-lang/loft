@@ -2118,8 +2118,8 @@ pub fn unbox_tuple_element(e: el::El, vars: el_vars::Vars, code: ir::Node, elems
 }
 
 // `Definition::is_loft_defined`: a function with a body the program or a library wrote.
-pub fn loft_defined(d: ir::Definition) -> boolean {
-  (binds::loft_named(d.name) || d.instance_of >= 0) && len(d.code) > 0 && d.code[0]! is NdBlock
+pub fn loft_defined(d: ir::Definition, d_body: ir::Body) -> boolean {
+  (binds::loft_named(d.name) || d.instance_of >= 0) && len(d_body.code) > 0 && d_body.code[0]! is NdBlock
 }
 
 // The line a token starts on.

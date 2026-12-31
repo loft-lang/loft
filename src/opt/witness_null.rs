@@ -249,15 +249,16 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let mut total = 0usize;
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
             || def.is_operator()
             || !def.rust().is_empty()
             || !def.native().is_empty()
         {
             continue;
         }
-        let (owner, witness) = witnesses(def.variables());
+        let (owner, witness) = witnesses(def_body.variables());
         if owner.is_empty() {
             continue;
         }
@@ -271,11 +272,11 @@ pub fn rewrite_program(data: &mut Data) -> usize {
             removed: 0,
             changed: false,
         };
-        let mut code = def.code().clone();
+        let mut code = def_body.code().clone();
         cx.walk(&mut code, &mut Facts::default());
         if cx.changed {
             total += cx.removed;
-            data.definitions[d as usize].code = code;
+            data.bodies[d as usize].code = code;
         }
     }
     total

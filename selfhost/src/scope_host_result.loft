@@ -69,7 +69,8 @@ pub fn rewrite_one(b: ir::Bundle, d_nr: integer, handed: vector<integer>) -> int
     return -1;
   }
   d = b.data.definitions[d_nr]!;
-  if d.def_type != 1 || !binds::is_loft_defined(d) || len(d.code) == 0 {
+  d_body = b.data.bodies[d_nr]!;
+  if d.def_type != 1 || !binds::is_loft_defined(d, d_body) || len(d_body.code) == 0 {
     return -1;
   }
   sh = admit_shape(b, d_nr, ops);
@@ -86,9 +87,9 @@ pub fn rewrite_one(b: ir::Bundle, d_nr: integer, handed: vector<integer>) -> int
     return -1;
   }
   shape = sh!;
-  code = d.code[0]!;
+  code = d_body.code[0]!;
   tp = shape.tp;
-  f = &b.data.definitions[d_nr].variables;
+  f = &b.data.bodies[d_nr].variables;
   if f == null {
     return -1;
   }
@@ -128,7 +129,7 @@ pub fn rewrite_one(b: ir::Bundle, d_nr: integer, handed: vector<integer>) -> int
   }
   code = place_node(code, shape, ops, []);
   code = adopt_and_release(code, shape, ops, tp);
-  b.data.definitions[d_nr].code = [code];
+  b.data.bodies[d_nr].code = [code];
   if static_bodies() { split_store_body(b, d_nr, ops, shape) } else { d_nr }
 }
 
@@ -148,21 +149,22 @@ fn split_store_body(b: ir::Bundle, d_nr: integer, ops: Ops, shape: Shape) -> int
   name = "{b.data.definitions[d_nr]!.name}@hs";
   hs = len(b.data.definitions);
   b.data.definitions += [b.data.definitions[d_nr]!];
+  b.data.bodies += [b.data.bodies[d_nr]!];
   b.data.definitions[hs].name = name;
-  b.data.definitions[hs].variables.name = name;
+  b.data.bodies[hs].variables.name = name;
   b.data.definitions[hs].parent = 4294967295;
   b.data.definitions[hs].pub_visible = false;
   b.data.definitions[hs].synthetic = "a store body (@PLN239 P4 S4, @FR-R-HostStore)";
-  code = b.data.definitions[d_nr]!.code[0]!;
+  code = b.data.bodies[d_nr]!.code[0]!;
   free_in = scope_fn::def_nr(b, "OpFreeRecordIn");
-  b.data.definitions[hs].code = [store_body(code, d_nr, hs, shape, ops, free_in)];
+  b.data.bodies[hs].code = [store_body(code, d_nr, hs, shape, ops, free_in)];
   // `@FR-R-TailSelf` — the calls to itself are the store body's now, and each is handed the
   // buffer that body holds, which is what a jump keeps: the parser's promise goes with them.
   if scope_fn::has(b.tail_self_admitted, d_nr) {
     b.tail_self_admitted = [for x in b.tail_self_admitted if x != d_nr { x }] + [hs];
   }
   // The entry body.
-  f = &b.data.definitions[d_nr].variables;
+  f = &b.data.bodies[d_nr].variables;
   scope = match scope_fn::unspan(code) { NdBlock { block } => block[0]!.scope, _ => 0 };
   result = match scope_fn::unspan(code) { NdBlock { block } => block[0]!.result[0] ?? ir::TyVoid, _ => b.data.definitions[d_nr]!.returned[0] ?? ir::TyVoid };
   rec_tp = ir_pass_tree::without_deps(scope_fn::tp(f, shape.results[0]!));
@@ -181,7 +183,7 @@ fn split_store_body(b: ir::Bundle, d_nr: integer, ops: Ops, shape: Shape) -> int
     ir::NdSet { var: answer, inner: ir::NdCall { def_nr: hs, args: args } },
     ir::NdReturn { inner: ir::NdVar { n: answer } }
   ];
-  b.data.definitions[d_nr].code = [ir::NdBlock { block: [ir_pass_tree::block("host_store_entry", operators, result, scope)] }];
+  b.data.bodies[d_nr].code = [ir::NdBlock { block: [ir_pass_tree::block("host_store_entry", operators, result, scope)] }];
   hs
 }
 
@@ -230,8 +232,9 @@ pub fn handed_a_store(b: ir::Bundle) -> vector<integer> {
   store_buf = scope_fn::def_nr(b, "OpStoreBuf");
   out: vector<integer> = [];
   for d in b.data.definitions {
-    if d.def_type == 1 && len(d.code) > 0 {
-      handed_in(d.code[0]!, store_buf, out);
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type == 1 && len(d_body.code) > 0 {
+      handed_in(d_body.code[0]!, store_buf, out);
     }
   }
   out
@@ -542,6 +545,7 @@ fn stray_mint(n: ir::Node, ops: Ops, minted: vector<integer>, buf: integer) -> b
 // The shape of function `d_nr` the rewrite admits, or null where it declines.
 fn admit_shape(b: ir::Bundle, d_nr: integer, ops: Ops) -> Shape? {
   d = b.data.definitions[d_nr]!;
+  d_body = b.data.bodies[d_nr]!;
   ba = binds::hidden_return_buffer_attr(d);
   if ba == null {
     return null;
@@ -559,8 +563,8 @@ fn admit_shape(b: ir::Bundle, d_nr: integer, ops: Ops) -> Shape? {
   if kt < 0 || kt == 65535 {
     return null;
   }
-  code = d.code[0]!;
-  f = d.variables;
+  code = d_body.code[0]!;
+  f = d_body.variables;
   buf = scope_fn::var(f, d.attributes[ba!]!.name);
   st = Scan { d_nr: d_nr, buf: buf, buf_at: ba!, results: [], answers: [] };
   count_walk(code, f, st);

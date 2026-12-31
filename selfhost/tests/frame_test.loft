@@ -25,7 +25,9 @@ fn compare_slots(kernel: text) -> integer {
       fn_name = line[3..len(line) - 1];
       d = load::definition(b!, fn_name);
       assert(d != null, "{kernel}: the image has {fn_name}");
-      f = d.variables;
+      for def in b!.data.definitions {
+        if def.name == fn_name { f = b!.data.bodies[def#index]!.variables; break; }
+      }
       continue;
     }
     words: vector<text> = [];

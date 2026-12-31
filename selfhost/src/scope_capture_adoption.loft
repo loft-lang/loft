@@ -71,11 +71,12 @@ pub fn frame_decided_cascades(b: ir::Bundle, records: vector<integer>) -> vector
   while changed {
     changed = false;
     for d in b.data.definitions {
+      d_body = &b.data.bodies[d#index]!;
       i = d#index;
-      if (out[i] ?? false) || d.def_type != 1 || len(d.code) == 0 || !(d.name.contains("#drop") || d.name.ends_with("_#drop")) {
+      if (out[i] ?? false) || d.def_type != 1 || len(d_body.code) == 0 || !(d.name.contains("#drop") || d.name.ends_with("_#drop")) {
         continue;
       }
-      if calls_marked(d.code[0]!, out) {
+      if calls_marked(d_body.code[0]!, out) {
         out[i] = true;
         changed = true;
       }
@@ -117,7 +118,8 @@ fn calls_marked(n: ir::Node, marked: vector<boolean>) -> boolean {
 pub fn prune_empty_cascades(b: ir::Bundle, settled: vector<boolean>) -> vector<integer> {
   cand: vector<boolean> = [];
   for d in b.data.definitions {
-    cand += [d.def_type == 1 && d.name.ends_with("_OpDropAll") && len(d.code) > 0];
+    d_body = &b.data.bodies[d#index]!;
+    cand += [d.def_type == 1 && d.name.ends_with("_OpDropAll") && len(d_body.code) > 0];
   }
   // The least fixed point with every undecided cascade taken as NOT pruned, and with every one
   // taken as pruned: a cascade pruned in both is pruned, in neither is kept, else undecided.
@@ -131,19 +133,21 @@ pub fn prune_empty_cascades(b: ir::Bundle, settled: vector<boolean>) -> vector<i
   }
   unsettled: vector<integer> = [];
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     i = d#index;
     if !(settled[i] ?? false) {
       continue;
     }
-    if (undecided[i] ?? false) || calls_marked(d.code[0]!, undecided) {
+    if (undecided[i] ?? false) || calls_marked(d_body.code[0]!, undecided) {
       unsettled += [i];
     }
   }
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     i = d#index;
-    if (settled[i] ?? false) && !(lo[i] ?? false) && !scope_fn::has(unsettled, i) && calls_marked(d.code[0]!, lo) {
-      nc = drop_calls(d.code[0]!, lo);
-      b.data.definitions[i].code = [nc];
+    if (settled[i] ?? false) && !(lo[i] ?? false) && !scope_fn::has(unsettled, i) && calls_marked(d_body.code[0]!, lo) {
+      nc = drop_calls(d_body.code[0]!, lo);
+      b.data.bodies[i].code = [nc];
     }
   }
   for d in b.data.definitions {
@@ -156,12 +160,12 @@ pub fn prune_empty_cascades(b: ir::Bundle, settled: vector<boolean>) -> vector<i
 }
 
 fn fixed_point(b: ir::Bundle, cand: vector<boolean>, settled: vector<boolean>, unsettled_pruned: boolean) -> vector<boolean> {
-  pruned: vector<boolean> = [for d in b.data.definitions { unsettled_pruned && (cand[d#index] ?? false) && !(settled[d#index] ?? false) }];
+  pruned: vector<boolean> = [for d in b.data.bodies { unsettled_pruned && (cand[d#index] ?? false) && !(settled[d#index] ?? false) }];
   changed = true;
   #ends "a fixpoint: each round that goes on marks one more definition pruned, and none is unmarked"
   while changed {
     changed = false;
-    for d in b.data.definitions {
+    for d in b.data.bodies {
       i = d#index;
       if (pruned[i] ?? false) || !(cand[i] ?? false) || !(settled[i] ?? false) {
         continue;
@@ -276,10 +280,11 @@ pub fn mark_borrowed_captures(b: ir::Bundle, ops: scope_scan::Ops, settled: vect
   owned_by_takeover: vector<integer> = [];
   unknown: vector<integer> = [];
   for d in b.data.definitions {
-    if d.def_type != 1 || len(d.code) == 0 {
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type != 1 || len(d_body.code) == 0 {
       continue;
     }
-    f = d.variables;
+    f = d_body.variables;
     recs: vector<integer> = [];
     for w in 0..scope_fn::count(f) {
       r = closure_record_of(b, f, w);
@@ -312,15 +317,17 @@ pub fn mark_borrowed_captures(b: ir::Bundle, ops: scope_scan::Ops, settled: vect
   refuse: vector<integer> = [];
   if env_variable("LOFT_NO_BORROWED_DISPLACED_STRIP") == null && len(borrowed) > 0 {
     for d in b.data.definitions {
-      if d.def_type == 1 && len(d.code) > 0 && (settled[d#index] ?? false) {
-        nc = strip_displaced(b, ops, d.code[0]!, d.variables, borrowed);
-        b.data.definitions[d#index].code = [nc];
+      d_body = &b.data.bodies[d#index]!;
+      if d.def_type == 1 && len(d_body.code) > 0 && (settled[d#index] ?? false) {
+        nc = strip_displaced(b, ops, d_body.code[0]!, d_body.variables, borrowed);
+        b.data.bodies[d#index].code = [nc];
       }
     }
   }
   // A settled body holding a displaced-record release of a record type no verdict reaches.
   for d in b.data.definitions {
-    if d.def_type == 1 && len(d.code) > 0 && (settled[d#index] ?? false) && len(unknown) > 0 && displaced_of_unknown(b, ops, d.code[0]!, d.variables, unknown) {
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type == 1 && len(d_body.code) > 0 && (settled[d#index] ?? false) && len(unknown) > 0 && displaced_of_unknown(b, ops, d_body.code[0]!, d_body.variables, unknown) {
       refuse += [d#index];
     }
   }
@@ -355,7 +362,7 @@ fn relayed_union_slots(b: ir::Bundle, f: ir::Function, builds: scope_capture_bui
 
 // The verdicts of one settled frame, appended to `borrowed`.
 fn frame_verdicts(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, borrowed: vector<integer>, owned_by_takeover: vector<integer>) {
-  d = &b.data.definitions[d_nr]!;
+  d = &b.data.bodies[d_nr]!;
   f = d.variables;
   code = d.code[0]!;
   // The views the scope pass copied, as it settled them: the walk over the settled body would count
@@ -547,15 +554,15 @@ fn strip_borrowed_capture_walk(b: ir::Bundle, ops: scope_scan::Ops, record: inte
   conv_bool = scope_fn::def_nr(b, "OpConvBoolFromRef");
   cascade = type_hooks::drop_cascade_nr(b, record);
   if own_off != 65535 && conv_bool != type_hooks::NONE {
-    if cascade != type_hooks::NONE && len(b.data.definitions[cascade]!.code) > 0 {
-      nc = guard_on_owner(b.data.definitions[cascade]!.code[0]!, ops.get_dbref, conv_bool, off, own_off);
-      b.data.definitions[cascade].code = [nc];
+    if cascade != type_hooks::NONE && len(b.data.bodies[cascade]!.code) > 0 {
+      nc = guard_on_owner(b.data.bodies[cascade]!.code[0]!, ops.get_dbref, conv_bool, off, own_off);
+      b.data.bodies[cascade].code = [nc];
     }
     return;
   }
-  if cascade != type_hooks::NONE && len(b.data.definitions[cascade]!.code) > 0 {
-    nc = scrub_slot(b.data.definitions[cascade]!.code[0]!, ops.get_dbref, off);
-    b.data.definitions[cascade].code = [nc];
+  if cascade != type_hooks::NONE && len(b.data.bodies[cascade]!.code) > 0 {
+    nc = scrub_slot(b.data.bodies[cascade]!.code[0]!, ops.get_dbref, off);
+    b.data.bodies[cascade].code = [nc];
   }
 }
 
@@ -844,22 +851,23 @@ pub fn cascade_before_record_frees(b: ir::Bundle, ops: scope_scan::Ops, settled:
     return refuse;
   }
   // A cascade without a body here was placed from a header: its own file settled it.
-  decided: vector<boolean> = [for d in b.data.definitions { (settled[d#index] ?? false) || !ir_pass_tree::has_body(d) }];
+  decided: vector<boolean> = [for d in b.data.definitions { d_body = &b.data.bodies[d#index]!; (settled[d#index] ?? false) || !ir_pass_tree::has_body(d, d_body) }];
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     i = d#index;
-    if d.def_type != 1 || len(d.code) == 0 || !(settled[i] ?? false) || scope_fn::has(unsettled, i) || !holds_a_record(b, d.variables) {
+    if d.def_type != 1 || len(d_body.code) == 0 || !(settled[i] ?? false) || scope_fn::has(unsettled, i) || !holds_a_record(b, d_body.variables) {
       continue;
     }
     // A Confined or OneHolder record is released on one route only, so its cascade needs no
     // liveness test (@PLN239 P1c S3).
-    plain: vector<integer> = if env_variable("LOFT_NO_CLASSED_CASCADE") != null { [] } else { scope_closure_keep::one_holder_records(b, d.variables, d.code[0]!) };
-    handed: vector<integer> = if env_variable("LOFT_NO_HANDED_BUILD_IDENTITY") != null { [] } else { handed_record_locals(b, d.variables, d.code[0]!) };
-    rx = ReleaseOps { ops: ops, live: live, eq_ref: scope_fn::def_nr(b, "OpEqRef"), plain: plain, settled: decided, unsettled: unsettled, blocked: false, handed: handed, took: scope_pass_handover::taken_by(b, d.code[0]!, d.variables) };
-    code = patch_statement_lists(b, rx, d.code[0]!, d.variables);
+    plain: vector<integer> = if env_variable("LOFT_NO_CLASSED_CASCADE") != null { [] } else { scope_closure_keep::one_holder_records(b, d_body.variables, d_body.code[0]!) };
+    handed: vector<integer> = if env_variable("LOFT_NO_HANDED_BUILD_IDENTITY") != null { [] } else { handed_record_locals(b, d_body.variables, d_body.code[0]!) };
+    rx = ReleaseOps { ops: ops, live: live, eq_ref: scope_fn::def_nr(b, "OpEqRef"), plain: plain, settled: decided, unsettled: unsettled, blocked: false, handed: handed, took: scope_pass_handover::taken_by(b, d_body.code[0]!, d_body.variables) };
+    code = patch_statement_lists(b, rx, d_body.code[0]!, d_body.variables);
     if rx.blocked {
       refuse += [i];
     } else {
-      b.data.definitions[i].code = [code];
+      b.data.bodies[i].code = [code];
     }
   }
   refuse
@@ -2204,6 +2212,15 @@ fn record_type(f: ir::Function, w: integer) -> integer {
 // so it says nothing about where the closures of its type live.  `LOFT_NO_BUILT_RECORDS_ONLY=1`
 // counts it.
 fn built_records(o: scope_scan::Ops, b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  // Most frames hold no closure record, and nothing of theirs is worth a walk of the body.
+  held = false;
+  for w in 0..scope_fn::count(f) {
+    if scope_capture_builds::is_record_local(f, w) {
+      held = true;
+      break;
+    }
+  }
+  if !held { return []; }
   every = env_variable("LOFT_NO_BUILT_RECORDS_ONLY") != null;
   given: vector<integer> = [];
   for m in lifetimes_of(o, b, code).moments {

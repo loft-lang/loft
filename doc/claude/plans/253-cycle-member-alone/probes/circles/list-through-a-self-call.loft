@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Copy`.  A list of a parameter answered through a self-call: the caller gets a copy with both elements (loft#3656).
+// EXPECT: 2 2 1
+
+struct Item { n: integer }
+struct Shelf { l: vector<Item> }
+fn f(s: Shelf, d: integer) -> vector<Item> { if d > 0 { return f(s, d - 1); } s.l }
+fn main() {
+  s = Shelf { l: [Item { n: 1 }, Item { n: 2 }] };
+  got = f(s, 2);
+  got[0]!.n = 9;
+  println("{len(got)} {len(f(s, 0))} {s.l[0]!.n}");
+}

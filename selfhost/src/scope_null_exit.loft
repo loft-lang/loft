@@ -115,8 +115,8 @@ fn count_reads(n: ir::Node, reads: vector<integer>) {
 
 // `d`'s body with every null exit answering its buffer marked absent; the body unchanged for a
 // function that answers no nullable vector through a buffer.
-pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function) -> ir::Node {
-  if env_variable("LOFT_NO_NULL_EXIT_BUFFER") != null || !binds::is_loft_defined(d) {
+pub fn rewrite(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, code: ir::Node, f: ir::Function) -> ir::Node {
+  if env_variable("LOFT_NO_NULL_EXIT_BUFFER") != null || !binds::is_loft_defined(d, d_body) {
     return code;
   }
   content = ir::TyVoid;

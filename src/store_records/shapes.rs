@@ -649,7 +649,7 @@ impl Graph {
 
 impl Shapes {
     /// The state at a function's start: one graph that knows nothing yet.
-    pub(super) fn start(def: &crate::data::Definition) -> Shapes {
+    pub(super) fn start(def_body: &crate::data::Body) -> Shapes {
         if !on() {
             return Shapes::Off;
         }
@@ -658,9 +658,9 @@ impl Shapes {
         // of one was unknown, so its entry witness was too, and the identity test guarding the
         // buffer's free kept an arm no run takes.
         let mut g = Graph::default();
-        for p in def.variables.arguments() {
+        for p in def_body.variables.arguments() {
             if matches!(
-                def.variables.tp(p),
+                def_body.variables.tp(p),
                 crate::data::Type::Reference(..)
                     | crate::data::Type::Vector(..)
                     | crate::data::Type::Optional(..)
@@ -920,9 +920,13 @@ impl Run<'_> {
         // the node numbers of the graph it reads, only adding nodes.
         let mut out = Vec::new();
         let mut held: Vec<BTreeSet<u16>> = Vec::new();
-        let def = self.data.def(self.d_nr);
+        let def_body = self.data.body(self.d_nr);
         let beside = self.shape.beside.get_or_init(|| {
-            crate::scopes::read_beside_wrapper::second_names(&def.code, &def.variables, self.data)
+            crate::scopes::read_beside_wrapper::second_names(
+                &def_body.code,
+                &def_body.variables,
+                self.data,
+            )
         });
         // A name that owns nothing lets nothing go, whenever it is given another store.
         let beside = beside.clone();
@@ -1006,7 +1010,7 @@ impl Run<'_> {
     /// The members the bind `x = null` of a tuple empties (`Run::empty_members`).
     fn emptied_members(&self, x: u16, tail: &Value) -> Vec<u16> {
         let tuple = matches!(
-            self.data.def(self.d_nr).variables.tp(x).base(),
+            self.data.body(self.d_nr).variables.tp(x).base(),
             crate::data::Type::Tuple(_)
         );
         if tuple && matches!(tail, Value::Null) {
@@ -1089,7 +1093,7 @@ impl Run<'_> {
         let join_base = self.join_witness(node, x, val);
         let call_fresh = minted_at(val.unspan()).or_else(|| minted_at(tail));
         let is_fn = matches!(
-            self.data.def(self.d_nr).variables.tp(x).base(),
+            self.data.body(self.d_nr).variables.tp(x).base(),
             crate::data::Type::Function(..)
         );
         let (stash, plain) = self.stashed_free_of(st, node, x, val);
@@ -1311,7 +1315,7 @@ impl Run<'_> {
         {
             return;
         }
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         let dead: Vec<u16> = (0..vars.count())
             .filter(|&v| vars.scope(v) == scope && !self.params.contains(&v))
             .collect();
@@ -1648,7 +1652,7 @@ impl Run<'_> {
         use crate::bind_lowering::{FirstArm, ReArm};
         let at = std::ptr::from_ref(node) as usize;
         if self.first_sets.contains(&at) {
-            let function = &self.data.def(self.d_nr).variables;
+            let function = &self.data.body(self.d_nr).variables;
             match crate::bind_lowering::first_arm(self.data, self.d_nr, function, x, val) {
                 FirstArm::CallJoin { base, .. }
                 | FirstArm::CallRefJoin { base, .. }
@@ -1922,7 +1926,7 @@ impl Run<'_> {
             .then(|| crate::use_analysis::ownership_of(self.data, self.d_nr, val));
         // Through a `?`: a discharged element read is a view on the same terms (`@FR-B-View`).
         let view_type = matches!(
-            self.data.def(self.d_nr).variables.tp(x).base(),
+            self.data.body(self.d_nr).variables.tp(x).base(),
             crate::data::Type::Reference(..) | crate::data::Type::RefVar(..)
         );
         (verdict, view_type)
@@ -1978,7 +1982,7 @@ impl Run<'_> {
     /// sources names records the walk's line.  The sources are the hold's type deps — the
     /// collection local, or the local whose record holds a field collection.
     fn facts_walk(&mut self, g: &Graph, x: u16) {
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         if !facts_on() || !vars.is_walk_hold(x) {
             return;
         }
@@ -2053,7 +2057,7 @@ impl Run<'_> {
             // judged here.  A parameter the source names, relayed into a capture, is the
             // caller's, and its cascade is a `wrong-end` (as the records judge it).
             if matches!(held, Tgt::Node(h) if g.nodes[h as usize].param != u16::MAX
-                && self.data.def(self.d_nr).variables.is_compiler_generated(g.nodes[h as usize].param))
+                && self.data.body(self.d_nr).variables.is_compiler_generated(g.nodes[h as usize].param))
             {
                 continue;
             }
@@ -2210,7 +2214,7 @@ impl Run<'_> {
     /// `i` (`s[k] = null`) and never the collection itself?  A walk over `w` goes on over the
     /// collection it started with.
     fn writes_an_entry(&self, d: u32, i: usize, w: u16) -> bool {
-        crate::data::is_keyed(self.data.def(self.d_nr).variables.tp(w).base())
+        crate::data::is_keyed(self.data.body(self.d_nr).variables.tp(w).base())
             && !super::call::may_write_back(self.data, d, i)
             && !super::call::replaces_keyed_in_place(self.data, d, i, 0)
     }
@@ -2219,7 +2223,7 @@ impl Run<'_> {
     /// do not follow, a vector field read out of its record (`v = OpGetField(__vdb_1, …)`) —
     /// the node of a local its type depends on (@PLN237 H4).
     fn walk_node(&self, g: &Graph, c: u16) -> Tgt {
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         let mut todo = vec![(c, 0u8)];
         while let Some((v, depth)) = todo.pop() {
             if let t @ Tgt::Node(_) = g.get(v) {
@@ -2239,7 +2243,7 @@ impl Run<'_> {
     /// (`ReplacePlace::replaces`).  The collection itself, a link to it and a record holding
     /// it name no walked local in their deps, so their replacement stays a replacement.
     fn below_walked(&self, g: &Graph, w: u16, t: Tgt) -> bool {
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         g.holds.values().any(|&(c, n, _)| {
             if n != t || c == w {
                 return false;
@@ -2289,7 +2293,7 @@ impl Run<'_> {
         if !st.shapes.active() {
             return;
         }
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         let hold = x < vars.count() && vars.is_walk_hold(x);
         let src = match val.unspan() {
             Value::Call(d, a) if self.op_name(*d) == "OpIterate" => a.first(),
@@ -2326,7 +2330,7 @@ impl Run<'_> {
             if stepped {
                 // The walks stepping `x` by name read the store it names now.
                 let now = run.walk_node(&g, x);
-                let vars = &run.data.def(run.d_nr).variables;
+                let vars = &run.data.body(run.d_nr).variables;
                 let keys: Vec<u16> = g
                     .holds
                     .iter()
@@ -2376,7 +2380,7 @@ impl Run<'_> {
         }
         self.shapes_map(st, |run, mut g| {
             let now = run.walk_node(&g, copy);
-            let vars = &run.data.def(run.d_nr).variables;
+            let vars = &run.data.body(run.d_nr).variables;
             for (k, h) in &mut g.holds {
                 if h.0 == src && !vars.is_walk_hold(*k) {
                     *h = (copy, now, false);
@@ -2464,7 +2468,7 @@ impl Run<'_> {
             // collection itself at the walk's start (`Function::is_walk_hold`'s other case).
             "OpIterate" if facts_on() => {
                 let Some(y) = var0 else { return };
-                if self.data.def(self.d_nr).variables.is_walk_hold(y) || !self.source_local(y) {
+                if self.data.body(self.d_nr).variables.is_walk_hold(y) || !self.source_local(y) {
                     return;
                 }
                 let line = self.line;
@@ -3206,7 +3210,7 @@ impl Run<'_> {
 
     /// A local the source names (not one the lowering made, nor a loop's counter).
     fn source_local(&self, x: u16) -> bool {
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         // A tuple member (`member_key`) is its tuple's: a source local where that is.
         let x = if x >= vars.count() && x != RESULT {
             (x & 0x7FF0) >> 4

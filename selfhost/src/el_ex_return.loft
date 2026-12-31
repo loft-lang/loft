@@ -2379,7 +2379,8 @@ pub fn hoistable(e: el::El, n: ir::Node) -> boolean {
     NdYield { inner: _ } => false,
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
-      body = d.code[0] ?? ir::NdNull;
+      d_body = el::body(e, def_nr);
+      body = d_body.code[0] ?? ir::NdNull;
       if !((body is NdNull && d.rust != "") || d.purity == 1) {
         return false;
       }
@@ -2829,7 +2830,8 @@ pub fn lift_borrowing_call(e: el::El, vars: el_vars::Vars, code: ir::Node, t: ir
   match el_ir::unspan(code) {
     NdCall { def_nr } => {
       d = el::def(e, def_nr);
-      if def_nr == e.context || !binds::loft_named(d.name) || el_ir::is_null(d.code[0] ?? ir::NdNull) || !returns_argument_view(d) {
+      d_body = el::body(e, def_nr);
+      if def_nr == e.context || !binds::loft_named(d.name) || el_ir::is_null(d_body.code[0] ?? ir::NdNull) || !returns_argument_view(d) {
         return null;
       }
       // `@FR-B-RefType-Return` — a call that answers a place makes no store: its arm is the arm of

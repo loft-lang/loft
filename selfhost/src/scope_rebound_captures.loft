@@ -996,10 +996,10 @@ pub fn cascade_frees_slot(b: ir::Bundle, f: ir::Function, record: integer, off: 
   }
   nm = b.data.definitions[rec]!.name;
   drop = scope_fn::def_nr(b, "t_{len(nm)}{nm}_OpDropAll");
-  if drop < 0 || len(b.data.definitions[drop]!.code) == 0 {
+  if drop < 0 || len(b.data.bodies[drop]!.code) == 0 {
     return false;
   }
-  cascade_frees_walk(b.data.definitions[drop]!.code[0]!, off, free_ref, get_dbref)
+  cascade_frees_walk(b.data.bodies[drop]!.code[0]!, off, free_ref, get_dbref)
 }
 
 fn cascade_frees_walk(n: ir::Node, off: integer, free_ref: integer, get_dbref: integer) -> boolean {
@@ -1398,35 +1398,36 @@ pub fn release_rebound_captures(b: ir::Bundle, from: integer, settled: vector<bo
     return;
   }
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     i = d#index;
-    if i < from || !(settled[i] ?? false) || d.def_type != 1 || len(d.code) == 0 {
+    if i < from || !(settled[i] ?? false) || d.def_type != 1 || len(d_body.code) == 0 {
       continue;
     }
-    ended = scope_closure_keep::records_ended_by_call(b, d.variables, d.code[0]!);
+    ended = scope_closure_keep::records_ended_by_call(b, d_body.variables, d_body.code[0]!);
     if len(ended) > 0 {
-      b.data.definitions[i].code = [rebind_in_place_after_call(d.code[0]!, ended, d.variables, scope_fn::def_nr(b, "OpInitRefSentinel"), ops.ref_is_null)];
+      b.data.bodies[i].code = [rebind_in_place_after_call(d_body.code[0]!, ended, d_body.variables, scope_fn::def_nr(b, "OpInitRefSentinel"), ops.ref_is_null)];
     }
-    if env_variable("LOFT_NO_READ_REBUILD_LET_GO") == null && builds_a_closure(d.variables) {
+    if env_variable("LOFT_NO_READ_REBUILD_LET_GO") == null && builds_a_closure(d_body.variables) {
       h = Hand {
         set_dbref: ops.set_dbref, database: ops.database, free: ops.free_ref,
         alias: scope_fn::def_nr(b, "OpRefAlias"), sentinel: scope_fn::def_nr(b, "OpNullRefSentinel"), live: ops.conv_bool_from_ref
       };
-      b.data.definitions[i].code = [hand_over_rebuilt(b, d.code[0]!, d.variables, h)];
+      b.data.bodies[i].code = [hand_over_rebuilt(b, d_body.code[0]!, d_body.variables, h)];
     }
-    facts = rebound_facts(b, d.code[0]!, d.variables, ops);
+    facts = rebound_facts(b, d_body.code[0]!, d_body.variables, ops);
     if facts == null {
       continue;
     }
     rb = facts!;
-    code = d.code[0]!;
+    code = d_body.code[0]!;
     code = detach_held_backing(code, rb);
-    code = release_on_rebuild(b, d.variables.variables, code, false, rb);
-    code = release_confined_at_end(d.variables.variables, code, rb, b, ops);
-    leaving = leaving_records(code, d.variables, rb);
+    code = release_on_rebuild(b, d_body.variables.variables, code, false, rb);
+    code = release_confined_at_end(d_body.variables.variables, code, rb, b, ops);
+    leaving = leaving_records(code, d_body.variables, rb);
     if len(leaving) > 0 {
       code = keep_leaving_captures(code, rb, leaving);
     }
-    b.data.definitions[i].code = [code];
+    b.data.bodies[i].code = [code];
   }
 }
 
@@ -1435,18 +1436,19 @@ pub fn detach_staying_record_backings(b: ir::Bundle, from: integer, settled: vec
     return;
   }
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     i = d#index;
-    if i < from || !(settled[i] ?? false) || d.def_type != 1 || len(d.code) == 0 {
+    if i < from || !(settled[i] ?? false) || d.def_type != 1 || len(d_body.code) == 0 {
       continue;
     }
-    facts = rebound_facts(b, d.code[0]!, d.variables, ops);
+    facts = rebound_facts(b, d_body.code[0]!, d_body.variables, ops);
     if facts == null {
       continue;
     }
     rb = facts!;
-    code = d.code[0]!;
-    leaving = leaving_records(code, d.variables, rb);
-    code = detach_backings_at_loop_exit(b, code, rb, leaving, d.variables);
-    b.data.definitions[i].code = [code];
+    code = d_body.code[0]!;
+    leaving = leaving_records(code, d_body.variables, rb);
+    code = detach_backings_at_loop_exit(b, code, rb, leaving, d_body.variables);
+    b.data.bodies[i].code = [code];
   }
 }

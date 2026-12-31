@@ -116,16 +116,17 @@ fn is_closure(t: ir::TypeT) -> boolean {
 
 fn places_of(b: ir::Bundle, d_nr: integer, asked: vector<integer>) -> Places {
   def = b.data.definitions[d_nr]!;
+  def_body = b.data.bodies[d_nr]!;
   p = Places {
     b: b,
-    f: def.variables,
+    f: def_body.variables,
     asked: asked,
     set_slot: scope_fn::def_nr(b, "OpSetDbRef"),
     closure_of: scope_fn::def_nr(b, "OpFnRefClosure"),
     copy: scope_fn::def_nr(b, "OpCopyRecord"),
     line: def.position.line
   };
-  walk(p, def.code[0]!, -1);
+  walk(p, def_body.code[0]!, -1);
   p
 }
 
@@ -450,10 +451,10 @@ pub fn held_by(b: ir::Bundle, g: integer) -> vector<Held> {
 }
 
 // The visible or hidden parameter variable `v` is, -1 for none.
-fn parameter(def: ir::Definition, v: integer) -> integer {
-  if scope_fn::is_argument(def.variables, v) {
+fn parameter(def: ir::Definition, def_body: ir::Body, v: integer) -> integer {
+  if scope_fn::is_argument(def_body.variables, v) {
     for a in def.attributes {
-      if a.name == scope_fn::name(def.variables, v) {
+      if a.name == scope_fn::name(def_body.variables, v) {
         return a#index;
       }
     }
@@ -466,7 +467,8 @@ fn parameter(def: ir::Definition, v: integer) -> integer {
 fn held_through(b: ir::Bundle, g: integer, asked: vector<integer>) -> vector<Held> {
   out: vector<Held> = [];
   def = b.data.definitions[g]!;
-  if !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) || scope_fn::has(asked, g) || len([for a in def.attributes if is_closure(a.typedef[0] ?? ir::TyVoid) { 1 }]) == 0 {
+  def_body = b.data.bodies[g]!;
+  if !binds::is_loft_defined(def, def_body) || !ir_pass_tree::has_body(def, def_body) || scope_fn::has(asked, g) || len([for a in def.attributes if is_closure(a.typedef[0] ?? ir::TyVoid) { 1 }]) == 0 {
     return out;
   }
   p = places_of(b, g, asked + [g]);
@@ -475,12 +477,12 @@ fn held_through(b: ir::Bundle, g: integer, asked: vector<integer>) -> vector<Hel
     if q.closure.kind != NAME {
       continue;
     }
-    closure = parameter(def, first_name(p, q.closure.v));
+    closure = parameter(def, def_body, first_name(p, q.closure.v));
     if closure < 0 {
       continue;
     }
     for h in reached(p, q.holder) {
-      holder = parameter(def, h);
+      holder = parameter(def, def_body, h);
       if holder >= 0 && holder != closure && len([for o in out if o.closure == closure && o.holder == holder && o.itself == q.itself { 1 }]) == 0 {
         out += [Held { closure: closure, holder: holder, itself: q.itself }];
       }
@@ -497,15 +499,16 @@ pub fn refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusal
   }
   for d_nr in std_end..len(b.data.definitions) {
     def = b.data.definitions[d_nr]!;
+    def_body = b.data.bodies[d_nr]!;
     // A twin's calls are those of the function it was made from.
-    if def.def_type == 1 && len(def.code) > 0 && !def.name.contains("@") {
-      refuse_in(b, d_nr, def, out);
+    if def.def_type == 1 && len(def_body.code) > 0 && !def.name.contains("@") {
+      refuse_in(b, d_nr, def, def_body, out);
     }
   }
   out
 }
 
-fn refuse_in(b: ir::Bundle, d_nr: integer, def: ir::Definition, out: vector<scope_reshape_refusals::ReshapeRefusal>) {
+fn refuse_in(b: ir::Bundle, d_nr: integer, def: ir::Definition, def_body: ir::Body, out: vector<scope_reshape_refusals::ReshapeRefusal>) {
   p = places_of(b, d_nr, []);
   told: vector<Pair> = [];
   for q in p.puts {
@@ -523,7 +526,7 @@ fn refuse_in(b: ir::Bundle, d_nr: integer, def: ir::Definition, out: vector<scop
     }
     if holder >= 0 && len([for t in told if t.from == holder && t.to == q.line { 1 }]) == 0 {
       told += [Pair { from: holder, to: q.line }];
-      out += [scope_reshape_refusals::ReshapeRefusal { file: def.position.file, line: q.line, message: message(b, def, q, holder) }];
+      out += [scope_reshape_refusals::ReshapeRefusal { file: def.position.file, line: q.line, message: message(b, def, def_body, q, holder) }];
     }
   }
 }
@@ -534,8 +537,8 @@ fn spelled(f: ir::Function, v: integer) -> text {
   name[..at]
 }
 
-fn message(b: ir::Bundle, def: ir::Definition, q: Put, holder: integer) -> text {
-  f = def.variables;
+fn message(b: ir::Bundle, def: ir::Definition, def_body: ir::Body, q: Put, holder: integer) -> text {
+  f = def_body.variables;
   h = spelled(f, holder);
   named = q.closure.kind == NAME && !scope_fn::name(f, q.closure.v).starts_with("_");
   x = if named { spelled(f, q.closure.v) } else { "" };
@@ -544,7 +547,7 @@ fn message(b: ir::Bundle, def: ir::Definition, q: Put, holder: integer) -> text 
     g = binds::original_name(b.data.definitions[q.by]!);
     return "`{g}` may give `{h}` the closure it is handed, which then has one owner or two — answer the closure instead, or choose here (`if … {{ {h} = {given} }}`)";
   }
-  at = parameter(def, holder);
+  at = parameter(def, def_body, holder);
   if at >= 0 {
     keeps = if def.attributes[at]!.hidden { "what this function answers" } else { "`{h}`, which is the caller's," };
     calls = if named { "`{x}`" } else { "a closure this line makes" };

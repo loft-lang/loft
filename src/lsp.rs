@@ -321,7 +321,7 @@ pub fn resolve_at(text: &str, stdlib_dir: &str, line: u32, col: u32) -> Option<H
             if fn_def >= p.data.definitions() {
                 return None;
             }
-            let vars = p.data.def(fn_def).variables();
+            let vars = p.data.body(fn_def).variables();
             let vname = vars.name(var_nr).to_string();
             let sig = format!("{vname}: {}", p.data.display_type_name(vars.tp(var_nr)));
             // The declaration is the binding's earliest occurrence in the buffer.
@@ -1591,7 +1591,7 @@ pub fn inlay_hints(text: &str, name: &str, stdlib_dir: &str) -> Vec<InlayHint> {
         if fn_def >= p.data.definitions() {
             continue;
         }
-        let vars = p.data.def(fn_def).variables();
+        let vars = p.data.body(fn_def).variables();
         // Skip parameters (explicit types) and loop / comprehension binders (their
         // earliest recorded occurrence is a use, not the `name =` declaration).
         if vars.is_argument(var_nr) || !occurrence_is_assignment(text, o.line, o.col, o.len) {
@@ -1722,7 +1722,7 @@ fn identifier_completions(data: &Data, prefix: &str, cursor_line: u32) -> Vec<Co
     // The enclosing function's locals + parameters (loft is flat-scoped per fn, so
     // every one of its variables is in scope at the cursor).
     if let Some(f) = enclosing_fn(data, cursor_line) {
-        let vars = data.def(f).variables();
+        let vars = data.body(f).variables();
         for v in 0..vars.count() {
             let vname = vars.name(v);
             // Skip compiler temporaries (`__acc`, …) and unnamed slots.
@@ -1879,7 +1879,7 @@ fn resolve_receiver_type(data: &Data, receiver: &str, cursor_line: u32) -> Optio
         return Some(named);
     }
     let var_type_in = |f: u32| {
-        let vars = data.def(f).variables();
+        let vars = data.body(f).variables();
         if vars.name_exists(crate::variables::VarName::written(receiver)) {
             let tn = data
                 .type_def_nr(vars.var_type(vars.var(crate::variables::VarName::written(receiver))));
@@ -1955,7 +1955,7 @@ pub fn extract_range(
     let p = parse_lsp_buffer(text, name, stdlib_dir);
     let data = &p.data;
     let f = enclosing_fn(data, start_line)?;
-    let crate::data::Value::Block(b) = data.def(f).code().unspan() else {
+    let crate::data::Value::Block(b) = data.body(f).code().unspan() else {
         return None;
     };
     let (first_op, last_op) = statement_slice(b, start_line, end_line)?;
@@ -2012,7 +2012,7 @@ fn slice_signature(
     first_op: usize,
     last_op: usize,
 ) -> (Vec<u16>, Vec<u16>) {
-    let vars = data.def(f).variables();
+    let vars = data.body(f).variables();
     let slice = &b.operators[first_op..=last_op];
     // Live-in: written before the slice, or a parameter.
     let mut written_before: Vec<u16> = Vec::new();
@@ -2057,12 +2057,12 @@ pub fn extract_inputs(
     let p = parse_lsp_buffer(text, name, stdlib_dir);
     let data = &p.data;
     let f = enclosing_fn(data, start_line)?;
-    let crate::data::Value::Block(b) = data.def(f).code().unspan() else {
+    let crate::data::Value::Block(b) = data.body(f).code().unspan() else {
         return None;
     };
     let (first_op, last_op) = statement_slice(b, start_line, end_line)?;
     let (inputs, _outputs) = slice_signature(data, f, b, first_op, last_op);
-    let vars = data.def(f).variables();
+    let vars = data.body(f).variables();
     Some(inputs.iter().map(|&v| vars.name(v).to_string()).collect())
 }
 
@@ -2153,12 +2153,12 @@ pub fn extract_outputs(
     let p = parse_lsp_buffer(text, name, stdlib_dir);
     let data = &p.data;
     let f = enclosing_fn(data, start_line)?;
-    let crate::data::Value::Block(b) = data.def(f).code().unspan() else {
+    let crate::data::Value::Block(b) = data.body(f).code().unspan() else {
         return None;
     };
     let (first_op, last_op) = statement_slice(b, start_line, end_line)?;
     let (_inputs, outputs) = slice_signature(data, f, b, first_op, last_op);
-    let vars = data.def(f).variables();
+    let vars = data.body(f).variables();
     Some(outputs.iter().map(|&v| vars.name(v).to_string()).collect())
 }
 
@@ -2269,7 +2269,7 @@ pub fn extract_function(
     let p = parse_lsp_buffer(text, name, stdlib_dir);
     let data = &p.data;
     let f = enclosing_fn(data, start_line)?;
-    let crate::data::Value::Block(b) = data.def(f).code().unspan() else {
+    let crate::data::Value::Block(b) = data.body(f).code().unspan() else {
         return None;
     };
     let (first_op, last_op) = statement_slice(b, start_line, end_line)?;
@@ -2285,7 +2285,7 @@ pub fn extract_function(
     }
     // Inputs (E2, live-in-filtered) and outputs (E3) from this one parse.
     let (inputs, outputs) = slice_signature(data, f, b, first_op, last_op);
-    let vars = data.def(f).variables();
+    let vars = data.body(f).variables();
     // E5 — REFUSE a `&`-reference input/output.  A borrow's aliasing can't be safely
     // re-expressed as a by-value parameter/return (the extracted call might copy where
     // the original aliased), so rather than emit a subtly-wrong edit we offer nothing.

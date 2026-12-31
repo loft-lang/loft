@@ -328,7 +328,8 @@ pub fn scope_check_findings(b: ir::Bundle, targets: vector<integer>) -> vector<S
       continue;
     }
     def = b.data.definitions[d_nr]!;
-    if def.def_type != 1 || len(def.code) == 0 || (unspan(def.code[0]!) is NdNull) {
+    def_body = b.data.bodies[d_nr]!;
+    if def.def_type != 1 || len(def_body.code) == 0 || (unspan(def_body.code[0]!) is NdNull) {
       continue;
     }
     sw = ScopeWalk {
@@ -338,7 +339,7 @@ pub fn scope_check_findings(b: ir::Bundle, targets: vector<integer>) -> vector<S
       open: [0],
       found: []
     };
-    walk_scope_node(b, def.variables, d_nr, def.code[0]!, sw);
+    walk_scope_node(b, def_body.variables, d_nr, def_body.code[0]!, sw);
     out += sw.found;
   }
   out
@@ -548,11 +549,12 @@ pub fn unwritten_read_findings(b: ir::Bundle, targets: vector<integer>) -> vecto
       continue;
     }
     def = b.data.definitions[d_nr]!;
-    if def.def_type != 1 || len(def.code) == 0 || (unspan(def.code[0]!) is NdNull) {
+    def_body = b.data.bodies[d_nr]!;
+    if def.def_type != 1 || len(def_body.code) == 0 || (unspan(def_body.code[0]!) is NdNull) {
       continue;
     }
-    mw = MayWriteWalk { releases: releases, line: 0, written: [for _ in 0..len(def.variables.variables) { false }], found: [] };
-    may_flow(def.variables, d_nr, def.code[0]!, mw);
+    mw = MayWriteWalk { releases: releases, line: 0, written: [for _ in 0..len(def_body.variables.variables) { false }], found: [] };
+    may_flow(def_body.variables, d_nr, def_body.code[0]!, mw);
     out += mw.found;
   }
   out
@@ -566,12 +568,13 @@ pub fn unwritten_check_findings(b: ir::Bundle, targets: vector<integer>) -> vect
       continue;
     }
     def = b.data.definitions[d_nr]!;
-    if def.def_type != 1 || len(def.code) == 0 || (unspan(def.code[0]!) is NdNull) {
+    def_body = b.data.bodies[d_nr]!;
+    if def.def_type != 1 || len(def_body.code) == 0 || (unspan(def_body.code[0]!) is NdNull) {
       continue;
     }
     mw = MustWriteWalk { releases: releases, line: 0, found: [] };
-    written: vector<boolean> = [for _ in 0..len(def.variables.variables) { false }];
-    _ = mw_flow(def.variables, d_nr, def.code[0]!, written, mw);
+    written: vector<boolean> = [for _ in 0..len(def_body.variables.variables) { false }];
+    _ = mw_flow(def_body.variables, d_nr, def_body.code[0]!, written, mw);
     out += mw.found;
   }
   out
@@ -592,23 +595,27 @@ pub fn scope_lifetime_lines_by_def(b: ir::Bundle) -> vector<text> {
   out: vector<text> = [for _ in 0..len(b.data.definitions) { "" }];
   for sf in sfs {
     def = b.data.definitions[sf.d_nr]!;
-    vnm = def.variables.variables[sf.var_nr]!.name;
-    out[sf.d_nr] += "  {def.variables.file}\t{def.name}\t@FR-B-Scope\tout-of-scope\t{site_of(sf.line)}\t`{vnm}` is used outside its scope: declared in scope {sf.var_scope}, used in scope {sf.use_scope}, after that scope's end released its value\n";
+    def_body = b.data.bodies[sf.d_nr]!;
+    vnm = def_body.variables.variables[sf.var_nr]!.name;
+    out[sf.d_nr] += "  {def_body.variables.file}\t{def.name}\t@FR-B-Scope\tout-of-scope\t{site_of(sf.line)}\t`{vnm}` is used outside its scope: declared in scope {sf.var_scope}, used in scope {sf.use_scope}, after that scope's end released its value\n";
   }
   for uf in ufs {
     def = b.data.definitions[uf.d_nr]!;
-    vnm = def.variables.variables[uf.var_nr]!.name;
-    out[uf.d_nr] += "  {def.variables.file}\t{def.name}\t@FR-H-Free\tunwritten-free\t{site_of(uf.line)}\t`{vnm}` is released where a path from the function's entry never wrote it: the free reads the frame's leftover bytes\n";
+    def_body = b.data.bodies[uf.d_nr]!;
+    vnm = def_body.variables.variables[uf.var_nr]!.name;
+    out[uf.d_nr] += "  {def_body.variables.file}\t{def.name}\t@FR-H-Free\tunwritten-free\t{site_of(uf.line)}\t`{vnm}` is released where a path from the function's entry never wrote it: the free reads the frame's leftover bytes\n";
   }
   for uf in rfs {
     def = b.data.definitions[uf.d_nr]!;
-    vnm = def.variables.variables[uf.var_nr]!.name;
-    out[uf.d_nr] += "  {def.variables.file}\t{def.name}\t@FR-H-Read\tunwritten-read\t{site_of(uf.line)}\t`{vnm}` is read where nothing has written it yet: the read answers the frame's leftover bytes\n";
+    def_body = b.data.bodies[uf.d_nr]!;
+    vnm = def_body.variables.variables[uf.var_nr]!.name;
+    out[uf.d_nr] += "  {def_body.variables.file}\t{def.name}\t@FR-H-Read\tunwritten-read\t{site_of(uf.line)}\t`{vnm}` is read where nothing has written it yet: the read answers the frame's leftover bytes\n";
   }
   for te in tes {
     def = b.data.definitions[te.d_nr]!;
-    vnm = def.variables.variables[te.var_nr]!.name;
-    out[te.d_nr] += "  {def.variables.file}\t{def.name}\t@FR-H-Free\ttext-after-free\t{site_of(te.line)}\t`{vnm}` is answered after it was released on the way to the `return`: the caller reads freed bytes\n";
+    def_body = b.data.bodies[te.d_nr]!;
+    vnm = def_body.variables.variables[te.var_nr]!.name;
+    out[te.d_nr] += "  {def_body.variables.file}\t{def.name}\t@FR-H-Free\ttext-after-free\t{site_of(te.line)}\t`{vnm}` is answered after it was released on the way to the `return`: the caller reads freed bytes\n";
   }
   out
 }

@@ -114,11 +114,12 @@ pub fn set_ref_reach(b: ir::Bundle) -> vector<boolean> {
   edge_to: vector<integer> = [];
   for d_nr in 0..nd {
     def = &b.data.definitions[d_nr]!;
-    if def.def_type != 1 || len(def.code) == 0 {
+    def_body = &b.data.bodies[d_nr]!;
+    if def.def_type != 1 || len(def_body.code) == 0 {
       continue;
     }
     callees: vector<integer> = [];
-    scan_set_ref_node(b, def.code[0]!, d_nr, set_ref_op, reach, callees);
+    scan_set_ref_node(b, def_body.code[0]!, d_nr, set_ref_op, reach, callees);
     for c in callees {
       edge_from += [d_nr];
       edge_to += [c];
@@ -142,8 +143,8 @@ pub fn set_ref_reach(b: ir::Bundle) -> vector<boolean> {
 }
 
 // Every admitted literal of `d`.
-pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function, orig_code: ir::Node, orig_vars: ir::Function, d_nr: integer = -1, reach_set_ref: vector<boolean> = []) -> ir::Node {
-  if disabled() || !binds::is_loft_defined(d) {
+pub fn rewrite(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, code: ir::Node, f: ir::Function, orig_code: ir::Node, orig_vars: ir::Function, d_nr: integer = -1, reach_set_ref: vector<boolean> = []) -> ir::Node {
+  if disabled() || !binds::is_loft_defined(d, d_body) {
     return code;
   }
   o = ops_of(b);
@@ -956,7 +957,7 @@ fn ref_links_param(b: ir::Bundle, d_nr: integer, p: integer, depth: integer, rea
 // searched at the same depth or shallower reached at least as far under the bound, so a repeat
 // adds nothing.  Without it a function handing `p` to N self-calls is walked N^8 times.
 fn ref_links_param_seen(b: ir::Bundle, d_nr: integer, p: integer, depth: integer, seen: vector<integer>, reach_set_ref: vector<boolean>) -> boolean {
-  if depth > 8 || d_nr < 0 || d_nr >= len(b.data.definitions) || (len(reach_set_ref) > 0 && !reach_set_ref[d_nr]!) || len(b.data.definitions[d_nr]!.code) == 0 {
+  if depth > 8 || d_nr < 0 || d_nr >= len(b.data.definitions) || (len(reach_set_ref) > 0 && !reach_set_ref[d_nr]!) || len(b.data.bodies[d_nr]!.code) == 0 {
     return false;
   }
   key = d_nr * 4096 + p;
@@ -966,7 +967,7 @@ fn ref_links_param_seen(b: ir::Bundle, d_nr: integer, p: integer, depth: integer
     }
   }
   seen += [key * 16 + depth];
-  ref_stores_param(b, b.data.definitions[d_nr]!.code[0]!, p, depth, seen, reach_set_ref)
+  ref_stores_param(b, b.data.bodies[d_nr]!.code[0]!, p, depth, seen, reach_set_ref)
 }
 
 fn ref_stores_param(b: ir::Bundle, n: ir::Node, p: integer, depth: integer, seen: vector<integer>, reach_set_ref: vector<boolean>) -> boolean {

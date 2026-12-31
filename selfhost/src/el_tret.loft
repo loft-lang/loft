@@ -61,7 +61,8 @@ fn to_promote(e: el::El, asked: vector<integer>) -> vector<integer> {
   flagged: vector<integer> = [];
   for nr in asked {
     d = e.b.data.definitions[nr]!;
-    if el::is_active_source(e, d.source) && d.def_type == el::DT_FUNCTION && has_statements(d) && own::text_return_orphan_risk(e.b, nr) != "" {
+    d_body = e.b.data.bodies[nr]!;
+    if el::is_active_source(e, d.source) && d.def_type == el::DT_FUNCTION && has_statements(d_body) && own::text_return_orphan_risk(e.b, nr) != "" {
       flagged += [nr];
     }
   }
@@ -73,7 +74,7 @@ fn to_promote(e: el::El, asked: vector<integer>) -> vector<integer> {
   [for d in flagged if !taken.contains(d) { d }]
 }
 
-fn has_statements(d: ir::Definition) -> boolean {
+fn has_statements(d: ir::Body) -> boolean {
   match d.code[0] ?? ir::NdNull {
     NdBlock { block } => len(block[0]!.operators) > 0,
     _ => false
@@ -94,7 +95,7 @@ fn promote_def(e: el::El, d: integer) {
   if !(el_types::base(e.b.data.definitions[d]!.returned[0] ?? ir::TyVoid) is TyText) {
     return;
   }
-  code = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  code = e.b.data.bodies[d]!.code[0] ?? ir::NdNull;
   bl = match code {
     NdBlock { block } => block[0],
     _ => {
@@ -104,7 +105,7 @@ fn promote_def(e: el::El, d: integer) {
   if len(bl.operators) == 0 {
     return;
   }
-  vars = el_vars::load(el::def(e, d).variables);
+  vars = el_vars::load(el::body(e, d).variables);
   tv = el_vars::create_unique(vars, "__tret", ir::TyText { dep: [] });
   ops: vector<ir::Node> = [];
   last = len(bl.operators) - 1;
@@ -134,8 +135,8 @@ fn promote_def(e: el::El, d: integer) {
     f = swap_variables(f, a, tv);
   }
   bl.result = [ir::TyText { dep: [if a >= 0 { a } else { tv }] }];
-  e.b.data.definitions[d].code = [el_ir::respan(code, ir::NdBlock { block: [bl] })];
-  e.b.data.definitions[d].variables = f;
+  e.b.data.bodies[d].code = [el_ir::respan(code, ir::NdBlock { block: [bl] })];
+  e.b.data.bodies[d].variables = f;
 }
 
 // `ir_diverges`: every path through `n` returns.
@@ -307,16 +308,17 @@ fn renumber_list(l: vector<ir::Node>, from: integer, to: integer) -> vector<ir::
 fn patch_callers(e: el::El, promoted: vector<integer>, after_decls: boolean = false) -> vector<integer> {
   callers: vector<integer> = [];
   for c in e.b.data.definitions {
+    c_body = &e.b.data.bodies[c#index]!;
     cd = c#index;
-    body = c.code[0] ?? ir::NdNull;
+    body = c_body.code[0] ?? ir::NdNull;
     if el_ir::is_null(body) || !calls_short(e, body, promoted) {
       continue;
     }
     callers += [cd];
     if c.def_type == el::DT_GENERIC && !after_decls && len([for tb in e.placed.templates_before if tb.d == cd { 1 }]) == 0 {
-      e.placed.templates_before += [per_file::TemplateBody { d: cd, code: c.code, variables: c.variables }];
+      e.placed.templates_before += [per_file::TemplateBody { d: cd, code: c_body.code, variables: c_body.variables }];
     }
-    vars = el_vars::load(c.variables);
+    vars = el_vars::load(c_body.variables);
     before = len(vars.vars);
     code = patch(e, vars, body, promoted);
     match el_ir::unspan(code) {
@@ -341,8 +343,8 @@ fn patch_callers(e: el::El, promoted: vector<integer>, after_decls: boolean = fa
       },
       _ => {}
     }
-    e.b.data.definitions[cd].code = [code];
-    e.b.data.definitions[cd].variables = el_vars::stored(vars);
+    e.b.data.bodies[cd].code = [code];
+    e.b.data.bodies[cd].variables = el_vars::stored(vars);
   }
   callers
 }

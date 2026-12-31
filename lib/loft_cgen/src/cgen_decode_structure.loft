@@ -1126,7 +1126,7 @@ fn walk_block(x: Cx, w: W, p: Producer, c: Consumer, ops: vector<ir::Node>, wk: 
 // temporary and declaration of the enclosing body its `body` names but the element `elem`, and
 // the frame this body was handed — each name, and a parameter's declaration ("" a local's).
 fn closure_copies(x: Cx, w: W, body: text, elem: integer, temps_before: integer, decls_before: integer, names: vector<text>, decls: vector<text>) {
-  f = x.b.data.definitions[w.index]!.variables;
+  f = x.b.data.bodies[w.index]!.variables;
   ranks = cgen_fn::c_ranks(x, w.index);
   skip = if elem < 0 || elem == 65535 { "" } else { var_name(f.variables[elem]!.name, elem, ranks[elem]!) };
   ids = cgen_parallel::identifiers(body);
@@ -1296,7 +1296,7 @@ pub fn twin_name(x: Cx, mode: integer, d: integer, off: integer, vtp: integer) -
 // argument but the dropped buffer as its shape, a walk twin's closure and its site last.  Each
 // parameter's declaration is kept by variable for a closure that reads one.
 pub fn twin_params(x: Cx, w: W, mode: integer, d: integer) -> vector<text> {
-  f = x.b.data.definitions[d]!.variables;
+  f = x.b.data.bodies[d]!.variables;
   dropped = -1;
   params: vector<text> = [];
   if mode == PS_SHAPE || mode == PS_WALK {

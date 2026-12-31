@@ -99,8 +99,9 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
     let mut total = 0usize;
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
             || def.is_operator()
             || !def.rust().is_empty()
         // A native NAME is no reason to skip: a library export or a compiled stdlib
@@ -109,7 +110,7 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
             continue;
         }
         let mut appends = false;
-        def.code().walk(&mut |n| {
+        def_body.code().walk(&mut |n| {
             // Every pair's element is a mint the append files; a comprehension row reaches it
             // through `OpCopyRecord`, not `OpAppendVector`.
             if matches!(n, Value::Call(c, _) if *c == ops.new_record) {
@@ -125,16 +126,16 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
         if pairs.is_empty() {
             continue;
         }
-        let Some(mut plan) = plan_of(def.code(), &pairs, &ops) else {
+        let Some(mut plan) = plan_of(def_body.code(), &pairs, &ops) else {
             continue;
         };
         plan.whole_copies = whole_copies;
         let _census = crate::rewrite_census::InBody::enter("ir", def.name());
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         merge_arms(&mut code, &pairs);
         let mut minted = vec![false; pairs.len()];
         rewrite(&mut code, &pairs, &plan, &ops, &mut minted);
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
         let n = minted.iter().filter(|m| **m).count();
         assert_eq!(
             n,
@@ -149,10 +150,10 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
         // across it (the C's `@FR-R-RecPtr` wrote a later scalar field through a moved address).
         for p in &pairs {
             for b in &p.binds {
-                data.definitions[d as usize].variables.depend(b.tmp, p.elm);
+                data.bodies[d as usize].variables.depend(b.tmp, p.elm);
             }
         }
-        data.definitions[d as usize].variables.reset_intervals();
+        data.bodies[d as usize].variables.reset_intervals();
         crate::scopes::compute_function_intervals(data, d);
         crate::scopes::assign_function_slots(data, d);
         if trace() {

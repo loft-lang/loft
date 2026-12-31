@@ -323,7 +323,7 @@ fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow:
     at += 1;
   }
   code = el_ir::clone_node(body_of(e, form));
-  vars = scope_fn::copy_function(el::def(e, form).variables);
+  vars = scope_fn::copy_function(el::body(e, form).variables);
   body = body_facts(e, vars, code);
   for h in handed {
     under = h.below;
@@ -335,8 +335,8 @@ fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow:
     }
     code = fix_up(e, vars, code, under, body);
   }
-  e.b.data.definitions[form].variables = vars;
-  e.b.data.definitions[form].code = [code];
+  e.b.data.bodies[form].variables = vars;
+  e.b.data.bodies[form].code = [code];
   form
 }
 
@@ -352,7 +352,8 @@ pub fn follow_written_places(e: el::El) {
   #ends "each round looks at the next definition, and a form is made once for each function and place"
   while d < len(e.b.data.definitions) {
     def = el::def(e, d);
-    if def.def_type == el::DT_FUNCTION && !el_walk_effects::is_def_done(e, d) && len(def.code) > 0 && may_write_a_moved_place(e, def.code[0]!) {
+    def_body = el::body(e, d);
+    if def.def_type == el::DT_FUNCTION && !el_walk_effects::is_def_done(e, d) && len(def_body.code) > 0 && may_write_a_moved_place(e, def_body.code[0]!) {
       follow_function(e, d);
     }
     d += 1;
@@ -361,21 +362,22 @@ pub fn follow_written_places(e: el::El) {
 
 fn follow_function(e: el::El, d: integer) {
   def = el::def(e, d);
-  body = body_facts(e, def.variables, def.code[0]!);
+  def_body = el::body(e, d);
+  body = body_facts(e, def_body.variables, def_body.code[0]!);
   // Most functions move nothing beside a write: they are read, and stay as they are.
-  if !has_a_moved_place(e, def.variables, def.code[0]!, body) {
+  if !has_a_moved_place(e, def_body.variables, def_body.code[0]!, body) {
     return;
   }
-  vars = scope_fn::copy_function(def.variables);
+  vars = scope_fn::copy_function(def_body.variables);
   w = Writes { function: d, line: def.position.line, has_at: false, at: ir::Position { ..def.position }, body: body, changed: false };
   before: vector<ir::Node> = [];
-  code = follow_writes_in(e, vars, el_ir::clone_node(def.code[0]!), before, true, w);
+  code = follow_writes_in(e, vars, el_ir::clone_node(def_body.code[0]!), before, true, w);
   if w.changed {
     if follow_report() {
       eprintln("[place follow] {vars.name} of {def.position.file} follows");
     }
-    e.b.data.definitions[d].variables = vars;
-    e.b.data.definitions[d].code = [code];
+    e.b.data.bodies[d].variables = vars;
+    e.b.data.bodies[d].code = [code];
   }
 }
 
@@ -1578,6 +1580,7 @@ fn link_path(e: el::El, d: integer, depth: integer) -> LinkPath {
     return no_link("a link through too many calls");
   }
   def = el::def(e, d);
+  def_body = el::body(e, d);
   code = body_of(e, d);
   if el_ir::is_null(el_ir::unspan(code)) {
     return no_link(OTHER_FILE);
@@ -1587,7 +1590,7 @@ fn link_path(e: el::El, d: integer, depth: integer) -> LinkPath {
       return no_link(LINK_SHAPE);
     }
   }
-  vars = scope_fn::copy_function(def.variables);
+  vars = scope_fn::copy_function(def_body.variables);
   x = Exits { found: no_link(LINK_SHAPE), out: [], depth: depth, why: "" };
   _ = answer_paths(e, vars, el_ir::clone_node(code), x);
   if x.why != "" {
@@ -1626,14 +1629,14 @@ fn link_form(e: el::El, d: integer, link: LinkPath, depth: integer) -> LinkPath 
   for tp in link.holes {
     out += [scope_pure_reuse::insert_param(e.b, form, first + tp#index, ir::TyRefVar { inner: tp })];
   }
-  vars = scope_fn::copy_function(el::def(e, form).variables);
+  vars = scope_fn::copy_function(el::body(e, form).variables);
   x = Exits { found: no_link(LINK_SHAPE), out: out, depth: depth, why: "" };
   code = answer_paths(e, vars, el_ir::clone_node(body_of(e, form)), x);
   if x.why != "" {
     return no_link(x.why);
   }
-  e.b.data.definitions[form].variables = vars;
-  e.b.data.definitions[form].code = [code];
+  e.b.data.bodies[form].variables = vars;
+  e.b.data.bodies[form].code = [code];
   e.b.data.definitions[form].returned = [ir::TyVoid];
   e.b.data.definitions[form].returned_ref = false;
   LinkPath { param: form, path: ir::NdNull, holes: [], why: "" }

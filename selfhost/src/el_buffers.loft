@@ -188,19 +188,20 @@ fn hands_result_buffer(e: el::El, n: ir::Node, vars: el_vars::Vars, in_container
 // driver the runtime calls through the one shape every driver has (`@FR-R-WorkBuffer`).
 fn def_decline(e: el::El, d: integer, taken: vector<integer>) -> boolean {
   def = el::def(e, d);
+  def_body = el::body(e, d);
   // (Every file of the program, a `use`d one included: only the standard library keeps its
   // locals as they are.)
-  if def.def_type != el::DT_FUNCTION || def.rust != "" || def.source == 0 || el_ir::is_null(def.code[0] ?? ir::NdNull) {
+  if def.def_type != el::DT_FUNCTION || def.rust != "" || def.source == 0 || el_ir::is_null(def_body.code[0] ?? ir::NdNull) {
     return true;
   }
   nm = def.name;
   if nm == "n_main" || corpus_entry(def) || ends_with(nm, "_#drop") || ends_with(nm, "_OpDropAll") || ends_with(nm, "_OpDropAllExcept") || ends_with(nm, "_#copy") || starts_with(nm, "n___lambda_") || taken.contains(d) {
     return true;
   }
-  if lazy_facts::is_candidate(def) || !(el_ir::unspan(def.code[0] ?? ir::NdNull) is NdBlock) {
+  if lazy_facts::is_candidate(def) || !(el_ir::unspan(def_body.code[0] ?? ir::NdNull) is NdBlock) {
     return true;
   }
-  suspends(def.code[0] ?? ir::NdNull)
+  suspends(def_body.code[0] ?? ir::NdNull)
 }
 
 // `Definition::is_corpus_entry_point`: a program function with no authored parameter that
@@ -249,7 +250,7 @@ fn suspends(n: ir::Node) -> boolean {
 // `workers: false` — `targeted_tret_promotion`'s set: the `FnRef` values alone.
 pub fn address_taken(e: el::El, workers: boolean = true) -> vector<integer> {
   out: vector<integer> = [];
-  for d in e.b.data.definitions {
+  for d in e.b.data.bodies {
     taken_in(e, d.code[0] ?? ir::NdNull, out, workers);
   }
   out
@@ -306,10 +307,10 @@ fn taken_in(e: el::El, n: ir::Node, out: vector<integer>, workers: boolean) {
 // Phase A for one definition: the number of locals promoted.
 fn promote_in(e: el::El, d: integer) -> integer {
   vars = with_claims(e, d);
-  code = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  code = e.b.data.bodies[d]!.code[0] ?? ir::NdNull;
   // (Parked while `d` is walked, as `promote_work_buffers_in` does; a direct self-call is admitted
   // all the same, `has_loft_body`, and each frame of the recursion holds a buffer for the next.)
-  e.b.data.definitions[d].code = [ir::NdNull];
+  e.b.data.bodies[d].code = [ir::NdNull];
   promoted = 0;
   // (The promoted locals become parameters in the order they are taken.)
   for v in promotion_order(code, len(vars.vars)) {
@@ -333,15 +334,15 @@ fn promote_in(e: el::El, d: integer) -> integer {
     code = promote_one(e, d, vars, code, v, db);
     promoted += 1;
   }
-  e.b.data.definitions[d].code = [code];
-  e.b.data.definitions[d].variables = el_vars::stored(vars);
+  e.b.data.bodies[d].code = [code];
+  e.b.data.bodies[d].variables = el_vars::stored(vars);
   keep_claims(e, d, vars);
   promoted
 }
 
 // The variable table of `d` with the work refs the rounds before this one added (`el::WorkClaims`).
 fn with_claims(e: el::El, d: integer) -> el_vars::Vars {
-  vars = el_vars::load(el::def(e, d).variables);
+  vars = el_vars::load(el::body(e, d).variables);
   if el_ir::renumbers_vars() && d < len(e.work_claims) {
     vars.work_refs = [for r in e.work_claims[d]!.refs { r }];
     vars.work_claims = [for r in e.work_claims[d]!.claims { r }];
@@ -668,7 +669,7 @@ fn callee_admits(e: el::El, d: integer, i: integer) -> boolean {
 // `Data::has_loft_body`: does `d` have a loft body — here, read ahead by the header sweep, or in the
 // unit of the file a header placed it from?
 fn has_loft_body(e: el::El, d: integer) -> boolean {
-  !el_ir::is_null(el::def(e, d).code[0] ?? ir::NdNull) || e.placed.bodied_elsewhere.contains(d) || e.bodied_ahead.contains(d)
+  !el_ir::is_null(el::body(e, d).code[0] ?? ir::NdNull) || e.placed.bodied_elsewhere.contains(d) || e.bodied_ahead.contains(d)
 }
 
 // Can an answer of type `t` hold parameter `i`'s store past the call?  At any depth: a type
@@ -895,7 +896,7 @@ fn patch_callers(e: el::El, callers: vector<integer>, promoted: vector<integer>,
   for cd in callers {
     // (Every definition's calls, as `patch_callers_in` walks them: a program calling a
     // library's promoted function hands its buffer too.)
-    body = e.b.data.definitions[cd].code[0] ?? ir::NdNull;
+    body = e.b.data.bodies[cd].code[0] ?? ir::NdNull;
     if el_ir::is_null(body) || !calls_short(e, body, promoted) {
       continue;
     }
@@ -921,8 +922,8 @@ fn patch_callers(e: el::El, callers: vector<integer>, promoted: vector<integer>,
       },
       _ => {}
     }
-    e.b.data.definitions[cd].code = [code];
-    e.b.data.definitions[cd].variables = el_vars::stored(vars);
+    e.b.data.bodies[cd].code = [code];
+    e.b.data.bodies[cd].variables = el_vars::stored(vars);
     keep_claims(e, cd, vars);
   }
 }
@@ -1087,7 +1088,7 @@ fn pooled(ctx: integer, vars: el_vars::Vars, def: ir::Definition, d: integer, a_
 // handed to work-buffer parameters of callees off a cycle with it becomes a hidden parameter.
 fn promote_refs_in(e: el::El, d: integer, fresh: vector<integer>, calls: call_groups::CallGraph) -> integer {
   vars = with_claims(e, d);
-  code = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  code = e.b.data.bodies[d]!.code[0] ?? ir::NdNull;
   promoted = 0;
   for r0 in el_vars::in_claim_order(vars, [for x in vars.vars if !x.argument && fresh.contains(d * 65536 + x#index) { x#index }]) {
     r = r0;
@@ -1134,8 +1135,8 @@ fn promote_refs_in(e: el::El, d: integer, fresh: vector<integer>, calls: call_gr
     }
     promoted += 1;
   }
-  e.b.data.definitions[d].code = [code];
-  e.b.data.definitions[d].variables = el_vars::stored(vars);
+  e.b.data.bodies[d].code = [code];
+  e.b.data.bodies[d].variables = el_vars::stored(vars);
   keep_claims(e, d, vars);
   promoted
 }
@@ -1214,7 +1215,7 @@ fn handed_down(e: el::El, d: integer, n: ir::Node, r: integer, calls: call_group
 // `result_refs`: each `__ref_N` a definition mints for a call's hidden plain-vector buffer and
 // owns outright — no argument, inline ref, skip-free ref or view.
 fn result_refs(e: el::El, d: integer) -> vector<integer> {
-  f = el::def(e, d).variables;
+  f = el::body(e, d).variables;
   out: vector<integer> = [];
   for x in f.variables {
     r = x#index;
@@ -1239,8 +1240,9 @@ fn runs_again(e: el::El, calls: call_groups::CallGraph) -> vector<boolean> {
     again += [seeded];
   }
   for d in e.b.data.definitions {
-    if len(d.code) > 0 {
-      looped(d.code[0]!, false, again);
+    d_body = &e.b.data.bodies[d#index]!;
+    if len(d_body.code) > 0 {
+      looped(d_body.code[0]!, false, again);
     }
   }
   n_defs = call_groups::graph_len(calls);
@@ -1306,7 +1308,7 @@ fn promote_result_refs_in(e: el::El, d: integer, again: boolean, calls: call_gro
     return 0;
   }
   vars = with_claims(e, d);
-  code = e.b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  code = e.b.data.bodies[d]!.code[0] ?? ir::NdNull;
   n = 0;
   for r in el_vars::in_claim_order(vars, refs) {
     elem = admit_result_ref(e, d, vars, code, r, calls);
@@ -1323,8 +1325,8 @@ fn promote_result_refs_in(e: el::El, d: integer, again: boolean, calls: call_gro
     }
   }
   if n > 0 {
-    e.b.data.definitions[d].code = [code];
-    e.b.data.definitions[d].variables = el_vars::stored(vars);
+    e.b.data.bodies[d].code = [code];
+    e.b.data.bodies[d].variables = el_vars::stored(vars);
     keep_claims(e, d, vars);
   }
   n
@@ -1465,7 +1467,8 @@ fn result_bind(e: el::El, d: integer, vars: el_vars::Vars, code: ir::Node, r: in
         }
       }
       cd = el::def(e, callee);
-      if cd.def_type != el::DT_FUNCTION || cd.rust != "" || (!(el_ir::unspan(cd.code[0] ?? ir::NdNull) is NdBlock) && !per_file::is_placed_bodied(e.placed, callee)) {
+      cd_body = el::body(e, callee);
+      if cd.def_type != el::DT_FUNCTION || cd.rust != "" || (!(el_ir::unspan(cd_body.code[0] ?? ir::NdNull) is NdBlock) && !per_file::is_placed_bodied(e.placed, callee)) {
         return -1;
       }
       ca = cd.attributes[at];

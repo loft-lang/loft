@@ -47,7 +47,8 @@ impl Terms {
     /// Describe the temps of function `d_nr` from its body.
     pub(super) fn of(data: &Data, d_nr: u32) -> Terms {
         let def = data.def(d_nr);
-        let vars = &def.variables;
+        let def_body = data.body(d_nr);
+        let vars = &def_body.variables;
         let mut temps: BTreeMap<String, Vec<(u32, String)>> = BTreeMap::new();
         // An owner witness stands for its local; a buffer for the source local whose type
         // depends on it (`v` for `__vdb_1`).
@@ -70,7 +71,7 @@ impl Terms {
         // appears: the descriptions of last resort.
         let mut made: BTreeMap<u16, u32> = BTreeMap::new();
         let mut seen: BTreeMap<u16, u32> = BTreeMap::new();
-        def.code.walk(&mut |n| match n {
+        def_body.code.walk(&mut |n| match n {
             Value::Line(l) => line = *l,
             Value::Var(t) => {
                 seen.entry(*t).or_insert(line);

@@ -71,7 +71,7 @@ fn var_reads(n: ir::Node, out: vector<integer>) {
 // their buffer (`@FR-R-ElemFirst`).
 pub fn owners(b: ir::Bundle, d: integer, apr: opt_apart_records::Plan, filled: vector<integer> = []) -> Owners {
   out = Owners { vars: [], why: [] };
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   apart = opt_apart_vector::roles(b, d);
   if apart.any {
     for a in apart.apart {

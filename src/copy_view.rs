@@ -36,16 +36,16 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
     if !crate::keys::copy_view_enabled() || data.def_type(d_nr) != DefType::Function {
         return;
     }
-    if !matches!(data.def(d_nr).code().unspan(), Value::Block(_)) {
+    if !matches!(data.body(d_nr).code().unspan(), Value::Block(_)) {
         returned_walk(data, d_nr);
         return;
     }
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     // Only a record local is a candidate, and the test is made in the walk: a compile pays
     // this pass for every function, and most have no record copy at all.
     let mut candidates: Vec<(u16, Shape)> = Vec::new();
     {
-        let vars = data.def(d_nr).variables();
+        let vars = data.body(d_nr).variables();
         code.walk(&mut |n| {
             if let Value::Set(t, rhs) = n
                 && record_of(vars.tp(*t)).is_some()
@@ -64,7 +64,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
             &frees,
             crate::keys::trace_copy_view(),
         );
-        data.definitions[d_nr as usize].code = code;
+        data.bodies[d_nr as usize].code = code;
         return;
     }
     // A join arm's `L = a` is the join's to judge, never a candidate of its own.
@@ -80,7 +80,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
     let frees = crate::const_fn::free_ops(data);
     let trace = crate::keys::trace_copy_view();
     for (t, shape) in candidates {
-        let vars = data.def(d_nr).variables();
+        let vars = data.body(d_nr).variables();
         match admit(&code, vars, data, &frees, t, &shape) {
             Ok(rd) => {
                 apply(&mut code, data, d_nr, &frees, t, &shape, rd);
@@ -89,7 +89,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
                     eprintln!(
                         "[copy-view] fn={} local={} VIEWS its source instead of copying it",
                         data.def(d_nr).name(),
-                        data.def(d_nr).variables().name(t)
+                        data.body(d_nr).variables().name(t)
                     );
                 }
             }
@@ -111,7 +111,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
         }
     }
     walk_clause(&mut code, data, d_nr, &frees, trace);
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
 }
 
 /// The walk clause over a body the scope pass gave a prelude, `{ x = null; … }` then the body
@@ -120,7 +120,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
 /// returned local, so only the walk clause is asked, of the block; a null init of a local that
 /// becomes a view is a view's init too.
 fn returned_walk(data: &mut Data, d_nr: u32) {
-    let Value::Insert(ops) = data.def(d_nr).code().unspan() else {
+    let Value::Insert(ops) = data.body(d_nr).code().unspan() else {
         return;
     };
     let Some((last, prelude)) = ops.split_last() else {
@@ -134,7 +134,7 @@ fn returned_walk(data: &mut Data, d_nr: u32) {
         return;
     }
     let n = ops.len() - 1;
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     if let Value::Insert(ops) = &mut code {
         let mut body = std::mem::replace(&mut ops[n], Value::Null);
         let frees = crate::const_fn::free_ops(data);
@@ -147,7 +147,7 @@ fn returned_walk(data: &mut Data, d_nr: u32) {
         );
         ops[n] = body;
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
 }
 
 /// What a candidate bind copies from: one source, or a join's arms as (lift, source).
@@ -576,7 +576,7 @@ fn apply(
     let dead: HashSet<u16> = lifts.iter().copied().chain(std::iter::once(t)).collect();
     strip(code, &dead, frees);
     let sources: Vec<u16> = shape.sources();
-    let vars = &mut data.definitions[d_nr as usize].variables;
+    let vars = &mut data.bodies[d_nr as usize].variables;
     let tp = vars.tp(t).with_deps(&Deps::frame(sources));
     vars.set_type(t, tp);
     for l in lifts {
@@ -995,7 +995,7 @@ fn walk_clause(code: &mut Value, data: &mut Data, d_nr: u32, frees: &[u32], trac
     }
     let mut cands: Vec<u16> = Vec::new();
     {
-        let vars = data.def(d_nr).variables();
+        let vars = data.body(d_nr).variables();
         code.walk(&mut |n| {
             if let Value::Set(t, rhs) = n
                 && matches!(rhs.unspan(), Value::Var(a) if !vars.is_loop_step_view(*a))
@@ -1007,7 +1007,7 @@ fn walk_clause(code: &mut Value, data: &mut Data, d_nr: u32, frees: &[u32], trac
         });
     }
     for t in cands {
-        let vars = data.def(d_nr).variables();
+        let vars = data.body(d_nr).variables();
         // `@FR-O-Move` — a walk answered at the function's tail is admitted where the return
         // already borrows every parameter it walks: the parser answered that borrow on this
         // same verdict (`walk_view_of_argument`), so the walk must be the view it promised.
@@ -1044,7 +1044,7 @@ fn walk_clause(code: &mut Value, data: &mut Data, d_nr: u32, frees: &[u32], trac
                     eprintln!(
                         "[copy-view] fn={} local={} WALKS its source as a view",
                         data.def(d_nr).name(),
-                        data.def(d_nr).variables().name(t)
+                        data.body(d_nr).variables().name(t)
                     );
                 }
             }
@@ -1150,8 +1150,9 @@ fn without_tail_exit(code: &Value, t: u16) -> Option<Value> {
 /// every other function, which the oracle classes from its body as before.
 pub fn walks_into_return(data: &Data, d_nr: u32) -> Option<u16> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     // After the scope pass the body may sit under its prelude (`returned_walk`).
-    let bl = match def.code().unspan() {
+    let bl = match def_body.code().unspan() {
         Value::Block(bl) => bl,
         Value::Insert(ops) => match ops.split_last() {
             Some((last, prelude))
@@ -1176,7 +1177,7 @@ pub fn walks_into_return(data: &Data, d_nr: u32) -> Option<u16> {
         },
         _ => return None,
     };
-    let vars = def.variables();
+    let vars = def_body.variables();
     if vars.is_argument(t) || def.returned().depend().is_empty() {
         return None;
     }
@@ -1278,13 +1279,13 @@ fn apply_walk(
     binds(code, t, get_field, tp_nr);
     let views: Vec<u16> = std::iter::once(t).chain(steps.iter().copied()).collect();
     for &v in &views {
-        if let Some(w) = data.def(d_nr).variables().owner_witness(v) {
+        if let Some(w) = data.body(d_nr).variables().owner_witness(v) {
             strip_mentions(code, w);
         }
     }
     let dead: HashSet<u16> = views.iter().copied().collect();
     strip(code, &dead, frees);
-    let vars = &mut data.definitions[d_nr as usize].variables;
+    let vars = &mut data.bodies[d_nr as usize].variables;
     let deps = Deps::frame(sources.to_vec());
     for &v in &views {
         let tp = match vars.tp(v) {

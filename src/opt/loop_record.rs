@@ -83,11 +83,12 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
     let mut total = 0usize;
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
             || def.is_operator()
             || !def.rust().is_empty()
-            || calls_a_generator(data, def.code())
+            || calls_a_generator(data, def_body.code())
         {
             laps.lap("skip");
             continue;
@@ -105,11 +106,11 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
             continue;
         }
         let _census = crate::rewrite_census::InBody::enter("ir", data.def(d).name());
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         let mut hoisted: HashMap<u16, u16> = HashMap::new();
         rewrite(&mut code, &recs, &ops, &mut hoisted, false);
-        data.definitions[d as usize].code = code;
-        let vars = &mut data.definitions[d as usize].variables;
+        data.bodies[d as usize].code = code;
+        let vars = &mut data.bodies[d as usize].variables;
         for (v, scope) in &hoisted {
             vars.move_scope(*v, *scope);
         }
@@ -118,13 +119,13 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
         if n == 0 {
             continue;
         }
-        data.definitions[d as usize].variables.reset_intervals();
+        data.bodies[d as usize].variables.reset_intervals();
         crate::scopes::compute_function_intervals(data, d);
         crate::scopes::assign_function_slots(data, d);
         laps.lap("intervals");
         let refill = hoisted.keys().filter(|v| recs[v].lr.refill).count();
         if trace() {
-            let vars = data.def(d).variables();
+            let vars = data.body(d).variables();
             for v in hoisted.keys() {
                 eprintln!(
                     "[ir-loop-record] fn={} {} kept across the passes{}",
@@ -157,7 +158,8 @@ fn admit(
     // all, which a kept store cannot beat) is left to it.
     let owned = crate::opt::buffer_owner::owners(data, stores, d, apr);
     let def = data.def(d);
-    let vars = def.variables();
+    let def_body = data.body(d);
+    let vars = def_body.variables();
     let mut recs: HashMap<u16, Rec> = HashMap::new();
     for (v, rec) in found.recs {
         let Type::Reference(_, _) = vars.tp(v).base() else {
@@ -175,7 +177,7 @@ fn admit(
             continue;
         }
         let vectors = if rec.refill {
-            record_type(def.code(), v, ops)
+            record_type(def_body.code(), v, ops)
                 .map(|tp| vector_fields(stores, tp))
                 .unwrap_or_default()
         } else {
@@ -456,11 +458,11 @@ fn literal_clause(
         return 0;
     }
     let _census = crate::rewrite_census::InBody::enter("ir", data.def(d).name());
-    let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
     guard_literal_mints(&mut code, &kept, ops);
-    data.definitions[d as usize].code = code;
+    data.bodies[d as usize].code = code;
     if trace() {
-        let vars = data.def(d).variables();
+        let vars = data.body(d).variables();
         let mut names: Vec<&str> = kept.iter().map(|v| vars.name(*v)).collect();
         names.sort_unstable();
         for n in names {
@@ -679,9 +681,9 @@ fn literal_temporaries(
     apr: &crate::opt::apart_records::RecPlan,
     ops: &Ops,
 ) -> std::collections::HashSet<u16> {
-    let def = data.def(d);
-    let vars = def.variables();
-    let code = def.code();
+    let def_body = data.body(d);
+    let vars = def_body.variables();
+    let code = def_body.code();
     // The candidates: every local a literal is built in, of a plain no-heap record type.
     let mut temps: HashMap<u16, bool> = HashMap::new();
     code.walk(&mut |n| {
