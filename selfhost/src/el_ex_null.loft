@@ -841,7 +841,7 @@ pub fn file_attr_set(e: el::El, vars: el_vars::Vars, fv: integer, attr: text, rh
   }
   v0 = stored(e, vars, x, et);
   if v0 == null {
-    if !el_types::is_unknown(x.tp) { el::mistake(e, rhs, "Cannot assign {el_convert::source_type_name(e, x.tp)} to a field of type {el_convert::source_type_name(e, et)}"); }
+    if !el_types::is_unknown(x.tp) { el::mistake(e, el::past_node(e, rhs), "Cannot assign {el_convert::source_type_name(e, x.tp)} to a field of type {el_convert::source_type_name(e, et)}"); }
     return ex(ir::NdNull, ir::TyVoid);
   }
   v = v0!;

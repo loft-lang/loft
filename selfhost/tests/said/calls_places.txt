@@ -1,0 +1,118 @@
+=== the_count_of_a_repeated_element
+--- file count.loft
+fn main() {
+  v = [1; "a"];
+  println("{len(v)}");
+}
+--- file added.loft
+fn main() {
+  v: vector<integer> = [];
+  v += [1; "a"];
+  println("{len(v)}");
+}
+--- file field.loft
+struct V { v: vector<integer> }
+fn main() {
+  p = V { v: [1; "a"] };
+  println("{len(p.v)}");
+}
+--- file records.loft
+struct P { n: integer }
+fn main() {
+  v = [P { n: 1 }; "a"];
+  println("{len(v)}");
+}
+--- loft 3 --interpret count.loft
+error: Expect a number as the object multiplier
+  --> count.loft:2:15
+  |
+2 |   v = [1; "a"];
+  |               ^
+
+%%%
+--- loft 3 --interpret added.loft
+error: Expect a number as the object multiplier
+  --> added.loft:3:16
+  |
+3 |   v += [1; "a"];
+  |                ^
+
+%%%
+--- loft 3 --interpret field.loft
+error: Expect a number as the object multiplier
+  --> field.loft:3:22
+  |
+3 |   p = V { v: [1; "a"] };
+  |                      ^
+
+%%%
+--- loft 3 --interpret records.loft
+error: Expect a number as the object multiplier
+  --> records.loft:3:24
+  |
+3 |   v = [P { n: 1 }; "a"];
+  |                        ^
+
+%%%
+=== a_value_that_does_not_fit_its_field
+--- file stored.loft
+struct P { n: integer, m: integer?, t: text? }
+fn steps() -> iterator<integer> { yield from 5; }
+fn stored(p: P) { p.n = "a"; }
+fn absent(p: P) { p.m = "a"; }
+fn told(p: P) { p.t = 5; }
+fn main() {
+  p = P { n: 1 };
+  stored(p);
+  absent(p);
+  told(p);
+  for s in steps() { println("{s} {p}"); }
+}
+--- loft 3 --interpret stored.loft
+error: yield from requires an iterator expression
+  --> stored.loft:2:48
+  |
+2 | fn steps() -> iterator<integer> { yield from 5; }
+  |                                                ^
+
+error: Cannot assign text to a field of type integer
+  --> stored.loft:3:29
+  |
+3 | fn stored(p: P) { p.n = "a"; }
+  |                             ^
+
+error: Cannot assign text to a field of type integer?
+  --> stored.loft:4:29
+  |
+4 | fn absent(p: P) { p.m = "a"; }
+  |                             ^
+
+error: Cannot assign integer to a field of type text?
+  --> stored.loft:5:25
+  |
+5 | fn told(p: P) { p.t = 5; }
+  |                         ^
+
+warning[loop-without-end]: this `for` over the program's own generator has no end of its own and does not say what ends it
+  --> stored.loft:11:3
+   |
+11 |   for s in steps() { println("{s} {p}"); }
+   |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 4 previous errors
+=== a_tuple_of_one
+--- file alone.loft
+fn main() {
+  a = (1,);
+  println("{a}");
+}
+--- loft 3 --interpret alone.loft
+error: Tuple literals require at least 2 elements
+  --> alone.loft:2:12
+  |
+2 |   a = (1,);
+  |            ^
+
+error: aborting due to 1 previous error

@@ -6319,6 +6319,7 @@ int64_t loft_crt_foreground(const char *words, int64_t len, int64_t ms) {
     close(report[0]);
     int status = 0, late = 0;
     if (pid > 0) {
+        loft_proc_watch(&loft_main_cx, '+', pid);
         struct timespec t0, t, nap = { 0, 2000000 };
         clock_gettime(CLOCK_MONOTONIC, &t0);
         for (;;) {
@@ -6333,6 +6334,7 @@ int64_t loft_crt_foreground(const char *words, int64_t len, int64_t ms) {
                 nanosleep(&nap, 0);
             }
         }
+        loft_proc_watch(&loft_main_cx, '-', pid);
     }
     signal(SIGINT, was_int);
     signal(SIGQUIT, was_quit);
@@ -6405,10 +6407,12 @@ int64_t loft_crt_measured_run(const char *words, int64_t len) {
     int failed = pid < 0 || read(report[0], &not_there, 1) == 1;
     close(report[0]);
     if (pid < 0) return -1;
+    loft_proc_watch(&loft_main_cx, '+', pid);
     int status = 0;
     struct rusage ru;
     while (waitpid(pid, &status, 0) < 0)
         if (errno != EINTR) return -1;
+    loft_proc_watch(&loft_main_cx, '-', pid);
     /* (The one child this process has.) */
     if (failed || getrusage(RUSAGE_CHILDREN, &ru) != 0) return -1;
     loft_crt_run_peak = loft_crt_peak_kib(&ru);

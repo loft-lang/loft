@@ -1,0 +1,25 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-P-Rep-Scalar, for one element and for a run — `a: T` binds the element where `T` is the
+// type the elements have: a number, a text, a record, a narrow number, one that may be absent,
+// and the type variable of a generic function, which loft in loft refused as another struct.
+
+struct P { x: integer }
+
+fn number(v: vector<integer>) -> integer { match v { [a: integer, ..] => a, _ => 0 } }
+fn last(v: vector<text>) -> text { match v { [.., a: text] => a, _ => "-" } }
+fn record(v: vector<P>) -> integer { match v { [a: P] => a.x, _ => 0 } }
+fn narrow(v: vector<u8>) -> integer { match v { [_, a: u8] => a, _ => 0 } }
+fn generic<T>(v: vector<T>) -> T? { match v { [_, a: T, ..] => a, _ => null } }
+fn generic_run<T>(v: vector<T>) -> integer { match v { [_, xs: T*] => len(xs), _ => 0 } }
+
+fn main() {
+  assert(number([7, 8]) == 7, "a number: {number([7, 8])}");
+  assert(last(["a", "bc"]) == "bc", "a text: {last(["a", "bc"])}");
+  assert(record([P { x: 4 }]) == 4, "a record: {record([P { x: 4 }])}");
+  assert(narrow([1 as u8, 200 as u8]) == 200, "a narrow number: {narrow([1 as u8, 200 as u8])}");
+  assert(generic([5, 6]) == 6, "a type variable: {generic([5, 6])}");
+  assert(generic(["x", "yz"]) == "yz", "a type variable over text: {generic(["x", "yz"])}");
+  assert(generic_run([5, 6, 7]) == 2, "a run of a type variable: {generic_run([5, 6, 7])}");
+}

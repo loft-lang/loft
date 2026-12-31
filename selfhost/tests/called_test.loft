@@ -60,5 +60,8 @@ fn test_what_is_warned_or_refused_in_two_wordings() { called::holds("calls_warne
 // What the two halves say in words of their own: a null put into a tuple, `&` where it does not belong, a type of a
 // library that is not imported, a copy that could not be a move, and what the stores hold.
 fn test_what_each_half_says_its_own_way() { called::holds("calls_reworded", 16); }
+// A message about a value stands where the value ends, on its own line, as an editor shows it.
+fn test_where_a_message_stands() { called::holds("calls_places", 3); }
+
 
 fn test_a_warning_that_is_switched_off() { called::holds("calls_opt_outs", 3); }

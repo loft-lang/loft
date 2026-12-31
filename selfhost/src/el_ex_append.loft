@@ -282,7 +282,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         evals: vector<Ex> = [for evx2 in ev_items { el_ex_assign::expression(e, vars, evx2) }];
         ev_rep_x = if ev_rep_n >= 0 { el_ex_assign::expression(e, vars, ev_rep_n) } else { ex(ir::NdNull, ir::TyVoid) };
         if ev_rep_n >= 0 && !(el_types::base(ev_rep_x.tp) is TyInteger) && !(e.first_pass && el_types::is_unknown(ev_rep_x.tp)) {
-          el::mistake(e, ev_rep_n, "Expect a number as the object multiplier");
+          el::mistake(e, el::past_node(e, ev_rep_n), "Expect a number as the object multiplier");
           return ex(ir::NdNull, ir::TyVoid);
         }
         if e.first_pass {

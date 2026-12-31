@@ -1299,7 +1299,7 @@ pub fn yield_from(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   sub = el_ex_assign::expression(e, vars, n);
   if !(sub.tp is TyIterator) {
     if !e.first_pass && !cursor_vector_mismatch(e, sub, ir::TyIterator { step: match el_types::base(sub.tp) { TyVector { inner: yfi } => yfi, _ => ir::TyVoid }, inner: ir::TyNull }) {
-      if !el_types::is_unknown(sub.tp) { el::diag_error(e, n, "yield from requires an iterator expression"); }
+      if !el_types::is_unknown(sub.tp) { el::diag_error(e, el::past_node(e, n), "yield from requires an iterator expression"); }
     }
     return ex(ir::NdNull, ir::TyVoid);
   }

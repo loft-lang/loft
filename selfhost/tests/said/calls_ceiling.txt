@@ -23,7 +23,25 @@ fn test_after() {
 
   where the memory is
     main_vector<Cell>        kt=%%  in 1 store
-    ?                        kt=%% KiB  in 5 stores
+    ?                        kt=%%
+
+  One type holding nearly all of it in ONE store is a runaway length;
+  the same total spread over very many stores is a leak.
+
+  Raise or remove the limit with LOFT_MEMORY_LIMIT=<size|0>, e.g. 8G.
+
+  FAIL  runaway.loft  (1 failed, 2 passed)
+
+test result: FAILED. 1 failed; 2 passed; 3 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- or
+  FAIL  runaway.loft::test_runaway  —  loft: store memory limit reached — %% in use, limit 64.0 MiB
+
+  the growth that crossed it
+    a store of type `main_vector<Cell>` (kt=%%) growing %%
+
+  where the memory is
+    main_vector<Cell>        kt=%%  in 1 store
+    ?                        kt=%%
 
   One type holding nearly all of it in ONE store is a runaway length;
   the same total spread over very many stores is a leak.
@@ -50,7 +68,25 @@ fn test_modest() {
 
   where the memory is
     main_vector<Cell>        kt=%%  in 1 store
-    ?                        kt=%% KiB  in 5 stores
+    ?                        kt=%%
+
+  One type holding nearly all of it in ONE store is a runaway length;
+  the same total spread over very many stores is a leak.
+
+  Raise or remove the limit with LOFT_MEMORY_LIMIT=<size|0>, e.g. 8G.
+
+  FAIL  modest.loft  (1 failed, 0 passed)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- or
+  FAIL  modest.loft::test_modest  —  loft: store memory limit reached — %% in use, limit 1.0 MiB
+
+  the growth that crossed it
+    a store of type `main_vector<Cell>` (kt=%%) growing %%
+
+  where the memory is
+    main_vector<Cell>        kt=%%  in 1 store
+    ?                        kt=%%
 
   One type holding nearly all of it in ONE store is a runaway length;
   the same total spread over very many stores is a leak.
