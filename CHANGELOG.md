@@ -1221,6 +1221,12 @@ a read went from about 930 ns to 80 ns.
 **Loading a checked image costs less.**  `store_load`'s check of a large file adds about a
 fifth to the load, where it added up to half again; a small file is unchanged.
 
+**Walking a tree through a function that answers its children is no longer quadratic.**  With
+`fn kids(t: Tree) -> vector<Tree> { t.kids }`, the loop `for c in kids(t) { … }` copied the whole list,
+and everything below it, at every node.  Where the caller only reads the answer, and nothing it runs
+meanwhile can change what the list holds, the list is now read where it lies.  A function that builds its
+answer (`[l, r]`) still hands over a list of its own (loft#3171).
+
 **A large program compiles faster.**  A function that changes a record with many fields no
 longer re-checks every field against every element parameter, only the fields that can hold the
 element.  The 200 files of the self-hosted front end went from about 16 to 12 minutes, the
@@ -1240,6 +1246,30 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A function that answers a list inside a member of its argument answers a copy.**  Where two structs
+contain each other (`struct Bx { inn: In }`, `struct In { ps: vector<integer>, up: Bx? }`),
+`fn f(b: Bx) -> vector<integer> { b.inn.ps }` handed up the list of `b` itself, and an append to the answer
+changed `b`.  So did `t.h[3]?.ps` out of a hash, and `(o ?? d).inn.ps`; with an `if` in that place a list could
+be released twice, which stopped the program (loft#3660).
+
+**A part of a list's element that a pattern captured keeps the value it matched when the list moves.**  In
+`if ds[0]!.s is Box { c } { ds += […]; … }`, with a `!` in the subject, `c` went on naming the room the list had: it read
+an empty list or other records' bytes, and a write through it afterwards changed them.  So did a `match` whose arm calls a
+function that moves the list.  `c` is a copy from the move on now, as it was without the `!`.  Not covered yet is one
+statement that both moves the list and writes to the place the pattern found, `c += [grow(e)]` or `r.l = grow(e)`: write
+`x = grow(e);` before the pattern (loft#3533).
+
+**A page built a second time keeps the fonts and files of its libraries.**  `--html` on an unchanged program left out
+what a library declares with `[[font]]` and `[[embed]]`, and said nothing; the first build had them (loft#3662).
+
+**A closure made through a function value keeps the closure it was given.**  With `w` a parameter that holds a function,
+`for i in 0..3 { f = made(i); a = w(f) }` released `f` at the end of each pass although `a` still called it, and `a()`
+answered from another value's memory with no message.  The same held for a `w` that a call answers.  `a = h.w(5)`, `w` a
+function in a struct's field, never released its closure (#3441).
+The same goes for an `f` that ends with an `if`, a `match` arm or a plain block, and for `a = if c { f = made(4); w(f) } else { … }`.
+Two forms still answer wrong: an `f` that a function value made and that is read again after `w(f)`, and a named `f`
+whose captured value has a `drop` hook.  Bind `f` first, beside `a`, ahead of the loop or the block.
 
 A function that calls itself with `return f(…)` and answers a part of a parameter compiles again when it has a local
 with an `operator drop` that holds a stored `reference<T>`.  It stopped with "Incorrect var __ret_1" (loft#3655).

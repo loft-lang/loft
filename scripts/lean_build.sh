@@ -41,6 +41,6 @@ for a in "$@"; do
   prev=$a
 done
 if [ "$bin_loft" = 1 ] && [ "$lib" = 0 ]; then
-  exec scripts/cargo_turn.py run -- cargo rustc "${features[@]}" "$@" -- -C codegen-units=1
+  exec cargo rustc "${features[@]}" "$@" -- -C codegen-units=1
 fi
-exec scripts/cargo_turn.py run -- cargo build "${features[@]}" "$@"
+exec cargo build "${features[@]}" "$@"

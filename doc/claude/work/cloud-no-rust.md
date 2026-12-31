@@ -2,12 +2,51 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Your batch of 267 tests is joined**, with the cure of issue #3634, the returned field that was released twice, and its
-two cells in the language suite.  Merge `origin/tuxedo-merger` before you go on.  Open now: 36 `language`, 17 `wrapper`,
-59 `output`, 311 `host`.
+**Now: offer the batch that closes the class `host`** (ten rows are left open on your branch).  Finish its type check and
+the tests that the commit text names as not run, cure what they show, then a `Ready-to-merge:` line.
 
-**Next: the 53 rows of `language` and `wrapper` first**, to zero; then the 59 of `output`.  For each `host` row say in the
-ledger which tool it waits for, so that the rows which need no tool of the one `loft` program can be done now.
+**In that batch, a red step of `main`** (Test, windows-latest, heavy): two of your tests need more than their
+bound of 120 s on Windows.  `library_runs_test.loft` runs 18 programs in `test_a_library_runs_its_own_tests`, and
+`library_programs_test.loft` runs all of its programs in one function.  Cut each into files of their own with a part of
+the programs, so that a part stays well under a minute there; every program stays tested and the bound is not raised.
+`image_content_test` and `https_tests` need the same cut: they pass on a retry only.  So does `rule_places_test`, for
+another cause: `tests/scripts/a-file-read-loop-holds-its-cursor.loft` writes a file of a fixed name in the temporary
+directory (its `fn path`), so two runs at the same time write one file.  Give the name a part of its own for each run.
+
+**Move to the new base before your next row**: `integration-ready` has the Body structure, and its loft and tools can be
+downloaded.  Thirteen of your files meet the change.  The five steps are in
+[README.md § Over to the Body structure](README.md#over-to-the-body-structure).
+
+**Next: issue #3663, decided by the owner.**  `loft self-update` on a daily build installs the newest daily build when
+there is a newer one.  The issue says all that is wanted.  Both halves in one offer: `src/self_update.rs` and
+`self_update_cmd` in `src/main.rs`, `selfhost/src/lil_self_update.loft`, `lil_release.loft` and `lil_help.loft`.  Claim
+it when you start.  Its test serves the files of a daily build locally; no test fetches a real one.
+
+**After it: issue #3668, decided by the owner**, a wrong answer that nothing reports: a second declaration of a name
+that still exists (`total: integer = 9` in a block, over an outer `total`) is refused, with two ways out in the message.
+The comment on the issue says what is wanted; the decision is C221.
+
+**Then: issue #3637, decided by the owner.**  A file's own definition wins over a name that `use lib::*` brings in,
+with one advice; a name imported by itself (`use lib::(a, b)`) stays refused.  Decision C98 and the last comment on the
+issue say what is wanted, the cells and the text included.  Rust and loft in loft together.
+
+**After #3637, eight small ones of the parser, each decided or settled by a rule, in this order:** issue #3673 (a number is
+taken where a character belongs, and the other way round; (C-Only) refuses it; count first who leans on it), issue #3674 (a
+field given twice in a literal is refused), issue #3671 (a statement that does nothing gets the `dropped-result` warning; with
+it the message for a write to a constant, which reads "Not implemented operation = for type integer"), issue #3672 (`split`
+accepts a text), issue #3675 (a value compared with itself or assigned to itself gets a warning), issue #3676 (a whole-number
+division that goes into a float gets a warning), issue #3677 (`lost-write` for a text and a
+tuple parameter), issue #3678 (`x?.f ?? d` never uses `d` for an absent `x`: a warning).  Both halves each
+time; one offer for each.
+
+**A red check of yours, with your next offer**: `called_built_test.loft`, `a_nest_with_no_thread_for_its_next_stack_is_refused`,
+fails in the corpus job of `integration-ready`.  `nest.sh` starts `target/release/loft`, and the machine answers "Permission
+denied": a program that is downloaded there has lost its right to run.  See first which loft the other rows start there and
+let this one start the same.
+
+**Then the ten rows**: the nine of `host_call.rs` (cut their loft test into parts that each stay within the time bound;
+the bound is not raised), and `nullable_ret_buffer.rs` and `nstore_caret.rs`.  After them, the rows that wait for
+something: go through them once and close each whose reason is gone.
 
 **Your earlier offer is joined**: the Windows and macOS cures, the six issues and the rows of the ledger.  Merge
 `origin/tuxedo-merger` before you go on.  The join added three things that an offer needs from you next time: the

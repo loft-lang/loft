@@ -146,10 +146,11 @@ PID_FILE=/tmp/loft_test.$REPO_TAG.pid
 HARD_CAP_SECS=1200
 INVOKED_AT=$(date +%s)
 # This run's place in the machine's waiting line, held until its last test has ended.  The cap counts
-# from the turn: a wait behind a check is not this run's time.
+# from the turn: a wait for room is not this run's time.
 take_turn() {
   LOFT_CARGO_TURN=$("$REPO_ROOT/scripts/cargo_turn.py" take --for $$ --what find_problems.sh)
-  export LOFT_CARGO_TURN
+  CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$("$REPO_ROOT/scripts/cargo_turn.py" threads)}
+  export LOFT_CARGO_TURN CARGO_BUILD_JOBS
   INVOKED_AT=$(date +%s)
 }
 # Milliseconds since the epoch.  `date +%s%N` is GNU-only: BSD date (macOS) prints a literal

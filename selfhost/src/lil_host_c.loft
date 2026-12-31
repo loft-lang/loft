@@ -116,14 +116,15 @@ pub fn c_lit(s: text) -> text {
   "{out}\""
 }
 
-fn is_candidate_fn(d: ir::Definition) -> boolean {
+fn is_candidate_fn(b: ir::Bundle, d_nr: integer) -> boolean {
+  d = b.data.definitions[d_nr]!;
   if d.def_type != DT_FUNCTION || d.source < MAIN_SOURCE || !d.name.starts_with("n_") || d.name.find("@") != null {
     return false;
   }
   if d.native != "" || d.c_symbol != "" || len(d.type_params) > 0 {
     return false;
   }
-  if len(d.code) == 0 || (d.code[0]! is NdNull) {
+  if (b.data.bodies[d_nr]!.code[0] ?? ir::NdNull) is NdNull {
     return false;
   }
   lbl = ir::def_label(d);
@@ -143,7 +144,7 @@ pub fn host_entries(b: ir::Bundle, require_pub: boolean) -> vector<integer> {
   chosen_names: vector<text> = [];
   chosen_defs: vector<integer> = [];
   for d in b.data.definitions {
-    if !is_candidate_fn(d) {
+    if !is_candidate_fn(b, d#index) {
       continue;
     }
     if require_pub {
@@ -173,7 +174,7 @@ pub fn host_entries(b: ir::Bundle, require_pub: boolean) -> vector<integer> {
 pub fn main_source_names(b: ir::Bundle) -> vector<text> {
   out: vector<text> = [];
   for d in b.data.definitions {
-    if d.source == MAIN_SOURCE && is_candidate_fn(d) {
+    if d.source == MAIN_SOURCE && is_candidate_fn(b, d#index) {
       orig = d.name[2..size(d.name)];
       if !out.contains(orig) {
         out += [orig];

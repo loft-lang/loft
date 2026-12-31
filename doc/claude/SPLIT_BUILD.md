@@ -57,8 +57,10 @@ unit, whatever the switch says.
   GitHub keep their tables in the `tools` pre-release (`scripts/unit_times.py github:lil_vm`).
 - **What one build cost:** `LOFT_BUILD_TIMES=1` prints, when a split or per-file build ends, a
   line per phase: the library front ends, the program's parse, the facts its headers carry, its
-  scope pass, its lints, its headers, its bytecode, the writing of its C, the C compiles and the
-  link.  Each part of the program begins where the one before it ended, so the lines together
+  scope pass, its lints, its headers, the program closed (the whole-program rewrites, the types
+  its bodies mint, its constants), the writing of its C, the C compiles and the link.  A run that
+  listens to the bytecode generator (`compile::generation_is_observed`) generates the bytecode
+  too, and its line says `bytecode` instead.  Each part of the program begins where the one before it ended, so the lines together
   are the total.  Each gives the phase's wall time, how many processes it ran and how many at
   once, the sum of their wall times (its ratio to the phase's is what running them side by side gained),
   their processor time, the largest peak resident size and the slowest process, and what was
@@ -171,6 +173,7 @@ names agree with every other unit's.
   | the drop and copy hooks of a type | its own file, or the program's (`@FR-Op-Hook`) | compared; an edit of the type's own file builds every file again where the hook is the program's |
   | size, alignment, field offsets, variants, value struct | the declaring file, through what its fields hold | `@api` rebuilds the users, compared |
   | a closure record beside a fn field | the file that assigns the lambda | refused: the program is built whole (`c::layout_from_another_file`) |
+  | the body a call through a value hands a closure to | the file of the function the value names | refused: the program is built whole (`by_value::beyond_reach`) |
   | type numbers, function values, dispatchers | the program | constants the link unit defines (`src/c/link.rs`) |
   | a function no one file owns | the files that reach it | copies compared (`check_copies`) |
 

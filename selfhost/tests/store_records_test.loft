@@ -74,7 +74,7 @@ const LOOK = 7;
 const TESTED = 8;
 const NOWHERE = 65535;
 
-fn definition(name: text, takes: vector<ir::Variable>, locals: vector<ir::Variable>, code: vector<ir::Node>, kind: integer = 1, file: text = "t.loft") -> ir::Definition {
+fn definition(name: text, takes: vector<ir::Variable>, kind: integer = 1, file: text = "t.loft") -> ir::Definition {
   ir::Definition {
     name: name,
     source: 1,
@@ -85,8 +85,13 @@ fn definition(name: text, takes: vector<ir::Variable>, locals: vector<ir::Variab
     returned: [ir::TyVoid],
     closure_record: -1,
     instance_of: -1,
-    native_answer_tp: NOWHERE,
-    variables: ir::Function { name: name, file: file, variables: [for a in takes { a }] + locals, names: [], inline_refs: [] },
+    native_answer_tp: NOWHERE
+  }
+}
+
+fn body(d: ir::Definition, vars: vector<ir::Variable>, code: vector<ir::Node>) -> ir::Body {
+  ir::Body {
+    variables: ir::Function { name: d.name, file: d.position.file, variables: [for v in vars { v }], names: [], inline_refs: [] },
     code: code
   }
 }
@@ -111,25 +116,32 @@ fn items(dep: vector<integer>) -> ir::TypeT { ir::TyHash { n: ITEM, names: [], d
 
 // The report on a function of these parameters and locals whose body is `ops`.
 fn told(takes: vector<ir::Variable>, locals: vector<ir::Variable>, ops: vector<ir::Node>) -> text {
-  item = definition("Item", [], [], [], kind: 5);
+  item = definition("Item", [], kind: 5);
   item.returned = [ir::TyReference { n: ITEM, dep: [] }];
-  holder = definition("Bag", [], [], [], kind: 5);
+  holder = definition("Bag", [], kind: 5);
   holder.returned = [bag()];
   holder.attributes = [ir::Attribute { name: "m", typedef: [items([])], mutable: true }];
-  field = definition("OpGetField", [local("rec", bag(), argument: true)], [], [], file: "default/01_code.loft");
+  rec = [local("rec", bag(), argument: true)];
+  field = definition("OpGetField", rec, file: "default/01_code.loft");
   field.returned = [ir::TyReference { n: BAG, dep: [0] }];
   ops_file = "default/01_code.loft";
-  b = ir::Bundle { data: ir::Data { definitions: [
-    definition("OpDatabase", [], [], [], file: ops_file),
-    definition("OpFreeRef", [], [], [], file: ops_file),
-    definition("OpFreeRefIfDistinct", [], [], [], file: ops_file),
+  looks = [local("b", bag(), argument: true)];
+  defs = [
+    definition("OpDatabase", [], file: ops_file),
+    definition("OpFreeRef", [], file: ops_file),
+    definition("OpFreeRefIfDistinct", [], file: ops_file),
     field,
-    definition("OpPutRef", [], [], [], file: ops_file),
+    definition("OpPutRef", [], file: ops_file),
     item,
     holder,
-    definition("n_look", [local("b", bag(), argument: true)], [], [block([ir::NdReturn { inner: ir::NdNull }])]),
-    definition("n_t", takes, locals, [block(ops)])
-  ], source: 1 } };
+    definition("n_look", looks),
+    definition("n_t", takes)
+  ];
+  bodies = [for d in defs { body(d, [], []) }];
+  bodies[FIELD] = body(defs[FIELD]!, rec, []);
+  bodies[LOOK] = body(defs[LOOK]!, looks, [block([ir::NdReturn { inner: ir::NdNull }])]);
+  bodies[TESTED] = body(defs[TESTED]!, takes + locals, [block(ops)]);
+  b = ir::Bundle { data: ir::Data { definitions: defs, bodies: bodies, source: 1 } };
   store_records::lifetime_lines_by_def(b)[TESTED] ?? ""
 }
 

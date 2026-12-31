@@ -146,6 +146,12 @@ pub fn is_pattern_capture(f: ir::Function, v: integer) -> boolean {
   if x == null { false } else { x.pattern_capture }
 }
 
+// port: `places::is_subject_temp` — is `v` the temp a `match` or an `is` reads its subject from?
+pub fn is_subject_temp(f: ir::Function, v: integer) -> boolean {
+  label = fn_label(f, v);
+  label.starts_with("_match_subj") || label.starts_with("_is_subj")
+}
+
 // `@FR-H-RefHome`, a store a stored reference names.
 pub fn is_ref_home(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v];
@@ -799,6 +805,12 @@ pub fn unspan(n: ir::Node) -> ir::Node {
 }
 
 // What `n` is under its spans, read in place: `unspan(n) is …` copies the whole subtree first.
+// Does `cond` ask whether two locals hold different stores, as the compiler's own releases and
+// copies do?
+pub fn compares_stores(b: ir::Bundle, cond: ir::Node) -> boolean {
+  match unspan(cond) { NdCall { def_nr } => own::def_name(b, def_nr) == "OpDistinctStore", _ => false }
+}
+
 pub fn is_null(n: ir::Node) -> boolean {
   match n { NdSpan { inner } => is_null(inner), NdNull => true, _ => false }
 }

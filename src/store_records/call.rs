@@ -63,6 +63,14 @@ impl Run<'_> {
             return Val::unknown();
         }
         let site = self.site(node, Origin::ValueCall(g));
+        // A closure it answers is made anew: the name it is bound to releases it, whichever call
+        // borrows it.
+        if let crate::data::Type::Function(_, ret, ..) =
+            self.data.body(self.d_nr).variables.tp(g).base()
+            && matches!(ret.base(), crate::data::Type::Function(..))
+        {
+            self.fn_fresh_sites.insert(site);
+        }
         let k = Self::fresh(st, site);
         let mut pts: Pts = [Pt::Store(k)].into();
         if keyed {
@@ -3734,19 +3742,7 @@ impl Run<'_> {
             }
             // A closure the answer keeps on every exit goes on for as long as the answer does.
             let kept = Self::answer_keeps(self.data, d, i);
-            for k in Self::stores_of(&v.pts) {
-                if let Some(info) = s.stores.get_mut(&k)
-                    && info.status & LIVE != 0
-                {
-                    let live = std::mem::take(&mut info.live);
-                    info.status = (info.status & !LIVE) | HANDED;
-                    if !kept {
-                        info.ended = live;
-                        info.status |= ENDED;
-                    }
-                    info.alts.clear();
-                }
-            }
+            Self::ended_by_call(v, kept, s);
             if handed_captures()
                 && matches!(
                     def.attributes().get(i).map(|a| a.typedef.base()),
@@ -3754,6 +3750,61 @@ impl Run<'_> {
                 )
             {
                 Self::hand_on(s, v);
+            }
+        }
+    }
+
+    /// `@FR-L-CapOwn` — a closure a call through a function value hands over (`variants::by_value`)
+    /// is the callee's: which function that is nothing says, so its store may end in the call.
+    pub(super) fn take_handed(args: &[Value], vals: &[Val], s: &mut State) {
+        for (a, v) in args.iter().zip(vals) {
+            if crate::variants::by_value::is_handed(a) {
+                Self::ended_by_call(v, false, s);
+                if handed_captures() {
+                    Self::hand_on(s, v);
+                }
+            }
+        }
+    }
+
+    /// `@FR-L-CapOwn` — the stores of the closures the call through `g` is only lent: its answer
+    /// may hold them, whichever function `g` is.  `LOFT_RECORDS_NO_LENT_CLOSURES=1` names none.
+    pub(super) fn lent_to(&mut self, g: u16, args: &[Value], vals: &[Val]) -> Pts {
+        let taken =
+            crate::variants::by_value::taken_through(&self.data.body(self.d_nr).variables, g);
+        if taken == 0
+            || crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_LENT_CLOSURES").is_some())
+        {
+            return Pts::new();
+        }
+        let pts: Pts = args
+            .iter()
+            .zip(vals)
+            .take(64)
+            .enumerate()
+            .filter(|(i, (a, _))| taken & (1 << i) != 0 && !crate::variants::by_value::is_handed(a))
+            .flat_map(|(_, (_, v))| v.pts.iter().copied())
+            .filter(|p| *p != Pt::Null)
+            .collect();
+        for k in Self::stores_of(&pts) {
+            self.factory_shared.insert(k.site);
+        }
+        pts
+    }
+
+    /// The stores of `v` are the callee's from this call on; `kept`: its answer holds them.
+    fn ended_by_call(v: &Val, kept: bool, s: &mut State) {
+        for k in Self::stores_of(&v.pts) {
+            if let Some(info) = s.stores.get_mut(&k)
+                && info.status & LIVE != 0
+            {
+                let live = std::mem::take(&mut info.live);
+                info.status = (info.status & !LIVE) | HANDED;
+                if !kept {
+                    info.ended = live;
+                    info.status |= ENDED;
+                }
+                info.alts.clear();
             }
         }
     }

@@ -131,13 +131,18 @@ also pass them on to whoever imports that file (the rustc rule — a package ent
 modules this way), and a bare `pub use lib;` is refused, as is a bare `use self::m;` (a package's own
 module has no qualifier to bind).  An explicitly imported name wins over a
 same-spelled stdlib name, and `as` aliases resolve any clash.  A name that does not resolve
-because of its import form says so and names both cures.  **Why.** A qualifying program cannot
+because of its import form says so and names both cures.  A file's own definition wins over a
+name that `use lib::*` brings in, with one advice that it hides the library's, which stays
+reachable as `lib::name`; against a name imported by itself (`use lib::(a, b)`) it is refused
+(built with issue #3637; until then it is refused in both forms).  **Why.** A qualifying program cannot
 collide with stdlib or library growth, an explicit import keeps its binding forever, and a
 library's own imports do not leak into its consumers' namespace.
 
-**Revisit when.** A wildcard import against the program's own top-level definition is refused
-today (Rust lets the local shadow a glob); relaxing it is open.  Decided 2026-07-15, `pub use`
-and the rustc rule 2026-09-28 (owner) — [record](DESIGN_DECISIONS-history.md#c98--use-lib-binds-only-the-lib-namespace-unqualified-access-is-an-explicit-use-lib--use-lib-where-the-imported-name-wins).
+A library that gains a name breaks no program that imports it with `*`.
+
+**Revisit when.** Programs call their own function where the library's was meant, in spite of the
+advice.  Decided 2026-07-15, `pub use` and the rustc rule 2026-09-28, the own definition over `*`
+2026-12-31 (owner) — [record](DESIGN_DECISIONS-history.md#c98--use-lib-binds-only-the-lib-namespace-unqualified-access-is-an-explicit-use-lib--use-lib-where-the-imported-name-wins).
 **Holds at:** `@C98` — `./scripts/idx tag:@C98`.
 **Catalogue:** @F2 (operators) / modules + naming. The name-resolution HOW that [@C97](#c97--a-librarys-public-symbols-live-under-its-module-not-the-global-namespace-so-the-stdlib-can-grow-without-breaking-a-shipped-lib) deferred — the rule that makes "the stdlib can grow without breaking a program" actually hold.
 

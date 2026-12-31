@@ -1,0 +1,819 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
+
+//! `@FR-R-LentAnswer` — a call that answers a list inside its argument hands up a view of it
+//! where the caller only reads the answer (loft#3171).
+//!
+//! `fn children(n: N) -> vector<N> { match n { Node { kids } => kids, _ => [] } }` answers a copy
+//! (`@FR-F-Ret`, `@FR-B-Copy`), so a walk `for c in children(n) { count(c) }` copies the whole
+//! tree below each node it visits.  Such a call names another body of the function,
+//! `f@ln<mask>`: an exit that copied a place inside a parameter of the mask into the return
+//! buffer answers that place, every other exit builds its answer in the buffer as before.  The
+//! caller frees its buffer and never the answer, so nothing at run time asks which exit was
+//! taken.
+//!
+//! The callee writes none of the records its parameters reach.  The caller only reads the answer
+//! and the locals that view it, and from the call to the last of those reads nothing it runs can
+//! write, move or free a record the answer holds: asked of what the operands' types can hold, as
+//! `@FR-R-CopyView` asks it, and of what a called function writes through its parameters.
+//!
+//! Decided after every body is settled, on the final IR.  `LOFT_NO_LENT_ANSWER=1` keeps every
+//! copy; `LOFT_TRACE_LENT_ANSWER=1` names each call lent and each one that keeps its copy, with
+//! the reason.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::copy_view::{Reach, carries_a_function, operand_reaches, reads_store};
+use crate::data::{Data, DefType, Deps, Type, Value};
+use crate::use_analysis::names_a_place;
+use crate::variables::Function;
+
+/// Rewrite every admitted call in `fresh`, the functions the scope pass is checking.
+pub fn rewrite_program(data: &mut Data, fresh: &[u32]) {
+    if !crate::keys::lent_answer_enabled() {
+        return;
+    }
+    let mut callees = Callees::default();
+    for &d_nr in fresh {
+        if data.def_type(d_nr) != DefType::Function {
+            continue;
+        }
+        let mut sites = Vec::new();
+        lent_calls(data, d_nr, &mut callees, &mut sites);
+        if sites.is_empty() {
+            continue;
+        }
+        let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
+        for site in &sites {
+            let twin = *callees
+                .twins
+                .entry(site.callee)
+                .or_insert_with(|| lent_body(data, site.callee, &callees.masks[&site.callee]));
+            retarget(&mut code, site, twin);
+            if let Some(v) = site.answer {
+                let vars = &mut data.bodies[d_nr as usize].variables;
+                let tp = with_roots(vars.tp(v), &site.roots);
+                vars.set_type(v, tp);
+            }
+        }
+        data.bodies[d_nr as usize].code = code;
+        let _census = crate::rewrite_census::InBody::enter("ir", data.def(d_nr).name());
+        crate::rewrite_census::fired("R-LentAnswer", sites.len());
+    }
+}
+
+/// `tp` borrowing `roots` beside what it borrows already.
+fn with_roots(tp: &Type, roots: &[u16]) -> Type {
+    let mut deps = tp.depend();
+    for r in roots {
+        if !deps.contains(r) {
+            deps.push(*r);
+        }
+    }
+    tp.with_deps(&Deps::frame(deps))
+}
+
+/// What this pass knows of the functions called: the parameters a body can lend from (none: it
+/// cannot), and the twin made for it.
+#[derive(Default)]
+struct Callees {
+    masks: HashMap<u32, Result<Vec<usize>, &'static str>>,
+    twins: HashMap<u32, u32>,
+}
+
+/// One admitted call: `callee(…, buffer)` in the caller.
+struct Site {
+    callee: u32,
+    /// The caller's buffer, which names the call: one buffer is handed to one call.
+    buffer: u16,
+    /// The local bound to the answer; `None` for an answer read where it is made.
+    answer: Option<u16>,
+    /// The locals the lent arguments are places in.
+    roots: Vec<u16>,
+}
+
+/// The record a list holds, for a list that can be lent.
+fn element_of(tp: &Type) -> Option<u32> {
+    // A list that may be absent, or whose elements may be, has a copy that says more than `[]`.
+    if tp.is_optional() {
+        return None;
+    }
+    match tp.base() {
+        Type::Vector(e, _) if !e.is_optional() => match e.base() {
+            Type::Reference(d, _) | Type::Enum(d, true, _) => Some(*d),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn var_of(v: &Value) -> Option<u16> {
+    match v.unspan() {
+        Value::Var(x) => Some(*x),
+        _ => None,
+    }
+}
+
+/// The attribute position of `f`'s hidden return buffer.
+fn buffer_at(data: &Data, f: u32) -> Option<usize> {
+    let vars = data.body(f).variables();
+    let buf = crate::scopes::hidden_return_buffer_var(f, vars, data)?;
+    data.def(f)
+        .attributes()
+        .iter()
+        .position(|a| vars.var(a.var_name()) == buf)
+}
+
+/// The calls of `d_nr` that may be lent.
+fn lent_calls(data: &Data, d_nr: u32, callees: &mut Callees, out: &mut Vec<Site>) {
+    let def = data.def(d_nr);
+    let mut found: Vec<(Option<u16>, &Value)> = Vec::new();
+    find_calls(data.body(d_nr).code(), data, &mut found);
+    for (answer, call) in found {
+        let Value::Call(f, args) = call.unspan() else {
+            continue;
+        };
+        let verdict = admit(data, d_nr, answer, *f, args, callees);
+        let shown = answer.map_or("the answer read in place", |v| {
+            data.body(d_nr).variables().name(v)
+        });
+        match verdict {
+            Ok(site) => {
+                if crate::keys::trace_lent_answer() {
+                    eprintln!(
+                        "[lent-answer] fn={} {shown} views what {} answers",
+                        def.name(),
+                        data.def(*f).name()
+                    );
+                }
+                out.push(site);
+            }
+            Err(why) => {
+                crate::rewrite_census::declined_in("R-LentAnswer", def.name(), shown, why);
+                if crate::keys::trace_lent_answer() {
+                    eprintln!(
+                        "[lent-answer] fn={} {shown} keeps the copy {} answers: {why}",
+                        def.name(),
+                        data.def(*f).name()
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Each call answering a list of records that a local is bound to or whose length is read.
+fn find_calls<'a>(n: &'a Value, data: &Data, out: &mut Vec<(Option<u16>, &'a Value)>) {
+    let answers = |v: &Value| {
+        matches!(v.unspan(), Value::Call(f, _)
+            if !data.def(*f).is_operator() && element_of(data.def(*f).returned()).is_some())
+    };
+    match n {
+        Value::Set(v, rhs) if answers(rhs) => out.push((Some(*v), rhs)),
+        Value::Call(op, args)
+            if reads_length(data, *op) && args.len() == 1 && answers(&args[0]) =>
+        {
+            out.push((None, &args[0]));
+        }
+        _ => {}
+    }
+    n.for_each_child(&mut |c| find_calls(c, data, out));
+}
+
+fn reads_length(data: &Data, op: u32) -> bool {
+    matches!(data.def(op).name(), "t_6vector_len" | "OpLengthVector")
+}
+
+/// May this call hand up a view?  The clauses of the caller's side, in order.
+fn admit(
+    data: &Data,
+    d_nr: u32,
+    answer: Option<u16>,
+    f: u32,
+    args: &[Value],
+    callees: &mut Callees,
+) -> Result<Site, &'static str> {
+    let vars = data.body(d_nr).variables();
+    let code = data.body(d_nr).code();
+    if !crate::variants::in_reach(data, d_nr, f) {
+        return Err("the function lies in a file compiled apart");
+    }
+    let mask = callees
+        .masks
+        .entry(f)
+        .or_insert_with(|| lendable(data, f))
+        .clone()?;
+    let rd = element_of(data.def(f).returned()).ok_or("the answer is no list of records")?;
+    let buffer = buffer_at(data, f)
+        .and_then(|at| args.get(at))
+        .and_then(var_of)
+        .ok_or("the call hands no buffer of its own")?;
+    if vars.is_argument(buffer) {
+        return Err("the answer goes into the caller's own answer");
+    }
+    if calls_handed(code, buffer) != 1 {
+        return Err("the buffer is handed to more than one call");
+    }
+    let mut roots = Vec::new();
+    for &p in &mask {
+        let root = args
+            .get(p)
+            .and_then(|a| place_root(a, data))
+            .ok_or("an argument is a value made for the call")?;
+        if matches!(vars.tp(root).base(), Type::RefVar(_)) {
+            return Err("an argument is reached through a `&` parameter");
+        }
+        if !roots.contains(&root) {
+            roots.push(root);
+        }
+    }
+    let site = Site {
+        callee: f,
+        buffer,
+        answer,
+        roots,
+    };
+    let Some(v) = answer else {
+        return Ok(site);
+    };
+    let reach = Reach::new(data, rd);
+    let views = views_of(vars, v)?;
+    let uses = Uses {
+        data,
+        views: &views,
+    };
+    if !uses.reads(code, false) {
+        return Err("the answer is used other than by reading");
+    }
+    let range = live_range(code, &views, v, &uses).ok_or("a read of it lies outside the block")?;
+    let kept = kept_by(vars, &site.roots);
+    for s in range {
+        disturbs(s, vars, data, &reach, &views, &kept, buffer)?;
+    }
+    Ok(site)
+}
+
+/// How many calls are handed `buffer`.
+fn calls_handed(code: &Value, buffer: u16) -> usize {
+    let mut n = 0;
+    code.walk(&mut |c| {
+        if let Value::Call(_, args) = c {
+            n += usize::from(args.len() > 1 && args.iter().any(|a| var_of(a) == Some(buffer)));
+        }
+    });
+    n
+}
+
+/// The local `a` is a place in: itself, or what a chain of projections starts from.  An index
+/// in the chain is read when the call is made.
+fn place_root(a: &Value, data: &Data) -> Option<u16> {
+    match a.unspan() {
+        Value::Var(x) => Some(*x),
+        Value::Call(op, args) if names_a_place(data, *op) => place_root(args.first()?, data),
+        _ => None,
+    }
+}
+
+/// `v` and the locals that borrow it, at any depth.  One that is no local record or list, or
+/// that a closure holds, would outlive what the reads below are asked of.
+fn views_of(vars: &Function, v: u16) -> Result<HashSet<u16>, &'static str> {
+    let mut views = HashSet::from([v]);
+    loop {
+        let more: Vec<u16> = (0..vars.count())
+            .filter(|x| {
+                !views.contains(x) && vars.tp(*x).depend().iter().any(|d| views.contains(d))
+            })
+            .collect();
+        if more.is_empty() {
+            break;
+        }
+        views.extend(more);
+    }
+    for &x in &views {
+        if vars.is_argument(x) || vars.is_captured(x) {
+            return Err("a parameter or a closure holds a view of it");
+        }
+        if !matches!(
+            vars.tp(x).base(),
+            Type::Vector(..) | Type::Reference(..) | Type::Enum(_, true, _)
+        ) {
+            return Err("a text or a tuple is borrowed from it");
+        }
+    }
+    Ok(views)
+}
+
+/// The roots, and everything they borrow: a new value for one of these ends the record the
+/// answer lies in.
+fn kept_by(vars: &Function, roots: &[u16]) -> HashSet<u16> {
+    let mut kept: HashSet<u16> = roots.iter().copied().collect();
+    let mut open: Vec<u16> = roots.to_vec();
+    while let Some(x) = open.pop() {
+        for d in vars.tp(x).depend() {
+            if d < vars.count() && kept.insert(d) {
+                open.push(d);
+            }
+        }
+    }
+    kept
+}
+
+/// Is every mention of the answer and its views a read?
+struct Uses<'a> {
+    data: &'a Data,
+    views: &'a HashSet<u16>,
+}
+
+impl Uses<'_> {
+    /// `read`: what stands around `n` reads the value `n` answers, or binds it to a view.
+    fn reads(&self, n: &Value, read: bool) -> bool {
+        match n.unspan() {
+            Value::Var(x) => read || !self.views.contains(x),
+            Value::Set(x, rhs) => self.reads(rhs, self.views.contains(x)),
+            Value::Call(op, args) => args
+                .iter()
+                .enumerate()
+                .all(|(i, a)| self.reads(a, self.operand_reads(*op, i, read))),
+            Value::If(c, t, f) => {
+                self.reads(c, false) && self.reads(t, read) && self.reads(f, read)
+            }
+            Value::Block(b) => self.sequence(&b.operators, read),
+            Value::Insert(items) => self.sequence(items, read),
+            Value::CallRef(v, _) | Value::TupleGet(v, _) if self.views.contains(v) => false,
+            other => {
+                let mut ok = true;
+                other.for_each_child(&mut |c| ok = ok && self.reads(c, false));
+                ok
+            }
+        }
+    }
+
+    fn sequence(&self, ops: &[Value], read: bool) -> bool {
+        ops.iter()
+            .enumerate()
+            .all(|(i, o)| self.reads(o, read && i + 1 == ops.len()))
+    }
+
+    /// Does operation `op` only read the value at position `i`?  A projection hands on what it
+    /// is read for; a function reads a parameter it neither writes nor answers.
+    fn operand_reads(&self, op: u32, i: usize, read: bool) -> bool {
+        if names_a_place(self.data, op) {
+            return i == 0 && read;
+        }
+        let def = self.data.def(op);
+        if reads_store(def.name()) || reads_length(self.data, op) {
+            return true;
+        }
+        reads_parameter(self.data, op, i)
+            && !def
+                .returned()
+                .depend()
+                .iter()
+                .any(|&d| usize::from(d) == i || d == u16::MAX)
+    }
+}
+
+/// Does the loft function `f` only read what its parameter `i` holds?  A function that lies in
+/// another file says in its header what it writes, and not what a drop hook of a type of its own
+/// may.
+fn reads_parameter(data: &Data, f: u32, i: usize) -> bool {
+    let def = data.def(f);
+    let at = i as u16;
+    data.loft_defined(f)
+        && !def.is_operator()
+        && !data.bodied_elsewhere.contains(&f)
+        && !def.name().contains("@mv")
+        && def
+            .attributes()
+            .get(i)
+            .is_some_and(|a| !a.hidden && !carries_a_function(data, &a.typedef))
+        && !crate::use_analysis::params_written_through(data, f).contains(&at)
+        && !crate::use_analysis::hands_to_a_value_call(data, f, at, &mut Vec::new())
+}
+
+/// The statements from the bind of `v` to the last mention of a view, in the innermost list of
+/// statements that holds them all and answers none of them; the one that holds the bind is
+/// there too, unless it is the bind.
+fn live_range<'a>(
+    code: &'a Value,
+    views: &HashSet<u16>,
+    v: u16,
+    uses: &Uses,
+) -> Option<Vec<&'a Value>> {
+    fn mentions(n: &Value, views: &HashSet<u16>) -> usize {
+        let mut k = 0;
+        n.walk(&mut |c| match c {
+            Value::Var(x) if views.contains(x) => k += 1,
+            Value::Set(x, rhs) if views.contains(x) && !matches!(rhs.unspan(), Value::Null) => {
+                k += 1;
+            }
+            _ => {}
+        });
+        k
+    }
+    fn binds(n: &Value, v: u16) -> bool {
+        n.any_node(&mut |c| {
+            matches!(c, Value::Set(x, rhs) if *x == v && !matches!(rhs.unspan(), Value::Null))
+        })
+    }
+    fn innermost<'a>(
+        n: &'a Value,
+        views: &HashSet<u16>,
+        uses: &Uses,
+        total: usize,
+    ) -> Option<&'a [Value]> {
+        let ops: &[Value] = match n.unspan() {
+            Value::Block(b) | Value::Loop(b) => &b.operators,
+            Value::Insert(items) => items,
+            _ => &[],
+        };
+        let mut hit = None;
+        n.for_each_child(&mut |c| {
+            if hit.is_none() && mentions(c, views) == total {
+                hit = innermost(c, views, uses, total);
+            }
+        });
+        // A list whose last value is one of them hands it to what stands around it.
+        hit.or_else(|| {
+            (!ops.is_empty() && ops.last().is_some_and(|l| uses.reads(l, false))).then_some(ops)
+        })
+    }
+    let total = mentions(code, views);
+    let ops = innermost(code, views, uses, total)?;
+    let i = ops.iter().position(|o| binds(o, v))?;
+    let j = ops.iter().rposition(|o| mentions(o, views) > 0)?;
+    if ops[..i].iter().any(|o| mentions(o, views) > 0) {
+        return None;
+    }
+    let whole = !matches!(ops[i].unspan(), Value::Set(x, _) if *x == v);
+    let mut range: Vec<&Value> = ops[if whole { i } else { i + 1 }..=j].iter().collect();
+    // What the last statement does after the last read inside it is past the range too.
+    while let Some(last) = range.last().copied()
+        && let Value::Block(b) = last.unspan()
+        && let Some(k) = b.operators.iter().rposition(|o| mentions(o, views) > 0)
+        && !(whole && range.len() == 1)
+    {
+        range.pop();
+        range.extend(&b.operators[..=k]);
+    }
+    Some(range)
+}
+
+/// Can statement `s` write, move or free a record of the reach, or end one of `kept`?
+fn disturbs(
+    s: &Value,
+    vars: &Function,
+    data: &Data,
+    reach: &Reach,
+    views: &HashSet<u16>,
+    kept: &HashSet<u16>,
+    buffer: u16,
+) -> Result<(), &'static str> {
+    let mut why = Ok(());
+    s.walk(&mut |n| {
+        if why.is_err() {
+            return;
+        }
+        match n {
+            // The call itself, whose answer this is.
+            Value::Call(_, args)
+                if args.len() > 1 && args.iter().any(|a| var_of(a) == Some(buffer)) => {}
+            Value::Call(op, args) => {
+                let name = data.def(*op).name();
+                if reads_store(name) || reads_length(data, *op) || names_a_place(data, *op) {
+                    return;
+                }
+                // A local that holds nothing the roots borrow holds no record of the answer: a
+                // call fills it as its buffer, or it is released.
+                let apart = |a: &Value| {
+                    var_of(a).is_some_and(|x| {
+                        !kept.contains(&x) && !views.contains(&x) && !vars.is_argument(x)
+                    })
+                };
+                if name == "OpFreeRef" && args.iter().all(&apart) {
+                    return;
+                }
+                let loft_fn = data.loft_defined(*op) && !name.starts_with("Op");
+                for (i, a) in args.iter().enumerate() {
+                    let hidden = data.def(*op).attributes().get(i).is_some_and(|p| p.hidden);
+                    if operand_reaches(a, vars, data, reach)
+                        && !(loft_fn && reads_parameter(data, *op, i))
+                        && !(loft_fn && hidden && apart(a))
+                    {
+                        why = Err(if loft_fn {
+                            "a call before its last read can write a record of its type"
+                        } else {
+                            "an operation before its last read can write a record of its type"
+                        });
+                        return;
+                    }
+                }
+            }
+            Value::CallRef(..) => why = Err("a function value is called before its last read"),
+            Value::Yield(_) | Value::Parallel(_) => {
+                why = Err("the function suspends or forks before its last read");
+            }
+            Value::Set(x, rhs)
+                if !views.contains(x)
+                    && (kept.contains(x)
+                        // @FR-O-Proxy asks copy: a local that borrows nothing may release what
+                        // it held, and the call then keeps its copy.
+                        || !matches!(rhs.unspan(), Value::Null)
+                            && vars.tp(*x).depend().is_empty()
+                            && reach.reaches(vars.tp(*x))) =>
+            {
+                why = Err("a record of its type is given a new value before its last read");
+            }
+            _ => {}
+        }
+    });
+    why
+}
+
+/// The parameters a body can lend from: those with a place that some exit copies into the
+/// return buffer.  The clauses of the callee's side.
+fn lendable(data: &Data, f: u32) -> Result<Vec<usize>, &'static str> {
+    let def = data.def(f);
+    if def.def_type != DefType::Function
+        || data.bodied_elsewhere.contains(&f)
+        || matches!(data.body(f).code(), Value::Null)
+        || !def.rust.is_empty()
+        || !def.native.is_empty()
+        || !def.type_params.is_empty()
+        || def.closure_record != u32::MAX
+        || def.returned_ref
+        || def.name().contains('@')
+    {
+        return Err("the function has no plain body of its own");
+    }
+    let rd = element_of(def.returned()).ok_or("the answer is no list of records")?;
+    let buf_at = buffer_at(data, f).ok_or("the function builds its answer in no buffer")?;
+    let vars = data.body(f).variables();
+    let buf = vars.var(def.attributes()[buf_at].var_name());
+    let mut masked: Vec<usize> = Vec::new();
+    let mut code = data.body(f).code().clone();
+    lend_exits(&mut code, &Exits::new(data, f, buf), &mut masked);
+    if masked.is_empty() {
+        return Err("no exit answers a place in a parameter");
+    }
+    if data.body(f).code().any_node(&mut |n| {
+        matches!(
+            n,
+            Value::Yield(_) | Value::Parallel(_) | Value::CallRef(..) | Value::FnRef(..)
+        )
+    }) {
+        return Err("the function suspends, forks or calls a function value");
+    }
+    let reach = Reach::new(data, rd);
+    for (i, a) in def.attributes().iter().enumerate() {
+        if i != buf_at && !a.hidden && reach.reaches(&a.typedef) && !reads_parameter(data, f, i) {
+            return Err("the function writes what a parameter reaches");
+        }
+    }
+    if hook_reaches(data, &reach) {
+        return Err("a drop hook of the program can write a record of its type");
+    }
+    masked.sort_unstable();
+    Ok(masked)
+}
+
+/// Is there a type with a drop hook whose values reach the records of `reach`?  Its hook runs
+/// where a value is let go, which no statement shows.
+fn hook_reaches(data: &Data, reach: &Reach) -> bool {
+    (0..data.definitions()).any(|d| {
+        let own = match data.def_type(d) {
+            DefType::Struct | DefType::EnumValue => Type::Reference(d, Deps::none()),
+            DefType::Enum => Type::Enum(d, true, Deps::none()),
+            _ => return false,
+        };
+        data.drop_hook_nr(d) != u32::MAX && reach.reaches(&own)
+    })
+}
+
+/// What an exit is judged with: the body's locals, and which of them name a place in a
+/// parameter.
+struct Exits<'a> {
+    data: &'a Data,
+    clear: u32,
+    append: u32,
+    replace: u32,
+    buf: u16,
+    /// Per local, the parameters its every bind is a place in.
+    homes: HashMap<u16, Vec<usize>>,
+}
+
+impl<'a> Exits<'a> {
+    fn new(data: &'a Data, f: u32, buf: u16) -> Self {
+        let def = data.def(f);
+        let vars = data.body(f).variables();
+        let mut homes: HashMap<u16, Vec<usize>> = def
+            .attributes()
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| !a.hidden && !matches!(a.typedef.base(), Type::RefVar(_)))
+            .map(|(i, a)| (vars.var(a.var_name()), vec![i]))
+            .collect();
+        let mut binds: HashMap<u16, Vec<&Value>> = HashMap::new();
+        data.body(f).code().walk(&mut |n| {
+            if let Value::Set(x, rhs) = n
+                && !matches!(rhs.unspan(), Value::Null)
+            {
+                binds.entry(*x).or_default().push(rhs);
+            }
+        });
+        // A parameter given a new value names another record from there on.
+        homes.retain(|p, _| !binds.contains_key(p));
+        let mut grew = true;
+        while grew {
+            grew = false;
+            for (x, all) in &binds {
+                // @FR-O-Proxy asks copy: a local that borrows nothing has no home in a parameter,
+                // and its exit builds the answer in the buffer.
+                if homes.contains_key(x) || vars.is_argument(*x) || vars.tp(*x).depend().is_empty()
+                {
+                    continue;
+                }
+                let mut from = Vec::new();
+                if all.iter().all(|r| home_of(r, data, &homes, &mut from)) {
+                    homes.insert(*x, from);
+                    grew = true;
+                }
+            }
+        }
+        Exits {
+            data,
+            clear: data.def_nr("OpClearVector"),
+            append: data.def_nr("OpAppendVector"),
+            replace: data.def_nr("OpReplaceVector"),
+            buf,
+            homes,
+        }
+    }
+
+    /// `op(buf, …)`.
+    fn on_buffer(&self, n: &Value, op: u32) -> bool {
+        matches!(n.unspan(), Value::Call(o, a)
+            if *o == op && a.first().and_then(var_of) == Some(self.buf))
+    }
+}
+
+/// Is `v` a place in a parameter?  The parameters are added to `from`.
+fn home_of(
+    v: &Value,
+    data: &Data,
+    homes: &HashMap<u16, Vec<usize>>,
+    from: &mut Vec<usize>,
+) -> bool {
+    match v.unspan() {
+        Value::Var(x) => homes.get(x).is_some_and(|h| {
+            for p in h {
+                if !from.contains(p) {
+                    from.push(*p);
+                }
+            }
+            true
+        }),
+        Value::Call(op, args) if names_a_place(data, *op) => {
+            args.first().is_some_and(|a| home_of(a, data, homes, from))
+        }
+        // `{ x = <place>; if !x { panic }; x }`, an element that must be there.
+        Value::Block(b) => b
+            .operators
+            .last()
+            .is_some_and(|l| matches!(l.unspan(), Value::Var(_)) && home_of(l, data, homes, from)),
+        _ => false,
+    }
+}
+
+/// Every exit that empties the buffer, copies a place into it and answers it, answers the place.
+fn lend_exits(n: &mut Value, e: &Exits, masked: &mut Vec<usize>) {
+    if let Value::Block(b) = n.unspan_mut() {
+        lend_list(&mut b.operators, e, masked);
+    } else if let Value::Insert(items) = n.unspan_mut() {
+        lend_list(items, e, masked);
+    }
+    n.for_each_child_mut(&mut |c| lend_exits(c, e, masked));
+}
+
+fn lend_list(ops: &mut Vec<Value>, e: &Exits, masked: &mut Vec<usize>) {
+    let Some(k) = ops
+        .iter()
+        .rposition(|o| e.on_buffer(o, e.append) || e.on_buffer(o, e.replace))
+    else {
+        return;
+    };
+    let clears = !e.on_buffer(&ops[k], e.append);
+    let emptied = clears || k > 0 && e.on_buffer(&ops[k - 1], e.clear);
+    if !emptied {
+        return;
+    }
+    let Value::Call(_, args) = ops[k].unspan() else {
+        return;
+    };
+    let place = args[1].clone();
+    let mut from = Vec::new();
+    if !home_of(&place, e.data, &e.homes, &mut from) {
+        return;
+    }
+    let (_, after) = ops.split_at_mut(k + 1);
+    if !answers_after(after, e, &place) {
+        return;
+    }
+    ops.drain(if clears { k } else { k - 1 }..=k);
+    for p in from {
+        if !masked.contains(&p) {
+            masked.push(p);
+        }
+    }
+}
+
+/// `after` releases what the body made and answers the buffer: it answers `place` instead.
+fn answers_after(after: &mut [Value], e: &Exits, place: &Value) -> bool {
+    let Some((last, frees)) = after.split_last_mut() else {
+        return false;
+    };
+    let free = |o: &Value| {
+        matches!(o.unspan(), Value::Line(_) | Value::Null)
+            || matches!(o.unspan(), Value::Call(op, _)
+                if e.data.def(*op).name().starts_with("OpFree"))
+    };
+    if !frees.iter().all(free) {
+        return false;
+    }
+    match last.unspan_mut() {
+        Value::Insert(items) => answers_after(items, e, place),
+        Value::Return(inner) if var_of(inner) == Some(e.buf) => {
+            **inner = place.clone();
+            true
+        }
+        Value::Var(x) if *x == e.buf => {
+            *last = place.clone();
+            true
+        }
+        _ => false,
+    }
+}
+
+/// `f`'s twin that lends: its exits answer the places, and its return names the parameters they
+/// lie in beside the buffer.
+fn lent_body(data: &mut Data, f: u32, mask: &Result<Vec<usize>, &'static str>) -> u32 {
+    let mask = mask
+        .as_ref()
+        .expect("a call is admitted for a body that lends");
+    let bits = mask.iter().fold(0u64, |m, &p| m | 1 << p.min(63));
+    let name = format!("{}@ln{bits}", data.def(f).name());
+    let t = data.add_ir_twin(
+        f,
+        crate::twins::Assumption::Lent(bits),
+        &name,
+        "an answer lent from a parameter (@FR-R-LentAnswer)",
+    );
+    let buf_at = buffer_at(data, f).expect("a lending body has a buffer");
+    let vars = data.body(t).variables();
+    let buf = vars.var(data.def(t).attributes()[buf_at].var_name());
+    let params: Vec<u16> = mask
+        .iter()
+        .map(|&p| vars.var(data.def(t).attributes()[p].var_name()))
+        .collect();
+    let mut code = std::mem::replace(&mut data.bodies[t as usize].code, Value::Null);
+    lend_exits(&mut code, &Exits::new(data, f, buf), &mut Vec::new());
+    name_parameters(&mut code, buf, &params);
+    data.bodies[t as usize].code = code;
+    let def = &mut data.definitions[t as usize];
+    let mut deps: Vec<u16> = vec![buf_at as u16];
+    deps.extend(mask.iter().map(|&p| p as u16));
+    def.returned = def.returned.with_deps(&Deps::attrs(deps));
+    t
+}
+
+/// Every block that answers the buffer may answer a place in one of `params`.
+fn name_parameters(n: &mut Value, buf: u16, params: &[u16]) {
+    if let Value::Block(b) | Value::Loop(b) = n.unspan_mut()
+        && matches!(b.result.base(), Type::Vector(..))
+        && !b.result.depend().is_empty()
+    {
+        let mut deps = b.result.depend();
+        if !deps.contains(&buf) {
+            deps.push(buf);
+        }
+        for p in params {
+            if !deps.contains(p) {
+                deps.push(*p);
+            }
+        }
+        b.result = b.result.with_deps(&Deps::frame(deps));
+    }
+    n.for_each_child_mut(&mut |c| name_parameters(c, buf, params));
+}
+
+/// The call of `site` names `twin`.
+fn retarget(n: &mut Value, site: &Site, twin: u32) {
+    if let Value::Call(f, args) = n
+        && *f == site.callee
+        && args.iter().any(|a| var_of(a) == Some(site.buffer))
+    {
+        *f = twin;
+    }
+    n.for_each_child_mut(&mut |c| retarget(c, site, twin));
+}

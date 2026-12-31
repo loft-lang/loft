@@ -1012,6 +1012,9 @@ impl Scopes<'_> {
     /// callee then owns the closure `v` held: it frees it on the exits that do not answer it and
     /// hands it up on the exits that do, so the rebind displaces nothing.
     fn rhs_moves(rhs: &Value, v: u16, data: &Data) -> bool {
+        if crate::variants::by_value::hands(rhs, v) {
+            return true;
+        }
         let Value::Call(f, args) = rhs.unspan() else {
             return false;
         };
@@ -2608,7 +2611,7 @@ pub fn closure_classes(data: &Data, function: &Function, code: &Value) -> Vec<(u
 
 /// The walk [`pass_confined_records`] and [`closure_classes`] read their facts from, set up
 /// for `function`.
-fn confinement_walk(data: &Data, function: &Function) -> ConfinementWalk {
+fn confinement_walk<'d>(data: &'d Data, function: &Function) -> ConfinementWalk<'d> {
     let ops = |names: &[&str]| -> HashSet<u32> {
         names
             .iter()
@@ -2665,20 +2668,18 @@ fn confinement_walk(data: &Data, function: &Function) -> ConfinementWalk {
                 !function.is_argument(v) && matches!(function.tp(v).base(), Type::Function(..))
             })
             .collect(),
-        loft_fns: if crate::env_once!(
-            std::env::var_os("LOFT_NO_ARGUMENT_CLOSURE_CONFINED").is_some()
-        ) {
-            HashSet::default()
-        } else {
-            // A function placed from a header answers from its header's facts
-            // (`Data::closure_params_elsewhere`) where a parsed one answers from its body.
-            (0..data.definitions())
-                .filter(|&d| {
-                    data.def(d).is_loft_defined(data.body(d)) || data.bodied_elsewhere.contains(&d)
-                })
-                .collect()
-        },
+        data,
     }
+}
+
+/// Is `d` a function with a loft body?  Only a call to one of these is an argument site of a closure
+/// (`LOFT_NO_ARGUMENT_CLOSURE_CONFINED=1`: none is).  Asked per call: a set of them is as large as the
+/// program, for every function.
+fn is_loft_fn(data: &Data, d: u32) -> bool {
+    // A function placed from a header answers from its header's facts
+    // (`Data::closure_params_elsewhere`) where a parsed one answers from its body.
+    !crate::env_once!(std::env::var_os("LOFT_NO_ARGUMENT_CLOSURE_CONFINED").is_some())
+        && (data.def(d).is_loft_defined(data.body(d)) || data.bodied_elsewhere.contains(&d))
 }
 
 /// The local whose value field `a` of closure record type `record` captures, `u16::MAX` for none.
@@ -2793,7 +2794,7 @@ fn ends_with_call(
 }
 
 /// The one walk [`pass_confined_records`] reads its facts from.
-struct ConfinementWalk {
+struct ConfinementWalk<'d> {
     release_ops: HashSet<u32>,
     fn_closure: HashSet<u32>,
     keep_temps: HashSet<u16>,
@@ -2819,8 +2820,7 @@ struct ConfinementWalk {
     /// `(record local, holder, callee, argument index, loop id)`: `g = callee(…, fn… , …)`, a
     /// record built in the argument and handed back to `g` the same way.
     argument_flows: Vec<(u16, u16, u32, usize, usize)>,
-    /// The functions with a loft body: only a call to one of these is such an argument site.
-    loft_fns: HashSet<u32>,
+    data: &'d Data,
     /// The frame's fn-typed locals: an argument that is one of these is a flow (`flows`).
     fn_refs: HashSet<u16>,
     /// `builds`, at function scope too (`usize::MAX`): what [`closure_classes`] reads.
@@ -2838,7 +2838,7 @@ struct ConfinementWalk {
     writes: HashMap<u16, usize>,
 }
 
-impl ConfinementWalk {
+impl ConfinementWalk<'_> {
     /// The confined record types once every escape is known: a fn-ref held in a record that is
     /// not confined escapes with it; repeat until nothing more escapes (each round only grows
     /// `read_as_value`).
@@ -2934,7 +2934,7 @@ impl ConfinementWalk {
                     && !crate::env_once!(
                         std::env::var_os("LOFT_NO_RETURNED_CLOSURE_CONFINED").is_some()
                     )
-                    && matches!(rhs.unspan(), Value::Call(d, _) if self.loft_fns.contains(d)) =>
+                    && matches!(rhs.unspan(), Value::Call(d, _) if is_loft_fn(self.data, *d)) =>
             {
                 self.sets.entry(*g).or_default().insert(loop_id);
                 *self.writes.entry(*g).or_default() += 1;
@@ -2971,7 +2971,7 @@ impl ConfinementWalk {
             }
             Value::Call(d, _) if self.release_ops.contains(d) => return,
             // A lambda written as an argument (`each(xs, fn(x) { seen[x] += 1; })`).
-            Value::Call(d, args) if self.loft_fns.contains(d) => {
+            Value::Call(d, args) if is_loft_fn(self.data, *d) => {
                 for (i, a) in args.iter().enumerate() {
                     if let Some(rec) = Self::built_record(a) {
                         self.all_argument_builds.push((rec, *d, i, loop_id));
@@ -3010,14 +3010,7 @@ impl ConfinementWalk {
     /// parameter by number; any `Var` of it outside a release is a value read.
     fn only_called(&self, data: &Data, callee: u32, arg: usize) -> bool {
         let mut asked = HashSet::default();
-        only_called_in(
-            data,
-            callee,
-            arg,
-            &self.release_ops,
-            &self.loft_fns,
-            &mut asked,
-        )
+        only_called_in(data, callee, arg, &self.release_ops, &mut asked)
     }
 
     /// The record type of a closure built as an argument, where no fn-ref local holds it, it
@@ -3062,7 +3055,7 @@ impl ConfinementWalk {
                 .find(|&&(b, _, _)| b == f)
                 .map(|&(_, _, l)| l);
             let kept = f_loop.is_some_and(|l| holder_confined(g, l))
-                && returns_or_calls(data, callee, arg, &self.release_ops, &self.loft_fns);
+                && returns_or_calls(data, callee, arg, &self.release_ops);
             if !kept {
                 flowed_out.insert(f);
             }
@@ -3100,7 +3093,7 @@ impl ConfinementWalk {
         for &(rec, g, callee, arg, loop_id) in &self.argument_flows {
             if !self.leaving.contains(&rec)
                 && holder_confined(g, loop_id)
-                && returns_or_calls(data, callee, arg, &self.release_ops, &self.loft_fns)
+                && returns_or_calls(data, callee, arg, &self.release_ops)
                 && let Type::Reference(record, _) = function.tp(rec).base()
                 && data.def(*record).label().starts_with("__closure_")
                 && !self.capture_set_in(data, function, *record, loop_id)
@@ -3150,18 +3143,17 @@ fn escapes_in(
     p: u16,
     data: &Data,
     release: &HashSet<u32>,
-    loft_fns: &HashSet<u32>,
     asked: &mut HashSet<(u32, usize)>,
 ) -> bool {
     match node.unspan() {
         Value::Var(v) if *v == p => return true,
         Value::Call(d, _) if release.contains(d) => return false,
-        Value::Call(d, args) if loft_fns.contains(d) => {
+        Value::Call(d, args) if is_loft_fn(data, *d) => {
             return args.iter().enumerate().any(|(j, a)| {
                 if matches!(a.unspan(), Value::Var(v) if *v == p) {
-                    !only_called_in(data, *d, j, release, loft_fns, asked)
+                    !only_called_in(data, *d, j, release, asked)
                 } else {
-                    escapes_in(a, p, data, release, loft_fns, asked)
+                    escapes_in(a, p, data, release, asked)
                 }
             });
         }
@@ -3169,7 +3161,7 @@ fn escapes_in(
     }
     let mut any = false;
     node.unspan().for_each_child(&mut |c| {
-        any = any || escapes_in(c, p, data, release, loft_fns, asked);
+        any = any || escapes_in(c, p, data, release, asked);
     });
     any
 }
@@ -3178,13 +3170,7 @@ fn escapes_in(
 /// is in TAIL position — the function's answer, a `return`, an arm of an answering `if` — and
 /// every other use a call through it or one [`only_called_in`] accepts.  A record handed back
 /// this way reaches the caller's holder and nothing else.
-fn returns_or_calls(
-    data: &Data,
-    callee: u32,
-    arg: usize,
-    release: &HashSet<u32>,
-    loft_fns: &HashSet<u32>,
-) -> bool {
+fn returns_or_calls(data: &Data, callee: u32, arg: usize, release: &HashSet<u32>) -> bool {
     let Ok(p) = u16::try_from(arg) else {
         return false;
     };
@@ -3223,7 +3209,7 @@ fn returns_or_calls(
     }
     let stripped = strip(&def_body.code, p, true);
     let mut asked = HashSet::default();
-    !escapes_in(&stripped, p, data, release, loft_fns, &mut asked)
+    !escapes_in(&stripped, p, data, release, &mut asked)
 }
 
 /// [`ConfinementWalk::only_called`]: does `callee` only CALL its parameter `arg`?  A call
@@ -3238,7 +3224,6 @@ fn only_called_in(
     callee: u32,
     arg: usize,
     release: &HashSet<u32>,
-    loft_fns: &HashSet<u32>,
     asked: &mut HashSet<(u32, usize)>,
 ) -> bool {
     if !asked.insert((callee, arg)) {
@@ -3251,15 +3236,13 @@ fn only_called_in(
         return placed_fact(data, callee, p, ONLY_CALLED);
     }
     let def_body = data.body(callee);
-    def_body.variables.is_argument(p)
-        && !escapes_in(&def_body.code, p, data, release, loft_fns, asked)
+    def_body.variables.is_argument(p) && !escapes_in(&def_body.code, p, data, release, asked)
 }
 
 /// What decides that a function value is only called: asked by `capture_binds` of a closure's
 /// holder and of the call it is written into.
 pub(super) struct OnlyCalled {
     release_ops: HashSet<u32>,
-    loft_fns: HashSet<u32>,
 }
 
 impl OnlyCalled {
@@ -3267,21 +3250,25 @@ impl OnlyCalled {
         let walk = confinement_walk(data, function);
         OnlyCalled {
             release_ops: walk.release_ops,
-            loft_fns: walk.loft_fns,
         }
     }
 
     /// Does `n` name `held` only to call it, or to hand it to a function that only calls it?
     pub(super) fn local(&self, data: &Data, n: &Value, held: u16) -> bool {
         let mut asked = HashSet::default();
-        !escapes_in(n, held, data, &self.release_ops, &self.loft_fns, &mut asked)
+        !escapes_in(n, held, data, &self.release_ops, &mut asked)
     }
 
     /// Does loft function `callee` only call its parameter `arg`?
     pub(super) fn argument(&self, data: &Data, callee: u32, arg: usize) -> bool {
-        let (release, loft) = (&self.release_ops, &self.loft_fns);
-        loft.contains(&callee)
-            && only_called_in(data, callee, arg, release, loft, &mut HashSet::default())
+        is_loft_fn(data, callee)
+            && only_called_in(
+                data,
+                callee,
+                arg,
+                &self.release_ops,
+                &mut HashSet::default(),
+            )
     }
 }
 
@@ -3312,7 +3299,7 @@ pub(super) fn only_calls_argument(data: &Data, callee: u32, arg: usize) -> bool 
         return false;
     }
     let walk = confinement_walk(data, def_body.variables());
-    walk.loft_fns.contains(&callee) && walk.only_called(data, callee, arg)
+    is_loft_fn(data, callee) && walk.only_called(data, callee, arg)
 }
 
 /// What the header of placed function `callee` says its body does with parameter `p`: a
@@ -3338,17 +3325,10 @@ pub fn closure_param_facts(data: &Data, d: u32) -> Vec<(u16, u8)> {
         }
         let mut asked = HashSet::default();
         let mut bits = 0;
-        if only_called_in(
-            data,
-            d,
-            usize::from(p),
-            &walk.release_ops,
-            &walk.loft_fns,
-            &mut asked,
-        ) {
+        if only_called_in(data, d, usize::from(p), &walk.release_ops, &mut asked) {
             bits |= ONLY_CALLED;
         }
-        if returns_or_calls(data, d, usize::from(p), &walk.release_ops, &walk.loft_fns) {
+        if returns_or_calls(data, d, usize::from(p), &walk.release_ops) {
             bits |= RETURNS_OR_CALLS;
         }
         if bits != 0 {

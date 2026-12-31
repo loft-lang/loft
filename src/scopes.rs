@@ -99,6 +99,7 @@ mod capture_views;
 pub(crate) use capture_adoption::lambdas_are_mutually_exclusive;
 mod capture_builds;
 mod capture_keep;
+mod capture_writes;
 pub(crate) use capture_keep::{
     TEXT_CELL, after_keep, enabled as keeps_captures, kept_capture,
     rewrite_program as keep_captures,
@@ -110,6 +111,8 @@ mod convert;
 mod delivery;
 mod displaced_closure;
 pub(crate) use closure_keep::value_may_carry_fnref;
+pub(crate) use drops::closure_runs_hooks;
+
 pub(crate) use displaced_closure::{
     answer_is_the_callers, answers_own_closure, leaves, released_here,
 };
@@ -219,10 +222,11 @@ pub use par_safety::sub_rule_is_pure;
 pub use par_writes::{
     arm_write_refusals, closure_written_captures, worker_calls_parent_write_deep,
 };
+pub(crate) use phase::hidden_return_buffer_var;
+use phase::run_scan_phase;
 pub(crate) use phase::{
     collect_fnref_captures, collect_fnref_targets, droppable_par_rows, multi_assigned_in,
 };
-use phase::{hidden_return_buffer_var, run_scan_phase};
 pub use places::{ParamPlace, call_arg_place, compose_param_place, same_place};
 pub(crate) use places::{named_place_depth, value_view_places_depth};
 pub use reshape_refusals::{ReshapeRefusal, reshape_refusals};
@@ -1464,6 +1468,9 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // `@FR-R-HostStore` — a recursion's result written back into the field it came from is
     // built in the field's store: decided on every callee's settled IR.
     crate::host_store::rewrite_program(data, &fresh);
+    // `@FR-R-LentAnswer` — an answer inside an argument is handed up as a view where the caller
+    // only reads it: decided on every body's settled IR, with every release in place.
+    crate::lent_answer::rewrite_program(data, &fresh);
     // loft#2357, `@FR-L-CapKeep` — a capture whose local the loop re-assigns is released by the
     // last of its names to let go, decided by store identity at each let-go point.
     rebound_captures::release_rebound_captures(data, &fresh);
@@ -1627,12 +1634,12 @@ pub(crate) fn assign_function_slots(data: &mut Data, d_nr: u32) {
     #[cfg(debug_assertions)]
     {
         crate::variables::validate_slots(
-            &data.definitions[d_nr as usize].variables,
+            &data.bodies[d_nr as usize].variables,
             data,
             d_nr,
             true, // V2 is scope-blind — skip I7 (zone-frame invariant).
         );
-        crate::variables::validate_alignment(&data.definitions[d_nr as usize].variables);
+        crate::variables::validate_alignment(&data.bodies[d_nr as usize].variables);
     }
 }
 

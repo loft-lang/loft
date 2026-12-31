@@ -853,8 +853,8 @@ pub(super) fn run_scan_phase(
         .collect();
     #[cfg(debug_assertions)]
     check_ref_leaks(
-        &data.definitions[d_nr as usize].code,
-        &data.definitions[d_nr as usize].variables,
+        &data.bodies[d_nr as usize].code,
+        &data.bodies[d_nr as usize].variables,
         data,
         &data.definitions[d_nr as usize].name.clone(),
         &data.definitions[d_nr as usize].returned.clone(),
@@ -863,14 +863,14 @@ pub(super) fn run_scan_phase(
     );
     #[cfg(debug_assertions)]
     check_arg_ref_allocs(
-        &data.definitions[d_nr as usize].code,
-        &data.definitions[d_nr as usize].variables,
+        &data.bodies[d_nr as usize].code,
+        &data.bodies[d_nr as usize].variables,
         &data.definitions[d_nr as usize].name.clone(),
     );
     #[cfg(debug_assertions)]
     check_text_return(
-        &data.definitions[d_nr as usize].code,
-        &data.definitions[d_nr as usize].variables,
+        &data.bodies[d_nr as usize].code,
+        &data.bodies[d_nr as usize].variables,
         &data.definitions[d_nr as usize].name.clone(),
         &data.definitions[d_nr as usize].returned.clone(),
         data,
@@ -1308,7 +1308,7 @@ pub(crate) fn var_mentions_in(node: &Value) -> HashMap<u16, usize> {
 ///
 /// Which attribute is the buffer is `Definition::hidden_return_buffer_attr`'s question; this
 /// resolves it to the slot the body actually assigns.
-pub(super) fn hidden_return_buffer_var(d_nr: u32, function: &Function, data: &Data) -> Option<u16> {
+pub(crate) fn hidden_return_buffer_var(d_nr: u32, function: &Function, data: &Data) -> Option<u16> {
     let def = data.def(d_nr);
     let idx = def.hidden_return_buffer_attr()?;
     let v = function.var(def.attributes().get(idx)?.var_name());

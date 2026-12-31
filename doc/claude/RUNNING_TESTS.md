@@ -320,9 +320,11 @@ builds only what the selection links (§ [Preferred shape](#preferred-shape-huma
 native test starts its own C compile besides, so an uncapped curated run holds the machine at a
 load of several times its core count for its whole length.  `NEXTEST_TEST_THREADS=<n> nice -n 10
 ./scripts/find_problems.sh …` caps the processes and yields the CPU to whatever else runs (the
-environment reaches nextest unchanged).  And read the first line, `changed: …`: a file no subject
-claims sends `--changed` to the whole curated set — claim it in `scripts/test_subjects.sh` when it
-has an obvious subject.
+environment reaches nextest unchanged).  Under plain `cargo test`, `LOFT_LANES=<n>` holds the
+programs a test binary runs at once to `n`, divided over its `--test-threads`; the short check
+sets it to its share of the machine where it is not set.  And read the first line, `changed: …`: a
+file no subject claims sends `--changed` to the whole curated set — claim it in
+`scripts/test_subjects.sh` when it has an obvious subject.
 
 ### Why it curates by EXCLUSION
 
