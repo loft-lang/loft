@@ -255,6 +255,7 @@ case "${1:-status}" in
       else printf "  FAIL  %-13s %4ss  (.ci-recheck.log)\n" "$name" $((SECONDS - t0)); fails+=("$name"); fi
     }
     LOFT_CARGO_TURN=$(scripts/cargo_turn.py take --for $$ --what "ci-run.sh recheck"); export LOFT_CARGO_TURN
+    CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-$(scripts/cargo_turn.py threads)}; export CARGO_BUILD_JOBS
     run pre-flight env CI_NO_PREFLIGHT= scripts/gate_preflight.sh
     if ! git diff --quiet "$base" -- '*.rs' Cargo.toml Cargo.lock; then
       run clippy cargo clippy -- -D warnings
