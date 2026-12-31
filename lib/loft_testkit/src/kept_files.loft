@@ -1,0 +1,32 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — a shell script about what `loft` keeps for its user, in a folder of its own, for the tests that ask who can
+// read and write it.
+use lil_bash;
+use process;
+
+// `$loft` is the loft beside the test program, `p.loft` a program that prints `ran`, `mode` the rights on a file.
+const HEAD = `d=$(mktemp -d) || exit 9; trap 'chmod -R u+rwx "$d"; rm -rf "$d"' EXIT
+loft=$1; unset LOFT_NATIVE_CACHE_DIR; cd "$d"
+mode() {{ ls -ld "$1" | cut -c1-10; }}
+printf 'fn main() {{ println("ran"); }}\n' > p.loft
+# Each cache that is new has the whole runtime built into it; where it lies is asked, not how fast it runs.
+if [ "$(uname)" = Linux ]; then printf '#!/bin/sh\nexec cc "$@" -O0\n' > quick-cc; chmod 700 quick-cc; export LOFT_CC="$d/quick-cc"; fi`;
+
+// What `script` writes, its lines, the empty ones left out; `words` are `$2` and on.
+pub fn told(script: text, words: vector<text>) -> vector<text> {
+  dir = program_directory();
+  own = "{dir}/../../release/loft";
+  for at in ["{dir}/loft", "{dir}/loft.exe", "{own}.exe"] { if exists(at) { own = at; break; } }
+  line = "{HEAD}\n{script}";
+  c: process::Command = "{process::path(lil_bash::program())} -c {line} sh {process::path(own)}";
+  c.argv += words;
+  r = c.run(timeout: 250000);
+  assert(r.code == 0, "the script ends with {r.code}: {r.stdout}{r.stderr}");
+  [for l in "{r.stdout}{r.stderr}".split('\n') if l != "" { l }]
+}
+
+// The rights of owner, group and others are a POSIX matter: a user's own folders are closed to others on Windows, and
+// its shell shows and sets nothing of that.
+pub fn on_windows() -> boolean { (env_variable("OS") ?? "") == "Windows_NT" }

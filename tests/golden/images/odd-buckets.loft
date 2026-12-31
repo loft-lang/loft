@@ -1,0 +1,33 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A hash table whose number of buckets is no power of two (`@FR-Col-Bucket`), as every table was before the rule:
+// `odd-buckets/forty.store`, written ONCE with the word `write` under `LOFT_NO_POW2_BUCKETS=1` by a build of
+// 2026-12-30 and never written again.  Every later build reads it, and grows it: held by the case
+// `a_hash_written_under_either_bucket_sizing_reads_under_both` of `selfhost/tests/said/calls_later.txt`.
+
+struct E { id: integer, v: integer }
+
+// Reads the table of `forty.store`, then grows it to 400 and reads that.
+fn told(h: hash<E[id]>, n: integer) -> text {
+  s = 0;
+  found = 0;
+  for k in 0..n {
+    e = h[3 * k];
+    if e != null { s += e.v; found += 1; }
+    if h[3 * k + 1] != null { return "{3 * k + 1} is there"; }
+  }
+  "found={found} sum={s} len={len(h)}"
+}
+
+fn main(words: vector<text>) {
+  h: hash<E[id]> = [];
+  if len(words) > 0 {
+    for k in 0..40 { h += [E { id: 3 * k, v: k }]; }
+    println("{store_persist_copy(h, "forty.store")}");
+    return;
+  }
+  println("{store_load(h, "forty.store")} {told(h, 40)}");
+  for k in 40..400 { h += [E { id: 3 * k, v: k }]; }
+  println(told(h, 400));
+}

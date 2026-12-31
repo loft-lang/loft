@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what loft says, to the letter, about the programs of `said/`: that a resource is released once, wherever it was handed (the third quarter of the cases).
+// `lib/loft_testkit/src/said.loft` tells how the cases are written.
+//
+// CHANNEL: the text and the exit code of each case.
+// WITNESS: a case that differs prints both texts.
+// HOLDS: every case of every file; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use said;
+
+fn test_ownership_drop_gate_3() { said::part_holds("ownership_drop_gate", 174, 2, 4); }
