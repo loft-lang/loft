@@ -2253,21 +2253,54 @@ pub fn get_source(el: El, name: text) -> integer {
   if u == null { -1 } else { u.source }
 }
 
-// `Data::use_add`: a library's source, the next after the program's (`use_names` holds the
-// standard library and every library name and alias, never the program), made current.
-pub fn use_add(el: El, short: text) {
-  n = len(el.use_names) + 1;
-  el.use_names += [UseSource { name: short, source: n }];
-  known = false;
+fn has_source_label(el: El, source: integer) -> boolean {
   for l in el.b.data.source_labels {
-    if l.source == n {
-      known = true;
+    if l.source == source {
+      return true;
     }
   }
-  if !known {
+  false
+}
+
+// `Data::use_add_as`: number library `short` at `at` when >= 0 (the source number the first pass
+// gave the file it is read from), else at the next free source number no library holds yet.
+pub fn use_add_as(el: El, short: text, at: integer) {
+  n = at;
+  if n < 0 {
+    n = len(el.use_names) + 1;
+    #ends "each increment advances past one held entry in the finite `source_labels` vector"
+    while has_source_label(el, n) {
+      n += 1;
+    }
+  }
+  el.use_names[short] = null;
+  el.use_names += [UseSource { name: short, source: n }];
+  if !has_source_label(el, n) {
     el.b.data.source_labels += [ir::UseName { name: short, source: n }];
   }
   el.source = n;
+}
+
+// `Data::use_add`: a library's source, the next after the program's (`use_names` holds the
+// standard library and every library name and alias, never the program), made current.
+pub fn use_add(el: El, short: text) {
+  use_add_as(el, short, -1);
+}
+
+// `Parser::use_add_file`: load library `short` from file `f`, keeping on later passes the source
+// number the declaration pass gave `f` so one file never changes source number across passes.
+pub fn use_add_file(el: El, short: text, f: text) {
+  at = -1;
+  if !declares(el) && f != "" {
+    canon = place(f);
+    for sf in el.source_files {
+      if sf.source != MAIN_SOURCE && sf.source != STD_SOURCE && place(sf.name) == canon {
+        at = sf.source;
+        break;
+      }
+    }
+  }
+  use_add_as(el, short, at);
 }
 
 // `Data::use_alias`: another qualifier for a loaded library (`use lib as m;`).

@@ -1,0 +1,10 @@
+[package]
+name = "cgen_loop_a"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/cgen_loop_a.loft"
+
+[dependencies]
+cgen_loop_z = { path = "../cgen_loop_z" }

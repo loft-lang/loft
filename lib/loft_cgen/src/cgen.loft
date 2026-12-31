@@ -701,11 +701,11 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
       return refuse(a.refused);
     }
     bind = bind_tables();
-    if a.written.find("static const uint32_t loft_ntypes =") != null {
+    if has_decl_line(a.written, "static const uint32_t loft_ntypes =") {
       bind = bind.replace("    loft_warn_logger = loft_log_warn;\n", "    loft_warn_logger = loft_log_warn;\n    loft_T = loft_types;\n    loft_T_n = loft_ntypes;\n");
     }
     // A unit that binds a lazy store hands the runtime its drivers.
-    if a.written.find("static const loft_lazy_driver loft_lazy_driver_table[]") != null {
+    if has_decl_line(a.written, "static const loft_lazy_driver loft_lazy_driver_table[]") {
       bind = bind.replace("}}\n", "    loft_lazy_drivers = loft_lazy_driver_table;\n    loft_nlazy_drivers = loft_nlazy_driver_table;\n    loft_lazy_driver_refusal = loft_lazy_driver_refusal_text;\n}}\n");
     }
     prog_body = cgen_tidy::tidy_unit("{a.written}{bind}");
@@ -727,6 +727,10 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
   out += entry(b.target, anchor, call, runs_programs(b));
   // The finished program names what it uses: what nothing names is not written.
   Unit { code: cgen_tidy::drop_unnamed(out, cgen_tidy::RUNTIME_END), refused: "" }
+}
+
+fn has_decl_line(written: text, prefix: text) -> boolean {
+  written.starts_with(prefix) || written.find("\n{prefix}") != null
 }
 
 fn expected_subs_for(expected: vector<ExpectedFail>, name: text) -> vector<text> {
@@ -807,10 +811,10 @@ pub fn emit_tests_of_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_te
     return refuse(a.refused);
   }
   bind = bind_tables();
-  if a.written.find("static const uint32_t loft_ntypes =") != null {
+  if has_decl_line(a.written, "static const uint32_t loft_ntypes =") {
     bind = bind.replace("    loft_warn_logger = loft_log_warn;\n", "    loft_warn_logger = loft_log_warn;\n    loft_T = loft_types;\n    loft_T_n = loft_ntypes;\n");
   }
-  if a.written.find("static const loft_lazy_driver loft_lazy_driver_table[]") != null {
+  if has_decl_line(a.written, "static const loft_lazy_driver loft_lazy_driver_table[]") {
     bind = bind.replace("}}\n", "    loft_lazy_drivers = loft_lazy_driver_table;\n    loft_nlazy_drivers = loft_nlazy_driver_table;\n    loft_lazy_driver_refusal = loft_lazy_driver_refusal_text;\n}}\n");
   }
   prog_tests = cgen_tidy::tidy_unit("{a.written}{bind}");

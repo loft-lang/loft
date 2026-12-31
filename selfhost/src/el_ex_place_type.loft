@@ -362,6 +362,13 @@ pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
         if rd >= 0 && pos >= 0 {
           for a in el::def(e, rd).attributes {
             if field_position(e, rd, a.name) == pos {
+              if nm == "OpGetDbRef" {
+                for sv in e.shared_vecs {
+                  if sv.rec == rd && sv.name == a.name {
+                    return el_types::peel_link(sv.tp);
+                  }
+                }
+              }
               return a.typedef[0] ?? ir::TyVoid;
             }
           }

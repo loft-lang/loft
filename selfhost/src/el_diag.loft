@@ -978,14 +978,14 @@ fn check_loop_word_args(cx: el::El, b: ir::Bundle, def: ir::Definition?, def_bod
     return;
   }
   // (The function this file calls by that name: another file may have one of its own.)
-  nr = el::def_nr(cx, "n_{fnm}");
+  nr = el::written_nr(cx, "n_{fnm}");
   if nr < 0 {
     return;
   }
   d = el::def(cx, nr);
   for k in 0..len(args) {
     w = loop_word_of(cx.p, b, def, def_body, args[k], st);
-    if w != "" && k < len(d.attributes) && len(d.attributes[k].typedef) > 0 && d.attributes[k].typedef[0]! is TyRefVar {
+    if w != "" && k < len(d.attributes) && !d.attributes[k].hidden && len(d.attributes[k].typedef) > 0 && d.attributes[k].typedef[0]! is TyRefVar {
       el::error_past(cx, el::after_node(cx, call_idx), "Cannot pass `{w}` (the loop's own state) to the `&` parameter {k + 1} of `{fnm}`, which may modify it; its value is read-only — pass a local copy, or make the parameter `const` if `{fnm}` only reads it");
     }
   }
@@ -4019,8 +4019,9 @@ pub fn reached_from(e: el::El, source: integer) -> vector<integer> {
   todo: vector<integer> = [source];
   #ends "each source is pushed once, when it is first seen"
   while len(todo) > 0 {
-    s = todo[len(todo) - 1];
-    todo = [for t in todo[0..len(todo) - 1] { t }];
+    s = todo[len(todo) - 1]!;
+    // loft#3665: slice assignment while Rust builds stage 0; el_ex_loop carries the comprehension cure.
+    todo = todo[0..len(todo) - 1];
     for pi in e.applied_imports {
       lib = pi.lib_source;
       if pi.for_source == s && lib >= 0 && lib != el::STD_SOURCE && lib != pi.for_source && !seen.contains(lib) {
