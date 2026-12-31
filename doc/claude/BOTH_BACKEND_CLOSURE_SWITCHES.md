@@ -236,11 +236,14 @@ answer a closure of the caller's own.  Such an answer leaks, or is freed twice. 
 function value, in a temp of the arm beside the name the choice is given to (`Scopes::arm_bind`); both release it.
 Guard `L-CapOwn/an-arm-that-calls-a-function-value-gives-its-closure-to-the-name-alone.loft`.
 
-**`LOFT_NO_VALUE_ANSWER_KEPT=1`** (`@FR-L-CapOwn`, BOTH backends) reads a local given the closure a function value
-answers, or the one a call in an arm answers, as one no other name of the frame can share
-(`closure_keep::closure_keep_set`), so assigning it again releases a closure `f` still holds in
-`a = if c { f } else { made(7) }`.  Guard
-`L-CapOwn/a-choice-between-a-named-closure-and-a-calls-shares-the-named-one.loft`.
+**`LOFT_NO_GIVEN_ON_DECLINE=1`** (`@FR-H-FreeTwice`, BOTH backends) lets a local that gives its closure to one that
+outlives the loop's pass, in `for … { f = h(i); a = if c { f } else { … } }`, release it at its own next assignment as
+well, and lets the name an arm's closure has keep it after the assignment (`closure_keep::given_on`).  Guard: the same
+cell, `a_name_kept_from_a_loop`.
+
+**`LOFT_NO_CLOSURE_RENULL=1`** (`@FR-H-FreeTwice`, BOTH backends) leaves a function value its old closure where the
+compiler sets it to null (`Scopes::scan_set`), so a pass that takes another arm releases that closure a second time.
+Guard: the same cell, `alternating`.
 
 **`LOFT_NO_GIVEN_CLOSURE_NAME=1`** (`@FR-L-CapOwn`, the parser, BOTH backends) leaves the call `back(h)`, which always
 hands back `h`, a value without a name (`Parser::name_given_closure`), so an exit or another call that takes it
