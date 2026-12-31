@@ -15,6 +15,7 @@
 // `@STORE_LIMIT` — or saving the closed `ir::Bundle` (`emit_closed_image`) for `cgen`.
 
 use lil_c_driver;
+use natives;
 use lil_exit;
 use file_name;
 use lex;
@@ -1029,6 +1030,9 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
   crt::set_store_limit(slim);
   lil_fault::watch_crashes();
   crt::enter_source_dir(anchor_dir, !b.cwd);
+  if env_variable("LOFT_MEMORY_LIMIT") != null {
+    natives::tell_types(b.types);
+  }
   crt::log_reset();
   crt::test_arm(true);
   log_cfg = debug_log::from_env();
@@ -1386,6 +1390,9 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   crt::set_env(lil_fault::SOURCE_ROOT, lil_fault::program_root(canonical_path(prog_path)));
   lil_fault::watch_crashes();
   crt::enter_source_dir(anchor_dir, !b.cwd);
+  if env_variable("LOFT_MEMORY_LIMIT") != null {
+    natives::tell_types(b.types);
+  }
   crt::log_reset();
   strict_env = env_variable("LOFT_STRICT_STORES");
   strict_stores = strict_env != null && strict_env != "0";
@@ -1790,9 +1797,25 @@ fn collect_dir_loft(dir: text, out: &vector<text>) {
 // leak: the run stops at the growth that crosses it, on both halves.  `LOFT_MEMORY_LIMIT` says
 // another bound, 0 none; a program that is run, not tested, has none of itself.
 pub fn cap_test_memory() {
-  if env_variable("LOFT_MEMORY_LIMIT") == null {
-    crt::set_env("LOFT_MEMORY_LIMIT", "2147483648");
+  said = env_variable("LOFT_MEMORY_LIMIT") ?? "2G";
+  if !is_a_size(said) {
+    eprintln("loft: LOFT_MEMORY_LIMIT='{said}' is not a size (try 2G, 512M or 0) — keeping the default 2.0 GiB");
+    said = "2G";
   }
+  crt::set_env("LOFT_MEMORY_LIMIT", said);
+}
+
+// Whether `said` is written as the C runtime reads a size (`loft_heap_parse_limit`): digits, and `K`, `M` or `G`,
+// a `B` behind it or not.
+fn is_a_size(said: text) -> boolean {
+  t = said.trim().to_lowercase();
+  if t.ends_with("b") {
+    t = t[..t.size() - 1];
+  }
+  if t.ends_with("k") || t.ends_with("m") || t.ends_with("g") {
+    t = t[..t.size() - 1];
+  }
+  t != "" && t.is_numeric()
 }
 
 // Why nothing of `inputs` can be run, told: 2 for a path that is not there, 1 where no program is
