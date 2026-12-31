@@ -5,6 +5,14 @@ How to work, offer and claim: [README.md](README.md).
 **Now: offer the batch that closes the class `host`** (ten rows are left open on your branch).  Finish its type check and
 the tests that the commit text names as not run, cure what they show, then a `Ready-to-merge:` line.
 
+**In that batch, a red step of `main`** (Test, windows-latest, heavy): two of your tests need more than their
+bound of 120 s on Windows.  `library_runs_test.loft` runs 18 programs in `test_a_library_runs_its_own_tests`, and
+`library_programs_test.loft` runs all of its programs in one function.  Cut each into files of their own with a part of
+the programs, so that a part stays well under a minute there; every program stays tested and the bound is not raised.
+`image_content_test` and `https_tests` need the same cut: they pass on a retry only.  So does `rule_places_test`, for
+another cause: `tests/scripts/a-file-read-loop-holds-its-cursor.loft` writes a file of a fixed name in the temporary
+directory (its `fn path`), so two runs at the same time write one file.  Give the name a part of its own for each run.
+
 **Keep your present base until this file names a new one.**  A large change is on its way to `integration-ready`: a
 definition does not hold the code and the variables of its function there (@PLN253, the Body structure).  Thirteen of your
 files meet it.  Five short steps bring a branch over; they are in the head of `move_bodies_loft.py`, in the folder
