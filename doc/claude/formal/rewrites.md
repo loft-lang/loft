@@ -9202,9 +9202,9 @@ registers every vector and slice walk (`both-backend` switch A/B); guard
 `loft-suite/rules/rewrites/R-WalkPlain/a-walk-no-move-can-reach-keeps-its-plain-step.loft`.
 Sites: `Parser::register_moved_vector_walks` in `src/parser/walk_position.rs`,
 `Parser::after_pass2` in `src/parser/passes.rs`.  Its reach is held by the walk census
-(`scripts/walk_census.py`, a PR step): a walk of the self-hosted compiler's entry programs that
-lands on the table and is not in `bench/portal/walk_census.tsv` fails it, since every answer
-stays right and no test can.
+(`scripts/walk_census.py`, a PR step): it gives the self-hosted compiler's entry programs to the
+compiler of `main` and to this one, and a walk that only this one leaves on the table fails it, since
+every answer stays right and no test can.
 
 ### Proposed clauses on existing rules
 
