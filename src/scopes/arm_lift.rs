@@ -930,24 +930,17 @@ impl Scopes<'_> {
         // its arms there, and naming a hoist here would make it a borrow at every Set it has.
         if self.multi_assigned.contains(&bound) {
             // …but the FIRST of those Sets binds plainly where an arm is a lift's copy, so the
-            // binding names the lift's store on that path and a later rebind's displaced free
-            // and the lift's own free released it twice (loft#2475).  The binding's frees decline
-            // where it names a lift (`note_lift_viewers`); the lift releases its copy.
+            // binding names the lift's store on that path, and a later rebind's displaced free and
+            // the lift's own free would release it twice (loft#2475).  The copy was made FOR this
+            // binding and moves into it at the bind ([`Scopes::lift_moves_into`]); where it does
+            // not, the binding's frees decline where it names the lift, which releases its copy.
             // `LOFT_NO_LIFT_VIEW_GUARD=1` restores the double free.
-            let lifts: Vec<u16> = copied.iter().map(|&(_, tmp)| tmp).collect();
-            // @PLN239 P3 S5 — `@FR-O-Witness`, `@FR-H-FreeTwice`: the lift's copy was made FOR
-            // this binding, so it MOVES into it — reset behind the bind, as S3 moves a `?? return`
-            // arm's chain temp — and the binding owns on every path: its frees do not ask
-            // whether it names the lift.  A witnessed binding keeps the view (its witness
-            // releases), a captured one its capture's let-go, and a collection lives inside its
-            // buffer's record, which cannot move.  `LOFT_NO_LIFT_ARM_MOVE=1` keeps the view.
-            if lift_arm_moves(self, bound, function) {
-                for &t in &lifts {
-                    self.moved_temps.push((bound, t));
-                }
-            } else {
-                self.note_lift_viewers(bound, &lifts);
-            }
+            let kept: Vec<u16> = copied
+                .iter()
+                .map(|&(_, tmp)| tmp)
+                .filter(|&t| !self.lift_moves_into(bound, t, function, data))
+                .collect();
+            self.note_lift_viewers(bound, &kept);
             return materialised;
         }
         // From here the binding BORROWS its per-arm temps and releases nothing, so an arm it was
@@ -1467,6 +1460,15 @@ impl Scopes<'_> {
         }
     }
 
+    /// `@FR-L-CapOwn` — the closure a function value answers in an arm is the binding's, as the one a
+    /// call by name answers is: a temp that held it too would release it a second time.
+    /// `LOFT_NO_ARM_CLOSURE_BINDING=1` gives it the temp.
+    fn binding_takes_closure(bound: u16, function: &Function) -> bool {
+        bound != u16::MAX
+            && matches!(function.tp(bound).base(), Type::Function(..))
+            && !crate::env_once!(std::env::var_os("LOFT_NO_ARM_CLOSURE_BINDING").is_some())
+    }
+
     /// What gives this arm tail a binding of its own, or `None` where the arm keeps the value
     /// it has.  The answer is what the SINGLE bind `t = <tail>` would leave `t` holding, and
     /// the temp is bound by that single bind's own lowering — nothing here re-derives a copy:
@@ -1552,6 +1554,7 @@ impl Scopes<'_> {
                     _ => None,
                 }
             }
+            Value::CallRef(_, _) if Self::binding_takes_closure(bound, function) => None,
             Value::CallRef(_, _) => self
                 .arm_callref_lift_type(tail, data, function)
                 .map(ArmBind::Bind),
@@ -1813,27 +1816,6 @@ impl Scopes<'_> {
         };
         Some(Self::reopt(opt, tp))
     }
-}
-
-/// May the arm lifts of `bound`, a binding assigned elsewhere too, move into it
-/// ([`Scopes::lift_join_arm_tails`])?  Only a record binding that no owner witness and no
-/// closure capture holds and that borrows nothing: a witness or a capture keeps a release of
-/// its own that a move would double, a borrower releases nothing, and a collection's lift is a buffer whose record the binding's handle lives in.  The fallback
-/// (`false`) keeps the lift's own release and the binding's guarded frees, which is the lowering
-/// every other binding already has.
-fn lift_arm_moves(s: &Scopes<'_>, bound: u16, function: &Function) -> bool {
-    !crate::env_once!(std::env::var_os("LOFT_NO_LIFT_ARM_MOVE").is_some())
-        && !s.owner_witness.contains_key(&bound)
-        && !function.is_captured(bound)
-        // @FR-O-Proxy asks free — the binding releases what moves in.  A borrower (a dep list:
-        // `x = alt(p) ?? p` views its `??` temps) releases nothing of its own, and neither does
-        // an @FR-O-Override binding, so a store moved into either would be released by no one.
-        && function.tp(bound).depend().is_empty()
-        && !function.is_skip_free(bound)
-        && matches!(
-            function.tp(bound).base(),
-            Type::Reference(_, _) | Type::Enum(_, true, _)
-        )
 }
 
 fn holds_return(node: &Value) -> bool {

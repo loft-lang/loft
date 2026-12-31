@@ -463,7 +463,7 @@ fn lower_open_sub_expr(e: el::El, node: ir::Node, h: integer, bound: ir::TypeT, 
     },
     _ => {}
   }
-  with_kids(node, [for c in el_ir::children(node) { lower_open_sub_expr(e, c, h, bound, all: all) }])
+  el_ir::with_kids(node, [for c in el_ir::children(node) { lower_open_sub_expr(e, c, h, bound, all: all) }])
 }
 
 // `WalkReplaceFn::substitute_types`: the walked collection's type as the instance has it.
@@ -1675,7 +1675,7 @@ fn hoist_nth_cursor_copy(
     }
   }
   state = st_acc;
-  with_kids(node, new_kids)
+  el_ir::with_kids(node, new_kids)
 }
 
 fn apply_cursor_isolation(e: el::El, f: &ir::Function, code: ir::Node, cur: CursorSite, mint_seq: &integer) -> ir::Node {
@@ -1797,7 +1797,7 @@ fn number_walk_marks(n: ir::Node, count: &integer) -> ir::Node {
     },
     _ => {}
   }
-  with_kids(n, [for c in el_ir::children(n) { number_walk_marks(c, count) }])
+  el_ir::with_kids(n, [for c in el_ir::children(n) { number_walk_marks(c, count) }])
 }
 
 fn clear_walk_marks(n: ir::Node) -> ir::Node {
@@ -1812,37 +1812,7 @@ fn clear_walk_marks(n: ir::Node) -> ir::Node {
     },
     _ => {}
   }
-  with_kids(n, [for c in el_ir::children(n) { clear_walk_marks(c) }])
-}
-
-// `n` over new direct children, in `el_ir::children`'s order (`for_each_child_mut`).
-fn with_kids(n: ir::Node, kids: vector<ir::Node>) -> ir::Node {
-  match n {
-    NdSpan { pos } => ir::NdSpan { pos: pos, inner: kids[0] ?? ir::NdNull },
-    NdCall { def_nr } => ir::NdCall { def_nr: def_nr, args: kids },
-    NdCallRef { var } => ir::NdCallRef { var: var, args: kids },
-    NdBlock { block } => {
-      bl = block[0]!;
-      bl.operators = kids;
-      ir::NdBlock { block: [bl] }
-    },
-    NdLoop { block } => {
-      bl = block[0]!;
-      bl.operators = kids;
-      ir::NdLoop { block: [bl] }
-    },
-    NdInsert => ir::NdInsert { items: kids },
-    NdTuple => ir::NdTuple { items: kids },
-    NdSet { var } => ir::NdSet { var: var, inner: kids[0] ?? ir::NdNull },
-    NdReturn => ir::NdReturn { inner: kids[0] ?? ir::NdNull },
-    NdDrop => ir::NdDrop { inner: kids[0] ?? ir::NdNull },
-    NdYield => ir::NdYield { inner: kids[0] ?? ir::NdNull },
-    NdIf => ir::NdIf { cond: kids[0] ?? ir::NdNull, t: kids[1] ?? ir::NdNull, f: kids[2] ?? ir::NdNull },
-    NdIter { var } => ir::NdIter { var: var, create: kids[0] ?? ir::NdNull, next: kids[1] ?? ir::NdNull, init: kids[2] ?? ir::NdNull },
-    NdTuplePut { var, idx } => ir::NdTuplePut { var: var, idx: idx, inner: kids[0] ?? ir::NdNull },
-    NdParallel => ir::NdParallel { arms: kids },
-    _ => n
-  }
+  el_ir::with_kids(n, [for c in el_ir::children(n) { clear_walk_marks(c) }])
 }
 
 // The statement list of a block, a loop or an insert, else null.
@@ -2008,7 +1978,7 @@ fn replace_set_node(n: ir::Node, target: integer, by: ir::Node, done: &boolean) 
     },
     _ => {}
   }
-  with_kids(n, [for c in el_ir::children(n) { replace_set_node(c, target, by, done) }])
+  el_ir::with_kids(n, [for c in el_ir::children(n) { replace_set_node(c, target, by, done) }])
 }
 
 // `setup` right before the statement that
@@ -2019,7 +1989,7 @@ fn insert_before_anchor(n: ir::Node, anchor: integer, setup: vector<ir::Node>, d
   }
   st = stmts_of(n);
   if st == null {
-    return with_kids(n, [for c in el_ir::children(n) { insert_before_anchor(c, anchor, setup, done) }]);
+    return el_ir::with_kids(n, [for c in el_ir::children(n) { insert_before_anchor(c, anchor, setup, done) }]);
   }
   ops = st!;
   for s in ops {
@@ -2319,7 +2289,7 @@ fn rewrite_direct_iter(e: el::El, n: ir::Node, anchor: integer, sub: ir::Node, c
     }
     return with_stmts(n, [for s in ops { rewrite_direct_iter(e, s, anchor, sub, copy_var, copy_ops, is_vec, done) }]);
   }
-  with_kids(n, [for c in el_ir::children(n) { rewrite_direct_iter(e, c, anchor, sub, copy_var, copy_ops, is_vec, done) }])
+  el_ir::with_kids(n, [for c in el_ir::children(n) { rewrite_direct_iter(e, c, anchor, sub, copy_var, copy_ops, is_vec, done) }])
 }
 
 // `n` with each occurrence of `sub` replaced by `by`.
@@ -2327,7 +2297,7 @@ fn replace_sub(n: ir::Node, sub: ir::Node, by: ir::Node) -> ir::Node {
   if el_ir::unspan(n) == el_ir::unspan(sub) {
     return by;
   }
-  with_kids(n, [for c in el_ir::children(n) { replace_sub(c, sub, by) }])
+  el_ir::with_kids(n, [for c in el_ir::children(n) { replace_sub(c, sub, by) }])
 }
 
 fn op_named(e: el::El, d: integer, name: text) -> boolean {
@@ -2359,7 +2329,7 @@ fn retarget_keyed_iter_ops(e: el::El, n: ir::Node, state: integer, repl: ir::Nod
     },
     _ => {}
   }
-  with_kids(n, [for c in el_ir::children(n) { retarget_keyed_iter_ops(e, c, state, repl) }])
+  el_ir::with_kids(n, [for c in el_ir::children(n) { retarget_keyed_iter_ops(e, c, state, repl) }])
 }
 
 // The vector walk's element reads through `iter_var`, pointed at `repl` instead of `sub`.
@@ -2400,12 +2370,12 @@ fn retarget_vec_loop_ops(e: el::El, n: ir::Node, iter_var: integer, sub: ir::Nod
           }
           a2 += [na];
         }
-        return with_kids(ir::NdCall { def_nr: def_nr, args: a2 }, [for c in a2 { retarget_vec_loop_ops(e, c, iter_var, sub, repl) }]);
+        return el_ir::with_kids(ir::NdCall { def_nr: def_nr, args: a2 }, [for c in a2 { retarget_vec_loop_ops(e, c, iter_var, sub, repl) }]);
       }
     },
     _ => {}
   }
-  with_kids(n, [for c in el_ir::children(n) { retarget_vec_loop_ops(e, c, iter_var, sub, repl) }])
+  el_ir::with_kids(n, [for c in el_ir::children(n) { retarget_vec_loop_ops(e, c, iter_var, sub, repl) }])
 }
 
 // ── the copy at the replace ──
@@ -2752,7 +2722,7 @@ fn put_switch_at_mark(n: ir::Node, g: SwitchGuard, op_finish: integer, done: &bo
     }
     return with_stmts(n, [for s in ops { put_switch_at_mark(s, g, op_finish, done) }]);
   }
-  with_kids(n, [for c in el_ir::children(n) { put_switch_at_mark(c, g, op_finish, done) }])
+  el_ir::with_kids(n, [for c in el_ir::children(n) { put_switch_at_mark(c, g, op_finish, done) }])
 }
 
 fn guard_finish_list(ops: vector<ir::Node>, g: SwitchGuard, op_finish: integer) -> vector<ir::Node> {
@@ -2793,7 +2763,7 @@ fn guard_finishes(n: ir::Node, g: SwitchGuard, op_finish: integer) -> ir::Node {
     ops = [for o in st! { guard_finishes(o, g, op_finish) }];
     return with_stmts(n, guard_finish_list(ops, g, op_finish));
   }
-  with_kids(n, [for c in el_ir::children(n) { guard_finishes(c, g, op_finish) }])
+  el_ir::with_kids(n, [for c in el_ir::children(n) { guard_finishes(c, g, op_finish) }])
 }
 
 // A keyed walk resumes by key
@@ -2871,7 +2841,7 @@ fn retarget_keyed_steps(e: el::El, n: ir::Node, state: integer, read: ir::Node) 
     },
     _ => {}
   }
-  with_kids(n, [for c in el_ir::children(n) { retarget_keyed_steps(e, c, state, read) }])
+  el_ir::with_kids(n, [for c in el_ir::children(n) { retarget_keyed_steps(e, c, state, read) }])
 }
 
 // ── the walk forms meet the switch ──
@@ -2932,7 +2902,7 @@ fn is_switch_guard(n: ir::Node, view: integer) -> boolean {
 pub fn park_switched_writes(n: ir::Node, view: integer, parked: &vector<ParkedPart>) -> ir::Node {
   st = stmts_of(n);
   if st == null {
-    return with_kids(n, [for c in el_ir::children(n) { park_switched_writes(c, view, parked) }]);
+    return el_ir::with_kids(n, [for c in el_ir::children(n) { park_switched_writes(c, view, parked) }]);
   }
   ops = st!;
   out: vector<ir::Node> = [];
@@ -2976,7 +2946,7 @@ pub fn unpark_switched_writes(n: ir::Node, parts: vector<ParkedPart>, at: &integ
   }
   st = stmts_of(n);
   if st == null {
-    return with_kids(n, [for c in el_ir::children(n) { unpark_switched_writes(c, parts, at) }]);
+    return el_ir::with_kids(n, [for c in el_ir::children(n) { unpark_switched_writes(c, parts, at) }]);
   }
   out: vector<ir::Node> = [];
   for s in st! {
@@ -3054,7 +3024,7 @@ pub fn guard_index_fixups(e: el::El, n: ir::Node, iter_var: integer, flag: integ
     },
     _ => {}
   }
-  with_kids(x, [for c in el_ir::children(x) { guard_index_fixups(e, c, iter_var, flag) }])
+  el_ir::with_kids(x, [for c in el_ir::children(x) { guard_index_fixups(e, c, iter_var, flag) }])
 }
 
 // A walk on the table goes on over its
@@ -3081,7 +3051,7 @@ pub fn switch_onto_the_copy(e: el::El, n: ir::Node, view: integer, walk_var: int
     },
     _ => {}
   }
-  with_kids(n, [for c in el_ir::children(n) { switch_onto_the_copy(e, c, view, walk_var, op_vec, op_onto) }])
+  el_ir::with_kids(n, [for c in el_ir::children(n) { switch_onto_the_copy(e, c, view, walk_var, op_vec, op_onto) }])
 }
 
 // `v.clear()` in a walk's body is the
@@ -3095,7 +3065,7 @@ pub fn spell_vector_clears(e: el::El, n: ir::Node) -> ir::Node {
     },
     _ => {}
   }
-  with_kids(n, [for c in el_ir::children(n) { spell_vector_clears(e, c) }])
+  el_ir::with_kids(n, [for c in el_ir::children(n) { spell_vector_clears(e, c) }])
 }
 
 // ── a collection handed beside the place its callee replaces ──

@@ -194,7 +194,12 @@ fn visit(o: Ops, u: Uses, n: ir::Node, other: boolean) {
       u.loop_depth -= 1;
       return;
     },
-    NdDrop => return,
+    // `@FR-B-Copy` — a statement whose answer nothing reads writes what it writes with the answer
+    // used: only the answer is thrown away.
+    NdDrop { inner } => {
+      visit(o, u, inner, false);
+      return;
+    },
     NdIf => if is_hook_release(o, n) { return; },
     NdSet { var: v, inner: rhs } => {
       grow(u, v);

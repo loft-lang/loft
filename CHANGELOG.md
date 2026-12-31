@@ -1225,10 +1225,70 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A closure one name still holds stays when a choice beside it is given another.**  After
+`a = if c { f } else { made(7) }`, the assignment `a = made(9)` released the closure `f` still held, and `f()` could
+answer with the values of a record made later.  It is released now only where no other name holds it.  A name that a
+loop gives `if c { h(i) } else { f }`, with `h` a function value, no longer leaves a closure of each pass in memory.
+
+**A record written below a call runs that call once, and first.**  In `rows(c)[at(c)] = made(c)`, `person(c).home =
+made(c)` and the same with a value that may be absent, `made` ran before `rows` and `person`; a tuple written into an
+element ran them once for each member; `rows(c) += [made(c)]` ran `rows` twice.  All run from left to right now, each
+part once, on both backends.  Through a function that answers a link this holds where the value moves no list
+(loft#3592).
+
+**A list written into an element below a call releases the call's answer once.**  `people().names[1] = ["Ann"]` and
+`people().names[1]! += ["Ann"]` released the answer twice, and in a loop the next write could land in released room.
+An append to a list in a tuple below a call, `pairs()[1]!.1 += [9]`, runs the call once (loft#3600).
+
+**An index outside a list is reported once, and not where you ask for it.**  `v[9]` was reported twice where the
+records of the list belong to a hash or an index as well, and in a list of an enum with fields.  A read that the
+program tests, `x = v[9]; if x == null { … }`, was reported there too, and in a library function that answers a text
+(loft#3517, loft#3518, loft#3519).
+
+**A number that does not fit the list a `[for …]` fills takes the element's default.**  With `n = 300`,
+`m: vector<i8> = [for i in 0..2 { n + i }]` stored `[-128,-128]`, a `vector<u32>` took -5 as 4294967291, and an
+`i32` list lost the high part of each number.  They hold `[0,0]` now, and null in an `i32` list, as `x += n`
+does, in a local, a field, `+=`, an argument and an answer; the compiler says so with the advice
+`narrow-fallback`, and a log names each number.  A fallback in the body is used:
+`[for i in 0..2 { (n + i) ?? 7 }]` gave `[0,0]` and gives `[7,7]`.  `s.m = [for …] else { … }` and
+`s.m = other else { … }` were refused; the `else` runs when a number did not fit or when there is no such
+place (loft#3575).
+
+**A loop between two constants proves its variable.**  `for i in 0..10` counts from 0 to 9, so `v += [i]` into a
+`vector<u8>` and `x: u8 = i` compile, and `[for i in 0..10 { i }]` gives no advice.  They were refused, or
+advised about, as for any `integer`.  Where the body writes the variable (`i += 300`) they still are (loft#3575).
+
+**A list keeps its own length where its source holds another `[for …]`.**  `[for x in more([for j in 0..3 { j }]) { 5 }]`
+had three items whatever `more` answered: the outer list took the inner range for its own (loft#3601).
+
+**An element outside a list of an enum with fields counts as absent.**  `if v[9] { … }`, `!v[9]` and a `match` with
+a `null` arm took it for a value that is there (loft#3519).
+
+**Editing a library file no longer makes a right program refused.**  A module that names a type of the file that loads
+it (`pub use inner::*;`) ran the first time, and after an edit of the library `--native` answered `Undefined type …` at
+every run (loft#3598).
+
+**What a build says, it says once.**  A package that needs a newer loft was also called not found, after four times the
+real reason (loft#3595), and a program with a function the C backend refuses could say each of its warnings twice
+(loft#3594).
+
+**A library file keeps its warnings after you edit it.**  In a program without a `loft.toml`, the build after an edit of
+a file it imports said none of that file's warnings, and neither did any later `--native` run (loft#3590).
+
+**A changed copy of a list leaves the list it was copied from alone, also where the answer of the
+change is not used.**  In a function that copies its parameter, `v = list; v.remove(0);` took the
+element out of the caller's list, and so did a call of a function that changes `v` through a `&`
+parameter, when nothing read its answer (#3602).
+
 **A bracket too many in a `match` no longer hangs the compiler.**  `match n { 1 => 2 ] }` took
 memory until none was left; it is refused at the bracket now.  And `x = [null]`, a list of only
 `null` without a type, was refused with *"Expect token ;"*; the message now asks for the type, as in
 `x: vector<integer?> = [null]` (loft#3596).
+
+**A write into the answer of a call runs the call first again.**  In `mk(c)[at(c)] = grow(c)` the index and the value
+ran before `mk` where one of them lengthened a list, on both backends.  It runs from left to right now, each part
+once, also for a literal, a comprehension or a slice.  For a choice it decided which list was written:
+`(if c.log == "" { c.ks } else { c.ms })[i(c)] = grow(c)` took the branch that held after `i` had run.
 
 **A program that uses `engine_host` builds as a page.**  `loft --html` refused it and called the
 wasm toolchain incomplete.  `run_local` and `run_client` now run in a page as they do on a native

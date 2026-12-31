@@ -1,229 +1,68 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// What it costs to read a part of a store image, and which images of before are still read
-// (doc/claude/DATABASE_STORES.md).  A read that fetches too much answers right, so only its counts tell
+// What it costs to read a part of a store image (doc/claude/DATABASE_STORES.md).  A read that fetches too much answers right, so only its counts tell
 // (`LOFT_LOADER_STATS`).  Beside `images_test.loft`, which holds the answers.
 //
 // @falsified-at: 2db43aa97, with the counts asked of a run over a cache of 4 MB and pages of 512 bytes
 // CHANNEL: the loader's own count on the error output, and what each run prints.
 // WITNESS: more is fetched than is read (`bytes_fetched` over `distinct`), as the run with a small cache here shows.
 // HOLDS: what each run prints.
-// @ARGS: --lib lib/process/src
-use process;
-
-// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
-fn beside() -> text {
-  given = (env_variable("LOFT_SELFHOST_LOFT") ?? "").replace("\\", "/");
-  if given != "" && exists(given) { return given; }
-  dir = program_directory();
-  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
-  "{dir}/../../release/loft"
-}
-
-fn scripts() -> text { "{source_dir()}/../../tests/scripts" }
-
-fn scratch() -> text {
-  d = "{temp_dir() ?? "."}/loft-reads-{now()}-{ticks()}";
-  _ = mkdir_all(d);
-  d
-}
-
-fn forget(d: text) {
-  gone: process::Command = "rm -rf {process::path(d)}";
-  _ = gone.run();
-}
-
-// Program `src` on one road, with the environment `names` (`NAME=value`).
-fn ran(how: text, src: text, names: vector<text>) -> process::Run {
-  c: process::Command = "env LOFT_LOADER_STATS=1 LOFT_TIMEOUT=240 {process::args(names)} {process::path(beside())} --no-warnings {process::flag(how)} {process::path(src)}";
-  r = c.run(timeout: 300000);
-  assert(r.code == 0 && !r.stdout.contains("FAIL") && !r.stderr.contains("FAIL"), "{how} {src} {names}: {r.code} {r.stdout}{r.stderr}");
-  r
-}
-
-// All that the calls of `call` add up to under `name` (`<name>=<count>`) in the loader's report.
-fn counted(said: text, call: text, name: text) -> integer {
-  sum = 0;
-  for l in said.split('\n') {
-    if !l.contains(call) { continue; }
-    for w in l.split(' ') { if w.starts_with("{name}=") { sum += w[size(name) + 1..] as integer? ?? 0; } }
-  }
-  sum
-}
-
-// The line of `said` that has `key`, from there.
-fn from_key(said: text, key: text) -> text {
-  for l in said.split('\n') { if l.contains(key) { return l[(l.find(key) ?? 0)..]; } }
-  ""
-}
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use images;
 
 // A page that was fetched ahead is still there when it is read: each byte is fetched once.  With a cache too small
 // for what is read it is not, and the answer is the same.
 fn test_a_page_fetched_ahead_is_not_fetched_again() {
-  d = scratch();
-  src = "{scripts()}/785-page-cache-amplification.loft";
+  d = images::scratch();
+  src = "{images::scripts()}/785-page-cache-amplification.loft";
   at = "LOFT_PERSIST_TEST_PATH={d}/p";
-  _ = ran("--interpret", src, [at, "P785_MODE=write"]);
-  free = ran("--interpret", src, [at]);
-  tight = ran("--interpret", src, [at, "LOFT_PAGE_CACHE_BYTES=1048576"]);
-  answer = from_key(free.stdout, "loaded=");
-  assert(answer.contains("loaded=120") && answer.contains("verify=true") && answer == from_key(tight.stdout, "loaded="), "{free.stdout}{tight.stdout}");
-  bytes = counted(free.stderr, "", "bytes_fetched");
-  assert(bytes > 0 && bytes == counted(free.stderr, "", "distinct"), free.stderr);
-  assert(counted(tight.stderr, "", "bytes_fetched") > counted(tight.stderr, "", "distinct"), tight.stderr);
-  forget(d);
+  _ = images::passed("--interpret", src, [at, "P785_MODE=write"]);
+  free = images::passed("--interpret", src, [at]);
+  tight = images::passed("--interpret", src, [at, "LOFT_PAGE_CACHE_BYTES=1048576"]);
+  answer = images::from_key(free.stdout, "loaded=");
+  assert(answer.contains("loaded=120") && answer.contains("verify=true") && answer == images::from_key(tight.stdout, "loaded="), "{free.stdout}{tight.stdout}");
+  bytes = images::counted(free.stderr, "", "bytes_fetched");
+  assert(bytes > 0 && bytes == images::counted(free.stderr, "", "distinct"), free.stderr);
+  assert(images::counted(tight.stderr, "", "bytes_fetched") > images::counted(tight.stderr, "", "distinct"), tight.stderr);
+  images::forget(d);
 }
 
 // A thousand elements with a text each are copied in blocks, not in a read of four bytes for each.
 fn test_elements_are_read_in_blocks() {
-  d = scratch();
-  src = "{scripts()}/783-ptr-element-reads.loft";
+  d = images::scratch();
+  src = "{images::scripts()}/783-ptr-element-reads.loft";
   at = "LOFT_PERSIST_TEST_PATH={d}/p";
-  _ = ran("--interpret", src, [at, "P783_MODE=write"]);
-  r = ran("--interpret", src, [at]);
-  answer = from_key(r.stdout, "loaded=");
+  _ = images::passed("--interpret", src, [at, "P783_MODE=write"]);
+  r = images::passed("--interpret", src, [at]);
+  answer = images::from_key(r.stdout, "loaded=");
   assert(answer.contains("elements=1000") && answer.contains("chars=2800"), r.stdout);
   // `reads=[… (2, <count>, …) …]`: the reads of 2 to the power 2 bytes.
-  reads = from_key(r.stderr, "reads=[");
+  reads = images::from_key(r.stderr, "reads=[");
   small = reads[(reads.find("(2, ") ?? 0) + 4..];
   count = small[..small.find(",") ?? 0] as integer? ?? 100000;
   assert(reads != "" && count < 1000, "{count}: {r.stderr}");
-  forget(d);
+  images::forget(d);
 }
 
 // Many keys asked for at once cost a part of what they cost one by one, and give the same.
 fn test_many_keys_at_once_cost_less() {
-  d = scratch();
-  src = "{scripts()}/1064-load-keys-text.loft";
+  d = images::scratch();
+  src = "{images::scripts()}/1064-load-keys-text.loft";
   at = "LOFT_PERSIST_TEST_PATH={d}/pack";
-  _ = ran("--interpret", src, [at, "P1064_MODE=write"]);
+  _ = images::passed("--interpret", src, [at, "P1064_MODE=write"]);
   for how in ["--interpret", "--native"] {
-    batch = ran(how, src, [at, "P1064_MODE=batch"]);
-    each = ran(how, src, [at, "P1064_MODE=loop"]);
-    assert(from_key(batch.stdout, "loaded=") == "loaded=24 chars=1282 len=24 verify=true", "{how}: {batch.stdout}");
-    assert(from_key(each.stdout, "loaded=") == from_key(batch.stdout, "loaded="), "{how}: {each.stdout}");
+    batch = images::passed(how, src, [at, "P1064_MODE=batch"]);
+    each = images::passed(how, src, [at, "P1064_MODE=loop"]);
+    assert(images::from_key(batch.stdout, "loaded=") == "loaded=24 chars=1282 len=24 verify=true", "{how}: {batch.stdout}");
+    assert(images::from_key(each.stdout, "loaded=") == images::from_key(batch.stdout, "loaded="), "{how}: {each.stdout}");
     for name in ["bytes_fetched", "requests"] {
-      few = counted(batch.stderr, "store_load_keys_text:", name);
-      many = counted(each.stderr, "store_load_key_text:", name);
+      few = images::counted(batch.stderr, "store_load_keys_text:", name);
+      many = images::counted(each.stderr, "store_load_key_text:", name);
       assert(few > 0 && few * 4 <= many, "{how} {name}: {few} of {many}");
     }
-    r = ran(how, src, ["LOFT_PERSIST_TEST_PATH={d}/trie{size(how)}", "P1064_MODE=trie"]);
+    r = images::passed(how, src, ["LOFT_PERSIST_TEST_PATH={d}/trie{size(how)}", "P1064_MODE=trie"]);
     assert(r.stdout.contains("trie loaded=2 len=2 got=kerkweg:five lonneker:seven verify=true"), "{how}: {r.stdout}");
   }
-  forget(d);
-}
-
-// A tree is written in the order it is read in, so the records of one question lie together: at most half the
-// requests an image of the records as they came in took (`as_built`).
-fn ordered(script: text, query: text, call: text, keys: vector<text>, as_built: integer) {
-  for how in ["--interpret", "--native"] {
-    d = scratch();
-    at = ["LOFT_PERSIST_TEST_PATH={d}/bound.store", "LOFT_PERSIST_TEST_COPY={d}/copied.store", "LOFT_PAGE_BYTES=512"];
-    wrote = ran(how, "{scripts()}/{script}", at + ["LOFT_PERSIST_TEST_MODE=write", "LOFT_PERSIST_TEST_IMG={d}/bound.store"]);
-    assert(wrote.stdout.contains("held ok="), "{how}: {wrote.stdout}");
-    read = ran(how, "{scripts()}/{script}", at + ["LOFT_PERSIST_TEST_MODE=read", "LOFT_PERSIST_TEST_IMG={d}/copied.store"]);
-    for key in keys {
-      got = from_key(read.stdout, key);
-      assert(got != "" && got == from_key(wrote.stdout, key), "{how} {key}: {wrote.stdout}{read.stdout}");
-    }
-    asked = ran(how, "{scripts()}/{query}", at + ["LOFT_PERSIST_TEST_MODE=query", "LOFT_PERSIST_TEST_IMG={d}/copied.store"]);
-    requests = counted(asked.stderr, call, "requests");
-    assert(requests > 0 && requests * 2 <= as_built, "{how}: {requests} requests: {asked.stderr}");
-    forget(d);
-  }
-}
-
-fn test_a_trie_is_written_in_the_order_of_its_keys() {
-  ordered("134-persist-copy-key-order.loft", "134-persist-copy-query.loft", "store_load_prefix:", ["count=", "aa=", "zusloot=", "arkerk=", "absent="], 208);
-}
-
-fn test_a_spatial_is_written_in_the_order_of_its_places() {
-  ordered("136-persist-copy-morton-order.loft", "136-persist-copy-box-query.loft", "store_load_box:", ["all count=", "town=", "strip=", "gap="], 129);
-}
-
-// A collection in a field is checked as what it is, not as the first of its owner.
-fn test_a_collection_in_a_field_is_checked_as_itself() {
-  for how in ["--interpret", "--native"] {
-    r = ran(how, "{scripts()}/790-verify-field-collection.loft", []);
-    assert(r.stdout.contains("field=true owner=true") && r.stdout.contains("top=true") && r.stdout.contains("two=true,true,true"), "{how}: {r.stdout}");
-    assert(!r.stderr.contains("cr-check"), "{how}: {r.stderr}");
-  }
-}
-
-LAYOUTS = ["LOFT_NO_HASH_TAG=1", "LOFT_NO_HASH_INLINE=1", "LOFT_TIMEOUT=300"];
-
-fn written(tag: text) -> text {
-  "{tag} own=240/240/252000 named=150/150/45000 grp=100 by_k=100/100/55550 keep=10/385 late=0/0\n{tag} own35=null own36=252 own37=259 own600=null\n{tag} n6=18 n7=21 n8=null n399=null\n{tag} by64=704 by250=null keep10=100 late50=null\n"
-}
-
-fn updated(tag: text) -> text {
-  "{tag} own=460/460/1114050 named=250/250/194700 grp=250 by_k=250/250/345125 keep=10/385 late=50/141\n{tag} own35=null own36=null own37=259 own600=4200\n{tag} n6=18 n7=null n8=null n399=1197\n{tag} by64=704 by250=2750 keep10=100 late50=s50\n"
-}
-
-// An image whose hashes are laid out in one way takes the writes of a run that lays them out in another, and a
-// third run reads the mix: every pair, written by one road and written on by the other.
-fn layouts(first: text, second: text) {
-  src = "{scripts()}/a-store-holds-every-hash-layout-side-by-side.loft";
-  for a in LAYOUTS {
-    for b in LAYOUTS {
-      d = scratch();
-      at = "LOFT_PERSIST_TEST_PATH={d}/world.store";
-      r = ran(first, src, [at, "LOFT_PERSIST_TEST_MODE=write", a]);
-      assert(r.stdout == written("write"), "{first} {a}: {r.stdout}");
-      r = ran(second, src, [at, "LOFT_PERSIST_TEST_MODE=update", b]);
-      assert(r.stdout == "{written("loaded")}{updated("updated")}", "{second} {b} over {a}: {r.stdout}");
-      c = LAYOUTS[(a#index * 2 + b#index * 2) % 3] ?? "";
-      r = ran(first, src, [at, "LOFT_PERSIST_TEST_MODE=read", c]);
-      assert(r.stdout == "{updated("read")}read verify=true\n", "{first} {c} of {a} and {b}: {r.stdout}");
-      forget(d);
-    }
-  }
-}
-
-fn test_hash_layouts_live_in_one_image_1() { layouts("--interpret", "--native"); }
-
-fn test_hash_layouts_live_in_one_image_2() { layouts("--native", "--interpret"); }
-
-// An image from before texts and floats had the order they have now is put in that order as it is read.
-fn test_an_image_in_the_old_order_is_put_in_the_new() {
-  from = "{source_dir()}/../../tests/golden/key-order-before";
-  for how in ["--interpret", "--native"] {
-    d = scratch();
-    for name in ["sorted-text", "sorted-float-desc", "sorted-single", "index-text", "index-float", "nest"] {
-      for end in [".store", ".store.dschema"] { _ = write_bytes("{d}/{name}{end}", read_bytes("{from}/{name}{end}") ?? []); }
-    }
-    for name in ["read.loft", "read_nest.loft"] { _ = file("{d}/{name}").write(file("{from}/{name}").content() ?? ""); }
-    r = ran(how, "{d}/read.loft", ["LOFT_PERSIST_TEST_PATH={d}"]);
-    assert(r.stdout == "sorted-text true 2 3 4 1 | 2 3 1\nsorted-float-desc true 1 3 2 | 2 3\nsorted-single true 2 3 1 | 2\nindex-text true 2 3 1 | 2 3 1\nindex-float true first=999 n=301 ordered=true | 999 150\n", "{how}: {r.stdout}{r.stderr}");
-    r = ran(how, "{d}/read_nest.loft", ["LOFT_PERSIST_TEST_PATH={d}"]);
-    assert(r.stdout == "nest true r0:2341/2341/23/23 r1:2341/2341/23/23 r2:2341/2341/23/23 top:2341/2 box0:2341/2 box1:2341/2\n", "{how}: {r.stdout}{r.stderr}");
-    forget(d);
-  }
-}
-
-// An image that is not there is told apart from one whose description is not beside it.
-fn test_a_refusal_says_what_is_missing() {
-  for how in ["--interpret", "--native"] {
-    for bare in [false, true] {
-      d = scratch();
-      _ = file("{d}/p.loft").write("struct Part {{ id: integer, name: text }}\nfn main() {{\n  p = \"{d}/i.store\";\n  if {bare} {{\n    src: hash<Part[id]> = [];\n    src += Part {{ id: 7, name: \"bolt\" }};\n    assert(store_persist_copy(src, p), \"written\");\n    _ = delete(\"{{p}}.dschema\");\n  }}\n  parts: hash<Part[id]> = [];\n  assert(store_bind_lazy(parts, p), \"binds\");\n  print(\"{{parts[7] == null}} {{store_lazy_faults(parts)}}\");\n}}\n");
-      r = ran(how, "{d}/p.loft", []);
-      assert(r.stdout == "true 1", "{how} {bare}: {r.stdout}{r.stderr}");
-      assert(r.stderr.contains("the image cannot be opened") == !bare && r.stderr.contains("no layout sidecar") == bare, "{how} {bare}: {r.stderr}");
-      forget(d);
-    }
-  }
-}
-
-// A record with a link in it is written and read through a parameter that only says `reference`, and a record of
-// another type is not filled from its image.
-fn test_a_record_behind_a_plain_reference_is_kept() {
-  for how in ["--interpret", "--native"] {
-    d = scratch();
-    _ = file("{d}/p.loft").write("struct Leaf {{ id: integer, name: text }}\nstruct Root {{ h: hash<Leaf[id]>, n: integer, link: reference<Leaf>? }}\nstruct Other {{ z: float }}\nfn save(r: const reference, p: text) -> boolean {{ store_persist_copy(r, p) }}\nfn fetch(r: reference, p: text) -> boolean {{ store_load_url_trusted(r, p) }}\nfn main() {{\n  p = \"{d}/linked.store\";\n  t = Root {{ h: [Leaf {{ id: 4, name: \"four\" }}], n: 7, link: null }};\n  s = save(t, p);\n  u = Root {{ h: [], n: 0, link: null }};\n  g = fetch(u, \"file://{{p}}\");\n  o = Other {{ z: 2.5 }};\n  k = fetch(o, \"file://{{p}}\");\n  print(\"{{s}} {{g}} {{u.n}} {{u.h[4]?.name ?? \"-\"}} {{u.link == null}} {{k}} {{o.z}}\");\n}}\n");
-    r = ran(how, "{d}/p.loft", []);
-    assert(r.stdout == "true true 7 four true false 2.5", "{how}: {r.stdout}{r.stderr}");
-    forget(d);
-  }
+  images::forget(d);
 }

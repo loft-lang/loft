@@ -10,6 +10,36 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A closure an arm's call answers has one owner, and is a name's like any other
+
+Two faults of `a = if c { … } else { … }` over closures (`@FR-L-CapOwn`), both halves.  `Scopes::arm_bind` lifted the
+closure `h(i)` answers, `h` a function value, into a temp of the arm, though `a` owns it: both released it.  No release
+carried that one; it came with the ruling that a function value answers a closure of its own.  And `closure_keep_set`
+took a local given such an answer, or the answer of any call in an arm, for one no other name can share, so an
+assignment to `a` released what `f` still held (a wrong answer in `a = if c { f } else { made(7) }; a = made(9)`, which
+releases carried).  The store records read the answer as a store of the caller's and report both
+(`Run::fresh_value_call`).  Switches: `LOFT_NO_ARM_CLOSURE_BINDING=1`, `LOFT_NO_VALUE_ANSWER_KEPT=1`.
+
+### An arm that hands on a generic's list releases its own list alone
+
+`materialize_vector_arms_collect` released the backing an arm's block type names, meant for a literal that lost its borrow
+list.  The arm of a generic call carries the type of the whole branch, so that was the other arm's backing, which this
+path never wrote (`@FR-H-Free`).  An arm whose own local was released releases nothing more.  No release carried it.
+
+### A `??` answer is not copied out of a buffer already cleared (loft#3614)
+
+In a circle of calls, `f(h!.n) ?? Leaf { … }` at a tail or a `return` leaves the `??` temp in the return buffer.  The copy
+read it through a handle (`__ret_src_N`), so `Parser::delivered_leaf_reads` did not see that the source was the buffer,
+and the buffer was cleared before the copy (`@FR-F-Ret`, `@FR-H-CopySelf`).  It reads what the handle is bound from now
+(`LOFT_NO_BOUND_SOURCE_READ=1` does not), and the store records report such a clear (`copy_source_in`).  No release
+carried the fault.
+
+### A statement whose answer is dropped counts as the write it is (loft#3602)
+
+`use_analysis::Uses::visit` (in loft `scope_use_analysis::visit`), which finds the copies a view can stand in for
+(`LOFT_NO_BORROW_ELIDE`), took every `Drop` node for a release and passed over what it holds.  It visits the expression
+now, so `v.remove(0);` and `take(v);` keep `v` a copy, as `b = take(v);` did (`@FR-B-Copy`).
+
 ### Only a value whose type has a `?` becomes a `boolean` by itself (loft#3225)
 
 `parser/truth.rs` (in loft `selfhost/src/el_truth.loft`) asks `(E-Truthy)` once, where program text puts a value in the

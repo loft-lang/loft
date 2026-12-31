@@ -9,6 +9,8 @@
 // needs) and the definition table (the Rust `Data`); the walk is in the `el_*` modules, one
 // subject each.
 use ir;
+use ir_base_names;
+pub use ir_base_names::(DefName, OP_PREFIXES);
 use crt;
 use file_paths;
 use per_file;
@@ -21,12 +23,6 @@ use lex_syntax_diag;
 use el_walk_rec;
 use own;
 use program_layouts;
-
-// One `(source, name)` key of the definition table (`Data::def_names`).
-pub struct DefName {
-  pub key: text,
-  pub nr: integer
-}
 
 pub struct SourceKeys {
   pub has_removed: boolean,
@@ -1426,7 +1422,7 @@ pub fn is_shipped(el: El) -> boolean {
 pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
   dg = diagnostics::new_diagnostics();
   if !default && file != "" {
-    diagnostics::set_lint_scope_for(dg, file);
+    diagnostics::set_lint_scope_for(dg, per_file::addressed_entry(file));
   }
   _ = lex_syntax_diag::emit_lex_errors(p, file, dg);
   lex_syntax_diag::emit_idle_defaults(p, file, dg);
@@ -1839,15 +1835,13 @@ pub fn name_tok(el: El, from: integer, name: text) -> integer {
 // ── the definition table (the Rust `Data`) ────────────────────────────────────────────────
 
 fn key(source: integer, name: text) -> text {
-  "{source}\t{name}"
+  ir_base_names::key(source, name)
 }
 
-// C23-R7 — `data::MADE_KEY` / `made_key`: what a made definition's index key ends in, a `#` no
-// identifier a program writes can hold.
-MADE_KEY = "#made";
+MADE_KEY = ir_base_names::MADE_KEY;
 
 pub fn made_key(name: text, made: boolean) -> text {
-  if made { "{name}{MADE_KEY}" } else { name }
+  ir_base_names::made_key(name, made)
 }
 
 // C23-R7 — `Data::crossed` under `LOFT_NAME_KIND=1`: a name of one of the compiler's
@@ -2237,32 +2231,13 @@ pub fn place(p: text) -> text { file_paths::place(p) }
 
 pub fn place_from(p: text, cwd: text, windows: boolean) -> text { file_paths::place_from(p, cwd, windows) }
 
-// The directories a list in the environment names, parted as `PATH` is: by a `;` on Windows, where a `:`
-// belongs to a drive.
 pub fn directories(listed: text, windows: boolean) -> vector<text> {
-  [for d in listed.split(if windows { ';' } else { ':' }) if d != "" { d }]
+  file_paths::directories(listed, windows)
 }
 
 // `#package` (`@FR-F-Package`, `Data::note_package_file`).
 pub fn note_package_file(el: El, file: text) {
-  f = place(file);
-  if !el.package_files.contains(f) {
-    el.package_files += [f];
-  }
-}
-
-fn as_tested(place: text) -> text {
-  d = place;
-  #decreases len(d)
-  while d != "" && d != "/" {
-    parent = dir_of(d);
-    last = if parent == "/" { d[1..] } else if parent == "" { d } else { d[size(parent) + 1..] };
-    if last == "tests" {
-      return if parent == "/" { "/src" } else if parent == "" { "src" } else { "{parent}/src" };
-    }
-    d = parent;
-  }
-  ""
+  file_paths::note_package_file_in(el.package_files, file);
 }
 
 // `@FR-F-Package` (`Data::shares_internals`): `owner` declares `#package` and `user` sits in
@@ -2319,24 +2294,7 @@ pub fn is_importer_type(el: El, d: integer, source: integer) -> boolean {
 }
 
 pub fn shares_internals(el: El, owner: text, user: text) -> boolean {
-  if len(el.package_files) == 0 {
-    return false;
-  }
-  ow = place(owner);
-  if !el.package_files.contains(ow) {
-    return false;
-  }
-  us = place(user);
-  here = dir_of(ow);
-  place = dir_of(us);
-  if ow == us || here == "" || place == "" {
-    return false;
-  }
-  up = dir_of(here);
-  reaches = place == here || (up != "" && up == place);
-  tested = as_tested(place);
-  reaches_tested = tested != "" && (tested == here || (up != "" && up == tested));
-  reaches || reaches_tested
+  file_paths::shares_internals_in(el.package_files, owner, user)
 }
 
 fn importer_file(el: El, into: integer) -> text {
@@ -2911,38 +2869,12 @@ pub fn complete_definition(el: El, d: integer) {
 
 // ── the standard library as a loaded base (the Rust warm start, `Data::rebuild_indices`) ──
 
-// The operator names `Data::possible` collects candidates under (`OPERATORS`).
-pub const OP_PREFIXES = ["OpAdd", "OpMin", "OpMul", "OpDiv", "OpRem", "OpPow", "OpNot", "OpBitNot", "OpLand", "OpLor", "OpEor", "OpSLeft", "OpSRight", "OpEq", "OpNe", "OpLt", "OpLe", "OpGt", "OpGe", "OpAppend", "OpConv", "OpCast"];
-
-// `Definition::is_operator`: a function named `Op` and a capital.
-pub fn is_operator(d: ir::Definition) -> boolean {
-  if d.def_type != DT_FUNCTION || !d.name.starts_with("Op") {
-    return false;
-  }
-  third = d.name[2] ?? ' ';
-  third >= 'A' && third <= 'Z'
+pub fn is_operator(d: const ir::Definition) -> boolean {
+  ir_base_names::is_operator(d)
 }
 
-// Start from the first `upto` definitions of `base` and its schema, with the indices a warm
-// load rebuilds: the name table and the operator candidates (`Data::rebuild_indices`).
 pub fn load_base(el: El, base: ir::Bundle, upto: integer, types_upto: integer) {
-  for d in base.data.definitions {
-    if d#index >= upto {
-      break;
-    }
-    el.b.data.definitions += [d];
-    // (A row Rust minted for THIS program — past the empty program's types — is not the
-    // library's: the definition arrives without it, and the port mints it where Rust does.)
-    if d.known_type != NO_TYPE && d.known_type >= types_upto {
-      el.b.data.definitions[d#index].known_type = NO_TYPE;
-    }
-  }
-  for t in base.types {
-    if t#index >= types_upto {
-      break;
-    }
-    el.b.types += [t];
-  }
+  ir_base_names::copy_base_defs_and_types(el.b, base, upto, types_upto);
   for d in el.b.data.definitions {
     mk = made_key(d.name, d.made);
     k = key(d.source, mk);
@@ -2978,48 +2910,16 @@ pub fn source_by_label(el: El, label: text) -> integer {
   -1
 }
 
-// `Data::op_family_member`: `name` is the family `op`'s name, alone or followed by its type's,
-// which starts with a capital letter (`OpNeInt`, never `OpNewRecord`).
 pub fn op_family_member(name: text, op: text) -> boolean {
-  if !name.starts_with(op) {
-    return false;
-  }
-  if len(name) == len(op) {
-    return true;
-  }
-  c = name[len(op)];
-  c >= 'A' && c <= 'Z'
+  ir_base_names::op_family_member(name, op)
 }
 
 // Is stub `d` one a definition met now may give its body: the standard library's own only while that
 // library is read.
 pub fn may_adopt(e: El, d: integer) -> boolean { e.default || def(e, d).source != STD_SOURCE }
 
-// The definitions `is_operator` can hold for, by name, in definition order: a definition's kind is
-// settled after it is added, so whoever reads this list asks for it.  The definitions grow at the
-// end alone and `rename_def` starts the list anew.
-fn operator_defs(el: El) {
-  for i in el.ops_upto..len(el.b.data.definitions) {
-    if el.b.data.definitions[i]!.name.starts_with("Op") {
-      el.ops += [i];
-    }
-  }
-  el.ops_upto = len(el.b.data.definitions);
-}
-
-// `Data::get_possible`: the operator definitions of the family `prefix`, in definition order.
 pub fn possible(el: El, prefix: text) -> vector<integer> {
-  r: vector<integer> = [];
-  if !OP_PREFIXES.contains(prefix) {
-    return r;
-  }
-  operator_defs(el);
-  for d in el.ops {
-    if op_family_member(el.b.data.definitions[d]!.name, prefix) && is_operator(el.b.data.definitions[d]!) {
-      r += [d];
-    }
-  }
-  r
+  ir_base_names::possible_in(el.b, el.ops, el.ops_upto, prefix)
 }
 
 // `@FR-B-Name` — `Data::attr_label`: parameter `a` of definition `d`'s label — its name when the
@@ -3057,48 +2957,16 @@ pub fn attribute(name: text, tp: ir::TypeT) -> ir::Attribute {
   }
 }
 
-// How many store types a bundle's schema holds.
 pub fn type_count(b: ir::Bundle) -> integer {
-  len(b.types)
+  ir_base_names::type_count(b)
 }
 
-// The store type of that name, or -1: a type that has it comes first, wherever it stands.  A `vector<T>`
-// relaid by id keeps its old name too (`rename_type` adds the new one): it answers the `array<T>` it became.
 pub fn type_named(b: const ir::Bundle, name: text) -> integer {
-  for t in b.types {
-    if t.name == name {
-      return t#index;
-    }
-  }
-  // `rename_type` keeps the old name: a `sorted<…>` laid out as `ordered<…>` is still found by it.
-  if name.starts_with("sorted<") {
-    on = "ordered<{name[7..]}";
-    for t in b.types {
-      if t.name == on && (t.parts[0] ?? ir::PtBase) is PtOrdered {
-        return t#index;
-      }
-    }
-  }
-  if name.starts_with("vector<") {
-    an = "array<{name[7..]}";
-    for t in b.types {
-      if t.name == an && (t.parts[0] ?? ir::PtBase) is PtArray {
-        return t#index;
-      }
-    }
-  }
-  -1
+  ir_base_names::type_named(b, name)
 }
 
-// How many definitions the standard library owns at the start of `b` (source 0, before the
-// first definition of another source).
 pub fn std_count(b: ir::Bundle) -> integer {
-  for d in b.data.definitions {
-    if d.source != STD_SOURCE {
-      return d#index;
-    }
-  }
-  len(b.data.definitions)
+  ir_base_names::std_count(b)
 }
 
 // `next_lambda_name`'s root for a lambda made in the function named `ctx`: the function's own

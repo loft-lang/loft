@@ -279,7 +279,7 @@ impl Parser {
             && !self
                 .narrowed_non_null_exprs
                 .iter()
-                .any(|e| Self::same_projection(e, code))
+                .any(|e| crate::data::same_read_place(&self.data, e, code))
             // …and the VAR list, which is the same proof about a NAME.  A guard records a
             // proven variable in `narrowed_non_null` and a proven projection in
             // `narrowed_non_null_exprs`; reading only the second was survivable while this
@@ -1596,7 +1596,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 .variant_proven
                 .iter()
                 .rev()
-                .find(|(p, _)| Self::same_projection(p, &recv))
+                .find(|(p, _)| crate::data::same_read_place(&self.data, p, &recv))
                 .is_some_and(|(_, proven)| {
                     !proven.is_empty() && proven.iter().all(|d| discs.contains(d))
                 })
@@ -1675,7 +1675,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 .variant_proven
                 .iter()
                 .rev()
-                .find(|(p, _)| Self::same_projection(p, place))
+                .find(|(p, _)| crate::data::same_read_place(&self.data, p, place))
                 .map(|(_, proven)| proven.clone())?;
             let matched: Vec<u32> = owning
                 .iter()
@@ -4654,6 +4654,46 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             }
             Value::Call(_, _) => Some(base),
             _ => None,
+        }
+    }
+
+    /// `@FR-B-View` — the temp that holds the answer of a call `place` lies in (`mk().y[1]`): a name
+    /// bound to that place views it.  `None` for a place that starts elsewhere, and with
+    /// `LOFT_NO_PLACE_HOLDER=1`.
+    pub(crate) fn held_answer(&self, place: &Value) -> Option<u16> {
+        if crate::env_once!(std::env::var_os("LOFT_NO_PLACE_HOLDER").is_some()) {
+            return None;
+        }
+        match place.unspan() {
+            Value::Call(d, args) if crate::use_analysis::names_a_place(&self.data, *d) => {
+                self.held_answer(args.first()?)
+            }
+            Value::Block(b) if b.name == "inline_container" => match b.operators.last()?.unspan() {
+                Value::Var(w) => Some(*w),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Is `v` read out of a value a call made (`mk().t[1]!`), which no name of the program holds?
+    pub(crate) fn reads_an_answer(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Call(d, args) if crate::use_analysis::names_a_place(&self.data, *d) => {
+                args.first().is_some_and(|a| self.reads_an_answer(a))
+            }
+            Value::Call(d, _) => {
+                self.data.def(*d).is_loft_defined() && !self.data.def(*d).returned_ref
+            }
+            Value::Block(b) => b
+                .operators
+                .iter()
+                .find_map(|op| match op.unspan() {
+                    Value::Set(_, from) if !matches!(**from, Value::Null) => Some(from),
+                    _ => None,
+                })
+                .is_some_and(|from| self.reads_an_answer(from)),
+            _ => false,
         }
     }
 

@@ -38,6 +38,8 @@ use scope_capture_adoption;
 use scope_capture_keep;
 use scope_handles;
 use scope_store_flow;
+use scope_place_turn;
+use scope_link_reaim;
 use loop_shape;
 
 // What the scan of function `d_nr` settled for the verdicts read after the pass.
@@ -85,6 +87,9 @@ pub struct Ops {
   pub disturbed: vector<opt_vr_disturb::DPlace>,
   // By definition: does it disturb a place one of its parameters reaches (`disturbed`)?
   pub disturbs: vector<boolean> = [],
+  pub dstart: vector<integer> = [],
+  pub dend: vector<integer> = [],
+  pub dmap: vector<opt_vr_disturb::DPlace> = [],
   // Of each frame scanned so far, for the verdicts read after the pass.
   pub frames: vector<FrameRecords> = [],
   pub cw_done: vector<boolean> = [],
@@ -382,6 +387,8 @@ pub struct Scopes {
   // @PLN130 F2/F8 — view bindings live across a disturbance of their container.
   pub views_to_materialise: vector<integer>,
   pub views_written: vector<integer> = [],
+  pub standing_places: vector<integer> = [],
+  pub appending: vector<scope_link_reaim::SeenCallee> = [],
   // loft#1664 — `Function::group_write_views`: per group-member payload binding, the collection
   // type its own spelling passes (`respelled_group_write`), -1 for none.
   pub group_write_views: vector<integer> = [],
@@ -1678,6 +1685,10 @@ pub fn scan_inner(s: Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> i
 // The `Value::Block` arm of `scan_inner`.
 #long "inherited"
 fn scan_block(s: Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Function, is_place: boolean) -> ir::Node {
+  turned = scope_place_turn::turned_slot_write(b, bl, f, s.ops.disturbs);
+  if turned != null {
+    return scan_block(s, b, turned!, f, is_place);
+  }
   // (Where the captures keep what they matched, `scope_capture_keep` dropped the write backs past
   // the new value, and these stay.)
   if bl.name == "text_mirror" && len(bl.operators) == 1 && !scope_capture_keep::enabled() {

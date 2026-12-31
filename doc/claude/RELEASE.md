@@ -366,7 +366,8 @@ still counts for the tag.
 oracle, every `miri.yml` sanitizer and invariant gate, `revalidate-libs` (both
 backends: a native failure gates unless the library's manifest declares
 `[native] build-deps` the runner may lack — `revalidate_matrix.py
---native-policy`), `browser-threads`, `repro-build`, and `consumer-main-health`
+--native-policy`), `browser-threads`, `repro-build`, `switch-ab` (every optimisation both
+backends run, on against off; a week's run asks only those that changed), and `consumer-main-health`
 (every package of the applications built with loft, both backends — the same
 file `release.yml` calls at the tag, here BEFORE the candidate is chosen) — and a
 `verdict` job goes

@@ -12,4 +12,3 @@ registered	loft#2879	the port runs the reshape refusal in its own pass, which ke
 registered	@FR-P-Cursor	the port parses a match into its syntax tree (lib/loft_syntax) before it knows the subject is a cursor, so it has no cursor mode for a guard or a nested match to leave
 registered	loft#2322	the port parses a match into its syntax tree (lib/loft_syntax) before it knows the subject is a cursor, so it has no cursor mode for a nested match to clear
 registered	@FR-L-CapOwn	the port binds a written closure in the pass that opens its refusals, which keeps it	selfhost/src/post_scope_lints.loft
-registered	@FR-E-Place	not ported yet: the port names the record of a grouped write again for every member, and has no node that keeps both forms

@@ -1351,6 +1351,8 @@ pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_ar
     }
   }
   // (The statements of a block inside it open the lines they stand on, as any statement does.)
+  // An item read ahead starts before the first line, where token 0 would open one.
+  e.line = max(e.line, e.p.eline[0] ?? 0);
   key = el_definitions::parse_function(e, at, name, [], tn, body, pre_args: pre_args, made: true);
   e.context = ctx;
   e.type_vars = tvs;

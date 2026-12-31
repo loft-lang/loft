@@ -22,6 +22,7 @@ use el_ex_return;
 use el_ex_tail_view;
 use el_ex_name;
 use el_ex_into;
+use el_ex_report;
 
 // `held_slot` (`@FR-E-Once`): a slot's write names its place once per step — the clear, the tag, the
 // payload.  A place whose address runs code (`v[next(c)] = x`, `at(h) = null`) runs it once: an index
@@ -481,7 +482,7 @@ pub fn enum_slot_read(e: el::El, code: ir::Node, tp: ir::TypeT, vars: el_vars::V
     NdCall { def_nr: gd, args: ga } => {
       if el::def(e, gd).name == "OpGetField" && len(ga) == 3 {
         if el_ex_name::repeatable_place(e, el_ir::unspan(code)) {
-          return el_ir::v_if(el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [ga[0]!, ga[1]!]), ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", []), code);
+          return el_ir::v_if(el::cl(e, "OpEqInt", [el::cl(e, "OpGetInt4", [ga[0]!, ga[1]!]), ir::NdInt { n: 0 }]), el::cl(e, "OpNullRefSentinel", []), if e.first_pass { code } else { el_ex_report::silence_all(e, code) });
         }
         if vars != null {
           named = enum_slot_name(e, vars!, code, true);
@@ -512,7 +513,8 @@ pub fn nullable_member_read(e: el::El, slot: ir::Node, wt: ir::TypeT) -> ir::Nod
 pub fn nullable_pick(e: el::El, slot: ir::Node, payload_pos: integer, s_kt: integer, homed: boolean = false) -> ir::Node {
   present = el::cl(e, "OpNot", [el::cl(e, "OpEqInt", [el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [slot, ir::NdInt { n: 0 }])]), ir::NdInt { n: 0 }])]);
   raw = el::cl(e, "OpGetField", [slot, ir::NdInt { n: payload_pos }, ir::NdInt { n: s_kt }]);
-  payload = if homed { el::cl(e, "OpRefFromChildRec", [raw]) } else { raw };
+  // `@FR-E-Report` — the tag's read of the slot reports, the payload's is silent.
+  payload = el_ex_report::silence_all(e, if homed { el::cl(e, "OpRefFromChildRec", [raw]) } else { raw });
   el_ir::v_if(present, payload, el::cl(e, "OpNullRefSentinel", []))
 }
 

@@ -10538,7 +10538,7 @@ use a separate collection or add after the loop"
             // exactly when the assignment would otherwise be a narrowing error.  A wider
             // value that PROVABLY fits (a constant) needs no widen; widening it anyway
             // over-widens width-sensitive locals, of which the engine_host kernel is one.
-            && !self.int_value_fits(code, f_type)
+            && !self.int_shape_fits(code, f_type)
         {
             self.vars.widen_int(var_nr, &crate::data::I64);
             widened_int = crate::data::I64.clone();
@@ -13616,6 +13616,20 @@ use a separate collection or add after the loop"
                 let mut f_type = f_type;
                 let mut f2_setup: Vec<Value> = Vec::new();
                 let mut f2_hoisted = false;
+                // A member of a tuple read below a call's answer (`mk().t[1]!.1 += [9]`): the tuple
+                // is in a temp already, so the append asks that temp and the call runs once.
+                if op != "="
+                    && !self.first_pass
+                    && let Value::Block(b) = to.unspan()
+                    && b.name == "tuple_tmp"
+                    && self.reads_an_answer(&to)
+                    && let [hold, member] = b.operators.as_slice()
+                {
+                    f2_setup.push(hold.clone());
+                    let member = member.clone();
+                    *code = member.clone();
+                    to = member;
+                }
                 if let Some((setup, call, tail)) = Self::peel_place_ref_call(&to) {
                     if !self.first_pass && self.call_is_const_place_ref(&call) {
                         let fn_name = match call.unspan() {
@@ -13740,6 +13754,11 @@ use a separate collection or add after the loop"
                                 elem_tp =
                                     Type::Reference(d, root.map_or_else(Deps::none, Deps::frame1));
                             }
+                        }
+                        if elem_tp.depend().is_empty()
+                            && let Some(holder) = self.held_answer(&accessor)
+                        {
+                            elem_tp = elem_tp.depending(holder);
                         }
                         let elem_var = self.create_unique("_place", &elem_tp);
                         f2_setup = vec![v_set(elem_var, accessor)];

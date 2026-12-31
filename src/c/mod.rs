@@ -4532,8 +4532,8 @@ fn per_file_roots(data: &Data, main: u32, own: u16) -> Vec<u32> {
 /// HIDDEN return buffer `ref_return` adds to a heap-returning `main` is supplied as an ordinary
 /// caller supplies it — a vector's as a real record of `main_vector<T>`, since a vector body
 /// writes straight into its caller's record; a struct's or a data enum's as null, which its body
-/// mints; a text's as a work buffer the caller owns.  Each is freed when `main` returns.  Any
-/// other parameter is refused.
+/// mints and answers; a text's as a work buffer the caller owns.  Each is freed when `main`
+/// returns.  Any other parameter is refused.
 fn program_main(data: &Data, stores: &Stores, main: u32) -> Result<(u32, String), Refusal> {
     let name = c_name(data, main);
     let refuse = || Refusal {
@@ -4541,6 +4541,7 @@ fn program_main(data: &Data, stores: &Stores, main: u32) -> Result<(u32, String)
         why: "a main that takes arguments other than `vector<text>`".into(),
     };
     let (mut pre, mut args, mut post) = (String::new(), Vec::new(), String::new());
+    let mut answer = "";
     for (i, a) in data.def(main).attributes().iter().enumerate() {
         if !a.hidden {
             if !matches!(a.typedef.base(), Type::Vector(e, _) if matches!(e.base(), Type::Text(_)))
@@ -4569,7 +4570,9 @@ fn program_main(data: &Data, stores: &Stores, main: u32) -> Result<(u32, String)
                 let _ = write!(post, "loft_free_ref(cx, {b}); ");
             }
             Type::Reference(..) | Type::Enum(_, true, _) => {
-                args.push("loft_ref_null(cx)".to_string())
+                args.push("loft_ref_null(cx)".to_string());
+                answer = "loft_ref loft_main_answer = ";
+                post.push_str("loft_free_ref(cx, loft_main_answer); ");
             }
             Type::RefVar(t) if matches!(t.base(), Type::Text(_)) => {
                 let b = format!("loft_main_text{i}");
@@ -4582,7 +4585,7 @@ fn program_main(data: &Data, stores: &Stores, main: u32) -> Result<(u32, String)
     }
     Ok((
         main,
-        format!("{{ {pre}{name}({}); {post}}}", cx_args(&args)),
+        format!("{{ {pre}{answer}{name}({}); {post}}}", cx_args(&args)),
     ))
 }
 

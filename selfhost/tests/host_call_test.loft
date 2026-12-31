@@ -79,8 +79,10 @@ fn test_host_unit_generator_emits_split_units_and_exports() {
   assert(b != null, "loaded LOFT_SELFHOST_IMAGE: {img_path}");
   names = lil_host_c::main_source_names(b!);
   assert(names.contains("twice"), "image exposes fn twice: {names}");
-  keep = lil_host_c::source_keep_tail(b!);
-  assert(keep == "", "program with main needs no synthetic main tail");
+  // The host calls `twice` from another unit, so the block takes it as a value.
+  keep = lil_host_c::with_source_keep(b!, "fn main(a: vector<text>) {{ go(); }}\n");
+  assert(keep.starts_with("fn main(a: vector<text>) {{ __loft_host_keep();  go(); }}\n"), "main calls the block: {keep}");
+  assert(keep.contains(" = twice;\n"), "the block takes twice as a value: {keep}");
 
   // Synthesize a minimal split unit and verify split unit markers + host exports.
   su = lil_host_c::split_unit();

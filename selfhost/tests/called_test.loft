@@ -45,7 +45,7 @@ fn test_programs_written_as_c() { called::part_holds("calls_c_programs", 56, 0, 
 fn test_programs_written_as_c_too() { called::part_holds("calls_c_programs", 56, 1, 2); }
 
 // How a program is written as C: which form a call, a loop and a copy take, and that a switch takes the form away.
-fn test_the_forms_of_the_written_c() { called::holds("calls_c_shapes", 16); }
+fn test_the_forms_of_the_written_c() { called::holds("calls_c_shapes", 18); }
 
 // A store of an older layout: what an upgrade tells, what it refuses, and what the program reads after.  (In parts: each compiles.)
 fn test_an_older_store_is_upgraded() { called::part_holds("calls_upgrades", 74, 0, 3); }
@@ -159,3 +159,57 @@ fn test_what_a_time_bound_stops() { called::holds("calls_timeouts", 3); }
 
 // The exit code of each phase that stops a run.
 fn test_what_stops_a_run() { called::holds("calls_phases", 7); }
+
+// What a program loads: a library and its modules, two libraries with a type of one name, a file without `main`, a
+// stored standard library, and what a consumer is told of a library's code.
+fn test_what_a_program_loads() { called::holds("calls_loads", 23); }
+
+// What ends a program that recurses or nests too deep, faults inside a loop, or overflows without a word.
+fn test_what_ends_a_program_that_goes_too_deep() { called::holds("calls_depths", 11); }
+
+// Values that cross a file, a delivery, a closure, a cast, a format or a log, on both backends.
+fn test_what_values_become() { called::part_holds("calls_values", 32, 0, 2); }
+fn test_what_values_become_too() { called::part_holds("calls_values", 32, 1, 2); }
+
+// Programs that once left a store behind: none does.
+fn test_nothing_is_left_behind() { called::holds("calls_leaks", 1); }
+
+// Programs that are warned or refused, where each half of loft has a wording or a column of its own, and what they do
+// after it: the cases of `tests/error_messages/cases`, each of which ends with a code of loft and never by a signal.
+fn test_what_is_warned_or_refused_in_two_wordings() { called::holds("calls_warned", 7); }
+
+// What a program, a prompt and the debugger do with what is typed to them.
+fn test_what_is_typed() { called::holds("calls_typed", 7); }
+
+// Whole runs: with and without `main`, a path in every spelling, `par` over what it hands out, a store file under a
+// later type, a policy over a library, and what is told of a field left out or a null put where none may be.
+fn test_what_whole_runs_answer() { called::part_holds("calls_runs", 35, 0, 2); }
+fn test_what_whole_runs_answer_too() { called::part_holds("calls_runs", 35, 1, 2); }
+
+// What the two halves say in words of their own: a null put into a tuple, `&` where it does not belong, a type of a
+// library that is not imported, a copy that could not be a move, and what the stores hold.
+fn test_what_each_half_says_its_own_way() { called::holds("calls_reworded", 16); }
+
+// Programs the Rust half was held to one by one: a declaration and the C routine behind it, a null where none may be,
+// a value read after it moved, a comparison that chains, hooks and names of a program beside those of the library.
+fn test_what_programs_answer() { called::part_holds("calls_programs", 57, 0, 3); }
+fn test_what_programs_answer_next() { called::part_holds("calls_programs", 57, 1, 3); }
+fn test_what_programs_answer_last() { called::part_holds("calls_programs", 57, 2, 3); }
+fn test_what_replayed_programs_answer() { called::part_holds("calls_replayed", 21, 0, 2); }
+fn test_what_replayed_programs_answer_next() { called::part_holds("calls_replayed", 21, 1, 2); }
+fn test_each_change_of_a_layout_is_told() { called::part_holds("calls_upgrade_maps", 22, 0, 2); }
+fn test_each_change_of_a_layout_is_told_next() { called::part_holds("calls_upgrade_maps", 22, 1, 2); }
+
+// One by one again: a constant that is written, an elided copy with its hooks, an overflow nobody defends, writes that
+// land nowhere, a fault without a place, a default of a function, a name of two libraries, and what is misspelt.
+fn test_what_a_program_of_its_own_answers() { called::part_holds("calls_answers", 44, 0, 4); }
+fn test_what_a_program_of_its_own_answers_next() { called::part_holds("calls_answers", 44, 1, 4); }
+fn test_what_a_program_of_its_own_answers_last() { called::part_holds("calls_answers", 44, 2, 4); }
+fn test_what_a_program_of_its_own_answers_at_the_end() { called::part_holds("calls_answers", 44, 3, 4); }
+
+// Sessions of the prompt: what is whole and what waits for more, and what each kind of value reads as in a later input.
+fn test_what_a_session_keeps() { called::holds("calls_sessions", 12); }
+
+// A package against the releases a registry of files lists: fetched when they are not here, each kind of break held
+// against the floor that declares it, and the records of a dependency only where the package shows them.
+fn test_what_a_release_promises_the_ones_after_it() { called::holds("calls_compat", 10); }

@@ -30,7 +30,6 @@ registered	tests/frontend_counts.rs	The guard counts the Rust front end's alloca
 registered	loft#664	The port answers who owes a local's free in its expression pass, not in its variable table.	selfhost/src/el_expressions.loft
 registered	@PLN114	The port lays out frame slots in its scope pass, which keeps the stack alignment.	selfhost/src/scope.loft
 registered	@I61	The port allocates stack slots in its scope pass.	selfhost/src/scope.loft
-registered	@FR-H-Materialise	The port refuses a keyed collection view where it would be materialised ("view_walk::collect_views_to_materialise: a keyed collection view"), so it never copies one with OpReplaceKeyed.	selfhost/src/scope_phase.loft
 registered	loft#1665	The port refuses a text payload view where it would be materialised ("view_walk::collect_views_to_materialise: a text payload view").	selfhost/src/scope_phase.loft
 registered	loft#1664	The port refuses a materialised group-member vector view ("scan::respelled_group_write: a materialised group-member vector view").	selfhost/src/scope_phase.loft
 registered	loft#666	Cited on the `LOFT_LOG=type_timeline` tracer's function, which the port does not have.

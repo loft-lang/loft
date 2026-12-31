@@ -53,29 +53,71 @@ impl Parser {
             }
             // The first sibling that mentions it must be an `if` TESTING it — or a `match`,
             // which reaches the value through ONE copy and so needs following.
-            match ops[j].unspan() {
-                Value::If(test, _, _) if test.reads_var(var) => to_rewrite.push(i),
-                Value::Block(bl) if Self::block_null_tests_a_copy(&bl.operators, var) => {
-                    to_rewrite.push(i);
-                }
-                _ => {}
+            if self.first_read_is_a_test(&ops[j], var) {
+                to_rewrite.push(i);
             }
         }
         for i in to_rewrite {
             if let Value::Set(_, source) = ops[i].unspan_mut() {
-                Self::rewrite_outer_arith_to_nullable(source, &self.data);
+                Self::silence_guarded(source, &self.data);
             }
         }
-        // The spelling with no binding at all — `if v[i] == null { … }`.  The loop above
-        // keys on a `Set`, and here the fault site sits INSIDE the test rather than before
-        // it, so there is nothing for it to hook and the site kept reporting a fault the
-        // program had already defended (`D-op-5`).
-        //
-        // This needs no adjacency window and no dataflow: the guard is the SAME expression.
-        for op in ops.iter_mut() {
-            if let Value::If(test, _, _) = op.unspan_mut() {
-                Self::rewrite_direct_null_test(test, &self.data);
+        // The spelling with no binding at all — `v[i] == null` — is silenced where the
+        // comparison is built ([`Self::rewrite_direct_null_test`]).
+    }
+
+    /// Is the first read of `var` that `node` evaluates the test of an `if` — the statement's
+    /// own, or that of a value-`if` it is made of (`r = if x == null { 0 } else { x.n }`) — or
+    /// a null test whose answer is the value (`absent = x == null`)?
+    ///
+    /// A later `x ?? d` is none: `(E-Report)` guards the OPERAND of `??`, and a read bound to a
+    /// name before it is no operand, so it reports.
+    fn first_read_is_a_test(&self, node: &Value, var: u16) -> bool {
+        if self.is_null_test_of(node, var) {
+            return true;
+        }
+        let first = |items: &[Value]| {
+            items
+                .iter()
+                .find(|n| n.reads_var(var))
+                .is_some_and(|n| self.first_read_is_a_test(n, var))
+        };
+        match node.unspan() {
+            // (`x ?? d` answers `x` itself where its test holds, and guards no read before it.)
+            Value::If(_, then, _) if matches!(then.unspan(), Value::Var(v) if *v == var) => false,
+            Value::If(test, _, _) => self.tests_presence(test, var),
+            Value::Set(v, value) => *v != var && self.first_read_is_a_test(value, var),
+            Value::Return(value) | Value::Drop(value) => self.first_read_is_a_test(value, var),
+            Value::Call(_, args) | Value::Insert(args) => first(args),
+            Value::Block(bl) | Value::Loop(bl) => {
+                self.block_null_tests_a_copy(&bl.operators, var) || first(&bl.operators)
             }
+            _ => false,
+        }
+    }
+
+    /// Does a condition ask, where it first reads `var`, whether `var` is there: a null test
+    /// (`x == null`) or its truth (`x`, `!x`)?  Through `!`, `&&` and `||`.  Any other read hands
+    /// the null on (`x == 3`, `f(x)`), so the read before it still owes its report.
+    fn tests_presence(&self, test: &Value, var: u16) -> bool {
+        if self.is_null_test_of(test, var) {
+            return true;
+        }
+        match test.unspan() {
+            // A tuple's truth, before its members are asked.
+            Value::Var(v) => *v == var && matches!(self.vars.tp(var).base(), Type::Tuple(_)),
+            Value::If(a, b, c) => [a, b, c]
+                .into_iter()
+                .find(|n| n.reads_var(var))
+                .is_some_and(|n| self.tests_presence(n, var)),
+            Value::Call(d, args) if args.len() == 1 => {
+                let name = self.data.def(*d).name();
+                name == "OpNot" && self.tests_presence(&args[0], var)
+                    || name.starts_with("OpConvBoolFrom")
+                        && matches!(args[0].unspan(),
+                            Value::Var(v) | Value::TupleGet(v, _) if *v == var)
+            }
+            _ => false,
         }
     }
 
@@ -93,7 +135,7 @@ impl Parser {
     /// ⚠ The arm has to be a NULL test, not merely a test. `match x { 5 => … }` lowers to
     /// the same copy followed by `OpEqInt(subj, 5)` — the null flows into that comparison as
     /// an ordinary operand and on into the program, so that site still owes its report.
-    fn block_null_tests_a_copy(ops: &[Value], var: u16) -> bool {
+    fn block_null_tests_a_copy(&self, ops: &[Value], var: u16) -> bool {
         let Some(Value::Set(tmp, source)) = ops.first().map(Value::unspan) else {
             return false;
         };
@@ -102,7 +144,7 @@ impl Parser {
         }
         let tmp = *tmp;
         ops.iter().skip(1).any(
-            |op| matches!(op.unspan(), Value::If(test, _, _) if Self::is_null_test_of(test, tmp)),
+            |op| matches!(op.unspan(), Value::If(test, _, _) if self.is_null_test_of(test, tmp)),
         )
     }
 
@@ -112,26 +154,54 @@ impl Parser {
     /// `null` arm as `OpNot(OpConvBoolFrom*(x))`. The second reads like a truthiness test and
     /// is not one: `op_conv_bool_from_long` is `val != i64::MIN`, so it asks precisely
     /// "is this not the null sentinel" and its negation is precisely "is this null".
-    fn is_null_test_of(test: &Value, var: u16) -> bool {
-        let Value::Call(_, args) = test.unspan() else {
-            return false;
+    fn is_null_test_of(&self, test: &Value, var: u16) -> bool {
+        // (A character is compared as its code point.)
+        let is_var = |v: &Value| match v.unspan() {
+            Value::Var(x) => *x == var,
+            Value::Call(d, a) => {
+                self.data.def(*d).name() == "OpConvIntFromCharacter"
+                    && matches!(a[0].unspan(), Value::Var(x) if *x == var)
+            }
+            _ => false,
         };
-        // `OpNot(OpConvBoolFrom*(var))`
-        if args.len() == 1
-            && let Value::Call(_, inner) = args[0].unspan()
-            && inner.len() == 1
-            && matches!(inner[0].unspan(), Value::Var(v) if *v == var)
-        {
-            return true;
+        let (d, args) = match test.unspan() {
+            Value::Call(d, args) => (*d, args),
+            // A generic's test, made concrete per instance.
+            Value::Block(bl) => {
+                return [
+                    Self::TV_NULLTEST_EQ,
+                    Self::TV_NULLTEST_NE,
+                    Self::TV_NULLCHECK,
+                ]
+                .contains(&bl.name)
+                    && bl.operators.first().is_some_and(is_var);
+            }
+            // The test of an enum with fields: the handle, then the slot's first word.
+            Value::If(handle, _, _) => {
+                return matches!(handle.unspan(), Value::Call(d, a)
+                    if self.data.def(*d).name() == "OpRefIsNull" && a.first().is_some_and(is_var));
+            }
+            _ => return false,
+        };
+        // `OpNot(OpConvBoolFrom*(var))`, or a reference's own test.
+        if let [only] = args.as_slice() {
+            return match only.unspan() {
+                Value::Call(_, inner) if inner.len() == 1 => is_var(&inner[0]),
+                _ => {
+                    matches!(self.data.def(d).name(), "OpRefIsNull" | "OpVectorIsNull")
+                        && is_var(only)
+                }
+            };
         }
         // `var == null` / `null == var`, in either order.
         args.len() == 2
-            && args
-                .iter()
-                .any(|a| matches!(a.unspan(), Value::Var(v) if *v == var))
-            && args
-                .iter()
-                .any(|a| matches!(a.unspan(), Value::Call(_, inner) if inner.is_empty()))
+            && args.iter().any(is_var)
+            && args.iter().any(|a| {
+                matches!(a.unspan(), Value::Call(n, inner) if inner.is_empty() && {
+                    let name = self.data.def(*n).name();
+                    name.starts_with("OpConv") && name.ends_with("FromNull")
+                })
+            })
     }
 
     /// Swap a fault-prone expression compared DIRECTLY against `null` to its silent
@@ -147,7 +217,7 @@ impl Parser {
     /// which is how a written `null` reaches the IR), so `if v[i] > 3` — which lowers to
     /// `OpLtInt(3, …)` with no such operand — cannot match it and still reports, as does a
     /// null that escapes to any other reader before its check.
-    fn rewrite_direct_null_test(test: &mut Value, data: &crate::data::Data) -> bool {
+    pub(crate) fn rewrite_direct_null_test(test: &mut Value, data: &crate::data::Data) -> bool {
         // `a || b` and `a && b` SHORT-CIRCUIT, so they reach the IR as a nested `if`
         // (`if a true else b`) rather than as a call — descend all three limbs, or a null
         // test in the second operand of an `||` is never seen.
@@ -193,7 +263,7 @@ impl Parser {
             }
             return found;
         };
-        Self::rewrite_outer_arith_to_nullable(&mut args[guarded], data);
+        Self::silence_guarded(&mut args[guarded], data);
         true
     }
 

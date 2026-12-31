@@ -7982,6 +7982,11 @@ impl State {
         index: i64,
         len: u32,
     ) -> crate::keys::DbRef {
+        // The collection is itself in an absent place, and the access that found it absent
+        // reported that: this read says nothing more (`@FR-E-Report`).
+        if db.absence_reported() {
+            return crate::keys::DbRef::NULL_REPORTED;
+        }
         let normalized = if index < 0 {
             index + i64::from(len)
         } else {

@@ -29,7 +29,8 @@ impl Run<'_> {
     /// borrow of a parameter, and with it off (`LOFT_NO_VECTOR_VALUE_BODY`) the borrow it
     /// publishes is the defect.  A RECORD through a value nothing here resolves is read the same
     /// way (loft#3362): a value body copies the exit that answered a parameter, so the answer is
-    /// never an argument's store.  A place return (`-> &…`) answers a place, and stays unknown.
+    /// never an argument's store.  So is a CLOSURE (`@FR-L-CapOwn`): a function that answers one it
+    /// was given is refused as a value.  A place return (`-> &…`) answers a place, and stays unknown.
     /// `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads every answer unknown.
     pub(super) fn value_call_answer(
         &mut self,
@@ -102,7 +103,7 @@ impl Run<'_> {
     }
 
     /// Does a call through `g` answer a store of its own (no place return): a vector in the
-    /// buffer it hands, or a record where no target is `resolved`?
+    /// buffer it hands, or a record or a closure where no target is `resolved`?
     fn fresh_value_call(&self, g: u16, resolved: bool) -> bool {
         let vars = &self.data.def(self.d_nr).variables;
         g < vars.count()
@@ -111,7 +112,10 @@ impl Run<'_> {
                 crate::data::Type::Function(_, ret, _, consts)
                     if !consts.ret_ref()
                         && (matches!(ret.base(), crate::data::Type::Vector(..))
-                            || !resolved && crate::variants::answers_a_store(ret.base()))
+                            || !resolved
+                                && (crate::variants::answers_a_store(ret.base())
+                                    || matches!(ret.base(), crate::data::Type::Function(..))
+                                        && !crate::keys::given_answer_refusal_off()))
             )
     }
 
@@ -676,6 +680,32 @@ impl Run<'_> {
                 st.placed.retain(|(v, _)| *v != r);
             }
         }
+    }
+
+    /// The source of a return copy (`__ret_src_N`) that `x`, about to be re-minted, holds: one
+    /// that names all `x` may hold, with no `OpDistinctStore` around the re-mint to tell the two
+    /// apart, is what `x` holds on the path that runs.  The copy then reads what the re-mint
+    /// cleared (`@FR-H-CopySelf`, loft#3614).  Not a store of this frame's alone: the buffer names
+    /// the caller's store or a place in one, whose content ends while the store stays.
+    fn copy_source_in(&self, st: &State, x: u16) -> Option<u16> {
+        let held: Vec<Pt> = Self::pts(st, x)
+            .into_iter()
+            .filter(|p| *p != Pt::Null)
+            .collect();
+        if held.is_empty() {
+            return None;
+        }
+        st.vars
+            .iter()
+            .find(|(r, p)| {
+                self.var_label(**r).starts_with("__ret_src_")
+                    && held.iter().all(|h| p.contains(h))
+                    && !self
+                        .distinct_guards
+                        .iter()
+                        .any(|g| *g == (**r, x) || *g == (x, **r))
+            })
+            .map(|(r, _)| *r)
     }
 
     /// The names the `OpDistinctStore(v, w)` tests around the step being read spare, sorted: a
@@ -1389,6 +1419,14 @@ impl Run<'_> {
                         format!("the re-mint of {xn} clears the caller's store `{rn}`"),
                     );
                 }
+            }
+            if let Some(source) = self.copy_source_in(&st, x) {
+                let (xn, sn) = (self.var_name(x), self.var_name(source));
+                self.find(
+                    "wrong-end",
+                    u32::MAX,
+                    format!("the re-mint of {xn} clears `{sn}`, which the copy after it reads"),
+                );
             }
             let kept: Pts = cur
                 .iter()
@@ -3391,7 +3429,7 @@ fn write_back_of_depth(data: &Data, d: u32, i: usize, depth: u8) -> WriteBack {
 }
 
 /// Does callee `d` run `OpReplaceKeyed` into its `&` parameter `i` (directly or forwarded)?
-fn replaces_keyed_in_place(data: &Data, d: u32, i: usize, depth: u8) -> bool {
+pub(super) fn replaces_keyed_in_place(data: &Data, d: u32, i: usize, depth: u8) -> bool {
     if depth > 6 || (d as usize) >= data.definitions.len() {
         return false;
     }

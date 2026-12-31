@@ -574,10 +574,12 @@ ownership / buffer family — `@FR-O-LazyBuffer`, `@FR-O-Move`'s adopt, `@FR-O-B
 form: `LOFT_STRICT_STORES` and `LOFT_POISON` catch a leak or a double free, not a stale VALUE,
 and the interpreter runs the same rewrite, so it is no oracle.  loft#1647 is exactly that
 hole: a lazily minted buffer met a latent double release and read the first pass's value on
-both backends, six days on main, seen by nothing in this suite.  The gate that sees it is the
-switch A/B nightly (`.github/workflows/switch-ab.yml`): the script corpus and the consumer
-suites run twice per rewrite switch, off and on, and any output difference is a defect by
-definition — @C122, a rewrite is free only where its conditions hold.  The landing rule is in
+both backends, six days on main, seen by nothing in this suite.  What sees it is the
+switch A/B (`scripts/switch_ab.py`): the script corpus and the language suite run with the
+rewrite on and with it off, and any output difference is a defect by
+definition — @C122, a rewrite is free only where its conditions hold.  It runs by hand before
+the rewrite is joined, in the week the rewrite is added or changed
+(`.github/workflows/switch-ab.yml`), and over every optimisation for a release.  The landing rule is in
 [formal/rewrites.md § Every rewrite is switchable and
 falsifiable](formal/rewrites.md#every-rewrite-is-switchable-and-falsifiable).
 

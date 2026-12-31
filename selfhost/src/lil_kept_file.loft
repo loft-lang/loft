@@ -14,6 +14,13 @@ pub fn copy(src: text, dst: text) -> boolean {
   bs != null && write_bytes(dst, bs!)
 }
 
+// The folder `dir` to keep files in: one made here is closed to the others.
+pub fn folder(dir: text) {
+  if exists(dir) { return; }
+  _ = mkdir_all(dir);
+  _ = crt::close_file(dir);
+}
+
 // Copy the kept `cached` to `to`; false where there is none to trust.
 pub fn take(cached: text, to: text) -> boolean {
   if !crt::own_file(cached) || !copy(cached, to) { return false; }

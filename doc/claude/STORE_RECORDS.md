@@ -84,7 +84,7 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   `wrong-end` finding, since the caller frees the answer and the closure frees it again.
   `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads the answer unknown, as any other value call
   is; `LOFT_RECORDS_NO_CAPTURE_ANSWER=1` silences the callee's half.
-- **Call through a function value, a record or a vector** — answers a store of its own, for a
+- **Call through a function value, a record, a vector or a closure** — answers a store of its own, for a
   vector the buffer the call hands its target, and never an argument's (`@FR-O-Opaque`'s exception), <!-- doc-lint: ok -->
   whatever the value's type says it borrows: a caller that binds or lifts the answer and frees
   nothing leaves it live, a leak.  A place return (`-> &…`) stays unknown, and so does a call
@@ -399,7 +399,10 @@ every later read of that field finds the wiped record
 (`LOFT_RECORDS_NO_REMINT_ENDS_PLACED=1` leaves such a record live).  The same re-mint ends the
 record for every other name that may hold the store `h` alone holds (`@FR-O-Detach`): a binding
 left naming a construction temporary's record, read after the temporary's next `OpDatabase`, reads
-the cleared record (`LOFT_RECORDS_NO_REMINT_ENDS_ALIASES=1` leaves such a name live).  A KEYED
+the cleared record (`LOFT_RECORDS_NO_REMINT_ENDS_ALIASES=1` leaves such a name live).  A
+return's copy source (`__ret_src_N`) that names all the re-minted buffer may hold, with no
+`OpDistinctStore` between them, is a `wrong-end` at the re-mint: the copy after it reads what was
+cleared, also where the buffer names the caller's store (`copy_source_in`).  A KEYED
 local's re-mint clears the whole store it names, since a keyed type has no place mint
 (`Stores::mint_at_place` takes a vector wrapper only).  So a keyed name bound to an INLINE field
 of another record (`x = OpGetField(r, …)`) ends that record: a local's is ended and read after
@@ -650,9 +653,9 @@ Where every leaf of a lift's value is a store one of its guards names (the accum
 projection of the join witness) and nothing rebinds those variables before the lift ends, the
 guards decline on every run, so the lift emits no hook and no free (`Scopes::lift_frees_nothing`,
 `scan::lift_store_leaves`); `LOFT_NO_LIFT_LEAF_GUARDS=1` emits them.
-A lifted call whose projection ends an ARM of a binding's value (`d = if c { mk(5).x } else {
-fresh(6) }`) moves into the binding: the lift is reset behind the bind and the binding releases
-plainly on every path (`scan_set`'s lift view move, `arm_tail_names_store_of`).  A lift the value only reads through a call answering a
+A lift that ends an ARM of a binding's value, whole or by a part (`d = if c { mk(5).x } else {
+fresh(6) }`), moves into the binding: the lift is reset behind the bind and the binding releases
+plainly on every path (`Scopes::lift_moves_into`, `arm_tail_names_store_of`).  A lift the value only reads through a call answering a
 store of its own (`np(mk(0))`) stays the lift's; so does a hooked type, and a witnessed, captured
 or borrowing binding.  `LOFT_NO_LIFT_VIEW_MOVE=1` keeps the view; the binding's frees skip it.
 A rebind of a binding that views a lift first nulls it where it names the lift's store, so the
