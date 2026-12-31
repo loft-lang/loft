@@ -676,7 +676,7 @@ fn last_answers(w: Walk, b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function) 
 // is refused as a value (`el_given_answers`).
 pub fn answers_own_closure(b: ir::Bundle, call: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(call) {
-    NdCallRef { var } => !scope_closure_copy::given_answer_refusal_off() && var >= 0 && var < scope_fn::count(f) && answers_a_function(scope_fn::tp(f, var)),
+    NdCallRef { var } => !scope_fn::given_answer_refusal_off() && var >= 0 && var < scope_fn::count(f) && answers_a_function(scope_fn::tp(f, var)),
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr]!;
       if d.def_type != 1 || ir_pass_tree::is_operator(d) || !(scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction) {
