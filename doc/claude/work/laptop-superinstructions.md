@@ -2,10 +2,12 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Offer what is ready**: #3604 with #3606 and #3612 as one cut, then #3639 with #3640 as the next, each with a
-`Ready-to-merge: <sha>` line of its own.  Merge `origin/tuxedo-merger` first: since your last merge a plain bind is copied
-where code that no body names may write its place, and #3278 changed how a record literal is built in place, which lies
-beside your rows.
+**Your cut of #3604, #3606 and #3612 is joined**, and its nine cells stand in the language suite, with the corrected
+text of `I-Break/a-break-ends-the-loop-walking-the-cursor`.  Merge `origin/tuxedo-merger` before you go on.
+
+**Next: offer #3639 with #3640**, whose cures you have ready, with a `Ready-to-merge: <sha>` line.  Beside them the
+following changed: a plain bind is copied where code that no body names may write its place, so run your programs of
+both issues on the merged tree first; one of them may be right already.
 
 **Your five cures (#3517, #3518, #3519, #3575, #3601) are joined**, and their cells stand in the language suite.  Merge
 `origin/tuxedo-merger` before you go on.  Two things changed on the way: the comparison of two reads of a place is
