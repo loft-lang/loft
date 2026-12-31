@@ -1,0 +1,4 @@
+uncarried	0
+port	selfhost/src/scope.loft
+port	selfhost/src/ir_forward_walk.loft
+port	lib/loft_ir/src/lower.loft

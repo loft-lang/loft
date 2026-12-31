@@ -499,7 +499,7 @@ pub fn tuple_pattern(e: el::El, vars: el_vars::Vars, pn: integer, elems: vector<
     return r;
   }
   if !(e.p.nodes[pn] is PTuple) {
-    el::mistake(e, pn, "a tuple is matched by `(…)` with a pattern for each element, separated by commas, or by `_`");
+    el::mistake(e, e.p.nodes[pn].at, "a tuple is matched by `(…)` with a pattern for each element, separated by commas, or by `_`");
     return null;
   }
   pes: vector<integer> = match e.p.nodes[pn] { PTuple { elems: tes } => tes, _ => [] };

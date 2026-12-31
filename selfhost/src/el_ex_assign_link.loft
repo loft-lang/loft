@@ -206,7 +206,7 @@ pub fn refuse_other_variant(e: el::El, vb: ir::TypeT, got: ir::TypeT) -> boolean
     return false;
   }
   if !e.first_pass {
-    el_convert::field_store_refusal(e, got, vb, "", e.at);
+    el_convert::field_store_refusal(e, got, vb, "", el::past_statement(e));
   }
   true
 }

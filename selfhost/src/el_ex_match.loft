@@ -1219,6 +1219,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         }
       }
     }
+    // `@FR-M-Exhaust` — each variant has its own arm, or there is a `_`.
     if len(missing) > 0 {
       mat_ex = if node >= 0 { e.p.nodes[node].at } else { e.at };
       el::diag_error(e, mat_ex, "match on {el::def(e, en_chk).name} is not exhaustive — missing: {missing.join(\", \")}; add the missing variants or a '_ =>' wildcard");
@@ -2648,24 +2649,38 @@ fn rest_text(e: el::El, item: integer) -> text {
   out
 }
 
-// A typed rest (`xs: integer*`) names the element's own type; one that names another is refused.
-fn repeats_the_element(e: el::El, item: integer, element: ir::TypeT, sed: integer) -> boolean {
+// The name alone the pattern node `pn` is written as, "" for any other form and for `_`.
+fn plain_name(e: el::El, pn: integer) -> text {
+  match e.p.nodes[pn] {
+    PName { name, member, fields, braces } => if member == "" && !braces && len(fields) == 0 && name != "_" { name } else { "" },
+    _ => ""
+  }
+}
+
+// A typed rest (`xs: integer*`) or capture (`x: integer`) over elements that are no struct enum names the element's
+// own type (`@FR-P-Rep-Scalar`); one that names another is refused.
+fn names_the_element(e: el::El, item: integer, element: ir::TypeT, sed: integer) {
+  if sed >= 0 {
+    return;
+  }
   match e.p.nodes[item] {
     PCap { name: cn, pat: cp } => {
-      match e.p.nodes[cp ?? item] {
+      many = "";
+      said = match e.p.nodes[cp ?? item] {
         PQuant { quant, pat: qp } => {
-          named = match e.p.nodes[qp ?? item] { PName { name: qn, member: qm, braces: qb } => if qm == "" && !qb { qn } else { "" }, _ => "" };
-          if sed < 0 && named != "" && named != "_" && el_types::type_var(e, element) < 0 && named != el_convert::source_type_name(e, element) && named != el_types::elem_name(e, element) && el::def_nr(e, named) >= 0 {
-            el::error_past(e, el::past_node(e, item), "a scalar repetition `{cn}:{named}{quant}` must match the vector's element type {el_convert::source_type_name(e, element)}");
-            return false;
-          }
+          many = quant;
+          plain_name(e, qp ?? item)
         },
-        _ => {}
+        _ => plain_name(e, cp ?? item)
+      };
+      want = el_convert::source_type_name(e, element);
+      if said == "" || said == want {
+        return;
       }
+      el::error_past(e, el::past_node(e, item), if many == "" { "a scalar capture `{cn}:{said}` must match the element type {want}" } else { "a scalar repetition `{cn}:{said}{many}` must match the vector's element type {want}" });
     },
     _ => {}
   }
-  true
 }
 
 // `build_lexeme_literal_match`: is the token `x` some variant whose `#lexeme` field equals the text
@@ -2872,7 +2887,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
         }
         if guard != null && len(vars.cursor) > 0 {
           if !e.first_pass {
-            el::diag_error(e, guard!, "a guard is not supported on a cursor match arm — it would advance the cursor before the guard is tested; test inside the arm body instead");
+            el::diag_error(e, el::past_node(e, guard!), "a guard is not supported on a cursor match arm — it would advance the cursor before the guard is tested; test inside the arm body instead");
           }
           guard = null;
         }
@@ -3067,7 +3082,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
                 }
                 return void;
               }
-              el::mistake(e, pn, "expected slice pattern '[...]', 'null' or '_' in vector match arm");
+              el::mistake(e, e.p.nodes[pn].at, "expected slice pattern '[...]', 'null' or '_' in vector match arm");
               return void;
             }
             bv = pattern_bind(vars, bn, x.tp, names);
@@ -4095,9 +4110,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   for el0 in elems {
     if slice_rest(e, el0) {
       spelled = match e.p.nodes[el0] { PRest { name: rn } => "..{rn}", _ => rest_text(e, el0) };
-      if !repeats_the_element(e, el0, elm, sed) {
-        return null;
-      }
+      if !e.first_pass { names_the_element(e, el0, elm, sed); }
       if has_rest {
         second_rest(e, el0, spelled, rest_as);
         return null;
@@ -4127,7 +4140,11 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     }
     pn = np.pat;
     // `p: Pt` names the element's type, not a pattern of it: the capture alone.
-    if e.p.nodes[pn] is PWild || (np.name != "" && names_type(e, pn, elm)) {
+    typed = sed < 0 && np.name != "" && !is_nullable_wrapper(e, elm) && plain_name(e, pn) != "";
+    if typed && !e.first_pass {
+      names_the_element(e, el0, elm, sed);
+    }
+    if typed || e.p.nodes[pn] is PWild || (np.name != "" && names_type(e, pn, elm)) {
       continue;
     }
     at = slice_place_at(e, place, pos);

@@ -516,7 +516,7 @@ pub fn build(pkg_dir: &str, sources: &[String]) -> Result<std::path::PathBuf, St
     // to the cache check at the top, so anything that must accompany it has to
     // already be in place when that happens.
     if let Some((tmp_lib, final_lib)) = &implib {
-        crate::file_access::rename(tmp_lib, final_lib).map_err(|e| {
+        published(tmp_lib, final_lib).map_err(|e| {
             let _ = crate::file_access::remove_dir_all(&stage);
             format!(
                 "the shim built but its import library `{}` could not be published: {e}",
@@ -526,7 +526,7 @@ pub fn build(pkg_dir: &str, sources: &[String]) -> Result<std::path::PathBuf, St
     }
     // A rename onto an existing file is fine — same content-addressed name means
     // the same bytes, so whoever wins publishes an identical library.
-    let published = crate::file_access::rename(&tmp, &so)
+    let published = published(&tmp, &so)
         .map_err(|e| format!("cannot publish the shim to `{}`: {e}", so.display()));
     // The staging directory goes whatever happened: it is named for this process,
     // so nothing else will ever reuse it, and a leftover would accumulate one
@@ -537,6 +537,15 @@ pub fn build(pkg_dir: &str, sources: &[String]) -> Result<std::path::PathBuf, St
         let _ = crate::file_access::write(sidecar_of(&so), key);
     }
     Ok(so)
+}
+
+/// Move a built file to its content-addressed name.  Windows replaces no library another process
+/// has loaded: what is there then holds the same bytes, and serves.
+fn published(built: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    match crate::file_access::rename(built, to) {
+        Err(e) if !crate::file_access::exists(to) => Err(e),
+        _ => Ok(()),
+    }
 }
 
 /// The file beside a built shim naming its sources key ([`source_key`]).

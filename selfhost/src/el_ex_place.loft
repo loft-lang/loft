@@ -624,7 +624,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       }
       vx = el_ex_tuple::as_other_tuple(e, vars, vx, el_ex_tuple::tuple_hint_type(e, ir::TyTuple { elems: velems })) ?? vx;
       vw = el_place_write::tuple_place_write(e, vars, velems, tplace_ve, 0, vx.code, vx.tp, "tuple_elem_set");
-      if vw == null && el_convert::refuse_field_apart(e, vx.tp, ir::TyTuple { elems: velems }, "", e.at) {
+      if vw == null && el_convert::refuse_field_apart(e, vx.tp, ir::TyTuple { elems: velems }, "", el::past_statement(e)) {
         return ex(ir::NdNull, ir::TyVoid);
       }
       if vw == null {
@@ -1590,7 +1590,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
     }
     if op == "=" && field_place && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(x.tp is TyRefVar && el_types::is_equal(e, el_types::unlink(x.tp), el_types::base(pt))) {
       if !e.first_pass {
-        el_convert::field_store_refusal(e, x.tp, pt, "", e.at);
+        el_convert::field_store_refusal(e, x.tp, pt, "", el::past_statement(e));
       }
       return ex(ir::NdNull, ir::TyVoid);
     }
@@ -1795,7 +1795,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       return ex(el::cl(e, "OpReplaceKeyed", [x.code, kplace, ir::NdInt { n: knr + kbit }]), ir::TyVoid);
     }
     if !(x.tp is TyNever) && !el_types::is_unknown(x.tp) {
-      el_convert::field_store_refusal(e, x.tp, pt, "", e.at);
+      el_convert::field_store_refusal(e, x.tp, pt, "", el::past_statement(e));
       return ex(ir::NdNull, ir::TyVoid);
     }
     refuse_known(e, x.tp, "a place assignment its type converts: {type_kind(x.tp)} to {type_kind(pt)}");
@@ -1819,7 +1819,7 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       is_fld_set = match el_ir::unspan(p.code) { NdCall { def_nr: fgd } => starts_with(el::def(e, fgd).name, "OpGet") && el::def(e, fgd).name != "OpGetVector" && el::def(e, fgd).name != "OpGetVectorNullable" && el::def(e, fgd).name != "OpGetRecord", _ => false };
       if op == "=" && is_fld_set && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(x.tp is TyRefVar && el_types::is_equal(e, el_types::unlink(x.tp), el_types::base(pt))) {
         if !e.first_pass {
-          el_convert::field_store_refusal(e, x.tp, pt, "", e.at);
+          el_convert::field_store_refusal(e, x.tp, pt, "", el::past_statement(e));
         }
         return ex(ir::NdNull, ir::TyVoid);
       }
@@ -2240,11 +2240,11 @@ pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, p
   if src < 0 || !el_ex_bind::copies_as(e, rd, src) {
     if calls(e, place, "OpGetField") && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(x.tp is TyRefVar && struct_ref(e, el_types::peel_link(x.tp)) == rd) {
       if !e.first_pass {
-        el_convert::field_store_refusal(e, x.tp, pt, "", e.at);
+        el_convert::field_store_refusal(e, x.tp, pt, "", el::past_statement(e));
       }
       return ex(ir::NdNull, ir::TyVoid);
     }
-    if !el_convert::refuse_field_apart(e, x.tp, pt, "", e.at) {
+    if !el_convert::refuse_field_apart(e, x.tp, pt, "", el::past_statement(e)) {
       el::refuse(e, "a record place given a value of another type: {type_kind(x.tp)}");
     }
     return ex(ir::NdNull, ir::TyVoid);
@@ -2967,7 +2967,7 @@ pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir
   if holder is NdNull || (pd >= 0 && el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE) || ((x.tp is TyOptional) && !nfield) || !(xb is TyVector) || !el_types::is_equal(e, xb, ir::TyVector { inner: inner, dep: [] }) {
     if !(holder is NdNull) && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && (!(xb is TyVector) || !el_types::is_equal(e, xb, ir::TyVector { inner: inner, dep: [] })) {
       if !e.first_pass {
-        el_convert::field_store_refusal(e, x.tp, pt, "", e.at);
+        el_convert::field_store_refusal(e, x.tp, pt, "", el::past_statement(e));
       }
       return ex(ir::NdNull, ir::TyVoid);
     }

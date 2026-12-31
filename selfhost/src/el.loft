@@ -587,7 +587,10 @@ pub struct PendingImport {
   pub lib_source: integer,
   pub star: boolean,
   pub names: vector<ImportName>,
-  pub public: boolean
+  pub public: boolean,
+  // Where a name is written whose library was still being read, for the error if it is not there after all.
+  pub line: integer = 0,
+  pub pos: integer = 0
 }
 
 pub struct BodyBind {
@@ -1743,6 +1746,23 @@ pub fn past_node(el: El, n: integer) -> integer {
   el.p.ends[n] ?? el.p.nodes[n].at + 1
 }
 
+// The token after the statement being read: its `;`, or the bracket that closes the block it ends.
+pub fn past_statement(el: El) -> integer {
+  i = if el.at < 0 { 0 } else { el.at };
+  open = 0;
+  #decreases len(el.p.src) - i
+  while i < len(el.p.src) {
+    match el.p.src[i]! {
+      LBrace | LParen | LBracket => { open += 1; },
+      RBrace | RParen | RBracket => { if open == 0 { return i; } open -= 1; },
+      Semi => { if open == 0 { return i; } },
+      _ => {}
+    }
+    i += 1;
+  }
+  i
+}
+
 // Where a complaint raised once node `n` is read stands, for `diag_past`: after the next token when
 // that is on the line the node ends on, else after the node.
 pub fn after_node(el: El, n: integer) -> integer {
@@ -1810,6 +1830,9 @@ pub fn diag_error(el: El, at: integer, msg: text) {
 
 // A mistake in the program, said once: the first pass reads the same line, and may not know its types yet.
 pub fn mistake(el: El, at: integer, msg: text) { if !el.first_pass { diag_error(el, at, msg); } }
+
+// The same, told where the token `peek` ends.
+pub fn mistake_past(el: El, peek: integer, msg: text) { if !el.first_pass { error_past(el, peek, msg); } }
 
 pub fn diag_error_pos(el: El, file: text, line: integer, pos: integer, msg: text) {
   diagnostics::add_at_coded(el.diags, diagnostics::DG_ERROR, "", msg, file, line, pos);
@@ -2971,6 +2994,48 @@ pub fn op_family_member(name: text, op: text) -> boolean {
 // Is stub `d` one a definition met now may give its body: the standard library's own only while that
 // library is read.
 pub fn may_adopt(e: El, d: integer) -> boolean { e.default || def(e, d).source != STD_SOURCE }
+
+// `Parser::release_unseen_stub` (@C98): `d`, which a declaration of `name` met, or -1 where it is a stub of a file
+// that `use`s this one bare.  That file does not import `name`, and may not be given it only because this file was
+// read after it: the stub loses the name here, and is told where it was written.  A file with no `use` of this one
+// keeps it (loft#797, loft#801).
+pub fn adoptable(e: El, d: integer, name: text) -> integer {
+  if d < 0 || !e.first_pass || def(e, d).def_type != DT_UNKNOWN { return d; }
+  there = def(e, d).source;
+  if there == e.source || !uses_bare(e, there, e.source) || source_sees(e, there, e.source, name) { return d; }
+  e.names[key(e.source, name)] = null;
+  note_source_key_removed(e, e.source);
+  -1
+}
+
+fn uses_bare(e: El, into: integer, lib: integer) -> boolean {
+  for pi in e.applied_imports {
+    if pi.for_source == into && pi.lib_source == lib && !pi.star && len(pi.names) == 0 { return true; }
+  }
+  false
+}
+
+// Does this import bring in `name`?
+fn brings(pi: const PendingImport, name: text) -> boolean {
+  pi.star || len([for n in pi.names if n.name == name { 1 }]) > 0
+}
+
+// `Data::source_sees` (@C98): can `into` write what `lib` declares as `name` without a qualifier, through its own
+// import or a chain of `pub use`s?
+fn source_sees(e: El, into: integer, lib: integer, name: text) -> boolean {
+  reach = [for pi in e.applied_imports if pi.for_source == into && brings(pi, name) { pi.lib_source }];
+  i = 0;
+  #decreases len(e.applied_imports) - i
+  while i < len(reach) {
+    at = reach[i]!;
+    if at == lib { return true; }
+    for pi in e.applied_imports {
+      if pi.for_source == at && pi.public && brings(pi, name) && !reach.contains(pi.lib_source) { reach += [pi.lib_source]; }
+    }
+    i += 1;
+  }
+  false
+}
 
 pub fn possible(el: El, prefix: text) -> vector<integer> {
   ir_base_names::possible_in(el.b, el.ops, el.ops_upto, prefix)

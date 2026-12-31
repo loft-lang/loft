@@ -1,0 +1,35 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-P-Rep-Scalar, for one element and for a run — `a: T` and `xs: T*` name the type the elements
+// have.  Loft in loft took every other name after the colon without a word, a type that does not
+// exist included, and a run was refused only where the name was a type it knew.
+//
+// @EXPECT_ERROR: a scalar capture `a:text` must match the element type integer
+// @EXPECT_ERROR: a scalar capture `a:nosuch` must match the element type integer
+// @EXPECT_ERROR: a scalar capture `a:integer` must match the element type text
+// @EXPECT_ERROR: a scalar capture `a:integer` must match the element type u8
+// @EXPECT_ERROR: a scalar capture `a:integer` must match the element type integer?
+// @EXPECT_ERROR: a scalar capture `a:integer` must match the element type P
+// @EXPECT_ERROR: a scalar capture `a:integer` must match the element type (integer, text)
+// @EXPECT_ERROR: a scalar capture `a:integer` must match the element type T
+// @EXPECT_ERROR: a scalar repetition `xs:nosuch*` must match the vector's element type integer
+// @EXPECT_ERROR: a scalar repetition `xs:integer*` must match the vector's element type T
+
+struct P { x: integer }
+
+fn other(v: vector<integer>) -> integer { match v { [a: text, ..] => 1, _ => 0 } }
+fn unknown(v: vector<integer>) -> integer { match v { [a: nosuch, ..] => 1, _ => 0 } }
+fn last(v: vector<text>) -> integer { match v { [.., a: integer] => 1, _ => 0 } }
+fn narrow(v: vector<u8>) -> integer { match v { [a: integer] => 1, _ => 0 } }
+fn absent(v: vector<integer?>) -> integer { match v { [a: integer] => 1, _ => 0 } }
+fn record(v: vector<P>) -> integer { match v { [a: integer] => 1, _ => 0 } }
+fn tuple(v: vector<(integer, text)>) -> integer { match v { [a: integer] => 1, _ => 0 } }
+fn generic<T>(v: vector<T>) -> integer { match v { [a: integer] => 1, _ => 0 } }
+fn run(v: vector<integer>) -> integer { match v { [xs: nosuch*, 1] => 1, _ => 0 } }
+fn generic_run<T>(v: vector<T>) -> integer { match v { [_, xs: integer*] => 1, _ => 0 } }
+
+fn main() {
+  println("{other([1])} {unknown([1])} {last(["1"])} {narrow([1 as u8])} {absent([1])} {record([P { x: 1 }])}");
+  println("{tuple([(1, "a")])} {generic([1])} {run([1])} {generic_run([1])}");
+}

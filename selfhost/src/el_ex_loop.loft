@@ -119,7 +119,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   walk = for_walk(e, vars, n);
   held = vars.links.walk_hold;
   vars.links.walk_hold = outer;
-  after_bind(held[0], walk)
+  after_bind(if len(held) > 0 { held[0] } else { null }, walk)
 }
 
 fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
@@ -1316,7 +1316,7 @@ pub fn yield_from(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   sub = el_ex_assign::expression(e, vars, n);
   if !(sub.tp is TyIterator) {
     if !e.first_pass && !cursor_vector_mismatch(e, sub, ir::TyIterator { step: match el_types::base(sub.tp) { TyVector { inner: yfi } => yfi, _ => ir::TyVoid }, inner: ir::TyNull }) {
-      if !el_types::is_unknown(sub.tp) { el::diag_error(e, n, "yield from requires an iterator expression"); }
+      if !el_types::is_unknown(sub.tp) { el::error_past(e, el::past_node(e, n), "yield from requires an iterator expression"); }
     }
     return ex(ir::NdNull, ir::TyVoid);
   }

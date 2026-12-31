@@ -447,7 +447,14 @@ fn scan(b: ir::Bundle, w: Walk, n: ir::Node, st: Pending) {
     },
     NdCall { def_nr, args } => {
       copies = len(args) >= 3 && b.data.definitions[def_nr]!.name == "OpCopyRecord";
-      if !copies {
+      if copies {
+        // A copy of a branch is a copy in each arm, and an arm may take what a parameter holds.
+        split = scope_join_rewrite::copy_site(b, u, def_nr, w.f);
+        if !(split is NdCall) {
+          scan(b, w, split, st);
+          return;
+        }
+      } else {
         retire_call_writes(b, w, u);
       }
       for a in args {
