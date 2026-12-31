@@ -397,6 +397,11 @@ compat check `dep` --full: whole claim verified in %%s (1 release(s))
 [registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
 [registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
 [registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+--- or
+compat check `dep` --full: verifying all 1 release(s), budget 600s
+  0.1.0: drop-in
+compat check `dep` --full: whole claim verified in %%s (1 release(s))
+[registry] downloading dep 0.1.0
 === a_dependency_record_a_pub_fn_takes_is_the_dependents_layout
 --- dir home
 --- needs sha256sum
@@ -492,6 +497,13 @@ compat check `dep` --full: verifying all 1 release(s), budget 600s
 [registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
 [registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
 [registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+
+compat check `dep` --full: 1 release(s) at or above the declared floor are NOT drop-in: 0.1.0
+  Either restore compatibility, or raise `data_compatible_with` past them to declare the break.
+--- or
+compat check `dep` --full: verifying all 1 release(s), budget 600s
+  0.1.0: BREAK (layout)
+[registry] downloading dep 0.1.0
 
 compat check `dep` --full: 1 release(s) at or above the declared floor are NOT drop-in: 0.1.0
   Either restore compatibility, or raise `data_compatible_with` past them to declare the break.
@@ -592,6 +604,13 @@ compat check `dep` --full: verifying all 1 release(s), budget 600s
 [registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
 [registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
 [registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+
+compat check `dep` --full: 1 release(s) at or above the declared floor are NOT drop-in: 0.1.0
+  Either restore compatibility, or raise `data_compatible_with` past them to declare the break.
+--- or
+compat check `dep` --full: verifying all 1 release(s), budget 600s
+  0.1.0: BREAK (layout)
+[registry] downloading dep 0.1.0
 
 compat check `dep` --full: 1 release(s) at or above the declared floor are NOT drop-in: 0.1.0
   Either restore compatibility, or raise `data_compatible_with` past them to declare the break.

@@ -1,0 +1,47 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-P-Cap-View`: THE LENGTH OF A CAPTURED LIST READS WHAT WAS APPENDED TO IT OR TAKEN OUT.
+//
+// The place a list was matched in has got a new value, so the capture keeps the value it matched.  An append
+// or a clear after that is lost only where nothing reads the capture; `len(xs)` does.
+//
+// @falsified-at: 4370fd1c3b — both backends: `lost-write` is said of the append
+//   CHANNEL: diagnostic (a warning that no line expects), and value (the asserts).
+//   ARMED: LOFT_DENY_WARNINGS=1, which makes the false warning a failure.
+// @ARMED: LOFT_DENY_WARNINGS=1
+//   WITNESS: "nothing reads it after this write — the write is LOST" beside an answer that counts the 7.
+//   HOLDS: that an append nothing reads is reported stands in the cell of loft#3132 beside this one.
+
+struct N { xs: vector<integer> }
+struct S { nodes: vector<N> }
+enum Ev { On { xs: vector<integer> }, Off }
+
+fn appended() -> integer {
+  e = On { xs: [1, 2] };
+  match e { On { xs } => { e = Off; xs += [7]; len(xs) }, _ => -1 }
+}
+fn cleared() -> integer {
+  e = On { xs: [1, 2] };
+  match e { On { xs } => { e = Off; xs.clear(); len(xs) }, _ => -1 }
+}
+fn in_a_sum(s: S) -> integer {
+  match s.nodes[0] { N { xs } => { s.nodes = []; xs += [7]; 10 + len(xs) } }
+}
+fn add(s: S, n: N) -> integer { s.nodes += [n]; len(s.nodes) }
+fn beside_a_list_that_grows(s: S) -> integer {
+  match s.nodes[0] { N { xs } => { k = add(s, N { xs: [] }); xs += [7]; 10 * k + len(xs) } }
+}
+
+fn test_an_append_is_counted() { assert(appended() == 3, "with the 7: {appended()}"); }
+fn test_a_clear_is_counted() { assert(cleared() == 0, "with nothing in it: {cleared()}"); }
+fn test_a_length_in_a_sum() {
+  s = S { nodes: [N { xs: [1, 2] }] };
+  n = in_a_sum(s);
+  assert(n == 13, "with the 7: {n}");
+}
+fn test_a_length_after_the_list_grew() {
+  s = S { nodes: [N { xs: [1, 2] }] };
+  n = beside_a_list_that_grows(s);
+  assert(n == 23, "with the 7: {n}");
+}

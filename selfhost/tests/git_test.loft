@@ -9,6 +9,7 @@
 // WITNESS: an answer git gives otherwise, a field that moved, a run that stops.
 // HOLDS: which words git is run with, which the runtime's own checks hold.
 // @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use lil_bash;
 use process;
 use said;
 
@@ -29,7 +30,7 @@ fn has_git() -> boolean {
 
 // The loft under test in the folder `dir`, with `words`.
 fn loft_in(dir: text, words: vector<text>) -> process::Run {
-  c: process::Command = "sh -c {"cd \"$1\" && shift && exec \"$@\""} sh {process::path(dir)} {process::path(said::beside())}";
+  c: process::Command = "{process::path(lil_bash::program())} -c {"cd \"$1\" && shift && exec \"$@\""} sh {process::path(dir)} {process::path(said::beside())}";
   c.argv += words;
   c.run(timeout: 300000)
 }

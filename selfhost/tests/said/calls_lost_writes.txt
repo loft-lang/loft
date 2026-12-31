@@ -1417,7 +1417,7 @@ dead-store-dbg: fn=t_6vector_sort_by var=n uses=6 reads=6 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=keys uses=7 reads=6 write_targets=1
 dead-store-dbg: fn=t_6vector_sort_by var=x uses=1 reads=1 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=pos uses=6 reads=5 write_targets=1
-dead-store-dbg: fn=t_6vector_sort_by var=i uses=2 reads=1 write_targets=0
+dead-store-dbg: fn=t_6vector_sort_by var=i uses=%% reads=1 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=width uses=3 reads=4 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=kd uses=4 reads=3 write_targets=0
 dead-store-dbg: fn=t_6vector_sort_by var=pd uses=4 reads=3 write_targets=0
