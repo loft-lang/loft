@@ -1929,16 +1929,17 @@ fn delivered_class(b: ir::Bundle, d_nr: integer, class: integer) -> integer {
   }
 }
 
-// `use_analysis::unpin_return_classes`: the pass is over, and each function of `again`, those that
-// call themselves, answers the class its checked body gives, the one its header carries.
+// `use_analysis::unpin_return_classes`: the pass is over.  A function on a circle keeps the class it
+// was pinned with, which its header carries, and each other function of `again`, those that call
+// themselves, answers the class its checked body gives.
 // `@FR-R-TailSelf` makes such a body a loop, which keeps what the function answers, not the shape its
 // class is read off.
 pub fn unpin_return_classes(b: ir::Bundle, from: integer, again: vector<boolean>) {
   if !pins_classes() {
     return;
   }
-  b.return_classes = [];
-  b.return_classes = classes_from(b, from, again);
+  b.return_classes = [for p in b.parsed_classes { p }];
+  b.return_classes = [for c in classes_from(b, from, again) { c.max(b.parsed_classes[c#index] ?? 0) }];
 }
 
 // By definition number: the class of each function of `asked` from `from` on that has a body here,
