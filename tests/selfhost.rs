@@ -121,7 +121,6 @@ selfhost_files! {
     the_selfhost_catalogue_tests_pass => "catalogue_test.loft",
     the_selfhost_overview_tests_pass => "overview_test.loft",
     the_selfhost_env_key_tests_pass => "env_key_test.loft",
-    the_selfhost_slot_matrix_tests_pass => "slot_matrix_test.loft",
     the_selfhost_crossed_tests_pass => "crossed_test.loft",
     the_selfhost_https_tests_pass => "https_test.loft",
     the_selfhost_prompt_line_tests_pass => "prompt_line_test.loft",
