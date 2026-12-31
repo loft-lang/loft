@@ -1111,7 +1111,7 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
   }
   database = scope_fn::def_nr(b, "OpDatabase");
   kw = KeepWalk { built_in_loop: false, shared: mirrored, foreign: [] };
-  keep_walk(b, code, false, out, database, kw);
+  keep_walk(b, f, code, false, out, database, kw);
   loop_or_shared = (kw.built_in_loop && len(out.records) > 0) || (kw.shared && len(out.holders) > 0);
   plain_holder = false;
   if env_variable("LOFT_NO_PLAIN_REBIND_KEEP") == null {
@@ -2006,9 +2006,16 @@ fn branch_results(n: ir::Node, out: vector<ir::Node>) {
   }
 }
 
+// `@FR-L-CapOwn` — is `call` a call that answers a closure of its own, by name or through a function
+// value?  Another name may be given it, so the release of the local that holds it asks them all.
+// `LOFT_NO_VALUE_ANSWER_KEPT=1` answers no.
+fn own_answer(b: ir::Bundle, f: ir::Function, call: ir::Node) -> boolean {
+  env_variable("LOFT_NO_VALUE_ANSWER_KEPT") == null && scope_displaced_closure::answers_own_closure(b, call, f)
+}
+
 // `closure_keep_set`'s walk at a holder `p` set from a value branch: the same sharing as `p = x`
 // on every path that yields another holder (`pick = if c { fwd } else { inner }`, loft#2923).
-fn branch_share(b: ir::Bundle, k: ClosureKeep, kw: KeepWalk, p: integer, rhs: ir::Node) {
+fn branch_share(b: ir::Bundle, f: ir::Function, k: ClosureKeep, kw: KeepWalk, p: integer, rhs: ir::Node) {
   if !branch_join_share() {
     scope_scan::set_add(kw.foreign, p);
     return;
@@ -2030,7 +2037,7 @@ fn branch_share(b: ir::Bundle, k: ClosureKeep, kw: KeepWalk, p: integer, rhs: ir
       // An arm that is a call handed a closure hands that one back.
       _ => if t is NdCall && lends_closure(b, k, t) {
         kw.shared = true;
-      } else {
+      } else if !own_answer(b, f, t) {
         scope_scan::set_add(kw.foreign, p);
       }
     }
@@ -2064,8 +2071,8 @@ fn lends_closure(b: ir::Bundle, k: ClosureKeep, a: ir::Node) -> boolean {
   wide && len([for t in tails if lends_closure(b, k, t) { 1 }]) > 0
 }
 
-fn keep_walk(b: ir::Bundle, n: ir::Node, in_loop: boolean, k: ClosureKeep, database: integer, kw: KeepWalk) {
-  match n { NdSpan { inner } => { keep_walk(b, inner, in_loop, k, database, kw); return; }, _ => {} }
+fn keep_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, in_loop: boolean, k: ClosureKeep, database: integer, kw: KeepWalk) {
+  match n { NdSpan { inner } => { keep_walk(b, f, inner, in_loop, k, database, kw); return; }, _ => {} }
   inner = in_loop || n is NdLoop;
   match n {
     NdCall { def_nr, args } => if in_loop && def_nr == database && len(args) > 0 && scope_fn::has(k.records, var_of(args[0])) {
@@ -2094,14 +2101,14 @@ fn keep_walk(b: ir::Bundle, n: ir::Node, in_loop: boolean, k: ClosureKeep, datab
           },
           NdCallRef { args } => if scope_closure_copy::given_answer_refusal_off() && env_variable("LOFT_NO_HAND_BACK_NAME") == null && len([for a in args if lends_closure(b, k, a) { 1 }]) > 0 {
             kw.shared = true;
-          } else {
+          } else if !own_answer(b, f, rhs) {
             scope_scan::set_add(kw.foreign, p);
           },
           NdBlock { block } => if block[0].name != "fn_ref_with_closure" {
-            branch_share(b, k, kw, p, rhs);
+            branch_share(b, f, k, kw, p, rhs);
           },
-          NdIf => branch_share(b, k, kw, p, rhs),
-          NdInsert => branch_share(b, k, kw, p, rhs),
+          NdIf => branch_share(b, f, k, kw, p, rhs),
+          NdInsert => branch_share(b, f, k, kw, p, rhs),
           NdNull => {},
           NdInt => {},
           _ => scope_scan::set_add(kw.foreign, p)
@@ -2111,20 +2118,20 @@ fn keep_walk(b: ir::Bundle, n: ir::Node, in_loop: boolean, k: ClosureKeep, datab
     _ => {}
   }
   match n {
-    NdCall { args: kids } => for kid in kids { keep_walk(b, kid, inner, k, database, kw); },
-    NdCallRef { args: kids } => for kid in kids { keep_walk(b, kid, inner, k, database, kw); },
-    NdBlock { block: blk } => for kid in blk[0]!.operators { keep_walk(b, kid, inner, k, database, kw); },
-    NdLoop { block: blk } => for kid in blk[0]!.operators { keep_walk(b, kid, inner, k, database, kw); },
-    NdInsert { items: kids } => for kid in kids { keep_walk(b, kid, inner, k, database, kw); },
-    NdTuple { items: kids } => for kid in kids { keep_walk(b, kid, inner, k, database, kw); },
-    NdParallel { arms: kids } => for kid in kids { keep_walk(b, kid, inner, k, database, kw); },
-    NdSet { inner: sub } => { keep_walk(b, sub, inner, k, database, kw); },
-    NdReturn { inner: sub } => { keep_walk(b, sub, inner, k, database, kw); },
-    NdDrop { inner: sub } => { keep_walk(b, sub, inner, k, database, kw); },
-    NdYield { inner: sub } => { keep_walk(b, sub, inner, k, database, kw); },
-    NdTuplePut { inner: sub } => { keep_walk(b, sub, inner, k, database, kw); },
-    NdIf { cond: when, t: yes, f: no } => { keep_walk(b, when, inner, k, database, kw); keep_walk(b, yes, inner, k, database, kw); keep_walk(b, no, inner, k, database, kw); },
-    NdIter { create: made, next: walked, init: start } => { keep_walk(b, made, inner, k, database, kw); keep_walk(b, walked, inner, k, database, kw); keep_walk(b, start, inner, k, database, kw); },
+    NdCall { args: kids } => for kid in kids { keep_walk(b, f, kid, inner, k, database, kw); },
+    NdCallRef { args: kids } => for kid in kids { keep_walk(b, f, kid, inner, k, database, kw); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { keep_walk(b, f, kid, inner, k, database, kw); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { keep_walk(b, f, kid, inner, k, database, kw); },
+    NdInsert { items: kids } => for kid in kids { keep_walk(b, f, kid, inner, k, database, kw); },
+    NdTuple { items: kids } => for kid in kids { keep_walk(b, f, kid, inner, k, database, kw); },
+    NdParallel { arms: kids } => for kid in kids { keep_walk(b, f, kid, inner, k, database, kw); },
+    NdSet { inner: sub } => { keep_walk(b, f, sub, inner, k, database, kw); },
+    NdReturn { inner: sub } => { keep_walk(b, f, sub, inner, k, database, kw); },
+    NdDrop { inner: sub } => { keep_walk(b, f, sub, inner, k, database, kw); },
+    NdYield { inner: sub } => { keep_walk(b, f, sub, inner, k, database, kw); },
+    NdTuplePut { inner: sub } => { keep_walk(b, f, sub, inner, k, database, kw); },
+    NdIf { cond: when, t: yes, f: no } => { keep_walk(b, f, when, inner, k, database, kw); keep_walk(b, f, yes, inner, k, database, kw); keep_walk(b, f, no, inner, k, database, kw); },
+    NdIter { create: made, next: walked, init: start } => { keep_walk(b, f, made, inner, k, database, kw); keep_walk(b, f, walked, inner, k, database, kw); keep_walk(b, f, start, inner, k, database, kw); },
     _ => {}
   }
 }

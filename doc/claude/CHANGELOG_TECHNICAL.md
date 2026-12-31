@@ -10,6 +10,16 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A closure an arm's call answers has one owner, and is a name's like any other
+
+Two faults of `a = if c { … } else { … }` over closures (`@FR-L-CapOwn`), both halves.  `Scopes::arm_bind` lifted the
+closure `h(i)` answers, `h` a function value, into a temp of the arm, though `a` owns it: both released it.  No release
+carried that one; it came with the ruling that a function value answers a closure of its own.  And `closure_keep_set`
+took a local given such an answer, or the answer of any call in an arm, for one no other name can share, so an
+assignment to `a` released what `f` still held (a wrong answer in `a = if c { f } else { made(7) }; a = made(9)`, which
+releases carried).  The store records read the answer as a store of the caller's and report both
+(`Run::fresh_value_call`).  Switches: `LOFT_NO_ARM_CLOSURE_BINDING=1`, `LOFT_NO_VALUE_ANSWER_KEPT=1`.
+
 ### An arm that hands on a generic's list releases its own list alone
 
 `materialize_vector_arms_collect` released the backing an arm's block type names, meant for a literal that lost its borrow

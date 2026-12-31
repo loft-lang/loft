@@ -1394,6 +1394,12 @@ fn branch_join_share() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_BRANCH_JOIN_SHARE").is_some())
 }
 
+/// `LOFT_NO_VALUE_ANSWER_KEPT=1` reads a local given the closure a function value answers, or the one
+/// a call in an arm answers, as one that no other name of the frame can share.
+fn value_answer_kept() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_VALUE_ANSWER_KEPT").is_some())
+}
+
 /// The results a value branch can yield: each arm of an `If`, and the LAST operator of a
 /// value `Block` or an `Insert`, seen through a `Span` — the wrappers
 /// `Scopes::arm_tails_need_binding` reads through.  Anything else is its own result, so a
@@ -1487,6 +1493,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         node: &Value,
         in_loop: bool,
         keep: &ClosureKeep,
+        function: &Function,
         data: &Data,
         database: u32,
         built_in_loop: &mut bool,
@@ -1530,6 +1537,11 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
                 {
                     *shared = true;
                 }
+                // `h = mk(i)` through a function value answers a closure of its own, as a call by
+                // name does: another name may be given it, so its release asks them all.
+                Value::CallRef(..)
+                    if value_answer_kept()
+                        && super::displaced_closure::answers_own_closure(rhs, function, data) => {}
                 Value::Block(b) if b.name == "fn_ref_with_closure" => {}
                 Value::Null | Value::Int(_) => {}
                 // A value branch is the same sharing as `h = x` on every path that yields
@@ -1546,6 +1558,11 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
                             Value::Null | Value::Int(_) => {}
                             // An arm that is a call handed a closure hands that one back.
                             Value::Call(..) if lends_closure(t, keep, data) => *shared = true,
+                            // …and one that is handed none answers a closure of its own.
+                            _ if value_answer_kept()
+                                && super::displaced_closure::answers_own_closure(
+                                    t, function, data,
+                                ) => {}
                             _ => {
                                 foreign.insert(*h);
                             }
@@ -1563,6 +1580,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
                 ch,
                 inner,
                 keep,
+                function,
                 data,
                 database,
                 built_in_loop,
@@ -1577,6 +1595,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         code,
         false,
         &out,
+        function,
         data,
         database,
         &mut built_in_loop,

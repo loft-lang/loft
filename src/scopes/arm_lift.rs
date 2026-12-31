@@ -1545,6 +1545,17 @@ impl Scopes<'_> {
                     _ => None,
                 }
             }
+            // `@FR-L-CapOwn` — the closure a function value answers is the binding's, as the one a
+            // call by name answers is: a temp that held it too would release it a second time.
+            Value::CallRef(_, _)
+                if bound != u16::MAX
+                    && matches!(function.tp(bound).base(), Type::Function(..))
+                    && !crate::env_once!(
+                        std::env::var_os("LOFT_NO_ARM_CLOSURE_BINDING").is_some()
+                    ) =>
+            {
+                None
+            }
             Value::CallRef(_, _) => self
                 .arm_callref_lift_type(tail, data, function)
                 .map(ArmBind::Bind),
