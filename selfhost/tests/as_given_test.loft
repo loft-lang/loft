@@ -49,12 +49,17 @@ fn test_text_outside_the_code_page_reaches_a_program_whole() {
   d = room(WIDE);
   put("{d}/a.loft", SHOWS);
   put("{d}/beside.txt", "found");
-  given = [WIDE, "a \"b\" c", "back\\", "in side\\", "*.loft", "", "x\ty"];
-  want = "{[for a in given { "arg <{a}>\n" }].join("")}var {WIDE}\nin the list {WIDE}\nbeside found\nin {d[(d.rfind("/") ?? 0) + 1..]}\n";
-  for way in WAYS {
-    c: process::Command = "env {process::args(["LOFT_TEST_GIVEN={WIDE}"])} {process::path(said::beside())} {process::flag(way)} {process::path("{d}/a.loft")} {process::args(given)}";
-    r = c.run(timeout: 280000);
-    assert(r.code == 0 && r.stdout == want, "{way}: {r.code}\n{r.stdout}{r.stderr}\nnot\n{want}");
+  // (The `env` of Windows takes `*.loft` for a pattern, so that one is given without it.)
+  for with_star in [false, true] {
+    given = [WIDE, "a \"b\" c", "back\\", "in side\\", if with_star { "*.loft" } else { "plain" }, "", "x\ty"];
+    held = if with_star { "var null\n" } else { "var {WIDE}\nin the list {WIDE}\n" };
+    want = "{[for a in given { "arg <{a}>\n" }].join("")}{held}beside found\nin {d[(d.rfind("/") ?? 0) + 1..]}\n";
+    for way in WAYS {
+      c: process::Command = "{process::path(said::beside())} {process::flag(way)} {process::path("{d}/a.loft")} {process::args(given)}";
+      if !with_star { c = "env {process::args(["LOFT_TEST_GIVEN={WIDE}"])} {process::path(said::beside())} {process::flag(way)} {process::path("{d}/a.loft")} {process::args(given)}"; }
+      r = c.run(timeout: 280000);
+      assert(r.code == 0 && r.stdout == want, "{way}: {r.code}\n{r.stdout}{r.stderr}\nnot\n{want}");
+    }
   }
   gone(d);
 }
@@ -77,8 +82,10 @@ const LISTS = `fn main() {{
 }}
 `;
 
-// Two names that show alike, a name that is spelled with U+FFFD itself, and a plain one.
+// Two names that show alike, a name that is spelled with U+FFFD itself, and a plain one.  The shell on Windows makes a
+// character of its own of such a byte, so no name there is without text.
 fn test_a_name_that_is_not_text_is_listed_and_never_reached() {
+  if (env_variable("OS") ?? "") == "Windows_NT" { return; }
   d = room("listed");
   assert(mkdir_all("{d}/held").ok(), d);
   if !told(d, "cd \"$d/held\"; printf one > \"$(printf 'a\\200.txt')\" && printf two > \"$(printf 'a\\201.txt')\" && [ $(ls | wc -l) = 2 ] && LC_ALL=C ls | LC_ALL=C grep -q \"$(printf '\\200')\"").ok { gone(d); return; }

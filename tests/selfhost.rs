@@ -114,8 +114,10 @@ selfhost_files! {
     the_selfhost_repository_tests_pass => "repository_test.loft",
     the_selfhost_documents_tests_pass => "documents_test.loft",
     the_selfhost_scripts_tests_pass => "scripts_test.loft",
+    the_selfhost_registers_tests_pass => "registers_test.loft",
     the_selfhost_pages_tests_pass => "pages_test.loft",
     the_selfhost_private_cache_tests_pass => "private_cache_test.loft",
+    the_selfhost_private_folder_tests_pass => "private_folder_test.loft",
     the_selfhost_catalogue_tests_pass => "catalogue_test.loft",
     the_selfhost_crossed_tests_pass => "crossed_test.loft",
     the_selfhost_https_tests_pass => "https_test.loft",
@@ -264,12 +266,20 @@ selfhost_files! {
 
 /// Files the port check (`selfhost/bench/lil_check.py`) runs, on both halves, and this run does not.
 /// Four run the loft-written compiler itself (`selfhost/bench/lil_loft.py`), whose three programs
-/// take tens of minutes to build.  `called_test`, `pages_run_test` and `slot_matrix_test` run
+/// take tens of minutes to build.  The `called` files, `pages_run_test` and `slot_matrix_test` run
 /// hundreds of programs, longer than the bound of one test on a debug build; the Rust tests they
 /// are the loft twin of stand in this run.
 const PORT_CHECK_FILES: &[&str] = &[
     "abstract_alias_test.loft",
     "called_test.loft",
+    "called_c_test.loft",
+    "called_compiled_test.loft",
+    "called_ends_test.loft",
+    "called_layouts_test.loft",
+    "called_libraries_test.loft",
+    "called_pages_test.loft",
+    "called_programs_test.loft",
+    "called_prompt_test.loft",
     "env_switches_test.loft",
     "pages_run_test.loft",
     "placement_test.loft",

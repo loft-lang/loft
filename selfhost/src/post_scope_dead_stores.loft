@@ -1474,20 +1474,6 @@ fn writes_the_capture(b: ir::Bundle, node: ir::Node, st: PathLiveState, wm: &vec
   }
 }
 
-// `PathLive::measures_the_capture`: does `node` read how long the captured list is (`@FR-P-Cap-View`)?  An
-// append and a clear count as writes to a capture, and its length says that they were made.
-fn measures_any(b: ir::Bundle, node: ir::Node, group: vector<integer>) -> boolean {
-  u = el_ir::unspan(node);
-  match u {
-    NdCall { def_nr, args } => if is_length_op(b, def_nr) && len(args) > 0 && mentions_any(args[0]!, group) { return true; },
-    _ => {}
-  }
-  for c in scope_fn::children(u) {
-    if measures_any(b, c, group) { return true; }
-  }
-  false
-}
-
 fn path_stmt(b: ir::Bundle, f: ir::Function, body: ir::Node, node: ir::Node, out: boolean, report: boolean, st: PathLiveState, confined: &vector<MemoBool>, apart: &vector<MemoApart>, wm: &vector<WrittenParamsMemo>) -> boolean {
   if holds_jump(node) {
     live = out || mentions_any(node, st.group);
@@ -1507,9 +1493,6 @@ fn path_stmt(b: ir::Bundle, f: ir::Function, body: ir::Node, node: ir::Node, out
   writes += path_call_writes(b, node, st.v, wm);
   if writes_the_capture(b, node, st, wm) {
     writes += 1;
-  }
-  if st.capture >= 0 && measures_any(b, node, st.group) {
-    reads += 1;
   }
   if report && writes > 0 && !out && (st.keep < 0 || st.held) {
     path_record_lost(st);
