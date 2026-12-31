@@ -10572,7 +10572,10 @@ fn a_generic_loop_at_text_takes_no_step_copy() {
     let at = definition_of(&text, &body_fn).expect("the text instance is written");
     let end = text[at..].find("\n}\n").map_or(text.len(), |e| at + e);
     assert!(
-        !text[at..end].contains("__cur"),
+        // The step variable is `v<n>___cur`; `__cursor_vector` is the call that starts the walk.
+        !text[at..end]
+            .match_indices("__cur")
+            .any(|(i, _)| !text[at + i..].starts_with("__cursor")),
         "the instance at text copies each element into a step variable"
     );
 }
