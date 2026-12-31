@@ -27,13 +27,20 @@ pub fn has_captures(f: ir::Function) -> boolean {
   false
 }
 
-// Per variable: is it the temp an `is` reads its subject from, or a capture found through one?
+// Per variable: is it the temp an `is` reads its subject from, or a capture found through one, and does something
+// write through it?  Empty where none is.
 pub fn by_subject(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<boolean> {
-  out: vector<boolean> = [for _ in 0..scope_fn::count(f) { false }];
-  if has_captures(f) {
-    by_subject_walk(b, f, code, out);
+  if !has_captures(f) {
+    return [];
   }
-  out
+  found: vector<boolean> = [for _ in 0..scope_fn::count(f) { false }];
+  by_subject_walk(b, f, code, found);
+  through: vector<integer> = [];
+  written_in_walk(b, f, found, code, through);
+  if len(through) == 0 {
+    return [];
+  }
+  [for v in 0..len(found) { through.contains(v) }]
 }
 
 fn by_subject_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, out: &vector<boolean>) {

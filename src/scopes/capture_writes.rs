@@ -25,7 +25,8 @@ use crate::variables::Function;
 pub(super) struct Beside {
     /// The nodes that belong to one, each with the capture.
     nodes: FxHashSet<(*const Value, u16)>,
-    /// The temps an `is` reads its subject from, and the captures found through one.
+    /// The temps an `is` reads its subject from, and the captures found through one, where
+    /// something is written through them.
     by_subject: FxHashSet<u16>,
 }
 
@@ -75,6 +76,8 @@ pub(super) fn beside_writes(code: &Value, vars: &Function, data: &Data) -> Besid
             }
         }
     });
+    let written: FxHashSet<u16> = out.nodes.iter().map(|(_, v)| *v).collect();
+    out.by_subject.retain(|v| written.contains(v));
     out
 }
 

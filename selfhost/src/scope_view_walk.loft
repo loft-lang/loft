@@ -2097,7 +2097,7 @@ fn disturb_inline_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
   // @C190 — a move the walk followed moves nothing its loop variables name: they keep the
   // state they had across the inline producers (`disturb_reshaped`, `disturb_grown`).
   spared = scope_index_proof::spared(b, w.proven, stmt);
-  if w.captures {
+  if len(w.by_subject) > 0 {
     for v in scope_capture_writes::written_in(w.through, b, w.f, w.by_subject, stmt) {
       spared += [v];
     }
