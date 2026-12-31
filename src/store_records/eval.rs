@@ -73,7 +73,7 @@ impl Run<'_> {
     /// what that slot held on an earlier call — the caller's store then, which the caller
     /// still names (`scopes::capture_adoption` strips that release).
     fn field_write_releases_displaced(&mut self, ops: &[Value]) {
-        let function = self.data.def(self.d_nr).variables();
+        let function = self.data.body(self.d_nr).variables();
         let (free_if, get_dbref) = (
             self.data.def_nr("OpFreeRefIfDistinct"),
             self.data.def_nr("OpGetDbRef"),
@@ -139,7 +139,7 @@ impl Run<'_> {
     /// store in it, and the release frees whatever its bytes spell — the struct-enum capture
     /// copied in while its local's store was released through the slot (P17-D3).
     fn release_through_inline_slot(&mut self, ops: &[Value]) {
-        let function = self.data.def(self.d_nr).variables();
+        let function = self.data.body(self.d_nr).variables();
         let (free_if, get_dbref) = (
             self.data.def_nr("OpFreeRefIfDistinct"),
             self.data.def_nr("OpGetDbRef"),
@@ -354,6 +354,11 @@ impl Run<'_> {
                 let mut st = st;
                 // A local written again names a record of its own from here.
                 st.stale_records.remove(x);
+                if matches!(val.unspan(), Value::CallRef(..))
+                    && self.data.body(self.d_nr).variables.is_lift_temp(*x)
+                {
+                    self.lift_call = Some(std::ptr::from_ref(val.unspan()));
+                }
                 let mints_before = if st.shapes.active() {
                     st.mints.0.clone()
                 } else {
@@ -524,7 +529,7 @@ impl Run<'_> {
                 // names (the arguments its closure captured): its own release frees none.
                 if let Value::Call(d, _) = val.unspan()
                     && matches!(
-                        self.data.def(self.d_nr).variables.tp(*x).base(),
+                        self.data.body(self.d_nr).variables.tp(*x).base(),
                         crate::data::Type::Function(..)
                     )
                     && !crate::capture_takeover::captured_params(self.data, *d).is_empty()
@@ -726,7 +731,7 @@ impl Run<'_> {
                 // A put into a local tuple's member assigns that member, followed or not: the
                 // member's earlier store, where it was the only name, is lost by the put.
                 let local =
-                    !self.params.contains(t) && *t < self.data.def(self.d_nr).variables.count();
+                    !self.params.contains(t) && *t < self.data.body(self.d_nr).variables.count();
                 // A whole inner tuple put there (`t.0 = (x, 4)`) stays the local's: its members
                 // are joined as a nested literal's are, not handed on.
                 let nested = matches!(x.unspan(), Value::Tuple(_)) || self.tail_is_tuple(x);
@@ -814,7 +819,7 @@ impl Run<'_> {
                     && self.member_is_heap(*t, *i)
                     && self
                         .data
-                        .def(self.d_nr)
+                        .body(self.d_nr)
                         .variables
                         .tuphold_origin
                         .contains_key(t) =>
@@ -1080,7 +1085,7 @@ impl Run<'_> {
             return;
         }
         let data = self.data;
-        let function = &data.def(self.d_nr).variables;
+        let function = &data.body(self.d_nr).variables;
         let tp = function.tp(*x).clone();
         let Some(def) = tp.heap_def_nr() else {
             return;
@@ -1157,7 +1162,7 @@ impl Run<'_> {
                 _ => Held::Other,
             }
         }
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         let Some(lambda) = vars.fn_lambda_of(x) else {
             return;
         };
@@ -1260,7 +1265,7 @@ impl Run<'_> {
     /// literal bound and freed).  A literal, or a branch whose tails are literals, binds every
     /// member itself, so a member it displaces is still judged there.
     fn forget_members(&mut self, x: u16, val: &Value, st: State) -> State {
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         if !matches!(function.tp(x).base(), crate::data::Type::Tuple(_))
             || matches!(val.unspan(), Value::Tuple(_))
             || self.tail_is_tuple(val)
@@ -1304,7 +1309,7 @@ impl Run<'_> {
     /// that member of `t` names: a read through it after `t.0` was replaced is a use after the
     /// store's end.  `LOFT_RECORDS_NO_TUPLE_VIEW=1` leaves those members unfollowed.
     fn viewed_members(&self, x: u16, val: &Value, st: &State) -> Vec<(u16, Val)> {
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         let (Value::Var(t), crate::data::Type::Tuple(ms)) = (val.unspan(), function.tp(x).base())
         else {
             return Vec::new();
@@ -1405,7 +1410,7 @@ impl Run<'_> {
     ) -> Option<(State, Val)> {
         use crate::bind_lowering::FirstArm;
         let data = self.data;
-        let function = &data.def(self.d_nr).variables;
+        let function = &data.body(self.d_nr).variables;
         // A tuple literal into a tuple local: each member holds what its element names, and
         // the tuple's own release of a member (`OpFreeRef(t.i)`) ends it.
         // The literal may be the tail of a value block (a call's record unboxed into a stack
@@ -1750,7 +1755,7 @@ impl Run<'_> {
         else {
             return;
         };
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         if base == u16::MAX
             || !matches!(function.tp(base).base(), crate::data::Type::Tuple(_))
             || crate::use_analysis::join_witness_members(function, base)
@@ -1794,7 +1799,7 @@ impl Run<'_> {
         // fn-ref is one: a capturing closure's value names its record's store, so a write
         // through `pd: &fn() = &g` lands that record in `g` (B-Ref-Intro/1454).
         // `LOFT_RECORDS_NO_FN_LINK_INSTALL=1` leaves a fn link unfollowed.
-        let crate::data::Type::RefVar(inner) = data.def(self.d_nr).variables.tp(x).base() else {
+        let crate::data::Type::RefVar(inner) = data.body(self.d_nr).variables.tp(x).base() else {
             return None;
         };
         let fn_link = matches!(inner.base(), crate::data::Type::Function(..))
@@ -1814,9 +1819,9 @@ impl Run<'_> {
         let mut target: Option<u16> = None;
         let mut other = false;
         let mut via: Vec<u16> = Vec::new();
-        let vars = &data.def(self.d_nr).variables;
+        let vars = &data.body(self.d_nr).variables;
         walk_link_installs(
-            &data.def(self.d_nr).code,
+            &data.body(self.d_nr).code,
             x,
             data,
             vars,
@@ -1849,7 +1854,7 @@ impl Run<'_> {
         st: State,
     ) -> Option<(State, Val)> {
         let data = self.data;
-        let function = &data.def(self.d_nr).variables;
+        let function = &data.body(self.d_nr).variables;
         let crate::data::Type::RefVar(inner) = function.tp(x).base() else {
             return None;
         };
@@ -1960,7 +1965,7 @@ impl Run<'_> {
         st: State,
     ) -> Result<Option<(State, Val)>, Box<State>> {
         let data = self.data;
-        let function = &data.def(self.d_nr).variables;
+        let function = &data.body(self.d_nr).variables;
         let installs = matches!(val.unspan(), Value::Call(d, _)
             if matches!(data.def(*d).name(), "OpCreateStack" | "OpVarRef"));
         // `@FR-F-ParamRef` — an OWNED value written through a slot link (`OpSetSlotRef` with
@@ -2118,7 +2123,7 @@ impl Run<'_> {
     ) -> Option<(State, Val)> {
         use crate::bind_lowering::{DisplacedFree, ReArm};
         let data = self.data;
-        let function = &data.def(self.d_nr).variables;
+        let function = &data.body(self.d_nr).variables;
         let st = match self.reassign_special(node, x, val, st) {
             Ok(done) => return done,
             Err(st) => *st,
@@ -2198,7 +2203,7 @@ impl Run<'_> {
             // still names ([`reset_copies_fresh`]).
             ReArm::VarCopy { .. }
                 if reset_copies_fresh()
-                    && data.def(self.d_nr).variables.owner_witness(x).is_some() =>
+                    && data.body(self.d_nr).variables.owner_witness(x).is_some() =>
             {
                 self.copied_into(&mut s, node, false)
             }
@@ -2780,14 +2785,14 @@ impl Run<'_> {
     /// Is member `i` of tuple variable `t` a store reference?
     /// Is member `i` of tuple local `t` itself a tuple?
     pub(super) fn member_is_nested_tuple(&self, t: u16, i: u16) -> bool {
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         t < vars.count()
             && matches!(vars.tp(t).base(), crate::data::Type::Tuple(elems)
                 if elems.get(i as usize).is_some_and(|e| matches!(e.base(), crate::data::Type::Tuple(_))))
     }
 
     pub(super) fn member_is_fn(&self, t: u16, i: u16) -> bool {
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         t < vars.count()
             && matches!(vars.tp(t).base(), crate::data::Type::Tuple(elems)
                 if elems.get(i as usize).is_some_and(|e| matches!(e.base(), crate::data::Type::Function(..))))
@@ -2819,7 +2824,7 @@ impl Run<'_> {
         let is_fn = |t: &crate::data::Type| matches!(t.base(), crate::data::Type::Function(..));
         match x.unspan() {
             Value::Var(v) => {
-                let vars = &self.data.def(self.d_nr).variables;
+                let vars = &self.data.body(self.d_nr).variables;
                 *v < vars.count() && is_fn(vars.tp(*v))
             }
             Value::Block(b) => is_fn(&b.result),
@@ -2829,7 +2834,7 @@ impl Run<'_> {
     }
 
     pub(super) fn member_is_heap(&self, t: u16, i: u16) -> bool {
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         t < vars.count()
             && matches!(vars.tp(t).base(), crate::data::Type::Tuple(elems)
                 if elems.get(i as usize).is_some_and(|e| crate::data::is_dbref(e.base())))
@@ -3004,7 +3009,7 @@ impl Run<'_> {
         if crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_FRAME_CLOSURE").is_some()) {
             return;
         }
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         let is_fn = |v: u16| {
             v < function.count() && matches!(function.tp(v).base(), crate::data::Type::Function(..))
         };
@@ -3168,7 +3173,7 @@ impl Run<'_> {
     /// all it names: a local's closure record is the generator's, which is the defect a
     /// handed-over end then shows (loft#2909).
     fn fn_yield_stores(&self, st: &State, value: &mut Val, handed: &[u16]) {
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         let kept_by_other = |k: SKey| {
             st.vars.iter().any(|(x, p)| {
                 p.contains(&Pt::Store(k))
@@ -3244,13 +3249,13 @@ impl Run<'_> {
         // A generator handle the frame was handed is held by it (`(G-Hold)`) and released with
         // it, but the records do not follow a generator handed on into another generator
         // (§ Call, generator frame): here it is the caller's, and its release is that cascade's.
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         let release: Vec<(u16, Option<u16>)> =
             crate::gen_facts::stopped_frame_release(self.data, self.d_nr)
                 .into_iter()
                 .filter(|(v, _)| !function.is_argument(*v))
                 .collect();
-        let closures = crate::gen_facts::stopped_fn_locals(self.data, self.data.def(self.d_nr));
+        let closures = crate::gen_facts::stopped_fn_locals(self.data, self.data.body(self.d_nr));
         let holds_a_closure = (0..function.count()).any(|v| {
             !function.is_argument(v)
                 && matches!(function.tp(v).base(), crate::data::Type::Function(..))
@@ -3266,7 +3271,7 @@ impl Run<'_> {
             // `(H-Drop)`: the drop routine the local's scope end runs, ahead of its free
             // (`gen_facts::stopped_cascade`) — a closure record's releases what it adopted.
             if let Some(d) =
-                crate::gen_facts::stopped_cascade(self.data, self.data.def(self.d_nr), v)
+                crate::gen_facts::stopped_cascade(self.data, self.data.body(self.d_nr), v)
             {
                 let keep = stop.clone();
                 stop = self

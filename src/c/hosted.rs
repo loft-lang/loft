@@ -548,10 +548,11 @@ fn program_laid_out_sources(data: &Data) -> std::collections::HashMap<u16, Strin
     }
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if out.contains_key(&def.source) {
             continue;
         }
-        let vars = &def.variables;
+        let vars = &def_body.variables;
         let named = relaid.iter().copied().find(|&s| {
             def.returned().contains_def(s)
                 || def.attributes().iter().any(|a| a.typedef.contains_def(s))

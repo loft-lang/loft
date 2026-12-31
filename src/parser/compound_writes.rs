@@ -11,6 +11,7 @@
 //! what those answer.
 //! Part of assignment (`@F15`).
 
+use super::left_values::Exits;
 use super::{Level, Parser, Value, diagnostic_format};
 use crate::data::{Data, Type, v_set};
 use crate::database::Stores;
@@ -43,6 +44,18 @@ pub(crate) struct OpenAssign {
     to: Option<(Value, Path)>,
     side: Side,
     written: bool,
+    /// The loop the assignment stands in, and where its right side can leave it
+    /// (`left_values`).
+    in_loop: u16,
+    pub(super) exits: Exits,
+}
+
+impl OpenAssign {
+    /// `@FR-E-Asgn` — does an exit in the right side leave this assignment?  It ends the `ended`
+    /// loops, or the whole function (`None`).
+    pub(super) fn is_left(&self, context: u32, ended: Option<&[u16]>) -> bool {
+        self.context == context && ended.is_none_or(|l| l.contains(&self.in_loop))
+    }
 }
 
 /// The arguments of a compound assignment's right side that name its place or what holds it,
@@ -147,6 +160,7 @@ fn changes(data: &Data, stores: &Stores, from: u32, callee: u32, param: u16, res
         return false;
     }
     let def = data.def(callee);
+    let def_body = data.body(callee);
     if data.bodied_elsewhere.contains(&callee)
         || def.position().file != data.def(from).position().file
     {
@@ -158,7 +172,7 @@ fn changes(data: &Data, stores: &Stores, from: u32, callee: u32, param: u16, res
         .is_some_and(|a| matches!(a.typedef.base(), Type::RefVar(_)));
     // The places the body writes of the parameter, or hands to a call that changes them.
     let mut written: Vec<Vec<i32>> = Vec::new();
-    def.code().any_node(&mut |n| {
+    def_body.code().any_node(&mut |n| {
         match n.unspan() {
             Value::Set(x, _) if *x == param && link => written.push(Vec::new()),
             Value::Call(op, args) => {
@@ -226,6 +240,8 @@ impl Parser {
                 Side::Compound
             },
             written: false,
+            in_loop: self.vars.current_loop,
+            exits: Exits::default(),
         });
     }
 
@@ -261,6 +277,9 @@ impl Parser {
         let Some(open) = self.open_assigns.pop() else {
             return;
         };
+        if self.first_pass {
+            self.keep_exits((open.context, at.line, at.pos), open.exits);
+        }
         let Some((_, (root, steps))) = open.to else {
             return;
         };
@@ -338,7 +357,7 @@ impl Parser {
             let by = self.data.def(*callee).original_name();
             let name = self
                 .data
-                .def(c.def_nr)
+                .body(c.def_nr)
                 .variables()
                 .written_name(c.root)
                 .to_string();

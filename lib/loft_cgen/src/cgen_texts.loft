@@ -57,7 +57,7 @@ fn last_statement(bl: ir::Block) -> ir::Node? {
 // `view_bind`: is `v` a text the view form of a borrowed bind writes with no temporary —
 // another borrowed local or a text parameter, a literal, a text field read, a block ending in
 // one?
-fn view_bind(b: ir::Bundle, def: ir::Definition, borrowed: vector<boolean>, v: ir::Node) -> boolean {
+fn view_bind(b: ir::Bundle, def: ir::Body, borrowed: vector<boolean>, v: ir::Node) -> boolean {
   match loop_shape::unspan(v) {
     NdBlock { block } => {
       last = last_statement(block[0]) ?? return false;
@@ -100,7 +100,7 @@ fn view_bind(b: ir::Bundle, def: ir::Definition, borrowed: vector<boolean>, v: i
 
 // `work_view_bind`: a bind of a work-text borrower that is a format block ending in its work
 // text, a frame-local text the view reads in place.
-fn work_view_bind(def: ir::Definition, borrowed: vector<boolean>, v: ir::Node) -> boolean {
+fn work_view_bind(def: ir::Body, borrowed: vector<boolean>, v: ir::Node) -> boolean {
   bl = match loop_shape::unspan(v) {
     NdBlock { block } => block[0],
     _ => return false,
@@ -119,7 +119,7 @@ fn work_view_bind(def: ir::Definition, borrowed: vector<boolean>, v: ir::Node) -
 // writes without a temporary.
 #long "inherited"
 pub fn borrowed_texts(b: ir::Bundle, d: integer) -> Texts {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   vars = def.variables.variables;
   count = len(vars);
   out = Texts { borrowed: [for _ in 0..count { false }], tested: [], slices: [for _ in 0..count { false }], lazy: [], tables: [] };
@@ -232,7 +232,7 @@ pub fn borrowed_texts(b: ir::Bundle, d: integer) -> Texts {
 
 // `literal_views`: the borrowed text locals every bind of which is a literal.
 pub fn literal_views(b: ir::Bundle, d: integer, borrowed: vector<boolean>) -> vector<boolean> {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   count = len(def.variables.variables);
   lit: vector<boolean> = [for _ in 0..count { false }];
   other: vector<boolean> = [for _ in 0..count { false }];

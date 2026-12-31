@@ -71,7 +71,8 @@ pub fn one_op_wrapper_call(data: &Data, d_nr: u32) -> Option<(u32, &[Value])> {
         return None;
     }
     let def = data.def(d_nr);
-    if !def.rust().is_empty() || matches!(def.code(), Value::Null) {
+    let def_body = data.body(d_nr);
+    if !def.rust().is_empty() || matches!(def_body.code(), Value::Null) {
         return None;
     }
     if def.hidden_return_buffer_attr().is_some() {
@@ -106,7 +107,7 @@ pub fn one_op_wrapper_call(data: &Data, d_nr: u32) -> Option<(u32, &[Value])> {
     // The body: a block of exactly one statement (line markers aside), which is the op
     // call, possibly under a `Return`.
     let mut stmt: Option<&Value> = None;
-    match def.code().unspan() {
+    match def_body.code().unspan() {
         Value::Block(b) => {
             for op in &b.operators {
                 if matches!(op.unspan(), Value::Line(_)) {
@@ -128,7 +129,8 @@ pub fn one_op_wrapper_call(data: &Data, d_nr: u32) -> Option<(u32, &[Value])> {
         return None;
     };
     let callee = data.def(*op);
-    if !matches!(callee.code(), Value::Null) || callee.rust().is_empty() {
+    let callee_body = data.body(*op);
+    if !matches!(callee_body.code(), Value::Null) || callee.rust().is_empty() {
         return None;
     }
     let operand = |a: &Value| match a.unspan() {
@@ -228,7 +230,7 @@ pub(crate) fn names_var(n: &Value, v: u16) -> bool {
 /// The type `buf`'s mint names in `def_nr` — the first `OpDatabase(buf, tp)` found.
 pub fn mint_type_of(data: &Data, def_nr: u32, buf: u16) -> Option<u16> {
     let mut tp = None;
-    data.def(def_nr).code().any_node(&mut |n| {
+    data.body(def_nr).code().any_node(&mut |n| {
         if let Some([b, Value::Int(t)]) = call_named(n, data, "OpDatabase")
             && matches!(b.unspan(), Value::Var(x) if *x == buf)
         {
@@ -276,6 +278,25 @@ pub fn ret_buffer_attr(def: &crate::data::Definition) -> Option<usize> {
                 Type::Reference(_, _) | Type::Enum(_, true, _)
             )
     })
+}
+
+/// `@FR-E-Asgn` — can the value `v` leave the statement it stands in, by a `return` or by a
+/// `break` or `continue` of a loop around it?  A jump that ends a loop inside `v` does not.
+pub(crate) fn can_leave(v: &Value) -> bool {
+    fn within(v: &Value, loops: u16) -> bool {
+        match v.unspan() {
+            Value::Return(_) => true,
+            Value::Break(level) | Value::Continue(level) => *level >= loops,
+            _ => {
+                let inner = loops + u16::from(matches!(v.unspan(), Value::Loop(_)));
+                let mut found = false;
+                v.unspan()
+                    .for_each_child(&mut |c| found |= within(c, inner));
+                found
+            }
+        }
+    }
+    within(v, 0)
 }
 
 /// The first mention of text variable `p` under `node` that is NOT a text-value read, as

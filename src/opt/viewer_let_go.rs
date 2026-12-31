@@ -24,6 +24,23 @@ use crate::bind_lowering::{DisplacedFree, ReArm};
 use crate::data::{Data, DefType, Value};
 use crate::variables::Function;
 
+/// `OpDistinctStore(a, b)` of two locals: does `a` hold another store than `b`?
+pub(super) fn stores_compared(cond: &Value, data: &Data) -> Option<(u16, u16)> {
+    let Value::Call(d, args) = cond.unspan() else {
+        return None;
+    };
+    if data.def(*d).name() != "OpDistinctStore" {
+        return None;
+    }
+    match args.as_slice() {
+        [a, b] => match (a.unspan(), b.unspan()) {
+            (Value::Var(a), Value::Var(b)) => Some((*a, *b)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// `if OpDistinctStore(v, l) null else v = null` — the let-go of one lift `l` by `v`.
 fn let_go_of(op: &Value, data: &Data) -> Option<u16> {
     let Value::If(cond, then, other) = op.unspan() else {
@@ -32,17 +49,9 @@ fn let_go_of(op: &Value, data: &Data) -> Option<u16> {
     if !matches!(then.unspan(), Value::Null) {
         return None;
     }
-    let Value::Call(d, args) = cond.unspan() else {
-        return None;
-    };
-    if data.def(*d).name() != "OpDistinctStore" || args.len() != 2 {
-        return None;
-    }
-    let (Value::Var(v), Value::Var(_)) = (args[0].unspan(), args[1].unspan()) else {
-        return None;
-    };
+    let (v, _) = stores_compared(cond, data)?;
     match other.unspan() {
-        Value::Set(x, null) if x == v && matches!(null.unspan(), Value::Null) => Some(*v),
+        Value::Set(x, null) if *x == v && matches!(null.unspan(), Value::Null) => Some(v),
         _ => None,
     }
 }
@@ -126,8 +135,9 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let mut total = 0usize;
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
             || def.is_operator()
             || !def.rust().is_empty()
             || !def.native().is_empty()
@@ -137,16 +147,17 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         // `re_bind` walks the body it is asked about, so the original stays in place while a
         // copy is patched; only a body that holds a let-go is copied.
         let mut found = false;
-        def.code()
+        def_body
+            .code()
             .walk(&mut |n| found |= let_go_of(n, data).is_some());
         if !found {
             continue;
         }
-        let mut code = def.code().clone();
+        let mut code = def_body.code().clone();
         let mut removed = 0usize;
-        patch_lists(&mut code, data, d, def.variables(), &mut removed);
+        patch_lists(&mut code, data, d, def_body.variables(), &mut removed);
         if removed > 0 {
-            data.definitions[d as usize].code = code;
+            data.bodies[d as usize].code = code;
         }
         total += removed;
     }

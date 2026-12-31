@@ -5,6 +5,7 @@
 // `@C192` list-unlink refusal — `loop_last_expr`, `iter_op` `#remove`, and the list unlink).
 // Part of the parser (`@I58`).
 use el_ex_base::*;
+use el_constant_place;
 use ir;
 use own;
 use binds;
@@ -599,6 +600,11 @@ pub fn eval_remove(e: el::El, vars: el_vars::Vars, var: text, lv: integer, at: i
   // `ps.remove(i)` is — asked of the variable the walked value reads out of (the root the loop's
   // own read-only marking asks, `const_view_root`), else of the collection variable the loop
   // holds.  Foreign data has no `const` to remove.
+  walked = el_constant_place::view_of(vars, lv);
+  if walked != "" {
+    el_constant_place::refuse_past(e, walked, at);
+    return ex(ir::NdNull, ir::TyVoid);
+  }
   if !e.first_pass {
     croot = el_ex_base::const_view_root(e, vars.active_values[k] ?? ir::NdNull, true);
     if croot < 0 || croot >= len(vars.vars) || !(vars.vars[croot].value_const || vars.foreign_bound.contains(croot)) {

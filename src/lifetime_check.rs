@@ -65,8 +65,9 @@ fn parse_record(finding: &str) -> (&str, &str, u32) {
 fn record_row(data: &Data, d: u32, finding: &str) -> Row {
     let (kind, reason, line) = parse_record(finding);
     let def = data.def(d);
+    let def_body = data.body(d);
     Row {
-        file: def.variables.file.clone(),
+        file: def_body.variables.file.clone(),
         function: def.name().to_string(),
         line,
         kind: kind.to_string(),
@@ -82,35 +83,38 @@ fn collect_rows(data: &Data) -> Vec<Row> {
         .collect();
     for (d, f) in crate::scope_check::findings(data) {
         let def = data.def(d);
+        let def_body = data.body(d);
         rows.push(Row {
-            file: def.variables.file.clone(),
+            file: def_body.variables.file.clone(),
             function: def.name().to_string(),
             line: f.line,
             kind: "out-of-scope".to_string(),
             rule: rule_of("out-of-scope"),
-            reason: f.reason(&def.variables),
+            reason: f.reason(&def_body.variables),
         });
     }
     for (d, u) in crate::scope_check::unwritten_findings(data) {
         let def = data.def(d);
+        let def_body = data.body(d);
         rows.push(Row {
-            file: def.variables.file.clone(),
+            file: def_body.variables.file.clone(),
             function: def.name().to_string(),
             line: u.line,
             kind: "unwritten-free".to_string(),
             rule: rule_of("unwritten-free"),
-            reason: u.reason(&def.variables),
+            reason: u.reason(&def_body.variables),
         });
     }
     for (d, u) in crate::scope_check::unwritten_read_findings(data) {
         let def = data.def(d);
+        let def_body = data.body(d);
         rows.push(Row {
-            file: def.variables.file.clone(),
+            file: def_body.variables.file.clone(),
             function: def.name().to_string(),
             line: u.line,
             kind: "unwritten-read".to_string(),
             rule: rule_of("unwritten-read"),
-            reason: u.reason(&def.variables),
+            reason: u.reason(&def_body.variables),
         });
     }
     rows.sort();

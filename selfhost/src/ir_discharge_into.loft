@@ -228,19 +228,20 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
   };
   total = 0;
   for d in b.data.definitions {
-    if !ir_pass_tree::has_body(d) || !ir_pass_tree::has_block(d.code[0]!, "ncc") {
+    d_body = &b.data.bodies[d#index]!;
+    if !ir_pass_tree::has_body(d, d_body) || !ir_pass_tree::has_block(d_body.code[0]!, "ncc") {
       continue;
     }
     d_nr = d#index;
     c = Count { n: 0 };
-    snapshot = d.code[0]!;
+    snapshot = d_body.code[0]!;
     code = snapshot;
     rewrite_in(ops, snapshot, code, c);
     if c.n > 0 {
       if (env_variable("LOFT_TRACE_DISCHARGE_INTO") ?? "0") != "0" {
         eprintln("discharge-into: {d.name} — {c.n} read(s) straight into their local");
       }
-      b.data.definitions[d_nr].code = [code];
+      b.data.bodies[d_nr].code = [code];
       ir_pass_tree::relayout(b, d_nr);
       total += c.n;
     }

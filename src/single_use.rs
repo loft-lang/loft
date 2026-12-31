@@ -135,10 +135,11 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let mut total = 0;
     for d in 0..data.definitions() {
         let def = data.def(d);
-        if def.def_type != DefType::Function || matches!(def.code(), Value::Null) {
+        let def_body = data.body(d);
+        if def.def_type != DefType::Function || matches!(def_body.code(), Value::Null) {
             continue;
         }
-        let vars = def.variables.clone();
+        let vars = def_body.variables.clone();
         if !(0..vars.count()).any(|v| vars.label(v).starts_with("_comp_")) {
             continue;
         }
@@ -146,15 +147,15 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         // Counted on the body as it stands before any move: a move leaves the counts of the
         // other temporaries as they were (it substitutes one read of the moved one).
         let mut counts = crate::fxhash::FxHashMap::default();
-        uses(def.code(), &mut counts);
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        uses(def_body.code(), &mut counts);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         let n = rewrite_in(data, &vars, &counts, &mut code);
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
         if n > 0 {
             if trace() {
                 eprintln!("single-use: {name} — {n} temporary(ies) moved into their read");
             }
-            data.definitions[d as usize].variables.reset_intervals();
+            data.bodies[d as usize].variables.reset_intervals();
             crate::scopes::compute_function_intervals(data, d);
             crate::scopes::assign_function_slots(data, d);
             total += n;

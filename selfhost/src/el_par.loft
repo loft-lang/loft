@@ -155,7 +155,7 @@ fn refuse_body_writing_worker_input(e: el::El, vars: el_vars::Vars, at: integer,
     }
   }
   written: vector<boolean> = [for _ in 0..n + 1 { false }];
-  opt_length::written_vars(e.b, el::def(e, e.context), body, written, opt_length::new_cache(e.b));
+  opt_length::written_vars(e.b, el::body(e, e.context), body, written, opt_length::new_cache(e.b));
   closure = runs_a_closure(vars, body);
   hit = -1;
   for nm in names {
@@ -421,7 +421,7 @@ pub fn par_for(e: el::El, vars: el_vars::Vars, w: Walk, par: integer, body: inte
   if !e.first_pass && !defer && !destr && d >= 0 && !worker_invalid {
     d = maybe_wrap_par_elem_worker(e, par, w_label, elem, d, ret);
   }
-  if !e.first_pass && d >= 0 && (el_types::base(ret) is TyFunction) && worker_returns_capturing_closure(el::def(e, d).code[0] ?? ir::NdNull) {
+  if !e.first_pass && d >= 0 && (el_types::base(ret) is TyFunction) && worker_returns_capturing_closure(el::body(e, d).code[0] ?? ir::NdNull) {
     el::diag_error(e, match e.p.nodes[par] { SPar { at: pa2 } => pa2, _ => w_at }, "a parallel worker cannot return a capturing closure — its captured state lives in the worker thread's store and cannot cross back.  Return a non-capturing function reference, or compute the result directly in the worker.");
     worker_invalid = true;
   }
@@ -1431,8 +1431,8 @@ fn synth_nullable_par_wrapper(e: el::El, par: integer, label: text, elem: ir::Ty
   copy_worker_tail_params(e, worker_d_nr, w_d_nr, wvars, call_args);
   call = ir::NdCall { def_nr: worker_d_nr, args: call_args };
   ops: vector<ir::Node> = if el_types::base(ret) is TyVoid { [call, ir::NdReturn { inner: ir::NdNull }] } else { [ir::NdReturn { inner: call }] };
-  e.b.data.definitions[w_d_nr].code = [el_ir::v_block(ops, ret, "nullable_par_wrapper")];
-  e.b.data.definitions[w_d_nr].variables = el_vars::stored(wvars);
+  e.b.data.bodies[w_d_nr].code = [el_ir::v_block(ops, ret, "nullable_par_wrapper")];
+  e.b.data.bodies[w_d_nr].variables = el_vars::stored(wvars);
   w_d_nr
 }
 
@@ -1451,8 +1451,8 @@ fn synth_linked_array_par_wrapper(e: el::El, par: integer, label: text, elem: ir
   copy_worker_tail_params(e, worker_d_nr, w_d_nr, wvars, call_args);
   call = ir::NdCall { def_nr: worker_d_nr, args: call_args };
   ops: vector<ir::Node> = if el_types::base(ret) is TyVoid { [call, ir::NdReturn { inner: ir::NdNull }] } else { [ir::NdReturn { inner: call }] };
-  e.b.data.definitions[w_d_nr].code = [el_ir::v_block(ops, ret, "linked_par_wrapper")];
-  e.b.data.definitions[w_d_nr].variables = el_vars::stored(wvars);
+  e.b.data.bodies[w_d_nr].code = [el_ir::v_block(ops, ret, "linked_par_wrapper")];
+  e.b.data.bodies[w_d_nr].variables = el_vars::stored(wvars);
   w_d_nr
 }
 
@@ -1482,8 +1482,8 @@ fn synth_narrow_int_par_wrapper_at(e: el::El, par: integer, label: text, elem: i
   copy_worker_tail_params(e, worker_d_nr, w_d_nr, wvars, call_args);
   call = ir::NdCall { def_nr: worker_d_nr, args: call_args };
   ops: vector<ir::Node> = if el_types::base(ret) is TyVoid { [call, ir::NdReturn { inner: ir::NdNull }] } else { [ir::NdReturn { inner: call }] };
-  e.b.data.definitions[w_d_nr].code = [el_ir::v_block(ops, ret, "narrow_par_wrapper")];
-  e.b.data.definitions[w_d_nr].variables = el_vars::stored(wvars);
+  e.b.data.bodies[w_d_nr].code = [el_ir::v_block(ops, ret, "narrow_par_wrapper")];
+  e.b.data.bodies[w_d_nr].variables = el_vars::stored(wvars);
   w_d_nr
 }
 
@@ -1543,8 +1543,8 @@ fn synth_tuple_ret_par_wrapper(e: el::El, par: integer, worker_d_nr: integer, td
   e.context = w_d_nr;
   boxed = el_expressions::boxed_tail_into(e, wvars, call, w_ref, td) ?? call;
   e.context = saved_ctx;
-  e.b.data.definitions[w_d_nr].code = [el_ir::v_block([boxed], boxed_ret, "tuple_par_wrapper")];
-  e.b.data.definitions[w_d_nr].variables = el_vars::stored(wvars);
+  e.b.data.bodies[w_d_nr].code = [el_ir::v_block([boxed], boxed_ret, "tuple_par_wrapper")];
+  e.b.data.bodies[w_d_nr].variables = el_vars::stored(wvars);
   w_d_nr
 }
 
@@ -1651,8 +1651,8 @@ fn synth_destructure_par_wrapper(e: el::El, vars: el_vars::Vars, par: integer, w
   }
   body_call = ir::NdCall { def_nr: work_d_nr, args: w_call_args };
   ops: vector<ir::Node> = if el_types::base(ret) is TyVoid { [body_call, ir::NdReturn { inner: ir::NdNull }] } else { [ir::NdReturn { inner: body_call }] };
-  e.b.data.definitions[w_d_nr].code = [el_ir::v_block(ops, ret, "destructure_wrapper")];
-  e.b.data.definitions[w_d_nr].variables = el_vars::stored(wvars);
+  e.b.data.bodies[w_d_nr].code = [el_ir::v_block(ops, ret, "destructure_wrapper")];
+  e.b.data.bodies[w_d_nr].variables = el_vars::stored(wvars);
   w_d_nr
 }
 
@@ -1744,7 +1744,7 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
   if marker < 0 || len(e.par_deferred) == 0 {
     return;
   }
-  code0 = el::def(e, d_nr).code[0] ?? ir::NdNull;
+  code0 = el::body(e, d_nr).code[0] ?? ir::NdNull;
   sites: vector<DeferredSite> = [];
   collect_deferred_par_sites(code0, marker, sites);
   if len(sites) == 0 {
@@ -1811,7 +1811,7 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
     rets += [ret_tp];
     elems += [elem_tp];
   }
-  vars = el_vars::load(el::def(e, d_nr).variables);
+  vars = el_vars::load(el::body(e, d_nr).variables);
   before_work = [for bw in vars.work_texts { bw }];
   ids: vector<integer> = [];
   built: vector<ir::Node> = [];
@@ -1894,7 +1894,7 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
     built += [el_ex_base::text_dest(e, vars, el_ir::v_block(ops, ir::TyVoid, "Parallel for block (queue{ln.label})"))];
   }
   new_work = [for nw in vars.work_texts if !before_work.contains(nw) { nw }];
-  e.b.data.definitions[d_nr].variables = el_vars::stored(vars);
+  e.b.data.bodies[d_nr].variables = el_vars::stored(vars);
   code1 = replace_deferred_par_sites(code0, marker, ids, built);
   match code1 {
     NdBlock { block: cb } => {
@@ -1908,5 +1908,5 @@ pub fn expand_deferred_par(e: el::El, d_nr: integer, hs: vector<integer>, bounds
     },
     _ => {}
   }
-  e.b.data.definitions[d_nr].code = [code1];
+  e.b.data.bodies[d_nr].code = [code1];
 }

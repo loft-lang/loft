@@ -6,7 +6,9 @@
 //! whole-vector field replacement, written into its destination instead of copied twice.
 
 use super::move_elide::{MoveOps, collect_move_disturbed, source_escapes};
-use crate::data::{Block, Value};
+use super::move_reach::{Store, count_names, not_always_stored, not_built_in_place, reach};
+use super::move_seen::{Names, names_here};
+use crate::data::{Block, Data, Value};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
 
@@ -49,6 +51,7 @@ pub(super) struct ConstructOps {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn construct_move_rewrite(
     code: &mut Value,
+    names: &mut Names,
     con_sources: &HashSet<u16>,
     co: &ConstructOps,
     mo: &MoveOps,
@@ -81,6 +84,12 @@ pub(super) fn construct_move_rewrite(
     // appends onto the vector the loop was ITERATING and grew it without bound.
     let mut disturbed: HashSet<u16> = HashSet::default();
     collect_move_disturbed(code, mo, co.op_append, 1, &dest, &mut disturbed);
+    disturbed.extend(not_built_in_place(
+        code,
+        con_sources,
+        append_store(co),
+        &names.places(&dest),
+    ));
 
     // Ready = found a unique append destination + a backing wrapper, AND provably reorder-free.
     let ready: HashSet<u16> = con_sources
@@ -155,6 +164,15 @@ pub(super) fn construct_move_rewrite(
     // The moved-out owned store is the backing wrapper (`src` is a borrow of it) — suppress ITS
     // free. Only ready sources' backings are added, so a skipped source keeps its free.
     skip.extend(vdbs);
+}
+
+/// The append that stores a source vector.
+fn append_store(co: &ConstructOps) -> Store {
+    Store {
+        mint: co.op_database,
+        op: co.op_append,
+        src_arg: 1,
+    }
 }
 
 /// The base var of a `OpGetField(Var(x), …)` destination expression (`x`), else `None`.
@@ -373,6 +391,72 @@ pub(super) fn construct_fresh_rewrite(
     escaping: &HashSet<u16>,
     skip: &mut HashSet<u16>,
 ) {
+    let mut escaping = escaping.clone();
+    escaping.extend(jumped_over(code, con_sources, co));
+    fresh_rewrite_within(
+        code,
+        con_sources,
+        co,
+        function,
+        written,
+        bad_containers,
+        &escaping,
+        skip,
+    );
+}
+
+/// `@FR-R-MoveLast` — the sources a `break` or `continue` keeps from the literal that takes them,
+/// where that literal's container is named outside the block it is built in: the container still
+/// holds what an earlier pass put there.  One named inside only is dead at the jump, and at a
+/// `return` every container this rewrite takes is, for it is minted in this function and no
+/// statement ahead of the mint names it.
+fn jumped_over(code: &Value, con_sources: &HashSet<u16>, co: &ConstructOps) -> HashSet<u16> {
+    fn holders(
+        node: &Value,
+        jumped: &HashSet<u16>,
+        co: &ConstructOps,
+        all: &HashMap<u16, usize>,
+        out: &mut HashSet<u16>,
+    ) {
+        if let Value::Block(b) = node.unspan() {
+            for op in &b.operators {
+                for &src in jumped {
+                    let Some(a) = append_copy_of(op, src, co).and_then(|d| get_field_base(&d, co))
+                    else {
+                        continue;
+                    };
+                    let mut here = HashMap::default();
+                    b.operators.iter().for_each(|o| count_names(o, &mut here));
+                    if here.get(&a) != all.get(&a) {
+                        out.insert(src);
+                    }
+                }
+            }
+        }
+        node.for_each_child(&mut |c| holders(c, jumped, co, all, out));
+    }
+    let jumped = reach(std::slice::from_ref(code), con_sources, append_store(co)).jumped;
+    let mut out = HashSet::default();
+    if !jumped.is_empty() {
+        let mut all = HashMap::default();
+        count_names(code, &mut all);
+        holders(code, &jumped, co, &all, &mut out);
+    }
+    out
+}
+
+/// [`construct_fresh_rewrite`] for the block at `code` and every block in it.
+#[allow(clippy::too_many_arguments)]
+fn fresh_rewrite_within(
+    code: &mut Value,
+    con_sources: &HashSet<u16>,
+    co: &ConstructOps,
+    function: &Function,
+    written: &HashSet<u16>,
+    bad_containers: &HashSet<u16>,
+    escaping: &HashSet<u16>,
+    skip: &mut HashSet<u16>,
+) {
     // Apply the per-block reorder to the top block AND every nested block (if/loop bodies etc.).
     if let Value::Block(b) = code {
         fresh_rewrite_block(
@@ -387,7 +471,7 @@ pub(super) fn construct_fresh_rewrite(
         );
     }
     code.for_each_child_mut(&mut |c| {
-        construct_fresh_rewrite(
+        fresh_rewrite_within(
             c,
             con_sources,
             co,
@@ -536,13 +620,26 @@ fn try_fresh_one(
         return false;
     }
 
+    // The run stands behind every statement ahead of the build that can leave the block: a pass
+    // that ends there has built nothing (`@FR-E-Asgn`).
+    let build = b
+        .operators
+        .iter()
+        .position(|op| fresh_drop(op, src, vdb, co) || refs_var(op, src))
+        .unwrap_or(0);
+    let run_at = b.operators[..build]
+        .iter()
+        .rposition(crate::ir_shape::can_leave)
+        .map_or(0, |i| i + 1);
+
     // Rebuild: [a-construction run] ++ [base's build, wrapper dropped + retargeted] ++ [rest].
     let ops = std::mem::take(&mut b.operators);
     let mut new_ops = Vec::with_capacity(ops.len());
-    for op in &ops[ps..ci] {
-        new_ops.push(op.clone());
-    }
+    let run: Vec<Value> = ops[ps..ci].to_vec();
     for (i, op) in ops.into_iter().enumerate() {
+        if i == run_at {
+            new_ops.extend(run.iter().cloned());
+        }
         if (ps..=ci).contains(&i) {
             continue; // run hoisted above; the copy at `ci` is dropped.
         }
@@ -661,19 +758,34 @@ pub(super) fn construct_replace_rewrite(
     code: &mut Value,
     co: &ConstructOps,
     vars: &Function,
+    data: &Data,
+    skip: &mut HashSet<u16>,
+) {
+    if !code.any_node(&mut |n| matches!(n, Value::Call(op, _) if *op == co.op_clear)) {
+        return;
+    }
+    let mut names = Names::new(code, vars, data, co.op_append);
+    replace_rewrite_within(code, co, &mut names, skip);
+}
+
+/// [`construct_replace_rewrite`] for the block at `code` and every block in it.
+fn replace_rewrite_within(
+    code: &mut Value,
+    co: &ConstructOps,
+    names: &mut Names,
     skip: &mut HashSet<u16>,
 ) {
     if let Value::Block(b) = code {
-        replace_rewrite_block(b, co, vars, skip);
+        replace_rewrite_block(b, co, names, skip);
     }
-    code.for_each_child_mut(&mut |c| construct_replace_rewrite(c, co, vars, skip));
+    code.for_each_child_mut(&mut |c| replace_rewrite_within(c, co, names, skip));
 }
 
 /// Run the whole-vector-replacement rewrite over a SINGLE block's operators.
 fn replace_rewrite_block(
     b: &mut Block,
     co: &ConstructOps,
-    vars: &Function,
+    names: &mut Names,
     skip: &mut HashSet<u16>,
 ) {
     let mut failed: HashSet<usize> = HashSet::default();
@@ -702,7 +814,7 @@ fn replace_rewrite_block(
         let Some((c2, field, rhs, base)) = hit else {
             break;
         };
-        if !try_replace_one(b, c2, &field, rhs, base, co, vars, skip) {
+        if !try_replace_one(b, c2, &field, rhs, base, co, names, skip) {
             failed.insert(c2);
         }
     }
@@ -718,7 +830,7 @@ fn try_replace_one(
     rhs: u16,
     base: u16,
     co: &ConstructOps,
-    vars: &Function,
+    names: &mut Names,
     skip: &mut HashSet<u16>,
 ) -> bool {
     let Some(a) = get_field_base(field, co) else {
@@ -757,6 +869,10 @@ fn try_replace_one(
         return false; // paranoia: the destination container must be independent of the source
     }
     if references_var_after(b, base, c2) {
+        return false;
+    }
+    let only = HashSet::from_iter([base]);
+    if !not_always_stored(&b.operators, &only, append_store(co)).is_empty() {
         return false;
     }
     // Nor is `base` read ahead of the copy: a read keeps naming a local nothing builds any more.
@@ -803,8 +919,16 @@ fn try_replace_one(
     // backends — and on `--native` a FRESH `a` was used before its `let`.  An
     // `OpDatabase` of `a` after `bs` is refused above; a binding by assignment allocates nothing,
     // which is how it passed as "pre-existing".
-    let viewers: Vec<u16> = vars.store_viewers(a).into_iter().collect();
-    if (bs..c2).any(|i| !chain.contains(&i) && touches_store(&b.operators[i], a, &viewers)) {
+    //
+    // A closure that holds `a`, or whoever runs while a `yield` waits, reads it as well
+    // (`move_seen`).
+    let others = names.others(a, base);
+    if (bs..c2).any(|i| {
+        !chain.contains(&i) && {
+            let op = &b.operators[i];
+            touches_store(op, a, &[]) || op.any_node(&mut |n| names_here(n, &others))
+        }
+    }) {
         return false;
     }
 

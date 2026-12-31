@@ -106,6 +106,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     fn_defs: [],
     owned_refs: [],
     construction_backing: [],
+    arm_backings: [],
     view_backing: [],
     paired_witness: [],
     literal_buffer: [],
@@ -1484,7 +1485,7 @@ fn literal_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, w: LiteralWalk) {
         w.counts[v] = w.counts[v]! + 1;
         literal_buffers_of(b, v, inner, f, w.database, w.buffers);
       }
-      if !literal_owning_bind(b, inner, v, f) {
+      if !literal_owning_bind(b, inner, v, f) || scope_witness::has_an_arm_that_names_its_argument(b, inner) {
         w.owning[v] = false;
       }
     },
@@ -1574,7 +1575,8 @@ fn literal_owning_bind(b: ir::Bundle, rhs: ir::Node, v: integer, f: ir::Function
     NdVar { n: x } => x == v || (x < scope_fn::count(f) && !scope_fn::is_compiler_generated(f, x) && scope_fn::is_record(scope_fn::tp(f, x))),
     NdCall { def_nr } => {
       d = b.data.definitions[def_nr];
-      d != null && (d!.name == "OpNullRefSentinel" || (d!.name.starts_with("n_") && len(d!.code) > 0 && !(d!.code[0]! is NdNull)))
+      d_body = b.data.bodies[def_nr];
+      d != null && (d!.name == "OpNullRefSentinel" || (d!.name.starts_with("n_") && len(d_body!.code) > 0 && !(d_body!.code[0]! is NdNull)))
     },
     // loft#3293 — a choice owns where every arm of it does: each arm's store is the local's, and an
     // arm's literal is moved out of its buffer as one bound directly is.

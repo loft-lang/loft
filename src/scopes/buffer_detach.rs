@@ -26,10 +26,10 @@ pub(super) fn detach_owned_buffers(data: &mut Data, fresh: &[u32]) {
         if !matches!(data.def(d_nr).def_type, DefType::Function) {
             continue;
         }
-        let vars = &data.def(d_nr).variables;
+        let vars = &data.body(d_nr).variables;
         // The locals the scope pass releases on their own: only such a binder takes the store.
         let mut freed: HashSet<u16> = HashSet::default();
-        data.def(d_nr).code.any_node(&mut |n| {
+        data.body(d_nr).code.any_node(&mut |n| {
             if let Value::Call(d, args) = n
                 && matches!(data.def(*d).name(), "OpFreeRef" | "OpFreeRefIfDistinct")
                 && let Some(Value::Var(w)) = args.first().map(Value::unspan)
@@ -39,7 +39,7 @@ pub(super) fn detach_owned_buffers(data: &mut Data, fresh: &[u32]) {
             false
         });
         let mut owned_buffers: HashSet<u16> = HashSet::default();
-        data.def(d_nr).code.any_node(&mut |n| {
+        data.body(d_nr).code.any_node(&mut |n| {
             if let Some((w, b)) = owner_takes_buffer(n, vars, data)
                 && freed.contains(&w)
             {
@@ -50,8 +50,8 @@ pub(super) fn detach_owned_buffers(data: &mut Data, fresh: &[u32]) {
         if owned_buffers.is_empty() {
             continue;
         }
-        let mut code = data.def(d_nr).code.clone();
-        let vars = &data.def(d_nr).variables;
+        let mut code = data.body(d_nr).code.clone();
+        let vars = &data.body(d_nr).variables;
         code.map_nodes(&mut |n| {
             let Value::Block(bl) = n else {
                 return;
@@ -78,7 +78,7 @@ pub(super) fn detach_owned_buffers(data: &mut Data, fresh: &[u32]) {
                 at = last + 2;
             }
         });
-        data.definitions[d_nr as usize].code = code;
+        data.bodies[d_nr as usize].code = code;
     }
 }
 

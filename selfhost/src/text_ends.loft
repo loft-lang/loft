@@ -224,11 +224,12 @@ pub fn findings(b: ir::Bundle, lo: integer) -> vector<TextEnd> {
     return out;
   }
   for d in b.data.definitions {
-    if d#index < lo || d.def_type != 1 || len(d.code) == 0 || len(d.returned) == 0 || !(peel_opt(d.returned[0]!) is TyText) {
+    d_body = &b.data.bodies[d#index]!;
+    if d#index < lo || d.def_type != 1 || len(d_body.code) == 0 || len(d.returned) == 0 || !(peel_opt(d.returned[0]!) is TyText) {
       continue;
     }
     w = Walk { d_nr: d#index, free_nr: free_nr, null_nr: null_nr, line: 0, breaks: [], found: [] };
-    _ = walk(w, d.code[0]!, []);
+    _ = walk(w, d_body.code[0]!, []);
     out += w.found;
   }
   out

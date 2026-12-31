@@ -42,6 +42,7 @@ pub fn is_store_text_arg(e: el::El, arg: ir::Node) -> boolean {
         return false;
       }
       def = el::def(e, g);
+      def_body = el::body(e, g);
       if def.returned_ref && is_text_link_type(def.returned[0] ?? ir::TyVoid) {
         p = def.returned_ref_param;
         if p == own::MAX {
@@ -54,7 +55,7 @@ pub fn is_store_text_arg(e: el::El, arg: ir::Node) -> boolean {
         if p >= 0 && p < len(def.attributes) && is_text_link_type(def.attributes[p]!.typedef[0] ?? ir::TyVoid) {
           arg_v = -1;
           ai = 0;
-          for v in def.variables.variables {
+          for v in def_body.variables.variables {
             if v.argument {
               if ai == p {
                 arg_v = v#index;
@@ -62,7 +63,7 @@ pub fn is_store_text_arg(e: el::El, arg: ir::Node) -> boolean {
               ai += 1;
             }
           }
-          if arg_v >= 0 && def.variables.variables[arg_v]!.store_text_link {
+          if arg_v >= 0 && def_body.variables.variables[arg_v]!.store_text_link {
             return true;
           }
           return p < len(args) && is_store_text_arg(e, args[p]!);
@@ -269,7 +270,8 @@ fn mint_instance(e: el::El, d: integer, mask: integer) -> integer {
     return existing;
   }
   orig = el::def(e, d);
-  if len(orig.code) == 0 || !(orig.code[0]! is NdBlock) {
+  orig_body = el::body(e, d);
+  if len(orig_body.code) == 0 || !(orig_body.code[0]! is NdBlock) {
     el::refuse(e, "a `&text` parameter on a native or body-less function given a field or element");
     return -1;
   }
@@ -281,7 +283,8 @@ fn mint_instance(e: el::El, d: integer, mask: integer) -> integer {
   cloned = ir::Definition { ..el::def(e, d) };
   cloned.name = name;
   e.b.data.definitions[nd] = cloned;
-  vars = el_vars::load(el::def(e, nd).variables);
+  e.b.data.bodies[nd] = ir::Body { ..el::body(e, d) };
+  vars = el_vars::load(el::body(e, nd).variables);
   links: vector<integer> = [];
   for a in el::def(e, nd).attributes {
     i = a#index;
@@ -292,7 +295,7 @@ fn mint_instance(e: el::El, d: integer, mask: integer) -> integer {
       }
     }
   }
-  code = el::def(e, nd).code[0]!;
+  code = el::body(e, nd).code[0]!;
   more = true;
   #ends "a fixpoint: a round goes on only when collect_derived_links adds a var not yet in links, and the code names finitely many vars"
   while more {
@@ -324,8 +327,8 @@ fn mint_instance(e: el::El, d: integer, mask: integer) -> integer {
     },
     _ => code
   };
-  e.b.data.definitions[nd].code = [code];
-  e.b.data.definitions[nd].variables = el_vars::stored(vars);
+  e.b.data.bodies[nd].code = [code];
+  e.b.data.bodies[nd].variables = el_vars::stored(vars);
   nd
 }
 
@@ -366,7 +369,7 @@ fn retarget_in(e: el::El, from: integer, node: ir::Node, minted: &vector<integer
     },
     NdCallRef { var: fv, args } => {
       na = [for a in args { retarget_in(e, from, a, minted) }];
-      fvars = el::def(e, from).variables;
+      fvars = el::body(e, from).variables;
       fn_tp = if fv >= 0 && fv < len(fvars.variables) { el_types::base(fvars.variables[fv]!.type_def[0] ?? ir::TyVoid) } else { ir::TyVoid };
       params: vector<ir::TypeT> = match fn_tp { TyFunction { args: pa } => pa, _ => [] };
       mask = store_text_mask(e, params, na);
@@ -374,7 +377,7 @@ fn retarget_in(e: el::El, from: integer, node: ir::Node, minted: &vector<integer
         ok = false;
         cands = opt_vr_fnref::dispatch_arms(e.b, fn_tp, len(na), ok);
         for arm in cands {
-          ad = el::def(e, arm.d_nr);
+          ad = el::body(e, arm.d_nr);
           if len(ad.code) > 0 && (ad.code[0]! is NdBlock) && find_twin(e, arm.d_nr, mask) < 0 {
             inst = mint_instance(e, arm.d_nr, mask);
             if inst >= 0 && !minted.contains(inst) {
@@ -432,13 +435,13 @@ pub fn mint_store_text_instances(e: el::El) {
     if c < 0 || c >= len(e.b.data.definitions) {
       continue;
     }
-    cdef = el::def(e, c);
+    cdef = el::body(e, c);
     if len(cdef.code) == 0 || !(cdef.code[0]! is NdBlock) {
       continue;
     }
     minted: vector<integer> = [];
     nc = retarget_in(e, c, cdef.code[0]!, minted);
-    e.b.data.definitions[c].code = [nc];
+    e.b.data.bodies[c].code = [nc];
     for m in minted {
       if !work.contains(m) {
         work += [m];

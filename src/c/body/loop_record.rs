@@ -59,7 +59,8 @@ impl LoopRecordPort {
 fn fnref_kept(cx: &super::super::Cx, d: u32) -> HashMap<u16, (u16, Vec<usize>)> {
     let data = cx.data;
     let def = data.def(d);
-    let vars = def.variables();
+    let def_body = data.body(d);
+    let vars = def_body.variables();
     let scalar_call = |n: &Value| -> bool {
         match n.unspan() {
             Value::Call(f, _) if (*f as usize) < data.definitions.len() => {
@@ -77,7 +78,7 @@ fn fnref_kept(cx: &super::super::Cx, d: u32) -> HashMap<u16, (u16, Vec<usize>)> 
     };
     // Candidates: bound by an opaque function-value call, owned plainly by this frame.
     let mut cands: HashSet<u16> = HashSet::new();
-    def.code().walk(&mut |n| {
+    def_body.code().walk(&mut |n| {
         if let Value::Set(v, rhs) = n
             && !vars.is_argument(*v)
             && vars.owner_witness(*v).is_none()
@@ -94,7 +95,7 @@ fn fnref_kept(cx: &super::super::Cx, d: u32) -> HashMap<u16, (u16, Vec<usize>)> 
     let mut bad: HashSet<u16> = HashSet::new();
     let mut allowed: HashMap<u16, usize> = HashMap::new();
     let mut seen: HashMap<u16, usize> = HashMap::new();
-    def.code().walk(&mut |n| match n {
+    def_body.code().walk(&mut |n| match n {
         Value::Set(v, rhs) if cands.contains(v) => {
             let ok = matches!(rhs.unspan(), Value::Null)
                 || crate::use_analysis::opaque_callref_bind(data, d, vars, *v, rhs.unspan())
@@ -124,7 +125,7 @@ fn fnref_kept(cx: &super::super::Cx, d: u32) -> HashMap<u16, (u16, Vec<usize>)> 
     scan_loops(
         cx,
         d,
-        def.code(),
+        def_body.code(),
         &cands,
         &mut loops,
         &mut binds,
@@ -168,7 +169,7 @@ fn scan_loops(
     drops: &mut HashMap<u16, Vec<usize>>,
 ) {
     let data = cx.data;
-    let vars = data.def(d).variables();
+    let vars = data.body(d).variables();
     let block_ops = |ops: &[Value], loops: &[u16], drops: &mut HashMap<u16, Vec<usize>>| {
         if loops.is_empty() {
             return;

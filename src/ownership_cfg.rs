@@ -578,7 +578,7 @@ fn caller_arg_base(data: &Data, d_nr: u32, callee_d: u32, callee_base: u16, args
 fn reminted_vars(data: &Data, d_nr: u32) -> BTreeSet<u16> {
     let op_database = data.def_nr("OpDatabase");
     let mut reminted: BTreeSet<u16> = BTreeSet::new();
-    data.def(d_nr).code.walk(&mut |x| {
+    data.body(d_nr).code.walk(&mut |x| {
         if let Value::Call(d, args) = x
             && *d == op_database
             && let Some(Value::Var(v)) = args.first().map(Value::unspan)
@@ -636,7 +636,7 @@ fn assign(
         Value::Var(_) if reminted.contains(&var) => OFact::Owned,
         // …and so does one the emitters copy (`bind_copies`, the oracle's own rule).
         Value::Var(u)
-            if crate::use_analysis::bind_copies(data, &data.def(d_nr).variables, var, *u) =>
+            if crate::use_analysis::bind_copies(data, &data.body(d_nr).variables, var, *u) =>
         {
             OFact::Owned
         }
@@ -670,7 +670,7 @@ fn assign(
     // Only a KEYED local carries that marker: a link re-pointed at its own child
     // (`l = l.next`) is a real projection of itself, and stays the borrow it is.
     let f = if f == OFact::Borrowed(var)
-        && crate::parser::vectors::is_keyed(data.def(d_nr).variables.tp(var))
+        && crate::parser::vectors::is_keyed(data.body(d_nr).variables.tp(var))
     {
         OFact::Owned
     } else {
@@ -796,7 +796,7 @@ pub fn oracle(data: &Data) {
         if !matches!(data.def(d_nr).def_type, DefType::Function) {
             continue;
         }
-        let body = data.def(d_nr).code.clone();
+        let body = data.body(d_nr).code.clone();
         // skip empty / native-only bodies
         if matches!(body.unspan(), Value::Null) {
             continue;
@@ -847,7 +847,7 @@ pub fn oracle_free_checks(data: &Data) {
         if !matches!(data.def(d_nr).def_type, DefType::Function) {
             continue;
         }
-        let body = data.def(d_nr).code.clone();
+        let body = data.body(d_nr).code.clone();
         if matches!(body.unspan(), Value::Null) {
             continue;
         }
@@ -926,7 +926,7 @@ fn run_licence_census(
     spellings: &mut BTreeMap<String, usize>,
     examples: &mut BTreeMap<&'static str, Vec<String>>,
 ) {
-    let func = &data.def(d_nr).variables;
+    let func = &data.body(d_nr).variables;
     let sets = data.op_sets();
     // One `function_defs` for the whole function: `ownership_evidence` per site would walk and
     // clone the whole body each time, which is loft#854's thirteen-minute shape.

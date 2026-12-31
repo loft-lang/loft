@@ -700,6 +700,9 @@ pub struct Parser {
     /// (`u16::MAX` for a computed subject, which no guard can name), and every guard pass 2
     /// parsed, to be judged once every body is final (`check_match_guards`).
     pub(crate) match_subject_root: u16,
+    /// The enclosing `match`'s subject as read, what its captures name places in
+    /// (`Parser::mark_capture_view`).
+    pub(crate) match_place: Value,
     /// `@FR-M-Absent` — where a match over a nullable subject leaves its absent value to no arm,
     /// so it answers null: the `(N-Store)` report there names the subject's cure (a `null` arm,
     /// or `!` after the subject), not a branch's (`Parser::null_cure`).
@@ -798,6 +801,15 @@ pub struct Parser {
     /// place before it reads the right side, and keeps an index that only reads inline only
     /// for these.  Absent means the side may write what the index reads.
     pub(crate) effect_free_rhs: HashSet<(u32, u32, u32)>,
+    /// `@FR-E-Asgn` — the right sides a `break`, `continue` or `return` can leave, by function and
+    /// where they start, with what the exits stand in (`left_values`).
+    left_values: HashMap<(u32, u32, u32), left_values::Standing>,
+    /// `@FR-I-Break` — those that a call leaves if its function breaks the cursor it is handed.
+    /// `close_cursor_breaks` settles them.
+    may_leave: Vec<((u32, u32, u32), left_values::BreakingCall)>,
+    /// How many steps of the assignment read last make its value ahead of the write, and the name
+    /// they give it ([`Parser::value_before_place`]).
+    pub(crate) steps_before: Option<(usize, u16)>,
     /// `@FR-R-Demote` — `(function, line, column)` of a literal's `{` whose one out-of-line field
     /// is its destination variable, read nowhere else in the literal: pass 1 records the field's
     /// name, and pass 2 moves the old record into that field instead of copying it.
@@ -2023,6 +2035,9 @@ pub struct Parser {
     /// capture shares a record or collection with the binding it names (LOFT_LITERALS.md § Closures), so
     /// the closure may write it no more than that binding may.
     pub(crate) capture_const: std::collections::HashSet<String>,
+    /// `@FR-H-WriteLocked-Static` — the captures that name a place in a top-level constant (the
+    /// variable of a loop over one), each with the constant's name; saved with `capture_const`.
+    pub(crate) capture_constants: std::collections::HashMap<String, String>,
     /// `@FR-N-Guard` — what the lambda being parsed knows of its captures' presence.
     pub(crate) capture_proofs: condition_facts::CaptureProofs,
     /// `@FR-N-Guard` — per definition, the names the lambdas built in it write, at any depth
@@ -2031,6 +2046,7 @@ pub struct Parser {
         std::collections::HashMap<u32, std::collections::HashSet<String>>,
     /// The `capture_const` of each enclosing lambda, restored where `capture_context` is.
     pub(crate) capture_const_saved: Vec<std::collections::HashSet<String>>,
+    pub(crate) capture_constants_saved: Vec<std::collections::HashMap<String, String>>,
     /// loft#1869 — the closure LAMBDA each fn-ref local of the enclosing scope holds, by name,
     /// where the local is backed by a closure record built in that scope.  A lambda capturing
     /// such a fn-ref keeps the inner closure in a fn field of its own record, laid out for that
@@ -2508,11 +2524,12 @@ pub struct Parser {
     /// `(function, line, column)` of the construct: a loop's body, which runs again before its
     /// head (`loop_writes_begin`), and an update's `..base`, which runs before its field values
     /// (`parse_as_at`).  Filled on pass 1, applied where the construct starts on pass 2.
-    pub(crate) writes_ahead: std::collections::HashMap<(u32, u32, u32), Vec<u16>>,
+    pub(crate) writes_ahead:
+        std::collections::HashMap<(u32, u32, u32), Vec<condition_facts::ProofWrite>>,
     /// The loops open on pass 1, with the names written in each so far.
-    pub(crate) loop_writes_open: Vec<((u32, u32, u32), Vec<u16>)>,
+    pub(crate) loop_writes_open: Vec<((u32, u32, u32), Vec<condition_facts::ProofWrite>)>,
     /// The names written while code is parsed out of its running order (`parse_as_at`).
-    pub(crate) proof_write_log: Option<Vec<u16>>,
+    pub(crate) proof_write_log: Option<Vec<condition_facts::ProofWrite>>,
     /// loft#2025 — a match arm's root capture (`w: Circle { r } => …`) and the variant its
     /// pattern fixed, so a field access through the capture is the checked one the arm is.
     pub(crate) capture_variant: std::collections::HashMap<u16, u32>,
@@ -2523,6 +2540,9 @@ pub struct Parser {
     /// unchanged; this record is only what the refusal SAYS, because the author never wrote
     /// `const` on the view.
     pub(crate) const_views: std::collections::HashMap<(u32, u16), String>,
+    /// `@FR-H-WriteLocked-Static` — the variables that name a place in a top-level constant, by
+    /// `(context, variable)`, each with the constant's name (`Parser::mark_constant_view`).
+    pub(crate) constant_loops: std::collections::HashMap<(u32, u16), String>,
     /// `@FR-Const-Foreign` — the variables value-const because their first binding is a
     /// `-> const T` producer's value (`bind_foreign_value`): the author wrote no `const`, so a
     /// refused write names the copy as its cure instead.
@@ -2793,6 +2813,7 @@ mod hints;
 mod if_expr;
 mod imports;
 mod late_borrows;
+mod left_values;
 pub(crate) mod length_locals;
 mod link_records;
 mod link_write;
@@ -3036,6 +3057,7 @@ impl Parser {
             match_subject: crate::data::AliasFact::Plain,
             match_arm_facts: Vec::new(),
             match_subject_root: u16::MAX,
+            match_place: Value::Null,
             absent_subject_matches: Vec::new(),
             guard_checks: Vec::new(),
             par_body_checks: Vec::new(),
@@ -3064,6 +3086,9 @@ impl Parser {
             earlier_views: HashMap::new(),
             update_literals: HashSet::new(),
             effect_free_rhs: HashSet::new(),
+            left_values: HashMap::new(),
+            may_leave: Vec::new(),
+            steps_before: None,
             demote_literals: HashMap::new(),
             demote_declined: HashSet::new(),
             binding_starts: Vec::new(),
@@ -3337,9 +3362,11 @@ impl Parser {
             capture_context: Vec::new(),
             capture_owner: std::collections::HashMap::new(),
             capture_const: std::collections::HashSet::new(),
+            capture_constants: std::collections::HashMap::new(),
             capture_proofs: condition_facts::CaptureProofs::default(),
             relayed_capture_writes: std::collections::HashMap::new(),
             capture_const_saved: Vec::new(),
+            capture_constants_saved: Vec::new(),
             capture_fn_lambda: std::collections::HashMap::new(),
             last_closure_lambda: u32::MAX,
             capture_fn_lambda_saved: Vec::new(),
@@ -3470,6 +3497,7 @@ impl Parser {
             proof_write_log: None,
             capture_variant: std::collections::HashMap::new(),
             const_views: std::collections::HashMap::new(),
+            constant_loops: std::collections::HashMap::new(),
             foreign_bound: std::collections::HashSet::new(),
             const_operands: std::collections::HashSet::new(),
             narrowed_non_null_exprs: Vec::new(),

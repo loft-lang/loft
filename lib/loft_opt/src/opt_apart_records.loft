@@ -235,8 +235,8 @@ fn placeholder_instance(b: ir::Bundle, d: ir::Definition) -> boolean {
   false
 }
 
-fn is_body(b: ir::Bundle, d: ir::Definition) -> boolean {
-  d.def_type == 1 && len(d.code) > 0 && !(d.code[0]! is NdNull) && !placeholder_instance(b, d)
+fn is_body(b: ir::Bundle, d: ir::Definition, d_body: ir::Body) -> boolean {
+  d.def_type == 1 && len(d_body.code) > 0 && !(d_body.code[0]! is NdNull) && !placeholder_instance(b, d)
 }
 
 // The walk of one body over the variables it tracks.
@@ -533,7 +533,7 @@ fn var_named(f: ir::Function, nm: text) -> integer {
 
 // Walk definition `d`'s body tracking `vars` (per variable its record definition, -1 none).
 fn walk(b: ir::Bundle, p: Plan, cand_at: vector<integer>, cand_rec: vector<integer>, d: integer, vars: vector<integer>, param: boolean) -> RWalk {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   w = new_walk(len(def.variables.variables), cand_at, cand_rec, param);
   for t in vars {
     if t >= 0 && t#index < len(w.tracked) {
@@ -571,10 +571,11 @@ pub fn plan(b: ir::Bundle) -> Plan {
   cand_at: vector<integer> = [];
   cand_rec: vector<integer> = [];
   for def in b.data.definitions {
+    def_body = &b.data.bodies[def#index]!;
     ci = -1;
     cr = -1;
     count = 0;
-    if is_body(b, def) {
+    if is_body(b, def, def_body) {
       for a in def.attributes {
         r = record_of(p, a.typedef[0] ?? ir::TyVoid);
         if r >= 0 {
@@ -600,12 +601,13 @@ pub fn plan(b: ir::Bundle) -> Plan {
       continue;
     }
     def = b.data.definitions[f]!;
-    v = var_named(def.variables, def.attributes[cand_at[f]!]!.name);
-    if v < 0 || v >= len(def.variables.variables) {
+    def_body = b.data.bodies[f]!;
+    v = var_named(def_body.variables, def.attributes[cand_at[f]!]!.name);
+    if v < 0 || v >= len(def_body.variables.variables) {
       continue;
     }
     vars: vector<integer> = [];
-    for _ in def.variables.variables {
+    for _ in def_body.variables.variables {
       vars += [-1];
     }
     vars[v] = cand_rec[f]!;
@@ -658,12 +660,13 @@ pub fn plan(b: ir::Bundle) -> Plan {
 // mention a clause admits and which reach a twin.
 fn owners_of(b: ir::Bundle, p: Plan, f: integer) {
   def = b.data.definitions[f]!;
-  if !is_body(b, def) {
+  def_body = b.data.bodies[f]!;
+  if !is_body(b, def, def_body) {
     return;
   }
   vars: vector<integer> = [];
   any_tracked = false;
-  for v in def.variables.variables {
+  for v in def_body.variables.variables {
     r = if v.argument { -1 } else { record_of(p, v.type_def[0] ?? ir::TyVoid) };
     vars += [r];
     if r >= 0 {
@@ -685,7 +688,7 @@ fn owners_of(b: ir::Bundle, p: Plan, f: integer) {
 // apart parameter.
 pub fn roles(b: ir::Bundle, p: Plan, f: integer, twin: boolean) -> Roles {
   r = no_roles();
-  def = b.data.definitions[f]!;
+  def = b.data.bodies[f]!;
   vars: vector<integer> = [];
   for _ in def.variables.variables {
     vars += [-1];

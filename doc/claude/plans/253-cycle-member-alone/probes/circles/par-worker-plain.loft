@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-C-Det`.  A `par` worker on a circle that only reads.
+// EXPECT: 3
+
+struct R { n: integer }
+fn odd(r: R, n: integer) -> integer { if n <= 0 { r.n } else { even(r, n - 1) } }
+fn even(r: R, n: integer) -> integer { if n <= 0 { r.n } else { odd(r, n - 1) } }
+fn main() {
+  v = [R { n: 1 }, R { n: 2 }];
+  t = 0;
+  for x in v par(y = odd(x, 3), 2) { t += y; }
+  println("{t}");
+}

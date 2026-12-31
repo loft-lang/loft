@@ -419,17 +419,18 @@ pub fn roles(b: ir::Bundle, vd: integer) -> VecRoles {
     return no_roles();
   }
   def = b.data.definitions[vd]!;
+  def_body = b.data.bodies[vd]!;
   if cgen_types::base(def.returned[0] ?? ir::TyVoid) is TyIterator {
     return no_roles();
   }
-  code = def.code[0] ?? ir::NdNull;
+  code = def_body.code[0] ?? ir::NdNull;
   if code is NdNull {
     return no_roles();
   }
-  count = len(def.variables.variables);
+  count = len(def_body.variables.variables);
   cand: vector<boolean> = [for _ in 0..count { false }];
   any_cand = false;
-  for v in def.variables.variables {
+  for v in def_body.variables.variables {
     if !is_float_vector(v.type_def[0] ?? ir::TyVoid) || v.captured {
       continue;
     }
@@ -482,7 +483,7 @@ pub fn roles(b: ir::Bundle, vd: integer) -> VecRoles {
         c = w.comp[p#index + 1]!;
         shared = owner[c]! >= 0 && owner[c]! != v;
         owner[c] = v;
-        if shared || held[c]! || def.variables.variables[c]!.argument || companion_loose(b, code, c, held) {
+        if shared || held[c]! || def_body.variables.variables[c]!.argument || companion_loose(b, code, c, held) {
           drop += [v];
         }
       }

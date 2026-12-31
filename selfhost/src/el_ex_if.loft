@@ -892,6 +892,11 @@ fn if_expr_inner(e: el::El, vars: el_vars::Vars, cond: integer, then: integer, o
   // the join's, which the statement drops: both orders compile (loft#1382).  `@FR-N-Join`: `τ` beside `τ?` joins to `τ?`.
   if !e.first_pass && !el_types::is_equal(e, t.tp, f.tp) {
     if f.tp is TyNever {
+      // (A record the then arm builds is the join's own, as it is beside an arm that answers one.)
+      if (t.tp is TyReference) || (t.tp is TyEnum && el_types::struct_enum_def(t.tp) >= 0) {
+        kept = keep_user_locals(vars, outside_deps(e, t.code, el_types::deps(t.tp)), el_types::deps(t.tp));
+        return ex(el_ir::v_if(c.code, arm_typed(t.code, kept), arm_typed(f.code, kept)), el_types::with_deps(t.tp, kept));
+      }
       return ex(el_ir::v_if(c.code, t.code, f.code), t.tp);
     }
     if t.tp is TyVoid {
@@ -1232,8 +1237,9 @@ pub fn own_join_arm(e: el::El, vars: el_vars::Vars, arm: ir::Node, tp: ir::TypeT
     },
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
+      d_body = el::body(e, def_nr);
       // `@FR-G-Own` — a generator step hands over a store of its own, as an owning call does.
-      if d.name != "OpCoroutineNext" && (!(starts_with(d.name, "n_") || starts_with(d.name, "t_") || starts_with(d.name, "i_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) || returns_argument_view(d)) {
+      if d.name != "OpCoroutineNext" && (!(starts_with(d.name, "n_") || starts_with(d.name, "t_") || starts_with(d.name, "i_")) || el_ir::is_null(d_body.code[0] ?? ir::NdNull) || returns_argument_view(d)) {
         return arm;
       }
       // (A vector call that delivers into this frame's buffer has its home there.)
@@ -1417,6 +1423,10 @@ pub fn ends_in_halt(e: el::El, n: ir::Node) -> boolean {
 // sentinel, a scalar's or a text's own null.  Null where none is carried.
 pub fn halt_null(e: el::El, t: ir::TypeT) -> ir::Node? {
   b = el_types::base(t);
+  open = open_null(e, t, "tvnull");
+  if open != null {
+    return open;
+  }
   if el_types::is_collection(b) || b is TyReference || el_convert::struct_enum(b) {
     return el::cl(e, "OpNullRefSentinel", []);
   }

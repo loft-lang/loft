@@ -86,7 +86,7 @@ fn literal(v: ir::Node) -> boolean {
 }
 
 // Does `arm` hold exactly one `return`, no other way out, and a text built in a work text?
-fn arm_shape_ok(d: ir::Definition, arm: ir::Node) -> boolean {
+fn arm_shape_ok(d: ir::Body, arm: ir::Node) -> boolean {
   returns = [0];
   other_exit = [false];
   builds = [false];
@@ -114,7 +114,7 @@ fn arm_shape_ok(d: ir::Definition, arm: ir::Node) -> boolean {
 // `cold_arm`: the literal `arm` answers when it is an early exit the clause outlines — a
 // block ending in the one `return` of a literal (or of a local set once to a literal), that
 // builds a text and leaves no other way; null for any other arm.
-fn cold_arm(d: ir::Definition, arm: ir::Node) -> ir::Node? {
+fn cold_arm(d: ir::Body, arm: ir::Node) -> ir::Node? {
   ops = match loop_shape::unspan(arm) {
     NdBlock { block } => block[0].operators,
     _ => return null,
@@ -197,8 +197,9 @@ pub fn cold_plan(x: Cx, w: W) -> text {
     return "";
   }
   d = x.b.data.definitions[w.index]!;
-  code = d.code[0]!;
-  count = len(d.variables.variables);
+  d_body = x.b.data.bodies[w.index]!;
+  code = d_body.code[0]!;
+  count = len(d_body.variables.variables);
   unnamed = false;
   arms = statement_arms(code, unnamed);
   if unnamed || len(arms) == 0 {
@@ -224,7 +225,7 @@ pub fn cold_plan(x: Cx, w: W) -> text {
   }
   admitted: vector<ColdArm> = [];
   for arm in arms {
-    answer = cold_arm(d, arm) ?? continue;
+    answer = cold_arm(d_body, arm) ?? continue;
     inside = mentions(arm, count);
     freed_inside = text_frees(x.b, arm, count);
     own: vector<integer> = [];
@@ -263,7 +264,7 @@ pub fn cold_plan(x: Cx, w: W) -> text {
   }
   // `plain_params`: a signature a helper does not take.
   args = 0;
-  for v in d.variables.variables {
+  for v in d_body.variables.variables {
     if v.argument {
       args += 1;
     }
@@ -272,7 +273,7 @@ pub fn cold_plan(x: Cx, w: W) -> text {
   if args != len(d.attributes) || binds::hidden_return_buffer_attr(d) != null || len(cgen_value::vr_ptr_params(x, w.index)) > 0 || cgen_vr::callee(x, w.index, vr_drop) >= 0 {
     return "";
   }
-  for v in d.variables.variables {
+  for v in d_body.variables.variables {
     if v.argument && v.store_text_link {
       return "";
     }

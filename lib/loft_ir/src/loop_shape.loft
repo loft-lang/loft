@@ -240,10 +240,48 @@ fn counters_of(node: ir::Node, defs: vector<ir::Definition>, row: vector<text>) 
 }
 
 // The trace line of `d`'s counted loops (`LOFT_TRACE_COUNTERS`).
-pub fn counters_line(d: ir::Definition, defs: vector<ir::Definition>) -> text {
+pub fn counters_line(d: ir::Definition, d_body: ir::Body, defs: vector<ir::Definition>) -> text {
   row: vector<text> = [];
-  if len(d.code) > 0 {
-    counters_of(d.code[0], defs, row);
+  if len(d_body.code) > 0 {
+    counters_of(d_body.code[0], defs, row);
   }
   "[counters]\t{d.name}\t{row.join(" ")}"
+}
+
+// `@FR-E-Asgn` — can the value `v` leave the statement it stands in, by a `return` or by a `break`
+// or `continue` of a loop around it?  A jump that ends a loop inside `v` does not.
+pub fn can_leave(v: ir::Node) -> boolean {
+  leaves_within(v, 0)
+}
+
+fn leaves_within(v: ir::Node, loops: integer) -> boolean {
+  match v {
+    NdReturn { inner: _ } => true,
+    NdBreak { n: level } => level >= loops,
+    NdContinue { n: level } => level >= loops,
+    NdSpan { inner } => leaves_within(inner, loops),
+    NdCall { args } => any_leaves(args, loops),
+    NdCallRef { args } => any_leaves(args, loops),
+    NdBlock { block } => any_leaves(block[0]!.operators, loops),
+    NdLoop { block } => any_leaves(block[0]!.operators, loops + 1),
+    NdInsert { items } => any_leaves(items, loops),
+    NdTuple { items } => any_leaves(items, loops),
+    NdParallel { arms } => any_leaves(arms, loops),
+    NdSet { inner } => leaves_within(inner, loops),
+    NdDrop { inner } => leaves_within(inner, loops),
+    NdYield { inner } => leaves_within(inner, loops),
+    NdTuplePut { inner } => leaves_within(inner, loops),
+    NdIf { cond, t, f } => leaves_within(cond, loops) || leaves_within(t, loops) || leaves_within(f, loops),
+    NdIter { create, next, init } => leaves_within(create, loops) || leaves_within(next, loops) || leaves_within(init, loops),
+    _ => false
+  }
+}
+
+fn any_leaves(ns: vector<ir::Node>, loops: integer) -> boolean {
+  for n in ns {
+    if leaves_within(n, loops) {
+      return true;
+    }
+  }
+  false
 }

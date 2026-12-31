@@ -1241,10 +1241,67 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+A function that calls itself with `return f(…)` and answers a part of a parameter compiles again when it has a local
+with an `operator drop` that holds a stored `reference<T>`.  It stopped with "Incorrect var __ret_1" (loft#3655).
+
+**A copy keeps its value when the original is written through an enum or a function.**  After `t = p`, a
+call that wrote the record `p` names could change `t` too, when it reached the record inside an enum's
+variant, through a function that had captured it, or through an argument written as an `if` or a `match`.
+The item of a `for` over `list.filter(…)` or over a generator of your own changed the same way
+(loft#3639).
+
+**In a compiled program, a copy that steps into its own child stays a copy.**  After
+`t = r; t = t.kids[0];` a later write to `r` was read through `t` (loft#3640).
+
+**A struct with a closure, named and then written over another one, releases each closure once.**  With
+`z = made(8); h.k = z`, where `h.k` held a closure already, the new closure was released by `z` and again by `h`, and the
+hook of what it captured ran twice (loft#3565).  Where the function built `z` itself, the interpreter did not release what
+the replaced closure had captured (loft#3470).  Both also under an `if` and in a loop.
+
+**A write into a constant is refused in every spelling.**  With `ROWS = [P { n: 1 }]` at the top of a file,
+`ROWS[0]!.n = 9`, `PRIMES.remove(0)`, `ROWS.sort_by(…)`, `for e in ROWS { e.n = 9 }` and
+`match ROWS[0]! { p: _ => { p.n = 9; } }` compiled, and a compiled program
+then changed the constant for everything that read it later.  Each is now refused when the program is built, as
+`ROWS[0].n = 9` was; bind the constant to a local first (`v = ROWS`), which copies, and write that.  A function value
+that writes its parameter (`f(ROWS[0]!)`) gets a copy, as a function called by name does (#3631).
+
+**A record chosen between two calls is released once.**  `[for x in l { if k { made(x) } else { kept(x) } }]` never
+released the records of a `kept` that answers its argument on one path and a new record on another, and a name given such
+a choice twice released one twice, which stopped the program.  A choice of which one arm is such a call, given to a name
+that gets a new record later, to a member of a tuple or to an argument in a tuple, never released it either (loft#3643).
+
+**A name that is given a new record releases the old one once.**  `q = if k { f(x) } else { f(x) }` and then `q = f(x)` in
+a loop stopped the program with "a store was freed twice" where `f` stands on a circle of calls; with a literal as the
+new value in one arm of an `if`, a record stayed behind (loft#3647).
+
+**A payload enum that a function value answers in a choice is released once.**  `q = if k { f(x) } else { f(x) }`, where
+`f` is a local holding a function, and then a second value for `q`, stopped the program with "a store was freed twice"
+(loft#3646).
+
 **A value bound with a plain name keeps its value where a closure or a drop hook writes the place.**  After
 `x = s.items[0]!`, a function that wrote `s` through a closure it made itself changed `x` along (loft#3630), and so did
 an `operator drop` that calls a closure, at the end of a block or in a function that was handed `s` (loft#3627).  And
 such a value is copied less often: a call that only keeps a function value, or hands it on, costs no copy.
+
+**An assignment that is left writes nothing.**  `v += [x, if x == 3 { continue; } else { 9 }]` left a lone 3 in
+`v`, and `break`, `return` and `?? continue` did the same, in a text, a list, a record, a tuple and a keyed list, with
+`=` and with `+=`.  `t = "<{x}{y ?? continue}>"` left half a text, and `v = f(x) ?? continue` an empty list.  The
+place keeps what it held now (loft#3604).
+
+**A list or record that a local builds reaches its place only where the assignment runs.**  In
+`l = [1, 2]; if ready { s.v = l; }` the list could already be in `s.v` when `ready` was false (loft#3606), and a read
+of `s.v` between the two saw the new list instead of the old one (loft#3612).
+
+A call that answers a tuple, in a loop, with an argument that ends the round (`(a, l) = pair(x, if x == 3 { continue; }
+else { 9 })`), ended the interpreted program with "a store was freed twice". It runs now.
+
+**A `return` inside a value gives the caller a copy in a generic function too.**  In `fn pick<T>(…) -> T` the line
+`z = if done { return b; } else { a };` handed up `b` itself, and a program with a list or a record crashed or
+released it twice.  A name that a `match` or an `if` writes in a loop, with an arm that ends in `continue` or
+`break`, was released twice as well (`z = match x { 3 => { continue; }, _ => a };`).
+
+**A block may open with a declaration where a record is expected.**  `p: P = { t: P = make(); t }` was refused with
+"Unknown field P.t".
 
 **A loop over a key range reads its source once.**  `for p in made().a[1..9] { … }` called `made` again at
 every step, and `v[i]!.a[1..9]` went on in another collection when the loop's body changed `i`.  The same
@@ -1259,6 +1316,10 @@ for a loop over the whole collection: put the answer in a variable first (#3281)
 **A list chosen beside a call through a function value is freed once.**  `a = if c { [E { k: 5 }] } else { f(p) }`, with
 `f` a function value that answers its `&` argument, released `p`'s list with `a`, and a later write to `p` could show in
 `a`.  `a` has a list of its own now, as where the function is called by its name (loft#3624).
+
+**`x is Variant { field }` reads the fields a library shows, as `match` does.**  A field that is not `pub` in its
+library is refused there too (loft#3609).  A program that read one asks the library's functions for the value
+(`v.as_number()`), or the library declares the field `pub`.
 
 **A choice between closures in a loop leaves none behind.**  A local that a loop gives `if c { h(i) } else { f }`, with
 `h` a function value, no longer leaves a closure of each pass in memory.
@@ -1289,6 +1350,16 @@ value; it is the same for a value that moved into a list, a tuple, a variant or 
 the function.**  In `{ gd = Guard { g: fn() { … s.n … }, … }; }` the end of the block released `s` along with `gd`, so the
 function read a released record after it, and released it again at its own end (loft#3629).  Such a struct
 handed to a function that copies it was released twice in the same way (loft#3628).
+
+**A list built by a walk ends what it walked before the next statement.**  `v = [for x in rows() { x.id }]` ran the
+`operator drop` of each row when the function ended, so a file or a lock stayed open longer than the program says; the
+same walk as a `for` statement was right.  Now both end the rows once the walk is done, also in an arm of an `if` and
+over a part of an answer, `made().rows[0..2]` (loft#3301).
+
+**A function may name a record with an `operator drop` and a closure in a field before it answers it.**  In
+`fn make() -> Guard { s = Shelf { … }; gd = Guard { g: fn() { … s.n … }, … }; gd }` the function released `s` although the
+closure took it along, and the caller released it again.  It showed only for some numbers of locals in the function
+(loft#3642).
 
 **A list appended to the hash of an absent record goes nowhere in the interpreter too.**  `e.k[7].h += q` and
 `e.k[7].h = q`, with no record 7, stopped the interpreter; a compiled program went on (loft#3581).
@@ -1497,6 +1568,10 @@ crashed (loft#3557).
 **The prompt takes the names a file takes.**  `struct Other { z: integer }` was refused at the prompt because
 the standard library has an enum variant of that name, while a file accepts it.  Your own names go first now,
 as in a file (loft#3516).
+
+**A program with a type named as one of the library's can be changed while it runs.**  With
+`LOFT_LIVE_RELOAD=1` and a `struct File` of your own, the program said that the name was taken and then
+watched nothing.  An edit is taken over now, as in any other program (loft#3516).
 
 **A mistake at the prompt changes nothing.**  A declaration that was refused still left its marks: a method
 with a typo could not be written again, and a second `struct` of the same name gave the first one its fields.

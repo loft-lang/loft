@@ -40,7 +40,7 @@ pub fn mint_group_versions(e: el::El) {
   ctx = e.context;
   fp = e.first_pass;
   e.first_pass = false;
-  work = [for d in e.b.data.definitions if d.def_type == el::DT_FUNCTION && len(d.code) > 0 && (d.code[0]! is NdBlock) { d#index }];
+  work = [for d in e.b.data.definitions if d.def_type == el::DT_FUNCTION && len(e.b.data.bodies[d#index]!.code) > 0 && (e.b.data.bodies[d#index]!.code[0]! is NdBlock) { d#index }];
   #ends "each round takes one function; a version is added once for a function and its fields"
   while len(work) > 0 {
     c = work[-1]!;
@@ -56,7 +56,7 @@ fn takes_member(e: el::El, d: integer) -> boolean {
   if d < 0 || d >= len(e.b.data.definitions) {
     return false;
   }
-  per_file::text_travels(e.b, d) && len(el::def(e, d).code) > 0 && (el::def(e, d).code[0]! is NdBlock)
+  per_file::text_travels(e.b, d) && len(el::body(e, d).code) > 0 && (el::body(e, d).code[0]! is NdBlock)
 }
 
 // The links a call through function variable `f` hands to its `&` collection parameters.
@@ -147,12 +147,12 @@ fn binds_of(n: ir::Node, v: integer, out: &vector<ir::Node>) {
 // The versions the calls in function `c` ask for that are new, each call pointed at its own.
 fn versions_for(e: el::El, c: integer) -> vector<integer> {
   made: vector<integer> = [];
-  code = el::def(e, c).code[0]!;
+  code = el::body(e, c).code[0]!;
   if !calls_one(e, code) {
     return made;
   }
   e.context = c;
-  vars = el_vars::load(el::def(e, c).variables);
+  vars = el_vars::load(el::body(e, c).variables);
   handed: vector<integer> = [];
   collect(e, vars, code, handed);
   keep_closure = e.closure_var;
@@ -174,8 +174,8 @@ fn versions_for(e: el::El, c: integer) -> vector<integer> {
     return made;
   }
   code = point(e, vars, code, links, ir::Position { ..el::def(e, c).position }, made);
-  e.b.data.definitions[c].code = [code];
-  e.b.data.definitions[c].variables = el_vars::stored(vars);
+  e.b.data.bodies[c].code = [code];
+  e.b.data.bodies[c].variables = el_vars::stored(vars);
   made
 }
 

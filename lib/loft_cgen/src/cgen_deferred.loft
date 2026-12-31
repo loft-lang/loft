@@ -23,6 +23,7 @@ use cgen_fn;
 use loop_shape;
 use el_ir;
 use own;
+use walk_view;
 use binds;
 use cgen_types;
 use opt_facts;
@@ -79,7 +80,7 @@ fn tp_of(f: ir::Function, v: integer) -> ir::TypeT {
 
 // Does function `d` hold an owner witness `__own_<x>` beside its `x` (`@FR-O-Witness`)?  Only such
 // a function can defer a copy, so only it is numbered.
-fn has_witness(d: ir::Definition) -> boolean {
+fn has_witness(d: ir::Body) -> boolean {
   for v in d.variables.variables {
     if v.name.starts_with("__own_") {
       want = v.name["__own_".size()..v.name.size()];
@@ -99,12 +100,12 @@ pub fn number_function(x: Cx, vd: integer) {
     return;
   }
   x.dc_numbered[vd] = true;
-  d = x.b.data.definitions[vd]!;
+  d = x.b.data.bodies[vd]!;
   if len(d.code) == 0 || !has_witness(d) {
     return;
   }
   counter = [0];
-  x.b.data.definitions[vd].code = [number(x.b.data.definitions[vd]!.code[0]!, counter)];
+  x.b.data.bodies[vd].code = [number(x.b.data.bodies[vd]!.code[0]!, counter)];
 }
 
 // `v` with each statement in it carrying its DC ID, from 1 on.
@@ -209,7 +210,7 @@ fn trace() -> boolean {
 
 fn why(x: Cx, w: W, v: integer, what: text) {
   if trace() {
-    println("deferred-copy: {w.name} {vname(x.b.data.definitions[w.index]!.variables, v)} declined: {what}");
+    println("deferred-copy: {w.name} {vname(x.b.data.bodies[w.index]!.variables, v)} declined: {what}");
   }
 }
 
@@ -218,7 +219,7 @@ pub fn plan(x: Cx, w: W) {
   if !enabled() || w.gen_elem != "" || cgen_transient::lean(w) || !opt_facts::enabled() {
     return;
   }
-  d = x.b.data.definitions[w.index]!;
+  d = x.b.data.bodies[w.index]!;
   code = d.code[0] ?? ir::NdNull;
   // A suspended or forked body runs the reads where no copy point stands.
   odd = [false];
@@ -266,7 +267,7 @@ fn whole_value_bind(x: Cx, f: ir::Function, v: integer, rhs: ir::Node, tp: &inte
 }
 
 #long "inherited"
-fn candidate(x: Cx, w: W, d: ir::Definition, code: ir::Node, v: integer) {
+fn candidate(x: Cx, w: W, d: ir::Body, code: ir::Node, v: integer) {
   f = d.variables;
   vv = f.variables[v]!;
   if (w.shapes[v] ?? "") != "ref" || vv.argument || vv.captured {
@@ -373,6 +374,15 @@ fn candidate(x: Cx, w: W, d: ir::Definition, code: ir::Node, v: integer) {
       return;
     }
   }
+  for n in nodes {
+    match n.node {
+      NdSet { var, inner } => if var == v && names_inside(x.b, inner, refs) {
+        why(x, w, v, "it steps into a place of its own, which is still the source's while the copy waits");
+        return;
+      },
+      _ => {},
+    }
+  }
   if !reads_only(x, f, code, refs, v, own) {
     why(x, w, v, "it or a view of it is used other than by reading");
     return;
@@ -439,6 +449,34 @@ fn names_var(b: ir::Bundle, rhs: ir::Node, x: integer) -> boolean {
   match loop_shape::unspan(rhs) {
     NdVar { n } => n == x,
     NdCall { def_nr, args } => def_name(b, def_nr) == "OpRefAlias" && len(args) > 0 && var_of(args[0]!) == x,
+    _ => false,
+  }
+}
+
+// Does `rhs` answer one of `refs` or a place inside one (`t = t.kids[0]`)?  Every bind but the
+// deferred one lowers the flag, as it gives the local a copy or a view of another place; one that
+// steps into the local leaves it in the source, and a write there owes the copy still.  A call is
+// judged by its operands: which of them it answers is not asked.
+fn names_inside(b: ir::Bundle, rhs: ir::Node, refs: vector<boolean>) -> boolean {
+  match loop_shape::unspan(rhs) {
+    NdVar { n } => refs[n] ?? false,
+    NdCall { def_nr, args } => {
+      def = b.data.definitions[def_nr];
+      if def == null || !walk_view::has_heap_dep(def!.returned[0] ?? ir::TyVoid) {
+        return false;
+      }
+      for a in args {
+        if names_inside(b, a, refs) {
+          return true;
+        }
+      }
+      false
+    },
+    NdIf { t, f: other } => names_inside(b, t, refs) || names_inside(b, other, refs),
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      len(ops) > 0 && names_inside(b, ops[len(ops) - 1], refs)
+    },
     _ => false,
   }
 }
@@ -1035,7 +1073,8 @@ fn apart(x: Cx, w: W, f: ir::Function, code: ir::Node, v: integer, dv: DcVar, ow
   pr = path_root(x.b, f, code, v);
   wv = if pr >= 0 { pr } else { v };
   d = x.b.data.definitions[w.index]!;
-  work = opt_hoist::work_buffer_arg(d, v);
+  d_body = x.b.data.bodies[w.index]!;
+  work = opt_hoist::work_buffer_arg(d, d_body, v);
   for t in dv.sources {
     if t == v {
       return false;
@@ -1179,7 +1218,7 @@ pub fn before(x: Cx, w: W, s: ir::Node, id: integer, ind: integer) {
     NdIf { cond, t: _, f: _ } => cond,
     _ => loop_shape::unspan(s),
   };
-  d = x.b.data.definitions[w.index]!;
+  d = x.b.data.bodies[w.index]!;
   f = d.variables;
   code = d.code[0] ?? ir::NdNull;
   due_x: vector<integer> = [];
@@ -1240,7 +1279,7 @@ pub fn before(x: Cx, w: W, s: ir::Node, id: integer, ind: integer) {
 
 // Is `v` read at or after statement `s`?  The local counts its views' reads; a view moved on its
 // own counts only its own.
-fn read_at(x: Cx, d: ir::Definition, s: ir::Node, id: integer, dv: DcVar, xv: integer, v: integer) -> boolean {
+fn read_at(x: Cx, d: ir::Body, s: ir::Node, id: integer, dv: DcVar, xv: integer, v: integer) -> boolean {
   named: vector<boolean> = [for _ in 0..len(d.variables.variables) { false }];
   named[v] = true;
   if v == xv {
@@ -1308,7 +1347,7 @@ pub fn set(x: Cx, w: W, id: integer, var: integer, rhs: ir::Node, ind: integer) 
   if len(w.dc) == 0 {
     return false;
   }
-  def = &x.b.data.definitions[w.index]!;
+  def = &x.b.data.bodies[w.index]!;
   f = &def.variables;
   for dv in w.dc {
     if dv.x == var && id > 0 && has_int(dv.binds, id) {

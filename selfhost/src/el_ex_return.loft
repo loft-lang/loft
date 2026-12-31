@@ -1289,16 +1289,29 @@ fn tail_answers(e: el::El, t: integer, nm: text) -> boolean {
 }
 
 // `r`, the delivery of the value `code` at its `return`, with the value's source position around
-// what is returned: a rewrite that descends through `Value::Span` keeps it.  A source read once
-// into a handle (`return_source`) replaced the whole value and has no position: the scope pass
-// splits that block where it stands (`insert_free`).
+// what is returned: a rewrite that descends through `Value::Span` keeps it.  A copy of the whole
+// value replaced it and has no position: the scope pass puts the releases and the `return` inside
+// that block where it stands (`insert_free`).
 fn keep_position(code: ir::Node, r: Ex) -> Ex {
   if !(code is NdSpan) {
     return r;
   }
   match r.code {
-    NdReturn { inner } => if inner is NdSpan || inner is NdNull || match inner { NdBlock { block } => block[0].name == "return_source", _ => false } { r } else { ex(ir::NdReturn { inner: el_ir::respan(code, inner) }, r.tp) },
+    NdReturn { inner } => if inner is NdSpan || inner is NdNull || copied_whole(code, inner) { r } else { ex(ir::NdReturn { inner: el_ir::respan(code, inner) }, r.tp) },
     _ => r
+  }
+}
+
+// Is `inner` one copy of the whole value `code`, bare, behind its test, or read once into a handle
+// first (`return_source`)?  A branch copied arm by arm is not.
+fn copied_whole(code: ir::Node, inner: ir::Node) -> boolean {
+  match inner {
+    NdBlock { block } => block[0].name == "return_source" || block[0].name == "materialized_view_return",
+    NdIf { f } => {
+      branch = match el_ir::unspan(code) { NdIf => true, NdBlock => true, NdInsert => true, _ => false };
+      !branch && match f { NdBlock { block } => block[0].name == "materialized_view_return", _ => false }
+    },
+    _ => false
   }
 }
 
@@ -2359,7 +2372,8 @@ pub fn hoistable(e: el::El, n: ir::Node) -> boolean {
     NdYield { inner: _ } => false,
     NdCall { def_nr, args } => {
       d = el::def(e, def_nr);
-      body = d.code[0] ?? ir::NdNull;
+      d_body = el::body(e, def_nr);
+      body = d_body.code[0] ?? ir::NdNull;
       if !((body is NdNull && d.rust != "") || d.purity == 1) {
         return false;
       }
@@ -2809,7 +2823,8 @@ pub fn lift_borrowing_call(e: el::El, vars: el_vars::Vars, code: ir::Node, t: ir
   match el_ir::unspan(code) {
     NdCall { def_nr } => {
       d = el::def(e, def_nr);
-      if def_nr == e.context || !(starts_with(d.name, "n_") || starts_with(d.name, "t_")) || el_ir::is_null(d.code[0] ?? ir::NdNull) || !returns_argument_view(d) {
+      d_body = el::body(e, def_nr);
+      if def_nr == e.context || !(starts_with(d.name, "n_") || starts_with(d.name, "t_")) || el_ir::is_null(d_body.code[0] ?? ir::NdNull) || !returns_argument_view(d) {
         return null;
       }
       // `@FR-B-RefType-Return` — a call that answers a place makes no store: its arm is the arm of

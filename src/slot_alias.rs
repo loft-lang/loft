@@ -39,8 +39,9 @@ pub fn range_slot_aliases(data: &Data, d_nr: u32) -> Vec<(u16, u16)> {
         return Vec::new();
     }
     let def = data.def(d_nr);
-    let code = &def.code;
-    let vars = &def.variables;
+    let def_body = data.body(d_nr);
+    let code = &def_body.code;
+    let vars = &def_body.variables;
     let create_stack = data.def_nr("OpCreateStack");
     let mut pairs: Vec<(u16, u16, &crate::data::Block)> = Vec::new();
     code.any_node(&mut |n| {

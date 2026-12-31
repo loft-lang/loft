@@ -318,7 +318,7 @@ fn visit(o: Ops, u: Uses, n: ir::Node, other: boolean) {
 }
 
 // As a set of variable numbers.
-pub fn written_vars(b: ir::Bundle, d: ir::Definition, code: ir::Node, nvars: integer) -> vector<boolean> {
+pub fn written_vars(b: ir::Bundle, d: ir::Body, code: ir::Node, nvars: integer) -> vector<boolean> {
   written: vector<boolean> = [for _ in 0..nvars + 1 { false }];
   opt_length::written_vars(b, d, code, written, opt_length::new_cache(b));
   written
@@ -464,7 +464,7 @@ pub fn elision_plans(b: ir::Bundle, o: Ops, d_nr: integer, code: ir::Node, f: ir
   plans: vector<ElidePlan> = [];
   n = scope_fn::count(f);
   u = collect_uses(b, o, code, n);
-  written = written_vars(b, b.data.definitions[d_nr]!, code, n);
+  written = written_vars(b, b.data.bodies[d_nr]!, code, n);
   caller_stable = caller_stores_stable(b, d_nr, code, f, written);
   tier = env_tier();
   for v in 0..len(u.appended) {

@@ -473,10 +473,11 @@ fn is_inline_op_body(b: ir::Bundle, node: ir::Node) -> boolean {
 
 fn is_inline_op_def(b: ir::Bundle, def_nr: integer) -> boolean {
   def = b.data.definitions[def_nr]!;
+  def_body = b.data.bodies[def_nr]!;
   if def.name.starts_with("Op") {
     return true;
   }
-  def.source == el::STD_SOURCE && len(def.code) > 0 && !(scope_fn::unspan(def.code[0]!) is NdNull) && is_inline_op_body(b, def.code[0]!)
+  def.source == el::STD_SOURCE && len(def_body.code) > 0 && !(scope_fn::unspan(def_body.code[0]!) is NdNull) && is_inline_op_body(b, def_body.code[0]!)
 }
 
 fn peel_single_set(node: ir::Node) -> ir::Node {
@@ -522,7 +523,7 @@ fn collect_named_vars(node: ir::Node, out: &vector<integer>) {
   }
 }
 
-fn written_closure(b: ir::Bundle, def: ir::Definition, ops: vector<ir::Node>) -> vector<integer> {
+fn written_closure(b: ir::Bundle, def: ir::Body, ops: vector<ir::Node>) -> vector<integer> {
   nvars = scope_fn::count(def.variables);
   wflags: vector<boolean> = [for _ in 0..nvars + 1 { false }];
   cache = opt_length::new_cache(b);
@@ -585,7 +586,7 @@ fn fresh_walk(b: ir::Bundle) -> SurvivalWalk {
 }
 
 // Walks the body `body` of `def`, its file `file`, with nothing kept of the walk before.
-fn walk_body(b: ir::Bundle, w: &SurvivalWalk, def: ir::Definition, body: ir::Node, file: text) {
+fn walk_body(b: ir::Bundle, w: &SurvivalWalk, def: ir::Definition, def_body: ir::Body, body: ir::Node, file: text) {
   w.pos = 0;
   w.stmt = 0;
   w.in_yield = false;
@@ -599,7 +600,7 @@ fn walk_body(b: ir::Bundle, w: &SurvivalWalk, def: ir::Definition, body: ir::Nod
   w.last_use_pos = [];
   w.mut_max_pos = [];
   w.cands = [];
-  ensure_var(w, scope_fn::count(def.variables));
+  ensure_var(w, scope_fn::count(def_body.variables));
   walk_survival(b, w, body);
 }
 
@@ -616,13 +617,14 @@ pub fn report_copies(e: el::El, b: ir::Bundle, std_end: integer) {
   w = fresh_walk(b);
   for d_nr in std_end..len(b.data.definitions) {
     def = b.data.definitions[d_nr]!;
-    body = def.code[0] ?? ir::NdNull;
+    def_body = b.data.bodies[d_nr]!;
+    body = def_body.code[0] ?? ir::NdNull;
     if def.def_type != el::DT_FUNCTION || (el_ir::unspan(body) is NdNull) {
       continue;
     }
-    walk_body(b, w, def, body, def.position.file);
+    walk_body(b, w, def, def_body, body, def.position.file);
     for c in w.cands {
-      row = copy_row(e, b, w, def, c);
+      row = copy_row(e, b, w, def, def_body, c);
       if row != null {
         rows += [row!];
       }
@@ -648,8 +650,8 @@ pub fn report_copies(e: el::El, b: ir::Bundle, std_end: integer) {
 }
 
 // The row of copy `c`; null where there is nothing to tell.
-fn copy_row(e: el::El, b: ir::Bundle, w: SurvivalWalk, def: ir::Definition, c: CopyCand) -> CopyRow? {
-  f = def.variables;
+fn copy_row(e: el::El, b: ir::Bundle, w: SurvivalWalk, def: ir::Definition, def_body: ir::Body, c: CopyCand) -> CopyRow? {
+  f = def_body.variables;
   if c.src < 0 {
     return null;
   }
@@ -681,18 +683,19 @@ pub fn advise_avoidable_copies(e: el::El, b: ir::Bundle, std_end: integer) {
   own = el_own_files::sources(e);
   for d_nr in std_end..len(b.data.definitions) {
     def = b.data.definitions[d_nr]!;
-    body = def.code[0] ?? ir::NdNull;
+    def_body = b.data.bodies[d_nr]!;
+    body = def_body.code[0] ?? ir::NdNull;
     if def.def_type != el::DT_FUNCTION || !own.contains(def.source) || (el_ir::unspan(body) is NdNull) {
       continue;
     }
     def_file = if def.position.file == "" { e.file } else { def.position.file };
     body = cgen_deferred::numbered(body);
-    walk_body(b, w, def, body, def_file);
+    walk_body(b, w, def, def_body, body, def_file);
 
     if len(w.cands) == 0 {
       continue;
     }
-    f = def.variables;
+    f = def_body.variables;
     seen_sites: vector<text> = [];
     for cand in w.cands {
       src = cand.src;
@@ -763,7 +766,7 @@ pub fn advise_avoidable_copies(e: el::El, b: ir::Bundle, std_end: integer) {
         if !use_leaves && !between_leaves && !(use_calls && between_calls) {
           use_named: vector<integer> = [];
           collect_named_vars(sp.ops[sp.use_j]!, use_named);
-          between_written = written_closure(b, def, between_ops);
+          between_written = written_closure(b, def_body, between_ops);
           conflict = false;
           for bw in between_written {
             if bw != src && use_named.contains(bw) {
@@ -776,7 +779,7 @@ pub fn advise_avoidable_copies(e: el::El, b: ir::Bundle, std_end: integer) {
             for bop in between_ops {
               collect_named_vars(bop, between_named);
             }
-            use_written = written_closure(b, def, [sp.ops[sp.use_j]!]);
+            use_written = written_closure(b, def_body, [sp.ops[sp.use_j]!]);
             for uw in use_written {
               if between_named.contains(uw) {
                 conflict = true;

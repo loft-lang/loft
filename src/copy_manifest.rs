@@ -738,7 +738,7 @@ pub fn lease_uncovered(data: &crate::data::Data) -> (usize, Vec<CopySite>) {
 /// variable that is only set to nothing, tested and released holds no copy.
 fn still_filled(data: &crate::data::Data, def_nr: u32, var: u16) -> bool {
     use crate::data::Value;
-    data.def(def_nr).code.any_node(&mut |n| {
+    data.body(def_nr).code.any_node(&mut |n| {
         matches!(n, Value::Call(d, args)
             if (data.def(*d).name() == "OpDatabase" || data.def(*d).name().starts_with("OpCopy"))
                 && args.iter().any(|a| matches!(a.unspan(), Value::Var(v) if *v == var)))
@@ -756,7 +756,7 @@ fn type_releases(data: &crate::data::Data, type_nr: u16) -> bool {
 /// The user function whose result an assignment of `var` in `def_nr` binds, if one does.
 fn called_function(data: &crate::data::Data, def_nr: u32, var: u16) -> Option<u32> {
     let mut found = None;
-    data.def(def_nr).code.walk(&mut |n| {
+    data.body(def_nr).code.walk(&mut |n| {
         if found.is_some() {
             return;
         }
@@ -824,12 +824,13 @@ pub fn report(data: &crate::data::Data) -> usize {
         );
         for s in &unjudged {
             let def = data.def(s.def_nr);
+            let def_body = data.body(s.def_nr);
             eprintln!(
                 "  lease-unjudged {} [{:?}]  fn {}  binding `{}`",
                 s.origin.backend(),
                 s.origin,
                 def.name,
-                def.variables.name(s.var)
+                def_body.variables.name(s.var)
             );
         }
     }
@@ -844,12 +845,13 @@ pub fn report(data: &crate::data::Data) -> usize {
     );
     for s in &bad {
         let def = data.def(s.def_nr);
-        let var_name = def.variables.name(s.var);
+        let def_body = data.body(s.def_nr);
+        let var_name = def_body.variables.name(s.var);
         // A `_`-prefixed binding is compiler-generated: the author never wrote it, so it is
         // OUR worklist, not theirs. Still reported — the guard's audience is the compiler —
         // but marked, so a stdlib internal is not mistaken for a user-visible copy.
         let origin_note = "copies";
-        let who = if def.variables.is_compiler_generated(s.var) {
+        let who = if def_body.variables.is_compiler_generated(s.var) {
             " (compiler-generated binding)"
         } else {
             ""
@@ -861,7 +863,7 @@ pub fn report(data: &crate::data::Data) -> usize {
             def.name,
             var_name,
             origin_note,
-            data.display_type_name(def.variables.tp(s.var)),
+            data.display_type_name(def_body.variables.tp(s.var)),
             who,
         );
     }

@@ -4683,7 +4683,8 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 args.first().is_some_and(|a| self.reads_an_answer(a))
             }
             Value::Call(d, _) => {
-                self.data.def(*d).is_loft_defined() && !self.data.def(*d).returned_ref
+                self.data.def(*d).is_loft_defined(self.data.body(*d))
+                    && !self.data.def(*d).returned_ref
             }
             Value::Block(b) => b
                 .operators

@@ -35,6 +35,7 @@ use held;
 use scope_displaced_closure;
 use ir_pass_tree;
 use scope_pure_reuse;
+use scope_witness;
 
 
 // The type of the value a node answers, where the node says it: a variable, a call, a call
@@ -266,7 +267,7 @@ fn place_arm_bind(b: ir::Bundle, ret: ir::TypeT) -> ArmBind {
 fn arm_callref_lift_type(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f: ir::Function) -> ArmBind {
   v_nr = match scope_fn::unspan(val) { NdCallRef { var } => var, _ => return no_bind() };
   // `@FR-B-RefType-Return` — a function value that answers a place gives the arm a record copied
-  // from it, as `call_arm_bind` gives the same call by name; a collection is copied where the
+  // from it, as `arm_call_owner` gives the same call by name; a collection is copied where the
   // walk names the binding.
   if binds::callref_answers_a_place(f, val) {
     return match scope_fn::base(scope_fn::tp(f, v_nr)) {
@@ -288,7 +289,8 @@ fn arm_callref_lift_type(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f:
     return no_bind();
   }
   def = b.data.definitions[callee!]!;
-  if !binds::has_code(def) || def.returned_ref || scope_inline_returns::callref_capture_blocks(s, b, val) {
+  def_body = b.data.bodies[callee!]!;
+  if !binds::has_code(def_body) || def.returned_ref || scope_inline_returns::callref_capture_blocks(s, b, val) {
     return no_bind();
   }
   ret = def.returned[0] ?? ir::TyVoid;
@@ -364,7 +366,8 @@ fn arm_bind(s: scope_scan::Scopes, b: ir::Bundle, tail: ir::Node, bound: integer
       if own::is_projection_op(b, def_nr) && bound != scope_fn::NONE && bound >= 0 && scope_scan::get(s.views_to_materialise, bound) >= 0 {
         return member_arm_bind(s, b, bound, f);
       }
-      return call_arm_bind(s, b, def_nr, tail, bound, f);
+      owner = arm_call_owner(s, b, def_nr, tail, bound, f);
+      return if owner == null { no_bind() } else { ArmBind { kind: 1, tp: owner!, elem: 0 } };
     },
     NdVar { n: x } => {
       // The arm names the binding through the split `@FR-B-Scope` made of its name (`var_mapping`).
@@ -439,23 +442,35 @@ fn member_arm_bind(s: scope_scan::Scopes, b: ir::Bundle, bound: integer, f: ir::
   no_bind()
 }
 
-// A named call's record answer takes a temp where the
-// caller must copy it (a borrowed or joined return), or an owned one where no binding is named:
-// the branch of a call argument, which no binding adopts (loft#2386).
-fn call_arm_bind(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, tail: ir::Node, bound: integer, f: ir::Function) -> ArmBind {
+// `@FR-O-Owner`, `@FR-H-Free` — is `bound` a view of what the arm it takes answers, though the arm's
+// call makes it a record of its own (`scope_witness::copies_what_it_names`)?  A name typed by a
+// return that names an argument is one, which releases nothing, and a witness of it counts every
+// such choice as a view.  Between that and a class that says "owned" the record had no owner, or
+// two where a later assignment made the name one (loft#3643).
+fn views_its_arms(s: scope_scan::Scopes, bound: integer, f: ir::Function) -> boolean {
+  // @FR-O-Proxy asks oracle — the class of the arm's own call is asked beside it.
+  scope_scan::get(s.owner_witness, bound) >= 0 || (!scope_fn::has_no_deps(scope_fn::tp(f, bound)) && !scope_fn::proxy_says_owned(f, bound))
+}
+
+// Who owns the record an arm's CALL answers: null where the binding that takes the arm does, or
+// where the call makes none; else the type of the temp that has to.  The one question for every
+// arm, asked before the lift, and again of a binding the lift made a view
+// (`lift_owned_call_tails`); `NONE` where no binding owns what it is handed.
+fn arm_call_owner(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, tail: ir::Node, bound: integer, f: ir::Function) -> ir::TypeT? {
+  named = bound != scope_fn::NONE && bound >= 0;
   // `@FR-G-Own` — a generator step's answer is the arm's own store: a binding that owns adopts
   // it, one that borrows had it held before the scan (`scope_steps::hold_borrowed_steps`), and
   // an argument's branch binds nothing.
   given = held::step_hands_over(b, f, tail);
   if given != null {
-    if bound != scope_fn::NONE && bound >= 0 {
-      return no_bind();
+    if named {
+      return null;
     }
-    return ArmBind { kind: 1, tp: scope_inline_returns::reopt(given! is TyOptional, scope_inline_returns::with_deps(scope_fn::peeled(given!), [])), elem: 0 };
+    return scope_inline_returns::reopt(given! is TyOptional, scope_inline_returns::with_deps(scope_fn::peeled(given!), []));
   }
   d = b.data.definitions[d_nr];
   if d == null || !binds::loft_defined(b, d_nr) {
-    return no_bind();
+    return null;
   }
   ret = d!.returned[0] ?? ir::TyVoid;
   opt = ret is TyOptional;
@@ -465,17 +480,21 @@ fn call_arm_bind(s: scope_scan::Scopes, b: ir::Bundle, d_nr: integer, tail: ir::
     _ => ir::TyVoid
   };
   if t is TyVoid {
-    return no_bind();
+    return null;
   }
   // `@FR-B-RefType-Return` — a call that answers a place binds as that place does.
   if d!.returned_ref && lent_without_a_copy(b, own::heap_def_nr(t) ?? -1) {
-    return no_bind();
+    return null;
   }
-  match scope_scan::ownership(s, b, tail) {
-    Owned => if bound == scope_fn::NONE || bound < 0 { ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, t), elem: 0 } } else { no_bind() },
-    Unknown => no_bind(),
-    _ => ArmBind { kind: 1, tp: scope_inline_returns::reopt(opt, t), elem: 0 }
+  held = match scope_scan::ownership(s, b, tail) {
+    Owned => named && !(scope_witness::copies_what_it_names(s, b, d_nr, tail) && views_its_arms(s, bound, f)),
+    Unknown => true,
+    _ => false
+  };
+  if held {
+    return null;
   }
+  scope_inline_returns::reopt(opt, t)
 }
 
 // Is `v` the temp a null discharge (`e ?? d`, `e ?? return`) hoists its subject into, so the
@@ -570,7 +589,9 @@ pub fn lift_join_arm_tails(s: scope_scan::Scopes, b: ir::Bundle, node: ir::Node,
   if scope_fn::has(s.multi_assigned, bound) {
     // The lift's copy moves into the binding at its bind (`scope_scan_set::lift_moves_into`);
     // where it does not, the binding's frees decline where it names the lift.
+    // The temp of an arm that is a call holds what the call answered, and is one of them.
     kept = [for t in lf.copied_tmp if !scope_scan_set::lift_moves_into(s, b, bound, t, f) { t }];
+    kept += [for t in lf.called if !scope_scan_set::lift_moves_into(s, b, bound, t, f) { t }];
     scope_scan_set::note_lift_viewers(s, bound, kept);
     return out;
   }
@@ -980,6 +1001,41 @@ fn loop_depth_at(s: scope_scan::Scopes, home: integer) -> integer {
   k
 }
 
+// `@FR-O-Owner`, `@FR-H-Free` — a tuple releases nothing of a member it views, so a record that an
+// arm of such a member's choice makes (`p = (if k { mk() } else { nd(x) }, 1)`, the return of `nd`
+// naming `x`) takes a temp of its own, declared at `home`, where the tuple lives.  `tp` is the type
+// of the name bound to the tuple, null for one handed to a call straight, which owns no member.  A
+// member that is one call has its owner from the parser.  The temps go into `out`.
+pub fn lift_viewed_member_arms(s: scope_scan::Scopes, b: ir::Bundle, node: ir::Node, tp: ir::TypeT?, home: integer, f: ir::Function, out: vector<integer>) -> ir::Node {
+  match node {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: lift_viewed_member_arms(s, b, inner, tp, home, f, out) },
+    NdTuple { items } => {
+      made: vector<ir::Node> = [];
+      for item in items {
+        elem = if tp == null { null } else { member_type(tp!, item#index) };
+        if scope_fn::unspan(item) is NdTuple {
+          made += [lift_viewed_member_arms(s, b, item, elem, home, f, out)];
+        } else if (elem == null || !scope_fn::has_no_deps(elem!)) && scope_witness::has_an_arm_that_names_its_argument(b, item) {
+          // @FR-O-Proxy asks oracle — the class of each arm's own call is asked beside it.
+          made += [lift_owned_call_tails(s, b, item, home, f, out)];
+        } else {
+          made += [item];
+        }
+      }
+      ir::NdTuple { items: made }
+    },
+    _ => node
+  }
+}
+
+// The type of member `i` where `tp` is a tuple's.
+fn member_type(tp: ir::TypeT, i: integer) -> ir::TypeT? {
+  match scope_fn::base(tp) {
+    TyTuple { elems } => elems[i],
+    _ => null
+  }
+}
+
 // A bare call arm minting a record takes a temp of
 // its own; the temps into `out`.
 fn lift_owned_call_tails(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, home: integer, f: ir::Function, out: vector<integer>) -> ir::Node {
@@ -1011,26 +1067,11 @@ fn lift_owned_call_tails(s: scope_scan::Scopes, b: ir::Bundle, n: ir::Node, home
       ir::NdInsert { items: ops }
     },
     NdCall { def_nr } => {
-      d = b.data.definitions[def_nr];
-      // `@FR-G-Own` — a generator step mints for its consumer as a minting call does.
-      given = held::step_hands_over(b, f, n);
-      if d == null || (given == null && !binds::loft_defined(b, def_nr)) {
+      owner = arm_call_owner(s, b, def_nr, n, scope_fn::NONE, f);
+      if owner == null || own::heap_def_nr(owner!) == null {
         return n;
       }
-      ret = given ?? d!.returned[0] ?? ir::TyVoid;
-      opt = ret is TyOptional;
-      t = match scope_fn::base(ret) {
-        TyReference { n: r } => ir::TyReference { n: r, dep: [] },
-        TyEnum { n: r, is_ref } => if is_ref { ir::TyEnum { n: r, is_ref: true, dep: [] } } else { ir::TyVoid },
-        _ => ir::TyVoid
-      };
-      if t is TyVoid {
-        return n;
-      }
-      if given == null && !(scope_scan::ownership(s, b, n) is Owned) {
-        return n;
-      }
-      tmp = scope_scan::new_lift_var(s, f, scope_inline_returns::reopt(opt, t));
+      tmp = scope_scan::new_lift_var(s, f, owner!);
       scope_scan::set_scope_of(s, tmp, home);
       scope_scan::put(s.lift_decl_depth, tmp, loop_depth_at(s, home));
       out += [tmp];
@@ -1539,14 +1580,15 @@ fn amp_writeback_owned_copy(s: scope_scan::Scopes, b: ir::Bundle, items: vector<
     return false;
   }
   callee = b.data.definitions[outer_call]!;
+  callee_body = b.data.bodies[outer_call]!;
   if arg_idx >= len(callee.attributes) {
     return false;
   }
-  pv = binds::var_named(callee.variables, callee.attributes[arg_idx]!.name);
-  if pv == 65535 || !(scope_fn::tp(callee.variables, pv) is TyRefVar) {
+  pv = binds::var_named(callee_body.variables, callee.attributes[arg_idx]!.name);
+  if pv == 65535 || !(scope_fn::tp(callee_body.variables, pv) is TyRefVar) {
     return false;
   }
-  if len(callee.code) == 0 || !sets_var(callee.code[0]!, pv) {
+  if len(callee_body.code) == 0 || !sets_var(callee_body.code[0]!, pv) {
     return false;
   }
   // A struct-ENUM place is a record in the holder's bytes as a struct field is, read through
@@ -1758,11 +1800,12 @@ fn reads_no_state(s: scope_scan::Scopes, b: ir::Bundle, operand: ir::Node, hoist
     NdVar { n: v } => !value_type_of(scope_fn::tp(f, v)) || !ops_write(s, hoisted, v),
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr]!;
+      d_body = b.data.bodies[def_nr]!;
       nm = d.name;
       if nm == "OpCreateStack" {
         return len(args) > 0 && scope_fn::is_var(args[0]!);
       }
-      value_operator = nm.starts_with("Op") && !binds::has_code(d) && value_type_of(d.returned[0] ?? ir::TyVoid)
+      value_operator = nm.starts_with("Op") && !binds::has_code(d_body) && value_type_of(d.returned[0] ?? ir::TyVoid)
         && (len(d.attributes) > 0 || nm.ends_with("FromNull"));
       if value_operator {
         for at in d.attributes {
@@ -2088,7 +2131,7 @@ fn callee_writes_vector(b: ir::Bundle, d: integer, k: integer, depth: integer) -
     }
     return false;
   }
-  code = b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  code = b.data.bodies[d]!.code[0] ?? ir::NdNull;
   scope_fn::is_null(code) || writes_vector_at(b, code, k, depth)
 }
 
@@ -2101,6 +2144,7 @@ fn scalar_param(b: ir::Bundle, d: integer, k: integer) -> boolean {
 // writes at some depth, as `k:<depths>`.
 pub fn vector_writes_fact(b: ir::Bundle, d: integer) -> text {
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   out: vector<text> = [];
   for k in 0..len(def.attributes) {
     if scalar_param(b, d, k) {
@@ -2108,7 +2152,7 @@ pub fn vector_writes_fact(b: ir::Bundle, d: integer) -> text {
     }
     depths = "";
     for t in 1..=WRITES_DEPTH {
-      if writes_vector_at(b, def.code[0]!, k, t) {
+      if writes_vector_at(b, def_body.code[0]!, k, t) {
         depths += "{t}";
       }
     }
@@ -2467,6 +2511,9 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
     av = a;
     if is_value_branch(a) && arm_tails_need_binding(s, b, a, scope_fn::NONE, f) {
       av = lift_join_arm_tails(s, b, a, s.scope, scope_fn::NONE, f);
+    } else if scope_fn::unspan(a) is NdTuple {
+      member_temps: vector<integer> = [];
+      av = lift_viewed_member_arms(s, b, a, null, s.scope, f, member_temps);
     }
     // `@FR-L-CapOwn` — a closure handed to a parameter that owns it stays inline: a temporary would be
     // a second name, released beside the callee's.
@@ -2903,19 +2950,4 @@ fn writes_var(b: ir::Bundle, v: ir::Node, x: integer) -> boolean {
 // `is_amp_rebindable_heap`: a `&` over a heap value.
 fn amp_rebindable_heap(t: ir::TypeT) -> boolean {
   scope_buffers::is_amp_rebindable_heap(t)
-}
-
-fn root_var(b: ir::Bundle, v: ir::Node) -> integer {
-  match scope_fn::unspan(v) {
-    NdVar { n } => n,
-    NdCall { def_nr, args } => {
-      nm = def_name(b, def_nr);
-      if (nm == "OpGetField" || nm == "OpGetVector") && len(args) > 0 {
-        root_var(b, args[0]!)
-      } else {
-        -1
-      }
-    },
-    _ => -1
-  }
 }

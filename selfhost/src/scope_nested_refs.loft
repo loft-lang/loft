@@ -259,6 +259,7 @@ fn whole_written_ref_params(b: ir::Bundle) -> hash<WholeEntry[key]> {
   rows: hash<WholeEntry[key]> = [];
   edges: vector<WholeEdge> = [];
   for def in b.data.definitions {
+    def_body = &b.data.bodies[def#index]!;
     // A function placed from its header (@PLN249 B10) writes what its header says.
     fact = own::placed_fact(b, def#index, "whole_ref");
     if fact != null {
@@ -271,10 +272,10 @@ fn whole_written_ref_params(b: ir::Bundle) -> hash<WholeEntry[key]> {
       }
       continue;
     }
-    if def.def_type != 1 || len(def.code) == 0 || scope_fn::is_null(def.code[0]!) {
+    if def.def_type != 1 || len(def_body.code) == 0 || scope_fn::is_null(def_body.code[0]!) {
       continue;
     }
-    collect_whole_in_node(b, def#index, def.variables, def.code[0]!, rows, edges);
+    collect_whole_in_node(b, def#index, def_body.variables, def_body.code[0]!, rows, edges);
   }
   changed = true;
   #ends "a fixpoint: a round goes on only when whole_note raises a row to a larger value taken from another row; keys and values are finite"
@@ -349,13 +350,14 @@ pub fn swap_facts(b: ir::Bundle) -> vector<text> {
   swaps: vector<vector<integer>> = [for _ in b.data.definitions { [] }];
   hands_on: vector<HandOn> = [];
   for def in b.data.definitions {
+    def_body = &b.data.bodies[def#index]!;
     d = def#index;
     placed = own::placed_numbers(b, d, "swaps");
     if placed != null {
       swaps[d] = placed!;
-    } else if def.def_type == 1 && len(def.code) > 0 && !(scope_fn::unspan(def.code[0]!) is NdNull) {
+    } else if def.def_type == 1 && len(def_body.code) > 0 && !(scope_fn::unspan(def_body.code[0]!) is NdNull) {
       direct: vector<integer> = [];
-      swap_step(b, d, def.variables, def.code[0]!, direct, hands_on);
+      swap_step(b, d, def_body.variables, def_body.code[0]!, direct, hands_on);
       swaps[d] = [for p in direct if p < len(def.attributes) { p }];
     }
   }
@@ -907,15 +909,16 @@ fn dead_at_swap(b: ir::Bundle, callee: integer, k: integer, j: integer) -> boole
     return false;
   }
   def = b.data.definitions[callee]!;
-  if k < 0 || j < 0 || k >= len(def.attributes) || j >= len(def.attributes) || len(def.code) == 0 {
+  def_body = b.data.bodies[callee]!;
+  if k < 0 || j < 0 || k >= len(def.attributes) || j >= len(def.attributes) || len(def_body.code) == 0 {
     return false;
   }
-  pk = scope_fn::var(def.variables, def.attributes[k]!.name);
-  pj = scope_fn::var(def.variables, def.attributes[j]!.name);
+  pk = scope_fn::var(def_body.variables, def.attributes[k]!.name);
+  pj = scope_fn::var(def_body.variables, def.attributes[j]!.name);
   if pk < 0 || pj < 0 {
     return false;
   }
-  match scope_fn::unspan(def.code[0]!) {
+  match scope_fn::unspan(def_body.code[0]!) {
     NdBlock { block } => {
       if len(block) == 0 {
         return false;
@@ -938,7 +941,7 @@ fn dead_at_swap(b: ir::Bundle, callee: integer, k: integer, j: integer) -> boole
         return false;
       }
       for pre_idx in 0..at {
-        if node_touches_swap_param(b, def.variables, ops[pre_idx]!, pk) {
+        if node_touches_swap_param(b, def_body.variables, ops[pre_idx]!, pk) {
           return false;
         }
       }
@@ -1210,11 +1213,12 @@ pub fn nested_ref_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_resh
   written = whole_written_ref_params(b);
   for d_nr in std_end..len(b.data.definitions) {
     def = b.data.definitions[d_nr]!;
-    if def.def_type != 1 || len(def.code) == 0 || (scope_fn::is_null(def.code[0]!)) {
+    def_body = b.data.bodies[d_nr]!;
+    if def.def_type != 1 || len(def_body.code) == 0 || (scope_fn::is_null(def_body.code[0]!)) {
       continue;
     }
-    f = def.variables;
-    code = def.code[0]!;
+    f = def_body.variables;
+    code = def_body.code[0]!;
     env: vector<BindRow> = [];
     collect_single_binds_walk(f, code, env);
     keyed_links: vector<integer> = [];

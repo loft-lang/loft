@@ -26,6 +26,7 @@ use scope_link_reaim;
 use scope_inline_returns;
 use ir_fill_loop;
 use ir_pass_tree;
+use vp_census;
 
 // The prefix of the local that holds a capture's copy.
 const KEEP = "__keep_capture_";
@@ -578,8 +579,8 @@ pub fn write_through_places(b: ir::Bundle, d: integer, idt: scope_link_reaim::Id
   row = b.data.definitions[cell]!.known_type;
   get_field = scope_fn::def_nr(b, "OpGetField");
   get_text = scope_fn::def_nr(b, "OpGetText");
-  code = b.data.definitions[d]!.code[0]!;
-  f = scope_fn::copy_function(b.data.definitions[d]!.variables);
+  code = b.data.bodies[d]!.code[0]!;
+  f = scope_fn::copy_function(b.data.bodies[d]!.variables);
   for v in 0..scope_fn::count(f) {
     if !any_of(keeps.halves, v) {
       continue;
@@ -614,8 +615,8 @@ pub fn write_through_places(b: ir::Bundle, d: integer, idt: scope_link_reaim::Id
     }
     code = write_back_to(code, idt, v, place, keeps.past);
   }
-  b.data.definitions[d].variables = f;
-  b.data.definitions[d].code = [code];
+  b.data.bodies[d].variables = f;
+  b.data.bodies[d].code = [code];
   plan
 }
 
@@ -728,8 +729,8 @@ fn mirrored(n: ir::Node) -> integer {
 // Give each capture of `found` its local, and write `keep = capture; capture = keep` in front of
 // each statement that ends it.
 pub fn write_keeps(b: ir::Bundle, d: integer, idt: scope_link_reaim::IdTree, found: vector<Kept>, planned: Plan) {
-  code = b.data.definitions[d]!.code[0]!;
-  f = scope_fn::copy_function(b.data.definitions[d]!.variables);
+  code = b.data.bodies[d]!.code[0]!;
+  f = scope_fn::copy_function(b.data.bodies[d]!.variables);
   keeps: vector<integer> = [];
   plan = planned.stmts;
   get_field = scope_fn::def_nr(b, "OpGetField");
@@ -739,6 +740,11 @@ pub fn write_keeps(b: ir::Bundle, d: integer, idt: scope_link_reaim::IdTree, fou
       if x.v == v {
         t = scope_fn::tp(f, v);
         if k < 0 {
+          // As a view copied at its bind tells it (`scope_phase`).
+          if (env_variable("LOFT_TRACE_DISTURB") ?? "") != "" {
+            place = scope_fn::depend(t)[0];
+            eprintln("[materialise] {b.data.definitions[d]!.name[2..]} `{vp_census::author_spelling(scope_fn::name(f, v))}` out of `{if place != null { scope_fn::name(f, place!) } else { "" }}`");
+          }
           k = scope_fn::add_temp_var(f, "{KEEP}{scope_fn::count(f)}", scope_fn::without_deps(t));
           f.variables[v].type_def = [scope_inline_returns::with_deps(t, scope_fn::depend(t) + [k])];
           keeps += [k];
@@ -747,8 +753,8 @@ pub fn write_keeps(b: ir::Bundle, d: integer, idt: scope_link_reaim::IdTree, fou
       }
     }
   }
-  b.data.definitions[d].variables = f;
-  b.data.definitions[d].code = [scope_link_reaim::prepend_entry_nulls(insert_before(code, idt, plan), keeps + planned.nulls)];
+  b.data.bodies[d].variables = f;
+  b.data.bodies[d].code = [scope_link_reaim::prepend_entry_nulls(insert_before(code, idt, plan), keeps + planned.nulls)];
 }
 
 // A record copies at the bind, and the capture is a place in the copy; a collection's copy is

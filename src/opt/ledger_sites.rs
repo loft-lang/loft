@@ -260,10 +260,10 @@ pub fn rewrite_program(data: &mut Data) {
     let mut sites: Vec<Site> = Vec::new();
     for d_nr in 0..data.definitions.len() {
         let d = d_nr as u32;
-        if data.def_type(d) != DefType::Function || !data.def(d).is_loft_defined() {
+        if data.def_type(d) != DefType::Function || !data.def(d).is_loft_defined(data.body(d)) {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d_nr].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d_nr].code, Value::Null);
         let body = body_hash(data, &code);
         let function = data.def(d).name().to_string();
         for_each_site(&mut code, &ops, &mut |n, kind, ordinal| {
@@ -287,7 +287,7 @@ pub fn rewrite_program(data: &mut Data) {
                 kind,
             });
         });
-        data.definitions[d_nr].code = code;
+        data.bodies[d_nr].code = code;
     }
     ledger::arm(&sites);
     data.ledger_sites = sites;

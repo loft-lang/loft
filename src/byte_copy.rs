@@ -28,7 +28,7 @@ pub fn rewrite(data: &mut Data, database: &mut crate::database::Stores, d_nr: u3
         return;
     }
     let push_byte = data.def_nr("OpPushByte");
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     if code.any_node(&mut |n| matches!(n, Value::Call(d, _) if *d == push_byte)) {
         let ops = Ops::new(data);
         let cx = Cx {
@@ -57,7 +57,7 @@ pub fn rewrite(data: &mut Data, database: &mut crate::database::Stores, d_nr: u3
             crate::text_run::rewrite(data, d_nr, &mut code);
         }
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
 }
 
 struct Cx<'a> {
@@ -306,8 +306,8 @@ fn guarded(c: Copy, original: Value, tp: i32, cx: &Cx) -> Value {
         eprintln!(
             "[byte-copy] fn={} ADMITTED: `{}` takes the bytes of {src_kind} `{}` as one append",
             cx.data.def(cx.d_nr).name(),
-            cx.data.def(cx.d_nr).variables().name(c.buf),
-            cx.data.def(cx.d_nr).variables().name(src_var)
+            cx.data.body(cx.d_nr).variables().name(c.buf),
+            cx.data.body(cx.d_nr).variables().name(src_var)
         );
     }
     let ops = cx.ops;
@@ -367,14 +367,15 @@ fn guarded(c: Copy, original: Value, tp: i32, cx: &Cx) -> Value {
 fn decline(cx: &Cx, buf: u16, why: &'static str) {
     if crate::rewrite_census::declines_wanted() {
         let def = cx.data.def(cx.d_nr);
-        let site = format!("{}:{}", def.name(), def.variables().name(buf));
+        let def_body = cx.data.body(cx.d_nr);
+        let site = format!("{}:{}", def.name(), def_body.variables().name(buf));
         crate::rewrite_census::declined("R-ByteCopy", &site, why);
     }
     if crate::keys::trace_byte_copy() {
         eprintln!(
             "[byte-copy] fn={} buf={} keeps its loop: {why}",
             cx.data.def(cx.d_nr).name(),
-            cx.data.def(cx.d_nr).variables().name(buf)
+            cx.data.body(cx.d_nr).variables().name(buf)
         );
     }
 }

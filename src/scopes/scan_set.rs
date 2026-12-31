@@ -352,8 +352,7 @@ impl Scopes<'_> {
             // @FR-O-Override binding releases nothing, and the lift would leak.
             && function.tp(v).depend().is_empty()
             && !function.is_skip_free(v)
-            && matches!(function.tp(v).base(), Type::Reference(_, _))
-            && !data.type_owns_droppable_anywhere(function.tp(v))
+            && is_movable_record(function.tp(v), data)
     }
 
     /// `@FR-H-FreeTwice` — `v` names the store of a `__lift_N` its value handed it on some
@@ -690,6 +689,9 @@ impl Scopes<'_> {
         // inside a deeper loop the free would re-run on iterations 2+ and
         // release the previous iteration's VIEWED store.
         let mut transition_free: Option<Value> = None;
+        // The store this rebind displaces is released ahead of it, on every run: nothing behind
+        // the bind releases it once more ([`Self::kept_displaced_free`]).
+        let mut released_ahead = false;
         // The same transition for a TUPLE: reassigning a tuple local installs new
         // elements over the old ones, and without this the previous turn's owned
         // element stores are named by nobody.  Invisible until a call-site return
@@ -944,7 +946,22 @@ impl Scopes<'_> {
             // the freed slot.  A value join names one work-ref per arm, and each is disarmed
             // (loft#2726).  A backing this scan could not track — a STATEMENT join that
             // dropped it — keeps the bare free, and with it the work-ref's second release.
+            released_ahead = ahead_is_the_one_release();
+            let hookless = released_ahead && drop_hook(function, v, data).is_none();
             transition_free = Some(match self.construction_backing.get(&v) {
+                // `@FR-O-Buffer` — of a choice, the arm that did not run keeps in its work-ref what
+                // an earlier pass of a loop built there.  Where every arm built in one, the
+                // work-refs are released, each its own store, and the local names one of them.
+                Some(ws) if hookless && self.arm_backings.get(&v) == Some(ws) => {
+                    let null = || Value::Call(data.def_nr("OpNullRefSentinel"), vec![]);
+                    let mut ops: Vec<Value> = ws
+                        .iter()
+                        .flat_map(|&w| [call("OpFreeRef", w, data), v_set(w, null())])
+                        .collect();
+                    // The local's own rebind releases what it names: it names nothing.
+                    ops.push(call("OpInitRefSentinel", v, data));
+                    Value::Insert(ops)
+                }
                 Some(ws) => {
                     let mut ops = Vec::with_capacity(2 + ws.len());
                     if let Some(hook) = drop_hook(function, v, data) {
@@ -1068,6 +1085,9 @@ impl Scopes<'_> {
                 if ws.is_empty() {
                     self.construction_backing.remove(&v);
                 } else {
+                    if ws.len() > 1 && built_in_every_arm(value, &ws, data) {
+                        self.arm_backings.insert(v, ws.clone());
+                    }
                     self.construction_backing.insert(v, ws);
                 }
             }
@@ -1954,6 +1974,16 @@ impl Scopes<'_> {
             }
             rewritten_arms = rw;
             &rewritten_arms
+        } else if matches!(value.unspan(), Value::Tuple(_)) {
+            let mut rw = value.clone();
+            let home = self.var_scope.get(&v).copied().unwrap_or(self.scope);
+            let tp = function.tp(v).clone();
+            if self.lift_viewed_member_arms(&mut rw, Some(&tp), home, function, data) {
+                rewritten_arms = rw;
+                &rewritten_arms
+            } else {
+                value
+            }
         } else {
             value
         };
@@ -3039,10 +3069,12 @@ impl Scopes<'_> {
         // rebind dropped that copy (`cond = mc.cond` then `cond = NdIf { a: cond!, … }`).  The
         // store it held is released after the new value lands, unless it is the buffer's or
         // the one the local holds now.  `LOFT_NO_KEPT_DISPLACED_FREE=1` drops it as before.
-        let displaced = match (
-            displaced,
-            self.kept_displaced_free(v, was_in_scope, &set_value, function, data),
-        ) {
+        let kept = if released_ahead {
+            None
+        } else {
+            self.kept_displaced_free(v, was_in_scope, &set_value, function, data)
+        };
+        let displaced = match (displaced, kept) {
             (d, None) => d,
             (None, Some((pre, post))) => Some((pre, post)),
             (Some((mut pre, mut post)), Some((p2, q2))) => {
@@ -3141,10 +3173,11 @@ impl Scopes<'_> {
             _ => return false,
         };
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         // The `["??"]` marker is the callee's own word that its return is a `Join` — the
         // buffer on one arm, the argument on the other — so it is excluded by name as well
         // as by the oracle's verdict.
-        def.code != Value::Null
+        def_body.code != Value::Null
             && !def.returns_borrowed_view()
             && !def.returned().depend().contains(&u16::MAX)
             && !crate::use_analysis::callref_capture_blocks(data, self.d_nr, value)
@@ -3314,9 +3347,18 @@ fn lifted_view_root(value: &Value, data: &Data) -> Option<u16> {
 
 /// The lift's half of [`Scopes::lift_moves_into`]: a record with no hook anywhere.
 fn is_movable_lift(t: u16, function: &Function, data: &Data) -> bool {
-    function.is_lift_temp(t)
-        && matches!(function.tp(t).base(), Type::Reference(_, _))
-        && !data.type_owns_droppable_anywhere(function.tp(t))
+    function.is_lift_temp(t) && is_movable_record(function.tp(t), data)
+}
+
+/// A record or a payload enum's record, with no hook anywhere: one store, which a move resets one
+/// name of.  `LOFT_NO_ENUM_LIFT_MOVE=1` leaves the enum's with the lift.
+fn is_movable_record(tp: &Type, data: &Data) -> bool {
+    let record = match tp.base() {
+        Type::Reference(_, _) => true,
+        Type::Enum(_, true, _) => !crate::keys::env_set("LOFT_NO_ENUM_LIFT_MOVE"),
+        _ => false,
+    };
+    record && !data.type_owns_droppable_anywhere(tp)
 }
 
 /// Does some arm of `value` END in `t` or a projection of it, so that the binding it is assigned
@@ -3378,6 +3420,25 @@ fn call_view_root(value: &Value, data: &Data) -> Option<u16> {
 /// then report.
 fn lift_projection_view_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_LIFT_PROJECTION_VIEW").is_some())
+}
+
+/// Does every arm of `value` that answers a record build it in one of the work-refs `ws`?
+fn built_in_every_arm(value: &Value, ws: &[u16], data: &Data) -> bool {
+    let mut tails = Vec::new();
+    super::witness::value_tails(value, &mut tails);
+    tails.iter().all(|t| match t {
+        Value::Var(w) => ws.contains(w),
+        Value::Call(d, _) => data.def(*d).name() == "OpNullRefSentinel",
+        Value::Null => true,
+        _ => false,
+    })
+}
+
+/// `LOFT_NO_ONE_DISPLACED_RELEASE=1` (STORE_RECORDS.md § The checks): a local whose displaced store
+/// is released ahead of the rebind has it released behind it as well — the re-free the store
+/// records must then report.
+fn ahead_is_the_one_release() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_ONE_DISPLACED_RELEASE").is_some())
 }
 
 /// Does `value` end — through the tails of its blocks — in an `if`?
@@ -4025,8 +4086,8 @@ impl Scopes<'_> {
         self.witness_reach
             .entry(v)
             .or_insert_with(|| {
-                let def = data.def(d_nr);
-                derived_locals(&def.code, def.variables(), &[v, ov])
+                let def_body = data.body(d_nr);
+                derived_locals(&def_body.code, def_body.variables(), &[v, ov])
             })
             .as_ref()
     }

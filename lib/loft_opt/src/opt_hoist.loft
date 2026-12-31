@@ -40,7 +40,7 @@ fn def_name(b: ir::Bundle, d: integer) -> text {
 
 // `rebound_vars` with `close_over_links`: the variables the loop rebinds — a `Set`, a tuple
 // write, the re-mint of a hidden pass-2 buffer — and every link that may name one of them.
-pub fn rebound_vars(b: ir::Bundle, d: ir::Definition, lp: ir::Block) -> vector<boolean> {
+pub fn rebound_vars(b: ir::Bundle, d: ir::Body, lp: ir::Block) -> vector<boolean> {
   count = len(d.variables.variables);
   rebound: vector<boolean> = [for _ in 0..count { false }];
   whole = ir::NdInsert { items: lp.operators };
@@ -83,7 +83,7 @@ pub fn rebound_vars(b: ir::Bundle, d: ir::Definition, lp: ir::Block) -> vector<b
 // `vector_candidates`: the vectors the loop's body indexes (`OpGetVector`, its nullable twin)
 // by a pure path, in first-appearance order, but for those rooted at a variable the body
 // rebinds.
-fn vector_candidates(b: ir::Bundle, d: ir::Definition, lp: ir::Block) -> vector<Held> {
+fn vector_candidates(b: ir::Bundle, d: ir::Body, lp: ir::Block) -> vector<Held> {
   found = indexed_vectors(b, d, lp);
   rebound = rebound_vars(b, d, lp);
   out: vector<Held> = [];
@@ -104,7 +104,7 @@ fn peel_link(t: ir::TypeT) -> ir::TypeT {
 }
 
 // `indexed_vectors`: the vectors the body indexes by a pure path, rebound or not.
-fn indexed_vectors(b: ir::Bundle, d: ir::Definition, lp: ir::Block) -> vector<Held> {
+fn indexed_vectors(b: ir::Bundle, d: ir::Body, lp: ir::Block) -> vector<Held> {
   found: vector<Held> = [];
   whole = ir::NdInsert { items: lp.operators };
   opt_non_sentinel::walk(whole, fn(n: ir::Node) {
@@ -178,7 +178,7 @@ fn nothing() -> LoopHoist {
 // `owned_local`: a local that owns its store — no parameter, no link, not captured, and
 // depending on nothing but its own hidden store witness (`@FR-O-Proxy`): `@FR-R-Alias`'s
 // exclusivity test.  The link test sees through a `τ?` slot (`@FR-N-Shape`).
-pub fn owned_local(d: ir::Definition, r: integer) -> boolean {
+pub fn owned_local(d: ir::Body, r: integer) -> boolean {
   v = d.variables.variables[r]!;
   if v.argument || v.captured || (binds::base(v.type_def[0] ?? ir::TyVoid) is TyRefVar) {
     return false;
@@ -193,9 +193,9 @@ pub fn owned_local(d: ir::Definition, r: integer) -> boolean {
 
 // `work_buffer_arg`: is `r` a parameter `@FR-R-WorkBuffer` promoted from a local — a scratch
 // buffer the caller hands to this call alone, so exclusive as the owned local it was?
-pub fn work_buffer_arg(d: ir::Definition, r: integer) -> boolean {
+pub fn work_buffer_arg(d: ir::Definition, d_body: ir::Body, r: integer) -> boolean {
   pos = 0;
-  for v in d.variables.variables {
+  for v in d_body.variables.variables {
     if v.argument {
       if v#index == r {
         return pos < len(d.attributes) && d.attributes[pos]!.work_buffer;
@@ -207,9 +207,9 @@ pub fn work_buffer_arg(d: ir::Definition, r: integer) -> boolean {
 }
 
 // `retbuf_var`: the variable of the function's hidden return buffer, -1 for none.
-pub fn retbuf_var(d: ir::Definition) -> integer {
+pub fn retbuf_var(d: ir::Definition, d_body: ir::Body) -> integer {
   attr = binds::hidden_return_buffer_attr(d) ?? return -1;
-  binds::var_named(d.variables, d.attributes[attr]!.name)
+  binds::var_named(d_body.variables, d.attributes[attr]!.name)
 }
 
 // The paths the loop pushes to (`@FR-R-Push`): its fusable scalar pushes, then its kept
@@ -289,7 +289,8 @@ fn reserved_roots(b: ir::Bundle, lp: ir::Block) -> vector<integer> {
 fn hoist_paths(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd: integer, lp: ir::Block) -> LoopHoist {
   tier = (if (env_variable("LOFT_NO_WRITE_HOIST") ?? "0") == "0" { 1 } else { 0 }) + (if (env_variable("LOFT_NO_PUSH_HOIST") ?? "0") == "0" { 4 } else { 0 }) + (if (env_variable("LOFT_NO_MINT_HOIST") ?? "0") == "0" { 8 } else { 0 });
   d = b.data.definitions[vd]!;
-  fresh: vector<boolean> = [for _ in 0..len(d.variables.variables) { false }];
+  d_body = b.data.bodies[vd]!;
+  fresh: vector<boolean> = [for _ in 0..len(d_body.variables.variables) { false }];
   blocked = false;
   for op in lp.operators {
     if !blocked && opt_writes::blocks_under(b, w, vd, op, tier, fresh) {
@@ -303,7 +304,7 @@ fn hoist_paths(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd
     if (env_variable("LOFT_NO_TEXT_SET_HEADER") ?? "0") != "0" {
       return declined(b, w, facts, vd, lp);
     }
-    again: vector<boolean> = [for _ in 0..len(d.variables.variables) { false }];
+    again: vector<boolean> = [for _ in 0..len(d_body.variables.variables) { false }];
     for op in lp.operators {
       if opt_writes::blocks_under(b, w, vd, op, tier + 16, again) {
         return declined(b, w, facts, vd, lp);
@@ -311,11 +312,11 @@ fn hoist_paths(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd
     }
     text_grown = true;
   }
-  out = LoopHoist { vectors: vector_candidates(b, d, lp), pushes: [], mint_pushes: [], growth_free: true, sole_push: false, movers: [], scalars: [], declined: false };
+  out = LoopHoist { vectors: vector_candidates(b, d_body, lp), pushes: [], mint_pushes: [], growth_free: true, sole_push: false, movers: [], scalars: [], declined: false };
   // `@FR-R-Inputs` — what an admitted callee indexes off a vector the body passes it joins
   // the candidates, re-spelled over the argument.
   if opt_inputs::enabled() {
-    in_rebound = rebound_vars(b, d, lp);
+    in_rebound = rebound_vars(b, d_body, lp);
     for in_site in opt_inputs::calls_in(b, ir::NdInsert { items: lp.operators }) {
       in_args = in_site.args;
       in_fi = opt_inputs::of(b, w, in_site.d);
@@ -356,7 +357,7 @@ fn hoist_paths(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd
             path = "";
             root = -1;
             vtp = 0;
-            vector = opt_push::mint_target(b, d, "OpNewRecord", args, path, root, vtp);
+            vector = opt_push::mint_target(b, d_body, "OpNewRecord", args, path, root, vtp);
             if path != "" {
               q = record_push && opt_push::mint_push_qualifies(b, vtp, heap_push);
               at = -1;
@@ -432,7 +433,7 @@ fn hoist_paths(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd
   // (`LOFT_NO_REBOUND_MOVER`) as the C writer runs it: `FnWriter::verdict` hands `hoistable`
   // no emitter-owned buffers, so `rebinds_alias_free` admits no rebind and the tier's other
   // allowances (`blocks_header_hoist`) have nothing to name.
-  rebound = rebound_vars(b, d, lp);
+  rebound = rebound_vars(b, d_body, lp);
   for p in pushes {
     if rebound[p.root]! {
       return apart_hoist(b, w, facts, vd, lp);
@@ -463,14 +464,14 @@ fn hoist_paths(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd
       others = true;
     }
   }
-  retbuf = retbuf_var(d);
+  retbuf = retbuf_var(d, d_body);
   kept: vector<Held> = [];
   if len(moved) > 1 || others {
     // Every push root must be exclusive (`@FR-R-Alias`): a local that owns its store, the
     // function's own return buffer, a work buffer.
     any_retbuf = false;
     for p in moved {
-      if !(owned_local(d, p.root) || p.root == retbuf || work_buffer_arg(d, p.root)) {
+      if !(owned_local(d_body, p.root) || p.root == retbuf || work_buffer_arg(d, d_body, p.root)) {
         return apart_hoist(b, w, facts, vd, lp);
       }
       if p.root == retbuf {
@@ -492,7 +493,7 @@ fn hoist_paths(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd
           is_mover = true;
         }
       }
-      if is_mover || owned_local(d, q.root) || (d.variables.variables[q.root]!.argument && !any_retbuf) || apart {
+      if is_mover || owned_local(d_body, q.root) || (d_body.variables.variables[q.root]!.argument && !any_retbuf) || apart {
         kept += [q];
       }
     }
@@ -552,7 +553,7 @@ pub fn push_size(b: ir::Bundle, lp: ir::Block, path: text) -> integer {
 // only, with `in_place`): `d`'s header may be taken at the bind (`@FR-R-View`).  The local,
 // or -1.
 pub fn view_def_header(b: ir::Bundle, w: opt_writes::Writes, vd: integer, stmts: vector<ir::Node>, at: integer, in_place: boolean) -> integer {
-  def = b.data.definitions[vd]!;
+  def = b.data.bodies[vd]!;
   d = -1;
   rhs = ir::NdNull;
   match loop_shape::unspan(stmts[at]!) {
@@ -617,7 +618,7 @@ pub fn view_def_header(b: ir::Bundle, w: opt_writes::Writes, vd: integer, stmts:
 
 // The element size of the records the loop mints into `path` (`mint_size`), 0 for none.
 pub fn mint_size(b: ir::Bundle, vd: integer, lp: ir::Block, path: text) -> integer {
-  d = b.data.definitions[vd]!;
+  d = b.data.bodies[vd]!;
   size = [0];
   whole = ir::NdInsert { items: lp.operators };
   opt_non_sentinel::walk(whole, fn(n: ir::Node) {
@@ -649,14 +650,15 @@ fn apart_hoist(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd
     return nothing();
   }
   d = b.data.definitions[vd]!;
-  candidates = vector_candidates(b, d, lp);
+  d_body = b.data.bodies[vd]!;
+  candidates = vector_candidates(b, d_body, lp);
   paths: vector<text> = [];
   roots: vector<integer> = [];
   for c in candidates {
     paths += [c.path];
     roots += [c.root];
   }
-  lent: vector<boolean> = [for v in d.variables.variables { work_buffer_arg(d, v#index) }];
+  lent: vector<boolean> = [for v in d_body.variables.variables { work_buffer_arg(d, d_body, v#index) }];
   keep = opt_apart::apart_headers(b, w, facts, vd, lp, paths, roots, lent);
   out = nothing();
   for c in candidates {
@@ -710,9 +712,10 @@ pub fn with_rebound(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Fact
     return;
   }
   d = b.data.definitions[vd]!;
-  rebound = rebound_vars(b, d, lp);
+  d_body = b.data.bodies[vd]!;
+  rebound = rebound_vars(b, d_body, lp);
   candidates: vector<Held> = [];
-  for c in indexed_vectors(b, d, lp) {
+  for c in indexed_vectors(b, d_body, lp) {
     if c.path.ends_with(":") && rebound[c.root]! && navigates(b, lp, c.root) {
       candidates += [c];
     }
@@ -726,7 +729,7 @@ pub fn with_rebound(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Fact
     paths += [c.path];
     roots += [c.root];
   }
-  lent: vector<boolean> = [for x in d.variables.variables { work_buffer_arg(d, x#index) }];
+  lent: vector<boolean> = [for x in d_body.variables.variables { work_buffer_arg(d, d_body, x#index) }];
   keep = opt_apart::apart_headers(b, w, facts, vd, lp, paths, roots, lent);
   // Held alone, the stores they live in grow nowhere in the loop: each carries its base.
   alone = len(v.vectors) == 0 && len(v.pushes) == 0 && len(v.mint_pushes) == 0 && len(v.scalars) == 0;
@@ -762,9 +765,10 @@ pub fn with_grown(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts,
     return pending;
   }
   d = b.data.definitions[vd]!;
-  rebound = rebound_vars(b, d, lp);
+  d_body = b.data.bodies[vd]!;
+  rebound = rebound_vars(b, d_body, lp);
   candidates: vector<Held> = [];
-  for c in indexed_vectors(b, d, lp) {
+  for c in indexed_vectors(b, d_body, lp) {
     if c.path.ends_with(":") && !rebound[c.root]! {
       candidates += [c];
     }
@@ -774,7 +778,7 @@ pub fn with_grown(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts,
   }
   paths: vector<text> = [for c in candidates { c.path }];
   roots: vector<integer> = [for c in candidates { c.root }];
-  lent: vector<boolean> = [for x in d.variables.variables { work_buffer_arg(d, x#index) }];
+  lent: vector<boolean> = [for x in d_body.variables.variables { work_buffer_arg(d, d_body, x#index) }];
   keep = opt_apart::grown_headers(b, w, facts, vd, lp, paths, roots, lent);
   for c in candidates {
     if !keep[c#index]! {
@@ -819,7 +823,7 @@ pub fn hoistable(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, 
   if out.declined || (env_variable("LOFT_NO_SCALAR_HOIST") ?? "0") != "0" {
     return out;
   }
-  d = b.data.definitions[vd]!;
+  d = b.data.bodies[vd]!;
   rebound = rebound_vars(b, d, lp);
   found: vector<Scalar> = [];
   whole = ir::NdInsert { items: lp.operators };
@@ -1085,9 +1089,9 @@ fn placement(b: ir::Bundle, s: ir::Node, tp: &integer) -> integer {
   }
 }
 
-fn apart_fresh_node(b: ir::Bundle, d: ir::Definition, node: ir::Node, path: text, fresh: vector<boolean>) -> boolean {
+fn apart_fresh_node(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, node: ir::Node, path: text, fresh: vector<boolean>) -> boolean {
   match node {
-    NdSpan { pos: _, inner } => return apart_fresh_node(b, d, inner, path, fresh),
+    NdSpan { pos: _, inner } => return apart_fresh_node(b, d, d_body, inner, path, fresh),
     _ => {},
   }
   grew = false;
@@ -1100,7 +1104,7 @@ fn apart_fresh_node(b: ir::Bundle, d: ir::Definition, node: ir::Node, path: text
             name = def_name(b, def_nr);
             at = ""; r = -1; vtp = -1;
             if name == "OpNewRecord" {
-              _ = opt_push::mint_target(b, d, name, args, at, r, vtp);
+              _ = opt_push::mint_target(b, d_body, name, args, at, r, vtp);
             }
             first = if len(args) > 0 { loop_shape::var_of(loop_shape::unspan(args[0])) } else { -1 };
             ret = binds::hidden_return_buffer_attr(b.data.definitions[def_nr]!);
@@ -1127,27 +1131,27 @@ fn apart_fresh_node(b: ir::Bundle, d: ir::Definition, node: ir::Node, path: text
     grew = true;
   }
   match node {
-    NdCall { def_nr: _, args } => for a in args { if apart_fresh_node(b, d, a, path, fresh) { grew = true; } },
-    NdCallRef { var: _, args } => for a in args { if apart_fresh_node(b, d, a, path, fresh) { grew = true; } },
-    NdInsert { items } => for a in items { if apart_fresh_node(b, d, a, path, fresh) { grew = true; } },
-    NdTuple { items } => for a in items { if apart_fresh_node(b, d, a, path, fresh) { grew = true; } },
-    NdParallel { arms } => for a in arms { if apart_fresh_node(b, d, a, path, fresh) { grew = true; } },
-    NdBlock { block } => for a in block[0].operators { if apart_fresh_node(b, d, a, path, fresh) { grew = true; } },
-    NdLoop { block } => for a in block[0].operators { if apart_fresh_node(b, d, a, path, fresh) { grew = true; } },
-    NdSet { var: _, inner } => if apart_fresh_node(b, d, inner, path, fresh) { grew = true; },
-    NdReturn { inner } => if apart_fresh_node(b, d, inner, path, fresh) { grew = true; },
-    NdDrop { inner } => if apart_fresh_node(b, d, inner, path, fresh) { grew = true; },
-    NdYield { inner } => if apart_fresh_node(b, d, inner, path, fresh) { grew = true; },
-    NdTuplePut { var: _, idx: _, inner } => if apart_fresh_node(b, d, inner, path, fresh) { grew = true; },
+    NdCall { def_nr: _, args } => for a in args { if apart_fresh_node(b, d, d_body, a, path, fresh) { grew = true; } },
+    NdCallRef { var: _, args } => for a in args { if apart_fresh_node(b, d, d_body, a, path, fresh) { grew = true; } },
+    NdInsert { items } => for a in items { if apart_fresh_node(b, d, d_body, a, path, fresh) { grew = true; } },
+    NdTuple { items } => for a in items { if apart_fresh_node(b, d, d_body, a, path, fresh) { grew = true; } },
+    NdParallel { arms } => for a in arms { if apart_fresh_node(b, d, d_body, a, path, fresh) { grew = true; } },
+    NdBlock { block } => for a in block[0].operators { if apart_fresh_node(b, d, d_body, a, path, fresh) { grew = true; } },
+    NdLoop { block } => for a in block[0].operators { if apart_fresh_node(b, d, d_body, a, path, fresh) { grew = true; } },
+    NdSet { var: _, inner } => if apart_fresh_node(b, d, d_body, inner, path, fresh) { grew = true; },
+    NdReturn { inner } => if apart_fresh_node(b, d, d_body, inner, path, fresh) { grew = true; },
+    NdDrop { inner } => if apart_fresh_node(b, d, d_body, inner, path, fresh) { grew = true; },
+    NdYield { inner } => if apart_fresh_node(b, d, d_body, inner, path, fresh) { grew = true; },
+    NdTuplePut { var: _, idx: _, inner } => if apart_fresh_node(b, d, d_body, inner, path, fresh) { grew = true; },
     NdIf { cond, t, f } => {
-      if apart_fresh_node(b, d, cond, path, fresh) { grew = true; }
-      if apart_fresh_node(b, d, t, path, fresh) { grew = true; }
-      if apart_fresh_node(b, d, f, path, fresh) { grew = true; }
+      if apart_fresh_node(b, d, d_body, cond, path, fresh) { grew = true; }
+      if apart_fresh_node(b, d, d_body, t, path, fresh) { grew = true; }
+      if apart_fresh_node(b, d, d_body, f, path, fresh) { grew = true; }
     },
     NdIter { var: _, create, next, init } => {
-      if apart_fresh_node(b, d, create, path, fresh) { grew = true; }
-      if apart_fresh_node(b, d, next, path, fresh) { grew = true; }
-      if apart_fresh_node(b, d, init, path, fresh) { grew = true; }
+      if apart_fresh_node(b, d, d_body, create, path, fresh) { grew = true; }
+      if apart_fresh_node(b, d, d_body, next, path, fresh) { grew = true; }
+      if apart_fresh_node(b, d, d_body, init, path, fresh) { grew = true; }
     },
     _ => {},
   }
@@ -1157,14 +1161,14 @@ fn apart_fresh_node(b: ir::Bundle, d: ir::Definition, node: ir::Node, path: text
 // `apart_fresh`: the variables FRESH each pass, to a fixed point — the elements minted on
 // `path`, a placed record, a pooled call buffer, the result of a call handed a fresh buffer as
 // its return buffer, and a field view into a fresh record.
-fn apart_fresh(b: ir::Bundle, d: ir::Definition, ops: vector<ir::Node>, path: text) -> vector<boolean> {
-  fresh: vector<boolean> = [for _ in 0..len(d.variables.variables) { false }];
+fn apart_fresh(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, ops: vector<ir::Node>, path: text) -> vector<boolean> {
+  fresh: vector<boolean> = [for _ in 0..len(d_body.variables.variables) { false }];
   grew = true;
   #ends "a fixpoint: fresh[v] only turns true, once per variable, and a round that sets none leaves grew false"
   while grew {
     grew = false;
     for op in ops {
-      if apart_fresh_node(b, d, op, path, fresh) {
+      if apart_fresh_node(b, d, d_body, op, path, fresh) {
         grew = true;
       }
     }
@@ -1217,16 +1221,16 @@ fn mentions_ok(b: ir::Bundle, n: ir::Node, p: integer, allowed: vector<boolean>)
   true
 }
 
-fn apart_mint_node(b: ir::Bundle, d: ir::Definition, node: ir::Node, heap_push: boolean, target: &text, root: &integer, vectors: vector<ir::Node>) -> boolean {
+fn apart_mint_node(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, node: ir::Node, heap_push: boolean, target: &text, root: &integer, vectors: vector<ir::Node>) -> boolean {
   match node {
-    NdSpan { pos: _, inner } => return apart_mint_node(b, d, inner, heap_push, target, root, vectors),
+    NdSpan { pos: _, inner } => return apart_mint_node(b, d, d_body, inner, heap_push, target, root, vectors),
     _ => {},
   }
   match node {
     NdCall { def_nr, args } => {
       if def_name(b, def_nr) == "OpNewRecord" {
         at = ""; r = -1; vtp = -1;
-        found = opt_push::mint_target(b, d, "OpNewRecord", args, at, r, vtp);
+        found = opt_push::mint_target(b, d_body, "OpNewRecord", args, at, r, vtp);
         if at == "" || !opt_push::mint_push_qualifies(b, vtp, heap_push) || (target != "" && target != at) {
           return false;
         }
@@ -1240,25 +1244,25 @@ fn apart_mint_node(b: ir::Bundle, d: ir::Definition, node: ir::Node, heap_push: 
     _ => {},
   }
   match node {
-    NdCall { def_nr: _, args } => for a in args { if !apart_mint_node(b, d, a, heap_push, target, root, vectors) { return false; } },
-    NdCallRef { var: _, args } => for a in args { if !apart_mint_node(b, d, a, heap_push, target, root, vectors) { return false; } },
-    NdInsert { items } => for a in items { if !apart_mint_node(b, d, a, heap_push, target, root, vectors) { return false; } },
-    NdTuple { items } => for a in items { if !apart_mint_node(b, d, a, heap_push, target, root, vectors) { return false; } },
-    NdParallel { arms } => for a in arms { if !apart_mint_node(b, d, a, heap_push, target, root, vectors) { return false; } },
-    NdBlock { block } => for a in block[0].operators { if !apart_mint_node(b, d, a, heap_push, target, root, vectors) { return false; } },
-    NdLoop { block } => for a in block[0].operators { if !apart_mint_node(b, d, a, heap_push, target, root, vectors) { return false; } },
-    NdSet { var: _, inner } => if !apart_mint_node(b, d, inner, heap_push, target, root, vectors) { return false; },
-    NdReturn { inner } => if !apart_mint_node(b, d, inner, heap_push, target, root, vectors) { return false; },
-    NdDrop { inner } => if !apart_mint_node(b, d, inner, heap_push, target, root, vectors) { return false; },
-    NdYield { inner } => if !apart_mint_node(b, d, inner, heap_push, target, root, vectors) { return false; },
-    NdTuplePut { var: _, idx: _, inner } => if !apart_mint_node(b, d, inner, heap_push, target, root, vectors) { return false; },
+    NdCall { def_nr: _, args } => for a in args { if !apart_mint_node(b, d, d_body, a, heap_push, target, root, vectors) { return false; } },
+    NdCallRef { var: _, args } => for a in args { if !apart_mint_node(b, d, d_body, a, heap_push, target, root, vectors) { return false; } },
+    NdInsert { items } => for a in items { if !apart_mint_node(b, d, d_body, a, heap_push, target, root, vectors) { return false; } },
+    NdTuple { items } => for a in items { if !apart_mint_node(b, d, d_body, a, heap_push, target, root, vectors) { return false; } },
+    NdParallel { arms } => for a in arms { if !apart_mint_node(b, d, d_body, a, heap_push, target, root, vectors) { return false; } },
+    NdBlock { block } => for a in block[0].operators { if !apart_mint_node(b, d, d_body, a, heap_push, target, root, vectors) { return false; } },
+    NdLoop { block } => for a in block[0].operators { if !apart_mint_node(b, d, d_body, a, heap_push, target, root, vectors) { return false; } },
+    NdSet { var: _, inner } => if !apart_mint_node(b, d, d_body, inner, heap_push, target, root, vectors) { return false; },
+    NdReturn { inner } => if !apart_mint_node(b, d, d_body, inner, heap_push, target, root, vectors) { return false; },
+    NdDrop { inner } => if !apart_mint_node(b, d, d_body, inner, heap_push, target, root, vectors) { return false; },
+    NdYield { inner } => if !apart_mint_node(b, d, d_body, inner, heap_push, target, root, vectors) { return false; },
+    NdTuplePut { var: _, idx: _, inner } => if !apart_mint_node(b, d, d_body, inner, heap_push, target, root, vectors) { return false; },
     NdIf { cond, t, f } => {
-      if !apart_mint_node(b, d, cond, heap_push, target, root, vectors) || !apart_mint_node(b, d, t, heap_push, target, root, vectors) || !apart_mint_node(b, d, f, heap_push, target, root, vectors) {
+      if !apart_mint_node(b, d, d_body, cond, heap_push, target, root, vectors) || !apart_mint_node(b, d, d_body, t, heap_push, target, root, vectors) || !apart_mint_node(b, d, d_body, f, heap_push, target, root, vectors) {
         return false;
       }
     },
     NdIter { var: _, create, next, init } => {
-      if !apart_mint_node(b, d, create, heap_push, target, root, vectors) || !apart_mint_node(b, d, next, heap_push, target, root, vectors) || !apart_mint_node(b, d, init, heap_push, target, root, vectors) {
+      if !apart_mint_node(b, d, d_body, create, heap_push, target, root, vectors) || !apart_mint_node(b, d, d_body, next, heap_push, target, root, vectors) || !apart_mint_node(b, d, d_body, init, heap_push, target, root, vectors) {
         return false;
       }
     },
@@ -1278,11 +1282,12 @@ fn apart_mint(b: ir::Bundle, vd: integer, lp: ir::Block) -> LoopHoist {
   }
   heap_push = (env_variable("LOFT_NO_HEAP_RECORD_PUSH") ?? "0") == "0";
   d = b.data.definitions[vd]!;
+  d_body = b.data.bodies[vd]!;
   target = "";
   root = -1;
   vectors: vector<ir::Node> = [];
   for op in lp.operators {
-    if !apart_mint_node(b, d, op, heap_push, target, root, vectors) {
+    if !apart_mint_node(b, d, d_body, op, heap_push, target, root, vectors) {
       return nothing();
     }
   }
@@ -1290,7 +1295,7 @@ fn apart_mint(b: ir::Bundle, vd: integer, lp: ir::Block) -> LoopHoist {
     return nothing();
   }
   vector = vectors[0]!;
-  elem = match cgen_types::base(d.variables.variables[root]!.type_def[0] ?? ir::TyVoid) {
+  elem = match cgen_types::base(d_body.variables.variables[root]!.type_def[0] ?? ir::TyVoid) {
     TyVector { inner, dep: _ } => match cgen_types::base(inner) {
       TyReference { n, dep: _ } => n,
       TyEnum { n, is_ref, dep: _ } => if is_ref { n } else { -1 },
@@ -1301,10 +1306,10 @@ fn apart_mint(b: ir::Bundle, vd: integer, lp: ir::Block) -> LoopHoist {
   if elem < 0 {
     return nothing();
   }
-  fresh = apart_fresh(b, d, lp.operators, target);
+  fresh = apart_fresh(b, d, d_body, lp.operators, target);
   variants = own::variant_index(b);
   allowed: vector<boolean> = [];
-  for v in d.variables.variables {
+  for v in d_body.variables.variables {
     seen: vector<integer> = [];
     allowed += [fresh[v#index]! || !own::type_reaches_indexed(b, variants, v.type_def[0] ?? ir::TyVoid, elem, seen)];
   }

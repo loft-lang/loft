@@ -44,6 +44,8 @@ fn test_an_image_written_again_reads_back_whole() {
   for i in 0..load::definitions(one) {
     before = "{one.data.definitions[i]!}";
     assert(before == "{two.data.definitions[i]!}", "`{one.data.definitions[i]!.name}` came back as another: {before}");
+    code = "{one.data.bodies[i]!}";
+    assert(code == "{two.data.bodies[i]!}", "the code of `{one.data.definitions[i]!.name}` came back as another: {code}");
   }
   assert("{one.types}" == "{two.types}", "the types");
   assert("{one.data.imports}{one.data.use_names}{one.data.source_labels}" == "{two.data.imports}{two.data.use_names}{two.data.source_labels}", "the imports");

@@ -414,10 +414,12 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &mut crate::database::S
     let candidates: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
+            let def_body = data.body(d);
             matches!(def.def_type, DefType::Function)
-                && !def.variables.done
-                && !matches!(def.code, Value::Null)
-                && (0..def.variables.count()).any(|v| ends_with_its_place(&def.variables, v))
+                && !def_body.variables.done
+                && !matches!(def_body.code, Value::Null)
+                && (0..def_body.variables.count())
+                    .any(|v| ends_with_its_place(&def_body.variables, v))
         })
         .collect();
     if candidates.is_empty() {
@@ -432,9 +434,10 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &mut crate::database::S
     for d in candidates {
         crate::data::checkpoint_def("parse/reshape-refusals/capture-keeps", data, d);
         let def = data.def(d);
+        let def_body = data.body(d);
         let found = ViewWalk::capture_keeps(
-            &def.code,
-            &def.variables,
+            &def_body.code,
+            &def_body.variables,
             data,
             &removed,
             disturbed.as_ref(),
@@ -450,15 +453,15 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &mut crate::database::S
         if !found.past.is_empty() {
             let past = found.past.iter().copied().collect();
             let mut dropped = Vec::new();
-            drop_write_backs(&mut data.definitions[d as usize].code, &past, &mut dropped);
+            drop_write_backs(&mut data.bodies[d as usize].code, &past, &mut dropped);
             found.written(&dropped);
         }
         report_kept(data, d, &found.noted);
         if !found.grouped.is_empty() {
-            let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
-            let vars = &data.definitions[d as usize].variables;
+            let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
+            let vars = &data.bodies[d as usize].variables;
             respell_appends(&mut code, &found.grouped, vars, data);
-            data.definitions[d as usize].code = code;
+            data.bodies[d as usize].code = code;
         }
         if !found.confirmed.is_empty() || !plan.stmts.is_empty() {
             write_keeps(data, database, d, found.confirmed, &mut plan);
@@ -469,7 +472,7 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &mut crate::database::S
 /// `@FR-B-View`, `@FR-B-Disturb` — a capture whose place was disturbed holds a copy from there on,
 /// and the author is told where a later write goes to that copy.
 fn report_kept(data: &Data, d: u32, noted: &[(u16, Disturbance, bool)]) {
-    let vars = &data.def(d).variables;
+    let vars = &data.body(d).variables;
     for (v, cause, written) in noted.iter().filter(|(_, cause, _)| !cause.covers) {
         report_materialised_view(
             data,
@@ -573,7 +576,7 @@ fn write_keeps(
         let k = if let Some(&(_, k)) = keeps.iter().find(|(c, _)| *c == v) {
             k
         } else {
-            let vars = &mut data.definitions[d as usize].variables;
+            let vars = &mut data.bodies[d as usize].variables;
             let tp = vars.tp(v).without_deps();
             let k = vars.add_temp_var(&format!("{KEEP}{}", vars.count()), &tp);
             let view = vars.tp(v).joined_deps(&tp.depending(k));
@@ -582,7 +585,7 @@ fn write_keeps(
             k
         };
         let stmts = plan.entry(at).or_default();
-        let row = data.definitions[d as usize]
+        let row = data.bodies[d as usize]
             .variables
             .tp(v)
             .base()
@@ -595,7 +598,7 @@ fn write_keeps(
             let place = vec![Value::Var(k), Value::Int(0), Value::Int(row)];
             stmts.push(v_set(v, Value::Call(data.def_nr("OpGetField"), place)));
         } else {
-            let tp = data.definitions[d as usize].variables.tp(v).clone();
+            let tp = data.bodies[d as usize].variables.tp(v).clone();
             if let Some(row) = super::scan_set::keyed_type_id(database, data, &tp) {
                 let row = i32::from(row);
                 let copy = vec![Value::Var(v), Value::Var(k), Value::Int(row)];
@@ -612,7 +615,7 @@ fn write_keeps(
             stmts.push(v_set(v, Value::Var(k)));
         }
     }
-    let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
     insert_before(&mut code, plan);
     // Null from the entry, so the release at the end holds on every path.
     if let Value::Block(b) = code.unspan_mut() {
@@ -625,7 +628,7 @@ fn write_keeps(
             b.operators.insert(0, v_set(k, Value::Null));
         }
     }
-    data.definitions[d as usize].code = code;
+    data.bodies[d as usize].code = code;
 }
 
 /// The statements to write in front of the ones that need them, and the locals that are null from
@@ -663,7 +666,7 @@ fn write_through_places(data: &mut Data, d: u32, found: &CaptureKeeps) -> Plan {
     let get_field = data.def_nr("OpGetField");
     let get_text = data.def_nr("OpGetText");
     let past: HashSet<*const Value> = found.past.iter().copied().collect();
-    let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
     let mut captures: Vec<u16> = found.halves.iter().map(|&(_, v)| v).collect();
     captures.sort_unstable();
     captures.dedup();
@@ -679,7 +682,7 @@ fn write_through_places(data: &mut Data, d: u32, found: &CaptureKeeps) -> Plan {
         if binds.is_empty() || binds.len() != count {
             continue;
         }
-        let vars = &mut data.definitions[d as usize].variables;
+        let vars = &mut data.bodies[d as usize].variables;
         let mut deps = Vec::new();
         for (_, args) in &binds {
             args[0].walk(&mut |n| {
@@ -718,7 +721,7 @@ fn write_through_places(data: &mut Data, d: u32, found: &CaptureKeeps) -> Plan {
         }
         write_back_to(&mut code, v, place, &past);
     }
-    data.definitions[d as usize].code = code;
+    data.bodies[d as usize].code = code;
     plan
 }
 

@@ -1186,6 +1186,7 @@ pub fn callee_appends_only(b: ir::Bundle, d: integer, seen: &vector<SeenCallee>)
     }
   }
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   if is_reshape_op(def.name) {
     return false;
   }
@@ -1194,14 +1195,14 @@ pub fn callee_appends_only(b: ir::Bundle, d: integer, seen: &vector<SeenCallee>)
   if fact != null {
     return fact! != own::ABSENT;
   }
-  code = def.code[0] ?? ir::NdNull;
+  code = def_body.code[0] ?? ir::NdNull;
   if code is NdNull {
     return true;
   }
   put_seen(seen, d, true);
   calls: vector<integer> = [];
   unseen = false;
-  collect_calls_in(b, def.variables, code, calls, unseen);
+  collect_calls_in(b, def_body.variables, code, calls, unseen);
   ok = !unseen;
   if ok {
     for c in calls {
@@ -1891,7 +1892,7 @@ pub fn prepend_entry_nulls(code: ir::Node, keeps: vector<integer>) -> ir::Node {
 }
 
 pub fn apply_plan(b: ir::Bundle, d: integer, code: ir::Node, idt: IdTree, found: vector<Rebind>, removals: vector<RemovalFollow>) {
-  fn_vars = scope_fn::copy_function(b.data.definitions[d]!.variables);
+  fn_vars = scope_fn::copy_function(b.data.bodies[d]!.variables);
   plan = Plan {};
   keeps = removal_fixups(b, fn_vars, code, idt, removals, plan);
   copies: vector<CopyKey> = [];
@@ -1920,6 +1921,6 @@ pub fn apply_plan(b: ir::Bundle, d: integer, code: ir::Node, idt: IdTree, found:
     plan.after += [AfterEdit { stmt: r.after, link: r.link, rhs: rhs }];
   }
   rewritten = insert_rebinds(code, idt, plan);
-  b.data.definitions[d].variables = fn_vars;
-  b.data.definitions[d].code = [prepend_entry_nulls(rewritten, keeps)];
+  b.data.bodies[d].variables = fn_vars;
+  b.data.bodies[d].code = [prepend_entry_nulls(rewritten, keeps)];
 }

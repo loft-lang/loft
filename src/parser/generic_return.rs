@@ -53,11 +53,10 @@ impl Parser {
         let saved_ctx = self.context;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
-        let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         if let Value::Block(bl) = &mut code
             && bl
                 .operators
@@ -75,10 +74,10 @@ impl Parser {
             }
             bl.result = synth_ref;
         }
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = saved_ctx;
     }
@@ -399,11 +398,10 @@ impl Parser {
         let saved_ctx = self.context;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
-        let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         if let Value::Block(bl) = &mut code
             && let Some(last) = bl.operators.len().checked_sub(1)
         {
@@ -433,10 +431,10 @@ impl Parser {
                 });
             }
         }
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = saved_ctx;
     }
@@ -523,11 +521,10 @@ impl Parser {
         let saved_ctx = self.context;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
-        let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         if let Value::Block(bl) = &mut code {
             if list {
                 let rebound = self.rebound_names(&bl.operators);
@@ -593,10 +590,10 @@ impl Parser {
                 }
             }
         }
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = saved_ctx;
     }
@@ -698,7 +695,8 @@ impl Parser {
                 let w = self.held_copy(td, held);
                 self.materialize_return_into(td, node, w);
             }
-            Value::If(_, t, e) => {
+            Value::If(cond, t, e) => {
+                self.copy_returned_name(cond, ret, false, v, held);
                 self.copy_returned_name(t, ret, tail, v, held);
                 self.copy_returned_name(e, ret, tail, v, held);
             }
@@ -719,7 +717,8 @@ impl Parser {
                     self.copy_returned_name(op, ret, tail && i + 1 == n, v, held);
                 }
             }
-            _ => {}
+            // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+            _ => node.for_each_child_mut(&mut |c| self.copy_returned_name(c, ret, false, v, held)),
         }
     }
 
@@ -774,7 +773,8 @@ impl Parser {
         match node {
             Value::Span(b) => self.copy_returned_params(&mut b.1, ret, tail, held),
             Value::Return(inner) => self.copy_returned_params(inner, ret, true, held),
-            Value::If(_, t, e) => {
+            Value::If(cond, t, e) => {
+                self.copy_returned_params(cond, ret, false, held);
                 self.copy_returned_params(t, ret, tail, held);
                 self.copy_returned_params(e, ret, tail, held);
             }
@@ -796,7 +796,8 @@ impl Parser {
                     self.copy_returned_params(op, ret, tail && i + 1 == n, held);
                 }
             }
-            _ => {}
+            // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+            _ => node.for_each_child_mut(&mut |c| self.copy_returned_params(c, ret, false, held)),
         }
     }
 
@@ -989,11 +990,10 @@ impl Parser {
         let saved_ctx = self.context;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
-        let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         // Which locals did the template type as the type variable?  Those are the binds the
         // record lowering was written for; a local the template already typed as a collection
         // got that lowering at the parse and is left alone.  Vector OR keyed: `acc = init` in
@@ -1059,10 +1059,10 @@ impl Parser {
                 self.fill_return_copy(&mut bl.operators, &mut bl.result, owned, &yielded, views);
             }
         }
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = saved_ctx;
     }
@@ -1076,12 +1076,12 @@ impl Parser {
     /// record a name is bound to is copied by the bind itself.)
     pub(super) fn own_handed_values(&mut self, d_nr: u32) {
         let mut lends = false;
-        self.data.def(d_nr).code.walk(&mut |v| {
+        self.data.body(d_nr).code.walk(&mut |v| {
             lends |= self.lends_its_answer(v)
                 || matches!(v, Value::Set(_, rhs) if matches!(rhs.unspan(), Value::TupleGet(..)))
                 || matches!(v, Value::Block(b) if b.name == "tuple_member_copy");
         });
-        let vars = &self.data.def(d_nr).variables;
+        let vars = &self.data.body(d_nr).variables;
         lends |=
             (0..vars.count()).any(|v| crate::parser::vectors::is_collection(vars.tp(v).base()));
         if !lends || crate::env_once!(std::env::var_os("LOFT_NO_HANDED_COPY").is_some()) {
@@ -1090,10 +1090,9 @@ impl Parser {
         let saved_ctx = std::mem::replace(&mut self.context, d_nr);
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
-        let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         let mut backings = Vec::new();
         let again = self.rewritten_names(&code, true);
         code.map_nodes(&mut |v| match v {
@@ -1140,10 +1139,10 @@ impl Parser {
                 bl.operators.insert(0, crate::data::v_set(w, Value::Null));
             }
         }
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = saved_ctx;
     }
@@ -1445,10 +1444,15 @@ impl Parser {
     }
 
     /// Is every value the branches of `v` end in a name, or a member of a named tuple?  They go
-    /// into `out`.  Any other value may be a store that a copy would leave behind.
-    fn names_stores(v: &Value, out: &mut Vec<u16>) -> bool {
+    /// into `out`.  Any other value may be a store that a copy would leave behind; a branch that
+    /// leaves hands up none.
+    fn names_stores(&self, v: &Value, out: &mut Vec<u16>) -> bool {
+        let halts = [self.data.def_nr("n_exit"), self.data.def_nr("n_panic")];
+        if crate::scopes::leaves(v, &halts) {
+            return true;
+        }
         match Self::handed_up(v) {
-            Value::If(_, t, e) => Self::names_stores(t, out) && Self::names_stores(e, out),
+            Value::If(_, t, e) => self.names_stores(t, out) && self.names_stores(e, out),
             Value::Var(x) | Value::TupleGet(x, _) => {
                 out.push(*x);
                 true
@@ -1503,7 +1507,7 @@ impl Parser {
                 && !self.has_own_backing(v)
                 && (self.lends_its_answer(rhs)
                     || matches!(Self::handed_up(rhs), Value::If(..))
-                        && Self::names_stores(rhs, &mut Vec::new()))
+                        && self.names_stores(rhs, &mut Vec::new()))
             {
                 out.push(v);
             }
@@ -1529,7 +1533,7 @@ impl Parser {
             if !self.vars.is_argument(v)
                 && crate::parser::vectors::is_collection(self.vars.tp(v).base())
                 && (owning.contains(&v) || matches!(Self::handed_up(rhs), Value::If(..)))
-                && Self::names_stores(rhs, &mut named)
+                && self.names_stores(rhs, &mut named)
                 && (owning.contains(&v)
                     || self.vars.tp(v).depend().iter().all(|d| named.contains(d)))
                 && (rebound.contains(&v) || named.iter().any(|n| rebound.contains(n)))
@@ -1964,7 +1968,9 @@ impl Parser {
             match v.unspan() {
                 Value::Return(inner) => leaf(inner, x, true),
                 Value::Var(y) => tail && *y == x,
-                Value::If(_, t, e) => leaf(t, x, tail) || leaf(e, x, tail),
+                Value::If(cond, t, e) => {
+                    leaf(cond, x, false) || leaf(t, x, tail) || leaf(e, x, tail)
+                }
                 Value::Block(b) | Value::Loop(b) => {
                     let n = b.operators.len();
                     b.operators
@@ -1978,7 +1984,12 @@ impl Parser {
                         .enumerate()
                         .any(|(i, op)| leaf(op, x, tail && i + 1 == n))
                 }
-                _ => false,
+                // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+                inner => {
+                    let mut found = false;
+                    inner.for_each_child(&mut |c| found |= leaf(c, x, false));
+                    found
+                }
             }
         }
         let n = ops.len();
@@ -2136,7 +2147,8 @@ impl Parser {
     fn returned_params(&self, node: &Value, tail: bool, out: &mut Vec<u16>) {
         match node.unspan() {
             Value::Return(inner) => self.returned_params(inner, true, out),
-            Value::If(_, t, e) => {
+            Value::If(cond, t, e) => {
+                self.returned_params(cond, false, out);
                 self.returned_params(t, tail, out);
                 self.returned_params(e, tail, out);
             }
@@ -2162,7 +2174,8 @@ impl Parser {
             {
                 out.push(*x);
             }
-            _ => {}
+            // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+            inner => inner.for_each_child(&mut |c| self.returned_params(c, false, out)),
         }
     }
 
@@ -2171,7 +2184,11 @@ impl Parser {
     fn has_view_leaf(&self, node: &Value, tail: bool) -> bool {
         match node.unspan() {
             Value::Return(inner) => self.has_view_leaf(inner, true),
-            Value::If(_, t, e) => self.has_view_leaf(t, tail) || self.has_view_leaf(e, tail),
+            Value::If(cond, t, e) => {
+                self.has_view_leaf(cond, false)
+                    || self.has_view_leaf(t, tail)
+                    || self.has_view_leaf(e, tail)
+            }
             Value::Block(b) => {
                 let n = b.operators.len();
                 b.operators
@@ -2186,7 +2203,13 @@ impl Parser {
                     .enumerate()
                     .any(|(i, op)| self.has_view_leaf(op, tail && i + 1 == n))
             }
-            v => tail && self.is_view_leaf(v),
+            v if tail && self.is_view_leaf(v) => true,
+            // A `return` inside a value (`z = if c { return q.a; } else { a }`) is an exit too.
+            v => {
+                let mut found = false;
+                v.for_each_child(&mut |c| found |= self.has_view_leaf(c, false));
+                found
+            }
         }
     }
 
@@ -2243,7 +2266,8 @@ impl Parser {
                     self.copy_returned_views_into(inner, copy, owned, rec_tp, views, true);
                 }
             }
-            Value::If(_, t, e) => {
+            Value::If(cond, t, e) => {
+                self.copy_returned_views_into(cond, copy, owned, rec_tp, views, false);
                 self.copy_returned_views_into(t, copy, owned, rec_tp, views, tail);
                 self.copy_returned_views_into(e, copy, owned, rec_tp, views, tail);
             }
@@ -2281,7 +2305,10 @@ impl Parser {
                     );
                 }
             }
-            _ => {}
+            // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+            _ => node.for_each_child_mut(&mut |c| {
+                self.copy_returned_views_into(c, copy, owned, rec_tp, views, false)
+            }),
         }
     }
 
@@ -2349,7 +2376,8 @@ impl Parser {
                 };
                 *node = Value::Insert(vec![replace, Value::Var(copy)]);
             }
-            Value::If(_, t, e) => {
+            Value::If(cond, t, e) => {
+                self.copy_returned_var_into(cond, x, copy, rec_tp, false);
                 self.copy_returned_var_into(t, x, copy, rec_tp, tail);
                 self.copy_returned_var_into(e, x, copy, rec_tp, tail);
             }
@@ -2368,7 +2396,10 @@ impl Parser {
                     self.copy_returned_var_into(op, x, copy, rec_tp, tail && i + 1 == n);
                 }
             }
-            _ => {}
+            // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+            _ => node.for_each_child_mut(&mut |c| {
+                self.copy_returned_var_into(c, x, copy, rec_tp, false)
+            }),
         }
     }
 
@@ -2411,7 +2442,8 @@ impl Parser {
                 };
                 *node = Value::Insert(vec![replace, Value::Var(copy)]);
             }
-            Value::If(_, t, e) => {
+            Value::If(cond, t, e) => {
+                self.copy_other_returned_locals(cond, params, copy, rec_tp, false);
                 self.copy_other_returned_locals(t, params, copy, rec_tp, tail);
                 self.copy_other_returned_locals(e, params, copy, rec_tp, tail);
             }
@@ -2427,7 +2459,10 @@ impl Parser {
                     self.copy_other_returned_locals(op, params, copy, rec_tp, tail && i + 1 == n);
                 }
             }
-            _ => {}
+            // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+            _ => node.for_each_child_mut(&mut |c| {
+                self.copy_other_returned_locals(c, params, copy, rec_tp, false)
+            }),
         }
     }
 
@@ -2449,11 +2484,10 @@ impl Parser {
         let saved_ctx = self.context;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
-        let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         if let Value::Block(bl) = &mut code
             && !bl.operators.is_empty()
         {
@@ -2466,10 +2500,10 @@ impl Parser {
             }
             self.literal_exits_into_buffer(l);
         }
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = saved_ctx;
     }
@@ -2493,11 +2527,10 @@ impl Parser {
         // `Default`, so a swap, not a take).
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
-        let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         if let Value::Block(bl) = &mut code {
             let l = &mut bl.operators;
             // Same gate as parse_block's `do_tret_bind`: a promotable text tail.
@@ -2612,10 +2645,10 @@ impl Parser {
         }
         // Restore: move code back, swap the (now-promoted) monomorph vars back
         // into `def.variables`, reset context.
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = saved_ctx;
     }
@@ -2824,6 +2857,7 @@ impl<'a> ViewWalk<'a> {
             return false;
         }
         let callee = self.data.def(d);
+        let callee_body = self.data.body(d);
         let heap: Vec<u16> = callee
             .attributes
             .iter()
@@ -2853,7 +2887,7 @@ impl<'a> ViewWalk<'a> {
         if callee.def_type != crate::data::DefType::Generic {
             return false;
         }
-        let Value::Block(bl) = &callee.code else {
+        let Value::Block(bl) = &callee_body.code else {
             return false;
         };
         let params: Vec<u16> = (0..callee.attributes.len())
@@ -2876,7 +2910,7 @@ impl<'a> ViewWalk<'a> {
             self_d: d,
             assumed: &assumed,
             whole_bind_views: self.whole_bind_views,
-            vars: &callee.variables,
+            vars: &callee_body.variables,
         };
         let mut acc = (false, true);
         let n = bl.operators.len();

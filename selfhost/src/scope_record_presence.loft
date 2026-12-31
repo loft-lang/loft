@@ -83,11 +83,12 @@ pub fn decide_record_tests(b: ir::Bundle, from: integer, settled: vector<boolean
     return;
   }
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     i = d#index;
-    if i < from || !(settled[i] ?? false) || d.def_type != 1 || len(d.code) == 0 {
+    if i < from || !(settled[i] ?? false) || d.def_type != 1 || len(d_body.code) == 0 {
       continue;
     }
-    f = d.variables;
+    f = d_body.variables;
     records = false;
     for w in 0..scope_fn::count(f) {
       if scope_capture_builds::is_record_local(f, w) {
@@ -99,9 +100,9 @@ pub fn decide_record_tests(b: ir::Bundle, from: integer, settled: vector<boolean
     }
     s = Presence { loops: [], learning: false, changed: false, after: nowhere() };
     start = Point { reached: true, built: [], absent: [] };
-    code = follow(b, f, ops, s, d.code[0]!, start);
+    code = follow(b, f, ops, s, d_body.code[0]!, start);
     if s.changed {
-      b.data.definitions[i].code = [code];
+      b.data.bodies[i].code = [code];
     }
   }
 }

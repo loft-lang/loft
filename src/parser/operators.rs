@@ -1,6 +1,7 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+use super::left_values::IN_JOIN;
 use super::{
     AmpHead, Data, IntegerSpec, Level, OPERATORS, Parser, Position, Type, VOID_LEFT_OPERATORS,
     Value, diagnostic_format, rename, to_default, v_block, v_if, v_set,
@@ -1037,12 +1038,14 @@ impl Parser {
         match val.unspan() {
             Value::Call(fn_nr, args) => {
                 let def = &self.data.def(*fn_nr);
+                let def_body = &self.data.body(*fn_nr);
                 // User function with code (not a built-in op)
                 // A body placed from its file's header (@PLN249) is one too: it holds no code
                 // here, and `Data::has_loft_body` is the spelling that knows.
                 def.name().starts_with("n_")
                     && !def.returned_ref
-                    && (*def.code() != Value::Null || self.data.bodied_elsewhere.contains(fn_nr))
+                    && (*def_body.code() != Value::Null
+                        || self.data.bodied_elsewhere.contains(fn_nr))
                     && !self.answers_caller_buffer(*fn_nr, args)
             }
             // Struct constructor blocks allocate a store too — when assigned
@@ -3660,12 +3663,14 @@ impl Parser {
                 // …also inside parentheses and in the arms of an `if` or a `match`, which read
                 // the expected type as a bound local's do.
                 let outer = of_left.then(|| std::mem::replace(&mut self.expected, left_tp.clone()));
+                let around = self.stands_in(IN_JOIN);
                 let mut tp = self.parse_operators(
                     operand_tp,
                     &mut second_code,
                     operand_parent,
                     precedence + 1,
                 );
+                self.stands_again(around);
                 if let Some(outer) = outer {
                     self.expected = outer;
                 }
@@ -4460,6 +4465,17 @@ impl Parser {
                     ));
                     if self.first_pass {
                         self.note_fn_value_hand_ons(&param_types, &list);
+                        // The copy of a constant's argument is named on both passes.
+                        for (i, expected) in param_types.iter().enumerate() {
+                            if let Some(arg) = list.get_mut(i) {
+                                self.copy_constant_fn_value_arg(
+                                    arg,
+                                    &types[i],
+                                    expected,
+                                    fn_consts.is(i),
+                                );
+                            }
+                        }
                     }
                     if !self.first_pass {
                         if list.len() != param_types.len() {
@@ -4496,6 +4512,12 @@ impl Parser {
                                 expected,
                                 (i, "a function value"),
                                 arg_pos.get(i),
+                            );
+                            self.copy_constant_fn_value_arg(
+                                &mut converted[i],
+                                &types[i],
+                                expected,
+                                fn_consts.is(i),
                             );
                         }
                         self.push_fnref_text_buffers(&mut converted, &work_vars);
@@ -5410,6 +5432,7 @@ impl Parser {
     /// A bare `?? return` in a function with a value answers the return type's null — the one
     /// spelling the statement `return;` refuses there, kept for it.
     fn build_null_coalesce_return(&mut self, code: &mut Value, ctp: &mut Type, lhs_type: &Type) {
+        self.value_left(None);
         let mut ret_stmt = Value::Null;
         let r_type = self.data.def(self.context).returned().clone();
         if self.control_value_follows() && r_type == Type::Void {
@@ -7936,8 +7959,10 @@ impl Parser {
             let wide = self.wide_operand_expected(ctp);
             let outer_expected = wide.map(|w| std::mem::replace(&mut self.expected, w));
             let rhs_bracket = self.lexer.peek_token("[");
+            let around = self.stands_in(IN_JOIN);
             let mut second_type =
                 self.parse_operators(var_tp, &mut second_code, parent_tp, precedence + 1);
+            self.stands_again(around);
             if let Some(e) = outer_expected {
                 self.expected = e;
             }
@@ -8331,8 +8356,10 @@ impl Parser {
             let rhs_at = *self.lexer.peek_pos();
             let outer_cmp =
                 (operator == "<=>").then(|| self.cmp_rhs_at.replace((rhs_at.line, rhs_at.pos)));
+            let around = self.stands_in(IN_JOIN);
             let second_type =
                 self.parse_operators(var_tp, &mut second_code, parent_tp, rhs_precedence);
+            self.stands_again(around);
             if let Some(o) = outer_cmp {
                 self.cmp_rhs_at = o;
             }
@@ -8760,7 +8787,7 @@ impl Parser {
         // would otherwise point at the next function's start.
         let fn_pos = self.data.definitions[self.context as usize].position;
         ctx.last_pos = Some(fn_pos);
-        let body = &self.data.definitions[self.context as usize].code;
+        let body = &self.data.bodies[self.context as usize].code;
         Self::walk_for_warnings(&self.data, &mut self.lexer, body, &mut ctx);
     }
 
@@ -8848,7 +8875,7 @@ impl Parser {
             // asks what a callee displaces — answers for the callees.
             let mut reassigned = false;
             let mut cache = crate::parser::ParamWalk::default();
-            let body = &self.data.definitions[self.context as usize].code;
+            let body = &self.data.bodies[self.context as usize].code;
             let data = &self.data;
             body.walk(&mut |node| {
                 if crate::parser::closures::writes_whole(node, data, var) {
@@ -9135,7 +9162,7 @@ impl Parser {
         if params.is_empty() {
             return;
         }
-        let body = &self.data.definitions[self.context as usize].code;
+        let body = &self.data.bodies[self.context as usize].code;
         let guarded = leading_null_guards(&self.data, body);
         if params.iter().all(|p| guarded.contains(p)) {
             self.data.definitions[self.context as usize].null_safe = true;

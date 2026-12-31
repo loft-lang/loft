@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — a walk over a generator or a cursor: what it answers on both backends with each rewrite on and off, and which
+// rewrite took it, by its own trace and the C it leaves.
+// The cases are `said/calls_generators.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: what each program prints, a leak told on stderr, and the lines of the trace.
+// WITNESS: a line that is missing, or is there too often, is printed with its number.
+// HOLDS: every line of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+fn test_a_walk_over_a_generator() { called::part_holds("calls_generators", 12, 0, 3); }
+fn test_a_walk_over_a_generator_second() { called::part_holds("calls_generators", 12, 1, 3); }
+fn test_a_walk_over_a_generator_third() { called::part_holds("calls_generators", 12, 2, 3); }

@@ -232,7 +232,7 @@ fn settle(v: ir::Node, d: integer, l: Leaf) -> ir::Node {
 // the numbering is a function of the tree, so the IDs are the analysis' own).
 pub fn marked(b: ir::Bundle, d: integer, l: Leaf) -> ir::Node {
   c = Counter { n: 0 };
-  settle(number(b.data.definitions[d]!.code[0]!, c), d, l)
+  settle(number(b.data.bodies[d]!.code[0]!, c), d, l)
 }
 
 // ---- Lin ----------------------------------------------------------------------------------
@@ -697,16 +697,17 @@ fn fail(w: VWalk, why: text) {
 fn call_leaf(bundle: ir::Bundle, w: VWalk, d: integer, args: vector<ir::Node>, ok: &boolean) -> Lin {
   ok = false;
   def = bundle.data.definitions[d]!;
+  def_body = bundle.data.bodies[d]!;
   if w.callee {
     fail(w, "calls {def.name} from a called leaf");
     return Lin::LConst { k: 0 };
   }
-  code = def.code[0] ?? ir::NdNull;
+  code = def_body.code[0] ?? ir::NdNull;
   if def.def_type != 1 || code is NdNull {
     fail(w, "calls {def.name}");
     return Lin::LConst { k: 0 };
   }
-  count = len(def.variables.variables);
+  count = len(def_body.variables.variables);
   rebound: vector<boolean> = [for _ in 0..count { false }];
   assigned(code, rebound);
   env_k: vector<integer> = [for _ in 0..count { 0 }];
@@ -715,7 +716,7 @@ fn call_leaf(bundle: ir::Bundle, w: VWalk, d: integer, args: vector<ir::Node>, o
   env_ho: vector<text> = [for _ in 0..count { "" }];
   alias: vector<integer> = [for _ in 0..count { -1 }];
   at = 0;
-  for v in def.variables.variables {
+  for v in def_body.variables.variables {
     if !v.argument {
       continue;
     }
@@ -967,12 +968,13 @@ pub fn leaf(b: ir::Bundle, d: integer, sc_p: vector<integer>, sc_f: vector<integ
     return no_leaf();
   }
   def = b.data.definitions[d]!;
-  code = def.code[0] ?? ir::NdNull;
-  count = len(def.variables.variables);
+  def_body = b.data.bodies[d]!;
+  code = def_body.code[0] ?? ir::NdNull;
+  count = len(def_body.variables.variables);
   rebound: vector<boolean> = [for _ in 0..count { false }];
   assigned(code, rebound);
   params: vector<boolean> = [for _ in 0..count { false }];
-  for v in def.variables.variables {
+  for v in def_body.variables.variables {
     p = v#index;
     if v.argument && !rebound[p]! && plain_integer(v.type_def[0] ?? ir::TyVoid) {
       params[p] = true;

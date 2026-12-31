@@ -360,8 +360,9 @@ pub fn held_push_run(x: Cx, w: W, ops: vector<ir::Node>, at: integer, end: integ
     return -1;
   }
   def = x.b.data.definitions[w.index]!;
+  def_body = x.b.data.bodies[w.index]!;
   for p in run {
-    if !opt_push::run_value_plain(x.b, def, p.root, p.val) {
+    if !opt_push::run_value_plain(x.b, def_body, p.root, p.val) {
       return -1;
     }
   }
@@ -423,7 +424,7 @@ pub fn pushed_op(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, 
       return none();
     }
     vtp = 0;
-    _ = opt_push::mint_target(x.b, x.b.data.definitions[w.index]!, name, args, path, root, vtp);
+    _ = opt_push::mint_target(x.b, x.b.data.bodies[w.index]!, name, args, path, root, vtp);
     if path == "" {
       return none();
     }
@@ -824,7 +825,8 @@ fn guard_index(x: Cx, w: W, idx: ir::Node) -> integer {
 
 fn index_arg(x: Cx, w: W, idx: ir::Node, code: text, nn: &text) -> text {
   nn = "";
-  if (env_variable("LOFT_NO_RANGE_ARITH") ?? "0") != "0" {
+  // A narrowed index is null where its value does not fit, whatever the range says of it.
+  if code.starts_with("loft_n32(") || (env_variable("LOFT_NO_RANGE_ARITH") ?? "0") != "0" {
     return code;
   }
   facts = if len(w.over) > 0 { w.over[len(w.over) - 1]! } else { w.rv };
@@ -911,7 +913,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
     if counted != "" {
       return E { code: "({held_proof(x, w, args[0], h)}, loft_vh_at_ref(cx, {h}, {size}, {counted}))", kind: K_REF };
     }
-    i = as_int(w, cgen_fn::expr(x, w, args[2], ind));
+    i = as_index(w, cgen_fn::expr(x, w, args[2], ind));
     guard = guard_index(x, w, args[2]);
     if guard == 1 {
       return E { code: "({held_proof(x, w, args[0], h)}, loft_vh_at_ref(cx, {h}, {size}, {i}))", kind: K_REF };
@@ -949,7 +951,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
     if counted != "" {
       return E { code: "({held_proof(x, w, el.vec, held)}, {if name == "OpGetInt" { "loft_vh_at_int" } else { "loft_vh_at_float" }}(cx, {held}, {size}, {counted}, {fld}))", kind: k };
     }
-    i = as_int(w, cgen_fn::expr(x, w, el.idx, ind));
+    i = as_index(w, cgen_fn::expr(x, w, el.idx, ind));
     if vf_raw {
       return E { code: cgen_version::access(name, held, size, fld, i, "", false), kind: k };
     }
@@ -996,7 +998,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
     fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     proof = held_proof(x, w, el.vec, held);
     counted = counter_index(x, w, el.idx, held);
-    i = if counted != "" { "" } else { as_int(w, cgen_fn::expr(x, w, el.idx, ind)) };
+    i = if counted != "" { "" } else { as_index(w, cgen_fn::expr(x, w, el.idx, ind)) };
     guard = if counted != "" || vf_raw { -1 } else { guard_index(x, w, el.idx) };
     nn = "_lt";
     index = if counted != "" || vf_raw { "" } else if guard >= 0 { i } else { index_arg(x, w, el.idx, i, nn) };
@@ -1028,7 +1030,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
     size = cgen_scalar::literal(w, el.size, "element size") ?? return none();
     fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     pair = [el.idx, args[2]];
-    i = as_int(w, cgen_fn::arg(x, w, pair, 0, ind));
+    i = as_index(w, cgen_fn::arg(x, w, pair, 0, ind));
     value = as_bool(w, cgen_fn::arg(x, w, pair, 1, ind));
     return E { code: "({held_proof(x, w, el.vec, held)}, {cgen_version::access(name, held, size, fld, i, value, true)})", kind: K_VOID };
   }
@@ -1045,7 +1047,7 @@ pub fn held_access(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer
     size = cgen_scalar::literal(w, el.size, "element size") ?? return none();
     fld = cgen_scalar::literal(w, args[1], "field") ?? return none();
     pair = [el.idx, args[2]];
-    i = as_int(w, cgen_fn::arg(x, w, pair, 0, ind));
+    i = as_index(w, cgen_fn::arg(x, w, pair, 0, ind));
     value = cgen_fn::arg(x, w, pair, 1, ind);
     f = if name == "OpSetInt" { "loft_vh_set_int" } else if name == "OpSetInt4Raw" { "loft_vh_set_u32" } else if name == "OpSetSingle" { "loft_vh_set_single" } else { "loft_vh_set_float" };
     code = if name == "OpSetFloat" { as_float(w, value) } else if name == "OpSetSingle" { as_single(w, value) } else { as_int(w, value) };
@@ -1126,7 +1128,7 @@ fn assigns_any(body: ir::Node, vars: vector<integer>) -> boolean {
 // expression wherever the block that binds it encloses the read.
 pub fn grid_bind(x: Cx, w: W, var: integer, value: ir::Node) {
   if len(w.set_many) == 0 {
-    def = x.b.data.definitions[w.index]!;
+    def = x.b.data.bodies[w.index]!;
     counts: vector<integer> = [for _ in 0..len(def.variables.variables) + 1 { 0 }];
     if len(def.code) > 0 {
       opt_non_sentinel::walk(def.code[0]!, fn(n: ir::Node) {

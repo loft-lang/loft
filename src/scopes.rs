@@ -110,7 +110,9 @@ mod convert;
 mod delivery;
 mod displaced_closure;
 pub(crate) use closure_keep::value_may_carry_fnref;
-pub(crate) use displaced_closure::{answer_is_the_callers, answers_own_closure, released_here};
+pub(crate) use displaced_closure::{
+    answer_is_the_callers, answers_own_closure, leaves, released_here,
+};
 pub(crate) use held_answer::{any_exit, fold_held_answer, hands_back};
 pub(crate) use outlived_closures::held_by;
 pub(crate) use wrapped_builds::{leaves_with, name_built_arguments};
@@ -149,6 +151,8 @@ mod nameless_parts;
 mod leak_check;
 mod leaving_exit;
 mod move_elide;
+mod move_reach;
+mod move_seen;
 mod nested_ref_args;
 mod owner_handover;
 mod par_safety;
@@ -719,13 +723,16 @@ struct Scopes<'s> {
     /// loft#1510 / `formal/heap-history.md` D-heap-4 — a local whose LATEST assignment delivered a
     /// CONSTRUCTION's work-ref record, mapped to every work-ref that may hold it: one for a
     /// construction bound directly, one per arm for a value join (`construction_work_refs` —
-    /// the arm that did not run left its work-ref holding nothing).  Read by the owned→view
+    /// an arm that did not run leaves in its work-ref what an earlier pass built).  Read by the owned→view
     /// transition free: releasing the store by identity there must run the type's cascade
     /// first and then disarm each work-ref, whose own scope-end free would otherwise release
     /// the store a second time — once the number is reused, someone else's (loft#2726,
     /// `@FR-H-FreeTwice`).  Same intersect-merge discipline as [`Self::owned_refs`]; an entry
     /// that does not survive a STATEMENT join falls back to the bare free.
     construction_backing: HashMap<u16, Vec<u16>>,
+    /// Of those, the choices whose every arm built its record in a work-ref, by the work-refs: a
+    /// local's entry holds where it names the same ones.
+    arm_backings: HashMap<u16, Vec<u16>>,
     /// loft#1607 / `formal/heap-history.md` D-heap-38 — a VECTOR local's latest bind on THIS path, mapped
     /// to the backing that bind filled (`w = OpGetField(__vdb_N, …)`).  The variable's type names
     /// one backing, the LAST bind's (`@FR-O-Latest`), which is the wrong one for an arm that bound
@@ -986,7 +993,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // than the cold run that took the image.
     let mut fresh: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
-            matches!(data.def(d).def_type, DefType::Function) && !data.def(d).variables.done
+            matches!(data.def(d).def_type, DefType::Function) && !data.body(d).variables.done
         })
         .collect();
     // `@FR-C-Arms` — an arm of a `parallel` block is a function of its own, before any pass here
@@ -1095,7 +1102,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     let disturbed = disturbed.as_ref();
     let mut slow = SlowScopes::from_env();
     for d_nr in scope_order(data) {
-        if !matches!(data.def(d_nr).def_type, DefType::Function) || data.def(d_nr).variables.done {
+        if !matches!(data.def(d_nr).def_type, DefType::Function) || data.body(d_nr).variables.done {
             continue;
         }
         if let Some(s) = slow.as_mut() {
@@ -1105,8 +1112,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         let _census_body = crate::rewrite_census::InBody::enter("ir", data.def(d_nr).name());
         let free_ref_nr = data.def_nr("OpFreeRef");
         crate::data::checkpoint_def("scopes/prepare", data, d_nr);
-        let mut orig_code = data.definitions[d_nr as usize].code.clone();
-        let mut orig_vars = Function::copy(&data.def(d_nr).variables);
+        let mut orig_code = data.bodies[d_nr as usize].code.clone();
+        let mut orig_vars = Function::copy(&data.body(d_nr).variables);
         held_places::address_where_used(&mut orig_code, &mut orig_vars, data, disturbed);
         value_names::one_name_per_value(&mut orig_code, &mut orig_vars, data);
         read_beside_wrapper::name_later_reads(&mut orig_code, &mut orig_vars, data);
@@ -1203,16 +1210,16 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         // so the block-exit `free_vars` sweep frees the store there, then relocate the
         // null-init into that block (so its `first_def` / codegen free live there too).
         let confined = store_confinement(
-            &data.definitions[d_nr as usize].code,
-            &data.definitions[d_nr as usize].variables,
+            &data.bodies[d_nr as usize].code,
+            &data.bodies[d_nr as usize].variables,
             free_ref_nr,
             data.def_nr("OpGetField"),
         );
         // @PLN35 — the `..rest` store-lifetime OBSERVER (reporting only; no IR change).
         if crate::env_once!(std::env::var("LOFT_REST_ORACLE").is_ok()) {
             rest_store_oracle(
-                &data.definitions[d_nr as usize].code,
-                &data.definitions[d_nr as usize].variables,
+                &data.bodies[d_nr as usize].code,
+                &data.bodies[d_nr as usize].variables,
                 free_ref_nr,
                 data.def_nr("OpDatabase"),
                 data.def(d_nr).name(),
@@ -1232,7 +1239,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
                 // rebound in four sibling loops was registered at their common block,
                 // the rescan never split it, and `--native` declared it in the first
                 // loop only.
-                if data.def(d_nr).variables.tp(local).depend() == [vdb] {
+                if data.body(d_nr).variables.tp(local).depend() == [vdb] {
                     cmap.insert(local, b);
                 }
             }
@@ -1245,14 +1252,14 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
                 // moved stands first; moved latest-used first, they stand in the order the
                 // body first uses each, where the variable numbers follow what was parsed.
                 let (mut seen, mut first) = (Vec::new(), Vec::new());
-                data.def(d_nr)
+                data.body(d_nr)
                     .code
                     .frame_vars_by_use(&mut seen, &mut first, &[]);
                 let rank = |v: u16| first.iter().position(|&u| u == v).unwrap_or(usize::MAX);
                 moves.sort_by_key(|&(v, _)| std::cmp::Reverse((rank(v), v)));
             }
             for (vdb, b) in moves {
-                relocate_null_init(&mut data.definitions[d_nr as usize].code, vdb, b);
+                relocate_null_init(&mut data.bodies[d_nr as usize].code, vdb, b);
             }
         }
         // `@FR-L-CapOwn` — a closure an assignment displaces, released there where the text
@@ -1273,10 +1280,10 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             let gf_nr = data.def_nr("OpGetField");
             if !inject_unfreed {
                 let if_distinct_nr = data.def_nr("OpFreeRefIfDistinct");
-                let d = &mut data.definitions[d_nr as usize];
+                let d_body = &mut data.bodies[d_nr as usize];
                 lastuse_reclaim(
-                    &mut d.code,
-                    &d.variables,
+                    &mut d_body.code,
+                    &d_body.variables,
                     db_nr,
                     gf_nr,
                     free_ref_nr,
@@ -1292,9 +1299,10 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             // LOFT_STORE_GUARD (`reclaim_guard`); zero-cost otherwise.
             if reclaim_guard {
                 let d = &data.definitions[d_nr as usize];
+                let d_body = &data.bodies[d_nr as usize];
                 let unfreed = reclaim_unfreed_eligible(
-                    &d.code,
-                    &d.variables,
+                    &d_body.code,
+                    &d_body.variables,
                     db_nr,
                     gf_nr,
                     free_ref_nr,
@@ -1391,10 +1399,10 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             // NOT eligible, so they stay untagged with plain OpFreeRef — the gate
             // verifies exactly the frees reclaim is responsible for and cannot
             // false-positive on legitimate store-sharing.
-            let d = &data.definitions[d_nr as usize];
+            let d_body = &data.bodies[d_nr as usize];
             let (owning, _intent) = reclaim_free_intent(
-                &d.code,
-                &d.variables,
+                &d_body.code,
+                &d_body.variables,
                 db_nr,
                 gf_nr,
                 free_ref_nr,
@@ -1403,7 +1411,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             let tagset: HashSet<u16> = owning.into_iter().collect();
             let mut ids: HashMap<u16, u16> = HashMap::default();
             tag_stores(
-                &mut data.definitions[d_nr as usize].code,
+                &mut data.bodies[d_nr as usize].code,
                 db_nr,
                 free_ref_nr,
                 store_tag_nr,
@@ -1417,7 +1425,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
         if crate::env_once!(std::env::var("LOFT_STORE_GUARD").is_ok()) {
             let gf_nr = data.def_nr("OpGetField");
             let d = &data.definitions[d_nr as usize];
-            store_lifetime_guard(&d.code, &d.variables, free_ref_nr, gf_nr, &d.name);
+            let d_body = &data.bodies[d_nr as usize];
+            store_lifetime_guard(&d_body.code, &d_body.variables, free_ref_nr, gf_nr, &d.name);
         }
         crate::data::checkpoint_def("scopes/intervals", data, d_nr);
         // Compute live intervals so validate_slots can check for slot conflicts after codegen.
@@ -1430,7 +1439,15 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             let db_nr = data.def_nr("OpDatabase");
             let gf_nr = data.def_nr("OpGetField");
             let d = &data.definitions[d_nr as usize];
-            last_use_guard(&d.code, &d.variables, db_nr, gf_nr, free_ref_nr, &d.name);
+            let d_body = &data.bodies[d_nr as usize];
+            last_use_guard(
+                &d_body.code,
+                &d_body.variables,
+                db_nr,
+                gf_nr,
+                free_ref_nr,
+                &d.name,
+            );
         }
         crate::data::checkpoint_def("scopes/slots", data, d_nr);
         assign_function_slots(data, d_nr);
@@ -1471,10 +1488,57 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // `@FR-H-TextReplace` — an assignment to a text field releases the text it replaces only
     // where no borrow of that text can be live; every other site writes without releasing.
     text_replace::admit(data, &fresh);
+    lay_out_closure_frames(data, &fresh);
     // `LOFT_VAR_TABLE=<fn substring>` — the variable table beside the IR dump, with
     // each type dep resolved to `name(index)`.  Observer only; a no-op when unset.
     crate::variables::dump_var_tables(data, 0);
     crate::use_analysis::unpin_return_classes(data, &fresh);
+}
+
+/// `@FR-H-Free` — lay out again the frame of each function where a closure record's local shares its
+/// slot with a local that lives beside it: the passes above read record locals where they place a
+/// release, later than the body the first layout saw.  A record local dead by that layout lent its
+/// slot to the record a write displaces, so the two compared equal and the displaced one was never
+/// released (loft#3470).  Every other frame stays as it was laid out.
+/// `LOFT_NO_RECORD_FRAME_LAYOUT=1` keeps the first layout.
+fn lay_out_closure_frames(data: &mut Data, fresh: &[u32]) {
+    if crate::env_once!(crate::keys::env_set("LOFT_NO_RECORD_FRAME_LAYOUT")) {
+        return;
+    }
+    for &d_nr in fresh {
+        let vars = &data.bodies[d_nr as usize].variables;
+        if (0..vars.count()).any(|v| capture_builds::is_record_local(vars, v)) {
+            let laid_out = vars.clone();
+            compute_function_intervals(data, d_nr);
+            if record_shares_a_live_slot(&data.bodies[d_nr as usize].variables) {
+                assign_function_slots(data, d_nr);
+            } else {
+                data.bodies[d_nr as usize].variables = laid_out;
+            }
+        }
+    }
+}
+
+/// Does a closure record's local share stack bytes with a local that is live beside it?
+fn record_shares_a_live_slot(vars: &Function) -> bool {
+    let span = |v: u16| {
+        let from = vars.stack(v);
+        let width = vars.size(v, &Context::Variable);
+        (from != u16::MAX && vars.first_def(v) != u32::MAX && width > 0)
+            .then(|| (u32::from(from), u32::from(from) + u32::from(width)))
+    };
+    (0..vars.count())
+        .filter(|&r| capture_builds::is_record_local(vars, r))
+        .any(|r| {
+            span(r).is_some_and(|(rf, rt)| {
+                (0..vars.count()).any(|w| {
+                    w != r
+                        && span(w).is_some_and(|(f, t)| rf < t && f < rt)
+                        && vars.first_def(r) <= vars.last_use(w)
+                        && vars.first_def(w) <= vars.last_use(r)
+                })
+            })
+        })
 }
 
 /// The live intervals of `d_nr`'s variables, computed off its FINAL body — the input
@@ -1488,10 +1552,10 @@ pub(crate) fn compute_function_intervals(data: &mut Data, d_nr: u32) {
     let mut seq = 0u32;
     // The body is read and the variables written: two fields of one definition, so
     // neither needs a copy of the other.
-    let def = &mut data.definitions[d_nr as usize];
+    let def_body = &mut data.bodies[d_nr as usize];
     compute_intervals(
-        &def.code,
-        &mut def.variables,
+        &def_body.code,
+        &mut def_body.variables,
         free_text_nr,
         free_ref_nr,
         create_stack_nr,
@@ -1501,7 +1565,7 @@ pub(crate) fn compute_function_intervals(data: &mut Data, d_nr: u32) {
     // `@FR-B-Ref-Lvalue` — a `&` link names a PLACE, so its target's slot may not be
     // handed to another local while the link is live.  Runs right after the intervals
     // are computed and before `assign_slots` reads them.
-    data.definitions[d_nr as usize]
+    data.bodies[d_nr as usize]
         .variables
         .extend_links_to_their_targets();
     // `@FR-O-Buffer` — the interpreter reads a promoted buffer's entry witness at every
@@ -1509,12 +1573,12 @@ pub(crate) fn compute_function_intervals(data: &mut Data, d_nr: u32) {
     // slot handed on after the snapshot's own initialisation would answer another
     // variable's store.
     let witnessed = {
-        let vars = &data.definitions[d_nr as usize].variables;
+        let vars = &data.bodies[d_nr as usize].variables;
         hidden_return_buffer_var(d_nr, vars, data)
             .and_then(|buf| vars.entry_witness(buf).map(|w| (buf, w)))
     };
     if let Some((buf, w)) = witnessed {
-        data.definitions[d_nr as usize]
+        data.bodies[d_nr as usize]
             .variables
             .extend_last_use_to(w, buf);
     }
@@ -1528,7 +1592,7 @@ pub(crate) fn assign_function_slots(data: &mut Data, d_nr: u32) {
     // step(4) — matching codegen's stepped args loop + return slot, which
     // keeps the frame base (args_base) 8-aligned.  Identity when off.
     let local_start: u16 = {
-        let vars = &data.definitions[d_nr as usize].variables;
+        let vars = &data.bodies[d_nr as usize].variables;
         let step = |s: u16| crate::variables::aligned_stack_step(u32::from(s));
         let arg_size: u32 = vars
             .arguments()
@@ -1549,16 +1613,16 @@ pub(crate) fn assign_function_slots(data: &mut Data, d_nr: u32) {
     // hwm) covers all slots, so there are no per-block reserves.
     let result = {
         let aliases = crate::slot_alias::range_slot_aliases(data, d_nr);
-        let d = &data.definitions[d_nr as usize];
-        crate::variables::assign_slots_v2(&d.variables, local_start, &aliases)
+        let d_body = &data.bodies[d_nr as usize];
+        crate::variables::assign_slots_v2(&d_body.variables, local_start, &aliases)
     };
     if result.frame_end > data.limits.frame {
         data.frame_too_large(d_nr);
     }
     {
-        let d = &mut data.definitions[d_nr as usize];
-        d.variables.reset_local_slots();
-        crate::variables::apply_v2_result(&mut d.variables, &mut d.code, &result);
+        let d_body = &mut data.bodies[d_nr as usize];
+        d_body.variables.reset_local_slots();
+        crate::variables::apply_v2_result(&mut d_body.variables, &mut d_body.code, &result);
     }
     #[cfg(debug_assertions)]
     {

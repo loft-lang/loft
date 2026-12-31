@@ -17,7 +17,7 @@
 //! read by a program that numbers differently can show it: [`check_all`] writes headers in
 //! one run (`LOFT_WRITE_HEADERS=<dir>`) and compares them in another (`LOFT_CHECK_HEADERS`).
 
-use crate::data::{Data, Definition, Type, Value};
+use crate::data::{Body, Data, Definition, Type, Value};
 use crate::database::{BASE_TYPES, Stores};
 use crate::lib_ids::TypeNames;
 use std::collections::{HashMap, HashSet};
@@ -307,7 +307,7 @@ pub(crate) fn map_value(v: &mut Value, m: &mut Numbers) {
 }
 
 /// Every number definition `def` holds as a declaration ([`declaration`]).
-pub(crate) fn map_definition(def: &mut Definition, m: &mut Numbers) {
+pub(crate) fn map_definition(def: &mut Definition, def_body: &mut Body, m: &mut Numbers) {
     m.def_nr(&mut def.parent);
     m.def_nr(&mut def.closure_record);
     m.def_nr(&mut def.instance_of);
@@ -328,8 +328,8 @@ pub(crate) fn map_definition(def: &mut Definition, m: &mut Numbers) {
     }
     // A constant's value and a generic template's body (`declaration_of`); every other header
     // definition's is `Null`, and its variable table empty.
-    map_value(&mut def.code, m);
-    def.variables.for_each_type_mut(|t| map_type(t, m));
+    map_value(&mut def_body.code, m);
+    def_body.variables.for_each_type_mut(|t| map_type(t, m));
     for a in &mut def.attributes {
         map_type(&mut a.typedef, m);
         map_value(&mut a.value, m);
@@ -348,11 +348,16 @@ pub(crate) fn map_definition(def: &mut Definition, m: &mut Numbers) {
 /// built in — two programs reaching a callee before or after its caller number the caller's
 /// buffers differently — while a caller fills it by position and no call can name it.
 #[must_use]
-pub fn declaration(def: &Definition) -> Definition {
+pub fn declaration(def: &Definition, def_body: &Body) -> Declared {
     let mut d = def.clone();
-    if d.def_type != crate::data::DefType::Constant {
-        d.code = Value::Null;
-    }
+    let mut d_body = Body {
+        code: if d.def_type == crate::data::DefType::Constant {
+            def_body.code.clone()
+        } else {
+            Value::Null
+        },
+        variables: def_body.variables.clone(),
+    };
     // The parameters' variables are the signature's: a caller reads its callee's parameter
     // slots.  Up to the trailing work buffers, whose order follows the build ([`comparable`]).
     let kept = def
@@ -360,8 +365,8 @@ pub fn declaration(def: &Definition) -> Definition {
         .iter()
         .rposition(|a| !a.work_buffer)
         .map_or(0, |i| i + 1);
-    d.variables = def.variables.leading_arguments(kept);
-    let vars = usize::from(d.variables.count());
+    d_body.variables = def_body.variables.leading_arguments(kept);
+    let vars = usize::from(d_body.variables.count());
     for (i, a) in d.attributes.iter_mut().enumerate() {
         if a.hidden && a.name.starts_with("__ref_") {
             d.attr_names.remove(&a.name);
@@ -372,11 +377,11 @@ pub fn declaration(def: &Definition) -> Definition {
             if i < vars {
                 let name =
                     crate::variables::VarName::new(&a.name, crate::variables::NameKind::Made);
-                d.variables.rename_binding(i as u16, name);
+                d_body.variables.rename_binding(i as u16, name);
             }
         }
     }
-    d
+    (d, d_body)
 }
 
 /// `d` as two whole-program builds can be compared: its trailing work buffers in an order of
@@ -810,6 +815,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
     let mut type_keys: Vec<String> = Vec::new();
     let mut type_of: HashMap<u16, u16> = HashMap::new();
     let mut defs: Vec<Definition> = Vec::new();
+    let mut def_bodies = crate::data::Bodies::default();
     let mut shared_of = shared_by_place(data, &local);
     let mut shared: Vec<(u32, String, Type)> = Vec::new();
     let mut vectors: Vec<Type> = Vec::new();
@@ -817,7 +823,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
     // The file's declarations, then the stubs they name — a tuple stub's fields name more.
     let mut at = 0;
     while at < own.len() + stubs.len() {
-        let mut decl = if at < own.len() {
+        let (mut decl, mut decl_body) = if at < own.len() {
             declaration_of(data, own[at])
         } else {
             header_stub(data, &keys, stubs[at - own.len()])
@@ -841,6 +847,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         };
         map_definition(
             &mut decl,
+            &mut decl_body,
             &mut Numbers {
                 def: &mut def_fn,
                 db_type: &mut type_fn,
@@ -851,6 +858,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         if at == 1 && !own.is_empty() {
             for d in 0..data.definitions() {
                 let def = data.def(d);
+                let def_body = data.body(d);
                 if def.source == source
                     && def.def_type() == crate::data::DefType::Vector
                     && let Type::Vector(elm, _) = def.returned().base()
@@ -876,8 +884,8 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
                         crate::data::DefType::Function | crate::data::DefType::Generic
                     )
                 {
-                    for v in 0..def.variables.count() {
-                        let mut tp = def.variables.tp(v).base().clone();
+                    for v in 0..def_body.variables.count() {
+                        let mut tp = def_body.variables.tp(v).base().clone();
                         if !crate::typedef::is_keyed(&tp) || data.mentions_type_var(&tp) {
                             continue;
                         }
@@ -914,6 +922,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
             }
         }
         defs.push(decl);
+        def_bodies.push(decl_body);
     }
     let (source_len, source_hash) = file_of(data, source)
         .and_then(|f| {
@@ -925,6 +934,7 @@ pub(crate) fn write_with(cx: &mut crate::scopes::FactCx, source: u16) -> Header 
         .unwrap_or_default();
     let mut header = Data::new();
     header.definitions = defs;
+    header.bodies = def_bodies;
     header.set_source_labels([(HEADER_SOURCE, keys.files.of(data, source))]);
     Header {
         data: header,
@@ -1000,8 +1010,8 @@ fn never_mints_of(data: &Data, own: &[u32]) -> Vec<u32> {
 
 /// The stub a header holds for outside definition `d`: its key, and what makes a tuple or a
 /// nullable record the reader mints again (its fields, its record).
-fn header_stub(data: &Data, keys: &Keys, d: u32) -> Definition {
-    let mut s = stub(data, keys, d);
+fn header_stub(data: &Data, keys: &Keys, d: u32) -> Declared {
+    let (mut s, s_body) = stub(data, keys, d);
     let def = data.def(d);
     if def.is_instance() {
         let template = instance_template(data, d);
@@ -1032,7 +1042,7 @@ fn header_stub(data: &Data, keys: &Keys, d: u32) -> Definition {
         // holds; a reader that places the file has parsed none of them.
         s.returned = field.typedef.clone();
     }
-    s
+    (s, s_body)
 }
 
 /// [`Header::shared`] before its types are mapped: each shared vector capture of a closure
@@ -1052,7 +1062,7 @@ fn shared_by_place<'a>(
 
 /// Does `d`'s body call a store loader?  A placed function answers from its header.
 fn calls_a_store_load(data: &Data, d: u32) -> bool {
-    data.def(d).code.any_node(
+    data.body(d).code.any_node(
         &mut |v| matches!(v, Value::Call(c, _) if crate::upgrade_names::is_loader(data.def(*c))),
     )
 }
@@ -1139,7 +1149,7 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     let finals: Vec<u32> = placed
         .iter()
         .copied()
-        .filter(|&d| data.is_generic_template(d) && *data.def(d).code() != Value::Null)
+        .filter(|&d| data.is_generic_template(d) && *data.body(d).code() != Value::Null)
         .collect();
     data.final_templates.extend(finals);
     // Any other travelling body is compiled in its own unit: it leaves the declaration, so this
@@ -1149,12 +1159,13 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     for &d in placed {
         if (data.body_travels(d) || data.is_plain_default_fn(d))
             && !data.is_generic_template(d)
-            && *data.def(d).code() != Value::Null
+            && *data.body(d).code() != Value::Null
         {
             let def = &mut data.definitions[d as usize];
-            let code = std::mem::replace(&mut def.code, Value::Null);
+            let def_body = &mut data.bodies[d as usize];
+            let code = std::mem::replace(&mut def_body.code, Value::Null);
             let mut vars = std::mem::replace(
-                &mut def.variables,
+                &mut def_body.variables,
                 crate::variables::Function::new(&def.name, ""),
             );
             vars.done = false;
@@ -1164,7 +1175,7 @@ fn note_bodies(data: &mut Data, header: &Header, placed: &[u32]) {
     // A lambda's instance stays a function of this program, its scope pass still to run.
     for &d in placed {
         if lambda_instance(data, d) {
-            data.definitions[d as usize].variables.done = false;
+            data.bodies[d as usize].variables.done = false;
         }
     }
     data.bodied_elsewhere
@@ -1622,7 +1633,7 @@ fn written_callees(
     (open, read): (&mut Vec<u32>, &mut Vec<u32>),
     out: &mut Vec<u32>,
 ) {
-    data.def(of).code().walk(&mut |v| {
+    data.body(of).code().walk(&mut |v| {
         let Value::Call(c, _) = v else { return };
         let origin = data.twins.origin_of(*c);
         if origin == d && *c != d && !open.contains(c) {
@@ -1695,7 +1706,7 @@ fn reaches_of(data: &Data, source: u16) -> Vec<(String, String)> {
         .filter(|&d| data.def(d).source == source)
         .flat_map(|d| {
             let mut out = Vec::new();
-            static_callees(data.def(d).code(), &mut out);
+            static_callees(data.body(d).code(), &mut out);
             out
         })
         .chain(data.importer_types_of(source))
@@ -1780,7 +1791,7 @@ pub(crate) fn api_stamp(cx: &mut crate::scopes::FactCx, keys: &Keys, source: u16
         data.passes_on(d)
             || (def.parent < data.definitions() && def.parent != d && data.passes_on(def.parent))
     };
-    let decls: Vec<(String, Definition)> = own_of(data, source)
+    let decls: Vec<(String, Declared)> = own_of(data, source)
         .into_iter()
         .filter(|&d| package || shown(d))
         .map(|d| {
@@ -1819,9 +1830,10 @@ pub(crate) fn api_stamp(cx: &mut crate::scopes::FactCx, keys: &Keys, source: u16
     let mut defs: BTreeSet<String> = BTreeSet::new();
     let mut tys: BTreeSet<String> = BTreeSet::new();
     let rows = Rows::of(data, false);
-    for (_, d) in &decls {
+    for (_, (d, d_body)) in &decls {
         map_definition(
             &mut d.clone(),
+            &mut d_body.clone(),
             &mut Numbers {
                 def: &mut |n| {
                     if n < data.definitions() {
@@ -1843,9 +1855,10 @@ pub(crate) fn api_stamp(cx: &mut crate::scopes::FactCx, keys: &Keys, source: u16
     let tys: Vec<String> = tys.into_iter().collect();
     let mut stamped: Vec<(String, String)> = decls
         .into_iter()
-        .map(|(key, mut d)| {
+        .map(|(key, (mut d, mut d_body))| {
             map_definition(
                 &mut d,
+                &mut d_body,
                 &mut Numbers {
                     def: &mut |n| {
                         if n < data.definitions() {
@@ -1868,7 +1881,7 @@ pub(crate) fn api_stamp(cx: &mut crate::scopes::FactCx, keys: &Keys, source: u16
             );
             // The file's number is this build's: every declaration here is the file's own.
             d.source = 0;
-            let json = crate::ir_schema::definition_to_json(&comparable(d));
+            let json = crate::ir_schema::definition_to_json(&comparable(d), &d_body);
             (key, without_lines(&json))
         })
         .collect();
@@ -1931,12 +1944,12 @@ fn without_lines(json: &str) -> String {
 /// or a lambda's instance ([`Data::body_carried`]) its body and variable table too, as the parse left them
 /// (@PLN249 B6).
 #[must_use]
-pub fn declaration_of(data: &Data, d: u32) -> Definition {
+pub fn declaration_of(data: &Data, d: u32) -> Declared {
     let def = data.def(d);
     if !data.body_carried(d) {
-        return declaration(def);
+        return declaration(def, data.body(d));
     }
-    let mut whole = def.clone();
+    let mut whole = data.body(d).clone();
     // A placed function's body is no part of its declaration here: it waits apart
     // ([`note_bodies`]), and a header holds it all the same.
     if let Some((code, vars)) = data
@@ -1947,7 +1960,7 @@ pub fn declaration_of(data: &Data, d: u32) -> Definition {
         whole.code = code.clone();
         whole.variables = vars.clone();
     }
-    whole
+    (def.clone(), whole)
 }
 
 /// The components the package of `file` binds (`components::component_fingerprint`,
@@ -1977,9 +1990,9 @@ pub fn components_of_file(file: &str) -> u64 {
 }
 
 /// An outside definition as a header names it: its key as its name, nothing else.
-fn stub(data: &Data, keys: &Keys, d: u32) -> Definition {
+fn stub(data: &Data, keys: &Keys, d: u32) -> Declared {
     let def = data.def(d);
-    let mut s = declaration(def);
+    let (mut s, s_body) = declaration(def, data.body(d));
     s.name = keys.def(d);
     s.source = u16::MAX;
     s.parent = u32::MAX;
@@ -1994,7 +2007,7 @@ fn stub(data: &Data, keys: &Keys, d: u32) -> Definition {
     s.field_groups.clear();
     s.known_type = u16::MAX;
     s.native_answer_tp = u16::MAX;
-    s
+    (s, s_body)
 }
 
 /// Every key of program `data` that names exactly one definition, and every one two or more
@@ -2023,7 +2036,7 @@ pub fn read(
     stores: &Stores,
     source: u16,
     placed: &[u32],
-) -> Result<Vec<Definition>, String> {
+) -> Result<Vec<Declared>, String> {
     read_with(header, data, stores, source, placed, false)
 }
 
@@ -2037,7 +2050,7 @@ fn read_with(
     source: u16,
     placed: &[u32],
     layout_later: bool,
-) -> Result<Vec<Definition>, String> {
+) -> Result<Vec<Declared>, String> {
     read_marked(
         header,
         data,
@@ -2052,11 +2065,15 @@ fn read_with(
     .map(|(decls, ..)| decls)
 }
 
+/// A definition and what a header holds of its body: a constant's value, the variables of the
+/// parameters, the body that travels ([`declaration_of`]).
+pub type Declared = (Definition, Body);
+
 /// What [`read_marked`] reads of a header: its declarations, its closure records' shared
 /// vectors, its bodies' vectors ([`Header::vectors`]) and keyed collections
 /// ([`Header::keyed`]), numbered for the program.
 type Marked = (
-    Vec<Definition>,
+    Vec<Declared>,
     Vec<(u32, String, Type)>,
     Vec<Type>,
     Vec<Type>,
@@ -2152,6 +2169,7 @@ fn read_marked(
     let mut out = Vec::new();
     for i in 0..header.own {
         let mut decl = header.data.def(i).clone();
+        let mut decl_body = header.data.body(i).clone();
         let mut type_fn = |t: u16| {
             let key = &header.type_keys[usize::from(t - BASE_TYPES)];
             types.get(key).copied().unwrap_or_else(|| {
@@ -2165,6 +2183,7 @@ fn read_marked(
         };
         map_definition(
             &mut decl,
+            &mut decl_body,
             &mut Numbers {
                 def: &mut def_fn,
                 db_type: &mut type_fn,
@@ -2173,7 +2192,7 @@ fn read_marked(
         );
         held_by(&decl.name);
         decl.source = source;
-        out.push(decl);
+        out.push((decl, decl_body));
     }
     let mut shared = Vec::new();
     for (i, attr, tp) in &header.shared {
@@ -2347,13 +2366,15 @@ fn rename_files(header: &mut Header, name: &dyn Fn(&str) -> String) {
     };
     for def in &mut header.data.definitions {
         def.position.file = to(def.position.file);
-        def.variables.file = to(intern_file(&def.variables.file)).to_string();
-        positions(&mut def.code, &mut to);
         for a in &mut def.attributes {
             positions(&mut a.value, &mut to);
             positions(&mut a.check, &mut to);
             positions(&mut a.check_message, &mut to);
         }
+    }
+    for (_, body) in header.data.bodies.iter_mut() {
+        body.variables.file = to(intern_file(&body.variables.file)).to_string();
+        positions(&mut body.code, &mut to);
     }
 }
 
@@ -2785,10 +2806,16 @@ pub fn bind_late(
         let mut bound = Vec::new();
         for &d in &p.defs {
             let mut decl = data.definitions[d as usize].clone();
+            let mut decl_body = data.bodies[d as usize].clone();
             late.set(false);
-            map_definition(&mut decl, &mut Numbers::plain(&mut bind, &mut |t| t));
+            map_definition(
+                &mut decl,
+                &mut decl_body,
+                &mut Numbers::plain(&mut bind, &mut |t| t),
+            );
             if late.get() {
                 data.definitions[d as usize] = decl;
+                data.bodies[d as usize] = decl_body;
                 bound.push(d);
             }
         }
@@ -2808,8 +2835,8 @@ pub fn bind_late(
 /// body a caller copies (`Data::bodies_elsewhere`).  A file is
 /// placed in the first pass, before the program has a type for any file's declarations, so
 /// a default that builds a record or an enum value (`node: Node = Nil`) was placed with its
-/// type row unset; every other number in a declaration is a definition's, or one the layout
-/// sets itself (`known_type`).
+/// type row unset, and so was the type a native's answer is copied out with; every other
+/// number in a declaration is a definition's, or one the layout sets itself (`known_type`).
 ///
 /// # Errors
 /// A key the header names that the program still has no definition or type of.
@@ -2828,23 +2855,26 @@ pub fn read_values_again(data: &mut Data, stores: &Stores, p: &PlacedFile) -> Re
     )?;
     data.closure_shared_vectors
         .extend(shared.into_iter().map(|(d, attr, tp)| ((d, attr), tp)));
-    for (mut decl, &d) in decls.into_iter().zip(&p.defs) {
+    for ((decl, mut decl_body), &d) in decls.into_iter().zip(&p.defs) {
         let def = &mut data.definitions[d as usize];
+        let def_body = &mut data.bodies[d as usize];
+        // The type a native's heap answer is copied out of its argument's store with.
+        def.native_answer_tp = decl.native_answer_tp;
         // A body names tuples, wrappers, instances and type rows that were not made yet when
         // the file was placed.  A template's instances are made in the second pass, which
         // starts here; a body the program may copy is copied after it.
         if let Some(body) = data.bodies_elsewhere.get_mut(&d) {
-            decl.variables.done = false;
-            *body = (decl.code, decl.variables);
+            decl_body.variables.done = false;
+            *body = (decl_body.code, decl_body.variables);
         } else if def.def_type == crate::data::DefType::Constant {
-            def.code = decl.code;
+            def_body.code = decl_body.code;
         } else if (def.def_type == crate::data::DefType::Generic
             || def.synthetic == Some("lambda_instance"))
-            && def.code != Value::Null
+            && def_body.code != Value::Null
         {
-            decl.variables.done = false;
-            def.code = decl.code;
-            def.variables = decl.variables;
+            decl_body.variables.done = false;
+            def_body.code = decl_body.code;
+            def_body.variables = decl_body.variables;
         }
         // A buffer the declaration waits for is not among its parameters yet.
         let waits = data.withheld_text.contains_key(&d);
@@ -2927,9 +2957,10 @@ pub fn place_group(
         data.source = parsing;
         data.note_source_file(source, crate::lexer::intern_file(file));
         data.key_source(source, file);
-        for mut d in decls {
+        for (mut d, d_body) in decls {
             d.source = source;
             data.definitions.push(d);
+            data.bodies.push(d_body);
         }
         note_bodies(data, header, placed);
         sources.push(source);
@@ -3119,6 +3150,7 @@ fn make_tuples(
     let mut pending = Vec::new();
     for n in (header.own..header.data.definitions()).rev() {
         let mut stub = header.data.def(n).clone();
+        let mut stub_body = header.data.body(n).clone();
         let instance = instance_stub(&stub);
         if instance && let Some(&d) = by_key.get(&stub.name) {
             minted.insert(n, d);
@@ -3130,6 +3162,7 @@ fn make_tuples(
         let mut unknown = None;
         map_definition(
             &mut stub,
+            &mut stub_body,
             &mut Numbers::plain(
                 &mut |m: u32| {
                     if m < header.own {
@@ -3174,8 +3207,10 @@ fn make_tuples(
     }
     for &d in placed {
         let mut decl = data.definitions[d as usize].clone();
+        let mut decl_body = data.bodies[d as usize].clone();
         map_definition(
             &mut decl,
+            &mut decl_body,
             &mut Numbers::plain(
                 &mut |m: u32| {
                     if m != u32::MAX && m & TUPLE_MARK == TUPLE_MARK {
@@ -3188,6 +3223,7 @@ fn make_tuples(
             ),
         );
         data.definitions[d as usize] = decl;
+        data.bodies[d as usize] = decl_body;
     }
     // A vector a body holds may be of a tuple or a `__nullable<S>` the header made.
     for tp in vectors {
@@ -3223,8 +3259,10 @@ pub fn patch_instances(data: &mut Data, placement: &Placement, made: &[(usize, u
         }
         for &d in placed {
             let mut decl = data.definitions[d as usize].clone();
+            let mut decl_body = data.bodies[d as usize].clone();
             map_definition(
                 &mut decl,
+                &mut decl_body,
                 &mut Numbers::plain(
                     &mut |m: u32| {
                         if m != u32::MAX && m & TUPLE_MARK == TUPLE_MARK {
@@ -3237,6 +3275,7 @@ pub fn patch_instances(data: &mut Data, placement: &Placement, made: &[(usize, u
                 ),
             );
             data.definitions[d as usize] = decl;
+            data.bodies[d as usize] = decl_body;
         }
     }
 }
@@ -3269,10 +3308,11 @@ pub fn compare(header: &Header, data: &Data, stores: &Stores, source: u16) -> Re
     }
     let placed: Vec<u32> = theirs.iter().map(|k| ours[k]).collect();
     let back = read(header, data, stores, source, &placed)?;
-    for (i, decl) in back.iter().enumerate() {
-        let want =
-            crate::ir_schema::definition_to_json(&comparable(declaration_of(data, placed[i])));
-        let got = crate::ir_schema::definition_to_json(&comparable(decl.clone()));
+    for (i, back_decl) in back.iter().enumerate() {
+        let text =
+            |(d, d_body): Declared| crate::ir_schema::definition_to_json(&comparable(d), &d_body);
+        let want = text(declaration_of(data, placed[i]));
+        let got = text(back_decl.clone());
         if want != got {
             let at = want
                 .char_indices()
@@ -3284,11 +3324,12 @@ pub fn compare(header: &Header, data: &Data, stores: &Stores, source: u16) -> Re
                 let end = s.ceil_char_boundary((at + 60).min(s.len()));
                 s[start..end].to_string()
             };
-            let numbers = |d: &Definition| {
+            let numbers = |d: &Declared| {
                 let mut seen = Vec::new();
-                let mut decl = d.clone();
+                let (mut decl, mut decl_body) = d.clone();
                 map_definition(
                     &mut decl,
+                    &mut decl_body,
                     &mut Numbers {
                         def: &mut |n| {
                             seen.push(n);
@@ -3302,7 +3343,7 @@ pub fn compare(header: &Header, data: &Data, stores: &Stores, source: u16) -> Re
             };
             let named = numbers(&declaration_of(data, placed[i]))
                 .into_iter()
-                .zip(numbers(decl))
+                .zip(numbers(back_decl))
                 .find(|(a, b)| a != b)
                 .map_or(String::new(), |(a, b)| {
                     let key = |n: u32| {

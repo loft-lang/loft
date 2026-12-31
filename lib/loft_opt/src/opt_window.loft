@@ -181,7 +181,7 @@ pub fn push_loop(b: ir::Bundle, lp: ir::Block) -> PushLoop? {
 }
 
 // `field_of_owned`: the owned local whose field `root` was set from, once; -1 for none.
-fn field_of_owned(b: ir::Bundle, d: ir::Definition, root: integer) -> integer {
+fn field_of_owned(b: ir::Bundle, d: ir::Body, root: integer) -> integer {
   if len(d.code) == 0 {
     return -1;
   }
@@ -274,7 +274,7 @@ fn scalar_vector_apart(a: ir::TypeT, c: ir::TypeT) -> boolean {
 }
 
 // `names_beside_file_reads`: does `n` name `x` anywhere but as the file of a scalar read?
-fn names_beside_file_reads(b: ir::Bundle, d: ir::Definition, n: ir::Node, x: integer) -> boolean {
+fn names_beside_file_reads(b: ir::Bundle, d: ir::Body, n: ir::Node, x: integer) -> boolean {
   node = loop_shape::unspan(n);
   match node {
     NdCall { def_nr, args } => {
@@ -333,15 +333,16 @@ pub fn push_window_ok(b: ir::Bundle, w: opt_writes::Writes, vd: integer, lp: ir:
     return false;
   }
   d = b.data.definitions[vd]!;
+  d_body = b.data.bodies[vd]!;
   root = p.root;
-  if root < 0 || root >= len(d.variables.variables) {
+  if root < 0 || root >= len(d_body.variables.variables) {
     return false;
   }
-  root_is_retbuf = opt_hoist::retbuf_var(d) == root;
+  root_is_retbuf = opt_hoist::retbuf_var(d, d_body) == root;
   // The field clause: a root set once as a field of an owned local is that local's alone
   // while the loop names neither.
-  holder = field_of_owned(b, d, root);
-  if !(opt_hoist::owned_local(d, root) || root_is_retbuf || opt_hoist::work_buffer_arg(d, root) || holder >= 0) {
+  holder = field_of_owned(b, d_body, root);
+  if !(opt_hoist::owned_local(d_body, root) || root_is_retbuf || opt_hoist::work_buffer_arg(d, d_body, root) || holder >= 0) {
     return false;
   }
   body = push_loop_body(lp);
@@ -379,7 +380,7 @@ pub fn push_window_ok(b: ir::Bundle, w: opt_writes::Writes, vd: integer, lp: ir:
 // `window_parts_ok` for one root: no part names the root or a variable that could view its
 // store, and none writes a store beside the pushes.
 fn window_parts_ok(b: ir::Bundle, w: opt_writes::Writes, vd: integer, parts: vector<ir::Node>, root: integer, root_is_retbuf: boolean, facts: opt_facts::Facts?) -> boolean {
-  d = b.data.definitions[vd]!;
+  d = b.data.bodies[vd]!;
   root_tp = d.variables.variables[root]!.type_def[0] ?? ir::TyVoid;
   may_view: vector<integer> = [];
   for v in d.variables.variables {
@@ -438,7 +439,7 @@ fn window_parts_ok(b: ir::Bundle, w: opt_writes::Writes, vd: integer, parts: vec
 }
 
 // The most mint groups on `path` one pass of `n` runs: the arms of a choice take the larger.
-fn most_mints(b: ir::Bundle, d: ir::Definition, n: ir::Node, path: text) -> integer {
+fn most_mints(b: ir::Bundle, d: ir::Body, n: ir::Node, path: text) -> integer {
   match loop_shape::unspan(n) {
     NdCall { def_nr, args } => {
       if def_name(b, def_nr) == "OpNewRecord" {
@@ -475,7 +476,7 @@ pub fn mint_loop(b: ir::Bundle, vd: integer, lp: ir::Block, heap_push: boolean) 
     NdBlock { block } => block[0].operators,
     _ => return null,
   };
-  d = b.data.definitions[vd]!;
+  d = b.data.bodies[vd]!;
   rc = loop_shape::range_counters(lp, b.data.definitions) ?? return null;
   // early leave, a mint that does not qualify or reaches a second path, the mints
   state = [0, 0, 0, -1, 0];
@@ -629,12 +630,13 @@ fn collect(b: ir::Bundle, n: ir::Node, path: text, fresh: vector<boolean>, parts
 // `mint_window_ok`: may the mint loop `m` write its elements through a window?
 pub fn mint_window_ok(b: ir::Bundle, w: opt_writes::Writes, vd: integer, lp: ir::Block, m: PushLoop) -> boolean {
   d = b.data.definitions[vd]!;
+  d_body = b.data.bodies[vd]!;
   root = m.root;
-  if root < 0 || root >= len(d.variables.variables) {
+  if root < 0 || root >= len(d_body.variables.variables) {
     return false;
   }
-  root_is_retbuf = opt_hoist::retbuf_var(d) == root;
-  if !(opt_hoist::owned_local(d, root) || root_is_retbuf || opt_hoist::work_buffer_arg(d, root)) {
+  root_is_retbuf = opt_hoist::retbuf_var(d, d_body) == root;
+  if !(opt_hoist::owned_local(d_body, root) || root_is_retbuf || opt_hoist::work_buffer_arg(d, d_body, root)) {
     return false;
   }
   body = match loop_shape::unspan(lp.operators[1]) {
@@ -642,7 +644,7 @@ pub fn mint_window_ok(b: ir::Bundle, w: opt_writes::Writes, vd: integer, lp: ir:
     _ => return false,
   };
   // The elements the groups mint.
-  fresh: vector<boolean> = [for _ in 0..len(d.variables.variables) { false }];
+  fresh: vector<boolean> = [for _ in 0..len(d_body.variables.variables) { false }];
   whole = ir::NdInsert { items: body };
   opt_non_sentinel::walk(whole, fn(n: ir::Node) {
     match n {
@@ -750,11 +752,12 @@ fn deep_collect(b: ir::Bundle, n: ir::Node, path: text, depth: integer, parts: v
 // it too — write through one window opened before it?
 pub fn deep_window_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd: integer, lp: ir::Block, path: text, root: integer) -> boolean {
   d = b.data.definitions[vd]!;
-  if root < 0 || root >= len(d.variables.variables) {
+  d_body = b.data.bodies[vd]!;
+  if root < 0 || root >= len(d_body.variables.variables) {
     return false;
   }
-  root_is_retbuf = opt_hoist::retbuf_var(d) == root;
-  if !(opt_hoist::owned_local(d, root) || root_is_retbuf || opt_hoist::work_buffer_arg(d, root)) {
+  root_is_retbuf = opt_hoist::retbuf_var(d, d_body) == root;
+  if !(opt_hoist::owned_local(d_body, root) || root_is_retbuf || opt_hoist::work_buffer_arg(d, d_body, root)) {
     return false;
   }
   parts: vector<ir::Node> = [];

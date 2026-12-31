@@ -55,7 +55,9 @@ pub fn shown(s: state::State, defs: const vector<ir::Definition>, root: text) ->
   if at.path != "" {
     out = out.replace("  --> {at.path}:", "  --> {opt_names::name_from(at.path, root, "")}:");
   }
-  "{out}{s.call_chain()}{if s.fault == state::OVERFLOW { OVERFLOW_HELP } else { "" }}"
+  // The calls of that later step are not the write's either.
+  chain = if s.fault.starts_with(EXPOSED) { "" } else { s.call_chain() };
+  "{out}{chain}{if s.fault == state::OVERFLOW { OVERFLOW_HELP } else { "" }}"
 }
 
 // One call too many ends a production run too: the call has no answer to go on with.  It is in the log

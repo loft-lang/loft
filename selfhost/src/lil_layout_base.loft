@@ -183,7 +183,8 @@ fn outliving(p: Program) -> vector<integer> {
   all = [for d in b.data.definitions if is_users(b, d) { d.known_type }];
   seeds: vector<integer> = [];
   for d in b.data.definitions {
-    if d.def_type == DEF_FUNCTION && len(d.code) > 0 && !ir::is_stdlib_source(d.position.file) && !handed(b, d.variables, d.code[0]!, seeds) {
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type == DEF_FUNCTION && len(d_body.code) > 0 && !ir::is_stdlib_source(d.position.file) && !handed(b, d_body.variables, d_body.code[0]!, seeds) {
       return all;
     }
     if d.pub_visible && is_users(b, d) && d.position.file.starts_with("{p.project}/") { seeds += [d.known_type]; }
@@ -235,7 +236,8 @@ fn reads_of(b: ir::Bundle, item: integer, n: ir::Node, found: &vector<text>) {
     NdCall { def_nr } => {
       // A default that needs room of its own is a function of the record.
       d = b.data.definitions[def_nr]!;
-      if d.name.contains("___dflt_") && len(d.code) > 0 { reads_of(b, item, d.code[0]!, found); }
+      d_body = b.data.bodies[def_nr]!;
+      if d.name.contains("___dflt_") && len(d_body.code) > 0 { reads_of(b, item, d_body.code[0]!, found); }
     },
     _ => {}
   }

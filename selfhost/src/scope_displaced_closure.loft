@@ -676,7 +676,7 @@ fn last_answers(w: Walk, b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function) 
 // is refused as a value (`el_given_answers`).
 pub fn answers_own_closure(b: ir::Bundle, call: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(call) {
-    NdCallRef { var } => !scope_closure_copy::given_answer_refusal_off() && var >= 0 && var < scope_fn::count(f) && answers_a_function(scope_fn::tp(f, var)),
+    NdCallRef { var } => !scope_fn::given_answer_refusal_off() && var >= 0 && var < scope_fn::count(f) && answers_a_function(scope_fn::tp(f, var)),
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr]!;
       if d.def_type != 1 || ir_pass_tree::is_operator(d) || !(scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction) {
@@ -738,12 +738,13 @@ pub fn release_unnamed_answers(b: ir::Bundle, from: integer) {
   for d_nr in from..len(b.data.definitions) {
     found: vector<integer> = [];
     for d in b.data.definitions[d_nr..d_nr + 1] {
-      if d.def_type == 1 && len(d.code) > 0 {
-        unnamed_answers(b, d.code[0]!, d.variables, found);
+      d_body = &b.data.bodies[d_nr]!;
+      if d.def_type == 1 && len(d_body.code) > 0 {
+        unnamed_answers(b, d_body.code[0]!, d_body.variables, found);
       }
     }
     for v in found {
-      b.data.definitions[d_nr].variables.variables[v].skip_free = false;
+      b.data.bodies[d_nr].variables.variables[v].skip_free = false;
     }
   }
 }
@@ -879,21 +880,23 @@ fn released(w: Walk, ops: scope_scan::Ops, stmt: ir::Node, f: ir::Function) -> i
 }
 
 // Does control never pass the end of `n`?
-fn leaves(n: ir::Node) -> boolean {
+// `halts` are the calls the asker reads as ending the program.
+pub fn leaves(n: ir::Node, halts: vector<integer> = []) -> boolean {
   match scope_fn::unspan(n) {
     NdReturn => true,
     NdBreak => true,
     NdContinue => true,
-    NdIf { t, f } => leaves(t) && leaves(f),
-    NdBlock { block } => any_leaves(block[0]!.operators),
-    NdInsert { items } => any_leaves(items),
+    NdCall { def_nr } => halts.contains(def_nr),
+    NdIf { t, f } => leaves(t, halts) && leaves(f, halts),
+    NdBlock { block } => any_leaves(block[0]!.operators, halts),
+    NdInsert { items } => any_leaves(items, halts),
     _ => false
   }
 }
 
-fn any_leaves(ops: vector<ir::Node>) -> boolean {
+fn any_leaves(ops: vector<ir::Node>, halts: vector<integer>) -> boolean {
   for o in ops {
-    if leaves(o) {
+    if leaves(o, halts) {
       return true;
     }
   }

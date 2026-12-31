@@ -42,7 +42,8 @@ fn binds_lazily(b: ir::Bundle) -> boolean {
     return false;
   }
   for d in b.data.definitions {
-    if d.source != 0 && len(d.code) > 0 && calls_one(d.code[0]!, wanted) {
+    d_body = &b.data.bodies[d#index]!;
+    if d.source != 0 && len(d_body.code) > 0 && calls_one(d_body.code[0]!, wanted) {
       return true;
     }
   }

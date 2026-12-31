@@ -46,7 +46,7 @@ fn is_v(x: ir::Node, v: integer) -> boolean {
 // answers; `m.why` names the first that is not.  Walked by hand because the question is about
 // a mention's PARENT.
 #long "inherited"
-fn table_mentions(b: ir::Bundle, d: ir::Definition, node: ir::Node, v: integer, m: Mentions) {
+fn table_mentions(b: ir::Bundle, d: ir::Body, node: ir::Node, v: integer, m: Mentions) {
   if m.why != "" {
     return;
   }
@@ -236,7 +236,7 @@ struct Bind {
 // table is admitted.
 pub fn split_tables(b: ir::Bundle, d: integer) -> vector<SplitTable> {
   out: vector<SplitTable> = [];
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   if len(def.code) == 0 || (env_variable("LOFT_NO_WRAPPER_INLINE") ?? "0") != "0" {
     return out;
   }

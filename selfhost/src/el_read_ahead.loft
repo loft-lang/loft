@@ -35,13 +35,13 @@ pub fn read_ahead(e: el::El) {
     owes: [for _ in e.b.types { 0 }]
   };
   found: vector<integer> = [];
-  for d in e.b.data.definitions {
+  for d in e.b.data.bodies {
     if len(d.code) > 0 && holds_read(e, d.code[0]!, r) {
       found += [d#index];
     }
   }
   for f in found {
-    e.b.data.definitions[f].code = [rewrite(e, e.b.data.definitions[f].code[0]!, r)];
+    e.b.data.bodies[f].code = [rewrite(e, e.b.data.bodies[f].code[0]!, r)];
   }
 }
 

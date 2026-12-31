@@ -62,11 +62,11 @@ impl Run<'_> {
                     && self.data.def(*g).name() == "OpGetInt4"
                     && matches!(ga.get(1).map(Value::unspan), Some(Value::Int(0)))
                     && let Some(Value::Var(x)) = ga.first().map(Value::unspan)
-                    && *x < self.data.def(self.d_nr).variables.count()
+                    && *x < self.data.body(self.d_nr).variables.count()
                     // A default's holder is typed as the value it is left with (`text as E ?? d`),
                     // so the type says nothing of the null it is asked for.
                     && matches!(
-                        self.data.def(self.d_nr).variables.tp(*x).base(),
+                        self.data.body(self.d_nr).variables.tp(*x).base(),
                         crate::data::Type::Enum(_, true, _)
                     ) =>
             {
@@ -161,7 +161,7 @@ impl Run<'_> {
                     // `@FR-L-CapOwn` — the record releases what this slot holds, hooks and all, so
                     // `x` owes none for the elements a call delivered in that store.
                     if let crate::data::Type::Reference(record, _) =
-                        self.data.def(self.d_nr).variables.tp(*w).base()
+                        self.data.body(self.d_nr).variables.tp(*w).base()
                         && let Some(off) = Self::const_offset(ga.get(1))
                         && self.type_cascade_frees(*record).contains(&off)
                         && !crate::env_once!(
@@ -332,7 +332,7 @@ impl Run<'_> {
 
     /// A closure record variable (`___clos_N`): its capture slots hold stores.
     pub(super) fn is_closure_record(&self, w: u16) -> bool {
-        is_record_name(self.data.def(self.d_nr).variables.label(w))
+        is_record_name(self.data.body(self.d_nr).variables.label(w))
     }
 
     /// On a path where the record closure record `x` names is not live, its slots hold nothing:
@@ -360,7 +360,7 @@ impl Run<'_> {
 
     /// The stores `x` names that no other local does, a call's return buffer apart.
     fn answers_only(&self, st: &State, x: u16) -> Vec<SKey> {
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         Self::stores_of(&Self::pts(st, x))
             .into_iter()
             .filter(|k| {

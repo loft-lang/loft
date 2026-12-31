@@ -35,6 +35,7 @@ fn walk_sub_rule_pure(data: &Data, d_nr: u32, visited: &mut HashSet<u32>) -> boo
         return false;
     }
     let def = &data.definitions[d_nr as usize];
+    let def_body = &data.bodies[d_nr as usize];
     if !matches!(def.def_type, DefType::Function) {
         return false;
     }
@@ -51,10 +52,10 @@ fn walk_sub_rule_pure(data: &Data, d_nr: u32, visited: &mut HashSet<u32>) -> boo
             // @PLN249 B10 — a callee placed from its header answers as its body did.
             if let Some(fact) = super::placed_fact(data, d_nr, super::FACT_SUB_RULE_PURE) {
                 fact.is_some()
-            } else if matches!(def.code, Value::Null) {
+            } else if matches!(def_body.code, Value::Null) {
                 true
             } else {
-                !def.code.any_node(&mut |n| match n {
+                !def_body.code.any_node(&mut |n| match n {
                     Value::Call(callee, _) => !walk_sub_rule_pure(data, *callee, visited),
                     Value::CallRef(_, _) => true,
                     _ => false,

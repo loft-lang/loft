@@ -1925,7 +1925,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
       // A `S?` a function's call answers at the tail, a view of a parameter among what it may be,
       // where an earlier exit already copies into the buffer (`return l; … find(t.right, k)`):
       // copied behind its null test too, so that every exit answers the buffer.
-      if built == null && !e.first_pass && result is TyOptional && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) > 0 && match el_ir::unspan(body_tail(code)) { NdCall { def_nr: scd } => !starts_with(el::def(e, scd).name, "Op") && el_ex_null::loft_defined(el::def(e, scd)), _ => false } {
+      if built == null && !e.first_pass && result is TyOptional && len(el_types::deps(vars.tail_tp[0] ?? ir::TyVoid)) > 0 && match el_ir::unspan(body_tail(code)) { NdCall { def_nr: scd } => !starts_with(el::def(e, scd).name, "Op") && el_ex_null::loft_defined(el::def(e, scd), el::body(e, scd)), _ => false } {
         built = copied_call_tail(e, vars, code, rb, result, vars.tail_tp[0] ?? ir::TyVoid);
         if_copied = built != null;
       }
@@ -2639,7 +2639,7 @@ pub fn cursor_arms_answer(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolea
         return nm == "OpNullRefSentinel";
       }
       pr = place_root(e, n);
-      (nm == "OpGetVector" || nm == "OpGetField") && pr >= 0 && vars.vars[pr].argument && !hidden_param(e, vars, pr)
+      own::is_projection_op(e.b, def_nr) && pr >= 0 && vars.vars[pr].argument && !hidden_param(e, vars, pr)
     },
     _ => false
   }
@@ -2734,8 +2734,7 @@ fn view_arm_param(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
     NdIf { cond: _, t, f } => { a = view_arm_param(e, vars, t); if a >= 0 { a } else { view_arm_param(e, vars, f) } },
     NdBlock { block } => if len(block[0].operators) > 0 { view_arm_param(e, vars, block[0].operators[-1]) } else { -1 },
     NdCall { def_nr, args } => {
-      nm = el::def(e, def_nr).name;
-      pr = if len(args) > 0 && (nm == "OpGetVector" || nm == "OpGetField") { place_root(e, n) } else { -1 };
+      pr = if len(args) > 0 && own::is_projection_op(e.b, def_nr) { place_root(e, n) } else { -1 };
       if pr >= 0 && vars.vars[pr].argument && !hidden_param(e, vars, pr) { pr } else { -1 }
     },
     _ => -1
@@ -3145,7 +3144,7 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
       NdBlock { block: lb } => lb[0].name == "Object" || lb[0].name == "EnumUnitLit" || lb[0].name == "join-arm-owner",
       // (On pass 1 a user call answering a fresh record — its return borrows nothing yet, a
       // recursive call above all — names no candidate: Rust's `ls` lists the other arms only.)
-      NdCall { def_nr, args } => (len(args) == 0 && (el::def(e, def_nr).name == "OpNullRefSentinel" || el::def(e, def_nr).name == "OpConvRefFromNull")) || ((el::def(e, def_nr).name == "OpGetField" || el::def(e, def_nr).name == "OpGetVector") && place_root(e, leaf) >= 0 && vars.vars[place_root(e, leaf)].argument && !hidden_param(e, vars, place_root(e, leaf))) || (starts_with(el::def(e, def_nr).name, "n_") && len(el::def(e, def_nr).returned) > 0 && (!e.first_pass || !returns_argument_view(el::def(e, def_nr)) || !views_a_local(e, vars, def_nr, args))),
+      NdCall { def_nr, args } => (len(args) == 0 && (el::def(e, def_nr).name == "OpNullRefSentinel" || el::def(e, def_nr).name == "OpConvRefFromNull")) || (own::is_projection_op(e.b, def_nr) && place_root(e, leaf) >= 0 && vars.vars[place_root(e, leaf)].argument && !hidden_param(e, vars, place_root(e, leaf))) || (starts_with(el::def(e, def_nr).name, "n_") && len(el::def(e, def_nr).returned) > 0 && (!e.first_pass || !returns_argument_view(el::def(e, def_nr)) || !views_a_local(e, vars, def_nr, args))),
       NdNull => e.first_pass,
       NdEnum { ord: _, tp: _ } => e.first_pass,
       _ => false
@@ -3181,7 +3180,7 @@ pub fn param_join_return(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::
       // (Pass 2: a call arm's candidates are what its answer borrows — a parameter joins `ps`
       // (`MergeAttr`), a local of the body cannot be renamed onto the buffer (`Bind`).)
       NdCall { def_nr: cd, args: cargs } => {
-        if (el::def(e, cd).name == "OpGetField" || el::def(e, cd).name == "OpGetVector") && place_root(e, cleaf) >= 0 {
+        if own::is_projection_op(e.b, cd) && place_root(e, cleaf) >= 0 {
           cpr = place_root(e, cleaf);
           if vars.vars[cpr].argument && !hidden_param(e, vars, cpr) && !ps.contains(cpr) && cpr != dflt {
             ps += [cpr];

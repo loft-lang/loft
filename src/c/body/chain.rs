@@ -133,9 +133,10 @@ impl FnWriter<'_> {
             return Ok(None);
         };
         let def = data.def(self.d);
-        let vars = def.variables();
+        let def_body = data.body(self.d);
+        let vars = def_body.variables();
         let mut escaped = HashSet::new();
-        crate::opt::non_sentinel::collect_escapes(data, def.code(), &mut escaped);
+        crate::opt::non_sentinel::collect_escapes(data, def_body.code(), &mut escaped);
         let nested = crate::opt::hoist::nested_counted_loops(b, data);
         let mut l = Leaves {
             own: std::iter::once(rc.loop_var)
