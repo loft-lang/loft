@@ -372,8 +372,8 @@ files is refused.  `check --all` runs here what the queue runs on GitHub: the ch
 | Step | What | When it goes wrong |
 |---|---|---|
 | collect | merges the offers on `integration`, oldest first, and their suite commits | an offer that conflicts is left out, stays `waiting` and is told the files; one that adds a program to `SLOW_PROGRAMS` or to a list of known failures is `refused` |
-| batch | builds loft and the tools that are not offered yet, then runs the changed programs and a fixed 1/40 of the corpus on both halves | what the time did not reach is named, and the batch stays `waiting` |
-| alone | after a red: the programs that failed, for each offer by itself and for `integration` | red alone: `refused`, with program and message; red on `integration` too: held against nobody |
+| batch | builds loft and the tools that are not offered yet, then runs the changed programs and a fixed 1/40 of the corpus on both halves; beside them `tests/per_file_build.rs`, where the batch changes something it can read | what the time did not reach is named, and the batch stays `waiting` |
+| alone | after a red: the programs and tests that failed, for each offer by itself and for `integration` | red alone: `refused`, with program and message; red on `integration` too: held against nobody |
 | without them | the others together | green: `checked`; where each passed alone and they failed together, the newest waits |
 
 - **Checked holds for that commit.**  A new offer of the same name is checked again.
