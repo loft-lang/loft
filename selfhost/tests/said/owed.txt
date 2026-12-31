@@ -1,3 +1,35 @@
+=== the_interpreter_binds_by_put_ref
+--- loft 0 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_ADOPT_BUFFER_REUSE=1 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B1-adopt-first-bind-cells.loft >ir 2>said
+--- has ir n_c1
+b(5):ref(P) = n_mk_loc(i(3), __ref_2(1));
+OpFreeRefIfDistinct(b(5), __ref_2(1));
+--- lacks ir n_c1
+OpDatabase(__ref_2(1)
+CopyRefOrNull
+--- loft 0 LOFT_NO_ADOPT_FIRST_BIND=1 LOFT_NO_ADOPT_BUFFER_REUSE=1 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B1-adopt-first-bind-cells.loft >off 2>said
+--- has off n_c1
+CopyRefOrNull
+OpFreeRef(b(5));
+=== the_buffer_guard_pass_drops_a_guard_over_a_buffer_never_minted
+--- loft 0 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_ADOPT_BUFFER_REUSE=1 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B1-adopt-first-bind-cells.loft >ir 2>said
+--- has ir n_c1
+OpFreeRefIfDistinct(b(5), __ref_2(1));
+--- loft 0 LOFT_NO_ADOPT_BUFFER_REUSE=1 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B1-adopt-first-bind-cells.loft >on 2>said
+--- lacks on n_c1
+OpFreeRefIfDistinct(b(5), __ref_2(1));
+OpDatabase(__ref_2(1)
+=== an_element_destination_under_its_switch_takes_the_copy_back
+--- loft 0 LOFT_NO_ELEMENT_IN_PLACE=1 introspect <loft>/tests/scripts/164-in-place-literal.loft >off 2>said
+--- has off n_e_partial:ir
+OpDatabase(
+OpCopyRecord
+=== the_lifted_cell_under_the_switch_copies
+--- loft 0 LOFT_TRACE_DB=1 LOFT_NO_ADOPT_FIRST_BIND=1 --interpret <loft>/tests/scripts/a-lifted-call-result-adopts-like-a-named-bind.loft c2 >out 2>err
+--- counts err
+4000 [db] %%OpDatabase
+--- loft 0 LOFT_NO_ADOPT_FIRST_BIND=1 introspect <loft>/tests/scripts/a-lifted-call-result-adopts-like-a-named-bind.loft >off 2>said
+--- has off n_c2
+CopyRefOrNull
 === p213_struct_field_default_init
 struct Holder { name: text, cb: fn(integer) -> integer }
 fn run() -> text {
@@ -343,3 +375,30 @@ ok
 --- run 1 @y1 LOFT_HOME=<d>/y1 <d>/y1/p
 loft: cannot find the native library of package `c_scalar_pkg` 0.1.0 (%%)
 %%%
+=== a_copy_of_loft_with_nothing_beside_it_runs_on_the_library_it_carries
+--- copy <self> bin/loft
+--- file p.loft
+struct P { x: integer }
+fn main() {
+  v = [P { x: 3 }, P { x: 4 }];
+  s = 0;
+  for p in v { s += p.x; }
+  j = json_parse("[1, 2]");
+  println("{s} {"abc".to_uppercase()} {j}");
+}
+--- file t/a.loft
+fn test_sum() { assert("ab".len() + 1 == 3, "sum"); }
+--- run 0 LOFT_NO_CACHE=1 LOFT_LIB_PATH=<beside> <d>/bin/loft --interpret p.loft
+7 ABC JArray {items:[JInteger {value:1},JInteger {value:2}]}
+--- run 0 LOFT_NO_CACHE=1 LOFT_LIB_PATH=<beside> <d>/bin/loft symbols p.loft
+    1:11  struct    P
+    2:12  fn        main
+--- run 0 LOFT_NO_CACHE=1 LOFT_LIB_PATH=<beside> <d>/bin/loft --tests t
+  ok    t/a.loft  (1 fn: test_sum)
+
+test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+--- run 1 LOFT_NO_CACHE=1 LOFT_LIB_PATH=<beside> <d>/bin/loft --path nowhere --interpret p.loft
+loft: cannot load standard library from `nowhere/default`: %%
+  the `default/` library directory was not found under the compiler path.
+  Pass `--path <dir>` pointing at the directory that contains `default/`,
+  or run `loft` from an installed location where the stdlib is bundled.

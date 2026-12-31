@@ -15,10 +15,14 @@
 //                       or in none of its lines; of a file of C in the body of that function alone.
 //                       A `?` behind the path: the file may also not be there.
 //   `--- counts <path> [<function>]`  each line below it is a number and what so many lines of that file hold.
+//   `--- order <path> [<function>]`  the lines below it stand in that file one after the other.
+//                       Of what `introspect` wrote `<function>` is the name with its `n_`, and `<function>:ir` leaves
+//                       out its byte code.
 //   `--- same <path> <path>`  the two files hold the same.
 //   `--- loft <code> [@<path>] [NAME=value…] <word…>`  the call, with its exit code; below it all it writes, first what
 //                       goes to its output and then the rest.  `--- root <code> …` calls it from the root of
 //                       the repository, and `@<path>` in that folder of the case.  The call after it finds what this one left.
+//                       `><path>` and `2><path>` as the last words keep its output, or the rest, in a file of the case.
 //                       `101/1` for the code: either is good, where the two halves end a run their own way.
 //   `--- run <code> [@<path>] [NAME=value…] <program> <word…>`  the same with a program that a call left, by its path (`<d>/…`).
 //   `--- typed`         the lines below it are what the next call reads (`--- typed-`: the last does not end); without it
@@ -30,7 +34,8 @@
 //                       it writes is held as a call's is.
 // A line of a file or of what is said that begins as a step, a case or with `\` stands behind a `\`.
 // In a word of a call `%20` is a space, `%00` is no word at all but an empty one, `<d>` is the folder and `<loft>`
-// the root of the repository; in the text both are left out of every path.  In a file `<sha256 <path>>` is the digest
+// the root of the repository; in the text both are left out of every path.  `<self>` is the loft
+// that is tested and `<beside>` its folder.  In a file `<sha256 <path>>` is the digest
 // of that file of the case as it is then (`--- needs sha256sum`).
 // In what is said `%%` stands for what differs each time (a duration, a number of a process), a line `%%%` for all
 // that follows, a place written
@@ -46,7 +51,7 @@ struct Case { name: text, steps: vector<Step> }
 
 fn step_of(line: text) -> Step? {
   if line == "--- typed" || line == "--- typed-" { return Step { what: line[4..], path: "", code: 0, other: 0, words: [], body: "", also: null }; }
-  for what in ["file", "file-", "dir", "gone", "move", "copy", "holds", "has", "lacks", "counts", "same", "needs", "module", "loft", "root", "node", "run"] {
+  for what in ["file", "file-", "dir", "gone", "move", "copy", "holds", "has", "lacks", "counts", "order", "same", "needs", "module", "loft", "root", "node", "run"] {
     if line.starts_with("--- {what} ") {
       rest = line[5 + size(what)..];
       if !["loft", "root", "node", "run"].contains(what) { return Step { what: what, path: rest, code: 0, other: 0, words: [], body: "", also: null }; }
@@ -149,7 +154,21 @@ fn in_order(l: text, want: text) -> boolean {
   true
 }
 
-// What the step `has`, `lacks`, `counts` or `same` finds wrong with the file under `d`, "" for nothing.
+// The part of a listing of `introspect` that is the function `name`; one ending in `:ir` without its byte code.
+fn listed_body(all: text, name: text) -> text? {
+  ir = name.ends_with(":ir");
+  head = "fn {if ir { name[0..size(name) - 3] } else { name }}(";
+  body = "";
+  open = false;
+  for l in all.split('\n') {
+    if open && (l.starts_with("fn ") || ir && l.starts_with("byte-code")) { return body; }
+    if !open && l.starts_with(head) { open = true; }
+    if open { body += "{l}\n"; }
+  }
+  if open { body } else { null }
+}
+
+// What the step `has`, `lacks`, `counts`, `order` or `same` finds wrong with the file under `d`, "" for nothing.
 fn misses(s: Step, d: text) -> text {
   named = s.path.split(' ');
   may_miss = named[0]!.ends_with("?");
@@ -160,8 +179,15 @@ fn misses(s: Step, d: text) -> text {
     return if one == other { "" } else { "it is not the same as {named[1]!}" };
   }
   whole = file("{d}/{first}").content() ?? return if may_miss { "" } else { "it is not there" };
-  within = if len(named) > 1 { c_body(whole, named[1]!) ?? return "it has no function {named[1]!}" } else { whole };
+  within = if len(named) > 1 { listed_body(whole, named[1]!) ?? c_body(whole, named[1]!) ?? return "it has no function {named[1]!}" } else { whole };
+  after = 0;
   for l in s.body.split('\n') {
+    if s.what == "order" {
+      if l == "" { continue; }
+      at = within[after..].find(l) ?? return "`{l}` does not stand after what is named before it";
+      after += at + size(l);
+      continue;
+    }
     if s.what == "counts" {
       at = l.find(" ") ?? continue;
       many = 0;
@@ -198,14 +224,24 @@ fn with_digests(body: text, d: text) -> text {
   out
 }
 
-fn filled(w: text, d: text) -> text { w.replace("%20", " ").replace("<d>", d).replace("<loft>", root()) }
+fn filled(w: text, d: text) -> text { w.replace("%20", " ").replace("<d>", d).replace("<loft>", root()).replace("<self>", said::beside()).replace("<beside>", folder_of_loft()) }
+
+// Where the loft that is tested lies: one built with its C runtime apart has it there.
+fn folder_of_loft() -> text {
+  own = said::beside();
+  cut = own.rfind("/");
+  if cut == null { "." } else { own[0..cut!] }
+}
 
 fn command(s: Step, d: text) -> process::Command {
   within = [for w in s.words if w.starts_with("@") && w#index == 0 { w[1..] }];
-  words = s.words[len(within)..];
+  all = s.words[len(within)..];
+  words = [for w in all if !w.starts_with(">") && !w.starts_with("2>") { w }];
+  kept_out = [for w in all if w.starts_with(">") { "{d}/{w[1..]}" }];
+  kept_err = [for w in all if w.starts_with("2>") { "{d}/{w[2..]}" }];
   dir = if s.what == "root" { root() } else if len(within) > 0 { "{d}/{within[0]!}" } else { d };
   c: process::Command = "sh";
-  c.argv += ["-c", "mkdir -p \"$1\" && cd \"$1\" && shift && exec env \"$@\"", "sh", dir];
+  c.argv += ["-c", "mkdir -p \"$1\" && cd \"$1\" && if [ -n \"$2\" ]; then exec > \"$2\"; fi && if [ -n \"$3\" ]; then exec 2> \"$3\"; fi && shift 3 && exec env \"$@\"", "sh", dir, if len(kept_out) > 0 { kept_out[0]! } else { "" }, if len(kept_err) > 0 { kept_err[0]! } else { "" }];
   // Scrub check-harness switches inherited from `lil_check.py` before applying the step's own settings.
   for scrub in ["LOFT_LEAK_CHECK", "LOFT_NATIVE_LEAK_CHECK", "LOFT_NO_TEXT_BORROW", "LOFT_SCOPE_PORT", "LOFT_NO_WARNINGS", "LOFT_DENY_WARNINGS"] {
     c.argv += ["-u", scrub];
@@ -377,7 +413,7 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
             continue;
           }
           if s.what == "dir" { _ = mkdir_all(p); continue; }
-          if ["has", "lacks", "counts", "same"].contains(s.what) {
+          if ["has", "lacks", "counts", "order", "same"].contains(s.what) {
             why = misses(s, d);
             if why != "" {
               many += 1;

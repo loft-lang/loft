@@ -280,6 +280,7 @@ const PORT_CHECK_FILES: &[&str] = &[
     "called_ends_test.loft",
     "called_layouts_test.loft",
     "called_libraries_test.loft",
+    "called_listings_test.loft",
     "called_pages_test.loft",
     "called_programs_test.loft",
     "called_prompt_test.loft",
