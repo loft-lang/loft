@@ -499,7 +499,7 @@ pub fn value_setup(x: Cx, w: W, d: integer, twin: boolean) {
   w.av = p.roles[r]!;
   w.av_twin = twin;
   attr = binds::hidden_return_buffer_attr(x.b.data.definitions[d]!) ?? -1;
-  w.av_rb = if attr >= 0 { binds::var_named(x.b.data.definitions[d]!.variables, x.b.data.definitions[d]!.attributes[attr]!.name) } else { -1 };
+  w.av_rb = if attr >= 0 { binds::var_named(x.b.data.bodies[d]!.variables, x.b.data.definitions[d]!.attributes[attr]!.name) } else { -1 };
 }
 
 // `av_any`: does this body hold an instance-2 value (a twin, or a region)?

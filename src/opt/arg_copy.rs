@@ -101,13 +101,16 @@ pub fn rewrite_program(data: &mut Data) {
     let mut fx = crate::opt::facts::Facts::fresh();
     for f in 0..data.definitions() {
         let def = data.def(f);
-        if !matches!(def.def_type, DefType::Function) || !def.code().any_node(&mut |n| is_copy(n)) {
+        let def_body = data.body(f);
+        if !matches!(def.def_type, DefType::Function)
+            || !def_body.code().any_node(&mut |n| is_copy(n))
+        {
             continue;
         }
         // A clone, so the callee summaries read every body — this one included — as written.
-        let mut code = def.code().clone();
+        let mut code = def_body.code().clone();
         fx.set_home(data, f);
-        rewrite(&mut code, data, &def.variables, &mut fx);
-        data.definitions[f as usize].code = code;
+        rewrite(&mut code, data, &def_body.variables, &mut fx);
+        data.bodies[f as usize].code = code;
     }
 }

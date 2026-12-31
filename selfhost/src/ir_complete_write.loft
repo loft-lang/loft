@@ -203,7 +203,8 @@ pub fn rewrite_program(b: ir::Bundle) {
     new_record: lower::find(b, "OpNewRecord") ?? -1
   };
   for d in b.data.definitions {
-    if !ir_pass_tree::has_body(d) || is_operator(d) || d.rust != "" {
+    d_body = &b.data.bodies[d#index]!;
+    if !ir_pass_tree::has_body(d, d_body) || is_operator(d) || d.rust != "" {
       continue;
     }
     if on {
@@ -214,9 +215,9 @@ pub fn rewrite_program(b: ir::Bundle) {
       }
     }
     c = Count { n: 0 };
-    code = walk(ops, d.code[0]!, c);
+    code = walk(ops, d_body.code[0]!, c);
     if c.n > 0 {
-      b.data.definitions[d#index].code = [code];
+      b.data.bodies[d#index].code = [code];
     }
   }
 }

@@ -25,15 +25,16 @@ use scope_arm_release;
 pub fn answer_in_place(b: ir::Bundle, from: integer) {
   for d_nr in from..len(b.data.definitions) {
     for d in b.data.definitions[d_nr..d_nr + 1] {
-      if d.def_type == 1 && len(d.code) > 0 {
-        bind_first_closures(d);
+      d_body = &b.data.bodies[d_nr]!;
+      if d.def_type == 1 && len(d_body.code) > 0 {
+        bind_first_closures(d_body);
         found: vector<integer> = [];
-        arm_names(d.code[0]!, d.variables, found);
+        arm_names(d_body.code[0]!, d_body.variables, found);
         kept: vector<integer> = [];
-        called_in_loop(d.code[0]!, false, kept);
-        names = [for v in found if !kept.contains(v) && null_sets(d.code[0]!, v) == 1 && mentions(d.code[0]!, v) == 3 { v }];
+        called_in_loop(d_body.code[0]!, false, kept);
+        names = [for v in found if !kept.contains(v) && null_sets(d_body.code[0]!, v) == 1 && mentions(d_body.code[0]!, v) == 3 { v }];
         if len(names) > 0 {
-          d.code = [unname(d.code[0]!, names)];
+          d_body.code = [unname(d_body.code[0]!, names)];
         }
       }
     }
@@ -45,8 +46,8 @@ pub fn answer_in_place(b: ir::Bundle, from: integer) {
   }
 }
 
-fn answers_fn_value(d: ir::Definition) -> boolean {
-  d.def_type == 1 && len(d.code) > 0 && scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction
+fn answers_fn_value(d: ir::Definition, d_body: ir::Body) -> boolean {
+  d.def_type == 1 && len(d_body.code) > 0 && scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction
 }
 
 // Write each answer `d_nr` holds in a fn local where it is given.
@@ -55,17 +56,18 @@ pub fn fold_held_answer(b: ir::Bundle, d_nr: integer) {
     return;
   }
   for d in b.data.definitions[d_nr..d_nr + 1] {
-    if !answers_fn_value(d) {
+    d_body = &b.data.bodies[d_nr]!;
+    if !answers_fn_value(d, d_body) {
       continue;
     }
-    if has_default(d.code[0]!, d.variables) {
-      d.code = [fold_defaults(d.code[0]!, d.variables)];
+    if has_default(d_body.code[0]!, d_body.variables) {
+      d_body.code = [fold_defaults(d_body.code[0]!, d_body.variables)];
     }
     found: vector<integer> = [];
-    find(d.code[0]!, true, d.variables, found);
-    held = [for r in found if mentions(d.code[0]!, r) == 2 { r }];
+    find(d_body.code[0]!, true, d_body.variables, found);
+    held = [for r in found if mentions(d_body.code[0]!, r) == 2 { r }];
     if len(held) > 0 {
-      d.code = [write(d.code[0]!, held)];
+      d_body.code = [write(d_body.code[0]!, held)];
     }
   }
 }
@@ -82,8 +84,9 @@ fn answer_chosen_apart(b: ir::Bundle, d_nr: integer) {
     return;
   }
   for d in b.data.definitions[d_nr..d_nr + 1] {
-    if answers_fn_value(d) && answers_chosen(b, d.variables, d.code[0]!, d.code[0]!, true) {
-      d.code = [exit_by_arm(d.code[0]!)];
+    d_body = &b.data.bodies[d_nr]!;
+    if answers_fn_value(d, d_body) && answers_chosen(b, d_body.variables, d_body.code[0]!, d_body.code[0]!, true) {
+      d_body.code = [exit_by_arm(d_body.code[0]!)];
     }
   }
 }
@@ -122,32 +125,32 @@ fn answers_chosen(b: ir::Bundle, f: ir::Function, code: ir::Node, n: ir::Node, a
 // for.  A closure another one captured is left alone: which record owns it is not decided by a name
 // (D-clo-54).  `LOFT_NO_HAND_BACK_NAME=1` names none.
 fn name_handed_back(b: ir::Bundle, d_nr: integer) {
-  if env_variable("LOFT_NO_HAND_BACK_NAME") != null || b.data.definitions[d_nr]!.def_type != 1 || len(b.data.definitions[d_nr]!.code) == 0 {
+  if env_variable("LOFT_NO_HAND_BACK_NAME") != null || b.data.definitions[d_nr]!.def_type != 1 || len(b.data.bodies[d_nr]!.code) == 0 {
     return;
   }
-  if takes_made(b, b.data.definitions[d_nr]!.variables, b.data.definitions[d_nr]!.code[0]!) {
-    named = name_made(b, b.data.definitions[d_nr].variables, b.data.definitions[d_nr]!.code[0]!);
-    b.data.definitions[d_nr].code = [named];
+  if takes_made(b, b.data.bodies[d_nr]!.variables, b.data.bodies[d_nr]!.code[0]!) {
+    named = name_made(b, b.data.bodies[d_nr].variables, b.data.bodies[d_nr]!.code[0]!);
+    b.data.bodies[d_nr].code = [named];
   }
-  if !answers_fn_value(b.data.definitions[d_nr]!) || !any_exit(b, b.data.definitions[d_nr]!.variables, b.data.definitions[d_nr]!.code[0]!, true, true) {
+  if !answers_fn_value(b.data.definitions[d_nr]!, b.data.bodies[d_nr]!) || !any_exit(b, b.data.bodies[d_nr]!.variables, b.data.bodies[d_nr]!.code[0]!, true, true) {
     return;
   }
   answer = scope_fn::without_deps(b.data.definitions[d_nr]!.returned[0] ?? ir::TyVoid);
-  code = name_returns(b, b.data.definitions[d_nr].variables, exit_by_arm(b.data.definitions[d_nr]!.code[0]!), answer);
+  code = name_returns(b, b.data.bodies[d_nr].variables, exit_by_arm(b.data.bodies[d_nr]!.code[0]!), answer);
   match code {
     NdBlock { block } => {
       ops = [for o in block[0]!.operators { o }];
       k = len(ops);
-      if k > 0 && to_name(b, b.data.definitions[d_nr]!.variables, ops[k - 1]!) {
+      if k > 0 && to_name(b, b.data.bodies[d_nr]!.variables, ops[k - 1]!) {
         before = [for o in ops[0..k - 1] { o }];
-        r = name_answer(b, b.data.definitions[d_nr].variables, ops[k - 1]!, answer, before);
+        r = name_answer(b, b.data.bodies[d_nr].variables, ops[k - 1]!, answer, before);
         before += [ir::NdVar { n: r }];
         code = ir_pass_tree::with_children(code, before);
       }
     },
     _ => {}
   }
-  b.data.definitions[d_nr].code = [code];
+  b.data.bodies[d_nr].code = [code];
 }
 
 // Is the value of some exit of `n` — a return's, the last statement's, or an arm's of either — a call
@@ -478,7 +481,7 @@ FIRST = "arm closure first ";
 // `fwd = made(1); if c { fwd = oth; }`: where a lambda captures the first closure under the name the
 // parser gave it (`el_fn_sources::name_displaced_closure`), `fwd = made(1)` binds that name, and `fwd`
 // from it.
-fn bind_first_closures(d: ir::Definition) {
+fn bind_first_closures(d: ir::Body) {
   for x in d.variables.variables {
     name = x#index;
     if !starts_with(x.name, FIRST) || mentions(d.code[0]!, name) == 0 {

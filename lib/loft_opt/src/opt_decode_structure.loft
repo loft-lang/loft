@@ -1126,7 +1126,7 @@ fn producer_layout(b: ir::Bundle, dv: DvPlan, p: Producer) -> text {
 // Each variable's class (`producer_kinds`): the frame, a scalar, a recursive call's result, or
 // a value of the tree being built.
 fn producer_kinds(b: ir::Bundle, d: integer, p: Producer) -> vector<integer> {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   code = def.code[0] ?? ir::NdNull;
   kinds: vector<integer> = [];
   for v in def.variables.variables {
@@ -1166,7 +1166,7 @@ fn sets_from_call(x: ir::Node, v: integer, d: integer) -> boolean {
 
 // A walked local is only appended to, and only moved into its field (`appended_only`).
 fn appended_only(b: ir::Bundle, d: integer, p: Producer) -> text {
-  code = b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  code = b.data.bodies[d]!.code[0] ?? ir::NdNull;
   for w in p.walked {
     for local in w.locals {
       if changed_other(b, code, local) {
@@ -1205,6 +1205,7 @@ fn changed_other(b: ir::Bundle, x: ir::Node, local: integer) -> boolean {
 // Admit `d` as a producer (`producer`); `why` names the reason it is not.
 fn producer(b: ir::Bundle, dv: DvPlan, d: integer, why: &text) -> Producer {
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   p = no_producer(d);
   rb = opt_vr_shape::ret_buffer_attr(def);
   if rb < 0 {
@@ -1232,9 +1233,9 @@ fn producer(b: ir::Bundle, dv: DvPlan, d: integer, why: &text) -> Producer {
     }
   }
   total: vector<integer> = [for _ in kinds { 0 }];
-  count_mentions(def.code[0] ?? ir::NdNull, total);
+  count_mentions(def_body.code[0] ?? ir::NdNull, total);
   w = PWalk { b: b, d: d, p: p, kinds: kinds, total: total, binds: [], set_seq: [for _ in kinds { 0 }], seq: 0, elms: [], why: "" };
-  stmt(w, def.code[0] ?? ir::NdNull, "");
+  stmt(w, def_body.code[0] ?? ir::NdNull, "");
   if w.why != "" {
     why = w.why;
     return no_producer(d);
@@ -1329,11 +1330,12 @@ pub fn plan(b: ir::Bundle, dv: DvPlan) -> PsPlan {
   region.sort();
   for d in region {
     def = b.data.definitions[d]!;
+    def_body = b.data.bodies[d]!;
     if def.def_type != 1 {
       continue;
     }
     // A producer calls itself: a decoder is recursive.
-    if !calls_def(def.code[0] ?? ir::NdNull, d) {
+    if !calls_def(def_body.code[0] ?? ir::NdNull, d) {
       continue;
     }
     why = "";

@@ -849,18 +849,18 @@ pub fn reconcile_monomorph_call_abis(e: el::El, d: integer, code: ir::Node) -> i
   ref_def = el::def_nr(e, "reference");
   promoted: vector<integer> = [];
   retired: vector<integer> = [];
-  f = e.b.data.definitions[d].variables;
+  f = e.b.data.bodies[d].variables;
   out = reconcile_call_node(e, f, code, ref_def, promoted, retired);
   if len(promoted) > 0 {
     out = init_promoted_text_refs(out, promoted);
   }
   if len(retired) > 0 {
-    for vi in 0..len(e.b.data.definitions[d].variables.variables) {
-      vt = e.b.data.definitions[d].variables.variables[vi]!.type_def[0] ?? ir::TyVoid;
+    for vi in 0..len(e.b.data.bodies[d].variables.variables) {
+      vt = e.b.data.bodies[d].variables.variables[vi]!.type_def[0] ?? ir::TyVoid;
       ds = el_types::deps(vt);
       kept = [for dp in ds if !retired.contains(dp) { dp }];
       if len(kept) != len(ds) {
-        e.b.data.definitions[d].variables.variables[vi].type_def = [el_types::with_deps(vt, kept)];
+        e.b.data.bodies[d].variables.variables[vi].type_def = [el_types::with_deps(vt, kept)];
       }
     }
     out = strip_retired_block_deps(out, retired);
@@ -1116,6 +1116,7 @@ fn collect_view_sets(n: ir::Node, out: vector<BoundSet>) {
 // a generic template in a mutual recursion (`pick` -> `pick_again` -> `pick`).
 fn template_call_views(e: el::El, w: ViewCtx, d: integer, args: vector<ir::Node>, seen: vector<integer>) -> boolean {
   callee = el::def(e, d);
+  callee_body = el::body(e, d);
   params: vector<integer> = [];
   for a in callee.attributes {
     if !a.hidden && view_lifetime_param(a.typedef[0] ?? ir::TyVoid) {
@@ -1141,7 +1142,7 @@ fn template_call_views(e: el::El, w: ViewCtx, d: integer, args: vector<ir::Node>
   if callee.def_type != el::DT_GENERIC || len(params) == 0 {
     return false;
   }
-  cbody = callee.code[0] ?? ir::NdNull;
+  cbody = callee_body.code[0] ?? ir::NdNull;
   if !(cbody is NdBlock) {
     return false;
   }

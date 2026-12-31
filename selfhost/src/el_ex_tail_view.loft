@@ -137,7 +137,7 @@ pub fn views_a_temporary(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean
 
 // `Data::loft_defined`: a function with a loft body, one whose body is not read yet too.
 fn with_loft_body(e: el::El, d: integer) -> boolean {
-  el_ex_null::loft_defined(el::def(e, d)) || e.bodied_ahead.contains(d)
+  el_ex_null::loft_defined(el::def(e, d), el::body(e, d)) || e.bodied_ahead.contains(d)
 }
 
 // `bind_return_source`'s `root_of`: what a read path reads out of, behind every `OpGet…`.

@@ -28,15 +28,15 @@ pub(super) fn arms_apart(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
     let mut todo: Vec<u32> = fresh.to_vec();
     while let Some(d) = todo.pop() {
         if !data
-            .def(d)
+            .body(d)
             .code()
             .any_node(&mut |n| matches!(n, Value::Parallel(_)))
         {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
-        let frame = data.def(d).variables.clone();
-        let head = head_inits(&mut code, data.def(d));
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
+        let frame = data.body(d).variables.clone();
+        let head = head_inits(&mut code, data.body(d));
         let outside = named_outside_arms(&code);
         let from = made.len();
         let mut nr = 0;
@@ -55,7 +55,7 @@ pub(super) fn arms_apart(data: &mut Data, fresh: &[u32]) -> Vec<u32> {
         if made.len() > from {
             settle_locals(data, d, &frame, &code);
         }
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
         // An arm of a block in an arm is an arm of the new function.
         todo.extend_from_slice(&made[from..]);
     }
@@ -73,13 +73,13 @@ struct Around {
 
 /// Take the buffers' first values off the head of the body: the parser gives each the compiler
 /// made (`__work_1 = ""`, `__ref_1 = null`) its value there, whatever statement uses it.
-fn head_inits(code: &mut Value, def: &crate::data::Definition) -> Vec<(u16, Value)> {
+fn head_inits(code: &mut Value, def_body: &crate::data::Body) -> Vec<(u16, Value)> {
     let Value::Block(b) = code.unspan_mut() else {
         return Vec::new();
     };
     let first = |op: &Value| match op.unspan() {
         Value::Set(v, first)
-            if def.variables.is_compiler_generated(*v)
+            if def_body.variables.is_compiler_generated(*v)
                 && match first.unspan() {
                     Value::Null => true,
                     Value::Text(t) => t.is_empty(),
@@ -162,7 +162,7 @@ fn arm_function(
     // `@FR-C-Arms`: an arm binds no enclosing local, so what it binds is its own; what it
     // names and the body names too is read from around it.
     // A text buffer (`__work_N`) each use fills anew, so the arm's function has one of its own.
-    let vars = &data.def(d).variables;
+    let vars = &data.body(d).variables;
     let mut given: Vec<u16> = Vec::new();
     let named_here = named.clone();
     for v in named {
@@ -202,16 +202,17 @@ fn arm_function(
     operators.push(body);
     let types: Vec<Type> = given
         .iter()
-        .map(|&v| data.def(d).variables.tp(v).with_deps(&Deps::none()))
+        .map(|&v| data.body(d).variables.tp(v).with_deps(&Deps::none()))
         .collect();
     {
         let def = &mut data.definitions[f as usize];
+        let def_body = &mut data.bodies[f as usize];
         def.instance_of = laid_out_for;
         def.attributes.clear();
         def.attr_names.clear();
         def.returned = Type::Void;
-        def.variables.no_arguments();
-        def.code = Value::Block(Box::new(Block {
+        def_body.variables.no_arguments();
+        def_body.code = Value::Block(Box::new(Block {
             name: "parallel arm",
             operators,
             result: Type::Void,
@@ -224,22 +225,23 @@ fn arm_function(
         crate::shared_call::insert_param(data, f, at, tp);
     }
     let def = &mut data.definitions[f as usize];
+    let def_body = &mut data.bodies[f as usize];
     for (at, v) in given.iter().enumerate() {
         // Every parameter came in front of the variables the arm had.
         let (was, now) = (v + count, at as u16);
-        def.code.renumber_frame_var(was, now);
-        def.variables.renumber_frame_in_types(was, now);
+        def_body.code.renumber_frame_var(was, now);
+        def_body.variables.renumber_frame_in_types(was, now);
     }
     // A parameter has the name of the local it stands for: a closure finds what it keeps by it.
     for (at, v) in given.iter().enumerate() {
         let name = crate::variables::VarName::new(frame.name(*v), frame.name_kind(*v));
-        def.variables.rename_binding(at as u16, name);
+        def_body.variables.rename_binding(at as u16, name);
         def.attributes[at].name = frame.name(*v).to_string();
         def.attributes[at].name_made = frame.made(*v);
     }
     let parameters = def.attributes.iter().enumerate();
     def.attr_names = parameters.map(|(i, a)| (a.name.clone(), i)).collect();
-    let code = def.code.clone();
+    let code = def_body.code.clone();
     settle_locals(data, f, frame, &code);
     Some(f)
 }
@@ -256,7 +258,7 @@ fn settle_locals(data: &mut Data, f: u32, frame: &Function, code: &Value) {
                 if capture_slot(data, frame, *record, name) != usize::MAX
                     || capture_slot(data, frame, *record, &format!("{name}__clos")) != usize::MAX)
     };
-    let vars = &data.def(f).variables;
+    let vars = &data.body(f).variables;
     let elsewhere: Vec<u16> = (0..vars.count())
         .filter(|&v| {
             let name = vars.name(v);
@@ -265,7 +267,7 @@ fn settle_locals(data: &mut Data, f: u32, frame: &Function, code: &Value) {
                 && !named.iter().any(|&w| keeps(vars, w, name))
         })
         .collect();
-    let vars = &mut data.definitions[f as usize].variables;
+    let vars = &mut data.bodies[f as usize].variables;
     for v in elsewhere {
         vars.not_captured(v);
     }

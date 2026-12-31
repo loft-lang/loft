@@ -195,6 +195,7 @@ fn refuse(why: text) -> Shape {
 #long "inherited"
 pub fn callee_shape(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, d: integer, tp: integer) -> Shape {
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   if def.def_type != 1 {
     return refuse("no function");
   }
@@ -205,7 +206,7 @@ pub fn callee_shape(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, d:
   if idx < 0 {
     return refuse("no return buffer");
   }
-  f = def.variables;
+  f = def_body.variables;
   buf = var_named(f, def.attributes[idx]!.name);
   if (idx + 1 != len(def.attributes) && (w.ops.ret_arg[d] ?? -1) != idx) || buf < 0 || !is_argument(f, buf) {
     return refuse("the return buffer is not the last parameter");
@@ -220,7 +221,7 @@ pub fn callee_shape(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, d:
     return refuse("no flat layout");
   }
   l = lo!;
-  code = def.code[0] ?? ir::NdNull;
+  code = def_body.code[0] ?? ir::NdNull;
   sh = ir_vr_shape::no_shape();
   if !ir_vr_shape::body_shape(b, code, buf, l, w.ops, true, sh) {
     return refuse("a body shape the tuple cannot spell");
@@ -425,6 +426,7 @@ fn opt_vr_locals_view_offs(vr: opt_vr_layout::ValueRecords, tp: integer) -> vect
 // its record is flat and its function may change its signature: the layout key, -1 none.
 pub fn param_shape(b: ir::Bundle, w: World, d: integer, idx: integer, tp: integer) -> integer {
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   if def.pub_visible || def.def_type != 1 {
     return -1;
   }
@@ -433,8 +435,8 @@ pub fn param_shape(b: ir::Bundle, w: World, d: integer, idx: integer, tp: intege
     return -1;
   }
   record = match cgen_types::base(a.typedef[0] ?? ir::TyVoid) { TyReference { n } => n, _ => return -1 };
-  v = var_named(def.variables, a.name);
-  if v < 0 || !is_argument(def.variables, v) || def.variables.variables[v]!.captured {
+  v = var_named(def_body.variables, a.name);
+  if v < 0 || !is_argument(def_body.variables, v) || def_body.variables.variables[v]!.captured {
     return -1;
   }
   lo = ir_vr_shape::flat_layout(b, record, tp, [], false);
@@ -929,7 +931,8 @@ fn bound_local(s: Scan, p: integer) -> boolean {
 #long "inherited"
 pub fn plan_into(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, f: integer, tuple: boolean, v: Verdict) -> Plan {
   def = b.data.definitions[f]!;
-  vars = def.variables;
+  def_body = b.data.bodies[f]!;
+  vars = def_body.variables;
   s = new_scan();
   ci = cand(w, f);
   if ci >= 0 && tuple {
@@ -943,7 +946,7 @@ pub fn plan_into(b: ir::Bundle, w: World, vr: opt_vr_layout::ValueRecords, f: in
       ir_vr_shape::add(s.own_results, x);
     }
   }
-  code = def.code[0] ?? ir::NdNull;
+  code = def_body.code[0] ?? ir::NdNull;
   cu = scope_fn::unspan(code);
   match cu {
     NdBlock { block } => {

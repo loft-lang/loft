@@ -46,21 +46,21 @@ pub fn rewrite_program(data: &mut Data, fresh: &[u32]) {
     }
     for &d_nr in fresh {
         if data.def_type(d_nr) != DefType::Function
-            || !calls(&data.definitions[d_nr as usize].code, ids.set_child)
+            || !calls(&data.bodies[d_nr as usize].code, ids.set_child)
         {
             continue;
         }
         // The proof reads the callee's code, and a recursion's callee is this function: it is
         // read from a snapshot taken before the rewrite takes the body out.
-        let snapshot = data.definitions[d_nr as usize].code.clone();
-        let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+        let snapshot = data.bodies[d_nr as usize].code.clone();
+        let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
         let mut n = 0;
         let me = Me {
             d_nr,
             code: &snapshot,
         };
         rewrite(&mut code, data, &ids, &me, &mut n);
-        data.definitions[d_nr as usize].code = code;
+        data.bodies[d_nr as usize].code = code;
         if n > 0 {
             let _census = crate::rewrite_census::InBody::enter("ir", data.def(d_nr).name());
             // @decline-owed: the literal-field clause (`literal_clause`) reports none of its
@@ -93,7 +93,7 @@ fn code_of<'a>(data: &'a Data, me: &'a Me, f: u32) -> &'a Value {
     if f == me.d_nr {
         me.code
     } else {
-        data.def(f).code()
+        data.body(f).code()
     }
 }
 
@@ -196,7 +196,7 @@ fn literal_clause(ops: &mut Vec<Value>, data: &Data, ids: &Ids, me: &Me, count: 
         let Some((lift, host, buf_at)) = literal_site(&ops[i], &ops[i + 1], data, ids, me) else {
             continue;
         };
-        let vars = data.def(me.d_nr).variables();
+        let vars = data.body(me.d_nr).variables();
         let here: usize = ops.iter().map(|o| uses(o, lift)).sum();
         if !vars.is_compiler_generated(lift)
             || here != uses(me.code, lift)
@@ -401,7 +401,7 @@ fn answer_in_host(data: &Data, ids: &Ids, me: &Me, host: u16, callee: u32, arg_a
     let Ok(arg) = u16::try_from(arg_at) else {
         return false;
     };
-    let vars = data.def(me.d_nr).variables();
+    let vars = data.body(me.d_nr).variables();
     let tp = vars.tp(host);
     if !matches!(tp.base(), crate::data::Type::Reference(_, _)) {
         return false;
@@ -500,7 +500,7 @@ fn admit(ops: &[Value], data: &Data, ids: &Ids, me: &Me) -> Option<Plan> {
 /// holds: the clauses then decline, as they do for a body that answers otherwise.
 pub(crate) fn host_answers_fact(data: &Data, d: u32) -> Option<String> {
     let buf = u16::try_from(data.def(d).hidden_return_buffer_attr()?).ok()?;
-    let code = data.def(d).code();
+    let code = data.body(d).code();
     let mut out = Vec::new();
     if answers_only(code, u16::MAX, buf, data) {
         out.push("b".to_string());

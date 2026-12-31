@@ -691,8 +691,9 @@ impl Parser {
     /// [`text_calls::is_cdylib_text_call`]: crate::text_calls::is_cdylib_text_call
     pub(crate) fn crosses_text_bridge(&self, d_nr: u32) -> bool {
         let def = self.data.def(d_nr);
+        let def_body = self.data.body(d_nr);
         crate::text_calls::is_cdylib_text_call(def)
-            || (def.returns_bufferless_text()
+            || (def.returns_bufferless_text(def_body)
                 && def.native().is_empty()
                 && def.c_sig.is_empty()
                 && (self.compiled_bridges.contains(def.name())
@@ -1123,7 +1124,7 @@ impl Parser {
                 self.pass2_bodies.insert(self.context);
             }
             self.row_walked();
-            self.data.definitions[self.context as usize].code = v;
+            self.data.bodies[self.context as usize].code = v;
         }
         result
     }
@@ -2625,7 +2626,7 @@ use a separate collection or add after the loop"
             return Some(VecBind::NotABind);
         };
         let n_params = self.data.def(d).attributes.len();
-        let body = &self.data.def(d).code;
+        let body = &self.data.body(d).code;
         if matches!(body, Value::Null) {
             if n_params > 0
                 && let Some(arg) = args.first()
@@ -8222,7 +8223,8 @@ use a separate collection or add after the loop"
             match code.unspan() {
                 Value::Call(d, _) => {
                     let def = self.data.def(*d);
-                    if *def.code() == Value::Null
+                    let def_body = self.data.body(*d);
+                    if *def_body.code() == Value::Null
                         && !def.native().is_empty()
                         && let Type::Vector(elm, _) = def.returned()
                     {
@@ -9277,7 +9279,7 @@ use a separate collection or add after the loop"
             Value::Call(d, _) => {
                 // Asked on pass 2, where pass 1 has given every callee its body, one the walk
                 // reads after this body too: so a placed callee has its own.
-                !matches!(self.data.def(*d).code(), Value::Null)
+                !matches!(self.data.body(*d).code(), Value::Null)
                     || self.data.bodied_elsewhere.contains(d)
             }
             _ => false,
@@ -11182,13 +11184,14 @@ use a separate collection or add after the loop"
     pub(crate) fn addressing_only_reads(&self, v: &Value) -> bool {
         let reads = |d: u32| -> bool {
             let def = self.data.def(d);
+            let def_body = self.data.body(d);
             if crate::pure_reuse::reads_only(def.name())
                 || crate::shared_call::pure_native(&self.data, d)
             {
                 return true;
             }
-            !matches!(def.code(), Value::Null)
-                && !def.code().any_node(&mut |n| match n {
+            !matches!(def_body.code(), Value::Null)
+                && !def_body.code().any_node(&mut |n| match n {
                     Value::Call(c, _) => !crate::pure_reuse::reads_only(self.data.def(*c).name()),
                     Value::Set(..) | Value::CallRef(..) | Value::Yield(_) => true,
                     _ => false,
@@ -11734,7 +11737,7 @@ use a separate collection or add after the loop"
         if self.first_pass || self.data.def(self.context).returned_const {
             return;
         }
-        let code = self.data.def(self.context).code();
+        let code = self.data.body(self.context).code();
         let mut foreign = match code.unspan() {
             Value::Block(b) => b
                 .operators
@@ -14013,7 +14016,11 @@ use a separate collection or add after the loop"
                     self.end_proofs_of(h);
                 }
                 if var_nr != u16::MAX {
-                    self.end_proofs_of(var_nr);
+                    if self.assign_rhs_link && !self.vars.is_argument(var_nr) {
+                        self.end_proofs_of_pointed(var_nr);
+                    } else {
+                        self.end_proofs_of(var_nr);
+                    }
                 }
                 if var_nr != u16::MAX && matches!(self.vars.tp(var_nr).base(), Type::Function(..)) {
                     // The lambda the local holds is the one the ASSIGNED VALUE answers, never
@@ -17246,9 +17253,10 @@ pub(crate) fn buffer_exits(
         };
     }
     let callee = data.def(d_nr);
-    let cvars = &callee.variables;
+    let callee_body = data.body(d_nr);
+    let cvars = &callee_body.variables;
     let mint = data.def_nr("OpDatabase");
-    if callee.code.any_node(&mut |n| {
+    if callee_body.code.any_node(&mut |n| {
         matches!(n, Value::Call(d, a) if *d == mint
             && matches!(a.first().map(Value::unspan), Some(Value::Var(w)) if cvars.is_argument(*w))
             && !matches!(a.get(1).map(Value::unspan),
@@ -17261,12 +17269,12 @@ pub(crate) fn buffer_exits(
         .and_then(|i| callee.attributes().get(i))
         .map(|a| cvars.var(a.var_name()))
         .filter(|&v| v != u16::MAX)?;
-    let Value::Block(body) = callee.code.unspan() else {
+    let Value::Block(body) = callee_body.code.unspan() else {
         return None;
     };
     let mut assigns: std::collections::HashMap<u16, Vec<&Value>> = std::collections::HashMap::new();
     let mut exits: Vec<&Value> = Vec::new();
-    callee.code.any_node(&mut |n| {
+    callee_body.code.any_node(&mut |n| {
         match n {
             Value::Set(v, val) => assigns.entry(*v).or_default().push(val),
             Value::Return(e) => exits.push(e),

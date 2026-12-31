@@ -335,15 +335,16 @@ fn lent(b: ir::Bundle, p: Pass, d: integer, i: integer, arg: ir::Node) -> boolea
     _ => false
   };
   def = b.data.definitions[d]!;
-  if !held || ir_pass_tree::is_operator(def) || i >= len(def.attributes) || len(def.code) == 0 {
+  def_body = b.data.bodies[d]!;
+  if !held || ir_pass_tree::is_operator(def) || i >= len(def.attributes) || len(def_body.code) == 0 {
     return false;
   }
-  param = scope_fn::var_by_own_name(def.variables, def.attributes[i]!.name);
-  if param < 0 || !(scope_fn::unspan(def.code[0]!) is NdBlock) {
+  param = scope_fn::var_by_own_name(def_body.variables, def.attributes[i]!.name);
+  if param < 0 || !(scope_fn::unspan(def_body.code[0]!) is NdBlock) {
     return false;
   }
   inside = Pass { x: param, names: [param], read: false };
-  if !places_only(b, inside, def.code[0]!) {
+  if !places_only(b, inside, def_body.code[0]!) {
     return false;
   }
   p.read = true;

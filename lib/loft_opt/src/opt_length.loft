@@ -99,6 +99,7 @@ pub fn param_writes(b: ir::Bundle, d: integer, c: Cache) -> vector<boolean> {
     return c.rows[d]!;
   }
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   n = len(def.attributes);
   c.asked[d] = true;
   // A function placed from its header (@PLN249) has no body here: the header says what it writes.
@@ -109,18 +110,18 @@ pub fn param_writes(b: ir::Bundle, d: integer, c: Cache) -> vector<boolean> {
   }
   // Break recursion: a placeholder before walking the body.
   c.rows[d] = [for _ in 0..n { false }];
-  if !binds::has_code(def) || n == 0 {
+  if !binds::has_code(def_body) || n == 0 {
     return c.rows[d]!;
   }
-  written: vector<boolean> = [for _ in 0..len(def.variables.variables) + n { false }];
-  written_vars(b, def, def.code[0]!, written, c);
+  written: vector<boolean> = [for _ in 0..len(def_body.variables.variables) + n { false }];
+  written_vars(b, def_body, def_body.code[0]!, written, c);
   merged: vector<boolean> = [for i in 0..n { (c.rows[d]![i] ?? false) || written[i]! }];
   c.rows[d] = merged;
   merged
 }
 
 // `parser::find_written_vars`
-pub fn written_vars(b: ir::Bundle, d: ir::Definition, code: ir::Node, written: vector<boolean>, c: Cache) {
+pub fn written_vars(b: ir::Bundle, d: ir::Body, code: ir::Node, written: vector<boolean>, c: Cache) {
   match code {
     NdSet { var, inner } => {
       if var >= 0 && var < len(written) {
@@ -197,7 +198,7 @@ pub fn written_vars(b: ir::Bundle, d: ir::Definition, code: ir::Node, written: v
 }
 
 // Can variable `w` reach `base`'s store, or `base` its?
-fn reach(d: ir::Definition, w: integer, base: integer) -> boolean {
+fn reach(d: ir::Body, w: integer, base: integer) -> boolean {
   if w == base {
     return true;
   }
@@ -215,7 +216,7 @@ fn reach(d: ir::Definition, w: integer, base: integer) -> boolean {
 }
 
 // `writes_node`: may this one node write `base`'s vector?
-fn writes_node(b: ir::Bundle, d: ir::Definition, n: ir::Node, base: integer, c: Cache) -> boolean {
+fn writes_node(b: ir::Bundle, d: ir::Body, n: ir::Node, base: integer, c: Cache) -> boolean {
   match loop_shape::unspan(n) {
     NdSet { var, inner: _ } => var == base,
     NdTuplePut { var, idx: _, inner: _ } => reach(d, var, base),
@@ -280,7 +281,7 @@ fn after_in(ops: vector<ir::Node>, n: integer, after: vector<ir::Node>) -> boole
   false
 }
 
-fn stable_after(b: ir::Bundle, d: ir::Definition, code: ir::Node, n: integer, base: integer) -> boolean {
+fn stable_after(b: ir::Bundle, d: ir::Body, code: ir::Node, n: integer, base: integer) -> boolean {
   if base < 0 || base >= len(d.variables.variables) || d.variables.variables[base]!.captured {
     return false;
   }
@@ -301,8 +302,8 @@ fn stable_after(b: ir::Bundle, d: ir::Definition, code: ir::Node, n: integer, ba
 
 // `own_vector`: a vector no user parameter can name — a local, or a `@FR-R-WorkBuffer` parameter (a
 // scratch store the caller supplies).
-fn own_vector(d: ir::Definition, v: integer) -> boolean {
-  f = d.variables;
+fn own_vector(d: ir::Definition, d_body: ir::Body, v: integer) -> boolean {
+  f = d_body.variables;
   seen: vector<integer> = [v];
   for i in 0..len(f.variables) + 1 {
     if i >= len(seen) {
@@ -354,7 +355,7 @@ fn assigned_once(code: ir::Node, v: integer) -> boolean {
   count[0]! == 1
 }
 
-fn captured(d: ir::Definition, v: integer) -> boolean {
+fn captured(d: ir::Body, v: integer) -> boolean {
   v >= 0 && v < len(d.variables.variables) && d.variables.variables[v]!.captured
 }
 
@@ -447,7 +448,7 @@ fn buffer_parts(b: ir::Bundle, test: ir::Node, mint: ir::Node, clear: ir::Node) 
 }
 
 // `names_only`: does `op` name no variable outside `comps`?
-fn names_only(d: ir::Definition, op: ir::Node, comps: vector<integer>) -> boolean {
+fn names_only(d: ir::Body, op: ir::Node, comps: vector<integer>) -> boolean {
   named: vector<boolean> = [for _ in 0..len(d.variables.variables) { false }];
   collect_vars(op, named);
   for x in named {
@@ -472,7 +473,7 @@ fn plain_ops(ops: vector<ir::Node>) -> vector<ir::Node> {
 }
 
 // `start_at`: the empty start of a vector at `pl[j]` → `[x, the companions …]`, or [].
-fn start_at(b: ir::Bundle, d: ir::Definition, pl: vector<ir::Node>, j: integer) -> vector<integer> {
+fn start_at(b: ir::Bundle, d: ir::Body, pl: vector<ir::Node>, j: integer) -> vector<integer> {
   found = buffer_init(b, pl[j]!);
   if len(found) > 0 {
     return found;
@@ -524,7 +525,7 @@ struct Start {
 }
 
 // `start_pairs` over a list without its line marks.
-fn start_pairs(b: ir::Bundle, d: ir::Definition, pl: vector<ir::Node>) -> vector<Start> {
+fn start_pairs(b: ir::Bundle, d: ir::Body, pl: vector<ir::Node>) -> vector<Start> {
   out: vector<Start> = [];
   at: vector<integer> = [];
   starts: vector<vector<integer>> = [];
@@ -595,11 +596,11 @@ struct Lock {
   y: integer,
 }
 
-fn lock_writes(b: ir::Bundle, d: ir::Definition, l: Lock, n: ir::Node, c: Cache) -> boolean {
+fn lock_writes(b: ir::Bundle, d: ir::Body, l: Lock, n: ir::Node, c: Cache) -> boolean {
   writes_node(b, d, n, l.v, c) || writes_node(b, d, n, l.w, c)
 }
 
-fn any_writes(b: ir::Bundle, d: ir::Definition, l: Lock, n: ir::Node, c: Cache) -> boolean {
+fn any_writes(b: ir::Bundle, d: ir::Body, l: Lock, n: ir::Node, c: Cache) -> boolean {
   hit = [false];
   opt_non_sentinel::walk(n, fn(x: ir::Node) {
     if !hit[0]! && lock_writes(b, d, l, x, c) {
@@ -623,28 +624,28 @@ fn leaves(n: ir::Node) -> boolean {
   hit[0]!
 }
 
-fn only_paired_writes(b: ir::Bundle, d: ir::Definition, l: Lock, node: ir::Node, c: Cache) -> boolean {
+fn only_paired_writes(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, l: Lock, node: ir::Node, c: Cache) -> boolean {
   other = loop_shape::unspan(node);
   match other {
-    NdBlock { block } => list_ok(b, d, l, block[0].operators, c),
-    NdLoop { block } => list_ok(b, d, l, block[0].operators, c),
-    NdInsert { items } => list_ok(b, d, l, items, c),
+    NdBlock { block } => list_ok(b, d, d_body, l, block[0].operators, c),
+    NdLoop { block } => list_ok(b, d, d_body, l, block[0].operators, c),
+    NdInsert { items } => list_ok(b, d, d_body, l, items, c),
     _ => {
-      if lock_writes(b, d, l, other, c) {
+      if lock_writes(b, d_body, l, other, c) {
         return false;
       }
       match other {
-        NdCall { def_nr: _, args } => for ch in args { if !only_paired_writes(b, d, l, ch, c) { return false; } },
-        NdCallRef { var: _, args } => for ch in args { if !only_paired_writes(b, d, l, ch, c) { return false; } },
-        NdTuple { items } => for ch in items { if !only_paired_writes(b, d, l, ch, c) { return false; } },
-        NdParallel { arms } => for ch in arms { if !only_paired_writes(b, d, l, ch, c) { return false; } },
-        NdSet { var: _, inner } => { if !only_paired_writes(b, d, l, inner, c) { return false; } },
-        NdReturn { inner } => { if !only_paired_writes(b, d, l, inner, c) { return false; } },
-        NdDrop { inner } => { if !only_paired_writes(b, d, l, inner, c) { return false; } },
-        NdYield { inner } => { if !only_paired_writes(b, d, l, inner, c) { return false; } },
-        NdTuplePut { var: _, idx: _, inner } => { if !only_paired_writes(b, d, l, inner, c) { return false; } },
-        NdIf { cond, t, f } => { if !only_paired_writes(b, d, l, cond, c) || !only_paired_writes(b, d, l, t, c) || !only_paired_writes(b, d, l, f, c) { return false; } },
-        NdIter { var: _, create, next, init } => { if !only_paired_writes(b, d, l, create, c) || !only_paired_writes(b, d, l, next, c) || !only_paired_writes(b, d, l, init, c) { return false; } },
+        NdCall { def_nr: _, args } => for ch in args { if !only_paired_writes(b, d, d_body, l, ch, c) { return false; } },
+        NdCallRef { var: _, args } => for ch in args { if !only_paired_writes(b, d, d_body, l, ch, c) { return false; } },
+        NdTuple { items } => for ch in items { if !only_paired_writes(b, d, d_body, l, ch, c) { return false; } },
+        NdParallel { arms } => for ch in arms { if !only_paired_writes(b, d, d_body, l, ch, c) { return false; } },
+        NdSet { var: _, inner } => { if !only_paired_writes(b, d, d_body, l, inner, c) { return false; } },
+        NdReturn { inner } => { if !only_paired_writes(b, d, d_body, l, inner, c) { return false; } },
+        NdDrop { inner } => { if !only_paired_writes(b, d, d_body, l, inner, c) { return false; } },
+        NdYield { inner } => { if !only_paired_writes(b, d, d_body, l, inner, c) { return false; } },
+        NdTuplePut { var: _, idx: _, inner } => { if !only_paired_writes(b, d, d_body, l, inner, c) { return false; } },
+        NdIf { cond, t, f } => { if !only_paired_writes(b, d, d_body, l, cond, c) || !only_paired_writes(b, d, d_body, l, t, c) || !only_paired_writes(b, d, d_body, l, f, c) { return false; } },
+        NdIter { var: _, create, next, init } => { if !only_paired_writes(b, d, d_body, l, create, c) || !only_paired_writes(b, d, d_body, l, next, c) || !only_paired_writes(b, d, d_body, l, init, c) { return false; } },
         _ => {},
       }
       true
@@ -652,11 +653,11 @@ fn only_paired_writes(b: ir::Bundle, d: ir::Definition, l: Lock, node: ir::Node,
   }
 }
 
-fn list_ok(b: ir::Bundle, d: ir::Definition, l: Lock, ops: vector<ir::Node>, c: Cache) -> boolean {
+fn list_ok(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, l: Lock, ops: vector<ir::Node>, c: Cache) -> boolean {
   pl = plain_ops(ops);
   skip_first = -1;
   skip_last = -2;
-  for s in start_pairs(b, d, pl) {
+  for s in start_pairs(b, d_body, pl) {
     if s.x == l.x && s.y == l.y {
       skip_first = s.first;
       skip_last = s.last;
@@ -667,12 +668,12 @@ fn list_ok(b: ir::Bundle, d: ir::Definition, l: Lock, ops: vector<ir::Node>, c: 
     if j >= len(pl) {
       break;
     }
-    span = pair_at(b, d, l, pl, j, c);
+    span = pair_at(b, d_body, l, pl, j, c);
     if span > 0 {
       j += span;
       continue;
     }
-    if !(j >= skip_first && j <= skip_last) && !only_paired_writes(b, d, l, pl[j]!, c) {
+    if !(j >= skip_first && j <= skip_last) && !only_paired_writes(b, d, d_body, l, pl[j]!, c) {
       return false;
     }
     j += 1;
@@ -734,7 +735,7 @@ fn append_at(b: ir::Bundle, pl: vector<ir::Node>, at: integer) -> App {
 }
 
 // `pair_at`: the statements an append pair at `pl[at]` spans, 0 for none.
-fn pair_at(b: ir::Bundle, d: ir::Definition, l: Lock, pl: vector<ir::Node>, at: integer, c: Cache) -> integer {
+fn pair_at(b: ir::Bundle, d: ir::Body, l: Lock, pl: vector<ir::Node>, at: integer, c: Cache) -> integer {
   a1 = append_at(b, pl, at);
   if a1.n == 0 {
     return 0;
@@ -765,22 +766,22 @@ fn pair_at(b: ir::Bundle, d: ir::Definition, l: Lock, pl: vector<ir::Node>, at: 
 }
 
 // `lockstep_twins`: the vectors `v` moves in lockstep with.
-fn lockstep_twins(b: ir::Bundle, d: ir::Definition, code: ir::Node, v: integer) -> vector<integer> {
+fn lockstep_twins(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, code: ir::Node, v: integer) -> vector<integer> {
   out: vector<integer> = [];
-  if !assigned_once(code, v) || captured(d, v) {
+  if !assigned_once(code, v) || captured(d_body, v) {
     return out;
   }
   starts: vector<Start> = [];
   opt_non_sentinel::walk(code, fn(n: ir::Node) {
     match n {
       NdBlock { block } => {
-        for s in start_pairs(b, d, plain_ops(block[0].operators)) { starts += [s]; }
+        for s in start_pairs(b, d_body, plain_ops(block[0].operators)) { starts += [s]; }
       },
       NdLoop { block } => {
-        for s in start_pairs(b, d, plain_ops(block[0].operators)) { starts += [s]; }
+        for s in start_pairs(b, d_body, plain_ops(block[0].operators)) { starts += [s]; }
       },
       NdInsert { items } => {
-        for s in start_pairs(b, d, plain_ops(items)) { starts += [s]; }
+        for s in start_pairs(b, d_body, plain_ops(items)) { starts += [s]; }
       },
       _ => {},
     }
@@ -800,7 +801,7 @@ fn lockstep_twins(b: ir::Bundle, d: ir::Definition, code: ir::Node, v: integer) 
         known = true;
       }
     }
-    if known || !assigned_once(code, w) || captured(d, w) {
+    if known || !assigned_once(code, w) || captured(d_body, w) {
       continue;
     }
     twice = false;
@@ -813,7 +814,7 @@ fn lockstep_twins(b: ir::Bundle, d: ir::Definition, code: ir::Node, v: integer) 
       continue;
     }
     c = new_cache(b);
-    if only_paired_writes(b, d, Lock { v: v, w: w, x: s.x, y: s.y }, code, c) {
+    if only_paired_writes(b, d, d_body, Lock { v: v, w: w, x: s.x, y: s.y }, code, c) {
       out += [w];
     }
   }
@@ -829,11 +830,12 @@ pub fn own_length_locals(b: ir::Bundle, vd: integer) -> vector<integer> {
     return out;
   }
   d = b.data.definitions[vd]!;
-  if len(d.code) == 0 {
+  d_body = b.data.bodies[vd]!;
+  if len(d_body.code) == 0 {
     return out;
   }
-  code = d.code[0]!;
-  count = len(d.variables.variables);
+  code = d_body.code[0]!;
+  count = len(d_body.variables.variables);
   // every `n = len(<vector>)`: n, the vector's base, whether it is the bare variable
   sets: vector<integer> = [];
   assigned: vector<integer> = [for _ in 0..count { 0 }];
@@ -878,14 +880,14 @@ pub fn own_length_locals(b: ir::Bundle, vd: integer) -> vector<integer> {
     n = s;
     base = sets[s#index + 1]!;
     bare = sets[s#index + 2]! == 1;
-    if n < 0 || n >= count || assigned[n]! != 1 || d.variables.variables[n]!.argument || d.variables.variables[n]!.captured || by_ref[n]! {
+    if n < 0 || n >= count || assigned[n]! != 1 || d_body.variables.variables[n]!.argument || d_body.variables.variables[n]!.captured || by_ref[n]! {
       continue;
     }
     // `holds_var_length`: the length of the bare variable itself, a vector of the frame's own.
-    if !bare || !own_vector(d, base) {
+    if !bare || !own_vector(d, d_body, base) {
       continue;
     }
-    if stable_after(b, d, code, n, base) {
+    if stable_after(b, d_body, code, n, base) {
       out += [n, base];
     }
   }
@@ -901,8 +903,8 @@ pub fn own_length_locals(b: ir::Bundle, vd: integer) -> vector<integer> {
     }
     n = f;
     v = out[f#index + 1]!;
-    for w in lockstep_twins(b, d, code, v) {
-      if !own_vector(d, w) || !stable_after(b, d, code, n, w) {
+    for w in lockstep_twins(b, d, d_body, code, v) {
+      if !own_vector(d, d_body, w) || !stable_after(b, d_body, code, n, w) {
         continue;
       }
       seen = false;

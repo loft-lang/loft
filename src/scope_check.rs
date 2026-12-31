@@ -76,11 +76,14 @@ pub fn findings(data: &Data) -> Vec<(u32, Finding)> {
     let mut out = Vec::new();
     for d in 0..data.definitions() {
         let def = data.def(d);
-        if !matches!(def.def_type, DefType::Function) || matches!(def.code.unspan(), Value::Null) {
+        let def_body = data.body(d);
+        if !matches!(def.def_type, DefType::Function)
+            || matches!(def_body.code.unspan(), Value::Null)
+        {
             continue;
         }
         out.extend(
-            check_function(&def.variables, &def.code, &releases, data)
+            check_function(&def_body.variables, &def_body.code, &releases, data)
                 .into_iter()
                 .map(|f| (d, f)),
         );
@@ -95,11 +98,14 @@ pub fn unwritten_findings(data: &Data) -> Vec<(u32, Unwritten)> {
     let mut out = Vec::new();
     for d in 0..data.definitions() {
         let def = data.def(d);
-        if !matches!(def.def_type, DefType::Function) || matches!(def.code.unspan(), Value::Null) {
+        let def_body = data.body(d);
+        if !matches!(def.def_type, DefType::Function)
+            || matches!(def_body.code.unspan(), Value::Null)
+        {
             continue;
         }
         out.extend(
-            unwritten_releases(&def.variables, &def.code, &releases)
+            unwritten_releases(&def_body.variables, &def_body.code, &releases)
                 .into_iter()
                 .map(|u| (d, u)),
         );
@@ -133,11 +139,14 @@ pub fn unwritten_read_findings(data: &Data) -> Vec<(u32, UnwrittenRead)> {
     let mut out = Vec::new();
     for d in 0..data.definitions() {
         let def = data.def(d);
-        if !matches!(def.def_type, DefType::Function) || matches!(def.code.unspan(), Value::Null) {
+        let def_body = data.body(d);
+        if !matches!(def.def_type, DefType::Function)
+            || matches!(def_body.code.unspan(), Value::Null)
+        {
             continue;
         }
         out.extend(
-            unwritten_reads(&def.variables, &def.code, &releases)
+            unwritten_reads(&def_body.variables, &def_body.code, &releases)
                 .into_iter()
                 .map(|u| (d, u)),
         );
@@ -430,37 +439,40 @@ pub fn observe(data: &Data) {
     let mut reds = 0usize;
     for d in 0..data.definitions() {
         let def = data.def(d);
-        if !matches!(def.def_type, DefType::Function) || matches!(def.code.unspan(), Value::Null) {
+        let def_body = data.body(d);
+        if !matches!(def.def_type, DefType::Function)
+            || matches!(def_body.code.unspan(), Value::Null)
+        {
             continue;
         }
-        for f in check_function(&def.variables, &def.code, &releases, data) {
+        for f in check_function(&def_body.variables, &def_body.code, &releases, data) {
             eprintln!(
                 "RED {}: store-out-of-scope {} (v{}) of scope {} used in scope {} (@FR-B-Scope)",
                 def.name(),
-                def.variables.name(f.var),
+                def_body.variables.name(f.var),
                 f.var,
                 f.var_scope,
                 f.use_scope
             );
             reds += 1;
         }
-        for u in unwritten_releases(&def.variables, &def.code, &releases) {
+        for u in unwritten_releases(&def_body.variables, &def_body.code, &releases) {
             eprintln!(
                 "RED {}: store-unwritten-free {} (v{}) released where a path never wrote it \
                  (line {}) (@FR-H-Free)",
                 def.name(),
-                def.variables.name(u.var),
+                def_body.variables.name(u.var),
                 u.var,
                 u.line
             );
             reds += 1;
         }
-        for u in unwritten_reads(&def.variables, &def.code, &releases) {
+        for u in unwritten_reads(&def_body.variables, &def_body.code, &releases) {
             eprintln!(
                 "RED {}: store-unwritten-read {} (v{}) read where nothing has written it yet \
                  (line {}) (@FR-H-Read)",
                 def.name(),
-                def.variables.name(u.var),
+                def_body.variables.name(u.var),
                 u.var,
                 u.line
             );

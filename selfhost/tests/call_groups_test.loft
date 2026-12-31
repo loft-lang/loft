@@ -13,16 +13,20 @@ use front_bundle;
 use ir;
 use per_file;
 
-fn function(name: text, source: integer, calls: vector<integer>) -> ir::Definition {
+fn function(b: ir::Bundle, name: text, source: integer, calls: vector<integer>) {
   body: vector<ir::Node> = [for c in calls { ir::NdCall { def_nr: c, args: [] } }];
-  ir::Definition { name: name, source: source, def_type: 1, code: if len(body) > 0 { [ir::NdInsert { items: body }] } else { [] } }
+  b.data.definitions += [ir::Definition { name: name, source: source, def_type: 1 }];
+  b.data.bodies += [ir::Body { code: if len(body) > 0 { [ir::NdInsert { items: body }] } else { [] } }];
 }
 
 // 0 `here` calls 1 `there`, whose file is placed from its header; 2 `self_only` calls itself;
 // 3 `apart` calls `here`.
 fn program(there_calls: vector<integer>) -> ir::Bundle {
   b = ir::empty_bundle();
-  b.data.definitions = [function("here", 1, [1]), function("there", 2, []), function("self_only", 1, [2]), function("apart", 1, [0])];
+  function(b, "here", 1, [1]);
+  function(b, "there", 2, []);
+  function(b, "self_only", 1, [2]);
+  function(b, "apart", 1, [0]);
   st = per_file::empty_placed_state();
   per_file::set_callees_elsewhere(st, 1, there_calls);
   front_bundle::built_apart(b, st);

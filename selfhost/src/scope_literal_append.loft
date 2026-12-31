@@ -16,8 +16,8 @@ use binds;
 use ir_pass_tree;
 
 // Every admitted literal-append of `d`.
-pub fn rewrite(b: ir::Bundle, d: ir::Definition, code: ir::Node, f: ir::Function) -> ir::Node {
-  if env_variable("LOFT_NO_LITERAL_APPEND") != null || !binds::is_loft_defined(d) {
+pub fn rewrite(b: ir::Bundle, d: ir::Definition, d_body: ir::Body, code: ir::Node, f: ir::Function) -> ir::Node {
+  if env_variable("LOFT_NO_LITERAL_APPEND") != null || !binds::is_loft_defined(d, d_body) {
     return code;
   }
   sites: vector<integer> = [];
@@ -143,10 +143,11 @@ fn simple(b: ir::Bundle, v: ir::Node, f: ir::Function) -> boolean {
     NdVar { n: x } => x < scope_fn::count(f) && scalar(scope_fn::tp(f, x)),
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr];
+      d_body = b.data.bodies[def_nr];
       if d == null {
         return false;
       }
-      if !(len(d!.code) == 0 || d!.code[0]! is NdNull) || !d!.name.starts_with("Op") || len(d!.attributes) == 0 {
+      if !(len(d_body!.code) == 0 || d_body!.code[0]! is NdNull) || !d!.name.starts_with("Op") || len(d!.attributes) == 0 {
         return false;
       }
       for a in d!.attributes {

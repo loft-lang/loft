@@ -52,7 +52,7 @@ struct Walk {
 
 // What a `yield` of the generator `d`, whose body is `code`, must write.
 pub fn of(b: ir::Bundle, d: integer, code: ir::Node) -> GenLive {
-  n = len(b.data.definitions[d]!.variables.variables);
+  n = len(b.data.bodies[d]!.variables.variables);
   w = Walk {
     next: own::def_nr(b, "OpCoroutineNext"),
     exhausted: own::def_nr(b, "OpCoroutineExhausted"),

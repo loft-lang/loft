@@ -53,9 +53,9 @@ fn has_span_at(val: &Value, line: u32, col: u32) -> bool {
 /// Whole-program span search: walks every user definition's body.
 fn any_span_at(p: &Parser, line: u32, col: u32) -> bool {
     p.data
-        .definitions
+        .bodies
         .iter()
-        .any(|d| has_span_at(&d.code, line, col))
+        .any(|(_, d)| has_span_at(&d.code, line, col))
 }
 
 fn parse(code: &str) -> Parser {
@@ -91,9 +91,9 @@ fn main() {
     );
     assert!(
         p.data
-            .definitions
+            .bodies
             .iter()
-            .any(|d| has_span_on_line(&d.code, 4)),
+            .any(|(_, d)| has_span_on_line(&d.code, 4)),
         "expected Value::Span on line 4 (the `/` operator)"
     );
 }
@@ -110,9 +110,9 @@ fn main() {
     );
     assert!(
         p.data
-            .definitions
+            .bodies
             .iter()
-            .any(|d| has_span_on_line(&d.code, 4)),
+            .any(|(_, d)| has_span_on_line(&d.code, 4)),
         "expected Value::Span on line 4 (the `%` operator)"
     );
 }
@@ -133,9 +133,9 @@ fn main() {
     );
     assert!(
         !p.data
-            .definitions
+            .bodies
             .iter()
-            .any(|d| has_span_on_line(&d.code, 3)),
+            .any(|(_, d)| has_span_on_line(&d.code, 3)),
         "did NOT expect Value::Span on line 3 (`==` is not fault-prone)"
     );
 }

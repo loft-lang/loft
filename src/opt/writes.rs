@@ -1161,15 +1161,15 @@ impl Kind for StoresWritten {
         !*writes || owned.is_some()
     }
     fn body(&self, fx: &mut Facts, data: &Data, d_nr: u32, owned: Option<&HoistOwned>) -> bool {
-        let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         // The callee's OWN dead buffers are exempt in its walk (a tuple answer's buffer is
         // never minted), read off the program-wide table.
         let callee_owned = owned.map(|o| o.for_callee(d_nr));
         let inner = writes_store(
-            def.code(),
+            def_body.code(),
             data,
             fx,
-            Some(def.variables()),
+            Some(def_body.variables()),
             callee_owned.as_ref(),
         );
         // @PLN157 § V-c — a body whose only writes land in its own scalar return
@@ -1221,8 +1221,8 @@ impl Kind for InPlaceOnly {
         origin == Origin::Body && (*only || owned.is_some())
     }
     fn body(&self, fx: &mut Facts, data: &Data, d_nr: u32, owned: Option<&HoistOwned>) -> bool {
-        let def = data.def(d_nr);
-        !def.code().any_node(&mut |n| match n {
+        let def_body = data.body(d_nr);
+        !def_body.code().any_node(&mut |n| match n {
             Value::Call(op, args) => {
                 if (*op as usize) >= data.definitions.len() {
                     return true;
@@ -1239,11 +1239,11 @@ impl Kind for InPlaceOnly {
                             fx.schema(),
                             callee.name(),
                             args,
-                            Some(def.variables()),
+                            Some(def_body.variables()),
                         )
-                        || scalar_file_read(data, callee.name(), args, Some(def.variables()))
-                        || scalar_stack_ref(callee.name(), args, Some(def.variables()))
-                        || callee_allowance(callee.name(), args, def.variables(), data, owned))
+                        || scalar_file_read(data, callee.name(), args, Some(def_body.variables()))
+                        || scalar_stack_ref(callee.name(), args, Some(def_body.variables()))
+                        || callee_allowance(callee.name(), args, def_body.variables(), data, owned))
                 } else {
                     let inner = owned.map(|o| o.for_callee(*op));
                     call_writes_store(*op, data, fx, inner.as_ref())
@@ -1276,6 +1276,7 @@ pub(crate) fn retbuf_only_writer(
     owned: Option<&HoistOwned>,
 ) -> bool {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let Some(attr) = def.hidden_return_buffer_attr() else {
         return false;
     };
@@ -1285,11 +1286,11 @@ pub(crate) fn retbuf_only_writer(
     if !all_scalar_record(data, record) {
         return false;
     }
-    let buf = def.variables().var(def.attributes()[attr].var_name());
+    let buf = def_body.variables().var(def.attributes()[attr].var_name());
     if buf == u16::MAX {
         return false;
     }
-    !def.code().any_node(&mut |n| match n {
+    !def_body.code().any_node(&mut |n| match n {
         Value::Call(op, args) => {
             if (*op as usize) >= data.definitions.len() {
                 return true;
@@ -1303,14 +1304,14 @@ pub(crate) fn retbuf_only_writer(
                 let into_buffer =
                     matches!(args.first().map(Value::unspan), Some(Value::Var(v)) if *v == buf);
                 !(into_buffer && (name == "OpDatabase" || IN_PLACE_SET_OPS.contains(&name)))
-                    && !callee_allowance(name, args, def.variables(), data, owned)
+                    && !callee_allowance(name, args, def_body.variables(), data, owned)
             } else {
                 let inner = owned.map(|o| o.for_callee(*op));
                 call_writes_store(*op, data, fx, inner.as_ref())
             }
         }
         // A write through a `&` parameter lands in the caller's place, not the buffer.
-        Value::Set(v, _) => through_ref_param(def.variables(), *v),
+        Value::Set(v, _) => through_ref_param(def_body.variables(), *v),
         Value::CallRef(_, _) | Value::Parallel(_) | Value::Yield(_) => true,
         _ => false,
     })

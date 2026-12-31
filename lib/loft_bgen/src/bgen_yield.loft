@@ -92,6 +92,7 @@ fn holds(out: vector<integer>, v: integer) -> boolean {
 pub fn handed_temps(g: bgen::Gen, val: ir::Node) -> vector<integer> {
   out: vector<integer> = [];
   def = g.b.data.definitions[g.d]!;
+  def_body = g.b.data.bodies[g.d]!;
   gives = match def.returned[0] ?? ir::TyVoid {
     TyIterator { step, inner: _ } => handed_over(step) || is_function(bgen::base(step)),
     _ => false,
@@ -99,7 +100,7 @@ pub fn handed_temps(g: bgen::Gen, val: ir::Node) -> vector<integer> {
   if !gives {
     return out;
   }
-  f = def.variables;
+  f = def_body.variables;
   walk(g, f, val, out);
   // A temp can be a VIEW of the temp that owns the store (a vector's handle is a field of its
   // `__vdb_N` record): handing the view over leaves the owner holding the store.
@@ -238,7 +239,7 @@ pub fn forget(g: bgen::Gen, val: ir::Node) {
   }
   inner: vector<integer> = [];
   scopes_in(val, inner);
-  f = g.b.data.definitions[g.d]!.variables;
+  f = g.b.data.bodies[g.d]!.variables;
   for t in handed {
     if holds(inner, f.variables[t]!.scope) {
       continue;

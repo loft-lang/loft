@@ -53,7 +53,7 @@ impl FnWriter<'_> {
             {
                 continue;
             }
-            let code = data.def(self.d).code();
+            let code = data.body(self.d).code();
             let Some(temps) = sum_only(data, code, b, v) else {
                 continue;
             };

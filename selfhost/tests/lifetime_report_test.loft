@@ -278,12 +278,17 @@ fn build_keyed_remint_bundle() -> ir::Bundle {
     parent: -1,
     position: pos,
     attributes: [ir::Attribute { name: "c", typedef: [box_tp] }],
+    returned: [ir::TyVoid],
+    closure_record: -1,
+    instance_of: -1,
+    native_answer_tp: 65535
+  };
+  bad_body = ir::Body {
     code: [blk([
       ir::NdLine { n: 12 },
       ir::NdSet { var: 1, inner: ir::NdCall { def_nr: 3, args: [ir::NdVar { n: 0 }, ir::NdInt { n: 0 }] } },
       ir::NdCall { def_nr: 0, args: [ir::NdVar { n: 1 }, ir::NdInt { n: 0 }] }
     ], "body")],
-    returned: [ir::TyVoid],
     variables: ir::Function {
       name: "n_clear_caller",
       file: "t.loft",
@@ -293,10 +298,7 @@ fn build_keyed_remint_bundle() -> ir::Bundle {
       ],
       names: [],
       inline_refs: []
-    },
-    closure_record: -1,
-    instance_of: -1,
-    native_answer_tp: 65535
+    }
   };
   int_tp = ir::TyInteger { spec: ir::IntegerSpec { min: -2147483647, max: 2147483647, not_null: false, forced_size: 0 } };
   clean_fn = ir::Definition {
@@ -306,18 +308,20 @@ fn build_keyed_remint_bundle() -> ir::Bundle {
     parent: -1,
     position: pos,
     attributes: [ir::Attribute { name: "x", typedef: [int_tp] }],
-    code: [blk([ir::NdReturn { inner: ir::NdVar { n: 0 } }], "body")],
     returned: [int_tp],
+    closure_record: -1,
+    instance_of: -1,
+    native_answer_tp: 65535
+  };
+  clean_body = ir::Body {
+    code: [blk([ir::NdReturn { inner: ir::NdVar { n: 0 } }], "body")],
     variables: ir::Function {
       name: "n_clean",
       file: "t.loft",
       variables: [mk_var("x", int_tp, true, false, 0)],
       names: [],
       inline_refs: []
-    },
-    closure_record: -1,
-    instance_of: -1,
-    native_answer_tp: 65535
+    }
   };
   get_field_def = ir::Definition {
     name: "OpGetField",
@@ -342,6 +346,7 @@ fn build_keyed_remint_bundle() -> ir::Bundle {
         bad_fn,
         clean_fn
       ],
+      bodies: [ir::Body { }, ir::Body { }, ir::Body { }, ir::Body { }, ir::Body { }, ir::Body { }, bad_body, clean_body],
       source: 1
     }
   }

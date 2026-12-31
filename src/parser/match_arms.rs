@@ -304,13 +304,13 @@ impl Parser {
             if (g.def_nr as usize) >= self.data.definitions.len() {
                 continue;
             }
-            let vars = self.data.def(g.def_nr).variables();
+            let vars = self.data.body(g.def_nr).variables();
             let mut written = crate::fxhash::FxHashSet::default();
             crate::parser::find_written_vars(&g.guard, &self.data, vars, &mut written, &mut cache);
             // A closure the guard calls writes the captures it writes through (`@FR-L-CapWrite`):
             // the write sits in the lambda's body, so the guard's own walk does not see it.
             // Asked of every closure the called variable is given in this function.
-            let body = self.data.def(g.def_nr).code();
+            let body = self.data.body(g.def_nr).code();
             for f in fn_values_called(&g.guard) {
                 for rhs in values_assigned(body, f) {
                     written.extend(crate::use_analysis::closure_written_captures(

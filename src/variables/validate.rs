@@ -624,7 +624,7 @@ pub fn validate_slots(function: &Function, data: &Data, def_nr: u32, scope_blind
     // ── I7: declared-scope zone-1 frame consistency ─────────────────────
     // Skipped for the scope-blind V2 allocator (zone frames are a V1 concept).
     if let Some((idx, base, top)) = (!scope_blind)
-        .then(|| check_i7_scope_frame(vars, function, &data.def(def_nr).code, local_start))
+        .then(|| check_i7_scope_frame(vars, function, &data.body(def_nr).code, local_start))
         .flatten()
     {
         let v = &vars[idx];
@@ -663,7 +663,7 @@ pub fn validate_slots(function: &Function, data: &Data, def_nr: u32, scope_blind
     // ── I1: spatial+temporal overlap ─────────────────────────────────────
     // Build scope parent map from the IR tree so find_conflict can skip sibling-branch conflicts.
     let mut scope_parents: HashMap<u16, u16> = HashMap::new();
-    build_scope_parents(&data.def(def_nr).code, u16::MAX, &mut scope_parents);
+    build_scope_parents(&data.body(def_nr).code, u16::MAX, &mut scope_parents);
 
     let Some((left_idx, left_slot_end, right_idx, right_slot_end)) =
         find_conflict(vars, &scope_parents, &aliases)
@@ -731,7 +731,7 @@ pub fn validate_slots(function: &Function, data: &Data, def_nr: u32, scope_blind
     let mut buf: Vec<u8> = Vec::new();
     let mut vars_copy = Function::copy(function);
     if data
-        .show_code(&mut buf, &mut vars_copy, &data.def(def_nr).code, 0, true)
+        .show_code(&mut buf, &mut vars_copy, &data.body(def_nr).code, 0, true)
         .is_ok()
     {
         eprintln!("{}", String::from_utf8_lossy(&buf));
@@ -774,10 +774,11 @@ pub fn dump_var_tables(data: &Data, from: u32) {
     let want = want.to_string_lossy().to_string();
     for d_nr in from..data.definitions() {
         let def = data.def(d_nr);
-        if !want.split(',').any(|w| def.name().contains(w)) || *def.code() == Value::Null {
+        let def_body = data.body(d_nr);
+        if !want.split(',').any(|w| def.name().contains(w)) || *def_body.code() == Value::Null {
             continue;
         }
-        let vars = def.variables();
+        let vars = def_body.variables();
         eprintln!("[vartable] {} — returned {:?}", def.name(), def.returned());
         for (idx, var) in vars.variables.iter().enumerate() {
             let deps: Vec<String> = var
@@ -822,7 +823,7 @@ pub fn dump_var_tables(data: &Data, from: u32) {
         }
         if std::env::var_os("LOFT_VAR_TABLE_IR").is_some() {
             let mut buf = Vec::new();
-            let _ = data.show_code(&mut buf, &mut vars.clone(), def.code(), 0, true);
+            let _ = data.show_code(&mut buf, &mut vars.clone(), def_body.code(), 0, true);
             for l in String::from_utf8_lossy(&buf).lines() {
                 eprintln!("[ir] {} {l}", def.name());
             }

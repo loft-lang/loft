@@ -25,8 +25,8 @@
 //! [`DESIGN_DECISIONS_PLATFORM.md`]: ../../doc/claude/DESIGN_DECISIONS_PLATFORM.md#c70--no-per-library-ir-snapshot--cache
 
 use crate::data::{
-    Attribute, Block, Data, DefType, Definition, ImpureCategory, IntegerSpec, LinkedFieldGroup,
-    LinkedFieldKind, Purity, Type, Value,
+    Attribute, Block, Body, Data, DefType, Definition, ImpureCategory, IntegerSpec,
+    LinkedFieldGroup, LinkedFieldKind, Purity, Type, Value,
 };
 use crate::json::Parsed;
 use crate::keys::Key;
@@ -993,9 +993,9 @@ fn attribute_from_parsed(p: &Parsed) -> Result<Attribute, TypeDecodeError> {
 
 /// Serialise a [`Definition`] to JSON (portable IR; see module note on scope).
 #[must_use]
-pub fn definition_to_json(d: &Definition) -> String {
+pub fn definition_to_json(d: &Definition, d_body: &Body) -> String {
     let mut out = String::new();
-    write_definition(&mut out, d);
+    write_definition(&mut out, d, d_body);
     out
 }
 
@@ -1083,7 +1083,7 @@ fn write_field_group_list(out: &mut String, list: &[LinkedFieldGroup]) {
     out.push(']');
 }
 
-fn write_definition(out: &mut String, d: &Definition) {
+fn write_definition(out: &mut String, d: &Definition, d_body: &Body) {
     out.push_str("{\"name\":");
     write_str(out, &d.name);
     let _ = write!(
@@ -1098,7 +1098,7 @@ fn write_definition(out: &mut String, d: &Definition) {
     out.push_str(",\"attributes\":");
     write_attribute_list(out, &d.attributes);
     out.push_str(",\"code\":");
-    write_value(out, &d.code);
+    write_value(out, &d_body.code);
     out.push_str(",\"returned\":");
     write_type(out, &d.returned);
     let _ = write!(out, ",\"returned_not_null\":{}", d.returned_not_null);
@@ -1170,7 +1170,7 @@ fn write_definition(out: &mut String, d: &Definition) {
     // final stack_pos.  Only the fields codegen reads are stored (see the
     // snapshot seam in src/variables/mod.rs).  Empty for type-level defs.
     out.push_str(",\"variables\":");
-    write_variables(out, &d.variables);
+    write_variables(out, &d_body.variables);
     out.push('}');
 }
 
@@ -1249,7 +1249,7 @@ fn write_variables(out: &mut String, f: &crate::variables::Function) {
 /// # Errors
 /// Malformed JSON, wrong field shape, an unknown `def_type` / `purity` /
 /// `field_group` tag, or an unknown variant tag in a nested `Type` / `Value`.
-pub fn definition_from_json(src: &str) -> Result<Definition, TypeDecodeError> {
+pub fn definition_from_json(src: &str) -> Result<(Definition, Body), TypeDecodeError> {
     let parsed = crate::json::parse(src)
         .map_err(|e| TypeDecodeError::Shape(format!("json parse: {e:?}")))?;
     definition_from_parsed(&parsed)
@@ -1414,7 +1414,7 @@ fn variables_from_parsed(
     ))
 }
 
-fn definition_from_parsed(p: &Parsed) -> Result<Definition, TypeDecodeError> {
+fn definition_from_parsed(p: &Parsed) -> Result<(Definition, Body), TypeDecodeError> {
     let name = as_str(field(p, "name")?)?;
     let position = position_from_parsed(field(p, "position")?)?;
     let attributes = attribute_list(field(p, "attributes")?)?;
@@ -1431,9 +1431,12 @@ fn definition_from_parsed(p: &Parsed) -> Result<Definition, TypeDecodeError> {
     // name/file equal this def's name/position.file (set at add_def), so they
     // are reconstructed here rather than stored.
     let variables = variables_from_parsed(field(p, "variables")?, &name, position.file.as_str())?;
-    Ok(Definition {
-        bound_holder: false,
+    let body = Body {
+        code: value_from_parsed(field(p, "code")?)?,
         variables,
+    };
+    let def = Definition {
+        bound_holder: false,
         attr_names,
         // codegen-derived: recomputed by byte_code_from on load.
         code_position: 0,
@@ -1446,7 +1449,6 @@ fn definition_from_parsed(p: &Parsed) -> Result<Definition, TypeDecodeError> {
         first_child: u32::MAX,
         next_sibling: u32::MAX,
         attributes,
-        code: value_from_parsed(field(p, "code")?)?,
         returned: type_from_parsed(field(p, "returned")?)?,
         returned_not_null: as_bool(field(p, "returned_not_null")?)?,
         rust: as_str(field(p, "rust")?)?,
@@ -1518,7 +1520,8 @@ fn definition_from_parsed(p: &Parsed) -> Result<Definition, TypeDecodeError> {
         // moved last so the `&name` / `&position.file` borrows above are done.
         name,
         position,
-    })
+    };
+    Ok((def, body))
 }
 
 // ─── Data JSON (Step 2 container slice C3) ────────────────────────────────────
@@ -1551,7 +1554,7 @@ pub fn data_to_json(data: &Data) -> String {
         if i > 0 {
             out.push(',');
         }
-        write_definition(&mut out, data.def(d_nr));
+        write_definition(&mut out, data.def(d_nr), data.body(d_nr));
     }
     out.push(']');
     write_data_tables(&mut out, data);
@@ -1666,8 +1669,9 @@ pub fn data_from_json(src: &str) -> Result<Data, TypeDecodeError> {
         return Err(TypeDecodeError::Shape("definitions: expected array".into()));
     };
     for it in items {
-        let def = definition_from_parsed(it)?;
+        let (def, body) = definition_from_parsed(it)?;
         data.definitions.push(def);
+        data.bodies.push(body);
     }
     // Both tables are optional in the document so a snapshot written before
     // they existed still loads (with no imports, as it had none to give).
@@ -1763,8 +1767,8 @@ pub fn compare_data(reference: &Data, loaded: &Data) -> Result<(), DataDiff> {
         });
     }
     for d_nr in 0..rn {
-        let r = definition_to_json(reference.def(d_nr));
-        let l = definition_to_json(loaded.def(d_nr));
+        let r = definition_to_json(reference.def(d_nr), reference.body(d_nr));
+        let l = definition_to_json(loaded.def(d_nr), loaded.body(d_nr));
         if r != l {
             let at = r
                 .char_indices()
@@ -2538,7 +2542,6 @@ mod tests {
                 },
             ],
             attr_names: std::collections::HashMap::new(),
-            code: Value::Null,
             returned: Type::Reference(7, Deps::none()),
             returned_not_null: false,
             rust: String::new(),
@@ -2552,7 +2555,6 @@ mod tests {
             code_position: 0,
             code_length: 0,
             known_type: 3,
-            variables: crate::variables::Function::new("Point", "geo.loft"),
             pub_visible: true,
             null_safe: false,
             op_priority: crate::data::OP_NORMAL,
@@ -2597,10 +2599,14 @@ mod tests {
     #[test]
     fn definition_round_trip_via_reencode() {
         let d = sample_struct_def();
-        let json = definition_to_json(&d);
-        let back = definition_from_json(&json)
+        let json = definition_to_json(&d, &Body::none("Point", "geo.loft"));
+        let (back, back_body) = definition_from_json(&json)
             .unwrap_or_else(|e| panic!("decode failed for {json}: {e:?}"));
-        assert_eq!(definition_to_json(&back), json, "re-encode drift");
+        assert_eq!(
+            definition_to_json(&back, &back_body),
+            json,
+            "re-encode drift"
+        );
 
         // attr_names is rebuilt from attributes (not stored).
         assert_eq!(back.attr_names.get("x"), Some(&0));
@@ -2612,7 +2618,7 @@ mod tests {
         // the &'static synthetic reason survives via Box::leak.
         assert_eq!(back.synthetic, Some("enum_dispatcher"));
         // variables reconstructed empty (type-level def).
-        assert_eq!(back.variables.name, "Point");
+        assert_eq!(back_body.variables.name, "Point");
     }
 
     /// The all-defaults type def (as `Data::add` builds it) round-trips,
@@ -2634,7 +2640,6 @@ mod tests {
             },
             attributes: Vec::new(),
             attr_names: std::collections::HashMap::new(),
-            code: Value::Null,
             returned: Type::Unknown(0),
             returned_not_null: false,
             rust: String::new(),
@@ -2648,7 +2653,6 @@ mod tests {
             code_position: 0,
             code_length: 0,
             known_type: u16::MAX,
-            variables: crate::variables::Function::new("T", ""),
             pub_visible: false,
             null_safe: false,
             op_priority: crate::data::OP_NORMAL,
@@ -2679,9 +2683,9 @@ mod tests {
             field_groups: Vec::new(),
             synthetic: None,
         };
-        let json = definition_to_json(&d);
-        let back = definition_from_json(&json).expect("decode");
-        assert_eq!(definition_to_json(&back), json);
+        let json = definition_to_json(&d, &Body::none("T", ""));
+        let (back, back_body) = definition_from_json(&json).expect("decode");
+        assert_eq!(definition_to_json(&back, &back_body), json);
         assert!(back.synthetic.is_none());
         assert!(back.forced_size.is_none());
     }
@@ -2689,7 +2693,7 @@ mod tests {
     /// Every emitted definition is valid JSON under loft's own parser.
     #[test]
     fn definition_emit_is_valid_json() {
-        let json = definition_to_json(&sample_struct_def());
+        let json = definition_to_json(&sample_struct_def(), &Body::none("Point", "geo.loft"));
         assert!(
             crate::json::parse(&json).is_ok(),
             "definition emitter produced invalid JSON: {json}"
@@ -2701,7 +2705,7 @@ mod tests {
     /// rather than `assert_eq!` on the whole `Result`.
     #[test]
     fn definition_unknown_def_type_errors() {
-        let mut json = definition_to_json(&sample_struct_def());
+        let mut json = definition_to_json(&sample_struct_def(), &Body::none("Point", "geo.loft"));
         json = json.replace("\"def_type\":\"Struct\"", "\"def_type\":\"Bogus\"");
         match definition_from_json(&json) {
             Err(TypeDecodeError::UnknownTag(t)) => assert_eq!(t, "DefType::Bogus"),

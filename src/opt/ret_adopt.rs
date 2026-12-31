@@ -56,7 +56,8 @@ pub struct RetAdopt {
 #[expect(clippy::too_many_lines, reason = "inherited")]
 pub fn ret_adopt(data: &Data, def_nr: u32) -> Option<RetAdopt> {
     let def = data.def(def_nr);
-    if !def.is_loft_defined() {
+    let def_body = data.body(def_nr);
+    if !def.is_loft_defined(def_body) {
         return None;
     }
     // The RETURN-TYPE gate comes FIRST, and the order is load-bearing.
@@ -75,12 +76,12 @@ pub fn ret_adopt(data: &Data, def_nr: u32) -> Option<RetAdopt> {
         return None;
     }
     let attr = def.hidden_return_buffer_attr()?;
-    let vars = def.variables();
+    let vars = def_body.variables();
     let buf = vars.var(def.attributes()[attr].var_name());
     if buf == u16::MAX {
         return None;
     }
-    let body = def.code();
+    let body = def_body.code();
     // One pass collects every fact the gates need.
     let mut delivery_src: Option<u16> = None;
     let mut bad = false;

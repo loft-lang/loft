@@ -85,7 +85,7 @@ fn growth_call(b: ir::Bundle, stmt: ir::Node) -> ir::Node {
 
 // The owners variable `x` may name: every owner its dependency lists reach.
 fn owners_of(b: ir::Bundle, s: Walk, x: integer) -> vector<integer> {
-  f = b.data.definitions[s.d]!.variables;
+  f = b.data.bodies[s.d]!.variables;
   out: vector<integer> = [];
   seen: vector<boolean> = [for _ in 0..len(f.variables) { false }];
   stack: vector<integer> = [x];
@@ -123,7 +123,7 @@ fn has(list: vector<integer>, x: integer) -> boolean {
 // A mention of `x` in context `ctx`.  A text value read out of a store is no handle on it
 // (`@FR-R-TextBorrow`'s text-value clause), and a scalar names no store: neither taints.
 fn mention(b: ir::Bundle, s: Walk, x: integer, ctx: integer) {
-  f = b.data.definitions[s.d]!.variables;
+  f = b.data.bodies[s.d]!.variables;
   inside = x >= 0 && x < len(f.variables);
   tp = if inside { binds::base(f.variables[x]!.type_def[0] ?? ir::TyVoid) } else { ir::TyVoid };
   if inside && ((tp is TyText) || own::is_scalar(tp)) {
@@ -311,7 +311,7 @@ fn node(b: ir::Bundle, w: opt_writes::Writes, s: Walk, n: ir::Node, ctx: integer
 // `minted_here`: a local with no dependencies whose every binding is a store mint — the empty
 // dep list read as "this call allocated it" (`@FR-O-Proxy`), which drives a header hold, never a
 // free.
-fn minted_here(b: ir::Bundle, d: ir::Definition, v: integer) -> boolean {
+fn minted_here(b: ir::Bundle, d: ir::Body, v: integer) -> boolean {
   f = d.variables;
   if v < 0 || v >= len(f.variables) || f.variables[v]!.argument || len(own::tp_depend(f, v)) != 0 || len(d.code) == 0 {
     return false;
@@ -366,7 +366,7 @@ fn names_of(s: Walk, t: integer) -> integer {
 }
 
 fn apart_headers_with(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd: integer, lp: ir::Block, paths: vector<text>, roots: vector<integer>, lent: vector<boolean>, growth: boolean) -> vector<boolean> {
-  d = b.data.definitions[vd]!;
+  d = b.data.bodies[vd]!;
   f = d.variables;
   count = len(f.variables);
   none: vector<boolean> = [for _ in 0..len(paths) { false }];
@@ -468,10 +468,11 @@ pub fn kept_growth_param(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> in
     return -1;
   }
   def = b.data.definitions[d]!;
-  if len(def.code) == 0 {
+  def_body = b.data.bodies[d]!;
+  if len(def_body.code) == 0 {
     return -1;
   }
-  ops = match def.code[0]! {
+  ops = match def_body.code[0]! {
     NdBlock { block } => block[0].operators,
     _ => return -1,
   };
@@ -515,7 +516,7 @@ pub fn kept_growth_param(b: ir::Bundle, w: opt_writes::Writes, d: integer) -> in
       return -1;
     }
   }
-  vars = def.variables.variables;
+  vars = def_body.variables.variables;
   if k < 0 || k >= len(vars) || vars[k]!.captured || !vars[k]!.argument {
     return -1;
   }

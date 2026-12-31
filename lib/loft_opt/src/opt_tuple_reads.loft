@@ -24,7 +24,7 @@ pub fn tuple_read_params(b: ir::Bundle, d: integer) -> vector<integer> {
   if placed != null {
     return own::placed_numbers(b, d, "tuple_reads") ?? [];
   }
-  def = &b.data.definitions[d]!;
+  def = &b.data.bodies[d]!;
   body = if len(def.code) == 0 { ir::NdNull } else { def.code[0]! };
   out: vector<integer> = [];
   i = 0;
@@ -51,8 +51,9 @@ pub fn tuple_read_facts(b: ir::Bundle) -> vector<text> {
   twins = opt_apart_value::plan(b).twin_rec;
   out: vector<text> = [];
   for def in b.data.definitions {
+    def_body = &b.data.bodies[def#index]!;
     d = def#index;
-    if def.def_type != 1 || len(def.code) == 0 || (def.code[0]! is NdNull) || (twins[d] ?? -1) >= 0 {
+    if def.def_type != 1 || len(def_body.code) == 0 || (def_body.code[0]! is NdNull) || (twins[d] ?? -1) >= 0 {
       out += [""];
     } else {
       out += [[for p in tuple_read_params(b, d) { "{p}" }].join(" ")];

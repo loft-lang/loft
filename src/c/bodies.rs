@@ -235,7 +235,7 @@ pub fn emit_bodies(
     let keyed = crate::opt::names::reachable_functions(data, &roots)
         .into_iter()
         .find(|&d| {
-            data.def(d).code.any_node(&mut |n| {
+            data.body(d).code.any_node(&mut |n| {
                 matches!(n, crate::data::Value::Call(f, _) if data.def(*f).name() == "OpGetRecord")
             })
         });

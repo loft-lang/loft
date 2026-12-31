@@ -48,10 +48,11 @@ use ir_pass_tree;
 fn snap_codes(b: ir::Bundle, upto: integer) -> vector<text> {
   out: vector<text> = [];
   for d in b.data.definitions {
-    if d#index < upto || !ir_pass_tree::has_body(d) {
+    d_body = &b.data.bodies[d#index]!;
+    if d#index < upto || !ir_pass_tree::has_body(d, d_body) {
       out += [""];
     } else {
-      out += ["{len(d.variables.variables)}:{d.code[0]!}"];
+      out += ["{len(d_body.variables.variables)}:{d_body.code[0]!}"];
     }
   }
   out
@@ -60,10 +61,11 @@ fn snap_codes(b: ir::Bundle, upto: integer) -> vector<text> {
 fn snap_nodes(b: ir::Bundle, upto: integer) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for d in b.data.definitions {
-    if d#index < upto || !ir_pass_tree::has_body(d) {
+    d_body = &b.data.bodies[d#index]!;
+    if d#index < upto || !ir_pass_tree::has_body(d, d_body) {
       out += [ir::NdNull];
     } else {
-      out += [d.code[0]!];
+      out += [d_body.code[0]!];
     }
   }
   out
@@ -71,41 +73,43 @@ fn snap_nodes(b: ir::Bundle, upto: integer) -> vector<ir::Node> {
 
 fn refresh_live(b: ir::Bundle, upto: integer, sops: scope::Ops, before: vector<text>, pre_nodes: vector<ir::Node>, seeded: boolean, ivs: &vector<scope::Intervals>) {
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     i = d#index;
-    if i < upto || !ir_pass_tree::has_body(d) {
+    if i < upto || !ir_pass_tree::has_body(d, d_body) {
       continue;
     }
-    cur = "{len(d.variables.variables)}:{d.code[0]!}";
+    cur = "{len(d_body.variables.variables)}:{d_body.code[0]!}";
     if i >= len(before) || cur != (before[i] ?? "") {
-      prev_iv = if i < len(ivs) { ivs[i]! } else { scope::intervals(ir::NdNull, d.variables, sops) };
+      prev_iv = if i < len(ivs) { ivs[i]! } else { scope::intervals(ir::NdNull, d_body.variables, sops) };
       ps = prev_iv.loop_scope;
       pst = prev_iv.loop_start;
       pen = prev_iv.loop_end;
       if seeded && i < len(pre_nodes) && !((pre_nodes[i] ?? ir::NdNull) is NdNull) {
-        piv = scope::intervals_seeded(pre_nodes[i]!, d.variables, sops, ps, pst, pen);
+        piv = scope::intervals_seeded(pre_nodes[i]!, d_body.variables, sops, ps, pst, pen);
         ps = piv.loop_scope;
         pst = piv.loop_start;
         pen = piv.loop_end;
       }
-      niv = scope::intervals_seeded(d.code[0]!, d.variables, sops, ps, pst, pen);
+      niv = scope::intervals_seeded(d_body.code[0]!, d_body.variables, sops, ps, pst, pen);
       ivs[i] = niv;
-      scope::assign_slots(d.variables, niv, scope::range_aliases(d.code[0]!, d.variables, sops), scope::local_start(d.variables), b.open_world);
+      scope::assign_slots(d_body.variables, niv, scope::range_aliases(d_body.code[0]!, d_body.variables, sops), scope::local_start(d_body.variables), b.open_world);
     }
   }
 }
 
 pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_ivs: vector<scope::Intervals> = [], observes_entries: boolean = false) -> vector<text> {
   sops = scope::ops_of(b);
-  empty_iv = scope::intervals(ir::NdNull, b.data.definitions[0]!.variables, sops);
+  empty_iv = scope::intervals(ir::NdNull, b.data.bodies[0]!.variables, sops);
   ivs: vector<scope::Intervals> = [];
   if len(seed_ivs) == len(b.data.definitions) {
     ivs = seed_ivs;
   } else {
     for d in b.data.definitions {
-      if d#index < upto || !ir_pass_tree::has_body(d) {
+      d_body = &b.data.bodies[d#index]!;
+      if d#index < upto || !ir_pass_tree::has_body(d, d_body) {
         ivs += [empty_iv];
       } else {
-        ivs += [scope::intervals(d.code[0]!, d.variables, sops)];
+        ivs += [scope::intervals(d_body.code[0]!, d_body.variables, sops)];
       }
     }
   }
@@ -148,12 +152,13 @@ pub fn close_program_live(b: ir::Bundle, upto: integer, live_out: &text, seed_iv
   sidecars::populate(b);
   rows = "";
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     i = d#index;
-    if i < upto || !ir_pass_tree::has_body(d) || i >= len(ivs) {
+    if i < upto || !ir_pass_tree::has_body(d, d_body) || i >= len(ivs) {
       continue;
     }
     iv = ivs[i]!;
-    for v in d.variables.variables {
+    for v in d_body.variables.variables {
       vi = v#index;
       fd = iv.first_def[vi] ?? 4294967295;
       lu = iv.last_use[vi] ?? 0;

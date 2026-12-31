@@ -14,7 +14,7 @@
 //! declined here keeps the old block until its store dies, which is a leak and never a wrong
 //! value.
 
-use crate::data::{Data, Definition, Type, Value};
+use crate::data::{Data, Type, Value};
 use crate::variables::Function;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -39,7 +39,7 @@ pub(super) fn admit(data: &mut Data, fresh: &[u32]) {
     let mut quiet = None;
     for &d_nr in fresh {
         let d = d_nr as usize;
-        if !data.definitions[d]
+        if !data.bodies[d]
             .code
             .any_node(&mut |n| matches!(n, Value::Call(c, _) if *c == replace))
         {
@@ -48,11 +48,11 @@ pub(super) fn admit(data: &mut Data, fresh: &[u32]) {
         let tails = if append == u32::MAX || !crate::keys::text_append_enabled() {
             crate::fxhash::FxHashSet::default()
         } else {
-            let facts = Facts::of(&data.definitions[d].variables);
+            let facts = Facts::of(&data.bodies[d].variables);
             super::text_append::accepted(data, d_nr, ops, &facts, &mut quiet)
         };
-        let mut code = std::mem::replace(&mut data.definitions[d].code, Value::Null);
-        let facts = Facts::of(&data.definitions[d].variables);
+        let mut code = std::mem::replace(&mut data.bodies[d].code, Value::Null);
+        let facts = Facts::of(&data.bodies[d].variables);
         let at = Site {
             fn_nr: d_nr,
             safe: &safe,
@@ -62,7 +62,7 @@ pub(super) fn admit(data: &mut Data, fresh: &[u32]) {
             tails: &tails,
         };
         visit(&mut code, false, &at, data, &facts);
-        data.definitions[d].code = code;
+        data.bodies[d].code = code;
     }
 }
 
@@ -122,7 +122,7 @@ fn visit(n: &mut Value, under_call: bool, at: &Site<'_>, data: &Data, facts: &Fa
     if let Value::Span(b) = n {
         return visit(&mut b.1, under_call, at, data, facts);
     }
-    let vars = &data.definitions[at.fn_nr as usize].variables;
+    let vars = &data.bodies[at.fn_nr as usize].variables;
     match n {
         Value::Call(d, args) => {
             if *d == at.replace && (under_call || !admitted(args, at, data, facts)) {
@@ -227,7 +227,7 @@ fn safe_params(data: &Data, fresh: &[u32], replace: u32) -> HashSet<(u32, u16)> 
     let mut escaped: HashSet<u32> = HashSet::new();
     let mut calls: HashMap<u32, Vec<Call<'_>>> = HashMap::new();
     for &g in fresh {
-        let code = &data.definitions[g as usize].code;
+        let code = &data.bodies[g as usize].code;
         code.walk(&mut |n| {
             if let Value::FnRef(f, _, _) = n
                 && let Ok(f) = u32::try_from(*f)
@@ -239,22 +239,22 @@ fn safe_params(data: &Data, fresh: &[u32], replace: u32) -> HashSet<(u32, u16)> 
     }
     let facts: HashMap<u32, Facts<'_>> = fresh
         .iter()
-        .map(|&d| (d, Facts::of(&data.definitions[d as usize].variables)))
+        .map(|&d| (d, Facts::of(&data.bodies[d as usize].variables)))
         .collect();
     let mut safe: HashSet<(u32, u16)> = HashSet::new();
     for &f in fresh {
-        let def = &data.definitions[f as usize];
+        let def_body = &data.bodies[f as usize];
         if escaped.contains(&f)
             || !calls.contains_key(&f)
             || (data.per_file && data.callable_elsewhere(f))
-            || !value_only_text_params(def, replace)
+            || !value_only_text_params(def_body, replace)
         {
             continue;
         }
         let fa = &facts[&f];
-        for v in 0..def.variables.count() {
+        for v in 0..def_body.variables.count() {
             let i = usize::from(v);
-            if fa.argument[i] && !matches!(def.variables.tp(v).base(), Type::Text(_)) {
+            if fa.argument[i] && !matches!(def_body.variables.tp(v).base(), Type::Text(_)) {
                 safe.insert((f, v));
             }
         }
@@ -284,7 +284,8 @@ fn holds(
     safe: &HashSet<(u32, u16)>,
 ) -> bool {
     let def = &data.definitions[f as usize];
-    let name = def.variables.name(v);
+    let def_body = &data.bodies[f as usize];
+    let name = def_body.variables.name(v);
     let Some(idx) = def.attributes.iter().position(|a| a.name == name) else {
         return false;
     };
@@ -323,7 +324,7 @@ fn collect_calls<'a>(
                     clean: !under_call,
                 });
             }
-            let vars = &data.definitions[caller as usize].variables;
+            let vars = &data.bodies[caller as usize].variables;
             let mut held = under_call;
             for a in args {
                 collect_calls(a, held, caller, fresh, data, out);
@@ -347,8 +348,8 @@ fn collect_calls<'a>(
 /// release.  A rebind of the parameter is refused wherever it stands.  Counted by MENTION
 /// instead, `if … { stack[sp] = v } else { stack += [v] }` declined every release through
 /// `stack`, and a loop over it kept every text it ever wrote.
-fn value_only_text_params(def: &Definition, replace: u32) -> bool {
-    let vars = &def.variables;
+fn value_only_text_params(def_body: &crate::data::Body, replace: u32) -> bool {
+    let vars = &def_body.variables;
     (0..vars.count())
         .filter(|&v| vars.is_argument(v) && matches!(vars.tp(v).base(), Type::Text(_)))
         .all(|p| {
@@ -357,7 +358,7 @@ fn value_only_text_params(def: &Definition, replace: u32) -> bool {
                 replace,
                 read_after: false,
             };
-            walk.value(&def.code, false);
+            walk.value(&def_body.code, false);
             !walk.read_after
         })
 }

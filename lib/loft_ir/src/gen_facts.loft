@@ -148,7 +148,7 @@ pub fn owns_store(f: ir::Function, v: integer) -> boolean {
 // its scope's end released it or handed its store on, so the frame releases nothing for it.
 // `LOFT_NO_STOP_ENDED_LOCALS=1` releases such a local too.
 pub fn owned_store_locals(data: ir::Data, d: integer) -> vector<integer> {
-  def = data.definitions[d]!;
+  def = data.bodies[d]!;
   f = def.variables;
   out: vector<integer> = [];
   by_body = (env_variable("LOFT_NO_STOPPED_FRAME_CASCADE") ?? "") == "";
@@ -187,7 +187,7 @@ pub fn owned_store_locals(data: ir::Data, d: integer) -> vector<integer> {
 // name holds its closure is left out: a stopped frame cannot ask, and the closure stays
 // allocated.  `LOFT_NO_STOP_FN_LOCALS=1` answers none.
 pub fn stopped_fn_locals(data: ir::Data, d: integer) -> vector<integer> {
-  def = data.definitions[d]!;
+  def = data.bodies[d]!;
   out: vector<integer> = [];
   fns = [for v in def.variables.variables if !v.argument && peel(v.type_def[0] ?? ir::TyVoid) is TyFunction { v#index }];
   if len(fns) == 0 || (env_variable("LOFT_NO_STOP_FN_LOCALS") ?? "") != "" {
@@ -302,7 +302,7 @@ pub fn stopped_cascade(data: ir::Data, d: integer, v: integer) -> integer {
   if (env_variable("LOFT_NO_STOPPED_FRAME_CASCADE") ?? "") != "" {
     return -1;
   }
-  def = data.definitions[d]!;
+  def = data.bodies[d]!;
   if v < 0 || v >= len(def.variables.variables) {
     return -1;
   }

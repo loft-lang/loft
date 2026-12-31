@@ -161,7 +161,7 @@ fn held_file(x: Cx, w: W, lp: ir::Block) -> integer {
   if file < 0 || def_named(x.b, "OpReadFile") < 0 {
     return -1;
   }
-  d = x.b.data.definitions[w.index]!;
+  d = x.b.data.bodies[w.index]!;
   count = len(d.variables.variables);
   seen: vector<integer> = [for _ in 0..len(x.b.data.definitions) { 0 }];
   named: vector<integer> = [for _ in 0..count { 0 }];

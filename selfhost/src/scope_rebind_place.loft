@@ -127,7 +127,7 @@ fn has_candidate(b: ir::Bundle, n: ir::Node) -> boolean {
   match n { NdSpan { inner } => { return has_candidate(b, inner); }, _ => {} }
   match n {
     NdSet { var: x, inner } => match scope_fn::unspan(inner) {
-      NdCall { def_nr: g, args } => if g < len(b.data.definitions) && b.data.definitions[g]!.rust == "" && (has_body(b.data.definitions[g]!) || placed_with_answer(b, g)) {
+      NdCall { def_nr: g, args } => if g < len(b.data.definitions) && b.data.definitions[g]!.rust == "" && (has_body(b.data.bodies[g]!) || placed_with_answer(b, g)) {
         for a in args {
           if (match scope_fn::unspan(a) { NdVar { n: y } => y == x, _ => false }) {
             return true;
@@ -395,7 +395,7 @@ fn set_arg(n: ir::Node, at: integer, v: ir::Node) -> ir::Node {
   }
 }
 
-fn has_body(d: ir::Definition) -> boolean {
+fn has_body(d: ir::Body) -> boolean {
   len(d.code) > 0 && !(d.code[0]! is NdNull)
 }
 
@@ -534,9 +534,10 @@ fn admit_callee(b: ir::Bundle, fx: Facts, callee_nr: integer, args: vector<ir::N
     return -1;
   }
   callee = b.data.definitions[callee_nr]!;
+  callee_body = b.data.bodies[callee_nr]!;
   // A callee placed from its header: its answer there says its body passed these tests.
   placed = placed_with_answer(b, callee_nr);
-  if callee.def_type != 1 || (!placed && (!has_body(callee) || callee.rust != "" || callee.native != "")) {
+  if callee.def_type != 1 || (!placed && (!has_body(callee_body) || callee.rust != "" || callee.native != "")) {
     return -1;
   }
   if callee.name.contains("__lambda") {
@@ -574,20 +575,21 @@ fn own_buffer_viewers(f: ir::Function, buffer: integer) -> vector<integer> {
 // parameter into it (`param_copy`).
 fn buffer_var(b: ir::Bundle, fnr: integer) -> integer {
   def = &b.data.definitions[fnr]!;
+  def_body = &b.data.bodies[fnr]!;
   hb = binds::hidden_return_buffer_attr(def);
   if hb == null {
     return -1;
   }
   attr = def.attributes[hb!]!;
   lab = own::attr_label(attr);
-  v = scope_fn::var(def.variables, attr.name);
-  if v < 0 || !scope_fn::is_argument(def.variables, v) {
+  v = scope_fn::var(def_body.variables, attr.name);
+  if v < 0 || !scope_fn::is_argument(def_body.variables, v) {
     return -1;
   }
   ok = if !lab.starts_with("__") {
-    len(param_copy(b, def, v)) > 0
+    len(param_copy(b, def_body, v)) > 0
   } else {
-    lab == "__retbuf" || (lab.starts_with("__ref_") && !lab.starts_with("__ref_p2_") && scope_fn::is_compiler_generated(def.variables, v))
+    lab == "__retbuf" || (lab.starts_with("__ref_") && !lab.starts_with("__ref_p2_") && scope_fn::is_compiler_generated(def_body.variables, v))
   };
   if ok { v } else { -1 }
 }
@@ -602,12 +604,13 @@ fn placed_with_answer(b: ir::Bundle, fnr: integer) -> boolean {
 // The record type of the buffer `fnr` is handed, null for none.
 fn buffer_td(b: ir::Bundle, fnr: integer) -> integer? {
   def = &b.data.definitions[fnr]!;
+  def_body = &b.data.bodies[fnr]!;
   if placed_with_answer(b, fnr) {
     hb = binds::hidden_return_buffer_attr(def);
     return if hb == null { null } else { own::heap_def_nr(def.attributes[hb!]!.typedef[0] ?? ir::TyVoid) };
   }
   v = buffer_var(b, fnr);
-  if v < 0 { null } else { own::heap_def_nr(scope_fn::tp(def.variables, v)) }
+  if v < 0 { null } else { own::heap_def_nr(scope_fn::tp(def_body.variables, v)) }
 }
 
 // A loft-bodied function, not a lambda.
@@ -616,7 +619,8 @@ fn is_loft_fn(b: ir::Bundle, fnr: integer) -> boolean {
     return false;
   }
   def = &b.data.definitions[fnr]!;
-  def.def_type == 1 && (has_body(def) || placed_with_answer(b, fnr)) && def.rust == "" && def.native == "" && !def.name.contains("__lambda")
+  def_body = &b.data.bodies[fnr]!;
+  def.def_type == 1 && (has_body(def_body) || placed_with_answer(b, fnr)) && def.rust == "" && def.native == "" && !def.name.contains("__lambda")
 }
 
 // The argument index of `fnr`'s hidden return buffer in the call `fnr(args)`, -1 for none.
@@ -684,7 +688,7 @@ fn compose(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) -> ir:
     fb = compose_at(b, d_nr, code, f, ops, i, buf, td!);
     if fb >= 0 {
       out = with_statement(code, i, set_call_arg(ops[i]!, fb, ir::NdVar { n: buf }));
-      b.data.definitions[d_nr].code = [out];
+      b.data.bodies[d_nr].code = [out];
       return out;
     }
   }
@@ -847,7 +851,7 @@ fn hand_children(b: ir::Bundle, d_nr: integer, code: ir::Node, f: ir::Function) 
     return code;
   }
   out = hand(code, sites, scope_fn::def_nr(b, "OpRefFromChildRec"));
-  b.data.definitions[d_nr].code = [out];
+  b.data.bodies[d_nr].code = [out];
   out
 }
 
@@ -982,18 +986,18 @@ struct Cx {
 
 // The variable that receives `callee`'s parameter `k`, a record of type `td` handed by value; -1 for
 // none.
-fn param_var(callee: ir::Definition, k: integer, td: integer) -> integer {
+fn param_var(callee: ir::Definition, callee_body: ir::Body, k: integer, td: integer) -> integer {
   attr = callee.attributes[k]!;
   t = attr.typedef[0] ?? ir::TyVoid;
   if attr.hidden || scope_fn::base(t) is TyRefVar || own::heap_def_nr(t) != td {
     return -1;
   }
-  v = scope_fn::var(callee.variables, attr.name);
+  v = scope_fn::var(callee_body.variables, attr.name);
   // `@FR-F-ParamValue` — while the copy stands the name names the parameter's shadow.
-  if v >= 0 && scope_fn::promoted_from(callee.variables, v) >= 0 {
-    v = scope_fn::promoted_from(callee.variables, v);
+  if v >= 0 && scope_fn::promoted_from(callee_body.variables, v) >= 0 {
+    v = scope_fn::promoted_from(callee_body.variables, v);
   }
-  if v < 0 || !scope_fn::is_argument(callee.variables, v) { -1 } else { v }
+  if v < 0 || !scope_fn::is_argument(callee_body.variables, v) { -1 } else { v }
 }
 
 // `callee_safe` for a callee whose body is in another file's unit: the answer its header carries.
@@ -1018,11 +1022,12 @@ fn placed_safe(callee: ir::Definition, answer: text, k: integer, td: integer, de
 // answers yes.
 pub fn rebind_safe_fact(b: ir::Bundle, d: integer) -> text {
   def = &b.data.definitions[d]!;
-  if !has_body(def) || def.rust != "" || def.native != "" || binds::hidden_return_buffer_attr(def) == null {
+  def_body = &b.data.bodies[d]!;
+  if !has_body(def_body) || def.rust != "" || def.native != "" || binds::hidden_return_buffer_attr(def) == null {
     return "";
   }
   buf = buffer_var(b, d);
-  td = if buf < 0 { null } else { own::heap_def_nr(scope_fn::tp(def.variables, buf)) };
+  td = if buf < 0 { null } else { own::heap_def_nr(scope_fn::tp(def_body.variables, buf)) };
   if td == null {
     return "";
   }
@@ -1051,23 +1056,24 @@ fn callee_safe(b: ir::Bundle, fnr: integer, k: integer, td: integer, depth: inte
     return false;
   }
   callee = &b.data.definitions[fnr]!;
+  callee_body = &b.data.bodies[fnr]!;
   // A callee placed from its header answers what its body answered where it was read.
   placed = own::placed_fact(b, fnr, "rebind_safe");
   if placed != null {
     return placed_safe(callee, placed!, k, td, depth);
   }
-  if !has_body(callee) || callee.rust != "" || callee.native != "" {
+  if !has_body(callee_body) || callee.rust != "" || callee.native != "" {
     return false;
   }
   buf_var = buffer_var(b, fnr);
-  if buf_var < 0 || own::heap_def_nr(scope_fn::tp(callee.variables, buf_var)) != td {
+  if buf_var < 0 || own::heap_def_nr(scope_fn::tp(callee_body.variables, buf_var)) != td {
     return false;
   }
-  p_var = if k == NO_PARAM { -1 } else { param_var(callee, k, td) };
+  p_var = if k == NO_PARAM { -1 } else { param_var(callee, callee_body, k, td) };
   if k != NO_PARAM && p_var < 0 {
     return false;
   }
-  vars = callee.variables;
+  vars = callee_body.variables;
   struct_tp = b.data.definitions[td]!.known_type;
   vec_offs: vector<integer> = [];
   for a in b.data.definitions[td]!.attributes {
@@ -1075,11 +1081,11 @@ fn callee_safe(b: ir::Bundle, fnr: integer, k: integer, td: integer, depth: inte
       vec_offs += [field_position(b, struct_tp, a.name)];
     }
   }
-  code = callee.code[0]!;
+  code = callee_body.code[0]!;
   viewers: vector<integer> = if p_var < 0 { [] } else { scope_fn::param_record_readers(vars, p_var) };
   cx = Cx { b: b, f: fnr, td: td, depth: depth, slot: k, vars: vars, buf_var: buf_var, p_var: p_var, viewers: viewers, vec_offs: vec_offs, get_field: scope_fn::def_nr(b, "OpGetField") };
   body = match scope_fn::unspan(code) { NdBlock { block } => block[0]!, _ => return false };
-  pc = param_copy(b, callee, buf_var);
+  pc = param_copy(b, callee_body, buf_var);
   if len(pc) > 0 && !param_copy_ok(vars, body, buf_var, p_var, pc[0]!, pc[1]!) {
     return false;
   }
@@ -1163,7 +1169,7 @@ fn whole_write(cx: Cx, n: ir::Node) -> boolean {
 // Where buffer `buf` is a named local whose one bind
 // copies a parameter into it (`r = p`): `[the copy's statement index, the parameter]`, after the
 // buffer's guarded mint; `[]` for none.
-fn param_copy(b: ir::Bundle, callee: ir::Definition, buf: integer) -> vector<integer> {
+fn param_copy(b: ir::Bundle, callee: ir::Body, buf: integer) -> vector<integer> {
   if buf < 0 {
     return [];
   }
@@ -1339,7 +1345,7 @@ fn exit_ok(cx: Cx, e: ir::Node) -> boolean {
       if v == cx.p_var || v == cx.buf_var {
         return true;
       }
-      called = top_level_call(cx.b.data.definitions[cx.f]!.code[0]!, v);
+      called = top_level_call(cx.b.data.bodies[cx.f]!.code[0]!, v);
       called != null && chain_ok(cx, called!)
     },
     NdReturn { inner } => exit_ok(cx, inner),
@@ -1417,7 +1423,7 @@ fn composed_inner(cx: Cx, a: integer) -> Called? {
   if !scope_fn::is_compiler_generated(cx.vars, a) {
     return null;
   }
-  called = top_level_call(cx.b.data.definitions[cx.f]!.code[0]!, a);
+  called = top_level_call(cx.b.data.bodies[cx.f]!.code[0]!, a);
   if called == null || called!.f == cx.f {
     return null;
   }

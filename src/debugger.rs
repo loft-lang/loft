@@ -286,7 +286,8 @@ pub fn unmark_for_debug(data: &mut crate::data::Data, bp_fn: u32) -> usize {
     let mut count = 0;
     for d in set {
         let def = data.def(d);
-        if !def.native().is_empty() && *def.code() != crate::data::Value::Null {
+        let def_body = data.body(d);
+        if !def.native().is_empty() && *def_body.code() != crate::data::Value::Null {
             data.def_mut(d).native = String::new();
             count += 1;
         }

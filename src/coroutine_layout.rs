@@ -397,6 +397,7 @@ pub fn yield_handed_over(tp: &Type) -> bool {
 #[must_use]
 pub fn yield_handed_temps(data: &Data, def_nr: u32, val: &Value) -> Vec<u16> {
     let def = data.def(def_nr);
+    let def_body = data.body(def_nr);
     // A yielded LAMBDA hands over its closure record too (loft#1676): the record holds the
     // copies of its captures (`Parser::yield_owned_closure`), so it is the consumer's from the
     // yield on, and a generator abandoned after it must not release it.  Asked here and not of
@@ -406,7 +407,7 @@ pub fn yield_handed_temps(data: &Data, def_nr: u32, val: &Value) -> Vec<u16> {
     {
         return Vec::new();
     }
-    let vars = def.variables();
+    let vars = def_body.variables();
     // A fn-ref temp holds a closure record in its handle half, so it is handed over too — the
     // `yield from` item a delegated lambda arrives in (loft#1676).  Each forgetting site writes
     // the null into that HALF (`Output::handed_place`, the interpreter's `+ 8`).

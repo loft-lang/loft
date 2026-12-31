@@ -942,9 +942,11 @@ impl Scopes<'_> {
             // binding and moves into it at the bind ([`Scopes::lift_moves_into`]); where it does
             // not, the binding's frees decline where it names the lift, which releases its copy.
             // `LOFT_NO_LIFT_VIEW_GUARD=1` restores the double free.
+            // The temp of an arm that is a call holds what the call answered, and is one of them.
             let kept: Vec<u16> = copied
                 .iter()
                 .map(|&(_, tmp)| tmp)
+                .chain(called.iter().copied())
                 .filter(|&t| !self.lift_moves_into(bound, t, function, data))
                 .collect();
             self.note_lift_viewers(bound, &kept);
@@ -1780,7 +1782,8 @@ impl Scopes<'_> {
             _ => return None,
         };
         let def = data.def(d_nr);
-        if def.code == Value::Null
+        let def_body = data.body(d_nr);
+        if def_body.code == Value::Null
             || crate::use_analysis::callref_capture_blocks(data, self.d_nr, val)
         {
             return None;

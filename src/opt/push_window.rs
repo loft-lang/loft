@@ -215,7 +215,9 @@ impl StoreFacts<'_> {
 /// attribute order.
 pub(crate) fn work_buffer_arg(data: &Data, def_nr: u32, r: u16) -> bool {
     let def = data.def(def_nr);
-    def.variables()
+    let def_body = data.body(def_nr);
+    def_body
+        .variables()
         .arguments()
         .iter()
         .position(|&a| a == r)
@@ -518,8 +520,8 @@ pub(crate) fn push_loop_body(lp: &Block) -> Option<Vec<&Value>> {
 /// The owned local `root` is a field of, where `root`'s one assignment in the function is
 /// `OpGetField(Var(holder), …)` and `holder` owns its store (`owned_local`).
 fn field_of_owned(data: &Data, def_nr: u32, root: u16) -> Option<u16> {
-    let vars = data.def(def_nr).variables();
-    let code = data.def(def_nr).code();
+    let vars = data.body(def_nr).variables();
+    let code = data.body(def_nr).code();
     let mut holder = None;
     let mut sets = 0;
     code.walk(&mut |n| {
@@ -577,7 +579,7 @@ pub fn push_window_ok(
     if p.fill.is_some() {
         return Err(crate::rewrite_census::Refusal::of("the loop is one fill"));
     }
-    let vars = data.def(def_nr).variables();
+    let vars = data.body(def_nr).variables();
     let root = p.path.0;
     let root_is_retbuf = retbuf_var(data, def_nr) == Some(root);
     // The FIELD clause: a root set once as a field of an owned local — the inner vector of a
@@ -966,7 +968,7 @@ pub fn mint_window_ok(
     stores: Option<&Stores>,
     fx: &mut Facts,
 ) -> Result<(), crate::rewrite_census::Refusal> {
-    let vars = data.def(def_nr).variables();
+    let vars = data.body(def_nr).variables();
     let root = m.path.0;
     let root_is_retbuf = retbuf_var(data, def_nr) == Some(root);
     if root >= vars.count()

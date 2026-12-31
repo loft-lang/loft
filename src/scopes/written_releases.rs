@@ -30,7 +30,7 @@ pub(crate) fn release_written(data: &mut Data) {
     }
     let mut able = Able::default();
     for d in 0..data.definitions() {
-        if !matches!(data.def(d).def_type, DefType::Function) || data.def(d).variables.done {
+        if !matches!(data.def(d).def_type, DefType::Function) || data.body(d).variables.done {
             continue;
         }
         let calls = lending_calls(data, d);
@@ -44,7 +44,7 @@ pub(crate) fn release_written(data: &mut Data) {
 /// The calls of `d` that have a closure as a `&` parameter: the function and the parameter's place.
 fn lending_calls(data: &Data, d: u32) -> Vec<(u32, usize)> {
     let mut calls: Vec<(u32, usize)> = Vec::new();
-    data.def(d).code.walk(&mut |n| {
+    data.body(d).code.walk(&mut |n| {
         if let Value::Call(g, args) = n {
             for (at, a) in data.def(*g).attributes().iter().enumerate() {
                 if at < args.len() && links_a_closure(&a.typedef) && !calls.contains(&(*g, at)) {
@@ -99,7 +99,7 @@ fn replaces(data: &Data, g: u32, at: usize, able: &Able) -> bool {
     if v == u16::MAX {
         return false;
     }
-    let mut code = data.def(g).code.clone();
+    let mut code = data.body(g).code.clone();
     let writes = code.any_node(&mut |n| matches!(n, Value::Set(x, _) if *x == v));
     let asked = |h: u32, i: usize| able.get(&(h, i)) == Some(&true);
     let seen = follow(data, &mut code, g, (v, Held::Sole, true), &asked);
@@ -109,12 +109,13 @@ fn replaces(data: &Data, g: u32, at: usize, able: &Able) -> bool {
 /// The variable of attribute `at` of `g`.
 fn parameter(data: &Data, g: u32, at: usize) -> u16 {
     let def = data.def(g);
-    def.variables.var(def.attributes()[at].var_name())
+    let def_body = data.body(g);
+    def_body.variables.var(def.attributes()[at].var_name())
 }
 
 /// Call the releasing twins in `d`, for each of its fn locals in turn.
 fn release_in(data: &mut Data, d: u32, able: &mut Able) {
-    let vars = data.def(d).variables();
+    let vars = data.body(d).variables();
     let locals: Vec<u16> = (0..vars.count())
         .filter(|&v| {
             !vars.is_argument(v)
@@ -124,13 +125,13 @@ fn release_in(data: &mut Data, d: u32, able: &mut Able) {
         })
         .collect();
     for v in locals {
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         let found = {
             let asked = |g: u32, at: usize| able.get(&(g, at)) == Some(&true);
             follow(data, &mut code, d, (v, Held::Unknown, false), &asked).found
         };
         call_twins(data, &mut code, &found, able);
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
     }
 }
 
@@ -178,12 +179,12 @@ fn releasing_twin(data: &mut Data, g: u32, at: usize, able: &mut Able) -> u32 {
         .collect();
     able.extend(more);
     let v = parameter(data, t, at);
-    let mut code = std::mem::replace(&mut data.definitions[t as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[t as usize].code, Value::Null);
     let found = {
         let asked = |h: u32, i: usize| able.get(&(h, i)) == Some(&true);
         follow(data, &mut code, t, (v, Held::Sole, true), &asked).found
     };
     call_twins(data, &mut code, &found, able);
-    data.definitions[t as usize].code = code;
+    data.bodies[t as usize].code = code;
     t
 }

@@ -461,7 +461,7 @@ pub(super) fn reclaim_free_intent(
 /// above the build, now runs before the relocated declaration.  Kept out of the plan, such a
 /// store keeps its body-0 null-init and releases through its hook and its free together.
 pub(super) fn drop_bearing_stores(data: &Data, d_nr: u32) -> HashSet<u16> {
-    let vars = &data.def(d_nr).variables;
+    let vars = &data.body(d_nr).variables;
     (0..vars.count())
         .filter(|&v| {
             vars.tp(v)

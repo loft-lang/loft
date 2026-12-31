@@ -321,6 +321,7 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
     el_trace::route(e, "try_generic_instantiation");
   }
   tmpl = el::def(e, g);
+  tmpl_body = el::body(e, g);
   b = el_ex_generic::template_binding(e, g, types);
   if b == null {
     if report_binding_clash(e, g, types) {
@@ -406,7 +407,7 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   fb = el_ex_generic::Binding { vars: [for i in held { ab.vars[i]! }] + b!.vars + [for i in rest { ab.vars[i]! }], types: [for i in held { ab.types[i]! }] + b!.types + [for i in rest { ab.types[i]! }], ok: true };
   if has_body(e, g) {
     for sh in fb.vars {
-      if !el_ex_generic::stubs_resolve(e, code_of(tmpl), sh, fb.types[sh#index] ?? ir::TyVoid) {
+      if !el_ex_generic::stubs_resolve(e, code_of(tmpl_body), sh, fb.types[sh#index] ?? ir::TyVoid) {
         // (The second pass asks the bounds first and names the one that is not met.)
         if !e.first_pass {
           el::refuse(e, "a generic body calling a bound's method this binding answers with no builtin");
@@ -443,7 +444,7 @@ pub fn instantiate(e: el::El, g: integer, types: vector<ir::TypeT>) -> integer {
   if !e.first_pass {
     shapes: vector<ir::TypeT> = [for sa in tmpl.attributes { el_ex_generic::substitute_many(e, sa.typedef[0] ?? ir::TyVoid, fb.vars, fb.types) }];
     shapes += [el_ex_generic::substitute_many(e, tmpl.returned[0] ?? ir::TyVoid, fb.vars, fb.types)];
-    for sv in tmpl.variables.variables {
+    for sv in tmpl_body.variables.variables {
       shapes += [el_ex_generic::substitute_many(e, sv.type_def[0] ?? ir::TyVoid, fb.vars, fb.types)];
     }
     if !el_dispatch::check_instance_shapes(e, shapes, el::past_call(e, e.at)) {
@@ -559,7 +560,7 @@ fn signature_instance(e: el::El, g: integer, b: el_ex_generic::Binding, nm: text
 pub fn has_body(e: el::El, g: integer) -> boolean {
   e.bodies2.contains(g)
     || (!e.default && el::def(e, g).source == el::STD_SOURCE)
-    || (len(el::def(e, g).code) > 0 && e.placed.placed_sources.contains(el::def(e, g).source))
+    || (len(el::body(e, g).code) > 0 && e.placed.placed_sources.contains(el::def(e, g).source))
 }
 
 pub fn rebuild_stale(e: el::El) {
@@ -587,16 +588,16 @@ fn mint_wrappers_of_refused(e: el::El, g: integer, vars: vector<integer>, bounds
   binds: vector<el_types::TypeBinding> = [for h in vars { el_types::TypeBinding { holder: h, bound: bounds[h#index] ?? ir::TyVoid } }];
   // The elements a backing's wrapper of the table names (`__vdb_N: main_vector<E>`).
   backed: vector<text> = [];
-  for bv in el::def(e, g).variables.variables {
+  for bv in el::body(e, g).variables.variables {
     match el_types::base(bv.type_def[0] ?? ir::TyVoid) {
       TyReference { n } => if el::def(e, n).name.starts_with("main_vector<") { backed += [el::def(e, n).name]; },
       _ => {}
     }
   }
   vi = 0;
-  #decreases len(el::def(e, g).variables.variables) - vi
-  while vi < len(el::def(e, g).variables.variables) {
-    t = el::def(e, g).variables.variables[vi]!.type_def[0] ?? ir::TyVoid;
+  #decreases len(el::body(e, g).variables.variables) - vi
+  while vi < len(el::body(e, g).variables.variables) {
+    t = el::body(e, g).variables.variables[vi]!.type_def[0] ?? ir::TyVoid;
     _ = el_types::close_open(e, t, binds);
     wn = match el_types::base(t) { TyReference { n } => if el::def(e, n).name.starts_with("main_vector<") { n } else { -1 }, _ => -1 };
     // A vector local whose backing this port's refused template body never made
@@ -644,14 +645,14 @@ fn mint_nested_of_refused(e: el::El, g: integer, h: integer, bound: ir::TypeT, c
     return;
   }
   mint_wrappers_of_refused(e, g, [h], [bound]);
-  tv = el::def(e, g).variables;
+  tv = el::body(e, g).variables;
   f0 = ir::Function { name: tv.name, file: tv.file, variables: [], names: [], inline_refs: [] };
   for v in tv.variables {
     c = v;
     c.type_def = [el_ex_generic::substitute_var(v.type_def[0] ?? ir::TyVoid, h, bound)];
     f0.variables += [c];
   }
-  code0 = el_ex_substitute::substitute_code(e, el::def(e, g).code[0] ?? ir::NdNull, h, bound);
+  code0 = el_ex_substitute::substitute_code(e, el::body(e, g).code[0] ?? ir::NdNull, h, bound);
   _ = nested_targets(e, code0, f0, h, bound, user_only: true);
 }
 
@@ -878,10 +879,11 @@ fn open_tuple_record(e: el::El, t: ir::TypeT) -> boolean {
 
 pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::TypeT, closing: boolean = true, all_hs: vector<integer> = [], all_bounds: vector<ir::TypeT> = [], origin: integer = -1) -> boolean {
   tmpl = el::def(e, g);
+  tmpl_body = el::body(e, g);
   is_tv = el_types::type_var(e, el_types::base(bound)) >= 0;
   textual = el_types::base(bound) is TyText;
   record = bound is TyReference && !is_tv;
-  for v in tmpl.variables.variables {
+  for v in tmpl_body.variables.variables {
     t = v.type_def[0] ?? ir::TyVoid;
     // A vector backing's wrapper over the variable (`main_vector<T>`) is re-derived per
     // instance (`instance_vector_wrapper`, loft#2156): it names the variable only through its
@@ -929,14 +931,14 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   // number — so its row is not known here; its `==` is member by member and reads none.)
   rows_known = stale_row != el::NO_TYPE && ((fresh_row >= 0 && fresh_row != el::NO_TYPE) || el_types::base(bound) is TyTuple);
   ic_flags = (if el_ex_instance_rewrite::writes_carried(e, bound) { 1 } else { 0 }) + (if tv_lowered(e, bound) { 2 } else { 0 }) + (if el_types::base(bound) is TyReference || el_types::struct_enum_def(el_types::base(bound)) >= 0 || el_types::base(bound) is TyTuple { 4 } else { 0 });
-  why = el_ex_generic::instance_carried(e, tmpl.code[0] ?? ir::NdNull, h, if rows_known { el::NO_TYPE } else { stale_row }, tmpl.variables, flags: ic_flags);
+  why = el_ex_generic::instance_carried(e, tmpl_body.code[0] ?? ir::NdNull, h, if rows_known { el::NO_TYPE } else { stale_row }, tmpl_body.variables, flags: ic_flags);
   if why != "" {
     mint_nested_of_refused(e, g, h, bound, closing);
     el::refuse(e, "a generic body holding {why}");
     return false;
   }
   // A table of the instance's own: the template's is the template's, and stays as it is.
-  tv = tmpl.variables;
+  tv = tmpl_body.variables;
   f = ir::Function { name: tv.name, file: tv.file, variables: [], names: [], inline_refs: tv.inline_refs };
   // `instance_vector_wrapper`: a vector backing's wrapper over the variable (`main_vector<T>`)
   // is the bound element's own wrapper in the instance; its row replaces the template's.
@@ -1030,14 +1032,14 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   }
   join_bind = false;
   if textual || record {
-    why2 = text_instance_carried(e, g, tmpl, f, code_of(tmpl), h, textual);
+    why2 = text_instance_carried(e, g, tmpl, f, code_of(tmpl_body), h, textual);
     // (`bind_monomorph_join_return` carries a record's branch answer with a bare parameter arm
     // where `join_shape` holds; otherwise `derive_monomorph_return_deps` and
     // `copy_param_returns_of_fresh_instance` settle it per arm, loft#2206.)
     if why2 == "a branch answer with a bare parameter arm" && record {
       // (An arm at a value struct answers the parameter's shadow, a copy already:
       // `promote_value_params`.)
-      if join_shape(e, f, code_of(tmpl)) && !el_ex_substitute::is_value_param(e, el_types::without_deps(el::def(e, d).returned[0] ?? ir::TyVoid)) {
+      if join_shape(e, f, code_of(tmpl_body)) && !el_ex_substitute::is_value_param(e, el_types::without_deps(el::def(e, d).returned[0] ?? ir::TyVoid)) {
         join_bind = true;
       }
       why2 = "";
@@ -1048,13 +1050,13 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       return false;
     }
   }
-  if !el_ex_generic::stubs_resolve(e, code_of(tmpl), h, bound) {
+  if !el_ex_generic::stubs_resolve(e, code_of(tmpl_body), h, bound) {
     if !e.first_pass {
       el::refuse(e, "a generic body calling a bound's method this binding answers with no builtin");
     }
     return false;
   }
-  code = el_ex_substitute::substitute_code(e, tmpl.code[0] ?? ir::NdNull, h, bound);
+  code = el_ex_substitute::substitute_code(e, tmpl_body.code[0] ?? ir::NdNull, h, bound);
   code = resolve_pending_sizeof(e, code, h, bound);
   if len(boxed_fns) > 0 && !e.first_pass {
     bcv = el_vars::load(f);
@@ -1193,7 +1195,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   }
   walk_refs = [for wfr in pfv.work_refs[before_pf_ref..len(pfv.work_refs)] { wfr }];
   code = el_ex_name::resolve_pending_reflection(e, code, h, bound);
-  code = stage_text_self_reads(e, pfv, code, tmpl.variables);
+  code = stage_text_self_reads(e, pfv, code, tmpl_body.variables);
   if len(pfv.work_texts) > before_pf_wt {
     code = match code {
       NdBlock { block: pfb } => {
@@ -1217,7 +1219,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
         // (Behind the null sets of what the rewrite of the body's literals made: those stand first.)
         minted_here = 0;
         for mop in wfbl.operators {
-          if match mop { NdSet { var: mv, inner: mi } => mi is NdNull && mv >= len(tmpl.variables.variables), _ => false } {
+          if match mop { NdSet { var: mv, inner: mi } => mi is NdNull && mv >= len(tmpl_body.variables.variables), _ => false } {
             minted_here += 1;
           } else {
             break;
@@ -1243,7 +1245,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   // (`retarget_parametric_type_rows` asks the row of each variable built over the type variable,
   // a function value's among them: after the body's lambdas have their closure records.)
   if closing && !e.first_pass {
-    variable_rows(e, el::def(e, if origin >= 0 { origin } else { g }).variables.variables, if len(all_hs) > 0 { all_hs } else { [h] }, if len(all_hs) > 0 { all_bounds } else { [bound] });
+    variable_rows(e, el::body(e, if origin >= 0 { origin } else { g }).variables.variables, if len(all_hs) > 0 { all_hs } else { [h] }, if len(all_hs) > 0 { all_bounds } else { [bound] });
   }
   if rows_known && stale_row != fresh_row {
     // (The rows an operation on a LIST names are the element's: the tagged form of a record that
@@ -1256,7 +1258,7 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   // lists of a nested one (`"{vv[0]}"`).
   if rows_known {
     unnamed: vector<ir::TypeT> = [];
-    unnamed_types(e, tmpl.code[0] ?? ir::NdNull, h, unnamed);
+    unnamed_types(e, tmpl_body.code[0] ?? ir::NdNull, h, unnamed);
     for uv in tv.variables {
       vector_parts(e, uv.type_def[0] ?? ir::TyVoid, h, unnamed);
     }
@@ -1334,9 +1336,9 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   vpv = el_vars::load(f);
   code = el_ex_substitute::promote_value_params(e, vpv, code);
   f = el_vars::stored(vpv);
-  e.b.data.definitions[d].variables = f;
-  e.b.data.definitions[d].code = [code];
-  el_ex_link::settle_parametric_amp_links(e, d, tmpl.variables, h);
+  e.b.data.bodies[d].variables = f;
+  e.b.data.bodies[d].code = [code];
+  el_ex_link::settle_parametric_amp_links(e, d, tmpl_body.variables, h);
   // `@FR-I-Snapshot` — the template's walk records, each deferred field the one this instance
   // reads (`WalkReplaceFn::resolve_open_fields`).
   el_walk_replace::copy_to_instance(e, g, d, h, bound, all: [for wrh in all_hs { el_types::TypeBinding { holder: wrh, bound: all_bounds[wrh#index] ?? ir::TyVoid } }]);
@@ -1344,16 +1346,16 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   if !closing {
     return true;
   }
-  code = el::def(e, d).code[0] ?? ir::NdNull;
+  code = el::body(e, d).code[0] ?? ir::NdNull;
   code = el_ex_loop::settle_parametric_yield_copies(e, d, code);
-  code = el_ex_generic::collapse_parametric_tuple_member_copies(e, e.b.data.definitions[d].variables, code);
-  e.b.data.definitions[d].code = [code];
+  code = el_ex_generic::collapse_parametric_tuple_member_copies(e, e.b.data.bodies[d].variables, code);
+  e.b.data.bodies[d].code = [code];
   // `push_deferred_fnref_buffers`: a call through a function value that answers a text is
   // handed its work buffers here, where the instance knows the value answers one — each a
   // `__work_cN` of the instance's own, set empty at the body's head.  Not from the shared
   // `__work_N` counter: minted after both passes, they would shift every later `__work_N`
   // (loft#662).
-  dv = el_vars::load(el::def(e, d).variables);
+  dv = el_vars::load(el::body(e, d).variables);
   made: vector<integer> = [];
   code = defer_fnref_buffers(e, dv, code, made);
   if len(made) > 0 {
@@ -1369,8 +1371,8 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       },
       _ => code
     };
-    e.b.data.definitions[d].variables = el_vars::stored(dv);
-    e.b.data.definitions[d].code = [code];
+    e.b.data.bodies[d].variables = el_vars::stored(dv);
+    e.b.data.bodies[d].code = [code];
   }
   // `fill_monomorph_body`'s return finalisation runs BEFORE `derive_monomorph_return_deps` and
   // `instantiate_nested_generics`, so nested / mutual callers
@@ -1387,8 +1389,8 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       el_trace::route(e, "bind_monomorph_join_return");
     }
     if join_bind {
-      jf = el::def(e, d).variables;
-      jc = el::def(e, d).code[0] ?? ir::NdNull;
+      jf = el::body(e, d).variables;
+      jc = el::body(e, d).code[0] ?? ir::NdNull;
       jk = 1;
       for v in jf.variables {
         if own::label_of(v).starts_with("___ret_join_") {
@@ -1409,11 +1411,11 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
           branch = match el_ir::unspan(last) { NdReturn { inner: ri } => ri, _ => el_ir::unspan(last) };
           bl.operators[-1] = el_ir::respan(last, el_ir::v_set(jtmp, branch));
           bl.operators += [if wrapped { ir::NdReturn { inner: ir::NdVar { n: jtmp } } } else { ir::NdVar { n: jtmp } }];
-          e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
+          e.b.data.bodies[d].code = [ir::NdBlock { block: [bl] }];
         },
         _ => {}
       }
-      e.b.data.definitions[d].variables = jf;
+      e.b.data.bodies[d].variables = jf;
     }
   }
   // The deferred `par` loops are built before the result's deps are read and before the nested
@@ -1434,8 +1436,8 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
   // `instantiate_nested_generics`: retarget template calls in the body, trim retired hidden
   // return buffers on shrunk concrete overrides (`retarget_trim`), and repair any calls whose
   // target grew a hidden `&text` buffer (`patch_tret_call`).
-  f2 = el::def(e, d).variables;
-  code = el::def(e, d).code[0] ?? ir::NdNull;
+  f2 = el::body(e, d).variables;
+  code = el::body(e, d).code[0] ?? ir::NdNull;
   // An instance at type VARIABLES stands for its template and never runs: the instance made from it
   // for a real caller aims its own calls.
   nested: vector<Nested> = if el_ex_substitute::placeholder_instance_template(e, d) >= 0 { [] } else {
@@ -1479,13 +1481,13 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
         f2.variables[fv#index].type_def = [el_types::with_deps(vt, kept)];
       }
     }
-    e.b.data.definitions[d].variables = f2;
+    e.b.data.bodies[d].variables = f2;
   }
   if len(record_answers) > 0 {
     rav = el_vars::load(f2);
     code = el_ex_record_answers::unbox_record_answers(e, rav, code, record_answers, d);
     f2 = el_vars::stored(rav);
-    e.b.data.definitions[d].variables = f2;
+    e.b.data.bodies[d].variables = f2;
   }
   sv = el_vars::load(f2);
   sbefore = len(sv.vars);
@@ -1504,13 +1506,13 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
       },
       _ => {}
     }
-    e.b.data.definitions[d].variables = f3;
+    e.b.data.bodies[d].variables = f3;
     code = el_ex_substitute::reconcile_monomorph_call_abis(e, d, code);
   } else {
-    e.b.data.definitions[d].variables = f2;
+    e.b.data.bodies[d].variables = f2;
     code = el_ex_substitute::reconcile_monomorph_call_abis(e, d, code);
   }
-  e.b.data.definitions[d].code = [code];
+  e.b.data.bodies[d].code = [code];
   // The return deps again, now that the nested calls name their instances: a tail forwarding
   // a nested generic's borrow read the template's dep-free result before (loft#1934), and a name
   // bound to one is a copy of its own.
@@ -1749,8 +1751,8 @@ fn derive_monomorph_deps(e: el::El, d: integer, g: integer) {
   if len(el_types::deps(rt)) != 0 || !(rb is TyText || el_ex_assign::dbref_type(rb)) || el_types::lists_answered_whole(rt) {
     return;
   }
-  f = el::def(e, d).variables;
-  code = el::def(e, d).code[0] ?? ir::NdNull;
+  f = el::body(e, d).variables;
+  code = el::body(e, d).code[0] ?? ir::NdNull;
   whole = !(rb is TyReference || el_types::struct_enum_def(rb) >= 0);
   // `@FR-O-Oracle`: an instance's return borrow is read off the return-ownership oracle, before any leaf walk.
   own_res = own::return_ownership_now(e.b, d);
@@ -2901,7 +2903,7 @@ pub fn bare_param_leaf(f: ir::Function, n: ir::Node) -> boolean {
   }
 }
 
-pub fn code_of(d: ir::Definition) -> ir::Node {
+pub fn code_of(d: ir::Body) -> ir::Node {
   d.code[0] ?? ir::NdNull
 }
 

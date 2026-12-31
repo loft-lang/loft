@@ -1148,7 +1148,8 @@ pub fn library_symbol_table(data: &crate::data::Data) -> Vec<(String, Vec<String
     let mut by_pkg: std::collections::HashMap<&str, Vec<String>> = std::collections::HashMap::new();
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
-        if def.c_sig.is_empty() || *def.code() != crate::data::Value::Null {
+        let def_body = data.body(d_nr);
+        if def.c_sig.is_empty() || *def_body.code() != crate::data::Value::Null {
             continue;
         }
         let Some(Ok(sig)) = of(data, d_nr, target) else {

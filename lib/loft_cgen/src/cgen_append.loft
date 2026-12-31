@@ -57,7 +57,7 @@ pub fn twin_body(x: Cx, w: W) -> text {
   if buf < 0 {
     return "";
   }
-  def = &x.b.data.definitions[w.index]!;
+  def = &x.b.data.bodies[w.index]!;
   f = &def.variables;
   w.ap_buf = buf;
   w.ap_views = opt_append_twin::views(f, buf);
@@ -252,7 +252,7 @@ pub fn open_loop_windows(x: Cx, w: W, lp: ir::Block, ind: integer) -> integer {
   if !enabled() || w.gen_elem != "" || cgen_transient::lean(w) || (env_variable("LOFT_NO_APPEND_LOOP_WINDOW") ?? "0") != "0" {
     return 0;
   }
-  f = x.b.data.definitions[w.index]!.variables;
+  f = x.b.data.bodies[w.index]!.variables;
   leaves = false;
   stmts: vector<ir::Node> = [];
   for op in lp.operators {

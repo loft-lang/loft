@@ -139,7 +139,7 @@ pub(crate) fn body_blocks_hoist(
                 data,
                 stores,
                 fx,
-                Some(data.def(def_nr).variables()),
+                Some(data.body(def_nr).variables()),
                 tiers,
                 &mut fresh,
                 owned,
@@ -154,7 +154,7 @@ pub(crate) fn body_blocks_hoist(
                 data,
                 stores,
                 fx,
-                Some(data.def(def_nr).variables()),
+                Some(data.body(def_nr).variables()),
                 tiers,
                 owned,
             );
@@ -175,7 +175,7 @@ pub(crate) fn body_blocks_hoist(
 /// field itself is an `OpSetRef`, which is not in [`IN_PLACE_SET_OPS`] and blocks outright).
 /// Enforces `@FR-R-Header`: which paths a loop derives a header for.
 pub(crate) fn vector_candidates(body: &Block, data: &Data, def_nr: u32) -> Vec<(PathKey, Value)> {
-    let vars = data.def(def_nr).variables();
+    let vars = data.body(def_nr).variables();
     let rebound = rebound_vars(body, data, vars);
     let mut found = indexed_vectors(body, data, def_nr);
     found.retain(|(p, _)| !rebound.contains(&p.0));
@@ -186,7 +186,7 @@ pub(crate) fn vector_candidates(body: &Block, data: &Data, def_nr: u32) -> Vec<(
 /// rebound roots included (`vector_candidates` filters those; `@FR-R-Header`'s rebind clause
 /// asks about them itself).
 pub(crate) fn indexed_vectors(body: &Block, data: &Data, def_nr: u32) -> Vec<(PathKey, Value)> {
-    let vars = data.def(def_nr).variables();
+    let vars = data.body(def_nr).variables();
     let mut found: Vec<(PathKey, Value)> = Vec::new();
     for op in &body.operators {
         op.any_node(&mut |n| {

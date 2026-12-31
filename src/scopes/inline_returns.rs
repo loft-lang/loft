@@ -76,17 +76,22 @@ impl Scopes<'_> {
     /// over `fn OpMin(self: P, o: P?) -> P { self }` hands its caller a copy of `p`.  Declined,
     /// that copy was owned by nobody, one record per inline call, while `(p - q).x` — which
     /// hands back `p` itself and is read as the borrow it is — was clean.
-    fn monomorph_delegated_return_is_fresh(data: &Data, def: &crate::data::Definition) -> bool {
-        Self::delegated_return_is_fresh_at(data, def, 0)
+    fn monomorph_delegated_return_is_fresh(
+        data: &Data,
+        def: &crate::data::Definition,
+        def_body: &crate::data::Body,
+    ) -> bool {
+        Self::delegated_return_is_fresh_at(data, def, def_body, 0)
     }
 
     fn delegated_return_is_fresh_at(
         data: &Data,
         def: &crate::data::Definition,
+        def_body: &crate::data::Body,
         depth: usize,
     ) -> bool {
         let null_ref = data.def_nr("OpNullRefSentinel");
-        let Some(targets) = def.monomorph_direct_call_return_targets(null_ref) else {
+        let Some(targets) = def.monomorph_direct_call_return_targets(def_body, null_ref) else {
             return false;
         };
         let instance_copies = def.returned.depend().is_empty();
@@ -95,14 +100,20 @@ impl Scopes<'_> {
                 return false;
             }
             let target = data.def(d_nr);
-            target.code != Value::Null
+            let target_body = data.body(d_nr);
+            target_body.code != Value::Null
                 && if target.returns_borrowed_view() {
                     instance_copies && target.hidden_return_buffer_attr().is_some()
                 } else {
-                    target.monomorph_return_is_fresh(null_ref, d_nr)
+                    target.monomorph_return_is_fresh(target_body, null_ref, d_nr)
                         || (target.is_instance()
                             && depth < DELEGATION_DEPTH
-                            && Self::delegated_return_is_fresh_at(data, target, depth + 1))
+                            && Self::delegated_return_is_fresh_at(
+                                data,
+                                target,
+                                target_body,
+                                depth + 1,
+                            ))
                 }
         })
     }
@@ -112,9 +123,10 @@ impl Scopes<'_> {
         val: &Value,
         data: &Data,
         def: &crate::data::Definition,
+        def_body: &crate::data::Body,
     ) -> bool {
         let null_ref = data.def_nr("OpNullRefSentinel");
-        let Some(slots) = def.monomorph_fnref_return_slots(null_ref) else {
+        let Some(slots) = def.monomorph_fnref_return_slots(def_body, null_ref) else {
             return false;
         };
         let Value::Call(_, args) = val.unspan() else {
@@ -138,17 +150,18 @@ impl Scopes<'_> {
                 // answers (`@FR-O-Opaque`): a store its caller owns — a copy body, a
                 // forwarder, or a buffer filled in place — unless the slot's type is a place
                 // return (`-> &T`), which no value of another type can stand for.
-                _ => return crate::variants::value_call_answers_owned(def.variables.tp(slot)),
+                _ => return crate::variants::value_call_answers_owned(def_body.variables.tp(slot)),
             };
             let target = data.def(target_nr);
-            target.code != Value::Null
+            let target_body = data.body(target_nr);
+            target_body.code != Value::Null
                 && !target.returns_borrowed_view()
                 && if crate::env_once!(
                     std::env::var_os("LOFT_NO_VALUE_CALL_BUFFER_FRESH").is_some()
                 ) {
-                    target.monomorph_return_is_fresh(null_ref, target_nr)
+                    target.monomorph_return_is_fresh(target_body, null_ref, target_nr)
                 } else {
-                    target.value_call_return_is_fresh(null_ref, target_nr)
+                    target.value_call_return_is_fresh(target_body, null_ref, target_nr)
                 }
         })
     }
@@ -262,7 +275,7 @@ impl Scopes<'_> {
                 };
             }
         };
-        let def = data.def(d_nr);
+        let (def, def_body) = (data.def(d_nr), data.body(d_nr));
         // loft#1245 — the INVARIANT: a call's returned store is ADOPTED by the caller only
         // where the callee minted it, and COPIED otherwise.  Which of the two happened is a
         // runtime fact for a `??` return, so the @P290 bracket decides it per execution —
@@ -272,7 +285,7 @@ impl Scopes<'_> {
         // ARGUMENTS (which `protectable_ref_args` names) and its CAPTURES (which nothing at
         // the call site can name).  So the lift is admissible exactly when the witness set
         // is COMPLETE and the fn-ref captures nothing.
-        if def.code == Value::Null {
+        if def_body.code == Value::Null {
             return None;
         }
         // `returns_borrowed_view()` is the deps PROXY (@FR-O-Proxy), and for a closure whose
@@ -1104,6 +1117,7 @@ impl Scopes<'_> {
         // pitfall `scan_set` reads past with `value.unspan()`.
         if let Value::Call(fn_nr, _) = val.unspan() {
             let def = data.def(*fn_nr);
+            let def_body = data.body(*fn_nr);
             // loft#879 — peel `Optional` before asking the shape question; see
             // [`Self::reopt`], which puts it back on the temp.
             let (returned, opt) = def.returned.peel_optional();
@@ -1153,8 +1167,8 @@ impl Scopes<'_> {
             // (`@FR-F-Ret`: *the concrete twin is the oracle for the instance*).
             let monomorph_returns_a_borrow =
                 (def.name.starts_with("t_") || def.is_instance()) && def.returns_borrowed_view();
-            let lift_owned_return = if def.has_fnref_return_site() {
-                self.monomorph_fnref_return_is_fresh(val, data, def)
+            let lift_owned_return = if def.has_fnref_return_site(def_body) {
+                self.monomorph_fnref_return_is_fresh(val, data, def, def_body)
             } else {
                 // A free member of an overload set (`f_…`, @PLN162) is a free function in
                 // every respect but its key, and lifts as one.  So does a declared METHOD
@@ -1170,10 +1184,10 @@ impl Scopes<'_> {
                     || monomorph_returns_a_borrow
                     || ((def.name.starts_with("t_") || def.is_instance())
                         && (def.hidden_return_buffer_attr().is_some()
-                            || def.monomorph_return_is_fresh(data.def_nr("OpNullRefSentinel"), *fn_nr)
+                            || def.monomorph_return_is_fresh(def_body, data.def_nr("OpNullRefSentinel"), *fn_nr)
                             // loft#1273 — a tail that DELEGATES (`a + b` is `Call(n_OpAdd)`)
                             // is a shape the callee's own body settles.
-                            || Self::monomorph_delegated_return_is_fresh(data, def)
+                            || Self::monomorph_delegated_return_is_fresh(data, def, def_body)
                             // loft#1881 — an instance that hands back its parameter on one path
                             // and a copy on another is neither fresh nor a borrow: the oracle's
                             // `Join`.  Its bind is the store-identity guard, which `lift_by_oracle`
@@ -1389,6 +1403,7 @@ impl Scopes<'_> {
         // fresh store nothing ever frees (#490).
         if let Value::Call(fn_nr, _) = val.unspan() {
             let def = data.def(*fn_nr);
+            let def_body = data.body(*fn_nr);
             // loft#879 — peel `Optional` for the match, restore it on the temp
             // ([`Self::reopt`]).
             let (returned, opt) = def.returned.peel_optional();
@@ -1405,7 +1420,7 @@ impl Scopes<'_> {
             // JsonValue) allocate a fresh vector store that the caller owns.
             // Without lifting, the chained call `v.keys().len()` leaks the
             // intermediate vector — same mechanism as the struct-return case.
-            if def.code == Value::Null
+            if def_body.code == Value::Null
                 && let Type::Vector(elem, dep) = returned
                 && dep.is_empty()
             {

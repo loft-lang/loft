@@ -160,6 +160,7 @@ fn changes(data: &Data, stores: &Stores, from: u32, callee: u32, param: u16, res
         return false;
     }
     let def = data.def(callee);
+    let def_body = data.body(callee);
     if data.bodied_elsewhere.contains(&callee)
         || def.position().file != data.def(from).position().file
     {
@@ -171,7 +172,7 @@ fn changes(data: &Data, stores: &Stores, from: u32, callee: u32, param: u16, res
         .is_some_and(|a| matches!(a.typedef.base(), Type::RefVar(_)));
     // The places the body writes of the parameter, or hands to a call that changes them.
     let mut written: Vec<Vec<i32>> = Vec::new();
-    def.code().any_node(&mut |n| {
+    def_body.code().any_node(&mut |n| {
         match n.unspan() {
             Value::Set(x, _) if *x == param && link => written.push(Vec::new()),
             Value::Call(op, args) => {
@@ -356,7 +357,7 @@ impl Parser {
             let by = self.data.def(*callee).original_name();
             let name = self
                 .data
-                .def(c.def_nr)
+                .body(c.def_nr)
                 .variables()
                 .written_name(c.root)
                 .to_string();

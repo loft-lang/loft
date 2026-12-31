@@ -199,7 +199,7 @@ fn note_taken(b: ir::Bundle, d_nr: integer, n: ir::Node, slot: integer, returns_
       }
     },
     NdSet { var, inner } => {
-      vars = b.data.definitions[d_nr]!.variables.variables;
+      vars = b.data.bodies[d_nr]!.variables.variables;
       s = if var >= 0 && var < len(vars) && is_fn_type(vars[var]!.type_def[0] ?? ir::TyVoid) { 1 } else { 0 };
       note_taken(b, d_nr, inner, s, returns_fn, t);
     },
@@ -247,11 +247,12 @@ pub fn targets_of(b: ir::Bundle, live: vector<boolean>) -> Targets {
     t.taken += [-1];
   }
   for def in b.data.definitions {
-    if !live[def#index]! || !binds::is_loft_defined(def) {
+    def_body = &b.data.bodies[def#index]!;
+    if !live[def#index]! || !binds::is_loft_defined(def, def_body) {
       continue;
     }
     returns_fn = is_fn_type(def.returned[0] ?? ir::TyVoid);
-    for c in def.code {
+    for c in def_body.code {
       collect_calls(b, def#index, c, t);
       // The body's last value is the function's answer.
       note_taken(b, def#index, c, if returns_fn { 1 } else { 0 }, returns_fn, t);
@@ -289,6 +290,7 @@ pub fn targets(b: ir::Bundle, t: Targets, d: integer, p: integer) -> vector<inte
     dd = x / 65536;
     q = x % 65536;
     def = b.data.definitions[dd]!;
+    def_body = b.data.bodies[dd]!;
     taker = t.taken[dd] ?? -1;
     if taker >= 0 {
       why = "{def.name} is taken as a value in {b.data.definitions[taker]!.name}";
@@ -298,7 +300,7 @@ pub fn targets(b: ir::Bundle, t: Targets, d: integer, p: integer) -> vector<inte
       why = "{def.name} may be called from where this load cannot see";
       break;
     }
-    if !is_arg(def.variables, q) || !is_fn_type(def.variables.variables[q]!.type_def[0] ?? ir::TyVoid) {
+    if !is_arg(def_body.variables, q) || !is_fn_type(def_body.variables.variables[q]!.type_def[0] ?? ir::TyVoid) {
       why = "{def.name}#{q} is no function-value parameter";
       break;
     }
@@ -319,7 +321,7 @@ pub fn targets(b: ir::Bundle, t: Targets, d: integer, p: integer) -> vector<inte
         if !out.contains(code) {
           out += [code];
         }
-      } else if code <= -2 && is_arg(b.data.definitions[caller]!.variables, -2 - code) {
+      } else if code <= -2 && is_arg(b.data.bodies[caller]!.variables, -2 - code) {
         todo += [caller * 65536 + (-2 - code)];
       } else {
         why = "{b.data.definitions[caller]!.name} hands {def.name} argument {q} as something else";
@@ -385,7 +387,7 @@ fn cap_rewrite(n: ir::Node, clos: integer, getdb: integer, first: integer, offs:
 
 // Null for a definition that reads no capture.
 pub fn capture_view(b: ir::Bundle, d: integer) -> CapView? {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   clos = -1;
   for x in def.variables.variables {
     if x.argument && own::label_of(x) == "__closure" {

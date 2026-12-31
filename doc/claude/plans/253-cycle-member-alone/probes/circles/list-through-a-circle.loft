@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Copy`.  The same list answered through two functions that call each other: a copy with both elements.
+// EXPECT: 2 2 1
+
+struct Item { n: integer }
+struct Shelf { l: vector<Item> }
+fn f(s: Shelf, d: integer) -> vector<Item> { if d > 0 { return g(s, d - 1); } s.l }
+fn g(s: Shelf, d: integer) -> vector<Item> { if d > 0 { return f(s, d - 1); } s.l }
+fn main() {
+  s = Shelf { l: [Item { n: 1 }, Item { n: 2 }] };
+  got = f(s, 3);
+  got[0]!.n = 9;
+  println("{len(got)} {len(g(s, 0))} {s.l[0]!.n}");
+}

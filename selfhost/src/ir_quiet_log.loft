@@ -70,13 +70,13 @@ fn buffer_var(v: ir::Node) -> integer {
 }
 
 // The parameters a caller hands in; the hidden ones are buffers the call itself owns.
-fn visible_params(d: ir::Definition) -> vector<integer> {
+fn visible_params(d: ir::Definition, d_body: ir::Body) -> vector<integer> {
   out: vector<integer> = [];
   for a in d.attributes {
     if a.hidden {
       continue;
     }
-    for n in d.variables.names {
+    for n in d_body.variables.names {
       if n.name == a.name {
         out += [n.nr];
         break;
@@ -138,8 +138,9 @@ fn quiet_functions(b: ir::Bundle) -> vector<boolean> {
   while changed {
     changed = false;
     for d in b.data.definitions {
+      d_body = &b.data.bodies[d#index]!;
       i = d#index;
-      if !(quiet[i] ?? false) && ir_pass_tree::has_body(d) && !body_loud(b, d.code[0]!, visible_params(d), quiet) {
+      if !(quiet[i] ?? false) && ir_pass_tree::has_body(d, d_body) && !body_loud(b, d_body.code[0]!, visible_params(d, d_body), quiet) {
         quiet[i] = true;
         changed = true;
       }
@@ -262,14 +263,15 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
   total = 0;
   cs = Callees { done: false, quiet: [] };
   for d in b.data.definitions {
-    if !ir_pass_tree::has_body(d) || !scope_fn::calls_any(d.code[0]!, logs) {
+    d_body = &b.data.bodies[d#index]!;
+    if !ir_pass_tree::has_body(d, d_body) || !scope_fn::calls_any(d_body.code[0]!, logs) {
       continue;
     }
     d_nr = d#index;
     c = Count { n: 0 };
-    code = rewrite(b, cs, logs, log_on, d.code[0]!, c);
+    code = rewrite(b, cs, logs, log_on, d_body.code[0]!, c);
     if c.n > 0 {
-      b.data.definitions[d_nr].code = [code];
+      b.data.bodies[d_nr].code = [code];
       ir_pass_tree::relayout(b, d_nr);
       total += c.n;
     }

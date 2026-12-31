@@ -107,7 +107,7 @@ fn count_uses(n: ir::Node, frees: vector<integer>, uses: vector<integer>) {
 }
 
 fn takes_buffer(cx: Cx, v: integer, value: ir::Node) -> boolean {
-  f = cx.b.data.definitions[cx.d]!.variables;
+  f = cx.b.data.bodies[cx.d]!.variables;
   if scope_fn::is_argument(f, v) {
     return false;
   }
@@ -188,7 +188,7 @@ fn patch(b: ir::Bundle, n: ir::Node, wk: Walk) -> ir::Node {
           set = ir::NdSet { var: var, inner: substituted(inner, pos, var) };
           // `@FR-H-ClearRelease`'s record clause: what the record owns is released before the
           // callee refills it, as the pool does on reuse.
-          td = own::heap_def_nr(scope_fn::tp(b.data.definitions[wk.d]!.variables, var)) ?? -1;
+          td = own::heap_def_nr(scope_fn::tp(b.data.bodies[wk.d]!.variables, var)) ?? -1;
           if td < 0 {
             return set;
           }
@@ -212,11 +212,12 @@ pub fn rewrite_program(b: ir::Bundle) {
   own_ops = own::ops_of(b);
   frees = scope_buffers::free_ops(b);
   for d in b.data.definitions {
-    if d.def_type != 1 || !binds::is_loft_defined(d) || len(d.code) == 0 {
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type != 1 || !binds::is_loft_defined(d, d_body) || len(d_body.code) == 0 {
       continue;
     }
-    code = d.code[0]!;
-    uses: vector<integer> = [for _ in 0..len(d.variables.variables) { 0 }];
+    code = d_body.code[0]!;
+    uses: vector<integer> = [for _ in 0..len(d_body.variables.variables) { 0 }];
     count_uses(code, frees, uses);
     cx = Cx { b: b, own_ops: own_ops, defs: own::function_defs(b, d#index, own_ops), d: d#index, code: code, frees: frees, uses: uses };
     wk = Walk { d: d#index, seen: [], at: 0, chosen: [] };
@@ -226,6 +227,6 @@ pub fn rewrite_program(b: ir::Bundle) {
       continue;
     }
     pw = Walk { d: d#index, seen: [], at: 0, chosen: wk.chosen };
-    b.data.definitions[d#index].code = [patch(b, code, pw)];
+    b.data.bodies[d#index].code = [patch(b, code, pw)];
   }
 }

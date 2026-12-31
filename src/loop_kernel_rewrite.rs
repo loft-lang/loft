@@ -75,7 +75,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     for d in 0..data.definitions() {
         let fired = rewrite(data, d);
         if fired > 0 {
-            data.definitions[d as usize].variables.reset_intervals();
+            data.bodies[d as usize].variables.reset_intervals();
             crate::scopes::compute_function_intervals(data, d);
             crate::scopes::assign_function_slots(data, d);
             total += fired;
@@ -117,15 +117,15 @@ pub fn rewrite(data: &mut Data, d_nr: u32) -> usize {
     }
     // Asked of the body as it stands, without a copy: most functions hold no reduction, and a
     // copy of every body cost the front end ~27,000 allocations on the medium corpus.
-    let code = &data.definitions[d_nr as usize].code;
+    let code = &data.bodies[d_nr as usize].code;
     if !contains_reduction(code, code, &ops) {
         return 0;
     }
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     let whole = code.clone();
     let mut fired = 0;
     replace_loops(&mut code, &whole, &ops, &mut fired);
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
     if fired > 0 {
         // @decline-owed: the kernel: a sum loop that is not `for i in 0..len(v)` over a
         //   variable, whose body holds more than `acc = acc + v[i]`, or whose loop variables
