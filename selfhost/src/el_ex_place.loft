@@ -3334,7 +3334,8 @@ pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
     NdIf { t, f } => if calls(e, el_ir::unspan(f), "OpNullRefSentinel") { place_type(e, vars, t) } else if calls(e, el_ir::unspan(t), "OpNullRefSentinel") { place_type(e, vars, f) } else { ir::TyVoid },
     NdCall { def_nr, args } => {
       nm = el::def(e, def_nr).name;
-      if (nm == "OpGetVector" && len(args) == 3) || (nm == "OpVectorRef" && len(args) == 2) {
+      // (A read whose absence the program asks about reports nothing and reads the same element.)
+      if ((nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(args) == 3) || ((nm == "OpVectorRef" || nm == "OpVectorRefNullable") && len(args) == 2) {
         return match el_types::base(el_ex_vector::linked_vector(place_type(e, vars, args[0]))) { TyVector { inner } => inner, _ => ir::TyVoid };
       }
       // (A keyed lookup's record, `h[k]`: the collection's element.)

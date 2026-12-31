@@ -477,7 +477,10 @@ pub fn fill_buffer_at_exits(e: el::El, vars: el_vars::Vars, code: ir::Node) -> i
   }
   bl = match code { NdBlock { block } => block[0], _ => return code };
   elm = match el_types::base(def.returned[0] ?? ir::TyVoid) { TyVector { inner } => inner, _ => return code };
-  at = Exits { buf: buf, elm: elm, rec_tp: el_ex_vector::append_row(e, elm), filled: 0 };
+  // (No row is asked for on the first pass: a tuple laid out before `fill_all` stores its `S?`
+  // member without the tag that says it is absent, `@FR-L-Null-Tag`.)
+  row = if e.first_pass { el_schema::NO_TYPE } else { el_ex_vector::append_row(e, elm) };
+  at = Exits { buf: buf, elm: elm, rec_tp: row, filled: 0 };
   bl.operators = [for o in bl.operators { fill_returns(e, vars, at, o) }];
   before = at.filled;
   if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]) is NdReturn) {
