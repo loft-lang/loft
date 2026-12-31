@@ -583,6 +583,22 @@ compared with those of the whole build.  Nothing watches the reads: there is no 
 - A wrapper around `code` and `variables` that reports each read was tried and dropped: about 310 places read worse for it, and nothing
   is gained at run time.
 
+### What the new header is held against
+
+- It is read by a build that has none of the other file's bodies, and files are placed in any order.
+- A header of an older build is refused, never read wrongly.
+- A new field moves the places in `data_store.rs`: the layout test runs before a push, and `src/data` and `ir.loft` change together.
+
+The 28 of 95 files of the elaborator that are not their cut when built alone (README row 5r), per kind:
+
+| Kind | What settles it |
+|---|---|
+| 12 refused: whether a call only reads is asked of the body | needed for correct code, so it is a field of the definition |
+| `el_ex_binary`: the growth of a callee's own return buffer is seen in its body and not in its header | the same: what a call moves is one field, read for a parsed and a placed callee alike |
+| the class of an answer, told differently in a circle | how a circle's facts are held, which is open |
+| the rest of the 15 with other C | not traced to a cause yet |
+| `el_ex_tuple`: a name clash | cured by another name |
+
 ## The order of building, if it holds
 
 Each step runs the old and the new answer side by side and compares them exactly over the suite's
