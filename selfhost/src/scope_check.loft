@@ -31,6 +31,7 @@ use scope;
 use scope_pure;
 use scope_pure_reuse;
 use scope_variants;
+use scope_answer_copies;
 use binds;
 use own;
 use scope_value_struct;
@@ -121,6 +122,8 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // @PLN239 P4 S7 — a function value's body answers in its return buffer.
   own::pin_return_classes(b, from, call_groups::on_file_circles(b));
   scope_variants::fill_value_bodies(b, from);
+  // `@FR-F-Ret` — an answer a drop hook of the same function may write is copied before it runs.
+  scope_answer_copies::copy_before_releases(b, from);
   scope_variants::rewrite_program(b, from);
   // `@FR-O-Owner` — a droppable vector in a tuple has a local of its own.
   scope_tuple_binds::bind_members(b, from);

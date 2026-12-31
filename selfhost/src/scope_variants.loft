@@ -1046,7 +1046,7 @@ fn has_yield_or_par(n: ir::Node) -> boolean {
   false
 }
 
-fn body_of(b: ir::Bundle, d: integer) -> ir::Node {
+pub fn body_of(b: ir::Bundle, d: integer) -> ir::Node {
   b.data.definitions[d]!.code[0] ?? ir::NdNull
 }
 
@@ -2414,7 +2414,7 @@ fn decide_copy(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, def
 
 // `answers_param_whole` for parameter `i` of a copy
 // variant copying every parameter in `mask`.
-fn answers_params_whole(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, mask: integer, arms: boolean) -> text {
+fn answers_params_whole(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, mask: integer, arms: boolean, copied: vector<integer> = []) -> text {
   body = body_of(b, g);
   // `@FR-O-Move` — the parser's `return_source` exit re-mints the buffer, which in a variant is
   // the caller's, possibly live.
@@ -2439,7 +2439,7 @@ fn answers_params_whole(b: ir::Bundle, ops: own::Ops, g: integer, i: integer, ma
     return "the callee writes the parameter's slot";
   }
   cl = copy_locals(b, def.variables, body, masked, retbuf_var(b, g));
-  lv = Leaves { masked: masked, views: cl.views, joins: cl.joins, arms: arms };
+  lv = Leaves { masked: masked, views: cl.views, joins: cl.joins, arms: arms, copied: copied };
   ok = true;
   rets: vector<ir::Node> = [];
   returns_in(body, rets);
@@ -2671,7 +2671,9 @@ struct Leaves {
   masked: vector<integer>,
   views: vector<integer>,
   joins: vector<integer>,
-  arms: boolean
+  arms: boolean,
+  // The functions that answer a copy made before their releases (`scope_answer_copies`).
+  copied: vector<integer>
 }
 
 // A leaf of a copy variant's exit the copy can answer
@@ -2701,7 +2703,7 @@ fn copy_leaf_answers(b: ir::Bundle, ops: own::Ops, g: integer, lv: Leaves, val: 
   }
   match u {
     NdCall { def_nr: c, args } => if !is_projection(b, c) && c >= 0 && c < len(b.data.definitions) && binds::loft_defined(b, c) {
-      return (c != g && !binds::may_return_a_borrow(b, ops, c)) || (whole && copies_call_leaf(b, g, c, args));
+      return (c != g && !binds::may_return_a_borrow(b, ops, c)) || (whole && copies_call_leaf(b, g, c, args, lv.copied));
     },
     // A call through a function value answers a store this body owns (S7's premise).
     NdCallRef { var: fv } => return value_call_answers_owned(tp(b.data.definitions[g]!.variables, fv)),
@@ -2732,12 +2734,16 @@ fn copy_leaf_answers(b: ir::Bundle, ops: own::Ops, g: integer, lv: Leaves, val: 
 // (`chain_targets`), which keeps a self call in tail position.  Only in a value body (a `__vb_…`
 // body or a lambda's own): a copy variant keeps its exits.  Not where the call is handed the
 // return buffer itself.  `LOFT_NO_CALL_LEAF_COPY=1` keeps such a body.
-fn copies_call_leaf(b: ir::Bundle, f: integer, c: integer, args: vector<ir::Node>) -> boolean {
+fn copies_call_leaf(b: ir::Bundle, f: integer, c: integer, args: vector<ir::Node>, copied: vector<integer>) -> boolean {
   w = retbuf_var(b, f);
   ret = b.data.definitions[f]!.returned[0] ?? ir::TyVoid;
   nm = def_name(b, f);
-  if !(nm.starts_with(VALUE_BODY_PREFIX) || nm.starts_with("n___lambda")) || per_file::is_copied_body(b.data.definitions[f]!) || copied_record(ret) < 0 || ((ret is TyOptional) && !chainable(b, c)) || env_variable("LOFT_NO_CALL_LEAF_COPY") != null {
+  if !(nm.starts_with(VALUE_BODY_PREFIX) || nm.starts_with("n___lambda") || (contains(copied, f) && contains(copied, c))) || per_file::is_copied_body(b.data.definitions[f]!) || copied_record(ret) < 0 || ((ret is TyOptional) && !chainable(b, c)) || env_variable("LOFT_NO_CALL_LEAF_COPY") != null {
     return false;
+  }
+  // (A callee that answers in the buffer it is handed reads nothing the copy writes.)
+  if contains(copied, c) {
+    return true;
   }
   for a in args {
     match scope_fn::unspan(a) {
@@ -2767,23 +2773,24 @@ fn chainable(b: ir::Bundle, c: integer) -> boolean {
 }
 
 // `borrowing_calls`: the functions `f`'s body calls that may answer a borrow — itself, or a
-// callee answering an argument.
-fn borrowing_calls(b: ir::Bundle, ops: own::Ops, f: integer) -> vector<integer> {
+// callee answering an argument, one that answers a copy of it in its buffer (`copied`) included,
+// since that buffer has to be `f`'s own.
+fn borrowing_calls(b: ir::Bundle, ops: own::Ops, f: integer, copied: vector<integer>) -> vector<integer> {
   out: vector<integer> = [];
-  collect_borrowing_calls(b, ops, f, body_of(b, f), out);
+  collect_borrowing_calls(b, ops, f, body_of(b, f), copied, out);
   out
 }
 
-fn collect_borrowing_calls(b: ir::Bundle, ops: own::Ops, f: integer, n: ir::Node, out: &vector<integer>) {
+fn collect_borrowing_calls(b: ir::Bundle, ops: own::Ops, f: integer, n: ir::Node, copied: vector<integer>, out: &vector<integer>) {
   match n {
     NdCall { def_nr: c } => if !contains(out, c) && !is_projection(b, c) && c >= 0 && c < len(b.data.definitions)
-      && binds::loft_defined(b, c) && (c == f || binds::may_return_a_borrow(b, ops, c)) {
+      && binds::loft_defined(b, c) && (c == f || binds::may_return_a_borrow(b, ops, c) || (contains(copied, f) && contains(copied, c))) {
       out += [c];
     },
     _ => {}
   }
   for x in scope_fn::children(n) {
-    collect_borrowing_calls(b, ops, f, x, out);
+    collect_borrowing_calls(b, ops, f, x, copied, out);
   }
 }
 
@@ -2792,7 +2799,7 @@ fn collect_borrowing_calls(b: ir::Bundle, ops: own::Ops, f: integer, n: ir::Node
 // optional answer), `__vb_<callee>` for the others, made and filled here when no value of the
 // callee asked for one (a cycle stops at the name, already made).  A callee `chainable` refuses
 // is left out.
-fn chain_targets(b: ir::Bundle, ops: own::Ops, v: integer, of: integer, calls: vector<integer>, every: boolean) -> vector<Chain> {
+fn chain_targets(b: ir::Bundle, ops: own::Ops, v: integer, of: integer, calls: vector<integer>, every: boolean, copied: vector<integer>) -> vector<Chain> {
   out: vector<Chain> = [];
   for c in calls {
     at = ir_vr_shape::hidden_return_buffer_attr(b.data.definitions[c]!);
@@ -2802,6 +2809,8 @@ fn chain_targets(b: ir::Bundle, ops: own::Ops, v: integer, of: integer, calls: v
     target = -1;
     if c == of {
       target = v;
+    } else if contains(copied, c) {
+      target = c;
     } else if every && chainable(b, c) {
       // The parser files a value body under the source that made the value, so the name is
       // looked up over every definition.
@@ -2827,7 +2836,7 @@ fn join_arms(b: ir::Bundle, ops: own::Ops, g: integer, lv: Leaves, val: ir::Node
   l = last_value(val);
   match l {
     NdIf { t, f: e } => join_arms(b, ops, g, lv, t) && join_arms(b, ops, g, lv, e),
-    _ => copy_leaf_answers(b, ops, g, Leaves { masked: lv.masked, views: lv.views, joins: [], arms: false }, l, true)
+    _ => copy_leaf_answers(b, ops, g, Leaves { masked: lv.masked, views: lv.views, joins: [], arms: false, copied: lv.copied }, l, true)
   }
 }
 
@@ -3113,7 +3122,7 @@ fn copy_variant(b: ir::Bundle, ops: own::Ops, g: integer, mask: integer) -> inte
 
 // `v`'s body rewritten so each exit answering a parameter in `mask` as itself answers a copy of
 // it in the return buffer, and its return names those parameters no more.
-fn copy_body(b: ir::Bundle, ops: own::Ops, v: integer, mask: integer, of: integer) {
+fn copy_body(b: ir::Bundle, ops: own::Ops, v: integer, mask: integer, of: integer, copied: vector<integer> = []) {
   w = retbuf_var(b, v);
   masked = masked_params(b, v, mask);
   vars = b.data.definitions[v]!.variables;
@@ -3133,7 +3142,7 @@ fn copy_body(b: ir::Bundle, ops: own::Ops, v: integer, mask: integer, of: intege
     ret_td: rtd,
     ret_kt: if rtd >= 0 { b.data.definitions[rtd]!.known_type } else { -1 },
     buffer: w,
-    calls: borrowing_calls(b, ops, v),
+    calls: borrowing_calls(b, ops, v, copied),
     chain: []
   };
   joins: vector<integer> = [];
@@ -3144,7 +3153,7 @@ fn copy_body(b: ir::Bundle, ops: own::Ops, v: integer, mask: integer, of: intege
     joins = cl.joins;
   }
   if len(co.masked) > 0 {
-    co.chain = chain_targets(b, ops, v, of, co.calls, !co.dense);
+    co.chain = chain_targets(b, ops, v, of, co.calls, !co.dense, copied);
   }
   params: vector<Param> = [];
   for a in b.data.definitions[v]!.attributes {
@@ -3276,6 +3285,48 @@ fn fill_record_value_body(b: ir::Bundle, ops: own::Ops, t: integer, of: integer)
   }
 }
 
+// Does `d` answer a part of a parameter, by a view every exit of its body could copy instead?
+pub fn answers_a_part(b: ir::Bundle, d: integer) -> boolean {
+  def = b.data.definitions[d]!;
+  !def.returned_ref && len(def.type_params) == 0 && len(def.code) > 0 && !(def.code[0]! is ir::NdNull)
+    && copied_record(def.returned[0] ?? ir::TyVoid) >= 0 && returns_a_parameter(b, d) && retbuf_var(b, d) >= 0
+}
+
+// Let each of `functions` answer a copy in its return buffer, in its own body
+// (`scope_answer_copies`).  One whose exits cannot all be copied keeps its body, and so does one
+// that hands on what such a one answers: each counts on the others.
+pub fn copy_in_place(b: ir::Bundle, functions: vector<integer>) {
+  ops = own::ops_of(b);
+  rep = (env_variable("LOFT_VALUE_BODY") ?? "") == "report";
+  copied: vector<integer> = [for d in functions { d }];
+  settled = false;
+  #ends "each round that goes on takes a function out, and none comes back"
+  while !settled {
+    left: vector<integer> = [];
+    for d in functions {
+      if !contains(copied, d) {
+        continue;
+      }
+      why = value_mask_why(b, ops, d, copied: copied);
+      if why == "" {
+        left += [d];
+      } else if rep {
+        eprintln("answer before a release {def_name(b, d)}: kept, {why}");
+      }
+    }
+    settled = len(left) == len(copied);
+    copied = left;
+  }
+  masks: vector<integer> = [for d in copied { value_mask(b, d) }];
+  for d in copied {
+    mask = masks[d#index]!;
+    if rep {
+      eprintln("answer copied before a release {def_name(b, d)}: @cp{mask}");
+    }
+    copy_body(b, ops, d, mask, d, copied: copied);
+  }
+}
+
 // Does `f` answer a vector in a return buffer of its own?
 fn answers_a_vector(b: ir::Bundle, f: integer) -> boolean {
   scope_fn::base(b.data.definitions[f]!.returned[0] ?? ir::TyVoid) is TyVector && retbuf_var(b, f) >= 0
@@ -3362,7 +3413,7 @@ fn value_mask(b: ir::Bundle, g: integer) -> integer {
 }
 
 // Why `g` cannot be given a copy body over the parameters its return names; "" when it can.
-fn value_mask_why(b: ir::Bundle, ops: own::Ops, g: integer) -> text {
+fn value_mask_why(b: ir::Bundle, ops: own::Ops, g: integer, copied: vector<integer> = []) -> text {
   if copy_variant_off() {
     return "LOFT_NO_COPY_VARIANT";
   }
@@ -3387,7 +3438,7 @@ fn value_mask_why(b: ir::Bundle, ops: own::Ops, g: integer) -> text {
   }
   for a in attrs {
     if has_bit(mask, a#index) {
-      why = answers_params_whole(b, ops, g, a#index, mask, true);
+      why = answers_params_whole(b, ops, g, a#index, mask, true, copied: copied);
       if why != "" {
         return why;
       }

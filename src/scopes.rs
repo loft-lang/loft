@@ -1005,6 +1005,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // and the variants are checked with the rest.
     crate::timeout::checkpoint_phase("scopes/pre-passes/variants");
     crate::variants::fill_value_bodies(data);
+    // `@FR-F-Ret` — an answer a drop hook of the same function may write is copied before it runs.
+    crate::answer_copies::copy_before_releases(data, &fresh);
     fresh.extend(crate::variants::rewrite_program(data, database, &fresh));
     // `@FR-H-Spent` — the reads of a moved name, found while every body is still the parser's:
     // the passes below bind the author's names apart, and add reads of their own (releases,

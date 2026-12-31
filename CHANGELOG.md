@@ -1356,6 +1356,19 @@ handed to a function that copies it was released twice in the same way (loft#362
 same walk as a `for` statement was right.  Now both end the rows once the walk is done, also in an arm of an `if` and
 over a part of an answer, `made().rows[0..2]` (loft#3301).
 
+**A function answers the value it had before its `operator drop` hooks run.**  With `operator drop(self: Mark) {
+self.s.one.n = 77; }`, this program printed `77 77` and prints `1 77` now:
+
+```loft
+fn first(s: Shelf) -> Item { m = Mark { s: s }; assert(m.s.one.n == 1, ""); s.one }
+fn main() { s = Shelf { one: Item { n: 1 } }; x = first(s); println("{x.n} {s.one.n}"); }
+```
+
+The caller read what the hook had written after the answer was given; `x = s.one; x` at the end of `first` always gave
+`1`.  It holds for a record, an enum value and a `T?`, also from an early `return` and through a function that hands the
+answer on.  A `text` answered straight from a field still shows the hook's write: name it first, `t = s.name; t`
+(loft#3632).
+
 **A function may name a record with an `operator drop` and a closure in a field before it answers it.**  In
 `fn make() -> Guard { s = Shelf { … }; gd = Guard { g: fn() { … s.n … }, … }; gd }` the function released `s` although the
 closure took it along, and the caller released it again.  It showed only for some numbers of locals in the function
