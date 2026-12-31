@@ -5,8 +5,12 @@
 
     scripts/ship_compare.py --loft target/release/loft [--tools DIR] [--out DIR] [--base TABLE.tsv]
     scripts/ship_compare.py --list             the programs (`selfhost/compare/ship-programs.tsv`)
-    scripts/ship_compare.py --build TOOL --tools DIR     build one tool into DIR/TOOL
-    scripts/ship_compare.py --key TOOL                   what names that build: the digest of its inputs
+    scripts/ship_compare.py --build TOOL [--way files] --tools DIR     build one tool into DIR/<way>/TOOL
+    scripts/ship_compare.py --key TOOL [--way files]     what names that build: the digest of its inputs
+
+Each tool is built in two ways, both at `-O3`.  `files`: a C unit for each source file, compiled
+apart, which fits a small machine.  `whole`: `--ship`, the program as one unit.  Rust is one column
+and each way has its own.
 
 The bar: loft in loft, optimised, does not have to be quicker than the Rust loft, and it must not
 be a lot slower.  The other checks run tools compiled file by file at a light level; their times
@@ -16,10 +20,11 @@ Each program goes through the Rust loft as one process, and through `lil_elab`, 
 `lil_vm` (or `cgen`, for the C).  They run one at a time.  Rust's front end is one step, so the
 ratio is of the whole chain; the steps of loft in loft stand apart beside it.
 
-Without `--tools` each tool is built here with `--ship`, or taken from the cache.  `--tools DIR`
-takes what `--build` left there: `DIR/<tool>/<tool>`, whose function names `perf` can read, and
-`about.json` with its commit, the digest of its inputs and what the build cost.  A tool that is not there could not be built: the programs that
-need it are told as not compared, with the reason `--build` kept, and the others are compared.
+Without `--tools` each tool is built here, or taken from the cache.  `--tools DIR` takes what
+`--build` left there and compares the ways it finds: `DIR/<way>/<tool>/<tool>`, whose function
+names `perf` can read, and beside it `about.json` with its commit, the digest of its inputs and
+what the build cost.  A tool that is not there could not be built: the programs that need it are
+told as not compared, with the reason `--build` kept, and the others are compared.
 
 The first column that counts is instructions, in 10^9: they are the same in every run.  Where the
 machine does not count them, as most of GitHub's do not, a dash stands there and the ratio is of the
@@ -57,7 +62,8 @@ PROGRAMS = os.path.join(ROOT, "selfhost", "compare", "ship-programs.tsv")
 LAST = {"run": "lil_vm", "tests": "lil_vm", "c": "cgen"}
 # The stages every program passes, and what ends each kind of work.
 TOOLS = tuple(dict.fromkeys([*scratch.STAGES, *LAST.values()]))
-COLS = ["work", "program", "step", "instructions", "cpu_ms", "peak_kib"]
+COLS = ["work", "program", "way", "step", "instructions", "cpu_ms", "peak_kib"]
+WAYS = {"files": "file by file", "whole": "whole (`--ship`)"}
 # The libraries a test of `selfhost/tests` is compiled with (`run_selfhost_tests.py`).
 SELFHOST_LIBS = ["selfhost/src", "selfhost/crt/src",
                  *(f"lib/{n}/src" for n in ("loft_syntax", "loft_ir", "loft_opt", "loft_bgen", "loft_vm", "loft_cgen", "process", "loft_testkit"))]
@@ -177,8 +183,9 @@ def said(text):
     return re.sub(r"\s+", " ", (told or lines or ["no message"])[-1])[:160]
 
 
-def compare(work, prog, tools, missing, std, env, timeout, runs, warm):
-    """The rows of one program and what is wrong with it: `None`, or a line."""
+def compare(work, prog, tools, missing, std, env, timeout, runs, warm, way, want=None):
+    """The rows of one program with the tools of one `way`, what is wrong with it (`None`, or a
+    line) and what the Rust loft answered, which a second way is handed as `want`."""
     lacks = [t for t in (*scratch.STAGES[:2], LAST[work]) if t in missing]
     rows, wrong, chain_out = [], None, None
     with tempfile.TemporaryDirectory(prefix="ship-") as t:
@@ -189,31 +196,32 @@ def compare(work, prog, tools, missing, std, env, timeout, runs, warm):
 
         def one(step, cmd, e):
             got = measured(cmd, e, cwd, timeout, runs, warm and step in ("rust", LAST[work]))
-            rows.append(dict(zip(COLS, (work, prog, step, got[1] or "", got[2], got[3]))))
+            rows.append(dict(zip(COLS, (work, prog, "rust" if step == "rust" else way, step, got[1] or "", got[2], got[3]))))
             return got
-        code, *_, out, err = one("rust", rust, env)
-        if code is None:
-            return rows, f"the Rust loft was ended after {timeout} s"
-        want = answer(work, code, out)
-        if work == "c" and code != 0:
-            return rows, f"the Rust loft writes no C: {said(err)}"
+        if want is None:
+            code, *_, out, err = one("rust", rust, env)
+            if code is None:
+                return rows, f"the Rust loft was ended after {timeout} s", None
+            if work == "c" and code != 0:
+                return rows, f"the Rust loft writes no C: {said(err)}", None
+            want = answer(work, code, out)
         if lacks:
-            return rows, None
+            return rows, None, want
         for step, cmd in chain:
             code, *_, chain_out, err = one(step, cmd, loft_env)
             last = step == LAST[work]
             if code is None:
-                return rows, f"{step} was ended after {timeout} s"
+                return rows, f"{step} was ended after {timeout} s", want
             if code < 0 or (code != 0 and (not last or work == "c")):
-                return rows, f"{step} " + (f"ended on signal {-code}" if code < 0 else f"failed: {said(err)}")
+                return rows, f"{step} " + (f"ended on signal {-code}" if code < 0 else f"failed: {said(err)}"), want
         if work != "c" and answer(work, code, chain_out) != want:
             wrong = ": ".join(filter(None, ("another answer than the Rust loft", first_error(chain_out, err))))
-    return rows, wrong
+    return rows, wrong, want
 
 
-def cost(rows, step_filter):
-    """The instructions, the processor ms and the peak of the rows `step_filter` keeps."""
-    kept = [r for r in rows if step_filter(r["step"])]
+def cost(rows, way):
+    """The instructions, the processor ms and the peak of the rows of one `way`."""
+    kept = [r for r in rows if r["way"] == way]
     if not kept:
         return None
     count = sum(int(r["instructions"]) for r in kept) if all(r["instructions"] for r in kept) else None
@@ -228,43 +236,64 @@ def ratio(a, b):
     return a[k] / b[k] if b[k] else None
 
 
+def of(table, key):
+    return [r for r in table if (r["work"], r["program"]) == key]
+
+
+def ended(rows, wrong, key, way):
+    """How the program `key` went `way`: `None` where its cost says something, or the word for the table."""
+    steps = {r["step"] for r in of(rows, key) if r["way"] == way}
+    if not steps:
+        return "not compared"
+    if LAST[key[0]] not in steps:
+        return "not finished"
+    return "another answer" if (*key, way) in wrong else None
+
+
+def compared(rows, wrong, ways):
+    """What the table is worth, in one line, and whether a row of it compares nothing: a report
+    without a single ratio is as green as a full one, so it says so where one looks first."""
+    keys = {(r["work"], r["program"]) for r in rows}
+    full = {w: sum(ended(rows, wrong, k, w) is None for k in keys) for w in ways}
+    short = not keys or any(n < len(keys) for n in full.values())
+    return ("**Programs compared: " + ", ".join(f"{n} of {len(keys)} {WAYS[w]}" for w, n in full.items()) + ".**"
+            + ("  The others say nothing about the ratio; the reason is under the tables." if short else "")), short
+
+
 def report(rows, wrong, missing, builds, base):
-    """The table, as a run's page shows it."""
+    """The table, as a run's page shows it.  `missing` and `builds` have a row for each way."""
+    ways = list(missing)
     keys = list(dict.fromkeys((r["work"], r["program"]) for r in rows))
-    by = lambda table, key: [r for r in table if (r["work"], r["program"]) == key]
     giga = lambda c: f"{c / 1e9:.1f}" if c else "–"
     times = lambda x: f"{x:.2f}" if x else "–"
     counted = any(r["instructions"] for r in rows)
-    out = ["## Loft in loft with `--ship`, beside the Rust loft", "",
-           "Both are optimised in full.  `ratio` is loft in loft over Rust, of the "
+    was = lambda way: any(r["way"] == way for r in base)
+    head = ["work", "program", "Rust: 10^9 instr.", "CPU s", "peak MB"]
+    for w in ways:
+        head += [f"{WAYS[w]}: 10^9 instr.", "CPU s", "peak MB", "ratio", *(["was"] if was(w) else [])]
+    out = [compared(rows, wrong, ways)[0], "", "## Loft in loft, optimised, beside the Rust loft", "",
+           "All are at the highest level of the C compiler and of Rust's.  `ratio` is loft in loft over Rust, of the "
            + ("instructions" if counted else "processor time: this machine does not count instructions, and each figure is the lowest of its runs") + ".",
-           "", "| work | program | Rust: 10^9 instr. | CPU s | peak MB | loft in loft: 10^9 instr. | CPU s | peak MB | ratio |"
-           + (" was |" if base else ""), "|---|---|---|---|---|---|---|---|---|" + ("---|" if base else "")]
+           "", "| " + " | ".join(head) + " |", "|" + "---|" * len(head)]
     for key in keys:
-        mine, before = by(rows, key), by(base, key)
-        rust, loft = cost(mine, lambda s: s == "rust"), cost(mine, lambda s: s != "rust")
-        cells = []
-        for c in (rust, loft):
+        mine, before = of(rows, key), of(base, key)
+        rust, cells = cost(mine, "rust"), []
+        for w in ("rust", *ways):
+            c = cost(mine, w)
             cells += [giga(c[0]), f"{c[1] / 1000:.1f}", f"{c[2] / 1024:.0f}"] if c else ["–"] * 3
-        line = f"| {key[0]} | `{key[1]}` | " + " | ".join(cells) + " | "
-        if loft is None:
-            line += "not compared |"
-        elif LAST[key[0]] not in {r["step"] for r in mine}:
-            line += "not finished |"
-        else:
-            line += "another answer |" if key in wrong else f"{times(ratio(loft, rust))} |"
-        if base:
-            line += f" {times(ratio(cost(before, lambda s: s != 'rust'), cost(before, lambda s: s == 'rust')))} |"
-        out.append(line)
-    out += ["", "| work | program | step | 10^9 instr. | CPU s | peak MB |", "|---|---|---|---|---|---|"]
-    out += [f"| {r['work']} | `{r['program']}` | {r['step']} | {giga(int(r['instructions'] or 0))} | {int(r['cpu_ms']) / 1000:.1f} | {int(r['peak_kib']) / 1024:.0f} |"
-            for r in rows if r["step"] != "rust"]
-    if builds:
-        out += ["", "| build | |", "|---|---|", *(f"| `{t}` | {b} |" for t, b in builds.items())]
-    if missing:
-        out += ["", "Not built, so not compared: " + "; ".join(f"`{t}`, {w}" for t, w in missing.items()) + "."]
+            if w != "rust":
+                cells.append(ended(rows, wrong, key, w) or times(ratio(c, rust)))
+                cells += [times(ratio(cost(before, w), cost(before, "rust")))] if was(w) else []
+        out.append(f"| {key[0]} | `{key[1]}` | " + " | ".join(cells) + " |")
+    out += ["", "| work | program | built | step | 10^9 instr. | CPU s | peak MB |", "|---|---|---|---|---|---|---|"]
+    out += [f"| {r['work']} | `{r['program']}` | {WAYS[r['way']]} | {r['step']} | {giga(int(r['instructions'] or 0))} | {int(r['cpu_ms']) / 1000:.1f} | {int(r['peak_kib']) / 1024:.0f} |"
+            for r in rows if r["way"] != "rust"]
+    if any(builds.values()) or any(missing.values()):
+        out += ["", "| build | | |", "|---|---|---|"]
+        out += [f"| `{t}` | {WAYS[w]} | {b} |" for w in ways for t, b in builds[w].items()]
+        out += [f"| `{t}` | {WAYS[w]} | **not built**, so not compared: {b} |" for w in ways for t, b in missing[w].items()]
     if wrong:
-        out += ["", "**Wrong:**", "", *(f"- `{p}` ({w}): {x}" for (w, p), x in wrong.items())]
+        out += ["", "**Wrong:**", "", *(f"- `{p}` ({w}, {WAYS[way]}): {x}" for (w, p, way), x in wrong.items())]
     return "\n".join(out) + "\n"
 
 
@@ -277,14 +306,17 @@ def programs():
 def read_table(path):
     with open(path, encoding="utf-8") as f:
         head, *lines = f.read().splitlines()
-    return [dict(zip(head.split("\t"), x.split("\t"))) for x in lines]
+    # A table without the column `way` is of whole builds.
+    rows = [dict(zip(head.split("\t"), x.split("\t"))) for x in lines]
+    return [{"way": "rust" if r["step"] == "rust" else "whole", **r} for r in rows]
 
 
-def tool_env(loft):
-    """The environment of a build and of a run.  The tier is set for this process, where `scratch`
-    reads it: it then builds, and finds, the shipped tools."""
-    os.environ["LOFT_LIL_STAGE_TOOL_BUILD"] = os.environ["LOFT_CGEN_TOOL_BUILD"] = "ship"
-    return {**scratch.shared_native_env(ROOT, loft, dict(os.environ)), "LOFT_NO_WARNINGS": "1", "LOFT_NO_CACHE": "1"}
+def tool_env(loft, way=None):
+    """The environment of a run, and of a build in one `way`.  The tier is set for this process,
+    where `scratch` reads it: it then builds, and finds, the tools of that way."""
+    if way:
+        os.environ["LOFT_LIL_STAGE_TOOL_BUILD"] = os.environ["LOFT_CGEN_TOOL_BUILD"] = "ship" if way == "whole" else "semantics"
+    return {**({"LOFT_PRODUCTION": "1", "LOFT_C_UNITS": "1"} if way == "files" else {}), **scratch.shared_native_env(ROOT, loft, dict(os.environ)), "LOFT_NO_WARNINGS": "1", "LOFT_NO_CACHE": "1"}
 
 
 def digest(tool, loft, env):
@@ -293,14 +325,14 @@ def digest(tool, loft, env):
     return scratch.tool_digest(ROOT, loft, src, tenv, **opts)
 
 
-def build(tool, loft, top):
-    """Build `tool` into `top/<tool>`, with an `about.json` beside it: its commit, the digest of
+def build(tool, loft, top, way):
+    """Build `tool` into `top/<way>/<tool>`, with an `about.json` beside it: its commit, the digest of
     its inputs, what the build cost and, when there is no tool, why.  `SHIP_COMMIT` names the commit
     where the checkout is a merge GitHub made for the run, which no branch holds."""
-    there = os.path.join(top, tool)
+    there = os.path.join(top, way, tool)
     os.makedirs(there, exist_ok=True)
-    env, began = tool_env(loft), time.monotonic()
-    about = {"tool": tool, "commit": (os.environ.get("SHIP_COMMIT") or scratch._git_commit(ROOT))[:10], "digest": digest(tool, loft, env)}
+    env, began = tool_env(loft, way), time.monotonic()
+    about = {"tool": tool, "way": way, "commit": (os.environ.get("SHIP_COMMIT") or scratch._git_commit(ROOT))[:10], "digest": digest(tool, loft, env)}
     try:
         shutil.copy2(scratch.build_tool(ROOT, loft, tool, env), os.path.join(there, tool))
     except (SystemExit, subprocess.SubprocessError) as e:
@@ -333,8 +365,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--loft", default=os.path.join(ROOT, "target", "release", "loft"))
     ap.add_argument("--tools", metavar="DIR", help="the shipped tools `--build` left, a directory each")
-    ap.add_argument("--tool-list", action="store_true", help="print the tools that are compared, as JSON")
+    ap.add_argument("--tool-list", action="store_true", help="print the builds that are compared, `<way>/<tool>`, as JSON; with --only those that hold its text")
     ap.add_argument("--build", choices=TOOLS, help="build this tool into --tools, and compare nothing")
+    ap.add_argument("--way", choices=WAYS, default="whole", help="how --build and --key build it")
     ap.add_argument("--key", choices=TOOLS, help="print the digest of this tool's inputs")
     ap.add_argument("--base", metavar="TABLE", help="the table of an earlier run, to tell the change")
     ap.add_argument("--runs", type=int, default=3, help="runs of a step where instructions are not counted")
@@ -344,7 +377,7 @@ def main():
     ap.add_argument("--list", action="store_true")
     o = ap.parse_args()
     if o.tool_list:
-        print(json.dumps(TOOLS))
+        print(json.dumps([b for b in (f"{w}/{t}" for w in WAYS for t in TOOLS) if (o.only or "") in b]))
         return 0
     asked = [p for p in programs() if not o.only or o.only in p[1]]
     if o.list:
@@ -353,39 +386,57 @@ def main():
     loft = os.path.abspath(o.loft)
     env = tool_env(loft)
     if o.key:
-        print(digest(o.key, loft, env))
+        print(digest(o.key, loft, tool_env(loft, o.way)))
         return 0
     if o.build:
         if not o.tools:
             ap.error("--build needs --tools DIR")
-        build(o.build, loft, o.tools)
+        build(o.build, loft, o.tools, o.way)
         return 0
-    if o.tools:
-        tools, missing, builds = handed(o.tools)
-    else:
-        tools, missing, builds = {t: scratch.build_tool(ROOT, loft, t, env) for t in TOOLS}, {}, {}
-    tools["loft"] = loft
+    tools, missing, builds = {}, {}, {}
+    # A directory with the tools themselves holds whole builds: `lil_tools_fetch.py --ship` leaves one.
+    there = {w: os.path.join(o.tools, w) for w in WAYS if os.path.isdir(os.path.join(o.tools, w))} if o.tools else {}
+    if o.tools and not there:
+        there = {"whole": o.tools}
+    ways = list(there or WAYS)
+    for way in ways:
+        if o.tools:
+            tools[way], missing[way], builds[way] = handed(there[way])
+        else:
+            tools[way] = {t: scratch.build_tool(ROOT, loft, t, tool_env(loft, way)) for t in TOOLS}
+            missing[way], builds[way] = {}, {}
+        tools[way]["loft"] = loft
     import verdict_cache
     std = os.path.join(ROOT, "target", "selfhost-tools", "std.store")
     if not os.path.isfile(std):
         verdict_cache.ensure_std_store(ROOT, loft, {**env, "LOFT_NO_TEXT_BORROW": "1"}, std)
     rows, wrong, warm = [], {}, True
     for work, prog in asked:
-        # The first test run compiles the C library they all use, before what is measured.
-        got, bad = compare(work, prog, tools, missing, std, env, o.timeout, o.runs, warm and work == "tests")
+        want = None
+        for way in ways:
+            # The first test run compiles the C library they all use, before what is measured.
+            got, bad, want = compare(work, prog, tools[way], missing[way], std, env, o.timeout, o.runs,
+                                     warm and work == "tests", way, want)
+            rows += got
+            if bad:
+                wrong[work, prog, way] = bad
+            print(f"{work}\t{prog}\t{way}\t{bad or ended(rows, wrong, (work, prog), way) or 'compared'}", file=sys.stderr, flush=True)
+            if want is None:
+                break
         warm = warm and work != "tests"
-        rows += got
-        if bad:
-            wrong[work, prog] = bad
-        print(f"{work}\t{prog}\t{bad or 'compared'}", file=sys.stderr, flush=True)
     text = report(rows, wrong, missing, builds, read_table(o.base) if o.base else [])
     if o.out:
         os.makedirs(o.out, exist_ok=True)
         with open(os.path.join(o.out, "ship.tsv"), "w", encoding="utf-8") as f:
-            f.write("\n".join(["\t".join(COLS)] + ["\t".join(str(r[c]) for c in COLS) for r in rows if (r["work"], r["program"]) not in wrong]) + "\n")
+            f.write("\n".join(["\t".join(COLS)] + ["\t".join(str(r[c]) for c in COLS) for r in rows
+                                                     if (r["work"], r["program"], r["way"]) not in wrong]) + "\n")
         with open(os.path.join(o.out, "report.md"), "w", encoding="utf-8") as f:
             f.write(text)
     print(text)
+    line, short = compared(rows, wrong, ways)
+    if short and os.environ.get("GITHUB_ACTIONS"):
+        why = "; ".join(f"{t} {WAYS[way]}: {w}" for way in ways for t, w in missing[way].items())
+        print(f"::warning title=NOT COMPARED::{line.replace('*', '')}" + (f"  Not built: {why}" if why else ""))
     return 1 if wrong or not rows else 0
 
 

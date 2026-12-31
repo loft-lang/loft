@@ -103,6 +103,7 @@ impl Parser {
     /// naming the cure; the arm is still parsed so the block reads on.
     pub(crate) fn parse_store_else(&mut self, n: &mut Value, advice_from: usize) {
         let at = *self.lexer.pos();
+        let ahead = std::mem::take(&mut self.steps_before);
         self.lexer.token("else");
         let mut arm = Value::Null;
         // The arm is a branch that may not run, bracketed like an `if` with no `else`: a
@@ -115,6 +116,8 @@ impl Parser {
         // once-evaluated `__place` binding in front of an append's own steps, loft#2571) is
         // the same statement: its steps are read at this level.
         let mut steps = Vec::new();
+        // The steps that make the value first (`Parser::value_before_place`) are no store.
+        let before = ahead.map_or_else(Vec::new, |(count, name)| steps_ahead(n, count, name));
         flatten_inserts(std::mem::replace(n, Value::Null), &mut steps);
         let Some(shape) = self
             .local_list_shape(&mut steps)
@@ -209,6 +212,7 @@ impl Parser {
                 steps.insert(at, v);
             }
         }
+        steps.splice(0..0, before);
         let misfit = match self.comprehension_misfits(&mut steps, advice_from) {
             Some(m) => Some(misfit.map_or(m.clone(), |o| v_if(o, Value::Boolean(true), m))),
             None => misfit,
@@ -490,6 +494,32 @@ impl Parser {
             _ => Type::Reference(u32::MAX, crate::data::Deps::default()),
         }
     }
+}
+
+/// Take the steps that make the value `name` first off the statement `n`: `count` steps in front of
+/// its store, with whatever a place evaluated once puts ahead of those.  None are taken where the
+/// statement is another one.
+fn steps_ahead(n: &mut Value, count: usize, name: u16) -> Vec<Value> {
+    let Value::Insert(all) = n else {
+        return Vec::new();
+    };
+    let Some(last) = all.len().checked_sub(1) else {
+        return Vec::new();
+    };
+    let mut binds = false;
+    if last == count {
+        all[count - 1].walk(&mut |v| binds |= matches!(v, Value::Set(x, _) if *x == name));
+    }
+    if binds {
+        return all.drain(..count).collect();
+    }
+    let inner = steps_ahead(&mut all[last], count, name);
+    if inner.is_empty() {
+        return inner;
+    }
+    let mut taken: Vec<Value> = all.drain(..last).collect();
+    taken.extend(inner);
+    taken
 }
 
 /// The steps of a statement, every nested `Insert` spliced in where it stands.

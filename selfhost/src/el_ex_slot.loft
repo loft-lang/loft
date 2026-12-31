@@ -106,11 +106,11 @@ fn nullable_slot_write_of(e: el::El, vars: el_vars::Vars, syn: integer, slot_ref
   el_ir::v_if(test, ir::NdInsert { items: present }, absent)
 }
 
-// Is `x` another slot of the tagged type `syn`, copied as it lies, tag and payload?  Not where it
-// reads the record `r` under construction: that record's own slot is cleared first (`@FR-E-Asgn`).
-pub fn copies_slot(e: el::El, x: Ex, syn: integer, r: ir::Node) -> boolean {
-  root = place_root(e, r);
-  is_nullable_wrapper(e, x.tp) && el_types::struct_enum_def(x.tp) == syn && (root < 0 || !el_ir::reads_var(x.code, root))
+// Is `x` another slot of the tagged type `syn`, copied as it lies, tag and payload?  A literal with such
+// a field that reads the record it replaces is built apart (`el_ex_place_type::variant_field_reads`,
+// `@FR-E-Asgn`), so the slot copied is never one the literal has cleared.
+pub fn copies_slot(e: el::El, x: Ex, syn: integer) -> boolean {
+  is_nullable_wrapper(e, x.tp) && el_types::struct_enum_def(x.tp) == syn
 }
 
 // `@FR-L-Null-Which` — does `val` hold `S?` as the slot `__nullable<S>` stores it, tag first?

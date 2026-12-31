@@ -1964,6 +1964,7 @@ impl Parser {
         reason = "parses the value and settles its type, copy and buffer in the order each needs the one before"
     )]
     pub(crate) fn parse_return(&mut self, val: &mut Value) {
+        self.value_left(None);
         // validate if there is a defined return value
         let mut v = Value::Null;
         let r_type = self.data.def(self.context).returned().clone();

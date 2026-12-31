@@ -2576,6 +2576,25 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
   }
   store_records_unbuilt::handed_no_buffer(r, d, args, s);
   store_records_unbuilt::buffer_refilled(r, d, args, val.pts, s);
+  // A callee that fills a buffer gives the store it answers new content, with a lease of its own: a
+  // hook run on the value it held before settles nothing now.  The buffer is a temporary, or a
+  // local of the program where the answer is bound to it (`a = take(2)`, `@FR-H-Spent`).
+  own_buffer = if d >= 0 && d < len(r.b.data.definitions) { binds::hidden_return_buffer_attr(r.b.data.definitions[d]!) ?? -1 } else { -1 };
+  for a in args {
+    match binds::unspan_node(a) {
+      NdVar { n: bv } => if bv >= 0 && bv < len(fvars) && (a#index == own_buffer || starts_with(fvars[bv]!.name, "__ref_")) {
+        for k in stores_of(state_pts(s, bv)) {
+          if pts_has(val.pts, pt_store(k)) {
+            s.dropped = iset_rem(s.dropped, k);
+            s.dropped_must = iset_rem(s.dropped_must, k);
+            s.dropped_unless = unless_without(s.dropped_unless, k);
+            s.lease_copied = lease_rem(s.lease_copied, k);
+          }
+        }
+      },
+      _ => {}
+    }
+  }
   held_by_answer(r, s, call_nid, d, val);
   call_write_backs(r, s, call_nid, d, args, arg_nids);
   StepOut { st: s, val: val }

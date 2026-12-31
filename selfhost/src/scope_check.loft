@@ -18,6 +18,7 @@ use scope_displaced_closure;
 use scope_pass_handover;
 use scope_returned_build;
 use scope_fn;
+use scope_copy_events;
 use ir_pass_tree;
 use scope_scan;
 use scope_scan_set;
@@ -207,6 +208,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   }
   ops.cw_done = scope_call_writes::memo_done(b);
   ops.cw_mask = scope_call_writes::memo_mask(b);
+  scope_copy_events::settle(b, ops.ev);
   vw = scope_view_walk::new_walker(b, ops.disturbed);
   ops.dmap = vw.dmap;
   ops.dstart = vw.dstart;

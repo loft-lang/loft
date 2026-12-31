@@ -295,6 +295,7 @@ pub fn declaration(e: el::El, vars: el_vars::Vars, special: boolean, name: text,
   if declared == null {
     return ex(ir::NdNull, ir::TyVoid);
   }
+  if declared! is TyReference { el_ex_literal::name_anonymous(e, rhs!, declared!); }
   // `@FR-B-Scope`, loft#1700: a DECLARED bind after the name's block ended starts a fresh binding.
   ended_split = false;
   if ended >= 0 && ended == v {

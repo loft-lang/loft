@@ -1,0 +1,56 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I60 @FR-F-Order @FR-O-Oracle — the call graph of a file built alone.  The body of a function of
+// another file is not here, only the list of what it calls; a circle of calls that passes through it
+// is a circle all the same, as in the build of the whole program (`src/parser/work_buffer.rs`,
+// `on_file_circles`).
+//
+// CHANNEL: the functions found on a circle, and the order the scope pass visits them in.
+// @ARGS: --lib selfhost/src --lib lib/loft_ir/src
+use call_groups;
+use front_bundle;
+use ir;
+use per_file;
+
+fn function(name: text, source: integer, calls: vector<integer>) -> ir::Definition {
+  body: vector<ir::Node> = [for c in calls { ir::NdCall { def_nr: c, args: [] } }];
+  ir::Definition { name: name, source: source, def_type: 1, code: if len(body) > 0 { [ir::NdInsert { items: body }] } else { [] } }
+}
+
+// 0 `here` calls 1 `there`, whose file is placed from its header; 2 `self_only` calls itself;
+// 3 `apart` calls `here`.
+fn program(there_calls: vector<integer>) -> ir::Bundle {
+  b = ir::empty_bundle();
+  b.data.definitions = [function("here", 1, [1]), function("there", 2, []), function("self_only", 1, [2]), function("apart", 1, [0])];
+  st = per_file::empty_placed_state();
+  per_file::set_callees_elsewhere(st, 1, there_calls);
+  front_bundle::built_apart(b, st);
+  b
+}
+
+fn on_circles(b: ir::Bundle) -> text { "{call_groups::on_file_circles(b)}" }
+
+fn test_a_circle_through_a_placed_function_is_found() {
+  got = on_circles(program([0]));
+  assert(got == "[true,true,false,false]", "through the header: {got}");
+}
+
+fn test_a_placed_function_that_does_not_call_back_is_on_none() {
+  got = on_circles(program([2]));
+  assert(got == "[false,false,false,false]", "no way back: {got}");
+}
+
+fn test_a_function_is_visited_after_what_a_placed_one_calls() {
+  order: vector<integer> = [];
+  for g in call_groups::callee_first_groups(program([2])) { order += g.members; }
+  assert("{order}" == "[2,1,0,3]", "callees first: {order}");
+}
+
+fn test_the_calls_keep_the_order_of_the_header() {
+  st = per_file::empty_placed_state();
+  per_file::set_callees_elsewhere(st, 7, [5, 3]);
+  per_file::set_callees_elsewhere(st, 2, [9, 1]);
+  got = "{[for c in per_file::packed_calls(st) { per_file::caller_of(c) * 10 + per_file::callee_of(c) }]}";
+  assert(got == "[29,21,75,73]", "callers in order, callees as listed: {got}");
+}

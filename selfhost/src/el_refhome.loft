@@ -3660,54 +3660,7 @@ fn resolve_nulls(b: ir::Bundle, w: RefWalk, code: ir::Node) {
   }
 }
 
-// The local a place or a record read is rooted at, or -1.
-fn root(e: el::El, n: ir::Node) -> integer {
-  cur = el_ir::unspan(n);
-  #ends "cur descends into its first argument each round; the IR is a finite tree and any other node returns"
-  while true {
-    match cur {
-      NdVar { n: v } => { return v; },
-      NdCall { def_nr, args } => {
-        nm = el::def(e, def_nr).name;
-        if len(args) == 0 || !(nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpGetRecord" || nm == "OpGetDbRef") {
-          return -1;
-        }
-        cur = el_ir::unspan(args[0]);
-      },
-      _ => { return -1; }
-    }
-  }
-  -1
-}
-
 pub fn check_later_fresh_binds(_e: el::El) {
-}
-
-// Is an element of local `v` stored as a reference anywhere in `n` (`OpSetDbRef(_, _,
-// OpVectorRef | OpGetVector | OpGetRecord(v, …))`, `referenced_vector_local`)?
-fn ref_source(e: el::El, n: ir::Node, v: integer) -> boolean {
-  match n {
-    NdCall { def_nr, args } => {
-      if el::def(e, def_nr).name == "OpSetDbRef" && len(args) == 3 {
-        match el_ir::unspan(args[2]!) {
-          NdCall { def_nr: gd, args: ga } => {
-            gn = el::def(e, gd).name;
-            if (gn == "OpVectorRef" || gn == "OpGetVector" || gn == "OpGetRecord") && len(ga) > 0 && el_ir::unspan(ga[0]!) == ir::NdVar { n: v } {
-              return true;
-            }
-          },
-          _ => {}
-        }
-      }
-    },
-    _ => {}
-  }
-  for c in el_ir::children(n) {
-    if ref_source(e, c, v) {
-      return true;
-    }
-  }
-  false
 }
 
 // The binds of local `v` to a literal's own store in `n` (`v = OpGetField(__vdb_N, 0, …)`).
