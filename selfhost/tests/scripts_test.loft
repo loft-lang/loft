@@ -9,6 +9,7 @@
 // Needs Python; the shell scripts end at their first line on Windows.
 use crt;
 use process;
+use said;
 use by_script::*;
 
 fn test_every_citation_names_a_rule_that_is_there() {
@@ -113,6 +114,14 @@ fn test_every_link_between_documents_resolves() {
 fn test_the_programs_reviewed_for_a_consumer_are_registered() {
   if crt::windows() { return; }
   holds("python3", "scripts/consumer_review.py", "--guard");
+}
+
+// The harness that makes programs up finds a leak and a second release with the cures off, and none with them on.
+fn test_the_made_up_programs_find_what_is_planted() {
+  if crt::windows() { return; }
+  harness = "doc/claude/plans/85-store-lifetime-retirement/fuzz/ownership_fuzz.py";
+  r = told("env", "LOFT={said::beside()}", "python3 {harness} --self-test");
+  assert(r.code == 0 && r.stdout.contains("SELF-TEST PASS"), "the harness ends with {r.code}:\n{r.stdout}{r.stderr}");
 }
 
 fn test_the_comparison_of_allocations_holds_its_verdicts() {

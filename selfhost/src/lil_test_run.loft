@@ -734,8 +734,9 @@ pub fn compile_bundle_with_placed(
           return null;
         }
         most = frame::most();
+        nats = native_table::of(b);
         for d in b.data.definitions {
-          if d#index >= upto && ir_pass_tree::has_body(d) && frame::needed(d.variables) > most {
+          if d#index >= upto && ir_pass_tree::has_body(d) && (frame::needed(d.variables) > most || bgen_image::holds_too_much(b, d#index, nats)) {
             frame_refused(e.diags, b, d#index);
             break;
           }

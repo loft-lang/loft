@@ -919,8 +919,11 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
       } else if !e.first_pass && (result is TyOptional) && el_convert::narrowing_store(el_types::base(t), el_types::base(result)) && !el_convert::value_fits(e, vars, l[-1] ?? ir::NdNull, el_types::base(result)) {
         prev_what0 = e.nstore_what;
         e.nstore_what = "the return value";
+        prev_from0 = e.nstore_at;
+        e.nstore_at = el_ex_null::value_start(e, stmts[-1] ?? n);
         cn = el_convert::convert_store(e, vars, l[-1] ?? ir::NdNull, t, result);
         e.nstore_what = prev_what0;
+        e.nstore_at = prev_from0;
         if cn != null {
           l = l[..-1] + [cn!];
           converted = true;
@@ -945,11 +948,14 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     } else {
       prev_what1 = e.nstore_what;
       e.nstore_what = "the return value";
+      prev_from1 = e.nstore_at;
+      e.nstore_at = el_ex_null::value_start(e, stmts[-1] ?? n);
       tc = el_convert::convert_store(e, vars, l[-1], t, result);
       e.nstore_what = prev_what1;
+      e.nstore_at = prev_from1;
       if tc == null {
         if !e.first_pass {
-          el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on {answer_of(e)}{el_convert::enum_number_cure(e, t, result)}{el_convert::present_list_cure(e, t, result)}");
+          misfit(e, stmts[-1] ?? n, "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on {answer_of(e)}{el_convert::enum_number_cure(e, t, result)}{el_convert::present_list_cure(e, t, result)}");
         }
         t = result;
       } else {
@@ -966,14 +972,14 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
   // `validate_convert` at a body's tail: a value no conversion brings to the declared result.
   if context == "return from block" && len(l) > 0 {
     // (A tuple is asked by `returned_tuple_misfit`, below.)
-    if !(el_types::base(t) is TyTuple && el_ex_tuple::tuple_hint_type(e, result) is TyTuple) && el_convert::refuse_apart(e, t, result, "return from block", el_ex_null::node_start(e, stmts[-1] ?? n)) {
+    if !(el_types::base(t) is TyTuple && el_ex_tuple::tuple_hint_type(e, result) is TyTuple) && misfits(e, t, result, stmts[-1] ?? n) {
       t = result;
     }
   }
   // `@FR-Op-EnumNum` (`validate_convert` at a body's tail): a plain enum is no integer — a
   // `Kind` tail of `-> integer` is refused with the cure, and the body typed as its result.
   if !e.first_pass && context == "return from block" && len(l) > 0 && !(t is TyOptional) && el_convert::plain_enum(el_types::base(t)) && el_types::base(result) is TyInteger {
-    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on {answer_of(e)}{el_convert::enum_number_cure(e, t, result)}{el_convert::present_list_cure(e, t, result)}");
+    misfit(e, stmts[-1] ?? n, "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on {answer_of(e)}{el_convert::enum_number_cure(e, t, result)}{el_convert::present_list_cure(e, t, result)}");
     t = result;
   }
   if context == "return from block" && len(l) > 0 && !keep_ref_ret && el_ex_tuple::returned_tuple_misfit(e, vars, t, result, context, stmts[-1] ?? n) {
@@ -983,19 +989,19 @@ fn block_body(e: el::El, vars: el_vars::Vars, n: integer, context: text, result:
     t = result;
   }
   if !e.first_pass && context == "return from block" && len(l) > 0 && el_types::base(t) is TyFunction && el_types::base(result) is TyFunction && !el_types::fn_stands_for(el_types::base(t), el_types::base(result)) {
-    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on {answer_of(e)}{el_convert::present_list_cure(e, t, result)}");
+    misfit(e, stmts[-1] ?? n, "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on {answer_of(e)}{el_convert::present_list_cure(e, t, result)}");
     t = result;
   }
   // `validate_convert` at a body's tail: a plain scalar or text its result does not take is
   // the program's error (a text tail of `-> integer`), reported at the value as Rust reports it.
   if !e.first_pass && context == "return from block" && len(l) > 0 && el_ex_call::plain_kind(el_types::base(t)) && el_ex_call::plain_kind(el_types::base(result)) && !(el_convert::plain_scalar(el_types::base(result)) && el_convert::plain_scalar(el_types::base(t))) && ((el_types::base(t) is TyText) != (el_types::base(result) is TyText)) && !el_convert::asks_flag(t, result) {
-    el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on {answer_of(e)}{el_convert::enum_number_cure(e, t, result)}{el_convert::present_list_cure(e, t, result)}");
+    misfit(e, stmts[-1] ?? n, "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on {answer_of(e)}{el_convert::enum_number_cure(e, t, result)}{el_convert::present_list_cure(e, t, result)}");
   }
   if !e.first_pass && context == "return from block" && (t is TyVoid) && !(result is TyVoid) && !(result is TyIterator) && !el_types::is_unknown(result) && !(len(l) > 0 && el_ir::is_null(l[-1]!)) {
     if result_not_null(e) {
       el::warn_past(e, "missing-return-path", el::after_node(e, n), "Not all code paths return a value — function '{el_dispatch::original_name(el::def(e, e.context).name)}' may return null");
     } else {
-      el::diag_error(e, el_ex_null::node_start(e, stmts[-1] ?? n), "expected {el_convert::source_type_name(e, result)}, got void on {answer_of(e)}");
+      misfit(e, stmts[-1] ?? n, "expected {el_convert::source_type_name(e, result)}, got void on {answer_of(e)}");
     }
   }
   // `@FR-N-Store` — the tail is a store into the return slot; a tail the scalar arm above did
@@ -1895,10 +1901,13 @@ fn refuse_taken_fn_name(e: el::El, vars: el_vars::Vars, target: integer, rhs: in
 pub fn assignment(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean, op: text, target: integer, rhs: integer?) -> Ex {
   outer_past = vars.past;
   vars.past = el::past_node(e, rhs ?? target);
+  outer_from = vars.from;
+  vars.from = if rhs == null { -1 } else { el_ex_null::value_start(e, rhs!) };
   el_ex_compound::open_assign(e, op, target, rhs);
   r = assignment_at(e, vars, at, fixed, op, target, rhs);
   el_ex_compound::close_assign(e, vars, op, rhs, r.code);
   vars.past = outer_past;
+  vars.from = outer_from;
   el_ex_bind::note_place_read(e, vars, op, target);
   el_ex_copy::note_temp_view(e, vars, r.code);
   r
@@ -4859,4 +4868,41 @@ fn promoted_buffer(e: el::El, vars: el_vars::Vars, v: integer) -> boolean {
   }
   a = el_ex_base::attr_nr(el::def(e, e.context), el_vars::name_of(vars, v));
   a >= 0 && el::def(e, e.context).attributes[a]!.hidden
+}
+
+// A value the block of the function at hand cannot answer with: told where the value starts; the default of a
+// parameter where its first word ends, and the one of a field at the word after it, as the reader of each stands.
+fn misfit(e: el::El, tail: integer, msg: text) {
+  at = el_ex_null::node_start(e, tail);
+  if answer_of(e) != "default value" {
+    el::diag_error(e, at, msg);
+  } else {
+    el::error_past(e, if fills_a_field(e) { el::past_node(e, tail) } else { at }, msg);
+  }
+}
+
+// `el_convert::refuse_apart` for the tail of the block at hand, a default's told as `misfit` tells it.
+fn misfits(e: el::El, t: ir::TypeT, result: ir::TypeT, tail: integer) -> boolean {
+  if answer_of(e) != "default value" {
+    return el_convert::refuse_apart(e, t, result, "return from block", el_ex_null::node_start(e, tail));
+  }
+  if e.first_pass || !el_convert::apart(e, t, result) {
+    return false;
+  }
+  misfit(e, tail, "expected {el_convert::source_type_name(e, result)}, got {el_convert::source_type_name(e, t)} on default value{el_convert::enum_number_cure(e, t, result)}{el_convert::present_list_cure(e, t, result)}");
+  true
+}
+
+// Is the default at hand the one of a field (`__dflt_<Struct>_<field>`), and not of a parameter?
+fn fills_a_field(e: el::El) -> boolean {
+  nm = ir::def_label(el::def(e, e.context));
+  made = nm[(nm.find("__dflt_") ?? return false) + 7..nm.size()];
+  for c in made {
+    if c == '_' {
+      own = el::def_nr(e, made[0..c#index]);
+      field = made[c#index + 1..made.size()];
+      if own >= 0 && any(el::def(e, own).attributes, |a| { a.name == field }) { return true; }
+    }
+  }
+  false
 }

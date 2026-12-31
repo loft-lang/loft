@@ -2187,6 +2187,30 @@ pub fn node_start(e: el::El, n: integer) -> integer {
   }
 }
 
+// The first token of the value `n` hands on: of an `if`, the first arm that ends in no plain literal, for that is
+// the one a report about the value is about.
+pub fn value_start(e: el::El, n: integer) -> integer {
+  found = arm_start(e, n);
+  if found > 0 { found } else { node_start(e, n) }
+}
+
+// The same, 0 where every arm ends in a literal.
+fn arm_start(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SStmt { e: x } => if x == null { 0 } else { arm_start(e, x!) },
+    SBlock { stmts } => if len(stmts) == 0 { 0 } else { arm_start(e, stmts[-1]!) },
+    SIf { then, other } => {
+      first = arm_start(e, then);
+      if first > 0 || other == null { first } else { arm_start(e, other!) }
+    },
+    SInt { at: _ } => 0,
+    SFloat { at: _ } => 0,
+    SBool { at: _ } => 0,
+    SText { at: _ } => 0,
+    _ => node_start(e, n)
+  }
+}
+
 // `Lexer::text_between`: the program's text from one token's start to another's, on one line,
 // trimmed; "a value" across lines.
 pub fn source_between(e: el::El, from: integer, to: integer) -> text {

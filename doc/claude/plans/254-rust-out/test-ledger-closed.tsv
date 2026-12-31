@@ -4708,3 +4708,44 @@ bind_census.rs	both_writers_name_one_store_effect_for_a_discharge_block	output: 
 bind_census.rs	the_census_check_fails_when_the_interpreter_joins_the_block_again	output: waits for row 45 of PORT_WORK (TRACE_BIND, TRACE_BIND_C, DISCHARGE_BLOCK_JOIN)
 bind_census.rs	promoted_return_buffer_choice_rebind_agrees_across_backends	output: waits for row 45 of PORT_WORK (TRACE_BIND, TRACE_BIND_C) for the census; the program itself is held by selfhost/tests/called_carried_test.loft (the case a_promoted_return_buffer_choice_rebound_agrees)
 profiling.rs	op_census_keys_each_op_to_its_line_of_main_and_counts_the_bytes_copied	closed: selfhost/tests/profile_test.loft::test_the_operators_that_ran, profile_inproc_test.loft::test_port_profiler_census_bytes_ngrams_and_net_in_process (the bytes) and selfhost/tests/called_carried_test.loft (the case the_census_of_operators_names_the_line_of_main)
+copy_lease.rs	an_elided_copy_skips_its_hook_and_its_drop_together	output: waits for row 45 of PORT_WORK (`LOFT_LINK_WIDEN`)
+debugger.rs	reverse_byte_bound_evicts_oldest_first_and_diffs_only_changed_blocks	closed: selfhost/tests/debug_reverse_test.loft::test_step_bound_and_byte_bound_evict_oldest_first_and_off_keeps_nothing and ::test_a_step_over_a_large_list_keeps_only_what_it_changed
+dev_soft_halt_surfaces_overflow.rs	an_undefended_overflow_is_surfaced_and_ends_the_run_nonzero	output: waits for row 57 of PORT_WORK
+double_move.rs	q1_tuple_literal_is_not_a_copy	output: waits for row 45 of PORT_WORK (`LOFT_NO_LEASE_REFUSE`)
+double_move.rs	z4_rebind_that_reads_the_source_reports_at_the_release	output: waits for row 45 of PORT_WORK (`LOFT_NO_LEASE_REFUSE`)
+exit_codes.rs	p171_native_copy_record_high_bit_does_not_panic	closed: selfhost/tests/isolated_stair_test.loft::test_a_stair_is_written_as_a_model
+exit_codes.rs	a_copied_binary_runs_on_its_embedded_stdlib	output: waits for row 41 of PORT_WORK (the case is in said/owed.txt)
+exit_codes.rs	the_listing_names_every_unguarded_site_and_no_guarded_one	output: waits for row 57 of PORT_WORK
+expressions.rs	a_lambdas_unread_underscore_parameter_lists_in_its_frame	output: waits for row 34 of PORT_WORK
+frame_readers.rs	a_linked_narrow_nullable_takes_a_value_and_refuses_null	output: waits for row 59 of PORT_WORK
+frame_vars.rs	a_nullable_scalar_local_reads_its_value_or_null	output: waits for row 34 of PORT_WORK
+imports.rs	issue1094_import_form_decides_a_name_clash_and_a_clash_names_both_sites	closed: selfhost/tests/called_answers_test.loft (the case issue1094_import_form_decides_a_name_clash_and_a_clash_names_both_sites)
+imports.rs	a_hidden_directory_in_a_library_is_not_loaded	closed: selfhost/tests/called_answers_test.loft (the case a_hidden_directory_in_a_library_is_not_loaded)
+lazy_sql_source.rs	a_range_of_five_records_costs_one_query	closed: selfhost/tests/lazy_source_test.loft::test_a_range_of_five_records_costs_one_query
+ledger.rs	both_backends_record_the_same_counts_and_answer_as_a_checked_run	output: waits for row 44 of PORT_WORK
+ledger.rs	a_second_run_adds_its_counts	output: waits for row 44 of PORT_WORK
+ledger.rs	a_body_hash_moves_with_its_body_only	output: waits for row 44 of PORT_WORK
+ledger.rs	a_test_run_of_several_files_records_each	output: waits for row 44 of PORT_WORK
+lib_process.rs	every_declared_twin_case_agrees_on_both_backends	closed: selfhost/tests/script_twins_test.loft and script_twins_more_test.loft (each twin on both backends; test_each_script_is_named holds the list whole)
+library_walks_and_moves_meet.rs	a_walk_and_a_move_across_a_compiled_library_meet	closed: selfhost/tests/called_answers_test.loft (the case a_walk_and_a_move_across_a_compiled_library_meet)
+n3_use_native.rs	a_library_build_failure_stops_only_the_run_that_asked_for_the_build	output: waits for row 51 of PORT_WORK
+nullflow_phase1.rs	off_full_integer_stays_hard_error	output: waits for row 45 of PORT_WORK (`LOFT_NO_NULLFLOW`)
+nullflow_phase4.rs	bare_text_cast_off_is_auto_nullable	output: waits for row 45 of PORT_WORK (`LOFT_NO_NULLFLOW`)
+ownership_oracle.rs	oracle_fact_is_backend_identical_si2	output: waits for row 45 of PORT_WORK (`LOFT_OWN_ORACLE`)
+ownership_oracle.rs	records_lifetime_ratchet	output: held by scripts/lifetime_scan.py, which .github/workflows/ready-checks.yml runs in two shards; more than 25 minutes with one job, so it is no loft test
+parse_errors.rs	b_ref_reshape_a_constant_equal_to_a_definitions_number_takes_nothing	closed: selfhost/tests/numbers_apart_test.loft::test_a_constant_equal_to_a_definitions_number_takes_nothing
+parse_errors.rs	a_stray_bracket_after_an_arm_ends_the_match	closed: selfhost/tests/called_answers_test.loft (the case a_stray_bracket_after_an_arm_ends_the_match)
+per_file_build.rs	a_child_of_a_large_process_reports_its_own_peak	closed: selfhost/tests/measured_child_test.loft::test_a_child_of_a_large_process_reports_its_own_peak
+per_file_build.rs	a_per_file_build_keeps_one_row_for_each_file	output: waits for the build per file of @PLN253 (`times.tsv`)
+stdlib_unit.rs	the_standard_library_runs_as_its_c_unit_and_answers_as_interpreted	output: waits for row 58 of PORT_WORK
+store_diff.rs	the_store_differential_pairs_each_store_with_its_twin	output: waits for row 45 of PORT_WORK (`LOFT_STORE_DUMP`)
+store_upgrade.rs	cell_every_kind_survives_an_upgrade	output: waits for loft-lang/loft#3508: `loft layout upgrade` in loft in loft writes a copy of the group, and a copy puts displaced records back, in the Rust too; 6 of the 8 calls of the case in called_upgrades_test.loft are right
+test_base_equivalence.rs	the_shared_base_is_built_for_every_group	output: waits for row 45 of PORT_WORK (`LOFT_TEST_BASE_REPORT`; the case is in said/owed.txt)
+threading_chars.rs	par_vec_of_refs_input_t4	output: waits for loft-lang/loft#3388: its program declares `i: reference Item`, a word the Rust drops without a word and loft in loft refuses
+timeout_breadcrumb.rs	a_loop_without_calls_stops_gracefully_and_names_its_function	output: waits for row 33 of PORT_WORK
+timeout_breadcrumb.rs	hard_kill_names_the_test_it_came_from	output: waits for row 33 of PORT_WORK
+timeout_breadcrumb.rs	a_calling_loop_exits_gracefully_and_is_attributed	output: waits for row 33 of PORT_WORK
+timeout_breadcrumb.rs	a_hang_inside_a_native_is_hard_killed_and_named	output: waits for row 33 of PORT_WORK
+view_written_back_lint.rs	a_write_back_after_the_place_was_written_is_reported_on_every_spelling	output: waits for row 45 of PORT_WORK (`LOFT_NO_COPY_RULE`)
+windows_rules.rs	under_the_emulated_host!	output: waits for row 56 of PORT_WORK
+issues/inconsistencies.rs	quality_6d_keyed_collection_constructor_hint	closed: selfhost/tests/called_answers_test.loft (the case quality_6d_keyed_collection_constructor_hint)

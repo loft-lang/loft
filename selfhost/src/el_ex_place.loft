@@ -1410,8 +1410,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
       if !field_place && !elem_nullable {
         e.nstore_what = "the assignment target";
       }
+      prev_f0 = e.nstore_at;
+      e.nstore_at = vars.from;
       nv0 = stored(e, vars, if field_place || elem_nullable { ex(x.code, el_types::base(x.tp)) } else { x }, pb);
       e.nstore_what = prev_w;
+      e.nstore_at = prev_f0;
       if nv0 != null {
         w0n = el_ex_place_type::place_write(e, rd_place, el_convert::guard_range(e, nv0!, pt, x.tp, true));
         if w0n != null {
@@ -1796,8 +1799,11 @@ fn place_assignment_to(e: el::El, vars: el_vars::Vars, op: text, target_in: inte
   if prev_pw == "" {
     e.nstore_what = "the assignment target";
   }
+  prev_pf = e.nstore_at;
+  e.nstore_at = vars.from;
   v = if nullw != null { nullw } else { stored(e, vars, x, pt) };
   e.nstore_what = prev_pw;
+  e.nstore_at = prev_pf;
   if v == null {
     if len([for dpa in e.diags.entries[diag_pa0..] if dpa.level >= diagnostics::DG_ERROR { 1 }]) == 0 {
       is_fld_set = match el_ir::unspan(p.code) { NdCall { def_nr: fgd } => starts_with(el::def(e, fgd).name, "OpGet") && el::def(e, fgd).name != "OpGetVector" && el::def(e, fgd).name != "OpGetVectorNullable" && el::def(e, fgd).name != "OpGetRecord", _ => false };

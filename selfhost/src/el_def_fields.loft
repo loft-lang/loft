@@ -1527,7 +1527,7 @@ fn field_default_value(e: el::El, init: integer, ft: ir::TypeT) -> ir::Node? {
     return null;
   }
   if cv == null {
-    el::diag_error(e, el_ex_null::node_start(e, init), "expected {el_convert::source_type_name(e, ft)}, got {el_convert::source_type_name(e, x.tp)} on default value{el_convert::present_list_cure(e, x.tp, ft)}");
+    el::error_past(e, el::past_node(e, init), "expected {el_convert::source_type_name(e, ft)}, got {el_convert::source_type_name(e, x.tp)} on default value{el_convert::present_list_cure(e, x.tp, ft)}");
   }
   cv
 }
@@ -1695,7 +1695,7 @@ pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<
 
 // `@FR-F-Default` — a parameter's default is a value of the parameter's type.
 fn default_does_not_fit(e: el::El, init: integer, wants: ir::TypeT, has: ir::TypeT) {
-  el::diag_error(e, el_ex_null::node_start(e, init), "expected {el_convert::source_type_name(e, wants)}, got {el_convert::source_type_name(e, has)} on default value");
+  el::error_past(e, el_ex_null::node_start(e, init), "expected {el_convert::source_type_name(e, wants)}, got {el_convert::source_type_name(e, has)} on default value");
 }
 
 // A value of literals and calls alone: no block, no branch, no local beyond `param_count`.

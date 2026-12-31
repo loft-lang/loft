@@ -89,7 +89,8 @@ fn report(e: Engine, why: text, out: &vector<text>) {
   }
   for t in lil_debug::traced(e.ses!) { out += [output("trace", t)]; }
   if !stands(e) {
-    error = if e.ses!.s.fault == "" { "" } else { "\"error\":{said("{e.ses!.s.fault} at {lil_debug::fault_place(e.ses!)}")}" };
+    // (A program that ends itself has no error.)
+    error = if e.ses!.s.fault == "" || e.ses!.s.fault.starts_with("exit(") { "" } else { "\"error\":{said("{e.ses!.s.fault} at {lil_debug::fault_place(e.ses!)}")}" };
     lil_debug::close(e.ses!);
     out += [event("terminated", error)];
     return;

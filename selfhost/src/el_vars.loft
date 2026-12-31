@@ -372,6 +372,8 @@ pub struct Vars {
   pub assign_counted_var: integer = -1,
   // The token after the assignment being lowered; -1 outside one.
   pub past: integer = -1,
+  // The first token of the value being stored; -1 outside an assignment.
+  pub from: integer = -1,
   // `Variable::write_source`, `uses_at_write`: the plain writes nothing has read yet, and the
   // ones each open loop set aside (`Function::loop_writes`).
   pub writes: vector<PlainWrite> = [],

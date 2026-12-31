@@ -315,7 +315,10 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
       if !(vt is TyOptional) || coalesced {
         el_ex_text_return::text_return(e, vars, v.tp, mid: true);
       }
+      prev_rf = e.nstore_at;
+      e.nstore_at = el_ex_null::value_start(e, x!);
       rt = stored(e, vars, v, result);
+      e.nstore_at = prev_rf;
       return ex(ir::NdReturn { inner: rt ?? v.code }, ir::TyNever);
     }
     // A vector local is returned as it is from a function with a return buffer; the tail's
@@ -1052,7 +1055,10 @@ fn jump_inner(e: el::El, vars: el_vars::Vars, kind: text, x: integer?, jump_at: 
         return ex(ir::NdReturn { inner: enull! }, ir::TyNever);
       }
     }
+    prev_from = e.nstore_at;
+    e.nstore_at = el_ex_null::value_start(e, x!);
     rc = stored(e, vars, v, result);
+    e.nstore_at = prev_from;
     if rc == null {
       // (A named tuple whose member changes representation is read member by member, as a declared
       // local's is.)

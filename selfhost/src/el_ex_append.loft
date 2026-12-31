@@ -990,7 +990,7 @@ pub fn field_append(e: el::El, vars: el_vars::Vars, p: Ex, n: integer, replaces:
         if !e.first_pass && !(in_t is TyOptional) {
           ew_it = "element {it#index} of this vector literal";
           ecure_it = el_convert::null_cure(e, vars, x.code, ew_it, el_convert::source_type_name(e, el_types::base(x.tp)), false);
-          _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), in_t, ew_it, e.at, cure_for: ecure_it, never_error: true);
+          _ = el_convert::nstore_unwrap_report(e, el_types::base(x.tp), in_t, ew_it, el_ex_null::value_start(e, it), cure_for: ecure_it, never_error: true);
         }
         x = ex(x.code, in_t);
       } else if !el_types::is_unknown(x.tp) && !el_types::is_equal(e, in_t, x.tp) {

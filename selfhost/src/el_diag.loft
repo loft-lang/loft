@@ -2780,6 +2780,14 @@ pub fn unknown_variable(e: el::El, vars: el_vars::Vars, name: text, kind: text) 
   } else {
     el::diag_error(e, e.at, "Unknown variable '{name}'");
   }
+  // The name stands for a local that was never bound: the style is told of once in a function.
+  if is_all_upper_ident(name) {
+    style = "Variable '{name}' is UPPER_CASE — that style is reserved for constants";
+    from = el::def(e, e.context).position;
+    if !any(e.diags.entries, |d| { d.message == style && d.file == from.file && d.line >= from.line }) {
+      el::advise_past(e, "upper-case-local", e.at + 1, style);
+    }
+  }
 }
 
 fn fn_body_writes_var(e: el::El, n: ir::Node, x: integer) -> boolean {
