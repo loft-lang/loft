@@ -13,7 +13,8 @@
 //
 // HOLDS: each list has all its items, on both backends, with nothing leaked.
 // CHANNEL: the asserts, and the leak check of the run.
-// @falsified-at: PENDING
+// @falsified-at: 2026-12-31 on main eae5f7867a — all four routines fail on the interpreter and with
+//   `--native`: only the items joined last are left.  With the cure all four pass on both.
 
 struct P { a: integer, n: text }
 struct H { v: vector<integer>, w: vector<integer> }

@@ -111,6 +111,8 @@ mod convert;
 mod delivery;
 mod displaced_closure;
 pub(crate) use closure_keep::value_may_carry_fnref;
+pub(crate) use drops::closure_runs_hooks;
+
 pub(crate) use displaced_closure::{
     answer_is_the_callers, answers_own_closure, leaves, released_here,
 };
@@ -1632,12 +1634,12 @@ pub(crate) fn assign_function_slots(data: &mut Data, d_nr: u32) {
     #[cfg(debug_assertions)]
     {
         crate::variables::validate_slots(
-            &data.definitions[d_nr as usize].variables,
+            &data.bodies[d_nr as usize].variables,
             data,
             d_nr,
             true, // V2 is scope-blind — skip I7 (zone-frame invariant).
         );
-        crate::variables::validate_alignment(&data.definitions[d_nr as usize].variables);
+        crate::variables::validate_alignment(&data.bodies[d_nr as usize].variables);
     }
 }
 

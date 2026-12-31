@@ -15,6 +15,7 @@ pub mod compile {
         byte_code, byte_code_with_store, close_program, generate_bodies, generation_is_observed,
         prepare_compiled, show_code,
     };
+    #[cfg(feature = "mmap")]
     pub(crate) use crate::compile::{escape_text, unescape_text};
 }
 

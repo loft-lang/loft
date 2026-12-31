@@ -9,6 +9,7 @@
 // A set of definitions is a vector of marks, one per definition of the program.
 
 use ir;
+use binds;
 use type_hooks;
 use cgen_types;
 use cgen_natives;
@@ -400,6 +401,8 @@ pub fn reachable_functions_placed(b: ir::Bundle, st: per_file::PlacedState, root
       instances += [d#index];
     }
   }
+  owning: vector<integer> = [for d in defs if binds::moved_params(d) != 0 { d#index }];
+  hands_over = false;
   queue: vector<integer> = [];
   for r in roots {
     queue += [r];
@@ -443,6 +446,23 @@ pub fn reachable_functions_placed(b: ir::Bundle, st: per_file::PlacedState, root
         mark(calls, i);
       }
     }
+    // `@FR-L-CapOwn` — a call that hands a closure over through a value reaches the owning
+    // version of any function used as one (`scope_by_value`).
+    if !hands_over && len(owning) > 0 && len(def_body.code) > 0 {
+      masks: vector<integer> = [];
+      binds::handed_masks(def_body.code[0]!, masks);
+      if len(masks) > 0 {
+        hands_over = true;
+        for r in reachable {
+          if r {
+            mark_owned(defs, owning, r#index, calls);
+          }
+        }
+      }
+    }
+    if hands_over {
+      mark_owned(defs, owning, d, calls);
+    }
     for c in calls {
       if c && !reachable[c#index] {
         queue += [c#index];
@@ -450,6 +470,18 @@ pub fn reachable_functions_placed(b: ir::Bundle, st: per_file::PlacedState, root
     }
   }
   reachable
+}
+
+// Marks the owning versions of `d` among `owning`.
+fn mark_owned(defs: vector<ir::Definition>, owning: vector<integer>, d: integer, calls: vector<boolean>) {
+  of = defs[d]!;
+  for i in owning {
+    inst = defs[i]!;
+    cut = inst.name.find("@") ?? 0;
+    if inst.name[0..cut] == of.name && inst.source == of.source {
+      mark(calls, i);
+    }
+  }
 }
 
 // The functions a unit writes for `root` (`emit_unit_for`): every reachable function that is

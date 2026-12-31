@@ -12,7 +12,7 @@
 //
 // HOLDS: each list has the items its slice names, on both backends, with nothing leaked.
 // CHANNEL: the asserts, and the leak check of the run.
-// @falsified-at: 2026-12-31 on main f460269ed — all five routines fail on the interpreter and with
+// @falsified-at: 2026-12-31 on main eae5f7867a — all five routines fail on the interpreter and with
 //   `--native`: the lists come out empty.  With the cure all five pass on both.
 
 struct P { a: integer, n: text }

@@ -17,8 +17,8 @@ cures.
 
 | Order | Work | Done when |
 |---|---|---|
-| once the loft of `integration-ready` that can be downloaded has the cure of #3665 | put the comprehension back on the four lines of `selfhost/` and `lib/` whose comment names #3665, and in `small_programs_test.loft`. The check tools are built by that downloaded loft: with the lines put back sooner it builds tools that lose entries and say nothing | the four lines read as comprehensions, and `lil_check` agrees with tools built from them |
-| waits for a decision | **#3171**, step 2: A or B of the design on the issue. Step 1 is offered, and the numbers the choice waits for are on the issue | the owner or the merger has chosen, and the row says which |
+| **now** | **#3171, step 2: A.**  The other body answers a list of links to the parts, and the loop of the caller follows them.  B is out: the owner does not want the code of loft in loft rewritten for what the compiler can do, since every programmer would have to write it so too.  Four things hold.  The proof is the one of step 1 and is made at compile time.  A file built alone needs nothing of another file but its header, and keeps the copy where the header does not say enough.  The plain loop keeps its spelling.  Where a part is not a place (a value made in the arm) the copy stays.  Give the calls that change in `lil_middle`, and the instructions of a run, before and after | `Bin { l, r } => [l, r]` in the table of the issue grows with the number of nodes on both backends, with the same answers |
+| once the loft of `integration-ready` that can be downloaded has the cure of #3665 | put the comprehension back on the lines of `selfhost/` and `lib/` whose comment names #3665. Not before: the check tools are built by the downloaded loft, and one without the cure loses the items in silence | no comment names #3665 as the reason for a loop |
 
 ## Where new cells go
 

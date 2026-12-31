@@ -279,6 +279,15 @@ pub(super) fn collect_return_sources(expr: &Value, data: &Data, out: &mut Vec<u1
                 }
             }
         }
+        // The same through a function value (`variants::by_value`).
+        Value::CallRef(_, args) => {
+            for a in args
+                .iter()
+                .filter(|a| crate::variants::by_value::is_handed(a))
+            {
+                collect_return_sources(a, data, out);
+            }
+        }
         _ => {}
     }
 }

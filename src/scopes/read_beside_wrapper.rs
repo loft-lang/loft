@@ -108,6 +108,7 @@ fn wrapped_builds(code: &Value, data: &Data) -> Vec<u16> {
         });
     };
     in_loops(&mut |n| {
+        names.extend(crate::variants::by_value::handed_locals(n));
         if let Value::Call(g, args) = n {
             for p in super::wrapped_builds::wrapped_params(data, *g) {
                 match args.get(p) {

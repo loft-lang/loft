@@ -30,6 +30,7 @@ use scope_phase;
 use scope_mixed_names;
 use scope_wrapped_builds;
 use scope_capture_takeover;
+use scope_by_value;
 
 // A build, a flow or an argument build of the confinement walk: the record (or fn-ref) `a`,
 // the holder `g`, the callee and argument, the loop (-1 outside every loop).
@@ -3153,7 +3154,7 @@ pub fn closure_keep_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node,
   // `rhs_moves`: a call to a MOVED variant handed `v` owns the closure `v` held (@PLN239 P4 S4).
   match scope_fn::unspan(stmt) {
     NdSet { inner: rhs } => {
-      if binds::moves_in(b, rhs, v) { return scope_drops::no_pre_post(); }
+      if binds::moves_in(b, rhs, v) || scope_by_value::hands(rhs, v) { return scope_drops::no_pre_post(); }
       fresh = rhs_is_another_closure(b, rhs, v, f);
       from = var_of(rhs);
     },

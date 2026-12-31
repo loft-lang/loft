@@ -1,0 +1,722 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I60 — Scope & dependency/lifetime tracker (deps)
+//
+// loft#3441, `@FR-L-CapOwn` — a closure handed over through a function value: `a = w(f)` where
+// `a` outlives `f`.  A call by name reads what its callee's answer holds; a call through a value
+// cannot, so the call itself says whose `f` is from there on.
+//
+// A function taking and answering closures has two bodies, both known when it is compiled: its
+// own, which is lent what it is given, and its owning version (`<key>@mv<mask>`,
+// `scope_variants`), which releases it or lets its answer hold it.  The call site picks one, by the
+// text around it: it hands `f` over where the answer may outlive `f` and nothing reads `f`
+// afterwards, and lends it everywhere else.  The value is the same in both, and nothing is asked
+// when the program runs.  `LOFT_NO_VALUE_HAND_OVER=1` lends at every call.
+//
+// Rust finds each call by its address and rewrites it in a second walk; here one walk decides on
+// the body as it was and answers the new one.
+
+use ir;
+use own;
+use binds;
+use per_file;
+use scope_fn;
+use ir_pass_tree;
+use ir_value_record;
+use scope_drops;
+use scope_witness;
+use scope_variants;
+use scope_closure_copy;
+use scope_displaced_closure;
+use scope_wrapped_builds;
+
+const MAX_BIT = 62;
+const NONE = 65535;
+
+pub fn off() -> boolean {
+  env_variable("LOFT_NO_VALUE_HAND_OVER") != null
+}
+
+fn tp(f: ir::Function, v: integer) -> ir::TypeT {
+  if v < 0 || v >= scope_fn::count(f) { ir::TyVoid } else { scope_fn::tp(f, v) }
+}
+
+fn is_fn(t: ir::TypeT) -> boolean {
+  scope_fn::base(t) is TyFunction
+}
+
+fn bit(i: integer) -> integer {
+  1 << i
+}
+
+// ---- What a call says ------------------------------------------------------------------------
+
+// Is `a`, an argument of a call through a value, the callee's from the call on?
+pub fn is_handed(a: ir::Node) -> boolean {
+  binds::is_handed(a)
+}
+
+// The local whose closure the argument `a` hands over, -1 for none.
+pub fn handed_local(a: ir::Node) -> integer {
+  match a {
+    NdSpan { inner } => handed_local(inner),
+    NdBlock { block } => {
+      k = len(block[0]!.operators);
+      if block[0]!.name != binds::HANDED || k == 0 {
+        return -1;
+      }
+      match scope_fn::unspan(block[0]!.operators[k - 1]!) { NdVar { n: v } => v, _ => -1 }
+    },
+    _ => -1
+  }
+}
+
+// Reads a block of this name the function out of a field, an element or a capture first?
+fn reads_function(name: text) -> boolean {
+  name == "fn_call_tmp" || name == "fnlink" || name == "captured_fn_ref_call"
+}
+
+// The function value and the arguments of the call through a value that `n` answers: itself, or
+// the last of the block that reads the function first.  `value` is -1 for any other.
+pub struct Called {
+  pub value: integer,
+  pub args: vector<ir::Node>
+}
+
+pub fn called(n: ir::Node) -> Called {
+  match n {
+    NdSpan { inner } => called(inner),
+    NdBlock { block } => {
+      k = len(block[0]!.operators);
+      if k > 0 && reads_function(block[0]!.name) { called(block[0]!.operators[k - 1]!) } else { Called { value: -1, args: [] } }
+    },
+    NdCallRef { var, args } => Called { value: var, args: args },
+    _ => Called { value: -1, args: [] }
+  }
+}
+
+// The locals whose closures the call `n` through a value hands over.
+pub fn handed_locals(n: ir::Node) -> vector<integer> {
+  c = called(n);
+  [for a in c.args if handed_local(a) >= 0 { handed_local(a) }]
+}
+
+// Does `rhs`, a call through a value, hand over local `v`?
+pub fn hands(rhs: ir::Node, v: integer) -> boolean {
+  scope_fn::has(handed_locals(rhs), v)
+}
+
+// The closures a function of parameter types `params` takes, as a mask, where it answers one.
+fn closures_taken(params: vector<ir::TypeT>, answer: ir::TypeT) -> integer {
+  mask = 0;
+  if is_fn(answer) {
+    for p in params {
+      if p#index <= MAX_BIT && is_fn(p) {
+        mask += bit(p#index);
+      }
+    }
+  }
+  mask
+}
+
+// [`closures_taken`] of function `d`.
+pub fn taken_by(b: ir::Bundle, d: integer) -> integer {
+  shown = [for a in b.data.definitions[d]!.attributes if !a.hidden && a.name != "__closure" { a.typedef[0] ?? ir::TyVoid }];
+  closures_taken(shown, b.data.definitions[d]!.returned[0] ?? ir::TyVoid)
+}
+
+// The closures a call of the function value `w` takes, as a mask, where it answers one.
+pub fn taken_through(f: ir::Function, w: integer) -> integer {
+  match scope_fn::base(tp(f, w)) {
+    TyFunction { args, result } => {
+      // A `&` parameter picks a body of its own (`Data::store_text_instance`).
+      for p in args {
+        if scope_fn::base(p) is TyRefVar {
+          return 0;
+        }
+      }
+      closures_taken(args, result)
+    },
+    _ => 0
+  }
+}
+
+// ---- The sites -------------------------------------------------------------------------------
+
+// What a statement hands over.
+struct Hand {
+  // The locals it lets go of, where it is no exit.
+  let_go: vector<integer>,
+  // The locals it hands a copy of: each is read again.
+  copied: vector<integer>,
+  masks: vector<integer>,
+  // Whether it hands over anything.
+  any: boolean,
+  ok: boolean
+}
+
+fn no_hand() -> Hand {
+  Hand { let_go: [], copied: [], masks: [], any: false, ok: true }
+}
+
+// What may become of a closure local at a call.
+enum Fate {
+  // The callee's: nothing reads it afterwards.
+  Goes,
+  // Read again: a copy of it goes.
+  Copied,
+  // It lives at least as long as the answer.
+  Lent,
+  // None of these: the call stays as it is.
+  Stays,
+}
+
+// How the site asked about stands: the statement numbered `set_k` that gives `to` its answer, or an
+// exit (`to` is -1); `inside`: in a loop.
+struct Site {
+  to: integer,
+  set_k: integer,
+  inside: boolean,
+  named: boolean,
+  given: vector<integer>
+}
+
+struct Walk {
+  from: integer,
+  caller: integer,
+  // The `Set`s met so far, in the order `scope_variants::mark_set` numbers them.
+  sets: integer,
+  mixed: vector<integer>,
+  mixed_read: boolean,
+  // The first walk only asks which locals want a copy; the second hands over.
+  asking: boolean,
+  wanted: vector<integer>,
+  copiers: vector<Copier>,
+  masks: vector<integer>,
+  found: boolean,
+  // What the statement walked last lets go of.
+  gone: vector<integer>
+}
+
+struct Copier { local: integer, by: integer }
+
+fn copier_for(w: Walk, t: integer) -> integer {
+  for c in w.copiers {
+    if c.local == t {
+      return c.by;
+    }
+  }
+  -1
+}
+
+// How often `n` names local `v`: `named` as a value, `run` as a call through it or a bind of it.
+struct Mentions { named: integer, run: integer }
+
+fn mentions(n: ir::Node, v: integer) -> Mentions {
+  m = Mentions { named: 0, run: 0 };
+  count_mentions(n, v, m);
+  m
+}
+
+fn count_mentions(n: ir::Node, v: integer, m: Mentions) {
+  match n {
+    NdVar { n: y } => if y == v { m.named += 1; },
+    NdFnRef { var: y } => if y == v { m.named += 1; },
+    NdFnRefDnr { n: y } => if y == v { m.named += 1; },
+    NdCallRef { var: y } => if y == v { m.run += 1; },
+    NdSet { var: y, inner } => if y == v && !scope_fn::is_null(inner) { m.run += 1; },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    count_mentions(c, v, m);
+  }
+}
+
+// Is `v` named outside `pass`, the block or the loop around the site?
+fn beyond(code: ir::Node, pass: ir::Node, inside: boolean, v: integer) -> boolean {
+  if !inside {
+    return false;
+  }
+  all = mentions(code, v);
+  here = mentions(pass, v);
+  here.named + here.run < all.named + all.run
+}
+
+fn all_mentions(n: ir::Node, v: integer) -> integer {
+  m = mentions(n, v);
+  m.named + m.run
+}
+
+// How often the innermost block under `n` that names `v` `whole` times names `other`; -1: none does.
+fn home_names(n: ir::Node, v: integer, whole: integer, other: integer) -> integer {
+  for c in scope_fn::children(n) {
+    found = home_names(c, v, whole, other);
+    if found >= 0 {
+      return found;
+    }
+  }
+  if (n is NdBlock || n is NdLoop) && all_mentions(n, v) == whole { all_mentions(n, other) } else { -1 }
+}
+
+// Does `v` end before `other` is last named?  The innermost block or pass of a loop that holds
+// every place `v` is named misses one of `other`.
+fn ends_before(code: ir::Node, v: integer, other: integer) -> boolean {
+  here = home_names(code, v, all_mentions(code, v), other);
+  here >= 0 && here < all_mentions(code, other)
+}
+
+fn mixes(b: ir::Bundle, w: Walk, f: ir::Function, code: ir::Node, v: integer) -> boolean {
+  if env_variable("LOFT_NO_WITNESS_MOVE_DECLINE") != null {
+    return false;
+  }
+  if !w.mixed_read {
+    w.mixed = scope_witness::witnessed_mix_locals(b, w.caller, code, f);
+    w.mixed_read = true;
+  }
+  scope_fn::has(w.mixed, v)
+}
+
+// Can local `t` be handed over: a closure local that is its closure's one name?
+fn one_name(b: ir::Bundle, w: Walk, f: ir::Function, code: ir::Node, t: integer) -> boolean {
+  is_fn(tp(f, t))
+    && !scope_fn::is_argument(f, t)
+    && scope_variants::one_name(f, t)
+    && (scope_variants::owns_store(f, t, true) || scope_wrapped_builds::leaves_with(b, f, code, t))
+    && !mixes(b, w, f, code, t)
+}
+
+fn fate(b: ir::Bundle, w: Walk, f: ir::Function, code: ir::Node, pass: ir::Node, site: Site, whole: ir::Node, t: integer) -> Fate {
+  if site.to < 0 {
+    m = mentions(whole, t);
+    return if scope_fn::is_argument(f, t) { Lent } else if m.named == 1 && m.run == 0 && one_name(b, w, f, code, t) { Goes } else { Stays };
+  }
+  // Which function the value is decides when a `drop` runs: in the call, or with the
+  // answer.  Lent, it runs at the end of the closure's own block.
+  if scope_closure_copy::release_runs_a_drop(b, w.from, w.caller, f, code, t) {
+    return Stays;
+  }
+  if one_name(b, w, f, code, t) {
+    marked = scope_variants::mark_set(code, site.set_k, scope_variants::Counter { n: 0 });
+    if scope_variants::read_after_move(b, f, marked, t) == 0 {
+      return Goes;
+    }
+  }
+  if !site.named && !ends_before(code, t, site.to) {
+    return Lent;
+  }
+  copies = if w.asking { scope_closure_copy::can_copy_local(b, w.from, w.caller, f, code, t) } else { copier_for(w, t) >= 0 };
+  if copies { Copied } else { Stays }
+}
+
+// The call `n` through a value where it hands over the closures it is given; `hand.ok` is false
+// where it may not, and says otherwise what it does.
+fn hand_call(b: ir::Bundle, ops: own::Ops, w: Walk, f: ir::Function, code: ir::Node, pass: ir::Node, site: Site, whole: ir::Node, n: ir::Node, hand: Hand) -> ir::Node {
+  value = -1;
+  args: vector<ir::Node> = [];
+  match scope_fn::unspan(n) {
+    NdCallRef { var, args: a } => { value = var; args = a; },
+    _ => {}
+  }
+  params: vector<ir::TypeT> = match scope_fn::base(tp(f, value)) { TyFunction { args: p } => p, _ => [] };
+  taken = taken_through(f, value);
+  if taken == 0 {
+    hand.ok = false;
+    return n;
+  }
+  mask = 0;
+  out: vector<ir::Node> = [];
+  for a in args {
+    i = a#index;
+    if i > MAX_BIT || (taken & bit(i)) == 0 {
+      out += [a];
+      continue;
+    }
+    given = scope_fn::unspan(a);
+    lent = false;
+    match given {
+      NdVar { n: t } => {
+        match fate(b, w, f, code, pass, site, whole, t) {
+          Goes => if t == value || scope_fn::has(hand.let_go, t) { hand.ok = false; } else { hand.let_go += [t]; },
+          Copied => {
+            hand.copied += [t];
+            if !w.asking {
+              given = ir::NdCall { def_nr: copier_for(w, t), args: [a] };
+            }
+          },
+          Lent => { lent = true; },
+          Stays => { hand.ok = false; }
+        }
+      },
+      // A function that captures nothing has no closure to hand.
+      NdInt => { lent = true; },
+      NdFnRef { var: held } => if held == NONE { lent = true; } else { hand.ok = false; },
+      NdCallRef { var: inner } => if taken_through(f, inner) != 0 {
+        given = hand_call(b, ops, w, f, code, pass, site, whole, a, hand);
+      } else if !scope_displaced_closure::released_here(b, given, f) {
+        hand.ok = false;
+      },
+      NdCall => if !scope_displaced_closure::released_here(b, given, f) && scope_variants::moved_closures(b, ops, w.from, w.caller, f, given, [], []) < 0 {
+        hand.ok = false;
+      },
+      _ => { hand.ok = false; }
+    }
+    if !hand.ok {
+      return n;
+    }
+    if lent {
+      out += [a];
+      continue;
+    }
+    hand.any = true;
+    mask += bit(i);
+    out += [ir::NdBlock { block: [ir_pass_tree::block(binds::HANDED, [given], ir_pass_tree::without_deps(params[i] ?? ir::TyVoid), NONE)] }];
+  }
+  if mask != 0 {
+    hand.masks += [mask];
+  }
+  ir::NdCallRef { var: value, args: out }
+}
+
+// Would the call `n` through a value, an exit of a function of locals `f`, hand over the parameters
+// `given`?
+pub fn hands_on(b: ir::Bundle, ops: own::Ops, from: integer, d: integer, f: ir::Function, n: ir::Node, given: vector<integer>) -> boolean {
+  if off() {
+    return false;
+  }
+  match scope_fn::unspan(n) {
+    NdCallRef { var, args } => {
+      taken = taken_through(f, var);
+      let_go: vector<integer> = [];
+      for a in args {
+        if a#index > MAX_BIT || (taken & bit(a#index)) == 0 {
+          continue;
+        }
+        fine = match scope_fn::unspan(a) {
+          NdVar { n: t } => if scope_fn::has(given, t) {
+            free = t != var && !scope_fn::has(let_go, t);
+            let_go += [t];
+            free
+          } else {
+            scope_fn::is_argument(f, t)
+          },
+          NdInt => true,
+          NdFnRef { var: held } => held == NONE,
+          NdCallRef { var: inner } => if taken_through(f, inner) != 0 { hands_on(b, ops, from, d, f, a, given) } else { scope_displaced_closure::released_here(b, a, f) },
+          NdCall => scope_displaced_closure::released_here(b, a, f) || scope_variants::moved_closures(b, ops, from, d, f, a, [], []) >= 0,
+          _ => false
+        };
+        if !fine {
+          return false;
+        }
+      }
+      taken != 0
+    },
+    _ => false
+  }
+}
+
+fn note(w: Walk, hand: Hand) {
+  w.found = true;
+  for t in hand.copied {
+    if !scope_fn::has(w.wanted, t) {
+      w.wanted += [t];
+    }
+  }
+  for m in hand.masks {
+    if !scope_fn::has(w.masks, m) {
+      w.masks += [m];
+    }
+  }
+}
+
+// `n` with the call through a value it answers written as `new`; what runs ahead of it is walked.
+fn replace_called(b: ir::Bundle, ops: own::Ops, w: Walk, f: ir::Function, code: ir::Node, pass: ir::Node, inside: boolean, n: ir::Node, new: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { inner } => ir_pass_tree::with_children(n, [replace_called(b, ops, w, f, code, pass, inside, inner, new)]),
+    NdBlock { block } => {
+      k = len(block[0]!.operators) - 1;
+      ir_pass_tree::with_children(n, [for o in block[0]!.operators { if o#index == k { replace_called(b, ops, w, f, code, pass, inside, o, new) } else { walk(b, ops, w, f, code, pass, inside, false, o) } }])
+    },
+    _ => {
+      w.sets += count_sets(n);
+      new
+    }
+  }
+}
+
+fn count_sets(n: ir::Node) -> integer {
+  c = if n is NdSet { 1 } else { 0 };
+  for x in scope_fn::children(n) {
+    c += count_sets(x);
+  }
+  c
+}
+
+// `n` where each call through a value hands over what it may; `code` is the whole body as it was,
+// `pass` the block or the loop around `n` (`inside`), and `at_exit`: `n` is what an exit answers.
+fn walk(b: ir::Bundle, ops: own::Ops, w: Walk, f: ir::Function, code: ir::Node, pass: ir::Node, inside: boolean, at_exit: boolean, n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { inner } => { return ir_pass_tree::with_children(n, [walk(b, ops, w, f, code, pass, inside, at_exit, inner)]); },
+    NdReturn { inner } => { return ir_pass_tree::with_children(n, [walk(b, ops, w, f, code, pass, inside, true, inner)]); },
+    NdIf { cond, t, f: e } => {
+      c = walk(b, ops, w, f, code, pass, inside, false, cond);
+      yes = walk(b, ops, w, f, code, pass, inside, at_exit, t);
+      no = walk(b, ops, w, f, code, pass, inside, at_exit, e);
+      return ir_pass_tree::with_children(n, [c, yes, no]);
+    },
+    NdSet { var, inner } => {
+      k = w.sets;
+      w.sets += 1;
+      c = called(inner);
+      if c.value >= 0 && taken_through(f, c.value) != 0 {
+        // The answer outlives the block or the pass that made what it holds, or leaves by a name.
+        site = Site { to: var, set_k: k, inside: inside, named: mentions(code, var).named > 0, given: [] };
+        if site.named || beyond(code, pass, inside, var) {
+          hand = no_hand();
+          call = ir::NdCallRef { var: c.value, args: c.args };
+          new = hand_call(b, ops, w, f, code, pass, site, call, call, hand);
+          if hand.ok && hand.any {
+            note(w, hand);
+            done = ir_pass_tree::with_children(n, [replace_called(b, ops, w, f, code, pass, inside, inner, new)]);
+            // `a = w(a)`: the answer takes the name's place.
+            w.gone = [for t in hand.let_go if t != var { t }];
+            return done;
+          }
+        }
+      }
+      done = ir_pass_tree::with_children(n, [walk(b, ops, w, f, code, pass, inside, false, inner)]);
+      w.gone = [];
+      return done;
+    },
+    NdCallRef => if at_exit && is_fn(b.data.definitions[w.caller]!.returned[0] ?? ir::TyVoid) {
+      hand = no_hand();
+      new = hand_call(b, ops, w, f, code, pass, Site { to: -1, set_k: -1, inside: inside, named: false, given: [] }, n, n, hand);
+      if hand.ok && hand.any {
+        note(w, hand);
+        w.sets += count_sets(n);
+        return new;
+      }
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  listed = n is NdBlock || n is NdLoop || n is NdInsert;
+  last = len(kids) - 1;
+  out: vector<ir::Node> = [];
+  for c in kids {
+    w.gone = [];
+    leaves = at_exit && n is NdBlock && c#index == last;
+    new = if n is NdLoop || n is NdBlock { walk(b, ops, w, f, code, n, true, leaves, c) } else { walk(b, ops, w, f, code, pass, inside, leaves, c) };
+    out += [new];
+    if listed && is_set(c) && len(w.gone) > 0 {
+      sets: vector<ir::Node> = [for t in w.gone { scope_fn::v_set(t, ir::NdNull) }];
+      out += [ir::NdBlock { block: [ir_pass_tree::block(scope_fn::LET_GO, sets, ir::TyVoid, NONE)] }];
+    }
+    w.gone = [];
+  }
+  ir_pass_tree::with_children(n, out)
+}
+
+fn is_set(n: ir::Node) -> boolean {
+  match n { NdSpan { inner } => is_set(inner), NdSet => true, _ => false }
+}
+
+// ---- A bind of what an arm answers -----------------------------------------------------------
+
+fn takes_in_an_arm(f: ir::Function, n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => return takes_in_an_arm(f, inner),
+    NdIf { t, f: e } => return takes_in_an_arm(f, t) || takes_in_an_arm(f, e),
+    NdBlock { block } => if block[0]!.name != "fn_call_tmp" {
+      k = len(block[0]!.operators);
+      return k > 0 && takes_in_an_arm(f, block[0]!.operators[k - 1]!);
+    },
+    _ => {}
+  }
+  c = called(n);
+  c.value >= 0 && taken_through(f, c.value) != 0
+}
+
+// Is this the block of one value, no arm's?
+fn one_value(name: text) -> boolean {
+  reads_function(name) || name == "fn_ref_with_closure"
+}
+
+// A `match` puts what it matches on ahead of its branches.
+fn branches(n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => branches(inner),
+    NdIf => true,
+    NdBlock { block } => {
+      k = len(block[0]!.operators);
+      !one_value(block[0]!.name) && k > 0 && branches(block[0]!.operators[k - 1]!)
+    },
+    _ => false
+  }
+}
+
+fn bind(n: ir::Node, u: integer) -> ir::Node {
+  match n {
+    NdSpan { inner } => return ir_pass_tree::with_children(n, [bind(inner, u)]),
+    NdIf { cond, t, f: e } => return ir_pass_tree::with_children(n, [cond, bind(t, u), bind(e, u)]),
+    NdBlock { block } => {
+      k = len(block[0]!.operators) - 1;
+      if !one_value(block[0]!.name) && block[0]!.name != scope_closure_copy::FIELD_READ && k >= 0 {
+        bl = ir_pass_tree::with_operators(block[0]!, [for o in block[0]!.operators { if o#index == k { bind(o, u) } else { o } }]);
+        bl.result = [ir::TyVoid];
+        return ir::NdBlock { block: [bl] };
+      }
+    },
+    NdReturn => return n,
+    NdBreak => return n,
+    NdContinue => return n,
+    _ => {}
+  }
+  scope_fn::v_set(u, n)
+}
+
+struct Bound { names: vector<integer>, found: boolean }
+
+fn bind_arms(f: ir::Function, n: ir::Node, seen: Bound) -> ir::Node {
+  match n {
+    NdSet { var, inner } => {
+      apart = is_fn(tp(f, var)) && branches(inner) && takes_in_an_arm(f, inner);
+      first = !scope_fn::has(seen.names, var);
+      if first {
+        seen.names += [var];
+      }
+      value = bind_arms(f, inner, seen);
+      if !apart {
+        return ir_pass_tree::with_children(n, [value]);
+      }
+      seen.found = true;
+      arms = bind(value, var);
+      return if first { ir::NdInsert { items: [scope_fn::v_set(var, ir::NdNull), arms] } } else { arms };
+    },
+    _ => {}
+  }
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  if !(n is NdBlock || n is NdLoop) {
+    return ir_pass_tree::with_children(n, [for c in kids { bind_arms(f, c, seen) }]);
+  }
+  // Both statements stand in the list the bind stood in: what reads a name after a move goes
+  // through that one by one.
+  out: vector<ir::Node> = [];
+  for c in kids {
+    new = bind_arms(f, c, seen);
+    match scope_fn::unspan(new) {
+      NdInsert { items } => if is_set(c) { out += items; } else { out += [new]; },
+      _ => { out += [new]; }
+    }
+  }
+  ir_pass_tree::with_children(n, out)
+}
+
+fn calls_a_value(n: ir::Node) -> boolean {
+  if n is NdCallRef {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if calls_a_value(c) {
+      return true;
+    }
+  }
+  false
+}
+
+// Hand over what `caller`'s calls through a value may; each mask handed goes to `masks`.  The
+// functions made for it, which copy a closure, go to `queue`.
+pub fn hand_over(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, masks: vector<integer>, queue: vector<integer>) {
+  if off() || !calls_a_value(b.data.bodies[caller]!.code[0]!) {
+    return;
+  }
+  f = b.data.bodies[caller]!.variables;
+  // `a = if c { w(f) } else { made(1) }` as `if c { a = w(f); } else { a = made(1); }`: which arm
+  // runs says whether `f` is handed over.
+  seen = Bound { names: [], found: false };
+  apart = bind_arms(f, b.data.bodies[caller]!.code[0]!, seen);
+  if seen.found {
+    b.data.bodies[caller].code = [apart];
+  }
+  code = b.data.bodies[caller]!.code[0]!;
+  w = Walk { from: from, caller: caller, sets: 0, mixed: [], mixed_read: false, asking: true, wanted: [], copiers: [], masks: [], found: false, gone: [] };
+  _ = walk(b, ops, w, f, code, code, false, true, code);
+  if !w.found {
+    return;
+  }
+  // A copy is made only of a local whose call could hand it over if there were one.
+  for t in w.wanted {
+    by = scope_closure_copy::copier_of(b, from, caller, f, code, t, queue);
+    if by >= 0 {
+      w.copiers += [Copier { local: t, by: by }];
+    }
+  }
+  w.asking = false;
+  w.found = false;
+  w.masks = [];
+  w.sets = 0;
+  new = walk(b, ops, w, f, code, code, false, true, code);
+  if !w.found {
+    return;
+  }
+  b.data.bodies[caller].code = [new];
+  for m in w.masks {
+    if !scope_fn::has(masks, m) {
+      masks += [m];
+    }
+  }
+}
+
+// `scope_variants::movable_callee` of a function called through a value: a closure's own body too.
+fn owned_callee(b: ir::Bundle, from: integer, d: integer) -> boolean {
+  if scope_variants::movable_callee(b, from, d, d) {
+    return true;
+  }
+  def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
+  def.name.starts_with("n___lambda") && def.closure_record >= 0 && def.closure_record < NONE && d >= from && ir_pass_tree::has_body(def, def_body) && len(def.type_params) == 0 && !def.returned_ref
+}
+
+// Build the owning version of each function of this compilation that takes and answers closures,
+// for the calls that hand one over.  One whose body cannot own what it takes is lent it at every
+// call.
+pub fn owning_versions(b: ir::Bundle, ops: own::Ops, from: integer, masks: vector<integer>, built: vector<scope_variants::Built>, queue: vector<integer>) {
+  k = len(b.data.definitions);
+  for d in 0..k {
+    if b.data.definitions[d]!.def_type != 1 || b.data.definitions[d]!.name.contains("@") {
+      continue;
+    }
+    taken = taken_by(b, d);
+    if taken == 0 {
+      continue;
+    }
+    for mask in masks {
+      if (mask & taken) != mask || scope_variants::has_built(built, d, mask) || !owned_callee(b, from, d) {
+        continue;
+      }
+      open = [scope_variants::Built { callee: d, mask: mask, copy: false, def: -1 }];
+      why = "";
+      for i in 0..MAX_BIT + 1 {
+        if why == "" && (mask & bit(i)) != 0 {
+          why = scope_variants::param_leaves_whole(b, ops, d, i, mask, true, from, open, true);
+        }
+      }
+      if why != "" {
+        if env_variable("LOFT_MOVED_VARIANT") == "report" {
+          eprintln("owning version of {b.data.definitions[d]!.name}: none, {why}");
+        }
+        continue;
+      }
+      v = scope_variants::variant(b, d, mask);
+      built += [scope_variants::Built { callee: d, mask: mask, copy: false, def: v }];
+      queue += [v];
+    }
+  }
+}

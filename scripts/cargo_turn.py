@@ -22,6 +22,7 @@ names who holds it, and a build says so and starts.
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -87,6 +88,19 @@ def alive(place):
     return started(place["pid"]) == place["start"]
 
 
+def goes(place):
+    """Whether the turn of `place` has come.  A checkout may still have the script that did not write this:
+    its checks keep all that comes later waiting, its other places wait while this script runs in them."""
+    if "goes" in place:
+        return place["goes"]
+    if place["kind"] != "cargo":
+        return place["kind"] != "check"
+    out = subprocess.run(["ps", "-Ao", "pid=,ppid=,args="], capture_output=True, text=True).stdout
+    rows = [row.split(None, 2) for row in out.splitlines()]
+    waits = re.compile(r"cargo_turn\.py (run|take) ")
+    return not any(len(r) == 3 and str(place["pid"]) in r[:2] and waits.search(r[2]) for r in rows)
+
+
 def numbers():
     return sorted(int(n) for n in os.listdir(LINE) if n.isdigit())
 
@@ -103,7 +117,7 @@ def places():
         except FileNotFoundError:
             continue
         if alive(place):
-            found.append({**place, "n": n})
+            found.append({**place, "kind": place.get("is", place["kind"]), "goes": goes(place), "n": n})
         elif n != all_of_them[-1]:
             try:
                 os.unlink(path)
@@ -115,7 +129,10 @@ def places():
 def enter(kind, pid, what):
     """Take the next number: the file appears under it at once with all it says, or not at all."""
     os.makedirs(LINE, exist_ok=True)
-    place = {"pid": pid, "start": started(pid), "kind": kind, "what": what, "in": os.getcwd(), "since": time.time(), "goes": False}
+    # The script of an older checkout waits for the checks before it and for nothing else: every place is
+    # one to it, and `is` says what it is.
+    place = {"pid": pid, "start": started(pid), "kind": "check", "is": kind, "what": what, "in": os.getcwd(),
+             "since": time.time(), "goes": False}
     fd, new = tempfile.mkstemp(prefix="new-", dir=LINE)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
         json.dump(place, fh)
@@ -151,11 +168,11 @@ def compiling(but=0):
     """The compiles that run now: the places whose turn has come, and every cargo under no place, as it was
     typed by hand.  Each with the memory it holds."""
     now = processes()
-    found = [p for p in places() if p.get("goes", True) and p["n"] != but]
+    found = [p for p in places() if p["goes"] and p["n"] != but]
     held = {p["pid"] for p in found}
     for pid, (_, name, _) in now.items():
         if name in CARGO and pid not in held and not any(a in held or now.get(a, (0, ""))[1] in CARGO for a in above(pid, now)):
-            place = {"pid": pid, "start": started(pid), "kind": "cargo", "what": name, "in": where(pid), "since": None}
+            place = {"pid": pid, "start": started(pid), "kind": "cargo", "what": name, "in": where(pid), "since": None, "goes": True}
             if place["start"]:
                 found.append(place)
     top = {p["pid"]: p for p in found}
@@ -170,7 +187,7 @@ def compiling(but=0):
 
 def in_the_way(n):
     """(who keeps place `n` waiting, why); nobody where it may start."""
-    waiting = [p for p in places() if p["n"] < n and not p.get("goes", True)]
+    waiting = [p for p in places() if p["n"] < n and not p["goes"]]
     if waiting:
         return waiting, "before it in the line"
     running = compiling(but=n)
@@ -221,7 +238,7 @@ def part_of(pid):
     """Whether process `pid` was started by a cargo or under a place whose turn has come: then it is counted
     there, and waiting for that one would never end."""
     now = processes()
-    held = {p["pid"] for p in places() if p.get("goes", True)} if os.path.isdir(LINE) else set()
+    held = {p["pid"] for p in places() if p["goes"]} if os.path.isdir(LINE) else set()
     return any(a in held or now[a][1] in CARGO for a in above(pid, now) if a in now)
 
 
@@ -293,7 +310,7 @@ def main():
     o = ap.parse_args()
     if o.cmd == "list":
         for p in places() if os.path.isdir(LINE) else []:
-            print(f"{p['n']}\t{p['kind']}\t{'runs' if p.get('goes', True) else 'waits'}\t{told(p)}")
+            print(f"{p['n']}\t{p['kind']}\t{'runs' if p['goes'] else 'waits'}\t{told(p)}")
         return 0
     if o.cmd == "threads":
         print(threads())
