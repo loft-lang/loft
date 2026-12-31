@@ -122,13 +122,14 @@ jobs:
     uses: ./.github/workflows/repro-build.yml
     secrets: inherit
 
-  # Every optimisation both backends run, on against off.  The gate's own weekly run leaves this to
-  # switch-ab's weekly run, which asks what changed.
+  # Every optimisation both backends run, on against off.  The weekly run asks those that were
+  # added or changed since the last one; a release asks all of them.  This is the comparison's only
+  # run on a clock, so `advisory-failures.yml` reads this leg's reds out of the gate's run.
   switches:
     name: switch-ab.yml
     uses: ./.github/workflows/switch-ab.yml
     with:
-      what: ${{ github.event_name == 'schedule' && 'none' || 'all' }}
+      what: ${{ github.event_name == 'schedule' && 'changed' || 'all' }}
 
   # A consumer's red is either loft moving under it or the consumer's own tip; which one
   # is read from its job, and a red that is the consumer's own is waived on the record
