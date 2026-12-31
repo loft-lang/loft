@@ -2904,18 +2904,3 @@ fn writes_var(b: ir::Bundle, v: ir::Node, x: integer) -> boolean {
 fn amp_rebindable_heap(t: ir::TypeT) -> boolean {
   scope_buffers::is_amp_rebindable_heap(t)
 }
-
-fn root_var(b: ir::Bundle, v: ir::Node) -> integer {
-  match scope_fn::unspan(v) {
-    NdVar { n } => n,
-    NdCall { def_nr, args } => {
-      nm = def_name(b, def_nr);
-      if (nm == "OpGetField" || nm == "OpGetVector") && len(args) > 0 {
-        root_var(b, args[0]!)
-      } else {
-        -1
-      }
-    },
-    _ => -1
-  }
-}

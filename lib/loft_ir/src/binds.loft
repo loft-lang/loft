@@ -24,6 +24,7 @@
 // attribute) and `u32::MAX` (a fn-ref naming two targets) stay values, `own::MAX` and
 // `own::UMAX`, where the Rust keeps them as values.
 use ir;
+use loop_shape;
 use own;
 use walk_view;
 pub use ir_keys::*;
@@ -4094,23 +4095,35 @@ pub fn stash_distinct(b: ir::Bundle, ops: own::Ops, d: integer, v: integer, valu
     && stash_carrier_clear(b, d, f, v, value, rb.buffer_w)
 }
 
-// The compiler temporary whose store the bind hands `v`:
+// The compiler temporaries whose stores the bind may hand `v`, one for each arm of a choice:
 // the call's return buffer, else the local the value delivers as its tail (a record literal's
 // own build buffer).  The frame re-uses it, so it clears the stash only as the bind's sole
 // witness.  `LOFT_NO_STASH_DISTINCT_TAIL` reads only the call's buffer.
 fn stash_carrier_clear(b: ir::Bundle, d: integer, f: ir::Function, v: integer, value: ir::Node, buffer_w: integer?) -> boolean {
-  w = buffer_w;
-  if w == null && env_variable("LOFT_NO_STASH_DISTINCT_TAIL") == null {
-    match delivered_tail(value) {
-      NdVar { n } => {
-        if n != v && is_compiler_generated(f, n) {
-          w = n;
-        }
-      },
-      _ => {}
+  for w in stash_carriers(b, f, v, value, buffer_w) {
+    if !sole_witness(b, d, f, v, value, w) {
+      return false;
     }
   }
-  w == null || sole_witness(b, d, f, v, value, w!)
+  true
+}
+
+fn stash_carriers(b: ir::Bundle, f: ir::Function, v: integer, value: ir::Node, buffer_w: integer?) -> vector<integer> {
+  if buffer_w != null {
+    return [buffer_w!];
+  }
+  if env_variable("LOFT_NO_STASH_DISTINCT_TAIL") != null {
+    return [];
+  }
+  match delivered_tail(value) {
+    NdVar { n } => if n != v && is_compiler_generated(f, n) { [n] } else { [] },
+    NdIf { cond: _, t, f: no } => {
+      carriers = stash_carriers(b, f, v, t, displaced_buffer_witness(b, f, v, t));
+      carriers += stash_carriers(b, f, v, no, displaced_buffer_witness(b, f, v, no));
+      carriers
+    },
+    _ => [],
+  }
 }
 
 #long "inherited"
@@ -4152,9 +4165,15 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
   } else if owned_r && (reads_v || new_record || nullable_loc || reads_view) {
     free = "stash";
   } else if frees_displaced && !s1 {
-    free = "pre";
-    proj_w = if displaced_witness_on() { projection_container_var(b, value) } else { null };
-    pre_witness = proj_w ?? (buffer_w ?? -1);
+    // `@FR-E-Asgn` — where a `break`, `continue` or `return` can leave the value, `v` keeps what
+    // it held: released first, the next free of `v` would release that store again.
+    if loop_shape::can_leave(value) {
+      free = "stash";
+    } else {
+      free = "pre";
+      proj_w = if displaced_witness_on() { projection_container_var(b, value) } else { null };
+      pre_witness = proj_w ?? (buffer_w ?? -1);
+    }
   }
   rb = ReBind {
     arm: "R3", free: free, pre_witness: pre_witness, s1: s1, reads_v: reads_v, rhs_base: rhs_base,

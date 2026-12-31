@@ -879,21 +879,23 @@ fn released(w: Walk, ops: scope_scan::Ops, stmt: ir::Node, f: ir::Function) -> i
 }
 
 // Does control never pass the end of `n`?
-fn leaves(n: ir::Node) -> boolean {
+// `halts` are the calls the asker reads as ending the program.
+pub fn leaves(n: ir::Node, halts: vector<integer> = []) -> boolean {
   match scope_fn::unspan(n) {
     NdReturn => true,
     NdBreak => true,
     NdContinue => true,
-    NdIf { t, f } => leaves(t) && leaves(f),
-    NdBlock { block } => any_leaves(block[0]!.operators),
-    NdInsert { items } => any_leaves(items),
+    NdCall { def_nr } => halts.contains(def_nr),
+    NdIf { t, f } => leaves(t, halts) && leaves(f, halts),
+    NdBlock { block } => any_leaves(block[0]!.operators, halts),
+    NdInsert { items } => any_leaves(items, halts),
     _ => false
   }
 }
 
-fn any_leaves(ops: vector<ir::Node>) -> boolean {
+fn any_leaves(ops: vector<ir::Node>, halts: vector<integer>) -> boolean {
   for o in ops {
-    if leaves(o) {
+    if leaves(o, halts) {
       return true;
     }
   }

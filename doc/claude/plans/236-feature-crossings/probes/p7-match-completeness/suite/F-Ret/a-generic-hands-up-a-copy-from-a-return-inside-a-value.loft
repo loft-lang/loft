@@ -1,0 +1,93 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A FUNCTION THAT DECLARES NO LINK HANDS UP A VALUE OF ITS OWN, FROM EVERY `return` (`@FR-F-Ret`,
+// `@FR-H-FreeTwice`).  A `return b` may stand inside a value: in an arm of the value a name takes,
+// in an argument, in a condition, in a hole of a text.  What a generic hands up there is a copy of
+// the parameter or the element, as it is from a `return` that is a statement, and the caller's own
+// list or record is still there afterwards.
+//
+// Values hand-computed: n = 3 leaves by the inner `return` with the second value, n = 4 passes it
+// and answers the first; the two inputs are read again after both calls.
+//
+// Axes it MOVES: where the `return` stands (the first value of a name, a later value, an argument, a
+//   condition, a number's value, a hole), what it hands up (a parameter, a local, an element of a
+//   list of the function, an element of a list it was given), and the type (a list, a list of
+//   lists, a list of records, a record, a text).
+//
+// @falsified-at: 0a1dcdde8 — on both backends `test_a_list` ends with "a store was freed twice",
+//   `test_what_it_hands_up` and `test_a_list_of_lists_and_of_records` crash, and `test_a_record`
+//   leaves two stores.
+// CHANNEL: the run's exit code, and the asserts.
+// ARMED: LOFT_POISON=1, LOFT_LEAK_CHECK=1, LOFT_NATIVE_LEAK_CHECK=1.
+// WITNESS: each message prints the answers and the inputs.
+// HOLDS: `test_a_text`.
+
+struct P { a: integer }
+
+fn same<T>(x: T) -> T { x }
+
+fn first_value<T>(a: T, b: T, n: integer) -> T { z = if n == 3 { return b; } else { a }; z }
+fn later_value<T>(a: T, b: T, n: integer) -> T { z = a; if n > 9 { return z; } z = if n == 3 { return b; } else { a }; z }
+fn in_argument<T>(a: T, b: T, n: integer) -> T { z = same(if n == 3 { return b; } else { a }); z }
+fn in_condition<T>(a: T, b: T, n: integer) -> T { if (if n == 3 { return b; } else { n }) > 9 { return b; } a }
+fn in_a_number<T>(a: T, b: T, n: integer) -> T { k = if n == 3 { return b; } else { 7 }; if k == 7 { a } else { b } }
+fn in_a_hole<T>(a: T, b: T, n: integer) -> T { s = "<{if n == 3 { return b; } else { 7 }}>"; if s == "<7>" { a } else { b } }
+fn a_local<T>(a: T, b: T, n: integer) -> T { q = same(b); z = same(if n == 3 { return q; } else { a }); z }
+fn an_element<T>(a: T, b: T, n: integer) -> T { q = [a, b]; z = if n == 3 { return q[1]; } else { a }; z }
+fn of_a_given<T>(q: vector<T>, a: T, n: integer) -> T { z = if n == 3 { return q[1]; } else { a }; z }
+
+#test
+fn test_a_list() {
+  p = [1];
+  q = [2];
+  got = "{first_value(p, q, 3)}{first_value(p, q, 4)}{later_value(p, q, 3)}{later_value(p, q, 4)}";
+  got += "{in_argument(p, q, 3)}{in_argument(p, q, 4)}{in_condition(p, q, 3)}{in_condition(p, q, 4)}";
+  got += "{in_a_number(p, q, 3)}{in_a_number(p, q, 4)}{in_a_hole(p, q, 3)}{in_a_hole(p, q, 4)}";
+  assert(got == "[2][1][2][1][2][1][2][1][2][1][2][1]" and p == [1] and q == [2], "a list: {got} {p} {q}");
+}
+
+#test
+fn test_what_it_hands_up() {
+  p = [1];
+  q = [2];
+  both = [p, q];
+  got = "{a_local(p, q, 3)}{a_local(p, q, 4)}{an_element(p, q, 3)}{an_element(p, q, 4)}{of_a_given(both, p, 3)}{of_a_given(both, p, 4)}";
+  assert(got == "[2][1][2][1][2][1]" and "{both}{p}{q}" == "[[1],[2]][1][2]", "handed up: {got} {both} {p} {q}");
+}
+
+#test
+fn test_a_list_of_lists_and_of_records() {
+  p = [[1]];
+  q = [[2]];
+  r = [P { a: 1 }];
+  s = [P { a: 2 }];
+  got = "{first_value(p, q, 3)}{later_value(p, q, 4)}{in_argument(p, q, 3)}{an_element(p, q, 3)}";
+  assert(got == "[[2]][[1]][[2]][[2]]" and p == [[1]] and q == [[2]], "lists: {got} {p} {q}");
+  sum = 0;
+  for n in 3..5 { sum += first_value(r, s, n)[0].a * 10 + in_argument(r, s, n)[0].a * 100 + in_a_hole(r, s, n)[0].a; }
+  assert(sum == 333 and r[0].a == 1 and s[0].a == 2, "records: {sum} {r} {s}");
+}
+
+#test
+fn test_a_record() {
+  p = P { a: 1 };
+  q = P { a: 2 };
+  sum = 0;
+  for n in 3..5 { sum += first_value(p, q, n).a + in_argument(p, q, n).a * 10 + in_condition(p, q, n).a * 100 + in_a_hole(p, q, n).a * 1000; }
+  assert(sum == 3333 and p.a == 1 and q.a == 2, "a record: {sum} {p} {q}");
+}
+
+#test
+fn test_a_text() {
+  got = "{first_value("a", "b", 3)}{later_value("a", "b", 4)}{in_argument("a", "b", 3)}{in_a_hole("a", "b", 4)}";
+  assert(got == "baba", "a text: {got}");
+}
+
+fn main() {
+  test_a_list();
+  test_what_it_hands_up();
+  test_a_list_of_lists_and_of_records();
+  test_a_record();
+  test_a_text();
+}

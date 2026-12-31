@@ -1,0 +1,102 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A STORE THAT IS ABOUT TO BE REPLACED IS RELEASED ONCE THE NEW VALUE IS THERE (`@FR-H-FreeAll`,
+// `@FR-E-Asgn`).  A tuple that a function answers lives in a record the call site keeps between
+// rounds.  Where an argument of the next call ends the round, that record is still the one of the
+// round before, and it is released once.
+//
+// Values hand-computed: x walks 1 to 4 and round 3 is left, so the firsts are 1, 2, 4 and the sum
+// of the seconds is 3 * 9; a loop that is ended at 3 has 1 and 2.
+//
+// Axes it MOVES: what the function answers (a tuple with a list, with a text, with a record), who
+//   takes it (a destructuring, a member read in place, a local that is rebound, a record local
+//   that an `if` or a `match` chooses for), and the way out (`continue`, `break`, `return`).
+//
+// @falsified-at: 0a1dcdde8 — `test_a_destructuring`, `test_a_local_that_is_rebound` and
+//   `test_a_record_that_an_arm_builds` end with "a store was freed twice", interpret; native: the
+//   second of these.
+// CHANNEL: the run's exit code, and the asserts.
+// ARMED: no instrument.
+// WITNESS: each message prints what was gathered.
+// HOLDS: `test_a_member_read_in_place`, `test_a_return`.
+
+struct P { a: integer, b: integer }
+
+fn listed(x: integer, y: integer) -> (integer, vector<integer>) { (x, [y]) }
+fn named(x: integer, y: integer) -> (integer, text) { (x, "<{y}>") }
+fn kept(x: integer, y: integer) -> (integer, P) { (x, P { a: x, b: y }) }
+
+#test
+fn test_a_destructuring() {
+  s = "";
+  sum = 0;
+  for x in 1..5 {
+    (a, l) = listed(x, if x == 3 { continue; } else { 9 });
+    s += "{a};";
+    sum += l[0]!;
+  }
+  for x in 1..5 {
+    (a, t) = named(x, if x == 3 { break; } else { 9 });
+    s += "{a}{t};";
+  }
+  assert(s == "1;2;4;1<9>;2<9>;" and sum == 27, "destructured: {s} {sum}");
+}
+
+#test
+fn test_a_member_read_in_place() {
+  s = "";
+  for x in 1..5 {
+    f = listed(x, if x == 3 { continue; } else { 9 }).0;
+    s += "{f};";
+  }
+  for x in 1..5 { s += "{kept(x, if x == 3 { continue; } else { 9 }).1.a};"; }
+  assert(s == "1;2;4;1;2;4;", "in place: {s}");
+}
+
+#test
+fn test_a_local_that_is_rebound() {
+  t = (0, [0]);
+  k = (0, P { a: 0, b: 0 });
+  for x in 1..4 { t = listed(x, if x == 3 { continue; } else { 9 }); }
+  for x in 1..4 { k = kept(x, if x == 3 { continue; } else { 9 }); }
+  assert("{t.0}{t.1} {k.0}{k.1}" == "2[9] 2{{a:2,b:9}}", "rebound: {t.0}{t.1} {k.0}{k.1}");
+}
+
+fn until(stop: integer) -> integer {
+  sum = 0;
+  for x in 1..5 {
+    (a, l) = listed(x, if x == stop { return sum; } else { 9 });
+    sum += a + l[0]!;
+  }
+  sum
+}
+
+#test
+fn test_a_return() {
+  assert(until(3) == 21 and until(9) == 46, "return: {until(3)} {until(9)}");
+}
+
+#test
+fn test_a_record_that_an_arm_builds() {
+  l = P { a: 0, b: 0 };
+  m = P { a: 0, b: 0 };
+  s = "";
+  for x in 1..5 {
+    l = if x != 3 { P { a: x, b: 9 } } else { continue; };
+    s += "{l.a};";
+  }
+  for x in 1..5 {
+    m = match x { 3 => { continue; }, _ => P { a: x, b: 9 } };
+    s += "{m.a};";
+  }
+  assert(s == "1;2;4;1;2;4;" and l.a + m.a == 8, "arm: {s} {l} {m}");
+}
+
+fn main() {
+  test_a_destructuring();
+  test_a_member_read_in_place();
+  test_a_local_that_is_rebound();
+  test_a_return();
+  test_a_record_that_an_arm_builds();
+}

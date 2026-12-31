@@ -1,0 +1,192 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// A LOCAL IS BUILT INTO ITS PLACE ONLY WHERE THE STORE RUNS (`@FR-R-MoveLast`, with
+// `@FR-E-Asgn`).  `t = P {…}; q.p = t;` may build the record in `q.p` at once, for `t` is dead
+// after it.  Where a `continue`, `break` or `return` stands between the build and the store, or
+// the store is one arm of a choice, the program may never store it, and then the place keeps what
+// it held.
+//
+// Values hand-computed: x walks 1, 2, 3 and the store is skipped at 3, so each place holds what
+// round 2 gave it, and each list what rounds 1 and 2 added.
+//
+// Each shape is a function of its own: a local bound twice in one function is not moved, nor is a
+// record into a field of a parameter.
+//
+// Axes it MOVES: what is built (a record, a list, a hash), the place (a field, a `T?` field, an
+//   element, a tuple member, a local that outlives the loop), the store (`=`, `+=`, inside a
+//   literal), what skips it (`continue`, `break`, `return`, an `if` without `else`, a jump inside
+//   the build), a store in a block of its own, an inner loop that ends before the store, and a
+//   round that is left before the build.
+//
+// @falsified-at: 0a1dcdde8 — `test_a_record`, `test_a_jump_inside_the_build`, `test_a_list` and
+//   `test_a_return` fail with what the skipped round built in the place ("{a:3,b:9}", "[3]",
+//   "[0,3,2]"), interpret and native.
+// CHANNEL: the asserts; the leak gate reads what was built and not stored.
+// ARMED: no instrument.
+// WITNESS: each message prints the places.
+// HOLDS: `test_places_that_take_a_copy`, `test_the_store_always_runs`.
+
+struct P { a: integer, b: integer }
+struct Q { p: P }
+struct O { p: P? }
+struct B { items: vector<integer> }
+struct R { k: integer, b: integer }
+
+fn zero() -> Q { Q { p: P { a: 0, b: 0 } } }
+
+fn after_a_jump() -> text {
+  q = zero();
+  for x in 1..4 { t = P { a: x, b: 9 }; if x == 3 { continue; } q.p = t; }
+  "{q.p}"
+}
+fn in_a_block() -> text {
+  q = zero();
+  for x in 1..4 { t = P { a: x, b: 9 }; if x == 3 { continue; } { q.p = t; } }
+  "{q.p}"
+}
+fn in_an_arm() -> text {
+  q = zero();
+  for x in 1..4 { t = P { a: x, b: 9 }; if x != 3 { q.p = t; } }
+  "{q.p}"
+}
+fn after_a_loop() -> text {
+  q = zero();
+  for x in 1..4 {
+    t = P { a: x, b: 9 };
+    for y in 0..5 { if y == 2 { break; } }
+    if x == 3 { continue; }
+    q.p = t;
+  }
+  "{q.p}"
+}
+fn in_an_element() -> text {
+  w = [P { a: 0, b: 0 }];
+  for x in 1..4 { t = P { a: x, b: 9 }; if x == 3 { break; } w[0] = t; }
+  "{w}"
+}
+
+#test
+fn test_a_record() {
+  s = "{after_a_jump()}{in_a_block()}{in_an_arm()}{after_a_loop()}{in_an_element()}";
+  assert(s == "{{a:2,b:9}}{{a:2,b:9}}{{a:2,b:9}}{{a:2,b:9}}[{{a:2,b:9}}]", "record: {s}");
+}
+
+fn left_record() -> text {
+  q = zero();
+  for x in 1..4 { t = P { a: x, b: if x == 3 { continue; } else { 9 } }; q.p = t; }
+  "{q.p}"
+}
+fn left_element() -> text {
+  w = [P { a: 0, b: 0 }];
+  for x in 1..4 { t = P { a: x, b: if x == 3 { continue; } else { 9 } }; w[0] = t; }
+  "{w}"
+}
+fn left_list(r: B) { for x in 1..4 { t = [x, if x == 3 { continue; } else { 9 }]; r.items = t; } }
+fn left_items(r: B) { for x in 1..4 { t = [x, if x == 3 { continue; } else { 9 }]; r.items += t; } }
+
+#test
+fn test_a_jump_inside_the_build() {
+  r = B { items: [0] };
+  g = B { items: [] };
+  left_list(r); left_items(g);
+  s = "{left_record()}{left_element()}{r.items}{g.items}";
+  assert(s == "{{a:2,b:9}}[{{a:2,b:9}}][2,9][1,9,2,9]", "inside: {s}");
+}
+
+fn list(r: B) { for x in 1..4 { b = [x]; if x == 3 { continue; } r.items = b; } }
+fn items(r: B) { for x in 1..4 { b = [x]; if x == 3 { continue; } r.items += b; } }
+fn items_in_a_block(r: B) { for x in 1..4 { b = [x]; if x == 3 { continue; } { r.items += b; } } }
+fn mk() -> B { B { items: [0] } }
+fn in_a_literal() -> text {
+  l = mk();
+  for x in 1..4 { b = [x]; if x == 3 { continue; } l = B { items: b }; }
+  "{l.items}"
+}
+fn in_an_absent_local() -> text {
+  l: B? = null;
+  for x in 1..4 { b = [x]; if x == 3 { continue; } l = B { items: b }; }
+  "{l?.items}"
+}
+fn left_before_the_build() -> text {
+  l = mk();
+  for x in 1..4 { if x == 3 { continue; } b = [x]; l = B { items: b }; }
+  "{l.items}"
+}
+
+#test
+fn test_a_list() {
+  r = mk();
+  g = B { items: [] };
+  h = B { items: [] };
+  list(r); items(g); items_in_a_block(h);
+  s = "{r.items}{g.items}{h.items}{in_a_literal()}{in_an_absent_local()}{left_before_the_build()}";
+  assert(s == "[2][1,2][1,2][2][2][2]", "list: {s}");
+}
+
+fn record_or_not(q: Q, x: integer) -> boolean { t = P { a: x, b: 9 }; if x == 3 { return false; } q.p = t; true }
+fn list_or_not(r: B, x: integer) -> boolean { b = [x, 2]; if x == 3 { return false; } r.items = b; true }
+fn items_or_not(r: B, x: integer) -> boolean { b = [x, 2]; if x == 3 { return false; } r.items += b; true }
+
+#test
+fn test_a_return() {
+  q = zero();
+  r = mk();
+  g = mk();
+  done = [record_or_not(q, 3), list_or_not(r, 3), items_or_not(g, 3)];
+  s = "{done}{q.p}{r.items}{g.items}";
+  assert(s == "[false,false,false]{{a:0,b:0}}[0][0]", "return: {s}");
+}
+
+fn into_a_nullable_field() -> text {
+  o = O { p: null };
+  for x in 1..4 { t = P { a: x, b: 9 }; if x == 3 { continue; } o.p = t; }
+  "{o.p}"
+}
+fn into_a_member() -> text {
+  m = ([0], 1);
+  for x in 1..4 { b = [x, 9]; if x == 3 { continue; } m.0 = b; }
+  "{m.0}"
+}
+fn into_a_hash() -> text {
+  h: hash<R[k]> = [];
+  for x in 1..4 {
+    t: hash<R[k]> = [R { k: 5, b: 1 }, R { k: 6, b: x }];
+    if x == 3 { break; }
+    h = t;
+  }
+  "{len(h)}:{h[6].b}"
+}
+
+#test
+fn test_places_that_take_a_copy() {
+  s = "{into_a_nullable_field()}{into_a_member()}{into_a_hash()}";
+  assert(s == "{{a:2,b:9}}[2,9]2:2", "copy: {s}");
+}
+
+#test
+fn test_the_store_always_runs() {
+  q = zero();
+  r = B { items: [] };
+  s = "";
+  for x in 1..4 {
+    if x == 2 { continue; }
+    t = P { a: x, b: 9 };
+    q.p = t;
+    b = [x];
+    r.items += b;
+    l = B { items: [x, x] };
+    s += "{q.p.a}{l.items}";
+  }
+  s += "{r.items}";
+  assert(s == "1[1,1]3[3,3][1,3]", "always: {s}");
+}
+
+fn main() {
+  test_a_record();
+  test_a_jump_inside_the_build();
+  test_a_list();
+  test_a_return();
+  test_places_that_take_a_copy();
+  test_the_store_always_runs();
+}
