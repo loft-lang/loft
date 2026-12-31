@@ -2059,3 +2059,63 @@ state 1 1:32 fn-end n_twice var 6 _elm_1=ref(boolean)["out"]
 [3,5]
 --- lacks err2
 state 
+=== each_switch_restores_the_copies_its_part_spares
+--- file p.loft
+struct Op { code: integer, a: integer }
+struct It { n: integer }
+struct In { items: vector<It>, k: integer }
+struct O { inner: In }
+struct K { key: integer, n: integer }
+struct Ed { a: integer, b: integer }
+struct W { bd: vector<Ed> }
+fn m1(ops: vector<Op>) -> integer {
+  stack: vector<integer> = [0, 0, 0, 0];
+  base = 1;
+  for pc in 0..len(ops) { op = ops[pc]!; stack[base + op.a] = op.code; }
+  stack[1] * 1000 + stack[2] * 100 + stack[3] * 10 + ops[0]!.a
+}
+fn m2(w: vector<In>) -> integer {
+  v = [It { n: 1 }, It { n: 2 }, It { n: 3 }];
+  e = w[0]!;
+  v[e.k].n = 5;
+  v[0].n * 100 + v[1].n * 10 + v[2].n + w[0]!.k * 1000
+}
+fn m3(o: O) -> integer {
+  e = o.inner;
+  e.items[1].n = 3;
+  e.items[1].n * 10 + o.inner.items[1].n
+}
+fn m4(src: vector<K>) -> integer {
+  h: hash<K[key]> = [K { key: 1, n: 10 }, K { key: 2, n: 20 }];
+  e = src[0]!;
+  h[e.key].n = 2;
+  h[1].n * 100 + h[2].n + e.n * 1000
+}
+fn mk() -> W { W { bd: [Ed { a: 1, b: 2 }] } }
+fn bump(w: W, a: integer) { w.bd[0].a = 99 + a; }
+fn bump2(w: W, a: integer) -> integer { w.bd[0].a += 10; a }
+fn bumpr(w: W, x: Ed) -> integer { w.bd[0].a = 50; x.a }
+fn ca(w: W) -> integer { e = w.bd[0]!; bump(w, e.a); e.a }
+fn cb(w: W) -> integer { e = w.bd[0]!; bump(w, e.a); w.bd[0]!.a }
+fn cc(w: W) -> integer { e = w.bd[0]!; t = bump2(w, e.a) + bump2(w, e.a); t }
+fn cd(w: W) -> integer { e = w.bd[0]!; bumpr(w, e) }
+fn ce(w: W) -> integer { e = w.bd[0]!; s = 0; for _k in 0..2 { s += bump2(w, e.a); } s }
+fn cf(w: W) -> integer { e = &w.bd[0]; bump(w, e.a); e.a }
+fn main() {
+  ops = [Op { code: 7, a: 0 }, Op { code: 8, a: 1 }];
+  w = [In { items: [], k: 2 }];
+  o = O { inner: In { items: [It { n: 0 }, It { n: 9 }], k: 0 } };
+  src = [K { key: 2, n: 4 }];
+  print("{m1(ops)} {m2(w)} {m3(o)} {m4(src)}");
+  a = mk(); b = mk(); c = mk(); d = mk(); x = mk(); f = mk();
+  print(" {ca(a)} {a.bd[0]!.a} {cb(b)} {cc(c)} {c.bd[0]!.a} {cd(d)} {d.bd[0]!.a}");
+  print(" {ce(x)} {x.bd[0]!.a} {cf(f)}\n");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 LOFT_TRACE_DISTURB=1 LOFT_NO_WRITE_ROOT_INDEX=1 --interpret p.loft >o 2>ROOT_INDEX
+--- has ROOT_INDEX
+[materialise] m1 
+[materialise] m2 
+[materialise] m4 
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 LOFT_TRACE_DISTURB=1 LOFT_NO_WRITE_CALL_ORDER=1 --interpret p.loft >o 2>CALL_ORDER
+--- has CALL_ORDER
+[materialise] cb 

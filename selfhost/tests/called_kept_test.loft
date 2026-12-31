@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — a compiled program that is kept answers as its sources stand now: after an edit of it, of a library or of the standard library, with another switch, and beside a damaged cache.
+// The cases are `said/calls_kept.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: what each run prints, and that a second run tells what the first told.
+// WITNESS: a line that is missing, or is there too often, is printed with its number.
+// HOLDS: every line of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+fn test_what_a_kept_program_answers() { called::holds("calls_kept", 9); }

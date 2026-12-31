@@ -1,0 +1,481 @@
+=== the_switch_restores_the_defect_the_guard_catches
+--- loft 1 LOFT_NO_CACHE=1 LOFT_NO_CALLEE_DISTURB=1 --interpret <loft>/tests/scripts/164-callee-disturb.loft >o0 2>e0
+--- loft 1 LOFT_NO_CACHE=1 LOFT_NO_CALLEE_DISTURB=1 LOFT_NO_LAZY_FREE=1 --interpret <loft>/tests/scripts/164-callee-disturb.loft >p0 2>f0
+--- has f0
+k2 grow, realloc: callee 
+--- lacks f0
+k2 grow, realloc: callee 3, want 3
+--- loft 1 LOFT_NO_CACHE=1 LOFT_NO_CALLEE_DISTURB=1 --native <loft>/tests/scripts/164-callee-disturb.loft >o1 2>e1
+--- loft 1 LOFT_NO_CACHE=1 LOFT_NO_CALLEE_DISTURB=1 LOFT_NO_LAZY_FREE=1 --native <loft>/tests/scripts/164-callee-disturb.loft >p1 2>f1
+--- has f1
+k2 grow, realloc: callee 
+--- lacks f1
+k2 grow, realloc: callee 3, want 3
+=== the_advice_is_given_where_a_write_follows_the_disturbance
+--- file order.loft
+struct N { xs: vector<integer> }
+struct S { nodes: vector<N> }
+fn add(s: S, n: N) -> integer { s.nodes += [n]; len(s.nodes) - 1 }
+fn after(s: S) -> integer {
+match s.nodes[0] { N { xs } => { k = add(s, N { xs: [] }); xs += [7]; k + len(xs) } }
+}
+fn ahead(s: S) -> integer {
+match s.nodes[0] { N { xs } => { xs += [7]; k = add(s, N { xs: [] }); k + len(xs) } }
+}
+fn alone(s: S) -> integer {
+match s.nodes[0] { N { xs } => { xs += [7]; len(xs) } }
+}
+fn main() {
+a = S { nodes: [N { xs: [1, 2] }] }; print("{after(a)} {a.nodes[0].xs} ");
+b = S { nodes: [N { xs: [1, 2] }] }; print("{ahead(b)} {b.nodes[0].xs} ");
+c = S { nodes: [N { xs: [1, 2] }] }; print("{alone(c)} {c.nodes[0].xs}\n");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret order.loft 2>err
+4 [1,2] 4 [1,2,7] 3 [1,2,7]
+--- has err
+in `after`, `xs` was copied out of `s` because `s` grows inside the call to `add`
+--- lacks err
+in `ahead`,
+in `alone`,
+=== the_summary_admits_the_disturbing_callees_and_no_others
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_DISTURB=1 --interpret <loft>/tests/scripts/164-callee-disturb.loft >out 2>err
+--- has err
+[disturb] n_c_param_callee 
+[disturb] n_c_param_inline 
+[disturb] n_grow_deep 
+[disturb] n_grow_field 
+[disturb] n_grow_sibling 
+[disturb] n_grow_vec 
+[disturb] n_k_param_callee 
+[disturb] n_k_param_inline 
+[disturb] n_rebuild_field 
+[disturb] n_remove_first 
+[disturb] n_remove_last 
+[disturb] t_6vector_clear 
+[disturb] t_6vector_sort 
+[disturb] t_6vector_sort_by 
+--- lacks err
+[disturb] n_mk 
+[disturb] n_write_other_field 
+[disturb] n_touch_nothing 
+[disturb] n_pair 
+[disturb] n_c_grow_inline 
+[disturb] n_c_grow_callee 
+[disturb] n_c_vec_inline 
+[disturb] n_c_vec_callee 
+[disturb] n_c_deep_callee 
+[disturb] n_c_text_inline 
+[disturb] n_c_text_callee 
+[disturb] n_c_rm_moves_inline 
+[disturb] n_c_rm_moves_callee 
+[disturb] n_c_rm_below_inline 
+[disturb] n_c_rm_below_callee 
+[disturb] n_c_alias_inline 
+[disturb] n_c_alias_callee 
+[disturb] n_c_other_inline 
+[disturb] n_c_other_callee 
+[disturb] n_c_rebuild_inline 
+[disturb] n_c_rebuild_callee 
+[disturb] n_c_plain_inline 
+[disturb] n_c_plain_callee 
+[disturb] n_c_sibling_inline 
+[disturb] n_c_sibling_callee 
+[disturb] n_c_unrelated_inline 
+[disturb] n_c_unrelated_callee 
+[disturb] n_c_write_inline 
+[disturb] n_c_write_callee 
+[disturb] n_c_rm_write_inline 
+[disturb] n_c_rm_write_callee 
+[disturb] n_k_grow_inline 
+[disturb] n_k_grow_callee 
+[disturb] n_k_vec_callee 
+[disturb] n_k_deep_callee 
+[disturb] n_k_text_inline 
+[disturb] n_k_text_callee 
+[disturb] n_k_rm_moves_inline 
+[disturb] n_k_rm_moves_callee 
+[disturb] n_k_write_inline 
+[disturb] n_k_write_callee 
+[disturb] n_k_rm_write_inline 
+[disturb] n_k_rm_write_callee 
+[disturb] n_main 
+=== a_view_read_only_into_an_argument_is_not_live_across_the_callee_interpret
+--- file p.loft
+struct N { xs: vector<integer> }
+struct S { nodes: vector<N> }
+fn mk() -> S { S { nodes: [N { xs: [1, 2] }, N { xs: [3, 4] }] } }
+fn grow(s: S) { for k in 0..20 { s.nodes += [N { xs: [100 + k] }]; } }
+fn add(s: S, n: N) -> integer { grow(s); len(s.nodes) * 100 + n.xs[0] * 10 + n.xs[1] }
+fn add_vec(s: S, v: vector<integer>) -> integer { grow(s); len(s.nodes) * 100 + v[0] * 10 + v[1] }
+fn add_int(s: S, k: integer) -> integer { grow(s); len(s.nodes) * 100 + k }
+fn add_text(s: S, t: text) -> integer { grow(s); len(s.nodes) * 100 + len(t) }
+fn rm(s: S, n: N) -> integer { s.nodes.remove(0); len(s.nodes) * 100 + n.xs[0] * 10 + n.xs[1] }
+fn reset(s: &S, n: N) -> integer { s = S { nodes: [N { xs: [9] }] }; len(s.nodes) * 100 + n.xs[0] * 10 + n.xs[1] }
+fn g_lit(s: S) -> integer { match s.nodes[0] { N { xs } => add(s, N { xs: xs }) } }
+fn g_elem(s: S) -> integer { match s.nodes[0] { N { xs } => add_int(s, xs[1]) } }
+fn g_len(s: S) -> integer { match s.nodes[0] { N { xs } => add_int(s, len(xs)) } }
+fn g_plain(s: S) -> integer { nd = s.nodes[0]; add(s, N { xs: nd.xs }) }
+fn r_lit(s: S) -> integer { match s.nodes[0] { N { xs } => rm(s, N { xs: xs }) } }
+fn a_lit(s: &S) -> integer { match s.nodes[0] { N { xs } => reset(s, N { xs: xs }) } }
+fn k_view(s: S) -> integer { match s.nodes[0] { N { xs } => add_vec(s, xs) } }
+fn k_text(s: S) -> integer { match s.nodes[0] { N { xs } => add_text(s, "{xs}") } }
+fn k_next(s: S) -> integer { match s.nodes[0] { N { xs } => { r = add(s, N { xs: xs }); r + xs[1] } } }
+fn k_same(s: S) -> integer { match s.nodes[0] { N { xs } => add(s, N { xs: xs }) + xs[1] } }
+fn k_two(s: S) -> integer { match s.nodes[0] { N { xs } => add(s, N { xs: xs }) + add(s, N { xs: xs }) } }
+fn k_loop(s: S) -> integer { t = 0; match s.nodes[0] { N { xs } => { for _ in 0..2 { t += add(s, N { xs: xs }); } } } t }
+fn k_rm_next(s: S) -> integer { match s.nodes[0] { N { xs } => { r = rm(s, N { xs: xs }); r * 10 + xs[1] } } }
+fn main() {
+  s1 = mk(); s2 = mk(); s3 = mk(); s4 = mk(); s5 = mk(); s6 = mk(); s7 = mk();
+  s8 = mk(); s9 = mk(); s10 = mk(); s11 = mk(); s12 = mk(); s13 = mk();
+  print("{g_lit(s1)} {g_elem(s2)} {g_len(s3)} {g_plain(s4)} {r_lit(s5)} {a_lit(s6)} {s6.nodes[0].xs} ");
+  print("{k_view(s7)} {k_text(s8)} {k_next(s9)} {k_same(s10)} {k_two(s11)} {k_loop(s12)} {k_rm_next(s13)}\n");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 LOFT_TRACE_DISTURB=1 --interpret p.loft 2>err
+2212 2202 2202 2212 112 112 [9] 2212 2205 2214 2214 6424 6424 1122
+--- has err
+[materialise] k_view `xs`
+[materialise] k_text `xs`
+[materialise] k_next `xs`
+[materialise] k_same `xs`
+[materialise] k_two `xs`
+[materialise] k_loop `xs`
+[materialise] k_rm_next `xs`
+--- lacks err
+[materialise] g_lit 
+[materialise] g_elem 
+[materialise] g_len 
+[materialise] g_plain 
+[materialise] r_lit 
+[materialise] a_lit 
+in `k_view`,
+in `k_text`,
+in `k_next`,
+in `k_same`,
+in `k_two`,
+in `k_loop`,
+in `k_rm_next`,
+=== a_view_read_only_into_an_argument_is_not_live_across_the_callee_native_c
+--- file p.loft
+struct N { xs: vector<integer> }
+struct S { nodes: vector<N> }
+fn mk() -> S { S { nodes: [N { xs: [1, 2] }, N { xs: [3, 4] }] } }
+fn grow(s: S) { for k in 0..20 { s.nodes += [N { xs: [100 + k] }]; } }
+fn add(s: S, n: N) -> integer { grow(s); len(s.nodes) * 100 + n.xs[0] * 10 + n.xs[1] }
+fn add_vec(s: S, v: vector<integer>) -> integer { grow(s); len(s.nodes) * 100 + v[0] * 10 + v[1] }
+fn add_int(s: S, k: integer) -> integer { grow(s); len(s.nodes) * 100 + k }
+fn add_text(s: S, t: text) -> integer { grow(s); len(s.nodes) * 100 + len(t) }
+fn rm(s: S, n: N) -> integer { s.nodes.remove(0); len(s.nodes) * 100 + n.xs[0] * 10 + n.xs[1] }
+fn reset(s: &S, n: N) -> integer { s = S { nodes: [N { xs: [9] }] }; len(s.nodes) * 100 + n.xs[0] * 10 + n.xs[1] }
+fn g_lit(s: S) -> integer { match s.nodes[0] { N { xs } => add(s, N { xs: xs }) } }
+fn g_elem(s: S) -> integer { match s.nodes[0] { N { xs } => add_int(s, xs[1]) } }
+fn g_len(s: S) -> integer { match s.nodes[0] { N { xs } => add_int(s, len(xs)) } }
+fn g_plain(s: S) -> integer { nd = s.nodes[0]; add(s, N { xs: nd.xs }) }
+fn r_lit(s: S) -> integer { match s.nodes[0] { N { xs } => rm(s, N { xs: xs }) } }
+fn a_lit(s: &S) -> integer { match s.nodes[0] { N { xs } => reset(s, N { xs: xs }) } }
+fn k_view(s: S) -> integer { match s.nodes[0] { N { xs } => add_vec(s, xs) } }
+fn k_text(s: S) -> integer { match s.nodes[0] { N { xs } => add_text(s, "{xs}") } }
+fn k_next(s: S) -> integer { match s.nodes[0] { N { xs } => { r = add(s, N { xs: xs }); r + xs[1] } } }
+fn k_same(s: S) -> integer { match s.nodes[0] { N { xs } => add(s, N { xs: xs }) + xs[1] } }
+fn k_two(s: S) -> integer { match s.nodes[0] { N { xs } => add(s, N { xs: xs }) + add(s, N { xs: xs }) } }
+fn k_loop(s: S) -> integer { t = 0; match s.nodes[0] { N { xs } => { for _ in 0..2 { t += add(s, N { xs: xs }); } } } t }
+fn k_rm_next(s: S) -> integer { match s.nodes[0] { N { xs } => { r = rm(s, N { xs: xs }); r * 10 + xs[1] } } }
+fn main() {
+  s1 = mk(); s2 = mk(); s3 = mk(); s4 = mk(); s5 = mk(); s6 = mk(); s7 = mk();
+  s8 = mk(); s9 = mk(); s10 = mk(); s11 = mk(); s12 = mk(); s13 = mk();
+  print("{g_lit(s1)} {g_elem(s2)} {g_len(s3)} {g_plain(s4)} {r_lit(s5)} {a_lit(s6)} {s6.nodes[0].xs} ");
+  print("{k_view(s7)} {k_text(s8)} {k_next(s9)} {k_same(s10)} {k_two(s11)} {k_loop(s12)} {k_rm_next(s13)}\n");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_TRACE_DISTURB=1 --native-c p.loft 2>err
+2212 2202 2202 2212 112 112 [9] 2212 2205 2214 2214 6424 6424 1122
+--- has err
+[materialise] k_view `xs`
+[materialise] k_text `xs`
+[materialise] k_next `xs`
+[materialise] k_same `xs`
+[materialise] k_two `xs`
+[materialise] k_loop `xs`
+[materialise] k_rm_next `xs`
+--- lacks err
+[materialise] g_lit 
+[materialise] g_elem 
+[materialise] g_len 
+[materialise] g_plain 
+[materialise] r_lit 
+[materialise] a_lit 
+in `k_view`,
+in `k_text`,
+in `k_next`,
+in `k_same`,
+in `k_two`,
+in `k_loop`,
+in `k_rm_next`,
+=== a_bind_copies_only_where_a_write_reaches_a_later_read_interpret
+--- file p.loft
+struct Op { code: integer, a: integer }
+struct It { n: integer }
+struct In { items: vector<It>, k: integer }
+struct O { inner: In }
+struct K { key: integer, n: integer }
+struct Ed { a: integer, b: integer }
+struct W { bd: vector<Ed> }
+fn m1(ops: vector<Op>) -> integer {
+  stack: vector<integer> = [0, 0, 0, 0];
+  base = 1;
+  for pc in 0..len(ops) { op = ops[pc]!; stack[base + op.a] = op.code; }
+  stack[1] * 1000 + stack[2] * 100 + stack[3] * 10 + ops[0]!.a
+}
+fn m2(w: vector<In>) -> integer {
+  v = [It { n: 1 }, It { n: 2 }, It { n: 3 }];
+  e = w[0]!;
+  v[e.k].n = 5;
+  v[0].n * 100 + v[1].n * 10 + v[2].n + w[0]!.k * 1000
+}
+fn m3(o: O) -> integer {
+  e = o.inner;
+  e.items[1].n = 3;
+  e.items[1].n * 10 + o.inner.items[1].n
+}
+fn m4(src: vector<K>) -> integer {
+  h: hash<K[key]> = [K { key: 1, n: 10 }, K { key: 2, n: 20 }];
+  e = src[0]!;
+  h[e.key].n = 2;
+  h[1].n * 100 + h[2].n + e.n * 1000
+}
+fn mk() -> W { W { bd: [Ed { a: 1, b: 2 }] } }
+fn bump(w: W, a: integer) { w.bd[0].a = 99 + a; }
+fn bump2(w: W, a: integer) -> integer { w.bd[0].a += 10; a }
+fn bumpr(w: W, x: Ed) -> integer { w.bd[0].a = 50; x.a }
+fn ca(w: W) -> integer { e = w.bd[0]!; bump(w, e.a); e.a }
+fn cb(w: W) -> integer { e = w.bd[0]!; bump(w, e.a); w.bd[0]!.a }
+fn cc(w: W) -> integer { e = w.bd[0]!; t = bump2(w, e.a) + bump2(w, e.a); t }
+fn cd(w: W) -> integer { e = w.bd[0]!; bumpr(w, e) }
+fn ce(w: W) -> integer { e = w.bd[0]!; s = 0; for _k in 0..2 { s += bump2(w, e.a); } s }
+fn cf(w: W) -> integer { e = &w.bd[0]; bump(w, e.a); e.a }
+fn main() {
+  ops = [Op { code: 7, a: 0 }, Op { code: 8, a: 1 }];
+  w = [In { items: [], k: 2 }];
+  o = O { inner: In { items: [It { n: 0 }, It { n: 9 }], k: 0 } };
+  src = [K { key: 2, n: 4 }];
+  print("{m1(ops)} {m2(w)} {m3(o)} {m4(src)}");
+  a = mk(); b = mk(); c = mk(); d = mk(); x = mk(); f = mk();
+  print(" {ca(a)} {a.bd[0]!.a} {cb(b)} {cc(c)} {c.bd[0]!.a} {cd(d)} {d.bd[0]!.a}");
+  print(" {ce(x)} {x.bd[0]!.a} {cf(f)}\n");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 LOFT_TRACE_DISTURB=1 --interpret p.loft 2>err
+7800 2125 39 5002 1 100 100 2 21 1 50 2 21 100
+--- has err
+[materialise] m3 
+[materialise] ca 
+[materialise] cc 
+[materialise] cd 
+[materialise] ce 
+--- lacks err
+[materialise] m1 
+[materialise] m2 
+[materialise] m4 
+[materialise] cb 
+=== a_bind_copies_only_where_a_write_reaches_a_later_read_native_c
+--- file p.loft
+struct Op { code: integer, a: integer }
+struct It { n: integer }
+struct In { items: vector<It>, k: integer }
+struct O { inner: In }
+struct K { key: integer, n: integer }
+struct Ed { a: integer, b: integer }
+struct W { bd: vector<Ed> }
+fn m1(ops: vector<Op>) -> integer {
+  stack: vector<integer> = [0, 0, 0, 0];
+  base = 1;
+  for pc in 0..len(ops) { op = ops[pc]!; stack[base + op.a] = op.code; }
+  stack[1] * 1000 + stack[2] * 100 + stack[3] * 10 + ops[0]!.a
+}
+fn m2(w: vector<In>) -> integer {
+  v = [It { n: 1 }, It { n: 2 }, It { n: 3 }];
+  e = w[0]!;
+  v[e.k].n = 5;
+  v[0].n * 100 + v[1].n * 10 + v[2].n + w[0]!.k * 1000
+}
+fn m3(o: O) -> integer {
+  e = o.inner;
+  e.items[1].n = 3;
+  e.items[1].n * 10 + o.inner.items[1].n
+}
+fn m4(src: vector<K>) -> integer {
+  h: hash<K[key]> = [K { key: 1, n: 10 }, K { key: 2, n: 20 }];
+  e = src[0]!;
+  h[e.key].n = 2;
+  h[1].n * 100 + h[2].n + e.n * 1000
+}
+fn mk() -> W { W { bd: [Ed { a: 1, b: 2 }] } }
+fn bump(w: W, a: integer) { w.bd[0].a = 99 + a; }
+fn bump2(w: W, a: integer) -> integer { w.bd[0].a += 10; a }
+fn bumpr(w: W, x: Ed) -> integer { w.bd[0].a = 50; x.a }
+fn ca(w: W) -> integer { e = w.bd[0]!; bump(w, e.a); e.a }
+fn cb(w: W) -> integer { e = w.bd[0]!; bump(w, e.a); w.bd[0]!.a }
+fn cc(w: W) -> integer { e = w.bd[0]!; t = bump2(w, e.a) + bump2(w, e.a); t }
+fn cd(w: W) -> integer { e = w.bd[0]!; bumpr(w, e) }
+fn ce(w: W) -> integer { e = w.bd[0]!; s = 0; for _k in 0..2 { s += bump2(w, e.a); } s }
+fn cf(w: W) -> integer { e = &w.bd[0]; bump(w, e.a); e.a }
+fn main() {
+  ops = [Op { code: 7, a: 0 }, Op { code: 8, a: 1 }];
+  w = [In { items: [], k: 2 }];
+  o = O { inner: In { items: [It { n: 0 }, It { n: 9 }], k: 0 } };
+  src = [K { key: 2, n: 4 }];
+  print("{m1(ops)} {m2(w)} {m3(o)} {m4(src)}");
+  a = mk(); b = mk(); c = mk(); d = mk(); x = mk(); f = mk();
+  print(" {ca(a)} {a.bd[0]!.a} {cb(b)} {cc(c)} {c.bd[0]!.a} {cd(d)} {d.bd[0]!.a}");
+  print(" {ce(x)} {x.bd[0]!.a} {cf(f)}\n");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_TRACE_DISTURB=1 --native-c p.loft 2>err
+7800 2125 39 5002 1 100 100 2 21 1 50 2 21 100
+--- has err
+[materialise] m3 
+[materialise] ca 
+[materialise] cc 
+[materialise] cd 
+[materialise] ce 
+--- lacks err
+[materialise] m1 
+[materialise] m2 
+[materialise] m4 
+[materialise] cb 
+=== a_bind_written_back_into_its_place_keeps_the_view_interpret
+--- file p.loft
+struct Ent { id: integer, q: integer, en: integer }
+struct In { a: integer }
+struct O { inner: In, b: integer }
+fn mk() -> vector<Ent> { [Ent { id: 1, q: 10, en: 100 }, Ent { id: 2, q: 20, en: 200 }, Ent { id: 3, q: 30, en: 300 }] }
+fn cs(v: vector<Ent>) -> integer { s = 0; for x in v { s += x.q * 1000 + x.en; } s }
+fn bump(x: Ent) { x.en += 7; }
+fn w01(v: vector<Ent>) -> integer {
+  for i in 0..len(v) {
+    e = v[i]?; e.en += 10; t = 0;
+    for o in v { if o.id != e.id && o.q == e.q { t += 1; } }
+    e.q += t + 1; v[i] = e;
+  }
+  cs(v)
+}
+fn w02(v: vector<Ent>) -> integer {
+  s = 0;
+  for i in 0..len(v) { e = v[i]?; e.en += 10; for o in v { s += o.en; } v[i] = e; }
+  s * 1000000 + cs(v)
+}
+fn w04(v: vector<Ent>) -> integer {
+  for i in 0..len(v) { e = v[i]?; e.en += 10; if e.id == 2 { continue; } v[i] = e; }
+  cs(v)
+}
+fn w08(v: vector<Ent>) -> integer { for i in 0..len(v) { e = v[i]?; bump(e); v[i] = e; } cs(v) }
+fn w10(o: O) -> integer { for _k in 0..3 { c = o.inner; c.a += 1; o.inner = c; } o.inner.a }
+fn w12(v: vector<Ent>) -> integer { a = v[0]?; b = v[0]?; a.en += 1; b.q += 1; v[0] = a; v[0] = b; cs(v) }
+fn w16(v: vector<Ent>) -> integer {
+  s = 0;
+  for i in 0..len(v) { e = v[i]?; e.en += 1; s += v[i]!.q; v[i] = e; }
+  s * 1000000 + cs(v)
+}
+fn main() {
+  print("{w01(mk())} {w02(mk())} {w04(mk())} {w08(mk())} {w10(O { inner: In { a: 5 }, b: 1 })}");
+  print(" {w12(mk())} {w16(mk())}\n");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 LOFT_TRACE_DISTURB=1 --interpret p.loft 2>err
+63630 1830060630 60620 60621 8 61600 60060603
+--- has err
+[materialise] w02 
+[materialise] w04 
+[materialise] w12 
+--- lacks err
+[materialise] w01 
+[materialise] w08 
+[materialise] w10 
+[materialise] w16 
+=== a_bind_written_back_into_its_place_keeps_the_view_native_c
+--- file p.loft
+struct Ent { id: integer, q: integer, en: integer }
+struct In { a: integer }
+struct O { inner: In, b: integer }
+fn mk() -> vector<Ent> { [Ent { id: 1, q: 10, en: 100 }, Ent { id: 2, q: 20, en: 200 }, Ent { id: 3, q: 30, en: 300 }] }
+fn cs(v: vector<Ent>) -> integer { s = 0; for x in v { s += x.q * 1000 + x.en; } s }
+fn bump(x: Ent) { x.en += 7; }
+fn w01(v: vector<Ent>) -> integer {
+  for i in 0..len(v) {
+    e = v[i]?; e.en += 10; t = 0;
+    for o in v { if o.id != e.id && o.q == e.q { t += 1; } }
+    e.q += t + 1; v[i] = e;
+  }
+  cs(v)
+}
+fn w02(v: vector<Ent>) -> integer {
+  s = 0;
+  for i in 0..len(v) { e = v[i]?; e.en += 10; for o in v { s += o.en; } v[i] = e; }
+  s * 1000000 + cs(v)
+}
+fn w04(v: vector<Ent>) -> integer {
+  for i in 0..len(v) { e = v[i]?; e.en += 10; if e.id == 2 { continue; } v[i] = e; }
+  cs(v)
+}
+fn w08(v: vector<Ent>) -> integer { for i in 0..len(v) { e = v[i]?; bump(e); v[i] = e; } cs(v) }
+fn w10(o: O) -> integer { for _k in 0..3 { c = o.inner; c.a += 1; o.inner = c; } o.inner.a }
+fn w12(v: vector<Ent>) -> integer { a = v[0]?; b = v[0]?; a.en += 1; b.q += 1; v[0] = a; v[0] = b; cs(v) }
+fn w16(v: vector<Ent>) -> integer {
+  s = 0;
+  for i in 0..len(v) { e = v[i]?; e.en += 1; s += v[i]!.q; v[i] = e; }
+  s * 1000000 + cs(v)
+}
+fn main() {
+  print("{w01(mk())} {w02(mk())} {w04(mk())} {w08(mk())} {w10(O { inner: In { a: 5 }, b: 1 })}");
+  print(" {w12(mk())} {w16(mk())}\n");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_TRACE_DISTURB=1 --native-c p.loft 2>err
+63630 1830060630 60620 60621 8 61600 60060603
+--- has err
+[materialise] w02 
+[materialise] w04 
+[materialise] w12 
+--- lacks err
+[materialise] w01 
+[materialise] w08 
+[materialise] w10 
+[materialise] w16 
+=== the_write_back_switch_restores_the_copies
+--- file p.loft
+struct Ent { id: integer, q: integer, en: integer }
+struct In { a: integer }
+struct O { inner: In, b: integer }
+fn mk() -> vector<Ent> { [Ent { id: 1, q: 10, en: 100 }, Ent { id: 2, q: 20, en: 200 }, Ent { id: 3, q: 30, en: 300 }] }
+fn cs(v: vector<Ent>) -> integer { s = 0; for x in v { s += x.q * 1000 + x.en; } s }
+fn bump(x: Ent) { x.en += 7; }
+fn w01(v: vector<Ent>) -> integer {
+  for i in 0..len(v) {
+    e = v[i]?; e.en += 10; t = 0;
+    for o in v { if o.id != e.id && o.q == e.q { t += 1; } }
+    e.q += t + 1; v[i] = e;
+  }
+  cs(v)
+}
+fn w02(v: vector<Ent>) -> integer {
+  s = 0;
+  for i in 0..len(v) { e = v[i]?; e.en += 10; for o in v { s += o.en; } v[i] = e; }
+  s * 1000000 + cs(v)
+}
+fn w04(v: vector<Ent>) -> integer {
+  for i in 0..len(v) { e = v[i]?; e.en += 10; if e.id == 2 { continue; } v[i] = e; }
+  cs(v)
+}
+fn w08(v: vector<Ent>) -> integer { for i in 0..len(v) { e = v[i]?; bump(e); v[i] = e; } cs(v) }
+fn w10(o: O) -> integer { for _k in 0..3 { c = o.inner; c.a += 1; o.inner = c; } o.inner.a }
+fn w12(v: vector<Ent>) -> integer { a = v[0]?; b = v[0]?; a.en += 1; b.q += 1; v[0] = a; v[0] = b; cs(v) }
+fn w16(v: vector<Ent>) -> integer {
+  s = 0;
+  for i in 0..len(v) { e = v[i]?; e.en += 1; s += v[i]!.q; v[i] = e; }
+  s * 1000000 + cs(v)
+}
+fn main() {
+  print("{w01(mk())} {w02(mk())} {w04(mk())} {w08(mk())} {w10(O { inner: In { a: 5 }, b: 1 })}");
+  print(" {w12(mk())} {w16(mk())}\n");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 LOFT_TRACE_DISTURB=1 LOFT_NO_WRITE_BACK_VIEW=1 --interpret p.loft 2>err
+63630 1830060630 60620 60621 8 61600 60060603
+--- has err
+[materialise] w01 
+[materialise] w08 
+[materialise] w10 
+[materialise] w16 
