@@ -4,6 +4,7 @@
 // @PLN249 — settings, environment readers, and `.placed` stage-handoff sidecar for per-file compilation
 
 use ir;
+use binds;
 use lib_ids;
 use ir_keys;
 
@@ -473,9 +474,10 @@ pub fn c_units_asked() -> boolean {
 }
 
 // Mirrors `main` setting `p.data.per_file`: active when headers are read, written, or checked,
-// when a link seed is handed in, or when `LOFT_PER_FILE=1` explicitly requests per-file mode.
+// or when a link seed is handed in (`LOFT_PER_FILE` asks the driver to prepare those; a whole
+// fallback keeps `LOFT_PER_FILE=1` in the environment while clearing them).
 pub fn per_file_env() -> boolean {
-  headers_dir() != "" || write_dir() != "" || check_dir() != "" || link_seed_path() != "" || (env_variable("LOFT_PER_FILE") ?? "").trim() == "1"
+  headers_dir() != "" || write_dir() != "" || check_dir() != "" || link_seed_path() != ""
 }
 
 // `per_file::unit_use`: `<id>=<label>=<file>;...` from `LOFT_UNIT_USE`.
