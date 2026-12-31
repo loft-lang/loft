@@ -63,6 +63,14 @@ impl Run<'_> {
             return Val::unknown();
         }
         let site = self.site(node, Origin::ValueCall(g));
+        // A closure it answers is made anew: the name it is bound to releases it, whichever call
+        // borrows it.
+        if let crate::data::Type::Function(_, ret, ..) =
+            self.data.def(self.d_nr).variables.tp(g).base()
+            && matches!(ret.base(), crate::data::Type::Function(..))
+        {
+            self.fn_fresh_sites.insert(site);
+        }
         let k = Self::fresh(st, site);
         let mut pts: Pts = [Pt::Store(k)].into();
         if keyed {

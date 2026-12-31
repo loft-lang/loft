@@ -163,6 +163,8 @@ scripts/c_lint_census.py	--help
 scripts/c_release_share.py	--help
 scripts/c_sweep.py	--help
 scripts/campaign_review.py	--help
+scripts/cargo_turn.py	list
+scripts/cargo_turn_test.py	--help
 scripts/catches_records.py	--help
 scripts/chain_times.py	--help
 scripts/chain_times_test.py	--help

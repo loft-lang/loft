@@ -2795,18 +2795,10 @@ impl Function {
         t.amp_linked_by = link;
     }
 
-    /// `@FR-N-Guard` — the other names that may be the place `v` names, so a write by any of
-    /// them ends a proof made under another: the locals joined to `v` by `&` binds, either way
-    /// and through a link to a link, and — for a `&` parameter — every other `&` parameter
-    /// whose declared type can be the same place, since a caller may hand one variable to
-    /// both (`(F-ParamHeap)`; validity is read from the declared types, not the callers).
-    /// A name too many only ends a proof early and warns; a name too few lets a type that
-    /// says non-null hold null.
-    pub fn same_place_names(&self, v: u16) -> Vec<u16> {
-        let mut out: Vec<u16> = Vec::new();
-        let mut todo = vec![v];
-        // A HEAP `&` link publishes its target as a dep on its own type rather than through
-        // `record_amp_link` (`amp_linked_by` says why): those pairs are edges too.
+    /// Each `&` bind as (the link, the name it was bound through).  A HEAP link publishes its
+    /// target as a dep on its own type rather than through `record_amp_link` (`amp_linked_by`
+    /// says why): those pairs are edges too.
+    fn link_edges(&self) -> Vec<(u16, u16)> {
         let mut edges = self.amp_link_edges.clone();
         for (l, var) in self.variables.iter().enumerate() {
             let l = l as u16;
@@ -2818,6 +2810,38 @@ impl Function {
                 }
             }
         }
+        edges
+    }
+
+    /// `@FR-N-Guard`, `@FR-B-Ref-Lvalue` — the links made through `v`, and through those.
+    /// `v = &E` points `v` elsewhere and writes no place, so of the names beside `v` only
+    /// these may read otherwise after it.
+    pub fn links_through(&self, v: u16) -> Vec<u16> {
+        let edges = self.link_edges();
+        let mut out: Vec<u16> = Vec::new();
+        let mut todo = vec![v];
+        while let Some(n) = todo.pop() {
+            for &(link, through) in &edges {
+                if through == n && link != v && !out.contains(&link) {
+                    out.push(link);
+                    todo.push(link);
+                }
+            }
+        }
+        out
+    }
+
+    /// `@FR-N-Guard` — the other names that may be the place `v` names, so a write by any of
+    /// them ends a proof made under another: the locals joined to `v` by `&` binds, either way
+    /// and through a link to a link, and — for a `&` parameter — every other `&` parameter
+    /// whose declared type can be the same place, since a caller may hand one variable to
+    /// both (`(F-ParamHeap)`; validity is read from the declared types, not the callers).
+    /// A name too many only ends a proof early and warns; a name too few lets a type that
+    /// says non-null hold null.
+    pub fn same_place_names(&self, v: u16) -> Vec<u16> {
+        let mut out: Vec<u16> = Vec::new();
+        let mut todo = vec![v];
+        let edges = self.link_edges();
         while let Some(n) = todo.pop() {
             for &(a, b) in &edges {
                 let other = if a == n {
