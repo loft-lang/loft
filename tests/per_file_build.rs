@@ -905,8 +905,6 @@ fn each_member_alone_is_its_cut(name: &str, files: &[(&str, &str)], cycle: &[&st
                 ("LOFT_PLACE_OVER_PARSED", "1"),
                 ("LOFT_LONE_MEMBER", "1"),
                 ("LOFT_UNIT_USE", &bind),
-                ("LOFT_RENUMBER_VARS", "1"),
-                ("LOFT_PIN_RETURN_CLASS", "1"),
             ],
         );
         assert!(!cut.is_empty(), "the whole build cut no unit for {file}");
@@ -2574,7 +2572,7 @@ fn a_text_answered_from_a_placed_function_takes_the_callers_buffer_alone() {
     }
     let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "w", &[]);
     assert!(
-        cut.contains("loft_text *v3____tret_1"),
+        cut.contains("loft_text *v1____tret"),
         "the whole build hands `w::author_spelling` its caller's buffer"
     );
     let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
