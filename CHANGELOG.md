@@ -1221,6 +1221,12 @@ a read went from about 930 ns to 80 ns.
 **Loading a checked image costs less.**  `store_load`'s check of a large file adds about a
 fifth to the load, where it added up to half again; a small file is unchanged.
 
+**Walking a tree through a function that answers its children is no longer quadratic.**  With
+`fn kids(t: Tree) -> vector<Tree> { t.kids }`, the loop `for c in kids(t) { … }` copied the whole list,
+and everything below it, at every node.  Where the caller only reads the answer, and nothing it runs
+meanwhile can change what the list holds, the list is now read where it lies.  A function that builds its
+answer (`[l, r]`) still hands over a list of its own (loft#3171).
+
 **A large program compiles faster.**  A function that changes a record with many fields no
 longer re-checks every field against every element parameter, only the fields that can hold the
 element.  The 200 files of the self-hosted front end went from about 16 to 12 minutes, the
@@ -1240,6 +1246,12 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A function that answers a list inside a member of its argument answers a copy.**  Where two structs
+contain each other (`struct Bx { inn: In }`, `struct In { ps: vector<integer>, up: Bx? }`),
+`fn f(b: Bx) -> vector<integer> { b.inn.ps }` handed up the list of `b` itself, and an append to the answer
+changed `b`.  So did `t.h[3]?.ps` out of a hash, and `(o ?? d).inn.ps`; with an `if` in that place a list could
+be released twice, which stopped the program (loft#3660).
 
 **A part of a list's element that a pattern captured keeps the value it matched when the list moves.**  In
 `if ds[0]!.s is Box { c } { ds += […]; … }`, with a `!` in the subject, `c` went on naming the room the list had: it read

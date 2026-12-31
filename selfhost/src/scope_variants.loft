@@ -1045,7 +1045,7 @@ pub fn copied_callee(b: ir::Bundle, from: integer, caller: integer, g: integer) 
 // @PLN249 B16 — can `caller` take a variant of `g`?  Always, but in a per-file build only one of its own file or
 // of the standard library: a variant is written beside its callee's body, and a callee of another
 // file has its body in a unit compiled apart, which a call from here must not change.
-fn in_reach(b: ir::Bundle, caller: integer, g: integer) -> boolean {
+pub fn in_reach(b: ir::Bundle, caller: integer, g: integer) -> boolean {
   !binds::out_of_home(b, binds::home_of(b, caller), g)
 }
 
