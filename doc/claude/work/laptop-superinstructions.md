@@ -17,6 +17,7 @@ cures.
 
 | Order | Work | Done when |
 |---|---|---|
+| **with your offer of #3171**, a red check of yours | `tests/coroutine_view.rs`, test `an_item_is_read_in_place_exactly_where_no_program_can_tell`, is red on `integration-ready` since your cure of the copies that saw a later write.  No answer is wrong: an optimisation got lost.  Eighteen loops that read each item in place copy it now, with the reason "the turn can write a record of the item's type", also where the function called only reads: `t += val(r)`, `r.tot()`, and `filter(ps as iterator<P>, |p| { p.a % 2 == 1 })`.  So the question what a called function writes seems to be answered with "anything" there, for a named function as well as for a lambda; look first whether `use_analysis::params_written_through`, which your #3171 asks, already answers it, and whether your tree still has the red.  Do not write the new verdicts into the test to make it green: only a line whose copy a program can really tell may change, each with that program | the test is green with the old verdicts, or each changed line has its program; the port decides the same; your cells of the cure stay right |
 | waits for a decision | **#3171**, step 2: A or B of the design on the issue. Step 1 is offered, and the numbers the choice waits for are on the issue | the owner or the merger has chosen, and the row says which |
 
 ## Where new cells go
