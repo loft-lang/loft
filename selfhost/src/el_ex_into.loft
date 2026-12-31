@@ -1980,7 +1980,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
               if !e.first_pass {
                 list += el_ex_slot::nullable_slot_write(e, vars, sed, slot_ref, x.code);
               }
-            } else if el_ex_slot::copies_slot(e, x, sed, r) {
+            } else if el_ex_slot::copies_slot(e, x, sed) {
               if !e.first_pass {
                 list += [el::cl(e, "OpCopyRecord", [x.code, slot_ref, kt])];
               }
@@ -4725,7 +4725,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
               out += [el_ex_slot::nullable_set_null(e, vars, sed, slot_ref)];
             } else if struct_ref(e, el_types::peel_link(nx.tp)) == nullable_payload(e, sed) {
               out += el_ex_slot::nullable_slot_write(e, vars, sed, slot_ref, nx.code);
-            } else if el_ex_slot::copies_slot(e, nx, sed, r) {
+            } else if el_ex_slot::copies_slot(e, nx, sed) {
               out += [el::cl(e, "OpCopyRecord", [nx.code, slot_ref, skt])];
             } else if el_convert::refuse_field_apart(e, nx.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at) {
               return null;
