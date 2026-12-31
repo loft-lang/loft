@@ -5632,6 +5632,7 @@ impl Parser {
             // A `&vector` ends on its length, as the vector does (`walk_link_as_vector`).
             Self::walk_link_as_vector(&mut in_type);
             let orig_coll_expr = expr.clone();
+            let slice_subj = self.slice_source(&expr);
             let walk_src = self.extract_walk_source(&expr, &in_type);
             // A keyed source is walked through its snapshot here as in a `for` statement and a
             // comprehension (`keyed_snapshot`, the one home).  Without it `"{for e in h {…}}"`
@@ -5660,6 +5661,7 @@ impl Parser {
                     .set_name(crate::variables::VarName::written(&src_id), for_var);
             }
             self.vars.defined(for_var);
+            self.mark_constant_view(for_var, slice_subj.as_ref().unwrap_or(&orig_coll_expr));
             let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, ..)| s));
             let if_step = self.loop_filter();
             // The source as written, before `iterator` rewrites it: a vector walk ends on its

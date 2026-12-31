@@ -632,7 +632,7 @@ impl Parser {
     }
 
     /// The capture whose slot is at `off` of this lambda's closure record: its name and attribute.
-    fn captured_slot(&self, off: i32) -> Option<(String, usize)> {
+    pub(super) fn captured_slot(&self, off: i32) -> Option<(String, usize)> {
         let closure = self.data.def(self.context).closure_record();
         if closure == u32::MAX {
             return None;

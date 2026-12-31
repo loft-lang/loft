@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // Expression elaboration, part: record copies, casts and `match` (`parse_match`, `@C161`).
+use el_constant_place;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -310,7 +311,10 @@ pub fn match_expr(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector
     }
   }
   e.match_subject_roots += [-1];
+  outer_matched = vars.constants.matched;
+  vars.constants.matched = el_vars::WalkedPlace {};
   r = match_expr_inner(e, vars, subject, arms, node, arm_eh);
+  vars.constants.matched = outer_matched;
   if len(e.match_subject_roots) > 0 {
     e.match_subject_roots = e.match_subject_roots[0..len(e.match_subject_roots) - 1];
   }
@@ -541,6 +545,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     _ => {}
   }
   x = el_ex_assign::expression(e, vars, subject);
+  vars.constants.matched = el_constant_place::constant_walked(e, vars, x.code);
   if len(e.match_subject_roots) > 0 {
     e.match_subject_roots[len(e.match_subject_roots) - 1] = subject_place_root(e, x.code);
   }
@@ -1532,12 +1537,14 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
           if !root_alias && place == null {
             rcv = pattern_bind(vars, root_nm, el_vars::tp(vars, tmp), root_names);
             el_vars::set_defined(vars, rcv);
+            el_constant_place::mark_view(vars, rcv, vars.constants.matched);
             root_binds = [el_ir::v_set(rcv, ir::NdVar { n: tmp })];
           } else if !root_alias {
             rbt = el_types::base(place!.tp);
             rsrc = match_borrow_source(e, vars, place!.code);
             rcv = pattern_bind(vars, root_nm, if rsrc >= 0 { el_types::with_deps(el_types::without_deps(rbt), [rsrc]) } else { rbt }, root_names);
             el_vars::set_defined(vars, rcv);
+            el_constant_place::mark_view(vars, rcv, vars.constants.matched);
             el_vars::set_skip_free(vars, rcv, "bind_root_capture");
             rkt = match rbt { TyReference { n: rn } => el::def(e, rn).known_type, _ => 0 };
             root_binds = [el_ir::v_set(rcv, el::cl(e, "OpGetField", [place!.code, ir::NdInt { n: 0 }, ir::NdInt { n: rkt }]))];
@@ -3124,6 +3131,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
               return void;
             }
             bv = pattern_bind(vars, bn, x.tp, names);
+            el_constant_place::mark_view(vars, bv, vars.constants.matched);
             if is_vec_subj {
               binds = [el_ir::v_set(bv, ir::NdVar { n: sv })];
             } else {

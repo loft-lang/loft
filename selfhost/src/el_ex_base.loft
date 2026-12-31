@@ -8,6 +8,7 @@ use ir;
 use syntax::*;
 use el;
 use el_ir;
+use el_constant_place;
 use el_place_node;
 use el_ex_copy;
 use el_ex_deliver_arms;
@@ -2715,6 +2716,11 @@ pub fn pattern_bind(vars: el_vars::Vars, name: text, tp: ir::TypeT, names: vecto
   if bv >= 0 && !vars.pattern_captures.contains(bv) {
     vars.pattern_captures += [bv];
   }
+  // A record captured is a place in the subject; a `..rest` list is built apart, so only the capture of a
+  // whole list is marked, where it is made.
+  if el_types::base(tp) is TyReference {
+    el_constant_place::mark_view(vars, bv, vars.constants.matched);
+  }
   names += [el_vars::VarName { name: name, nr: el_vars::var(vars, name) }];
   el_vars::set_name(vars, name, bv);
   bv
@@ -2823,32 +2829,9 @@ pub fn loop_var(vars: el_vars::Vars, src_id: text, id: text, t: ir::TypeT) -> in
   vars.loop_vars += [lv];
   vars.loop_places += [el_vars::LoopPlace { lv: lv, place: vars.pending_loop_place }];
   vars.pending_loop_place = "";
-  // loft#1540 — a loop variable over a value-const value's elements is a view of it.
-  if vars.const_loop_root >= 0 || vars.const_loop_place != "" {
-    if view_type(el_vars::tp(vars, lv)) {
-      el_vars::set_value_const(vars, lv, "mark_const_view");
-      if vars.const_loop_root >= 0 && vars.foreign_bound.contains(vars.const_loop_root) && !vars.foreign_bound.contains(lv) {
-        vars.foreign_bound += [lv];
-      }
-      origin = if vars.const_loop_place != "" {
-        vars.const_loop_place
-      } else {
-        rnm = el_vars::written_name_of(vars, vars.const_loop_root);
-        "{if vars.vars[vars.const_loop_root].argument { \"const parameter\" } else { \"const variable\" }} '{rnm}'"
-      };
-      for cv in vars.const_view_vars {
-        if vars.const_loop_root >= 0 && cv == vars.const_loop_root {
-          origin = vars.const_view_places[cv#index] ?? origin;
-        }
-      }
-      if !vars.const_view_vars.contains(lv) {
-        vars.const_view_vars += [lv];
-        vars.const_view_places += [origin];
-      }
-    }
-    vars.const_loop_root = -1;
-    vars.const_loop_place = "";
-  }
+  // A loop variable over a read-only value's elements is a view of it.
+  el_constant_place::mark_view(vars, lv, vars.constants.walked);
+  vars.constants.walked = el_vars::WalkedPlace {};
   lv
 }
 

@@ -6197,28 +6197,18 @@ use a separate collection or add after the loop"
             // (`ro_first(s).hp = 99`), where no local binding holds `foreign_bound`.
             let mut cur = to.unspan();
             loop {
+                // `@FR-H-WriteLocked-Static` — a write whose place is inside a constant
+                // (`NAMES[0] = …`, `ROWS[0]!.n = …`, `NAMES += …`, a write through the variable
+                // of a loop over it) is refused when the program is built.  A bind copies
+                // (`v = NAMES`), and so does a writing parameter, so neither reaches here; nor
+                // does the loop variable itself as the target, which is a name of its own.
+                if !matches!(to.unspan(), Value::Var(_))
+                    && let Some(name) = self.constant_place(cur)
+                {
+                    self.refuse_constant_write(&name);
+                    break;
+                }
                 match cur {
-                    // `@FR-H-WriteLocked-Static` — a write whose place is inside a constant
-                    // (`NAMES[0] = …`, `NAMES += …`, the same in a closure body) is refused when
-                    // the program is built: the constant store is never written.  A bind copies
-                    // (`v = NAMES`), and so does a writing parameter, so neither reaches here.
-                    Value::Call(d, args)
-                        if (*d as usize) < self.data.definitions.len()
-                            && self.data.def(*d).name() == "OpConstRef" =>
-                    {
-                        let name = match args.first().map(Value::unspan) {
-                            Some(Value::Int(c)) => self.data.def(*c as u32).original_name(),
-                            _ => "the constant".to_string(),
-                        };
-                        diagnostic!(
-                            self.lexer,
-                            Level::Error,
-                            "Cannot modify constant '{name}': a constant is read-only — bind it \
-                             to a local first (`v = {name}`), which copies, and write through \
-                             the local"
-                        );
-                        break;
-                    }
                     Value::Call(d, args) => {
                         if (*d as usize) < self.data.definitions.len()
                             && self.data.def(*d).returned_ref
@@ -13817,6 +13807,7 @@ use a separate collection or add after the loop"
                             elem_tp = elem_tp.depending(holder);
                         }
                         let elem_var = self.create_unique("_place", &elem_tp);
+                        self.mark_constant_view(elem_var, &accessor);
                         f2_setup = vec![v_set(elem_var, accessor)];
                         let mut rebuilt_args = vec![Value::Var(elem_var), offset];
                         rebuilt_args.extend(field_tp);
