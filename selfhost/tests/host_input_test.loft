@@ -1,0 +1,62 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — `host_input(ms)` while the host stays connected: a program that asks and is told nothing answers with the
+// empty text, one that is told something reads it though the input does not end, and a character the host wrote in two
+// halves comes whole.  Without a limit the read waits for an end that never comes (loft#891).
+//
+// CHANNEL: what the program prints, on each backend, with its input held open until it has ended.
+// WITNESS: a program that has not ended after 60 s; a character that is not whole; an answer that is not read.
+// HOLDS: the answer that ends (`calls_values` has the echo, what is written to the host and a text of two bytes).
+//
+// The host is a shell that reads what the program asks from its error output, and writes each answer when it is asked
+// for: the order of the reads and the writes is a fact, not a race.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use process;
+use said;
+
+const HOST = `l="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+cd "$1" && : > asked
+asked() {{ until grep -q "$1" asked || test -e ended; do sleep 0.02; done; }}
+{{ @@
+  until test -e ended; do sleep 0.02; done; }} | {{ "$l" --no-warnings "$3" p.loft > said 2> asked; echo "ended $?" >> said; : > ended; }}
+cat said`;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+// What the program of these lines prints on both backends, when the host writes `answers`, lines of shell.
+fn told(lines: text, answers: text, want: text) {
+  for backend in ["--interpret", "--native"] {
+    d = "{temp_dir() ?? "."}/loft_host_input_{ticks()}";
+    assert(mkdir_all(d).ok(), "the folder {d}");
+    _ = file("{d}/p.loft").write("fn main() {{\n{lines}\n}}\n");
+    c: process::Command = "sh";
+    c.argv += ["-c", HOST.replace("@@", answers), "sh", d, beside(), backend];
+    r = c.run(timeout: 60000);
+    assert(r.stdout == "{want}\nended 0\n", "{backend}: {r.stdout}{r.stderr}{file("{d}/asked").content() ?? ""}");
+    said::clear_dir(d);
+  }
+}
+
+// (The host never writes and never ends: the read is over after its 200 ms.)
+fn test_a_host_that_says_nothing_is_the_empty_text() {
+  told("  host_output(\"MODE?\");\n  m = host_input(200);\n  println(\"mode=[{{m}}] len={{m.len()}}\");", ":", "mode=[] len=0");
+}
+
+fn test_a_host_that_stays_connected_is_read() {
+  told("  host_output(\"MODE?\");\n  m = host_input(20000);\n  println(\"mode=[{{m}}] len={{m.len()}}\");", "asked MODE; printf SERVER", "mode=[SERVER] len=6");
+}
+
+// (`caf` and the first byte of `é`, and the second when the first read is over.)
+fn test_a_character_written_in_two_halves_comes_whole() {
+  told(
+    "  host_output(\"ONE?\");\n  a = host_input(20000);\n  host_output(\"TWO?\");\n  b = host_input(20000);\n  println(\"a=[{{a}}] b=[{{b}}] sizes={{a.size()}}/{{b.size()}}\");",
+    "asked ONE; printf 'caf\\303'; asked TWO; printf '\\251'",
+    "a=[caf] b=[é] sizes=3/2"
+  );
+}

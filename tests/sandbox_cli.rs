@@ -557,7 +557,7 @@ fn a_release_is_judged_by_the_hook_it_runs() {
         );
         let (ok, err) = run(&format!("hook_{name}"), &prog, POLICY, false);
         assert!(!ok, "{name}: the hook is not designated, so it is refused");
-        assert!(err.contains("reaches `t_4Held_#drop`"), "{name}: {err}");
+        assert!(err.contains("reaches `#drop`"), "{name}: {err}");
     }
 }
 

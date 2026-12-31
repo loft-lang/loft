@@ -20,6 +20,7 @@ use lil_components;
 use lil_test_ann;
 use lil_test_run;
 use lil_placement_rt;
+use cgen_names;
 
 const DT_FUNCTION = 1;
 
@@ -96,15 +97,21 @@ fn load_library_bundle(std: ir::Bundle, pkg_dir: text, err_out: &text) -> ir::Bu
   b
 }
 
+// The function `func` of the library this process holds, and not one of the same name in a library it uses.
 fn find_entry_def(b: ir::Bundle, func: text) -> integer {
   target = "n_{func}";
+  // (The program that uses the library lies in its folder, `load_library_bundle`.)
+  main = cgen_names::main_index(b);
+  own = if main < 0 { "" } else { "{b.data.definitions[main]!.position.file.dir()}/" };
   found = -1;
   for d in b.data.definitions {
     if d.def_type == DT_FUNCTION && d.name == target {
-      if d.source > 0 {
+      if own != "" && d.position.file.starts_with(own) {
         return d#index;
       }
-      found = d#index;
+      if found < 0 || d.source > 0 && b.data.definitions[found]!.source == 0 {
+        found = d#index;
+      }
     }
   }
   found
