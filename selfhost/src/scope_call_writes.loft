@@ -353,7 +353,8 @@ pub fn written_masks(b: ir::Bundle) -> vector<integer> {
   }
   for k in 0..len(callers) {
     v = onward[3 * k + 2]!;
-    func = &b.data.definitions[callers[k]!]!.variables;
+    from = &b.data.definitions[callers[k]!]!;
+    func = &from.variables;
     if v < 60 && scope_fn::native_writes(b, onward[3 * k]!, onward[3 * k + 1]!) && !(scope_fn::tp(func, v) is TyRefVar) && !scope_fn::fn_label(func, v).starts_with("__") {
       masks[callers[k]!] = masks[callers[k]!]! | (1 << v);
     }

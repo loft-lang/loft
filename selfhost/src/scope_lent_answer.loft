@@ -806,7 +806,7 @@ fn exits_of(b: ir::Bundle, f: integer, buf: integer) -> Exits {
     }
   }
   // A parameter given a new value names another record from there on.
-  for a in def.attributes {
+  for a in def.attributes? {
     v = binds::var_named(vars, a.name);
     if !a.hidden && !(scope_fn::base(a.typedef[0] ?? ir::TyVoid) is TyRefVar) && !scope_fn::has(names, v) {
       e.local += [v];
