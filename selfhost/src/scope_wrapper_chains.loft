@@ -24,6 +24,7 @@ use scope_mixed_names;
 use scope_kept_closure;
 use scope_closure_copy;
 use own;
+use scope_by_value;
 
 // What the name of a closure a call answers inside another call begins with (`scope_held_answer`).
 const HANDED_BACK = "handed back ";
@@ -41,7 +42,11 @@ fn is_closure(f: ir::Function, v: integer) -> boolean {
 
 // The locals the closure that the call `value` answers was made over.
 fn made_over(b: ir::Bundle, value: ir::Node) -> vector<integer> {
-  out: vector<integer> = [];
+  // Handed over through a value, it may be: the answer is the only one to hold it.
+  out = scope_by_value::handed_locals(value);
+  if len(out) > 0 {
+    return out;
+  }
   match scope_fn::unspan(value) {
     NdCall { def_nr, args } => for p in scope_wrapped_builds::wrapped_params(b, def_nr) {
       match scope_fn::unspan(args[p] ?? ir::NdNull) {

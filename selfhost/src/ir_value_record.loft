@@ -212,7 +212,7 @@ fn value_param_answer(b: ir::Bundle, d: integer) -> boolean {
   record >= 0 && b.data.definitions[record]!.value_struct && answers_a_parameter(def)
 }
 
-fn any_drop_hook(b: ir::Bundle) -> boolean {
+pub fn any_drop_hook(b: ir::Bundle) -> boolean {
   for d in b.data.definitions {
     if d.def_type == 1 && d.name.ends_with("_#drop") {
       return true;

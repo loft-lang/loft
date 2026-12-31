@@ -22,6 +22,7 @@ use scope_handoff;
 use scope_backings;
 use scope_closure_keep;
 use binds;
+use scope_by_value;
 
 // The releases and re-mints around each statement of block `bl`, then the block's own exit.
 // `is_return` is true for the body block of a non-void function: its frees happen before the tail
@@ -332,7 +333,7 @@ fn fnref_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir
   v = scope_scan::mapped(s, ov);
   // `rhs_moves`: a call to a MOVED variant handed the local owns the closure it held.
   match scope_fn::unspan(stmt) {
-    NdSet { inner: rhs } => if binds::moves_in(b, rhs, ov) || binds::moves_in(b, rhs, v) { return; },
+    NdSet { inner: rhs } => if binds::moves_in(b, rhs, ov) || binds::moves_in(b, rhs, v) || scope_by_value::hands(rhs, ov) || scope_by_value::hands(rhs, v) { return; },
     _ => {}
   }
   if scope_fn::has(s.closure_keep.given_on, ov) || scope_fn::has(s.closure_keep.given_on, v) {

@@ -20,6 +20,7 @@ use ir;
 use scope_fn;
 use scope_wrapped_builds;
 use ir_pass_tree;
+use scope_by_value;
 
 pub fn name_later_reads(b: ir::Bundle, code: ir::Node, f: ir::Function) -> ir::Node {
   if env_variable("LOFT_NO_READ_BESIDE_WRAPPER") != null {
@@ -93,6 +94,9 @@ fn all_captures(b: ir::Bundle, n: ir::Node, out: vector<integer>) {
 // What a loop gives a call that wraps it: the closures' names into `names`, and the captures of
 // one written inside the call into `out`.
 fn wrapped_in(b: ir::Bundle, n: ir::Node, looped: boolean, names: vector<integer>, out: vector<integer>) {
+  if looped && n is NdCallRef {
+    names += scope_by_value::handed_locals(n);
+  }
   match n {
     NdCall { def_nr, args } => if looped {
       for p in scope_wrapped_builds::wrapped_params(b, def_nr) {

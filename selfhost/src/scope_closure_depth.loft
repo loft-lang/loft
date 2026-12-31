@@ -106,6 +106,14 @@ fn depth(b: ir::Bundle, n: ir::Node, h: Held, asked: vector<integer>) -> integer
     NdInsert { items } => last_depth(b, items, h, asked),
     NdReturn { inner } => depth(b, inner, h, asked),
     NdCall { def_nr, args } => call_depth(b, def_nr, args, h, asked),
+    // Through a function value nothing says how deep: as deep as can be told.
+    NdCallRef { args } => {
+      d = -1;
+      for a in args {
+        d = max(d, depth(b, a, h, asked));
+      }
+      if d < 0 { -1 } else { 2 }
+    },
     _ => -1
   }
 }
