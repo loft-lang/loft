@@ -66,7 +66,8 @@ pub struct CWalk {
   leaving: vector<integer>,
   flows: vector<Flow>,
   argument_flows: vector<Flow>,
-  loft_fns: vector<boolean>,
+  // Is a call to a loft function an argument site of a closure?
+  argument_confined: boolean,
   fn_refs: vector<integer>,
   all_builds: vector<Flow>,
   all_argument_builds: vector<Flow>,
@@ -101,15 +102,10 @@ pub fn make_cwalk(b: ir::Bundle, f: ir::Function) -> CWalk {
       fn_refs += [v];
     }
   }
-  lf: vector<boolean> = [];
-  argument_confined = env_variable("LOFT_NO_ARGUMENT_CLOSURE_CONFINED") == null;
-  for d in b.data.definitions {
-    lf += [argument_confined && binds::loft_defined(b, d#index)];
-  }
   CWalk {
     release_ops: release, fn_closure: scope_fn::def_nr(b, "OpFnRefClosure"), keep_temps: keep,
     next_id: 0, builds: [], sets: [], read_as_value: [], held_f: [], held_r: [], set_ref: scope_fn::def_nr(b, "OpSetDbRef"), taken: [],
-    argument_builds: [], leaving: [], flows: [], argument_flows: [], loft_fns: lf, fn_refs: fn_refs,
+    argument_builds: [], leaving: [], flows: [], argument_flows: [], argument_confined: env_variable("LOFT_NO_ARGUMENT_CLOSURE_CONFINED") == null, fn_refs: fn_refs,
     all_builds: [], all_argument_builds: [], every_build: [],
     reads: zeros_r, returned: zeros_ret, writes: zeros_w
   }
@@ -405,8 +401,8 @@ fn var_of(n: ir::Node?) -> integer {
   }
 }
 
-fn is_loft_fn(w: CWalk, d: integer) -> boolean {
-  d >= 0 && (w.loft_fns[d] ?? false)
+fn is_loft_fn(b: ir::Bundle, w: CWalk, d: integer) -> boolean {
+  d >= 0 && w.argument_confined && binds::loft_defined(b, d)
 }
 
 // The confinement walk over `node`, `lp` -1 outside every loop.  A build that
@@ -456,7 +452,7 @@ fn cwalk(b: ir::Bundle, w: CWalk, node: ir::Node, lp: integer) {
       }
       // A `v` that holds no function takes none (`a = ask(fn…)`): an argument build.
       takes_fn = scope_fn::has(w.fn_refs, v) || env_variable("LOFT_NO_CALL_ENDS_ARGUMENT") != null;
-      if loop_id >= 0 && takes_fn && returned_confined && is_loft_fn(w, cd) {
+      if loop_id >= 0 && takes_fn && returned_confined && is_loft_fn(b, w, cd) {
         scope_scan::list_add(w.sets, v, loop_id);
         if v >= 0 && v < len(w.writes) {
           w.writes[v] = w.writes[v]! + 1;
@@ -502,7 +498,7 @@ fn cwalk(b: ir::Bundle, w: CWalk, node: ir::Node, lp: integer) {
       if scope_fn::has(w.release_ops, d) {
         return;
       }
-      if is_loft_fn(w, d) {
+      if is_loft_fn(b, w, d) {
         for a in args {
           rec = built_record(a);
           if rec >= 0 {
@@ -764,7 +760,7 @@ pub fn local_only_called(b: ir::Bundle, w: CWalk, n: ir::Node, held: integer) ->
 
 // Does loft function `callee` only call its parameter `arg`?
 pub fn argument_only_called(b: ir::Bundle, w: CWalk, callee: integer, arg: integer) -> boolean {
-  is_loft_fn(w, callee) && only_called(b, w, callee, arg)
+  is_loft_fn(b, w, callee) && only_called(b, w, callee, arg)
 }
 
 // Does parameter `p` escape in `node`?  With `strip`, over the body `returns_or_calls` strips:
@@ -780,7 +776,7 @@ fn escapes_in(b: ir::Bundle, w: CWalk, node: ir::Node, p: integer, asked: vector
       if scope_fn::has(w.release_ops, d) {
         return false;
       }
-      if is_loft_fn(w, d) {
+      if is_loft_fn(b, w, d) {
         for a in args {
           if var_of(a) == p {
             if !only_called_in(b, w, d, a#index, asked) {
@@ -945,7 +941,7 @@ pub fn only_calls_argument(b: ir::Bundle, callee: integer, arg: integer) -> bool
     return false;
   }
   w = make_cwalk(b, d.variables);
-  is_loft_fn(w, callee) && only_called(b, w, callee, arg)
+  is_loft_fn(b, w, callee) && only_called(b, w, callee, arg)
 }
 
 // Every build of a closure is its own value
