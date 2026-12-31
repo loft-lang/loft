@@ -51,7 +51,6 @@ fn shows(setting: text, shown: text) -> text {
 }
 
 fn test_each_setting_shows_its_parts() {
-  if !exists("/bin/sh") { return; }
   _ = shows("full", "hHcCrf");
   _ = shows("static", "hHcC");
   _ = shows("minimal", "rf");
@@ -61,13 +60,11 @@ fn test_each_setting_shows_its_parts() {
 }
 
 fn test_a_name_limits_the_log_to_its_function() {
-  if !exists("/bin/sh") { return; }
   _ = shows("fn:helper", "hc");
   _ = shows("fn:test_twice", "HCrf");
 }
 
 fn test_the_names_of_the_variables_are_shown_where_asked() {
-  if !exists("/bin/sh") { return; }
   all = told("full");
   assert(all.contains("=x") && all.contains(" var=x["), "full names the variable\n{all}");
   bare = told("static");
@@ -78,7 +75,6 @@ fn test_the_names_of_the_variables_are_shown_where_asked() {
 }
 
 fn test_the_tail_keeps_the_last_lines_of_a_run() {
-  if !exists("/bin/sh") { return; }
   whole = told("bridging").split('\n');
   tail = told("crash_tail:3").split('\n');
   // (Beside the lines of the run: the name of the test, and the empty line at the end.)

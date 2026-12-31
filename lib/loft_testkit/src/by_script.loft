@@ -1,0 +1,24 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — a script of the repository, run from its root by the test that holds its rule.
+use process;
+
+// The root of the repository the test stands in.
+pub fn top() -> text { "{source_dir()}/../.." }
+
+// `tool script words` from the root of the repository, by a shell, for a command takes no directory; the shell cuts
+// the words apart.
+pub fn told(tool: text, script: text, words: text) -> process::Run {
+  line = "cd \"$1\" && exec \"$2\" \"$3\" $WORDS";
+  c: process::Command = "env PYTHONUTF8=1 WORDS={words} sh -c {line} sh {process::path(top())} {tool} {script}";
+  c.run(timeout: 600000)
+}
+
+// The same, which has to end well.
+pub fn holds(tool: text, script: text, words: text) {
+  r = told(tool, script, words);
+  assert(r.code == 0, "`{tool} {script} {words}` ends with {r.code}:\n{r.stdout}{r.stderr}");
+}
+
+pub fn told_by(script: text, word: text) -> process::Run { told("bash", script, word) }

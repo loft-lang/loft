@@ -761,10 +761,10 @@ static char **loft_rec_entries(loft_cx *cx, const char *dir, size_t *n) {
     char **names = loft_dir_names(cx, dir, &nn);
     if (!names) return 0;
     for (size_t i = 0; i < nn; i++) {
-        size_t len = strlen(dir) + strlen(names[i]) + 2;
+        size_t len = strlen(dir) + strlen(loft_dir_name_own(names[i])) + 2;
         char *p = (char *) malloc(len);
         if (!p) { fputs("loft: out of memory\n", stderr); abort(); }
-        snprintf(p, len, "%s/%s", dir, names[i]);
+        snprintf(p, len, "%s/%s", dir, loft_dir_name_own(names[i]));
         free(names[i]);
         if (!loft_is_dir(cx, p)) {
             free(p);

@@ -489,6 +489,10 @@ pub struct Data {
     /// body in their own file: a declaration carries no code, so [`Data::has_loft_body`]
     /// reads this for them.
     pub bodied_elsewhere: crate::fxhash::FxHashSet<u32>,
+    /// `@FR-E-Place` — a function here whose written place a function of a file built apart
+    /// moves: the place follows its element only where that body is at hand
+    /// (`parser::place_follow`), so the program is built whole.
+    pub whole_only: Option<String>,
     /// @PLN249 — the keyed collection types the placed files' functions hold
     /// (`headers::Header::keyed`): no placed body is parsed here to register them, so the
     /// layout registers these (`typedef::fill_all`).
@@ -1200,6 +1204,7 @@ impl Data {
             per_file: false,
             functions_by_type: Vec::new(),
             bodied_elsewhere: crate::fxhash::FxHashSet::default(),
+            whole_only: None,
             placed_keyed: Vec::new(),
             bodied_ahead: crate::fxhash::FxHashSet::default(),
             rows: crate::rows::Rows::default(),

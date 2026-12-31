@@ -1825,6 +1825,7 @@ pub fn nstore_null_report(e: el::El, should: ir::TypeT, what: text, at: integer,
     return true;
   }
   is_heap = el_types::is_collection(should) || (should is TyReference) || (should is TyEnum);
+  if is_heap && (env_variable("LOFT_NO_HEAP_NSTORE") ?? "") != "" { return false; }
   kind = if is_heap { "" } else { "scalar " };
   effect = if consequence != "" { consequence } else { "the slot holds null" };
   el::diag_warn(e, "", at, "`null` is stored into {what} of the non-null {kind}type `{nm}` — {effect}; declare it `{nm}?` to make that explicit");
@@ -2633,7 +2634,8 @@ pub fn convert_call_arg(e: el::El, vars: el_vars::Vars, d: integer, param_nr: in
     cn = cn[1..cn.size()];
   }
   null_trans = cn == "abs" || cn == "min" || cn == "max" || cn == "clamp" || cn == "floor" || cn == "ceil" || cn == "round" || cn == "sin" || cn == "cos" || cn == "tan" || cn == "atan" || cn == "exp";
-  if null_trans {
+  // `LOFT_NO_CALLARG_NSTORE` takes a value that may be null without a word, as those functions do.
+  if null_trans || (src is TyOptional || src is TyNull) && (env_variable("LOFT_NO_CALLARG_NSTORE") ?? "") != "" {
     return convert_admitting(e, vars, code, src, should);
   }
   prev = e.nstore_what;

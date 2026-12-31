@@ -6,6 +6,7 @@
 // leaves the loaded store at its uncompacted capacity (`DATABASE.md`).
 //
 // @ARGS: --lib lib/process/src
+use lil_bash;
 use process;
 
 struct Row {
@@ -116,7 +117,7 @@ fn test_sparse_image_compacts_on_load() {
       + "}}\n";
     _ = file(probe).write(probe_src);
     on_sh = "unset LOFT_NO_COMPACT_ON_LOAD && LOFT_LOADER_STATS=1 LOFT_COMPACT_CHILD_PATH=\"$0\" exec \"$1\" --native \"$2\"";
-    c_on: process::Command = "sh -c {on_sh} {process::path(path)} {process::path(beside_loft())} {process::path(probe)}";
+    c_on: process::Command = "{process::path(lil_bash::program())} -c {on_sh} {process::path(path)} {process::path(beside_loft())} {process::path(probe)}";
     r_on = c_on.run(timeout: 60000);
     all_on = "{r_on.stdout}{r_on.stderr}";
     assert(
@@ -125,7 +126,7 @@ fn test_sparse_image_compacts_on_load() {
     );
 
     off_sh = "LOFT_NO_COMPACT_ON_LOAD=1 LOFT_LOADER_STATS=1 LOFT_COMPACT_CHILD_PATH=\"$0\" exec \"$1\" --native \"$2\"";
-    c_off: process::Command = "sh -c {off_sh} {process::path(path)} {process::path(beside_loft())} {process::path(probe)}";
+    c_off: process::Command = "{process::path(lil_bash::program())} -c {off_sh} {process::path(path)} {process::path(beside_loft())} {process::path(probe)}";
     r_off = c_off.run(timeout: 60000);
     all_off = "{r_off.stdout}{r_off.stderr}";
     assert(

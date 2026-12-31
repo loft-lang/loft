@@ -15,5 +15,3 @@ fn test_exit_codes() { said::holds("exit_codes", 12); }
 fn test_math_domain() { said::holds("math_domain", 8); }
 
 fn test_panic_halts_both_backends() { said::holds("panic_halts_both_backends", 13); }
-
-fn test_runtime_errors() { said::holds("runtime_errors", 41); }

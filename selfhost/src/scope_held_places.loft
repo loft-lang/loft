@@ -519,6 +519,24 @@ fn is_heap_root(path: ir::Node, v: integer) -> boolean {
   }
 }
 
+// port: is_followed_index — is `n` the variable that keeps the index of a followed place (`el_place_fixup`)?
+fn is_followed_index(n: ir::Node, f: ir::Function) -> boolean {
+  match scope_fn::unspan(n) { NdVar { n: v } => scope_fn::is_compiler_generated(f, v) && own::var_label(f, v).starts_with("_follow_at"), _ => false }
+}
+
+// port: is_followed — does `place` read a followed index?
+pub fn is_followed(place: ir::Node, f: ir::Function) -> boolean {
+  if is_followed_index(place, f) {
+    return true;
+  }
+  for c in scope_fn::children(place) {
+    if is_followed(c, f) {
+      return true;
+    }
+  }
+  false
+}
+
 // port: lift_indices — the indices of `place` evaluated into temps, their binds added to `before` in
 // source order: each one that runs a call and, with `every`, each one that is no literal, and before
 // them the receiver the path starts at (`receiver_type`).  Answers the place over the temps.  `s` homes the temps when the scan asks; the pass before it has none.
@@ -579,7 +597,8 @@ pub fn lift_indices(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, befo
       out += [lift_indices(s, b, a, before, f, every)];
       continue;
     }
-    if runs_a_call(b, a) || every && !is_literal(a) {
+    // The index of a followed place is read where the place is found.
+    if (runs_a_call(b, a) || every && !is_literal(a)) && !is_followed_index(a, f) {
       tp = operand_value_type(b, a, f);
       if tp != null {
         tmp = new_temp(s, f, tp!);

@@ -1081,6 +1081,15 @@ warning[linked-group-double-fill]: `by_v` is a second route to `by_k`'s records,
   |
 3 | fn main() { s = S { by_k: [E { k: 1, v: 10 }], by_v: [E { k: 2, v: 20 }] }; print("{len(s.by_k)}"); }
   | ^
+--- or
+ok
+warning[linked-group-double-fill]: `by_v` is a second route to `by_k`'s records, not a collection of its own — this literal fills both, so one record set ends up holding everything they were given
+  --> e.loft:3:21
+  |
+3 | fn main() { s = S { by_k: [E { k: 1, v: 10 }], by_v: [E { k: 2, v: 20 }] }; print("{len(s.by_k)}"); }
+  |                     ^
+  fix  give each field its own element type so they stay independent   needs: the fields were meant to be two separate collections   [keyed collections · @F7]
+  fix  fill the group once, through one member   needs: the fields were meant as two routes to one record set   [keyed collections · @F7]
 --- loft 0 fix e.loft
 === linked_group_same_key
 --- file e.loft

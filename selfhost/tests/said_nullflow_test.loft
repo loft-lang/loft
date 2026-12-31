@@ -1,0 +1,29 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what loft says, to the letter, about the programs of `said/`: what is known of a null after a test, and what holds one.
+// `lib/loft_testkit/src/said.loft` tells how the cases are written.
+//
+// CHANNEL: the text and the exit code of each case.
+// WITNESS: a case that differs prints both texts.
+// HOLDS: every case of every file; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use said;
+
+fn test_nullable_ret_buffer() { said::holds("nullable_ret_buffer", 6); }
+
+fn test_nullflow_index_dn() { said::holds("nullflow_index_dn", 7); }
+
+fn test_nullflow_phase2() { said::holds("nullflow_phase2", 5); }
+
+fn test_nullflow_phase3() { said::holds("nullflow_phase3", 19); }
+
+fn test_nullflow_phase4() { said::holds("nullflow_phase4", 7); }
+
+fn test_nullflow_phase5() { said::holds("nullflow_phase5", 8); }
+
+fn test_plan25_e2_hash() { said::holds("plan25_e2_hash", 7); }
+
+fn test_pln25_dn1_consumption() { said::holds("pln25_dn1_consumption", 2); }
+
+fn test_qq_null_typing() { said::holds("qq_null_typing", 3); }

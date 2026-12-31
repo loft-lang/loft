@@ -25,7 +25,6 @@ fn libraries() -> text {
 }
 
 fn test_a_started_program_lies_in_its_own_directory() {
-  if !exists("/bin/sh") { return; }
   d = "{temp_dir() ?? "."}/loft-started-{now()}-{ticks()}";
   for part in ["starter", "started"] {
     _ = mkdir_all("{d}/{part}");
