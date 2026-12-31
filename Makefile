@@ -1060,8 +1060,8 @@ release-liveness:  ## Census: stale suppressions, gates that stopped firing, ste
 
 # Every nightly, run deliberately against THIS commit in one CI run that ends in one
 # verdict — the release evidence RELEASE.md § The nightlies asks for, on demand instead
-# of on GitHub's schedule (whose 03:00 daily has started anywhere from 03:34 to 14:45
-# UTC, on whatever `main` was at that moment).  Dispatches `release-gate.yml` on the
+# of on GitHub's schedule (the nightly run starts hours late, on whatever `main` is at that
+# moment).  Dispatches `release-gate.yml` on the
 # current branch, which must be PUSHED with HEAD at its tip — a dispatch runs the commit
 # GitHub holds, and `release-checklist` accepts only a run for HEAD's sha — then waits
 # (~60–90 min).  Exit status is the verdict.  Never tags, drafts or publishes.

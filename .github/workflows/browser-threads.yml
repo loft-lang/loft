@@ -8,8 +8,7 @@
 # they live in their own workflow instead of ci.yml.
 #
 # WHEN IT RUNS
-#   - nightly at 05:00 UTC — clear of the 03:00 daily CI matrix and the 04:00
-#     miri run.  This is the real safety net: it covers every change, including
+#   - as a part of the nightly run (nightly.yml).  This is the real safety net: it covers every change, including
 #     ones to files the path filter below does not list (src/state/mod.rs,
 #     src/c/, src/main.rs — all touched constantly, all too broad to
 #     put on a per-PR trigger for a ~40-minute job).
@@ -22,8 +21,6 @@
 name: Browser threading
 
 on:
-  schedule:
-    - cron: '0 5 * * *'
   # (GitHub Actions does not support YAML anchors, so the surface is spelled
   # out twice — keep the two lists in step.)
   pull_request:

@@ -57,8 +57,6 @@
 name: Nightly checks (UB sanitizers + toolchain matrix)
 
 on:
-  schedule:
-    - cron: '0 4 * * *'        # nightly 04:00 UTC
   workflow_dispatch:
     inputs:
       # The PR-head nightly (DEVELOPMENT.md § The PR-head nightly): dispatched on a PR's
@@ -78,10 +76,15 @@ on:
   workflow_call:
     inputs:
       from_gate:
-        description: 'Set by release-gate.yml: skip the issue filer and the daily digest'
+        description: 'Set by release-gate.yml and nightly.yml: skip the issue filer and the daily digest'
         required: false
         default: false
         type: boolean
+      part:
+        description: 'Set by nightly.yml, which starts the jobs in three turns: sanitizers, sweeps or rest (default: all)'
+        required: false
+        default: ''
+        type: string
   # @CI_BUDGET — the memory-safety gates run PER PR as well as nightly.  The rule
   # is placement by CAUSE: the PR gate tests what THIS DIFF can break, the nightly
   # tests what THE WORLD can break.  UB, a store UAF, a data race, a violated
@@ -188,7 +191,7 @@ jobs:
     # @nightly-class: report — plan-tracker drift; says nothing about the language
     name: Stale-plan audit (drift advisory + mislabel gate)
     # Nightly-only: measures the WORLD (or exceeds the 20-min PR ceiling), not this diff — @CI_BUDGET.
-    if: github.event_name != 'pull_request'
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' }}
     needs: pr-ci-started
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -235,7 +238,7 @@ jobs:
     # Nightly-only: a sentence goes stale when its ISSUE closes, which is an event outside
     # any commit — a push-time gate never fires for it.  `make ci` prints the offline half
     # (which sentences are limitations, and their guards); this leg asks the tracker.
-    if: github.event_name != 'pull_request'
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' }}
     needs: pr-ci-started
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -287,7 +290,7 @@ jobs:
 
   miri:
     # A pull_request run has this job; a PR-head dispatch leaves it to that run.
-    if: ${{ !inputs.pr_head }}
+    if: ${{ !inputs.pr_head && (inputs.part || 'sanitizers') == 'sanitizers' }}
     # @windows-exempt: a Linux-only tool-class interpreter (Miri over the unsafe store code, which has no Windows branch); the macOS leg shows portability
     # @nightly-class: unsound — hard UB — alignment, OOB, UAF, uninit
     name: Miri hard-UB gate (${{ matrix.os }})
@@ -389,7 +392,7 @@ jobs:
 
   asan:
     # A pull_request run has this job; a PR-head dispatch leaves it to that run.
-    if: ${{ !inputs.pr_head }}
+    if: ${{ !inputs.pr_head && (inputs.part || 'sanitizers') == 'sanitizers' }}
     # @windows-exempt: a Linux-only tool (AddressSanitizer); the defect class is platform-independent memory safety
     # @nightly-class: unsound — an out-of-bounds or use-after-free access
     name: ASan UAF/OOB sweep (${{ matrix.os }})
@@ -519,7 +522,7 @@ jobs:
     # @nightly-class: report — a LEAK, not unsoundness — the baseline is still being triaged
     name: ASan interpreter leak gate (${{ matrix.os }})
     # Nightly-only: measures the WORLD (or exceeds the 20-min PR ceiling), not this diff — @CI_BUDGET.
-    if: github.event_name != 'pull_request'
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'sanitizers') == 'sanitizers' }}
     needs: pr-ci-started
     runs-on: ${{ matrix.os }}
     # The hosted HANG guard (CI_BUDGET.md): the macOS leg ran 51-69 minutes in the first week of
@@ -700,7 +703,7 @@ jobs:
 
   poison:
     # A pull_request run has this job; a PR-head dispatch leaves it to that run.
-    if: ${{ !inputs.pr_head }}
+    if: ${{ !inputs.pr_head && (inputs.part || 'sanitizers') == 'sanitizers' }}
     # @windows-exempt: a platform-independent invariant sweep (arena use-after-free); the corpus runs on windows-latest daily
     # @nightly-class: unsound — a store-internal use-after-free the allocator hides
     name: LOFT_POISON arena-UAF gate (store-internal use-after-free)
@@ -771,7 +774,7 @@ jobs:
 
   native-poison:
     # A pull_request run has this job; a PR-head dispatch leaves it to that run.
-    if: ${{ !inputs.pr_head }}
+    if: ${{ !inputs.pr_head && (inputs.part || 'sanitizers') == 'sanitizers' }}
     # @windows-exempt: a platform-independent invariant sweep (arena use-after-free, --native); the native corpus runs on windows-latest daily
     # @nightly-class: unsound — a store use-after-free or leak the --native backend alone makes
     name: LOFT_POISON + leak gate on the --native corpus
@@ -838,7 +841,7 @@ jobs:
     # @windows-exempt: a platform-independent invariant sweep of the C backend; its Windows reading is C8's MinGW/MSVC half
     # @nightly-class: unsound — a store use-after-free, an unclaimed read or UB the C backend alone makes
     name: C backend ${{ matrix.sweep }} sweep (${{ matrix.shard }}/${{ matrix.of }})
-    if: github.event_name != 'pull_request'
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'sweeps') == 'sweeps' }}
     needs: pr-ci-started
     runs-on: ubuntu-latest
     # The hosted HANG guard (CI_BUDGET.md), not a budget: an ASan shard ran 32-60 minutes on one
@@ -850,6 +853,7 @@ jobs:
       # grows with the runtime as well as with the corpus.  Under AddressSanitizer + UBSan
       # that compile is about twice the plain one: four ASan shards reached 56-60 minutes
       # and one was cancelled at the limit (loft#2232), while a poison shard takes ~15.
+      max-parallel: ${{ inputs.part && 4 || 256 }}
       matrix:
         sweep: [poison]
         of: [4]
@@ -889,7 +893,7 @@ jobs:
     # @windows-exempt: platform-free — compares which lowering two code generators name for the same assignment
     # @nightly-class: report — the C writer deciding an assignment's store effect otherwise than the interpreter (STORE_RECORDS.md § The lowering census is a gate)
     name: Lowering census
-    if: github.event_name != 'pull_request'
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' }}
     needs: pr-ci-started
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -914,7 +918,7 @@ jobs:
     # @windows-exempt: the matrix generates platform-free loft; the Windows C compiler is c-sweep-platforms' question
     # @nightly-class: report — a statement whose answer the FORM of an operand changes, on the C backend past the per-PR sample
     name: Slot matrix, every cell on the C backend
-    if: github.event_name != 'pull_request'
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' }}
     needs: pr-ci-started
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -941,7 +945,7 @@ jobs:
     # @nightly-class: report — a build; the sweeps that miss it are red themselves
     # Once per system, where each of the sweeps' jobs took 6 to 10 minutes to build the same loft.
     name: loft for the C sweeps (${{ matrix.os }})
-    if: github.event_name != 'pull_request'
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'sweeps') == 'sweeps' }}
     needs: pr-ci-started
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -975,12 +979,13 @@ jobs:
     # `--verbose`: a differing program's two outputs are in the log, the one place a host this
     # box does not have can be read.
     name: C backend sweep, ${{ matrix.leg }} (${{ matrix.shard }}/${{ matrix.of }})
-    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && (inputs.part || 'sweeps') == 'sweeps' }}
     needs: [pr-ci-started, loft-for-sweeps]
     runs-on: windows-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: ${{ inputs.part && 3 || 256 }}
       matrix:
         include:
           - {leg: mingw, shard: 0, of: 8}
@@ -1027,7 +1032,7 @@ jobs:
     # more: the whole sweep is 2.5 hours of one machine, a job's own start is 20 seconds, and it is
     # the wait for a machine that ends jobs here.
     name: C backend sweep, macos (${{ matrix.shard }}/4)
-    if: ${{ !cancelled() && github.event_name != 'pull_request' }}
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && (inputs.part || 'sweeps') == 'sweeps' }}
     # After the two ASan jobs that also want a macOS machine, so this run does not queue
     # against itself.
     needs: [pr-ci-started, loft-for-sweeps, asan, asan-leak-gate]
@@ -1074,12 +1079,13 @@ jobs:
     # Eight shards: an app's install, run and read take a few seconds on a local KVM emulator,
     # so a shard of ~275 apps keeps inside its hour on a runner two or three times slower.
     name: C backend sweep, Android (${{ matrix.shard }}/8)
-    if: github.event_name != 'pull_request'
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'sweeps') == 'sweeps' }}
     needs: pr-ci-started
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      max-parallel: ${{ inputs.part && 1 || 256 }}
       matrix:
         shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
@@ -1130,7 +1136,7 @@ jobs:
 
   poison-claim:
     # A pull_request run has this job; a PR-head dispatch leaves it to that run.
-    if: ${{ !inputs.pr_head }}
+    if: ${{ !inputs.pr_head && (inputs.part || 'sanitizers') == 'sanitizers' }}
     # @windows-exempt: a platform-independent invariant sweep (unwritten claims); the corpus runs on windows-latest daily
     # @nightly-class: unsound — a read of memory nothing wrote, hidden by zero-filled claims
     name: LOFT_POISON_CLAIM gate (a claimed slot read before it is written)
@@ -1184,7 +1190,7 @@ jobs:
 
   stack-shadow:
     # A pull_request run has this job; a PR-head dispatch leaves it to that run.
-    if: ${{ !inputs.pr_head }}
+    if: ${{ !inputs.pr_head && (inputs.part || 'sanitizers') == 'sanitizers' }}
     # @windows-exempt: a platform-independent invariant sweep (stack slots); the corpus runs on windows-latest daily
     # @nightly-class: unsound — a frame slot nobody wrote, mistyped, or stale
     name: LOFT_VERIFY_STACK gate (a frame slot nobody wrote, mistyped, or stale)
@@ -1255,7 +1261,7 @@ jobs:
 
   tsan:
     # A pull_request run has this job; a PR-head dispatch leaves it to that run.
-    if: ${{ !inputs.pr_head }}
+    if: ${{ !inputs.pr_head && (inputs.part || 'sanitizers') == 'sanitizers' }}
     # @windows-exempt: a Linux-only tool (ThreadSanitizer); data races are platform-independent
     # @nightly-class: unsound — a data race, which is UB and has no other coverage
     name: ThreadSanitizer (par/threading data-race gate)
@@ -1326,12 +1332,13 @@ jobs:
     # @nightly-class: unsound — an invalid or uninitialised read in the SHIPPED release binary
     name: Valgrind memcheck sweep (release binary, both backends) (${{ matrix.part }}/3)
     # Nightly-only: ~1200 memcheck runs exceed the 20-min PR ceiling on their own — @CI_BUDGET.
-    if: github.event_name != 'pull_request'
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' }}
     needs: pr-ci-started
     runs-on: ubuntu-latest
     timeout-minutes: 120
     strategy:
       fail-fast: false
+      max-parallel: ${{ inputs.part && 2 || 256 }}
       matrix:
         part: [0, 1, 2]   # whole, it took 53 to over 120 minutes, by the machine it got
     steps:
@@ -1413,7 +1420,7 @@ jobs:
     # @nightly-class: report — coverage replayed for release evidence, not an instrument
     name: Release-gate sweeps (the ignored tests whose reason names this job)
     # Nightly-only: rustc per cell / per run puts both over the PR ceiling — @CI_BUDGET.
-    if: github.event_name != 'pull_request'
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' }}
     needs: pr-ci-started
     runs-on: ubuntu-latest
     timeout-minutes: 120
@@ -1523,7 +1530,7 @@ jobs:
 
   debug-asserts:
     # A pull_request run has this job; a PR-head dispatch leaves it to that run.
-    if: ${{ !inputs.pr_head }}
+    if: ${{ !inputs.pr_head && (inputs.part || 'sanitizers') == 'sanitizers' }}
     # @windows-exempt: a platform-independent invariant sweep (debug assertions); the corpus runs on windows-latest daily
     # @nightly-class: unsound — a violated internal invariant
     name: Debug-assertions gate (loft's internal invariants)
@@ -1603,7 +1610,7 @@ jobs:
     # published mid-cycle surfaces the next morning and not at the tag.
     # Unmaintained-crate warnings do not fail it (memmap, ttf-parser are known); a
     # vulnerability does.
-    if: github.event_name != 'pull_request'
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' }}
     needs: pr-ci-started
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -1641,7 +1648,7 @@ jobs:
     # The attic (loft-suite/attic/: programs read and found to describe no rule) is still tested,
     # nightly, and gates nothing; the per-PR suite runs only the rule cells.  A program leaves it
     # only when a rule claims it (TESTING.md § Curating the suite).
-    if: github.event_name != 'pull_request'
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' }}
     needs: pr-ci-started
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -1666,7 +1673,7 @@ jobs:
     # @nightly-class: report — beta/nightly std and lint churn must never page us
     name: Suite under ${{ matrix.toolchain }}
     # Nightly-only: measures the WORLD (or exceeds the 20-min PR ceiling), not this diff — @CI_BUDGET.
-    if: github.event_name != 'pull_request'
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' }}
     needs: pr-ci-started
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -1679,6 +1686,7 @@ jobs:
     # broken).  Nothing gates on the nightly, so a red here never blocks.
     strategy:
       fail-fast: false
+      max-parallel: ${{ inputs.part && 1 || 256 }}
       matrix:
         # `msrv` resolves to Cargo.toml's `rust-version` — the oldest stable loft is proven
         # to build and run on.  Someone building loft one stable behind is the common case, so
@@ -1758,7 +1766,7 @@ jobs:
     # @nightly-class: report — documentation drift
     name: doc index hygiene (nightly)
     # Nightly-only: measures the WORLD (or exceeds the 20-min PR ceiling), not this diff — @CI_BUDGET.
-    if: github.event_name != 'pull_request'
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' }}
     needs: pr-ci-started
     runs-on: ubuntu-latest
     steps:
@@ -1824,7 +1832,7 @@ jobs:
     # @nightly-class: report — informational, by its own name
     name: Library health audit (informational)
     # Nightly-only: measures the WORLD (or exceeds the 20-min PR ceiling), not this diff — @CI_BUDGET.
-    if: github.event_name != 'pull_request'
+    if: ${{ github.event_name != 'pull_request' && (inputs.part || 'rest') == 'rest' }}
     needs: pr-ci-started
     runs-on: ubuntu-latest
     # 75, not 30: @PLN20 P6 adds the NATIVE tier below, which compiles every published
@@ -2125,11 +2133,11 @@ jobs:
               print(f"| `{name}` | {icon.get(r, r)} |")
           PY
             echo
-            echo "## The other nightlies"
+            echo "## The nightly run, which holds this workflow and the others as its parts"
             echo
-            echo "| workflow | latest scheduled run | when |"
+            echo "| workflow | latest run | when |"
             echo "|---|---|---|"
-            for wf in registry-validation.yml revalidate-libs.yml lib-branch-report.yml ci.yml; do
+            for wf in nightly.yml; do
               row=$(gh run list --repo "$REPO" --workflow "$wf" --limit 1 \
                       --json conclusion,createdAt,url \
                       --jq '"\(.[0].conclusion // "running")\t\(.[0].createdAt[0:16])\t\(.[0].url)"' 2>/dev/null || true)

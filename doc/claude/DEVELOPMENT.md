@@ -356,7 +356,7 @@ waits on them, and none touches their trees):
    fix starts at once and is ready when the run finishes; cover required checks, advisory and
    internal-invariant gates (`Debug-assertions gate`, `Loft in loft`, `revalidate-libs`), and
    **main's nightly reds** (`Nightly health (informational)` names them, and `pr_watch.py`'s
-   first call lists the latest red run of each scheduled workflow on `main`).
+   first call lists the red jobs of the latest nightly run on `main`).
 8. **Push those fixes to the PR branch only after its current run has finished**, all at once.
    Each run is then read whole, and its red steps are fixed before the next run starts.
    Cancel the runs a push made obsolete (`gh run cancel`).  **Push with `scripts/pr_push.py
@@ -397,7 +397,7 @@ waits on them, and none touches their trees):
    --branch main`), diagnose and fix any newly surfaced red steps immediately on the next
    branch, and **cancel the monitoring timer automatically as soon as all
    post-merge runs have completed** with no active or queued runs left (do not keep polling an
-   idle queue waiting for overnight cron schedules).  These runs happen anyway; a workflow
+   idle queue waiting for the nightly run).  These runs happen anyway; a workflow
    dispatched by hand without a question only these cannot answer takes runner time the PRs
    and nightlies need.  The open bug issues are worked in the same pass (`make work`).
 

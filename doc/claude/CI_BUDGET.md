@@ -728,19 +728,10 @@ them, down to the weekly ones.
 | **per PR + push to main** (`daily-build.yml`) | the three RELEASE bundles — `x86_64-pc-windows-msvc`, `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu` (in the release's manylinux image) — each through `scripts/make-release.sh`, smoke-tested by running a program out of the unzipped bundle, uploaded as a 30-day artifact.  The first merge of a day (UTC) is that day's **daily release** (`scripts/daily_release.py`): a pre-release `daily-<version>` whose files are never replaced, and the same files on `daily`, whose links stay the same.  A later merge of the day only keeps its artifacts.  A system whose leg is red is missing until "Re-run failed jobs" of that run adds it; `daily` keeps its older files for it.  **Advisory, never a required check** — a bundle leg must never block a merge the gate itself passed.  On a pull request a re-push stops its predecessor; on `main` each commit's run stands on its own, and the uploads take turns.  Exists because release bundles are attached to `v*` tags ONLY, so between monthly releases the only way to run current loft was to compile it — which needs a machine that survives `codegen-units=1` on this crate, and a contributor whose laptop does not is what prompted it | `pull_request`, `push: main`, `workflow_dispatch` (one triple or all) |
 | **once per PR, on dispatch** (`miri.yml`, `pr_head: true`) | the nightly jobs a pull_request run skips, on the PR's head commit; reports as `nightly / PR head` and in the PR's `Nightly health` comment, never a required check; its jobs start once the PR's own runs on that commit have theirs on runners (`pr-ci-started`) ([DEVELOPMENT.md § The PR-head nightly](DEVELOPMENT.md#the-pr-head-nightly)) | `workflow_dispatch` |
 | **push to main** | everything above **plus the real macOS and Windows test legs**, five shards each | `push: main` |
-| **daily 03:00** | the full suite on ubuntu, macOS and Windows, and the native suites under a STATIC link (`static-link`: `LOFT_NATIVE_CABI=0`, every suite that links a package, ubuntu and macOS, @PLN197).  The compiled backend is the C (`@C170`) | `schedule` |
-| **3 — nightly 04:00** (`miri.yml`) | Miri ×2, ASan UAF/OOB ×2, ASan interpreter leak ×2, POISON arena-UAF, POISON-CLAIM claimed-slot gate (both backends), STACK-SHADOW frame-slot gate, TSan, native-backend ASan, the C backend's poison and ASan sweeps (`c-sweep-unsound`, four poison shards and eight ASan ones), debug-assertions, valgrind memcheck sweep (release binary, both backends), the slot matrix with every cell on the C backend (`slot-matrix-c`, @PLN221), release-gate sweeps (the ignored tests whose reason names the job: ownership fuzz replay, SI-2 check, whole corpus in one process, cross-mode and native leak gates, keyed-collection poison sweep and differential, seed-corpus replay), toolchain matrix (beta, nightly and the MSRV building loft), doc index hygiene, library health, stale-plan audit | `schedule` |
-| **daily 04:20** | `windows-scripts` — each script's cheapest invocation on Windows (`scripts/windows_smoke.tsv`) | `schedule` |
-| **nightly 04:30** | `registry-validation` (scope `tip`) — each published package's NEWEST stable installed + tested on both backends, 42 legs | `schedule` |
-| **daily 05:00** | `browser-threads` — the threaded-wasm browser leg | `schedule` |
-| **daily 05:45** | `lib-main-health` — published libs against their own `main` | `schedule` |
-| **daily 06:15** | `consumer-main-health` — each consumer's tip (moros, dryopea, Moros-Economy-Development, crawler) against loft main, every package on both backends; a stability meter (STABILITY_ROADMAP.md § The owner's directive) | `schedule` |
-| **nightly 06:17 + on `src/**`,`default/**`** | `revalidate-libs` — ONE suite pass per published lib, scored twice: does it still compile + test (a break is the freeze's business), and is it RELEASE-READY — RED on any warning, since a lib carrying them fails its own `LOFT_DENY_WARNINGS` CI. **Advisory, never a required check**; blocking on a release | `schedule`, `push`, `pull_request` |
-| **nightly 07:00** | `lib-branch-report` — unmerged branches across the library repos | `schedule` |
-| **weekly, Sundays 05:30** | `registry-validation` (scope `contract`) — from the contract boundary on (`CONTRACT_FLOOR` in `scripts/registry_matrix_versions.py`), the newest release of each API line: under the soft freeze loft does not break a release that works, so one release per API checks the promise.  Older releases are held (a pin or a lock resolves them) but not tested; `full`, every published version, is by hand (`workflow_dispatch`) | `schedule` |
-| **weekly, Mondays 06:00** | `repro-build` — reproducible-build check | `schedule` |
-| **weekly, Thursdays 05:00** | `codeql` over `main`, beside its run on every PR | `schedule` |
-| **weekly, Mondays 16:20, and on demand — the release evidence** | `release-gate` — every row above that is a nightly (`ci.yml` full matrix incl. Windows + oracle, `miri.yml` all gates, `revalidate-libs`, `browser-threads`, `repro-build`) and `switch-ab` (each both-backend optimisation on against off over the corpus and the suite, `scripts/switch_ab.py`: weekly those `scripts/switch_kinds.py` finds added or changed, on one machine; for a release every one, over four; `registry-validation` is deliberately not a leg, since the registry is never release-coupled and a package's own defect turned the gate red twice) called as reusable workflows against ONE commit, ending in one `verdict` job that is red if any leg is not `success` — advisory PR jobs included, and a leg red for a reason outside the candidate WAIVED on the record (`make release-checklist ARGS="--waive <leg> --note '…'"`). `make release-gate` dispatches and waits; `make release-checklist` reads the run for HEAD's sha. Never on a PR, never tags (§ The schedule is not a clock) | `schedule`, `workflow_dispatch`, or push to the `release-gate-probe` branch |
+| **every night 20:00, one run** (`nightly.yml`) | every check of `main` no pull request carries, as parts of one run with one result; Saturday's adds the weekly parts: § [The nightly run](#the-nightly-run) | `schedule`, `workflow_dispatch` |
+| **on `src/**`, `default/**`** | `revalidate-libs` — ONE suite pass per published lib, scored twice: does it still compile + test (a break is the freeze's business), and is it RELEASE-READY — RED on any warning, since a lib carrying them fails its own `LOFT_DENY_WARNINGS` CI. **Advisory, never a required check**; blocking on a release | `push`, `pull_request` |
+| **weekly, Thursdays 05:00** | `codeql` over `main`, beside its run on every PR | `schedule`, GitHub's own scan |
+| **on demand — the release evidence** | `release-gate` — the parts of the nightly run that are the release's (`ci.yml` full matrix incl. Windows + oracle, `miri.yml` all gates, `revalidate-libs`, `browser-threads`, `repro-build`) and `switch-ab` (each both-backend optimisation on against off over the corpus and the suite, `scripts/switch_ab.py`, every one, over four machines; `registry-validation` is deliberately not a leg, since the registry is never release-coupled and a package's own defect turned the gate red twice) called as reusable workflows against ONE commit, ending in one `verdict` job that is red if any leg is not `success` — advisory PR jobs included, and a leg red for a reason outside the candidate WAIVED on the record (`make release-checklist ARGS="--waive <leg> --note '…'"`). `make release-gate` dispatches and waits; `make release-checklist` reads the run for HEAD's sha. Never on a PR, never tags (§ The schedule is not a clock) | `workflow_dispatch`, or push to the `release-gate-probe` branch |
 | **library repos** | one `library-ci` per repo, all callers of `library-ci-reusable.yml`, and **`ci / <package>` is a REQUIRED check on every repo's `main`** (41 contexts, one per package; `strict` off, so a PR need not be rebased onto a moved `main`, and `enforce_admins` off, so the owner's direct pushes to `main` still land — the way every library fix reaches it today): the per-package test matrix, plus a repo-level **`unreleased work`** job — a branch ahead of the default branch with no PR, a PR nobody has touched, or a `loft.toml` version the registry has never seen, each red after 14 days without activity (`scripts/unreleased-work.py`, `stale-days` to tune) | `push: main`, `pull_request` |
 | **on demand only** | `ci-probe` (where CI time goes) and `gate-probe` (re-runs the debug-assertions sweep and the browser UI gate on a real 4-vCPU runner, each beside a cell proving it can still FAIL). Measurement, never gates, never on a PR; and the focused probes — `linux-probe`, `windows-probe`, `win-cdylib`, `macos-probe` — which answer a few tests on one platform (§ When the local gate is unreliable) | `workflow_dispatch`, or push to the `ci-probe` / `gate-probe` branch |
 
@@ -795,24 +786,46 @@ A per-change run (PR, push, the local curated run) leaves out every `mod rust_wr
 (`ci_test_filter.py nightly`), `wasm_debug_relay`'s Rust-writer page among them, so its
 victims pass holds the two multiplayer suites.
 
-## The schedule is not a clock — the release gate (2026-09-04)
+## The nightly run
 
-The schedule gives no evidence about a merge (a scheduled run starts when GitHub gets to it, on whatever `main` is then; the legs that run only in the nightly are where a merge is found red).  The measurements are in the history companion.  One more:
+`nightly.yml` is the only workflow with a `schedule:` beside CodeQL's: a check that is to run at night
+becomes a part of it (`doc_hygiene::only_the_nightly_run_starts_on_a_clock`).  Each part is a workflow of
+its own, called under its file's name, so a job reads `<file>.yml / <job>` and the file still runs for a
+pull request, a push or by hand.  The parts of a line follow each other; the lines run beside each other.
 
-- **Measured 2026-09-07, three at once.** A local `make ci` returned `ALL GATES PASSED`
-  (796 s) on a tip whose nightly had THREE red gates: `LOFT_POISON` (a nested tuple's
-  copy freed the source's vector), `debug-assertions` (attribute indices tagged as frame
-  variables in `Definition.returned`) and `ASan UAF/OOB (macos-latest)` (`pid_alive` knew
-  only procfs, so nothing was provably dead off Linux).  All three were regressions from
-  one join, all three were green on `main` the morning before it, and none is in the
-  local gate's path.  **So a green `make ci` is not evidence about POISON, the
-  debug-assertions gate, or any macOS leg** — the same shape as the shipped libraries,
-  which `make ci` also says nothing about ([REVALIDATE_LIBS.md](REVALIDATE_LIBS.md)).  Two of the three needed a
-  config the box cannot run at all (macOS) or does not build by default
-  (`-C debug-assertions=on`, which `[profile.dev.package.loft]` strips), so the way to
-  ask before a merge is `gh workflow run miri.yml --ref <branch>` — a dispatch runs the
-  FULL nightly set, wider than the push-triggered run that produced the reds.
+| line | part | what it asks |
+|---|---|---|
+| loft's own | `ci.yml`, five test legs at once | the full suite on ubuntu, macOS and Windows, and the native suites under a STATIC link (`static-link`: `LOFT_NATIVE_CABI=0`, every suite that links a package, ubuntu and macOS, @PLN197).  The compiled backend is the C (`@C170`) |
+| | `miri.yml` in three turns: `sanitizers`, `sweeps`, `rest` | Miri ×2, ASan UAF/OOB ×2, ASan interpreter leak ×2, POISON arena-UAF, POISON-CLAIM claimed-slot gate (both backends), STACK-SHADOW frame-slot gate, TSan, native-backend ASan, the C backend's poison and ASan sweeps (`c-sweep-unsound`, four poison shards and eight ASan ones), debug-assertions, valgrind memcheck sweep (release binary, both backends), the slot matrix with every cell on the C backend (`slot-matrix-c`, @PLN221), release-gate sweeps (the ignored tests whose reason names the job: ownership fuzz replay, SI-2 check, whole corpus in one process, cross-mode and native leak gates, keyed-collection poison sweep and differential, seed-corpus replay), toolchain matrix (beta, nightly and the MSRV building loft), doc index hygiene, library health, stale-plan audit |
+| beside it, after `ci.yml` | `windows-scripts.yml` | each script's cheapest invocation on Windows (`scripts/windows_smoke.tsv`) |
+| | `browser-threads.yml` | the threaded-wasm browser leg |
+| | `registry-validation.yml` (scope `tip`), three at once | each published package's NEWEST stable installed + tested on both backends, 42 legs |
+| | `revalidate-libs.yml`, three at once | the published libraries against `main`, as for a pull request |
+| | `consumer-main-health.yml`, two at once | each consumer's tip (moros, dryopea, Moros-Economy-Development, crawler) against loft main, every package on both backends; a stability meter (STABILITY_ROADMAP.md § The owner's directive) |
+| | `lib-main-health.yml`, two at once | published libs against their own `main` |
+| | `lib-branch-report.yml`, `weekly-work.yml` | unmerged branches across the library repos; the weekly work that is overdue |
+| Saturday's night, after `ci.yml` | `repro-build.yml` | reproducible-build check |
+| | `switch-ab.yml` (`changed`), one machine | the optimisations both backends run that were added or changed, on against off |
+| | `ship-compare.yml`, two at once | the loft-written tools at `-O3`, whole and file by file, beside the Rust loft |
+| | `registry-validation.yml` (scope `contract`), three at once | from the contract boundary on (`CONTRACT_FLOOR` in `scripts/registry_matrix_versions.py`), the newest release of each API line: under the soft freeze loft does not break a release that works, so one release per API checks the promise.  Older releases are held (a pin or a lock resolves them) but not tested; `full`, every published version, is by hand (`workflow_dispatch`) |
 
+**One result.**  A red job of loft's own makes the run red.  A red library, package or game is told on the
+run's page and does not (`report_only`; `scripts/nightly_report.py`).  A red `@nightly-class: unsound` job
+opens the `nightly-failure` issue.  Whoever reads how one workflow did at night reads that part of the run
+(`scripts/night.py`): the red-steps issue, `weekly.py`, `pr_watch.py`, the stability read.
+
+**The bound.**  About twelve jobs at once, and fifteen in the weekly night, so that a pull request opened in
+the evening finds machines; in the first ten minutes the short jobs of `ci.yml` pass it.  A new part goes to
+the end of a line, never beside one.  Saturday's parts with those of every night are what the release gate
+runs, but for the optimisations nobody touched.
+
+## The schedule is not a clock — the release gate
+
+The schedule gives no evidence about a merge (a scheduled run starts when GitHub gets to it, on whatever `main` is then; the legs that run only in the nightly are where a merge is found red).  The measurements are in the history companion.
+
+- **A green `make ci` is not evidence about POISON, the debug-assertions gate, or any macOS leg**, nor
+  about the shipped libraries ([REVALIDATE_LIBS.md](REVALIDATE_LIBS.md)).  Ask before a merge with
+  `gh workflow run miri.yml --ref <branch>`: a dispatch runs its whole set.
 - ⚠ **Two of those gates need no dispatch at all — they are a MINUTE each on this box**, and
   not knowing that is what makes the round-trip look like the only option.  Both are plain
   `nextest` runs of the ordinary corpus with one env var, and the nightly's own recipe is the
@@ -823,19 +836,15 @@ The schedule gives no evidence about a merge (a scheduled run starts when GitHub
   LOFT_VERIFY_STACK=1 cargo nextest run --release --lib --test issues --test wrap                         --test strings --test frame_vars -E 'not test(library_suite)'
   ```
 
-  Measured 2026-09-09: **57 s** and **69 s**, 2011 tests each.  Run BOTH before pushing a change
-  to shared store-lifetime or codegen machinery, because `make ci` arms neither and
-  `find_problems --changed` arms neither — the class they cover is a freed store that is READ,
-  which no ordinary run reports, and a frame slot nobody wrote.  A same-session regression was
-  caught exactly here on the sibling branch: a per-arm capture release destroyed a record
-  handed to the caller through a `&fn(…)` LINK, which no arm can witness, and `1443` read
-  `0xBEEF` under poison while every other gate was green.
+  Run BOTH before pushing a change to shared store-lifetime or codegen machinery: `make ci` and
+  `find_problems --changed` arm neither, and what they cover — a freed store that is READ, a frame
+  slot nobody wrote — no ordinary run reports.
 
   The two that genuinely need CI are the macOS legs and the debug-assertions gate, for the
   reasons above — a config this box cannot run, and one it does not build by default.
 
-The **release gate** (`release-gate.yml`) is the deliberate counterpart: the six
-nightlies called as reusable workflows (`workflow_call`, the pattern
+The **release gate** (`release-gate.yml`) is the deliberate counterpart: the
+checks of `main` called as reusable workflows (`workflow_call`, the pattern
 `library-ci-reusable.yml` already uses) against one commit, with a `verdict` job that
 reads every leg's result from `needs` and is red on anything that is not `success`.
 Three properties are load-bearing:
@@ -845,7 +854,7 @@ Three properties are load-bearing:
 - **A called workflow sees its CALLER's event**, so each nightly takes the path its own
   `workflow_dispatch` takes (full matrix, non-PR extras) with no `mode` plumbing through
   its conditions. The one input that exists, `miri.yml`'s `from_gate`, keeps `notify`
-  and `daily-status` with the schedule: a candidate run must neither open nor
+  and `daily-status` out: a candidate run must neither open nor
   auto-CLOSE the nightly's tracking issue. The concurrency groups of `ci.yml`,
   `revalidate-libs.yml` and `browser-threads.yml` carry `github.workflow` (the caller's
   name) so a gate leg neither queues behind nor cancels a standalone run on the same ref.
@@ -957,13 +966,11 @@ from key`, not `Cache not found`.
 
 ## The daily overview
 
-`miri.yml`'s `daily-status` job writes the one digest of a night: every gate with its conclusion.
-Its `notify` job files an issue only for the gates whose red means *the language is broken*, and
-never from a PR.  Which gates those are is not repeated here: each job in `miri.yml` carries
-`# @nightly-class: unsound|report` as the first line of its block, and `notify.needs`,
-`daily-status.needs` and the digest's closing sentence follow it
-(`doc_hygiene::nightly_gate_classes_drive_every_list_that_reads_them`): a gate absent from `needs`
-would read as green and close the issue.
+The nightly run's page is the digest of a night (§ [The nightly run](#the-nightly-run)); `miri.yml`
+started by hand on `main` writes its own in `daily-status`.  An issue is filed only for a gate whose red
+means *the language is broken*, never from a PR: the jobs of `miri.yml` that carry
+`# @nightly-class: unsound` as the first line of their block, which every list follows
+(`doc_hygiene::nightly_gate_classes_drive_every_list_that_reads_them`).
 
 ### Reading a red nightly — the day it appears
 
@@ -973,10 +980,8 @@ and invariant gates — are where a deep-internals change is found red, and each
 masks the next. Three things make the reading honest:
 
 - **Read the run's ref before debugging it** — `gh run view <id> --json headBranch,headSha`.
-  The nightly runs `main`, and a commit on your branch may already have closed it: loft#1133
-  was auto-filed from the debug-assertions gate and did not reproduce on a working tree whose
-  fix had landed sixteen minutes after the nightly started. "Cannot reproduce" reads as
-  flakiness when it is a fix you already have.
+  The nightly runs `main`, and a commit on your branch may already have closed it: "cannot
+  reproduce" reads as flakiness when it is a fix you already have.
 - **Build a control at that sha without touching your tree** — `git archive <sha> | tar -x
   -C <dir>`: no worktree, no branch, no index change. Confirm the failure there with the
   gate's exact command, copied byte-for-byte from the workflow yaml; then attribute the

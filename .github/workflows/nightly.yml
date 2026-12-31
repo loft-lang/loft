@@ -1,0 +1,235 @@
+# Copyright (c) 2026 Jurjen Stellingwerff
+# SPDX-License-Identifier: LGPL-3.0-or-later
+#
+# Nightly — the one run on a clock: every check of `main` that no pull request carries, with one result.
+#
+# Each part is a workflow of its own, called here under its file's name, so a job reads
+# `<file>.yml / <job>` and the same file still runs for a pull request, a push or by hand.  No other
+# workflow has a `schedule:` (CodeQL's, which GitHub reads, is the exception): a check that is to run
+# at night becomes a part here (tests/doc_hygiene.rs keeps that).
+#
+# The parts wait for each other, so that a pull request opened in the evening still finds machines:
+# loft's own go in one line and the libraries' and games' beside it.  About twelve jobs run at once,
+# fifteen in the weekly night (CI_BUDGET.md § The nightly run).
+#
+# The weekly night is Saturday's.  It adds what follows the world slowly: the rebuild of the last
+# release, the optimisations of the week on against off, the tools as shipped, and the newest
+# release of each API line of the libraries.  With the parts of every night that is all the release
+# gate runs, which itself is started by hand on a release's commit (release-gate.yml).
+#
+# A red library or game is told in the report and does not make this run red: `report_only`.
+name: Nightly
+
+on:
+  schedule:
+    - cron: '0 20 * * *'
+  workflow_dispatch:
+    inputs:
+      weekly:
+        description: 'With the parts of the weekly night'
+        type: boolean
+        default: false
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+# The union of what the parts ask for: GitHub checks it before a single job starts.
+permissions:
+  contents: write
+  actions: write
+  issues: write
+  pull-requests: write
+  statuses: write
+
+env:
+  PYTHONUTF8: '1'
+
+jobs:
+  which:
+    # @windows-exempt: reads the calendar
+    name: which night it is
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      weekly: ${{ steps.day.outputs.weekly }}
+    steps:
+      # GitHub starts a scheduled run up to half a day late: it still belongs to the evening before.
+      - id: day
+        env:
+          BY_HAND: ${{ inputs.weekly }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          weekly=false
+          if [ "$BY_HAND" = true ]; then weekly=true; fi
+          if [ "$EVENT" = schedule ] && [ "$(date -u -d '12 hours ago' +%u)" = 6 ]; then weekly=true; fi
+          echo "weekly=$weekly" | tee -a "$GITHUB_OUTPUT"
+
+  # ── loft's own, one after the other ──
+  ci:
+    name: ci.yml
+    needs: which
+    uses: ./.github/workflows/ci.yml
+    with:
+      os: all
+      parallel: 5
+    secrets: inherit
+
+  sanitizers:
+    name: miri.yml
+    needs: ci
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/miri.yml
+    with:
+      from_gate: true
+      part: sanitizers
+    secrets: inherit
+
+  sweeps:
+    name: miri.yml
+    needs: sanitizers
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/miri.yml
+    with:
+      from_gate: true
+      part: sweeps
+    secrets: inherit
+
+  rest:
+    name: miri.yml
+    needs: sweeps
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/miri.yml
+    with:
+      from_gate: true
+      part: rest
+    secrets: inherit
+
+  # ── beside them, a few jobs at a time ──
+  windows-scripts:
+    name: windows-scripts.yml
+    needs: ci
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/windows-scripts.yml
+
+  browser-threads:
+    name: browser-threads.yml
+    needs: windows-scripts
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/browser-threads.yml
+    secrets: inherit
+
+  registry-validation:
+    name: registry-validation.yml
+    needs: browser-threads
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/registry-validation.yml
+    with:
+      parallel: 3
+      report_only: true
+
+  revalidate-libs:
+    name: revalidate-libs.yml
+    needs: registry-validation
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/revalidate-libs.yml
+    with:
+      parallel: 3
+      report_only: true
+    secrets: inherit
+
+  consumers:
+    name: consumer-main-health.yml
+    needs: revalidate-libs
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/consumer-main-health.yml
+    with:
+      parallel: 2
+      report_only: true
+    # The one secret it uses, not every secret this workflow holds: it runs package code.
+    secrets:
+      CONSUMER_TOKEN: ${{ secrets.CONSUMER_TOKEN }}
+
+  lib-main-health:
+    name: lib-main-health.yml
+    needs: consumers
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/lib-main-health.yml
+    with:
+      parallel: 2
+      report_only: true
+
+  lib-branch-report:
+    name: lib-branch-report.yml
+    needs: lib-main-health
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/lib-branch-report.yml
+    with:
+      report_only: true
+
+  weekly-work:
+    name: weekly-work.yml
+    needs: lib-branch-report
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/weekly-work.yml
+
+  # ── the weekly night's, a third line of at most three jobs ──
+  repro-build:
+    name: repro-build.yml
+    needs: [which, ci]
+    if: ${{ !cancelled() && needs.which.outputs.weekly == 'true' }}
+    uses: ./.github/workflows/repro-build.yml
+    secrets: inherit
+
+  switch-ab:
+    name: switch-ab.yml
+    needs: [which, repro-build]
+    if: ${{ !cancelled() && needs.which.outputs.weekly == 'true' }}
+    uses: ./.github/workflows/switch-ab.yml
+    with:
+      what: changed
+
+  ship-compare:
+    name: ship-compare.yml
+    needs: [which, switch-ab]
+    if: ${{ !cancelled() && needs.which.outputs.weekly == 'true' }}
+    uses: ./.github/workflows/ship-compare.yml
+
+  registry-lines:
+    name: registry-validation.yml
+    needs: [which, ship-compare, lib-main-health]
+    if: ${{ !cancelled() && needs.which.outputs.weekly == 'true' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/registry-validation.yml
+    with:
+      scope: contract
+      parallel: 3
+      report_only: true
+
+  # ── what the night said ──
+  report:
+    # @windows-exempt: asks GitHub what the run did
+    name: report
+    needs: [which, ci, sanitizers, sweeps, rest, windows-scripts, browser-threads, registry-validation, revalidate-libs,
+            consumers, lib-main-health, lib-branch-report, weekly-work, repro-build, switch-ab, ship-compare, registry-lines]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - name: One result, every part named
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WEEKLY: ${{ needs.which.outputs.weekly }}
+          ON_MAIN: ${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+        run: python3 scripts/nightly_report.py "$GITHUB_RUN_ID"

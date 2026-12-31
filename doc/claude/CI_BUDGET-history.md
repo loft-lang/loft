@@ -950,3 +950,27 @@ Measured 2026-09-08 across the two-checkout join — three consecutive
 gates, each cancelled at a different first failure: a stale `doc/pkg` browser bundle, then a
 golden mismatch, then a whole-corpus keyed-store regression that had been present the entire
 time and was the serious one. Two full gates bought no information about it.
+
+## Three red nightly gates behind a green local gate
+
+- **Measured 2026-09-07, three at once.** A local `make ci` returned `ALL GATES PASSED`
+  (796 s) on a tip whose nightly had THREE red gates: `LOFT_POISON` (a nested tuple's
+  copy freed the source's vector), `debug-assertions` (attribute indices tagged as frame
+  variables in `Definition.returned`) and `ASan UAF/OOB (macos-latest)` (`pid_alive` knew
+  only procfs, so nothing was provably dead off Linux).  All three were regressions from
+  one join, all three were green on `main` the morning before it, and none is in the
+  local gate's path.  **So a green `make ci` is not evidence about POISON, the
+  debug-assertions gate, or any macOS leg** — the same shape as the shipped libraries,
+  which `make ci` also says nothing about ([REVALIDATE_LIBS.md](REVALIDATE_LIBS.md)).  Two of the three needed a
+  config the box cannot run at all (macOS) or does not build by default
+  (`-C debug-assertions=on`, which `[profile.dev.package.loft]` strips), so the way to
+  ask before a merge is `gh workflow run miri.yml --ref <branch>` — a dispatch runs the
+  FULL nightly set, wider than the push-triggered run that produced the reds.
+
+Measured 2026-09-09: **57 s** and **69 s**, 2011 tests each.  Run BOTH before pushing a change
+to shared store-lifetime or codegen machinery, because `make ci` arms neither and
+`find_problems --changed` arms neither — the class they cover is a freed store that is READ,
+which no ordinary run reports, and a frame slot nobody wrote.  A same-session regression was
+caught exactly here on the sibling branch: a per-arm capture release destroyed a record
+handed to the caller through a `&fn(…)` LINK, which no arm can witness, and `1443` read
+`0xBEEF` under poison while every other gate was green.

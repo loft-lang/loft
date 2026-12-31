@@ -4168,6 +4168,32 @@ fn permission_blocks(yaml: &str) -> Vec<(usize, Vec<(String, u8)>)> {
     out
 }
 
+/// A check that runs at night is a part of the one nightly run (CI_BUDGET.md § The nightly run):
+/// a workflow with a `schedule:` of its own is one more run nobody reads beside it.  CodeQL is
+/// GitHub's own scan and keeps its clock.
+#[test]
+fn only_the_nightly_run_starts_on_a_clock() {
+    let dir = ".github/workflows";
+    let mut clocks: Vec<String> = fa::read_dir(dir)
+        .expect("read .github/workflows")
+        .iter()
+        .filter_map(|e| fa::file_name(e.os_spelling()))
+        .filter(|n| {
+            let text = fa::read_to_string(format!("{dir}/{n}")).unwrap_or_default();
+            text.lines()
+                .map(|l| l.split('#').next().unwrap_or("").trim_start())
+                .any(|l| l.starts_with("schedule:") || l.starts_with("- cron:"))
+        })
+        .collect();
+    clocks.sort();
+    assert_eq!(
+        clocks,
+        ["codeql.yml", "nightly.yml"],
+        "only these two start on a clock: make a check that is to run at night a part of nightly.yml \
+         (CI_BUDGET.md § The nightly run)"
+    );
+}
+
 /// A workflow called with `uses: ./.github/workflows/<callee>.yml` may not ask for more than its
 /// calling job grants — GitHub checks that at STARTUP, for every job of the callee, skipped or
 /// not, and a violation ends the whole run in `startup_failure` before one job runs (the weekly

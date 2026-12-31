@@ -10,9 +10,12 @@
 name: Lib branch report
 
 on:
-  schedule:
-    - cron: '0 7 * * *'   # nightly 07:00 UTC — after the miri (04:00) / CI nightlies
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      report_only:
+        description: 'Set by nightly.yml: a red job is reported and does not make the run red'
+        type: boolean
 
 permissions:
   contents: write
@@ -26,6 +29,7 @@ jobs:
   report:
     # @windows-exempt: platform-free — lists library branches
     name: Unmerged branches across loft-libs-*
+    continue-on-error: ${{ inputs.report_only || false }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5

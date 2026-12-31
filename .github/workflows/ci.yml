@@ -5,13 +5,10 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  # Daily FULL run (03:00 UTC, clear of the 04:00 miri nightly).  Windows and macOS do
-  # not run per PR: they cost much and almost never regress independently of the Linux leg
-  # that does.  push-to-main and this schedule run the WHOLE matrix on every OS (see the
+  # Windows and macOS do not run per PR: they cost much and almost never regress independently
+  # of the Linux leg that does.  push-to-main and the nightly run (nightly.yml) take the WHOLE matrix on every OS (see the
   # `os` matrix in `changes`); a red there gets an agent the same day (CI_BUDGET.md
   # § The rule that decides placement).
-  schedule:
-    - cron: '0 3 * * *'
   # Run the FULL matrix — macOS and Windows included — on any branch, on demand:
   #
   #   gh workflow run ci.yml --ref <branch> -f os=macos-latest
@@ -50,6 +47,9 @@ on:
         required: false
         default: 'all'
         type: string
+      parallel:
+        description: 'at most this many of its test legs at once'
+        type: number
 
 # A new push to the same PR/branch obsoletes the running matrix — cancel it
 # instead of letting both compete for runners (three stacked full runs in one
@@ -450,6 +450,7 @@ jobs:
       # Legs come from `changes.legs`: two ubuntu shards per-PR (macOS + Windows are
       # daily + push-to-main, with placeholder contexts on PRs), all three unsharded
       # otherwise.  A leg with no `shard` key runs the whole suite.
+      max-parallel: ${{ inputs.parallel || 256 }}
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.legs) }}
 
@@ -1182,6 +1183,7 @@ jobs:
     if: needs.changes.outputs.code == 'true' && inputs.os != 'windows-latest' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     strategy:
       fail-fast: false
+      max-parallel: ${{ inputs.parallel && 1 || 256 }}
       matrix:
         os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || (inputs.os == 'ubuntu-latest' && '["ubuntu-latest"]') || (inputs.os == 'macos-latest' && '["macos-latest"]') || '["ubuntu-latest","macos-latest"]') }}
     runs-on: ${{ matrix.os }}
@@ -1413,6 +1415,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
+      max-parallel: ${{ inputs.parallel && 2 || 256 }}
       matrix:
         shard: [0, 1, 2, 3, 4, 5]
     steps:
