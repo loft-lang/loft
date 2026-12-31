@@ -449,7 +449,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     if !file_name::all_named(raw_args[judged..i]) { return 2; }
     if file_name == "" {
       // What follows the file is the program's; every other word is loft's to read.
-      program = a.starts_with("-") || a.ends_with(".loft") || is_file(a);
+      program = a.starts_with("-") || a.ends_with(".loft") || a.contains(".loft::") || is_file(a);
       if !file_name::all_named(raw_args[i..if program { i + 1 } else { len(raw_args) }]) { return 2; }
       if !program && !file_name::all_named([directory()]) { return 2; }
     }

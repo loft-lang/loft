@@ -5099,7 +5099,9 @@ ns; keeping the move and parking at the release 5.64 → 3.54 M.  Census `R-Work
                  witness (`@FR-O-Witness`, it records whether the local owns its copy, so a
                  deferred view is never released); every mention of the local and of each
                  reference derived from it (`op = prog.ops[pc]`) a read (`reads_only`); no
-                 text borrowed from it; a type whose records the remap follows (structs,
+                 text borrowed from it; no bind that steps into the local's own place
+                 (`t = t.kids[0]`), which would lower the flag of a local that still views
+                 the source; a type whose records the remap follows (structs,
                  struct-enum variants, plain vectors).  At the copy point each derived
                  reference LIVE after it (`lease::Frame`'s per-path liveness) moves to the
                  same position in the copy (`loft_dc_remap`), each address held for one is
@@ -5665,7 +5667,11 @@ other, a null end and a parse result's root taking `loft_copy_record`.
                  itself (`s.v = s.v[1..]` slices the field it is about to replace), not
                  a local whose deps reach `a`'s store (`l = a.f; y = [for x in l
                  { … }]` walks the field after the clear emptied it), and no rebind of
-                 `a` (the build would land in the record `a` named before it).  Any of
+                 `a` (the build would land in the record `a` named before it); where
+                 nothing between the build's begin and the assignment reads `a.f` by
+                 another path (E-Seq: until then it holds what it held); and where the
+                 assignment ALWAYS RUNS once the build has begun — not in an arm the
+                 build stands outside of, nor after an exit that skips it.  Any of
                  them keeps the build apart and the copy at the assignment.
   (R-ExitVector) a LOCAL VECTOR whose wrapper is minted once and that reaches the
                  function's exit only inside the literal built into the return
@@ -6060,9 +6066,13 @@ answered here rather than decided in the code.
                  outlives the frame; and (3) nothing in t's live range — the statements
                  from the bind to t's last mention — can change the record's bytes, move
                  it or free it: every operation there whose heap operand's TYPE can
-                 reach the source's record type (through fields and elements) only
-                 reads, and every call to a loft-bodied function handed such an operand
-                 hands it to a `const` parameter.  An operation reaches only the records
+                 reach the source's record type (through fields, elements and an enum's
+                 variants; a function names none of what it captured, so a type that can
+                 carry one reaches every record) only reads, and every call to a
+                 loft-bodied function handed such an operand hands it to a `const`
+                 parameter whose type carries no function.  An operand is a choice, a
+                 block or a tuple as often as a name, and reaches what any part of it
+                 does.  An operation reaches only the records
                  its operands' types can hold, so a push into a `vector<integer>` in
                  range cannot disturb a `Coord`, whatever store it lives in — which is
                  why (3) is asked of types and not of stores (`store_viewers` is an upper

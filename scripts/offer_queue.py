@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """The queue that checks offers before they are joined: what `.github/workflows/offer-queue.yml` runs.
 
-    scripts/offer_queue.py gate                 exit 1 while a run of a pull request, or of
-                                                `integration`, is waiting or going
+    scripts/offer_queue.py gate [--pulls]       exit 1 while a run of a pull request, or of
+                                                `integration` (not with --pulls), is waiting or going
     scripts/offer_queue.py batch --out DIR [--only NAME ...]
                                                 merge the offers that wait on `integration`, oldest first
     scripts/offer_queue.py take DIR             put that merge and its suite in the current directory
@@ -75,14 +75,15 @@ def ended(run):
     return any(j["name"] == WAKES for j in jobs) and all(j["status"] == "completed" or j["name"] == WAKES for j in jobs)
 
 
-def gate(_o):
+def gate(o):
     """Exit 1 where another run goes first."""
     import ready_round
     going = []
     for status in OPEN:
         going += [r for r in runs(f"event=pull_request&status={status}")
                   if os.path.splitext(os.path.basename(r["path"]))[0] not in ready_round.SMALL]
-        going += [r for r in runs(f"branch=integration&event=push&status={status}") if not ended(r)]
+        if not getattr(o, "pulls", False):
+            going += [r for r in runs(f"branch=integration&event=push&status={status}") if not ended(r)]
     for r in going[:5]:
         print(f"first: {r['name']} on {r['head_branch']} is {r['status']} ({r['html_url']})")
     return 1 if going else 0
@@ -440,7 +441,9 @@ def answer(o):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="what", required=True)
-    sub.add_parser("gate").set_defaults(run=gate)
+    p = sub.add_parser("gate")
+    p.add_argument("--pulls", action="store_true", help="ask for pull requests alone")
+    p.set_defaults(run=gate)
     sub.add_parser("wake").set_defaults(run=wake)
     p = sub.add_parser("batch")
     p.add_argument("--out", required=True)

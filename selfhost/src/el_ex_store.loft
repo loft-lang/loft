@@ -24,6 +24,7 @@ use el_dispatch;
 use el_trace;
 use own;
 use el_ex_assign;
+use el_left_values;
 use el_group;
 use el_group_several;
 use el_vp_census;
@@ -376,8 +377,14 @@ pub fn reserve_call(e: el::El, list: vector<ir::Node>, types: vector<ir::TypeT>)
 // One statement's expression, and its store `else` arm when it has one (`parse_store_else`).
 pub fn statement(e: el::El, vars: el_vars::Vars, se: integer, orelse: integer?, tail: boolean = false) -> Ex {
   told = len(vars.ranges.advice);
-  x = el_ex_assign::expression(e, vars, se);
-  code = if orelse == null { x.code } else { store_else(e, vars, x.code, orelse!, se, told) };
+  // (`@FR-E-Asgn` — the steps that make the value first are no store: the arm is asked of the write.)
+  ahead = if orelse == null { null } else { el_left_values::value_first(e, vars, se) };
+  store = if ahead == null { se } else { ahead!.write };
+  x = el_ex_assign::expression(e, vars, store);
+  code = if orelse == null { x.code } else { store_else(e, vars, x.code, orelse!, store, told) };
+  if ahead != null {
+    code = ir::NdInsert { items: ahead!.steps + [code] };
+  }
   if !tail {
     tell_range_advice(e, vars, told);
   }

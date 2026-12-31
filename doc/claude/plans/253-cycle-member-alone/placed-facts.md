@@ -48,6 +48,7 @@ reads that one (`Bundle.scoped`, Rust's `Data::scoped`).  `return_class` has no 
 | `host_answers` | `host_store.rs` | written and read | |
 | `forwards_foreign` | `parser/return_copy.rs` | written and read | |
 | `hands_on` | `scopes/call_writes.rs` | written and read |  |
+| `runs_unseen` | `unseen_code.rs` | written and read | `unseen_code` |
 | `rebind_safe` | `rebind_place.rs` | written and read | |
 | `tuple_reads` | `c/mod.rs` | written and read | |
 | none: which parameters a function hands to a `par` worker | `parser/closure_flow.rs` (`worker_params_here`) | open in both: a placed function's body is not here to read, so a record holding a closure that writes its capture passes. No program reaches it while the file holding such a closure is built together with the file that runs it; a member built alone (step 4) is where it would | |

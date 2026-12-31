@@ -441,8 +441,10 @@ fn hands_on(b: ir::Bundle, callee: integer, i: integer, cw_done: vector<boolean>
 pub fn memo_ready(b: ir::Bundle, cw_done: vector<boolean>, cw_mask: vector<integer>) {
   nd = len(cw_mask) / 2;
   if nd > 0 && !cw_done[nd]! {
-    fill_hand_ons(b, nd, cw_mask);
+    onward: vector<integer> = [];
+    fill_hand_ons(b, nd, cw_mask, onward);
     cw_done[nd] = true;
+    hand_to_closures(b, nd, cw_done, cw_mask, onward);
   }
 }
 
@@ -454,28 +456,12 @@ pub fn seed_hand_on(cw_mask: vector<integer>, callee: integer, p: integer) {
   }
 }
 
-fn fill_hand_ons(b: ir::Bundle, nd: integer, cw_mask: vector<integer>) {
-  any = false;
+// Each hand-on goes to `onward` as its caller, callee, position and parameter.
+fn fill_hand_ons(b: ir::Bundle, nd: integer, cw_mask: vector<integer>, onward: vector<integer>) {
   for d in 0..nd {
     def = &b.data.definitions[d]!;
     if len(def.code) > 0 && !(def.code[0]! is NdNull) {
-      m = value_call_params(b, def.variables, def.code[0]!);
-      cw_mask[nd + d] = m;
-      if m != 0 {
-        any = true;
-      }
-    } else if cw_mask[nd + d]! != 0 {
-      any = true;
-    }
-  }
-  if !any {
-    return;
-  }
-  // Each hand-on as its caller, callee, position and parameter.
-  onward: vector<integer> = [];
-  for d in 0..nd {
-    def = &b.data.definitions[d]!;
-    if len(def.code) > 0 && !(def.code[0]! is NdNull) {
+      cw_mask[nd + d] = value_call_params(b, def.variables, def.code[0]!);
       own_calls: vector<integer> = [];
       collect_onward_calls(b, def.variables, def.code[0]!, own_calls);
       for k in 0..len(own_calls) / 3 {
@@ -485,6 +471,10 @@ fn fill_hand_ons(b: ir::Bundle, nd: integer, cw_mask: vector<integer>) {
       }
     }
   }
+  close_hand_ons(nd, cw_mask, onward);
+}
+
+fn close_hand_ons(nd: integer, cw_mask: vector<integer>, onward: vector<integer>) {
   grew = true;
   #ends "a fixpoint: every round that goes on sets a bit of a mask, and none is cleared"
   while grew {
@@ -498,6 +488,51 @@ fn fill_hand_ons(b: ir::Bundle, nd: integer, cw_mask: vector<integer>) {
       }
     }
   }
+}
+
+// `@FR-L-CapWrite` — a parameter that a closure built in the body captured, and writes, counts as
+// handed to the closure: `fn f(s: S) { h = fn() { s.n = 1; }; h(); }` writes `s` where the closure
+// runs, in the body or in a drop hook at the end of a block.  What a closure writes may hang on
+// what the functions it calls do with theirs, so the masks are read and closed until none grows.
+fn hand_to_closures(b: ir::Bundle, nd: integer, cw_done: vector<boolean>, cw_mask: vector<integer>, onward: vector<integer>) {
+  builders: vector<integer> = [];
+  for d in 0..nd {
+    def = &b.data.definitions[d]!;
+    if len(def.code) > 0 && !(def.code[0]! is NdNull) && builds_a_closure(def.code[0]!, nd) {
+      builders += [d];
+    }
+  }
+  grew = len(builders) > 0;
+  #ends "a fixpoint: every round that goes on sets a bit of a mask, and none is cleared"
+  while grew {
+    grew = false;
+    for d in builders {
+      def = &b.data.definitions[d]!;
+      by_closure: vector<integer> = [];
+      closure_written_captures_in(b, def.code[0]!, cw_done, cw_mask, by_closure);
+      for v in by_closure {
+        if v < 60 && scope_fn::is_argument(def.variables, v) && ((cw_mask[nd + d]! >> v) & 1) == 0 {
+          cw_mask[nd + d] = cw_mask[nd + d]! | (1 << v);
+          grew = true;
+        }
+      }
+    }
+    if grew {
+      close_hand_ons(nd, cw_mask, onward);
+    }
+  }
+}
+
+fn builds_a_closure(n: ir::Node, nd: integer) -> boolean {
+  if closure_build_lambda(n, nd) >= 0 {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if builds_a_closure(c, nd) {
+      return true;
+    }
+  }
+  false
 }
 
 // The parameters of `func` a call through a function value in `n` takes, as bits.

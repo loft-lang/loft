@@ -185,7 +185,7 @@ fn of_dependency(name: text, all: vector<text>) -> text {
 // Where the header of the loft-ffi ABI lies, beside the runtime's own.
 pub fn abi_dir(runtime_dir: text) -> text { "{runtime_dir}/../../loft-ffi/include" }
 
-// Every header `sources` reach through a quoted include, each file once: beside the file that names
+// Every header `sources` reach through a quoted include, once for each name it is asked by: beside the file that names
 // it, else a dependency's, else one of the runtime's.  A name found nowhere is the compiler's to say.
 pub fn headers(sources: vector<text>, all: vector<text>, runtime_dir: text) -> vector<Included> {
   out: vector<Included> = [];
@@ -210,10 +210,12 @@ pub fn headers(sources: vector<text>, all: vector<text>, runtime_dir: text) -> v
           if !exists(found) { found = "{abi_dir(runtime_dir)}/{name}"; }
         }
       }
-      if exists(found) && !seen.contains(found) {
-        seen += [found];
+      // The package a header lies in names it by itself and another by its package: one file, and
+      // both names have to be found.
+      if exists(found) && !seen.contains("{name} {found}") {
+        seen += ["{name} {found}"];
         out += [Included { name: name, path: found, from: from }];
-        todo += [found];
+        if !todo.contains(found) { todo += [found]; }
       }
     }
   }

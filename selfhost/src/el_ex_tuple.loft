@@ -2631,7 +2631,7 @@ fn boxed_tuple_member(e: el::El, vars: el_vars::Vars, te: integer?, x: Ex, bd: i
 pub fn tuple_get(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at: integer = -1) -> Ex {
   outer = vars.absent_member;
   vars.absent_member = false;
-  r = member_read(e, vars, te, index, at);
+  r = read_of_member(e, vars, te, index, at);
   absent = vars.absent_member;
   vars.absent_member = outer;
   // `@FR-T-Absent`: a member of an absent element is null, so the member a dense read gave is
@@ -2657,7 +2657,7 @@ fn tuple_subject(e: el::El, n: integer) -> integer {
 #long "inherited"
 // `@FR-T-Paren`: `.<n>` on a scalar is refused with the cure that `(e)` is grouping, not a 1-tuple.
 // loft#1461: `.<n>` on a non-tuple is refused by the receiver's type, with its kind's cure (`[n]`).
-fn member_read(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at: integer) -> Ex {
+fn read_of_member(e: el::El, vars: el_vars::Vars, te: integer?, index: integer, at: integer) -> Ex {
   if te == null {
     el::refuse(e, "a tuple member with no subject");
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });

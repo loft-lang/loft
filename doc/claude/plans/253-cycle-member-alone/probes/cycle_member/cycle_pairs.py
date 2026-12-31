@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Two files that use each other, generated: does each, built alone, equal its cut?
 
-    cycle_pairs.py --loft BIN --dir WORK [--shape records|values|mixed] FROM TO
+    cycle_pairs.py --loft BIN --dir WORK [--shape records|values|mixed|chains] [--open FILE] FROM TO
 
 Per seed: write `r.loft`, `p.loft`, `q.loft` (a `use` cycle of `p` and `q`) and `whole.loft`;
 build the program whole with its headers; then build `p` and `q` each as a lone job from the
@@ -9,9 +9,11 @@ other's header, and compare its unit with its cut byte for byte.  `records` make
 with vectors and early returns; `values` makes vector builders, `&` parameters, small records,
 texts and closures; `mixed` makes tuples, nullable records and texts,
 keyed collections, generics, drop hooks and functions in fields (a capturing closure in a
-field another file declares is not carried by per-file units yet).  A seed that differs keeps its directory, with the cuts in `u/whole.*.c` and
+field another file declares is not carried by per-file units yet); `chains` hands a record
+on through locals of several functions of one file, on a circle with the other.  A seed that differs keeps its directory, with the cuts in `u/whole.*.c` and
 the lone units in `k/`; the others are removed.  One line per seed, then the counts; the exit
-code is 1 where a seed differs.  A seed the compiler refuses is counted apart: it checks nothing.
+code is 1 where a seed differs.  With `--open` the seeds of FILE (`chains-open.txt`) are known to
+differ, and the exit code is 1 for any other that does and for one of them that no longer does.  A seed the compiler refuses is counted apart: it checks nothing.
 """
 import argparse, os, random, shutil, subprocess, sys
 
@@ -195,6 +197,55 @@ pub fn weigh(b: Bag) -> integer { s = len(b.log); for r in b.rows { s += r.n; } 
     open(out + '/whole.loft', 'w', encoding="utf-8").write(b + '  println("{acc}");\n}\n')
 
 
+def chains(seed, out):
+    """Records answered through chains of calls: a local bound from a call, given a new record or
+    not, and answered from several places, most of the chain in one file."""
+    R = random.Random(seed)
+    os.makedirs(out + '/lib', exist_ok=True)
+    open(out + '/lib/r.loft', 'w', encoding="utf-8").write(
+        'pub enum Nd { Lf { pub n: integer }, Kids { pub ks: vector<Nd> }, Nil }\n'
+        'pub struct Ex { pub code: Nd, pub n: integer }\n'
+        'pub struct Env { pub last: vector<Nd>, pub hits: integer }\n'
+        'pub fn ex(c: Nd, n: integer) -> Ex { Ex { code: c, n: n } }\n'
+        'pub fn kept(x: Ex, n: integer) -> Ex { if n > 2 { return ex(Nil, n); } x }\n'
+        'pub fn weight(d: Nd) -> integer { match d { Lf { n: k } => k, Kids { ks } => 10 + len(ks), Nil => 0 } }\n')
+    n = R.randint(4, 8)
+    fns = [(f'g{i}', 'p' if i < n - 2 or R.random() < 0.3 else 'q') for i in range(n)]
+    fns[-1] = (fns[-1][0], 'q')
+    files = {'p': 'use r;\nuse q;\n', 'q': 'use r;\nuse p;\n'}
+    for i, (name, me) in enumerate(fns):
+        # The next function of the ring first, so that the calls are a circle over both files.
+        def call(j=None):
+            g = fns[(i + 1) % n if j is None else j]
+            return ('' if g[1] == me else g[1] + '::') + f'{g[0]}(e, x, n - {R.randint(1, 2)})'
+        b = [f'  if n <= 0 {{ return {R.choice(["r::ex(r::Lf { n: " + str(i) + " }, n)", "r::Ex { code: r::Nil, n: " + str(i) + " }", "x"] if R.random() < 0.3 else ["r::ex(r::Lf { n: " + str(i) + " }, " + str(i) + ")"])}; }}']
+        if R.random() < 0.4:
+            b += [f'  if e.hits == {R.randint(1, 9)} {{', f'    k = {R.choice([call(R.randrange(n)), "r::ex(r::Nil, n)"])};', '    k.n += 1;', f'    return {R.choice(["k", "r::kept(k, n)"])};', '  }']
+        b.append(f'  y = {R.choice([call(), call(), "r::kept(" + call() + ", n)", "r::ex(r::Nil, n)"])};')
+        for s in range(R.randint(0, 3)):
+            c = R.randint(0, 5)
+            if c == 0:
+                b += [f'  if len(e.last) > {R.randint(0, 2)} {{', '    y = r::ex(r::Kids { ks: e.last + [y.code] }, y.n);', '    e.last = [];', '    return y;', '  }']
+            elif c == 1:
+                b.append(f'  if e.hits > {R.randint(1, 9)} {{ return y; }}')
+            elif c == 2:
+                b.append(f'  y.code = r::Kids {{ ks: [y.code, r::Lf {{ n: n }}] }};')
+            elif c == 3:
+                b.append(f'  if n > {R.randint(1, 3)} {{ return {call(R.randrange(n))}; }}')
+            elif c == 4:
+                b.append(f'  if n > {R.randint(1, 3)} {{ y = {call(R.randrange(n))}; }}')
+            else:
+                b += [f'  z{s} = {call(R.randrange(n))};', f'  e.hits += r::weight(z{s}.code);']
+        b.append(R.choice(['  y', '  y', '  r::kept(y, n)', f'  if n > 1 {{ r::kept(y, n) }} else {{ y }}', f'  r::kept({call()}, n)', '  r::ex(y.code, y.n + 1)', f'  {call(R.randrange(n))}']))
+        files[me] += f'pub fn {name}(e: r::Env, x: r::Ex, n: integer) -> r::Ex {{\n' + '\n'.join(b) + '\n}\n'
+    for x in 'pq':
+        open(f'{out}/lib/{x}.loft', 'w', encoding="utf-8").write(files[x])
+    b = 'use r;\nuse p;\nuse q;\nfn main() {\n  e = r::Env { last: [], hits: 0 };\n  x = r::ex(r::Nil, 7);\n'
+    for name, me in fns:
+        b += f'  a_{name} = {me}::{name}(e, x, 4);\n  println("{{r::weight(a_{name}.code)}} {{a_{name}.n}} {{e.hits}}");\n'
+    open(out + '/whole.loft', 'w', encoding="utf-8").write(b + '}\n')
+
+
 def loft(binary, work, args, **env):
     e = {**os.environ, "LOFT_NO_CACHE": "1", "LOFT_C_UNITS": "1",
          "LOFT_TIMEOUT": "60", **env}
@@ -251,25 +302,33 @@ def main():
     a = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     a.add_argument("--loft", required=True)
     a.add_argument("--dir", required=True)
-    a.add_argument("--shape", choices=("records", "values", "mixed"), default="records")
+    a.add_argument("--shape", choices=("records", "values", "mixed", "chains"), default="records")
+    a.add_argument("--open", metavar="FILE", help="seeds known to differ, one a line; the list may only shrink")
     a.add_argument("first", type=int)
     a.add_argument("last", type=int)
     o = a.parse_args()
+    known = {int(l) for l in read(o.open).split()} if o.open else set()
+    known &= set(range(o.first, o.last + 1))
+    differ, equal = set(), set()
     count = {}
     for seed in range(o.first, o.last + 1):
         work = os.path.join(os.path.abspath(o.dir), f"{o.shape}-{seed}")
         shutil.rmtree(work, ignore_errors=True)
         os.makedirs(work)
-        {"records": records, "values": values, "mixed": mixed}[o.shape](seed, work)
+        {"records": records, "values": values, "mixed": mixed, "chains": chains}[o.shape](seed, work)
         got = check(os.path.abspath(o.loft), work)
         kind = got if got == "ok" else "refused" if got.startswith("refused") else "differs"
         count[kind] = count.get(kind, 0) + 1
-        if kind != "ok":
+        {"ok": equal, "differs": differ}.get(kind, set()).add(seed)
+        if kind != "ok" and seed not in known:
             print(f"{seed}: {got}", flush=True)
         if kind != "differs":
             shutil.rmtree(work)
     print(f"{o.shape} {o.first}..{o.last}: " + ", ".join(f"{n} {k}" for k, n in sorted(count.items())))
-    return 1 if count.get("differs") else 0
+    cured = sorted(known & equal)
+    if cured:
+        print("equal now, take from the list: " + " ".join(map(str, cured)))
+    return 1 if differ - known or cured else 0
 
 
 if __name__ == "__main__":

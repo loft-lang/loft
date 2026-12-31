@@ -611,6 +611,10 @@ pub struct Bundle {
   // its header carries (`@fact return_class`).
   pub return_classes: vector<integer>,
   pub parsed_classes: vector<integer>,
+  // What the functions placed from their headers call (`Data::calls_elsewhere`), one
+  // `per_file::packed_call` a pair, in the callers' order: their bodies are elsewhere, and a circle of calls passes
+  // through them all the same (`call_groups`).
+  pub calls_elsewhere: vector<integer>,
   // `Data::scoped`: the scope pass has started, so a fact of a function placed from its header is
   // read as its final body answers it (`own::placed_fact`).
   pub scoped: boolean,

@@ -626,7 +626,7 @@ impl Walk<'_> {
                 let tied_then = std::mem::replace(&mut self.tied, before.2);
                 self.visit(other, to);
                 // An arm that leaves does not reach what follows the branch.
-                match (leaves(then), leaves(other)) {
+                match (leaves(then, &[]), leaves(other, &[])) {
                     (true, _) => {}
                     (_, true) => {
                         (self.now, self.lent, self.tied) = (after_then, lent_then, tied_then);
@@ -787,12 +787,14 @@ fn reads_or_exits(n: &Value, x: u16) -> bool {
 }
 
 /// Does control never pass the end of `n`?
-fn leaves(n: &Value) -> bool {
+/// `halts` are the calls the asker reads as ending the program.
+pub(crate) fn leaves(n: &Value, halts: &[u32]) -> bool {
     match n.unspan() {
         Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
-        Value::Block(b) => b.operators.iter().any(leaves),
-        Value::Insert(ops) => ops.iter().any(leaves),
-        Value::If(_, t, f) => leaves(t) && leaves(f),
+        Value::Call(d, _) => halts.contains(d),
+        Value::Block(b) => b.operators.iter().any(|o| leaves(o, halts)),
+        Value::Insert(ops) => ops.iter().any(|o| leaves(o, halts)),
+        Value::If(_, t, f) => leaves(t, halts) && leaves(f, halts),
         _ => false,
     }
 }

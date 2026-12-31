@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
 use super::expressions::{build_nested_tuple_assign, extract_nested_tuple_lhs};
+use super::left_values::{IN_ITEMS, IN_RECORD};
 use super::{
     Argument, DefType, Function, Level, Parser, ToString, Type, Value, diagnostic_format, v_block,
     v_if, v_loop, v_set,
@@ -1143,6 +1144,7 @@ impl Parser {
             let divert =
                 into_place || matches!(val, Value::Var(_)) && self.peek_paren_value_apart();
             let mut member0 = Value::Null;
+            let exits = self.exits_so_far();
             let t = if divert {
                 let t = self.expression(&mut member0);
                 *val = member0;
@@ -1167,6 +1169,8 @@ impl Parser {
                 // same reason; a tuple member is the same fact one level in (loft#943).
                 let mut values = vec![val.clone()];
                 let mut types = vec![t.unrewritten()];
+                self.exits_since_stand_in(exits, IN_RECORD);
+                let around = self.stands_in(IN_RECORD);
                 // Collected only while the check is live: a Vec per literal otherwise
                 let facts_on = self.abstract_on();
                 let mut facts = Vec::new();
@@ -1200,6 +1204,7 @@ impl Parser {
                         break;
                     }
                 }
+                self.stands_again(around);
                 if seeding {
                     self.expected = saved_expected;
                 }
@@ -2068,6 +2073,7 @@ impl Parser {
         let consts = self.const_captures(&ctx, outer_vars);
         let saved = std::mem::replace(&mut self.capture_const, consts);
         self.capture_const_saved.push(saved);
+        self.enter_capture_constants(&ctx, outer_vars, outer_context);
         // loft#1869 — which lambda each captured fn-ref local holds, read where the outer table is.
         let mut fn_lambdas = self.capture_fn_lambda.clone();
         for (name, tp) in &ctx {
@@ -2414,6 +2420,7 @@ that variable, field or element by its own name"
             // its enclosing scope.
             self.capture_context = outer_capture;
             self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
+            self.capture_constants = self.capture_constants_saved.pop().unwrap_or_default();
             self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
             self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
             self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
@@ -2637,6 +2644,7 @@ that variable, field or element by its own name"
         self.in_loop = outer_loop;
         self.capture_context = outer_capture;
         self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
+        self.capture_constants = self.capture_constants_saved.pop().unwrap_or_default();
         self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
         self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
         self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
@@ -2980,6 +2988,7 @@ that variable, field or element by its own name"
             self.in_loop = outer_loop;
             self.capture_context = outer_capture;
             self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
+            self.capture_constants = self.capture_constants_saved.pop().unwrap_or_default();
             self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
             self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
             self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
@@ -3217,6 +3226,7 @@ that variable, field or element by its own name"
         self.in_loop = outer_loop;
         self.capture_context = outer_capture;
         self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
+        self.capture_constants = self.capture_constants_saved.pop().unwrap_or_default();
         self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
         self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
         self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
@@ -5140,6 +5150,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         self.last_range_from = None;
         self.last_range_till = None;
         let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+        let slice_subj = self.slice_source(&expr);
         self.walk_chain_cursor(&mut expr, &mut in_type);
         // `@FR-I-Done` — a `&vector` ends on its length, as the vector does.
         Self::walk_link_as_vector(&mut in_type);
@@ -5229,6 +5240,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         };
         self.vars.defined(for_var);
         self.bind_loop_variable(&iterable_fact, for_var);
+        self.mark_constant_view(for_var, slice_subj.as_ref().unwrap_or(&orig_coll_expr));
         // The binders exist before the filter is parsed: it reads them.
         let mut destructure_setup = match &destructure_names {
             Some(names) => self.destructure_binders(names, for_var, &var_tp),
@@ -5915,6 +5927,18 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
     }
 
+    /// `@FR-H-Drop` — does `init`, the steps before a comprehension's loop, bind the walked value
+    /// to a local of the compiler's own ([`Self::name_loop_source`], [`Self::name_slice_source`])?
+    /// Nothing reads that value once the walk is done, so the walk is a block of its own and the
+    /// hooks run at its end, as a `for` statement's do.  `LOFT_NO_COMP_SOURCE_SCOPE=1` leaves the
+    /// steps in the block around them.
+    fn binds_walk_source(&self, init: &Value) -> bool {
+        !crate::keys::comp_source_scope_off()
+            && init.any_node(
+                &mut |n| matches!(n, Value::Set(v, _) if self.vars.name(*v).contains("#source")),
+            )
+    }
+
     /// Build the second-pass bytecode for a `[for ... { body }]` vector comprehension.
     // parser helper threading IR-construction params alongside &mut self; no sensible grouping reduces the count
     #[allow(clippy::too_many_arguments)]
@@ -6378,6 +6402,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }),
             _ => None,
         };
+        let own_source = self.binds_walk_source(&fill) || self.binds_walk_source(&create_iter);
         let mut for_steps: Vec<Value> = Vec::new();
         if fill != Value::Null {
             for_steps.push(fill);
@@ -6389,6 +6414,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         for_steps.push(v_loop(lp, "For comprehension"));
         if let Some(s) = snapshot {
             for_steps.extend(self.release_scratch(s));
+        }
+        if own_source {
+            for_steps = vec![v_block(for_steps, Type::Void, "block")];
         }
         let mut ls: Vec<Value> = Vec::new();
         if block {
@@ -6456,7 +6484,9 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             self.lexer.has_token("]");
             return Type::Unknown(0);
         }
+        let around = self.stands_in(IN_ITEMS);
         let t = self.parse_vector_inner(var_tp, val, parent_tp);
+        self.stands_again(around);
         self.leave_depth();
         t
     }
@@ -9127,8 +9157,22 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
     }
 
     // <item> ::== ['for' | <expr> ]
-    #[expect(clippy::too_many_lines, reason = "inherited")]
     pub(crate) fn parse_item(
+        &mut self,
+        elm: u16,
+        in_t: &mut Type,
+        declared: bool,
+        open: Option<&Type>,
+        res: &mut Vec<Value>,
+    ) -> Option<Type> {
+        let around = self.stands_in(IN_ITEMS);
+        let ended = self.parse_item_inner(elm, in_t, declared, open, res);
+        self.stands_again(around);
+        ended
+    }
+
+    #[expect(clippy::too_many_lines, reason = "inherited")]
+    fn parse_item_inner(
         &mut self,
         elm: u16,
         in_t: &mut Type,

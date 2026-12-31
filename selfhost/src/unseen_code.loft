@@ -1,0 +1,184 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I60 — the scope and lifetime tracker.  `@FR-B-Copy` — may a call of a function run code that no
+// body names?
+//
+// What a function value or a generator writes is no fact of any body, so whatever was handed to
+// one may change where it runs.  A function runs such code itself by a call through a function
+// value, a step of a generator or a `par` block; and it does by each function it calls that does,
+// and by each drop hook that does and that it may run.  A native, and a function whose body and
+// header are not at hand, may do anything with what they are handed.
+//
+// A function that only keeps a function value or hands it on answers no: the later call that runs
+// it answers yes.
+//
+// Not told apart: `by_holder(e, build: fn(Holder) -> …)` answers yes although each caller hands it
+// a function it names.  "Runs its parameter `build`", settled where the caller names it, would
+// answer more.
+//
+// The twin of `unseen_code`; a header carries the answer (`scope_placed_facts::FACT_RUNS_UNSEEN`).
+
+use ir;
+use own;
+use scope_fn;
+use type_hooks;
+
+pub const FACT = "runs_unseen";
+
+// A drop hook or a cascade, with the type it releases.
+struct Hook { d: integer, of: ir::TypeT, met: boolean }
+
+// Per definition whether a call of it may run unseen code, and the types whose drop hook does.
+pub struct Answers { pub runs: vector<boolean>, pub dropped: vector<ir::TypeT> }
+
+pub fn no_answers() -> Answers {
+  Answers { runs: [], dropped: [] }
+}
+
+// May the release of a value of type `t` run unseen code, in a drop hook?
+pub fn release_runs(b: ir::Bundle, known: Answers, kids: scope_fn::Kids, t: ir::TypeT) -> boolean {
+  len(known.dropped) > 0 && scope_fn::type_may_hold_in(b, t, known.dropped, kids)
+}
+
+pub fn of_program(b: ir::Bundle, kids: scope_fn::Kids) -> Answers {
+  nd = len(b.data.definitions);
+  yes: vector<boolean> = [for _ in 0..nd { false }];
+  bodied: vector<boolean> = [for _ in 0..nd { false }];
+  // Each function with a body, and where its callees start in `callees`.
+  callers: vector<integer> = [];
+  starts: vector<integer> = [];
+  callees: vector<integer> = [];
+  hooks: vector<Hook> = [];
+  dropped: vector<ir::TypeT> = [];
+  for d in 0..nd {
+    def = &b.data.definitions[d]!;
+    if type_hooks::is_drop_function(def) && len(def.attributes) > 0 && len(def.attributes[0]!.typedef) > 0 {
+      hooks += [Hook { d: d, of: def.attributes[0]!.typedef[0]!, met: false }];
+    }
+    says = own::placed_fact(b, d, FACT);
+    if says != null {
+      yes[d] = says! != own::ABSENT;
+    } else if len(def.code) == 0 || (def.code[0]! is NdNull) {
+      yes[d] = def.def_type == 1 && !def.name.starts_with("Op");
+    } else {
+      bodied[d] = true;
+      callers += [d];
+      from = len(callees);
+      starts += [from];
+      yes[d] = read_body(b, def.code[0]!, callees, from);
+    }
+  }
+  starts += [len(callees)];
+  grew = true;
+  #ends "a fixpoint: every round that goes on turns an answer to yes, and none is turned back"
+  while grew {
+    grew = false;
+    for d in callers {
+      if !yes[d]! {
+        for k in starts[d#index]!..starts[d#index + 1]! {
+          if yes[callees[k]!]! {
+            yes[d] = true;
+            grew = true;
+            break;
+          }
+        }
+      }
+    }
+    for h in hooks {
+      if !h.met && yes[h.d]! {
+        h.met = true;
+        dropped += [scope_fn::base(h.of)];
+        if may_release(b, h.of, bodied, yes, kids) {
+          grew = true;
+        }
+      }
+    }
+  }
+  Answers { runs: yes, dropped: dropped }
+}
+
+// Every body with a variable that may hold a value of type `of` answers yes: the scope pass puts
+// the calls of the hooks in, so before it a body answers for them by its variables.
+fn may_release(b: ir::Bundle, of: ir::TypeT, bodied: vector<boolean>, yes: vector<boolean>, kids: scope_fn::Kids) -> boolean {
+  goals: vector<ir::TypeT> = [scope_fn::base(of)];
+  added = false;
+  for d in 0..len(bodied) {
+    if bodied[d]! && !yes[d]! {
+      def = &b.data.definitions[d]!;
+      for v in 0..scope_fn::count(def.variables) {
+        if scope_fn::type_may_hold_in(b, scope_fn::tp(def.variables, v), goals, kids) {
+          yes[d] = true;
+          added = true;
+          break;
+        }
+      }
+    }
+  }
+  added
+}
+
+fn read_all(b: ir::Bundle, nodes: vector<ir::Node>, out: vector<integer>, from: integer) -> boolean {
+  itself = false;
+  for n in nodes {
+    if read_body(b, n, out, from) {
+      itself = true;
+    }
+  }
+  itself
+}
+
+// Does `n` run unseen code itself?  The functions it calls by name go to `out`, each once from
+// `from` on.
+fn read_body(b: ir::Bundle, n: ir::Node, out: vector<integer>, from: integer) -> boolean {
+  match n {
+    NdSpan { inner } => read_body(b, inner, out, from),
+    NdCallRef { args } => {
+      _ = read_all(b, args, out, from);
+      true
+    },
+    NdParallel { arms } => {
+      _ = read_all(b, arms, out, from);
+      true
+    },
+    NdCall { def_nr, args } => {
+      inside = read_all(b, args, out, from);
+      callee = &b.data.definitions[def_nr]!;
+      if callee.name.starts_with("Op") {
+        return inside || callee.name == "OpCoroutineNext";
+      }
+      known = false;
+      for k in from..len(out) {
+        if out[k]! == def_nr {
+          known = true;
+          break;
+        }
+      }
+      if !known {
+        out += [def_nr];
+      }
+      inside
+    },
+    NdBlock { block } => read_all(b, block[0]!.operators, out, from),
+    NdLoop { block } => read_all(b, block[0]!.operators, out, from),
+    NdInsert { items } => read_all(b, items, out, from),
+    NdTuple { items } => read_all(b, items, out, from),
+    NdSet { inner } => read_body(b, inner, out, from),
+    NdReturn { inner } => read_body(b, inner, out, from),
+    NdDrop { inner } => read_body(b, inner, out, from),
+    NdYield { inner } => read_body(b, inner, out, from),
+    NdTuplePut { inner } => read_body(b, inner, out, from),
+    NdIf { cond, t, f } => {
+      c = read_body(b, cond, out, from);
+      y = read_body(b, t, out, from);
+      read_body(b, f, out, from) || c || y
+    },
+    NdIter { create, next, init } => {
+      c = read_body(b, create, out, from);
+      y = read_body(b, next, out, from);
+      read_body(b, init, out, from) || c || y
+    },
+    _ => false
+  }
+}

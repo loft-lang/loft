@@ -4425,6 +4425,21 @@ pub fn handed_host_borrows() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_HANDED_HOST_BORROW").is_some())
 }
 
+/// `@FR-H-Drop` — `LOFT_NO_COMP_SOURCE_SCOPE=1` leaves the walk of a comprehension over a value no
+/// name holds in the block around it, whose end then runs the value's hooks (loft#3301).
+#[must_use]
+pub fn comp_source_scope_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_COMP_SOURCE_SCOPE").is_some())
+}
+
+/// `@FR-L-CapOwn` — `LOFT_NO_BUILT_RECORDS_ONLY=1` lets a closure-record local nothing builds count
+/// as a closure of its type that is in no staying struct: the type then keeps the release of its
+/// captures, and the frame releases them again.
+#[must_use]
+pub fn built_records_only_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_BUILT_RECORDS_ONLY").is_some())
+}
+
 /// `LOFT_NO_FRAME_HOST_BORROW=1` — a closure record built in a field of a struct that stays in
 /// the frame adopts what it captured, unless the frame hands the struct to a call
 /// (`scopes::capture_adoption::handed_host_records`, loft#2961): the struct's end and the frame
@@ -4686,6 +4701,15 @@ pub fn other_bind_dep_off() -> bool {
 pub fn opaque_call_tail_lift() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_FN_VALUE_TAIL_LIFT"))
+}
+
+/// `@FR-H-Spent` — `LOFT_NO_REFILL_PER_PATH=1` lets a move stop a local's release on
+/// every path although the local gets a new value deeper than where it is bound: that value is
+/// then never dropped.
+#[must_use]
+pub fn refill_per_path_off() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_NO_REFILL_PER_PATH"))
 }
 
 /// `@FR-L-CapOne` — `LOFT_NO_ONE_CAPTURE_SLOT=1` lets every slot of one closure record release

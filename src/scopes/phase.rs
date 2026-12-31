@@ -19,7 +19,7 @@ use super::handles::{mixed_handle_views, owned_handle_members};
 use super::handoff::{
     arm_container_handoffs, assigns_a_self_stopping_copy, caller_record_locals,
     collection_handoffs, local_copy_pairs, loop_self_stopping_copies, per_path_handoffs,
-    per_path_stops,
+    per_path_stops, refilled_deeper,
 };
 #[cfg(debug_assertions)]
 use super::leak_check::{check_arg_ref_allocs, check_ref_leaks};
@@ -581,7 +581,8 @@ pub(super) fn run_scan_phase(
     // loop).  A copy that moves its source's release keeps the loop's early seed.
     crate::data::checkpoint_def("scopes/scan/loop-copies", data, d_nr);
     let loop_copies = loop_self_stopping_copies(orig_code, &function, data);
-    scopes.per_path_pairs = per_path_handoffs(orig_code)
+    let refilled = refilled_deeper(orig_code, &function);
+    scopes.per_path_pairs = per_path_handoffs(orig_code, &refilled)
         .into_iter()
         .chain(loop_copies)
         .filter(|&(dst, src)| per_path_stops(&function, data, dst, src).is_some())
@@ -604,7 +605,7 @@ pub(super) fn run_scan_phase(
     // `(u16::MAX, source)` beside the `Set` pairs above, so the collector keeps the source out of
     // the static set, and the scan sets the source's flag where the copy runs.
     crate::data::checkpoint_def("scopes/scan/handoffs", data, d_nr);
-    for src in arm_container_handoffs(orig_code, &function, data) {
+    for src in arm_container_handoffs(orig_code, &function, data, &refilled) {
         scopes.per_path_pairs.insert((u16::MAX, src));
         scopes.mint_handoff_flag(&mut function, src);
     }
@@ -1500,7 +1501,8 @@ fn bound_by_every_arm(n: &Value) -> Option<u16> {
 /// to null behind it: the local is an ordinary owner, each rebind frees what it displaces, and
 /// no pairing with the buffer (its exit compare, its displacement veto, its self-read lift) is
 /// made.  A local with another kind of bind — a projection (`k = h.u`, a view, `@FR-B-View`),
-/// a `??` that lends, a branch with such an arm — keeps the pairing, as does a local bound once,
+/// a `??` that lends, a branch with such an arm, or with one a temp of its own releases
+/// (`witness::has_an_arm_that_names_its_argument`) — keeps the pairing, as does a local bound once,
 /// which keeps the buffer's store reuse across passes.  Decided before the scan because the scan's own type
 /// of the local says whether it owns only after its last bind is read.
 ///
@@ -1537,7 +1539,8 @@ fn literal_moves_in(
         if let Value::Set(v, rhs) = n.unspan()
             && (w.candidate)(*v)
         {
-            let owning = literal_owning_bind(rhs, *v, vars, data);
+            let owning = literal_owning_bind(rhs, *v, vars, data)
+                && !super::witness::has_an_arm_that_names_its_argument(rhs, data);
             let path = w.path.clone();
             let e = w.binds.entry(*v).or_insert((path, 0, true));
             // loft#2688, `(B-Scope)` — a bind outside the block of the local's first bind starts

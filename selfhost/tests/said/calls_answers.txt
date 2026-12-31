@@ -2181,3 +2181,33 @@ q=true
 --- counts log.txt
 5 [write_dropped]
 --- gone log.txt
+=== a_world_ages_its_cells_and_the_last_goes_one_tick_later
+--- copy <loft>/tests/integration/multiplayer/v5_t5_world_timings.loft world.loft
+--- loft 0 --no-warnings --interpret --lib <loft>/tests/fixtures/libs world.loft
+v5-t5: setup placed=8 isolated=1 cluster=7
+v5-t5: tick=14 cells=8
+v5-t5: tick=15 cells=7
+v5-t5: tick=44 cells=7
+v5-t5: tick=45 cells=1
+v5-t5: tick=46 cells=0
+v5-t5: ok
+--- loft 0 --no-warnings --native --lib <loft>/tests/fixtures/libs world.loft
+v5-t5: setup placed=8 isolated=1 cluster=7
+v5-t5: tick=14 cells=8
+v5-t5: tick=15 cells=7
+v5-t5: tick=44 cells=7
+v5-t5: tick=45 cells=1
+v5-t5: tick=46 cells=0
+v5-t5: ok
+=== a_library_older_than_the_program_asks_for_is_refused
+--- file loft.toml
+[package]
+name = "old"
+version = "0.1.0"
+[dependencies]
+hex_world = ">=0.2.3"
+--- file p.loft
+use hex_world;
+fn main() { println("{hex_world::world_empty().cell_count()}"); }
+--- loft 3 LOFT_ERRORS=compact --interpret --lib <loft>/tests/fixtures/libs p.loft
+Error: `old` needs `hex_world >=0.2.3`, and the copy of `hex_world` this program loads (tests/fixtures/libs/hex_world) is 0.1.0 — the two declarations disagree, so neither copy can stand in for the other at p.loft:1:15

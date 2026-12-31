@@ -417,7 +417,8 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   // stops its destination (per iteration): one flag per STOPPED variable, minted before the scan
   // so its `false` initialiser can head the body.  The stopped side is the source for a copy
   // that takes its release and the destination for a copy off a parameter (`per_path_stops`).
-  pairs = scope_handoff::per_path_handoffs(held_code);
+  refilled = scope_handoff::refilled_deeper(held_code, function);
+  pairs = scope_handoff::per_path_handoffs(held_code, refilled);
   for p in scope_handoff::loop_self_stopping_copies(s, b, held_code, function) {
     scope_scan::set_add(pairs, p);
   }
@@ -437,7 +438,7 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   }
   // D-heap-14 — the same per-path fact for a copy that hands a droppable to a CONTAINER inside a
   // branch arm, recorded as the pair `(u16::MAX, source)`.
-  for src in scope_handoff::arm_container_handoffs(s, b, held_code, function) {
+  for src in scope_handoff::arm_container_handoffs(s, b, held_code, function, refilled) {
     scope_scan::set_add(s.per_path_pairs, scope_handoff::pair(scope_fn::NONE, src));
     _ = scope_handoff::mint_handoff_flag(s, function, src);
   }
@@ -1483,7 +1484,7 @@ fn literal_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, w: LiteralWalk) {
         w.counts[v] = w.counts[v]! + 1;
         literal_buffers_of(b, v, inner, f, w.database, w.buffers);
       }
-      if !literal_owning_bind(b, inner, v, f) {
+      if !literal_owning_bind(b, inner, v, f) || scope_witness::has_an_arm_that_names_its_argument(b, inner) {
         w.owning[v] = false;
       }
     },

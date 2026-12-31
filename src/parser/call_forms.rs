@@ -4,6 +4,7 @@
 //! The forms a call takes in the source: `assert` and `panic`, a call by name, a call through a
 //! function value, `reduce`, and a generator's step.
 
+use super::left_values::IN_CALL;
 use super::{
     Level, Parser, Position, Type, Value, diagnostic_format, v_block, v_if, v_loop, v_set,
 };
@@ -350,7 +351,9 @@ impl Parser {
         // loft#2409 — the arguments are read with expectations of their own; the caller's
         // (an `if` arm's, a return's) is what it was once the call is read.
         let ambient = self.expected.clone();
+        let around = self.stands_in(IN_CALL);
         let t = self.parse_call_inner(val, source, name, name_pos);
+        self.stands_again(around);
         self.expected = ambient;
         t
     }
@@ -1610,7 +1613,13 @@ impl Parser {
                     callref_pres.extend(setup);
                 }
             }
-            *val = Value::CallRef(v_nr, list.to_vec());
+            let mut handed = list.to_vec();
+            for (i, expected) in param_types.iter().enumerate() {
+                if let Some(arg) = handed.get_mut(i) {
+                    self.copy_constant_fn_value_arg(arg, &types[i], expected, param_consts.is(i));
+                }
+            }
+            *val = Value::CallRef(v_nr, handed);
             if let Some(p) = slot_ret_param {
                 return Some(self.wrap_slot_place_call(val, p, ret_type.as_ref(), callref_pres));
             }
@@ -1690,6 +1699,12 @@ impl Parser {
                     expected,
                     (i, name),
                     arg_pos.get(i),
+                );
+                self.copy_constant_fn_value_arg(
+                    &mut converted[i],
+                    &types[i],
+                    expected,
+                    param_consts.is(i),
                 );
             }
             // loft#2146 — the temps `convert` linked an argument through, set up and stored back.
@@ -2506,6 +2521,13 @@ impl Parser {
     }
 
     pub(crate) fn parse_parameters(&mut self) -> (Vec<Type>, Vec<Value>) {
+        let around = self.stands_in(IN_CALL);
+        let read = self.parse_parameters_inner();
+        self.stands_again(around);
+        read
+    }
+
+    fn parse_parameters_inner(&mut self) -> (Vec<Type>, Vec<Value>) {
         let mut list = vec![];
         let mut types = vec![];
         if self.lexer.has_token(")") {
