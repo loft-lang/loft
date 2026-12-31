@@ -584,9 +584,10 @@ pub fn member_backing(f: ir::Function, member: ir::TypeT) -> integer {
 // The backing of vector local `v` that lives in
 // a scope other than the ones being left (`exited`), -1 for none.  `on_this_path` is the backing
 // the latest bind on this path filled (`bind_backing`, loft#1607), -1 for none.  A compiler temp is
-// asked only where a closure names it: the source of a loop whose element it captured (loft#3125).
+// asked only where a closure names it, the source of a loop whose element it captured (loft#3125),
+// or where it holds a call's whole answer while a part of it is read (loft#3287).
 pub fn outer_collection_backing(f: ir::Function, v: integer, exited: vector<integer>, on_this_path: integer) -> integer {
-  if !(scope_fn::base(scope_fn::tp(f, v)) is TyVector) || (scope_fn::is_compiler_generated(f, v) && !scope_fn::is_captured(f, v)) {
+  if !(scope_fn::base(scope_fn::tp(f, v)) is TyVector) || (scope_fn::is_compiler_generated(f, v) && !scope_fn::is_captured(f, v) && !scope_fn::holds_answer(f, v)) {
     return -1;
   }
   bv = on_this_path;

@@ -167,7 +167,7 @@ fn asks(arms: Arms, q: integer) -> boolean {
 
 fn is_asked(b: ir::Bundle, f: ir::Function, v: integer) -> boolean {
   // A closure's record takes the store over: its release is `@FR-L-CapOwn`'s.
-  scope_fn::base(scope_fn::tp(f, v)) is TyVector && !scope_fn::is_argument(f, v) && !scope_fn::is_compiler_generated(f, v) && !scope_fn::is_captured(f, v) && type_hooks::owns_droppable(b, scope_fn::tp(f, v))
+  scope_fn::base(scope_fn::tp(f, v)) is TyVector && !scope_fn::is_argument(f, v) && (!scope_fn::is_compiler_generated(f, v) || scope_fn::holds_answer(f, v)) && !scope_fn::is_captured(f, v) && type_hooks::owns_droppable(b, scope_fn::tp(f, v))
 }
 
 fn walk(b: ir::Bundle, n: ir::Node, f: ir::Function, arms: Arms) -> ir::Node {

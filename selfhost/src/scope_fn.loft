@@ -367,6 +367,17 @@ pub fn is_compiler_generated(f: ir::Function, v: integer) -> boolean {
   fn_label(f, v).starts_with("_") && !binds::is_value_param_shadow(f, v)
 }
 
+// `@FR-H-Drop` (loft#3287) — does temporary `v` hold the whole list a call answers while a part of
+// it is read (`f()[0]!.l`)?  It views the call's buffer, `__ref_N`, and nothing else, so it is
+// released where its scope ends, as a local the program wrote (`v = f()`) is.
+pub fn holds_answer(f: ir::Function, v: integer) -> boolean {
+  if !fn_label(f, v).starts_with("__ref_p2_") || !(base(tp(f, v)) is TyVector) {
+    return false;
+  }
+  d = deps(f, v);
+  len(d) > 0 && len([for x in d if x >= count(f) || !fn_label(f, x).starts_with("__ref_") { 1 }]) == 0
+}
+
 // port: fn is_hidden_container (`@FR-B-Disturb`) — is `v` a container no
 // statement of the author's can name?  A temp of the lowering is; the `__closure` parameter is
 // not: what a lambda reads through it are the places of the variables it captured.

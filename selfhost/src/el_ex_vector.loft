@@ -1409,6 +1409,37 @@ fn not_indexed(e: el::El, t: ir::TypeT) -> text {
   } else { "" }
 }
 
+// The call buffers a list comes from, where a choice (`if`, `match`), a block, a check (`f()!`) or a
+// default (`f() ?? g()`) answers it out of such buffers alone: it is held whole, as a plain call's list
+// is, while a part of it is read (`@FR-H-Drop`).  Each buffer holds the list whole: one that holds a
+// record the list is a field of is that record's.  Empty for any other list.
+fn delivering_buffers(vars: el_vars::Vars, x: Ex) -> vector<integer> {
+  buffers: vector<integer> = [];
+  joined = match el_ir::unspan(x.code) {
+    NdIf { cond: _ } => true,
+    NdBlock { block: _ } => true,
+    _ => false
+  };
+  if !joined || !(el_types::base(x.tp) is TyVector) {
+    return buffers;
+  }
+  for d in el_types::deps(x.tp) {
+    // The value a `??` checks stands in a temporary, a view of the buffer it came through.
+    if starts_with(el_vars::label(vars, d), "__ncc_") {
+      buffers += el_types::deps(el_vars::tp(vars, d));
+    } else {
+      buffers += [d];
+    }
+  }
+  for b in buffers {
+    name = el_vars::label(vars, b);
+    if !starts_with(name, "__ref_") || starts_with(name, "__ref_p2_") || !(el_types::base(el_vars::tp(vars, b)) is TyVector) {
+      return [];
+    }
+  }
+  buffers
+}
+
 #long "inherited"
 pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vector<integer>, ranged: boolean, hi: vector<integer> = [], limit: integer? = null) -> Ex {
   // (Read before the collection is: elaborating that moves the site.)
@@ -1530,6 +1561,11 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     // The place lies in what `cw` holds: read where it is.
   } else if cw >= 0 {
     x = ex(el_ex_assign::bind_root(e, x.code, cw, el_vars::tp(vars, cw)), x.tp);
+  } else if len(delivering_buffers(vars, x)) > 0 {
+    held = el_types::with_deps(el_types::without_deps(x.tp), delivering_buffers(vars, x));
+    cw = el_vars::work_ref_p2(vars, held);
+    el_vars::mark_inline(vars, cw, "bind_inline_container");
+    x = ex(el_ir::v_block([el_ir::v_set(cw, x.code), ir::NdVar { n: cw }], el_types::with_deps(el_types::without_deps(x.tp), [cw]), "inline_container"), x.tp);
   } else if el_ex_assign::minting_call(e, x.code) {
     // `container_dep`'s own case: the subscript is on a loft function's fresh result, bound to
     // a `__ref_p2_N` the element then borrows (`bind_inline_container`, on both passes) — the

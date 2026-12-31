@@ -38,7 +38,7 @@ pub(super) fn bind_in_arms(data: &mut Data, fresh: &[u32]) {
             .map(|v| {
                 matches!(vars.tp(v).base(), Type::Vector(_, _))
                     && !vars.is_argument(v)
-                    && !vars.is_compiler_generated(v)
+                    && (!vars.is_compiler_generated(v) || vars.holds_answer(v))
                     // A closure's record takes the store over: its release is `@FR-L-CapOwn`'s.
                     && !vars.is_captured(v)
                     && data.type_owns_droppable_anywhere(vars.tp(v))
