@@ -30,12 +30,13 @@ The comment on the issue says what is wanted; the decision is C221.
 with one advice; a name imported by itself (`use lib::(a, b)`) stays refused.  Decision C98 and the last comment on the
 issue say what is wanted, the cells and the text included.  Rust and loft in loft together.
 
-**After #3637, five small ones of the parser, each decided or settled by a rule, in this order:** issue #3673 (a number is
+**After #3637, seven small ones of the parser, each decided or settled by a rule, in this order:** issue #3673 (a number is
 taken where a character belongs, and the other way round; (C-Only) refuses it; count first who leans on it), issue #3674 (a
 field given twice in a literal is refused), issue #3671 (a statement that does nothing gets the `dropped-result` warning; with
 it the message for a write to a constant, which reads "Not implemented operation = for type integer"), issue #3672 (`split`
-accepts a text), issue #3675 (a value compared with itself or assigned to itself gets a warning).  Both halves each time;
-one offer for each.
+accepts a text), issue #3675 (a value compared with itself or assigned to itself gets a warning), issue #3676 (a whole-number
+division that goes into a float gets a warning), issue #3677 (`lost-write` for a text and a tuple parameter).  Both halves each
+time; one offer for each.
 
 **Then the ten rows**: the nine of `host_call.rs` (cut their loft test into parts that each stay within the time bound;
 the bound is not raised), and `nullable_ret_buffer.rs` and `nstore_caret.rs`.  After them, the rows that wait for
