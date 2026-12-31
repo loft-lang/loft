@@ -24,6 +24,10 @@ there is a newer one.  The issue says all that is wanted.  Both halves in one of
 `self_update_cmd` in `src/main.rs`, `selfhost/src/lil_self_update.loft`, `lil_release.loft` and `lil_help.loft`.  Claim
 it when you start.  Its test serves the files of a daily build locally; no test fetches a real one.
 
+**After it: issue #3637, decided by the owner.**  A file's own definition wins over a name that `use lib::*` brings in,
+with one advice; a name imported by itself (`use lib::(a, b)`) stays refused.  Decision C98 and the last comment on the
+issue say what is wanted, the cells and the text included.  Rust and loft in loft together.
+
 **Then the ten rows**: the nine of `host_call.rs` (cut their loft test into parts that each stay within the time bound;
 the bound is not raised), and `nullable_ret_buffer.rs` and `nstore_caret.rs`.  After them, the rows that wait for
 something: go through them once and close each whose reason is gone.
