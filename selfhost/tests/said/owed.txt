@@ -2119,3 +2119,78 @@ fn main() {
 --- loft 0 LOFT_NO_CACHE=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 LOFT_TRACE_DISTURB=1 LOFT_NO_WRITE_CALL_ORDER=1 --interpret p.loft >o 2>CALL_ORDER
 --- has CALL_ORDER
 [materialise] cb 
+=== a_hosted_c_library_works_on_the_interpreters_stores
+--- needs cc
+--- copy <loft>/tests/lib/hostedlib/loft.toml lib/hostedlib/loft.toml
+--- copy <loft>/tests/lib/hostedlib/src/hostedlib.loft lib/hostedlib/src/hostedlib.loft
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_NATIVE_LIBS=1 --interpret --lib lib <loft>/tests/lib/hostedlib_main.loft 2>said
+alpha 27 54 20100 201 2 32
+--- loft 0 LOFT_NO_CACHE=1 LOFT_REQUIRE_NATIVE=1 LOFT_POISON=1 LOFT_STRICT_STORES=1 LOFT_PROFILE=1 --interpret --lib lib <loft>/tests/lib/hostedlib_main.loft 2>profile
+alpha 27 54 20100 201 2 32
+--- has profile
+LIBRARIES (
+--- run 0 sh -c ls%20lib/hostedlib/native-auto|grep%20-q%20[.]c$
+=== the_c_is_strict_iso_c_and_the_probe_wraps_where_the_checked_c_answers_null
+--- needs cc
+--- file p.loft
+fn big(n: integer) -> integer { n * n }
+fn d(a: integer, b: integer) -> integer { a / b }
+fn neg(a: integer) -> integer { -a }
+fn main() {
+println("{PI > 3.141592653589 and PI < 3.141592653590} {E > 2.718281828459 and E < 2.718281828460}");
+println("{big(3037000500)} {big(1000)} {d(7, 2)} {d(7, 0)} {neg(5)}");
+}
+--- loft 0 --emit-c checked.c p.loft 2>said
+--- run 0 cc -std=c11 -O2 -DLOFT_STRICT -pedantic -Werror checked.c -o checked -lm
+--- run 0 <d>/checked
+true true
+null 1000000 3 null -5
+--- loft 0 LOFT_RELEASE_PASS_PROBE=1 --emit-c ship.c p.loft 2>said
+--- run 0 cc -std=c11 -O2 -DLOFT_STRICT -pedantic -Werror ship.c -o ship -lm
+--- run 0 <d>/ship
+true true
+-9223372036709301616 1000000 3 null -5
+=== under_the_probe_a_locally_stepped_accumulator_wraps_and_the_checked_c_keeps_its_flag
+--- needs cc
+--- file acc.loft
+fn line(x0: integer, y0: integer, x1: integer, y1: integer) -> integer {
+dx = if x0 < x1 { x1 - x0 } else { x0 - x1 };
+dy = if y0 < y1 { y1 - y0 } else { y0 - y1 };
+sx = if x0 < x1 { 1 } else { -1 };
+sy = if y0 < y1 { 1 } else { -1 };
+err = dx - dy; cx = x0; cy = y0; h = 0;
+for _ in 0..dx + dy + 1 {
+h = (h * 31 + cx * 7 + cy) & 0xFFFFFF;
+if cx == x1 && cy == y1 { break; }
+e2 = 2 * err;
+if e2 > -dy { err -= dy; cx += sx; }
+if e2 < dx { err += dx; cy += sy; }
+}
+h
+}
+fn total(n: integer, step: integer) -> integer { s = 0; for _ in 0..n { s += step; } s }
+fn main() {
+println("{line(0, 0, 7, 3)} {line(5, 9, -2, 1)} {total(4, 3)} {total(3, 4611686018427387904)}");
+}
+--- loft 0 --emit-c checked.c acc.loft 2>said
+--- run 0 cc -std=c11 -O2 -w checked.c -o checked -lm
+--- run 0 <d>/checked
+2656476 13472851 12 null
+--- loft 0 LOFT_RELEASE_PASS_PROBE=1 --emit-c ship.c acc.loft 2>said
+--- run 0 cc -std=c11 -O2 -w ship.c -o ship -lm
+--- run 0 <d>/ship
+2656476 13472851 12 -4611686018427387904
+--- has checked.c n_total
+LOFT_ADD_OVF
+--- lacks ship.c n_line
+_OVF(
+loft_mul(
+loft_add(
+loft_mul_r(
+loft_add_r(
+--- lacks ship.c n_total
+_OVF(
+loft_mul(
+loft_add(
+loft_mul_r(
+loft_add_r(

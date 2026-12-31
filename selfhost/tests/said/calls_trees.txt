@@ -1,0 +1,1276 @@
+=== a_rebind_whose_value_reads_nothing_of_it_fills_the_store_the_variable_holds
+--- file p.loft
+struct P { a: integer, n: text }
+fn mk(k: integer) -> P { P { a: k * 3, n: "p{k}" } }
+fn main() {
+  x = mk(1);
+  println("{x.a}");
+  x = mk(2);
+  println("{x.a} {x.n}");
+}
+--- needs cc
+--- loft 0 --emit-c p.c p.loft 2>said
+--- run 0 cc -std=c11 -O1 -w -DLOFT_ALLOC_TRACE p.c -o p -lm -ldl -pthread
+--- run 0 LOFT_ALLOC_TRACE=trace <d>/p
+3
+6 p2
+--- order trace
+M
+N 1 100
+F 1
+--- lacks trace
+N 2 100
+=== a_semantics_build_splits_by_default_and_a_shipped_one_never
+--- file p.loft
+fn main() {
+    s = "";
+    s += "0";
+    assert(len(s) > 0, "grew");
+    s += "1";
+    assert(len(s) > 1, "grew");
+    s += "2";
+    assert(len(s) > 2, "grew");
+    s += "3";
+    assert(len(s) > 3, "grew");
+    s += "4";
+    assert(len(s) > 4, "grew");
+    s += "5";
+    assert(len(s) > 5, "grew");
+    s += "6";
+    assert(len(s) > 6, "grew");
+    s += "7";
+    assert(len(s) > 7, "grew");
+    s += "8";
+    assert(len(s) > 8, "grew");
+    s += "9";
+    assert(len(s) > 9, "grew");
+    s += "10";
+    assert(len(s) > 10, "grew");
+    s += "11";
+    assert(len(s) > 11, "grew");
+    s += "12";
+    assert(len(s) > 12, "grew");
+    s += "13";
+    assert(len(s) > 13, "grew");
+    s += "14";
+    assert(len(s) > 14, "grew");
+    s += "15";
+    assert(len(s) > 15, "grew");
+    s += "16";
+    assert(len(s) > 16, "grew");
+    s += "17";
+    assert(len(s) > 17, "grew");
+    s += "18";
+    assert(len(s) > 18, "grew");
+    s += "19";
+    assert(len(s) > 19, "grew");
+    s += "20";
+    assert(len(s) > 20, "grew");
+    s += "21";
+    assert(len(s) > 21, "grew");
+    s += "22";
+    assert(len(s) > 22, "grew");
+    s += "23";
+    assert(len(s) > 23, "grew");
+    s += "24";
+    assert(len(s) > 24, "grew");
+    s += "25";
+    assert(len(s) > 25, "grew");
+    s += "26";
+    assert(len(s) > 26, "grew");
+    s += "27";
+    assert(len(s) > 27, "grew");
+    s += "28";
+    assert(len(s) > 28, "grew");
+    s += "29";
+    assert(len(s) > 29, "grew");
+    s += "30";
+    assert(len(s) > 30, "grew");
+    s += "31";
+    assert(len(s) > 31, "grew");
+    s += "32";
+    assert(len(s) > 32, "grew");
+    s += "33";
+    assert(len(s) > 33, "grew");
+    s += "34";
+    assert(len(s) > 34, "grew");
+    s += "35";
+    assert(len(s) > 35, "grew");
+    s += "36";
+    assert(len(s) > 36, "grew");
+    s += "37";
+    assert(len(s) > 37, "grew");
+    s += "38";
+    assert(len(s) > 38, "grew");
+    s += "39";
+    assert(len(s) > 39, "grew");
+    s += "40";
+    assert(len(s) > 40, "grew");
+    s += "41";
+    assert(len(s) > 41, "grew");
+    s += "42";
+    assert(len(s) > 42, "grew");
+    s += "43";
+    assert(len(s) > 43, "grew");
+    s += "44";
+    assert(len(s) > 44, "grew");
+    s += "45";
+    assert(len(s) > 45, "grew");
+    s += "46";
+    assert(len(s) > 46, "grew");
+    s += "47";
+    assert(len(s) > 47, "grew");
+    s += "48";
+    assert(len(s) > 48, "grew");
+    s += "49";
+    assert(len(s) > 49, "grew");
+    s += "50";
+    assert(len(s) > 50, "grew");
+    s += "51";
+    assert(len(s) > 51, "grew");
+    s += "52";
+    assert(len(s) > 52, "grew");
+    s += "53";
+    assert(len(s) > 53, "grew");
+    s += "54";
+    assert(len(s) > 54, "grew");
+    s += "55";
+    assert(len(s) > 55, "grew");
+    s += "56";
+    assert(len(s) > 56, "grew");
+    s += "57";
+    assert(len(s) > 57, "grew");
+    s += "58";
+    assert(len(s) > 58, "grew");
+    s += "59";
+    assert(len(s) > 59, "grew");
+    s += "60";
+    assert(len(s) > 60, "grew");
+    s += "61";
+    assert(len(s) > 61, "grew");
+    s += "62";
+    assert(len(s) > 62, "grew");
+    s += "63";
+    assert(len(s) > 63, "grew");
+    s += "64";
+    assert(len(s) > 64, "grew");
+    s += "65";
+    assert(len(s) > 65, "grew");
+    s += "66";
+    assert(len(s) > 66, "grew");
+    s += "67";
+    assert(len(s) > 67, "grew");
+    s += "68";
+    assert(len(s) > 68, "grew");
+    s += "69";
+    assert(len(s) > 69, "grew");
+    s += "70";
+    assert(len(s) > 70, "grew");
+    s += "71";
+    assert(len(s) > 71, "grew");
+    s += "72";
+    assert(len(s) > 72, "grew");
+    s += "73";
+    assert(len(s) > 73, "grew");
+    s += "74";
+    assert(len(s) > 74, "grew");
+    s += "75";
+    assert(len(s) > 75, "grew");
+    s += "76";
+    assert(len(s) > 76, "grew");
+    s += "77";
+    assert(len(s) > 77, "grew");
+    s += "78";
+    assert(len(s) > 78, "grew");
+    s += "79";
+    assert(len(s) > 79, "grew");
+    s += "80";
+    assert(len(s) > 80, "grew");
+    s += "81";
+    assert(len(s) > 81, "grew");
+    s += "82";
+    assert(len(s) > 82, "grew");
+    s += "83";
+    assert(len(s) > 83, "grew");
+    s += "84";
+    assert(len(s) > 84, "grew");
+    s += "85";
+    assert(len(s) > 85, "grew");
+    s += "86";
+    assert(len(s) > 86, "grew");
+    s += "87";
+    assert(len(s) > 87, "grew");
+    s += "88";
+    assert(len(s) > 88, "grew");
+    s += "89";
+    assert(len(s) > 89, "grew");
+    s += "90";
+    assert(len(s) > 90, "grew");
+    s += "91";
+    assert(len(s) > 91, "grew");
+    s += "92";
+    assert(len(s) > 92, "grew");
+    s += "93";
+    assert(len(s) > 93, "grew");
+    s += "94";
+    assert(len(s) > 94, "grew");
+    s += "95";
+    assert(len(s) > 95, "grew");
+    s += "96";
+    assert(len(s) > 96, "grew");
+    s += "97";
+    assert(len(s) > 97, "grew");
+    s += "98";
+    assert(len(s) > 98, "grew");
+    s += "99";
+    assert(len(s) > 99, "grew");
+    s += "100";
+    assert(len(s) > 100, "grew");
+    s += "101";
+    assert(len(s) > 101, "grew");
+    s += "102";
+    assert(len(s) > 102, "grew");
+    s += "103";
+    assert(len(s) > 103, "grew");
+    s += "104";
+    assert(len(s) > 104, "grew");
+    s += "105";
+    assert(len(s) > 105, "grew");
+    s += "106";
+    assert(len(s) > 106, "grew");
+    s += "107";
+    assert(len(s) > 107, "grew");
+    s += "108";
+    assert(len(s) > 108, "grew");
+    s += "109";
+    assert(len(s) > 109, "grew");
+    s += "110";
+    assert(len(s) > 110, "grew");
+    s += "111";
+    assert(len(s) > 111, "grew");
+    s += "112";
+    assert(len(s) > 112, "grew");
+    s += "113";
+    assert(len(s) > 113, "grew");
+    s += "114";
+    assert(len(s) > 114, "grew");
+    s += "115";
+    assert(len(s) > 115, "grew");
+    s += "116";
+    assert(len(s) > 116, "grew");
+    s += "117";
+    assert(len(s) > 117, "grew");
+    s += "118";
+    assert(len(s) > 118, "grew");
+    s += "119";
+    assert(len(s) > 119, "grew");
+    s += "120";
+    assert(len(s) > 120, "grew");
+    s += "121";
+    assert(len(s) > 121, "grew");
+    s += "122";
+    assert(len(s) > 122, "grew");
+    s += "123";
+    assert(len(s) > 123, "grew");
+    s += "124";
+    assert(len(s) > 124, "grew");
+    s += "125";
+    assert(len(s) > 125, "grew");
+    s += "126";
+    assert(len(s) > 126, "grew");
+    s += "127";
+    assert(len(s) > 127, "grew");
+    s += "128";
+    assert(len(s) > 128, "grew");
+    s += "129";
+    assert(len(s) > 129, "grew");
+    s += "130";
+    assert(len(s) > 130, "grew");
+    s += "131";
+    assert(len(s) > 131, "grew");
+    s += "132";
+    assert(len(s) > 132, "grew");
+    s += "133";
+    assert(len(s) > 133, "grew");
+    s += "134";
+    assert(len(s) > 134, "grew");
+    s += "135";
+    assert(len(s) > 135, "grew");
+    s += "136";
+    assert(len(s) > 136, "grew");
+    s += "137";
+    assert(len(s) > 137, "grew");
+    s += "138";
+    assert(len(s) > 138, "grew");
+    s += "139";
+    assert(len(s) > 139, "grew");
+    s += "140";
+    assert(len(s) > 140, "grew");
+    s += "141";
+    assert(len(s) > 141, "grew");
+    s += "142";
+    assert(len(s) > 142, "grew");
+    s += "143";
+    assert(len(s) > 143, "grew");
+    s += "144";
+    assert(len(s) > 144, "grew");
+    s += "145";
+    assert(len(s) > 145, "grew");
+    s += "146";
+    assert(len(s) > 146, "grew");
+    s += "147";
+    assert(len(s) > 147, "grew");
+    s += "148";
+    assert(len(s) > 148, "grew");
+    s += "149";
+    assert(len(s) > 149, "grew");
+    s += "150";
+    assert(len(s) > 150, "grew");
+    s += "151";
+    assert(len(s) > 151, "grew");
+    s += "152";
+    assert(len(s) > 152, "grew");
+    s += "153";
+    assert(len(s) > 153, "grew");
+    s += "154";
+    assert(len(s) > 154, "grew");
+    s += "155";
+    assert(len(s) > 155, "grew");
+    s += "156";
+    assert(len(s) > 156, "grew");
+    s += "157";
+    assert(len(s) > 157, "grew");
+    s += "158";
+    assert(len(s) > 158, "grew");
+    s += "159";
+    assert(len(s) > 159, "grew");
+    s += "160";
+    assert(len(s) > 160, "grew");
+    s += "161";
+    assert(len(s) > 161, "grew");
+    s += "162";
+    assert(len(s) > 162, "grew");
+    s += "163";
+    assert(len(s) > 163, "grew");
+    s += "164";
+    assert(len(s) > 164, "grew");
+    s += "165";
+    assert(len(s) > 165, "grew");
+    s += "166";
+    assert(len(s) > 166, "grew");
+    s += "167";
+    assert(len(s) > 167, "grew");
+    s += "168";
+    assert(len(s) > 168, "grew");
+    s += "169";
+    assert(len(s) > 169, "grew");
+    s += "170";
+    assert(len(s) > 170, "grew");
+    s += "171";
+    assert(len(s) > 171, "grew");
+    s += "172";
+    assert(len(s) > 172, "grew");
+    s += "173";
+    assert(len(s) > 173, "grew");
+    s += "174";
+    assert(len(s) > 174, "grew");
+    s += "175";
+    assert(len(s) > 175, "grew");
+    s += "176";
+    assert(len(s) > 176, "grew");
+    s += "177";
+    assert(len(s) > 177, "grew");
+    s += "178";
+    assert(len(s) > 178, "grew");
+    s += "179";
+    assert(len(s) > 179, "grew");
+    s += "180";
+    assert(len(s) > 180, "grew");
+    s += "181";
+    assert(len(s) > 181, "grew");
+    s += "182";
+    assert(len(s) > 182, "grew");
+    s += "183";
+    assert(len(s) > 183, "grew");
+    s += "184";
+    assert(len(s) > 184, "grew");
+    s += "185";
+    assert(len(s) > 185, "grew");
+    s += "186";
+    assert(len(s) > 186, "grew");
+    s += "187";
+    assert(len(s) > 187, "grew");
+    s += "188";
+    assert(len(s) > 188, "grew");
+    s += "189";
+    assert(len(s) > 189, "grew");
+    s += "190";
+    assert(len(s) > 190, "grew");
+    s += "191";
+    assert(len(s) > 191, "grew");
+    s += "192";
+    assert(len(s) > 192, "grew");
+    s += "193";
+    assert(len(s) > 193, "grew");
+    s += "194";
+    assert(len(s) > 194, "grew");
+    s += "195";
+    assert(len(s) > 195, "grew");
+    s += "196";
+    assert(len(s) > 196, "grew");
+    s += "197";
+    assert(len(s) > 197, "grew");
+    s += "198";
+    assert(len(s) > 198, "grew");
+    s += "199";
+    assert(len(s) > 199, "grew");
+    s += "200";
+    assert(len(s) > 200, "grew");
+    s += "201";
+    assert(len(s) > 201, "grew");
+    s += "202";
+    assert(len(s) > 202, "grew");
+    s += "203";
+    assert(len(s) > 203, "grew");
+    s += "204";
+    assert(len(s) > 204, "grew");
+    s += "205";
+    assert(len(s) > 205, "grew");
+    s += "206";
+    assert(len(s) > 206, "grew");
+    s += "207";
+    assert(len(s) > 207, "grew");
+    s += "208";
+    assert(len(s) > 208, "grew");
+    s += "209";
+    assert(len(s) > 209, "grew");
+    s += "210";
+    assert(len(s) > 210, "grew");
+    s += "211";
+    assert(len(s) > 211, "grew");
+    s += "212";
+    assert(len(s) > 212, "grew");
+    s += "213";
+    assert(len(s) > 213, "grew");
+    s += "214";
+    assert(len(s) > 214, "grew");
+    s += "215";
+    assert(len(s) > 215, "grew");
+    s += "216";
+    assert(len(s) > 216, "grew");
+    s += "217";
+    assert(len(s) > 217, "grew");
+    s += "218";
+    assert(len(s) > 218, "grew");
+    s += "219";
+    assert(len(s) > 219, "grew");
+    s += "220";
+    assert(len(s) > 220, "grew");
+    s += "221";
+    assert(len(s) > 221, "grew");
+    s += "222";
+    assert(len(s) > 222, "grew");
+    s += "223";
+    assert(len(s) > 223, "grew");
+    s += "224";
+    assert(len(s) > 224, "grew");
+    s += "225";
+    assert(len(s) > 225, "grew");
+    s += "226";
+    assert(len(s) > 226, "grew");
+    s += "227";
+    assert(len(s) > 227, "grew");
+    s += "228";
+    assert(len(s) > 228, "grew");
+    s += "229";
+    assert(len(s) > 229, "grew");
+    s += "230";
+    assert(len(s) > 230, "grew");
+    s += "231";
+    assert(len(s) > 231, "grew");
+    s += "232";
+    assert(len(s) > 232, "grew");
+    s += "233";
+    assert(len(s) > 233, "grew");
+    s += "234";
+    assert(len(s) > 234, "grew");
+    s += "235";
+    assert(len(s) > 235, "grew");
+    s += "236";
+    assert(len(s) > 236, "grew");
+    s += "237";
+    assert(len(s) > 237, "grew");
+    s += "238";
+    assert(len(s) > 238, "grew");
+    s += "239";
+    assert(len(s) > 239, "grew");
+    s += "240";
+    assert(len(s) > 240, "grew");
+    s += "241";
+    assert(len(s) > 241, "grew");
+    s += "242";
+    assert(len(s) > 242, "grew");
+    s += "243";
+    assert(len(s) > 243, "grew");
+    s += "244";
+    assert(len(s) > 244, "grew");
+    s += "245";
+    assert(len(s) > 245, "grew");
+    s += "246";
+    assert(len(s) > 246, "grew");
+    s += "247";
+    assert(len(s) > 247, "grew");
+    s += "248";
+    assert(len(s) > 248, "grew");
+    s += "249";
+    assert(len(s) > 249, "grew");
+    s += "250";
+    assert(len(s) > 250, "grew");
+    s += "251";
+    assert(len(s) > 251, "grew");
+    s += "252";
+    assert(len(s) > 252, "grew");
+    s += "253";
+    assert(len(s) > 253, "grew");
+    s += "254";
+    assert(len(s) > 254, "grew");
+    s += "255";
+    assert(len(s) > 255, "grew");
+    s += "256";
+    assert(len(s) > 256, "grew");
+    s += "257";
+    assert(len(s) > 257, "grew");
+    s += "258";
+    assert(len(s) > 258, "grew");
+    s += "259";
+    assert(len(s) > 259, "grew");
+    s += "260";
+    assert(len(s) > 260, "grew");
+    s += "261";
+    assert(len(s) > 261, "grew");
+    s += "262";
+    assert(len(s) > 262, "grew");
+    s += "263";
+    assert(len(s) > 263, "grew");
+    s += "264";
+    assert(len(s) > 264, "grew");
+    s += "265";
+    assert(len(s) > 265, "grew");
+    s += "266";
+    assert(len(s) > 266, "grew");
+    s += "267";
+    assert(len(s) > 267, "grew");
+    s += "268";
+    assert(len(s) > 268, "grew");
+    s += "269";
+    assert(len(s) > 269, "grew");
+    s += "270";
+    assert(len(s) > 270, "grew");
+    s += "271";
+    assert(len(s) > 271, "grew");
+    s += "272";
+    assert(len(s) > 272, "grew");
+    s += "273";
+    assert(len(s) > 273, "grew");
+    s += "274";
+    assert(len(s) > 274, "grew");
+    s += "275";
+    assert(len(s) > 275, "grew");
+    s += "276";
+    assert(len(s) > 276, "grew");
+    s += "277";
+    assert(len(s) > 277, "grew");
+    s += "278";
+    assert(len(s) > 278, "grew");
+    s += "279";
+    assert(len(s) > 279, "grew");
+    s += "280";
+    assert(len(s) > 280, "grew");
+    s += "281";
+    assert(len(s) > 281, "grew");
+    s += "282";
+    assert(len(s) > 282, "grew");
+    s += "283";
+    assert(len(s) > 283, "grew");
+    s += "284";
+    assert(len(s) > 284, "grew");
+    s += "285";
+    assert(len(s) > 285, "grew");
+    s += "286";
+    assert(len(s) > 286, "grew");
+    s += "287";
+    assert(len(s) > 287, "grew");
+    s += "288";
+    assert(len(s) > 288, "grew");
+    s += "289";
+    assert(len(s) > 289, "grew");
+    s += "290";
+    assert(len(s) > 290, "grew");
+    s += "291";
+    assert(len(s) > 291, "grew");
+    s += "292";
+    assert(len(s) > 292, "grew");
+    s += "293";
+    assert(len(s) > 293, "grew");
+    s += "294";
+    assert(len(s) > 294, "grew");
+    s += "295";
+    assert(len(s) > 295, "grew");
+    s += "296";
+    assert(len(s) > 296, "grew");
+    s += "297";
+    assert(len(s) > 297, "grew");
+    s += "298";
+    assert(len(s) > 298, "grew");
+    s += "299";
+    assert(len(s) > 299, "grew");
+    s += "300";
+    assert(len(s) > 300, "grew");
+    s += "301";
+    assert(len(s) > 301, "grew");
+    s += "302";
+    assert(len(s) > 302, "grew");
+    s += "303";
+    assert(len(s) > 303, "grew");
+    s += "304";
+    assert(len(s) > 304, "grew");
+    s += "305";
+    assert(len(s) > 305, "grew");
+    s += "306";
+    assert(len(s) > 306, "grew");
+    s += "307";
+    assert(len(s) > 307, "grew");
+    s += "308";
+    assert(len(s) > 308, "grew");
+    s += "309";
+    assert(len(s) > 309, "grew");
+    s += "310";
+    assert(len(s) > 310, "grew");
+    s += "311";
+    assert(len(s) > 311, "grew");
+    s += "312";
+    assert(len(s) > 312, "grew");
+    s += "313";
+    assert(len(s) > 313, "grew");
+    s += "314";
+    assert(len(s) > 314, "grew");
+    s += "315";
+    assert(len(s) > 315, "grew");
+    s += "316";
+    assert(len(s) > 316, "grew");
+    s += "317";
+    assert(len(s) > 317, "grew");
+    s += "318";
+    assert(len(s) > 318, "grew");
+    s += "319";
+    assert(len(s) > 319, "grew");
+    s += "320";
+    assert(len(s) > 320, "grew");
+    s += "321";
+    assert(len(s) > 321, "grew");
+    s += "322";
+    assert(len(s) > 322, "grew");
+    s += "323";
+    assert(len(s) > 323, "grew");
+    s += "324";
+    assert(len(s) > 324, "grew");
+    s += "325";
+    assert(len(s) > 325, "grew");
+    s += "326";
+    assert(len(s) > 326, "grew");
+    s += "327";
+    assert(len(s) > 327, "grew");
+    s += "328";
+    assert(len(s) > 328, "grew");
+    s += "329";
+    assert(len(s) > 329, "grew");
+    s += "330";
+    assert(len(s) > 330, "grew");
+    s += "331";
+    assert(len(s) > 331, "grew");
+    s += "332";
+    assert(len(s) > 332, "grew");
+    s += "333";
+    assert(len(s) > 333, "grew");
+    s += "334";
+    assert(len(s) > 334, "grew");
+    s += "335";
+    assert(len(s) > 335, "grew");
+    s += "336";
+    assert(len(s) > 336, "grew");
+    s += "337";
+    assert(len(s) > 337, "grew");
+    s += "338";
+    assert(len(s) > 338, "grew");
+    s += "339";
+    assert(len(s) > 339, "grew");
+    s += "340";
+    assert(len(s) > 340, "grew");
+    s += "341";
+    assert(len(s) > 341, "grew");
+    s += "342";
+    assert(len(s) > 342, "grew");
+    s += "343";
+    assert(len(s) > 343, "grew");
+    s += "344";
+    assert(len(s) > 344, "grew");
+    s += "345";
+    assert(len(s) > 345, "grew");
+    s += "346";
+    assert(len(s) > 346, "grew");
+    s += "347";
+    assert(len(s) > 347, "grew");
+    s += "348";
+    assert(len(s) > 348, "grew");
+    s += "349";
+    assert(len(s) > 349, "grew");
+    s += "350";
+    assert(len(s) > 350, "grew");
+    s += "351";
+    assert(len(s) > 351, "grew");
+    s += "352";
+    assert(len(s) > 352, "grew");
+    s += "353";
+    assert(len(s) > 353, "grew");
+    s += "354";
+    assert(len(s) > 354, "grew");
+    s += "355";
+    assert(len(s) > 355, "grew");
+    s += "356";
+    assert(len(s) > 356, "grew");
+    s += "357";
+    assert(len(s) > 357, "grew");
+    s += "358";
+    assert(len(s) > 358, "grew");
+    s += "359";
+    assert(len(s) > 359, "grew");
+    s += "360";
+    assert(len(s) > 360, "grew");
+    s += "361";
+    assert(len(s) > 361, "grew");
+    s += "362";
+    assert(len(s) > 362, "grew");
+    s += "363";
+    assert(len(s) > 363, "grew");
+    s += "364";
+    assert(len(s) > 364, "grew");
+    s += "365";
+    assert(len(s) > 365, "grew");
+    s += "366";
+    assert(len(s) > 366, "grew");
+    s += "367";
+    assert(len(s) > 367, "grew");
+    s += "368";
+    assert(len(s) > 368, "grew");
+    s += "369";
+    assert(len(s) > 369, "grew");
+    s += "370";
+    assert(len(s) > 370, "grew");
+    s += "371";
+    assert(len(s) > 371, "grew");
+    s += "372";
+    assert(len(s) > 372, "grew");
+    s += "373";
+    assert(len(s) > 373, "grew");
+    s += "374";
+    assert(len(s) > 374, "grew");
+    s += "375";
+    assert(len(s) > 375, "grew");
+    s += "376";
+    assert(len(s) > 376, "grew");
+    s += "377";
+    assert(len(s) > 377, "grew");
+    s += "378";
+    assert(len(s) > 378, "grew");
+    s += "379";
+    assert(len(s) > 379, "grew");
+    s += "380";
+    assert(len(s) > 380, "grew");
+    s += "381";
+    assert(len(s) > 381, "grew");
+    s += "382";
+    assert(len(s) > 382, "grew");
+    s += "383";
+    assert(len(s) > 383, "grew");
+    s += "384";
+    assert(len(s) > 384, "grew");
+    s += "385";
+    assert(len(s) > 385, "grew");
+    s += "386";
+    assert(len(s) > 386, "grew");
+    s += "387";
+    assert(len(s) > 387, "grew");
+    s += "388";
+    assert(len(s) > 388, "grew");
+    s += "389";
+    assert(len(s) > 389, "grew");
+    s += "390";
+    assert(len(s) > 390, "grew");
+    s += "391";
+    assert(len(s) > 391, "grew");
+    s += "392";
+    assert(len(s) > 392, "grew");
+    s += "393";
+    assert(len(s) > 393, "grew");
+    s += "394";
+    assert(len(s) > 394, "grew");
+    s += "395";
+    assert(len(s) > 395, "grew");
+    s += "396";
+    assert(len(s) > 396, "grew");
+    s += "397";
+    assert(len(s) > 397, "grew");
+    s += "398";
+    assert(len(s) > 398, "grew");
+    s += "399";
+    assert(len(s) > 399, "grew");
+    println("{len(s)}");
+}
+--- loft 0 --native-c --no-warnings --native-emit a.c p.loft 2>said
+--- has a.c
+n_main__fr__part
+#if LOFT_C_SPLIT_ABOVE > 0 && 
+#define LOFT_C_SPLIT_ABOVE 2000
+--- loft 0 --native-c --no-warnings --ship --native-emit b.c p.loft 2>said
+--- lacks b.c
+__part
+--- loft 0 LOFT_C_SPLIT=4 --native-c --no-warnings --ship --native-emit c.c p.loft 2>said
+--- lacks c.c
+__part
+--- loft 0 LOFT_NO_C_SPLIT=1 --native-c --no-warnings --native-emit d.c p.loft 2>said
+--- lacks d.c
+__part
+--- loft 0 LOFT_C_SPLIT_SHIP=1 --native-c --no-warnings --ship --native-emit e.c p.loft 2>said
+--- has e.c
+n_main__fr__part
+#if LOFT_C_SPLIT_ABOVE > 0 && 
+--- loft 0 LOFT_C_SPLIT_ABOVE=77 --native-c --no-warnings --native-emit f.c p.loft 2>said
+--- has f.c
+#define LOFT_C_SPLIT_ABOVE 77
+=== the_c_arity_ceiling_is_the_same_on_both_backends
+--- needs cc
+--- file arity.c
+#include <stdint.h>
+int64_t ar32(int64_t p0, int64_t p1, int64_t p2, int64_t p3, int64_t p4, int64_t p5, int64_t p6, int64_t p7, int64_t p8, int64_t p9, int64_t p10, int64_t p11, int64_t p12, int64_t p13, int64_t p14, int64_t p15, int64_t p16, int64_t p17, int64_t p18, int64_t p19, int64_t p20, int64_t p21, int64_t p22, int64_t p23, int64_t p24, int64_t p25, int64_t p26, int64_t p27, int64_t p28, int64_t p29, int64_t p30, int64_t p31) { return p0*1 + p1*2 + p2*3 + p3*4 + p4*5 + p5*6 + p6*7 + p7*8 + p8*9 + p9*10 + p10*11 + p11*12 + p12*13 + p13*14 + p14*15 + p15*16 + p16*17 + p17*18 + p18*19 + p19*20 + p20*21 + p21*22 + p22*23 + p23*24 + p24*25 + p25*26 + p26*27 + p27*28 + p28*29 + p29*30 + p30*31 + p31*32; }
+int64_t ar33(int64_t p0, int64_t p1, int64_t p2, int64_t p3, int64_t p4, int64_t p5, int64_t p6, int64_t p7, int64_t p8, int64_t p9, int64_t p10, int64_t p11, int64_t p12, int64_t p13, int64_t p14, int64_t p15, int64_t p16, int64_t p17, int64_t p18, int64_t p19, int64_t p20, int64_t p21, int64_t p22, int64_t p23, int64_t p24, int64_t p25, int64_t p26, int64_t p27, int64_t p28, int64_t p29, int64_t p30, int64_t p31, int64_t p32) { return p0*1 + p1*2 + p2*3 + p3*4 + p4*5 + p5*6 + p6*7 + p7*8 + p8*9 + p9*10 + p10*11 + p11*12 + p12*13 + p13*14 + p14*15 + p15*16 + p16*17 + p17*18 + p18*19 + p19*20 + p20*21 + p21*22 + p22*23 + p23*24 + p24*25 + p25*26 + p26*27 + p27*28 + p28*29 + p29*30 + p30*31 + p31*32 + p32*33; }
+--- file pkg/arity/loft.toml
+[package]
+name = "arity"
+version = "0.1.0"
+
+[c]
+libs = "../../libarity.so"
+--- run 0 cc -O1 -fPIC -shared -o libarity.so arity.c
+--- file pkg/arity/src/arity.loft
+pub fn ar32(p0: integer, p1: integer, p2: integer, p3: integer, p4: integer, p5: integer, p6: integer, p7: integer, p8: integer, p9: integer, p10: integer, p11: integer, p12: integer, p13: integer, p14: integer, p15: integer, p16: integer, p17: integer, p18: integer, p19: integer, p20: integer, p21: integer, p22: integer, p23: integer, p24: integer, p25: integer, p26: integer, p27: integer, p28: integer, p29: integer, p30: integer, p31: integer) -> integer;
+#c "ar32" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+--- file call32.loft
+use arity::*;
+fn main() { println("R {ar32(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32)}") }
+--- loft 0 --interpret --lib pkg call32.loft 2>said
+R 11440
+--- loft 0 --native --lib pkg call32.loft 2>said
+R 11440
+--- file pkg/arity/src/arity.loft
+pub fn ar33(p0: integer, p1: integer, p2: integer, p3: integer, p4: integer, p5: integer, p6: integer, p7: integer, p8: integer, p9: integer, p10: integer, p11: integer, p12: integer, p13: integer, p14: integer, p15: integer, p16: integer, p17: integer, p18: integer, p19: integer, p20: integer, p21: integer, p22: integer, p23: integer, p24: integer, p25: integer, p26: integer, p27: integer, p28: integer, p29: integer, p30: integer, p31: integer, p32: integer) -> integer;
+#c "ar33" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+--- file call33.loft
+use arity::*;
+fn main() { println("R {ar33(1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33)}") }
+--- loft 3 --interpret --lib pkg call33.loft >answer 2>said
+--- has said
+c-binding-not-interpretable
+--- loft 3 --native --lib pkg call33.loft >answer 2>said
+--- has said
+c-binding-not-interpretable
+--- file owned.loft
+pub fn ar33(p0: integer, p1: integer, p2: integer, p3: integer, p4: integer, p5: integer, p6: integer, p7: integer, p8: integer, p9: integer, p10: integer, p11: integer, p12: integer, p13: integer, p14: integer, p15: integer, p16: integer, p17: integer, p18: integer, p19: integer, p20: integer, p21: integer, p22: integer, p23: integer, p24: integer, p25: integer, p26: integer, p27: integer, p28: integer, p29: integer, p30: integer, p31: integer, p32: integer) -> integer;
+#c "ar33" "int64_t(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
+fn main() { println("declared, never called") }
+--- loft 3 --interpret owned.loft >answer 2>said
+--- has said
+c-binding-not-interpretable
+--- loft 3 --native owned.loft >answer 2>said
+--- has said
+c-binding-not-interpretable
+=== an_available_library_must_export_what_was_declared
+--- needs cc
+--- file old.c
+long sk_present(long v) { return v + 1; }
+--- run 0 cc -O2 -fPIC -shared -o libskew.so old.c
+--- file pkg/skewlib/loft.toml
+[package]
+name = "skewlib"
+version = "0.1.0"
+
+[c]
+optional-libs = "<d>/libskew.so"
+--- file pkg/skewlib/src/skewlib.loft
+pub fn sk_present(v: integer) -> integer;  #c "sk_present" "long(long)"
+pub fn sk_newer(v: integer) -> integer;    #c "sk_newer" "long(long)"
+pub const SKEW_SONAME = "<d>/libskew.so";
+pub fn skew_ok() -> boolean { return c_library_available(SKEW_SONAME); }
+--- file probe.loft
+pub use skewlib::*;
+fn go() {
+  println("ok={skew_ok()}");
+  println("call={sk_present(41)}");
+}
+go();
+--- loft 0 --interpret --no-warnings --lib pkg probe.loft 2>said
+ok=false
+call=42
+--- loft 0 --native --no-warnings --lib pkg probe.loft 2>said
+ok=false
+call=42
+=== a_test_run_opens_a_relative_lib_librarys_c_libraries
+--- needs cc
+--- file libs/twice/loft.toml
+[package]
+name = "twice"
+version = "0.1.0"
+loft = ">=2026.10.0"
+
+[library]
+entry = "src/twice.loft"
+
+[c]
+shim = "c/twice.c"
+--- file libs/twice/c/twice.c
+#include <stdint.h>
+#include <stdio.h>
+int64_t tw_twice(int64_t v);
+int64_t tw_twice(int64_t v) { return v * 2; }
+int64_t tw_marker(void);
+int64_t tw_marker(void) {
+  FILE *f = fopen("marker.txt", "r");
+  if (!f) return 0;
+  fclose(f);
+  return 1;
+}
+--- file libs/twice/src/twice.loft
+fn tw_twice(v: integer) -> integer;
+#c "tw_twice" "int64_t(int64_t)"
+fn tw_marker() -> integer;
+#c "tw_marker" "int64_t(void)"
+pub fn twice(v: integer) -> integer { tw_twice(v) }
+pub fn marker() -> integer { tw_marker() }
+--- file libs/beside/loft.toml
+[package]
+name = "beside"
+version = "0.1.0"
+loft = ">=2026.10.0"
+
+[library]
+entry = "src/beside.loft"
+
+[c]
+libs = ["libbeside_c.so"]
+--- file beside.c
+#include <stdint.h>
+int64_t bs_three(int64_t v);
+int64_t bs_three(int64_t v) { return v * 3; }
+--- run 0 cc -shared -fPIC beside.c -o libs/beside/libbeside_c.so
+--- file libs/beside/src/beside.loft
+fn bs_three(v: integer) -> integer;
+#c "bs_three" "int64_t(int64_t)"
+pub fn three(v: integer) -> integer { bs_three(v) }
+--- file tests/marker.txt
+
+--- file tests/uses.loft
+use twice;
+use beside;
+fn test_twice() { assert(twice::twice(21) == 42, "twice"); }
+fn test_three() { assert(beside::three(5) == 15, "three"); }
+fn test_marker() { assert(twice::marker() == 1, "the run stands in tests/"); }
+--- loft 0 --lib libs --tests tests/uses.loft >answer 2>said
+--- has answer
+3 passed
+--- loft 0 LOFT_TEST_RECOMPILE=1 --lib libs --tests tests/uses.loft >answer 2>said
+--- has answer
+3 passed
+--- loft 0 --lib libs --tests tests/uses.loft --native >answer 2>said
+--- has answer
+3 passed
+=== a_declaration_that_cannot_work_stops_the_build_before_the_wasm
+--- file assets/page.store
+nothing that is read
+--- file assets/page.store.dschema
+nothing that is read
+--- file embed_page.loft
+fn main() { println("never built"); }
+--- file loft.toml
+[package]
+name = "embedpage"
+
+[[embed]]
+path = "assets/nope.pack"
+--- loft 1 --native --html out.html embed_page.loft >answer 2>said
+--- has said
+has no file at
+--- lacks out.html?
+html
+--- loft 1 --native-c --html out.html embed_page.loft >answer 2>said
+--- has said
+has no file at
+--- lacks out.html?
+html
+--- file loft.toml
+[package]
+name = "embedpage"
+
+[[embed]]
+path = "<d>/assets/page.store"
+--- loft 1 --native --html out.html embed_page.loft >answer 2>said
+--- has said
+is not a relative path
+--- lacks out.html?
+html
+--- loft 1 --native-c --html out.html embed_page.loft >answer 2>said
+--- has said
+is not a relative path
+--- lacks out.html?
+html
+--- file loft.toml
+[package]
+name = "embedpage"
+
+[[embed]]
+path = "./assets/page.store"
+--- loft 1 --native --html out.html embed_page.loft >answer 2>said
+--- has said
+is not in normal form
+--- lacks out.html?
+html
+--- loft 1 --native-c --html out.html embed_page.loft >answer 2>said
+--- has said
+is not in normal form
+--- lacks out.html?
+html
+--- file loft.toml
+[package]
+name = "embedpage"
+
+[[embed]]
+path = "assets/page.store"
+
+[[embed]]
+path = "assets/page.store"
+source = "assets/page.store.dschema"
+--- loft 1 --native --html out.html embed_page.loft >answer 2>said
+--- has said
+declared twice from different sources
+--- lacks out.html?
+html
+--- loft 1 --native-c --html out.html embed_page.loft >answer 2>said
+--- has said
+declared twice from different sources
+--- lacks out.html?
+html
+=== an_edited_manifest_is_a_miss_even_when_no_source_changed
+--- file ext/probedep/loft.toml
+[package]
+name = "probedep"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/probedep.loft"
+--- file ext/probedep/src/probedep.loft
+pub fn dep_sum(n: integer) -> integer { s = 0; for i in 0..n { s += i; } s }
+--- file libs/probepkg/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/probepkg.loft"
+
+[dependencies]
+probedep = { path = "../../ext/probedep" }
+--- file libs/probepkg/src/probepkg.loft
+pub use probedep::*;
+pub fn probe_id() -> text { return "probepkg-0.1.0"; }
+pub fn probe_sum(n: integer) -> integer { dep_sum(n) }
+--- file proj/s.loft
+use probepkg::*;
+fn main() { println("{probe_id()} {probe_sum(10)}"); }
+--- copy libs/probepkg/loft.toml declared
+--- loft 0 @proj LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= --interpret --lib <d>/libs s.loft 2>said
+probepkg-0.1.0 45
+--- loft 0 @proj LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= --interpret --lib <d>/libs s.loft 2>said
+probepkg-0.1.0 45
+--- file libs/probepkg/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+loft = ">=0.8"
+
+[library]
+entry = "src/probepkg.loft"
+--- loft 3 @proj LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= --interpret --lib <d>/libs s.loft >out 2>said
+--- copy declared libs/probepkg/loft.toml
+--- loft 0 @proj LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= --interpret --lib <d>/libs s.loft 2>said
+probepkg-0.1.0 45
+=== a_place_that_comes_to_hold_the_name_is_a_miss
+--- file flag/home/.loft/registry/probe-0.1.0/loft.toml
+[package]
+name = "probe"
+version = "0.1.0"
+
+[library]
+entry = "src/probe.loft"
+--- file flag/home/.loft/registry/probe-0.1.0/src/probe.loft
+pub fn from() -> text { "last" }
+--- file flag/app/loft.toml
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+probe = ">=0.1"
+--- file flag/app/s.loft
+use probe;
+fn main() { println("from {probe::from()}"); }
+--- loft 0 @flag/app LOFT_HOME=<d>/flag/home HOME=<d>/flag/home USERPROFILE=<d>/flag/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/flag/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/flag/flags s.loft 2>said
+from last
+--- loft 0 @flag/app LOFT_HOME=<d>/flag/home HOME=<d>/flag/home USERPROFILE=<d>/flag/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/flag/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/flag/flags s.loft 2>said
+from last
+--- file flag/flags/probe.loft
+pub fn from() -> text { "first" }
+--- loft 0 @flag/app LOFT_HOME=<d>/flag/home HOME=<d>/flag/home USERPROFILE=<d>/flag/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/flag/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/flag/flags s.loft 2>said
+from first
+--- loft 0 @flag/app LOFT_HOME=<d>/flag/home HOME=<d>/flag/home USERPROFILE=<d>/flag/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/flag/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/flag/flags s.loft 2>said
+from first
+--- file project_lib/home/.loft/registry/probe-0.1.0/loft.toml
+[package]
+name = "probe"
+version = "0.1.0"
+
+[library]
+entry = "src/probe.loft"
+--- file project_lib/home/.loft/registry/probe-0.1.0/src/probe.loft
+pub fn from() -> text { "last" }
+--- file project_lib/app/s.loft
+use probe;
+fn main() { println("from {probe::from()}"); }
+--- loft 0 @project_lib/app LOFT_HOME=<d>/project_lib/home HOME=<d>/project_lib/home USERPROFILE=<d>/project_lib/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/project_lib/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/project_lib/flags s.loft 2>said
+from last
+--- loft 0 @project_lib/app LOFT_HOME=<d>/project_lib/home HOME=<d>/project_lib/home USERPROFILE=<d>/project_lib/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/project_lib/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/project_lib/flags s.loft 2>said
+from last
+--- file project_lib/app/lib/probe.loft
+pub fn from() -> text { "first" }
+--- loft 0 @project_lib/app LOFT_HOME=<d>/project_lib/home HOME=<d>/project_lib/home USERPROFILE=<d>/project_lib/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/project_lib/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/project_lib/flags s.loft 2>said
+from first
+--- loft 0 @project_lib/app LOFT_HOME=<d>/project_lib/home HOME=<d>/project_lib/home USERPROFILE=<d>/project_lib/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/project_lib/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/project_lib/flags s.loft 2>said
+from first
+--- file beside/home/.loft/registry/probe-0.1.0/loft.toml
+[package]
+name = "probe"
+version = "0.1.0"
+
+[library]
+entry = "src/probe.loft"
+--- file beside/home/.loft/registry/probe-0.1.0/src/probe.loft
+pub fn from() -> text { "last" }
+--- file beside/app/s.loft
+use probe;
+fn main() { println("from {probe::from()}"); }
+--- loft 0 @beside/app LOFT_HOME=<d>/beside/home HOME=<d>/beside/home USERPROFILE=<d>/beside/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/beside/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/beside/flags s.loft 2>said
+from last
+--- loft 0 @beside/app LOFT_HOME=<d>/beside/home HOME=<d>/beside/home USERPROFILE=<d>/beside/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/beside/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/beside/flags s.loft 2>said
+from last
+--- file beside/app/probe.loft
+pub fn from() -> text { "first" }
+--- loft 0 @beside/app LOFT_HOME=<d>/beside/home HOME=<d>/beside/home USERPROFILE=<d>/beside/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/beside/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/beside/flags s.loft 2>said
+from first
+--- loft 0 @beside/app LOFT_HOME=<d>/beside/home HOME=<d>/beside/home USERPROFILE=<d>/beside/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/beside/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/beside/flags s.loft 2>said
+from first
+--- file sibling/home/.loft/registry/probe-0.1.0/loft.toml
+[package]
+name = "probe"
+version = "0.1.0"
+
+[library]
+entry = "src/probe.loft"
+--- file sibling/home/.loft/registry/probe-0.1.0/src/probe.loft
+pub fn from() -> text { "last" }
+--- file sibling/app/loft.toml
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+probe = ">=0.1"
+--- file sibling/app/s.loft
+use probe;
+fn main() { println("from {probe::from()}"); }
+--- loft 0 @sibling/app LOFT_HOME=<d>/sibling/home HOME=<d>/sibling/home USERPROFILE=<d>/sibling/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/sibling/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/sibling/flags s.loft 2>said
+from last
+--- loft 0 @sibling/app LOFT_HOME=<d>/sibling/home HOME=<d>/sibling/home USERPROFILE=<d>/sibling/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/sibling/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/sibling/flags s.loft 2>said
+from last
+--- file sibling/probe/src/probe.loft
+pub fn from() -> text { "first" }
+--- loft 0 @sibling/app LOFT_HOME=<d>/sibling/home HOME=<d>/sibling/home USERPROFILE=<d>/sibling/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/sibling/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/sibling/flags s.loft 2>said
+from first
+--- loft 0 @sibling/app LOFT_HOME=<d>/sibling/home HOME=<d>/sibling/home USERPROFILE=<d>/sibling/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/sibling/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/sibling/flags s.loft 2>said
+from first
+--- file loft_lib/home/.loft/registry/probe-0.1.0/loft.toml
+[package]
+name = "probe"
+version = "0.1.0"
+
+[library]
+entry = "src/probe.loft"
+--- file loft_lib/home/.loft/registry/probe-0.1.0/src/probe.loft
+pub fn from() -> text { "last" }
+--- file loft_lib/app/loft.toml
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+probe = ">=0.1"
+--- file loft_lib/app/s.loft
+use probe;
+fn main() { println("from {probe::from()}"); }
+--- loft 0 @loft_lib/app LOFT_HOME=<d>/loft_lib/home HOME=<d>/loft_lib/home USERPROFILE=<d>/loft_lib/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/loft_lib/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/loft_lib/flags s.loft 2>said
+from last
+--- loft 0 @loft_lib/app LOFT_HOME=<d>/loft_lib/home HOME=<d>/loft_lib/home USERPROFILE=<d>/loft_lib/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/loft_lib/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/loft_lib/flags s.loft 2>said
+from last
+--- file loft_lib/env/probe.loft
+pub fn from() -> text { "first" }
+--- loft 0 @loft_lib/app LOFT_HOME=<d>/loft_lib/home HOME=<d>/loft_lib/home USERPROFILE=<d>/loft_lib/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/loft_lib/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/loft_lib/flags s.loft 2>said
+from first
+--- loft 0 @loft_lib/app LOFT_HOME=<d>/loft_lib/home HOME=<d>/loft_lib/home USERPROFILE=<d>/loft_lib/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/loft_lib/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/loft_lib/flags s.loft 2>said
+from first
+--- file user_lib/home/.loft/registry/probe-0.1.0/loft.toml
+[package]
+name = "probe"
+version = "0.1.0"
+
+[library]
+entry = "src/probe.loft"
+--- file user_lib/home/.loft/registry/probe-0.1.0/src/probe.loft
+pub fn from() -> text { "last" }
+--- file user_lib/app/loft.toml
+[package]
+name = "app"
+version = "0.1.0"
+
+[dependencies]
+probe = ">=0.1"
+--- file user_lib/app/s.loft
+use probe;
+fn main() { println("from {probe::from()}"); }
+--- loft 0 @user_lib/app LOFT_HOME=<d>/user_lib/home HOME=<d>/user_lib/home USERPROFILE=<d>/user_lib/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/user_lib/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/user_lib/flags s.loft 2>said
+from last
+--- loft 0 @user_lib/app LOFT_HOME=<d>/user_lib/home HOME=<d>/user_lib/home USERPROFILE=<d>/user_lib/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/user_lib/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/user_lib/flags s.loft 2>said
+from last
+--- file user_lib/home/.loft/lib/probe/src/probe.loft
+pub fn from() -> text { "first" }
+--- loft 0 @user_lib/app LOFT_HOME=<d>/user_lib/home HOME=<d>/user_lib/home USERPROFILE=<d>/user_lib/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/user_lib/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/user_lib/flags s.loft 2>said
+from first
+--- loft 0 @user_lib/app LOFT_HOME=<d>/user_lib/home HOME=<d>/user_lib/home USERPROFILE=<d>/user_lib/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 LOFT_NO_CACHE= LOFT_LIB=<d>/user_lib/env LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/user_lib/flags s.loft 2>said
+from first
