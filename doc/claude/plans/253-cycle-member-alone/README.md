@@ -3,17 +3,17 @@
 ## Status
 
 Open, [@PLN253](https://github.com/loft-lang/plans/issues/253).  Built in Rust: P0, P2 (behind
-`LOFT_PLACE_OVER_PARSED`), P3a and most of P3a′.  With `LOFT_RENUMBER_VARS` and
-`LOFT_PIN_RETURN_CLASS` on in both builds, each of the 135 files of the elaborator's cycle gives
-its cut alone (census on `7b173d8a74`; § The census is the older one of 79); both switches are
-off by default.  Open: the two defaults, P1, P3b, P3c, P4, P5 and P6, each by its steps below.
+`LOFT_PLACE_OVER_PARSED`), P3a and most of P3a′.  With the
+numbering by the code and the pinned return class, the default since step 4a, each of the 135 files
+of the elaborator's cycle gives its cut alone (census on `7b173d8a74`; § The census is the older one
+of 79).  Open: P1, P3b, P3c, P4, P5 and P6, each by its steps below.
 
 **Built after `a0a8774d02`, beside the steps' own rows.**  A file that names a module only its program
 loads is built again when that module changes (`0a0276fb8b`); generics, linked groups and closures build
 alone (`fa7da1832f`); a library's generics build in every order (`4a6d718d40`); a default that makes a list
 or a record leaves the numbers of its caller's unit alone (`7a9c6e8fa7`).
 
-**What stands between today and one file per edit, in Rust:** 4a, 6a, 6b, 7, 8b, 5o and 8a, in that order.
+**What stands between today and one file per edit, in Rust:** 6a, 6b, 7, 8b, 5o and 8a, in that order.
 8b comes before 8a: a unit that is stale without a word is worse than a slow build.  8d is the proof over
 every file.  5j, 5n, 8c, 4b and the end of 3c do not hold up the switch, only the plan's close.  Loft in
 loft needs the same steps except 6a, and 3a, 3b, 3d–3f, the rest of 5a, 5g, 5i, 5l, 5m and 9.
@@ -47,20 +47,20 @@ for that value of `m`'s, are `X`'s too.  Where they differ, the group is built, 
 | 1b | the same for `lil_middle`, `lil_vm` and `cgen` | a table of every file | open | step 9 |
 | 2 | B4, a type's number in a `@type` comment: the wrapper is named by its element's identity | the census of `7b173d8a74`; guard `a_unit_names_a_vectors_wrapper_alike_whichever_type_of_a_name_comes_first` | built | the same name written (`cgen_link`); its census is step 9 |
 | 3a | `el_ex_tuple`: the borrows of a callee's return, read before the whole walk has them | equals its cut in the census of `7c012dcf8f`; guard `a_lone_member_types_a_call_of_an_unread_partner_by_its_declaration` | built | open |
-| 3b | `el_ex_assign`: a placed callee read later taken as one without a body on pass 2; and a work ref numbered before an argument | equals its cut; the census has no row that differs; guard `a_lone_member_clears_a_borrow_at_a_call_of_a_partner_read_later`; a guard for the number is owed | built, its census open | open |
+| 3b | `el_ex_assign`: a placed callee read later taken as one without a body on pass 2; and a work ref numbered before an argument | equals its cut; the census has no row that differs; guard `a_lone_member_clears_a_borrow_at_a_call_of_a_partner_read_later`; the number: `a_results_buffer_is_the_callers_whatever_the_first_pass_numbered_it` | built, its census open | open |
 | 3c | what the elaborator's cycle does not hold: generated pairs of files that use each other (`probes/cycle_member/cycle_pairs.py`, shapes `records`, `values` and `mixed`) | no seed differs over 500 of each shape, on the build that closes the plan | built: the causes cured are 3d–3f; equal so far: `records` 1–40, 101–200 and 400–458, `values` 1–40 and 101–391, `mixed` 1–250 but for 20, 46 and 228, which are `loft#3041`'s and equal with its cure | open |
 | 3d | a body moved into its store twin (`f@hs`): the callee it only reads asked as placed, and its calls in the header's `@calls`, without which `in_call_cycles` missed the cycle too | guard `a_lone_member_sees_through_a_body_moved_into_its_store_twin` | built | the first half open; loft in loft splits no body |
 | 3e | a frame-result twin called across files (`Cx::body_seen`) | guard `no_unit_calls_a_frame_result_twin_of_another_files_function` | built | open |
 | 3f | the borrows the body sweep gave a return, where the final walk drops them: the header line `@swept` | guard `a_lone_member_reads_the_borrows_the_sweep_gave_its_partners_return`; no line where the two agree | built | open |
-| 4a | `LOFT_RENUMBER_VARS` and `LOFT_PIN_RETURN_CLASS` on by default | the speed of the compiled programs before and after (slower anywhere: stop and ask); every program's C compared; the suite in both modes; a guard for each that is red without it | building: the suite with both on passes, 3309 of 3309 on each backend (29 December); the speed comparison, the comparison of every program's C and the two guards are open | 5b |
+| 4a | the numbering by the code and the pinned return class on by default (off: `LOFT_NO_RENUMBER_VARS`, `LOFT_NO_PIN_RETURN_CLASS`) | the speed of the compiled programs before and after; every program's C compared, each difference explained: [switch-defaults.md](switch-defaults.md); the suite in both modes; a guard for each that is red without it: `a_results_buffer_is_the_callers_whatever_the_first_pass_numbered_it`, `a_lone_member_reads_the_class_of_a_partners_answer_its_tail_jump_reshaped` | built.  Speed, instructions of the 23 bench programs with `--ship`: 19 equal within 0.01 %, `14_stdlib_vector` −0.13 %, `23_lru` −0.2 %, `18_consumer_crawler` +0.015 %, `16_consumer_shapes` +0.38 % (the numbering: gcc divides the registers of `c_flow` otherwise; accepted by the owner), `08_word_count` varies too much to judge | built, with 5b |
 | 4b | both switches removed | no site reads them; NATIVE_SWITCHES.md and the like name neither | open | 5b |
 | 5a | the header lines loft in loft lacks, written and read: most `@fact`s, `@value @holders @mentions @declared @closure_params @shared @vector @keyed`, `@components` | the checks and the state of each line: [placed-facts.md](placed-facts.md) | building | building: the open header differences are in [placed-facts.md](placed-facts.md) § Open; `@swept` is step 3f, `@components` comes with native components, and the `par` worker's parameters are open in both ; of 1207 suite programs both halves write the same C for 1046, 160 differ and one is refused (28 December) |
-| 5b | the work-buffer pool per call cycle, the numbering and the pinned class | units equal to Rust's on the suite's programs; with the switches on, no program that was equal differs | built, switches off | built, switches off; the C that differs from Rust's differs with them off too |
+| 5b | the work-buffer pool per call cycle, the numbering and the pinned class | units equal to Rust's on the suite's programs; with the switches on, no program that was equal differs | built, the default (4a) | built, the default; the C that differs from Rust's differs without them too |
 | 5c | the lone job's walk order, from `@mentions` | lone units equal to Rust's on the cycle probe: `probes/lil/alone.sh`, each of its three files | built | built |
 | 5d | a file with a parse error answers alone as in a whole build | the same diagnostics at the same place and the same exit code (`a_library_that_does_not_parse_answers_alone_as_in_a_whole_build`); a panic seen once (`types.rs`, index 65535, `el_ex_assign_link.loft` with `if … is NdBlock {`, on `a15298cbee`) found and cured, which that edit alone does not give again | the exit code: built; the panic: open | open |
 | 5e | loft in loft: a header whose file names a vector of a library's nullable (`vector<r::Row?>`) is placed: its reader makes the tuples, vector wrappers and nullable records a header names, as Rust's does (`el_headers::make_stubs`) | [the programs](probes/lil/library-edits.md) § 5e answer right; then `loft#3041`'s cells for a stored `reference<T>` over a `T?` payload, which are untested in loft in loft | n/a | built; the cells open |
 | 5f | loft in loft: the link unit holds the number and the row of each type a stored unit names, one that only a library's body makes included (`link_types::adopt`) | [the program](probes/lil/library-edits.md) § 5f answers right after each edit | n/a | built |
-| 5g | a callee's return class read off a body that `(R-TailSelf)` made a loop, where its header holds the class before that rewrite (`mixed` seed 12): settled at the end of the scope pass (`Data::settled_classes`), under `LOFT_PIN_RETURN_CLASS` | guard `a_lone_member_reads_the_class_of_a_partners_answer_its_tail_jump_reshaped`; `mixed` seeds 20 and 46 are `loft#3041`'s and equal with its cure | built | open, with 5b |
+| 5g | a callee's return class read off a body that `(R-TailSelf)` made a loop, where its header holds the class before that rewrite (`mixed` seed 12): settled at the end of the scope pass (`Data::settled_classes`) | guard `a_lone_member_reads_the_class_of_a_partners_answer_its_tail_jump_reshaped`; `mixed` seeds 20 and 46 are `loft#3041`'s and equal with its cure | built | open, with 5b |
 | 5h | loft in loft: a body that travels in a header (a generic, a written `&text` parameter) is stored as the parse left it, its type and definition numbers as places in the header's keys (`type_rows`, `headers::map_value`) | [`library_bodies.py`](probes/lil/library_bodies.py) on the executable of `selfhost/front/loft.loft`; [the programs](probes/lil/library-edits.md) § 5h | built | built; the whole `lil_check` open |
 | 5i | a constant is its value at every use, whatever its type: loft in loft refused a variant, a null, a tuple and a function; Rust took a variant with fields for a struct and answered null, and did not parse a call of a function constant above its declaration | the suite cells `F-Order/a-constant-of-any-type-is-its-value-at-every-use` and `H-ConstRecord/a-variant-with-fields-is-refused-at-its-declaration`; a library's constant in a whole build and in a per-file one, before and after an edit of the library | built | building |
 | 5j | a library's unit is the same text in every program but for two things, neither of which is read wrong: a generator's frame carries its function's number in names only that unit uses (`loft_gen<d>`), and `type_of` reads rows the unit holds beside the numbers it asks them by | `a_librarys_unit_holds_no_number_of_the_program_it_was_built_for` without `unnumbered`, and with a body for `type_of`, red before the cure | open | open |
@@ -70,6 +70,7 @@ for that value of `m`'s, are `X`'s too.  Where they differ, the group is built, 
 | 5n | a unit holds the body of a function its generic's instance calls, so the instance takes the function's twin (`__wr`) again: a unit built apart sees no other file's body (`Cx::body_seen`) and makes an ordinary call.  The design says which units an edit of that body then builds again.  What it wins, in instructions of a per-file `--native` build: 8.5% where the function also builds a list, 21.7% where the loop does little but the call; `--ship` builds one unit and has the twin | units built alone equal their cut, and both programs are back at the lower count | open | open: loft in loft makes no difference between files here |
 | 5o | a closure that captures, written into a record another file declares, is ordinary code, and the per-file build carries it: the header names the layout the closure gives the record. Until then the C backend refuses such a program (`layout_from_another_file`) and the whole build answers without a word. The front of loft in loft did so by one line, `lil_compat::Tools.read`: at the tier of a plain `--native` its one C unit passed 16 GB in the C compiler, killed at a cap of 18 GB after 96 minutes. A constructor beside the record (`tools_over`) keeps it out of that shape | a program of two files, the closure in the second and the record in the first, is built per file and answers as the whole build does, before and after an edit of the closure's captures; a build that does fall back says so | open | open |
 | 5p | the design [one row per function](function-rows.md): a header holds what a function's own body gives and a term over its callees, and the answers are solved from the headers; validated before 6a, since it would replace 6a and 6b, most of 7 and the audit of 8b | its § What would prove it wrong, claims 1, 2 and 9 first | open | open |
+| 5q | a file of a cycle built alone lacks the second form of a function for small numbers (`mk…__rg`, `@FR-R-Range`) that its cut has, where that function calls back into the cycle; the answer is the same, the bytes are not | [the program](probes/range_twin/README.md): `q` alone equals its cut | open | open |
 | 6a | how many of the cycle's files have facts that hang on their call cycle, by the condition above | a count over the elaborator's files, with the facts that differ | open | n/a |
 | 6b | P4 for an edit of a body: a member whose facts do not hang on the cycle is built alone | a wrapper counts one front end, for a member of a call cycle too; an edit that takes away a fact's only support builds the group, and is red where the condition is not asked; the units equal a fresh whole build's | open | open |
 | 7 | P1, and P4 for an edit that moves a header; until then that edit builds its group whole: slower, and exact | the composition matrix, a fact added and a fact removed, from every member; the front ends counted | open | open |
@@ -191,13 +192,13 @@ sources.  Earlier rows above ran on `81d204feb3`'s copy of the elaborator.
 |---|---|---|
 | `el_types` | 10 s | identical |
 | `el_walk` | 9 s | identical (B5 cured by the join) |
-| `el_ex_call` | 11 s | same size; parameter counts equal; 25802 lines differ in variable names (B7); identical under `LOFT_RENUMBER_VARS` |
-| `el_ex_member` | 18 s | the `__wr` twin gone (B8); 6492 lines differ, names only (B7); identical under `LOFT_RENUMBER_VARS` |
-| `el_ex_place` | 52 s | 35087 lines differ (276005 built as a plain file alone), names (B7); identical under `LOFT_RENUMBER_VARS` |
+| `el_ex_call` | 11 s | same size; parameter counts equal; 25802 lines differ in variable names (B7); identical with the numbering by the code |
+| `el_ex_member` | 18 s | the `__wr` twin gone (B8); 6492 lines differ, names only (B7); identical with the numbering by the code |
+| `el_ex_place` | 52 s | 35087 lines differ (276005 built as a plain file alone), names (B7); identical with the numbering by the code |
 
 The whole build on the same tree took 466 s and 2.8 GB.
 
-With `LOFT_RENUMBER_VARS=1` in both builds, all 79 files of the cycle (the SCC of `use`
+With the numbering by the code in both builds, all 79 files of the cycle (the SCC of `use`
 lines in `selfhost/src` that holds `el_ex_place`) built as lone jobs: every job exits 0 with
 the whole build's diagnostics, 7 to 59 s each (`el_ex_assign` 59 s, `el_ex_place` 41 s).  The
 whole build took 456 s on the first census and 680 to 730 s on the last two; whether that is
@@ -205,7 +206,7 @@ the box's load or the deeper cut of B9 is not measured.
 
 | unit against its cut | files |
 |---|---|
-| byte-identical | 71, with `LOFT_PIN_RETURN_CLASS=1` in both builds (B12, B13); 66 without the pin before B13 |
+| byte-identical | 71, with the return class pinned in both builds (B12, B13); 66 without the pin before B13 |
 | a type's number in a `@type` comment only (B4) | 6: `el_buffers`, `el_ex_base`, `el_ex_instance`, `el_ex_match`, `el_headers`, `el_ex_proof` |
 | one function's body differs | 2: `el_ex_tuple`, `el_ex_deliver` |
 
@@ -256,7 +257,7 @@ What the 57 units and the 2 refusals hold, by blocker:
   site.  The cure is a numbering pass 1 does not decide: renumber a function's variables by
   their pass-2 claims once pass 2 ends, or keep pass 1 from minting a variable pass 2 numbers.
   The first goes for the whole build as well, so every program's C moves (census-diffed).
-  Built, off by default, as `LOFT_RENUMBER_VARS` (d45091b4b1).  The C writer ranks variables
+  Built, the default since step 4a (off: `LOFT_NO_RENUMBER_VARS`; d45091b4b1).  The C writer ranks variables
   by the code (`Cx::c_rank`), and the work refs' head inits and lazy mints stand in pass 2's
   claim order (`Function::work_claim`).  Ranking those by first use in the final body
   instead moved drop hooks in three suite cells that are no cycle members (`@FR-H-Drop`).  With
@@ -265,8 +266,8 @@ What the 57 units and the 2 refusals hold, by blocker:
   build learns a callee's work buffers in rounds (`patch_callers_in`); built alone, the placed
   partners bring their final signatures and the patch takes fewer rounds.  A pooled buffer an
   earlier round minted for a later site kept that round's claim, so the buffers the patches
-  add are claimed where the body first uses each, every round's alike (6b1ec73718).  No two-file toy cycle has reproduced B7 yet, so the switch has no guard of
-  its own.
+  add are claimed where the body first uses each, every round's alike (6b1ec73718).  No small cycle of two files shows B7; the guard is the buffer the number kept
+  from the caller (step 4a).
 - **B9 — texts and cuts that follow what a build parsed, fixed.**  Found by the 79-file census:
   a file mark whose function the writer dropped left a blank line in the unit
   (`units::by_file`, `el_ex_name`); `Cx::c_rank` ranked the variables a body never reads by
@@ -301,7 +302,7 @@ What the 57 units and the 2 refusals hold, by blocker:
   as parsed that is not the final one, and about 25 were answered two ways by two callers
   (`compound`: owned 4 times, a join of unknown base 9 times).  One value in a header
   cannot give a file built alone both answers.  `el_ex_into` is this.
-  The cure, behind `LOFT_PIN_RETURN_CLASS=1` (owner: build it and measure):
+  The cure, the default since step 4a (off: `LOFT_NO_PIN_RETURN_CLASS`):
   `use_analysis::pin_return_classes` takes every function's class off its body as the
   parser left it when the scope pass starts, and until the pass ends every ask answers that
   class; a header carries it as the fact `return_class`, which a placed callee answers.
@@ -312,7 +313,7 @@ What the 57 units and the 2 refusals hold, by blocker:
   `LOFT_TRACE_RETOWN`).  Not pinned: a moved variant the pass makes, and what the parser
   asks before the pass.
 - **B13 — four orders and tests that followed the variable numbers or a callee's body.**
-  Each under `LOFT_RENUMBER_VARS` unless it says otherwise.
+  Each part of the numbering by the code unless it says otherwise.
   - A work ref pass 2 never claimed stood among the head inits by its number:
     `order_head_work_inits` now places it where the body first names it.
   - Phase A wrote each promoted local's entry stash and witness in promotion order, which

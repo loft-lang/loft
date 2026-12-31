@@ -7045,7 +7045,7 @@ impl Function {
             && self.tp(v).without_deps() != tp.without_deps()
     }
 
-    /// Under `LOFT_RENUMBER_VARS`, the argument pass 1 promoted from the work ref THIS site
+    /// Unless `LOFT_NO_RENUMBER_VARS` is set, the argument pass 1 promoted from the work ref THIS site
     /// minted: the same source position, the same storage, not claimed yet on this pass.
     /// Pass 2 finds it by its name only where both passes minted as many refs before the
     /// site, and a callee declared below mints none on pass 1.  A build that knows the callee

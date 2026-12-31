@@ -185,7 +185,7 @@ fn c7() -> text {
 }
 
 // c8: a text read from an element is the function's answer, and outlives the next call.
-// (A function answering a text keeps its mint: its text buffer is numbered after the ref.)
+// The function takes the vector's buffer beside its text's.
 fn first_word(shift: integer, k: integer) -> text {
   rs = runs_of(shift, k);
   if len(rs) == 0 { return "-" }

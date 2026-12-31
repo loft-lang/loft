@@ -8095,7 +8095,7 @@ fn main() {
         .and_then(|b| b.split("\n}\n").next())
         .unwrap_or_else(|| panic!("sum_to with its loop in:\n{c}"));
     assert!(
-        body.contains("int32_t v1_t"),
+        body.contains("int32_t v4_t"),
         "a 32-bit accumulator:\n{body}"
     );
     assert!(
@@ -8103,7 +8103,7 @@ fn main() {
         "a 32-bit loop index:\n{body}"
     );
     assert!(
-        body.contains("loft_add32(cx, v1_t, "),
+        body.contains("loft_add32(cx, v4_t, "),
         "a 32-bit sum:\n{body}"
     );
 }
@@ -8609,7 +8609,7 @@ fn a_programs_c_is_the_same_on_every_emission() {
         let unit = fa::read_to_string(&c).expect("read the C");
         assert!(
             unit.contains("= n_mix(cx, t1, t2, t3, t4);")
-                && unit.find("t1 = v5___lift_1;") < unit.find("t4 = v8___lift_4;"),
+                && unit.find("t1 = v0___lift;") < unit.find("t4 = v6___lift;"),
             "the arguments in order"
         );
         match &first {
@@ -10700,11 +10700,11 @@ fn a_closure_built_outside_a_loop_takes_no_kept_record_handover() {
         fa::read_to_string(&c).expect("read the unit")
     };
     assert!(
-        !emit(false).contains("__kept_"),
+        !emit(false).contains("___kept"),
         "a closure built once per frame takes the kept-record hand-over"
     );
     assert!(
-        emit(true).contains("__kept_"),
+        emit(true).contains("___kept"),
         "the falsifier: with the hand-over at every site the frame names a kept view"
     );
 }
@@ -10754,12 +10754,12 @@ fn a_kept_record_handover_asks_only_the_names_that_can_hold_the_record() {
         );
         let text = fa::read_to_string(&c).expect("read the unit");
         let mut names: Vec<&str> = text
-            .match_indices("__kept_")
+            .match_indices("___kept")
             .map(|(at, _)| {
-                let end = text[at + 7..]
-                    .find(|ch: char| !ch.is_ascii_digit())
-                    .map_or(text.len(), |n| at + 7 + n);
-                &text[at..end]
+                let from = text[..at]
+                    .rfind(|ch: char| !ch.is_ascii_digit())
+                    .unwrap_or(0);
+                &text[from..at]
             })
             .collect();
         names.sort_unstable();

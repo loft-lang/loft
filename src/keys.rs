@@ -2296,26 +2296,29 @@ pub fn work_buffer_pool_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_WORK_BUFFER_POOL"))
 }
 
+/// `LOFT_NO_RENUMBER_VARS=1` — the C names and orders a function's variables by their numbers
+/// again, which follow what the first pass had declared, so a file built alone differs from its
+/// part of the whole build (`@FR-F-Order`, @PLN253 B7).  By default they go by the function's
+/// code (`Cx::c_rank`): the arguments, then each local where the body first names it.
+pub fn renumber_vars_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_RENUMBER_VARS"))
+}
+
+/// `LOFT_NO_PIN_RETURN_CLASS=1` — while the scope pass runs, a function's return class is read
+/// off its body as it stands again, so it follows which functions the pass has reached
+/// (`@FR-O-Oracle`, @PLN253 B12).  By default it is the one the body had as parsed
+/// (`use_analysis::pin_return_classes`), and after the pass the one the pass left
+/// (`unpin_return_classes`).
+pub fn pin_return_class_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_PIN_RETURN_CLASS"))
+}
+
 /// `LOFT_NO_WORK_BUFFER_POOL_CYCLE=1` — a callee on its caller's cycle of calls takes its work
 /// buffers from the caller's one pool again, instead of a pool of its own
 /// (`Parser::pooled_work_buffer`, `@FR-R-WorkBuffer`).  The bisect step for a frame whose
 /// buffers moved with the split.
-/// `LOFT_RENUMBER_VARS=1` — the C names and orders a function's variables by its code
-/// (`Cx::c_rank`): the arguments, then each local where the body first names it.  Off, they go
-/// by variable number, which pass 1 decides (@PLN253 B7).
-pub fn renumber_vars_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| env_set("LOFT_RENUMBER_VARS"))
-}
-
-/// `LOFT_PIN_RETURN_CLASS=1` — while the scope pass runs, a function's return class is the
-/// one its body had as parsed (`use_analysis::pin_return_classes`), whichever function the
-/// pass has reached; after it, the one the pass left (`unpin_return_classes`) (@PLN253 B12).
-pub fn pin_return_class_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| env_set("LOFT_PIN_RETURN_CLASS"))
-}
-
 pub fn work_buffer_pool_by_cycle_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_WORK_BUFFER_POOL_CYCLE"))

@@ -1877,9 +1877,9 @@ fn unpack_class(packed: integer) -> Own {
   }
 }
 
-// `LOFT_PIN_RETURN_CLASS` (`keys::pin_return_class_enabled`).
+// `LOFT_NO_PIN_RETURN_CLASS` turns it off (`keys::pin_return_class_enabled`).
 fn pins_classes() -> boolean {
-  env_variable("LOFT_PIN_RETURN_CLASS") != null
+  env_variable("LOFT_NO_PIN_RETURN_CLASS") == null
 }
 
 // `use_analysis::pin_return_classes` (`@FR-O-Oracle`): from here to `unpin_return_classes` every ask
