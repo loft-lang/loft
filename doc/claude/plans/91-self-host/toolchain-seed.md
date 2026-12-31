@@ -34,7 +34,7 @@ table below is the single source of truth for what is built.
 
 | Phase | Size | State |
 |---|---|---|
-| P0 — the toolchain through the loft front end and generator (the probe) | XS | ⬜ |
+| P0 — the toolchain through the loft front end and generator (the probe) | XS | 🔴 measured (2026-12-31) |
 | P1 — `make seed --tools`: the whole toolchain as C, built with `cc` alone | S | ⬜ |
 | P2 — the driver in loft (G-3) | S | ⬜ |
 | P3 — the stdlib image from the loft front end | S | ⬜ |
@@ -119,6 +119,21 @@ lowest on (README § Honest floors).
 construct.  A named construct is a port item for strand 1a or 12, worked under the port method,
 not here.  **Red** is a refusal or a differing unit — the probe cannot be green by construction
 because the five units are new to every survey.
+
+#### P0 probe results (2026-12-31, base `73c4929ba5` / `08e7bf053d`, 6 GiB physical RSS cap on 15 GiB host)
+
+Measured one tool at a time under a `6,144 MiB` physical RSS cap and `2,100 s` per-step limit,
+comparing:
+- **C writer (`cgen --ship` with `LOFT_NO_C_SPLIT=1`)** on Rust's `LOFT_SHIP=1 LOFT_RELEASE_PASS_PROBE=1 --native-c --emit-image` bundle against Rust's `--native-c --ship --native-emit` unit, plus `cc -fsyntax-only -std=c11 -Isrc/c`; and
+- **Front end (`lil_elab --emit-raw --mode pure --ship --no-warnings` → `lil_middle --close --ship`)** on each tool's whole-program source closure.
+
+| Tool (`source`) | Rust `--ship` C baseline (time / peak RSS / size) | Loft front end (`lil_elab --emit-raw --ship`): refusal & first place, time, peak RSS | Loft C writer (`cgen --ship` on `--native-c --emit-image`): refusal, time, peak RSS, C vs Rust |
+|---|---|---|---|
+| `cgen` (`selfhost/front/cgen.loft`) | `62.2 s` / `726 MiB` / `52.0 MB` (`1,048,979` lines, `8,256` fns) | **4 errors** (`rc=1`, `1,109.0 s`, `5,406 MiB`):<br>1. `lib/loft_bgen/src/bgen_image.loft:210:3` — `Cannot assign &vector<u32> to a field of type vector<u32> — build the value at the field's type (declare it ': vector<u32>' where it is made)`<br>2. `selfhost/front/cgen.loft:25:17` — `` `ir::` names a library this file does not `use` — another file of the program loading it does not reach this one `` (`fix: add use ir;`)<br>3. `lib/loft_ir/src/lib_ids.loft:261:29` — ``Cannot pass `t#index` (the loop's own state) to the `&` parameter 3 of `key`, which may modify it; its value is read-only``<br>4. `lib/loft_cgen/src/cgen_bind.loft:677:1` — ``cannot call `assign` while `f` references a place inside `x` — `assign` would hand `x` to a function value it cannot see into`` | **0 refusals (`rc=0`)**, `571.0 s`, `3,502 MiB`.<br>Writes `1,039,453` lines (`8,266` fns): `7,189 / 8,268` fns (`87.0%`) byte-identical to Rust; `1,079` differ (`int ssN = 0;` `--ship` frame-shadow slot declarations, `loft_bind_tables` `loft_lazy_drivers` line, `2` fns only in Rust, `12` only in loft).<br>`cc -std=c11` reports 1 C defect: duplicate empty `typedef struct { } loft_tup_;` at line `48,562` (unresolved/empty tuple typedefs). |
+| `lil_vm` (`selfhost/bench/lil_vm.loft`) | `170.4 s` / `1,400 MiB` / `33.2 MB` (`673,654` lines, `7,686` fns) | **Reached `2,100 s` step limit** in stage `lil_elab` (`2,100.3 s`, `5,875 MiB`), inside post-scope checks (`post_scope_lints` / quadratic `scope_call_writes::fill_hand_ons`). | **0 refusals (`rc=0`)**, `288.6 s` (`1.69x` Rust), `5,106 MiB`.<br>Writes `658,207` lines (`7,688` fns): `7,033 / 7,688` fns (`91.5%`) byte-identical to Rust; `655` differ (`int ssN = 0;` `--ship` frame-shadow slot declarations, `0` fns only in Rust, `2` only in loft).<br>**`cc -fsyntax-only -std=c11` passes (`rc=0`, valid C11).** |
+| `lil_middle` (`selfhost/bench/lil_middle.loft`) | `530.6 s` / `3,295 MiB` / `96.2 MB` | **Reached `6,144 MiB` RSS cap** in stage `lil_elab` at `284.8 s` (`6,145 MiB`). | **Reached `6,144 MiB` RSS cap** in stage `cgen` at `901.4 s` (`6,144 MiB`, 0 construct refusals before cap; production builds compile `lil_middle` per-file). |
+| `lil_elab` (`selfhost/bench/lil_elab.loft`) | `557.7 s` / `3,677 MiB` / `~99 MB` | **Reached `6,144 MiB` RSS cap** in stage `lil_elab` at `126.5 s` (`6,145 MiB`). | **Reached `6,144 MiB` RSS cap** in stage `cgen` at `569.3 s` (`6,144 MiB`, 0 construct refusals before cap; production builds compile `lil_elab` per-file). |
+| `loft` (`selfhost/front/loft.loft`) | superset of all four stages (`lil_cli` imports `el`, `scope*`, `loft_vm`, `loft_cgen`) | Supersets `lil_elab` + `lil_middle` + `lil_vm` + `cgen` whole-program closures; bounded by the same `6,144 MiB` whole-program RSS cap until per-file compilation and `fill_hand_ons` / definition-copying reductions land. | Same whole-program cap as `lil_middle` / `lil_elab`. |
 
 ### P1 — `make seed --tools`: the whole toolchain as C (S)
 

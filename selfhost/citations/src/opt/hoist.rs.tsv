@@ -1,4 +1,5 @@
 uncarried	0
+port	lib/loft_ir/src/ir_free_order.loft
 port	lib/loft_opt/src/opt_hoist.loft
 port	lib/loft_opt/src/opt_inputs.loft
 port	lib/loft_opt/src/opt_push.loft

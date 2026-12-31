@@ -202,10 +202,18 @@ impl Value {
     }
 
     fn names_no_var(&self) -> bool {
-        let mut seen = Vec::new();
-        let mut out = Vec::new();
-        self.frame_vars_walk(&mut seen, &mut out, false, &[]);
-        out.is_empty()
+        !self.any_node(&mut |n| {
+            matches!(
+                n,
+                Value::Var(_)
+                    | Value::Set(..)
+                    | Value::CallRef(..)
+                    | Value::Iter(..)
+                    | Value::TupleGet(..)
+                    | Value::TuplePut(..)
+                    | Value::FnRef(..)
+            )
+        })
     }
 
     fn frame_vars_walk(
