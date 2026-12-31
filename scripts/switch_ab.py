@@ -6,7 +6,7 @@
     scripts/switch_ab.py LOFT_NO_LAZY_BUFFER                  # tests/scripts and the language suite
     scripts/switch_ab.py LOFT_NO_A LOFT_NO_B                  # two runs against one normal side
     scripts/switch_ab.py LOFT_NO_A+LOFT_NO_B                  # one run with both off
-    scripts/switch_ab.py $(scripts/switch_kinds.py changed)   # what the weekly job runs
+    scripts/switch_ab.py $(scripts/switch_kinds.py changed)   # what the gate's weekly run asks
     scripts/switch_ab.py LOFT_NO_X --consumer DIR             # and a consumer package's suite
     scripts/switch_ab.py LOFT_NO_X --only '1647-*' --loft BIN --loft-args '--path DIR/'
 
