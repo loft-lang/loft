@@ -3,7 +3,9 @@
 //
 // @I58 — the naming conventions LOFT.md calls enforced: a function and a parameter in lower case, a type
 // variable, an enum, an enum's value, an interface and a type's second name in camel case, a constant in
-// upper case.  Asked of each item of each file the program is made of, a library's too.
+// upper case.  Asked of each item of each file the program is made of, a library's too, on both
+// passes: a program refused on the first still hears how its names are written.  A type variable's
+// and an interface's name are asked about on the second alone.
 
 use el;
 use syntax;
@@ -42,7 +44,7 @@ pub fn check_params(e: el::El, params: const vector<integer>) {
 }
 
 pub fn check(e: el::El, item: integer) {
-  if e.default || e.first_pass { return; }
+  if e.default { return; }
   match e.p.nodes[item]! {
     SFn { at, is_op, name, tvars, params } => {
       // (A name written for an operator is told what to write: `el_op_def::refuse_op_named_function`.)
@@ -63,7 +65,7 @@ pub fn check(e: el::El, item: integer) {
       }
     },
     SInterface { at, name, members } => {
-      if !is_camel(name) { refuse(e, at, name, "Interface name '{name}' must be CamelCase"); }
+      if !e.first_pass && !is_camel(name) { refuse(e, at, name, "Interface name '{name}' must be CamelCase"); }
       for m in members {
         match e.p.nodes[m]! {
           SIFn { params: mps } => check_params(e, mps),
@@ -78,6 +80,7 @@ pub fn check(e: el::El, item: integer) {
 }
 
 fn check_type_vars(e: el::El, tvars: const vector<integer>) {
+  if e.first_pass { return; }
   for t in tvars {
     match e.p.nodes[t]! {
       STVar { at, name } => if !is_camel(name) { refuse(e, at, name, "Type variable '{name}' must be CamelCase"); },
