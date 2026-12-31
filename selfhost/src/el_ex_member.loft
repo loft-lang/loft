@@ -63,7 +63,6 @@ use el_auto_use;
 use el_ex_proof;
 use ir_pass_tree;
 use scope_displaced_closure;
-use scope_closure_copy;
 use scope_variants;
 use el_ex_substitute;
 use el_ex_slot;
@@ -610,7 +609,7 @@ pub fn enum_field(e: el::El, vars: el_vars::Vars, x: Ex, ed: integer, name: text
         return ex(field_get(e, found, fa, place) ?? ir::NdNull, t);
       }
       uniform = len(owning) == total && len([for ov in owning if field_position(e, ov, name) != field_position(e, found, name) { 1 }]) == 0;
-      slot_read = match place { NdCall { def_nr: spd } => el::def(e, spd).name == "OpGetField" || el::def(e, spd).name == "OpGetVector", _ => false };
+      slot_read = match place { NdCall { def_nr: spd } => own::is_projection_op(e.b, spd), _ => false };
       non_place_call = not_a_place(e, place);
       // (A tuple member is read twice without an effect, so its tag may be asked beside its field.)
       if !uniform && !non_place_call && !(slot_read && proot >= 0) && !el_place_node::is_tuple_member(place) {
@@ -3791,7 +3790,7 @@ pub fn foreign_member_cure(t: ir::TypeT, name: text) -> text {
 pub fn answers_own_closure(e: el::El, vars: el_vars::Vars, call: ir::Node) -> boolean {
   through = scope_fn::value_call(call);
   if through >= 0 {
-    return !scope_closure_copy::given_answer_refusal_off() && through < len(vars.vars) && scope_displaced_closure::answers_a_function(el_vars::tp(vars, through));
+    return !scope_fn::given_answer_refusal_off() && through < len(vars.vars) && scope_displaced_closure::answers_a_function(el_vars::tp(vars, through));
   }
   match el_ir::unspan(call) {
     NdCall { def_nr, args } => {

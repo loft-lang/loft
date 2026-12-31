@@ -593,6 +593,29 @@ impl Parser {
         true
     }
 
+    /// Is what stands behind the `:` a declared type with a value (`T =`), not a field's value?
+    /// Reads on over what a type is written with, up to the first other token; the caller puts
+    /// the lexer back.
+    fn declared_type_ahead(&mut self) -> bool {
+        let mut depth = 0;
+        loop {
+            match &self.lexer.peek().has {
+                LexItem::Token("=") => return depth == 0,
+                LexItem::Token("(" | "[") => depth += 1,
+                LexItem::Token(")" | "]") if depth > 0 => depth -= 1,
+                LexItem::Token(",") if depth > 0 => {}
+                LexItem::Identifier(_)
+                | LexItem::Integer(..)
+                | LexItem::Token(
+                    "<" | ">" | ">>" | "?" | "&" | "::" | "." | "-" | "->" | "fn" | "const" | "not"
+                    | "null" | "limit" | "size",
+                ) => {}
+                _ => return false,
+            }
+            self.lexer.cont();
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one loop over the statements, each check reading the flags the statement before it set"
@@ -608,7 +631,8 @@ impl Parser {
             // body.  Disambiguate between struct-body `{ field: val, ... }`
             // and block-expression `{ expr }` (e.g. `{ S { a: 3 } }`) by peeking
             // at the first two tokens after `{`:
-            //   - `ident :`  — struct body (canonical form).
+            //   - `ident :`  — struct body (canonical form), but `ident : Type =` declares a
+            //                  local, so that one opens a block (`@FR-E-Record`).
             //   - `ident ,`  — likely struct-body typo (missing colons); keep
             //                  the struct-body path so parse_object's failure
             //                  produces the historical "Expect token ;"
@@ -619,8 +643,8 @@ impl Parser {
             let link = self.lexer.link();
             self.lexer.token("{");
             let looks_like_struct_body = self.lexer.has_identifier().is_some()
-                && ((self.lexer.peek_token(":") && !self.lexer.peek_token(":="))
-                    || self.lexer.peek_token(","));
+                && (self.lexer.peek_token(",")
+                    || self.lexer.has_token(":") && !self.declared_type_ahead());
             self.lexer.revert(link);
             if looks_like_struct_body {
                 let prev_anon = std::mem::replace(&mut self.in_anonymous_object, true);

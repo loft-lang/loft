@@ -1246,6 +1246,26 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 an `operator drop` that calls a closure, at the end of a block or in a function that was handed `s` (loft#3627).  And
 such a value is copied less often: a call that only keeps a function value, or hands it on, costs no copy.
 
+**An assignment that is left writes nothing.**  `v += [x, if x == 3 { continue; } else { 9 }]` left a lone 3 in
+`v`, and `break`, `return` and `?? continue` did the same, in a text, a list, a record, a tuple and a keyed list, with
+`=` and with `+=`.  `t = "<{x}{y ?? continue}>"` left half a text, and `v = f(x) ?? continue` an empty list.  The
+place keeps what it held now (loft#3604).
+
+**A list or record that a local builds reaches its place only where the assignment runs.**  In
+`l = [1, 2]; if ready { s.v = l; }` the list could already be in `s.v` when `ready` was false (loft#3606), and a read
+of `s.v` between the two saw the new list instead of the old one (loft#3612).
+
+A call that answers a tuple, in a loop, with an argument that ends the round (`(a, l) = pair(x, if x == 3 { continue; }
+else { 9 })`), ended the interpreted program with "a store was freed twice". It runs now.
+
+**A `return` inside a value gives the caller a copy in a generic function too.**  In `fn pick<T>(…) -> T` the line
+`z = if done { return b; } else { a };` handed up `b` itself, and a program with a list or a record crashed or
+released it twice.  A name that a `match` or an `if` writes in a loop, with an arm that ends in `continue` or
+`break`, was released twice as well (`z = match x { 3 => { continue; }, _ => a };`).
+
+**A block may open with a declaration where a record is expected.**  `p: P = { t: P = make(); t }` was refused with
+"Unknown field P.t".
+
 **A loop over a key range reads its source once.**  `for p in made().a[1..9] { … }` called `made` again at
 every step, and `v[i]!.a[1..9]` went on in another collection when the loop's body changed `i`.  The same
 held for a partial key, `rev(…)`, a comprehension and a loop in a format string.  A closure in such a loop

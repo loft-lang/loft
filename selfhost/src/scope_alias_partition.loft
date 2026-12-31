@@ -159,7 +159,7 @@ fn value_names(e: ir::Node, f: ir::Function, b: ir::Bundle, out: vector<integer>
   }
 }
 
-fn walk_partition(n: ir::Node, p: Partition, f: ir::Function, b: ir::Bundle) {
+fn walk_partition(n: ir::Node, p: Partition, f: ir::Function, b: ir::Bundle, copies: integer) {
   n_vars = len(f.variables);
   match n {
     NdSet { var: x, inner: e } => if x >= 0 && x < n_vars {
@@ -176,7 +176,7 @@ fn walk_partition(n: ir::Node, p: Partition, f: ir::Function, b: ir::Bundle) {
         join_vars(p, tx, ty);
       }
     },
-    NdCall { def_nr: d, args } => if d >= 0 && d < len(b.data.definitions) && !moves_no_identity(b.data.definitions[d]!.name) {
+    NdCall { def_nr: d, args } => if d >= 0 && d < len(b.data.definitions) && d != copies && !moves_no_identity(b.data.definitions[d]!.name) {
       cnames: vector<integer> = [];
       for a in args {
         value_names(a, f, b, cnames);
@@ -209,21 +209,21 @@ fn walk_partition(n: ir::Node, p: Partition, f: ir::Function, b: ir::Bundle) {
     _ => {}
   }
   match n {
-    NdSpan { inner: sub } => { walk_partition(sub, p, f, b); },
-    NdCall { args: kids } => for kid in kids { walk_partition(kid, p, f, b); },
-    NdCallRef { args: kids } => for kid in kids { walk_partition(kid, p, f, b); },
-    NdBlock { block: blk } => for kid in blk[0]!.operators { walk_partition(kid, p, f, b); },
-    NdLoop { block: blk } => for kid in blk[0]!.operators { walk_partition(kid, p, f, b); },
-    NdInsert { items: kids } => for kid in kids { walk_partition(kid, p, f, b); },
-    NdTuple { items: kids } => for kid in kids { walk_partition(kid, p, f, b); },
-    NdParallel { arms: kids } => for kid in kids { walk_partition(kid, p, f, b); },
-    NdSet { inner: sub } => { walk_partition(sub, p, f, b); },
-    NdReturn { inner: sub } => { walk_partition(sub, p, f, b); },
-    NdDrop { inner: sub } => { walk_partition(sub, p, f, b); },
-    NdYield { inner: sub } => { walk_partition(sub, p, f, b); },
-    NdTuplePut { inner: sub } => { walk_partition(sub, p, f, b); },
-    NdIf { cond: when, t: yes, f: no } => { walk_partition(when, p, f, b); walk_partition(yes, p, f, b); walk_partition(no, p, f, b); },
-    NdIter { create: made, next: walked, init: start } => { walk_partition(made, p, f, b); walk_partition(walked, p, f, b); walk_partition(start, p, f, b); },
+    NdSpan { inner: sub } => { walk_partition(sub, p, f, b, copies); },
+    NdCall { args: kids } => for kid in kids { walk_partition(kid, p, f, b, copies); },
+    NdCallRef { args: kids } => for kid in kids { walk_partition(kid, p, f, b, copies); },
+    NdBlock { block: blk } => for kid in blk[0]!.operators { walk_partition(kid, p, f, b, copies); },
+    NdLoop { block: blk } => for kid in blk[0]!.operators { walk_partition(kid, p, f, b, copies); },
+    NdInsert { items: kids } => for kid in kids { walk_partition(kid, p, f, b, copies); },
+    NdTuple { items: kids } => for kid in kids { walk_partition(kid, p, f, b, copies); },
+    NdParallel { arms: kids } => for kid in kids { walk_partition(kid, p, f, b, copies); },
+    NdSet { inner: sub } => { walk_partition(sub, p, f, b, copies); },
+    NdReturn { inner: sub } => { walk_partition(sub, p, f, b, copies); },
+    NdDrop { inner: sub } => { walk_partition(sub, p, f, b, copies); },
+    NdYield { inner: sub } => { walk_partition(sub, p, f, b, copies); },
+    NdTuplePut { inner: sub } => { walk_partition(sub, p, f, b, copies); },
+    NdIf { cond: when, t: yes, f: no } => { walk_partition(when, p, f, b, copies); walk_partition(yes, p, f, b, copies); walk_partition(no, p, f, b, copies); },
+    NdIter { create: made, next: walked, init: start } => { walk_partition(made, p, f, b, copies); walk_partition(walked, p, f, b, copies); walk_partition(start, p, f, b, copies); },
     _ => {}
   }
 }
@@ -232,6 +232,11 @@ fn walk_partition(n: ir::Node, p: Partition, f: ir::Function, b: ir::Bundle) {
 // is one class: a caller can hand one store twice, or a buffer placed in another argument's store
 // (`@FR-R-HostStore`).
 pub fn partition(codes: vector<ir::Node>, f: ir::Function, b: ir::Bundle) -> Partition {
+  partition_but(codes, f, b, -1)
+}
+
+// `partition`, where a call of `copies` hands no name on: it copies what it is given.
+pub fn partition_but(codes: vector<ir::Node>, f: ir::Function, b: ir::Bundle, copies: integer) -> Partition {
   n = len(f.variables);
   p = Partition { parent: [for i in 0..n { i }] };
   external = -1;
@@ -251,7 +256,7 @@ pub fn partition(codes: vector<ir::Node>, f: ir::Function, b: ir::Bundle) -> Par
     }
   }
   for code in codes {
-    walk_partition(code, p, f, b);
+    walk_partition(code, p, f, b, copies);
   }
   p
 }

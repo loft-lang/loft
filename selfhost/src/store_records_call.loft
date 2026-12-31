@@ -13,7 +13,6 @@ use own;
 use binds;
 use held;
 use scope_fn;
-use scope_closure_copy;
 use store_records_types::*;
 use store_records_state::*;
 use store_records_pairs;
@@ -2641,7 +2640,7 @@ fn fresh_value_call(r: Run, g: integer) -> boolean {
     return false;
   }
   match scope_fn::base(f.variables[g]!.type_def[0] ?? ir::TyVoid) {
-    TyFunction { result, consts } => (consts & (1 << 32)) == 0 && (scope_fn::base(result) is TyVector || own::answers_a_store(result) || scope_fn::base(result) is TyFunction && !scope_closure_copy::given_answer_refusal_off()),
+    TyFunction { result, consts } => (consts & (1 << 32)) == 0 && (scope_fn::base(result) is TyVector || own::answers_a_store(result) || scope_fn::base(result) is TyFunction && !scope_fn::given_answer_refusal_off()),
     _ => false
   }
 }
