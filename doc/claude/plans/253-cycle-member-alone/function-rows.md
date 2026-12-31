@@ -548,6 +548,12 @@ about 800 places that name `code` in 223 files and 760 that name `variables` in 
 are something else.  R7 needs the same change.  Whether the reader can learn its caller's place from `stack_trace()`, only for a read
 that is not the function's own, is not tried.
 
+**So the flag is built in Rust alone**, as a tool that goes again.  Every fact that moves to a row is still done in both halves:
+
+- the port has readers Rust does not have, so an empty list in Rust closes no fact for the port.  For each fact the port's own
+  places that name `code` for that question are looked up, and the step says which were found;
+- the port's reader calls come file by file, each with the fact at hand, never as one change over 223 files.
+
 ## The order of building, if it holds
 
 Each step runs the old and the new answer side by side and compares them exactly over the suite's
