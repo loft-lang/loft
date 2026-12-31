@@ -99,10 +99,30 @@ fn test_a_new_holder_each_round() {
   assert(n == 9, "3 rounds of 2 + 1: {n}");
 }
 
+// The answer of a call of the function itself, or of a second function: handed on, or bound first.
+fn handed_on(b: Bx, d: integer) -> vector<P> { if d > 0 { return handed_on(b, d - 1); } else { return b.ps; } }
+fn named(b: Bx, d: integer) -> vector<P> { if d > 0 { r = named(b, d - 1); return r; } b.ps }
+fn there(b: Bx, d: integer) -> vector<P> { if d > 0 { back(b, d - 1) } else { b.ps } }
+fn back(b: Bx, d: integer) -> vector<P> { if d > 0 { there(b, d - 1) } else { b.inn.ps } }
+
+fn read_calls(b: Bx, d: integer) -> text {
+  x = handed_on(b, d); y = named(b, d); z = there(b, d);
+  "{digits(x)} {digits(y)} {digits(z)} {len(handed_on(b, d))}"
+}
+
+fn test_a_call_of_itself() {
+  b = two()[0]!;
+  assert(read_calls(b, 0) == "41 41 41 1", "no call: {read_calls(b, 0)}");
+  assert(read_calls(b, 1) == "41 41 562 1", "one call: {read_calls(b, 1)}");
+  assert(read_calls(b, 2) == "41 41 41 1", "two calls: {read_calls(b, 2)}");
+  assert(digits(b.ps) == 41 && digits(b.inn.ps) == 562, "the argument keeps its lists");
+}
+
 fn main() {
   test_a_walk();
   test_a_choice();
   test_an_absent_holder();
   test_a_place_further_in();
   test_a_new_holder_each_round();
+  test_a_call_of_itself();
 }
