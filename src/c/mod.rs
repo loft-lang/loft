@@ -5809,7 +5809,12 @@ fn page_web_native(native: &str) -> Option<&'static str> {
 
 /// Where the runtime ends in a unit and the written code starts: the close of the pragma region
 /// that keeps the runtime's uncalled helpers quiet.
-const RUNTIME_END: &str = "\n#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic pop\n#endif\n";
+///
+/// Behind it, since a pragma ahead of it ends with the region: a `#c` binding states its
+/// function's prototype, as ISO C allows beside the system header's own.  The Windows headers mark
+/// theirs `dllimport`; GCC then warns that the second one is without the mark (`-Wattributes`),
+/// and calls the function through its import stub, which is right.
+const RUNTIME_END: &str = "\n#if defined(__GNUC__) && !defined(LOFT_LINT_RUNTIME_UNUSED)\n#pragma GCC diagnostic pop\n#endif\n#if defined(_WIN32) && defined(__GNUC__) && !defined(__clang__)\n#pragma GCC diagnostic ignored \"-Wattributes\"\n#endif\n";
 
 /// What a unit holds of the program itself: all of it behind the runtime's own text.
 #[must_use]
