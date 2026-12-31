@@ -26,12 +26,17 @@ fn told(script: text, words: vector<text>) -> vector<text> {
   [for l in "{r.stdout}{r.stderr}".split('\n') if l != "" { l }]
 }
 
+// The rights of owner, group and others are a POSIX matter: a user's own folders are closed to others on Windows, and
+// its shell shows and sets nothing of that.
+fn on_windows() -> boolean { (env_variable("OS") ?? "") == "Windows_NT" }
+
 fn has(lines: const vector<text>, part: text) -> boolean {
   for l in lines { if l.contains(part) { return true; } }
   false
 }
 
 fn test_a_kept_binary_is_closed_to_others_and_used_again() {
+  if on_windows() { return; }
   l = told(`"$loft" --native p.loft; b=$(ls .loft/cache/native-*); mode .loft/cache; for f in .loft/cache/*; do mode "$f"; done
 LOFT_TIMING=1 "$loft" --native p.loft 2>&1; [ "$b" = "$(ls .loft/cache/native-*)" ] && echo same
 LOFT_NATIVE_KEEP_SYMBOLS=1 "$loft" --native p.loft; [ "$b" = "$(ls .loft/cache/native-*)" ] && echo same
@@ -41,6 +46,7 @@ case "$(head -c 4 "$b" | tail -c 3)" in ELF) grep -q .symtab "$b" && echo named;
 }
 
 fn test_a_kept_binary_another_could_have_written_is_not_run() {
+  if on_windows() { return; }
   l = told(`"$loft" --native p.loft; b=$(ls .loft/cache/native-*)
 printf '#!/bin/sh\necho planted\n' > "$b"; chmod 777 "$b"; "$loft" --native p.loft 2>&1
 printf '#!/bin/sh\necho planted\n' > other; chmod 700 other; rm "$b"; ln -s ../../other "$b"; "$loft" --native p.loft 2>&1`, []);
@@ -100,6 +106,7 @@ for e in tmp/* tmp/.[!.]*; do [ -e "$e" ] || continue; [ "$e" = "$u" ] && [ "$3"
 echo looked`;
 
 fn test_a_build_works_in_a_folder_of_the_user_alone() {
+  if on_windows() { return; }
   for plant in ["none", "open", "link"] {
     l = told("{PLANT}\n" + `export HOME="$d/home" XDG_CACHE_HOME="$d/cache" LOFT_KEEP_NATIVE_C=1 LOFT_NATIVE_NO_CACHE=1
 said=$("$loft" "$2" p.loft 2>&1); printf '%s\n' "$said" | grep -x ran` + "\n{PLACED}", ["--native", plant]);
@@ -108,6 +115,7 @@ said=$("$loft" "$2" p.loft 2>&1); printf '%s\n' "$said" | grep -x ran` + "\n{PLA
 }
 
 fn test_a_cache_without_a_home_is_in_a_folder_of_the_user_alone() {
+  if on_windows() { return; }
   for way in ["--interpret", "--native"] {
     for plant in ["none", "open", "link"] {
       l = told("{PLANT}\n" + `unset HOME XDG_CACHE_HOME; export LOFT_HOME="$d/lh"

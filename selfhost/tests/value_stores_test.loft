@@ -4,7 +4,10 @@
 // @F95 — a `value struct` lies in the record or the list that holds it: a program that makes a
 // thousand of them makes no more stores than one that makes a hundred, and as many as with a plain `struct`.
 //
-// CHANNEL: the count of stores made in the run, `allocs=` in what `LOFT_ALLOC_REPORT` says.
+// A generator that is left halfway gives its frame back.
+//
+// CHANNEL: the count of stores made in the run, `allocs=` in what `LOFT_ALLOC_REPORT` says, and the most at one time,
+// `peak` in the last line of `LOFT_STORES=timeline`.
 // WITNESS: a store for each element makes the count of a thousand elements 900 higher.
 // HOLDS: a list of values, a value in a field of a list's elements, and the plain struct beside them, interpreted;
 //        that a store in each round is counted is held by its own test.
@@ -19,18 +22,24 @@ const FIELD = "value struct Pt {{ x: integer, y: integer }}\nstruct Row {{ p: Pt
 // (A record copied in each round: the copy is written to, so it is one.)
 const EACH = "struct P {{ x: integer }}\nfn main() {{ s = 0; for i in 0..COUNT {{ p = P {{ x: i }}; q = p; q.x += 1; s += p.x; }} println(\"{{s}}\"); }}\n";
 
+// (Three values of a thousand are taken, 4, 5 and 6.)
+const LEFT = "fn numbers(limit: integer) -> iterator<integer> {{\n  buf = [1, 2, 3];\n  for i in 1..=limit {{ yield i + len(buf); }}\n}}\nfn main() {{\n  total = 0;\n  for round in 0..COUNT {{\n    seen = 0;\n    for n in numbers(1000) {{ seen += 1; total += n; if seen >= 3 {{ break; }} }}\n  }}\n  println(\"{{total}}\");\n}}\n";
+
 // The stores that `program` makes with `count` for its COUNT; its answer is the sum of the numbers below that.
-fn stores(program: text, count: integer) -> integer {
+fn stores(program: text, count: integer) -> integer { reported(program, count, "allocs=", count * (count - 1) / 2) }
+
+// What the report says behind `what` for `program` with `count` for its COUNT, which answers `sum`.
+fn reported(program: text, count: integer, what: text, sum: integer) -> integer {
   d = "{temp_dir() ?? "."}/loft-value-stores-{now()}-{ticks()}";
   assert(mkdir_all(d).ok() && file("{d}/p.loft").write(program.replace("COUNT", "{count}")).ok(), d);
-  c: process::Command = "env LOFT_ALLOC_REPORT=1 LOFT_NO_CACHE=1 {process::path(said::beside())} --interpret --no-warnings {process::path("{d}/p.loft")}";
+  c: process::Command = "env LOFT_ALLOC_REPORT=1 LOFT_STORES=timeline LOFT_NO_CACHE=1 {process::path(said::beside())} --interpret --no-warnings {process::path("{d}/p.loft")}";
   r = c.run(timeout: 60000);
   away: process::Command = "rm -rf {process::path(d)}";
   _ = away.run();
-  assert(r.code == 0 && r.stdout.trim() == "{count * (count - 1) / 2}", "{r.code}: {r.stdout}{r.stderr}");
-  at = r.stderr.find("allocs=");
+  assert(r.code == 0 && r.stdout.trim() == "{sum}", "{r.code}: {r.stdout}{r.stderr}");
+  at = r.stderr.find(what);
   assert(at != null, "no report: {r.stderr}");
-  told = r.stderr[at! + 7..];
+  told = r.stderr[at! + what.size()..];
   end = 0;
   while end < size(told) && told[end] >= '0' && told[end] <= '9' { end += 1; }
   told[0..end] as integer? ?? -1
@@ -58,4 +67,12 @@ fn test_a_store_in_each_round_is_counted() {
   few = stores(EACH, 100);
   many = stores(EACH, 1000);
   assert(many >= few + 900, "100 rounds: {few}, 1000: {many}");
+}
+
+fn test_a_generator_left_halfway_gives_its_frame_back() {
+  few = reported(LEFT, 50, "peak ", 750);
+  many = reported(LEFT, 800, "peak ", 12000);
+  assert(few > 0 && many == few, "the most stores at one time with 50 of them: {few}, with 800: {many}");
+  made = reported(LEFT, 800, "SUMMARY: ", 12000) - reported(LEFT, 50, "SUMMARY: ", 750);
+  assert(made >= 700, "each round makes a frame: {made} more for 750 more rounds");
 }

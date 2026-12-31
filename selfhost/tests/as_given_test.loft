@@ -1,0 +1,122 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-Path-Utf8 — an argument, a variable, a folder and a file arrive as they were given: characters outside a
+// machine's code page, a quote, a backslash at the end, `*`, nothing at all.  Bytes that are no text are shown with
+// U+FFFD to a program, listed so, never reached by it, and refused by name where loft itself reads the argument.
+//
+// CHANNEL: what the program prints, interpreted and compiled, and the exit code of loft with why.
+// WITNESS: `?` for a character, a file of another name that is read or taken away, a stopped run.
+// HOLDS: a file system that takes no such name (that of a Mac): those tests end there.
+// @falsified-at: 1ee9846be3 — compiled, the sizes are 6 and the bytes raw (loft#3621).  The others by hand, by the Rust tests of the same rule (e7f78b3ecb on Windows, caea887418), which these repeat.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use lil_bash;
+use process;
+use said;
+
+const WAYS = ["--interpret", "--native"];
+const WIDE = "日本 é😀";
+
+fn room(name: text) -> text {
+  d = "{(temp_dir() ?? ".").replace("\\", "/")}/loft-given-{ticks()}-{name}";
+  assert(mkdir_all(d).ok(), d);
+  d
+}
+
+fn put(path: text, said: text) { assert(file(path).write(said).ok(), path); }
+
+fn gone(d: text) {
+  away: process::Command = "rm -rf {process::path(d)}";
+  _ = away.run();
+}
+
+// A script of the shell with the loft that is asked as `$loft` and the folder as `$d`.
+fn told(d: text, script: text) -> process::Run {
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["loft=$1; d=$2; {script}", "sh", said::beside(), d])}";
+  c.run(timeout: 280000)
+}
+
+const SHOWS = `fn main() {{
+  for a in arguments() {{ println("arg <{{a}}>"); }}
+  v = env_variable("LOFT_TEST_GIVEN"); println("var {{v}}");
+  for e in env_variables() {{ if e.name == "LOFT_TEST_GIVEN" {{ println("in the list {{e.value}}"); }} }}
+  println("beside {{file("beside.txt").content()}}");
+  d = directory().replace("\\\\", "/").split('/'); println("in {{d[len(d) - 1]}}");
+}}
+`;
+
+fn test_text_outside_the_code_page_reaches_a_program_whole() {
+  d = room(WIDE);
+  put("{d}/a.loft", SHOWS);
+  put("{d}/beside.txt", "found");
+  given = [WIDE, "a \"b\" c", "back\\", "in side\\", "*.loft", "", "x\ty"];
+  want = "{[for a in given { "arg <{a}>\n" }].join("")}var {WIDE}\nin the list {WIDE}\nbeside found\nin {d[(d.rfind("/") ?? 0) + 1..]}\n";
+  for way in WAYS {
+    c: process::Command = "env {process::args(["LOFT_TEST_GIVEN={WIDE}"])} {process::path(said::beside())} {process::flag(way)} {process::path("{d}/a.loft")} {process::args(given)}";
+    r = c.run(timeout: 280000);
+    assert(r.code == 0 && r.stdout == want, "{way}: {r.code}\n{r.stdout}{r.stderr}\nnot\n{want}");
+  }
+  gone(d);
+}
+
+const LISTS = `fn main() {{
+  d = env_variable("HELD")!;
+  names = list_dir(d) ?? [];
+  println("listed {{len(names)}}: {{names}}");
+  paths = 0;
+  for f in file(d).files() {{ paths += 1; }}
+  println("files {{paths}}");
+  println("sizes {{[for n in names {{ size(n) }}]}}");
+  bad = "{{d}}/a\\u{{FFFD}}.txt";
+  println("exists {{exists(bad)}}");
+  println("content {{file(bad).content() ?? "null"}}");
+  println("write {{file(bad).write("y").ok()}}");
+  println("delete {{delete(bad).ok()}}");
+  println("exact {{file("{{d}}/c\\u{{FFFD}}.txt").content() ?? "null"}}");
+  println("plain {{file("{{d}}/b.txt").content() ?? "null"}}");
+}}
+`;
+
+// Two names that show alike, a name that is spelled with U+FFFD itself, and a plain one.
+fn test_a_name_that_is_not_text_is_listed_and_never_reached() {
+  d = room("listed");
+  assert(mkdir_all("{d}/held").ok(), d);
+  if !told(d, "cd \"$d/held\"; printf one > \"$(printf 'a\\200.txt')\" && printf two > \"$(printf 'a\\201.txt')\" && [ $(ls | wc -l) = 2 ] && LC_ALL=C ls | LC_ALL=C grep -q \"$(printf '\\200')\"").ok { gone(d); return; }
+  put("{d}/held/c\u{FFFD}.txt", "exact");
+  put("{d}/held/b.txt", "plain");
+  put("{d}/l.loft", LISTS);
+  want = "listed 4: [\"a\u{FFFD}.txt\",\"a\u{FFFD}.txt\",\"b.txt\",\"c\u{FFFD}.txt\"]\nfiles 4\nsizes [8,8,5,8]\nexists false\ncontent null\nwrite false\ndelete false\nexact exact\nplain plain\n";
+  for way in WAYS {
+    r = told(d, "HELD=\"$d/held\" \"$loft\" {way} \"$d/l.loft\"");
+    assert(r.code == 0 && r.stdout == want, "{way}: {r.code}\n{r.stdout}{r.stderr}\nnot\n{want}");
+    assert(len(r.stderr.split_text("holds a name that is not valid text")) == 2, "one line names the folder ({way}): {r.stderr}");
+  }
+  left = told(d, "cd \"$d/held\"; cat \"$(printf 'a\\200.txt')\" \"$(printf 'a\\201.txt')\"; ls | wc -l");
+  assert(left.stdout.starts_with("onetwo") && left.stdout.trim().ends_with("4"), "a file it could not name was changed: {left.stdout}{left.stderr}");
+  gone(d);
+}
+
+fn test_an_argument_that_is_not_text_is_shown_or_refused() {
+  if (env_variable("OS") ?? "") == "Windows_NT" { return; }
+  d = room("argument");
+  put("{d}/a.loft", SHOWS);
+  put("{d}/beside.txt", "found");
+  shown = "n\u{FFFD}.loft";
+  want = "arg <{shown}>\narg <b>\nvar {shown}\nin the list {shown}\nbeside found\nin {d[(d.rfind("/") ?? 0) + 1..]}\n";
+  bad = "bad=$(printf 'n\\200.loft');";
+  for way in WAYS {
+    r = told(d, "{bad} LOFT_TEST_GIVEN=\"$bad\" \"$loft\" {way} \"$d/a.loft\" \"$bad\" b");
+    assert(r.code == 0 && r.stdout == want, "{way}: {r.code}\n{r.stdout}{r.stderr}\nnot\n{want}");
+  }
+  for words in ["\"$bad\"", "test \"$bad\"", "--lib \"$bad\" a.loft", "a.loft --lib \"$bad\""] {
+    r = told(d, "{bad} cd \"$d\" && \"$loft\" {words}");
+    assert(r.code == 2 && r.stdout == "" && r.stderr.contains("is not valid UTF-8, so loft cannot name it"), "loft {words}: {r.code}\n{r.stdout}{r.stderr}");
+  }
+  if told(d, "{bad} mkdir \"$d/$bad\" && cp \"$d/a.loft\" \"$d/$bad/\"").ok {
+    for words in ["--interpret a.loft", "test ."] {
+      r = told(d, "{bad} cd \"$d/$bad\" && \"$loft\" {words}");
+      assert(r.code == 2 && r.stdout == "" && r.stderr.contains("is not valid UTF-8, so loft cannot name it"), "standing in it, loft {words}: {r.code}\n{r.stdout}{r.stderr}");
+    }
+  }
+  gone(d);
+}

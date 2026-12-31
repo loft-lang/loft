@@ -41,7 +41,8 @@ fn away(dir: text) {
   assert(c.run().ok, dir);
 }
 
-fn has(whole: text, part: text) { assert(whole.contains(part), "`{part}` is not in: {whole}"); }
+// (A path is shown the way the host writes it.)
+fn has(whole: text, part: text) { assert(whole.contains(part) || whole.replace("\\", "/").contains(part), "`{part}` is not in: {whole}"); }
 
 const PROGRAM = "fn main() {{\n  println(file(\"level.txt\").content() ?? \"none\");\n}}\n";
 

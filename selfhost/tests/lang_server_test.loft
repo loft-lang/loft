@@ -16,7 +16,7 @@ use process;
 // The language server beside this program: `loft lsp`, or a `loft-lsp` of its own.
 fn server() -> text {
   for at in [program_directory(), "{program_directory()}/../../release"] {
-    if exists("{at}/loft-lsp") { return "\"{at}/loft-lsp\""; }
+    for lsp in ["{at}/loft-lsp", "{at}/loft-lsp.exe"] { if exists(lsp) { return "\"{lsp}\""; } }
     for own in ["{at}/loft", "{at}/loft.exe"] { if exists(own) { return "\"{own}\" lsp"; } }
   }
   "loft lsp"

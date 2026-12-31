@@ -223,4 +223,10 @@ fn test_what_a_release_promises_the_ones_after_it() { called::holds("calls_compa
 // Images that are cut short, damaged or from another program, a library edited between two builds, and a standard
 // library that does not fit the loft that reads it.
 fn test_what_does_not_fit_is_said() { called::holds("calls_later", 12); }
+
+// Images whose numbers point where they should not: every loader stays inside its file.
+fn test_what_a_damaged_image_answers() { called::part_holds("calls_damaged_images", 6, 0, 2); }
+fn test_what_a_guarded_image_answers() { called::part_holds("calls_damaged_images", 6, 1, 2); }
 fn test_a_warning_that_is_switched_off() { called::holds("calls_opt_outs", 3); }
+fn test_values_that_wait_in_nested_calls() { called::holds("calls_pending", 2); }
+fn test_a_buffer_that_is_filled_again_stays_small() { called::holds("calls_bounded", 1); }

@@ -1801,7 +1801,7 @@ pub fn nothing_to_test(inputs: vector<text>, specs: vector<text>) -> integer {
   for inp in inputs {
     p = lil_test_ann::parse_selector(inp).path;
     if !exists(p) {
-      eprintln("loft: --tests path '{p}' does not exist");
+      eprintln(if p.contains("\u{FFFD}") { "loft: {file_name::absent(p)}" } else { "loft: --tests path '{p}' does not exist" });
       return 2;
     }
   }

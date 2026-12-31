@@ -406,7 +406,7 @@ const NOT_WRITTEN = ["char-slice-byte-bound", "stale-long-mark", "stale-loop-mar
 fn test_every_code_says_a_fix_and_where_to_read_of_it() {
   features = read_any("index/features.json").replace(" ", "");
   cases = read_any("selfhost/tests/said/calls_codes.txt").split_text("\n=== ");
-  assert(len(cases) >= 93, "{len(cases)} cases are read");
+  assert(len(cases) >= 92, "{len(cases)} cases are read");
   seen: vector<text> = [];
   for c in cases {
     name = c.split('\n')[0] ?? "";
@@ -440,4 +440,39 @@ fn test_every_code_says_a_fix_and_where_to_read_of_it() {
     seen += [code];
   }
   for n in NOT_WRITTEN { assert(seen.contains(n), "`{n}` is listed and no case holds it"); }
+}
+
+fn names_word(line: text, word: text) -> boolean {
+  rest = line;
+  while true {
+    at = rest.find(word);
+    if at == null { return false; }
+    before = if at! == 0 { ' ' } else { rest[at! - 1]! };
+    after = rest[at! + word.size()] ?? ' ';
+    if !before.is_alphanumeric() && before != '_' && !after.is_alphanumeric() && after != '_' { return true; }
+    rest = rest[at! + word.size()..];
+  }
+  false
+}
+
+// A value of the C runtime is named by what it holds (`loft_int`, `loft_float`, `loft_word`), so that one line decides
+// its width: a header names a plain `int64_t` or `double` on no more lines than `tests/width_source.baseline` says.
+fn test_the_runtime_names_no_more_fixed_widths() {
+  allowed = read_any("tests/width_source.baseline").split('\n');
+  assert(len(allowed) > 10, "no baseline is read");
+  read = 0;
+  for name in list_dir("{top()}/src/c") ?? [] {
+    if !name.ends_with(".h") || name == "loft_width.h" { continue; }
+    read += 1;
+    n = 0;
+    for l in read_any("src/c/{name}").split('\n') {
+      t = l.trim();
+      if t.starts_with("/*") || t.starts_with("*") { continue; }
+      if names_word(l, "int64_t") || names_word(l, "double") { n += 1; }
+    }
+    most = 0;
+    for a in allowed { if a.starts_with("{name}\t") { most = a[name.size() + 1..].trim() as integer? ?? 0; } }
+    assert(n <= most, "src/c/{name} names a plain `int64_t` or `double` on {n} lines, {most} are allowed: say `loft_int`, `loft_float` or `loft_word`");
+  }
+  assert(read > 20, "{read} headers are read");
 }

@@ -306,6 +306,7 @@ pub fn holds(name: text, least: integer) { part_holds(name, least, 0, 1); }
 
 // One of `parts` parts of the cases of `said/<name>.txt`, counted from 0.
 pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
+  assert(part >= 0 && part < parts, "{name}: part {part} of {parts} holds nothing; the first is 0");
   cases = cases_of(name);
   assert(len(cases) >= least, "{name} has {len(cases)} cases, not {least}");
   top = "{temp_dir() ?? "."}/loft-called-{now()}-{ticks()}";
