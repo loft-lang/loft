@@ -1,0 +1,110 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3679, `@FR-O-Detach` / `@FR-Col-Concat` — `g = if c { a } else { g + [i] }` joins what `g`
+// held before the assignment, in every round of a loop around it.  The joined value is built in one
+// store per site, so from the second round on that store is the one `g` names, and it was emptied
+// ahead of the operands.
+//
+// The places the join stands in: an arm of an `if`, of a `match`, a block, both arms.  The
+// operands: the list first, last, twice, a slice of it, an item of it, what a call makes of it,
+// read through a link.  The items: numbers, texts, records, lists.  The places written: a local, a
+// field, an element, a parameter, a returned list.  Beside them the plain `k = k + [i]`.
+//
+// HOLDS: each list has all its items, on both backends, with nothing leaked.
+// CHANNEL: the asserts, and the leak check of the run.
+// @falsified-at: PENDING
+
+struct P { a: integer, n: text }
+struct H { v: vector<integer>, w: vector<integer> }
+
+fn twice(v: vector<integer>) -> vector<integer> {
+  [for t in v { t * 2 }]
+}
+
+fn returned() -> vector<integer> {
+  r = [1];
+  for i in 0..3 {
+    r = if i > 5 { [8] } else { r + [i] };
+  }
+  r
+}
+
+fn grow(v: &vector<integer>) {
+  for i in 0..3 {
+    v = if i > 5 { [8] } else { v + [i] };
+  }
+}
+
+fn test_the_places_a_join_stands_in() {
+  a = [1, 2];
+  m = [1, 2];
+  b = [1, 2];
+  w = [1, 2];
+  k = [1, 2];
+  for i in 0..3 {
+    a = if i > 5 { [8] } else { a + [i] };
+    m = match i { 5 => [8], _ => m + [i] };
+    b = { b + [i] };
+    w = if i % 2 == 0 { w + [i] } else { [i] + w };
+    k = k + [i];
+  }
+  assert(a == [1, 2, 0, 1, 2], "an if: {a}");
+  assert(m == [1, 2, 0, 1, 2], "a match: {m}");
+  assert(b == [1, 2, 0, 1, 2], "a block: {b}");
+  assert(w == [1, 1, 2, 0, 2], "both arms: {w}");
+  assert(k == [1, 2, 0, 1, 2], "no arm: {k}");
+}
+
+fn test_every_operand() {
+  last = [1, 2];
+  two = [1, 2];
+  part = [1, 2, 3];
+  item = [1, 2];
+  made = [1, 2];
+  far = [1, 2];
+  link = &far;
+  for i in 0..3 {
+    last = if i > 5 { [8] } else { [i] + last };
+    two = if i > 5 { [8] } else { two + two };
+    part = if i > 5 { [8] } else { part[0..2] + [i] };
+    item = if i > 5 { [8] } else { item + [item[0]! + 5] };
+    made = if i > 5 { [8] } else { twice(made) + made };
+    far = if i > 5 { [8] } else { link + [i] };
+  }
+  assert(last == [2, 1, 0, 1, 2], "last: {last}");
+  assert(len(two) == 16 and two[15] == 2, "twice: {two}");
+  assert(part == [1, 2, 2], "a slice: {part}");
+  assert(item == [1, 2, 6, 6, 6], "an item: {item}");
+  assert(len(made) == 16 and made[0] == 8 and made[15] == 2, "a call: {made}");
+  assert(far == [1, 2, 0, 1, 2] and link == far, "through a link: {far}");
+}
+
+fn test_every_kind_of_item() {
+  x = ["a"];
+  r = [P { a: 1, n: "a" }];
+  g = [[1], [2]];
+  for i in 0..2 {
+    x = if i > 5 { ["z"] } else { x + ["{i}"] };
+    r = if i > 5 { [P { a: 9, n: "z" }] } else { r + [P { a: i, n: "{i}" }] };
+    g = if i > 5 { [[9]] } else { g + [[i, i]] };
+  }
+  assert(x == ["a", "0", "1"], "texts: {x}");
+  assert(len(r) == 3 and r[0] == P { a: 1, n: "a" } and r[2] == P { a: 1, n: "1" }, "records: {r}");
+  assert(g == [[1], [2], [0, 0], [1, 1]], "lists: {g}");
+}
+
+fn test_the_places_that_can_be_written() {
+  h = H { v: [1], w: [7] };
+  e = [[1], [7]];
+  p = [1];
+  for i in 0..3 {
+    h.v = if i > 5 { [8] } else { h.v + [i] };
+    e[0] = if i > 5 { [8] } else { e[0]! + [i] };
+  }
+  grow(p);
+  assert(h.v == [1, 0, 1, 2] and h.w == [7], "a field: {h}");
+  assert(e == [[1, 0, 1, 2], [7]], "an element: {e}");
+  assert(p == [1, 0, 1, 2], "a parameter: {p}");
+  assert(returned() == [1, 0, 1, 2], "a returned list: {returned()}");
+}

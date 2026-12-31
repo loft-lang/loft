@@ -465,8 +465,8 @@ impl Parser {
         if let Some(tp) = self.append_after_tuple_literal(code, tp, parts, rec_tp) {
             return tp;
         }
-        let parts_own = self.copy_out_compound_reads(code, tp, parts, orig_var, rec_tp, &mut ls);
-        let parts: &[(Value, Type)] = &parts_own;
+        let mut parts_own =
+            self.copy_out_compound_reads(code, tp, parts, orig_var, rec_tp, &mut ls);
         // Cluster I-d (@PLN85 cluster V) — the store `orig_var` ends up
         // OWNING after this concat.  For `a = <call> + …` the first-operand adopt
         // (branch below) makes `a` hold the call's `["??"]` store, but `a`'s
@@ -494,7 +494,7 @@ impl Parser {
             && let Some(dest) = dest
             && let Value::Insert(elms) = code
         {
-            *code = Value::Insert(self.append_into_field(tp, parts, dest, elms, rec_tp));
+            *code = Value::Insert(self.append_into_field(tp, &parts_own, dest, elms, rec_tp));
             return tp.clone();
         }
         let var_nr = if orig_var == u16::MAX {
@@ -506,6 +506,11 @@ impl Parser {
             // (`@FR-Col-Concat`).
             let vec = self.create_unique("vec", &tp.without_deps());
             let elm_tp = tp.content();
+            // `@FR-O-Detach` — an operand that reads the local this value replaces reads a copy
+            // taken ahead of the mint (`g = if c { [8] } else { g + [i] }` in a loop, loft#3679).
+            let mut reads: Vec<&mut Value> = vec![&mut *code];
+            reads.extend(parts_own.iter_mut().map(|(part, _)| part));
+            ls.extend(self.snapshot_replaced_local(&elm_tp, &mut reads, false));
             let db_ops = self.vector_db(&elm_tp, vec);
             // @FR-Col-Concat — a concat in an expression is a value of its own: a fresh
             // vector the parts are appended to, read like any other block value.
@@ -595,7 +600,7 @@ impl Parser {
             ls.push(v_set(orig_var, code.clone()));
             orig_var
         };
-        for (val, part_tp) in parts {
+        for (val, part_tp) in &parts_own {
             self.refuse_mixed_elements(tp, part_tp);
             ls.push(self.cl(
                 "OpAppendVector",
