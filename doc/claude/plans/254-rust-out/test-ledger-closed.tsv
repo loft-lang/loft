@@ -2373,10 +2373,10 @@ expectation_credit.rs	pass_1_refusal_peels_to_unmask_pass_2_and_runs_survivor	cl
 expectation_credit.rs	two_cells_sharing_a_message_each_need_their_own_report	closed: selfhost/tests/called_test.loft::test_what_a_test_file_expects (the case of that name)
 expectation_credit.rs	two_cells_sharing_a_message_pass_when_both_report	closed: selfhost/tests/called_test.loft::test_what_a_test_file_expects (the case of that name)
 expectation_credit.rs	two_cells_sharing_a_warning_each_need_their_own_report	closed: selfhost/tests/called_test.loft::test_what_a_test_file_expects (the case of that name)
-hosted_unit.rs	a_call_back_into_the_interpreter_keeps_its_callers_frames	closed: selfhost/tests/called_compiled_test.loft::test_a_compiled_library_on_the_interpreters_stores (the case of that name)
-hosted_unit.rs	a_hosted_unit_shares_its_shim_with_the_interpreter	closed: selfhost/tests/called_compiled_test.loft::test_a_compiled_library_on_the_interpreters_stores (the case of that name)
-hosted_unit.rs	a_json_lookup_that_misses_in_a_hosted_unit_leaves_no_store_at_exit	closed: selfhost/tests/called_compiled_test.loft::test_a_compiled_library_on_the_interpreters_stores (the case of that name)
-hosted_unit.rs	a_library_function_named_like_a_stdlib_native_builds_as_a_hosted_unit	closed: selfhost/tests/called_compiled_test.loft::test_a_compiled_library_on_the_interpreters_stores (the case of that name)
+hosted_unit.rs	a_call_back_into_the_interpreter_keeps_its_callers_frames	closed: selfhost/tests/called_placed_test.loft::test_a_compiled_library_on_the_interpreters_stores (the case of that name)
+hosted_unit.rs	a_hosted_unit_shares_its_shim_with_the_interpreter	closed: selfhost/tests/called_placed_test.loft::test_a_compiled_library_on_the_interpreters_stores (the case of that name)
+hosted_unit.rs	a_json_lookup_that_misses_in_a_hosted_unit_leaves_no_store_at_exit	closed: selfhost/tests/called_placed_test.loft::test_a_compiled_library_on_the_interpreters_stores (the case of that name)
+hosted_unit.rs	a_library_function_named_like_a_stdlib_native_builds_as_a_hosted_unit	closed: selfhost/tests/called_placed_test.loft::test_a_compiled_library_on_the_interpreters_stores (the case of that name)
 post_scope_lints_under_tests.rs	a_claimed_warning_alone_still_passes_under_deny	closed: selfhost/tests/called_test.loft::test_a_test_run_warns_as_a_plain_one (the case of that name)
 post_scope_lints_under_tests.rs	a_dangling_superseded_steer_fails_a_test_run	closed: selfhost/tests/called_test.loft::test_a_test_run_warns_as_a_plain_one (the case of that name)
 post_scope_lints_under_tests.rs	a_lost_write_is_reported_under_tests	closed: selfhost/tests/called_test.loft::test_a_test_run_warns_as_a_plain_one (the case of that name)
@@ -2447,37 +2447,37 @@ manifest_less_resolution.rs	arc_e_a_pin_behind_the_registry_says_so_once	closed:
 manifest_less_resolution.rs	arc_e_a_pinned_script_is_told_to_re_pin	closed: selfhost/tests/called_libraries_test.loft::test_a_library_without_a_manifest (the case of that name)
 manifest_less_resolution.rs	arc_e_the_off_switch_silences_it	closed: selfhost/tests/called_libraries_test.loft::test_a_library_without_a_manifest (the case of that name)
 manifest_less_resolution.rs	offline_a_cached_librarys_dependency_resolves_under_its_declared_range	closed: selfhost/tests/called_libraries_test.loft::test_a_library_without_a_manifest (the case of that name)
-placement_parity.rs	a_call_in_a_loop_keeps_its_answer	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-placement_parity.rs	a_callee_writing_to_a_compound_parameter_is_seen_by_the_caller	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-placement_parity.rs	a_compound_the_arena_does_not_carry_still_behaves_identically	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-placement_parity.rs	a_const_parameter_crosses_without_a_copy_back	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-placement_parity.rs	a_fault_deep_in_a_placed_library_names_every_frame	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-placement_parity.rs	a_fault_inside_the_library_reads_the_same_way	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-placement_parity.rs	a_placed_call_from_a_par_arm_is_the_same_call	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-placement_parity.rs	a_placed_library_sees_the_same_working_directory	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-placement_parity.rs	a_return_that_borrows_its_argument_is_not_placed	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-placement_parity.rs	a_text_answer_larger_than_the_frame_crosses_intact	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-placement_parity.rs	a_text_return_with_no_work_buffer_still_behaves_identically	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-placement_parity.rs	a_value_that_outgrows_the_arena_still_crosses	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-placement_parity.rs	a_warning_in_the_library_does_not_decide_whether_it_can_be_placed	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-placement_parity.rs	compound_values_cross_in_both_directions	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-placement_parity.rs	every_integer_width_crosses_with_its_sign	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-placement_parity.rs	placed_and_unplaceable_calls_interleave	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-placement_parity.rs	placement_changes_nothing_observable	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-placement_parity.rs	single_and_text_returns_cross	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-placement_parity.rs	the_gate_can_fail	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
-arc_e_program_cache.rs	a_development_build_caches_unless_told_not_to	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (the case of that name)
-arc_e_program_cache.rs	a_linked_narrow_local_reads_the_same_warm	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (the case of that name)
-arc_e_program_cache.rs	a_store_text_instance_reads_the_same_warm	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (the case of that name)
-arc_e_program_cache.rs	a_warm_load_emits_the_code_of_the_cold_run	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (the case of that name)
-arc_e_program_cache.rs	a_warm_run_keeps_the_owner_witness	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (the case of that name)
-arc_e_program_cache.rs	a_warm_run_places_a_displaced_closure_records_cascade_once	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (the case of that name)
-arc_e_program_cache.rs	a_warm_run_renders_the_same_diagnostics_including_their_fixes	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (the case of that name)
-arc_e_program_cache.rs	a_warm_run_says_which_views_were_copied_out	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (the case of that name)
-arc_e_program_cache.rs	lib_dependency_edit_invalidates_program_cache	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (the case of that name)
-arc_e_program_cache.rs	manifest_build_signature_invalidates_stale_bundle	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (the case of that name)
-arc_e_program_cache.rs	no_main_script_executes_on_warm_load	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (the case of that name)
-arc_e_program_cache.rs	program_cache_cold_warm_then_drift	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (the case of that name)
+placement_parity.rs	a_call_in_a_loop_keeps_its_answer	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+placement_parity.rs	a_callee_writing_to_a_compound_parameter_is_seen_by_the_caller	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+placement_parity.rs	a_compound_the_arena_does_not_carry_still_behaves_identically	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+placement_parity.rs	a_const_parameter_crosses_without_a_copy_back	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+placement_parity.rs	a_fault_deep_in_a_placed_library_names_every_frame	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+placement_parity.rs	a_fault_inside_the_library_reads_the_same_way	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+placement_parity.rs	a_placed_call_from_a_par_arm_is_the_same_call	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+placement_parity.rs	a_placed_library_sees_the_same_working_directory	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+placement_parity.rs	a_return_that_borrows_its_argument_is_not_placed	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+placement_parity.rs	a_text_answer_larger_than_the_frame_crosses_intact	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+placement_parity.rs	a_text_return_with_no_work_buffer_still_behaves_identically	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+placement_parity.rs	a_value_that_outgrows_the_arena_still_crosses	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+placement_parity.rs	a_warning_in_the_library_does_not_decide_whether_it_can_be_placed	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+placement_parity.rs	compound_values_cross_in_both_directions	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+placement_parity.rs	every_integer_width_crosses_with_its_sign	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+placement_parity.rs	placed_and_unplaceable_calls_interleave	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+placement_parity.rs	placement_changes_nothing_observable	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+placement_parity.rs	single_and_text_returns_cross	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+placement_parity.rs	the_gate_can_fail	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (the case of that name)
+arc_e_program_cache.rs	a_development_build_caches_unless_told_not_to	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (the case of that name)
+arc_e_program_cache.rs	a_linked_narrow_local_reads_the_same_warm	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (the case of that name)
+arc_e_program_cache.rs	a_store_text_instance_reads_the_same_warm	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (the case of that name)
+arc_e_program_cache.rs	a_warm_load_emits_the_code_of_the_cold_run	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (the case of that name)
+arc_e_program_cache.rs	a_warm_run_keeps_the_owner_witness	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (the case of that name)
+arc_e_program_cache.rs	a_warm_run_places_a_displaced_closure_records_cascade_once	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (the case of that name)
+arc_e_program_cache.rs	a_warm_run_renders_the_same_diagnostics_including_their_fixes	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (the case of that name)
+arc_e_program_cache.rs	a_warm_run_says_which_views_were_copied_out	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (the case of that name)
+arc_e_program_cache.rs	lib_dependency_edit_invalidates_program_cache	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (the case of that name)
+arc_e_program_cache.rs	manifest_build_signature_invalidates_stale_bundle	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (the case of that name)
+arc_e_program_cache.rs	no_main_script_executes_on_warm_load	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (the case of that name)
+arc_e_program_cache.rs	program_cache_cold_warm_then_drift	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (the case of that name)
 width32.rs	a_64_bit_caller_narrows_its_arguments_into_a_32_bit_library	closed: selfhost/tests/called_c_forms_test.loft::test_a_build_of_32_bits (the case of that name)
 width32.rs	a_64_bit_field_stored_in_a_32_bit_slot_is_narrowed	closed: selfhost/tests/called_c_forms_test.loft::test_a_build_of_32_bits (the case of that name)
 width32.rs	a_cast_to_integer_is_an_i32_under_the_regime	closed: selfhost/tests/called_c_forms_test.loft::test_a_build_of_32_bits (the case of that name)
@@ -2571,9 +2571,9 @@ test_discovery_rule.rs	a_native_failure_names_the_test_that_failed	closed: selfh
 test_discovery_rule.rs	the_corpus_witness_reports_the_name_based_count	closed: selfhost/tests/called_test.loft::test_which_functions_are_tests (the case of that name)
 test_discovery_rule.rs	the_leak_gate_asks_a_clean_return_and_not_a_fault	closed: selfhost/tests/called_test.loft::test_which_functions_are_tests (the case of that name)
 test_discovery_rule.rs	the_native_entry_point_runs_the_same_set	closed: selfhost/tests/called_test.loft::test_which_functions_are_tests (the case of that name)
-arc_e_program_cache.rs	cwd_directive_survives_warm_load	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (the case of that name)
-arc_e_program_cache.rs	emit_image_refuses_without_leaving_a_file	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (the case of that name)
-arc_e_program_cache.rs	emit_image_writes_the_cache_image_and_runs_nothing	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (the case of that name)
+arc_e_program_cache.rs	cwd_directive_survives_warm_load	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (the case of that name)
+arc_e_program_cache.rs	emit_image_refuses_without_leaving_a_file	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (the case of that name)
+arc_e_program_cache.rs	emit_image_writes_the_cache_image_and_runs_nothing	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (the case of that name)
 logging_config_is_what_the_chapter_says.rs	a_passing_assert_logs_nothing	closed: selfhost/tests/called_test.loft::test_what_is_logged (the case of that name)
 logging_config_is_what_the_chapter_says.rs	a_suppressed_message_is_still_evaluated	closed: selfhost/tests/called_test.loft::test_what_is_logged (the case of that name)
 manifest_less_resolution.rs	a_named_install_keeps_the_declared_pin_and_an_explicit_version_moves_it	closed: selfhost/tests/called_libraries_test.loft::test_a_library_without_a_manifest (the case of that name)
@@ -3017,30 +3017,30 @@ variant_field.rs	a_root_capture_inside_its_arm_is_settled	closed: selfhost/tests
 variant_field.rs	match_and_is_bindings_are_not_reported	closed: selfhost/tests/said_lints_test.loft::test_variant_field (said/variant_field.txt)
 variant_field.rs	the_opt_out_silences_it	closed: selfhost/tests/said_lints_test.loft::test_variant_field (said/variant_field.txt)
 variant_field.rs	writing_a_field_the_variant_does_not_have_is_reported	closed: selfhost/tests/said_lints_test.loft::test_variant_field (said/variant_field.txt)
-native.rs	a_c_binding_is_refused_by_name_on_a_wasm_target	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	a_c_string_return_crosses_identically_on_both_backends	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	a_collection_field_becomes_child_rows_a_real_engine_gives_back	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	a_connection_the_registry_opened_is_a_connection	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	a_float_return_binds_and_a_float_argument_still_does_not	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	a_fn_level_expect_fail_keeps_its_siblings_in_the_native_suite	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	a_lazy_source_rebound_shorter_is_read_as_itself	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	a_retaining_c_api_binds_over_a_c_owned_buffer	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	a_shipped_program_recurses_past_the_development_cap_and_names_its_crash	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	a_structure_written_is_immediately_readable_through_one_connection_string	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	a_table_loft_wrote_and_a_table_loft_found_are_one_value	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	a_text_return_must_say_it_is_a_c_string	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	a_vector_element_must_match_the_c_pointee	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	an_installed_optional_library_beside_a_shim_is_available_on_both_backends	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	c_binding_matrix_against_a_declared_library	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	interpreted_and_native_c_bindings_agree	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	loft_builds_the_ansi_c_shim_a_package_ships	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	native_c_binding_calls_libc	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	native_deep_recursion_reports_clean_stack_overflow	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	numeric_array_shapes_cross_identically_on_both_backends	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	one_connection_string_reaches_its_driver_and_a_refusal_behaves_like_one	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	one_connection_yields_two_independent_cursors	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	one_sql_interface_drives_four_different_c_libraries	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	one_table_definition_derives_reconciles_and_renders	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	a_c_binding_is_refused_by_name_on_a_wasm_target	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	a_c_string_return_crosses_identically_on_both_backends	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	a_collection_field_becomes_child_rows_a_real_engine_gives_back	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	a_connection_the_registry_opened_is_a_connection	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	a_float_return_binds_and_a_float_argument_still_does_not	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	a_fn_level_expect_fail_keeps_its_siblings_in_the_native_suite	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	a_lazy_source_rebound_shorter_is_read_as_itself	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	a_retaining_c_api_binds_over_a_c_owned_buffer	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	a_shipped_program_recurses_past_the_development_cap_and_names_its_crash	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	a_structure_written_is_immediately_readable_through_one_connection_string	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	a_table_loft_wrote_and_a_table_loft_found_are_one_value	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	a_text_return_must_say_it_is_a_c_string	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	a_vector_element_must_match_the_c_pointee	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	an_installed_optional_library_beside_a_shim_is_available_on_both_backends	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	c_binding_matrix_against_a_declared_library	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	interpreted_and_native_c_bindings_agree	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	loft_builds_the_ansi_c_shim_a_package_ships	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	native_c_binding_calls_libc	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	native_deep_recursion_reports_clean_stack_overflow	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	numeric_array_shapes_cross_identically_on_both_backends	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	one_connection_string_reaches_its_driver_and_a_refusal_behaves_like_one	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	one_connection_yields_two_independent_cursors	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	one_sql_interface_drives_four_different_c_libraries	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	one_table_definition_derives_reconciles_and_renders	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
 host_call.rs	unknown_function	closed: selfhost/tests/called_test.loft::test_what_each_code_says_and_offers (the case of that name)
 deliver_wasm.rs	deliver_reconstructs_nested_value_in_js	closed: selfhost/tests/called_pages_test.loft::test_a_page_hands_its_values_over (the case of that name)
 deliver_wasm.rs	deliver_flattens_top_level_hash_in_js	closed: selfhost/tests/called_pages_test.loft::test_a_page_hands_its_values_over (the case of that name)
@@ -3382,17 +3382,17 @@ codegen_emitter.rs	p203_reproducer_passes_under_native	closed: tests/scripts/rep
 codegen_emitter.rs	p204_tail_expression_return_passes_under_native	closed: tests/scripts/repro_p204.loft
 codegen_emitter.rs	p205_repro_passes_under_native	closed: tests/scripts/repro_p205.loft
 codegen_emitter.rs	p200_binary_compiles_under_native	closed: tests/scripts/20-binary.loft
-arc_e_program_cache.rs	program_cache_warm_keeps_native_libs	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `a_warm_load_whose_shim_changed_names_the_new_shim`)
-arc_e_program_cache.rs	a_warm_load_whose_shim_source_changed_names_the_new_shim	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `a_warm_load_whose_shim_changed_names_the_new_shim`)
-arc_e_program_cache.rs	a_warm_load_whose_shim_is_gone_writes_the_same_c	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `a_warm_load_whose_shim_changed_names_the_new_shim`)
-arc_e_program_cache.rs	an_edited_stdlib_function_is_never_served_from_a_cache	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `an_edited_stdlib_function_is_never_served_from_a_cache`)
-arc_e_program_cache.rs	an_added_stdlib_file_is_seen_after_an_edit_loop	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `an_edited_stdlib_function_is_never_served_from_a_cache`)
-arc_e_program_cache.rs	a_removed_stdlib_file_is_never_served_from_a_cache	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `an_edited_stdlib_function_is_never_served_from_a_cache`)
-arc_e_program_cache.rs	introspect_parses_fresh_under_a_warm_program_cache	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `introspect_parses_fresh_under_a_warm_program_cache`)
-arc_e_program_cache.rs	a_lowering_switch_is_part_of_the_program_cache_key	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `a_lowering_switch_is_part_of_the_program_cache_key`)
-arc_e_program_cache.rs	a_read_only_cache_is_a_miss_never_a_crash	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `a_read_only_cache_is_a_miss_never_a_crash`)
-arc_e_program_cache.rs	a_program_over_a_cached_standard_library_writes_the_same_c	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `a_program_over_a_cached_standard_library_writes_the_same_c`)
-arc_e_program_cache.rs	a_checked_build_after_a_shipped_one_keeps_its_assertions	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `a_checked_build_after_a_shipped_one_keeps_its_assertions`)
+arc_e_program_cache.rs	program_cache_warm_keeps_native_libs	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `a_warm_load_whose_shim_changed_names_the_new_shim`)
+arc_e_program_cache.rs	a_warm_load_whose_shim_source_changed_names_the_new_shim	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `a_warm_load_whose_shim_changed_names_the_new_shim`)
+arc_e_program_cache.rs	a_warm_load_whose_shim_is_gone_writes_the_same_c	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `a_warm_load_whose_shim_changed_names_the_new_shim`)
+arc_e_program_cache.rs	an_edited_stdlib_function_is_never_served_from_a_cache	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `an_edited_stdlib_function_is_never_served_from_a_cache`)
+arc_e_program_cache.rs	an_added_stdlib_file_is_seen_after_an_edit_loop	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `an_edited_stdlib_function_is_never_served_from_a_cache`)
+arc_e_program_cache.rs	a_removed_stdlib_file_is_never_served_from_a_cache	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `an_edited_stdlib_function_is_never_served_from_a_cache`)
+arc_e_program_cache.rs	introspect_parses_fresh_under_a_warm_program_cache	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `introspect_parses_fresh_under_a_warm_program_cache`)
+arc_e_program_cache.rs	a_lowering_switch_is_part_of_the_program_cache_key	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `a_lowering_switch_is_part_of_the_program_cache_key`)
+arc_e_program_cache.rs	a_read_only_cache_is_a_miss_never_a_crash	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `a_read_only_cache_is_a_miss_never_a_crash`)
+arc_e_program_cache.rs	a_program_over_a_cached_standard_library_writes_the_same_c	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `a_program_over_a_cached_standard_library_writes_the_same_c`)
+arc_e_program_cache.rs	a_checked_build_after_a_shipped_one_keeps_its_assertions	closed: selfhost/tests/called_again_test.loft::test_a_kept_program (selfhost/tests/said/calls_kept_programs.txt, `a_checked_build_after_a_shipped_one_keeps_its_assertions`)
 arc_e_program_cache.rs	a_program_manifest_lists_no_stdlib_source	leaves: The files of the Rust's own cache: loft in loft keeps no image of the standard library and no manifest beside it, only the object of each file
 arc_e_program_cache.rs	every_binary_of_one_build_shares_one_stdlib_image	leaves: The files of the Rust's own cache: loft in loft keeps no image of the standard library and no manifest beside it, only the object of each file
 arc_e_program_cache.rs	a_manifest_takes_only_the_image_it_was_written_with	leaves: The files of the Rust's own cache: loft in loft keeps no image of the standard library and no manifest beside it, only the object of each file
@@ -3484,10 +3484,10 @@ field_mint.rs	the_cells_answer_the_interpreter_without_field_mint	closed: selfho
 field_mint.rs	the_cells_answer_the_interpreter_without_record_push	closed: selfhost/tests/scripts_every_way_test.loft::test_an_element_made_in_a_field_answers_alike_without_each_rule
 field_mint.rs	the_cells_answer_the_interpreter_without_heap_record_push	closed: selfhost/tests/scripts_every_way_test.loft::test_an_element_made_in_a_field_answers_alike_without_each_rule
 field_mint.rs	the_cells_answer_the_interpreter_without_element_first	closed: selfhost/tests/scripts_every_way_test.loft::test_an_element_made_in_a_field_answers_alike_without_each_rule
-native.rs	a_dynamic_program_finds_its_libraries_where_loft_looks	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	a_loft_wrapper_over_a_c_binding_compiles	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	a_read_past_a_shortened_mapped_file_names_its_cause	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
-native.rs	a_shim_that_calls_the_math_library_names_it	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	a_dynamic_program_finds_its_libraries_where_loft_looks	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	a_loft_wrapper_over_a_c_binding_compiles	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	a_read_past_a_shortened_mapped_file_names_its_cause	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
+native.rs	a_shim_that_calls_the_math_library_names_it	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of that name)
 use_analysis.rs	a_dependency_copy_is_reported_against_the_dependency_file	closed: selfhost/tests/called_test.loft::test_which_copy_is_named (the case of that name)
 use_analysis.rs	a_borrowed_field_copy_is_one_view_bound_where_the_copy_was	closed: selfhost/tests/called_test.loft::test_which_copy_is_named (the case of that name)
 module_name_clash.rs	a_packages_own_name_means_the_package_not_a_same_named_file	closed: selfhost/tests/called_libraries_test.loft::test_the_modules_of_a_package (selfhost/tests/said/calls_own_modules.txt, `a_package_and_a_file_of_its_name`)
@@ -3505,22 +3505,22 @@ module_name_clash.rs	a_genuinely_unknown_library_still_says_unknown	closed: self
 module_name_clash.rs	a_test_named_after_its_module_binds_the_module_not_itself	closed: selfhost/tests/called_libraries_test.loft::test_the_modules_of_a_package (selfhost/tests/said/calls_own_modules.txt, `a_test_named_after_its_module`)
 module_name_clash.rs	a_test_binds_the_packages_module_not_a_sibling_test_of_its_name	closed: selfhost/tests/called_libraries_test.loft::test_the_modules_of_a_package (selfhost/tests/said/calls_own_modules.txt, `a_test_beside_the_test_of_that_name`)
 module_name_clash.rs	a_bare_call_matching_two_modules_is_refused_not_guessed	closed: selfhost/tests/called_libraries_test.loft::test_the_modules_of_a_package (selfhost/tests/said/calls_own_modules.txt, `one_name_of_two_modules_called_bare`)
-apart_value.rs	the_cells_hold_on_the_release_build	closed: selfhost/tests/called_programs_test.loft::test_what_values_become
-apart_value.rs	the_vector_cells_hold_with_the_rule_off	closed: selfhost/tests/called_programs_test.loft::test_what_values_become_too
-binary_io_matrix.rs	w10_struct_text_field_rejected	closed: selfhost/tests/called_programs_test.loft::test_what_values_become
-binary_io_matrix.rs	w10_struct_vector_field_rejected	closed: selfhost/tests/called_programs_test.loft::test_what_values_become_too
-binary_io_matrix.rs	leak_free_scalar_roundtrip	closed: selfhost/tests/called_programs_test.loft::test_what_values_become
-binary_io_matrix.rs	leak_free_vector_roundtrip	closed: selfhost/tests/called_programs_test.loft::test_what_values_become_too
+apart_value.rs	the_cells_hold_on_the_release_build	closed: selfhost/tests/called_values_test.loft::test_what_values_become
+apart_value.rs	the_vector_cells_hold_with_the_rule_off	closed: selfhost/tests/called_values_test.loft::test_what_values_become_too
+binary_io_matrix.rs	w10_struct_text_field_rejected	closed: selfhost/tests/called_values_test.loft::test_what_values_become
+binary_io_matrix.rs	w10_struct_vector_field_rejected	closed: selfhost/tests/called_values_test.loft::test_what_values_become_too
+binary_io_matrix.rs	leak_free_scalar_roundtrip	closed: selfhost/tests/called_values_test.loft::test_what_values_become
+binary_io_matrix.rs	leak_free_vector_roundtrip	closed: selfhost/tests/called_values_test.loft::test_what_values_become_too
 cache_gc_cli.rs	an_empty_cache_says_so	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 callarg_nstore.rs	a_nullable_argument_into_a_non_null_reference_parameter_still_warns	closed: selfhost/tests/called_test.loft::test_what_is_warned_or_refused_in_two_wordings
-closure_cell_ownership.rs	mechanism_b_coexisting_closures	closed: selfhost/tests/called_programs_test.loft::test_what_values_become
+closure_cell_ownership.rs	mechanism_b_coexisting_closures	closed: selfhost/tests/called_values_test.loft::test_what_values_become
 complexity_lint_ownership.rs	the_author_of_the_code_is_told	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 complexity_lint_ownership.rs	a_consumer_importing_it_is_not	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 complexity_lint_ownership.rs	the_consumers_own_complexity_still_reaches_them	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
-const_effect_lint.rs	calling_a_user_function_in_a_constant_warns	closed: selfhost/tests/called_programs_test.loft::test_what_values_become
-const_effect_lint.rs	the_opt_out_silences_the_constant_lint	closed: selfhost/tests/called_programs_test.loft::test_what_values_become
-const_effect_lint.rs	literals_arithmetic_and_pure_calls_stay_silent	closed: selfhost/tests/called_programs_test.loft::test_what_values_become_too
-const_effect_lint.rs	an_impure_stdlib_call_in_a_constant_warns	closed: selfhost/tests/called_programs_test.loft::test_what_values_become_too
+const_effect_lint.rs	calling_a_user_function_in_a_constant_warns	closed: selfhost/tests/called_values_test.loft::test_what_values_become
+const_effect_lint.rs	the_opt_out_silences_the_constant_lint	closed: selfhost/tests/called_values_test.loft::test_what_values_become
+const_effect_lint.rs	literals_arithmetic_and_pure_calls_stay_silent	closed: selfhost/tests/called_values_test.loft::test_what_values_become_too
+const_effect_lint.rs	an_impure_stdlib_call_in_a_constant_warns	closed: selfhost/tests/called_values_test.loft::test_what_values_become_too
 const_from_sibling_module.rs	a_const_from_a_sibling_module_reaches_the_consumer	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 const_from_sibling_module.rs	the_direct_import_spelling_keeps_working	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 d2b_stdlib_cache.rs	stdlib_cache_off_cold_warm_match	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
@@ -3531,68 +3531,68 @@ dead_code_lint.rs	an_append_to_an_unread_copy_is_a_lost_write_interpret	closed: 
 dead_code_lint.rs	an_append_to_an_unread_copy_is_a_lost_write_native	closed: selfhost/tests/called_test.loft::test_a_write_that_is_lost_is_told
 dead_code_lint.rs	a_copy_written_by_a_call_and_dropped_is_a_lost_write_interpret	closed: selfhost/tests/called_test.loft::test_a_write_that_is_lost_is_told
 dead_code_lint.rs	a_copy_written_by_a_call_and_dropped_is_a_lost_write_native_c	closed: selfhost/tests/called_test.loft::test_a_write_that_is_lost_is_told
-deliver_parity.rs	deliver_flat_struct_parity	closed: selfhost/tests/called_programs_test.loft::test_what_values_become_too
-deliver_parity.rs	deliver_nested_record_and_vector_parity	closed: selfhost/tests/called_programs_test.loft::test_what_values_become
+deliver_parity.rs	deliver_flat_struct_parity	closed: selfhost/tests/called_values_test.loft::test_what_values_become_too
+deliver_parity.rs	deliver_nested_record_and_vector_parity	closed: selfhost/tests/called_values_test.loft::test_what_values_become
 dev_soft_halt_surfaces_overflow.rs	with_the_flag_off_nothing_is_reported_and_the_run_succeeds	closed: selfhost/tests/called_ends_test.loft::test_what_ends_a_program_that_goes_too_deep
 dispatch_stop.rs	a_native_raise_inside_a_loop_halts_at_once	closed: selfhost/tests/called_ends_test.loft::test_what_ends_a_program_that_goes_too_deep
 dispatch_stop.rs	an_op_raise_inside_a_loop_halts_at_once	closed: selfhost/tests/called_ends_test.loft::test_what_ends_a_program_that_goes_too_deep
-dn4_cast.rs	dn4_checked_cast_matrix_both_backends	closed: selfhost/tests/called_programs_test.loft::test_what_values_become_too
-double_move.rs	f10_parameter_member_as_the_tail	closed: selfhost/tests/called_programs_test.loft::test_what_values_become
+dn4_cast.rs	dn4_checked_cast_matrix_both_backends	closed: selfhost/tests/called_values_test.loft::test_what_values_become_too
+double_move.rs	f10_parameter_member_as_the_tail	closed: selfhost/tests/called_values_test.loft::test_what_values_become
 error_messages.rs	every_case_terminates_cleanly	closed: selfhost/tests/called_test.loft::test_what_is_warned_or_refused_in_two_wordings
 fault_position_honesty.rs	a_call_site_still_reports_its_position	closed: selfhost/tests/called_ends_test.loft::test_what_ends_a_program_that_goes_too_deep
 fault_position_honesty.rs	a_failing_assert_still_reports_its_position	closed: selfhost/tests/called_ends_test.loft::test_what_ends_a_program_that_goes_too_deep
 field_without_storage.rs	the_reported_package_reads_its_fields_where_they_live	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 foreign_store.rs	every_read_of_a_mapped_file_and_of_a_view_answers_the_copying_path_on_both_backends	closed: selfhost/tests/called_programs_test.loft::test_what_the_rules_make_of_a_program
-format_width_is_bounded.rs	a_width_below_zero_pads_nothing	closed: selfhost/tests/called_programs_test.loft::test_what_values_become
-format_width_is_bounded.rs	a_positive_width_still_pads	closed: selfhost/tests/called_programs_test.loft::test_what_values_become_too
-fs_symlink.rs	is_symlink_names_the_link_not_its_target	closed: selfhost/tests/called_programs_test.loft::test_what_values_become_too
+format_width_is_bounded.rs	a_width_below_zero_pads_nothing	closed: selfhost/tests/called_values_test.loft::test_what_values_become
+format_width_is_bounded.rs	a_positive_width_still_pads	closed: selfhost/tests/called_values_test.loft::test_what_values_become_too
+fs_symlink.rs	is_symlink_names_the_link_not_its_target	closed: selfhost/tests/called_values_test.loft::test_what_values_become_too
 g2_ir_check.rs	ir_check_passes_on_real_program	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 g2_m5_codegen_store.rs	store_backed_codegen_matches_native	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 g2_m6_warm_store.rs	warm_m6_store_matches_native	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 g2_m6_warm_store.rs	warm_store_keeps_wildcard_import_bindings	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 g2_m6_warm_store.rs	warm_store_keeps_a_user_fn_named_like_a_native	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 g2_m6_warm_store.rs	warm_store_copies_a_borrowed_return_like_the_cold_run	closed: selfhost/tests/called_test.loft::test_what_is_warned_or_refused_in_two_wordings
-host_input.rs	host_input_empty	closed: selfhost/tests/called_programs_test.loft::test_what_values_become
-host_input.rs	host_output_goes_to_stderr_on_both_backends	closed: selfhost/tests/called_programs_test.loft::test_what_values_become_too
+host_input.rs	host_input_empty	closed: selfhost/tests/called_values_test.loft::test_what_values_become
+host_input.rs	host_output_goes_to_stderr_on_both_backends	closed: selfhost/tests/called_values_test.loft::test_what_values_become_too
 html_embed.rs	a_librarys_declaration_brings_the_librarys_own_file	closed: selfhost/tests/called_pages_test.loft::test_the_files_of_a_page
 html_embed.rs	a_librarys_declaration_brings_the_librarys_own_file_on_the_c	closed: selfhost/tests/called_pages_test.loft::test_the_files_of_a_page
 html_wasm.rs	p137_html_empty_main_does_not_trap	closed: selfhost/tests/called_pages_test.loft::test_a_page_runs_its_program
 html_wasm.rs	issue623_routeless_native_answers_one_diagnostic_on_a_page	closed: selfhost/tests/called_pages_test.loft::test_a_page_runs_its_program
 invariant_arith.rs	a_by_reference_argument_escapes_the_non_sentinel_proof	closed: selfhost/tests/called_ends_test.loft::test_what_ends_a_program_that_goes_too_deep
 json_corpus_nesting.rs	a_document_nested_too_deep_is_refused_not_a_crash	closed: selfhost/tests/called_ends_test.loft::test_what_ends_a_program_that_goes_too_deep
-json_ref_read.rs	a_pointer_names_a_live_record_of_the_references_type	closed: selfhost/tests/called_programs_test.loft::test_what_values_become
+json_ref_read.rs	a_pointer_names_a_live_record_of_the_references_type	closed: selfhost/tests/called_values_test.loft::test_what_values_become
 keyed_same_name.rs	each_library_keys_its_own_struct_of_a_shared_name	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 keyed_same_name.rs	a_trie_and_a_spatial_key_their_own_struct_of_a_shared_name	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 keyed_same_name.rs	a_par_worker_answers_its_own_keyed_struct_of_a_shared_name	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 keyed_text_borrow.rs	a_keyed_element_text_returned_through_a_borrow_leaves_no_buffer_text_borrow	closed: selfhost/tests/called_test.loft::test_what_is_warned_or_refused_in_two_wordings
-keyed_text_borrow.rs	a_keyed_element_text_answers_the_same_on_both_backends_text_borrow	closed: selfhost/tests/called_programs_test.loft::test_what_values_become_too
+keyed_text_borrow.rs	a_keyed_element_text_answers_the_same_on_both_backends_text_borrow	closed: selfhost/tests/called_values_test.loft::test_what_values_become_too
 lazy_source_not_an_image.rs	a_real_image_still_answers_its_key	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 leaf_chain.rs	the_lean_build_answers_what_the_interpreter_answers	closed: selfhost/tests/called_ends_test.loft::test_what_ends_a_program_that_goes_too_deep
 leaf_chain.rs	runaway_recursion_through_a_frameless_helper_hits_the_depth_cap	closed: selfhost/tests/called_ends_test.loft::test_what_ends_a_program_that_goes_too_deep
 leaf_chain.rs	runaway_recursion_through_an_overload_member_or_a_generic_hits_the_depth_cap	closed: selfhost/tests/called_ends_test.loft::test_what_ends_a_program_that_goes_too_deep
 leaf_chain.rs	runaway_recursion_through_a_method_hits_the_depth_cap	closed: selfhost/tests/called_ends_test.loft::test_what_ends_a_program_that_goes_too_deep
 leak_cases.rs	leak_cases_interp	closed: selfhost/tests/called_ends_test.loft::test_nothing_is_left_behind
-leak_cross_mode.rs	p297_nested_call_arg_temp_leak_free_both_backends	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-leak_cross_mode.rs	plain_call_to_loop_local_leak_free_both_backends	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-leak_cross_mode.rs	p298_const_struct_arg_call_leak_free_both_backends	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-leak_cross_mode.rs	issue1369_nullable_rebind_absent_source_leak_free_both_backends	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
+leak_cross_mode.rs	p297_nested_call_arg_temp_leak_free_both_backends	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+leak_cross_mode.rs	plain_call_to_loop_local_leak_free_both_backends	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+leak_cross_mode.rs	p298_const_struct_arg_call_leak_free_both_backends	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+leak_cross_mode.rs	issue1369_nullable_rebind_absent_source_leak_free_both_backends	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
 library_only_build.rs	a_file_with_no_main_compiles_and_reports_nothing_to_run	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 library_only_build.rs	a_file_with_main_still_links_and_runs	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 library_text_fn_takes_a_function_value.rs	a_library_text_function_gets_the_whole_function_value	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
-log_threads.rs	records_of_many_threads_arrive_whole_and_once	closed: selfhost/tests/called_programs_test.loft::test_what_values_become_too
-log_threads.rs	every_line_held_back_is_counted_in_the_notice	closed: selfhost/tests/called_programs_test.loft::test_what_values_become
-log_threads.rs	a_lowered_level_is_seen_by_calls_below_the_old_one	closed: selfhost/tests/called_programs_test.loft::test_what_values_become_too
-loop_binding_view.rs	a_loop_over_a_collection_field_does_not_free_its_owner	closed: selfhost/tests/called_programs_test.loft::test_what_values_become
-loop_buffer_branch_bind.rs	a_bind_from_a_branch_in_a_loop_never_hands_a_callee_the_store_it_reads	closed: selfhost/tests/called_programs_test.loft::test_what_values_become_too
+log_threads.rs	records_of_many_threads_arrive_whole_and_once	closed: selfhost/tests/called_values_test.loft::test_what_values_become_too
+log_threads.rs	every_line_held_back_is_counted_in_the_notice	closed: selfhost/tests/called_values_test.loft::test_what_values_become
+log_threads.rs	a_lowered_level_is_seen_by_calls_below_the_old_one	closed: selfhost/tests/called_values_test.loft::test_what_values_become_too
+loop_binding_view.rs	a_loop_over_a_collection_field_does_not_free_its_owner	closed: selfhost/tests/called_values_test.loft::test_what_values_become
+loop_buffer_branch_bind.rs	a_bind_from_a_branch_in_a_loop_never_hands_a_callee_the_store_it_reads	closed: selfhost/tests/called_values_test.loft::test_what_values_become_too
 loop_record.rs	an_early_value_record_return_after_a_mint_reads_and_frees_the_loop_record	closed: selfhost/tests/called_test.loft::test_what_is_warned_or_refused_in_two_wordings
 main_signature.rs	one_vector_of_text_receives_the_arguments_and_frees_them	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 main_signature.rs	no_parameters_is_unaffected	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads
 main_signature.rs	an_unfillable_signature_is_refused_and_names_the_cure	closed: selfhost/tests/called_test.loft::test_what_is_warned_or_refused_in_two_wordings
-match_absent.rs	an_absent_subject_matches_only_a_null_arm_or_the_wildcard	closed: selfhost/tests/called_programs_test.loft::test_what_values_become
-mut_closure_matrix.rs	c_d3_factory_into_struct_field	closed: selfhost/tests/called_programs_test.loft::test_what_values_become_too
+match_absent.rs	an_absent_subject_matches_only_a_null_arm_or_the_wildcard	closed: selfhost/tests/called_values_test.loft::test_what_values_become
+mut_closure_matrix.rs	c_d3_factory_into_struct_field	closed: selfhost/tests/called_values_test.loft::test_what_values_become_too
 n3_use_native.rs	require_native_errors_when_rustc_is_absent	closed: selfhost/tests/called_compiled_test.loft::test_a_compiled_library
-narrowing_reference_param.rs	a_guarded_reference_parameter_reads_present_interpret	closed: selfhost/tests/called_programs_test.loft::test_what_values_become
-narrowing_reference_param.rs	a_guarded_reference_parameter_reads_present_native	closed: selfhost/tests/called_programs_test.loft::test_what_values_become_too
+narrowing_reference_param.rs	a_guarded_reference_parameter_reads_present_interpret	closed: selfhost/tests/called_values_test.loft::test_what_values_become
+narrowing_reference_param.rs	a_guarded_reference_parameter_reads_present_native	closed: selfhost/tests/called_values_test.loft::test_what_values_become_too
 panic_halts_both_backends.rs	a_bound_leaves_a_shipped_build_as_the_unmarked_loop	closed: selfhost/tests/called_ends_test.loft::test_how_a_program_is_halted
 panic_halts_both_backends.rs	a_shipped_build_carries_no_assertion	closed: selfhost/tests/called_ends_test.loft::test_how_a_program_is_halted
 panic_halts_both_backends.rs	a_shipped_build_keeps_the_effect_of_an_assertion	closed: selfhost/tests/called_ends_test.loft::test_how_a_program_is_halted
@@ -3600,16 +3600,16 @@ panic_halts_both_backends.rs	a_shipped_build_pays_nothing_for_a_loop_marker	clos
 panic_halts_both_backends.rs	production_mode_logs_and_continues_on_both_backends	closed: selfhost/tests/called_ends_test.loft::test_how_a_program_is_halted
 panic_halts_both_backends.rs	exit_ends_the_program_with_its_code_silently_on_both_backends	closed: selfhost/tests/called_ends_test.loft::test_how_a_program_is_halted
 panic_halts_both_backends.rs	a_halting_call_is_a_coalesce_default	closed: selfhost/tests/called_ends_test.loft::test_how_a_program_is_halted
-plan25_e2_gap2.rs	nullable_element_to_dense_by_value_arg_field_copy	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-plan25_e2_gap2.rs	nullable_element_to_dense_local_assign	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-plan25_e2_gap2.rs	nullable_unwrap_returned_via_local_var	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-plan25_e2_gap2.rs	nullable_unwrap_returned_directly_from_coalesce	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-plan25_e2_json.rs	null_in_the_middle_preserved_present_objects_kept	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-plan25_e2_json.rs	null_leading_then_present	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-plan25_e2_json.rs	all_null_elements	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-plan25_e2_json.rs	all_present_no_null	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-reflect_declared_nullable.rs	declared_above_interpret	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-reflect_declared_nullable.rs	declared_below_interpret	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
+plan25_e2_gap2.rs	nullable_element_to_dense_by_value_arg_field_copy	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+plan25_e2_gap2.rs	nullable_element_to_dense_local_assign	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+plan25_e2_gap2.rs	nullable_unwrap_returned_via_local_var	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+plan25_e2_gap2.rs	nullable_unwrap_returned_directly_from_coalesce	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+plan25_e2_json.rs	null_in_the_middle_preserved_present_objects_kept	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+plan25_e2_json.rs	null_leading_then_present	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+plan25_e2_json.rs	all_null_elements	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+plan25_e2_json.rs	all_present_no_null	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+reflect_declared_nullable.rs	declared_above_interpret	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+reflect_declared_nullable.rs	declared_below_interpret	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
 runtime_logging.rs	a_narrow_store_with_an_else_reports_nothing	closed: selfhost/tests/called_ends_test.loft::test_what_a_fault_writes_to_the_log
 runtime_logging.rs	a_defended_fault_site_reports_for_no_element_type	closed: selfhost/tests/called_ends_test.loft::test_what_a_fault_writes_to_the_log
 runtime_logging.rs	an_undefended_fault_site_still_reports_for_every_element_type	closed: selfhost/tests/called_ends_test.loft::test_what_a_fault_writes_to_the_log
@@ -3634,11 +3634,11 @@ sandbox_cli.rs	a_shared_call_variant_takes_its_designation_on_native	closed: sel
 sandbox_cli.rs	a_sandboxed_def_reaches_an_ungated_stdlib_generic	closed: selfhost/tests/called_prompt_test.loft::test_what_a_policy_refuses
 sandbox_cli.rs	a_gated_generic_instance_is_held_to_its_gate	closed: selfhost/tests/called_prompt_test.loft::test_what_a_policy_refuses
 sandbox_cli.rs	a_policy_line_guards_or_refuses_the_program	closed: selfhost/tests/called_prompt_test.loft::test_what_a_policy_refuses
-script_mode.rs	script_runs_without_fn_main_under_flag	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-script_mode.rs	semicolon_less_script_runs_on_both_backends	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-script_mode.rs	if_else_is_one_statement_at_script_scope	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-script_mode.rs	mistyped_file_path_suggests_the_neighbour	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-steer_warning.rs	steer_fires_on_interpret	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
+script_mode.rs	script_runs_without_fn_main_under_flag	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+script_mode.rs	semicolon_less_script_runs_on_both_backends	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+script_mode.rs	if_else_is_one_statement_at_script_scope	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+script_mode.rs	mistyped_file_path_suggests_the_neighbour	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+steer_warning.rs	steer_fires_on_interpret	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
 store_upgrade.rs	cell_swap_world_restores_and_converts_a_world_with_a_reference	closed: selfhost/tests/called_layouts_test.loft::test_an_older_store_is_upgraded_as_well
 store_upgrade.rs	cell_a_routine_that_writes_nothing_leaves_the_default	closed: selfhost/tests/called_layouts_test.loft::test_an_older_store_is_upgraded_as_well
 suggestions.rs	explain_offers_the_rewrite_usable_here	closed: selfhost/tests/called_test.loft::test_what_a_fix_does
@@ -3660,28 +3660,28 @@ suggestions.rs	a_masked_error_does_not_count_against_the_fix	closed: selfhost/te
 suggestions.rs	a_genuinely_broken_rewrite_is_still_refused	closed: selfhost/tests/called_test.loft::test_what_a_fix_does
 suggestions.rs	a_did_you_mean_is_applied_and_the_program_runs	closed: selfhost/tests/called_test.loft::test_what_a_fix_does
 suggestions.rs	a_did_you_mean_that_does_not_fit_is_refused	closed: selfhost/tests/called_test.loft::test_what_a_fix_does
-tail_call_caret.rs	the_warning_stands_on_the_argument_it_names	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-tail_call_caret.rs	the_opt_out_silences_the_warning_and_keeps_the_jump	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-test_command_targets.rs	a_second_target_is_refused_not_dropped	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-test_command_targets.rs	one_target_still_works_in_every_spelling	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-test_command_targets.rs	the_tests_flag_keeps_its_target_after_any_flag	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
+tail_call_caret.rs	the_warning_stands_on_the_argument_it_names	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+tail_call_caret.rs	the_opt_out_silences_the_warning_and_keeps_the_jump	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+test_command_targets.rs	a_second_target_is_refused_not_dropped	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+test_command_targets.rs	one_target_still_works_in_every_spelling	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+test_command_targets.rs	the_tests_flag_keeps_its_target_after_any_flag	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
 test_discovery_rule.rs	a_test_that_leaves_a_store_is_told_once_and_still_passes	closed: selfhost/tests/called_test.loft::test_which_functions_are_tests
 timeout_breadcrumb.rs	each_test_file_gets_the_whole_budget	closed: selfhost/tests/called_ends_test.loft::test_what_a_time_bound_stops
-upper_case_local_lint.rs	a_constant_is_never_a_local_whichever_side_it_is_declared_on	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-vector_wrapper.rs	the_program_answers_on_both_backends	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-vector_wrapper.rs	a_vector_of_files_closes_them_whatever_lies_behind_its_handle	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-walk_apart_at_calls.rs	a_pub_function_the_package_calls_apart_keeps_its_walk_followed	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-walk_apart_param_deep.rs	a_callee_removes_through_the_other_parameter	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-walk_apart_param_deep.rs	a_callee_of_a_callee_removes_through_the_other_parameter	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-walk_apart_param_deep.rs	a_callee_inserts_through_the_other_parameter	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-issues/json_values.rs	p54_match_on_jsonvalue_classifies_each_kind	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-issues/locals_and_coroutines.rs	p232_env_variable_round_trips_set_value	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-issues/references.rs	loop_var_reuse_different_type_binds_per_loop	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-issues/references.rs	pln102_stdlib_reachable_null_returns_are_typed_nullable	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-issues/runtime_basics.rs	production_mode_panic_sets_had_fatal	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-issues/runtime_basics.rs	issue_403_narrow_vector_for_loop_terminates	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-issues/runtime_basics.rs	file_exists_true	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-issues/sweep_findings.rs	plan59_par_worker_over_wrapper_promoted_callee	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
+upper_case_local_lint.rs	a_constant_is_never_a_local_whichever_side_it_is_declared_on	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+vector_wrapper.rs	the_program_answers_on_both_backends	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+vector_wrapper.rs	a_vector_of_files_closes_them_whatever_lies_behind_its_handle	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+walk_apart_at_calls.rs	a_pub_function_the_package_calls_apart_keeps_its_walk_followed	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+walk_apart_param_deep.rs	a_callee_removes_through_the_other_parameter	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+walk_apart_param_deep.rs	a_callee_of_a_callee_removes_through_the_other_parameter	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+walk_apart_param_deep.rs	a_callee_inserts_through_the_other_parameter	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+issues/json_values.rs	p54_match_on_jsonvalue_classifies_each_kind	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+issues/locals_and_coroutines.rs	p232_env_variable_round_trips_set_value	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+issues/references.rs	loop_var_reuse_different_type_binds_per_loop	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+issues/references.rs	pln102_stdlib_reachable_null_returns_are_typed_nullable	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+issues/runtime_basics.rs	production_mode_panic_sets_had_fatal	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+issues/runtime_basics.rs	issue_403_narrow_vector_for_loop_terminates	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+issues/runtime_basics.rs	file_exists_true	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+issues/sweep_findings.rs	plan59_par_worker_over_wrapper_promoted_callee	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
 hoist_gate.rs	a_field_reached_vector_hoists_and_fuses	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
 hoist_gate.rs	a_growing_write_beside_an_in_place_one_still_declines	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
 hoist_gate.rs	a_loop_that_can_reach_the_vector_declines	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
@@ -3720,31 +3720,31 @@ p254_cache_poisoning.rs	cache_without_a_home_falls_back_to_a_directory_private_t
 concurrent_warm_start.rs	concurrent_warm_starts_leave_each_other_alone	closed: selfhost/tests/private_cache_test.loft::test_starts_at_one_time_leave_each_other_alone
 d2b_stdlib_cache.rs	corrupt_bundle_falls_back_to_parse	closed: selfhost/tests/private_cache_test.loft::test_a_kept_file_that_holds_something_else_is_read_past
 native_cache_publish.rs	concurrent_cold_cache_runs_all_succeed	closed: selfhost/tests/private_cache_test.loft::test_builds_of_one_program_at_one_time_each_run_a_whole_one
-reflect_declared_nullable.rs	declared_above_native	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-reflect_declared_nullable.rs	declared_below_native	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-issues/json_values.rs	p54_parse_primitive_string	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-issues/json_values.rs	p54_parse_primitive_number	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-issues/json_values.rs	p54_parse_primitive_bool_true	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-issues/json_diagnostics.rs	b7_multiple_json_parse_via_match_works	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-issues/runtime_basics.rs	production_mode_no_error_had_fatal_false	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-issues/runtime_basics.rs	production_mode_assert_false_sets_had_fatal	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-script_mode.rs	script_auto_detected_without_flag	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-steer_warning.rs	steer_fires_on_native	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-steer_warning.rs	loft_no_steer_silences_the_steer	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-profiling.rs	an_unarmed_network_profile_is_silent	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-read_after_move.rs	with_the_switch_off_a_read_after_a_move_still_compiles	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-test_command_targets.rs	the_refusal_does_not_depend_on_which_file_fails	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-test_command_targets.rs	two_targets_separated_by_a_flag_are_refused	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-test_command_targets.rs	no_target_still_runs_every_file	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-test_command_targets.rs	a_target_after_a_flag_is_the_target	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-issues/json_values.rs	p54_parse_primitive_string	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_at_the_end
-issues/json_values.rs	p54_parse_primitive_number	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_at_the_end
-issues/json_values.rs	p54_parse_primitive_bool_true	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_at_the_end
-plan25_e2_generics.rs	generic_vector_param_stays_dense_and_monomorph_names_are_identifier_safe	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_next
-issues/fields_and_lambdas.rs	p213_struct_field_default_init	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_last
-lease_refuse.rs	a_compilation_is_judged_on_its_own_lease_records	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_last
-leaf_inline.rs	a_programs_non_null_facts_do_not_reach_the_next_program	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_last
-spans_on_ir.rs	binary_div_wraps_in_span	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers
+reflect_declared_nullable.rs	declared_above_native	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+reflect_declared_nullable.rs	declared_below_native	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+issues/json_values.rs	p54_parse_primitive_string	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+issues/json_values.rs	p54_parse_primitive_number	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+issues/json_values.rs	p54_parse_primitive_bool_true	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+issues/json_diagnostics.rs	b7_multiple_json_parse_via_match_works	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+issues/runtime_basics.rs	production_mode_no_error_had_fatal_false	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+issues/runtime_basics.rs	production_mode_assert_false_sets_had_fatal	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+script_mode.rs	script_auto_detected_without_flag	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+steer_warning.rs	steer_fires_on_native	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+steer_warning.rs	loft_no_steer_silences_the_steer	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+profiling.rs	an_unarmed_network_profile_is_silent	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+read_after_move.rs	with_the_switch_off_a_read_after_a_move_still_compiles	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+test_command_targets.rs	the_refusal_does_not_depend_on_which_file_fails	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+test_command_targets.rs	two_targets_separated_by_a_flag_are_refused	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+test_command_targets.rs	no_target_still_runs_every_file	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+test_command_targets.rs	a_target_after_a_flag_is_the_target	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+issues/json_values.rs	p54_parse_primitive_string	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_at_the_end
+issues/json_values.rs	p54_parse_primitive_number	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_at_the_end
+issues/json_values.rs	p54_parse_primitive_bool_true	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_at_the_end
+plan25_e2_generics.rs	generic_vector_param_stays_dense_and_monomorph_names_are_identifier_safe	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_next
+issues/fields_and_lambdas.rs	p213_struct_field_default_init	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_last
+lease_refuse.rs	a_compilation_is_judged_on_its_own_lease_records	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_last
+leaf_inline.rs	a_programs_non_null_facts_do_not_reach_the_next_program	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_last
+spans_on_ir.rs	binary_div_wraps_in_span	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers
 spans_on_ir.rs	non_fault_prone_binary_does_not_wrap	leaves: which node of the Rust's own tree carries a place; what a fault says of its place is held beside it
 parser_statement.rs	top_level_struct_registers	closed: selfhost/tests/called_prompt_test.loft::test_what_a_session_keeps
 parser_statement.rs	top_level_fn_registers	closed: selfhost/tests/called_prompt_test.loft::test_what_a_session_keeps
@@ -3830,31 +3830,31 @@ frame_vars.rs	a_tuple_literal_projection_borrows_every_source_its_base_does	clos
 heap_sound.rs	a_buffer_whose_store_an_owner_took_is_never_released_twice	closed: selfhost/tests/called_libraries_test.loft::test_what_a_library_is_told_by
 imports.rs	a_constant_behind_a_bare_use_names_the_import_cure	closed: selfhost/tests/called_libraries_test.loft::test_what_a_library_is_told_by
 imports.rs	a_name_two_imports_deep_names_the_library_that_has_it	closed: selfhost/tests/called_libraries_test.loft::test_what_a_library_is_told_by
-log_threads.rs	a_changed_config_is_read_during_a_par	closed: selfhost/tests/called_programs_test.loft::test_what_values_become
+log_threads.rs	a_changed_config_is_read_during_a_par	closed: selfhost/tests/called_values_test.loft::test_what_values_become
 nrvo_layout.rs	a_tail_local_is_handed_to_its_bind_whatever_the_layout	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
 nrvo_layout.rs	a_statement_between_the_bind_and_the_tail_keeps_the_work_ref	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
 nrvo_layout.rs	a_call_reading_the_tail_local_keeps_its_work_ref	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
 package_layout.rs	i826_mutual_use_names_the_import_cure	closed: selfhost/tests/called_libraries_test.loft::test_what_a_library_is_told_by
-per_file_layouts.rs	a_test_file_that_adds_a_keyed_collection_still_passes	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer
+per_file_layouts.rs	a_test_file_that_adds_a_keyed_collection_still_passes	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer
 placement_parity.rs	the_lifetime_report_is_clean_over_a_placed_program	closed: selfhost/tests/called_libraries_test.loft::test_what_a_library_is_told_by
-placement_remote.rs	a_remote_library_with_no_address_refuses_and_says_which_variable	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer_next
+placement_remote.rs	a_remote_library_with_no_address_refuses_and_says_which_variable	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer_next
 plan25_nullable_enum.rs	synthesises_a_two_variant_enum	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
-qq_null_typing.rs	null_literal_into_nonnull_is_reported	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-qq_null_typing.rs	nullable_var_into_nonnull_is_reported	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-read_after_move.rs	a_legal_program_is_not_refused	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-record_ptr.rs	the_cells_hold_on_both_backends_in_every_switch_state_under_the_falsifiers	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer
-retbuf_reuse.rs	the_buffer_reuse_gate_is_what_keeps_an_escaping_result_alive	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-retbuf_reuse.rs	the_buffer_reuse_gate_is_what_keeps_a_reassigned_result_alive	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
+qq_null_typing.rs	null_literal_into_nonnull_is_reported	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+qq_null_typing.rs	nullable_var_into_nonnull_is_reported	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+read_after_move.rs	a_legal_program_is_not_refused	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+record_ptr.rs	the_cells_hold_on_both_backends_in_every_switch_state_under_the_falsifiers	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer
+retbuf_reuse.rs	the_buffer_reuse_gate_is_what_keeps_an_escaping_result_alive	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+retbuf_reuse.rs	the_buffer_reuse_gate_is_what_keeps_a_reassigned_result_alive	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
 runtime_logging.rs	an_index_out_of_range_is_logged_once_for_every_kind_of_list	closed: selfhost/tests/called_libraries_test.loft::test_what_a_library_is_told_by
 runtime_logging.rs	a_null_check_guards_a_read_in_a_library_function_that_answers_a_text	closed: selfhost/tests/called_libraries_test.loft::test_what_a_library_is_told_by
-slice_copy.rs	the_copy_and_the_loop_answer_the_same_lines_on_both_backends	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer_next
-stdlib_namespace.rs	a_program_defines_every_private_stdlib_name	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer
-store_lifetime_1522.rs	rebind_keeps_the_buffers_store_interpret	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer_next
-store_lifetime_1522.rs	rebind_keeps_the_buffers_store_native	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer
-store_lifetime_1522.rs	rebind_keeps_the_buffers_store_strict_interpret	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer_next
-store_lifetime_1522.rs	rebind_keeps_the_buffers_store_strict_native	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer
-store_memory_limit.rs	an_ordinary_test_run_is_not_disturbed_by_the_ceiling	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer_next
-store_memory_limit.rs	the_default_ceiling_reaches_a_compiled_test	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer_next
+slice_copy.rs	the_copy_and_the_loop_answer_the_same_lines_on_both_backends	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer_next
+stdlib_namespace.rs	a_program_defines_every_private_stdlib_name	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer
+store_lifetime_1522.rs	rebind_keeps_the_buffers_store_interpret	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer_next
+store_lifetime_1522.rs	rebind_keeps_the_buffers_store_native	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer
+store_lifetime_1522.rs	rebind_keeps_the_buffers_store_strict_interpret	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer_next
+store_lifetime_1522.rs	rebind_keeps_the_buffers_store_strict_native	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer
+store_memory_limit.rs	an_ordinary_test_run_is_not_disturbed_by_the_ceiling	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer_next
+store_memory_limit.rs	the_default_ceiling_reaches_a_compiled_test	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer_next
 store_upgrade.rs	an_unchanged_layout_is_the_identity	closed: selfhost/tests/called_layouts_test.loft::test_each_change_of_a_layout_is_told
 store_upgrade.rs	an_added_field_takes_its_default	closed: selfhost/tests/called_layouts_test.loft::test_each_change_of_a_layout_is_told_next
 store_upgrade.rs	a_removed_field_is_not_kept	closed: selfhost/tests/called_layouts_test.loft::test_each_change_of_a_layout_is_told
@@ -3877,9 +3877,9 @@ store_upgrade.rs	the_linked_flip_both_directions	closed: selfhost/tests/called_l
 store_upgrade.rs	a_reference_without_its_recorded_target_is_refused	closed: selfhost/tests/called_layouts_test.loft::test_each_change_of_a_layout_is_told
 store_upgrade.rs	a_reference_with_its_recorded_target_is_carried	closed: selfhost/tests/called_layouts_test.loft::test_each_change_of_a_layout_is_told_next
 store_upgrade.rs	an_added_or_removed_child_field_upgrades	closed: selfhost/tests/called_layouts_test.loft::test_each_change_of_a_layout_is_told_next
-vector_capacity.rs	a_vector_too_large_for_a_store_stops_the_program	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
+vector_capacity.rs	a_vector_too_large_for_a_store_stops_the_program	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
 vector_literal_element.rs	a_nested_vector_has_one_definition_and_it_holds_the_store_type	closed: selfhost/tests/called_test.loft::test_what_a_frame_holds
-view_field.rs	a_tuple_leaves_the_free_that_asks_what_the_return_hands_up	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer
+view_field.rs	a_tuple_leaves_the_free_that_asks_what_the_return_hands_up	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer
 issue_1109_tuple_return_single_copy.rs	a_tuple_return_copies_its_heap_member_once	closed: selfhost/tests/lowered_tuples_test.loft::test_an_answered_tuple_copies_its_list_once
 issue_1109_tuple_return_single_copy.rs	a_tuple_return_whose_member_is_an_argument_is_unchanged	closed: selfhost/tests/lowered_tuples_test.loft::test_an_answered_tuple_copies_its_list_once
 issue_1109_tuple_return_single_copy.rs	a_tuple_bound_to_a_local_still_copies_its_heap_member	closed: selfhost/tests/lowered_tuples_test.loft::test_an_answered_tuple_copies_its_list_once
@@ -3941,10 +3941,10 @@ ownership_drop_gate.rs	a_refused_cell_is_a_compile_error_and_a_once_cell_is_not	
 ownership_drop_gate.rs	every_cell_disagreeing_with_the_lease_rules_names_its_open_deviation	closed: selfhost/tests/called_test.loft::test_where_a_message_stands (said/calls_places.txt)
 ownership_drop_gate.rs	every_cell_is_distinct_and_mints	leaves: it checks the generator of the Rust test; the cells it made are programs now
 ownership_drop_gate.rs	the_scorer_names_each_kind_of_wrong_release	leaves: it checks the scorer of the Rust test; a held program is compared with the whole trace
-placement_parity.rs	placement_does_not_change_how_many_stores_a_run_needs	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (said/calls_placement.txt)
-placement_parity.rs	native_does_not_place_and_says_so_when_asked_to_insist	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (said/calls_placement.txt)
-fuzz_differential.rs	keyed_generated_agree_across_backends	closed: selfhost/tests/called_compiled_test.loft::test_what_both_backends_do_alike (said/calls_generated.txt)
-c_emit.rs	a_construct_outside_the_scalar_subset_is_refused_by_name	closed: selfhost/tests/called_compiled_test.loft::test_what_both_backends_do_alike (said/calls_generated.txt)
+placement_parity.rs	placement_does_not_change_how_many_stores_a_run_needs	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (said/calls_placement.txt)
+placement_parity.rs	native_does_not_place_and_says_so_when_asked_to_insist	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (said/calls_placement.txt)
+fuzz_differential.rs	keyed_generated_agree_across_backends	closed: selfhost/tests/called_placed_test.loft::test_what_both_backends_do_alike (said/calls_generated.txt)
+c_emit.rs	a_construct_outside_the_scalar_subset_is_refused_by_name	closed: selfhost/tests/called_placed_test.loft::test_what_both_backends_do_alike (said/calls_generated.txt)
 native_loader.rs	a_sibling_compile_does_not_take_over_this_program_s_stub_set	leaves: it guards a process-wide table of the Rust loader, which loft in loft does not have
 placement_worker.rs	a_fault_in_the_library_is_the_callers_error_not_a_dead_worker	leaves: it calls the worker with a function or an argument count that no program can write; the compiler refuses both
 wasm_entry.rs	a_page_s_files_are_read_by_their_name	host: the compiler inside a browser page, which waits for phase P4
@@ -4011,10 +4011,10 @@ lazy_source_not_an_image.rs	a_source_that_is_not_an_image_reports_a_fault	closed
 lazy_source_not_an_image.rs	truncation_still_reads_and_a_broken_signature_does_not	closed: selfhost/tests/called_layouts_test.loft::test_what_does_not_fit_is_said
 ledger.rs	a_shipped_build_records_nothing	closed: selfhost/tests/called_test.loft::test_what_each_half_says_its_own_way
 limits.rs	values_pending_in_nested_calls_up_to_64_kib_run_and_past_it_are_refused	closed: selfhost/tests/called_ends_test.loft::test_values_that_wait_in_nested_calls
-locked_writes.rs	a_write_into_an_exposed_value_is_refused_interpreted	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer_next
-locked_writes.rs	a_write_into_an_exposed_value_is_warned_when_built	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer
+locked_writes.rs	a_write_into_an_exposed_value_is_refused_interpreted	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer_next
+locked_writes.rs	a_write_into_an_exposed_value_is_warned_when_built	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer
 loop_record.rs	the_cells_hold_on_both_backends_in_both_switch_states_under_the_falsifiers	closed: selfhost/tests/called_ends_test.loft::test_what_whole_runs_answer
-native.rs	a_static_link_ships_one_file_that_runs_alone	closed: selfhost/tests/called_compiled_test.loft::test_a_package_brings_its_own_c
+native.rs	a_static_link_ships_one_file_that_runs_alone	closed: selfhost/tests/called_bound_test.loft::test_a_package_brings_its_own_c
 native_no_silent_stub.rs	yield_frame_still_runs_on_both_backends	closed: selfhost/tests/called_ends_test.loft::test_what_whole_runs_answer_too
 native_yield_channel.rs	a_by_value_tuple_from_a_loop_body_still_runs_on_native	closed: selfhost/tests/called_ends_test.loft::test_what_whole_runs_answer
 no_main_test_runner.rs	no_main_runs_zero_param_fns_and_never_panics	closed: selfhost/tests/called_test.loft::test_what_each_half_says_its_own_way
@@ -4036,7 +4036,7 @@ par_discard.rs	an_empty_par_body_runs_its_workers_on_the_interpreter	closed: sel
 par_discard.rs	an_empty_par_body_runs_its_workers_on_native	closed: selfhost/tests/called_ends_test.loft::test_what_whole_runs_answer
 par_element_borrow.rs	par_element_cells_interpret_under_poison	closed: selfhost/tests/called_ends_test.loft::test_what_whole_runs_answer
 par_element_borrow.rs	par_element_cells_native_under_poison	closed: selfhost/tests/called_ends_test.loft::test_what_whole_runs_answer_too
-parse_errors.rs	a_programs_own_reverse_for_a_vector_is_refused	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
+parse_errors.rs	a_programs_own_reverse_for_a_vector_is_refused	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
 parser_statement.rs	complete_statements_are_complete	closed: selfhost/tests/called_prompt_test.loft::test_what_a_session_keeps
 parser_statement.rs	open_constructs_need_more	closed: selfhost/tests/called_prompt_test.loft::test_what_a_session_keeps
 parser_statement.rs	parse_error_rolls_back	closed: selfhost/tests/called_prompt_test.loft::test_what_a_session_keeps
@@ -4047,7 +4047,7 @@ path_inside.rs	a_path_from_elsewhere_stays_inside_its_root	closed: selfhost/test
 per_file_build.rs	a_package_files_unpublished_function_links_from_its_unit_built_alone	closed: selfhost/tests/called_layouts_test.loft::test_what_does_not_fit_is_said
 per_file_build.rs	a_closure_another_file_puts_in_a_types_fn_field_builds_whole	closed: selfhost/tests/called_layouts_test.loft::test_what_does_not_fit_is_said
 pln14_matrix.rs	a_value_answered_as_its_enum_is_kept_and_reads_back	closed: selfhost/tests/called_prompt_test.loft::test_what_a_session_keeps
-profiling.rs	an_armed_network_profile_says_so_when_it_recorded_nothing	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
+profiling.rs	an_armed_network_profile_says_so_when_it_recorded_nothing	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
 pub_visibility.rs	a_name_only_type_is_named_passed_and_read_through_its_pub_field	closed: selfhost/tests/called_libraries_test.loft::test_what_a_library_shows
 pub_visibility.rs	a_name_only_type_is_not_built_outside_its_file	closed: selfhost/tests/called_libraries_test.loft::test_what_a_library_shows
 pub_visibility.rs	an_invisible_type_is_not_named	closed: selfhost/tests/called_libraries_test.loft::test_what_a_library_shows
@@ -4071,12 +4071,12 @@ pub_visibility.rs	package_items_import_bare_for_a_mate	closed: selfhost/tests/ca
 pub_visibility.rs	package_names_collide_as_pub_names_do	closed: selfhost/tests/called_libraries_test.loft::test_what_a_library_shows
 pub_visibility.rs	package_internals_do_not_pass_on_through_pub_use	closed: selfhost/tests/called_libraries_test.loft::test_what_a_library_shows
 pub_visibility.rs	package_tests_see_what_src_shares	closed: selfhost/tests/called_libraries_test.loft::test_what_a_library_shows
-read_after_move.rs	a_read_of_a_moved_name_is_refused_on_both_backends	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-runtime_errors.rs	kind_index_out_of_bounds_vector_soft_halt_surfaces	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-runtime_errors.rs	kind_negative_index_vector_returns_null_and_continues	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-runtime_errors.rs	kind_index_out_of_bounds_vector_of_struct_soft_halt_surfaces	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-runtime_errors.rs	kind_index_out_of_bounds_text_returns_null_and_continues	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-runtime_errors.rs	i1053_parallel_block_arm_assert_halts_the_program	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
+read_after_move.rs	a_read_of_a_moved_name_is_refused_on_both_backends	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+runtime_errors.rs	kind_index_out_of_bounds_vector_soft_halt_surfaces	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+runtime_errors.rs	kind_negative_index_vector_returns_null_and_continues	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+runtime_errors.rs	kind_index_out_of_bounds_vector_of_struct_soft_halt_surfaces	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_last
+runtime_errors.rs	kind_index_out_of_bounds_text_returns_null_and_continues	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+runtime_errors.rs	i1053_parallel_block_arm_assert_halts_the_program	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
 runtime_warnings.rs	skip_named_const_nonzero_divisor	closed: selfhost/tests/called_ends_test.loft::test_what_whole_runs_answer
 runtime_warnings.rs	w4_redundant_amp_warns	closed: selfhost/tests/called_test.loft::test_what_each_half_says_its_own_way
 runtime_warnings.rs	w4_writeback_amp_no_warn	closed: selfhost/tests/called_test.loft::test_what_each_half_says_its_own_way
@@ -4090,47 +4090,47 @@ sandbox_cli.rs	a_program_is_judged_by_the_policy_of_its_package	closed: selfhost
 stdlib_skew.rs	the_untouched_copy_runs_the_program	closed: selfhost/tests/called_layouts_test.loft::test_what_does_not_fit_is_said
 stdlib_skew.rs	an_operator_declared_mid_table_is_refused_by_slot_and_name	closed: selfhost/tests/called_layouts_test.loft::test_what_does_not_fit_is_said
 stdlib_skew.rs	an_operator_past_the_table_names_make_fill	closed: selfhost/tests/called_layouts_test.loft::test_what_does_not_fit_is_said
-store_image_sound.rs	a_save_answers_true_for_what_a_load_takes	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer
-store_lifetime_1522.rs	the_pairing_is_load_bearing	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer_next
+store_image_sound.rs	a_save_answers_true_for_what_a_load_takes	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer
+store_lifetime_1522.rs	the_pairing_is_load_bearing	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer_next
 store_persist_loft.rs	a_hash_written_under_either_bucket_sizing_reads_under_both	closed: selfhost/tests/called_layouts_test.loft::test_what_does_not_fit_is_said
 store_upgrade.rs	cell_every_whole_image_loader_converts	closed: selfhost/tests/called_ends_test.loft::test_what_whole_runs_answer_too
 store_upgrade.rs	cell_store_load_url_pins_the_sidecar_when_asked	closed: selfhost/tests/called_ends_test.loft::test_what_whole_runs_answer
-test_base_equivalence.rs	a_shared_library_parse_answers_what_a_private_one_did	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer_next
-test_base_equivalence.rs	deny_warnings_still_sees_the_librarys_own_warning	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer
+test_base_equivalence.rs	a_shared_library_parse_answers_what_a_private_one_did	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer_next
+test_base_equivalence.rs	deny_warnings_still_sees_the_librarys_own_warning	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer
 twin_base.rs	the_cells_hold_on_both_backends_in_both_switch_states_under_the_falsifiers	closed: selfhost/tests/called_ends_test.loft::test_what_whole_runs_answer
-upper_case_local_lint.rs	a_real_upper_case_local_is_still_advised	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
-variant_field_semantics.rs	variant_field_cells_interpret	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer_next
-variant_field_semantics.rs	variant_field_cells_native	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer
-variant_field_semantics.rs	the_diagnostic_opt_out_does_not_change_the_answer	closed: selfhost/tests/called_programs_test.loft::test_what_replayed_programs_answer
+upper_case_local_lint.rs	a_real_upper_case_local_is_still_advised	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
+variant_field_semantics.rs	variant_field_cells_interpret	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer_next
+variant_field_semantics.rs	variant_field_cells_native	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer
+variant_field_semantics.rs	the_diagnostic_opt_out_does_not_change_the_answer	closed: selfhost/tests/called_held_test.loft::test_what_replayed_programs_answer
 view_field.rs	the_cells_hold_on_both_backends_under_every_falsifier	closed: selfhost/tests/called_ends_test.loft::test_what_whole_runs_answer_too
-issues/references.rs	pln102_comparison_is_non_associative	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer
-issues/references.rs	pln102_boolean_integer_comparison_rejected	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
+issues/references.rs	pln102_comparison_is_non_associative	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer
+issues/references.rs	pln102_boolean_integer_comparison_rejected	closed: selfhost/tests/called_held_test.loft::test_what_programs_answer_next
 log_config.rs	execution_log_shows_a_function_value_as_a_fn_ref	closed: selfhost/tests/debug_log_test.loft::test_a_function_value_is_shown_by_its_place
-native.rs	native_crate_package_links_and_runs_via_cabi	closed: selfhost/tests/called_compiled_test.loft::test_a_package_brings_its_own_c
-native.rs	a_vector_a_native_fills_is_no_shared_constant	closed: selfhost/tests/called_compiled_test.loft::test_a_package_brings_its_own_c
-compile_is_bounded.rs	a_holder_copied_into_itself_compiles_in_bounded_memory	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_next
-dropped_writes.rs	each_unguarded_dropped_write_reports_once_and_a_guarded_one_never_interpreted	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers
-dropped_writes.rs	each_unguarded_dropped_write_reports_once_and_a_guarded_one_never_native	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_next
-dropped_writes.rs	a_thousand_dropped_writes_at_one_place_are_rate_limited	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_at_the_end
-fault_position_honesty.rs	an_uncovered_fault_does_not_borrow_an_earlier_statements_line	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_last
-fault_position_honesty.rs	an_uncovered_fault_never_names_a_file_the_program_never_used	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_at_the_end
-imports.rs	pln13_c101_reserved_names_and_std_qualifier	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers
-log_threads.rs	a_site_is_limited_per_thread_and_the_counts_join	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_next
-log_threads.rs	a_worker_starts_with_the_counts_of_its_starter	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_last
-package_layout.rs	i826_call_into_importer_names_the_boundary	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_at_the_end
-package_layout.rs	i826_two_used_files_are_not_a_multi_package_collision	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers
-package_layout.rs	shared_sibling_carries_types_and_functions	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_next
+native.rs	native_crate_package_links_and_runs_via_cabi	closed: selfhost/tests/called_bound_test.loft::test_a_package_brings_its_own_c
+native.rs	a_vector_a_native_fills_is_no_shared_constant	closed: selfhost/tests/called_bound_test.loft::test_a_package_brings_its_own_c
+compile_is_bounded.rs	a_holder_copied_into_itself_compiles_in_bounded_memory	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_next
+dropped_writes.rs	each_unguarded_dropped_write_reports_once_and_a_guarded_one_never_interpreted	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers
+dropped_writes.rs	each_unguarded_dropped_write_reports_once_and_a_guarded_one_never_native	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_next
+dropped_writes.rs	a_thousand_dropped_writes_at_one_place_are_rate_limited	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_at_the_end
+fault_position_honesty.rs	an_uncovered_fault_does_not_borrow_an_earlier_statements_line	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_last
+fault_position_honesty.rs	an_uncovered_fault_never_names_a_file_the_program_never_used	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_at_the_end
+imports.rs	pln13_c101_reserved_names_and_std_qualifier	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers
+log_threads.rs	a_site_is_limited_per_thread_and_the_counts_join	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_next
+log_threads.rs	a_worker_starts_with_the_counts_of_its_starter	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_last
+package_layout.rs	i826_call_into_importer_names_the_boundary	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_at_the_end
+package_layout.rs	i826_two_used_files_are_not_a_multi_package_collision	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers
+package_layout.rs	shared_sibling_carries_types_and_functions	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_next
 package_layout.rs	a_mutual_use_pair_answers_the_same_in_both_load_orders	closed: selfhost/tests/called_libraries_test.loft::test_the_files_of_a_package
-strings.rs	string_scope	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_next
-strings.rs	loop_variable	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_last
-suggestions.rs	fix_all_leaves_conditional_fixes_alone	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers
-vector_literal_element.rs	a_literal_of_record_locals_registers_an_element_borrowing_nothing	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_last
-issues/fields_and_lambdas.rs	p4d_fn_ref_field_default_init	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_last
-issues/modules.rs	a_delegating_producer_binds_its_companion_cleanly	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers_last
+strings.rs	string_scope	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_next
+strings.rs	loop_variable	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_last
+suggestions.rs	fix_all_leaves_conditional_fixes_alone	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers
+vector_literal_element.rs	a_literal_of_record_locals_registers_an_element_borrowing_nothing	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_last
+issues/fields_and_lambdas.rs	p4d_fn_ref_field_default_init	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_last
+issues/modules.rs	a_delegating_producer_binds_its_companion_cleanly	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers_last
 store_memory_limit.rs	a_runaway_allocation_stops_at_the_ceiling_and_names_the_type	closed: selfhost/tests/called_ends_test.loft::test_the_ceiling_of_the_heap
 store_memory_limit.rs	the_ceiling_can_be_turned_off	closed: selfhost/tests/called_ends_test.loft::test_the_ceiling_of_the_heap
 store_memory_limit.rs	an_unreadable_limit_keeps_the_default_and_says_so	closed: selfhost/tests/called_ends_test.loft::test_the_ceiling_of_the_heap
-multiplayer_v5.rs	v5_t5_world_tick_and_decay	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers
+multiplayer_v5.rs	v5_t5_world_tick_and_decay	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers
 accessor_borrow.rs	an_accessors_returned_view_names_its_parameter	closed: selfhost/tests/called_listings_test.loft::test_what_the_compiler_makes_of_a_program (the case of that name)
 append_in_place.rs	a_route_r_callee_builds_the_element_in_place_and_an_nrvo_callee_keeps_the_copy	closed: selfhost/tests/called_listings_test.loft::test_what_the_compiler_makes_of_a_program (the case of that name)
 append_in_place.rs	a_heap_record_builder_takes_the_element_and_a_struct_enum_field_keeps_the_copy	closed: selfhost/tests/called_listings_test.loft::test_what_the_compiler_makes_of_a_program_second (the case of that name)
@@ -4199,34 +4199,34 @@ coroutine_vector.rs	the_rule_inlines_exactly_the_walks_it_admits	closed: selfhos
 coroutine_view.rs	an_item_read_in_place_answers_what_its_copy_answers	closed: selfhost/tests/called_generators_test.loft::test_a_walk_over_a_generator_third (the case of that name)
 apart_mint.rs	the_switch_takes_every_apart_header_away	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes (the case of that name)
 apart_records.rs	the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes (the case of that name)
-apart_records.rs	the_switch_emits_no_apart_record	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_second (the case of that name)
-apart_value.rs	the_switch_leaves_every_record_in_the_store	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_third (the case of that name)
+apart_records.rs	the_switch_emits_no_apart_record	closed: selfhost/tests/called_emitted_second_test.loft::test_the_c_a_program_becomes_second (the case of that name)
+apart_value.rs	the_switch_leaves_every_record_in_the_store	closed: selfhost/tests/called_emitted_third_test.loft::test_the_c_a_program_becomes_third (the case of that name)
 callee_inputs.rs	the_switch_emits_no_twin_and_no_twin_call_for_a_path_argument	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes (the case of that name)
-callee_inputs.rs	the_switch_emits_no_twin_and_no_twin_call	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_fourth (the case of that name)
-closure_bind_move.rs	a_bind_nothing_reads_after_leaves_no_store_test	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_fourth (the case of that name)
+callee_inputs.rs	the_switch_emits_no_twin_and_no_twin_call	closed: selfhost/tests/called_emitted_fourth_test.loft::test_the_c_a_program_becomes_fourth (the case of that name)
+closure_bind_move.rs	a_bind_nothing_reads_after_leaves_no_store_test	closed: selfhost/tests/called_emitted_fourth_test.loft::test_the_c_a_program_becomes_fourth (the case of that name)
 closure_bind_move.rs	the_switch_puts_the_store_tests_back	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes (the case of that name)
-complete_write.rs	the_switch_restores_every_prefill	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_second (the case of that name)
+complete_write.rs	the_switch_restores_every_prefill	closed: selfhost/tests/called_emitted_second_test.loft::test_the_c_a_program_becomes_second (the case of that name)
 decode_structure.rs	the_roots_and_the_twins_are_where_the_cells_say	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes (the case of that name)
-decode_structure.rs	the_switch_builds_every_decoded_value	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_second (the case of that name)
-decode_structure.rs	the_cells_hold_on_the_release_build	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_third (the case `the_cells_of_a_decoded_value_hold_on_the_release_build`)
-decode_view.rs	the_roots_and_the_region_are_where_the_cells_say	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_fourth (the case of that name)
+decode_structure.rs	the_switch_builds_every_decoded_value	closed: selfhost/tests/called_emitted_second_test.loft::test_the_c_a_program_becomes_second (the case of that name)
+decode_structure.rs	the_cells_hold_on_the_release_build	closed: selfhost/tests/called_emitted_third_test.loft::test_the_c_a_program_becomes_third (the case `the_cells_of_a_decoded_value_hold_on_the_release_build`)
+decode_view.rs	the_roots_and_the_region_are_where_the_cells_say	closed: selfhost/tests/called_emitted_fourth_test.loft::test_the_c_a_program_becomes_fourth (the case of that name)
 decode_view.rs	the_switch_keeps_every_field_owned	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes (the case of that name)
-decode_view.rs	the_cells_hold_on_the_release_build	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_second (the case `the_cells_of_a_decoded_text_hold_on_the_release_build`)
-decode_view.rs	direct_slice_and_byte_range_field_literals_are_admitted_as_spans	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_third (the case of that name)
-hand_over_rotate.rs	the_cells_answer_the_interpreter_in_both_switch_states_under_the_falsifiers	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_second (the case of that name)
-hand_over_rotate.rs	the_switch_emits_no_site	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_fourth (the case of that name)
-inplace_callee_hoist.rs	a_loop_calling_an_in_place_setter_hoists_and_a_grower_blocks	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_second (the case of that name)
-inplace_callee_hoist.rs	the_switch_restores_the_unhoisted_form	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_second (the case `a_loop_calling_an_in_place_setter_hoists_and_a_grower_blocks`)
-introspect_dispatch.rs	a_static_dispatched_call_lowers_to_a_direct_call	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_third (the case of that name)
-keyed_element_borrow.rs	keyed_element_is_typed_as_a_borrow	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_fourth (the case of that name)
+decode_view.rs	the_cells_hold_on_the_release_build	closed: selfhost/tests/called_emitted_second_test.loft::test_the_c_a_program_becomes_second (the case `the_cells_of_a_decoded_text_hold_on_the_release_build`)
+decode_view.rs	direct_slice_and_byte_range_field_literals_are_admitted_as_spans	closed: selfhost/tests/called_emitted_third_test.loft::test_the_c_a_program_becomes_third (the case of that name)
+hand_over_rotate.rs	the_cells_answer_the_interpreter_in_both_switch_states_under_the_falsifiers	closed: selfhost/tests/called_emitted_second_test.loft::test_the_c_a_program_becomes_second (the case of that name)
+hand_over_rotate.rs	the_switch_emits_no_site	closed: selfhost/tests/called_emitted_fourth_test.loft::test_the_c_a_program_becomes_fourth (the case of that name)
+inplace_callee_hoist.rs	a_loop_calling_an_in_place_setter_hoists_and_a_grower_blocks	closed: selfhost/tests/called_emitted_second_test.loft::test_the_c_a_program_becomes_second (the case of that name)
+inplace_callee_hoist.rs	the_switch_restores_the_unhoisted_form	closed: selfhost/tests/called_emitted_second_test.loft::test_the_c_a_program_becomes_second (the case `a_loop_calling_an_in_place_setter_hoists_and_a_grower_blocks`)
+introspect_dispatch.rs	a_static_dispatched_call_lowers_to_a_direct_call	closed: selfhost/tests/called_emitted_third_test.loft::test_the_c_a_program_becomes_third (the case of that name)
+keyed_element_borrow.rs	keyed_element_is_typed_as_a_borrow	closed: selfhost/tests/called_emitted_fourth_test.loft::test_the_c_a_program_becomes_fourth (the case of that name)
 lazy_split.rs	the_switch_restores_the_vector_everywhere	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes (the case of that name)
-mint_hoist.rs	the_switch_restores_the_per_iteration_reads	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_second (the case of that name)
-push_hoist.rs	the_switch_hoists_no_push	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_third (the case of that name)
+mint_hoist.rs	the_switch_restores_the_per_iteration_reads	closed: selfhost/tests/called_emitted_second_test.loft::test_the_c_a_program_becomes_second (the case of that name)
+push_hoist.rs	the_switch_hoists_no_push	closed: selfhost/tests/called_emitted_third_test.loft::test_the_c_a_program_becomes_third (the case of that name)
 ranged_call_vars.rs	the_c_guards_the_walk_and_calls_the_ranged_twin	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes (the case of that name)
-repeat_run.rs	a_run_of_one_constant_is_one_fill_and_anything_else_keeps_its_pushes	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_second (the case of that name)
-repeat_run.rs	the_switch_keeps_every_push	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_second (the case `a_run_of_one_constant_is_one_fill_and_anything_else_keeps_its_pushes`)
-retbuf_adopt.rs	the_switch_restores_the_delivery_copies	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_third (the case of that name)
-view_header.rs	the_switch_restores_the_runtime_reads	closed: selfhost/tests/called_emitted_test.loft::test_the_c_a_program_becomes_fourth (the case of that name)
+repeat_run.rs	a_run_of_one_constant_is_one_fill_and_anything_else_keeps_its_pushes	closed: selfhost/tests/called_emitted_second_test.loft::test_the_c_a_program_becomes_second (the case of that name)
+repeat_run.rs	the_switch_keeps_every_push	closed: selfhost/tests/called_emitted_second_test.loft::test_the_c_a_program_becomes_second (the case `a_run_of_one_constant_is_one_fill_and_anything_else_keeps_its_pushes`)
+retbuf_adopt.rs	the_switch_restores_the_delivery_copies	closed: selfhost/tests/called_emitted_third_test.loft::test_the_c_a_program_becomes_third (the case of that name)
+view_header.rs	the_switch_restores_the_runtime_reads	closed: selfhost/tests/called_emitted_fourth_test.loft::test_the_c_a_program_becomes_fourth (the case of that name)
 codegen_emitter.rs	pln118_arce_owned_reassign_emits_sentinel	closed: selfhost/tests/called_lowered_test.loft::test_what_a_program_is_lowered_to_second (the case `a_record_set_again_in_a_loop_leaves_its_slot_empty`)
 codegen_emitter.rs	nested_tuple_copy_does_not_free_its_source	closed: selfhost/tests/called_lowered_test.loft::test_what_a_program_is_lowered_to (the case of that name)
 diagnostic_reach.rs	same_lint_reaches_the_library_author_who_can_fix_it	closed: selfhost/tests/called_lowered_test.loft::test_what_a_program_is_lowered_to_second (the case of that name)
@@ -4757,7 +4757,7 @@ multiplayer_v3.rs	v3_http_routing	closed: selfhost/tests/served_programs_test.lo
 multiplayer_v3.rs	v3_full_game_over_websocket	closed: selfhost/tests/served_programs_test.loft::test_a_game_is_played_over_the_port_that_serves_the_page
 c_emit.rs	every_stdlib_native_has_a_c_arm_or_a_named_refusal	closed: selfhost/tests/stdlib_c_forms_test.loft::test_every_function_without_a_body_has_a_c_form
 store_diff.rs	the_store_differential_reports_its_plant_and_passes_agreeing_stores	output: waits for row 45 of PORT_WORK (`LOFT_STORE_DUMP`)
-c_emit.rs	a_backend_finds_the_layers_header_wherever_the_two_are_installed	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (the case of its name in `said/calls_bindings.txt`)
+c_emit.rs	a_backend_finds_the_layers_header_wherever_the_two_are_installed	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (the case of its name in `said/calls_bindings.txt`)
 c_emit.rs	native_c_writes_a_wasm_module_a_wasi_host_runs	closed: selfhost/tests/called_pages_test.loft::test_a_page_runs_its_program (the case of its name in `said/calls_pages.txt`; Node is the WASI host)
 par_contexts.rs	loops_at_once_race_on_nothing_under_thread_sanitizer	closed: selfhost/tests/called_built_test.loft::test_the_c_of_a_program_compiled_by_itself (the case of its name in `said/calls_built.txt`)
 doc_command.rs	out_flag_redirects_the_output	closed: selfhost/tests/called_libraries_test.loft::test_the_modules_of_a_package (the case of its name in `said/calls_own_modules.txt`)
@@ -4861,13 +4861,13 @@ registry_e2e.rs	unresolved_uses_read_and_ask_the_registry_index_once_per_run	clo
 registry_e2e.rs	cli_check_with_unresolved_uses_asks_the_registry_once	closed: selfhost/tests/auto_install_test.loft::test_unresolved_libraries_read_and_ask_the_index_once_in_a_run
 registry_e2e.rs	a_released_library_artifact_runs_compiled_without_rustc	host: waits for a loft half of scripts/release-lib-artifacts.sh
 doc_hygiene.rs	the_generated_pages_match_their_sources	closed: selfhost/tests/site_test.loft::test_the_committed_pages_are_what_the_generator_makes
-limits.rs	variables_up_to_64_kib_run_and_past_it_are_refused	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers (calls_answers, variables_up_to_64_kib_run_and_past_it_are_refused)
-limits.rs	lowered_limits_refuse_one_integer_more	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers (calls_answers, lowered_limits_refuse_one_integer_more)
-parse_errors.rs	default_arg_type_mismatch	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers (calls_answers, default_arg_type_mismatch)
-parse_errors.rs	a_list_of_only_null_asks_for_its_type	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers (calls_answers, a_list_of_only_null_asks_for_its_type)
-rpc.rs	rpc_a_failed_run_says_what_ended_it	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers (calls_answers, rpc_a_failed_run_says_what_ended_it)
-upper_case_local_lint.rs	a_name_that_resolves_to_no_declaration_is_still_advised	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers (calls_answers, a_name_that_resolves_to_no_declaration_is_still_advised)
-issues/fields_and_lambdas.rs	p4d_fn_ref_field_bare_default	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers (calls_answers, p4d_fn_ref_field_bare_default)
+limits.rs	variables_up_to_64_kib_run_and_past_it_are_refused	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers (calls_answers, variables_up_to_64_kib_run_and_past_it_are_refused)
+limits.rs	lowered_limits_refuse_one_integer_more	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers (calls_answers, lowered_limits_refuse_one_integer_more)
+parse_errors.rs	default_arg_type_mismatch	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers (calls_answers, default_arg_type_mismatch)
+parse_errors.rs	a_list_of_only_null_asks_for_its_type	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers (calls_answers, a_list_of_only_null_asks_for_its_type)
+rpc.rs	rpc_a_failed_run_says_what_ended_it	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers (calls_answers, rpc_a_failed_run_says_what_ended_it)
+upper_case_local_lint.rs	a_name_that_resolves_to_no_declaration_is_still_advised	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers (calls_answers, a_name_that_resolves_to_no_declaration_is_still_advised)
+issues/fields_and_lambdas.rs	p4d_fn_ref_field_bare_default	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers (calls_answers, p4d_fn_ref_field_bare_default)
 runtime_logging.rs	every_fault_kind_reports_once_at_its_line_on_every_backend	closed: selfhost/tests/called_ends_test.loft::test_what_a_fault_writes_to_the_log (calls_fault_log)
 ownership_fuzz_gate.rs	fuzz_gate_positive_control_pairs	closed: selfhost/tests/scripts_test.loft::test_the_made_up_programs_find_what_is_planted
 repl_doc.rs	every_catalogue_entry_is_reachable_from_features	closed: selfhost/tests/overview_test.loft::test_every_entry_is_reached_from_the_features
@@ -4988,7 +4988,7 @@ windows_probe.rs	probe_sequential_rebind_latency	leaves: it reports what Windows
 windows_probe.rs	probe_udp_beside_tcp_on_one_port	leaves: it reports what Windows does and asks nothing of loft
 serve.rs	serve_apply_holds_saved_edits_and_carries_the_world	closed: selfhost/tests/serve_apply_test.loft::test_an_edit_waits_for_apply_and_a_build_for_its_swap
 engine_host_placed.rs	the_engine_host_serves_the_same_client_from_either_placement	closed: selfhost/tests/kernel_client_test.loft::test_a_kernel_in_a_process_of_its_own_serves_the_same
-placement_worker.rs	a_finding_for_the_author_does_not_stop_the_worker	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (calls_placement, a_finding_for_the_author_does_not_stop_the_worker)
+placement_worker.rs	a_finding_for_the_author_does_not_stop_the_worker	closed: selfhost/tests/called_placed_test.loft::test_a_library_in_another_process_answers_the_same (calls_placement, a_finding_for_the_author_does_not_stop_the_worker)
 server_natives.rs	the_server_natives_answer_the_same_on_the_interpreter	closed: selfhost/tests/server_component_test.loft::test_the_serving_component_answers_the_wire
 server_natives.rs	the_server_natives_answer_the_same_on_the_c	closed: selfhost/tests/server_component_test.loft::test_the_serving_component_answers_the_wire
 engine_host_audience.rs	kernel_port_matches_original	closed: selfhost/tests/kernel_client_test.loft::test_the_two_servers_of_the_board_say_the_same
@@ -5005,8 +5005,8 @@ native_loader.rs	a_package_s_own_native_library_is_refused_on_every_backend	clos
 error_path_state.rs	f11_4_driver_mode_anchors_at_the_program_dir	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads (calls_loads, a_file_is_written_beside_its_program)
 store_upgrade.rs	cell_a_repeated_group_fact_replaces_the_first	closed: selfhost/tests/called_layouts_test.loft (calls_upgrades, a_group_stated_twice_in_a_stores_layout)
 html_wasm.rs	html_debug_is_refused	closed: selfhost/tests/called_pages_test.loft::test_a_page_runs_its_program (calls_pages, html_debug_is_refused)
-constant_writes.rs	a_write_into_a_constant_is_refused_when_built_interpreted	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers (calls_answers, the cases of a write into a constant)
-constant_writes.rs	a_write_into_a_constant_is_refused_when_built_native	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers (calls_answers, the cases of a write into a constant)
+constant_writes.rs	a_write_into_a_constant_is_refused_when_built_interpreted	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers (calls_answers, the cases of a write into a constant)
+constant_writes.rs	a_write_into_a_constant_is_refused_when_built_native	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers (calls_answers, the cases of a write into a constant)
 lib_flag_override.rs	a_declared_path_dependency_outranks_a_stray_lib	closed: selfhost/tests/called_libraries_test.loft::test_a_library_without_a_manifest (calls_resolution, a_declared_path_dependency_outranks_a_stray_lib)
 lib_flag_override.rs	a_lib_flag_inside_the_package_outranks_a_pin	closed: selfhost/tests/called_libraries_test.loft::test_a_library_without_a_manifest (calls_resolution, a_lib_flag_inside_the_package_outranks_a_pin)
 lib_flag_override.rs	a_lib_flag_outranks_a_pin_and_says_so	closed: selfhost/tests/called_libraries_test.loft::test_a_library_without_a_manifest (calls_resolution, a_lib_flag_outranks_a_pin_and_says_so)
@@ -5048,7 +5048,7 @@ own_package_resolution.rs	a_package_directory_named_after_it_still_binds_its_own
 own_package_resolution.rs	a_package_directory_not_named_after_it_binds_its_own_entry	closed: selfhost/tests/called_libraries_test.loft::test_a_library_without_a_manifest (calls_resolution, a_package_directory_not_named_after_it_binds_its_own_entry)
 own_package_resolution.rs	a_package_without_a_declared_entry_finds_its_own_src_modules	closed: selfhost/tests/called_libraries_test.loft::test_a_library_without_a_manifest (calls_resolution, a_package_without_a_declared_entry_finds_its_own_src_modules)
 own_package_resolution.rs	a_sibling_directory_carrying_the_name_does_not_outrank_the_package	closed: selfhost/tests/called_libraries_test.loft::test_a_library_without_a_manifest (calls_resolution, a_sibling_directory_carrying_the_name_does_not_outrank_the_package)
-native.rs	a_lazy_read_gives_one_answer_down_rust_and_down_loft	closed: selfhost/tests/called_compiled_test.loft::test_what_both_backends_do_alike (calls_generated, a_lazy_read_gives_one_answer_down_rust_and_down_loft)
+native.rs	a_lazy_read_gives_one_answer_down_rust_and_down_loft	closed: selfhost/tests/called_placed_test.loft::test_what_both_backends_do_alike (calls_generated, a_lazy_read_gives_one_answer_down_rust_and_down_loft)
 manifest_less_resolution.rs	arc_d_install_outside_a_package_declares_one_and_the_pin_holds	closed: selfhost/tests/called_libraries_test.loft::test_the_tests_of_a_dependency (calls_deps, install_outside_a_package_declares_one_and_the_pin_holds)
 manifest_less_resolution.rs	a_lock_pin_the_manifest_has_moved_away_from_does_not_load	closed: selfhost/tests/called_libraries_test.loft::test_the_tests_of_a_dependency (calls_deps, a_lock_pin_the_manifest_has_moved_away_from_does_not_load)
 manifest_less_resolution.rs	a_dependency_resolves_its_use_through_the_consumer_lock	closed: selfhost/tests/called_libraries_test.loft::test_the_tests_of_a_dependency (calls_deps, a_dependency_resolves_its_use_through_the_consumer_lock)
@@ -5057,7 +5057,7 @@ path_dependency_resolution.rs	a_registry_dep_still_outranks_a_same_named_local_f
 lib_rustc_free.rs	a_rust_only_native_part_is_refused_by_its_librarys_name	closed: selfhost/tests/called_libraries_test.loft::test_builders_load_their_library (calls_builders, a_rust_only_native_part_is_refused_by_its_librarys_name)
 registry_sign_scope.rs	a_key_present_machine_ships_autonomously_with_the_file_signer	closed: selfhost/tests/called_libraries_test.loft::test_what_a_package_asks_for (calls_packages, a_key_present_machine_ships_with_the_file_signer)
 registry_sign_scope.rs	a_key_absent_machine_says_so_and_runs_in_review_mode	closed: selfhost/tests/called_libraries_test.loft::test_what_a_package_asks_for (calls_packages, a_key_absent_machine_says_so_and_runs_in_review_mode)
-wrap.rs	p89_stacktrace_schema_fields_exist	closed: selfhost/tests/called_programs_test.loft::test_what_a_program_of_its_own_answers (calls_answers, a_stack_frame_tells_every_field_of_its_values)
+wrap.rs	p89_stacktrace_schema_fields_exist	closed: selfhost/tests/called_answers_test.loft::test_what_a_program_of_its_own_answers (calls_answers, a_stack_frame_tells_every_field_of_its_values)
 exit_codes.rs	moros_glb_cli_end_to_end	closed: selfhost/tests/called_libraries_test.loft::test_what_a_program_loads (calls_loads, a_map_of_moros_becomes_a_glb)
 check_line_audiences.rs	the_live_host_still_gets_the_source_and_artifact_it_parses	closed: selfhost/tests/called_ends_test.loft::test_how_a_run_ends (calls_exits, the_live_host_is_given_the_source_and_the_artifact)
 compile_scaling.rs	issue854_a_vector_literal_compiles_in_linear_time	closed: selfhost/tests/called_ends_test.loft::test_how_a_run_ends (calls_exits, a_list_of_twenty_thousand_is_checked_in_time)
@@ -5110,9 +5110,18 @@ paged_browser.rs	store_load_url_verifies_the_hash_in_the_browser	closed: selfhos
 paged_browser.rs	a_stated_size_past_a_32_bit_page_table_is_refused_in_the_browser	closed: selfhost/tests/called_pages_test.loft::test_a_page_runs_its_program (calls_pages, a_page_refuses_a_store_said_to_be_larger_than_it_can_read)
 native.rs	a_c_shim_links_into_the_wasm_target	closed: selfhost/tests/called_pages_test.loft::test_a_page_runs_its_program (calls_pages, c_shims_are_linked_into_the_module)
 native.rs	two_c_shims_link_into_the_wasm_target	closed: selfhost/tests/called_pages_test.loft::test_a_page_runs_its_program (calls_pages, c_shims_are_linked_into_the_module)
-web_natives.rs	the_web_natives_answer_the_same_on_every_backend	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (calls_bindings, what_the_web_library_sends_and_receives)
-native.rs	a_sql_cursor_walks_real_rows_and_keeps_null_apart_from_empty	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (calls_bindings, rows_of_a_database_through_a_shim)
-native.rs	a_c_library_handle_survives_the_round_trip_and_carries_its_error	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (calls_bindings, a_handle_of_a_c_library_goes_back_and_forth)
-native.rs	a_c_binding_reaches_a_versioned_system_library_on_both_backends	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (calls_bindings, a_program_reads_a_versioned_system_library)
-native.rs	a_test_local_name_shadowing_a_library_fn_compiles_natively_878	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (calls_bindings, a_tests_own_function_named_as_one_of_its_library)
-native.rs	a_shipped_c_library_travels_with_the_program	closed: selfhost/tests/called_compiled_test.loft::test_what_a_c_binding_carries (calls_bindings, a_shipped_program_brings_its_c_library)
+web_natives.rs	the_web_natives_answer_the_same_on_every_backend	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (calls_bindings, what_the_web_library_sends_and_receives)
+native.rs	a_sql_cursor_walks_real_rows_and_keeps_null_apart_from_empty	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (calls_bindings, rows_of_a_database_through_a_shim)
+native.rs	a_c_library_handle_survives_the_round_trip_and_carries_its_error	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (calls_bindings, a_handle_of_a_c_library_goes_back_and_forth)
+native.rs	a_c_binding_reaches_a_versioned_system_library_on_both_backends	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (calls_bindings, a_program_reads_a_versioned_system_library)
+native.rs	a_test_local_name_shadowing_a_library_fn_compiles_natively_878	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (calls_bindings, a_tests_own_function_named_as_one_of_its_library)
+native.rs	a_shipped_c_library_travels_with_the_program	closed: selfhost/tests/called_bound_test.loft::test_what_a_c_binding_carries (calls_bindings, a_shipped_program_brings_its_c_library)
+host_call.rs	int_in_int_out	closed: selfhost/tests/host_call_test.loft::test_a_c_program_calls_loft (selfhost/crt/tests/host_call_live.c, the block of that name)
+host_call.rs	text_in_text_out	closed: selfhost/tests/host_call_test.loft::test_a_c_program_calls_loft (selfhost/crt/tests/host_call_live.c, the block of that name)
+host_call.rs	a_text_answer_beside_a_list_built_in_the_function	closed: selfhost/tests/host_call_test.loft::test_a_c_program_calls_loft (selfhost/crt/tests/host_call_live.c, the block of that name)
+host_call.rs	boolean_and_single_returns	closed: selfhost/tests/host_call_test.loft::test_a_c_program_calls_loft (selfhost/crt/tests/host_call_live.c, the block of that name)
+host_call.rs	a_narrow_argument_does_not_inherit_the_previous_calls_bytes	closed: selfhost/tests/host_call_test.loft::test_a_c_program_calls_loft (selfhost/crt/tests/host_call_live.c, the block of that name)
+host_call.rs	narrow_integers_keep_their_sign_across_a_host_call	closed: selfhost/tests/host_call_test.loft::test_a_c_program_calls_loft (selfhost/crt/tests/host_call_live.c, the block of that name)
+host_call.rs	arg_count_mismatch	closed: selfhost/tests/host_call_test.loft::test_a_c_program_calls_loft (selfhost/crt/tests/host_call_live.c, the block of that name)
+host_call.rs	arg_type_mismatch	closed: selfhost/tests/host_call_test.loft::test_a_c_program_calls_loft (selfhost/crt/tests/host_call_live.c, the block of that name)
+host_call.rs	runtime_error_surfaces	closed: selfhost/tests/host_call_test.loft::test_a_c_program_calls_loft (selfhost/crt/tests/host_call_live.c, the block of that name)

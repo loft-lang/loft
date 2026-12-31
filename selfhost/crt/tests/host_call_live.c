@@ -309,9 +309,12 @@ static void test_formatter_host_calls(const char *fmt_loft_path) {
 
 int main(int argc, char **argv) {
     const char *fmt_path = argc > 1 ? argv[1] : "tools/fmt/whole.loft";
-    test_basic_host_calls();
-    test_from_library_dir();
-    test_formatter_host_calls(fmt_path);
+    /* One part alone (`calls`, `library`, `formatter`), or all three. */
+    const char *part = argc > 2 ? argv[2] : "";
+    if (!*part || !strcmp(part, "calls")) test_basic_host_calls();
+    if (!*part || !strcmp(part, "library")) test_from_library_dir();
+    if (!*part || !strcmp(part, "formatter")) test_formatter_host_calls(fmt_path);
+    CHECK(g_passed > 0, "no part is named %s", part);
     printf("host_call_live: %d checks passed\n", g_passed);
     return 0;
 }

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @I74 — what a compiled library, a kept program and a C binding answer beside the interpreted ones.
+// @I74 — what a compiled library answers beside the interpreted one.
 // The cases are `said/calls_*.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
 //
 // CHANNEL: the text and the exit code of each call.
@@ -15,26 +15,3 @@ fn test_a_library_compiled_or_not() { called::holds("calls_native_parity", 10); 
 
 // What a program and a compiled library hand each other.
 fn test_a_compiled_library() { called::holds("calls_native_libraries", 20); }
-
-// A program that is kept compiled answers as it did cold, until something it was made from changes.
-fn test_a_kept_program() { called::holds("calls_kept_programs", 22); }
-
-// What `--native` hands a test, and what the C compiler refuses; a walk over a range of a sorted list.
-fn test_what_a_native_run_adds() { called::holds("calls_natively", 3); }
-
-// C libraries and shims bound with `#c`, on both backends: what crosses, what a declaration is refused for, and the
-// databases behind one interface.
-fn test_what_a_c_binding_carries() { called::holds("calls_bindings", 35); }
-
-// A library that asks for a process of its own (`placement`) answers as one beside the program does.
-fn test_a_library_in_another_process_answers_the_same() { called::holds("calls_placement", 22); }
-
-// A compiled library in the interpreter's own process, on the interpreter's stores.
-fn test_a_compiled_library_on_the_interpreters_stores() { called::holds("calls_hosted_units", 4); }
-
-// A package with C of its own: its tests on both backends, and a program that carries that C in its one file.
-fn test_a_package_brings_its_own_c() { called::holds("calls_of_c", 2); }
-
-// Two programs made for both backends: what a keyed collection holds after its writes, worked out by hand, and a
-// function neither has a body for.
-fn test_what_both_backends_do_alike() { called::holds("calls_generated", 3); }

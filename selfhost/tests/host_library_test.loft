@@ -1,0 +1,13 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I85 — a C program calls loft: the public functions of a library.
+//
+// CHANNEL: the exit code of the C program, and its count of what held.
+// WITNESS: the check that failed, with what was answered.
+// HOLDS: every check of the part; a part without its checks fails its count.
+// @ARGS: --lib selfhost/crt/src --lib lib/process/src
+use host_live;
+
+#test
+fn test_a_library_is_called_from_c() { host_live::holds("library"); }
