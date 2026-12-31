@@ -1225,6 +1225,9 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A choice between closures in a loop leaves none behind.**  A local that a loop gives `if c { h(i) } else { f }`, with
+`h` a function value, no longer leaves a closure of each pass in memory.
+
 **A record written below a call runs that call once, and first.**  In `rows(c)[at(c)] = made(c)`, `person(c).home =
 made(c)` and the same with a value that may be absent, `made` ran before `rows` and `person`; a tuple written into an
 element ran them once for each member; `rows(c) += [made(c)]` ran `rows` twice.  All run from left to right now, each
