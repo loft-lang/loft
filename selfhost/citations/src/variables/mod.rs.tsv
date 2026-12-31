@@ -33,7 +33,7 @@ registered	@I61	The port allocates stack slots in its scope pass.	selfhost/src/s
 registered	loft#1665	The port refuses a text payload view where it would be materialised ("view_walk::collect_views_to_materialise: a text payload view").	selfhost/src/scope_phase.loft
 registered	loft#1664	The port refuses a materialised group-member vector view ("scan::respelled_group_write: a materialised group-member vector view").	selfhost/src/scope_phase.loft
 registered	loft#666	Cited on the `LOFT_LOG=type_timeline` tracer's function, which the port does not have.
-registered	@FR-Col-Assign	The port keeps a keyed element's key fields where it lowers the write through the link, not in a mark on the variable.	selfhost/src/el_ex_place.loft
+registered	@FR-Col-Assign	The port keeps a keyed element's key fields where it lowers the write through the link, not in a mark on the variable.	selfhost/src/el_ex_place_compound.loft
 registered	loft#1073	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.
 registered	loft#944	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.
 registered	loft#1034	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.

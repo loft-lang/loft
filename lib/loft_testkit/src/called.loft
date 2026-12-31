@@ -314,6 +314,7 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
   every = if exists("/proc/self") { 1 } else { STEP_ELSEWHERE };
   mine = [for c in cases if c#index % parts == part && c#index / parts % every == 0 { c#index }];
   wrong = "";
+  told = "";
   many = 0;
   slots = min(PLACES, len(mine));
   slot_case = [for i in 0..slots { mine[i]! }];
@@ -359,6 +360,7 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
             bytes = module_of(file("{d}/{named[0]!}").content() ?? "");
             if len(bytes) == 0 {
               many += 1;
+              if !told.contains(" {c.name}") { told += " {c.name}"; }
               if many <= 5 { wrong += "\n== {c.name}: {named[0]!} carries no module"; }
             }
             _ = write_bytes("{d}/{named[1]!}", bytes);
@@ -379,6 +381,7 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
             why = misses(s, d);
             if why != "" {
               many += 1;
+              if !told.contains(" {c.name}") { told += " {c.name}"; }
               if many <= 5 { wrong += "\n== {c.name}: {s.path}: {why}"; }
             }
             continue;
@@ -387,6 +390,7 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
             left = file(p).content();
             if left == null || !holds_text(plain("{left!}{if left!.ends_with("\n") { "" } else { "\n" }}", d), s.body) {
               many += 1;
+              if !told.contains(" {c.name}") { told += " {c.name}"; }
               if many <= 5 { wrong += "\n== {c.name}: {s.path} holds\n{left ?? "(it is not there)"}\nnot:\n{s.body}"; }
             }
             continue;
@@ -426,6 +430,7 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
       if got != "" && !got.ends_with("\n") { got += "\n"; }
       if r.code != s.code && r.code != s.other || !holds_text(got, s.body) && (s.also == null || !holds_text(got, s.also ?? "")) {
         many += 1;
+        if !told.contains(" {c.name}") { told += " {c.name}"; }
         nor = if s.also == null { "" } else { "nor:\n{s.also ?? ""}" };
         if many <= 5 { wrong += "\n== {c.name}: {s.words.join(" ")}: exit {r.code}, not {s.code}\nsaid:\n{got}not:\n{s.body}{nor}"; }
         // What follows rests on this call.
@@ -434,5 +439,6 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
     }
   }
   said::clear_dir(top);
-  assert(many == 0, "{many} of the {len(cases)} of {name} differ{wrong}");
+  // (The first line names the cases: a report that shows one line shows them.)
+  assert(many == 0, "{many} of the {len(cases)} of {name} differ:{told}{wrong}");
 }

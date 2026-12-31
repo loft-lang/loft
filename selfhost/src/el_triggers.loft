@@ -5,6 +5,8 @@
 // library's `pub` surface derives, and what a program's tokens reach for.  Nothing here opens a
 // file or knows the elaborator; `el_auto_use` applies it.
 use lex::*;
+use trigger_stamp;
+pub use trigger_stamp::is_derived_from;
 
 // One method a library provides and the type it is called on.
 pub struct Method {
@@ -343,12 +345,6 @@ pub fn from_sidecar(json: text) -> Providers {
   add_map(out, json, "builders", BUILDER);
   add_map(out, json, "ambiguous", CONTESTED);
   out
-}
-
-// Whether the sidecar was derived from the index of this length and time, by the derivation read
-// here: any doubt says no.
-pub fn is_derived_from(json: text, length: integer, time: integer) -> boolean {
-  json.starts_with("{{\"index_len\":{length},\"index_mtime\":{time},\"derivation\":3,")
 }
 
 // What one run has asked so far, kept beside the elaborator's state: a file is asked what it

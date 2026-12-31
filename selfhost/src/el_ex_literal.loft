@@ -26,7 +26,8 @@ use own;
 use el_expressions;
 use el_ex_assign;
 use el_ex_append;
-use el_ex_place;
+use el_ex_place_literal;
+use el_ex_place_type;
 use el_place_node;
 use el_ex_object;
 use el_ex_call;
@@ -66,10 +67,10 @@ fn item_literal_def(e: el::El, vars: el_vars::Vars, it: integer, item_want: ir::
     return if own >= 0 { own } else { vd };
   }
   lc = el_ex_object::literal_context(e, item_want);
-  el_ex_place::unqualify_literal(e, it);
+  el_ex_place_literal::unqualify_literal(e, it);
   match e.p.nodes[it] {
     SStructLit { name: ln, member: lm, via: lv, fields: lfs, base: lb } => {
-      if lb != null || ends_with(lv, ".") || (lm != "" && !el::use_exists(e, ln) && el_ex_place::qualified_enum(e, ln, lm) < 0) {
+      if lb != null || ends_with(lv, ".") || (lm != "" && !el::use_exists(e, ln) && el_ex_place_literal::qualified_enum(e, ln, lm) < 0) {
         return -1;
       }
       raw = el::qualified_def(e, ln, lm);
@@ -382,9 +383,9 @@ fn behind_name(e: el::El, name: text) -> integer {
 // resolves it for Rust — so every reader of the node after this sees `Beta`.
 // A library-qualified one (`shapes::Circle`) is that library's variant.
 fn literal_variant(e: el::El, n: integer) -> integer {
-  el_ex_place::unqualify_literal(e, n);
+  el_ex_place_literal::unqualify_literal(e, n);
   match e.p.nodes[n] {
-    SStructLit { name, member, via, base } => if base != null || ends_with(via, ".") { -1 } else if member == "" { behind_name(e, name) } else if el_ex_place::qualified_enum(e, name, member) >= 0 { el::variant_of(e, el_ex_place::qualified_enum(e, name, member), member) } else { el::qualified_def(e, name, member) },
+    SStructLit { name, member, via, base } => if base != null || ends_with(via, ".") { -1 } else if member == "" { behind_name(e, name) } else if el_ex_place_literal::qualified_enum(e, name, member) >= 0 { el::variant_of(e, el_ex_place_literal::qualified_enum(e, name, member), member) } else { el::qualified_def(e, name, member) },
     _ => -1
   }
 }
@@ -394,12 +395,12 @@ fn literal_variant(e: el::El, n: integer) -> integer {
 // `]` its element's vector definitions.  Answers the literal's type; `want` is what it is expected
 // to be.
 fn nested_first_pass(e: el::El, vars: el_vars::Vars, outer: integer, n: integer, want: ir::TypeT) -> ir::TypeT {
-  if el_ex_place::vec_lit_len(e, n) <= 0 {
+  if el_ex_place_literal::vec_lit_len(e, n) <= 0 {
     return nested_item_type(e, vars, n, want);
   }
   items: vector<integer> = match e.p.nodes[n] { SVecLit { items: its } => its, _ => [] };
   inner_want = match want { TyVector { inner: wi } => wi, _ => ir::TyUnknown { n: 0 } };
-  first_vec = len(items) > 0 && el_ex_place::vec_lit_len(e, items[0]!) > 0;
+  first_vec = len(items) > 0 && el_ex_place_literal::vec_lit_len(e, items[0]!) > 0;
   // (Items that are struct literals, or a declared element: `unique_elm_var` types the temp by
   // that element — `ref(S)["_elm_1"]` for `[[S { … }], …]`.)
   first_sd = if len(items) > 0 && !first_vec { struct_literal_def(e, items[0]!) } else { -1 };
@@ -408,7 +409,7 @@ fn nested_first_pass(e: el::El, vars: el_vars::Vars, outer: integer, n: integer,
   first: ir::TypeT = ir::TyUnknown { n: 0 };
   for it in items {
     sd = struct_literal_def(e, it);
-    t = if el_ex_place::vec_lit_len(e, it) > 0 {
+    t = if el_ex_place_literal::vec_lit_len(e, it) > 0 {
       nested_first_pass(e, vars, inner, it, inner_want)
     } else if sd >= 0 {
       literal_field_exprs(e, vars, it, holder: inner);
@@ -456,7 +457,7 @@ pub fn nested_item_type(e: el::El, vars: el_vars::Vars, n: integer, want: ir::Ty
   first: ir::TypeT = ir::TyUnknown { n: 0 };
   for it in items {
     sd = struct_literal_def(e, it);
-    t = if el_ex_place::vec_lit_len(e, it) > 0 {
+    t = if el_ex_place_literal::vec_lit_len(e, it) > 0 {
       nested_item_type(e, vars, it, inner_want)
     } else if sd >= 0 {
       literal_field_exprs(e, vars, it);
@@ -681,7 +682,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
             x_st1 = el_convert::plain_scalar(xb1) || el_convert::plain_enum(xb1) || (xb1 is TyText);
             // (A flag is asked of any of them.)
             if a_st1 && x_st1 && !(ab1 is TyBoolean) && ((ab1 is TyText) != (xb1 is TyText) || (xb1 is TyBoolean) || (ab1 is TyCharacter) != (xb1 is TyCharacter)) {
-              el_convert::field_store_refusal(e, fx_p1.tp, at, "{el::def(e, d).name}.{fname}", e.p.nodes[fi].at);
+              el_convert::field_store_refusal(e, fx_p1.tp, at, "{el::def(e, d).name}.{fname}", el::past_node(e, fi));
             }
           }
           // A function-valued field's `__fn_ref_tmp` is minted on this pass too
@@ -1274,7 +1275,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         }
       }
       xs += [ex(ir::NdNull, if el::def(e, sd).def_type == el::DT_ENUM_VALUE { ir::TyEnum { n: el::def(e, sd).parent, is_ref: true, dep: [] } } else { ir::TyReference { n: sd, dep: [] } })];
-    } else if e.p.nodes[it] is SComprehension && (el_types::base(nested_want) is TyVector || len([for oi in items if el_ex_place::vec_lit_len(e, oi) > 0 { oi }]) > 0) {
+    } else if e.p.nodes[it] is SComprehension && (el_types::base(nested_want) is TyVector || len([for oi in items if el_ex_place_literal::vec_lit_len(e, oi) > 0 { oi }]) > 0) {
       // A comprehension item of a vector-of-vectors literal builds directly into its element.
       nested += [it];
       ncomp_inner = match el_types::base(nested_want) { TyVector { inner: nci } => nci, _ => ir::TyUnknown { n: 0 } };
@@ -1287,7 +1288,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         ncomp_t = el_ex_generic::literal_item_type(e, vars, it);
       }
       xs += [ex(ir::NdNull, ncomp_t)];
-    } else if el_ex_place::vec_lit_len(e, it) > 0 || (e.p.nodes[it] is SVecLit && (el_types::base(nested_want) is TyVector || len([for oi in items if el_ex_place::vec_lit_len(e, oi) > 0 { oi }]) > 0)) {
+    } else if el_ex_place_literal::vec_lit_len(e, it) > 0 || (e.p.nodes[it] is SVecLit && (el_types::base(nested_want) is TyVector || len([for oi in items if el_ex_place_literal::vec_lit_len(e, oi) > 0 { oi }]) > 0)) {
       // A nested vector literal is built into its element (`parse_item` with `elm`) — an empty
       // one too (`[[1], []]`): its element made and zeroed, nothing appended.
       nested += [it];
@@ -1850,7 +1851,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   if rep_n >= 0 {
     cx = el_ex_assign::expression(e, vars, rep_n);
     if !(el_types::base(cx.tp) is TyInteger) && !(e.first_pass && el_types::is_unknown(cx.tp)) {
-      el::mistake(e, rep_n, "Expect a number as the object multiplier");
+      el::mistake_past(e, el::past_node(e, rep_n), "Expect a number as the object multiplier");
       return refused_build();
     }
     rep_code = cx.code;
@@ -2443,7 +2444,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
         continue;
       }
       if e.p.nodes[it] is SVecLit {
-        if el_ex_place::vec_lit_len(e, it) == 0 {
+        if el_ex_place_literal::vec_lit_len(e, it) == 0 {
           ls += [el::cl(e, "OpFinishRecord", [w, at, ir::NdInt { n: el_ex_base::made_row(e, r) }, ir::NdInt { n: 65535 }])];
           continue;
         }
@@ -3563,7 +3564,7 @@ fn reads_through_work(e: el::El, vars: el_vars::Vars, n: ir::Node, root: integer
   match el_ir::unspan(n) {
     NdBlock { block } => if el_place_node::is_tuple_member(n) && el_place_node::root_of(e, n) == root {
       work = match block[0].operators[0]! { NdSet { var } => var, _ => -1 };
-      if work >= 0 && el_ex_place::type_may_hold(e, el_vars::tp(vars, work), [ir::TyVector { inner: el_types::without_deps(in_t), dep: [] }], []) {
+      if work >= 0 && el_ex_place_type::type_may_hold(e, el_vars::tp(vars, work), [ir::TyVector { inner: el_types::without_deps(in_t), dep: [] }], []) {
         return true;
       }
     },

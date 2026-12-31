@@ -7,6 +7,7 @@ Provides CLI parity with the Rust `loft` binary for `loft test` and `loft --test
 the self-hosted bytecode runner (`run_front`) and the self-hosted C emitter (`run_front --emit-image`
 -> `cgen` -> `cc`), so `loft-suite run --loft <this-driver> --mode both-c` runs unmodified.
 """
+import hashlib
 import os
 import re
 import shutil
@@ -60,6 +61,18 @@ def _find_tools():
     runner = os.environ.get("LOFT_LIL_RUNNER")
     cgen = os.environ.get("LOFT_LIL_CGEN")
     std = os.environ.get("LOFT_LIL_STD_STORE")
+    pre_stages = os.environ.get("LOFT_LIL_STAGES")
+    if not runner and pre_stages:
+        beside = os.path.join(os.path.dirname(os.path.abspath(pre_stages)), "run_front" + (".cmd" if os.name == "nt" else ""))
+        if os.path.isfile(beside) and os.access(beside, os.X_OK):
+            runner = beside
+        else:
+            exe_ext = ".exe" if os.name == "nt" else ""
+            given = tuple(os.path.join(pre_stages, n, n + exe_ext) for n in scratch.STAGES)
+            if all(os.path.isfile(g) and os.access(g, os.X_OK) for g in given):
+                h = hashlib.sha256("|".join(given).encode("utf-8")).hexdigest()[:16]
+                wrap_dir = os.path.join(scratch.own_cache_base(ROOT), f"run_front-stages-{h}")
+                runner = scratch.write_runner_shim(ROOT, given, wrap_dir)
     if not runner:
         runner = lil_check.build_runner(loft_host, None, {**tool_env, "LOFT_NO_WARNINGS": "1"})
     if not cgen:
@@ -760,7 +773,7 @@ def _native_toolchain():
 
 
 def _has_prebuilt_port_tools():
-    if os.environ.get("LOFT_LIL_RUNNER") and os.environ.get("LOFT_LIL_CGEN"):
+    if (os.environ.get("LOFT_LIL_RUNNER") or os.environ.get("LOFT_LIL_STAGES")) and os.environ.get("LOFT_LIL_CGEN"):
         return True
     tdir = os.path.join(ROOT, "target", "selfhost-tools")
     if not os.path.isdir(tdir):
@@ -837,9 +850,8 @@ def _emit_host_c_cli(raw_args):
     hc_loft = os.path.join(ROOT, "selfhost", "front", "host_cgen.loft")
     hc_libs = [
         "--lib", os.path.join(ROOT, "selfhost", "src"),
+        "--lib", os.path.join(ROOT, "selfhost", "crt", "src"),
         "--lib", os.path.join(ROOT, "lib", "loft_ir", "src"),
-        "--lib", os.path.join(ROOT, "lib", "loft_opt", "src"),
-        "--lib", os.path.join(ROOT, "lib", "loft_cgen", "src"),
     ]
     timeout = int(os.environ.get("LOFT_TIMEOUT") or "300")
     fast_loft = os.environ.get("LOFT_HOST_FAST_LOFT", "")
@@ -859,12 +871,18 @@ def _emit_host_c_cli(raw_args):
 
             import hashlib
             hc_key_src = hashlib.sha256()
-            for hf in (hc_loft, os.path.join(ROOT, "selfhost", "src", "lil_host_c.loft")):
+            for hf in (
+                hc_loft,
+                os.path.join(ROOT, "selfhost", "src", "lil_host_c.loft"),
+                os.path.join(ROOT, "lib", "loft_ir", "src", "ir_c_names.loft"),
+                os.path.join(ROOT, "selfhost", "crt", "src", "crt_os.loft"),
+            ):
                 with open(hf, "rb") as hfh:
                     hc_key_src.update(hfh.read())
+            hc_hex = hc_key_src.hexdigest()[:16]
             hc_cache_dir = os.path.join(scratch.own_cache_base(ROOT), "host-cgen")
             os.makedirs(hc_cache_dir, mode=0o700, exist_ok=True)
-            hc_bin = os.path.join(hc_cache_dir, f"host_cgen-{hc_key_src.hexdigest()[:16]}" + (".exe" if os.name == "nt" else ""))
+            hc_bin = os.path.join(hc_cache_dir, f"host_cgen-{hc_hex}" + (".exe" if os.name == "nt" else ""))
             if not (os.path.isfile(hc_bin) and os.access(hc_bin, os.X_OK)):
                 hc_build_env = dict(run_env, LOFT_C_UNITS="0")
                 hc_st = os.path.join(tmp, "hc.store")
@@ -934,6 +952,28 @@ def _emit_host_c_cli(raw_args):
                     sys.stderr.write(ph.stderr)
                 return ph.returncode
 
+            cached_unit = ""
+            if (
+                not lib_pkg_dir
+                and len(targets) == 1
+                and os.path.isfile(targets[0])
+                and not cli_libs
+                and not cli_project
+                and not stdlib_override
+            ):
+                try:
+                    raw_target = open(targets[0], "rb").read()
+                    if not re.search(rb"^\s*(?:pub\s+)?use\s+", raw_target, re.M):
+                        uh = hashlib.sha256()
+                        uh.update(f"{hc_hex}|{runner}|{cgen}|{std}|{int(mono)}|".encode("utf-8"))
+                        uh.update(raw_target)
+                        cached_unit = os.path.join(hc_cache_dir, f"unit-{uh.hexdigest()[:20]}.c")
+                        if os.path.isfile(cached_unit):
+                            shutil.copyfile(cached_unit, out_c)
+                            return 0
+                except OSError:
+                    cached_unit = ""
+
             st_path = os.path.join(tmp, "prog.store")
             pe = subprocess.run([runner, "--emit-image", "--open-world", *lflags, st_path, targets[0], std], env=run_env, timeout=timeout)
             if pe.returncode != 0 or not os.path.isfile(st_path):
@@ -962,6 +1002,13 @@ def _emit_host_c_cli(raw_args):
             ph = run_hc(*mflags, st_path, raw_c, out_c)
             if ph.returncode != 0:
                 sys.stderr.write(ph.stderr)
+            elif cached_unit and os.path.isfile(out_c):
+                try:
+                    tmp_cu = f"{cached_unit}.{os.getpid()}.tmp"
+                    shutil.copyfile(out_c, tmp_cu)
+                    os.replace(tmp_cu, cached_unit)
+                except OSError:
+                    pass
             return ph.returncode
 
         # Fallback when `LOFT_HOST_FAST_LOFT` is set and prebuilt stage tools are absent.

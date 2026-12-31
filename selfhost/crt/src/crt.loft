@@ -7,6 +7,8 @@
 // and its siblings, `default/01_code.loft`), so a format spec the IR carries is rendered by
 // the C runtime exactly as a C-backend program renders it.
 
+pub use crt_os::*;
+
 // A place in the C runtime's stores — store, record, and the byte position in that record (a
 // `DbRef`), held by value: what every store routine here takes as `s, r, p`.
 pub value struct Pos {
@@ -772,10 +774,6 @@ fn c_slot_set(raw: integer, s: integer, r: integer, p: integer, vs: integer, vr:
 #c "loft_crt_slot_set" "void(int64_t, int64_t, int64_t, int64_t, int64_t, int64_t, int64_t)"
 fn c_log(sev: integer, m: text, mlen: integer, f: text, flen: integer, line: integer);
 #c "loft_crt_log" "void(int64_t, const char*, int64_t, const char*, int64_t, int64_t)"
-fn c_max_download() -> integer;
-#c "loft_crt_max_download" "int64_t()"
-fn c_nap(ms: integer);
-#c "loft_crt_nap" "void(int64_t)"
 fn c_program_run(on: integer);
 #c "loft_crt_program_run" "void(int64_t)"
 fn c_had_fatal() -> integer;
@@ -1526,16 +1524,6 @@ pub fn slot_set(raw: integer, s: integer, r: integer, p: integer, vs: integer, v
 // `log_info` … `log_fatal` (`sev` 0 … 3) through the C runtime's logger.
 pub fn log(sev: integer, m: text, f: text, line: integer) {
   c_log(sev, m, m.size(), f, f.size(), line);
-}
-
-// The most a download may hold in bytes (`LOFT_MAX_DOWNLOAD`), 0 for no limit.
-pub fn max_download() -> integer {
-  c_max_download()
-}
-
-// Nothing for `ms` milliseconds.
-pub fn nap(ms: integer) {
-  c_nap(ms);
 }
 
 // Is a program run, rather than a test?  A production run then logs a fault and goes on (@C66).
@@ -3339,14 +3327,8 @@ pub fn process_run(stk: integer, argv_at: integer, in_at: integer, os: integer, 
   c_process_run(stk, argv_at, in_at, os, or_, op, es, er, ep)
 }
 
-fn c_set_env(name: text, nlen: integer, val: text, vlen: integer);
-#c "loft_crt_set_env" "void(const char*, int64_t, const char*, int64_t)"
-
-fn c_unset_env(name: text, nlen: integer);
-#c "loft_crt_unset_env" "void(const char*, int64_t)"
-
-fn c_chmod_exec(path: text, plen: integer) -> integer;
-#c "loft_crt_chmod_exec" "int64_t(const char*, int64_t)"
+fn c_own_runs();
+#c "loft_crt_own_runs" "void()"
 
 fn c_foreground(words: text, wlen: integer, ms: integer) -> integer;
 #c "loft_crt_foreground" "int64_t(const char*, int64_t, int64_t)"
@@ -3551,84 +3533,9 @@ fn c_fault_chain(lines: text, len: integer);
 // What a fault the runtime tells ends with: the calls the program is in.
 pub fn fault_chain(lines: text) { c_fault_chain(lines, lines.size()); }
 
-pub fn set_env(name: text, val: text) {
-  c_set_env(name, name.size(), val, val.size());
-}
-
-fn c_settle_pwd();
-#c "loft_crt_settle_pwd" "void(void)"
-
-// Make `PWD` name the directory this process is in: started by another program it may still say where that
-// one was, and a relative path is made whole with it.
-pub fn settle_pwd() { c_settle_pwd(); }
-
-pub fn unset_env(name: text) {
-  c_unset_env(name, name.size());
-}
-
-pub fn chmod_exec(path: text) -> boolean {
-  c_chmod_exec(path, path.size()) != 0
-}
-
-fn c_secret_file(path: text, plen: integer, n: integer) -> integer;
-#c "loft_crt_secret_file" "int64_t(const char*, int64_t, int64_t)"
-
-// Make the file `path` of `n` random bytes (32 at most) that only its owner reads; false when it is there
-// already, cannot be made, or the system is Windows.
-pub fn secret_file(path: text, n: integer) -> boolean { c_secret_file(path, path.size(), n) != 0 }
-
-fn c_own_file(path: text, plen: integer) -> integer;
-#c "loft_crt_own_file" "int64_t(const char*, int64_t)"
-
-fn c_windows() -> integer;
-#c "loft_crt_windows" "int64_t()"
-
-// Does this run on Windows?  No loft function says: a program answers alike on every platform
-// (`path_sep()` is '/' there too), and the tool asks for the names of the files it makes.
-pub fn windows() -> boolean {
-  c_windows() != 0
-}
-
-fn c_close_file(path: text, plen: integer) -> integer;
-#c "loft_crt_close_file" "int64_t(const char*, int64_t)"
-
-// Is `path` a file loft may run or link because it kept it itself: no link, this user's own, closed to
-// everybody else?  (A project's `.loft/cache` can come with the project.)
-pub fn own_file(path: text) -> boolean {
-  c_own_file(path, path.size()) != 0
-}
-
-fn c_loads(lib: text, llen: integer) -> integer;
-#c "loft_crt_loads" "int64_t(const char*, int64_t)"
-
-// Is the system's library `lib` there to be loaded?
-pub fn loads(lib: text) -> boolean { c_loads(lib, lib.size()) != 0 }
-
-fn c_own_pid() -> integer;
-#c "loft_crt_own_pid" "int64_t()"
-fn c_pid_alive(pid: integer) -> integer;
-#c "loft_crt_pid_alive" "int64_t(int64_t)"
-
-// The process this is.
-pub fn own_pid() -> integer { c_own_pid() }
-
-// Does process `pid` run?  A number that is no process id names none.
-pub fn pid_alive(pid: integer) -> boolean { c_pid_alive(pid) != 0 }
-
-// Close `path` to everybody else.
-pub fn close_file(path: text) -> boolean {
-  c_close_file(path, path.size()) != 0
-}
-
-fn c_process_id() -> integer;
-#c "loft_crt_process_id" "int64_t()"
-
-// The part of a temporary file's name that no other process uses at the same time
-// (`file_access::scratch_tag`).  `ticks()` alone counts from the start of its own program, so two
-// builds started together reach the same number.
-pub fn scratch_tag() -> text {
-  "{c_process_id()}-{ticks()}"
-}
+// What this process starts for itself is no part of the program it runs: no recording of the program's calls
+// (`LOFT_RUN_RECORD`, `LOFT_RUN_REPLAY`) holds it or answers it.
+pub fn own_runs() { c_own_runs(); }
 
 fn c_listen(port: integer, why: vector<u8>, cap: integer) -> integer;
 #c "loft_crt_listen" "int64_t(int64_t, char*, int64_t)"
@@ -3707,63 +3614,6 @@ pub fn accept_key(key: text) -> text {
 pub fn lend_output(path: text) -> boolean { c_lend_output(path, path.size()) != 0 }
 
 pub fn own_output() { c_own_output(); }
-
-fn c_real_path(path: text, plen: integer, out: vector<u8>) -> integer;
-#c "loft_crt_real_path" "int64_t(const char*, int64_t, char*)"
-
-// The file `path` leads to, past every link; "" when there is none.
-pub fn real_path(path: text) -> text {
-  buf = room(4096);
-  text_from_byte_range(buf, 0, c_real_path(path, path.size(), buf))
-}
-
-// `path` with its links followed (`file_access::plain_canonical_str`); one that names nothing is
-// answered as it is.
-pub fn followed_path(path: text) -> text {
-  real = real_path(path);
-  if real == "" { path } else { real }
-}
-
-fn c_private_temp(out: vector<u8>) -> integer;
-#c "loft_crt_private_temp" "int64_t(char*)"
-
-// This user's own directory under the temporary directory, which no other user can write in.
-pub fn private_temp() -> text {
-  buf = room(4096);
-  text_from_byte_range(buf, 0, c_private_temp(buf))
-}
-
-fn c_takes_files(path: text, plen: integer) -> integer;
-#c "loft_crt_takes_files" "int64_t(const char*, int64_t)"
-
-// May this user put a file in the directory `path`?
-pub fn takes_files(path: text) -> boolean { c_takes_files(path, path.size()) != 0 }
-
-fn c_touch(path: text, plen: integer);
-#c "loft_crt_touch" "void(const char*, int64_t)"
-
-// A kept file was used now.
-pub fn touch(path: text) { c_touch(path, path.size()); }
-
-fn c_claim(path: text, plen: integer, wait_ms: integer) -> integer;
-#c "loft_crt_claim" "int64_t(const char*, int64_t, int64_t)"
-
-fn c_unclaim(h: integer, path: text, plen: integer);
-#c "loft_crt_unclaim" "void(int64_t, const char*, int64_t)"
-
-// What `claim` answers while another build holds the file.
-pub const CLAIMED_ELSEWHERE = -1;
-
-// Claim `path` for this process, so another build waits for what it is about to make.  Answers a
-// handle for `unclaim`, `CLAIMED_ELSEWHERE` (after `wait_ms`), or -2 where the file system has no
-// claims.  The system lets a claim go when the process ends, however it ends.
-pub fn claim(path: text, wait_ms: integer) -> integer {
-  c_claim(path, path.size(), wait_ms)
-}
-
-pub fn unclaim(h: integer, path: text) {
-  c_unclaim(h, path, path.size());
-}
 
 fn c_strict_reset();
 #c "loft_crt_strict_reset" "void()"

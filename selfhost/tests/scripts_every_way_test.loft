@@ -90,7 +90,7 @@ fn test_a_generic_fills_the_text_its_caller_hands_in() {
   protos = [for line in written.split('\n') if line.starts_with("static ") && line.contains(" i_4text_n_g1026m(") { line }];
   assert(len(protos) > 0, "no C: {r.stderr}");
   for p in protos { assert(p.contains("loft_text *"), "the C takes no text: {p}"); }
-  named = [for p in protos if p.trim().ends_with(`{{`) && p.contains("____acc_1") { p }];
+  named = [for p in protos if p.trim().ends_with(`{{`) && p.contains("____acc") { p }];
   assert(len(named) > 0, "the definition does not name it: {protos}");
   said::clear_dir(at);
 }

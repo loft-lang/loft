@@ -1,0 +1,44 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — the scripts written in loft that replace one in another language, held against it with
+// `scripts/script_twins.sh`: the same program run twice, once each way, over the cases of `tests/comparisons/scripts/`.
+
+use process;
+use kept_files;
+use said;
+
+// Every one of these is run by a test; the cases of the last are all `slow`.
+const NAMED = ["check_bundle_fresh", "check_contract_goldens", "gen_probes", "opl_points", "dump_ignored_tests", "rule_predicate_audit", "wasm_bundle_stamp", "seed_program_source"];
+
+fn root() -> text { "{source_dir()}/../..".replace("\\", "/") }
+
+fn found(tool: text) -> boolean {
+  c: process::Command = "{process::path(tool)} --version";
+  c.run().ok
+}
+
+// Every case of each script `names` leaves what the original leaves.
+pub fn hold(names: const vector<text>) {
+  if kept_files::on_windows() || !found("python3") || !found("bash") || !found("cc") { return; }
+  loft = said::beside();
+  for n in names {
+    c: process::Command = "x";
+    c.argv = ["bash", "-c", "cd '{root()}' && PATH=\"$(cd \"$(dirname '{loft}')\" && pwd):$PATH\" LOFT_TIMEOUT=300 bash scripts/script_twins.sh --only {n}"];
+    c.refused = "";
+    r = c.run(timeout: 600000);
+    assert(r.ok && r.stdout.contains(" twin run(s), 0 red") && !r.stdout.contains(" 0 twin run(s)"), "{n}:\n{r.stdout}{r.stderr}");
+  }
+}
+
+pub fn hold_all_named() {
+  seen = 0;
+  for f in list_dir("{root()}/tests/comparisons/scripts") ?? [] {
+    n = f[(f.rfind("/") ?? -1) + 1..];
+    if !exists("{root()}/tests/comparisons/scripts/{n}/cases.tsv") { continue; }
+    assert(NAMED.contains(n), "no test names `{n}`");
+    seen += 1;
+  }
+  assert(seen == len(NAMED), "{seen} scripts have cases, of {len(NAMED)} that are named");
+}

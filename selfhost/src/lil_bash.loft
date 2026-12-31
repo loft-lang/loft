@@ -3,7 +3,14 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I90 — the program that runs a bash script.
-use crt;
+
+// Does this run on Windows?  Checked without linking the C runtime shim, so small CLI utilities and
+// tests do not carry `crt.loft`.
+pub fn is_windows() -> boolean {
+  if (env_variable("OS") ?? "") == "Windows_NT" { return true; }
+  here = directory();
+  size(here) > 1 && here.byte_at(1) == ':' as integer
+}
 
 // The `bash.exe` of a Git for Windows installation, "" where there is none; it is found by looking only.
 //
@@ -27,7 +34,7 @@ pub fn of_git(search: vector<text>, programs: vector<text>) -> text {
 // `bash`, left to the search path, except on Windows: there that name is the launcher of WSL, since System32
 // comes first, and with no Linux installed it runs nothing and ends as a script that failed would.
 pub fn program() -> text {
-  if !crt::windows() { return "bash"; }
+  if !is_windows() { return "bash"; }
   programs = [for v in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] { env_variable(v) ?? "" }] + ["C:/Program Files"];
   found = of_git((env_variable("PATH") ?? "").split(';'), programs);
   if found == "" { "bash" } else { found }

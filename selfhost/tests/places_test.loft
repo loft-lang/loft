@@ -8,7 +8,7 @@
 // CHANNEL: the paths and the verdicts themselves.
 // @falsified-at: dcf1243e6 — `C:/work/a.loft` was a file `/C:/work/a.loft` below the working directory, and no two
 // cases of one name were one file.
-// @ARGS: --lib selfhost/src
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src
 use file_paths;
 
 fn test_a_path_is_made_absolute() {

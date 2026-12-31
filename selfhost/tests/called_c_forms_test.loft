@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — which forms a program takes when it is written as C, and its build of 32 bits.
+// The cases are `said/calls_*.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: the text and the exit code of each call.
+// WITNESS: a call that differs prints both texts.
+// HOLDS: every call of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+// How a program is written as C: which form a call, a loop and a copy take, and that a switch takes the form away.
+fn test_the_forms_of_the_written_c() { called::holds("calls_c_shapes", 18); }
+
+// A program or a library of 32 bits.
+fn test_a_build_of_32_bits() { called::holds("calls_width", 13); }

@@ -68,7 +68,7 @@ fn answers_for_itself(e: el::El, t: ir::TypeT) -> boolean {
 }
 
 // `Parser::warn_omitted_fields`: a literal of struct `d` that leaves out a field nothing chose a
-// value for.  `at` is the token the literal's `{` follows.
+// value for.  `at` is the token the literal's `{` follows; it is told where the first field's name ends.
 pub fn check_omitted_fields(e: el::El, d: integer, fields: vector<integer>, at: integer) {
   if d < 0 || len(fields) == 0 || (env_variable("LOFT_NO_OMITTED_FIELD") ?? "") != "" {
     return;
@@ -100,7 +100,7 @@ pub fn check_omitted_fields(e: el::El, d: integer, fields: vector<integer>, at: 
     }
   }
   value = if len(variants) == 0 { "zero" } else { "default ({variants.join(", ")})" };
-  el::diag_past(e, diagnostics::DG_ADVICE, "omitted-field-zero", at + 1, "`{el::def(e, d).name}` literal omits the field{if len(omitted) == 1 { "" } else { "s" }} `{omitted.join("`, `")}`, which {if len(omitted) == 1 { "takes" } else { "take" }} the type's {value} — nothing in the declaration chose that value");
+  el::diag_past(e, diagnostics::DG_ADVICE, "omitted-field-zero", at + 2, "`{el::def(e, d).name}` literal omits the field{if len(omitted) == 1 { "" } else { "s" }} `{omitted.join("`, `")}`, which {if len(omitted) == 1 { "takes" } else { "take" }} the type's {value} — nothing in the declaration chose that value");
   declared = [for a in el::def(e, d).attributes if a.name == omitted[0]! { el_convert::source_type_name(e, a.typedef[0] ?? ir::TyVoid) }];
   diagnostics::fix_last(e.diags, "declare the field's default on `{el::def(e, d).name}` (`{omitted[0]!}: {declared[0] ?? ""} = …`)", "the zero is not what an omitting caller should get — adding a default is additive, so existing callers keep working", "struct records · @F12");
   diagnostics::fix_last(e.diags, "write the field at this literal", "only this one site wants a value other than the zero", "struct records · @F12");

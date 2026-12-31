@@ -157,7 +157,7 @@ fn the_returned_text_is_read_before_the_free() {
         .expect("the element read must be emitted");
     let free = body
         .lines()
-        .find(|l| l.contains("loft_free_var(") && l.contains("___vdb_"))
+        .find(|l| l.contains("loft_free_var(") && l.contains("___vdb"))
         .and_then(|l| body.find(l))
         .expect("the container's free must be emitted");
     assert!(

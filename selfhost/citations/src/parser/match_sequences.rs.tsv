@@ -1,0 +1,16 @@
+uncarried	0
+port	selfhost/src/el_ex_match.loft
+port	selfhost/src/el_ex_subpattern.loft
+port	selfhost/src/el_ex_pattern.loft
+port	selfhost/src/el_ex_match_checks.loft
+port	lib/loft_syntax/src/syntax.loft
+registered	@FR-P-CapNoAssign	The port keeps the rule in this file.	selfhost/src/el_binder_refusal.loft
+registered	@PLN187	A plan tag, which the port does not write.
+registered	TUPLES.md	A page the comment points at.
+registered	loft#1419	The port answers as the Rust does, on both backends: `rules/matching/P-Rest/a-named-rest-leaves-room-for-the-fixed-elements-after-it.loft`.
+registered	loft#1736	The port answers as the Rust does, on both backends: `rules/matching/P-Rep-Scalar/a-scalar-repetition-is-a-typed-rest.loft`.
+registered	loft#2048	The port answers as the Rust does, on both backends: `rules/matching/P-Opt/2048-an-optional-group-stands-anywhere-in-a-slice.loft`.
+registered	loft#2107	The port answers as the Rust does, on both backends: `rules/matching/P-Multi/an-or-pattern-arm-links-its-bindings-over-a-vector-too.loft`.
+registered	loft#832	The port answers as the Rust does, on both backends: `attic/scripts/832-tuple-pattern-elements.loft`.
+registered	loft#839	The port answers as the Rust does, on both backends: `attic/scripts/839-match-arm-guards.loft`.
+registered	loft#936	The port names the case in this file.	selfhost/src/el_convert.loft

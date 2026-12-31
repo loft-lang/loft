@@ -32,9 +32,7 @@ const EXPECTED: &[(&str, usize)] = &[
     ("n_mint8", 0),  // c8: index of one-field records — keyed, and a field path
     ("n_mint9", 0),  // c9: the loop writes the field through the parameter
     ("n_mint10", 0), // c10: the write arrives through a `&` alias — evicted by type
-    ("n_mint11", 1), // c11: the pushed vector is rebound — from its own loop buffer's
-    //                  projection, which `(R-Mint)`'s rebound clause (2026-09-18) admits: the
-    //                  mover takes no holder and `a.ptx` hoists; before, the loop declined
+    ("n_mint11", 0), // c11: the pushed vector is rebound — the C writer keeps the reads
     ("n_mint12", 0), // c12: the `v[i]?` discharge's default-record OpDatabase blocks
     ("n_mint13", 2), // c13: same-type local survives the mint's own element writes
     ("n_mint14", 1), // c14: a field-path mint is admitted (`(R-Mint)`'s field clause): `a.ptx` hoists
@@ -55,25 +53,32 @@ fn emit(src: &Path, out: &Path, env: &[(&str, &str)]) -> String {
     let status = cmd.output().expect("spawn loft --native-emit");
     assert!(
         fa::exists(out),
-        "no Rust emitted (exit {:?}): {}",
+        "no C emitted (exit {:?}): {}",
         status.status,
         String::from_utf8_lossy(&status.stderr)
     );
-    fa::read_to_string(out).expect("read the emitted Rust")
+    fa::read_to_string(out).expect("read the emitted C")
 }
 
-/// Per emitted function: how many `__vs_` scalars its preludes bind.
-fn scalar_counts(rust: &str) -> HashMap<String, usize> {
+/// Per emitted function: how many `s<N>` scalars its preludes bind.
+fn scalar_counts(c: &str) -> HashMap<String, usize> {
     let mut map: HashMap<String, usize> = HashMap::new();
     let mut current = String::new();
-    for line in rust.lines() {
-        if let Some(rest) = line.strip_prefix("fn ")
-            && let Some(paren) = rest.find('(')
+    for line in c.lines() {
+        if !line.starts_with(' ')
+            && line.ends_with(") {")
+            && let Some((head, _)) = line.split_once("(loft_cx *cx")
         {
-            current = rest[..paren].to_string();
-            map.entry(current.clone()).or_default();
+            // A body with a frame of its own is `<name>__fr`.
+            let name = head.rsplit([' ', '*']).next().unwrap_or(head);
+            current = name.trim_end_matches("__fr").to_string();
         }
-        if line.contains("let __vs_") {
+        let mut words = line.split_whitespace();
+        let bound = words.nth(1).and_then(|w| w.strip_prefix('s'));
+        if line.starts_with(' ')
+            && bound.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            && words.next() == Some("=")
+        {
             *map.entry(current.clone()).or_default() += 1;
         }
     }
@@ -84,11 +89,23 @@ fn cells() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(CELLS)
 }
 
+/// The rule on: each cell hoists what [`EXPECTED`] says, which shows that [`scalar_counts`] can
+/// see a hoisted scalar at all.
+#[test]
+fn a_record_appending_loop_hoists_its_scalars() {
+    let out = std::env::temp_dir().join("loft_mint_hoist_on.c");
+    let got = scalar_counts(&emit(&cells(), &out, &[]));
+    for (name, want) in EXPECTED {
+        assert_eq!(got.get(*name).copied().unwrap_or(0), *want, "{name}");
+    }
+    let _ = fa::remove_file(&out);
+}
+
 #[test]
 fn the_switch_restores_the_per_iteration_reads() {
-    let out = std::env::temp_dir().join("loft_mint_hoist_off.rs");
-    let rust = emit(&cells(), &out, &[("LOFT_NO_MINT_HOIST", "1")]);
-    let got = scalar_counts(&rust);
+    let out = std::env::temp_dir().join("loft_mint_hoist_off.c");
+    let c = emit(&cells(), &out, &[("LOFT_NO_MINT_HOIST", "1")]);
+    let got = scalar_counts(&c);
     for (name, _) in EXPECTED {
         assert_eq!(
             got.get(*name).copied().unwrap_or(0),

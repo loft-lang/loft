@@ -4,7 +4,7 @@
 // @I60 — what the store records say of a function (`store_records*.loft`): the summary of its answer
 // does not depend on the order its returns are met in, and code built by hand that releases a store
 // wrongly is reported.  The compiler writes no such code, so no program shows that the records look.
-// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib selfhost/src
+// @ARGS: --lib lib/loft_ir/src --lib lib/loft_opt/src --lib lib/loft_cgen/src --lib selfhost/crt/src --lib selfhost/src
 // CHANNEL: the assertions, on the summaries and on the lines of the lifetime report.
 use ir;
 use store_records;

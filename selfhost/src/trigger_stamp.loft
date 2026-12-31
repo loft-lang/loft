@@ -1,0 +1,11 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I87 — Index stamp check of `triggers.json` (`@FR-Disp-Trigger`), shared by `el_triggers` and
+// `lil_trigger_map` without pulling `lex` into package-tool utilities.
+
+// Whether the sidecar was derived from the index of this length and time, by the derivation read
+// here: any doubt says no.
+pub fn is_derived_from(json: text, length: integer, time: integer) -> boolean {
+  json.starts_with("{{\"index_len\":{length},\"index_mtime\":{time},\"derivation\":3,")
+}

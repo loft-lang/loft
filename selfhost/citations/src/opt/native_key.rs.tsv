@@ -1,0 +1,10 @@
+uncarried	0
+port	selfhost/src/lil_per_file.loft
+port	selfhost/src/env_key.loft
+registered	@C153	The layers of the Rust's source tree; the port's are its packages (`lib/loft_ir`, `lib/loft_opt`, `lib/loft_cgen`).
+registered	@PLN11	A plan tag; the port names the plan in this file.	lib/loft_ir/src/ir.loft
+registered	@PLN199	A plan tag; the port names the plan in this file.	lib/loft_bgen/src/bgen_text.loft
+registered	@PLN24	A plan tag; the port names the plan in this file.	lib/loft_ir/src/ir.loft
+registered	loft#1706	The type a compiled library registers for a hidden destination; the port's program and library share one table.
+registered	loft#2147	The order in which the Rust's host loads its Rust library packages before it asks for an artifact's layout; the port loads no compiled Rust.
+registered	loft#777	What an artifact's fingerprint takes in: the sources of the libraries it inlined. The port keys its units by the text they are made of (`env_key`).
