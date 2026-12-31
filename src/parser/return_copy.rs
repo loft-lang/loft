@@ -1061,6 +1061,9 @@ impl Parser {
     /// and the local the answer is bound to frees it — the store being handed up, which the
     /// caller frees again.  A callee that may answer its argument instead makes the copy needed
     /// on that path, so the call gets a fresh buffer and the copy stays.
+    ///
+    /// So does a call handed another buffer this frame got from its caller (`@FR-H-FreeTwice`): the
+    /// local its answer is bound to is released here, and that buffer is the caller's to release.
     fn hand_call_a_frame_buffer(&mut self, orig: &mut Value, w: u16) {
         let Value::Call(f, args) = orig.unspan_mut() else {
             return;
@@ -1071,7 +1074,9 @@ impl Parser {
         let Some(i) = self.data.def(*f).hidden_return_buffer_attr() else {
             return;
         };
-        if !matches!(args.get(i).map(Value::unspan), Some(Value::Var(b)) if *b == w) {
+        let lent =
+            |b: u16| b == w || crate::keys::frame_buffer_for_call() && self.vars.is_argument(b);
+        if !matches!(args.get(i).map(Value::unspan), Some(Value::Var(b)) if lent(*b)) {
             return;
         }
         let buf_tp = match self.data.def(*f).attributes()[i].typedef.base() {

@@ -63,6 +63,8 @@ pub const FACT_HOST_ANSWERS = "host_answers";
 pub const FACT_VECTOR_WRITES = "vector_writes";
 pub const FACT_KEEPS_OFFERED = "keeps_offered";
 pub const FACT_WALK_EFFECTS = "walk_effects";
+// What the followed form of a function does to the element it follows, and which it removes (`@FR-E-Place`).
+pub const FACT_LIST_FORM = "list_form";
 pub const FACT_BUFFER_EXITS = "buffer_exits";
 pub const FACT_FILLS_BUFFER = "fills_buffer";
 pub const FACT_C_REFUSES = "c_refuses";
@@ -95,6 +97,7 @@ pub const ALL_FACT_NAMES = [
   "host_answers",
   "vector_writes",
   "walk_effects",
+  "list_form",
   "buffer_exits",
   "fills_buffer",
   "returns_non_sentinel",
@@ -267,6 +270,7 @@ pub struct ProgramFacts {
   pub par_write: vector<text>,
   pub tuple_reads: vector<text>,
   pub walk_effects: vector<text>,
+  pub list_forms: vector<text>,
   pub compound: vector<text>,
   pub stored_pairs: vector<text>,
   // The walk that judges a parameter dead at a disturbance, and what it keeps per callee.
@@ -283,6 +287,7 @@ pub fn program_facts(b: ir::Bundle, st: per_file::PlacedState) -> ProgramFacts {
     par_write: scope_par_writes::par_write_facts(b),
     tuple_reads: opt_tuple_reads::tuple_read_facts(b),
     walk_effects: st.walk_effects,
+    list_forms: st.list_forms,
     compound: st.compound,
     stored_pairs: el_refhome::pair_facts(b),
     walker: scope_view_walk::new_walker(b, opt_vr_disturb::params_map(b)),
@@ -368,6 +373,7 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
     out += [FactPair { name: FACT_VECTOR_WRITES, answer: vw }];
   }
   add_answer(out, FACT_WALK_EFFECTS, program.walk_effects, d);
+  add_answer(out, FACT_LIST_FORM, program.list_forms, d);
   exits = el_buffer_exits::callee_buffer_exits(b, null, d, []);
   if exits != null {
     out += [FactPair { name: FACT_BUFFER_EXITS, answer: if exits! { "exits" } else { "fills" } }];

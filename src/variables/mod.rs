@@ -7054,7 +7054,7 @@ impl Function {
             && self.tp(v).without_deps() != tp.without_deps()
     }
 
-    /// Under `LOFT_RENUMBER_VARS`, the argument pass 1 promoted from the work ref THIS site
+    /// Unless `LOFT_NO_RENUMBER_VARS` is set, the argument pass 1 promoted from the work ref THIS site
     /// minted: the same source position, the same storage, not claimed yet on this pass.
     /// Pass 2 finds it by its name only where both passes minted as many refs before the
     /// site, and a callee declared below mints none on pass 1.  A build that knows the callee
@@ -8056,6 +8056,14 @@ impl Function {
         if let Some(var) = self.variables.get_mut(v as usize) {
             var.user_named = true;
         }
+    }
+
+    /// Does the program name `v` ([`Self::mark_user_named`])?
+    #[must_use]
+    pub fn is_user_named(&self, v: u16) -> bool {
+        self.variables
+            .get(v as usize)
+            .is_some_and(|var| var.user_named)
     }
 
     /// Does `v` own the store it points at — i.e. may a site allocate into its

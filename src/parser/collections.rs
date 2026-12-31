@@ -1365,6 +1365,18 @@ impl Parser {
         if ops.is_empty() {
             return remove;
         }
+        if holders[0].link.is_some() {
+            let mut remove = remove;
+            if let Value::Call(_, args) = remove.unspan_mut()
+                && let Some(tp) = args.last_mut()
+            {
+                *tp = Value::Int(i32::from(self.database.name("single")));
+            }
+            // (The slot goes first: a row of four bytes that releases nothing.)
+            let mut ops = vec![remove];
+            ops.extend(self.group_removed(&holders[0], &Value::Var(elem_var)));
+            return Value::Insert(ops);
+        }
         ops.push(remove);
         Value::Insert(ops)
     }
@@ -1421,6 +1433,20 @@ impl Parser {
         self.vars.mark_inline_ref(found);
         self.vars.set_skip_free(found);
         ops.push(Value::Set(found, Box::new(to.clone())));
+        if let Some(w) = holders[0].link.clone() {
+            ops.push(if relink {
+                let index = match to.unspan() {
+                    Value::Call(_, a) => a.last().cloned().unwrap_or(Value::Null),
+                    _ => Value::Null,
+                };
+                self.group_replaced(&holders[0], &w, &index, found, |p| {
+                    build(p, Value::Var(found), &to)
+                })
+            } else {
+                self.group_removal(&holders[0], found)
+            });
+            return Some(ops);
+        }
         ops.extend(self.group_sibling_unlinks(&holders, &Value::Var(found)));
         ops.push(build(self, Value::Var(found), &to));
         if relink {
@@ -10247,6 +10273,7 @@ use #count instead"
         if let Value::Var(vec_var) = &list[0] {
             self.vars.depend(tmp, *vec_var);
         }
+        let at = index.clone();
         // tmp = OpInsertVector(v, elem_size, idx, db_tp)
         let insert_call = self.cl(
             "OpInsertVector",
@@ -10270,6 +10297,13 @@ use #count instead"
         } else {
             self.set_element(elm_tp, 0, Value::Var(tmp), elem)
         };
+        if grouped {
+            let holders = self.group_holders(&list[0], None);
+            if let Some((h, w)) = holders.first().and_then(|h| h.link.clone().map(|w| (h, w))) {
+                steps.extend(self.group_inserted(h, &w, &at, tmp, set_val));
+                return v_block([ahead, steps].concat(), Type::Void, "insert");
+            }
+        }
         steps.push(v_set(tmp, insert_call));
         steps.push(set_val);
         // `@FR-Col-Group` — a record entering through any member is in every member, by any

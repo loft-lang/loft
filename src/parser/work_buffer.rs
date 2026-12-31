@@ -392,8 +392,8 @@ impl Parser {
         let trace = crate::keys::trace_work_buffer();
         let ops = Ops::new(&self.data);
         // A variable's number follows what the build parsed before it, and the promoted locals
-        // become parameters in the order they are taken.  Under `LOFT_RENUMBER_VARS` that is
-        // the order the body first names them.
+        // become parameters in the order they are taken: the order
+        // the body first names them.
         let count = self.vars.count();
         let order: Vec<u16> = if crate::keys::renumber_vars_enabled() {
             let mut seen: Vec<u16> = Vec::new();
@@ -676,9 +676,8 @@ impl Parser {
     }
 }
 
-/// Work refs `refs` in the order they become arguments: by number, or under
-/// `LOFT_RENUMBER_VARS` by the claim pass 2 made for each site (`Function::work_claim`), as the
-/// number follows what pass 1 minted (@PLN253).
+/// Work refs `refs` in the order they become arguments: by the claim pass 2 made for each site
+/// (`Function::work_claim`), as the number follows what pass 1 minted (@PLN253).
 pub(super) fn in_claim_order(vars: &Function, mut refs: Vec<u16>) -> Vec<u16> {
     if crate::keys::renumber_vars_enabled() {
         refs.sort_by_key(|&r| (vars.work_claim(r).unwrap_or(usize::MAX), r));
@@ -686,9 +685,9 @@ pub(super) fn in_claim_order(vars: &Function, mut refs: Vec<u16>) -> Vec<u16> {
     refs
 }
 
-/// Under `LOFT_RENUMBER_VARS`, the null inits of the work refs that open a body (the preamble
-/// and the buffers `patch_callers_in` adds) in the order pass 2 claimed each
-/// ([`Function::work_claim`]): the source order of their sites, where the number pass 1 gave
+/// The null inits of the work refs that open a body (the preamble and the buffers
+/// `patch_callers_in` adds) in the order pass 2 claimed each ([`Function::work_claim`]): the
+/// source order of their sites, where the number pass 1 gave
 /// can follow which callees it had declared (@PLN253 B7).  A buffer's place in the release
 /// sweep is its init's (`register_binding`, `@FR-H-Drop`), and outside a cycle the two orders
 /// agree.

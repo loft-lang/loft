@@ -1371,6 +1371,8 @@ pub struct Parser {
     /// through such a call: they copy into the buffer on BOTH passes, so the protocol pass 1
     /// hands a caller lowered above is the one pass 2 keeps.
     pub(crate) unsettled_sites: crate::fxhash::FxHashSet<(u32, u32, u32)>,
+    /// `@FR-O-Borrow-Final` — the parameters pass 1 saw a body hand on (`close_late_borrows`).
+    pub(crate) answer_flows: Vec<late_borrows::AnswerFlow>,
     /// The return site being delivered reads its value through such a call (`ret_site_reads`).
     pub(crate) ret_site_unsettled: bool,
     /// `@FR-O-Borrow-Final` — how many constructs pass 1 could not lower because a type was not
@@ -2392,6 +2394,13 @@ pub struct Parser {
     pub(crate) capture_links: HashMap<String, link_records::CapturedLink>,
     /// The `&` argument being converted was a link on the first pass (`hand_over_link`).
     pub(crate) link_handed_over: bool,
+    /// The same for a captured link, by function and slot.
+    pub(crate) captured_handed: HashMap<(u32, i32), (Value, u32, String)>,
+    /// The links that have a second bind, by function and name.
+    pub(crate) links_bound_again: HashSet<(u32, String)>,
+    /// A link that may name one of several lists of one record where a call is handed it: what holds
+    /// the record, its struct and one of the lists.
+    pub(crate) several_handed: HashMap<(u32, u16), (u16, u32, String)>,
     /// The records lambdas hand a list of over, by lambda and closure slot.
     pub(crate) captured_records: HashMap<(u32, i32), Type>,
     pub(crate) capture_links_saved: Vec<HashMap<String, link_records::CapturedLink>>,
@@ -2775,6 +2784,7 @@ mod generics;
 mod given_answers;
 mod given_closure;
 mod group_holders;
+mod group_several;
 mod group_versions;
 mod head_cells;
 mod header_sweep;
@@ -2782,6 +2792,7 @@ mod held_defaults;
 mod hints;
 mod if_expr;
 mod imports;
+mod late_borrows;
 pub(crate) mod length_locals;
 mod link_records;
 mod link_write;
@@ -3125,6 +3136,7 @@ impl Parser {
             fitted: crate::fxhash::FxHashMap::default(),
             pass2_repeating: false,
             pass1_ended: crate::fxhash::FxHashSet::default(),
+            answer_flows: Vec::new(),
             unsettled_calls: 0,
             unsettled_sites: crate::fxhash::FxHashSet::default(),
             pass1_unresolved: 0,
@@ -3430,6 +3442,9 @@ impl Parser {
             link_structs: HashMap::new(),
             capture_links: HashMap::new(),
             link_handed_over: false,
+            captured_handed: HashMap::new(),
+            links_bound_again: HashSet::new(),
+            several_handed: HashMap::new(),
             captured_records: HashMap::new(),
             capture_links_saved: Vec::new(),
             tuple_self_snapshot: None,

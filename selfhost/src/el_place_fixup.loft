@@ -236,7 +236,15 @@ fn followed_call(e: el::El, f: &ir::Function, node: ir::Node, ev: Event, follow:
   }
   given = [for l in follow.levels if l#index >= from && l.index >= 0 { l.index }];
   behind = written_params(el::def(e, ev.d));
-  form = followed_form(e, ev.d, ev.handed, follow, from);
+  list = list_form_serves(e, ev.d, ev.handed);
+  form = -1;
+  if list != null {
+    // Where the element is gone, what lay in it is not found behind it.
+    given = given[0..1];
+    form = list_form(e, ev.d, list!);
+  } else {
+    form = followed_form(e, ev.d, ev.handed, follow, from);
+  }
   if follow_report() {
     eprintln("[place follow] {op_name(e, form)} of {el::def(e, form).position.file}");
   }
@@ -280,61 +288,24 @@ fn call_form(e: el::El, f: &ir::Function, form: integer, args: vector<ir::Node>,
   el_ir::v_block(out, result, "place follow")
 }
 
-// How a form's name says what it follows: the parameter, and each step to the element.
-fn spelled(h: Handed) -> text {
-  out = "_{h.param}";
-  nth = 0;
-  for s in h.below.steps {
-    if s.kind == el_walk_places::STEP_FIELD {
-      out += "f{s.offset}";
-    } else if s.kind == el_walk_places::STEP_TUPLE {
-      out += "t{s.offset}";
-    } else if s.kind == el_walk_places::STEP_OPEN {
-      out += "o{s.offset}";
-    } else if s.kind == el_walk_places::STEP_DEEPER {
-      out += "d";
-    } else {
-      keyed = nth < len(h.below.levels) && h.below.levels[nth]!.index < 0;
-      if keyed {
-        out += "k";
-        for k in h.below.levels[nth]!.keys {
-          out += spelled_key(k);
-        }
-      } else {
-        out += "i";
-      }
-      nth += 1;
-    }
-  }
-  out
-}
-
-// A key in a form's name; one whose value is not known here is `x`, as no move is judged by it.
-fn spelled_key(key: ir::Node) -> text {
-  match el_ir::unspan(key) {
-    NdInt { n } => "_{n}",
-    NdLong { n } => "_{n}",
-    NdEnum { ord } => "_{ord}",
-    NdBoolean { b } => if b { "_1" } else { "_0" },
-    NdText { s } => {
-      out = "_t";
-      for k in 0..s.size() {
-        out += "{s.byte_at(k):02x}";
-      }
-      out
-    },
-    _ => "_x"
-  }
-}
-
 // The form of `d` that keeps the indices of the place it reaches through `handed`: they arrive by `&` behind
 // the parameters the program wrote, one for each level from `from` on.
 fn followed_form(e: el::El, d: integer, handed: vector<Handed>, follow: el_walk_rec::FollowPlace, from: integer) -> integer {
-  orig = el::def(e, d);
-  name = "{orig.name}@pf";
+  name = "{el::def(e, d).name}@pf";
   for h in handed {
     name += spelled(h);
   }
+  form_named(e, d, name, handed, follow, from)
+}
+
+// The form of `d` that follows an element of `list`, made where it is not there yet.
+pub fn list_form(e: el::El, d: integer, list: Handed) -> integer {
+  form_named(e, d, list_form_name(e, d, list), [list], list.below, 0)
+}
+
+// The form of `d` called `name`, made where it is not there yet.
+fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow: el_walk_rec::FollowPlace, from: integer) -> integer {
+  orig = el::def(e, d);
   known = el::source_nr(e, orig.source, el::made_key(name, orig.made));
   if known >= 0 {
     return known;

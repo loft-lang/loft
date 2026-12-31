@@ -10006,16 +10006,16 @@ Build a one-character text from a Unicode CODE POINT — the inverse of the `ch 
 ```rust
 pub enum ArgValue {
   NullVal,
-  BoolVal { b: boolean },
+  BoolVal { pub b: boolean },
   IntVal { pub n: integer },
   LongVal { pub n: i64 },
-  FloatVal { f: f64 },
-  SingleVal { f: single },
-  CharVal { c: character },
+  FloatVal { pub f: f64 },
+  SingleVal { pub f: single },
+  CharVal { pub c: character },
   TextVal { pub t: text },
-  RefVal { store: integer, rec: integer, pos: integer },
-  FnVal { d_nr: integer },
-  OtherVal { description: text },
+  RefVal { pub store: integer, pub rec: integer, pub pos: integer },
+  FnVal { pub d_nr: integer },
+  OtherVal { pub description: text },
 }
 ```
 
@@ -10034,7 +10034,7 @@ One function argument in a stack frame.
 ```rust
 pub struct VarInfo {
   pub name: text,
-  type_name: text,
+  pub type_name: text,
   pub value: ArgValue,
 }
 ```
@@ -10044,7 +10044,7 @@ One local variable or parameter in a stack frame (see `stack\_trace`).
 ```rust
 pub struct StackFrame {
   pub function: text,
-  file: text,
+  pub file: text,
   pub line: integer,
   pub arguments: vector<ArgInfo>,
   pub variables: vector<VarInfo>,
