@@ -10233,6 +10233,7 @@ impl PathLive<'_> {
                 k.checked_sub(inner)
                     .is_some_and(|k| PathLive::jump(targets, k))
             };
+            let n = n.unspan();
             let here = match n {
                 Value::Iter(..) | Value::Yield(_) => true,
                 Value::Break(k) => past(&walk.breaks, *k),
