@@ -1,0 +1,50 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-Art-Inert — which `LOFT_*` variables a stored unit is named by (@I86).  A unit the release publishes is
+// adopted by a user whose variables give the same name, so the release sets none that counts.
+//
+// @falsified-at: 22446de287 — by hand: with `LOFT_NO_CACHE` off the list both tests fail, the first naming it.
+// CHANNEL: the variables that count, compared with the names the release's own files set.
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --no-warnings
+use crt_os;
+use env_key;
+
+fn top() -> text { "{source_dir()}/../.." }
+
+// The `LOFT_*` names `path` sets: each that `mark` follows.
+fn names_set(path: text, mark: character) -> vector<text> {
+  out: vector<text> = [];
+  whole = file("{top()}/{path}").content() ?? "";
+  parts = whole.split_text("LOFT_");
+  for i in 1..len(parts) {
+    p = parts[i]!;
+    name = "LOFT_";
+    next = ' ';
+    for c in p { if (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' { name += c; } else { next = c; break; } }
+    if next == mark && !out.contains(name) { out += [name]; }
+  }
+  out
+}
+
+fn counts(name: text) -> boolean {
+  before = env_variable(name);
+  crt_os::unset_env(name);
+  without = env_key::unit_signature();
+  crt_os::set_env(name, "some-value");
+  with_it = env_key::unit_signature();
+  if before == null { crt_os::unset_env(name); } else { crt_os::set_env(name, before!); }
+  with_it != without
+}
+
+fn test_the_release_sets_no_variable_that_names_a_unit() {
+  named = names_set(".github/workflows/release.yml", ':') + names_set("scripts/release-lib-artifacts.sh", '=');
+  assert(named.contains("LOFT_NO_CACHE") && named.contains("LOFT_VERSION"), "what the release sets was not read: {named}");
+  live = [for n in named if counts(n) { n }];
+  assert(len(live) == 0, "the units of the release are named by {live}, which no user sets");
+}
+
+fn test_a_variable_nobody_listed_counts() {
+  assert(counts("LOFT_A_NEW_SWITCH"), "one that is not on the list");
+  assert(!counts("LOFT_NO_CACHE") && !counts("LOFT_HEADERS") && !counts("OTHER"), "one that is, one a build sets for itself, one of another program");
+}

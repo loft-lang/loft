@@ -4927,3 +4927,24 @@ doc_command.rs	a_package_directory_documents_its_own_api	closed: selfhost/tests/
 doc_command.rs	a_doc_comment_is_shown_as_text_on_the_api_page	closed: selfhost/tests/called_libraries_test.loft::test_what_is_on_the_shelf (calls_shelf, a_doc_comment_is_shown_as_text_on_the_api_page)
 api_discovery.rs	api_path_form_prints_public_surface	closed: selfhost/tests/called_libraries_test.loft::test_what_is_on_the_shelf (calls_shelf, api_path_form_prints_public_surface)
 api_discovery.rs	api_name_form_resolves_installed_registry_copy	closed: selfhost/tests/called_libraries_test.loft::test_what_is_on_the_shelf (calls_shelf, api_name_form_resolves_installed_registry_copy)
+lib_git.rs	every_query_answers_what_git_answers	closed: selfhost/tests/git_test.loft::test_what_a_repository_holds
+lib_git.rs	the_working_tree_and_diff_queries_agree_with_git	closed: selfhost/tests/git_test.loft::test_what_the_working_tree_holds
+lib_git.rs	the_viewer_state_dump_reports_what_git_reports	closed: selfhost/tests/git_test.loft::test_the_viewers_state_is_what_git_says
+lib_git.rs	a_question_with_no_answer_is_empty_not_a_failure	closed: selfhost/tests/git_test.loft::test_an_empty_repository_answers_nothing
+lib_git.rs	outside_a_repository_is_a_failure_not_an_empty_answer	closed: selfhost/tests/git_test.loft::test_outside_a_repository_is_a_fault
+ffi_c_library.rs	the_release_builds_its_units_under_inert_switches_only	closed: selfhost/tests/env_key_test.loft::test_the_release_sets_no_variable_that_names_a_unit
+crash_report_file.rs	crash_diagnostic_survives_a_discarded_stderr	closed: selfhost/tests/crash_report_test.loft::test_a_crash_names_the_line_and_is_kept_in_a_file
+issues/entry_returns.rs	issue_675_cross_library_heap_return_reserves_its_buffer	closed: selfhost/tests/library_runs_test.loft::test_a_program_over_several_libraries_runs (r675_cross_lib_return)
+issues/modules.rs	p379_two_libs_same_struct_name	closed: selfhost/tests/library_runs_test.loft::test_a_program_over_several_libraries_runs (p379_lib_namespace)
+issues/modules.rs	manifest_dep_multifile_use_order	closed: selfhost/tests/library_runs_test.loft::test_a_program_over_several_libraries_runs (mfdep_use_order)
+issues/modules.rs	forward_module_type_gets_a_slot	closed: selfhost/tests/library_runs_test.loft::test_a_program_over_several_libraries_runs (fwd797_layout)
+issues/modules.rs	module_names_the_entry_type_in_an_expression	closed: selfhost/tests/library_runs_test.loft::test_a_program_over_several_libraries_runs (fwd801_body)
+package_layout.rs	pkg_deps_resolve_before_the_dependent_is_parsed	closed: selfhost/tests/called_libraries_test.loft::test_the_files_of_a_package (calls_package_layout, pkg_deps_resolve_before_the_dependent_is_parsed)
+native.rs	native_script_chunks!	leaves: how the Rust test program cuts the corpus in parts; the suite runs it whole
+wrap.rs	loft_suite_chunks!	leaves: how the Rust test program cuts the corpus in parts; the suite runs it whole
+slot_matrix.rs	family_gates!	closed: selfhost/tests/slot_matrix_test.loft::test_the_slot_matrix_and_sequences_hold_their_baseline
+slot_matrix.rs	sequences_hold_their_baseline	closed: selfhost/tests/slot_matrix_test.loft::test_the_slot_matrix_and_sequences_hold_their_baseline
+slot_matrix.rs	sequences_hold_their_baseline_second_half	closed: selfhost/tests/slot_matrix_test.loft::test_the_slot_matrix_and_sequences_hold_their_baseline
+doc_hygiene.rs	every_switch_says_what_it_turns_off	closed: selfhost/tests/scripts_test.loft::test_every_switch_has_its_word
+sweep_scratch.rs	the_scratch_sweep_removes_what_a_killed_build_left	closed: selfhost/tests/scripts_test.loft::test_the_sweep_of_temporary_files_keeps_what_runs_and_stops_at_its_bound
+wrap.rs	script_test!	leaves: how the Rust test program names one program of tests/scripts; `loft-in-loft.yml` runs them all, through both halves
