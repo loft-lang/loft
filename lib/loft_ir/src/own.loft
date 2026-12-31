@@ -1877,16 +1877,18 @@ fn unpack_class(packed: integer) -> Own {
   }
 }
 
-// `LOFT_PIN_RETURN_CLASS` (`keys::pin_return_class_enabled`).
+// `LOFT_NO_PIN_RETURN_CLASS` turns it off (`keys::pin_return_class_enabled`).
 fn pins_classes() -> boolean {
-  env_variable("LOFT_PIN_RETURN_CLASS") != null
+  env_variable("LOFT_NO_PIN_RETURN_CLASS") == null
 }
 
 // `use_analysis::pin_return_classes` (`@FR-O-Oracle`): from here to `unpin_return_classes` every ask
-// about a function's answer is given the class its body has now, as parsed, here or (a function
-// placed from its header) where it was compiled.  A body the scope pass has part rewritten answers
-// by how far the pass got, which a file built alone cannot reproduce.
-pub fn pin_return_classes(b: ir::Bundle, from: integer) {
+// about the answer of a function of `circles`, those on a circle of calls through more than one
+// file, is given the class its body has now, as parsed, here or (a function placed from its header)
+// where it was compiled.  The scope pass walks callees first, so every other callee is done when its
+// caller asks; a partner on the circle is part rewritten, and answers by how far the pass got, which
+// a file built alone cannot reproduce.
+pub fn pin_return_classes(b: ir::Bundle, from: integer, circles: vector<boolean>) {
   if !pins_classes() {
     return;
   }
@@ -1899,7 +1901,7 @@ pub fn pin_return_classes(b: ir::Bundle, from: integer) {
     }
   }
   b.return_classes = [for h in held { h }];
-  parsed = [for p in classes_from(b, from) { if p > 0 { delivered_class(b, p#index, p) } else { 0 } }];
+  parsed = [for p in classes_from(b, from, circles) { if p > 0 { delivered_class(b, p#index, p) } else { 0 } }];
   for p in parsed {
     if p > 0 {
       held[p#index] = p;
@@ -1927,24 +1929,27 @@ fn delivered_class(b: ir::Bundle, d_nr: integer, class: integer) -> integer {
   }
 }
 
-// `use_analysis::unpin_return_classes`: the pass is over, and each function here answers the class
-// its checked body gives, the one its header carries.  The rewrites between the scope pass and the
-// writers keep what a function answers, not the shape its class is read off.
-pub fn unpin_return_classes(b: ir::Bundle, from: integer) {
+// `use_analysis::unpin_return_classes`: the pass is over.  A function on a circle keeps the class it
+// was pinned with, which its header carries, and each other function of `again`, those that call
+// themselves, answers the class its checked body gives.
+// `@FR-R-TailSelf` makes such a body a loop, which keeps what the function answers, not the shape its
+// class is read off.
+pub fn unpin_return_classes(b: ir::Bundle, from: integer, again: vector<boolean>) {
   if !pins_classes() {
     return;
   }
-  b.return_classes = [];
-  b.return_classes = classes_from(b, from);
+  b.return_classes = [for p in b.parsed_classes { p }];
+  b.return_classes = [for c in classes_from(b, from, again) { c.max(b.parsed_classes[c#index] ?? 0) }];
 }
 
-// By definition number: the class of each function from `from` on that has a body here, packed.
-fn classes_from(b: ir::Bundle, from: integer) -> vector<integer> {
+// By definition number: the class of each function of `asked` from `from` on that has a body here,
+// packed.
+fn classes_from(b: ir::Bundle, from: integer, asked: vector<boolean>) -> vector<integer> {
   st = new_state(ops_of(b));
   out: vector<integer> = [];
   for d in b.data.definitions {
     class = 0;
-    if d#index >= from && d.def_type == 1 && len(d.code) > 0 && !(d.code[0]! is NdNull) {
+    if d#index >= from && (asked[d#index] ?? false) && d.def_type == 1 && len(d.code) > 0 && !(d.code[0]! is NdNull) {
       ask_anew(st);
       class = pack_class(return_ownership(b, st, d#index));
     }

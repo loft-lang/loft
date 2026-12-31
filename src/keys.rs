@@ -575,6 +575,25 @@ pub fn return_drift_enabled() -> bool {
     *DRIFT.get_or_init(|| env_set("LOFT_RETURN_DRIFT"))
 }
 
+/// `LOFT_NO_LATE_BORROWS=1` — a return's borrows are the ones pass 1 read, without those that come
+/// through a call to a function not read yet (`Parser::close_late_borrows`).
+pub fn late_borrows() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_LATE_BORROWS").is_some())
+}
+
+/// `LOFT_NO_NAMED_COPY_FLOW=1` — a local the program names is read as a view of what a call
+/// answered it (`Parser::note_answer_flow`).
+pub fn named_copy_flow_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_NAMED_COPY_FLOW").is_some())
+}
+
+/// `LOFT_NO_FRAME_BUFFER_FOR_CALL=1` — a returned call whose answer is copied keeps the buffer this
+/// frame got from its own caller, unless the copy fills that same one
+/// (`Parser::hand_call_a_frame_buffer`).
+pub fn frame_buffer_for_call() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_FRAME_BUFFER_FOR_CALL").is_some())
+}
+
 /// `LOFT_UAF_SRC` — the cheap companion to `LOFT_UAF`: record each free's pc and
 /// report when `do_copy_record` reads a still-freed SOURCE, but SKIP the expensive
 /// per-op frame scan (which floods + slows a real-scale run past its timeout before
@@ -2296,26 +2315,29 @@ pub fn work_buffer_pool_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_WORK_BUFFER_POOL"))
 }
 
+/// `LOFT_NO_RENUMBER_VARS=1` — the C names and orders a function's variables by their numbers
+/// again, which follow what the first pass had declared, so a file built alone differs from its
+/// part of the whole build (`@FR-F-Order`, @PLN253 B7).  By default they go by the function's
+/// code (`Cx::c_rank`): the arguments, then each local where the body first names it.
+pub fn renumber_vars_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_RENUMBER_VARS"))
+}
+
+/// `LOFT_NO_PIN_RETURN_CLASS=1` — the return class of a function on a circle of calls through
+/// more than one file is read off its body as it stands again, so it follows which functions the
+/// scope pass has reached (`@FR-O-Oracle`, @PLN253 B12).  By default it is the one the body had
+/// as parsed while the pass runs (`use_analysis::pin_return_classes`), and a function that calls
+/// itself keeps the one the pass left (`unpin_return_classes`).
+pub fn pin_return_class_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_PIN_RETURN_CLASS"))
+}
+
 /// `LOFT_NO_WORK_BUFFER_POOL_CYCLE=1` — a callee on its caller's cycle of calls takes its work
 /// buffers from the caller's one pool again, instead of a pool of its own
 /// (`Parser::pooled_work_buffer`, `@FR-R-WorkBuffer`).  The bisect step for a frame whose
 /// buffers moved with the split.
-/// `LOFT_RENUMBER_VARS=1` — the C names and orders a function's variables by its code
-/// (`Cx::c_rank`): the arguments, then each local where the body first names it.  Off, they go
-/// by variable number, which pass 1 decides (@PLN253 B7).
-pub fn renumber_vars_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| env_set("LOFT_RENUMBER_VARS"))
-}
-
-/// `LOFT_PIN_RETURN_CLASS=1` — while the scope pass runs, a function's return class is the
-/// one its body had as parsed (`use_analysis::pin_return_classes`), whichever function the
-/// pass has reached; after it, the one the pass left (`unpin_return_classes`) (@PLN253 B12).
-pub fn pin_return_class_enabled() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| env_set("LOFT_PIN_RETURN_CLASS"))
-}
-
 pub fn work_buffer_pool_by_cycle_enabled() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| !env_set("LOFT_NO_WORK_BUFFER_POOL_CYCLE"))

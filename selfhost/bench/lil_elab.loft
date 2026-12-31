@@ -390,7 +390,7 @@ fn elaborate_one_spec(
     }
     finish_elab_passes(e, tree ?? 0, upto, observes);
     cap_info = sandbox::collect_syntax_caps(e, tree ?? 0);
-    el_diag::scan_syntax_diagnostics(e, e.b, tree ?? 0, upto);
+    el_diag::scan_syntax_diagnostics(e, e.b, tree ?? 0);
     // @C106 — the `#c` arity gate, between the parse and the scope pass (`main`, `loft --tests`).
     post_scope_lints::c_binding_call_unsupported(e, e.b);
 

@@ -269,3 +269,44 @@ fn main() { println("{c()}"); }
 --- loft 3 --check --errors=compact m3.loft
 Error: `TOP` is declared in m3.loft:2, which `use`s this file — a `use` imports the used file's names into the file that used it, never the other way round.  Move `TOP` into a file that BOTH `use`, and `use` it here. at top.loft:1:%%
 Advice[upper-case-local]: Variable 'TOP' is UPPER_CASE — that style is reserved for constants at top.loft:1:%%
+=== a_file_calls_its_own_function_of_a_name_that_a_library_has_too
+--- file a.loft
+pub struct In { pub n: integer }
+pub struct Pt { pub x: integer, pub v: vector<integer>, pub i: In }
+pub fn head(p: Pt) -> const In { p.i }
+pub fn key(a: integer, n: &integer) { n += a; }
+pub fn list(p: Pt) -> integer { p.x }
+pub fn steps(p: Pt) -> iterator<integer> { for x in p.v { yield x; } }
+--- file b.loft
+fn key(a: integer, n: integer) -> integer { a * 10 + n }
+pub fn all(v: vector<integer>) -> integer { r = 0; for t in v { r += key(t, t#index); } r }
+--- file p.loft
+use a;
+use b;
+struct Q { x: integer, v: vector<integer>, r: R }
+struct R { n: integer, w: vector<integer> }
+fn head(q: Q) -> &R { q.r }
+fn list(q: Q) -> vector<Q> { [q] }
+fn made(n: integer) -> R { R { n: n, w: [n] } }
+fn steps(q: Q) -> vector<integer> { q.v }
+fn main() {
+  q = Q { x: 1, v: [1, 2], r: R { n: 5, w: [1] } };
+  head(q).n = 7;
+  r = &head(q);
+  r.n += 1;
+  t = made(3).w;
+  s = list(q)[0..1];
+  for e in list(q) { e.x += 1; }
+  n = 0;
+  for e in steps(q) { n += e; }
+  println("{q.r.n} {len(t)} {len(s)} {n}");
+  z = a::Pt { x: 1, v: [1], i: a::In { n: 2 } };
+  a::key(4, n);
+  println("{a::head(z).n} {a::list(z)} {n} {b::all([1, 2])}");
+}
+--- loft 0 --no-warnings --interpret p.loft
+8 1 1 3
+2 1 7 31
+--- loft 0 --no-warnings --native p.loft
+8 1 1 3
+2 1 7 31

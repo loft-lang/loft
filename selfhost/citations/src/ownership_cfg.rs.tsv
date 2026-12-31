@@ -1,0 +1,7 @@
+uncarried	0
+port	selfhost/src/store_records.loft
+port	lib/loft_ir/src/own.loft
+port	selfhost/src/scope_scan.loft
+registered	@PLN94	A plan tag, which the port does not write.
+registered	IMPL.md	A page of the plan the Rust comment points at.
+registered	QUALITY-history.md	A page the comment points at.

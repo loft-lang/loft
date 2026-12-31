@@ -118,7 +118,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // COPY variant where the move cannot be observed; on the parser's final bodies, before any
   // rewrite of this pass, and the variants are checked with the rest (they come after `from`).
   // @PLN239 P4 S7 — a function value's body answers in its return buffer.
-  own::pin_return_classes(b, from);
+  own::pin_return_classes(b, from, call_groups::on_file_circles(b));
   scope_variants::fill_value_bodies(b, from);
   scope_variants::rewrite_program(b, from);
   // `@FR-O-Owner` — a droppable vector in a tuple has a local of its own.
@@ -569,7 +569,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   for i in scope_text_replace::admit(b, from, settled) {
     refused += ["{b.data.definitions[i]!.name}: text_replace::admit: a text field assigned through a parameter a refused caller decides"];
   }
-  own::unpin_return_classes(b, from);
+  own::unpin_return_classes(b, from, call_groups::self_callers(b, from));
   if (env_variable("LOFT_REPORT_STATE") ?? "") == "1" {
     store_records::populate_store_facts(b, from, settled);
   }

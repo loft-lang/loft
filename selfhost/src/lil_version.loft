@@ -9,7 +9,7 @@
 //      `v<release>`, or `<last release's YYYY.M>.<yyyymmdd of HEAD in UTC>` on any other commit.
 //   4. Any other directory (e.g. an unpacked source archive without `.git`) answers `LOFT_VERSION`.
 
-use crt;
+use crt_os;
 use process;
 use loft_root;
 use loft_version;
@@ -107,9 +107,9 @@ fn norm_dir(p: text) -> text {
   if p == "" {
     return "";
   }
-  rp = crt::real_path(p).replace("\\", "/");
+  rp = crt_os::real_path(p).replace("\\", "/");
   s = if size(rp) > 1 && rp.ends_with("/") { rp[0..size(rp) - 1] } else { rp };
-  if crt::windows() { s.to_lowercase() } else { s }
+  if crt_os::windows() { s.to_lowercase() } else { s }
 }
 
 fn git_in(root: text, args: vector<text>) -> text {
@@ -131,16 +131,16 @@ fn git_in(root: text, args: vector<text>) -> text {
 
 fn candidate_loft_root(repo_hint: text) -> text {
   if repo_hint != "" && exists("{repo_hint}/default/01_code.loft") {
-    return crt::real_path(repo_hint).replace("\\", "/");
+    return crt_os::real_path(repo_hint).replace("\\", "/");
   }
   pdir = program_directory();
   if pdir != "" {
-    by_exe = loft_root::above(crt::real_path(pdir).replace("\\", "/"));
+    by_exe = loft_root::above(crt_os::real_path(pdir).replace("\\", "/"));
     if by_exe != "" {
       return by_exe;
     }
   }
-  here = crt::real_path(".").replace("\\", "/");
+  here = crt_os::real_path(".").replace("\\", "/");
   by_cwd = loft_root::above(here);
   if by_cwd != "" {
     return by_cwd;

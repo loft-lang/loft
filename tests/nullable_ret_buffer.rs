@@ -66,9 +66,12 @@ fn run(src: &str, backend: &str, retbuf: bool, tag: &str) -> (String, String) {
         .env("LOFT_NO_CACHE", "1");
     if !retbuf {
         // The buffer is ON by default now, so the `false` arm DISABLES it — the
-        // before-half of the A/B, and what `default_path_is_unchanged` pins.
+        // before-half of the A/B, and what `default_path_is_unchanged` pins.  The other two
+        // switches take away the cures that each keep the caller's list by themselves: the
+        // peel of an optional's deps, and the borrow read after the callee is settled.
         cmd.env("LOFT_NO_NULLABLE_RETBUF", "1")
-            .env("LOFT_NO_OPTIONAL_DEP_PEEL", "1");
+            .env("LOFT_NO_OPTIONAL_DEP_PEEL", "1")
+            .env("LOFT_NO_LATE_BORROWS", "1");
     }
     let out = cmd.output().expect("invoke loft");
     (

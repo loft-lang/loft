@@ -14,7 +14,7 @@ use called;
 fn test_what_the_prompt_answers() { called::holds("calls_repl", 46); }
 
 // A policy judges the program of its package on every run, build and check.
-fn test_what_a_policy_refuses() { called::holds("calls_sandbox", 25); }
+fn test_what_a_policy_refuses() { called::holds("calls_sandbox", 26); }
 
 // What a program, a prompt and the debugger do with what is typed to them.
 fn test_what_is_typed() { called::holds("calls_typed", 7); }

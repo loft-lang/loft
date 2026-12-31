@@ -30,7 +30,6 @@ use el_trace;
 use own;
 use el_ex_assign;
 use el_vp_census;
-use el_ex_place;
 use el_handover;
 use el_ex_instance;
 use el_ex_format;

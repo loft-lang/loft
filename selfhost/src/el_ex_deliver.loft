@@ -1379,7 +1379,8 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
     if stepped != null {
       return stepped!;
     }
-    if el_ex_copy::halt_tail(e, ctail) {
+    // (`return { …; v }`: the second pass copies what the block answers into the buffer.)
+    if el_ex_copy::halt_tail(e, ctail) || (e.first_pass && match ctail { NdReturn { inner: rbi } => el_ir::unspan(rbi) is NdBlock, _ => false }) {
       return code;
     }
     olate = el_ex_deliver_exit::exits_delivered(e, vars, nbl, rb, ba, result);

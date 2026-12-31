@@ -1,0 +1,5 @@
+uncarried	0
+port	selfhost/src/el_def_package.loft
+port	selfhost/src/lil_registry_cmd.loft
+registered	@PLN143	A plan tag, which the port does not write.
+registered	loft#967	Why the function stands in a file of its own: a Rust build without its default features.

@@ -41,37 +41,12 @@ use el_ex_walk;
 use el_ex_iter_attr;
 use el_walk_replace;
 use el_loop_walk;
+use el_walk_rec;
 use el_yield_fn;
 use el_ex_object;
 use el_ex_proof;
 use el_diag;
 use el_ex_builtin;
-
-// A key range of a sorted or an index held in a local (`s[lo..hi]`, `s[lo..=hi]`, either end
-// open): its iterator `_iter_N`, started by `OpIterate(c, on, arg, keys, n, from…, n, to…)`
-// and stepped by `OpStep` — the record, or the null sentinel past the range.
-pub struct KeyRange {
-  pub iter: integer,
-  pub start: ir::Node,
-  pub coll: ir::Node,
-  pub on: integer,
-  pub arg: integer,
-  pub elem: ir::TypeT,
-  // A walk of the WHOLE collection: `x#iter_state` and `x#index`, started with no bounds.
-  pub whole: boolean = false,
-  pub idx: integer = -1,
-  // A partial key (`s[k1]` of a `sorted<T[k1, k2]>`, `parse_key`'s partial-key match): the
-  // range `k1..=k1`, its step block named "Partial key match".
-  pub partial: boolean = false,
-  // What stands before the walk's start: a call source held in `_vector_N` (`hold_loop_source`).
-  pub pre: vector<ir::Node> = [],
-  // The store type `OpRemove` takes inside a key range walk (loft#1272) — an index's own, a
-  // sorted one's element type, which owns what the removal frees (loft#903) — and the field
-  // syntax node.
-  pub rm_tp: integer = 0,
-  pub fie: integer = -1,
-  pub ct: ir::TypeT = ir::TyVoid
-}
 
 // `parse_key`'s partial-key test: fewer keys than an ordered collection of several keys has.
 fn partial_key(ct: ir::TypeT, keys: vector<integer>) -> boolean {
@@ -79,7 +54,7 @@ fn partial_key(ct: ir::TypeT, keys: vector<integer>) -> boolean {
 }
 
 // A field of a local that is a sorted or an index (`d.words`), walked whole.
-fn key_whole_field(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
+fn key_whole_field(e: el::El, vars: el_vars::Vars, n: integer) -> el_vars::KeyRange? {
   froot = match e.p.nodes[n] {
     SMember { e: be, name: fname, call } => {
       if call || be == null {
@@ -114,7 +89,7 @@ fn key_whole_field(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
   el_d = el_types::keyed_elem(ct);
   elem = el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, [froot]);
   if e.first_pass {
-    return KeyRange { iter: -1, start: ir::NdNull, coll: fx.code, on: 0, arg: 0, elem: elem, whole: true, pre: [], ct: ct };
+    return el_vars::KeyRange { iter: -1, start: ir::NdNull, coll: fx.code, on: 0, arg: 0, elem: elem, whole: true, pre: [], ct: ct };
   }
   known = el_schema::keyed_type(e, ct);
   on = 130;
@@ -130,18 +105,19 @@ fn key_whole_field(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
     }
   }
   start = el::cl(e, "OpIterate", [fx.code, ir::NdInt { n: on }, ir::NdInt { n: arg }, ir::NdKeys { keys: el_schema::key_descriptors(e, known) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
-  KeyRange { iter: -1, start: start, coll: fx.code, on: on, arg: arg, elem: elem, whole: true, pre: [], ct: ct }
+  el_vars::KeyRange { iter: -1, start: start, coll: fx.code, on: on, arg: arg, elem: elem, whole: true, pre: [], ct: ct }
 }
 
 // A comprehension's source that is a local sorted or index (or a local's field), walked whole.
-pub fn key_whole(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
+pub fn key_whole(e: el::El, vars: el_vars::Vars, n: integer) -> el_vars::KeyRange? {
   cv = match e.p.nodes[n] { SName { name, member } => if member == "" { el_vars::var(vars, name) } else { -1 }, _ => -1 };
-  if cv < 0 && (e.p.nodes[n] is SMember) {
+  if cv < 0 && (e.p.nodes[n] is SMember) && !keyed_call_source(e, n) {
     return key_whole_field(e, vars, n);
   }
   pre: vector<ir::Node> = [];
-  // (A call of a program function answering a sorted or an index is evaluated once, its answer
-  // held in `_vector_N` — `hold_loop_source`, loft#2579 — and walked there.)
+  // (A call of a program function answering a sorted or an index, or a field of its answer that is
+  // one (loft#3283), is evaluated once, its answer held in `_vector_N` — `hold_loop_source`,
+  // loft#2579 — and walked there.)
   if cv < 0 && keyed_call_source(e, n) {
     cx = el_ex_assign::expression(e, vars, n);
     if el_types::unlink(cx.tp) is TyOptional {
@@ -151,8 +127,13 @@ pub fn key_whole(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
     if !(cb is TySorted || cb is TyIndex) {
       return null;
     }
-    cv = el_vars::create_unique(vars, "vector", cb);
+    ch = el_ex_vector::viewing_its_holder(e, cx.code, cb);
+    cv = el_vars::create_unique(vars, "vector", ch);
     el_vars::set_iteration_source(vars, cv);
+    // (A view is written before its one read, an owner keeps its store, as in `hold_loop_source`.)
+    if len(el_types::deps(ch)) > 0 {
+      el_vars::mark_inline(vars, cv, "hold_loop_source");
+    }
     el_vars::set_defined(vars, cv);
     pre = [el_ir::v_set(cv, cx.code)];
   }
@@ -170,7 +151,7 @@ pub fn key_whole(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
   el_d = el_types::keyed_elem(ct);
   elem = el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, el_types::deps(ct) + [cv]);
   if e.first_pass {
-    return KeyRange { iter: -1, start: ir::NdNull, coll: ir::NdVar { n: cv }, on: 0, arg: 0, elem: elem, whole: true, pre: pre, ct: ct };
+    return el_vars::KeyRange { iter: -1, start: ir::NdNull, coll: ir::NdVar { n: cv }, on: 0, arg: 0, elem: elem, whole: true, pre: pre, ct: ct };
   }
   known = el_schema::keyed_type(e, ct);
   on = 130;
@@ -186,21 +167,47 @@ pub fn key_whole(e: el::El, vars: el_vars::Vars, n: integer) -> KeyRange? {
     }
   }
   start = el::cl(e, "OpIterate", [ir::NdVar { n: cv }, ir::NdInt { n: on }, ir::NdInt { n: arg }, ir::NdKeys { keys: el_schema::key_descriptors(e, known) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
-  KeyRange { iter: -1, start: start, coll: ir::NdVar { n: cv }, on: on, arg: arg, elem: elem, whole: true, pre: pre, ct: ct }
+  el_vars::KeyRange { iter: -1, start: start, coll: ir::NdVar { n: cv }, on: on, arg: arg, elem: elem, whole: true, pre: pre, ct: ct }
 }
 
-// A call of a program function declared to answer a sorted or an index (`mk_sorted(a)`).
+// A call of a program function declared to answer a sorted or an index (`mk_sorted(a)`), or a field
+// of what one answers that is declared as one (`shelf(1).items`, `maybe(1)!.items`).
 fn keyed_call_source(e: el::El, n: integer) -> boolean {
-  match e.p.nodes[n] {
-    SCall { f: cf } => {
-      cn = match e.p.nodes[cf ?? 0] { SName { name: fnm, member: fm } => if fm == "" && cf != null { fnm } else { "" }, _ => "" };
-      d = if cn == "" { -1 } else { el::def_nr(e, "n_{cn}") };
-      raw_rt = if d >= 0 { el_types::unlink(el::def(e, d).returned[0] ?? ir::TyVoid) } else { ir::TyVoid };
-      rt = if raw_rt is TyOptional { ir::TyVoid } else { el_types::base(raw_rt) };
-      d >= 0 && el::def(e, d).def_type == el::DT_FUNCTION && (rt is TySorted || rt is TyIndex)
+  tp = declared_answer(e, n);
+  tp is TySorted || tp is TyIndex
+}
+
+// The type the declarations give a program function's call, a `!` over one, or a field of one,
+// `void` for any other form.
+fn declared_answer(e: el::El, n: integer) -> ir::TypeT {
+  raw = match e.p.nodes[n] {
+    SCall { f: cf } => called_answer(e, cf),
+    SPostfix { op, e: pe } => {
+      if op != "!" || pe == null {
+        return ir::TyVoid;
+      }
+      checked = match e.p.nodes[pe!] { SCall { f: cf } => called_answer(e, cf), _ => ir::TyVoid };
+      return el_types::base(el_types::unlink(checked));
     },
-    _ => false
-  }
+    SMember { e: be, name, call } => {
+      if call || be == null {
+        return ir::TyVoid;
+      }
+      sd = struct_ref(e, declared_answer(e, be!));
+      fa = if sd < 0 { -1 } else { attr_nr(el::def(e, sd), name) };
+      if fa < 0 { ir::TyVoid } else { el::def(e, sd).attributes[fa]!.typedef[0] ?? ir::TyVoid }
+    },
+    _ => ir::TyVoid
+  };
+  open = el_types::unlink(raw);
+  if open is TyOptional { ir::TyVoid } else { el_types::base(open) }
+}
+
+// The answer the called program function `f` declares, `void` where `f` names none.
+fn called_answer(e: el::El, f: integer?) -> ir::TypeT {
+  cn = match e.p.nodes[f ?? 0] { SName { name: fnm, member: fm } => if fm == "" && f != null { fnm } else { "" }, _ => "" };
+  d = if cn == "" { -1 } else { el::def_nr(e, "n_{cn}") };
+  if d >= 0 && el::def(e, d).def_type == el::DT_FUNCTION { el::def(e, d).returned[0] ?? ir::TyVoid } else { ir::TyVoid }
 }
 
 // Is `n` a range index of a local that is a sorted or an index, by its syntax and the local's type?
@@ -309,7 +316,7 @@ fn bounds(e: el::El, vars: el_vars::Vars, ct: ir::TypeT, el_d: integer, keys: ve
   out
 }
 
-pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = false) -> KeyRange? {
+pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = false) -> el_vars::KeyRange? {
   cv = key_range_local(e, vars, n);
   // A field of a local (`d.m[15..35]`): the field's place is read at `OpIterate` and again at
   // every `OpStep`, and the loop variable borrows the local (`["d"]`).
@@ -320,6 +327,11 @@ pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = fals
   if cv >= 0 { el_vars::in_use(vars, cv, true); }
   fie = if froot >= 0 { match e.p.nodes[n] { SIndex { e: fie0 } => fie0 ?? -1, _ => -1 } } else { -1 };
   cx = key_range_coll(e, vars, cv, froot, fie);
+  key_range_over(e, vars, n, cx, if froot >= 0 { [froot] } else { el_types::deps(cx.tp) + [cv] }, rev: rev, fie: fie)
+}
+
+// The key range or partial key `n` over the collection `cx`, whose records are viewed in `holders`.
+fn key_range_over(e: el::El, vars: el_vars::Vars, n: integer, cx: Ex, holders: vector<integer>, rev: boolean = false, fie: integer = -1) -> el_vars::KeyRange? {
   coll = cx.code;
   ct = cx.tp;
   lo: vector<integer> = [];
@@ -334,7 +346,7 @@ pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = fals
     inclusive = true;
   }
   el_d = el_types::keyed_elem(ct);
-  elem = el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, if froot >= 0 { [froot] } else { el_types::deps(ct) + [cv] });
+  elem = el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, holders);
   from = bounds(e, vars, ct, el_d, lo);
   if from == null { return null; }
   it = el_vars::create_unique(vars, "iter", count_type(e));
@@ -351,7 +363,7 @@ pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = fals
   if upper == null { return null; }
   to = if partial { from! } else { upper! };
   if e.first_pass {
-    return KeyRange { iter: it, start: ir::NdNull, coll: coll, on: 0, arg: 0, elem: elem, partial: partial, fie: fie, ct: ct };
+    return el_vars::KeyRange { iter: it, start: ir::NdNull, coll: coll, on: 0, arg: 0, elem: elem, partial: partial, fie: fie, ct: ct };
   }
   known = el_schema::keyed_type(e, ct);
   on = 2;
@@ -378,27 +390,111 @@ pub fn key_range(e: el::El, vars: el_vars::Vars, n: integer, rev: boolean = fals
   args += from;
   args += [ir::NdInt { n: len(to) }];
   args += to;
+  // (What `OpRemove` takes in this walk, loft#1272: the element type of a sorted one owns what
+  // the removal frees, loft#903.)
   rm_tp = if (ct is TyIndex) { known } else { el::def(e, el_d).known_type };
-  KeyRange { iter: it, start: el::cl(e, "OpIterate", args), coll: coll, on: on, arg: arg, elem: elem, partial: partial, rm_tp: rm_tp, fie: fie, ct: ct }
+  el_vars::KeyRange { iter: it, start: el::cl(e, "OpIterate", args), coll: coll, on: on, arg: arg, elem: elem, partial: partial, rm_tp: rm_tp, fie: fie, ct: ct }
 }
 
-pub fn key_range_step(e: el::El, kr: KeyRange) -> ir::Node {
+// A loop's source that is a key range or a partial key over any other place — a call's answer, an
+// element, what a `!` or a branch gives: the walk is left in `source_of.made` for the loop.  Its type
+// is the collection's.
+//
+// `Parser::hold_range_source` (`@FR-I-For`, loft#3281): the source is evaluated once, into the
+// loop's `_vector_N`, which the start and every step then read; the records walked are in it.
+pub fn range_source(e: el::El, vars: el_vars::Vars, n: integer, x: Ex) -> Ex {
+  vars.source_of.site = -1;
+  ct = el_types::base(x.tp);
+  if e.first_pass || reads_one_place(e, x.code) {
+    holders = el_types::deps(el_ex_vector::viewing_its_holder(e, x.code, ct));
+    match el_ir::unspan(x.code) {
+      NdVar { n: cv } => { holders += [cv]; },
+      _ => {}
+    }
+    kr1 = key_range_over(e, vars, n, ex(x.code, ct), holders, rev: vars.source_of.rev);
+    if kr1 == null {
+      return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+    }
+    vars.source_of.made = [kr1!];
+    return ex(x.code, ct);
+  }
+  tp = el_ex_vector::viewing_its_holder(e, x.code, ct);
+  // A call's own collection is in the container that took its answer (`{ w = made(); w }`).
+  container = match el_ir::unspan(x.code) {
+    NdBlock { block } => if len(block) > 0 && block[0]!.name == "inline_container" && len(block[0]!.operators) > 0 { block[0]!.operators[-1]! } else { ir::NdNull },
+    _ => ir::NdNull
+  };
+  match el_ir::unspan(container) {
+    NdVar { n: cv } => { tp = el_types::with_deps(tp, el_types::deps(tp) + [cv]); },
+    _ => {}
+  }
+  held = el_vars::create_unique(vars, "vector", tp);
+  el_vars::set_var_type(vars, held, tp);
+  el_vars::set_iteration_source(vars, held);
+  // (A view is written before its one read, an owner keeps its store, as in `hold_loop_source`.)
+  if len(el_types::deps(tp)) > 0 {
+    el_vars::mark_inline(vars, held, "hold_range_source");
+  }
+  el_vars::set_defined(vars, held);
+  kr = key_range_over(e, vars, n, ex(ir::NdVar { n: held }, ct), [held], rev: vars.source_of.rev);
+  if kr == null {
+    return ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  }
+  made = kr!;
+  made.pre = [el_ir::v_set(held, x.code)];
+  made.held = held;
+  made.source = x.code;
+  vars.source_of.made = [made];
+  ex(x.code, ct)
+}
+
+// What a walk of `kr` reads: the place its source names, not the local that holds it.
+pub fn range_place(kr: el_vars::KeyRange) -> ir::Node {
+  if kr.held >= 0 { kr.source } else { kr.coll }
+}
+
+// How a replace of the collection a range walks is rewritten (`Parser::build_walk_rewrite`).
+pub fn range_rewrite(kr: el_vars::KeyRange, lv: integer, step_v: integer) -> el_walk_rec::WalkRewrite {
+  tp = el_types::without_deps(el_types::peel_link(kr.ct));
+  if kr.held >= 0 { el_walk_replace::held(kr.held, tp) } else { el_walk_replace::direct(kr.iter, kr.coll, tp, lv, step_v) }
+}
+
+// The walk `range_source` left, taken by the loop that asked for it.
+pub fn taken_range(vars: el_vars::Vars) -> el_vars::KeyRange? {
+  made = if len(vars.source_of.made) > 0 { vars.source_of.made[0] } else { null };
+  vars.source_of.made = [];
+  vars.source_of.site = -1;
+  made
+}
+
+// `Parser::reads_one_place`: does `n` name the same place whenever it is read — a local, or a field
+// path of one?  An index or a key on the way is an expression whose value the body may change; a
+// call, a branch or a block may answer another place each time.
+fn reads_one_place(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar { n: _ } => true,
+    NdCall { def_nr, args } => starts_with(el::def(e, def_nr).name, "OpGet") && len(args) > 0 && reads_one_place(e, args[0]!) && len([for a in args[1..] if !(el_ir::unspan(a) is NdInt) { 1 }]) == 0,
+    _ => false
+  }
+}
+
+pub fn key_range_step(e: el::El, kr: el_vars::KeyRange) -> ir::Node {
   el_ir::v_block([el::cl(e, "OpStep", [ir::NdVar { n: kr.iter }, kr.coll, ir::NdInt { n: kr.on }, ir::NdInt { n: kr.arg }])], kr.elem, if kr.partial { "Partial key match" } else { "Iterate keys" })
 }
 
 // `for x in s[lo..hi]`: the key range's iterator started, then each record until the sentinel.
-pub fn key_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, kr: KeyRange) -> Ex {
+pub fn key_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, kr: el_vars::KeyRange) -> Ex {
   // (`parse_for_iter_setup` mints `{id}#index` before the loop variable on both passes.)
   _ = el_ex_for::loop_index(e, vars, h.id, named: true);
   lv = loop_var(vars, h.src_id, h.id, kr.elem);
   el_vars::push_loop(vars, lv);
   vars.active_values += [ir::NdNull];
-  if is_loop_source_place(e, kr.coll) {
-    record_loop_source_places(e, vars, kr.coll);
+  if is_loop_source_place(e, range_place(kr)) {
+    record_loop_source_places(e, vars, range_place(kr));
   }
   kl_cv = match kr.coll { NdVar { n: kcv } => kcv, _ => -1 };
   vars.key_loops += [el_vars::KeyLoop { lv: lv, iter: kr.iter, cv: kl_cv, fie: kr.fie, on: kr.on, rm_tp: kr.rm_tp }];
-  walk_active = el_walk_replace::begin(e, vars, kr.coll);
+  walk_active = el_walk_replace::begin(e, vars, range_place(kr));
   fc = el_ex_for::loop_filter(e, vars, h.filter);
   rr = if !e.first_pass {
     el_ex_walk::resume_range(e, vars, kr.iter, kr.start, [ir::NdVar { n: kr.iter }, kr.coll, ir::NdInt { n: kr.on }, ir::NdInt { n: kr.arg }], kr.elem, if kr.partial { "Partial key match" } else { "Iterate keys" }, kr.ct, el_ex_walk::block_open_pos(e, h.body))
@@ -425,7 +521,7 @@ pub fn key_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, kr: KeyRange) -
   } else {
     el_ex_walk::split_loop_item_view(e, vars, lv, kr.elem, el_ex_walk::range_type(kr.elem), false, el_ex_walk::block_after_pos(e, h.body), el_ex_walk::body_and_filter(b.code, fc))
   };
-  el_walk_replace::finish(e, vars, walk_active, el_walk_replace::direct(kr.iter, kr.coll, el_types::without_deps(el_types::peel_link(kr.ct)), lv, step_v));
+  el_walk_replace::finish(e, vars, walk_active, range_rewrite(kr, lv, step_v));
   cnt = el_vars::pop_loop(vars);
   vars.active_values = vars.active_values[..-1];
   vars.key_loops.remove(len(vars.key_loops) - 1);
@@ -454,5 +550,5 @@ pub fn key_range_for(e: el::El, vars: el_vars::Vars, h: ForHead, kr: KeyRange) -
     steps += [fc!];
   }
   steps += [b.code];
-  ex(el_ir::v_block([rr.start, el_ir::v_loop(steps, "For loop")], ir::TyVoid, "For block"), ir::TyVoid)
+  ex(el_ir::v_block(kr.pre + [rr.start, el_ir::v_loop(steps, "For loop")], ir::TyVoid, "For block"), ir::TyVoid)
 }

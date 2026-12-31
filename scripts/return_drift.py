@@ -6,14 +6,15 @@
 Each corpus program is parsed with `LOFT_RETURN_DRIFT=1`, which makes the parser report every
 function whose return dependencies differ between the two passes (`Parser::report_return_drift`).
 HARMFUL is pass 1 recording a borrow of a visible parameter that pass 2 drops: a caller typed on
-pass 1 keeps the borrow and never frees what it owns (loft#2660).
+pass 1 keeps the borrow and never frees what it owns (loft#2660).  LATE is pass 2 adding one: such
+a caller takes a view of its own record for a fresh one, and frees it (loft#3582).
 
     scripts/return_drift.py [--loft LOFT] [--jobs N] [--list]   # the census, per program
     scripts/return_drift.py --check                              # fail when HARMFUL rose
     scripts/return_drift.py --write-baseline                     # record today's counts
 
-The baseline (`index/return_drift.tsv`) is a ratchet: the harmful count may fall and may not
-rise.  The corpus is `scripts/corpus_files.sh` (tests/scripts, tests/docs, examples, the suite).
+The baseline (`index/return_drift.tsv`) is a ratchet: the harmful and the late count may fall and
+may not rise.  The corpus is `scripts/corpus_files.sh` (tests/scripts, tests/docs, examples, the suite).
 """
 import concurrent.futures as cf
 import os
@@ -64,6 +65,7 @@ def measure(loft, jobs):
 
 def counts(out):
     names, programs, harmful, hnames, hprograms = set(), set(), 0, set(), set()
+    late = 0
     repeated, unsettled, most = 0, 0, 0
     for path, rows in out.items():
         for name, at, p1, p2, kind in rows or []:
@@ -74,12 +76,13 @@ def counts(out):
                 continue
             names.add(name)
             programs.add(path)
+            late += kind == "late"
             if kind == "harmful":
                 harmful += 1
                 hnames.add(name)
                 hprograms.add(path)
     c = {"drift-names": len(names), "drift-programs": len(programs), "harmful": harmful,
-         "harmful-names": len(hnames), "harmful-programs": len(hprograms)}
+         "harmful-names": len(hnames), "harmful-programs": len(hprograms), "late": late}
     if repeated:
         c.update({"repeated-programs": repeated, "most-repeats": most, "unsettled": unsettled})
     return c
@@ -100,21 +103,21 @@ def main():
     print(f"return drift over {len(files)} programs ({timed} timed out): "
           f"{c['drift-names']} function(s) in {c['drift-programs']} program(s) change their return "
           f"between the passes; HARMFUL {c['harmful']} instance(s), {c['harmful-names']} name(s), "
-          f"{c['harmful-programs']} program(s)")
+          f"{c['harmful-programs']} program(s); LATE {c['late']}")
     if "repeated-programs" in c:
         print(f"pass 2 repeated in {c['repeated-programs']} program(s), at most "
               f"{c['most-repeats']} time(s); UNSETTLED {c['unsettled']}")
     if "--list" in args:
         for path in sorted(out):
             for name, at, p1, p2, kind in out[path] or []:
-                if kind == "harmful":
-                    print(f"  {path}\t{name}\t{p1} -> {p2}")
+                if kind in ("harmful", "late"):
+                    print(f"  {path}\t{name}\t{p1} -> {p2}\t{kind}")
                 elif kind in ("settled", "unsettled"):
                     print(f"  {path}\t{kind} after {p1} repeat(s)")
     if "--write-baseline" in args:
         with open(BASELINE, "w", encoding="utf-8") as fh:
             fh.write("# The return-drift census (scripts/return_drift.py, @PLN233): counts over the corpus.\n"
-                     "# A ratchet: `harmful` may fall and may not rise.\n")
+                     "# A ratchet: `harmful` and `late` may fall and may not rise.\n")
             for k, v in c.items():
                 fh.write(f"{k}\t{v}\n")
         print(f"wrote {os.path.relpath(BASELINE, ROOT)}")
@@ -133,6 +136,11 @@ def main():
             return 1
         if was is not None and c["harmful"] < was:
             print(f"return drift: HARMFUL fell {was} -> {c['harmful']} — record it: --write-baseline")
+        late = base.get("late")
+        if late is not None and c["late"] > late:
+            print(f"return drift: LATE rose {late} -> {c['late']} — a return borrows a parameter its "
+                  "callers were not told of (`Parser::close_late_borrows`; --list names them)")
+            return 1
         # @PLN233 — pass 3 is allowed, but each program it changes is a pass-2 defect: a caller
         # read a return protocol pass 2 then changed.  A ratchet: the count may only fall.
         was3, now3 = base.get("repeated-programs"), c.get("repeated-programs", 0)

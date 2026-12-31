@@ -7,7 +7,7 @@
 // A loft that ends removes what it made; one stopped from outside cannot.  So each such name ends in the
 // process it belongs to, and the next loft that makes one first drops those whose process is gone.
 
-use crt;
+use crt_os;
 use file_name;
 
 HEAD = "loft-made-";
@@ -44,7 +44,7 @@ pub fn reclaim(dir: text) -> integer {
   gone = 0;
   for n in list_dir(dir) ?? [] {
     pid = owner(n);
-    if pid < 0 || pid == crt::own_pid() || crt::pid_alive(pid) { continue; }
+    if pid < 0 || pid == crt_os::own_pid() || crt_os::pid_alive(pid) { continue; }
     p = "{dir}/{n}";
     if is_dir(p) && !is_symlink(p) { remove_tree(p); } else { _ = delete(p); }
     if !exists(p) { gone += 1; }
@@ -56,5 +56,5 @@ pub fn reclaim(dir: text) -> integer {
 pub fn place(what: text) -> text {
   dir = file_name::scratch_dir();
   _ = reclaim(dir);
-  "{dir}/{HEAD}{what}-{now()}{ticks()}-{crt::own_pid()}"
+  "{dir}/{HEAD}{what}-{now()}{ticks()}-{crt_os::own_pid()}"
 }

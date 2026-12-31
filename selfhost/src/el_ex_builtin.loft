@@ -16,6 +16,7 @@ use el_dispatch;
 use el_trace;
 use el_ex_assign;
 use el_group;
+use el_group_several;
 use el_ex_object;
 use el_ex_member;
 use el_ex_generic;
@@ -319,6 +320,11 @@ pub fn vector_remove(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, i: Ex) 
     el_vars::mark_inline(vars, found, "group_elem_write");
     el_vars::set_skip_free(vars, found, "group_elem_write");
     ops += [el_ir::v_set(found, el::cl(e, "OpVectorRef", [coll, idx_val]))];
+    hs = el_group::holders(e, vars, coll);
+    if !(hs[0]!.link is NdNull) {
+      ops += [el_group_several::removal(e, hs[0]!, found)];
+      return ex(ir::NdSpan { pos: el::pos_at(e, at), inner: el_ir::v_block(ops, ir::TyBoolean, "group_elem_remove") }, ir::TyBoolean);
+    }
     ops += el_group::sibling_unlinks(e, vars, coll, ir::NdVar { n: found });
     ops += [el::cl(e, "OpRemoveVector", [coll, ir::NdInt { n: et }, idx_val])];
     gblk = el_ir::v_block(ops, ir::TyBoolean, "group_elem_remove");

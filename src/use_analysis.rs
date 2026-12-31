@@ -3484,12 +3484,15 @@ pub fn own_of_code(kind: u8, base: u16) -> Own {
     }
 }
 
-/// @PLN253 B12 — the class `d_nr` answers while the scope pass runs under
-/// `LOFT_PIN_RETURN_CLASS`: its body's as parsed, here or (a placed function) in its header.
-/// A body the pass has part rewritten answers by how far the pass got, which one file built
-/// alone cannot reproduce (`@FR-O-Oracle`: the answer is the value's, never the asker's).
+/// @PLN253 B12 — the class `d_nr` answers while the scope pass runs, for a function on a circle
+/// of calls through more than one file (off: `LOFT_NO_PIN_RETURN_CLASS`): its body's as parsed,
+/// here or (a placed function) in its header.  The pass walks callees first, so every other
+/// callee is done when its caller asks; a partner on the circle is part rewritten, and answers
+/// by how far the pass got, which one file built alone cannot reproduce (`@FR-O-Oracle`: the
+/// answer is the value's, never the asker's).
 ///
-/// After the pass: the class it left ([`unpin_return_classes`]).
+/// After the pass: the same class for those, and the one it left for any other function that calls
+/// itself ([`unpin_return_classes`]).
 fn pinned_class(data: &Data, d_nr: u32) -> Option<Own> {
     if !data.class_pinned {
         return data
@@ -3508,15 +3511,19 @@ fn pinned_class(data: &Data, d_nr: u32) -> Option<Own> {
         .map(|&(k, b)| own_of_code(k, b))
 }
 
-/// Take [`pinned_class`]'s answers for `fresh`, the functions the scope pass is about to
-/// check, off their bodies as they stand; from here to [`unpin_return_classes`] every ask
-/// reads them.
+/// Take [`pinned_class`]'s answers for those of `fresh`, the functions the scope pass is about
+/// to check, that are on a circle of calls through more than one file, off their bodies as they
+/// stand; from here to [`unpin_return_classes`] every ask reads them.
 pub(crate) fn pin_return_classes(data: &mut Data, fresh: &[u32]) {
     if !crate::keys::pin_return_class_enabled() {
         return;
     }
     data.class_pinned = true;
-    let mut got = classes_of(data, fresh);
+    let circles = crate::parser::work_buffer::on_file_circles(data);
+    if circles.is_empty() {
+        return;
+    }
+    let mut got = classes_of(data, fresh.iter().copied().filter(|d| circles.contains(d)));
     for (d, class) in &mut got {
         *class = delivered_class(data, *d, *class);
     }
@@ -3539,11 +3546,13 @@ fn delivered_class(data: &Data, d_nr: u32, class: (u8, u16)) -> (u8, u16) {
     class
 }
 
-/// End [`pin_return_classes`], and settle the class of each function of `fresh` as its checked
-/// body gives it: the one a header carries (`Header::returns`).  The rewrites between the scope
-/// pass and the writers keep what a function answers, not the shape its class is read off
-/// (`(R-TailSelf)` makes a body that answers its parameter or a call of itself a loop), and a
-/// caller compiled alone has only the header to ask (`@FR-O-Oracle`).
+/// End [`pin_return_classes`].  A function on such a circle keeps the class it was pinned with: read
+/// again, each member's class would hang on the bodies of its partners, and a caller outside the
+/// circle, which read the pinned one, would be told another by the header.  Every other function of
+/// `fresh` that calls itself is settled as its checked body gives it: `(R-TailSelf)` makes such a body, which answers its parameter
+/// or a call of itself, a loop: it answers the same, and has not the shape its class is read
+/// off, so a writer that asked later was told otherwise than a header (`Header::returns`) tells
+/// a caller compiled alone (`@FR-O-Oracle`).
 pub(crate) fn unpin_return_classes(data: &mut Data, fresh: &[u32]) {
     data.class_pinned = false;
     if !crate::keys::pin_return_class_enabled() {
@@ -3551,18 +3560,25 @@ pub(crate) fn unpin_return_classes(data: &mut Data, fresh: &[u32]) {
     }
     for d in fresh {
         data.settled_classes.remove(d);
+        if let Some(&class) = data.pinned_classes.get(d) {
+            data.settled_classes.insert(*d, class);
+        }
     }
-    let got = classes_of(data, fresh);
+    let again = fresh.iter().copied().filter(|&d| {
+        data.def(d)
+            .code()
+            .any_node(&mut |n| matches!(n, Value::Call(c, _) if *c == d))
+    });
+    let got = classes_of(data, again);
     data.settled_classes.extend(got);
 }
 
-/// The return class of each function of `fresh` that has a body here, encoded.
-fn classes_of(data: &Data, fresh: &[u32]) -> Vec<(u32, (u8, u16))> {
+/// The return class of each function of `asked` that has a body here, encoded.
+fn classes_of(data: &Data, asked: impl Iterator<Item = u32>) -> Vec<(u32, (u8, u16))> {
     let _span = ownership_memo_scope(data);
-    fresh
-        .iter()
-        .filter(|&&d| *data.def(d).code() != Value::Null)
-        .map(|&d| (d, own_code(Ownership::new(data).return_ownership(d))))
+    asked
+        .filter(|&d| *data.def(d).code() != Value::Null)
+        .map(|d| (d, own_code(Ownership::new(data).return_ownership(d))))
         .collect()
 }
 

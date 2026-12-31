@@ -119,7 +119,7 @@ pub fn for_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   walk = for_walk(e, vars, n);
   held = vars.links.walk_hold;
   vars.links.walk_hold = outer;
-  after_bind(held[0], walk)
+  after_bind(if len(held) > 0 { held[0] } else { null }, walk)
 }
 
 fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
@@ -257,15 +257,28 @@ fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       }
     }
     outer_slice = vars.slice_node;
-    outer_ic = vars.iterable_context;
+    outer_ic = vars.source_of.context;
     vars.slice_node = el_ex_vector::slice_target(e, source);
-    vars.iterable_context = true;
+    vars.source_of.context = true;
+    vars.source_of.site = el_ex_base::unparen(e, source);
+    vars.source_of.rev = rev;
     // (`rev(v[lo..hi])` starts at the slice's top and steps down to its start.)
     vars.rev_slice = rev && vars.slice_node >= 0;
     // (`@FR-I-Map`, `@FR-I-Filter`: over a chain the walk is its cursor's, `walk_chain_cursor`.)
     x = el_ex_chain::walk_chain_cursor(e, el_ex_assign::expression(e, vars, source), rev);
-    vars.iterable_context = outer_ic;
+    vars.source_of.context = outer_ic;
     vars.rev_slice = false;
+    // A key range over any other place than a local or its field (loft#3281).
+    over = el_ex_key_range::taken_range(vars);
+    if over != null {
+      vars.slice_node = outer_slice;
+      if unordered || par != null {
+        el::refuse(e, "an `unordered(…)` or a `par` walk of a key range");
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      el_loop_walk::walked(e, vars, for_at, marked, el_ex_key_range::range_place(over!), body!);
+      return el_ex_key_range::key_range_for(e, vars, h, over!);
+    }
     // loft#1540 — a walk over a value-const value's elements binds a read-only loop variable
     // (`loop_var` marks it where it is made).
     clr = el_ex_base::const_view_root(e, x.code, true);
@@ -350,6 +363,10 @@ fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     vars.links.walk_from = [checked!.from];
   } else if par == null && el_types::is_collection(el_types::base(x.tp)) && !el_ex_iter_attr::is_source_place(e, x.code) && (el_group::reads_a_link_answer(e, x.code) || len(el_types::deps(el_ex_vector::viewing_its_holder(e, x.code, el_types::without_deps(x.tp)))) > 0) {
     x = held_walk(e, vars, x);
+  }
+  // (The walk's locals view the record held here, which is released by its own name.)
+  if !e.first_pass && len(vars.links.walk_hold) > 0 {
+    x = ex(x.code, el_ex_vector::viewing_its_holder(e, x.code, x.tp));
   }
   if keyed_kind(x.tp) && !(x.tp is TyOptional) {
     return keyed_for(e, vars, h, x, rev: rev);
@@ -1299,7 +1316,7 @@ pub fn yield_from(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
   sub = el_ex_assign::expression(e, vars, n);
   if !(sub.tp is TyIterator) {
     if !e.first_pass && !cursor_vector_mismatch(e, sub, ir::TyIterator { step: match el_types::base(sub.tp) { TyVector { inner: yfi } => yfi, _ => ir::TyVoid }, inner: ir::TyNull }) {
-      if !el_types::is_unknown(sub.tp) { el::diag_error(e, n, "yield from requires an iterator expression"); }
+      if !el_types::is_unknown(sub.tp) { el::error_past(e, el::past_node(e, n), "yield from requires an iterator expression"); }
     }
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -2023,29 +2040,36 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   }
   // A key range of a sorted or an index (`s[lo..hi]`) is walked by its own iterator.
   refused0 = len(e.refused);
-  kr: el_ex_key_range::KeyRange? = if ranged || unordered { null } else { el_ex_key_range::key_range(e, vars, source, rev: rev) ?? (if rev { null } else { el_ex_key_range::key_whole(e, vars, source) }) };
+  kr: el_vars::KeyRange? = if ranged || unordered { null } else { el_ex_key_range::key_range(e, vars, source, rev: rev) ?? (if rev { null } else { el_ex_key_range::key_whole(e, vars, source) }) };
   keyed = kr != null;
   if !ranged && !keyed {
     if len(e.refused) > refused0 && el_ex_key_range::key_range_syntax(e, source) {
       return ex(ir::NdNull, ir::TyVoid);
     }
     outer_slice = vars.slice_node;
-    outer_cic = vars.iterable_context;
+    outer_cic = vars.source_of.context;
     vars.slice_node = el_ex_vector::slice_target(e, source);
-    vars.iterable_context = true;
+    vars.source_of.context = true;
+    vars.source_of.site = el_ex_base::unparen(e, source);
+    vars.source_of.rev = rev;
     vars.rev_slice = rev && vars.slice_node >= 0;
     // (`@FR-I-Map`, `@FR-I-Filter`: the comprehension that collects a stage walks the stage's
     // cursor, `chain_stage_source`; any other over a chain walks the chain's.)
     staged = el_ex_chain::chain_stage_source(e, source);
     x = if staged != null { staged! } else { el_ex_chain::walk_chain_cursor(e, el_ex_assign::expression(e, vars, source), rev) };
-    vars.iterable_context = outer_cic;
+    vars.source_of.context = outer_cic;
+    over = el_ex_key_range::taken_range(vars);
+    if over != null {
+      kr = over;
+      keyed = true;
+    }
     vars.rev_slice = false;
     vars.slice_node = outer_slice;
     // (`parse_vector_for`: a `&vector` is walked as the vector, `link_as_vector`.)
     x = ex(x.code, link_as_vector(x.tp));
     // (Any other place or call that answers a sorted or an index — `rev(t.a)`, `ts[1]!.a`, `u.t.a` —
-    // is walked as a `for` walks it.)
-    if !(x.tp is TyOptional) && !unordered && (el_types::base(x.tp) is TySorted || el_types::base(x.tp) is TyIndex) {
+    // is walked as a `for` walks it.  A key range over one has its walk already.)
+    if !keyed && !(x.tp is TyOptional) && !unordered && (el_types::base(x.tp) is TySorted || el_types::base(x.tp) is TyIndex) {
       kr = whole_walk(e, vars, x, rev);
       keyed = true;
     }
@@ -2208,7 +2232,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   if keyed && kr!.whole && (!e.first_pass || len(kr!.pre) == 0) {
     wst = el_vars::add_variable(vars, "{if src_id == "_" { el_ex_for::loop_base(vars, idx) } else { id }}#iter_state", count_type(e), if src_id == "_" { el_vars::var_kind(vars, idx) } else { el_vars::loop_kind(vars, id) });
     el_vars::set_defined(vars, wst);
-    kr = el_ex_key_range::KeyRange { iter: wst, start: kr!.start, coll: kr!.coll, on: kr!.on, arg: kr!.arg, elem: kr!.elem, whole: true, idx: idx, pre: kr!.pre, ct: kr!.ct };
+    kr = el_vars::KeyRange { iter: wst, start: kr!.start, coll: kr!.coll, on: kr!.on, arg: kr!.arg, elem: kr!.elem, whole: true, idx: idx, pre: kr!.pre, ct: kr!.ct };
   }
   // (A `_` binds its own fresh `___N` in a comprehension as in a loop, a fill included: the
   // number is taken although the fill names no walk.)
@@ -2258,8 +2282,8 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       record_loop_source_places(e, vars, ss!.subj);
     }
   } else if keyed {
-    if is_loop_source_place(e, kr!.coll) {
-      record_loop_source_places(e, vars, kr!.coll);
+    if is_loop_source_place(e, el_ex_key_range::range_place(kr!)) {
+      record_loop_source_places(e, vars, el_ex_key_range::range_place(kr!));
     }
   } else if texted && len(tsub_args) == 3 {
     if is_loop_source_place(e, tsub_args[0]!) {
@@ -2277,7 +2301,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   comp_walk_sub = if sliced {
     ss!.subj
   } else if keyed {
-    kr!.coll
+    el_ex_key_range::range_place(kr!)
   } else if snap {
     match el_ir::unspan(x.code) {
       NdCall { def_nr: sdn, args: sargs } => if len(sargs) > 0 && (el::def(e, sdn).name == "n_trie_prefix" || el::def(e, sdn).name == "n_spatial_range") { sargs[0]! } else { x.code },
@@ -2350,7 +2374,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
     if snap {
       el_walk_replace::snapshot(scratch, el_types::peel_link(snap_ct), lv, step_v)
     } else if keyed {
-      el_walk_replace::direct(kr!.iter, kr!.coll, el_types::without_deps(el_types::peel_link(kr!.ct)), lv, step_v)
+      el_ex_key_range::range_rewrite(kr!, lv, step_v)
     } else if sliced {
       el_walk_replace::direct(ss!.idx, ss!.subj, ir::TyVector { inner: ss!.elem, dep: [] }, lv, step_v)
     } else if vec >= 0 {
@@ -2909,7 +2933,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   } else {
     []
   };
-  items += if snap { [sfill_code, el_ir::v_set(snap_state, sstart_code), el_ir::v_set(idx, ir::NdInt { n: -1 })] } else if keyed && kr!.whole { kr!.pre + [el_ir::v_set(kr!.iter, kr!.start), el_ir::v_set(idx, ir::NdInt { n: -1 })] + rs_setup_ops } else if keyed { match rr_start_code { NdInsert { items: rri } => rri, _ => [rr_start_code] } } else if ranged { rw_init_ops } else if sliced { match ss_init_code { NdInsert { items: si } => si, _ => [] } } else if texted { texted_init } else if gen { [if gheld >= 0 { ir::NdNull } else { el_ir::v_set(gvar, x_code) }] } else if user_next { if user_next_held >= 0 { [] } else { [el_ir::v_set(user_next_io, x_code)] } } else { [if named_source == null { el_ir::v_set(vec, x_code) } else { ir::NdInsert { items: [named_source!, el_ir::v_set(vec, x_code)] } }, el_ir::v_set(idx, if rev { el::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]) } else { ir::NdInt { n: -1 } })] };
+  items += if snap { [sfill_code, el_ir::v_set(snap_state, sstart_code), el_ir::v_set(idx, ir::NdInt { n: -1 })] } else if keyed && kr!.whole { kr!.pre + [el_ir::v_set(kr!.iter, kr!.start), el_ir::v_set(idx, ir::NdInt { n: -1 })] + rs_setup_ops } else if keyed { kr!.pre + (match rr_start_code { NdInsert { items: rri } => rri, _ => [rr_start_code] }) } else if ranged { rw_init_ops } else if sliced { match ss_init_code { NdInsert { items: si } => si, _ => [] } } else if texted { texted_init } else if gen { [if gheld >= 0 { ir::NdNull } else { el_ir::v_set(gvar, x_code) }] } else if user_next { if user_next_held >= 0 { [] } else { [el_ir::v_set(user_next_io, x_code)] } } else { [if named_source == null { el_ir::v_set(vec, x_code) } else { ir::NdInsert { items: [named_source!, el_ir::v_set(vec, x_code)] } }, el_ir::v_set(idx, if rev { el::cl(e, "OpLengthVector", [ir::NdVar { n: vec }]) } else { ir::NdInt { n: -1 } })] };
   items += [el_ir::v_loop(steps, "For comprehension")];
   if deferred_repoint {
     items += [el_ir::v_set(v, dest)];
@@ -3091,11 +3115,14 @@ fn held_on_first_pass(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
 
 // The whole walk of `x`, a sorted or an index, for a comprehension.  One that runs a call is held in
 // `_vector_N` first and evaluated once (`@FR-I-For`); any other place is walked where it stands.
-fn whole_walk(e: el::El, vars: el_vars::Vars, x: Ex, rev: boolean) -> el_ex_key_range::KeyRange {
+fn whole_walk(e: el::El, vars: el_vars::Vars, x: Ex, rev: boolean) -> el_vars::KeyRange {
   ct = el_types::base(x.tp);
   coll = x.code;
   pre: vector<ir::Node> = [];
   if el_ex_into::any_user_call(e, [x.code]) {
+    if !e.first_pass {
+      ct = el_ex_vector::viewing_its_holder(e, x.code, ct);
+    }
     held = el_vars::create_unique(vars, "vector", ct);
     el_vars::set_iteration_source(vars, held);
     el_vars::set_defined(vars, held);
@@ -3110,7 +3137,7 @@ fn whole_walk(e: el::El, vars: el_vars::Vars, x: Ex, rev: boolean) -> el_ex_key_
   el_d = el_types::keyed_elem(ct);
   elem = el_types::with_deps(ir::TyReference { n: el_d, dep: [] }, el_types::deps(ct));
   if e.first_pass {
-    return el_ex_key_range::KeyRange { iter: -1, start: ir::NdNull, coll: coll, on: 0, arg: 0, elem: elem, whole: true, pre: pre, ct: ct };
+    return el_vars::KeyRange { iter: -1, start: ir::NdNull, coll: coll, on: 0, arg: 0, elem: elem, whole: true, pre: pre, ct: ct };
   }
   known = el_schema::keyed_type(e, ct);
   on = 128 + if rev { 64 } else { 0 };
@@ -3125,7 +3152,7 @@ fn whole_walk(e: el::El, vars: el_vars::Vars, x: Ex, rev: boolean) -> el_ex_key_
     arg = e.b.types[el::def(e, el_d).known_type]!.size;
   }
   start = el::cl(e, "OpIterate", [coll, ir::NdInt { n: on }, ir::NdInt { n: arg }, ir::NdKeys { keys: el_schema::key_descriptors(e, known) }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]);
-  el_ex_key_range::KeyRange { iter: -1, start: start, coll: coll, on: on, arg: arg, elem: elem, whole: true, pre: pre, ct: ct }
+  el_vars::KeyRange { iter: -1, start: start, coll: coll, on: on, arg: arg, elem: elem, whole: true, pre: pre, ct: ct }
 }
 
 // `iterator`'s keyed arm: a walk over a hash, sorted or index from its first record
@@ -3149,6 +3176,10 @@ pub fn keyed_for(e: el::El, vars: el_vars::Vars, h: ForHead, x_in: Ex, rev: bool
   held_src = -1;
   held_fill = ir::NdNull;
   if (ct is TySorted || ct is TyIndex) && el_ex_into::any_user_call(e, [x.code]) {
+    // (`may()!.a` is held in the record the `!` took: the local views it, `@FR-B-View`.)
+    if !e.first_pass {
+      ct = el_ex_vector::viewing_its_holder(e, x.code, ct);
+    }
     held_src = el_vars::create_unique(vars, "vector", ct);
     el_vars::set_iteration_source(vars, held_src);
     // (Typed as this pass's source: a `??` viewing a local borrows it, `["h"]`.)
@@ -4113,6 +4144,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   idx = -1;
   rw: el_ex_for::RangeWalk? = null;
   fss: el_ex_vector::SliceStart? = null;
+  fkr: el_vars::KeyRange? = null;
   pos = -1;
   extra: vector<ir::Node> = [];
   scratch = -1;
@@ -4150,13 +4182,19 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   } else if slice_tgt >= 0 {
     _ = el_ex_base::start_loop(e, vars);
     outer_fsl = vars.slice_node;
-    outer_fic = vars.iterable_context;
+    outer_fic = vars.source_of.context;
     vars.slice_node = slice_tgt;
-    vars.iterable_context = true;
+    vars.source_of.context = true;
+    vars.source_of.site = slice_tgt;
+    vars.source_of.rev = false;
     sx = el_ex_assign::expression(e, vars, source);
-    vars.iterable_context = outer_fic;
+    vars.source_of.context = outer_fic;
     vars.slice_node = outer_fsl;
-    if sx.code is NdIter {
+    fkr = el_ex_key_range::taken_range(vars);
+    if fkr != null {
+      lt = fkr!.elem;
+      st = fkr!.ct;
+    } else if sx.code is NdIter {
       fss = el_ex_vector::slice_start(e, vars, sx, id);
       idx = fss!.idx;
       lt = fss!.elem;
@@ -4334,8 +4372,15 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   if sv >= 0 {
     record_loop_source_places(e, vars, ir::NdVar { n: sv });
   }
-  fmt_walk_active = sv >= 0 && !range && !walks_text && el_walk_replace::begin(e, vars, ir::NdVar { n: sv });
+  if fkr != null && is_loop_source_place(e, el_ex_key_range::range_place(fkr!)) {
+    record_loop_source_places(e, vars, el_ex_key_range::range_place(fkr!));
+  }
+  fmt_walk_active = if fkr != null { el_walk_replace::begin(e, vars, el_ex_key_range::range_place(fkr!)) } else { sv >= 0 && !range && !walks_text && el_walk_replace::begin(e, vars, ir::NdVar { n: sv }) };
   fc = el_ex_for::loop_filter(e, vars, filter);
+  rr_fmt = el_ex_walk::ResumedRange { start: ir::NdNull, next: ir::NdNull, keep: [] };
+  if fkr != null && !e.first_pass {
+    rr_fmt = el_ex_walk::resume_range(e, vars, fkr!.iter, fkr!.start, [ir::NdVar { n: fkr!.iter }, fkr!.coll, ir::NdInt { n: fkr!.on }, ir::NdInt { n: fkr!.arg }], fkr!.elem, if fkr!.partial { "Partial key match" } else { "Iterate keys" }, fkr!.ct, el_ex_walk::block_open_pos(e, body!));
+  }
   state = -1;
   known_fmt = -1;
   on_fmt = 128;
@@ -4381,7 +4426,9 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     e,
     vars,
     fmt_walk_active,
-    if scratch >= 0 {
+    if fkr != null {
+      el_ex_key_range::range_rewrite(fkr!, lv, step_v)
+    } else if scratch >= 0 {
       el_walk_replace::snapshot(scratch, el_types::peel_link(st), lv, step_v)
     } else if keyed {
       el_walk_replace::direct(state, ir::NdVar { n: sv }, el_types::peel_link(st), lv, step_v)
@@ -4428,6 +4475,19 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     head = [el_ir::v_set(step_v, text_step(e, tv, pos, idx, res)),
       el_ir::v_if(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromText", [tt])]), tbrk, ir::NdNull),
       el_ir::v_if(el::cl(e, "OpLeInt", [ftlim, ir::NdVar { n: idx }]), tbrk, ir::NdNull)];
+  } else if fkr != null {
+    if !e.first_pass {
+      init = [ir::NdInsert { items: fkr!.pre + [rr_fmt.start] }];
+      kr_next = el_ir::v_set(step_v, rr_fmt.next);
+      if len(rr_fmt.keep) > 0 {
+        if el_ex_walk::any_may_write(e, el_ex_walk::body_and_filter(b.code, fc)) {
+          keep_fmt = el_ex_walk::keep_reads(e, rr_fmt.keep, step_v);
+        } else {
+          kr_next = el_ex_walk::step_by_position(e, kr_next);
+        }
+      }
+      head = [kr_next, el_ir::v_if(el_ex_walk::item_absent_node(e, step_v, lt), el_ir::v_block([ir::NdBreak { n: 0 }], ir::TyVoid, "break"), ir::NdNull)];
+    }
   } else if fss != null {
     fsnext = el_ex_vector::slice_read(e, vars, fss!);
     if fsnext == null {

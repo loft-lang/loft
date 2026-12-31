@@ -5,7 +5,6 @@ port	selfhost/src/el_ex_match_checks.loft
 port	selfhost/src/scope_by_index.loft
 port	selfhost/src/el_ex_pattern.loft
 port	selfhost/src/el_ex_subpattern.loft
-registered	@FR-P-Alt-Same	the port reads a pattern in the elaborator's pattern file, which keeps it	selfhost/src/el_ex_pattern.loft
 registered	loft#1160	the port records the field a payload binding projects in its variable table	selfhost/src/el_vars.loft
 registered	@FR-H-View-Drop	the port runs the reshape refusal in its own pass, which keeps it	selfhost/src/scope_reshape_refusals.loft
 registered	loft#2879	the port runs the reshape refusal in its own pass, which keeps it	selfhost/src/scope_reshape_refusals.loft

@@ -905,8 +905,6 @@ fn each_member_alone_is_its_cut(name: &str, files: &[(&str, &str)], cycle: &[&st
                 ("LOFT_PLACE_OVER_PARSED", "1"),
                 ("LOFT_LONE_MEMBER", "1"),
                 ("LOFT_UNIT_USE", &bind),
-                ("LOFT_RENUMBER_VARS", "1"),
-                ("LOFT_PIN_RETURN_CLASS", "1"),
             ],
         );
         assert!(!cut.is_empty(), "the whole build cut no unit for {file}");
@@ -917,6 +915,54 @@ fn each_member_alone_is_its_cut(name: &str, files: &[(&str, &str)], cycle: &[&st
         );
     }
     let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-R-RangedCall` — a file's variants for small numbers are chosen from the bodies its own
+/// unit holds, so the file built alone chooses what its cut of the whole build has.  In the first
+/// program `q::mk` gains one plain operator, and more only through `p::use_it`, which stands in
+/// another file.  In the second `p::heavy`, left checked in the guarded copy of `many`'s loop,
+/// would decline that copy where its body is read.  Answers by hand: `mk` triples, so 0+3+6+9 and
+/// 0+3+6; `own` is 7n and `heavy` n+1, so `many(4)` goes 1, 10, 35, 92.
+/// @falsified-at 2a51a834bd: `n_mk`'s `__rg` variant stands in the cut and not in the lone unit;
+/// the guard of `n_many` in the lone unit and not in the cut.
+#[test]
+fn a_lone_member_chooses_its_ranged_variants_from_its_own_bodies() {
+    let whole = "use p;\nuse q;\nfn main() { println(\"{p::use_it(4)} {q::many(3)}\"); }\n";
+    each_member_alone_is_its_cut(
+        "ranged_gain",
+        &[
+            (
+                "lib/p.loft",
+                "use q;\npub fn use_it(n: integer) -> integer { if n > 90 { return 0; } q::many(n) }\n",
+            ),
+            (
+                "lib/q.loft",
+                "use p;\npub fn mk(n: integer) -> integer { if n > 990 { p::use_it(n) } else { n * 3 } }\n\
+                 pub fn many(n: integer) -> integer { s = 0; for i in 0..n % 5 { s += mk(i); } s }\n",
+            ),
+            ("whole.loft", whole),
+        ],
+        &["p", "q"],
+        "18 9",
+    );
+    each_member_alone_is_its_cut(
+        "ranged_guard",
+        &[
+            (
+                "lib/p.loft",
+                "use q;\npub fn use_it(n: integer) -> integer { if n > 90 { return 0; } q::many(n) }\n\
+                 pub fn heavy(n: integer) -> integer { n * 3 - n * 2 + 1 }\n",
+            ),
+            (
+                "lib/q.loft",
+                "use p;\nfn own(n: integer) -> integer { n * 3 + n * 5 - n }\n\
+                 pub fn many(n: integer) -> integer { s = 0; for i in 0..n { s += own(i) + p::heavy(s); } s }\n",
+            ),
+            ("whole.loft", whole),
+        ],
+        &["p", "q"],
+        "92 35",
+    );
 }
 
 /// `@FR-O-Borrow-Final`, `@FR-F-Order` (@PLN253 3a) — on the body sweep a lone job types a call of
@@ -1161,6 +1207,77 @@ fn main() {
     );
 }
 
+/// `@FR-O-Borrow-Final`, `@FR-F-Ret` (@PLN253, loft#3582) — a list handed on through a circle of
+/// calls over two files: `q::pick` answers `p::hand`, which answers `t.kids` or `q::pick` again.
+/// The late borrow of `t` is added to both between the passes and dropped again, since a list is
+/// answered in its caller's buffer; the header holds what stands after that (`@swept`), whichever
+/// file the program names first.  By hand: `pick(n)` is the two kids up to 3 and one new record
+/// above it, `hand(n)` and `outer(n)` are `pick(n - 1)`; so `sum` is 202 up to 3, then 201 and 101
+/// twice, and `sum2` is 202 up to 4, then 101 twice.
+/// @falsified-at 2a51a834bd: the lone job builds `res` of `p::outer` outside its return buffer.
+#[test]
+fn a_lone_member_reads_a_list_handed_on_through_a_circle_as_its_cut_does() {
+    for (case, order) in [
+        ("p_first", "use p;\nuse q;\n"),
+        ("q_first", "use q;\nuse p;\n"),
+    ] {
+        let whole = format!("use r;\n{order}{CIRCLE_MAIN}");
+        each_member_alone_is_its_cut(
+            &format!("list_circle_{case}"),
+            &[
+                (
+                    "lib/r.loft",
+                    "pub struct Tr { pub n: integer, pub kids: vector<Tr> }\n",
+                ),
+                ("lib/p.loft", CIRCLE_P),
+                ("lib/q.loft", CIRCLE_Q),
+                ("whole.loft", &whole),
+            ],
+            &["p", "q"],
+            "202 202 202 202 202 202 201 202 101 101 101 101 10",
+        );
+    }
+}
+
+const CIRCLE_P: &str = r#"use r;
+use q;
+pub fn outer(t: r::Tr, n: integer) -> vector<r::Tr> {
+  res = q::pick(t, n - 1);
+  res
+}
+pub fn hand(t: r::Tr, n: integer) -> vector<r::Tr> {
+  if n <= 0 { return t.kids; }
+  q::pick(t, n - 1)
+}
+pub fn sum(t: r::Tr, n: integer) -> integer {
+  a = q::pick(t, n);
+  b = outer(t, n);
+  len(a) + len(b) * 100
+}
+"#;
+
+const CIRCLE_Q: &str = r#"use r;
+use p;
+pub fn pick(t: r::Tr, n: integer) -> vector<r::Tr> {
+  if n > 3 { return [r::Tr { n: t.n + n, kids: [] }]; }
+  p::hand(t, n - 1)
+}
+pub fn sum2(t: r::Tr, n: integer) -> integer {
+  a = p::hand(t, n);
+  b = p::outer(t, n);
+  len(a) + len(b) * 100
+}
+"#;
+
+const CIRCLE_MAIN: &str = r#"fn main() {
+  t = r::Tr { n: 10, kids: [r::Tr { n: 1, kids: [] }, r::Tr { n: 2, kids: [] }] };
+  for n in 1..7 {
+    print("{p::sum(t, n)} {q::sum2(t, n)} ");
+  }
+  println("{t.n}");
+}
+"#;
+
 /// `@FR-O-Borrow-Final`, `@FR-F-Order` (@PLN253) — on the body sweep a caller reads the borrows the
 /// sweep gave its callee's return, which the final walk may drop: `q::kids` answers `t.kids` or
 /// a new vector, so `outer`'s `res` views `t` on the sweep and is kept off the return buffer.
@@ -1275,6 +1392,68 @@ fn main() {
         ],
         &["p", "q"],
         "7 8 9 7",
+    );
+}
+
+/// `@FR-O-Oracle` (@PLN253) — a function on a circle of calls through more than one file keeps the
+/// class it had as parsed, during the scope pass and after it.  `p::first` and `q::second` answer each
+/// other; read again after the pass, the class of `p::first` hangs on the body of `q::second` in the
+/// whole build and on its header where `p` is built alone, and `w` is bound by an exchange in one
+/// and by a join in the other.  Answers by hand: `first(v, 3)` ends at `pick(v, 0)`, `first(v, 2)`
+/// at the record made below 1.
+/// @falsified-at 03747ade59: `p` alone binds `w` by a join where its cut exchanges.
+#[test]
+fn a_lone_member_reads_its_own_class_on_a_circle_as_the_whole_build_does() {
+    each_member_alone_is_its_cut(
+        "circle_class",
+        &[
+            (
+                "lib/r.loft",
+                r#"pub struct Row { pub key: text, pub n: integer }
+pub fn pick<T>(v: vector<T>, i: integer) -> T { v[i % len(v)]! }
+"#,
+            ),
+            (
+                "lib/p.loft",
+                r#"use r;
+use q;
+pub fn first(v: vector<r::Row>, n: integer) -> r::Row {
+  if n <= 0 { return r::Row { key: "e", n: n }; }
+  if n > 1 {
+    w = first([r::Row { key: "g", n: 0 }, r::Row { key: "h{n}", n: n }], n - 3);
+  }
+  res = q::second(v, n - 1);
+  res
+}
+"#,
+            ),
+            (
+                "lib/q.loft",
+                r#"use r;
+use p;
+pub fn second(v: vector<r::Row>, n: integer) -> r::Row {
+  if n <= 0 { return r::pick(v, 0); }
+  res = p::first(v, n - 1);
+  res
+}
+"#,
+            ),
+            (
+                "whole.loft",
+                r#"use r;
+use p;
+use q;
+fn main() {
+  v = [r::Row { key: "g", n: 1 }, r::Row { key: "h", n: 3 }];
+  a = p::first(v, 3);
+  b = p::first(v, 2);
+  println("{a.key}{a.n} {b.key}{b.n} {v[0]!.key}{v[0]!.n}");
+}
+"#,
+            ),
+        ],
+        &["p", "q"],
+        "g1 e0 g1",
     );
 }
 
@@ -2503,7 +2682,7 @@ fn a_text_answered_from_a_placed_function_takes_the_callers_buffer_alone() {
     }
     let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "w", &[]);
     assert!(
-        cut.contains("loft_text *v3____tret_1"),
+        cut.contains("loft_text *v1____tret"),
         "the whole build hands `w::author_spelling` its caller's buffer"
     );
     let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
@@ -3250,6 +3429,79 @@ fn a_placed_callee_answers_what_it_moves_under_a_walk() {
         );
         let _ = fa::remove_dir_all(&dir);
     }
+}
+
+/// `@FR-E-Place`, `@FR-F-Order` — a written place whose list a function of another file moves is
+/// followed from that file's header: the file made the form that follows an element, whether a
+/// caller asked for it or not, and the header names it.  `user::run` writes four places beside such a call,
+/// and walks a list one removes from.
+/// By hand, from `1,2,3`: `front` puts 9 in front and answers 5, for the element that held 1:
+/// `9,5,2,3`; `cut` removes that front and answers 6, for the element that held 2: `5,6,3`; `turn`
+/// reverses and answers 7, for the element that held 5, now last: `3,6,7`; the one the program
+/// names, removed by `cut`, is gone, and its write lands nowhere: `6,7`.  `pick` moves nothing
+/// for `0`, and 8 lands: `8,7`.  The walk meets 8, which `drop_at` removes, and then 7: 15.
+/// @falsified-at 2484118f85: `user` built alone is refused, "a written place whose list a
+/// function of another file moves".
+#[test]
+fn a_written_place_is_followed_through_a_function_of_another_file() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("list_forms");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/lists.loft",
+            "pub struct Item { pub n: integer }\n\
+             pub struct In { pub pad: integer, pub items: vector<Item> }\n\
+             pub struct Box { pub tag: integer, pub d: In }\n\n\
+             pub fn front(b: Box) -> integer { b.d.items.insert(0, Item { n: 9 }); 5 }\n\
+             pub fn cut(b: Box, at: integer, v: integer) -> integer { b.d.items.remove(at); v }\n\
+             pub fn turn(b: Box) -> integer { l = &b.d.items; l.reverse(); 7 }\n\
+             pub fn pick(b: Box, k: integer) -> Item {\n  \
+             if k > 0 { b.d.items.remove(0); }\n  Item { n: 8 }\n}\n",
+        ),
+        (
+            "lib/user.loft",
+            "use lists;\n\nfn shown(b: lists::Box) -> text { \"{[for x in b.d.items { x.n }]}\" }\n\n\
+             pub fn run(b: lists::Box) -> text {\n  \
+             b.d.items[0].n = lists::front(b);\n  out = shown(b);\n  \
+             b.d.items[2].n = lists::cut(b, 0, 6);\n  out += shown(b);\n  \
+             b.d.items[0].n = lists::turn(b);\n  out += shown(b);\n  \
+             b.d.items[0].n = lists::cut(b, 0, 1);\n  out += shown(b);\n  \
+             b.d.items[0] = lists::pick(b, 0);\n  out += shown(b);\n  \
+             met = 0;\n  for x in b.d.items {\n    met += x.n;\n    \
+             if x.n == 8 { _ = lists::cut(b, 0, 0); }\n  }\n  \"{out} {met}\"\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use user;\nuse lists;\n\nfn main() {\n  b = lists::Box { tag: 4, d: lists::In { pad: 1, \
+             items: [lists::Item { n: 1 }, lists::Item { n: 2 }, lists::Item { n: 3 }] } };\n  \
+             println(\"{user::run(b)} {b.tag}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "[9,5,2,3][5,6,3][3,6,7][6,7][8,7] 15 4",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for file in ["user", "lists"] {
+        let (cut, alone) = unit_alone(loft, &dir, "whole.loft", file, &[]);
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{file}`'s unit built alone differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
 }
 
 /// `(R-Place)` (@PLN249 B10) — a callee placed from its header answers whether it may be

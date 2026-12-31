@@ -27,7 +27,8 @@ use el_dispatch;
 use el_trace;
 use own;
 use binds;
-use el_ex_place;
+use el_ex_place_literal;
+use el_ex_place_type;
 use el_group;
 use el_link_records;
 use scope_pure;
@@ -2302,7 +2303,7 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
   if fb is TyVector {
     // `@FR-E-Asgn`: the field is emptied and refilled from the value, as the twin's write does.
     if len(val_tp) == 1 && (el_types::base(val_tp[0]!) is TyVector) {
-      bound_w = el_ex_place::vector_field_bind(e, vars, el_ir::unspan(read), ft, ex(val, val_tp[0]!));
+      bound_w = el_ex_place_literal::vector_field_bind(e, vars, el_ir::unspan(read), ft, ex(val, val_tp[0]!));
       if !(bound_w.code is NdNull) {
         return bound_w.code;
       }
@@ -2363,7 +2364,7 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
       return el::cl(e, "OpCopyRecord", [val, el_ir::unspan(read), ir::NdInt { n: el::def(e, kd).known_type }]);
     }
   }
-  el_ex_place::place_write(e, el_ir::unspan(read), val) ?? el_ex_object::set_field(e, cd, fnr, recv, val)
+  el_ex_place_type::place_write(e, el_ir::unspan(read), val) ?? el_ex_object::set_field(e, cd, fnr, recv, val)
 }
 
 // A keyed field of a generic struct's literal, written at its instance (`@FR-B-Copy`): an update

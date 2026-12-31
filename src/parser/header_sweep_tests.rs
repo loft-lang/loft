@@ -233,6 +233,38 @@ fn corpus() -> Vec<(String, Vec<String>)> {
     out
 }
 
+/// The differences between the sweep's declarations of `file` and those it ends with, or why it
+/// was not compared.  A parse that panics is such a reason: on a worker thread the panic itself
+/// names no program.
+fn differences_of(
+    file: &str,
+    libs: &[String],
+    stdlib: Option<&str>,
+) -> Result<Vec<String>, String> {
+    std::panic::catch_unwind(|| {
+        let p = parsed_on(file, libs, stdlib);
+        let entries = p.lexer.diagnostics().entries();
+        if let Some(e) = entries
+            .iter()
+            .find(|e| e.level >= crate::diagnostics::Level::Error)
+        {
+            return Err(e.message.clone());
+        }
+        if p.swept_declarations.is_empty() {
+            return Err("the sweep declared nothing".to_string());
+        }
+        Ok(swept_differences(&p))
+    })
+    .unwrap_or_else(|panic| {
+        let said = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or("no message");
+        Err(format!("the parser panicked: {said}"))
+    })
+}
+
 /// `@FR-F-Order` (@PLN250 P1) — over the whole corpus, what the header sweep declares of each
 /// item is what the program ends with: the plan's guard that the sweep's declarations equal
 /// `headers::declaration` for every file of the suite.  Only a program that declares its refusal
@@ -260,32 +292,17 @@ fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
                         let Some((file, libs)) = programs.get(i) else {
                             break;
                         };
-                        let p = parsed_on(file, libs, stdlib.as_deref());
-                        let entries = p.lexer.diagnostics().entries();
-                        if let Some(e) = entries
-                            .iter()
-                            .find(|e| e.level >= crate::diagnostics::Level::Error)
-                        {
-                            unread
-                                .lock()
-                                .unwrap()
-                                .push(format!("{file}: {}", e.message));
-                            continue;
-                        }
-                        if p.swept_declarations.is_empty() {
-                            unread
-                                .lock()
-                                .unwrap()
-                                .push(format!("{file}: the sweep declared nothing"));
-                            continue;
-                        }
-                        parsed_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let diff = swept_differences(&p);
-                        if !diff.is_empty() {
-                            found
-                                .lock()
-                                .unwrap()
-                                .push(format!("{file}:\n{}", diff.join("\n")));
+                        match differences_of(file, libs, stdlib.as_deref()) {
+                            Err(why) => unread.lock().unwrap().push(format!("{file}: {why}")),
+                            Ok(diff) => {
+                                parsed_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                if !diff.is_empty() {
+                                    found
+                                        .lock()
+                                        .unwrap()
+                                        .push(format!("{file}:\n{}", diff.join("\n")));
+                                }
+                            }
                         }
                     }
                 })

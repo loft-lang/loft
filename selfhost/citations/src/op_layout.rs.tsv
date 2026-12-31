@@ -1,0 +1,5 @@
+uncarried	0
+port	lib/loft_vm/src/op_names.loft
+port	lib/loft_ir/src/ops.loft
+port	selfhost/src/create.loft
+registered	tests/issues.rs	The Rust test that holds this generated file to its source; the port's is `create`'s own.

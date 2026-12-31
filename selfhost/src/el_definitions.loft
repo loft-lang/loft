@@ -37,8 +37,9 @@ use scope_capture_adoption;
 use el_retpromo;
 use el_expressions;
 use el_ex_object;
-use el_ex_place;
+use el_ex_place_literal;
 use el_ex_member;
+use el_late_borrows;
 use el_ex_generic;
 use el_ex_closure;
 use el_ex_base;
@@ -69,6 +70,7 @@ use el_name_style;
 use el_ex_instance;
 use el_ex_literal;
 use el_ex_null;
+use el_ex_deliver_syntax;
 use el_length;
 use el_def_fields;
 use el_def_types;
@@ -299,7 +301,7 @@ pub fn elab_file(e: el::El, file: integer) {
       }
       claim_declared_type_names(e, items);
       el_def_package::use_region(e, items);
-      el_ex_place::name_aliased_literals(e);
+      el_ex_place_literal::name_aliased_literals(e);
       for it in items {
         // @PLN251 O2 — under `LOFT_WALK_ORDER=mention` the body sweep reads the bodies the
         // walk puts first before this one, and steps over one it read ahead.
@@ -565,7 +567,9 @@ pub fn finish_deferred_imports(e: el::El) {
   for di in e.deferred_imports {
     for n in di.names {
       if !el::import_name(e, di.lib_source, di.for_source, n.name, n.bind, di.public, over_stub: true) {
-        el::refuse(e, "an imported name the library does not pass on");
+        by = "";
+        for f in e.source_files { if f.source == di.for_source { by = f.name; } }
+        el::diag_error_pos(e, by, di.line, di.pos, el_def_package::missing_import(e, di.lib_source, n.name, by));
       }
     }
   }
@@ -1519,7 +1523,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           }
         }
         if el::declares(e) && an != "_" && len([for da in arguments if da.name == an { 1 }]) > 0 {
-          el::diag_error(e, match e.p.nodes[pn] { SParam { at: pat } => pat, _ => e.at }, "Double attribute '{name}.{an}'");
+          el::error_past(e, el::name_tok(e, match e.p.nodes[pn] { SParam { at: pat } => pat, _ => e.at }, an) + 1, "Double attribute '{name}.{an}'");
         }
         if e.first_pass && len(arguments) == limit_count(e) {
           el::diag_error(e, match e.p.nodes[pn] { SParam { at: pat } => pat, _ => e.at }, "`{name}` takes more than {limit_count(e)} parameters — pass a struct instead");
@@ -1571,7 +1575,14 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     }
   } else if body != null {
     match e.p.nodes[body ?? 0] {
-      SBlock { at: bat } => { after = bat; },
+      SBlock { at: bat } => {
+        after = bat;
+        // (What a function does, `io#append`, stands between its `)` and its body.)
+        close = bat - 1;
+        #decreases close - at
+        while close > at && (e.p.src[close] is Ident || e.p.src[close] is Hash) { close -= 1; }
+        if e.p.src[close] is RParen { after = close + 1; }
+      },
       _ => {}
     }
   } else {
@@ -1644,6 +1655,14 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
   } else if e.first_pass {
     if !made && !is_op && !e.default {
       one_body_per_receiver(e, name, arguments, after);
+    }
+    if !made && !is_op && !e.default {
+      method = len(arguments) > 0 && (arguments[0].name == "self" || arguments[0].name == "both");
+      taken = el_diag::holds_name(e, name, method);
+      if taken >= 0 && el::def(e, taken).def_type != el::DT_DYNAMIC && !(method && el::is_operator(el::def(e, taken))) {
+        el_diag::redefined_fn(e, after, name, taken);
+        return "";
+      }
     }
     // (`Data::add_def`'s dual-definition guard is per source: a library's or the program's
     // own `chr` beside the standard library's is a definition of its own.  A library's names
@@ -2034,6 +2053,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       }
     }
     vars.start_attr_names = [for sa in el::def(e, e.context).attributes { sa.name }];
+    el_link_records::link_parameters(e, vars);
     reading = el_rows::open(e);
     body_diag0 = len(e.diags.entries);
     body_ref0 = len(e.refused);
@@ -2161,7 +2181,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       code = typed_as_result(code, rt, vars.start_ret_deps);
     }
     if ret_amp && el::def(e, e.context).def_type != el::DT_GENERIC {
-      code = el_def_place_return::finalize_place_return(e, vars, code, rt);
+      code = el_def_place_return::finalize_place_return(e, vars, code, rt, el_ex_deliver_syntax::last_stmt_syntax(e, body ?? -1));
     }
     e.b.data.definitions[e.context].code = [code];
     if made && starts_with(name, "__lambda_") {
@@ -2177,6 +2197,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       widen_captured_fn_halves(e, vars);
       el_ex_closure::share_record_cells(e, vars, e.context);
       add_capture_owner_slots(e, vars, e.context);
+      el_link_records::add_link_slots(e);
       el_ex_base::unrename_mixed_mid_returns(e, vars, e.context, body!, code);
       reject_shared_mutable_scalar_captures(e, vars, e.context);
     }
@@ -2280,6 +2301,11 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     }
   }
   el::body_end(e, e.context);
+  if e.context >= 0 {
+    el_late_borrows::settle_list_return(e, e.context);
+    el_late_borrows::note_answer_flow(e, vars, e.context);
+    el_late_borrows::settle_late_borrows(e, vars, e.context);
+  }
   if len(annots) > 0 && !apply_annotations(e, e.context, annots, body != null) {
     e.context = -1;
     return "";
@@ -2933,6 +2959,7 @@ pub fn bound_to_ref_call(e: el::El, env: vector<ir::Node>, v: integer) -> boolea
 // read-only operands marked `const` (`mark_const_operands`, `@FR-Op-Const`).  Every driver
 // calls this one routine between its two `elab_file` passes.
 pub fn between_passes(e: el::El) {
+  el_late_borrows::close_late_borrows(e);
   adopted = [for st in e.adopted { st }];
   resolve_adopted_stubs(e);
   settle_named_defaults(e);
@@ -2941,6 +2968,7 @@ pub fn between_passes(e: el::El) {
   promote_forward_value_params(e);
   el_ex_base::unrename_block_locals(e);
   reserve_late_return_buffers(e);
+  el_late_borrows::settle_list_returns(e);
   el_def_types::mark_const_operands(e);
 }
 
@@ -3299,7 +3327,7 @@ fn one_body_per_receiver(e: el::El, name: text, arguments: vector<Argument>, aft
     return;
   }
   op = el::def(e, other).position;
-  el::diag_error(e, after, "Cannot redefine '{name}' (already defined at {op.file}:{op.line}:{op.pos}) — a name has one body per receiver type, and `x.{name}(…)` and `{name}(x, …)` would reach different functions; declare it once as a `self` method, which takes both spellings, or rename one");
+  el::error_past(e, after, "Cannot redefine '{name}' (already defined at {op.file}:{op.line}:{op.pos}) — a name has one body per receiver type, and `x.{name}(…)` and `{name}(x, …)` would reach different functions; declare it once as a `self` method, which takes both spellings, or rename one");
 }
 
 // `Data::add_fn` for a key no definition holds yet.

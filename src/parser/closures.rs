@@ -21,7 +21,11 @@ pub(crate) const FN_FIELD_CURE: &str = "write the lambda inline in the struct li
      field assignment, or keep the state it needs in a field beside a plain fn";
 
 /// The endings of the slots that go with a capture's, and stand beside it.
-const BESIDE_A_CAPTURE: [&str; 3] = ["__clos", "__own", crate::data::EXIT_SLOT];
+const BESIDE_A_CAPTURE: [&str; 4] = ["__clos", "__own", crate::data::EXIT_SLOT, LINK_SLOT];
+
+/// The ending of the slot that holds a captured link itself, beside the record its list lies in:
+/// which of the record's lists it names is not known.
+pub(super) const LINK_SLOT: &str = "#link";
 
 /// A slot name split into the capture's and the ending that says what stands beside it.
 fn slot_ending(name: &str) -> (&str, &'static str) {
@@ -1342,6 +1346,7 @@ impl Parser {
                         && !at.name.ends_with("__own")
                         && !at.name.ends_with(crate::data::EXIT_SLOT)
                         && !at.name.ends_with("__clos")
+                        && !at.name.ends_with(LINK_SLOT)
                         && matches!(at.typedef.base(), Type::Reference(held, deps)
                             if !deps.is_empty()
                                 && !self.data.def(*held).label().starts_with("__cell_")

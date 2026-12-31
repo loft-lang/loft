@@ -31,6 +31,9 @@ use el_ex_assign;
 use el_group;
 use el_vp_census;
 use el_ex_place;
+use el_ex_place_record;
+use el_ex_place_literal;
+use el_ex_place_type;
 use el_place_node;
 use el_ex_call;
 use el_ex_format;
@@ -107,7 +110,7 @@ fn left_by_the_attempt(e: el::El, vars: el_vars::Vars, items: vector<integer>, x
     holder = holder || el_ex_literal::hands_holder_to_call(e, x.code, place);
     reads = reads || el_place_node::contains_place_node(e, x.code, place);
   }
-  if !writes && (holder || (root >= 0 && el_ex_place::alias_reads(e, vars, root, inner, items))) {
+  if !writes && (holder || (root >= 0 && el_ex_place_type::alias_reads(e, vars, root, inner, items))) {
     for x in xs {
       c = el_ir::unspan(x.code);
       if !(c is NdInt || c is NdLong || c is NdFloat || c is NdSingle || c is NdBoolean || c is NdText || c is NdNull) {
@@ -161,7 +164,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
   // in a vector of its own (`_vec_N` over a `__vdb_N`, the element temp borrowing it) and handed
   // over once every item is read.  Carried only inside an in-place attempt a rebuild watch
   // abandons (`object_into`), where its variables are what the attempt leaves declared.
-  if !e.first_pass && !keyed && heap_def(inner) >= 0 && elm >= 0 && el_ex_place::alias_reads(e, vars, place_root(e, r), inner, items) {
+  if !e.first_pass && !keyed && heap_def(inner) >= 0 && elm >= 0 && el_ex_place_type::alias_reads(e, vars, place_root(e, r), inner, items) {
     if !vars.rebuild_attempt {
       el::refuse(e, "a vector field built in a buffer of its own: its items read the destination by another name");
       return null;
@@ -282,7 +285,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
     }
     // `new_record` for a literal item of a record element: the element made in the field's
     // vector, the literal's fields written into it, the element finished.
-    el_ex_place::unqualify_literal(e, it);
+    el_ex_place_literal::unqualify_literal(e, it);
     lit_d = match e.p.nodes[it] {
       SStructLit { name: ln, member: lm, base: lb } => if lb == null { el::qualified_def(e, ln, lm) } else { -1 },
       _ => -1
@@ -421,7 +424,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
       el_vars::set_var_type(vars, elm, ir::TyVector { inner: el_types::adopted(e, in2), dep: el_types::deps(el_vars::tp(vars, elm)) });
       nat2 = ir::NdVar { n: elm };
       nb2: vector<ir::Node> = [el::cl(e, "OpSetInt4", [nat2, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }])];
-      if el_ex_place::vec_lit_len(e, it) > 0 {
+      if el_ex_place_literal::vec_lit_len(e, it) > 0 {
         vb2 = el_ex_literal::vector_build(e, vars, elm, it, el_types::adopted(e, in2), append: true, at_close: true);
         if e.first_pass {
           continue;
@@ -490,7 +493,7 @@ fn field_vector_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d
   if rep_n >= 0 {
     rcx = el_ex_assign::expression(e, vars, rep_n);
     if !(el_types::base(rcx.tp) is TyInteger) && !(e.first_pass && el_types::is_unknown(rcx.tp)) {
-      el::mistake(e, rep_n, "Expect a number as the object multiplier");
+      el::mistake_past(e, el::past_node(e, rep_n), "Expect a number as the object multiplier");
       return null;
     }
     rep_code = rcx.code;
@@ -1086,9 +1089,9 @@ pub fn object_expr(e: el::El, vars: el_vars::Vars, name0: text, member0: text, f
   if el_trace::on() {
     el_trace::route(e, "parse_object");
   }
-  qv = el_ex_place::qualified_variant(e, name0, member0);
+  qv = el_ex_place_literal::qualified_variant(e, name0, member0);
   // A qualified variant names its enum, which picks the variant as a hint would.
-  qen = el_ex_place::qualified_enum(e, name0, member0);
+  qen = el_ex_place_literal::qualified_enum(e, name0, member0);
   hint = if qen >= 0 { qen } else { vars.enum_hint };
   name = if qv != "" { qv } else { name0 };
   member = if qv != "" { "" } else { member0 };
@@ -1774,7 +1777,7 @@ fn merge_closure_attrs(e: el::El, into: integer, from: integer, lambda: integer)
   for fa in el::def(e, from).attributes {
     beside = "";
     for m in moved {
-      for end in ["__clos", "__own", "#exit"] {
+      for end in ["__clos", "__own", "#exit", "#link"] {
         if fa.name == "{m}{end}" {
           beside = "{moved_to[m#index]!}{end}";
         }
@@ -2405,7 +2408,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         if brec_pl {
           bk_pl = ir::NdInt { n: el::def(e, bsd).known_type };
           bsrc_r = el::cl(e, "OpGetField", [ir::NdVar { n: btmp }, bpos, bk_pl]);
-          bsteps += [el_ex_place::record_place_write(e, vars, el_ir::unspan(bpx.code), el_types::base(bpx.tp), ex(bsrc_r, bt)).code];
+          bsteps += [el_ex_place_record::record_place_write(e, vars, el_ir::unspan(bpx.code), el_types::base(bpx.tp), ex(bsrc_r, bt)).code];
           continue;
         }
         if bsen_pl {
@@ -2438,7 +2441,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         } else {
           bmval = stored(e, vars, ex(braw, bt), el_types::base(bpx.tp));
         }
-        bpw = if bmval == null { null } else { el_ex_place::place_write(e, brd, bmval!) };
+        bpw = if bmval == null { null } else { el_ex_place_type::place_write(e, brd, bmval!) };
         if bpw == null {
           el::refuse(e, "a destructure of a boxed tuple into a place that is not a name, or of a member that is no plain scalar or record");
           return ex(ir::NdNull, ir::TyVoid);
@@ -2645,11 +2648,11 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       }
       msrc = ex(mread, et);
       if srec_pl {
-        steps += [el_ex_place::record_place_write(e, vars, rd_pl, el_types::base(px.tp), msrc).code];
+        steps += [el_ex_place_record::record_place_write(e, vars, rd_pl, el_types::base(px.tp), msrc).code];
         continue;
       }
       if svec_pl {
-        steps += [el_ex_place::vector_field_bind(e, vars, rd_pl, el_types::base(px.tp), msrc).code];
+        steps += [el_ex_place_literal::vector_field_bind(e, vars, rd_pl, el_types::base(px.tp), msrc).code];
         continue;
       }
       mval: ir::Node? = null;
@@ -2663,7 +2666,7 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
       } else {
         mval = stored(e, vars, msrc, el_types::base(px.tp));
       }
-      pw = if mval == null { null } else { el_ex_place::place_write(e, rd_pl, mval!) };
+      pw = if mval == null { null } else { el_ex_place_type::place_write(e, rd_pl, mval!) };
       if pw == null {
         el::refuse(e, "a destructure into a place that is not a name, or of a member that is not a plain scalar");
         return ex(ir::NdNull, ir::TyVoid);

@@ -38,7 +38,7 @@ reads that one (`Bundle.scoped`, Rust's `Data::scoped`).  `return_class` has no 
 | `compound` | `parser/compound_place.rs` | written and read | `parser_compound_place` |
 | `frame_records` | `capture_takeover.rs` | written and read | `capture_takeover` |
 | `return_places` | `use_analysis.rs` | written and read | |
-| `return_class` | `use_analysis.rs` | written and read, under `LOFT_PIN_RETURN_CLASS` as in Rust (step 4a) | |
+| `return_class` | `use_analysis.rs` | written and read, as in Rust | |
 | `swaps`, `whole_ref` | `scopes/nested_ref_args.rs` | written and read | |
 | `reassigns_ref` | `scopes/view_walk.rs` | written and read | |
 | `dead_at` | `scopes/reshape_refusals.rs` | written and read | |

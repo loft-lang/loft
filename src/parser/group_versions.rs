@@ -16,7 +16,7 @@ use crate::lexer::{LexItem, Position};
 
 /// A function, the file that calls it and, for each parameter that is handed a member: its place, the
 /// member's struct and field.
-pub(crate) type VersionKey = (u32, u16, Vec<(usize, u32, String)>);
+pub(crate) type VersionKey = (u32, u16, Vec<(usize, u32, String, bool)>);
 
 /// Parameter `at` of a call is handed the field `field` of a record of `def`; `record` reads
 /// that record where the call stands.
@@ -26,6 +26,8 @@ struct Handed {
     def: u32,
     field: String,
     record: Value,
+    /// Or another list of the record: the link is handed as well.
+    several: bool,
 }
 
 /// A link of a body that is handed to a call: what holds its record, and its read of the field
@@ -43,6 +45,8 @@ pub(crate) struct GroupVersion {
     pub(crate) name: String,
     pub(crate) arguments: Vec<Argument>,
     pub(crate) binds: Vec<[String; 3]>,
+    /// The parameters that stay a link, each with the record its list lies in and one such list.
+    pub(crate) links: Vec<[String; 3]>,
     /// What the type variables of a generic function are in it.
     pub(crate) type_vars: Vec<(String, u32)>,
     /// Its definition, once the first pass made it.
@@ -80,7 +84,7 @@ impl Parser {
         code.walk(&mut |n| {
             if let Value::CallRef(f, args) = n {
                 let vars = &self.data.def(c).variables;
-                for (_, v) in self.links_of_callref(vars, *f, args) {
+                for (_, v) in self.links_of_callref(c, vars, *f, args) {
                     if !handed.contains(&v) {
                         handed.push(v);
                     }
@@ -91,7 +95,7 @@ impl Parser {
             {
                 for (a, arg) in self.data.def(*d).attributes().iter().zip(args) {
                     if a.takes_member()
-                        && let Some(v) = self.link_handed(arg)
+                        && let Some(v) = self.link_handed(c, arg)
                         && !handed.contains(&v)
                     {
                         handed.push(v);
@@ -132,7 +136,13 @@ impl Parser {
 
     /// The links a call through function variable `f` hands to its `&` collection parameters, each
     /// with the parameter's place.
-    fn links_of_callref(&self, vars: &Function, f: u16, args: &[Value]) -> Vec<(usize, u16)> {
+    fn links_of_callref(
+        &self,
+        c: u32,
+        vars: &Function,
+        f: u16,
+        args: &[Value],
+    ) -> Vec<(usize, u16)> {
         let tp = vars.tp(f).peel_link();
         let Type::Function(params, ..) = tp.base() else {
             return Vec::new();
@@ -145,20 +155,22 @@ impl Parser {
             .zip(args)
             .enumerate()
             .filter(|(i, (p, _))| is_collection(p) && (*i >= 32 || read_only & (1 << *i) == 0))
-            .filter_map(|(i, (_, arg))| Some((i, self.link_handed(arg)?)))
+            .filter_map(|(i, (_, arg))| Some((i, self.link_handed(c, arg)?)))
             .collect()
     }
 
-    /// The link an argument hands over: `OpCreateStack(link)`.
-    fn link_handed(&self, arg: &Value) -> Option<u16> {
+    /// The link an argument in function `c` hands over: `OpCreateStack(link)`, or a parameter that is a
+    /// link to one of several lists.
+    fn link_handed(&self, c: u32, arg: &Value) -> Option<u16> {
         match arg.unspan() {
+            Value::Var(v) if self.several_handed.contains_key(&(c, *v)) => Some(*v),
             Value::Call(d, args) if self.data.def(*d).name() == "OpCreateStack" => {
                 match args.first()?.unspan() {
                     Value::Var(v) => Some(*v),
                     _ => None,
                 }
             }
-            Value::Insert(ops) => self.link_handed(ops.last()?),
+            Value::Insert(ops) => self.link_handed(c, ops.last()?),
             _ => None,
         }
     }
@@ -166,6 +178,20 @@ impl Parser {
     /// What link `v` names, where it is a member of a linked group: the record is held in a
     /// variable, as a written link holds it.
     fn handed_link(&mut self, code: &Value, v: u16) -> Option<HandedLink> {
+        if let Some((held, def, field)) = self.several_handed.get(&(self.context, v)).cloned() {
+            return Some(HandedLink {
+                link: v,
+                handed: Handed {
+                    at: 0,
+                    def,
+                    field,
+                    record: Value::Var(held),
+                    several: true,
+                },
+                bind: None,
+                read: Value::Null,
+            });
+        }
         // A link the function wrote was handed over as the member it names (`hand_over_link`),
         // except in an instance of a generic function, whose template knew no group.
         if self.vars.label(v).is_empty() && !self.instance_origins.contains_key(&self.context) {
@@ -197,6 +223,25 @@ impl Parser {
             return None;
         }
         let mut read = binds.into_iter().next()?;
+        if let Value::Call(_, args) = read.unspan()
+            && let Some(Value::Int(off)) = args.get(1).map(Value::unspan)
+            && self.captured_member(&read) == Some(*off)
+            && let Some((record, def, field)) =
+                self.captured_handed.get(&(self.context, *off)).cloned()
+        {
+            return Some(HandedLink {
+                link: v,
+                handed: Handed {
+                    at: 0,
+                    def,
+                    field,
+                    record,
+                    several: true,
+                },
+                bind: None,
+                read: Value::Null,
+            });
+        }
         let holders = self.group_holders(Self::checked_read(&read).unwrap_or(&read), None);
         if !self.in_group(&holders) {
             return None;
@@ -224,6 +269,7 @@ impl Parser {
                 def,
                 field,
                 record,
+                several: false,
             },
             bind,
             read,
@@ -258,7 +304,7 @@ impl Parser {
         if let Value::CallRef(f, args) = n {
             let vars = &self.data.def(self.context).variables;
             let refused = self
-                .links_of_callref(vars, *f, args)
+                .links_of_callref(self.context, vars, *f, args)
                 .into_iter()
                 .find_map(|(_, v)| links.iter().find(|l| l.link == v));
             if let Some(l) = refused {
@@ -290,7 +336,7 @@ impl Parser {
             .enumerate()
             .filter(|(_, (a, _))| a.takes_member())
             .filter_map(|(i, (_, arg))| {
-                let v = self.link_handed(arg)?;
+                let v = self.link_handed(self.context, arg)?;
                 let l = links.iter().find(|l| l.link == v)?;
                 Some(Handed {
                     at: i,
@@ -304,7 +350,11 @@ impl Parser {
         let Some(to) = self.group_version(*d, &handed, at, made) else {
             return;
         };
-        for h in handed {
+        for h in handed.into_iter().rev() {
+            if h.several {
+                args.insert(h.at, h.record);
+                continue;
+            }
             match args[h.at].unspan_mut() {
                 Value::Insert(ops) => {
                     ops.pop();
@@ -341,7 +391,7 @@ impl Parser {
                 "_{}_{}_{}",
                 h.at,
                 self.data.def(h.def).name(),
-                h.field
+                if h.several { "any" } else { &h.field }
             );
         }
         let home = self.data.def(self.context).source;
@@ -353,7 +403,7 @@ impl Parser {
             home,
             handed
                 .iter()
-                .map(|h| (h.at, h.def, h.field.clone()))
+                .map(|h| (h.at, h.def, h.field.clone(), h.several))
                 .collect::<Vec<_>>(),
         );
         if let Some(known) = self.group_versions.get(&key) {
@@ -385,6 +435,7 @@ impl Parser {
             name: name.to_string(),
             arguments: Vec::new(),
             binds: Vec::new(),
+            links: Vec::new(),
             type_vars: type_vars.to_vec(),
             made,
         };
@@ -403,12 +454,18 @@ impl Parser {
                 name_made: false,
             };
             if let Some(h) = handed.iter().find(|h| h.at == i) {
+                let link = h.several.then(|| arg.clone());
                 arg.name = format!("__of_{label}");
                 arg.typedef = Type::Reference(h.def, Deps::none());
                 arg.constant = false;
-                version
-                    .binds
-                    .push([label, arg.name.clone(), h.field.clone()]);
+                let named = [label, arg.name.clone(), h.field.clone()];
+                if let Some(link) = link {
+                    version.links.push(named);
+                    version.arguments.push(arg);
+                    arg = link;
+                } else {
+                    version.binds.push(named);
+                }
             }
             version.arguments.push(arg);
         }
