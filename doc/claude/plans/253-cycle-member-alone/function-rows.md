@@ -668,25 +668,10 @@ does with its answer (`return_class`, `buffer_*`) is of the same kind: caller an
 **`runs_unseen`** (`@FR-B-Copy`: may a call run code that is not known at the call) starts at yes on a circle, and is an `or` like
 `disturbs`.  A function value handed to a function has the same answer on a circle and off it.
 
-**Counted before R1 is built**, with a throwaway switch that gives each function on a circle the assumed `disturbs` ("may grow or
-remove", the event an unseen function value has today) for every parameter that is not `const`:
-
-| Where | Changed | Of these |
-|---|---|---|
-| 4,701 programs of the suite and the repository | 11 | 5 newly refused, 5 with other C (one of them **wrong**, below), 1 with one more warning |
-| 389 programs of the 61 published libraries | 0 | 300 compared by their C, 89 without a `main` by their messages |
-| the elaborator, 496 files | 137 refusals, naming 77 functions | 132: a value and a part of it handed to one call; 5: a link held over a call |
-
-- Most of the 132 are walks that only read (`scan_rsf(def.code[0]!, def.code[0]!, …)`): `const` on the parameter is true there, and is
-  the cure.  How many write a field, where `const` is no cure, is not counted.
-- One event stands for "changed in every way" in this count, so it is a lower bound: a part that is overwritten is not in it.
-- **A refusal has to come where the copy is made today.**  Four circle programs lose a write or show an old value without a word
-  under the bare assumption (`loop-write-circle-harmless`, `loop-read-circle-writes`, `circle-over-two-files` among them).  How often the
-  elaborator copies a loop variable for this is not seen in the count, since its compile stops at the refusals.
-- **The argument's own name stays.**  `for a in args { find(a, out) }` with `find` on a circle made `a` a copy, so `&a` named another
-  record and `E-Eq/2500` answered wrong, silently.  It is the usual walk over a tree, and a tree that is
-  written that way loses every write (`1 2 0` for `11 12 2`).  What a circle may do to an argument ends the
-  views INSIDE it, and never the variable that is handed over: `loop-hands-its-element-to-the-circle`.
+**The bare assumption is not enough by itself.**  Tried with a throwaway switch that calls every parameter changed that is not `const`
+("may grow or remove", the event an unseen function value has today).  Three circle programs then lose a write or show an old value without a
+word: `loop-write-circle-harmless`, `loop-read-circle-writes`, `circle-over-two-files`.  Under the owner's rule these have to be refused.
+How many real programs the assumption refuses or changes is being counted.
 
 **A structure the functions of a circle share, without copying** (owner: "even in loft-in-loft we can see if we just introduce a common
 structure that can be used in de circles without copying") is one trial on one small, slow circle, after the Body structure.
