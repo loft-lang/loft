@@ -132,6 +132,8 @@ pub struct FileReport {
   pub complexity: text = "",
   // The program runs open to changes (`lil_reload`), and the text of files that are not read from disk.
   pub open_calls: boolean = false,
+  // What is read is a library for a program that uses it: its manifest is its author's to mend.
+  pub for_a_user: boolean = false,
   pub overlays: vector<el::Overlay> = [],
   // What its passed tests left behind (`lil_test_leaks`).
   pub left: vector<lil_test_leaks::Left> = [],
@@ -676,6 +678,7 @@ pub fn compile_bundle_with_placed(
     if sb_cfg.unread > 0 { diagnostics::add_at(e.diags, diagnostics::DG_ERROR, sandbox_policy::UNREAD, "loft.toml", sb_cfg.unread, 1); }
     e.registry = lil_auto_install::registry(looks_only);
     e.open_dispatch = rep.open_calls;
+    e.for_a_user = rep.for_a_user;
     e.overlays = rep.overlays;
     for ln in active_src.split('\n') {
       e.lines += [ln];

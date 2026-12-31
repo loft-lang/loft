@@ -1869,3 +1869,107 @@ test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not e
   --deps: skipping pinned (no path-dep and no lockfile pin — `loft install` writes one)
   --deps: skipping chain (no path-dep and no lockfile pin — `loft install` writes one)
   --deps: skipping unpinned (no path-dep and no lockfile pin — `loft install` writes one)
+=== a_pinned_library_is_developed_in_a_copy_and_returned_to_its_pin
+--- file h/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file h/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file p/loft.toml
+[package]
+name = "proj"
+version = "0.1.0"
+
+[dependencies]
+probepkg = "0.1.0"
+--- file p/loft.lock
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.1.0"
+url = "http://127.0.0.1:1/probepkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file p/s.loft
+use probepkg::*;
+fn main() { println(probe_id()); }
+--- copy p/loft.toml p/before.toml
+--- loft 0 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 develop probepkg
+%%%
+--- holds p/loft.toml
+[package]
+name = "proj"
+version = "0.1.0"
+
+[dependencies]
+probepkg = { path = "lib/probepkg", version = "0.1.0" }  # loft develop: was "0.1.0"
+--- holds p/lib/probepkg/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file p/lib/probepkg/src/probepkg.loft
+pub fn probe_id() -> text { "edited copy" }
+--- loft 0 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 --interpret s.loft
+edited copy
+--- loft 0 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 develop
+probepkg  lib/probepkg  (was "0.1.0")
+--- loft 0 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 develop --done probepkg
+%%%
+--- same p/loft.toml p/before.toml
+--- loft 0 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 --interpret s.loft
+probepkg-0.1.0
+--- holds p/lib/probepkg/src/probepkg.loft
+pub fn probe_id() -> text { "edited copy" }
+--- loft 0 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 develop
+=== a_checkout_of_the_library_is_developed_and_another_package_refused
+--- file h/.loft/registry/probepkg-0.1.0/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+
+[library]
+entry = "src/probepkg.loft"
+--- file h/.loft/registry/probepkg-0.1.0/src/probepkg.loft
+pub fn probe_id() -> text { "probepkg-0.1.0" }
+--- file p/loft.toml
+[package]
+name = "proj"
+version = "0.1.0"
+
+[dependencies]
+probepkg = "0.1.0"
+--- file p/loft.lock
+schema_version = 1
+
+[[package]]
+name = "probepkg"
+version = "0.1.0"
+url = "http://127.0.0.1:1/probepkg-0.1.0.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+source = "registry"
+--- file p/s.loft
+use probepkg::*;
+fn main() { println(probe_id()); }
+--- file checkout/loft.toml
+[package]
+name = "probepkg"
+version = "0.1.0"
+--- file checkout/src/probepkg.loft
+pub fn probe_id() -> text { "my checkout" }
+--- file other/loft.toml
+[package]
+name = "something"
+version = "1.0.0"
+--- copy p/loft.toml p/before.toml
+--- loft 1 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 develop probepkg --path <d>/other
+%%is the package `something`%%
+--- same p/loft.toml p/before.toml
+--- loft 0 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 develop probepkg --path <d>/checkout
+%%%
+--- loft 0 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 --interpret s.loft
+my checkout
+--- loft 1 @p LOFT_HOME=<d>/h HOME=<d>/h USERPROFILE=<d>/h LOFT_REGISTRY_URL=http://127.0.0.1:1/index.json LOFT_OFFLINE=1 LOFT_NO_CACHE=1 develop probepkg
+%%already being developed%%

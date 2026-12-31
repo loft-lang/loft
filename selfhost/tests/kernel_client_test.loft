@@ -117,3 +117,51 @@ fn test_a_request_nobody_answers_is_an_event() {
     assert(got.contains("\nanswered -1 [") || got.starts_with("answered -1 ["), "{b}:\n{got}");
   }
 }
+
+// A program that keeps the loop itself (`listen`, `turn`), with the kernel beside it and in a process of its own: the
+// player hears the same, and the program prints the same.
+fn test_a_kernel_in_a_process_of_its_own_serves_the_same() {
+  if !kernel::shell() || (env_variable("OS") ?? "") == "Windows_NT" { return; }
+  src = `use engine_host::*;
+fn main() {{
+  if !listen(PORT, 5000) {{ println("not heard"); return; }}
+  ticks = 0; heard = 0; bye = false; turns = 0;
+  while alive() {{
+    t = turn(64);
+    if !t.running {{ break; }}
+    for ev in t.events {{
+      if ev.kind == 0 {{ println("joined {{clients()}}"); }}
+      if ev.kind == 1 {{ heard += 1; println("got {{ev.payload}}"); broadcast("echo:{{ev.payload}}#{{heard}}"); if ev.payload == "bye" {{ bye = true; }} }}
+    }}
+    if t.tick {{ ticks += 1; }}
+    turns += 1;
+    if bye && (ticks > 0 || turns > 2000000) {{ stop(); }}
+  }}
+  println("closed {{ticks > 0}} {{heard}}");
+}}
+`;
+  for b in BOTH {
+    for way in ["inproc", "process"] {
+      place = "mkdir -p libs/engine_host/src; cp \"$3/engine_host/src/engine_host.loft\" libs/engine_host/src/; sed 's/^\\[native\\]/placement = \"{way}\"\\n\\n[native]/' \"$3/engine_host/loft.toml\" >libs/engine_host/loft.toml; grep -c '^placement' libs/engine_host/loft.toml; set -- \"$1\" \"$2\" \"$PWD/libs\"; LOFT_NO_NATIVE_LIBS=1";
+      got = kernel::heard(src, b, place, "open 3 /ws; ask 3 hello; ask 3 again; ask 3 bye; wait $G; echo \"ended $?\"");
+      assert(got == "1\necho:hello#1\necho:again#2\necho:bye#3\nended 0\njoined 1\ngot hello\ngot again\ngot bye\nclosed true 3\n", "{b} {way}:\n{got}");
+    }
+  }
+}
+
+// The board of the demo, served by the kernel's loop and by the `server` library's: both players hear the same from
+// either, the one who comes later and asks again included.
+fn test_the_two_servers_of_the_board_say_the_same() {
+  if !kernel::shell() { return; }
+  script = `open 3 /ws; sleep 0.2; echo "a $(ask 3 1:2,3,5)"; open 4 /ws; echo "b $(hear 4)"; say 3 1:2,3,7; sleep 0.2
+both() {{ say 3 "$1"; echo "a $(hear 3)"; echo "b $(hear 4)"; }}
+both 1:2,3,5; both 1:4,4,2; both 2:4,4; both 1:7,7,3; both 3:6; echo "b $(ask 4 6:)"`;
+  want = "a 4:2,3,5\nb 4:2,3,5\na 4:2,3,0\nb 4:2,3,0\na 4:4,4,2\nb 4:4,4,2\na 4:4,4,0\nb 4:4,4,0\na 4:7,7,3\nb 4:7,7,3\na 5:7,7\nb 5:7,7\nb 4:7,7,3\n";
+  for name in ["server_kernel", "server"] {
+    src = file("{source_dir()}/../../tools/audience-demo/{name}.loft").content() ?? "";
+    assert(src.contains("port = 18083;"), name);
+    got = kernel::heard(src.replace("18083", "PORT"), "--interpret", "\"$2-components\" net >made 2>&1;", script);
+    if name == "server" && got.contains("component `net`") && got.contains("is not installed") { println(got); return; }
+    assert(got.starts_with(want), "{name}:\n{got}");
+  }
+}

@@ -14,7 +14,7 @@ use called;
 fn test_builders_load_their_library() { called::holds("calls_builders", 11); }
 
 // `loft test --deps`: which copy of a dependency is tested, what a lock and `--skip` do, and whose warnings count.
-fn test_the_tests_of_a_dependency() { called::holds("calls_deps", 8); }
+fn test_the_tests_of_a_dependency() { called::holds("calls_deps", 10); }
 
 // A library a program names without a manifest: which installed version answers, what a lock pins, what is told.
 fn test_a_library_without_a_manifest() { called::holds("calls_resolution", 18); }

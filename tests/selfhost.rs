@@ -124,6 +124,8 @@ selfhost_files! {
     the_selfhost_replaced_loft_tests_pass => "replaced_loft_test.loft",
     the_selfhost_served_games_tests_pass => "served_games_test.loft",
     the_selfhost_kernel_client_tests_pass => "kernel_client_test.loft",
+    the_selfhost_serve_apply_tests_pass => "serve_apply_test.loft",
+    the_selfhost_server_component_tests_pass => "server_component_test.loft",
     the_selfhost_crossed_tests_pass => "crossed_test.loft",
     the_selfhost_https_tests_pass => "https_test.loft",
     the_selfhost_prompt_line_tests_pass => "prompt_line_test.loft",

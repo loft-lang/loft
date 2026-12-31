@@ -27,7 +27,7 @@ fn test_what_a_native_run_adds() { called::holds("calls_natively", 3); }
 fn test_what_a_c_binding_carries() { called::holds("calls_bindings", 29); }
 
 // A library that asks for a process of its own (`placement`) answers as one beside the program does.
-fn test_a_library_in_another_process_answers_the_same() { called::holds("calls_placement", 21); }
+fn test_a_library_in_another_process_answers_the_same() { called::holds("calls_placement", 22); }
 
 // A compiled library in the interpreter's own process, on the interpreter's stores.
 fn test_a_compiled_library_on_the_interpreters_stores() { called::holds("calls_hosted_units", 4); }
