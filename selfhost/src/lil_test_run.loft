@@ -1395,6 +1395,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   crt::set_store_limit(slim);
   crt::set_env(lil_fault::SOURCE_ROOT, lil_fault::program_root(canonical_path(prog_path)));
   lil_fault::watch_crashes();
+  measured = lil_profile::totals();
   crt::enter_source_dir(anchor_dir, !b.cwd);
   if env_variable("LOFT_MEMORY_LIMIT") != null {
     natives::tell_types(b.types);
@@ -1440,7 +1441,7 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
     dbg_st = bgen_image::stream_debug(b, img.natives, true);
     debug_log::run_def_logged(b, img, dbg_st, s, img.main, "main", log_cfg, false)
   } else if lil_profile::armed() {
-    lil_profile::run(b, img, s, img.main, lil_profile::totals(), false)
+    lil_profile::run(b, img, s, img.main, measured, false)
   } else if live {
     host = lil_reload::watch(b, lil_reload::Made { std: std, path: at, libs: libs, project: project }, src, compiled_again);
     ran = lil_reload::run(host, b, img, s);

@@ -107,6 +107,14 @@ fn share(rs: vector<text>, name: text) -> float {
 
 const TWO = "fn hot(n: integer) -> integer {{\n  acc = 0;\n  for i in 0..n {{ acc += i % 7; }}\n  acc\n}}\nfn cold(n: integer) -> integer {{\n  acc = 0;\n  for i in 0..n {{ acc += i % 7; }}\n  acc\n}}\nfn main() {{\n  println(\"result: {{hot(600000) + cold(6000)}}\");\n}}\n";
 
+// The time at the front of `said` ("2.61 s", "101 ms", "80 µs"), in microseconds.
+fn micros(said: text) -> float {
+  words = [for w in said.trim().split(' ') if w != "" { w }];
+  n = (words[0] ?? "") as float ?? 0.0;
+  unit = words[1] ?? "";
+  if unit == "s" { n * 1000000.0 } else if unit == "ms" { n * 1000.0 } else { n }
+}
+
 fn test_the_hot_function_and_its_line() {
   if !shell() {
     assert((env_variable("CI") ?? "") == "", "CI runner must have a working bash shell");
@@ -121,6 +129,12 @@ fn test_the_hot_function_and_its_line() {
   line = rows(out, "── by line")[0] ?? "";
   has(line, "p.loft:3");
   has(line, " hot");
+  // A path shorter than what is kept is told whole.
+  assert(len([for l in rows(out, "── hottest paths") if l.ends_with(" main → hot") { l }]) == 1, out);
+  // A short operator is left to the samples: the few that were timed are those the machine held up.
+  n = (out.split_text("loft CPU profile — ")[1] ?? "").split(' ')[0]! as integer ?? 0;
+  timed = (out.split_text(" ════\n  ")[1] ?? "").split(' ')[0]! as integer ?? 0;
+  assert(n > 1000 && timed < n / 4, "{timed} operators timed beside {n} samples: {out}");
   // Off, it says nothing.
   quiet = told("quiet", TWO, "");
   has(quiet, "result: 1817992");
@@ -134,6 +148,11 @@ fn test_a_long_operation_is_its_own_lines() {
   assert(share(by_fn, "sorter") > share(by_fn, "after"), out);
   assert(len([for l in rows(out, "── by line") if l.contains("p.loft:2") && l.ends_with(" sorter") { l }]) == 1, out);
   has(out, " timed to ");
+  // No time is counted twice: what the functions were given together is no more than the run took.
+  took = micros((out.split_text(" samples over ")[1] ?? "").split_text(" ════")[0]!);
+  given = 0.0;
+  for r in by_fn { given += micros(r.split('%')[1] ?? ""); }
+  assert(took > 0.0 && given > 0.0 && given <= took * 1.02, "{given} of {took}: {out}");
 }
 
 fn test_a_recursion_is_seen_in_the_path() {

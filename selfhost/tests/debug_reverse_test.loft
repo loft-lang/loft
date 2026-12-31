@@ -334,7 +334,7 @@ fn test_proof_program_forward_and_back_matches_whole_memory_copies() {
     copies += [lil_reverse::subject_snapshot(m.s)];
     steps += 1;
   }
-  assert(m.s.code_pos == m.end_pc && steps > 15, "reached end in {steps} steps");
+  assert(m.s.code_pos == m.end_pc && steps > 40, "reached end in {steps} steps");
 
   // Allocate non-subject debugger stores in the same C runtime store table at the end stop to prove
   // debugger stores never collide with freed subject store slots and do not go back!

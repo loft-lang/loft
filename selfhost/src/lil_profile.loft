@@ -135,10 +135,14 @@ pub struct Totals {
   alloc_events: integer,
   alloc_sampled: integer,
   allocs: hash<AllocRow[key]>,
+  // The directory the command was given in, where a relative output file goes.
+  given_in: text,
 }
 
+// Made before the run enters the directory of the program (`given_in`).
 pub fn totals() -> Totals {
   Totals {
+    given_in: if asked("LOFT_OP_CENSUS") || asked("LOFT_OP_NGRAMS") { crt::real_path(".").replace("\\", "/") } else { "" },
     runs: 0, cpu: false, samples: 0, micros: 0, elapsed: 0, settled: 0, paths_dropped: 0,
     by_fn: Rows { of: [] }, by_line: Rows { of: [] }, by_path: Rows { of: [] }, alloc_every: 0, alloc_events: 0, alloc_sampled: 0, allocs: []
   }
@@ -204,17 +208,16 @@ fn is_abs_output(p: text) -> boolean {
 
 // Where a diagnostic output switch writes to: a name in the directory the command was given in,
 // wherever the program is.
-fn output_name(var_name: text) -> text {
+fn output_name(var_name: text, given_in: text) -> text {
   n = (env_variable(var_name) ?? "").replace("\\", "/");
   if n == "" || ["1", "true", "-"].contains(n) || is_abs_output(n) {
     n
   } else {
-    pwd = crt::real_path(".").replace("\\", "/");
-    "{pwd}/{n}"
+    "{given_in}/{n}"
   }
 }
 
-fn prof(suite: boolean) -> Prof {
+fn prof(suite: boolean, given_in: text) -> Prof {
   now_at = ticks() as integer;
   secs = (env_variable("LOFT_PROFILE_EVERY") ?? "").trim() as integer ?? 0;
   p = Prof {
@@ -224,9 +227,9 @@ fn prof(suite: boolean) -> Prof {
     alloc_every: if asked("LOFT_ALLOC_PATHS") { count_of("LOFT_ALLOC_PATHS", 16) } else { 0 }, alloc_left: 0,
     alloc_events: 0, alloc_sampled: 0, allocs: [], heap: asked("LOFT_ALLOC_SITES") && !suite,
     flush_every: max(secs, 0) * 1000000, next_flush: 0,
-    census: if suite { "" } else { output_name("LOFT_OP_CENSUS") },
+    census: if suite { "" } else { output_name("LOFT_OP_CENSUS", given_in) },
     counts: [], last_key: "", moved_total: 0, moved_copy: 0, moved_reloc: 0, moved_text: 0,
-    ngrams_out: if suite { "" } else { output_name("LOFT_OP_NGRAMS") },
+    ngrams_out: if suite { "" } else { output_name("LOFT_OP_NGRAMS", given_in) },
     win0: 0, win1: 0, win2: 0, win_len: 0, win_fn: -1, ngrams: []
   };
   // A sample on the very first operator would be given all of the start.
@@ -371,7 +374,7 @@ pub fn run(b: ir::Bundle, img: ir::RunImage, s: state::State, d: integer, t: Tot
   if !ef.ok {
     return false;
   }
-  p = prof(suite);
+  p = prof(suite, t.given_in);
   watched = p.alloc_every > 0 || p.heap;
   crt::heap_watch(p.heap);
   if p.census != "" {
