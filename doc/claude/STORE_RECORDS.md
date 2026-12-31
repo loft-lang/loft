@@ -89,7 +89,8 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   whatever the value's type says it borrows: a caller that binds or lifts the answer and frees
   nothing leaves it live, a leak.  A place return (`-> &…`) stays unknown, and so does a call
   whose target is known (`use_analysis::callee_of`): bound into a local that also takes a
-  borrow, its answer's only holder is the run-time hand-up (`@PLN239` P4 S7 step 4).
+  borrow, its answer's only holder is the run-time hand-up (`@PLN239` P4 S7 step 4).  Bound to a
+  `__lift_N`, which releases it, the answer of a known target is a store of its own too.
 - **A body a call through a value reaches, a record** (a lambda, a value body `__vb_…`)
   answers in the call's buffer, never a store a parameter holds: the caller frees the
   answer (`variants::value_call_answers_owned`), so such an answer is a `wrong-end` finding

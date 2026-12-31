@@ -302,6 +302,7 @@ pub(super) fn run_scan_phase(
         tuple_claimants: super::tuple_members::tuple_claimants_in(orig_code, orig_vars, data),
         view_backing: HashMap::default(),
         construction_backing: HashMap::default(),
+        arm_backings: HashMap::default(),
         bind_backing: HashMap::default(),
         join_holders: HashMap::default(),
         witness_aliases: HashMap::default(),
