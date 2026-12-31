@@ -589,7 +589,9 @@ pub fn lift_join_arm_tails(s: scope_scan::Scopes, b: ir::Bundle, node: ir::Node,
   if scope_fn::has(s.multi_assigned, bound) {
     // The lift's copy moves into the binding at its bind (`scope_scan_set::lift_moves_into`);
     // where it does not, the binding's frees decline where it names the lift.
+    // The temp of an arm that is a call holds what the call answered, and is one of them.
     kept = [for t in lf.copied_tmp if !scope_scan_set::lift_moves_into(s, b, bound, t, f) { t }];
+    kept += [for t in lf.called if !scope_scan_set::lift_moves_into(s, b, bound, t, f) { t }];
     scope_scan_set::note_lift_viewers(s, bound, kept);
     return out;
   }

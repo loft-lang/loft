@@ -1241,10 +1241,14 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
-**A closure made through a function value keeps the closure it was given.**  With `w` a parameter that holds a function,
+**In a loop, a closure made through a function value keeps the closure it was given.**  With `w` a parameter that holds a function,
 `for i in 0..3 { f = made(i); a = w(f) }` released `f` at the end of each pass although `a` still called it, and `a()`
 answered from another value's memory with no message.  The same held for a `w` that a call answers.  `a = h.w(5)`, `w` a
 function in a struct's field, never released its closure (#3441).
+Where `f` ends with an `if`, a `match` arm or a plain block instead of a pass, bind it first beside `a`.
+
+A function that calls itself with `return f(…)` and answers a part of a parameter compiles again when it has a local
+with an `operator drop` that holds a stored `reference<T>`.  It stopped with "Incorrect var __ret_1" (loft#3655).
 
 **A copy keeps its value when the original is written through an enum or a function.**  After `t = p`, a
 call that wrote the record `p` names could change `t` too, when it reached the record inside an enum's
@@ -1271,6 +1275,14 @@ that writes its parameter (`f(ROWS[0]!)`) gets a copy, as a function called by n
 released the records of a `kept` that answers its argument on one path and a new record on another, and a name given such
 a choice twice released one twice, which stopped the program.  A choice of which one arm is such a call, given to a name
 that gets a new record later, to a member of a tuple or to an argument in a tuple, never released it either (loft#3643).
+
+**A name that is given a new record releases the old one once.**  `q = if k { f(x) } else { f(x) }` and then `q = f(x)` in
+a loop stopped the program with "a store was freed twice" where `f` stands on a circle of calls; with a literal as the
+new value in one arm of an `if`, a record stayed behind (loft#3647).
+
+**A payload enum that a function value answers in a choice is released once.**  `q = if k { f(x) } else { f(x) }`, where
+`f` is a local holding a function, and then a second value for `q`, stopped the program with "a store was freed twice"
+(loft#3646).
 
 **A value bound with a plain name keeps its value where a closure or a drop hook writes the place.**  After
 `x = s.items[0]!`, a function that wrote `s` through a closure it made itself changed `x` along (loft#3630), and so did

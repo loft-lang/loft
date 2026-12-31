@@ -51,7 +51,7 @@ assumption.  A site enforcing a rule cites its `@FR-R-…` tag
                  clause asks about; a difference a rule was read for stands in
                  `scripts/switch_texts.tsv`.  The A/B of a rewrite runs before it lands, by hand
                  (`scripts/switch_ab.py`, or `.github/workflows/switch-ab.yml` with
-                 `switch=`); in the week it is added or changed; and for every
+                 `switch=`); in the gate's weekly run after it changed; and for every
                  release, with every other optimisation.  The A/B
                  compares SEMANTICS, per (R-Escape): an `advice[avoidable-copy]` and a
                  store dump's `bc:` offset report a representation and are not compared.
