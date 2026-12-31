@@ -1769,7 +1769,9 @@ pub fn capture_store_adopters(b: ir::Bundle, f: ir::Function, builds: scope_capt
   out: vector<Adopters> = [];
   never: vector<integer> = [];
   for v in 0..scope_fn::count(f) {
-    if !scope_capture_builds::is_record_local(f, v) {
+    // A record local nothing fills took no store over: in a group of its own it would answer for
+    // the record that did (loft#3642).
+    if !scope_capture_builds::is_record_local(f, v) || scope_fn::has(builds.never_built, v) {
       continue;
     }
     record = match scope_fn::tp(f, v) {
@@ -1998,20 +2000,20 @@ pub fn closure_record_leaves_frame(s: scope_scan::Scopes, b: ir::Bundle, f: ir::
 }
 
 // The records a value can deliver (`records_holding`'s `built`): a build's, or any arm's.
-fn built_records(n: ir::Node, out: vector<integer>) {
+fn delivered_records(n: ir::Node, out: vector<integer>) {
   match scope_fn::unspan(n) {
     NdFnRef { var: rec } => if rec != scope_fn::NONE {
       out += [rec];
     },
     NdBlock { block } => if len(block[0]!.operators) > 0 {
-      built_records(block[0]!.operators[len(block[0]!.operators) - 1]!, out);
+      delivered_records(block[0]!.operators[len(block[0]!.operators) - 1]!, out);
     },
     NdInsert { items } => if len(items) > 0 {
-      built_records(items[len(items) - 1]!, out);
+      delivered_records(items[len(items) - 1]!, out);
     },
     NdIf { t, f } => {
-      built_records(t, out);
-      built_records(f, out);
+      delivered_records(t, out);
+      delivered_records(f, out);
     },
     _ => {}
   }
@@ -2035,7 +2037,7 @@ fn holding_walk(s: scope_scan::Scopes, f: ir::Function, n: ir::Node, v: integer,
       if h != null {
         held = scope_scan::list_of(latest, h!);
       } else {
-        built_records(rhs, held);
+        delivered_records(rhs, held);
       }
       set_latest(latest, g, held);
     },
@@ -2210,6 +2212,12 @@ fn built_records(o: scope_scan::Ops, b: ir::Bundle, f: ir::Function, code: ir::N
     }
   }
   [for w in 0..scope_fn::count(f) if scope_capture_builds::is_record_local(f, w) && (every || scope_fn::has(given, w)) { w }]
+}
+
+// The closure-record locals `built_records` leaves out (`CaptureBuilds.never_built`).
+pub fn never_built_records(o: scope_scan::Ops, b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<integer> {
+  made = built_records(o, b, f, code);
+  [for w in 0..scope_fn::count(f) if scope_capture_builds::is_record_local(f, w) && !scope_fn::has(made, w) { w }]
 }
 
 // One type may serve several closures of one text, and the answer is the type's: does every closure
