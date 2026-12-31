@@ -7,27 +7,40 @@
 // the bytecode's call leaves it, on a program's own type table, and answers what this
 // program's own call of the same function answers.  Such a body does not answer before the
 // table is loaded.  (The text predicates and the text answers: `tests/crt_bodies.rs`.)
-// @ARGS: --lib lib/loft_ir/src --lib lib/loft_vm/src
+// @ARGS: --lib lib/loft_ir/src
 
 use ir;
 use load;
-use state;
-use state_ops;
 use types;
 use crt;
 
 // The arguments' base: above a destination text at 0 and a work cell at 24.
 BASE = 80;
 
-fn machine() -> state::State {
+struct Machine {
+  stk: integer,
+  types: vector<ir::DbType>,
+}
+
+fn load_table(self: Machine) {
+  _ = crt::load_types(types::flat_of(self.types), len(self.types));
+}
+
+fn close(self: const Machine) {
+  crt::free_ref(self.stk, 0, 0);
+}
+
+fn machine() -> Machine {
   dir = env_variable("LOFT_SELFHOST_KERNELS");
   img = load::load_run("{dir}/vectors.run");
   assert(img != null, "the vectors kernel's run image opens");
-  state::new_state(img!, 1 << 16)
+  io: vector<integer> = [0, 0, 0];
+  crt::stack_new(io, 1 << 16);
+  Machine { stk: io[0] ?? 0, types: img!.types }
 }
 
 // The texts of the vector the reference in the slot at `at` names.
-fn texts_at(s: state::State, at: integer) -> vector<text> {
+fn texts_at(s: const Machine, at: integer) -> vector<text> {
   io: vector<integer> = [65535, 0, 0];
   crt::slot_ref(io, s.stk, at);
   out: vector<text> = [];
@@ -40,7 +53,7 @@ fn texts_at(s: state::State, at: integer) -> vector<text> {
 }
 
 // The vector answer's store released.
-fn drop_at(s: state::State, at: integer) {
+fn drop_at(s: const Machine, at: integer) {
   io: vector<integer> = [65535, 0, 0];
   crt::slot_ref(io, s.stk, at);
   crt::free_ref(io[0] ?? 65535, io[1] ?? 0, io[2] ?? 0);
@@ -48,7 +61,7 @@ fn drop_at(s: state::State, at: integer) {
 
 // `t.split(sep)` through the compiled body: the destination a null reference, which the body
 // gives a store.  Null when no body answered.
-fn split_compiled(s: state::State, t: text, sep: character) -> vector<text>? {
+fn split_compiled(s: const Machine, t: text, sep: character) -> vector<text>? {
   e = crt::body_find("t_4text_split");
   crt::set_slot_arg(s.stk, BASE, t);
   crt::stack_put(6, s.stk, BASE + 16, sep as integer);
@@ -64,7 +77,7 @@ fn split_compiled(s: state::State, t: text, sep: character) -> vector<text>? {
   out
 }
 
-fn split_text_compiled(s: state::State, t: text, sep: text) -> vector<text>? {
+fn split_text_compiled(s: const Machine, t: text, sep: text) -> vector<text>? {
   e = crt::body_find("loft_shared_t_4text_split_text");
   crt::set_slot_arg(s.stk, BASE, t);
   crt::set_slot_arg(s.stk, BASE + 16, sep);
@@ -82,7 +95,7 @@ fn split_text_compiled(s: state::State, t: text, sep: text) -> vector<text>? {
 // `t.split(sep).join(with)`: the vector the compiled `split` made handed to the compiled
 // `join`, both forms — the destination form appends to the text at 0, which holds `<`; the
 // plain form answers a view of its work cell at 24.
-fn join_compiled(s: state::State, t: text, sep: character, with: text) -> text {
+fn join_compiled(s: const Machine, t: text, sep: character, with: text) -> text {
   crt::set_slot_arg(s.stk, BASE, t);
   crt::stack_put(6, s.stk, BASE + 16, sep as integer);
   crt::set_slot_ref(s.stk, BASE + 24, 65535, 0, 0);
@@ -119,6 +132,7 @@ fn test_a_body_on_records_waits_for_the_type_table() {
   assert(crt::body_call(crt::body_find("t_4text_is_numeric"), s.stk, BASE + 16) == BASE + 8, "a predicate answers without the table");
   s.load_table();
   assert(split_compiled(s, "a,b", ',') != null, "the table loaded: the compiled body answers");
+  s.close();
 }
 
 // A program whose types are not the ones the bodies were written against — here the text
@@ -140,6 +154,7 @@ fn test_a_body_on_records_refuses_another_type_table() {
   assert(split_compiled(s, "a,b", ',') == null, "another text type: the loft body runs");
   s.load_table();
   assert(split_compiled(s, "a,b", ',') != null, "the program's own table: the compiled body answers");
+  s.close();
 }
 
 #test
@@ -162,6 +177,7 @@ fn test_the_compiled_splits_answer_what_the_loft_bodies_answer() {
     }
   }
   assert(n == 56, "every cell ran: {n}");
+  s.close();
 }
 
 #test
@@ -175,4 +191,5 @@ fn test_the_compiled_join_reads_the_vector_a_compiled_split_made() {
       assert(got == "<{want}|{want}", "join({t}, {with}): compiled {got}, loft {want}");
     }
   }
+  s.close();
 }

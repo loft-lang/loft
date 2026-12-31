@@ -30,6 +30,7 @@ use lower;
 use scope_backings;
 use ir_fill_loop;
 use scope_place_result;
+use scope_place_turn;
 use held;
 use scope_displaced_closure;
 use ir_pass_tree;
@@ -350,7 +351,13 @@ fn arm_bind(s: scope_scan::Scopes, b: ir::Bundle, tail: ir::Node, bound: integer
     return member_arm_bind(s, b, bound, f);
   }
   match scope_fn::unspan(tail) {
-    NdCallRef => return arm_callref_lift_type(s, b, tail, f),
+    // `@FR-L-CapOwn` — the closure a function value answers is the binding's, as the one a call by
+    // name answers is: a temp that held it too would release it a second time.
+    NdCallRef => return if bound != scope_fn::NONE && bound >= 0 && scope_fn::base(scope_fn::tp(f, bound)) is TyFunction && env_variable("LOFT_NO_ARM_CLOSURE_BINDING") == null {
+      no_bind()
+    } else {
+      arm_callref_lift_type(s, b, tail, f)
+    },
     // A tuple's member is a place too: the tuple releases it (loft#3074).
     NdTupleGet => return member_arm_bind(s, b, bound, f),
     NdCall { def_nr } => {
@@ -2575,6 +2582,10 @@ pub fn scan_args(s: scope_scan::Scopes, b: ir::Bundle, args: vector<ir::Node>, f
       hoisted_from += [0];
     }
     hoisted_from += [len(preamble)];
+  }
+  // (`@FR-E-Asgn`: a record copy whose place starts at a call has its place's code ahead of its value's.)
+  copies = outer_call >= 0 && len(ls) == len(args) && def_name(b, outer_call) == "OpCopyRecord";
+  if !(copies && scope_place_turn::turn_copied_place(s, b, args[1]!, hoisted_from, preamble, ls, f)) && len(preamble) > 0 && len(ls) == len(args) {
     keep_operand_order(s, b, outer_call, preamble, hoisted_from, ls, f);
   }
   if outer_call >= 0 && len(ls) == len(args) {

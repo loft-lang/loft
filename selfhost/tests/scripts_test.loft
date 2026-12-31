@@ -31,6 +31,148 @@ fn test_every_citation_names_a_rule_that_is_there() {
   holds("python3", "scripts/rule_tags.py", "selftest");
 }
 
+// A new language test is a cell of the suite, so a program of `tests/scripts` that nothing names is one too many.
+fn test_every_script_is_named() {
+  if crt::windows() { return; }
+  holds("python3", "scripts/scripts_named.py", "check");
+}
+
+// `subjects of paths`: how `--changed` chooses what to run, asked with a list of changed files for the working tree's.
+const CHOSEN = `cd "$1"; . scripts/test_subjects.sh; shift; list="$*"
+changed_paths() {{ printf '%s\n' $list; }}
+changed_filter HEAD`;
+
+fn chosen(paths: const vector<text>) -> process::Run {
+  c: process::Command = "bash -c {CHOSEN} bash {process::path(top())}";
+  c.argv += paths;
+  c.run(timeout: 60000)
+}
+
+fn test_a_changed_file_chooses_what_is_run() {
+  if crt::windows() { return; }
+  r = chosen(["src/parser/mod.rs"]);
+  assert(r.code == 0 && r.stderr.contains("subjects parser") && r.stdout.contains("binary(parse_errors)"), "the parser: {r.code} {r.stdout}{r.stderr}");
+  r = chosen(["selfhost/src/el.loft"]);
+  for b in ["binary(selfhost)", "binary(crt_bodies)", "binary(doc_hygiene)"] { assert(r.code == 0 && r.stdout.contains(b), "{b}: {r.code} {r.stdout}{r.stderr}"); }
+  // A file of `src/` that no subject claims runs everything; the test beside it must not narrow that.
+  r = chosen(["src/json.rs", "tests/wrap.rs"]);
+  assert(r.code != 0 && r.stderr.contains("no subject claims src/json.rs"), "an unclaimed file: {r.code} {r.stdout}{r.stderr}");
+}
+
+// The files the index names that git does not carry, here and in the suite's checkout where one stands; then how many
+// it names and how many git has.
+const STRAYS = `cd "$1"; d=$(mktemp -d) || exit 9; trap 'rm -rf "$d"' EXIT; s=${{LOFT_SUITE_DIR:-../loft-suite}}
+have() {{ git ls-files --cached --others --exclude-standard; [ -d "$s/rules" ] && git -C "$s" ls-files --cached --others --exclude-standard | sed "s|^|$s/|"; }}
+named() {{ grep -o '"file":"[^"]*"' index/tags.json | cut -d'"' -f4 | sort -u; }}
+have | sort -u > "$d/have"; named > "$d/named"
+if [ -d "$s/rules" ]; then cat "$d/named"; else grep -v "^$s/" "$d/named"; fi | comm -23 - "$d/have"
+grep -qx loft-ffi/src/lib.rs "$d/have" && ! grep -qx loft-ffi/src/lib.rs "$d/named" && echo "loft-ffi/src/lib.rs is not in the index"
+wc -l < "$d/named"; wc -l < "$d/have"`;
+
+fn test_the_index_is_whole_and_nothing_in_it_is_broken() {
+  if crt::windows() { return; }
+  c: process::Command = "sh -c {`cd "$1" && make index 2>&1`} sh {process::path(top())}";
+  r = c.run(timeout: 280000);
+  assert(r.code == 0, "`make index` ends with {r.code}:\n{r.stdout}");
+  s: process::Command = "bash -c {STRAYS} bash {process::path(top())}";
+  told = [for l in s.run(timeout: 60000).stdout.split('\n') if l.trim() != "" { l.trim() }];
+  assert(told.len() == 2, "the index names what git does not carry: {told}");
+  assert((told[0]! as integer? ?? 0) > 500 && (told[1]! as integer? ?? 0) > 500, "too few files to say anything: {told}");
+  index = (file("{top()}/index/tags.json").content() ?? "").split('\n');
+  plans = 0;
+  stray = 0;
+  open = false;
+  for l in index {
+    at = l.trim();
+    if at.starts_with("\"@PLN") { plans += 1; }
+    if at.replace("\\\\", "").replace("\\\"", "").contains("\\") { stray += 1; }
+    if at.starts_with("\"problems_open\"") { open = true; } else if at.starts_with("]") { open = false; }
+    if open && at.contains("\"severity\":\"") {
+      grade = at[at.find("\"severity\":\"")! + 12..at.size()];
+      grade = grade[0..grade.find("\"") ?? 0].to_lowercase();
+      known = false;
+      for w in "low medium high critical open closed partial".split(' ') { if grade == "" || grade.contains(w) { known = true; } }
+      assert(known, "a problem of severity `{grade}`");
+    }
+  }
+  assert(plans > 20, "the index has {plans} plans");
+  assert(stray == 0, "{stray} lines of the index hold a path with a backslash");
+  for q in ["broken", "broken-links"] {
+    b = told_by("scripts/idx", q);
+    assert(b.code == 0 && b.stdout.trim() == "[]", "`idx {q}` ({b.code}): {b.stdout}{b.stderr}");
+  }
+  b = told_by("scripts/idx", "next-decision");
+  assert(b.code == 0, "a decision is defined twice: {b.stdout}{b.stderr}");
+  // Who guards a decision stands in the suite, too.
+  if exists("{env_variable("LOFT_SUITE_DIR") ?? "{top()}/../loft-suite"}/rules") { holds("python3", "scripts/decisions.py", "check"); }
+}
+
+fn told_by(script: text, word: text) -> process::Run { told("bash", script, word) }
+
+// The number behind each `mark` that starts a line.
+fn numbered(source: text, mark: text) -> vector<text> {
+  out: vector<text> = [];
+  for l in source.split('\n') {
+    if !l.starts_with(mark) { continue; }
+    n = "";
+    for c in l[mark.size()..l.size()] { if c < '0' || c > '9' { break; } n += "{c}"; }
+    if n != "" { out += [n]; }
+  }
+  out
+}
+
+fn test_every_decision_is_in_the_register_and_a_library_cites_only_those() {
+  docs = "{top()}/doc/claude";
+  ids: vector<text> = [];
+  for f in file(docs).files() {
+    at = f.path.replace("\\", "/");
+    if at.contains("/DESIGN_DECISIONS_") && at.ends_with(".md") { ids += numbered(f.content() ?? "", "## C"); }
+  }
+  assert(ids.len() > 50, "{ids.len()} decisions are read");
+  listed = numbered(file("{docs}/DESIGN_DECISIONS.md").content() ?? "", "- [C");
+  assert(listed.len() > 50, "{listed.len()} decisions are listed");
+  for i in ids { assert(listed.contains(i), "DESIGN_DECISIONS.md does not list C{i}"); }
+  for i in listed { assert(ids.contains(i), "DESIGN_DECISIONS.md lists C{i}, which has no entry"); }
+  cited = [for l in (file("{top()}/index/library_guards.json").content() ?? "").split('"') { l }];
+  repos = 0;
+  for w in cited {
+    if w == "commit" { repos += 1; }
+    if w.starts_with("@C") && w#index >= 2 && cited[w#index - 2]! == "tag" { assert(ids.contains(w[2..w.size()]), "a library cites {w}, which has no entry"); }
+  }
+  assert(repos >= 5, "{repos} library repositories are read");
+}
+
+fn test_every_file_of_the_port_is_accounted_for() {
+  if crt::windows() { return; }
+  holds("python3", "scripts/port_citations.py", "check");
+  holds("python3", "scripts/port_citations.py", "selftest");
+}
+
+// A page's script that a program writes from the repository's own files: made again in a folder of its own, it is
+// the one that is kept.
+const MADE = `d=$(mktemp -d) || exit 9; trap 'rm -rf "$d"' EXIT
+for p in "$1"/*; do n=${{p##*/}}; [ "$n" = doc ] || ln -s "$p" "$d/$n"; done
+cp -R "$1/doc" "$d/doc"; : > "$d/doc/$4"; cd "$d" && "$2" --no-warnings --interpret "$3" && cmp "$d/doc/$4" "$1/doc/$4"`;
+
+fn made_again(script: text, page: text) {
+  dir = program_directory();
+  own = if exists("{dir}/loft") { "{dir}/loft" } else { "{dir}/../../release/loft" };
+  c: process::Command = "sh -c {MADE} sh {process::path(real(top()))} {process::path(real(own))} {process::path(script)} {process::path(page)}";
+  r = c.run(timeout: 280000);
+  assert(r.code == 0, "doc/{page} is not what {script} writes ({r.code}): run it from the root of the repository\n{r.stdout}{r.stderr}");
+}
+
+fn real(path: text) -> text {
+  c: process::Command = "realpath {process::path(path)}";
+  c.run(timeout: 10000).stdout.trim()
+}
+
+fn test_the_examples_of_the_pages_are_those_of_the_repository() {
+  if crt::windows() { return; }
+  made_again("scripts/build-playground-examples.loft", "examples.js");
+  made_again("scripts/build-gallery-examples.loft", "gallery-examples.js");
+}
+
 fn test_every_link_between_documents_resolves() {
   if crt::windows() { return; }
   holds("python3", "tools/indexer/fix_broken_links.py", "--self-test");

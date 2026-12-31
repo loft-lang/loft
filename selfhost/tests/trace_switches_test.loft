@@ -1,0 +1,77 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — a trace watches: with every `LOFT_TRACE_…` that the source of loft knows switched on at once, a program with
+// a list, an enum and a constant in it prints what it prints without them, on both backends.
+//
+// CHANNEL: what the program prints and its exit code.
+// WITNESS: a trace that stops the run, or whose reading changes what the program does.
+// HOLDS: what each trace says, which the test of that trace holds.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use process;
+use said;
+
+const PROGRAM = `NAMES: vector<text> = ["a", "bb", "ccc"];
+
+enum Kind {{ None, Raise }}
+
+struct St {{ k: Kind, n: integer, xs: vector<integer> }}
+
+fn mk(n: integer) -> St {{
+  s = St {{ k: Kind.None, n: n, xs: [] }};
+  for i in 0..n {{ s.xs += [i * i]; }}
+  s
+}}
+
+fn main() {{
+  s = mk(4);
+  t = 0;
+  for x in s.xs {{ t += x; }}
+  w = "";
+  for nm in NAMES {{ w += nm; }}
+  println("{{t}} {{len(NAMES)}} {{w}}");
+}}
+`;
+
+// The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
+fn beside() -> text {
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
+}
+
+fn names_in(dir: text, names: &vector<text>) {
+  for name in list_dir(dir) ?? [] {
+    at = "{dir}/{name}";
+    if is_dir(at) { names_in(at, names); continue; }
+    if !name.ends_with(".loft") && !name.ends_with(".rs") { continue; }
+    for part in (file(at).content() ?? "").split_text("\"LOFT_TRACE_") {
+      if part#index == 0 { continue; }
+      end = part.find("\"") ?? 0;
+      word = part[0..end];
+      if word.replace("_", "").is_alphanumeric() && word == word.to_uppercase() && !names.contains("LOFT_TRACE_{word}") { names += ["LOFT_TRACE_{word}"]; }
+    }
+  }
+}
+
+// (In a folder of its own: a switch that is a path writes a file `1` there.)
+fn test_every_trace_at_once_changes_nothing() {
+  root = source_dir().dir().dir();
+  names: vector<text> = [];
+  for from in ["selfhost/src", "lib", "src"] { if exists("{root}/{from}") { names_in("{root}/{from}", names); } }
+  assert(len(names) >= 40, "only {len(names)} switches");
+  d = "{temp_dir() ?? "."}/loft_trace_switches_{ticks()}";
+  assert(mkdir_all(d).ok(), "the folder {d}");
+  _ = file("{d}/p.loft").write(PROGRAM);
+  for backend in ["--interpret", "--native"] {
+    for on in [false, true] {
+      c: process::Command = "env";
+      c.argv += ["-C", d, "LOFT_NO_CACHE=1", "LOFT_NATIVE_NO_CACHE=1"];
+      if on { for n in names { c.argv += ["{n}=1"]; } }
+      c.argv += [beside(), backend, "p.loft"];
+      r = c.run(timeout: 140000);
+      assert(r.ok && r.stdout == "14 3 abbccc\n", "{backend} {on}: {r.stdout[0..2000]}{r.stderr[0..2000]}");
+    }
+  }
+  said::clear_dir(d);
+}

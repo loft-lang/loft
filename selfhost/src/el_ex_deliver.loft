@@ -1019,7 +1019,11 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
       // is one that keeps its store for the plain vector's reasons (`Bind`).
       ob1 = match code { NdBlock { block } => block[0], _ => return code };
       otail = if len(ob1.operators) > 0 { el_ir::unspan(ob1.operators[-1]) } else { ir::NdNull };
-      potail = el_ex_deliver_exit::peel_tail_blocks(otail);
+      otail_blk = match otail {
+        NdReturn { inner: ori } => if env_variable("LOFT_NO_BLOCK_TAIL_DELIVERY") == null && (el_ir::unspan(ori) is NdBlock) { el_ir::unspan(ori) } else { otail },
+        _ => otail
+      };
+      potail = if env_variable("LOFT_NO_BLOCK_TAIL_DELIVERY") == null { el_ex_deliver_exit::peel_tail_blocks(otail_blk) } else { otail };
       chosen = el_ex_base::leaning_choice_root(vars, potail);
       match potail {
         // A NULLABLE vector local keeps its store (`Bind`): copied into the buffer where present.
@@ -1270,7 +1274,7 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
         }
         // (An element checked to be present cannot be null, `tail_cannot_be_null`: copied whole.)
         // (So is what a plain block answers that is no `?`.)
-        if (el_ex_base::checked_list_element(ptl) || el_ex_deliver_exit::plain_block(ptl, nullable: false)) && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
+        if (el_ex_base::checked_list_element(ptl) || (env_variable("LOFT_NO_BLOCK_TAIL_DELIVERY") == null && el_ex_deliver_exit::plain_block(ptl, nullable: false))) && el_ex_copy::stray_returns(mids, rb) == el_ex_copy::null_returns_in(e, mids) {
           whole = copied_whole(e, ptl, rb, result);
           if whole != null {
             ob.operators[-1] = el_ir::respan(ob.operators[-1], whole!);
@@ -1333,6 +1337,10 @@ fn vector_returned(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rb: intege
           // (A `??` is delivered as every branch of vector arms is, `materialize_vector_arms_into`;
           // the default call's work ref retires with its buffer.)
           // (So is a plain block, `{ { …; v } }`, by its last value.)
+          if env_variable("LOFT_NO_BLOCK_TAIL_DELIVERY") != null && (el_ex_deliver_exit::plain_block(ptl, nullable: true) || el_ex_deliver_exit::plain_block(ptl, nullable: false)) {
+            ob.result = [ir::TyOptional { inner: el_types::without_deps(el_types::base(result)) }];
+            return ir::NdBlock { block: [ob] };
+          }
           ncc_arms = match ptl { NdBlock { block: pnb } => (pnb[0].name == "ncc" || el_ex_deliver_exit::plain_block(ptl, nullable: true)) && len(pnb[0].operators) > 0 && el_ex_deliver_arms::known_opt_arms(e, vars, pnb[0].operators[-1]!), _ => false };
           vm_del: ir::Node? = if ncc_arms { el_ex_deliver_arms::opt_arms_into(e, vars, ptl, rb, nrow, []) } else { el_ex_deliver_exit::deliver_opt_vector_match(e, vars, ptl, rb, nrow) };
           if vm_del != null {

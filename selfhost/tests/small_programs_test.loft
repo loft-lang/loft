@@ -12,7 +12,7 @@ use said;
 use process;
 
 #test
-fn test_what_a_program_hands_back() { said::holds("entry_returns", 38); }
+fn test_what_a_program_hands_back() { said::holds("entry_returns", 45); }
 
 // A total built by so many statements that a jump over them needs more than 16 bits.
 const STATEMENTS = 2400;

@@ -20,12 +20,13 @@ fn programs() -> text {
 
 // Six libraries with their own tests (`tests/fixtures/libs`): a map with its editor and its text form, a
 // mesh, a protocol, shapes and times.  Each is run by its directory, as its author runs it.
-// @falsified-by: `51` as `52` below.
+// @falsified-by: `51` as `52` below; loft in loft lost a library's kept unit in the second build.
 fn test_a_library_runs_its_own_tests() {
   if !exists("/bin/sh") { return; }
   libs = "{programs()}/../fixtures/libs";
   for (name, count) in [("game_protocol", 5), ("gridmesh", 25), ("moros_editor", 44), ("moros_map", 51), ("shapes", 7), ("time", 28)] {
-    for how in ["--interpret", "--native"] {
+    // (Built twice: the second build takes what the first one kept.)
+    for how in ["--interpret", "--native", "--native"] {
       c: process::Command = "{process::path(said::beside())} {process::flag("--tests")} {process::flag(how)} {process::flag("--lib")} {process::path(libs)} {process::path("{libs}/{name}/tests")}";
       r = c.run(timeout: 300000);
       assert(r.code == 0 && r.stdout.contains("test result: ok. {count} passed"), "{name} {how}: {r.stdout}{r.stderr}");

@@ -507,6 +507,12 @@ pub fn moves_through_a_name(b: ir::Bundle, d: integer, slot: integer, target: in
     return false;
   }
   next_seen = seen + [key];
+  // A callee placed from its header answers from the lists its body grows.
+  fact = own::placed_fact(b, d, "walk_effects");
+  if fact != null {
+    grows = "g{slot}=";
+    return len([for w in fact!.split(' ') if w.starts_with(grows) { 1 }]) > 0;
+  }
   def = &b.data.definitions[d]!;
   moves_through_in(b, def.code[0]!, def.variables, slot, target, next_seen)
 }

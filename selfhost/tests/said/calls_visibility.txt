@@ -519,10 +519,10 @@ fn main() { n = N { a: 3 }; println("{n.a}"); }
 --- loft 3 LOFT_NO_CACHE=1 --interpret --lib <d>/name-only-built/lib <d>/name-only-built/main.loft
 error: `N` is not `pub` in `gl`, so it cannot be built outside that file: `gl` only lets its `pub` functions hand it out.
   fix: build it with `gl`'s functions, or declare it `pub` in `gl`
-  --> name-only-built/main.loft:2:20
+  --> name-only-built/main.loft:2:20|17
   |
 2 | fn main() { n = N { a: 3 }; println("{n.a}"); }
-  |                    ^
+%%^
 
 error: aborting due to 1 previous error
 --- file name-only-arg-built/lib/gl.loft
@@ -656,6 +656,15 @@ advice[omitted-field-zero]: `Mixed` literal omits the field `b`, which takes the
   |                                 ^
 
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+--- or
+error: `Mixed` cannot be built outside `units`: its field `b` is not `pub`.
+  fix: declare every field of `Mixed` `pub` in `units`, or build it with `units`'s functions
+  --> main.loft:2:17
+  |
+2 | fn main() { m = units::Mixed { a: 1 }; println("{m.a}"); }
+  |                 ^
 
 error: aborting due to 1 previous error
 === a_name_only_type_is_named_passed_and_read_through_its_pub_field
@@ -1310,6 +1319,14 @@ error: Expect token ;
   |             ^
 
 error: aborting due to 4 previous errors
+--- or
+error: '#link' sets how the whole program runs, so it is written in the program's own file, not in a file it uses; a used file may say '#package' or '#width'
+  --> cwd/top/lib/units.loft:1:6
+  |
+1 | #link static
+  |      ^
+
+error: aborting due to 1 previous error
 === a_variant_of_a_name_only_enum_is_refused
 --- file lib/gl.loft
 pub enum E<T> { Has { pub v: T }, Nothing }
@@ -3651,6 +3668,23 @@ warning[never-read]: Variable t is never read
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
 
 error: aborting due to 2 previous errors
+--- or
+error: `Handle` is abstract outside `units`: `+` reads its representation.
+  fix: go through `units`'s functions, or declare `pub type Handle` in `units`
+  --> nreveal-lambda-declared-on/main.loft:5:43
+  |
+5 |   f = fn(x: units::Handle) -> integer { x + 1 }; println("{f(h)}");
+  |                                           ^
+
+warning[never-read]: Variable t is never read
+  --> nreveal-lambda-declared-on/main.loft:4:6
+  |
+4 |   t = units::both("xy");
+  |      ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
 --- file nreveal-named-build-on/lib/gl.loft
 pub enum E<T> { Has { pub v: T }, Nothing }
 pub struct S<T> { pub a: T, pub b: integer }
@@ -3711,7 +3745,7 @@ fn main() {
 --- loft 3 LOFT_NO_CACHE=1 --interpret --lib <d>/nreveal-named-build-on/lib <d>/nreveal-named-build-on/main.loft
 error: `Handle` is abstract outside `units`: parameter `h` of `add` takes a `Handle`, and a plain value is not one — only its own file builds it.
   fix: go through `units`'s functions, or declare `pub type Handle` in `units`
-  --> nreveal-named-build-on/main.loft:5:40
+  --> nreveal-named-build-on/main.loft:5:40|27
   |
 5 |   println("{units::add(h: 7, extra: 1)}");
 %%^
@@ -3951,7 +3985,7 @@ fn main() {
 --- loft 3 LOFT_NO_CACHE=1 --interpret --lib <d>/nreveal-method-insert-build-on/lib <d>/nreveal-method-insert-build-on/main.loft
 error: `Handle` is abstract outside `units`: parameter `elem` of `insert` takes a `Handle`, and a plain value is not one — only its own file builds it.
   fix: go through `units`'s functions, or declare `pub type Handle` in `units`
-  --> nreveal-method-insert-build-on/main.loft:5:40
+  --> nreveal-method-insert-build-on/main.loft:5:40|37
   |
 5 |   r = units::grid()[0]; r.insert(0, 5); println("{r}");
 %%^
@@ -4031,7 +4065,7 @@ fn main() {
 --- loft 3 LOFT_NO_CACHE=1 --interpret --lib <d>/nreveal-key-build-on/lib <d>/nreveal-key-build-on/main.loft
 error: `Handle` is abstract outside `units`: this key takes a `Handle`, and a plain value is not one — only its own file builds it.
   fix: go through `units`'s functions, or declare `pub type Handle` in `units`
-  --> nreveal-key-build-on/main.loft:5:30
+  --> nreveal-key-build-on/main.loft:5:30|28
   |
 5 |   println("{units::items()[7].tag}");
 %%^
@@ -5978,10 +6012,10 @@ warning[loop-without-end]: this `for` over the program's own generator has no en
 
 error: `Handle` is abstract outside `units`: `+` reads its representation.
   fix: go through `units`'s functions, or declare `pub type Handle` in `units`
-  --> read-own-cursor-after/main.loft:10:38
+  --> read-own-cursor-after/main.loft:10:38|34
    |
 10 |   for h in each(v) { println("{h + 1}"); }
-   |                                      ^
+%%^
 
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
 
@@ -6051,10 +6085,10 @@ fn main() {
 --- loft 3 LOFT_NO_CACHE=1 --interpret --lib <d>/read-own-tuple-after/lib <d>/read-own-tuple-after/main.loft
 error: `Handle` is abstract outside `units`: `+` reads its representation.
   fix: go through `units`'s functions, or declare `pub type Handle` in `units`
-  --> read-own-tuple-after/main.loft:10:45
+  --> read-own-tuple-after/main.loft:10:45|41
    |
 10 |   (p, n) = pairs(v[0]!, 3); println("{p + n}");
-   |                                             ^
+%%^
 
 error: aborting due to 1 previous error
 --- file read-own-bound/lib/gl.loft
@@ -6201,10 +6235,10 @@ fn main() {
 --- loft 3 LOFT_NO_CACHE=1 --interpret --lib <d>/read-own-second-bound-reads/lib <d>/read-own-second-bound-reads/main.loft
 error: `Handle` is abstract outside `units`: parameter `k` of `mixed` takes its underlying type, which reads its representation.
   fix: go through `units`'s functions, or declare `pub type Handle` in `units`
-  --> read-own-second-bound-reads/main.loft:10:25
+  --> read-own-second-bound-reads/main.loft:10:25|22
    |
 10 |   m = mixed([1], v[0]!);
-   |                         ^
+%%^
 
 warning[never-read]: Variable m is never read
   --> read-own-second-bound-reads/main.loft:10:6
@@ -6422,10 +6456,10 @@ fn main() {
 --- loft 3 LOFT_NO_CACHE=1 --interpret --lib <d>/read-sort-by-itself/lib <d>/read-sort-by-itself/main.loft
 error: `Handle` is abstract outside `units`: parameter `key` of `sort_by` takes its underlying type, which reads its representation.
   fix: go through `units`'s functions, or declare `pub type Handle` in `units`
-  --> read-sort-by-itself/main.loft:10:24
+  --> read-sort-by-itself/main.loft:10:24|13
    |
 10 |   v.sort_by(|x| { x });
-   |                        ^
+%%^
 
 error: aborting due to 1 previous error
 --- file read-sum-by-itself/lib/gl.loft
@@ -6493,10 +6527,10 @@ fn main() {
 --- loft 3 LOFT_NO_CACHE=1 --interpret --lib <d>/read-sum-by-itself/lib <d>/read-sum-by-itself/main.loft
 error: `Handle` is abstract outside `units`: parameter `key` of `sum_by` takes its underlying type, which reads its representation.
   fix: go through `units`'s functions, or declare `pub type Handle` in `units`
-  --> read-sum-by-itself/main.loft:10:33
+  --> read-sum-by-itself/main.loft:10:33|22
    |
 10 |   println("{v.sum_by(|x| { x })}");
-   |                                 ^
+%%^
 
 error: aborting due to 1 previous error
 === an_abstract_alias_refuses_what_reads_its_representation
@@ -6856,7 +6890,7 @@ fn main() {
 --- loft 3 LOFT_NO_CACHE=1 --interpret --lib <d>/build-on/lib <d>/build-on/main.loft
 error: `Handle` is abstract outside `units`: parameter `h` of `close` takes a `Handle`, and a plain value is not one — only its own file builds it.
   fix: go through `units`'s functions, or declare `pub type Handle` in `units`
-  --> build-on/main.loft:5:35
+  --> build-on/main.loft:5:35|26
   |
 5 |   println("{units::close(7, d, 3)}");
 %%^
@@ -7024,6 +7058,29 @@ warning[never-read]: Variable d is never read
 note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
 
 error: aborting due to 1 previous error
+--- or
+warning[dead-assignment]: Dead assignment — 'h' is overwritten before being read
+  --> rebind-on/main.loft:3:26
+  |
+3 |   h = units::open("abc");
+  |                          ^
+
+error: `Handle` is abstract outside `units`: this place takes a `Handle`, and a plain value is not one — only its own file builds it.
+  fix: go through `units`'s functions, or declare `pub type Handle` in `units`
+  --> rebind-on/main.loft:5:3
+  |
+5 |   h = 5; println("{h}");
+  |   ^
+
+warning[never-read]: Variable d is never read
+  --> rebind-on/main.loft:4:6
+  |
+4 |   d = units::data(2);
+  |      ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
 --- file result/lib/gl.loft
 pub enum E<T> { Has { pub v: T }, Nothing }
 pub struct S<T> { pub a: T, pub b: integer }
@@ -7149,6 +7206,23 @@ error: `Seed` is not `pub` in `units`, so `units::Seed` cannot reach it: a libra
   |
 2 | fn f(s: units::Seed) -> integer { 1 }
   |                     ^
+
+error: aborting due to 1 previous error
+--- or
+error: `Seed` is not `pub` in `units`, so `units::Seed` cannot reach it: a library's surface is its `pub` items.
+  fix: declare it `pub` in `units`, or use something `units` does publish
+  --> main.loft:2:9
+  |
+2 | fn f(s: units::Seed) -> integer { 1 }
+  |         ^
+
+warning[never-read]: Parameter s is never read
+  --> main.loft:2:34
+  |
+2 | fn f(s: units::Seed) -> integer { 1 }
+  |                                  ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
 
 error: aborting due to 1 previous error
 === package_internals_do_not_pass_on_through_pub_use
@@ -7572,6 +7646,21 @@ error: `secret` is not `pub` in `units`, so `use units::(secret)` cannot reach i
   |                     ^
 
 error: aborting due to 1 previous error
+--- or
+error: `secret` is not `pub` in `units`, so `use units::(secret)` cannot reach it: a library's surface is its `pub` items.
+  fix: declare it `pub` in `units`, or use something `units` does publish
+  --> pick-far/main.loft:1:13
+  |
+1 | use units::(secret);
+  |             ^
+
+error: Unknown function secret
+  --> pick-far/main.loft:2:23
+  |
+2 | fn main() { println("{secret()}"); }
+  |                       ^
+
+error: aborting due to 2 previous errors
 === package_mates_leave_the_census
 --- file mate/top/lib/main.loft
 use units;
@@ -7665,6 +7754,15 @@ error: field `hp` of `Unit` is not `pub` in `units`.
   |
 2 | fn main() { u = units::spawn("orc"); println("{u.hp}"); }
   |                                                     ^
+
+error: aborting due to 1 previous error
+--- or
+error: field `hp` of `Unit` is not `pub` in `units`.
+  fix: declare it `pub hp` in `units`
+  --> far/main.loft:2:49
+  |
+2 | fn main() { u = units::spawn("orc"); println("{u.hp}"); }
+  |                                                 ^
 
 error: aborting due to 1 previous error
 === package_names_collide_as_pub_names_do
@@ -8770,6 +8868,29 @@ error: `Seed` is not `pub` in `units`, so `units::Seed` cannot reach it: a libra
   |                                      ^
 
 error: aborting due to 2 previous errors
+--- or
+error: `Seed` is not `pub` in `units`, so `units::Seed` cannot reach it: a library's surface is its `pub` items.
+  fix: declare it `pub` in `units`, or use something `units` does publish
+  --> invisible-named-grandparent/main.loft:2:9
+  |
+2 | fn f(s: units::Seed) -> integer { s.v }
+  |         ^
+
+error: field `v` of `Seed` is not `pub` in `units`.
+  fix: declare it `pub v` in `units`
+  --> invisible-named-grandparent/main.loft:2:36
+  |
+2 | fn f(s: units::Seed) -> integer { s.v }
+  |                                    ^
+
+error: `Seed` is not `pub` in `units`, so `units::Seed` cannot reach it: a library's surface is its `pub` items.
+  fix: declare it `pub` in `units`, or use something `units` does publish
+  --> invisible-named-grandparent/main.loft:3:25
+  |
+3 | fn main() { println("{f(units::Seed { v: 9 })}"); }
+  |                         ^
+
+error: aborting due to 3 previous errors
 --- file invisible-named-subdirectory/top/lib/sub/main.loft
 use units;
 fn f(s: units::Seed) -> integer { s.v }
@@ -8827,6 +8948,29 @@ error: `Seed` is not `pub` in `units`, so `units::Seed` cannot reach it: a libra
   |                                      ^
 
 error: aborting due to 2 previous errors
+--- or
+error: `Seed` is not `pub` in `units`, so `units::Seed` cannot reach it: a library's surface is its `pub` items.
+  fix: declare it `pub` in `units`, or use something `units` does publish
+  --> invisible-named-subdirectory/top/lib/sub/main.loft:2:9
+  |
+2 | fn f(s: units::Seed) -> integer { s.v }
+  |         ^
+
+error: field `v` of `Seed` is not `pub` in `units`.
+  fix: declare it `pub v` in `units`
+  --> invisible-named-subdirectory/top/lib/sub/main.loft:2:36
+  |
+2 | fn f(s: units::Seed) -> integer { s.v }
+  |                                    ^
+
+error: `Seed` is not `pub` in `units`, so `units::Seed` cannot reach it: a library's surface is its `pub` items.
+  fix: declare it `pub` in `units`, or use something `units` does publish
+  --> invisible-named-subdirectory/top/lib/sub/main.loft:3:25
+  |
+3 | fn main() { println("{f(units::Seed { v: 9 })}"); }
+  |                         ^
+
+error: aborting due to 3 previous errors
 --- dir invisible-named-sibling/top/lib/sub
 --- file invisible-named-sibling/top/lib/units.loft
 #package
@@ -8884,6 +9028,29 @@ error: `Seed` is not `pub` in `units`, so `units::Seed` cannot reach it: a libra
   |                                      ^
 
 error: aborting due to 2 previous errors
+--- or
+error: `Seed` is not `pub` in `units`, so `units::Seed` cannot reach it: a library's surface is its `pub` items.
+  fix: declare it `pub` in `units`, or use something `units` does publish
+  --> invisible-named-sibling/top/other/main.loft:2:9
+  |
+2 | fn f(s: units::Seed) -> integer { s.v }
+  |         ^
+
+error: field `v` of `Seed` is not `pub` in `units`.
+  fix: declare it `pub v` in `units`
+  --> invisible-named-sibling/top/other/main.loft:2:36
+  |
+2 | fn f(s: units::Seed) -> integer { s.v }
+  |                                    ^
+
+error: `Seed` is not `pub` in `units`, so `units::Seed` cannot reach it: a library's surface is its `pub` items.
+  fix: declare it `pub` in `units`, or use something `units` does publish
+  --> invisible-named-sibling/top/other/main.loft:3:25
+  |
+3 | fn main() { println("{f(units::Seed { v: 9 })}"); }
+  |                         ^
+
+error: aborting due to 3 previous errors
 --- file invisible-named-reader/top/lib/main.loft
 #package
 use units;
@@ -8942,6 +9109,29 @@ error: `Seed` is not `pub` in `units`, so `units::Seed` cannot reach it: a libra
   |                                      ^
 
 error: aborting due to 2 previous errors
+--- or
+error: `Seed` is not `pub` in `units`, so `units::Seed` cannot reach it: a library's surface is its `pub` items.
+  fix: declare it `pub` in `units`, or use something `units` does publish
+  --> invisible-named-reader/top/lib/main.loft:3:9
+  |
+3 | fn f(s: units::Seed) -> integer { s.v }
+  |         ^
+
+error: field `v` of `Seed` is not `pub` in `units`.
+  fix: declare it `pub v` in `units`
+  --> invisible-named-reader/top/lib/main.loft:3:36
+  |
+3 | fn f(s: units::Seed) -> integer { s.v }
+  |                                    ^
+
+error: `Seed` is not `pub` in `units`, so `units::Seed` cannot reach it: a library's surface is its `pub` items.
+  fix: declare it `pub` in `units`, or use something `units` does publish
+  --> invisible-named-reader/top/lib/main.loft:4:25
+  |
+4 | fn main() { println("{f(units::Seed { v: 9 })}"); }
+  |                         ^
+
+error: aborting due to 3 previous errors
 --- file variant-field-same-directory/top/lib/main.loft
 use units;
 fn main() { s = units::Blob { seed: 7 }; v = match s { units::Blob { seed } => seed, _ => 0 }; println("{v}"); }
@@ -10237,3 +10427,19 @@ error: `secret` is not `pub` in `units`, so `units::secret` cannot reach it: a l
   |                                                                     ^
 
 error: aborting due to 1 previous error
+--- or
+error: field `hp` of `Unit` is not `pub` in `units`.
+  fix: declare it `pub hp` in `units`
+  --> consumer/app/main.loft:2:49
+  |
+2 | fn main() { u = units::spawn("orc"); println("{u.hp} {units::secret()}"); }
+  |                                                 ^
+
+error: `secret` is not `pub` in `units`, so `units::secret` cannot reach it: a library's surface is its `pub` items.
+  fix: declare it `pub` in `units`, or use something `units` does publish
+  --> consumer/app/main.loft:2:55
+  |
+2 | fn main() { u = units::spawn("orc"); println("{u.hp} {units::secret()}"); }
+  |                                                       ^
+
+error: aborting due to 2 previous errors

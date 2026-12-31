@@ -136,13 +136,7 @@ fn ref_out(io: vector<integer>, ints: vector<integer?>, at: integer) {
 // The C runtime's type table for this image (1b-s3.md question 2), derived in loft: one row per
 // type of the image's schema.
 fn load_table(b: ir::Bundle) {
-  rows: vector<types::Row> = [];
-  for tp in 0..len(b.types) {
-    t = b.types[tp]!;
-    if len(t.parts) > 0 {
-      rows += [types::row(b.types, tp)];
-    }
-  }
+  rows = types::rows_of(b.types);
   n = crt::load_types(types::flat(rows), len(b.types));
   assert(n == len(rows), "the type table loads: {n} rows of {len(rows)}");
 }

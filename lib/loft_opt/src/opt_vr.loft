@@ -317,6 +317,10 @@ fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: b
     if def.def_type != 1 || len(def.code) == 0 || (def.code[0]! is NdNull) {
       continue;
     }
+    // The program is started by code that hands `main` a buffer and frees its record.
+    if def.name == "n_main" {
+      continue;
+    }
     ret = if len(def.returned) > 0 { def.returned[0]! } else { ir::TyVoid };
     rd = match opt_vr_layout::peel_link(ret) { TyReference { n: r, dep: _ } => r, _ => -1 };
     if rd < 0 || has_tuple_param(def) {

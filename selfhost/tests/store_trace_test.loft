@@ -120,7 +120,7 @@ fn test_an_assert_that_never_ran_is_missing() {
     d = "{temp_dir() ?? "."}/loft-asserts-{now()}-{ticks()}";
     _ = mkdir_all(d);
     _ = file("{d}/p.loft").write("fn f(x: integer) {{\n  if x > 5 {{\n    assert(x == 6, \"six\");\n  }}\n}}\nfn main() {{\n  f(len(arguments()));\n  for i in 0..2 {{\n    assert(i < 2, \"two\");\n  }}\n  print(\"8\");\n}}\n");
-    c: process::Command = "env LOFT_NO_CACHE=1 {process::path("LOFT_TRACE_ASSERTS={d}/ran")} {process::path(beside())} --no-warnings {process::flag(how)} {process::path("{d}/p.loft")}";
+    c: process::Command = "env LOFT_NO_CACHE=1 {process::args(["LOFT_TRACE_ASSERTS={d}/ran"])} {process::path(beside())} --no-warnings {process::flag(how)} {process::path("{d}/p.loft")}";
     r = c.run(timeout: 120000);
     ran = file("{d}/ran").content() ?? "";
     gone: process::Command = "rm -rf {process::path(d)}";

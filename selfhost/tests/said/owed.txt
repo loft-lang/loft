@@ -72,3 +72,135 @@ pub fn test() {
 
 fn main() { test(); }
 --- run 0
+=== a_name_that_resolves_to_no_declaration_is_still_advised
+--- file p.loft
+fn use_it() -> integer { MISSPELED }
+fn main() { print("{use_it()}"); }
+--- loft 3 --interpret p.loft
+error: Unknown variable 'MISSPELED'
+  --> p.loft:1:26
+  |
+1 | fn use_it() -> integer { MISSPELED }
+  |                          ^
+
+advice[upper-case-local]: Variable 'MISSPELED' is UPPER_CASE — that style is reserved for constants
+  --> p.loft:1:37
+  |
+1 | fn use_it() -> integer { MISSPELED }
+  |                                     ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+=== a_write_back_after_the_place_was_written_is_reported_on_every_spelling
+--- file nullable_field.loft
+struct Lib { name: text }
+struct A { lib: Lib, k: integer }
+struct State { lib: Lib, other: Lib, a: A, depth: integer }
+struct N { lib: Lib? }
+fn mk() -> State { State { lib: Lib { name: "core" }, other: Lib { name: "o" }, a: A { lib: Lib { name: "ai" }, k: 0 }, depth: 0 } }
+fn main() { n = N { lib: Lib { name: "core" } }; keep = n.lib; n.lib = Lib { name: "g" }; n.lib = keep; println("{n.lib!.name}"); }
+--- loft 0 LOFT_NO_COPY_RULE=1 LOFT_ERRORS=compact --interpret nullable_field.loft
+g
+Warning[view-written-back]: 'keep' is a view of the place it is written back into, and line 6 wrote that place after 'keep' was bound — the write-back copies the new value onto itself, so the place keeps it. at nullable_field.loft:6:0
+=== the_shared_base_is_built_for_every_group
+--- file loft.toml
+[package]
+name = "base925"
+version = "0.1.0"
+
+[library]
+entry = "src/base925.loft"
+--- file src/alpha.loft
+pub struct Point { x: integer, y: integer }
+pub fn alpha_add(a: integer, b: integer) -> integer { a + b }
+pub fn alpha_unread(a: integer, idx: integer) -> integer { a + 1 }
+--- file src/base925.loft
+use alpha;
+use beta;
+--- file src/beta.loft
+pub fn beta_mul(a: integer, b: integer) -> integer { a * b }
+--- file tests/t1_a.loft
+use alpha;
+fn test_add() { assert(alpha_add(2, 3) == 5, "add"); }
+--- file tests/t2_b.loft
+use beta;
+fn test_mul() { assert(beta_mul(2, 3) == 6, "mul"); }
+--- file tests/t3_c.loft
+use base925;
+fn test_both() { assert(alpha_add(1, beta_mul(2, 2)) == 5, "both"); }
+--- file tests/t4_a.loft
+// @EXPECT_WARNING: Parameter idx is never read
+use alpha;
+fn test_warned() { assert(alpha_unread(1, 9) == 2, "unread"); }
+--- file tests/t5_b.loft
+// @EXPECT_ERROR: Unknown function alpha_add
+use beta;
+fn test_cross() { x = alpha_add(1, 1); assert(x == 2, "must not resolve"); }
+--- file tests/t6_c.loft
+// @EXPECT_FAIL: on purpose
+use base925;
+fn test_fails() { assert(alpha_add(1, 1) == 3, "on purpose"); }
+--- file tests/t7_a.loft
+use alpha;
+fn test_runs() { assert(alpha_add(4, 4) == 8, "runs"); }
+// @IGNORE
+fn test_skipped() { assert(false, "never runs"); }
+--- file tests/t8_c.loft
+// a comment above the use region
+
+use base925;
+
+fn test_spaced() { assert(beta_mul(3, 3) == 9, "spaced"); }
+--- file tests/t9_a.loft
+// @EXPECT_ERROR: Unknown function beta_mul
+use alpha;
+fn test_cross_back() { x = beta_mul(2, 2); assert(x == 4, "must not resolve"); }
+--- file tests/ta_d.loft
+#cwd
+
+use alpha;
+
+fn test_cwd_one() { assert(alpha_add(5, 5) == 10, "cwd1"); }
+--- file tests/tb_d.loft
+#cwd
+
+use alpha;
+
+fn test_cwd_two() { assert(alpha_add(6, 6) == 12, "cwd2"); }
+--- loft 3 LOFT_TEST_BASE_REPORT=1 test tests
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/t1_a.loft:2:24
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t1_a.loft  (parse errors)
+  Error: Unknown function beta_mul — it is in `beta`, and a bare `use beta;` brings in only the `beta::` qualifier: write `beta::beta_mul`, or import the name with `use beta::(beta_mul);` at tests/t2_b.loft:2:24
+  FAIL  tests/t2_b.loft  (parse errors)
+  Error: Unknown function beta_mul — `base925` uses it from `beta` but does not pass it on, because a plain `use` binds for its own file only: write `beta::beta_mul`, or have `base925` pass it on with `pub use beta::(beta_mul);` at tests/t3_c.loft:2:38
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t3_c.loft  (parse errors)
+  Error: Unknown function alpha_unread — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_unread`, or import the name with `use alpha::(alpha_unread);` at tests/t4_a.loft:3:27
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t4_a.loft  (parse errors)
+  ok    tests/t5_b.loft  (0 expected errors: )
+  Error: Unknown function alpha_add — `base925` uses it from `alpha` but does not pass it on, because a plain `use` binds for its own file only: write `alpha::alpha_add`, or have `base925` pass it on with `pub use alpha::(alpha_add);` at tests/t6_c.loft:3:26
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t6_c.loft  (parse errors)
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/t7_a.loft:2:25
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t7_a.loft  (parse errors)
+  Error: Unknown function beta_mul — `base925` uses it from `beta` but does not pass it on, because a plain `use` binds for its own file only: write `beta::beta_mul`, or have `base925` pass it on with `pub use beta::(beta_mul);` at tests/t8_c.loft:5:27
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/t8_c.loft  (parse errors)
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  ok    tests/t9_a.loft  (0 expected errors: )
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/ta_d.loft:5:28
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/ta_d.loft  (parse errors)
+  Error: Unknown function alpha_add — it is in `alpha`, and a bare `use alpha;` brings in only the `alpha::` qualifier: write `alpha::alpha_add`, or import the name with `use alpha::(alpha_add);` at tests/tb_d.loft:5:28
+  Warning[never-read]: Parameter idx is never read at src/alpha.loft:3:59
+  FAIL  tests/tb_d.loft  (parse errors)
+
+test result: FAILED. 9 failed; 0 passed; 9 total; 11 files  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+loft: test base shared — use alpha;
+loft: test base shared — use beta;
+loft: test base shared — use base925;
+loft: test base shared — #cwd use alpha;

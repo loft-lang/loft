@@ -1292,8 +1292,6 @@ pub struct Prepared {
   saved: vector<text>,
 }
 
-const BUILD_ENV = ["LOFT_HEADERS", "LOFT_WRITE_HEADERS", "LOFT_C_UNITS", "LOFT_C_LINK_SEED", "LOFT_SOURCE_ROOTS", "LOFT_BUILD_SIG"];
-
 // `per_file_build::prepare`: each library file of `file_name` whose source, or whose used files'
 // surface, moved is built again, and the front end that follows places them all.  The caller hands
 // the answer to `leave` once its unit is written, whatever it holds.
@@ -1329,7 +1327,7 @@ pub fn prepare(std: ir::Bundle, file_name: text, lib_dirs: vector<text>, loft_ro
     return p;
   }
   _ = file("{state}/link.seed").write(build_link_seed("{state}/units"));
-  p.saved = [for n in BUILD_ENV { env_variable(n) ?? "" }];
+  p.saved = [for n in env_key::BUILD_ENV { env_variable(n) ?? "" }];
   crt::set_env("LOFT_HEADERS", "{state}/hdr");
   crt::set_env("LOFT_WRITE_HEADERS", "{state}/hdr");
   crt::set_env("LOFT_C_UNITS", "1");
@@ -1342,7 +1340,7 @@ pub fn prepare(std: ir::Bundle, file_name: text, lib_dirs: vector<text>, loft_ro
 // The environment as `prepare` found it.
 pub fn leave(p: Prepared) {
   for old in p.saved {
-    name = BUILD_ENV[old#index]!;
+    name = env_key::BUILD_ENV[old#index]!;
     if old == "" { crt::unset_env(name); } else { crt::set_env(name, old); }
   }
   if p.state != "" {

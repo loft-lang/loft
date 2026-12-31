@@ -1909,14 +1909,16 @@ pub(crate) fn build(
     })?;
     if !out.status.success() {
         let _ = fa::remove_file(&binary);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        if let Some(clash) = binding_clash(refused_unit.as_deref().unwrap_or(&text), &stderr) {
+        // `cl` and its linker say what is wrong on standard output, the others on standard error.
+        let said = [&out.stdout[..], &out.stderr[..]].concat();
+        let said = String::from_utf8_lossy(&said);
+        if let Some(clash) = binding_clash(refused_unit.as_deref().unwrap_or(&text), &said) {
             return Err(BuildError::Rejected(clash));
         }
         return Err(BuildError::Rejected(format!(
             "`{cc}` rejected the C this program was written as — a defect of the C backend \
              (LOFT_KEEP_NATIVE_C=1 keeps the source).\n{}",
-            String::from_utf8_lossy(&out.stderr).trim_end()
+            said.trim_end()
         )));
     }
     if linting && !out.stderr.is_empty() {
