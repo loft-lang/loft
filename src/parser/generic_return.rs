@@ -698,7 +698,8 @@ impl Parser {
                 let w = self.held_copy(td, held);
                 self.materialize_return_into(td, node, w);
             }
-            Value::If(_, t, e) => {
+            Value::If(cond, t, e) => {
+                self.copy_returned_name(cond, ret, false, v, held);
                 self.copy_returned_name(t, ret, tail, v, held);
                 self.copy_returned_name(e, ret, tail, v, held);
             }
@@ -719,7 +720,8 @@ impl Parser {
                     self.copy_returned_name(op, ret, tail && i + 1 == n, v, held);
                 }
             }
-            _ => {}
+            // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+            _ => node.for_each_child_mut(&mut |c| self.copy_returned_name(c, ret, false, v, held)),
         }
     }
 
@@ -774,7 +776,8 @@ impl Parser {
         match node {
             Value::Span(b) => self.copy_returned_params(&mut b.1, ret, tail, held),
             Value::Return(inner) => self.copy_returned_params(inner, ret, true, held),
-            Value::If(_, t, e) => {
+            Value::If(cond, t, e) => {
+                self.copy_returned_params(cond, ret, false, held);
                 self.copy_returned_params(t, ret, tail, held);
                 self.copy_returned_params(e, ret, tail, held);
             }
@@ -796,7 +799,8 @@ impl Parser {
                     self.copy_returned_params(op, ret, tail && i + 1 == n, held);
                 }
             }
-            _ => {}
+            // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+            _ => node.for_each_child_mut(&mut |c| self.copy_returned_params(c, ret, false, held)),
         }
     }
 
@@ -1969,7 +1973,9 @@ impl Parser {
             match v.unspan() {
                 Value::Return(inner) => leaf(inner, x, true),
                 Value::Var(y) => tail && *y == x,
-                Value::If(_, t, e) => leaf(t, x, tail) || leaf(e, x, tail),
+                Value::If(cond, t, e) => {
+                    leaf(cond, x, false) || leaf(t, x, tail) || leaf(e, x, tail)
+                }
                 Value::Block(b) | Value::Loop(b) => {
                     let n = b.operators.len();
                     b.operators
@@ -1983,7 +1989,12 @@ impl Parser {
                         .enumerate()
                         .any(|(i, op)| leaf(op, x, tail && i + 1 == n))
                 }
-                _ => false,
+                // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+                inner => {
+                    let mut found = false;
+                    inner.for_each_child(&mut |c| found |= leaf(c, x, false));
+                    found
+                }
             }
         }
         let n = ops.len();
@@ -2141,7 +2152,8 @@ impl Parser {
     fn returned_params(&self, node: &Value, tail: bool, out: &mut Vec<u16>) {
         match node.unspan() {
             Value::Return(inner) => self.returned_params(inner, true, out),
-            Value::If(_, t, e) => {
+            Value::If(cond, t, e) => {
+                self.returned_params(cond, false, out);
                 self.returned_params(t, tail, out);
                 self.returned_params(e, tail, out);
             }
@@ -2167,7 +2179,8 @@ impl Parser {
             {
                 out.push(*x);
             }
-            _ => {}
+            // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+            inner => inner.for_each_child(&mut |c| self.returned_params(c, false, out)),
         }
     }
 
@@ -2176,7 +2189,11 @@ impl Parser {
     fn has_view_leaf(&self, node: &Value, tail: bool) -> bool {
         match node.unspan() {
             Value::Return(inner) => self.has_view_leaf(inner, true),
-            Value::If(_, t, e) => self.has_view_leaf(t, tail) || self.has_view_leaf(e, tail),
+            Value::If(cond, t, e) => {
+                self.has_view_leaf(cond, false)
+                    || self.has_view_leaf(t, tail)
+                    || self.has_view_leaf(e, tail)
+            }
             Value::Block(b) => {
                 let n = b.operators.len();
                 b.operators
@@ -2191,7 +2208,13 @@ impl Parser {
                     .enumerate()
                     .any(|(i, op)| self.has_view_leaf(op, tail && i + 1 == n))
             }
-            v => tail && self.is_view_leaf(v),
+            v if tail && self.is_view_leaf(v) => true,
+            // A `return` inside a value (`z = if c { return q.a; } else { a }`) is an exit too.
+            v => {
+                let mut found = false;
+                v.for_each_child(&mut |c| found |= self.has_view_leaf(c, false));
+                found
+            }
         }
     }
 
@@ -2248,7 +2271,8 @@ impl Parser {
                     self.copy_returned_views_into(inner, copy, owned, rec_tp, views, true);
                 }
             }
-            Value::If(_, t, e) => {
+            Value::If(cond, t, e) => {
+                self.copy_returned_views_into(cond, copy, owned, rec_tp, views, false);
                 self.copy_returned_views_into(t, copy, owned, rec_tp, views, tail);
                 self.copy_returned_views_into(e, copy, owned, rec_tp, views, tail);
             }
@@ -2286,7 +2310,10 @@ impl Parser {
                     );
                 }
             }
-            _ => {}
+            // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+            _ => node.for_each_child_mut(&mut |c| {
+                self.copy_returned_views_into(c, copy, owned, rec_tp, views, false)
+            }),
         }
     }
 
@@ -2354,7 +2381,8 @@ impl Parser {
                 };
                 *node = Value::Insert(vec![replace, Value::Var(copy)]);
             }
-            Value::If(_, t, e) => {
+            Value::If(cond, t, e) => {
+                self.copy_returned_var_into(cond, x, copy, rec_tp, false);
                 self.copy_returned_var_into(t, x, copy, rec_tp, tail);
                 self.copy_returned_var_into(e, x, copy, rec_tp, tail);
             }
@@ -2373,7 +2401,10 @@ impl Parser {
                     self.copy_returned_var_into(op, x, copy, rec_tp, tail && i + 1 == n);
                 }
             }
-            _ => {}
+            // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+            _ => node.for_each_child_mut(&mut |c| {
+                self.copy_returned_var_into(c, x, copy, rec_tp, false)
+            }),
         }
     }
 
@@ -2416,7 +2447,8 @@ impl Parser {
                 };
                 *node = Value::Insert(vec![replace, Value::Var(copy)]);
             }
-            Value::If(_, t, e) => {
+            Value::If(cond, t, e) => {
+                self.copy_other_returned_locals(cond, params, copy, rec_tp, false);
                 self.copy_other_returned_locals(t, params, copy, rec_tp, tail);
                 self.copy_other_returned_locals(e, params, copy, rec_tp, tail);
             }
@@ -2432,7 +2464,10 @@ impl Parser {
                     self.copy_other_returned_locals(op, params, copy, rec_tp, tail && i + 1 == n);
                 }
             }
-            _ => {}
+            // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+            _ => node.for_each_child_mut(&mut |c| {
+                self.copy_other_returned_locals(c, params, copy, rec_tp, false)
+            }),
         }
     }
 

@@ -32,6 +32,7 @@ use el_ex_object;
 use el_closure_flow;
 use el_ex_member;
 use el_ex_generic;
+use el_ex_instance;
 use el_ex_store;
 use el_ex_null;
 use el_ex_operator;
@@ -998,11 +999,12 @@ fn yields_leaf(n: ir::Node, x: integer, tail: boolean) -> boolean {
   match el_ir::unspan(n) {
     NdReturn { inner } => yields_leaf(inner, x, true),
     NdVar { n: y } => tail && y == x,
-    NdIf { cond: _, t, f } => yields_leaf(t, x, tail) || yields_leaf(f, x, tail),
+    NdIf { cond, t, f } => yields_leaf(cond, x, false) || yields_leaf(t, x, tail) || yields_leaf(f, x, tail),
     NdBlock { block } => { for o in block[0].operators { if yields_leaf(o, x, tail && o#index == len(block[0].operators) - 1) { return true; } } false },
     NdLoop { block } => { for o in block[0].operators { if yields_leaf(o, x, tail && o#index == len(block[0].operators) - 1) { return true; } } false },
     NdInsert { items } => { for o in items { if yields_leaf(o, x, tail && o#index == len(items) - 1) { return true; } } false },
-    _ => false
+    // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+    _ => { for c in el_ir::children(n) { if yields_leaf(c, x, false) { return true; } } false }
   }
 }
 
@@ -1026,7 +1028,7 @@ fn copy_returned_into(e: el::El, vars: el_vars::Vars, n: ir::Node, x: integer, p
       }
       n
     },
-    NdIf { cond, t, f } => ir::NdIf { cond: cond, t: copy_returned_into(e, vars, t, x, params, copy, rec, tail, other, owned), f: copy_returned_into(e, vars, f, x, params, copy, rec, tail, other, owned) },
+    NdIf { cond, t, f } => ir::NdIf { cond: copy_returned_into(e, vars, cond, x, params, copy, rec, false, other, owned), t: copy_returned_into(e, vars, t, x, params, copy, rec, tail, other, owned), f: copy_returned_into(e, vars, f, x, params, copy, rec, tail, other, owned) },
     NdBlock { block } => {
       b = block[0]!;
       bo: vector<ir::Node> = [];
@@ -1058,7 +1060,8 @@ fn copy_returned_into(e: el::El, vars: el_vars::Vars, n: ir::Node, x: integer, p
       }
       ir::NdInsert { items: out }
     },
-    _ => n
+    // A `return` inside a value (`z = if c { return b; } else { a }`) is an exit too.
+    _ => if el_ex_instance::has_return(n) { el_ir::with_kids(n, [for c in el_ir::children(n) { copy_returned_into(e, vars, c, x, params, copy, rec, false, other, owned) }]) } else { n }
   }
 }
 

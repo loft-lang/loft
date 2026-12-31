@@ -155,7 +155,7 @@ impl Parser {
         }
         let face = self.declared_face(to, place, held_by);
         let place = face.as_ref().unwrap_or(place);
-        let (name, bind, tp) = self.value_first(op, place, false, at)?;
+        let (name, bind, tp) = self.value_ahead(op, place, false, at)?;
         self.preset_rhs = Some((Value::Var(name), tp));
         let mut lifted = to.clone();
         let mut steps = Vec::new();
@@ -171,7 +171,7 @@ impl Parser {
 
     /// The right side at `at`, read as the bind of a name of its own where it can leave the
     /// statement: the name, the bind and the type it got.  `member`: the place is a tuple's member.
-    pub(super) fn value_first(
+    pub(super) fn value_ahead(
         &mut self,
         op: &str,
         place: &Type,

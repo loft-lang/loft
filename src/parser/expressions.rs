@@ -13233,7 +13233,7 @@ use a separate collection or add after the loop"
             // `@FR-E-Asgn` — a value the statement can leave is made ahead of the write.
             let first = member_for_null
                 .clone()
-                .and_then(|m| self.value_first("=", &m, true, &rhs_at));
+                .and_then(|m| self.value_ahead("=", &m, true, &rhs_at));
             let mut value_bind = None;
             let mut rhs_tp = if let Some((name, bind, tp)) = first {
                 value_bind = Some(bind);
