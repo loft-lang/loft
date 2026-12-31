@@ -919,6 +919,54 @@ fn each_member_alone_is_its_cut(name: &str, files: &[(&str, &str)], cycle: &[&st
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-R-RangedCall` — a file's variants for small numbers are chosen from the bodies its own
+/// unit holds, so the file built alone chooses what its cut of the whole build has.  In the first
+/// program `q::mk` gains one plain operator, and more only through `p::use_it`, which stands in
+/// another file.  In the second `p::heavy`, left checked in the guarded copy of `many`'s loop,
+/// would decline that copy where its body is read.  Answers by hand: `mk` triples, so 0+3+6+9 and
+/// 0+3+6; `own` is 7n and `heavy` n+1, so `many(4)` goes 1, 10, 35, 92.
+/// @falsified-at 2a51a834bd: `n_mk`'s `__rg` variant stands in the cut and not in the lone unit;
+/// the guard of `n_many` in the lone unit and not in the cut.
+#[test]
+fn a_lone_member_chooses_its_ranged_variants_from_its_own_bodies() {
+    let whole = "use p;\nuse q;\nfn main() { println(\"{p::use_it(4)} {q::many(3)}\"); }\n";
+    each_member_alone_is_its_cut(
+        "ranged_gain",
+        &[
+            (
+                "lib/p.loft",
+                "use q;\npub fn use_it(n: integer) -> integer { if n > 90 { return 0; } q::many(n) }\n",
+            ),
+            (
+                "lib/q.loft",
+                "use p;\npub fn mk(n: integer) -> integer { if n > 990 { p::use_it(n) } else { n * 3 } }\n\
+                 pub fn many(n: integer) -> integer { s = 0; for i in 0..n % 5 { s += mk(i); } s }\n",
+            ),
+            ("whole.loft", whole),
+        ],
+        &["p", "q"],
+        "18 9",
+    );
+    each_member_alone_is_its_cut(
+        "ranged_guard",
+        &[
+            (
+                "lib/p.loft",
+                "use q;\npub fn use_it(n: integer) -> integer { if n > 90 { return 0; } q::many(n) }\n\
+                 pub fn heavy(n: integer) -> integer { n * 3 - n * 2 + 1 }\n",
+            ),
+            (
+                "lib/q.loft",
+                "use p;\nfn own(n: integer) -> integer { n * 3 + n * 5 - n }\n\
+                 pub fn many(n: integer) -> integer { s = 0; for i in 0..n { s += own(i) + p::heavy(s); } s }\n",
+            ),
+            ("whole.loft", whole),
+        ],
+        &["p", "q"],
+        "92 35",
+    );
+}
+
 /// `@FR-O-Borrow-Final`, `@FR-F-Order` (@PLN253 3a) — on the body sweep a lone job types a call of
 /// a partner the whole walk reads later by the partner's DECLARED return: the borrows its header
 /// holds are what its body gave it, which the whole build has not read there.  `p::f` answers
