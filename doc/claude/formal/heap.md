@@ -858,8 +858,8 @@ marker that once carried this fact is in [heap-history.md](heap-history.md)
                  `w.d;`) is no death: its owner still holds it;
                - the end of the EXPRESSION that made it, for a fresh value no name holds and
                  the program only READS — an argument (`len(mk())`, `cnt(mk())`), a
-                 projection's base (`mk()[1].n`, `ms().h.n`), the collection a `for` walks
-                 (once the walk is done), a test (`if len(mk()) > 1`, before an arm runs; a
+                 projection's base (`mk()[1].n`, `ms().h.n`), the collection a `for` or a list built by a walk
+                 reads (once the walk is done), a test (`if len(mk()) > 1`, before an arm runs; a
                  loop's test at each evaluation).  A statement is that expression, and so is
                  a test: the value dies before anything after it runs, as if bound in a
                  block of its own (`x = { t = mk(); len(t) };`), which is how the compiler
