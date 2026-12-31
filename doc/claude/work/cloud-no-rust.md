@@ -13,16 +13,22 @@ the programs, so that a part stays well under a minute there; every program stay
 another cause: `tests/scripts/a-file-read-loop-holds-its-cursor.loft` writes a file of a fixed name in the temporary
 directory (its `fn path`), so two runs at the same time write one file.  Give the name a part of its own for each run.
 
-**Keep your present base until this file names a new one.**  A large change is on its way to `integration-ready`: a
-definition does not hold the code and the variables of its function there (@PLN253, the Body structure).  Thirteen of your
-files meet it.  Five short steps bring a branch over; they are in the head of `move_bodies_loft.py`, in the folder
-`doc/claude/plans/253-cycle-member-alone/probes`.  Do them when this file says that the tools of that base can be
-downloaded, not before.
+**Move to the new base before your next row**: `integration-ready` has the Body structure, and its loft and tools can be
+downloaded.  Thirteen of your files meet the change.  The five steps are in
+[README.md § Over to the Body structure](README.md#over-to-the-body-structure).
 
 **Next: issue #3663, decided by the owner.**  `loft self-update` on a daily build installs the newest daily build when
 there is a newer one.  The issue says all that is wanted.  Both halves in one offer: `src/self_update.rs` and
 `self_update_cmd` in `src/main.rs`, `selfhost/src/lil_self_update.loft`, `lil_release.loft` and `lil_help.loft`.  Claim
 it when you start.  Its test serves the files of a daily build locally; no test fetches a real one.
+
+**After it: issue #3668, decided by the owner**, a wrong answer that nothing reports: a second declaration of a name
+that still exists (`total: integer = 9` in a block, over an outer `total`) is refused, with two ways out in the message.
+The comment on the issue says what is wanted; the decision is C221.
+
+**Then: issue #3637, decided by the owner.**  A file's own definition wins over a name that `use lib::*` brings in,
+with one advice; a name imported by itself (`use lib::(a, b)`) stays refused.  Decision C98 and the last comment on the
+issue say what is wanted, the cells and the text included.  Rust and loft in loft together.
 
 **Then the ten rows**: the nine of `host_call.rs` (cut their loft test into parts that each stay within the time bound;
 the bound is not raised), and `nullable_ret_buffer.rs` and `nstore_caret.rs`.  After them, the rows that wait for

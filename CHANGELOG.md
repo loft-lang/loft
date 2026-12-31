@@ -1253,6 +1253,16 @@ contain each other (`struct Bx { inn: In }`, `struct In { ps: vector<integer>, u
 changed `b`.  So did `t.h[3]?.ps` out of a hash, and `(o ?? d).inn.ps`; with an `if` in that place a list could
 be released twice, which stopped the program (loft#3660).
 
+**A part of a list's element that a pattern captured keeps the value it matched when the list moves.**  In
+`if ds[0]!.s is Box { c } { ds += […]; … }`, with a `!` in the subject, `c` went on naming the room the list had: it read
+an empty list or other records' bytes, and a write through it afterwards changed them.  So did a `match` whose arm calls a
+function that moves the list.  `c` is a copy from the move on now, as it was without the `!`.  Not covered yet is one
+statement that both moves the list and writes to the place the pattern found, `c += [grow(e)]` or `r.l = grow(e)`: write
+`x = grow(e);` before the pattern (loft#3533).
+
+**A page built a second time keeps the fonts and files of its libraries.**  `--html` on an unchanged program left out
+what a library declares with `[[font]]` and `[[embed]]`, and said nothing; the first build had them (loft#3662).
+
 A function that calls itself with `return f(…)` and answers a part of a parameter compiles again when it has a local
 with an `operator drop` that holds a stored `reference<T>`.  It stopped with "Incorrect var __ret_1" (loft#3655).
 

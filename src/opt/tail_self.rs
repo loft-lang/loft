@@ -476,7 +476,7 @@ fn for_jump(op: Value, x: u16, cx: &Cx) -> Value {
             Value::Span(Box::new((p, for_jump(inner, x, cx))))
         }
         Value::If(c, a, _)
-            if super::viewer_let_go::stores_compared(&c, cx.data).is_some_and(|(_, b)| b == x) =>
+            if crate::ir_shape::stores_compared(&c, cx.data).is_some_and(|(_, b)| b == x) =>
         {
             for_jump(*a, x, cx)
         }
