@@ -6,7 +6,7 @@
 // compiler (or a shim that waits on a dependency's header, @C165) is surfaced at install time
 // rather than inside the first run of a consumer program.
 
-use crt;
+use crt_os;
 use process;
 
 fn command(prog: text, extra: vector<text>) -> process::Command {
@@ -124,11 +124,11 @@ fn runtime_dir() -> text {
 }
 
 fn host() -> text {
-  if crt::windows() { "Windows" } else { command("uname", ["-s"]).run(timeout: 5000).stdout.trim() }
+  if crt_os::windows() { "Windows" } else { command("uname", ["-s"]).run(timeout: 5000).stdout.trim() }
 }
 
 fn library_file(stem: text) -> text {
-  if crt::windows() { "{stem}.dll" } else if host() == "Darwin" { "lib{stem}.dylib" } else { "lib{stem}.so" }
+  if crt_os::windows() { "{stem}.dll" } else if host() == "Darwin" { "lib{stem}.dylib" } else { "lib{stem}.so" }
 }
 
 fn key_of(parts: vector<text>) -> text {
@@ -210,7 +210,7 @@ pub fn shim_note(pkg_dir: text, pkg_name: text, rel_sources: const vector<text>,
     args += ["-Wl,-install_name,@rpath/{file_name}"];
   }
   args += ["-o", "{at}/{file_name}"] + full;
-  if crt::windows() {
+  if crt_os::windows() {
     args += ["-static-libgcc", "-lws2_32", "-lcrypt32", "-ladvapi32"];
   }
   args += ["-lm"];

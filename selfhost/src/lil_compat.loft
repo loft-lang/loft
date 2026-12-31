@@ -17,7 +17,7 @@ use lil_registry_cache;
 use lil_release;
 use ir;
 use process;
-use crt;
+use crt_os;
 
 pub struct Side {
   // Why the source could not be read.
@@ -265,7 +265,7 @@ fn fetched(w: const Work, v: text) -> text {
   if cached(w, v) {
     return "";
   }
-  aside = "{lil_registry_cache::cache_in(w.o.home)}/.compat-{crt::scratch_tag()}";
+  aside = "{lil_registry_cache::cache_in(w.o.home)}/.compat-{crt_os::scratch_tag()}";
   if !mkdir_all(aside).ok() {
     return "cannot make {aside}";
   }

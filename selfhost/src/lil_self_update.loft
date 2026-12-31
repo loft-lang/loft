@@ -14,7 +14,7 @@
 // onto a release an advisory covers.
 
 use scratch;
-use crt;
+use crt_os;
 use process;
 use lil_advisory;
 use lil_install;
@@ -132,14 +132,14 @@ fn holds_link(dir: text) -> boolean {
 // A directory nobody else can write in.  One that is there already belongs to whoever made it, who could
 // change what is unpacked in it before it is installed.
 fn private_dir(dir: text) -> boolean {
-  if crt::windows() { return mkdir(dir).ok(); }
+  if crt_os::windows() { return mkdir(dir).ok(); }
   c: process::Command = "mkdir -m 700 {process::path(dir)}";
   c.run(timeout: 10000).ok
 }
 
 // The names in a zip; a Windows has a `tar` that reads one.
 fn names_in(zip: text) -> process::Run {
-  if crt::windows() {
+  if crt_os::windows() {
     c: process::Command = "tar -tf {process::path(zip)}";
     return c.run(timeout: 60000);
   }
@@ -148,7 +148,7 @@ fn names_in(zip: text) -> process::Run {
 }
 
 fn unpack(zip: text, to: text) -> process::Run {
-  if crt::windows() {
+  if crt_os::windows() {
     c: process::Command = "tar -xf {process::path(zip)} -C {process::path(to)}";
     return c.run(timeout: 600000);
   }
@@ -183,7 +183,7 @@ pub fn fetch_bundle(url: text, sha256: text, tmp: text) -> Staged {
   }
   listed = names_in(zip);
   if !listed.ok {
-    out.problem = "the bundle is not a readable zip, or this machine has no `{if crt::windows() { "tar" } else { "unzip" }}`: {listed.stderr.trim()}";
+    out.problem = "the bundle is not a readable zip, or this machine has no `{if crt_os::windows() { "tar" } else { "unzip" }}`: {listed.stderr.trim()}";
     return out;
   }
   for line in listed.stdout.split('\n') {
@@ -249,7 +249,7 @@ fn owned(staged: text) -> Owned {
 
 // Copy a file with its right to run.
 fn put(from: text, to: text) -> boolean {
-  if crt::windows() {
+  if crt_os::windows() {
     b = read_bytes(from);
     return b != null && write_bytes(to, b!);
   }

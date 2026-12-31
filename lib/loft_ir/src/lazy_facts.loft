@@ -7,8 +7,7 @@
 // drivers (`fn lazy_fetch…`) by the element type each serves, and the query derived from the
 // layout, where the kind of the collection is the shape of the query.
 use ir;
-use el_ir;
-use binds;
+use ir_keys;
 use types;
 
 // Every native a program reaches a bound collection by.
@@ -61,19 +60,30 @@ fn has_text(list: const vector<text>, name: text) -> boolean {
 
 fn calls_one(n: ir::Node, wanted: const vector<integer>) -> boolean {
   match n {
-    NdCall { def_nr, args: _ } => {
+    NdSpan { pos: _, inner } => return calls_one(inner, wanted),
+    NdCall { def_nr, args } => {
       for w in wanted {
         if w == def_nr {
           return true;
         }
       }
+      for c in args { if calls_one(c, wanted) { return true; } }
+      return false;
     },
-    _ => {}
-  }
-  for c in el_ir::children(n) {
-    if calls_one(c, wanted) {
-      return true;
-    }
+    NdCallRef { var: _, args } => { for c in args { if calls_one(c, wanted) { return true; } } },
+    NdBlock { block } => { for c in block[0].operators { if calls_one(c, wanted) { return true; } } },
+    NdLoop { block } => { for c in block[0].operators { if calls_one(c, wanted) { return true; } } },
+    NdInsert { items } => { for c in items { if calls_one(c, wanted) { return true; } } },
+    NdTuple { items } => { for c in items { if calls_one(c, wanted) { return true; } } },
+    NdParallel { arms } => { for c in arms { if calls_one(c, wanted) { return true; } } },
+    NdSet { var: _, inner } => return calls_one(inner, wanted),
+    NdReturn { inner } => return calls_one(inner, wanted),
+    NdDrop { inner } => return calls_one(inner, wanted),
+    NdYield { inner } => return calls_one(inner, wanted),
+    NdTuplePut { var: _, idx: _, inner } => return calls_one(inner, wanted),
+    NdIf { cond, t, f } => return calls_one(cond, wanted) || calls_one(t, wanted) || calls_one(f, wanted),
+    NdIter { var: _, create, next, init } => return calls_one(create, wanted) || calls_one(next, wanted) || calls_one(init, wanted),
+    _ => {},
   }
   false
 }
@@ -137,7 +147,7 @@ fn drivers(b: ir::Bundle, out: vector<ir::ImageLazyDriver>) -> text {
     if !is_candidate(def) {
       continue;
     }
-    nm = binds::original_name(def);
+    nm = ir_keys::original_name(def);
     why = misshapen(def, nm);
     if why != "" {
       return why;
@@ -145,7 +155,7 @@ fn drivers(b: ir::Bundle, out: vector<ir::ImageLazyDriver>) -> text {
     element = b.data.definitions[collection_element(authored(def)[0]!)]!.name;
     for f in found {
       if f.element == element {
-        other = binds::original_name(b.data.definitions[f.d]!);
+        other = ir_keys::original_name(b.data.definitions[f.d]!);
         return "`{other}` and `{nm}` are both lazy drivers for {element}; one collection type has one driver";
       }
     }

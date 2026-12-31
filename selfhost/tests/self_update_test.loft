@@ -6,7 +6,7 @@
 // wrong puts the old ones back, and an archive with another hash or a name outside it is never unpacked.
 //
 // CHANNEL: the assertions — the verdicts, the problems told and the files afterwards.
-// @ARGS: --lib lib/loft_syntax/src
+// @ARGS: --lib selfhost/crt/src --lib lib/loft_syntax/src
 use lil_bash;
 use process;
 use lil_self_update::*;

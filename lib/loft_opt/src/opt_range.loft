@@ -811,24 +811,25 @@ struct Assigned {
   value: ir::Node,
 }
 
-// Every `Set` of `code`, in walk order.
-fn assignments(code: ir::Node) -> vector<Assigned> {
-  out: vector<Assigned> = [];
-  opt_non_sentinel::walk(code, fn(n: ir::Node) {
-    match n {
-      NdSet { var, inner } => { out += [Assigned { var: var, value: inner }]; },
-      _ => {},
-    }
-  });
-  out
+fn rangeable_var_type(t: ir::TypeT) -> boolean {
+  match opt_non_sentinel::cgen_base(t) {
+    TyInteger { spec: _ } => true,
+    TyTuple { elems: _ } => true,
+    _ => false,
+  }
 }
 
-// Every loop of `code`, in walk order.
-fn loops_of(code: ir::Node) -> vector<ir::Block> {
-  out: vector<ir::Block> = [];
+// Every `Set` of `code` to an integer or tuple variable, in walk order.
+fn assignments(code: ir::Node, vars: vector<ir::Variable>) -> vector<Assigned> {
+  out: vector<Assigned> = [];
+  nvars = len(vars);
   opt_non_sentinel::walk(code, fn(n: ir::Node) {
     match n {
-      NdLoop { block } => { out += [block[0]!]; },
+      NdSet { var, inner } => {
+        if var >= 0 && var < nvars && rangeable_var_type(vars[var]!.type_def[0]!) {
+          out += [Assigned { var: var, value: inner }];
+        }
+      },
       _ => {},
     }
   });
@@ -937,18 +938,23 @@ fn while_counter_shape(defs: vector<ir::Definition>, lp: ir::Block) -> integer {
 }
 
 // `seed_while_counters`: a `while` counter that only steps up from a ranged start.
-fn seed_while_counters(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, loops: vector<ir::Block>, sets: vector<Assigned>, code: ir::Node, nn: vector<boolean>, escaped: vector<boolean>, rv: Ranges, counters: vector<boolean>) {
+fn seed_while_counters(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, sets: vector<Assigned>, code: ir::Node, nn: vector<boolean>, escaped: vector<boolean>, rv: Ranges, counters: vector<boolean>) {
   if (env_variable("LOFT_NO_WHILE_COUNTER") ?? "0") != "0" {
     return;
   }
   defs = b.data.definitions;
   shaped: vector<integer> = [for _ in 0..len(counters) { 0 }];
-  for lp in loops {
-    i = while_counter_shape(defs, lp);
-    if i >= 0 && i < len(shaped) {
-      shaped[i] += 1;
+  opt_non_sentinel::walk(code, fn(node: ir::Node) {
+    match node {
+      NdLoop { block } => {
+        i = while_counter_shape(defs, block[0]!);
+        if i >= 0 && i < len(shaped) {
+          shaped[i] += 1;
+        }
+      },
+      _ => {},
     }
-  }
+  });
   for n in shaped {
     i = n#index;
     if n == 0 || counters[i]! || escaped[i]! || rv.vars[i]!.has {
@@ -993,78 +999,85 @@ fn end_source(sets: vector<Assigned>, end: integer) -> integer {
   if count == 1 { from } else { -1 }
 }
 
-// `seed_counters`: a counted loop's counters, ranged off its seed and its end.
-fn seed_counters(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, loops: vector<ir::Block>, sets: vector<Assigned>, nn: vector<boolean>, rv: Ranges, counters: vector<boolean>) {
+fn seed_one_counter(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, lp: ir::Block, sets: vector<Assigned>, nn: vector<boolean>, rv: Ranges, counters: vector<boolean>, open_ends: boolean) {
   defs = b.data.definitions;
-  open_ends = (env_variable("LOFT_NO_OPEN_END") ?? "0") == "0";
-  for lp in loops {
-    rc = loop_shape::range_counters(lp, defs) ?? continue;
-    counters[rc.index] = true;
-    counters[rc.loop_var] = true;
+  rc = loop_shape::range_counters(lp, defs) ?? return;
+  counters[rc.index] = true;
+  counters[rc.loop_var] = true;
+  if rc.next >= 0 {
+    counters[rc.next] = true;
+  }
+  stepped = if rc.next >= 0 { rc.next } else { rc.index };
+  // The seed: the one `Set` to the stepped counter that is not its own step.
+  seed_has = false;
+  seed_lo = 0;
+  seed_hi = 0;
+  seeds = 0;
+  for s in sets {
+    if s.var != stepped {
+      continue;
+    }
+    step = is_op(defs, s.value, "OpAddInt");
+    if step != null && len(step) == 2 && loop_shape::var_of(step[0]!) == stepped {
+      continue;
+    }
+    seeds += 1;
+    sr = range_tuple(b, p, c, nn, rv, s.value, 0);
+    if !sr.0 {
+      seed_has = false;
+    } else {
+      seed_has = true;
+      seed_lo = sr.1;
+      seed_hi = sr.2;
+    }
+  }
+  end = range_tuple(b, p, c, nn, rv, rc.hi, 0);
+  // An exclusive loop over an unranged end steps only after the test saw the counter below
+  // the end, so the step cannot overflow: the open-end clause.
+  open_end = !rc.inclusive && open_ends && !end.0;
+  lo_var = 0;
+  if seed_has {
+    lo_var = if rc.next >= 0 || seed_lo == I64_MAX { seed_lo } else { seed_lo + 1 };
+  }
+  if seeds == 1 && open_end && (rc.next >= 0 || (seed_has && seed_hi < I64_MAX)) {
+    rv.steps[stepped] = true;
+  } else if seeds == 1 && seed_has && end.0 {
+    top = end.2;
+    hi_var = if rc.inclusive || top == -I64_MAX { top } else { top - 1 };
+    set_var_bounds(rv, stepped, seed_lo, most(top, seed_lo));
     if rc.next >= 0 {
-      counters[rc.next] = true;
+      set_var_bounds(rv, rc.index, lo_var, most(hi_var, lo_var));
     }
-    stepped = if rc.next >= 0 { rc.next } else { rc.index };
-    // The seed: the one `Set` to the stepped counter that is not its own step.
-    seed_has = false;
-    seed_lo = 0;
-    seed_hi = 0;
-    seeds = 0;
-    for s in sets {
-      if s.var != stepped {
-        continue;
+    set_var_bounds(rv, rc.loop_var, lo_var, most(hi_var, lo_var));
+  }
+  // The END clause: an end copied from a variable `x` the loop never writes is above the
+  // loop variable's lowest value throughout the body.
+  end_var = loop_shape::var_of(rc.hi);
+  if seeds == 1 && !rc.inclusive && seed_has && end_var >= 0 {
+    x = end_source(sets, end_var);
+    held = var_bounds(rv, x);
+    if x >= 0 && held.0 {
+      written = 0;
+      for o in lp.operators {
+        written += writes_of(o, x, false) + writes_of(o, end_var, false);
       }
-      step = is_op(defs, s.value, "OpAddInt");
-      if step != null && len(step) == 2 && loop_shape::var_of(step[0]!) == stepped {
-        continue;
-      }
-      seeds += 1;
-      sr = range_tuple(b, p, c, nn, rv, s.value, 0);
-      if !sr.0 {
-        seed_has = false;
-      } else {
-        seed_has = true;
-        seed_lo = sr.1;
-        seed_hi = sr.2;
-      }
-    }
-    end = range_tuple(b, p, c, nn, rv, rc.hi, 0);
-    // An exclusive loop over an unranged end steps only after the test saw the counter below
-    // the end, so the step cannot overflow: the open-end clause.
-    open_end = !rc.inclusive && open_ends && !end.0;
-    lo_var = 0;
-    if seed_has {
-      lo_var = if rc.next >= 0 || seed_lo == I64_MAX { seed_lo } else { seed_lo + 1 };
-    }
-    if seeds == 1 && open_end && (rc.next >= 0 || (seed_has && seed_hi < I64_MAX)) {
-      rv.steps[stepped] = true;
-    } else if seeds == 1 && seed_has && end.0 {
-      top = end.2;
-      hi_var = if rc.inclusive || top == -I64_MAX { top } else { top - 1 };
-      set_var_bounds(rv, stepped, seed_lo, most(top, seed_lo));
-      if rc.next >= 0 {
-        set_var_bounds(rv, rc.index, lo_var, most(hi_var, lo_var));
-      }
-      set_var_bounds(rv, rc.loop_var, lo_var, most(hi_var, lo_var));
-    }
-    // The END clause: an end copied from a variable `x` the loop never writes is above the
-    // loop variable's lowest value throughout the body.
-    end_var = loop_shape::var_of(rc.hi);
-    if seeds == 1 && !rc.inclusive && seed_has && end_var >= 0 {
-      x = end_source(sets, end_var);
-      held = var_bounds(rv, x);
-      if x >= 0 && held.0 {
-        written = 0;
-        for o in lp.operators {
-          written += writes_of(o, x, false) + writes_of(o, end_var, false);
-        }
-        floor = most(if lo_var == I64_MAX { lo_var } else { lo_var + 1 }, held.1);
-        if written == 0 && floor <= held.2 {
-          rv.bodies += [BodyRange { scope: lp.scope, var: x, lo: floor, hi: held.2 }];
-        }
+      floor = most(if lo_var == I64_MAX { lo_var } else { lo_var + 1 }, held.1);
+      if written == 0 && floor <= held.2 {
+        rv.bodies += [BodyRange { scope: lp.scope, var: x, lo: floor, hi: held.2 }];
       }
     }
   }
+}
+
+// `seed_counters`: a counted loop's counters, ranged off its seed and its end.
+fn seed_counters(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, code: ir::Node, sets: vector<Assigned>, nn: vector<boolean>, rv: Ranges, counters: vector<boolean>) {
+  open_ends = (env_variable("LOFT_NO_OPEN_END") ?? "0") == "0";
+  opt_non_sentinel::walk(code, fn(node: ir::Node) {
+    match node {
+      NdLoop { block } => seed_one_counter(b, p, c, block[0]!, sets, nn, rv, counters, open_ends),
+      _ => {},
+    }
+  });
 }
 
 // `literal_step`: `acc ± literal`, the literal below 2^31 — its signed step — or null.
@@ -1315,18 +1328,6 @@ fn sum_movement(b: ir::Bundle, walks: vector<Walk>, rv: Ranges, nodes: vector<ir
   total
 }
 
-// Every block of `code`, in walk order.
-fn blocks_of(code: ir::Node) -> vector<ir::Block> {
-  out: vector<ir::Block> = [];
-  opt_non_sentinel::walk(code, fn(n: ir::Node) {
-    match n {
-      NdBlock { block } => { out += [block[0]!]; },
-      _ => {},
-    }
-  });
-  out
-}
-
 // Is `v` the step `n = n - 1`?
 fn is_step_down(defs: vector<ir::Definition>, v: ir::Node, n: integer) -> boolean {
   match loop_shape::unspan(v) {
@@ -1446,77 +1447,84 @@ fn step_down_by_trips(b: ir::Bundle, rv: Ranges, ops: vector<ir::Node>, k: integ
   mk_rg(lp.scope, held.2)
 }
 
-// `seed_accumulators`: a local seeded in range and then only stepped by literals (or through
-// a call that answers it stepped) under loops whose trips are known moves at most the steps
-// times the trips from its seed.
-fn seed_accumulators(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, blocks: vector<ir::Block>, code: ir::Node, nn: vector<boolean>, escaped: vector<boolean>, walks: vector<Walk>, rv: Ranges, counters: vector<boolean>) {
+fn seed_block_accumulators(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, bl: ir::Block, code: ir::Node, nn: vector<boolean>, escaped: vector<boolean>, walks: vector<Walk>, rv: Ranges, counters: vector<boolean>) {
   defs = b.data.definitions;
-  for bl in blocks {
-    for op in bl.operators {
-      k = op#index;
-      n = -1;
-      e: ir::Node = NdNull;
-      match loop_shape::unspan(op) {
-        NdSet { var, inner } => {
-          n = var;
-          e = inner;
-        },
-        _ => continue,
-      }
-      if counters[n]! || rv.vars[n]!.has || escaped[n]! {
+  for op in bl.operators {
+    k = op#index;
+    n = -1;
+    e: ir::Node = NdNull;
+    match loop_shape::unspan(op) {
+      NdSet { var, inner } => {
+        n = var;
+        e = inner;
+      },
+      _ => continue,
+    }
+    if counters[n]! || rv.vars[n]!.has || escaped[n]! {
+      continue;
+    }
+    // The seed: ranged, and not itself a step.
+    if literal_step(defs, n, e) != null {
+      continue;
+    }
+    seed = range_tuple(b, p, c, nn, rv, e, 0);
+    if !seed.0 {
+      continue;
+    }
+    steps = [0];
+    bound: integer? = 0;
+    moved = true;
+    for later in bl.operators {
+      if later#index <= k || !moved {
         continue;
       }
-      // The seed: ranged, and not itself a step.
-      if literal_step(defs, n, e) != null {
-        continue;
+      m = movement(b, walks, rv, later, bl.operators, later#index, n, 1, steps);
+      if m == null {
+        moved = false;
+      } else if bound != null {
+        bound = bound + m;
       }
-      seed = range_tuple(b, p, c, nn, rv, e, 0);
-      if !seed.0 {
-        continue;
-      }
-      steps = [0];
-      bound: integer? = 0;
-      moved = true;
-      for later in bl.operators {
-        if later#index <= k || !moved {
-          continue;
-        }
-        m = movement(b, walks, rv, later, bl.operators, later#index, n, 1, steps);
-        if m == null {
-          moved = false;
-        } else if bound != null {
-          bound = bound + m;
-        }
-      }
-      // Every write to `n` in the function is this seed or one of the steps after it here; the
-      // whole body is walked for that, so it is asked last.
-      if !moved || bound == null || steps[0]! == 0 || writes_of(code, n, true) != steps[0]! + 1 {
-        continue;
-      }
-      down = step_down_by_trips(b, rv, bl.operators, k, n, e);
-      if down.0 && steps[0]! == 1 {
-        set_var_bounds(rv, n, least(seed.1, 0), seed.2);
-        rv.bodies += [BodyRange { scope: down.1, var: n, lo: 1, hi: down.2 }];
-        counters[n] = true;
-        continue;
-      }
-      lo: integer? = seed.1 - bound;
-      hi: integer? = seed.2 + bound;
-      r = fits(lo, hi);
-      if r.0 {
-        set_var_bounds(rv, n, r.1, r.2);
-        counters[n] = true;
-      }
+    }
+    // Every write to `n` in the function is this seed or one of the steps after it here; the
+    // whole body is walked for that, so it is asked last.
+    if !moved || bound == null || steps[0]! == 0 || writes_of(code, n, true) != steps[0]! + 1 {
+      continue;
+    }
+    down = step_down_by_trips(b, rv, bl.operators, k, n, e);
+    if down.0 && steps[0]! == 1 {
+      set_var_bounds(rv, n, least(seed.1, 0), seed.2);
+      rv.bodies += [BodyRange { scope: down.1, var: n, lo: 1, hi: down.2 }];
+      counters[n] = true;
+      continue;
+    }
+    lo: integer? = seed.1 - bound;
+    hi: integer? = seed.2 + bound;
+    r = fits(lo, hi);
+    if r.0 {
+      set_var_bounds(rv, n, r.1, r.2);
+      counters[n] = true;
     }
   }
 }
 
+// `seed_accumulators`: a local seeded in range and then only stepped by literals (or through
+// a call that answers it stepped) under loops whose trips are known moves at most the steps
+// times the trips from its seed.
+fn seed_accumulators(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, code: ir::Node, nn: vector<boolean>, escaped: vector<boolean>, walks: vector<Walk>, rv: Ranges, counters: vector<boolean>) {
+  opt_non_sentinel::walk(code, fn(node: ir::Node) {
+    match node {
+      NdBlock { block } => seed_block_accumulators(b, p, c, block[0]!, code, nn, escaped, walks, rv, counters),
+      _ => {},
+    }
+  });
+}
+
 // `scan_sets`: one round — every `Set(var, expr)`'s range under the current facts folded into
 // `state` (0 no assignment seen, 1 every assignment ranged so far, 2 one is not) and `acc`.
-fn scan_sets(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, sets: vector<Assigned>, nn: vector<boolean>, rv: Ranges, counters: vector<boolean>, state: vector<integer>, acc: vector<Held>) {
+fn scan_sets(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, sets: vector<Assigned>, vars: vector<ir::Variable>, escaped: vector<boolean>, nn: vector<boolean>, rv: Ranges, counters: vector<boolean>, state: vector<integer>, acc: vector<Held>) {
   for s in sets {
     nr = s.var;
-    if counters[nr]! {
+    if counters[nr]! || rv.vars[nr]!.has || escaped[nr]! || vars[nr]!.argument || state[nr]! == 2 {
       continue;
     }
     r = if mentions_var(s.value, nr) { no_rg() } else { range_tuple(b, p, c, nn, rv, s.value, 0) };
@@ -1587,20 +1595,18 @@ pub fn range_vars_code(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: i
       set_var_bounds(rv, v#index, typed.1, typed.2);
     }
   }
-  sets = assignments(code);
-  loops = loops_of(code);
-  blocks = blocks_of(code);
+  sets = assignments(code, vars);
   // Counters first: their step names themselves, which the fixpoint below refuses.
   counters: vector<boolean> = [for _ in 0..count { false }];
-  seed_counters(b, p, c, loops, sets, nn, rv, counters);
-  seed_accumulators(b, p, c, blocks, code, nn, escaped, walks, rv, counters);
-  seed_while_counters(b, p, c, loops, sets, code, nn, escaped, rv, counters);
+  seed_counters(b, p, c, code, sets, nn, rv, counters);
+  seed_accumulators(b, p, c, code, nn, escaped, walks, rv, counters);
+  seed_while_counters(b, p, c, sets, code, nn, escaped, rv, counters);
   for _ in 0..4 * count + 8 {
     state: vector<integer> = [for _ in 0..count { 0 }];
     acc: vector<Held> = [for _ in 0..count { Held { has: false, lo: 0, hi: 0 } }];
     elems_before = len(rv.elems);
     seed_elems(b, p, c, d, sets, nn, escaped, rv);
-    scan_sets(b, p, c, sets, nn, rv, counters, state, acc);
+    scan_sets(b, p, c, sets, vars, escaped, nn, rv, counters, state, acc);
     changed = false;
     for s in state {
       nr = s#index;
@@ -1619,9 +1625,9 @@ pub fn range_vars_code(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: i
       // non-literal bound is taken into (`@FR-I-Range`) — is seeded here, and the fixpoint
       // resumes with it; the accumulators likewise.
       before = ranged_count(rv);
-      seed_counters(b, p, c, loops, sets, nn, rv, counters);
-      seed_accumulators(b, p, c, blocks, code, nn, escaped, walks, rv, counters);
-      seed_while_counters(b, p, c, loops, sets, code, nn, escaped, rv, counters);
+      seed_counters(b, p, c, code, sets, nn, rv, counters);
+      seed_accumulators(b, p, c, code, nn, escaped, walks, rv, counters);
+      seed_while_counters(b, p, c, sets, code, nn, escaped, rv, counters);
       if ranged_count(rv) == before {
         break;
       }

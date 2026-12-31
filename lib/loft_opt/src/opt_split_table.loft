@@ -174,45 +174,53 @@ fn count_var(node: ir::Node, v: integer) -> integer {
   c[0]!
 }
 
+fn check_bind_block(ops: vector<ir::Node>, v: integer, total: integer, decided: vector<boolean>, holds: vector<boolean>) {
+  if decided[0]! {
+    return;
+  }
+  at = -1;
+  for op in ops {
+    if at < 0 {
+      match loop_shape::unspan(op) {
+        NdSet { var, inner } => {
+          if var == v && loop_shape::unspan(inner) != ir::Node.NdNull {
+            at = op#index;
+          }
+        },
+        _ => {},
+      }
+    }
+  }
+  if at < 0 {
+    return;
+  }
+  after = 0;
+  for op in ops {
+    if op#index > at {
+      after += count_var(op, v);
+    }
+  }
+  decided[0] = true;
+  holds[0] = after == total;
+}
+
 // `bind_block_holds_every_mention`: does the block that binds `v` from its split hold every
 // other mention of `v`, after the bind?  The first block or loop in walk order that holds the
 // bind as one of its statements decides.
 fn bind_block_holds_every_mention(body: ir::Node, v: integer) -> boolean {
   total = count_var(body, v);
-  lists: vector<ir::Block> = [];
+  decided = [false];
+  holds = [false];
   opt_non_sentinel::walk(body, fn(n: ir::Node) {
-    match n {
-      NdBlock { block } => { lists += [block[0]]; },
-      NdLoop { block } => { lists += [block[0]]; },
-      _ => {},
+    if !decided[0]! {
+      match n {
+        NdBlock { block } => check_bind_block(block[0].operators, v, total, decided, holds),
+        NdLoop { block } => check_bind_block(block[0].operators, v, total, decided, holds),
+        _ => {},
+      }
     }
   });
-  for bl in lists {
-    at = -1;
-    for op in bl.operators {
-      if at < 0 {
-        match loop_shape::unspan(op) {
-          NdSet { var, inner } => {
-            if var == v && loop_shape::unspan(inner) != ir::Node.NdNull {
-              at = op#index;
-            }
-          },
-          _ => {},
-        }
-      }
-    }
-    if at < 0 {
-      continue;
-    }
-    after = 0;
-    for op in bl.operators {
-      if op#index > at {
-        after += count_var(op, v);
-      }
-    }
-    return after == total;
-  }
-  false
+  holds[0]!
 }
 
 // A bind of a plain local from a constant split.
