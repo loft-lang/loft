@@ -545,19 +545,36 @@ pub fn end_proofs_of(e: el::El, vars: el_vars::Vars, v: integer) {
   }
   // `@FR-N-Guard` — the proof ends at a write to the place, by whichever name: a link bound to
   // it, the name a link names, a second `&` parameter that may be handed it.
-  if env_variable("LOFT_NO_PLACE_PROOF_END") == null {
-    for other in el_vars::same_place_names(vars, v) {
-      el_vars::put_out_proofs(vars, other, true);
-    }
+  names: vector<integer> = if env_variable("LOFT_NO_PLACE_PROOF_END") == null { el_vars::same_place_names(vars, v) } else { [] };
+  end_proofs_by(e, vars, el::ProofWrite { v: v, place: true }, names);
+}
+
+// `@FR-N-Guard`, `@FR-B-Ref-Lvalue` — `v = &E` points `v` elsewhere and writes no place: the proofs of
+// `v` and of the links made through it end, those of another link into the same container stand
+// (`a = &l[i]!; b = &k[i]!`, and `a` is still present).
+pub fn end_proofs_of_pointed(e: el::El, vars: el_vars::Vars, v: integer) {
+  if v >= 0 {
+    end_proofs_by(e, vars, el::ProofWrite { v: v, place: false }, el_vars::links_through(vars, v));
   }
-  el_vars::put_out_proofs(vars, v, true);
+}
+
+// `end_proofs_of` or `end_proofs_of_pointed`, as `w` was made.
+fn end_proofs_again(e: el::El, vars: el_vars::Vars, w: el::ProofWrite) {
+  if w.place { end_proofs_of(e, vars, w.v); } else { end_proofs_of_pointed(e, vars, w.v); }
+}
+
+fn end_proofs_by(e: el::El, vars: el_vars::Vars, w: el::ProofWrite, others: const vector<integer>) {
+  for other in others {
+    el_vars::put_out_proofs(vars, other, true);
+  }
+  el_vars::put_out_proofs(vars, w.v, true);
   if vars.proof_log_on {
-    vars.proof_log += [v];
+    vars.proof_log += [w];
   }
   if e.first_pass {
     for lw in e.loop_writes_open {
-      if lw.ctx == e.context && !lw.vars.contains(v) {
-        lw.vars += [v];
+      if lw.ctx == e.context && len([for x in lw.vars if x.v == w.v && x.place == w.place { 1 }]) == 0 {
+        lw.vars += [w];
       }
     }
   }
@@ -628,8 +645,8 @@ pub fn loop_writes_begin(e: el::El, vars: el_vars::Vars, body: integer) -> text 
 pub fn apply_writes_ahead(e: el::El, vars: el_vars::Vars, key: text) {
   wa = e.writes_ahead[key];
   if wa != null {
-    for v in [for x in wa!.vars { x }] {
-      end_proofs_of(e, vars, v);
+    for w in [for x in wa!.vars { x }] {
+      end_proofs_again(e, vars, w);
     }
   }
 }
@@ -654,7 +671,7 @@ pub fn loop_writes_end(e: el::El, key: text) {
   keep_writes_ahead(e, key, written);
 }
 
-fn keep_writes_ahead(e: el::El, key: text, written: vector<integer>) {
+fn keep_writes_ahead(e: el::El, key: text, written: vector<el::ProofWrite>) {
   if e.writes_ahead[key] != null {
     e.writes_ahead[key] = null;
   }
@@ -754,8 +771,8 @@ pub fn parse_as_at(e: el::El, vars: el_vars::Vars, at: Facts, key: text, node: i
   if e.first_pass {
     keep_writes_ahead(e, key, written);
   }
-  for v in written {
-    end_proofs_of(e, vars, v);
+  for w in written {
+    end_proofs_again(e, vars, w);
   }
   r
 }
