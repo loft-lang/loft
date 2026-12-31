@@ -16,6 +16,7 @@ use el_ex_call;
 use el_ex_copy;
 use el_ex_vector;
 use el_link_records;
+use el_captured_slot;
 
 // Does the struct hold a keyed collection (whose views a clear of a sibling resets)?
 pub fn has_keyed_field(e: el::El, d: integer) -> boolean {
@@ -352,10 +353,20 @@ pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
         if crt != null {
           return crt!;
         }
+        // (The slot of a captured collection names its element's record: the type is the capture's.)
+        held = el_captured_slot::slot_capture(e, n);
+        if held != null && (el_types::base(held!.tp) is TyVector || keyed_kind(el_types::base(held!.tp))) {
+          return held!.tp;
+        }
       }
       if (nm == "OpGetField" && len(args) == 3) || (nm == "OpGetDbRef" && len(args) == 2) {
-        rd = holder_record_def(e, place_type(e, vars, args[0]));
+        whole = place_type(e, vars, args[0]);
+        rd = holder_record_def(e, whole);
         pos = match el_ir::unspan(args[1]) { NdInt { n: k } => k, _ => -1 };
+        // (An element that is itself a list, `vv[0]`, is read as the field at 0 of its slot.)
+        if nm == "OpGetField" && pos == 0 && el_types::base(whole) is TyVector {
+          return whole;
+        }
         if rd >= 0 && el::def(e, rd).def_type == el::DT_ENUM && pos == 0 {
           return el::def(e, rd).returned[0] ?? ir::TyVoid;
         }

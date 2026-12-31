@@ -1,0 +1,36 @@
+// `?? null` on a value of a type variable answers the null of the type that stands for it.
+//
+// @FR-N-Coal, @FR-G-Mono.
+// @falsified-at: 621ce1b8e5
+//   CHANNEL: loft in loft, interp and native
+//   WITNESS: interp answers a value that is not null for a number, a truth value and a text; native refuses the
+//     instance, "an integer expected, a Ref found".
+//   HOLDS: a character, and a record, whose null is the reference the template wrote; a present element of every type.
+
+struct P { n: integer }
+
+fn at<T>(v: vector<T>, i: integer) -> T? { v[i] ?? null }
+
+fn held<T>(v: vector<T>, i: integer) -> T? {
+  x = v[i] ?? null;
+  x
+}
+
+fn other<T>(a: T?, b: T?) -> T? { a ?? b }
+
+fn test_an_absent_element_is_null() {
+  assert(at([1], 4) == null, "integer");
+  assert(at([1.5], 4) == null, "float");
+  assert(at([true], 4) == null, "boolean");
+  assert(at(["a"], 4) == null, "text");
+  assert(at(['c'], 4) == null, "character");
+  assert(at([P { n: 1 }], 4) == null, "record");
+  assert(held([1], 4) == null && held(["a"], 4) == null, "through a local");
+}
+
+fn test_a_present_element_is_answered() {
+  said = "{at([7], 0)} {at([1.5], 0)} {at([true], 0)} {at(["a"], 0)} {at(['c'], 0)} {at([P { n: 1 }], 0)}";
+  assert(said == "7 1.5 true a c {{n:1}}", said);
+  none: integer? = null;
+  assert(other(none, 4) == 4 && other(none, none) == null, "a default that may be absent");
+}

@@ -1,0 +1,45 @@
+// `+=` in a closure grows a list that stands in a captured list, in a record of one, or in a list in it.
+//
+// @FR-E-Asgn-Compound, @FR-L-CapHeap.
+// @falsified-at: 621ce1b8e5
+//   CHANNEL: loft in loft, interp and native
+//   WITNESS: "an append to a collection that is not a field of a record: OpGetVector of TyVoid".
+//   HOLDS: the text of a captured list and the list of a captured record, which ran.
+
+struct R { l: vector<integer>, t: text }
+
+struct B { vv: vector<vector<integer>> }
+
+fn test_a_list_in_a_captured_list_grows() {
+  vv = [[1, 2], [3]];
+  add = fn(i: integer) { vv[i] += [9]; };
+  add(1);
+  add(0);
+  add(0);
+  assert("{vv}" == "[[1,2,9,9],[3,9]]", "{vv}");
+}
+
+fn test_a_list_in_a_record_of_a_captured_list_grows() {
+  rs = [R { l: [1], t: "a" }, R { l: [2], t: "b" }];
+  add = fn(i: integer) { rs[i].l += [9]; rs[i].t += "x"; };
+  add(1);
+  whole = fn(i: integer) { rs[i].l += rs[0].l; };
+  whole(1);
+  assert("{rs}" == "[{{l:[1],t:\"a\"}},{{l:[2,9,1],t:\"bx\"}}]", "{rs}");
+}
+
+fn test_a_list_in_a_captured_record_grows() {
+  b = B { vv: [[1], [2]] };
+  add = fn(i: integer) { b.vv[i] += [7]; };
+  add(0);
+  ts = ["a", "b"];
+  more = fn(i: integer) { ts[i] += "z"; };
+  more(1);
+  assert("{b}" == "{{vv:[[1,7],[2]]}}" && "{ts}" == "[\"a\",\"bz\"]", "{b} {ts}");
+}
+
+fn test_a_list_two_lists_deep_grows() {
+  www = [[[1]], [[2]]];
+  www[1][0] += [5];
+  assert("{www}" == "[[[1]],[[2,5]]]", "{www}");
+}

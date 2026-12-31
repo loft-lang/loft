@@ -27,6 +27,7 @@ use el_ex_assign;
 use el_ex_absent;
 use el_group;
 use el_link_records;
+use el_captured_slot;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
@@ -2082,7 +2083,11 @@ fn in_captured_record(e: el::El, n: ir::Node) -> boolean {
     return true;
   }
   match el_ir::unspan(n) {
-    NdCall { def_nr, args } => el::def(e, def_nr).name == "OpGetField" && len(args) == 3 && (el_ex_closure::capture_record_at(e, args[0]!) >= 0 || in_captured_record(e, args[0]!)),
+    // (So is an element of a captured list, `rs[i]`, and what stands in it.)
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      len(args) == 3 && (nm == "OpGetField" || nm == "OpGetVector" || nm == "OpGetVectorNullable") && (el_ex_closure::capture_record_at(e, args[0]!) >= 0 || el_captured_slot::slot_capture(e, args[0]!) != null || in_captured_record(e, args[0]!))
+    },
     _ => false
   }
 }

@@ -171,9 +171,10 @@ fn coalesce_read(e: el::El, vars: el_vars::Vars, x0: Ex, d0: Ex, default_at: int
   }
   // `@FR-N-Coal` — `?? null` keeps the value nullable.  The null of a record, a payload enum, a
   // list or a keyed collection is the reference that names no store, so the default is that one,
-  // of the value's own type.
+  // of the value's own type.  (Of a type variable's value it is the null of the type that stands
+  // for it, `@FR-G-Mono`: `null_of`'s marker, written in each instance.)
   if d.tp is TyNull && names_a_store(e, lhs) {
-    no_store = ex(el::cl(e, "OpNullRefSentinel", []), ir::TyOptional { inner: el_types::without_deps(lhs) });
+    no_store = ex(if el_types::type_var(e, lhs) >= 0 { el_convert::null_value(e, lhs) ?? ir::NdNull } else { el::cl(e, "OpNullRefSentinel", []) }, ir::TyOptional { inner: el_types::without_deps(lhs) });
     kept = coalesce_with(e, vars, x, no_store, default_at);
     if kept.tp is TyOptional || el_types::is_unknown(kept.tp) {
       return kept;
