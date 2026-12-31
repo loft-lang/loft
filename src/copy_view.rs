@@ -403,7 +403,9 @@ fn live_range<'a>(code: &'a Value, t: u16, frees: &[u32]) -> Option<Vec<&'a Valu
     (inside == non_free_mentions(code, t, frees)).then(|| ops[i + 1..=j].iter().collect())
 }
 
-/// Which types can hold a record of type `rd`, through fields and elements.
+/// Which types can hold a record of type `rd`: `typedef::type_reaches`, the one walk that knows
+/// what a type can hold.  It follows an enum into its variants, and a type it does not know — a
+/// function, whose captures it does not name — holds any record.
 pub(crate) struct Reach<'a> {
     data: &'a Data,
     rd: u32,
@@ -415,34 +417,14 @@ impl<'a> Reach<'a> {
     }
 
     pub(crate) fn reaches(&self, tp: &Type) -> bool {
-        self.reaches_in(tp, &mut HashSet::new())
+        crate::typedef::type_reaches(self.data, tp, self.rd, &mut HashSet::new())
     }
+}
 
-    fn reaches_in(&self, tp: &Type, seen: &mut HashSet<u32>) -> bool {
-        match tp {
-            Type::Optional(inner) | Type::RefVar(inner) => self.reaches_in(inner, seen),
-            Type::Vector(elem, _) => self.reaches_in(elem, seen),
-            // A text holds characters, never a record.
-            Type::Text(_) => false,
-            _ => {
-                let Some(d) = tp.heap_def_nr() else {
-                    // A keyed collection or any other heap shape this does not name: reaches.
-                    return tp.heap_dep().is_some();
-                };
-                if d == self.rd {
-                    return true;
-                }
-                if !seen.insert(d) {
-                    return false;
-                }
-                self.data
-                    .def(d)
-                    .attributes()
-                    .iter()
-                    .any(|a| self.reaches_in(&a.typedef, seen))
-            }
-        }
-    }
+/// Can a value of `tp` carry a function, or another value whose captures the type does not name?
+/// A `const` parameter of such a type writes nothing itself, and what it calls may.
+pub(crate) fn carries_a_function(data: &Data, tp: &Type) -> bool {
+    Reach::new(data, u32::MAX).reaches(tp)
 }
 
 /// An operation that reads the heap value it is handed and writes none: a getter, a length,
@@ -471,29 +453,7 @@ fn disturbs(s: &Value, vars: &Function, data: &Data, reach: &Reach) -> Option<&'
             return;
         }
         match n {
-            Value::Call(op, args) => {
-                let def = data.def(*op);
-                let name = def.name();
-                if reads_store(name) {
-                    return;
-                }
-                let loft_fn = data.loft_defined(*op) && !name.starts_with("Op");
-                for (i, a) in args.iter().enumerate() {
-                    if !operand_reaches(a, vars, data, reach) {
-                        continue;
-                    }
-                    let to_const =
-                        loft_fn && def.attributes().get(i).is_some_and(|at| at.value_const);
-                    if !to_const {
-                        why = Some(if loft_fn {
-                            "a call in its live range can write a record of its type"
-                        } else {
-                            "an operation in its live range can write a record of its type"
-                        });
-                        return;
-                    }
-                }
-            }
+            Value::Call(op, args) => why = call_disturbs(*op, args, vars, data, reach),
             Value::CallRef(..) => why = Some("a function value is called in its live range"),
             Value::Yield(_) | Value::Parallel(_) => {
                 why = Some("its live range suspends or forks");
@@ -502,6 +462,40 @@ fn disturbs(s: &Value, vars: &Function, data: &Data, reach: &Reach) -> Option<&'
         }
     });
     why
+}
+
+/// [`disturbs`] of one call, its operands not descended into (the walks around it visit them).
+fn call_disturbs(
+    op: u32,
+    args: &[Value],
+    vars: &Function,
+    data: &Data,
+    reach: &Reach,
+) -> Option<&'static str> {
+    let def = data.def(op);
+    let name = def.name();
+    if reads_store(name) {
+        return None;
+    }
+    let loft_fn = data.loft_defined(op) && !name.starts_with("Op");
+    for (i, a) in args.iter().enumerate() {
+        if !operand_reaches(a, vars, data, reach) {
+            continue;
+        }
+        let to_const = loft_fn
+            && def
+                .attributes()
+                .get(i)
+                .is_some_and(|at| at.value_const && !carries_a_function(data, &at.typedef));
+        if !to_const {
+            return Some(if loft_fn {
+                "a call in its live range can write a record of its type"
+            } else {
+                "an operation in its live range can write a record of its type"
+            });
+        }
+    }
+    None
 }
 
 /// Rewrite the admitted bind of `t` into a view and drop the elided store frees.
@@ -924,16 +918,7 @@ fn walk_disturbs(s: &Value, cx: &WalkCx, sources: &[u16]) -> Option<&'static str
             if owners_only && !reaching.is_empty() && reaching.iter().all(|a| foreign_owner(a)) {
                 return;
             }
-            let one = Value::Call(
-                *op,
-                args.iter()
-                    .map(|a| match a.unspan() {
-                        Value::Call(..) | Value::Var(_) | Value::If(..) => a.clone(),
-                        _ => Value::Null,
-                    })
-                    .collect(),
-            );
-            if let Some(w) = disturbs_one(&one, vars, data, reach) {
+            if let Some(w) = call_disturbs(*op, args, vars, data, reach) {
                 if crate::keys::trace_copy_view() {
                     eprintln!("[copy-view]   disturbed by {name}");
                 }
@@ -967,42 +952,32 @@ pub(crate) fn operand_root(a: &Value, data: &Data) -> Option<u16> {
     }
 }
 
-/// `disturbs` asked of one call node only, its operands not descended into (the walk above
-/// visits them on its own).
-/// Can operand `a` name a record of the reach?  A computed heap operand's precise type is not
-/// known here, so a call answering one counts; a choice (`if tag { payload } else { sentinel }`,
-/// the read of a linked tagged child, `@C182`) reaches what either arm reaches.
+/// Can operand `a` name a record of the reach?  The precise type of a computed heap operand is
+/// not known here (an operator answers any record), so a call answering one counts; a choice
+/// (`if tag { payload } else { sentinel }`, the read of a linked tagged child, `@C182`) reaches
+/// what either arm reaches, a block what it answers, a tuple what one of its elements does.
 pub(crate) fn operand_reaches(a: &Value, vars: &Function, data: &Data, reach: &Reach) -> bool {
     match a.unspan() {
         Value::Var(x) => reach.reaches(vars.tp(*x)),
-        Value::Call(f, _) => data.def(*f).returned().heap_dep().is_some(),
+        Value::Call(f, _) => {
+            let answer = data.def(*f).returned();
+            answer.heap_dep().is_some() || reach.reaches(answer)
+        }
         Value::If(_, t, f) => {
             operand_reaches(t, vars, data, reach) || operand_reaches(f, vars, data, reach)
         }
+        Value::Block(b) | Value::Loop(b) => reach.reaches(&b.result),
+        Value::Tuple(items) => items.iter().any(|i| operand_reaches(i, vars, data, reach)),
+        Value::TupleGet(whole, i) => match vars.tp(*whole).base() {
+            Type::Tuple(elems) => elems.get(*i as usize).is_some_and(|e| reach.reaches(e)),
+            _ => true,
+        },
+        Value::Insert(_)
+        | Value::Set(..)
+        | Value::CallRef(..)
+        | Value::FnRef(..)
+        | Value::Iter(..) => true,
         _ => false,
-    }
-}
-
-fn disturbs_one(call: &Value, vars: &Function, data: &Data, reach: &Reach) -> Option<&'static str> {
-    let Value::Call(op, args) = call else {
-        return None;
-    };
-    let shallow = Value::Call(*op, args.iter().map(shallow_operand).collect());
-    disturbs(&shallow, vars, data, reach)
-}
-
-/// An operand with its own operands dropped, for [`disturbs_one`]: what the operand is, not
-/// what it reads.  A choice keeps both arms so [`operand_reaches`] sees them.
-fn shallow_operand(a: &Value) -> Value {
-    match a.unspan() {
-        Value::Var(_) => a.clone(),
-        Value::Call(f, _) => Value::Call(*f, Vec::new()),
-        Value::If(_, t, f) => Value::If(
-            Box::new(Value::Null),
-            Box::new(shallow_operand(t)),
-            Box::new(shallow_operand(f)),
-        ),
-        _ => Value::Null,
     }
 }
 

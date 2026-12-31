@@ -135,7 +135,9 @@ struct Pass {
   recvs: vector<Recv>,
   // What each function writes through its parameters, asked once a function.
   cw_done: vector<boolean>,
-  cw_mask: vector<integer>
+  cw_mask: vector<integer>,
+  // `own::variant_index`, built when a type is first asked what it can hold.
+  variants: vector<integer>
 }
 
 struct Param {
@@ -603,7 +605,9 @@ fn yielded_var(b: ir::Bundle, yielded: ir::Node) -> integer {
 
 // Does loft function `f` only READ the heap value it is handed at position `i`?  It, and what
 // it calls, write nothing through that parameter, and it is no `&` link.  A function without
-// a loft body is taken to write: every fallback here keeps the copy.
+// a loft body is taken to write: every fallback here keeps the copy.  So is one handed a value
+// that can carry a function: calling it is no write through the parameter, and its captures are
+// written.
 fn reads_argument(b: ir::Bundle, p: Pass, f: integer, i: integer) -> boolean {
   def = b.data.definitions[f]!;
   if def.name.starts_with("Op") || !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) {
@@ -614,7 +618,8 @@ fn reads_argument(b: ir::Bundle, p: Pass, f: integer, i: integer) -> boolean {
     return false;
   }
   pv = params[i]!;
-  if scope_fn::base(scope_fn::tp(def.variables, pv)) is TyRefVar {
+  pt = scope_fn::tp(def.variables, pv);
+  if scope_fn::base(pt) is TyRefVar || walk_view::carries_a_function(b, p.variants, pt) {
     return false;
   }
   // A parameter past the mask's width is taken to be written.
@@ -929,17 +934,6 @@ fn reads_store(nm: text) -> boolean {
   nm.starts_with("OpGet") || nm.starts_with("OpLength") || nm.starts_with("OpSize") || nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpVectorIsNull" || nm == "OpRefIsNull" || nm == "OpConvBoolFromRef" || nm == "OpEqRef" || nm == "OpNeRef"
 }
 
-// Can operand `a` name a record of type `rd`?  A computed heap operand's precise type is not
-// known here, so a call answering one counts; a choice reaches what either arm reaches.
-fn operand_reaches(b: ir::Bundle, f: ir::Function, a: ir::Node, rd: integer) -> boolean {
-  match scope_fn::unspan(a) {
-    NdVar { n } => walk_view::reaches(b, scope_fn::tp(f, n), rd, []),
-    NdCall { def_nr } => walk_view::returns_heap(b, def_nr),
-    NdIf { t, f: other } => operand_reaches(b, f, t, rd) || operand_reaches(b, f, other, rd),
-    _ => false
-  }
-}
-
 // Why node `n`, or one under it, can change, move or free a record of type `rd`; "" for none.
 fn disturbed_in(b: ir::Bundle, p: Pass, d: integer, n: ir::Node, rd: integer, ap: Apart) -> text {
   u = scope_fn::unspan(n);
@@ -954,14 +948,7 @@ fn disturbed_in(b: ir::Bundle, p: Pass, d: integer, n: ir::Node, rd: integer, ap
           if (nm == "OpCopyRecord" && i == 0) || (operation && ap.on && holds(b, ap, a)) {
             continue;
           }
-          reaches = match scope_fn::unspan(a) {
-            NdBlock { block } => walk_view::reaches(b, block[0]!.result[0] ?? ir::TyVoid, rd, []),
-            NdLoop { block } => walk_view::reaches(b, block[0]!.result[0] ?? ir::TyVoid, rd, []),
-            NdInsert => true,
-            NdSet => true,
-            _ => operand_reaches(b, b.data.definitions[d]!.variables, a, rd)
-          };
-          if reaches && !reads_argument(b, p, def_nr, i) {
+          if walk_view::arg_reaches(b, b.data.definitions[d]!.variables, p.variants, a, rd) && !reads_argument(b, p, def_nr, i) {
             return WHY_WRITES;
           }
         }
@@ -2223,7 +2210,8 @@ fn rewrite_program_at(b: ir::Bundle, early: boolean, upto: integer, observes_ent
       result_buffer: result_buffer(d),
       recvs: [],
       cw_done: scope_call_writes::memo_done(b),
-      cw_mask: scope_call_writes::memo_mask(b)
+      cw_mask: scope_call_writes::memo_mask(b),
+      variants: []
     };
     rc = Roots { code: d.code[0]!, count: len(f.variables) };
     c = Count { n: 0 };

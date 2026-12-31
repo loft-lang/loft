@@ -1773,6 +1773,9 @@ impl Parser {
             self.lexer.token("{");
             let mut seen: HashSet<String> = HashSet::new();
             while let Some(field_name) = self.lexer.has_identifier() {
+                if let Some((attr, _)) = self.find_variant_attr(variant_def_nr, &field_name) {
+                    self.check_visibility("pattern-field", variant_def_nr, attr);
+                }
                 if !self.first_pass && seen.contains(&field_name) {
                     diagnostic!(
                         self.lexer,
