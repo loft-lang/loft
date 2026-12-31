@@ -74,7 +74,7 @@ const LOOK = 7;
 const TESTED = 8;
 const NOWHERE = 65535;
 
-fn definition(name: text, takes: vector<ir::Variable>, locals: vector<ir::Variable>, code: vector<ir::Node>, kind: integer = 1, file: text = "t.loft") -> ir::Definition {
+fn definition(name: text, takes: vector<ir::Variable> = [], kind: integer = 1, file: text = "t.loft") -> ir::Definition {
   ir::Definition {
     name: name,
     source: 1,
@@ -85,9 +85,14 @@ fn definition(name: text, takes: vector<ir::Variable>, locals: vector<ir::Variab
     returned: [ir::TyVoid],
     closure_record: -1,
     instance_of: -1,
-    native_answer_tp: NOWHERE,
-    variables: ir::Function { name: name, file: file, variables: [for a in takes { a }] + locals, names: [], inline_refs: [] },
-    code: code
+    native_answer_tp: NOWHERE
+  }
+}
+
+fn body(name: text, takes: vector<ir::Variable> = [], locals: vector<ir::Variable> = [], code: vector<ir::Node> = []) -> ir::Body {
+  ir::Body {
+    code: code,
+    variables: ir::Function { name: name, file: "t.loft", variables: [for a in takes { a }] + locals, names: [], inline_refs: [] }
   }
 }
 
@@ -109,27 +114,39 @@ fn bag() -> ir::TypeT { ir::TyReference { n: BAG, dep: [] } }
 
 fn items(dep: vector<integer>) -> ir::TypeT { ir::TyHash { n: ITEM, names: [], dep: dep } }
 
+// The type of a function value that takes and answers what `takes` and `answer` say.
+fn closure(takes: vector<ir::TypeT> = [], answer: ir::TypeT = ir::TyVoid) -> ir::TypeT {
+  ir::TyFunction { args: takes, result: answer, dep: [], consts: 0 }
+}
+
 // The report on a function of these parameters and locals whose body is `ops`.
 fn told(takes: vector<ir::Variable>, locals: vector<ir::Variable>, ops: vector<ir::Node>) -> text {
-  item = definition("Item", [], [], [], kind: 5);
+  item = definition("Item", kind: 5);
   item.returned = [ir::TyReference { n: ITEM, dep: [] }];
-  holder = definition("Bag", [], [], [], kind: 5);
+  holder = definition("Bag", kind: 5);
   holder.returned = [bag()];
   holder.attributes = [ir::Attribute { name: "m", typedef: [items([])], mutable: true }];
-  field = definition("OpGetField", [local("rec", bag(), argument: true)], [], [], file: "default/01_code.loft");
+  field = definition("OpGetField", takes: [local("rec", bag(), argument: true)], file: "default/01_code.loft");
   field.returned = [ir::TyReference { n: BAG, dep: [0] }];
   ops_file = "default/01_code.loft";
-  b = ir::Bundle { data: ir::Data { definitions: [
-    definition("OpDatabase", [], [], [], file: ops_file),
-    definition("OpFreeRef", [], [], [], file: ops_file),
-    definition("OpFreeRefIfDistinct", [], [], [], file: ops_file),
-    field,
-    definition("OpPutRef", [], [], [], file: ops_file),
-    item,
-    holder,
-    definition("n_look", [local("b", bag(), argument: true)], [], [block([ir::NdReturn { inner: ir::NdNull }])]),
-    definition("n_t", takes, locals, [block(ops)])
-  ], source: 1 } };
+  looked = [local("b", bag(), argument: true)];
+  b = ir::Bundle { data: ir::Data {
+    definitions: [
+      definition("OpDatabase", file: ops_file),
+      definition("OpFreeRef", file: ops_file),
+      definition("OpFreeRefIfDistinct", file: ops_file),
+      field,
+      definition("OpPutRef", file: ops_file),
+      item,
+      holder,
+      definition("n_look", takes: looked),
+      definition("n_t", takes: takes)
+    ],
+    bodies: [for _ in 0..LOOK { body("") }]
+      + [body("n_look", takes: looked, code: [block([ir::NdReturn { inner: ir::NdNull }])])]
+      + [body("n_t", takes: takes, locals: locals, code: [block(ops)])],
+    source: 1
+  } };
   store_records::lifetime_lines_by_def(b)[TESTED] ?? ""
 }
 
@@ -183,4 +200,18 @@ fn test_a_name_bound_after_the_end_frees_a_second_time() {
 fn test_a_store_nobody_releases_is_a_leak() {
   has(told([], [local("x", bag())], [mint(0)]), "leak", "`x`", "O-Complete");
   has(told([], [local("x", bag())], [ir::NdLine { n: 7 }, mint(0)]), "leak", "`x`", "O-Complete", site: "line 7");
+}
+
+// `a = w(f)` through a function value lends `f`: the answer may hold it, so a call of `a` after the
+// end of `f` reads a freed store, and one before that end does not.
+#test
+fn test_a_call_through_a_closure_reads_the_one_it_was_given() {
+  takes = [local("w", closure(takes: [closure()], answer: closure()), argument: true), local("h", closure(answer: closure()), argument: true)];
+  locals = [local("f", closure()), local("a", closure())];
+  made = ir::NdSet { var: 2, inner: ir::NdCallRef { var: 1, args: [] } };
+  given = ir::NdSet { var: 3, inner: ir::NdCallRef { var: 0, args: [read(2)] } };
+  run = ir::NdCallRef { var: 3, args: [] };
+  has(told(takes, locals, [made, given, call(FREE, [read(2)]), run, call(FREE, [read(3)])]), "use-after-end", "`a`", "H-Read");
+  got = told(takes, locals, [made, given, run, call(FREE, [read(3)]), call(FREE, [read(2)])]);
+  assert(!got.contains("use-after-end"), "read before the end: {got}");
 }

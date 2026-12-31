@@ -2940,6 +2940,10 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       for fe in r.fn_record {
         if fe.fn_var == g { wv = fe.rec_var; }
       }
+      // A closure a function answered holds the arguments it keeps: calling it reads them, and it
+      // calls a closure kept behind its own.
+      if wv == null { use_var(r, s, g, "a closure call"); }
+      use_points(r, s, g);
       if wv != null {
         for sk in stores_of(store_records_pairs::held_by_called(s, g, wv!)) {
           site = skey_site(sk);

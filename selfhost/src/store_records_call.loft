@@ -2700,6 +2700,9 @@ pub fn lent_to(r: Run, g: integer, args: vector<ir::Node>, vals: vector<Val>) ->
       }
     }
   }
+  for sk in stores_of(out) {
+    r.factory_shared = iset_add(r.factory_shared, skey_site(sk));
+  }
   out
 }
 
