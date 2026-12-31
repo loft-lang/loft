@@ -9,14 +9,25 @@ name: Loft in loft with --ship, beside the Rust loft
 # from the Rust loft's, a crash, or no table.  A tool whose build does not fit the machine is told
 # in the table, and the others are compared without it.
 #
-# Once a week and by hand, and never beside a pull request: it takes hours of machines, and what it
-# tells does not hold a change back.  A tool is built when its inputs changed: its cache entry is
-# named by their digest.  Two builds at a time.
+# On a pull request the whole builds alone.  The builds file by file come once a week and by hand,
+# with the whole ones beside them, and not while a pull request runs: they take hours of machines.
+# A tool is built when its inputs changed: its cache entry is named by their digest.  Two builds at
+# a time, so the checks a merge waits for keep their machines.
 #
 #   gh workflow run ship-compare.yml --ref <branch>                          the whole table
 #   gh workflow run ship-compare.yml --ref <branch> -f only=files/lil_vm     that build alone
 
 on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'default/**'
+      - 'selfhost/**'
+      - 'lib/**'
+      - 'tools/*/scripts.toml'
+      - 'Cargo.lock'
+      - 'scripts/ship_compare.py'
+      - '.github/workflows/ship-compare.yml'
   schedule:
     - cron: '20 2 * * 0'
   workflow_dispatch:
@@ -42,6 +53,7 @@ jobs:
   start:
     # @windows-exempt: asks GitHub which runs there are
     name: does a pull request run
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -64,7 +76,7 @@ jobs:
     # @windows-exempt: the Rust loft the Linux builds and the comparison below run
     name: shipped tools — the Rust loft
     needs: start
-    if: needs.start.outputs.go == 'yes'
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.start.outputs.go == 'yes') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -76,7 +88,7 @@ jobs:
       - name: The builds that are compared
         id: list
         env:
-          ONLY: ${{ inputs.only }}
+          ONLY: ${{ github.event_name == 'pull_request' && 'whole/' || inputs.only }}
         run: echo "builds=$(python3 scripts/ship_compare.py --tool-list --only "$ONLY")" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@stable
       # Read-only, from ci.yml's `test` job cache: the path list must stay IDENTICAL to that job's.
@@ -104,6 +116,8 @@ jobs:
     # @windows-exempt: builds the Linux programs the comparison below runs
     name: shipped tools — build (${{ matrix.build }})
     needs: loft
+    # Said here, as `start` is skipped on a pull request and a skipped job skips what follows it.
+    if: ${{ !cancelled() && needs.loft.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
@@ -139,7 +153,7 @@ jobs:
       - name: Build ${{ matrix.build }}
         if: steps.kept.outputs.cache-hit != 'true'
         env:
-          SHIP_COMMIT: ${{ github.sha }}
+          SHIP_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           # A compile that outgrows the machine ends here with a message, not with the runner.
           ulimit -v 15000000
@@ -194,7 +208,7 @@ jobs:
           path: ship/whole
       - name: The table of the base branch, where a run there left one
         env:
-          BASE: ${{ github.event.repository.default_branch }}
+          BASE: ${{ github.base_ref || github.event.repository.default_branch }}
           GH_TOKEN: ${{ github.token }}
         run: |
           run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ship-compare.yml --branch "$BASE" \
