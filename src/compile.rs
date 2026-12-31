@@ -1142,7 +1142,7 @@ pub(crate) fn escape_text(s: &str) -> String {
 }
 
 /// Inverse of [`escape_text`].
-fn unescape_text(s: &str) -> String {
+pub(crate) fn unescape_text(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
     while let Some(c) = chars.next() {
