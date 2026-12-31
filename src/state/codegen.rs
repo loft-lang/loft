@@ -410,7 +410,7 @@ impl State {
                 eprintln!("=== IR: {fn_name} ===");
                 #[cfg(debug_assertions)]
                 print_ir(
-                    stack.data.def(def_nr).code(),
+                    stack.data.body(def_nr).code(),
                     stack.data,
                     &stack.function,
                     0,
@@ -481,7 +481,7 @@ impl State {
         // code writes it — `<unset>` is then the truth, not a missed recording.
         #[cfg(debug_assertions)]
         {
-            let vars = &data.definitions[def_nr as usize].variables;
+            let vars = &data.bodies[def_nr as usize].variables;
             for (v_nr, &pos) in stack_pos.iter().enumerate() {
                 let v = v_nr as u16;
                 if pos == u16::MAX
