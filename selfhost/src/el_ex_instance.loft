@@ -1533,9 +1533,8 @@ pub fn fill_instance(e: el::El, d: integer, g: integer, h: integer, bound: ir::T
     }
   }
   if !el::def(e, d).returned_ref {
-    if !join_bind {
-      el_ex_record_answers::copy_param_returns_of_fresh_instance(e, d);
-    }
+    // (Also where the tail was bound as a join: a `return` before it is an exit of its own.)
+    el_ex_record_answers::copy_param_returns_of_fresh_instance(e, d);
     // Only where nothing was promoted yet: a second hidden buffer would move the ABI (loft#1357).
     if text_work_buffers(el::def(e, d)) == 0 {
       el_ex_instance_rewrite::promote_monomorph_text_return(e, d);
