@@ -4132,7 +4132,9 @@ read it.  Guard
                  the intersection.  A variant counts as ranging a call only when it
                  turns at least three operators plain that the plain body keeps
                  checked — its own, and those of the callee variants it newly
-                 ranges, three deep.  Inside the guarded copy a
+                 ranges, three deep.  Where files are built apart, these counts read
+                 only the bodies the writing unit holds: a callee of another file runs
+                 and gains nothing.  Inside the guarded copy a
                  local's derived range is kept only when every assignment of it in the
                  whole function lies in the block and it never escapes by reference.  A
                  call there — or inside a ranged variant — whose every integer argument
