@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-P-Cap-View`.  A match capture is written after a call into a circle that moves nothing: the write reaches the list.
+// EXPECT: 2 11
+
+enum N { Z, V { d: D } }
+struct D { n: integer }
+struct E { ds: vector<N> }
+fn go(e: E, n: integer) -> integer { if n <= 0 { return 0; }  back(e, n - 1) + 1 }
+fn back(e: E, n: integer) -> integer { go(e, n) }
+fn main() {
+  e = E { ds: [V { d: D { n: 1 } }, Z] };
+  k = 0;
+  match e.ds[0]! { V { d } => { k = go(e, 2); d.n += 10; }, _ => {} }
+  match e.ds[0]! { V { d } => println("{k} {d.n}"), _ => println("none") }
+}

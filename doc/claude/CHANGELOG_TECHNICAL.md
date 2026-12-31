@@ -10,6 +10,17 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A struct written over one with a closure hands its closure on (loft#3565, loft#3470)
+
+A write over a struct that holds closures stands in a `displaced_closures` block, which ends in the place.
+`scopes::handoff::copy_hands_off` (in loft `scope_join_rewrite`) did not look in that block, so the written local kept
+its release beside the place's (`@FR-L-CapOwn`). The store records report that second release as `copied-lease`. And
+the frame was laid out before the passes that read a closure record's local where they place a release: a record local
+dead by then lent its slot to the record the write displaces, the two compared equal, and the displaced one was never
+released. `lay_out_closure_frames` lays such a frame out again, only where a record local now shares its slot with a
+local that lives beside it. `LOFT_NO_DISPLACING_WRITE_HANDS_OFF=1` and `LOFT_NO_RECORD_FRAME_LAYOUT=1` turn the two
+off.
+
 ### A write into a constant is refused however it is spelled (loft#3631)
 
 `Parser::constant_place` (in loft `el_constant_place::of_code`, `of_place`) is the one answer to *which constant does this

@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Ref-Reshape`.  The same link, and the circle may grow the list: refused.
+// REFUSED: cannot call `go` while `d`
+
+struct D { n: integer }
+struct E { ds: vector<D> }
+fn go(e: E, n: integer) -> integer { if n <= 0 { return 0; } if n > 90 { e.ds.insert(0, D { n: 7 }); } back(e, n - 1) + 1 }
+fn back(e: E, n: integer) -> integer { go(e, n) }
+fn main() {
+  e = E { ds: [D { n: 1 }] };
+  d = &e.ds[0]!;
+  k = go(e, 2);
+  d.n += 1;
+  println("{k} {e.ds[0]!.n}");
+}
