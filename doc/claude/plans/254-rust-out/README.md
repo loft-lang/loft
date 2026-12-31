@@ -43,7 +43,8 @@ or in the work on one function?
 **The code of loft in loft is not changed to help its own build (owner).**  No function is moved to another file, no
 `const` is added and no loop is rewritten because the compiler refuses it, or compiles it slowly, as long as it does
 not compile per function.  The sources as they stand are the check: right code that is refused is a gap in the
-compiler, and is closed there.  After that a change needs a reason of its own.
+compiler, and is closed there: a rewrite here would leave the same burden to every programmer who writes such code.
+After that a change needs a reason of its own.
 
 The same answers and the same C (S2, S3) belong to each line: a program that answers wrong goes before speed.
 
