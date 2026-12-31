@@ -1241,6 +1241,9 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A choice between closures in a loop leaves none behind.**  A local that a loop gives `if c { h(i) } else { f }`, with
+`h` a function value, no longer leaves a closure of each pass in memory.
+
 **A list appended to the hash of an absent record goes nowhere in the interpreter too.**  `e.k[7].h += q` and
 `e.k[7].h = q`, with no record 7, stopped the interpreter; a compiled program went on (loft#3581).
 

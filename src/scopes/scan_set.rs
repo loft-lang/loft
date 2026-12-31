@@ -669,9 +669,14 @@ impl Scopes<'_> {
         // emits an in-place `OpDatabase`).  Eliding it left the old contents
         // intact (silent no-op) and leaked `s`'s store.  Let keyed Set-Null
         // through so codegen's keyed reassign arm clears in place.
+        // And a function value (`@FR-H-FreeTwice`): the closure it held has just been released, or
+        // another name releases it, so a name that keeps it would release it again.
+        // `LOFT_NO_CLOSURE_RENULL=1` elides it.
         if self.var_scope.contains_key(&v)
             && *value == Value::Null
             && !crate::parser::vectors::is_keyed(function.tp(v))
+            && (!matches!(function.tp(v).base(), Type::Function(..))
+                || crate::env_once!(std::env::var_os("LOFT_NO_CLOSURE_RENULL").is_some()))
         {
             return Value::Insert(Vec::new());
         }
