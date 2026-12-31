@@ -34,13 +34,10 @@ concurrency:
   group: nightly-${{ github.ref }}
   cancel-in-progress: false
 
-# The union of what the parts ask for: GitHub checks it before a single job starts.
+# Each part gets what its file asks for and no more, and its secret only where one is read
+# (nightly_test.py holds the two together): GitHub refuses the whole run where a file asks for more.
 permissions:
-  contents: write
-  actions: write
-  issues: write
-  pull-requests: write
-  statuses: write
+  contents: read
 
 env:
   PYTHONUTF8: '1'
@@ -68,35 +65,36 @@ jobs:
   # ── loft's own, one after the other ──
   ci:
     name: ci.yml
+    permissions: { contents: read, actions: read, pull-requests: write }
     needs: which
     uses: ./.github/workflows/ci.yml
     with:
       os: all
       parallel: 5
-    secrets: inherit
 
   sanitizers:
     name: miri.yml
+    permissions: { contents: read, actions: write, issues: write, pull-requests: write, statuses: write }
     needs: ci
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/miri.yml
     with:
       from_gate: true
       part: sanitizers
-    secrets: inherit
 
   sweeps:
     name: miri.yml
+    permissions: { contents: read, actions: write, issues: write, pull-requests: write, statuses: write }
     needs: sanitizers
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/miri.yml
     with:
       from_gate: true
       part: sweeps
-    secrets: inherit
 
   rest:
     name: miri.yml
+    permissions: { contents: read, actions: write, issues: write, pull-requests: write, statuses: write }
     needs: sweeps
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/miri.yml
@@ -117,7 +115,6 @@ jobs:
     needs: windows-scripts
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/browser-threads.yml
-    secrets: inherit
 
   registry-validation:
     name: registry-validation.yml
@@ -140,7 +137,6 @@ jobs:
     with:
       parallel: 3
       report_only: true
-    secrets: inherit
 
   consumers:
     name: consumer-main-health.yml
@@ -169,6 +165,7 @@ jobs:
 
   lib-branch-report:
     name: lib-branch-report.yml
+    permissions: { contents: write, pull-requests: write }
     needs: lib-main-health
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/lib-branch-report.yml
@@ -177,6 +174,7 @@ jobs:
 
   weekly-work:
     name: weekly-work.yml
+    permissions: { contents: read, actions: read, issues: write }
     needs: lib-branch-report
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/weekly-work.yml
@@ -187,7 +185,6 @@ jobs:
     needs: [which, ci]
     if: ${{ !cancelled() && needs.which.outputs.weekly == 'true' }}
     uses: ./.github/workflows/repro-build.yml
-    secrets: inherit
 
   switch-ab:
     name: switch-ab.yml
@@ -199,6 +196,7 @@ jobs:
 
   ship-compare:
     name: ship-compare.yml
+    permissions: { contents: read, actions: read }
     needs: [which, switch-ab]
     if: ${{ !cancelled() && needs.which.outputs.weekly == 'true' }}
     uses: ./.github/workflows/ship-compare.yml
@@ -219,6 +217,7 @@ jobs:
   report:
     # @windows-exempt: asks GitHub what the run did
     name: report
+    permissions: { contents: read, actions: read, issues: write }
     needs: [which, ci, sanitizers, sweeps, rest, windows-scripts, browser-threads, registry-validation, revalidate-libs,
             consumers, lib-main-health, lib-branch-report, weekly-work, repro-build, switch-ab, ship-compare, registry-lines]
     if: ${{ always() }}

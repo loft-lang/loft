@@ -70,6 +70,22 @@ class Parts(unittest.TestCase):
                     self.assertIn("github.event.repository.default_branch", code, f"{part}: {block.splitlines()[0]}")
         self.assertGreater(seen, 3)
 
+    def test_a_part_gets_the_rights_and_the_secrets_its_file_asks_for_and_no_more(self):
+        rights = lambda text: dict(re.findall(r"([a-z-]+): (read|write)\b", re.sub(r"#.*", "", text)))
+        most = lambda all_of: {k: "write" if any(r.get(k) == "write" for r in all_of) else "read" for r in all_of for k in r}
+        own = rights(re.search(r"(?m)^permissions:\n((?:  .*\n)+)", SOURCE)[1])
+        for block in re.split(r"(?m)^(?=  [a-z][a-z0-9-]*:\n)", SOURCE.split("\njobs:\n", 1)[1]):
+            part = re.search(r"uses: \./\.github/workflows/(\S+)", block)
+            if not part:
+                continue
+            text = nightly.workflow(part[1])
+            asked = most([rights(m) for m in re.findall(r"(?m)^ *permissions:(?: \{.*\}$|\n(?: +[a-z-]+: (?:read|write).*\n)+)", text)])
+            given = re.search(r"(?m)^    permissions: (\{.*\})$", block)
+            self.assertEqual(rights(given[1]) if given else own, asked, part[1])
+            secret = {x for x in re.findall(r"secrets\.([A-Z_]+)", re.sub(r"(?m)^ *#.*", "", text)) if x != "GITHUB_TOKEN"}
+            if "secrets: inherit" in block:
+                self.assertTrue(secret, f"{part[1]} reads no secret")
+
     def test_the_result_waits_for_every_job(self):
         jobs = re.findall(r"(?m)^  ([a-z][a-z0-9-]*):\n", SOURCE.split("\njobs:\n", 1)[1])
         needs = re.search(r"needs: \[(which,[^\]]*)\]\n    if: \$\{\{ always", SOURCE)[1]
