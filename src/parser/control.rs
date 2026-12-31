@@ -2165,6 +2165,8 @@ pub(crate) fn forwards_foreign_store(data: &crate::data::Data, d_nr: u32) -> boo
     }
     fn tail_forwards(node: &Value, data: &crate::data::Data, depth: u8) -> bool {
         match node.unspan() {
+            // A place of a parameter (`s.l`) is a view: the exit copies it into the buffer.
+            Value::Call(d, _) if crate::use_analysis::names_a_place(data, *d) => false,
             Value::Call(d, _) => {
                 matches!(
                     data.def(*d).returned(),

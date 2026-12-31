@@ -23,6 +23,7 @@ use cgen_fn;
 use loop_shape;
 use el_ir;
 use own;
+use walk_view;
 use binds;
 use cgen_types;
 use opt_facts;
@@ -373,6 +374,15 @@ fn candidate(x: Cx, w: W, d: ir::Definition, code: ir::Node, v: integer) {
       return;
     }
   }
+  for n in nodes {
+    match n.node {
+      NdSet { var, inner } => if var == v && names_inside(x.b, inner, refs) {
+        why(x, w, v, "it steps into a place of its own, which is still the source's while the copy waits");
+        return;
+      },
+      _ => {},
+    }
+  }
   if !reads_only(x, f, code, refs, v, own) {
     why(x, w, v, "it or a view of it is used other than by reading");
     return;
@@ -439,6 +449,34 @@ fn names_var(b: ir::Bundle, rhs: ir::Node, x: integer) -> boolean {
   match loop_shape::unspan(rhs) {
     NdVar { n } => n == x,
     NdCall { def_nr, args } => def_name(b, def_nr) == "OpRefAlias" && len(args) > 0 && var_of(args[0]!) == x,
+    _ => false,
+  }
+}
+
+// Does `rhs` answer one of `refs` or a place inside one (`t = t.kids[0]`)?  Every bind but the
+// deferred one lowers the flag, as it gives the local a copy or a view of another place; one that
+// steps into the local leaves it in the source, and a write there owes the copy still.  A call is
+// judged by its operands: which of them it answers is not asked.
+fn names_inside(b: ir::Bundle, rhs: ir::Node, refs: vector<boolean>) -> boolean {
+  match loop_shape::unspan(rhs) {
+    NdVar { n } => refs[n] ?? false,
+    NdCall { def_nr, args } => {
+      def = b.data.definitions[def_nr];
+      if def == null || !walk_view::has_heap_dep(def!.returned[0] ?? ir::TyVoid) {
+        return false;
+      }
+      for a in args {
+        if names_inside(b, a, refs) {
+          return true;
+        }
+      }
+      false
+    },
+    NdIf { t, f: other } => names_inside(b, t, refs) || names_inside(b, other, refs),
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      len(ops) > 0 && names_inside(b, ops[len(ops) - 1], refs)
+    },
     _ => false,
   }
 }
