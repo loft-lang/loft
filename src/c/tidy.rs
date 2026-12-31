@@ -14,14 +14,14 @@
 //! the body never names is marked `(void)`.  Nothing it removes is read, so the program does
 //! what it did.
 
-use std::collections::HashMap;
+use crate::fxhash::FxHashMap as HashMap;
 use std::fmt::Write as _;
 
 /// Every identifier in `body` with how often it occurs, string and character literals and
 /// comments skipped.
 fn identifier_counts(body: &str) -> HashMap<&str, usize> {
     let b = body.as_bytes();
-    let mut counts: HashMap<&str, usize> = HashMap::new();
+    let mut counts: HashMap<&str, usize> = HashMap::default();
     let mut i = 0;
     while i < b.len() {
         let c = b[i];
@@ -275,7 +275,7 @@ fn tidy_once(params: &[String], body: &str) -> String {
     let lines: Vec<&str> = body.split('\n').collect();
     // The locals written but never read: every occurrence beyond the declaration is the target
     // of a whole-line assignment whose right-hand side does not name it.
-    let mut assigned: HashMap<&str, usize> = HashMap::new();
+    let mut assigned: HashMap<&str, usize> = HashMap::default();
     for l in &lines {
         for (_, _, name, rhs) in assignment_spans(l) {
             if !identifier_counts(rhs).contains_key(name) {
@@ -371,14 +371,9 @@ fn tidy_once(params: &[String], body: &str) -> String {
 /// line that is `}` alone; anything else (a table, a type) is passed over as it is.
 pub(crate) fn tidy_unit(written: &str) -> String {
     let lines: Vec<&str> = written.split('\n').collect();
-    let mut out = String::with_capacity(written.len());
-    let mut i = 0;
-    let push = |out: &mut String, l: &str, more: bool| {
-        out.push_str(l);
-        if more {
-            out.push('\n');
-        }
-    };
+    // The lines of each function, and the stretches between them, in the order they stand.
+    let mut parts: Vec<(bool, &[&str])> = Vec::new();
+    let (mut i, mut from) = (0, 0);
     while i < lines.len() {
         let l = lines[i];
         let signature = !l.starts_with(char::is_whitespace)
@@ -386,27 +381,48 @@ pub(crate) fn tidy_unit(written: &str) -> String {
             && l.contains('(')
             && !l.starts_with('#');
         if signature && let Some(end) = (i + 1..lines.len()).find(|&k| lines[k] == "}") {
-            let open = l.find('(').unwrap_or(0);
-
-            let close = l.rfind(')').unwrap_or(l.len());
-            let params: Vec<String> = l[open + 1..close]
-                .split(", ")
-                .filter(|p| *p != "void" && !p.is_empty() && !p.contains('('))
-                .map(str::to_string)
-                .collect();
-            let body = lines[i + 1..end].join("\n");
-            let tidied = tidy(&params, &format!("{body}\n"));
-            let (sig, tidied) = ref_params_copied(l, open, close, &params, tidied);
-            push(&mut out, &sig, true);
-            out.push_str(&tidied);
-            push(&mut out, "}", end + 1 < lines.len());
-            i = end + 1;
+            parts.push((false, &lines[from..i]));
+            parts.push((true, &lines[i..end]));
+            (i, from) = (end, end);
             continue;
         }
-        push(&mut out, l, i + 1 < lines.len());
         i += 1;
     }
+    parts.push((false, &lines[from..]));
+    // Enough parts at a time to be worth a thread's while.
+    let runs: Vec<&[(bool, &[&str])]> = parts.chunks(256).collect();
+    let mut out = super::units::in_order(&runs, |run| {
+        let mut out = String::new();
+        for (function, lines) in *run {
+            if *function {
+                out.push_str(&tidy_function(lines[0], &lines[1..]));
+                continue;
+            }
+            for l in *lines {
+                out.push_str(l);
+                out.push('\n');
+            }
+        }
+        out
+    })
+    .concat();
+    // Every line but the last ends in a line break.
+    out.pop();
     out
+}
+
+/// The function with signature line `l` and the lines `body`, up to its closing brace.
+fn tidy_function(l: &str, body: &[&str]) -> String {
+    let open = l.find('(').unwrap_or(0);
+    let close = l.rfind(')').unwrap_or(l.len());
+    let params: Vec<String> = l[open + 1..close]
+        .split(", ")
+        .filter(|p| *p != "void" && !p.is_empty() && !p.contains('('))
+        .map(str::to_string)
+        .collect();
+    let tidied = tidy(&params, &format!("{}\n", body.join("\n")));
+    let (sig, tidied) = ref_params_copied(l, open, close, &params, tidied);
+    format!("{sig}\n{tidied}")
 }
 
 /// `@FR-R-RefParam`: every `loft_ref` parameter the body names taken as `<name>__in` and copied
@@ -493,76 +509,98 @@ pub(crate) fn drop_unnamed_keeping(
     let Some(at) = program.find(runtime_end).map(|a| a + runtime_end.len()) else {
         return program.to_string();
     };
-    let (runtime, mut written) = (program[..at].to_string(), program[at..].to_string());
+    let (runtime, written) = program.split_at(at);
+    let mut lines: Vec<&str> = written.split('\n').collect();
+    // The program is read once; what a round drops is taken off the counts.
+    let mut counts = identifier_counts(program);
+    // How many lines of the program define or declare each name: those are no use of it.
+    let mut decls: HashMap<&str, usize> = HashMap::default();
+    for l in program.split('\n') {
+        if let Some((name, _)) = defined_name(l) {
+            *decls.entry(name).or_insert(0) += 1;
+        }
+    }
+    // A function's mentions inside its own body (it calls itself) are no use of it either.
+    let own_mentions = |name: &str, body: &[&str]| {
+        if body.iter().any(|l| l.contains(name)) {
+            identifier_counts(&body.join("\n"))
+                .get(name)
+                .copied()
+                .unwrap_or(0)
+        } else {
+            0
+        }
+    };
+    let mut own: HashMap<&str, usize> = HashMap::default();
+    let mut k = 0;
+    while k < lines.len() {
+        if let Some((name, true)) = defined_name(lines[k])
+            && let Some(end) = (k + 1..lines.len()).find(|&e| lines[e] == "}")
+        {
+            *own.entry(name).or_insert(0) += own_mentions(name, &lines[k + 1..end]);
+            k = end + 1;
+            continue;
+        }
+        k += 1;
+    }
     for _ in 0..8 {
-        let all = format!("{runtime}{written}");
-        let counts = identifier_counts(&all);
-        let lines: Vec<&str> = written.split('\n').collect();
-        // How many lines of the program define or declare each name: those are no use of it.
-        let mut decls: HashMap<&str, usize> = HashMap::new();
-        for l in all.split('\n') {
-            if let Some((name, _)) = defined_name(l) {
-                *decls.entry(name).or_insert(0) += 1;
-            }
-        }
-        // A function's mentions inside its own body (it calls itself) are no use of it either.
-        let mut own: HashMap<&str, usize> = HashMap::new();
-        let mut k = 0;
-        while k < lines.len() {
-            if let Some((name, true)) = defined_name(lines[k])
-                && let Some(end) = (k + 1..lines.len()).find(|&e| lines[e] == "}")
-            {
-                let body = lines[k + 1..end].join("\n");
-                *own.entry(name).or_insert(0) +=
-                    identifier_counts(&body).get(name).copied().unwrap_or(0);
-                k = end + 1;
-                continue;
-            }
-            k += 1;
-        }
+        let of = |m: &HashMap<&str, usize>, name: &str| m.get(name).copied().unwrap_or(0);
         let unused = |name: &str| {
             name != "main"
                 && !keep.contains(name)
-                && counts.get(name).copied().unwrap_or(0)
-                    <= decls.get(name).copied().unwrap_or(0) + own.get(name).copied().unwrap_or(0)
+                && of(&counts, name) <= of(&decls, name) + of(&own, name)
         };
-        let mut out = String::with_capacity(written.len());
-        let mut changed = false;
+        let mut kept: Vec<&str> = Vec::with_capacity(lines.len());
+        let mut dropped: Vec<std::ops::RangeInclusive<usize>> = Vec::new();
         let mut i = 0;
         while i < lines.len() {
-            let l = lines[i];
-            let next = |out: &mut String, l: &str, i: usize| {
-                out.push_str(l);
-                if i + 1 < lines.len() {
-                    out.push('\n');
-                }
-            };
-            match defined_name(l) {
-                Some((name, true)) if unused(name) => {
-                    changed = true;
-                    let end = (i + 1..lines.len()).find(|&k| lines[k] == "}").unwrap_or(i);
-                    i = end + 1;
+            match defined_name(lines[i]) {
+                Some((name, body)) if unused(name) => {
+                    let end = if body {
+                        (i + 1..lines.len()).find(|&k| lines[k] == "}").unwrap_or(i)
+                    } else {
+                        i
+                    };
                     // The blank line the function was written after goes with it.
-                    if out.ends_with("\n\n") {
-                        out.pop();
+                    if body && kept.len() > 1 && kept.last().is_some_and(|l| l.is_empty()) {
+                        kept.pop();
                     }
-                }
-                Some((name, false)) if unused(name) => {
-                    changed = true;
-                    i += 1;
+                    dropped.push(i..=end);
+                    i = end + 1;
                 }
                 _ => {
-                    next(&mut out, l, i);
+                    kept.push(lines[i]);
                     i += 1;
                 }
             }
         }
-        written = out;
-        if !changed {
+        let Some(last) = dropped.last() else {
             break;
+        };
+        // The text still ends with the line break before what was dropped.
+        if last.end() + 1 == lines.len() {
+            kept.push("");
         }
+        for gone in dropped {
+            let gone = &lines[gone];
+            for (name, n) in identifier_counts(&gone.join("\n")) {
+                if let Some(c) = counts.get_mut(name) {
+                    *c -= n;
+                }
+            }
+            for l in gone {
+                if let Some((name, _)) = defined_name(l) {
+                    decls.entry(name).and_modify(|d| *d -= 1);
+                }
+            }
+            if let Some((name, true)) = defined_name(gone[0]) {
+                let mentions = own_mentions(name, &gone[1..]);
+                own.entry(name).and_modify(|o| *o -= mentions);
+            }
+        }
+        lines = kept;
     }
-    format!("{runtime}{written}")
+    format!("{runtime}{}", lines.join("\n"))
 }
 
 #[cfg(test)]

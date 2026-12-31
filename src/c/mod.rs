@@ -2375,25 +2375,41 @@ pub(crate) fn c_ident(name: &str) -> String {
 }
 
 pub fn c_name(data: &Data, d: u32) -> String {
-    let held = data.fn_dups_memo.with(|m: &mut FnDups| m.clone());
-    let dups =
-        held.unwrap_or_else(|| std::sync::Arc::new(crate::opt::names::duplicate_fn_names(data)));
-    crate::opt::names::disambiguated_fn_ident(&dups, data, data.def(d), data.body(d))
+    let ident = |dups: &std::collections::HashSet<String>| {
+        crate::opt::names::disambiguated_fn_ident(dups, data, data.def(d), data.body(d))
+    };
+    let held = data.fn_dups_memo.with(|m: &mut FnDups| {
+        m.as_mut().map(|names| {
+            let dups = &names.shared;
+            names.made.entry(d).or_insert_with(|| ident(dups)).clone()
+        })
+    });
+    held.unwrap_or_else(|| ident(&crate::opt::names::duplicate_fn_names(data)))
 }
 
-/// The function names two definitions share ([`crate::opt::names::duplicate_fn_names`]), kept
-/// on the definitions for the length of one unit's emission ([`FnDupsScope`]).  Emission holds
-/// those definitions borrowed, so no name can change while it runs; outside a scope [`c_name`]
-/// reads the names afresh.  Without it every name written read the whole table (@PLN229).  A
+/// The function names of one unit's emission, kept on the definitions for its length
+/// ([`FnDupsScope`]).  Emission holds those definitions borrowed, so no name can change while
+/// it runs; outside a scope [`c_name`] makes its name afresh.  Without it every name written
+/// read the whole table (@PLN229) and named its file against the program's directories.  A
 /// field of `Data`, not a thread-local (`@PLN226`, THREADING.md § Each thread's own state).
-type FnDups = Option<std::sync::Arc<std::collections::HashSet<String>>>;
+type FnDups = Option<FnNames>;
+
+struct FnNames {
+    /// The names two definitions share ([`crate::opt::names::duplicate_fn_names`]).
+    shared: std::collections::HashSet<String>,
+    /// The identifier of each definition named so far.
+    made: crate::fxhash::FxHashMap<u32, String>,
+}
 
 /// Holds the duplicate names for `data` while it lives, and puts back what was held before.
 struct FnDupsScope<'a>(&'a Data, FnDups);
 
 impl<'a> FnDupsScope<'a> {
     fn enter(data: &'a Data) -> Self {
-        let now = std::sync::Arc::new(crate::opt::names::duplicate_fn_names(data));
+        let now = FnNames {
+            shared: crate::opt::names::duplicate_fn_names(data),
+            made: crate::fxhash::FxHashMap::default(),
+        };
         Self(
             data,
             data.fn_dups_memo.with(|m: &mut FnDups| m.replace(now)),
