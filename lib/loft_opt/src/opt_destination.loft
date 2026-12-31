@@ -112,7 +112,7 @@ pub fn shape(b: ir::Bundle, d: integer, vo: integer, m: Memo) -> Shape {
   }
   out = compute_shape(b, d, vo);
   if trace() {
-    println(if out.rb >= 0 { "destination: {def_name(b, d)} has a twin for +{vo} answering {tuple_shape(out)}" } else { "destination: {def_name(b, d)} has no twin for +{vo}" });
+    eprintln(if out.rb >= 0 { "destination: {def_name(b, d)} has a twin for +{vo} answering {tuple_shape(out)}" } else { "destination: {def_name(b, d)} has no twin for +{vo}" });
   }
   m.keys += [key];
   m.shapes += [out];
@@ -291,12 +291,16 @@ fn skip_lines(ops: vector<ir::Node>, i: integer) -> integer {
   j
 }
 
-// One window: the optional refill of the pooled buffer, `r = f(…, B)`, `if r.ok { … } else
-// { … }` and the free of `r` against `B`.  `r` -1 for none.
+// One window: the optional refill of the pooled buffer, `r = f(…, B)`, either `if r.ok { … } else
+// { … }` or the early exit `if !r.ok { …; break/continue }` with the `ok` statements behind it, and the
+// free of `r` against `B`.  `r` -1 for none.
 struct Window {
   first: integer,
   last: integer,
   r: integer,
+  buf: integer,
+  // The failing arm is an early exit, whose own frees of the results go (`guard_else`).
+  guard: boolean,
   callee: integer,
   call_args: vector<ir::Node>,
   at: integer,
@@ -306,7 +310,7 @@ struct Window {
 }
 
 fn no_window() -> Window {
-  Window { first: -1, last: -1, r: -1, callee: -1, call_args: [], at: -1, ok_off: 0, then_ops: [], else_v: ir::NdNull }
+  Window { first: -1, last: -1, r: -1, buf: -1, guard: false, callee: -1, call_args: [], at: -1, ok_off: 0, then_ops: [], else_v: ir::NdNull }
 }
 
 fn call_of(b: ir::Bundle, v: ir::Node, name: text, args: &vector<ir::Node>) -> boolean {
@@ -319,6 +323,60 @@ fn call_of(b: ir::Bundle, v: ir::Node, name: text, args: &vector<ir::Node>) -> b
       false
     },
     _ => false,
+  }
+}
+
+fn is_free_pair(b: ir::Bundle, op: ir::Node, r: integer, buf: integer) -> boolean {
+  fa: vector<ir::Node> = [];
+  call_of(b, op, "OpFreeRefIfDistinct", fa) && len(fa) >= 2 && is_var(fa[0]!, r) && is_var(fa[1]!, buf)
+}
+
+// A block that ends by leaving the loop, or its turn.
+fn leaves_loop(v: ir::Node) -> boolean {
+  match loop_shape::unspan(v) {
+    NdBlock { block } => {
+      ops = block[0].operators;
+      never = (block[0].result[0] ?? ir::TyVoid) is TyNever;
+      last = if len(ops) > 0 { loop_shape::unspan(ops[len(ops) - 1]!) } else { ir::NdNull };
+      never && (last is NdBreak || last is NdContinue)
+    },
+    _ => false,
+  }
+}
+
+// Could `v` leave the `ok` arm without reaching its end: a `return`, a `yield`, or a `break` or `continue` of
+// a loop outside the `loops` loops of `v` it stands in?
+fn exits_arm(v: ir::Node, loops: integer) -> boolean {
+  u = loop_shape::unspan(v);
+  match u {
+    NdReturn { inner: _ } => { return true; },
+    NdYield { inner: _ } => { return true; },
+    NdBreak { n } => { return n >= loops; },
+    NdContinue { n } => { return n >= loops; },
+    _ => {},
+  }
+  inside = if u is NdLoop { loops + 1 } else { loops };
+  any(el_ir::children(u), |c| { exits_arm(c, inside) })
+}
+
+// The body of an early exit without the frees of the results `wins[0..=m]` it makes on its way out: each stands
+// there once, and nothing in it leaves the function.  `ok` false where that is not so.
+fn guard_else(b: ir::Bundle, wins: vector<Window>, m: integer, ok: &boolean) -> ir::Node {
+  match wins[m]!.else_v {
+    NdBlock { block } => {
+      bl = block[0];
+      seen = [for _ in 0..m + 1 { 0 }];
+      kept: vector<ir::Node> = [];
+      for op in bl.operators {
+        opt_non_sentinel::walk(op, fn(n: ir::Node) { if n is NdReturn || n is NdYield { seen[0] = 2; } });
+        q = -1;
+        for w in wins[0..m + 1] { if is_free_pair(b, op, w.r, w.buf) { q = w#index; } }
+        if q >= 0 { seen[q] = seen[q]! + 1; } else { kept += [op]; }
+      }
+      if !all(seen, |n| { n == 1 }) { ok = false; }
+      ir::NdBlock { block: [ir::Block { name: bl.name, operators: kept, result: bl.result, scope: bl.scope, var_size: bl.var_size }] }
+    },
+    _ => { ok = false; ir::NdNull },
   }
 }
 
@@ -375,12 +433,22 @@ fn window(b: ir::Bundle, ops: vector<ir::Node>, i: integer) -> Window {
     NdIf { cond, t, f } => { test = cond; then_v = t; else_v = f; },
     _ => return no_window(),
   }
-  fi = skip_lines(ops, ki + 1);
-  if fi >= len(ops) {
+  no: vector<ir::Node> = [];
+  if call_of(b, test, "OpNot", no) && len(no) == 1 {
+    ga: vector<ir::Node> = [];
+    if !call_of(b, no[0]!, "OpGetBoolean", ga) || len(ga) < 2 || !is_var(ga[0]!, r) || !leaves_loop(then_v) || !(loop_shape::unspan(else_v) is NdNull) {
+      return no_window();
+    }
+    off = int(ga[1]!) ?? return no_window();
+    for j in ki + 1..len(ops) {
+      if is_free_pair(b, ops[j]!, r, buf) {
+        return Window { first: i, last: j, r: r, buf: buf, guard: true, callee: callee, call_args: call_args, at: at, ok_off: off, then_ops: ops[ki + 1..j], else_v: loop_shape::unspan(then_v) };
+      }
+    }
     return no_window();
   }
-  fa: vector<ir::Node> = [];
-  if !call_of(b, ops[fi]!, "OpFreeRefIfDistinct", fa) || len(fa) < 2 || !is_var(fa[0]!, r) || !is_var(fa[1]!, buf) {
+  fi = skip_lines(ops, ki + 1);
+  if fi >= len(ops) || !is_free_pair(b, ops[fi]!, r, buf) {
     return no_window();
   }
   ta: vector<ir::Node> = [];
@@ -392,7 +460,7 @@ fn window(b: ir::Bundle, ops: vector<ir::Node>, i: integer) -> Window {
     NdBlock { block } => block[0].operators,
     _ => return no_window(),
   };
-  Window { first: i, last: fi, r: r, callee: callee, call_args: call_args, at: at, ok_off: ok_off, then_ops: then_ops, else_v: else_v }
+  Window { first: i, last: fi, r: r, buf: buf, guard: false, callee: callee, call_args: call_args, at: at, ok_off: ok_off, then_ops: then_ops, else_v: else_v }
 }
 
 // What the chain's last `ok` arm holds: the element's mint (statement indices) and where it
@@ -708,22 +776,30 @@ pub fn site(b: ir::Bundle, ops: vector<ir::Node>, i: integer, d: integer, m: Mem
         post += [rewrite(b, w.then_ops[j]!, false, arm.e, rs, shapes, arm.aliases, fine)];
       }
     }
+    for op in pre { if exits_arm(op, 0) { fine = false; } }
+    for op in post { if exits_arm(op, 0) { fine = false; } }
+    failing = if w.guard { guard_else(b, wins, lv, fine) } else { w.else_v };
     if !fine {
       return no_site();
     }
     for r in rs {
-      if mentions(w.else_v, r) > 0 {
+      if mentions(failing, r) > 0 {
         return no_site();
       }
     }
-    if mentions(w.else_v, arm.e) > 0 {
+    for a in arm.aliases {
+      if a#index % 2 == 0 && mentions(failing, a) > 0 {
+        return no_site();
+      }
+    }
+    if mentions(failing, arm.e) > 0 {
       return no_site();
     }
     k = scalar_at(shapes[lv]!, w.ok_off);
     if k < 0 || shapes[lv]!.scalars[k]!.shape != "bool" {
       return no_site();
     }
-    levels += [Level { callee: w.callee, call_args: [], at: w.at, shape: shapes[lv]!, ok: k, dest: arm.dests[lv]!, pre: pre, post: post, else_v: w.else_v }];
+    levels += [Level { callee: w.callee, call_args: [], at: w.at, shape: shapes[lv]!, ok: k, dest: arm.dests[lv]!, pre: pre, post: post, else_v: failing }];
   }
   // The calls' arguments: no reach into the container; a scalar of an earlier result named.
   f = b.data.definitions[d]!.variables;
@@ -760,7 +836,7 @@ pub fn site(b: ir::Bundle, ops: vector<ir::Node>, i: integer, d: integer, m: Mem
     }
   }
   if trace() {
-    println("destination: {def_name(b, d)} builds {len(wins)} call(s) of {def_name(b, wins[0]!.callee)}(…) in one element");
+    eprintln("destination: {def_name(b, d)} builds {len(wins)} call(s) of {def_name(b, wins[0]!.callee)}(…) in one element");
   }
   Site { first: w0.first, last: w0.last, mint: [for j in arm.mint { t_ops[j]! }], levels: levels }
 }

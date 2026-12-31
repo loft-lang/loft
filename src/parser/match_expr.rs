@@ -123,6 +123,7 @@ impl Parser {
         let outer_subject = std::mem::take(&mut self.match_subject);
         let outer_arm_facts = std::mem::take(&mut self.match_arm_facts);
         let outer_root = std::mem::replace(&mut self.match_subject_root, u16::MAX);
+        let outer_place = std::mem::replace(&mut self.match_place, Value::Null);
         let mut r = self.parse_match_inner(code);
         if std::mem::replace(&mut self.match_takes_null, outer_null)
             && let Value::Block(bl) = code.unspan_mut()
@@ -145,6 +146,7 @@ impl Parser {
         let arm_facts = std::mem::replace(&mut self.match_arm_facts, outer_arm_facts);
         self.match_subject = outer_subject;
         self.match_subject_root = outer_root;
+        self.match_place = outer_place;
         if !matches!(r.base(), Type::Void | Type::Null | Type::Never) {
             self.settle_join(&arm_facts);
         } else if self.abstract_on() {
@@ -251,6 +253,7 @@ impl Parser {
             self.state_route(&format!("match_subject={shown}"));
         }
         self.match_subject_root = self.subject_place_root(&subject);
+        self.match_place = subject.clone();
         // @PLN187 — a tuple subject is inspected position by position, by its patterns; any
         // other abstract subject is read by the match itself.
         let subject_fact = std::mem::take(&mut self.operand_fact);
@@ -2238,6 +2241,7 @@ impl Parser {
         let v = self.pattern_binding(name, subject_type);
         if v != u16::MAX {
             self.vars.defined(v);
+            self.mark_capture_view(v);
             // A record subject is bound through the projection node a view is spelled as
             // (`s = o.inner`, `@FR-R-CopyView`'s `OpGetField(a, 0)`): a plain `Set` from a
             // record variable is a COPY at codegen (`@FR-B-Copy`), and the capture is a view.
@@ -2674,6 +2678,11 @@ impl Parser {
             self.name_capture(name, v);
             self.pattern_binds_pending
                 .push((name.to_string(), (before != u16::MAX).then_some(before)));
+            // A record captured is a place in the subject (`@FR-P-Cap-View`); a `..rest` list is
+            // built apart, so only the capture of a whole list is marked, where it is made.
+            if matches!(tp.base(), Type::Reference(_, _)) {
+                self.mark_capture_view(v);
+            }
         }
         v
     }

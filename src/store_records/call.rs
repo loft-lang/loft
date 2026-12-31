@@ -869,6 +869,17 @@ impl Run<'_> {
         );
     }
 
+    /// Does the frame release `src` by its type's cascade, with no hand-off flag beside it?
+    fn releases_without_a_flag(&self, src: u16) -> bool {
+        let function = &self.data.def(self.d_nr).variables;
+        src < function.count()
+            && self.data.release_cascade_nr(function.tp(src)) != u32::MAX
+            && function.var(crate::variables::VarName::made(&format!(
+                "__hoff_{}",
+                function.name(src)
+            ))) == u16::MAX
+    }
+
     /// The record variable a member copy's source projects out of: `OpGetField(w, …)`, or out of
     /// a block whose value is `w` (`OpGetField({#ncr w = mk(); …; w}, …)`, a `!`-unwrapped call),
     /// or a member of a tuple that only views the stored tuple in `w` (`__tconv_1.0`, read out of a
@@ -1931,6 +1942,21 @@ impl Run<'_> {
                 if self.sites[k.site as usize].backing && !into.contains(&k) {
                     s.lease_copied.insert(k, dst);
                 }
+            }
+        }
+        // So does a struct written over another that holds closures: the place's closures are
+        // released as displaced and the copy takes `src`'s over, so `src`'s own cascade is the
+        // second release of one closure (`@FR-L-CapOwn`, loft#3565).  Where a hand-off flag tells
+        // which paths wrote it, the flag's guard spares it.
+        if d == ops.copy_record
+            && let Some(Value::Var(src)) = args.first().map(Value::unspan)
+            && let Some(Value::Block(b)) = args.get(1).map(Value::unspan)
+            && b.name == "displaced_closures"
+            && let Some(host) = self.holder_root(b.operators.last())
+            && self.releases_without_a_flag(*src)
+        {
+            for k in Self::stores_of(&Self::pts(&s, *src)) {
+                s.lease_copied.insert(k, host);
             }
         }
         // A copy's source computed by its argument (a literal built in a work reference and

@@ -1,4 +1,5 @@
 uncarried	0
+port	selfhost/src/el_constant_place.loft
 port	selfhost/src/el_binder_refusal.loft
 port	lib/loft_syntax/src/syntax.loft
 port	selfhost/src/el_buffer_exits.loft
@@ -43,7 +44,6 @@ registered	@FR-F-ParamHeap	Whether a parameter is handed on to a `&` is the port
 registered	@FR-F-Render	The port renders a value through `string_expression`; the assignment does not.	selfhost/src/el_ex_format.loft
 registered	@FR-G-Delegate	The port delegates to a sub-generator in `yield_from`.	selfhost/src/el_ex_loop.loft
 registered	@FR-H-View-Drop	The port's scope pass refuses a drop through a member view.	selfhost/src/scope_reshape_refusals.loft
-registered	@FR-H-WriteLocked-Static	The port copies a constant argument a callee writes in `constant_arg_needs_copy`.	selfhost/src/el_ex_call.loft
 registered	@FR-I-Keep	The port keeps a cursor's declared type in `convert_cursor_keeps`.	selfhost/src/el_convert.loft
 registered	@FR-I-Narrow-Opt	The port's checked narrowing to a nullable narrow type is `checked_narrowing`.	selfhost/src/el_ex_cast.loft
 registered	@FR-I-Resume	The port resumes a keyed walk by key in `step_key_last_expr`.	selfhost/src/el_ex_iter_attr.loft

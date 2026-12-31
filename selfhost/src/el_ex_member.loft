@@ -6,6 +6,7 @@
 // defaults filled; a method call `x.name(args)` and the definition its receiver selects
 // (`find_fn`); and a call through a function reference.
 use el_binder_refusal;
+use el_constant_place;
 use el_ex_base::*;
 use el_link_records;
 use per_file;
@@ -63,7 +64,6 @@ use el_auto_use;
 use el_ex_proof;
 use ir_pass_tree;
 use scope_displaced_closure;
-use scope_closure_copy;
 use scope_variants;
 use el_ex_substitute;
 use el_ex_slot;
@@ -1424,6 +1424,8 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     given += [x];
     if e.first_pass {
       pt_p1 = pts[len(given) - 1] ?? ir::TyVoid;
+      // (The copy of a constant's argument is named on both passes.)
+      _ = el_ex_call::copy_constant_fn_value_arg(e, vars, x.code, x.tp, pt_p1, len(given) <= 32 && (fconsts >> (len(given) - 1)) & 1 == 1, ae!);
       if el_types::base(pt_p1) is TyRefVar {
         lv_p1 = match el_ir::unspan(x.code) { NdVar { n: lvp } => lvp, _ => -1 };
         // `@FR-N-Guard` — the first pass's record of what a loop body writes: a local handed to
@@ -1472,7 +1474,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
       refuse_known(e, x.tp, "an argument to a function value of another type: {type_kind(x.tp)} for {type_kind(pt)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
-    list += [c!];
+    list += [el_ex_call::copy_constant_fn_value_arg(e, vars, c!, x.tp, pt, len(list) < 32 && (fconsts >> len(list)) & 1 == 1, -1)];
   }
   // `fill_held_defaults` (`@FR-F-Default-Held`): the arguments left out are the function's defaults.
   written = if e.first_pass { given } else { [for g in given { ex(list[g#index] ?? g.code, g.tp) }] };
@@ -2933,7 +2935,8 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     el_diag::note_list_write(e, vars, "remove", x.code, x.tp, at);
     return vector_remove(e, vars, at, ex(x.code, match x.tp { TyRefVar { inner: ri2 } => ri2, _ => x.tp }), ex(list[1], types[1]));
   }
-  is_mspecial_name = name == "reserve" || name == "reverse" || name == "insert" || name == "sort" || name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if";
+  // (`any`, `all` and `count_if` are functions of the list alone, `any(v, …)`, and no method of it.)
+  is_mspecial_name = name == "reserve" || name == "reverse" || name == "insert" || name == "sort" || name == "map" || name == "filter" || name == "reduce";
   muser_applies = is_mspecial_name && ((el_dispatch::program_declares_fn(e, name) && el_dispatch::program_definition_applies(e, -1, name, types)) || (e.first_pass && el_dispatch::file_has_pending_fn(e, name)));
   mspecial = if is_mspecial_name && !muser_applies { name } else { "" };
   if mspecial == "reserve" && !el_ex_store::own_reserve(e, types[0] ?? ir::TyVoid) {
@@ -2988,9 +2991,6 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
       list[0] = x.code;
       types[0] = x.tp;
     }
-  }
-  if (mspecial == "any" || mspecial == "all" || mspecial == "count_if") && !el_ex_generic::open_types(e, types) {
-    return el_ex_loop::predicate_call(e, vars, at, name, list, types);
   }
   if mspecial == "reduce" {
     if len(list) != 3 || !(el_types::base(types[2]!) is TyFunction) {
@@ -3793,7 +3793,7 @@ pub fn foreign_member_cure(t: ir::TypeT, name: text) -> text {
 pub fn answers_own_closure(e: el::El, vars: el_vars::Vars, call: ir::Node) -> boolean {
   through = scope_fn::value_call(call);
   if through >= 0 {
-    return !scope_closure_copy::given_answer_refusal_off() && through < len(vars.vars) && scope_displaced_closure::answers_a_function(el_vars::tp(vars, through));
+    return !scope_fn::given_answer_refusal_off() && through < len(vars.vars) && scope_displaced_closure::answers_a_function(el_vars::tp(vars, through));
   }
   match el_ir::unspan(call) {
     NdCall { def_nr, args } => {

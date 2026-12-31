@@ -1,0 +1,7 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// The other half.  The edits to study: give `back` a body of `n` (the circle opens), or one that
+// may replace the list (`if n > 90 { e.ds = []; }`: the loop variable in the program becomes a copy).
+use circ_a;
+pub fn back(e: circ_a::E, n: integer) -> integer { circ_a::go(e, n) }

@@ -19,7 +19,6 @@ use scope_fn;
 use ir_pass_tree;
 use scope_capture_copy;
 use scope_displaced_closure;
-use scope_closure_copy;
 use scope_arm_release;
 
 // Write every held answer of the bodies from `from` on where it is given.
@@ -390,7 +389,7 @@ pub fn hands_back(b: ir::Bundle, f: ir::Function, call: ir::Node) -> boolean {
       g.def_type == 1 && !ir_pass_tree::is_operator(g) && scope_fn::base(g.returned[0] ?? ir::TyVoid) is TyFunction
         && len([for a in args if !scope_displaced_closure::takes_closure(b, def_nr, a#index) && lends(b, f, a) { 1 }]) > 0
     },
-    NdCallRef { args } => scope_closure_copy::given_answer_refusal_off() && len([for a in args if lends(b, f, a) { 1 }]) > 0,
+    NdCallRef { args } => scope_fn::given_answer_refusal_off() && len([for a in args if lends(b, f, a) { 1 }]) > 0,
     _ => false
   }
 }

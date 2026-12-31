@@ -165,7 +165,7 @@ pub fn check_given_answers(e: el::El) {
   ats = [for p in e.value_at { p }];
   e.value_fn = [];
   e.value_at = [];
-  if scope_closure_copy::given_answer_refusal_off() {
+  if scope_fn::given_answer_refusal_off() {
     return;
   }
   refused: vector<integer> = [];

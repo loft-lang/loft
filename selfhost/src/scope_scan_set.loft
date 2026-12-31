@@ -803,6 +803,15 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     value = lifted;
     unspanned = scope_fn::unspan(value);
     rebuilt_value = true;
+  } else if unspanned is NdTuple {
+    tuple_home = scope_scan::get(s.var_scope, v);
+    member_temps: vector<integer> = [];
+    held_members = scope_args::lift_viewed_member_arms(s, b, value, scope_fn::tp(f, v), if tuple_home < 0 { s.scope } else { tuple_home }, f, member_temps);
+    if len(member_temps) > 0 {
+      value = held_members;
+      unspanned = scope_fn::unspan(value);
+      rebuilt_value = true;
+    }
   }
   s.first_set = scope_fn::NONE;
   // A branch JOIN hands over each arm's construction.
