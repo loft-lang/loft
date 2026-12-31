@@ -552,6 +552,9 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
   A place where loft in loft points further to the right than the Rust is looked at one by one,
   and changed where it is the less clear one: the `column` rows of
   [refusal_places.tsv](probes/refusal_places.tsv).
+- **R24 — the standard library does not say where a symbolic link leads (owner).**  Links are the
+  platform's own; a program that wants to be specific to a platform calls that platform's tool.
+  The tools of loft in loft keep the function they use themselves (`crt_os::real_path`).
 
 ## Open design questions
 
