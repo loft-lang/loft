@@ -532,6 +532,26 @@ impl Run<'_> {
                     let named = Self::stores_of(&Self::pts(&st, *x));
                     self.fn_borrowed.entry(*x).or_default().extend(named);
                 }
+                // A call through a function value (`lent_to`): the closure it answers is the
+                // name's own, and what that closure may hold is not.
+                let mut last = val.unspan();
+                while let Value::Block(b) = last
+                    && let Some(answer) = b.operators.last()
+                {
+                    last = answer.unspan();
+                }
+                if let Value::CallRef(g, _) = last
+                    && matches!(
+                        self.data.def(self.d_nr).variables.tp(*x).base(),
+                        crate::data::Type::Function(..)
+                    )
+                {
+                    let named: Vec<SKey> = Self::stores_of(&Self::pts(&st, *x))
+                        .into_iter()
+                        .filter(|k| !matches!(self.sites[k.site as usize].origin, Some(Origin::ValueCall(h)) if h == *g))
+                        .collect();
+                    self.fn_borrowed.entry(*x).or_default().extend(named);
+                }
                 // …and so does a name bound to that fn-ref (what a rebind displaces is kept in one).
                 if let Value::Var(y) = val.unspan()
                     && self.fn_borrowed.contains_key(y)
@@ -712,7 +732,19 @@ impl Run<'_> {
                     }
                 }
                 Self::take_handed(args, &vals, &mut s);
-                let mut answer = self.value_call_answer(v, *g, &vals, &mut s);
+                // What the call took over is the callee's: the answer names it no more.
+                let left: Vec<Val> = args
+                    .iter()
+                    .zip(&vals)
+                    .map(|(a, v)| {
+                        if crate::variants::by_value::is_handed(a) {
+                            Val::null()
+                        } else {
+                            v.clone()
+                        }
+                    })
+                    .collect();
+                let mut answer = self.value_call_answer(v, *g, &left, &mut s);
                 answer.pts.extend(self.lent_to(*g, args, &vals));
                 Some((s, answer))
             }

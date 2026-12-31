@@ -2165,6 +2165,7 @@ fn clone_run_for_shadow(r: Run) -> Run {
     standdown_drops: r.standdown_drops,
     released_records: r.released_records,
     fn_record: r.fn_record,
+    fn_borrowed: r.fn_borrowed,
     leaving: r.leaving,
     protected: [for pr in r.protected { pr }],
     has_call_bracket: r.has_call_bracket,
@@ -2703,6 +2704,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       }
       twin = store_records_pairs::pairs_bound(r, s, x, val);
       store_records_pairs::pairs_fn_ref_bound(r, s, x);
+      note_borrowed(r, s, x, val_u);
       if twin != null && copied == null && copy_alias() {
         q = twin!;
         lo = if q < x { q } else { x };

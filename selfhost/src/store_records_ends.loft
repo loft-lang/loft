@@ -155,7 +155,69 @@ pub fn use_points(r: Run, st: State, h: integer) {
 }
 
 pub fn end_var(r: Run, st: State, v: integer, how: text, report: boolean) {
+  // A closure's release ends no store the closure only holds for another name.
+  for e in r.fn_borrowed {
+    if e.fn_var == v {
+      own = [for sk in stores_of(state_pts(st, v)) if !fn_borrows(r, v, sk) { sk }];
+      end_only(r, st, v, how, report, true, own);
+      return;
+    }
+  }
   end_only(r, st, v, how, report, false, []);
+}
+
+// Does the closure in `v` hold store `sk` for another name, bound in this pass of a loop or while the
+// store was the newest of its site?  `LOFT_RECORDS_NO_OLDER_BORROW=1` asks this pass only.
+pub fn fn_borrows(r: Run, v: integer, sk: integer) -> boolean {
+  older = skey_older(sk) && env_variable("LOFT_RECORDS_NO_OLDER_BORROW") == null;
+  for e in r.fn_borrowed {
+    if e.fn_var == v {
+      return iset_has(e.stores, sk) || older && iset_has(e.stores, skey(skey_site(sk), false));
+    }
+  }
+  false
+}
+
+// `x = val`: where a call through a function value answers a closure (`store_records_call::lent_to`),
+// that closure is the name's own and what it may hold is not; a name bound to that one borrows the
+// same.
+pub fn note_borrowed(r: Run, st: State, x: integer, val: ir::Node) {
+  if !(scope_fn::base(scope_fn::tp(r.b.data.definitions[r.d_nr]!.variables, x)) is TyFunction) {
+    return;
+  }
+  last = binds::unspan_node(val);
+  while last is NdBlock {
+    ops = scope_fn::children(last);
+    if len(ops) == 0 {
+      break;
+    }
+    last = binds::unspan_node(ops[-1]!);
+  }
+  lent: vector<integer> = [];
+  for sk in stores_of(state_pts(st, x)) {
+    site = skey_site(sk);
+    holds = match last {
+      NdCallRef { var: g } => site < 0 || site >= len(r.sites) || r.sites[site]!.origin_kind != OR_VALUE_CALL || r.sites[site]!.origin_nr != g,
+      NdVar { n: y } => env_variable("LOFT_RECORDS_NO_OLDER_BORROW") == null && fn_borrows(r, y, sk),
+      _ => false
+    };
+    if holds {
+      lent = iset_add(lent, sk);
+    }
+  }
+  if len(lent) == 0 {
+    return;
+  }
+  for e in r.fn_borrowed {
+    if e.fn_var == x {
+      for sk in e.stores {
+        lent = iset_add(lent, sk);
+      }
+    }
+  }
+  next: vector<FnBorrowed> = [for e in r.fn_borrowed if e.fn_var != x { e }];
+  next += [FnBorrowed { fn_var: x, stores: lent }];
+  r.fn_borrowed = next;
 }
 
 #long "inherited"
