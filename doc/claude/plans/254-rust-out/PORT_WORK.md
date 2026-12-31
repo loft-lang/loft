@@ -568,8 +568,9 @@ command beside its Rust (2026-12-27); "read" is that and no more.  The host tool
 | 39 | `--report-copies` was taken and said nothing | **written** (`post_scope_avoidable_copy.loft`), `calls_copies`; to run on the next port |
 | 40 | Values that wait in nested calls past 64 KiB (@C149) are refused where a program is interpreted, not where it is compiled: there it runs, and answers right.  The Rust refuses both | open: the writer of the bytecode counts what waits, and a compiled program has none; `said/owed.txt` has the program |
 | 41 | `loft` copied to a folder of its own runs nothing: it looks for `libcrt_shim_*.so` beside it.  The Rust's runs a program, its tests and `symbols` from a bare copy (`exit_codes.rs::a_copied_binary_runs_on_its_embedded_stdlib`) | open: the build that is released links the shim into the binary; the test then has a loft form in `started_program_test.loft` |
-| 40 | A file without `main` was refused under `--native`, an empty test file too, and every interpreted program with `engine_host` (its natives that answer a text were not known) | **written** (`lil_cli.loft`, `lil_components.loft`), `calls_own_modules`, `kernel_serves_test.loft`; to run on the next port |
-| 41 | A syntax error in a library was not told, or as a wrong `use` | **written** (`syntax.loft`, `el_def_package.loft`), `calls_own_modules`; to run on the next port |
+| 42 | A file without `main` was refused under `--native`, an empty test file too, and every interpreted program with `engine_host` (its natives that answer a text were not known) | **written** (`lil_cli.loft`, `lil_components.loft`), `calls_own_modules`, `kernel_serves_test.loft`; to run on the next port |
+| 43 | A syntax error in a library was not told, or as a wrong `use` | **written** (`syntax.loft`, `el_def_package.loft`), `calls_own_modules`; to run on the next port |
+| 44 | The run ledger (`LOFT_LEDGER`): what a test run asked of each fault site. Its C part is there (`src/c/loft_ledger.h`); the sites on the IR (`src/opt/ledger_sites.rs`) and the file it writes (`src/ledger.rs`) have no loft half | open: `LOFT_LEDGER=l.tsv loft --tests t.loft` writes no file; four tests of `tests/ledger.rs` wait for it |
 
 **Done when** each row has a test that needs no Rust, or a ruling that the feature goes, taken in the
 Rust first.

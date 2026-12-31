@@ -43,3 +43,6 @@ fn test_what_whole_runs_answer_too() { called::part_holds("calls_runs", 35, 1, 2
 
 fn test_values_that_wait_in_nested_calls() { called::holds("calls_pending", 2); }
 fn test_a_buffer_that_is_filled_again_stays_small() { called::holds("calls_bounded", 1); }
+
+// A test that crosses the ceiling of the heap fails alone, and is told what filled it.
+fn test_the_ceiling_of_the_heap() { called::holds("calls_ceiling", 2); }
