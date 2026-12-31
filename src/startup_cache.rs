@@ -190,6 +190,10 @@ struct ManifestState {
     wasm_bridge_routes: Vec<(String, String, String)>,
     wasm_bridge_packages: Vec<(String, String)>,
     wasm_bridge_host_js: Vec<String>,
+    /// The `[[font]]` and `[[embed]]` declarations of every package a `use` reached: what a page
+    /// built from this program carries for its libraries (`Parser::register_page_declarations`).
+    declared_fonts: Vec<crate::manifest::FontDecl>,
+    declared_embeds: Vec<crate::manifest::EmbedDecl>,
     /// @PLN204 — `w32src <source>` / `wideinst <def>`: the 32-bit regime's sources and the
     /// instances of 64-bit templates (`Data::width32_state`).  A warm load without them read
     /// every file as 64-bit, and the C of a `#width 32` program lost its `int32_t`.
@@ -432,6 +436,27 @@ fn manifest_state(
         wasm_bridge_host_js.push(rest.to_string());
         next = lines.next();
     }
+    let mut declared_fonts = Vec::new();
+    while let Some(rest) = next.and_then(|l| l.strip_prefix("wbfont ")) {
+        let [family, native, url, stylesheet] = told(rest)?;
+        declared_fonts.push(crate::manifest::FontDecl {
+            family,
+            native,
+            url,
+            stylesheet,
+        });
+        next = lines.next();
+    }
+    let mut declared_embeds = Vec::new();
+    while let Some(rest) = next.and_then(|l| l.strip_prefix("wbembed ")) {
+        let [path, source, root] = told(rest)?;
+        declared_embeds.push(crate::manifest::EmbedDecl {
+            path,
+            source,
+            root: root?,
+        });
+        next = lines.next();
+    }
     let mut width32_sources = Vec::new();
     while let Some(rest) = next.and_then(|l| l.strip_prefix("w32src ")) {
         width32_sources.push(rest.parse().ok()?);
@@ -487,9 +512,41 @@ fn manifest_state(
         wasm_bridge_routes,
         wasm_bridge_packages,
         wasm_bridge_host_js,
+        declared_fonts,
+        declared_embeds,
         width32_sources,
         wide_instances,
     })
+}
+
+/// The values of a declaration on one line of the manifest, TAB-separated: `=<value>` with its
+/// control characters escaped, `-` for one the declaration leaves out.  Read back by [`told`].
+#[cfg(feature = "mmap")]
+fn tell(values: &[Option<&str>]) -> String {
+    let cells: Vec<String> = values
+        .iter()
+        .map(|v| {
+            v.map_or_else(
+                || "-".to_string(),
+                |v| format!("={}", crate::compile::escape_text(v)),
+            )
+        })
+        .collect();
+    cells.join("\t")
+}
+
+/// The `N` values [`tell`] wrote; `None` for any other line.
+#[cfg(feature = "mmap")]
+fn told<const N: usize>(line: &str) -> Option<[Option<String>; N]> {
+    let mut values = Vec::with_capacity(N);
+    for cell in line.split('\t') {
+        values.push(match cell.strip_prefix('=') {
+            Some(v) => Some(crate::compile::unescape_text(v)),
+            None if cell == "-" => None,
+            None => return None,
+        });
+    }
+    values.try_into().ok()
 }
 
 /// [`warm_miss`] for the manifest reader.
@@ -712,6 +769,8 @@ pub fn warm_load_program(
         p.diagnostics.restore_from_cache(e);
     }
     p.native_lib_regs = state.native_lib_regs;
+    p.data.declared_fonts = state.declared_fonts;
+    p.data.declared_embeds = state.declared_embeds;
     replay_parse_state(
         &mut p.data,
         state.wasm_bridge_routes,
@@ -925,6 +984,14 @@ fn manifest_body(
     }
     for host_js in &p.data.wasm_bridge_host_js_files {
         let _ = writeln!(lines, "wbhostjs {host_js}");
+    }
+    for f in &p.data.declared_fonts {
+        let values = [&f.family, &f.native, &f.url, &f.stylesheet].map(Option::as_deref);
+        let _ = writeln!(lines, "wbfont {}", tell(&values));
+    }
+    for e in &p.data.declared_embeds {
+        let values = [e.path.as_deref(), e.source.as_deref(), Some(&e.root)];
+        let _ = writeln!(lines, "wbembed {}", tell(&values));
     }
     let (width32_sources, wide_instances) = p.data.width32_state();
     for src in width32_sources {
@@ -1411,6 +1478,8 @@ mod ncrate_manifest_tests {
             ("wbroute n_x foo bridge_x\n", false),
             ("wbpkg foo /pkgs/foo\n", false),
             ("wbhostjs /pkgs/foo/host.js\n", false),
+            ("wbfont =F\t-\t=f.woff2\t-\n", true),
+            ("wbembed =a b.txt\t-\t=/pkgs/foo\n", true),
             ("w32src 3\n", true),
             ("wideinst 1200\n", true),
         ] {
@@ -1420,6 +1489,8 @@ mod ncrate_manifest_tests {
                 "wbroute ",
                 "wbpkg ",
                 "wbhostjs ",
+                "wbfont ",
+                "wbembed ",
                 "w32src ",
                 "wideinst ",
             ]

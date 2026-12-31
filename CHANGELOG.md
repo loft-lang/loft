@@ -1241,6 +1241,9 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A page built a second time keeps the fonts and files of its libraries.**  `--html` on an unchanged program left out
+what a library declares with `[[font]]` and `[[embed]]`, and said nothing; the first build had them (loft#3662).
+
 A function that calls itself with `return f(…)` and answers a part of a parameter compiles again when it has a local
 with an `operator drop` that holds a stored `reference<T>`.  It stopped with "Incorrect var __ret_1" (loft#3655).
 
