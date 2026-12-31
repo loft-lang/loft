@@ -73,7 +73,7 @@ fn test_an_answer_that_is_only_read_is_a_buffer_of_the_caller() {
     "n_sum_evens: n, __ref_1",
     "n_cross: s1, k1, s2, k2, __ref_1, __ref_2",
     "n_styles: shift, k, __ref_1",
-    "n_first_word: shift, k, ___tret_1",
+    "n_first_word: shift, k, ___tret_1, __ref_1",
     "n_note: k, shift, n, __ref_1",
     "n_deep: n, __ref_1",
     "n_pass: shift, k, rs",
