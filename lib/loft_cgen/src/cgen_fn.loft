@@ -1972,6 +1972,19 @@ fn fn_ref_field_read(x: Cx, w: W, all: vector<ir::Node>, target: text, ind: inte
   }
 }
 
+// May a value function `d` calls name a function of another file, in a build that writes each file's
+// unit apart (@PLN249)?  An owning version is written beside its function's body, and a unit
+// compiled apart cannot know that this call wants one: the whole build answers.
+fn beyond_reach(b: ir::Bundle, d: integer) -> boolean {
+  home = binds::home_of(b, d);
+  for o in b.data.definitions {
+    if o.def_type == 1 && binds::out_of_home(b, home, o#index) {
+      return true;
+    }
+  }
+  false
+}
+
 // A call through function value `v` (`call_ref`): the dispatcher of its signature.
 #long "inherited"
 fn call_ref(x: Cx, w: W, v: integer, args: vector<ir::Node>, ind: integer) -> E {
@@ -2027,8 +2040,8 @@ fn call_ref(x: Cx, w: W, v: integer, args: vector<ir::Node>, ind: integer) -> E 
   xs: vector<text> = [for _ in 0..len(shapes) { "" }];
   modes: vector<text> = [];
   mode_nums: vector<integer> = [];
-  // Each parameter's mode: a value (0), a link to a variable (1), a store place (2) — the last
-  // reaches each function through its place twin (`twin_name`).
+  // Each parameter's mode: a value (0), a link to a variable (1), a store place (2), which
+  // reaches each function through its place twin (`twin_name`), a closure handed over (3).
   flag_tp = ir::TyRefVar { inner: ir::TyBoolean };
   for s in shapes {
     i = s#index;
@@ -2050,8 +2063,15 @@ fn call_ref(x: Cx, w: W, v: integer, args: vector<ir::Node>, ind: integer) -> E 
       modes += ["{s}:1"];
       mode_nums += [1];
     } else {
-      modes += ["{s}:0"];
-      mode_nums += [0];
+      // A closure handed over reaches each function's owning version (3).
+      handed = binds::is_handed(args[i]!);
+      if handed && x.per_file && beyond_reach(x.b, w.index) {
+        refuse(w, "a closure handed over through a function value, which another file may have made");
+        return none();
+      }
+      m = if handed { 3 } else { 0 };
+      modes += ["{s}:{m}"];
+      mode_nums += [m];
     }
   }
   ret_ref = ((fn_consts >> 32) & 1) != 0;

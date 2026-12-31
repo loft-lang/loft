@@ -111,6 +111,8 @@ mod convert;
 mod delivery;
 mod displaced_closure;
 pub(crate) use closure_keep::value_may_carry_fnref;
+pub(crate) use drops::closure_runs_hooks;
+
 pub(crate) use displaced_closure::{
     answer_is_the_callers, answers_own_closure, leaves, released_here,
 };

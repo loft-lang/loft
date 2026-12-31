@@ -3846,7 +3846,8 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   // (`@FR-L-FieldCall`).
   if op == "=" {
     ffr = el_types::base(x.tp) is TyFunction && match el_ir::unspan(x.code) { NdBlock { block: fb } => fb[0].name == "fn_ref_field_read", _ => false };
-    if ffr && v >= 0 {
+    // (Not on the first pass: whether the field may hold a closure record is known after it.)
+    if ffr && v >= 0 && !e.first_pass {
       el_vars::set_skip_free(vars, v, "parse_assign_op_inner");
     }
     // (On the first pass too the bound value borrows nothing: the local is typed by it.)
