@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
-//! `@FR-B-Copy` — may a call of a function run code that no body names?
+//! @I60 — the scope and lifetime tracker.  `@FR-B-Copy` — may a call of a function run code that no body names?
 //!
 //! What a function value or a generator writes is no fact of any body, so whatever was handed to
 //! one may change where it runs.  A function runs such code itself by a call through a function
