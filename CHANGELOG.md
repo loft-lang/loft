@@ -126,8 +126,8 @@ such a link, stay as they were (loft#3453).
 `struct S { es: vector<E>, by: hash<E[k]> }`, `f = add; f(s.es, 2)` added the record to the list and left the hash
 without it.  Which function `f` holds is not known at the call, so it is refused where the parameter is a `&` one:
 call the function by its name, which fills both now, or hand over the struct.  A function that writes
-`h[key] = record` is refused `s.by` for the same reason `s.by[key] = record` is, and a link that may name one of
-two lists is not handed on (loft#3466).
+`h[key] = record` is refused `s.by` for the same reason `s.by[key] = record` is, and a link that may name
+lists of two records is not handed on (loft#3466).
 
 **A JSON number is written back as the number it was.**  `12345678901234567890` in a `JsonValue` came back as
 `12345678901234567000`, `1e400` as `null`, and `-9223372036854775808` was null.  Such a number now keeps the
@@ -1224,6 +1224,13 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 `missing: Pin { c: Green }`.
 
 ### Bug fixes
+
+**A link that may name either of two lists of one struct writes both of them and their index.**  After
+`w = &s.es; if c { w = &s.more; }`, with a hash of the same records beside the lists, `w.remove(i)`,
+`w.insert(i, r)`, `w[i] = r`, `w[i] = null`, a `#remove` in a walk, `w += other` and `w = []` changed one list
+and left the other, or the hash, as it was.  Every list and the hash follow now, and `i` is a place in the list
+`w` names.  A function that is handed `w` and a closure that captured it do the same.  Also,
+`w = [r] + w` filed the records of the list in the hash twice, with a link to one list as well (loft#3591).
 
 **A record written below a call runs that call once, and first.**  In `rows(c)[at(c)] = made(c)`, `person(c).home =
 made(c)` and the same with a value that may be absent, `made` ran before `rows` and `person`; a tuple written into an

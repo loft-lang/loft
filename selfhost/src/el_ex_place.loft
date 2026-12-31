@@ -30,6 +30,7 @@ use own;
 use el_expressions;
 use el_ex_assign;
 use el_group;
+use el_group_several;
 use el_ex_compound;
 use el_ex_member;
 use el_keyed_assign;
@@ -188,6 +189,7 @@ pub fn place_assignment(e: el::El, vars: el_vars::Vars, op: text, target: intege
   vars.read_target = kept_read.tp;
   vars.enum_hint = kept_place_hint;
   // `parse_assign_op`: a write to a constrained field is followed by its check.
+  r.code = el_group_several::by_record(e, vars, r.code);
   if len(fc) > 0 && !e.first_pass && !el_ir::is_null(r.code) {
     return ex(ir::NdInsert { items: [r.code] + fc }, r.tp);
   }
@@ -2302,7 +2304,7 @@ fn grouped_vector_elem(e: el::El, vars: el_vars::Vars, place: ir::Node) -> boole
 // index evaluated once, and unlinked from every keyed sibling (`group_sibling_unlinks`,
 // `@FR-Col-Group`: a record leaving through any member leaves every member).  Null when `place`
 // is no group member's element, so the caller keeps its own form.
-struct GroupWrite { ops: vector<ir::Node>, found: integer, coll: ir::Node }
+struct GroupWrite { ops: vector<ir::Node>, found: integer, coll: ir::Node, index: ir::Node }
 
 fn group_elem_begin(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, val: ir::Node = ir::NdNull) -> GroupWrite? {
   d_nr = -1;
@@ -2344,14 +2346,20 @@ fn group_elem_begin(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::Typ
   el_vars::mark_inline(vars, found, "group_elem_write");
   el_vars::set_skip_free(vars, found, "group_elem_write");
   ops += [el_ir::v_set(found, to)];
-  ops += el_group::sibling_unlinks(e, vars, coll, ir::NdVar { n: found });
-  GroupWrite { ops: ops, found: found, coll: coll }
+  if el_group_several::link_of(e, vars, coll) is NdNull {
+    ops += el_group::sibling_unlinks(e, vars, coll, ir::NdVar { n: found });
+  }
+  GroupWrite { ops: ops, found: found, coll: coll, index: match to { NdCall { args: ta } => ta[-1]!, _ => idx } }
 }
 
 // `group_elem_write`'s close: `write` (built on the bound element) after the unlinks, and —
 // when `relink` — the element handed back to the siblings through `OpLinkRecord`, indexed
 // under the key it now carries.
 fn group_elem_end(e: el::El, vars: el_vars::Vars, g: GroupWrite, write: vector<ir::Node>, relink: boolean) -> ir::Node {
+  hs = el_group::holders(e, vars, g.coll);
+  if len(hs) > 0 && !(hs[0]!.link is NdNull) {
+    return ir::NdInsert { items: g.ops + [if relink { el_group_several::replaced(e, vars, hs[0]!, g.index, g.found, write) } else { el_group_several::removal(e, hs[0]!, g.found) }] };
+  }
   ops = g.ops + write;
   if relink {
     ops += el_group::relink(e, vars, g.coll, ir::NdVar { n: g.found });

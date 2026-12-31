@@ -1352,6 +1352,12 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     cv = el_vars::program_var(vars, c.name);
     relayed = cv < 0 && e.closure_var >= 0 && e.closure_rec >= 0;
     // `@FR-L-CapRef`: the slot of a link to a member of a group holds the record its path named.
+    // Beside it stands the link itself, where the function binds it more than once.
+    itself = "{cslot}{el_link_records::LINK_SLOT}";
+    if attr_nr(el::def(e, rd), itself) >= 0 && (cv >= 0 || relayed) {
+      from_link = if cv >= 0 { ir::NdVar { n: cv } } else { el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, "{oslot}{el_link_records::LINK_SLOT}") }]) };
+      ops += [el::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, itself) }, from_link])];
+    }
     if cv >= 0 && c.link.held >= 0 {
       cv = c.link.held;
     }
@@ -1953,7 +1959,7 @@ pub fn add_field_exit_slots(e: el::El) {
         TyReference { n, dep } => if len(dep) > 0 { n } else { -1 },
         _ => -1
       };
-      if at.hidden || at.name.starts_with("__") || at.name.ends_with("__own") || at.name.ends_with("#exit") || at.name.ends_with("__clos") || held < 0 {
+      if at.hidden || at.name.starts_with("__") || at.name.ends_with("__own") || at.name.ends_with("#exit") || at.name.ends_with("__clos") || at.name.ends_with(el_link_records::LINK_SLOT) || held < 0 {
         continue;
       }
       if ir::def_label(el::def(e, held)).starts_with("__cell_") || el::def(e, held).name == "__fn_record" {
