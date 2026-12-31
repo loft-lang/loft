@@ -605,8 +605,8 @@ fn first_needed(e: el::El, d: integer) -> integer {
       }
       continue;
     }
-    at_g = [for x in at_g[0..top] { x }];
-    at_k = [for x in at_k[0..top] { x }];
+    at_g = at_g[0..top];
+    at_k = at_k[0..top];
     if g != own {
       for m in e.walk_members[g]! {
         if e.walk_read[m] == null {

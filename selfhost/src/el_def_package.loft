@@ -420,7 +420,7 @@ fn load_library_labeled(e: el::El, id: text, alias: text, f: text, forced_lbl: t
   keep_source = e.source;
   keep_line = e.line;
   e.loading += [keep_source];
-  el::use_add(e, id);
+  el::use_add_file(e, id, f);
   el::note_source_file(e, e.source, f);
   el::key_source(e, e.source, if forced_lbl != "" { forced_lbl } else { pk });
   if e.placed.per_file {

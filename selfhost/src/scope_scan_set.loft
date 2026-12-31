@@ -1815,10 +1815,11 @@ fn writes_a_handed_record(f: ir::Function, written: vector<integer>) -> boolean 
   for w in written {
     seen: vector<integer> = [];
     todo: vector<integer> = [w];
-    #ends "each round takes one variable off `todo`, and a variable is expanded once"
-    while len(todo) > 0 {
-      x = todo[len(todo) - 1]!;
-      todo = [for t in todo[0..len(todo) - 1] { t }];
+    ti = 0;
+    #ends "each round advances `ti` over `todo`, and each variable is pushed at most once when added to `seen`"
+    while ti < len(todo) {
+      x = todo[ti]!;
+      ti += 1;
       if x < 0 || x >= n || scope_fn::has(seen, x) {
         continue;
       }
