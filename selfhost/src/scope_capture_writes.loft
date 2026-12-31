@@ -194,10 +194,9 @@ fn writes(nm: text) -> boolean {
 fn written_place(b: ir::Bundle, op: ir::Node) -> ir::Node {
   call = match op { NdDrop { inner } => scope_fn::unspan(inner), NdSet { inner } => scope_fn::unspan(inner), _ => op };
   match call {
-    // A record a function answered is copied unless it built it in the place.
+    // A record a function answered is copied into the new element unless it was built there.
     NdIf { cond, t } => {
-      builds = match scope_fn::unspan(cond) { NdCall { def_nr } => own::def_name(b, def_nr) == "OpDistinctStore", _ => false };
-      if builds { written_place(b, scope_fn::unspan(t)) } else { ir::NdNull }
+      if scope_fn::compares_stores(b, cond) { written_place(b, scope_fn::unspan(t)) } else { ir::NdNull }
     },
     NdBlock { block } => {
       if block[0]!.name == "text_mirror" {
