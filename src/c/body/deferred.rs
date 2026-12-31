@@ -23,7 +23,8 @@
 //! view is moved into the copy when it is taken (`loft_dc_remap`), as is any address held for
 //! one of them (`@FR-R-RecPtr`) — only the views read after the point (`lease::Frame::read_after`),
 //! and no point is emitted where the local and its views are not read again.  A text borrowed
-//! from the local declines it.
+//! from the local declines it, and so does a bind that steps into the local's own place
+//! (`t = t.kids[0]`): it would lower the flag of a local that still views the source.
 //! `LOFT_NO_DEFERRED_COPY=1` copies at every bind again; `LOFT_TRACE_DEFERRED_COPY=1` names each
 //! admission, decline and copy point, and why each view is or is not moved.
 use super::FnWriter;
@@ -107,6 +108,26 @@ fn names_var(data: &crate::data::Data, rhs: &Value, x: u16) -> bool {
             data.def(*op).name() == "OpRefAlias"
                 && matches!(args.first().map(Value::unspan), Some(Value::Var(w)) if *w == x)
         }
+        _ => false,
+    }
+}
+
+/// Does `rhs` answer one of `refs` or a place inside one (`t = t.kids[0]`)?  Every bind but the
+/// deferred one lowers the flag, as it gives the local a copy or a view of another place; one
+/// that steps into the local leaves it in the source, and a write there owes the copy still.
+/// A call is judged by its operands: which of them it answers is not asked.
+fn names_inside(data: &crate::data::Data, rhs: &Value, refs: &HashSet<u16>) -> bool {
+    match rhs.unspan() {
+        Value::Var(v) => refs.contains(v),
+        Value::Call(op, args) => {
+            data.def(*op).returned().heap_dep().is_some()
+                && args.iter().any(|a| names_inside(data, a, refs))
+        }
+        Value::If(_, t, f) => names_inside(data, t, refs) || names_inside(data, f, refs),
+        Value::Block(b) => b
+            .operators
+            .last()
+            .is_some_and(|l| names_inside(data, l, refs)),
         _ => false,
     }
 }
@@ -212,6 +233,14 @@ impl FnWriter<'_> {
         let refs: HashSet<u16> = derived.iter().copied().chain([x]).collect();
         if refs.iter().any(|v| vars.is_captured(*v)) {
             why("it or a view of it is captured");
+            return None;
+        }
+        if self.code.any_node(
+            &mut |n| matches!(n, Value::Set(v, rhs) if *v == x && names_inside(data, rhs, &refs)),
+        ) {
+            why(
+                "it steps into a place of its own, which is still the source's while the copy waits",
+            );
             return None;
         }
         if !reads_only(self.code, data, &refs, x, own, &|y, rhs| {
