@@ -593,6 +593,10 @@ pub struct Data {
     /// for a header (`parser::walk_position`, `scopes::placed_facts::FACT_WALK_EFFECTS`):
     /// taken by the walk pass when a header is written.
     pub walk_effects: HashMap<u32, String>,
+    /// `@FR-E-Place` — the followed forms a file makes of its functions for the callers in other
+    /// files (`parser::place_follow::list_forms`), each with the fact its header gives of it
+    /// (`scopes::placed_facts::FACT_LIST_FORM`).
+    pub list_forms: HashMap<u32, String>,
     /// @PLN249 B6 — the bodies that travel ([`Self::body_travels`]) as the parse left them,
     /// with their variable tables: what a header carries for them.
     pub parse_bodies: HashMap<u32, (Value, crate::variables::Function)>,
@@ -1233,6 +1237,7 @@ impl Data {
             settled_classes: HashMap::new(),
             parse_facts_taken: false,
             walk_effects: HashMap::new(),
+            list_forms: HashMap::new(),
             parse_bodies: HashMap::new(),
             bodies_elsewhere: HashMap::new(),
             copied_callees: HashSet::new(),

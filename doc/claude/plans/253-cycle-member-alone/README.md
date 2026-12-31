@@ -69,6 +69,7 @@ for that value of `m`'s, are `X`'s too.  Where they differ, the group is built, 
 | 5m | loft in loft: what a build cost, `times.tsv` beside the headers and the report of `LOFT_BUILD_TIMES`, and `loft --measure`, which starts a program so that its peak memory is its own | `a_timed_build_keeps_the_cost_of_each_file`, `a_child_of_a_large_process_reports_its_own_peak` and `a_per_file_build_keeps_one_row_for_each_file` in `per_file_tests.py` | built | building |
 | 5n | a unit holds the body of a function its generic's instance calls, so the instance takes the function's twin (`__wr`) again: a unit built apart sees no other file's body (`Cx::body_seen`) and makes an ordinary call.  The design says which units an edit of that body then builds again.  What it wins, in instructions of a per-file `--native` build: 8.5% where the function also builds a list, 21.7% where the loop does little but the call; `--ship` builds one unit and has the twin | units built alone equal their cut, and both programs are back at the lower count | open | open: loft in loft makes no difference between files here |
 | 5o | a closure that captures, written into a record another file declares, is ordinary code, and the per-file build carries it: the header names the layout the closure gives the record. Until then the C backend refuses such a program (`layout_from_another_file`) and the whole build answers without a word. The front of loft in loft did so by one line, `lil_compat::Tools.read`: at the tier of a plain `--native` its one C unit passed 16 GB in the C compiler, killed at a cap of 18 GB after 96 minutes. A constructor beside the record (`tools_over`) keeps it out of that shape | a program of two files, the closure in the second and the record in the first, is built per file and answers as the whole build does, before and after an edit of the closure's captures; a build that does fall back says so | open | open |
+| 5q | a written place whose list a function of another file moves (`@FR-E-Place`): the owner's header holds one form of the function for each list in plain fields of a parameter that its own body moves; what is left is built whole, [counted below](#a-list-moved-further-down-is-built-whole) | guard `a_written_place_is_followed_through_a_function_of_another_file`: the lone unit equals its cut | built | built, not run |
 | 5p | the design [one row per function](function-rows.md): a header holds what a function's own body gives and a term over its callees, and the answers are solved from the headers; validated before 6a, since it would replace 6a and 6b, most of 7 and the audit of 8b | its § What would prove it wrong, claims 1, 2 and 9 first | open | open |
 | 6a | how many of the cycle's files have facts that hang on their call cycle, by the condition above | a count over the elaborator's files, with the facts that differ | open | n/a |
 | 6b | P4 for an edit of a body: a member whose facts do not hang on the cycle is built alone | a wrapper counts one front end, for a member of a call cycle too; an edit that takes away a fact's only support builds the group, and is red where the condition is not asked; the units equal a fresh whole build's | open | open |
@@ -89,6 +90,21 @@ A file of a `use` cycle compiles from its own source and its peers' headers into
 whole build cuts for it, byte for byte, so the per-file build's job is one file and every file
 of loft's tree meets the 2-minute bar ([PERFORMANCE.md § What makes a slow compile a
 bug](../../PERFORMANCE.md#what-makes-a-slow-compile-a-bug)).
+
+## A list moved further down is built whole
+
+A form for every function that may move a list, itself or through its calls, is too much C. Over the elaborator's
+program:
+
+| which exported functions get a form | functions | share of the C |
+|---|---|---|
+| those whose own body moves a list of a parameter | 7 | 0.71 % |
+| those that move one, themselves or through a call | 309 | 20.5 % |
+
+The second row is that large because of two lists in `el_vars::Vars` that nearly every parser function reaches. So a
+caller in another file follows the first row's functions alone. A program that writes a place beside a function of the
+second row is built whole: the same answers, from a slower build. **Open:** whether a build alone needs more of that
+row, or those two lists another home.
 
 ## Effort + design
 
