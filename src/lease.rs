@@ -1242,8 +1242,7 @@ pub fn uncopied_closure(data: &Data, tp: &str) -> String {
             for a in data.def(d).attributes() {
                 if data.fn_field_record(a).is_some() {
                     return format!(
-                        ". `operator copy` does not copy the closure that `{tp}.{}` holds: build \
-                         a new `{tp}` with a closure of its own",
+                        ". `operator copy` does not copy the closure that `{tp}.{}` holds",
                         a.name
                     );
                 }
