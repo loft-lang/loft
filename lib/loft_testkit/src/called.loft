@@ -34,9 +34,9 @@
 //   `--- node <code> [NAME=value…] <script> <word…>`  node on that script of the repository, or on one of the case (`<d>/…`); what
 //                       it writes is held as a call's is.
 // A line of a file or of what is said that begins as a step, a case or with `\` stands behind a `\`.
-// In a word of a call `%20` is a space, `%00` is no word at all but an empty one, `<d>` is the folder and `<loft>`
-// the root of the repository; in the text both are left out of every path.  `<self>` is the loft
-// that is tested and `<beside>` its folder.  In a file `<sha256 <path>>` is the digest
+// In a word of a call and in the name of a file `%20` is a space; in a call `%00` is no word at all but an empty one,
+// `<d>` is the folder and `<loft>` the root of the repository; in the text both are left out of every path.  `<self>`
+// is the loft that is tested and `<beside>` its folder.  In a file `<sha256 <path>>` is the digest
 // of that file of the case as it is then (`--- needs sha256sum`).
 // In what is said `%%` stands for what differs each time (a duration, a number of a process), a line `%%%` for all
 // that follows, a place written
@@ -391,7 +391,7 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
             spawned = true;
             break;
           }
-          p = "{d}/{s.path}";
+          p = "{d}/{s.path.replace("%20", " ")}";
           if s.what == "typed" { typed = s.body; continue; }
           if s.what == "typed-" { typed = s.body[0..size(s.body) - 1]; continue; }
           if s.what == "needs" {

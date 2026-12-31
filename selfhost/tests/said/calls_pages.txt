@@ -1450,3 +1450,38 @@ WS echo:hi 1
 WSBIN 2 8 255 2
 DONE
 pongs 1 closes 1
+=== a_page_built_again_carries_what_its_libraries_declare
+--- needs wasi
+--- file app/loft.toml
+[package]
+name = "app"
+
+[dependencies]
+lib1 = { path = "../lib1" }
+--- file lib1/loft.toml
+[package]
+name = "lib1"
+
+[[embed]]
+path = "assets/two words.txt"
+
+[[font]]
+family = "LibFace"
+url = "fonts/LibFace.woff2"
+--- file- lib1/assets/two%20words.txt
+hello
+--- file lib1/src/lib1.loft
+pub fn w() -> text { file("assets/two words.txt").content() ?? "gone" }
+--- file app/src/app.loft
+use lib1;
+fn main() { println("got {lib1::w()}"); }
+--- loft 0 @app HOME=<d>/home LOFT_HOME=<d>/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 --html <d>/one.html src/app.loft
+%%%
+--- has one.html
+two words.txt
+LibFace.woff2
+--- loft 0 @app HOME=<d>/home LOFT_HOME=<d>/home XDG_CACHE_HOME=<d>/cache LOFT_OFFLINE=1 --html <d>/two.html src/app.loft
+%%%
+--- has two.html
+two words.txt
+LibFace.woff2
