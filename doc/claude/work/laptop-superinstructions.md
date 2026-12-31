@@ -5,6 +5,9 @@ How to work, offer and claim: [README.md](README.md).
 **Your cures of #3639, #3640, #3609 and #3516 are joined**, and the four cells stand in the language suite.  Merge
 `origin/tuxedo-merger` before you go on.
 
+**Move to the new base before you offer #3171**: `integration-ready` has the Body structure, and its loft and tools can be
+downloaded.  The five steps are in [README.md § Over to the Body structure](README.md#over-to-the-body-structure).
+
 **Before #3171, read issue #3656.** A function that returns its own call and otherwise answers a list out of a field of
 its parameter gets that list emptied: the buffer handed to the call is adopted from itself.  `speed` cures it in the
 late borrows and the tail jump.  Your first step hands the same kind of answer up as a view, so take these forms in your
