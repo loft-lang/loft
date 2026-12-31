@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN203 rust-writer: the guard flips a Rust-writer switch to restore the defect it catches — its `--native` runs as `--native-rust` until then.
 //! @PLN164 C3 (`@FR-B-Disturb`, `@FR-B-View`) — A DISTURBANCE ONE FRAME DOWN IS A DISTURBANCE:
 //! a container a CALLEE grows or removes from ends the place a caller's view names, so the view
 //! materialises exactly as it does when the same statement is written inline.

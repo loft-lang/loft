@@ -673,6 +673,25 @@ fn by_file(rest: &str) -> (String, BTreeMap<String, String>, Vec<Copy>) {
     (shared, files, copies)
 }
 
+/// The bodies of `files` divided over `n` units of about one size, the largest file first, each to
+/// the unit that has the least.  The C compiler's memory follows the size of its unit, and it still
+/// inlines between the files of one.
+fn in_parts(files: BTreeMap<String, String>, n: usize) -> BTreeMap<String, String> {
+    let mut largest: Vec<(String, String)> = files.into_iter().collect();
+    largest.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
+    let mut parts = vec![String::new(); n];
+    for (_, body) in largest {
+        if let Some(least) = parts.iter_mut().min_by_key(|p| p.len()) {
+            least.push_str(&body);
+        }
+    }
+    let filled = parts.into_iter().filter(|p| !p.is_empty());
+    filled
+        .enumerate()
+        .map(|(i, body)| (format!("part {i:03}"), body))
+        .collect()
+}
+
 /// The unit each function of `bodies` is defined in, and the first line of its definition.  A
 /// function placed from its header (`SPLIT_PLACED`) is its file's unit's, as in the build that
 /// wrote that file.
@@ -792,7 +811,7 @@ fn exported_fns(
 /// `SPLIT_SHARED` mark is returned as it is.  The build calls [`into_units_exporting`].
 #[cfg(test)]
 pub(crate) fn into_units(unit: &str, runtime_end: &str) -> String {
-    into_units_exporting(unit, runtime_end, &HashSet::new())
+    into_units_exporting(unit, runtime_end, &HashSet::new(), None)
 }
 
 /// The prototypes of the units' functions, by name, taken out of the head `past_runtime`, and
@@ -910,11 +929,12 @@ fn undeclared(
 
 /// [`into_units`], with the functions named in `called_elsewhere` given external linkage
 /// whether or not another unit here names them: a per-file build's unit is called from units
-/// other builds write (@PLN249 B10a).
+/// other builds write (@PLN249 B10a).  With `parts` the files share that many units ([`in_parts`]).
 pub(crate) fn into_units_exporting(
     unit: &str,
     runtime_end: &str,
     called_elsewhere: &HashSet<String>,
+    parts: Option<usize>,
 ) -> String {
     let Some(at) = unit.find(SPLIT_SHARED) else {
         return unit.to_string();
@@ -922,7 +942,10 @@ pub(crate) fn into_units_exporting(
     crate::timeout::checkpoint_phase("codegen-c/units");
     let head = &unit[..at];
     let rest = &unit[at + SPLIT_SHARED.len()..];
-    let (shared, files, copies) = by_file(rest);
+    let (shared, mut files, copies) = by_file(rest);
+    if let Some(n) = parts {
+        files = in_parts(files, n);
+    }
     // The functions each unit defines, and which unit that is.  A copy is no unit's: each unit
     // that reaches it holds its own (@PLN249 B10c).
     let bodies: Vec<&String> = std::iter::once(&shared).chain(files.values()).collect();
@@ -1110,6 +1133,23 @@ mod tests {
                 "{line} in the shared unit: {units}"
             );
         }
+    }
+
+    /// Four files over two units: the largest alone, the three others together, and no unit
+    /// where there are more units than files.
+    #[test]
+    fn files_share_the_units_of_a_shipped_build_by_size() {
+        let files = || {
+            [("a", 2), ("b", 9), ("c", 3), ("d", 2)]
+                .into_iter()
+                .map(|(f, n): (&str, usize)| (f.to_string(), f.repeat(n)))
+                .collect::<BTreeMap<_, _>>()
+        };
+        let two = in_parts(files(), 2);
+        assert_eq!(two.keys().collect::<Vec<_>>(), ["part 000", "part 001"]);
+        assert_eq!(two["part 000"], "b".repeat(9));
+        assert_eq!(two["part 001"], "cccaadd");
+        assert_eq!(in_parts(files(), 9).len(), 4);
     }
 
     #[test]

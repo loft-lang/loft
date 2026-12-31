@@ -1506,7 +1506,12 @@ jobs:
 
       - name: Seed-corpus replay — no front-end panic on any .loft in the repo (F1)
         if: ${{ !cancelled() }}
-        run: cargo test --release --lib fuzz_oracle::tests::seed_corpus_replay -- --ignored
+        # One program that takes memory without end ends the test here, under the machine's 16 GB,
+        # and the crash report names it (`input:`); without the limit the machine is lost, with the
+        # log and the steps behind it.
+        run: |
+          ulimit -v 12582912
+          cargo test --release --lib fuzz_oracle::tests::seed_corpus_replay -- --ignored
 
       - name: Keyed collections — generated programs agree across backends (F3)
         if: ${{ !cancelled() }}

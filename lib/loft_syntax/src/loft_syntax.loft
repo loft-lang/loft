@@ -5,6 +5,7 @@
 
 use crt;
 pub use diagnostics::*;
+use diagnostics_text;
 pub use lex::*;
 pub use lex_syntax_diag::*;
 pub use syntax::*;

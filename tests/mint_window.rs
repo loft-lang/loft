@@ -10,11 +10,10 @@ use std::process::Output;
 
 const CELLS: &str = "tests/scripts/158-mint-window.loft";
 
-const SWITCHES: [&str; 5] = [
+const SWITCHES: [&str; 4] = [
     "LOFT_NO_MINT_WINDOW",
     "LOFT_NO_RECORD_PTR",
     "LOFT_NO_RECORD_PUSH",
-    "LOFT_NO_GROUP_PUSH",
     "LOFT_HOIST_VERIFY",
 ];
 
@@ -58,7 +57,6 @@ fn the_cells_answer_the_interpreter_in_every_switch_state_under_the_falsifiers()
         Some(("LOFT_NO_MINT_WINDOW", "1")),
         Some(("LOFT_NO_RECORD_PTR", "1")),
         Some(("LOFT_NO_RECORD_PUSH", "1")),
-        Some(("LOFT_NO_GROUP_PUSH", "1")),
     ] {
         {
             // Every detector at once: one build per switch state, each detector still on

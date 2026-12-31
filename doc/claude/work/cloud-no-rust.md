@@ -23,6 +23,10 @@ division that goes into a float gets a warning), issue #3677 (`lost-write` for a
 tuple parameter), issue #3678 (`x?.f ?? d` never uses `d` for an absent `x`: a warning).  Both halves each
 time; one offer for each.
 
+**Joined beside your work**: `called_compiled_test.loft` builds the C library that `lcabi` binds before it runs, and
+`host_call_test.loft` says when its host program was stopped after 180 s; the writer of that program is now built once
+instead of interpreted.  Merge `origin/tuxedo-merger` before you touch either.
+
 **Before those eight, two tests to cut**: `called_compiled_test.loft` and `called_programs_test.loft` need more than the
 600 s that the corpus job gives a program.  Cut each into files of their own; every case stays tested and the bound is not raised.
 

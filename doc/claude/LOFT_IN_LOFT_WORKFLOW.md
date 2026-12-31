@@ -234,7 +234,8 @@ How to read its table and go on from there:
 The bar: with both optimised in full, loft in loft does not have to be quicker than the Rust loft,
 and it must not be a lot slower.  Your own tools cannot say, since they are compiled file by file at
 a light level.  `ship-compare.yml` builds the four tools with `--ship` on a PR that changes them,
-and puts a table on the page of its run.  Once a week it builds them file by file at `-O3` too, and
+and puts a table on the page of its run (`lil_elab` in 16 units, as the C compiler needs more than
+GitHub's memory for one; its row says so).  Once a week it builds them file by file at `-O3` too, and
 the table has a column for each way; while a pull request runs, it builds nothing.
 To have one for a branch:
 
@@ -383,8 +384,7 @@ files is refused.  `check --all` runs here what the queue runs on GitHub: the ch
 
 - **Checked holds for that commit.**  A new offer of the same name is checked again.
 - **It gives way** to every run of a pull request and of `integration`: it ends as `cancelled` and
-  starts again after them.  Until `main` has the workflow, only the end of a pass and the next offer
-  start it again.
+  starts again after them.
 - The answers are commits under `refs/offer-answers/<name>`; `offers --json` gives them to a script.
 - The batch is chosen and judged by `scripts/offer_queue.py`, whose tests play a whole queue on
   stand-in repositories: `python3 scripts/offer_queue_test.py`.
