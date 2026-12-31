@@ -1,0 +1,476 @@
+=== an_unchanged_program_is_served_from_its_source_key_and_every_damaged_sidecar_misses
+--- file prog.loft
+fn main() {
+  v = [5, 10, 15];
+  println("sum={v[0]+v[1]+v[2]}");
+}
+--- loft 0 --native prog.loft
+sum=30
+--- loft 0 --native prog.loft
+sum=30
+--- file prog.loft
+fn main() {
+  v = [5, 10, 15];
+  println("sum={v[0]+v[1]+v[2]}");
+}
+// a comment
+--- loft 0 --native prog.loft
+sum=30
+--- loft 0 --native prog.loft
+sum=30
+--- file bad
+damaged
+--- run 0 find .loft -type f ! -perm /111 -exec cp bad {} ;
+--- loft 0 --native prog.loft
+sum=30
+--- loft 0 --native prog.loft
+sum=30
+--- run 0 find .loft -type f -delete
+--- loft 0 --native prog.loft
+sum=30
+=== an_edit_that_changes_the_program_is_never_served_stale
+--- file prog.loft
+fn main() {
+  v = [5, 10, 15];
+  println("sum={v[0]+v[1]+v[2]}");
+}
+--- loft 0 --native prog.loft
+sum=30
+--- loft 0 --native prog.loft
+sum=30
+--- file prog.loft
+fn main() {
+  v = [5, 10, 85];
+  println("sum={v[0]+v[1]+v[2]}");
+}
+--- loft 0 --native prog.loft
+sum=100
+--- loft 0 --native prog.loft
+sum=100
+=== an_interpret_run_between_two_native_runs_never_serves_the_old_binary
+--- file prog.loft
+fn main() {
+  v = [5, 10, 15];
+  println("sum={v[0]+v[1]+v[2]}");
+}
+--- loft 0 --native prog.loft
+sum=30
+--- loft 0 --native prog.loft
+sum=30
+--- file prog.loft
+fn main() {
+  v = [5, 10, 85];
+  println("sum={v[0]+v[1]+v[2]}");
+}
+--- loft 0 --interpret prog.loft
+sum=100
+--- loft 0 --native prog.loft
+sum=100
+--- loft 0 --native prog.loft
+sum=100
+=== a_source_key_hit_renders_the_cold_runs_diagnostics
+--- file prog.loft
+struct DfPlayer { name: text, health: integer }
+fn main() {
+  p = DfPlayer { name: "Bob" };
+  println("{p.name}");
+}
+--- loft 0 --native prog.loft 2>cold
+Bob
+--- loft 0 --native prog.loft 2>warm
+Bob
+--- has cold
+omitted-field-zero
+--- same cold warm
+=== a_flag_that_changes_the_binary_is_a_different_key
+--- file prog.loft
+fn main() {
+  v = [5, 10, 15];
+  println("sum={v[0]+v[1]+v[2]}");
+}
+--- loft 0 --native prog.loft
+sum=30
+--- loft 0 --ship --native prog.loft
+sum=30
+--- loft 0 --ship --native prog.loft
+sum=30
+--- loft 0 --native prog.loft
+sum=30
+=== the_same_program_at_two_paths_is_one_binary_naming_its_own_file
+--- file first.loft
+fn main() {
+  println("v=7");
+  assert(1 == 2, "boom");
+}
+--- file second.loft
+fn main() {
+  println("v=7");
+  assert(1 == 2, "boom");
+}
+--- loft 1 --native first.loft >first.out 2>first.err
+--- holds first.out
+v=7
+--- has first.err
+first.loft:3
+--- lacks first.err
+second.loft
+--- loft 1 --native second.loft >second.out 2>second.err
+--- holds second.out
+v=7
+--- has second.err
+second.loft:3
+--- lacks second.err
+first.loft
+--- loft 1 --native first.loft >first.out 2>first.err
+--- holds first.out
+v=7
+--- has first.err
+first.loft:3
+--- lacks first.err
+second.loft
+=== a_switch_in_the_environment_declines_the_fast_path
+--- file prog.loft
+fn main() {
+  v = [5, 10, 15];
+  println("sum={v[0]+v[1]+v[2]}");
+}
+--- loft 0 --native prog.loft
+sum=30
+--- loft 0 LOFT_NO_VECTOR_HOIST=1 --native prog.loft
+sum=30
+--- loft 0 --native prog.loft
+sum=30
+--- loft 0 LOFT_NATIVE_NO_CACHE=1 --native prog.loft
+sum=30
+--- loft 0 --native prog.loft
+sum=30
+--- loft 0 LOFT_MEMORY_LIMIT=512M --native prog.loft
+sum=30
+--- loft 0 --native prog.loft
+sum=30
+=== an_edited_library_is_never_served_from_the_source_key
+--- file lib/b3dep.loft
+pub fn dep_value() -> integer { 28 }
+--- file prog.loft
+use b3dep::*;
+fn main() { println("d={dep_value()} a"); }
+--- loft 0 --lib lib --native prog.loft
+d=28 a
+--- loft 0 --lib lib --native prog.loft
+d=28 a
+--- file prog.loft
+use b3dep::*;
+fn main() { println("d={dep_value()} b"); }
+--- loft 0 --lib lib --native prog.loft
+d=28 b
+--- loft 0 --lib lib --native prog.loft
+d=28 b
+--- file lib/b3dep.loft
+pub fn dep_value() -> integer { 777 }
+--- loft 0 --lib lib --native prog.loft
+d=777 b
+--- loft 0 --lib lib --native prog.loft
+d=777 b
+=== an_edited_stdlib_is_never_served_from_the_source_key
+--- copy <loft>/default root/default
+--- file root/default/99_b3_probe.loft
+pub fn b3probe() -> integer { 1 }
+--- file prog.loft
+fn main() { println("v={b3probe()}"); }
+--- loft 0 --path root --native prog.loft
+v=1
+--- loft 0 --path root --native prog.loft
+v=1
+--- file root/default/99_b3_probe.loft
+pub fn b3probe() -> integer { 2 }
+--- loft 0 --path root --native prog.loft
+v=2
+--- loft 0 --path root --native prog.loft
+v=2
+=== a_keyed_collection_added_over_a_librarys_type_moves_its_units
+--- file lib/r.loft
+pub struct Row { pub key: text, pub n: integer }
+--- file lib/q.loft
+use r;
+
+pub fn sum(v: vector<r::Row>) -> integer {
+  s = 0;
+  for e in v { s = s * 100 + e.n; }
+  s
+}
+
+pub fn opt(v: vector<r::Row?>) -> integer {
+  s = 0;
+  for e in v { s = s * 100 + e?.n; }
+  s
+}
+--- file main.loft
+use r;
+use q;
+
+
+
+fn main() {
+  v = [r::Row { key: "a", n: 7 }, r::Row { key: "b", n: 8 }];
+  o: vector<r::Row?> = [r::Row { key: "a", n: 7 }, null, r::Row { key: "b", n: 8 }];
+  println("{q::sum(v)} {q::opt(o)}");
+}
+--- loft 0 --native --lib lib main.loft
+708 70008
+--- file main.loft
+use r;
+use q;
+
+struct Bag { rows: hash<r::Row[key]> }
+
+fn main() {
+  v = [r::Row { key: "a", n: 7 }, r::Row { key: "b", n: 8 }];
+  o: vector<r::Row?> = [r::Row { key: "a", n: 7 }, null, r::Row { key: "b", n: 8 }];
+  println("{q::sum(v)} {q::opt(o)}");
+}
+--- loft 0 --native --lib lib main.loft
+708 70008
+--- file lib/q.loft
+use r;
+
+pub fn sum(v: vector<r::Row>) -> integer {
+  s = 1 - 1;
+  for e in v { s = s * 100 + e.n; }
+  s
+}
+
+pub fn opt(v: vector<r::Row?>) -> integer {
+  s = 1 - 1;
+  for e in v { s = s * 100 + e?.n; }
+  s
+}
+--- loft 0 --native --lib lib main.loft
+708 70008
+--- file main.loft
+use r;
+use q;
+
+
+
+fn main() {
+  v = [r::Row { key: "a", n: 7 }, r::Row { key: "b", n: 8 }];
+  o: vector<r::Row?> = [r::Row { key: "a", n: 7 }, null, r::Row { key: "b", n: 8 }];
+  println("{q::sum(v)} {q::opt(o)}");
+}
+--- loft 0 --native --lib lib main.loft
+708 70008
+=== a_stored_reference_added_over_a_librarys_type_moves_its_units
+--- file lib/r.loft
+pub struct Row { pub key: text, pub n: integer }
+--- file lib/q.loft
+use r;
+
+pub fn sum(v: vector<r::Row>) -> integer {
+  s = 0;
+  for e in v { s = s * 100 + e.n; }
+  s
+}
+
+pub fn opt(v: vector<r::Row?>) -> integer {
+  s = 0;
+  for e in v { s = s * 100 + e?.n; }
+  s
+}
+--- file main.loft
+use r;
+use q;
+
+
+
+fn main() {
+  v = [r::Row { key: "a", n: 7 }, r::Row { key: "b", n: 8 }];
+  o: vector<r::Row?> = [r::Row { key: "a", n: 7 }, null, r::Row { key: "b", n: 8 }];
+  println("{q::sum(v)} {q::opt(o)}");
+}
+--- loft 0 --native --lib lib main.loft
+708 70008
+--- file main.loft
+use r;
+use q;
+
+struct Bag { at: reference<r::Row> }
+
+fn main() {
+  v = [r::Row { key: "a", n: 7 }, r::Row { key: "b", n: 8 }];
+  o: vector<r::Row?> = [r::Row { key: "a", n: 7 }, null, r::Row { key: "b", n: 8 }];
+  println("{q::sum(v)} {q::opt(o)}");
+}
+--- loft 0 --native --lib lib main.loft
+708 70008
+--- file lib/q.loft
+use r;
+
+pub fn sum(v: vector<r::Row>) -> integer {
+  s = 1 - 1;
+  for e in v { s = s * 100 + e.n; }
+  s
+}
+
+pub fn opt(v: vector<r::Row?>) -> integer {
+  s = 1 - 1;
+  for e in v { s = s * 100 + e?.n; }
+  s
+}
+--- loft 0 --native --lib lib main.loft
+708 70008
+--- file main.loft
+use r;
+use q;
+
+
+
+fn main() {
+  v = [r::Row { key: "a", n: 7 }, r::Row { key: "b", n: 8 }];
+  o: vector<r::Row?> = [r::Row { key: "a", n: 7 }, null, r::Row { key: "b", n: 8 }];
+  println("{q::sum(v)} {q::opt(o)}");
+}
+--- loft 0 --native --lib lib main.loft
+708 70008
+=== a_keyed_collection_added_without_a_cached_library_moves_its_units
+--- file lib/r.loft
+pub struct Row { pub key: text, pub n: integer }
+--- file lib/q.loft
+use r;
+
+pub fn sum(v: vector<r::Row>) -> integer {
+  s = 0;
+  for e in v { s = s * 100 + e.n; }
+  s
+}
+
+pub fn opt(v: vector<r::Row?>) -> integer {
+  s = 0;
+  for e in v { s = s * 100 + e?.n; }
+  s
+}
+--- file main.loft
+use r;
+use q;
+
+
+
+fn main() {
+  v = [r::Row { key: "a", n: 7 }, r::Row { key: "b", n: 8 }];
+  o: vector<r::Row?> = [r::Row { key: "a", n: 7 }, null, r::Row { key: "b", n: 8 }];
+  println("{q::sum(v)} {q::opt(o)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native --lib lib main.loft
+708 70008
+--- file main.loft
+use r;
+use q;
+
+struct Bag { rows: hash<r::Row[key]> }
+
+fn main() {
+  v = [r::Row { key: "a", n: 7 }, r::Row { key: "b", n: 8 }];
+  o: vector<r::Row?> = [r::Row { key: "a", n: 7 }, null, r::Row { key: "b", n: 8 }];
+  println("{q::sum(v)} {q::opt(o)}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native --lib lib main.loft
+708 70008
+=== a_copy_hook_added_to_a_librarys_type_moves_its_units
+--- file lib/r.loft
+pub struct Row { pub key: text, pub n: integer }
+--- file lib/q.loft
+use r;
+
+pub fn sum(v: vector<r::Row>) -> integer {
+  s = 0;
+  for e in v { s = s * 100 + e.n; }
+  s
+}
+
+pub fn opt(v: vector<r::Row?>) -> integer {
+  s = 0;
+  for e in v { s = s * 100 + e?.n; }
+  s
+}
+--- file lib/q.loft
+use r;
+
+pub struct Pair { pub a: r::Row, pub b: r::Row }
+
+pub fn twice(e: r::Row) -> Pair {
+  Pair { a: e, b: e }
+}
+--- file main.loft
+use r;
+use q;
+
+
+
+fn main() {
+  e = r::Row { key: "a", n: 7 };
+  p = q::twice(e);
+  println("{p.a.n + p.b.n}");
+}
+--- loft 0 --native --lib lib main.loft
+14
+--- file main.loft
+use r;
+use q;
+
+operator copy(self: r::Row) { println("copied {self.n}"); }
+
+fn main() {
+  e = r::Row { key: "a", n: 7 };
+  p = q::twice(e);
+  println("{p.a.n + p.b.n}");
+}
+--- loft 0 --native --lib lib main.loft
+copied 7
+copied 7
+14
+--- file main.loft
+use r;
+use q;
+
+
+
+fn main() {
+  e = r::Row { key: "a", n: 7 };
+  p = q::twice(e);
+  println("{p.a.n + p.b.n}");
+}
+--- loft 0 --native --lib lib main.loft
+14
+=== a_finished_program_is_not_served_to_another_loft_or_kind_of_build
+--- file lib/r.loft
+pub struct Row { pub key: text, pub n: integer }
+--- file lib/q.loft
+use r;
+
+pub fn sum(v: vector<r::Row>) -> integer {
+  s = 0;
+  for e in v { s = s * 100 + e.n; }
+  s
+}
+
+pub fn opt(v: vector<r::Row?>) -> integer {
+  s = 0;
+  for e in v { s = s * 100 + e?.n; }
+  s
+}
+--- file main.loft
+use r;
+use q;
+
+struct Bag { rows: hash<r::Row[key]> }
+
+fn main() {
+  v = [r::Row { key: "a", n: 7 }, r::Row { key: "b", n: 8 }];
+  o: vector<r::Row?> = [r::Row { key: "a", n: 7 }, null, r::Row { key: "b", n: 8 }];
+  println("{q::sum(v)} {q::opt(o)}");
+}
+--- loft 0 --native --lib lib main.loft
+708 70008
+--- loft 0 LOFT_PER_FILE=0 --native --lib lib main.loft
+708 70008
+--- loft 0 --native --lib lib main.loft
+708 70008

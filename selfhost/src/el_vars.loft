@@ -331,6 +331,24 @@ pub struct TupleRead {
   pub elems: vector<ir::TypeT>
 }
 
+// What a walk or a `match` reads, as far as a view of it is read-only: the value-const variable at its
+// root (loft#1540) or -1, the value-const field it lies in or "", and the top-level constant or ""
+// (`@FR-H-WriteLocked-Static`).
+pub struct WalkedPlace {
+  pub root: integer = -1,
+  pub field: text = "",
+  pub constant: text = ""
+}
+
+// The place the loop about to bind its variable walks, the one the enclosing `match` reads, and the
+// variables that name places in a constant, each with its constant's name (`el_constant_place`).
+pub struct ConstantViews {
+  pub walked: WalkedPlace = WalkedPlace {},
+  pub matched: WalkedPlace = WalkedPlace {},
+  pub views: vector<integer> = [],
+  pub names: vector<text> = []
+}
+
 pub struct Vars {
   pub name: text,
   pub file: text,
@@ -802,10 +820,7 @@ pub struct Vars {
   pub literal_home: integer = -1,
   // The local whose binding the slice bind being lowered STARTS (`binding_starts`), or -1.
   pub bind_starts: integer = -1,
-  // loft#1540 — the value-const variable the `for` being read walks the elements of, or -1:
-  // the loop variable it binds is a view of it, read-only too (`mark_const_view`).
-  pub const_loop_root: integer = -1,
-  pub const_loop_place: text = "",
+  pub constants: ConstantViews = ConstantViews {},
   // `Parser::foreign_bound` (`@FR-Const-Foreign`, @C139): the locals whose first binding is a
   // `-> const T` producer's value — value-const, and foreign to any later bind of them.
   pub foreign_bound: vector<integer>,

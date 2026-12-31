@@ -1,0 +1,379 @@
+=== a_guard_over_an_answer_that_is_the_buffer_goes
+--- loft 0 LOFT_NO_ANSWER_GUARDS=1 introspect <loft>/tests/scripts/158-mint-window.loft >l1 2>l1.said
+--- has l1 n_m4b:ir
+OpFreeRefIfDistinct(_comp_1(6), __ref_p2_1(1));
+--- loft 0 introspect <loft>/tests/scripts/158-mint-window.loft >l2 2>l2.said
+--- has l2 n_m4b:ir
+_comp_1(6):ref(P) = {#block
+--- lacks l2 n_m4b:ir
+OpFreeRefIfDistinct(_comp_1(6)
+OpFreeRef(_comp_1(6))
+=== a_guard_over_a_minted_answer_is_the_plain_free
+--- loft 0 LOFT_NO_ANSWER_GUARDS=1 introspect <loft>/tests/scripts/1550-a-view-of-one-of-several-arguments-is-copied.loft >l1 2>l1.said
+--- has l1 n_pick_one:ir
+OpFreeRefIfDistinct(cv(1), __ref_2(0));
+--- loft 0 introspect <loft>/tests/scripts/1550-a-view-of-one-of-several-arguments-is-copied.loft >l2 2>l2.said
+--- has l2 n_pick_one:ir
+OpDatabase(cv(1), 
+OpFreeRef(cv(1));
+OpFreeRefIfDistinct(pick(1), __ref_2(0));
+--- lacks l2 n_pick_one:ir
+OpFreeRefIfDistinct(cv(1), __ref_2(0));
+=== a_guard_over_a_call_answering_the_live_buffer_goes
+--- loft 0 LOFT_NO_LIVE_BUFFER_GUARDS=1 introspect <loft>/tests/scripts/239-a-call-over-a-live-buffer-answers-it.loft >l1 2>l1.said
+--- has l1 n_c1:ir
+OpFreeRefIfDistinct(m(5), __ref_1(1));
+--- loft 0 introspect <loft>/tests/scripts/239-a-call-over-a-live-buffer-answers-it.loft >l2 2>l2.said
+--- has l2 n_c1:ir
+m(5):ref(Canvas) = n_lit(t(3), __ref_1(1));
+--- lacks l2 n_c1:ir
+OpFreeRefIfDistinct(m(5)
+OpFreeRef(m(5))
+--- has l2 n_c4:ir
+OpFreeRefIfDistinct(m(5), __ref_1(1));
+=== a_witnessed_guard_over_the_functions_own_buffer_goes
+--- loft 0 introspect <loft>/tests/scripts/981-split-ownership-return.loft >l1 2>l1.said
+--- has l1 n_i981_pick@cp1:ir
+return __ret_1(1);
+--- lacks l1 n_i981_pick@cp1:ir
+OpFreeRefIfDistinct(__ref_1(0)
+--- loft 0 LOFT_NO_WITNESSED_BUFFER_GUARDS=1 introspect <loft>/tests/scripts/981-split-ownership-return.loft >l2 2>l2.said
+--- has l2 n_i981_pick@cp1:ir
+if OpDistinctStore(__ref_1(0), __rbw___ref_1(0)) OpFreeRefIfDistinct(__ref_1(0), __ret_1(1)) else null;
+--- loft 0 LOFT_NO_BUFFER_ANY_STATE=1 introspect <loft>/tests/scripts/981-split-ownership-return.loft >l3 2>l3.said
+--- has l3 n_i981_pick@cp1:ir
+if OpDistinctStore(__ref_1(0), __rbw___ref_1(0)) OpFreeRefIfDistinct(__ref_1(0), __ret_1(1)) else null;
+=== a_callee_whose_result_local_is_renamed_onto_its_buffer_takes_the_rebound_local
+--- loft 0 introspect <loft>/tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft >l1 2>l1.said
+--- has l1 n_loop_fresh:ir
+d(1):ref(Cv) = n_fresh(i(3), d(1))
+--- has l1 n_loop_tx:ir
+d(1):ref(Tt) = n_tx(i(3), d(1))
+--- has l1 n_loop_el:ir
+n_el(i(3), __ref_2(1))
+--- has l1 n_loop_rb:ir
+__ref_2(1));
+--- loft 0 LOFT_NO_S1_STASH=1 introspect <loft>/tests/scripts/239-a-callee-whose-result-local-is-renamed-onto-its-buffer-answers-it.loft >l2 2>l2.said
+--- lacks l2 n_loop_fresh:ir
+d(1):ref(Cv) = n_fresh(i(3), d(1))
+=== a_read_of_a_call_over_a_live_buffer_frees_nothing
+--- loft 0 LOFT_NO_BUFFER_AT_CALL=1 introspect <loft>/tests/scripts/239-a-read-of-a-call-over-a-live-buffer-frees-nothing.loft >l1 2>l1.said
+--- has l1 n_r1:ir
+OpFreeRefIfDistinct(__ref_p2_1(6), __ref_2(1));
+--- has l1 n_r2:ir
+OpFreeRefIfDistinct(__lift_1(5), __ref_1(1));
+--- has l1 n_r3:ir
+OpFreeRefIfDistinct(__ref_p2_1(7), __ref_1(1));
+--- loft 0 introspect <loft>/tests/scripts/239-a-read-of-a-call-over-a-live-buffer-frees-nothing.loft >l2 2>l2.said
+--- has l2 n_r1:ir
+= n_promoted(t(3), __ref_
+--- lacks l2 n_r1:ir
+OpFreeRefIfDistinct(__ref_p2_1(6), __ref_2(1));
+--- has l2 n_r2:ir
+= n_promoted(t(3), __ref_
+--- lacks l2 n_r2:ir
+OpFreeRefIfDistinct(__lift_1(5), __ref_1(1));
+--- has l2 n_r3:ir
+= n_promoted(t(3), __ref_
+--- lacks l2 n_r3:ir
+OpFreeRefIfDistinct(__ref_p2_1(7), __ref_1(1));
+--- has l2 n_k1:ir
+OpFreeRefIfDistinct(__ref_p2_1(7), __ref_1(1));
+--- has l2 n_k2:ir
+OpFreeRefIfDistinct(b(2), __ref_2(1));
+=== a_local_stored_back_moves_its_store_into_the_callee
+--- loft 0 LOFT_NO_MOVED_VARIANT=1 introspect <loft>/tests/scripts/239-a-local-stored-back-moves-its-store-into-the-callee.loft >l1 2>l1.said
+--- has l1 n_test_moved:ir
+t(1):ref(N)? = n_nbump(
+r(1):ref(N)? = n_insert(
+u(1):ref(N)? = n_nset(
+--- has l1 n_test_moved
+FreeRefUnlessEntry
+--- loft 0 introspect <loft>/tests/scripts/239-a-local-stored-back-moves-its-store-into-the-callee.loft >l2 2>l2.said
+--- has l2 n_test_moved:ir
+t(1):ref(N)? = n_nbump@mv1(
+r(1):ref(N)? = n_insert@mv1(
+u(1):ref(N)? = n_nset@mv1(
+--- lacks l2 n_test_moved
+FreeRefUnlessEntry
+FreeRefIfDistinct
+--- has l2 n_nbump@mv1:ir
+:ref(N)? = OpRefAlias(t(0));
+OpFreeRef(_mv_
+return _mv_
+--- has l2 n_test_rebind_first:ir
+b(1):ref(N) = n_set(b(1), 7i32, b(1));
+o(1):ref(N) = t_1N_mbump(o(1), 300i32, o(1));
+--- lacks l2 n_test_rebind_first:ir
+@mv
+--- lacks l2 n_test_shared:ir
+@mv
+=== a_field_stored_back_in_a_non_null_host_keeps_no_store_test
+--- loft 0 LOFT_NO_HOST_STORE_STATIC=1 introspect <loft>/tests/scripts/239-a-field-stored-back-in-a-non-null-host-keeps-no-store-test.loft >l1 2>l1.said
+--- counts l1 n_insert:ir
+2 {#write_back_call(
+2 OpDistinctStore
+--- counts l1 n_test_static:ir
+2 {#write_back_call(
+2 OpDistinctStore
+--- loft 0 introspect <loft>/tests/scripts/239-a-field-stored-back-in-a-non-null-host-keeps-no-store-test.loft >l2 2>l2.said
+--- counts l2 n_insert:ir
+2 {#write_back_call(
+0 OpDistinctStore
+--- counts l2 n_test_static:ir
+2 {#write_back_call(
+0 OpDistinctStore
+--- counts l2 n_late:ir
+2 {#write_back_call(
+2 OpDistinctStore
+--- counts l2 n_rebound:ir
+0 {#write_back_call(
+0 OpDistinctStore
+--- counts l2 n_through:ir
+2 {#write_back_call(
+2 OpDistinctStore
+--- counts l2 n_test_kept:ir
+1 {#write_back_call(
+1 OpDistinctStore
+=== a_droppable_vector_rebind_asks_no_store_identity
+--- loft 0 introspect <loft>/tests/scripts/239-a-droppable-vector-rebind-releases-its-producers-by-name.loft >l1 2>l1.said
+--- has l1 n_s1:ir
+OpPutRef(__ref_
+--- lacks l1 n_s1:ir
+OpDistinctStore
+--- has l1 n_g8:ir
+OpPutRef(__ref_
+--- lacks l1 n_g8:ir
+OpDistinctStore
+--- has l1 n_c7:ir
+OpPutRef(__ref_
+--- lacks l1 n_c7:ir
+OpDistinctStore
+--- loft 0 LOFT_NO_PRODUCER_OWNED=1 introspect <loft>/tests/scripts/239-a-droppable-vector-rebind-releases-its-producers-by-name.loft >l2 2>l2.said
+--- has l2 n_s1:ir
+OpDistinctStore
+=== a_fn_ref_stored_back_asks_no_store_identity
+--- loft 0 introspect <loft>/tests/scripts/239-a-fn-ref-stored-back-releases-what-it-displaced-once.loft >l1 2>l1.said
+--- lacks l1 n_k1:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- lacks l1 n_k2:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- lacks l1 n_k4:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- lacks l1 n_k5:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- lacks l1 n_k6:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- lacks l1 n_k7:ir
+OpDistinctStore
+OpFnRefDetachShared
+--- lacks l1 n_k3:ir
+OpFnRefDetachShared
+--- has l1 n_k3:ir
+{#capture takeover
+--- has l1 n_pick@mv1:ir
+OpDropFnRef(_mv_
+OpSetDbRef(___clos_1(1), 16i32, OpFnRefClosure(_mv_
+--- loft 0 LOFT_NO_MOVED_VARIANT=1 LOFT_NO_FRESH_FNREF_REBIND=1 introspect <loft>/tests/scripts/239-a-fn-ref-stored-back-releases-what-it-displaced-once.loft >l2 2>l2.said
+--- has l2 n_k1:ir
+OpDistinctStore
+=== a_recursion_answering_its_own_results_asks_no_store_kind
+--- loft 0 introspect <loft>/tests/scripts/239-a-recursion-answering-its-own-results-builds-them-in-one-store.loft >l1 2>l1.said
+--- lacks l1 n_simplify@hs:ir
+OpStoreBufOnly
+OpReleaseRecIfDistinct
+--- lacks l1 n_dbl@hs:ir
+OpStoreBufOnly
+OpReleaseRecIfDistinct
+--- lacks l1 n_simplify:ir
+OpStoreBufOnly
+OpReleaseRecIfDistinct
+--- lacks l1 n_dbl:ir
+OpStoreBufOnly
+OpReleaseRecIfDistinct
+--- has l1 n_simplify@hs:ir
+OpFreeRecordIn(
+n_simplify@hs(
+--- has l1 n_simplify:ir
+OpDatabase(
+n_simplify@hs(
+--- loft 0 LOFT_NO_HOST_RESULT_STATIC=1 introspect <loft>/tests/scripts/239-a-recursion-answering-its-own-results-builds-them-in-one-store.loft >l2 2>l2.said
+--- has l2 n_simplify:ir
+OpReleaseRecIfDistinct
+=== a_local_bound_from_a_call_moves_its_store_when_dead_after
+--- loft 0 LOFT_NO_BOUND_MOVE=1 introspect <loft>/tests/scripts/239-a-local-bound-from-a-call-moves-its-store-when-dead-after.loft >l1 2>l1.said
+--- lacks l1 n_test_moved_straight:ir
+@mv
+--- lacks l1 n_test_moved_reused_name:ir
+@mv
+--- loft 0 introspect <loft>/tests/scripts/239-a-local-bound-from-a-call-moves-its-store-when-dead-after.loft >l2 2>l2.said
+--- has l2 n_test_moved_straight:ir
+n_canon@mv1(
+{#bound move let-go
+--- has l2 n_test_moved_reused_name:ir
+n_canon@mv1(
+{#bound move let-go
+--- lacks l2 n_test_moved_loop:ir
+n_canon@mv
+--- lacks l2 n_test_moved_kept_result:ir
+n_canon@mv
+--- lacks l2 n_test_moved_in_arm:ir
+n_canon@mv
+--- order l2 n_test_moved_reused_name:ir
+{#bound move let-go
+ef(11):ref(Fm) = null;
+__ref_2(1):ref(Fm) = null;
+}#bound move let-go
+--- lacks l2 n_test_kept_read_after:ir
+@mv
+--- lacks l2 n_test_kept_answered_read_after:ir
+@mv
+--- lacks l2 n_test_kept_read_after_loop:ir
+@mv
+=== a_bound_join_copies_the_parameter_the_callee_answers
+--- loft 0 LOFT_NO_COPY_VARIANT=1 introspect <loft>/tests/scripts/239-a-bound-join-copies-the-parameter-the-callee-answers.loft >l1 2>l1.said
+--- has l1 n_test_copied_answer:ir
+n_canon(
+--- lacks l1 n_test_copied_answer:ir
+@cp
+--- has l1 n_test_fresh_answer:ir
+n_canon(
+--- lacks l1 n_test_fresh_answer:ir
+@cp
+--- has l1 n_test_loop_then_read:ir
+n_canon(
+--- lacks l1 n_test_loop_then_read:ir
+@cp
+--- has l1 n_via_param:ir
+n_canon(
+--- lacks l1 n_via_param:ir
+@cp
+--- has l1 n_test_temporary_argument:ir
+n_canon(
+--- lacks l1 n_test_temporary_argument:ir
+@cp
+--- has l1 n_test_kept_answer:ir
+n_canon(
+--- lacks l1 n_test_kept_answer:ir
+@cp
+--- counts l1
+7 BindOrCopy(witness
+--- loft 0 introspect <loft>/tests/scripts/239-a-bound-join-copies-the-parameter-the-callee-answers.loft >l2 2>l2.said
+--- has l2 n_test_copied_answer:ir
+n_canon@cp1(
+--- has l2 n_test_fresh_answer:ir
+n_canon@cp1(
+--- has l2 n_test_loop_then_read:ir
+n_canon@cp1(
+--- has l2 n_via_param:ir
+n_canon@cp1(
+--- has l2 n_test_temporary_argument:ir
+n_canon@cp1(
+--- has l2 n_test_kept_answer:ir
+n_canon@cp1(
+--- counts l2
+1 BindOrCopy(witness
+--- lacks l2 n_canon@cp1:ir
+OpRefIsNull(f(0))
+--- has l2 n_canon@cp1:ir
+OpConvBoolFromRef(__retbuf(0)) null else OpDatabase(__retbuf(0)
+OpCopyRecord(f(0), __retbuf(0)
+=== a_variant_leaves_a_rebind_and_a_loop_record
+--- loft 0 introspect <loft>/tests/scripts/239-a-variant-leaves-a-rebind-and-a-loop-record.loft >l1 2>l1.said
+--- counts l1 n_edits
+1 fn=n_cut@cp1)
+1 fn=n_cut)
+--- counts l1 n_upto
+0 fn=n_canon@mv
+=== a_bracketed_bind_takes_the_copy_variant
+--- loft 0 LOFT_NO_COPY_BRACKET=1 introspect <loft>/tests/scripts/239-a-bracketed-bind-takes-the-copy-variant.loft >l1 2>l1.said
+--- loft 0 introspect <loft>/tests/scripts/239-a-bracketed-bind-takes-the-copy-variant.loft >l2 2>l2.said
+--- counts l1 n_several
+0 BindOrCopy(
+2 CopyRefOrNull(
+0 FreeRefIfDistinct(
+0 @cp
+--- has l2 n_several
+fn=n_pick2@cp3
+--- lacks l2 n_several
+BindOrCopy(
+CopyRefOrNull(
+FreeRefIfDistinct(
+--- counts l1 n_inner
+1 BindOrCopy(
+0 CopyRefOrNull(
+0 FreeRefIfDistinct(
+0 @cp
+--- has l2 n_inner
+fn=n_inner_or_new@cp1
+--- lacks l2 n_inner
+BindOrCopy(
+CopyRefOrNull(
+FreeRefIfDistinct(
+--- counts l1 n_elem
+1 BindOrCopy(
+0 CopyRefOrNull(
+0 FreeRefIfDistinct(
+0 @cp
+--- has l2 n_elem
+fn=n_elem_or_new@cp1
+--- lacks l2 n_elem
+BindOrCopy(
+CopyRefOrNull(
+FreeRefIfDistinct(
+--- has l1 n_arms
+CopyRefOrNull(
+--- lacks l1 n_arms
+@cp
+--- has l2 n_arms
+fn=n_arm_or_new@cp3
+--- lacks l2 n_arms
+CopyRefOrNull(
+--- has l1 n_handed
+CopyRefOrNull(
+--- lacks l1 n_handed
+@cp
+--- has l2 n_handed
+fn=n_pick2@cp3
+--- lacks l2 n_handed
+CopyRefOrNull(
+--- has l1 n_shapes
+CopyRefOrNull(
+--- lacks l1 n_shapes
+@cp
+--- has l2 n_shapes
+fn=n_shape_or_new@cp1
+--- lacks l2 n_shapes
+CopyRefOrNull(
+--- has l1 n_shapes
+CopyRefOrNull(
+--- lacks l1 n_shapes
+@cp
+--- has l2 n_shapes
+fn=n_widen@cp2
+--- lacks l2 n_shapes
+CopyRefOrNull(
+--- lacks l2 n_arms
+BindOrCopy(
+--- lacks l2 n_tail
+@cp
+--- has l2 n_tail
+CopyRefOrNull(
+--- lacks l2
+fn n_row_or_none@cp
+fn n_shape_tail@cp
+--- has l2 n_rows:ir
+n_row_or_none(
+--- has l2 n_shape_or_new@cp1:ir
+OpCopyRecord(OpGetField(c(0)
+--- has l2 n_shape_tails:ir
+n_shape_tail(
+--- has l2 n_inner_or_new@cp1:ir
+OpCopyRecord(OpGetField(b(0)
+--- lacks l2 n_inner_or_new@cp1:ir
+OpRefIsNull(OpGetField

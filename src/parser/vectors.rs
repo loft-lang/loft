@@ -2073,6 +2073,7 @@ impl Parser {
         let consts = self.const_captures(&ctx, outer_vars);
         let saved = std::mem::replace(&mut self.capture_const, consts);
         self.capture_const_saved.push(saved);
+        self.enter_capture_constants(&ctx, outer_vars, outer_context);
         // loft#1869 — which lambda each captured fn-ref local holds, read where the outer table is.
         let mut fn_lambdas = self.capture_fn_lambda.clone();
         for (name, tp) in &ctx {
@@ -2419,6 +2420,7 @@ that variable, field or element by its own name"
             // its enclosing scope.
             self.capture_context = outer_capture;
             self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
+            self.capture_constants = self.capture_constants_saved.pop().unwrap_or_default();
             self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
             self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
             self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
@@ -2642,6 +2644,7 @@ that variable, field or element by its own name"
         self.in_loop = outer_loop;
         self.capture_context = outer_capture;
         self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
+        self.capture_constants = self.capture_constants_saved.pop().unwrap_or_default();
         self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
         self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
         self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
@@ -2985,6 +2988,7 @@ that variable, field or element by its own name"
             self.in_loop = outer_loop;
             self.capture_context = outer_capture;
             self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
+            self.capture_constants = self.capture_constants_saved.pop().unwrap_or_default();
             self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
             self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
             self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
@@ -3222,6 +3226,7 @@ that variable, field or element by its own name"
         self.in_loop = outer_loop;
         self.capture_context = outer_capture;
         self.capture_const = self.capture_const_saved.pop().unwrap_or_default();
+        self.capture_constants = self.capture_constants_saved.pop().unwrap_or_default();
         self.capture_own = self.capture_own_saved.pop().unwrap_or_default();
         self.capture_fn_lambda = self.capture_fn_lambda_saved.pop().unwrap_or_default();
         self.capture_held = self.capture_held_saved.pop().unwrap_or_default();
@@ -5145,6 +5150,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         self.last_range_from = None;
         self.last_range_till = None;
         let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+        let slice_subj = self.slice_source(&expr);
         self.walk_chain_cursor(&mut expr, &mut in_type);
         // `@FR-I-Done` — a `&vector` ends on its length, as the vector does.
         Self::walk_link_as_vector(&mut in_type);
@@ -5234,6 +5240,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         };
         self.vars.defined(for_var);
         self.bind_loop_variable(&iterable_fact, for_var);
+        self.mark_constant_view(for_var, slice_subj.as_ref().unwrap_or(&orig_coll_expr));
         // The binders exist before the filter is parsed: it reads them.
         let mut destructure_setup = match &destructure_names {
             Some(names) => self.destructure_binders(names, for_var, &var_tp),

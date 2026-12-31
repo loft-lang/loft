@@ -1,0 +1,4521 @@
+=== a_scalar_append_is_one_fused_push_and_a_keyed_insert_is_not
+--- file p.loft
+struct K { k: integer }
+struct Lay { xs: vector<float> }
+struct Rec { nr: integer }
+struct Asc { m: index<Rec[nr]> }
+fn c_scalar(n: integer) -> integer { v: vector<integer> = []; for i in 0..n { v += [i]; } len(v) }
+fn c_keyed() -> integer { s: sorted<K[k]> = []; s += [K { k: 5 }]; s += [K { k: 1 }]; len(s) }
+fn c_comprehension(n: integer) -> integer { lay = Lay { xs: [] }; lay.xs = [for i in 0..n { (i as float) * 0.5 }]; len(lay.xs) }
+fn c_keyed_one_field() -> integer { a = Asc { m: [Rec { nr: 2 }, Rec { nr: 1 }] }; len(a.m) }
+fn c_record_one_field() -> integer { v: vector<Rec> = [Rec { nr: 2 }, Rec { nr: 1 }]; len(v) }
+fn main() { println("{c_scalar(3)} {c_keyed()} {c_comprehension(4)} {c_keyed_one_field()} {c_record_one_field()}"); }
+--- loft 0 LOFT_NO_CACHE=1 introspect p.loft >l 2>said
+--- has l n_c_scalar:ir
+OpPushInt(
+--- lacks l n_c_scalar:ir
+OpNewRecord(
+--- has l n_c_comprehension:ir
+OpPushFloat(
+--- lacks l n_c_comprehension:ir
+OpNewRecord(
+--- has l n_c_keyed:ir
+OpNewRecord(
+--- lacks l n_c_keyed:ir
+OpPush
+--- has l n_c_keyed_one_field:ir
+OpNewRecord(
+--- lacks l n_c_keyed_one_field:ir
+OpPush
+--- has l n_c_record_one_field:ir
+OpNewRecord(
+--- lacks l n_c_record_one_field:ir
+OpPush
+=== a_scalar_element_slice_copies_in_one_block_and_every_other_kind_keeps_the_loop
+--- file p.loft
+struct P { x: integer, y: integer }
+fn ints(v: vector<integer>) -> vector<integer> { s = v[1..3]; s }
+fn bytes(v: vector<u8>) -> vector<u8> { s = v[1..3]; s }
+fn floats(v: vector<float>) -> vector<float> { s = v[1..3]; s }
+fn texts(v: vector<text>) -> vector<text> { s = v[1..3]; s }
+fn vecs(v: vector<vector<integer>>) -> vector<vector<integer>> { s = v[1..3]; s }
+fn recs(v: vector<P>) -> vector<P> { s = v[1..3]; s }
+fn gen<T>(v: vector<T>) -> vector<T> { s = v[1..3]; s }
+fn main() {
+  println("{len(ints([1, 2, 3, 4]))} {len(bytes([1, 2, 3, 4]))} {len(floats([1.0, 2.0, 3.0]))} {len(texts([\"a\", \"b\", \"c\"]))} {len(vecs([[1], [2], [3]]))} {len(recs([P { x: 1, y: 2 }, P { x: 3, y: 4 }, P { x: 5, y: 6 }]))} {len(gen([7, 8, 9]))}");
+}
+--- loft 0 LOFT_NO_CACHE=1 introspect p.loft >l 2>said
+--- has l n_ints:ir
+OpSliceVector(
+--- lacks l n_ints:ir
+Slice materialise
+--- has l n_bytes:ir
+OpSliceVector(
+--- lacks l n_bytes:ir
+Slice materialise
+--- has l n_floats:ir
+OpSliceVector(
+--- lacks l n_floats:ir
+Slice materialise
+--- has l n_texts:ir
+Slice materialise
+--- lacks l n_texts:ir
+OpSliceVector(
+--- has l n_vecs:ir
+Slice materialise
+--- lacks l n_vecs:ir
+OpSliceVector(
+--- has l n_recs:ir
+Slice materialise
+--- lacks l n_recs:ir
+OpSliceVector(
+--- counts l
+3 OpSliceVector(
+=== a_bind_into_the_locals_own_store_takes_the_view_op_and_every_other_shape_the_copy
+--- file p.loft
+fn fresh(v: vector<u8>) -> integer { s = v[1..3]; len(s) }
+fn rebound(v: vector<u8>) -> integer { s = v[1..3]; s = v[2..4]; len(s) }
+fn appended(v: vector<u8>) -> integer { s = v[1..3]; s += v[2..4]; len(s) }
+fn returned(v: vector<u8>) -> vector<u8> { s = v[1..3]; s }
+fn main() {
+  v: vector<u8> = [1, 2, 3, 4, 5];
+  println("{fresh(v)} {rebound(v)} {appended(v)} {len(returned(v))}");
+}
+--- loft 0 LOFT_NO_CACHE=1 introspect p.loft >l 2>said
+--- has l n_fresh:ir
+OpSliceView(
+--- lacks l n_fresh:ir
+OpSliceVector(
+--- counts l n_rebound:ir
+2 OpSliceView(
+--- lacks l n_rebound:ir
+OpSliceVector(
+--- has l n_appended:ir
+OpSliceView(
+OpSliceVector(
+--- has l n_returned:ir
+OpSliceVector(
+--- lacks l n_returned:ir
+OpSliceView(
+=== an_append_is_written_into_its_destination_and_a_reader_of_it_keeps_the_buffer
+--- loft 0 LOFT_NO_CACHE=1 introspect <loft>/tests/scripts/a-format-appended-to-a-text-is-written-into-it.loft >l 2>said
+--- lacks l n_fa1:ir
+), {#Formatted string
+--- lacks l n_fa2:ir
+), {#Formatted string
+--- lacks l n_add:ir
+), {#Formatted string
+--- lacks l n_esc:ir
+), {#Formatted string
+--- counts l n_fa5:ir
+2 ), {#Formatted string
+--- lacks l n_fa6:ir
+), {#Formatted string
+--- counts l n_fa7:ir
+2 ), {#Formatted string
+--- lacks l n_fa8:ir
+), {#Formatted string
+--- lacks l n_fa9:ir
+), {#Formatted string
+--- counts l n_fa10:ir
+2 ), {#Formatted string
+--- lacks l n_fa11:ir
+), {#Formatted string
+--- lacks l n_fa12:ir
+), {#Formatted string
+=== a_reservation_the_append_repeats_is_not_emitted
+--- loft 0 LOFT_NO_CACHE=1 introspect <loft>/tests/scripts/a-literal-append-claims-its-vector-once.loft >l 2>said
+--- counts l n_ints
+1  PreAllocVector(
+--- counts l n_test_narrow_bytes
+1  PreAllocVector(
+--- counts l n_test_records
+1  PreAllocVector(
+--- counts l n_test_nested
+2  PreAllocVector(
+--- counts l n_test_text
+1  PreAllocVector(
+--- counts l n_test_eleven_and_twelve
+3  PreAllocVector(
+--- counts l n_test_cleared_refill
+2  PreAllocVector(
+--- counts l n_test_array
+1  PreAllocVector(
+--- lacks l n_test_field
+ PreAllocVector(
+=== every_arm_of_a_joined_local_is_a_witnessed_buffer
+--- loft 0 LOFT_NO_CACHE=1 introspect <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-af-join-witness-cells.loft >l 2>said
+--- counts l n_j1:ir
+2  OpDatabase(__ref_
+1 if OpDistinctStore(
+--- counts l n_j2:ir
+2  OpDatabase(__ref_
+1 if OpDistinctStore(
+--- counts l n_j3:ir
+3  OpDatabase(__ref_
+1 if OpDistinctStore(
+--- counts l n_j4:ir
+3  OpDatabase(__ref_
+1 if OpDistinctStore(
+--- lacks l n_j5:ir
+ OpDatabase(__ref_
+if OpDistinctStore(
+--- counts l n_j6:ir
+1 if OpDistinctStore(
+--- lacks l n_j6:ir
+ OpDatabase(__ref_
+--- lacks l n_j7:ir
+ OpDatabase(__ref_
+if OpDistinctStore(
+--- counts l n_j8:ir
+3  OpDatabase(__ref_
+1 if OpDistinctStore(
+--- counts l n_j9:ir
+3  OpDatabase(__ref_
+1 if OpDistinctStore(
+--- counts l n_j10:ir
+4  OpDatabase(__ref_
+2 if OpDistinctStore(
+--- counts l n_j11:ir
+2  OpDatabase(__ref_
+1 if OpDistinctStore(
+--- counts l n_j12:ir
+2  OpDatabase(__ref_
+1 if OpDistinctStore(
+=== each_enum_arm_is_one_tag_jump
+--- file plain.loft
+enum E { V0, V1, V2, V3, V4, V5, V6, V7 }
+
+fn f(e: E, x: integer) -> integer {
+  match e {
+    V0 => 0,
+    V1 => 1,
+    V2 => 2,
+    V3 => 3,
+    V4 => 4,
+    V5 => 5,
+    V6 => 6,
+    V7 => 7,
+    _ => 99,
+  }
+}
+
+fn main() { println("{f(V7, 1)}"); }
+--- file struct.loft
+enum S { V0 { a: integer }, V1 { a: integer }, V2 { a: integer }, V3 { a: integer }, V4 { a: integer }, V5 { a: integer }, V6 { a: integer }, V7 { a: integer } }
+
+fn f(s: S) -> integer {
+  match s {
+    V0 { a } => a, V1 { a } => a + 1, V2 { a } => a + 2, V3 { a } => a + 3,
+    V4 { a } => a + 4, V5 { a } => a + 5, V6 { a } => a + 6, V7 { a } => a + 7,
+  }
+}
+
+fn main() { println("{f(V7 { a: 1 })}"); }
+--- loft 0 LOFT_NO_CACHE=1 introspect plain.loft >plain 2>said
+--- counts plain n_f
+8 TagVCJump(
+--- lacks plain n_f
+ ConvIntFromEnum(
+--- loft 0 LOFT_NO_CACHE=1 introspect struct.loft >struct 2>said
+--- counts struct n_f
+8 TagVCJump(
+--- lacks struct n_f
+ ConvIntFromEnum(
+=== every_arm_is_lowered_once_at_every_guard_count
+--- file m0.loft
+enum E { V0, V1, V2, V3, V4, V5, V6, V7 }
+
+fn f(e: E, x: integer) -> integer {
+  match e {
+    V0 => 0,
+    V1 => 1,
+    V2 => 2,
+    V3 => 3,
+    V4 => 4,
+    V5 => 5,
+    V6 => 6,
+    V7 => 7,
+    _ => 99,
+  }
+}
+
+fn main() { println("{f(V7, 1)}"); }
+--- loft 0 LOFT_NO_CACHE=1 introspect m0.loft >l0 2>said
+--- counts l0 n_f:ir
+1 OpEqInt
+--- has l0 n_f:ir
+    if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 1i32) 0i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 2i32) 1i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 3i32) 2i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 4i32) 3i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 5i32) 4i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 6i32) 5i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 7i32) 6i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 8i32) 7i32 else 99i32;
+--- file m1.loft
+enum E { V0, V1, V2, V3, V4, V5, V6, V7 }
+
+fn f(e: E, x: integer) -> integer {
+  match e {
+    V0 if x > 0 => 0,
+    V1 => 1,
+    V2 => 2,
+    V3 => 3,
+    V4 => 4,
+    V5 => 5,
+    V6 => 6,
+    V7 => 7,
+    _ => 99,
+  }
+}
+
+fn main() { println("{f(V7, 1)}"); }
+--- loft 0 LOFT_NO_CACHE=1 introspect m1.loft >l1 2>said
+--- counts l1 n_f:ir
+1 OpEqInt
+--- has l1 n_f:ir
+    if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 1i32) OpLtInt(0i32, x(0)) else false 0i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 2i32) 1i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 3i32) 2i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 4i32) 3i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 5i32) 4i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 6i32) 5i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 7i32) 6i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 8i32) 7i32 else 99i32;
+--- file m2.loft
+enum E { V0, V1, V2, V3, V4, V5, V6, V7 }
+
+fn f(e: E, x: integer) -> integer {
+  match e {
+    V0 if x > 0 => 0,
+    V1 if x > 1 => 1,
+    V2 => 2,
+    V3 => 3,
+    V4 => 4,
+    V5 => 5,
+    V6 => 6,
+    V7 => 7,
+    _ => 99,
+  }
+}
+
+fn main() { println("{f(V7, 1)}"); }
+--- loft 0 LOFT_NO_CACHE=1 introspect m2.loft >l2 2>said
+--- counts l2 n_f:ir
+1 OpEqInt
+--- has l2 n_f:ir
+    if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 1i32) OpLtInt(0i32, x(0)) else false 0i32 else if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 2i32) OpLtInt(1i32, x(0)) else false 1i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 3i32) 2i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 4i32) 3i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 5i32) 4i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 6i32) 5i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 7i32) 6i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 8i32) 7i32 else 99i32;
+--- file m3.loft
+enum E { V0, V1, V2, V3, V4, V5, V6, V7 }
+
+fn f(e: E, x: integer) -> integer {
+  match e {
+    V0 if x > 0 => 0,
+    V1 if x > 1 => 1,
+    V2 if x > 2 => 2,
+    V3 => 3,
+    V4 => 4,
+    V5 => 5,
+    V6 => 6,
+    V7 => 7,
+    _ => 99,
+  }
+}
+
+fn main() { println("{f(V7, 1)}"); }
+--- loft 0 LOFT_NO_CACHE=1 introspect m3.loft >l3 2>said
+--- counts l3 n_f:ir
+1 OpEqInt
+--- has l3 n_f:ir
+    if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 1i32) OpLtInt(0i32, x(0)) else false 0i32 else if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 2i32) OpLtInt(1i32, x(0)) else false 1i32 else if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 3i32) OpLtInt(2i32, x(0)) else false 2i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 4i32) 3i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 5i32) 4i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 6i32) 5i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 7i32) 6i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 8i32) 7i32 else 99i32;
+--- file m4.loft
+enum E { V0, V1, V2, V3, V4, V5, V6, V7 }
+
+fn f(e: E, x: integer) -> integer {
+  match e {
+    V0 if x > 0 => 0,
+    V1 if x > 1 => 1,
+    V2 if x > 2 => 2,
+    V3 if x > 3 => 3,
+    V4 => 4,
+    V5 => 5,
+    V6 => 6,
+    V7 => 7,
+    _ => 99,
+  }
+}
+
+fn main() { println("{f(V7, 1)}"); }
+--- loft 0 LOFT_NO_CACHE=1 introspect m4.loft >l4 2>said
+--- counts l4 n_f:ir
+1 OpEqInt
+--- has l4 n_f:ir
+    if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 1i32) OpLtInt(0i32, x(0)) else false 0i32 else if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 2i32) OpLtInt(1i32, x(0)) else false 1i32 else if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 3i32) OpLtInt(2i32, x(0)) else false 2i32 else if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 4i32) OpLtInt(3i32, x(0)) else false 3i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 5i32) 4i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 6i32) 5i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 7i32) 6i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 8i32) 7i32 else 99i32;
+--- file m5.loft
+enum E { V0, V1, V2, V3, V4, V5, V6, V7 }
+
+fn f(e: E, x: integer) -> integer {
+  match e {
+    V0 if x > 0 => 0,
+    V1 if x > 1 => 1,
+    V2 if x > 2 => 2,
+    V3 if x > 3 => 3,
+    V4 if x > 4 => 4,
+    V5 => 5,
+    V6 => 6,
+    V7 => 7,
+    _ => 99,
+  }
+}
+
+fn main() { println("{f(V7, 1)}"); }
+--- loft 0 LOFT_NO_CACHE=1 introspect m5.loft >l5 2>said
+--- counts l5 n_f:ir
+1 OpEqInt
+--- has l5 n_f:ir
+    if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 1i32) OpLtInt(0i32, x(0)) else false 0i32 else if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 2i32) OpLtInt(1i32, x(0)) else false 1i32 else if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 3i32) OpLtInt(2i32, x(0)) else false 2i32 else if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 4i32) OpLtInt(3i32, x(0)) else false 3i32 else if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 5i32) OpLtInt(4i32, x(0)) else false 4i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 6i32) 5i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 7i32) 6i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 8i32) 7i32 else 99i32;
+--- file m6.loft
+enum E { V0, V1, V2, V3, V4, V5, V6, V7 }
+
+fn f(e: E, x: integer) -> integer {
+  match e {
+    V0 if x > 0 => 0,
+    V1 if x > 1 => 1,
+    V2 if x > 2 => 2,
+    V3 if x > 3 => 3,
+    V4 if x > 4 => 4,
+    V5 if x > 5 => 5,
+    V6 => 6,
+    V7 => 7,
+    _ => 99,
+  }
+}
+
+fn main() { println("{f(V7, 1)}"); }
+--- loft 0 LOFT_NO_CACHE=1 introspect m6.loft >l6 2>said
+--- counts l6 n_f:ir
+1 OpEqInt
+--- has l6 n_f:ir
+    if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 1i32) OpLtInt(0i32, x(0)) else false 0i32 else if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 2i32) OpLtInt(1i32, x(0)) else false 1i32 else if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 3i32) OpLtInt(2i32, x(0)) else false 2i32 else if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 4i32) OpLtInt(3i32, x(0)) else false 3i32 else if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 5i32) OpLtInt(4i32, x(0)) else false 4i32 else if if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 6i32) OpLtInt(5i32, x(0)) else false 5i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 7i32) 6i32 else if OpEqInt(OpConvIntFromEnum(_match_subj_1(2)), 8i32) 7i32 else 99i32;
+=== caller_buffer_releases_dump_in_one_order
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_PARAM_REBIND_OWNER=1 --interpret --dump <loft>/tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft >o0 2>d0
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_PARAM_REBIND_OWNER=1 --interpret --dump <loft>/tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft >o1 2>d1
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_PARAM_REBIND_OWNER=1 --interpret --dump <loft>/tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft >o2 2>d2
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_PARAM_REBIND_OWNER=1 --interpret --dump <loft>/tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft >o3 2>d3
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_PARAM_REBIND_OWNER=1 --interpret --dump <loft>/tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft >o4 2>d4
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_PARAM_REBIND_OWNER=1 --interpret --dump <loft>/tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft >o5 2>d5
+--- has d0
+OpFreeRef
+--- same d0 d1
+--- same o0 o1
+--- same d0 d2
+--- same o0 o2
+--- same d0 d3
+--- same o0 o3
+--- same d0 d4
+--- same o0 o4
+--- same d0 d5
+--- same o0 o5
+=== hoisted_null_buffer_releases_dump_in_one_order
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_PARAM_REBIND_OWNER=1 --interpret --dump <loft>/tests/scripts/157-null-buffer-hoist.loft >o0 2>d0
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_PARAM_REBIND_OWNER=1 --interpret --dump <loft>/tests/scripts/157-null-buffer-hoist.loft >o1 2>d1
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_PARAM_REBIND_OWNER=1 --interpret --dump <loft>/tests/scripts/157-null-buffer-hoist.loft >o2 2>d2
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_PARAM_REBIND_OWNER=1 --interpret --dump <loft>/tests/scripts/157-null-buffer-hoist.loft >o3 2>d3
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_PARAM_REBIND_OWNER=1 --interpret --dump <loft>/tests/scripts/157-null-buffer-hoist.loft >o4 2>d4
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_PARAM_REBIND_OWNER=1 --interpret --dump <loft>/tests/scripts/157-null-buffer-hoist.loft >o5 2>d5
+--- has d0
+OpFreeRef
+--- same d0 d1
+--- same o0 o1
+--- same d0 d2
+--- same o0 o2
+--- same d0 d3
+--- same o0 o3
+--- same d0 d4
+--- same o0 o4
+--- same d0 d5
+--- same o0 o5
+=== rebound_parameter_releases_dump_in_one_order
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_PARAM_REBIND_OWNER=1 --interpret --dump <loft>/tests/scripts/177-reclaim-early-return.loft >o0 2>d0
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_PARAM_REBIND_OWNER=1 --interpret --dump <loft>/tests/scripts/177-reclaim-early-return.loft >o1 2>d1
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_PARAM_REBIND_OWNER=1 --interpret --dump <loft>/tests/scripts/177-reclaim-early-return.loft >o2 2>d2
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_PARAM_REBIND_OWNER=1 --interpret --dump <loft>/tests/scripts/177-reclaim-early-return.loft >o3 2>d3
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_PARAM_REBIND_OWNER=1 --interpret --dump <loft>/tests/scripts/177-reclaim-early-return.loft >o4 2>d4
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_BUFFER_GUARDS=1 LOFT_NO_PARAM_REBIND_OWNER=1 --interpret --dump <loft>/tests/scripts/177-reclaim-early-return.loft >o5 2>d5
+--- has d0
+OpFreeRef
+--- same d0 d1
+--- same o0 o1
+--- same d0 d2
+--- same o0 o2
+--- same d0 d3
+--- same o0 o3
+--- same d0 d4
+--- same o0 o4
+--- same d0 d5
+--- same o0 o5
+=== a_line_number_equal_to_a_function_number_is_not_a_function_value
+--- file hit.loft
+struct Bag { items: vector<integer> }
+fn drop_first(c: Bag) { c.items.remove(0); }
+fn walk(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_first(c); } out += "{n} "; }
+  out
+}
+fn still(walked: vector<integer>, c: Bag) -> text { "{len(walked)}{len(c.items)}" }
+fn pick(a: integer?) -> integer {
+  s = 0;
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s
+}
+fn main() {
+  b = Bag { items: [7, 8, 9] };
+  v = [1, 2, 3, 4];
+  on = len(v) == 4;
+  print(walk(v, b));
+  println(" {b.items} {pick(5)} {on}");
+}
+--- loft 0 LOFT_NO_CACHE=1 introspect hit.loft >hit 2>said
+--- lacks hit n_walk:ir
+OpWalkBegin(
+--- loft 0 LOFT_NO_CACHE=1 --no-warnings --interpret hit.loft
+1 2 3 4  [8,9] 800 true
+--- loft 0 LOFT_NO_CACHE=1 --no-warnings --native hit.loft
+1 2 3 4  [8,9] 800 true
+--- file taken.loft
+struct Bag { items: vector<integer> }
+fn drop_first(c: Bag) { c.items.remove(0); }
+fn walk(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_first(c); } out += "{n} "; }
+  out
+}
+fn still(walked: vector<integer>, c: Bag) -> text { "{len(walked)}{len(c.items)}" }
+fn pick(a: integer?) -> integer {
+  s = 0;
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+// padding
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s += a!;
+  s
+}
+fn main() {
+  b = Bag { items: [7, 8, 9] };
+  v = [1, 2, 3, 4];
+  on = len(v) == 4;
+  f = if on { walk } else { still };
+  print(f(v, b));
+  println(" {b.items} {pick(5)} {on}");
+}
+--- loft 0 LOFT_NO_CACHE=1 introspect taken.loft >taken 2>said
+--- has taken n_walk:ir
+OpWalkBegin(
+--- loft 0 LOFT_NO_CACHE=1 --no-warnings --interpret taken.loft
+1 2 3 4  [8,9] 800 true
+--- loft 0 LOFT_NO_CACHE=1 --no-warnings --native taken.loft
+1 2 3 4  [8,9] 800 true
+=== a_number_in_an_integer_slot_is_not_a_function_value
+--- file bind.loft
+struct Bag { items: vector<integer> }
+fn drop_first(c: Bag) { c.items.remove(0); }
+fn walk(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_first(c); } out += "{n} "; }
+  out
+}
+fn still(walked: vector<integer>, c: Bag) -> text { "{len(walked)}{len(c.items)}" }
+fn s880(on: boolean) -> integer { cap = 880; if on { cap += 1; } cap }
+fn s881(on: boolean) -> integer { cap = 881; if on { cap += 1; } cap }
+fn s882(on: boolean) -> integer { cap = 882; if on { cap += 1; } cap }
+fn s883(on: boolean) -> integer { cap = 883; if on { cap += 1; } cap }
+fn s884(on: boolean) -> integer { cap = 884; if on { cap += 1; } cap }
+fn s885(on: boolean) -> integer { cap = 885; if on { cap += 1; } cap }
+fn s886(on: boolean) -> integer { cap = 886; if on { cap += 1; } cap }
+fn s887(on: boolean) -> integer { cap = 887; if on { cap += 1; } cap }
+fn s888(on: boolean) -> integer { cap = 888; if on { cap += 1; } cap }
+fn s889(on: boolean) -> integer { cap = 889; if on { cap += 1; } cap }
+fn s890(on: boolean) -> integer { cap = 890; if on { cap += 1; } cap }
+fn s891(on: boolean) -> integer { cap = 891; if on { cap += 1; } cap }
+fn s892(on: boolean) -> integer { cap = 892; if on { cap += 1; } cap }
+fn s893(on: boolean) -> integer { cap = 893; if on { cap += 1; } cap }
+fn s894(on: boolean) -> integer { cap = 894; if on { cap += 1; } cap }
+fn s895(on: boolean) -> integer { cap = 895; if on { cap += 1; } cap }
+fn s896(on: boolean) -> integer { cap = 896; if on { cap += 1; } cap }
+fn s897(on: boolean) -> integer { cap = 897; if on { cap += 1; } cap }
+fn s898(on: boolean) -> integer { cap = 898; if on { cap += 1; } cap }
+fn s899(on: boolean) -> integer { cap = 899; if on { cap += 1; } cap }
+fn s900(on: boolean) -> integer { cap = 900; if on { cap += 1; } cap }
+fn s901(on: boolean) -> integer { cap = 901; if on { cap += 1; } cap }
+fn s902(on: boolean) -> integer { cap = 902; if on { cap += 1; } cap }
+fn s903(on: boolean) -> integer { cap = 903; if on { cap += 1; } cap }
+fn s904(on: boolean) -> integer { cap = 904; if on { cap += 1; } cap }
+fn s905(on: boolean) -> integer { cap = 905; if on { cap += 1; } cap }
+fn s906(on: boolean) -> integer { cap = 906; if on { cap += 1; } cap }
+fn s907(on: boolean) -> integer { cap = 907; if on { cap += 1; } cap }
+fn s908(on: boolean) -> integer { cap = 908; if on { cap += 1; } cap }
+fn s909(on: boolean) -> integer { cap = 909; if on { cap += 1; } cap }
+fn s910(on: boolean) -> integer { cap = 910; if on { cap += 1; } cap }
+fn s911(on: boolean) -> integer { cap = 911; if on { cap += 1; } cap }
+fn s912(on: boolean) -> integer { cap = 912; if on { cap += 1; } cap }
+fn s913(on: boolean) -> integer { cap = 913; if on { cap += 1; } cap }
+fn s914(on: boolean) -> integer { cap = 914; if on { cap += 1; } cap }
+fn s915(on: boolean) -> integer { cap = 915; if on { cap += 1; } cap }
+fn s916(on: boolean) -> integer { cap = 916; if on { cap += 1; } cap }
+fn s917(on: boolean) -> integer { cap = 917; if on { cap += 1; } cap }
+fn s918(on: boolean) -> integer { cap = 918; if on { cap += 1; } cap }
+fn s919(on: boolean) -> integer { cap = 919; if on { cap += 1; } cap }
+fn s920(on: boolean) -> integer { cap = 920; if on { cap += 1; } cap }
+fn s921(on: boolean) -> integer { cap = 921; if on { cap += 1; } cap }
+fn s922(on: boolean) -> integer { cap = 922; if on { cap += 1; } cap }
+fn s923(on: boolean) -> integer { cap = 923; if on { cap += 1; } cap }
+fn s924(on: boolean) -> integer { cap = 924; if on { cap += 1; } cap }
+fn s925(on: boolean) -> integer { cap = 925; if on { cap += 1; } cap }
+fn s926(on: boolean) -> integer { cap = 926; if on { cap += 1; } cap }
+fn s927(on: boolean) -> integer { cap = 927; if on { cap += 1; } cap }
+fn s928(on: boolean) -> integer { cap = 928; if on { cap += 1; } cap }
+fn s929(on: boolean) -> integer { cap = 929; if on { cap += 1; } cap }
+fn s930(on: boolean) -> integer { cap = 930; if on { cap += 1; } cap }
+fn s931(on: boolean) -> integer { cap = 931; if on { cap += 1; } cap }
+fn s932(on: boolean) -> integer { cap = 932; if on { cap += 1; } cap }
+fn s933(on: boolean) -> integer { cap = 933; if on { cap += 1; } cap }
+fn s934(on: boolean) -> integer { cap = 934; if on { cap += 1; } cap }
+fn s935(on: boolean) -> integer { cap = 935; if on { cap += 1; } cap }
+fn s936(on: boolean) -> integer { cap = 936; if on { cap += 1; } cap }
+fn s937(on: boolean) -> integer { cap = 937; if on { cap += 1; } cap }
+fn s938(on: boolean) -> integer { cap = 938; if on { cap += 1; } cap }
+fn s939(on: boolean) -> integer { cap = 939; if on { cap += 1; } cap }
+fn s940(on: boolean) -> integer { cap = 940; if on { cap += 1; } cap }
+fn s941(on: boolean) -> integer { cap = 941; if on { cap += 1; } cap }
+fn s942(on: boolean) -> integer { cap = 942; if on { cap += 1; } cap }
+fn s943(on: boolean) -> integer { cap = 943; if on { cap += 1; } cap }
+fn s944(on: boolean) -> integer { cap = 944; if on { cap += 1; } cap }
+fn s945(on: boolean) -> integer { cap = 945; if on { cap += 1; } cap }
+fn s946(on: boolean) -> integer { cap = 946; if on { cap += 1; } cap }
+fn s947(on: boolean) -> integer { cap = 947; if on { cap += 1; } cap }
+fn s948(on: boolean) -> integer { cap = 948; if on { cap += 1; } cap }
+fn s949(on: boolean) -> integer { cap = 949; if on { cap += 1; } cap }
+fn s950(on: boolean) -> integer { cap = 950; if on { cap += 1; } cap }
+fn s951(on: boolean) -> integer { cap = 951; if on { cap += 1; } cap }
+fn s952(on: boolean) -> integer { cap = 952; if on { cap += 1; } cap }
+fn s953(on: boolean) -> integer { cap = 953; if on { cap += 1; } cap }
+fn s954(on: boolean) -> integer { cap = 954; if on { cap += 1; } cap }
+fn s955(on: boolean) -> integer { cap = 955; if on { cap += 1; } cap }
+fn s956(on: boolean) -> integer { cap = 956; if on { cap += 1; } cap }
+fn s957(on: boolean) -> integer { cap = 957; if on { cap += 1; } cap }
+fn s958(on: boolean) -> integer { cap = 958; if on { cap += 1; } cap }
+fn s959(on: boolean) -> integer { cap = 959; if on { cap += 1; } cap }
+fn s960(on: boolean) -> integer { cap = 960; if on { cap += 1; } cap }
+fn s961(on: boolean) -> integer { cap = 961; if on { cap += 1; } cap }
+fn s962(on: boolean) -> integer { cap = 962; if on { cap += 1; } cap }
+fn s963(on: boolean) -> integer { cap = 963; if on { cap += 1; } cap }
+fn s964(on: boolean) -> integer { cap = 964; if on { cap += 1; } cap }
+fn s965(on: boolean) -> integer { cap = 965; if on { cap += 1; } cap }
+fn s966(on: boolean) -> integer { cap = 966; if on { cap += 1; } cap }
+fn s967(on: boolean) -> integer { cap = 967; if on { cap += 1; } cap }
+fn s968(on: boolean) -> integer { cap = 968; if on { cap += 1; } cap }
+fn s969(on: boolean) -> integer { cap = 969; if on { cap += 1; } cap }
+fn s970(on: boolean) -> integer { cap = 970; if on { cap += 1; } cap }
+fn s971(on: boolean) -> integer { cap = 971; if on { cap += 1; } cap }
+fn s972(on: boolean) -> integer { cap = 972; if on { cap += 1; } cap }
+fn s973(on: boolean) -> integer { cap = 973; if on { cap += 1; } cap }
+fn s974(on: boolean) -> integer { cap = 974; if on { cap += 1; } cap }
+fn s975(on: boolean) -> integer { cap = 975; if on { cap += 1; } cap }
+fn s976(on: boolean) -> integer { cap = 976; if on { cap += 1; } cap }
+fn s977(on: boolean) -> integer { cap = 977; if on { cap += 1; } cap }
+fn s978(on: boolean) -> integer { cap = 978; if on { cap += 1; } cap }
+fn s979(on: boolean) -> integer { cap = 979; if on { cap += 1; } cap }
+fn s980(on: boolean) -> integer { cap = 980; if on { cap += 1; } cap }
+fn s981(on: boolean) -> integer { cap = 981; if on { cap += 1; } cap }
+fn s982(on: boolean) -> integer { cap = 982; if on { cap += 1; } cap }
+fn s983(on: boolean) -> integer { cap = 983; if on { cap += 1; } cap }
+fn s984(on: boolean) -> integer { cap = 984; if on { cap += 1; } cap }
+fn s985(on: boolean) -> integer { cap = 985; if on { cap += 1; } cap }
+fn s986(on: boolean) -> integer { cap = 986; if on { cap += 1; } cap }
+fn s987(on: boolean) -> integer { cap = 987; if on { cap += 1; } cap }
+fn s988(on: boolean) -> integer { cap = 988; if on { cap += 1; } cap }
+fn s989(on: boolean) -> integer { cap = 989; if on { cap += 1; } cap }
+fn s990(on: boolean) -> integer { cap = 990; if on { cap += 1; } cap }
+fn s991(on: boolean) -> integer { cap = 991; if on { cap += 1; } cap }
+fn s992(on: boolean) -> integer { cap = 992; if on { cap += 1; } cap }
+fn s993(on: boolean) -> integer { cap = 993; if on { cap += 1; } cap }
+fn s994(on: boolean) -> integer { cap = 994; if on { cap += 1; } cap }
+fn s995(on: boolean) -> integer { cap = 995; if on { cap += 1; } cap }
+fn s996(on: boolean) -> integer { cap = 996; if on { cap += 1; } cap }
+fn s997(on: boolean) -> integer { cap = 997; if on { cap += 1; } cap }
+fn s998(on: boolean) -> integer { cap = 998; if on { cap += 1; } cap }
+fn s999(on: boolean) -> integer { cap = 999; if on { cap += 1; } cap }
+fn s1000(on: boolean) -> integer { cap = 1000; if on { cap += 1; } cap }
+fn s1001(on: boolean) -> integer { cap = 1001; if on { cap += 1; } cap }
+fn s1002(on: boolean) -> integer { cap = 1002; if on { cap += 1; } cap }
+fn s1003(on: boolean) -> integer { cap = 1003; if on { cap += 1; } cap }
+fn s1004(on: boolean) -> integer { cap = 1004; if on { cap += 1; } cap }
+fn s1005(on: boolean) -> integer { cap = 1005; if on { cap += 1; } cap }
+fn s1006(on: boolean) -> integer { cap = 1006; if on { cap += 1; } cap }
+fn s1007(on: boolean) -> integer { cap = 1007; if on { cap += 1; } cap }
+fn s1008(on: boolean) -> integer { cap = 1008; if on { cap += 1; } cap }
+fn s1009(on: boolean) -> integer { cap = 1009; if on { cap += 1; } cap }
+fn s1010(on: boolean) -> integer { cap = 1010; if on { cap += 1; } cap }
+fn s1011(on: boolean) -> integer { cap = 1011; if on { cap += 1; } cap }
+fn s1012(on: boolean) -> integer { cap = 1012; if on { cap += 1; } cap }
+fn s1013(on: boolean) -> integer { cap = 1013; if on { cap += 1; } cap }
+fn s1014(on: boolean) -> integer { cap = 1014; if on { cap += 1; } cap }
+fn s1015(on: boolean) -> integer { cap = 1015; if on { cap += 1; } cap }
+fn s1016(on: boolean) -> integer { cap = 1016; if on { cap += 1; } cap }
+fn s1017(on: boolean) -> integer { cap = 1017; if on { cap += 1; } cap }
+fn s1018(on: boolean) -> integer { cap = 1018; if on { cap += 1; } cap }
+fn s1019(on: boolean) -> integer { cap = 1019; if on { cap += 1; } cap }
+fn s1020(on: boolean) -> integer { cap = 1020; if on { cap += 1; } cap }
+fn s1021(on: boolean) -> integer { cap = 1021; if on { cap += 1; } cap }
+fn s1022(on: boolean) -> integer { cap = 1022; if on { cap += 1; } cap }
+fn s1023(on: boolean) -> integer { cap = 1023; if on { cap += 1; } cap }
+fn s1024(on: boolean) -> integer { cap = 1024; if on { cap += 1; } cap }
+fn s1025(on: boolean) -> integer { cap = 1025; if on { cap += 1; } cap }
+fn s1026(on: boolean) -> integer { cap = 1026; if on { cap += 1; } cap }
+fn s1027(on: boolean) -> integer { cap = 1027; if on { cap += 1; } cap }
+fn s1028(on: boolean) -> integer { cap = 1028; if on { cap += 1; } cap }
+fn s1029(on: boolean) -> integer { cap = 1029; if on { cap += 1; } cap }
+fn s1030(on: boolean) -> integer { cap = 1030; if on { cap += 1; } cap }
+fn s1031(on: boolean) -> integer { cap = 1031; if on { cap += 1; } cap }
+fn s1032(on: boolean) -> integer { cap = 1032; if on { cap += 1; } cap }
+fn s1033(on: boolean) -> integer { cap = 1033; if on { cap += 1; } cap }
+fn s1034(on: boolean) -> integer { cap = 1034; if on { cap += 1; } cap }
+fn s1035(on: boolean) -> integer { cap = 1035; if on { cap += 1; } cap }
+fn s1036(on: boolean) -> integer { cap = 1036; if on { cap += 1; } cap }
+fn s1037(on: boolean) -> integer { cap = 1037; if on { cap += 1; } cap }
+fn s1038(on: boolean) -> integer { cap = 1038; if on { cap += 1; } cap }
+fn s1039(on: boolean) -> integer { cap = 1039; if on { cap += 1; } cap }
+fn size(on: boolean) -> integer {
+  s = 0;
+  s += s880(on);
+  s += s881(on);
+  s += s882(on);
+  s += s883(on);
+  s += s884(on);
+  s += s885(on);
+  s += s886(on);
+  s += s887(on);
+  s += s888(on);
+  s += s889(on);
+  s += s890(on);
+  s += s891(on);
+  s += s892(on);
+  s += s893(on);
+  s += s894(on);
+  s += s895(on);
+  s += s896(on);
+  s += s897(on);
+  s += s898(on);
+  s += s899(on);
+  s += s900(on);
+  s += s901(on);
+  s += s902(on);
+  s += s903(on);
+  s += s904(on);
+  s += s905(on);
+  s += s906(on);
+  s += s907(on);
+  s += s908(on);
+  s += s909(on);
+  s += s910(on);
+  s += s911(on);
+  s += s912(on);
+  s += s913(on);
+  s += s914(on);
+  s += s915(on);
+  s += s916(on);
+  s += s917(on);
+  s += s918(on);
+  s += s919(on);
+  s += s920(on);
+  s += s921(on);
+  s += s922(on);
+  s += s923(on);
+  s += s924(on);
+  s += s925(on);
+  s += s926(on);
+  s += s927(on);
+  s += s928(on);
+  s += s929(on);
+  s += s930(on);
+  s += s931(on);
+  s += s932(on);
+  s += s933(on);
+  s += s934(on);
+  s += s935(on);
+  s += s936(on);
+  s += s937(on);
+  s += s938(on);
+  s += s939(on);
+  s += s940(on);
+  s += s941(on);
+  s += s942(on);
+  s += s943(on);
+  s += s944(on);
+  s += s945(on);
+  s += s946(on);
+  s += s947(on);
+  s += s948(on);
+  s += s949(on);
+  s += s950(on);
+  s += s951(on);
+  s += s952(on);
+  s += s953(on);
+  s += s954(on);
+  s += s955(on);
+  s += s956(on);
+  s += s957(on);
+  s += s958(on);
+  s += s959(on);
+  s += s960(on);
+  s += s961(on);
+  s += s962(on);
+  s += s963(on);
+  s += s964(on);
+  s += s965(on);
+  s += s966(on);
+  s += s967(on);
+  s += s968(on);
+  s += s969(on);
+  s += s970(on);
+  s += s971(on);
+  s += s972(on);
+  s += s973(on);
+  s += s974(on);
+  s += s975(on);
+  s += s976(on);
+  s += s977(on);
+  s += s978(on);
+  s += s979(on);
+  s += s980(on);
+  s += s981(on);
+  s += s982(on);
+  s += s983(on);
+  s += s984(on);
+  s += s985(on);
+  s += s986(on);
+  s += s987(on);
+  s += s988(on);
+  s += s989(on);
+  s += s990(on);
+  s += s991(on);
+  s += s992(on);
+  s += s993(on);
+  s += s994(on);
+  s += s995(on);
+  s += s996(on);
+  s += s997(on);
+  s += s998(on);
+  s += s999(on);
+  s += s1000(on);
+  s += s1001(on);
+  s += s1002(on);
+  s += s1003(on);
+  s += s1004(on);
+  s += s1005(on);
+  s += s1006(on);
+  s += s1007(on);
+  s += s1008(on);
+  s += s1009(on);
+  s += s1010(on);
+  s += s1011(on);
+  s += s1012(on);
+  s += s1013(on);
+  s += s1014(on);
+  s += s1015(on);
+  s += s1016(on);
+  s += s1017(on);
+  s += s1018(on);
+  s += s1019(on);
+  s += s1020(on);
+  s += s1021(on);
+  s += s1022(on);
+  s += s1023(on);
+  s += s1024(on);
+  s += s1025(on);
+  s += s1026(on);
+  s += s1027(on);
+  s += s1028(on);
+  s += s1029(on);
+  s += s1030(on);
+  s += s1031(on);
+  s += s1032(on);
+  s += s1033(on);
+  s += s1034(on);
+  s += s1035(on);
+  s += s1036(on);
+  s += s1037(on);
+  s += s1038(on);
+  s += s1039(on);
+  s
+}
+fn main() {
+  b = Bag { items: [7, 8, 9] };
+  v = [1, 2, 3, 4];
+  on = len(v) == 4;
+  print(walk(v, b));
+  println(" {b.items} {size(on) > 0}");
+}
+--- loft 0 LOFT_NO_CACHE=1 introspect bind.loft >bind 2>said
+--- lacks bind n_walk:ir
+OpWalkBegin(
+--- loft 0 LOFT_NO_CACHE=1 --no-warnings --interpret bind.loft
+1 2 3 4  [8,9] true
+--- loft 0 LOFT_NO_CACHE=1 --no-warnings --native bind.loft
+1 2 3 4  [8,9] true
+--- file arm.loft
+struct Bag { items: vector<integer> }
+fn drop_first(c: Bag) { c.items.remove(0); }
+fn walk(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_first(c); } out += "{n} "; }
+  out
+}
+fn still(walked: vector<integer>, c: Bag) -> text { "{len(walked)}{len(c.items)}" }
+fn s880(on: boolean) -> integer { cap = if on { 880 } else { 3 }; cap += 1; cap }
+fn s881(on: boolean) -> integer { cap = if on { 881 } else { 3 }; cap += 1; cap }
+fn s882(on: boolean) -> integer { cap = if on { 882 } else { 3 }; cap += 1; cap }
+fn s883(on: boolean) -> integer { cap = if on { 883 } else { 3 }; cap += 1; cap }
+fn s884(on: boolean) -> integer { cap = if on { 884 } else { 3 }; cap += 1; cap }
+fn s885(on: boolean) -> integer { cap = if on { 885 } else { 3 }; cap += 1; cap }
+fn s886(on: boolean) -> integer { cap = if on { 886 } else { 3 }; cap += 1; cap }
+fn s887(on: boolean) -> integer { cap = if on { 887 } else { 3 }; cap += 1; cap }
+fn s888(on: boolean) -> integer { cap = if on { 888 } else { 3 }; cap += 1; cap }
+fn s889(on: boolean) -> integer { cap = if on { 889 } else { 3 }; cap += 1; cap }
+fn s890(on: boolean) -> integer { cap = if on { 890 } else { 3 }; cap += 1; cap }
+fn s891(on: boolean) -> integer { cap = if on { 891 } else { 3 }; cap += 1; cap }
+fn s892(on: boolean) -> integer { cap = if on { 892 } else { 3 }; cap += 1; cap }
+fn s893(on: boolean) -> integer { cap = if on { 893 } else { 3 }; cap += 1; cap }
+fn s894(on: boolean) -> integer { cap = if on { 894 } else { 3 }; cap += 1; cap }
+fn s895(on: boolean) -> integer { cap = if on { 895 } else { 3 }; cap += 1; cap }
+fn s896(on: boolean) -> integer { cap = if on { 896 } else { 3 }; cap += 1; cap }
+fn s897(on: boolean) -> integer { cap = if on { 897 } else { 3 }; cap += 1; cap }
+fn s898(on: boolean) -> integer { cap = if on { 898 } else { 3 }; cap += 1; cap }
+fn s899(on: boolean) -> integer { cap = if on { 899 } else { 3 }; cap += 1; cap }
+fn s900(on: boolean) -> integer { cap = if on { 900 } else { 3 }; cap += 1; cap }
+fn s901(on: boolean) -> integer { cap = if on { 901 } else { 3 }; cap += 1; cap }
+fn s902(on: boolean) -> integer { cap = if on { 902 } else { 3 }; cap += 1; cap }
+fn s903(on: boolean) -> integer { cap = if on { 903 } else { 3 }; cap += 1; cap }
+fn s904(on: boolean) -> integer { cap = if on { 904 } else { 3 }; cap += 1; cap }
+fn s905(on: boolean) -> integer { cap = if on { 905 } else { 3 }; cap += 1; cap }
+fn s906(on: boolean) -> integer { cap = if on { 906 } else { 3 }; cap += 1; cap }
+fn s907(on: boolean) -> integer { cap = if on { 907 } else { 3 }; cap += 1; cap }
+fn s908(on: boolean) -> integer { cap = if on { 908 } else { 3 }; cap += 1; cap }
+fn s909(on: boolean) -> integer { cap = if on { 909 } else { 3 }; cap += 1; cap }
+fn s910(on: boolean) -> integer { cap = if on { 910 } else { 3 }; cap += 1; cap }
+fn s911(on: boolean) -> integer { cap = if on { 911 } else { 3 }; cap += 1; cap }
+fn s912(on: boolean) -> integer { cap = if on { 912 } else { 3 }; cap += 1; cap }
+fn s913(on: boolean) -> integer { cap = if on { 913 } else { 3 }; cap += 1; cap }
+fn s914(on: boolean) -> integer { cap = if on { 914 } else { 3 }; cap += 1; cap }
+fn s915(on: boolean) -> integer { cap = if on { 915 } else { 3 }; cap += 1; cap }
+fn s916(on: boolean) -> integer { cap = if on { 916 } else { 3 }; cap += 1; cap }
+fn s917(on: boolean) -> integer { cap = if on { 917 } else { 3 }; cap += 1; cap }
+fn s918(on: boolean) -> integer { cap = if on { 918 } else { 3 }; cap += 1; cap }
+fn s919(on: boolean) -> integer { cap = if on { 919 } else { 3 }; cap += 1; cap }
+fn s920(on: boolean) -> integer { cap = if on { 920 } else { 3 }; cap += 1; cap }
+fn s921(on: boolean) -> integer { cap = if on { 921 } else { 3 }; cap += 1; cap }
+fn s922(on: boolean) -> integer { cap = if on { 922 } else { 3 }; cap += 1; cap }
+fn s923(on: boolean) -> integer { cap = if on { 923 } else { 3 }; cap += 1; cap }
+fn s924(on: boolean) -> integer { cap = if on { 924 } else { 3 }; cap += 1; cap }
+fn s925(on: boolean) -> integer { cap = if on { 925 } else { 3 }; cap += 1; cap }
+fn s926(on: boolean) -> integer { cap = if on { 926 } else { 3 }; cap += 1; cap }
+fn s927(on: boolean) -> integer { cap = if on { 927 } else { 3 }; cap += 1; cap }
+fn s928(on: boolean) -> integer { cap = if on { 928 } else { 3 }; cap += 1; cap }
+fn s929(on: boolean) -> integer { cap = if on { 929 } else { 3 }; cap += 1; cap }
+fn s930(on: boolean) -> integer { cap = if on { 930 } else { 3 }; cap += 1; cap }
+fn s931(on: boolean) -> integer { cap = if on { 931 } else { 3 }; cap += 1; cap }
+fn s932(on: boolean) -> integer { cap = if on { 932 } else { 3 }; cap += 1; cap }
+fn s933(on: boolean) -> integer { cap = if on { 933 } else { 3 }; cap += 1; cap }
+fn s934(on: boolean) -> integer { cap = if on { 934 } else { 3 }; cap += 1; cap }
+fn s935(on: boolean) -> integer { cap = if on { 935 } else { 3 }; cap += 1; cap }
+fn s936(on: boolean) -> integer { cap = if on { 936 } else { 3 }; cap += 1; cap }
+fn s937(on: boolean) -> integer { cap = if on { 937 } else { 3 }; cap += 1; cap }
+fn s938(on: boolean) -> integer { cap = if on { 938 } else { 3 }; cap += 1; cap }
+fn s939(on: boolean) -> integer { cap = if on { 939 } else { 3 }; cap += 1; cap }
+fn s940(on: boolean) -> integer { cap = if on { 940 } else { 3 }; cap += 1; cap }
+fn s941(on: boolean) -> integer { cap = if on { 941 } else { 3 }; cap += 1; cap }
+fn s942(on: boolean) -> integer { cap = if on { 942 } else { 3 }; cap += 1; cap }
+fn s943(on: boolean) -> integer { cap = if on { 943 } else { 3 }; cap += 1; cap }
+fn s944(on: boolean) -> integer { cap = if on { 944 } else { 3 }; cap += 1; cap }
+fn s945(on: boolean) -> integer { cap = if on { 945 } else { 3 }; cap += 1; cap }
+fn s946(on: boolean) -> integer { cap = if on { 946 } else { 3 }; cap += 1; cap }
+fn s947(on: boolean) -> integer { cap = if on { 947 } else { 3 }; cap += 1; cap }
+fn s948(on: boolean) -> integer { cap = if on { 948 } else { 3 }; cap += 1; cap }
+fn s949(on: boolean) -> integer { cap = if on { 949 } else { 3 }; cap += 1; cap }
+fn s950(on: boolean) -> integer { cap = if on { 950 } else { 3 }; cap += 1; cap }
+fn s951(on: boolean) -> integer { cap = if on { 951 } else { 3 }; cap += 1; cap }
+fn s952(on: boolean) -> integer { cap = if on { 952 } else { 3 }; cap += 1; cap }
+fn s953(on: boolean) -> integer { cap = if on { 953 } else { 3 }; cap += 1; cap }
+fn s954(on: boolean) -> integer { cap = if on { 954 } else { 3 }; cap += 1; cap }
+fn s955(on: boolean) -> integer { cap = if on { 955 } else { 3 }; cap += 1; cap }
+fn s956(on: boolean) -> integer { cap = if on { 956 } else { 3 }; cap += 1; cap }
+fn s957(on: boolean) -> integer { cap = if on { 957 } else { 3 }; cap += 1; cap }
+fn s958(on: boolean) -> integer { cap = if on { 958 } else { 3 }; cap += 1; cap }
+fn s959(on: boolean) -> integer { cap = if on { 959 } else { 3 }; cap += 1; cap }
+fn s960(on: boolean) -> integer { cap = if on { 960 } else { 3 }; cap += 1; cap }
+fn s961(on: boolean) -> integer { cap = if on { 961 } else { 3 }; cap += 1; cap }
+fn s962(on: boolean) -> integer { cap = if on { 962 } else { 3 }; cap += 1; cap }
+fn s963(on: boolean) -> integer { cap = if on { 963 } else { 3 }; cap += 1; cap }
+fn s964(on: boolean) -> integer { cap = if on { 964 } else { 3 }; cap += 1; cap }
+fn s965(on: boolean) -> integer { cap = if on { 965 } else { 3 }; cap += 1; cap }
+fn s966(on: boolean) -> integer { cap = if on { 966 } else { 3 }; cap += 1; cap }
+fn s967(on: boolean) -> integer { cap = if on { 967 } else { 3 }; cap += 1; cap }
+fn s968(on: boolean) -> integer { cap = if on { 968 } else { 3 }; cap += 1; cap }
+fn s969(on: boolean) -> integer { cap = if on { 969 } else { 3 }; cap += 1; cap }
+fn s970(on: boolean) -> integer { cap = if on { 970 } else { 3 }; cap += 1; cap }
+fn s971(on: boolean) -> integer { cap = if on { 971 } else { 3 }; cap += 1; cap }
+fn s972(on: boolean) -> integer { cap = if on { 972 } else { 3 }; cap += 1; cap }
+fn s973(on: boolean) -> integer { cap = if on { 973 } else { 3 }; cap += 1; cap }
+fn s974(on: boolean) -> integer { cap = if on { 974 } else { 3 }; cap += 1; cap }
+fn s975(on: boolean) -> integer { cap = if on { 975 } else { 3 }; cap += 1; cap }
+fn s976(on: boolean) -> integer { cap = if on { 976 } else { 3 }; cap += 1; cap }
+fn s977(on: boolean) -> integer { cap = if on { 977 } else { 3 }; cap += 1; cap }
+fn s978(on: boolean) -> integer { cap = if on { 978 } else { 3 }; cap += 1; cap }
+fn s979(on: boolean) -> integer { cap = if on { 979 } else { 3 }; cap += 1; cap }
+fn s980(on: boolean) -> integer { cap = if on { 980 } else { 3 }; cap += 1; cap }
+fn s981(on: boolean) -> integer { cap = if on { 981 } else { 3 }; cap += 1; cap }
+fn s982(on: boolean) -> integer { cap = if on { 982 } else { 3 }; cap += 1; cap }
+fn s983(on: boolean) -> integer { cap = if on { 983 } else { 3 }; cap += 1; cap }
+fn s984(on: boolean) -> integer { cap = if on { 984 } else { 3 }; cap += 1; cap }
+fn s985(on: boolean) -> integer { cap = if on { 985 } else { 3 }; cap += 1; cap }
+fn s986(on: boolean) -> integer { cap = if on { 986 } else { 3 }; cap += 1; cap }
+fn s987(on: boolean) -> integer { cap = if on { 987 } else { 3 }; cap += 1; cap }
+fn s988(on: boolean) -> integer { cap = if on { 988 } else { 3 }; cap += 1; cap }
+fn s989(on: boolean) -> integer { cap = if on { 989 } else { 3 }; cap += 1; cap }
+fn s990(on: boolean) -> integer { cap = if on { 990 } else { 3 }; cap += 1; cap }
+fn s991(on: boolean) -> integer { cap = if on { 991 } else { 3 }; cap += 1; cap }
+fn s992(on: boolean) -> integer { cap = if on { 992 } else { 3 }; cap += 1; cap }
+fn s993(on: boolean) -> integer { cap = if on { 993 } else { 3 }; cap += 1; cap }
+fn s994(on: boolean) -> integer { cap = if on { 994 } else { 3 }; cap += 1; cap }
+fn s995(on: boolean) -> integer { cap = if on { 995 } else { 3 }; cap += 1; cap }
+fn s996(on: boolean) -> integer { cap = if on { 996 } else { 3 }; cap += 1; cap }
+fn s997(on: boolean) -> integer { cap = if on { 997 } else { 3 }; cap += 1; cap }
+fn s998(on: boolean) -> integer { cap = if on { 998 } else { 3 }; cap += 1; cap }
+fn s999(on: boolean) -> integer { cap = if on { 999 } else { 3 }; cap += 1; cap }
+fn s1000(on: boolean) -> integer { cap = if on { 1000 } else { 3 }; cap += 1; cap }
+fn s1001(on: boolean) -> integer { cap = if on { 1001 } else { 3 }; cap += 1; cap }
+fn s1002(on: boolean) -> integer { cap = if on { 1002 } else { 3 }; cap += 1; cap }
+fn s1003(on: boolean) -> integer { cap = if on { 1003 } else { 3 }; cap += 1; cap }
+fn s1004(on: boolean) -> integer { cap = if on { 1004 } else { 3 }; cap += 1; cap }
+fn s1005(on: boolean) -> integer { cap = if on { 1005 } else { 3 }; cap += 1; cap }
+fn s1006(on: boolean) -> integer { cap = if on { 1006 } else { 3 }; cap += 1; cap }
+fn s1007(on: boolean) -> integer { cap = if on { 1007 } else { 3 }; cap += 1; cap }
+fn s1008(on: boolean) -> integer { cap = if on { 1008 } else { 3 }; cap += 1; cap }
+fn s1009(on: boolean) -> integer { cap = if on { 1009 } else { 3 }; cap += 1; cap }
+fn s1010(on: boolean) -> integer { cap = if on { 1010 } else { 3 }; cap += 1; cap }
+fn s1011(on: boolean) -> integer { cap = if on { 1011 } else { 3 }; cap += 1; cap }
+fn s1012(on: boolean) -> integer { cap = if on { 1012 } else { 3 }; cap += 1; cap }
+fn s1013(on: boolean) -> integer { cap = if on { 1013 } else { 3 }; cap += 1; cap }
+fn s1014(on: boolean) -> integer { cap = if on { 1014 } else { 3 }; cap += 1; cap }
+fn s1015(on: boolean) -> integer { cap = if on { 1015 } else { 3 }; cap += 1; cap }
+fn s1016(on: boolean) -> integer { cap = if on { 1016 } else { 3 }; cap += 1; cap }
+fn s1017(on: boolean) -> integer { cap = if on { 1017 } else { 3 }; cap += 1; cap }
+fn s1018(on: boolean) -> integer { cap = if on { 1018 } else { 3 }; cap += 1; cap }
+fn s1019(on: boolean) -> integer { cap = if on { 1019 } else { 3 }; cap += 1; cap }
+fn s1020(on: boolean) -> integer { cap = if on { 1020 } else { 3 }; cap += 1; cap }
+fn s1021(on: boolean) -> integer { cap = if on { 1021 } else { 3 }; cap += 1; cap }
+fn s1022(on: boolean) -> integer { cap = if on { 1022 } else { 3 }; cap += 1; cap }
+fn s1023(on: boolean) -> integer { cap = if on { 1023 } else { 3 }; cap += 1; cap }
+fn s1024(on: boolean) -> integer { cap = if on { 1024 } else { 3 }; cap += 1; cap }
+fn s1025(on: boolean) -> integer { cap = if on { 1025 } else { 3 }; cap += 1; cap }
+fn s1026(on: boolean) -> integer { cap = if on { 1026 } else { 3 }; cap += 1; cap }
+fn s1027(on: boolean) -> integer { cap = if on { 1027 } else { 3 }; cap += 1; cap }
+fn s1028(on: boolean) -> integer { cap = if on { 1028 } else { 3 }; cap += 1; cap }
+fn s1029(on: boolean) -> integer { cap = if on { 1029 } else { 3 }; cap += 1; cap }
+fn s1030(on: boolean) -> integer { cap = if on { 1030 } else { 3 }; cap += 1; cap }
+fn s1031(on: boolean) -> integer { cap = if on { 1031 } else { 3 }; cap += 1; cap }
+fn s1032(on: boolean) -> integer { cap = if on { 1032 } else { 3 }; cap += 1; cap }
+fn s1033(on: boolean) -> integer { cap = if on { 1033 } else { 3 }; cap += 1; cap }
+fn s1034(on: boolean) -> integer { cap = if on { 1034 } else { 3 }; cap += 1; cap }
+fn s1035(on: boolean) -> integer { cap = if on { 1035 } else { 3 }; cap += 1; cap }
+fn s1036(on: boolean) -> integer { cap = if on { 1036 } else { 3 }; cap += 1; cap }
+fn s1037(on: boolean) -> integer { cap = if on { 1037 } else { 3 }; cap += 1; cap }
+fn s1038(on: boolean) -> integer { cap = if on { 1038 } else { 3 }; cap += 1; cap }
+fn s1039(on: boolean) -> integer { cap = if on { 1039 } else { 3 }; cap += 1; cap }
+fn size(on: boolean) -> integer {
+  s = 0;
+  s += s880(on);
+  s += s881(on);
+  s += s882(on);
+  s += s883(on);
+  s += s884(on);
+  s += s885(on);
+  s += s886(on);
+  s += s887(on);
+  s += s888(on);
+  s += s889(on);
+  s += s890(on);
+  s += s891(on);
+  s += s892(on);
+  s += s893(on);
+  s += s894(on);
+  s += s895(on);
+  s += s896(on);
+  s += s897(on);
+  s += s898(on);
+  s += s899(on);
+  s += s900(on);
+  s += s901(on);
+  s += s902(on);
+  s += s903(on);
+  s += s904(on);
+  s += s905(on);
+  s += s906(on);
+  s += s907(on);
+  s += s908(on);
+  s += s909(on);
+  s += s910(on);
+  s += s911(on);
+  s += s912(on);
+  s += s913(on);
+  s += s914(on);
+  s += s915(on);
+  s += s916(on);
+  s += s917(on);
+  s += s918(on);
+  s += s919(on);
+  s += s920(on);
+  s += s921(on);
+  s += s922(on);
+  s += s923(on);
+  s += s924(on);
+  s += s925(on);
+  s += s926(on);
+  s += s927(on);
+  s += s928(on);
+  s += s929(on);
+  s += s930(on);
+  s += s931(on);
+  s += s932(on);
+  s += s933(on);
+  s += s934(on);
+  s += s935(on);
+  s += s936(on);
+  s += s937(on);
+  s += s938(on);
+  s += s939(on);
+  s += s940(on);
+  s += s941(on);
+  s += s942(on);
+  s += s943(on);
+  s += s944(on);
+  s += s945(on);
+  s += s946(on);
+  s += s947(on);
+  s += s948(on);
+  s += s949(on);
+  s += s950(on);
+  s += s951(on);
+  s += s952(on);
+  s += s953(on);
+  s += s954(on);
+  s += s955(on);
+  s += s956(on);
+  s += s957(on);
+  s += s958(on);
+  s += s959(on);
+  s += s960(on);
+  s += s961(on);
+  s += s962(on);
+  s += s963(on);
+  s += s964(on);
+  s += s965(on);
+  s += s966(on);
+  s += s967(on);
+  s += s968(on);
+  s += s969(on);
+  s += s970(on);
+  s += s971(on);
+  s += s972(on);
+  s += s973(on);
+  s += s974(on);
+  s += s975(on);
+  s += s976(on);
+  s += s977(on);
+  s += s978(on);
+  s += s979(on);
+  s += s980(on);
+  s += s981(on);
+  s += s982(on);
+  s += s983(on);
+  s += s984(on);
+  s += s985(on);
+  s += s986(on);
+  s += s987(on);
+  s += s988(on);
+  s += s989(on);
+  s += s990(on);
+  s += s991(on);
+  s += s992(on);
+  s += s993(on);
+  s += s994(on);
+  s += s995(on);
+  s += s996(on);
+  s += s997(on);
+  s += s998(on);
+  s += s999(on);
+  s += s1000(on);
+  s += s1001(on);
+  s += s1002(on);
+  s += s1003(on);
+  s += s1004(on);
+  s += s1005(on);
+  s += s1006(on);
+  s += s1007(on);
+  s += s1008(on);
+  s += s1009(on);
+  s += s1010(on);
+  s += s1011(on);
+  s += s1012(on);
+  s += s1013(on);
+  s += s1014(on);
+  s += s1015(on);
+  s += s1016(on);
+  s += s1017(on);
+  s += s1018(on);
+  s += s1019(on);
+  s += s1020(on);
+  s += s1021(on);
+  s += s1022(on);
+  s += s1023(on);
+  s += s1024(on);
+  s += s1025(on);
+  s += s1026(on);
+  s += s1027(on);
+  s += s1028(on);
+  s += s1029(on);
+  s += s1030(on);
+  s += s1031(on);
+  s += s1032(on);
+  s += s1033(on);
+  s += s1034(on);
+  s += s1035(on);
+  s += s1036(on);
+  s += s1037(on);
+  s += s1038(on);
+  s += s1039(on);
+  s
+}
+fn main() {
+  b = Bag { items: [7, 8, 9] };
+  v = [1, 2, 3, 4];
+  on = len(v) == 4;
+  print(walk(v, b));
+  println(" {b.items} {size(on) > 0}");
+}
+--- loft 0 LOFT_NO_CACHE=1 introspect arm.loft >arm 2>said
+--- lacks arm n_walk:ir
+OpWalkBegin(
+--- loft 0 LOFT_NO_CACHE=1 --no-warnings --interpret arm.loft
+1 2 3 4  [8,9] true
+--- file return.loft
+struct Bag { items: vector<integer> }
+fn drop_first(c: Bag) { c.items.remove(0); }
+fn walk(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_first(c); } out += "{n} "; }
+  out
+}
+fn still(walked: vector<integer>, c: Bag) -> text { "{len(walked)}{len(c.items)}" }
+fn s880(on: boolean) -> integer { if on { return 880; } 3 }
+fn s881(on: boolean) -> integer { if on { return 881; } 3 }
+fn s882(on: boolean) -> integer { if on { return 882; } 3 }
+fn s883(on: boolean) -> integer { if on { return 883; } 3 }
+fn s884(on: boolean) -> integer { if on { return 884; } 3 }
+fn s885(on: boolean) -> integer { if on { return 885; } 3 }
+fn s886(on: boolean) -> integer { if on { return 886; } 3 }
+fn s887(on: boolean) -> integer { if on { return 887; } 3 }
+fn s888(on: boolean) -> integer { if on { return 888; } 3 }
+fn s889(on: boolean) -> integer { if on { return 889; } 3 }
+fn s890(on: boolean) -> integer { if on { return 890; } 3 }
+fn s891(on: boolean) -> integer { if on { return 891; } 3 }
+fn s892(on: boolean) -> integer { if on { return 892; } 3 }
+fn s893(on: boolean) -> integer { if on { return 893; } 3 }
+fn s894(on: boolean) -> integer { if on { return 894; } 3 }
+fn s895(on: boolean) -> integer { if on { return 895; } 3 }
+fn s896(on: boolean) -> integer { if on { return 896; } 3 }
+fn s897(on: boolean) -> integer { if on { return 897; } 3 }
+fn s898(on: boolean) -> integer { if on { return 898; } 3 }
+fn s899(on: boolean) -> integer { if on { return 899; } 3 }
+fn s900(on: boolean) -> integer { if on { return 900; } 3 }
+fn s901(on: boolean) -> integer { if on { return 901; } 3 }
+fn s902(on: boolean) -> integer { if on { return 902; } 3 }
+fn s903(on: boolean) -> integer { if on { return 903; } 3 }
+fn s904(on: boolean) -> integer { if on { return 904; } 3 }
+fn s905(on: boolean) -> integer { if on { return 905; } 3 }
+fn s906(on: boolean) -> integer { if on { return 906; } 3 }
+fn s907(on: boolean) -> integer { if on { return 907; } 3 }
+fn s908(on: boolean) -> integer { if on { return 908; } 3 }
+fn s909(on: boolean) -> integer { if on { return 909; } 3 }
+fn s910(on: boolean) -> integer { if on { return 910; } 3 }
+fn s911(on: boolean) -> integer { if on { return 911; } 3 }
+fn s912(on: boolean) -> integer { if on { return 912; } 3 }
+fn s913(on: boolean) -> integer { if on { return 913; } 3 }
+fn s914(on: boolean) -> integer { if on { return 914; } 3 }
+fn s915(on: boolean) -> integer { if on { return 915; } 3 }
+fn s916(on: boolean) -> integer { if on { return 916; } 3 }
+fn s917(on: boolean) -> integer { if on { return 917; } 3 }
+fn s918(on: boolean) -> integer { if on { return 918; } 3 }
+fn s919(on: boolean) -> integer { if on { return 919; } 3 }
+fn s920(on: boolean) -> integer { if on { return 920; } 3 }
+fn s921(on: boolean) -> integer { if on { return 921; } 3 }
+fn s922(on: boolean) -> integer { if on { return 922; } 3 }
+fn s923(on: boolean) -> integer { if on { return 923; } 3 }
+fn s924(on: boolean) -> integer { if on { return 924; } 3 }
+fn s925(on: boolean) -> integer { if on { return 925; } 3 }
+fn s926(on: boolean) -> integer { if on { return 926; } 3 }
+fn s927(on: boolean) -> integer { if on { return 927; } 3 }
+fn s928(on: boolean) -> integer { if on { return 928; } 3 }
+fn s929(on: boolean) -> integer { if on { return 929; } 3 }
+fn s930(on: boolean) -> integer { if on { return 930; } 3 }
+fn s931(on: boolean) -> integer { if on { return 931; } 3 }
+fn s932(on: boolean) -> integer { if on { return 932; } 3 }
+fn s933(on: boolean) -> integer { if on { return 933; } 3 }
+fn s934(on: boolean) -> integer { if on { return 934; } 3 }
+fn s935(on: boolean) -> integer { if on { return 935; } 3 }
+fn s936(on: boolean) -> integer { if on { return 936; } 3 }
+fn s937(on: boolean) -> integer { if on { return 937; } 3 }
+fn s938(on: boolean) -> integer { if on { return 938; } 3 }
+fn s939(on: boolean) -> integer { if on { return 939; } 3 }
+fn s940(on: boolean) -> integer { if on { return 940; } 3 }
+fn s941(on: boolean) -> integer { if on { return 941; } 3 }
+fn s942(on: boolean) -> integer { if on { return 942; } 3 }
+fn s943(on: boolean) -> integer { if on { return 943; } 3 }
+fn s944(on: boolean) -> integer { if on { return 944; } 3 }
+fn s945(on: boolean) -> integer { if on { return 945; } 3 }
+fn s946(on: boolean) -> integer { if on { return 946; } 3 }
+fn s947(on: boolean) -> integer { if on { return 947; } 3 }
+fn s948(on: boolean) -> integer { if on { return 948; } 3 }
+fn s949(on: boolean) -> integer { if on { return 949; } 3 }
+fn s950(on: boolean) -> integer { if on { return 950; } 3 }
+fn s951(on: boolean) -> integer { if on { return 951; } 3 }
+fn s952(on: boolean) -> integer { if on { return 952; } 3 }
+fn s953(on: boolean) -> integer { if on { return 953; } 3 }
+fn s954(on: boolean) -> integer { if on { return 954; } 3 }
+fn s955(on: boolean) -> integer { if on { return 955; } 3 }
+fn s956(on: boolean) -> integer { if on { return 956; } 3 }
+fn s957(on: boolean) -> integer { if on { return 957; } 3 }
+fn s958(on: boolean) -> integer { if on { return 958; } 3 }
+fn s959(on: boolean) -> integer { if on { return 959; } 3 }
+fn s960(on: boolean) -> integer { if on { return 960; } 3 }
+fn s961(on: boolean) -> integer { if on { return 961; } 3 }
+fn s962(on: boolean) -> integer { if on { return 962; } 3 }
+fn s963(on: boolean) -> integer { if on { return 963; } 3 }
+fn s964(on: boolean) -> integer { if on { return 964; } 3 }
+fn s965(on: boolean) -> integer { if on { return 965; } 3 }
+fn s966(on: boolean) -> integer { if on { return 966; } 3 }
+fn s967(on: boolean) -> integer { if on { return 967; } 3 }
+fn s968(on: boolean) -> integer { if on { return 968; } 3 }
+fn s969(on: boolean) -> integer { if on { return 969; } 3 }
+fn s970(on: boolean) -> integer { if on { return 970; } 3 }
+fn s971(on: boolean) -> integer { if on { return 971; } 3 }
+fn s972(on: boolean) -> integer { if on { return 972; } 3 }
+fn s973(on: boolean) -> integer { if on { return 973; } 3 }
+fn s974(on: boolean) -> integer { if on { return 974; } 3 }
+fn s975(on: boolean) -> integer { if on { return 975; } 3 }
+fn s976(on: boolean) -> integer { if on { return 976; } 3 }
+fn s977(on: boolean) -> integer { if on { return 977; } 3 }
+fn s978(on: boolean) -> integer { if on { return 978; } 3 }
+fn s979(on: boolean) -> integer { if on { return 979; } 3 }
+fn s980(on: boolean) -> integer { if on { return 980; } 3 }
+fn s981(on: boolean) -> integer { if on { return 981; } 3 }
+fn s982(on: boolean) -> integer { if on { return 982; } 3 }
+fn s983(on: boolean) -> integer { if on { return 983; } 3 }
+fn s984(on: boolean) -> integer { if on { return 984; } 3 }
+fn s985(on: boolean) -> integer { if on { return 985; } 3 }
+fn s986(on: boolean) -> integer { if on { return 986; } 3 }
+fn s987(on: boolean) -> integer { if on { return 987; } 3 }
+fn s988(on: boolean) -> integer { if on { return 988; } 3 }
+fn s989(on: boolean) -> integer { if on { return 989; } 3 }
+fn s990(on: boolean) -> integer { if on { return 990; } 3 }
+fn s991(on: boolean) -> integer { if on { return 991; } 3 }
+fn s992(on: boolean) -> integer { if on { return 992; } 3 }
+fn s993(on: boolean) -> integer { if on { return 993; } 3 }
+fn s994(on: boolean) -> integer { if on { return 994; } 3 }
+fn s995(on: boolean) -> integer { if on { return 995; } 3 }
+fn s996(on: boolean) -> integer { if on { return 996; } 3 }
+fn s997(on: boolean) -> integer { if on { return 997; } 3 }
+fn s998(on: boolean) -> integer { if on { return 998; } 3 }
+fn s999(on: boolean) -> integer { if on { return 999; } 3 }
+fn s1000(on: boolean) -> integer { if on { return 1000; } 3 }
+fn s1001(on: boolean) -> integer { if on { return 1001; } 3 }
+fn s1002(on: boolean) -> integer { if on { return 1002; } 3 }
+fn s1003(on: boolean) -> integer { if on { return 1003; } 3 }
+fn s1004(on: boolean) -> integer { if on { return 1004; } 3 }
+fn s1005(on: boolean) -> integer { if on { return 1005; } 3 }
+fn s1006(on: boolean) -> integer { if on { return 1006; } 3 }
+fn s1007(on: boolean) -> integer { if on { return 1007; } 3 }
+fn s1008(on: boolean) -> integer { if on { return 1008; } 3 }
+fn s1009(on: boolean) -> integer { if on { return 1009; } 3 }
+fn s1010(on: boolean) -> integer { if on { return 1010; } 3 }
+fn s1011(on: boolean) -> integer { if on { return 1011; } 3 }
+fn s1012(on: boolean) -> integer { if on { return 1012; } 3 }
+fn s1013(on: boolean) -> integer { if on { return 1013; } 3 }
+fn s1014(on: boolean) -> integer { if on { return 1014; } 3 }
+fn s1015(on: boolean) -> integer { if on { return 1015; } 3 }
+fn s1016(on: boolean) -> integer { if on { return 1016; } 3 }
+fn s1017(on: boolean) -> integer { if on { return 1017; } 3 }
+fn s1018(on: boolean) -> integer { if on { return 1018; } 3 }
+fn s1019(on: boolean) -> integer { if on { return 1019; } 3 }
+fn s1020(on: boolean) -> integer { if on { return 1020; } 3 }
+fn s1021(on: boolean) -> integer { if on { return 1021; } 3 }
+fn s1022(on: boolean) -> integer { if on { return 1022; } 3 }
+fn s1023(on: boolean) -> integer { if on { return 1023; } 3 }
+fn s1024(on: boolean) -> integer { if on { return 1024; } 3 }
+fn s1025(on: boolean) -> integer { if on { return 1025; } 3 }
+fn s1026(on: boolean) -> integer { if on { return 1026; } 3 }
+fn s1027(on: boolean) -> integer { if on { return 1027; } 3 }
+fn s1028(on: boolean) -> integer { if on { return 1028; } 3 }
+fn s1029(on: boolean) -> integer { if on { return 1029; } 3 }
+fn s1030(on: boolean) -> integer { if on { return 1030; } 3 }
+fn s1031(on: boolean) -> integer { if on { return 1031; } 3 }
+fn s1032(on: boolean) -> integer { if on { return 1032; } 3 }
+fn s1033(on: boolean) -> integer { if on { return 1033; } 3 }
+fn s1034(on: boolean) -> integer { if on { return 1034; } 3 }
+fn s1035(on: boolean) -> integer { if on { return 1035; } 3 }
+fn s1036(on: boolean) -> integer { if on { return 1036; } 3 }
+fn s1037(on: boolean) -> integer { if on { return 1037; } 3 }
+fn s1038(on: boolean) -> integer { if on { return 1038; } 3 }
+fn s1039(on: boolean) -> integer { if on { return 1039; } 3 }
+fn size(on: boolean) -> integer {
+  s = 0;
+  s += s880(on);
+  s += s881(on);
+  s += s882(on);
+  s += s883(on);
+  s += s884(on);
+  s += s885(on);
+  s += s886(on);
+  s += s887(on);
+  s += s888(on);
+  s += s889(on);
+  s += s890(on);
+  s += s891(on);
+  s += s892(on);
+  s += s893(on);
+  s += s894(on);
+  s += s895(on);
+  s += s896(on);
+  s += s897(on);
+  s += s898(on);
+  s += s899(on);
+  s += s900(on);
+  s += s901(on);
+  s += s902(on);
+  s += s903(on);
+  s += s904(on);
+  s += s905(on);
+  s += s906(on);
+  s += s907(on);
+  s += s908(on);
+  s += s909(on);
+  s += s910(on);
+  s += s911(on);
+  s += s912(on);
+  s += s913(on);
+  s += s914(on);
+  s += s915(on);
+  s += s916(on);
+  s += s917(on);
+  s += s918(on);
+  s += s919(on);
+  s += s920(on);
+  s += s921(on);
+  s += s922(on);
+  s += s923(on);
+  s += s924(on);
+  s += s925(on);
+  s += s926(on);
+  s += s927(on);
+  s += s928(on);
+  s += s929(on);
+  s += s930(on);
+  s += s931(on);
+  s += s932(on);
+  s += s933(on);
+  s += s934(on);
+  s += s935(on);
+  s += s936(on);
+  s += s937(on);
+  s += s938(on);
+  s += s939(on);
+  s += s940(on);
+  s += s941(on);
+  s += s942(on);
+  s += s943(on);
+  s += s944(on);
+  s += s945(on);
+  s += s946(on);
+  s += s947(on);
+  s += s948(on);
+  s += s949(on);
+  s += s950(on);
+  s += s951(on);
+  s += s952(on);
+  s += s953(on);
+  s += s954(on);
+  s += s955(on);
+  s += s956(on);
+  s += s957(on);
+  s += s958(on);
+  s += s959(on);
+  s += s960(on);
+  s += s961(on);
+  s += s962(on);
+  s += s963(on);
+  s += s964(on);
+  s += s965(on);
+  s += s966(on);
+  s += s967(on);
+  s += s968(on);
+  s += s969(on);
+  s += s970(on);
+  s += s971(on);
+  s += s972(on);
+  s += s973(on);
+  s += s974(on);
+  s += s975(on);
+  s += s976(on);
+  s += s977(on);
+  s += s978(on);
+  s += s979(on);
+  s += s980(on);
+  s += s981(on);
+  s += s982(on);
+  s += s983(on);
+  s += s984(on);
+  s += s985(on);
+  s += s986(on);
+  s += s987(on);
+  s += s988(on);
+  s += s989(on);
+  s += s990(on);
+  s += s991(on);
+  s += s992(on);
+  s += s993(on);
+  s += s994(on);
+  s += s995(on);
+  s += s996(on);
+  s += s997(on);
+  s += s998(on);
+  s += s999(on);
+  s += s1000(on);
+  s += s1001(on);
+  s += s1002(on);
+  s += s1003(on);
+  s += s1004(on);
+  s += s1005(on);
+  s += s1006(on);
+  s += s1007(on);
+  s += s1008(on);
+  s += s1009(on);
+  s += s1010(on);
+  s += s1011(on);
+  s += s1012(on);
+  s += s1013(on);
+  s += s1014(on);
+  s += s1015(on);
+  s += s1016(on);
+  s += s1017(on);
+  s += s1018(on);
+  s += s1019(on);
+  s += s1020(on);
+  s += s1021(on);
+  s += s1022(on);
+  s += s1023(on);
+  s += s1024(on);
+  s += s1025(on);
+  s += s1026(on);
+  s += s1027(on);
+  s += s1028(on);
+  s += s1029(on);
+  s += s1030(on);
+  s += s1031(on);
+  s += s1032(on);
+  s += s1033(on);
+  s += s1034(on);
+  s += s1035(on);
+  s += s1036(on);
+  s += s1037(on);
+  s += s1038(on);
+  s += s1039(on);
+  s
+}
+fn main() {
+  b = Bag { items: [7, 8, 9] };
+  v = [1, 2, 3, 4];
+  on = len(v) == 4;
+  print(walk(v, b));
+  println(" {b.items} {size(on) > 0}");
+}
+--- loft 0 LOFT_NO_CACHE=1 introspect return.loft >return 2>said
+--- lacks return n_walk:ir
+OpWalkBegin(
+--- loft 0 LOFT_NO_CACHE=1 --no-warnings --interpret return.loft
+1 2 3 4  [8,9] true
+--- file tail.loft
+struct Bag { items: vector<integer> }
+fn drop_first(c: Bag) { c.items.remove(0); }
+fn walk(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_first(c); } out += "{n} "; }
+  out
+}
+fn still(walked: vector<integer>, c: Bag) -> text { "{len(walked)}{len(c.items)}" }
+fn s880(on: boolean) -> integer { if on { 880 } else { 3 } }
+fn s881(on: boolean) -> integer { if on { 881 } else { 3 } }
+fn s882(on: boolean) -> integer { if on { 882 } else { 3 } }
+fn s883(on: boolean) -> integer { if on { 883 } else { 3 } }
+fn s884(on: boolean) -> integer { if on { 884 } else { 3 } }
+fn s885(on: boolean) -> integer { if on { 885 } else { 3 } }
+fn s886(on: boolean) -> integer { if on { 886 } else { 3 } }
+fn s887(on: boolean) -> integer { if on { 887 } else { 3 } }
+fn s888(on: boolean) -> integer { if on { 888 } else { 3 } }
+fn s889(on: boolean) -> integer { if on { 889 } else { 3 } }
+fn s890(on: boolean) -> integer { if on { 890 } else { 3 } }
+fn s891(on: boolean) -> integer { if on { 891 } else { 3 } }
+fn s892(on: boolean) -> integer { if on { 892 } else { 3 } }
+fn s893(on: boolean) -> integer { if on { 893 } else { 3 } }
+fn s894(on: boolean) -> integer { if on { 894 } else { 3 } }
+fn s895(on: boolean) -> integer { if on { 895 } else { 3 } }
+fn s896(on: boolean) -> integer { if on { 896 } else { 3 } }
+fn s897(on: boolean) -> integer { if on { 897 } else { 3 } }
+fn s898(on: boolean) -> integer { if on { 898 } else { 3 } }
+fn s899(on: boolean) -> integer { if on { 899 } else { 3 } }
+fn s900(on: boolean) -> integer { if on { 900 } else { 3 } }
+fn s901(on: boolean) -> integer { if on { 901 } else { 3 } }
+fn s902(on: boolean) -> integer { if on { 902 } else { 3 } }
+fn s903(on: boolean) -> integer { if on { 903 } else { 3 } }
+fn s904(on: boolean) -> integer { if on { 904 } else { 3 } }
+fn s905(on: boolean) -> integer { if on { 905 } else { 3 } }
+fn s906(on: boolean) -> integer { if on { 906 } else { 3 } }
+fn s907(on: boolean) -> integer { if on { 907 } else { 3 } }
+fn s908(on: boolean) -> integer { if on { 908 } else { 3 } }
+fn s909(on: boolean) -> integer { if on { 909 } else { 3 } }
+fn s910(on: boolean) -> integer { if on { 910 } else { 3 } }
+fn s911(on: boolean) -> integer { if on { 911 } else { 3 } }
+fn s912(on: boolean) -> integer { if on { 912 } else { 3 } }
+fn s913(on: boolean) -> integer { if on { 913 } else { 3 } }
+fn s914(on: boolean) -> integer { if on { 914 } else { 3 } }
+fn s915(on: boolean) -> integer { if on { 915 } else { 3 } }
+fn s916(on: boolean) -> integer { if on { 916 } else { 3 } }
+fn s917(on: boolean) -> integer { if on { 917 } else { 3 } }
+fn s918(on: boolean) -> integer { if on { 918 } else { 3 } }
+fn s919(on: boolean) -> integer { if on { 919 } else { 3 } }
+fn s920(on: boolean) -> integer { if on { 920 } else { 3 } }
+fn s921(on: boolean) -> integer { if on { 921 } else { 3 } }
+fn s922(on: boolean) -> integer { if on { 922 } else { 3 } }
+fn s923(on: boolean) -> integer { if on { 923 } else { 3 } }
+fn s924(on: boolean) -> integer { if on { 924 } else { 3 } }
+fn s925(on: boolean) -> integer { if on { 925 } else { 3 } }
+fn s926(on: boolean) -> integer { if on { 926 } else { 3 } }
+fn s927(on: boolean) -> integer { if on { 927 } else { 3 } }
+fn s928(on: boolean) -> integer { if on { 928 } else { 3 } }
+fn s929(on: boolean) -> integer { if on { 929 } else { 3 } }
+fn s930(on: boolean) -> integer { if on { 930 } else { 3 } }
+fn s931(on: boolean) -> integer { if on { 931 } else { 3 } }
+fn s932(on: boolean) -> integer { if on { 932 } else { 3 } }
+fn s933(on: boolean) -> integer { if on { 933 } else { 3 } }
+fn s934(on: boolean) -> integer { if on { 934 } else { 3 } }
+fn s935(on: boolean) -> integer { if on { 935 } else { 3 } }
+fn s936(on: boolean) -> integer { if on { 936 } else { 3 } }
+fn s937(on: boolean) -> integer { if on { 937 } else { 3 } }
+fn s938(on: boolean) -> integer { if on { 938 } else { 3 } }
+fn s939(on: boolean) -> integer { if on { 939 } else { 3 } }
+fn s940(on: boolean) -> integer { if on { 940 } else { 3 } }
+fn s941(on: boolean) -> integer { if on { 941 } else { 3 } }
+fn s942(on: boolean) -> integer { if on { 942 } else { 3 } }
+fn s943(on: boolean) -> integer { if on { 943 } else { 3 } }
+fn s944(on: boolean) -> integer { if on { 944 } else { 3 } }
+fn s945(on: boolean) -> integer { if on { 945 } else { 3 } }
+fn s946(on: boolean) -> integer { if on { 946 } else { 3 } }
+fn s947(on: boolean) -> integer { if on { 947 } else { 3 } }
+fn s948(on: boolean) -> integer { if on { 948 } else { 3 } }
+fn s949(on: boolean) -> integer { if on { 949 } else { 3 } }
+fn s950(on: boolean) -> integer { if on { 950 } else { 3 } }
+fn s951(on: boolean) -> integer { if on { 951 } else { 3 } }
+fn s952(on: boolean) -> integer { if on { 952 } else { 3 } }
+fn s953(on: boolean) -> integer { if on { 953 } else { 3 } }
+fn s954(on: boolean) -> integer { if on { 954 } else { 3 } }
+fn s955(on: boolean) -> integer { if on { 955 } else { 3 } }
+fn s956(on: boolean) -> integer { if on { 956 } else { 3 } }
+fn s957(on: boolean) -> integer { if on { 957 } else { 3 } }
+fn s958(on: boolean) -> integer { if on { 958 } else { 3 } }
+fn s959(on: boolean) -> integer { if on { 959 } else { 3 } }
+fn s960(on: boolean) -> integer { if on { 960 } else { 3 } }
+fn s961(on: boolean) -> integer { if on { 961 } else { 3 } }
+fn s962(on: boolean) -> integer { if on { 962 } else { 3 } }
+fn s963(on: boolean) -> integer { if on { 963 } else { 3 } }
+fn s964(on: boolean) -> integer { if on { 964 } else { 3 } }
+fn s965(on: boolean) -> integer { if on { 965 } else { 3 } }
+fn s966(on: boolean) -> integer { if on { 966 } else { 3 } }
+fn s967(on: boolean) -> integer { if on { 967 } else { 3 } }
+fn s968(on: boolean) -> integer { if on { 968 } else { 3 } }
+fn s969(on: boolean) -> integer { if on { 969 } else { 3 } }
+fn s970(on: boolean) -> integer { if on { 970 } else { 3 } }
+fn s971(on: boolean) -> integer { if on { 971 } else { 3 } }
+fn s972(on: boolean) -> integer { if on { 972 } else { 3 } }
+fn s973(on: boolean) -> integer { if on { 973 } else { 3 } }
+fn s974(on: boolean) -> integer { if on { 974 } else { 3 } }
+fn s975(on: boolean) -> integer { if on { 975 } else { 3 } }
+fn s976(on: boolean) -> integer { if on { 976 } else { 3 } }
+fn s977(on: boolean) -> integer { if on { 977 } else { 3 } }
+fn s978(on: boolean) -> integer { if on { 978 } else { 3 } }
+fn s979(on: boolean) -> integer { if on { 979 } else { 3 } }
+fn s980(on: boolean) -> integer { if on { 980 } else { 3 } }
+fn s981(on: boolean) -> integer { if on { 981 } else { 3 } }
+fn s982(on: boolean) -> integer { if on { 982 } else { 3 } }
+fn s983(on: boolean) -> integer { if on { 983 } else { 3 } }
+fn s984(on: boolean) -> integer { if on { 984 } else { 3 } }
+fn s985(on: boolean) -> integer { if on { 985 } else { 3 } }
+fn s986(on: boolean) -> integer { if on { 986 } else { 3 } }
+fn s987(on: boolean) -> integer { if on { 987 } else { 3 } }
+fn s988(on: boolean) -> integer { if on { 988 } else { 3 } }
+fn s989(on: boolean) -> integer { if on { 989 } else { 3 } }
+fn s990(on: boolean) -> integer { if on { 990 } else { 3 } }
+fn s991(on: boolean) -> integer { if on { 991 } else { 3 } }
+fn s992(on: boolean) -> integer { if on { 992 } else { 3 } }
+fn s993(on: boolean) -> integer { if on { 993 } else { 3 } }
+fn s994(on: boolean) -> integer { if on { 994 } else { 3 } }
+fn s995(on: boolean) -> integer { if on { 995 } else { 3 } }
+fn s996(on: boolean) -> integer { if on { 996 } else { 3 } }
+fn s997(on: boolean) -> integer { if on { 997 } else { 3 } }
+fn s998(on: boolean) -> integer { if on { 998 } else { 3 } }
+fn s999(on: boolean) -> integer { if on { 999 } else { 3 } }
+fn s1000(on: boolean) -> integer { if on { 1000 } else { 3 } }
+fn s1001(on: boolean) -> integer { if on { 1001 } else { 3 } }
+fn s1002(on: boolean) -> integer { if on { 1002 } else { 3 } }
+fn s1003(on: boolean) -> integer { if on { 1003 } else { 3 } }
+fn s1004(on: boolean) -> integer { if on { 1004 } else { 3 } }
+fn s1005(on: boolean) -> integer { if on { 1005 } else { 3 } }
+fn s1006(on: boolean) -> integer { if on { 1006 } else { 3 } }
+fn s1007(on: boolean) -> integer { if on { 1007 } else { 3 } }
+fn s1008(on: boolean) -> integer { if on { 1008 } else { 3 } }
+fn s1009(on: boolean) -> integer { if on { 1009 } else { 3 } }
+fn s1010(on: boolean) -> integer { if on { 1010 } else { 3 } }
+fn s1011(on: boolean) -> integer { if on { 1011 } else { 3 } }
+fn s1012(on: boolean) -> integer { if on { 1012 } else { 3 } }
+fn s1013(on: boolean) -> integer { if on { 1013 } else { 3 } }
+fn s1014(on: boolean) -> integer { if on { 1014 } else { 3 } }
+fn s1015(on: boolean) -> integer { if on { 1015 } else { 3 } }
+fn s1016(on: boolean) -> integer { if on { 1016 } else { 3 } }
+fn s1017(on: boolean) -> integer { if on { 1017 } else { 3 } }
+fn s1018(on: boolean) -> integer { if on { 1018 } else { 3 } }
+fn s1019(on: boolean) -> integer { if on { 1019 } else { 3 } }
+fn s1020(on: boolean) -> integer { if on { 1020 } else { 3 } }
+fn s1021(on: boolean) -> integer { if on { 1021 } else { 3 } }
+fn s1022(on: boolean) -> integer { if on { 1022 } else { 3 } }
+fn s1023(on: boolean) -> integer { if on { 1023 } else { 3 } }
+fn s1024(on: boolean) -> integer { if on { 1024 } else { 3 } }
+fn s1025(on: boolean) -> integer { if on { 1025 } else { 3 } }
+fn s1026(on: boolean) -> integer { if on { 1026 } else { 3 } }
+fn s1027(on: boolean) -> integer { if on { 1027 } else { 3 } }
+fn s1028(on: boolean) -> integer { if on { 1028 } else { 3 } }
+fn s1029(on: boolean) -> integer { if on { 1029 } else { 3 } }
+fn s1030(on: boolean) -> integer { if on { 1030 } else { 3 } }
+fn s1031(on: boolean) -> integer { if on { 1031 } else { 3 } }
+fn s1032(on: boolean) -> integer { if on { 1032 } else { 3 } }
+fn s1033(on: boolean) -> integer { if on { 1033 } else { 3 } }
+fn s1034(on: boolean) -> integer { if on { 1034 } else { 3 } }
+fn s1035(on: boolean) -> integer { if on { 1035 } else { 3 } }
+fn s1036(on: boolean) -> integer { if on { 1036 } else { 3 } }
+fn s1037(on: boolean) -> integer { if on { 1037 } else { 3 } }
+fn s1038(on: boolean) -> integer { if on { 1038 } else { 3 } }
+fn s1039(on: boolean) -> integer { if on { 1039 } else { 3 } }
+fn size(on: boolean) -> integer {
+  s = 0;
+  s += s880(on);
+  s += s881(on);
+  s += s882(on);
+  s += s883(on);
+  s += s884(on);
+  s += s885(on);
+  s += s886(on);
+  s += s887(on);
+  s += s888(on);
+  s += s889(on);
+  s += s890(on);
+  s += s891(on);
+  s += s892(on);
+  s += s893(on);
+  s += s894(on);
+  s += s895(on);
+  s += s896(on);
+  s += s897(on);
+  s += s898(on);
+  s += s899(on);
+  s += s900(on);
+  s += s901(on);
+  s += s902(on);
+  s += s903(on);
+  s += s904(on);
+  s += s905(on);
+  s += s906(on);
+  s += s907(on);
+  s += s908(on);
+  s += s909(on);
+  s += s910(on);
+  s += s911(on);
+  s += s912(on);
+  s += s913(on);
+  s += s914(on);
+  s += s915(on);
+  s += s916(on);
+  s += s917(on);
+  s += s918(on);
+  s += s919(on);
+  s += s920(on);
+  s += s921(on);
+  s += s922(on);
+  s += s923(on);
+  s += s924(on);
+  s += s925(on);
+  s += s926(on);
+  s += s927(on);
+  s += s928(on);
+  s += s929(on);
+  s += s930(on);
+  s += s931(on);
+  s += s932(on);
+  s += s933(on);
+  s += s934(on);
+  s += s935(on);
+  s += s936(on);
+  s += s937(on);
+  s += s938(on);
+  s += s939(on);
+  s += s940(on);
+  s += s941(on);
+  s += s942(on);
+  s += s943(on);
+  s += s944(on);
+  s += s945(on);
+  s += s946(on);
+  s += s947(on);
+  s += s948(on);
+  s += s949(on);
+  s += s950(on);
+  s += s951(on);
+  s += s952(on);
+  s += s953(on);
+  s += s954(on);
+  s += s955(on);
+  s += s956(on);
+  s += s957(on);
+  s += s958(on);
+  s += s959(on);
+  s += s960(on);
+  s += s961(on);
+  s += s962(on);
+  s += s963(on);
+  s += s964(on);
+  s += s965(on);
+  s += s966(on);
+  s += s967(on);
+  s += s968(on);
+  s += s969(on);
+  s += s970(on);
+  s += s971(on);
+  s += s972(on);
+  s += s973(on);
+  s += s974(on);
+  s += s975(on);
+  s += s976(on);
+  s += s977(on);
+  s += s978(on);
+  s += s979(on);
+  s += s980(on);
+  s += s981(on);
+  s += s982(on);
+  s += s983(on);
+  s += s984(on);
+  s += s985(on);
+  s += s986(on);
+  s += s987(on);
+  s += s988(on);
+  s += s989(on);
+  s += s990(on);
+  s += s991(on);
+  s += s992(on);
+  s += s993(on);
+  s += s994(on);
+  s += s995(on);
+  s += s996(on);
+  s += s997(on);
+  s += s998(on);
+  s += s999(on);
+  s += s1000(on);
+  s += s1001(on);
+  s += s1002(on);
+  s += s1003(on);
+  s += s1004(on);
+  s += s1005(on);
+  s += s1006(on);
+  s += s1007(on);
+  s += s1008(on);
+  s += s1009(on);
+  s += s1010(on);
+  s += s1011(on);
+  s += s1012(on);
+  s += s1013(on);
+  s += s1014(on);
+  s += s1015(on);
+  s += s1016(on);
+  s += s1017(on);
+  s += s1018(on);
+  s += s1019(on);
+  s += s1020(on);
+  s += s1021(on);
+  s += s1022(on);
+  s += s1023(on);
+  s += s1024(on);
+  s += s1025(on);
+  s += s1026(on);
+  s += s1027(on);
+  s += s1028(on);
+  s += s1029(on);
+  s += s1030(on);
+  s += s1031(on);
+  s += s1032(on);
+  s += s1033(on);
+  s += s1034(on);
+  s += s1035(on);
+  s += s1036(on);
+  s += s1037(on);
+  s += s1038(on);
+  s += s1039(on);
+  s
+}
+fn main() {
+  b = Bag { items: [7, 8, 9] };
+  v = [1, 2, 3, 4];
+  on = len(v) == 4;
+  print(walk(v, b));
+  println(" {b.items} {size(on) > 0}");
+}
+--- loft 0 LOFT_NO_CACHE=1 introspect tail.loft >tail 2>said
+--- lacks tail n_walk:ir
+OpWalkBegin(
+--- loft 0 LOFT_NO_CACHE=1 --no-warnings --interpret tail.loft
+1 2 3 4  [8,9] true
+--- file argument.loft
+struct Bag { items: vector<integer> }
+fn drop_first(c: Bag) { c.items.remove(0); }
+fn walk(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_first(c); } out += "{n} "; }
+  out
+}
+fn still(walked: vector<integer>, c: Bag) -> text { "{len(walked)}{len(c.items)}" }
+fn s880(on: boolean) -> integer { max(if on { 880 } else { 3 }, 2) }
+fn s881(on: boolean) -> integer { max(if on { 881 } else { 3 }, 2) }
+fn s882(on: boolean) -> integer { max(if on { 882 } else { 3 }, 2) }
+fn s883(on: boolean) -> integer { max(if on { 883 } else { 3 }, 2) }
+fn s884(on: boolean) -> integer { max(if on { 884 } else { 3 }, 2) }
+fn s885(on: boolean) -> integer { max(if on { 885 } else { 3 }, 2) }
+fn s886(on: boolean) -> integer { max(if on { 886 } else { 3 }, 2) }
+fn s887(on: boolean) -> integer { max(if on { 887 } else { 3 }, 2) }
+fn s888(on: boolean) -> integer { max(if on { 888 } else { 3 }, 2) }
+fn s889(on: boolean) -> integer { max(if on { 889 } else { 3 }, 2) }
+fn s890(on: boolean) -> integer { max(if on { 890 } else { 3 }, 2) }
+fn s891(on: boolean) -> integer { max(if on { 891 } else { 3 }, 2) }
+fn s892(on: boolean) -> integer { max(if on { 892 } else { 3 }, 2) }
+fn s893(on: boolean) -> integer { max(if on { 893 } else { 3 }, 2) }
+fn s894(on: boolean) -> integer { max(if on { 894 } else { 3 }, 2) }
+fn s895(on: boolean) -> integer { max(if on { 895 } else { 3 }, 2) }
+fn s896(on: boolean) -> integer { max(if on { 896 } else { 3 }, 2) }
+fn s897(on: boolean) -> integer { max(if on { 897 } else { 3 }, 2) }
+fn s898(on: boolean) -> integer { max(if on { 898 } else { 3 }, 2) }
+fn s899(on: boolean) -> integer { max(if on { 899 } else { 3 }, 2) }
+fn s900(on: boolean) -> integer { max(if on { 900 } else { 3 }, 2) }
+fn s901(on: boolean) -> integer { max(if on { 901 } else { 3 }, 2) }
+fn s902(on: boolean) -> integer { max(if on { 902 } else { 3 }, 2) }
+fn s903(on: boolean) -> integer { max(if on { 903 } else { 3 }, 2) }
+fn s904(on: boolean) -> integer { max(if on { 904 } else { 3 }, 2) }
+fn s905(on: boolean) -> integer { max(if on { 905 } else { 3 }, 2) }
+fn s906(on: boolean) -> integer { max(if on { 906 } else { 3 }, 2) }
+fn s907(on: boolean) -> integer { max(if on { 907 } else { 3 }, 2) }
+fn s908(on: boolean) -> integer { max(if on { 908 } else { 3 }, 2) }
+fn s909(on: boolean) -> integer { max(if on { 909 } else { 3 }, 2) }
+fn s910(on: boolean) -> integer { max(if on { 910 } else { 3 }, 2) }
+fn s911(on: boolean) -> integer { max(if on { 911 } else { 3 }, 2) }
+fn s912(on: boolean) -> integer { max(if on { 912 } else { 3 }, 2) }
+fn s913(on: boolean) -> integer { max(if on { 913 } else { 3 }, 2) }
+fn s914(on: boolean) -> integer { max(if on { 914 } else { 3 }, 2) }
+fn s915(on: boolean) -> integer { max(if on { 915 } else { 3 }, 2) }
+fn s916(on: boolean) -> integer { max(if on { 916 } else { 3 }, 2) }
+fn s917(on: boolean) -> integer { max(if on { 917 } else { 3 }, 2) }
+fn s918(on: boolean) -> integer { max(if on { 918 } else { 3 }, 2) }
+fn s919(on: boolean) -> integer { max(if on { 919 } else { 3 }, 2) }
+fn s920(on: boolean) -> integer { max(if on { 920 } else { 3 }, 2) }
+fn s921(on: boolean) -> integer { max(if on { 921 } else { 3 }, 2) }
+fn s922(on: boolean) -> integer { max(if on { 922 } else { 3 }, 2) }
+fn s923(on: boolean) -> integer { max(if on { 923 } else { 3 }, 2) }
+fn s924(on: boolean) -> integer { max(if on { 924 } else { 3 }, 2) }
+fn s925(on: boolean) -> integer { max(if on { 925 } else { 3 }, 2) }
+fn s926(on: boolean) -> integer { max(if on { 926 } else { 3 }, 2) }
+fn s927(on: boolean) -> integer { max(if on { 927 } else { 3 }, 2) }
+fn s928(on: boolean) -> integer { max(if on { 928 } else { 3 }, 2) }
+fn s929(on: boolean) -> integer { max(if on { 929 } else { 3 }, 2) }
+fn s930(on: boolean) -> integer { max(if on { 930 } else { 3 }, 2) }
+fn s931(on: boolean) -> integer { max(if on { 931 } else { 3 }, 2) }
+fn s932(on: boolean) -> integer { max(if on { 932 } else { 3 }, 2) }
+fn s933(on: boolean) -> integer { max(if on { 933 } else { 3 }, 2) }
+fn s934(on: boolean) -> integer { max(if on { 934 } else { 3 }, 2) }
+fn s935(on: boolean) -> integer { max(if on { 935 } else { 3 }, 2) }
+fn s936(on: boolean) -> integer { max(if on { 936 } else { 3 }, 2) }
+fn s937(on: boolean) -> integer { max(if on { 937 } else { 3 }, 2) }
+fn s938(on: boolean) -> integer { max(if on { 938 } else { 3 }, 2) }
+fn s939(on: boolean) -> integer { max(if on { 939 } else { 3 }, 2) }
+fn s940(on: boolean) -> integer { max(if on { 940 } else { 3 }, 2) }
+fn s941(on: boolean) -> integer { max(if on { 941 } else { 3 }, 2) }
+fn s942(on: boolean) -> integer { max(if on { 942 } else { 3 }, 2) }
+fn s943(on: boolean) -> integer { max(if on { 943 } else { 3 }, 2) }
+fn s944(on: boolean) -> integer { max(if on { 944 } else { 3 }, 2) }
+fn s945(on: boolean) -> integer { max(if on { 945 } else { 3 }, 2) }
+fn s946(on: boolean) -> integer { max(if on { 946 } else { 3 }, 2) }
+fn s947(on: boolean) -> integer { max(if on { 947 } else { 3 }, 2) }
+fn s948(on: boolean) -> integer { max(if on { 948 } else { 3 }, 2) }
+fn s949(on: boolean) -> integer { max(if on { 949 } else { 3 }, 2) }
+fn s950(on: boolean) -> integer { max(if on { 950 } else { 3 }, 2) }
+fn s951(on: boolean) -> integer { max(if on { 951 } else { 3 }, 2) }
+fn s952(on: boolean) -> integer { max(if on { 952 } else { 3 }, 2) }
+fn s953(on: boolean) -> integer { max(if on { 953 } else { 3 }, 2) }
+fn s954(on: boolean) -> integer { max(if on { 954 } else { 3 }, 2) }
+fn s955(on: boolean) -> integer { max(if on { 955 } else { 3 }, 2) }
+fn s956(on: boolean) -> integer { max(if on { 956 } else { 3 }, 2) }
+fn s957(on: boolean) -> integer { max(if on { 957 } else { 3 }, 2) }
+fn s958(on: boolean) -> integer { max(if on { 958 } else { 3 }, 2) }
+fn s959(on: boolean) -> integer { max(if on { 959 } else { 3 }, 2) }
+fn s960(on: boolean) -> integer { max(if on { 960 } else { 3 }, 2) }
+fn s961(on: boolean) -> integer { max(if on { 961 } else { 3 }, 2) }
+fn s962(on: boolean) -> integer { max(if on { 962 } else { 3 }, 2) }
+fn s963(on: boolean) -> integer { max(if on { 963 } else { 3 }, 2) }
+fn s964(on: boolean) -> integer { max(if on { 964 } else { 3 }, 2) }
+fn s965(on: boolean) -> integer { max(if on { 965 } else { 3 }, 2) }
+fn s966(on: boolean) -> integer { max(if on { 966 } else { 3 }, 2) }
+fn s967(on: boolean) -> integer { max(if on { 967 } else { 3 }, 2) }
+fn s968(on: boolean) -> integer { max(if on { 968 } else { 3 }, 2) }
+fn s969(on: boolean) -> integer { max(if on { 969 } else { 3 }, 2) }
+fn s970(on: boolean) -> integer { max(if on { 970 } else { 3 }, 2) }
+fn s971(on: boolean) -> integer { max(if on { 971 } else { 3 }, 2) }
+fn s972(on: boolean) -> integer { max(if on { 972 } else { 3 }, 2) }
+fn s973(on: boolean) -> integer { max(if on { 973 } else { 3 }, 2) }
+fn s974(on: boolean) -> integer { max(if on { 974 } else { 3 }, 2) }
+fn s975(on: boolean) -> integer { max(if on { 975 } else { 3 }, 2) }
+fn s976(on: boolean) -> integer { max(if on { 976 } else { 3 }, 2) }
+fn s977(on: boolean) -> integer { max(if on { 977 } else { 3 }, 2) }
+fn s978(on: boolean) -> integer { max(if on { 978 } else { 3 }, 2) }
+fn s979(on: boolean) -> integer { max(if on { 979 } else { 3 }, 2) }
+fn s980(on: boolean) -> integer { max(if on { 980 } else { 3 }, 2) }
+fn s981(on: boolean) -> integer { max(if on { 981 } else { 3 }, 2) }
+fn s982(on: boolean) -> integer { max(if on { 982 } else { 3 }, 2) }
+fn s983(on: boolean) -> integer { max(if on { 983 } else { 3 }, 2) }
+fn s984(on: boolean) -> integer { max(if on { 984 } else { 3 }, 2) }
+fn s985(on: boolean) -> integer { max(if on { 985 } else { 3 }, 2) }
+fn s986(on: boolean) -> integer { max(if on { 986 } else { 3 }, 2) }
+fn s987(on: boolean) -> integer { max(if on { 987 } else { 3 }, 2) }
+fn s988(on: boolean) -> integer { max(if on { 988 } else { 3 }, 2) }
+fn s989(on: boolean) -> integer { max(if on { 989 } else { 3 }, 2) }
+fn s990(on: boolean) -> integer { max(if on { 990 } else { 3 }, 2) }
+fn s991(on: boolean) -> integer { max(if on { 991 } else { 3 }, 2) }
+fn s992(on: boolean) -> integer { max(if on { 992 } else { 3 }, 2) }
+fn s993(on: boolean) -> integer { max(if on { 993 } else { 3 }, 2) }
+fn s994(on: boolean) -> integer { max(if on { 994 } else { 3 }, 2) }
+fn s995(on: boolean) -> integer { max(if on { 995 } else { 3 }, 2) }
+fn s996(on: boolean) -> integer { max(if on { 996 } else { 3 }, 2) }
+fn s997(on: boolean) -> integer { max(if on { 997 } else { 3 }, 2) }
+fn s998(on: boolean) -> integer { max(if on { 998 } else { 3 }, 2) }
+fn s999(on: boolean) -> integer { max(if on { 999 } else { 3 }, 2) }
+fn s1000(on: boolean) -> integer { max(if on { 1000 } else { 3 }, 2) }
+fn s1001(on: boolean) -> integer { max(if on { 1001 } else { 3 }, 2) }
+fn s1002(on: boolean) -> integer { max(if on { 1002 } else { 3 }, 2) }
+fn s1003(on: boolean) -> integer { max(if on { 1003 } else { 3 }, 2) }
+fn s1004(on: boolean) -> integer { max(if on { 1004 } else { 3 }, 2) }
+fn s1005(on: boolean) -> integer { max(if on { 1005 } else { 3 }, 2) }
+fn s1006(on: boolean) -> integer { max(if on { 1006 } else { 3 }, 2) }
+fn s1007(on: boolean) -> integer { max(if on { 1007 } else { 3 }, 2) }
+fn s1008(on: boolean) -> integer { max(if on { 1008 } else { 3 }, 2) }
+fn s1009(on: boolean) -> integer { max(if on { 1009 } else { 3 }, 2) }
+fn s1010(on: boolean) -> integer { max(if on { 1010 } else { 3 }, 2) }
+fn s1011(on: boolean) -> integer { max(if on { 1011 } else { 3 }, 2) }
+fn s1012(on: boolean) -> integer { max(if on { 1012 } else { 3 }, 2) }
+fn s1013(on: boolean) -> integer { max(if on { 1013 } else { 3 }, 2) }
+fn s1014(on: boolean) -> integer { max(if on { 1014 } else { 3 }, 2) }
+fn s1015(on: boolean) -> integer { max(if on { 1015 } else { 3 }, 2) }
+fn s1016(on: boolean) -> integer { max(if on { 1016 } else { 3 }, 2) }
+fn s1017(on: boolean) -> integer { max(if on { 1017 } else { 3 }, 2) }
+fn s1018(on: boolean) -> integer { max(if on { 1018 } else { 3 }, 2) }
+fn s1019(on: boolean) -> integer { max(if on { 1019 } else { 3 }, 2) }
+fn s1020(on: boolean) -> integer { max(if on { 1020 } else { 3 }, 2) }
+fn s1021(on: boolean) -> integer { max(if on { 1021 } else { 3 }, 2) }
+fn s1022(on: boolean) -> integer { max(if on { 1022 } else { 3 }, 2) }
+fn s1023(on: boolean) -> integer { max(if on { 1023 } else { 3 }, 2) }
+fn s1024(on: boolean) -> integer { max(if on { 1024 } else { 3 }, 2) }
+fn s1025(on: boolean) -> integer { max(if on { 1025 } else { 3 }, 2) }
+fn s1026(on: boolean) -> integer { max(if on { 1026 } else { 3 }, 2) }
+fn s1027(on: boolean) -> integer { max(if on { 1027 } else { 3 }, 2) }
+fn s1028(on: boolean) -> integer { max(if on { 1028 } else { 3 }, 2) }
+fn s1029(on: boolean) -> integer { max(if on { 1029 } else { 3 }, 2) }
+fn s1030(on: boolean) -> integer { max(if on { 1030 } else { 3 }, 2) }
+fn s1031(on: boolean) -> integer { max(if on { 1031 } else { 3 }, 2) }
+fn s1032(on: boolean) -> integer { max(if on { 1032 } else { 3 }, 2) }
+fn s1033(on: boolean) -> integer { max(if on { 1033 } else { 3 }, 2) }
+fn s1034(on: boolean) -> integer { max(if on { 1034 } else { 3 }, 2) }
+fn s1035(on: boolean) -> integer { max(if on { 1035 } else { 3 }, 2) }
+fn s1036(on: boolean) -> integer { max(if on { 1036 } else { 3 }, 2) }
+fn s1037(on: boolean) -> integer { max(if on { 1037 } else { 3 }, 2) }
+fn s1038(on: boolean) -> integer { max(if on { 1038 } else { 3 }, 2) }
+fn s1039(on: boolean) -> integer { max(if on { 1039 } else { 3 }, 2) }
+fn size(on: boolean) -> integer {
+  s = 0;
+  s += s880(on);
+  s += s881(on);
+  s += s882(on);
+  s += s883(on);
+  s += s884(on);
+  s += s885(on);
+  s += s886(on);
+  s += s887(on);
+  s += s888(on);
+  s += s889(on);
+  s += s890(on);
+  s += s891(on);
+  s += s892(on);
+  s += s893(on);
+  s += s894(on);
+  s += s895(on);
+  s += s896(on);
+  s += s897(on);
+  s += s898(on);
+  s += s899(on);
+  s += s900(on);
+  s += s901(on);
+  s += s902(on);
+  s += s903(on);
+  s += s904(on);
+  s += s905(on);
+  s += s906(on);
+  s += s907(on);
+  s += s908(on);
+  s += s909(on);
+  s += s910(on);
+  s += s911(on);
+  s += s912(on);
+  s += s913(on);
+  s += s914(on);
+  s += s915(on);
+  s += s916(on);
+  s += s917(on);
+  s += s918(on);
+  s += s919(on);
+  s += s920(on);
+  s += s921(on);
+  s += s922(on);
+  s += s923(on);
+  s += s924(on);
+  s += s925(on);
+  s += s926(on);
+  s += s927(on);
+  s += s928(on);
+  s += s929(on);
+  s += s930(on);
+  s += s931(on);
+  s += s932(on);
+  s += s933(on);
+  s += s934(on);
+  s += s935(on);
+  s += s936(on);
+  s += s937(on);
+  s += s938(on);
+  s += s939(on);
+  s += s940(on);
+  s += s941(on);
+  s += s942(on);
+  s += s943(on);
+  s += s944(on);
+  s += s945(on);
+  s += s946(on);
+  s += s947(on);
+  s += s948(on);
+  s += s949(on);
+  s += s950(on);
+  s += s951(on);
+  s += s952(on);
+  s += s953(on);
+  s += s954(on);
+  s += s955(on);
+  s += s956(on);
+  s += s957(on);
+  s += s958(on);
+  s += s959(on);
+  s += s960(on);
+  s += s961(on);
+  s += s962(on);
+  s += s963(on);
+  s += s964(on);
+  s += s965(on);
+  s += s966(on);
+  s += s967(on);
+  s += s968(on);
+  s += s969(on);
+  s += s970(on);
+  s += s971(on);
+  s += s972(on);
+  s += s973(on);
+  s += s974(on);
+  s += s975(on);
+  s += s976(on);
+  s += s977(on);
+  s += s978(on);
+  s += s979(on);
+  s += s980(on);
+  s += s981(on);
+  s += s982(on);
+  s += s983(on);
+  s += s984(on);
+  s += s985(on);
+  s += s986(on);
+  s += s987(on);
+  s += s988(on);
+  s += s989(on);
+  s += s990(on);
+  s += s991(on);
+  s += s992(on);
+  s += s993(on);
+  s += s994(on);
+  s += s995(on);
+  s += s996(on);
+  s += s997(on);
+  s += s998(on);
+  s += s999(on);
+  s += s1000(on);
+  s += s1001(on);
+  s += s1002(on);
+  s += s1003(on);
+  s += s1004(on);
+  s += s1005(on);
+  s += s1006(on);
+  s += s1007(on);
+  s += s1008(on);
+  s += s1009(on);
+  s += s1010(on);
+  s += s1011(on);
+  s += s1012(on);
+  s += s1013(on);
+  s += s1014(on);
+  s += s1015(on);
+  s += s1016(on);
+  s += s1017(on);
+  s += s1018(on);
+  s += s1019(on);
+  s += s1020(on);
+  s += s1021(on);
+  s += s1022(on);
+  s += s1023(on);
+  s += s1024(on);
+  s += s1025(on);
+  s += s1026(on);
+  s += s1027(on);
+  s += s1028(on);
+  s += s1029(on);
+  s += s1030(on);
+  s += s1031(on);
+  s += s1032(on);
+  s += s1033(on);
+  s += s1034(on);
+  s += s1035(on);
+  s += s1036(on);
+  s += s1037(on);
+  s += s1038(on);
+  s += s1039(on);
+  s
+}
+fn main() {
+  b = Bag { items: [7, 8, 9] };
+  v = [1, 2, 3, 4];
+  on = len(v) == 4;
+  print(walk(v, b));
+  println(" {b.items} {size(on) > 0}");
+}
+--- loft 0 LOFT_NO_CACHE=1 introspect argument.loft >argument 2>said
+--- lacks argument n_walk:ir
+OpWalkBegin(
+--- loft 0 LOFT_NO_CACHE=1 --no-warnings --interpret argument.loft
+1 2 3 4  [8,9] true
+--- file function.loft
+struct Bag { items: vector<integer> }
+fn drop_first(c: Bag) { c.items.remove(0); }
+fn walk(walked: vector<integer>, c: Bag) -> text {
+  out = "";
+  for n in walked { if n == 2 { drop_first(c); } out += "{n} "; }
+  out
+}
+fn still(walked: vector<integer>, c: Bag) -> text { "{len(walked)}{len(c.items)}" }
+fn size(on: boolean) -> integer { if on { 1 } else { 3 } }
+fn main() {
+  b = Bag { items: [7, 8, 9] };
+  v = [1, 2, 3, 4];
+  on = len(v) == 4;
+  f = if on { walk } else { still };
+  print(f(v, b));
+  println(" {b.items} {size(on) > 0}");
+}
+--- loft 0 LOFT_NO_CACHE=1 introspect function.loft >function 2>said
+--- has function n_walk:ir
+OpWalkBegin(
+--- loft 0 LOFT_NO_CACHE=1 --no-warnings --interpret function.loft
+1 2 3 4  [8,9] true
+--- loft 0 LOFT_NO_CACHE=1 --no-warnings --native function.loft
+1 2 3 4  [8,9] true
+=== a_record_appending_loop_hoists_its_scalars
+--- loft 0 --native-emit p.c <loft>/doc/claude/plans/157-native-4x-drawing/bytecode-comparisons/V-s-mint-hoist-cells.loft 2>said
+--- has p.c n_seg1__fr
+ s1 = 
+ s2 = 
+ s3 = 
+ s4 = 
+--- lacks p.c n_seg1__fr
+ s5 = 
+--- has p.c n_seg2__fr
+ s1 = 
+ s2 = 
+ s3 = 
+ s4 = 
+--- lacks p.c n_seg2__fr
+ s5 = 
+--- has p.c n_mint3__fr
+ s1 = 
+ s2 = 
+--- lacks p.c n_mint3__fr
+ s3 = 
+--- has p.c n_mint4__fr
+ s1 = 
+--- lacks p.c n_mint4__fr
+ s2 = 
+--- has p.c n_mint5__fr
+ s1 = 
+ s2 = 
+--- lacks p.c n_mint5__fr
+ s3 = 
+--- has p.c n_mint6__fr
+ s1 = 
+ s2 = 
+ s3 = 
+--- lacks p.c n_mint6__fr
+ s4 = 
+--- lacks p.c n_mint7__fr
+ s1 = 
+--- lacks p.c n_mint8__fr
+ s1 = 
+--- lacks p.c n_mint9__fr
+ s1 = 
+--- lacks p.c n_mint10__fr
+ s1 = 
+--- lacks p.c n_mint11__fr
+ s1 = 
+--- lacks p.c n_mint12__fr
+ s1 = 
+--- has p.c n_mint13__fr
+ s1 = 
+ s2 = 
+--- lacks p.c n_mint13__fr
+ s3 = 
+--- has p.c n_mint14__fr
+ s1 = 
+--- lacks p.c n_mint14__fr
+ s2 = 
+--- has p.c n_mint16__fr
+ s1 = 
+--- lacks p.c n_mint16__fr
+ s2 = 
+=== a_later_declared_call_gets_a_buffer_of_its_own
+--- loft 0 LOFT_NO_CACHE=1 introspect <loft>/tests/scripts/a-later-declared-call-is-never-handed-the-return-buffer.loft >l 2>said
+--- has l n_f:ir
+-> Ex["__ref_3"]
+= n_condition@cp1(c(1), __ref_2(1));
+=== publishes_are_witness_freed
+--- loft 0 LOFT_NO_BUFFER_GUARDS=1 introspect --show-ownership --show-bytecode <loft>/tests/scripts/759-ref-param-publish.loft >l 2>said
+--- lacks l
+ref-param-publish-free
+PUBLISHED through
+--- has l
+OpFreeRefIfDistinct
+=== mkdir_of_a_path_that_names_the_working_directory
+--- file mk.loft
+fn main() {
+  println("all {mkdir_all("")} {mkdir_all(".")} {mkdir_all("q/..")}");
+  println("one {mkdir("")} {mkdir(".")} {mkdir("q/..")} q {exists("q")}");
+}
+--- loft 0 @. LOFT_PATHS=cwd --interpret --no-warnings mk.loft
+all Ok Ok Ok
+one NotFound Other Other q false
+--- loft 0 @. LOFT_PATHS=cwd --native-c --no-warnings mk.loft
+all Ok Ok Ok
+one NotFound Other Other q false
+--- needs asan
+--- loft 0 --emit-c mk.c mk.loft 2>said
+--- run 0 cc -std=c11 -O1 -g -pthread -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -DLOFT_CALL_CHAIN -w -I<loft>/src/c mk.c -o mk -lm -ldl
+--- run 0 ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 LOFT_PATHS=cwd ./mk
+all Ok Ok Ok
+one NotFound Other Other q false
+=== a_radix_marker_beside_a_null_width_pads_nothing
+--- needs asan
+--- file unit.loft
+fn main() {
+  println("unit");
+}
+--- file harness.c
+#define main loft_unit_main
+#include "unit.c"
+#undef main
+int main(void) {
+loft_text s = { 0, 0, 0 };
+loft_format_prefixed(0, &s, loft_lit(0, "0x", 2), loft_lit(0, "ff", 2), LOFT_NULL, 1, '0');
+loft_push(0, &s, "|", 1);
+loft_format_prefixed(0, &s, loft_lit(0, "0x", 2), loft_lit(0, "ff", 2), 6, 1, '0');
+printf("%.*s\n", (int) s.len, s.p);
+return 0;
+}
+--- loft 0 --emit-c unit.c unit.loft 2>said
+--- run 0 cc -std=c11 -O1 -g -pthread -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -DLOFT_CALL_CHAIN -w -I<loft>/src/c harness.c -o harness -lm -ldl
+--- run 0 ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 ./harness
+0xff|0x00ff
+=== a_text_whose_room_would_double_past_the_largest_size_is_out_of_memory
+--- needs asan
+--- file unit.loft
+fn main() {
+  println("unit");
+}
+--- file harness.c
+#define main loft_unit_main
+#include "unit.c"
+#undef main
+int main(void) {
+loft_text t = { 0, 0, 0 };
+t.cap = SIZE_MAX / 2 + 1;
+loft_reserve(0, &t, SIZE_MAX / 2 + 2);
+puts("reserved");
+return 0;
+}
+--- loft 0 --emit-c unit.c unit.loft 2>said
+--- run 0 cc -std=c11 -O1 -g -pthread -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -DLOFT_CALL_CHAIN -w -I<loft>/src/c harness.c -o harness -lm -ldl
+--- run 7 ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 sh -c ./harness||exit%207 2>err
+--- has err
+loft: out of memory
+--- lacks err
+ERROR: AddressSanitizer
+runtime error:
+=== a_vector_index_past_the_build_s_width_is_outside_the_vector
+--- file main.loft
+struct P { a: integer, b: float }
+fn wide(x: integer) -> i64? { if x == 0 { null } else { (x as i64) * 1000000000l } }
+fn pick(v: vector<integer>, i: i64?) -> integer { v[i] ?? -7 }
+fn pick32(v: vector<integer>, i: integer?) -> integer { v[i] ?? -7 }
+fn scan(v: vector<integer>, ps: vector<P>) -> integer? {
+  s = 0;
+  big = 4294967297l;
+  for k in 0..len(v) {
+    j = wide(k % 2);
+    s += (v[j] ?? 1000) + (v[big] ?? 500) + v[k] + (ps[k % len(ps)].a);
+  }
+  s
+}
+fn main() {
+  v = [10, 20, 30, 40];
+  ps = [P { a: 3, b: 0.5 }, P { a: 5, b: 1.5 }];
+  n = wide(0);
+  m: integer? = null;
+  println("{pick(v, n)} {pick(v, 1l)} {pick(v, -1l)} {pick(v, 4l)} {pick(v, 5000000000l)} {pick(v, 4294967297l)}");
+  println("{pick32(v, m)} {pick32(v, 2)} {pick32(v, -4)} {pick32(v, -5)} {pick32(v, 4)}");
+  println("{scan(v, ps)} {len(v)} {len(ps)}");
+}
+--- loft 0 LOFT_WIDTH=32 LOFT_NO_CACHE=1 --interpret main.loft 2>said
+-7 20 40 -7 -7 -7
+-7 30 10 -7 -7
+6116 4 2
+--- loft 0 LOFT_NO_CACHE=1 --interpret main.loft 2>said
+-7 20 40 -7 -7 -7
+-7 30 10 -7 -7
+6116 4 2
+--- loft 0 LOFT_WIDTH=32 LOFT_NO_CACHE=1 --native-c main.loft 2>said
+-7 20 40 -7 -7 -7
+-7 30 10 -7 -7
+6116 4 2
+--- loft 0 LOFT_NO_CACHE=1 --native-c main.loft 2>said
+-7 20 40 -7 -7 -7
+-7 30 10 -7 -7
+6116 4 2
+--- loft 0 LOFT_WIDTH=32 LOFT_NO_CACHE=1 --native-emit c32.c main.loft 2>said
+--- order c32.c
+#ifndef LOFT_WIDTH32
+#define LOFT_WIDTH32
+--- has c32.c
+, loft_n32(cx, v
+loft_vh_addr(
+--- loft 0 LOFT_NO_CACHE=1 --native-emit c64.c main.loft 2>said
+--- lacks c64.c
+#define LOFT_WIDTH32
+=== a_private_scope_end_hook_in_a_library_runs
+--- loft 0 LOFT_DROPSCOPE_TRACE=<d>/trace --interpret --no-warnings --lib <loft>/tests/fixtures/libs <loft>/tests/multilib/drop_scope_hook.loft
+drop scope hook ok
+--- loft 0 LOFT_DROPSCOPE_TRACE=<d>/trace --native --no-warnings --lib <loft>/tests/fixtures/libs <loft>/tests/multilib/drop_scope_hook.loft
+drop scope hook ok
+=== a_write_to_a_user_locked_store_is_a_loft_fault_on_both_backends
+--- file p.loft
+struct C { val: integer }
+fn main() {
+  println("before");
+  d = C { val: 5 };
+  expose(1, d);
+  d.val = 99;
+  println("AFTER-WRITE");
+}
+--- loft 1 --interpret --no-warnings p.loft
+before
+error: write to a value exposed to the host — it is read-only until `release(tag, value)`; release it first, or write a copy (`w = v`)
+--- loft 0 --emit-c p.c p.loft 2>said
+--- run 0 cc -std=c11 -O1 -w -DLOFT_VERIFY p.c -o p -lm
+--- run 1 ./p
+before
+error: write to a value exposed to the host — it is read-only until `release(tag, value)`; release it first, or write a copy (`w = v`)

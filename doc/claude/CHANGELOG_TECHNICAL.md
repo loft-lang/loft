@@ -21,6 +21,16 @@ released. `lay_out_closure_frames` lays such a frame out again, only where a rec
 local that lives beside it. `LOFT_NO_DISPLACING_WRITE_HANDS_OFF=1` and `LOFT_NO_RECORD_FRAME_LAYOUT=1` turn the two
 off.
 
+### A write into a constant is refused however it is spelled (loft#3631)
+
+`Parser::constant_place` (in loft `el_constant_place::of_code`, `of_place`) is the one answer to *which constant does this
+place lie in?* (`@FR-H-WriteLocked-Static`): the constant, an element however deep, a discharge (`!`, `?`, `??`), an arm
+of a choice, the variable of a loop over it (a statement, a list being built, a format string), what a pattern of a
+`match` over it names, and a closure's capture of such a name.  Asked by the assignment, the
+list methods that change their receiver, `#remove`, and the copy a writing parameter gets, which a function VALUE's
+argument now gets too (`copy_constant_fn_value_arg`): its body is not known where it is called.  The port refused no
+write into a constant at all; both halves say the same now.  `LOFT_NO_CONSTANT_PLACE=1` turns it off.
+
 ### A field written through its variant is watched for the place it replaces (loft#3278)
 
 A field typed `T?` of a record, or as an enum whose variants carry fields, is written through its place after its variant

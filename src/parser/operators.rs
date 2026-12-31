@@ -4463,6 +4463,17 @@ impl Parser {
                     ));
                     if self.first_pass {
                         self.note_fn_value_hand_ons(&param_types, &list);
+                        // The copy of a constant's argument is named on both passes.
+                        for (i, expected) in param_types.iter().enumerate() {
+                            if let Some(arg) = list.get_mut(i) {
+                                self.copy_constant_fn_value_arg(
+                                    arg,
+                                    &types[i],
+                                    expected,
+                                    fn_consts.is(i),
+                                );
+                            }
+                        }
                     }
                     if !self.first_pass {
                         if list.len() != param_types.len() {
@@ -4499,6 +4510,12 @@ impl Parser {
                                 expected,
                                 (i, "a function value"),
                                 arg_pos.get(i),
+                            );
+                            self.copy_constant_fn_value_arg(
+                                &mut converted[i],
+                                &types[i],
+                                expected,
+                                fn_consts.is(i),
                             );
                         }
                         self.push_fnref_text_buffers(&mut converted, &work_vars);
