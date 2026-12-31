@@ -1577,6 +1577,7 @@ fn hoist_nth_cursor_copy(
   cursor_dnr: integer,
   occurrence: integer,
   seen: &integer,
+  source: ir::Node,
   copy_var: integer,
   copy_ops: vector<ir::Node>,
   state: &integer
@@ -1587,7 +1588,7 @@ fn hoist_nth_cursor_copy(
       bl = block[0]!;
       for idx in 0..len(bl.operators) {
         st = CH_UNHANDLED;
-        op_rw = hoist_nth_cursor_copy(bl.operators[idx]!, cursor_dnr, occurrence, seen, copy_var, copy_ops, st);
+        op_rw = hoist_nth_cursor_copy(bl.operators[idx]!, cursor_dnr, occurrence, seen, source, copy_var, copy_ops, st);
         bl.operators[idx] = op_rw;
         if st == CH_NEEDS_HOIST {
           bl.operators = bl.operators[..idx] + copy_ops + bl.operators[idx..];
@@ -1606,7 +1607,7 @@ fn hoist_nth_cursor_copy(
       bl = block[0]!;
       for idx in 0..len(bl.operators) {
         st = CH_UNHANDLED;
-        op_rw = hoist_nth_cursor_copy(bl.operators[idx]!, cursor_dnr, occurrence, seen, copy_var, copy_ops, st);
+        op_rw = hoist_nth_cursor_copy(bl.operators[idx]!, cursor_dnr, occurrence, seen, source, copy_var, copy_ops, st);
         bl.operators[idx] = op_rw;
         if st == CH_NEEDS_HOIST {
           bl.operators = bl.operators[..idx] + copy_ops + bl.operators[idx..];
@@ -1625,7 +1626,7 @@ fn hoist_nth_cursor_copy(
       its = items;
       for idx in 0..len(its) {
         st = CH_UNHANDLED;
-        op_rw = hoist_nth_cursor_copy(its[idx]!, cursor_dnr, occurrence, seen, copy_var, copy_ops, st);
+        op_rw = hoist_nth_cursor_copy(its[idx]!, cursor_dnr, occurrence, seen, source, copy_var, copy_ops, st);
         its[idx] = op_rw;
         if st == CH_NEEDS_HOIST {
           its = its[..idx] + copy_ops + its[idx..];
@@ -1644,7 +1645,7 @@ fn hoist_nth_cursor_copy(
       na = args;
       for idx in 0..len(na) {
         st = CH_UNHANDLED;
-        a_rw = hoist_nth_cursor_copy(na[idx]!, cursor_dnr, occurrence, seen, copy_var, copy_ops, st);
+        a_rw = hoist_nth_cursor_copy(na[idx]!, cursor_dnr, occurrence, seen, source, copy_var, copy_ops, st);
         na[idx] = a_rw;
         if st != CH_UNHANDLED {
           state = st;
@@ -1655,6 +1656,12 @@ fn hoist_nth_cursor_copy(
         cur_occ = seen;
         seen += 1;
         if cur_occ == occurrence && len(na) > 0 {
+          // (A cursor over another value by now, a copy its build took of the list it replaces,
+          // is apart already.)
+          if !el_walk_places::nodes_equal_unspanned(na[0]!, source) {
+            state = CH_DONE;
+            return el_ir::respan(node, ir::NdCall { def_nr: cd, args: na });
+          }
           na[0] = ir::NdVar { n: copy_var };
           state = CH_NEEDS_HOIST;
           return el_ir::respan(node, ir::NdCall { def_nr: cd, args: na });
@@ -1671,7 +1678,7 @@ fn hoist_nth_cursor_copy(
   for ch in kids {
     if st_acc == CH_UNHANDLED {
       st_c = CH_UNHANDLED;
-      ch_rw = hoist_nth_cursor_copy(ch, cursor_dnr, occurrence, seen, copy_var, copy_ops, st_c);
+      ch_rw = hoist_nth_cursor_copy(ch, cursor_dnr, occurrence, seen, source, copy_var, copy_ops, st_c);
       st_acc = st_c;
       new_kids += [ch_rw];
     } else {
@@ -1690,7 +1697,7 @@ fn apply_cursor_isolation(e: el::El, f: &ir::Function, code: ir::Node, cur: Curs
   mm = m!;
   seen = 0;
   st = CH_UNHANDLED;
-  hoist_nth_cursor_copy(code, cur.cursor_dnr, cur.occurrence, seen, mm.copy_var, mm.ops, st)
+  hoist_nth_cursor_copy(code, cur.cursor_dnr, cur.occurrence, seen, cur.sub_expr, mm.copy_var, mm.ops, st)
 }
 
 // The walks and cursors of one body whose sources are replaced, each isolated onto a copy.
