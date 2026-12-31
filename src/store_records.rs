@@ -1517,6 +1517,9 @@ struct Run<'a> {
     /// The tuple local a branch's TAIL literals bind the members of, while its value runs
     /// (`m = match k { 1 => (S { … }, 1), _ => (S { … }, 2) }`); cleared inside call arguments.
     tuple_target: Option<u16>,
+    /// The call through a function value that a `__lift_N` temp is bound to: the temp releases the
+    /// answer, so it is a store of its own also where the target is known.
+    lift_call: Option<*const Value>,
     /// Each reassignment's lowering (by `Set` address), decided once per run.
     rebinds: BTreeMap<usize, crate::bind_lowering::ReBind>,
     /// The free nodes after which the code generator resets their variable to null: every
@@ -2150,6 +2153,7 @@ fn run_fn<'a>(
         first_sets: BTreeSet::new(),
         moved_away: BTreeSet::new(),
         tuple_target: None,
+        lift_call: None,
         rebinds: BTreeMap::new(),
         resets: BTreeSet::new(),
         cond_resets: BTreeSet::new(),

@@ -285,6 +285,9 @@ pub struct Scopes {
   pub owned_refs: vector<integer>,
   // loft#1510, loft#2726 — the work-refs backing the record a construction delivered to a view binding.
   pub construction_backing: vector<VarList>,
+  // Of those, the choices whose every arm built its record in a work-ref, by the work-refs: a local's
+  // entry holds where it names the same ones.
+  pub arm_backings: vector<VarList>,
   // D-heap-3 — the base a view-bound local names a member of, with its path, as one number
   // (`base << 32 | offset << 16 | depth`; -1: none): `@FR-B-View` makes `e = d.h` a view, and
   // the owned copy a `return e` publishes takes the member's release from `d`'s cascade.

@@ -106,6 +106,7 @@ pub fn new_scopes(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, orig_code:
     fn_defs: [],
     owned_refs: [],
     construction_backing: [],
+    arm_backings: [],
     view_backing: [],
     paired_witness: [],
     literal_buffer: [],

@@ -31,6 +31,8 @@ impl Run<'_> {
     /// way (loft#3362): a value body copies the exit that answered a parameter, so the answer is
     /// never an argument's store.  So is a CLOSURE (`@FR-L-CapOwn`): a function that answers one it
     /// was given is refused as a value.  A place return (`-> &…`) answers a place, and stays unknown.
+    /// A record call whose target is known stays unknown where its answer goes to a name that also
+    /// takes a borrow, and is read so where a `__lift_N` holds it, which releases it.
     /// `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads every answer unknown.
     pub(super) fn value_call_answer(
         &mut self,
@@ -54,7 +56,9 @@ impl Run<'_> {
             return answer;
         }
         let keyed = crate::use_analysis::keyed_value_call(self.data, self.d_nr, node).is_some();
-        let resolved = crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some();
+        let lifted = !keyed && self.lift_call == Some(std::ptr::from_ref(node.unspan()));
+        let resolved =
+            !lifted && crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some();
         if keyed && resolved || !keyed && !self.fresh_value_call(g, resolved) {
             return Val::unknown();
         }
