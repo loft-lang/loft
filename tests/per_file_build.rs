@@ -3184,6 +3184,79 @@ fn a_placed_callee_answers_what_it_moves_under_a_walk() {
     }
 }
 
+/// `@FR-E-Place`, `@FR-F-Order` — a written place whose list a function of another file moves is
+/// followed from that file's header: the file made the form that follows an element, whether a
+/// caller asked for it or not, and the header names it.  `user::run` writes four places beside such a call,
+/// and walks a list one removes from.
+/// By hand, from `1,2,3`: `front` puts 9 in front and answers 5, for the element that held 1:
+/// `9,5,2,3`; `cut` removes that front and answers 6, for the element that held 2: `5,6,3`; `turn`
+/// reverses and answers 7, for the element that held 5, now last: `3,6,7`; the one the program
+/// names, removed by `cut`, is gone, and its write lands nowhere: `6,7`.  `pick` moves nothing
+/// for `0`, and 8 lands: `8,7`.  The walk meets 8, which `drop_at` removes, and then 7: 15.
+/// @falsified-at 2484118f85: `user` built alone is refused, "a written place whose list a
+/// function of another file moves".
+#[test]
+fn a_written_place_is_followed_through_a_function_of_another_file() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("list_forms");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/lists.loft",
+            "pub struct Item { pub n: integer }\n\
+             pub struct In { pub pad: integer, pub items: vector<Item> }\n\
+             pub struct Box { pub tag: integer, pub d: In }\n\n\
+             pub fn front(b: Box) -> integer { b.d.items.insert(0, Item { n: 9 }); 5 }\n\
+             pub fn cut(b: Box, at: integer, v: integer) -> integer { b.d.items.remove(at); v }\n\
+             pub fn turn(b: Box) -> integer { l = &b.d.items; l.reverse(); 7 }\n\
+             pub fn pick(b: Box, k: integer) -> Item {\n  \
+             if k > 0 { b.d.items.remove(0); }\n  Item { n: 8 }\n}\n",
+        ),
+        (
+            "lib/user.loft",
+            "use lists;\n\nfn shown(b: lists::Box) -> text { \"{[for x in b.d.items { x.n }]}\" }\n\n\
+             pub fn run(b: lists::Box) -> text {\n  \
+             b.d.items[0].n = lists::front(b);\n  out = shown(b);\n  \
+             b.d.items[2].n = lists::cut(b, 0, 6);\n  out += shown(b);\n  \
+             b.d.items[0].n = lists::turn(b);\n  out += shown(b);\n  \
+             b.d.items[0].n = lists::cut(b, 0, 1);\n  out += shown(b);\n  \
+             b.d.items[0] = lists::pick(b, 0);\n  out += shown(b);\n  \
+             met = 0;\n  for x in b.d.items {\n    met += x.n;\n    \
+             if x.n == 8 { _ = lists::cut(b, 0, 0); }\n  }\n  \"{out} {met}\"\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use user;\nuse lists;\n\nfn main() {\n  b = lists::Box { tag: 4, d: lists::In { pad: 1, \
+             items: [lists::Item { n: 1 }, lists::Item { n: 2 }, lists::Item { n: 3 }] } };\n  \
+             println(\"{user::run(b)} {b.tag}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).trim(),
+        "[9,5,2,3][5,6,3][3,6,7][6,7][8,7] 15 4",
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    for file in ["user", "lists"] {
+        let (cut, alone) = unit_alone(loft, &dir, "whole.loft", file, &[]);
+        let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+        assert!(
+            cut == alone,
+            "`{file}`'s unit built alone differs from its cut, first at {first:?}"
+        );
+    }
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `(R-Place)` (@PLN249 B10) — a callee placed from its header answers whether it may be
 /// handed its caller's place as its return buffer, as its body did: `user::refill` fills
 /// `h.v` straight from `fill::evens`, in a file built apart as in the whole program.

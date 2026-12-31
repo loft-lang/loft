@@ -6491,11 +6491,11 @@ fn native_c_builds_caches_and_runs_the_program_under_the_run_bounds() {
         "the deadline's status: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    // The program is handed what the driver left of the 8 seconds, in whole seconds.
+    let said = String::from_utf8_lossy(&out.stderr);
     assert!(
-        String::from_utf8_lossy(&out.stderr)
-            .contains("[timeout] deadline reached after 8s (graceful)\n"),
-        "the deadline says so: {}",
-        String::from_utf8_lossy(&out.stderr)
+        said.contains("[timeout] deadline reached after ") && said.contains("s (graceful)\n"),
+        "the deadline says so: {said}"
     );
     assert!(
         started.elapsed() < std::time::Duration::from_secs(60),
