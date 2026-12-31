@@ -1466,8 +1466,9 @@ jobs:
           LOFT_CSWEEP_CACHE: ${{ runner.temp }}/csweep
           LOFT_CSWEEP_PRUNE: '1'
         run: python3 scripts/c_sweep.py --shard ${{ matrix.shard }}/6
+      # A pull request's next run reads them again; a night of another branch leaves nothing in the store.
       - name: Save this shard's C results
-        if: always()
+        if: always() && (github.ref == 'refs/heads/main' || !inputs.parallel)
         uses: actions/cache/save@v4
         with:
           path: ${{ runner.temp }}/csweep

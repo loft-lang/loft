@@ -175,8 +175,9 @@ jobs:
       # lacks, and with the clang of the same wasi-sdk release: an older clang can fail to link
       # that libc, and the page is then built unthreaded.  The key follows the Makefile's
       # WASI_SDK_VERSION.
-      - name: Cache wasi-sdk
-        uses: actions/cache@v4
+      - name: Restore wasi-sdk
+        id: wasi-sdk
+        uses: actions/cache/restore@v4
         with:
           path: ~/.loft/toolchains/wasi-sdk
           key: wasi-sdk-34-x86_64-linux
@@ -185,6 +186,12 @@ jobs:
           timeout 900 make wasi-sdk
           echo "LOFT_WASM_CC=$HOME/.loft/toolchains/wasi-sdk/bin/clang" >> "$GITHUB_ENV"
           echo "WASI_SDK_PATH=$HOME/.loft/toolchains/wasi-sdk" >> "$GITHUB_ENV"
+      - name: Save wasi-sdk
+        if: github.ref == 'refs/heads/main' && steps.wasi-sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.loft/toolchains/wasi-sdk
+          key: wasi-sdk-34-x86_64-linux
 
       - name: Install wasm-pack
         run: curl -sSLf https://rustwasm.github.io/wasm-pack/installer/init.sh | sh

@@ -1634,7 +1634,7 @@ jobs:
       # answered from its answer of up to a week ago (`thirdparty.py` STALE_OK), instead of
       # failing the job on one slow request.
       - name: Third-party register answers (last run's)
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cache/loft/thirdparty
           key: thirdparty-registers-${{ github.run_id }}
@@ -1643,6 +1643,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/thirdparty.py --check --no-libs
+      - name: Keep the register answers for the next run
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/loft/thirdparty
+          key: thirdparty-registers-${{ github.run_id }}
 
   attic:
     # @windows-exempt: platform-free — loft programs on the interpreter and the C backend

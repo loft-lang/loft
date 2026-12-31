@@ -86,6 +86,15 @@ class Parts(unittest.TestCase):
             if "secrets: inherit" in block:
                 self.assertTrue(secret, f"{part[1]} reads no secret")
 
+    def test_a_night_of_another_branch_leaves_nothing_in_the_cache_store(self):
+        weekly = {"ship-compare.yml"}   # started by hand on a branch, it goes on from the units it kept
+        for part in sorted(set(re.findall(r"uses: \./\.github/workflows/(\S+)", SOURCE)) - weekly):
+            for step in re.split(r"(?m)^(?=      - )", nightly.workflow(part)):
+                step = re.sub(r"(?m)^ *#.*", "", step)
+                self.assertNotIn("uses: actions/cache@", step, f"{part}: restores and saves in one step")
+                if "uses: actions/cache/save@" in step:
+                    self.assertIn("github.ref == 'refs/heads/main'", step, part)
+
     def test_the_result_waits_for_every_job(self):
         jobs = re.findall(r"(?m)^  ([a-z][a-z0-9-]*):\n", SOURCE.split("\njobs:\n", 1)[1])
         needs = re.search(r"needs: \[(which,[^\]]*)\]\n    if: \$\{\{ always", SOURCE)[1]
