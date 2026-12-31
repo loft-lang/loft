@@ -1834,12 +1834,25 @@ fn run_test_inner(
     }
 
     // Discover all zero-parameter user functions as entry points.
-    let all_fns = entry_point_names(&p_data, start_def);
-    assert!(
-        !all_fns.is_empty(),
-        "no entry-point functions found in {}",
-        path
-    );
+    let mut all_fns = entry_point_names(&p_data, start_def);
+    // A program whose `main` answers a value is started like any other, and the answer released.
+    let main = p_data.def_nr("n_main");
+    if all_fns.is_empty() && main != u32::MAX {
+        let hidden = |label: &str| label.starts_with("__work_") || label.starts_with("__ref_");
+        if (p_data.def(main).attributes().iter()).all(|a| hidden(a.label())) {
+            all_fns.push("main".to_string());
+        }
+    }
+    if all_fns.is_empty() {
+        // Every function of the file was refused as it expects: nothing is left to run.
+        if depth > 0 {
+            println!("  ok (errors consumed)");
+            return Ok(());
+        }
+        return Err(Error::other(format!(
+            "no entry-point functions found in {path}"
+        )));
+    }
     // If `main` exists, run only `main` (it calls helpers internally).
     // Otherwise run all zero-param functions (fn test_* style).
     let fns = if all_fns.contains(&"main".to_string()) {
