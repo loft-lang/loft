@@ -110,7 +110,7 @@ pub(crate) fn own_return_buffer(data: &Data, d_nr: u32) -> Option<u16> {
 fn admitted(data: &Data, d_nr: u32, ops: &Ops) -> Option<(Vec<Plan>, u16, Value)> {
     let def = data.def(d_nr);
     let def_body = data.body(d_nr);
-    if !def.is_loft_defined() {
+    if !def.is_loft_defined(def_body) {
         return None;
     }
     let rb = own_return_buffer(data, d_nr)?;

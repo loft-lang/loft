@@ -152,7 +152,8 @@ pub fn sharing_of(
         pos.push(p);
         params.push(*x);
     }
-    if def_body.code()
+    if def_body
+        .code()
         .any_node(&mut |n| matches!(n, Value::Set(x, _) if params.contains(x)))
     {
         return None;

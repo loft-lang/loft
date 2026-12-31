@@ -192,9 +192,10 @@ impl Scan<'_> {
             }
             Value::Call(d, args) => {
                 let def = self.data.def(*d);
+                let def_body = self.data.body(*d);
                 let ok = matches!(def.name(), "OpGetField" | "OpRefAlias")
                     && args.first().is_some_and(|f| self.is_view(f))
-                    || def.is_loft_defined()
+                    || def.is_loft_defined(def_body)
                         && def
                             .hidden_return_buffer_attr()
                             .is_some_and(|at| args.get(at).is_some_and(|a| self.is_view(a)));
@@ -254,7 +255,8 @@ impl Scan<'_> {
             }
             _ => {
                 let def = self.data.def(d);
-                if def.is_loft_defined()
+                let def_body = self.data.body(d);
+                if def.is_loft_defined(def_body)
                     && let Some(at) = def.hidden_return_buffer_attr()
                     && args.get(at).is_some_and(|a| self.is_view(a))
                 {
@@ -283,7 +285,7 @@ pub fn eligible(data: &Data, d_nr: u32, memo: &mut HashMap<u32, bool>) -> bool {
     }
     let def = data.def(d_nr);
     let def_body = data.body(d_nr);
-    if !def.is_loft_defined() {
+    if !def.is_loft_defined(def_body) {
         return false;
     }
     let Some(b) = buffer(data, d_nr) else {
@@ -563,7 +565,8 @@ fn window_of(
             why = format!("{name} (size {size})");
         }
         let callee = data.def(*op);
-        if callee.is_loft_defined()
+        let callee_body = data.body(*op);
+        if callee.is_loft_defined(callee_body)
             && let Some(at) = callee.hidden_return_buffer_attr()
             && on_view(args.get(at))
         {

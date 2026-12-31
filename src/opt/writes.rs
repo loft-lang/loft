@@ -1161,7 +1161,6 @@ impl Kind for StoresWritten {
         !*writes || owned.is_some()
     }
     fn body(&self, fx: &mut Facts, data: &Data, d_nr: u32, owned: Option<&HoistOwned>) -> bool {
-        let def = data.def(d_nr);
         let def_body = data.body(d_nr);
         // The callee's OWN dead buffers are exempt in its walk (a tuple answer's buffer is
         // never minted), read off the program-wide table.
@@ -1222,7 +1221,6 @@ impl Kind for InPlaceOnly {
         origin == Origin::Body && (*only || owned.is_some())
     }
     fn body(&self, fx: &mut Facts, data: &Data, d_nr: u32, owned: Option<&HoistOwned>) -> bool {
-        let def = data.def(d_nr);
         let def_body = data.body(d_nr);
         !def_body.code().any_node(&mut |n| match n {
             Value::Call(op, args) => {

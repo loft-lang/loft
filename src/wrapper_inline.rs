@@ -36,7 +36,10 @@ fn trace() -> bool {
 
 /// Replace every admitted one-op wrapper call of function `d_nr` by its op.
 pub fn rewrite(data: &mut Data, d_nr: u32) {
-    if !enabled() || data.def_type(d_nr) != DefType::Function || !data.def(d_nr).is_loft_defined() {
+    if !enabled()
+        || data.def_type(d_nr) != DefType::Function
+        || !data.def(d_nr).is_loft_defined(data.body(d_nr))
+    {
         return;
     }
     let get_field = data.def_nr("OpGetField");

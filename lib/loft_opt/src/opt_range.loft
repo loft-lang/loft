@@ -758,7 +758,7 @@ fn elem_ranged(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<b
     },
     NdReturn { inner } => elem_range(b, p, c, nn, rv, inner, i, depth),
     NdCall { def_nr, args } => {
-      if def_nr >= len(defs) || !is_loft_defined(defs[def_nr]!) {
+      if def_nr >= len(defs) || !is_loft_defined(defs[def_nr]!, b.data.bodies[def_nr]!) {
         return no_rg();
       }
       call_range(b, p, c, nn, rv, def_nr, args, i, depth)
@@ -1158,7 +1158,7 @@ fn call_step(b: ir::Bundle, ops: vector<ir::Node>, at: integer, acc: integer) ->
       param = a#index;
     }
   }
-  def = defs[callee]!;
+  def = b.data.bodies[callee]!;
   if param < 0 || len(def.code) == 0 || def.code[0] == NdNull {
     return null;
   }

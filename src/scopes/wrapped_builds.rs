@@ -91,7 +91,8 @@ pub(crate) fn name_built_arguments(data: &mut Data, d_nr: u32) {
     let def_body = data.body(d_nr);
     if crate::env_once!(crate::keys::env_set("LOFT_NO_NAMED_BUILT_ARGUMENT"))
         || !matches!(def.def_type, crate::data::DefType::Function)
-        || !def_body.code
+        || !def_body
+            .code
             .any_node(&mut |n| matches!(n, Value::Block(b) if b.name == "fn_ref_with_closure"))
     {
         return;
@@ -103,9 +104,14 @@ pub(crate) fn name_built_arguments(data: &mut Data, d_nr: u32) {
             false
         });
     }
-    bound(&def_body.code, false, data, &def_body.variables, &mut leaves);
+    bound(
+        &def_body.code,
+        false,
+        data,
+        &def_body.variables,
+        &mut leaves,
+    );
     if !leaves.is_empty() {
-        let def = &mut data.definitions[d_nr as usize];
         let def_body = &mut data.bodies[d_nr as usize];
         lists(&mut def_body.code, true, &leaves, &mut def_body.variables);
     }

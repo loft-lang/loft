@@ -449,7 +449,7 @@ fn proven_params(b: ir::Bundle, p: Proof) {
   // Functions used as values: their callers are not all visible.
   values: vector<boolean> = [for _ in 0..n { false }];
   called: vector<boolean> = [for _ in 0..n { false }];
-  for def in defs {
+  for def in b.data.bodies {
     if has_body(def) {
       mark_called(def.code[0]!, defs, values, called);
     }
@@ -469,7 +469,7 @@ fn proven_params(b: ir::Bundle, p: Proof) {
   }
   // The call sites of every candidate: callers in definition order, a caller's in walk order.
   sites: vector<Site> = [];
-  for def in defs {
+  for def in b.data.bodies {
     if has_body(def) {
       sites_in(def.code[0]!, def#index, candidate, sites);
     }

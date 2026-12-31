@@ -41,7 +41,7 @@ fn checked_ops(data: &Data, d: u32, depth: u8, enough: usize) -> usize {
     }
     let def = data.def(d);
     let def_body = data.body(d);
-    if !def.is_loft_defined()
+    if !def.is_loft_defined(def_body)
         || matches!(def.returned().base(), Type::Iterator(..))
         || range::out_of_sight(data, def)
     {
@@ -54,6 +54,7 @@ fn checked_ops(data: &Data, d: u32, depth: u8, enough: usize) -> usize {
             return false;
         }
         let cd = data.def(*c);
+        let cd_body = data.body(*c);
         if matches!(
             cd.name(),
             "OpAddInt"
@@ -65,7 +66,7 @@ fn checked_ops(data: &Data, d: u32, depth: u8, enough: usize) -> usize {
                 | "OpMulIntNullable"
         ) {
             n += 1;
-        } else if cd.is_loft_defined() && *c != d {
+        } else if cd.is_loft_defined(cd_body) && *c != d {
             n += checked_ops(data, *c, depth + 1, enough - n);
         }
         n >= enough
@@ -129,9 +130,9 @@ pub fn param_seeds(data: &Data, d: u32) -> Ranges {
 /// the body assigns).
 #[must_use]
 pub fn ranges_under(data: &Data, d: u32, seeds: &Ranges) -> Ranges {
-    let def = data.def(d);
     let def_body = data.body(d);
-    let nn = crate::opt::non_sentinel::non_sentinel_vars(data, def_body.variables(), def_body.code());
+    let nn =
+        crate::opt::non_sentinel::non_sentinel_vars(data, def_body.variables(), def_body.code());
     range::range_vars(
         data,
         def_body.variables(),
@@ -171,7 +172,6 @@ fn gained_ops(data: &Data, d: u32, depth: u8, memo: &mut HashMap<u32, usize>) ->
         return *g;
     }
     memo.insert(d, 0);
-    let def = data.def(d);
     let def_body = data.body(d);
     let code = def_body.code();
     let seeded = ranges_under(data, d, &param_seeds(data, d));
@@ -199,7 +199,7 @@ fn gained_ops(data: &Data, d: u32, depth: u8, memo: &mut HashMap<u32, usize>) ->
                 gained += 1;
             }
         } else if *c != d
-            && data.def(*c).is_loft_defined()
+            && data.def(*c).is_loft_defined(data.body(*c))
             && args_ranged(data, *c, args, &seeded, &nn)
             && !args_ranged(data, *c, args, &plain, &nn)
         {
@@ -435,7 +435,6 @@ fn variable_leaves(data: &Data, facts: &GuardFacts, block: &Value) -> Vec<u16> {
     if !variable_clause_enabled() {
         return Vec::new();
     }
-    let def = data.def(facts.f);
     let def_body = data.body(facts.f);
     let vars = def_body.variables();
     let mut written: HashSet<u16> = HashSet::new();

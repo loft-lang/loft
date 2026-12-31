@@ -143,7 +143,7 @@ fn loosely_moved(data: &Data) -> HashMap<u32, HashSet<u16>> {
     for d in 0..data.definitions() {
         let def = data.def(d);
         let def_body = data.body(d);
-        if !def.is_loft_defined() {
+        if !def.is_loft_defined(def_body) {
             continue;
         }
         let vars = &def_body.variables;
@@ -675,7 +675,8 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
             let def_body = data.body(d);
             matches!(def.def_type, DefType::Function)
                 && !def_body.variables.done
-                && def_body.code
+                && def_body
+                    .code
                     .any_node(&mut |n| matches!(n, Value::Call(c, _) if data.def(*c).returned_ref))
         })
         .collect();

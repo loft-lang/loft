@@ -827,7 +827,7 @@ pub fn names(ses: Session, f: text, variables: const vector<text>) -> lil_comple
   }
   d = fill_run::def_named(ses.p.b, "n_{f}");
   if d >= 0 {
-    for v in defs[d]!.variables.variables {
+    for v in ses.p.b.data.bodies[d]!.variables.variables {
       if variables.contains(v.name) && v.type_def[0] != null {
         if all[v.name] == null { all += [Named { name: v.name }]; }
         members += [lil_complete::Members { name: v.name, all: members_of(ses, binds::base(v.type_def[0]!)) }];

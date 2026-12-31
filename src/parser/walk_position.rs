@@ -223,7 +223,6 @@ impl Parser {
     /// The element type of the vector a stdlib cursor coroutine (`___cursor_vector`,
     /// `___cursor_slice`) walks, read off its first argument; `None` for any other function.
     fn cursor_elem_db_tp(&mut self, d_nr: u32, is_coroutine: bool, def_name: &str) -> Option<u16> {
-        let def = self.data.def(d_nr);
         let def_body = self.data.body(d_nr);
         // `@FR-R-CursorPlain` — the plain twin notes nothing: no holder of its cursor can
         // remove an item.
@@ -1216,7 +1215,6 @@ impl Parser {
             if !matches!(self.data.def(d_nr).def_type, DefType::Function) {
                 continue;
             }
-            let def = self.data.def(d_nr);
             let def_body = self.data.body(d_nr);
             if matches!(def_body.code.unspan(), Value::Null) {
                 continue;
@@ -1237,7 +1235,11 @@ impl Parser {
                                 if let Some(raw) = self.replace_place_in(&def_body.variables, v) {
                                     let d1 = resolve_place_links(&raw, &links).steps.len();
                                     let named = named.get_or_insert_with(|| {
-                                        collect_definition_places(&def_body.code, &def_body.variables, self)
+                                        collect_definition_places(
+                                            &def_body.code,
+                                            &def_body.variables,
+                                            self,
+                                        )
                                     });
                                     let d2 = resolve_full_place(&raw, &links, named).steps.len();
                                     let d = d1.max(d2);
@@ -1307,7 +1309,6 @@ impl Parser {
             if !matches!(self.data.def(d_nr).def_type, DefType::Function) {
                 continue;
             }
-            let def = self.data.def(d_nr);
             let def_body = self.data.body(d_nr);
             if matches!(def_body.code.unspan(), Value::Null) {
                 continue;
@@ -1330,10 +1331,20 @@ impl Parser {
                     max_steps,
                     &mut reorder_map,
                 );
-                record_param_or_capture_effect(d_nr, &pl, &def_body.variables, max_steps, &mut move_map);
+                record_param_or_capture_effect(
+                    d_nr,
+                    &pl,
+                    &def_body.variables,
+                    max_steps,
+                    &mut move_map,
+                );
             }
-            let (reorders, moves, grows) =
-                self.collect_direct_node_effects(&def_body.variables, &def_body.code, links, aliases);
+            let (reorders, moves, grows) = self.collect_direct_node_effects(
+                &def_body.variables,
+                &def_body.code,
+                links,
+                aliases,
+            );
             for p in reorders {
                 record_param_or_capture_effect(
                     d_nr,
@@ -1342,13 +1353,31 @@ impl Parser {
                     max_steps,
                     &mut reorder_map,
                 );
-                record_param_or_capture_effect(d_nr, &p, &def_body.variables, max_steps, &mut move_map);
+                record_param_or_capture_effect(
+                    d_nr,
+                    &p,
+                    &def_body.variables,
+                    max_steps,
+                    &mut move_map,
+                );
             }
             for p in moves {
-                record_param_or_capture_effect(d_nr, &p, &def_body.variables, max_steps, &mut move_map);
+                record_param_or_capture_effect(
+                    d_nr,
+                    &p,
+                    &def_body.variables,
+                    max_steps,
+                    &mut move_map,
+                );
             }
             for p in grows {
-                record_param_or_capture_effect(d_nr, &p, &def_body.variables, max_steps, &mut grow_map);
+                record_param_or_capture_effect(
+                    d_nr,
+                    &p,
+                    &def_body.variables,
+                    max_steps,
+                    &mut grow_map,
+                );
             }
         }
 
@@ -1361,7 +1390,6 @@ impl Parser {
                 if !matches!(self.data.def(d_nr).def_type, DefType::Function) {
                     continue;
                 }
-                let def = self.data.def(d_nr);
                 let def_body = self.data.body(d_nr);
                 if matches!(def_body.code.unspan(), Value::Null) {
                     continue;
@@ -1517,7 +1545,6 @@ impl Parser {
         snapshot: Option<&FnWalkEnv<'_>>,
         fn_values: &FnValueCalls,
     ) -> (Vec<ReplacePlace>, Vec<ReplacePlace>, Vec<ReplacePlace>) {
-        let def = self.data.def(d_nr);
         let def_body = self.data.body(d_nr);
         // A walk's own function is rewritten with its body taken out of the definition, so
         // the binds of its function values and the closure records it builds come from the
@@ -1528,7 +1555,8 @@ impl Parser {
             (&env.fnref_targets, &env.clos_builds)
         } else {
             own_refs = collect_fnref_targets(&def_body.code);
-            own_builds = collect_closure_builds(&def_body.code, &def_body.variables, &self.data, self);
+            own_builds =
+                collect_closure_builds(&def_body.code, &def_body.variables, &self.data, self);
             (&own_refs, &own_builds)
         };
         let empty = HashMap::default();

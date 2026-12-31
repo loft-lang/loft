@@ -217,7 +217,6 @@ fn proven_params(data: &Data) -> std::sync::Arc<HashMap<u32, Vec<bool>>> {
     let mut called: std::collections::HashSet<u32> = std::collections::HashSet::new();
     let n = data.definitions.len();
     for d in 0..n as u32 {
-        let def = data.def(d);
         let def_body = data.body(d);
         if !matches!(def_body.code(), Value::Block(_)) {
             continue;
@@ -261,7 +260,6 @@ fn proven_params(data: &Data) -> std::sync::Arc<HashMap<u32, Vec<bool>>> {
     // walk order — which a parameter's fact is read against.
     let mut sites: HashMap<u32, Vec<(u32, Vec<Value>)>> = HashMap::new();
     for c in 0..n as u32 {
-        let def = data.def(c);
         let def_body = data.body(c);
         if !matches!(def_body.code(), Value::Block(_)) {
             continue;
@@ -305,7 +303,6 @@ fn proven_params(data: &Data) -> std::sync::Arc<HashMap<u32, Vec<bool>>> {
             }
             for (c, args) in sites.get(&f).map_or(&[][..], Vec::as_slice) {
                 let facts = caller_facts.entry(*c).or_insert_with(|| {
-                    let def = data.def(*c);
                     let def_body = data.body(*c);
                     non_sentinel_vars(data, def_body.variables(), def_body.code())
                 });
@@ -431,7 +428,6 @@ pub fn callee_returns_non_sentinel(data: &Data, d_nr: u32) -> bool {
     {
         return known;
     }
-    let def = data.def(d_nr);
     let def_body = data.body(d_nr);
     if !matches!(def_body.code(), Value::Block(_)) {
         return false;

@@ -2676,7 +2676,9 @@ fn confinement_walk(data: &Data, function: &Function) -> ConfinementWalk {
             // A function placed from a header answers from its header's facts
             // (`Data::closure_params_elsewhere`) where a parsed one answers from its body.
             (0..data.definitions())
-                .filter(|&d| data.def(d).is_loft_defined() || data.bodied_elsewhere.contains(&d))
+                .filter(|&d| {
+                    data.def(d).is_loft_defined(data.body(d)) || data.bodied_elsewhere.contains(&d)
+                })
                 .collect()
         },
     }
@@ -3251,9 +3253,9 @@ fn only_called_in(
     if data.bodied_elsewhere.contains(&callee) {
         return placed_fact(data, callee, p, ONLY_CALLED);
     }
-    let def = data.def(callee);
     let def_body = data.body(callee);
-    def_body.variables.is_argument(p) && !escapes_in(&def_body.code, p, data, release, loft_fns, asked)
+    def_body.variables.is_argument(p)
+        && !escapes_in(&def_body.code, p, data, release, loft_fns, asked)
 }
 
 /// What decides that a function value is only called: asked by `capture_binds` of a closure's

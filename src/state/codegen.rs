@@ -306,8 +306,7 @@ impl State {
             data.definitions[def_nr as usize].code_position = start;
             data.definitions[def_nr as usize].code_length = self.code_pos - start;
             for (v_nr, pos) in arg_pos {
-                data.bodies[def_nr as usize].variables
-                    .set_stack(v_nr, pos);
+                data.bodies[def_nr as usize].variables.set_stack(v_nr, pos);
             }
             self.record_frame_headroom(def_nr);
             self.patch_forward_calls(def_nr, start);
@@ -505,19 +504,19 @@ impl State {
             }
         }
         for (v_nr, pos) in stack_pos.into_iter().enumerate() {
-            data.bodies[def_nr as usize].variables
+            data.bodies[def_nr as usize]
+                .variables
                 .set_stack(v_nr as u16, pos);
         }
         // Propagate skip_free flags set during codegen (e.g. S34 Option A) so that
         // validate_slots can recognise intentional slot aliases and not report them
         // as conflicts.
         for v_nr in skip_free_vars {
-            data.bodies[def_nr as usize].variables
-                .set_skip_free(v_nr);
+            data.bodies[def_nr as usize].variables.set_skip_free(v_nr);
         }
         #[cfg(any(debug_assertions, test))]
         crate::variables::validate_slots(
-            &data.definitions[def_nr as usize].variables,
+            &data.bodies[def_nr as usize].variables,
             data,
             def_nr,
             // The V2 allocator is the ONLY allocator (the sanitizer-ci-lever plan) — every

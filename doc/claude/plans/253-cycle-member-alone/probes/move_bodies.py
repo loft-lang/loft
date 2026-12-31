@@ -9,6 +9,8 @@ Run in a checkout whose `Definition` has the two fields no more (src/data/body.r
 place; the road to the definition there gives the road to the body: `data.def(d)` is `data.body(d)`,
 `data.definitions[i]` is `data.bodies[i]`, and beside a `let def = <one of those>` comes a `let def_body`.
 It ends when no place is left that it can rewrite, and prints the errors that remain.
+It may be run again: a tree that is turned already is left as it is.  A branch that is behind follows the steps in the head of
+move_bodies_loft.py, which turns the loft half.
 """
 import json, re, subprocess, sys
 

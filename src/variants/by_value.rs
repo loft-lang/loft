@@ -541,7 +541,8 @@ pub(super) fn hand_over(data: &mut Data, caller: u32, masks: &mut Vec<u64>) -> V
     let mut made = Vec::new();
     if off()
         || !data
-            .body(caller).code
+            .body(caller)
+            .code
             .any_node(&mut |n| matches!(n, Value::CallRef(..)))
     {
         return made;

@@ -450,7 +450,8 @@ fn c_refuses_facts(cx: &FactCx) -> std::collections::HashMap<u32, String> {
     let mut answers = std::collections::HashMap::new();
     for d in 0..data.definitions() {
         let def = data.def(d);
-        if def.is_stdlib() || def.is_c_binding() {
+        let def_body = data.body(d);
+        if def.is_stdlib() || def.is_c_binding(def_body) {
             continue;
         }
         if let Some(why) = (cx.hooks.native_refusal)(data, d) {
@@ -554,8 +555,12 @@ pub fn snapshot_parse_facts(data: &mut Data, stores: &Stores, hooks: FactHooks) 
         .filter(|&d| data.body_carried(d) && *data.body(d).code() != crate::data::Value::Null)
         .map(|d| {
             let before = data.templates_before_late_text.get(&d).cloned();
-            let body = before
-                .unwrap_or_else(|| (data.body(d).code().clone(), data.body(d).variables().clone()));
+            let body = before.unwrap_or_else(|| {
+                (
+                    data.body(d).code().clone(),
+                    data.body(d).variables().clone(),
+                )
+            });
             (d, body)
         })
         .collect();

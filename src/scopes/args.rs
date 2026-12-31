@@ -2736,15 +2736,14 @@ impl Scopes<'_> {
             return None;
         }
         let mut writes_back = false;
-        data.bodies[outer_call as usize].code
-            .walk(&mut |node| {
-                if let Value::Set(v, rhs) = node
-                    && *v == param_var
-                    && !matches!(rhs.unspan(), Value::Null)
-                {
-                    writes_back = true;
-                }
-            });
+        data.bodies[outer_call as usize].code.walk(&mut |node| {
+            if let Value::Set(v, rhs) = node
+                && *v == param_var
+                && !matches!(rhs.unspan(), Value::Null)
+            {
+                writes_back = true;
+            }
+        });
         if !writes_back {
             return None;
         }

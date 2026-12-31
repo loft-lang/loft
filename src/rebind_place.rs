@@ -599,7 +599,10 @@ fn callee_safe(
     if let Some(answer) = crate::scopes::placed_fact(data, f, crate::scopes::FACT_REBIND_SAFE) {
         return placed_safe(data, answer, f, k, td, depth);
     }
-    if *callee_body.code() == Value::Null || !callee.rust().is_empty() || !callee.native().is_empty() {
+    if *callee_body.code() == Value::Null
+        || !callee.rust().is_empty()
+        || !callee.native().is_empty()
+    {
         return Err(NO_LOFT_BODY);
     }
     let vars = callee_body.variables();
@@ -721,11 +724,15 @@ fn placed_safe(
 pub(crate) fn rebind_safe_fact(data: &Data, database: &Stores, f: u32) -> Option<String> {
     let callee = data.def(f);
     let callee_body = data.body(f);
-    if *callee_body.code() == Value::Null || !callee.rust().is_empty() || !callee.native().is_empty() {
+    if *callee_body.code() == Value::Null
+        || !callee.rust().is_empty()
+        || !callee.native().is_empty()
+    {
         return None;
     }
     callee.hidden_return_buffer_attr()?;
-    let td = callee_body.variables()
+    let td = callee_body
+        .variables()
         .tp(buffer_var(data, f)?)
         .base()
         .heap_def_nr()?;
@@ -1180,11 +1187,7 @@ fn hand_children(data: &mut Data, database: &Stores, d_nr: u32) {
         }
         n.for_each_child_mut(&mut |c| hand(c, sites, from_child));
     }
-    hand(
-        &mut data.bodies[d_nr as usize].code,
-        &sites,
-        from_child,
-    );
+    hand(&mut data.bodies[d_nr as usize].code, &sites, from_child);
 }
 
 /// [`hand_children`]'s judgement of the statements `call`, `write`: `Ok(Some((L, W,
@@ -1198,7 +1201,6 @@ fn hand_at(
     call: &Value,
     write: &Value,
 ) -> Result<Option<(u16, u16, Value)>, (u32, &'static str)> {
-    let def = data.def(d_nr);
     let def_body = data.body(d_nr);
     let vars = def_body.variables();
     let (Value::Set(lift, lv), Value::Call(sc, sargs)) = (call.unspan(), write.unspan()) else {

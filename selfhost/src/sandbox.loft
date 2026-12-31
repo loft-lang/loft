@@ -440,7 +440,7 @@ fn check_sandboxed_syn_body(
   walked = loops_walked(p, work);
   for w in e.list_writes {
     if w.d == dfn.def_nr {
-      refused = list_write_refusal(e, b, cap_info, dfn, def, prof, has_prof, pos_str, links, w);
+      refused = list_write_refusal(e, b, cap_info, dfn, def, def_body, prof, has_prof, pos_str, links, w);
       if refused != null && !errors.contains(refused!) {
         errors += [refused!];
       }
@@ -561,7 +561,7 @@ fn check_sandboxed_syn_body(
       SAssign { op, target, e: rhs } => {
         // `r = &…` names a place and writes none.
         if op != "=" || !is_link_to(p, rhs) {
-          errors += written_place(e, b, cap_info, dfn, def, prof, has_prof, pos_str, target, op, links, param_names, param_struct, local_struct);
+          errors += written_place(e, b, cap_info, dfn, def, def_body, prof, has_prof, pos_str, target, op, links, param_names, param_struct, local_struct);
         }
       }
       SLet { name: lname, amp, tp, e: rhs } => {
@@ -571,7 +571,7 @@ fn check_sandboxed_syn_body(
       }
       SDestructure { places } => {
         for pl in places {
-          errors += written_place(e, b, cap_info, dfn, def, prof, has_prof, pos_str, pl, "=", links, param_names, param_struct, local_struct);
+          errors += written_place(e, b, cap_info, dfn, def, def_body, prof, has_prof, pos_str, pl, "=", links, param_names, param_struct, local_struct);
         }
       }
       SVarAttr { var, attr } => {
@@ -607,7 +607,7 @@ fn list_write_refusal(
   } else if w.whole {
     name_written(def, def_body, links, w.root, "+=")
   } else {
-    write_reaches_host(e, b, def, prof, has_prof, links, w.root)
+    write_reaches_host(e, b, def, def_body, prof, has_prof, links, w.root)
   };
   if !hosts {
     return null;
@@ -652,7 +652,7 @@ fn written_place(
   match p.nodes[target]! {
     SMember { e: recv, name: fname, call: mcall } => {
       root_var = root_ident_of(p, recv);
-      if mcall || (root_var != "" && !write_reaches_host(e, b, def, prof, has_prof, links, root_var)) {
+      if mcall || (root_var != "" && !write_reaches_host(e, b, def, def_body, prof, has_prof, links, root_var)) {
         return out;
       }
       sname = if recv != null { expr_struct_name(b, p, recv!, param_names, param_struct, local_struct) } else { "" };
@@ -676,7 +676,7 @@ fn written_place(
     }
     SIndex { e: recv } => {
       root_var = root_ident_of(p, recv);
-      if root_var == "" || write_reaches_host(e, b, def, prof, has_prof, links, root_var) {
+      if root_var == "" || write_reaches_host(e, b, def, def_body, prof, has_prof, links, root_var) {
         out += [raw_write_refusal(dfn, pos_str)];
       }
     }
@@ -692,7 +692,7 @@ fn written_place(
       host = if held {
         name_written(def, def_body, links, root_var, "=")
       } else {
-        root_var == "" || write_reaches_host(e, b, def, prof, has_prof, links, root_var)
+        root_var == "" || write_reaches_host(e, b, def, def_body, prof, has_prof, links, root_var)
       };
       if host {
         out += [raw_write_refusal(dfn, pos_str)];
@@ -700,17 +700,17 @@ fn written_place(
     }
     STupleLit { elems } => {
       for part in elems {
-        out += written_place(e, b, cap_info, dfn, def, prof, has_prof, pos_str, part, "=", links, param_names, param_struct, local_struct);
+        out += written_place(e, b, cap_info, dfn, def, def_body, prof, has_prof, pos_str, part, "=", links, param_names, param_struct, local_struct);
       }
     }
     SParen { e: inner } => {
       if inner != null {
-        out += written_place(e, b, cap_info, dfn, def, prof, has_prof, pos_str, inner!, op, links, param_names, param_struct, local_struct);
+        out += written_place(e, b, cap_info, dfn, def, def_body, prof, has_prof, pos_str, inner!, op, links, param_names, param_struct, local_struct);
       }
     }
     SPostfix { e: inner } => {
       if inner != null {
-        out += written_place(e, b, cap_info, dfn, def, prof, has_prof, pos_str, inner!, op, links, param_names, param_struct, local_struct);
+        out += written_place(e, b, cap_info, dfn, def, def_body, prof, has_prof, pos_str, inner!, op, links, param_names, param_struct, local_struct);
       }
     }
     _ => {}

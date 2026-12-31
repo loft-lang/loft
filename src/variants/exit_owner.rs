@@ -13,7 +13,7 @@
 //! (`variants::exit_by_arm` writes one exit per arm), and nothing is asked at run time.
 
 use super::closure_captured;
-use crate::data::{Data, Definition, Type, Value};
+use crate::data::{Body, Data, Type, Value};
 use crate::fxhash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use crate::variables::Function;
 
@@ -133,8 +133,8 @@ impl Walk<'_> {
 
 /// Where the closures `def`, whose body is `code` with one exit per arm, builds over its parameter
 /// `p` take it; `None` where the text does not say which closure an exit leaves with.
-fn exits(data: &Data, def_body: &crate::data::Body, code: &Value, p: u16) -> Option<Exits> {
-    let vars = &def_body.variables;
+fn exits(data: &Data, body: &Body, code: &Value, p: u16) -> Option<Exits> {
+    let vars = &body.variables;
     let mut w = Walk {
         set_slot: data.def_nr("OpSetDbRef"),
         closure_of: data.def_nr("OpFnRefClosure"),
@@ -188,20 +188,20 @@ fn by_arm(code: &Value) -> Value {
 }
 
 /// Can each exit of `def` say which closure over its parameter `p` it leaves with?
-pub(super) fn told(data: &Data, def: &Definition, def_body: &crate::data::Body, p: u16) -> bool {
-    exits(data, def_body, &by_arm(&def_body.code), p).is_some()
+pub(super) fn told(data: &Data, body: &Body, p: u16) -> bool {
+    exits(data, body, &by_arm(&body.code), p).is_some()
 }
 
 /// Is ownership of `p` given at the exits of `def`, though one closure alone is built over it?
 /// Where another exit leaves with `p` itself, `if c { wrap(f) } else { a }`, the record of `a`
 /// may not own it from its build on: released on the way out, it would take `f` along.
-pub(super) fn beside_itself(data: &Data, def: &Definition, def_body: &crate::data::Body, p: u16) -> bool {
-    exits(data, def_body, &by_arm(&def_body.code), p).is_some_and(|e| e.itself && !e.named.is_empty())
+pub(super) fn beside_itself(data: &Data, body: &Body, p: u16) -> bool {
+    exits(data, body, &by_arm(&body.code), p).is_some_and(|e| e.itself && !e.named.is_empty())
 }
 
 /// [`Exits`] of parameter `p`, for [`take`].
-pub(super) fn plan(data: &Data, def: &Definition, def_body: &crate::data::Body, p: u16) -> Exits {
-    exits(data, def_body, &by_arm(&def_body.code), p).unwrap_or_default()
+pub(super) fn plan(data: &Data, body: &Body, p: u16) -> Exits {
+    exits(data, body, &by_arm(&body.code), p).unwrap_or_default()
 }
 
 /// Let each closure that leaves take `own`, the parameter's closure: `give(record)` is the

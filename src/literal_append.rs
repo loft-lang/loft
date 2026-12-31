@@ -27,7 +27,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
     if !crate::keys::literal_append_enabled() || data.def_type(d_nr) != DefType::Function {
         return;
     }
-    if !data.def(d_nr).is_loft_defined() {
+    if !data.def(d_nr).is_loft_defined(data.body(d_nr)) {
         return;
     }
     let trace = std::env::var("LOFT_TRACE_LITERAL_APPEND").is_ok();

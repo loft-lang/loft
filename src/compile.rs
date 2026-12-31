@@ -435,7 +435,11 @@ fn bytecode_trace(state: &State, data: &Data) {
             .iter()
             .map(|a| {
                 let kind = if a.mutable { "m" } else { "c" };
-                format!("{}:{kind}:{}", a.name, a.typedef.show(data, &def_body.variables))
+                format!(
+                    "{}:{kind}:{}",
+                    a.name,
+                    a.typedef.show(data, &def_body.variables)
+                )
             })
             .collect();
         let _ = writeln!(
@@ -1535,10 +1539,10 @@ mod decode_tests {
             let mut code = Vec::new();
             let _ = state.dump_code(&mut code, d, data, false);
             let _ = crate::file_access::write(format!("{dir}/{side}_bc.txt"), code);
-            let def = data.def(d);
+            let def_body = data.body(d);
             let _ = crate::file_access::write(
                 format!("{dir}/{side}.txt"),
-                format!("{:#?}\n{:#?}", def.variables, def.code),
+                format!("{:#?}\n{:#?}", def_body.variables, def_body.code),
             );
         }
     }

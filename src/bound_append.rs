@@ -119,7 +119,12 @@ const ELSEWHERE: &str = "the result is named outside its bind, those lengths and
 fn refused(data: &Data, f: u32, k: u16, why: &'static str) {
     let def = data.def(f);
     let def_body = data.body(f);
-    crate::rewrite_census::declined_in("R-BoundAppend", def.name(), def_body.variables().name(k), why);
+    crate::rewrite_census::declined_in(
+        "R-BoundAppend",
+        def.name(),
+        def_body.variables().name(k),
+        why,
+    );
 }
 /// One rewrite in `ops`, if one is admitted; answers whether it rewrote.  `whole(k)` counts
 /// `k`'s mentions in the whole function as it stood before the pass.

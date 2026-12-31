@@ -28,7 +28,6 @@ pub(crate) fn kept_by_each_exit(data: &Data, f: u32, param: usize, asked: &mut V
         return false;
     }
     asked.push(f);
-    let def = data.def(f);
     let def_body = data.body(f);
     // A name counts where each value it is given holds the parameter.  One that does not may be
     // read ahead of the bind that says so, in a loop: the walk starts again without it.

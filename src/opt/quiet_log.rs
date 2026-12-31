@@ -266,7 +266,8 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         if def.def_type != DefType::Function || matches!(def_body.code(), Value::Null) {
             continue;
         }
-        let calls = def_body.code()
+        let calls = def_body
+            .code()
             .any_node(&mut |n| matches!(n, Value::Call(c, _) if logs.iter().any(|(l, _)| l == c)));
         if !calls {
             continue;

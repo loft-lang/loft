@@ -1,0 +1,45 @@
+diff --git a/src/parser/calls.rs b/src/parser/calls.rs
+index 2cca192873..fdf9e8e3d0 100644
+--- a/src/parser/calls.rs
++++ b/src/parser/calls.rs
+@@ -1463,6 +1463,22 @@ impl Parser {
+         // (a method / operator path) keeps the cursor caret and offers no quick-fix.
+         name_pos: Option<&Position>,
+     ) -> Type {
++        if !self.first_pass && d_nr != u32::MAX && report {
++            for (i, t) in types.iter().enumerate() {
++                let d = self.data.type_def_nr(t.peel_link().peel_optional().0);
++                if d != u32::MAX && self.data.def(d).name() == "Definition" {
++                    let here = *self.lexer.pos();
++                    eprintln!(
++                        "@CALL\t{}\t{}\t{i}\t{}\t{}\t{}",
++                        name_pos.unwrap_or(&here),
++                        arg_pos.get(i).map_or(String::new(), ToString::to_string),
++                        list.len(),
++                        self.data.def(d_nr).position,
++                        self.data.def(d_nr).name()
++                    );
++                }
++            }
++        }
+         // `Disp-Exhaustive` (@PLN162): a call reaching @F20's synthesised dispatcher is a
+         // `match` on the enum, and a variant with no implementation is refused here — both
+         // call spellings, and every receiver spelling, arrive at this one site.
+diff --git a/src/parser/fields.rs b/src/parser/fields.rs
+index 71f87689c8..8831e1599d 100644
+--- a/src/parser/fields.rs
++++ b/src/parser/fields.rs
+@@ -254,6 +254,13 @@ impl Parser {
+     /// result — the field read wraps it and never copies it, so the receiver is reduced once.
+     #[expect(clippy::too_many_lines, reason = "inherited")]
+     pub(crate) fn field(&mut self, code: &mut Value, tp: Type) -> Type {
++        if !self.first_pass {
++            let d = self.data.type_def_nr(tp.peel_link().peel_optional().0);
++            if d != u32::MAX && self.data.def(d).name() == "Definition" {
++                let at = *self.lexer.peek_pos();
++                eprintln!("@FLD\t{at}\t{:?}", tp.peel_link().peel_optional().1);
++            }
++        }
+         // A field access can't be MORE non-null than its receiver: if the
+         // receiver is nullable (`s: S? = null`, `w.inner` where `inner: Inner?`),
+         // reading `s.field` yields the field type's null when the receiver is absent

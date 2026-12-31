@@ -94,7 +94,9 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         HashSet::new()
     };
     for d_nr in 0..data.definitions() {
-        if data.def_type(d_nr) != DefType::Function || !data.def(d_nr).is_loft_defined() {
+        if data.def_type(d_nr) != DefType::Function
+            || !data.def(d_nr).is_loft_defined(data.body(d_nr))
+        {
             continue;
         }
         match admit(data, d_nr, &ops) {
@@ -587,7 +589,8 @@ fn rewrite(data: &mut Data, d_nr: u32, ops: &Ops, mut shape: Shape) -> Shape {
         shape.results[at] = local;
     }
     for r in &shape.results {
-        data.bodies[d_nr as usize].variables
+        data.bodies[d_nr as usize]
+            .variables
             .mark_deferred_first_bind(*r);
     }
     place(&mut code, &shape, ops, &[]);

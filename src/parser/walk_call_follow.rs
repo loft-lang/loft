@@ -239,7 +239,6 @@ impl Parser {
             let mut code = self.data.body(d).code.clone();
             let mut vars = self.data.body(d).variables.clone();
             self.follow_marked(&mut vars, &mut code, at, &follow);
-            let def = &mut self.data.definitions[d as usize];
             let def_body = &mut self.data.bodies[d as usize];
             def_body.code = code;
             def_body.variables = vars;

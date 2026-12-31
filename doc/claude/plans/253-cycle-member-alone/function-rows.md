@@ -1,6 +1,21 @@
 # 253 — Design: one row per function
 
-**Status: a design to validate, not built.**  § What would prove it wrong is the validation;
+> "I want to be able to compile each function individually, in all cases (but we allow .c and .h split for glue). So
+> build that. But we can allow within file and between file (with ship) to include them for optimizations."
+
+(Owner: the goal of this design.)  Another function's body is therefore an optimisation's input and never an answer's: inside a
+file, and between files under `--ship`.  The test is § The test: with every other body gone, each
+function gives the same texts.
+
+> "And that is independed of the eventual performance, this is vital for a lil version of loft."
+
+> "And that is our short term goal. We can optimize the process later again when we need that but .c and .h split for
+> glue code should already do most of it."
+
+(Owner.)  So no step is weighed against speed, and none is done in Rust alone: loft in loft needs it as much.  What only makes
+a build faster (R6's rebuild lists, R8's memory) comes after every function compiles alone.
+
+**Status: being built, R0 first.**  § What would prove it wrong is the validation;
 nothing large is built before its answers are in.  It would replace steps 6a and 6b of
 [README.md](README.md), most of step 7, and the audit of step 8b.
 
@@ -13,6 +28,39 @@ nothing large is built before its answers are in.  It would replace steps 6a and
 A caller knows nothing else about the functions it calls.  What a header does not say, no build
 can use, the whole build included.  So a file built alone and the same file in a whole build
 read the same things, and equal units follow from the construction instead of from a census.
+
+> "So anything that is needed for correct code should be inside the header file"
+
+(Owner.)  It holds for both kinds of header:
+
+- **the loft header** (`.hdr` and its keys): the declarations and every fact.  A fact is worked out once, when its function is compiled,
+  from its own body and the headers of the functions it calls (§ Circles).
+- **the C header** (`.h`): what a function's C names of others.  A C text that needs anything besides its own body and the headers
+  is wrong, also when the C compiler accepts it.
+
+A body in a header is there for speed alone.  A fact that is missing is added to the header; it is never read from a body because the
+body happens to be there.
+
+### The loft header is the definitions, mapped, without their IR
+
+> "And the header file should just be a mmap of the definition structure without the IR attached."
+
+(Owner.)  So a fact is a FIELD of `Definition`, not a line of text, and a row is what the image holds of one function.
+
+- **Today it is half that.**  `<unit>.hdr` is an image of the file's definitions, `code` and `variables` empty, and each
+  definition of another file that they name is there as a stub.  Beside it lies `<unit>.hdr.keys`, a text: over the elaborator's 496
+  files 133 MB of images and 27 MB of text, of which 17 MB are `@fact` lines, 4 MB `@calls` and 4 MB `@mentions`.
+- **What goes into the definition**: every line of the text that is about one function (`@fact`, `@returns`, `@params`, `@writes`,
+  `@swept`, `@buffer`, `@never_mints`, `@closure_params`, `@calls`, `@mentions`, `@declared`, `@bodied`).  What is about the file
+  (`@use`, `@import`, `@alias`, `@source`, `@api`) becomes fields of the image's root.  The text file goes.
+- **A callee is a definition number**, of a stub where it is another file's.  Placing a file renumbers it like every other number
+  (`map_definition`), so a fact needs no name of its own for a function.  `@calls` spells keys only because it is text.
+- **In the program the same field is read**, whether the function was parsed or placed.  That takes the `*_elsewhere`
+  tables away, and the question "placed or parsed" with them.
+- **Still IR in a header today**: a generic's template and the other three bodies that travel (§ The IR stays inside its file).
+  Each needs its road before the sentence above is true; a constant's value and a default are values, and stay.
+- **Open**: a mapped image has the file's own numbering, and the program another.  Today the definitions are copied out
+  and renumbered.  Reading them where they lie needs the number of the file beside the number in it.
 
 ## What is wrong today
 
@@ -48,45 +96,34 @@ Three places hold what one function may know of another:
 | Part | Holds | Written by | In the header |
 |---|---|---|---|
 | **Declared** | the signature as the source has it; for a generic, its source text | the declaration sweep | yes |
-| **Own** | per fact: what the function's own body gives, and the term it takes from its callees | the walk of this body alone | yes |
-| **Concluded** | per fact: the answer | the solver, from the Own parts of all functions | no: a separate file of the program's state |
+| **Facts** | per fact: the answer | the compile of this function, from its body and its callees' headers | yes, as fields |
 | **Body** | `code`, `variables` | the parser and the passes | no |
 
 Only the walk of the function itself reads its body.  With `code` and `variables` private to
 that walk, a site that reads another function's body does not compile.  That makes the list of
 step 8b complete, where an audit can miss a site.
 
-### An Own part is a term
+### A fact is worked out once
 
-For one fact of one function the Own part is an expression over its callees' answers for the same
-fact, with *own* values as constants:
+A function's fact is its own body's part joined with what the headers of its callees say.  A callee off its circle
+has its header already.  One on its circle answers by its declaration (§ Circles).  So nothing supports itself, nothing is
+repeated, and a fact is final when its function is compiled.
 
-- `disturbs(f, 0) = insert at .ds  or  disturbs(g, 0)`
-- `appends_only(f) = own yes  and  appends_only(g)`
-
-It uses `or`, `and`, constants and callees' answers, and **never "not"**.  That is what gives each
-fact one answer, whatever order the functions are taken in.  A fact that says something may happen
-starts at "no" and grows; a promise starts at "holds" and is taken away.  These are the start
-values of the README's P1, which reached the whole build's facts from them on the toy cycle.
-
-A call through a function value has no callee to name.  Its term is the safe answer for the fact, or
-"what parameter p does" where the function was handed in, which the caller's own term fills in.
+A call through a function value has no callee to name: the safe answer of the fact, as inside a circle.
 
 ### Two stages
 
 The compiler rewrites a body after the parse, and asks some facts before and after (`@p` lines in
-today's headers).  A rewrite uses conclusions, so an Own part taken afterwards depends on them.
-The two are therefore separate rows, in a fixed order:
+today's headers).  A rewrite uses facts, so a fact taken afterwards depends on them.
+The two are therefore separate fields, in a fixed order:
 
-| Stage | Own part taken from | Its conclusions are read by |
+| Stage | Taken from | Read by |
 |---|---|---|
 | **P** | the body as parsed | the scope pass and every later rewrite before stage F; the hidden parameters |
 | **F** | the body as the passes left it | the optimiser and the C writer |
 
-Stage P's Own parts may read declarations only.  Stage F's may read P's conclusions, and never F's.
-So a build runs *own P, solve P, rewrite, own F, solve F, write*, and nothing goes back.
-
-This is not true as it stands: stage P's Own parts do read conclusions (§ Answers, claim 2, with the change it needs).
+For one function the compile runs *facts P, rewrite, facts F, write*, and nothing goes back.  Both read the finished
+headers of the callees off the circle, and the declarations of those on it.
 
 While bodies are still being parsed, functions that call each other read each other by
 declaration, as @PLN251's group rule already says ([design.md](../251-front-end-in-strata/design.md)
@@ -95,8 +132,8 @@ declaration, as @PLN251's group rule already says ([design.md](../251-front-end-
 ### Hidden buffers
 
 A vector local a caller supplies (`@FR-R-WorkBuffer`) becomes a hidden parameter, so the callee's
-answer changes the caller's signature.  It is a stage-P conclusion like the others: own part, the
-candidates in the body and which calls would hand one on; relation, the callees' buffers outside
+answer changes the caller's signature.  It is a stage-P fact like the others: the
+candidates in the body, and the buffers in the headers of the callees outside
 the function's own circle of calls.  Inside a circle no buffer is handed on, so counting ends.
 Today's `promote_work_buffers` already decides by the call graph; it reads bodies for it.
 
@@ -111,12 +148,12 @@ list of the file being built.  That list is what decides a rebuild:
 A site that forgets to record cannot exist, since the reader is the only road.  The driver after an
 edit of file `m`:
 
-1. parse `m` with every other file placed; take its Own P;
-2. solve P from the headers, for all functions; mark the files whose list holds a changed answer;
-3. rewrite `m` and the marked files; take their Own F;
-4. solve F; write the units of these files and of those whose F list changed.
+1. compile `m` with every other file placed from its header;
+2. compare its new header with the old one, field by field;
+3. compile the files whose list holds a changed answer, callees before callers, and do the same with each.
 
-The solver reads headers, never a source.  A file outside the marked ones is not opened.
+Inside a circle a file reads only declarations of the others, so a changed fact does not travel around it: step 3 ends.
+A file outside the marked ones is not opened.
 
 ## A whole build
 
@@ -131,12 +168,9 @@ compile.
 
 (Owner.)  The unit of memory is therefore the file.  Its IR is made when the file is compiled and
 released when its C or bytecode is written; what stays is its rows.  A circle between files needs
-rows only.  A circle inside a file needs nothing of its own: that file's bodies are there.
+declarations only.  A circle inside a file needs nothing of its own: that file's bodies are there.
 
-A file's conclusions of stage P and F need the Own rows of the others, so a file is visited more than
-once: for its Own P, for its rewrite and Own F, and for its writing.  Between two visits no other
-file waits on its IR.  Whether the file's own process keeps it, packs it or parses again is a matter of
-cost (claim 10), and the answer is the same.
+A function is visited once: its callees' headers are there before it starts, and nobody waits on its IR afterwards.
 
 Four things cross a file as a body today (`Data::body_carried`, `body_travels`).  Each needs another
 road:
@@ -149,9 +183,39 @@ road:
 | a default that may be a constant | the caller wants the value | the value is an answer in the row |
 
 The standard library is no exception: a body every unit has is read as that unit's own text, or not
-at all.  A copy across files is the C compiler's work, in the one unit of a `--ship` build.  The
+at all.  A copy across files is the C compiler's work, from the header text, in every build.  The
 debugger, live reload and the prompt keep every feature they have; whatever they read of a body is
 listed first (claim 11).
+
+### One compile gives two texts and a definition
+
+> "so we should compile into both C text and header text where the C text might be empty for the real glue functions. A
+> function can even split in both glue and C code where more optimal."
+
+> "So that is the way to let other files include the glue code via the C compiler. Inside the file we might directly
+> include functions because we know that it might have a single user."
+
+(Owner.)  A function is compiled alone, into header text (`.h`), C text (`.c`) and its definition with its facts.
+
+| Function | Header text | C text |
+|---|---|---|
+| glue: a getter, a wrapper | the whole function, `static inline` | empty |
+| ordinary | the prototype | the whole function |
+| split | the short common path, `static inline` | the rest, called from the header text |
+
+- **Between files the C compiler includes the glue**, from the `.h`, in every build.  The loft compiler reads no body of another
+  file for it.  `--ship` may put the C texts together for more.
+- **Inside a file loft may include a function directly.**  A function that is not `pub` and is never taken as a value has all its
+  users in the file, so the file knows when there is one.  Included at its single user, it needs no text of its own.
+  It stays an optimisation: with it off the function has its own text and the program means the same.
+- **The split of a function other files can call is decided by the function alone**, never by its callers, so its texts are the same in
+  every program.
+- **Headers in a circle**: a file's `.h` gives all prototypes first and the inline functions after them.
+- **Once in a program**: state, tables, the dispatch over function values and `main` have a C text of their own.
+- **What no C text replaces is a fact.**  A caller's loft compile has to know that a callee may move a list, since that decides which
+  copies and releases it writes.  Facts are fields of the mapped definition.
+
+Not decided: what makes a function glue or split, and what of a private function's facts a header still needs.
 
 ### Inlining is never needed for the answer
 
@@ -182,8 +246,9 @@ enough.  The switches exist per rewrite (`LOFT_NO_INLINE_LEAF`, `LOFT_NO_WRAPPER
 
 ## What it does not change
 
-No program's meaning, no refusal and no message.  `--ship` stays one unit.  A fact that reads the
-callee's body for speed (`rebind_safe` "up to n callees deep") gets a term or is given up across files,
+No program's meaning: an answer never changes without a word.  It does add refusals, on circles only (§ Circles), and each says what
+to write instead.  `--ship` stays one unit.  A fact that reads the
+callee's body for speed (`rebind_safe` "up to n callees deep") gets a field or is given up across files,
 as a per-file build gives it up today; a program that gets slower by it is
 the owner's decision.
 
@@ -212,6 +277,9 @@ a result: send the case.
 Claims 1, 2 and 9 come first: they are read and counted, and nothing has to be built for them.
 
 ## Answers: claims 1, 2, 4, 5, 7, 9, 10, 11 and 13
+
+Claims 1, 2, 4 and 5 were asked for a solver that is dropped (§ Circles).  What they counted stays of use: which
+facts close over calls, which are promises, and how often a circle is met.
 
 **1 holds for 30 of the 33 facts, and 2 falls.  4 holds for the three facts tried, 5 as far as it was tried.**
 7 holds on 73 small edits, 9 is counted, 10 half measured, 11 read.  Claim 1 was read from the source; no term
@@ -481,29 +549,176 @@ in [circle-files.md](circle-files.md).  Of the 15727 times a commit of December 
 
 | Step | With the rows | What stays |
 |---|---|---|
-| 6a, how many files have facts that hang on their circle | not needed: a header holds no conclusion, so nothing can support itself | nothing |
+| 6a, how many files have facts that hang on their circle | not needed: inside a circle the declaration answers, so nothing can support itself | nothing |
 | 6b, such a file built alone after an edit of a body | R2 to R6 | the proof that one front end runs |
-| 7, an edit that moves a header | the restart of P1 goes: the solver has that fixpoint (R2, R3) | the files that asked a changed answer are parsed again, callees first where the answer belongs to the stage before P (claim 2) |
+| 7, an edit that moves a header | the restart of P1 goes: nothing is worked out twice | the files that asked a changed answer are compiled again, callees first |
 | 8b, every read of a callee's body | the audit: with R7 a site that is missed does not compile | the work: about 490 sites in 239 functions (claim 9) |
 
 No file is built sooner before R6.  R2 is the first point where the design can fail on a real fact.
 
+## The test: a function's IR is removed once its texts are written
+
+> "can we introduce a flag that will just remove the IR of functions after a file is finished to more easily find the
+> spots that still use them, in my opinion that should even work within a file because we should be able to work
+> without that data" — "it is fine to allow a set of functions on that flag"
+
+> "So the flag where we remove the IR totally after a function emitted its .h and .c code should only influence efficiency
+> inside a file but never any semantics"
+
+(Owner.)  With the flag on and off:
+
+- **the same**: which programs are accepted, every message, every answer, every release;
+- **may differ**: the C text inside a file, where a function was included directly in its user.  With direct including off, the texts are
+  the same too, and that is the sharper comparison.
+
+How it is held:
+
+- A place that asks for removed IR stops loudly and names itself and the function.  It never gets an empty body, since "does nothing" is a
+  right answer for nearly every fact.  Direct including asks first whether the IR is there, and goes without.
+- Removing after writing catches only reads of functions written EARLIER.  A second compile that writes the functions in the reverse
+  order catches a read of a function still to come, and both have to mean the same.
+
+> "So for a full test we should add the flag and do a double compilation: one normal, one reversed. But that should not be
+> part of our full tests, just a tool for you to validate situations. The flag itself can be run on the full set as a daily test."
+
+| What | When |
+|---|---|
+| the flag, functions in their normal order | daily, over the full set |
+| the double compile: normal and reversed, compared | a tool, run by hand on the program in question; no gate runs it |
+
+- The set that is allowed is a list by reader, and only shrinks.
+- A wrapper around `code` and `variables` that reports each read was tried and dropped: about 310 places read worse for it, and nothing
+  is gained at run time.
+
+### The structure (owner: "build the Body structure")
+
+`Definition` is what a header maps, and holds no IR.  A constant's value stays there.  `Body { code, variables }` is one function's IR.
+`Data` holds `definitions` and beside it `bodies`, under the same number, each there or gone.  A read says so at its place:
+`data.body(d).code`.  Loft in loft has the same two.  The change comes as one commit in which the C and the bytecode stay the same.
+
+### Circles: the compiler repeats nothing
+
+> "We do not do any recursive operations ourselves. The header should contain everything we need from a function to make the
+> correct code for circles."
+
+(Owner.)  A compile reads the definitions of the functions it calls and goes no further: no solver over the program, no compiling
+again until it settles.
+
+> "do remove the circle walks, but we remember the situations we have to inspect without them, so we can try to optimize them
+> there again. And find solutions for potential semantic traps."
+
+> "I really dislike if a header should include all the functions it calls"
+
+(Owner, passed on by the merger.)  So no header lists what its function calls.  Which functions form a circle is in a file of the
+build's own, which decides the order of compiling and which callee answers by its declaration.  A lone file is handed the same list.
+
+**Inside a circle the declaration answers** (owner: "go by const inside circles").  A callee off the circle is compiled first, so its
+header says what it does.  A callee on the caller's own circle has no finished header: a parameter that is not `const` counts as
+changed in every way, more than once, and a `const` one as not changed.
+
+- **The safe side**: a fact that says something MAY happen is assumed, a promise is not.
+- **An assumption may cost a refusal or a copy, never an answer.**  Where it would change what the program prints, the program
+  is refused and the message names the circle.
+- `const` is no cure for a circle that only writes a field: `const` promises that nothing is written.  There the cure is to take the
+  link again after the call.
+- Whether two functions are on one circle may not hang on the order the functions are written in.
+- The whole build assumes what a lone file assumes, also where the bodies are there.
+
+### A callee whose header is not there yet
+
+Two files can use each other with no function on a circle: `a.f` calls `b.g`, and `b.h` calls `a.k`.  83 of the elaborator's 137 files that
+use each other are of this kind.  No order of files gives each callee its header first; an order of functions does (`k`, `h`, `g`, `f`).
+
+- **The order of work is that of the functions, across files.**  A file's two texts are put together when its last function is done.
+- **Off a circle nothing is assumed.**  The assumptions above are for a callee on the caller's own circle, and for no other.  A callee that is
+  merely not compiled yet is a mistake of the order: the compile stops and names both functions.  Assuming there would make the
+  answer depend on the order of building.
+- **After an edit the other headers are there, and one may be old**: `h` was compiled when `k` did something else.  A header is read only while
+  each answer on its list still holds.  When one moved, that function is compiled again before its caller, and its file is parsed for it.
+  Each such step goes one call further up, so it ends.
+
+Not tried yet: how many files such a step opens in the elaborator.  Of 73 edits counted, 54 moved no answer at all (claim 7).
+
+### The register: what is assumed on a circle
+
+Every place where a walk around a circle answered.  Each is looked at again for speed or for fewer refusals once the walks are gone.
+A compile can log each assumption that decided something: the function, the fact and the place.  The log is off by default.
+
+| Fact | Assumed on a circle | It costs | Program (`probes/circles/`) | Way to do better |
+|---|---|---|---|---|
+| `disturbs`, a link is live | the list may move | a refusal | `link-held-circle-writes-a-field`, `link-held-inside-the-circle` | `const`, or the link taken after the call |
+| `disturbs`, a loop variable or capture used after the call | the list may be replaced | **a trap**: today it becomes a copy and a write is lost, so it has to be a refusal | `loop-write-circle-harmless`, `loop-read-circle-writes`, `capture-write-circle-harmless` | `const`; a fact in the declaration that nothing is replaced |
+| `removes` | more than one element may go | with the row above | `loop-write-circle-may-remove` | the same |
+| `whole_ref`, `swaps`, `rebind_safe` | the parameter may be bound anew or swapped | a copy | `parameter-bound-anew-in-the-circle` | none known |
+| `return_class` | the caller owns the answer: a part of a parameter is copied where it is returned | a copy | `return-is-a-copy`, `return-hooked-made-in-the-circle`, `return-link-through-a-circle` | `-> &T` |
+| `return_places`, late borrows | the answer looks into no parameter, which the copy above makes true | none beside that copy | `node-link` | `-> &T` |
+| `par_write`, `compound` | the worker writes | a refusal | `par-worker-plain`, `par-worker-const`, `compound-in-a-worker` | `const` |
+| `appends_only`, `sub_rule_pure`, `keeps_offered`, `returns_non_sentinel` | no promise | a slower form | none yet | none known |
+| `forwards_foreign` | **no safe side**, so a convention (below) | a copy into the buffer | `list-through-a-self-call`, `list-through-a-circle` | the last call of the circle writes into the buffer directly |
+| `buffer_complete`, `buffer_exits`, `writes_buffer`, the hidden buffers | no buffer is handed on | an allocation | `buffer-list-made-in-the-circle`, `buffer-text-made-in-the-circle` | none known |
+| `dead_at`, `stored_pairs` | nothing is dead; every pair may be stored | a copy, or a refusal | `parameter-dead-after-the-circle`, `stored-in-a-parameter-by-the-circle` | to be read first |
+| `walk_effects`, `vector_writes`, `runs_unseen` | any effect; unseen code may run | a slower form | `function-value-on-the-circle` | none known |
+| `c_refuses` | not refused; the callee's own compile refuses | none | none yet | none needed |
+
+**`forwards_foreign` is a convention, not an assumption.**  It says whether a function answers in the buffer it was handed or in
+another store.  A wrong yes frees a list twice (loft#3656), a wrong no never releases one (loft#3360).  So neither side may be
+assumed: every function on a circle answers in its buffer, its own compile sees to that, and its callers count on it.  What a function
+does with its answer (`return_class`, `buffer_*`) is of the same kind: caller and callee follow one rule, read off the membership.
+
+**`runs_unseen`** (`@FR-B-Copy`: may a call run code that is not known at the call) starts at yes on a circle, and is an `or` like
+`disturbs`.  A function value handed to a function has the same answer on a circle and off it.
+
+**The bare assumption is not enough by itself.**  Tried with a throwaway switch that calls every parameter changed that is not `const`
+("may grow or remove", the event an unseen function value has today).  Three circle programs then lose a write or show an old value without a
+word: `loop-write-circle-harmless`, `loop-read-circle-writes`, `circle-over-two-files`.  Under the owner's rule these have to be refused.
+How many real programs the assumption refuses or changes is being counted.
+
+**A structure the functions of a circle share, without copying** (owner: "even in loft-in-loft we can see if we just introduce a common
+structure that can be used in de circles without copying") is one trial on one small, slow circle, after the Body structure.
+`node-link` and `node-table` are the two shapes to try.
+
+### What the new header is held against
+
+- It is read by a build that has none of the other file's bodies, and files are placed in any order.
+- A header of an older build is refused, never read wrongly.
+- A new field moves the places in `data_store.rs`: the layout test runs before a push, and `src/data` and `ir.loft` change together.
+
+The 28 of 95 files of the elaborator that are not their cut when built alone (README row 5r), per kind:
+
+| Kind | What settles it |
+|---|---|
+| 12 refused: whether a call only reads is asked of the body | needed for correct code, so it is a field of the definition |
+| `el_ex_binary`: the growth of a callee's own return buffer is seen in its body and not in its header | the same: what a call moves is one field, read for a parsed and a placed callee alike |
+| `el_ex_place`: the class of an answer; the whole build reads a callee outside the circle as parsed, a file alone reads its finished class | a compile has only definitions, so every build reads the same field; which of the two classes that is, is to be chosen |
+| `el_ex_slot`: the borrows known late | equal with `LOFT_NO_LATE_BORROWS=1`: such a borrow belongs in the definition its callers read |
+| the other 12 with other C | not traced to a cause; `el_ex_generic`, `el_ex_member` and `scope_scan` differ with either of the two switches tried |
+| `el_ex_tuple`: a name clash | cured by another name |
+
 ## The order of building, if it holds
 
-Each step runs the old and the new answer side by side and compares them exactly over the suite's
-programs and the elaborator; the old one goes only when no answer differs.  Each step is done in loft
+One run compares the old and the new answer over the suite's programs and the elaborator.  Off a circle they are
+equal; on a circle every difference is a row of the register, with its count.  Each step is done in loft
 in loft and in Rust in the same work.
 
 | Step | What | Red when wrong |
 |---|---|---|
+| R0 | the IR of a function apart from its definition; a compile gets one function's IR, and the test above | a text differs from the whole build's |
 | R1 | the reader, over today's data; it records its questions | a unit differs from before |
-| R2 | `disturbs` as a term, and the solver for it | an answer differs from `nulled_params_map`'s; finding 5's edit |
+| R2 | `disturbs` as a field, and the circle rule for it, its trap refused | an answer differs off a circle; a program of `probes/circles/` prints something else; finding 5's edit |
 | R3 | the other facts closed over calls (`swaps`, `whole_ref`, `dead_at`, `stored_pairs`, `removes`, `par_write`, `c_refuses`, `tuple_reads`), one at a time | the same, per fact |
 | R4 | the facts asked of one function at a time, one by one | the same |
 | R5 | the hidden buffers | finding 6's cell; every program's parameter lists |
 | R6 | the driver takes its rebuild from the recorded lists; the group job goes | a wrapper counts the front ends; every unit equals a fresh whole build's |
 | R7 | `code` and `variables` private; the `*_elsewhere` fields go | it does not compile |
 | R8 | a file's IR is released once the file is written; the four bodies that travel take their other road | the peak memory of the elaborator's whole build, beside the same C |
+
+Two facts are owed to files that cannot be built alone today (README row 5r), and are done as rows, not patched
+apart:
+
+- **"this call only reads"** (`only_reads`, `src/scopes/args.rs`), in R3: it asks the callee's body, and a placed function has
+  none, so 12 of the elaborator's files on circles are refused;
+- **the class of an answer** (`return_class`), in R3 beside it: within a circle the whole build reads the partners' bodies and a file
+  alone reads their headers.
 
 After R2 the design has shown on one real fact that it works, or it has not.  That is the point to
 stop and look again.

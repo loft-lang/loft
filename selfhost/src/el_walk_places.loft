@@ -3436,11 +3436,11 @@ pub fn add_form(e: el::El, d: integer, name: text, why: text) -> integer {
   e.minting_made = saved_made;
   twin = ir::Definition { ..el::def(e, d) };
   twin.name = name;
-  twin_body.variables.name = name;
   twin.parent = el::NONE;
   twin.pub_visible = false;
   twin.synthetic = why;
   e.b.data.definitions[form] = twin;
+  e.b.data.bodies[form] = ir::Body { ..el::body(e, d) };
   // (The body and the table are copies, read after `add_def`: `orig` names the definitions
   // as they were before the form was added.)
   e.b.data.bodies[form].code = [el_ir::clone_node(el::body(e, d).code[0]!)];

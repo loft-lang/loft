@@ -920,10 +920,13 @@ impl Run<'_> {
         // the node numbers of the graph it reads, only adding nodes.
         let mut out = Vec::new();
         let mut held: Vec<BTreeSet<u16>> = Vec::new();
-        let def = self.data.def(self.d_nr);
         let def_body = self.data.body(self.d_nr);
         let beside = self.shape.beside.get_or_init(|| {
-            crate::scopes::read_beside_wrapper::second_names(&def_body.code, &def_body.variables, self.data)
+            crate::scopes::read_beside_wrapper::second_names(
+                &def_body.code,
+                &def_body.variables,
+                self.data,
+            )
         });
         // A name that owns nothing lets nothing go, whenever it is given another store.
         let beside = beside.clone();

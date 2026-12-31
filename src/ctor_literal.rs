@@ -478,7 +478,8 @@ pub fn rewrite_program(data: &mut Data, stores: &crate::database::Stores) -> usi
         if def.def_type != DefType::Function || matches!(def_body.code(), Value::Null) {
             continue;
         }
-        let blocked = def_body.code()
+        let blocked = def_body
+            .code()
             .any_node(&mut |n| matches!(n, Value::Yield(_) | Value::Parallel(_)));
         let calls = def_body.code().any_node(
             &mut |n| matches!(n, Value::Call(d, _) if *d != caller && ctors.contains_key(d)),

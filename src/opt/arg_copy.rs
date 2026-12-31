@@ -102,7 +102,9 @@ pub fn rewrite_program(data: &mut Data) {
     for f in 0..data.definitions() {
         let def = data.def(f);
         let def_body = data.body(f);
-        if !matches!(def.def_type, DefType::Function) || !def_body.code().any_node(&mut |n| is_copy(n)) {
+        if !matches!(def.def_type, DefType::Function)
+            || !def_body.code().any_node(&mut |n| is_copy(n))
+        {
             continue;
         }
         // A clone, so the callee summaries read every body — this one included — as written.

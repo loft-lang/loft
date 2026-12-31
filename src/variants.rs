@@ -170,7 +170,6 @@ fn settle_exits(data: &mut Data, caller: u32) {
         return;
     }
     crate::scopes::fold_held_answer(data, caller);
-    let def = data.def(caller);
     let def_body = data.body(caller);
     if crate::scopes::any_exit(&def_body.code, &mut |e| {
         crate::scopes::hands_back(e, &def_body.variables, data)
@@ -235,7 +234,6 @@ fn hand_over_closures(
     built: &mut HashMap<(u32, u64, bool), u32>,
 ) -> Vec<u32> {
     let given = given_at_exits(data, caller);
-    let def = data.def(caller);
     let def_body = data.body(caller);
     let mut sites: Vec<(u32, u64)> = Vec::new();
     def_body.code.walk(&mut |n| {
@@ -269,7 +267,6 @@ fn hand_over_closures(
     let mut temps = Vec::new();
     let mut k = 0;
     name_moved(data, &mut code, &targets, &mut k, &mut temps);
-    let def = &mut data.definitions[caller as usize];
     let def_body = &mut data.bodies[caller as usize];
     def_body.code = code;
     // The temporary a call through the answer is made from was typed a borrow of the argument.
@@ -290,7 +287,10 @@ fn lend_copies(data: &mut Data, caller: u32) -> Vec<u32> {
     let mut made = Vec::new();
     if crate::closure_copy::off()
         || crate::env_once!(std::env::var_os("LOFT_NO_CALLED_ARGUMENT_ANSWER").is_some())
-        || !data.body(caller).code.any_node(&mut |n| answers_fn(data, n))
+        || !data
+            .body(caller)
+            .code
+            .any_node(&mut |n| answers_fn(data, n))
     {
         return made;
     }
@@ -338,7 +338,6 @@ fn lend_kept_deep(data: &mut Data, caller: u32) -> Vec<u32> {
     }
     let mut wanted: Vec<bool> = Vec::new();
     {
-        let def = data.def(caller);
         let def_body = data.body(caller);
         let kept = HashSet::default();
         let cx = SiteCx {
@@ -563,7 +562,6 @@ struct Moved {
 /// other call is the callee's to build every pass, and the move stays the cheaper form there.
 /// A body that yields or runs `par` keeps nothing.
 fn loop_kept(data: &Data, caller: u32) -> HashSet<u16> {
-    let def = data.def(caller);
     let def_body = data.body(caller);
     let vars = def_body.variables();
     let body = def_body.code();
@@ -1559,11 +1557,11 @@ fn copy_body(data: &mut Data, v: u32, mask: u64, of: u32) {
     {
         let def = data.def(v);
         let def_body = data.body(v);
-        for i in 0..def.attributes.len().min(64) {
+        for (i, a) in def.attributes.iter().enumerate().take(64) {
             if mask & (1u64 << i) == 0 {
                 continue;
             }
-            let p = def_body.variables.var(def.attributes[i].var_name());
+            let p = def_body.variables.var(a.var_name());
             if let Some(td) = copied_record(def_body.variables.tp(p)) {
                 params.push((p, td, data.def(td).known_type()));
             }
@@ -1586,7 +1584,10 @@ fn copy_body(data: &mut Data, v: u32, mask: u64, of: u32) {
         let tp = if j == w {
             def_body.variables.tp(j).without_deps()
         } else {
-            def_body.variables.tp(j).with_deps(&crate::data::Deps::frame1(w))
+            def_body
+                .variables
+                .tp(j)
+                .with_deps(&crate::data::Deps::frame1(w))
         };
         def_body.variables.set_type(j, tp);
     }
@@ -1600,7 +1601,8 @@ fn copy_body(data: &mut Data, v: u32, mask: u64, of: u32) {
     }
     for &(p, _, _) in &params {
         if def.returned_ref_param != u16::MAX
-            && def_body.variables
+            && def_body
+                .variables
                 .var(def.attributes[usize::from(def.returned_ref_param)].var_name())
                 == p
         {
@@ -2183,7 +2185,9 @@ pub(crate) fn copied_callee(data: &Data, caller: u32, f: u32, twins: &[&str]) ->
             .split('@')
             .skip(1)
             .all(|s| s.starts_with("of") || known(s))
-        && !def_body.code.any_node(&mut |n| matches!(n, Value::Yield(_)))
+        && !def_body
+            .code
+            .any_node(&mut |n| matches!(n, Value::Yield(_)))
 }
 
 /// Can `caller` take a variant of `f`?  Always, but in a per-file build only one of its own
@@ -2217,7 +2221,8 @@ fn answers_params_whole(
     // answer into it.  In a variant the buffer is the caller's, possibly live: the re-mint
     // drops the store the caller made, so that exit answers another store.
     if data
-        .body(f).code
+        .body(f)
+        .code
         .any_node(&mut |n| matches!(n, Value::Block(b) if b.name == "return_source"))
     {
         return Err("an exit copies a call's answer into a re-made buffer");
@@ -2626,8 +2631,6 @@ fn param_leaves_whole(
 ) -> Result<(), &'static str> {
     let def = data.def(f);
     let def_body = data.body(f);
-    let def_body = data.body(f);
-    let def_body = data.body(f);
     let attrs = def.attributes();
     let p = def_body.variables.var(attrs[i].var_name());
     if def.returned().depend().iter().any(|&d| {
@@ -2662,7 +2665,9 @@ fn param_leaves_whole(
     }) {
         return Err("the callee writes the parameter's slot");
     }
-    if fn_ref && !captured_once(data, def_body, p) && !(through_value && exit_owner::told(data, def, def_body, p))
+    if fn_ref
+        && !captured_once(data, def_body, p)
+        && !(through_value && exit_owner::told(data, def_body, p))
     {
         return Err("a closure of the callee holds the parameter, and not as its one owner");
     }
@@ -2674,19 +2679,19 @@ fn param_leaves_whole(
         .take(64)
         .enumerate()
         .filter(|(q, _)| hands_on && mask & (1u64 << q) != 0)
-        .map(|(_, a)| def.variables.var(a.var_name()))
-        .filter(|&v| !def.variables.is_captured(v))
+        .map(|(_, a)| def_body.variables.var(a.var_name()))
+        .filter(|&v| !def_body.variables.is_captured(v))
         .collect();
     let mut ok = true;
     let mut answered = false;
     let is_p = |x: &Value| matches!(last_value(x), Value::Var(y) if *y == p);
-    def.code.walk(&mut |n| {
+    def_body.code.walk(&mut |n| {
         if let Value::Return(x) = n {
             ok = ok && leaf_answers(data, f, p, x, true, &given, open);
             answered = answered || is_p(x);
         }
     });
-    let tail = match def.code.unspan() {
+    let tail = match def_body.code.unspan() {
         Value::Block(bl) => {
             let valued = bl.result != Type::Void;
             !valued
@@ -2895,6 +2900,7 @@ fn variant(data: &mut Data, database: &crate::database::Stores, f: u32, mask: u6
     let alias = data.def_nr("OpRefAlias");
     let (set_slot, closure_of) = (data.def_nr("OpSetDbRef"), data.def_nr("OpFnRefClosure"));
     let mut def = data.definitions[v as usize].clone();
+    let mut def_body = data.bodies[v as usize].clone();
     let returned = def.returned.clone();
     let kept: Vec<u16> = returned
         .depend()
@@ -2902,7 +2908,7 @@ fn variant(data: &mut Data, database: &crate::database::Stores, f: u32, mask: u6
         .filter(|&d| d == u16::MAX || d >= 64 || mask & (1u64 << d) == 0)
         .collect();
     let new_returned = returned.with_deps(&crate::data::Deps::attrs(kept));
-    let mut code = std::mem::replace(&mut def.code, Value::Null);
+    let mut code = std::mem::replace(&mut def_body.code, Value::Null);
     // The body's result type is the return type, its deps ATTRIBUTE indices that the frame
     // renumber below would read as variables: set it from the new return, not renumbered.
     let (scope, result_is_return) = match &code {
@@ -2914,35 +2920,35 @@ fn variant(data: &mut Data, database: &crate::database::Stores, f: u32, mask: u6
         if mask & (1u64 << i) == 0 || i >= def.attributes.len() {
             continue;
         }
-        let p = def.variables.var(def.attributes[i].var_name());
-        let tp = def.variables.tp(p).clone();
-        let own = def.variables.add_unique("mv", &tp, scope);
+        let p = def_body.variables.var(def.attributes[i].var_name());
+        let tp = def_body.variables.tp(p).clone();
+        let own = def_body.variables.add_unique("mv", &tp, scope);
         let at_exits = (is_fn_ref(&tp)
             && (!captured_once(data, data.body(f), p)
-                || exit_owner::beside_itself(data, data.def(f), p)))
+                || exit_owner::beside_itself(data, data.body(f), p)))
         .then(|| {
             // One exit per arm: each says which closure it leaves with.
             exit_by_arm(&mut code);
-            exit_owner::plan(data, data.def(f), p)
+            exit_owner::plan(data, data.body(f), p)
         });
         // The local is read wherever the parameter was, so it carries the parameter's count:
         // a fresh local's single use reads as a last use, and the bytecode writer's last-use
         // move (`gen_set_first_ref_var_copy`) would take its store at a bind that copies.
-        let mentions = def.variables.save_mentions(p);
-        def.variables.restore_mentions(own, mentions);
+        let mentions = def_body.variables.save_mentions(p);
+        def_body.variables.restore_mentions(own, mentions);
         code.renumber_frame_var(p, own);
-        def.variables.renumber_frame_in_types(p, own);
+        def_body.variables.renumber_frame_in_types(p, own);
         // A record is bound as itself (`OpRefAlias`, no copy); a fn-ref is a plain value whose
         // closure the local now owns.
         let bind = if is_fn_ref(&tp) {
             let own_slot = |record: u32| {
-                let slot = format!("{}__own", def.variables.name(p));
+                let slot = format!("{}__own", def_body.variables.name(p));
                 let at = database.position(data.def(record).known_type(), &slot);
                 (at != u16::MAX).then_some(at)
             };
             if let Some(exits) = &at_exits {
                 exit_owner::take(&mut code, exits, (set_slot, closure_of), &|record| {
-                    let Type::Reference(r, _) = def.variables.tp(record).base() else {
+                    let Type::Reference(r, _) = def_body.variables.tp(record).base() else {
                         return None;
                     };
                     let closure = Value::Call(closure_of, vec![Value::Var(own)]);
@@ -2953,7 +2959,7 @@ fn variant(data: &mut Data, database: &crate::database::Stores, f: u32, mask: u6
                 adopt_captured(
                     &mut code,
                     own,
-                    &def.variables,
+                    &def_body.variables,
                     set_slot,
                     closure_of,
                     &mut |r| own_slot(r),
@@ -2974,12 +2980,13 @@ fn variant(data: &mut Data, database: &crate::database::Stores, f: u32, mask: u6
         }
         bl.operators.splice(0..0, entry);
     }
-    def.code = code;
+    def_body.code = code;
     def.returned = new_returned;
     if is_fn_ref(&def.returned) {
-        exit_by_arm(&mut def.code);
+        exit_by_arm(&mut def_body.code);
     }
     data.definitions[v as usize] = def;
+    data.bodies[v as usize] = def_body;
     v
 }
 

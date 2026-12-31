@@ -230,7 +230,8 @@ impl Parser {
                 let a = self.data.add_attribute(&mut self.lexer, cell, "f", field);
                 self.data.set_attr_nullable(cell, a, true);
             }
-            self.data.bodies[f as usize].variables
+            self.data.bodies[f as usize]
+                .variables
                 .set_head_cell(v, cell, dense);
         }
         self.head_copied.clear();

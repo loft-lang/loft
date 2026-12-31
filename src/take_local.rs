@@ -182,7 +182,7 @@ struct Plan {
 
 /// Rewrite every admitted rebind in function `d_nr`.
 pub fn rewrite(data: &mut Data, d_nr: u32) {
-    if !enabled() || !data.def(d_nr).is_loft_defined() {
+    if !enabled() || !data.def(d_nr).is_loft_defined(data.body(d_nr)) {
         return;
     }
     let Some(ops) = Ops::lookup(data) else {

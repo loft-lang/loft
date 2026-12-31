@@ -250,7 +250,6 @@ fn guarded_mint(stmt: &Value, data: &Data) -> Option<(u16, u16)> {
 pub fn complete_writes(data: &Data, stores: &Stores, def_nr: u32) -> CompleteWrites {
     let def = data.def(def_nr);
     let def_body = data.body(def_nr);
-    let def_body = data.body(def_nr);
     let body = def_body.code();
     let mut out = CompleteWrites::default();
     let mut db_declined: HashSet<u16> = HashSet::new();
@@ -352,7 +351,8 @@ pub fn complete_writes(data: &Data, stores: &Stores, def_nr: u32) -> CompleteWri
     });
     if std::env::var("LOFT_TRACE_COMPLETE_WRITE").is_ok_and(|v| v != "0") {
         trace_complete_declines(
-            def, def_body,
+            def,
+            def_body,
             &out,
             (&db_covered, &db_sites),
             (&mint_covered, &mint_sites),
@@ -434,7 +434,8 @@ fn mint_site_counts(body: &Value, data: &Data) -> (HashMap<u16, u32>, HashMap<u1
 /// not every one of its sites heads a covering group, with the counts.
 #[allow(clippy::type_complexity)]
 fn trace_complete_declines(
-    def: &crate::data::Definition, def_body: &crate::data::Body,
+    def: &crate::data::Definition,
+    def_body: &crate::data::Body,
     out: &CompleteWrites,
     db: (&HashMap<u16, u32>, &HashMap<u16, u32>),
     mint: (&HashMap<u16, u32>, &HashMap<u16, u32>),

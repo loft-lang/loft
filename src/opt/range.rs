@@ -222,7 +222,6 @@ pub fn range<F: RangeFacts + ?Sized>(
                 return None;
             }
             let def = data.def(*d_nr);
-            let def_body = data.body(*d_nr);
             // A guarded field read (`@FR-R-RangedCall`): the run-time test in front of the
             // code proved the field in range, and nothing in it writes the field.
             if def.name() == "OpGetInt"
@@ -231,7 +230,7 @@ pub fn range<F: RangeFacts + ?Sized>(
                 return rv.field(*p, i64::from(*f));
             }
             op_range(data, nn, rv, def.name(), args, depth)
-                .or_else(|| call_range(data, nn, rv, def, def_body, args, None, depth))
+                .or_else(|| call_range(data, nn, rv, *d_nr, args, None, depth))
         }
         _ => None,
     }
@@ -425,11 +424,12 @@ fn call_range<F: RangeFacts + ?Sized>(
     data: &Data,
     nn: &HashMap<u16, bool>,
     rv: &F,
-    def: &crate::data::Definition, def_body: &crate::data::Body,
+    def_nr: u32,
     args: &[Value],
     elem: Option<u16>,
     depth: u8,
 ) -> Option<Range> {
+    let (def, def_body) = (data.def(def_nr), data.body(def_nr));
     // The value an exit answers, or its element `elem` when the call is read as a tuple.
     let answer = |nn: &HashMap<u16, bool>, rv: &Ranges, e: &Value, depth: u8| match elem {
         None => range(data, nn, rv, e, depth),
@@ -609,10 +609,10 @@ pub fn elem_range<F: RangeFacts + ?Sized>(
         Value::Call(d, args) if (*d as usize) < data.definitions.len() => {
             let def = data.def(*d);
             let def_body = data.body(*d);
-            if !def.is_loft_defined() {
+            if !def.is_loft_defined(def_body) {
                 return None;
             }
-            call_range(data, nn, rv, def, def_body, args, Some(i), depth)
+            call_range(data, nn, rv, *d, args, Some(i), depth)
         }
         _ => None,
     }
@@ -1546,6 +1546,7 @@ pub fn blocker<F: RangeFacts + ?Sized>(
                 return "a call of another shape";
             }
             let def = data.def(*d_nr);
+            let def_body = data.body(*d_nr);
             let name = def.name();
             if plain_form(name, args.len()).is_some()
                 || matches!(name, "OpLandInt" | "OpLorInt" | "OpEorInt" | "OpSRightInt")
@@ -1570,7 +1571,7 @@ pub fn blocker<F: RangeFacts + ?Sized>(
             if name.starts_with("OpConv") || name.starts_with("OpCast") {
                 return "a conversion";
             }
-            if def.is_loft_defined() {
+            if def.is_loft_defined(def_body) {
                 return "a user call's result";
             }
             "a native call's result"

@@ -191,7 +191,8 @@ fn loops_in(
                 if trace {
                     let def = data.def(f);
                     let def_body = data.body(f);
-                    let names: Vec<&str> = texts.iter().map(|t| def_body.variables.name(*t)).collect();
+                    let names: Vec<&str> =
+                        texts.iter().map(|t| def_body.variables.name(*t)).collect();
                     eprintln!(
                         "text_len: {} counts {} once per write",
                         def.name(),

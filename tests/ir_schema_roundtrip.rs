@@ -75,12 +75,17 @@ fn stdlib_values_round_trip() {
     let mut non_null = 0usize;
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
-        let json = value_to_json(&def.code);
+        let def_body = data.body(d_nr);
+        let json = value_to_json(&def_body.code);
         let back = value_from_json(&json)
             .unwrap_or_else(|e| panic!("value decode failed in {}: {e:?}", def.name));
-        assert_eq!(back, def.code, "value round-trip mismatch in {}", def.name);
+        assert_eq!(
+            back, def_body.code,
+            "value round-trip mismatch in {}",
+            def.name
+        );
         checked += 1;
-        if !matches!(def.code, loft::data::Value::Null) {
+        if !matches!(def_body.code, loft::data::Value::Null) {
             non_null += 1;
         }
     }
@@ -132,10 +137,11 @@ fn stdlib_definitions_round_trip() {
     let mut checked = 0usize;
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
-        let json = definition_to_json(def);
-        let back = definition_from_json(&json)
+        let def_body = data.body(d_nr);
+        let json = definition_to_json(def, def_body);
+        let (back, back_body) = definition_from_json(&json)
             .unwrap_or_else(|e| panic!("definition decode failed for {}: {e:?}", def.name));
-        let rejson = definition_to_json(&back);
+        let rejson = definition_to_json(&back, &back_body);
         assert_eq!(rejson, json, "definition re-encode drift in {}", def.name);
         // The derived attr_names index must rebuild to match the attributes.
         for (i, a) in back.attributes.iter().enumerate() {
@@ -257,6 +263,7 @@ fn tests_scripts_round_trip(part: usize, parts: usize) {
     while let Some((script, p)) = sweep.next_program() {
         for d_nr in stdlib_defs..p.data.definitions() {
             let def = p.data.def(d_nr);
+            let def_body = p.data.body(d_nr);
             let loc = format!("{}::{}", script.display(), def.name);
             for ty in
                 std::iter::once(&def.returned).chain(def.attributes.iter().map(|a| &a.typedef))
@@ -266,10 +273,10 @@ fn tests_scripts_round_trip(part: usize, parts: usize) {
                     .unwrap_or_else(|e| panic!("type decode failed in {loc}: {json}: {e:?}"));
                 assert_eq!(&back, ty, "type round-trip mismatch in {loc}: {json}");
             }
-            let vj = value_to_json(&def.code);
+            let vj = value_to_json(&def_body.code);
             let vb = value_from_json(&vj)
                 .unwrap_or_else(|e| panic!("value decode failed in {loc}: {e:?}"));
-            assert_eq!(vb, def.code, "value round-trip mismatch in {loc}");
+            assert_eq!(vb, def_body.code, "value round-trip mismatch in {loc}");
             for attr in &def.attributes {
                 let aj = attribute_to_json(attr);
                 let ab = attribute_from_json(&aj)
@@ -361,7 +368,7 @@ fn a_const_parameter_survives_both_codecs() {
         false,
     );
     let flags = |data: &loft::data::Data| {
-        let vars = data.def(data.def_nr("n_f")).variables();
+        let vars = data.body(data.def_nr("n_f")).variables();
         (
             vars.is_value_const(vars.var(loft::VarName::written("sp"))),
             vars.is_value_const(vars.var(loft::VarName::written("q"))),

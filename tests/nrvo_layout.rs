@@ -32,14 +32,14 @@ fn buffer_of(script: &str, callee: &str) -> String {
     let data = parse(script);
     let after = data.def_nr("n_after");
     let target = data.def_nr(callee);
-    let def = data.def(after);
+    let def_body = data.body(after);
     let mut found = Vec::new();
-    def.code().walk(&mut |v| {
+    def_body.code().walk(&mut |v| {
         if let Value::Call(d, args) = v.unspan()
             && *d == target
             && let Some(Value::Var(b)) = args.last().map(Value::unspan)
         {
-            found.push(def.variables.name(*b).to_string());
+            found.push(def_body.variables.name(*b).to_string());
         }
     });
     assert_eq!(found.len(), 1, "one call of {callee} in n_after: {found:?}");

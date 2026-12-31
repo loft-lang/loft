@@ -450,7 +450,8 @@ pub(super) fn callee_answers_element_in(
             if !followed || names || !resolved || !queue.is_empty() {
                 return Some(true);
             }
-        } else if arg_references_element_in_at(a, place, &cdef_body.code, function, data, depth + 1) {
+        } else if arg_references_element_in_at(a, place, &cdef_body.code, function, data, depth + 1)
+        {
             return Some(true);
         }
     }
@@ -1425,24 +1426,25 @@ pub(super) fn def_reshape_hazards(
     // @C187, `@FR-B-Copy` — the plain binds that hold their own copy: every bind of the local
     // is a plain bind (`view_walk::plain_bind`) and something writes through it, so the copy
     // rule copies it at the bind.  Handed beside its container it names no element of it.
-    let own_copies: HashSet<u16> = super::view_walk::copy_rule_locals(&def_body.code, function, data)
-        .map(|written| {
-            let mut binds: HashMap<u16, bool> = HashMap::default();
-            def_body.code.walk(&mut |n| {
-                if let Value::Set(v, rhs) = n
-                    && written.contains(v)
-                {
-                    let plain = super::view_walk::plain_bind(function, *v, rhs);
-                    *binds.entry(*v).or_insert(true) &= plain;
-                }
-            });
-            binds
-                .into_iter()
-                .filter(|(_, p)| *p)
-                .map(|(v, _)| v)
-                .collect()
-        })
-        .unwrap_or_default();
+    let own_copies: HashSet<u16> =
+        super::view_walk::copy_rule_locals(&def_body.code, function, data)
+            .map(|written| {
+                let mut binds: HashMap<u16, bool> = HashMap::default();
+                def_body.code.walk(&mut |n| {
+                    if let Value::Set(v, rhs) = n
+                        && written.contains(v)
+                    {
+                        let plain = super::view_walk::plain_bind(function, *v, rhs);
+                        *binds.entry(*v).or_insert(true) &= plain;
+                    }
+                });
+                binds
+                    .into_iter()
+                    .filter(|(_, p)| *p)
+                    .map(|(v, _)| v)
+                    .collect()
+            })
+            .unwrap_or_default();
     let kept_captures = super::capture_keep::kept(&def_body.code, function);
     walk_lined(&def_body.code, def.position.line, &mut |node, line| {
         let (callee, args, via) = match node.unspan() {

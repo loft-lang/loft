@@ -446,7 +446,8 @@ impl Walk<'_> {
         if self.callee {
             return Err(format!("calls {name} from a called leaf"));
         }
-        if def.def_type != crate::data::DefType::Function || matches!(def_body.code(), Value::Null) {
+        if def.def_type != crate::data::DefType::Function || matches!(def_body.code(), Value::Null)
+        {
             return Err(format!("calls {name}"));
         }
         let vars = def_body.variables();

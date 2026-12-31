@@ -119,7 +119,8 @@ pub(crate) fn name_inner_calls(data: &mut Data, d_nr: u32) {
     let def_body = data.body(d_nr);
     if off()
         || !matches!(def.def_type, DefType::Function)
-        || !def_body.code
+        || !def_body
+            .code
             .any_node(&mut |n| over_a_place(n, &def_body.variables, data).is_some())
     {
         return;
@@ -127,7 +128,6 @@ pub(crate) fn name_inner_calls(data: &mut Data, d_nr: u32) {
     let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     let mut vars = data.bodies[d_nr as usize].variables.clone();
     name_in_lists(&mut code, false, &mut vars, data);
-    let def = &mut data.definitions[d_nr as usize];
     let def_body = &mut data.bodies[d_nr as usize];
     def_body.code = code;
     def_body.variables = vars;
@@ -144,7 +144,6 @@ pub(crate) fn call_by_name(data: &mut Data, d_nr: u32) {
         return;
     }
     let mut target: HashMap<u16, (u32, bool)> = HashMap::default();
-    let def = data.def(d_nr);
     let def_body = data.body(d_nr);
     def_body.code.walk(&mut |n| {
         if let Value::Set(_, rhs) = n

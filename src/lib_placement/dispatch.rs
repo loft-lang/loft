@@ -228,7 +228,8 @@ fn frame_kinds(def: &crate::data::Definition) -> Option<Vec<Kind>> {
 fn resolve_ids(
     kinds: &mut [Kind],
     ret: &mut Kind,
-    def: &crate::data::Definition, def_body: &crate::data::Body,
+    def: &crate::data::Definition,
+    def_body: &crate::data::Body,
     stores: &mut Stores,
     data: &Data,
 ) {
@@ -403,7 +404,6 @@ pub fn install(
         for d in 0..data.definitions() {
             let def = data.def(d);
             let def_body = data.body(d);
-            let def_body = data.body(d);
             if !matches!(def.def_type(), DefType::Function)
                 || !crate::file_access::is_under(def.position().file.as_str(), pkg_dir.as_str())
                 || !def.native().starts_with("loft_placed_")
@@ -422,7 +422,14 @@ pub fn install(
             else {
                 continue;
             };
-            resolve_ids(&mut params, &mut ret, def, def_body, &mut state.database, data);
+            resolve_ids(
+                &mut params,
+                &mut ret,
+                def,
+                def_body,
+                &mut state.database,
+                data,
+            );
             let func = def.original_name().clone();
             // The layout gate. Only a signature with something compound in it
             // has anything to disagree about, so the round trip is skipped

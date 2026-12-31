@@ -103,7 +103,9 @@ impl Pass<'_> {
             Value::Call(f, args) => {
                 let callee = self.data.def(*f);
                 let callee_body = self.data.body(*f);
-                if callee.def_type == DefType::Function && !matches!(callee_body.code(), Value::Null) {
+                if callee.def_type == DefType::Function
+                    && !matches!(callee_body.code(), Value::Null)
+                {
                     let params = callee_body.variables.arguments();
                     for (a, &p) in args.iter_mut().zip(&params) {
                         let t = callee_body.variables.tp(p).clone();
@@ -136,7 +138,8 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         if def.def_type != DefType::Function
             || matches!(def_body.code(), Value::Null)
             || def_body.variables.done
-            || !def_body.code()
+            || !def_body
+                .code()
                 .any_node(&mut |n| matches!(n, Value::Call(c, _) if plain_twin(data, *c).is_some()))
         {
             continue;

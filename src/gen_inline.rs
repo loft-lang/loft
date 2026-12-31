@@ -399,7 +399,10 @@ fn yielded_var(data: &Data, yielded: &Value) -> Option<u16> {
 fn reads_argument(data: &Data, f: u32, i: usize) -> bool {
     let def = data.def(f);
     let def_body = data.body(f);
-    if def.name.starts_with("Op") || !def.is_loft_defined() || matches!(def_body.code(), Value::Null) {
+    if def.name.starts_with("Op")
+        || !def.is_loft_defined(def_body)
+        || matches!(def_body.code(), Value::Null)
+    {
         return false;
     }
     let Some(&p) = def_body.variables.arguments().get(i) else {
@@ -672,11 +675,12 @@ fn undisturbed(
             match n {
                 Value::Call(op, args) => {
                     let def = data.def(*op);
+                    let def_body = data.body(*op);
                     let name = def.name.as_str();
                     if crate::copy_view::reads_store(name) {
                         return;
                     }
-                    let operation = !def.is_loft_defined() || name.starts_with("Op");
+                    let operation = !def.is_loft_defined(def_body) || name.starts_with("Op");
                     for (i, a) in args.iter().enumerate() {
                         if (name == "OpCopyRecord" && i == 0)
                             || (operation && apart.as_ref().is_some_and(|ap| ap.holds(a, data)))
@@ -1085,7 +1089,6 @@ fn plan(
     recv: &Recv,
 ) -> Result<Plan, &'static str> {
     let def = pass.data.def(f);
-    let def_body = pass.data.body(f);
     let def_body = pass.data.body(f);
     if def.def_type != DefType::Function || matches!(def_body.code(), Value::Null) {
         return Err("the generator is no loft function");
@@ -1548,8 +1551,6 @@ fn expand(
     prologue: &mut Vec<Value>,
 ) -> Value {
     let scope = at.around;
-    let def = pass.data.def(pl.f);
-    let def_body = pass.data.body(pl.f);
     let def_body = pass.data.body(pl.f);
     let callee = &def_body.variables;
     let params = callee.arguments();
@@ -1890,7 +1891,8 @@ fn rewrite_program_at(data: &mut Data, early: bool) -> usize {
         if early && def_body.variables.done {
             continue;
         }
-        if !def_body.code()
+        if !def_body
+            .code()
             .any_node(&mut |n| matches!(n, Value::Call(op, _) if *op == next))
         {
             continue;

@@ -1077,6 +1077,10 @@ fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer 
   clnk = d.const_linked;
   rref = d.returned_ref;
   rrp = d.returned_ref_param;
+  b.data.bodies += [ir::Body {
+    code: [],
+    variables: ir::Function { name: name, file: pos.file, variables: [], names: [], inline_refs: [] }
+  }];
   b.data.definitions += [ir::Definition {
     name: name,
     source: src,
@@ -1084,14 +1088,12 @@ fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer 
     parent: 4294967295,
     position: pos,
     attributes: [],
-    code: [],
     returned: [],
     returned_not_null: rnn,
     rust: rst,
     native: nat,
     op_code: opc,
     known_type: kt,
-    variables: ir::Function { name: name, file: pos.file, variables: [], names: [], inline_refs: [] },
     pub_visible: false,
     null_safe: ns,
     closure_record: cr,

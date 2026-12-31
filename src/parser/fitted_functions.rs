@@ -192,7 +192,8 @@ impl Parser {
         };
         self.finish_body(v_block(ops, tail, "block"), Type::Void);
         self.body_end(t_nr);
-        self.data.bodies[t_nr as usize].variables
+        self.data.bodies[t_nr as usize]
+            .variables
             .append(&mut self.vars);
         self.expected = outer_expected;
         self.capture_context = outer_captures;

@@ -650,7 +650,6 @@ fn borrowed_texts(
     std::collections::HashMap<u16, Vec<u16>>,
     std::collections::HashSet<u16>,
 ) {
-    let def = cx.data.def(d);
     let def_body = cx.data.body(d);
     let vars = def_body.variables();
     let n = vars.count() as usize;
@@ -1050,7 +1049,6 @@ impl<'a> FnWriter<'a> {
     pub(crate) fn new(cx: &'a Cx<'a>, d: u32, shapes: Vec<CType>, ret: CType) -> FnWriter<'a> {
         let def = cx.data.def(d);
         let def_body = cx.data.body(d);
-        let def_body = cx.data.body(d);
         let (borrowed, tested, slices) = borrowed_texts(cx, d);
         let slice_borrows = slices
             .iter()
@@ -1071,7 +1069,12 @@ impl<'a> FnWriter<'a> {
                 p
             },
             links: (0..def_body.variables().count())
-                .map(|v| matches!(def_body.variables().tp(v).base(), crate::data::Type::RefVar(_)))
+                .map(|v| {
+                    matches!(
+                        def_body.variables().tp(v).base(),
+                        crate::data::Type::RefVar(_)
+                    )
+                })
                 .collect(),
             vr_ptr: vr_ptr_flags(cx, d),
             dc: deferred::DeferredCopies::default(),
@@ -1084,7 +1087,7 @@ impl<'a> FnWriter<'a> {
                 let seed: Vec<u16> = (0..vars.count())
                     .filter(|&v| vars.is_store_text_link(v))
                     .collect();
-                store_links(cx, def, def_body, &seed)
+                store_links(cx, def_body, &seed)
             },
             ret,
             body: String::new(),
@@ -1397,7 +1400,6 @@ impl FnWriter<'_> {
     /// a store link — a `loft_ref` to the place — as a `&` local bound to a field is.
     pub(crate) fn places(mut self, mask: u64) -> Self {
         if mask != 0 {
-            let def = self.cx.data.def(self.d);
             let def_body = self.cx.data.body(self.d);
             let mut seed: Vec<u16> = self
                 .vars
@@ -1412,7 +1414,7 @@ impl FnWriter<'_> {
                     seed.push(v);
                 }
             }
-            self.store_links = store_links(self.cx, def, def_body, &seed);
+            self.store_links = store_links(self.cx, def_body, &seed);
         }
         self
     }
@@ -11194,7 +11196,6 @@ impl FnWriter<'_> {
         } else {
             {
                 let data = self.cx.data;
-                let def = data.def(self.d);
                 let def_body = data.body(self.d);
                 let nn = crate::opt::non_sentinel::non_sentinel_vars_seeded(
                     data,
@@ -11233,7 +11234,7 @@ impl FnWriter<'_> {
             || crate::env_once!(std::env::var("LOFT_NO_RANGE_ARITH").is_ok_and(|v| v != "0"))
             || self.gen_elem.is_some()
             || (d as usize) >= data.definitions.len()
-            || !data.def(d).is_loft_defined()
+            || !data.def(d).is_loft_defined(data.body(d))
             || !self.cx.body_seen(self.d, d)
             || !crate::opt::ranged_call::variant_gains(
                 data,
@@ -14108,7 +14109,7 @@ fn link_kind(tp: &crate::data::Type) -> bool {
 /// element or a field, or another store link (`OpVarRef`), none a variable (`OpCreateStack`),
 /// and the kind has a field operator.  A link to a link follows it, so the answer is the
 /// fixpoint over the binds.
-fn store_links(cx: &Cx, def: &crate::data::Definition, def_body: &crate::data::Body, seed: &[u16]) -> Vec<bool> {
+fn store_links(cx: &Cx, def_body: &crate::data::Body, seed: &[u16]) -> Vec<bool> {
     use crate::data::Type;
     let vars = def_body.variables();
     let n = vars.count() as usize;
@@ -14232,7 +14233,8 @@ fn call_returns_store_place_in(cx: &Cx, d: u32, xs: &[Value], store: &[bool]) ->
                 crate::data::Type::Text(_) | crate::data::Type::Tuple(_)
             ))
     {
-        if def_body.variables()
+        if def_body
+            .variables()
             .arguments()
             .get(p)
             .is_some_and(|&v| def_body.variables().is_store_text_link(v))

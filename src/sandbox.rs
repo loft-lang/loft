@@ -651,7 +651,6 @@ enum Load {
 
 /// What the body of `fn_dnr` names itself; `loads` gains one entry per call of a loader.
 fn referenced_by_body(data: &Data, fn_dnr: u32, out: &mut HashSet<u32>, loads: &mut Vec<Load>) {
-    let def = data.def(fn_dnr);
     let def_body = data.body(fn_dnr);
     let func = &def_body.variables;
     def_body.code.walk(&mut |v| match v {
@@ -2011,7 +2010,6 @@ fn intrinsic_space(data: &Data, f: u32) -> (u32, u32, bool, Vec<(u32, u32)>) {
         }
         v.for_each_child(&mut |c| scan(data, c, nesting, st));
     }
-    let def = data.def(f);
     let def_body = data.body(f);
     let mut st = St {
         vars: &def_body.variables,

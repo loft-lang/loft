@@ -144,7 +144,7 @@ fn hoistable_tier(script: &str, fn_name: &str, allow_in_place: bool) -> usize {
     assert!(d_nr != u32::MAX, "`{fn_name}` is not defined");
     let mut fx = loft::opt::facts::Facts::fresh();
     let mut total = 0;
-    data.def(d_nr).code().any_node(&mut |n| {
+    data.body(d_nr).code().any_node(&mut |n| {
         if let Value::Loop(body) = n {
             total += hoist::hoistable_vectors(body, &data, d_nr, &mut fx, allow_in_place).len();
         }

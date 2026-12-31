@@ -1150,7 +1150,8 @@ pub(super) fn release_rebuilt_once(data: &mut Data, d_nr: u32) {
     let def = data.def(d_nr);
     let def_body = data.body(d_nr);
     if !matches!(def.def_type, DefType::Function)
-        || !(0..def_body.variables().count()).any(|v| def_body.variables().label(v).starts_with("__disp_"))
+        || !(0..def_body.variables().count())
+            .any(|v| def_body.variables().label(v).starts_with("__disp_"))
     {
         return;
     }
