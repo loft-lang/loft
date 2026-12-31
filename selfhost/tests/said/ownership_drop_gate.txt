@@ -4488,7 +4488,6 @@ fn main() {
   elem_accumulate_struct_stress();
 }
 --- both 0 LOFT_LIFETIME_CHECK=- LOFT_POISON=1 LOFT_STRICT_STORES=1
-# no problems
 ok
 ok
 ok
@@ -4503,6 +4502,7 @@ Warning[never-read]: Variable acc is never read at the_54_shapes_keep_their_stor
 Warning[never-read]: Variable f is never read at the_54_shapes_keep_their_stores_elem_accumulate.loft:32:58
 Warning[never-read]: Variable acc is never read at the_54_shapes_keep_their_stores_elem_accumulate.loft:52:40
 Warning[never-read]: Variable f is never read at the_54_shapes_keep_their_stores_elem_accumulate.loft:52:59
+# no problems
 === the_54_shapes_keep_their_stores_field_local
 fn filler0(n: integer) -> integer { es: vector<integer> = []; for j in 0..n { es += [j]; } return len(es); }
 struct Box0 { rows: vector<integer> }
@@ -4567,7 +4567,6 @@ fn main() {
   field_local_struct_stress();
 }
 --- both 0 LOFT_LIFETIME_CHECK=- LOFT_POISON=1 LOFT_STRICT_STORES=1
-# no problems
 ok
 ok
 ok
@@ -4582,6 +4581,7 @@ Warning[never-read]: Variable acc is never read at the_54_shapes_keep_their_stor
 Warning[never-read]: Variable f is never read at the_54_shapes_keep_their_stores_field_local.loft:32:58
 Warning[never-read]: Variable acc is never read at the_54_shapes_keep_their_stores_field_local.loft:52:40
 Warning[never-read]: Variable f is never read at the_54_shapes_keep_their_stores_field_local.loft:52:59
+# no problems
 === the_54_shapes_keep_their_stores_field_reassign
 fn filler0(n: integer) -> integer { es: vector<integer> = []; for j in 0..n { es += [j]; } return len(es); }
 struct Box0 { rows0: vector<integer> }
@@ -4658,7 +4658,6 @@ fn main() {
   field_reassign_struct_stress();
 }
 --- both 0 LOFT_LIFETIME_CHECK=- LOFT_POISON=1 LOFT_STRICT_STORES=1
-# no problems
 ok
 ok
 ok
@@ -4673,6 +4672,7 @@ Warning[never-read]: Variable acc is never read at the_54_shapes_keep_their_stor
 Warning[never-read]: Variable f is never read at the_54_shapes_keep_their_stores_field_reassign.loft:40:61
 Warning[never-read]: Variable acc is never read at the_54_shapes_keep_their_stores_field_reassign.loft:64:43
 Warning[never-read]: Variable f is never read at the_54_shapes_keep_their_stores_field_reassign.loft:64:62
+# no problems
 === the_54_shapes_keep_their_stores_field_return
 fn filler0(n: integer) -> integer { es: vector<integer> = []; for j in 0..n { es += [j]; } return len(es); }
 struct Box0 { rows: vector<integer> }
@@ -4737,7 +4737,6 @@ fn main() {
   field_return_struct_stress();
 }
 --- both 0 LOFT_LIFETIME_CHECK=- LOFT_POISON=1 LOFT_STRICT_STORES=1
-# no problems
 ok
 ok
 ok
@@ -4752,6 +4751,7 @@ Warning[never-read]: Variable acc is never read at the_54_shapes_keep_their_stor
 Warning[never-read]: Variable f is never read at the_54_shapes_keep_their_stores_field_return.loft:32:58
 Warning[never-read]: Variable acc is never read at the_54_shapes_keep_their_stores_field_return.loft:52:40
 Warning[never-read]: Variable f is never read at the_54_shapes_keep_their_stores_field_return.loft:52:59
+# no problems
 === the_54_shapes_keep_their_stores_if_return
 fn filler0(n: integer) -> integer { es: vector<integer> = []; for j in 0..n { es += [j]; } return len(es); }
 struct Box0 { rows: vector<integer> }
@@ -4816,7 +4816,6 @@ fn main() {
   if_return_struct_stress();
 }
 --- both 0 LOFT_LIFETIME_CHECK=- LOFT_POISON=1 LOFT_STRICT_STORES=1
-# no problems
 ok
 ok
 ok
@@ -4831,6 +4830,7 @@ Warning[never-read]: Variable acc is never read at the_54_shapes_keep_their_stor
 Warning[never-read]: Variable f is never read at the_54_shapes_keep_their_stores_if_return.loft:32:64
 Warning[never-read]: Variable acc is never read at the_54_shapes_keep_their_stores_if_return.loft:52:46
 Warning[never-read]: Variable f is never read at the_54_shapes_keep_their_stores_if_return.loft:52:65
+# no problems
 === the_54_shapes_keep_their_stores_index_read
 fn filler0(n: integer) -> integer { es: vector<integer> = []; for j in 0..n { es += [j]; } return len(es); }
 fn deliver0(vv: vector<vector<integer>>, i: integer) -> vector<integer> { vv[i] ?? [] }
@@ -4895,7 +4895,6 @@ fn main() {
   index_read_struct_stress();
 }
 --- both 0 LOFT_LIFETIME_CHECK=- LOFT_POISON=1 LOFT_STRICT_STORES=1
-# no problems
 ok
 ok
 ok
@@ -4916,6 +4915,7 @@ Warning[never-read]: Variable g is never read at the_54_shapes_keep_their_stores
 Warning[never-read]: Variable g is never read at the_54_shapes_keep_their_stores_index_read.loft:51:18
 Warning[never-read]: Variable acc is never read at the_54_shapes_keep_their_stores_index_read.loft:52:48
 Warning[never-read]: Variable f is never read at the_54_shapes_keep_their_stores_index_read.loft:52:67
+# no problems
 === the_54_shapes_keep_their_stores_local_source
 fn filler0(n: integer) -> integer { es: vector<integer> = []; for j in 0..n { es += [j]; } return len(es); }
 fn one0(t: vector<integer>, salt: integer) -> integer {
@@ -5004,7 +5004,6 @@ fn main() {
   local_source_struct_stress();
 }
 --- both 0 LOFT_LIFETIME_CHECK=- LOFT_POISON=1 LOFT_STRICT_STORES=1
-# no problems
 ok
 ok
 ok
@@ -5025,6 +5024,7 @@ Warning[never-read]: Variable r is never read at the_54_shapes_keep_their_stores
 Warning[never-read]: Variable r is never read at the_54_shapes_keep_their_stores_local_source.loft:76:22
 Warning[never-read]: Variable acc is never read at the_54_shapes_keep_their_stores_local_source.loft:76:39
 Warning[never-read]: Variable f is never read at the_54_shapes_keep_their_stores_local_source.loft:76:58
+# no problems
 === the_54_shapes_keep_their_stores_match_return
 fn filler0(n: integer) -> integer { es: vector<integer> = []; for j in 0..n { es += [j]; } return len(es); }
 enum Cell0 { Empty0, Filled0 { items: vector<integer> } }
@@ -5095,7 +5095,6 @@ fn main() {
   match_return_struct_stress();
 }
 --- both 0 LOFT_LIFETIME_CHECK=- LOFT_POISON=1 LOFT_STRICT_STORES=1
-# no problems
 ok
 ok
 ok
@@ -5110,6 +5109,7 @@ Warning[never-read]: Variable acc is never read at the_54_shapes_keep_their_stor
 Warning[never-read]: Variable f is never read at the_54_shapes_keep_their_stores_match_return.loft:36:61
 Warning[never-read]: Variable acc is never read at the_54_shapes_keep_their_stores_match_return.loft:58:43
 Warning[never-read]: Variable f is never read at the_54_shapes_keep_their_stores_match_return.loft:58:62
+# no problems
 === the_54_shapes_keep_their_stores_nested_field
 fn filler0(n: integer) -> integer { es: vector<integer> = []; for j in 0..n { es += [j]; } return len(es); }
 struct Inner0 { rows: vector<integer> }
@@ -5186,7 +5186,6 @@ fn main() {
   nested_field_struct_stress();
 }
 --- both 0 LOFT_LIFETIME_CHECK=- LOFT_POISON=1 LOFT_STRICT_STORES=1
-# no problems
 ok
 ok
 ok
@@ -5201,3 +5200,4 @@ Warning[never-read]: Variable acc is never read at the_54_shapes_keep_their_stor
 Warning[never-read]: Variable f is never read at the_54_shapes_keep_their_stores_nested_field.loft:40:58
 Warning[never-read]: Variable acc is never read at the_54_shapes_keep_their_stores_nested_field.loft:64:40
 Warning[never-read]: Variable f is never read at the_54_shapes_keep_their_stores_nested_field.loft:64:59
+# no problems

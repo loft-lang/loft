@@ -20,7 +20,7 @@ port	selfhost/src/el_length.loft
 registered	@FR-Cap-Own	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
 registered	@FR-Cap-Read	The port's sandbox check is its own pass over the elaborated program, not a record kept at the field read.	selfhost/src/sandbox.loft
 registered	@FR-Col-Insert	Named only to say why `remove` and `clear` are the mutating methods; insertion is `+=`, which the port elaborates in el_ex_place.	selfhost/src/el_ex_place.loft
-registered	@FR-Col-Insert-Absent	Named only to say why `remove` and `clear` are the mutating methods; insertion is `+=`, which the port elaborates in el_ex_place.	selfhost/src/el_ex_place.loft
+registered	@FR-Col-Insert-Absent	Named only to say why `remove` and `clear` are the mutating methods; insertion is `+=`, which the port elaborates in el_ex_place.	selfhost/src/el_ex_place_compound.loft
 registered	@FR-Col-RemoveDense	The port removes a vector element in `vector_remove`.	selfhost/src/el_ex_builtin.loft
 registered	@FR-O-NoDiverge	The port removes a vector element in `vector_remove`, the group member's element a borrow of the vector.	selfhost/src/el_ex_builtin.loft
 registered	@FR-Col-Trie	The port refuses every partial key at a lookup (`keyed_index`: "a keyed lookup with a partial key"), so no short-key diagnostic is reached.

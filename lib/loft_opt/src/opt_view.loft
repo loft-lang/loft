@@ -21,6 +21,7 @@ use opt_facts;
 use el_ir;
 use own;
 use types;
+pub use ir_free_order::free_before_use;
 
 fn def_name(b: ir::Bundle, d: integer) -> text {
   if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
@@ -84,26 +85,27 @@ fn fusable_access(name: text) -> boolean {
 // those at an offset in `served` — which the twin reads from a parameter, not the record.
 pub fn scalar_field_uses_served(b: ir::Bundle, stmts: vector<ir::Node>, r: integer, served: vector<integer>) -> integer {
   count = [0];
-  whole = ir::NdInsert { items: stmts };
-  opt_non_sentinel::walk(whole, fn(n: ir::Node) {
-    match n {
-      NdCall { def_nr, args } => {
-        off = 0;
-        if len(args) >= 2 && fusable_access(def_name(b, def_nr)) && view_field(b, args[0], args[1], off) == r {
-          hit = false;
-          for s in served {
-            if s == off {
-              hit = true;
+  for stmt in stmts {
+    opt_non_sentinel::walk(stmt, fn(n: ir::Node) {
+      match n {
+        NdCall { def_nr, args } => {
+          off = 0;
+          if len(args) >= 2 && fusable_access(def_name(b, def_nr)) && view_field(b, args[0], args[1], off) == r {
+            hit = false;
+            for s in served {
+              if s == off {
+                hit = true;
+              }
+            }
+            if !hit {
+              count[0] = count[0]! + 1;
             }
           }
-          if !hit {
-            count[0] = count[0]! + 1;
-          }
-        }
-      },
-      _ => {},
-    }
-  });
+        },
+        _ => {},
+      }
+    });
+  }
   count[0]!
 }
 
@@ -111,18 +113,19 @@ pub fn scalar_field_uses_served(b: ir::Bundle, stmts: vector<ir::Node>, r: integ
 // view `r`.
 pub fn scalar_field_uses(b: ir::Bundle, stmts: vector<ir::Node>, from: integer, r: integer) -> integer {
   count = [0];
-  whole = ir::NdInsert { items: stmts[from..len(stmts)] };
-  opt_non_sentinel::walk(whole, fn(n: ir::Node) {
-    match n {
-      NdCall { def_nr, args } => {
-        off = 0;
-        if len(args) >= 2 && fusable_access(def_name(b, def_nr)) && view_field(b, args[0], args[1], off) == r {
-          count[0] = count[0]! + 1;
-        }
-      },
-      _ => {},
-    }
-  });
+  for i in from..len(stmts) {
+    opt_non_sentinel::walk(stmts[i]!, fn(n: ir::Node) {
+      match n {
+        NdCall { def_nr, args } => {
+          off = 0;
+          if len(args) >= 2 && fusable_access(def_name(b, def_nr)) && view_field(b, args[0], args[1], off) == r {
+            count[0] = count[0]! + 1;
+          }
+        },
+        _ => {},
+      }
+    });
+  }
   count[0]!
 }
 
@@ -219,128 +222,6 @@ fn struct_enum_view(b: ir::Bundle, t: ir::TypeT) -> boolean {
   d >= 0 && !b.data.definitions[d]!.name.starts_with("__nullable<")
 }
 
-// What one leaf of `free_before_use` says: does it use the view, does it release a record?
-struct Leaf {
-  uses: boolean,
-  frees: boolean,
-}
-
-fn leaf_of(b: ir::Bundle, d: ir::Definition, leaf: ir::Node, r: integer) -> Leaf {
-  state = [false, false];
-  opt_non_sentinel::walk(leaf, fn(n: ir::Node) {
-    match n {
-      NdVar { n: x } => { if x == r { state[0] = true; } },
-      NdCall { def_nr, args } => {
-        if opt_writes::releases_record(d, def_name(b, def_nr), args) {
-          state[1] = true;
-        }
-      },
-      _ => {},
-    }
-  });
-  Leaf { uses: state[0]!, frees: state[1]! }
-}
-
-fn jumps(v: ir::Node) -> boolean {
-  hit = [false];
-  opt_non_sentinel::walk(v, fn(n: ir::Node) {
-    match n {
-      NdBreak { n: _ } => { hit[0] = true; },
-      NdContinue { n: _ } => { hit[0] = true; },
-      _ => {},
-    }
-  });
-  hit[0]!
-}
-
-// `scan` of `free_before_use_by`: is a record released when `v` ends, given whether one was
-// released before it?  0 no, 1 yes, 2: a use of the view after a release.
-fn scan(b: ir::Bundle, d: ir::Definition, v: ir::Node, released: boolean, r: integer) -> integer {
-  match loop_shape::unspan(v) {
-    NdBlock { block } => {
-      ops = block[0].operators;
-      now = released;
-      for op in ops {
-        s = scan(b, d, op, now, r);
-        if s == 2 {
-          return 2;
-        }
-        now = s == 1;
-      }
-      returns = false;
-      for i in rev(0..len(ops)) {
-        if !(ops[i]! is NdLine) {
-          returns = loop_shape::unspan(ops[i]!) is NdReturn;
-          break;
-        }
-      }
-      // A block that returns carries no release past itself.
-      if returns && !jumps(v) { if released { 1 } else { 0 } } else if now { 1 } else { 0 }
-    },
-    NdIf { cond, t, f } => {
-      c = scan(b, d, cond, released, r);
-      if c == 2 {
-        return 2;
-      }
-      a = scan(b, d, t, c == 1, r);
-      if a == 2 {
-        return 2;
-      }
-      o = scan(b, d, f, c == 1, r);
-      if o == 2 {
-        return 2;
-      }
-      if a == 1 || o == 1 { 1 } else { 0 }
-    },
-    NdLoop { block } => {
-      ops = block[0].operators;
-      now = released;
-      for op in ops {
-        s = scan(b, d, op, now, r);
-        if s == 2 {
-          return 2;
-        }
-        now = s == 1;
-      }
-      if now && !released {
-        // A release in one pass precedes every use in the next.
-        again = true;
-        for op in ops {
-          s = scan(b, d, op, again, r);
-          if s == 2 {
-            return 2;
-          }
-          again = s == 1;
-        }
-      }
-      if now { 1 } else { 0 }
-    },
-    _ => {
-      l = leaf_of(b, d, loop_shape::unspan(v), r);
-      if l.uses && (released || l.frees) {
-        return 2;
-      }
-      if released || l.frees { 1 } else { 0 }
-    },
-  }
-}
-
-// `free_before_use`: in statement order, is a record released before a use of view `r`?
-pub fn free_before_use(b: ir::Bundle, d: ir::Definition, stmts: vector<ir::Node>, from: integer, r: integer) -> boolean {
-  released = false;
-  for op in stmts {
-    if op#index < from {
-      continue;
-    }
-    s = scan(b, d, op, released, r);
-    if s == 2 {
-      return true;
-    }
-    released = s == 1;
-  }
-  false
-}
-
 // `view_extent_verdict`: may the address of view `r` serve the statements `stmts[from..]` of
 // function `vd`?  They read or write a scalar field of it, none of them may move a store or
 // rebind the view, and no record is released before a use of it: the held address is valid
@@ -349,57 +230,58 @@ pub fn view_extent_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Fa
   d = b.data.definitions[vd]!;
   targets = binds::link_targets(d.variables, r);
   state = [false, false];
-  whole = ir::NdInsert { items: stmts[from..len(stmts)] };
-  opt_non_sentinel::walk(whole, fn(n: ir::Node) {
-    match n {
-      NdSet { var, inner: _ } => {
-        if var == r {
-          state[0] = true;
-        }
-        for t in targets {
-          if t == var {
+  for i in from..len(stmts) {
+    opt_non_sentinel::walk(stmts[i]!, fn(n: ir::Node) {
+      match n {
+        NdSet { var, inner: _ } => {
+          if var == r {
             state[0] = true;
           }
-        }
-      },
-      NdTuplePut { var, idx: _, inner: _ } => {
-        if var == r {
-          state[0] = true;
-        }
-        for t in targets {
-          if t == var {
+          for t in targets {
+            if t == var {
+              state[0] = true;
+            }
+          }
+        },
+        NdTuplePut { var, idx: _, inner: _ } => {
+          if var == r {
             state[0] = true;
           }
-        }
-      },
-      NdCall { def_nr, args } => {
-        if def_nr >= 0 && def_nr < len(b.data.definitions) {
-          callee = b.data.definitions[def_nr]!;
-          name = callee.name;
-          on_r = len(args) > 0 && loop_shape::unspan(args[0]) == NdVar { n: r };
-          // A native op with the view as its first operand that is no read, no in-place set
-          // and no comparison re-seats or releases the place.
-          native = binds::native_callee(b, def_nr) || callee.rust != "";
-          compare = name == "OpEqRef" || name == "OpNeRef" || name == "OpConvBoolFromRef" || name == "OpRefIsNull";
-          if on_r && native && !name.starts_with("OpGet") && !opt_writes::in_place_set(name) && !compare && name != "OpCopyRecord" {
-            state[0] = true;
+          for t in targets {
+            if t == var {
+              state[0] = true;
+            }
           }
-          // A field reached through an inline sub-record serves the view only while the path
-          // clause's switch is on (`@FR-R-Switch`).
-          off = 0;
-          if len(args) >= 2 && fusable_access(name) && view_field(b, args[0], args[1], off) == r && (on_r || (env_variable("LOFT_NO_NESTED_FIELD") ?? "0") == "0") {
-            state[1] = true;
+        },
+        NdCall { def_nr, args } => {
+          if def_nr >= 0 && def_nr < len(b.data.definitions) {
+            callee = b.data.definitions[def_nr]!;
+            name = callee.name;
+            on_r = len(args) > 0 && loop_shape::unspan(args[0]) == NdVar { n: r };
+            // A native op with the view as its first operand that is no read, no in-place set
+            // and no comparison re-seats or releases the place.
+            native = binds::native_callee(b, def_nr) || callee.rust != "";
+            compare = name == "OpEqRef" || name == "OpNeRef" || name == "OpConvBoolFromRef" || name == "OpRefIsNull";
+            if on_r && native && !name.starts_with("OpGet") && !opt_writes::in_place_set(name) && !compare && name != "OpCopyRecord" {
+              state[0] = true;
+            }
+            // A field reached through an inline sub-record serves the view only while the path
+            // clause's switch is on (`@FR-R-Switch`).
+            off = 0;
+            if len(args) >= 2 && fusable_access(name) && view_field(b, args[0], args[1], off) == r && (on_r || (env_variable("LOFT_NO_NESTED_FIELD") ?? "0") == "0") {
+              state[1] = true;
+            }
+            // `copy_serves_view`: a flat copy from or into the view is a read or a write of its
+            // bytes.
+            if name == "OpCopyRecord" && len(args) == 3 && (loop_shape::unspan(args[0]) == NdVar { n: r } || loop_shape::unspan(args[1]) == NdVar { n: r }) && flat_copy(b, args) {
+              state[1] = true;
+            }
           }
-          // `copy_serves_view`: a flat copy from or into the view is a read or a write of its
-          // bytes.
-          if name == "OpCopyRecord" && len(args) == 3 && (loop_shape::unspan(args[0]) == NdVar { n: r } || loop_shape::unspan(args[1]) == NdVar { n: r }) && flat_copy(b, args) {
-            state[1] = true;
-          }
-        }
-      },
-      _ => {},
-    }
-  });
+        },
+        _ => {},
+      }
+    });
+  }
   // `extra_use`: the writer's own count of the uses this walk does not see.
   if !state[1]! && !extra_use {
     return false;
@@ -533,17 +415,20 @@ pub fn viewed(b: ir::Bundle, vd: integer, op: ir::Node) -> integer {
 // `reads_text_field`: do the statements `stmts[from..]` read a text field of view `r`?
 pub fn reads_text_field(b: ir::Bundle, stmts: vector<ir::Node>, from: integer, r: integer) -> boolean {
   hit = [false];
-  rest = ir::NdInsert { items: stmts[from..len(stmts)] };
-  opt_non_sentinel::walk(rest, fn(n: ir::Node) {
-    match n {
-      NdCall { def_nr, args } => {
-        if def_name(b, def_nr) == "OpGetText" && len(args) > 1 && loop_shape::unspan(args[0]) == NdVar { n: r } && (loop_shape::unspan(args[1]) is NdInt) {
-          hit[0] = true;
+  for i in from..len(stmts) {
+    if !hit[0]! {
+      opt_non_sentinel::walk(stmts[i]!, fn(n: ir::Node) {
+        match n {
+          NdCall { def_nr, args } => {
+            if def_name(b, def_nr) == "OpGetText" && len(args) > 1 && loop_shape::unspan(args[0]) == NdVar { n: r } && (loop_shape::unspan(args[1]) is NdInt) {
+              hit[0] = true;
+            }
+          },
+          _ => {},
         }
-      },
-      _ => {},
+      });
     }
-  });
+  }
   hit[0]!
 }
 
@@ -551,39 +436,40 @@ pub fn reads_text_field(b: ir::Bundle, stmts: vector<ir::Node>, from: integer, r
 // record mint — each once, in first-appearance order.
 pub fn mover_roots(b: ir::Bundle, d: ir::Definition, stmts: vector<ir::Node>, from: integer) -> vector<integer> {
   out: vector<integer> = [];
-  rest = ir::NdInsert { items: stmts[from..len(stmts)] };
-  opt_non_sentinel::walk(rest, fn(n: ir::Node) {
-    match n {
-      NdCall { def_nr, args } => {
-        name = def_name(b, def_nr);
-        path = "";
-        root = -1;
-        if opt_push::fused(b, name, args, path, root) == 0 {
+  for i in from..len(stmts) {
+    opt_non_sentinel::walk(stmts[i]!, fn(n: ir::Node) {
+      match n {
+        NdCall { def_nr, args } => {
+          name = def_name(b, def_nr);
+          path = "";
           root = -1;
-          if !(name == "OpPreAllocVector" && len(args) == 3 && opt_push::vector_path(b, args[0], root) != "") {
+          if opt_push::fused(b, name, args, path, root) == 0 {
             root = -1;
-            vtp = 0;
-            _ = opt_push::mint_target(b, d, name, args, path, root, vtp);
-            if path == "" {
+            if !(name == "OpPreAllocVector" && len(args) == 3 && opt_push::vector_path(b, args[0], root) != "") {
               root = -1;
+              vtp = 0;
+              _ = opt_push::mint_target(b, d, name, args, path, root, vtp);
+              if path == "" {
+                root = -1;
+              }
             }
           }
-        }
-        if root >= 0 {
-          seen = false;
-          for o in out {
-            if o == root {
-              seen = true;
+          if root >= 0 {
+            seen = false;
+            for o in out {
+              if o == root {
+                seen = true;
+              }
+            }
+            if !seen {
+              out += [root];
             }
           }
-          if !seen {
-            out += [root];
-          }
-        }
-      },
-      _ => {},
-    }
-  });
+        },
+        _ => {},
+      }
+    });
+  }
   out
 }
 

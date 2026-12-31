@@ -35,7 +35,6 @@ use own;
 use el_ex_assign;
 use el_group;
 use el_vp_census;
-use el_ex_place;
 use el_ex_call;
 use el_held_defaults;
 use el_ex_instance;

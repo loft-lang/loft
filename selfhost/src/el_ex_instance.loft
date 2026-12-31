@@ -33,7 +33,6 @@ use own;
 use el_expressions;
 use el_ex_assign;
 use el_ex_assign_link;
-use el_ex_place;
 use el_ex_object;
 use el_closure_flow;
 use el_ex_member;

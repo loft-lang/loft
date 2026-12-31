@@ -211,10 +211,10 @@ a result: send the case.
 
 Claims 1, 2 and 9 come first: they are read and counted, and nothing has to be built for them.
 
-## Answers: claims 1, 2, 4, 5, 9, 10, 11 and 13
+## Answers: claims 1, 2, 4, 5, 7, 9, 10, 11 and 13
 
 **1 holds for 29 of the 32 facts, and 2 falls.  4 holds for the three facts tried, 5 as far as it was tried.**
-9 is counted, 10 half measured, 11 read.  Claim 1 was read from the source; no term
+7 holds on 73 small edits, 9 is counted, 10 half measured, 11 read.  Claim 1 was read from the source; no term
 was built.
 
 ### Claim 1: the facts as terms
@@ -377,6 +377,33 @@ So the variables outlive the code, and the body does not have to.  They cannot t
 Live reload has a question the rows would answer: a new body may do what its callers were compiled not to
 expect.  With a row for each version, "does the new one promise what the old one did" is one comparison.
 
+### Claim 7: how many files an edit builds again
+
+**Few.**  Of 73 edits of December on the 54 files that build all 137 today, 54 move no answer another file asks.
+
+| Edits | Other files that ask an answer it moves |
+|---|---|
+| the middle one | 0 |
+| the 90% one | 2 |
+| the worst | 14 |
+
+All: 54 edits 0 files, 10 edits 1, 4 edits 2, 1 edit 3, 3 edits 4, 1 edit 14.  **The worst** (04a72c26b8, one line of code)
+changes how `el_ex_object::tuple_field_set` binds a local; with it `disturbs` and `walk_effects` of that function
+move, and 14 files call it.  Of the 19 edits that reach another file, 14 move what a function
+writes, disturbs or leaves dead (`@writes`, `disturbs`, `dead_at`); the other five move `vector_writes` or `walk_effects`.
+
+How: [edit_reach](probes/edit_reach/alone.sh).  The commit's change is undone in today's tree, the file's front end runs
+alone over the headers of the whole build, and its header is compared with the one it gives unedited.  Nine edits were
+also measured with two whole builds: the same files and the same number of functions in all nine, and no
+answer of a function in another file moved.
+
+What it does not say:
+- the sample is the 80 commits that change ONE file on a circle and can still be undone cleanly, out of 295; 7 of
+  them no longer compile by themselves.  Most commits change more files, and the edits here are small;
+- a file that calls a function counts as asking all its answers: too many.  An answer asked without a call is missed: too few;
+- one round: a file built again may move answers of its own.  In the nine whole builds none did, and eight of those reach no file;
+- an answer two files hold up between them does not move when its own reason goes (finding 5).  The rows would move it.
+
 ### Claim 9: the sites
 
 With `code` and `variables` private, and their two public readers with them, the library crate has **2672
@@ -448,9 +475,9 @@ these four steps.
 **How much hangs on 6b.**  Counted with [cycle_files.py](probes/cycle_files.py) over the headers of the elaborator's
 whole build, by the driver's own two questions (`ordered_groups`, `in_call_cycles`): of the 137 files that use each
 other, 83 are built alone after an edit of a body, and 54 build all 137, as they hold a function on a circle of
-calls that crosses a file.  Those 54 have 112061 of the group's 187298 lines.  Of the 12565 times a commit of
-December changed one of the program's files, 5699 (45%) fell on such a file, in this group or another; 1429 of
-2149 commits touch at least one.
+calls that crosses a file.  Those 54 have 112061 of the group's 187298 lines; each is listed with its circle
+in [circle-files.md](circle-files.md).  Of the 15727 times a commit of December changed one of the program's files,
+7048 (45%) fell on a file on such a circle, in this group or another.
 
 | Step | With the rows | What stays |
 |---|---|---|

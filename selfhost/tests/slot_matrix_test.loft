@@ -33,46 +33,47 @@ fn ready() -> boolean {
 
 fn held(what: text, r: process::Run) { assert(r.code == 0, "{what}: {r.code}\n{r.stdout}{r.stderr}"); }
 
-fn gate(family: text) {
-  if !ready() { return; }
-  c: process::Command = "env LOFT={beside()} python3 {process::path("{top()}/scripts/slot_matrix.py")} gate --family {family}";
-  held(family, c.run(timeout: 1500000));
-}
-
-fn sequences(part: text) {
-  if !ready() { return; }
-  c: process::Command = "env LOFT={beside()} python3 {process::path("{top()}/scripts/slot_matrix.py")} seq gate --part {part}";
-  held("the sequences {part}", c.run(timeout: 1500000));
+fn drain_err(p: process::Lines) -> process::Run {
+  err = "";
+  #ends "the program's error stream ends when it does"
+  while true {
+    l = p.read_line();
+    if l == null { break; }
+    err += "{l}\n";
+  }
+  r = p.done();
+  process::Run { ok: r.ok, code: r.code, stdout: r.stdout, stderr: err, timed_out: r.timed_out }
 }
 
 const FAMILIES = ["iteration", "write", "read", "call", "operator", "control", "construct"];
 
-fn test_the_iteration_slots_hold_their_baseline() { gate("iteration"); }
-
-fn test_the_write_slots_hold_their_baseline() { gate("write"); }
-
-fn test_the_read_slots_hold_their_baseline() { gate("read"); }
-
-fn test_the_call_slots_hold_their_baseline() { gate("call"); }
-
-fn test_the_operator_slots_hold_their_baseline() { gate("operator"); }
-
-fn test_the_control_slots_hold_their_baseline() { gate("control"); }
-
-fn test_the_construct_slots_hold_their_baseline() { gate("construct"); }
-
-// Statements over one local, one after the other, each answer worked out by the script's own model.
-fn test_the_sequences_hold_their_baseline() { sequences("0/2"); }
-
-fn test_the_sequences_hold_their_baseline_in_the_other_half() { sequences("1/2"); }
+// The slot families (one pass over the tables and baseline) and both halves of the sequences, run
+// concurrently so Python setup, table checks, and straggler cells overlap across workers.
+fn test_the_slot_matrix_and_sequences_hold_their_baseline() {
+  if !ready() { return; }
+  script = process::path("{top()}/scripts/slot_matrix.py");
+  loft = beside();
+  c_all: process::Command = "env LOFT={loft} python3 {script} gate";
+  c_s0: process::Command = "env LOFT={loft} python3 {script} seq gate --part 0/2";
+  c_s1: process::Command = "env LOFT={loft} python3 {script} seq gate --part 1/2";
+  p_all = c_all.err_lines();
+  p_s0 = c_s0.err_lines();
+  p_s1 = c_s1.err_lines();
+  held("the slot matrix", drain_err(p_all));
+  held("the sequences 0/2", drain_err(p_s0));
+  held("the sequences 1/2", drain_err(p_s1));
+}
 
 fn test_every_family_has_its_function() {
   rows = 0;
+  seen: vector<text> = [];
   for l in (file("{top()}/scripts/syntax_slots.tsv").content() ?? "").split('\n') {
     if l == "" || l.starts_with("#") { continue; }
     rows += 1;
     family = l.split('\t')[1] ?? "";
-    assert(FAMILIES.contains(family), "the family `{family}` has no function here");
+    assert(FAMILIES.contains(family), "the family `{family}` has no entry here");
+    if !seen.contains(family) { seen += [family]; }
   }
+  assert(len(seen) == len(FAMILIES), "only {len(seen)} of {len(FAMILIES)} families are present");
   assert(rows > 200, "{rows} rows");
 }

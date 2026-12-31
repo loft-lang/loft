@@ -8,23 +8,10 @@
 
 use ir;
 use binds;
-use own;
 use opt_names;
 use lib_ids;
 use per_file;
-
-const FUNCTION = 1;
-const DYNAMIC = 2;
-
-// How often a name is defined as a function.
-struct Seen {
-  name: text,
-  count: integer,
-}
-
-struct SeenTable {
-  names: hash<Seen[name]>,
-}
+pub use ir_c_names::*;
 
 // A twin of a function (`mask`): the `&` parameters handed a store place
 // (bit i for parameter i), the parameters a `__nn` twin seeds, and one flag per other rule.
@@ -81,76 +68,6 @@ pub fn is_loft_defined(b: ir::Bundle, d: integer) -> boolean {
   d >= 0 && d < len(b.data.definitions) && binds::is_loft_defined(b.data.definitions[d]!)
 }
 
-// `duplicate_fn_names`, per definition: is its name one two functions are defined under?
-pub fn duplicate_fn_names(b: ir::Bundle) -> vector<boolean> {
-  seen = SeenTable { names: [] };
-  for d in b.data.definitions {
-    if d.def_type != FUNCTION && d.def_type != DYNAMIC {
-      continue;
-    }
-    // A per-file build names every other function by its file (`c_name_mode`): a duplicate
-    // outside the standard library is one this file's unit cannot see when it is built apart.
-    if b.per_file && !opt_names::is_stdlib(d) {
-      continue;
-    }
-    known = &seen.names[d.name];
-    if known == null {
-      seen.names += [Seen { name: d.name, count: 1 }];
-    } else {
-      known.count += 1;
-    }
-  }
-  out: vector<boolean> = [];
-  for d in b.data.definitions {
-    known = seen.names[d.name];
-    out += [known != null && known.count > 1];
-  }
-  out
-}
-
-// `rust_fn_ident`: a definition's name as an identifier, every character that is no ASCII
-// letter, digit or underscore an underscore.
-pub fn rust_fn_ident(name: text) -> text {
-  out = "";
-  for ch in name {
-    code = ch as integer;
-    if (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code == 95 {
-      out += "{ch}";
-    } else {
-      out += "_";
-    }
-  }
-  out
-}
-
-// The C name of function `d` (`c_name`, `disambiguated_fn_ident`): its own, or with a hash of
-// its defining file where two functions share the name.  A standard-library definition without
-// a body is the runtime's and keeps its bare name: a library may define a free function of the
-// same name (@C97), and only the functions a unit writes share its one namespace.  The pair
-// (name, defining file) is unique only while one file is read into one source (loft#1080).
-pub fn c_name_mode(b: ir::Bundle, dups: vector<boolean>, d: integer, per_f: boolean) -> text {
-  def = b.data.definitions[d]!;
-  runtime_provided = !binds::has_code(def) && opt_names::is_stdlib(def);
-  by_file = (per_f || per_file::per_file_env()) && !opt_names::is_stdlib(def);
-  if (!(dups[d] ?? false) && !by_file) || runtime_provided {
-    return rust_fn_ident(def.name);
-  }
-  // FNV-1a over the defining file's NAME (`source_name::name`, REPRODUCIBLE_OUTPUT.md): the
-  // same in every checkout and run, and in a placed worker handed `LOFT_SOURCE_ROOTS`.
-  h = 2166136261;
-  file = name_from(def.position.file, opt_names::main_dir(b), std_dir(b));
-  for i in 0..file.size() {
-    h = h ^ file.byte_at(i);
-    h = (h * 16777619) & 4294967295;
-  }
-  // C23-R7 — a function the compiler made beside a program's function of the same name is told
-  // apart by its kind, not its file.
-  if def.made && (by_file || own::def_nr(b, def.name) != own::UMAX) {
-    return rust_fn_ident("{def.name}_made_m{h:08x}");
-  }
-  rust_fn_ident("{def.name}_m{h:08x}")
-}
-
 pub fn c_name(b: ir::Bundle, dups: vector<boolean>, d: integer) -> text {
   c_name_mode(b, dups, d, per_file::per_file_env())
 }
@@ -182,28 +99,6 @@ pub fn twin_name(b: ir::Bundle, dups: vector<boolean>, t: Twin) -> text {
 // The name a function's author wrote (`Definition::original_name`), decoded in `binds`.
 pub fn original_name(d: ir::Definition) -> text {
   binds::original_name(d)
-}
-
-// A program's files named from its roots (`source_name`): the helpers live in `opt_names`, which
-// orders a unit's functions by these names too.
-pub fn main_index(b: ir::Bundle) -> integer {
-  opt_names::main_index(b)
-}
-
-pub fn parent_of(p: text) -> text {
-  opt_names::parent_of(p)
-}
-
-pub fn std_dir(b: ir::Bundle) -> text {
-  opt_names::std_dir(b)
-}
-
-pub fn program_dir(main_file: text) -> text {
-  opt_names::program_dir(main_file)
-}
-
-pub fn name_from(file: text, main_dir: text, std_dir: text) -> text {
-  opt_names::name_from(file, main_dir, std_dir)
 }
 
 // `name` as a C identifier, injectively (`c::c_ident`): a letter or digit stays, `_` is `__`,

@@ -685,7 +685,7 @@ fn emitted(tag: &str, reach_off: bool) -> (usize, usize) {
     let text = fa::read_to_string(&c).expect("the emitted C");
     let copies = text
         .lines()
-        .filter(|l| l.contains("__walk_cp_") && l.contains("= loft_field(cx"))
+        .filter(|l| l.contains("__walk_cp") && l.contains("= loft_field(cx"))
         .count();
     let registered = text
         .lines()

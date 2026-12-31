@@ -1,0 +1,324 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): its loft twin
+//
+// The write of a whole record into a place: the source staged where it may lie inside the place, and
+// the element of a linked group taken out of its keyed siblings and filed again.  A part of
+// `el_ex_place`.
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_convert;
+use own;
+use el_group;
+use el_group_several;
+use el_ex_deliver;
+use el_ex_bind;
+use el_ex_link;
+use el_place_node;
+use el_displaced_closures;
+use el_ex_place_type;
+
+// `@FR-G-Mono`, `@FR-L-Null-Tag` — `v[i] = x` over a template's `vector<T?>`: `x` is stored as the
+// `T?` it is, at the row of the element's holder, and each instance says how the slot holds it
+// (`el_ex_instance_rewrite::nullable_element_write`).  Null for any other place.
+pub fn template_element_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, x: Ex) -> Ex? {
+  slot = match place {
+    NdBlock { block } => if block[0].name == "tvelemread" && len(block[0].operators) == 1 { el_ir::unspan(block[0].operators[0]!) } else { return null },
+    _ => return null
+  };
+  tv = el_types::type_var(e, el_types::base(pt));
+  if tv < 0 {
+    return null;
+  }
+  v = stored(e, vars, x, el_types::without_deps(pt));
+  if v == null {
+    return null;
+  }
+  ex(el::cl(e, "OpCopyRecord", [v!, slot, ir::NdInt { n: el::def(e, el_types::element_holder(e, tv)).known_type }]), ir::TyVoid)
+}
+
+pub fn record_place_write(e: el::El, vars: el_vars::Vars, raw_place: ir::Node, pt: ir::TypeT, x: Ex) -> Ex {
+  place = el_ir::unspan(raw_place);
+  rd = struct_ref(e, pt);
+  // (An element of a LINKED vector — any keyed collection over the record exists — is read
+  // through `OpVectorRef`: the same place.)
+  if !el_ex_link::is_place_return_call(e, vars, place) && (!(place is NdCall) || !(calls(e, place, "OpGetField") || calls(e, place, "OpGetVector") || calls(e, place, "OpGetVectorNullable") || calls(e, place, "OpVectorRef") || calls(e, place, "OpVectorRefNullable") || calls(e, place, "OpGetRecord"))) {
+    el::refuse(e, "an assignment to a place that is not a plain local: {el_ex_place_type::place_read(e, place)}");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  src = struct_ref(e, el_types::base(x.tp));
+  if src < 0 || !el_ex_bind::copies_as(e, rd, src) {
+    if calls(e, place, "OpGetField") && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && !(x.tp is TyRefVar && struct_ref(e, el_types::peel_link(x.tp)) == rd) {
+      if !e.first_pass {
+        el_convert::field_store_refusal(e, x.tp, pt, "", el::past_statement(e));
+      }
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    if !el_convert::refuse_field_apart(e, x.tp, pt, "", el::past_statement(e)) {
+      el::refuse(e, "a record place given a value of another type: {type_kind(x.tp)}");
+    }
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  kt = el::def(e, rd).known_type;
+  bit = 0;
+  match el_ir::unspan(x.code) {
+    NdCall { def_nr } => {
+      d = el::def(e, def_nr);
+      if starts_with(d.name, "n_") && !el_ir::is_null(d.code[0] ?? ir::NdNull) && !returns_argument_view(d) {
+        bit = 32768;
+      }
+    },
+    _ => {}
+  }
+  if !e.first_pass {
+    gw = group_elem_record_write(e, vars, place, pt, x.code, bit);
+    if gw != null && !el_group::elem_needs_alone_form(e, vars, place, x.code) {
+      return ex(gw!, ir::TyVoid);
+    }
+    if gw != null {
+      asrc = staged_place_source(e, vars, place, x.code, rd, kt);
+      adst = el_displaced_closures::release_displaced_closures(e, vars, raw_place, place, pt);
+      aat = if (adst is NdSpan) { adst } else { el_ex_deliver::respan(raw_place, adst) };
+      return ex(el_group::wrap_elem_group_write(place, x.code, gw!, el::cl(e, "OpCopyRecord", [asrc, aat, ir::NdInt { n: kt + bit }])), ir::TyVoid);
+    }
+  }
+  src_code = if e.first_pass { x.code } else { staged_place_source(e, vars, place, x.code, rd, kt) };
+  dst_place = if e.first_pass { place } else { el_displaced_closures::release_displaced_closures(e, vars, raw_place, place, pt) };
+  // (The place keeps its own line: where the record is built in it, its writes stand on other lines.)
+  at_place = if e.first_pass || (dst_place is NdSpan) { dst_place } else { el_ex_deliver::respan(raw_place, dst_place) };
+  ex(el::cl(e, "OpCopyRecord", [src_code, at_place, ir::NdInt { n: kt + bit }]), ir::TyVoid)
+}
+
+// Is `place` an element of a VECTOR member of a linked collection group?  A literal written
+// there in place (@PLN164 C1) owes the group its upkeep: a record leaves every keyed sibling
+// before it is replaced and is indexed again under its new key (`@FR-Col-Group`), which
+// `group_elem_record_write` wraps the copy with.
+pub fn grouped_vector_elem(e: el::El, vars: el_vars::Vars, place: ir::Node) -> boolean {
+  if e.first_pass {
+    return false;
+  }
+  match place {
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if (nm == "OpVectorRef" || nm == "OpVectorRefNullable" || nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(args) >= 2 {
+        coll = el_ir::unspan(args[0]!);
+        return el_group::grouped(e, vars, coll);
+      }
+      false
+    },
+    _ => false
+  }
+}
+
+// `Parser::group_elem_write`'s opening: an element place of a linked group's VECTOR member
+// (`w.es[i]`, `OpVectorRef(OpGetField(base, off), i)`) bound ONCE to a borrowed work ref, its
+// index evaluated once, and unlinked from every keyed sibling (`group_sibling_unlinks`,
+// `@FR-Col-Group`: a record leaving through any member leaves every member).  Null when `place`
+// is no group member's element, so the caller keeps its own form.
+struct GroupWrite { ops: vector<ir::Node>, pub found: integer, coll: ir::Node, index: ir::Node }
+
+pub fn group_elem_begin(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, val: ir::Node = ir::NdNull) -> GroupWrite? {
+  d_nr = -1;
+  args: vector<ir::Node> = [];
+  match place {
+    NdCall { def_nr, args: ca } => {
+      nm = el::def(e, def_nr).name;
+      if nm != "OpVectorRef" && nm != "OpVectorRefNullable" {
+        return null;
+      }
+      d_nr = def_nr;
+      args = ca;
+    },
+    _ => return null
+  }
+  if len(args) < 2 {
+    return null;
+  }
+  held = el_group::hold_calling_place(e, vars, el_ir::unspan(args[0]!), pt, [for a in args[1..] { a }] + [val]);
+  coll = el_ir::unspan(held.place);
+  if !el_group::grouped(e, vars, coll) {
+    return null;
+  }
+  ops: vector<ir::Node> = held.ahead;
+  hargs = [held.place] + args[1..];
+  to = ir::NdCall { def_nr: d_nr, args: hargs };
+  idx = el_ir::unspan(hargs[-1]!);
+  if !(idx is NdVar || idx is NdInt) {
+    itmp = el_vars::create_unique(vars, "__elm_idx", count_type(e));
+    el_vars::set_defined(vars, itmp);
+    ops += [el_ir::v_set(itmp, hargs[-1]!)];
+    nargs = [for a in hargs { if a#index == len(hargs) - 1 { ir::NdVar { n: itmp } } else { a } }];
+    to = ir::NdCall { def_nr: d_nr, args: nargs };
+  }
+  croot = place_root(e, coll);
+  elem_tp = el_types::with_deps(el_types::without_deps(pt), if croot >= 0 { [croot] } else { [] });
+  found = el_vars::work_ref(vars, elem_tp);
+  el_vars::set_var_type(vars, found, elem_tp);
+  el_vars::mark_inline(vars, found, "group_elem_write");
+  el_vars::set_skip_free(vars, found, "group_elem_write");
+  ops += [el_ir::v_set(found, to)];
+  if el_group_several::link_of(e, vars, coll) is NdNull {
+    ops += el_group::sibling_unlinks(e, vars, coll, ir::NdVar { n: found });
+  }
+  GroupWrite { ops: ops, found: found, coll: coll, index: match to { NdCall { args: ta } => ta[-1]!, _ => idx } }
+}
+
+// `group_elem_write`'s close: `write` (built on the bound element) after the unlinks, and —
+// when `relink` — the element handed back to the siblings through `OpLinkRecord`, indexed
+// under the key it now carries.
+pub fn group_elem_end(e: el::El, vars: el_vars::Vars, g: GroupWrite, write: vector<ir::Node>, relink: boolean) -> ir::Node {
+  hs = el_group::holders(e, vars, g.coll);
+  if len(hs) > 0 && !(hs[0]!.link is NdNull) {
+    return ir::NdInsert { items: g.ops + [if relink { el_group_several::replaced(e, vars, hs[0]!, g.index, g.found, write) } else { el_group_several::removal(e, hs[0]!, g.found) }] };
+  }
+  ops = g.ops + write;
+  if relink {
+    ops += el_group::relink(e, vars, g.coll, ir::NdVar { n: g.found });
+  }
+  ir::NdInsert { items: ops }
+}
+
+fn group_elem_record_write(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, val: ir::Node, bit: integer) -> ir::Node? {
+  rd = struct_ref(e, pt);
+  kt = el::def(e, rd).known_type;
+  g = group_elem_begin(e, vars, place, pt, val: val);
+  if g == null {
+    return null;
+  }
+  found = g!.found;
+  src_code = staged_place_source(e, vars, ir::NdVar { n: found }, val, rd, kt);
+  dst_place = el_displaced_closures::release_displaced_closures(e, vars, ir::NdVar { n: found }, ir::NdVar { n: found }, pt);
+  group_elem_end(e, vars, g!, [el::cl(e, "OpCopyRecord", [src_code, dst_place, ir::NdInt { n: kt + bit }])], true)
+}
+
+// `use_analysis::place_root`: the variable itself, or the root of an `OpGet…` read's first
+// argument; -1 for anything else.
+pub fn use_place_root(e: el::El, n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => use_place_root(e, inner),
+    NdVar { n: v } => v,
+    NdCall { def_nr, args } => if starts_with(el::def(e, def_nr).name, "OpGet") && len(args) > 0 { use_place_root(e, args[0]) } else { -1 },
+    _ => -1
+  }
+}
+
+// `Parser::stage_source_inside_place` (`@FR-H-Copy`): a source that may lie inside the place —
+// it reads THROUGH the place, or is a call whose result borrows a parameter reading its root — is
+// copied into a `__ref_p2_N` of its own before the write releases the place.  A local is not
+// staged, and neither is the place itself (`c.tp = c.tp`), the copy's identity no-op
+// (`@FR-H-CopySelf`).  A call's answer bound to a local is that copy; any other source is read
+// once into a view, and an absent one stays absent.
+//
+// A choice (`if`, `match`, `??`) is asked arm by arm, and only the arm whose value lies inside is
+// staged (loft#3014): a condition reads the place before the write, and an arm that makes its record
+// has nothing in the place.  `LOFT_NO_ARM_STAGE=1` asks the choice as one source.
+pub fn staged_place_source(e: el::El, vars: el_vars::Vars, place: ir::Node, code: ir::Node, rd: integer, kt: integer) -> ir::Node {
+  root = use_place_root(e, place);
+  if root < 0 {
+    return code;
+  }
+  staged_in(e, vars, place, code, rd, kt, root, binds_inside(e, vars, code, place))
+}
+
+// `staged_place_source` for a value of a larger choice, `bound` where that choice binds a local to
+// a value inside the place.
+pub fn staged_in(e: el::El, vars: el_vars::Vars, place: ir::Node, code: ir::Node, rd: integer, kt: integer, root: integer, bound: boolean) -> ir::Node {
+  if env_variable("LOFT_NO_ARM_STAGE") != null {
+    return staged_leaf(e, vars, place, code, rd, kt, root, false);
+  }
+  staged_arms(e, vars, place, code, rd, kt, root, bound)
+}
+
+fn staged_arms(e: el::El, vars: el_vars::Vars, place: ir::Node, code: ir::Node, rd: integer, kt: integer, root: integer, bound: boolean) -> ir::Node {
+  if !ends_in_value(code) {
+    return staged_leaf(e, vars, place, code, rd, kt, root, bound);
+  }
+  match code {
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: staged_arms(e, vars, place, inner, rd, kt, root, bound) },
+    NdIf { cond, t, f } => {
+      then = staged_arms(e, vars, place, t, rd, kt, root, bound);
+      ir::NdIf { cond: cond, t: then, f: staged_arms(e, vars, place, f, rd, kt, root, bound) }
+    },
+    NdBlock { block } => {
+      ops = block[0].operators;
+      el_ir::v_block(ops[0..len(ops) - 1] + [staged_arms(e, vars, place, ops[len(ops) - 1]!, rd, kt, root, bound)], block[0].result[0] ?? ir::TyVoid, block[0].name)
+    },
+    NdInsert { items } => ir::NdInsert { items: items[0..len(items) - 1] + [staged_arms(e, vars, place, items[len(items) - 1]!, rd, kt, root, bound)] },
+    _ => code
+  }
+}
+
+// Is `n` a choice or a block, whose value is the one it ends in?  A record's literal is a value
+// itself, and so is the copy a write through a link made of a view.
+pub fn ends_in_value(n: ir::Node) -> boolean {
+  match n {
+    NdSpan { inner } => ends_in_value(inner),
+    NdIf => true,
+    NdBlock { block } => len(block[0].operators) > 0 && block[0].name != "Object" && block[0].name != "EnumUnitLit" && block[0].name != "materialized_amp_field",
+    NdInsert { items } => len(items) > 0,
+    _ => false
+  }
+}
+
+// Does `n` bind a heap local to the place, or to a value read through it?  An arm that ends in
+// such a local, or calls with one, may answer a value inside the place.
+pub fn binds_inside(e: el::El, vars: el_vars::Vars, n: ir::Node, place: ir::Node) -> boolean {
+  match n {
+    NdSet { var, inner } => {
+      if own::is_dbref(el_types::base(el_vars::tp(vars, var))) && (el_place_node::same_place_node(e, inner, place) || reads_through(e, inner, place)) {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    if binds_inside(e, vars, c, place) {
+      return true;
+    }
+  }
+  false
+}
+
+// One value of the source, staged where it may lie inside the place.  `bound`: a local of the
+// choice around it is bound to a value inside.
+fn staged_leaf(e: el::El, vars: el_vars::Vars, place: ir::Node, code: ir::Node, rd: integer, kt: integer, root: integer, bound: boolean) -> ir::Node {
+  call = false;
+  views_root = match el_ir::unspan(code) {
+    NdVar { n: _ } => bound,
+    NdBlock { block } => block[0].name != "Object" && reads_through(e, code, place),
+    NdCall { def_nr } => if starts_with(el::def(e, def_nr).name, "Op") {
+      reads_through(e, code, place) || (bound && len(el_ir::vars_read(code, [])) > 0)
+    } else {
+      call = true;
+      returns_argument_view(el::def(e, def_nr)) && (bound || el_ir::reads_var(code, root))
+    },
+    _ => reads_through(e, code, place)
+  };
+  if !views_root {
+    return code;
+  }
+  if call {
+    w = el_vars::work_ref_p2(vars, ir::TyReference { n: rd, dep: [] });
+    return el_ir::v_block([el_ir::v_set(w, code), ir::NdVar { n: w }], ir::TyReference { n: rd, dep: [w] }, "staged_place_source");
+  }
+  // A local is a view already; any other source is read once, into one.
+  view = match el_ir::unspan(code) { NdVar { n } => n, _ => -1 };
+  ops: vector<ir::Node> = [];
+  if view < 0 {
+    view = el_vars::work_ref_p2(vars, ir::TyReference { n: rd, dep: [root] });
+    el_vars::set_skip_free(vars, view, "stage_source_inside_place");
+    el_vars::mark_inline(vars, view, "stage_source_inside_place");
+    ops += [el_ir::v_set(view, code)];
+  }
+  w = el_vars::work_ref_p2(vars, ir::TyReference { n: rd, dep: [] });
+  k = ir::NdInt { n: kt };
+  copy = el_ir::v_block([el_ir::v_set(w, ir::NdNull), el::cl(e, "OpDatabase", [ir::NdVar { n: w }, k]), el::cl(e, "OpCopyRecord", [ir::NdVar { n: view }, ir::NdVar { n: w }, k]), ir::NdVar { n: w }], ir::TyReference { n: rd, dep: [w] }, "staged_place_source");
+  absent = el::cl(e, "OpRefIsNull", [ir::NdVar { n: view }]);
+  ops += [el_ir::v_if(absent, el::cl(e, "OpNullRefSentinel", []), copy)];
+  el_ir::v_block(ops, ir::TyReference { n: rd, dep: [w] }, "staged_place_source")
+}

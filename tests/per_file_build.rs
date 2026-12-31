@@ -1395,6 +1395,68 @@ fn main() {
     );
 }
 
+/// `@FR-O-Oracle` (@PLN253) — a function on a circle of calls through more than one file keeps the
+/// class it had as parsed, during the scope pass and after it.  `p::first` and `q::second` answer each
+/// other; read again after the pass, the class of `p::first` hangs on the body of `q::second` in the
+/// whole build and on its header where `p` is built alone, and `w` is bound by an exchange in one
+/// and by a join in the other.  Answers by hand: `first(v, 3)` ends at `pick(v, 0)`, `first(v, 2)`
+/// at the record made below 1.
+/// @falsified-at 03747ade59: `p` alone binds `w` by a join where its cut exchanges.
+#[test]
+fn a_lone_member_reads_its_own_class_on_a_circle_as_the_whole_build_does() {
+    each_member_alone_is_its_cut(
+        "circle_class",
+        &[
+            (
+                "lib/r.loft",
+                r#"pub struct Row { pub key: text, pub n: integer }
+pub fn pick<T>(v: vector<T>, i: integer) -> T { v[i % len(v)]! }
+"#,
+            ),
+            (
+                "lib/p.loft",
+                r#"use r;
+use q;
+pub fn first(v: vector<r::Row>, n: integer) -> r::Row {
+  if n <= 0 { return r::Row { key: "e", n: n }; }
+  if n > 1 {
+    w = first([r::Row { key: "g", n: 0 }, r::Row { key: "h{n}", n: n }], n - 3);
+  }
+  res = q::second(v, n - 1);
+  res
+}
+"#,
+            ),
+            (
+                "lib/q.loft",
+                r#"use r;
+use p;
+pub fn second(v: vector<r::Row>, n: integer) -> r::Row {
+  if n <= 0 { return r::pick(v, 0); }
+  res = p::first(v, n - 1);
+  res
+}
+"#,
+            ),
+            (
+                "whole.loft",
+                r#"use r;
+use p;
+use q;
+fn main() {
+  v = [r::Row { key: "g", n: 1 }, r::Row { key: "h", n: 3 }];
+  a = p::first(v, 3);
+  b = p::first(v, 2);
+  println("{a.key}{a.n} {b.key}{b.n} {v[0]!.key}{v[0]!.n}");
+}
+"#,
+            ),
+        ],
+        &["p", "q"],
+        "g1 e0 g1",
+    );
+}
+
 /// `@FR-R-ElemFirst` (@PLN253) — a vector a placed function fills is built in the field of the
 /// element it is appended with, as the whole build builds it: whether the function mints into the
 /// buffer it is handed is read from its header (`fills_buffer`), its body being elsewhere.

@@ -28,7 +28,6 @@ use el_left_values;
 use el_group;
 use el_group_several;
 use el_vp_census;
-use el_ex_place;
 use el_ex_instance_rewrite;
 use el_ex_format;
 use el_ex_match;

@@ -347,14 +347,18 @@ pub fn release(w: W, start: integer) {
 
 fn has_any(b: ir::Bundle, ops: vector<ir::Node>, kind: integer) -> boolean {
   found = [false];
-  opt_non_sentinel::walk(ir::NdInsert { items: ops }, fn(n: ir::Node) {
-    match n {
-      NdYield { inner: _ } => { if kind == 0 { found[0] = true; } },
-      NdParallel { arms: _ } => { if kind == 0 { found[0] = true; } },
-      NdLoop { block: _ } => { if kind == 1 { found[0] = true; } },
-      _ => {},
+  for op in ops {
+    if !found[0]! {
+      opt_non_sentinel::walk(op, fn(n: ir::Node) {
+        match n {
+          NdYield { inner: _ } => { if kind == 0 { found[0] = true; } },
+          NdParallel { arms: _ } => { if kind == 0 { found[0] = true; } },
+          NdLoop { block: _ } => { if kind == 1 { found[0] = true; } },
+          _ => {},
+        }
+      });
     }
-  });
+  }
   found[0]!
 }
 
@@ -381,11 +385,21 @@ fn nest_state(b: ir::Bundle, loops: vector<ir::Block>) -> integer {
 fn direct(v: ir::Node, out: vector<ir::Block>) {
   match v {
     NdLoop { block } => { out += [block[0]]; },
-    _ => {
-      for c in el_ir::children(v) {
-        direct(c, out);
-      }
-    },
+    NdSpan { pos: _, inner } => direct(inner, out),
+    NdCall { def_nr: _, args } => for c in args { direct(c, out); },
+    NdCallRef { var: _, args } => for c in args { direct(c, out); },
+    NdBlock { block } => for c in block[0].operators { direct(c, out); },
+    NdInsert { items } => for c in items { direct(c, out); },
+    NdTuple { items } => for c in items { direct(c, out); },
+    NdParallel { arms } => for c in arms { direct(c, out); },
+    NdSet { var: _, inner } => direct(inner, out),
+    NdReturn { inner } => direct(inner, out),
+    NdDrop { inner } => direct(inner, out),
+    NdYield { inner } => direct(inner, out),
+    NdTuplePut { var: _, idx: _, inner } => direct(inner, out),
+    NdIf { cond, t, f } => { direct(cond, out); direct(t, out); direct(f, out); },
+    NdIter { var: _, create, next, init } => { direct(create, out); direct(next, out); direct(init, out); },
+    _ => {},
   }
 }
 
@@ -399,18 +413,20 @@ fn counters_of(rc: loop_shape::RangeCounters) -> vector<integer> {
 
 fn steps(ops: vector<ir::Node>, counters: vector<integer>) -> integer {
   n = [0];
-  opt_non_sentinel::walk(ir::NdInsert { items: ops }, fn(m: ir::Node) {
-    match m {
-      NdSet { var, inner: _ } => {
-        for c in counters {
-          if c == var {
-            n[0] = n[0]! + 1;
+  for op in ops {
+    opt_non_sentinel::walk(op, fn(m: ir::Node) {
+      match m {
+        NdSet { var, inner: _ } => {
+          for c in counters {
+            if c == var {
+              n[0] = n[0]! + 1;
+            }
           }
-        }
-      },
-      _ => {},
-    }
-  });
+        },
+        _ => {},
+      }
+    });
+  }
   n[0]!
 }
 
