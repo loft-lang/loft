@@ -159,7 +159,7 @@ pub fn walked_place(e: el::El, vars: el_vars::Vars, code: ir::Node) -> el_vars::
   root = const_view_root(e, read, true);
   kept = if root >= 0 && root < len(vars.vars) && vars.vars[root].value_const { root } else { -1 };
   field = if kept < 0 { frozen_field_origin(e, vars, read, true) } else { "" };
-  el_vars::WalkedPlace { root: kept, field: if field.starts_with("closure:") { "" } else { field }, constant: of_code(e, vars, read) }
+  el_vars::WalkedPlace { root: kept, field: if field.starts_with("closure:") { "" } else { field }, constant: of_code(e, vars, code) }
 }
 
 // The same as far as a constant goes: a walk that builds a list or a text, and a pattern's capture.
