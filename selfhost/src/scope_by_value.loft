@@ -31,8 +31,6 @@ use scope_closure_copy;
 use scope_displaced_closure;
 use scope_wrapped_builds;
 
-// The block around an argument a call through a function value hands over.
-pub const HANDED: text = "handed_closure";
 const MAX_BIT = 62;
 const NONE = 65535;
 
@@ -56,7 +54,7 @@ fn bit(i: integer) -> integer {
 
 // Is `a`, an argument of a call through a value, the callee's from the call on?
 pub fn is_handed(a: ir::Node) -> boolean {
-  match a { NdSpan { inner } => is_handed(inner), NdBlock { block } => block[0]!.name == HANDED, _ => false }
+  binds::is_handed(a)
 }
 
 // The local whose closure the argument `a` hands over, -1 for none.
@@ -65,7 +63,7 @@ pub fn handed_local(a: ir::Node) -> integer {
     NdSpan { inner } => handed_local(inner),
     NdBlock { block } => {
       k = len(block[0]!.operators);
-      if block[0]!.name != HANDED || k == 0 {
+      if block[0]!.name != binds::HANDED || k == 0 {
         return -1;
       }
       match scope_fn::unspan(block[0]!.operators[k - 1]!) { NdVar { n: v } => v, _ => -1 }
@@ -349,7 +347,7 @@ fn hand_call(b: ir::Bundle, ops: own::Ops, w: Walk, f: ir::Function, code: ir::N
     }
     hand.any = true;
     mask += bit(i);
-    out += [ir::NdBlock { block: [ir_pass_tree::block(HANDED, [given], ir_pass_tree::without_deps(params[i] ?? ir::TyVoid), NONE)] }];
+    out += [ir::NdBlock { block: [ir_pass_tree::block(binds::HANDED, [given], ir_pass_tree::without_deps(params[i] ?? ir::TyVoid), NONE)] }];
   }
   if mask != 0 {
     hand.masks += [mask];

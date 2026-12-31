@@ -260,7 +260,7 @@ fn value_signature(b: ir::Bundle, d: integer) -> text {
 // A signature key with every place mode (2) read as a link (1): what `value_signature` answers.
 fn linked_key(key: text) -> text {
   ps = sig_params(key);
-  "{[for p in ps { "{p.shape}:{if p.mode > 0 { 1 } else { 0 }}" }].join(",")}->{sig_ret(key)}"
+  "{[for p in ps { "{p.shape}:{if p.mode == 1 || p.mode == 2 { 1 } else { 0 }}" }].join(",")}->{sig_ret(key)}"
 }
 
 fn writes(fns: vector<integer>, d: integer) -> boolean {
@@ -290,9 +290,9 @@ fn promo_base(t: ir::TypeT) -> ir::TypeT {
   }
 }
 
-// `dispatch_arm`: the arm calling `d`, or why not.
+// `dispatch_arm`: the arm of function value `value`, calling `d`, or why not.
 #long "inherited"
-fn dispatch_arm(x: Cx, d: integer, ret: text, buf: boolean, places: vector<boolean>, out: &text) -> text {
+fn dispatch_arm(x: Cx, value: integer, d: integer, ret: text, buf: boolean, places: vector<boolean>, out: &text) -> text {
   def = x.b.data.definitions[d]!;
   args: vector<text> = [];
   mask = 0;
@@ -371,7 +371,7 @@ fn dispatch_arm(x: Cx, d: integer, ret: text, buf: boolean, places: vector<boole
     request_twin(x, arm);
   }
   call = "{cgen_names::twin_name_mode(x.b, x.dups, arm, x.per_file)}({cx_args(args)})";
-  out += "    case INT64_C({d}): {{";
+  out += "    case INT64_C({value}): {{";
   for w in buffers {
     out += " loft_text {w} = {{ 0, 0, 0 }};";
   }
@@ -481,6 +481,13 @@ fn dispatcher(x: Cx, fns: vector<integer>, key: text, id: integer, buf: boolean,
     out += "    switch (loft_ud) {{\n#else\n    switch (f.d) {{\n#endif\n";
     want = linked_key(key);
     places: vector<boolean> = [for p in ps { p.mode == 2 }];
+    // A closure handed over (3) reaches each function's owning version.
+    handed = 0;
+    for p in ps {
+      if p.mode == 3 && p#index <= 62 {
+        handed = handed | (1 << p#index);
+      }
+    }
     for v in x.fn_values {
       if !v {
         continue;
@@ -502,7 +509,8 @@ fn dispatcher(x: Cx, fns: vector<integer>, key: text, id: integer, buf: boolean,
         }
         return "a function value {x.b.data.definitions[d]!.name} the unit does not write (a native as a value)";
       }
-      why = dispatch_arm(x, d, ret, buf, places, out);
+      to = if handed == 0 { d } else { binds::owning_instance(x.b, d, handed) };
+      why = dispatch_arm(x, d, to, ret, buf, places, out);
       if why != "" {
         return why;
       }

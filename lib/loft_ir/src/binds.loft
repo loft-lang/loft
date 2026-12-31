@@ -3496,6 +3496,54 @@ pub fn released_params(d: ir::Definition) -> integer {
   if at < 0 { 0 } else { nm[at + 3..nm.size()] as integer ?? 0 }
 }
 
+// The block around an argument a call through a function value hands over
+// (`scope_by_value`, `@FR-L-CapOwn`).
+pub const HANDED: text = "handed_closure";
+
+// Is `a`, an argument of a call through a value, the callee's from the call on?
+pub fn is_handed(a: ir::Node) -> boolean {
+  match a { NdSpan { inner } => is_handed(inner), NdBlock { block } => block[0]!.name == HANDED, _ => false }
+}
+
+// The arguments a call through a value hands over, as a parameter mask.
+pub fn handed_mask(args: vector<ir::Node>) -> integer {
+  mask = 0;
+  for a in args {
+    if a#index <= 62 && is_handed(a) {
+      mask = mask | (1 << a#index);
+    }
+  }
+  mask
+}
+
+// The masks the calls of `n` hand closures over with, each once.
+pub fn handed_masks(n: ir::Node, out: vector<integer>) {
+  match n {
+    NdCallRef { args } => {
+      m = handed_mask(args);
+      if m != 0 && !out.contains(m) {
+        out += [m];
+      }
+    },
+    _ => {}
+  }
+  for c in children(n) {
+    handed_masks(c, out);
+  }
+}
+
+// The version of `d` that owns the closures at `mask`, or `d` itself where its body cannot.
+pub fn owning_instance(b: ir::Bundle, d: integer, mask: integer) -> integer {
+  of = b.data.definitions[d]!;
+  want = "{of.name}@mv{mask}";
+  for o in b.data.definitions {
+    if o.name == want && o.source == of.source {
+      return o#index;
+    }
+  }
+  d
+}
+
 // Does this function release what `&` parameter `i` holds where it writes another closure there?
 pub fn releases_param(d: ir::Definition, i: integer) -> boolean {
   i <= 62 && (released_params(d) & (1 << i)) != 0
