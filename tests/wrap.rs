@@ -1837,10 +1837,11 @@ fn run_test_inner(
     let mut all_fns = entry_point_names(&p_data, start_def);
     // A program whose `main` answers a value is started like any other, and the answer released.
     let main = p_data.def_nr("n_main");
-    if all_fns.is_empty() && main != u32::MAX {
-        if p_data.def(main).attributes().iter().all(|a| a.hidden) {
-            all_fns.push("main".to_string());
-        }
+    if all_fns.is_empty()
+        && main != u32::MAX
+        && p_data.def(main).attributes().iter().all(|a| a.hidden)
+    {
+        all_fns.push("main".to_string());
     }
     if all_fns.is_empty() {
         // Every function of the file was refused as it expects: nothing is left to run.

@@ -8878,7 +8878,7 @@ mod tests {
     #[test]
     #[ignore = "a fault on purpose: the control step of miri.yml's `miri` and `asan` jobs"]
     fn a_read_past_a_block_is_for_the_checker_to_report() {
-        let block = vec![7u8; 16];
+        let block = Box::new([7u8; 16]);
         let past = std::hint::black_box(block.as_ptr()).wrapping_add(16);
         std::hint::black_box(unsafe { past.read_volatile() });
     }
