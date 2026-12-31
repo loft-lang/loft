@@ -278,7 +278,8 @@ pub STOPPED_DROPS = 1000004;
 pub LAZY_DRIVER = 1000006;
 // `State.native` when it is time to look for replaced functions (`look_at`).
 pub LOOK = 1000005;
-pub PLACED_CALL = 1000006;
+// The function called runs in a placed library's worker (`fn_call`).
+pub PLACED_CALL = 1000007;
 pub NEVER = 9223372036854775807;
 // `State.elen` of a run whose functions may be replaced, or routed to placed library workers.
 pub OPEN_CODE = -1;

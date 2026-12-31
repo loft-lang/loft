@@ -6272,3 +6272,61 @@ placement = "process"
 pub fn add(a: integer, b: integer) -> integer { a + b + 1 }
 --- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/control/libs <d>/control/consumer.loft
 v = 6
+=== a_placed_call_takes_no_store_that_stays_taken
+--- file slots/consumer.loft
+// (A run has 65535 stores: two that stay per round end them before round 33000.)
+use parity::*;
+fn main() {
+  acc = 0;
+  for i in 0..40000 {
+    p = make_p(i);
+    acc += sum_p(p);
+    v = range_v(4);
+    acc += len(v);
+  }
+  println("acc {acc}");
+}
+--- file slots/libs/parity/src/parity.loft
+pub struct P { pub x: integer, pub y: integer }
+pub fn make_p(x: integer) -> P { P { x: x, y: x * 2 } }
+pub fn sum_p(p: P) -> integer { p.x + p.y }
+pub fn range_v(n: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  for i in 0..n { out += [i]; }
+  out
+}
+--- file slots/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "inproc"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/slots/libs <d>/slots/consumer.loft
+acc 2400100000
+--- file slots/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 0 LOFT_NO_NATIVE_LIBS=1 --interpret --lib <d>/slots/libs <d>/slots/consumer.loft
+acc 2400100000
+=== a_compiled_program_that_insists_on_placement_is_refused
+--- file insist/consumer.loft
+use parity::*;
+fn main() { println("v = {add(2, 3)}"); }
+--- file insist/libs/parity/src/parity.loft
+pub fn add(a: integer, b: integer) -> integer { a + b }
+--- file insist/libs/parity/loft.toml
+[package]
+name = "parity"
+version = "0.1.0"
+
+[library]
+placement = "process"
+--- loft 1 LOFT_REQUIRE_PLACEMENT=1 --native --lib <d>/insist/libs <d>/insist/consumer.loft
+loft: LOFT_REQUIRE_PLACEMENT is set, but `--native` compiles a library's own body into the program binary, so its calls do not cross a process boundary, so 1 library/libraries that declared `placement = "process"` would run in-process without isolation.
+--- loft 0 --native --lib <d>/insist/libs <d>/insist/consumer.loft
+v = 5

@@ -2348,21 +2348,21 @@ lsp_diagnostics.rs	unknown_call_carries_a_structured_suggestion	closed: selfhost
 lsp_diagnostics.rs	unknown_symbol_is_reported_at_the_reference_site	closed: selfhost/tests/lang_server_test.loft::test_a_finding_is_told_and_taken_back
 lsp_diagnostics.rs	superseded_steer_carries_a_structured_suggestion_on_the_call_name	closed: selfhost/tests/lang_server_test.loft::test_a_call_of_what_is_superseded
 lsp_diagnostics.rs	a_fix_without_an_edit_still_reaches_the_editor	closed: selfhost/tests/lang_server_test.loft::test_a_finding_without_an_edit_still_tells_its_ways_out
-c_emit.rs	a_returned_vector_builds_in_the_callers_buffer	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-c_emit.rs	a_record_result_travels_as_a_struct_in_the_c	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-c_emit.rs	a_split_read_by_index_keeps_its_pieces_as_a_table	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-c_emit.rs	a_loop_holds_its_callees_headers_and_rederives_a_base_under_growth	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-c_emit.rs	a_counted_push_loop_pushes_through_a_window	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-c_emit.rs	a_loop_twin_past_the_size_bound_is_declared_inline	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-c_emit.rs	a_counter_write_inside_its_vector_takes_no_index_test	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-c_emit.rs	a_closure_built_outside_a_loop_takes_no_kept_record_handover	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-c_emit.rs	a_kept_record_handover_asks_only_the_names_that_can_hold_the_record	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-c_emit.rs	a_shipped_build_is_one_unit_whatever_the_split_switch_says	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-c_emit.rs	a_parted_function_releases_through_its_table	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-c_emit.rs	a_programs_c_is_the_same_on_every_emission	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-c_emit.rs	a_programs_tuple_types_are_numbered_the_same_on_every_emission	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-c_emit.rs	a_programs_constants_are_written_the_same_every_run_and_from_the_image	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-c_emit.rs	only_a_unit_that_maps_a_file_compiles_the_foreign_record	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_returned_vector_builds_in_the_callers_buffer	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_record_result_travels_as_a_struct_in_the_c	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_split_read_by_index_keeps_its_pieces_as_a_table	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_loop_holds_its_callees_headers_and_rederives_a_base_under_growth	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_counted_push_loop_pushes_through_a_window	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_loop_twin_past_the_size_bound_is_declared_inline	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_counter_write_inside_its_vector_takes_no_index_test	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_closure_built_outside_a_loop_takes_no_kept_record_handover	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_kept_record_handover_asks_only_the_names_that_can_hold_the_record	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_shipped_build_is_one_unit_whatever_the_split_switch_says	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_parted_function_releases_through_its_table	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_programs_c_is_the_same_on_every_emission	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_programs_tuple_types_are_numbered_the_same_on_every_emission	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	a_programs_constants_are_written_the_same_every_run_and_from_the_image	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+c_emit.rs	only_a_unit_that_maps_a_file_compiles_the_foreign_record	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
 lsp_diagnostics.rs	the_code_links_to_an_anchor_that_exists	closed: selfhost/tests/repository_test.loft::test_every_code_a_diagnostic_carries_is_in_the_index
 expectation_credit.rs	a_bogus_expectation_after_a_firing_cell_is_refused	closed: selfhost/tests/called_test.loft::test_what_a_test_file_expects (the case of that name)
 expectation_credit.rs	a_bogus_expectation_before_a_firing_cell_is_refused_too	closed: selfhost/tests/called_test.loft::test_what_a_test_file_expects (the case of that name)
@@ -2478,18 +2478,18 @@ arc_e_program_cache.rs	lib_dependency_edit_invalidates_program_cache	closed: sel
 arc_e_program_cache.rs	manifest_build_signature_invalidates_stale_bundle	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (the case of that name)
 arc_e_program_cache.rs	no_main_script_executes_on_warm_load	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (the case of that name)
 arc_e_program_cache.rs	program_cache_cold_warm_then_drift	closed: selfhost/tests/called_compiled_test.loft::test_a_kept_program (the case of that name)
-width32.rs	a_64_bit_caller_narrows_its_arguments_into_a_32_bit_library	closed: selfhost/tests/called_c_test.loft::test_a_build_of_32_bits (the case of that name)
-width32.rs	a_64_bit_field_stored_in_a_32_bit_slot_is_narrowed	closed: selfhost/tests/called_c_test.loft::test_a_build_of_32_bits (the case of that name)
-width32.rs	a_cast_to_integer_is_an_i32_under_the_regime	closed: selfhost/tests/called_c_test.loft::test_a_build_of_32_bits (the case of that name)
-width32.rs	a_library_keeps_64_bits_with_its_own_width_line	closed: selfhost/tests/called_c_test.loft::test_a_build_of_32_bits (the case of that name)
-width32.rs	a_library_takes_32_bits_with_its_own_width_line	closed: selfhost/tests/called_c_test.loft::test_a_build_of_32_bits (the case of that name)
-width32.rs	a_loop_counter_takes_the_files_width	closed: selfhost/tests/called_c_test.loft::test_a_build_of_32_bits (the case of that name)
-width32.rs	a_removal_in_a_walk_steps_a_32_bit_index_back	closed: selfhost/tests/called_c_test.loft::test_a_build_of_32_bits (the case of that name)
-width32.rs	the_32_bit_regime_computes_in_32_bits	closed: selfhost/tests/called_c_test.loft::test_a_build_of_32_bits (the case of that name)
-width32.rs	the_32_bit_runtime_forms_answer_as_the_64_bit_ones	closed: selfhost/tests/called_c_test.loft::test_a_build_of_32_bits (the case of that name)
-width32.rs	the_standard_library_s_runtime_records_keep_their_layout	closed: selfhost/tests/called_c_test.loft::test_a_build_of_32_bits (the case of that name)
-width32.rs	the_whole_program_switch_reaches_a_library	closed: selfhost/tests/called_c_test.loft::test_a_build_of_32_bits (the case of that name)
-width32.rs	the_wide_ledger_names_what_is_64_bit_and_why	closed: selfhost/tests/called_c_test.loft::test_a_build_of_32_bits (the case of that name)
+width32.rs	a_64_bit_caller_narrows_its_arguments_into_a_32_bit_library	closed: selfhost/tests/called_c_forms_test.loft::test_a_build_of_32_bits (the case of that name)
+width32.rs	a_64_bit_field_stored_in_a_32_bit_slot_is_narrowed	closed: selfhost/tests/called_c_forms_test.loft::test_a_build_of_32_bits (the case of that name)
+width32.rs	a_cast_to_integer_is_an_i32_under_the_regime	closed: selfhost/tests/called_c_forms_test.loft::test_a_build_of_32_bits (the case of that name)
+width32.rs	a_library_keeps_64_bits_with_its_own_width_line	closed: selfhost/tests/called_c_forms_test.loft::test_a_build_of_32_bits (the case of that name)
+width32.rs	a_library_takes_32_bits_with_its_own_width_line	closed: selfhost/tests/called_c_forms_test.loft::test_a_build_of_32_bits (the case of that name)
+width32.rs	a_loop_counter_takes_the_files_width	closed: selfhost/tests/called_c_forms_test.loft::test_a_build_of_32_bits (the case of that name)
+width32.rs	a_removal_in_a_walk_steps_a_32_bit_index_back	closed: selfhost/tests/called_c_forms_test.loft::test_a_build_of_32_bits (the case of that name)
+width32.rs	the_32_bit_regime_computes_in_32_bits	closed: selfhost/tests/called_c_forms_test.loft::test_a_build_of_32_bits (the case of that name)
+width32.rs	the_32_bit_runtime_forms_answer_as_the_64_bit_ones	closed: selfhost/tests/called_c_forms_test.loft::test_a_build_of_32_bits (the case of that name)
+width32.rs	the_standard_library_s_runtime_records_keep_their_layout	closed: selfhost/tests/called_c_forms_test.loft::test_a_build_of_32_bits (the case of that name)
+width32.rs	the_whole_program_switch_reaches_a_library	closed: selfhost/tests/called_c_forms_test.loft::test_a_build_of_32_bits (the case of that name)
+width32.rs	the_wide_ledger_names_what_is_64_bit_and_why	closed: selfhost/tests/called_c_forms_test.loft::test_a_build_of_32_bits (the case of that name)
 builder_trigger.rs	a_bare_builder_alone_loads_the_library	closed: selfhost/tests/called_libraries_test.loft::test_builders_load_their_library (the case of that name)
 builder_trigger.rs	a_bare_call_of_a_declared_builder_loads_the_library	closed: selfhost/tests/called_libraries_test.loft::test_builders_load_their_library (the case of that name)
 builder_trigger.rs	a_declared_name_the_source_does_not_carry_as_a_free_fn_never_fires	closed: selfhost/tests/called_libraries_test.loft::test_builders_load_their_library (the case of that name)
@@ -3682,32 +3682,32 @@ issues/runtime_basics.rs	production_mode_panic_sets_had_fatal	closed: selfhost/t
 issues/runtime_basics.rs	issue_403_narrow_vector_for_loop_terminates	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
 issues/runtime_basics.rs	file_exists_true	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_next
 issues/sweep_findings.rs	plan59_par_worker_over_wrapper_promoted_callee	closed: selfhost/tests/called_programs_test.loft::test_what_programs_answer_last
-hoist_gate.rs	a_field_reached_vector_hoists_and_fuses	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-hoist_gate.rs	a_growing_write_beside_an_in_place_one_still_declines	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-hoist_gate.rs	a_loop_that_can_reach_the_vector_declines	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-hoist_gate.rs	a_ranged_local_in_a_callee_does_not_decline_the_hoist	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-hoist_gate.rs	a_read_only_loop_hoists	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-hoist_gate.rs	a_scalar_retbuf_writer_does_not_decline_the_hoist	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-hoist_gate.rs	a_two_argument_libm_call_does_not_decline_the_hoist	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-hoist_gate.rs	an_in_place_write_loop_keeps_its_headers	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-hoist_gate.rs	an_in_place_write_through_an_alias_keeps_both_headers	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-hoist_gate.rs	concurrency_and_suspension_decline	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-hoist_gate.rs	mutators_write_a_store	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-hoist_gate.rs	native_op_parameters_are_visible	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-hoist_gate.rs	readers_and_arithmetic_are_store_free	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-hoist_gate.rs	the_fused_shape_is_recognised	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-hoist_gate.rs	the_fused_write_shape_is_recognised	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-hoist_gate.rs	user_fn_is_followed	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-owns_droppable.rs	a_collection_of_droppables_carries_it	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-owns_droppable.rs	a_cycle_reaching_the_hook_only_through_the_back_edge	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-owns_droppable.rs	a_plain_program_answers_false_everywhere	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-owns_droppable.rs	a_self_referential_type_terminates	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-owns_droppable.rs	a_struct_field_carries_it_and_a_plain_field_does_not	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-owns_droppable.rs	a_unit_only_enum_owns_nothing	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-owns_droppable.rs	a_vector_of_wrappers_carries_it	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-owns_droppable.rs	an_enum_payload_carries_it	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-owns_droppable.rs	nesting_carries_it_to_any_depth	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
-owns_droppable.rs	the_droppable_itself_and_a_plain_twin	closed: selfhost/tests/called_c_test.loft::test_the_forms_of_the_written_c
+hoist_gate.rs	a_field_reached_vector_hoists_and_fuses	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+hoist_gate.rs	a_growing_write_beside_an_in_place_one_still_declines	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+hoist_gate.rs	a_loop_that_can_reach_the_vector_declines	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+hoist_gate.rs	a_ranged_local_in_a_callee_does_not_decline_the_hoist	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+hoist_gate.rs	a_read_only_loop_hoists	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+hoist_gate.rs	a_scalar_retbuf_writer_does_not_decline_the_hoist	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+hoist_gate.rs	a_two_argument_libm_call_does_not_decline_the_hoist	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+hoist_gate.rs	an_in_place_write_loop_keeps_its_headers	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+hoist_gate.rs	an_in_place_write_through_an_alias_keeps_both_headers	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+hoist_gate.rs	concurrency_and_suspension_decline	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+hoist_gate.rs	mutators_write_a_store	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+hoist_gate.rs	native_op_parameters_are_visible	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+hoist_gate.rs	readers_and_arithmetic_are_store_free	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+hoist_gate.rs	the_fused_shape_is_recognised	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+hoist_gate.rs	the_fused_write_shape_is_recognised	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+hoist_gate.rs	user_fn_is_followed	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+owns_droppable.rs	a_collection_of_droppables_carries_it	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+owns_droppable.rs	a_cycle_reaching_the_hook_only_through_the_back_edge	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+owns_droppable.rs	a_plain_program_answers_false_everywhere	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+owns_droppable.rs	a_self_referential_type_terminates	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+owns_droppable.rs	a_struct_field_carries_it_and_a_plain_field_does_not	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+owns_droppable.rs	a_unit_only_enum_owns_nothing	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+owns_droppable.rs	a_vector_of_wrappers_carries_it	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+owns_droppable.rs	an_enum_payload_carries_it	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+owns_droppable.rs	nesting_carries_it_to_any_depth	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
+owns_droppable.rs	the_droppable_itself_and_a_plain_twin	closed: selfhost/tests/called_c_forms_test.loft::test_the_forms_of_the_written_c
 owns_droppable.rs	a_missing_type_is_not_an_error	leaves: a number of a type that is not there, which only the Rust table can be asked for
 p254_cache_poisoning.rs	a_symbolised_build_is_not_served_the_stripped_one	closed: selfhost/tests/private_cache_test.loft::test_a_kept_binary_is_closed_to_others_and_used_again
 p254_cache_poisoning.rs	first_run_creates_cache_with_safe_permissions	closed: selfhost/tests/private_cache_test.loft::test_a_kept_binary_is_closed_to_others_and_used_again
@@ -3924,3 +3924,47 @@ store_paged_hostile.rs	an_entry_takes_no_more_than_its_file_holds	closed: selfho
 store_paged_hostile.rs	a_plain_http_read_of_another_machine_says_so_once	closed: selfhost/tests/called_layouts_test.loft::test_what_a_guarded_image_answers
 store_paged_hostile.rs	a_type_that_holds_itself_is_refused_by_the_entry_and_loads_whole	closed: selfhost/tests/called_layouts_test.loft::test_what_a_damaged_image_answers
 store_image_guard.rs	the_guard_says_whether_a_store_is_the_one_that_was_written	closed: selfhost/tests/called_layouts_test.loft::test_what_a_guarded_image_answers
+ownership_drop_gate.rs	every_cell_releases_each_resource_once_on_the_interpreter	closed: selfhost/tests/said_drop_gate_test.loft::test_ownership_drop_gate_1 (said/ownership_drop_gate.txt)
+ownership_drop_gate.rs	every_cell_releases_each_resource_once_on_native_1	closed: selfhost/tests/said_drop_gate_test.loft::test_ownership_drop_gate_1 (said/ownership_drop_gate.txt)
+ownership_drop_gate.rs	every_cell_releases_each_resource_once_on_native_4	closed: selfhost/tests/said_drop_gate_test.loft::test_ownership_drop_gate_1 (said/ownership_drop_gate.txt)
+ownership_drop_gate.rs	every_cell_releases_each_resource_once_on_native_5	closed: selfhost/tests/said_drop_gate_test.loft::test_ownership_drop_gate_1 (said/ownership_drop_gate.txt)
+ownership_drop_gate.rs	every_cell_releases_each_resource_once_on_native_7	closed: selfhost/tests/said_drop_gate_test.loft::test_ownership_drop_gate_1 (said/ownership_drop_gate.txt)
+ownership_drop_gate.rs	every_cell_releases_each_resource_once_on_native_8	closed: selfhost/tests/said_drop_gate_test.loft::test_ownership_drop_gate_1 (said/ownership_drop_gate.txt)
+ownership_drop_gate.rs	every_cell_releases_each_resource_once_on_native_9	closed: selfhost/tests/said_drop_gate_test.loft::test_ownership_drop_gate_1 (said/ownership_drop_gate.txt)
+ownership_drop_gate.rs	every_cell_releases_each_resource_once_on_native_10	closed: selfhost/tests/said_drop_gate_test.loft::test_ownership_drop_gate_1 (said/ownership_drop_gate.txt)
+ownership_drop_gate.rs	every_cell_releases_each_resource_once_on_native_11	closed: selfhost/tests/said_drop_gate_test.loft::test_ownership_drop_gate_1 (said/ownership_drop_gate.txt)
+ownership_drop_gate.rs	every_cell_releases_each_resource_once_on_native_14	closed: selfhost/tests/said_drop_gate_test.loft::test_ownership_drop_gate_1 (said/ownership_drop_gate.txt)
+ownership_drop_gate.rs	every_cell_releases_each_resource_once_on_native_15	closed: selfhost/tests/said_drop_gate_test.loft::test_ownership_drop_gate_1 (said/ownership_drop_gate.txt)
+ownership_fuzz_gate.rs	fuzz_gate_map54_fast_loop	closed: selfhost/tests/said_drop_gate_test.loft::test_ownership_drop_gate_1 (said/ownership_drop_gate.txt)
+ownership_fuzz_gate.rs	fuzz_gate_map54_full_replay	closed: selfhost/tests/said_drop_gate_test.loft::test_ownership_drop_gate_1 (said/ownership_drop_gate.txt)
+ownership_drop_gate.rs	a_refused_cell_is_a_compile_error_and_a_once_cell_is_not	closed: selfhost/tests/called_test.loft::test_where_a_message_stands (said/calls_places.txt)
+ownership_drop_gate.rs	every_cell_disagreeing_with_the_lease_rules_names_its_open_deviation	closed: selfhost/tests/called_test.loft::test_where_a_message_stands (said/calls_places.txt)
+ownership_drop_gate.rs	every_cell_is_distinct_and_mints	leaves: it checks the generator of the Rust test; the cells it made are programs now
+ownership_drop_gate.rs	the_scorer_names_each_kind_of_wrong_release	leaves: it checks the scorer of the Rust test; a held program is compared with the whole trace
+placement_parity.rs	placement_does_not_change_how_many_stores_a_run_needs	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (said/calls_placement.txt)
+placement_parity.rs	native_does_not_place_and_says_so_when_asked_to_insist	closed: selfhost/tests/called_compiled_test.loft::test_a_library_in_another_process_answers_the_same (said/calls_placement.txt)
+fuzz_differential.rs	keyed_generated_agree_across_backends	closed: selfhost/tests/called_compiled_test.loft::test_what_both_backends_do_alike (said/calls_generated.txt)
+c_emit.rs	a_construct_outside_the_scalar_subset_is_refused_by_name	closed: selfhost/tests/called_compiled_test.loft::test_what_both_backends_do_alike (said/calls_generated.txt)
+native_loader.rs	a_sibling_compile_does_not_take_over_this_program_s_stub_set	leaves: it guards a process-wide table of the Rust loader, which loft in loft does not have
+placement_worker.rs	a_fault_in_the_library_is_the_callers_error_not_a_dead_worker	leaves: it calls the worker with a function or an argument count that no program can write; the compiler refuses both
+wasm_entry.rs	a_page_s_files_are_read_by_their_name	host: the compiler inside a browser page, which waits for phase P4
+wasm_entry.rs	debug_session_json_surface	host: the compiler inside a browser page, which waits for phase P4
+wasm_entry.rs	debug_start_reports_why_it_did_not_compile	host: the compiler inside a browser page, which waits for phase P4
+wasm_entry.rs	debug_command_without_a_session_says_so	host: the compiler inside a browser page, which waits for phase P4
+leak_cases.rs	leak_cases_native	closed: selfhost/tests/called_ends_test.loft::test_nothing_is_left_behind (said/calls_leaks.txt)
+ownership_oracle.rs	records_clean_on_generated_fuzz_corpus	closed: selfhost/tests/said_drop_gate_test.loft::test_ownership_drop_gate_1 (said/ownership_drop_gate.txt)
+ownership_oracle.rs	records_clean_on_correct_corpus	closed: selfhost/tests/called_ends_test.loft::test_the_store_records_can_speak (said/calls_store_records.txt)
+ownership_oracle.rs	records_flag_an_injected_leak	closed: selfhost/tests/called_ends_test.loft::test_the_store_records_can_speak (said/calls_store_records.txt)
+ownership_oracle.rs	records_flag_an_injected_adopted_leak	closed: selfhost/tests/called_ends_test.loft::test_the_store_records_can_speak (said/calls_store_records.txt)
+ownership_oracle.rs	records_flag_an_injected_free_of_a_view	closed: selfhost/tests/called_ends_test.loft::test_the_store_records_can_speak (said/calls_store_records.txt)
+ownership_oracle.rs	records_flag_an_injected_free_of_a_nullable_view	closed: selfhost/tests/called_ends_test.loft::test_the_store_records_can_speak (said/calls_store_records.txt)
+ownership_oracle.rs	records_flag_an_injected_free_of_a_never_free_binding	closed: selfhost/tests/called_ends_test.loft::test_the_store_records_can_speak (said/calls_store_records.txt)
+layout_descriptor.rs	keyed_collections_emit_iterated_nodes	closed: tests/scripts/a-store-is-laid-out-as-the-golden-says.loft
+common/cross_mode.rs	cross_mode!	leaves: the macro that writes the tests of other files, each of which has a row of its own
+native.rs	native_library_chunks!	closed: lib/*/tests/*.loft (each file is run, on both backends of both halves)
+wrap.rs	library_suite	closed: lib/*/tests/*.loft (each file is run, on both backends of both halves)
+ownership_oracle.rs	store_facts_tell_each_store_in_the_sources_terms	closed: selfhost/tests/called_ends_test.loft::test_the_store_records_can_speak (said/calls_store_records.txt)
+ownership_oracle.rs	findings_name_the_programs_terms	closed: selfhost/tests/called_ends_test.loft::test_the_store_records_can_speak (said/calls_store_records.txt)
+store_facts.rs	a_scoped_image_tells_what_each_store_does_in_the_sources_terms	closed: selfhost/tests/called_ends_test.loft::test_the_store_records_can_speak (said/calls_store_records.txt)
+store_facts.rs	a_walk_holds_the_collection_it_walks	closed: selfhost/tests/called_ends_test.loft::test_the_store_records_can_speak (said/calls_store_records.txt)
+store_facts.rs	an_image_before_the_scope_pass_carries_no_facts	leaves: the image the Rust parser writes is input for the comparison of the two compilers, and goes with it

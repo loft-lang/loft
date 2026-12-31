@@ -989,32 +989,22 @@ fn check_loop_word_args(cx: el::El, b: ir::Bundle, def: ir::Definition?, call_id
   }
 }
 
-// Two types of one name in one file: the later is refused, naming where the first stands.
-fn type_conflict(e: el::El, kind: text, name: text, at: integer) {
-  first = -1;
-  first_kind = "";
-  for n in e.p.nodes {
-    here = match n { SStruct { at: sa, name: sn } => if sn == name { sa } else { -1 }, SEnum { at: ea, name: en } => if en == name { ea } else { -1 }, SAlias { at: aa, name: an } => if an == name { aa } else { -1 }, _ => -1 };
-    if here >= 0 && here < at && (first < 0 || here < first) {
-      first = here;
-      first_kind = match n { SStruct { at: _ } => "struct", SEnum { at: _ } => "enum", _ => "type" };
-    }
-  }
-  if first < 0 {
-    el::error_past(e, el::name_tok(e, at, name) + 1, "{kind} '{name}' conflicts with a type of the same name");
-    return;
-  }
-  p = el::pos_at(e, el::name_tok(e, first, name) + 1);
-  article = if first_kind == "enum" { "an" } else { "a" };
-  el::error_past(e, el::name_tok(e, at, name) + 1, "{kind} '{name}' conflicts with {article} {first_kind} of the same name already defined at {p.file}:{p.line}:{p.pos} — pick a different name");
+// The `;` that ends the declaration at token `at`.
+pub fn semi_tok(e: el::El, at: integer) -> integer {
+  semi = at;
+  #decreases len(e.p.src) - semi
+  while semi < len(e.p.src) && !(e.p.src[semi] is Semi) { semi += 1; }
+  semi
 }
 
-// The declaration of `name` at token `at`, whose name definition `d` of another file holds here already.
+// The declaration of `name` at token `at`, whose name definition `d` holds here already.  A constant's is told where
+// its `;` is passed, which is where its definition stands.
 pub fn clash_with(e: el::El, kind: text, name: text, at: integer, d: integer) {
   p = el::def(e, d).position;
   held = el::def(e, d).def_type;
   first = if held == el::DT_ENUM { "an enum" } else if held == el::DT_STRUCT { "a struct" } else if held == el::DT_TYPE_TEMPLATE { "a type template" } else if held == el::DT_INTERFACE { "an interface" } else if held == el::DT_CONSTANT { "a constant" } else if held == el::DT_ENUM_VALUE { "an enum variant" } else { "a type" };
-  el::error_past(e, el::name_tok(e, at, name) + 1, "{kind} '{name}' conflicts with {first} of the same name already defined at {p.file}:{p.line}:{p.pos} — pick a different name");
+  past = if kind == "constant" { semi_tok(e, at) } else { el::name_tok(e, at, name) + 1 };
+  el::error_past(e, past, "{kind} '{name}' conflicts with {first} of the same name already defined at {p.file}:{p.line}:{p.pos} — pick a different name");
 }
 
 fn check_amp_operand(cx: el::El, at: integer, inner: integer?, st: SynDiagState) {
@@ -1965,12 +1955,11 @@ fn walk_fn_syn_diags(
 
 // Run read-only syntax + declaration semantic diagnostics over `tree`, and over
 // every other file of the program (a warning still reaches only the author of its file).
-pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto: integer) {
+pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer) {
   e.known_names = [];
   for g in ["len", "assert", "panic", "print", "println", "eprint", "eprintln", "sizeof"] { know(e, g); }
   // `@PLN22 Phase 2`: prelude structs/enums (`Format`, `File`, …) are shadowable; only
   // built-in type-keywords (`DT_TYPE`: `integer`, `vector`, `hash`, `sorted`, `iterator`, …) are not.
-  std_types: vector<text> = [];
   for d in b.data.definitions {
     if d.def_type == el::DT_FUNCTION {
       if d.name.starts_with("n_") {
@@ -1982,14 +1971,13 @@ pub fn scan_syntax_diagnostics(e: el::El, b: ir::Bundle, tree: integer, std_upto
     } else if d.def_type == el::DT_ENUM_VALUE || d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM || d.def_type == el::DT_CONSTANT {
       know(e, d.name);
     }
-    if d#index < std_upto && d.def_type == el::DT_TYPE { std_types += [d.name]; }
   }
   for w in el_own_files::all_others(e) {
     stood = el_own_files::enter(e, w);
-    scan_file(e, b, el_own_files::root(e), std_upto, std_types);
+    scan_file(e, b, el_own_files::root(e));
     el_own_files::leave(e, stood);
   }
-  scan_file(e, b, tree, std_upto, std_types);
+  scan_file(e, b, tree);
 }
 
 fn know(e: el::El, name: text) {
@@ -1998,13 +1986,12 @@ fn know(e: el::El, name: text) {
 
 // `scan_syntax_diagnostics` of the file that is current.
 #long "inherited"
-fn scan_file(e: el::El, b: ir::Bundle, tree: integer, std_upto: integer, std_types: const vector<text>) {
+fn scan_file(e: el::El, b: ir::Bundle, tree: integer) {
   if tree < 0 || tree >= len(e.p.nodes) {
     return;
   }
   check_number_separators(e);
   items: vector<integer> = match e.p.nodes[tree]! { SFile { items: it } => it, _ => [] };
-  seen_types: vector<text> = [for t in std_types { t }];
   own_fns = [for d in b.data.definitions if d.def_type == el::DT_FUNCTION && d.source == e.source { d#index }];
   for item in items {
     match e.p.nodes[item]! {
@@ -2032,21 +2019,10 @@ fn scan_file(e: el::El, b: ir::Bundle, tree: integer, std_upto: integer, std_typ
         if st_d >= 0 && !e.default {
           el_groups::advise(e, st_d, fields);
         }
-        if seen_types.contains(sname) {
-          type_conflict(e, "struct", sname, at);
-        } else {
-          seen_types += [sname];
-        }
-        field_names: vector<text> = [];
         for fi in fields {
           fnd = e.p.nodes[fi]!;
           match fnd {
             SFieldDecl { at: fat, fixed, name: fnm, mods } => {
-              if field_names.contains(fnm) {
-                el::diag_error(e, fat, "field `{fnm}` is already declared");
-              } else {
-                field_names += [fnm];
-              }
               has_const_mod = fixed;
               has_virtual_mod = false;
               for mi in mods {
@@ -2091,11 +2067,6 @@ fn scan_file(e: el::El, b: ir::Bundle, tree: integer, std_upto: integer, std_typ
             }
           }
         }
-        if seen_types.contains(ename) {
-          type_conflict(e, "enum", ename, at);
-        } else {
-          seen_types += [ename];
-        }
         for vi in variants {
           match e.p.nodes[vi]! {
             SVariant { at: vat, name: vname, fields: vfields, positional } => {
@@ -2122,14 +2093,7 @@ fn scan_file(e: el::El, b: ir::Bundle, tree: integer, std_upto: integer, std_typ
           }
         }
       }
-      SAlias { at, name: aname, tp: atp } => {
-        check_syn_type(e, atp);
-        if seen_types.contains(aname) {
-          el::diag_error(e, at, "type '{aname}' conflicts with a type of the same name{declared_at(e, aname)}");
-        } else {
-          seen_types += [aname];
-        }
-      }
+      SAlias { tp: atp } => check_syn_type(e, atp),
       SConst { tp: ctp } => check_syn_type(e, ctp),
       SFn { at, is_op, name: fnm, tvars, params, ret, body } => {
         check_syn_type(e, ret);
@@ -3704,14 +3668,6 @@ pub fn report_const_callback_argument(e: el::El, vars: el_vars::Vars, builtin: t
     el::diag_error_coded(e, "const-to-plain-parameter", arg_at, "Cannot pass {what} to `{builtin}`'s callback, whose parameter {nr + 1} is not `const`: their value is read-only, and a plain parameter names the caller's value — declare that parameter `const` if the callback only reads it, or pass a copy of the collection");
     diagnostics::fix_last(e.diags, "declare parameter {nr + 1} of the callback passed to `{builtin}` `const`", "the callback only reads that parameter", "const parameters · @F18");
   }
-}
-
-// Where the type `name` was declared first, for a message that ends in it; "" where nothing holds it.
-fn declared_at(e: el::El, name: text) -> text {
-  d = el::def_nr(e, name);
-  if d < 0 { return ""; }
-  pos = el::def(e, d).position;
-  " already defined at {pos.file}:{pos.line}:{pos.pos}"
 }
 
 // The definition that has the name of the function `name` already: a type, a constant or an interface by its bare

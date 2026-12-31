@@ -565,7 +565,9 @@ pub fn finish_deferred_imports(e: el::El) {
   for di in e.deferred_imports {
     for n in di.names {
       if !el::import_name(e, di.lib_source, di.for_source, n.name, n.bind, di.public, over_stub: true) {
-        el::refuse(e, "an imported name the library does not pass on");
+        by = "";
+        for f in e.source_files { if f.source == di.for_source { by = f.name; } }
+        el::diag_error_pos(e, by, di.line, di.pos, el_def_package::missing_import(e, di.lib_source, n.name, by));
       }
     }
   }
@@ -1519,7 +1521,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
           }
         }
         if el::declares(e) && an != "_" && len([for da in arguments if da.name == an { 1 }]) > 0 {
-          el::diag_error(e, match e.p.nodes[pn] { SParam { at: pat } => pat, _ => e.at }, "Double attribute '{name}.{an}'");
+          el::error_past(e, el::name_tok(e, match e.p.nodes[pn] { SParam { at: pat } => pat, _ => e.at }, an) + 1, "Double attribute '{name}.{an}'");
         }
         if e.first_pass && len(arguments) == limit_count(e) {
           el::diag_error(e, match e.p.nodes[pn] { SParam { at: pat } => pat, _ => e.at }, "`{name}` takes more than {limit_count(e)} parameters — pass a struct instead");

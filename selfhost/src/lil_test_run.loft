@@ -683,7 +683,7 @@ pub fn compile_bundle_with_placed(
     }
     finish_elab_passes(e, tree ?? 0, upto);
     cap_info = sandbox::collect_syntax_caps(e, tree ?? 0);
-    el_diag::scan_syntax_diagnostics(e, e.b, tree ?? 0, upto);
+    el_diag::scan_syntax_diagnostics(e, e.b, tree ?? 0);
     // @C106 — the `#c` arity gate, between the parse and the scope pass (`main`, `loft --tests`).
     post_scope_lints::c_binding_call_unsupported(e, e.b);
 
@@ -2133,7 +2133,7 @@ pub fn read_in_memory(std: ir::Bundle, raw_src: text, raw_f: text, cli_libs: vec
   }
   finish_elab_passes(e, tree!, upto);
   if e.reached {
-    el_diag::scan_syntax_diagnostics(e, e.b, tree!, upto);
+    el_diag::scan_syntax_diagnostics(e, e.b, tree!);
     post_scope_lints::c_binding_call_unsupported(e, e.b);
     if len(e.refused) == 0 {
       b = front_bundle::graft(std, e.b);

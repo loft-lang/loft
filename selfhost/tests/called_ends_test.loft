@@ -18,6 +18,9 @@ fn test_how_a_run_ends() { called::holds("calls_exits", 30); }
 // (loft#1506, loft#1511, loft#1512, loft#1513).
 fn test_a_release_reads_no_freed_memory() { called::holds("calls_poison", 4); }
 
+// What the store records say of programs that are right, and of a release left out or made on purpose.
+fn test_the_store_records_can_speak() { called::holds("calls_store_records", 10); }
+
 // How a program ends that halts, exits or is shipped, on both backends.
 fn test_how_a_program_is_halted() { called::holds("calls_halts", 10); }
 
@@ -34,7 +37,7 @@ fn test_what_stops_a_run() { called::holds("calls_phases", 7); }
 fn test_what_ends_a_program_that_goes_too_deep() { called::holds("calls_depths", 11); }
 
 // Programs that once left a store behind: none does.
-fn test_nothing_is_left_behind() { called::holds("calls_leaks", 1); }
+fn test_nothing_is_left_behind() { called::holds("calls_leaks", 3); }
 
 // Whole runs: with and without `main`, a path in every spelling, `par` over what it hands out, a store file under a
 // later type, a policy over a library, and what is told of a field left out or a null put where none may be.
