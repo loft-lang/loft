@@ -1,0 +1,1804 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I58 — `@FR-E-Place` — a written place that follows its element past the moves its own operands make: each index of
+// the place goes to a variable in front of the write, each move of a list it counts in gets the fix-up of that
+// variable beside it, and a function that makes such a move gets a form that takes the variable by `&`.  What
+// the operands do is `el_place_follow`'s to say.
+
+use ir;
+use binds;
+use diagnostics;
+use el;
+use el_ex_base;
+use el_ir;
+use el_place_follow::*;
+use el_types;
+use el_walk_effects;
+use el_walk_places;
+use el_walk_rec;
+use ir_pass_tree;
+use own;
+use per_file;
+use scope_by_index;
+use scope_fn;
+use scope_held_places;
+use scope_pure_reuse;
+
+// The index of an element that is gone: below every position from either end.
+const GONE = -2147483648;
+
+// The index of an element that was never there, counted from the end past the first.
+const ABSENT = -2147483647;
+
+// The name of an index a place is followed by; the scope pass reads such a variable where the place is found,
+// never before the operands (`scope_args::lift_indices`).
+const FOLLOW_AT = "follow_at";
+
+const WHY = "a place-followed form (@FR-E-Place)";
+
+struct Writes {
+  function: integer,
+  // Where the write stands: its statement's line, and the outermost position in it (`has_at`).
+  line: integer,
+  has_at: boolean,
+  at: ir::Position,
+  body: FollowBody,
+  changed: boolean
+}
+
+fn op(e: el::El, name: text, args: vector<ir::Node>) -> ir::Node {
+  ir::NdCall { def_nr: el::def_nr(e, name), args: args }
+}
+
+fn node_int(n: integer) -> ir::Node {
+  ir::NdInt { n: n }
+}
+
+fn node_var(v: integer) -> ir::Node {
+  ir::NdVar { n: v }
+}
+
+fn block(ops: vector<ir::Node>) -> ir::Node {
+  el_ir::v_block(ops, ir::TyVoid, "place follow")
+}
+
+fn new_var(f: &ir::Function, prefix: text, tp: ir::TypeT) -> integer {
+  el_walk_places::add_unique_var(f, prefix, tp, 65535)
+}
+
+// The position `at` names in `list`, whose length was `more` greater when it was said.
+fn position_in(e: el::El, at: ir::Node, list: ir::Node, more: integer) -> ir::Node {
+  if match at { NdInt { n } => n >= 0, _ => false } {
+    return at;
+  }
+  size = op(e, "OpLengthVector", [list]);
+  if more != 0 {
+    size = op(e, "OpAddInt", [size, node_int(more)]);
+  }
+  el_ir::v_if(op(e, "OpLtInt", [at, node_int(0)]), op(e, "OpAddInt", [at, size]), at)
+}
+
+fn condition(e: el::El, c: Cond) -> ir::Node {
+  op(e, "OpEqInt", [position_in(e, c.at, c.list, 0), node_var(c.index)])
+}
+
+// `then`, where every condition holds.
+fn where_all(e: el::El, conds: vector<Cond>, then: vector<ir::Node>) -> ir::Node {
+  out = block(then);
+  for c in rev(conds) {
+    out = block([el_ir::v_if(condition(e, c), out, ir::NdNull)]);
+  }
+  out
+}
+
+// ── The fix-ups beside the moves ──
+
+// The indices of the levels behind `level`, ended.
+fn below_level(follow: el_walk_rec::FollowPlace, level: integer) -> vector<ir::Node> {
+  [for l in follow.levels if l#index > level && l.index >= 0 { el_ir::v_set(l.index, node_int(GONE)) }]
+}
+
+// `at`, the position of a move, as an operand that may be read twice: what is no variable or literal goes to a
+// variable on `out`.
+fn read_once(f: &ir::Function, at: ir::Node, out: &vector<ir::Node>) -> ir::Node {
+  if simple(at) {
+    return at;
+  }
+  v = new_var(f, "follow_move", scope_by_index::i32_type());
+  out += [el_ir::v_set(v, at)];
+  node_var(v)
+}
+
+fn with_arg(args: vector<ir::Node>, nth: integer, by: ir::Node) -> vector<ir::Node> {
+  [for a in args { if a#index == nth { by } else { a } }]
+}
+
+// `node`, a move of kind `how` of the list the element at `index` stands in, with the fix-up of `index` behind
+// it; `gone` ends what lay in that element where it is the one removed.
+fn move_with_fix_up(e: el::El, f: &ir::Function, node: ir::Node, how: integer, index: integer, gone: vector<ir::Node>, conds: vector<Cond>) -> ir::Node {
+  i = node_var(index);
+  out: vector<ir::Node> = [];
+  if how == EV_INSERT {
+    x = match node { NdSet { var } => var, _ => return node };
+    call = match node { NdSet { inner } => el_ir::unspan(inner), _ => return node };
+    match call {
+      NdCall { def_nr, args } => {
+        at = read_once(f, args[2]!, out);
+        place = position_in(e, at, args[0]!, -1);
+        out += [el_ir::v_set(x, ir::NdCall { def_nr: def_nr, args: with_arg(args, 2, at) })];
+        step = el_ir::v_set(index, op(e, "OpAddInt", [i, node_int(1)]));
+        fix = el_ir::v_if(op(e, "OpLeInt", [place, i]), block([step]), ir::NdNull);
+        made = op(e, "OpNot", [op(e, "OpRefIsNull", [node_var(x)])]);
+        out += [el_ir::v_if(made, where_all(e, conds, [fix]), ir::NdNull)];
+        return ir::NdInsert { items: out };
+      },
+      _ => return node
+    }
+  }
+  match node {
+    NdCall { def_nr, args } => {
+      if how == EV_REVERSE {
+        size = op(e, "OpLengthVector", [args[0]!]);
+        turned = op(e, "OpMinInt", [size, op(e, "OpAddInt", [i, node_int(1)])]);
+        inside = el_ir::v_if(op(e, "OpLtInt", [i, size]), block([el_ir::v_set(index, turned)]), ir::NdNull);
+        fix = el_ir::v_if(op(e, "OpLeInt", [node_int(0), i]), block([inside]), ir::NdNull);
+        return ir::NdInsert { items: [node, where_all(e, conds, [fix])] };
+      }
+      at = read_once(f, args[2]!, out);
+      place = position_in(e, at, args[0]!, 1);
+      removed = new_var(f, "follow_removed", ir::TyBoolean);
+      out += [el_ir::v_set(removed, ir::NdCall { def_nr: def_nr, args: with_arg(args, 2, at) })];
+      ends = [el_ir::v_set(index, node_int(GONE))] + gone;
+      step = el_ir::v_set(index, op(e, "OpMinInt", [i, node_int(1)]));
+      fix = el_ir::v_if(
+        op(e, "OpEqInt", [place, i]),
+        block(ends),
+        block([el_ir::v_if(op(e, "OpLtInt", [place, i]), block([step]), ir::NdNull)])
+      );
+      out += [el_ir::v_if(node_var(removed), where_all(e, conds, [fix]), ir::NdNull)];
+      out += [node_var(removed)];
+      el_ir::v_block(out, ir::TyBoolean, "place follow")
+    },
+    _ => node
+  }
+}
+
+fn note_unwritten(f: ir::Function, why: text) {
+  if follow_report() {
+    eprintln("[place follow] {f.name}: a move without its fix-up: {why}");
+  }
+}
+
+// `code` with the fix-up of the indices of `follow` beside each move it makes, and the followed form of each
+// function that makes one.  `effect_of` has answered that every move in it can be followed.
+pub fn fix_up(e: el::El, f: &ir::Function, code: ir::Node, follow: el_walk_rec::FollowPlace, body: FollowBody) -> ir::Node {
+  kids = [for c in el_ir::children(code) { fix_up(e, f, c, follow, body) }];
+  node = if len(kids) == 0 { code } else { ir_pass_tree::with_children(code, kids) };
+  if node is NdSpan {
+    return node;
+  }
+  ev = event_of(e, f, node, follow, body);
+  if ev.kind == EV_NONE {
+    return node;
+  }
+  if ev.kind == EV_UNKNOWN {
+    note_unwritten(f, ev.why);
+    return node;
+  }
+  if ev.kind == EV_CALL {
+    return followed_call(e, f, node, ev, follow, body);
+  }
+  if ev.kind == EV_RENEW {
+    gone: vector<ir::Node> = [];
+    for l in rev(follow.levels) {
+      if l.index >= 0 {
+        gone = [el_ir::v_set(l.index, node_int(GONE))];
+        break;
+      }
+    }
+    return ir::NdInsert { items: [node, where_all(e, ev.conds, gone)] };
+  }
+  index = follow.levels[ev.level]!.index;
+  if index < 0 {
+    return node;
+  }
+  move_with_fix_up(e, f, node, ev.kind, index, below_level(follow, ev.level), ev.conds)
+}
+
+fn followed_call(e: el::El, f: &ir::Function, node: ir::Node, ev: Event, follow: el_walk_rec::FollowPlace, body: FollowBody) -> ir::Node {
+  args: vector<ir::Node> = match node { NdCall { args } => args, NdCallRef { args } => args, _ => return node };
+  // A callee that leaves the lists as they are stays as it is.
+  none: vector<integer?> = [for _ in args { null }];
+  seen: vector<text> = [];
+  does = callee_effect(e, ev.d, none, ev.handed, seen);
+  if does.why != "" {
+    note_unwritten(f, does.why);
+    return node;
+  }
+  if !does.moves {
+    return node;
+  }
+  match node {
+    NdCallRef { var } => {
+      record = el_walk_places::lookup_fnref_targets(body.targets, var)[0]!.clos_var;
+      if record != 65535 {
+        args += [node_var(record)];
+      }
+    },
+    _ => {}
+  }
+  from = len(follow.levels);
+  for h in ev.handed {
+    if h.from < from {
+      from = h.from;
+    }
+  }
+  given = [for l in follow.levels if l#index >= from && l.index >= 0 { l.index }];
+  behind = written_params(el::def(e, ev.d));
+  list = list_form_serves(e, ev.d, ev.handed);
+  form = -1;
+  if list != null {
+    // Where the element is gone, what lay in it is not found behind it.
+    given = given[0..1];
+    form = list_form(e, ev.d, list!);
+  } else {
+    form = followed_form(e, ev.d, ev.handed, follow, from);
+  }
+  if follow_report() {
+    eprintln("[place follow] {op_name(e, form)} of {el::def(e, form).position.file}");
+  }
+  call_form(e, f, form, args[0..behind], args[behind..len(args)], given, ev.handed[0]!.conds)
+}
+
+fn by_link(e: el::El, f: ir::Function, v: integer) -> ir::Node {
+  if el_types::base(el_walk_places::fn_var_tp(f, v)) is TyRefVar { node_var(v) } else { op(e, "OpCreateStack", [node_var(v)]) }
+}
+
+// `form(args, &index…)`.  Where the callee has the element only under a condition, it gets a copy of each
+// index, handed back when the condition held.
+fn call_form(e: el::El, f: &ir::Function, form: integer, args: vector<ir::Node>, hidden: vector<ir::Node>, given: vector<integer>, conds: vector<Cond>) -> ir::Node {
+  handed = [for a in args { a }];
+  if len(conds) == 0 {
+    for v in given {
+      handed += [by_link(e, f, v)];
+    }
+    return ir::NdCall { def_nr: form, args: handed + hidden };
+  }
+  same = new_var(f, "follow", ir::TyBoolean);
+  out: vector<ir::Node> = [el_ir::v_set(same, ir::NdBoolean { b: true })];
+  for c in conds {
+    out += [el_ir::v_set(same, el_ir::v_if(node_var(same), condition(e, c), ir::NdBoolean { b: false }))];
+  }
+  back: vector<ir::Node> = [];
+  for v in given {
+    copy = new_var(f, "follow", scope_by_index::i32_type());
+    out += [el_ir::v_set(copy, el_ir::v_if(node_var(same), node_var(v), node_int(GONE)))];
+    handed += [op(e, "OpCreateStack", [node_var(copy)])];
+    back += [el_ir::v_set(v, node_var(copy))];
+  }
+  result = returned_type(e, form);
+  answer = if el_types::base(result) is TyVoid { -1 } else { new_var(f, "follow", result) };
+  call = ir::NdCall { def_nr: form, args: handed + hidden };
+  out += [if answer < 0 { call } else { el_ir::v_set(answer, call) }];
+  out += [el_ir::v_if(node_var(same), block(back), ir::NdNull)];
+  if answer >= 0 {
+    out += [node_var(answer)];
+  }
+  el_ir::v_block(out, result, "place follow")
+}
+
+// The form of `d` that keeps the indices of the place it reaches through `handed`: they arrive by `&` behind
+// the parameters the program wrote, one for each level from `from` on.
+fn followed_form(e: el::El, d: integer, handed: vector<Handed>, follow: el_walk_rec::FollowPlace, from: integer) -> integer {
+  name = "{el::def(e, d).name}@pf";
+  for h in handed {
+    name += spelled(h);
+  }
+  form_named(e, d, name, handed, follow, from)
+}
+
+// The form of `d` that follows an element of `list`, made where it is not there yet.
+pub fn list_form(e: el::El, d: integer, list: Handed) -> integer {
+  form_named(e, d, list_form_name(e, d, list), [list], list.below, 0)
+}
+
+// The form of `d` called `name`, made where it is not there yet.
+fn form_named(e: el::El, d: integer, name: text, handed: vector<Handed>, follow: el_walk_rec::FollowPlace, from: integer) -> integer {
+  orig = el::def(e, d);
+  known = el::source_nr(e, orig.source, el::made_key(name, orig.made));
+  if known >= 0 {
+    return known;
+  }
+  form = el_walk_places::add_form(e, d, name, WHY);
+  first = written_params(el::def(e, form));
+  at = first;
+  given: vector<integer> = [];
+  for k in from..len(follow.levels) {
+    if follow.levels[k]!.index < 0 {
+      given += [-1];
+      continue;
+    }
+    given += [scope_pure_reuse::insert_param(e.b, form, at, ir::TyRefVar { inner: scope_by_index::i32_type() })];
+    at += 1;
+  }
+  code = el_ir::clone_node(body_of(e, form));
+  vars = scope_fn::copy_function(el::def(e, form).variables);
+  body = body_facts(e, vars, code);
+  for h in handed {
+    under = h.below;
+    if under.root >= first {
+      under.root += at - first;
+    }
+    for k in 0..len(under.levels) {
+      under.levels[k]!.index = given[h.from - from + k]!;
+    }
+    code = fix_up(e, vars, code, under, body);
+  }
+  e.b.data.definitions[form].variables = vars;
+  e.b.data.definitions[form].code = [code];
+  form
+}
+
+// ── The written place ──
+
+// Every write of the program whose operands move its element.
+pub fn follow_written_places(e: el::El) {
+  if !follow_enabled() {
+    return;
+  }
+  d = e.base_def_count;
+  // A form made on the way is a function like the others.
+  #ends "each round looks at the next definition, and a form is made once for each function and place"
+  while d < len(e.b.data.definitions) {
+    def = el::def(e, d);
+    if def.def_type == el::DT_FUNCTION && !el_walk_effects::is_def_done(e, d) && len(def.code) > 0 && may_write_a_moved_place(e, def.code[0]!) {
+      follow_function(e, d);
+    }
+    d += 1;
+  }
+}
+
+fn follow_function(e: el::El, d: integer) {
+  def = el::def(e, d);
+  body = body_facts(e, def.variables, def.code[0]!);
+  // Most functions move nothing beside a write: they are read, and stay as they are.
+  if !has_a_moved_place(e, def.variables, def.code[0]!, body) {
+    return;
+  }
+  vars = scope_fn::copy_function(def.variables);
+  w = Writes { function: d, line: def.position.line, has_at: false, at: ir::Position { ..def.position }, body: body, changed: false };
+  before: vector<ir::Node> = [];
+  code = follow_writes_in(e, vars, el_ir::clone_node(def.code[0]!), before, true, w);
+  if w.changed {
+    if follow_report() {
+      eprintln("[place follow] {vars.name} of {def.position.file} follows");
+    }
+    e.b.data.definitions[d].variables = vars;
+    e.b.data.definitions[d].code = [code];
+  }
+}
+
+struct ReadsAndMoves {
+  reads: boolean,
+  moves: boolean
+}
+
+// Does `code` read an element by position, and hold a move or a call that may make one?
+fn may_write_a_moved_place(e: el::El, code: ir::Node) -> boolean {
+  s = ReadsAndMoves { reads: false, moves: false };
+  look_for_both(e, code, s);
+  s.reads && s.moves
+}
+
+fn look_for_both(e: el::El, n: ir::Node, s: ReadsAndMoves) {
+  if s.reads && s.moves {
+    return;
+  }
+  match n {
+    NdCall { def_nr } => {
+      nm = op_name(e, def_nr);
+      s.reads = s.reads || el::def(e, def_nr).returned_ref;
+      if !nm.starts_with("Op") {
+        s.moves = true;
+      } else if nm.starts_with("OpGetVector") || nm.starts_with("OpVectorRef") {
+        s.reads = true;
+      } else if nm == "OpInsertVector" || nm == "OpRemoveVector" || nm == "OpReverseVector" || nm == "OpClearVector" || nm == "OpCopyRecord" {
+        s.moves = true;
+      }
+    },
+    NdCallRef => { s.moves = true; },
+    _ => {}
+  }
+  for c in el_ir::children(n) {
+    look_for_both(e, c, s);
+  }
+}
+
+// ── The search: is there a write whose element its operands may move? ──
+
+fn may_move(x: FollowEffect) -> boolean {
+  x.moves || x.why != ""
+}
+
+// Is there a write in `n` that `follow_writes_in` changes or gives a reason for?
+fn has_a_moved_place(e: el::El, f: ir::Function, n: ir::Node, body: FollowBody) -> boolean {
+  for c in el_ir::children(n) {
+    if has_a_moved_place(e, f, c, body) {
+      return true;
+    }
+  }
+  match n {
+    NdSet { var, inner } => (is_link(f, var)) && may_move(effect_of_indices(e, f, inner, body)),
+    NdCall => write_may_move(e, f, n, body),
+    NdBlock { block: b } => {
+      list = b[0]!.operators;
+      holds_a_moved_place(e, f, list, body) || files_a_group(e, list) || (b[0]!.name == "insert" && write_may_move(e, f, n, body))
+    },
+    NdLoop { block: b } => holds_a_moved_place(e, f, b[0]!.operators, body),
+    NdInsert { items } => holds_a_moved_place(e, f, items, body) || files_a_group(e, items),
+    _ => false
+  }
+}
+
+fn is_link(f: ir::Function, v: integer) -> boolean {
+  (el_types::base(el_walk_places::fn_var_tp(f, v)) is TyRefVar) || (f.variables[v]?.amp_link ?? false)
+}
+
+fn write_may_move(e: el::El, f: ir::Function, n: ir::Node, body: FollowBody) -> boolean {
+  for nth in written_places(e, n) {
+    path = place_of(n, nth);
+    if owes_a_path(e, f, path, operands(with_place(n, nth, ir::NdNull)), body) {
+      return true;
+    }
+    follow = follow_of(e, f, path, body);
+    if !follow.valid {
+      continue;
+    }
+    if may_move(effect_of_indices(e, f, path, body)) {
+      return true;
+    }
+    for x in operands(with_place(n, nth, ir::NdNull)) {
+      seen: vector<text> = [];
+      if may_move(effect_of(e, f, x, follow, body, seen)) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+fn holds_a_moved_place(e: el::El, f: ir::Function, list: vector<ir::Node>, body: FollowBody) -> boolean {
+  for s in list {
+    held = held_place(f, s);
+    if held >= 0 && owes_a_path(e, f, held_value(s), list[s#index + 1..last_use(list, held) + 1], body) {
+      return true;
+    }
+    if held >= 0 && follow_of(e, f, held_value(s), body).valid && may_move(effect_of_held(e, f, list, s#index, held, body)) {
+      return true;
+    }
+  }
+  false
+}
+
+// ── The writes, one by one ──
+
+// `n` with the writes in it that follow their element, the inner ones first.  What a write needs in front of
+// it goes to `before`, which stands in front of the statement `n` lies in; `whole`: `n` is all of it.
+fn follow_writes_in(e: el::El, f: &ir::Function, n: ir::Node, before: &vector<ir::Node>, whole: boolean, w: Writes) -> ir::Node {
+  match n {
+    NdSpan { pos, inner } => {
+      outer = w.has_at;
+      if !outer {
+        w.has_at = true;
+        w.at = pos;
+      }
+      made = follow_writes_in(e, f, inner, before, whole, w);
+      w.has_at = outer;
+      ir::NdSpan { pos: pos, inner: made }
+    },
+    NdBlock { block: b } => {
+      nm = b[0]!.name;
+      ops = follow_list(e, f, b[0]!.operators, w);
+      done = GroupWrite { list: ops, why: "", made: false };
+      if nm == "insert" || nm == "group_elem_remove" {
+        done = follow_group(e, f, ops, w);
+      }
+      bl = b[0]!;
+      bl.operators = done.list;
+      new = ir::NdBlock { block: [bl] };
+      if !done.made && nm == "insert" { follow_write(e, f, new, before, whole, w) } else { new }
+    },
+    NdLoop { block: b } => {
+      bl = b[0]!;
+      bl.operators = follow_list(e, f, b[0]!.operators, w);
+      ir::NdLoop { block: [bl] }
+    },
+    NdInsert { items } => ir::NdInsert { items: follow_group(e, f, follow_list(e, f, items, w), w).list },
+    NdIf { cond, t, f: other } => {
+      test = follow_writes_in(e, f, cond, before, false, w);
+      then = follow_arm(e, f, t, w);
+      ir::NdIf { cond: test, t: then, f: follow_arm(e, f, other, w) }
+    },
+    NdSet { var, inner } => {
+      link = is_link(f, var);
+      value = follow_writes_in(e, f, inner, before, whole, w);
+      ir::NdSet { var: var, inner: if link && whole { follow_place_alone(e, f, value, before, w) } else { value } }
+    },
+    NdDrop { inner } => ir::NdDrop { inner: follow_writes_in(e, f, inner, before, whole, w) },
+    NdReturn { inner } => ir::NdReturn { inner: follow_writes_in(e, f, inner, before, whole, w) },
+    _ => {
+      kids = [for c in el_ir::children(n) { follow_writes_in(e, f, c, before, false, w) }];
+      new = if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, kids) };
+      if new is NdCall { follow_write(e, f, new, before, whole, w) } else { new }
+    }
+  }
+}
+
+fn follow_arm(e: el::El, f: &ir::Function, arm: ir::Node, w: Writes) -> ir::Node {
+  front: vector<ir::Node> = [];
+  new = follow_writes_in(e, f, arm, front, true, w);
+  if len(front) == 0 { new } else { ir::NdInsert { items: front + [new] } }
+}
+
+fn follow_list(e: el::El, f: &ir::Function, list: vector<ir::Node>, w: Writes) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  outer = w.has_at;
+  outer_at = w.at;
+  for s in list {
+    match s {
+      NdLine { n } => {
+        w.line = n;
+        w.has_at = false;
+      },
+      _ => {}
+    }
+    front: vector<ir::Node> = [];
+    new = follow_writes_in(e, f, s, front, true, w);
+    out += front;
+    out += [new];
+  }
+  w.has_at = outer;
+  w.at = outer_at;
+  follow_held_places(e, f, out, w)
+}
+
+// A place with its indices in variables, or the reason it has none.
+struct Settled {
+  node: ir::Node,
+  why: text
+}
+
+fn not_settled(node: ir::Node, why: text) -> Settled {
+  Settled { node: node, why: why }
+}
+
+// Puts each index of `place` in a variable on `front`, in the order they are written, each later one followed
+// over the earlier.  With `ends`, `x!` is asked there as well, and the place itself then answers an absent
+// element.  `given`: the variable of each element read, -1 for one by key.
+fn settle(e: el::El, f: &ir::Function, place: ir::Node, ends: boolean, front: &vector<ir::Node>, given: &vector<integer>, body: FollowBody) -> Settled {
+  if is_unwrapped(place) {
+    ops = match el_ir::unspan(place) { NdBlock { block: b } => b[0]!.operators, _ => [] };
+    return settle_unwrapped(e, f, place, ops, ends, front, given, body);
+  }
+  match el_ir::unspan(place) {
+    NdVar => not_settled(place, ""),
+    NdInsert { items } => {
+      if len(items) == 0 {
+        return not_settled(place, "a place of another shape");
+      }
+      match items[0]! {
+        NdSet { var, inner } => {
+          under = settle(e, f, inner, ends, front, given, body);
+          steps = with_arg(items, 0, ir::NdSet { var: var, inner: under.node });
+          not_settled(el_ir::respan(place, ir::NdInsert { items: steps }), under.why)
+        },
+        _ => not_settled(place, "a place of another shape")
+      }
+    },
+    NdCall { def_nr, args } => {
+      if len(args) == 0 {
+        return not_settled(place, "a place of another shape");
+      }
+      settle_call(e, f, place, def_nr, args, ends, front, given, body)
+    },
+    _ => not_settled(place, "a place of another shape")
+  }
+}
+
+fn settle_unwrapped(e: el::El, f: &ir::Function, place: ir::Node, ops: vector<ir::Node>, ends: boolean, front: &vector<ir::Node>, given: &vector<integer>, body: FollowBody) -> Settled {
+  match ops[0]! {
+    NdSet { var, inner } => {
+      under = settle(e, f, inner, ends, front, given, body);
+      if under.why != "" {
+        return under;
+      }
+      if !ends {
+        bl = match el_ir::unspan(place) { NdBlock { block: b } => b[0]!, _ => return under };
+        bl.operators = with_arg(ops, 0, ir::NdSet { var: var, inner: under.node });
+        return not_settled(el_ir::respan(place, ir::NdBlock { block: [bl] }), "");
+      }
+      test = el_ir::replace_var(ops[1]!, var, under.node);
+      // Where a later index took away what an earlier one named, nothing is absent that the program named: the
+      // write goes nowhere.
+      for i in given {
+        if i >= 0 && i#index + 1 < len(given) {
+          test = el_ir::v_if(op(e, "OpEqInt", [node_var(i), node_int(GONE)]), ir::NdNull, test);
+        }
+      }
+      front += [test];
+      not_settled(el_ir::respan(place, plain_read(e, under.node)), "")
+    },
+    _ => not_settled(place, "a place of another shape")
+  }
+}
+
+// `read`, an element read under `x!`, as the read an absent element may answer.
+fn plain_read(e: el::El, read: ir::Node) -> ir::Node {
+  match el_ir::unspan(read) {
+    NdCall { def_nr, args } => {
+      nm = op_name(e, def_nr);
+      if nm.ends_with("Nullable") {
+        return el_ir::respan(read, op(e, nm[0..nm.size() - "Nullable".size()], args));
+      }
+    },
+    _ => {}
+  }
+  read
+}
+
+// `follow` with its levels at the variables `given`.
+fn at_given(follow: el_walk_rec::FollowPlace, given: vector<integer>) -> el_walk_rec::FollowPlace {
+  out = follow;
+  for v in given {
+    if v#index < len(out.levels) {
+      out.levels[v#index]!.index = v;
+    }
+  }
+  out
+}
+
+fn settle_call(e: el::El, f: &ir::Function, place: ir::Node, d: integer, args: vector<ir::Node>, ends: boolean, front: &vector<ir::Node>, given: &vector<integer>, body: FollowBody) -> Settled {
+  nm = op_name(e, d);
+  under = settle(e, f, args[0]!, ends, front, given, body);
+  if under.why != "" {
+    return under;
+  }
+  new = with_arg(args, 0, under.node);
+  if nm == "OpGetField" || nm == "OpGetDbRef" || nm == "OpVarRef" || nm == "OpCreateStack" {
+    return not_settled(el_ir::respan(place, ir::NdCall { def_nr: d, args: new }), "");
+  }
+  at = if nm == "OpGetVector" || nm == "OpGetVectorNullable" { 2 } else if nm == "OpVectorRef" || nm == "OpVectorRefNullable" { 1 } else { -1 };
+  if at < 0 && nm != "OpGetRecord" {
+    return not_settled(place, "a place of another shape");
+  }
+  over = at_given(follow_of(e, f, under.node, body), given);
+  if at < 0 {
+    for k in 3..len(new) {
+      key = settle_key(e, f, new[k]!, over, front, body);
+      if key.why != "" {
+        return key;
+      }
+      new[k] = key.node;
+    }
+    given += [-1];
+    return not_settled(el_ir::respan(place, ir::NdCall { def_nr: d, args: new }), "");
+  }
+  x = new[at]!;
+  if over.valid {
+    x = fix_up(e, f, x, over, body);
+  }
+  i = new_var(f, FOLLOW_AT, scope_by_index::i32_type());
+  front += [el_ir::v_set(i, x)];
+  if !match el_ir::unspan(x) { NdInt { n } => n >= 0, _ => false } {
+    negative = op(e, "OpLtInt", [node_var(i), node_int(0)]);
+    size = op(e, "OpLengthVector", [under.node]);
+    front += [el_ir::v_if(negative, block([
+      el_ir::v_set(i, op(e, "OpAddInt", [node_var(i), size])),
+      el_ir::v_if(negative, block([el_ir::v_set(i, node_int(ABSENT))]), ir::NdNull)
+    ]), ir::NdNull)];
+  }
+  new[at] = node_var(i);
+  given += [i];
+  not_settled(el_ir::respan(place, ir::NdCall { def_nr: d, args: new }), "")
+}
+
+// `key` in a variable on `front`, the moves in it followed.
+fn settle_key(e: el::El, f: &ir::Function, key: ir::Node, follow: el_walk_rec::FollowPlace, front: &vector<ir::Node>, body: FollowBody) -> Settled {
+  if simple(key) {
+    return not_settled(key, "");
+  }
+  tp = match el_ir::unspan(key) {
+    NdCall { def_nr } => returned_type(e, def_nr),
+    NdBlock { block: b } => b[0]!.result[0] ?? ir::TyVoid,
+    _ => return not_settled(key, "a key of another shape")
+  };
+  if !el_ex_base::is_scalar(el_types::base(tp)) {
+    return not_settled(key, "a key that is no number");
+  }
+  made = if follow.valid { fix_up(e, f, key, follow, body) } else { key };
+  k = new_var(f, "follow_key", tp);
+  front += [el_ir::v_set(k, made)];
+  not_settled(node_var(k), "")
+}
+
+fn names_var(n: ir::Node, v: integer) -> boolean {
+  if match n { NdVar { n: x } => x == v, _ => false } {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if names_var(c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// The name statement `s` holds a place in, `__place = <the place>`; -1 for none.
+fn held_place(f: ir::Function, s: ir::Node) -> integer {
+  match el_ir::unspan(s) { NdSet { var } => if scope_fn::is_place_temp(f, var) { var } else { -1 }, _ => -1 }
+}
+
+fn held_value(s: ir::Node) -> ir::Node {
+  match el_ir::unspan(s) { NdSet { inner } => inner, _ => ir::NdNull }
+}
+
+// The last statement of `list` that names `v`; -1 for none.
+fn last_use(list: vector<ir::Node>, v: integer) -> integer {
+  end = -1;
+  for s in list {
+    if names_var(s, v) {
+      end = s#index;
+    }
+  }
+  end
+}
+
+// What runs while the place statement `at` of `list` holds is used does to it.
+fn effect_of_held(e: el::El, f: ir::Function, list: vector<ir::Node>, at: integer, held: integer, body: FollowBody) -> FollowEffect {
+  place = held_value(list[at]!);
+  follow = follow_of(e, f, place, body);
+  // (The body's facts are the whole function's: only the name whose own writes are no moves is this one's.)
+  body.held = held;
+  out = effect_of_indices(e, f, place, body);
+  for k in at + 1..last_use(list, held) + 1 {
+    if out.why != "" {
+      break;
+    }
+    seen: vector<text> = [];
+    join_effect(out, effect_of(e, f, list[k]!, follow, body, seen));
+  }
+  body.held = -1;
+  out
+}
+
+// `__place = <the place>; …`, a place its write names more than once: found again at each use where what runs
+// between moves its element.
+fn follow_held_places(e: el::El, f: &ir::Function, given_list: vector<ir::Node>, w: Writes) -> vector<ir::Node> {
+  list = given_list;
+  at = 0;
+  #ends "each round goes past the statement it looked at, or past what it put in its place"
+  while at < len(list) {
+    held = held_place(f, list[at]!);
+    if held >= 0 && last_use(list, held) > at && root_call(e, held_value(list[at]!)).def_nr >= 0 {
+      ahead: vector<ir::Node> = [];
+      named = linked_place(e, f, held_value(list[at]!), list[at + 1..last_use(list, held) + 1], ahead, w);
+      if named.why == "" {
+        list = list[0..at] + ahead + [el_ir::v_set(held, named.node)] + list[at + 1..len(list)];
+        at += len(ahead);
+      }
+    }
+    if held < 0 || last_use(list, held) < 0 || !follow_of(e, f, held_value(list[at]!), w.body).valid {
+      at += 1;
+      continue;
+    }
+    does = effect_of_held(e, f, list, at, held, w.body);
+    if does.why != "" {
+      note(e, f, does.why);
+    }
+    if does.why != "" || !does.moves {
+      at += 1;
+      continue;
+    }
+    if write_is_lost(does) {
+      tell_lost(e, w);
+    }
+    front: vector<ir::Node> = [];
+    given: vector<integer> = [];
+    w.body.held = held;
+    path = settle(e, f, held_value(list[at]!), does.ends, front, given, w.body);
+    follow = if path.why == "" { at_given(follow_of(e, f, path.node, w.body), given) } else { el_walk_rec::no_follow() };
+    if path.why != "" {
+      note(e, f, path.why);
+    }
+    if !follow.valid {
+      w.body.held = -1;
+      at += 1;
+      continue;
+    }
+    end = last_use(list, held);
+    new: vector<ir::Node> = [];
+    for s in list {
+      if s#index < at || s#index > end {
+        new += [s];
+      } else if s#index == at {
+        new += front;
+      } else {
+        new += [el_ir::replace_var(fix_up(e, f, s, follow, w.body), held, path.node)];
+      }
+    }
+    w.body.held = -1;
+    w.changed = true;
+    list = new;
+    at += len(front);
+  }
+  list
+}
+
+// `@FR-E-Place` — tells the author of a write whose own operand takes its element away.
+fn tell_lost(e: el::El, w: Writes) {
+  // A form the compiler made tells nothing its original does not.
+  if per_file::origin_of(e.b, w.function) != w.function {
+    return;
+  }
+  def = el::def(e, w.function);
+  file = if w.has_at { w.at.file } else { def.position.file };
+  line = if w.has_at { w.at.line } else { w.line };
+  col = if w.has_at { w.at.pos } else { 1 };
+  msg = "in `{binds::original_name(def)}`, what stands beside this write removes or replaces the element it goes to — the write is LOST";
+  diagnostics::add_at_coded(e.diags, diagnostics::DG_WARNING, "lost-write", msg, file, line, col);
+  diagnostics::fix_last(e.diags, "take the value into a variable first, then write it", "the write is meant for the element that stands there afterwards", "vector · @F6");
+}
+
+// Notes that `function` is followed only where the file of the function it calls is read with it.
+pub fn needs_whole(e: el::El, function: text, why: text) {
+  if why == OTHER_FILE && e.placed.whole_only == "" {
+    e.placed.whole_only = function;
+  }
+}
+
+// A write that keeps naming its element by the position it had.
+fn note(e: el::El, f: ir::Function, why: text) {
+  needs_whole(e, f.name, why);
+  if follow_report() {
+    eprintln("[place follow] {f.name}: not followed: {why}");
+  }
+}
+
+// A list of statements, rewritten where `made`; `why`: the reason it is not.
+struct GroupWrite {
+  list: vector<ir::Node>,
+  why: text,
+  made: boolean
+}
+
+fn no_group(list: vector<ir::Node>, why: text) -> GroupWrite {
+  GroupWrite { list: list, why: why, made: false }
+}
+
+// `list` as one write to a member of a linked group (`@FR-Col-Group`), which names the record the group lies in
+// once for each member.  The path to that record is found once, in front, and a value that moves it is made
+// before the element it goes to is looked for.
+fn follow_group(e: el::El, f: &ir::Function, list: vector<ir::Node>, w: Writes) -> GroupWrite {
+  out = if files_a_group(e, list) { group_followed(e, f, list, w) } else { no_group(list, "") };
+  if out.why != "" {
+    note(e, f, out.why);
+  }
+  if out.made {
+    w.changed = true;
+  }
+  out
+}
+
+fn files_a_group(e: el::El, list: vector<ir::Node>) -> boolean {
+  for s in list {
+    files = match el_ir::unspan(s) {
+      NdCall { def_nr, args } => {
+        nm = op_name(e, def_nr);
+        nm == "OpLinkRecord" || nm == "OpFillKeyed" || nm == "OpClearKeyed" || (nm == "OpHashRemove" && len(args) > 1 && (el_ir::unspan(args[1]!) is NdVar))
+      },
+      _ => false
+    };
+    if files {
+      return true;
+    }
+  }
+  false
+}
+
+const SHAPE = "a group write of another shape";
+
+fn group_followed(e: el::El, f: &ir::Function, list: vector<ir::Node>, w: Writes) -> GroupWrite {
+  record: ir::Node = ir::NdNull;
+  found = false;
+  for s in list {
+    slot = group_slot(e, s, []);
+    if !slot.found {
+      continue;
+    }
+    if !found {
+      found = true;
+      record = slot.record;
+    } else if !el_walk_places::nodes_equal_unspanned(record, slot.record) {
+      return no_group(list, SHAPE);
+    }
+  }
+  if !found {
+    return no_group(list, "");
+  }
+  over = follow_of(e, f, record, w.body);
+  if !over.valid {
+    return no_group(list, "");
+  }
+  does = effect_of_indices(e, f, record, w.body);
+  new = [for s in list { group_slot(e, s, [ir::NdNull]).op }];
+  for s in new {
+    if does.why != "" {
+      return no_group(list, does.why);
+    }
+    seen: vector<text> = [];
+    join_effect(does, effect_of(e, f, s, over, w.body, seen));
+  }
+  if does.why != "" || !does.moves {
+    return no_group(list, does.why);
+  }
+  if write_is_lost(does) {
+    tell_lost(e, w);
+  }
+  // The element, where the write names one by position: `el = list[own]`.
+  el_var = -1;
+  own_at: ir::Node = ir::NdNull;
+  for s in list {
+    match el_ir::unspan(s) {
+      NdSet { var, inner } => match el_ir::unspan(inner) {
+        NdCall { def_nr, args } => {
+          nm = op_name(e, def_nr);
+          if nm.starts_with("OpVectorRef") || nm.starts_with("OpGetVector") {
+            el_var = var;
+            own_at = args[if nm.starts_with("OpVectorRef") { 1 } else { 2 }]!;
+          }
+        },
+        _ => {}
+      },
+      _ => {}
+    }
+    if el_var >= 0 {
+      break;
+    }
+  }
+  out: vector<ir::Node> = [];
+  given: vector<integer> = [];
+  path = settle(e, f, record, does.ends, out, given, w.body);
+  if path.why != "" {
+    return no_group(list, path.why);
+  }
+  settled = at_given(follow_of(e, f, path.node, w.body), given);
+  if !settled.valid {
+    return no_group(list, SHAPE);
+  }
+  new = [for s in new { group_slot(e, fix_up(e, f, s, settled, w.body), [path.node]).op }];
+  // The value of the element, made in front of the search for it.
+  at = -1;
+  made: vector<ir::Node> = [];
+  if el_var >= 0 {
+    for s in list {
+      if match el_ir::unspan(s) { NdSet { var } => var == el_var, _ => false } {
+        at = s#index;
+        break;
+      }
+    }
+    for s in new {
+      value = value_of(e, s, el_var);
+      if value is NdNull {
+        continue;
+      }
+      if !simple(value) {
+        if !simple(own_at) {
+          return no_group(list, SHAPE);
+        }
+        first = value_first(f, value, el_var);
+        made = [first.op];
+        new[s#index] = with_value(s, first.record);
+      }
+      break;
+    }
+  }
+  for s in new {
+    if s#index == at {
+      out += made;
+    }
+    out += [s];
+  }
+  GroupWrite { list: out, why: "", made: true }
+}
+
+// The value `s` copies into the element `el_var`; null for any other statement.
+fn value_of(e: el::El, s: ir::Node, el_var: integer) -> ir::Node {
+  match el_ir::unspan(s) {
+    NdCall { def_nr, args } => {
+      if op_name(e, def_nr) == "OpCopyRecord" && match el_ir::unspan(args[1]!) { NdVar { n } => n == el_var, _ => false } {
+        return args[0]!;
+      }
+    },
+    _ => {}
+  }
+  ir::NdNull
+}
+
+fn with_value(s: ir::Node, value: ir::Node) -> ir::Node {
+  match el_ir::unspan(s) { NdCall { def_nr, args } => el_ir::respan(s, ir::NdCall { def_nr: def_nr, args: with_arg(args, 0, value) }), _ => s }
+}
+
+// The statement that makes `value`, in `op`, and what the copy into the element `el_var` then reads.
+fn value_first(f: &ir::Function, value: ir::Node, el_var: integer) -> GroupSlot {
+  match el_ir::unspan(value) {
+    NdBlock { block: b } => {
+      ops = b[0]!.operators;
+      if len(ops) > 0 && (el_ir::unspan(ops[len(ops) - 1]!) is NdVar) {
+        return GroupSlot { found: true, op: ir::NdInsert { items: ops[0..len(ops) - 1] }, record: ops[len(ops) - 1]! };
+      }
+    },
+    _ => {}
+  }
+  v = new_var(f, "follow_value", el_types::without_deps(el_walk_places::fn_var_tp(f, el_var)));
+  GroupSlot { found: true, op: el_ir::v_set(v, value), record: node_var(v) }
+}
+
+// A statement of a group write, and the record it names its member in.
+struct GroupSlot {
+  found: boolean,
+  op: ir::Node,
+  record: ir::Node
+}
+
+// The record statement `s` of a group write names its member in, and `s` with `by[0]` there, where given.
+fn group_slot(e: el::El, s: ir::Node, by: vector<ir::Node>) -> GroupSlot {
+  call = match el_ir::unspan(s) { NdSet { inner } => el_ir::unspan(inner), NdDrop { inner } => el_ir::unspan(inner), _ => el_ir::unspan(s) };
+  none = GroupSlot { found: false, op: s, record: ir::NdNull };
+  match call {
+    NdCall { def_nr, args } => {
+      nm = op_name(e, def_nr);
+      parent = nm == "OpLinkRecord" || nm == "OpFillKeyed";
+      member = nm == "OpHashRemove" || nm == "OpClearKeyed" || nm == "OpKeepVectorRange" || nm == "OpClearVector" || nm == "OpRemoveVector"
+        || nm == "OpInsertVector" || nm == "OpGetRecord" || nm.starts_with("OpVectorRef") || nm.starts_with("OpGetVector");
+      if len(args) == 0 || !(parent || member) {
+        return none;
+      }
+      if parent {
+        return GroupSlot { found: true, op: put_back(s, def_nr, args, by), record: args[0]! };
+      }
+      match el_ir::unspan(args[0]!) {
+        NdCall { def_nr: field, args: of } => {
+          if op_name(e, field) != "OpGetField" || len(of) == 0 {
+            return none;
+          }
+          list = if len(by) == 0 { [] } else { [el_ir::respan(args[0]!, ir::NdCall { def_nr: field, args: with_arg(of, 0, by[0]!) })] };
+          GroupSlot { found: true, op: put_back(s, def_nr, args, list), record: of[0]! }
+        },
+        _ => none
+      }
+    },
+    _ => none
+  }
+}
+
+// `s` with the call in it as `d(args)`, its first argument `by[0]` where given.
+fn put_back(s: ir::Node, d: integer, args: vector<ir::Node>, by: vector<ir::Node>) -> ir::Node {
+  if len(by) == 0 {
+    return s;
+  }
+  call = ir::NdCall { def_nr: d, args: with_arg(args, 0, by[0]!) };
+  el_ir::respan(s, match el_ir::unspan(s) {
+    NdSet { var, inner } => ir::NdSet { var: var, inner: el_ir::respan(inner, call) },
+    NdDrop { inner } => ir::NdDrop { inner: el_ir::respan(inner, call) },
+    _ => call
+  })
+}
+
+// A place bound to a link: only its own indices run beside it.
+fn follow_place_alone(e: el::El, f: &ir::Function, place: ir::Node, before: &vector<ir::Node>, w: Writes) -> ir::Node {
+  does = effect_of_indices(e, f, place, w.body);
+  if does.why != "" {
+    note(e, f, does.why);
+    return place;
+  }
+  if !does.moves {
+    return place;
+  }
+  front: vector<ir::Node> = [];
+  given: vector<integer> = [];
+  path = settle(e, f, place, does.ends, front, given, w.body);
+  if path.why != "" {
+    note(e, f, path.why);
+    return place;
+  }
+  before += front;
+  w.changed = true;
+  path.node
+}
+
+// `n`, where it is a write or a call that is handed a place.
+fn follow_write(e: el::El, f: &ir::Function, n: ir::Node, before: &vector<ir::Node>, whole: boolean, w: Writes) -> ir::Node {
+  new = n;
+  for nth in written_places(e, n) {
+    if whole {
+      new = name_linked_place(e, f, new, nth, before, w);
+    }
+    front: vector<ir::Node> = [];
+    done = follow_one(e, f, new, nth, whole, front, w);
+    if done.why != "" {
+      note(e, f, done.why);
+    } else if done.made {
+      before += front;
+      new = done.list[0]!;
+      w.changed = true;
+    }
+  }
+  new
+}
+
+// Where `n` holds the places it writes, in the order they are written.
+fn written_places(e: el::El, n: ir::Node) -> vector<integer> {
+  match n {
+    NdBlock { block: b } => {
+      for s in b[0]!.operators {
+        inserts = match el_ir::unspan(s) {
+          NdSet { inner } => match el_ir::unspan(inner) { NdCall { def_nr } => op_name(e, def_nr) == "OpInsertVector", _ => false },
+          _ => false
+        };
+        if inserts {
+          return [s#index];
+        }
+      }
+      []
+    },
+    NdCall { def_nr, args } => {
+      nm = op_name(e, def_nr);
+      if nm == "OpCopyRecord" {
+        return [1];
+      }
+      if nm.starts_with("Op") {
+        writes = nm.starts_with("OpSet") || nm.starts_with("OpAppend") || nm.starts_with("OpPush") || nm.starts_with("OpClear") || nm.starts_with("OpFill")
+          || nm == "OpRemoveVector" || nm == "OpHashRemove" || nm == "OpReverseVector";
+        return if writes { [0] } else { [] };
+      }
+      def = el::def(e, def_nr);
+      [for i in 0..len(args) if i < len(def.attributes) && may_write(def.attributes[i]!) { i }]
+    },
+    _ => []
+  }
+}
+
+fn may_write(a: ir::Attribute) -> boolean {
+  tp = a.typedef[0] ?? ir::TyVoid;
+  !a.hidden && !a.constant && !a.value_const && (scope_fn::holds_dbref(tp) || (el_types::base(tp) is TyRefVar))
+}
+
+// The written place in `n` at `nth` (`written_places`); null for none.
+fn place_of(n: ir::Node, nth: integer) -> ir::Node {
+  match n {
+    NdBlock { block: b } => match el_ir::unspan(b[0]!.operators[nth] ?? ir::NdNull) {
+      NdSet { inner } => match el_ir::unspan(inner) { NdCall { args } => args[0] ?? ir::NdNull, _ => ir::NdNull },
+      _ => ir::NdNull
+    },
+    NdCall { args } => args[nth] ?? ir::NdNull,
+    _ => ir::NdNull
+  }
+}
+
+// `n` with `by` as its place at `nth`.
+fn with_place(n: ir::Node, nth: integer, by: ir::Node) -> ir::Node {
+  match n {
+    NdBlock { block: b } => {
+      s = b[0]!.operators[nth]!;
+      new = match el_ir::unspan(s) {
+        NdSet { var, inner } => match el_ir::unspan(inner) {
+          NdCall { def_nr, args } => ir::NdSet { var: var, inner: el_ir::respan(inner, ir::NdCall { def_nr: def_nr, args: with_arg(args, 0, by) }) },
+          _ => return n
+        },
+        _ => return n
+      };
+      bl = b[0]!;
+      bl.operators = with_arg(bl.operators, nth, el_ir::respan(s, new));
+      ir::NdBlock { block: [bl] }
+    },
+    NdCall { def_nr, args } => ir::NdCall { def_nr: def_nr, args: with_arg(args, nth, by) },
+    _ => n
+  }
+}
+
+// What `n` evaluates, a place taken out of it standing as null.
+fn operands(n: ir::Node) -> vector<ir::Node> {
+  match el_ir::unspan(n) { NdBlock { block: b } => b[0]!.operators, NdCall { args } => args, _ => [] }
+}
+
+// `write` with the place at `nth` following its element, as the one entry of the answer, what stands in front of
+// it on `front`; not `made` where nothing beside that place moves it.
+fn follow_one(e: el::El, f: &ir::Function, write: ir::Node, nth: integer, whole: boolean, front: &vector<ir::Node>, w: Writes) -> GroupWrite {
+  place = place_of(write, nth);
+  follow = follow_of(e, f, place, w.body);
+  if !follow.valid {
+    return no_group([write], "");
+  }
+  d = match write { NdCall { def_nr } => def_nr, _ => -1 };
+  calls = d >= 0 && !op_name(e, d).starts_with("Op");
+  new = with_place(write, nth, ir::NdNull);
+  does = effect_of_indices(e, f, place, w.body);
+  for x in operands(new) {
+    if does.why != "" {
+      break;
+    }
+    seen: vector<text> = [];
+    beside = effect_of(e, f, x, follow, w.body, seen);
+    if calls && x#index < nth && beside.why == "" {
+      if beside.moves {
+        return no_group([write], "an operand in front of the place");
+      }
+    } else {
+      join_effect(does, beside);
+    }
+  }
+  if does.why != "" || !does.moves {
+    return no_group([write], does.why);
+  }
+  if write_is_lost(does) {
+    tell_lost(e, w);
+  }
+  if !whole && len([for a in place_with_indices(e, f, place).at if !all_simple(a.keys) { 1 }]) > 0 {
+    return no_group([write], "a place inside an expression");
+  }
+  given: vector<integer> = [];
+  path = settle(e, f, place, does.ends, front, given, w.body);
+  if path.why != "" {
+    return no_group([write], path.why);
+  }
+  over = at_given(follow_of(e, f, path.node, w.body), given);
+  if !over.valid {
+    return no_group([write], "a place of another shape");
+  }
+  if d >= 0 && op_name(e, d) == "OpHashRemove" {
+    // `c[k] = null` names the list twice: in the second it looks the record up.
+    args = operands(new);
+    look = args[1] ?? ir::NdNull;
+    match el_ir::unspan(look) {
+      NdCall { def_nr, args: of } => {
+        keys = with_arg(of, 0, path.node);
+        for k in 3..len(keys) {
+          key = settle_key(e, f, keys[k]!, over, front, w.body);
+          if key.why != "" {
+            return no_group([write], key.why);
+          }
+          keys[k] = key.node;
+        }
+        new = with_place(new, 1, el_ir::respan(look, ir::NdCall { def_nr: def_nr, args: keys }));
+      },
+      _ => return no_group([write], "a place of another shape")
+    }
+  } else {
+    kids = [for x in operands(new) { if !calls || x#index > nth { fix_up(e, f, x, over, w.body) } else { x } }];
+    new = ir_pass_tree::with_children(new, kids);
+  }
+  GroupWrite { list: [with_place(new, nth, path.node)], why: "", made: true }
+}
+
+// ── The walks (`el_walk_call_follow`) ──
+
+// `n` with the fix-ups of `at` in the followed call it stands beside, wherever that is in it.
+pub fn follow_marked(e: el::El, f: &ir::Function, n: ir::Node, at: integer, follow: el_walk_rec::FollowPlace, body: FollowBody) -> ir::Node {
+  kids = [for c in el_ir::children(n) { follow_marked(e, f, c, at, follow, body) }];
+  if len(kids) == 0 {
+    return n;
+  }
+  if el_walk_places::is_marked(n, at) {
+    kids = [for c in kids { if c#index == 0 { c } else { fix_up(e, f, c, follow, body) } }];
+  }
+  ir_pass_tree::with_children(n, kids)
+}
+
+// ── A place behind a call that answers a link ──
+//
+// `@FR-E-Left` — `pick(c).l[i] = grow(c)` names its element through `pick`, which runs first and once.  The
+// address it answers cannot be kept over `grow`, so `pick` gets a second form (`pick@pl`) that does all `pick`
+// does and answers nothing: it hands out, by `&`, the positions and keys its answer was found by.  The write runs
+// that form where the call stood and names the place by its path, `c.rows[i0]!.l[i]`, which follows its element as
+// any written place does.
+
+const LINK_WHY = "a link-path form (@FR-E-Place)";
+const LINK_SHAPE = "a link of another shape";
+
+// A path names its positions and keys as variables from here on.
+const HOLE = 65471;
+
+// A place inside a function: the parameter it starts at, its path and the type of each hole in it.
+struct LinkPath {
+  param: integer,
+  path: ir::Node,
+  holes: vector<ir::TypeT>,
+  why: text
+}
+
+fn no_link(why: text) -> LinkPath {
+  LinkPath { param: -1, path: ir::NdNull, holes: [], why: why }
+}
+
+struct LinkCall {
+  def_nr: integer,
+  args: vector<ir::Node>
+}
+
+fn no_call() -> LinkCall {
+  LinkCall { def_nr: -1, args: [] }
+}
+
+// The link call `n` is, by itself or held as `{ t = call; t }`.
+fn held_call(e: el::El, n: ir::Node) -> LinkCall {
+  match el_ir::unspan(n) {
+    NdCall { def_nr, args } => if el::def(e, def_nr).returned_ref { LinkCall { def_nr: def_nr, args: args } } else { no_call() },
+    NdBlock { block: b } => {
+      ops = b[0]!.operators;
+      if len(ops) != 2 {
+        return no_call();
+      }
+      match ops[0]! {
+        NdSet { var, inner } => {
+          named = (el_ir::unspan(inner) is NdCall) && match el_ir::unspan(ops[1]!) { NdVar { n: x } => x == var, _ => false };
+          if named { held_call(e, inner) } else { no_call() }
+        },
+        _ => no_call()
+      }
+    },
+    _ => no_call()
+  }
+}
+
+// The link call the place `n` starts at.
+fn root_call(e: el::El, n: ir::Node) -> LinkCall {
+  held = held_call(e, n);
+  if held.def_nr >= 0 {
+    return held;
+  }
+  match el_ir::unspan(n) {
+    NdBlock { block: b } => {
+      if !is_unwrapped(n) {
+        return no_call();
+      }
+      match b[0]!.operators[0]! { NdSet { inner } => root_call(e, inner), _ => no_call() }
+    },
+    NdCall { def_nr, args } => {
+      if len(args) > 0 && scope_held_places::names_a_place(e.b, def_nr) { root_call(e, args[0]!) } else { no_call() }
+    },
+    _ => no_call()
+  }
+}
+
+// The place `n` with `by` for the link call it starts at.
+fn with_root(e: el::El, n: ir::Node, by: ir::Node) -> ir::Node {
+  if held_call(e, n).def_nr >= 0 {
+    return by;
+  }
+  match el_ir::unspan(n) {
+    NdBlock { block: b } => {
+      bl = b[0]!;
+      bl.operators = match bl.operators[0]! {
+        NdSet { var, inner } => with_arg(bl.operators, 0, ir::NdSet { var: var, inner: with_root(e, inner, by) }),
+        _ => return n
+      };
+      el_ir::respan(n, ir::NdBlock { block: [bl] })
+    },
+    NdCall { def_nr, args } => el_ir::respan(n, ir::NdCall { def_nr: def_nr, args: with_arg(args, 0, with_root(e, args[0]!, by)) }),
+    _ => n
+  }
+}
+
+// Which argument of an element read of a list is the position; -1 for none.
+fn element_position(nm: text) -> integer {
+  if nm == "OpGetVector" || nm == "OpGetVectorNullable" { 2 } else if nm == "OpVectorRef" || nm == "OpVectorRefNullable" { 1 } else { -1 }
+}
+
+// The place an argument names, `&` or not, where reading it again answers the same place: fields below a name,
+// and elements at a position held in a name while `alone`, no other argument reaching their list.  Null where it
+// is anything else.
+fn named_again(e: el::El, arg: ir::Node, alone: boolean) -> ir::Node {
+  if is_unwrapped(arg) {
+    return match el_ir::unspan(arg) {
+      NdBlock { block: b } => match b[0]!.operators[0]! { NdSet { inner } => named_again(e, inner, alone), _ => ir::NdNull },
+      _ => ir::NdNull
+    };
+  }
+  bare = el_ir::unspan(arg);
+  match bare {
+    NdVar => bare,
+    NdCall { def_nr, args } => {
+      nm = op_name(e, def_nr);
+      if nm == "OpCreateStack" {
+        return if len(args) == 1 { named_again(e, args[0]!, alone) } else { ir::NdNull };
+      }
+      if nm != "OpGetField" && !(alone && element_position(nm) >= 0) {
+        return ir::NdNull;
+      }
+      for k in 1..len(args) {
+        if !simple(args[k]!) {
+          return ir::NdNull;
+        }
+      }
+      under = named_again(e, args[0]!, alone);
+      if el_ir::is_null(under) { under } else { ir::NdCall { def_nr: def_nr, args: with_arg(args, 0, under) } }
+    },
+    _ => ir::NdNull
+  }
+}
+
+// `path` with the variable `given` has for each hole, and `root` for its parameter.
+fn filled(path: ir::Node, root: ir::Node, given: vector<integer>) -> ir::Node {
+  match path { NdVar { n: v } => { return if v >= HOLE { node_var(given[v - HOLE]!) } else { root }; }, _ => {} }
+  kids = [for c in el_ir::children(path) { filled(c, root, given) }];
+  if len(kids) == 0 { path } else { ir_pass_tree::with_children(path, kids) }
+}
+
+// The variable the place `n` starts at; -1 for none.
+fn path_root(e: el::El, n: ir::Node) -> integer {
+  match el_ir::unspan(n) {
+    NdVar { n: v } => v,
+    NdCall { def_nr, args } => if len(args) > 0 && scope_held_places::names_a_place(e.b, def_nr) { path_root(e, args[0]!) } else { -1 },
+    _ => -1
+  }
+}
+
+// `path` with a hole for each variable but `param`, which go to `held`; without the source positions it was read
+// at, so two exits compare by what they name.
+fn with_holes(path: ir::Node, param: integer, held: &vector<integer>) -> ir::Node {
+  bare = el_ir::unspan(path);
+  match bare {
+    NdVar { n: v } => {
+      if v == param {
+        return bare;
+      }
+      held += [v];
+      return node_var(HOLE + len(held) - 1);
+    },
+    _ => {}
+  }
+  kids = [for c in el_ir::children(bare) { with_holes(c, param, held) }];
+  if len(kids) == 0 { bare } else { ir_pass_tree::with_children(bare, kids) }
+}
+
+// The value a hole has before the form fills it.
+fn zero(tp: ir::TypeT) -> ir::Node {
+  match tp {
+    TyBoolean => ir::NdBoolean { b: false },
+    TyFloat => ir::NdFloat { f: 0.0 },
+    TySingle => ir::NdSingle { f: 0.0 as single },
+    _ => node_int(0)
+  }
+}
+
+fn is_followed_type(tp: ir::TypeT) -> boolean {
+  "{tp}" == "{scope_by_index::i32_type()}"
+}
+
+// Does `n` run a function the program wrote, or one nothing is known of?
+fn runs_a_function(e: el::El, n: ir::Node) -> boolean {
+  runs = match n {
+    NdCallRef => true,
+    NdCall { def_nr } => !op_name(e, def_nr).starts_with("Op") && !scope_pure_reuse::pure_native(e.b, def_nr),
+    _ => false
+  };
+  if runs {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if runs_a_function(e, c) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is the link call that `path` starts at owed its turn before `beside`, the operands that run after it?
+fn link_acts_beside(e: el::El, path: ir::Node, beside: vector<ir::Node>) -> boolean {
+  call = root_call(e, path);
+  if call.def_nr < 0 || scope_held_places::place_call_repeats(e.b, call.def_nr) {
+    return false;
+  }
+  if runs_a_function(e, with_root(e, path, ir::NdNull)) {
+    return true;
+  }
+  for x in beside {
+    if runs_a_function(e, x) {
+      return true;
+    }
+  }
+  false
+}
+
+// `path` with the link call it starts at written as a path of its own.  With `makes`, the call's form is made and
+// its call put on `front`; without, only the path is wanted.
+fn past_link_call(e: el::El, f: &ir::Function, path: ir::Node, makes: boolean, front: &vector<ir::Node>, depth: integer) -> Settled {
+  call = root_call(e, path);
+  if call.def_nr < 0 {
+    return not_settled(path, "");
+  }
+  link = link_path(e, call.def_nr, depth);
+  if link.why != "" {
+    return not_settled(path, link.why);
+  }
+  // The form takes the arguments the call had, and the path reads one of them again.
+  alone = true;
+  for a in el::def(e, call.def_nr).attributes {
+    if a#index != link.param && !el_ex_base::is_scalar(el_types::base(a.typedef[0] ?? ir::TyVoid)) {
+      alone = false;
+    }
+  }
+  // What that argument names behind a link call of its own runs before this one.
+  into = call.args[link.param] ?? ir::NdNull;
+  if root_call(e, into).def_nr >= 0 {
+    for a in call.args[..link.param] {
+      if runs_a_function(e, a) {
+        return not_settled(path, "a link into a link behind another argument");
+      }
+    }
+    past = past_link_call(e, f, into, makes, front, depth + 1);
+    if past.why != "" {
+      return not_settled(path, past.why);
+    }
+    into = past.node;
+    call = LinkCall { def_nr: call.def_nr, args: with_arg(call.args, link.param, into) };
+  }
+  root = named_again(e, into, alone);
+  if el_ir::is_null(root) {
+    return not_settled(path, "a link into an argument that is no name");
+  }
+  given = [for tp in link.holes { new_var(f, if is_followed_type(tp) { FOLLOW_AT } else { "follow_key" }, tp) }];
+  if makes {
+    made = link_form(e, call.def_nr, link, depth);
+    if made.why != "" {
+      return not_settled(path, made.why);
+    }
+    handed = [for a in call.args { a }];
+    for v in given {
+      front += [el_ir::v_set(v, zero(link.holes[v#index]!))];
+      handed += [op(e, "OpCreateStack", [node_var(v)])];
+    }
+    front += [ir::NdCall { def_nr: made.param, args: handed }];
+  }
+  not_settled(with_root(e, path, filled(link.path, root, given)), "")
+}
+
+// What reading the exits of a body gathers, and where a form hands its answer out.
+struct Exits {
+  found: LinkPath,
+  out: vector<integer>,
+  depth: integer,
+  why: text
+}
+
+// The one path every exit of `d` answers.
+fn link_path(e: el::El, d: integer, depth: integer) -> LinkPath {
+  if depth > 4 {
+    return no_link("a link through too many calls");
+  }
+  def = el::def(e, d);
+  code = body_of(e, d);
+  if el_ir::is_null(el_ir::unspan(code)) {
+    return no_link(OTHER_FILE);
+  }
+  for a in def.attributes {
+    if a.hidden || a.name == "__closure" {
+      return no_link(LINK_SHAPE);
+    }
+  }
+  vars = scope_fn::copy_function(def.variables);
+  x = Exits { found: no_link(LINK_SHAPE), out: [], depth: depth, why: "" };
+  _ = answer_paths(e, vars, el_ir::clone_node(code), x);
+  if x.why != "" {
+    return no_link(x.why);
+  }
+  if x.found.why == "" && writes_var(code, x.found.param) {
+    return no_link("a link into a parameter that is given another value");
+  }
+  x.found
+}
+
+fn writes_var(n: ir::Node, v: integer) -> boolean {
+  if match n { NdSet { var } => var == v, _ => false } {
+    return true;
+  }
+  for c in el_ir::children(n) {
+    if writes_var(c, v) {
+      return true;
+    }
+  }
+  false
+}
+
+// `d@pl`: all that `d` does, its answer handed out as the positions and keys of `link`.  Its number is the
+// `param` of what this answers.
+fn link_form(e: el::El, d: integer, link: LinkPath, depth: integer) -> LinkPath {
+  orig = el::def(e, d);
+  name = "{orig.name}@pl";
+  known = el::source_nr(e, orig.source, el::made_key(name, orig.made));
+  if known >= 0 {
+    return LinkPath { param: known, path: ir::NdNull, holes: [], why: "" };
+  }
+  form = el_walk_places::add_form(e, d, name, LINK_WHY);
+  first = len(el::def(e, form).attributes);
+  out: vector<integer> = [];
+  for tp in link.holes {
+    out += [scope_pure_reuse::insert_param(e.b, form, first + tp#index, ir::TyRefVar { inner: tp })];
+  }
+  vars = scope_fn::copy_function(el::def(e, form).variables);
+  x = Exits { found: no_link(LINK_SHAPE), out: out, depth: depth, why: "" };
+  code = answer_paths(e, vars, el_ir::clone_node(body_of(e, form)), x);
+  if x.why != "" {
+    return no_link(x.why);
+  }
+  e.b.data.definitions[form].variables = vars;
+  e.b.data.definitions[form].code = [code];
+  e.b.data.definitions[form].returned = [ir::TyVoid];
+  e.b.data.definitions[form].returned_ref = false;
+  LinkPath { param: form, path: ir::NdNull, holes: [], why: "" }
+}
+
+// Each exit of the body `code`, its answer read as a path and, for a form, handed out.
+fn answer_paths(e: el::El, f: &ir::Function, code: ir::Node, x: Exits) -> ir::Node {
+  read = written_returns(e, f, code, x);
+  answer_of(e, f, read, x)
+}
+
+// The exits a `return` makes.
+fn written_returns(e: el::El, f: &ir::Function, n: ir::Node, x: Exits) -> ir::Node {
+  match n {
+    NdReturn { inner } => {
+      return ir::NdInsert { items: [answer_of(e, f, inner, x), ir::NdReturn { inner: ir::NdNull }] };
+    },
+    _ => {}
+  }
+  kids = [for c in el_ir::children(n) { written_returns(e, f, c, x) }];
+  if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, kids) }
+}
+
+fn last_answer(e: el::El, f: &ir::Function, ops: vector<ir::Node>, x: Exits) -> vector<ir::Node> {
+  if len(ops) == 0 {
+    x.why = LINK_SHAPE;
+    return ops;
+  }
+  with_arg(ops, len(ops) - 1, answer_of(e, f, ops[len(ops) - 1]!, x))
+}
+
+// The answer `n` as a path.
+fn answer_of(e: el::El, f: &ir::Function, n: ir::Node, x: Exits) -> ir::Node {
+  if x.why != "" {
+    return n;
+  }
+  if !is_unwrapped(n) {
+    match n {
+      NdSpan { pos, inner } => { return ir::NdSpan { pos: pos, inner: answer_of(e, f, inner, x) }; },
+      NdBlock { block: b } => {
+        bl = b[0]!;
+        bl.result = [ir::TyVoid];
+        bl.operators = last_answer(e, f, bl.operators, x);
+        return ir::NdBlock { block: [bl] };
+      },
+      NdInsert { items } => { return ir::NdInsert { items: last_answer(e, f, items, x) }; },
+      NdIf { cond, t, f: other } => {
+        then = answer_of(e, f, t, x);
+        return ir::NdIf { cond: cond, t: then, f: answer_of(e, f, other, x) };
+      },
+      // Behind a `return` that was read already.
+      NdReturn => { return n; },
+      _ => {}
+    }
+  }
+  front: vector<ir::Node> = [];
+  given: vector<integer> = [];
+  past = past_link_call(e, f, n, true, front, x.depth + 1);
+  if past.why == "" {
+    past = settle(e, f, past.node, true, front, given, body_facts(e, f, ir::NdNull));
+  }
+  if past.why != "" {
+    x.why = past.why;
+    return n;
+  }
+  param = path_root(e, past.node);
+  if param < 0 {
+    x.why = LINK_SHAPE;
+    return n;
+  }
+  if !f.variables[param]!.argument {
+    x.why = "a link below a name of its own";
+    return n;
+  }
+  held: vector<integer> = [];
+  link = LinkPath { param: param, path: with_holes(past.node, param, held), holes: [], why: "" };
+  for v in held {
+    tp = el_types::base(el_walk_places::fn_var_tp(f, v));
+    tp = match tp { TyRefVar { inner } => el_types::base(inner), _ => tp };
+    if !el_ex_base::is_scalar(tp) || v#index == 16 {
+      x.why = "a key that is no number";
+      return n;
+    }
+    link.holes += [tp];
+  }
+  if x.found.why != "" {
+    x.found = link;
+  } else if "{x.found}" != "{link}" {
+    x.why = "a link to one of several places";
+    return n;
+  }
+  for o in x.out {
+    front += [el_ir::v_set(o, node_var(held[o#index]!))];
+  }
+  block(front)
+}
+
+// A place that starts at a link call, in the write `n` at `nth`: written as its path, the call's form on `before`,
+// where the call is owed its turn or the place moves.
+fn name_linked_place(e: el::El, f: &ir::Function, n: ir::Node, nth: integer, before: &vector<ir::Node>, w: Writes) -> ir::Node {
+  path = place_of(n, nth);
+  calls = match n { NdCall { def_nr } => !op_name(e, def_nr).starts_with("Op"), _ => false };
+  if root_call(e, path).def_nr < 0 || (calls && nth > 0) {
+    return n;
+  }
+  done = linked_place(e, f, path, operands(with_place(n, nth, ir::NdNull)), before, w);
+  if done.why == "" { with_place(n, nth, done.node) } else { n }
+}
+
+// Does `path` start at a link call that cannot stay: one owed its turn, or whose place moves?
+fn owes_a_path(e: el::El, f: ir::Function, path: ir::Node, beside: vector<ir::Node>, body: FollowBody) -> boolean {
+  if root_call(e, path).def_nr < 0 {
+    return false;
+  }
+  if link_acts_beside(e, path, beside) {
+    return true;
+  }
+  trial = scope_fn::copy_function(f);
+  front: vector<ir::Node> = [];
+  tried = past_link_call(e, trial, path, false, front, 0);
+  tried.why == "" && place_moves(e, trial, tried.node, beside, body)
+}
+
+// `path`, which starts at a link call, as a path from a name; with a reason where the call stays.
+fn linked_place(e: el::El, f: &ir::Function, path: ir::Node, beside: vector<ir::Node>, before: &vector<ir::Node>, w: Writes) -> Settled {
+  if !owes_a_path(e, f, path, beside, w.body) {
+    return not_settled(path, "it may stay");
+  }
+  front: vector<ir::Node> = [];
+  made = past_link_call(e, f, path, true, front, 0);
+  if made.why != "" {
+    note(e, f, made.why);
+    return made;
+  }
+  // Where nothing follows this place, what is left of its indices has its turn here.
+  if runs_a_function(e, made.node) && !place_moves(e, f, made.node, beside, w.body) {
+    turn: vector<ir::Node> = [];
+    given: vector<integer> = [];
+    turned = settle(e, f, made.node, false, turn, given, w.body);
+    if turned.why == "" {
+      front += turn;
+      made = turned;
+    }
+  }
+  before += front;
+  w.changed = true;
+  made
+}
+
+// Does what stands `beside` the place `path`, or its own indices, move its element?
+fn place_moves(e: el::El, f: ir::Function, path: ir::Node, beside: vector<ir::Node>, body: FollowBody) -> boolean {
+  follow = follow_of(e, f, path, body);
+  if !follow.valid {
+    return false;
+  }
+  own = effect_of_indices(e, f, path, body);
+  if own.why == "" && own.moves {
+    return true;
+  }
+  for x in beside {
+    seen: vector<text> = [];
+    does = effect_of(e, f, x, follow, body, seen);
+    if does.why == "" && does.moves {
+      return true;
+    }
+  }
+  false
+}

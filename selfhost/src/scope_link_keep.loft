@@ -31,6 +31,7 @@ use scope_fn;
 use scope_held_places;
 use scope_link_reaim;
 use scope_view_walk;
+use scope_acting_links;
 
 // A link call to copy, between the judgement and the copy: the numbers follow the finished body.
 // Its `scope` holds the holder, its `var_size` one more than the local bound out of it;
@@ -64,7 +65,11 @@ struct Made { holder: integer, copy: integer, walk: integer }
 struct Hand { d: integer, args: vector<ir::Node>, but: integer, written: boolean }
 
 pub fn rewrite_program(b: ir::Bundle, std_end: integer) {
-  if env_variable("LOFT_NO_LINK_IN_PLACE") != null || env_variable("LOFT_NO_LINK_KEEP") != null {
+  if env_variable("LOFT_NO_LINK_IN_PLACE") != null {
+    return;
+  }
+  scope_acting_links::name_idle_paths_again(b, std_end);
+  if env_variable("LOFT_NO_LINK_KEEP") != null {
     return;
   }
   todo: vector<integer> = [];
@@ -84,6 +89,7 @@ pub fn rewrite_program(b: ir::Bundle, std_end: integer) {
     facts.defs = own::function_defs(b, d, ops);
     code0 = b.data.definitions[d]!.code[0]!;
     code = marked(b, facts, code0, f, moved_names(b, facts, code0, f));
+    code = mark_reads_beside_moves(b, facts, code, f, b.data.definitions[d]!.position.line);
     before = scope_fn::count(f);
     made: vector<Made> = [];
     code = copied(b, code, f, made);
@@ -333,7 +339,7 @@ fn under(b: ir::Bundle, facts: Facts, n: ir::Node, f: ir::Function, to: Hand) ->
 }
 
 // The variable the place a `-> &T` call answers lives in, through further such calls; -1 for none.
-fn holder(b: ir::Bundle, d: integer, args: vector<ir::Node>) -> integer {
+pub fn holder(b: ir::Bundle, d: integer, args: vector<ir::Node>) -> integer {
   def = &b.data.definitions[d]!;
   at = -1;
   for a in scope_fn::depend(def.returned[0] ?? ir::TyVoid) {
@@ -486,7 +492,156 @@ fn direct_moves(b: ir::Bundle, d: integer, n: ir::Node, f: ir::Function, out: ve
 
 // Does operator `nm` move, remove or replace elements of its first argument?
 fn moves_first(nm: text) -> boolean {
-  nm.starts_with("Op") && (scope_held_places::is_growth_op(nm) || scope_args::is_vector_mutator(nm) || nm == "OpHashRemove")
+  moves_the_room(nm) || nm == "OpReverseVector" || nm == "OpSortVector"
+}
+
+pub fn moves_the_room(nm: text) -> boolean {
+  binds::moves_the_room(nm)
+}
+
+// Does function `d` move a list that may hold a record of `target`, reached from its parameter `slot`
+// through a name of its own?
+pub fn moves_through_a_name(b: ir::Bundle, d: integer, slot: integer, target: integer, seen: vector<integer>) -> boolean {
+  key = d * 65536 + slot;
+  if seen.contains(key) || d < 0 || d >= len(b.data.definitions) || !binds::is_loft_defined(b.data.definitions[d]!) {
+    return false;
+  }
+  next_seen = seen + [key];
+  // A callee placed from its header answers from the lists its body grows.
+  fact = own::placed_fact(b, d, "walk_effects");
+  if fact != null {
+    grows = "g{slot}=";
+    return len([for w in fact!.split(' ') if w.starts_with(grows) { 1 }]) > 0;
+  }
+  def = &b.data.definitions[d]!;
+  moves_through_in(b, def.code[0]!, def.variables, slot, target, next_seen)
+}
+
+fn moves_through_in(b: ir::Bundle, n: ir::Node, f: ir::Function, slot: integer, target: integer, seen: vector<integer>) -> boolean {
+  match n {
+    NdCall { def_nr: c, args } => {
+      if binds::loft_defined(b, c) {
+        for a in args {
+          if parameters_of(a, f).contains(slot) && moves_through_a_name(b, c, a#index, target, seen) {
+            return true;
+          }
+        }
+      } else if moves_the_room(b.data.definitions[c]!.name) && len(args) > 0 {
+        pl = opt_vr_disturb::call_arg_place(b, args[0]!);
+        if pl.v >= 0 && !scope_fn::is_argument(f, pl.v) && parameters_of(args[0]!, f).contains(slot) && (target < 0 || may_hold(b, scope_fn::tp(f, pl.v), target)) {
+          return true;
+        }
+      }
+    },
+    _ => {}
+  }
+  for k in scope_fn::children(n) {
+    if moves_through_in(b, k, f, slot, target, seen) {
+      return true;
+    }
+  }
+  false
+}
+
+fn may_hold(b: ir::Bundle, tp: ir::TypeT, target: integer) -> boolean {
+  match scope_fn::base(tp) {
+    TyReference { n: rd } => if rd == target {
+      for a in b.data.definitions[rd]!.attributes {
+        if own::type_reaches(b, a.typedef[0] ?? ir::TyVoid, target, []) {
+          return true;
+        }
+      }
+      false
+    } else {
+      own::type_reaches(b, tp, target, [])
+    },
+    _ => own::type_reaches(b, tp, target, [])
+  }
+}
+
+fn mark_reads_beside_moves(b: ir::Bundle, facts: Facts, code: ir::Node, f: ir::Function, start_line: integer) -> ir::Node {
+  t = scope_acting_links::index_tree(code, start_line);
+  found_n: vector<integer> = [];
+  found_link: vector<integer> = [];
+  found_holder: vector<integer> = [];
+  collect_beside_moves(b, facts, t, 0, f, found_n, found_link, found_holder);
+  if len(found_n) == 0 {
+    return code;
+  }
+  written = scope_acting_links::written_places(b, t, f, facts.memo);
+  link_holders = [for _ in t.nodes { -1 }];
+  any_kept = false;
+  for i in 0..len(found_n) {
+    if !written[found_n[i]!]! {
+      link_holders[found_link[i]!] = found_holder[i]!;
+      any_kept = true;
+    }
+  }
+  if !any_kept {
+    return code;
+  }
+  arg_stmts = [for _ in t.nodes { false }];
+  statements_around(t, 0, 0, link_holders, arg_stmts);
+  cur: vector<integer> = [0];
+  apply_beside_marks(code, cur, link_holders, arg_stmts)
+}
+
+fn collect_beside_moves(b: ir::Bundle, facts: Facts, t: scope_acting_links::Tree, id: integer, f: ir::Function, found_n: &vector<integer>, found_link: &vector<integer>, found_holder: &vector<integer>) {
+  match t.nodes[id]! {
+    NdBlock { block } => if block[0]!.name == MARK { return; },
+    _ => {}
+  }
+  at = scope_acting_links::beside_id(b, t, id);
+  if at != null {
+    for lat in at!.later {
+      if moved_in(b, facts, t.nodes[lat]!, at!.holder, f) {
+        found_n += [id];
+        found_link += [at!.link];
+        found_holder += [at!.holder];
+        break;
+      }
+    }
+  }
+  for c in t.kids[id]!.ids {
+    collect_beside_moves(b, facts, t, c, f, found_n, found_link, found_holder);
+  }
+}
+
+fn statements_around(t: scope_acting_links::Tree, id: integer, stmt: integer, link_holders: vector<integer>, out: vector<boolean>) {
+  if link_holders[id]! >= 0 {
+    out[stmt] = true;
+  }
+  match t.nodes[id]! {
+    NdSpan => {
+      if len(t.kids[id]!.ids) > 0 {
+        statements_around(t, t.kids[id]!.ids[0]!, stmt, link_holders, out);
+      }
+      return;
+    },
+    _ => {}
+  }
+  own_stmt = match t.nodes[id]! {
+    NdBlock { block } => block[0]!.name != "ncr" && block[0]!.name != "ncc" && block[0]!.name != MARK && block[0]!.name != ARG,
+    NdLoop => true,
+    _ => false
+  };
+  for c in t.kids[id]!.ids {
+    statements_around(t, c, if own_stmt { c } else { stmt }, link_holders, out);
+  }
+}
+
+fn apply_beside_marks(n: ir::Node, cur: vector<integer>, link_holders: vector<integer>, arg_stmts: vector<boolean>) -> ir::Node {
+  id = cur[0]!;
+  cur[0] = id + 1;
+  kids = scope_fn::children(n);
+  out = if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { apply_beside_marks(c, cur, link_holders, arg_stmts) }]) };
+  if link_holders[id]! >= 0 {
+    out = ir::NdBlock { block: [ir::Block { name: MARK, operators: [out], result: [ir::TyVoid], scope: link_holders[id]!, var_size: 0 }] };
+  }
+  if arg_stmts[id]! {
+    out = el_ir::v_block([out], ir::TyVoid, ARG);
+  }
+  out
 }
 
 // The parameters held by their place that `n` names, or views through locals.
@@ -549,7 +704,7 @@ fn moved_in(b: ir::Bundle, facts: Facts, n: ir::Node, holds: integer, f: ir::Fun
 }
 
 // The holder of the link call the path `n` starts at, -1 for none.
-fn link_holder(b: ir::Bundle, n: ir::Node) -> integer {
+pub fn link_holder(b: ir::Bundle, n: ir::Node) -> integer {
   match scope_fn::unspan(n) {
     NdCall { def_nr: d, args } => {
       if b.data.definitions[d]!.returned_ref {

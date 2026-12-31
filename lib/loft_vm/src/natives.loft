@@ -345,12 +345,7 @@ pub fn step(size: integer) -> integer {
 // The program's types loaded into the C runtime's table, as `run.loft`'s `load_table` loads
 // them: what a vector wrapper's release walks.
 fn load_table(ts: vector<ir::DbType>) {
-  rows: vector<types::Row> = [];
-  for tp in 0..len(ts) {
-    if len(ts[tp]!.parts) > 0 {
-      rows += [types::row(ts, tp)];
-    }
-  }
+  rows = types::rows_of(ts);
   n = crt::load_types(types::flat(rows), len(ts));
   assert(n == len(rows), "the type table loads: {n} rows of {len(rows)}");
 }
@@ -371,15 +366,21 @@ fn ensure_table(ts: vector<ir::DbType>, tl: vector<boolean>) {
   }
 }
 
+// The program's type names, for what the C runtime says of a store: its report at the ceiling of
+// `LOFT_MEMORY_LIMIT`, and the places a conversion names.
+pub fn tell_types(types: vector<ir::DbType>) {
+  for t in types {
+    crt::type_name(t#index, t.name);
+  }
+}
+
 // The run's sidecars, each its index in the C runtime's table: every persisted root's, told once with
 // what a load of another layout converts it by (`@FR-L-Sound`) and the rows that conversion writes.
 pub fn ensure_sidecars_of(types: vector<ir::DbType>, sidecars: vector<ir::RunSidecar>, upgrades: vector<ir::ImageUpgrade>, oldest: text, bridge: text, version: text, ix: vector<integer>, told: vector<boolean>) {
   if len(ix) > 0 || len(sidecars) == 0 {
     return;
   }
-  for t in types {
-    crt::type_name(t#index, t.name);
-  }
+  tell_types(types);
   for sc in sidecars {
     at = crt::sidecar_add(sc.tp, sc.hash, sc.walks, sc.before, sc.after, sc.dump, oldest, bridge);
     ix += [at];
@@ -750,13 +751,14 @@ fn call_jv(w: integer, img: ir::RunImage, stk: integer, sp0: integer, io: vector
   }
   // A reference answer.
   ji = 0;
-  jf = 0.0;
+  jf: float? = 0.0;
   jt = "";
   if w == 1 {
     ji = if get_bool(stk, sp - 8) { 1 } else { 0 };
     sp -= 8;
   } else if w == 2 {
-    jf = get_f(stk, sp - 8) ?? 0.0;
+    // (A null number goes on as one: it is stored as `JNull`.)
+    jf = get_f(stk, sp - 8);
     sp -= 8;
   } else if w == 3 {
     jt = crt::stack_str(stk, sp - 16) ?? "";

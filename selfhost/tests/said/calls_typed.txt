@@ -1,0 +1,286 @@
+=== host_input_interpret_equals_native
+--- file 0/hi.loft
+fn main() {
+  input = host_input();
+  println("echo=[{input}] len={input.len()}");
+}
+--- typed-
+hello loft
+--- loft 0 --interpret <d>/0/hi.loft
+echo=[hello loft] len=10
+--- file 1/hi.loft
+fn main() {
+  input = host_input();
+  println("echo=[{input}] len={input.len()}");
+}
+--- typed-
+hello loft
+--- loft 0 --native-c <d>/1/hi.loft
+echo=[hello loft] len=10
+=== host_input_utf8_passthrough
+--- file 0/hi.loft
+fn main() {
+  input = host_input();
+  println("echo=[{input}] len={input.len()}");
+}
+--- typed-
+café
+--- loft 0 --interpret <d>/0/hi.loft
+echo=[café] len=4
+--- file 1/hi.loft
+fn main() {
+  input = host_input();
+  println("echo=[{input}] len={input.len()}");
+}
+--- typed-
+café
+--- loft 0 --native-c <d>/1/hi.loft
+echo=[café] len=4
+=== a_real_repl_session_prints_identically_with_the_flip
+--- typed
+struct P { x: integer, y: integer }
+enum Direction { North, East, South, West }
+n = 5
+f = 1.5
+w = 3.0
+g = 1.0 / 3.0
+sg = 2.5f
+b = true
+c = 'q'
+t = "hi"
+u = t + " there"
+v = [1, 2, 3]
+vt = ["a", "b"]
+p = P { x: 7, y: 9 }
+d = Direction.South
+n
+f
+w
+g
+sg
+b
+c
+t
+u
+v
+vt
+p
+d
+:vars
+:quit
+--- loft 0 LOFT_NO_STORE_OBSERVE=1 repl
+5
+1.5
+3
+0.3333333333333333
+2.5
+true
+q
+hi
+hi there
+[1,2,3]
+["a","b"]
+{x:7,y:9}
+South
+n = 5
+f = 1.5
+w = 3
+g = 0.3333333333333333
+sg = 2.5
+b = true
+c = q
+t = hi
+u = hi there
+v = [1,2,3]
+vt = ["a","b"]
+p = {x:7,y:9}
+d = South
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+--- typed
+struct P { x: integer, y: integer }
+enum Direction { North, East, South, West }
+n = 5
+f = 1.5
+w = 3.0
+g = 1.0 / 3.0
+sg = 2.5f
+b = true
+c = 'q'
+t = "hi"
+u = t + " there"
+v = [1, 2, 3]
+vt = ["a", "b"]
+p = P { x: 7, y: 9 }
+d = Direction.South
+n
+f
+w
+g
+sg
+b
+c
+t
+u
+v
+vt
+p
+d
+:vars
+:quit
+--- loft 0 repl
+5
+1.5
+3
+0.3333333333333333
+2.5
+true
+q
+hi
+hi there
+[1,2,3]
+["a","b"]
+{x:7,y:9}
+South
+n = 5
+f = 1.5
+w = 3
+g = 0.3333333333333333
+sg = 2.5
+b = true
+c = q
+t = hi
+u = hi there
+v = [1,2,3]
+vt = ["a","b"]
+p = {x:7,y:9}
+d = South
+loft REPL — :help for commands, :quit to exit
+loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> loft> 
+=== a_watch_on_a_linked_narrow_local_reports_values
+--- file watch.loft
+fn main() {
+  b: i8 = -1; q = &b;
+  n = 0;
+  q = 5;
+  n = n + 1;
+  q = -7;
+  println("{b} {n}");
+}
+--- typed
+:watch b
+:continue
+:continue
+:continue
+:quit
+--- loft 0 debug <d>/watch.loft:3
+-7 1
+loft debugger — break at watch.loft:3.  :help for commands, :continue to run, :quit to exit
+⏸ paused in main | b = -1, q = <&i8>, n = <unset>   (+1 compiler temp(s) — `:vars all`)
+(dbg) watching b — :continue and the run stops when it changes
+(dbg) ⏯ watchpoint: b changed -1 → 5
+⏸ paused in main | b = 5, q = <&i8>, n = 0   (+1 compiler temp(s) — `:vars all`)
+(dbg) ⏯ watchpoint: b changed 5 → -7
+⏸ paused in main | b = -7, q = <&i8>, n = 1   (+1 compiler temp(s) — `:vars all`)
+(dbg) ▶ resumed — run finished
+loft> 
+--- or
+-7 1
+loft debugger — break at watch.loft:3.  :help for commands, :continue to run, :quit to exit
+⏸ paused in main | b = -1, q = -1, n = <unset>   (+1 compiler temp(s) — `:vars all`)
+(dbg) watching b — :continue and the run stops when it changes
+(dbg) ⏯ watchpoint: b changed -1 → 5
+⏸ paused in main | b = 5, q = 5, n = 0   (+1 compiler temp(s) — `:vars all`)
+(dbg) ⏯ watchpoint: b changed 5 → -7
+⏸ paused in main | b = -7, q = -7, n = 1   (+1 compiler temp(s) — `:vars all`)
+(dbg) ▶ resumed — run finished
+=== an_edit_of_a_linked_narrow_local_lands_as_typed
+--- file frame_readers.loft
+type Lim = integer limit(1000, 1100);
+fn main() {
+  a: u8 = 250;          p = &a;
+  b: i8 = -1;           q = &b;
+  c: u8? = null;        r = &c;
+  d: Lim = 1050;        s = &d;
+  h: u8 = 9;
+  n = 0;
+  n = n + 1;
+  println("{p} {q} {r == null} {s} {h} {n}");
+}
+--- typed
+b = -5
+d = 1099
+:vars
+:continue
+--- loft 0 debug <d>/frame_readers.loft:8
+250 -5 true 1099 9 1
+loft debugger — break at frame_readers.loft:8.  :help for commands, :continue to run, :quit to exit
+⏸ paused in main | a = 250, p = <&u8>, b = -1, q = <&i8>, c = null, r = <&u8?>, d = 1050, s = <&Lim>, h = 9, n = <unset>   (+1 compiler temp(s) — `:vars all`)
+(dbg) ⏸ paused in main | a = 250, p = <&u8>, b = -5, q = <&i8>, c = null, r = <&u8?>, d = 1050, s = <&Lim>, h = 9, n = <unset>   (+1 compiler temp(s) — `:vars all`)
+(dbg) ⏸ paused in main | a = 250, p = <&u8>, b = -5, q = <&i8>, c = null, r = <&u8?>, d = 1099, s = <&Lim>, h = 9, n = <unset>   (+1 compiler temp(s) — `:vars all`)
+(dbg) ⏸ paused in main | a = 250, p = <&u8>, b = -5, q = <&i8>, c = null, r = <&u8?>, d = 1099, s = <&Lim>, h = 9, n = <unset>   (+1 compiler temp(s) — `:vars all`)
+(dbg) ▶ resumed — run finished
+loft> 
+--- or
+250 -5 true 1099 9 1
+loft debugger — break at frame_readers.loft:8.  :help for commands, :continue to run, :quit to exit
+⏸ paused in main | a = 250, p = 250, b = -1, q = -1, c = null, r = null, d = 1050, s = 1050, h = 9, n = <unset>   (+1 compiler temp(s) — `:vars all`)
+(dbg) ⏸ paused in main | a = 250, p = 250, b = -5, q = -5, c = null, r = null, d = 1050, s = 1050, h = 9, n = <unset>   (+1 compiler temp(s) — `:vars all`)
+(dbg) ⏸ paused in main | a = 250, p = 250, b = -5, q = -5, c = null, r = null, d = 1099, s = 1099, h = 9, n = <unset>   (+1 compiler temp(s) — `:vars all`)
+(dbg) ⏸ paused in main | a = 250, p = 250, b = -5, q = -5, c = null, r = null, d = 1099, s = 1099, h = 9, n = <unset>   (+1 compiler temp(s) — `:vars all`)
+(dbg) ▶ resumed — run finished
+=== an_expression_over_a_linked_narrow_local_is_unmoved
+--- file frame_readers.loft
+type Lim = integer limit(1000, 1100);
+fn main() {
+  a: u8 = 250;          p = &a;
+  b: i8 = -1;           q = &b;
+  c: u8? = null;        r = &c;
+  d: Lim = 1050;        s = &d;
+  h: u8 = 9;
+  n = 0;
+  n = n + 1;
+  println("{p} {q} {r == null} {s} {h} {n}");
+}
+--- typed
+b + 0
+d * 2
+:quit
+--- loft 0 debug <d>/frame_readers.loft:8
+-1
+2100
+loft debugger — break at frame_readers.loft:8.  :help for commands, :continue to run, :quit to exit
+⏸ paused in main | a = 250, p = <&u8>, b = -1, q = <&i8>, c = null, r = <&u8?>, d = 1050, s = <&Lim>, h = 9, n = <unset>   (+1 compiler temp(s) — `:vars all`)
+(dbg) (dbg) (dbg) 
+--- or
+-1
+2100
+loft debugger — break at frame_readers.loft:8.  :help for commands, :continue to run, :quit to exit
+⏸ paused in main | a = 250, p = 250, b = -1, q = -1, c = null, r = null, d = 1050, s = 1050, h = 9, n = <unset>   (+1 compiler temp(s) — `:vars all`)
+(dbg) (dbg) (dbg) 
+=== vars_decodes_every_linked_narrow_kind
+--- file frame_readers.loft
+type Lim = integer limit(1000, 1100);
+fn main() {
+  a: u8 = 250;          p = &a;
+  b: i8 = -1;           q = &b;
+  c: u8? = null;        r = &c;
+  d: Lim = 1050;        s = &d;
+  h: u8 = 9;
+  n = 0;
+  n = n + 1;
+  println("{p} {q} {r == null} {s} {h} {n}");
+}
+--- typed
+:vars
+:quit
+--- loft 0 debug <d>/frame_readers.loft:8
+loft debugger — break at frame_readers.loft:8.  :help for commands, :continue to run, :quit to exit
+⏸ paused in main | a = 250, p = <&u8>, b = -1, q = <&i8>, c = null, r = <&u8?>, d = 1050, s = <&Lim>, h = 9, n = <unset>   (+1 compiler temp(s) — `:vars all`)
+(dbg) ⏸ paused in main | a = 250, p = <&u8>, b = -1, q = <&i8>, c = null, r = <&u8?>, d = 1050, s = <&Lim>, h = 9, n = <unset>   (+1 compiler temp(s) — `:vars all`)
+(dbg) 
+--- or
+loft debugger — break at frame_readers.loft:8.  :help for commands, :continue to run, :quit to exit
+⏸ paused in main | a = 250, p = 250, b = -1, q = -1, c = null, r = null, d = 1050, s = 1050, h = 9, n = <unset>   (+1 compiler temp(s) — `:vars all`)
+(dbg) ⏸ paused in main | a = 250, p = 250, b = -1, q = -1, c = null, r = null, d = 1050, s = 1050, h = 9, n = <unset>   (+1 compiler temp(s) — `:vars all`)
+(dbg) 

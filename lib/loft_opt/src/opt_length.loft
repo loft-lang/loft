@@ -583,20 +583,6 @@ fn start_pairs(b: ir::Bundle, d: ir::Definition, pl: vector<ir::Node>) -> vector
   out
 }
 
-// The statement lists of `code`, as `Value::walk` meets them.
-fn lists_of(code: ir::Node) -> vector<vector<ir::Node>> {
-  out: vector<vector<ir::Node>> = [];
-  opt_non_sentinel::walk(code, fn(n: ir::Node) {
-    match n {
-      NdBlock { block } => { out += [block[0].operators]; },
-      NdLoop { block } => { out += [block[0].operators]; },
-      NdInsert { items } => { out += [items]; },
-      _ => {},
-    }
-  });
-  out
-}
-
 // `Lockstep`: the write check of one candidate pair `v`, `w`, whose starts are the pair
 // `x`, `y` of one statement list.  The Rust check names the start statements by address; here
 // the list that holds the pair names them by position, which is the same set: a start is
@@ -647,10 +633,19 @@ fn only_paired_writes(b: ir::Bundle, d: ir::Definition, l: Lock, node: ir::Node,
       if lock_writes(b, d, l, other, c) {
         return false;
       }
-      for ch in el_ir::children(other) {
-        if !only_paired_writes(b, d, l, ch, c) {
-          return false;
-        }
+      match other {
+        NdCall { def_nr: _, args } => for ch in args { if !only_paired_writes(b, d, l, ch, c) { return false; } },
+        NdCallRef { var: _, args } => for ch in args { if !only_paired_writes(b, d, l, ch, c) { return false; } },
+        NdTuple { items } => for ch in items { if !only_paired_writes(b, d, l, ch, c) { return false; } },
+        NdParallel { arms } => for ch in arms { if !only_paired_writes(b, d, l, ch, c) { return false; } },
+        NdSet { var: _, inner } => { if !only_paired_writes(b, d, l, inner, c) { return false; } },
+        NdReturn { inner } => { if !only_paired_writes(b, d, l, inner, c) { return false; } },
+        NdDrop { inner } => { if !only_paired_writes(b, d, l, inner, c) { return false; } },
+        NdYield { inner } => { if !only_paired_writes(b, d, l, inner, c) { return false; } },
+        NdTuplePut { var: _, idx: _, inner } => { if !only_paired_writes(b, d, l, inner, c) { return false; } },
+        NdIf { cond, t, f } => { if !only_paired_writes(b, d, l, cond, c) || !only_paired_writes(b, d, l, t, c) || !only_paired_writes(b, d, l, f, c) { return false; } },
+        NdIter { var: _, create, next, init } => { if !only_paired_writes(b, d, l, create, c) || !only_paired_writes(b, d, l, next, c) || !only_paired_writes(b, d, l, init, c) { return false; } },
+        _ => {},
       }
       true
     },
@@ -776,11 +771,20 @@ fn lockstep_twins(b: ir::Bundle, d: ir::Definition, code: ir::Node, v: integer) 
     return out;
   }
   starts: vector<Start> = [];
-  for ops in lists_of(code) {
-    for s in start_pairs(b, d, plain_ops(ops)) {
-      starts += [s];
+  opt_non_sentinel::walk(code, fn(n: ir::Node) {
+    match n {
+      NdBlock { block } => {
+        for s in start_pairs(b, d, plain_ops(block[0].operators)) { starts += [s]; }
+      },
+      NdLoop { block } => {
+        for s in start_pairs(b, d, plain_ops(block[0].operators)) { starts += [s]; }
+      },
+      NdInsert { items } => {
+        for s in start_pairs(b, d, plain_ops(items)) { starts += [s]; }
+      },
+      _ => {},
     }
-  }
+  });
   for s in starts {
     w = -1;
     if s.x == v && s.y != v {

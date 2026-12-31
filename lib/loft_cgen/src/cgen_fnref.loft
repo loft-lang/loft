@@ -51,7 +51,7 @@ fn scalar_call(b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
 
 // A bind `v = <call through a function value of a record>` (`opaque_callref_bind`).
 fn opaque_bind(b: ir::Bundle, w: W, f: ir::Function, v: integer, rhs: ir::Node) -> boolean {
-  binds::opaque_callref_bind(b, w.defs, f.variables[v]!.type_def[0] ?? ir::TyVoid, loop_shape::unspan(rhs)) != null
+  binds::opaque_callref_bind(b, w.defs, f, f.variables[v]!.type_def[0] ?? ir::TyVoid, loop_shape::unspan(rhs)) != null
 }
 
 // The candidate's per-pass drop, as `scan_loops`' `block_ops` reads one: `Set(v, null)` or a
@@ -82,29 +82,31 @@ fn scan_loops(b: ir::Bundle, w: W, f: ir::Function, v: ir::Node, cands: vector<b
     },
     _ => {},
   }
-  for c in el_children(node) {
-    scan_loops(b, w, f, c, cands, inside, scopes);
-  }
-}
-
-fn el_children(n: ir::Node) -> vector<ir::Node> {
-  match n {
-    NdSpan { pos: _, inner } => [inner],
-    NdCall { def_nr: _, args } => args,
-    NdCallRef { var: _, args } => args,
-    NdBlock { block } => block[0].operators,
-    NdLoop { block } => block[0].operators,
-    NdInsert { items } => items,
-    NdTuple { items } => items,
-    NdSet { var: _, inner } => [inner],
-    NdReturn { inner } => [inner],
-    NdDrop { inner } => [inner],
-    NdYield { inner } => [inner],
-    NdIf { cond, t, f } => [cond, t, f],
-    NdIter { var: _, create, next, init } => [create, next, init],
-    NdTuplePut { var: _, idx: _, inner } => [inner],
-    NdParallel { arms } => arms,
-    _ => [],
+  match node {
+    NdSpan { pos: _, inner } => scan_loops(b, w, f, inner, cands, inside, scopes),
+    NdCall { def_nr: _, args } => for c in args { scan_loops(b, w, f, c, cands, inside, scopes); },
+    NdCallRef { var: _, args } => for c in args { scan_loops(b, w, f, c, cands, inside, scopes); },
+    NdBlock { block } => for c in block[0].operators { scan_loops(b, w, f, c, cands, inside, scopes); },
+    NdLoop { block } => for c in block[0].operators { scan_loops(b, w, f, c, cands, inside, scopes); },
+    NdInsert { items } => for c in items { scan_loops(b, w, f, c, cands, inside, scopes); },
+    NdTuple { items } => for c in items { scan_loops(b, w, f, c, cands, inside, scopes); },
+    NdSet { var: _, inner } => scan_loops(b, w, f, inner, cands, inside, scopes),
+    NdReturn { inner } => scan_loops(b, w, f, inner, cands, inside, scopes),
+    NdDrop { inner } => scan_loops(b, w, f, inner, cands, inside, scopes),
+    NdYield { inner } => scan_loops(b, w, f, inner, cands, inside, scopes),
+    NdIf { cond, t, f: other } => {
+      scan_loops(b, w, f, cond, cands, inside, scopes);
+      scan_loops(b, w, f, t, cands, inside, scopes);
+      scan_loops(b, w, f, other, cands, inside, scopes);
+    },
+    NdIter { var: _, create, next, init } => {
+      scan_loops(b, w, f, create, cands, inside, scopes);
+      scan_loops(b, w, f, next, cands, inside, scopes);
+      scan_loops(b, w, f, init, cands, inside, scopes);
+    },
+    NdTuplePut { var: _, idx: _, inner } => scan_loops(b, w, f, inner, cands, inside, scopes),
+    NdParallel { arms } => for c in arms { scan_loops(b, w, f, c, cands, inside, scopes); },
+    _ => {},
   }
 }
 
@@ -121,29 +123,27 @@ pub fn fnref_kept(x: Cx, w: W) -> vector<integer> {
     return out;
   }
   code = def.code[0]!;
-  nodes: vector<ir::Node> = [];
-  opt_non_sentinel::walk(code, fn(n: ir::Node) { nodes += [n]; });
   cands: vector<boolean> = [for _ in 0..count { false }];
-  any = false;
-  for n in nodes {
+  any = [false];
+  opt_non_sentinel::walk(code, fn(n: ir::Node) {
     match n {
       NdSet { var, inner } => {
         if !f.variables[var]!.argument && binds::owner_witness(f, var) == null && binds::entry_witness(f, var) == null && opaque_bind(x.b, w, f, var, inner) {
           cands[var] = true;
-          any = true;
+          any[0] = true;
         }
       },
       _ => {},
     }
-  }
-  if !any {
+  });
+  if !any[0]! {
     return out;
   }
   // Every Set is a null declaration or such a call; every read is an admitted argument.
   bad: vector<boolean> = [for _ in 0..count { false }];
   seen: vector<integer> = [for _ in 0..count { 0 }];
   allowed: vector<integer> = [for _ in 0..count { 0 }];
-  for n in nodes {
+  opt_non_sentinel::walk(code, fn(n: ir::Node) {
     match n {
       NdSet { var, inner } => {
         if cands[var]! && loop_shape::unspan(inner) != ir::Node.NdNull && !opaque_bind(x.b, w, f, var, inner) {
@@ -173,7 +173,7 @@ pub fn fnref_kept(x: Cx, w: W) -> vector<integer> {
       },
       _ => {},
     }
-  }
+  });
   scopes: vector<integer> = [];
   scan_loops(x.b, w, f, code, cands, -2, scopes);
   for v in 0..count {

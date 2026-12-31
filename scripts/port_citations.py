@@ -22,7 +22,8 @@ uncarried: the work plan 246's catch-up judges, one Rust file at a time
 
 `NONE.tsv` lines are `<path>\t<reason>`.  A `.rs` path is a Rust file with no register, its
 reason one of `runtime` (the port runs it on the shared C runtime), `host` (tooling the
-port does not replace) or `not ported` (the port owes it; it gets a register when ported).
+port does not replace), `names only` (it re-exports what other files hold) or
+`not ported: <what is missing, and a call that shows it>` (it gets a register when ported).
 A `.loft` path is a port file no Rust file stands behind, its reason free text.
 
     scripts/port_citations.py check           # every failure below; exit 1 on any
@@ -38,11 +39,13 @@ A `.loft` path is a port file no Rust file stands behind, its reason free text.
 one whose citation the Rust file no longer carries or a port file now carries; a link to a
 port file that is not in the tree; a port file nothing links to and `NONE.tsv` does not list;
 a Rust file with neither a register nor a line, or with both; a register or a line for a Rust
-file that is gone; a `.rs` reason that is not one of the three; a `@PLN<n>` in the port with no
+file that is gone; a `.rs` reason that is not one of the four, or a `not ported` that does not say
+what is missing; a `@PLN<n>` in the port with no
 plan file in the repo (R2); an old spelling in the port — `(Rule)`, a bare `#<n>`, a bare
 `P<n>` (P2); more port comment lines naming a `.rs` file than `rs_names.pin` holds (P4).
 """
 import collections
+import functools
 import os
 import re
 import subprocess
@@ -59,7 +62,8 @@ NONE = REG_DIR + "/NONE.tsv"
 RS_PIN = REG_DIR + "/rs_names.pin"      # P4: the port comment lines still naming a `.rs` file
 OWED_PIN = REG_DIR + "/owed.pin"        # the register lines whose reason is a gap the port owes
 OWED = "the port owes it:"
-RS_REASONS = ("runtime", "host", "not ported")
+RS_REASONS = ("runtime", "host", "names only")
+NOT_PORTED = "not ported: "
 
 COMMENT = re.compile(r"//.*")
 PLAN_TAG = re.compile(r"@PLN(\d+)\b")
@@ -97,13 +101,20 @@ KINDS = [
 def _defined_rules():
     try:
         import rule_tags
-        return set(rule_tags.defined_rules())
+        return frozenset(rule_tags.defined_rules())
     except Exception:                           # the check still runs; bare names then count
         return None                              #   only when they look like a rule
 
 
 def comments(text):
     return "\n".join(COMMENT.findall(text))
+
+
+@functools.lru_cache(maxsize=None)
+def comment_lines(text):
+    """(line number, its comments) of each line that has one.  Kept per text: `selftest` measures
+    the tree once for every plant, and each plant changes one file."""
+    return tuple((n, comments(line)) for n, line in enumerate(text.split("\n"), 1) if COMMENT.search(line))
 
 
 def doc_key(name):
@@ -113,6 +124,7 @@ def doc_key(name):
     return os.path.basename(name)
 
 
+@functools.lru_cache(maxsize=None)
 def citations(text, rules):
     """The citations a source's comments carry, each in its one key form."""
     c = comments(text)
@@ -123,7 +135,7 @@ def citations(text, rules):
     for kind, pat, form in KINDS:
         for m in pat.findall(c):
             out.add(doc_key(m) if kind == "doc" else form.format(m))
-    return out
+    return frozenset(out)
 
 
 def slashed(path):
@@ -183,9 +195,10 @@ def owed_lines(regs):
                and line.split("\t")[2].startswith(OWED))
 
 
+@functools.lru_cache(maxsize=None)
 def rs_name_lines(text):
     """How many of a port file's lines name a `.rs` file in their comment (plan 246 P4)."""
-    return sum(1 for line in text.split("\n") if names_rs(comments(line)))
+    return sum(1 for _, c in comment_lines(text) if names_rs(c))
 
 
 def rs_names_removed_early(tree, result, ref):
@@ -289,8 +302,7 @@ def measure(tree, rules):
                 problems.append(f"{reg}: {len(left)} citations left to judge, pinned at {pin}: "
                                 f"lower the pin (`scripts/port_citations.py pin {rs}`)")
     for p, text in sorted(tree.port.items()):    # one spelling per kind (P2)
-        for n, line in enumerate(text.split("\n"), 1):
-            c = comments(line)
+        for n, c in comment_lines(text):
             old = [f"({r})" for r in RULE_BARE.findall(c) if rules is None or r in rules]
             old += [f"#{i}" for i in OLD_ISSUE.findall(c)]
             old += [f"P{i}" for i in OLD_PISSUE.findall(c) if i in tree.pids]
@@ -314,8 +326,8 @@ def measure(tree, rules):
         problems.append(f"{OWED_PIN}: {owed} register lines say `{OWED}`, pinned at "
                         f"{tree.owed_pin}: lower the pin (`scripts/port_citations.py pin`)")
     for p, text in sorted(tree.port.items()):    # R2: a plan tag cites the plan's file
-        for n, line in enumerate(text.split("\n"), 1):
-            for num in PLAN_TAG.findall(comments(line)):
+        for n, c in comment_lines(text):
+            for num in PLAN_TAG.findall(c):
                 if plan_file(num) is None:
                     problems.append(f"{p}:{n}: @PLN{num} has no plan file in the repo: point at "
                                     "what explains the code, or delete the stamp (plan 246 R2)")
@@ -329,9 +341,11 @@ def measure(tree, rules):
                 problems.append(f"{NONE}:{n}: {path} is gone: delete its line")
             elif path in tree.regs:
                 problems.append(f"{NONE}:{n}: {path} has a register too: keep one")
-            elif reason not in RS_REASONS:
+            elif reason not in RS_REASONS and not (reason.startswith(NOT_PORTED)
+                                                   and "`" in reason):
                 problems.append(f"{NONE}:{n}: {path}: the reason is one of "
-                                f"{', '.join(RS_REASONS)}, not {reason!r}")
+                                f"{', '.join(RS_REASONS)}, or `{NOT_PORTED}<what is missing, "
+                                f"and the call that shows it, in backticks>`, not {reason!r}")
         elif path.endswith(".loft"):
             if path not in tree.port:
                 problems.append(f"{NONE}:{n}: {path} is not a port file in the tree")
@@ -470,6 +484,9 @@ def selftest(tree, rules):
         ("a gap registered as owed",
          lambda t: t.regs.__setitem__(owed_rs, t.regs[owed_rs].replace(
              owed_line, owed_planted, 1))),
+        ("a Rust file marked `not ported` without what is missing",
+         lambda t: (t.rust.__setitem__("src/selftest_planted.rs", "// planted\n"),
+                    setattr(t, "none", t.none + "\nsrc/selftest_planted.rs\tnot ported\n"))),
         ("a port file nothing links to",
          lambda t: t.port.__setitem__("selfhost/src/selftest_planted.loft", "// planted\n")),
     ]

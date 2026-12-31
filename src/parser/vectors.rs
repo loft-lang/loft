@@ -138,6 +138,8 @@ pub(crate) enum PlaceStep {
     ElemConst(i32),
     ElemVar(u16),
     Capture(i32),
+    /// A member of a tuple local.
+    Member(u16),
 }
 
 /// Where a nested `fn`'s parameter list opens, as [`Parser::nested_fns`] keys it.
@@ -307,7 +309,21 @@ impl Parser {
         let mut ops = snapshot.unwrap_or_default();
         // The field's clear goes after the snapshot (`build_snapshot_len`): it leads the
         // first operand's own snapshot, if that literal took one.
-        self.build_snapshot_len += ops.len();
+        let lead = self.build_snapshot_len.min(elms.len());
+        // An operand that reads the field under another name (`x[0]!.w`, `x[i].w`, a loop
+        // variable over `x`) is no read a rename finds: it is copied ahead of the clear.
+        let mut copies = Vec::new();
+        if !self.first_pass && !crate::keys::guarded_holder_unnamed() {
+            for val in &mut vals {
+                if self.reads_destination_by_another_name(dest, &tp.content(), &[&*val]) {
+                    let copy = self.vector_copy_of(tp, val, &Value::Int(rec_tp), &mut copies);
+                    *val = Value::Var(copy);
+                }
+            }
+        }
+        self.build_snapshot_len += ops.len() + copies.len();
+        ops.extend(elms.drain(..lead));
+        ops.append(&mut copies);
         ops.append(elms);
         for ((_, part_tp), val) in parts.iter().zip(&vals) {
             self.refuse_mixed_elements(tp, part_tp);
@@ -333,13 +349,20 @@ impl Parser {
         let Value::Block(bl) = code.unspan_mut() else {
             return None;
         };
-        let Some(Value::Set(acc, place)) = bl.operators.first().map(Value::unspan) else {
+        let Some(Value::Var(acc)) = bl.operators.last().map(Value::unspan) else {
             return None;
         };
-        let (acc, root) = (*acc, extract_nested_tuple_lhs(place)?.root);
-        if !matches!(bl.operators.last().map(Value::unspan), Some(Value::Var(v)) if *v == acc) {
-            return None;
-        }
+        let acc = *acc;
+        // The bind stands behind what the literal's own items read of the member.
+        let (bind, place) =
+            bl.operators
+                .iter()
+                .enumerate()
+                .find_map(|(at, o)| match o.unspan() {
+                    Value::Set(w, place) if *w == acc => Some((at, place)),
+                    _ => None,
+                })?;
+        let root = extract_nested_tuple_lhs(place)?.root;
         let rec = Value::Int(rec_tp);
         let (mut before, mut after) = (Vec::new(), Vec::new());
         for (val, part_tp) in parts {
@@ -353,7 +376,8 @@ impl Parser {
         }
         let end = bl.operators.len() - 1;
         bl.operators.splice(end..end, after);
-        bl.operators.splice(1..1, before);
+        let first = bind + 1;
+        bl.operators.splice(first..first, before);
         Some(tp.clone())
     }
 
@@ -788,7 +812,8 @@ impl Parser {
         // true.  Converted as a plain boolean, a heap operand had no `OpConv*FromX` and
         // reached the jump as its raw `DbRef`: a vector LEFT operand read false on the
         // interpreter (its pointer's first byte) and a RIGHT one did not compile natively.
-        if !self.convert_condition(code, tp) && !self.first_pass {
+        let spelled = if is_or { "`||`" } else { "`&&`" };
+        if !self.convert_condition_at(code, tp, spelled, None) && !self.first_pass {
             self.can_convert(tp, &Type::Boolean);
         }
         // `@FR-N-Guard` — the right operand runs only where the left one decided it: `a && b`
@@ -808,7 +833,9 @@ impl Parser {
         );
         self.forget_facts(facts);
         self.known_var_or_type(&second_code, &second_pos);
-        if !self.convert_condition(&mut second_code, &second_type) && !self.first_pass {
+        if !self.convert_condition_at(&mut second_code, &second_type, spelled, Some(&second_pos))
+            && !self.first_pass
+        {
             self.can_convert(&second_type, &Type::Boolean);
         }
         // `&&`/`||` do not route through `call_op_as`, so its deferral counter cannot see an
@@ -947,55 +974,9 @@ impl Parser {
                 // …and the operand really is nullable now, which is the fact the
                 // transient field-read marker was still carrying from the place.
                 self.expr_not_null = false;
-            }
-            // `!x` on a non-boolean reads as "is x null?" — the null
-            // sentinel is in-band (LOFT.md "!value asymmetry").  On an operand whose
-            // type kept no code back for null the value can never BE the sentinel, so
-            // `!x` is *always false* — a silent no-op (`f = 0; if !f` never runs,
-            // because 0 is a real value, not null).  Warn, don't error: a nullable
-            // operand (`!both` in stdlib min/max) is a legitimate null test, and boolean
-            // `!` is ordinary negation (`false` is a valid value there).
-            let eff = if let Type::RefVar(inner) = &t {
-                (**inner).clone()
-            } else {
-                t.clone()
-            };
-            // @PLN152 step 5 — the question is `IntegerSpec::non_null_reads_null`, not
-            // `not_null`.  That flag is set only where a DECLARATION gave the sentinel up
-            // to widen the range — a struct field's spelling of it — so it answered the
-            // field `!f.i` and left the two other spellings of the identical type silent:
-            // `a: u8 = 250; if !a { … }` and `if !v[0] { … }` over a `vector<u8>` were
-            // always-false code with nothing said about them.  This lint is the adjacency
-            // gate the fused form above relies on, so a hole in it is a hole in that
-            // promise: move the `if` one line away from its store and the check must start
-            // reporting itself, whichever spelling of the place it names.
-            let operand_not_null = self.expr_not_null
-                || matches!(&eff, Type::Integer(spec) if !spec.non_null_reads_null());
-            if !self.first_pass
-                && operand_not_null
-                && !matches!(eff, Type::Boolean | Type::Null | Type::Unknown(_))
-            {
-                // @C69 — `!x` on a non-boolean is a null test, so on a non-null operand it is
-                // always false.
-                diagnostic!(
-                    self.lexer,
-                    Level::Warning,
-                    code = "redundant-null-negation",
-                    "'!' on a 'not null' {} is always false — '!x' tests whether x \
-                     is null, and a 'not null' value is never null",
-                    t.source_name(&self.data)
-                );
-                self.lexer.fix_last(crate::diagnostics::Fix {
-                    kind: crate::diagnostics::FixKind::Conditional,
-                    title: "compare the VALUE instead (`x == 0`)".to_string(),
-                    condition: Some(
-                        "you meant to test what the value IS, not whether it is present"
-                            .to_string(),
-                    ),
-                    edit: None,
-                    concept: "nullable values",
-                    concept_ref: "@F1",
-                });
+            } else if self.refuse_truth_of_present(val, &t, "`!`", Some(&operand_pos)) {
+                *val = Value::Boolean(false);
+                return Type::Boolean;
             }
             let arg = val.clone();
             // LOFT_OPERATORS.md § Type-conversion rules lists `!v` beside `if` / `while` /
@@ -3427,6 +3408,22 @@ that variable, field or element by its own name"
                 {
                     continue;
                 }
+                if let Some(name) = cap_name.strip_suffix(super::closures::LINK_SLOT) {
+                    let fill = self.relayed_capture_read(&cap_name).or_else(|| {
+                        let v = self.vars.var(crate::variables::VarName::written(name));
+                        (v != u16::MAX).then_some(Value::Var(v))
+                    });
+                    if let Some(fill) = fill {
+                        alloc_steps.push(self.set_field_no_check(
+                            closure_rec_d,
+                            aid,
+                            0,
+                            Value::Var(w),
+                            fill,
+                        ));
+                    }
+                    continue;
+                }
                 // loft#1869 — a fn-ref's closure half fills from the record local behind it,
                 // named as the capture is (a frame's own slot, loft#2886, is `f<frame>__<name>`).
                 let fn_ref_half = slot_name
@@ -4633,6 +4630,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         self.finalize_capture_storage(parent_d);
         self.share_unchanged_value_captures(parent_d);
         self.add_capture_owner_slots(parent_d);
+        self.add_captured_link_slots(parent_d);
         self.box_nested_capture_attrs(parent_d);
         self.reject_shared_mutable_scalar_captures(parent_d);
         self.unrename_mixed_mid_return_locals(parent_d);
@@ -5147,10 +5145,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         Self::walk_link_as_vector(&mut in_type);
         let orig_coll_expr = expr.clone();
         let iterable_fact = std::mem::take(&mut self.operand_fact);
-        let range_bounds = self
-            .last_range_from
-            .clone()
-            .zip(self.last_range_till.clone());
+        let range_ends = (self.last_range_from.take(), self.last_range_till.take());
+        let range_bounds = range_ends.0.clone().zip(range_ends.1.clone());
         let walk_src = self.extract_walk_source(&expr, &in_type);
         let mut comp_scratch_var: u16 = u16::MAX;
         let mut fill = Value::Null;
@@ -5238,7 +5234,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             Some(names) => self.destructure_binders(names, for_var, &var_tp),
             None => Vec::new(),
         };
-        let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
+        let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, ..)| s));
         let mut if_step = self.loop_filter();
         // Captured BEFORE `iterator` rewrites `create_iter`: the collection as written, so
         // the length-based break re-reads the SOURCE rather than the iterator state.
@@ -5310,6 +5306,8 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let taken_body = self.capture_took_body.is_some();
         // `@FR-N-Guard` — the body runs again after its end, as a `for` statement's does.
         let body_at = self.lexer.peek().position;
+        let range_facts = self.fact_mark();
+        self.assume_counter(&range_ends, for_var);
         let loop_writes = self.loop_writes_begin(&body_at);
         let filter_facts = self.assume_filter(&if_step);
         let body_type = self.parse_block("for", &mut body, &body_expected);
@@ -5478,6 +5476,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let body_resolved = !crate::data::Data::type_has_unresolved(&elem_type);
         let same_kind = body_resolved && elem_type.is_equal(in_t);
         let same = same_kind && elem_type.same_element_storage(in_t);
+        if declared && same_kind && !self.first_pass {
+            let want = value_tp.clone();
+            if let Some(spec) = self.fit_comprehension_item(&mut body, &elem_type, &want) {
+                self.range_advice.push((spec, body_pos));
+                if self.context == u32::MAX {
+                    self.tell_range_advice(0);
+                }
+            }
+        }
+        self.forget_facts(range_facts);
         if !nullable_hint
             && !boxed
             && (!declared || same || crate::data::Data::type_has_unresolved(in_t))
@@ -5808,6 +5816,65 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             block,
             tp,
         )
+    }
+
+    /// `@C127`, `@FR-E-Uncomp-NN` — a comprehension's number that does not fit the element takes the
+    /// element's default, or null where the element has one; it is never refused.  A `?? d` written
+    /// in the body answers for the misfit instead, as in a list written out (`@FR-I-Narrow`).
+    ///
+    /// Answers the range of a number that may take the default, for the one advice its caller gives.
+    fn fit_comprehension_item(
+        &mut self,
+        body: &mut Value,
+        have: &Type,
+        want: &Type,
+    ) -> Option<crate::narrow::IntegerSpec> {
+        if let (Type::Tuple(haves), Type::Tuple(wants)) = (have.base(), want.base()) {
+            let mut told = None;
+            for ((item, h), w) in Self::tuple_items(body)?.iter_mut().zip(haves).zip(wants) {
+                told = self.fit_comprehension_item(item, h, w).or(told);
+            }
+            return told;
+        }
+        let spec = match want {
+            Type::Integer(spec) => *spec,
+            // An element with a `?` stores the null of a misfit by itself.
+            Type::Optional(_) => return None,
+            _ => return None,
+        };
+        // `@FR-I-Narrow-U32`: a `u32` takes any number, and nothing is said about it.
+        if !Self::is_narrowing_int_store(have.base(), want)
+            || self.int_value_fits(body, want)
+            || self.range_guard_inside_discharge(body, want)
+        {
+            return None;
+        }
+        match body.unspan_mut() {
+            // The number is the last expression of the body's block, or of the arm taken.
+            Value::Block(bl) if bl.name != "ncc" => {
+                return self.fit_comprehension_item(bl.operators.last_mut()?, have, want);
+            }
+            Value::If(_, then, els) => {
+                let told = self.fit_comprehension_item(then, have, want);
+                return self.fit_comprehension_item(els, have, want).or(told);
+            }
+            Value::Null | Value::Return(_) | Value::Break(_) | Value::Continue(_) => return None,
+            _ => {}
+        }
+        if self.narrow_into_u32_with_default(body, want) {
+            return None;
+        }
+        let (_, _, dflt) = self.guard_compound_range(body, want, false)?;
+        (dflt != i64::MIN).then_some(spec)
+    }
+
+    /// The items of a tuple written as the last expression of `v`.
+    fn tuple_items(v: &mut Value) -> Option<&mut Vec<Value>> {
+        match v.unspan_mut() {
+            Value::Tuple(items) => Some(items),
+            Value::Block(bl) => bl.operators.last_mut().and_then(Self::tuple_items),
+            _ => None,
+        }
     }
 
     /// The type of `_comp_N`, the slot a comprehension's body is evaluated into.
@@ -6346,7 +6413,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         } else if self.vector_needs_db(vec, in_t, is_var) {
             let db = self.insert_new(vec, elm, in_t, &mut ls);
             self.vars.depend(vec, db);
-        } else if !is_field && !is_var && *val != Value::Null {
+        } else if !is_field && !is_var && *val != Value::Null && !self.built_beside(val, vec, &ls) {
             ls.insert(0, v_set(vec, val.clone()));
         }
         if !is_var && !is_field {
@@ -6392,6 +6459,35 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         let t = self.parse_vector_inner(var_tp, val, parent_tp);
         self.leave_depth();
         t
+    }
+
+    /// `@FR-N-List` — whether the items `res` are all `null` and nothing gives the element a type
+    /// (`in_t`), so the join over them has none; the second pass says so.  A local whose element
+    /// type a later append gave it is one of them: the list would hold that type's own value for
+    /// each `null`, where the rule asks for `T?`.  An item is also a `null` here where its own
+    /// error left it no type, and that error is then the one report.
+    fn untyped_nulls(&mut self, vec: u16, is_var: bool, in_t: &Type, res: &[Value]) -> bool {
+        let inferred = is_var && !self.has_declared_collection_type(vec);
+        let key = (self.context, self.lexer.at());
+        let typed_later = !self.first_pass
+            && self.null_lists.contains(&key)
+            && res.iter().all(|r| Self::written_null(&self.data, r));
+        if *in_t != Type::Null && !typed_later {
+            return false;
+        }
+        if self.first_pass {
+            if inferred {
+                self.null_lists.insert(key);
+            }
+        } else if self.lexer.diagnostics().level() < Level::Error {
+            diagnostic!(
+                self.lexer,
+                Level::Error,
+                "a list of only `null` has no element type — write the type where it goes, \
+                 as in `x: vector<integer?> = [null]`"
+            );
+        }
+        true
     }
 
     /// An empty `[]` where a value of `want` is asked.  It has no element to be typed by, so only a
@@ -6454,6 +6550,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // re-initialisation then cleared the record's own store (@PLN236 P4-D16).  A vector
         // field keeps the seed: its `+=` builds into the field through it.
         if is_keyed(var_tp) && Self::open_field_place(val).is_some() {
+            *val = Value::Null;
+        }
+        // Nor is a whole tuple the place of a list in the tuple written to it (`v[0] = ([9], 2)`).
+        if matches!(val.unspan(), Value::Tuple(_))
+            || matches!(val.unspan(), Value::Block(bl)
+                if bl.name == "tuple_unbox" || bl.name == Self::TV_TUPLE_READ)
+        {
             *val = Value::Null;
         }
         let mut assign_tp = var_tp.content();
@@ -6584,8 +6687,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         }
         self.type_placeholder_element(elm, &in_t);
         // convert parts to the common type
-        if in_t == Type::Null {
-            return in_t;
+        if self.untyped_nulls(vec, is_var, &in_t, &res) {
+            self.lexer.token("]");
+            if self.first_pass {
+                return Type::Null;
+            }
+            *val = Value::Insert(Vec::new());
+            return Type::Unknown(0);
         }
         // loft#703 — a KEYED destination keeps its own type.  The elements are added
         // THROUGH it: `new_record` reads the local's type to pick `hash::add` /
@@ -7076,7 +7184,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             let db = self.insert_new(vec, elm, in_t, &mut ls);
             self.vars.depend(vec, db);
             tp = tp.depending(db);
-        } else if !is_field && !is_var && *val != Value::Null {
+        } else if !is_field && !is_var && *val != Value::Null && !self.built_beside(val, vec, &ls) {
             ls.insert(0, v_set(vec, val.clone()));
         }
         if !is_var && !is_field {
@@ -7086,6 +7194,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             }
         }
         (tp, ls)
+    }
+
+    /// `@FR-E-Asgn-Compound` — is `vec` a list with a store of its own already, and `val`, the
+    /// place the literal is appended to, one whose code must run once?  `made(c) += [f()]` builds
+    /// `[f()]` beside the answer of `made(c)`, and the append runs that call itself.
+    fn built_beside(&self, val: &Value, vec: u16, ls: &[Value]) -> bool {
+        self.addressing_has_effects(val)
+            && ls
+                .iter()
+                .any(|op| matches!(op.unspan(), Value::Set(v, _) if *v == vec))
     }
 
     /// loft#884 — recognise a comprehension that is really a FILL, and describe it
@@ -7620,6 +7738,33 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 path.push(Some(PlaceStep::Capture(*off)));
                 Some((root, path))
             }
+            // The holder read behind a test names the holder: a variant's record behind its tag
+            // (`s.es`, `s` an enum), a present optional record.
+            Value::If(_, t, f) if !crate::keys::guarded_holder_unnamed() => {
+                let absent = |v: &Value| {
+                    matches!(v.unspan(), Value::Call(d, args)
+                        if args.is_empty() && self.data.def(*d).name() == "OpNullRefSentinel")
+                };
+                match (absent(t), absent(f)) {
+                    (false, true) => self.loose_place(t),
+                    (true, false) => self.loose_place(f),
+                    _ => None,
+                }
+            }
+            // A tuple member at any depth: `t.0`, or `t.0.1` read through a work variable.
+            place
+                if !crate::keys::guarded_holder_unnamed()
+                    && let Some(member) =
+                        crate::parser::expressions::extract_nested_tuple_lhs(place) =>
+            {
+                let mut path: Vec<Option<PlaceStep>> = member
+                    .chain
+                    .iter()
+                    .map(|(_, i)| Some(PlaceStep::Member(*i)))
+                    .collect();
+                path.push(Some(PlaceStep::Member(member.leaf_idx)));
+                Some((member.root, path))
+            }
             _ => None,
         }
     }
@@ -7689,8 +7834,11 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             (Some(PlaceStep::Field(x)), Some(PlaceStep::Field(y)))
             | (Some(PlaceStep::Capture(x)), Some(PlaceStep::Capture(y)))
             | (Some(PlaceStep::ElemConst(x)), Some(PlaceStep::ElemConst(y))) => x == y,
-            (Some(PlaceStep::Field(_) | PlaceStep::Capture(_)), _)
-            | (_, Some(PlaceStep::Field(_) | PlaceStep::Capture(_))) => false,
+            (Some(PlaceStep::Member(x)), Some(PlaceStep::Member(y))) => x == y,
+            (Some(PlaceStep::Field(_) | PlaceStep::Capture(_) | PlaceStep::Member(_)), _)
+            | (_, Some(PlaceStep::Field(_) | PlaceStep::Capture(_) | PlaceStep::Member(_))) => {
+                false
+            }
             // Two element steps, at least one by a variable or an unnamed index.
             _ => true,
         };
@@ -8270,11 +8418,13 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 if !Self::mentions_var(part, vec) {
                     continue;
                 }
-                let tmp = self.create_unique("build_val", in_t);
+                let (held, part) = Self::repeat_count(part);
+                let tmp_tp = if held { &crate::data::I32 } else { in_t };
+                let tmp = self.create_unique("build_val", tmp_tp);
                 self.vars.defined(tmp);
                 temps.push(crate::data::v_set(
                     tmp,
-                    std::mem::replace(*part, Value::Var(tmp)),
+                    std::mem::replace(part, Value::Var(tmp)),
                 ));
             }
             if !temps.is_empty() {
@@ -8385,6 +8535,20 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         .unwrap_or_default()
     }
 
+    /// A part of a literal as the value a temp may hold ahead of the build, and whether it is the
+    /// COUNT of a repeat: `[x; n]` carries `n` as a `Return` node behind `x`, a mark for the
+    /// build and no statement, so only what it holds is taken out of it.
+    fn repeat_count(part: &mut Value) -> (bool, &mut Value) {
+        if !matches!(part.unspan(), Value::Return(_)) || crate::keys::repeat_count_is_a_statement()
+        {
+            return (false, part);
+        }
+        match part.unspan_mut() {
+            Value::Return(count) => (true, count),
+            other => (false, other),
+        }
+    }
+
     /// `(E-Asgn-Compound)` for a literal: evaluate each non-constant part into a temp, in
     /// source order, and hand back the ops that do it — to run before the build writes the
     /// destination.  A SCALAR or TEXT part is held by value; a record part only when it is a
@@ -8411,15 +8575,23 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         };
         let mut temps: Vec<Value> = Vec::new();
         for part in parts.iter_mut() {
+            let (is_count, part) = Self::repeat_count(part);
             if constant(part) {
                 continue;
             }
-            if scalar_elem {
+            if is_count {
+                let tmp = self.vars.work_refs(&crate::data::I32, &mut self.lexer);
+                self.change_var_type(tmp, &crate::data::I32);
+                temps.push(crate::data::v_set(
+                    tmp,
+                    std::mem::replace(part, Value::Var(tmp)),
+                ));
+            } else if scalar_elem {
                 let tmp = self.vars.work_refs(in_t, &mut self.lexer);
                 self.change_var_type(tmp, in_t);
                 temps.push(crate::data::v_set(
                     tmp,
-                    std::mem::replace(*part, Value::Var(tmp)),
+                    std::mem::replace(part, Value::Var(tmp)),
                 ));
             } else if matches!(part.unspan(), Value::Call(_, _)) {
                 let tp = match (in_t.base(), self.call_retbuf(part)) {
@@ -8431,7 +8603,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
                 let tmp = self.vars.work_refs_p2(&tp, &mut self.lexer);
                 temps.push(crate::data::v_set(
                     tmp,
-                    std::mem::replace(*part, Value::Var(tmp)),
+                    std::mem::replace(part, Value::Var(tmp)),
                 ));
             }
         }
@@ -10239,8 +10411,15 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         // `Optional(Vector)` they all answered "no", so `v += [x]` with `x: vector<T>?`
         // stored the DbRef as a 4-byte int.
         let shape = in_t.base();
+        // An append enters every list of the record, so any one of them says it.
+        let several = self.captured_several_read(val);
+        if let Some((read, _)) = &several {
+            *val = read.clone();
+        }
         let is_field = self.is_field(val);
-        let captured = self.captured_link_record(val, parent_tp);
+        let captured = several
+            .map(|(_, record)| record)
+            .or_else(|| self.captured_link_record(val, parent_tp));
         let parent_tp = captured.as_ref().unwrap_or(parent_tp);
         let ed_nr = self.data.type_def_nr(in_t);
         if ed_nr == u32::MAX && self.first_pass && crate::data::Data::type_has_unresolved(in_t) {
@@ -11761,9 +11940,16 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
             let fill = if matches!(tp, Type::Optional(_))
                 && let Some(is_null) = self.null_test(src, tp, false)
             {
+                // (In a loop the backing still names the record of an earlier round.)
+                let ended = self.cl("OpFreeRef", &[Value::Var(o)]);
+                let none = self.cl("OpNullRefSentinel", &[]);
                 crate::data::v_if(
                     is_null,
-                    Value::Null,
+                    crate::data::v_block(
+                        vec![ended, v_set(o, none)],
+                        Type::Void,
+                        "tuple_member_copy_none",
+                    ),
                     crate::data::v_block(vec![db, copy], Type::Void, "tuple_member_copy_fill"),
                 )
             } else {

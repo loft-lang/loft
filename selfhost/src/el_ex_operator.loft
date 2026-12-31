@@ -24,7 +24,6 @@ use el_trace;
 use own;
 use el_expressions;
 use el_ex_assign;
-use el_ex_place;
 use el_ex_object;
 use el_ex_call;
 use el_ex_pattern;
@@ -32,7 +31,6 @@ use el_ex_literal;
 use el_ex_vector;
 use el_compare;
 use el_ex_copy;
-use el_ex_deliver;
 use el_ex_name;
 use el_ex_into;
 use el_ex_iter_attr;
@@ -42,6 +40,7 @@ use el_ex_null;
 use el_ex_tuple;
 use el_ex_substitute;
 use el_ex_slot;
+use el_ex_report;
 
 // `handle_operator` (Plan-07 1.B.1): on the second pass the fault-prone arithmetic — `+ - * / %`
 // and the shifts — is wrapped in the operator's position, where the lexer stood with the operator
@@ -399,7 +398,18 @@ fn inline_slot(e: el::El, t: ir::TypeT) -> boolean {
   match el_types::unlink(t) { TyEnum { n: _, is_ref } => is_ref && is_nullable_wrapper(e, t), _ => false }
 }
 
+// `a op b`.  A comparison with `null` owns the null of the place it asks about: the reads on the
+// way to it are silent (`@FR-E-Report`).
 pub fn builtin_op(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled: text = "") -> Ex {
+  r = operator_read(e, vars, op, a, b, spelled);
+  if e.first_pass || !(op == "==" || op == "!=") || !(a.tp is TyNull || b.tp is TyNull) {
+    return r;
+  }
+  ex(el_ex_report::silence_null_test(e, r.code), r.tp)
+}
+
+#long "inherited"
+fn operator_read(e: el::El, vars: el_vars::Vars, op: text, a: Ex, b: Ex, spelled: text) -> Ex {
   // `@FR-Op-Back`: on a program's own type `a ⊕ b` is one call of the left operand's
   // `operator` method, its type the method's (`arith_through_operator`, `@FR-Op-Result`).  The
   // call is `call_args`', the one `a.plus(b)` makes, so the member is reached as that call

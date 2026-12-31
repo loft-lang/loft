@@ -1,0 +1,128 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F56 @F54 — `engine_host` in a browser page (`loft --html`), loft#3476: `run_local` and `run_client` run there as
+// on a seat, and a program that listens is told that a page cannot be connected to.
+//
+// CHANNEL: what the page shows, read by a headless Chrome (`tools/html_asyncify_check.mjs`).  The page's peer is a
+// loft program that listens.  Where there is no node, Chrome or wasm toolchain a test says so and stops.
+// WITNESS: the whole line is asked for: the order of the events, their payloads, that ticks went on, and the host.
+// HOLDS: the server's newest value of a fast kind arrives once, and a request's answer comes as an event.
+// @falsified-by: hand: without the wait of a turn (`loft_kernel_frame`), and also with the kernel's natives taken for
+// imports of the page, the first three fail.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use process;
+use said;
+
+fn top() -> text { "{source_dir()}/../..".replace("\\", "/") }
+
+fn sh(script: text, words: vector<text>) -> process::Run {
+  c: process::Command = "x";
+  c.argv = ["bash", "-c", script, "sh"];
+  c.argv += words;
+  c.refused = "";
+  c.run(timeout: 280000)
+}
+
+// What this machine lacks to make a page and look at it, "" when nothing.
+fn lacks() -> text {
+  r = sh(`for t in node clang wasm-ld wasm-opt; do command -v $t >/dev/null || {{ echo "$t"; exit; }}; done
+for c in google-chrome chromium chromium-browser chrome; do command -v $c >/dev/null && exit; done; echo chrome`, []);
+  if r.ok { r.stdout.trim() } else { "bash" }
+}
+
+// The page of `src` shows `line` at some time, while `peer` (none for "") listens; "" or what is wrong.
+// `PORT` in either is the port they meet on.
+fn amiss(src: text, peer: text, line: text) -> text {
+  gone = lacks();
+  if gone != "" { println("not run: this machine has no {gone}"); return ""; }
+  d = "{(temp_dir() ?? ".").replace("\\", "/")}/loft_page_kernel_{ticks()}";
+  assert(mkdir_all(d).ok(), d);
+  port = 20000 + (ticks() % 20000);
+  _ = file("{d}/page.loft").write(src.replace("PORT", "{port}"));
+  _ = file("{d}/peer.loft").write(peer.replace("PORT", "{port}"));
+  r = sh(`cd "$1"; P=$4; export LOFT_OFFLINE=1
+"$2" --no-warnings --lib "$3/lib" --html page.html page.loft > built 2>&1 || {{ echo "no page:"; cat built; exit 1; }}
+grep -q "does not provide" built && {{ cat built; exit 1; }}
+G=; if [ -s peer.loft ]; then
+  "$2" --no-warnings --lib "$3/lib" --interpret peer.loft > heard 2>&1 & G=$!
+  for k in $(seq 300); do (exec 9<>/dev/tcp/127.0.0.1/$P) 2>/dev/null && break; kill -0 $G 2>/dev/null || break; sleep 0.1; done
+fi
+node "$3/tools/html_asyncify_check.mjs" page.html --expect "$5" --wait-ms 30000 --port $((P + 20000)); c=$?
+[ -n "$G" ] && {{ kill $G 2>/dev/null; wait $G 2>/dev/null; cat heard; }}
+exit $c`, [d, said::beside(), top(), "{port}", line]);
+  said::clear_dir(d);
+  // (2: Chrome is there and did not start.)
+  if r.code == 0 || r.code == 2 { "" } else { "{r.code}\n{r.stdout}{r.stderr}" }
+}
+
+#test
+fn test_a_local_loop_runs_in_a_page() {
+  wrong = amiss(`use engine_host;
+struct W {{ n: integer, seen: text }}
+fn main() {{
+  w = W {{ n: 0, seen: "" }};
+  engine_host::run_local(16000, |e| {{ w.seen += "[{{e.cid}} {{e.kind}} {{e.payload}}]"; }}, || {{
+    w.n += 1;
+    if w.n == 2 {{ w.seen += "{{engine_host::post("a key")}} {{engine_host::client_send("x")}} "; }}
+    if w.n == 4 {{ engine_host::client_stop(); }}
+  }});
+  println("ended {{w.n}} {{w.seen}} {{engine_host::default_host()}}.");
+}}
+`, "", "ended 4 true false [-1 1 a key] localhost.");
+  assert(wrong == "", wrong);
+}
+
+#test
+fn test_a_page_is_the_client_of_a_program_that_listens() {
+  wrong = amiss(`use engine_host;
+struct W {{ seen: text, ticks: integer }}
+fn main() {{
+  w = W {{ seen: "", ticks: 0 }};
+  engine_host::fast_lane(7);
+  engine_host::run_client("127.0.0.1", PORT, 16000, |e| {{
+    w.seen += "[{{e.cid}} {{e.kind}} {{e.payload}}]";
+    if e.kind == 0 {{ _ = engine_host::client_send("hello"); }}
+    if e.payload == "7:two" {{ _ = engine_host::client_send("bye"); }}
+  }}, || {{ w.ticks += 1; }});
+  engine_host::run_client("127.0.0.1", PORT, 16000, |_e| {{ w.seen += "again"; }}, || {{ w.seen += "tick"; }});
+  println("ended {{w.seen}} {{w.ticks > 0}}.");
+}}
+`, `use engine_host;
+fn main() {{
+  engine_host::run(PORT, 10000, |e| {{
+    if e.payload == "hello" {{
+      _ = engine_host::send(e.cid, "welcome é");
+      _ = engine_host::send(e.cid, "7:one");
+      _ = engine_host::send(e.cid, "7:two");
+    }}
+    if e.payload == "bye" {{ _ = engine_host::send(e.cid, "so long"); engine_host::stop(); }}
+  }}, || {{ }});
+}}
+`, "ended [0 0 ][0 1 welcome é][0 1 7:two][0 1 so long][0 2 ] true.");
+  assert(wrong == "", wrong);
+}
+
+#test
+fn test_the_answer_of_a_request_is_an_event_in_a_page() {
+  wrong = amiss(`use engine_host;
+struct W {{ seen: text, one: integer, two: integer }}
+fn main() {{
+  w = W {{ seen: "", one: 0, two: 0 }};
+  engine_host::run_local(16000, |e| {{
+    if e.cid == w.one {{ w.seen += "{{e.kind}} {{e.status}} {{e.payload.contains("<html")}} "; w.two = engine_host::http_fetch("GET", "http://127.0.0.1:1/", "", ""); }}
+    if e.cid == w.two && w.two > 0 {{ w.seen += "{{e.kind}} {{e.status}}"; engine_host::client_stop(); }}
+  }}, || {{ if w.one == 0 {{ w.one = engine_host::http_fetch("GET", "page.html", "", ""); }} }});
+  println("ended {{w.seen}}.");
+}}
+`, "", "ended 3 200 true 3 -1.");
+  assert(wrong == "", wrong);
+}
+
+#test
+fn test_a_page_that_listens_is_told_that_it_cannot() {
+  wrong = amiss(`use engine_host;
+fn main() {{ engine_host::run(PORT, 16000, |_e| {{ }}, || {{ }}); }}
+`, "", "a page cannot be connected to");
+  assert(wrong == "", wrong);
+}

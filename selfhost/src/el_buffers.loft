@@ -11,6 +11,7 @@
 // and the transitive rounds promote a caller's buffer onward when it is only handed down.
 // Every walk's fallback is a decline; a shape the port cannot judge yet is refused by name.
 use ir;
+use ir_wrapper;
 use lazy_facts;
 use el_tret;
 use type_hooks;
@@ -360,8 +361,8 @@ fn keep_claims(e: el::El, d: integer, vars: el_vars::Vars) {
   e.work_claims[d].claims = [for r in vars.work_claims { r }];
 }
 
-// The order `promote_in` takes a function's `count` variables in: by number, or under
-// `LOFT_RENUMBER_VARS` as the body first names them, those it never names last.
+// The order `promote_in` takes a function's `count` variables in: as the
+// body first names them, those it never names last.
 fn promotion_order(code: ir::Node, count: integer) -> vector<integer> {
   if !el_ir::renumbers_vars() {
     return [for v in 0..count { v }];
@@ -637,67 +638,7 @@ fn scalar_accessor(nm: text) -> boolean {
 // parameters (`len(v)` is `OpLengthVector(v)`), its first operand the first parameter and no
 // other operand naming it — the op, or -1.
 fn one_op_wrapper(e: el::El, d: integer) -> integer {
-  def = el::def(e, d);
-  if def.rust != "" || def.source != 0 || el_ir::is_null(def.code[0] ?? ir::NdNull) {
-    return -1;
-  }
-  for a in def.attributes {
-    if a.hidden || el_types::base(a.typedef[0] ?? ir::TyVoid) is TyText {
-      return -1;
-    }
-  }
-  if el_types::base(def.returned[0] ?? ir::TyVoid) is TyText {
-    return -1;
-  }
-  stmt = ir::NdNull;
-  count = 0;
-  match el_ir::unspan(def.code[0] ?? ir::NdNull) {
-    NdBlock { block } => {
-      for op in block[0].operators {
-        if !(el_ir::unspan(op) is NdLine) {
-          stmt = op;
-          count += 1;
-        }
-      }
-    },
-    _ => {}
-  }
-  if count != 1 {
-    return -1;
-  }
-  // The one statement, through a `return` it may be wrapped in.
-  body = match el_ir::unspan(stmt) {
-    NdReturn { inner } => el_ir::unspan(inner),
-    other: _ => other
-  };
-  match body {
-    NdCall { def_nr, args } => {
-      cd = el::def(e, def_nr);
-      if !el_ir::is_null(cd.code[0] ?? ir::NdNull) || cd.rust == "" {
-        return -1;
-      }
-      for a in args {
-        match el_ir::unspan(a) {
-          NdVar { n: p } => {
-            if p >= len(def.attributes) || (p == 0 && a#index > 0) {
-              return -1;
-            }
-            if a#index == 0 && p != 0 {
-              return -1;
-            }
-          },
-          NdInt { n: _ } => {
-            if a#index == 0 {
-              return -1;
-            }
-          },
-          _ => { return -1; }
-        }
-      }
-      def_nr
-    },
-    _ => -1
-  }
+  ir_wrapper::first_arg_wrapper(e.b, d)
 }
 
 // A loft-bodied callee takes a tracked vector by value at parameter `i` when its answer cannot
@@ -986,10 +927,10 @@ fn patch_callers(e: el::El, callers: vector<integer>, promoted: vector<integer>,
   }
 }
 
-// `patch_callers_in` under `LOFT_RENUMBER_VARS`: the buffers the patches `added`, in this round and
-// the earlier ones, are claimed in the order the body first uses each.  A pooled buffer an earlier
-// round minted for a later site would keep that round's place, and which round reaches a site
-// follows which callees were declared.
+// `patch_callers_in`: the buffers the patches `added`, in this round and the earlier ones, are
+// claimed in the order the body first uses each.  A pooled buffer an earlier round minted for a
+// later site would keep that round's place, and which round reaches a site follows which callees
+// were declared.
 fn claim_added(vars: el_vars::Vars, code: ir::Node, added: vector<integer>) {
   if !el_ir::renumbers_vars() {
     return;

@@ -1,5 +1,6 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): `if` as an expression
 
 //! `if` as an expression: parsing one with an expected type, the warning for a condition that is
 //! always the same, and the direct null tests a branch reads.
@@ -52,29 +53,71 @@ impl Parser {
             }
             // The first sibling that mentions it must be an `if` TESTING it — or a `match`,
             // which reaches the value through ONE copy and so needs following.
-            match ops[j].unspan() {
-                Value::If(test, _, _) if test.reads_var(var) => to_rewrite.push(i),
-                Value::Block(bl) if Self::block_null_tests_a_copy(&bl.operators, var) => {
-                    to_rewrite.push(i);
-                }
-                _ => {}
+            if self.first_read_is_a_test(&ops[j], var) {
+                to_rewrite.push(i);
             }
         }
         for i in to_rewrite {
             if let Value::Set(_, source) = ops[i].unspan_mut() {
-                Self::rewrite_outer_arith_to_nullable(source, &self.data);
+                Self::silence_guarded(source, &self.data);
             }
         }
-        // The spelling with no binding at all — `if v[i] == null { … }`.  The loop above
-        // keys on a `Set`, and here the fault site sits INSIDE the test rather than before
-        // it, so there is nothing for it to hook and the site kept reporting a fault the
-        // program had already defended (`D-op-5`).
-        //
-        // This needs no adjacency window and no dataflow: the guard is the SAME expression.
-        for op in ops.iter_mut() {
-            if let Value::If(test, _, _) = op.unspan_mut() {
-                Self::rewrite_direct_null_test(test, &self.data);
+        // The spelling with no binding at all — `v[i] == null` — is silenced where the
+        // comparison is built ([`Self::rewrite_direct_null_test`]).
+    }
+
+    /// Is the first read of `var` that `node` evaluates the test of an `if` — the statement's
+    /// own, or that of a value-`if` it is made of (`r = if x == null { 0 } else { x.n }`) — or
+    /// a null test whose answer is the value (`absent = x == null`)?
+    ///
+    /// A later `x ?? d` is none: `(E-Report)` guards the OPERAND of `??`, and a read bound to a
+    /// name before it is no operand, so it reports.
+    fn first_read_is_a_test(&self, node: &Value, var: u16) -> bool {
+        if self.is_null_test_of(node, var) {
+            return true;
+        }
+        let first = |items: &[Value]| {
+            items
+                .iter()
+                .find(|n| n.reads_var(var))
+                .is_some_and(|n| self.first_read_is_a_test(n, var))
+        };
+        match node.unspan() {
+            // (`x ?? d` answers `x` itself where its test holds, and guards no read before it.)
+            Value::If(_, then, _) if matches!(then.unspan(), Value::Var(v) if *v == var) => false,
+            Value::If(test, _, _) => self.tests_presence(test, var),
+            Value::Set(v, value) => *v != var && self.first_read_is_a_test(value, var),
+            Value::Return(value) | Value::Drop(value) => self.first_read_is_a_test(value, var),
+            Value::Call(_, args) | Value::Insert(args) => first(args),
+            Value::Block(bl) | Value::Loop(bl) => {
+                self.block_null_tests_a_copy(&bl.operators, var) || first(&bl.operators)
             }
+            _ => false,
+        }
+    }
+
+    /// Does a condition ask, where it first reads `var`, whether `var` is there: a null test
+    /// (`x == null`) or its truth (`x`, `!x`)?  Through `!`, `&&` and `||`.  Any other read hands
+    /// the null on (`x == 3`, `f(x)`), so the read before it still owes its report.
+    fn tests_presence(&self, test: &Value, var: u16) -> bool {
+        if self.is_null_test_of(test, var) {
+            return true;
+        }
+        match test.unspan() {
+            // A tuple's truth, before its members are asked.
+            Value::Var(v) => *v == var && matches!(self.vars.tp(var).base(), Type::Tuple(_)),
+            Value::If(a, b, c) => [a, b, c]
+                .into_iter()
+                .find(|n| n.reads_var(var))
+                .is_some_and(|n| self.tests_presence(n, var)),
+            Value::Call(d, args) if args.len() == 1 => {
+                let name = self.data.def(*d).name();
+                name == "OpNot" && self.tests_presence(&args[0], var)
+                    || name.starts_with("OpConvBoolFrom")
+                        && matches!(args[0].unspan(),
+                            Value::Var(v) | Value::TupleGet(v, _) if *v == var)
+            }
+            _ => false,
         }
     }
 
@@ -92,7 +135,7 @@ impl Parser {
     /// ⚠ The arm has to be a NULL test, not merely a test. `match x { 5 => … }` lowers to
     /// the same copy followed by `OpEqInt(subj, 5)` — the null flows into that comparison as
     /// an ordinary operand and on into the program, so that site still owes its report.
-    fn block_null_tests_a_copy(ops: &[Value], var: u16) -> bool {
+    fn block_null_tests_a_copy(&self, ops: &[Value], var: u16) -> bool {
         let Some(Value::Set(tmp, source)) = ops.first().map(Value::unspan) else {
             return false;
         };
@@ -101,7 +144,7 @@ impl Parser {
         }
         let tmp = *tmp;
         ops.iter().skip(1).any(
-            |op| matches!(op.unspan(), Value::If(test, _, _) if Self::is_null_test_of(test, tmp)),
+            |op| matches!(op.unspan(), Value::If(test, _, _) if self.is_null_test_of(test, tmp)),
         )
     }
 
@@ -111,26 +154,54 @@ impl Parser {
     /// `null` arm as `OpNot(OpConvBoolFrom*(x))`. The second reads like a truthiness test and
     /// is not one: `op_conv_bool_from_long` is `val != i64::MIN`, so it asks precisely
     /// "is this not the null sentinel" and its negation is precisely "is this null".
-    fn is_null_test_of(test: &Value, var: u16) -> bool {
-        let Value::Call(_, args) = test.unspan() else {
-            return false;
+    fn is_null_test_of(&self, test: &Value, var: u16) -> bool {
+        // (A character is compared as its code point.)
+        let is_var = |v: &Value| match v.unspan() {
+            Value::Var(x) => *x == var,
+            Value::Call(d, a) => {
+                self.data.def(*d).name() == "OpConvIntFromCharacter"
+                    && matches!(a[0].unspan(), Value::Var(x) if *x == var)
+            }
+            _ => false,
         };
-        // `OpNot(OpConvBoolFrom*(var))`
-        if args.len() == 1
-            && let Value::Call(_, inner) = args[0].unspan()
-            && inner.len() == 1
-            && matches!(inner[0].unspan(), Value::Var(v) if *v == var)
-        {
-            return true;
+        let (d, args) = match test.unspan() {
+            Value::Call(d, args) => (*d, args),
+            // A generic's test, made concrete per instance.
+            Value::Block(bl) => {
+                return [
+                    Self::TV_NULLTEST_EQ,
+                    Self::TV_NULLTEST_NE,
+                    Self::TV_NULLCHECK,
+                ]
+                .contains(&bl.name)
+                    && bl.operators.first().is_some_and(is_var);
+            }
+            // The test of an enum with fields: the handle, then the slot's first word.
+            Value::If(handle, _, _) => {
+                return matches!(handle.unspan(), Value::Call(d, a)
+                    if self.data.def(*d).name() == "OpRefIsNull" && a.first().is_some_and(is_var));
+            }
+            _ => return false,
+        };
+        // `OpNot(OpConvBoolFrom*(var))`, or a reference's own test.
+        if let [only] = args.as_slice() {
+            return match only.unspan() {
+                Value::Call(_, inner) if inner.len() == 1 => is_var(&inner[0]),
+                _ => {
+                    matches!(self.data.def(d).name(), "OpRefIsNull" | "OpVectorIsNull")
+                        && is_var(only)
+                }
+            };
         }
         // `var == null` / `null == var`, in either order.
         args.len() == 2
-            && args
-                .iter()
-                .any(|a| matches!(a.unspan(), Value::Var(v) if *v == var))
-            && args
-                .iter()
-                .any(|a| matches!(a.unspan(), Value::Call(_, inner) if inner.is_empty()))
+            && args.iter().any(is_var)
+            && args.iter().any(|a| {
+                matches!(a.unspan(), Value::Call(n, inner) if inner.is_empty() && {
+                    let name = self.data.def(*n).name();
+                    name.starts_with("OpConv") && name.ends_with("FromNull")
+                })
+            })
     }
 
     /// Swap a fault-prone expression compared DIRECTLY against `null` to its silent
@@ -146,7 +217,7 @@ impl Parser {
     /// which is how a written `null` reaches the IR), so `if v[i] > 3` — which lowers to
     /// `OpLtInt(3, …)` with no such operand — cannot match it and still reports, as does a
     /// null that escapes to any other reader before its check.
-    fn rewrite_direct_null_test(test: &mut Value, data: &crate::data::Data) -> bool {
+    pub(crate) fn rewrite_direct_null_test(test: &mut Value, data: &crate::data::Data) -> bool {
         // `a || b` and `a && b` SHORT-CIRCUIT, so they reach the IR as a nested `if`
         // (`if a true else b`) rather than as a call — descend all three limbs, or a null
         // test in the second operand of an `||` is never seen.
@@ -192,133 +263,8 @@ impl Parser {
             }
             return found;
         };
-        Self::rewrite_outer_arith_to_nullable(&mut args[guarded], data);
+        Self::silence_guarded(&mut args[guarded], data);
         true
-    }
-
-    /// @PLN25 DN3 fault-op — read a non-zero divisor proof out of a parsed `if` condition.
-    /// Returns the var slot proven non-zero in the THEN branch by `if v != 0` (`v` on either
-    /// side of a `0` literal). Only `!= 0` narrows (the else of `if v == 0` is a later slice).
-    /// @PLN25 DN3 fault-op — read a "divisor `v` is non-zero" proof from an `if` condition, with
-    /// the branch it holds in: `v != 0` proves it in the THEN branch (`Some((v, true))`); `v == 0`
-    /// proves it in the ELSE branch (`Some((v, false))`) — the common `if b == 0 { … } else { a / b }`
-    /// safe-division idiom. Mirrors `narrowing_from_condition`'s then/else convention.
-    /// `@FR-E-Truthy-1` — a truthiness position whose subject cannot be absent is CONSTANT.
-    ///
-    /// `LOFT.md` § Conversions states the language's rule — *"`false` and null are falsy;
-    /// an `integer` holding its null, `i64::MIN`, is falsy; every other value is truthy"* — and the formal `(E-Truthy)`
-    /// records only the `null` half.  The behaviour is documented and is NOT changing here: the
-    /// silence at the call site was the defect, because the shape reads to a programmer as a
-    /// test.  What is constant is a HEAP value that cannot be absent: `if v` on a non-optional
-    /// `vector` or `text` always runs its THEN branch.
-    ///
-    /// `warning` rather than `advice` by the diagnostic tiers' split — ignoring it can produce a wrong
-    /// RESULT, and did: `if !d { return -1; } … a / d` divides by zero because that guard never
-    /// fires, which is what reverted the divisor family's truthy arm within the hour of its
-    /// being written.
-    ///
-    /// Quiet on a NULLABLE subject, which is the cell that keeps this honest: `if x` on an
-    /// `integer?` is a genuine presence test (measured — an absent one takes the ELSE branch),
-    /// and is exactly what `(E-Truthy)` licenses.  Read through `Type::peel_optional`, the
-    /// `@FR-N-Shape` home, because a bare `matches!(tp, Type::Optional(_))` is what
-    /// `ir_walker_audit.py optional` counts as an OPAQUE site.
-    fn warn_constant_condition(
-        &mut self,
-        tp: &Type,
-        code: &Value,
-        at: &crate::lexer::Position,
-        kw: &str,
-    ) {
-        // Pass 1 parses every body a second time, so an unguarded report lands twice — measured
-        // exactly 2x on every cell before this line existed.
-        if self.first_pass || !crate::keys::constant_condition_enabled() {
-            return;
-        }
-        // Two spellings of a vector VALUE reach here typed as something else, and are the same
-        // constant (loft#1919, loft#1922): a vector slice, typed as the iterator it is lowered
-        // from until `convert_condition` materialises it (`(Slice-Value)`: a FRESH vector),
-        // and an untyped `[]`, whose element type is unknown.
-        let slice_tp;
-        let tp = if Self::is_untyped_empty_literal(code, tp) {
-            slice_tp = Type::Vector(Box::new(Type::Unknown(0)), crate::data::Deps::none());
-            &slice_tp
-        } else if let Type::Iterator(elm, ..) = tp.base()
-            && Self::slice_shaped(code)
-        {
-            slice_tp = Type::Vector(elm.clone(), crate::data::Deps::none());
-            &slice_tp
-        } else {
-            tp
-        };
-        let (base, nullable) = tp.peel_optional();
-        if nullable {
-            return;
-        }
-        // An ALLOW-list of concrete types, not a deny-list of the ones to skip.  The gate is
-        // deliberately this way round: a type missing from it costs the LINT, never a false
-        // report — the same trade `src/opt/hoist.rs` makes, and the opposite of the
-        // drifted mutation deny-lists once made.  Measured why: a deny-list
-        // fired on `if got != want` inside the stdlib's own generics, where a comparison on a
-        // BOUND type variable types as `AssertValue` rather than `boolean` at parse time — 32
-        // false reports on an empty program, and a user generic is the same shape.  A type
-        // variable is a `Reference` to its def, so there is no variant to exclude by name.
-        // HEAP kinds only, and the exclusion is measured rather than cautious.  A SCALAR's
-        // absent value is IN-BAND and reachable from a non-optional declaration — `LOFT.md`
-        // § Conversions: *"an `integer` holding its null, `i64::MIN`, is falsy"* — so `if d` on a plain `integer` is a
-        // genuine two-state test, not a constant: measured on both backends, an `integer`
-        // holding `i64::MIN` takes the ELSE branch.  A heap value has no such in-band value;
-        // it is falsy exactly when it is null (`heap-value-as-a-condition.loft`), and a
-        // NON-optional one cannot be, so the condition really is constant.
-        //
-        // The scalar case is not un-linted, it is someone else's: `!x` on a scalar whose
-        // declaration gave the sentinel up is `redundant-null-negation`, which reads
-        // `IntegerSpec::non_null_reads_null` — the same question asked where the answer is
-        // known.  Adding a type list here that re-answered it would be a second decoder.
-        //
-        // `text` is not on the list: its absence is in band too (`Type::non_null_slot_reads_null`
-        // answers yes), so a `text` local, field or argument that `(N-Store)` let a null into
-        // takes the ELSE branch of `if t`, and calling that condition constant was false.
-        if !matches!(
-            base,
-            Type::Vector(_, _) | Type::Hash(_, _, _) | Type::Sorted(_, _, _) | Type::Index(_, _, _)
-        ) {
-            return;
-        }
-        let shown = match base {
-            Type::Vector(elm, _) if elm.is_unknown() => "vector".to_string(),
-            _ => base.source_name(&self.data),
-        };
-        diagnostic_at!(
-            self.lexer,
-            at,
-            Level::Warning,
-            code = "constant-condition",
-            "a non-null `{shown}` is always true in a `{kw}` condition — a heap value is falsy \
-             only when absent, and this one cannot be"
-        );
-        self.lexer.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: "compare explicitly — `if d != 0`, `if len(v) > 0`, `if s != \"\"`".to_string(),
-            condition: Some(
-                "a value of this type has no `false` state, so the branch it guards always runs"
-                    .to_string(),
-            ),
-            edit: None,
-            concept: "truthiness",
-            concept_ref: "@F12",
-        });
-        self.lexer.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: "for a PRESENCE test the value must be nullable (`d: integer?`)".to_string(),
-            condition: Some(
-                "`(E-Truthy)` reads an absent value as false, which is the two-state test this \
-                 spelling looks like"
-                    .to_string(),
-            ),
-            edit: None,
-            concept: "truthiness",
-            concept_ref: "@F12",
-        });
     }
 
     pub(crate) fn parse_if(&mut self, code: &mut Value) -> Type {
@@ -369,11 +315,10 @@ impl Parser {
         let cond_fact = std::mem::take(&mut self.operand_fact);
         self.check_subject(&cond_fact, "branching on it"); // @PLN187
         self.in_control_head = outer_head;
-        self.warn_constant_condition(&tp, &test, &cond_at, "if");
         // @PLN152 step 5 — the condition is complete, so the fused-fit window closes here:
         // the arms below, and an `else if` chain's own conditions, are past the pair.
         self.fit_in_condition = false;
-        self.convert_condition_at(&mut test, &tp, Some(&cond_at));
+        self.convert_condition_at(&mut test, &tp, "`if`", Some(&cond_at));
         let neg_captures = std::mem::take(&mut self.is_neg_captures);
         let mut neg_bindings = std::mem::take(&mut self.is_neg_capture_bindings);
         let neg_pos = self.is_neg_capture_pos.take();
@@ -512,6 +457,11 @@ impl Parser {
                         self.convert_arm_tail(&mut true_code, &from, &joined);
                         true_type = joined;
                     }
+                    if let Some(joined) =
+                        self.join_wider_record(&true_type, &mut false_code, &mut chain_type)
+                    {
+                        true_type = self.reconvert_arm(&mut true_code, &mut true_type, &joined);
+                    }
                     // loft#978 — the chain's TYPE deliberately stays out of `false_type`
                     // (above), but what it BORROWS is still a value this if-expression can
                     // deliver, so it has to reach the join below.  Without it an
@@ -632,6 +582,13 @@ impl Parser {
                     let from = true_type.clone();
                     self.convert_arm_tail(&mut true_code, &from, &joined);
                     true_type = joined;
+                }
+                // `@FR-T-Record` (loft#3486) — an else arm with a `null` in its tuple beside a call's
+                // record: the join is the record with room for both, and both arms are built into it.
+                if let Some(joined) =
+                    self.join_wider_record(&true_type, &mut false_code, &mut false_type)
+                {
+                    true_type = self.reconvert_arm(&mut true_code, &mut true_type, &joined);
                 }
             }
             if true_type == Type::Unknown(0)

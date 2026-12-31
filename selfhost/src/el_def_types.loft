@@ -31,7 +31,7 @@ use el_schema;
 use el_cell;
 use el_held_defaults;
 use el_trace;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 use el_ex_tuple;
 use el_ex_link;
 use el_walk_replace;
@@ -314,12 +314,8 @@ fn struct_constant_as_vector(e: el::El, code: ir::Node, st: ir::TypeT, rows: el_
 }
 
 fn constant_def(e: el::El, at: integer, name: text) -> integer {
-  semi = at;
-  #decreases len(e.p.src) - semi
-  while semi < len(e.p.src) && !(e.p.src[semi] is Semi) {
-    semi += 1;
-  }
-  d = el::def_nr(e, name);
+  semi = el_diag::semi_tok(e, at);
+  d = el::adoptable(e, el::def_nr(e, name), name);
   if e.first_pass && e.header_sweep != 2 {
     // `@FR-F-Order` — a read above the declaration (`P.x`, a struct constant's field) left a stub for the name:
     // the constant adopts it, as a type alias does.
@@ -347,7 +343,7 @@ pub fn parse_typedef(e: el::El, at: integer, name: text, tp: integer?, size: int
   nt = el::name_tok(e, at, name);
   // (A name of the standard library's is shadowed, and a stub a module this file imports left is adopted, as
   // for a struct.)
-  d = if e.first_pass && el::prelude_shadowed(e, name) { -1 } else { el::def_nr(e, name) };
+  d = if e.first_pass && el::prelude_shadowed(e, name) { -1 } else { el::adoptable(e, el::def_nr(e, name), name) };
   if e.first_pass {
     if d >= 0 && el::def(e, d).def_type == el::DT_UNKNOWN && el::may_adopt(e, d) {
       e.b.data.definitions[d].def_type = el::DT_TYPE;
@@ -441,7 +437,7 @@ pub fn parse_enum(e: el::El, at: integer, name: text, tvars: vector<integer>, va
   // A template's header is read before its definition is made, so the enum and its holders sit
   // at the token after the header (`parse_type_var_header`).
   dpos = el::pos_at(e, if len(tvars) > 0 { header_end(e, nt) + 1 } else { nt + 1 });
-  d = el::def_nr(e, name);
+  d = el::adoptable(e, el::def_nr(e, name), name);
   if d < 0 {
     d = el::add_def(e, name, dpos, el::DT_ENUM);
   } else if e.first_pass && el::def(e, d).def_type == el::DT_UNKNOWN && el::may_adopt(e, d) {
@@ -694,7 +690,7 @@ fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
       SVariant { at, name, fields } => {
         // `@FR-L-Enum`: a variant's name stands for one variant of its enum (loft#3447).
         if attribute_named(e, d, name) {
-          if e.first_pass { el::diag_error(e, at, "Duplicate variant `{name}` in enum `{el::def(e, d).name}`"); }
+          if e.first_pass { el::error_past(e, at + 1, "Duplicate variant `{name}` in enum `{el::def(e, d).name}`"); }
           if e.first_pass || seen.contains(name) { continue; }
         }
         seen += [name];
@@ -702,7 +698,7 @@ fn parse_enum_values(e: el::El, d: integer, variants: vector<integer>) {
         if e.first_pass {
           // A stub a construction above the enum left for the name (`B { v: n }`, loft#1046) is
           // adopted in place, keeping its number, as a struct adopts one.
-          ex0 = el::def_nr(e, name);
+          ex0 = el::adoptable(e, el::def_nr(e, name), name);
           if ex0 >= 0 && el::def(e, ex0).def_type == el::DT_UNKNOWN && el::may_adopt(e, ex0) && (el::def(e, ex0).returned[0] ?? ir::TyUnknown { n: 0 }) is TyUnknown {
             v = ex0;
             e.b.data.definitions[v].def_type = el::DT_ENUM_VALUE;
@@ -805,6 +801,21 @@ fn iface_type(e: el::El, d: integer, tn: integer) -> ir::TypeT? {
   el_types::parse_type(e, tn)
 }
 
+// The types of a member's signature say what they hold (`@FR-F-Ret`), asked once every name is known.
+fn clear_signature(e: el::El, d: integer, params: vector<integer>, ret: integer?) {
+  for pn in params {
+    match e.p.nodes[pn] {
+      SParam { tp, init } => {
+        t = if tp == null || init != null { null } else { iface_type(e, d, tp!) };
+        if t != null { el_types::refuse_unclear(e, pn, t!); }
+      },
+      _ => {}
+    }
+  }
+  r = if ret == null { null } else { iface_type(e, d, ret!) };
+  if r != null { el_types::refuse_unclear(e, ret!, r!); }
+}
+
 // `interface Name (: Super (+ Super)*)? { member… }`               Parser::parse_interface
 #long "inherited"
 pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>, members: vector<integer>, end: integer) {
@@ -894,6 +905,7 @@ pub fn parse_interface(e: el::El, at: integer, name: text, supers: vector<text>,
       },
       SIFn { kind, name: method, params, ret, ret_amp, ret_const, body, end: mend } => {
         member = if kind == "op" { "Op{op_rename(method)}" } else if kind == "operator" { el::op_key(method) } else { method };
+        if !e.first_pass && d >= 0 { clear_signature(e, d, params, ret); }
         if e.first_pass && d >= 0 {
           // The member's signature: its parameters as declared (`self: Self` among them) and
           // its result, `void` where it writes no `->` (loft#734).
@@ -1417,7 +1429,7 @@ pub fn const_twin_ok(e: el::El, d: integer, body: integer) -> boolean {
     _ => {}
   }
   lit = sole_literal_node(e, body);
-  lit >= 0 && el_ex_deliver::constant_literal(e, lit)
+  lit >= 0 && el_ex_deliver_syntax::constant_literal(e, lit)
 }
 
 fn const_elem_unsupported(e: el::El, elem: ir::TypeT) -> text {

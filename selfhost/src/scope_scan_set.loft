@@ -86,16 +86,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     }
     return scope_fn::v_set(v, scope_scan::scan(s, b, value, f));
   }
-  // A view the walk will copy, read through the silent element peer: respelled so the copy
-  // below recognises it (`plain_element_read`).
   rebuilt_value = false;
-  if scope_scan::get(s.views_to_materialise, v) >= 0 && !binds::is_copyable_projection(b, value) {
-    plain = plain_element_read(b, value);
-    if !(plain is NdNull) && binds::is_copyable_projection(b, plain) {
-      value = plain;
-      rebuilt_value = true;
-    }
-  }
   // A handle view given a member's handle on one path and a frame of its own on another
   // (`handle_views`): each path sets the flag to what it delivers (`tag_handle_leaves`).
   hv_flag = scope_scan::get(s.handed_off, v);
@@ -243,7 +234,10 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   }
   // A redundant re-init `Set(v, Null)` for an already-in-scope var is elided, except on a keyed
   // collection where `Set(s, Null)` on a rebind clears the collection in place (@P302).
-  if was_in_scope && value_null && !scope_fn::is_keyed(t) {
+  // And a function value (`@FR-H-FreeTwice`): the closure it held has just been released, or another
+  // name releases it, so a name that keeps it would release it again.  `LOFT_NO_CLOSURE_RENULL=1` elides it.
+  if was_in_scope && value_null && !scope_fn::is_keyed(t)
+    && (!(scope_fn::base(t) is TyFunction) || env_variable("LOFT_NO_CLOSURE_RENULL") != null) {
     return ir::NdInsert { items: [] };
   }
   transition_free: ir::Node? = null;
@@ -612,7 +606,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
             av_scope = scope_of(s, av);
             same_scope_coalesce = may_leave && v_scope == av_scope;
             if v_scope <= av_scope && v_scope != scope_fn::NONE && !same_scope_coalesce {
-              if !may_leave {
+              // `@FR-O-Buffer` — a local renamed onto the return buffer is a parameter by slot: it
+              // holds a store ahead of its bind too, so the buffer's free may ask it at every exit.
+              if !may_leave || s.entry_buf == v {
                 scope_scan::put_if_absent(s.paired_witness, av, v);
               }
             } else if v_scope != scope_fn::NONE && av_scope != scope_fn::NONE && v_scope >= av_scope {
@@ -713,16 +709,21 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     _ => false
   };
   told = false;
+  // `@FR-H-Materialise` — a view whose container is disturbed takes a copy.
   // A part of a choice (`(v[0] ?? d).inner`) has no one variable at its root: the walk names the
   // container that is disturbed, and the copy ends the borrow of every arm.
   from_choice = binds::projects_from_choice(b, unspanned);
-  if (scope_fn::is_record(t) || scope_fn::base(t) is TyVector || keyed_view) && scope_scan::get(s.views_to_materialise, v) >= 0 {
+  // `@FR-E-Place` — the place of a write whose address stands: a copy would take the write.
+  if (scope_fn::is_record(t) || scope_fn::base(t) is TyVector || keyed_view) && scope_scan::get(s.views_to_materialise, v) >= 0 && !scope_fn::has(s.standing_places, v) {
     // `@FR-B-View-Base` — a read out of a top-level constant has an `OpConstRef` root, no
     // variable; the walk names the anchor that stands for the constant store as its container.
     mat_c = if is_loop_view || from_choice || scope_fn::is_const_view(f, scope_scan::get(s.views_to_materialise, v)) {
       scope_scan::get(s.views_to_materialise, v)
     } else {
-      binds::projection_container_var(b, unspanned)
+      // `@FR-B-RefType-Return` — a call that answers a place reads out of its argument, which a
+      // `&` parameter takes through a temp (`__ref_n = n.m`) that names no container: the walk
+      // followed it, so its answer stands (loft#3567).
+      binds::projection_container_var(b, unspanned) ?? if scope_inline_returns::answers_a_place(b, f, unspanned) { scope_scan::get(s.views_to_materialise, v) } else { null }
     };
     if mat_c != null && mat_c! >= 0 {
       // Every dep names the container or what the container itself views (`@FR-P-Cap-View`);
@@ -916,21 +917,17 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   move_discharged_literals(s, v, ov, value, f);
   // @PLN239 P3 S5 (A2): a lift an arm's tail names moves into `v`, reset
   // behind the bind, so `v` releases it plainly.  `LOFT_NO_LIFT_VIEW_MOVE=1`.
-  lvt = scope_fn::base(scope_fn::tp(f, v));
-  if env_variable("LOFT_NO_LIFT_VIEW_MOVE") == null
-    && scope_scan::get(s.owner_witness, v) < 0
-    && !scope_fn::is_captured(f, v)
-    && len(scope_fn::depend(scope_fn::tp(f, v))) == 0
-    && !scope_fn::is_skip_free(f, v)
-    && lvt is TyReference
-    && !type_hooks::owns_droppable(b, scope_fn::tp(f, v)) {
+  if owns_what_moves_in(s, b, v, f) {
+    // A lift made for the arm's own call (`ident(V { … })`) is hoisted by nobody, and `v` names its
+    // store on that path all the same.
+    for lt in branch_tail_vars(scanned) {
+      if lt != v && !scope_fn::has(viewed, lt) && scope_fn::fn_label(f, lt).starts_with("__lift_") {
+        viewed += [lt];
+      }
+    }
     still_viewed: vector<integer> = [];
     for lt in viewed {
-      tt = scope_fn::tp(f, lt);
-      if scope_fn::fn_label(f, lt).starts_with("__lift_")
-        && arm_tail_names_store_of(b, scanned, lt)
-        && !type_hooks::owns_droppable(b, tt)
-        && scope_fn::base(tt) is TyReference {
+      if is_movable_lift(b, lt, f) && arm_tail_names_store_of(b, scanned, lt) {
         s.moved_temps += [ov, lt];
       } else {
         still_viewed += [lt];
@@ -965,7 +962,11 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   // A Span around the scanned `Insert` is flattened so the bind dispatch sees the final value
   // (`@FR-O-Move`), except where the value is a construction delivered through the call
   // (loft#1575's `s = me(Bx { … })`): the binding adopts that work-ref's disarmed store.
-  delivered = scope_backings::delivered_work_ref(b, value, f) >= 0;
+  delivered_in = scope_backings::delivered_work_ref(b, value, f);
+  delivered = delivered_in >= 0;
+  // A value with no position hides nothing, and the same answer goes for it where `v` is paired with
+  // that work-ref: its free is the pairing's to drop.
+  kept_whole = delivered && scope_scan::get(s.literal_buffer, delivered_in) == v;
   if !delivered {
     match scanned {
       NdSpan { pos, inner } => {
@@ -985,7 +986,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
   set_value = scanned;
   match scanned {
     NdInsert { items } => {
-      if len(items) >= 2 {
+      if len(items) >= 2 && !kept_whole {
         set_value = items[len(items) - 1]!;
         ls = [for x in items[0..len(items) - 1] { x }];
       }
@@ -1833,47 +1834,6 @@ fn writes_a_handed_record(f: ir::Function, written: vector<integer>) -> boolean 
   false
 }
 
-// The projection chain `value` with its silent element
-// read (`OpGetVectorNullable` / `OpVectorRefNullable`) respelled as the plain one, or `NdNull`:
-// `@FR-E-Report` makes the two an emission choice, and only the plain read is a projection the
-// `@FR-H-Materialise` copy recognises.
-fn plain_element_read(b: ir::Bundle, value: ir::Node) -> ir::Node {
-  match value {
-    NdSpan { pos, inner } => {
-      p = plain_element_read(b, inner);
-      if p is NdNull { ir::NdNull } else { ir::NdSpan { pos: pos, inner: p } }
-    },
-    NdCall { def_nr, args } => if len(args) > 0 {
-      nm = b.data.definitions[def_nr]!.name;
-      if nm == "OpGetVectorNullable" {
-        return ir::NdCall { def_nr: scope_fn::def_nr(b, "OpGetVector"), args: [for a in args { a }] };
-      }
-      if nm == "OpVectorRefNullable" {
-        return ir::NdCall { def_nr: scope_fn::def_nr(b, "OpVectorRef"), args: [for a in args { a }] };
-      }
-      if !own::is_projection_op(b, def_nr) {
-        return ir::NdNull;
-      }
-      inner = plain_element_read(b, args[0]!);
-      if inner is NdNull {
-        return ir::NdNull;
-      }
-      out: vector<ir::Node> = [];
-      for a in args {
-        if a#index == 0 {
-          out += [inner];
-        } else {
-          out += [a];
-        }
-      }
-      ir::NdCall { def_nr: def_nr, args: out }
-    } else {
-      ir::NdNull
-    },
-    _ => ir::NdNull
-  }
-}
-
 fn scope_in_chain(s: scope_scan::Scopes, sc: integer) -> boolean {
   sc >= 0 && sc != scope_fn::NONE && (sc == s.scope || scope_fn::has(s.stack, sc))
 }
@@ -2073,15 +2033,6 @@ fn set_strips_to_owner(s: scope_scan::Scopes, b: ir::Bundle, v: integer, ov: int
       return true;
     }
     mc = binds::projection_container_var(b, unspanned);
-    if mc == null {
-      plain = plain_element_read(b, value);
-      if !(plain is NdNull) {
-        if binds::projects_from_choice(b, plain) {
-          return true;
-        }
-        mc = binds::projection_container_var(b, scope_fn::unspan(plain));
-      }
-    }
     if mc != null {
       c_deps = scope_fn::deps(f, mc!);
       all_c = true;
@@ -2491,6 +2442,34 @@ fn kept_displaced_free(s: scope_scan::Scopes, b: ir::Bundle, v: integer, was_in_
   scope_drops::PrePost { some: true, pre: pre, post: [free], waits: false }
 }
 
+// `@FR-H-Move` — does the store of lift `t`, which an arm of `v`'s value hands up, move into `v`?
+// The one answer the arm lifts and the bind (`scan_set`) read: `v` then releases it plainly, and
+// elsewhere `v`'s frees decline where it names the lift (`note_lift_viewers`).
+pub fn lift_moves_into(s: scope_scan::Scopes, b: ir::Bundle, v: integer, t: integer, f: ir::Function) -> boolean {
+  owns_what_moves_in(s, b, v, f) && is_movable_lift(b, t, f)
+}
+
+// The binding's half: a record that no owner witness and no capture holds, that borrows nothing
+// and is not @FR-O-Override's (`skip_free`), with no hook anywhere: a witness or a capture keeps a
+// release of its own, a borrower releases nothing, and `v`'s hook is not the lift record's.
+// `LOFT_NO_LIFT_VIEW_MOVE=1` answers no.
+fn owns_what_moves_in(s: scope_scan::Scopes, b: ir::Bundle, v: integer, f: ir::Function) -> boolean {
+  t = scope_fn::tp(f, v);
+  env_variable("LOFT_NO_LIFT_VIEW_MOVE") == null
+    && scope_scan::get(s.owner_witness, v) < 0
+    && !scope_fn::is_captured(f, v)
+    && len(scope_fn::depend(t)) == 0
+    && !scope_fn::is_skip_free(f, v)
+    && scope_fn::base(t) is TyReference
+    && !type_hooks::owns_droppable(b, t)
+}
+
+// The lift's half: a record with no hook anywhere.
+fn is_movable_lift(b: ir::Bundle, t: integer, f: ir::Function) -> boolean {
+  tt = scope_fn::tp(f, t);
+  scope_fn::fn_label(f, t).starts_with("__lift_") && scope_fn::base(tt) is TyReference && !type_hooks::owns_droppable(b, tt)
+}
+
 // `v` names the store of a lift its value handed it on some path (`@FR-H-FreeTwice`): record the
 // lifts, so `v`'s frees decline where it names one, and give each lift `v`'s turn in the sweep.
 pub fn note_lift_viewers(s: scope_scan::Scopes, v: integer, lifts: vector<integer>) {
@@ -2538,6 +2517,7 @@ fn arm_tail_names_store_of(b: ir::Bundle, n: ir::Node, t: integer) -> boolean {
       ops = block[0].operators;
       len(ops) > 0 && arm_tail_names_store_of(b, ops[len(ops) - 1]!, t)
     },
+    NdInsert { items } => len(items) > 0 && arm_tail_names_store_of(b, items[len(items) - 1]!, t),
     NdVar { n: x } => x == t,
     _ => (binds::projection_container_var(b, u) ?? -1) == t
   }
@@ -2622,48 +2602,8 @@ pub fn sink_set_into_arms(b: ir::Bundle, v: integer, ov: integer, value: ir::Nod
   sink(b, value, v, ov)
 }
 
-// port: copied_arm_value — the value a branch arm copies into a buffer of its own for the value form
-// (`if <X is null> null else { copy X into w; w }`), null where `arm` is no such copy.  Written out,
-// the arm binds the value itself, and that bind copies (`@FR-B-Copy`).  A call which may hand back
-// its argument is held first, and its value is the call.
-fn copied_arm_value(b: ir::Bundle, arm: ir::Node) -> ir::Node? {
-  if env_variable("LOFT_NO_COPIED_ARM_SINK") != null {
-    return null;
-  }
-  match scope_fn::unspan(arm) {
-    NdInsert { items } => {
-      if len(items) != 2 {
-        return null;
-      }
-      whole = copied_arm_value(b, items[1]!);
-      if whole == null {
-        return null;
-      }
-      match scope_fn::unspan(items[0]!) {
-        NdSet { var: held, inner: call } => match scope_fn::unspan(whole!) {
-          NdVar { n: x } => if held == x { call } else { null },
-          _ => null
-        },
-        _ => null
-      }
-    },
-    NdIf { cond, t: none, f: copy } => {
-      copies = match scope_fn::unspan(copy) { NdBlock { block } => block[0]!.name == "materialized_view_return", _ => false };
-      absent = match scope_fn::unspan(none) { NdCall { def_nr } => b.data.definitions[def_nr]!.name == "OpNullRefSentinel", _ => false };
-      if !copies || !absent {
-        return null;
-      }
-      match scope_fn::unspan(cond) {
-        NdCall { def_nr, args } => if b.data.definitions[def_nr]!.name == "OpRefIsNull" && len(args) > 0 { args[0]! } else { null },
-        _ => null
-      }
-    },
-    _ => null
-  }
-}
-
 fn sinkable(b: ir::Bundle, tail: ir::Node, v: integer, ov: integer, f: ir::Function) -> boolean {
-  if copied_arm_value(b, tail) != null {
+  if scope_inline_returns::copied_arm_value(b, tail) != null {
     return true;
   }
   match scope_fn::unspan(tail) {
@@ -2744,7 +2684,7 @@ fn owners_walk(n: ir::Node, st: vector<boolean>) {
 
 // `sink`: every arm tail written out as `Set(ov, tail)`.
 fn sink(b: ir::Bundle, n: ir::Node, v: integer, ov: integer) -> ir::Node {
-  whole = copied_arm_value(b, n);
+  whole = scope_inline_returns::copied_arm_value(b, n);
   if whole != null {
     return scope_fn::v_set(ov, whole!);
   }

@@ -1,0 +1,19 @@
+uncarried	0
+port	selfhost/src/el_diag.loft
+port	selfhost/src/el_ex_format.loft
+port	selfhost/src/el_types.loft
+port	selfhost/src/el_ex_closure.loft
+port	selfhost/src/el_ex_literal.loft
+port	selfhost/src/el_ex_tuple.loft
+port	selfhost/src/el_binder_refusal.loft
+registered	@C121	The port keeps the decision in this file.	selfhost/src/post_scope_lints.loft
+registered	@C122	The port keeps the decision in this file.	lib/loft_opt/src/opt_vr.loft
+registered	@FR-I-Enum	The port keeps the rule in this file.	selfhost/src/el_ex_cast.loft
+registered	@FR-T-Chk	The port keeps the rule in this file.	selfhost/src/el_convert.loft
+registered	LOFT.md	A page the comment points at; the port points at it in this file.	selfhost/src/el_ex_builtin.loft
+registered	QUALITY-history.md	A page the comment points at.
+registered	loft#1069	The port names the case in this file.	lib/loft_bgen/src/bgen_tuple.loft
+registered	loft#1073	The port answers as the Rust does, on both backends: `attic/scripts/1067-lambda-expected-type.loft`.
+registered	loft#1122	The port answers as the Rust does, on both backends: `attic/scripts/1122-a-tuple-member-is-parsed-against-its-type-in-every-position.loft`.
+registered	loft#1130	The port answers as the Rust does, on both backends: `attic/scripts/1130-a-yielded-collection-literal-takes-its-declared-kind.loft`.
+registered	loft#1540	The port names the case in this file.	selfhost/src/el_ex_base.loft

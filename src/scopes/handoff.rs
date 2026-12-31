@@ -737,6 +737,9 @@ pub(super) fn value_moves_its_target(
 /// scan's per-path flag write both read, so the two cannot disagree about which copies stop
 /// what.
 fn copy_record_handoff(args: &[Value], function: &Function, data: &Data) -> Option<u16> {
+    if let Some(record) = converted_tuple_record(&args[0], function, data) {
+        return Some(record);
+    }
     // A whole-value copy into a compiler BUFFER — the per-arm `__ref_p2_N` a
     // materialised branch arm is copied into, the `__ref_N` a return delivers
     // through — is the same move as `t = s`: the buffer is freed with its cascade
@@ -776,6 +779,36 @@ fn copy_record_handoff(args: &[Value], function: &Function, data: &Data) -> Opti
         return None;
     }
     drop_bearing_source(&args[0], function)
+}
+
+/// `@FR-H-Move` — the record of a stored tuple that is read into a temporary to become ANOTHER
+/// tuple (`@FR-C-Tuple`): `(D, integer)` answered where `(D?, integer)` or `(D, float)` stands.
+/// Every member goes into the new tuple, so the record's one release goes with them, whatever the
+/// member copied here is.  Only a record this frame holds for the compiler is moved from: one with
+/// a name of the author's, or the caller's, keeps its release.  `LOFT_NO_TUPLE_RECORD_MOVE=1`
+/// leaves the release with the record too: the hook runs twice.
+fn converted_tuple_record(src: &Value, function: &Function, data: &Data) -> Option<u16> {
+    if crate::env_once!(std::env::var_os("LOFT_NO_TUPLE_RECORD_MOVE").is_some()) {
+        return None;
+    }
+    let Value::TupleGet(base, i) = src.unspan() else {
+        return None;
+    };
+    let name = function.label(*base);
+    if !name.starts_with("__tret_") && !name.starts_with("__tconv_") {
+        return None;
+    }
+    let Type::Tuple(members) = function.tp(*base).base() else {
+        return None;
+    };
+    let deps = members.get(usize::from(*i))?.depend();
+    let [record] = deps.as_slice() else {
+        return None;
+    };
+    let stored = matches!(function.tp(*record).base(), Type::Reference(d, _)
+        if data.def(*d).name().starts_with("__tuple<"));
+    (stored && !function.is_argument(*record) && function.label(*record).starts_with("__ref_"))
+        .then_some(*record)
 }
 
 /// Does `OpCopyRecord(src, dest, tp)` hand its SOURCE's release over to the destination?  The
@@ -964,6 +997,19 @@ pub(crate) fn appends_to_element(dest: &Value, function: &Function, data: &Data)
         Type::Reference(ed, _) | Type::Enum(ed, true, _) => data.owns_droppable(*ed),
         _ => false,
     }
+}
+
+/// Is `dest` a list of droppables held as an element (`[g(1), g(5)]`, loft#3554)?  The outer list
+/// releases what a lifted call's answer hands it there.  A list a local names is the collector's
+/// own question ([`copy_record_handoff`]), which settles it by the local's buffer.
+pub(super) fn is_list_element(dest: &Value, function: &Function, data: &Data) -> bool {
+    let Value::Var(v) = dest.unspan() else {
+        return false;
+    };
+    let list = function.tp(*v).base();
+    function.label(*v).starts_with("_elm_")
+        && matches!(list, Type::Vector(..))
+        && data.type_owns_droppable_anywhere(list)
 }
 
 /// The variable a copy SOURCE ultimately names, or `None` when it names no slot.

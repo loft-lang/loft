@@ -8,41 +8,39 @@
 // CHANNEL: the paths and the verdicts themselves.
 // @falsified-at: dcf1243e6 — `C:/work/a.loft` was a file `/C:/work/a.loft` below the working directory, and no two
 // cases of one name were one file.
-// @ARGS: --lib lib/loft_ir/src --lib lib/loft_syntax/src --lib lib/loft_opt/src --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src
-use el;
-use syntax;
-use lex;
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src
+use file_paths;
 
 fn test_a_path_is_made_absolute() {
   unix = ["a.loft", "./a.loft", "sub/../a.loft", "/work/me/a.loft", "/work//me/./a.loft"];
-  for p in unix { assert(el::absolute_from(p, "/work/me", false) == "/work/me/a.loft", "`{p}`: {el::absolute_from(p, "/work/me", false)}"); }
-  assert(el::absolute_from("../../../../x", "/work/me", false) == "/x", "never above the root");
+  for p in unix { assert(file_paths::absolute_from(p, "/work/me", false) == "/work/me/a.loft", "`{p}`: {file_paths::absolute_from(p, "/work/me", false)}"); }
+  assert(file_paths::absolute_from("../../../../x", "/work/me", false) == "/x", "never above the root");
   win = ["a.loft", ".\\a.loft", "sub\\..\\a.loft", "C:/work/me/a.loft", "C:\\work\\me\\a.loft", "C:\\work/me\\.\\a.loft"];
-  for p in win { assert(el::absolute_from(p, "C:\\work\\me", true) == "C:/work/me/a.loft", "`{p}`: {el::absolute_from(p, "C:\\work\\me", true)}"); }
-  assert(el::absolute_from("..\\..\\..\\x", "C:/work/me", true) == "C:/x", "never above the drive");
-  assert(el::absolute_from("\\\\srv\\share\\x\\..\\a.loft", "C:/work", true) == "//srv/share/a.loft", "a server stays one");
+  for p in win { assert(file_paths::absolute_from(p, "C:\\work\\me", true) == "C:/work/me/a.loft", "`{p}`: {file_paths::absolute_from(p, "C:\\work\\me", true)}"); }
+  assert(file_paths::absolute_from("..\\..\\..\\x", "C:/work/me", true) == "C:/x", "never above the drive");
+  assert(file_paths::absolute_from("\\\\srv\\share\\x\\..\\a.loft", "C:/work", true) == "//srv/share/a.loft", "a server stays one");
   // Elsewhere a backslash and a drive are what the file system makes of them.
-  assert(el::absolute_from("a\\b", "/w", false) == "/w/a\\b", "no separator");
+  assert(file_paths::absolute_from("a\\b", "/w", false) == "/w/a\\b", "no separator");
 }
 
 fn test_one_file_has_one_place() {
-  want = el::place_from("C:/Work/Me/A.loft", "C:/", true);
-  for p in ["c:\\work\\me\\a.loft", "C:/WORK/me/./a.LOFT", "a.loft"] { assert(el::place_from(p, "C:\\Work\\Me", true) == want, "`{p}` is the same file"); }
-  for p in ["D:/work/me/a.loft", "C:/work/me/b.loft"] { assert(el::place_from(p, "C:/", true) != want, "`{p}` is another"); }
-  assert(el::place_from("/w/A", "/", false) != el::place_from("/w/a", "/", false), "the case counts elsewhere");
+  want = file_paths::place_from("C:/Work/Me/A.loft", "C:/", true);
+  for p in ["c:\\work\\me\\a.loft", "C:/WORK/me/./a.LOFT", "a.loft"] { assert(file_paths::place_from(p, "C:\\Work\\Me", true) == want, "`{p}` is the same file"); }
+  for p in ["D:/work/me/a.loft", "C:/work/me/b.loft"] { assert(file_paths::place_from(p, "C:/", true) != want, "`{p}` is another"); }
+  assert(file_paths::place_from("/w/A", "/", false) != file_paths::place_from("/w/a", "/", false), "the case counts elsewhere");
 }
 
 fn test_a_list_of_directories_is_parted_as_the_system_does() {
-  assert(el::directories("/a:/b::c", false) == ["/a", "/b", "c"], "{el::directories("/a:/b::c", false)}");
-  assert(el::directories("C:\\a;D:/b;;c", true) == ["C:\\a", "D:/b", "c"], "{el::directories("C:\\a;D:/b;;c", true)}");
+  assert(file_paths::directories("/a:/b::c", false) == ["/a", "/b", "c"], "{file_paths::directories("/a:/b::c", false)}");
+  assert(file_paths::directories("C:\\a;D:/b;;c", true) == ["C:\\a", "D:/b", "c"], "{file_paths::directories("C:\\a;D:/b;;c", true)}");
 }
 
 // A source that is no file on disk is compared by the path it is given.
 fn test_the_files_of_one_directory_share_what_a_package_keeps() {
-  e = el::new_el(syntax::prepare(lex::lex("")), "empty.loft", false);
-  el::note_package_file(e, "mem/a.loft");
-  assert(el::shares_internals(e, "mem/a.loft", "mem/b.loft"), "beside it");
-  assert(el::shares_internals(e, "mem/a.loft", "b.loft"), "directly above it");
-  assert(!el::shares_internals(e, "mem/a.loft", "elsewhere/b.loft"), "in another directory");
-  assert(!el::shares_internals(e, "mem/b.loft", "mem/a.loft"), "one that does not say `#package`");
+  pkg: vector<text> = [];
+  file_paths::note_package_file_in(pkg, "mem/a.loft");
+  assert(file_paths::shares_internals_in(pkg, "mem/a.loft", "mem/b.loft"), "beside it");
+  assert(file_paths::shares_internals_in(pkg, "mem/a.loft", "b.loft"), "directly above it");
+  assert(!file_paths::shares_internals_in(pkg, "mem/a.loft", "elsewhere/b.loft"), "in another directory");
+  assert(!file_paths::shares_internals_in(pkg, "mem/b.loft", "mem/a.loft"), "one that does not say `#package`");
 }

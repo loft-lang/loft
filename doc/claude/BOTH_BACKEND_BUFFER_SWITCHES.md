@@ -76,6 +76,15 @@ a `vector<T>?` function raw again: a view into a store the frame frees before th
 at the tail, with two or more child records, in its own store again where an earlier `return`
 answered through the buffer: that store leaks once per call (`calls/F-Ret/3072-…`).
 
+**`LOFT_NO_BLOCK_TAIL_DELIVERY=1`** (`@FR-F-Ret`, parse time, BOTH backends) answers a list that may
+be absent raw again where it stands in a block of its own at the tail (`{ { …; v } }`): the block's
+local keeps its store and one list leaks per call (`calls/F-Ret/a-list-that-may-be-absent-…`).
+
+**`LOFT_NO_DEFAULT_AWAITS_BUFFER=1`** (`@FR-F-Ret`, parse time, BOTH backends) lets the function a
+default became grow its buffer out of a local that may not be renamed (`{ v = if c { [7] } else
+{ [8] }; v }`): the bind drops the caller's list for the arm's, one leaked per construction
+(`calls/F-Default-Field/a-list-fields-default-…`).
+
 **`LOFT_NO_APPENDED_RECORD_BUFFER=1`** (`@FR-O-Buffer`, parse time, BOTH backends) reads two
 elements written into a list of a record local as a second value of that local again: answered from
 an arm of the tail's `if`, the record is copied and the local's own leaks once per call
@@ -421,6 +430,17 @@ and a file of a `use` cycle built alone differed from its cut.
 `LOFT_NO_WORK_BUFFER_POOL_CYCLE=1` shares the one pool again (guard:
 `a_callee_on_the_cycle_pools_its_work_buffers_apart_so_a_member_alone_equals_its_cut`).
 
+**`LOFT_NO_RENUMBER_VARS=1`** (`@FR-F-Order`, `@FR-R-WorkBuffer`, default-ON, BOTH backends)
+orders a function's variables by their numbers again.  A number is given on the first pass and
+follows which functions were declared by then, so a file built alone would name and order its
+variables otherwise than in the whole build.  By default the function's own code decides: the
+arguments, then each local where the body first names it.  That order is the one of the C's names
+and declarations, of the null inits of the work refs, and of the buffers a function takes from its
+caller.  With the switch set, a result's buffer the first pass numbered before an argument also
+stays in its frame (`keeps its mint: numbered before an argument`; guard:
+`a_results_buffer_is_the_callers_whatever_the_first_pass_numbered_it`).  The bisect step for an
+answer that moved with the order of a function's buffers.
+
 **`LOFT_NO_PARAM_COPY_BUFFER=1`** (`@FR-R-Rebind`, `@FR-B-Copy`, default-ON, parse time, BOTH
 backends) gives a returned local whose one bind copies a by-value parameter
 (`r = self; r.tags += [t]; r`) a store of its own again, copied into the return buffer at the
@@ -477,3 +497,35 @@ so the next pass builds in a freed one.  By default such a local counts as rebou
 (`amp_rebound_locals`), as one handed to a `&` parameter that writes it does, and the call makes a
 record of its own on each pass.  Guard: the suite cell
 `rules/binding/B-Ref-Write/3426-a-record-replaced-through-a-link-in-a-loop-is-released-once.loft`.
+
+**`LOFT_NO_GROUP_RESET_AFTER_FILING=1`** (`@FR-Col-Group`, parse time, BOTH backends) re-indexes a
+group after a list written in parts (`b.v = [x] + more`) without emptying its other members again: the
+record the first part filed is in the hash twice.
+
+**`LOFT_NO_CHOICE_RETURN_COPY=1`** (`@FR-O-Complete`, `@FR-H-Read`, default-ON, generic instantiation,
+BOTH backends) hands up a generic's list local as it stands where a choice made in a loop, or beside
+another bind, or a list built beside a copy (`o ?? [x, x]`), gave it its value.  The local may then lie
+in one of several stores: the others stay behind, or the one handed up is released first.  By default
+the return copies it into the instance's one `__ret_copy` (`Parser::locals_returned_from_another_store`).
+Guard: the suite cell
+`rules/ownership/O-Complete/3271-a-generic-that-answers-a-chosen-list-releases-the-others.loft`.
+
+**`LOFT_NO_OWNED_LIST=1`** (`@FR-H-Drop`, `@FR-O-Owner`, `@FR-H-FreeTwice`, default-ON, parser and
+scope pass, BOTH backends) leaves the list a generic answers without an owner.  Such a call is handed
+no return buffer, so nothing names the store it answers: a list bound again never ran its elements'
+hooks, and one handed on by a plain function was released twice.  By default the call is recognised
+as one through a function value is (`Data::answers_own_list`): its list is held in a `__ref_p2_N`,
+which runs the hooks and gives the store back.  Guard: the suite cell
+`rules/heap/H-Drop/3554-the-list-a-generic-answers-runs-its-hooks-once.loft`.
+
+**`LOFT_NO_FRAME_BUFFER_FOR_CALL=1`** (`@FR-H-FreeTwice`, `@FR-O-Buffer`, default-ON, parse time,
+BOTH backends) hands a returned call whose answer is copied the buffer this frame got from its own
+caller again, unless the copy fills that same buffer.  With it on the call gets a buffer of this
+frame, which costs one store per such call and is released here.  It is the first bisect step for "a
+store was freed twice" in a function that ends in a call.  The guard is
+`heap/H-FreeTwice/a-call-whose-answer-is-copied-keeps-out-of-the-callers-buffer`.
+
+**`LOFT_NO_COPIED_SUBJECT_KEPT=1`** (`@FR-H-Free`, default-ON, scope pass, BOTH backends) takes the
+subject of a returned `??` for handed on where the function copied it into its buffer, so nobody
+releases what the subject's call answered: the first bisect step for a leak in `return f(x) ?? y`.
+The guard is `heap/H-Free/a-coalesce-copied-into-the-answers-buffer-frees-what-its-call-answered`.

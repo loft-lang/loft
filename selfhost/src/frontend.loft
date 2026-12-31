@@ -23,10 +23,13 @@ use el_tret;
 use el_buffers;
 use el_headers;
 use el_schema;
+use el_group_versions;
 use el_store_text;
+use el_sweep_check;
 use el_walk_position;
 use el_walk_replace;
 use el_chain_settle;
+use el_place_fixup;
 use el_refhome;
 use el_closure_flow;
 use el_drop;
@@ -95,12 +98,14 @@ fn settle(e: el::El) {
   el_loop_walk::decide(e);
   el_ex_instance::rebuild_stale(e);
   el_ex_match_checks::check_match_post_pass2(e);
+  el_group_versions::mint_group_versions(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
   el_chain_settle::run(e);
   el_walk_position::register_moved_vector_walks(e);
+  el_place_fixup::follow_written_places(e);
   scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
   el_closure_flow::check_closure_keeps(e);
@@ -178,5 +183,6 @@ pub fn program(e: el::El, f: text) -> boolean {
     return false;
   }
   settle(e);
+  el_sweep_check::report(e);
   true
 }

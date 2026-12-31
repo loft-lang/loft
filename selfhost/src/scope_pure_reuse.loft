@@ -1522,6 +1522,11 @@ fn rewrite(b: ir::Bundle, ops: vector<ir::Node>, i: integer, later: vector<integ
     buf = ir_pass_tree::add_unique(vars, "reuse_buf", inner.attributes[kbuf!]!.typedef[0] ?? ir::TyVoid, 65535);
     if is_vec {
       prologue += [scope_fn::v_set(buf, ir::NdNull)];
+      // A callee that answers the buffer it is handed leaves the list there: the local names it
+      // and the buffer's own release ends it, as for `v = f(…)` (loft#3540).
+      if len(scope_fn::depend(inner.returned[0] ?? ir::TyVoid)) > 0 {
+        vars.variables[local].type_def = [ir_pass_tree::with_deps(ret_tp, [buf])];
+      }
     } else {
       prelude += [scope_fn::v_set(buf, ir::NdNull)];
     }

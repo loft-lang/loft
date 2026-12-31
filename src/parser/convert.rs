@@ -45,7 +45,7 @@ impl Parser {
     /// next argument off its slot and ended a run in a SIGSEGV.  The type list is the one
     /// [`coalesce_not_null`](Parser::coalesce_not_null) uses, for the same reason.
     pub(crate) fn convert_condition(&mut self, code: &mut Value, tp: &Type) -> bool {
-        self.convert_condition_at(code, tp, None)
+        self.convert_condition_at(code, tp, "a condition", None)
     }
 
     /// [`convert_condition`](Parser::convert_condition) anchored at the condition's own
@@ -64,6 +64,7 @@ impl Parser {
         &mut self,
         code: &mut Value,
         tp: &Type,
+        place: &str,
         at: Option<&Position>,
     ) -> bool {
         if matches!(tp.base(), Type::Void) {
@@ -78,13 +79,8 @@ impl Parser {
             }
             return false;
         }
-        // `@FR-E-Truthy-1` — an UNTYPED `[]` is a vector VALUE like any other, so a truthiness
-        // position reads it as present.  With no element type to size a store it parses to the
-        // value-less placeholder (`parse_vector`), which reached the condition as nothing at
-        // all: the interpreter's jump read a stack byte (and the next local took the damage)
-        // and `--native` emitted `if ()`.  The literal has no effect to keep.
-        if !self.first_pass && Self::is_untyped_empty_literal(code, tp) {
-            *code = Value::Boolean(true);
+        if self.refuse_truth_of_present(code, tp, place, at) {
+            *code = Value::Boolean(false);
             return true;
         }
         // `(Slice-Value)` — a vector slice is a FRESH vector, owed at every position a value
@@ -106,10 +102,17 @@ impl Parser {
         }
         if Self::is_heap_handle(tp) {
             if !self.first_pass {
-                let not_null = self.coalesce_not_null(&code.clone(), tp.base());
+                let mut not_null = self.coalesce_not_null(&code.clone(), tp.base());
+                // `@FR-E-Report` — the test owns the null of the place it asks about.
+                Self::silence_tag_test(&mut not_null, &self.data);
                 *code = not_null;
             }
             return true;
+        }
+        // The truth of a number or a text IS its null test (`@FR-E-Truthy`), so it guards the
+        // read as `== null` does; a `boolean` is tested for its value and is no guard.
+        if !self.first_pass && !matches!(tp.base(), Type::Boolean) {
+            Self::silence_guarded(code, &self.data);
         }
         self.convert_admitting(code, tp, &Type::Boolean)
     }
@@ -193,8 +196,12 @@ impl Parser {
     /// In a lambda it is numbered apart from the `__ref_N` that hold values: pass 1 reads a
     /// captured record as a local and pass 2 as a place in the closure record, so one pass takes
     /// a carrier where the other links directly.  Counted together, the return buffer behind it
-    /// was `__ref_1` on one pass and `__ref_3` on the other.
+    /// was `__ref_1` on one pass and `__ref_3` on the other.  A link handed over as the member it
+    /// names is one more such argument (`hand_over_link`).
     fn link_carrier(&mut self, tp: &Type) -> u16 {
+        if std::mem::take(&mut self.link_handed_over) {
+            return self.vars.work_refs_p2(tp, &mut self.lexer);
+        }
         // A constant of the file is read outside every definition.
         if self.context != u32::MAX
             && self
@@ -252,6 +259,26 @@ impl Parser {
         let accepted = self.convert(code, is_type, should);
         self.admit_unwrap -= 1;
         accepted
+    }
+
+    /// The JOIN face: a value meets the type of the one beside it — the other arm of an `if` or a
+    /// `match`, the left side of a `??`.  Beside a `boolean` it owes the test every reader of one
+    /// asks for (`@FR-E-Truthy`), named by `place`; otherwise as [`Parser::convert_admitting`].
+    pub(crate) fn convert_joined(
+        &mut self,
+        code: &mut Value,
+        is_type: &Type,
+        should: &Type,
+        place: &str,
+        at: Option<&Position>,
+    ) -> bool {
+        if matches!(should.peel_link(), Type::Boolean)
+            && self.refuse_truth_of_present(code, is_type, place, at)
+        {
+            *code = Value::Boolean(false);
+            return true;
+        }
+        self.convert_admitting(code, is_type, should)
     }
 
     /// Is this binding's type a commitment the AUTHOR wrote — an explicit `: τ` annotation,
@@ -1350,6 +1377,34 @@ impl Parser {
         if element != *should && self.element_type(is_type.clone()) == *is_type {
             return self.convert(code, is_type, &element);
         }
+        // `@FR-E-Truthy` — a list, a keyed collection or a record with a `?` answers whether it is
+        // there; none of them has an operator that says so.
+        if !self.in_explicit_cast
+            && matches!(should.base(), Type::Boolean)
+            && is_type.link_nullable()
+            && Self::is_heap_handle(is_type)
+        {
+            if !self.first_pass {
+                *code = self.coalesce_not_null(&code.clone(), is_type.base());
+            }
+            return true;
+        }
+        // `@FR-E-Truthy` — a slot declared `boolean` asks whether a value with a `?` is there, and
+        // takes no other value: an absent one answers `false`, so there is no null to report.
+        if self.admit_unwrap == 0
+            && !self.in_explicit_cast
+            && matches!(should.base(), Type::Boolean)
+            && !matches!(is_type.peel_link(), Type::Boolean)
+        {
+            let (what, at, _) = self.store_slot();
+            if self.refuse_truth_of_present(code, is_type, &what, at.as_ref()) {
+                *code = Value::Boolean(false);
+                return true;
+            }
+            if is_type.link_nullable() {
+                return self.convert_admitting(code, is_type, should);
+            }
+        }
         // `@FR-Op-EnumNum` — a plain enum becomes its variant number only where the program asks
         // for it (`enum_number_asked`): `k as integer`, never a slot that happens to hold one.
         if !self.enum_number_asked
@@ -1789,6 +1844,7 @@ impl Parser {
                 _ => Vec::new(),
             };
             let mut all_compatible = true;
+            let reported = self.lexer.diagnostics().error_count();
             // @FR-N-Store — a tuple stores ELEMENT-WISE, so each member is its own slot and
             // the diagnostic names which (`element 0 of the field`); the tuple-literal
             // cells were silent while nothing named them.
@@ -1831,10 +1887,11 @@ impl Parser {
             // `integer?` member stored into a `u8?` one keeps the same stack word, so nothing
             // above rebuilt it, and `(255, 1)` held as `(integer?, integer)` read `255` out of
             // the `u8?` member it was stored into.  The member's own `convert`
-            // applies the guard.
+            // applies the guard.  A member refused above is not converted, and reported, again.
             if all_compatible
                 && !literal
                 && !self.first_pass
+                && self.lexer.diagnostics().error_count() == reported
                 && !matches!(is_type, Type::Optional(_))
                 && !matches!(should, Type::Optional(_))
                 && src_elems.iter().zip(dst_elems.iter()).any(|(s, d)| {
@@ -1854,6 +1911,10 @@ impl Parser {
                         self.tuple_member_owned_copy(&mut member, &d.with_deps(&Deps::frame1(tmp)))
                     {
                         types[i] = owned;
+                        // `@FR-H-Move` — the temporary ends here, so its member moves.
+                        if let Value::Block(b) = member.unspan_mut() {
+                            b.name = "tuple_member_move";
+                        }
                     }
                     members.push(member);
                 }
@@ -1882,20 +1943,29 @@ impl Parser {
         // 12 bytes of DbRef where the reader expects the elements.  So the conversion is
         // a real one — `unbox_tuple_from_dbref` reads each element at its stored offset
         // and rebuilds the stack tuple, exactly as `v[i]` already does.
-        // …and a stored tuple whose member changes REPRESENTATION on the way (`@FR-C-Num`) is
-        // unboxed at its OWN members — the destination's would name another `__tuple` def
-        // with other offsets — and then converted member by member like a stack tuple.
-        if let (Type::Reference(d, _), Type::Tuple(_)) = (is_type, should)
-            && self.data.def(*d).name().starts_with("__tuple<")
-            && !self.unboxes_stored_tuple(is_type, should)
-            && self.changes_representation(is_type, should)
-        {
-            let src = Type::Tuple(self.stored_tuple_elements(is_type));
+        // …and a stored tuple that goes into another one (`@FR-C-Tuple`: a member takes a `?`, or
+        // changes representation, `@FR-C-Num`) is unboxed at its OWN members — the destination's
+        // would name another `__tuple` def with other offsets — and then converted member by
+        // member like a stack tuple.
+        if matches!(should.base(), Type::Tuple(_)) && self.stored_tuple_widens(is_type, should) {
+            let elems = self.declared_tuple_elements(is_type);
             if !self.first_pass && !matches!(code.unspan(), Value::Null) {
-                let elems = self.stored_tuple_elements(is_type);
-                *code = self.unbox_tuple_from_dbref(code.clone(), &elems);
+                *code = self.read_stored_tuple(code.clone(), is_type, &elems);
             }
-            return self.convert(code, &src, should);
+            // The members are reads of the record the unbox holds (`@FR-B-View`): typed as owners,
+            // each was released beside that record where an `if` chooses it.
+            let mut held = Self::unboxed_member_types(code, &elems);
+            // A member refused for its width (`@FR-I-Narrow`) is typed as its slot, so that no
+            // later check says it again.
+            if !self.first_pass
+                && !self.in_explicit_cast
+                && let Type::Tuple(slots) = should.base()
+            {
+                for i in self.refuse_narrow_members(slots, &elems) {
+                    held[i] = slots[i].clone();
+                }
+            }
+            return self.convert(code, &Type::Tuple(held), should);
         }
         if self.unboxes_stored_tuple(is_type, should) {
             // A `Value::Null` here is the shape-only probe the Tuple→Tuple arm above
@@ -1914,18 +1984,7 @@ impl Parser {
                     Type::Tuple(elems) => elems.clone(),
                     _ => self.stored_tuple_elements(is_type),
                 };
-                // The record a choice answers has an owner already, the arm's: a work-ref a call or
-                // a literal filled, or the place an arm names.  The members are read through it.
-                let held = is_type.depend();
-                *code = if held.is_empty()
-                    || !matches!(code.unspan(), Value::If(..) | Value::Block(_))
-                    || crate::keys::tuple_choice_shared()
-                    || self.data.type_owns_droppable_anywhere(is_type)
-                {
-                    self.unbox_tuple_from_dbref(code.clone(), &dst_elems)
-                } else {
-                    self.unbox_tuple(code.clone(), &dst_elems, false, Some(&Deps::frame(held)))
-                };
+                *code = self.read_stored_tuple(code.clone(), is_type, &dst_elems);
             }
             return true;
         }

@@ -21,7 +21,11 @@ pub(crate) const FN_FIELD_CURE: &str = "write the lambda inline in the struct li
      field assignment, or keep the state it needs in a field beside a plain fn";
 
 /// The endings of the slots that go with a capture's, and stand beside it.
-const BESIDE_A_CAPTURE: [&str; 3] = ["__clos", "__own", crate::data::EXIT_SLOT];
+const BESIDE_A_CAPTURE: [&str; 4] = ["__clos", "__own", crate::data::EXIT_SLOT, LINK_SLOT];
+
+/// The ending of the slot that holds a captured link itself, beside the record its list lies in:
+/// which of the record's lists it names is not known.
+pub(super) const LINK_SLOT: &str = "#link";
 
 /// A slot name split into the capture's and the ending that says what stands beside it.
 fn slot_ending(name: &str) -> (&str, &'static str) {
@@ -1342,6 +1346,7 @@ impl Parser {
                         && !at.name.ends_with("__own")
                         && !at.name.ends_with(crate::data::EXIT_SLOT)
                         && !at.name.ends_with("__clos")
+                        && !at.name.ends_with(LINK_SLOT)
                         && matches!(at.typedef.base(), Type::Reference(held, deps)
                             if !deps.is_empty()
                                 && !self.data.def(*held).label().starts_with("__cell_")
@@ -1482,6 +1487,12 @@ impl Parser {
     }
 
     pub(crate) fn type_carries_closure(&self, tp: &Type) -> bool {
+        self.closure_field_in(tp).is_some()
+    }
+
+    /// The field a value of `tp` stores a capturing closure in, at any depth: the struct or
+    /// variant that declares it, and its name.
+    pub(crate) fn closure_field_in(&self, tp: &Type) -> Option<(u32, String)> {
         // Like `fn_ref_field_is_split`, derive from the registered
         // database layout (built from the COMPLETE first pass) rather
         // than `assigned_lambda_d_nr`, so the answer is independent of
@@ -1491,14 +1502,17 @@ impl Parser {
             db: &crate::database::Stores,
             d: u32,
             seen: &mut std::collections::HashSet<u32>,
-        ) -> bool {
+        ) -> Option<(u32, String)> {
             if d == u32::MAX || (d as usize) >= data.definitions.len() || !seen.insert(d) {
-                return false;
+                return None;
             }
             let kt = data.def(d).known_type();
-            data.def(d).attributes().iter().any(|a| {
-                db.position(kt, &format!("{}__closure_rec", a.name)) != u16::MAX
-                    || walk(data, db, &a.typedef, seen)
+            data.def(d).attributes().iter().find_map(|a| {
+                if db.position(kt, &format!("{}__closure_rec", a.name)) == u16::MAX {
+                    walk(data, db, &a.typedef, seen)
+                } else {
+                    Some((d, a.name.clone()))
+                }
             })
         }
         fn walk(
@@ -1506,7 +1520,7 @@ impl Parser {
             db: &crate::database::Stores,
             tp: &Type,
             seen: &mut std::collections::HashSet<u32>,
-        ) -> bool {
+        ) -> Option<(u32, String)> {
             match tp.base() {
                 // #328: a `reference<T>` POINTER field (the u16::MAX share
                 // marker) copies only a 12-byte DbRef, never the record —
@@ -1514,7 +1528,7 @@ impl Parser {
                 // carrying-walk stops at the pointer boundary.  (Escaping
                 // a pointer to frame-local state is the generic, documented
                 // reference<T> borrow hazard — not the #318 copy class.)
-                Type::Reference(_, deps) if deps.contains(&u16::MAX) => false,
+                Type::Reference(_, deps) if deps.contains(&u16::MAX) => None,
                 Type::Reference(d, _) => walk_def(data, db, *d, seen),
                 Type::Vector(c, _) => walk(data, db, c, seen),
                 Type::Hash(d, _, _)
@@ -1522,14 +1536,14 @@ impl Parser {
                 | Type::Index(d, _, _)
                 | Type::Radix(d, _, _)
                 | Type::Trie(d, _, _) => walk_def(data, db, *d, seen),
-                Type::Tuple(elems) => elems.iter().any(|e| walk(data, db, e, seen)),
+                Type::Tuple(elems) => elems.iter().find_map(|e| walk(data, db, e, seen)),
                 // A value of an enum may be any of its variants (loft#3523).
                 Type::Enum(d, true, _) => data
                     .def(*d)
                     .attributes()
                     .iter()
-                    .any(|v| walk_def(data, db, data.variant_of(*d, &v.name), seen)),
-                _ => false,
+                    .find_map(|v| walk_def(data, db, data.variant_of(*d, &v.name), seen)),
+                _ => None,
             }
         }
         walk(

@@ -1073,10 +1073,8 @@ impl Parser {
         let mut covers: Vec<Cover> = Vec::new();
         let saved_null_arms = std::mem::replace(&mut self.null_literal_arms, 0);
 
-        loop {
-            if self.lexer.peek_token("}") {
-                break;
-            }
+        let mut arm_at = None;
+        while self.arm_follows(&mut arm_at) {
             let cover = self.peek_scalar_cover(subject_type);
 
             // Parse pattern: literal, `true`, `false`, `_`, `name @ pattern`, or string.
@@ -1088,6 +1086,7 @@ impl Parser {
             // scalar but one: on a boolean it is the negation, so a `null` arm took `false`
             // too.  A boolean's absence is its own value, asked for by `==` (`@FR-M-Absent`, @C210, P7-D1).
             if self.lexer.has_token("null") {
+                self.match_takes_null = true;
                 let mut null_cond = Value::Null;
                 if *subject_type == Type::Boolean {
                     let null = self.null_value(&Type::Boolean);
@@ -2098,9 +2097,15 @@ impl Parser {
     /// @C191 — first a `&` element link is bound again after each append it follows
     /// (`scopes::link_reaim`), so the refusal reads the re-bound body.
     pub(crate) fn check_reshape_under_reference(&mut self) {
+        // `@FR-E-Place` — the form of each write to a linked group, now that what moves a list is known.
+        crate::scopes::choose_group_writes(&mut self.data, &self.database);
+        // And what a written place names after such a move.
+        self.follow_written_places();
         // `@FR-L-CapOwn` — a closure a call writes to its `&` parameter is a bind here: what is
         // refused below, and the scope pass, read whose closure each name holds.
         crate::scopes::bind_written(&mut self.data);
+        // One a call may replace is released where the callee writes.
+        crate::scopes::release_written(&mut self.data);
         // `@FR-E-Place-Held` — an element of a called link's list, handed to a function that moves the
         // list, is a copy (`scopes::link_keep`).
         crate::timeout::checkpoint_phase("parse/reshape-refusals/called-links");

@@ -748,10 +748,6 @@ fn ref_ops_4(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer, done
       refuse(w, "a vector type out of range");
       return none();
     }
-    if x.b.types[ctp].linked {
-      refuse(w, "a repeat of a linked element type");
-      return none();
-    }
     pair = [args[0], args[1]];
     into = as_ref(w, cgen_fn::arg(x, w, pair, 0, ind));
     times = as_int(w, cgen_fn::arg(x, w, pair, 1, ind));

@@ -48,17 +48,18 @@ independent value, on both backends.  **Why.** `value struct` (@PLN101) is loft'
 **Holds at:** `@C65` — `loft-suite/attic/scripts/a-tuple-member-destructures-as-its-type-binds.loft`.
 **Catalogue:** @F11 (tuples).
 
-## C69 — `!x` on a non-boolean is a null test, not logical-not
+## C69 — only a value whose type has a `?` becomes a `boolean` by itself
 
-**Decision.** `!x` on a non-boolean asks "is `x` null?", so `!0` is `false`; boolean `!` negates,
-with `!null == true`.  `!x` on a statically non-null operand warns that it is always false.
-**Why.** Null is in-band and the null-test idiom carries load (`!both` in the stdlib's
-`min`/`max`/`clamp`); C-style coercion would invert it, a compile error reject it.
+**Decision.** Where a `boolean` is wanted — a condition, `!`, `&&`, `||`, a `boolean` slot — a value
+whose type has a `?` asks "is it there?".  A value without one is refused, with the test to write:
+`x != 0`, `len(x) > 0`, `x != null`.  Boolean `!` negates, with `!null == true`.
+**Why.** The conversion exists to detect null.  Read on any other value it looks like a test of the
+value (`if count`, `if !handle`) and is one of nothing: `0`, `""` and `[]` are all there.  The type
+says which of the two a reader has.
 
-**Revisit when.** The idiom is shown to cause a recurring class of bugs the warning and the
-documentation miss, AND a replacement is prototyped that does not churn the stdlib ("I expected
-C semantics" is not evidence).  Decided 2026-06-03 — [record](DESIGN_DECISIONS-history.md#c69--x-on-a-non-boolean-is-a-null-test-not-logical-not).
-**Holds at:** `tests/parse_errors.rs::gh253_bang_on_not_null_warns`, `gh253_bang_on_nullable_is_quiet`.
+**Revisit when.** Consumers' programs show a kind of value whose written test is wrong or cannot be
+written.  Replaces the null test on every type — [record](DESIGN_DECISIONS-history.md#c69--only-a-value-whose-type-has-a--becomes-a-boolean-by-itself).
+**Holds at:** `src/parser/truth.rs`, `loft-suite/rules/operational/E-Truthy/3225-a-value-without-a-question-mark-is-no-test-refused.loft`.
 **Catalogue:** @F37 (operators — unary `!`), @F1 (null model).
 
 ## C73 — `boolean` is three-state (false / true / null); `==` is raw, truthiness coerces
@@ -194,9 +195,10 @@ Holds at [NATIVE.md § Optimisation tiers](NATIVE.md#optimisation-tiers--semanti
 `u8`/`i8`/`u16`/`i16`/`u32`) has no null: an unfitting value takes the type's DEFAULT — zero where
 the range holds it, else the bound nearest zero — for a local, field, element, parameter and return
 alike.  Where the author can be made to choose, the narrowing is refused (`?`, `?? d` or `as T?`
-cures it) — a local, a parameter, a field, an element, a cast; the one shape it cannot ask about,
-a compound step (`x += 10`), carries the advice `narrow-fallback` — advice, because the default IS
-the promised answer (the two-tier rule).  Plain `integer` and `i32` keep @C85's sentinel — a
+cures it) — a local, a parameter, a field, an element, a cast; two shapes take the default and
+carry the advice `narrow-fallback`: a compound step (`x += 10`), and the number a comprehension
+gives to a list (`v: vector<u8> = [for i in 0..2 { n + i }]`, loft#3575) — advice, because the
+default IS the promised answer (the two-tier rule).  Plain `integer` and `i32` keep @C85's sentinel — a
 PRAGMATIC exemption, not a line to extend.  **Why.** Null-on-overflow depended on whether the range
 left a spare code, so two non-nullable declarations behaved oppositely.
 

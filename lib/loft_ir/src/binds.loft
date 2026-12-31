@@ -26,6 +26,7 @@
 use ir;
 use own;
 use walk_view;
+pub use ir_keys::*;
 
 // ── `Type` questions ──
 
@@ -649,6 +650,19 @@ pub fn hidden_return_buffer_attr(d: ir::Definition) -> integer? {
   null
 }
 
+// Is the answer of `d` bound by a copy: may it be a record the caller handed over?  (With
+// `LOFT_NO_REASSIGN_COPY` only a call that takes a record copies, the raw path that the fuzz gate's
+// control needs.)
+fn copies_the_answer_of(d: ir::Definition) -> boolean {
+  if env_variable("LOFT_NO_REASSIGN_COPY") == null {
+    return !return_adopts_fresh_store(d);
+  }
+  for a in d.attributes {
+    if !a.hidden && match base(a.typedef[0] ?? ir::TyVoid) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false } { return true; }
+  }
+  false
+}
+
 // An empty return dep, or the lone `["??"]`
 // one-buffer marker (`u16::MAX`).
 pub fn return_adopts_fresh_store(d: ir::Definition) -> boolean {
@@ -662,99 +676,11 @@ pub fn return_adopts_fresh_store(d: ir::Definition) -> boolean {
   len(deps) == 1 && deps[0] == own::MAX
 }
 
-// As `split_key` answers it: 0 for `None`.
-pub const KEY_NONE = 0;
-pub const KEY_METHOD = 1;
-pub const KEY_FREE_OVERLOAD = 2;
-pub const KEY_INSTANCE = 3;
-
 // Whether `d` is only ever called by its name, never through a function value: what an overload is chosen in
 // while a program can be changed, and a changed body behind a function with the rooms its callers know.  Its
 // text rooms are not among those a call through a value provides.
 pub fn called_by_name(d: ir::Definition) -> boolean {
   (d.synthetic == "dynamic_dispatcher" && d.name.contains("__sel_")) || (d.name.starts_with("n___reload_v") && d.name.ends_with("__body"))
-}
-
-// Its `kind` only: `t_`/`i_`/`f_`, a length in ASCII digits, that
-// many bytes of spelling, then `_`.
-pub fn split_key_kind(nm: text) -> integer {
-  kind = KEY_NONE;
-  if nm.starts_with("t_") {
-    kind = KEY_METHOD;
-  } else if nm.starts_with("i_") {
-    kind = KEY_INSTANCE;
-  } else if nm.starts_with("f_") {
-    kind = KEY_FREE_OVERLOAD;
-  } else {
-    return KEY_NONE;
-  }
-  body = nm[2..];
-  digits = 0;
-  for c in body {
-    if c < '0' || c > '9' {
-      break;
-    }
-    digits += 1;
-  }
-  if digits == 0 {
-    return KEY_NONE;
-  }
-  n = body[0..digits] as integer?;
-  if n == null {
-    return KEY_NONE;
-  }
-  after = body[digits..];
-  if n > after.size() {
-    return KEY_NONE;
-  }
-  if !after[n..].starts_with("_") {
-    return KEY_NONE;
-  }
-  kind
-}
-
-// A definition's name as its author wrote it: for a function or a generic (def types 1 and 9)
-// the spelling inside its key, an instance's read through to its template's; any other
-// definition's name as it is (`Definition::original_name`).
-pub fn original_name(d: ir::Definition) -> text {
-  if d.def_type != 1 && d.def_type != 9 {
-    return d.name;
-  }
-  source_name_of_key(d.name)
-}
-
-fn source_name_of_key(name: text) -> text {
-  key = name;
-  // An instance's key holds its template's key, decoded in turn.
-  for _ in 0..name.size() {
-    if key.starts_with("n_") {
-      rest = key[2..key.size()];
-      at = rest.find("@");
-      if at != null {
-        return rest[0..at];
-      }
-    }
-    kind = split_key_kind(key);
-    if kind == KEY_NONE {
-      return if key.size() >= 2 { key[2..key.size()] } else { key };
-    }
-    // `<k>_<LEN><spelling>_<rest>`: the name after the spelling.
-    body = key[2..key.size()];
-    digits = 0;
-    for ch in body {
-      if ch < '0' || ch > '9' {
-        break;
-      }
-      digits += 1;
-    }
-    n = body[0..digits] as integer ?? 0;
-    rest = body[digits + n + 1..body.size()];
-    if kind != KEY_INSTANCE {
-      return rest;
-    }
-    key = rest;
-  }
-  key
 }
 
 // The spelling between the length and `rest`: of an instance the types it binds, and `@<library>`
@@ -831,7 +757,7 @@ pub fn out_of_home(b: ir::Bundle, home: text, d: integer) -> boolean {
 // Can another file's unit call function `d` (`Data::callable_elsewhere`), in a per-file build?
 pub fn callable_elsewhere(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
-  b.per_file && (def.pub_visible || def.operator_form || def.name.starts_with("Op") || b.copied_callees.contains(d) || b.package_sources.contains(def.source) || dispatches_callable(b, d))
+  b.per_file && (def.pub_visible || def.operator_form || def.name.starts_with("Op") || is_list_form(def) || b.copied_callees.contains(d) || b.package_sources.contains(def.source) || dispatches_callable(b, d))
 }
 
 // Is `d` the dispatcher the compiler wrote for an enum's method, one of whose variants' own can be
@@ -847,34 +773,6 @@ fn dispatches_callable(b: ir::Bundle, d: integer) -> boolean {
 }
 
 // The variants' own methods dispatcher `d` chooses from; none where `d` is no dispatcher.
-pub fn dispatched_methods(b: ir::Bundle, d: integer) -> vector<integer> {
-  out: vector<integer> = [];
-  def = b.data.definitions[d]!;
-  if def.synthetic != "enum_dispatcher" || len(def.attributes) == 0 {
-    return out;
-  }
-  self_t = base(def.attributes[0]!.typedef[0] ?? ir::TyVoid);
-  recv = match self_t { TyRefVar { inner } => base(inner), _ => self_t };
-  en = match recv { TyEnum { n } => n, _ => -1 };
-  if en < 0 {
-    return out;
-  }
-  name = original_name(def);
-  for v in b.data.definitions {
-    if v.parent == en && v.def_type == 4 {
-      for a in v.attributes {
-        if a.name == name {
-          match base(a.typedef[0] ?? ir::TyVoid) {
-            TyRoutine { n: m } => { out += [m]; },
-            _ => {},
-          }
-        }
-      }
-    }
-  }
-  out
-}
-
 // Does a call of `d` answer a generator's handle: a loft function answering an iterator?
 pub fn answers_generator(b: ir::Bundle, d: integer) -> boolean {
   loft_defined(b, d) && base(b.data.definitions[d]!.returned[0] ?? ir::TyVoid) is TyIterator
@@ -1449,23 +1347,23 @@ pub fn tag_read_payload(b: ir::Bundle, cond: ir::Node, t: ir::Node, f: ir::Node)
   if g == null || len(g!) != 2 || !is_zero(g![1]!) {
     return false;
   }
-  same_slot(unspan_node(g![0]!), slot)
+  same_slot(b, unspan_node(g![0]!), slot)
 }
 
 // `Value ==` for the nodes a slot is made of: variables, calls and integer constants, spans
-// ignored.  Any other node answers false — the walk then stops at the `if`, as it did before.
-fn same_slot(x: ir::Node, y: ir::Node) -> boolean {
+// ignored, a read that reports equal to its silent twin (`@FR-E-Report`).  Any other node answers false — the walk then stops at the `if`, as it did before.
+fn same_slot(b: ir::Bundle, x: ir::Node, y: ir::Node) -> boolean {
   match unspan_node(x) {
     NdVar { n: a } => match unspan_node(y) { NdVar { n: c } => a == c, _ => false },
     NdInt { n: a } => match unspan_node(y) { NdInt { n: c } => a == c, _ => false },
     NdLong { n: a } => match unspan_node(y) { NdLong { n: c } => a == c, _ => false },
     NdCall { def_nr: d1, args: a1 } => match unspan_node(y) {
       NdCall { def_nr: d2, args: a2 } => {
-        if d1 != d2 || len(a1) != len(a2) {
+        if !same_read(b, d1, d2) || len(a1) != len(a2) {
           return false;
         }
         for a in a1 {
-          if !same_slot(a, a2[a#index]!) {
+          if !same_slot(b, a, a2[a#index]!) {
             return false;
           }
         }
@@ -1475,6 +1373,16 @@ fn same_slot(x: ir::Node, y: ir::Node) -> boolean {
     },
     _ => false
   }
+}
+
+// Are the operators `x` and `y` one read, or one and its silent twin?
+fn same_read(b: ir::Bundle, x: integer, y: integer) -> boolean {
+  if x == y {
+    return true;
+  }
+  xn = b.data.definitions[x]!.name;
+  yn = b.data.definitions[y]!.name;
+  xn == "{yn}Nullable" || yn == "{xn}Nullable"
 }
 
 // The arguments of `n` when it is a call to the operator named `op`, else null.
@@ -1516,16 +1424,6 @@ fn insert_sorted_unique(out: vector<integer>, x: integer) {
     }
   }
   out.insert(at, x);
-}
-
-// A generic's type variable: a struct of no fields
-// that answers itself.
-pub fn is_type_var_placeholder(b: ir::Bundle, d: integer) -> boolean {
-  x = b.data.definitions[d]!;
-  x.def_type == 5 && len(x.attributes) == 0 && match x.returned[0] ?? ir::TyVoid {
-    TyReference { n, dep: _ } => n == d,
-    _ => false,
-  }
 }
 
 // Which ref-typed arguments of this call the
@@ -1808,13 +1706,7 @@ pub fn first_arm_takes_a_call(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: 
   if ref_or_enum && (u is NdCallRef) && own::named_join_base(own::ownership_of_with(b, ops, d, value, defs)) != null {
     return true;
   }
-  ret_ref_callref = match u {
-    NdCallRef { var: fv, args: _ } => match base(tp(f, fv)) {
-      TyFunction { args: _, result: _, dep: _, consts } => ((consts >> 32) & 1) != 0,
-      _ => false,
-    },
-    _ => false,
-  };
+  ret_ref_callref = callref_answers_a_place(f, value);
   callee = callee_of(b, defs, value);
   if (ret_ref_callref || (callee != null && b.data.definitions[callee!]!.returned_ref)) && !no_deps {
     return false;
@@ -1828,7 +1720,7 @@ pub fn first_arm_takes_a_call(b: ir::Bundle, ops: own::Ops, defs: own::Defs, d: 
   if ret_ref_callref && no_deps && shape_rec {
     return true;
   }
-  if opaque_callref_bind(b, defs, t, value) != null {
+  if opaque_callref_bind(b, defs, f, t, value) != null {
     return true;
   }
   if shape_rec && callee != null && loft_defined(b, callee!) {
@@ -3323,8 +3215,11 @@ pub fn join_record(t: ir::TypeT) -> integer? {
 
 // A record `CallRef` whose target cannot be
 // resolved, into a binding with no deps: the copy-or-adopt bind's record (`R2a`, `F8`).
-pub fn opaque_callref_bind(b: ir::Bundle, defs: own::Defs, t: ir::TypeT, value: ir::Node) -> integer? {
-  if !has_no_deps(t) {
+//
+// Nor for a function value that answers a PLACE (`fn(&S) -> &S`, `@FR-B-RefType-Return`): the
+// place is an argument's on every path, so there is nothing to adopt, and the bind copies.
+pub fn opaque_callref_bind(b: ir::Bundle, defs: own::Defs, f: ir::Function, t: ir::TypeT, value: ir::Node) -> integer? {
+  if !has_no_deps(t) || callref_answers_a_place(f, value) {
     return null;
   }
   rec = join_record(base(t));
@@ -3332,6 +3227,17 @@ pub fn opaque_callref_bind(b: ir::Bundle, defs: own::Defs, t: ir::TypeT, value: 
     return null;
   }
   rec
+}
+
+// `@FR-B-RefType-Return` — is `value` a call through a function value that answers a place?
+pub fn callref_answers_a_place(f: ir::Function, value: ir::Node) -> boolean {
+  match unspan_node(value) {
+    NdCallRef { var: fv, args: _ } => fv >= 0 && fv < len(f.variables) && match base(tp(f, fv)) {
+      TyFunction { args: _, result: _, dep: _, consts } => ((consts >> 32) & 1) != 0,
+      _ => false,
+    },
+    _ => false,
+  }
 }
 
 // `Value::unspan`: the node a span wraps.
@@ -3463,6 +3369,24 @@ pub fn moved_params(d: ir::Definition) -> integer {
     }
   }
   if at < 0 { 0 } else { nm[at + 3..nm.size()] as integer ?? 0 }
+}
+
+// `Definition::released_params`: the `&` parameters whose closure a twin (`<key>@rl<mask>`) releases at
+// each write that replaces it; 0 none.
+pub fn released_params(d: ir::Definition) -> integer {
+  nm = d.name;
+  at = -1;
+  for i in 0..nm.size() - 2 {
+    if nm[i..i + 3] == "@rl" {
+      at = i;
+    }
+  }
+  if at < 0 { 0 } else { nm[at + 3..nm.size()] as integer ?? 0 }
+}
+
+// Does this function release what `&` parameter `i` holds where it writes another closure there?
+pub fn releases_param(d: ir::Definition, i: integer) -> boolean {
+  i <= 62 && (released_params(d) & (1 << i)) != 0
 }
 
 // `@PLN239` P4 S4: does `value` call a moved variant that
@@ -4303,11 +4227,23 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     return rb;
   }
   promoted = is_promoted_return_buffer(b, d, f, v);
+  // `@FR-B-RefType-Return`, `@FR-B-Copy` — the place a function value answers is copied into a
+  // local that owns, as a first bind copies it and as the same call by name does below: adopted,
+  // the local and the place's container each released one store.
+  if has_no_deps(tp) && (!var.argument || (promoted && entry_w != null)) && !own::is_skip_free(f, v)
+      && !var.view_elided && callref_answers_a_place(f, value) {
+    placed = own::heap_def_nr(tp);
+    if placed != null {
+      rb.arm = "R2d";
+      rb.rec = placed!;
+      return rb;
+    }
+  }
   // A closure call whose target is unresolved: copied when its answer predates the call,
   // adopted when the call minted it (`@FR-O-Unknown`), into any local or a renamed return
   // buffer whose entry witness tells the caller's store apart.
   if owned_r && !witnessed && (!var.argument || (promoted && entry_w != null)) && !var.view_elided {
-    opaque = opaque_callref_bind(b, defs, tp, value);
+    opaque = opaque_callref_bind(b, defs, f, tp, value);
     if opaque != null {
       rb.arm = "R2a";
       rb.rec = opaque!;
@@ -4331,7 +4267,7 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     // callee's minted store (@PLN164 B1).  A method takes the caller's buffer as a global does,
     // so the fact is read for both (`is_loft_defined`, loft#810).
     cd = &b.data.definitions[callee!]!;
-    if !return_adopts_fresh_store(cd)
+    if copies_the_answer_of(cd)
         && !(reads_v && !witnessed && own::returns_borrowed_view(cd)
              && !(rhs_base == own::MAX && stashed) && alias_v)
         && !var.view_elided
@@ -4375,4 +4311,22 @@ fn re_bind_arm_of(b: ir::Bundle, own_ops: own::Ops, defs: own::Defs, d: integer,
     rb.rec = hd!;
   }
   rb
+}
+
+// The growth ops (`is_growth_op`).
+pub fn is_growth_op(nm: text) -> boolean {
+  nm.starts_with("OpPush") || nm == "OpNewRecord" || nm == "OpFillKeyed" || nm == "OpPreAllocVector"
+    || nm == "OpAppendVector" || nm == "OpInsertVector" || nm == "OpHashAdd" || nm == "OpSetKeyed"
+}
+
+// The ops that change a vector's elements or its length (`VECTOR_MUTATORS`).
+pub fn is_vector_mutator(nm: text) -> boolean {
+  nm == "OpClearVector" || nm == "OpRemoveVector" || nm == "OpKeepVectorRange" || nm == "OpPrependVector"
+    || nm == "OpInsertVector" || nm == "OpAppendVector" || nm == "OpSliceVector" || nm == "OpAdoptVector"
+    || nm == "OpReplaceVector" || nm == "OpMoveVector" || nm == "OpPreAllocVector" || nm == "OpReserveVector"
+}
+
+// Does operator `nm` add to, remove from or replace the room of its first argument (`moves_the_room`)?
+pub fn moves_the_room(nm: text) -> boolean {
+  nm.starts_with("Op") && (is_growth_op(nm) || is_vector_mutator(nm) || nm == "OpHashRemove")
 }

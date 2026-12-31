@@ -972,7 +972,7 @@ right side: [BOTH_BACKEND_PLACE_SWITCHES.md](BOTH_BACKEND_PLACE_SWITCHES.md).
 
 ## Operators
 
-The switches of what an operator form reaches on a type, and which types meet an operator bound:
+What an operator form reaches on a type, which types meet a bound, which reads log no fault:
 [BOTH_BACKEND_OPERATOR_SWITCHES.md](BOTH_BACKEND_OPERATOR_SWITCHES.md).
 
 ## Walks

@@ -1,0 +1,93 @@
+#cwd
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I85 — Front-end helper for C host-call unit generation (`lil_host_c`):
+//   `host_cgen --list-fns <prog.store>`
+//   `host_cgen --source-keep <prog.store> <in.loft> <out_wrapped.loft>`
+//   `host_cgen --library-keep <prog.store> <out_keep.loft> <pkg_name> <has_toml:0|1> [stem...]`
+//   `host_cgen [--mono] [--library] <prog.store> <raw.c> <out.c>`
+//
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/loft_ir/src --lib lib/loft_opt/src --lib lib/loft_cgen/src
+
+use load;
+use lil_host_c;
+
+fn main(raw_args: vector<text>) {
+  if len(raw_args) >= 2 && raw_args[0]! == "--list-fns" {
+    b = load::load(raw_args[1]!);
+    if b == null {
+      eprintln("host_cgen: cannot load {raw_args[1]!}");
+      exit(2);
+    }
+    for nm in lil_host_c::main_source_names(b!) {
+      println(nm);
+    }
+    return;
+  }
+  if len(raw_args) >= 4 && raw_args[0]! == "--source-keep" {
+    b = load::load(raw_args[1]!);
+    if b == null {
+      eprintln("host_cgen: cannot load {raw_args[1]!}");
+      exit(2);
+    }
+    orig = file(raw_args[2]!).content();
+    if orig == null {
+      eprintln("host_cgen: cannot read {raw_args[2]!}");
+      exit(2);
+    }
+    if !file(raw_args[3]!).write(lil_host_c::with_source_keep(b!, orig!)).ok() {
+      eprintln("host_cgen: cannot write {raw_args[3]!}");
+      exit(2);
+    }
+    return;
+  }
+  if len(raw_args) >= 5 && raw_args[0]! == "--library-keep" {
+    b = load::load(raw_args[1]!);
+    if b == null {
+      eprintln("host_cgen: cannot load {raw_args[1]!}");
+      exit(2);
+    }
+    out_keep = raw_args[2]!;
+    pkg_nm = if raw_args[3]! == "-" { "" } else { raw_args[3]! };
+    has_toml = raw_args[4]! == "1";
+    stems: vector<text> = [for i in 5..len(raw_args) { raw_args[i]! }];
+    src = lil_host_c::library_keep_source(b!, stems, pkg_nm, has_toml);
+    if !file(out_keep).write(src).ok() {
+      eprintln("host_cgen: cannot write {out_keep}");
+      exit(2);
+    }
+    return;
+  }
+  split = true;
+  lib_mode = false;
+  pos: vector<text> = [];
+  for a in raw_args {
+    if a == "--mono" {
+      split = false;
+    } else if a == "--library" {
+      lib_mode = true;
+    } else {
+      pos += [a];
+    }
+  }
+  if len(pos) < 3 {
+    eprintln("usage: host_cgen [--mono] [--library] <prog.store> <raw.c> <out.c>");
+    exit(2);
+  }
+  b = load::load(pos[0]!);
+  if b == null {
+    eprintln("host_cgen: cannot load {pos[0]!}");
+    exit(2);
+  }
+  raw_c = file(pos[1]!).content();
+  if raw_c == null {
+    eprintln("host_cgen: cannot read {pos[1]!}");
+    exit(2);
+  }
+  units = lil_host_c::make_host_units(b!, raw_c!, split: split, require_pub: lib_mode);
+  if !file(pos[2]!).write(units).ok() {
+    eprintln("host_cgen: cannot write {pos[2]!}");
+    exit(2);
+  }
+}

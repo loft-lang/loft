@@ -15,6 +15,7 @@ use el_vars;
 use el_types;
 use el_schema;
 use el_convert;
+use el_truth;
 use frame;
 use el_length;
 use el_par;
@@ -24,7 +25,6 @@ use el_trace;
 use own;
 use el_expressions;
 use el_ex_assign;
-use el_ex_place;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
@@ -36,7 +36,6 @@ use el_ex_subpattern;
 use el_ex_link;
 use el_ex_loop;
 use el_ex_vector;
-use el_ex_deliver;
 use el_ex_into;
 use el_ex_proof;
 use el_ex_iter_attr;
@@ -48,6 +47,7 @@ use el_def_package;
 use el_ex_substitute;
 use el_ex_operator;
 use el_ex_slot;
+use el_ex_report;
 
 fn no_such_variant(e: el::El, pattern: integer, vname: text, element: ir::TypeT) {
   if vname == "" {
@@ -63,6 +63,7 @@ fn no_such_field(e: el::El, at: integer, fname: text, vd: integer) {
   }
 }
 
+// `@FR-P-Alt-Same` — may one name be bound as `a0` in one pattern and as `b0` in another of the arm?
 pub fn arm_capture_types_unify(e: el::El, a0: ir::TypeT, b0: ir::TypeT) -> boolean {
   a = el_types::without_deps(a0);
   b = el_types::without_deps(b0);
@@ -408,7 +409,7 @@ pub fn slice_alt(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   el_ex_match::SliceArm { binds: binds, cond: cond, shape: el_ex_match::SliceShape { min: -1, exact: true } }
 }
 
-// The join of two branches' integer capture types: the range holding both (no forced width
+// The join of two branches' integer capture types (`@FR-P-Alt-Same`): the range holding both (no forced width
 // where they differ).
 fn alt_join(a: ir::TypeT, b: ir::TypeT) -> ir::TypeT {
   sa = match a { TyInteger { spec } => spec, _ => i32_spec() };
@@ -443,6 +444,7 @@ fn branch_test(e: el::El, at: ir::Node, br: el_ex_match::AltBranch) -> ir::Node 
 
 // `parse_slice_alternation_element` over any struct-enum value `at` (slice element, tuple element,
 // or field read — `@FR-P-Alt`): returns its tag-or condition, conditional field binds, and aliases.
+// A branch may capture the whole element it matched, `a:V | b:W` (`@FR-G-Pat-Prec`).
 // The alternation commits to its first match: one condition, so a guard that rejects it rejects
 // the arm, with no retry of the next alternative (@C162).
 // `sed` may be a plain STRUCT (loft#3156): its alternatives have no tag, so each asks its fields'
@@ -720,10 +722,10 @@ pub fn rep_group(e: el::El, n: integer) -> integer {
 // `parse_slice_repetition` over a vector (no cursor): the run `( [x:] V [{ f, … }] )*` (or `+`,
 // with an optional separator `(Sep)`) from the head's end, a `_rep_end_N` local stepping over the
 // elements that are `V`; the arm matches where the run reaches the fixed tail (or, with a
-// `..rest` after the tail, where the tail fits after it).  The tail is read from the end, or
-// forward from the run's end when a rest follows; a variant there is tested and bound, a name
+// `..rest` after the tail, where the tail fits after it).  The tail is read from the end
+// (`@FR-P-Whole`), or forward from the run's end when a rest follows (`@FR-P-Seq`); a variant there is tested and bound, a name
 // bound — and a fixed head before the run likewise, at its own positions.  Once the arm commits,
-// a capture collects the run's elements, a `{ f }` the run's fields, and the rest what follows
+// a capture collects the run's elements, a `{ f }` the run's fields (`@FR-P-Rep-Ty`), and the rest what follows
 // the tail — each a fresh vector.  An alternation or a `?` group, a literal and a cursor subject
 // are refused by name.
 #long "inherited"
@@ -1996,7 +1998,7 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
       match b.code {
         NdBlock { block } => {
           if len(block[0].operators) > 0 {
-            c = el_convert::convert_admitting(e, vars, block[0].operators[-1]!, b.tp, expected);
+            c = el_truth::convert_joined(e, vars, block[0].operators[-1]!, b.tp, expected, "this arm", el_ex_null::node_start(e, body));
             if c != null {
               fixed = el_ex_if::retail(b.code, c!, expected);
               if fixed != null {
@@ -2075,11 +2077,14 @@ fn arm_body_inner(e: el::El, vars: el_vars::Vars, body: integer, expected: ir::T
       return x;
     }
   }
+  if el_ex_if::widens_record(e, expected, x.tp) {
+    return x;
+  }
   abt = el_ex_tuple::arm_boxed_tuple(e, vars, x.code, x.tp, expected);
   if abt != null {
     return abt!;
   }
-  c = el_convert::convert_admitting(e, vars, x.code, x.tp, expected);
+  c = el_truth::convert_joined(e, vars, x.code, x.tp, expected, "this arm", el_ex_null::node_start(e, body));
   if c == null {
     if !e.first_pass {
       el::diag_error(e, el_ex_null::node_start(e, body), "expected {el_convert::source_type_name(e, expected)}, got {el_convert::source_type_name(e, x.tp)} on a match arm{el_convert::enum_number_cure(e, x.tp, expected)}{el_convert::present_list_cure(e, x.tp, expected)}");
@@ -2269,6 +2274,7 @@ pub fn pattern_cond(e: el::El, vars: el_vars::Vars, pn: integer, v: integer, st:
       }
       r.code
     },
+    // `@FR-P-Range`
     PRange { lo, hi, inclusive } => {
       if lo == null || hi == null || enum_subject {
         el::refuse(e, "an open range pattern");
@@ -2367,13 +2373,13 @@ pub fn pattern_literal(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
 }
 
 // `Parser::convert_condition`: a boolean condition is read as it is — a `boolean?` too, its null
-// as false — any other scalar as its truth (`OpConvBoolFrom…`, through a `?`: present), and a
-// heap handle as its presence (LOFT.md § Conversions); an untyped `[]` is a present vector
-// (`@FR-E-Truthy-1`).  Null for a value with no truth — a store, which answers nothing, among
-// them (@C130) — which the `if` or `while` refuses by name.
-pub fn condition(e: el::El, c: Ex, at: integer = -1) -> Ex? {
-  if !e.first_pass && untyped_empty(c) {
-    return ex(ir::NdBoolean { b: true }, ir::TyBoolean);
+// as false — and any other value with a `?` as its presence (`OpConvBoolFrom…`, a handle's own null
+// test); one without a `?` is refused (`@FR-E-Truthy`), `place` naming the reader.  Null for a value
+// with no truth — a store, which answers nothing, among them (@C130) — which the caller refuses by
+// name.
+pub fn condition(e: el::El, vars: el_vars::Vars, c: Ex, place: text, at: integer) -> Ex? {
+  if el_truth::refuse_present(e, vars, c.code, c.tp, place, at) {
+    return ex(ir::NdBoolean { b: false }, ir::TyBoolean);
   }
   b = el_types::base(el_types::peel_link(c.tp));
   if el_types::is_unknown(c.tp) || b is TyBoolean {
@@ -2385,21 +2391,28 @@ pub fn condition(e: el::El, c: Ex, at: integer = -1) -> Ex? {
     }
     return ex(ir::NdBoolean { b: false }, ir::TyBoolean);
   }
+  // A struct enum is present by its own null test (`coalesce_not_null`'s enum arm).
+  if el_convert::struct_enum(b) {
+    absent = el_ex_null::enum_null_test(e, vars, c.code, b);
+    return if absent == null { null } else { ex(el::cl(e, "OpNot", [if e.first_pass { absent! } else { el_ex_report::silence_tag_test(e, absent!) }]), ir::TyBoolean) };
+  }
+  // `@FR-E-Report` — the condition owns the null it asks about.
+  held = if e.first_pass { c.code } else { el_ex_report::silence_guarded(e, c.code) };
   // `coalesce_not_null`: a collection is present where it is not null, a record where its
-  // reference is; a record tuple (present by its members) and a struct enum are not carried.
+  // reference is; a record tuple (present by its members) is not carried.
   if b is TyVector || keyed_kind(b) {
-    return ex(el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [c.code])]), ir::TyBoolean);
+    return ex(el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [held])]), ir::TyBoolean);
   }
   match b {
     TyReference { n } => {
       if starts_with(el::def(e, n).name, "__tuple<") {
         return null;
       }
-      return ex(el::cl(e, "OpConvBoolFromRef", [c.code]), ir::TyBoolean);
+      return ex(el::cl(e, "OpConvBoolFromRef", [held]), ir::TyBoolean);
     },
     _ => {}
   }
-  if el_types::struct_enum_def(b) >= 0 || b is TyVoid || b is TyTuple {
+  if b is TyVoid || b is TyTuple {
     return null;
   }
   op = match b {
@@ -2414,7 +2427,7 @@ pub fn condition(e: el::El, c: Ex, at: integer = -1) -> Ex? {
   if op == "" {
     return null;
   }
-  ex(el::cl(e, "OpConvBoolFrom{op}", [c.code]), ir::TyBoolean)
+  ex(el::cl(e, "OpConvBoolFrom{op}", [held]), ir::TyBoolean)
 }
 
 // `Parser::parse_while`: the condition (a boolean), then a loop that leaves where the condition
@@ -2436,21 +2449,7 @@ pub fn while_expr(e: el::El, vars: el_vars::Vars, cond: integer, body: integer?,
   el_ex_if::refuse_negated_captures(e, vars, cond);
   _ = start_loop(e, vars);
   ordinal = vars.loops_started - 1;
-  if !e.first_pass && env_variable("LOFT_NO_CONSTANT_CONDITION") == null {
-    eff_w = if !(c0.tp is TyOptional) && (el_ir::unspan(c0.code) is NdIter) {
-      match c0.tp { TyIterator { step } => ir::TyVector { inner: step, dep: [] }, _ => c0.tp }
-    } else {
-      c0.tp
-    };
-    if !(eff_w is TyOptional) && (eff_w is TyVector || eff_w is TyHash || eff_w is TySorted || eff_w is TyIndex) {
-      shown_w = match eff_w {
-        TyVector { inner } => if el_types::is_unknown(inner) { "vector" } else { el_convert::source_type_name(e, eff_w) },
-        _ => el_convert::source_type_name(e, eff_w)
-      };
-      el::diag_warn(e, "constant-condition", el_ex_null::node_start(e, cond), "a non-null `{shown_w}` is always true in a `while` condition — a heap value is falsy only when absent, and this one cannot be");
-    }
-  }
-  cc = condition(e, c0, at: el_ex_null::node_start(e, cond));
+  cc = condition(e, vars, c0, "`while`", el_ex_null::node_start(e, cond));
   if cc == null {
     el::refuse(e, "a `while` condition that is not a boolean: {type_kind(c0.tp)}");
     return ex(ir::NdNull, ir::TyVoid);

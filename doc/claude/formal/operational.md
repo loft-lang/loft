@@ -118,12 +118,27 @@ vector.  Guards: `loft-suite/rules/operational/E-Left/`.
                  1. the sub-expressions that address `p` (each index and key, each argument of the
                     call) are reduced to values where `p` is written, in order, each ONCE;
                  2. the other operands of the form are reduced, by (E-Left);
-                 3. the ADDRESS of `p` is taken over the values of step 1, in the store as step 2
-                    left it, and read or written.
+                 3. the ADDRESS of `p` is taken over the values of step 1 and read or written.
+             A position of step 1 names the ELEMENT that stood there.  Where step 2 moves that element
+             in its list (an insert, a removal, a reverse), a write to `p`, or to an element of the
+             list as a whole, goes to the element at its new position:
+                 `v[1] = f(v)`, `v[1].n = f(v)`, f puts one in front   ⟹   v[2] is written
+             Where step 2 removes it, or puts another record in its place that `p` goes deeper into,
+             the write goes nowhere, and the author is told where the program names that element.
+             A list that is given new contents as a whole keeps the position.
+             Where step 2 inserts into, removes from or reorders a list, and changes only lists that
+             lie outside the one the element of `p` stands in, the address is taken in the store as
+             step 1 left it.  In every other case it is taken in the store as step 2 left it.
+             A `-> &τ` call answers ONE PATH where each exit of its body names the same path from the
+             same parameter, its positions and keys being numbers.  Behind such a call `p` is that
+             path, below the argument, with the positions and keys the call found in step 1; and a
+             position names the element there too.  Behind another call the address is taken in the
+             store as step 2 left it.
              A `-> &τ` call whose body has an effect of its own is reduced whole in step 1.
              Where an index or key behind it may move the list its answer lies in:
                  the form only reads there   ⟹   it reads the record as it was after the call
-                 the form writes there       ⟹   refused
+                 the form writes there       ⟹   it writes to `p` as the call's one path;
+                                                 refused where the call answers no one path
              The value of `c[k] = v` with `c` keyed, and of a write to a list whose records another
              collection shares, counts there as an index does.
   (E-Place-Held)  an element of a list in what a `-> &τ` call answers (`def(e, n).l[i]`), handed
@@ -140,20 +155,34 @@ to `e.defs` and the list moves, the path still names element 1. A write is the s
 with `fn def(e: E, n: integer) -> &D { e.defs[n]! }`, is that path under a name
 ((B-RefType-Return), binding.md) and answers alike.
 
+A `grow` that puts a record in FRONT is the other case. In `e.ds[0]!.c[0]!.l = front(e)`, index 0 named
+a record before `front` ran, and names the new one afterwards. The element lies in the list `c`, which
+`front` leaves alone, so its address is found first and the write reaches the record the index named.
+A field of the record itself, `e.ds[0]!.n = front(e)`, lies in the list `front` changes, so no address of it
+stands. There the position moves with the element, as a walk's `x#index` does ((I-Index), iteration.md): the
+compiler keeps it in a local and writes its change beside the insert or the removal. A function that makes the
+move runs in a form that is handed the position and moves it (`parser::place_follow`). For a function of another
+file that form is in the file's header, one for each list in plain fields of a parameter that the function's own body
+moves (`parser::place_follow::list_forms`); for any other the program is built whole. A write whose operands
+move nothing has no such local. What is not followed yet is D-op-29.
+
 A path differs here from a VARIABLE, whose contents are its value: `v[set(v)]` reads the list `v`
 held before `set` ran ((E-Left)), and `e.v[set(e)]` reads the one `e.v` holds after it.
 
 A function that counts, or adds the element it answers, has an effect that may neither run twice
 nor move behind a later operand. Its call runs in its turn, and an index that may move the list
 reads the elements the call reached before it: `pick(e, 0).h[grow(e, 1)]` looks in the record as `pick`
-answered it. A write there, `pick(e, 0).h[grow(e, 1)] = null`, would go to that copy and be lost, so it is
-refused; the key is taken first, `k = grow(e, 1);`. A key that only reads, or moves another list, leaves
+answered it. A write there, `pick(e, 0).l[grow(e, 1)] = 9`, would go to that copy and be lost. So the compiler
+writes a second form of `pick`, which does all `pick` does and hands out the position it found (`0`), and the
+write goes to `e.ds[i].l[…]` by its path (`parser::place_links`). A `pick` that answers one of several places has
+no such path; there the write is refused, and the key is taken first, `k = grow(e, 1);`. A key that only reads, or moves another list, leaves
 the record where it is, and the write lands. One that sorts or reverses the list moves no room: the write
 lands in the position it names, as it does through a link.
 
 A record filed under a key is searched for in its collection after the value is made, and an element of a
 list that shares its records with a hash is filed there too, so for these the value counts as well:
-`pick(e, 0).h[3] = R { a: 3, l: grow(e, 9) }` is refused, and `v = grow(e, 9);` goes first.
+`pick(e, 0).h[3] = R { a: 3, l: grow(e, 9) }` with a `pick` that answers no one path is refused, and
+`v = grow(e, 9);` goes first.
 
 A name that a pattern captured, `c` in `if e.ds[0]!.s is Box { c } { c[0]!.l = grow(e, 9) }`, is no path
 that can be written again: it names the list where the pattern found it. `c[0]` is addressed before `grow`
@@ -164,7 +193,8 @@ survives the list's move. `f(e, def(e, 0).list[1]!)`, with `f` growing the list,
 when it only reads the element. A write to a copy would be lost, so a function that writes the
 element after the move is refused, as (B-Ref-Reshape) refuses the path written out.
 
-Enforced by `scopes::args::lift_moved_places` for the operands of a call, by
+Which of the two an operand is, `scopes::args::list_move` answers. Enforced by
+`scopes::args::lift_moved_places` for the operands of a call, by
 `scopes::link_keep` for an element handed to a function or walked by a slice and for a read beside such
 an index, by `scopes::acting_links` for the write that is refused, by
 `scopes::held_places` for a place the lowering holds in a name of its own, and by
@@ -280,21 +310,20 @@ puts a counted operand of every form into every operand position, on both backen
                 whether it means that — a guard first, `?? d`, or `!`.  The order itself
                 stays; a null inside a non-null `τ` ((E-Uncomp)'s overflow) shows in no type
                 and is not warned.
-  (E-Truthy)    a TRUTHINESS position reads `null` as `false` and yields a DEFINITE
-                two-state boolean.  The positions are the `if` / `while` / `assert`
-                condition, `!e`, and BOTH operands of `&&` / `||` — and nothing else:
-                elsewhere a `null` boolean stays null under (E-NullArg).  So
-                `true && null` is `false`, not `null`, and the result of `&&`/`||`
-                never holds the boolean null sentinel.
-  (E-Truthy-1)  and EVERY other value is true there — `LOFT.md` § Conversions, which this
-                rule recorded only half of until 2026-09-12.  So `if 0`, `if ""` and `if []`
-                all take the THEN branch.  Falsity is absence and nothing else, which makes
-                the two kinds differ: a SCALAR carries its absent value IN BAND (integer null
-                is `i64::MIN`), so `if d` on a plain `integer` is a real two-state test and an
-                `integer` holding the sentinel takes the ELSE branch; a HEAP value has no such
-                value, so a NON-optional one is unconditionally true and its condition cannot
-                fail.  That last case is `constant-condition`; the `!` spelling of the same
-                question is `redundant-null-negation`.
+  (E-Truthy)    `if` / `while` / `assert`, `!e`, both operands of `&&` / `||` and the filter
+                of a loop read a `boolean`, and a `null` there reads as `false`: the answer
+                is a DEFINITE two-state boolean, so `true && null` is `false`, not `null`.
+                Elsewhere a `null` boolean stays null under (E-NullArg).
+                A value of another type becomes a `boolean` BY ITSELF only when its declared
+                type has a `?`, and then it asks whether the value is there.  That holds at
+                those places and wherever a `boolean` is stored: a parameter, a result, a
+                field, an element, a member of a tuple, an arm or a `??` default beside a
+                `boolean`.  (A name declared `boolean` takes no other type, `(C-Only)`.)
+                A name a guard proved present keeps the `?` it was declared with.
+                Every other value is REFUSED there (`test-not-written`): the test is
+                written, `x != 0`, `len(x) > 0`, `x != null`.
+  (E-Truthy-1)  and a value that is there is true, whatever it is: `0`, `""` and `[]` of an
+                `integer?`, `text?` and `vector<τ>?` are true.  Falsity is absence.
   (E-Eq)        `==` compares CONTENT for every type (DESIGN_DECISIONS @C91): a scalar
                 by its value (`0.0 == -0.0`; null equals null), a `text` by its
                 characters, a `struct` or `value struct` field by field in declaration
@@ -566,7 +595,10 @@ a / b?          // refused — `?` is TIGHTEST: this is `a / (b?)`, a divisor of
 **In words.** The fault stays a *value*, never a halt (E-Uncomp), but loft is not blind to it:
 an uncomputable you did **not** defend — a bare `a / 0` — also writes one Warn log so it is not
 invisible, while a site you *explicitly* defended (`a / b ?? 0`) is silent because you already
-said how to handle it. Overflow is silent everywhere — common enough that a per-site log would
+said how to handle it. A read bound to a name is guarded by the first statement that mentions the
+name, if that asks whether the value is there (`if x == null`, `if !x`, `absent = x == null`, a `match`
+with a `null` arm).  A comparison (`x == 3`) hands the null on, and a later `x ?? 0` has `x` for its
+operand and not the read, so the read reports. Overflow is silent everywhere — common enough that a per-site log would
 be spam, and the null result already shows it. The Warn is **silent on a default CLI run** (no
 logger attached) and surfaces when a logger is — which is how a test *validates* the fault fired
 (see `runtime_logging.rs::prod_divide_by_zero_logs_and_continues`). The opt-in `--dev-soft-halt`
@@ -699,7 +731,7 @@ drift apart; verified both backends —
 
 ## Deviations
 
-**OPEN: 3.**
+**OPEN: 4.**
 - **D-op-1** — there is no shared operational semantics — the interpreter is the spec.  Not
   resolvable in a release: two implementations, and nothing links them into one executable
   semantics outside the tests that run both; @PLN89's differential oracle narrows it, and each
@@ -710,6 +742,13 @@ drift apart; verified both backends —
   with a `!` (`e.defs[0]!.list += […]`).  Handed as a written-out path (`e.defs[0]!.list[1]!`) it is
   read from the room the list left; handed as `def(e, 0).list[1]!` to a function that also writes
   it, the write is lost instead of refused; issue #3482 holds the repro.
+
+- **D-op-29** *(loft#3532, loft#3533)* — (E-Place), a write beside an operand that moves its element, where <!-- doc-lint: ok -->
+  the position does not follow.  It lands in the element that stands at the old position afterwards: behind a
+  `-> &τ` call that answers no one path, or the element of an argument that is no path itself; beside a `sort`; beside a call through a function value whose function is not known where it is
+  called; and where the operand moves the list a member of a linked group is itself written in.  Behind a `-> &τ`
+  call with an effect of its own these are refused instead of followed, where the key or the value moves the list:
+  a removal by key (`pick(e, 0).h[grow(e, 1)] = null`), a link to the place, and a write into a list of a linked group.
 
 The full register — these entries in full, plus every closed one with its dates and
 issue numbers — is the companion [operational-history.md](operational-history.md).

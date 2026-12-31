@@ -89,10 +89,8 @@ impl Parser {
         // cond null-checks `name` (mirrors the hand-form `r = rule(c); if r != null { … }`).
         let mut prechain: Vec<Value> = Vec::new();
         let mut after_rest = false;
-        loop {
-            if self.lexer.peek_token("}") {
-                break;
-            }
+        let mut arm_at = None;
+        while self.arm_follows(&mut arm_at) {
             let mut bindings: Vec<Value> = Vec::new();
             let mut cond: Option<Value> = None;
             // Set by a `_` or bare-name arm head: this pattern matches every subject.  It only
@@ -120,6 +118,7 @@ impl Parser {
             let errors_before_pattern = self.lexer.diagnostics().error_count();
             if self.lexer.has_token("null") {
                 null_head = true;
+                self.match_takes_null = true;
                 if !self.first_pass {
                     cond = self.null_test(Value::Var(v), subject_type, false);
                 }
@@ -236,7 +235,7 @@ impl Parser {
                 let gt = self.in_guard(|p| p.outside_cursor_mode(|p| p.expression(&mut guard)));
                 self.record_guard(&guard, at);
                 if !self.first_pass && gt != Type::Boolean {
-                    self.convert(&mut guard, &gt, &Type::Boolean);
+                    self.convert_condition_at(&mut guard, &gt, "a guard", Some(&at));
                 }
                 Some(guard)
             } else {
@@ -1789,10 +1788,8 @@ impl Parser {
         let mut result_type = Type::Void;
         let saved_null_arms = std::mem::replace(&mut self.null_literal_arms, 0);
 
-        loop {
-            if self.lexer.peek_token("}") {
-                break;
-            }
+        let mut arm_at = None;
+        while self.arm_follows(&mut arm_at) {
             if after_total && !has_wildcard && !self.first_pass {
                 diagnostic!(
                     self.lexer,
@@ -1801,15 +1798,6 @@ impl Parser {
                      be selected — move it to the end"
                 );
             }
-            // Every iteration must consume at least one token.  A pattern the element
-            // loop below cannot make sense of leaves the cursor parked mid-arm, and
-            // `expect_match_arm_arrow`'s `recover_to` cannot rescue it: that helper
-            // resynchronises, and returns WITHOUT consuming when the cursor already
-            // sits on one of its stop tokens or on an unmatched closer.  The arm then
-            // re-parses the same token forever — silently, because first-pass
-            // diagnostics are suppressed (loft#832).  Compared against `arm_start` at
-            // the bottom of the loop.
-            let arm_start = self.lexer.at();
 
             let mut is_wildcard = false;
             // A pattern that was REFUSED binds nothing and tests nothing, which reads
@@ -2077,16 +2065,6 @@ impl Parser {
                     }
                     continue;
                 }
-                break;
-            }
-            // Backstop for the invariant declared at `arm_start`: a whole arm parsed
-            // without consuming a token means no later iteration can consume one
-            // either, so stop instead of spinning.  The shapes known to reach here
-            // are handled above with their own diagnostics; this catches the ones
-            // nobody has written a probe for yet.  `token("}")` below reports the
-            // arm loop's failure to reach a close brace, as the vector arm loop's
-            // own no-progress `break` does.
-            if self.lexer.at() == arm_start {
                 break;
             }
         }

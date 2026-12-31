@@ -16,11 +16,13 @@ fn beside() -> text {
   "{dir}/../../release/loft"
 }
 
-// What the runner says on its error stream with `LOFT_LOG` set to `setting`.
-fn told(setting: text) -> text {
+const VALUES = "fn twice(x: integer) -> integer {{ x * 2 }}\n\nfn apply(f: fn(integer) -> integer, v: integer) -> integer {{ f(v) }}\n\nfn test_values() {{\n  k = 3;\n  g = fn(x: integer) -> integer {{ x + k }};\n  assert(apply(g, 4) == 7, \"captured\");\n  assert(apply(twice, 4) == 8, \"by name\");\n}}\n";
+
+// What the runner says on its error stream with `LOFT_LOG` set to `setting`, of the program `source`.
+fn told(setting: text, source: text = PLAIN) -> text {
   d = "{temp_dir() ?? "."}/loft-debug-log-{now()}-{ticks()}";
   _ = mkdir_all(d);
-  _ = file("{d}/log_test.loft").write(PLAIN);
+  _ = file("{d}/log_test.loft").write(source);
   run: process::Command = "env LOFT_LOG={setting} {process::path(beside())} {process::flag("--tests")} {process::path("{d}/log_test.loft")}";
   r = run.run(timeout: 120000);
   all: process::Command = "rm -rf {process::path(d)}";
@@ -51,7 +53,6 @@ fn shows(setting: text, shown: text) -> text {
 }
 
 fn test_each_setting_shows_its_parts() {
-  if !exists("/bin/sh") { return; }
   _ = shows("full", "hHcCrf");
   _ = shows("static", "hHcC");
   _ = shows("minimal", "rf");
@@ -61,13 +62,11 @@ fn test_each_setting_shows_its_parts() {
 }
 
 fn test_a_name_limits_the_log_to_its_function() {
-  if !exists("/bin/sh") { return; }
   _ = shows("fn:helper", "hc");
   _ = shows("fn:test_twice", "HCrf");
 }
 
 fn test_the_names_of_the_variables_are_shown_where_asked() {
-  if !exists("/bin/sh") { return; }
   all = told("full");
   assert(all.contains("=x") && all.contains(" var=x["), "full names the variable\n{all}");
   bare = told("static");
@@ -78,7 +77,6 @@ fn test_the_names_of_the_variables_are_shown_where_asked() {
 }
 
 fn test_the_tail_keeps_the_last_lines_of_a_run() {
-  if !exists("/bin/sh") { return; }
   whole = told("bridging").split('\n');
   tail = told("crash_tail:3").split('\n');
   // (Beside the lines of the run: the name of the test, and the empty line at the end.)
@@ -86,4 +84,24 @@ fn test_the_tail_keeps_the_last_lines_of_a_run() {
   assert(tail[1] != whole[1] && tail[1]!.contains("(") && !tail[1]!.contains("Execute"), "the first are dropped: {tail}");
   long = told("crash_tail:1000");
   assert(long.contains(RUN) && long.contains("\nFinished") && len(long.split('\n')) == len(told("minimal").split('\n')), "a longer tail drops none");
+}
+
+// A function value is a number and a captured record, and is shown by its place: read as the text its
+// operator is declared to answer, its bytes are no address.
+fn test_a_function_value_is_shown_by_its_place() {
+  log = told("minimal", VALUES);
+  steps = [for l in log.split('\n') if l.contains("VarFnRef(") || l.contains("PutFnRef(") { l }];
+  assert(len(steps) == 2, "one made and one read: {steps}\n{log}");
+  for l in steps {
+    before = l.find("[") ?? -1;
+    at = l.find("]") ?? -1;
+    assert(before > 0 && at > before, "{l}");
+    place = l[before + 1..at];
+    if l.contains("VarFnRef(") {
+      assert(l.ends_with("-> fn-ref[{place}]"), "read onto the place it is told at: {l}");
+    } else {
+      assert(l.contains("_fnref: fn-ref["), "{l}");
+    }
+  }
+  assert(log.contains("\nFinished"), "the run ends\n{log}");
 }

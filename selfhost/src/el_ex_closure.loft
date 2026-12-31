@@ -32,7 +32,9 @@ use el_trace;
 use own;
 use borrow_reach;
 use binds;
-use el_ex_place;
+use el_ex_place_record;
+use el_ex_place_literal;
+use el_ex_place_type;
 use el_ex_object;
 use el_ex_generic;
 use el_ex_call;
@@ -44,7 +46,7 @@ use el_ex_pattern;
 use el_ex_vector;
 use el_link_records;
 use el_cell;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 use el_ex_assign;
 use el_ex_proof;
 use el_ex_tuple;
@@ -359,7 +361,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         }
         return el_ex_name::name_expression(e, vars, names[0]!, "", false);
       }
-      if !short && !e.first_pass && !e.default { el_name_style::check_params(e, params); }
+      if !short && !e.default { el_name_style::check_params(e, params); }
       if e.discovering > 0 {
         if short {
           e.discovery_skipped_lambda = true;
@@ -723,6 +725,8 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       e.link_path = saved_path + vars.block_path;
       saved_reads = e.capture_reads;
       e.capture_reads = [];
+      saved_proven = e.capture_proven;
+      e.capture_proven = [];
       saved_rec = e.closure_rec;
       saved_var = e.closure_var;
       e.captures = caps;
@@ -773,6 +777,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       e.captures = saved_caps;
       e.link_path = saved_path;
       e.capture_reads = saved_reads;
+      e.capture_proven = saved_proven;
       e.closure_rec = saved_rec;
       e.closure_var = saved_var;
       e.context = ctx;
@@ -1212,7 +1217,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
   // whose answer READS a shared record capture it also writes (`p.n = "z"; p.n`) borrows the
   // closure record (`text["__closure", "__work_ret"]`), which this port does not reproduce:
   // refused by name.  (Writing the capture and answering something else is carried.)
-  ltail = el_ex_deliver::tail_syntax(e, body);
+  ltail = el_ex_deliver_syntax::tail_syntax(e, body);
   if !e.first_pass && el_types::base(el::def(e, d).returned[0] ?? ir::TyVoid) is TyText {
     for c in caps {
       if record_type(e, c.tp) && writes_through(e, body, c.name) && ltail >= 0 && answers_field_of(e, ltail, c.name) && el_cell::cell_of(e, c.tp) < 0 {
@@ -1349,6 +1354,12 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     cv = el_vars::program_var(vars, c.name);
     relayed = cv < 0 && e.closure_var >= 0 && e.closure_rec >= 0;
     // `@FR-L-CapRef`: the slot of a link to a member of a group holds the record its path named.
+    // Beside it stands the link itself, where the function binds it more than once.
+    itself = "{cslot}{el_link_records::LINK_SLOT}";
+    if attr_nr(el::def(e, rd), itself) >= 0 && (cv >= 0 || relayed) {
+      from_link = if cv >= 0 { ir::NdVar { n: cv } } else { el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, "{oslot}{el_link_records::LINK_SLOT}") }]) };
+      ops += [el::cl(e, "OpSetDbRef", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, itself) }, from_link])];
+    }
     if cv >= 0 && c.link.held >= 0 {
       cv = c.link.held;
     }
@@ -1399,7 +1410,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
       }
       outer_rd = if oa >= 0 { field_get(e, e.closure_rec, oa, ir::NdVar { n: e.closure_var }) } else { null };
       rd_node2 = field_get(e, rd, a, ir::NdVar { n: w });
-      wr2 = if rd_node2 == null || outer_rd == null { null } else if el_types::base(c.tp) is TyText { el::cl(e, "OpSetText", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, outer_rd!]) } else { el_ex_place::place_write(e, rd_node2!, outer_rd!) };
+      wr2 = if rd_node2 == null || outer_rd == null { null } else if el_types::base(c.tp) is TyText { el::cl(e, "OpSetText", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, outer_rd!]) } else { el_ex_place_type::place_write(e, rd_node2!, outer_rd!) };
       if wr2 == null {
         el::refuse(e, "a lambda capture written into its closure record");
         return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1450,7 +1461,7 @@ pub fn closure_value(e: el::El, vars: el_vars::Vars, d: integer, rec_nm: text, c
     // `@FR-L-CapScalar` — a link to a text field or element is read through its place.
     held = if el_ex_vector::store_text_link(vars, cv) { el_ex_vector::store_link_read(e, cv) } else { ir::NdVar { n: cv } };
     // A text field of the fresh record is set, not replaced (`OpSetText`).
-    wr = if rd_node == null { null } else if el_types::base(c.tp) is TyText { el::cl(e, "OpSetText", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, held]) } else { el_ex_place::place_write(e, rd_node!, held) };
+    wr = if rd_node == null { null } else if el_types::base(c.tp) is TyText { el::cl(e, "OpSetText", [ir::NdVar { n: w }, ir::NdInt { n: field_position(e, rd, cslot) }, held]) } else { el_ex_place_type::place_write(e, rd_node!, held) };
     if wr == null || cv < 0 {
       el::refuse(e, "a lambda capture written into its closure record");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
@@ -1546,7 +1557,7 @@ pub fn record_capture_literal(e: el::El, vars: el_vars::Vars, op: text, target: 
     for c in e.captures {
       if c.name == name && el_convert::struct_enum(el_types::base(c.tp)) {
         ced = el_types::struct_enum_def(el_types::base(c.tp));
-        el_ex_place::unqualify_literal(e, rhs);
+        el_ex_place_literal::unqualify_literal(e, rhs);
         vd = el_ex_literal::variant_literal_def(e, rhs);
         vfs = match e.p.nodes[rhs] { SStructLit { fields: vf0, base: vb0 } => if vb0 == null { vf0 } else { null }, _ => null };
         if vd >= 0 && vfs != null && el::def(e, vd).parent == ced {
@@ -1554,7 +1565,7 @@ pub fn record_capture_literal(e: el::El, vars: el_vars::Vars, op: text, target: 
           eplace = el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, cslot) }]);
           el_walk_replace::record_write(e, vars, eplace, op, c.tp);
           el_ex_literal::name_fields(e, vd, vfs!);
-          return el_ex_place::variant_into_place(e, vars, eplace, rhs, e.closure_var, vd, vfs!, ced);
+          return el_ex_place_literal::variant_into_place(e, vars, eplace, rhs, e.closure_var, vd, vfs!, ced);
         }
       }
     }
@@ -1565,7 +1576,7 @@ pub fn record_capture_literal(e: el::El, vars: el_vars::Vars, op: text, target: 
   el_vars::in_use(vars, e.closure_var, true);
   place = el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, cslot) }]);
   el_walk_replace::record_write(e, vars, place, op, ft);
-  el_ex_place::literal_into_place(e, vars, place, srd, rhs, in_place: true)
+  el_ex_place_literal::literal_into_place(e, vars, place, srd, rhs, in_place: true)
 }
 
 // `@FR-L-CapHeap` — a shared heap capture written whole inside its closure, `x = mk(3)` or
@@ -1635,7 +1646,7 @@ pub fn heap_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: inte
   el_vars::in_use(vars, e.closure_var, true);
   place = el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, cslot) }]);
   el_walk_replace::record_write(e, vars, place, op, cap_tp);
-  src_code = el_ex_place::staged_place_source(e, vars, place, x.code, rd, kt);
+  src_code = el_ex_place_record::staged_place_source(e, vars, place, x.code, rd, kt);
   ex(el::cl(e, "OpCopyRecord", [src_code, place, ir::NdInt { n: kt + bit }]), ir::TyVoid)
 }
 
@@ -1682,7 +1693,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
     kt = el_schema::keyed_type(e, el_types::without_deps(cap_base));
     if e.p.nodes[rhs] is SVecLit {
       clear = el::cl(e, "OpClearKeyed", [place, ir::NdInt { n: kt }]);
-      if el_ex_place::vec_lit_len(e, rhs) == 0 {
+      if el_ex_place_literal::vec_lit_len(e, rhs) == 0 {
         return ex(clear, ir::TyVoid);
       }
       kops = el_ex_vector::keyed_items(e, vars, e.closure_var, rhs, ktype: cap_base, dest: place);
@@ -1699,7 +1710,7 @@ pub fn plain_capture_write(e: el::El, vars: el_vars::Vars, op: text, target: int
     return ex(el::cl(e, "OpReplaceKeyed", [x.code, place, ir::NdInt { n: kt + kbit }]), ir::TyVoid);
   }
   if op == "=" && (cap_base is TyVector) {
-    if el_ex_place::vec_lit_len(e, rhs) == 0 {
+    if el_ex_place_literal::vec_lit_len(e, rhs) == 0 {
       el_vars::in_use(vars, e.closure_var, true);
       place = el::cl(e, "OpGetDbRef", [ir::NdVar { n: e.closure_var }, ir::NdInt { n: field_position(e, e.closure_rec, cslot) }]);
       el_walk_replace::record_write(e, vars, place, op, cap_tp);
@@ -1950,7 +1961,7 @@ pub fn add_field_exit_slots(e: el::El) {
         TyReference { n, dep } => if len(dep) > 0 { n } else { -1 },
         _ => -1
       };
-      if at.hidden || at.name.starts_with("__") || at.name.ends_with("__own") || at.name.ends_with("#exit") || at.name.ends_with("__clos") || held < 0 {
+      if at.hidden || at.name.starts_with("__") || at.name.ends_with("__own") || at.name.ends_with("#exit") || at.name.ends_with("__clos") || at.name.ends_with(el_link_records::LINK_SLOT) || held < 0 {
         continue;
       }
       if ir::def_label(el::def(e, held)).starts_with("__cell_") || el::def(e, held).name == "__fn_record" {
@@ -2924,7 +2935,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
       };
       // (One read off a tuple that is no literal is the same value in a slot that may be absent.)
       as_is = len(lit) != len(want) && !e.first_pass && !(hv is TyNull) && el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)));
-      ok = nested_ok || as_is || ((rebuilt || len(lit) == len(want)) && ((hv is TyNull && w is TyOptional && (wb is TyReference || wb is TyVector || keyed_kind(wb))) || el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)))));
+      ok = nested_ok || as_is || ((rebuilt || len(lit) == len(want)) && ((hv is TyNull && w is TyOptional && (wb is TyReference || wb is TyVector || keyed_kind(wb) || el_convert::struct_enum(wb))) || el_types::is_equal(e, el_types::without_deps(wb), el_types::without_deps(el_types::base(hv)))));
       if !ok {
         return null;
       }
@@ -2934,6 +2945,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
   base_tw = if pw != "the slot" { pw } else { "this tuple" };
   prev_tw = e.nstore_what;
   held = -1;
+  value = x.code;
   if len(lit) != len(want) {
     lit_tails = tuple_literal_tails(x.code);
     needs_rebuild = tuple_needs_rebuild(e, have, want, lit_tails);
@@ -2964,6 +2976,8 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
       }
       return x.code;
     }
+    // (A list's element is a place: it is read into its members before it is converted.)
+    value = (el_ex_tuple::unbox_tuple_element(e, vars, x) ?? x).code;
     held = el_vars::create_unique(vars, "_tconv", x.tp);
     el_vars::set_var_type(vars, held, x.tp);
   }
@@ -3003,7 +3017,8 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
       if oc == null {
         return null;
       }
-      c = oc!.code;
+      // `@FR-H-Move`: the temporary ends here, so its member moves.
+      c = el_ex_tuple::named_move(oc!.code);
       ct = oc!.tp;
     }
     out += [c!];
@@ -3013,7 +3028,7 @@ pub fn tuple_declared(e: el::El, vars: el_vars::Vars, x: Ex, want: vector<ir::Ty
     return ir::NdTuple { items: out };
   }
   wt = ir::TyTuple { elems: tps };
-  el_ir::v_block([el_ir::v_set(held, x.code), ir::NdTuple { items: out }], wt, "tuple_convert")
+  el_ir::v_block([el_ir::v_set(held, value), ir::NdTuple { items: out }], wt, "tuple_convert")
 }
 
 // A bare name in the syntax at `n` that names a local of the enclosing body (`vars`) and no

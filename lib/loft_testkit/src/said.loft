@@ -44,6 +44,8 @@ fn kind_of(line: text) -> text {
 }
 
 pub fn beside() -> text {
+  given = (env_variable("LOFT_SELFHOST_LOFT") ?? "").replace("\\", "/");
+  if given != "" && exists(given) { return given; }
   dir = program_directory();
   for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
   "{dir}/../../release/loft"

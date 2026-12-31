@@ -1,0 +1,503 @@
+=== an_empty_cache_says_so
+--- dir .loft
+--- loft 0 LOFT_HOME=<d> cache status
+loft cache: nothing cached yet.
+=== a_consumer_importing_it_is_not
+--- file consumer.loft
+use knotlib;
+fn main() { print("{knotlib::knotty(2)}"); }
+--- file lib/knotlib.loft
+pub fn knotty(n: integer) -> integer {
+  x = 0;
+  for a in 0..n { for b in 0..n { for c in 0..n { for d in 0..n { for e in 0..n {
+    if a > 0 { if b > 0 { if c > 0 { if d > 0 { if e > 0 { x += 1 } } } } }
+  } } } } }
+  x
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --lib <d>/lib <d>/consumer.loft
+1
+=== the_author_of_the_code_is_told
+--- file author_view.loft
+pub fn knotty(n: integer) -> integer {
+  x = 0;
+  for a in 0..n { for b in 0..n { for c in 0..n { for d in 0..n { for e in 0..n {
+    if a > 0 { if b > 0 { if c > 0 { if d > 0 { if e > 0 { x += 1 } } } } }
+  } } } } }
+  x
+}
+fn main() { print("{knotty(2)}"); }
+--- file consumer.loft
+use knotlib;
+fn main() { print("{knotlib::knotty(2)}"); }
+--- file lib/knotlib.loft
+pub fn knotty(n: integer) -> integer {
+  x = 0;
+  for a in 0..n { for b in 0..n { for c in 0..n { for d in 0..n { for e in 0..n {
+    if a > 0 { if b > 0 { if c > 0 { if d > 0 { if e > 0 { x += 1 } } } } }
+  } } } } }
+  x
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/author_view.loft
+1
+advice[function-complexity]: `knotty` scores 55 for control-flow complexity (nudge at 40) — its deepest nesting is 10 levels, at line 4
+  --> author_view.loft:1:8
+  |
+1 | pub fn knotty(n: integer) -> integer {
+  |        ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== the_consumers_own_complexity_still_reaches_them
+--- file author_view.loft
+pub fn knotty(n: integer) -> integer {
+  x = 0;
+  for a in 0..n { for b in 0..n { for c in 0..n { for d in 0..n { for e in 0..n {
+    if a > 0 { if b > 0 { if c > 0 { if d > 0 { if e > 0 { x += 1 } } } } }
+  } } } } }
+  x
+}
+fn main() { print("{knotty(2)}"); }
+--- file consumer.loft
+use knotlib;
+fn main() { print("{knotlib::knotty(2)}"); }
+--- file consumer_own.loft
+use knotlib;
+pub fn mine(n: integer) -> integer {
+  x = 0;
+  for a in 0..n { for b in 0..n { for c in 0..n { for d in 0..n { for e in 0..n {
+    if a > 0 { if b > 0 { if c > 0 { if d > 0 { if e > 0 { x += 1 } } } } }
+  } } } } }
+  x
+}
+fn main() { print("{mine(2)} {knotlib::knotty(2)}"); }
+--- file lib/knotlib.loft
+pub fn knotty(n: integer) -> integer {
+  x = 0;
+  for a in 0..n { for b in 0..n { for c in 0..n { for d in 0..n { for e in 0..n {
+    if a > 0 { if b > 0 { if c > 0 { if d > 0 { if e > 0 { x += 1 } } } } }
+  } } } } }
+  x
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret --lib <d>/lib <d>/consumer_own.loft
+1 1
+advice[function-complexity]: `mine` scores 55 for control-flow complexity (nudge at 40) — its deepest nesting is 10 levels, at line 5
+  --> consumer_own.loft:2:8
+  |
+2 | pub fn mine(n: integer) -> integer {
+  |        ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_const_from_a_sibling_module_reaches_the_consumer
+--- file entry.loft
+use repro::*;
+fn main() { print("{two_use(2)}\n"); }
+--- file repro/loft.toml
+[package]
+name = "repro"
+version = "0.1.0"
+[library]
+entry = "src/repro.loft"
+--- file repro/src/one.loft
+pub const ONE_PER_SECOND: integer = 3000000;
+--- file repro/src/repro.loft
+pub use one::*;
+pub use two::*;
+--- file repro/src/two.loft
+pub use repro::*;
+
+pub const TWO_WHOLE: integer = ONE_PER_SECOND * 1000000;
+
+pub fn two_use(n: integer) -> integer { return (n * TWO_WHOLE) / 7; }
+--- loft 0 @repro --interpret --lib <d> <d>/entry.loft
+857142857142
+=== the_direct_import_spelling_keeps_working
+--- file entry.loft
+use repro::*;
+fn main() { print("{two_use(2)}\n"); }
+--- file repro/loft.toml
+[package]
+name = "repro"
+version = "0.1.0"
+[library]
+entry = "src/repro.loft"
+--- file repro/src/one.loft
+pub const ONE_PER_SECOND: integer = 3000000;
+--- file repro/src/repro.loft
+pub use one::*;
+pub use two::*;
+--- file repro/src/two.loft
+pub use one::*;
+
+pub const TWO_WHOLE: integer = ONE_PER_SECOND * 1000000;
+
+pub fn two_use(n: integer) -> integer { return (n * TWO_WHOLE) / 7; }
+--- loft 0 @repro --interpret --lib <d> <d>/entry.loft
+857142857142
+=== a_stdlib_generic_instance_runs_the_same_warm
+--- loft 0 --interpret <loft>/tests/docs/25-generics.loft
+--- loft 0 LOFT_STDLIB_CACHE=1 --interpret <loft>/tests/docs/25-generics.loft
+--- loft 0 LOFT_STDLIB_CACHE=1 --interpret <loft>/tests/docs/25-generics.loft
+=== stdlib_cache_off_cold_warm_match
+--- file d2b.loft
+fn main() {
+  a = 3 + 4;
+  print("sum={a}\n");
+  v = [10, 20, 30];
+  print("len={len(v)}\n");
+  print("first={v[0]}\n");
+}
+--- loft 0 --interpret <d>/d2b.loft
+sum=7
+len=3
+first=10
+--- loft 0 LOFT_STDLIB_CACHE=1 --interpret <d>/d2b.loft
+sum=7
+len=3
+first=10
+--- loft 0 LOFT_STDLIB_CACHE=1 --interpret <d>/d2b.loft
+sum=7
+len=3
+first=10
+=== the_reported_package_reads_its_fields_where_they_live
+--- file fwd/loft.toml
+[package]
+name = "fwd"
+version = "0.1.0"
+[library]
+entry = "src/fwd.loft"
+--- file fwd/src/fwd.loft
+pub use inner::*;
+pub struct Roofs { pub items: vector<integer> }
+--- file fwd/src/inner.loft
+pub struct Sess { pub s_a: integer, s_roofs: Roofs, pub s_b: integer }
+pub fn mk() -> Sess { return Sess { s_a: 1, s_roofs: Roofs { items: [] }, s_b: 2 }; }
+--- file use_it.loft
+use fwd::*;
+fn main() { s = mk(); println("{s.s_a}{s.s_b}"); }
+--- loft 0 @fwd --interpret --lib <d> <d>/use_it.loft
+12
+=== ir_check_passes_on_real_program
+--- file g2irc.loft
+struct Point { x: integer, y: integer }
+fn dist2(p: Point) -> integer { p.x * p.x + p.y * p.y }
+fn main() {
+  pts = [Point{x:3, y:4}, Point{x:5, y:12}];
+  for p in pts { print("d2={dist2(p)}\n"); }
+}
+--- loft 0 LOFT_IR_CHECK=1 LOFT_NO_CACHE=1 --interpret <d>/g2irc.loft
+d2=25
+d2=169
+=== store_backed_codegen_matches_native
+--- file m5.loft
+
+struct Point { x: integer, y: integer }
+fn fib(n: integer) -> integer { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }
+fn dist2(p: Point) -> integer { p.x * p.x + p.y * p.y }
+fn main() {
+  s = "";
+  for i in 0..10 { s = s + "{fib(i)} "; }
+  print("{s}\n");
+  pts = [Point{x: 3, y: 4}, Point{x: 5, y: 12}];
+  for p in pts { print("d2={dist2(p)}\n"); }
+  v = [3, 1, 4, 1, 5, 9];
+  total = 0;
+  for x in v { total = total + x; }
+  print("total={total} first={v[0]} len={v.len()}\n");
+  t = (7, 11);
+  print("tuple={t.0},{t.1}\n");
+}
+--- loft 0 --interpret <d>/m5.loft
+0 1 1 2 3 5 8 13 21 34 
+d2=25
+d2=169
+total=23 first=3 len=6
+tuple=7,11
+--- loft 0 LOFT_CODEGEN_STORE=1 --interpret <d>/m5.loft
+0 1 1 2 3 5 8 13 21 34 
+d2=25
+d2=169
+total=23 first=3 len=6
+tuple=7,11
+=== warm_m6_store_matches_native
+--- file m6.loft
+struct Point { x: integer, y: integer }
+fn fib(n: integer) -> integer { if n < 2 { n } else { fib(n-1) + fib(n-2) } }
+fn dist2(p: Point) -> integer { p.x*p.x + p.y*p.y }
+fn main() {
+  s=""; for i in 0..12 { s = s + "{fib(i)} "; } print("{s}\n");
+  for p in [Point{x:3,y:4}, Point{x:5,y:12}] { print("d2={dist2(p)}\n"); }
+  t=(7,11); print("t={t.0},{t.1}\n");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/m6.loft
+0 1 1 2 3 5 8 13 21 34 55 89 
+d2=25
+d2=169
+t=7,11
+--- loft 0 --interpret <d>/m6.loft
+0 1 1 2 3 5 8 13 21 34 55 89 
+d2=25
+d2=169
+t=7,11
+--- loft 0 LOFT_CODEGEN_STORE=1 --interpret <d>/m6.loft
+0 1 1 2 3 5 8 13 21 34 55 89 
+d2=25
+d2=169
+t=7,11
+=== warm_store_keeps_a_user_fn_named_like_a_native
+--- file m6_dispatch.loft
+struct Box { n: integer, s: text }
+fn field(b: Box) -> integer { b.n + 1 }
+fn main() { print("{field(Box { n: 15, s: "" })}\n"); }
+--- loft 0 --interpret <d>/m6_dispatch.loft
+16
+--- loft 0 LOFT_CODEGEN_STORE=1 --interpret <d>/m6_dispatch.loft
+16
+=== warm_store_keeps_wildcard_import_bindings
+--- file loft_m6_import/importlib.loft
+pub struct Point { pub x: integer, pub y: integer }
+pub fn add(a: integer, b: integer) -> integer { a + b }
+pub fn mul(a: integer, b: integer) -> integer { a * b }
+--- file loft_m6_import/main.loft
+use importlib::*;
+fn main() {
+  p = Point { x: 3, y: 4 };
+  print("{add(p.x, p.y)} {mul(p.x, p.y)}\n");
+}
+--- loft 0 LOFT_NO_CACHE=1 --interpret <d>/loft_m6_import/main.loft
+7 12
+--- loft 0 --interpret <d>/loft_m6_import/main.loft
+7 12
+--- loft 0 LOFT_CODEGEN_STORE=1 --interpret <d>/loft_m6_import/main.loft
+7 12
+=== a_par_worker_answers_its_own_keyed_struct_of_a_shared_name
+--- file ab.loft
+use wa;
+use wb;
+fn main() { println("{wa::a_par()} | {wb::b_par()}"); }
+--- file lib/wa.loft
+#package
+struct Nm { k: text, v: text }
+fn mk(x: integer) -> hash<Nm[k]> {
+  h: hash<Nm[k]> = [];
+  for i in 0..x { h += [Nm { k: "k{i}", v: "a{x}{i}" }]; }
+  h
+}
+pub fn a_par() -> text {
+  o = "";
+  for x in [2, 3] par(r = mk(x), 2) { o += "{len(r)}:{r["k1"].v ?? "miss"};"; }
+  o
+}
+--- file lib/wb.loft
+#package
+struct Nm { v: integer, pad: integer, k: text }
+fn mk(x: integer) -> hash<Nm[k]> {
+  h: hash<Nm[k]> = [];
+  for i in 0..x { h += [Nm { v: x * 10 + i, pad: 7, k: "k{i}" }]; }
+  h
+}
+pub fn b_par() -> text {
+  o = "";
+  for x in [2, 3] par(r = mk(x), 2) { o += "{len(r)}:{r["k1"].v ?? -1};"; }
+  o
+}
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --interpret --no-warnings --lib <d>/lib <d>/ab.loft
+2:a21;3:a31; | 2:21;3:31;
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --native-c --no-warnings --lib <d>/lib <d>/ab.loft
+2:a21;3:a31; | 2:21;3:31;
+--- file ba.loft
+use wb;
+use wa;
+fn main() { println("{wa::a_par()} | {wb::b_par()}"); }
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --interpret --no-warnings --lib <d>/lib <d>/ba.loft
+2:a21;3:a31; | 2:21;3:31;
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --native-c --no-warnings --lib <d>/lib <d>/ba.loft
+2:a21;3:a31; | 2:21;3:31;
+=== a_trie_and_a_spatial_key_their_own_struct_of_a_shared_name
+--- file ab.loft
+use ta;
+use tb;
+fn main() { println("{ta::a_local()} | {ta::a_field()} | {tb::b_local()} | {tb::b_field()}"); }
+--- file lib/ta.loft
+#package
+struct Nm { w: text, v: text }
+struct Pt { x: integer, y: integer, n: integer, v: text }
+struct Box { t: trie<Nm[w]>, s: spatial<Pt[x, y]> }
+fn walk(t: trie<Nm[w]>, pre: text) -> text { o = ""; for e in t[pre..] { o += e.v; } o }
+fn inbox(s: spatial<Pt[x, y]>) -> text { c = 0; sum = 0; for p in s[(0, 0)..(7, 7)] { c += 1; sum += p.n; } "{c}/{sum}" }
+pub fn a_local() -> text {
+  t: trie<Nm[w]> = [Nm { w: "apple", v: "va" }, Nm { w: "apex", v: "vx" }, Nm { w: "bob", v: "vb" }];
+  s: spatial<Pt[x, y]> = [Pt { x: 1, y: 2, n: 10, v: "p12" }, Pt { x: 5, y: 6, n: 20, v: "p56" }, Pt { x: 9, y: 9, n: 40, v: "p99" }];
+  "{t["apex"].v ?? "miss"} {walk(t, "ap")} {len(t)} {s[5, 6].v ?? "miss"} {inbox(s)} {len(s)}"
+}
+pub fn a_field() -> text {
+  b = Box { t: [Nm { w: "cat", v: "fc" }], s: [Pt { x: 3, y: 4, n: 7, v: "f34" }] };
+  "{b.t["cat"].v ?? "miss"} {b.s[3, 4].v ?? "miss"}"
+}
+--- file lib/tb.loft
+#package
+struct Nm { v: integer, w: text }
+struct Pt { n: integer, y: integer, x: integer }
+struct Box { t: trie<Nm[w]>, s: spatial<Pt[x, y]> }
+fn walk(t: trie<Nm[w]>, pre: text) -> text { c = 0; sum = 0; for e in t[pre..] { c += 1; sum += e.v; } "{c}/{sum}" }
+fn inbox(s: spatial<Pt[x, y]>) -> text { c = 0; sum = 0; for p in s[(0, 0)..(7, 7)] { c += 1; sum += p.n; } "{c}/{sum}" }
+pub fn b_local() -> text {
+  t: trie<Nm[w]> = [Nm { v: 1, w: "apple" }, Nm { v: 2, w: "apex" }, Nm { v: 4, w: "bob" }];
+  s: spatial<Pt[x, y]> = [Pt { n: 100, y: 2, x: 1 }, Pt { n: 200, y: 6, x: 5 }, Pt { n: 400, y: 9, x: 9 }];
+  "{t["apex"].v ?? -1} {walk(t, "ap")} {len(t)} {s[5, 6].n ?? -1} {inbox(s)} {len(s)}"
+}
+pub fn b_field() -> text {
+  b = Box { t: [Nm { v: 8, w: "cat" }], s: [Pt { n: 70, y: 4, x: 3 }] };
+  "{b.t["cat"].v ?? -1} {b.s[3, 4].n ?? -1}"
+}
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --interpret --no-warnings --lib <d>/lib <d>/ab.loft
+vx vxva 3 p56 2/30 3 | fc f34 | 2 2/3 3 200 2/300 3 | 8 70
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --native-c --no-warnings --lib <d>/lib <d>/ab.loft
+vx vxva 3 p56 2/30 3 | fc f34 | 2 2/3 3 200 2/300 3 | 8 70
+--- file ba.loft
+use tb;
+use ta;
+fn main() { println("{ta::a_local()} | {ta::a_field()} | {tb::b_local()} | {tb::b_field()}"); }
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --interpret --no-warnings --lib <d>/lib <d>/ba.loft
+vx vxva 3 p56 2/30 3 | fc f34 | 2 2/3 3 200 2/300 3 | 8 70
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --native-c --no-warnings --lib <d>/lib <d>/ba.loft
+vx vxva 3 p56 2/30 3 | fc f34 | 2 2/3 3 200 2/300 3 | 8 70
+=== each_library_keys_its_own_struct_of_a_shared_name
+--- file ab.loft
+use ra;
+use rb;
+fn main() { println("{ra::a_local()} | {ra::a_field()} | {rb::b_local()} | {rb::b_field()}"); }
+--- file lib/ra.loft
+#package
+struct Nm { k: text, n: integer, v: text }
+struct Box { h: hash<Nm[k]>, s: sorted<Nm[n]>, i: index<Nm[n]> }
+pub fn a_local() -> text {
+  h: hash<Nm[k]> = [Nm { k: "x", n: 1, v: "vx" }, Nm { k: "y", n: 2, v: "vy" }];
+  s: sorted<Nm[n]> = [Nm { k: "p", n: 30, v: "s30" }, Nm { k: "q", n: 10, v: "s10" }];
+  i: index<Nm[n]> = [Nm { k: "p", n: 7, v: "i7" }, Nm { k: "q", n: 3, v: "i3" }];
+  o = "";
+  for e in s { o += e.v; }
+  for e in i { o += e.v; }
+  "{h["y"].v ?? "miss"} {s[10].v ?? "miss"} {i[7].v ?? "miss"} {len(h)}{len(s)}{len(i)} {o}"
+}
+pub fn a_field() -> text {
+  b = Box { h: [Nm { k: "x", n: 1, v: "fx" }], s: [Nm { k: "p", n: 5, v: "f5" }], i: [Nm { k: "q", n: 6, v: "f6" }] };
+  "{b.h["x"].v ?? "miss"} {b.s[5].v ?? "miss"} {b.i[6].v ?? "miss"}"
+}
+--- file lib/rb.loft
+#package
+struct Nm { n: integer, k: text, v: integer }
+struct Box { h: hash<Nm[k]>, s: sorted<Nm[n]>, i: index<Nm[n]> }
+pub fn b_local() -> text {
+  h: hash<Nm[k]> = [Nm { n: 1, k: "x", v: 100 }, Nm { n: 2, k: "y", v: 200 }];
+  s: sorted<Nm[n]> = [Nm { n: 30, k: "p", v: 330 }, Nm { n: 10, k: "q", v: 110 }];
+  i: index<Nm[n]> = [Nm { n: 7, k: "p", v: 77 }, Nm { n: 3, k: "q", v: 33 }];
+  t = 0;
+  for e in s { t = t * 1000 + e.v; }
+  for e in i { t = t * 100 + e.v; }
+  "{h["y"].v ?? -1} {s[10].v ?? -1} {i[7].v ?? -1} {len(h)}{len(s)}{len(i)} {t}"
+}
+pub fn b_field() -> text {
+  b = Box { h: [Nm { n: 1, k: "x", v: 11 }], s: [Nm { n: 5, k: "p", v: 55 }], i: [Nm { n: 6, k: "q", v: 66 }] };
+  "{b.h["x"].v ?? -1} {b.s[5].v ?? -1} {b.i[6].v ?? -1}"
+}
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --interpret --no-warnings --lib <d>/lib <d>/ab.loft
+vy s10 i7 222 s10s30i3i7 | fx f5 f6 | 200 110 77 222 1103303377 | 11 55 66
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --native-c --no-warnings --lib <d>/lib <d>/ab.loft
+vy s10 i7 222 s10s30i3i7 | fx f5 f6 | 200 110 77 222 1103303377 | 11 55 66
+--- file ba.loft
+use rb;
+use ra;
+fn main() { println("{ra::a_local()} | {ra::a_field()} | {rb::b_local()} | {rb::b_field()}"); }
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --interpret --no-warnings --lib <d>/lib <d>/ba.loft
+vy s10 i7 222 s10s30i3i7 | fx f5 f6 | 200 110 77 222 1103303377 | 11 55 66
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 --native-c --no-warnings --lib <d>/lib <d>/ba.loft
+vy s10 i7 222 s10s30i3i7 | fx f5 f6 | 200 110 77 222 1103303377 | 11 55 66
+=== a_library_text_function_gets_the_whole_function_value
+--- file fnlib/loft.toml
+[package]
+name = "fnlib"
+version = "0.1.0"
+--- file fnlib/src/fnlib.loft
+pub fn tag(v: vector<integer>, f: fn(integer) -> integer) -> text {
+  "n {f(len(v))}"
+}
+pub fn ten(x: integer) -> integer { x * 10 }
+--- file p.loft
+use fnlib;
+fn main() {
+  c = [1, 2, 3, 4];
+  a = fnlib::tag(c, fn(x: integer) -> integer { x + 1 });
+  b = fnlib::tag(c, fnlib::ten);
+  g = fn(x: integer) -> integer { x * 2 };
+  d = fnlib::tag(c, g);
+  e = "[{fnlib::tag(c, fn(x: integer) -> integer { x + 2 })}]";
+  f = "";
+  f += fnlib::tag(c, fnlib::ten);
+  first = c[0];
+  println("{a} / {b} / {d} / {e} / {f} / {first} {len(c)}");
+}
+--- loft 0 --interpret <d>/p.loft --lib <d>
+n 5 / n 40 / n 8 / [n 6] / n 40 / 1 4
+--- loft 0 --native <d>/p.loft --lib <d>
+n 5 / n 40 / n 8 / [n 6] / n 40 / 1 4
+=== a_file_with_main_still_links_and_runs
+--- file hello.loft
+fn main() {
+  println("ran");
+}
+--- loft 0 --native <d>/hello.loft
+ran
+=== a_file_with_no_main_compiles_and_reports_nothing_to_run
+--- file greeter.loft
+pub fn greet(who: text) -> text { "hello, {who}!" }
+--- loft 0 --native <d>/greeter.loft
+loft: `greeter.loft` defines no `main`, so there is nothing to run — it compiled cleanly.
+=== no_parameters_is_unaffected
+--- file m.loft
+fn main() {
+  println("ran");
+}
+--- loft 0 LOFT_STRICT_STORES=1 --interpret <d>/m.loft ignored
+ran
+=== one_vector_of_text_receives_the_arguments_and_frees_them
+--- file m.loft
+fn main(args: vector<text>) {
+  println("n={len(args)}");
+  for a in args { println("<{a}>"); }
+}
+--- loft 0 LOFT_STRICT_STORES=1 --interpret <d>/m.loft Ada Grace
+n=2
+<Ada>
+<Grace>
+=== a_real_image_still_answers_its_key
+--- file mk.loft
+struct Part { const id: integer, name: text }
+fn main() {
+    parts: hash<Part[id]> = [];
+    parts += Part { id: 7, name: "bolt" };
+    parts += Part { id: 91, name: "nut" };
+    assert(store_persist_copy(parts, "good.store"), "write the image");
+}
+--- loft 0 --interpret mk.loft
+--- holds good.store.dschema
+LOFT-DSCHEMA v3
+hash=8769333619475343707
+root=hash<Part[id]>
+slot=3
+--
+@endian	little
+Part	size=16	struct{id@0:integer, name@8:text}
+hash<Part[id]>	size=4	hash<Part>(keys=[0],elem_size=16,placement=5)
+integer	size=8	base
+text	size=4	base
+--facts--
+--- file one.loft
+struct Part { const id: integer, name: text }
+fn main() {
+    path = arguments()[0] ?? "";
+    parts: hash<Part[id]> = [];
+    _b = store_bind_lazy(parts, path);
+    p = parts[7];
+    println("null={p == null} faults={store_lazy_faults(parts)} err=[{store_lazy_error(parts)}]");
+}
+--- loft 0 --interpret one.loft good.store
+null=false faults=0 err=[]

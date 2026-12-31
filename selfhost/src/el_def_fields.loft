@@ -29,7 +29,6 @@ use el_op_def;
 use el_schema;
 use el_cell;
 use el_trace;
-use el_ex_deliver;
 use el_ex_tuple;
 use el_ex_link;
 use el_walk_replace;
@@ -74,7 +73,7 @@ pub fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: v
         hd += 1;
       }
       tpos = el::pos_at(e, hd + 1);
-      td = if el::prelude_shadowed(e, name) { -1 } else { el::def_nr(e, name) };
+      td = if el::prelude_shadowed(e, name) { -1 } else { el::adoptable(e, el::def_nr(e, name), name) };
       if td >= 0 && el::def(e, td).def_type == el::DT_UNKNOWN && el::may_adopt(e, td) {
         e.b.data.definitions[td].def_type = el::DT_STRUCT;
         e.b.data.definitions[td].position = tpos;
@@ -143,7 +142,7 @@ pub fn parse_struct(e: el::El, at: integer, value: boolean, name: text, tvars: v
   nt = el::name_tok(e, at, name);
   // A struct of the program's own shadows a standard-library or imported one of the same name
   // (@PLN22 Phase 2): it is a new definition, not a clash.
-  d = if e.first_pass && el::prelude_shadowed(e, name) { -1 } else { el::def_nr(e, name) };
+  d = if e.first_pass && el::prelude_shadowed(e, name) { -1 } else { el::adoptable(e, el::def_nr(e, name), name) };
   if e.first_pass {
     // A stub this file claimed for the name (`claim_declared_type_names`) is adopted — and so is
     // one a module this file imports left by constructing the type above it (loft#797,
@@ -226,7 +225,10 @@ fn stored_default(e: el::El, d: integer, fname: text, tn: integer, t: ir::TypeT,
   of_record = reads_dollar(e, init) || (dflt_nr >= 0 && el::def(e, dflt_nr).attributes[0]?.name == el::RECORD_PARAM);
   // Each instance of a generic enum lays its variants out for itself.
   laid_out_apart = of_record && rec != d && el::def(e, d).def_type == el::DT_ENUM_VALUE;
-  if below || laid_out_apart || (of_record && dollar_hoists(e, init, t)) || (!of_record && (hoists_field_default(e, d, init, t) || builds_nullable_record(e, init, t) || needs_a_frame(e, init, t))) {
+  // (What is said of the value stands where it is written: no statement around it has a place.)
+  stood = e.at;
+  e.at = el::past_node(e, init) - 1;
+  given = if below || laid_out_apart || (of_record && dollar_hoists(e, init, t)) || (!of_record && (hoists_field_default(e, d, init, t) || builds_nullable_record(e, init, t) || needs_a_frame(e, init, t))) {
     // (A value of type `vector<T>` names its `T` through the record.)
     if of_record || el_types::field_names_type_var(e, d, t) {
       dollar_as_param(e, init, false);
@@ -240,7 +242,9 @@ fn stored_default(e: el::El, d: integer, fname: text, tn: integer, t: ir::TypeT,
     }
   } else {
     field_default_value(e, init, t)
-  }
+  };
+  e.at = stood;
+  given
 }
 
 // `Parser::parse_field` for each field of struct or struct variant `d`, on the first pass: an
@@ -367,10 +371,9 @@ pub fn parse_fields(e: el::El, d: integer, fields: vector<integer>) {
           },
           _ => {}
         }
-        for a in el::def(e, d).attributes {
-          if a.name == fname {
-            el::refuse(e, "a duplicate struct field");
-          }
+        if len([for a in el::def(e, d).attributes if a.name == fname { 1 }]) > 0 {
+          el::error_past(e, el::name_tok(e, e.p.nodes[f].at, fname) + 1, "field `{fname}` is already declared");
+          continue;
         }
         a = el::attribute(fname, tp);
         if dv != null {
@@ -1305,31 +1308,21 @@ pub fn read_in_place_lambdas(e: el::El, n: integer, earlier: vector<el_definitio
   }
 }
 
-// Does the type written at `tn` name a list or a keyed collection?
-fn answers_list(e: el::El, tn: integer) -> boolean {
-  t = el_types::parse_type(e, tn);
-  t != null && (el_types::base(t!) is TyVector || el_ex_base::keyed_kind(el_types::base(t!)))
-}
-
 // `default_value_fn`: the default at syntax node `init` as the body of a function `name` that
 // answers the type at `tn` — a definition of its own, parsed as any function's body is (its tail
 // delivered through its hidden buffer).  Answers the call that stands for the default: every
 // temporary the default needs is numbered in that function's own variables, so none crosses into
 // the frame that replays it (`@FR-F-Default-Field`).
 pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_args: vector<el_definitions::Argument> = [], call_args: vector<ir::Node> = [], earlier: vector<el_definitions::Argument> = []) -> ir::Node? {
-  // (An `if` or a `match` default stands at its keyword.)
-  at = match e.p.nodes[init] { SVecLit { at: va } => va, SString { at: sa } => sa, SStructLit { at: la } => la, SCall { at: ca } => ca, SIf { at: ia } => ia, SMatch { at: ma } => ma, STupleLit { at: ta } => ta, SComprehension { at: ya } => ya, _ => leftmost_token(e, init) };
+  // (An `if` or a `match` default stands at its keyword, a block at its `{`.)
+  at = match e.p.nodes[init] { SVecLit { at: va } => va, SBlock { at: ba } => ba, SString { at: sa } => sa, SStructLit { at: la } => la, SCall { at: ca } => ca, SIf { at: ia } => ia, SMatch { at: ma } => ma, STupleLit { at: ta } => ta, SComprehension { at: ya } => ya, _ => leftmost_token(e, init) };
   // (The default is no statement of a block in Rust, so it carries no line marker: the
   // synthetic statement stands at token 0, which gives none.)
-  // (A block stands inside that body, its names in a scope of their own.  One that answers a list is
-  // the body itself: the delivery of a list from a block inside a made body is not carried.)
-  body = init;
-  if !(e.p.nodes[init] is SBlock) || !answers_list(e, tn) {
-    e.p.nodes += [SStmt { at: 0, e: init, semi: false, orelse: null }];
-    stmt = len(e.p.nodes) - 1;
-    e.p.nodes += [SBlock { at: 0, stmts: [stmt], end: 0 }];
-    body = len(e.p.nodes) - 1;
-  }
+  // (A block stands inside that body, its names in a scope of their own.)
+  e.p.nodes += [SStmt { at: 0, e: init, semi: false, orelse: null }];
+  stmt = len(e.p.nodes) - 1;
+  e.p.nodes += [SBlock { at: 0, stmts: [stmt], end: 0 }];
+  body = len(e.p.nodes) - 1;
   ctx = e.context;
   // `@FR-G-Gen` — over a type variable of the header it stands in, it is a generic function.
   tvs = e.type_vars;
@@ -1357,6 +1350,8 @@ pub fn hoisted_default(e: el::El, name: text, tn: integer, init: integer, pre_ar
     }
   }
   // (The statements of a block inside it open the lines they stand on, as any statement does.)
+  // An item read ahead starts before the first line, where token 0 would open one.
+  e.line = max(e.line, e.p.eline[0] ?? 0);
   key = el_definitions::parse_function(e, at, name, [], tn, body, pre_args: pre_args, made: true);
   e.context = ctx;
   e.type_vars = tvs;
@@ -1690,7 +1685,10 @@ pub fn param_default(e: el::El, init: integer, pt: ir::TypeT, arguments: vector<
     if tc == null { default_does_not_fit(e, init, pt, x.tp); }
     return tc;
   }
+  stood = e.at;
+  e.at = el::past_node(e, init) - 1;
   c = el_convert::convert_store(e, vars, x.code, x.tp, pt);
+  e.at = stood;
   if c == null { default_does_not_fit(e, init, pt, x.tp); }
   c
 }

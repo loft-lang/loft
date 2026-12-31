@@ -171,6 +171,24 @@ impl Parser {
             )
     }
 
+    /// `@FR-T-Syn` — what is said of the type `d`, whose name stands where a value is wanted,
+    /// or `None` where `d` is no type.  Taken for `null`, it reached the program as a value
+    /// nobody wrote (loft#3456).
+    fn type_as_value(&self, d: u32, name: &str) -> Option<String> {
+        let def = self.data.def(d);
+        let cure = match def.def_type() {
+            DefType::Struct => format!(" — `{name} {{ … }}` makes one"),
+            DefType::Enum => match def.attributes().first() {
+                Some(v) => format!(" — name one of its variants, as in `{name}.{}`", v.name),
+                None => String::new(),
+            },
+            DefType::Type | DefType::Vector | DefType::TypeTemplate => String::new(),
+            DefType::Interface => return Some(format!("`{name}` is an interface, not a value")),
+            _ => return None,
+        };
+        Some(format!("`{name}` is a type, not a value{cure}"))
+    }
+
     /// The refusal for a GENERIC function named where a value is wanted (`f = idf`), or
     /// `None` when `name` names no generic.  A template has a body only once a call has
     /// fixed its type variables, so there is no one function to bind; one call of it
@@ -566,6 +584,11 @@ impl Parser {
         if !visible && !self.first_pass {
             self.report_out_of_scope(name, name_pos);
         }
+    }
+
+    /// Forget where the locals of the functions from `first` on were bound, as those go.
+    pub(crate) fn forget_blocks_from(&mut self, first: u32) {
+        self.bound_in_block.retain(|&(_, d, _), _| d < first);
     }
 
     /// `local-out-of-scope` — `name` is read where the binding it names has ended.
@@ -1360,7 +1383,13 @@ impl Parser {
                 let mut p = Value::Null;
                 let et = self.expression(&mut p);
                 self.lexer.token(")");
-                let tp = self.data.def(self.data.type_def_nr(&et)).known_type();
+                // (A refused argument, the name of a type, has no type to answer.)
+                let td = self.data.type_def_nr(&et);
+                let tp = if td == u32::MAX {
+                    0
+                } else {
+                    self.data.def(td).known_type()
+                };
                 t = Type::Integer(IntegerSpec {
                     min: 0,
                     max: 65536,
@@ -1425,6 +1454,9 @@ impl Parser {
             t = t.depending(self.closure_param);
             if matches!(t, Type::Optional(_)) && self.capture_proven(name, closure_d_nr, fnr, code)
             {
+                if !self.proven_capture(code) {
+                    self.capture_proofs.proven.push(code.clone());
+                }
                 t = proven_present(&t);
             }
         } else if name == "_" && self.at_binding_name() {
@@ -3844,6 +3876,19 @@ impl Parser {
             {
                 return self.emit_variant_value(en, name, code);
             }
+            if !self.first_pass
+                && !self.lexer.peek_token(".")
+                // (A function may carry the name of a built-in type: `radix(…)` is its call.)
+                && !self.lexer.peek_token("(")
+                && !self.at_binding_name()
+                && !self
+                    .vars
+                    .name_exists(crate::variables::VarName::written(name))
+                && let Some(msg) = self.type_as_value(d_nr, name)
+            {
+                diagnostic_at!(self.lexer, name_pos, Level::Error, "{msg}");
+                return self.reported_call(code);
+            }
         }
         // #271 — a brace-construction `Name { … }` of a type that exists in a
         // `use`d library but is NOT `pub` arrives here unresolved (`use` only
@@ -5580,6 +5625,7 @@ impl Parser {
             let loop_nr = self.vars.start_loop();
             let mut expr = Value::Null;
             let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
+            let range_bounds = (self.last_range_from.take(), self.last_range_till.take());
             // A `&vector` ends on its length, as the vector does (`walk_link_as_vector`).
             Self::walk_link_as_vector(&mut in_type);
             let orig_coll_expr = expr.clone();
@@ -5611,7 +5657,7 @@ impl Parser {
                     .set_name(crate::variables::VarName::written(&src_id), for_var);
             }
             self.vars.defined(for_var);
-            let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, _, _)| s));
+            let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, ..)| s));
             let if_step = self.loop_filter();
             // The source as written, before `iterator` rewrites it: a vector walk ends on its
             // length (`@FR-I-For`), as the statement `for` and the comprehension end.
@@ -5664,12 +5710,15 @@ impl Parser {
             let captures = self.take_is_captures();
             // `@FR-N-Guard` — the body runs again after its end, as a `for` statement's does.
             let body_at = self.lexer.peek().position;
+            let range_facts = self.fact_mark();
+            self.assume_counter(&range_bounds, for_var);
             let loop_writes = self.loop_writes_begin(&body_at);
             let filter_facts = self.assume_filter(&if_step);
             let format_type = self.parse_block("for", &mut block, &Type::Unknown(0));
             self.loop_writes_end(loop_writes);
             self.place_is_captures(captures, &mut block);
             self.forget_facts(filter_facts);
+            self.forget_facts(range_facts);
             self.change_var_type(*append_value, &format_type);
             self.in_loop = in_loop;
             let is_coro = matches!(in_type.base(), Type::Iterator(..))
@@ -5933,7 +5982,7 @@ impl Parser {
         // counting from its end; read as the integers `0..-1` they made
         // `[for x in v[..-1] { x }]` an empty range, folded to `[]` (`@FR-Slice-Value`).
         let pure_range = *data == Value::Null;
-        self.last_range_from = pure_range.then(|| expr.clone());
+        let start = pure_range.then(|| expr.clone());
         let mut till = Value::Null;
         // `@FR-I-RangeFrom` — `for i in a.. { … }` has no end: it counts up until the body
         // leaves (`break`, `return`), as a Rust `RangeFrom` does.  With nothing
@@ -6117,7 +6166,9 @@ impl Parser {
             matches!(in_type.base(), Type::Integer(spec)
                 if last <= spec.max && last >= i64::from(spec.min))
         });
-        // O8.5: store till value (adjusted for inclusive ranges).
+        // O8.5: store the bounds (the end adjusted for inclusive ranges), after the end was read:
+        // a range inside it recorded its own.
+        self.last_range_from = start;
         if !pure_range {
             self.last_range_till = None;
         } else if incl {
@@ -6867,6 +6918,10 @@ impl Parser {
         };
         self.iterable_context = prev_iterable_context;
         if !self.lexer.has_token("..") {
+            // `@FR-I-Range` — a range read inside this source (`g([for j in 0..3 { j }])`) is not
+            // the source: its bounds are no bounds of this loop.
+            self.last_range_from = None;
+            self.last_range_till = None;
             if reverse {
                 // if the inner expression was a subscript that already produced
                 // a range iterator (parse_key consumed the `..`), the Value::Iter is
@@ -9496,6 +9551,11 @@ impl Parser {
             );
             Type::Reference(td_nr, crate::data::Deps::none())
         } else {
+            // `@FR-O-Borrow-Final` — pass 1 has no place for a literal that is an answer: it
+            // ends in no value, or its last field's value would be read as the answer.
+            if self.first_pass && *code == Value::Null && crate::keys::late_borrows() {
+                list.push(Value::Null);
+            }
             *code = Value::Insert(list);
             Type::Rewritten(Box::new(Type::Reference(td_nr, crate::data::Deps::none())))
         }
@@ -10541,7 +10601,7 @@ impl Parser {
         let handed: HashSet<u16> = filled.iter().map(|f| self.field_position(d, f)).collect();
         for to in fills {
             let holders = self.group_holders(to, Some(&parent_ty));
-            if self.group_filled_twice(&holders, &handed) {
+            if self.group_filled_twice(&holders, &handed) || self.files_in_group(list, &holders) {
                 list.extend(self.group_sibling_resets(&holders));
             }
             list.extend(self.group_sibling_fills(&holders));
@@ -11479,6 +11539,22 @@ impl Parser {
                     return Some(field_ref);
                 }
                 list.push(value.clone());
+                // A literal or a `[for …]` built in the field: a part of it that came in bulk owes
+                // the group the same (`@FR-Col-Group`).
+                if !self.first_pass
+                    && let Value::Insert(ops) = &*value
+                {
+                    let known = self.data.def(td_nr).known_type();
+                    let pos = self.database.position(known, field);
+                    if !self.database.keyed_group_members(known, pos).is_empty() {
+                        let vec_tp = i32::from(self.vector_of(content));
+                        let at = Value::Int(i32::from(pos));
+                        let to = self.cl("OpGetField", &[code.clone(), at, Value::Int(vec_tp)]);
+                        if ops.iter().any(|op| self.writes_in_bulk(op, &to)) {
+                            return Some(to);
+                        }
+                    }
+                }
             } else if let Some(kt) = self.keyed_field_kt(&td_base)
                 && !self.first_pass
                 && !matches!(value, Value::Insert(_) | Value::Null)

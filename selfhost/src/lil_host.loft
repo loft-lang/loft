@@ -4,7 +4,7 @@
 //
 // @I77 — which release is for the machine this loft runs on.
 
-use crt;
+use lil_bash;
 use process;
 
 // The name of the release for a machine, from what `uname -s` and `uname -m` say of it.  A processor
@@ -20,7 +20,7 @@ pub fn triple_of(system: text, machine: text, glibc: boolean) -> text {
 }
 
 pub fn host_triple() -> text {
-  if crt::windows() {
+  if lil_bash::is_windows() {
     return "x86_64-pc-windows-msvc";
   }
   u_cmd: process::Command = "uname -s -m";

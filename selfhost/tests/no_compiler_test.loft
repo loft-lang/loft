@@ -24,8 +24,10 @@ fn run(first: text, second: text = "--no-warnings", set: text = "LOFT_NO_COMPILE
   d = "{temp_dir() ?? "."}/loft-no-compiler-{now()}-{ticks()}";
   assert(mkdir_all("{d}/empty").ok(), d);
   _ = file("{d}/p.loft").write("fn main() {{ println(\"sum {{1 + 7}}\"); }}\n");
-  // (`env` is found before the search path it sets is.)
-  c: process::Command = "env -u LOFT_CC -u CC {process::args(["PATH={d}/empty", "LOFT_NO_CACHE=1", set])} {process::path(beside())} {process::flag(first)} {process::flag(second)} {process::path("{d}/p.loft")}";
+  // (`env` is found before the search path it sets is.)  Windows finds the `cl` of its Build Tools without a search
+  // path: there the compiler that is named is not there.
+  none = if (env_variable("OS") ?? "") == "Windows_NT" { "LOFT_CC={d}/empty/cc.exe" } else { "LOFT_NO_COMPILER_TEST=1" };
+  c: process::Command = "env -u LOFT_CC -u CC {process::args(["PATH={d}/empty", "LOFT_NO_CACHE=1", none, set])} {process::path(beside())} {process::flag(first)} {process::flag(second)} {process::path("{d}/p.loft")}";
   r = c.run(timeout: 120000);
   gone: process::Command = "rm -rf {process::path(d)}";
   _ = gone.run();
@@ -38,7 +40,9 @@ fn test_native_without_a_compiler_interprets_and_says_why() {
   for m in ["--native", "--ship"] {
     s = run(m);
     assert(s.code == 0 && s.out.contains("sum 8"), "{m}: {s}");
-    assert(s.out.contains("the C backend needs a C compiler") && s.out.contains("LOFT_CC") && s.out.contains("running interpreted instead"), "{m}: {s}");
+    assert(s.out.contains("the C backend needs a C compiler") && s.out.contains("running interpreted instead"), "{m}: {s}");
+    // Each system has its own way out.
+    assert(s.out.contains("LOFT_CC") || s.out.contains("xcode-select --install"), "{m}: {s}");
   }
   s = run("--interpret");
   assert(s.code == 0 && s.out.contains("sum 8") && !s.out.contains("C compiler"), "it needs none: {s}");
@@ -66,7 +70,9 @@ fn test_a_check_needs_no_compiler() {
 // @falsified-at: b026b4078 — loft in loft ended with 1 and not a word.
 #test
 fn test_a_compiler_that_refuses_the_program_is_named() {
-  s = run("--native", set: "LOFT_CC=/bin/false");
+  // (Where a Mac has it, and where the others do.)
+  refuses = if exists("/usr/bin/false") { "/usr/bin/false" } else { "/bin/false" };
+  s = run("--native", set: "LOFT_CC={refuses}");
   assert(s.code == 1 && !s.out.contains("sum 8"), "{s}");
-  assert(s.out.contains("rejected the C this program was written as") && s.out.contains("/bin/false"), "{s}");
+  assert(s.out.contains("rejected the C this program was written as") && s.out.contains(refuses), "{s}");
 }

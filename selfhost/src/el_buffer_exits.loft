@@ -14,6 +14,7 @@ use binds;
 use own;
 use el_ex_base::*;
 use el_rows;
+use scope_held_places;
 
 // One assignment `Set(var, val)` of a callee's body, as `Parser::callee_buffer_exits` collects
 // them (`assigns`).
@@ -263,7 +264,8 @@ pub fn callee_forwards_foreign_store(b: ir::Bundle, d: integer) -> boolean {
 
 fn tail_forwards(b: ir::Bundle, n: ir::Node) -> boolean {
   match el_ir::unspan(n) {
-    NdCall { def_nr, args } => !hands_hidden_heap_buffer(b, def_nr, args) && heap_answer(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid),
+    // A place of a parameter (`s.l`) is a view: the exit copies it into the buffer (loft#3656).
+    NdCall { def_nr, args } => !scope_held_places::names_a_place(b, def_nr) && !hands_hidden_heap_buffer(b, def_nr, args) && heap_answer(b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid),
     NdBlock { block } => len(block[0].operators) > 0 && tail_forwards(b, block[0].operators[-1]!),
     NdInsert { items } => len(items) > 0 && tail_forwards(b, items[-1]!),
     NdReturn { inner } => tail_forwards(b, inner),

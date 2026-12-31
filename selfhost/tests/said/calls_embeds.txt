@@ -1,4 +1,5 @@
 === a_librarys_declaration_brings_the_librarys_own_file
+--- needs node clang wasm-ld wasm-opt
 --- file- app/assets/lib.pack
 CONSUMER-DECOY-BYTES
 --- file app/loft.toml
@@ -26,6 +27,7 @@ TElCUkFSWS1PV04tQllURVM=
 --- lacks app/app.html
 Q09OU1VNRVItREVDT1ktQllURVM=
 === a_librarys_declaration_brings_the_librarys_own_file_on_the_c
+--- needs node clang wasm-ld wasm-opt
 --- file- app/assets/lib.pack
 CONSUMER-DECOY-BYTES
 --- file app/loft.toml
@@ -53,6 +55,7 @@ TElCUkFSWS1PV04tQllURVM=
 --- lacks app/app.html
 Q09OU1VNRVItREVDT1ktQllURVM=
 === a_page_carries_only_the_files_its_program_names
+--- needs node clang wasm-ld wasm-opt
 --- file loft.toml
 [package]
 name = "named"
@@ -99,6 +102,7 @@ path = "release.jks"
 --- loft 1 --native-c --html out.html named.loft
 loft.toml: [[embed]]: `/release.jks` cannot be packed: `[android]` in loft.toml names it to sign the app, and what is packed can be read by everyone who has the app or the page
 === the_embedded_file_is_the_one_the_program_would_open
+--- needs node clang wasm-ld wasm-opt
 --- file- assets/game.pack
 BESIDE-THE-MANIFEST
 --- file loft.toml
@@ -118,6 +122,7 @@ QkVTSURFLVRIRS1QUk9HUkFN
 --- lacks page.html
 QkVTSURFLVRIRS1NQU5JRkVTVA==
 === the_embedded_file_is_the_one_the_program_would_open_on_the_c
+--- needs node clang wasm-ld wasm-opt
 --- file- assets/game.pack
 BESIDE-THE-MANIFEST
 --- file loft.toml

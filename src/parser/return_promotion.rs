@@ -1046,6 +1046,18 @@ impl Parser {
                 Self::delivered_leaf_reads(t, var, remint)
                     || Self::delivered_leaf_reads(f, var, remint)
             }
+            // A `return_source` block reads its source into a handle first and copies from the
+            // handle (`bind_return_source`): what the bind reads is the copy's source.
+            Value::Block(bl)
+                if bl.name == "return_source"
+                    && !bound_source_read_off()
+                    && bl.operators.iter().any(|o| {
+                        matches!(o.unspan(), Value::Set(_, source)
+                            if Self::delivered_leaf_reads(source, var, remint))
+                    }) =>
+            {
+                true
+            }
             Value::Block(bl)
                 if bl.name != "Object"
                     && !bl
@@ -1349,7 +1361,16 @@ impl Parser {
             // alias the outer call's destination with its own argument.
             let site_value = body.last().and_then(|t| self.site_value_ref(t));
             let unread_call_buffers = self.unread_call_buffers(body);
-            let is_plain_fn = !self.data.def(self.context).name().contains("__lambda")
+            // (`@FR-F-Ret` — the function a default became reserves its buffer between the passes,
+            // as a lambda does, so a local that may not be renamed waits for it: grown into the
+            // buffer, a local bound to a branch dropped the caller's list for the arm's.
+            // `LOFT_NO_DEFAULT_AWAITS_BUFFER=1` lets it grow.)
+            let def = self.data.def(self.context);
+            let is_plain_fn = !def.name().contains("__lambda")
+                && (!def.label().contains("___dflt_")
+                    || crate::env_once!(
+                        std::env::var_os("LOFT_NO_DEFAULT_AWAITS_BUFFER").is_some()
+                    ))
                 && self.data.def_type(self.context) == crate::data::DefType::Function;
             // @PLN85 D-own-1 slice 3 — the per-var verdict sentinel (trace only):
             // one line per promotion verdict so the corpus's coverage of every
@@ -1608,6 +1629,9 @@ impl Parser {
                                 // backing.  Without it the local's store was the answer —
                                 // one store per call that no caller frees.
                                 Type::Optional(inner) => {
+                                    // (`{ { …; v } }`, a block the program wrote around it, is
+                                    // answered by its last value: left raw, one store per call.)
+                                    let tail = Self::nullable_block_tail(tail);
                                     if let Type::Vector(elm, _) = inner.base()
                                         && Self::split_nullable_vector_tail(
                                             tail,
@@ -2641,6 +2665,13 @@ fn binds_from_coalesce(code: &Value, v: u16) -> bool {
         }
     });
     hit
+}
+
+/// `LOFT_NO_BOUND_SOURCE_READ=1` — a return copy whose source is read into a handle first is
+/// asked for the handle only, so the copy's work ref may take the buffer the source is in: the
+/// buffer is cleared and then copied from itself (loft#3614).
+fn bound_source_read_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_BOUND_SOURCE_READ").is_some())
 }
 
 /// Does `op` assign `v` anywhere inside it (loft#2673)?

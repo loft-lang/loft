@@ -45,9 +45,14 @@ assumption.  A site enforcing a rule cites its `@FR-R-…` tag
                  it also has no checking form (the ownership / buffer family:
                  O-LazyBuffer, O-Move's adopt, O-Buffer's reuse, R-Place,
                  R-InPlaceLiteral, R-ValueRecord) its falsifier is the SWITCH A/B: the
-                 script corpus and the consumer suites run with the switch off and
-                 on, and any output difference is a defect.  Such a rewrite lands
-                 only with that A/B green (`.github/workflows/switch-ab.yml`).  The A/B
+                 script corpus and the language suite run with the switch off and
+                 on, and any output difference is a defect.  Every switch has a word
+                 in `scripts/switch_kinds.tsv`, and `optimisation` is the word this
+                 clause asks about; a difference a rule was read for stands in
+                 `scripts/switch_texts.tsv`.  The A/B of a rewrite runs before it lands, by hand
+                 (`scripts/switch_ab.py`, or `.github/workflows/switch-ab.yml` with
+                 `switch=`); in the week it is added or changed; and for every
+                 release, with every other optimisation.  The A/B
                  compares SEMANTICS, per (R-Escape): an `advice[avoidable-copy]` and a
                  store dump's `bc:` offset report a representation and are not compared.
                  CURE CLAUSE: a switch whose off form is a DEFECT a cure removed (kept as
@@ -55,8 +60,9 @@ assumption.  A site enforcing a rule cites its `@FR-R-…` tag
                  LOFT_NO_APPEND_STAGING) cannot be A/B-clean.  Its falsifier is the
                  reverse: each guard written to catch that defect declares it
                  (`// @catches: LOFT_NO_<CURE>`) and MUST move with the switch, and a
-                 declared guard that stops moving is a defect of its own.  Every other
-                 program is compared under the cure's switch as under a rewrite's.
+                 declared guard that stops moving is a defect of its own
+                 (`scripts/catches_records.py`, in every PR).  Its word is `fix`, and no
+                 other program is run under it.
                  CENSUS CLAUSE: a rewrite counts each site it ADMITS
                  (`rewrite_census::fired("R-…", n)`, never at a decline), and the
                  counts over the benches, per compiled writer (the Rust and the C
@@ -2621,7 +2627,8 @@ Sites: `generation::range::{range, op_range, range_vars, plain_form}`, the range
                  temps.  A product by a literal keeps `loft_mul` (its bounds fold against the
                  constant) and tests its null answer.  An operator (R-GuardedChain) admitted
                  is that rule's; a memoised subchain ((R-Invariant)) is a leaf.  Only inside a
-                 loop, and one operator only where the local carries itself (`acc = acc + e`).
+                 loop, and one operator only where the local carries itself (`acc = acc + e`);
+                 the same for a chain over one value and literals: `l = 2 * i + 1` stays checked.
                  C only; not under the release-pass probe ((R-Counter)'s probe clause).
 
   (R-StickySum)  a loop's integer SUM — a local every mention of which inside the loop is its
@@ -4125,7 +4132,9 @@ read it.  Guard
                  the intersection.  A variant counts as ranging a call only when it
                  turns at least three operators plain that the plain body keeps
                  checked — its own, and those of the callee variants it newly
-                 ranges, three deep.  Inside the guarded copy a
+                 ranges, three deep.  Where files are built apart, these counts read
+                 only the bodies the writing unit holds: a callee of another file runs
+                 and gains nothing.  Inside the guarded copy a
                  local's derived range is kept only when every assignment of it in the
                  whole function lies in the block and it never escapes by reference.  A
                  call there — or inside a ranged variant — whose every integer argument
@@ -6430,7 +6439,7 @@ FROM a value local derives its destination once (seven element lookups for one r
 
 **Landing (R-Switch).**  `(R-Rebind)`, `(R-Compact)` and `(R-Const)` are parse- or
 scope-pass rewrites the interpreter shares, so their falsifier is the switch A/B over
-the corpus and the consumer suites — `LOFT_NO_REBIND_PLACE`, `LOFT_NO_COMPACT`,
+the script corpus and the language suite — `LOFT_NO_REBIND_PLACE`, `LOFT_NO_COMPACT`,
 `LOFT_NO_CONST_VIEW` — with `LOFT_POISON` / `LOFT_STRICT_STORES` / the native leak check
 armed on every cell, since three of the four move a RELEASE (the old field's heap, the
 dropped elements, the copy that is no longer made).  `(R-ValueLocal)` is generation-time

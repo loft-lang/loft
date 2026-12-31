@@ -1298,6 +1298,9 @@ struct SiteRec {
     yields: Pts,
     /// A vector literal's backing: what it holds is what is put in it (`State::placeholders`).
     backing: bool,
+    /// The empty store a collection's null gives it (`null_init_mints`): it holds what is put in it
+    /// too, and a path that puts nothing there owes no hook.
+    of_null: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -2941,16 +2944,28 @@ fn fn_param_copy(function: &crate::variables::Function, val: &Value, value: &Val
 
 /// Does `v` end — through its blocks' tails and both arms of every `if` — in tuple literals
 /// only, with at least one branch on the way?
-fn branch_ends_in_tuples(v: &Value) -> bool {
-    fn tails(v: &Value, branched: bool) -> Option<bool> {
+fn branch_ends_in_tuples(data: &Data, v: &Value) -> bool {
+    fn tails(data: &Data, v: &Value, branched: bool) -> Option<bool> {
         match v.unspan() {
-            Value::If(_, a, b) => Some(tails(a, true)? && tails(b, true)?),
-            Value::Block(bl) => tails(bl.operators.last()?, branched),
+            Value::If(_, a, b) => Some(tails(data, a, true)? && tails(data, b, true)?),
+            Value::Block(bl) => {
+                let at = value_statement(data, &bl.operators)?;
+                tails(data, &bl.operators[at], branched)
+            }
             Value::Tuple(_) => Some(branched),
             _ => None,
         }
     }
-    tails(v, false).unwrap_or(false)
+    tails(data, v, false).unwrap_or(false)
+}
+
+/// The statement a list of them answers with: the last that is no release, for the scope pass
+/// puts a scope's releases after its tail (`{ …; (a, b); OpFreeRef(__disp_1) }`).
+fn value_statement(data: &Data, ops: &[Value]) -> Option<usize> {
+    ops.iter().rposition(|op| {
+        !(crate::op_sets::is_release_statement(data, op)
+            || crate::op_sets::is_release_guard(data, op))
+    })
 }
 
 /// Does a vector or keyed local's first null init mint a store (`bind_lowering`'s answer)?

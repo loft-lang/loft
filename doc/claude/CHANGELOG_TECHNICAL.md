@@ -10,6 +10,62 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A loop over a key range holds its source in a local (loft#3281, loft#3283)
+
+`parser/collections.rs::hold_range_source` (in loft `el_ex_key_range::range_source`) binds the source of a key range or a
+partial key ahead of the walk, as `hold_loop_value` does for a whole collection, so `OpIterate` and every `OpStep` read
+one place (`@FR-I-For`).  A place that cannot move is read as it was.  `viewing_its_holder` names the record a `!` or a
+`??` holds as what such a local borrows, so it frees nothing of its own (`@FR-H-FreeTwice`).
+
+### A place a function value answers keeps its owner in an arm (loft#3624)
+
+`a = if c { [E { k: 5 }] } else { f(p) }`, `f` a function value that answers its `&` argument (`@FR-B-RefType-Return`,
+`@FR-H-FreeTwice`), both halves.  `Parser::vec_arm_copies` asked for the bind to be written out per arm for every call
+through a function value, because what such a call answers has no owner of the caller's.  A place has one, the argument's:
+the arm is judged as the same call by name is, unless it reads the local it replaces (`@FR-O-Detach`).  The store records
+report the fault with `LOFT_NO_PLACE_ANSWER_ARM=1`.
+
+### A closure an arm's call answers has one owner
+
+`a = if c { h(i) } else { … }`, `h` a function value (`@FR-L-CapOwn`, `@FR-H-FreeTwice`), both halves.
+`Scopes::arm_bind` lifted the closure `h(i)` answers into a temp of the arm, though `a` owns it: both released it.
+Where `a` outlives a loop's pass, a local whose closure an arm gives to `a` released it at its own next assignment,
+after `a` had: `closure_keep::given_on` names such a local and its rebind releases nothing; one that nothing names
+afterwards is set to null at the hand-over, so `a` stands aside for no dead name.  And the null the parser puts ahead of
+a choice was dropped by the scope pass after the release it stands for, so an arm not taken in the next pass released
+the old closure again.  None of them adds a store test.  The store records read the answer as a store of the caller's
+and report all three (`Run::fresh_value_call`).  Switches: `LOFT_NO_ARM_CLOSURE_BINDING=1`,
+`LOFT_NO_GIVEN_ON_DECLINE=1`, `LOFT_NO_CLOSURE_RENULL=1`.
+
+### An arm that hands on a generic's list releases its own list alone
+
+`materialize_vector_arms_collect` released the backing an arm's block type names, meant for a literal that lost its borrow
+list.  The arm of a generic call carries the type of the whole branch, so that was the other arm's backing, which this
+path never wrote (`@FR-H-Free`).  An arm whose own local was released releases nothing more.  No release carried it.
+
+### A `??` answer is not copied out of a buffer already cleared (loft#3614)
+
+In a circle of calls, `f(h!.n) ?? Leaf { … }` at a tail or a `return` leaves the `??` temp in the return buffer.  The copy
+read it through a handle (`__ret_src_N`), so `Parser::delivered_leaf_reads` did not see that the source was the buffer,
+and the buffer was cleared before the copy (`@FR-F-Ret`, `@FR-H-CopySelf`).  It reads what the handle is bound from now
+(`LOFT_NO_BOUND_SOURCE_READ=1` does not), and the store records report such a clear (`copy_source_in`).  No release
+carried the fault.
+
+### A statement whose answer is dropped counts as the write it is (loft#3602)
+
+`use_analysis::Uses::visit` (in loft `scope_use_analysis::visit`), which finds the copies a view can stand in for
+(`LOFT_NO_BORROW_ELIDE`), took every `Drop` node for a release and passed over what it holds.  It visits the expression
+now, so `v.remove(0);` and `take(v);` keep `v` a copy, as `b = take(v);` did (`@FR-B-Copy`).
+
+### Only a value whose type has a `?` becomes a `boolean` by itself (loft#3225)
+
+`parser/truth.rs` (in loft `selfhost/src/el_truth.loft`) asks `(E-Truthy)` once, where program text puts a value in the
+place of a `boolean`: `convert_condition_at`, `!`, a store (`convert`) and an arm or `??` default beside a `boolean`
+(`convert_joined`).  A type without `?` is `test-not-written`, with the test in the message.  A list, a keyed collection
+or a record with a `?` is converted by its null test.  Tests the parser builds itself, a `null =>` arm among them, never
+come there.  `constant-condition`, `redundant-null-negation` and `LOFT_NO_CONSTANT_CONDITION` are removed: what they
+warned of is refused.  @C69 is rewritten with it.
+
 ### A disk that fills is cleared for every agent at once
 
 Under 100 GB free `scripts/disk_janitor.sh` removes build output of every checkout and of every

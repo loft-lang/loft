@@ -1041,6 +1041,24 @@ impl Scopes<'_> {
         }
     }
 
+    /// The assignments of null, right after `stmt`, to the names whose closure it gave to its target
+    /// and that nothing names again (`ClosureKeep::spent`).
+    pub(super) fn spent_givers(&self, stmt: &Value) -> Vec<Value> {
+        let Value::Set(h, rhs) = stmt.unspan() else {
+            return Vec::new();
+        };
+        if self.closure_keep.spent.is_empty() || !self.closure_keep.owning.contains(h) {
+            return Vec::new();
+        }
+        let mut spent: Vec<u16> = var_mentions_in(rhs)
+            .into_keys()
+            .filter(|x| self.closure_keep.spent.contains(x))
+            .map(|x| *self.var_mapping.get(&x).unwrap_or(&x))
+            .collect();
+        spent.sort_unstable();
+        spent.into_iter().map(|x| v_set(x, Value::Null)).collect()
+    }
+
     /// `@FR-L-CapOwn` at a REBIND of a fn-ref local that holds a CALL's closure: `(before,
     /// after)` the statement, or `None` where it is not such a rebind (loft#1609).
     ///
@@ -1070,6 +1088,9 @@ impl Scopes<'_> {
         };
         let v = *self.var_mapping.get(ov).unwrap_or(ov);
         if Self::rhs_moves(rhs, *ov, data) || Self::rhs_moves(rhs, v, data) {
+            return None;
+        }
+        if self.closure_keep.given_on.contains(ov) || self.closure_keep.given_on.contains(&v) {
             return None;
         }
         if !matches!(function.tp(v).base(), Type::Function(..))
@@ -1196,6 +1217,10 @@ pub(crate) struct ClosureKeep {
     confined_records: Vec<u16>,
     pub(super) holders: Vec<u16>,
     pub(super) owning: HashSet<u16>,
+    /// The holders outside `owning` whose closure one in it takes over ([`given_on`]).
+    pub(super) given_on: HashSet<u16>,
+    /// Those of `given_on` that nothing names after the assignment they give in.
+    pub(super) spent: HashSet<u16>,
     /// Every capture a build writes: `(record, offset, captured local)`.
     captures: Vec<(u16, Value, u16)>,
     /// Every fn-ref closure half a build writes: `(record, offset)`.
@@ -1722,6 +1747,7 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         .copied()
         .filter(|h| !foreign.contains(h))
         .collect();
+    (out.given_on, out.spent) = given_on(&out, code);
     out.held = records_held(&out, data, function, code);
     if !mirrored
         && binds_all_move(&out, data, function, code)
@@ -1760,6 +1786,76 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         );
     }
     out
+}
+
+/// `@FR-H-FreeTwice` — the holders outside `owning` that give their closure to one in it which outlives
+/// the pass: `for … { f = h(i); a = if c { f } else { … } }` with `a` declared before the loop.  The
+/// name that lives on releases each closure at its next assignment, so the one that gave it must not
+/// release it at its own.  Where the taker's every mention lies in the pass, the taker is the one that
+/// stands aside at the end of it, and the giver keeps its release.
+///
+/// Beside them the SPENT ones: a giver that nothing names but the assignment it gives in, as the name
+/// an arm's own closure has.  It holds nothing after that assignment
+/// ([`Scopes::spent_givers`]), so the taker has no other name to stand aside for.
+/// `LOFT_NO_GIVEN_ON_DECLINE=1` finds none of either.
+fn given_on(keep: &ClosureKeep, code: &Value) -> (HashSet<u16>, HashSet<u16>) {
+    struct Givers<'a> {
+        keep: &'a ClosureKeep,
+        all: HashMap<u16, usize>,
+        given: HashSet<u16>,
+        /// The mentions of each giver in the assignments it gives in, and in those of null.
+        in_place: HashMap<u16, usize>,
+    }
+    fn walk(node: &Value, pass: Option<&HashMap<u16, usize>>, g: &mut Givers) {
+        let own = match node.unspan() {
+            Value::Loop(_) => Some(var_mentions_in(node)),
+            _ => None,
+        };
+        let pass = own.as_ref().or(pass);
+        match node.unspan() {
+            Value::Set(x, rhs) if matches!(rhs.unspan(), Value::Null) => {
+                *g.in_place.entry(*x).or_insert(0) += 1;
+            }
+            Value::Set(h, rhs)
+                if g.keep.owning.contains(h) && pass.is_none_or(|p| p.get(h) != g.all.get(h)) =>
+            {
+                let mut tails = Vec::new();
+                branch_results(rhs, &mut tails);
+                let named = var_mentions_in(rhs);
+                for t in tails {
+                    if let Value::Var(x) = t.unspan()
+                        && x != h
+                        && g.keep.holders.contains(x)
+                        && !g.keep.owning.contains(x)
+                    {
+                        g.given.insert(*x);
+                    }
+                }
+                for (x, n) in named {
+                    *g.in_place.entry(x).or_insert(0) += n;
+                }
+                return;
+            }
+            _ => {}
+        }
+        node.unspan().for_each_child(&mut |c| walk(c, pass, g));
+    }
+    let mut g = Givers {
+        keep,
+        all: var_mentions_in(code),
+        given: HashSet::default(),
+        in_place: HashMap::default(),
+    };
+    if !crate::env_once!(std::env::var_os("LOFT_NO_GIVEN_ON_DECLINE").is_some()) {
+        walk(code, None, &mut g);
+    }
+    let spent = g
+        .given
+        .iter()
+        .copied()
+        .filter(|x| g.in_place.get(x) == g.all.get(x))
+        .collect();
+    (g.given, spent)
 }
 
 /// `@FR-L-CapOwn`, `@FR-H-FreeTwice` — is a holder given both a closure built in the frame and one
@@ -3317,7 +3413,7 @@ pub(crate) fn value_may_carry_fnref(val: &Value, function: &Function, data: &Dat
 /// Can a value of type `tp` hold a fn-ref (and so a closure record)?  Scalars and text
 /// cannot; a function can; a record, an enum or a collection can where a member or element
 /// type can.  A type this does not know answers yes: the caller then keeps its run-time test.
-fn type_may_carry_fnref(tp: &Type, data: &Data, seen: &mut HashSet<u32>) -> bool {
+pub(super) fn type_may_carry_fnref(tp: &Type, data: &Data, seen: &mut HashSet<u32>) -> bool {
     let def_attrs = |d: u32, seen: &mut HashSet<u32>| {
         if d == u32::MAX || d as usize >= data.definitions.len() {
             return true;

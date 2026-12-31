@@ -27,6 +27,26 @@ neither changes anything (loft#3353).
 
 ### May need a change in your code
 
+**Only a value whose type has a `?` is a test by itself.**  `if n`, `!n`, `while len(v)` and a number, text, list or record
+stored where a `boolean` is declared asked whether the value was *there*, not what it held, so `if n` was true for `0`.
+With a `?` in its type (`n: integer?`) a value still answers that question.  Any other is refused, and the message writes
+the test out: *"`if` needs a `boolean`, and this is a value of type `integer`, … write the test: `n != 0`"*.  Write
+`n != 0`, `s != ""`, `len(v) > 0`, `r != null`, or `.ok()` for the answer of a file operation.  The two hints that
+warned of such a test, `constant-condition` and `redundant-null-negation`, are gone with it (loft#3225).
+
+**The name of a type is not a value.**  `x = Point`, `area(Shape)` and `return Color` compiled, and the name stood for
+`null`, so a forgotten `{ … }` or variant showed only much later.  All are refused now: *"`Point` is a type, not a
+value — `Point { … }` makes one"*.  Write the value that was meant, or `null` (loft#3456).
+
+**A list of an enum that keeps a closure with captures is refused.**  With `enum V { A { n: integer, h: fn(integer) ->
+integer }, B }`, `l = [A { n: 1, h: |x| { x + k } }]` compiled.  Such a list was right where the closure captured one
+number.  With a captured text or list, with two such closures, or with an element taken from a variable it gave wrong
+answers or stopped the program.  All of it is refused now, for a list, a hash, a `sorted` and an `index`, also of a struct
+that holds the enum, as it was for a struct with such a closure: *"a collection cannot hold `A`: its field `h` stores a
+closure with captures"*.  Keep the value in a variable and pass it on, or put the captured value in a field and give it
+to the function: `A { n: k, h: |x, n| { x + n } }` with `h: fn(integer, integer) -> integer`.  A function without
+captures is accepted as before, as long as no closure with captures is stored in that field (loft#3523).
+
 **A list of values with a drop hook is not copied into a field.**  `b = Pool { open: a.open }` and
 `b.open += a.open` compiled, and each element was released twice; both are refused now, as `d = a.open`
 was.  Build new values, `Pool { open: [for h in a.open { Handle { id: h.id } }] }`, or read the list
@@ -37,15 +57,16 @@ accepted and stored the bits of the fraction, and `t.0 = ["x"]` put texts in a l
 refused now, as they are for a field: *"expected integer, got float on assignment"*.  Convert the value first.
 A whole number given to a `float` member is converted; it read `0` before (loft#3502).
 
-**A write behind a counting link call is refused where its key moves the list.**  With `fn pick(e: E, i: integer) ->
-&D { e.hits += 1; e.ds[i]! }` and a `grow` that adds to `e.ds`, `pick(e, 0).h[grow(e, 1)] = null` and
-`pick(e, 0).l[grow(e, 0)] = 9` compiled, and the write was lost.  Take the key first: `k = grow(e, 1);`, then
-`pick(e, 0).h[k] = null`.  A read, `pick(e, 0).h[grow(e, 1)]`, answers from the record `pick` found, and a key that
-does not move the list is accepted as before.
-A record filed under a key and an element of a list that shares its records with a hash, an index or a sorted are
-refused for their value too: `pick(e, 0).h[3] = R { a: 3, l: grow(e, 9) }` needs `v = grow(e, 9);` first.  Two forms
-worked where the list happened to stay in place, and are refused all the same: `insert` and `remove` with a key that
-takes another element out of the outer list, `pick(e, 0).l.remove(cut(e, 0))`, or adds one that still fits.
+**A write behind a call that answers a link reaches its element when the key or the value moves the list.**  With
+`fn pick(e: E, i: integer) -> &D { e.hits += 1; e.ds[i]! }` and a `grow` that adds to `e.ds`, the writes
+`pick(e, 0).l[grow(e, 0)] = 9` and `pick(e, 0).h[4] = R { a: 4, l: grow(e, 9) }` compiled and were lost.  `pick` runs first and
+once, and the write lands in the element it answered, also where the right side inserts in front of it, removes one
+before it or reverses the list.  A `pick` whose answers name different places (`if a { e.ds[0]! } else { e.ds[1]! }`)
+has no such place to follow: a key that moves the list is refused there, and `k = grow(e, 1);` goes first.  So is a
+removal by key, `pick(e, 0).h[grow(e, 1)] = null`, a link to the place, and a write into a list that shares its
+records with a hash, an index or a sorted, for its key and for its value.  A read,
+`pick(e, 0).h[grow(e, 1)]`, answers from the record `pick` found.  Beside a `sort` a write lands in the element that
+stands there afterwards: take the value first, `v = f(e);`.
 
 **`coll[key] = record` is refused on a hash that shares its records with a list, by every path.**
 `shop.by_id[7] = item` was refused already; `town.shops[0]!.by_id[7] = item`, and a write through a link, were accepted
@@ -98,6 +119,13 @@ names too, so a program that has changed finds the same functions again (loft#32
 hash of the same records, `l += [r]` reached the hash of the wrong struct or of none.  Write inside the
 block that binds `l`, or give each list a link of its own.  Two lists of one struct, and reading through
 such a link, stay as they were (loft#3453).
+
+**A list that shares its records with a hash is not handed to a function held in a variable.**  With
+`struct S { es: vector<E>, by: hash<E[k]> }`, `f = add; f(s.es, 2)` added the record to the list and left the hash
+without it.  Which function `f` holds is not known at the call, so it is refused where the parameter is a `&` one:
+call the function by its name, which fills both now, or hand over the struct.  A function that writes
+`h[key] = record` is refused `s.by` for the same reason `s.by[key] = record` is, and a link that may name
+lists of two records is not handed on (loft#3466).
 
 **A JSON number is written back as the number it was.**  `12345678901234567890` in a `JsonValue` came back as
 `12345678901234567000`, `1e400` as `null`, and `-9223372036854775808` was null.  Such a number now keeps the
@@ -193,6 +221,24 @@ a value of its own.  Closures that only read the value are right now (loft#3364,
 `fn view(o: Holds) -> fn() -> integer { q = o.i; fn() -> integer { q.a } }` the closure still saw what the
 caller wrote into `o.i` afterwards, where every other plain bind is a copy.  To go on reading the caller's
 value, bind a link, `q = &o.i;`, or read it through the parameter, `fn() -> integer { o.i.a }` (#3016).
+
+**A write follows its element when the right side moves the list.**  In `v[1].n = f(v)`, with `f` inserting a record
+in front, the write landed in the record that stood at position 1 afterwards; it goes to the record that
+stood there when the line began.  `v[1] = f(v)`, `v[1].n += f(v)` and `v[1].l.insert(0, f(v))` go the same way,
+for a removal, a reverse and an insert, in the line itself or in the functions it calls.  Where the right side
+removes that very record the write goes nowhere, and a warning says so where the line itself names it.  This changes
+an answer: with `fn k(v: vector<D>) -> D { v.remove(1); D { n: 9 } }` and three records 1, 2 and 3, `v[1] = k(v)` leaves
+1 and 3, where it left 1 and 9.  A program that meant the position takes the value first: `x = k(v); v[1] = x;` (loft#3555).
+Not covered yet: a function that is handed a function value and calls it, `v[1].n = g(v, one)`.  There the write still
+lands in the record that stands at position 1 afterwards.  Take the value first there too.
+
+**A `for` over a list follows an insert made by a function it calls.**  In `for d in e.ds { f(e); d.n = 9; }`,
+with `f` inserting a record in front, `d` became a copy and the write was lost, with a message.  `d` and
+`d#index` now follow their element, as they do beside an insert in the body itself, whatever the function was
+handed: the list, the record that holds it, or a function value.  A function that removes one element through
+the record is followed too; one that sorts, reverses, or both inserts and removes is not, nor is one that calls a
+function value it was handed: `d` is a copy after it.  A program that
+relied on `d` being a copy says so with a name: `c = d; f(e); c.n = 9;`.
 
 **A record written into a place finds the place before it makes the value.**  In `v[i] = made()`, with
 `made` changing `i`, the record went to the place `i` named after the call.  It now goes to the place `i`
@@ -1195,11 +1241,173 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A loop over a key range reads its source once.**  `for p in made().a[1..9] { … }` called `made` again at
+every step, and `v[i]!.a[1..9]` went on in another collection when the loop's body changed `i`.  The same
+held for a partial key, `rev(…)`, a comprehension and a loop in a format string.  A closure in such a loop
+that keeps an element of a call's answer is now refused where the answer has an `operator drop`, as it was
+for a loop over the whole collection: put the answer in a variable first (#3281).
+
+**A loop over a `sorted` or an `index` in what a `!` holds no longer ends the program.**
+`for c in maybe(1)!.a { … }` stopped with "a store was freed twice" (#3283).
+
+**A list chosen beside a call through a function value is freed once.**  `a = if c { [E { k: 5 }] } else { f(p) }`, with
+`f` a function value that answers its `&` argument, released `p`'s list with `a`, and a later write to `p` could show in
+`a`.  `a` has a list of its own now, as where the function is called by its name (loft#3624).
+
+**A choice between closures in a loop leaves none behind.**  A local that a loop gives `if c { h(i) } else { f }`, with
+`h` a function value, no longer leaves a closure of each pass in memory.
+
+**A link that may name either of two lists of one struct writes both of them and their index.**  After
+`w = &s.es; if c { w = &s.more; }`, with a hash of the same records beside the lists, `w.remove(i)`,
+`w.insert(i, r)`, `w[i] = r`, `w[i] = null`, a `#remove` in a walk, `w += other` and `w = []` changed one list
+and left the other, or the hash, as it was.  Every list and the hash follow now, and `i` is a place in the list
+`w` names.  A function that is handed `w` and a closure that captured it do the same.  Also,
+`w = [r] + w` filed the records of the list in the hash twice, with a link to one list as well (loft#3591).
+
+**A list handed on by one function to another comes back once.**  `fn copy(o: vector<A>) -> vector<A> { l = o;
+either(l, l) }`, where `either` answers one of its parameters from a `return`, gave every element twice, or no element
+where the answer was a list made in `copy`.  Functions that call each other in a circle did the same.  Nothing was
+reported (loft#3586).
+
+**A record answered through functions that call each other is not freed under its owner.**  A function that answers its
+parameter by way of one declared below it, which calls back, was taken to answer a new record.  Its caller freed that
+record, and the list it came from then showed another value, or the program stopped with "a store was freed twice"
+(loft#3582).
+
+**A list appended to the hash of an absent record goes nowhere in the interpreter too.**  `e.k[7].h += q` and
+`e.k[7].h = q`, with no record 7, stopped the interpreter; a compiled program went on (loft#3581).
+
+**A record written below a call runs that call once, and first.**  In `rows(c)[at(c)] = made(c)`, `person(c).home =
+made(c)` and the same with a value that may be absent, `made` ran before `rows` and `person`; a tuple written into an
+element ran them once for each member; `rows(c) += [made(c)]` ran `rows` twice.  All run from left to right now, each
+part once, on both backends.  Through a function that answers a link this holds where the value moves no list
+(loft#3592).
+
+**A list written into an element below a call releases the call's answer once.**  `people().names[1] = ["Ann"]` and
+`people().names[1]! += ["Ann"]` released the answer twice, and in a loop the next write could land in released room.
+An append to a list in a tuple below a call, `pairs()[1]!.1 += [9]`, runs the call once (loft#3600).
+
+**A length reads what was appended to a captured list.**  In `match s.nodes[0] { N { xs } => { add(s); xs += [7]; len(xs) } }`,
+where `add` moves the list `xs` lies in, the warning `lost-write` said that nothing reads `xs` after the append, so a
+build that refuses warnings refused a right program.
+
+**A write through a link to a link is not called lost.**  `a = &v; c = &a; c[0] = 1` writes `v`, and got the
+warning `lost-write` all the same, so a build that refuses warnings refused it.  The same held for a link to a
+`value struct`: `q = &s.h; q.t += "?"` (loft#3446).
+
+**An index outside a list is reported once, and not where you ask for it.**  `v[9]` was reported twice where the
+records of the list belong to a hash or an index as well, and in a list of an enum with fields.  A read that the
+program tests, `x = v[9]; if x == null { … }`, was reported there too, and in a library function that answers a text
+(loft#3517, loft#3518, loft#3519).
+
+**A number that does not fit the list a `[for …]` fills takes the element's default.**  With `n = 300`,
+`m: vector<i8> = [for i in 0..2 { n + i }]` stored `[-128,-128]`, a `vector<u32>` took -5 as 4294967291, and an
+`i32` list lost the high part of each number.  They hold `[0,0]` now, and null in an `i32` list, as `x += n`
+does, in a local, a field, `+=`, an argument and an answer; the compiler says so with the advice
+`narrow-fallback`, and a log names each number.  A fallback in the body is used:
+`[for i in 0..2 { (n + i) ?? 7 }]` gave `[0,0]` and gives `[7,7]`.  `s.m = [for …] else { … }` and
+`s.m = other else { … }` were refused; the `else` runs when a number did not fit or when there is no such
+place (loft#3575).
+
+**A loop between two constants proves its variable.**  `for i in 0..10` counts from 0 to 9, so `v += [i]` into a
+`vector<u8>` and `x: u8 = i` compile, and `[for i in 0..10 { i }]` gives no advice.  They were refused, or
+advised about, as for any `integer`.  Where the body writes the variable (`i += 300`) they still are (loft#3575).
+
+**A list keeps its own length where its source holds another `[for …]`.**  `[for x in more([for j in 0..3 { j }]) { 5 }]`
+had three items whatever `more` answered: the outer list took the inner range for its own (loft#3601).
+
+**An element outside a list of an enum with fields counts as absent.**  `if v[9] { … }`, `!v[9]` and a `match` with
+a `null` arm took it for a value that is there (loft#3519).
+
+**Editing a library file no longer makes a right program refused.**  A module that names a type of the file that loads
+it (`pub use inner::*;`) ran the first time, and after an edit of the library `--native` answered `Undefined type …` at
+every run (loft#3598).
+
+**What a build says, it says once.**  A package that needs a newer loft was also called not found, after four times the
+real reason (loft#3595), and a program with a function the C backend refuses could say each of its warnings twice
+(loft#3594).
+
+**A library file keeps its warnings after you edit it.**  In a program without a `loft.toml`, the build after an edit of
+a file it imports said none of that file's warnings, and neither did any later `--native` run (loft#3590).
+
+**A changed copy of a list leaves the list it was copied from alone, also where the answer of the
+change is not used.**  In a function that copies its parameter, `v = list; v.remove(0);` took the
+element out of the caller's list, and so did a call of a function that changes `v` through a `&`
+parameter, when nothing read its answer (#3602).
+
+**A bracket too many in a `match` no longer hangs the compiler.**  `match n { 1 => 2 ] }` took
+memory until none was left; it is refused at the bracket now.  And `x = [null]`, a list of only
+`null` without a type, was refused with *"Expect token ;"*; the message now asks for the type, as in
+`x: vector<integer?> = [null]` (loft#3596).
+
+**A write into the answer of a call runs the call first again.**  In `mk(c)[at(c)] = grow(c)` the index and the value
+ran before `mk` where one of them lengthened a list, on both backends.  It runs from left to right now, each part
+once, also for a literal, a comprehension or a slice.  For a choice it decided which list was written:
+`(if c.log == "" { c.ks } else { c.ms })[i(c)] = grow(c)` took the branch that held after `i` had run.
+
+**A program that uses `engine_host` builds as a page.**  `loft --html` refused it and called the
+wasm toolchain incomplete.  `run_local` and `run_client` now run in a page as they do on a native
+seat, with `client_send`, `post` and `http_fetch`; a program that listens is told that a page cannot
+be connected to (loft#3476).
+
+**The name of an argument takes part in which function a call reaches.**  With `fn f(a: integer)` and
+`fn f(a: integer, b: integer)`, `f(1, b: 4)` was refused with *"Unknown parameter 'b'"*, and `f(a: 3)` beside an
+`f(s: text)` was called ambiguous.  Each named argument is now held against the parameter it names, for a method
+too (loft#3462).
+
+**What a call answers by `&` is copied by a plain `a = f(n.es)`, whatever was given to it.**  Where `f` takes a list or
+a record by `&` and answers that link, a variable was copied and a field was shared: a write to `a` changed `n`, in
+silence.  Write `a = &f(x)` where the link is wanted (loft#3567).
+
+**A list written in parts reaches the hash beside it.**  In a struct whose list and hash share their records,
+`b.v = [x] + more` put `x` in the hash twice.  In a struct literal, `Box { h: [], v: [x] + more }` put only `x` in the
+hash, and `v: [for …]` put nothing there.  The hash now holds each record of the list once (loft#3549).
+
+**A list is read before the value made from it is written, whatever holds it.**  With `u` a variant that holds
+`[1, 2, 3]`, `u.w = [9] + u.w` gave `[9, 9]` and `u.w += [for x in u.w { … }]` never ended; a list in a tuple
+member's record, and `q.rs[i]!.w = [9] + q.rs[0]!.w`, lost their values the same way (loft#3560).
+
+**The count of `[x; n]` may read the list it goes into.**  `v += [7; len(v)]` ended the function there, without a
+word (loft#3561).
+
+**`[x; n]` works for a record type that a hash also holds.**  It made one record and left the rest of the list
+pointing at nothing, and a program built with `--native` was refused.  In a list that shares its records with a hash,
+the copies now reach the hash as well (loft#3562).
+
+**A field of one variant is asked for through a tuple too.**  `t.0.n`, where `n` belongs to another variant than the
+one `t.0` holds, read the bytes that stood there, and a write changed them.  It now answers `null` and ignores the
+write, as it does for a variable (loft#3563).
+
+**A closure in a field of an enum keeps what it captured.**  It answered a wrong value where the field stood before a
+number, where another variant had a function in the same place, and after the value was copied.  Two functions that
+stored a closure over the same name in one field released its list twice (loft#3522, loft#3523, loft#3527).
+
+**A list handed on by a generic function, or by a method that variants define, is released once.**  `fn f<T>(v: T) ->
+vector<T> { g(v) }` and a variant's method used in place stopped the program or read released memory
+(loft#3511, loft#3431).
+
+**A generic function may answer a list of a type declared below it.**  Called in a format string it was not run, and a
+default that a generic struct computes had to stand above its use (loft#3510).
+
+**A program builds a second time as it did the first.**  A changed program that calls a generic library function over a
+number stopped the compiler, one that imports it with `*` was told the function is unknown, and one that calls a
+library's method of a variant did not link after a build with `LOFT_DENY_WARNINGS=1` (loft#3506, loft#3515, loft#3493).
+
+**A function that is handed a list writes the hash beside it too.**  `add(s.es, 2)`, where `es` shares its records with
+a hash, an index or a sorted list of the same struct, wrote the list alone, and `s.by[2]` read null.  Every member is
+kept now, whatever the function does: add, insert, remove, sort, replace the list, or hand it on.  It holds for a method,
+a generic function and a function of a library as well (loft#3466).
+
 **A write to a list that shares its records with a hash works its path out once.**  With `rs: vector<R>` and
 `h: hash<R[a]>` in one struct, `pick(e, 0).rs.clear()` and `pick(e, 0).h[2] = null` called `pick` twice, and it is
 called once now.  A call in the index, the key or the value that is itself handed a record or a list can still
 make the path run again.  And `x#remove` in a loop over `pick(e, 0).rs` takes the record out of every member; a
 `sorted` one kept it.
+
+**A list a function hands on is released wherever its answer goes.**  With
+`fn names(j: JsonValue) -> vector<text> { j.keys() }`, each `h.ks = names(j)`, `t = (names(j), 1)` and
+`v = if c { names(j) } else { [] }` left a list behind, and a long loop ended in `store table exhausted`.  So did
+a function that answers such a list from an arm, a `match` or a call of itself (loft#3540).
 
 **A list appended to nothing is no longer lost.**  Where a member of a tuple held `null`, `t.0 += [7]` left it
 `null`, and where a local did, `x = [7]; v += x` did the same.  Each now starts from an empty list (loft#3473, loft#3501).
@@ -1212,6 +1420,65 @@ and so did `(a, b) = f()` where `f` answers a list that may be absent (loft#3474
 
 **A hash, index or sorted list in a tuple takes what is written to it.**  `t.0 = [L { n: 7 }]` left it empty,
 or stopped the program, and records appended from a name or a `[for …]` were lost (loft#3504).
+
+**A record chosen by an `if` is there after `??`.**  `y = (if c { R { id: 1 } } else { null }) ?? R { id: 5 }`
+warned at `y.id` that `y` may be absent, which it cannot be (loft#3492).  So did `?? return`, `?? break` and
+`?? continue` (loft#3529).
+
+**An arm that writes `null` in its tuple goes beside a call in any order.**  `if c { pair() } else { (null, 5) }`
+was refused where `pair` answers a tuple with a record, a text or a list there; with the arms the other
+way round it was accepted.  The member may be absent now, whichever arm comes first (loft#3486).
+
+**A tuple a call answers goes where a member may be absent.**  With `fn mk() -> (Leaf, integer)`, a
+function declared `-> (Leaf?, integer)` could not answer `mk()`, and `t: (Leaf?, integer) = mk()` was
+refused too, while the written tuple `(Leaf { n: 1 }, 2)` was accepted in both places.  The call's
+tuple goes in as well now: answered, bound, passed, put in a list or written into a field.  Two
+things that went wrong beside it are cured: a record with an `operator drop` in a tuple whose number
+was widened (`t: (Res, float) = make()`) ran its hook twice, and a generic answering `(T?, T, integer)`
+from a call that answers `(T, T, integer)` gave wrong values (loft#3524).
+
+**A tuple written from its own members swaps them.**  `b.t = (b.t.1, b.t.0)` on `(1, 2)` gave `(2, 2)`:
+each member was stored before the next was read, in a field, a list element and a nested tuple, and also
+where a link, a call or a closure read the place.  The right side is evaluated whole first now
+(loft#3530).
+
+**An enum value in a stored tuple can be made absent.**  With `t: (Shape?, integer)` as a field,
+`b.t = (null, 7)` and `b.t.0 = null` left the shape that stood there, and so did any other value that was
+absent; in a loop, `(v[i], i)` with an absent element gave the shape of the round before.  The place holds
+`null` now (loft#3534).
+
+**A tuple written whole through a link goes to the place the link names.**  After `e = &v[0]`, or a link to a
+tuple field, `e = (9, 2)` wrote over the start of the list's memory: the values were wrong, or the program
+stopped (loft#3548).
+
+**A tuple with a list goes into a list element when compiled too.**  `v[0] = ([9], 2)` was refused by the
+compiled program alone, and a hash there left its memory behind when interpreted (loft#3535).
+
+**A generic writes a tuple through its `&` list.**  `fn put<T>(v: &vector<(T, integer)>, x: T) { v[0] = (x, 2); }`
+was refused with "Parameter 'v' has & but is never modified", and so was a tuple written to a field of a
+generic struct, `b.t = (x, 2)` (loft#3536).
+
+**A generic's list of tuples takes a member that may be absent.**  `fn mk<T>(x: T) -> vector<(T?, integer)> {
+[(x, 2)] }` was refused, while the same function written for one type was accepted (loft#3537).
+
+**A tuple with a record in it keeps its numbers where the widths differ.**  A function's `(u8, u16, L)` that
+went into an `(integer, integer, L)` gave wrong numbers, and 300 went into a `u8` as 44 without a word.  The
+first is right now, and the second is refused, as it was for a tuple of only numbers (loft#3556).
+
+**A list built from another list's tuples leaves them there.**  `w: vector<(integer, float)> = [for x in v { x }]`
+over a list of `(integer, integer)` gave the right numbers and then stopped with an error, and with a filter it
+crashed (loft#3557).
+
+**The prompt takes the names a file takes.**  `struct Other { z: integer }` was refused at the prompt because
+the standard library has an enum variant of that name, while a file accepts it.  Your own names go first now,
+as in a file (loft#3516).
+
+**A mistake at the prompt changes nothing.**  A declaration that was refused still left its marks: a method
+with a typo could not be written again, and a second `struct` of the same name gave the first one its fields.
+What was declared before stays as it was now, and you can correct the mistake (loft#3543).
+
+**The prompt answers a method of a library's record.**  `b.big()` printed nothing where `b` is a library's
+record with a private field.  It prints the answer now (loft#3544).
 
 **A slice that nothing reads is warned about.**  `e.v[0..1];` as a statement of its own stopped the compiler.
 It now runs, and gives the warning that other unused values give (loft#3477).
@@ -1277,6 +1544,21 @@ cur.kids[0]! } else { … }` left a record for each step after the first in a co
 where `ident` answers its argument, stopped the program with a store freed twice, and so did the method form
 `V { x: 1 }.me() ?? …`.  2026.12.0 was right (loft#3538).
 
+**A returned choice with a default releases each record once.**  Inside a `for` loop, `return (if c {
+ident(V { … }) } else { V { … } }) ?? p` stopped the program with "a store was freed twice" where `ident`
+hands its argument back, and left one record behind where the arm made the record (loft#3588).  With a
+parameter in an arm and a call in the default, `return (if c { made(i) } else { p }) ?? ident(V { … })`,
+every call left one behind, in a loop or out of it.
+
+**A list read out of a default is answered as a copy.**  `return (may(k) ?? mk(7)).l;`, and the same as the
+last expression or given to a name that had a list already, answered a view of a record that was released
+right behind it: garbage on the interpreter, a crash of the compiled program (loft#3277).
+
+**A name bound again from a choice with a default is released once.**  `t = (if c { ident(V { … }) } else {
+mk() }) ?? d`, where `t` had a value or is answered, stopped the program with "a store was freed twice" or
+answered another record's value (loft#3546).  So did `k = find(b) ?? return x;` and `k = find(b)!;` in a
+function that returns `k` on one path (loft#3564).
+
 **A choice or a block in front of `??` is released once.**  `r = { c = w[i]; c } ?? V { … }` stopped the
 program with "a store was freed twice" (loft#3208).  So did a function that answers `(if c {
 ident(V { … }) } else { null }) ?? V { … }`, where `ident` hands its argument back; that one could
@@ -1295,6 +1577,12 @@ generic both were right.
 **A part of an unwrapped or chosen answer is read from a record that is held, in a generic.**  Every part two
 steps below a `!` (`mo(x)!.b.xs`, `mo(x)!.b.n`) freed a store twice or read a released one, as did `w = mo(x)!.xs`
 where `w` is bound again or outlives the block (loft#3514).
+**Two kinds of lost write are reported now (`lost-write`).**  A name given a call's answer holds a copy,
+so after `b = whole(a)` a `b.n = 7` that nothing reads is lost, however the function hands its parameter
+back; only some forms were reported (loft#3488).  And in a pattern's arm a write to a captured number
+(`n += 1`), or to a captured list, hash or text whose place got a new value (`e = B; xs += [2]`), changes
+only what the capture holds; where no path reads it afterwards, the warning says so (loft#3132).  Your
+program answers as before; under `LOFT_DENY_WARNINGS=1` such a line now stops the build.
 
 **A list inside a chosen or unwrapped call's answer is released once in a generic.**  `w = (if c { mk(x) } else {
 mk(x) }).xs` and `w = mo(x)!.xs` in a generic function stopped the program with a store freed twice (loft#3509).

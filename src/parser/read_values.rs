@@ -376,6 +376,10 @@ impl Parser {
         {
             return None;
         }
+        // A generic's instance answers its list in a store of its own (loft#3554).
+        if self.data.answers_unnamed_list(*d) {
+            return Some(def.returned.clone());
+        }
         let buffer = *Self::collect_hidden_ref_args(v.unspan(), &self.data).first()?;
         // The holder is typed as a bind of the call is (`t = one()`, `t = mk()`): a result the
         // callee declares as a view of its buffer (`-> vector<H>["__retbuf"]`) views the

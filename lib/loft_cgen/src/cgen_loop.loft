@@ -751,10 +751,14 @@ struct SpecNode {
   bounded: boolean,
 }
 
-// The operators of a chain and how many of them no proof writes plain.
+// What the chain under an assignment holds: its operators; its operands that are no literal; the
+// operators no proof writes plain; and whether the assigned local is an operand, so that its value
+// waits on the chain every trip.
 struct Census {
   ops: integer,
+  values: integer,
   open: integer,
+  carried: boolean,
 }
 
 // The two-operand chain operator `v` is, as its name; "" for any other node.
@@ -775,13 +779,27 @@ fn call_args(v: ir::Node) -> vector<ir::Node> {
   }
 }
 
-// `chain_census`: the operators of the chain under `v` and the ones no proof writes plain.
-fn chain_census(x: Cx, w: W, v: ir::Node, c: Census) {
+fn is_int_literal(v: ir::Node) -> boolean {
+  match loop_shape::unspan(v) {
+    NdInt { n: _ } => true,
+    _ => false,
+  }
+}
+
+// `chain_census`: counts the chain under `v`, assigned to `var`.
+fn chain_census(x: Cx, w: W, v: ir::Node, var: integer, c: Census) {
   if invariant_of(w, v) >= 0 {
+    c.values += 1;
     return;
+  }
+  if loop_shape::var_of(loop_shape::unspan(v)) == var {
+    c.carried = true;
   }
   name = chain_call(x.b, v);
   if name == "" {
+    if !is_int_literal(v) {
+      c.values += 1;
+    }
     return;
   }
   args = call_args(v);
@@ -789,8 +807,8 @@ fn chain_census(x: Cx, w: W, v: ir::Node, c: Census) {
   if bitwise(name) || !range_proves(x, w, name, args) {
     c.open += 1;
   }
-  chain_census(x, w, args[0], c);
-  chain_census(x, w, args[1], c);
+  chain_census(x, w, args[0], var, c);
+  chain_census(x, w, args[1], var, c);
 }
 
 // `chain_nodes`: post-order nodes of the chain under `v`, each leaf evaluated into a temp in
@@ -892,17 +910,12 @@ pub fn spec_chain(x: Cx, w: W, var: integer, value: ir::Node, ind: integer) -> b
   if chain_call(x.b, value) == "" {
     return false;
   }
-  args = call_args(value);
-  c = Census { ops: 0, open: 0 };
-  chain_census(x, w, value, c);
-  // One operator is worth it only where the local carries itself: `acc = acc + e`.
-  carried = false;
-  for a in args {
-    if loop_shape::var_of(loop_shape::unspan(a)) == var {
-      carried = true;
-    }
-  }
-  if (c.ops < 2 && !carried) || c.open == 0 || chain_admitted(x, w, value) {
+  c = Census { ops: 0, values: 0, open: 0, carried: false };
+  chain_census(x, w, value, var, c);
+  // One operator, or a chain over one value, is worth it only where the local carries itself:
+  // `acc = acc + e`, `acc = acc * 31 + 7`.  In `l = 2 * i + 1` the checked operators fold against
+  // their literals, and the flag costs more than it saves.
+  if ((c.ops < 2 || c.values < 2) && !c.carried) || c.open == 0 || chain_admitted(x, w, value) {
     return false;
   }
   nodes: vector<SpecNode> = [];
@@ -1987,14 +2000,18 @@ fn distinct_version(x: Cx, w: W, lp: ir::Block, tests: &vector<integer>, pairs: 
     return false;
   }
   opaque = [false];
-  opt_non_sentinel::walk(ir::NdInsert { items: lp.operators }, fn(n: ir::Node) {
-    match n {
-      NdYield { inner: _ } => { opaque[0] = true; },
-      NdParallel { arms: _ } => { opaque[0] = true; },
-      NdCallRef { var: _, args: _ } => { opaque[0] = true; },
-      _ => {},
+  for op in lp.operators {
+    if !opaque[0]! {
+      opt_non_sentinel::walk(op, fn(n: ir::Node) {
+        match n {
+          NdYield { inner: _ } => { opaque[0] = true; },
+          NdParallel { arms: _ } => { opaque[0] = true; },
+          NdCallRef { var: _, args: _ } => { opaque[0] = true; },
+          _ => {},
+        }
+      });
     }
-  });
+  }
   if opaque[0]! {
     return false;
   }

@@ -9,7 +9,10 @@
 // needs) and the definition table (the Rust `Data`); the walk is in the `el_*` modules, one
 // subject each.
 use ir;
+use ir_base_names;
+pub use ir_base_names::(DefName, OP_PREFIXES);
 use crt;
+use file_paths;
 use per_file;
 use lex::*;
 use syntax::*;
@@ -20,12 +23,6 @@ use lex_syntax_diag;
 use el_walk_rec;
 use own;
 use program_layouts;
-
-// One `(source, name)` key of the definition table (`Data::def_names`).
-pub struct DefName {
-  pub key: text,
-  pub nr: integer
-}
 
 pub struct SourceKeys {
   pub has_removed: boolean,
@@ -81,7 +78,58 @@ pub struct LinkBind {
   pub read: ir::Node = ir::NdNull,
   pub def: integer = -1,
   pub held: integer = -1,
-  pub target: integer = -1
+  pub target: integer = -1,
+  // The list is `read`, or another list of the same record.
+  pub several: boolean = false
+}
+
+// A version of a function for a member of a linked group (`el_group_versions`): the function, its caller's
+// file and the fields it is made for (`key`), its name, and its definition, -1 where it was refused.
+pub struct GroupVersion {
+  pub key: text,
+  pub name: text,
+  pub d: integer
+}
+
+// `Parser::instance_origins`: the template instance `d` was made of, and what its variables are.
+pub struct InstanceOrigin {
+  pub d: integer,
+  pub template: integer,
+  pub vars: vector<integer>,
+  pub types: vector<ir::TypeT>
+}
+
+// What the variable `spelling` of a generic function is in a version of one of its instances.
+pub struct BoundVar {
+  pub spelling: text,
+  pub tp: ir::TypeT
+}
+
+// `Parser::captured_records`: the type of the record lambda `ctx` hands a list of over, read from the
+// slot at `off` of its closure record.
+pub struct CapturedRecord {
+  pub ctx: integer,
+  pub off: integer,
+  pub tp: ir::TypeT
+}
+
+// A link that may name one of several lists of one record where a call is handed it (`el_group_several`):
+// what reads the record where the call stands, its struct and one of the lists.  `link` is the variable in
+// function `ctx`, or -1 for a captured one, whose slot is at `off`.
+pub struct SeveralHanded {
+  pub ctx: integer,
+  pub link: integer,
+  pub off: integer,
+  pub def: integer,
+  pub field: text,
+  pub record: ir::Node
+}
+
+// Parameter `link` of a version is a list of the record in parameter `record`: `field`, or another one.
+pub struct LinkParameter {
+  pub link: text,
+  pub record: text,
+  pub field: text
 }
 
 // The binds of link `link` that reach a point of the body.
@@ -125,7 +173,9 @@ pub struct CapturedLink {
   pub target: integer = -1,
   pub ctx: integer = -1,
   pub nr: integer = -1,
-  pub binds: vector<LinkBind> = []
+  pub binds: vector<LinkBind> = [],
+  // The list may be another of the record: the link itself is in the slot beside (`LINK_SLOT`).
+  pub several: boolean = false
 }
 
 // A write at token `at` through link `link` of function `ctx`, kept until the body ends: a bind further
@@ -211,7 +261,7 @@ pub struct StepOver {
 
 // The work refs the work-buffer promotions added to a function and the order they stand in
 // (`Function::work_refs`, `Function::work_claims`), kept from one round to the next
-// (`LOFT_RENUMBER_VARS`): by definition number, empty for one with none.  Those the body claimed
+// (off: `LOFT_NO_RENUMBER_VARS`): by definition number, empty for one with none.  Those the body claimed
 // are not here: a stored body has none, and the added ones are ordered among themselves.
 pub struct WorkClaims {
   pub refs: vector<integer>,
@@ -404,6 +454,27 @@ pub struct OpenAssign {
   pub written: boolean
 }
 
+// `Parser::answer_flows`: how a body's answer comes about.  Step 0 is the return, and each edge
+// leads to a value it may be or look into; `params` are the steps that are a parameter.
+pub struct AnswerFlow {
+  pub caller: integer,
+  pub edges: vector<AnswerEdge>,
+  pub params: vector<AnswerParam>
+}
+
+// `callee` (-1: none) has to answer its argument `slot`.
+pub struct AnswerEdge {
+  pub from: integer,
+  pub to: integer,
+  pub callee: integer,
+  pub slot: integer
+}
+
+pub struct AnswerParam {
+  pub step: integer,
+  pub param: integer
+}
+
 // A call handed what holds an assignment's place: the parameter, and the steps from it.
 pub struct HandedPlace {
   pub callee: integer,
@@ -516,7 +587,10 @@ pub struct PendingImport {
   pub lib_source: integer,
   pub star: boolean,
   pub names: vector<ImportName>,
-  pub public: boolean
+  pub public: boolean,
+  // Where a name is written whose library was still being read, for the error if it is not there after all.
+  pub line: integer = 0,
+  pub pos: integer = 0
 }
 
 pub struct BodyBind {
@@ -845,6 +919,8 @@ pub struct El {
   // header sweep, which declares every item and steps over each function body; 2 the body
   // sweep, which reads each body into the definition the header sweep made; 0 otherwise.
   pub header_sweep: integer = 0,
+  // `LOFT_CHECK_SWEEP=1` (`el_sweep_check`): the program's definitions as the header sweep left them.
+  pub swept: vector<ir::Definition> = [],
   // `Parser::swept_fns`: the function the header sweep declared for each `fn`, by file and node.
   pub swept_fns: hash<SweptFn[key]>,
   // `Parser::forward_constants`: the constants whose type the header sweep could not know.
@@ -1097,6 +1173,8 @@ pub struct El {
   // The captures the lambda being read has read, and every write of one, by its own body or a
   // lambda nested in it (`Parser::relayed_capture_writes`): pass 1 fills it, pass 2 reads it.
   pub capture_reads: vector<CaptureRead> = [],
+  // The captures declared with a `?` that a proof read without it (`@FR-E-Truthy`), as those reads.
+  pub capture_proven: vector<ir::Node> = [],
   pub capture_writes: vector<CapWrite> = [],
   pub cap_writes: vector<CapWrite> = [],
   pub lambda_nests: vector<LambdaNest> = [],
@@ -1163,11 +1241,17 @@ pub struct El {
   // `Function::walk_replace` of each body the second pass read (`@FR-I-Replace`), by definition:
   // what `isolate_replaced_walk_sources` rewrites once every body exists.
   pub walk_replace: vector<el_walk_rec::WalkReplaceFn> = [],
+  // The calls in the walk being decided that move its list (`el_walk_call_follow`), and those of the walks
+  // that were decided, to be pointed at their followed forms.
+  pub walk_calls: el_walk_rec::WalkCalls = el_walk_rec::no_walk_calls(),
+  pub walk_marked: vector<el_walk_rec::MarkedCall> = [],
   // `@FR-O-Borrow-Final` (`Parser::pass1_ended`, `unsettled_calls`, `ret_site_unsettled`,
   // `unsettled_sites`, `Variable::unresolved_pass1_read`): pass-1/pass-2 return and view facts.
   pub pass1_ended: vector<integer>,
   pub unsettled_calls: integer,
   pub ret_site_unsettled: boolean,
+  // The parameters pass 1 saw a body hand on (`el_late_borrows::close_late_borrows`).
+  pub answer_flows: vector<AnswerFlow> = [],
   pub reported_binding_clash: boolean,
   pub unsettled_sites: vector<text>,
   pub unresolved_pass1: vector<integer>,
@@ -1194,6 +1278,18 @@ pub struct El {
   // of another struct, in a loop they were not bound in first.
   pub link_structs: vector<LinkStruct> = [],
   pub links_moved: vector<LinkStruct> = [],
+  // The links the first pass saw a second bind of.
+  pub links_bound_again: vector<LinkStruct> = [],
+  // A `&` argument that was a link on the first pass is the member it names here (`el_link_records`).
+  pub link_handed_over: boolean = false,
+  pub captured_records: vector<CapturedRecord> = [],
+  pub group_versions: vector<GroupVersion> = [],
+  pub several_handed: vector<SeveralHanded> = [],
+  pub link_parameters: vector<LinkParameter> = [],
+  pub instance_origins: vector<InstanceOrigin> = [],
+  pub bound_vars: vector<BoundVar> = [],
+  // The token at which the links ahead of a version's body stand: the function did not write them.
+  pub version_links_at: integer = -1,
   pub par_deferred: vector<DeferredPar>,
   pub forward_bound_holders: vector<integer> = [],
   // `Parser::iface_super_names`: the interfaces whose header names a superinterface the first pass
@@ -1383,7 +1479,7 @@ pub fn is_shipped(el: El) -> boolean {
 pub fn new_el(p: syntax::Syntax, file: text, default: boolean) -> El {
   dg = diagnostics::new_diagnostics();
   if !default && file != "" {
-    diagnostics::set_lint_scope_for(dg, file);
+    diagnostics::set_lint_scope_for(dg, per_file::addressed_entry(file));
   }
   _ = lex_syntax_diag::emit_lex_errors(p, file, dg);
   lex_syntax_diag::emit_idle_defaults(p, file, dg);
@@ -1650,6 +1746,23 @@ pub fn past_node(el: El, n: integer) -> integer {
   el.p.ends[n] ?? el.p.nodes[n].at + 1
 }
 
+// The token after the statement being read: its `;`, or the bracket that closes the block it ends.
+pub fn past_statement(el: El) -> integer {
+  i = if el.at < 0 { 0 } else { el.at };
+  open = 0;
+  #decreases len(el.p.src) - i
+  while i < len(el.p.src) {
+    match el.p.src[i]! {
+      LBrace | LParen | LBracket => { open += 1; },
+      RBrace | RParen | RBracket => { if open == 0 { return i; } open -= 1; },
+      Semi => { if open == 0 { return i; } },
+      _ => {}
+    }
+    i += 1;
+  }
+  i
+}
+
 // Where a complaint raised once node `n` is read stands, for `diag_past`: after the next token when
 // that is on the line the node ends on, else after the node.
 pub fn after_node(el: El, n: integer) -> integer {
@@ -1717,6 +1830,9 @@ pub fn diag_error(el: El, at: integer, msg: text) {
 
 // A mistake in the program, said once: the first pass reads the same line, and may not know its types yet.
 pub fn mistake(el: El, at: integer, msg: text) { if !el.first_pass { diag_error(el, at, msg); } }
+
+// The same, told where the token `peek` ends.
+pub fn mistake_past(el: El, peek: integer, msg: text) { if !el.first_pass { error_past(el, peek, msg); } }
 
 pub fn diag_error_pos(el: El, file: text, line: integer, pos: integer, msg: text) {
   diagnostics::add_at_coded(el.diags, diagnostics::DG_ERROR, "", msg, file, line, pos);
@@ -1796,15 +1912,13 @@ pub fn name_tok(el: El, from: integer, name: text) -> integer {
 // ── the definition table (the Rust `Data`) ────────────────────────────────────────────────
 
 fn key(source: integer, name: text) -> text {
-  "{source}\t{name}"
+  ir_base_names::key(source, name)
 }
 
-// C23-R7 — `data::MADE_KEY` / `made_key`: what a made definition's index key ends in, a `#` no
-// identifier a program writes can hold.
-MADE_KEY = "#made";
+MADE_KEY = ir_base_names::MADE_KEY;
 
 pub fn made_key(name: text, made: boolean) -> text {
-  if made { "{name}{MADE_KEY}" } else { name }
+  ir_base_names::made_key(name, made)
 }
 
 // C23-R7 — `Data::crossed` under `LOFT_NAME_KIND=1`: a name of one of the compiler's
@@ -2182,91 +2296,25 @@ pub fn note_source_file(el: El, source: integer, file: text) {
   el.source_files += [SourceFile { name: file, source: source }];
 }
 
-// Is this Windows?  (Asked of what it says of itself: the front end also runs where no C can be called.)
-pub fn on_windows() -> boolean { (env_variable("OS") ?? "") == "Windows_NT" }
+pub fn on_windows() -> boolean { file_paths::on_windows() }
 
-// Where a relative path starts: the working directory, its links followed.
-fn working_dir() -> text {
-  here = crt::real_path(".");
-  if here != "" { here } else { env_variable("PWD") ?? "" }
-}
+pub fn absolute(p: text) -> text { file_paths::absolute(p) }
 
-// A path made absolute: relative to the working directory, `.` and `..` steps folded and its links
-// followed (`file_access::plain_canonical`).
-pub fn absolute(p: text) -> text { crt::followed_path(absolute_from(p, working_dir(), on_windows())) }
+pub fn absolute_from(p: text, cwd: text, windows: boolean) -> text { file_paths::absolute_from(p, cwd, windows) }
 
-// `absolute` from the directory `cwd`, no link followed.  On Windows either separator parts the names, and a
-// path may begin with a drive (`C:/`) or a server (`//server/`), which stays what it begins with.
-pub fn absolute_from(p: text, cwd: text, windows: boolean) -> text {
-  full = if windows { p.replace("\\", "/") } else { p };
-  if !full.starts_with("/") && drive(full, windows) == "" {
-    full = "{if windows { cwd.replace("\\", "/") } else { cwd }}/{full}";
-  }
-  root = drive(full, windows);
-  if root != "" { full = full[2..]; }
-  if windows && root == "" && full.starts_with("//") { root = "/"; }
-  parts: vector<text> = [];
-  for seg in full.split('/') {
-    if seg == "" || seg == "." {
-      continue;
-    }
-    if seg == ".." {
-      if len(parts) > 0 {
-        parts = parts[..len(parts) - 1];
-      }
-      continue;
-    }
-    parts += [seg];
-  }
-  "{root}/{join(parts, "/")}"
-}
+pub fn from_dir(dir: text, p: text) -> text { file_paths::from_dir(dir, p) }
 
-// The path `p` that a file in `dir` writes: from there, or from the root where it says so.
-pub fn from_dir(dir: text, p: text) -> text {
-  q = if on_windows() { p.replace("\\", "/") } else { p };
-  if q.starts_with("/") || drive(q, on_windows()) != "" { q } else { "{dir}/{p}" }
-}
+pub fn place(p: text) -> text { file_paths::place(p) }
 
-// The drive a path begins with (`C:`), "" for none.
-fn drive(p: text, windows: boolean) -> text {
-  if windows && p.size() > 2 && p[1..3] == ":/" { p[..2] } else { "" }
-}
+pub fn place_from(p: text, cwd: text, windows: boolean) -> text { file_paths::place_from(p, cwd, windows) }
 
-// What tells two files apart: their paths made absolute, and on Windows whatever the case.  Only to compare
-// with, never to show or to open.
-pub fn place(p: text) -> text { place_from(absolute(p), "", on_windows()) }
-
-pub fn place_from(p: text, cwd: text, windows: boolean) -> text {
-  at = absolute_from(p, cwd, windows);
-  if windows { at.to_lowercase() } else { at }
-}
-
-// The directories a list in the environment names, parted as `PATH` is: by a `;` on Windows, where a `:`
-// belongs to a drive.
 pub fn directories(listed: text, windows: boolean) -> vector<text> {
-  [for d in listed.split(if windows { ';' } else { ':' }) if d != "" { d }]
+  file_paths::directories(listed, windows)
 }
 
 // `#package` (`@FR-F-Package`, `Data::note_package_file`).
 pub fn note_package_file(el: El, file: text) {
-  f = place(file);
-  if !el.package_files.contains(f) {
-    el.package_files += [f];
-  }
-}
-
-fn as_tested(place: text) -> text {
-  d = place;
-  #decreases len(d)
-  while d != "" && d != "/" {
-    parent = dir_of(d);
-    last = if parent == "/" { d[1..] } else if parent == "" { d } else { d[size(parent) + 1..] };
-    if last == "tests" {
-      return if parent == "/" { "/src" } else if parent == "" { "src" } else { "{parent}/src" };
-    }
-    d = parent;
-  }
-  ""
+  file_paths::note_package_file_in(el.package_files, file);
 }
 
 // `@FR-F-Package` (`Data::shares_internals`): `owner` declares `#package` and `user` sits in
@@ -2323,24 +2371,7 @@ pub fn is_importer_type(el: El, d: integer, source: integer) -> boolean {
 }
 
 pub fn shares_internals(el: El, owner: text, user: text) -> boolean {
-  if len(el.package_files) == 0 {
-    return false;
-  }
-  ow = place(owner);
-  if !el.package_files.contains(ow) {
-    return false;
-  }
-  us = place(user);
-  here = dir_of(ow);
-  place = dir_of(us);
-  if ow == us || here == "" || place == "" {
-    return false;
-  }
-  up = dir_of(here);
-  reaches = place == here || (up != "" && up == place);
-  tested = as_tested(place);
-  reaches_tested = tested != "" && (tested == here || (up != "" && up == tested));
-  reaches || reaches_tested
+  file_paths::shares_internals_in(el.package_files, owner, user)
 }
 
 fn importer_file(el: El, into: integer) -> text {
@@ -2915,38 +2946,12 @@ pub fn complete_definition(el: El, d: integer) {
 
 // ── the standard library as a loaded base (the Rust warm start, `Data::rebuild_indices`) ──
 
-// The operator names `Data::possible` collects candidates under (`OPERATORS`).
-pub const OP_PREFIXES = ["OpAdd", "OpMin", "OpMul", "OpDiv", "OpRem", "OpPow", "OpNot", "OpBitNot", "OpLand", "OpLor", "OpEor", "OpSLeft", "OpSRight", "OpEq", "OpNe", "OpLt", "OpLe", "OpGt", "OpGe", "OpAppend", "OpConv", "OpCast"];
-
-// `Definition::is_operator`: a function named `Op` and a capital.
-pub fn is_operator(d: ir::Definition) -> boolean {
-  if d.def_type != DT_FUNCTION || !d.name.starts_with("Op") {
-    return false;
-  }
-  third = d.name[2] ?? ' ';
-  third >= 'A' && third <= 'Z'
+pub fn is_operator(d: const ir::Definition) -> boolean {
+  ir_base_names::is_operator(d)
 }
 
-// Start from the first `upto` definitions of `base` and its schema, with the indices a warm
-// load rebuilds: the name table and the operator candidates (`Data::rebuild_indices`).
 pub fn load_base(el: El, base: ir::Bundle, upto: integer, types_upto: integer) {
-  for d in base.data.definitions {
-    if d#index >= upto {
-      break;
-    }
-    el.b.data.definitions += [d];
-    // (A row Rust minted for THIS program — past the empty program's types — is not the
-    // library's: the definition arrives without it, and the port mints it where Rust does.)
-    if d.known_type != NO_TYPE && d.known_type >= types_upto {
-      el.b.data.definitions[d#index].known_type = NO_TYPE;
-    }
-  }
-  for t in base.types {
-    if t#index >= types_upto {
-      break;
-    }
-    el.b.types += [t];
-  }
+  ir_base_names::copy_base_defs_and_types(el.b, base, upto, types_upto);
   for d in el.b.data.definitions {
     mk = made_key(d.name, d.made);
     k = key(d.source, mk);
@@ -2982,48 +2987,58 @@ pub fn source_by_label(el: El, label: text) -> integer {
   -1
 }
 
-// `Data::op_family_member`: `name` is the family `op`'s name, alone or followed by its type's,
-// which starts with a capital letter (`OpNeInt`, never `OpNewRecord`).
 pub fn op_family_member(name: text, op: text) -> boolean {
-  if !name.starts_with(op) {
-    return false;
-  }
-  if len(name) == len(op) {
-    return true;
-  }
-  c = name[len(op)];
-  c >= 'A' && c <= 'Z'
+  ir_base_names::op_family_member(name, op)
 }
 
 // Is stub `d` one a definition met now may give its body: the standard library's own only while that
 // library is read.
 pub fn may_adopt(e: El, d: integer) -> boolean { e.default || def(e, d).source != STD_SOURCE }
 
-// The definitions `is_operator` can hold for, by name, in definition order: a definition's kind is
-// settled after it is added, so whoever reads this list asks for it.  The definitions grow at the
-// end alone and `rename_def` starts the list anew.
-fn operator_defs(el: El) {
-  for i in el.ops_upto..len(el.b.data.definitions) {
-    if el.b.data.definitions[i]!.name.starts_with("Op") {
-      el.ops += [i];
-    }
-  }
-  el.ops_upto = len(el.b.data.definitions);
+// `Parser::release_unseen_stub` (@C98): `d`, which a declaration of `name` met, or -1 where it is a stub of a file
+// that `use`s this one bare.  That file does not import `name`, and may not be given it only because this file was
+// read after it: the stub loses the name here, and is told where it was written.  A file with no `use` of this one
+// keeps it (loft#797, loft#801).
+pub fn adoptable(e: El, d: integer, name: text) -> integer {
+  if d < 0 || !e.first_pass || def(e, d).def_type != DT_UNKNOWN { return d; }
+  there = def(e, d).source;
+  if there == e.source || !uses_bare(e, there, e.source) || source_sees(e, there, e.source, name) { return d; }
+  e.names[key(e.source, name)] = null;
+  note_source_key_removed(e, e.source);
+  -1
 }
 
-// `Data::get_possible`: the operator definitions of the family `prefix`, in definition order.
-pub fn possible(el: El, prefix: text) -> vector<integer> {
-  r: vector<integer> = [];
-  if !OP_PREFIXES.contains(prefix) {
-    return r;
+fn uses_bare(e: El, into: integer, lib: integer) -> boolean {
+  for pi in e.applied_imports {
+    if pi.for_source == into && pi.lib_source == lib && !pi.star && len(pi.names) == 0 { return true; }
   }
-  operator_defs(el);
-  for d in el.ops {
-    if op_family_member(el.b.data.definitions[d]!.name, prefix) && is_operator(el.b.data.definitions[d]!) {
-      r += [d];
+  false
+}
+
+// Does this import bring in `name`?
+fn brings(pi: const PendingImport, name: text) -> boolean {
+  pi.star || len([for n in pi.names if n.name == name { 1 }]) > 0
+}
+
+// `Data::source_sees` (@C98): can `into` write what `lib` declares as `name` without a qualifier, through its own
+// import or a chain of `pub use`s?
+fn source_sees(e: El, into: integer, lib: integer, name: text) -> boolean {
+  reach = [for pi in e.applied_imports if pi.for_source == into && brings(pi, name) { pi.lib_source }];
+  i = 0;
+  #decreases len(e.applied_imports) - i
+  while i < len(reach) {
+    at = reach[i]!;
+    if at == lib { return true; }
+    for pi in e.applied_imports {
+      if pi.for_source == at && pi.public && brings(pi, name) && !reach.contains(pi.lib_source) { reach += [pi.lib_source]; }
     }
+    i += 1;
   }
-  r
+  false
+}
+
+pub fn possible(el: El, prefix: text) -> vector<integer> {
+  ir_base_names::possible_in(el.b, el.ops, el.ops_upto, prefix)
 }
 
 // `@FR-B-Name` — `Data::attr_label`: parameter `a` of definition `d`'s label — its name when the
@@ -3061,48 +3076,16 @@ pub fn attribute(name: text, tp: ir::TypeT) -> ir::Attribute {
   }
 }
 
-// How many store types a bundle's schema holds.
 pub fn type_count(b: ir::Bundle) -> integer {
-  len(b.types)
+  ir_base_names::type_count(b)
 }
 
-// The store type of that name, or -1: a type that has it comes first, wherever it stands.  A `vector<T>`
-// relaid by id keeps its old name too (`rename_type` adds the new one): it answers the `array<T>` it became.
 pub fn type_named(b: const ir::Bundle, name: text) -> integer {
-  for t in b.types {
-    if t.name == name {
-      return t#index;
-    }
-  }
-  // `rename_type` keeps the old name: a `sorted<…>` laid out as `ordered<…>` is still found by it.
-  if name.starts_with("sorted<") {
-    on = "ordered<{name[7..]}";
-    for t in b.types {
-      if t.name == on && (t.parts[0] ?? ir::PtBase) is PtOrdered {
-        return t#index;
-      }
-    }
-  }
-  if name.starts_with("vector<") {
-    an = "array<{name[7..]}";
-    for t in b.types {
-      if t.name == an && (t.parts[0] ?? ir::PtBase) is PtArray {
-        return t#index;
-      }
-    }
-  }
-  -1
+  ir_base_names::type_named(b, name)
 }
 
-// How many definitions the standard library owns at the start of `b` (source 0, before the
-// first definition of another source).
 pub fn std_count(b: ir::Bundle) -> integer {
-  for d in b.data.definitions {
-    if d.source != STD_SOURCE {
-      return d#index;
-    }
-  }
-  len(b.data.definitions)
+  ir_base_names::std_count(b)
 }
 
 // `next_lambda_name`'s root for a lambda made in the function named `ctx`: the function's own
@@ -3131,6 +3114,16 @@ pub fn lambda_peek(el: El, root: text) -> integer {
     }
   }
   0
+}
+
+// `Parser::lambda_counters`' entry of `root` dropped: its lambdas are numbered from the first again.
+pub fn lambda_restart(el: El, root: text) {
+  key = "{el.source}:{root}";
+  for r in el.lambda_roots {
+    if r == key {
+      el.lambda_next[r#index] = 0;
+    }
+  }
 }
 
 // The next lambda number of `root`, taken.

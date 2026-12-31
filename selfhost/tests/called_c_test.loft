@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what a program becomes when it is written as C, on 64 and on 32 bits.
+// The cases are `said/calls_*.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: the text and the exit code of each call.
+// WITNESS: a call that differs prints both texts.
+// HOLDS: every call of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+// Programs written as C: their answers, what the checked builds tell, and what the C they became holds.  (In parts: each compiles.)
+fn test_programs_written_as_c() { called::part_holds("calls_c_programs", 56, 0, 2); }
+fn test_programs_written_as_c_too() { called::part_holds("calls_c_programs", 56, 1, 2); }

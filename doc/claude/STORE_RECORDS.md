@@ -84,7 +84,7 @@ the scope pass has placed the frees, so it describes exactly what both backends 
   `wrong-end` finding, since the caller frees the answer and the closure frees it again.
   `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads the answer unknown, as any other value call
   is; `LOFT_RECORDS_NO_CAPTURE_ANSWER=1` silences the callee's half.
-- **Call through a function value, a record or a vector** — answers a store of its own, for a
+- **Call through a function value, a record, a vector or a closure** — answers a store of its own, for a
   vector the buffer the call hands its target, and never an argument's (`@FR-O-Opaque`'s exception), <!-- doc-lint: ok -->
   whatever the value's type says it borrows: a caller that binds or lifts the answer and frees
   nothing leaves it live, a leak.  A place return (`-> &…`) stays unknown, and so does a call
@@ -366,7 +366,7 @@ loop's head is the opt-in `LOFT_RECORDS_HOOK_TWICE=1`.  Reported as `hook-unbuil
 such a store, a record's or a collection's (`Data::release_cascade_nr`;
 `LOFT_RECORDS_NO_COLLECTION_HOOK=1` asks records only), no path ran the hook on (`@FR-H-Drop`), unless the store is a placeholder: minted into a
 caller's call buffer, and answered by no call on any path here (the callee answered a store of
-its own), it holds a record nobody built, as does a vector literal's backing no element was put in (`LOFT_RECORDS_NO_PLACEHOLDER=1` reads both as built).  An element copied out of such a backing shares its lease (`LOFT_RECORDS_NO_ELEMENT_LEASE=1` lets it be).
+its own), it holds a record nobody built, as does a vector literal's backing no element was put in, or the empty store a list's null gives it (`LOFT_RECORDS_NO_PLACEHOLDER=1` reads all three as built).  An element copied out of such a backing shares its lease (`LOFT_RECORDS_NO_ELEMENT_LEASE=1` lets it be).
 The answer of a call that is copied or appended whole hands its lease to the copy, and its buffer is
 freed bare (`[mk(2), mk(3)]` of vectors; `LOFT_RECORDS_NO_COPIED_ANSWER_LEASE=1` leaves the lease there).
 A stored reference's holder is rooted through field AND element reads (`b.hs[i].r = …`): an
@@ -399,7 +399,10 @@ every later read of that field finds the wiped record
 (`LOFT_RECORDS_NO_REMINT_ENDS_PLACED=1` leaves such a record live).  The same re-mint ends the
 record for every other name that may hold the store `h` alone holds (`@FR-O-Detach`): a binding
 left naming a construction temporary's record, read after the temporary's next `OpDatabase`, reads
-the cleared record (`LOFT_RECORDS_NO_REMINT_ENDS_ALIASES=1` leaves such a name live).  A KEYED
+the cleared record (`LOFT_RECORDS_NO_REMINT_ENDS_ALIASES=1` leaves such a name live).  A
+return's copy source (`__ret_src_N`) that names all the re-minted buffer may hold, with no
+`OpDistinctStore` between them, is a `wrong-end` at the re-mint: the copy after it reads what was
+cleared, also where the buffer names the caller's store (`copy_source_in`).  A KEYED
 local's re-mint clears the whole store it names, since a keyed type has no place mint
 (`Stores::mint_at_place` takes a vector wrapper only).  So a keyed name bound to an INLINE field
 of another record (`x = OpGetField(r, …)`) ends that record: a local's is ended and read after
@@ -456,6 +459,10 @@ A store keeps a COVER: the variables that, on every path where it is live, name 
 under its key (an older generation stands for several).  A bind adds its name and a rebind drops
 it; a capture slot, a record field or a hand-over makes it unknown.  A certain free that empties
 it leaves the key not live: its names are all freed (`LOFT_RECORDS_NO_COVER=1`).
+The members a stored tuple is read into (`{ __ref_2 = make(i); (…); OpFreeRef(__disp_1) }`) are the
+tuple literal's, not the last statement's: the scope pass puts its releases after it
+(`value_statement`).  With `LOFT_NO_TUPLE_RECORD_MOVE=1` the record such a tuple was read from
+releases its members beside the tuple they went into (cell `C-Tuple/3524-a-converted-…`).
 A tuple value no tuple local takes (a function's answer, an argument) hands on what each member
 names, and a later free of one is a `wrong-end` (`@FR-L-CapOwn`).  The heap graphs do not follow
 a tuple's members (their value register reads unknown there), so they veto no finding about a
@@ -646,9 +653,9 @@ Where every leaf of a lift's value is a store one of its guards names (the accum
 projection of the join witness) and nothing rebinds those variables before the lift ends, the
 guards decline on every run, so the lift emits no hook and no free (`Scopes::lift_frees_nothing`,
 `scan::lift_store_leaves`); `LOFT_NO_LIFT_LEAF_GUARDS=1` emits them.
-A lifted call whose projection ends an ARM of a binding's value (`d = if c { mk(5).x } else {
-fresh(6) }`) moves into the binding: the lift is reset behind the bind and the binding releases
-plainly on every path (`scan_set`'s lift view move, `arm_tail_names_store_of`).  A lift the value only reads through a call answering a
+A lift that ends an ARM of a binding's value, whole or by a part (`d = if c { mk(5).x } else {
+fresh(6) }`), moves into the binding: the lift is reset behind the bind and the binding releases
+plainly on every path (`Scopes::lift_moves_into`, `arm_tail_names_store_of`).  A lift the value only reads through a call answering a
 store of its own (`np(mk(0))`) stays the lift's; so does a hooked type, and a witnessed, captured
 or borrowing binding.  `LOFT_NO_LIFT_VIEW_MOVE=1` keeps the view; the binding's frees skip it.
 A rebind of a binding that views a lift first nulls it where it names the lift's store, so the

@@ -1714,6 +1714,17 @@ impl Parser {
         }
     }
 
+    /// A package its manifest refuses to this loft: said once, though a package is looked for from
+    /// more than one place (its header first, then its text), and remembered, so that no later
+    /// search adds that it was not found.
+    fn refuse_package(&mut self, id: &str, why: &str) {
+        self.refused_packages.insert(id.to_string());
+        let said = self.lexer.diagnostics().entries();
+        if !said.iter().any(|e| e.message == why) {
+            diagnostic!(self.lexer, Level::Fatal, "{why}");
+        }
+    }
+
     /// Check whether this loft binary satisfies `m.loft_version` (`loft = ">=…"`).
     /// Checked on every path that adopts a manifest (`--lib`, sibling packages, and
     /// ancestor walks) so `use` order cannot bypass a package's runtime floor; an
@@ -1726,19 +1737,19 @@ impl Parser {
         match manifest::check_version(req, current) {
             manifest::VersionCheck::Satisfied => true,
             manifest::VersionCheck::Unsatisfied => {
-                diagnostic!(
-                    self.lexer,
-                    Level::Fatal,
-                    "Package '{id}' requires loft {req} but interpreter is {current}"
+                self.refuse_package(
+                    id,
+                    &format!("Package '{id}' requires loft {req} but interpreter is {current}"),
                 );
                 false
             }
             // Reject unparseable version constraints instead of treating them as unconstrained.
             manifest::VersionCheck::Malformed(why) => {
-                diagnostic!(
-                    self.lexer,
-                    Level::Fatal,
-                    "Package '{id}' has an invalid loft version requirement '{req}': {why}"
+                self.refuse_package(
+                    id,
+                    &format!(
+                        "Package '{id}' has an invalid loft version requirement '{req}': {why}"
+                    ),
                 );
                 false
             }
@@ -1941,11 +1952,7 @@ impl Parser {
                 match manifest::check_contract(creq, cur) {
                     manifest::ContractCheck::Ok => {}
                     manifest::ContractCheck::TooOld { required_min } => {
-                        diagnostic!(
-                            self.lexer,
-                            Level::Fatal,
-                            "Package '{id}' requires loft contract >= {required_min} but this loft is contract {cur}"
-                        );
+                        self.refuse_package(id, &format!("Package '{id}' requires loft contract >= {required_min} but this loft is contract {cur}"));
                         return None;
                     }
                     manifest::ContractCheck::Drifted { tested_max } => {
@@ -1972,11 +1979,7 @@ impl Parser {
                         });
                     }
                     manifest::ContractCheck::Malformed(why) => {
-                        diagnostic!(
-                            self.lexer,
-                            Level::Fatal,
-                            "Package '{id}' has an invalid loft contract requirement '{creq}': {why}"
-                        );
+                        self.refuse_package(id, &format!("Package '{id}' has an invalid loft contract requirement '{creq}': {why}"));
                         return None;
                     }
                 }

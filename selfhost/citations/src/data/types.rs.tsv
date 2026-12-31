@@ -39,4 +39,5 @@ port	selfhost/src/scope_move_elide.loft
 port	selfhost/src/scope_place_result.loft
 port	selfhost/src/scope_reshape_refusals.loft
 port	selfhost/src/scope_scan.loft
+port	selfhost/src/el_truth.loft
 registered	@FR-I-NullSrc	the port refuses a nullable collection as a loop source in its loop lowering (nullable_collection_refusal)	selfhost/src/el_ex_loop.loft

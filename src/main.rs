@@ -6892,7 +6892,7 @@ fn run_whole(why: &str) -> i32 {
     if per_file_build::trace() {
         eprintln!("per-file: refused ({why}); the whole build answers");
     }
-    run_again(true)
+    run_again(true, false)
 }
 
 /// Stop on the first of `args` that no loft text spells (`@FR-Path-Utf8`): read with U+FFFD it
@@ -6904,11 +6904,13 @@ fn refuse_unspellable(args: &[std::ffi::OsString]) {
     }
 }
 
-/// The same command in a process of its own: as a whole build, or per file once more.
-fn run_again(whole: bool) -> i32 {
+/// The same command in a process of its own: as a whole build, or per file once more.  Where this
+/// process has said the program's warnings already, that one says none.
+fn run_again(whole: bool, warnings_said: bool) -> i32 {
     let exe = std::env::current_exe().unwrap_or_else(|_| std::path::PathBuf::from("loft"));
     let mut cmd = Spawn::new(Program::os(&exe))
         .tree(Tree::Foreground)
+        .args(warnings_said.then_some("--no-warnings"))
         .args(std::env::args_os().skip(1));
     if whole {
         cmd = cmd.env("LOFT_PER_FILE", "0");
@@ -9697,11 +9699,11 @@ fn main() {
         match per_file_build::prepare(&abs_file, &flag_lib_dirs, &default_str) {
             Ok(prepared) => prepared,
             // A library file the C backend refuses: the whole build answers, refusing or
-            // falling back as it is asked to.
-            Err(per_file_build::Stop::Refused(why)) => std::process::exit(run_whole(&why)),
-            Err(per_file_build::Stop::Diagnosed(why, code)) => {
-                eprintln!("{why}");
-                std::process::exit(code);
+            // falling back as it is asked to.  So it does for one its job finds an error in: a
+            // job reads the file by itself, where a type of the file that loads it is unknown,
+            // and only the whole build can say that the program is wrong (`@FR-F-Package`).
+            Err(per_file_build::Stop::Refused(why) | per_file_build::Stop::Diagnosed(why)) => {
+                std::process::exit(run_whole(&why))
             }
             Err(per_file_build::Stop::Failed(why)) => {
                 eprintln!("{why}");
@@ -9880,6 +9882,7 @@ fn main() {
     // A lint that needs what the scope pass decided asks the deciding pass rather than
     // re-deriving it — the copy notice asks `place_result` (@PLN164 B2 units 2-3).
     let parse_user_ms = t_parse_user.elapsed().as_secs_f64() * 1000.0;
+    build_times::since_mark("parse", "this process");
     let (mut scopes_ms, mut lints_ms) = (0.0, 0.0);
     // @PLN91 1a — `LOFT_EMIT_PARSED=<out.store>`: the image of the program as the PARSER left
     // it, before the scope pass and the program's close, the oracle the front end written in
@@ -9903,8 +9906,10 @@ fn main() {
         if loft::per_file::write_dir().is_some() || std::env::var_os("LOFT_CHECK_HEADERS").is_some()
         {
             loft::scopes::snapshot_parse_facts(&mut p.data, &p.database, fact_hooks());
+            build_times::since_mark("header facts", "this process");
         }
         scopes::check(&mut p.data, &mut p.database);
+        build_times::since_mark("scope pass", "this process");
         // @PLN91 — `LOFT_EMIT_SCOPED=<out.store>`: the image right AFTER the scope pass, before
         // the IR passes and the program's close: the oracle the scope pass written in loft
         // (`selfhost/src/scope.loft`) is compared against, definition by definition.
@@ -9959,6 +9964,7 @@ fn main() {
     // @PLN102 build step 2/3 — report-only link oracles (no-op unless LOFT_DUMP_LINK_SAFE/OBS).
     loft::use_analysis::dump_link_safety(&p.data);
     loft::use_analysis::dump_link_observability(&p.data);
+    build_times::since_mark("lints", "this process");
     // @PLN249 B2 — each used file's header written, or read back against this program.
     #[cfg(feature = "mmap")]
     if std::env::var_os("LOFT_CHECK_HEADERS").is_some() || loft::per_file::write_dir().is_some() {
@@ -9986,7 +9992,7 @@ fn main() {
             // The next build takes the state's lock.
             drop(per_file);
             std::process::exit(if layouts == per_file_build::Layouts::Moved {
-                run_again(false)
+                run_again(false, false)
             } else {
                 run_whole("the state of a moved layout cannot be removed")
             });
@@ -10497,6 +10503,7 @@ fn main() {
     }
     let t_byte_code = std::time::Instant::now();
     compile::byte_code_with_store(&mut state, &mut p.data, warm_store.as_ref());
+    build_times::since_mark("bytecode", "this process");
     loft::platform::phase("byte_code", t_byte_code.elapsed().as_secs_f64());
     // @PLN91 — the run image is taken from the bytecode as the interpreter would run it.
     if let Some(out) = &emit_run_image {
@@ -11718,7 +11725,10 @@ loftInstantiate(wasmBytes,imports,0,(i,m)=>{{mem=m||i.exports.memory;}}).then(as
                 // no bodies for the files it placed.  The same command runs again whole, which
                 // refuses or falls back as it is asked to.
                 if per_file.is_some() {
-                    std::process::exit(run_whole(&reason));
+                    if per_file_build::trace() {
+                        eprintln!("per-file: refused ({reason}); the whole build answers");
+                    }
+                    std::process::exit(run_again(true, true));
                 }
                 // `--ship` asks for the shipped native build as `--native` asks for native: a
                 // program the backend refuses is no build, and running it instead answers

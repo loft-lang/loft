@@ -923,6 +923,7 @@ impl Parser {
             self.stmt_if_pending = self.lexer.peek_token("if") || self.lexer.peek_token("match");
             let pending_before = self.pending_arm_mismatch.take();
             let outer_walk_mark = std::mem::replace(&mut self.walk_write_mark, false);
+            let advice_from = self.range_advice.len();
             t = self.expression(&mut n);
             let walk_marked = std::mem::replace(&mut self.walk_write_mark, outer_walk_mark);
             if self.lexer.has_token("..") {
@@ -951,9 +952,15 @@ impl Parser {
             // `@FR-H-Write-Else` — an `else` left over after a whole statement can only be a
             // store's failure arm: an `if` or a value-`if` has already consumed its own.
             if self.lexer.peek_token("else") {
-                self.parse_store_else(&mut n);
+                self.parse_store_else(&mut n, advice_from);
                 t = Type::Void;
             }
+            // The last statement of a block may be the value of the statement around it, whose
+            // `else` is not read yet.
+            if !self.lexer.peek_token("}") || context == "return from block" {
+                self.tell_range_advice(advice_from);
+            }
+            self.report_reads_once(&mut n);
             if unreachable_rest {
                 // Behind a value that never arrives: parsed, not kept.
                 self.lexer.has_token(";");
@@ -2134,6 +2141,8 @@ pub(crate) fn forwards_foreign_store(data: &crate::data::Data, d_nr: u32) -> boo
     }
     fn tail_forwards(node: &Value, data: &crate::data::Data, depth: u8) -> bool {
         match node.unspan() {
+            // A place of a parameter (`s.l`) is a view: the exit copies it into the buffer.
+            Value::Call(d, _) if crate::use_analysis::names_a_place(data, *d) => false,
             Value::Call(d, _) => {
                 matches!(
                     data.def(*d).returned(),

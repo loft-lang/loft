@@ -393,6 +393,88 @@ static void loft_heap_read_limit(loft_cx *cx) {
     }
 }
 
+static const char *loft_heap_type(uint16_t kt) { return kt != 0xFFFF && kt < loft_ntn ? loft_tn[kt] : "?"; }
+
+/* The heap by type, the most first (`store_budget::breakdown`): what tells a runaway length from a leak. */
+static LOFT_COLD void loft_heap_breakdown(loft_cx *cx, loft_text *out) {
+    struct { uint64_t bytes; uint32_t n; uint16_t kt; } rows[8], one;
+    uint64_t below = UINT64_MAX, told = 0;
+    uint32_t types = 0, last = 0;
+    char line[256], b[32];
+    memset(rows, 0, sizeof rows);
+    /* Each pass finds the largest type under the last one told, so no table of the types is kept. */
+    for (int r = 0; r < 9; r++) {
+        memset(&one, 0, sizeof one);
+        uint32_t left = 0;
+        for (uint32_t i = 0; i < cx->nstores; i++) {
+            if (!cx->stores[i].live) continue;
+            uint16_t kt = LOFT_KNOWN(cx->stores[i]);
+            uint32_t first = 0;
+            while (first < i && !(cx->stores[first].live && LOFT_KNOWN(cx->stores[first]) == kt)) first++;
+            if (first < i) continue;
+            uint64_t bytes = 0;
+            uint32_t n = 0;
+            for (uint32_t k = i; k < cx->nstores; k++)
+                if (cx->stores[k].live && LOFT_KNOWN(cx->stores[k]) == kt) { bytes += (uint64_t) cx->stores[k].size * 8; n++; }
+            if (bytes > below || (bytes == below && kt <= last)) continue;
+            left++;
+            if (!one.n || bytes > one.bytes || (bytes == one.bytes && kt < one.kt)) { one.bytes = bytes; one.n = n; one.kt = kt; }
+        }
+        if (!one.n) break;
+        if (r == 8) { types = left; break; }
+        rows[r] = one;
+        below = one.bytes;
+        last = one.kt;
+        told += one.bytes;
+        loft_heap_human(cx, b, one.bytes);
+        int w = snprintf(line, sizeof line, "    %-24s kt=%-6u %10s  in %u %s\n", loft_heap_type(one.kt), (unsigned) one.kt, b,
+                         (unsigned) one.n, one.n == 1 ? "store" : "stores");
+        loft_push(cx, out, line, (size_t) (w < 0 ? 0 : w < (int) sizeof line ? w : (int) sizeof line - 1));
+    }
+    if (types) {
+        loft_heap_human(cx, b, cx->heap_total > told ? cx->heap_total - told : 0);
+        int w = snprintf(line, sizeof line, "    \xe2\x80\xa6 and %u more types holding %s\n", (unsigned) types, b);
+        loft_push(cx, out, line, (size_t) (w < 0 ? 0 : w));
+    }
+}
+
+/* A runtime that runs several tests in one process ends the one test there (`LOFT_HEAP_CONTAIN`, the
+ * message in `cx->fail_msg`); every other run stops. */
+#ifndef LOFT_HEAP_CONTAIN
+#define LOFT_HEAP_CONTAIN(cx) ((void) 0)
+#endif
+static LOFT_COLD void loft_heap_refused(loft_cx *cx, const loft_store_t *s, uint64_t old_b, uint64_t new_b) {
+    char used[32], cap[32], from[32], to[32], line[512];
+    uint16_t kt = LOFT_KNOWN(*s);
+    loft_text *m = &cx->fail_msg;
+    loft_heap_human(cx, used, cx->heap_total);
+    loft_heap_human(cx, cap, loft_heap_limit);
+    loft_heap_human(cx, from, old_b);
+    loft_heap_human(cx, to, new_b);
+    m->len = 0;
+    int w = snprintf(line, sizeof line, "loft: store memory limit reached \xe2\x80\x94 %s in use, limit %s\n\n  the growth that crossed it\n", used, cap);
+    loft_push(cx, m, line, (size_t) w);
+    if (kt != 0xFFFF && kt < loft_ntn)
+        w = snprintf(line, sizeof line, "    a store of type `%.300s` (kt=%u) growing %s \xe2\x86\x92 %s\n", loft_tn[kt], (unsigned) kt, from, to);
+    else
+        w = snprintf(line, sizeof line, "    a store growing %s \xe2\x86\x92 %s\n", from, to);
+    loft_push(cx, m, line, (size_t) w);
+    if (loft_ntn) {
+        static const char where[] = "\n  where the memory is\n";
+        static const char tells[] = "\n  One type holding nearly all of it in ONE store is a runaway length;\n"
+                                    "  the same total spread over very many stores is a leak.\n";
+        loft_push(cx, m, where, sizeof where - 1);
+        loft_heap_breakdown(cx, m);
+        loft_push(cx, m, tells, sizeof tells - 1);
+    }
+    static const char raise[] = "\n  Raise or remove the limit with LOFT_MEMORY_LIMIT=<size|0>, e.g. 8G.\n";
+    loft_push(cx, m, raise, sizeof raise - 1);
+    LOFT_HEAP_CONTAIN(cx);
+    fflush(stdout);
+    fwrite(m->p, 1, m->len, stderr);
+    LOFT_EXIT(101);
+}
+
 static void loft_heap_moved(loft_cx *cx, const loft_store_t *s, uint32_t old_words, uint32_t new_words) {
     uint64_t old_b = (uint64_t) old_words * 8, new_b = (uint64_t) new_words * 8;
     if (new_b <= old_b) {
@@ -400,22 +482,7 @@ static void loft_heap_moved(loft_cx *cx, const loft_store_t *s, uint32_t old_wor
         cx->heap_total = cx->heap_total > freed ? cx->heap_total - freed : 0;
         return;
     }
-    if (loft_heap_limit && cx->heap_total + (new_b - old_b) > loft_heap_limit) {
-        char used[32], cap[32], from[32], to[32];
-        uint16_t kt = LOFT_KNOWN(*s);
-        loft_heap_human(cx, used, cx->heap_total);
-        loft_heap_human(cx, cap, loft_heap_limit);
-        loft_heap_human(cx, from, old_b);
-        loft_heap_human(cx, to, new_b);
-        fflush(stdout);
-        fprintf(stderr, "loft: store memory limit reached — %s in use, limit %s\n\n  the growth that crossed it\n", used, cap);
-        if (kt != 0xFFFF && kt < loft_ntn)
-            fprintf(stderr, "    a store of type `%s` (kt=%u) growing %s → %s\n", loft_tn[kt], (unsigned) kt, from, to);
-        else
-            fprintf(stderr, "    a store growing %s → %s\n", from, to);
-        fputs("\n  Raise or remove the limit with LOFT_MEMORY_LIMIT=<size|0>, e.g. 8G.\n", stderr);
-        LOFT_EXIT(101);
-    }
+    if (loft_heap_limit && cx->heap_total + (new_b - old_b) > loft_heap_limit) loft_heap_refused(cx, s, old_b, new_b);
     cx->heap_total += new_b - old_b;
 #ifdef LOFT_HEAP_GREW
     LOFT_HEAP_GREW(cx);
@@ -1430,9 +1497,11 @@ static loft_fspan loft_st_foreign_span(loft_cx *cx, loft_store_t *s, uint32_t lo
 
 /* `Store::make_foreign`: the slot at (rec, pos) names `LOFT_FOREIGN_REC`, the header presents
  * the span's elements, and the span (its owner reference taken) is the store's.  A record the
- * slot named before goes back to the free tree. */
+ * slot named before goes back to the free tree.  The elements are bytes (`file_map`'s): a wider
+ * read goes through `loft_at_own`, which knows no foreign record. */
 static void loft_st_make_foreign(loft_cx *cx, loft_store_t *s, uint32_t rec, uint32_t pos, loft_fspan span) {
     if (loft_st_is_foreign(cx, s) || s->read_only) { fputs("loft: make_foreign on a store that is already foreign or locked\n", stderr); abort(); }
+    if (span.elem != 1) { fputs("loft: foreign elements wider than a byte\n", stderr); abort(); }
     uint32_t old = loft_st_u32(cx, s, rec, pos);
     if (old != 0) loft_st_delete(cx, s, old);
     loft_st_set_u32(cx, s, rec, pos, LOFT_FOREIGN_REC);

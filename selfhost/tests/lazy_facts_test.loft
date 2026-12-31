@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // @I70 — Database subsystem: the query a bound collection is asked by, derived from its layout.
-use loft_ir;
+// @ARGS: --lib lib/loft_ir/src
 use ir;
 use lazy_facts;
 

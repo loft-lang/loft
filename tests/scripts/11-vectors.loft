@@ -26,7 +26,7 @@ fn main() {
   // --- Index access ---
   assert(x[0] == 1, "vector [0]");
   assert(x[6] == 15, "vector [6]");
-  assert(!x[99], "vector out-of-bounds is null");
+  assert(x[99] == null, "vector out-of-bounds is null");
   // --- Slice ---
   pows = [1, 2, 4, 8, 16];
   assert("{pows[1..3]}" == "[2,4]", "slice 1..3");
@@ -75,13 +75,13 @@ fn main() {
   temp = [99];
   for v in temp { v#remove; }
   assert(len(temp) == 0, "empty vector len after remove-all");
-  assert(!temp[0], "empty vector index is null");
+  assert(temp[0] == null, "empty vector index is null");
   assert("{temp}" == "[]", "empty vector format");
   // --- Single-element vector ---
   one = [42];
   assert(len(one) == 1, "single element len");
   assert(one[0] == 42, "single element [0]");
-  assert(!one[1], "single element [1] is null");
+  assert(one[1] == null, "single element [1] is null");
   // --- Slice edge cases ---
   fives = [1, 2, 3, 4, 5];
   assert("{fives[0..0]}" == "[]", "slice [0..0] is empty");

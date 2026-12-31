@@ -1,0 +1,406 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): its loft twin
+//
+// What a place is: its type, the record it lies in, the names that view it, and the write that is
+// the twin of its read.  A part of `el_ex_place`.
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_length;
+use el_ex_call;
+use el_ex_vector;
+use el_link_records;
+
+// Does the struct hold a keyed collection (whose views a clear of a sibling resets)?
+pub fn has_keyed_field(e: el::El, d: integer) -> boolean {
+  for a in el::def(e, d).attributes {
+    if keyed_kind(a.typedef[0] ?? ir::TyVoid) {
+      return true;
+    }
+  }
+  false
+}
+
+// `reads_destination_by_another_name`'s alias half: an item of `items` names a local that views
+// `rec` (or what `rec` views) and whose type can hold the field's vector or its record element.
+pub fn alias_reads(e: el::El, vars: el_vars::Vars, rec: integer, inner: ir::TypeT, items: vector<integer>) -> boolean {
+  held = aliases_of(e, vars, rec, inner);
+  len(held) > 0 && len([for it in items if names_one_of(e, vars, it, held) { 1 }]) > 0
+}
+
+// The locals that view `rec`, or what `rec` views, and whose type can hold a vector of `inner`.
+pub fn aliases_of(e: el::El, vars: el_vars::Vars, rec: integer, inner: ir::TypeT) -> vector<integer> {
+  base = [rec] + viewed_by(vars, rec);
+  // Through the deps of every bind a local had on this pass (`views_of_any_bind`): a call
+  // rebind clears the type's list, and a path that skips the rebind still reaches this write
+  // with the earlier view (`@FR-B-Copy`).
+  aliases = views_of(vars, base, earlier: true);
+  for b in base {
+    if b != rec && !aliases.contains(b) {
+      aliases += [b];
+    }
+  }
+  // (A view of the destination holds the vector itself or one of its records: a text or a scalar
+  // read out of the same root names some other place.)
+  goals: vector<ir::TypeT> = [ir::TyVector { inner: inner, dep: [] }];
+  if !el_ex_call::scalar(el_types::base(inner)) && !(el_types::base(inner) is TyText) {
+    goals += [inner];
+  }
+  held: vector<integer> = [];
+  for a in aliases {
+    if !vars.inline_refs.contains(a) && type_may_hold(e, el_vars::tp(vars, a), goals, []) {
+      held += [a];
+    }
+  }
+  held
+}
+
+pub fn names_one_of(e: el::El, vars: el_vars::Vars, n: integer, vs: vector<integer>) -> boolean {
+  match e.p.nodes[n] {
+    SName { name, member } => {
+      if member == "" && vs.contains(el_vars::var(vars, name)) {
+        return true;
+      }
+    },
+    _ => {}
+  }
+  for c in el_length::children(e, n) {
+    if names_one_of(e, vars, c, vs) {
+      return true;
+    }
+  }
+  false
+}
+
+// `Function::views_of`: every local whose borrows reach `roots`, transitively; with `earlier`,
+// `Function::views_of_any_bind`: through the borrows of every bind it had on this pass too.
+pub fn views_of(vars: el_vars::Vars, roots: vector<integer>, earlier: boolean = false) -> vector<integer> {
+  reach = roots;
+  views: vector<integer> = [];
+  grew = true;
+  #ends "a fixpoint: a round goes on only when a var not yet in reach is added, and vars.vars is finite"
+  while grew {
+    grew = false;
+    for x in vars.vars {
+      w = x#index;
+      if reach.contains(w) {
+        continue;
+      }
+      for d in el_types::deps(el_vars::tp(vars, w)) + (if earlier { vars.viewed[w] ?? [] } else { [] }) {
+        if reach.contains(d) && !reach.contains(w) {
+          reach += [w];
+          views += [w];
+          grew = true;
+        }
+      }
+    }
+  }
+  views
+}
+
+// `Function::viewed_by`: what `v` borrows, transitively.
+pub fn viewed_by(vars: el_vars::Vars, v: integer) -> vector<integer> {
+  out: vector<integer> = [];
+  stack = [v];
+  #ends "a var is pushed on stack only when it first enters out, so each var is pushed once"
+  while len(stack) > 0 {
+    w = stack[-1] ?? -1;
+    stack = stack[..-1];
+    for d in el_types::deps(el_vars::tp(vars, w)) {
+      if d != v && !out.contains(d) && d < len(vars.vars) {
+        out += [d];
+        stack += [d];
+      }
+    }
+  }
+  out
+}
+
+// `type_may_hold`: a value of type `t` can contain one of `goals` — by shape, through a vector's
+// element, a tuple's members and a record's (or a struct enum's variants') fields, each record
+// met once (`seen`).
+pub fn type_may_hold(e: el::El, t: ir::TypeT, goals: vector<ir::TypeT>, seen: vector<integer>) -> boolean {
+  match t {
+    TyRefVar { inner } => return type_may_hold(e, inner, goals, seen),
+    TyRewritten { inner } => return type_may_hold(e, inner, goals, seen),
+    TyOptional { inner } => return type_may_hold(e, inner, goals, seen),
+    TyUnknown { n: _ } => return true,
+    TyFunction { args: _ } => return true,
+    TyIterator { step: _ } => return true,
+    _ => {}
+  }
+  for g in goals {
+    if shape_eq(t, g) {
+      return true;
+    }
+  }
+  d = match t {
+    TyVector { inner } => return type_may_hold(e, inner, goals, seen),
+    TyTuple { elems } => {
+      for m in elems {
+        if type_may_hold(e, m, goals, seen) {
+          return true;
+        }
+      }
+      return false;
+    },
+    TyReference { n } => n,
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    TySorted { n } => n,
+    TyIndex { n } => n,
+    TyHash { n } => n,
+    TyRadix { n } => n,
+    TyTrie { n } => n,
+    _ => -1
+  };
+  if d < 0 || seen.contains(d) {
+    return false;
+  }
+  seen += [d];
+  for x in e.b.data.definitions {
+    if x#index == d || x.parent == d && x.def_type == el::DT_ENUM_VALUE {
+      for at in x.attributes {
+        if type_may_hold(e, at.typedef[0] ?? ir::TyVoid, goals, seen) {
+          return true;
+        }
+      }
+    }
+  }
+  false
+}
+
+pub fn shape_eq(a: ir::TypeT, b: ir::TypeT) -> boolean {
+  match a {
+    TyOptional { inner } => return shape_eq(inner, b),
+    _ => {}
+  }
+  match b {
+    TyOptional { inner } => return shape_eq(a, inner),
+    _ => {}
+  }
+  match a {
+    TyVector { inner: xi } => return match b { TyVector { inner: yi } => shape_eq(xi, yi), _ => false },
+    TyTuple { elems: xs } => {
+      ys = match b { TyTuple { elems } => elems, _ => [] };
+      if !(b is TyTuple) || len(xs) != len(ys) {
+        return false;
+      }
+      for m in xs {
+        if !shape_eq(m, ys[m#index] ?? ir::TyVoid) {
+          return false;
+        }
+      }
+      return true;
+    },
+    _ => {}
+  }
+  xr = record_def(a);
+  yr = record_def(b);
+  if xr >= 0 || yr >= 0 {
+    return xr == yr;
+  }
+  type_kind(a) == type_kind(b)
+}
+
+// The definition a record or a struct enum value is of, or -1.
+pub fn record_def(t: ir::TypeT) -> integer {
+  match t {
+    TyReference { n } => n,
+    TyEnum { n, is_ref } => if is_ref { n } else { -1 },
+    _ => -1
+  }
+}
+
+// The struct a record place is of: a local's, a field's (`OpGetField`'s known type), an element's
+// (`OpGetVector` of a vector local); -1 for any other place.  A struct enum's field read, guarded
+// by its tag, is of the VARIANT that declares the field, never of the enum, which has no fields
+// (loft#977).
+pub fn record_place_def(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
+  d = record_place_def_inner(e, vars, n);
+  if d >= 0 && el::def(e, d).def_type == el::DT_ENUM {
+    only_v = -1;
+    v_cnt = 0;
+    for cdf in e.b.data.definitions {
+      if cdf.def_type == el::DT_ENUM_VALUE && cdf.parent == d {
+        only_v = cdf#index;
+        v_cnt += 1;
+      }
+    }
+    if v_cnt == 1 {
+      return only_v;
+    }
+  }
+  d
+}
+
+fn record_place_def_inner(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
+  match n {
+    NdSpan { inner } => record_place_def(e, vars, inner),
+    // `@FR-B-Ref-Uniform`: a `&` record parameter holds the record it links.
+    NdVar { n: v } => heap_def(match el_vars::tp(vars, v) { TyRefVar { inner } => inner, _ => el_vars::tp(vars, v) }),
+    // A record held as a member of a tuple local (`a.0.tags += [6]`) is the record it holds.
+    NdTupleGet { var: _ } => heap_def(el_types::base(place_type(e, vars, n))),
+    NdBlock { block } => if len(block) > 0 && len(block[0]!.result) > 0 { holder_record_def(e, el_types::peel_link(block[0]!.result[0]!)) } else { -1 },
+    NdIf { cond, t, f } => {
+      if calls(e, el_ir::unspan(f), "OpNullRefSentinel") {
+        ed = el_types::struct_enum_def(el_types::base(place_type(e, vars, t)));
+        ord = match el_ir::unspan(cond) { NdCall { def_nr: cd, args: ca } => if el::def(e, cd).name == "OpEqInt" && len(ca) == 2 { match el_ir::unspan(ca[1]!) { NdInt { n: on } => on, _ => -1 } } else { -1 }, _ => -1 };
+        if ed >= 0 && ord >= 1 && ord - 1 < len(el::def(e, ed).attributes) {
+          return el::variant_of(e, ed, el::def(e, ed).attributes[ord - 1]!.name);
+        }
+        // (A nullable record element read whole — `if <present> { payload } else { nullref }`,
+        // `a.rooms[0]` of a `vector<R?>` — holds the record its payload arm reads.)
+        if ed < 0 {
+          return record_place_def(e, vars, t);
+        }
+      }
+      -1
+    },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if nm == "OpGetField" && len(args) == 3 {
+        kt = match el_ir::unspan(args[2]) { NdInt { n: k } => k, _ => -1 };
+        for d in e.b.data.definitions {
+          if kt >= 0 && (d.def_type == el::DT_STRUCT || d.def_type == el::DT_ENUM || d.def_type == el::DT_ENUM_VALUE) && d.known_type == kt {
+            return d#index;
+          }
+        }
+        return -1;
+      }
+      if nm == "OpGetVector" && len(args) == 3 {
+        // The element of whatever vector place it indexes: a local, or a field of a record or of
+        // an element (`b.items[1].tags += [9]`).
+        return match el_types::base(el_ex_vector::linked_vector(place_type(e, vars, args[0]))) { TyVector { inner } => holder_record_def(e, inner), _ => -1 };
+      }
+      // An element of a LINKED vector (its records shared with a keyed sibling) is read by id:
+      // `OpVectorRef(v, i)`.
+      if nm == "OpVectorRef" && len(args) == 2 {
+        return match el_types::base(el_ex_vector::linked_vector(place_type(e, vars, args[0]))) { TyVector { inner } => holder_record_def(e, inner), _ => -1 };
+      }
+      // A keyed collection's record found by its key (`h[k]`, `OpGetRecord(h, <type>, n, keys…)`):
+      // the collection's element record.
+      if nm == "OpGetRecord" && len(args) >= 2 {
+        return el_types::keyed_elem(el_types::base(place_type(e, vars, args[0])));
+      }
+      if nm == "OpGetDbRef" && len(args) == 2 {
+        return holder_record_def(e, place_type(e, vars, n));
+      }
+      if def_nr >= 0 && el::def(e, def_nr).returned_ref {
+        return holder_record_def(e, el_types::peel_link(el::def(e, def_nr).returned[0] ?? ir::TyVoid));
+      }
+      -1
+    },
+    _ => -1
+  }
+}
+
+fn holder_record_def(e: el::El, t: ir::TypeT) -> integer {
+  tb = el_types::base(t);
+  match tb {
+    TyTuple { elems } => el_types::tuple_def_of(e, [for m in elems { el_types::without_deps(m) }]),
+    _ => heap_def(tb)
+  }
+}
+
+// The type a place node reads: a variable's, a vector place's element, a record place's field
+// at the read's position; void for any other node.
+pub fn place_type(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::TypeT {
+  match el_ir::unspan(n) {
+    // `@FR-B-Ref-Uniform`: a `&` local is read as what it links.
+    NdVar { n: v } => match el_vars::tp(vars, v) { TyRefVar { inner } => inner, _ => el_vars::tp(vars, v) },
+    NdTupleGet { var: tgv, idx: tgi } => match el_types::base(el_types::peel_link(el_vars::tp(vars, tgv))) { TyTuple { elems: tge } => tge[tgi] ?? ir::TyVoid, _ => ir::TyVoid },
+    NdBlock { block } => if len(block) > 0 && len(block[0]!.result) > 0 { block[0]!.result[0]! } else { ir::TyVoid },
+    NdIf { t, f } => if calls(e, el_ir::unspan(f), "OpNullRefSentinel") { place_type(e, vars, t) } else if calls(e, el_ir::unspan(t), "OpNullRefSentinel") { place_type(e, vars, f) } else { ir::TyVoid },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      // (A read whose absence the program asks about reports nothing and reads the same element.)
+      if ((nm == "OpGetVector" || nm == "OpGetVectorNullable") && len(args) == 3) || ((nm == "OpVectorRef" || nm == "OpVectorRefNullable") && len(args) == 2) {
+        return match el_types::base(el_ex_vector::linked_vector(place_type(e, vars, args[0]))) { TyVector { inner } => inner, _ => ir::TyVoid };
+      }
+      // (A keyed lookup's record, `h[k]`: the collection's element.)
+      if nm == "OpGetRecord" && len(args) >= 2 {
+        kd = el_types::keyed_elem(el_types::base(place_type(e, vars, args[0])));
+        return if kd >= 0 { ir::TyReference { n: kd, dep: [] } } else { ir::TyVoid };
+      }
+      if nm == "OpGetDbRef" {
+        crt = el_link_records::captured_record(e, n);
+        if crt != null {
+          return crt!;
+        }
+      }
+      if (nm == "OpGetField" && len(args) == 3) || (nm == "OpGetDbRef" && len(args) == 2) {
+        rd = holder_record_def(e, place_type(e, vars, args[0]));
+        pos = match el_ir::unspan(args[1]) { NdInt { n: k } => k, _ => -1 };
+        if rd >= 0 && el::def(e, rd).def_type == el::DT_ENUM && pos == 0 {
+          return el::def(e, rd).returned[0] ?? ir::TyVoid;
+        }
+        if rd >= 0 && pos >= 0 {
+          for a in el::def(e, rd).attributes {
+            if field_position(e, rd, a.name) == pos {
+              return a.typedef[0] ?? ir::TyVoid;
+            }
+          }
+        }
+      }
+      // (A `-> &T` call is the place its body answers, `@FR-B-RefType-Return`.)
+      if el::def(e, def_nr).returned_ref { el_types::peel_link(el::def(e, def_nr).returned[0] ?? ir::TyVoid) } else { ir::TyVoid }
+    },
+    _ => ir::TyVoid
+  }
+}
+
+// The write twin of a place's read: `OpGet<T>(r, pos…)` becomes `OpSet<T>(r, pos…, value)`, a
+// text read `OpSetTextReplace`; null for a read with no plain twin.
+// The read a place assignment found no write for, named for its refusal: the read's operator.
+pub fn place_read(e: el::El, read: ir::Node) -> text {
+  match read {
+    NdCall { def_nr } => el::def(e, def_nr).name,
+    _ => "{read}"[..20]
+  }
+}
+
+// `place_write`: a byte-stored boolean is written in its u8 form, 0/1/255 (`OpSetBoolean`,
+// @PLN17).
+pub fn place_write(e: el::El, read: ir::Node, val: ir::Node) -> ir::Node? {
+  match read {
+    NdBlock { block } => {
+      // A field of an OPEN instance: the write is deferred with its read, each instance storing
+      // it as the twin's write does (@PLN165 D5).
+      if block[0].name == "tvfield" && len(block[0].operators) == 3 {
+        return el_ir::v_block([block[0].operators[0]!, block[0].operators[1]!, block[0].operators[2]!, val], ir::TyVoid, "tvfieldset");
+      }
+      return null;
+    },
+    // A member of a tuple local is written in place (`q.0 = 5`).
+    NdTupleGet { var: tv, idx: ti } => { return ir::NdTuplePut { var: tv, idx: ti, inner: val }; },
+    NdCall { def_nr, args } => {
+      nm = el::def(e, def_nr).name;
+      if !starts_with(nm, "OpGet") || len(args) < 2 {
+        return null;
+      }
+      rest = nm[5..];
+      if rest == "Text" {
+        return el::cl(e, "OpSetTextReplace", [args[0], args[1] ?? ir::NdNull, val]);
+      }
+      if rest == "Vector" || rest == "VectorNullable" || rest == "Field" {
+        return null;
+      }
+      set = if rest == "ShortFull" { "OpSetShortRaw" } else if rest == "Int4Full" { "OpSetInt4Raw" } else { "OpSet{rest}" };
+      if el::def_nr(e, set) < 0 {
+        return null;
+      }
+      a2: vector<ir::Node> = [];
+      for a in args {
+        a2 += [a];
+      }
+      a2 += [val];
+      el::cl(e, set, a2)
+    },
+    _ => null
+  }
+}

@@ -5,6 +5,9 @@ port	lib/loft_ir/src/ir.loft
 port	lib/loft_ir/src/lower.loft
 port	lib/loft_ir/src/own.loft
 port	selfhost/src/el_ex_deliver.loft
+port	selfhost/src/el_ex_deliver_arms.loft
+port	selfhost/src/el_ex_deliver_lambda.loft
+port	selfhost/src/el_ex_deliver_syntax.loft
 port	selfhost/src/el_ex_match.loft
 port	selfhost/src/el_vars.loft
 port	selfhost/src/scope_args.loft
@@ -27,11 +30,10 @@ registered	tests/frontend_counts.rs	The guard counts the Rust front end's alloca
 registered	loft#664	The port answers who owes a local's free in its expression pass, not in its variable table.	selfhost/src/el_expressions.loft
 registered	@PLN114	The port lays out frame slots in its scope pass, which keeps the stack alignment.	selfhost/src/scope.loft
 registered	@I61	The port allocates stack slots in its scope pass.	selfhost/src/scope.loft
-registered	@FR-H-Materialise	The port refuses a keyed collection view where it would be materialised ("view_walk::collect_views_to_materialise: a keyed collection view"), so it never copies one with OpReplaceKeyed.	selfhost/src/scope_phase.loft
 registered	loft#1665	The port refuses a text payload view where it would be materialised ("view_walk::collect_views_to_materialise: a text payload view").	selfhost/src/scope_phase.loft
 registered	loft#1664	The port refuses a materialised group-member vector view ("scan::respelled_group_write: a materialised group-member vector view").	selfhost/src/scope_phase.loft
 registered	loft#666	Cited on the `LOFT_LOG=type_timeline` tracer's function, which the port does not have.
-registered	@FR-Col-Assign	The port keeps a keyed element's key fields where it lowers the write through the link, not in a mark on the variable.	selfhost/src/el_ex_place.loft
+registered	@FR-Col-Assign	The port keeps a keyed element's key fields where it lowers the write through the link, not in a mark on the variable.	selfhost/src/el_ex_place_compound.loft
 registered	loft#1073	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.
 registered	loft#944	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.
 registered	loft#1034	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"), and it has no arm for this shape.
@@ -46,7 +48,6 @@ registered	loft#1146	The port refuses a local that changes type ("a local that c
 registered	loft#1717	The port binds a `#fields` walk's variable as a loop's where it lowers the walk.	selfhost/src/el_ex_for.loft
 registered	loft#2017	The port answers who owes a local's free in its expression pass, not in its variable table.	selfhost/src/el_expressions.loft
 registered	@FR-I-Keep	The port refuses a local whose retype its `change_var_type_core` does not admit ("a local that changes type: …"); it has no refinement test between a declared and an incoming type.
-registered	@FR-G-Mono	The port substitutes an instance's variable types and drops its dangling deps where it instantiates a template.	selfhost/src/el_ex_generic.loft
 registered	@FR-R-CopyView	The port runs the read-only copy rewrite, its walk clause included, in its own pass.	selfhost/src/scope_copy_view.loft
 registered	@FR-O-Borrow-Scalar	The port stretches a link's place over the link in its slot allocator, reading the link edges from the code rather than from a mark on the variable.	selfhost/src/scope.loft
 registered	@PLN101	The port runs the value-struct copy in its own pass, which lifts the never-free mark where it makes a local an owner.	selfhost/src/scope_value_struct.loft
@@ -54,7 +55,7 @@ registered	loft#1472	The port runs the value-struct copy in its own pass, which 
 registered	@FR-R-ElemFirst	The port asks which variables may view a store where it pairs the element-first rewrite's temps with their append.	selfhost/src/ir_elem_pairs.loft
 registered	loft#1333	the port asks whether a binding has a borrow arm in `has_borrow_arm`, which keeps it	selfhost/src/scope_scan_set.loft
 registered	loft#1543	The port's view walk asks only whether a view is used after its container is disturbed and keeps no link-versus-view fact; a `&` link to a whole container stays live as Rust keeps it on every shape of the attic script a-link-to-a-whole-container-survives-that-containers-growth (p3/settle/mc/p1543.loft), both halves.
-registered	@PLN253	A plan tag, which the port does not write; the port keeps the rule under `LOFT_RENUMBER_VARS` (`el_vars::work_claim`, `el_vars::reclaim_after`).
+registered	@PLN253	A plan tag, which the port does not write; the port keeps the rule (`el_vars::work_claim`, `el_vars::reclaim_after`).
 registered	loft#2983	the port mints the backing in the pass that needs it	selfhost/src/scope_capture_binds.loft
 registered	@PLN110	The port tracks a length local (`n = len(v)`) for the strict-index bound where the assignment is read (`el_vars::LenLocal`).	selfhost/src/el_ex_assign.loft
 registered	loft#3461	The port finds the loop of the variable itself and answers for no other.	selfhost/src/el_ex_null.loft

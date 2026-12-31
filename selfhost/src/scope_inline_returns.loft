@@ -1045,6 +1045,71 @@ fn discharged_literal_walk(val: ir::Node, f: ir::Function, inside: boolean, out:
   }
 }
 
+// port: copied_arm_value — the value a branch arm copies into a buffer of its own for the value form
+// (`if <X is null> null else { copy X into w; w }`), null where `arm` is no such copy.  Written out,
+// the arm binds the value itself, and that bind copies (`@FR-B-Copy`).  A call which may hand back
+// its argument is held first, and its value is the call.
+pub fn copied_arm_value(b: ir::Bundle, arm: ir::Node) -> ir::Node? {
+  if env_variable("LOFT_NO_COPIED_ARM_SINK") != null {
+    return null;
+  }
+  match scope_fn::unspan(arm) {
+    NdInsert { items } => {
+      if len(items) != 2 {
+        return null;
+      }
+      whole = copied_arm_value(b, items[1]!);
+      if whole == null {
+        return null;
+      }
+      match scope_fn::unspan(items[0]!) {
+        NdSet { var: held, inner: call } => match scope_fn::unspan(whole!) {
+          NdVar { n: x } => if held == x { call } else { null },
+          _ => null
+        },
+        _ => null
+      }
+    },
+    NdIf { cond, t: none, f: copy } => {
+      copies = match scope_fn::unspan(copy) { NdBlock { block } => block[0]!.name == "materialized_view_return", _ => false };
+      absent = match scope_fn::unspan(none) { NdCall { def_nr } => b.data.definitions[def_nr]!.name == "OpNullRefSentinel", _ => false };
+      if !copies || !absent {
+        return null;
+      }
+      match scope_fn::unspan(cond) {
+        NdCall { def_nr, args } => if b.data.definitions[def_nr]!.name == "OpRefIsNull" && len(args) > 0 { args[0]! } else { null },
+        _ => null
+      }
+    },
+    _ => null
+  }
+}
+
+// Adds to `out` the calls that the arms of the branch `made` bind themselves once it is written out
+// per arm (`copied_arm_value`): a temp holding the branch then has what such a call hands back, not
+// the copy.
+fn copied_arm_calls(b: ir::Bundle, made: ir::Node, out: vector<ir::Node>) {
+  whole = copied_arm_value(b, made);
+  if whole != null {
+    call = scope_fn::unspan(whole!);
+    if call is NdCall { out += [call]; }
+    return;
+  }
+  match scope_fn::unspan(made) {
+    NdIf { t, f: e } => {
+      copied_arm_calls(b, t, out);
+      copied_arm_calls(b, e, out);
+    },
+    NdBlock { block } => if len(block[0].operators) > 0 {
+      copied_arm_calls(b, block[0].operators[-1]!, out);
+    },
+    NdInsert { items } => if len(items) > 0 {
+      copied_arm_calls(b, items[len(items) - 1]!, out);
+    },
+    _ => {}
+  }
+}
+
 // The variables the binds of holder `jt` in `n` hand on, added to `out`: one an arm names, and the
 // buffer of a literal a call hands back whole (`ident(V { … }) ?? d`, loft#3538).
 fn arm_holders(b: ir::Bundle, n: ir::Node, jt: integer, f: ir::Function, out: vector<integer>) {
@@ -1052,6 +1117,7 @@ fn arm_holders(b: ir::Bundle, n: ir::Node, jt: integer, f: ir::Function, out: ve
     NdSet { var: t, inner: made } => if t == jt {
       arms: vector<ir::Node> = [];
       scope_fn::value_tails(made, arms);
+      copied_arm_calls(b, made, arms);
       for a in arms {
         match a {
           NdVar { n: h } => if h != jt { out += [h]; },
@@ -1094,11 +1160,21 @@ fn moved_join_walk(b: ir::Bundle, val: ir::Node, f: ir::Function, out: vector<in
       if bl.name == "ncc" && len(bl.operators) > 0 {
         jt = binds::coalesce_holder(bl.operators);
         if jt >= 0 && scope_fn::is_join_moved(f, jt) {
-          out += [jt];
+          // `@FR-H-Free`: a copy variant copies the subject into the buffer, so the block hands on
+          // the copy and the subject's record stays the temp's.
+          answers: vector<ir::Node> = [];
+          scope_fn::value_tails(bl.operators[-1]!, answers);
+          handed = env_variable("LOFT_NO_COPIED_SUBJECT_KEPT") != null;
+          for a in answers {
+            match a { NdVar { n: an } => if an == jt { handed = true; }, _ => {} }
+          }
+          if handed {
+            out += [jt];
+          }
           // The buffers of a literal the subject's own arms build move with it, as a default's
           // do (loft#3177), and so does one a call hands back whole (loft#3538).
           holders = ncc_fallback_holders(bl.operators);
-          for op in bl.operators {
+          for op in bl.operators if handed {
             arm_holders(b, op, jt, f, holders);
           }
           for h in holders {
@@ -1120,19 +1196,25 @@ fn moved_join_walk(b: ir::Bundle, val: ir::Node, f: ir::Function, out: vector<in
 
 // ── the decision ──
 
-// The lifted temp's type, null for `None`.
-#long "inherited"
-pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, outer_call: integer, f: ir::Function) -> ir::TypeT? {
-  // `@FR-B-RefType-Return` — a place-returning call yields a DbRef into a caller store, never a
-  // temporary to lift and free.
-  place_ret = match scope_fn::unspan(val) {
+// `@FR-B-RefType-Return` — is `value` a call that answers a place, of a function by its name or of a
+// function value?
+pub fn answers_a_place(b: ir::Bundle, f: ir::Function, value: ir::Node) -> boolean {
+  match scope_fn::unspan(value) {
     NdCall { def_nr } => def_nr >= 0 && def_nr < len(b.data.definitions) && b.data.definitions[def_nr]!.returned_ref,
     NdCallRef { var: fv } => match scope_fn::base(scope_fn::tp(f, fv)) {
       TyFunction { consts } => (consts & 4294967296) != 0,
       _ => false
     },
     _ => false
-  };
+  }
+}
+
+// The lifted temp's type, null for `None`.
+#long "inherited"
+pub fn inline_struct_return(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, outer_call: integer, f: ir::Function) -> ir::TypeT? {
+  // `@FR-B-RefType-Return` — a place-returning call yields a DbRef into a caller store, never a
+  // temporary to lift and free.
+  place_ret = answers_a_place(b, f, val);
   if place_ret {
     return null;
   }

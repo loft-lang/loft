@@ -363,6 +363,9 @@ jobs:
       - name: The scripts that claim an issue and list the open work
         if: always()
         run: python3 scripts/claim_test.py && python3 scripts/issue_rules_test.py
+      - name: Which switches are optimisations, and which of them changed
+        if: always()
+        run: python3 scripts/switch_kinds_test.py
       - name: The tables a pass keeps of its own cost
         if: always()
         run: python3 scripts/chain_times_test.py
@@ -557,7 +560,7 @@ jobs:
       # Empty: this job runs the tools as an agent's checkout does, taken from the pre-release,
       # where a CI run builds its own.
       CI: ''
-      PACKAGES: ca-certificates gcc git libc6-dev python3
+      PACKAGES: ca-certificates gcc git libc6-dev make python3
     steps:
       # The mirror gives these 96 MB in two seconds or in seven minutes.  They are kept under the
       # list of files apt asks for, so a newer version of one is fetched and kept anew.

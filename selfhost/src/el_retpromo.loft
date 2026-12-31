@@ -21,7 +21,7 @@ use el_types;
 use el_ex_copy;
 use el_ex_null;
 use el_ex_if;
-use el_ex_deliver;
+use el_ex_deliver_arms;
 use el_trace;
 use el_length;
 use el_ex_base;
@@ -89,7 +89,10 @@ pub fn report(e: el::El, vars: el_vars::Vars, code: ir::Node, body: integer, end
     site: MID_RETURN,
     ret: ret,
     site_value: -1,
-    is_plain_fn: el::def(e, e.context).def_type == el::DT_FUNCTION && !el::def(e, e.context).name.contains("__lambda"),
+    // (`@FR-F-Ret` — the function a default became reserves its buffer between the passes, as a
+    // lambda does: a local that may not be renamed waits for it.)
+    is_plain_fn: el::def(e, e.context).def_type == el::DT_FUNCTION && !el::def(e, e.context).name.contains("__lambda")
+      && (!el::is_default_fn(e, e.context) || env_variable("LOFT_NO_DEFAULT_AWAITS_BUFFER") != null),
     names: start_names(e, vars),
     body: body,
     tail_syn: -1,
@@ -360,7 +363,7 @@ fn classify_site(e: el::El, vars: el_vars::Vars, code: ir::Node, ls: vector<inte
   // own destination (@PLN160).
   bv = buffer_attr(e);
   buf_v = buf_var_of(e, vars, ctx, bv);
-  copied: vector<integer> = [for c in ls if (el_ex_copy::views_an_argument(vars, c) && !el_ex_deliver::marked_vector_borrow(vars, c) && bv >= 0 && buf_v != c) || jo_delivered(e, vars, c, ctx) { c }];
+  copied: vector<integer> = [for c in ls if (el_ex_copy::views_an_argument(vars, c) && !el_ex_deliver_arms::marked_vector_borrow(vars, c) && bv >= 0 && buf_v != c) || jo_delivered(e, vars, c, ctx) { c }];
   at = 0;
   #ends "at advances one per round, and a var enters expanded at most once (expanded.contains guards the push)"
   while at < len(expanded) {
@@ -550,7 +553,7 @@ pub fn classify(e: el::El, vars: el_vars::Vars, code: ir::Node, v: integer, tran
     bound_to_branch(code, v) || call_rebound_nested(e, vars, code, v, false) || bound_from_fresh_call(e, vars, code, v) || rebound_reading_itself(e, code, v)
   }));
   views_local = vector_ret && (el_ex_copy::views_a_local(vars, v) || defined_by_projection(e, vars, code, ctx, v, n));
-  views_argument = el_ex_copy::views_an_argument(vars, v) && !el_ex_deliver::marked_vector_borrow(vars, v) && !copy_bind;
+  views_argument = el_ex_copy::views_an_argument(vars, v) && !el_ex_deliver_arms::marked_vector_borrow(vars, v) && !copy_bind;
   literal_backing = starts_with(ln, "__vdb_");
   vt = el_types::base(el_vars::tp(vars, v));
   // A candidate of another type than the return's is no buffer for it: a vector renamed onto a
@@ -1097,7 +1100,7 @@ fn stmt_expr(e: el::El, n: integer) -> integer {
 
 // `var_bound_to_branch` over the syntax: `name = if …` / `name = match …` in a statement of the
 // body, of a loop's body or of a branch's arm.
-fn syn_bound_to_branch(e: el::El, n: integer, name: text) -> boolean {
+pub fn syn_bound_to_branch(e: el::El, n: integer, name: text) -> boolean {
   if n < 0 {
     return false;
   }
@@ -1484,7 +1487,7 @@ fn jo_delivered(e: el::El, vars: el_vars::Vars, v: integer, ctx: Ctx) -> boolean
     return false;
   }
   bv = buf_var_of(e, vars, ctx, ba);
-  v != bv && el_ex_deliver::marked_vector_borrow(vars, v)
+  v != bv && el_ex_deliver_arms::marked_vector_borrow(vars, v)
 }
 
 // The record definition a heap type names (a variant's is its enum's), or -1.
@@ -1607,6 +1610,8 @@ fn borrows_local(e: el::El, vars: el_vars::Vars, n: ir::Node) -> boolean {
       match el_ir::unspan(args[0] ?? ir::NdNull) {
         NdVar { n: bv } => bv >= 0 && bv < len(vars.vars) && !vars.vars[bv].argument && !starts_with(el_vars::label(vars, bv), "__vdb_"),
         NdCall { def_nr: bd } => if bd == gf || bd == gv { borrows_local(e, vars, args[0]!) } else { true },
+        // (…and so is a member of what a choice answers on such an arm.)
+        NdBlock => el_ex_base::coalesce_subject(args[0]!) >= 0 && el_ex_tail_view::choice_in_frame(e, vars, args[0]!),
         _ => false
       }
     },
@@ -1701,6 +1706,16 @@ fn syn_projects_local(e: el::El, vars: el_vars::Vars, n: integer) -> boolean {
   }
 }
 
+// Does the value one of the binds in `ops` takes read `var` (`delivered_leaf_reads`)?
+fn any_bind_reads(e: el::El, ops: vector<ir::Node>, var: integer) -> boolean {
+  for o in ops {
+    if match el_ir::unspan(o) { NdSet { inner } => delivered_leaf_reads(e, inner, var), _ => false } {
+      return true;
+    }
+  }
+  false
+}
+
 // `delivered_leaf_reads`: does a value the delivery copies out of `tail` read `var` — through an
 // `if`'s arms, a block's (not a literal's, not a re-minting one's) and an insert's last operator.
 pub fn delivered_leaf_reads(e: el::El, tail: ir::Node, var: integer) -> boolean {
@@ -1710,7 +1725,11 @@ pub fn delivered_leaf_reads(e: el::El, tail: ir::Node, var: integer) -> boolean 
     NdBlock { block } => {
       bl = block[0];
       mints = len([for o in bl.operators if match el_ir::unspan(o) { NdCall { def_nr } => def_nr == remint, _ => false } { 1 }]) > 0;
-      if bl.name != "Object" && !mints {
+      // (A `return_source` block reads its source into a handle first and copies from the
+      // handle: what the bind reads is the copy's source, loft#3614.)
+      if bl.name == "return_source" && env_variable("LOFT_NO_BOUND_SOURCE_READ") == null && any_bind_reads(e, bl.operators, var) {
+        true
+      } else if bl.name != "Object" && !mints {
         if len(bl.operators) > 0 { delivered_leaf_reads(e, bl.operators[-1]!, var) } else { false }
       } else {
         el_ir::reads_var(tail, var)

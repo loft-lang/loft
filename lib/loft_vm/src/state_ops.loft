@@ -86,6 +86,10 @@ pub fn get_dir(self: state::State, path: text?, result: state::DbRef) -> boolean
 // `Stores::get_ref`: the record a four-byte child pointer field names, in the holder's store;
 // null when the holder has no record or the pointer is zero.
 pub fn get_ref(v1: state::DbRef, fld: integer) -> state::DbRef {
+  // An absence that was reported stays so (`@FR-E-Report`).
+  if v1.rec == 0 && v1.pos >= state::REPORTED {
+    return state::DbRef { store_nr: state::NULL_STORE, rec: 0, pos: state::REPORTED };
+  }
   rec = if v1.rec == 0 { 0 } else { crt::get_w(8, v1.store_nr, v1.rec, v1.pos, fld, 0) ?? 0 };
   if rec == 0 {
     state::DbRef { store_nr: state::NULL_STORE, rec: 0, pos: 0 }
@@ -326,7 +330,9 @@ fn keep_asked(self: state::State) {
   for f in self.files {
     if f == name || f.ends_with("/{name}") {
       self.asked_path = f;
-      self.asked_line = line;
+      // (Code taken over names a line of the text it was made of; the table of lines has that of the file.)
+      at = self.place();
+      self.asked_line = if self.taken_from > 0 && self.code_pos > self.taken_from && at.path == f { at.line } else { line };
       return;
     }
   }
@@ -770,7 +776,7 @@ pub fn stack_trace(self: state::State) {
     ep = self.lio[2] ?? 0;
     crt::fill(es, er, ep, self.images[sf]!);
     crt::set_text(es, er, ep, fpos, if d < 0 { "<worker>" } else { self.names[d] ?? "<worker>" });
-    crt::set_text(es, er, ep, filepos, if d < 0 { "" } else { self.files[self.def_files[d] ?? 0] ?? "" });
+    crt::set_text(es, er, ep, filepos, if d < 0 { "" } else { self.frame_files[self.def_files[d] ?? 0] ?? self.files[self.def_files[d] ?? 0] ?? "" });
     line = if k == first { 0 } else { self.call_line(fr.call_pos) };
     if lwide {
       crt::set_int(es, er, ep, lpos, line);

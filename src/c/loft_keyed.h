@@ -1113,7 +1113,7 @@ static int loft_walk_removed_at(loft_cx *cx, int64_t state, int reverse, uint32_
 /* OpRefFromChildRec (Stores::ref_from_child_rec): the child record field `f` names, or null. */
 static loft_ref loft_ref_from_child_rec(loft_cx *cx, loft_ref f) {
     if (f.store_nr == 0xFFFF || f.rec == 0) return loft_ref_null(cx);
-    uint32_t rec = loft_u32(cx, loft_store_of(cx, f), f.rec, f.pos);
+    uint32_t rec = loft_u32_own(cx, loft_store_of(cx, f), f.rec, f.pos);
     if (rec == 0) return loft_ref_null(cx);
     loft_ref r = { f.store_nr, rec, 8, 0 };
     return r;
@@ -1490,7 +1490,8 @@ static void loft_ordered_walk_remove(loft_cx *cx, const loft_tdesc *T, uint16_t 
  * end), or the null reference. */
 static loft_ref loft_array_get(loft_cx *cx, loft_ref v, int64_t from) {
     loft_ref slot = loft_vec_get(cx, v, 4, from);
-    if (slot.store_nr == 0xFFFF || slot.rec == 0) return loft_ref_null(cx);
+    /* The reported null, as `loft_vec_get` answers it. */
+    if (slot.rec == 0) return slot;
     uint32_t r = loft_u32(cx, loft_store_of(cx, slot), slot.rec, slot.pos);
     if (r == 0) return loft_ref_null(cx);
     loft_ref e = { slot.store_nr, r, 8, 0 };
@@ -1500,7 +1501,7 @@ static loft_ref loft_array_get(loft_cx *cx, loft_ref v, int64_t from) {
 /* `OpVectorRef` (`State::vec_ref_or_raise`): an index naming no slot is reported. */
 static loft_ref loft_array_get_at(loft_cx *cx, loft_ref v, int64_t from, const char *file, uint32_t line) {
     int64_t len = loft_vec_len(cx, v), i = from < 0 ? from + len : from;
-    if (LOFT_UNLIKELY(i < 0 || i >= len)) loft_index_miss(cx, from, len, file, line);
+    if (LOFT_UNLIKELY(i < 0 || i >= len) && !loft_ref_reported(v)) loft_index_miss(cx, from, len, file, line);
     return loft_array_get(cx, v, from);
 }
 

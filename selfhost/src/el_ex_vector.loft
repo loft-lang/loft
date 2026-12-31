@@ -17,6 +17,7 @@ use el_vars;
 use el_types;
 use el_schema;
 use el_convert;
+use el_truth;
 use frame;
 use el_length;
 use el_par;
@@ -26,7 +27,6 @@ use el_trace;
 use own;
 use el_expressions;
 use el_ex_assign;
-use el_ex_place;
 use el_ex_call;
 use el_ex_binary;
 use el_ex_format;
@@ -38,7 +38,7 @@ use el_ex_literal;
 use el_ex_for;
 use el_ex_object;
 use el_ex_member;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 use narrow;
 use el_ex_into;
 use el_ex_instance_rewrite;
@@ -54,6 +54,7 @@ use el_link_records;
 use el_ex_elsewhere;
 use el_ex_slot;
 use el_group;
+use el_ex_report;
 
 // The first field of record `d_nr` with no fixed width, as a path (`Self::first_unserialisable_field`),
 // or "": binary I/O writes and reads fixed-width records only.
@@ -304,7 +305,7 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
     return ex(el_ir::v_block(before + [copy!, ir::NdVar { n: tmp }], mt, "iter_vec"), mt);
   }
   if !(el_types::base(x.tp) is TyText) {
-    krs = keyed_range_slice(e, vars, x, at, lo, hi, inclusive);
+    krs = keyed_range_slice(e, vars, n, x, at, lo, hi, inclusive);
     if krs != null {
       return krs!;
     }
@@ -342,7 +343,7 @@ pub fn slice(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       return ex(ir::NdNull, ir::TyText { dep: el_types::deps(x.tp) });
     }
     bf = el_ex_null::node_start(e, b[0]!);
-    el_convert::check_nullable_index(e, vars, if bf > 0 { bf } else { e.p.nodes[b[0]!].at }, y.code, y.tp);
+    el_convert::check_nullable_index(e, vars, b[0]!, bf, y.code, y.tp);
     // `@F97`: an end at its own text's `len` keeps that
     // lint's message; any other bound that counts characters is named by its end.
     if b#index == 1 && !e.first_pass && el_length::text_index_units_lint_on() && same_text_len(e, vars, x.code, y.code) {
@@ -623,7 +624,7 @@ pub fn vector_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo: vector<integer>, 
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
     bf = el_ex_null::node_start(e, b[0]!);
-    el_convert::check_nullable_index(e, vars, if bf > 0 { bf } else { e.p.nodes[b[0]!].at }, y.code, y.tp);
+    el_convert::check_nullable_index(e, vars, b[0]!, bf, y.code, y.tp);
     bounds += [y.code];
     btypes += [y.tp];
   }
@@ -1316,10 +1317,13 @@ fn coordinate_range(e: el::El, n: integer, lo: vector<integer>) -> boolean {
   marked || (len(lo) == 1 && e.p.nodes[lo[0]] is STupleLit)
 }
 
-fn keyed_range_slice(e: el::El, vars: el_vars::Vars, x: Ex, at: integer, lo: vector<integer>, hi: vector<integer>, inclusive: boolean) -> Ex? {
+fn keyed_range_slice(e: el::El, vars: el_vars::Vars, n: integer, x: Ex, at: integer, lo: vector<integer>, hi: vector<integer>, inclusive: boolean) -> Ex? {
   bt = el_types::base(x.tp);
   if !(bt is TySorted || bt is TyIndex || bt is TyHash || bt is TyRadix) {
     return null;
+  }
+  if (bt is TySorted || bt is TyIndex) && vars.source_of.context && vars.source_of.site == n {
+    return el_ex_key_range::range_source(e, vars, n, x);
   }
   el_d = el_types::keyed_elem(bt);
   names = el_types::key_names(bt);
@@ -1346,7 +1350,7 @@ fn keyed_range_slice(e: el::El, vars: el_vars::Vars, x: Ex, at: integer, lo: vec
   }
   peek_tok = if dd < len(e.p.src) { dd + (if inclusive { 2 } else { 1 }) } else { at };
   if !e.first_pass {
-    if !vars.iterable_context {
+    if !vars.source_of.context {
       el::error_past(e, peek_tok, "a keyed range slice is a `for`-loop iterator, not a value — iterate it directly (`for x in coll[lo..hi] {{ … }}`) or materialise a vector with a comprehension (`[for x in coll[lo..hi] {{ x }}]`)");
     }
     if bt is TyHash {
@@ -1355,7 +1359,11 @@ fn keyed_range_slice(e: el::El, vars: el_vars::Vars, x: Ex, at: integer, lo: vec
       el::error_past(e, peek_tok, "a `spatial` range is a COORDINATE slice, not a scalar one — write `s[(x1, y1)..(x2, y2)]` (the bounding box), or iterate the whole collection with `for x in s`");
     }
   }
-  if vars.iterable_context {
+  if vars.source_of.context {
+    // (The bounds have no walk here to stand in: never answered as the whole collection.)
+    if !e.first_pass && (bt is TySorted || bt is TyIndex) {
+      el::refuse(e, "a key range read as something other than a loop's source");
+    }
     return ex(x.code, bt);
   }
   ex(ir::NdNull, if el_d >= 0 { ir::TyReference { n: el_d, dep: [] } } else { ir::TyNever })
@@ -1438,7 +1446,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
   }
   if ranged && limit == null {
     inc_idx = match e.p.nodes[written] { SIndex { inclusive: inc0 } => inc0, _ => false };
-    krs2 = keyed_range_slice(e, vars, x, at, keys, hi, inc_idx);
+    krs2 = keyed_range_slice(e, vars, written, x, at, keys, hi, inc_idx);
     if krs2 != null {
       return krs2!;
     }
@@ -1467,7 +1475,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     }
     el_length::warn_char_count_bound(e, vars, e.p.nodes[keys[0]].at, i.code, "a text index");
     kf = el_ex_null::node_start(e, keys[0]);
-    el_convert::check_nullable_index(e, vars, if kf > 0 { kf } else { e.p.nodes[keys[0]].at }, i.code, i.tp);
+    el_convert::check_nullable_index(e, vars, keys[0], kf, i.code, i.tp);
     warn_char_bound_index(e, vars, x.code, i.code, at, false);
     code = el::cl(e, "OpTextCharacter", [x.code, i.code]);
     if !e.first_pass {
@@ -1546,7 +1554,7 @@ pub fn index(e: el::El, vars: el_vars::Vars, at: integer, c: integer?, keys: vec
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   kf = el_ex_null::node_start(e, keys[0]);
-  el_convert::check_nullable_index(e, vars, if kf > 0 { kf } else { e.p.nodes[keys[0]].at }, i.code, i.tp);
+  el_convert::check_nullable_index(e, vars, keys[0], kf, i.code, i.tp);
   // A function value's element: its four-byte definition number, read as a function-valued
   // field is (`fn_ref_field_read`: the number, then the reference null beside it).
   if el_types::base(inner) is TyFunction {
@@ -1915,7 +1923,7 @@ pub fn clear_after_stage(vars: el_vars::Vars, clear: vector<ir::Node>, kops: vec
 // for any other literal.
 pub fn keyed_tail_literal(e: el::El, vars: el_vars::Vars, n: integer) -> Ex? {
   result = el::def(e, e.context).returned[0] ?? ir::TyVoid;
-  if !keyed_kind(el_types::base(result)) || el_ex_deliver::tail_syntax(e, vars.body) != n {
+  if !keyed_kind(el_types::base(result)) || el_ex_deliver_syntax::tail_syntax(e, vars.body) != n {
     // (…or a literal read where its position expects a keyed collection — an arm of a keyed
     // join (`arm_expect`), a keyed `??` default: `parse_vector` is handed that type.)
     et = el_types::base(vars.expect);
@@ -2000,7 +2008,7 @@ pub fn keyed_slice(e: el::El, vars: el_vars::Vars, x: Ex, lo_in: vector<integer>
     return ex(ir::NdNull, ir::TyUnknown { n: 0 });
   }
   // `@FR-Slice-KeyedIter` (loft#2035): a spatial or trie range slice is a `for`-loop iterator, not a value.
-  if !e.first_pass && !vars.iterable_context {
+  if !e.first_pass && !vars.source_of.context {
     if trie {
       el::diag_error(e, e.at, "a trie prefix slice is a `for`-loop iterator, not a value — iterate it directly (`for x in t[pre..] {{ … }}`) or materialise a vector with a comprehension (`[for x in t[pre..] {{ x }}]`)");
     } else {
@@ -2090,6 +2098,10 @@ pub fn keyed_index(e: el::El, vars: el_vars::Vars, at: integer, x: Ex, keys: vec
   names = el_types::key_names(ct);
   if len(keys) != len(names) {
     if (ct is TyIndex || ct is TySorted) && len(names) > 1 && len(keys) > 0 && len(keys) < len(names) {
+      part = vars.source_of.site >= 0 && match e.p.nodes[vars.source_of.site] { SIndex { at: pat, keys: pks } => pat == at && len(pks) == len(keys), _ => false };
+      if part && vars.source_of.context {
+        return el_ex_key_range::range_source(e, vars, vars.source_of.site, x);
+      }
       pk_d0 = el_types::key_bearing_def(e, el_d);
       for pk_e in keys {
         pk_a0 = attr_nr(el::def(e, pk_d0), names[pk_e#index] ?? "");
@@ -2446,17 +2458,9 @@ pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: in
     }
     vars.is_aliases = vars.is_aliases[0..alias_mark];
   }
-  // `@FR-E-Truthy`: an operand of another type is its truth — absence alone is false, every
-  // other value true (`@FR-E-Truthy-1`) (a vector
-  // by `OpNot(OpVectorIsNull)`, even a non-optional one; a record by its reference; a text by
-  // `OpConvBoolFromText`).
+  // `@FR-E-Truthy`: an operand with a `?` is its presence (a vector by `OpNot(OpVectorIsNull)`, a
+  // record by its reference, a text by `OpConvBoolFromText`); one without is refused.
   if !e.first_pass {
-    if untyped_empty(a) {
-      a = ex(ir::NdBoolean { b: true }, ir::TyBoolean);
-    }
-    if untyped_empty(b) {
-      b = ex(ir::NdBoolean { b: true }, ir::TyBoolean);
-    }
     // A `null` literal is a `boolean?` absence (`OpConvBoolFromNull`): the right operand made
     // definite by `== true` below, as any `boolean?`.
     if a.tp is TyNull {
@@ -2465,21 +2469,24 @@ pub fn logical(e: el::El, vars: el_vars::Vars, is_or: boolean, l: integer, r: in
     if b.tp is TyNull {
       b = ex(el::cl(e, "OpConvBoolFromNull", []), ir::TyOptional { inner: ir::TyBoolean });
     }
-    for x in [a, b] {
-      if !el_types::is_unknown(x.tp) && !(el_types::base(x.tp) is TyBoolean) && el_ex_pattern::condition(e, x) == null {
-        el::refuse(e, "a `&&` or `||` operand that is not a boolean: {type_kind(x.tp)}");
-        return ex(ir::NdNull, ir::TyBoolean);
-      }
-    }
+    spelled = if is_or { "`||`" } else { "`&&`" };
     // Bound to a name of its own first: `a = condition(e, a)!` leaked `a`'s old record on both
     // backends (loft#2669).
-    if !el_types::is_unknown(a.tp) && !(el_types::base(a.tp) is TyBoolean) {
-      ca = el_ex_pattern::condition(e, a)!;
-      a = ca;
+    if untyped_empty(a) || !el_types::is_unknown(a.tp) && !(el_types::base(a.tp) is TyBoolean) {
+      ca = el_ex_pattern::condition(e, vars, a, spelled, el_ex_null::node_start(e, l));
+      if ca == null {
+        el::refuse(e, "a `&&` or `||` operand that is not a boolean: {type_kind(a.tp)}");
+        return ex(ir::NdNull, ir::TyBoolean);
+      }
+      a = ca!;
     }
-    if !el_types::is_unknown(b.tp) && !(el_types::base(b.tp) is TyBoolean) {
-      cb = el_ex_pattern::condition(e, b)!;
-      b = cb;
+    if untyped_empty(b) || !el_types::is_unknown(b.tp) && !(el_types::base(b.tp) is TyBoolean) {
+      cb = el_ex_pattern::condition(e, vars, b, spelled, el_ex_null::node_start(e, r));
+      if cb == null {
+        el::refuse(e, "a `&&` or `||` operand that is not a boolean: {type_kind(b.tp)}");
+        return ex(ir::NdNull, ir::TyBoolean);
+      }
+      b = cb!;
     }
   }
   second = b.code;
@@ -2598,26 +2605,21 @@ pub fn store_link_mention(e: el::El, vars: el_vars::Vars, n: ir::Node) -> intege
 // (`Parser::parse_assign_op`'s `&` lowering): a scalar local or tuple member by its slot
 // (`OpCreateStack`, typed `&τ`), a link by the link it holds (`OpVarRef`), a scalar, text or
 // record in a store by the place itself.  Any other `&` is refused by name.
-// `same_place`: two reads of one place, whatever source positions their spans carry.
-fn same_read(a: ir::Node, b: ir::Node) -> boolean {
-  ua = el_ir::unspan(a);
-  ub = el_ir::unspan(b);
-  match ua {
-    NdCall { def_nr: da, args: aa } => match ub {
-      NdCall { def_nr: db, args: ab } => {
-        if da != db || len(aa) != len(ab) {
-          return false;
-        }
-        for x in aa {
-          if !same_read(x, ab[x#index] ?? ir::NdNull) {
-            return false;
-          }
-        }
-        true
-      },
-      _ => false
-    },
-    _ => ua == ub
+
+// `fit::same_place`: do both name one place, whose read may be left out?  The step's own read is
+// silent, the test's reports, so they are compared as `@FR-E-Report` compares two reads.
+fn fused_place(e: el::El, a: ir::Node, b: ir::Node) -> boolean {
+  only_fetches(e, a) && el_ex_report::same_place(e, a, b)
+}
+
+// Does reading `n` do nothing but fetch: a variable, a literal, a getter over those?
+fn only_fetches(e: el::El, n: ir::Node) -> boolean {
+  match el_ir::unspan(n) {
+    NdVar { n: _ } => true,
+    NdInt { n: _ } => true,
+    NdLong { n: _ } => true,
+    NdCall { def_nr, args } => starts_with(el::def(e, def_nr).name, "OpGet") && len([for a in args if !only_fetches(e, a) { 1 }]) == 0,
+    _ => false
   }
 }
 
@@ -2644,7 +2646,7 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
   // `fuse_fit_test`: `!place` in the condition of the `if` right after a narrow compound step
   // into that SAME place (`same_place`: its read is the step's) reads the step's checked value
   // (`_fit_N`, minted here once), not the slot, which already holds the type's default.
-  if op == "!" && vars.fit_cond && !e.first_pass && (e.p.nodes[n!] is SName || e.p.nodes[n!] is SIndex || match e.p.nodes[n!] { SMember { call: fmc } => !fmc, _ => false }) && same_read(el_ex_assign::expression(e, vars, n!).code, vars.fit_read[0] ?? ir::NdNull) {
+  if op == "!" && vars.fit_cond && !e.first_pass && (e.p.nodes[n!] is SName || e.p.nodes[n!] is SIndex || match e.p.nodes[n!] { SMember { call: fmc } => !fmc, _ => false }) && fused_place(e, el_ex_assign::expression(e, vars, n!).code, vars.fit_read[0] ?? ir::NdNull) {
     if vars.fit_var < 0 {
       vars.fit_var = el_vars::create_unique(vars, "_fit", ir::TyOptional { inner: ir::TyInteger { spec: wide_spec() } });
       el_vars::set_defined(vars, vars.fit_var);
@@ -2686,10 +2688,8 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       if ab_ok {
         ab_base = el_types::base(a.tp);
         ab_rec = (struct_ref(e, ab_base) >= 0 && !starts_with(el::def(e, struct_ref(e, ab_base)).name, "__tuple<")) || el_convert::struct_enum(ab_base);
-        if !e.first_pass && ab_rec {
-          a = ex(el_ex_binary::nullable_getter(e, a.code), a.tp);
-        } else if !e.first_pass && !(ab_base is TyVector || keyed_kind(ab_base)) {
-          a = ex(el_ex_base::nullable_arith(e, a.code, true), a.tp);
+        if !e.first_pass {
+          a = ex(el_ex_report::silence_guarded(e, a.code), a.tp);
         }
         if (a.tp is TyOptional) || (ab_base is TyReference) {
           if e.first_pass {
@@ -3001,6 +3001,11 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
       el::diag_error(e, e.at, "`&` requires an addressable operand — a variable, struct field, or vector element — not a temporary (a literal, computed value, or call result)");
       return ex(ir::NdNull, ir::TyRefVar { inner: a.tp });
     }
+    // (A stored tuple with a member the link has no form for, `(L?, integer)`: `refuse_tuple_value_link`.)
+    if !e.first_pass && !(a.code is NdVar) && el_types::base(a.tp) is TyTuple {
+      el::diag_error(e, e.at, "a `&` to a tuple names a place — a tuple variable, a vector element or a struct field; a literal or a call result of tuple type is a value with no place for the link to name.  Bind it to a local and link that: `t = make(); c = &t;`");
+      return ex(ir::NdNull, ir::TyRefVar { inner: a.tp });
+    }
     el::refuse(e, "a `&` reference to something other than a scalar or a vector place: {type_kind(el_types::base(a.tp))}");
     // Refused; a link to a KEYED collection keeps Rust's type (`@FR-B-Ref-Uniform`: `&τ` is a
     // link to the place of any `τ`): unknown, the link's next use read its operand untyped, so
@@ -3010,26 +3015,12 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
     return ex(ir::NdNull, if keyed_kind(el_types::base(a.tp)) { ir::TyRefVar { inner: a.tp } } else { ir::TyUnknown { n: 0 } });
   }
   x = el_ex_assign::expression(e, vars, n!);
-  if op == "!" && !e.first_pass {
-    eff = match x.tp { TyRefVar { inner: rvi } => rvi, _ => x.tp };
-    operand_nn = el_ex_null::not_null_field_name(e, n!, x) != "" || match eff {
-      TyInteger { spec } => !el_ex_null::int_spec_reads_null(spec),
-      _ => false
-    };
-    if operand_nn && !(eff is TyBoolean) && !(eff is TyNull) && !el_types::is_unknown(eff) {
-      // @C69 — `!x` on a non-boolean tests for null, so on a non-null operand it is always false.
-      el::diag_warn(e, "redundant-null-negation", -1, "'!' on a 'not null' {el_convert::source_type_name(e, x.tp)} is always false — '!x' tests whether x is null, and a 'not null' value is never null");
-    }
-  }
-  // `!` of a nullable operand is the negation of its truth: a `boolean?` as it is, anything
-  // else first converted to a boolean (`OpConvBoolFromRef`, `OpConvBoolFromInt`, …) — on a
-  // non-boolean `!x` is a null test, not logical-not (@C69; LOFT.md § `!value` asymmetry, the
-  // any-type coercion of LOFT_OPERATORS.md § Type-conversion rules).
-  // `!` of a text is the negation of its truth, present and non-empty (`OpConvBoolFromText`);
-  // of a collection, of its being there (`OpVectorIsNull`, negated — the one test of both its
-  // absences).  Nullable or not, the test is the same.
-  if op == "!" && !e.first_pass && untyped_empty(x) {
-    return ex(el::cl(e, "OpNot", [ir::NdBoolean { b: true }]), ir::TyBoolean);
+  // `!` of a value with a `?` is the negation of its presence: a `boolean?` as it is, anything
+  // else first converted to a boolean (`OpConvBoolFromRef`, `OpConvBoolFromInt`, …); one without a
+  // `?` is refused (`@FR-E-Truthy`, @C69).  A text's presence is `OpConvBoolFromText`, a
+  // collection's its being there (`OpVectorIsNull`, negated — the one test of both its absences).
+  if op == "!" && el_truth::refuse_present(e, vars, x.code, x.tp, "`!`", el_ex_null::node_start(e, n!)) {
+    return ex(ir::NdBoolean { b: false }, ir::TyBoolean);
   }
   if op == "!" && el_types::base(x.tp) is TyText {
     return ex(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromText", [x.code])]), ir::TyBoolean);
@@ -3037,6 +3028,14 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
   if op == "!" && el_types::is_collection(el_types::base(x.tp)) {
     present = el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [x.code])]);
     return ex(el::cl(e, "OpNot", [present]), ir::TyBoolean);
+  }
+  // A struct enum, nullable or not, by its own null test (`null_test`'s enum arm), of a slot too.
+  if op == "!" && el_convert::struct_enum(el_types::base(x.tp)) {
+    absent = el_ex_null::enum_null_test(e, vars, x.code, el_types::base(x.tp));
+    if absent != null {
+      absent_q = if e.first_pass { absent! } else { el_ex_report::silence_tag_test(e, absent!) };
+      return ex(el::cl(e, "OpNot", [el::cl(e, "OpNot", [absent_q])]), ir::TyBoolean);
+    }
   }
   // (A struct-enum VARIANT reference — a checked cast's answer — is a reference too.)
   variant_ref = match el_types::base(x.tp) { TyReference { n: vrn } => vrn > 0 && el::def(e, vrn).def_type == el::DT_ENUM_VALUE, _ => false };
@@ -3059,16 +3058,9 @@ pub fn unary(e: el::El, vars: el_vars::Vars, op: text, n: integer?) -> Ex {
   if op == "!" && match x.tp { TyRefVar { inner: rli } => struct_ref(e, el_types::base(rli)) >= 0, _ => false } {
     return ex(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [x.code])]), ir::TyBoolean);
   }
-  // A record that is not declared nullable is tested the same way (it may hold the sentinel);
-  // a struct enum, nullable or not, by its own null test (`null_test`'s enum arm).
+  // A record that is not declared nullable is tested the same way (it may hold the sentinel).
   if op == "!" && (variant_ref || struct_ref(e, el_types::base(x.tp)) >= 0 && !starts_with(el::def(e, struct_ref(e, el_types::base(x.tp))).name, "__tuple<")) {
     return ex(el::cl(e, "OpNot", [el::cl(e, "OpConvBoolFromRef", [x.code])]), ir::TyBoolean);
-  }
-  if op == "!" && el_convert::struct_enum(el_types::base(x.tp)) {
-    absent = el_ex_null::enum_null_test(e, vars, x.code, el_types::base(x.tp));
-    if absent != null {
-      return ex(el::cl(e, "OpNot", [el::cl(e, "OpNot", [absent!])]), ir::TyBoolean);
-    }
   }
   // `@FR-Op-Back` for a unary form: `-x` on a program's own type is `x.negate()`
   // (`unary_through_operator`), its type the method's (`@FR-Op-Result`).

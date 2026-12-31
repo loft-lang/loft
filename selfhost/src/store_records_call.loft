@@ -351,6 +351,26 @@ fn member_copy_source(r: Run, src: ir::Node) -> integer? {
         _ => null
       }
     } else { null },
+    // A member of a tuple that only views the stored tuple in a record variable (`__tconv_1.0`).
+    NdTupleGet { var, idx } => stored_tuple_viewed(r, var, idx),
+    _ => null
+  }
+}
+
+// port: fn stored_tuple_viewed
+// The variable holding the stored tuple member `i` of tuple local `t` is a view into, or null.
+fn stored_tuple_viewed(r: Run, t: integer, i: integer) -> integer? {
+  fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  if t < 0 || t >= len(fvars) {
+    return null;
+  }
+  members = match scope_fn::base(fvars[t]!.type_def[0] ?? ir::TyVoid) { TyTuple { elems } => elems, _ => return null };
+  deps = own::depend_of(members[i] ?? return null);
+  if len(deps) != 1 || deps[0]! < 0 || deps[0]! >= len(fvars) {
+    return null;
+  }
+  match scope_fn::base(fvars[deps[0]!]!.type_def[0] ?? ir::TyVoid) {
+    TyReference { n } => if r.b.data.definitions[n]!.name.starts_with("__tuple<") { deps[0]! } else { null },
     _ => null
   }
 }
@@ -589,6 +609,35 @@ pub fn keyed_remint(r: Run, x: integer) -> boolean {
 
 pub fn keyed_remint_container(r: Run, x: integer, rv: integer) -> boolean {
   keyed_remint(r, x) && iset_has(r.field_views, pair_u16(x, rv))
+}
+
+// The source of a return copy (`__ret_src_N`) that `x`, about to be re-minted, holds: one that
+// names all `x` may hold, with no `OpDistinctStore` around the re-mint to tell the two apart.  The
+// copy then reads what the re-mint cleared (`@FR-H-CopySelf`, loft#3614).
+fn copy_source_in(r: Run, st: State, x: integer) -> integer? {
+  held = [for p in state_pts(st, x) if p.kind != PT_NULL { p }];
+  if len(held) == 0 {
+    return null;
+  }
+  for ve in st.vars {
+    if run_label(r, ve.v).starts_with("__ret_src_") {
+      names_all = true;
+      for p in held {
+        if !pts_has(ve.pts, p) {
+          names_all = false;
+        }
+      }
+      for gp in r.distinct_guards {
+        if gp == pair_u16(ve.v, x) || gp == pair_u16(x, ve.v) {
+          names_all = false;
+        }
+      }
+      if names_all {
+        return ve.v;
+      }
+    }
+  }
+  null
 }
 
 // A re-mint of `x`'s store ends the records placed in it (`@FR-H-RefHome`) and every name left
@@ -925,6 +974,10 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
         if p.kind == PT_PARAM && keyed_remint_container(r, x, p.param) {
           add_finding(r, "wrong-end", UMAX, "the re-mint of {var_name(r, x)} clears the caller's store `{var_name(r, p.param)}`");
         }
+      }
+      source = copy_source_in(r, st, x);
+      if source != null {
+        add_finding(r, "wrong-end", UMAX, "the re-mint of {var_name(r, x)} clears `{var_name(r, source!)}`, which the copy after it reads");
       }
       kept: vector<Pt> = [];
       for p in cur {
@@ -1632,7 +1685,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     for gv in vals {
       for gk in stores_of(gv.pts) {
         gs = skey_site(gk);
-        if gs >= 0 && gs < len(r.sites) && r.sites[gs]!.backing {
+        if gs >= 0 && gs < len(r.sites) && (r.sites[gs]!.backing || r.sites[gs]!.of_null) {
           s.placeholders = iset_rem(s.placeholders, gk);
         }
       }
@@ -1673,7 +1726,11 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     // join) is released on that path too, and the caller still owns it.
     if bad_param && !env_on("LOFT_RECORDS_NO_PARAM_SOURCE_FREE") {
       what = if xv != null { "`{var_name(r, xv!)}`" } else { "the value" };
-      add_finding(r, "wrong-end", UMAX, "{what} may be the caller's store, and {label_nm} releases it");
+      detail = "{what} may be the caller's store, and {label_nm} releases it";
+      // The store is the caller's, in another frame: the graphs of this one do not follow it, and
+      // may not veto the finding (loft#3582).
+      r.caller_contract_found += [Finding { kind: "wrong-end", site: UMAX, detail: detail, line: r.line }];
+      add_finding(r, "wrong-end", UMAX, detail);
     }
     if xv != null {
       freed_ks: vector<integer> = [for sk in stores_of(state_pts(s, xv!)) if !iset_has(kept_ks, sk) { sk }];
@@ -2530,8 +2587,9 @@ fn held_by_answer(r: Run, st: State, nid: integer, d: integer, val: Val) {
 // exception, loft#2922): the buffer the call hands its target, a store of its own and never an
 // argument's — a lambda forwarding another copies that one's answer in (@PLN239 P4 S7 step 4a) —
 // so the caller frees it, whatever the value's type says it borrows.  A RECORD is read the same
-// way (loft#3362): a value body copies the exit that answered a parameter.  A place return stays
-// unknown.  A call whose target is known (`callee_of`) is lowered from that target's own answer
+// way (loft#3362): a value body copies the exit that answered a parameter.  So is a CLOSURE
+// (`@FR-L-CapOwn`): a function that answers one it was given is refused as a value.  A place return
+// stays unknown.  A call whose target is known (`callee_of`) is lowered from that target's own answer
 // and stays unknown, as anything else does.
 // `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads every answer unknown.
 pub fn value_call_answer(r: Run, v: ir::Node, nid: integer, g: integer, vals: vector<Val>, st: State) -> Val {
@@ -2556,14 +2614,14 @@ pub fn value_call_answer(r: Run, v: ir::Node, nid: integer, g: integer, vals: ve
 }
 
 // `Run::fresh_value_call`: does a call through `g`, a function value, answer a store of its own
-// (no place return): a vector in the buffer it hands, or a record?
+// (no place return): a vector in the buffer it hands, a record or a closure?
 fn fresh_value_call(r: Run, g: integer) -> boolean {
   f = r.b.data.definitions[r.d_nr]!.variables;
   if g < 0 || g >= len(f.variables) {
     return false;
   }
   match scope_fn::base(f.variables[g]!.type_def[0] ?? ir::TyVoid) {
-    TyFunction { result, consts } => (consts & (1 << 32)) == 0 && (scope_fn::base(result) is TyVector || own::answers_a_store(result)),
+    TyFunction { result, consts } => (consts & (1 << 32)) == 0 && (scope_fn::base(result) is TyVector || own::answers_a_store(result) || scope_fn::base(result) is TyFunction && !scope_fn::given_answer_refusal_off()),
     _ => false
   }
 }

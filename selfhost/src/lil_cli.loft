@@ -60,6 +60,7 @@ use lil_placement_rt;
 use lil_placement_serve;
 use loft_root;
 use loft_version::LOFT_VERSION;
+use lil_version;
 
 fn is_output_path(s: text) -> boolean {
   s != "" && !s.starts_with("-") && !s.ends_with(".loft")
@@ -441,10 +442,19 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
   strict_deps = false;
 
   i = 0;
+  judged = 0;
   #decreases len(raw_args) - i
   while i < len(raw_args) {
     a = raw_args[i]!;
+    if !file_name::all_named(raw_args[judged..i]) { return 2; }
+    if file_name == "" {
+      // What follows the file is the program's; every other word is loft's to read.
+      program = a.starts_with("-") || a.ends_with(".loft") || is_file(a);
+      if !file_name::all_named(raw_args[i..if program { i + 1 } else { len(raw_args) }]) { return 2; }
+      if !program && !file_name::all_named([directory()]) { return 2; }
+    }
     i += 1;
+    judged = i;
 
     if forward_all || (file_name != "" && !a.starts_with("-")) {
       if file_name == "" {
@@ -459,7 +469,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       continue;
     }
     if a == "--version" || a == "-V" {
-      println("loft {LOFT_VERSION}");
+      println("loft {lil_version::effective_version(discover_loft_root(path_dir, path_given))}");
       println("native: {lil_c_driver::native_toolchain()}");
       return 0;
     }
@@ -894,7 +904,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       std_rc = 0;
       std = resolve_std_bundle(path_dir, path_given, std_rc);
       if std == null { return std_rc; }
-      return lil_compat_cmd::run_compat(std!, rest, lil_install::running_version(LOFT_VERSION));
+      return lil_compat_cmd::run_compat(std!, rest, lil_install::running_version(lil_version::effective_version(discover_loft_root(path_dir, path_given))));
     } else if a == "layout" {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
       std_rc = 0;
@@ -937,7 +947,8 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
       return lil_registry::run_build_native(rest, rt_dir);
     } else if ["verify-self", "install", "pin", "update", "audit", "api", "search", "info", "list-installed", "registry", "bundle", "publish", "yank", "maintain-registry", "self-update"].contains(a) {
       rest: vector<text> = [for k in i..len(raw_args) { raw_args[k]! }];
-      return lil_registry::run_command(a, rest, LOFT_VERSION, stdlib_source(path_dir, path_given), "{discover_loft_root(path_dir, path_given)}/default");
+      root_dir = discover_loft_root(path_dir, path_given);
+      return lil_registry::run_command(a, rest, lil_version::effective_version(root_dir), stdlib_source(path_dir, path_given), "{root_dir}/default");
     } else if a == "generate" {
       eprintln("loft generate: a package's native part is written in C, not Rust, so there are no Rust stubs to generate.  List the C sources under `[c] shim = \"c/<file>.c\"` in loft.toml and bind each function with a `#c` declaration in the package's loft source (`loft new --native <name>` scaffolds one).");
       return 1;
@@ -957,6 +968,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     }
   }
 
+  if !file_name::all_named(raw_args[judged..]) { return 2; }
   bad_p = backslash_path::first_backslash_path([file_name, if test_target_given { tests_dir } else { "" }, project_dir, if path_given { path_dir } else { "" }, emit_c, emit_image, emit_run_image, dist_dir] + lib_dirs);
   if bad_p != "" {
     eprintln("loft: {backslash_path::refusal_message(bad_p)}");
@@ -1099,6 +1111,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     eprintln("loft: {file_name::absent(file_name)}");
     return 2;
   }
+  if !file_name::all_named([directory()]) { return 2; }
   // (Before anything reads the advisories.)
   if ship_build { lil_install::refresh_feed(lil_install::default_options(lil_install::running_version(LOFT_VERSION))); }
 
@@ -1248,6 +1261,7 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     && !lil_placement_rt::require_placement_on()
     && !lil_test_run::is_sandboxed(file_name);
   used_per_file = false;
+  warned = no_warnings;
   prog_cwd = false;
   times = lil_build_times::start();
   if auto_per_file {
@@ -1258,12 +1272,14 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     } else if pf.status == 2 {
       return pf.err_code;
     }
+    // The whole build answers now, saying again nothing that is said (`@FR-F-Package`).
+    warned = no_warnings || pf.warned;
   }
   if !used_per_file {
     placed_nat = per_file::empty_placed_state();
     placed_nat.source_lines = native_debug && !ship_build && !production;
     rc_nat = 0;
-    b_nat = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, no_warnings, denied, placed_nat, open_world, rc_nat, check_only);
+    b_nat = lil_test_run::compile_for_cli(std!, file_name, lib_dirs, project_dir, warned, denied, placed_nat, open_world, rc_nat, check_only);
     lil_c_driver::front_costs(times, placed_nat);
     if b_nat == null {
       return rc_nat;
@@ -1336,5 +1352,10 @@ pub fn run_cli(raw_args: vector<text>) -> integer {
     return lil_c_driver::write_dist(built, file_name, dist_dir);
   }
   tell_its_source(file_name, lib_dirs);
-  lil_c_driver::execute_binary(built.exe_path, file_name, prog_cwd, user_args, timeout_secs)
+  // (Before the run: the program may start in another directory.)
+  exe = lil_test_run::canonical_path(built.exe_path);
+  code = lil_c_driver::execute_binary(built.exe_path, file_name, prog_cwd, user_args, timeout_secs);
+  // Asked to keep nothing, the program itself goes too.
+  if (env_variable("LOFT_NATIVE_NO_CACHE") ?? "") != "" { _ = delete(exe); }
+  code
 }

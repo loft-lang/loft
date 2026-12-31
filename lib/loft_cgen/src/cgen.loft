@@ -618,7 +618,13 @@ pub fn emit_program(b: ir::Bundle, runtime_text: text) -> Unit {
   emit_program_placed(b, per_file::empty_placed_state(), runtime_text)
 }
 
+// A record that `main` answers, kept to be freed.
+const ANSWER = "loft_ref loft_main_answer = ";
+
 pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_text: text, ship: boolean = false) -> Unit {
+  if st.per_file && st.whole_only != "" {
+    return refuse("{st.whole_only}: a written place whose list a function of another file moves");
+  }
   cgen_clibs::bind_twins(b);
   mi = cgen_names::main_index(b);
   main = if mi < 0 { null } else { b.data.definitions[mi] };
@@ -636,12 +642,13 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
   main_c = cgen_names::c_name_mode(b, dups, mi, st.per_file);
   pre = "";
   post = "";
+  answer = "";
   args: vector<text> = [];
   for a in main.attributes {
     if a.hidden {
       // A heap-returning `main`'s return buffer, given as an ordinary caller gives it and freed when
       // `main` returns: a vector's a record of its own, since the body writes straight into it; a
-      // struct's or a data enum's null, which the body mints; a text's a work buffer.
+      // struct's or a data enum's null, which the body mints and answers; a text's a work buffer.
       match binds::base(a.typedef[0] ?? ir::TyVoid) {
         TyVector => {
           tp = lower::main_vector_of(b, [a.typedef[0]!]) ?? 65535;
@@ -654,8 +661,8 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
             post += "loft_free_ref(cx, {buf}); ";
           }
         },
-        TyReference => { args += ["loft_ref_null(cx)"]; },
-        TyEnum => { args += ["loft_ref_null(cx)"]; },
+        TyReference => { args += ["loft_ref_null(cx)"]; answer = ANSWER; },
+        TyEnum => { args += ["loft_ref_null(cx)"]; answer = ANSWER; },
         TyRefVar => {
           buf = "loft_main_text{a#index}";
           pre += "loft_text {buf} = {{ 0, 0, 0 }}; ";
@@ -677,7 +684,8 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
     args += ["loft_main_args"];
     post += "loft_free_ref(cx, loft_main_args); ";
   }
-  call = "{{ {pre}{main_c}({cgen_w::cx_args(args)}); {post}}}";
+  if answer != "" { post += "loft_free_ref(cx, loft_main_answer); "; }
+  call = "{{ {pre}{answer}{main_c}({cgen_w::cx_args(args)}); {post}}}";
   if split || !empty_body(main.code) {
     keep: vector<text> = [];
     a = if st.per_file && split {

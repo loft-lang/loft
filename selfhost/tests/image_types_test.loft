@@ -1,0 +1,402 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-S-Sound — a saved store is a file people pass on, and every read after a load believes its numbers: a load walks
+// them all first as the type each names, and refuses the file whose numbers do not hold (@C178).  A program writes an image, the test changes
+// ONE number in a copy, and a second program loads the sound image and each copy, on both backends.
+//
+// CHANNEL: what the reading program prints of each image, and the line on its error output that says why not.
+// WITNESS: a changed copy that loads, a sound one that does not, a run that stops.
+// HOLDS: the check switched off, which `calls_replayed` holds.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use said;
+use changed_images::*;
+
+const REF_WRITER = `struct S {{ v: vector<integer>, n: integer }}
+struct W {{ data: vector<integer>, items: vector<S>, pick: reference<S>? }}
+struct N {{ v: integer, next: reference<N>? }}
+struct G {{ nodes: vector<N> }}
+
+fn main() {{
+  w = W {{ data: [], items: [] }};
+  for _i in 0..16 {{ w.data += [15728640]; }}
+  w.items += [S {{ v: [7, 8, 9], n: 3 }}];
+  w.pick = w.items[0];
+  println("wrote {{store_persist_copy(w, "ref.store")}}");
+  g = G {{ nodes: [] }};
+  for i in 0..6000 {{ g.nodes += [N {{ v: i }}]; }}
+  for i in 0..6000 {{ g.nodes[i].next = g.nodes[(i + 1) % 6000]; }}
+  println("wrote {{store_persist_copy(g, "ring.store")}}");
+}}
+`;
+
+const REF_READER = `struct S {{ v: vector<integer>, n: integer }}
+struct W {{ data: vector<integer>, items: vector<S>, pick: reference<S>? }}
+struct N {{ v: integer, next: reference<N>? }}
+struct G {{ nodes: vector<N> }}
+
+fn one(p: text) {{
+  if (env_variable("MODE") ?? "") == "ring" {{
+    g = G {{ nodes: [] }};
+    if !store_load(g, p) {{ println("loaded false"); return; }}
+    s = 0;
+    for n in g.nodes {{ s += n.next!.v; }}
+    println("loaded true len {{len(g.nodes)}} sum {{s}}");
+    return;
+  }}
+  l = W {{ data: [], items: [] }};
+  if !store_load(l, p) {{ println("loaded false"); return; }}
+  v = l.pick!.v ?? [];
+  s = 0;
+  for x in v {{ s += x; }}
+  println("loaded true n {{l.pick!.n}} len {{len(v)}} sum {{s}}");
+}}
+
+fn main() {{
+  for p in (env_variable("IMG") ?? "").split(' ') {{ eprintln("@{{p}}"); one(p); }}
+}}
+`;
+
+const OLD_WRITER = `struct S {{ v: vector<integer>, n: integer }}
+struct W {{ a: integer, items: vector<integer> }}
+struct R {{ held: vector<S>, pick: reference<S>? }}
+
+fn main() {{
+  w = W {{ a: 5, items: [] }};
+  for i in 0..4 {{ w.items += [100 + i]; }}
+  println("wrote {{store_persist_copy(w, "old.store")}}");
+  r = R {{ held: [] }};
+  r.held += [S {{ v: [7], n: 1 }}];
+  r.pick = r.held[0];
+  println("wrote {{store_persist_copy(r, "oldref.store")}}");
+}}
+`;
+
+const NEW_READER = `struct S {{ v: vector<integer>, n: integer }}
+struct W {{ a: integer, items: vector<integer>, b: integer }}
+struct R {{ held: vector<S>, pick: reference<S>?, c: integer }}
+
+fn one(p: text) {{
+  if (env_variable("MODE") ?? "") == "ref" {{
+    r = R {{ held: [], c: 0 }};
+    println("loaded {{store_load(r, p)}}");
+    return;
+  }}
+  w = W {{ a: 0, items: [], b: 0 }};
+  if !store_load(w, p) {{ println("loaded false"); return; }}
+  s = 0;
+  for x in w.items {{ s += x; }}
+  println("loaded true a {{w.a}} len {{len(w.items)}} sum {{s}} b {{w.b}}");
+}}
+
+fn main() {{
+  for p in (env_variable("IMG") ?? "").split(' ') {{ eprintln("@{{p}}"); one(p); }}
+}}
+`;
+
+const LIST_WRITER = `struct N {{ v: integer, next: N? }}
+struct W {{ t: N }}
+struct K {{ v: integer, kids: vector<K> }}
+
+fn main() {{
+  for n in [3, 20000] {{
+    l = N {{ v: 0, next: null }};
+    for i in 1..n {{ l = N {{ v: i, next: l }}; }}
+    w = W {{ t: l }};
+    println("wrote {{store_persist_copy(w, "list{{n}}.store")}}");
+  }}
+  // (From the outside in: a list around k copies all of it.)
+  k = K {{ v: 19999, kids: [K {{ v: 19998, kids: [] }}] }};
+  at = &k.kids[0];
+  for i in 2..20000 {{ at.kids += [K {{ v: 19999 - i, kids: [] }}]; at = &at.kids[0]; }}
+  println("wrote {{store_persist_copy(k, "nest.store")}}");
+}}
+`;
+
+const LIST_READER = `struct N {{ v: integer, next: N? }}
+struct W {{ t: N }}
+struct K {{ v: integer, kids: vector<K> }}
+
+fn one(p: text) {{
+  if (env_variable("MODE") ?? "") == "nest" {{
+    k = K {{ v: 0, kids: [] }};
+    println("loaded {{store_load(k, p)}} v {{k.v}}");
+    return;
+  }}
+  w = W {{ t: N {{ v: -1, next: null }} }};
+  if !store_load(w, p) {{ println("loaded false"); return; }}
+  s = 0;
+  n = 0;
+  c: N? = w.t;
+  #ends "the list ends"
+  while c != null {{ s += c!.v; n += 1; c = c!.next; }}
+  println("loaded true len {{n}} sum {{s}}");
+}}
+
+fn main() {{
+  for p in (env_variable("IMG") ?? "").split(' ') {{ eprintln("@{{p}}"); one(p); }}
+}}
+`;
+
+const LIST_UPGRADER = `struct N {{ v: integer, twice: integer = $.v * 2, next: N? }}
+struct W {{ t: N }}
+struct K {{ v: integer, kids: vector<K>, name: text = "k{{$.v}}" }}
+
+fn one(p: text) {{
+  if (env_variable("MODE") ?? "") == "nest" {{
+    k = K {{ v: 0, kids: [] }};
+    ok = store_load(k, p);
+    d = 0;
+    at: K? = k;
+    #ends "the nest ends"
+    while at != null {{ if at!.name == "k{{at!.v}}" {{ d += 1; }} at = if len(at!.kids) > 0 {{ at!.kids[0] }} else {{ null }}; }}
+    println("loaded {{ok}} named {{d}}");
+    return;
+  }}
+  w = W {{ t: N {{ v: -1, next: null }} }};
+  if !store_load(w, p) {{ println("loaded false"); return; }}
+  s = 0;
+  n = 0;
+  c: N? = w.t;
+  #ends "the list ends"
+  while c != null {{ s += c!.twice; n += 1; c = c!.next; }}
+  println("loaded true len {{n}} sum {{s}}");
+}}
+
+fn main() {{
+  for p in (env_variable("IMG") ?? "").split(' ') {{ eprintln("@{{p}}"); one(p); }}
+}}
+`;
+
+const FILE_WRITER = `struct D {{ id: integer, f: File }}
+struct W {{ n: integer, f: File, by: hash<D[id]> }}
+
+fn main() {{
+  w = W {{ n: 5, f: file("own.txt"), by: [] }};
+  w.by += [D {{ id: 7, f: file("own.txt") }}];
+  println("wrote {{store_persist_copy(w, "file.store")}}");
+  h: hash<D[id]> = [];
+  h += [D {{ id: 7, f: file("own.txt") }}];
+  println("wrote {{store_persist_copy(h, "files.store")}}");
+}}
+`;
+
+const FILE_READER = `struct D {{ id: integer, f: File }}
+struct W {{ n: integer, f: File, by: hash<D[id]> }}
+
+fn all(f: File) -> text {{ f#read(30) as text }}
+
+fn one(p: text) {{
+  a = file("other.txt");
+  b = file("other.txt");
+  first = a#read(3) as text;
+  second = b#read(3) as text;
+  if (env_variable("MODE") ?? "") == "key" {{
+    h: hash<D[id]> = [];
+    ok = store_load_key(h, p, 7);
+    println("{{first}} {{second}} {{ok}} [{{all(h[7].f)}}]");
+    return;
+  }}
+  w = W {{ n: 0, f: file("unset.txt"), by: [] }};
+  ok = store_load(w, p);
+  println("{{first}} {{second}} {{ok}} [{{all(w.f)}}] [{{all(w.by[7].f)}}]");
+}}
+
+fn main() {{
+  for p in (env_variable("IMG") ?? "").split(' ') {{ eprintln("@{{p}}"); one(p); }}
+}}
+`;
+
+const HELD_WRITER = `struct R {{ k: integer, w: text }}
+struct S {{ t: text }}
+struct N {{ v: integer, next: N? }}
+struct G {{ all: vector<R>, by: hash<R[k]> }}
+struct W {{ a: text, b: text, nums: vector<integer>, more: vector<integer>, rows: vector<S>, c: N?, d: N?, g: G, h: G }}
+
+fn main() {{
+  w = W {{ a: "first", b: "other", nums: [0, 0], more: [3, 4], rows: [S {{ t: "row" }}], g: G {{ }}, h: G {{ }} }};
+  w.c = N {{ v: 5, next: N {{ v: 6, next: null }} }};
+  w.d = N {{ v: 7, next: N {{ v: 8, next: null }} }};
+  for i in 0..3 {{ w.g.all += [R {{ k: i, w: "g{{i}}" }}]; w.h.all += [R {{ k: 10 + i, w: "h{{i}}" }}]; }}
+  println("wrote {{store_persist_copy(w, "held.store")}}");
+}}
+`;
+
+const HELD_READER = `struct R {{ k: integer, w: text }}
+struct S {{ t: text }}
+struct N {{ v: integer, next: N? }}
+struct G {{ all: vector<R>, by: hash<R[k]> }}
+struct W {{ a: text, b: text, nums: vector<integer>, more: vector<integer>, rows: vector<S>, c: N?, d: N?, g: G, h: G }}
+
+fn one(p: text) {{
+  w = W {{ a: "", b: "", g: G {{ }}, h: G {{ }} }};
+  if !store_load(w, p) {{ println("loaded false"); return; }}
+  w.g.by[1]!.w = "changed";
+  println("loaded true {{w.a}} {{w.b}} {{w.nums}} {{w.more}} {{w.rows[0]!.t}} {{w.c!.next!.v}} {{w.d!.next!.v}} {{w.g.all[1]!.w}} {{w.h.by[11]!.w}}");
+}}
+
+fn main() {{
+  for p in (env_variable("IMG") ?? "").split(' ') {{ eprintln("@{{p}}"); one(p); }}
+}}
+`;
+
+const TARGET = `struct R {{ k: integer, w: text }}
+struct G {{ all: vector<R>, by: hash<R[k]>, pick: reference<R>? }}
+fn full() -> G {{ g = G {{ }}; for i in 0..6 {{ g.all += [R {{ k: i, w: "w{{i}}" }}]; }} g }}
+fn main() {{
+  if (env_variable("MODE") ?? "") == "write" {{
+    g = full();
+    g.pick = g.by[2];
+    println("saved {{store_persist_copy(g, "a.store")}}");
+    return;
+  }}
+  took = 0;
+  gone = 0;
+  for i in 0..200 {{
+    h = full();
+    for k in 0..6 {{ h.pick = h.by[k]; h.by[k] = null; }}
+    if h.pick == null {{ gone += 1; }}
+    if store_load(h, "c{{i}}.store") {{ took += 1; }}
+  }}
+  println("gone {{gone}} took {{took}}");
+}}
+`;
+
+// A reference names its store at byte 24, its record at 28 and its byte at 32; what stands there is its target's type.
+fn test_a_reference_is_walked_as_what_it_names() {
+  d = folder(REF_WRITER, REF_READER);
+  image = bytes_of(d, "ref");
+  data = number(image, 16);
+  pick = number(image, 28);
+  changed(d, "ref", "onto_numbers", [28, 32], [data, 8]);
+  changed(d, "ref", "onto_numbers_later", [28, 32], [data, 16]);
+  changed(d, "ref", "no_room", [28, 32], [pick, number(image, pick * 8) * 8 - 4]);
+  asked(d, BOTH, "read.loft", "", [
+    Want { image: "ref", out: "loaded true n 3 len 3 sum 24", why: "" },
+    Want { image: "onto_numbers", out: "loaded false", why: "no value of its type is kept" },
+    Want { image: "onto_numbers_later", out: "loaded false", why: "no value of its type is kept" },
+    Want { image: "no_room", out: "loaded false", why: "no room for its 16-byte target" }
+  ]);
+  // (A ring longer than the walk nests: 0 + … + 5999.)
+  asked(d, BOTH, "read.loft", "ring", [Want { image: "ring", out: "loaded true len 6000 sum 17997000", why: "" }]);
+  said::clear_dir(d);
+}
+
+// The reader has a field more: the image is walked under the layout it was written with, and then converted.
+fn test_an_image_of_another_layout() {
+  d = folder(OLD_WRITER, NEW_READER);
+  items = number(bytes_of(d, "old"), 24) * 8;
+  changed(d, "old", "items_length", [items + 4], [50000000]);
+  changed(d, "old", "items_record", [24], [FAR]);
+  changed(d, "oldref", "ref_byte", [28], [100000]);
+  sound = Want { image: "old", out: "loaded true a 5 len 4 sum 406 b 0", why: "" };
+  asked(d, BOTH, "read.loft", "", [
+    sound,
+    Want { image: "items_length", out: "loaded false", why: "says 50000000 elements" },
+    Want { image: "items_record", out: "loaded false", why: "is not a record" }
+  ]);
+  // (Its reference passes the walk, and is then what the conversion does not carry.)
+  asked(d, BOTH, "read.loft", "ref", [
+    Want { image: "oldref", out: "loaded false", why: "a reference names a record" },
+    Want { image: "ref_byte", out: "loaded false", why: "stored reference names byte 100000" }
+  ]);
+  // The layout itself has to hold together: each type has a size, a field stands in its struct, none holds itself.
+  side = file("{d}/old.store.dschema").content() ?? "";
+  wants = [sound];
+  zero = side.replace("integer\tsize=8", "Zero\tsize=0\tstruct{{}}\ninteger\tsize=8").replace("vector<integer>(elem_size=8)", "vector<Zero>(elem_size=0)");
+  sides = [side.replace("a@0:integer", "a@9000:integer"), side.replace("integer\tsize=8", "integer\tsize=0").replace("elem_size=8", "elem_size=0"), zero, side.replace("a@0:integer", "a@0:W")];
+  whys = ["does not lie inside", "has no size", "`Zero` has no size", "holds itself"];
+  for s in sides {
+    assert(s != side, "{s#index} in\n{side}");
+    changed(d, "old", "side{s#index}", [], []);
+    _ = file("{d}/side{s#index}.store.dschema").write(s);
+    wants += [Want { image: "side{s#index}", out: "loaded false", why: whys[s#index]! }];
+  }
+  assert(zero.contains("vector<Zero>"), zero);
+  asked(d, BOTH, "read.loft", "", wants);
+  said::clear_dir(d);
+}
+
+// loft#2973 — a list of 20000 and as many lists in each other load, and are converted; a ring of owners is refused.
+fn test_a_value_loads_however_deep_it_nests() {
+  d = folder(LIST_WRITER, LIST_READER);
+  _ = file("{d}/upgrade.loft").write(LIST_UPGRADER);
+  image = bytes_of(d, "list3");
+  second = number(image, 24);
+  changed(d, "list3", "ring", [number(image, second * 8 + 16) * 8 + 16], [second]);
+  ring = Want { image: "ring", out: "loaded false", why: "is held by two values" };
+  asked(d, BOTH, "read.loft", "", [Want { image: "list3", out: "loaded true len 3 sum 3", why: "" }, Want { image: "list20000", out: "loaded true len 20000 sum 199990000", why: "" }, ring]);
+  asked(d, BOTH, "read.loft", "nest", [Want { image: "nest", out: "loaded true v 19999", why: "" }]);
+  asked(d, BOTH, "upgrade.loft", "", [Want { image: "list20000", out: "loaded true len 20000 sum 399980000", why: "" }, ring]);
+  asked(d, BOTH, "upgrade.loft", "nest", [Want { image: "nest", out: "loaded true named 20000", why: "" }]);
+  said::clear_dir(d);
+}
+
+// @FR-H-Handle — a file in an image opens what its path names, whatever number stands where the writer had its handle;
+// the reader has `other.txt` open twice.
+fn test_a_file_opens_what_its_path_names() {
+  d = folder(FILE_WRITER, FILE_READER);
+  _ = file("{d}/own.txt").write("own content");
+  _ = file("{d}/other.txt").write("other content");
+  _ = file("{d}/newer.loft").write(FILE_READER.replace("struct W {{ n: integer,", "struct W {{ n: integer, more: integer,").replace("W {{ n: 0,", "W {{ n: 0, more: 0,"));
+  for base in ["file", "files"] {
+    image = bytes_of(d, base);
+    // A file that was never opened: the record of its path, then the null of a handle.
+    ats: vector<integer> = [];
+    for k in 6..(len(image) / 4)! {
+      b = k * 4;
+      path = number(image, b - 4) * 8;
+      if number(image, b) == 0x80000000 && path != 0 && path + 15 < len(image) && number(image, path + 8) == 0x2E6E776F && number(image, path + 4) == 7 { ats += [b]; }
+    }
+    assert(len(ats) >= (if base == "file" { 2 } else { 1 }), "{base}: {len(ats)} handles");
+    out = if base == "file" { "oth oth true [own content] [own content]" } else { "oth oth true [own content]" };
+    wants = [Want { image: base, out: out, why: "" }];
+    for n in [0, 1, 4, 5, 1000] {
+      changed(d, base, "{base}_{n}", ats, [for _ in ats { n }]);
+      wants += [Want { image: "{base}_{n}", out: out, why: "" }];
+    }
+    asked(d, BOTH, "read.loft", if base == "file" { "" } else { "key" }, wants);
+    if base == "file" { asked(d, BOTH, "newer.loft", "", wants); }
+  }
+  said::clear_dir(d);
+}
+
+// A record has one holder.  The root's slots are four bytes each: `a`, `b`, `nums`, `more`, `rows`, `c`, `d`, and of
+// `g` and `h` the list and the table.
+fn test_a_record_has_one_holder() {
+  d = folder(HELD_WRITER, HELD_READER);
+  image = bytes_of(d, "held");
+  g = number(image, 16 + 4 * 7) * 8;
+  h = number(image, 16 + 4 * 9) * 8;
+  wants = [Want { image: "held", out: "loaded true first other [0,0] [3,4] row 6 8 changed h1", why: "" }];
+  tags = ["texts", "vectors", "vectors_of_two_types", "children", "arrays", "tables", "elements_of_two_structs", "an_element_twice"];
+  ats = [20, 28, 32, 40, 52, 56, h + 8, g + 12];
+  froms = [16, 24, 24, 36, 44, 48, g + 8, g + 8];
+  for tag in tags {
+    value = number(image, froms[tag#index]!);
+    assert(value != number(image, ats[tag#index]!), "{tag} changes nothing");
+    changed(d, "held", tag, [ats[tag#index]!], [value]);
+    wants += [Want { image: tag, out: "loaded false", why: "is held by two values" }];
+  }
+  asked(d, BOTH, "read.loft", "", wants);
+  said::clear_dir(d);
+}
+
+// @FR-S-Side, @FR-H-Removed — of the copies whose reference names record 0 to 199, a value that removed six records of
+// its own takes the null and the six that name one of the image's records.
+fn test_a_load_does_not_read_what_its_target_removed() {
+  d = folder(TARGET, "");
+  _ = file("{d}/read.loft").write(TARGET);
+  image = bytes_of(d, "a");
+  // The root's one reference: its store, its record, and byte 8 of it.
+  at = 16;
+  #decreases 48 - at
+  while at < 44 && (number(image, at + 4) == 0 || number(image, at + 8) != 8) { at += 4; }
+  assert(at < 44, "the reference in the root");
+  for n in 0..200 { changed(d, "a", "c{n}", [at + 4], [n]); }
+  for backend in BOTH {
+    r = loft(d, ["MODE=read", beside(), backend, "--no-warnings", "read.loft"]);
+    assert(r.stdout == "gone 200 took 7\n", "{backend}: {r.stdout}{r.stderr[0..2000]}");
+  }
+  said::clear_dir(d);
+}

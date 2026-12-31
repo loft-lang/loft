@@ -974,12 +974,12 @@ fn placed_tokens(e: el::El, d: integer) -> vector<text> {
 }
 
 // The number after the letter `token` opens with, up to its `=`; -1 for none.
-fn token_slot(token: text) -> integer {
+pub fn token_slot(token: text) -> integer {
   end = token.find("=") ?? token.size();
   if end < 2 { -1 } else { token[1..end] as integer ?? -1 }
 }
 
-fn after_equals(token: text) -> text {
+pub fn after_equals(token: text) -> text {
   at = token.find("=") ?? return "";
   token[at + 1..token.size()]
 }
@@ -1116,7 +1116,7 @@ fn steps_text(e: el::El, steps: vector<el_walk_rec::PlaceStep>) -> text {
 }
 
 // `steps_text` read back; a name this build does not know ends the place there.
-fn steps_of(e: el::El, steps: text) -> vector<el_walk_rec::PlaceStep> {
+pub fn steps_of(e: el::El, steps: text) -> vector<el_walk_rec::PlaceStep> {
   out: vector<el_walk_rec::PlaceStep> = [];
   for t in steps.split('|') {
     if t == "" {

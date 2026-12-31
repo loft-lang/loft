@@ -9,17 +9,20 @@
 //
 // The test stops at its first line where there is no bash.
 // @ARGS: --lib lib/process/src
+use lil_bash;
 use process;
 
 fn shell() -> boolean {
-  c: process::Command = "bash {process::flag("-c")} {process::args(["exec 3<>/dev/null"])}";
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["exec 3<>/dev/null"])}";
   c.run().ok
 }
 
 // The loft beside this program, or the one that is installed.
 fn beside() -> text {
+  given = (env_variable("LOFT_SELFHOST_LOFT") ?? "").replace("\\", "/");
+  if given != "" && exists(given) { return given; }
   for at in [program_directory(), "{program_directory()}/../../release"] {
-    if exists("{at}/loft") { return "{at}/loft"; }
+    for own in ["{at}/loft", "{at}/loft.exe"] { if exists(own) { return own; } }
   }
   "loft"
 }
@@ -47,7 +50,7 @@ fn asked(d: text, source: text, script: text) -> text {
   _ = file("{d}/p.loft").write(source);
   port = 20000 + (ticks() % 20000);
   start = "P={port}\n\"$2\" --lib \"$1/src\" debug p.loft --serve --port $P 2> err &\nS=$!\nfor k in $(seq 600); do grep -q 'open http' err && break; kill -0 $S 2>/dev/null || break; sleep 0.1; done\n";
-  c: process::Command = "bash {process::flag("-c")} {process::args(["{KNOWS}{start}{script}\nkill $S; cat err", "sh", d, beside()])}";
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["{KNOWS}{start}{script}\nkill $S; cat err", "sh", d, beside()])}";
   r = c.run(timeout: 250000);
   assert(!r.timed_out, "{r.stdout}{r.stderr}");
   "{r.stdout}{r.stderr}"

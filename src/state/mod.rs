@@ -23,6 +23,7 @@ use crate::fxhash::FxHashMap;
 use crate::keys::{DbRef, Str};
 use crate::lexer::Position;
 use crate::log_config::LogConfig;
+use crate::type_schema::StoreTypeOf;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{Error, Write};
 use std::sync::Arc;
@@ -1688,6 +1689,10 @@ impl State {
         if call == self.stack_trace_lib_nr && !self.call_stack.is_empty() {
             let handle = &self.data_ptr;
             let data_opt: Option<&Data> = handle.get();
+            // A file is named from the program's own directory, as a compiled program names it.  The
+            // test runner names no roots for an interpreted file, so there the program says them.
+            let roots = crate::source_name::program_roots()
+                .or_else(|| data_opt.map(|data| data.source_roots(None)));
             self.database.call_stack_snapshot = self
                 .call_stack
                 .iter()
@@ -1698,7 +1703,11 @@ impl State {
                     {
                         let def = &data.definitions[f.d_nr as usize];
                         let name = def.trace_name();
-                        let file = def.position().file.to_string();
+                        let file = &def.position().file;
+                        let file = roots.as_ref().map_or_else(
+                            || file.to_string(),
+                            |r| crate::source_name::name(file, r),
+                        );
                         // A frame's `line` is the call site that ENTERED it, 0 where no loft
                         // call did — the entry frame, a parallel worker's entry frame (its
                         // caller is on another thread) and a compiler-synthesised call
@@ -5068,7 +5077,7 @@ impl State {
         if !Self::is_heap_type(&tp) {
             return None;
         }
-        let tp_known = self.database.name(&tp.name(data));
+        let tp_known = self.database.noted_type(data, &tp);
         if tp_known == u16::MAX {
             return None;
         }
@@ -5301,7 +5310,7 @@ impl State {
             // the `Text` arm instead.  So this path is a deliberate `None`, never a wrong read.
             Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _) => None,
             Type::Enum(_, false, _) => {
-                let schema = self.database.name(&ret.name(data));
+                let schema = self.database.noted_type(data, ret);
                 if schema == u16::MAX {
                     None
                 } else {
@@ -5869,8 +5878,7 @@ impl State {
             // `Enum.Variant`; take the variant after the last `.`.
             Type::Enum(_, false, _) => {
                 let variant = lit.rsplit('.').next().unwrap_or(lit);
-                let tname = tp.name(data);
-                let tp_known = self.database.name(&tname);
+                let tp_known = self.database.noted_type(data, &tp);
                 if tp_known == u16::MAX {
                     return false;
                 }
@@ -5942,7 +5950,7 @@ impl State {
         if db.rec == 0 {
             return None; // null struct
         }
-        let mut tp_known = self.database.name(&tp.name(data));
+        let mut tp_known = self.database.noted_type(data, &tp);
         let mut rec = db.rec;
         let mut off = db.pos;
         for (i, field) in fields.iter().enumerate() {
@@ -6046,7 +6054,7 @@ impl State {
         if !matches!(tp, crate::data::Type::Vector(_, _)) {
             return None;
         }
-        let vec_tp = self.database.name(&tp.name(data));
+        let vec_tp = self.database.noted_type(data, &tp);
         let elem_tp = self.database.content(vec_tp);
         let stride = u32::from(self.database.size(elem_tp));
         if stride == 0 {
@@ -7135,8 +7143,7 @@ impl State {
             // Heap value backed by a `DbRef` in the slot: struct, vector,
             // struct-enum variant → `show_loft` renders its own-format literal.
             Type::Reference(_, _) | Type::Vector(_, _) | Type::Enum(_, true, _) => {
-                let tname = tp.name(data);
-                let tp_known = self.database.name(&tname);
+                let tp_known = self.database.noted_type(data, tp);
                 if tp_known == u16::MAX {
                     return format!("<{}>", tp.source_name(data));
                 }
@@ -7154,13 +7161,16 @@ impl State {
             }
             // Simple enum: an inline 1-based discriminant byte → `Enum.Variant`.
             Type::Enum(_, false, _) => {
-                let tname = tp.name(data);
-                let tp_known = self.database.name(&tname);
+                let tp_known = self.database.noted_type(data, tp);
                 let disc = self.database.store(&self.stack_cur).read::<u8>(rec, at);
                 if tp_known == u16::MAX || Stores::enum_is_null(disc) {
                     "null".to_string()
                 } else {
-                    format!("{tname}.{}", self.database.enum_val(tp_known, disc))
+                    format!(
+                        "{}.{}",
+                        tp.name(data),
+                        self.database.enum_val(tp_known, disc)
+                    )
                 }
             }
             // `@FR-L-Null` — absence is a SENTINEL inside the slot's own bytes, never an
@@ -7971,6 +7981,11 @@ impl State {
         index: i64,
         len: u32,
     ) -> crate::keys::DbRef {
+        // The collection is itself in an absent place, and the access that found it absent
+        // reported that: this read says nothing more (`@FR-E-Report`).
+        if db.absence_reported() {
+            return crate::keys::DbRef::NULL_REPORTED;
+        }
         let normalized = if index < 0 {
             index + i64::from(len)
         } else {

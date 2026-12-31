@@ -2372,14 +2372,27 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
   };
   // `nullable_join_first_bind` answers none while a nullable answer has its return buffer
   // (`LOFT_NO_NULLABLE_RETBUF` unset), so a nullable local takes the arms below.
-  opaque = binds::opaque_callref_bind(g.b, g.defs, tp, value);
+  shape = binds::first_bind_shape(tp);
+  callee = binds::callee_of(g.b, g.defs, value);
+  // `@FR-B-RefType-Return` — a call that answers a place, by name or through a function value: a
+  // local that keeps its deps is a view of it, and one that owns takes a copy.
+  place_callref = binds::callref_answers_a_place(f, value);
+  answers_place = place_callref || (callee != null && def_of(g, callee!).returned_ref);
+  if answers_place && !binds::has_no_deps(tp) {
+    _ = generate(g, value, false);
+    init_slot(g, v, "OpPutRef");
+    return;
+  }
+  if place_callref && record_like(shape) {
+    call_copy(g, v, value, own::heap_def_nr_bare(shape) ?? 0);
+    return;
+  }
+  opaque = binds::opaque_callref_bind(g.b, g.defs, f, tp, value);
   if opaque != null {
     reserve_ref_slot(g, v);
     fnref_bind(g, v, value, opaque!);
     return;
   }
-  shape = binds::first_bind_shape(tp);
-  callee = binds::callee_of(g.b, g.defs, value);
   if record_like(shape) && callee != null && binds::loft_defined(g.b, callee!) {
     jb = own::named_join_base(own::ownership_of_with(g.b, g.ops, g.d, value, g.defs));
     if binds::join_record(shape) != null && !var.view_elided && jb != null {
@@ -2387,8 +2400,7 @@ fn first_bind(g: Gen, v: integer, value: ir::Node) {
       join_bind(g, v, value, binds::join_record(shape)!, jb!, true);
       return;
     }
-    // @FR-B-RefType-Return — a `-> &Record` call binds as a view (`OpPutRef`).
-    if def_of(g, callee!).returned_ref || binds::return_adopts_fresh_store(def_of(g, callee!)) || var.view_elided || binds::adopts_minted_at_bind(g.b, g.ops, f, v, value) {
+    if binds::return_adopts_fresh_store(def_of(g, callee!)) || var.view_elided || binds::adopts_minted_at_bind(g.b, g.ops, f, v, value) {
       _ = generate(g, value, false);
       init_slot(g, v, "OpPutRef");
       return;

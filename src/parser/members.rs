@@ -1616,6 +1616,168 @@ impl Parser {
         ops
     }
 
+    /// `@FR-L-Null-Tag` — the write of an `E?` member into its slot at `word`.  The slot says it is
+    /// absent by a zero tag, which is what an absent value writes: copied as a record, nothing
+    /// was, and the member kept the value it had.
+    fn absent_enum_member_write(
+        &mut self,
+        word: (&Value, Value),
+        elem_tp: &Type,
+        value: Value,
+        slot: Value,
+        type_nr: Value,
+    ) -> Vec<Value> {
+        let clear = self.cl("OpSetInt4", &[word.0.clone(), word.1, Value::Int(0)]);
+        if self.is_null_source(&value) {
+            return vec![clear];
+        }
+        if self.first_pass || !self.member_may_be_absent(&value) {
+            return vec![self.cl("OpCopyRecord", &[value, slot, type_nr])];
+        }
+        let (bind, source) = self.name_maybe_absent_source(&value, elem_tp);
+        let mut ops: Vec<Value> = bind.into_iter().collect();
+        let copy = self.cl("OpCopyRecord", &[source.clone(), slot, type_nr]);
+        ops.push(match self.null_test(source, elem_tp, false) {
+            Some(absent) => v_if(absent, clear, copy),
+            None => copy,
+        });
+        ops
+    }
+
+    /// May the value of a tuple's member be absent?  A literal is there, and so is what a dense
+    /// variable or a dense member of a tuple holds; any other value is asked.
+    fn member_may_be_absent(&self, value: &Value) -> bool {
+        match value.unspan() {
+            Value::Block(bl) if bl.name == "Object" => false,
+            Value::Block(bl) => bl
+                .operators
+                .last()
+                .is_none_or(|v| self.member_may_be_absent(v)),
+            Value::Insert(ops) => ops.last().is_none_or(|v| self.member_may_be_absent(v)),
+            Value::Var(v) => matches!(self.vars.tp(*v), Type::Optional(_)),
+            Value::TupleGet(v, i) => match self.vars.tp(*v).base() {
+                Type::Tuple(m) => matches!(m.get(*i as usize), Some(Type::Optional(_))),
+                _ => true,
+            },
+            _ => true,
+        }
+    }
+
+    /// `@FR-E-Asgn` — the write of a whole tuple into the place `(host, base_pos)` of a live
+    /// record: the right side is evaluated first, then stored.  Written member by member, a
+    /// member that reads the place would read what an earlier one has just written
+    /// (`b.t = (b.t.1, b.t.0)`), so such a value is built apart: in a tuple local where every
+    /// member is a scalar, else in a record of the place's own tuple type.
+    pub(crate) fn tuple_place_write(
+        &mut self,
+        host: &Value,
+        base_pos: u16,
+        elems: &[Type],
+        value: Value,
+    ) -> Vec<Value> {
+        if !self.members_may_read(host, elems, &value) {
+            return self.emit_tuple_set_ops(host, base_pos, elems, value);
+        }
+        if elems.iter().all(crate::data::is_scalar) {
+            let held = Type::Tuple(elems.to_vec());
+            let tmp = self.vars.work_refs(&held, &mut self.lexer);
+            let mut ops = vec![v_set(tmp, value)];
+            ops.extend(self.emit_tuple_set_ops(host, base_pos, elems, Value::Var(tmp)));
+            return ops;
+        }
+        let d = self.data.tuple_def(&mut self.lexer, elems);
+        if d == u32::MAX || self.data.is_open_instance(d) {
+            return self.emit_tuple_set_ops(host, base_pos, elems, value);
+        }
+        let w = self.vars.work_refs(
+            &Type::Reference(d, crate::data::Deps::none()),
+            &mut self.lexer,
+        );
+        let kt = self.data.def(d).known_type();
+        let mut built = value;
+        self.rewrite_tail_tuple_with_work_ref(d, kt, w, &mut built);
+        let mut ops = vec![built];
+        ops.extend(self.emit_tuple_set_ops(host, base_pos, elems, Value::Var(w)));
+        ops
+    }
+
+    /// May a member of the tuple literal `value` read the place it is written to, a tuple in
+    /// the record `host` names, after a member before it was stored?  The first leaf is stored
+    /// with nothing written yet, unless it is a list, whose own write clears the place first.
+    /// Asked of what a member could reach: a call through a function value; a record, a list or a
+    /// text view it did not make itself, unless that is an owner other than `host`'s, itself no
+    /// view.  Over-wide costs a temporary, never an answer.  Any other value (a call's tuple, a
+    /// variable) is held whole before the first store.
+    fn members_may_read(&self, host: &Value, elems: &[Type], value: &Value) -> bool {
+        fn leaves<'v>(v: &'v Value, tp: Option<&Type>, out: &mut Vec<(&'v Value, bool)>) {
+            let members = tp.and_then(|t| match t.base() {
+                Type::Tuple(m) => Some(m),
+                _ => None,
+            });
+            match v.unspan() {
+                Value::Tuple(items) => {
+                    for (i, item) in items.iter().enumerate() {
+                        leaves(item, members.and_then(|m| m.get(i)), out);
+                    }
+                }
+                leaf => out.push((leaf, tp.is_some_and(crate::data::is_collection))),
+            }
+        }
+        let Value::Tuple(items) = value.unspan() else {
+            return false;
+        };
+        let mut found = Vec::new();
+        for (i, item) in items.iter().enumerate() {
+            leaves(item, elems.get(i), &mut found);
+        }
+        let view = |v: u16| {
+            self.vars.is_argument(v)
+                || matches!(self.vars.tp(v).base(), Type::RefVar(_))
+                || !self.vars.tp(v).depend().is_empty()
+                || self.vars.viewed_by_an_earlier_bind(v)
+        };
+        let root = Self::written_root(host);
+        let host_is_view = root.is_none_or(view);
+        found.iter().enumerate().any(|(i, (leaf, list))| {
+            if i == 0 && !list {
+                return false;
+            }
+            let mut made = Vec::new();
+            leaf.any_node(&mut |n| {
+                match n {
+                    Value::Set(v, _) => made.push(*v),
+                    Value::Call(d, args) if self.data.def(*d).name() == "OpDatabase" => {
+                        if let Some(Value::Var(v)) = args.first().map(Value::unspan) {
+                            made.push(*v);
+                        }
+                    }
+                    _ => {}
+                }
+                false
+            });
+            leaf.any_node(&mut |n| match n {
+                Value::CallRef(..) => true,
+                Value::Var(v) | Value::TupleGet(v, _) => {
+                    *v < self.vars.count()
+                        && !made.contains(v)
+                        && (Some(*v) == root
+                            || (!crate::data::is_scalar(self.vars.tp(*v))
+                                && (host_is_view || view(*v))))
+                }
+                _ => false,
+            })
+        })
+    }
+
+    /// The variable the place `v` is reached from: the first argument of each access.
+    fn written_root(v: &Value) -> Option<u16> {
+        match v.unspan() {
+            Value::Var(x) => Some(*x),
+            Value::Call(_, args) => Self::written_root(args.first()?),
+            _ => None,
+        }
+    }
+
     /// Does `source` answer the stored form of a tuple, the record of `tuple_d_nr`?
     fn answers_stored_tuple(&self, source: &Value, tuple_d_nr: u32) -> bool {
         let tp = match source.unspan() {
@@ -1925,6 +2087,15 @@ impl Parser {
                     "OpGetField",
                     &[ref_code.clone(), pos_v.clone(), type_nr.clone()],
                 );
+                if elem_tp.is_optional() && matches!(elem_tp.base(), Type::Enum(_, true, _)) {
+                    return self.absent_enum_member_write(
+                        (ref_code, pos_v),
+                        elem_tp,
+                        value,
+                        field_ref,
+                        type_nr,
+                    );
+                }
                 self.cl("OpCopyRecord", &[value, field_ref, type_nr])
             }
             Type::Vector(content, _) => {

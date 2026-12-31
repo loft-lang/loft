@@ -53,12 +53,12 @@ fn text_below_tos_nested_loops() {
                     f += data[field..field+1];
                     id += f;
                     flds +=[f];
-                    if !data[field+1] { field# break; }
+                    if data[field+1] == null { field# break; }
                     id += \",\";
                 }
                 id += \"]\";
             }
-            if !data[param+2] { param# break; }
+            if data[param+2] == null { param# break; }
             id += \",\";
         }
         id += \">\";

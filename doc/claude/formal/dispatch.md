@@ -47,6 +47,12 @@ pairs of `Disp-Specific` and `D-Rank`, `Disp-Exhaustive` and `Disp-Hint` are thi
                     `float`, `single`, `character` or `boolean`, …) alike — after (F-Recv)'s
                     nullability routing, so a nullable argument reaches the `τ?` member where
                     one is declared.  A trailing parameter with a default may be omitted.
+                    An argument the call names is held against the parameter of that name: a
+                    definition without it, or whose parameter of that name a positional
+                    argument fills already, does not take the call, and a parameter the names
+                    pass over must have a default.  Where a variant or a type variable decides
+                    which definition it is, every definition that takes the names has them at
+                    the same places; otherwise the call is refused.
 
   (Disp-Specific)   per position, an argument RANKS against a parameter:
                       EXACT      the same type;

@@ -16,6 +16,7 @@
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
+use per_file;
 use binds;
 use type_hooks;
 use own;
@@ -45,13 +46,6 @@ pub struct Gives {
 
 // The block that reads a function value out of a record: a closure's capture, or a struct's field.
 pub const FIELD_READ = "fn_ref_field_read";
-
-// `LOFT_NO_GIVEN_ANSWER_REFUSAL=1` accepts a function that answers a given closure at one exit and
-// its own at another, and one that hands a given closure back as a function value; a call through a
-// function value is then not read as answering a closure of the caller's own (`@FR-L-CapOwn`).
-pub fn given_answer_refusal_off() -> boolean {
-  env_variable("LOFT_NO_GIVEN_ANSWER_REFUSAL") != null
-}
 
 // Is `n` the read of a closure the lambda with variables `f` captured?
 fn reads_capture(f: ir::Function, n: ir::Node) -> boolean {
@@ -399,7 +393,7 @@ struct Build {
 fn factory(b: ir::Bundle, g: integer) -> Build {
   none = Build { lambda: -1, record: -1, fills: [] };
   d = b.data.definitions[g]!;
-  if d.def_type != 1 || !ir_pass_tree::has_body(d) || d.name.contains("@") || !is_fn(d.returned[0] ?? ir::TyVoid) {
+  if d.def_type != 1 || !ir_pass_tree::has_body(d) || per_file::is_copied_body(d) || !is_fn(d.returned[0] ?? ir::TyVoid) {
     return none;
   }
   body = d.code[0]!;

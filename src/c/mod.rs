@@ -2124,7 +2124,7 @@ impl Cx<'_> {
     }
 
     /// `d`'s variables in the order C declares them: by [`Self::c_rank`], the unranked last.
-    /// By number unless `LOFT_RENUMBER_VARS` ranks them by the code (@PLN253 B7).
+    /// Ranked by the code; `LOFT_NO_RENUMBER_VARS` goes by number (@PLN253 B7).
     pub(crate) fn c_order(&self, d: u32, count: usize) -> Vec<usize> {
         let mut order: Vec<usize> = (0..count).collect();
         if crate::keys::renumber_vars_enabled() {
@@ -4425,6 +4425,12 @@ fn emit_per_file(
     if let Some(refusal) = layout_from_another_file(data) {
         return Err(refusal);
     }
+    if let Some(function) = &data.whole_only {
+        return Err(Refusal {
+            function: function.clone(),
+            why: "a written place whose list a function of another file moves".to_string(),
+        });
+    }
     let mut unwritten = std::collections::HashSet::new();
     // Each function left out, by the least refusal its reach holds (`FACT_C_REFUSES`).
     let mut refusals: std::collections::HashMap<u32, String> = std::collections::HashMap::new();
@@ -4532,8 +4538,8 @@ fn per_file_roots(data: &Data, main: u32, own: u16) -> Vec<u32> {
 /// HIDDEN return buffer `ref_return` adds to a heap-returning `main` is supplied as an ordinary
 /// caller supplies it — a vector's as a real record of `main_vector<T>`, since a vector body
 /// writes straight into its caller's record; a struct's or a data enum's as null, which its body
-/// mints; a text's as a work buffer the caller owns.  Each is freed when `main` returns.  Any
-/// other parameter is refused.
+/// mints and answers; a text's as a work buffer the caller owns.  Each is freed when `main`
+/// returns.  Any other parameter is refused.
 fn program_main(data: &Data, stores: &Stores, main: u32) -> Result<(u32, String), Refusal> {
     let name = c_name(data, main);
     let refuse = || Refusal {
@@ -4541,6 +4547,7 @@ fn program_main(data: &Data, stores: &Stores, main: u32) -> Result<(u32, String)
         why: "a main that takes arguments other than `vector<text>`".into(),
     };
     let (mut pre, mut args, mut post) = (String::new(), Vec::new(), String::new());
+    let mut answer = "";
     for (i, a) in data.def(main).attributes().iter().enumerate() {
         if !a.hidden {
             if !matches!(a.typedef.base(), Type::Vector(e, _) if matches!(e.base(), Type::Text(_)))
@@ -4569,7 +4576,9 @@ fn program_main(data: &Data, stores: &Stores, main: u32) -> Result<(u32, String)
                 let _ = write!(post, "loft_free_ref(cx, {b}); ");
             }
             Type::Reference(..) | Type::Enum(_, true, _) => {
-                args.push("loft_ref_null(cx)".to_string())
+                args.push("loft_ref_null(cx)".to_string());
+                answer = "loft_ref loft_main_answer = ";
+                post.push_str("loft_free_ref(cx, loft_main_answer); ");
             }
             Type::RefVar(t) if matches!(t.base(), Type::Text(_)) => {
                 let b = format!("loft_main_text{i}");
@@ -4582,7 +4591,7 @@ fn program_main(data: &Data, stores: &Stores, main: u32) -> Result<(u32, String)
     }
     Ok((
         main,
-        format!("{{ {pre}{name}({}); {post}}}", cx_args(&args)),
+        format!("{{ {pre}{answer}{name}({}); {post}}}", cx_args(&args)),
     ))
 }
 
@@ -5110,7 +5119,9 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
     };
     if unloaded {
         // A page supplies a library's natives as host imports (@PLN203 C6).
+        // (The kernel's natives are not among them: the runtime has them in a page too.)
         if cx.browser
+            && !in_binary_native(def.native()).is_some_and(|r| r.starts_with("loft_kernel_"))
             && let Some(imp) =
                 crate::host_imports::host_import(cx.data, d, &std::iter::once(d).collect())
         {

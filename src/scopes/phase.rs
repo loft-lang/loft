@@ -11,7 +11,7 @@ use super::arm_lift::is_discharge_hoist;
 use super::backings::{
     producer_owned_vectors, snapshot_backings, vector_call_buffers, vector_literal_backings,
 };
-use super::buffers::{body_block_mut, lazy_buffer_mints, reuse_record_buffers};
+use super::buffers::{PoolFacts, body_block_mut, lazy_buffer_mints, reuse_record_buffers};
 use super::capture_builds::capture_build_backings;
 use super::closure_keep::closure_keep_set;
 use super::disturbance::DisturbedParams;
@@ -188,6 +188,8 @@ pub(super) fn run_scan_phase(
         literal_moves_in(orig_code, orig_vars, data, &null_led_first);
     let mut scopes = Scopes {
         database,
+        fn_targets: collect_fnref_targets(orig_code, orig_vars),
+        appending: std::collections::HashMap::new(),
         d_nr,
         captured_fnref_sets: None,
         max_scope: 1,
@@ -221,6 +223,7 @@ pub(super) fn run_scan_phase(
         ret_temp_counter: 0,
         paired_witness: HashMap::default(),
         minted_pairs: HashSet::default(),
+        handed_out: HashSet::default(),
         literal_buffer: HashMap::default(),
         adopter_released: HashSet::default(),
         lift_join_witness: HashMap::default(),
@@ -826,9 +829,12 @@ pub(super) fn run_scan_phase(
         &mut function,
         data,
         d_nr,
-        &scopes.witness_buffer,
-        &scopes.minted_pairs,
-        &reassigned_locals(&scopes),
+        &PoolFacts {
+            witness_buffer: &scopes.witness_buffer,
+            minted_pairs: &scopes.minted_pairs,
+            handed_out: &scopes.handed_out,
+            reassigned: &reassigned_locals(&scopes),
+        },
     );
     lazy_buffer_mints(&mut code, &mut function, data);
     super::capture_builds::insert_lift_let_go(&mut code, &function, data, &scopes.lift_let_go);
@@ -1688,12 +1694,14 @@ fn prepend_scope_inits(code: &mut Value, inits: &[(u16, u16)]) {
     }
 }
 
-/// Is `buf` a local the program named, renamed onto the return buffer, whose type runs a hook at
-/// its release and which some path has not built where that matters ([`may_be_unbuilt`])?
+/// Is `buf` a local the program named, or the temp a `??` binds its value to, renamed onto the
+/// return buffer, whose type runs a hook at its release and which some path has not built where
+/// that matters ([`may_be_unbuilt`])?
 /// `LOFT_NO_UNBUILT_LOCAL_NULL=1` answers no, and the caller's store stays in it.
 fn starts_unbuilt(function: &Function, buf: u16, code: &Value, data: &Data) -> bool {
     let tp = function.tp(buf).base();
-    function.label(buf).is_empty()
+    let label = function.label(buf);
+    (label.is_empty() || label.starts_with("__ncc_"))
         && matches!(tp, Type::Reference(_, _) | Type::Enum(_, true, _))
         && data.release_cascade_nr(tp) != u32::MAX
         && may_be_unbuilt(code, buf, data)

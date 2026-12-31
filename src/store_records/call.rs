@@ -29,7 +29,8 @@ impl Run<'_> {
     /// borrow of a parameter, and with it off (`LOFT_NO_VECTOR_VALUE_BODY`) the borrow it
     /// publishes is the defect.  A RECORD through a value nothing here resolves is read the same
     /// way (loft#3362): a value body copies the exit that answered a parameter, so the answer is
-    /// never an argument's store.  A place return (`-> &…`) answers a place, and stays unknown.
+    /// never an argument's store.  So is a CLOSURE (`@FR-L-CapOwn`): a function that answers one it
+    /// was given is refused as a value.  A place return (`-> &…`) answers a place, and stays unknown.
     /// `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads every answer unknown.
     pub(super) fn value_call_answer(
         &mut self,
@@ -102,7 +103,7 @@ impl Run<'_> {
     }
 
     /// Does a call through `g` answer a store of its own (no place return): a vector in the
-    /// buffer it hands, or a record where no target is `resolved`?
+    /// buffer it hands, or a record or a closure where no target is `resolved`?
     fn fresh_value_call(&self, g: u16, resolved: bool) -> bool {
         let vars = &self.data.def(self.d_nr).variables;
         g < vars.count()
@@ -111,7 +112,10 @@ impl Run<'_> {
                 crate::data::Type::Function(_, ret, _, consts)
                     if !consts.ret_ref()
                         && (matches!(ret.base(), crate::data::Type::Vector(..))
-                            || !resolved && crate::variants::answers_a_store(ret.base()))
+                            || !resolved
+                                && (crate::variants::answers_a_store(ret.base())
+                                    || matches!(ret.base(), crate::data::Type::Function(..))
+                                        && !crate::keys::given_answer_refusal_off()))
             )
     }
 
@@ -678,6 +682,32 @@ impl Run<'_> {
         }
     }
 
+    /// The source of a return copy (`__ret_src_N`) that `x`, about to be re-minted, holds: one
+    /// that names all `x` may hold, with no `OpDistinctStore` around the re-mint to tell the two
+    /// apart, is what `x` holds on the path that runs.  The copy then reads what the re-mint
+    /// cleared (`@FR-H-CopySelf`, loft#3614).  Not a store of this frame's alone: the buffer names
+    /// the caller's store or a place in one, whose content ends while the store stays.
+    fn copy_source_in(&self, st: &State, x: u16) -> Option<u16> {
+        let held: Vec<Pt> = Self::pts(st, x)
+            .into_iter()
+            .filter(|p| *p != Pt::Null)
+            .collect();
+        if held.is_empty() {
+            return None;
+        }
+        st.vars
+            .iter()
+            .find(|(r, p)| {
+                self.var_label(**r).starts_with("__ret_src_")
+                    && held.iter().all(|h| p.contains(h))
+                    && !self
+                        .distinct_guards
+                        .iter()
+                        .any(|g| *g == (**r, x) || *g == (x, **r))
+            })
+            .map(|(r, _)| *r)
+    }
+
     /// The names the `OpDistinctStore(v, w)` tests around the step being read spare, sorted: a
     /// hook on `v` there does not run where its store is any of theirs.
     fn spared_by_guards(&self, v: u16) -> Vec<u16> {
@@ -841,8 +871,13 @@ impl Run<'_> {
 
     /// The record variable a member copy's source projects out of: `OpGetField(w, …)`, or out of
     /// a block whose value is `w` (`OpGetField({#ncr w = mk(); …; w}, …)`, a `!`-unwrapped call),
-    /// or `None` for any other source (a whole value, a tuple member), whose copy moves its lease.
+    /// or a member of a tuple that only views the stored tuple in `w` (`__tconv_1.0`, read out of a
+    /// call's record), or `None` for any other source (a whole value, a member its tuple owns),
+    /// whose copy moves its lease.
     fn member_copy_source(&self, src: &Value) -> Option<u16> {
+        if let Value::TupleGet(t, i) = src.unspan() {
+            return self.stored_tuple_viewed(*t, *i);
+        }
         let Value::Call(g, gargs) = src.unspan() else {
             return None;
         };
@@ -857,6 +892,24 @@ impl Run<'_> {
             Value::Var(w) => Some(*w),
             _ => None,
         }
+    }
+
+    /// The variable holding the stored tuple member `i` of tuple local `t` is a view into.
+    fn stored_tuple_viewed(&self, t: u16, i: u16) -> Option<u16> {
+        let vars = &self.data.def(self.d_nr).variables;
+        if t >= vars.count() {
+            return None;
+        }
+        let crate::data::Type::Tuple(members) = vars.tp(t).base() else {
+            return None;
+        };
+        let deps = members.get(usize::from(i))?.depend();
+        let [w] = deps.as_slice() else {
+            return None;
+        };
+        matches!(vars.tp(*w).base(), crate::data::Type::Reference(d, _)
+            if self.data.def(*d).name().starts_with("__tuple<"))
+        .then_some(*w)
     }
 
     /// Does a copy into `dst` make a second structure whose release runs the hook again: its
@@ -1367,6 +1420,14 @@ impl Run<'_> {
                     );
                 }
             }
+            if let Some(source) = self.copy_source_in(&st, x) {
+                let (xn, sn) = (self.var_name(x), self.var_name(source));
+                self.find(
+                    "wrong-end",
+                    u32::MAX,
+                    format!("the re-mint of {xn} clears `{sn}`, which the copy after it reads"),
+                );
+            }
             let kept: Pts = cur
                 .iter()
                 .copied()
@@ -1656,7 +1717,8 @@ impl Run<'_> {
         let (mut s, vals) = evaluated?;
         if !Self::reads_no_element(self.data.def(d).name(), args) {
             for k in vals.iter().flat_map(|v| Self::stores_of(&v.pts)) {
-                if self.sites[k.site as usize].backing {
+                let site = &self.sites[k.site as usize];
+                if site.backing || site.of_null {
                     s.placeholders.remove(&k);
                 }
             }
@@ -1707,11 +1769,15 @@ impl Run<'_> {
                     || "the value".to_string(),
                     |x| format!("`{}`", self.var_name(x)),
                 );
-                self.find(
-                    "wrong-end",
-                    u32::MAX,
-                    format!("{what} may be the caller's store, and {name} releases it"),
-                );
+                let detail = format!("{what} may be the caller's store, and {name} releases it");
+                // The store is the caller's, in another frame: the graphs of this one do not
+                // follow it, and may not veto the finding (loft#3582).
+                self.caller_contract_found.insert(super::Finding {
+                    kind: "wrong-end",
+                    site: u32::MAX,
+                    detail: detail.clone(),
+                });
+                self.find("wrong-end", u32::MAX, detail);
             }
             if let Some(x) = x {
                 let freed: BTreeSet<SKey> = Self::stores_of(&Self::pts(&s, x))
@@ -3367,7 +3433,7 @@ fn write_back_of_depth(data: &Data, d: u32, i: usize, depth: u8) -> WriteBack {
 }
 
 /// Does callee `d` run `OpReplaceKeyed` into its `&` parameter `i` (directly or forwarded)?
-fn replaces_keyed_in_place(data: &Data, d: u32, i: usize, depth: u8) -> bool {
+pub(super) fn replaces_keyed_in_place(data: &Data, d: u32, i: usize, depth: u8) -> bool {
     if depth > 6 || (d as usize) >= data.definitions.len() {
         return false;
     }

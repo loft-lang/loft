@@ -1,0 +1,144 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): the elaborator's truth of a value
+//
+// Expression elaboration, part: which value becomes a `boolean` by itself (`@FR-E-Truthy`, @C69).
+// Only one whose type has a `?`: it asks whether the value is there.  Every other test is written
+// out, and the refusal here shows how.  Asked where the program's text is read (a condition, `!`,
+// a slot declared `boolean`), never where an operator is built: the tests the elaborator makes
+// itself stay.  A value that is there is `true`, a zero, `""` and `[]` too (`@FR-E-Truthy-1`); the
+// table is LOFT_OPERATORS.md § Type-conversion rules, the prose LOFT.md § Conversions.
+use el_ex_base::*;
+use syntax::*;
+use ir;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_convert;
+use el_ex_null;
+use el_ex_binary;
+
+// Refuse `code`, of type `tp`, where the program reads it as a `boolean` and its type has no `?`.
+// `place` names the reader (`` `if` ``, "parameter 1 of `show`").  True when refused.
+pub fn refuse_present(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT, place: text, at: integer) -> boolean {
+  if e.first_pass || has_truth(e, vars, code, tp) {
+    return false;
+  }
+  w = written_test(e, vars, code, tp);
+  el::diag_error_coded(e, "test-not-written", at, "{place} needs a `boolean`, and this is {w.shown}, which becomes one by itself only with a `?` in its type — write the test: {w.cure}");
+  true
+}
+
+// Is this value a `boolean`, or one that may be absent by its declared type?  A name a guard
+// proved present keeps the `?` it was declared with.
+fn has_truth(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT) -> boolean {
+  if untyped_empty(ex(code, tp)) {
+    return false;
+  }
+  read = el_types::peel_link(tp);
+  if el_types::link_nullable(tp) || is_nullable_wrapper(e, read) || read is TyBoolean || read is TyNull || read is TyNever || read is TyVoid || el_types::is_unknown(read) {
+    return true;
+  }
+  bare = el_ir::unspan(code);
+  match bare {
+    NdVar { n } => el_vars::may_be_absent(vars, n),
+    _ => e.capture_proven.contains(bare)
+  }
+}
+
+struct WrittenTest { shown: text, cure: text }
+
+// What the value is, and the tests that can be written for it, on the name where it has one.
+fn written_test(e: el::El, vars: el_vars::Vars, code: ir::Node, tp: ir::TypeT) -> WrittenTest {
+  name = match el_ir::unspan(code) {
+    NdVar { n } => if starts_with(el_vars::name_of(vars, n), "_") { "x" } else { el_vars::written_name_of(vars, n) },
+    _ => "x"
+  };
+  b = el_types::peel_link(tp);
+  if el_types::is_unknown(b) || b is TyIterator {
+    return WrittenTest { shown: "a list", cure: "`len({name}) > 0`" };
+  }
+  shown = "a value of type `{el_convert::source_type_name(e, b)}`";
+  if b is TyVector || keyed_kind(b) {
+    return WrittenTest { shown: shown, cure: "`len({name}) > 0`" };
+  }
+  value = match b {
+    TyInteger { spec: _ } => "`{name} != 0`",
+    TyFloat => "`{name} != 0.0`",
+    TySingle => "`{name} != 0.0`",
+    TyText { dep: _ } => "`{name} != \"\"`",
+    TyEnum { n } => return WrittenTest { shown: shown, cure: if answers_ok(e, n) { "`{name}.ok()`" } else { "`{name} != null`" } },
+    _ => return WrittenTest { shown: shown, cure: "`{name} != null`" }
+  };
+  WrittenTest { shown: shown, cure: if el_ex_null::non_null_slot_reads_null(b) { "{value}, or `{name} != null` for a value that is there" } else { value } }
+}
+
+// Has the enum a method `ok`, as the result of a file operation has?
+fn answers_ok(e: el::El, d: integer) -> boolean {
+  nm = el::def(e, d).name;
+  el::def_nr(e, "t_{len(nm)}{nm}_ok") >= 0
+}
+
+// Is a value with a `?` stored where a `boolean` is declared (`true` for the list, the keyed
+// collection and the record, which no operator converts)?
+pub fn asks_presence(have: ir::TypeT, want: ir::TypeT) -> boolean {
+  el_types::link_nullable(have) && held_as_flag(have, want)
+}
+
+// Is a list, a keyed collection or a record stored where a `boolean` is declared?
+fn held_as_flag(have: ir::TypeT, want: ir::TypeT) -> boolean {
+  hb = el_types::base(el_types::peel_link(have));
+  el_types::base(want) is TyBoolean && (hb is TyVector || keyed_kind(hb) || hb is TyReference || el_convert::struct_enum(hb))
+}
+
+// A list, a keyed collection or a record a function answers for its `boolean` result: whether it is
+// there, or refused without a `?`.  Null where the value or the result is another kind.
+pub fn answered_flag(e: el::El, vars: el_vars::Vars, code: ir::Node, have: ir::TypeT, result: ir::TypeT, at: integer) -> ir::Node? {
+  if !held_as_flag(have, result) {
+    return null;
+  }
+  prev_what = e.nstore_what;
+  prev_at = e.nstore_at;
+  e.nstore_what = "the return value";
+  e.nstore_at = at;
+  out = el_convert::convert_store(e, vars, code, have, result);
+  e.nstore_what = prev_what;
+  e.nstore_at = prev_at;
+  out
+}
+
+// Whether that value is there, as its own null test asks it.
+pub fn presence(e: el::El, vars: el_vars::Vars, code: ir::Node, have: ir::TypeT) -> ir::Node? {
+  hb = el_types::base(el_types::peel_link(have));
+  if keyed_kind(hb) {
+    return el::cl(e, "OpNot", [el::cl(e, "OpVectorIsNull", [code])]);
+  }
+  if el_convert::struct_enum(hb) {
+    absent = el_ex_null::enum_null_test(e, vars, code, hb);
+    return if absent == null { null } else { el::cl(e, "OpNot", [absent!]) };
+  }
+  el_ex_binary::present_check(e, vars, code, hb, hb is TyReference, hb is TyVector)
+}
+
+// A value that meets the type of the one beside it: the other arm of an `if` or a `match`, the
+// left side of a `??`.  Beside a `boolean` it owes the test every reader of one asks for, named by
+// `place`; otherwise as `convert_admitting`.
+pub fn convert_joined(e: el::El, vars: el_vars::Vars, code: ir::Node, src: ir::TypeT, should: ir::TypeT, place: text, at: integer) -> ir::Node? {
+  if el_types::peel_link(should) is TyBoolean && refuse_present(e, vars, code, src, place, at) {
+    return ir::NdBoolean { b: false };
+  }
+  // (`convert_admitting` reads a value with a `?` as its base, which no operator turns into a flag.)
+  if asks_presence(src, should) {
+    return if e.first_pass { code } else { presence(e, vars, code, src) };
+  }
+  el_convert::convert_admitting(e, vars, code, src, should)
+}
+
+// Where the last expression of block `n` starts, for a report on the value it answers.
+pub fn tail_start(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SBlock { stmts } => if len(stmts) == 0 { e.at } else { el_ex_null::node_start(e, stmts[-1]!) },
+    _ => el_ex_null::node_start(e, n)
+  }
+}

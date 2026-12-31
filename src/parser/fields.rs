@@ -279,7 +279,7 @@ impl Parser {
             && !self
                 .narrowed_non_null_exprs
                 .iter()
-                .any(|e| Self::same_projection(e, code))
+                .any(|e| crate::data::same_read_place(&self.data, e, code))
             // …and the VAR list, which is the same proof about a NAME.  A guard records a
             // proven variable in `narrowed_non_null` and a proven projection in
             // `narrowed_non_null_exprs`; reading only the second was survivable while this
@@ -1438,6 +1438,13 @@ impl Parser {
         self.lexer.token(")");
     }
 
+    /// May the variant tag of the value `recv` be asked beside its field — is it read twice without
+    /// an effect?  A place is, and so is a tuple member at any depth.
+    fn tag_may_be_asked(&self, recv: &Value) -> bool {
+        recv.is_place_read(&self.data)
+            || crate::parser::expressions::extract_nested_tuple_lhs(recv).is_some()
+    }
+
     /// loft#980 — a struct-enum field access that only SOME variants answer.
     ///
     /// `c.field` resolves at COMPILE time to the first variant declaring the name, and
@@ -1589,14 +1596,14 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 .variant_proven
                 .iter()
                 .rev()
-                .find(|(p, _)| Self::same_projection(p, &recv))
+                .find(|(p, _)| crate::data::same_read_place(&self.data, p, &recv))
                 .is_some_and(|(_, proven)| {
                     !proven.is_empty() && proven.iter().all(|d| discs.contains(d))
                 })
         {
             return recv;
         }
-        let guarded = recv.is_place_read(&self.data);
+        let guarded = self.tag_may_be_asked(&recv);
         self.warn_unchecked_variant_field(enum_d, field, &owning, total, &recv, guarded);
         if !guarded {
             return recv;
@@ -1668,7 +1675,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 .variant_proven
                 .iter()
                 .rev()
-                .find(|(p, _)| Self::same_projection(p, place))
+                .find(|(p, _)| crate::data::same_read_place(&self.data, p, place))
                 .map(|(_, proven)| proven.clone())?;
             let matched: Vec<u32> = owning
                 .iter()
@@ -1686,7 +1693,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             let a = self.data.attr(v, field);
             return Some(self.get_field(v, a, place.clone()));
         }
-        if !place.is_place_read(&self.data) {
+        if !self.tag_may_be_asked(place) {
             let display = self.data.def(enum_d).original_name().clone();
             diagnostic!(
                 self.lexer,
@@ -1848,6 +1855,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             if tps.len() != 1 || !self.convert(&mut cd, &tps[0], &crate::data::I32) {
                 diagnostic!(self.lexer, Level::Error, "Invalid index in remove");
             }
+            let place = code.clone();
             let opened = self.open_checked(code, vec_tp, std::slice::from_ref(&cd));
             let elem = self.cl("OpVectorRef", &[code.clone(), cd.clone()]);
             // Typed as the element PLACE resolves — deps included — so the temporary that
@@ -1869,36 +1877,51 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 })
             {
                 let ops = [opened, ops].concat();
-                *code = v_block(ops, Type::Boolean, "group_elem_remove");
-            } else if !self.first_pass
-                && self.data.type_holds_generator(&elem_tp)
+                let grouped = v_block(ops, Type::Boolean, "group_elem_remove");
+                let index = cd.clone();
+                *code = self.grouped_or_alone(
+                    &place,
+                    &[index],
+                    grouped,
+                    |p| p.remove_at(&place, cd, e_tp, &elem_tp),
+                    &Type::Boolean,
+                );
+            } else {
+                *code = self.remove_at(code, cd, e_tp, &elem_tp);
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    /// The removal of element `index` from `list`, whose storage holds elements of type `e_tp`.
+    fn remove_at(&mut self, list: &Value, cd: Value, e_tp: i32, elem_tp: &Type) -> Value {
+        if !self.first_pass
+                && self.data.type_holds_generator(elem_tp)
                 && let at = self.create_unique("rm_at", &self.count_type())
                 // The element read `v[i]` makes: a linked record through its pointer, an
                 // inline one — a handle included — at its stride.  The index is bound once:
                 // the element's release and its removal both read it.
                 && let elem = if self.database.is_linked(e_tp as u16) {
-                    self.cl("OpVectorRef", &[code.clone(), Value::Var(at)])
+                    self.cl("OpVectorRef", &[list.clone(), Value::Var(at)])
                 } else {
                     let size = i32::from(self.database.size(e_tp as u16));
-                    self.cl("OpGetVector", &[code.clone(), Value::Int(size), Value::Var(at)])
+                    self.cl("OpGetVector", &[list.clone(), Value::Int(size), Value::Var(at)])
                 }
-                && let Some(release) = self.element_frame_release(&elem_tp, &elem)
-            {
-                let remove = self.cl(
-                    "OpRemoveVector",
-                    &[code.clone(), Value::Int(e_tp), Value::Var(at)],
-                );
-                *code = v_block(
-                    vec![v_set(at, cd), release, remove],
-                    Type::Boolean,
-                    "frame_remove",
-                );
-            } else {
-                *code = self.cl("OpRemoveVector", &[code.clone(), Value::Int(e_tp), cd]);
-            }
-            true
+                && let Some(release) = self.element_frame_release(elem_tp, &elem)
+        {
+            let remove = self.cl(
+                "OpRemoveVector",
+                &[list.clone(), Value::Int(e_tp), Value::Var(at)],
+            );
+            v_block(
+                vec![v_set(at, cd), release, remove],
+                Type::Boolean,
+                "frame_remove",
+            )
         } else {
-            false
+            self.cl("OpRemoveVector", &[list.clone(), Value::Int(e_tp), cd])
         }
     }
 
@@ -2363,7 +2386,7 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             let dep = self.container_dep(code, &t);
             self.pending_key_facts = std::mem::take(&mut key_facts);
             self.parse_key(code, &t, &key_types);
-            if let Some(cv) = dep {
+            if let Some(cv) = Self::held_range_source(code).or(dep) {
                 elm_type = elm_type.depending(cv);
             }
             // See the Hash/Radix arm above; the lookup result is nullable.
@@ -3311,6 +3334,22 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             _ => return None,
         };
         matches!(tp.base(), Type::Reference(..) | Type::Enum(_, true, _)).then_some(tp)
+    }
+
+    /// The stored tuple `code` of type `tp`, read as the tuple of `elems`.  The record a choice or a
+    /// block answers has an owner already: a work-ref a call or a literal filled, or the place an arm
+    /// names.  The members are read through it (`@FR-O-Borrow`).
+    pub(crate) fn read_stored_tuple(&mut self, code: Value, tp: &Type, elems: &[Type]) -> Value {
+        let held = tp.depend();
+        if held.is_empty()
+            || !matches!(code.unspan(), Value::If(..) | Value::Block(_))
+            || crate::keys::tuple_choice_shared()
+            || self.data.type_owns_droppable_anywhere(tp)
+        {
+            self.unbox_tuple_from_dbref(code, elems)
+        } else {
+            self.unbox_tuple(code, elems, false, Some(&crate::data::Deps::frame(held)))
+        }
     }
 
     pub(crate) fn unbox_tuple_from_dbref_p2(
@@ -4618,6 +4657,46 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
         }
     }
 
+    /// `@FR-B-View` — the temp that holds the answer of a call `place` lies in (`mk().y[1]`): a name
+    /// bound to that place views it.  `None` for a place that starts elsewhere, and with
+    /// `LOFT_NO_PLACE_HOLDER=1`.
+    pub(crate) fn held_answer(&self, place: &Value) -> Option<u16> {
+        if crate::env_once!(std::env::var_os("LOFT_NO_PLACE_HOLDER").is_some()) {
+            return None;
+        }
+        match place.unspan() {
+            Value::Call(d, args) if crate::use_analysis::names_a_place(&self.data, *d) => {
+                self.held_answer(args.first()?)
+            }
+            Value::Block(b) if b.name == "inline_container" => match b.operators.last()?.unspan() {
+                Value::Var(w) => Some(*w),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Is `v` read out of a value a call made (`mk().t[1]!`), which no name of the program holds?
+    pub(crate) fn reads_an_answer(&self, v: &Value) -> bool {
+        match v.unspan() {
+            Value::Call(d, args) if crate::use_analysis::names_a_place(&self.data, *d) => {
+                args.first().is_some_and(|a| self.reads_an_answer(a))
+            }
+            Value::Call(d, _) => {
+                self.data.def(*d).is_loft_defined() && !self.data.def(*d).returned_ref
+            }
+            Value::Block(b) => b
+                .operators
+                .iter()
+                .find_map(|op| match op.unspan() {
+                    Value::Set(_, from) if !matches!(**from, Value::Null) => Some(from),
+                    _ => None,
+                })
+                .is_some_and(|from| self.reads_an_answer(from)),
+            _ => false,
+        }
+    }
+
     /// Replace `code` with `{ w = <code>; w }` and answer `w` — the work-ref that now
     /// NAMES the container, typed `tp`.
     fn bind_inline_container(&mut self, code: &mut Value, tp: &Type) -> u16 {
@@ -4777,6 +4856,9 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 }
             }
             let iter = self.create_unique("iter", &crate::data::I64);
+            let mut walked = typedef.clone();
+            let bind = self.hold_range_source(code, &mut walked);
+            let typedef = &walked;
             // `@FR-I-Resume` — the collection this walk steps, for `iterator` to resume it by key.
             self.range_walks
                 .insert((self.context, iter), typedef.clone());
@@ -4835,7 +4917,10 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             }
             ls.push(Value::Int(nr as i32));
             ls.append(&mut key);
-            let start = v_set(iter, self.cl("OpIterate", &ls));
+            let mut start = v_set(iter, self.cl("OpIterate", &ls));
+            if let Some(bind) = bind {
+                start = Value::Insert(vec![bind, start]);
+            }
             let mut ls = vec![Value::Var(iter)];
             self.fill_iter(&mut ls, code, typedef, false, inclusive);
             // S16b: annotate the step-block with the element type, not the collection type,
@@ -4875,6 +4960,9 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
             }
             let inclusive = true;
             let iter = self.create_unique("iter", &crate::data::I64);
+            let mut walked = typedef.clone();
+            let bind = self.hold_range_source(code, &mut walked);
+            let typedef = &walked;
             // `@FR-I-Resume` — the collection this walk steps, for `iterator` to resume it by key.
             self.range_walks
                 .insert((self.context, iter), typedef.clone());
@@ -4891,7 +4979,10 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
                 ls.push(Value::Int(nr as i32));
                 ls.extend(from_key);
             }
-            let start = v_set(iter, self.cl("OpIterate", &ls));
+            let mut start = v_set(iter, self.cl("OpIterate", &ls));
+            if let Some(bind) = bind {
+                start = Value::Insert(vec![bind, start]);
+            }
             let mut ls = vec![Value::Var(iter)];
             {
                 let loop_nr = self.vars.start_loop();

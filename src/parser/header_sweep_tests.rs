@@ -130,69 +130,12 @@ fn swept_differences(p: &Parser) -> Vec<String> {
         if swept.source == STD_SOURCE || matches!(swept.def_type, DefType::Unknown) {
             continue;
         }
-        if !declares_alike(swept, p.data.def(d)) {
+        if super::sweep_check::difference(swept, p.data.def(d)).is_some() {
             let (was, is) = (signature(swept), signature(p.data.def(d)));
             out.push(format!("swept:    {was}\nfinished: {is}"));
         }
     }
     out
-}
-
-/// Does the header sweep's declaration `swept` declare what the finished parse holds?  Its
-/// own part, compared whole: the kind, every parameter by name and type, constness, the
-/// return type.  What arrives after the sweep by design is not its part:
-/// - which parameters and fields are written (`mut`): a fact of the bodies;
-/// - a lambda's captures (`__closure`) and the routines an enum's methods dispatch through:
-///   made where the body and the dispatch are built;
-/// - a type the sweep met as a stub (`Unknown`), a `Rewritten` marker, a nullable record
-///   lowered to its struct-enum twin and a tuple lowered to its `__tuple<…>` record — see
-///   [`type_agrees`].
-fn declares_alike(swept: &Definition, finished: &Definition) -> bool {
-    let own = |def: &Definition| -> Vec<(String, crate::data::Type, bool)> {
-        def.attributes
-            .iter()
-            .filter(|a| !a.hidden && (def.def_type != DefType::EnumValue || a.name != "enum"))
-            .filter(|a| {
-                a.name != "__closure" && !matches!(a.typedef.base(), crate::data::Type::Routine(_))
-            })
-            .map(|a| (a.name.clone(), a.typedef.clone(), a.constant))
-            .collect()
-    };
-    let (was, is) = (own(swept), own(finished));
-    swept.name == finished.name
-        && swept.def_type == finished.def_type
-        && type_agrees(swept.returned(), finished.returned())
-        && was.len() == is.len()
-        && was
-            .iter()
-            .zip(&is)
-            .all(|(w, i)| w.0 == i.0 && w.2 == i.2 && type_agrees(&w.1, &i.1))
-}
-
-/// A type the sweep declared agrees with the finished one: the same shape, where a stub
-/// (`Unknown`, resolved once the walk has seen every item) agrees with whatever it resolved
-/// to, and a later lowering — `Rewritten`, `S?` of a record to its struct-enum, a tuple to its
-/// `__tuple<…>` record — agrees with what it lowered.
-fn type_agrees(was: &crate::data::Type, is: &crate::data::Type) -> bool {
-    use crate::data::Type;
-    match (was, is) {
-        (Type::Unknown(_), _) => true,
-        (Type::Rewritten(w), _) => type_agrees(w, is),
-        (Type::Optional(_), Type::Enum(_, true, _))
-            if matches!(was.base(), Type::Reference(..) | Type::Unknown(_)) =>
-        {
-            true
-        }
-        (Type::Tuple(_), Type::Reference(..)) => true,
-        (Type::Optional(w), Type::Optional(i)) | (Type::RefVar(w), Type::RefVar(i)) => {
-            type_agrees(w, i)
-        }
-        (Type::Vector(w, _), Type::Vector(i, _)) => type_agrees(w, i),
-        (Type::Tuple(w), Type::Tuple(i)) => {
-            w.len() == i.len() && w.iter().zip(i).all(|(w, i)| type_agrees(w, i))
-        }
-        _ => was.without_deps() == is.without_deps(),
-    }
 }
 
 /// Every item kind, each used above its declaration: what the header sweep declares of it
@@ -290,6 +233,38 @@ fn corpus() -> Vec<(String, Vec<String>)> {
     out
 }
 
+/// The differences between the sweep's declarations of `file` and those it ends with, or why it
+/// was not compared.  A parse that panics is such a reason: on a worker thread the panic itself
+/// names no program.
+fn differences_of(
+    file: &str,
+    libs: &[String],
+    stdlib: Option<&str>,
+) -> Result<Vec<String>, String> {
+    std::panic::catch_unwind(|| {
+        let p = parsed_on(file, libs, stdlib);
+        let entries = p.lexer.diagnostics().entries();
+        if let Some(e) = entries
+            .iter()
+            .find(|e| e.level >= crate::diagnostics::Level::Error)
+        {
+            return Err(e.message.clone());
+        }
+        if p.swept_declarations.is_empty() {
+            return Err("the sweep declared nothing".to_string());
+        }
+        Ok(swept_differences(&p))
+    })
+    .unwrap_or_else(|panic| {
+        let said = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or("no message");
+        Err(format!("the parser panicked: {said}"))
+    })
+}
+
 /// `@FR-F-Order` (@PLN250 P1) — over the whole corpus, what the header sweep declares of each
 /// item is what the program ends with: the plan's guard that the sweep's declarations equal
 /// `headers::declaration` for every file of the suite.  Only a program that declares its refusal
@@ -317,32 +292,17 @@ fn the_header_sweep_declares_what_every_corpus_program_ends_with() {
                         let Some((file, libs)) = programs.get(i) else {
                             break;
                         };
-                        let p = parsed_on(file, libs, stdlib.as_deref());
-                        let entries = p.lexer.diagnostics().entries();
-                        if let Some(e) = entries
-                            .iter()
-                            .find(|e| e.level >= crate::diagnostics::Level::Error)
-                        {
-                            unread
-                                .lock()
-                                .unwrap()
-                                .push(format!("{file}: {}", e.message));
-                            continue;
-                        }
-                        if p.swept_declarations.is_empty() {
-                            unread
-                                .lock()
-                                .unwrap()
-                                .push(format!("{file}: the sweep declared nothing"));
-                            continue;
-                        }
-                        parsed_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let diff = swept_differences(&p);
-                        if !diff.is_empty() {
-                            found
-                                .lock()
-                                .unwrap()
-                                .push(format!("{file}:\n{}", diff.join("\n")));
+                        match differences_of(file, libs, stdlib.as_deref()) {
+                            Err(why) => unread.lock().unwrap().push(format!("{file}: {why}")),
+                            Ok(diff) => {
+                                parsed_count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                if !diff.is_empty() {
+                                    found
+                                        .lock()
+                                        .unwrap()
+                                        .push(format!("{file}:\n{}", diff.join("\n")));
+                                }
+                            }
                         }
                     }
                 })

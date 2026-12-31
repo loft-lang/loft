@@ -238,17 +238,27 @@ impl Parser {
     /// forwards that expectation to each arm (`@FR-T-Chk`), so a branch expression whose every
     /// arm is a fitting constant also fits. A value block's answer is its last operator.
     pub(super) fn int_value_fits(&self, code: &Value, dst: &Type) -> bool {
+        self.value_fits(code, dst, true)
+    }
+
+    /// [`Self::int_value_fits`] where the answer decides a TYPE: without what a loop proves of
+    /// its variable ([`Self::proven_range`]).
+    pub(super) fn int_shape_fits(&self, code: &Value, dst: &Type) -> bool {
+        self.value_fits(code, dst, false)
+    }
+
+    fn value_fits(&self, code: &Value, dst: &Type, proven: bool) -> bool {
         let Type::Integer(spec) = dst else {
             return false;
         };
         match code.unspan() {
             Value::If(_, then, other) => {
-                self.int_value_fits(then, dst) && self.int_value_fits(other, dst)
+                self.value_fits(then, dst, proven) && self.value_fits(other, dst, proven)
             }
             Value::Block(bl) if bl.name != "ncc" => bl
                 .operators
                 .last()
-                .is_some_and(|last| self.int_value_fits(last, dst)),
+                .is_some_and(|last| self.value_fits(last, dst, proven)),
             // The integer null loses no data, so it is no narrowing — an exhaustive `match`
             // ends in one for the arm no value reaches.  Whether the slot may hold null is
             // `@FR-N-Store`'s question, asked apart.
@@ -258,7 +268,7 @@ impl Parser {
                 true
             }
             _ => self
-                .int_range(code)
+                .range_of(code, proven)
                 .is_some_and(|(lo, hi)| lo >= i64::from(spec.min) && hi <= spec.max),
         }
     }
@@ -267,7 +277,7 @@ impl Parser {
     /// when there is one (`integer (here 0..=510)`), so the author sees how far it misses.
     pub(super) fn narrow_source_name(&self, code: &Value, tp: &Type) -> String {
         let name = self.int_type_name(tp);
-        match self.int_range(code) {
+        match self.proven_range(code) {
             Some((lo, hi)) if lo != hi && Self::declared_range(tp) != Some((lo, hi)) => {
                 format!("{name} (here {lo}..={hi})")
             }
@@ -297,14 +307,35 @@ impl Parser {
     /// expression's type: `x & 255` is an `integer`, a local bound to
     /// it is an `integer`, and only the store that meets the mask proves the fit.
     pub(super) fn int_range(&self, code: &Value) -> Option<(i64, i64)> {
+        self.range_of(code, false)
+    }
+
+    /// [`Self::int_range`] for a store, which also reads what a loop over constant ends proves of
+    /// its variable (`@FR-N-Guard`, `counter_ranges`).  A store asks it and a type never does: a
+    /// proof ends at a write, and a type must read the same on both passes.
+    pub(super) fn proven_range(&self, code: &Value) -> Option<(i64, i64)> {
+        self.range_of(code, true)
+    }
+
+    fn variable_range(&self, v: u16, proven: bool) -> Option<(i64, i64)> {
+        let counted = self.counter_ranges.iter().rev().find(|(c, _)| *c == v);
+        match counted {
+            Some((_, range)) if proven => Some(*range),
+            _ => Self::declared_range(self.vars.tp(v)),
+        }
+    }
+
+    fn range_of(&self, code: &Value, proven: bool) -> Option<(i64, i64)> {
         if let Some(n) = self.const_int(code) {
             return Some((n, n));
         }
         let declared = |tp: &Type| Self::declared_range(tp);
         match code.unspan() {
-            Value::Var(v) => declared(self.vars.tp(*v)),
+            Value::Var(v) => self.variable_range(*v, proven),
             Value::If(_, then, other) => {
-                let ((a, b), (c, d)) = self.int_range(then).zip(self.int_range(other))?;
+                let ((a, b), (c, d)) = self
+                    .range_of(then, proven)
+                    .zip(self.range_of(other, proven))?;
                 Some((a.min(c), b.max(d)))
             }
             // `@FR-N-Coal` — `x ?? d` lowers to `{ tmp = x; if tmp { tmp } else { d } }`: it
@@ -317,13 +348,15 @@ impl Parser {
                 let Value::If(_, _, default) = last.unspan() else {
                     return None;
                 };
-                let ((a, b), (c, d)) = self.int_range(subject).zip(self.int_range(default))?;
+                let ((a, b), (c, d)) = self
+                    .range_of(subject, proven)
+                    .zip(self.range_of(default, proven))?;
                 Some((a.min(c), b.max(d)))
             }
-            Value::Block(bl) => self.int_range(bl.operators.last()?),
+            Value::Block(bl) => self.range_of(bl.operators.last()?, proven),
             Value::Call(d, args) => {
                 let name = self.data.def(*d).name();
-                let operand = |i: usize| args.get(i).and_then(|a| self.int_range(a));
+                let operand = |i: usize| args.get(i).and_then(|a| self.range_of(a, proven));
                 let min_arg = || args.get(2).and_then(|a| self.const_int(a));
                 match name {
                     "OpGetByte" | "OpGetByteNullable" => min_arg().map(|m| (m, m + 255)),
@@ -1204,7 +1237,55 @@ impl Parser {
         // for the pair; the unboxer below then reads the member through its tag.
         attrs.len() == dst_elems.len()
             && attrs.iter().zip(dst_elems).all(|(a, d)| {
-                a.typedef.is_equal(d) || self.data.same_nullable_struct(&a.typedef, d).is_some()
+                a.typedef.is_equal(d) && !Self::other_width(&a.typedef, d)
+                    || self.data.same_nullable_struct(&a.typedef, d).is_some()
+            })
+    }
+
+    /// `@FR-L-Tuple` — do two equal members lie in slots of another width?  `is_equal` takes a `u8`
+    /// and an `integer` for one type; a record laid out with the one is not read with the other.
+    fn other_width(stored: &Type, wanted: &Type) -> bool {
+        match (stored.base(), wanted.base()) {
+            (Type::Tuple(s), Type::Tuple(w)) => {
+                s.iter().zip(w).any(|(s, w)| Self::other_width(s, w))
+            }
+            (s, w) => Self::is_narrowing_int(s, w) || Self::is_narrowing_int(w, s),
+        }
+    }
+
+    /// `@FR-C-Tuple` — does the record of one tuple go into ANOTHER tuple member by member: each
+    /// member is the declared one, one a value may be absent from (`(L, integer)` where
+    /// `(L?, integer)` stands, loft#3524), or one that is converted?  The record is read into its
+    /// own members first, since the two records differ in layout ([`Self::unboxes_stored_tuple`]
+    /// is the case where they do not).
+    pub(crate) fn stored_tuple_widens(&self, from: &Type, to: &Type) -> bool {
+        let Some(own) = Self::record_tuple_def(&self.data, from) else {
+            return false;
+        };
+        let want = match to.base() {
+            Type::Tuple(elems) => elems.clone(),
+            _ if Self::record_tuple_def(&self.data, to).is_some_and(|other| other != own) => {
+                self.declared_tuple_elements(to)
+            }
+            _ => return false,
+        };
+        !self.unboxes_stored_tuple(from, to)
+            && self.members_widen(&self.declared_tuple_elements(from), &want)
+    }
+
+    fn members_widen(&self, have: &[Type], want: &[Type]) -> bool {
+        have.len() == want.len()
+            && have.iter().zip(want).all(|(h, w)| {
+                h.is_equal(w)
+                    || matches!(w, Type::Optional(_)) && h.base().is_equal(w.base())
+                    || self.member_changes_representation(h, w)
+                    || self
+                        .tuple_hint_type(h)
+                        .zip(self.tuple_hint_type(w))
+                        .is_some_and(|(h, w)| match (h.base(), w.base()) {
+                            (Type::Tuple(h), Type::Tuple(w)) => self.members_widen(h, w),
+                            _ => false,
+                        })
             })
     }
 

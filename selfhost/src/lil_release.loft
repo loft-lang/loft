@@ -6,6 +6,22 @@
 // what a range admits, and the set of packages one asks for (PKG_REGISTRY.md § Yanking and
 // § Deprecation, PACKAGES.md § The `loft` floor).  Reads no file and asks no network.
 
+pub struct Binary {
+  pub triple: text,
+  pub url: text,
+  pub sha256: text,
+  // 64-bit unsigned ids (`0` .. `18446744073709551615`), `""` when absent.
+  pub loft_ffi_fp: text = "",
+  pub manifest_sha256: text = "",
+  pub loft_exe_id: text = "",
+  pub stem: text = "",
+}
+
+pub struct ArtifactSet {
+  pub target: text,
+  pub binaries: vector<Binary>,
+}
+
 pub struct Release {
   pub version: text,
   pub url: text,
@@ -20,6 +36,8 @@ pub struct Release {
   pub prerelease: boolean,
   pub dep_names: vector<text>,
   pub dep_ranges: vector<text>,
+  pub binaries: vector<Binary> = [],
+  pub artifacts: vector<ArtifactSet> = [],
 }
 
 pub struct Package {
@@ -215,6 +233,167 @@ fn text_field(v: const JsonValue, name: text) -> text {
   v.field(name).as_text() ?? ""
 }
 
+const MAX_U64: text = "18446744073709551615";
+
+// Canonical unsigned 64-bit decimal text (`"0"` .. `"18446744073709551615"`), or `""` when `raw`
+// is empty, has a non-digit, or exceeds `2^64 - 1`.
+pub fn u64_digits(raw: text) -> text {
+  if raw == "" {
+    return "";
+  }
+  for i in 0..size(raw) {
+    b = raw.byte_at(i);
+    if b < 48 || b > 57 {
+      return "";
+    }
+  }
+  start = 0;
+  #decreases size(raw) - start
+  while start + 1 < size(raw) && raw.byte_at(start) == 48 {
+    start += 1;
+  }
+  canon = raw[start..size(raw)];
+  if size(canon) > 20 || (size(canon) == 20 && canon > MAX_U64) {
+    return "";
+  }
+  canon
+}
+
+fn hex_nibble(b: integer) -> integer {
+  if b >= 48 && b <= 57 {
+    b - 48
+  } else if b >= 97 && b <= 102 {
+    b - 87
+  } else if b >= 65 && b <= 70 {
+    b - 55
+  } else {
+    -1
+  }
+}
+
+fn pad9(n: integer) -> text {
+  s = "{n}";
+  zeros = "";
+  for _ in size(s)..9 {
+    zeros += "0";
+  }
+  "{zeros}{s}"
+}
+
+// Convert a 1..16 hex-digit 64-bit unsigned integer into exact decimal digits (`""` on bad hex).
+pub fn u64_from_hex(hex: text) -> text {
+  if hex == "" || size(hex) > 16 {
+    return "";
+  }
+  hi32 = 0;
+  lo32 = 0;
+  split_at = if size(hex) > 8 { size(hex) - 8 } else { 0 };
+  for i in 0..split_at {
+    d = hex_nibble(hex.byte_at(i));
+    if d < 0 { return ""; }
+    hi32 = hi32 * 16 + d;
+  }
+  for i in split_at..size(hex) {
+    d = hex_nibble(hex.byte_at(i));
+    if d < 0 { return ""; }
+    lo32 = lo32 * 16 + d;
+  }
+  base = 1000000000;
+  // 2^32 = 4 * 10^9 + 294967296.
+  lo_part = (hi32 % base) * 294967296 + lo32;
+  hi_part = hi32 * 4 + (hi32 / base) * 294967296 + (lo_part / base);
+  rem = (lo_part % base) ?? 0;
+  if hi_part == 0 { "{rem}" } else { "{hi_part}{pad9(rem)}" }
+}
+
+// Read a 64-bit unsigned id from a JSON string or JSON number (`@FR-N-Json` holds ids >= 2^63 in
+// `JNumber.digits`, which `to_json` writes back whole); `""` when absent or out of `u64` range.
+pub fn u64_id_of(v: const JsonValue) -> text {
+  k = v.kind();
+  if k == "JString" {
+    return u64_digits(v.as_text() ?? "");
+  }
+  if k == "JInteger" || k == "JNumber" {
+    return u64_digits(v.to_json());
+  }
+  ""
+}
+
+// Hold a 64-bit unsigned id as a JSON number (`JInteger` below 2^63, `JNumber` with `@FR-N-Json`
+// digits at or above 2^63 so `to_json` writes it back whole), or `JNull` when absent/invalid.
+pub fn u64_id_json(id: text) -> JsonValue {
+  d = u64_digits(id);
+  if d == "" { json_null() } else { json_parse(d) }
+}
+
+pub fn parse_binary(triple: text, bval: const JsonValue) -> Binary? {
+  if bval.kind() != "JObject" {
+    return null;
+  }
+  url_v = bval.field("url");
+  sha_v = bval.field("sha256");
+  if url_v.kind() != "JString" || sha_v.kind() != "JString" {
+    return null;
+  }
+  Binary {
+    triple: triple,
+    url: url_v.as_text() ?? "",
+    sha256: sha_v.as_text() ?? "",
+    loft_ffi_fp: u64_id_of(bval.field("loft_ffi_fp")),
+    manifest_sha256: text_field(bval, "manifest_sha256"),
+    loft_exe_id: u64_id_of(bval.field("loft_exe_id")),
+    stem: text_field(bval, "stem"),
+  }
+}
+
+fn parse_binaries(bmap: const JsonValue) -> vector<Binary> {
+  out: vector<Binary> = [];
+  triples = bmap.keys();
+  triples.sort();
+  for t in triples {
+    b = parse_binary(t, bmap.field(t));
+    if b != null {
+      out += [b!];
+    }
+  }
+  out
+}
+
+// Render `b` back to a JSON object whose 64-bit `loft_ffi_fp` and `loft_exe_id` ids are held as
+// JSON numbers (`@FR-N-Json` keeps ids >= 2^63 in `JNumber.digits` and writes them back whole).
+pub fn binary_to_json(b: const Binary) -> JsonValue {
+  fs: vector<JsonField> = [
+    JsonField { name: "url", value: json_string(b.url) },
+    JsonField { name: "sha256", value: json_string(b.sha256) },
+  ];
+  if b.loft_ffi_fp != "" {
+    fs += [JsonField { name: "loft_ffi_fp", value: u64_id_json(b.loft_ffi_fp) }];
+  }
+  if b.manifest_sha256 != "" {
+    fs += [JsonField { name: "manifest_sha256", value: json_string(b.manifest_sha256) }];
+  }
+  if b.loft_exe_id != "" {
+    fs += [JsonField { name: "loft_exe_id", value: u64_id_json(b.loft_exe_id) }];
+  }
+  if b.stem != "" {
+    fs += [JsonField { name: "stem", value: json_string(b.stem) }];
+  }
+  json_object(fs)
+}
+
+// The library artifact that loft release `running` built for `package` at `version` on `triple`,
+// from that release's `artifacts` row of the `loft` package (`RegistryIndex::release_artifact`).
+pub fn release_artifact(index: const JsonValue, running: text, package: text, version: text, triple: text) -> Binary? {
+  if running == "" {
+    return null;
+  }
+  slot = index.field("packages").field("loft").field("versions").field(running).field("artifacts").field("{package}@{version}");
+  if !slot.has_field(triple) {
+    return null;
+  }
+  parse_binary(triple, slot.field(triple))
+}
+
 // What the index says of the package `name`, or null when it has none.
 pub fn package_of(index: const JsonValue, name: text) -> Package? {
   packages = index.field("packages");
@@ -252,6 +431,20 @@ pub fn package_of(index: const JsonValue, name: text) -> Package? {
     for d in names {
       r.dep_names += [d];
       r.dep_ranges += [text_field(deps, d)];
+    }
+    if e.has_field("binaries") {
+      r.binaries = parse_binaries(e.field("binaries"));
+    }
+    if e.has_field("artifacts") {
+      arts = e.field("artifacts");
+      akeys = arts.keys();
+      akeys.sort();
+      for ak in akeys {
+        amap = arts.field(ak);
+        if amap.kind() == "JObject" {
+          r.artifacts += [ArtifactSet { target: ak, binaries: parse_binaries(amap) }];
+        }
+      }
     }
     out.releases += [r];
   }

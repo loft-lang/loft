@@ -14,7 +14,7 @@ use crate::variables::VarName;
 /// ([`Parser::assume_condition`]); [`Parser::forget_facts`] truncates them back to it.
 #[must_use]
 #[derive(Clone, Copy)]
-pub(crate) struct FactMark([usize; 7]);
+pub(crate) struct FactMark([usize; 8]);
 
 /// The fact stacks of one function, held aside while a lambda's body is parsed.
 #[derive(Clone)]
@@ -26,6 +26,7 @@ pub(crate) struct Facts {
     variants: Vec<(Value, Vec<i32>)>,
     indices: Vec<(u16, crate::variables::VecKey)>,
     null_side: Vec<u16>,
+    counters: Vec<(u16, (i64, i64))>,
 }
 
 /// `@FR-N-Guard` × `@FR-L-CapScalar` — what a lambda's body knows of its captures.  A capture is
@@ -40,6 +41,8 @@ pub(crate) struct CaptureProofs {
     /// Each capture read so far on pass 2, as the read of its record field; the key its proofs
     /// are kept under is [`capture_key`] of its place here.
     pub(crate) reads: Vec<(Value, String)>,
+    /// The captures declared with a `?` that a proof read without it, as those reads.
+    pub(crate) proven: Vec<Value>,
 }
 
 impl CaptureProofs {
@@ -56,29 +59,6 @@ fn capture_key(nr: usize) -> u16 {
 }
 
 impl Parser {
-    /// Are these the same projection, ignoring SOURCE POSITIONS?
-    ///
-    /// The proof is pushed from the CONDITION's parse and read at the field-read site, which
-    /// are different source positions, so the `Span` wrappers differ all the way down and a
-    /// plain `==` answers no for two spellings of one lookup.  Measured: the extractor fired
-    /// and the comparison never matched.
-    ///
-    /// Only `Call` is descended, which is all a projection chain is (`OpGetField` /
-    /// `OpGetRecord` / `OpGetVector` over a `Var`); everything else falls back to `==`.  That
-    /// makes the answer CONSERVATIVE by construction — a shape this cannot see through
-    /// compares unequal, and unequal means *do not narrow*, which costs a diagnostic on
-    /// correct code rather than silence on a null read.
-    pub(crate) fn same_projection(a: &Value, b: &Value) -> bool {
-        match (a.unspan(), b.unspan()) {
-            (Value::Call(da, aa), Value::Call(db, ba)) => {
-                da == db
-                    && aa.len() == ba.len()
-                    && aa.iter().zip(ba).all(|(x, y)| Self::same_projection(x, y))
-            }
-            (x, y) => x == y,
-        }
-    }
-
     /// The PROJECTION a condition proves non-null, and on which side — the expression twin of
     /// [`Self::narrowing_from_condition`], which answers for a NAME.
     ///
@@ -447,7 +427,28 @@ impl Parser {
         if lo >= 1 && counter != u16::MAX && !self.divisor_nonzero.contains(&counter) {
             self.divisor_nonzero.push(counter);
         }
+        self.assume_counter(bounds, counter);
         mark
+    }
+
+    /// `@FR-N-Guard` × `@FR-N-Arith` — between two constant ends the loop's variable lies in
+    /// the range: `for i in 0..10` gives a `u8` an `i` that fits.  The proof ends where the
+    /// body writes the variable (`i += 300`), as every proof does.
+    pub(crate) fn assume_counter(&mut self, bounds: &(Option<Value>, Option<Value>), v: u16) {
+        let Some((lo, end)) = bounds
+            .0
+            .as_ref()
+            .and_then(|f| self.const_int(f))
+            .zip(bounds.1.as_ref().and_then(|t| self.const_int(t)))
+        else {
+            return;
+        };
+        if lo < end
+            && v != u16::MAX
+            && matches!(self.vars.tp(v).base(), crate::data::Type::Integer(_))
+        {
+            self.counter_ranges.push((v, (lo, end - 1)));
+        }
     }
 
     /// Where every fact stack stands now.
@@ -460,6 +461,7 @@ impl Parser {
             self.variant_proven.len(),
             self.index_bounded.len(),
             self.narrowed_null.len(),
+            self.counter_ranges.len(),
         ])
     }
 
@@ -475,6 +477,7 @@ impl Parser {
             variants: std::mem::take(&mut self.variant_proven),
             indices: std::mem::take(&mut self.index_bounded),
             null_side: std::mem::take(&mut self.narrowed_null),
+            counters: std::mem::take(&mut self.counter_ranges),
         }
     }
 
@@ -589,6 +592,15 @@ impl Parser {
         self.narrowed_non_null.contains(&key)
     }
 
+    /// `@FR-N-Guard` — did a guard prove this capture present, so that it reads without the `?`
+    /// it was declared with?
+    pub(super) fn proven_capture(&self, n: &Value) -> bool {
+        self.capture_proofs
+            .proven
+            .iter()
+            .any(|r| crate::data::same_read_place(&self.data, r, n))
+    }
+
     /// The number the proofs about `n` are kept under: a variable's own, or the key of a capture
     /// this body has read ([`Self::capture_proven`]).  `None` for any other expression, whose
     /// writes are not followed, so nothing is proven about it by name.
@@ -599,7 +611,7 @@ impl Parser {
                 .capture_proofs
                 .reads
                 .iter()
-                .position(|(r, _)| Self::same_projection(r, read))
+                .position(|(r, _)| crate::data::same_read_place(&self.data, r, read))
                 .map(capture_key),
             _ => None,
         }
@@ -614,6 +626,7 @@ impl Parser {
         self.variant_proven = f.variants;
         self.index_bounded = f.indices;
         self.narrowed_null = f.null_side;
+        self.counter_ranges = f.counters;
     }
 
     /// A copy of every fact stack, for code that runs before what was parsed since: an update's
@@ -627,6 +640,7 @@ impl Parser {
             variants: self.variant_proven.clone(),
             indices: self.index_bounded.clone(),
             null_side: self.narrowed_null.clone(),
+            counters: self.counter_ranges.clone(),
         }
     }
 
@@ -667,6 +681,7 @@ impl Parser {
                 variants,
                 indices,
                 nulls,
+                counters,
             ],
         ) = mark;
         self.narrowed_non_null.truncate(present);
@@ -676,6 +691,7 @@ impl Parser {
         self.variant_proven.truncate(variants);
         self.index_bounded.truncate(indices);
         self.narrowed_null.truncate(nulls);
+        self.counter_ranges.truncate(counters);
     }
 
     /// `@FR-N-Guard` — a write to `v` ends every proof about it: present, a divisor not zero,
@@ -728,6 +744,11 @@ impl Parser {
         for x in &mut self.narrowed_null {
             if *x == v {
                 *x = GONE;
+            }
+        }
+        for (counter, _) in &mut self.counter_ranges {
+            if *counter == v {
+                *counter = GONE;
             }
         }
         for (slot, _) in &mut self.math_sign_proven {
@@ -966,7 +987,8 @@ impl Parser {
                 let (s2, d2, true) = self.variant_proof_from_condition(b)? else {
                     return None;
                 };
-                if !Self::same_projection(&s1, &s2) {
+                // The later test of an alternation asks the place again silently (`@FR-E-Report`).
+                if !crate::data::same_read_place(&self.data, &s1, &s2) {
                     return None;
                 }
                 for d in d2 {

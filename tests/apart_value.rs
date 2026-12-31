@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
-// @PLN203 rust-writer: reads the Rust writer's apart-value reports — its `--native` runs as `--native-rust`.
 //! `@FR-R-Apart` instance 2 — which functions have an apart twin and which bodies hold apart
 //! values, PINNED on the cells (`tests/scripts/a-record-of-fixed-vectors-travels-as-a-value.loft`).
 //! The cells' values hold either way, so only this pin sees an admission move.  The plan is
@@ -26,10 +25,10 @@ fn cells() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(CELLS)
 }
 
-/// The release build's emission of `src`: the twins, and the ordinary bodies naming an
-/// apart local.
-fn emitted(src: &Path, env: &[(&str, &str)], tag: &str) -> (Vec<String>, Vec<String>) {
-    let out = std::env::temp_dir().join(format!("loft_apart_value_{tag}.rs"));
+/// The lines of the release build's C for `src` that name an apart twin (`<name>__apv`) or an
+/// apart value's type (`loft_ap_<type>`, a program's type starting with a capital).
+fn apart_lines(src: &Path, env: &[(&str, &str)], tag: &str) -> Vec<String> {
+    let out = std::env::temp_dir().join(format!("loft_apart_value_{tag}.c"));
     let mut cmd = loft();
     cmd.arg("--ship")
         .arg("--native")
@@ -42,44 +41,34 @@ fn emitted(src: &Path, env: &[(&str, &str)], tag: &str) -> (Vec<String>, Vec<Str
     let res = cmd.output().expect("spawn loft --native-emit");
     let text = loft::file_access::read_to_string(&out).unwrap_or_else(|e| {
         panic!(
-            "no Rust emitted ({e}; exit {:?}): {}",
+            "no C emitted ({e}; exit {:?}): {}",
             res.status,
             String::from_utf8_lossy(&res.stderr)
         )
     });
     let _ = loft::file_access::remove_file(&out);
-    let mut twins = Vec::new();
-    let mut regions = Vec::new();
-    let mut current: Option<String> = None;
-    for line in text.lines() {
-        if let Some(rest) = line.strip_prefix("fn ")
-            && let Some((name, _)) = rest.split_once('(')
-        {
-            if let Some(base) = name.strip_suffix("__apv") {
-                twins.push(base.to_string());
-                current = None;
-            } else {
-                // A ranged variant (`__rg`) is the same body emitted again.
-                current = Some(name.trim_end_matches("__rg").to_string());
-            }
-        } else if line.contains("let mut __ap_")
-            && let Some(name) = current.take()
-        {
-            regions.push(name);
-        }
-    }
-    twins.sort();
-    regions.sort();
-    regions.dedup();
-    (twins, regions)
+    let names_type = |l: &str| {
+        l.split("loft_ap_")
+            .skip(1)
+            .any(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
+    };
+    text.lines()
+        .filter(|l| l.contains("__apv") || names_type(l))
+        .map(str::to_string)
+        .collect()
 }
 
 #[test]
 fn the_switch_leaves_every_record_in_the_store() {
-    let (twins, regions) = emitted(&cells(), &[("LOFT_NO_APART", "1")], "off");
+    let on = apart_lines(&cells(), &[], "on");
     assert!(
-        twins.is_empty() && regions.is_empty(),
-        "LOFT_NO_APART=1 must emit no apart value: {twins:?} {regions:?}"
+        on.iter().any(|l| l.contains("n_mul__apv")),
+        "the cells hold a function with an apart twin: {on:?}"
+    );
+    let off = apart_lines(&cells(), &[("LOFT_NO_APART", "1")], "off");
+    assert!(
+        off.is_empty(),
+        "LOFT_NO_APART=1 must emit no apart value: {off:?}"
     );
 }
 

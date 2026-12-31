@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Jurjen Stellingwerff
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Does every suite cell that says it catches a cure's defect get caught by the store records?
+"""Does every program that says it catches a cure's defect still catch it?
 
 A language-suite cell that declares `// @catches: LOFT_NO_<CURE>` promises its output moves when
-the cure is switched off; `scripts/switch_ab.sh` holds the RUNTIME half of that promise.  This
-holds the STATIC half: with the cure off, the store records (the compile-time lifetime check)
-must report the defect the cell was written for — `scripts/own_sweep.py` reads such a run as
-CAUGHT.  A cure whose defect the records cannot see (a stale value rather than a store's
+the cure is switched off.  With the cure off, the store records (the compile-time lifetime
+check) must report the defect the cell was written for — `scripts/own_sweep.py` reads such a run
+as CAUGHT.  A cure whose defect the records cannot see (a stale value rather than a store's
 lifetime) is listed in the baseline with the verdict it reads today, and the list only shrinks.
 A cell's failed assertion counts as the run's fault (`own_sweep.py --wrong`): a cure's defect is
 often a wrong answer no store detector sees (a generator frame released under its holder), and
@@ -21,20 +20,32 @@ while it frees every store) says so beside the claim, with what does catch it:
 The run is then the check: with the cure off it must fail while the records report nothing.  A run
 that passes, or one the records do report, makes the line false, and this script red.
 
+A pair of the baseline is held as well.  Where the run itself fails (MISS), it must go on failing.
+Where nothing fails (CLEAN, STATIC: the cure decides a refusal, a value a plain run prints, or
+what only the C does) the program's output must move with the switch, on one backend or the other.
+A pair whose output no longer moves stands as NOTHING: another cure covers the defect today, so
+the program catches nothing by itself.  The programs outside `rules/` — tests/scripts and the
+suite's attic — are held by that last question alone.
+
     scripts/catches_records.py                # check every pair against the baseline
     scripts/catches_records.py --update       # write today's non-CAUGHT verdicts as the baseline
     scripts/catches_records.py --loft BIN     # the loft binary (default target/release/loft)
     scripts/catches_records.py --only TEXT    # the pairs whose cell path or switch holds TEXT
 
 Fails when a pair reads worse than the baseline says (a CAUGHT pair that no longer is, a new
-`@catches` cell the records do not catch), and names the pairs the baseline can drop.
+`@catches` cell the records do not catch, a program nothing moves in any more), and names the
+pairs the baseline can drop.
 """
 import collections
+import concurrent.futures
+import glob
 import os
 import re
 import subprocess
 import sys
 import tempfile
+
+import switch_ab
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BASELINE = os.path.join(HERE, "tests", "catches_records.baseline")
@@ -66,6 +77,30 @@ def pairs(suite):
     return sorted(set(out) | by_run), by_run
 
 
+def outside(suite):
+    """(path, switch) for every `@catches` line of a program that is no cell under rules/."""
+    out = []
+    for base in (os.path.join(HERE, "tests", "scripts"), os.path.join(suite, "attic", "scripts")):
+        for path in sorted(glob.glob(os.path.join(base, "*.loft"))):
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8") as fh:
+                    out += [(path, sw) for sw in CATCHES.findall(fh.read())]
+    return out
+
+
+def moves(loft, path, switches):
+    """Does the program's output move with the switches off, on either backend?"""
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    tmp = switch_ab.temporary()
+    for backend in ("--interpret", "--native-c"):
+        on, off = (switch_ab.semantic(switch_ab.run(loft, path, text, s, True, backend=backend), tmp)
+                   for s in ((), tuple(switches.split("+"))))
+        if on != off:
+            return True
+    return False
+
+
 def read_baseline():
     base = {}
     if os.path.exists(BASELINE):
@@ -75,6 +110,12 @@ def read_baseline():
                     cell, sw, verdict = line.rstrip("\n").split("\t")[:3]
                     base[(cell, sw)] = verdict
     return base
+
+
+def unmoved(loft, asked):
+    """The (path, switch) pairs whose output is the same with the switch off."""
+    with concurrent.futures.ThreadPoolExecutor(min(4, os.cpu_count() or 1)) as pool:
+        return {k for k, m in zip(asked, pool.map(lambda k: moves(loft, *k), asked)) if not m}
 
 
 def measure(loft, suite, todo):
@@ -118,9 +159,16 @@ def main():
             sys.exit("catches_records: --update writes the whole baseline, so it takes no --only")
         todo = [key for key in todo if only in key[0] or only in key[1]]
         by_run &= set(todo)
-        if not todo:
+        if not todo and not any(only in cell or only in sw for cell, sw in outside(suite)):
             sys.exit(f"catches_records: no pair holds {only!r}")
+    apart = [k for k in outside(suite) if "--only" not in args or only in k[0] or only in k[1]]
     now = measure(loft, suite, todo)
+    # Where no run failed, only the output can say that the program still sees the defect.
+    ask = [k for k in todo if now.get(k) in ("CLEAN", "STATIC") and k not in by_run]
+    still = unmoved(loft, [(os.path.join(suite, c), sw) for c, sw in ask] + apart)
+    for cell, sw in ask:
+        if (os.path.join(suite, cell), sw) in still:
+            now[(cell, sw)] = "NOTHING"
     if update:
         with open(BASELINE, "w", encoding="utf-8") as fh:
             fh.write("# Suite cells whose @catches switch the store records do not read as CAUGHT today:\n"
@@ -133,7 +181,7 @@ def main():
         print(f"baseline written: {BASELINE}")
         return 0
     base = read_baseline()
-    worse, better, untrue = [], [], []
+    worse, better, untrue, lost = [], [], [], []
     for key in todo:
         v = now.get(key, "NOT-RUN")
         if key in by_run:
@@ -144,20 +192,27 @@ def main():
         was = base.get(key, "CAUGHT")
         if v != "CAUGHT" and was == "CAUGHT":
             worse.append((key, v))
-        elif v == "CAUGHT" and was != "CAUGHT":
-            better.append(key)
+        elif v == "NOTHING" and was != "NOTHING":
+            lost.append((os.path.join(suite, key[0]), key[1]))
+        elif v != was and (v == "CAUGHT" or was == "NOTHING"):
+            better.append((key, v))
+    lost += [k for k in apart if k in still]
     caught = sum(1 for k in todo if k not in by_run and now.get(k) == "CAUGHT")
     print(f"catches_records: {len(todo)} @catches pair(s), {caught} CAUGHT by the store records, "
-          f"{len(by_run)} held by the run alone, {len(todo) - len(by_run) - caught} not caught")
+          f"{len(by_run)} held by the run alone, {len(todo) - len(by_run) - caught} not caught; "
+          f"{len(ask) + len(apart)} asked for their output, {len(apart)} of them outside rules/")
     for (cell, sw), v in worse:
         print(f"  NOT CAUGHT  {sw}  {cell}  ({v}) — the records no longer report the defect this cell catches")
-    for cell, sw in better:
-        print(f"  now CAUGHT  {sw}  {cell} — drop it from {os.path.relpath(BASELINE, HERE)}")
+    for (cell, sw), v in better:
+        print(f"  now {v}  {sw}  {cell} — run --update, or edit its line in {os.path.relpath(BASELINE, HERE)}")
     for (cell, sw), v in untrue:
         why = ("the records do report it: drop the `@caught-by` line" if v == "CAUGHT"
                else "with the cure off the run does not fail: the cell catches nothing")
         print(f"  NOT TRUE    {sw}  {cell}  ({v}) — `@caught-by` says the run alone catches it, but {why}")
-    return 1 if worse or better or untrue else 0
+    for path, sw in lost:
+        print(f"  NOTHING MOVES  {sw}  {os.path.relpath(path, HERE)} — with the cure off no backend's output differs: "
+              "the program catches nothing")
+    return 1 if worse or better or untrue or lost else 0
 
 
 if __name__ == "__main__":

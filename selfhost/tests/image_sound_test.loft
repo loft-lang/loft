@@ -1,0 +1,437 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @FR-S-Sound — a saved store is a file people pass on, and every read after a load believes its numbers: a load walks
+// them all first and refuses the file whose numbers do not hold (@C178).  A program writes an image, the test changes
+// ONE number in a copy, and a second program loads the sound image and each copy, on both backends.
+//
+// CHANNEL: what the reading program prints of each image, and the line on its error output that says why not.
+// WITNESS: a changed copy that loads, a sound one that does not, a run that stops.
+// HOLDS: the check switched off, which `calls_replayed` holds.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use said;
+use changed_images::*;
+
+const WRITER = `struct R {{ label: text, v: integer }}
+struct W {{ name: text, items: vector<R> }}
+
+fn main() {{
+  w = W {{ name: "seven77", items: [R {{ label: "a1", v: 10 }}, R {{ label: "b2", v: 20 }}, R {{ label: "c3", v: 30 }}] }};
+  println("wrote {{store_persist_copy(w, "img.store")}}");
+}}
+`;
+
+const READER = `struct R {{ label: text, v: integer }}
+struct W {{ name: text, items: vector<R> }}
+
+fn one(p: text) {{
+  l = W {{ name: "", items: [] }};
+  if (env_variable("MODE") ?? "") == "verify" {{
+    println("loaded {{store_load(l, p)}} verify {{store_verify(l)}}");
+    return;
+  }}
+  ok = store_load(l, p);
+  s = 0;
+  n = 0;
+  labels = "";
+  for r in l.items {{ s += r.v; n += 1; labels += r.label; }}
+  println("loaded {{ok}} name [{{l.name}}] len {{len(l.items)}} walked {{n}} sum {{s}} labels {{labels}}");
+}}
+
+fn main() {{
+  for p in (env_variable("IMG") ?? "").split(' ') {{ eprintln("@{{p}}"); one(p); }}
+}}
+`;
+
+const TREE_WRITER = `struct R {{ label: text, v: integer }}
+struct T {{ key: text, n: integer }}
+struct W {{ name: text, by: index<R[v]>, pick: reference<R>? }}
+struct Churned {{ by: index<R[v]>, words: index<T[key]>, pick: reference<R>? }}
+
+fn main() {{
+  w = W {{ name: "seven77" }};
+  for i in 0..40 {{ w.by += [R {{ label: "r{{i}}", v: 100 + i }}]; }}
+  w.pick = w.by[117];
+  println("wrote {{store_persist_copy(w, "tree.store")}}");
+  // Trees that lived: removals leave free nodes and new separators, a text key a prefix.
+  c = Churned {{ }};
+  for i in 0..600 {{ c.by += [R {{ label: "r{{i}}", v: (i * 7919) % 1000 }}]; }}
+  for i in 0..600 {{ if i % 3 != 0 {{ c.by[(i * 7919) % 1000] = null; }} }}
+  for i in 0..90 {{ c.by += [R {{ label: "again{{i}}", v: 2000 + i }}]; }}
+  for i in 0..300 {{ c.words += [T {{ key: "prefix/shared/key{{i % 97}}/{{i}}", n: i }}]; }}
+  for i in 0..300 {{ if i % 4 == 1 {{ c.words["prefix/shared/key{{i % 97}}/{{i}}"] = null; }} }}
+  c.pick = c.by[2005];
+  println("wrote {{store_persist_copy(c, "churned.store")}}");
+}}
+`;
+
+const TREE_READER = `struct R {{ label: text, v: integer }}
+struct T {{ key: text, n: integer }}
+struct W {{ name: text, by: index<R[v]>, pick: reference<R>? }}
+struct Churned {{ by: index<R[v]>, words: index<T[key]>, pick: reference<R>? }}
+
+fn one(p: text) {{
+  if (env_variable("MODE") ?? "") == "churned" {{
+    c = Churned {{ }};
+    ok = store_load(c, p);
+    n = 0; for _ in c.by {{ n += 1; }}
+    m = 0; for _ in c.words {{ m += 1; }}
+    println("loaded {{ok}} by {{n}} words {{m}} pick {{c.pick.label}}");
+    return;
+  }}
+  l = W {{ name: "" }};
+  ok = store_load(l, p);
+  if !ok {{ println("loaded false name [{{l.name}}]"); return; }}
+  n = 0; s = 0;
+  for r in l.by {{ n += 1; s += r.v; }}
+  println("loaded true by[105] {{l.by[105].label}} walked {{n}} sum {{s}} pick {{l.pick.label}}");
+}}
+
+fn main() {{
+  for p in (env_variable("IMG") ?? "").split(' ') {{ eprintln("@{{p}}"); one(p); }}
+}}
+`;
+
+const KEYED_WRITER = `struct P {{ x: integer, y: integer, tag: text }}
+struct K {{ w: text, n: integer }}
+struct W {{ name: text, at: spatial<P[x, y]>, words: trie<K[w]> }}
+
+fn main() {{
+  w = W {{ name: "seven77" }};
+  for i in 0..60 {{ w.at += [P {{ x: (i * 37) % 50, y: (i * 11) % 40, tag: "p{{i}}" }}]; }}
+  for i in 0..60 {{ w.words += [K {{ w: "key/{{i % 7}}/{{i}}", n: i }}]; }}
+  for i in 0..60 {{ if i % 3 == 1 {{ w.words["key/{{i % 7}}/{{i}}"] = null; }} }}
+  for i in 0..10 {{ w.words += [K {{ w: "late{{i}}", n: 100 + i }}]; }}
+  println("wrote {{store_persist_copy(w, "keyed.store")}}");
+}}
+`;
+
+const KEYED_READER = `struct P {{ x: integer, y: integer, tag: text }}
+struct K {{ w: text, n: integer }}
+struct W {{ name: text, at: spatial<P[x, y]>, words: trie<K[w]> }}
+
+fn one(p: text) {{
+  l = W {{ name: "" }};
+  ok = store_load(l, p);
+  if !ok {{ println("loaded false name [{{l.name}}]"); return; }}
+  n = 0; s = 0;
+  for q in l.at {{ n += 1; s += q.x + q.y; }}
+  m = 0; k = 0;
+  for e in l.words {{ m += 1; k += e.n; }}
+  println("loaded true points {{n}} sum {{s}} words {{m}} sum {{k}} has {{l.words["late3"].n}}");
+}}
+
+fn main() {{
+  for p in (env_variable("IMG") ?? "").split(' ') {{ eprintln("@{{p}}"); one(p); }}
+}}
+`;
+
+const HOIST_WRITER = `struct W {{ name: text, v: vector<integer> }}
+fn main() {{
+  w = W {{ name: "n63", v: [10, 20, 30] }};
+  println("wrote {{store_persist_copy(w, "img.store")}}");
+}}
+`;
+
+const HOIST_READER = `struct W {{ name: text, v: vector<integer> }}
+fn one(p: text) {{
+  l = W {{ name: "", v: [] }};
+  ok = store_load(l, p);
+  n = 0;
+  s = 0;
+  for i in 0..2000 {{
+    x = l.v[i];
+    if x != null {{ n += 1; s += x; }}
+  }}
+  println("loaded {{ok}} len {{len(l.v)}} present {{n}} sum {{s}}");
+}}
+
+fn main() {{
+  for p in (env_variable("IMG") ?? "").split(' ') {{ eprintln("@{{p}}"); one(p); }}
+}}
+`;
+
+const HOIST_ROUTES = `struct W {{ name: text, v: vector<integer> }}
+fn at(v: vector<integer>, i: integer) -> integer {{ v[i] ?? 0 }}
+fn one(p: text) {{
+  l = W {{ name: "", v: [] }};
+  ok = store_load(l, p);
+  if !ok {{ println("refused"); return; }}
+  n = 0;
+  for i in 0..200000 {{ if l.v[i] != null {{ n += 1; }} }}
+  t = 0;
+  for i in 0..200000 {{ t += at(l.v, i); }}
+  for i in 0..200000 {{ l.v[i] = 5; }}
+  w = 0;
+  for i in 0..200000 {{ w += l.v[i] ?? 0; }}
+  println("long {{n}} twin {{t}} written {{w}}");
+}}
+
+fn main() {{
+  for p in (env_variable("IMG") ?? "").split(' ') {{ eprintln("@{{p}}"); one(p); }}
+}}
+`;
+
+const PROVEN_WRITER = `struct R {{ v: integer, k: integer }}
+struct W {{ name: text, v: vector<integer>, rs: vector<R> }}
+fn main() {{
+  w = W {{ name: "n63", v: [10, 20, 30], rs: [R {{ v: 1, k: 2 }}, R {{ v: 3, k: 4 }}, R {{ v: 5, k: 6 }}] }};
+  println("wrote {{store_persist_copy(w, "img.store")}}");
+}}
+`;
+
+const PROVEN_READER = `struct R {{ v: integer, k: integer }}
+struct W {{ name: text, v: vector<integer>, rs: vector<R> }}
+fn one(p: text) {{
+  l = W {{ name: "", v: [], rs: [] }};
+  ok = store_load(l, p);
+  n = 0;
+  s = 0;
+  for i in 0..len(l.v) {{ x = l.v[i] ?? -1; if x >= 0 {{ n += 1; s += x; }} }}
+  m = 0;
+  t = 0;
+  for r in l.rs {{ if r.v != null {{ m += 1; t += r.v + r.k; }} }}
+  println("loaded {{ok}} len {{len(l.v)}} {{len(l.rs)}} counter {{n}} {{s}} walk {{m}} {{t}}");
+}}
+
+fn main() {{
+  for p in (env_variable("IMG") ?? "").split(' ') {{ eprintln("@{{p}}"); one(p); }}
+}}
+`;
+
+const HASH_WRITER = `struct E {{ k: integer, label: text }}
+struct W {{ name: text, h: hash<E[k]> }}
+
+fn main() {{
+  w = W {{ name: "seven77" }};
+  for i in 0..40 {{ w.h += [E {{ k: 100 + i, label: "e{{i}}" }}]; }}
+  for i in 0..40 {{ if i % 4 == 1 {{ w.h[100 + i] = null; }} }}
+  println("wrote {{store_persist_copy(w, env_variable("IMG") ?? "")}}");
+}}
+`;
+
+const HASH_READER = `struct E {{ k: integer, label: text }}
+struct W {{ name: text, h: hash<E[k]> }}
+
+fn one(p: text) {{
+  l = W {{ name: "" }};
+  ok = store_load(l, p);
+  if !ok {{ println("loaded false name [{{l.name}}]"); return; }}
+  n = 0; s = 0;
+  for e in l.h {{ n += 1; s += e.k; }}
+  for i in 0..30 {{ l.h += [E {{ k: 500 + i, label: "n{{i}}" }}]; }}
+  m = 0; t = 0;
+  for e in l.h {{ m += 1; t += e.k; }}
+  println("loaded true walked {{n}} sum {{s}} has {{l.h[102].label}} then {{m}} sum {{t}} has {{l.h[517].label}}");
+}}
+
+fn main() {{
+  for p in (env_variable("IMG") ?? "").split(' ') {{ eprintln("@{{p}}"); one(p); }}
+}}
+`;
+
+fn test_a_number_that_does_not_hold() {
+  d = folder(WRITER, READER);
+  image = bytes_of(d, "img");
+  name = number(image, 16);
+  items = number(image, 20);
+  // (An element is 16 bytes: `v` at 0, `label` at 8.)
+  label_at = items * 8 + 8 + 16 + 8;
+  label = number(image, label_at);
+  assert(number(image, items * 8 + 4) == 3 && image[name * 8 + 8] == 's' as integer && image[label * 8 + 8] == 'b' as integer, "where they stand");
+  c = Cells { d: d, base: "img", out: "loaded false name [] len 0 walked 0 sum 0 labels ", wants: [] };
+  changed(d, "img", "copy", [], []);
+  sound = "loaded true name [seven77] len 3 walked 3 sum 60 labels a1b2c3";
+  c.wants += [Want { image: "img", out: sound, why: "" }, Want { image: "copy", out: sound, why: "" }];
+  c.cell("vector_length", items * 8 + 4, 1000);
+  c.cell("vector_record_past_the_image", 20, FAR);
+  c.cell("vector_record_inside_a_block", 20, name + 1);
+  c.cell("vector_record_too_small", 20, name);
+  c.cell("text_record_past_the_image", 16, FAR);
+  c.cell("text_length", name * 8 + 4, 100000);
+  c.cell("element_text_record_past_the_image", label_at, FAR);
+  c.cell("element_text_length", label * 8 + 4, 100000);
+  // (A first byte of 0xFF: no UTF-8.)
+  c.cell("text_not_utf8", name * 8 + 8, 0x657665FF);
+  c.cell("element_text_not_utf8", label * 8 + 8, 0x000032FF);
+  asked(d, BOTH, "read.loft", "", c.wants);
+  // The value that stayed empty verifies.
+  for w in c.wants {
+    w.out = if w.why == "" { "loaded true verify true" } else { "loaded false verify true" };
+  }
+  asked(d, BOTH, "read.loft", "verify", c.wants);
+  said::clear_dir(d);
+}
+
+// The tree of an index: its record's header at byte 8, node `n` of 296 bytes behind it, a node's count at 0, its kind
+// at 4, its next leaf at 8, its records at 144 and its children at 208.
+fn test_a_tree_or_a_reference_that_does_not_hold() {
+  d = folder(TREE_WRITER, TREE_READER);
+  image = bytes_of(d, "tree");
+  name = number(image, 16);
+  arena = number(image, 20);
+  header = arena * 8 + 8;
+  root = number(image, header);
+  first = number(image, header + 24);
+  top = header + root * 296;
+  leaf = header + first * 296;
+  assert(number(image, header + 4) == 1 && number(image, header + 8) == 40, "a root over leaves, forty records");
+  assert(number(image, top + 4) % 65536 == 0 && number(image, leaf + 4) % 65536 == 1, "an inner node and a leaf");
+  c = Cells { d: d, base: "tree", out: "loaded false name []", wants: [Want { image: "tree", out: "loaded true by[105] r5 walked 40 sum 4780 pick r17", why: "" }] };
+  c.cell("arena_past_the_image", 20, FAR);
+  c.cell("arena_too_small", 20, name);
+  c.cell("arena_inside_a_block", 20, arena + 1);
+  c.cell("header_root", header, 9999);
+  c.cell("header_height", header + 4, 1000000);
+  c.cell("header_length", header + 8, 5000);
+  c.cell("header_used", header + 12, 60000);
+  c.cell("header_first_leaf", header + 24, 9999);
+  c.cell("header_last_leaf", header + 28, 9999);
+  c.cell("root_child", top + 212, 9999);
+  c.cell("root_child_is_the_root", top + 212, root);
+  c.cell("root_count", top, 1000);
+  c.cell("root_separator", top + 148, FAR);
+  c.cell("leaf_count", leaf, 1000);
+  c.cell("leaf_record_past_the_image", leaf + 144, FAR);
+  c.cell("leaf_record_inside_a_block", leaf + 144, name + 1);
+  c.cell("leaf_next", leaf + 8, 9999);
+  c.cell("leaf_next_is_itself", leaf + 8, first);
+  c.cell("leaf_marked_inner", leaf + 4, 0);
+  c.cell("reference_record_past_the_image", 28, FAR);
+  c.cell("reference_record_inside_a_block", 28, name + 1);
+  c.cell("reference_byte_past_its_record", 32, 100000);
+  c.cell("reference_into_another_store", 24, 7);
+  asked(d, BOTH, "read.loft", "", c.wants);
+  // Trees that went through removals: 600 - 400 + 90, and 300 - 75.
+  asked(d, BOTH, "read.loft", "churned", [Want { image: "churned", out: "loaded true by 290 words 225 pick again5", why: "" }]);
+  said::clear_dir(d);
+}
+
+// The tree of a spatial list and of a trie: the root's child at byte 4 (below zero: a node), the count at 8, the nodes
+// made at 12, the record of the null key at 16, the free list at 20, and node `n` of 16 bytes from byte 24: its bit,
+// what is above it, and its two children.
+fn test_a_spatial_or_trie_tree_that_does_not_hold() {
+  d = folder(KEYED_WRITER, KEYED_READER);
+  image = bytes_of(d, "keyed");
+  name = number(image, 16);
+  at = number(image, 20) * 8;
+  words = number(image, 24) * 8;
+  node = at + 24;
+  assert(number(image, at + 4) == 4294967295 && number(image, at + 8) == 60 && number(image, words + 8) == 50, "sixty points, fifty words");
+  // A node with a record for its first child.
+  low = 1;
+  #ends "a child that is a record"
+  while number(image, node + 16 * (low - 1) + 8) > 2147483647 { low = 4294967296 - number(image, node + 16 * (low - 1) + 8); }
+  low_child = node + 16 * (low - 1) + 8;
+  sound = "loaded true points 60 sum 2640 words 50 sum 2225 has 103";
+  c = Cells { d: d, base: "keyed", out: "loaded false name []", wants: [Want { image: "keyed", out: sound, why: "" }, Want { image: "trie_untagged_word", out: sound, why: "" }] };
+  changed(d, "keyed", "trie_untagged_word", [words + 16], [FAR]);
+  c.cell("tree_past_the_image", 20, FAR);
+  c.cell("tree_too_small", 20, name);
+  c.cell("tree_inside_a_block", 20, number(image, 20) + 1);
+  c.cell("root_child_is_no_node", at + 4, -9999);
+  c.cell("record_count", at + 8, 5000);
+  c.cell("nodes_minted", at + 12, 100000);
+  c.cell("free_list_names_a_live_node", at + 20, 7);
+  c.cell("child_is_no_node", node + 8, -9999);
+  c.cell("child_is_its_own_node", node + 8, -1);
+  c.cell("child_missing", node + 12, 0);
+  c.cell("bit_not_later_than_above", node + 16, 0);
+  c.cell("parent_wrong", node + 20, 7);
+  c.cell("leaf_record_past_the_image", low_child, FAR);
+  c.cell("leaf_record_inside_a_block", low_child, name + 1);
+  c.cell("trie_root_child_is_no_node", words + 4, -9999);
+  c.cell("trie_null_key_record", words + 16, 0x80000000 + FAR);
+  c.cell("trie_child_is_its_own_node", words + 24 + 12, -1);
+  asked(d, BOTH, "read.loft", "", c.wants);
+  said::clear_dir(d);
+}
+
+// A loop that takes a length once, and calls that take it from there: the length that lies is refused by the load, so
+// none of them meets it.
+fn test_a_length_a_loop_would_trust() {
+  d = folder(HOIST_WRITER, HOIST_READER);
+  _ = file("{d}/routes.loft").write(HOIST_ROUTES);
+  image = bytes_of(d, "img");
+  v = number(image, 20) * 8;
+  assert(number(image, v + 4) == 3 && number(image, v) >= 4 && number(image, v) <= 2000, "three, and the room");
+  changed(d, "img", "bad", [v + 4], [1000000]);
+  asked(d, ["--native"], "read.loft", "", [Want { image: "img", out: "loaded true len 3 present 3 sum 60", why: "" }, Want { image: "bad", out: "loaded false len 0 present 0 sum 0", why: WALK }]);
+  asked(d, ["--native"], "routes.loft", "", [Want { image: "img", out: "long 3 twin 60 written 15", why: "" }, Want { image: "bad", out: "refused", why: WALK }]);
+  said::clear_dir(d);
+}
+
+fn test_a_length_a_proven_index_would_trust() {
+  d = folder(PROVEN_WRITER, PROVEN_READER);
+  image = bytes_of(d, "img");
+  v = number(image, 20) * 8;
+  rs = number(image, 24) * 8;
+  assert(number(image, v + 4) == 3 && number(image, rs + 4) == 3 && number(image, v) < 1000 && number(image, rs) < 1000, "three each, and the room");
+  changed(d, "img", "bad", [v + 4, rs + 4], [1000000, 1000000]);
+  asked(d, ["--native", "--ship"], "read.loft", "", [Want { image: "img", out: "loaded true len 3 3 counter 3 60 walk 3 21", why: "" }, Want { image: "bad", out: "loaded false len 0 0 counter 0 0 walk 0 0", why: WALK }]);
+  said::clear_dir(d);
+}
+
+// A hash with its entries in the table's record, and one with them in chunks (`LOFT_NO_HASH_INLINE=1`).  Of a table: its
+// length at byte 4, the directory of the chunks at 16 (inside: the length), the next entry at 20, the free list at 24, the
+// flags at 28 (the size of an entry in the low 16 bits, inside: the buckets as a power of two in the 5 above them),
+// and the buckets from 32.
+fn test_a_table_whose_layout_does_not_hold() {
+  d = folder(HASH_WRITER, HASH_READER);
+  r = loft(d, ["IMG=arena.store", "LOFT_NO_HASH_INLINE=1", beside(), "--interpret", "--no-warnings", "write.loft"]);
+  assert(r.stdout == "wrote true\n", "{r.stdout}{r.stderr}");
+  image = bytes_of(d, "img");
+  name = number(image, 16);
+  it = number(image, 20) * 8;
+  flags = number(image, it + 28);
+  size_of = (flags % 65536)!;
+  power = ((flags / 65536)! % 32)!;
+  assert((flags / 0x40000000)! % 2 == 1 && size_of == 16 && number(image, it + 16) == 30 && number(image, it + 20) == 31, "a table with thirty entries of 16 bytes in it");
+  // (A narrow bucket is 4 bytes, the entry's number in its low 24 bits.)
+  narrow = (flags / 0x10000000)! % 2 == 1;
+  wide = if narrow { 4 } else { 8 };
+  used = it + 32;
+  #decreases len(image) - used
+  while number(image, used) == 0 { used += wide; }
+  past = if narrow { number(image, used) - number(image, used) % 0x1000000 + 31 } else { 41 };
+  with_size = flags - size_of;
+  c = Cells { d: d, base: "img", out: "loaded false name []", wants: [] };
+  sound = "loaded true walked 30 sum 3590 has e2 then 60 sum 19025 has n17";
+  c.wants += [Want { image: "img", out: sound, why: "" }, Want { image: "arena", out: sound, why: "" }];
+  c.cell("inline_entry_no_bucket_names", used, 0);
+  c.cell("inline_bucket_past_the_entries", used, past);
+  c.cell("inline_count_past_its_record", it + 28, flags + (20 - power) * 65536);
+  c.cell("inline_stride_narrower", it + 28, with_size + 8);
+  c.cell("inline_stride_wider", it + 28, with_size + 24 + (5 - power) * 65536);
+  c.cell("inline_stride_zero", it + 28, with_size);
+  c.cell("inline_length_short", it + 16, 0);
+  c.cell("inline_length_past_its_buckets", it + 16, 1000);
+  image = bytes_of(d, "arena");
+  at = number(image, 20) * 8;
+  flags = number(image, at + 28);
+  assert((flags / 0x40000000)! == 2 && number(image, at + 4) == 30 && number(image, at + 20) == 31, "a table with thirty entries in chunks");
+  chunk = number(image, at + 16) * 8 + 8;
+  full = at + 32;
+  #decreases len(image) - full
+  while number(image, full) == 0 { full += 8; }
+  empty = at + 32;
+  #decreases len(image) - empty
+  while number(image, empty) != 0 { empty += 8; }
+  live = number(image, full);
+  c.base = "arena";
+  c.cell("arena_stride_narrower", at + 28, flags - flags % 65536 + 8);
+  c.cell("arena_directory_past_the_image", at + 16, FAR);
+  c.cell("arena_directory_missing", at + 16, 0);
+  c.cell("arena_chunk_too_small", chunk, name);
+  c.cell("arena_chunk_missing", chunk, 0);
+  c.cell("arena_cursor_behind_its_entries", at + 20, 5);
+  c.cell("arena_cursor_past_its_chunks", at + 20, 100000);
+  c.cell("arena_free_list_in_use", at + 24, live);
+  c.cell("arena_free_list_past_the_cursor", at + 24, 5000);
+  c.cell("arena_bucket_past_the_cursor", full, 9999);
+  c.cell("arena_bucket_named_twice", empty, live);
+  c.cell("arena_record_too_small", full, 0x80000000 + name);
+  c.cell("arena_length_short", at + 4, 3);
+  asked(d, BOTH, "read.loft", "", c.wants);
+  said::clear_dir(d);
+}

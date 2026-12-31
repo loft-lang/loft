@@ -1629,50 +1629,29 @@ type NeverNullCell = (
     &'static str,
     &'static str,
     &'static str,
-    [&'static str; 4],
+    [&'static str; 3],
     bool,
 );
 
 const NEVER_NULL_KINDS: &[NeverNullCell] = &[
-    (
-        "integer",
-        "integer",
-        "null",
-        "7",
-        ["true", "true", "7", "0"],
-        false,
-    ),
-    (
-        "float",
-        "float",
-        "null",
-        "7.5",
-        ["true", "true", "7.5", "0"],
-        false,
-    ),
-    (
-        "text",
-        "text",
-        "null",
-        "\"d\"",
-        ["true", "true", "d", ""],
-        false,
-    ),
+    ("integer", "integer", "null", "7", ["true", "7", "0"], false),
+    ("float", "float", "null", "7.5", ["true", "7.5", "0"], false),
+    ("text", "text", "null", "\"d\"", ["true", "d", ""], false),
     (
         "enum",
         "Col",
         "null",
         "Col.Green",
-        ["true", "true", "Green", "Red"],
+        ["true", "Green", "Red"],
         false,
     ),
-    ("u8", "u8", "5", "7", ["false", "false", "5", "5"], true),
+    ("u8", "u8", "5", "7", ["false", "5", "5"], true),
     (
         "record",
         "P",
         "null",
         "P { x: 7 }",
-        ["false", "false", "{x:0}", "{x:0}"],
+        ["false", "{x:0}", "{x:0}"],
         true,
     ),
     (
@@ -1680,13 +1659,12 @@ const NEVER_NULL_KINDS: &[NeverNullCell] = &[
         "vector<integer>",
         "null",
         "[7]",
-        ["false", "false", "[]", "[]"],
+        ["false", "[]", "[]"],
         true,
     ),
 ];
 
-const NEVER_NULL_FORMS: [(&str, &str, &str); 4] = [
-    ("negation", "!s.f", "redundant-null-negation"),
+const NEVER_NULL_FORMS: [(&str, &str, &str); 3] = [
     ("check", "s.f == null", "redundant-null-check"),
     ("coalesce", "s.f ?? DEFAULT", "redundant-coalesce"),
     ("fallback", "s.f?", "redundant-default-fallback"),
@@ -1733,10 +1711,10 @@ fn never_null_lints_are_quiet_on_an_overflowed_integer_field() {
     let source = "struct S { i: integer }\n\
                   fn big() -> integer { 4611686018427387904 }\n\
                   fn main() { s = S { i: 1 }; s.i = big() * 4; \
-                  print(\"<{!s.i} {s.i == null} {s.i ?? 7}>\"); }\n";
+                  print(\"<{s.i == null} {s.i ?? 7}>\"); }\n";
     let (stdout, diag, _) = run_with_warnings("never_null_overflow", source);
     assert!(
-        stdout.contains("<true true 7>"),
+        stdout.contains("<true 7>"),
         "the overflow reads null; got {stdout:?}"
     );
     assert!(

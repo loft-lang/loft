@@ -26,6 +26,9 @@ fn main() { println("{f(Stack { items: [] })}"); }
 Warning[never-read]: Parameter s is never read at a_generic_call_of_a_literal_without_a_type.loft:2:34
 Error: `Stack { … }` cannot tell what T is — no field value names it; give the binding its type, `x: Stack<integer> = Stack { … }` at a_generic_call_of_a_literal_without_a_type.loft:3:25
 Error: `f` cannot tell what T is — no argument's type names it (a `null`, or a lambda that answers only `null`, names none) at a_generic_call_of_a_literal_without_a_type.loft:3:46
+--- or
+Warning[never-read]: Parameter s is never read at a_generic_call_of_a_literal_without_a_type.loft:2:34
+Error: `Stack { … }` cannot tell what T is — no field value names it; give the binding its type, `x: Stack<integer> = Stack { … }` at a_generic_call_of_a_literal_without_a_type.loft:3:25
 === a_comprehension_takes_no_item_behind_it
 fn main() { v = [1,2]; w = [for x in v { x + 1 }, 5]; println("{w}"); }
 --- check 3
@@ -41,7 +44,7 @@ true
 === a_reference_field_is_tested_and_coalesced
 struct Leaf { n: integer }
 struct Node { r: reference<Leaf> }
-fn main() { l = Leaf { n: 1 }; a = Node { r: l }; b = a.r ?? l; println("{b.n} {a.r!.n}"); if a.r { println("y"); } a.r = null; if !a.r { println("n"); } }
+fn main() { l = Leaf { n: 1 }; a = Node { r: l }; b = a.r ?? l; println("{b.n} {a.r!.n}"); if a.r != null { println("y"); } a.r = null; if a.r == null { println("n"); } }
 --- run 0
 1 1
 y

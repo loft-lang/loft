@@ -32,7 +32,6 @@ fn load(d: text, mode: text, cap: text) -> Load {
 }
 
 fn test_a_cap_is_kept_and_changes_no_answer() {
-  if !exists("/bin/sh") { return; }
   d = "{temp_dir() ?? "."}/loft-page-cap-{now()}-{ticks()}";
   _ = mkdir_all(d);
   _ = file("{d}/p.loft").write("struct Entry {{ name: text, n: integer }}\nfn main() {{\n  img = arguments()[0] ?? \"\";\n  w: trie<Entry[name]> = [];\n  for i in 0..5000 {{ w += [Entry {{ name: \"k{{(i * 7919) % 5000:05}}\", n: i }}]; }}\n  if !exists(img) {{ assert(store_persist_copy(w, img), \"written\"); }}\n  total = 0;\n  for p in [\"k00\", \"k01\", \"k03\", \"k04\"] {{\n    near: trie<Entry[name]> = [];\n    total += store_load_prefix(near, img, p, 200);\n    for e in near {{ total += e.n; }}\n  }}\n  println(\"{{total}}\");\n}}\n");

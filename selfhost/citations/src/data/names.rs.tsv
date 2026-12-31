@@ -2,6 +2,7 @@ uncarried	0
 port	lib/loft_bgen/src/bgen.loft
 port	lib/loft_ir/src/binds.loft
 port	lib/loft_ir/src/ir.loft
+port	lib/loft_ir/src/ir_base_names.loft
 port	lib/loft_ir/src/own.loft
 port	selfhost/src/el.loft
 port	selfhost/src/el_convert.loft

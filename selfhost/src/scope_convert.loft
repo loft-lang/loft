@@ -191,6 +191,9 @@ pub fn convert(s: scope_scan::Scopes, b: ir::Bundle, bl: ir::Block, f: ir::Funct
     } else {
       ls += promoted_refill.post;
     }
+    if len(rebind_post) > 0 {
+      rebind_post = scope_closure_keep::spent_givers(s, v) + rebind_post;
+    }
     if rebind_is_group {
       at_end += rebind_release;
       at_end += rebind_post;
@@ -331,6 +334,9 @@ fn fnref_call_rebind(s: scope_scan::Scopes, b: ir::Bundle, stmt: ir::Node, f: ir
   match scope_fn::unspan(stmt) {
     NdSet { inner: rhs } => if binds::moves_in(b, rhs, ov) || binds::moves_in(b, rhs, v) { return; },
     _ => {}
+  }
+  if scope_fn::has(s.closure_keep.given_on, ov) || scope_fn::has(s.closure_keep.given_on, v) {
+    return;
   }
   if !(scope_fn::base(scope_fn::tp(f, v)) is TyFunction) || !fnref_bound(s, v) || !scope_scan::in_scope(s, v)
     || scope_fn::is_argument(f, v) || binds::is_captured(f, v) || scope_fn::is_compiler_generated(f, v)

@@ -454,6 +454,8 @@ impl Parser {
                     // An inline call's result is an owned temporary (`__lift_N`), freed
                     // on the way out — the H9 case.
                     Some(Value::Call(_, _)) => true,
+                    // …and so is what a choice answers on such an arm.
+                    Some(choice @ Value::If(..)) => self.choice_in_frame(choice),
                     _ => false,
                 }
             }
@@ -1059,6 +1061,9 @@ impl Parser {
     /// and the local the answer is bound to frees it — the store being handed up, which the
     /// caller frees again.  A callee that may answer its argument instead makes the copy needed
     /// on that path, so the call gets a fresh buffer and the copy stays.
+    ///
+    /// So does a call handed another buffer this frame got from its caller (`@FR-H-FreeTwice`): the
+    /// local its answer is bound to is released here, and that buffer is the caller's to release.
     fn hand_call_a_frame_buffer(&mut self, orig: &mut Value, w: u16) {
         let Value::Call(f, args) = orig.unspan_mut() else {
             return;
@@ -1069,7 +1074,9 @@ impl Parser {
         let Some(i) = self.data.def(*f).hidden_return_buffer_attr() else {
             return;
         };
-        if !matches!(args.get(i).map(Value::unspan), Some(Value::Var(b)) if *b == w) {
+        let lent =
+            |b: u16| b == w || crate::keys::frame_buffer_for_call() && self.vars.is_argument(b);
+        if !matches!(args.get(i).map(Value::unspan), Some(Value::Var(b)) if lent(*b)) {
             return;
         }
         let buf_tp = match self.data.def(*f).attributes()[i].typedef.base() {
@@ -2205,6 +2212,9 @@ impl Parser {
                     // An inline call's result is an owned temporary (`__lift_N`), freed
                     // on the way out — the H9 case.
                     Some(Value::Call(_, _)) => true,
+                    // `@FR-F-Ret` — a member of what a choice answers (`(may(k) ?? mk(7)).l`)
+                    // lies in whichever record the arms hold.
+                    Some(choice @ Value::If(..)) => self.choice_in_frame(choice),
                     _ => false,
                 }
             }
@@ -2212,6 +2222,19 @@ impl Parser {
             // (`json_parse(raw).item(1)`) reads a part of it as a projection does; on a
             // temporary the part's store ends with this frame.
             Value::Call(d, args) => self.views_a_temporary(*d, args),
+            _ => false,
+        }
+    }
+
+    /// Does an arm of `choice` answer a record this frame holds: a local that is no parameter, or
+    /// a call's answer?  An absent arm holds none, so the read of a struct-enum's payload (its
+    /// subject beside the null sentinel) is decided by the subject.
+    fn choice_in_frame(&self, choice: &Value) -> bool {
+        match Self::projection_base(choice) {
+            Value::If(_, t, f) => self.choice_in_frame(t) || self.choice_in_frame(f),
+            Value::Var(v) | Value::TupleGet(v, _) => !self.vars.is_argument(*v),
+            Value::Call(d, _) if self.data.loft_defined(*d) => true,
+            read @ Value::Call(..) => self.return_projects_into_local(read),
             _ => false,
         }
     }

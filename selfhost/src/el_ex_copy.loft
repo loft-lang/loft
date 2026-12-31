@@ -28,7 +28,6 @@ use el_ex_null;
 use el_ex_match;
 use el_ex_vector;
 use el_expressions;
-use el_ex_deliver;
 use el_ex_into;
 use ir_same_read;
 use ir_vr_shape;
@@ -38,7 +37,9 @@ use el_retpromo;
 // A returned call copied into the return buffer `rb` builds its answer in a buffer of this
 // frame's own, never in `rb`: handed `rb`, the copy
 // read the answer into the store it was already in and the bound local's free released the
-// store being handed up (`@FR-F-Ret`).
+// store being handed up (`@FR-F-Ret`).  So does a call handed another buffer this frame got from
+// its caller (`@FR-H-FreeTwice`): the local its answer is bound to is released here, and that
+// buffer is the caller's to release.
 fn hand_call_a_frame_buffer(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: integer) -> ir::Node {
   match el_ir::unspan(n) {
     NdCall { def_nr, args } => {
@@ -46,7 +47,14 @@ fn hand_call_a_frame_buffer(e: el::El, vars: el_vars::Vars, n: ir::Node, rb: int
         return n;
       }
       i = ir_vr_shape::hidden_return_buffer_attr(el::def(e, def_nr));
-      if i < 0 || i >= len(args) || el_ir::unspan(args[i]!) != ir::NdVar { n: rb } {
+      if i < 0 || i >= len(args) {
+        return n;
+      }
+      lent = match el_ir::unspan(args[i]!) {
+        NdVar { n: b } => b == rb || (b >= 0 && b < len(vars.vars) && vars.vars[b]!.argument && len(env_variable("LOFT_NO_FRAME_BUFFER_FOR_CALL")) == 0),
+        _ => false
+      };
+      if !lent {
         return n;
       }
       bt = el_types::without_deps(el::def(e, def_nr).attributes[i]!.typedef[0] ?? ir::TyVoid);
@@ -1549,7 +1557,7 @@ pub fn null_returns_in(e: el::El, ops: vector<ir::Node>) -> integer {
 pub fn forward_returns_in(e: el::El, vars: el_vars::Vars, ops: vector<ir::Node>) -> integer {
   r = 0;
   for op in ops {
-    if el_ir::unspan(op) is NdReturn && (match peel_return(op) { NdCall { def_nr: fd, args: fa } => el_ex_base::answers_own_store(e, fd, len(fa)), _ => false } || el_ex_base::calls_without_a_buffer(e, vars, peel_return(op)) || el_ex_base::calls_through_a_value(vars, peel_return(op))) {
+    if el_ir::unspan(op) is NdReturn && el_ex_base::answers_beside_buffer(e, vars, peel_return(op)) {
       r += 1;
     }
     r += forward_returns_in(e, vars, el_ir::children(op));

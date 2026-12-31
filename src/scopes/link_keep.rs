@@ -208,7 +208,7 @@ fn moves_first(name: &str) -> bool {
 
 /// [`moves_first`], without the two that put the elements in another order where they are: there a
 /// place still names a position of the list.
-pub(super) fn moves_the_room(name: &str) -> bool {
+pub(crate) fn moves_the_room(name: &str) -> bool {
     name.starts_with("Op")
         && (super::disturbance::is_growth_op(name)
             || super::args::VECTOR_MUTATORS.contains(&name)
@@ -225,8 +225,13 @@ pub(super) fn moves_through_a_name(
     target: Option<u32>,
     seen: &mut HashSet<(u32, u16)>,
 ) -> bool {
-    if !seen.insert((d, slot)) || !data.def(d).is_loft_defined() {
+    if !seen.insert((d, slot)) || !data.loft_defined(d) {
         return false;
+    }
+    // A callee placed from its header answers from the lists its body grows.
+    if let Some(fact) = super::placed_fact(data, d, super::FACT_WALK_EFFECTS) {
+        let grows = format!("g{slot}=");
+        return fact.is_some_and(|t| t.split(' ').any(|t| t.starts_with(&grows)));
     }
     let vars = &data.def(d).variables;
     data.def(d).code.any_node(&mut |n| {

@@ -47,6 +47,7 @@ selfhost_files! {
     the_selfhost_auto_install_tests_pass => "auto_install_test.loft",
     the_selfhost_backslash_path_tests_pass => "backslash_path_test.loft",
     the_selfhost_bodies_tests_pass => "bodies.loft",
+    the_selfhost_build_times_tests_pass => "build_times_test.loft",
     the_selfhost_cache_gc_tests_pass => "cache_gc_test.loft",
     the_selfhost_cgen_split_tests_pass => "cgen_split_test.loft",
     the_selfhost_cgen_tail_tests_pass => "cgen_tail_test.loft",
@@ -69,6 +70,7 @@ selfhost_files! {
     the_selfhost_frame_tests_pass => "frame_test.loft",
     the_selfhost_frame_step_tests_pass => "frame_step_test.loft",
     the_selfhost_governing_lock_tests_pass => "governing_lock_test.loft",
+    the_selfhost_host_call_tests_pass => "host_call_test.loft",
     the_selfhost_integrity_tests_pass => "integrity_test.loft",
     the_selfhost_key_names_tests_pass => "key_names_test.loft",
     the_selfhost_kept_file_tests_pass => "kept_file_test.loft",
@@ -78,6 +80,7 @@ selfhost_files! {
     the_selfhost_layout_tests_pass => "layout_test.loft",
     the_selfhost_lazy_source_tests_pass => "lazy_source_test.loft",
     the_selfhost_library_programs_tests_pass => "library_programs_test.loft",
+    the_selfhost_library_runs_tests_pass => "library_runs_test.loft",
     the_selfhost_library_image_tests_pass => "library_image_test.loft",
     the_selfhost_lifetime_report_tests_pass => "lifetime_report_test.loft",
     the_selfhost_live_reload_tests_pass => "live_reload_test.loft",
@@ -111,7 +114,10 @@ selfhost_files! {
     the_selfhost_repository_tests_pass => "repository_test.loft",
     the_selfhost_documents_tests_pass => "documents_test.loft",
     the_selfhost_scripts_tests_pass => "scripts_test.loft",
+    the_selfhost_registers_tests_pass => "registers_test.loft",
     the_selfhost_pages_tests_pass => "pages_test.loft",
+    the_selfhost_private_cache_tests_pass => "private_cache_test.loft",
+    the_selfhost_private_folder_tests_pass => "private_folder_test.loft",
     the_selfhost_catalogue_tests_pass => "catalogue_test.loft",
     the_selfhost_crossed_tests_pass => "crossed_test.loft",
     the_selfhost_https_tests_pass => "https_test.loft",
@@ -136,6 +142,7 @@ selfhost_files! {
     the_selfhost_registry_list_tests_pass => "registry_list_test.loft",
     the_selfhost_release_tests_pass => "release_test.loft",
     the_selfhost_run_tests_pass => "run_test.loft",
+    the_selfhost_run_stores_tests_pass => "run_stores_test.loft",
     the_selfhost_sandbox_check_tests_pass => "sandbox_check_test.loft",
     the_selfhost_script_tests_pass => "script_test.loft",
     the_selfhost_search_tests_pass => "search_test.loft",
@@ -156,6 +163,7 @@ selfhost_files! {
     the_selfhost_leak_report_tests_pass => "leak_report_test.loft",
     the_selfhost_loft_root_tests_pass => "loft_root_test.loft",
     the_selfhost_page_cap_tests_pass => "page_cap_test.loft",
+    the_selfhost_placed_library_tests_pass => "placed_library_test.loft",
     the_selfhost_per_file_state_tests_pass => "per_file_state_test.loft",
     the_selfhost_self_update_tests_pass => "self_update_test.loft",
     the_selfhost_type_names_tests_pass => "type_names_test.loft",
@@ -168,6 +176,11 @@ selfhost_files! {
     the_selfhost_compact_load_tests_pass => "compact_load_test.loft",
     the_selfhost_kept_image_tests_pass => "kept_image_test.loft",
     the_selfhost_host_paths_tests_pass => "host_paths_test.loft",
+    the_selfhost_host_input_tests_pass => "host_input_test.loft",
+    the_selfhost_image_sound_tests_pass => "image_sound_test.loft",
+    the_selfhost_image_types_tests_pass => "image_types_test.loft",
+    the_selfhost_odd_files_tests_pass => "odd_files_test.loft",
+    the_selfhost_trace_switches_tests_pass => "trace_switches_test.loft",
     the_selfhost_bash_tests_pass => "bash_test.loft",
     the_selfhost_own_code_advice_tests_pass => "own_code_advice_test.loft",
     the_selfhost_base_names_tests_pass => "base_names_test.loft",
@@ -184,7 +197,12 @@ selfhost_files! {
     the_selfhost_collection_model_tests_pass => "collection_model_test.loft",
     the_selfhost_swap_tests_pass => "swap_test.loft",
     the_selfhost_images_tests_pass => "images_test.loft",
+    the_selfhost_images_more_tests_pass => "images_more_test.loft",
+    the_selfhost_image_refusals_tests_pass => "image_refusals_test.loft",
+    the_selfhost_image_content_tests_pass => "image_content_test.loft",
     the_selfhost_image_reads_tests_pass => "image_reads_test.loft",
+    the_selfhost_image_order_tests_pass => "image_order_test.loft",
+    the_selfhost_image_layouts_tests_pass => "image_layouts_test.loft",
     the_selfhost_hidden_alias_tests_pass => "hidden_alias_test.loft",
     the_selfhost_said_tests_pass => "said_test.loft",
     the_selfhost_said_expressions_tests_pass => "said_expressions_test.loft",
@@ -196,15 +214,37 @@ selfhost_files! {
     the_selfhost_said_parse_more_tests_pass => "said_parse_more_test.loft",
     the_selfhost_said_issues_tests_pass => "said_issues_test.loft",
     the_selfhost_said_drop_gate_tests_pass => "said_drop_gate_test.loft",
+    the_selfhost_said_drop_gate_more_tests_pass => "said_drop_gate_more_test.loft",
     the_selfhost_said_lifetimes_tests_pass => "said_lifetimes_test.loft",
+    the_selfhost_said_leaks_tests_pass => "said_leaks_test.loft",
     the_selfhost_said_lints_tests_pass => "said_lints_test.loft",
     the_selfhost_said_nulls_tests_pass => "said_nulls_test.loft",
+    the_selfhost_said_halts_tests_pass => "said_halts_test.loft",
+    the_selfhost_value_stores_tests_pass => "value_stores_test.loft",
+    the_selfhost_lowered_tuples_tests_pass => "lowered_tuples_test.loft",
+    the_selfhost_as_given_tests_pass => "as_given_test.loft",
+    the_selfhost_stopped_tree_tests_pass => "stopped_tree_test.loft",
+    the_selfhost_said_runtime_errors_tests_pass => "said_runtime_errors_test.loft",
+    the_selfhost_said_null_arguments_tests_pass => "said_null_arguments_test.loft",
+    the_selfhost_said_nullflow_tests_pass => "said_nullflow_test.loft",
+    the_selfhost_said_matches_tests_pass => "said_matches_test.loft",
+    the_selfhost_said_heap_sound_tests_pass => "said_heap_sound_test.loft",
+    the_selfhost_said_heap_sound_more_tests_pass => "said_heap_sound_more_test.loft",
+    the_selfhost_said_copy_lease_tests_pass => "said_copy_lease_test.loft",
+    the_selfhost_said_copy_lease_more_tests_pass => "said_copy_lease_more_test.loft",
+    the_selfhost_said_drop_gate_third_tests_pass => "said_drop_gate_third_test.loft",
+    the_selfhost_said_drop_gate_last_tests_pass => "said_drop_gate_last_test.loft",
     the_selfhost_small_programs_tests_pass => "small_programs_test.loft",
     the_selfhost_kernel_serves_tests_pass => "kernel_serves_test.loft",
+    the_selfhost_page_kernel_tests_pass => "page_kernel_test.loft",
     the_selfhost_processes_tests_pass => "processes_test.loft",
+    the_selfhost_script_twins_tests_pass => "script_twins_test.loft",
+    the_selfhost_script_twins_more_tests_pass => "script_twins_more_test.loft",
+    the_selfhost_stopped_programs_tests_pass => "stopped_programs_test.loft",
     the_selfhost_release_forms_tests_pass => "release_forms_test.loft",
     the_selfhost_placed_forms_tests_pass => "placed_forms_test.loft",
     the_selfhost_store_exchange_tests_pass => "store_exchange_test.loft",
+    the_selfhost_store_rebind_tests_pass => "store_rebind_test.loft",
     the_selfhost_counted_notices_tests_pass => "counted_notices_test.loft",
     the_selfhost_scripts_every_way_tests_pass => "scripts_every_way_test.loft",
     the_selfhost_rule_places_tests_pass => "rule_places_test.loft",
@@ -216,6 +256,7 @@ selfhost_files! {
     the_selfhost_every_source_tests_pass => "every_source_test.loft",
     the_selfhost_program_end_words_tests_pass => "program_end_words_test.loft",
     the_selfhost_cert_store_tests_pass => "cert_store_test.loft",
+    the_selfhost_header_sweep_tests_pass => "header_sweep_test.loft",
     the_selfhost_no_compiler_tests_pass => "no_compiler_test.loft",
     the_selfhost_test_report_tests_pass => "test_report_test.loft",
     the_selfhost_wrong_programs_tests_pass => "wrong_programs_test.loft",
@@ -227,12 +268,21 @@ selfhost_files! {
 
 /// Files the port check (`selfhost/bench/lil_check.py`) runs, on both halves, and this run does not.
 /// Four run the loft-written compiler itself (`selfhost/bench/lil_loft.py`), whose three programs
-/// take tens of minutes to build.  `called_test`, `pages_run_test` and `slot_matrix_test` run
+/// take tens of minutes to build.  The `called` files, `pages_run_test` and `slot_matrix_test` run
 /// hundreds of programs, longer than the bound of one test on a debug build; the Rust tests they
 /// are the loft twin of stand in this run.
 const PORT_CHECK_FILES: &[&str] = &[
     "abstract_alias_test.loft",
     "called_test.loft",
+    "called_c_test.loft",
+    "called_c_forms_test.loft",
+    "called_compiled_test.loft",
+    "called_ends_test.loft",
+    "called_layouts_test.loft",
+    "called_libraries_test.loft",
+    "called_pages_test.loft",
+    "called_programs_test.loft",
+    "called_prompt_test.loft",
     "env_switches_test.loft",
     "pages_run_test.loft",
     "placement_test.loft",
@@ -306,6 +356,13 @@ fn selfhost_file_passes(file: &str) {
     let module_dirs = module_dirs(&source);
     if module_dirs.is_empty() || source.lines().any(|l| l.trim() == "use crt;") {
         warm_libraries();
+    }
+    if source.contains("\"--native\"")
+        || ["use images;", "use changed_images::"]
+            .iter()
+            .any(|u| source.contains(u))
+    {
+        warm_runtime();
     }
     let tmp = std::env::temp_dir().join(format!("loft_selfhost_{}_{file}", std::process::id()));
     let _ = fa::remove_dir_all(&tmp);
@@ -398,6 +455,44 @@ fn built_once(dir: PathBuf, build: impl FnOnce(&std::path::Path)) -> PathBuf {
     }
     let _ = lock.unlock();
     dir
+}
+
+/// The C runtime and the standard library's unit, compiled once before any test's `loft test`
+/// starts its bound.  A program compiled with `--native` links a runtime that every program like it
+/// shares, so the test that ran first paid for all.  The runtime is built apart for a program with no
+/// store image, for one that has, and for one that binds a collection to a file (`c_driver::unit_cache`).
+fn warm_runtime() {
+    use std::hash::Hasher;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    binary_key(&mut h);
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("selfhost-runtime-{:016x}", h.finish()));
+    built_once(dir, |dir| {
+        let plain = dir.join("plain.loft");
+        fa::write(&plain, "fn main() { println(\"warm\"); }\n").expect("the warm-up program");
+        let scripts = root().join("tests/scripts");
+        for program in [
+            plain,
+            scripts.join("store_load_smoke.loft"),
+            scripts.join("129-lazy-bind.loft"),
+        ] {
+            // A mode no program knows: it is compiled, and writes nothing.
+            let run = loft::platform::process::harness_command(loft())
+                .args(["--no-warnings", "--native"])
+                .arg(&program)
+                .env("LOFT_PERSIST_TEST_PATH", dir.join("none.store"))
+                .env("LOFT_PERSIST_TEST_MODE", "none")
+                .env("LOFT_LAZY_MODE", "none")
+                .output()
+                .expect("run loft --native");
+            assert!(
+                run.status.success(),
+                "{}: {}",
+                program.display(),
+                String::from_utf8_lossy(&run.stderr)
+            );
+        }
+    });
 }
 
 /// The libraries the selfhost tests use, compiled once before any test's `loft test` starts its

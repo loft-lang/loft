@@ -142,6 +142,34 @@ class SlowPrograms(unittest.TestCase):
         )
 
 
+    def test_given_stages_without_run_front_still_hand_a_runner_shim_and_ephemeral_cache(self):
+        """`loft-in-loft.yml` builds `stages/<tool>/<tool>` without `run_front`: child `lil_loft.py`
+        tests must still receive `LOFT_LIL_RUNNER`, and `verdict_cache` redirects to the run's
+        scratch directory so 24-file warm-up batching works without touching the checkout cache."""
+        with tempfile.TemporaryDirectory() as d:
+            stages = tuple(os.path.join(d, "stages", n, n) for n in lil_check.scratch.STAGES)
+            for s in stages:
+                os.makedirs(os.path.dirname(s), exist_ok=True)
+                with open(s, "w", encoding="utf-8") as fh:
+                    fh.write("#!/bin/sh\necho 'usage: stage'\n")
+                os.chmod(s, 0o755)
+            shim = lil_check.scratch.write_runner_shim(lil_check.ROOT, stages, os.path.join(d, "tmp"))
+            self.assertTrue(os.access(shim, os.X_OK))
+            with open(shim, encoding="utf-8") as fh:
+                txt = fh.read()
+            for k, exe in zip(("LOFT_LIL_ELAB", "LOFT_LIL_MIDDLE", "LOFT_LIL_VM"), stages):
+                self.assertIn(f'{k}="{exe}"', txt)
+            default_root = lil_check.verdict_cache.cache_root()
+            ephemeral = os.path.join(d, "ephemeral-vc")
+            try:
+                lil_check.verdict_cache.set_cache_root(ephemeral)
+                self.assertEqual(lil_check.verdict_cache.cache_root(), ephemeral)
+                self.assertNotEqual(ephemeral, default_root)
+            finally:
+                lil_check.verdict_cache.set_cache_root(None)
+            self.assertEqual(lil_check.verdict_cache.cache_root(), default_root)
+
+
 class CutOff(unittest.TestCase):
     """A run that takes too long says how far it came."""
 
@@ -164,6 +192,39 @@ class CutOff(unittest.TestCase):
         now = time.monotonic()
         with mock.patch.dict(lil_check.RUNNING, {"long.loft": now - 125, "short.loft": now - 3}, clear=True):
             self.assertEqual(said.line(), "0 min: 4 of 9 programs checked; at long.loft for 125 s")
+
+    def test_a_run_with_a_budget_takes_the_ordinary_programs_first(self):
+        names = ["lib/loft_ir/tests/loft_ir_test.loft", "loft-suite/rules/a.loft", "selfhost/tests/fill_test.loft",
+                 "selfhost/tests/zz_test.loft", "tests/scripts/b.loft"]
+        paths = {n: os.path.join(lil_check.ROOT, n) for n in names}
+        self.assertEqual(lil_check.check_order(names, paths, 2400), [names[1], names[4], names[0], names[3], names[2]])
+        self.assertEqual(lil_check.check_order(names, paths, 0), [names[0], names[2], names[3], names[1], names[4]])
+        self.assertEqual(lil_check.by_kind(names, {names[1], names[4]}, {names[2], names[3]}),
+                         "ordinary: 2 of 3 right; its own tests: 0 of 2 right, 2 not reached")
+        self.assertEqual(lil_check.long_ones({names[2]: 700.0, names[1]: 3.0, names[3]: 61.0, names[0]: 90.0}, {names[2]}),
+                         [f"TIME\t{names[2]}\t700 s, then cut off by --budget", f"TIME\t{names[0]}\t90 s", f"TIME\t{names[3]}\t61 s"])
+
+    def test_a_program_that_is_not_right_says_what_failed(self):
+        """An `oracle-fail exit 1` with no message left nobody a way to tell why."""
+        run = [sys.executable, "-c", "import sys; print('  ok  a'); print('  FAIL  a.loft::g  —  assertion failed: 3'); sys.exit(1)"]
+
+        def fake(f, *a, **kw):
+            lil_check._proc(run, dict(os.environ), 60)
+            lil_check._proc(run, dict(os.environ), 60)
+            lil_check.SAID.differ("1\n2\n", "1\n3\n")
+            return "oracle-fail exit 1", "pass"
+        with mock.patch.object(lil_check, "check", fake), mock.patch.object(lil_check, "HARNESS_LOFT", sys.executable):
+            verdict, seconds, said = lil_check._checked("a.loft")
+        self.assertEqual(verdict[0], "oracle-fail exit 1")
+        self.assertGreater(seconds, 0)
+        self.assertEqual(said, ["the Rust loft: FAIL a.loft::g — assertion failed: 3",
+                                "output line 2: the Rust loft prints '2', the port '3'"])
+
+    def test_a_held_call_that_differs_is_told_with_both_texts(self):
+        said = lil_check.SAID.told("  ok  a\n  FAIL  c.loft::t  —  assertion failed: 1 of the 2 of calls_x differ: one\n"
+                                   "== one: --native p.loft: exit 1, not 0\nsaid:\nno clang\nnot:\nok\n")
+        self.assertEqual(said, ["FAIL c.loft::t — assertion failed: 1 of the 2 of calls_x differ: one",
+                                "== one: --native p.loft: exit 1, not 0", "said:", "no clang", "not:", "ok"])
 
     def test_the_table_of_steps_is_there_while_the_run_goes_on(self):
         steps = lil_check.step_timings

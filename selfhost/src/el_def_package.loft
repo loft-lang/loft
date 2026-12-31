@@ -27,7 +27,6 @@ use el_op_def;
 use el_schema;
 use el_cell;
 use el_trace;
-use el_ex_deliver;
 use el_ex_tuple;
 use el_ex_link;
 use el_walk_replace;
@@ -623,22 +622,26 @@ fn apply_pending_imports(e: el::El) {
         if !el::import_name(e, pi.lib_source, cur, n.name, n.bind, pi.public) {
           if suspended {
             if e.first_pass {
-              e.deferred_imports += [el::PendingImport { for_source: cur, lib_source: pi.lib_source, star: false, names: [n], public: pi.public }];
+              told = el::start_pos_at(e, n.at);
+              e.deferred_imports += [el::PendingImport { for_source: cur, lib_source: pi.lib_source, star: false, names: [n], public: pi.public, line: told.line, pos: told.pos }];
             }
           } else if !e.first_pass {
-            lib_name = "";
-            for u in e.use_names {
-              if lib_name == "" && u.source == pi.lib_source {
-                lib_name = u.name;
-              }
-            }
-            qr = el::qualified_refusal(e, pi.lib_source, lib_name, n.name, e.file, spelled: "`use {lib_name}::({n.name})`");
-            el::diag_error(e, n.at, if qr != "" { qr } else { "Name '{n.name}' not found in library" });
+            el::diag_error(e, n.at, missing_import(e, pi.lib_source, n.name, e.file));
           }
         }
       }
     }
   }
+}
+
+// Why the file `by` cannot import `name` from the library `lib`: kept to itself there, or not there.
+pub fn missing_import(e: el::El, lib: integer, name: text, by: text) -> text {
+  lib_name = "";
+  for u in e.use_names {
+    if lib_name == "" && u.source == lib { lib_name = u.name; }
+  }
+  kept = el::qualified_refusal(e, lib, lib_name, name, by, spelled: "`use {lib_name}::({name})`");
+  if kept != "" { kept } else { "Name '{name}' not found in library" }
 }
 
 // One `key = value` line of the TOML file at `path`: the raw value (quotes kept, trimmed) of the
@@ -1023,7 +1026,7 @@ pub fn library_road(e: el::El, id: text, use_end: integer = -1) -> Road {
   if root != "" {
     near += [sibling_file(script_dir(root), id)];
   }
-  if len(e.file) >= 5 {
+  if e.file.ends_with(".loft") {
     near += ["{e.file[..size(e.file) - 5]}/{id}.loft"];
   }
   dirs = program_lib_dirs(e, prog);

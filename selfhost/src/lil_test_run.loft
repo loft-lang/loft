@@ -15,6 +15,7 @@
 // `@STORE_LIMIT` — or saving the closed `ir::Bundle` (`emit_closed_image`) for `cgen`.
 
 use lil_c_driver;
+use natives;
 use lil_exit;
 use file_name;
 use lex;
@@ -28,14 +29,17 @@ use el_ex_match;
 use el_ex_match_checks;
 use el_loop_walk;
 use el_buffers;
+use el_group_versions;
 use el_store_text;
 use el_tret;
 use el_drop;
 use el_ship_assertions;
+use el_sweep_check;
 use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
 use el_chain_settle;
+use el_place_fixup;
 use el_refhome;
 use el_closure_flow;
 use ir;
@@ -337,6 +341,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_ex_instance::rebuild_stale(e);
   el_ex_closure::check_closure_keeps(e);
   el_ex_match_checks::check_match_post_pass2(e);
+  el_group_versions::mint_group_versions(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
@@ -344,6 +349,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   // (`@FR-R-GenInline`'s vector clause among its steps.)
   el_chain_settle::run(e);
   el_walk_position::register_moved_vector_walks(e);
+  el_place_fixup::follow_written_places(e);
   scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
   el_closure_flow::check_closure_keeps(e);
@@ -355,6 +361,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer) {
   el_headers::refuse_lone_cycles(e);
   link_types::adopt(e);
   el_ship_assertions::strip(e);
+  el_sweep_check::report(e);
 }
 
 fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base_file: text, region: text, libs: ResolvedLibs) -> el::El? {
@@ -678,7 +685,7 @@ pub fn compile_bundle_with_placed(
     }
     finish_elab_passes(e, tree ?? 0, upto);
     cap_info = sandbox::collect_syntax_caps(e, tree ?? 0);
-    el_diag::scan_syntax_diagnostics(e, e.b, tree ?? 0, upto);
+    el_diag::scan_syntax_diagnostics(e, e.b, tree ?? 0);
     // @C106 — the `#c` arity gate, between the parse and the scope pass (`main`, `loft --tests`).
     post_scope_lints::c_binding_call_unsupported(e, e.b);
 
@@ -1025,6 +1032,9 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
   crt::set_store_limit(slim);
   lil_fault::watch_crashes();
   crt::enter_source_dir(anchor_dir, !b.cwd);
+  if env_variable("LOFT_MEMORY_LIMIT") != null {
+    natives::tell_types(b.types);
+  }
   crt::log_reset();
   crt::test_arm(true);
   log_cfg = debug_log::from_env();
@@ -1047,6 +1057,7 @@ fn execute_loaded(img: ir::RunImage, b: ir::Bundle, std_upto: integer, f: text, 
     crt::test_arm(true);
     crt::strict_reset();
     s = state::new_state(img, 1 << 16);
+    lil_fault::name_frames(s, img, b, lil_fault::program_root(canonical_path(def.position.file)));
     s.log_faults = (env_variable("LOFT_LOG_CONF") ?? "") != "";
     if ebase != 0 {
       s.ebase = ebase;
@@ -1381,6 +1392,9 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   crt::set_env(lil_fault::SOURCE_ROOT, lil_fault::program_root(canonical_path(prog_path)));
   lil_fault::watch_crashes();
   crt::enter_source_dir(anchor_dir, !b.cwd);
+  if env_variable("LOFT_MEMORY_LIMIT") != null {
+    natives::tell_types(b.types);
+  }
   crt::log_reset();
   strict_env = env_variable("LOFT_STRICT_STORES");
   strict_stores = strict_env != null && strict_env != "0";
@@ -1399,6 +1413,17 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
     return code;
   }
   s = state::new_state(img, 1 << 16);
+  if s.fault != "" {
+    // (No program of this standard library can run: refused, and no fault of a line of the program.)
+    why = s.fault;
+    s.free_state();
+    crt::test_arm(false);
+    crt::set_store_limit(0);
+    crt::leave_source_dir();
+    eprintln("loft: {why}");
+    return 3;
+  }
+  lil_fault::name_frames(s, img, b, lil_fault::program_root(canonical_path(prog_path)));
   s.log_faults = true;
   crt::program_run(true);
   mark = crt::serial_now();
@@ -1437,6 +1462,8 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
   leaked = if ok && fault == "" { crt::live_stores() - live_before } else { 0 };
   left = if leaked > 0 { lil_test_leaks::report_since(b, mark) } else { "" };
   crt::told_end(leaked);
+  // (Stores made and given back, whether or not at one time: what a value costs that is made in a loop.)
+  if env_variable("LOFT_ALLOC_REPORT") != null { eprintln("loft-alloc: allocs={crt::serial_now() - mark}"); }
   leaked_texts = if leak_check || strict_stores || text_tl_on { crt::live_texts() - texts_before } else { 0 };
   if text_tl_on {
     crt::text_tl_summary();
@@ -1485,6 +1512,13 @@ fn run_its_functions(b: ir::Bundle, img: ir::RunImage, ann: lil_test_ann::Annota
     name = b.data.definitions[d]!.name[2..];
     crt::strict_reset();
     s = state::new_state(img, 1 << 16);
+    if s.fault != "" {
+      why = s.fault;
+      s.free_state();
+      eprintln("loft: {why}");
+      return 3;
+    }
+    lil_fault::name_frames(s, img, b, root);
     s.log_faults = true;
     mark = crt::serial_now();
     ok = fill_run::run_def(b, img, s, d) && s.fault == "";
@@ -1765,9 +1799,25 @@ fn collect_dir_loft(dir: text, out: &vector<text>) {
 // leak: the run stops at the growth that crosses it, on both halves.  `LOFT_MEMORY_LIMIT` says
 // another bound, 0 none; a program that is run, not tested, has none of itself.
 pub fn cap_test_memory() {
-  if env_variable("LOFT_MEMORY_LIMIT") == null {
-    crt::set_env("LOFT_MEMORY_LIMIT", "2147483648");
+  said = env_variable("LOFT_MEMORY_LIMIT") ?? "2G";
+  if !is_a_size(said) {
+    eprintln("loft: LOFT_MEMORY_LIMIT='{said}' is not a size (try 2G, 512M or 0) — keeping the default 2.0 GiB");
+    said = "2G";
   }
+  crt::set_env("LOFT_MEMORY_LIMIT", said);
+}
+
+// Whether `said` is written as the C runtime reads a size (`loft_heap_parse_limit`): digits, and `K`, `M` or `G`,
+// a `B` behind it or not.
+fn is_a_size(said: text) -> boolean {
+  t = said.trim().to_lowercase();
+  if t.ends_with("b") {
+    t = t[..t.size() - 1];
+  }
+  if t.ends_with("k") || t.ends_with("m") || t.ends_with("g") {
+    t = t[..t.size() - 1];
+  }
+  t != "" && t.is_numeric()
 }
 
 // Why nothing of `inputs` can be run, told: 2 for a path that is not there, 1 where no program is
@@ -1776,7 +1826,7 @@ pub fn nothing_to_test(inputs: vector<text>, specs: vector<text>) -> integer {
   for inp in inputs {
     p = lil_test_ann::parse_selector(inp).path;
     if !exists(p) {
-      eprintln("loft: --tests path '{p}' does not exist");
+      eprintln(if p.contains("\u{FFFD}") { "loft: {file_name::absent(p)}" } else { "loft: --tests path '{p}' does not exist" });
       return 2;
     }
   }
@@ -2085,7 +2135,7 @@ pub fn read_in_memory(std: ir::Bundle, raw_src: text, raw_f: text, cli_libs: vec
   }
   finish_elab_passes(e, tree!, upto);
   if e.reached {
-    el_diag::scan_syntax_diagnostics(e, e.b, tree!, upto);
+    el_diag::scan_syntax_diagnostics(e, e.b, tree!);
     post_scope_lints::c_binding_call_unsupported(e, e.b);
     if len(e.refused) == 0 {
       b = front_bundle::graft(std, e.b);

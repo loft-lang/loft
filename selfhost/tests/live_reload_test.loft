@@ -10,17 +10,18 @@
 // @ARGS: --lib lib/process/src
 // @falsified-at: 56e12845d — loft in loft watched nothing; the Rust panicked on a body with a local, a lambda
 //   or a vector and at an added overload, named faults in `<live-reload>`, and watched under `=0`.
+use lil_bash;
 use process;
 
 fn shell() -> boolean {
-  c: process::Command = "bash --version";
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("--version")}";
   c.run().ok
 }
 
 // The loft beside this program, or the one that is installed.
 fn beside(name: text) -> text {
   for at in [program_directory(), "{program_directory()}/../../release"] {
-    if exists("{at}/{name}") { return "\"{at}/{name}\""; }
+    for own in ["{at}/{name}", "{at}/{name}.exe"] { if exists(own) { return "\"{own}\""; } }
   }
   ""
 }
@@ -63,7 +64,7 @@ fn edited(first: text, versions: vector<text>, name: text = "p.loft", module: te
   for v in versions { _ = file("{dir}/v{v#index + 1}").write(v); }
   own = beside("loft");
   loft = if own == "" { "loft" } else { own };
-  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\"; LOFT_LIVE_RELOAD={live} {loft} --interpret {flags} p.loft", "sh", dir])}";
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["cd \"$1\"; LOFT_LIVE_RELOAD={live} {loft} --interpret {flags} p.loft", "sh", dir])}";
   r = c.run(timeout: 280000);
   away: process::Command = "rm -rf {process::path(dir)}";
   _ = away.run();
@@ -189,4 +190,64 @@ fn test_without_it_nothing_is_watched() {
   s = edited(program(a, 1, "p.loft"), [program(b, 1, "p.loft")], live: "0");
   assert(s.out == "0 A1\n1 A1\nby value A2\n", "{s.out}{s.err}");
   assert(s.err == "", s.err);
+}
+
+// An overload set of two arguments (@FR-Disp-World): `wall` and `mixed` are calls whose kinds are known, `held` and
+// `other` go by what an `Entity` holds, `none` by a null.
+fn entities(set: text) -> text {
+  "enum Entity {{\n  Fireball {{ n: integer }},\n  IceWall {{ n: integer }},\n  Slime {{ n: integer }}\n}}\n\n{set}\n" +
+  "fn said(n: integer) -> text {{\n" +
+  "  sl = Slime {{ n: 1 }};\n  iw = IceWall {{ n: 2 }};\n  fb = Fireball {{ n: 3 }};\n" +
+  "  es: Entity = Slime {{ n: 4 }};\n  ew: Entity = IceWall {{ n: 5 }};\n  ef: Entity = Fireball {{ n: 6 }};\n" +
+  "  ns: Entity? = Slime {{ n: 7 }};\n  nz: Entity? = null;\n" +
+  "  \"{{hit(sl, iw)}}; {{hit(fb, iw)}}; {{hit(es, ew)}}; {{hit(ef, es)}}; {{hit(ns, ew)}}; {{hit(nz, ew)}}\"\n" +
+  "}}\n"
+}
+
+const FIRE: text = "fn hit(f: Fireball, w: IceWall) -> text {{\n  \"fire {{f.n}}{{w.n}}\"\n}}\n\n";
+const ANY: text = "fn hit(a: Entity, b: Entity) -> text {{\n  \"any {{a.n}}{{b.n}}\"\n}}\n";
+const SLIME: text = "\nfn hit(s: Slime, w: IceWall) -> text {{\n  \"slime {{s.n}}{{w.n}}\"\n}}\n";
+
+fn test_an_added_overload_of_two_arguments_reaches_every_call() {
+  if !shell() { return; }
+  s = versions([entities(FIRE + ANY), entities(FIRE + ANY + SLIME)]);
+  assert(s.out == "0 any 12; fire 32; any 45; any 64; any 75; any null5\n1 slime 12; fire 32; slime 45; any 64; slime 75; any null5\nby value slime 12; fire 32; slime 45; any 64; slime 75; any null5\n", "{s.out}{s.err}");
+  holds(s.err, "'fn hit(s: Slime, w: IceWall) -> text' added");
+}
+
+fn test_an_overload_that_ties_a_call_in_use_is_refused() {
+  if !shell() { return; }
+  set = "fn hit(f: Fireball, b: Entity) -> text {{\n  \"fire {{f.n}}{{b.n}}\"\n}}\n\n{ANY}";
+  s = versions([entities(set), entities("{set}\nfn hit(a: Entity, w: IceWall) -> text {{\n  \"wall {{a.n}}{{w.n}}\"\n}}\n")]);
+  assert(s.out == "0 any 12; fire 32; any 45; fire 64; any 75; any null5\n1 any 12; fire 32; any 45; fire 64; any 75; any null5\nby value any 12; fire 32; any 45; fire 64; any 75; any null5\n", "{s.out}{s.err}");
+  holds(s.err, "is ambiguous");
+  holds(s.err, "(Fireball, IceWall)");
+  holds(s.err, "is refused");
+  holds(s.err, "the running world is unchanged");
+}
+
+fn test_a_body_of_one_overload_and_a_signature_that_changed() {
+  if !shell() { return; }
+  second = FIRE.replace("fire ", "FIRE ");
+  s = versions([entities(FIRE + ANY), entities(second + ANY), entities(second.replace("w: IceWall)", "w: IceWall, k: integer)") + ANY)]);
+  assert(s.out == "0 any 12; fire 32; any 45; any 64; any 75; any null5\n1 any 12; FIRE 32; any 45; any 64; any 75; any null5\n2 any 12; FIRE 32; any 45; any 64; any 75; any null5\nby value any 12; FIRE 32; any 45; any 64; any 75; any null5\n", "{s.out}{s.err}");
+  holds(s.err, "'hit' v1 live");
+  holds(s.err, "'hit' changed its signature; restart to apply");
+}
+
+fn test_a_new_name_is_not_taken_over() {
+  if !shell() { return; }
+  s = versions([entities(FIRE + ANY), entities("{FIRE}{ANY}\nfn other(n: integer) -> integer {{\n  n + 1\n}}\n")]);
+  assert(s.out == "0 any 12; fire 32; any 45; any 64; any 75; any null5\n1 any 12; fire 32; any 45; any 64; any 75; any null5\nby value any 12; fire 32; any 45; any 64; any 75; any null5\n", "{s.out}{s.err}");
+  assert(len([for l in s.err.split('\n') if l != "" && !l.contains("watching") { l }]) == 0, s.err);
+}
+
+// The calls of a set with a generic reach their function directly, so an overload could not reach them all.
+fn test_a_set_with_a_generic_takes_no_overload() {
+  if !shell() { return; }
+  set = FIRE + "fn hit<T>(a: T, b: Entity) -> text {{\n  \"gen {{b.n}}\"\n}}\n";
+  said = "gen 2; fire 32; gen 5; gen 4; gen 5; gen 5";
+  s = versions([entities(set), entities(set + SLIME)]);
+  assert(s.out == "0 {said}\n1 {said}\nby value {said}\n", "{s.out}{s.err}");
+  holds(s.err, "is refused — the set of 'hit' holds a");
 }

@@ -7,16 +7,24 @@
 // the caller's arguments in the operand positions.  Admitted where every argument is a LEAF — a
 // variable, a literal, or constant field projections over a variable — and the op answers the
 // wrapper's kind of value; anything else keeps the call.  The wrapper itself is recognised by
-// `opt_split_table::one_op_wrapper` (`ir_shape::one_op_wrapper_call`).
+// `ir_wrapper::one_op_wrapper` (`ir_shape::one_op_wrapper_call`).
 // Part of the scope and lifetime tracker (`@I60`).
 
 use ir;
-use lower;
-use opt_split_table;
+use ir_wrapper;
+
+fn find_op(b: ir::Bundle, name: text) -> integer {
+  for d in b.data.definitions {
+    if d.name == name {
+      return d#index;
+    }
+  }
+  -1
+}
 
 // Every admitted wrapper call of `code`, replaced by its op.
 pub fn rewrite(b: ir::Bundle, code: ir::Node) -> ir::Node {
-  get_field = lower::find(b, "OpGetField") ?? -1;
+  get_field = find_op(b, "OpGetField");
   node(b, code, get_field)
 }
 
@@ -54,7 +62,7 @@ fn node(b: ir::Bundle, n: ir::Node, gf: integer) -> ir::Node {
 
 fn call(b: ir::Bundle, d: integer, args: vector<ir::Node>, gf: integer) -> ir::Node {
   operands: vector<ir::Node> = [];
-  op = opt_split_table::one_op_wrapper(b, d, operands);
+  op = ir_wrapper::one_op_wrapper(b, d, operands);
   if op < 0 {
     return ir::NdCall { def_nr: d, args: args };
   }

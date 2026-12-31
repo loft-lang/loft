@@ -22,6 +22,7 @@
 
 use crate::data::{Argument, DefType, Deps, Type, Value};
 use crate::diagnostics::diagnostic_format;
+use crate::parser::named_arguments::GAP;
 use crate::parser::{Function, Parser, v_block, v_if};
 
 /// How far a call's argument is from a parameter's declared type, per position.
@@ -30,7 +31,7 @@ use crate::parser::{Function, Parser, v_block, v_if};
 /// and carries [`CONVERSION`] when the base step is a conversion: `D-Rank`'s incomparability is
 /// the conversion's, so a widening with a nullability step on top (`u8?` into `integer`, which
 /// sums to `CONVERTED`) is no conversion and ranks above a generic member.
-type Rank = u8;
+pub(super) type Rank = u8;
 const EXACT: Rank = 0;
 const WIDENED: Rank = 1;
 const LOSSY: Rank = 2;
@@ -144,7 +145,14 @@ impl Parser {
         {
             // @FR-C-Var — a variant satisfies its enum: the one widening the enum lattice has.
             WIDENED
-        } else if self.can_convert(a, p) || self.converts_implicitly(a, p) {
+        } else if matches!(p.base(), Type::Boolean) && !arg_opt && !a.is_unknown() {
+            // `@FR-E-Truthy` — only a value with a `?` becomes a `boolean` by itself, so the lone
+            // twin refuses any other.
+            return None;
+        } else if self.can_convert(a, p)
+            || self.converts_implicitly(a, p)
+            || (matches!(p.base(), Type::Boolean) && Self::is_heap_handle(a))
+        {
             CONVERTED
         } else {
             return None;
@@ -215,6 +223,37 @@ impl Parser {
         routed: &[Type],
         own_only: bool,
     ) -> Option<Vec<(u32, Vec<Rank>)>> {
+        let routines = self.overload_members(source, name, routed, own_only)?;
+        // A `null` literal has no spelling of its own, yet it is the plainest argument a call
+        // can be written with: it ranks against every parameter (`dispatch_rank`), so the
+        // set decides it rather than the pre-dispatch ladder, which ranks no nullability.
+        if routed.iter().enumerate().any(|(i, t)| {
+            !matches!(t.base(), Type::Null)
+                && !self.is_named_gap(i)
+                && self.data.key_identity(t).is_none()
+        }) {
+            return None;
+        }
+        let mut ranked = Vec::new();
+        for r in routines {
+            if self.placed_as(r)
+                && let Some(ranks) = self.definition_ranks(r, routed)
+            {
+                ranked.push((r, ranks));
+            }
+        }
+        Some(ranked)
+    }
+
+    /// The definitions a call of `name` chooses between: the members of its overload set, and
+    /// the default bodies of visible interfaces.  `None` when it has neither.
+    pub(super) fn overload_members(
+        &self,
+        source: u16,
+        name: &str,
+        routed: &[Type],
+        own_only: bool,
+    ) -> Option<Vec<u32>> {
         let on_bound_holder = routed.first().is_some_and(|t| {
             let tn = self.data.type_def_nr(t.base());
             tn != u32::MAX && self.data.def(tn).bound_holder
@@ -227,15 +266,6 @@ impl Parser {
         let main = self.data.source_nr(source, name);
         let has_dynamic = main != u32::MAX && self.data.def_type(main) == DefType::Dynamic;
         if !has_dynamic && defaults.is_empty() {
-            return None;
-        }
-        // A `null` literal has no spelling of its own, yet it is the plainest argument a call
-        // can be written with: it ranks against every parameter (`dispatch_rank`), so the
-        // set decides it rather than the pre-dispatch ladder, which ranks no nullability.
-        if routed
-            .iter()
-            .any(|t| !matches!(t.base(), Type::Null) && self.data.key_identity(t).is_none())
-        {
             return None;
         }
         let mut routines: Vec<u32> = if has_dynamic {
@@ -270,13 +300,10 @@ impl Parser {
                 }
             }
         }
-        let mut ranked = Vec::new();
-        for r in routines {
-            if let Some(ranks) = self.definition_ranks(r, routed) {
-                ranked.push((r, ranks));
-            }
+        if own_only && source != u16::MAX {
+            routines.retain(|r| self.data.def(*r).source == source);
         }
-        Some(ranked)
+        Some(routines)
     }
 
     /// How far each routed argument is from definition `r`'s parameter, or `None` when `r`
@@ -300,7 +327,14 @@ impl Parser {
         routed
             .iter()
             .zip(&declared)
-            .map(|(arg, param)| self.dispatch_rank(arg, param))
+            .enumerate()
+            .map(|(i, (arg, param))| {
+                if self.is_named_gap(i) {
+                    Some(EXACT)
+                } else {
+                    self.dispatch_rank(arg, param)
+                }
+            })
             .collect()
     }
 
@@ -349,8 +383,11 @@ impl Parser {
         routed
             .iter()
             .zip(&declared)
-            .map(|(arg, param)| {
-                if self.data.mentions_type_var(param) {
+            .enumerate()
+            .map(|(i, (arg, param))| {
+                if self.is_named_gap(i) {
+                    Some(EXACT)
+                } else if self.data.mentions_type_var(param) {
                     let bound = Self::substitute_all(param.clone(), &bindings);
                     // `@FR-G-Default` × `@FR-B-RefType` — a `&Self` / `&T` parameter links to the
                     // caller's place rather than running an `OpConv…` value conversion; compare the
@@ -447,8 +484,17 @@ impl Parser {
             self.file_member(self.data.source, self.context),
             Value::Text(name.to_string()),
         ];
-        for (v, t) in list.iter().zip(types) {
-            ops.push(v_block(vec![v.clone()], t.clone(), Self::TV_SELECT_ARG));
+        for (i, (v, t)) in list.iter().zip(types).enumerate() {
+            // (Each instance puts the named arguments in place again, `Parser::place_named`.)
+            match self.placed_names.get(i) {
+                Some(n) if n == GAP => {}
+                Some(n) if !n.is_empty() => ops.push(v_block(
+                    vec![Value::Text(n.clone()), v.clone()],
+                    t.clone(),
+                    Self::TV_SELECT_NAMED,
+                )),
+                _ => ops.push(v_block(vec![v.clone()], t.clone(), Self::TV_SELECT_ARG)),
+            }
         }
         for (param, v, t) in named_args {
             ops.push(v_block(
@@ -672,20 +718,25 @@ impl Parser {
         routed: &[Type],
         own_only: bool,
     ) -> Selection {
-        let Some(mut ranked) = self.ranked_overloads(source, name, routed, own_only) else {
+        let Some(ranked) = self.ranked_overloads(source, name, routed, own_only) else {
             return Selection::NotDecidable;
         };
-        if own_only && source != u16::MAX {
-            ranked.retain(|(r, _)| self.data.def(*r).source == source);
-        }
+        self.least(&ranked, &|_, i| i)
+    }
+
+    /// The minimal elements of the pointwise order: a definition no other applicable one is
+    /// strictly better than.  `place` is the parameter of a definition the `i`th rank is of.
+    pub(super) fn least(
+        &self,
+        ranked: &[(u32, Vec<Rank>)],
+        place: &dyn Fn(u32, usize) -> usize,
+    ) -> Selection {
         if ranked.is_empty() {
             return Selection::NoneApplicable;
         }
-        // The minimal elements of the pointwise order: a definition no other applicable one is
-        // strictly better than.
         let minimal: Vec<u32> = ranked
             .iter()
-            .filter(|a| !ranked.iter().any(|b| self.strictly_better(b, a)))
+            .filter(|a| !ranked.iter().any(|b| self.strictly_better(b, a, place)))
             .map(|(r, _)| *r)
             .collect();
         match minimal.as_slice() {
@@ -698,11 +749,16 @@ impl Parser {
     /// any position and better at one (`Disp-Specific`)?  Where both rank `GENERIC` at a
     /// position, `D-Specific` orders them ([`Self::generic_position_order`]); elsewhere the
     /// ranks' own order does ([`rank_no_worse`]).
-    fn strictly_better(&self, b: &(u32, Vec<Rank>), a: &(u32, Vec<Rank>)) -> bool {
+    fn strictly_better(
+        &self,
+        b: &(u32, Vec<Rank>),
+        a: &(u32, Vec<Rank>),
+        place: &dyn Fn(u32, usize) -> usize,
+    ) -> bool {
         let mut better = false;
         for (i, (x, y)) in a.1.iter().zip(&b.1).enumerate() {
             if *x == GENERIC && *y == GENERIC {
-                match self.generic_position_order(b.0, a.0, i) {
+                match self.generic_position_order(b.0, a.0, place(b.0, i), place(a.0, i)) {
                     Some(std::cmp::Ordering::Less) => better = true,
                     Some(std::cmp::Ordering::Equal) => {}
                     _ => return false,
@@ -716,7 +772,7 @@ impl Parser {
         better
     }
 
-    /// `D-Specific` (@PLN165 B5, B6, @FR-G-Select) between two TEMPLATES at one position where both rank
+    /// `D-Specific` (@PLN165 B5, B6, @FR-G-Select) between two TEMPLATES at one argument (parameter `i` of `a`, `j` of `b`) where both rank
     /// `GENERIC`: `Less` when `a`'s parameter admits strictly fewer types than `b`'s,
     /// `Greater` the reverse, `Equal` when they admit the same, `None` when neither contains
     /// the other.  Two orders are read and must agree: the PATTERN (`vector<T>` admits fewer
@@ -724,9 +780,15 @@ impl Parser {
     /// (a strict superset admits fewer).  Where one says fewer and the other more, or either
     /// says neither, the pair is not ordered — the refusing side, which a later rule can
     /// broaden without moving a program.
-    fn generic_position_order(&self, a: u32, b: u32, i: usize) -> Option<std::cmp::Ordering> {
+    fn generic_position_order(
+        &self,
+        a: u32,
+        b: u32,
+        i: usize,
+        j: usize,
+    ) -> Option<std::cmp::Ordering> {
         use std::cmp::Ordering;
-        let param = |d: u32| {
+        let param = |d: u32, i: usize| {
             self.data
                 .def(d)
                 .attributes
@@ -735,7 +797,7 @@ impl Parser {
                 .nth(i)
                 .map(|p| p.typedef.clone())
         };
-        let (pa, pb) = (param(a)?, param(b)?);
+        let (pa, pb) = (param(a, i)?, param(b, j)?);
         let a_in_b = self.pattern_instance(&pb, &pa, &mut Vec::new());
         let b_in_a = self.pattern_instance(&pa, &pb, &mut Vec::new());
         let pattern = match (a_in_b, b_in_a) {
@@ -931,7 +993,19 @@ impl Parser {
         at: Option<&crate::lexer::Position>,
         args: &[Value],
     ) {
-        let shown: Vec<String> = given.iter().map(|t| t.source_name(&self.data)).collect();
+        let named = !self.placed_names.is_empty();
+        let shown: Vec<String> = given
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !self.is_named_gap(*i))
+            .map(|(i, t)| {
+                let tp = t.source_name(&self.data);
+                match self.placed_names.get(i) {
+                    Some(n) if !n.is_empty() => format!("{n}: {tp}"),
+                    _ => tp,
+                }
+            })
+            .collect();
         // `@FR-Disp-Ambiguous` is the one refusal of the two with a frozen code: a tie is
         // where a program that compiled under a coarser rule meets this one.
         let ambiguous = matches!(sel, Selection::Ambiguous(_));
@@ -939,7 +1013,7 @@ impl Parser {
             Selection::Ambiguous(taken) => {
                 let by: Vec<String> = taken
                     .iter()
-                    .map(|&r| self.data.overload_signature(name, r))
+                    .map(|&r| self.data.overload_signature_as(name, r, named))
                     .collect();
                 format!(
                     "`{name}({})` is ambiguous — it is taken by {} and nothing ranks them; give the call the arguments that pick one, or drop one definition",
@@ -969,7 +1043,7 @@ impl Parser {
                 }
                 let declared: Vec<String> = routines
                     .iter()
-                    .map(|&r| self.data.overload_signature(name, r))
+                    .map(|&r| self.data.overload_signature_as(name, r, named))
                     .collect();
                 let mut cure = self.literal_width_cure(name, given, args);
                 if cure.is_empty() {
@@ -1020,48 +1094,53 @@ impl Parser {
     fn dynamic_positions(&self, main: u32, routed: &[Type], nullable: bool) -> Vec<(usize, u32)> {
         let mut out = Vec::new();
         for (i, t) in routed.iter().enumerate() {
-            // An enum VALUE has two spellings — `Enum(e, true, …)` for a local held at the
-            // enum, `Reference(e, …)` for an element of a `vector<E>` — and a position test
-            // keyed on one of them is blind to the other (the loop over a collection is the
-            // design's very shape).  `can_convert` admits both into an enum slot.
-            // Nullability is asked first, as the question it is; the shape below is then read
-            // through the wrapper.
+            // Nullability is asked first, as the question it is; the shape is then read through
+            // the wrapper.
             if matches!(t, Type::Optional(_)) && !nullable {
                 continue;
             }
-            let e_nr = match t.base() {
-                Type::Enum(e, true, _) => *e,
-                Type::Reference(e, _)
-                    if matches!(self.data.def(*e).returned().base(), Type::Enum(_, true, _)) =>
-                {
-                    *e
-                }
-                _ => continue,
+            let Some(e_nr) = self.decided_enum_of(t) else {
+                continue;
             };
-            let e_nr = &e_nr;
             let names_a_variant = self.data.def(main).attributes.iter().any(|a| {
-                let Type::Routine(r) = a.typedef.base() else {
-                    return false;
-                };
-                self.data
-                    .def(*r)
-                    .attributes
-                    .iter()
-                    .filter(|p| !p.hidden)
-                    .nth(i)
-                    .is_some_and(|p| match p.typedef.base() {
-                        Type::Reference(v, _) => {
-                            self.data.def_type(*v) == DefType::EnumValue
-                                && self.data.def(*v).parent() == *e_nr
-                        }
-                        _ => false,
-                    })
+                matches!(a.typedef.base(), Type::Routine(r)
+                    if self.placed_as(*r) && self.param_names_variant(*r, i, e_nr))
             });
             if names_a_variant {
-                out.push((i, *e_nr));
+                out.push((i, e_nr));
             }
         }
         out
+    }
+
+    /// The struct-enum a value of type `t` is held at.  An enum VALUE has two spellings —
+    /// `Enum(e, true, …)` for a local held at the enum, `Reference(e, …)` for an element of a
+    /// `vector<E>` — and a position test keyed on one of them is blind to the other (the loop
+    /// over a collection is the design's very shape).  `can_convert` admits both into an enum slot.
+    pub(super) fn decided_enum_of(&self, t: &Type) -> Option<u32> {
+        match t.base() {
+            Type::Enum(e, true, _) => Some(*e),
+            Type::Reference(e, _)
+                if matches!(self.data.def(*e).returned().base(), Type::Enum(_, true, _)) =>
+            {
+                Some(*e)
+            }
+            _ => None,
+        }
+    }
+
+    /// Does definition `r` name a variant of the enum `e_nr` at its parameter `at`?
+    pub(super) fn param_names_variant(&self, r: u32, at: usize, e_nr: u32) -> bool {
+        self.data
+            .visible_params(r)
+            .get(at)
+            .is_some_and(|p| match p.base() {
+                Type::Reference(v, _) => {
+                    self.data.def_type(*v) == DefType::EnumValue
+                        && self.data.def(*v).parent() == e_nr
+                }
+                _ => false,
+            })
     }
 
     /// `Disp-Dynamic` (@PLN162 step 13): the synthesised dispatcher for a call of `name` whose
@@ -1102,7 +1181,7 @@ impl Parser {
         }
         let spelling = self.data.full_spelling(routed.iter())?;
         let kind = if positions.is_empty() { "sel" } else { "dyn" };
-        let dyn_name = format!("{name}__{kind}_{spelling}");
+        let dyn_name = format!("{name}__{kind}_{spelling}{}", self.by_names());
         let existing = self.data.def_nr(&format!("n_{dyn_name}"));
         if existing != u32::MAX {
             return Some(existing);
@@ -1201,6 +1280,8 @@ impl Parser {
         // the definition the call's static types select, which is what it reached before the
         // position was dynamic.  Only a call that has a static selection makes a nullable
         // position dynamic (`dynamic_positions`), so a null always has that leaf.
+        // (The instances below are read with their own calls, which give no names.)
+        self.placed_names.clear();
         let null_leaf = fallback.filter(|_| {
             positions
                 .iter()
@@ -1720,6 +1801,7 @@ impl Parser {
             .split_once("__dyn_")
             .or_else(|| bare.split_once("__sel_"))?;
         let name = name.to_string();
+        let spelling = self.take_by_names(spelling);
         // A nullable position may be DECLARED dense (it mirrors the static selection, D-disp-2);
         // what the call routed is in the spelling the specialisation is named by.
         let parts: Vec<&str> = spelling.split('#').collect();
@@ -1734,13 +1816,22 @@ impl Parser {
         if main == u32::MAX || self.data.def_type(main) != DefType::Dynamic {
             return None;
         }
-        let fallback = match self.select_overload(source, &name, &routed) {
+        let sel = self.select_overload(source, &name, &routed);
+        let fallback = match sel {
             Selection::One(d) => Some(d),
             _ => None,
         };
         let positions = self.dynamic_positions(main, &routed, fallback.is_some());
+        // A call whose kinds are known has no caller here to say what it cannot decide.
+        if positions.is_empty() && !matches!(sel, Selection::One(_) | Selection::NotDecidable) {
+            self.report_dynamic_leaf(&name, &routed, &routed, &sel);
+            return None;
+        }
         let dyn_name = format!("{bare}__w{world}");
-        self.build_specialisation(source, &name, &routed, &positions, &dyn_name, fallback)
+        let built =
+            self.build_specialisation(source, &name, &routed, &positions, &dyn_name, fallback);
+        self.placed_names.clear();
+        built
     }
 }
 

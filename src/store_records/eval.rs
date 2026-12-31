@@ -729,7 +729,7 @@ impl Run<'_> {
                     !self.params.contains(t) && *t < self.data.def(self.d_nr).variables.count();
                 // A whole inner tuple put there (`t.0 = (x, 4)`) stays the local's: its members
                 // are joined as a nested literal's are, not handed on.
-                let nested = matches!(x.unspan(), Value::Tuple(_)) || Self::tail_is_tuple(x);
+                let nested = matches!(x.unspan(), Value::Tuple(_)) || self.tail_is_tuple(x);
                 let (mut s, value) = if local && nested {
                     let (s, mut parts) = self.tuple_elems(std::slice::from_ref(&**x), st)?;
                     (s, parts.pop()?)
@@ -1117,7 +1117,11 @@ impl Run<'_> {
             }
             return;
         }
+        // `@FR-H-Copy-Refuse`: a function hands back neither the droppable it was lent nor one it
+        // captured, so what a call through a function value answers is its callee's own, and its
+        // copy, whose source is freed bare, is a move.
         if own_lease
+            || matches!(val.unspan(), Value::CallRef(..))
             || matches!(val.unspan(), Value::Var(src)
                 if function.var(crate::variables::VarName::made(&format!("__hoff_{}", function.name(*src)))) != u16::MAX)
         {
@@ -1257,14 +1261,10 @@ impl Run<'_> {
     /// member itself, so a member it displaces is still judged there.
     fn forget_members(&mut self, x: u16, val: &Value, st: State) -> State {
         let function = &self.data.def(self.d_nr).variables;
-        let tail = match val.unspan() {
-            Value::Block(b) => b.operators.last().unwrap_or(val),
-            Value::Insert(ops) => ops.last().unwrap_or(val),
-            _ => val,
-        };
         if !matches!(function.tp(x).base(), crate::data::Type::Tuple(_))
-            || matches!(tail.unspan(), Value::Tuple(_))
-            || branch_ends_in_tuples(val)
+            || matches!(val.unspan(), Value::Tuple(_))
+            || self.tail_is_tuple(val)
+            || branch_ends_in_tuples(self.data, val)
         {
             return st;
         }
@@ -1350,6 +1350,25 @@ impl Run<'_> {
         Some((s, Val::null()))
     }
 
+    /// The statements before a value block's tail, the tail, and the releases the scope pass put
+    /// after a tuple literal.  A tail that is no tuple literal is the last statement; a block of
+    /// no statements is its own tail.
+    fn tail_literal<'v>(
+        &self,
+        ops: &'v [Value],
+        whole: &'v Value,
+    ) -> (&'v [Value], &'v Value, &'v [Value]) {
+        if let Some(at) = value_statement(self.data, ops)
+            && matches!(ops[at].unspan(), Value::Tuple(_))
+        {
+            return (&ops[..at], &ops[at], &ops[at + 1..]);
+        }
+        match ops.split_last() {
+            Some((last, init)) => (init, last, &[]),
+            None => (&[], whole, &[]),
+        }
+    }
+
     /// A tuple's null init is its members': a later pass of a loop finds none of what the pass
     /// before left in them.
     fn empty_members(&mut self, st: &mut State, arm: crate::bind_lowering::FirstArm, x: u16) {
@@ -1362,6 +1381,18 @@ impl Run<'_> {
         for k in held {
             self.bind(st, k, &Val::null());
         }
+    }
+
+    /// The store a collection local's null init gives it: empty until something is stored in it.
+    fn null_init_store(&mut self, s: &mut State, node: &Value) -> Val {
+        let val = self.copied(s, node);
+        if super::placeholder_on() {
+            for k in Self::stores_of(&val.pts) {
+                self.sites[k.site as usize].of_null = true;
+                s.placeholders.insert(k);
+            }
+        }
+        val
     }
 
     /// [`Self::assign`] once a tuple local's members are settled.
@@ -1379,24 +1410,18 @@ impl Run<'_> {
         // the tuple's own release of a member (`OpFreeRef(t.i)`) ends it.
         // The literal may be the tail of a value block (a call's record unboxed into a stack
         // tuple: `{ __ref_2 = mp(k); (OpGetField(__ref_2, …), …) }`); its leading statements
-        // run first.
-        let (prefix, lit): (&[Value], &Value) = match val.unspan() {
-            Value::Block(b) => match b.operators.split_last() {
-                Some((last, init)) => (init, last),
-                None => (&[], val),
-            },
-            Value::Insert(ops) => match ops.split_last() {
-                Some((last, init)) => (init, last),
-                None => (&[], val),
-            },
-            _ => (&[], val),
+        // run first, and the scope's releases after it (`OpFreeRef(__disp_1)`) once it is bound.
+        let (prefix, lit, releases): (&[Value], &Value, &[Value]) = match val.unspan() {
+            Value::Block(b) => self.tail_literal(&b.operators, val),
+            Value::Insert(ops) => self.tail_literal(ops, val),
+            _ => (&[], val, &[]),
         };
         // A value BRANCH (an `if`, or a `match`'s block ending in its `if` chain) whose tails are
         // tuple literals binds the members on each arm.
         if !matches!(lit.unspan(), Value::Tuple(_))
             && matches!(function.tp(x).base(), crate::data::Type::Tuple(_))
             && member_key(x, 15).is_some()
-            && branch_ends_in_tuples(val)
+            && branch_ends_in_tuples(self.data, val)
         {
             let prev = self.tuple_target.replace(x);
             let out = self.eval(val, st);
@@ -1410,7 +1435,13 @@ impl Run<'_> {
                 .and_then(|n| member_key(x, n.saturating_sub(1)))
                 .is_some()
         {
-            return self.bind_tuple_literal(x, prefix, xs, st);
+            let (s, bound) = self.bind_tuple_literal(x, prefix, xs, st)?;
+            let s = if releases.is_empty() {
+                s
+            } else {
+                self.seq(releases, s)?.0
+            };
+            return Some((s, bound));
         }
         if self
             .first_sets
@@ -1461,7 +1492,7 @@ impl Run<'_> {
                 // `keyed_null_mints`): a lift temporary, a lazy buffer or a borrowed view gets no
                 // store at its null init.
                 FirstArm::VectorNull | FirstArm::KeyedNull if null_init_mints(arm, function, x) => {
-                    self.copied(&mut s, node)
+                    self.null_init_store(&mut s, node)
                 }
                 FirstArm::VectorNull | FirstArm::KeyedNull => Val::null(),
                 FirstArm::RecordCopyCall { .. }
@@ -2474,7 +2505,9 @@ impl Run<'_> {
     /// value across it (`shapes.rs`, the value register).
     pub(super) fn statement_like(&self, op: &Value) -> bool {
         match op.unspan() {
-            Value::Set(..) | Value::Insert(_) | Value::Line(_) => true,
+            Value::Set(..) | Value::Line(_) => true,
+            // An arm that ends in a value of its own (`{ __lift_1 = f(…); __lift_1 }`) answers it.
+            Value::Insert(ops) => ops.last().is_none_or(|last| self.statement_like(last)),
             Value::Call(..) => self.is_void_call(op) || self.is_void_release(op),
             Value::If(_, t, e) => {
                 self.is_void_release(op)
@@ -2693,7 +2726,7 @@ impl Run<'_> {
                     whole.pts.remove(&Pt::Null);
                 }
                 vals.push(whole);
-            } else if Self::tail_is_tuple(x) {
+            } else if self.tail_is_tuple(x) {
                 // A member moved out of another tuple (`u = t`): a block ending in the
                 // member's own tuple literal.  Its tail is joined like a bare nested literal.
                 let target = self.tuple_target.take();
@@ -2712,17 +2745,14 @@ impl Run<'_> {
     }
 
     /// Is `v` a block or insert whose value is a tuple literal?
-    pub(super) fn tail_is_tuple(v: &Value) -> bool {
-        match v.unspan() {
-            Value::Block(bl) => bl
-                .operators
-                .last()
-                .is_some_and(|t| matches!(t.unspan(), Value::Tuple(_))),
-            Value::Insert(ops) => ops
-                .last()
-                .is_some_and(|t| matches!(t.unspan(), Value::Tuple(_))),
-            _ => false,
-        }
+    pub(super) fn tail_is_tuple(&self, v: &Value) -> bool {
+        let ops = match v.unspan() {
+            Value::Block(bl) => &bl.operators,
+            Value::Insert(ops) => ops,
+            _ => return false,
+        };
+        value_statement(self.data, ops)
+            .is_some_and(|at| matches!(ops[at].unspan(), Value::Tuple(_)))
     }
 
     /// Evaluate a [`Self::tail_is_tuple`] block with its tail read as a member.
@@ -2732,16 +2762,19 @@ impl Run<'_> {
             Value::Insert(ops) => ops,
             _ => return self.eval(v, st),
         };
-        let (last, init) = ops.split_last()?;
+        let at = value_statement(self.data, ops)?;
         let mut s = st;
-        for op in init {
-            let (s2, _) = self.eval(op, s)?;
-            s = s2;
+        for op in &ops[..at] {
+            s = self.eval(op, s)?.0;
         }
         self.member_tuple = true;
-        let out = self.eval(last, s);
+        let out = self.eval(&ops[at], s);
         self.member_tuple = false;
-        out
+        let (mut s, value) = out?;
+        for op in &ops[at + 1..] {
+            s = self.eval(op, s)?.0;
+        }
+        Some((s, value))
     }
 
     /// Is member `i` of tuple variable `t` a store reference?

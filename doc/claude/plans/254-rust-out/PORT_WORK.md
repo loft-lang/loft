@@ -15,6 +15,8 @@ python3 scripts/integration.py update      # merges origin/integration-ready, mo
 - It is a merge, never a rebase: the receipts of the tests name commits (`@falsified-at`), and a rebase
   gives those other names.  A branch without commits of its own simply moves forward.
 - The base is `integration-ready` as it stands when you fetch it.
+- Before you cure a shape, look whether `origin/tuxedo-merger` has it already:
+  `git log --oneline HEAD..origin/tuxedo-merger -- <the files you will change>`.
 - The same command fetches loft and the check tools of that base ready built (Linux x86_64).  Build none
   of them for the base; a tool is built only once you have changed what it is made of.
 - At a conflict it stops with the list: solve those, `git add` them and run it again.  Not `main`: that
@@ -24,6 +26,10 @@ Where this file is newer on the branch `tuxedo-merger`, that one counts:
 `git show origin/tuxedo-merger:doc/claude/plans/254-rust-out/PORT_WORK.md`.  How to read the results of
 the checks: [LOFT_IN_LOFT_WORKFLOW.md](../../LOFT_IN_LOFT_WORKFLOW.md).
 
+**This is the highest priority of the project (owner): [the list before the Rust can go](README.md#the-list-before-the-rust-can-go).**
+Work fully on L2 and L3 of it, then L4.  The rows below stand in that order: right answers first, then speed and
+the measurement of L3, then the same C, then the rest.  Claim no other issue; one you find is filed and left free.
+
 ## Who takes what
 
 Two hands work from this file, so each part has one name (`cloud-no-rust` has its order in
@@ -32,21 +38,22 @@ when it looks free; an issue is claimed first (`scripts/claim.py take <n>`), and
 
 | Order for `tuxedo-porter` | Work | Done when |
 |---|---|---|
-| 1, before the rest | [The programs the corpus of the base finds wrong](#the-corpus-of-the-base): what is left, in five points | each passes interpreted and compiled |
-| 2, an old issue | **#3142**: `promote_work_buffers` copies every child of a node, whole, at every level of its walk.  Your cures made `lifetime_report_test` and `op_names_test` quick by reading less source; look whether `load_test` stays within its limit too, and whether the walk still copies.  Measure its part of the time on a large program, for instance the elaborator read by itself | the three programs pass both halves within 300 s, and the walk visits a child without a copy, or the measurement says that it costs nothing that counts; `Fixes #3142` |
-| 6 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform): the runs on Windows and macOS that are open there | as that section says |
-| 7 | Part 8, row 18: `LOFT_LIVE_FLIP` | a function is handed over while the program runs, both ways |
-| 8 | Part 8, row 19: a host program that loads a loft program | the tests of `src/host.rs` pass over the port |
-| 9 | Part 8, rows 27 and 28: the day in the version of a daily build, and the rows of a release | as the rows say |
-| 10 | Three programs the port got wrong when they were found; run each on the current base first and cure what is still wrong: a lambda that answers a copy of its record parameter (`fn(h: S) -> S { y = h; y }`) leaves a store; a generic that answers `vector<U>`, or a struct that holds one, with a variant given for `U`, is refused; `v.by_k[11] = E { … }` on a struct with two keyed members is taken where the Rust refuses it | a cell for each, right in both halves |
-| 11 | The emitted C once more, on a wider sample: 60 cells of the language suite picked by `emit_compare.py` over the chapters, sorted by cause as in the last row, each cause cured once.  The type numbers and `loft_tnames` belong to @PLN253 | the sample answers `same`, or a difference has its line in `C_DIFFERENCES.md` |
-| 12 | Three things the port accepts or refuses otherwise than the Rust: `&x[i].es` and `&x[0]!.es` are accepted; an append to a captured list whose items are no plain scalars is refused; a list written into a link to an optional hash (`b = &x.q.by_k; b = g`) is accepted | a cell for each, the same answer on both |
-| 13 | S4 of [README § The switch](README.md#the-switch--loft-in-loft-decides-the-rust-runs-beside-it): a test that names a `LOFT_*` switch on its `ARMED` line must fail with that switch on, through both halves of the port.  A list first: which switches work, which are named nowhere in the port; then the missing ones, each beside the cure it turns off | every such test fails with its switch on, or its line says why the port has nothing to turn off |
-| 14 | S6 there, the start: an empty program takes 8.7 times the Rust's processor time.  Measure it again on the base, name the three largest causes, cure them one by one | the same answers and the same C, with the time before and after in the commit text |
-| 15 | A local that is answered at two places after two `+=`, or as `T?` by `if c { t } else { null }`, is copied out by the port where the Rust builds it in the answer.  So a program whose record holds a reference into itself is refused by the port and taken by the Rust (seen with issue #3491) | both forms are built in the answer, with a cell right in both halves and the same C |
-| 16 | On Windows two tests of `selfhost/tests/source_files_test.loft` fail: `test_no_standard_library_is_told_and_no_crash` and `test_a_file_whose_name_is_no_text_is_told_so` | both pass on Linux and on Windows; the Windows run is a check of `integration-ready` |
-| 17 | `v += [R { n: f() }]` on a `&vector` parameter: the port builds the element in a list of its own and appends that, the Rust builds it in place | the emitted C of both is the same |
-| 18 | A generic record inside a generic record: in an instance the port keeps the rows of the template. `struct In<T> { xs: vector<T>, m: integer }  struct Out<T> { b: In<T>, bs: vector<In<T>>, v: T }`: in a generic, `"{o.b}"` prints `{}`, `o.bs[0]!` reads garbage, and a function that takes `o: Out<T>` can end with signal 11 | both programs answer as the Rust does, with `T` a number, a text and a record; a cell for each |
+| 1, now: line L3 of the list | **The five things that keep `cgen` from building itself**, from the table of step P0 in [toolchain-seed.md](../91-self-host/toolchain-seed.md).  Four are refusals the Rust does not make: a `&vector<u32>` given to a field of type `vector<u32>` (`bgen_image.loft`), `ir::` called a library the file does not `use` (`cgen.loft`), `t#index` refused for a `&` parameter (`lib_ids.loft`), and `assign` refused because `f` may hold a place inside `x` (`cgen_bind.loft`).  The fifth is in the C: the empty `typedef struct { } loft_tup_;` written twice.  For each a small program first: the Rust takes it, the port does not | each has a cell or a test, right in both halves; `cgen` goes through the front end without a refusal, and its C passes `cc` |
+| 2, next: line L3 of the list | **The memory of loft in loft on its own sources.**  `lil_middle` and `lil_elab` reach the memory cap in the front end and in the C writer.  Name what holds the memory at the cap, per stage, and cure the largest.  The answers, the messages and the C stay the same.  Two things stay with the speed work: the copying of whole definitions (row 4) and the growth of `scope_call_writes::fill_hand_ons`.  For the second, write in your next commit text where the time of the `lil_vm` run went as far as you saw it: in the closing over the calls, or in the collecting per function | `lil_middle` and `lil_elab` reach the end under 8 GB, or the table says what holds the rest |
+| 3 | Four suite cells the port has wrong, found by the wide round.  First the wrong release: `H-Move/a-local-bound-to-an-owned-coalesce-owns-it-past-a-rebind` frees a store twice in both halves (`test_a_binding_that_viewed_a_parameter_keeps_it_unchanged`), where the Rust is right.  Next a wrong refusal: `P-Cap-Ty/a-pattern-capture-takes-the-type-its-pattern-matched` does not get through the front end.  Then `F-Visible/3620-a-program-reads-all-of-its-stack-frames` (the interpreter of loft in loft ends with a failed assertion; compiled it is right) and `P-Rep-Scalar/a-typed-capture-binds-its-element` ("cgen: not carried: i_4text_n_generic: a text expected, a Ref found"; interpreted it is right) | all right through both halves of `lil_check.py` |
+| 3b | The port refuses about one in five generated programs of functions that call each other and answer their argument: "a `return` of a record that is not a literal: block ncr".  Smallest: `enum N { Leaf { v: integer }, Pair { w: integer } }  fn f1(p: N, k: integer) -> N { return f2(p, k)!; }  fn f2(p: N, k: integer) -> N? { if k == 3 { return null; } p }`.  Beside it one program where the port releases a store twice, and one where it leaves a store: the programs come with the cut of issues #3582 and #3586, in the probes of plan 253 | first the double release; then the returns are carried, with a cell for each form, right in both halves |
+| 4 | S6, the time of loft in loft against the Rust, is in another hand (the speed work), and issue #3142 with it: leave both, and tell what you see on the way in a commit text.  The slow tests of row 1 stay yours | |
+| 5 | The emitted C once more, on a wider sample: 60 cells of the language suite picked by `emit_compare.py` over the chapters, sorted by cause as in the last row, each cause cured once.  The type numbers and `loft_tnames` belong to @PLN253.  Two small ones to begin with: `fn first(x: integer, y: integer) -> integer { v: vector<(integer, integer)> = [(x, y)]; v[0]!.0 }` writes `loft_vec_get_at` where the Rust writes `loft_vec_get`; and with `fn pair<T>(x: T, y: T) -> (T, T) { (x, y) }`, a generic that ends in `pair(x, w ?? y).0` makes two temporaries in another order | the sample answers `same`, or a difference has its line in `C_DIFFERENCES.md` |
+| 6 | `v += [R { n: f() }]` on a `&vector` parameter: the port builds the element in a list of its own and appends that, the Rust builds it in place | the emitted C of both is the same |
+| 7 | A local that is answered at two places after two `+=`, or as `T?` by `if c { t } else { null }`, is copied out by the port where the Rust builds it in the answer.  So a program whose record holds a reference into itself is refused by the port and taken by the Rust (seen with issue #3491) | both forms are built in the answer, with a cell right in both halves and the same C |
+| 8 | Three programs the port got wrong when they were found; run each on the current base first and cure what is still wrong: a lambda that answers a copy of its record parameter (`fn(h: S) -> S { y = h; y }`) leaves a store; a generic that answers `vector<U>`, or a struct that holds one, with a variant given for `U`, is refused; `v.by_k[11] = E { … }` on a struct with two keyed members is taken where the Rust refuses it | a cell for each, right in both halves |
+| 9 | Three things the port accepts or refuses otherwise than the Rust: `&x[i].es` and `&x[0]!.es` are accepted; an append to a captured list whose items are no plain scalars is refused; a list written into a link to an optional hash (`b = &x.q.by_k; b = g`) is accepted | a cell for each, the same answer on both |
+| 9b | Four writes below a call, with `fn mk() -> H { H { t: [(1, [1]), (2, [2])], u: [(1, 1)], r: [(1, R { n: 1 })] } }`.  The port refuses `mk().t[0]!.1 = [9]`, `mk().u[0]!.1 += 9` and `mk().r[0]!.1 = R { n: 9 }`, which the Rust takes; it takes `mk().w[0] = tx()` on a `w: vector<text>`, which the Rust refuses | a cell for each, the same answer on both |
+| 9c | The list "For tuxedo-porter" at the end of the last offer of `cloud-no-rust`: `git log -1 --grep='For tuxedo-porter' origin/tuxedo-merger`. First the wrong answers: a write into a constant that lands, a tuple literal over a member with a drop that releases it twice, a store of an older program whose groups are filled again from the whole list. Then the programs that are refused, then the switches that are not there | each has a cell or a test, the same on both, or a line that says why not |
+| 10 | A generic record inside a generic record: in an instance the port keeps the rows of the template. `struct In<T> { xs: vector<T>, m: integer }  struct Out<T> { b: In<T>, bs: vector<In<T>>, v: T }`: in a generic, `"{o.b}"` prints `{}`, `o.bs[0]!` reads garbage, and a function that takes `o: Out<T>` can end with signal 11 | both programs answer as the Rust does, with `T` a number, a text and a record; a cell for each |
+| 11 | S4 of [README § The switch](README.md#the-switch--loft-in-loft-decides-the-rust-runs-beside-it): a test that names a `LOFT_*` switch on its `ARMED` line must fail with that switch on, through both halves of the port.  A list first: which switches work, which are named nowhere in the port; then the missing ones, each beside the cure it turns off | every such test fails with its switch on, or its line says why the port has nothing to turn off |
+| 12 | [Every debugging feature on every platform](#11-every-debugging-feature-on-every-platform): the runs on Windows and macOS that are open there | as that section says |
+| 13 | Part 8, row 18: `LOFT_LIVE_FLIP` | a function is handed over while the program runs, both ways |
 
 The rows have no order among themselves but this one: when a row waits for something, take the next and say so in
 the offer.  When fewer than three are left, say that too.
@@ -60,20 +67,19 @@ The corpus jobs on `integration-ready` name these; the next pull request is cut 
 the current base first, since some may be right by then, and take the groups in this order.  Offer each
 group by itself as soon as it passes: a small offer is joined the same evening.
 
-- **Past their time limit** in the corpus of the pull request, seven more programs: `selfhost/tests/types_test.loft`,
-  `type_names_test.loft`, `abstract_alias_test.loft`, `env_switches_test.loft`, `superseded_lib_test.loft`,
-  `placement_test.loft` and `store_records_test.loft`.  Look first whether they pull in the umbrella packages, as the
-  eight did.  The limit stays.
-- **`serve_test.loft`**: `test_a_program_beside_the_session` fails interpreted ("line 0, line 1 …"), compiled it passes.
-- **`F-Default-Held/3240-a-call-through-a-variable-fills-what-it-leaves-out`**: "unwritten" interpreted, compiled it
-  passes.  Say what the word means there: a verdict the check could not make, or a fault.
-- **`D-Enum/an-enums-default-is-one-and-the-same-everywhere`**: `test_a_literal_and_a_parse_fill_the_same` fails, a
-  record that is parsed gets another default than one that is written out.  Run it on the current base first.
-- **The corpus does not end.**  With four parts on GitHub, three stopped with 418, 736 and 331 programs not reached.
-  Measure where the time goes after the eight are quick; say what the slowest ten cost.
-
-Not yours: `B-RefType-Return/3430-…` and `E-Place-Held/an-element-of-a-called-links-list-…`, whose cure is on its
-way, and `tests/scripts/2707-collection-place-return-assign-and-append.loft`, which the Rust gets wrong too.
+- **Joined**: the places beside a value that moves its list (`scope_acting_links.loft`, the group writes, a value that
+  moves elements), and the early return of a generic's list.  Merge `origin/tuxedo-merger` before you go on.  Another
+  hand had written the same step, unknown to either: push your branch at each step that compiles, also when it is not
+  finished, so that others see what you are at.
+- **The ordinary programs**: all of them are reached, about four in a thousand are wrong, and none of those is yours
+  now: your cure of a list that may be absent, answered from inside a block, is joined.
+- **Joined**: the shorter module lists of `base_names_test`, `places_test` and `bodies`, and the page checks in batches.
+- **Yours, the tests that still take too long**: `lower_test` (315 s for both halves), `registry_cmd_test` (254 s),
+  `slot_matrix_test` (236 s), `loft_ir_test` (234 s), `bash_test` (214 s), `op_names_test` (209 s), `compat_test`
+  (201 s), `self_update_test` (176 s), `images_test` (164 s), `placed_forms_test` (148 s) and `rule_places_test` (143 s);
+  and of the round before, `host_call_test`, `run_test`, `free_order_test` and `store_records_test`: measure those first.
+  `called_test` is in the hands of `cloud-no-rust`: leave it.
+- `selfhost/src/el_ex_place.loft` is six files now: merge the newest base before you touch it.
 
 ## Part 0 — The check says "pass" for a program the port refuses
 
@@ -265,7 +271,7 @@ no Rust, no network and no real key.
 | Order | What is left | State |
 |---|---|---|
 | 2 | The port names its version by the month (`LOFT_VERSION`), and a package may need a day of that month (`loft = ">=2026.12.20261207"`): such a floor is taken as met until the port is stamped with its day.  `self-update` says of a release of its own month that it cannot tell | run |
-| 3 | The prebuilt library artifacts of a release (`loft_auto_*`) are not used: they hold what the Rust compiles, and the port keeps no compiled libraries | read |
+| 3 | The prebuilt library artifacts of a release (`loft_auto_*`) are not used: they hold what the Rust compiles, and the port keeps no compiled libraries.  It needs a unit written for a library, a loader for it and a check that it is fresh.  Which functions run compiled is written (`probes/native_gate.loft`, a module for `lib/loft_ir/src`) and not yet asked by anything | begun |
 
 **Done when** each row is ported with a test that needs no Rust, and the package tool's rows in
 `src-ledger-judged.tsv` read `covered`.
@@ -363,14 +369,13 @@ Open, found by reading the rows that were to leave once more against R20:
 | Row | What the Rust has | State |
 |---|---|---|
 | 18 | `LOFT_LIVE_FLIP`: a function of a compiled program is handed to the interpreter while the program runs (`src/live_dispatch.rs`) | read |
-| 19 | A host program loads a loft program and calls a function of it by name, with typed arguments and answers (`loft::host`, `src/host.rs`).  In C, over the units a program is compiled to | read |
 | 24 | What the port answers on Windows and a Mac is asked by `selfhost/tests/{places,host_paths,bash,shim}_test.loft`, on every system as far as the rules are about texts.  Open: no job runs them on Windows or a Mac by itself, and no port has been built there yet | **begun** |
-| 25 | The checks of the repository that stand in `src/`: the corpus of the fuzzer (`selfhost/tests/every_source_test.loft` now), the reviewed list of operations that write, the times of the suites.  What only one system can run is counted by `selfhost/tests/windows_hazards_test.loft`; its three lists still lie in `src/` | read |
+| 25 | The checks of the repository that stand in `src/`: the corpus of the fuzzer (`selfhost/tests/every_source_test.loft` now), the reviewed list of operations that write.  The report of a build's cost is guarded (`selfhost/tests/build_times_test.loft`).  What only one system can run is counted by `selfhost/tests/windows_hazards_test.loft`; its three lists still lie in `src/` | read |
 | 26 | A unit without code never stands for one with code, in a build per file (@PLN253 has that build in hand) | read |
 | 27 | The version of a daily build carries its day (`YYYY.M.yyyymmdd`) | measured: `loft --version` says `2026.12.0` |
-| 28 | A row of a `loft` release names the library files it built, each with the 64-bit id of its program.  An id above 2^63 is held by the digits of its JSON number (`@FR-N-Json`), which writes it back whole | read |
+| 28 | A row of a `loft` release names the library files it built, each with the 64-bit id of its program.  An id above 2^63 is held by the digits of its JSON number (`@FR-N-Json`), which writes it back whole | **done**: `selfhost/tests/release_test.loft` |
 | 36 | Without a C compiler `--native` interprets and says why, `LOFT_REQUIRE_NATIVE` refuses that, `--check --native` needs none (`@C102`); the port stopped, or interpreted in silence.  `--out` stays an error in the port, where the Rust runs the program | `selfhost/tests/no_compiler_test.loft` |
-| 37 | A game's client in a page (`run_client`, `run_local` of `lib/engine_host`): its connection, its events and its ticks are `engine_host::browser`, in the Rust's wasm bundle alone.  A page built from C, by either half, does not compile (loft#3476); without the Rust there is no page that has it | measured: `loft --html` |
+| 37 | A game's client in a page (`run_client`, `run_local` of `lib/engine_host`): its connection, its events and its ticks, in a page built from C by either half (loft#3476) | `selfhost/tests/page_kernel_test.loft` |
 
 **A program in a directory its user cannot write to does not run**, on either half (loft#3395); the port fails there
 with `LOFT_PER_FILE=0` too, which cures the Rust.
@@ -472,6 +477,7 @@ Rust's; `selfhost/src/post_scope_lints.loft`, `el_diag.loft` and the refusal's o
 | 18 | A refusal of the sandbox was told again for each designated caller and once more at column 1, and a raw write without its cure | `selfhost/tests/sandbox_check_test.loft` |
 | 19 | `St { items: [] }` and `St { items: 3 }` of a generic `St<T>` with nothing else that names `T` were accepted, and the statement did nothing | `selfhost/tests/said/wrong_programs.txt` |
 | 20 | In a generic function `q.n += x`, with `q: Bag<T>`, `n: integer` and `x: T`: the Rust judges it for each type the function is used with, the port refuses it, as both refuse `q.n = q.n + x` and `s += x` | measured; open, which of the two is the rule is not decided |
+| 21 | `fn g(n: &N) -> M { inner(n.mm) }`, where `inner(m: &M) -> &M` only answers its link: the Rust says that `n` has `&` but is never modified, the port takes every hand-over to a `&` parameter for a change and accepts it (`el_amp_advice.loft`, `body_modifies_any`).  What the callee writes must be known first, also of a function that is read later | measured, ten forms: four differ |
 
 **Done when** each has a cell with the expected message, or a test in `selfhost/tests/`, that both
 compilers pass.  Rows 6 to 8 stand in files of the package tool, where `cloud-no-rust` works too: claim
@@ -545,7 +551,7 @@ command beside its Rust (2026-12-27); "read" is that and no more.  The host tool
 | 22 | What refuses a program was asked of the file the command names alone: a library that stores an `integer` in a `u8`, holds a field twice or breaks one of some 40 rules of `el_diag::scan_file` compiled, and its value was lost without a word.  The lints of the rest of a package (never-read, lost-write, omitted fields, long routines and more, 12 of 15) were not told to its author either | **written**, `calls_authors`; to run on the next port |
 | 23 | The style of a name (`LOFT.md`, "enforced by the parser") was asked of enums, second type names and constants alone, not of functions, parameters, type variables, an enum's values and interfaces | **written** (`el_name_style.loft`), `calls_authors`; to run on the next port |
 | 24 | `lost-write` pointed at the function's head in place of the variable's first value; the coverage of `loft test` listed forms the compiler made (`other_in`), and on both halves a function whose calls go to such a form counted as never entered (loft-lang/loft#3496) | **written**; to run on the next port |
-| 25 | Two advices for the author of a library were absent, `api-copies-collection` and `api-redoes-per-field`, with `LOFT_NO_API_ADVICE`; a misspelt field or method of a built-in type was not told the name nearly like it | **written** (`el_api_advice.loft`), `calls_authors`, `calls_codes`; to run on the next port |
+| 25 | Two advices for the author of a library were absent, `api-copies-collection` and `api-redoes-per-field`, with `LOFT_NO_API_ADVICE`; a misspelt field or method of a built-in type was not told the name nearly like it | **written** (`post_scope_api_advice.loft`), `calls_authors`, `calls_codes`; to run on the next port |
 | 26 | One program for each code a diagnostic carries, with what `--explain` and `loft fix` answer (93, `calls_codes`): four rewrites were not made (`&` and `const` of a parameter, `operator drop`, the end of a text slice), three complaints were told twice, one was joined by a wrong one, and a way out was listed twice.  Columns differ, and the order of an advice and a warning | **written**; 81 of 93 hold on the port of `458453b01`, the rest to run on the next |
 | 27 | A type that nobody declares, or one behind a bare `use`, passed without a word in a file beside the program: in a field, an answer, an alias, the element of a vector.  A constant over an imported constant passed too; a struct, an enum or an alias over an imported name was refused without the place of the first.  A name that a library two imports away has, and one that the importer declares, was not told so | **written** (`el_diag.loft`), `calls_names`, `calls_authors`; to run on the next port |
 | 28 | The four refusals of `use self::` (it binds nothing, no package, no such module, a qualifier that is withheld) were one line that named none | **written** (`el_def_package.loft`), `calls_own_modules`; to run on the next port |
@@ -560,8 +566,11 @@ command beside its Rust (2026-12-27); "read" is that and no more.  The host tool
 | 37 | The sandbox did not judge what a release runs, and did not end on a type that holds itself | **written** (`sandbox.loft`), `calls_sandbox`; to run on the next port |
 | 38 | A recursion that answers its own results asked at run time what kind of buffer it was handed, and a field stored back in a host that is there asked whose store the answer is (`@FR-R-HostStore`): the static forms, `LOFT_NO_HOST_RESULT_STATIC` and `LOFT_NO_HOST_STORE_STATIC`, were missing | **written** (`scope_host_result.loft`, `scope_host_store.loft`), `release_forms_test.loft`; to run on the next port |
 | 39 | `--report-copies` was taken and said nothing | **written** (`post_scope_avoidable_copy.loft`), `calls_copies`; to run on the next port |
-| 40 | A file without `main` was refused under `--native`, an empty test file too, and every interpreted program with `engine_host` (its natives that answer a text were not known) | **written** (`lil_cli.loft`, `lil_components.loft`), `calls_own_modules`, `kernel_serves_test.loft`; to run on the next port |
-| 41 | A syntax error in a library was not told, or as a wrong `use` | **written** (`syntax.loft`, `el_def_package.loft`), `calls_own_modules`; to run on the next port |
+| 40 | Values that wait in nested calls past 64 KiB (@C149) are refused where a program is interpreted, not where it is compiled: there it runs, and answers right.  The Rust refuses both | open: the writer of the bytecode counts what waits, and a compiled program has none; `said/owed.txt` has the program |
+| 41 | `loft` copied to a folder of its own runs nothing: it looks for `libcrt_shim_*.so` beside it.  The Rust's runs a program, its tests and `symbols` from a bare copy (`exit_codes.rs::a_copied_binary_runs_on_its_embedded_stdlib`) | open: the build that is released links the shim into the binary; the test then has a loft form in `started_program_test.loft` |
+| 42 | A file without `main` was refused under `--native`, an empty test file too, and every interpreted program with `engine_host` (its natives that answer a text were not known) | **written** (`lil_cli.loft`, `lil_components.loft`), `calls_own_modules`, `kernel_serves_test.loft`; to run on the next port |
+| 43 | A syntax error in a library was not told, or as a wrong `use` | **written** (`syntax.loft`, `el_def_package.loft`), `calls_own_modules`; to run on the next port |
+| 44 | The run ledger (`LOFT_LEDGER`): what a test run asked of each fault site. Its C part is there (`src/c/loft_ledger.h`); the sites on the IR (`src/opt/ledger_sites.rs`) and the file it writes (`src/ledger.rs`) have no loft half | open: `LOFT_LEDGER=l.tsv loft --tests t.loft` writes no file; four tests of `tests/ledger.rs` wait for it |
 
 **Done when** each row has a test that needs no Rust, or a ruling that the feature goes, taken in the
 Rust first.
@@ -744,6 +753,9 @@ Windows has no `SIGUSR1`; `LOFT_PROFILE_EVERY=<secs>` gives a report during a ru
 | `before`: puts a cure or an improvement off, or a fault in | 285 | QUESTIONS.md 33 |
 | `rust`: the Rust's own build, cache, tests or bridge to the C | 36 | Leave with it |
 
+`selfhost/citations/NONE.tsv` names, file by file, what has no loft half: `LOFT_VERIFY_STACK`, the time of each
+pass (`LOFT_TIMING`), the run ledger's sites, the library inside the binary, and two checks a debug build runs on itself.
+
 `LOFT_NO_SLOT_REUSE`, `LOFT_TRACE_DB`, `LOFT_STORES`, `LOFT_REFREE_FAILS` and `LOFT_TRACE_ASSERTS` are there for an
 interpreted program and a compiled one (`store_trace_test.loft`, `src/c/tests/told.c`), and so are
 `LOFT_DEV_SOFT_HALT` (`soft_halt_test.loft`) and `LOFT_POISON_CLAIM`.  The class `fault`, by what is lost without it:
@@ -804,6 +816,12 @@ written by hand in `src-ledger-judged.tsv`; `probes/src_tests.py --ledger` makes
   directory and a `--path` that are not there, and the switch of each warning (`selfhost/tests/cli_outcomes_test.loft`).  Left: `--native`
   does not count the values that wait in nested calls for the frame cap, where the C compiler lays out its
   own frame.
+  The switches: 496 of the Rust's `LOFT_*` names stand in no source of the port.  About half put a cure or an
+  improvement off ([QUESTIONS.md](QUESTIONS.md), 33); nearly all others trace or count inside the Rust's own
+  passes and leave with them; `LOFT_MAX_OPS` is in no build but one with debug assertions.  One is promised
+  to a reader and still owed: `LOFT_HOSTED_VERIFY`, which the libraries' CI runs (it comes with compiled
+  libraries under an interpreted program, Part 5, 3).  And
+  `switch-ab.yml` and `miri.yml` set switches of the Rust alone: they go when it goes.
 
 Then bring the counts and the "not ported" sentences of [README.md](README.md) in line with it, and likewise
 the rows of [test-ledger-tests.tsv](test-ledger-tests.tsv) that are not closed.  `loft --check` and reading

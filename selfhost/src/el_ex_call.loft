@@ -10,6 +10,7 @@
 // `el_ex_format`.
 use el_binder_refusal;
 use el_rows;
+use el_link_records;
 use el_held_args;
 use el_ex_base::*;
 use el_vp_census;
@@ -32,7 +33,6 @@ use el_trace;
 use own;
 use el_expressions;
 use el_ex_assign;
-use el_ex_place;
 use el_ex_object;
 use el_closure_flow;
 use el_given_closure;
@@ -194,10 +194,11 @@ pub fn omitted_argument(e: el::El, vars: el_vars::Vars, callee: integer, nr: int
   if el_ir::is_null(dv) && pt is TyOptional {
     return ex(ir::NdNull, pt);
   }
-  el_held_args::hold(e, vars, callee, dv, given, types, r);
+  // (An argument an earlier default filled is one the later ones read, and is held as any is.)
   for r_nr in len(r.seen)..len(given) {
     r.seen += [given[r_nr]!];
   }
+  el_held_args::hold(e, vars, callee, dv, given, types, r);
   // (A `null` handed over is read there as the null of its parameter's type: the default uses it as a
   // value, where no parameter gives a bare null its type.)
   for n_nr in 0..len(r.seen) {
@@ -584,8 +585,10 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
   for wa in def.attributes {
     nwb = if wa.work_buffer { nwb + 1 } else { 0 };
   }
-  // What a caller read before the callee's body sees: its declared parameters.
-  declared = if el_walk::walks_later(e, d) { per_file::declared_count(e.placed, d) } else { null };
+  // What a caller read before the callee's body sees: its declared parameters.  So does a first
+  // pass that calls a placed file's default (`el_definitions::reserve_late_return_buffers`).
+  placed_default = e.first_pass && ir::def_label(def).contains("___dflt_") && per_file::is_placed_bodied(e.placed, d);
+  declared = if placed_default || el_walk::walks_later(e, d) { per_file::declared_count(e.placed, d) } else { null };
   arity = (len(def.attributes) - nwb).min(declared ?? len(def.attributes));
   n = if arity < len(given) { len(given) } else { arity };
   // loft#850: arity and unknown-function diagnostics keep the method's receiver visible.
@@ -847,6 +850,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         }
         continue;
       }
+      if per_file::takes_member(a) {
+        arg = el_link_records::hand_over(e, vars, arg);
+      }
       l = el_ex_link::link_argument(e, vars, arg, at, pt);
       if l == null {
         return null;
@@ -1023,6 +1029,9 @@ fn call_args_at(e: el::El, vars: el_vars::Vars, d: integer, given: vector<ir::No
         el::diag_error(e, sn_tok, "expected {former_s}the `{named_s}` declared at {pw.file}:{pw.line}:{pw.pos}, got the one declared at {ph.file}:{ph.line}:{ph.pos} — two different types share this name on {ctx_s}{std_cure}");
       }
       conv += [arg];
+    } else if (pt is TyTuple) && el_convert::stored_tuple_widens(e, at, pt) {
+      // `@FR-C-Tuple`: the record of another tuple, `f(mk())` with a member that takes a `?`.
+      conv += [(el_ex_tuple::as_other_tuple(e, vars, ex(arg, at), pt) ?? ex(arg, at)).code];
     } else if (at is TyTuple) && (pt is TyTuple) {
       want_te = match pt { TyTuple { elems: wte } => wte, _ => [] };
       td_errs0 = len([for de0 in e.diags.entries if de0.level >= diagnostics::DG_ERROR { 1 }]);

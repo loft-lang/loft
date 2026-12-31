@@ -1,0 +1,1873 @@
+=== leak_cases_interp
+--- file direct_return_no_leak.loft
+struct S { v: vector<float> }
+fn inner(a: const S, b: const S) -> S {
+  S { v: [a.v[0] + b.v[0]] }
+}
+fn wrap(x: const S) -> S {
+  y = S { v: [1.0] };
+  inner(x, y)
+}
+pub fn test() {
+  p = S { v: [2.0] };
+  q = wrap(p);
+  assert(q.v[0] == 3.0, "q.v[0]={q.v[0]}");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/direct_return_no_leak.loft
+--- file enum_vector_payload_match_bind.loft
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Native-only store-leak regression: a `match` arm that binds a VECTOR-typed
+// enum payload (`match h { Bytes { v } => … }`) is a BORROWED VIEW into the
+// subject's record — it must NOT allocate a backing store.  The match binding
+// is `skip_free` (no `OpFreeRef` is emitted), so an allocated store would have
+// no free site and leak one store per evaluation.
+//
+// The interpreter's `InitRefSentinel` never allocates; native `emit_null_dbref`
+// used to re-derive ownership from the (empty) dep list instead of reading the
+// `skip_free` ownership fact, so the vector-typed bind allocated-then-leaked.
+// It now reads `skip_free` and emits the null sentinel, matching the
+// interpreter.  Looped so any per-call leak multiplies past a 1-off tolerance.
+//
+// The struct→enum→vector wrapper and the bare-enum forms share the one root;
+// the struct-with-vector (no enum) control stays clean either way.
+
+enum Holder { Bytes { v: vector<u8> }, Empty }
+struct Box { value: Holder }
+
+fn relen(h: Holder) -> integer {
+  match h {
+    Bytes { v } => len(v),
+    Empty => -1,
+  }
+}
+
+pub fn test() {
+  total = 0;
+  for _ in 0..40 {
+    bs: vector<u8> = [];
+    for i in 0..8 { bs += [((i + 1) & 255) as u8]; }
+    // bare-enum local holding a vector payload
+    h = Bytes { v: bs };
+    total += relen(h);
+    // struct wrapping the enum (repro 1 shape)
+    cs: vector<u8> = [];
+    for i in 0..5 { cs += [((i + 1) & 255) as u8]; }
+    b = Box { value: Bytes { v: cs } };
+    total += relen(b.value);
+  }
+  assert(total == 40 * (8 + 5), "total={total}");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/enum_vector_payload_match_bind.loft
+--- file i_generic_delegating_return_inline.loft
+// loft#1273 — a bounded generic whose body DELEGATES (`{ a + b }` lowers to a call of
+// the type's `operator plus`) retained one record per call when its result was consumed inline,
+// unbounded in a loop, while `r = add(…); r.v` was clean all along.
+//
+// `monomorph_return_is_fresh` reads the body's own return sites and cannot see a CALLEE's
+// ownership, so the caller's lift had no proof the return was fresh and left it unowned.
+// The caller now resolves the tail's target and asks it the same question.
+//
+// The `idg` rows are the ones that must NOT be lifted: a generic handing back its ARGUMENT
+// gives the caller a record it already owns, and freeing a lift of that is a double free.
+struct M1273 { v: integer }
+operator plus(self: M1273, other: M1273) -> M1273 { M1273 { v: self.v + other.v } }
+operator times(self: M1273, other: M1273) -> M1273 { M1273 { v: self.v * other.v } }
+operator negate(self: M1273) -> M1273 { M1273 { v: -self.v } }
+
+fn g_add<T: Addable>(a: T, b: T) -> T { a + b }
+fn g_mul<T: Numeric>(a: T, b: T) -> T { a * b }
+fn g_id<T>(a: T) -> T { a }
+fn c_add(a: M1273, b: M1273) -> M1273 { a + b }
+
+pub fn test() {
+  s = 0;
+  for i in 0..20 { s += g_add(M1273{v:i}, M1273{v:1}).v; }
+  assert(s == 210, "delegating generic inline: {s}");
+
+  w = 0;
+  for i in 0..20 { w += g_mul(M1273{v:i}, M1273{v:2}).v; }
+  assert(w == 380, "Numeric inline: {w}");
+
+  // already clean, and must stay clean
+  t = 0;
+  for i in 0..20 { r = g_add(M1273{v:i}, M1273{v:1}); t += r.v; }
+  assert(t == 210, "bound to a local: {t}");
+  u = 0;
+  for i in 0..20 { u += c_add(M1273{v:i}, M1273{v:1}).v; }
+  assert(u == 210, "non-generic: {u}");
+
+  // must NOT lift — the record belongs to the caller
+  x = 0;
+  for i in 0..20 { m = M1273{v:i}; x += g_id(m).v; }
+  assert(x == 190, "identity on a named record: {x}");
+  y = 0;
+  for i in 0..20 { y += g_id(M1273{v:i}).v; }
+  assert(y == 190, "identity inline: {y}");
+  keep = M1273{v:7};
+  got = g_id(keep);
+  assert(got.v == 7 && keep.v == 7, "the caller's record survives the call");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/i_generic_delegating_return_inline.loft
+--- file i_coalesce_over_a_whole_local.loft
+// loft#1752 — `--native` copied a whole local into the never-freed `??` hoist and leaked the
+// copy; the fix copies at the destination, which owns and frees it.
+enum Op { Block { length: integer }, Other { n: integer } }
+struct S { n: integer }
+pub fn test() {
+  e: Op = Block { length: 1 };
+  for i in 0..3 {
+    bl = (e as Block?) ?? Block { length: 0 };
+    bl.length = 42 + i;
+    assert(bl.length == 42 + i, "bl={bl.length}");
+  }
+  s = S { n: 1 };
+  flag = len("ab") == 2;
+  t = (if flag { s } else { null }) ?? S { n: 0 };
+  t.n = 42;
+  assert(s.n == 1 && t.n == 42, "s={s.n} t={t.n}");
+  assert((e as Block?).length == 1, "e={(e as Block?).length}");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/i_coalesce_over_a_whole_local.loft
+--- file i490_discard_stmt.loft
+// #490 — a discarded statement result that owns a fresh store
+// (`json_parse(x);`, `mk();`) lowered to a plain stack-pop (`FreeStack` on
+// the interpreter, an ignored Rust return on native) that never freed the
+// store — once per iteration inside a loop.  The `Drop` scan arm now lifts
+// the result to a `__lift_N` temp freed at scope exit.
+fn mk() -> JsonValue { json_parse("{{\"j\":\"jay\"}}") }
+fn sel(o: JsonValue) -> JsonValue { json_parse(o.field("a").to_json()) }
+fn test() {
+  _ = json_parse("{{\"x\":\"gone\"}}");   // native-constructor discard
+  _ = mk();                              // user-fn owned-result discard
+  _ = sel(json_parse("{{\"a\":5}}"));    // discard with a lifted arg AND owned return
+  for i in 0..3 {
+    _ = json_parse("{{\"n\":{i}}}");     // one leak per iteration before the fix
+  };
+  assert(mk().kind() == "JObject", "owned temps consumed");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/i490_discard_stmt.loft
+--- file i490_enum_field_return_inline.loft
+// #490 — a user fn returning a heap enum through a hidden `__ref_N` work-ref
+// (`fn f() -> H { mk().x }`), used INLINE as a call argument or DISCARDED,
+// leaked one enum store per use on NATIVE.  The caller passes `__ref_N` by
+// value; the callee reallocates it and returns the fresh store, but the
+// by-value copy is never delivered back, so the caller's scope-exit
+// `OpFreeRef(__ref_N)` freed the stale NULL while the reallocated store
+// leaked.  Fixed by lifting such returns to a `__lift_N` temp (guard:
+// `!returns_borrowed_view()` — owned/hidden-buffer returns lift; a borrowed
+// view of a visible param stays unlifted).  The `clean/` harness asserts no
+// store leaks on either backend, for the inline-arg, the discard, AND the
+// borrowed-view (must-stay-valid, no over-free) shapes.
+enum Holder { Bytes { v: vector<u8> } }
+struct Box { value: Holder }
+fn relen(h: Holder) -> integer { match h { Bytes { v } => len(v) } }
+fn mk() -> Box {
+  bs: vector<u8> = [];
+  for i in 0..8 { bs += [((i + 1) & 255) as u8]; }
+  return Box { value: Bytes { v: bs } };
+}
+fn field_of_arg(d: Box) -> Holder { return d.value; }   // borrowed view — must NOT lift
+fn inline_enum_field() -> Holder { return mk().value; }  // hidden buffer — must lift
+fn test() {
+  b = mk();
+  assert(relen(field_of_arg(b)) == 8, "borrowed-view field stays valid");
+  assert(relen(inline_enum_field()) == 8, "inline-arg hidden-buffer return");
+  _ = inline_enum_field();                                    // discarded
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/i490_enum_field_return_inline.loft
+--- file i490_native_ctor_inline_arg.loft
+// #490 — a native-constructor result (a fresh owned store, e.g. `json_parse`)
+// passed directly as a call argument arrives Span-wrapped in `scan_args`, so
+// the native-constructor lift never fired and the temp's store leaked on both
+// backends (the native half was masked by the slot-0 leak-checker bug, same
+// issue).  The `clean/` harness asserts no store leaks on either backend.
+fn jt(obj: JsonValue, name: text) -> text {
+  v = obj.field(name);
+  if v.kind() == "JString" { v.as_text() } else { "" }
+}
+fn test() {
+  assert(jt(json_parse("{{\"b\":\"world\"}}"), "b") == "world", "inline arg temp value");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/i490_native_ctor_inline_arg.loft
+--- file i490_native_ctor_receiver.loft
+// #490 — a native-constructor result used directly as a method receiver
+// (`json_parse(x).field(n)`) was excluded from the lift by the bare-`Call`
+// match in `inline_struct_return` (a stale native-ABI precaution), so its
+// fresh store leaked on both backends.
+fn test() {
+  assert(json_parse("{{\"z\":\"zed\"}}").field("z").as_text() == "zed", "receiver temp value");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/i490_native_ctor_receiver.loft
+--- file i491_file_ctor_receiver.loft
+// #491 — `file(...)` used inline as a method receiver leaked its File store
+// on NATIVE only: `OpCopyRecord`'s source-free skipped `store_nr == 0`
+// (intended as "never free the interpreter's eval-stack store"), but the
+// native runtime has no stack store — its slot 0 is an ordinary heap store.
+// So a native-constructor temp that happened to land in slot 0 was never
+// freed.  Fixed by gating the source-free on `is_stack_store` (false on
+// native) instead of a bare `store_nr == 0`.  The `clean/` harness asserts
+// no store leaks on either backend.
+fn test() {
+  assert(file("__i491_missing__").exists() == false, "missing file probe");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/i491_file_ctor_receiver.loft
+--- file i792_reflected_record_inline_arg.loft
+// loft#792 — a record allocated by a NATIVE (`type_of` / `type_named`) and passed
+// straight as a call argument was bound to nothing, so nothing freed it.  The inline-
+// argument lift required the callee to have a BODY, so a body-less native fell through.
+//
+// Interpreter-only (native drops the record on its own), and it CASCADES: the leaked
+// argument kept the callee's frame alive, so a callee returning a struct that holds a
+// freshly built vector leaked that vector once per call after the first — N calls, N-1
+// leaked vectors.  One call cannot show it; the three below can.
+struct Person { const id: integer, const nm: text }
+struct Col { const nm: text, k: integer }
+struct Tab { const nm: text, const columns: vector<Col> }
+
+fn width(t: TypeInfo) -> integer { len(t.fields) }
+fn width_opt(t: TypeInfo?) -> integer { len((t ?? type_of(0)).fields) }
+
+// The vector is built here and never comes from `t` — only the parameter is reflected.
+fn mk(t: TypeInfo) -> Tab {
+  cs: vector<Col> = [];
+  for i in 0..2 { cs += [Col { nm: "x{i}", k: i }] }
+  Tab { nm: t.name, columns: cs }
+}
+
+pub fn test() {
+  p = Person { id: 1, nm: "a" };
+  assert(width(type_of(p)) == 2, "inline type_of={width(type_of(p))}");
+  assert(width_opt(type_named("Person")) == 2, "inline type_named");
+  a = mk(type_of(p));
+  b = mk(type_of(p));
+  c = mk(type_of(p));
+  assert(len(a.columns) + len(b.columns) + len(c.columns) == 6, "cascade columns");
+  n = 0;
+  for _ in 0..20 { n += width(type_of(p)) }
+  assert(n == 40, "loop n={n}");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/i792_reflected_record_inline_arg.loft
+--- file i835_abandoned_generator.loft
+// loft#835 — a generator whose consumer stops early frees its backing store.
+//
+// A generator frees its own heap locals from the tail of its body, and an abandoned one
+// never reaches that tail: the vector `steps` was walking stayed allocated for the rest of
+// the program.  Stopping early is ordinary code — iterating until a match is found and
+// breaking is the main reason to reach for a generator at all.
+//
+// Every shape below abandons a generator that owns at least one heap local.  The controls
+// that were already clean before the fix (running to exhaustion, a range-backed generator,
+// an early break with no generator at all) live in the same file so a fix that leaked in
+// the other direction — freeing a store twice, or freeing one the generator still needed —
+// shows up here as a crash rather than as a silent pass.
+
+fn from_vector() -> iterator<integer> {
+  v = [10, 20, 30, 40, 50];
+  for x in v { yield x; }
+}
+
+fn two_heap_locals() -> iterator<integer> {
+  a = [1, 2, 3];
+  b = [4, 5, 6];
+  for x in a { yield x; }
+  for y in b { yield y; }
+}
+
+struct P { n: integer }
+
+fn from_struct_vector() -> iterator<integer> {
+  v = [P { n: 1 }, P { n: 2 }, P { n: 3 }];
+  for p in v { yield p.n; }
+}
+
+// Straight-line yields are lazy on BOTH backends, so this is the shape that pins the
+// native half: a loop-generator runs eagerly there (CL-9 / loft#836) and therefore always
+// reaches its own tail, which hid the native leak behind the interpreter's.
+fn straight_line_heap_locals() -> iterator<integer> {
+  a = [1, 2, 3];
+  yield a[0];
+  b = [4, 5, 6];
+  yield b[0];
+  yield 99;
+}
+
+fn from_range() -> iterator<integer> {
+  for i in 0..5 { yield i; }
+}
+
+fn plain_vector() -> vector<integer> {
+  [10, 20, 30, 40, 50]
+}
+
+pub fn test() {
+  // Abandoned — the shapes that leaked.
+  seen = 0;
+  #ends "from_vector yields its five elements; the break at 20 stops it sooner"
+  for x in from_vector() { seen += x; if x >= 20 { break; } }
+  assert(seen == 30, "abandoned vector generator: {seen}");
+
+  seen2 = 0;
+  #ends "two_heap_locals yields six values; the break at 2 stops it sooner"
+  for x in two_heap_locals() { seen2 += x; if x >= 2 { break; } }
+  assert(seen2 == 3, "abandoned generator with two heap locals: {seen2}");
+
+  seen3 = 0;
+  #ends "from_struct_vector yields three values; the break at 2 stops it sooner"
+  for x in from_struct_vector() { seen3 += x; if x >= 2 { break; } }
+  assert(seen3 == 3, "abandoned generator over a vector of structs: {seen3}");
+
+  seen5 = 0;
+  #ends "straight_line_heap_locals yields three values; the break at 1 stops it sooner"
+  for x in straight_line_heap_locals() { seen5 += x; if x >= 1 { break; } }
+  assert(seen5 == 1, "abandoned straight-line generator holding heap locals: {seen5}");
+
+  // Abandoned through a BOUND handle (loft#841 made this shape run at all).
+  g = from_vector();
+  seen4 = 0;
+  for x in g { seen4 += x; if x >= 20 { break; } }
+  assert(seen4 == 30, "abandoned bound handle: {seen4}");
+
+  // Controls — clean before the fix, and the frame's locals must not be freed twice.
+  total = 0;
+  #ends "from_vector yields its five elements"
+  for x in from_vector() { total += x; }
+  assert(total == 150, "generator run to exhaustion: {total}");
+
+  ranged = 0;
+  #ends "from_range yields five values; the break at 2 stops it sooner"
+  for x in from_range() { ranged += x; if x >= 2 { break; } }
+  assert(ranged == 3, "abandoned range generator: {ranged}");
+
+  v = plain_vector();
+  direct = 0;
+  for x in v { direct += x; if x >= 20 { break; } }
+  assert(direct == 30, "early break with no generator: {direct}");
+
+  // Two generators in sequence: the first exhausts and its slot is recycled, then the
+  // first handle's scope-exit free must not reach the second one's frame.
+  first = 0;
+  #ends "from_vector yields its five elements"
+  for x in from_vector() { first += x; }
+  second = 0;
+  #ends "from_vector yields its five elements; the break at 20 stops it sooner"
+  for x in from_vector() { second += x; if x >= 20 { break; } }
+  assert(first == 150, "first generator exhausted: {first}");
+  assert(second == 30, "second generator abandoned after a slot recycle: {second}");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/i835_abandoned_generator.loft
+--- file join_first_set_runtime_guard.loft
+// H2 — a FIRST assignment from a call whose return is a runtime `??` JOIN (owned on one
+// arm, a borrow of an argument on the other) chose adopt-vs-copy STATICALLY.  No static
+// answer is right for both arms: `returns_borrowed_view()` said "borrow", the source-free
+// was suppressed, and every execution taking the FRESH arm orphaned the store the callee
+// had just minted.  A loop body re-declares its local each iteration, so the binding is a
+// first Set every time and the leak scaled with the trip count.
+//
+// The orphans were also the CORRUPTION: recycled store slots were handed back out and
+// written through while a vector element still pointed at them, which is how
+// `for i in 0..3 { d = pick(t,i); out += [mk(d)] }` read back `1 null null`.  Fixed by
+// binding through @PLN85's `OpBindOrCopy` runtime guard on the first-Set path too
+// (`gen_set_first_ref_join`), as the reassignment path already did.
+//
+// Interpreter-only in its broken form, but this file runs on BOTH backends: native's
+// equivalent guard must keep working, and freeing unconditionally instead would be a
+// use-after-free of `t` on the borrow arm — which the value asserts below catch and a
+// leak-only check would not.
+struct M { hp: integer, name: text }
+fn m_none() -> M { M{ hp: -1, name: "none" } }
+fn seed() -> vector<M> {
+  t: vector<M> = [];
+  t += [M{hp:1, name:"a"}]; t += [M{hp:2, name:"b"}]; t += [M{hp:3, name:"c"}];
+  t
+}
+// The join: a BORROW of `t` in range, a FRESH store out of range.
+fn pick(t: vector<M>, i: integer) -> M { t[i] ?? m_none() }
+fn scale(d: M) -> M { M{ hp: d.hp * 10, name: d.name } }
+fn total_hp(out: vector<M>) -> integer {
+  s = 0;
+  for j in 0..len(out) { e = out[j] ?? m_none(); s += e.hp; }
+  s
+}
+
+fn test() {
+  t = seed();
+
+  // FRESH arm every iteration — one orphaned fallback store per iteration before the fix.
+  fresh: vector<M> = [];
+  for i in 0..3 { e = pick(t, i + 100); fresh += [e]; }
+  assert(len(fresh) == 3, "fresh arm: every element delivered");
+  assert(total_hp(fresh) == -3, "fresh arm: three fallback records, not recycled memory");
+
+  // BORROW arm every iteration — the half that must NOT free: `t` has to survive intact.
+  borrowed: vector<M> = [];
+  for i in 0..3 { e = pick(t, i); borrowed += [e]; }
+  assert(len(borrowed) == 3, "borrow arm: every element delivered");
+  assert(total_hp(borrowed) == 6, "borrow arm: 1+2+3 — the elements are copies, not orphans");
+
+  // BOTH arms in one run — the case a per-execution guard passes and any static verdict
+  // fails, whichever way it decides.
+  mixed: vector<M> = [];
+  for i in 0..3 { e = pick(t, if i == 1 { 100 } else { i }); mixed += [e]; }
+  assert(total_hp(mixed) == 3, "mixed: 1 + (-1) + 3");
+
+  // `t` itself is still whole after all three loops — an over-free of the borrow arm
+  // shows up here rather than as a leak.
+  assert(total_hp(t) == 6, "the lender survived every borrow");
+
+  // H2's reported shape: the join result passed BY VALUE into another call whose result
+  // is appended DIRECTLY.  Read back `1 null null` before the fix.  The element MUST come
+  // from a CALL — with an inline `M{…}` literal here the corruption does not reproduce
+  // and this assert is vacuous (measured, not assumed).
+  direct: vector<M> = [];
+  for i in 0..3 { d = pick(t, i); direct += [scale(d)]; }
+  assert(len(direct) == 3, "direct append: every element delivered");
+  assert(total_hp(direct) == 60, "direct append: 10+20+30, no element clobbered");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/join_first_set_runtime_guard.loft
+--- file local_var_return_deep_chain.loft
+struct S { v: vector<float> }
+fn inner(a: const S, b: const S) -> S {
+  r = S { v: [a.v[0] + b.v[0]] };
+  r
+}
+fn middle(x: const S) -> S {
+  y = S { v: [10.0] };
+  inner(x, y)
+}
+fn outer(x: const S) -> S {
+  z = S { v: [x.v[0] + 100.0] };
+  middle(z)
+}
+pub fn test() {
+  p = S { v: [1.0] };
+  q = outer(p);
+  assert(q.v[0] == 111.0, "q.v[0]={q.v[0]}");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/local_var_return_deep_chain.loft
+--- file local_var_return_leak.loft
+struct S { v: vector<float> }
+fn inner(a: const S, b: const S) -> S {
+  r = S { v: [a.v[0] + b.v[0]] };
+  r
+}
+fn wrap(x: const S) -> S {
+  y = S { v: [1.0] };
+  inner(x, y)
+}
+pub fn test() {
+  p = S { v: [2.0] };
+  q = wrap(p);
+  assert(q.v[0] == 3.0, "q.v[0]={q.v[0]}");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/local_var_return_leak.loft
+--- file local_var_return_repeated.loft
+struct S { v: vector<float> }
+fn inner(a: const S, b: const S) -> S {
+  r = S { v: [a.v[0] * b.v[0]] };
+  r
+}
+fn wrap(proj: const S, bx: float) -> S {
+  model = S { v: [bx] };
+  inner(proj, model)
+}
+pub fn test() {
+  proj = S { v: [2.0] };
+  m1 = wrap(proj, 3.0);
+  assert(m1.v[0] == 6.0, "m1: {m1.v[0]}");
+  m2 = wrap(proj, 5.0);
+  assert(m2.v[0] == 10.0, "m2: {m2.v[0]}");
+  m3 = wrap(proj, 7.0);
+  assert(m3.v[0] == 14.0, "m3: {m3.v[0]}");
+  assert(proj.v[0] == 2.0, "proj intact: {proj.v[0]}");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/local_var_return_repeated.loft
+--- file local_var_return_shifted_var_nr.loft
+struct S { v: vector<float> }
+fn inner(a: const S, b: const S) -> S {
+  r = S { v: [a.v[0] + b.v[0]] };
+  r
+}
+fn wrap(x: const S) -> S {
+  dummy1 = 42;
+  dummy2 = 99;
+  y = S { v: [1.0] };
+  result = inner(x, y);
+  assert(dummy1 == 42, "dummy1");
+  assert(dummy2 == 99, "dummy2");
+  result
+}
+pub fn test() {
+  p = S { v: [2.0] };
+  q = wrap(p);
+  assert(q.v[0] == 3.0, "q.v[0]={q.v[0]}");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/local_var_return_shifted_var_nr.loft
+--- file p150_early_return_struct_orphans_caller_pre_alloc.loft
+struct M { name: text }
+fn make_empty() -> M { M { name: "untitled" } }
+fn make_or_default(t: text) -> M {
+  if t == "" { return make_empty(); }
+  result = M.parse(t);
+  result
+}
+pub fn test() {
+  m = make_or_default("");
+  assert(m.name == "untitled", "name");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p150_early_return_struct_orphans_caller_pre_alloc.loft
+--- file p15_phase03_closure_text_capture_local_no_leak.loft
+        fn one_call() -> text {
+            label = "y";
+            f: fn(integer) -> text = fn(n: integer) -> text { "{label}: {n}" };
+            f(11)
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                r = one_call();
+                assert(r == "y: 11", "iter {i}: got '{r}'");
+                i = i + 1;
+            }
+        }
+        
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p15_phase03_closure_text_capture_local_no_leak.loft
+--- file p15_phase04_closure_ref_capture_local_no_leak.loft
+        struct Point { x: integer, y: integer }
+        fn one_call() -> integer {
+            p = Point { x: 10, y: 20 };
+            f = fn(dx: integer) -> integer { p.x + dx };
+            f(5)
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                r = one_call();
+                assert(r == 15, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p15_phase04_closure_ref_capture_local_no_leak.loft
+--- file p15_phase05_nested_closure_no_leak.loft
+        fn one_call() -> integer {
+            inner = fn(x: integer) -> integer { x + 5 };
+            outer = fn(y: integer) -> integer { inner(y) + 1 };
+            outer(10)
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                r = one_call();
+                assert(r == 16, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p15_phase05_nested_closure_no_leak.loft
+--- file p22_phase02c_auto_reference_capture_no_leak.loft
+        struct Counter { n: integer }
+        fn one_iteration() -> integer {
+            c = Counter { n: 0 };
+            bump = fn() { c.n = c.n + 1; };
+            bump();
+            bump();
+            bump();
+            c.n
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                r = one_iteration();
+                assert(r == 3, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p22_phase02c_auto_reference_capture_no_leak.loft
+--- file p22_phase02d_iii_e_scalar_capture_no_leak.loft
+        fn one_iteration() -> integer {
+            n = 0;
+            bump = fn() { n = n + 1; };
+            bump();
+            bump();
+            bump();
+            n
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                r = one_iteration();
+                assert(r == 3, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p22_phase02d_iii_e_scalar_capture_no_leak.loft
+--- file p22_phase02d_iv_multi_type_capture_no_leak.loft
+        fn one_iteration() -> integer {
+            n = 0;
+            x = 0.0;
+            c = 'a';
+            bump = fn() {
+                n = n + 1;
+                x = x + 0.5;
+                c = 'z';
+            };
+            bump();
+            bump();
+            assert(n == 2, "n: {n}");
+            assert(x == 1.0, "x: {x}");
+            assert(c == 'z', "c: {c}");
+            n
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                r = one_iteration();
+                assert(r == 2, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p22_phase02d_iv_multi_type_capture_no_leak.loft
+--- file p22_phase02d_v_boolean_capture_no_leak.loft
+        fn one_iteration() -> boolean {
+            flag = false;
+            toggle = fn() { flag = !flag; };
+            toggle();
+            toggle();
+            toggle();
+            toggle();
+            toggle();
+            flag
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                r = one_iteration();
+                assert(r == true, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p22_phase02d_v_boolean_capture_no_leak.loft
+--- file p22_phase02d_vi_text_capture_no_leak.loft
+        fn one_iteration(seed: text) {
+            acc = seed;
+            f = fn() { acc = "after"; };
+            f();
+            assert(acc == "after", "got {acc}");
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                one_iteration("before");
+                i = i + 1;
+            }
+        }
+        
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p22_phase02d_vi_text_capture_no_leak.loft
+--- file p22_phase02d_vii_text_return_with_closure_no_leak.loft
+        fn build() -> text {
+            acc = "";
+            f = fn(s: text) { acc += s; };
+            f("a");
+            f("bb");
+            acc
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                r = build();
+                assert(r == "abb", "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p22_phase02d_vii_text_return_with_closure_no_leak.loft
+--- file p22_phase03_factory_no_leak.loft
+        fn make() -> fn() -> integer {
+            n = 0;
+            fn() -> integer { n = n + 1; n }
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                f = make();
+                _ = f();
+                _ = f();
+                _ = f();
+                i = i + 1;
+            }
+        }
+        
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p22_phase03_factory_no_leak.loft
+--- file p22_phase03_multi_factory_no_leak.loft
+        fn make() -> fn() -> integer {
+            n = 0;
+            fn() -> integer { n = n + 1; n }
+        }
+        fn test() {
+            i = 0;
+            while i < 100 {
+                f1 = make();
+                f2 = make();
+                _ = f1();
+                _ = f2();
+                _ = f1();
+                _ = f2();
+                i = i + 1;
+            }
+        }
+        
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p22_phase03_multi_factory_no_leak.loft
+--- file p290_iter_struct_hash_field_no_panic.loft
+struct Cell { ck: text, x: integer, y: integer }
+struct World { cells: hash<Cell[ck]> }
+fn snap_xs(w: World) -> integer {
+  count = 0;
+  for cell in w.cells {
+    count = count + cell.x;
+  }
+  count
+}
+pub fn test() {
+  w = World{cells: []};
+  w.cells += [Cell{ck: "a", x: 1, y: 0}];
+  w.cells += [Cell{ck: "b", x: 2, y: 0}];
+  w.cells += [Cell{ck: "c", x: 3, y: 0}];
+  total = snap_xs(w);
+  assert(total == 6, "summed cells inside passed-in hash");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p290_iter_struct_hash_field_no_panic.loft
+--- file p290_sret_struct_with_hash_field_deep_copy_no_crash.loft
+struct Cell { ck: text, x: integer, y: integer }
+struct World { cells: hash<Cell[ck]> }
+struct ChunkRef { ck: text, cx: integer, cy: integer }
+struct ChunkSet { chunks: hash<ChunkRef[ck]> }
+fn collect(w: World) -> ChunkSet {
+  cs = ChunkSet{chunks: []};
+  for cell in w.cells {
+    ck = "{cell.x}";
+    if cs.chunks[ck] == null {
+      cs.chunks += [ChunkRef{ck: ck, cx: cell.x, cy: cell.y}];
+    }
+  }
+  cs
+}
+pub fn test() {
+  w = World{cells: []};
+  w.cells += [Cell{ck: "a", x: 1, y: 0}];
+  w.cells += [Cell{ck: "b", x: 2, y: 0}];
+  w.cells += [Cell{ck: "c", x: 3, y: 0}];
+  cs = collect(w);
+  count = 0;
+  for _ in cs.chunks { count = count + 1; }
+  assert(count == 3, "deep-copied hash has 3 entries");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p290_sret_struct_with_hash_field_deep_copy_no_crash.loft
+--- file p291_vector_append_fn_call_result_no_leak.loft
+struct Cell { c_color: u8, c_height: u8, c_age: u16 }
+struct Chunk { ck_cx: integer, ck_cz: integer, ck_cells: vector<Cell> }
+fn build_chunk(cx: integer, cz: integer) -> Chunk {
+  Chunk{ck_cx: cx, ck_cz: cz, ck_cells: []}
+}
+pub fn test() {
+  chunks: vector<Chunk> = [];
+  chunks += [build_chunk(0, 0)];
+  chunks += [build_chunk(1, 0)];
+  assert(len(chunks) == 2, "appended 2 chunks");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p291_vector_append_fn_call_result_no_leak.loft
+--- file p291_vector_append_with_inner_vector_no_leak.loft
+struct Cell { c_color: u8, c_height: u8, c_age: u16 }
+struct Chunk { ck_cx: integer, ck_cz: integer, ck_cells: vector<Cell> }
+struct World { chunks: vector<Chunk>, tick: integer }
+fn cell_empty() -> Cell { Cell{c_color: 0, c_height: 0, c_age: 0} }
+fn build_chunk(cx: integer, cz: integer) -> Chunk {
+  cs: vector<Cell> = [];
+  for _ in 0..4 { cs += [cell_empty()]; }
+  Chunk{ck_cx: cx, ck_cz: cz, ck_cells: cs}
+}
+fn ensure_chunk(w: &World, cx: integer, cz: integer) {
+  w.chunks += [build_chunk(cx, cz)];
+}
+pub fn test() {
+  w = World{chunks: [], tick: 0};
+  ensure_chunk(w, 0, 0);
+  ensure_chunk(w, 1, 0);
+  ensure_chunk(w, -1, 0);
+  assert(len(w.chunks) == 3, "3 alive chunks");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p291_vector_append_with_inner_vector_no_leak.loft
+advice[slow-reference-parameter]: `&` on parameter `w` only slows it down here — a `&`-reference is double-indirect on every access, and field mutation already propagates to the caller without it
+  --> p291_vector_append_with_inner_vector_no_leak.loft:10:55
+   |
+10 | fn ensure_chunk(w: &World, cx: integer, cz: integer) {
+   |                                                       ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file p295_keyed_reassign_call_rhs_no_leak.loft
+struct Item { k: integer }
+fn build(n: integer) -> sorted<Item[k]> {
+  r: sorted<Item[k]> = [];
+  for i in 0..n { r += [Item{k: n - i}]; }
+  r
+}
+fn test() {
+  s: sorted<Item[k]> = [];
+  s += [Item{k: 99}];
+  s = build(3);
+  assert(len(s) == 3, "s has 3 after call-RHS reassign");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p295_keyed_reassign_call_rhs_no_leak.loft
+--- file p297_nested_call_arg_temp.loft
+// @P297 (OPEN) — a struct-returning call passed directly as a function
+// argument (anonymous temporary) leaks one store per call on BOTH
+// backends.  Expected to LEAK until @P297 is fixed; when fixed this file
+// moves to ../clean/ and the bug closes.
+struct V3 { x: float, y: float, z: float }
+fn mk(a: float, b: float, c: float) -> V3 { V3 { x: a, y: b, z: c } }
+fn add(p: const V3, q: const V3) -> V3 { V3 { x: p.x + q.x, y: p.y + q.y, z: p.z + q.z } }
+fn sx(p: const V3) -> float { p.x }
+fn test() {
+  a = mk(1.0, 2.0, 3.0);
+  b = mk(0.5, 0.5, 0.5);
+  total = 0.0;
+  for i in 0..20 { total += sx(add(a, b)); }
+  assert(total == 30.0, "total={total}");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p297_nested_call_arg_temp.loft
+warning[never-read]: Variable i is never read
+  --> p297_nested_call_arg_temp.loft:13:19
+   |
+13 |   for i in 0..20 { total += sx(add(a, b)); }
+   |                   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file p300_hash_return_assign_no_leak.loft
+// @P300 — first-assign of a local from a keyed-collection-returning
+// call.  `OpReplaceKeyed` deep-copies the callee's return store into
+// `x`'s freshly-allocated store and frees the source temp (0x8000 bit);
+// `x`'s own store is freed at scope exit.  No store may leak.
+struct R { ck: integer, v: integer }
+fn mk() -> hash<R[ck]> {
+  h: hash<R[ck]> = [];
+  h += [R{ck: 5, v: 9}];
+  h += [R{ck: 8, v: 12}];
+  h
+}
+fn test() {
+  x = mk();
+  assert(len(x) == 2, "x has 2 after return-assign");
+  assert(x[5].v == 9, "key 5 -> 9");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p300_hash_return_assign_no_leak.loft
+--- file p302_keyed_clear_reassign_no_leak.loft
+// @P302 — `s = []` to clear a populated keyed-collection local must clear
+// in place (no-op + leak before the fix).  Asserts the clear takes effect
+// and re-population works; the `clean/` harness asserts no store leaks on
+// either backend.
+struct R { ck: integer, v: integer }
+fn test() {
+  s: hash<R[ck]> = [];
+  s += [R{ck: 1, v: 10}];
+  s += [R{ck: 2, v: 20}];
+  assert(len(s) == 2, "populated");
+  s = [];
+  assert(len(s) == 0, "cleared in place");
+  s += [R{ck: 5, v: 50}];
+  assert(len(s) == 1 && s[5].v == 50, "re-populated after clear");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p302_keyed_clear_reassign_no_leak.loft
+--- file p303_struct_enum_inline_temp_arg_no_leak.loft
+// @P303 — an inline-constructed struct-enum returned by a user fn and
+// passed directly as a call argument used to leak the temp store on the
+// interpreter (and silently on native).  The `clean/` harness asserts
+// no store leaks on either backend.
+enum Pick { A { v: integer }, B { w: integer } }
+fn mk() -> Pick { A { v: 21 } }
+fn use_pick(e: Pick) -> integer { match e { A { v } => v, B { w } => w } }
+fn test() {
+  r = use_pick(mk());
+  assert(r == 21, "struct-enum arg temp consumed");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p303_struct_enum_inline_temp_arg_no_leak.loft
+--- file p462_adopt_rereturn_vector.loft
+// @PLN85 cluster-462 / #462 — a vector-returning fn that BINDS a
+// vector-returning call into a local and re-returns that local
+// ("adopt-and-re-return") used to mint a dead `__ref_N` buffer store that was
+// allocated, never used, and never freed — one leaked store per call, on BOTH
+// backends.  The NRVO collapse now redirects the inner call to deliver into the
+// fn's return buffer directly (no orphan), for the immediate `t = f(); t` shape
+// AND the `t = f(); t += …; t` merge shape (`game_items()`/`game_monsters()`).
+struct Def { a: integer, name: text }
+
+fn base() -> vector<Def> { t: vector<Def> = []; t += [Def { a: 1, name: "b" }]; t }
+fn bun() -> vector<Def> { t: vector<Def> = []; t += [Def { a: 3, name: "u" }]; t }
+
+// Immediate adopt-and-re-return.
+fn rereturn() -> vector<Def> { t = base(); t }
+
+// Merge shape: adopt, adopt a sibling, append it in place, return — the exact
+// catalog-builder shape that leaked 531 stores in the crawler dogfood.
+fn merged() -> vector<Def> {
+  t = base();
+  src = bun();
+  for i in 0..len(src) { if i < len(src) { t += [src[i]]; } }
+  t
+}
+
+pub fn test() {
+  // Loop so any per-call leak accumulates well past the noise floor.
+  s = 0;
+  for q in 0..20 {
+    a = rereturn();
+    b = merged();
+    s = s + len(a) + len(b);
+  }
+  assert(s == 20 * (1 + 2), "s={s}");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p462_adopt_rereturn_vector.loft
+warning[never-read]: Variable q is never read
+  --> p462_adopt_rereturn_vector.loft:28:19
+   |
+28 |   for q in 0..20 {
+   |                   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file p462_cond_reassign_retbuf.loft
+// @PLN85 cluster-462 — a struct-returning fn whose return-local is CONDITIONALLY
+// reassigned (`chosen = m_none(); if c { chosen = … }; chosen`) leaked one store
+// per call on --native (interp was clean).  The return-local is promoted to the
+// hidden retbuf attribute, which native's reassign-free deliberately excluded
+// (the caller owns the buffer) — so the orphaned first store was never freed.
+// Fix: an entry-buffer witness (`_rb_w_<name>`) lets the reassign free the
+// fn-owned intermediate while never freeing the caller's buffer.  Covers both the
+// plain-call reassignment and the nullable-unwrap (`v[i] ?? d`) reassignment (the
+// `mon_*` / catalog shapes behind the crawler's native MonsterDef leak).
+struct M { hp: integer, depth: integer, name: text }
+
+fn m_none() -> M { M { hp: 0, depth: 0, name: "" } }
+
+// plain-call conditional reassignment
+fn pick_plain(t: vector<M>) -> M {
+  chosen = m_none();
+  if len(t) > 0 { chosen = m_none(); }
+  chosen
+}
+
+// nullable-unwrap conditional reassignment (the catalog/mon_* shape)
+fn pick_unwrap(t: vector<M>, salt: integer) -> M {
+  chosen = m_none();
+  if len(t) > 0 { chosen = t[salt % len(t) ?? 0] ?? m_none(); }
+  chosen
+}
+
+pub fn test() {
+  t: vector<M> = [];
+  for k in 0..6 { t += [M { hp: k, depth: k, name: "m" }]; }
+  s = 0;
+  for i in 0..12 {
+    a = pick_plain(t);
+    b = pick_unwrap(t, i);
+    s = s + a.depth + b.depth;
+    assert(len(t) == 6, "t corrupted: {len(t)}");
+  }
+  assert(s >= 0, "s={s}");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/p462_cond_reassign_retbuf.loft
+--- file reassign_ref_call_in_loop.loft
+struct S { v: vector<float> }
+fn inner(a: const S, b: const S) -> S {
+  r = S { v: [a.v[0] * b.v[0]] };
+  r
+}
+fn wrap(proj: const S, bx: float) -> S {
+  model = S { v: [bx] };
+  inner(proj, model)
+}
+pub fn test() {
+  proj = S { v: [2.0] };
+  mvp = wrap(proj, 1.0);
+  assert(mvp.v[0] == 2.0, "first: {mvp.v[0]}");
+  mvp = wrap(proj, 3.0);
+  assert(mvp.v[0] == 6.0, "second: {mvp.v[0]}");
+  mvp = wrap(proj, 5.0);
+  assert(mvp.v[0] == 10.0, "third: {mvp.v[0]}");
+  assert(proj.v[0] == 2.0, "proj: {proj.v[0]}");
+}
+
+fn main() { test(); }
+--- loft 0 --interpret <d>/reassign_ref_call_in_loop.loft
+=== leak_cases_native
+--- file left0.loft
+struct S0 { v: vector<float> }
+fn inner0(a: const S0, b: const S0) -> S0 {
+  S0 { v: [a.v[0] + b.v[0]] }
+}
+fn wrap0(x: const S0) -> S0 {
+  y = S0 { v: [1.0] };
+  inner0(x, y)
+}
+pub fn test0() {
+  p = S0 { v: [2.0] };
+  q = wrap0(p);
+  assert(q.v[0] == 3.0, "q.v[0]={q.v[0]}");
+}
+enum Holder5 { Bytes5 { v: vector<u8> } }
+struct Box5 { value: Holder5 }
+fn relen5(h: Holder5) -> integer { match h { Bytes5 { v } => len(v) } }
+fn mk5() -> Box5 {
+  bs: vector<u8> = [];
+  for i in 0..8 { bs += [((i + 1) & 255) as u8]; }
+  return Box5 { value: Bytes5 { v: bs } };
+}
+fn field_of_arg5(d: Box5) -> Holder5 { return d.value; }   // borrowed view — must NOT lift
+fn inline_enum_field5() -> Holder5 { return mk5().value; }  // hidden buffer — must lift
+fn test5() {
+  b = mk5();
+  assert(relen5(field_of_arg5(b)) == 8, "borrowed-view field stays valid");
+  assert(relen5(inline_enum_field5()) == 8, "inline-arg hidden-buffer return");
+  _ = inline_enum_field5();                                    // discarded
+}
+fn from_vector10() -> iterator<integer> {
+  v = [10, 20, 30, 40, 50];
+  for x in v { yield x; }
+}
+fn two_heap_locals10() -> iterator<integer> {
+  a = [1, 2, 3];
+  b = [4, 5, 6];
+  for x in a { yield x; }
+  for y in b { yield y; }
+}
+struct P10 { n: integer }
+fn from_struct_vector10() -> iterator<integer> {
+  v = [P10 { n: 1 }, P10 { n: 2 }, P10 { n: 3 }];
+  for p in v { yield p.n; }
+}
+fn straight_line_heap_locals10() -> iterator<integer> {
+  a = [1, 2, 3];
+  yield a[0];
+  b = [4, 5, 6];
+  yield b[0];
+  yield 99;
+}
+fn from_range10() -> iterator<integer> {
+  for i in 0..5 { yield i; }
+}
+fn plain_vector10() -> vector<integer> {
+  [10, 20, 30, 40, 50]
+}
+pub fn test10() {
+  // Abandoned — the shapes that leaked.
+  seen = 0;
+  #ends "from_vector10 yields its five elements; the break at 20 stops it sooner"
+  for x in from_vector10() { seen += x; if x >= 20 { break; } }
+  assert(seen == 30, "abandoned vector generator: {seen}");
+  seen2 = 0;
+  #ends "two_heap_locals10 yields six values; the break at 2 stops it sooner"
+  for x in two_heap_locals10() { seen2 += x; if x >= 2 { break; } }
+  assert(seen2 == 3, "abandoned generator with two heap locals: {seen2}");
+  seen3 = 0;
+  #ends "from_struct_vector10 yields three values; the break at 2 stops it sooner"
+  for x in from_struct_vector10() { seen3 += x; if x >= 2 { break; } }
+  assert(seen3 == 3, "abandoned generator over a vector of structs: {seen3}");
+  seen5 = 0;
+  #ends "straight_line_heap_locals10 yields three values; the break at 1 stops it sooner"
+  for x in straight_line_heap_locals10() { seen5 += x; if x >= 1 { break; } }
+  assert(seen5 == 1, "abandoned straight-line generator holding heap locals: {seen5}");
+  // Abandoned through a BOUND handle (loft#841 made this shape run at all).
+  g = from_vector10();
+  seen4 = 0;
+  for x in g { seen4 += x; if x >= 20 { break; } }
+  assert(seen4 == 30, "abandoned bound handle: {seen4}");
+  // Controls — clean before the fix, and the frame's locals must not be freed twice.
+  total = 0;
+  #ends "from_vector10 yields its five elements"
+  for x in from_vector10() { total += x; }
+  assert(total == 150, "generator run to exhaustion: {total}");
+  ranged = 0;
+  #ends "from_range10 yields five values; the break at 2 stops it sooner"
+  for x in from_range10() { ranged += x; if x >= 2 { break; } }
+  assert(ranged == 3, "abandoned range generator: {ranged}");
+  v = plain_vector10();
+  direct = 0;
+  for x in v { direct += x; if x >= 20 { break; } }
+  assert(direct == 30, "early break with no generator: {direct}");
+  // Two generators in sequence: the first exhausts and its slot is recycled, then the
+  // first handle's scope-exit free must not reach the second one's frame.
+  first = 0;
+  #ends "from_vector10 yields its five elements"
+  for x in from_vector10() { first += x; }
+  second = 0;
+  #ends "from_vector10 yields its five elements; the break at 20 stops it sooner"
+  for x in from_vector10() { second += x; if x >= 20 { break; } }
+  assert(first == 150, "first generator exhausted: {first}");
+  assert(second == 30, "second generator abandoned after a slot recycle: {second}");
+}
+struct S15 { v: vector<float> }
+fn inner15(a: const S15, b: const S15) -> S15 {
+  r = S15 { v: [a.v[0] + b.v[0]] };
+  r
+}
+fn wrap15(x: const S15) -> S15 {
+  dummy1 = 42;
+  dummy2 = 99;
+  y = S15 { v: [1.0] };
+  result = inner15(x, y);
+  assert(dummy1 == 42, "dummy1");
+  assert(dummy2 == 99, "dummy2");
+  result
+}
+pub fn test15() {
+  p = S15 { v: [2.0] };
+  q = wrap15(p);
+  assert(q.v[0] == 3.0, "q.v[0]={q.v[0]}");
+}
+        struct Counter20 { n: integer }
+        fn one_iteration20() -> integer {
+            c = Counter20 { n: 0 };
+            bump = fn() { c.n = c.n + 1; };
+            bump();
+            bump();
+            bump();
+            c.n
+        }
+        fn test20() {
+            i = 0;
+            while i < 100 {
+                r = one_iteration20();
+                assert(r == 3, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        fn build25() -> text {
+            acc = "";
+            f = fn(s: text) { acc += s; };
+            f("a");
+            f("bb");
+            acc
+        }
+        fn test25() {
+            i = 0;
+            while i < 100 {
+                r = build25();
+                assert(r == "abb", "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+struct Cell30 { c_color: u8, c_height: u8, c_age: u16 }
+struct Chunk30 { ck_cx: integer, ck_cz: integer, ck_cells: vector<Cell30> }
+fn build_chunk30(cx: integer, cz: integer) -> Chunk30 {
+  Chunk30{ck_cx: cx, ck_cz: cz, ck_cells: []}
+}
+pub fn test30() {
+  chunks: vector<Chunk30> = [];
+  chunks += [build_chunk30(0, 0)];
+  chunks += [build_chunk30(1, 0)];
+  assert(len(chunks) == 2, "appended 2 chunks");
+}
+struct R35 { ck: integer, v: integer }
+fn test35() {
+  s: hash<R35[ck]> = [];
+  s += [R35{ck: 1, v: 10}];
+  s += [R35{ck: 2, v: 20}];
+  assert(len(s) == 2, "populated");
+  s = [];
+  assert(len(s) == 0, "cleared in place");
+  s += [R35{ck: 5, v: 50}];
+  assert(len(s) == 1 && s[5].v == 50, "re-populated after clear");
+}
+fn main() {
+  test0();
+  test5();
+  test10();
+  test15();
+  test20();
+  test25();
+  test30();
+  test35();
+  println("8 ended");
+}
+--- loft 0 LOFT_ERRORS=compact LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_CACHE=1 --no-warnings --native <d>/left0.loft
+8 ended
+--- file left1.loft
+enum Holder1 { Bytes1 { v: vector<u8> }, Empty1 }
+struct Box1 { value: Holder1 }
+fn relen1(h: Holder1) -> integer {
+  match h {
+    Bytes1 { v } => len(v),
+    Empty1 => -1,
+  }
+}
+pub fn test1() {
+  total = 0;
+  for _ in 0..40 {
+    bs: vector<u8> = [];
+    for i in 0..8 { bs += [((i + 1) & 255) as u8]; }
+    // bare-enum local holding a vector payload
+    h = Bytes1 { v: bs };
+    total += relen1(h);
+    // struct wrapping the enum (repro 1 shape)
+    cs: vector<u8> = [];
+    for i in 0..5 { cs += [((i + 1) & 255) as u8]; }
+    b = Box1 { value: Bytes1 { v: cs } };
+    total += relen1(b.value);
+  }
+  assert(total == 40 * (8 + 5), "total={total}");
+}
+fn jt6(obj: JsonValue, name: text) -> text {
+  v = obj.field(name);
+  if v.kind() == "JString" { v.as_text() } else { "" }
+}
+fn test6() {
+  assert(jt6(json_parse("{{\"b\":\"world\"}}"), "b") == "world", "inline arg temp value");
+}
+struct M11 { hp: integer, name: text }
+fn m_none11() -> M11 { M11{ hp: -1, name: "none" } }
+fn seed11() -> vector<M11> {
+  t: vector<M11> = [];
+  t += [M11{hp:1, name:"a"}]; t += [M11{hp:2, name:"b"}]; t += [M11{hp:3, name:"c"}];
+  t
+}
+fn pick11(t: vector<M11>, i: integer) -> M11 { t[i] ?? m_none11() }
+fn scale11(d: M11) -> M11 { M11{ hp: d.hp * 10, name: d.name } }
+fn total_hp11(out: vector<M11>) -> integer {
+  s = 0;
+  for j in 0..len(out) { e = out[j] ?? m_none11(); s += e.hp; }
+  s
+}
+fn test11() {
+  t = seed11();
+  // FRESH arm every iteration — one orphaned fallback store per iteration before the fix.
+  fresh: vector<M11> = [];
+  for i in 0..3 { e = pick11(t, i + 100); fresh += [e]; }
+  assert(len(fresh) == 3, "fresh arm: every element delivered");
+  assert(total_hp11(fresh) == -3, "fresh arm: three fallback records, not recycled memory");
+  // BORROW arm every iteration — the half that must NOT free: `t` has to survive intact.
+  borrowed: vector<M11> = [];
+  for i in 0..3 { e = pick11(t, i); borrowed += [e]; }
+  assert(len(borrowed) == 3, "borrow arm: every element delivered");
+  assert(total_hp11(borrowed) == 6, "borrow arm: 1+2+3 — the elements are copies, not orphans");
+  // BOTH arms in one run — the case a per-execution guard passes and any static verdict
+  // fails, whichever way it decides.
+  mixed: vector<M11> = [];
+  for i in 0..3 { e = pick11(t, if i == 1 { 100 } else { i }); mixed += [e]; }
+  assert(total_hp11(mixed) == 3, "mixed: 1 + (-1) + 3");
+  // `t` itself is still whole after all three loops — an over-free of the borrow arm
+  // shows up here rather than as a leak.
+  assert(total_hp11(t) == 6, "the lender survived every borrow");
+  // H2's reported shape: the join result passed BY VALUE into another call whose result
+  // is appended DIRECTLY.  Read back `1 null null` before the fix.  The element MUST come
+  // from a CALL — with an inline `M11{…}` literal here the corruption does not reproduce
+  // and this assert is vacuous (measured, not assumed).
+  direct: vector<M11> = [];
+  for i in 0..3 { d = pick11(t, i); direct += [scale11(d)]; }
+  assert(len(direct) == 3, "direct append: every element delivered");
+  assert(total_hp11(direct) == 60, "direct append: 10+20+30, no element clobbered");
+}
+struct M16 { name: text }
+fn make_empty16() -> M16 { M16 { name: "untitled" } }
+fn make_or_default16(t: text) -> M16 {
+  if t == "" { return make_empty16(); }
+  result = M16.parse(t);
+  result
+}
+pub fn test16() {
+  m = make_or_default16("");
+  assert(m.name == "untitled", "name");
+}
+        fn one_iteration21() -> integer {
+            n = 0;
+            bump = fn() { n = n + 1; };
+            bump();
+            bump();
+            bump();
+            n
+        }
+        fn test21() {
+            i = 0;
+            while i < 100 {
+                r = one_iteration21();
+                assert(r == 3, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        fn make26() -> fn() -> integer {
+            n = 0;
+            fn() -> integer { n = n + 1; n }
+        }
+        fn test26() {
+            i = 0;
+            while i < 100 {
+                f = make26();
+                _ = f();
+                _ = f();
+                _ = f();
+                i = i + 1;
+            }
+        }
+struct Cell31 { c_color: u8, c_height: u8, c_age: u16 }
+struct Chunk31 { ck_cx: integer, ck_cz: integer, ck_cells: vector<Cell31> }
+struct World31 { chunks: vector<Chunk31>, tick: integer }
+fn cell_empty31() -> Cell31 { Cell31{c_color: 0, c_height: 0, c_age: 0} }
+fn build_chunk31(cx: integer, cz: integer) -> Chunk31 {
+  cs: vector<Cell31> = [];
+  for _ in 0..4 { cs += [cell_empty31()]; }
+  Chunk31{ck_cx: cx, ck_cz: cz, ck_cells: cs}
+}
+fn ensure_chunk31(w: &World31, cx: integer, cz: integer) {
+  w.chunks += [build_chunk31(cx, cz)];
+}
+pub fn test31() {
+  w = World31{chunks: [], tick: 0};
+  ensure_chunk31(w, 0, 0);
+  ensure_chunk31(w, 1, 0);
+  ensure_chunk31(w, -1, 0);
+  assert(len(w.chunks) == 3, "3 alive chunks");
+}
+enum Pick36 { A36 { v: integer }, B36 { w: integer } }
+fn mk36() -> Pick36 { A36 { v: 21 } }
+fn use_pick36(e: Pick36) -> integer { match e { A36 { v } => v, B36 { w } => w } }
+fn test36() {
+  r = use_pick36(mk36());
+  assert(r == 21, "struct-enum arg temp consumed");
+}
+fn main() {
+  test1();
+  test6();
+  test11();
+  test16();
+  test21();
+  test26();
+  test31();
+  test36();
+  println("8 ended");
+}
+--- loft 0 LOFT_ERRORS=compact LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_CACHE=1 --no-warnings --native <d>/left1.loft
+8 ended
+--- file left2.loft
+struct M12732 { v: integer }
+operator plus(self: M12732, other: M12732) -> M12732 { M12732 { v: self.v + other.v } }
+operator times(self: M12732, other: M12732) -> M12732 { M12732 { v: self.v * other.v } }
+operator negate(self: M12732) -> M12732 { M12732 { v: -self.v } }
+fn g_add2<T: Addable>(a: T, b: T) -> T { a + b }
+fn g_mul2<T: Numeric>(a: T, b: T) -> T { a * b }
+fn g_id2<T>(a: T) -> T { a }
+fn c_add2(a: M12732, b: M12732) -> M12732 { a + b }
+pub fn test2() {
+  s = 0;
+  for i in 0..20 { s += g_add2(M12732{v:i}, M12732{v:1}).v; }
+  assert(s == 210, "delegating generic inline: {s}");
+  w = 0;
+  for i in 0..20 { w += g_mul2(M12732{v:i}, M12732{v:2}).v; }
+  assert(w == 380, "Numeric inline: {w}");
+  // already clean, and must stay clean
+  t = 0;
+  for i in 0..20 { r = g_add2(M12732{v:i}, M12732{v:1}); t += r.v; }
+  assert(t == 210, "bound to a local: {t}");
+  u = 0;
+  for i in 0..20 { u += c_add2(M12732{v:i}, M12732{v:1}).v; }
+  assert(u == 210, "non-generic: {u}");
+  // must NOT lift — the record belongs to the caller
+  x = 0;
+  for i in 0..20 { m = M12732{v:i}; x += g_id2(m).v; }
+  assert(x == 190, "identity on a named record: {x}");
+  y = 0;
+  for i in 0..20 { y += g_id2(M12732{v:i}).v; }
+  assert(y == 190, "identity inline: {y}");
+  keep = M12732{v:7};
+  got = g_id2(keep);
+  assert(got.v == 7 && keep.v == 7, "the caller's record survives the call");
+}
+fn test7() {
+  assert(json_parse("{{\"z\":\"zed\"}}").field("z").as_text() == "zed", "receiver temp value");
+}
+struct S12 { v: vector<float> }
+fn inner12(a: const S12, b: const S12) -> S12 {
+  r = S12 { v: [a.v[0] + b.v[0]] };
+  r
+}
+fn middle12(x: const S12) -> S12 {
+  y = S12 { v: [10.0] };
+  inner12(x, y)
+}
+fn outer12(x: const S12) -> S12 {
+  z = S12 { v: [x.v[0] + 100.0] };
+  middle12(z)
+}
+pub fn test12() {
+  p = S12 { v: [1.0] };
+  q = outer12(p);
+  assert(q.v[0] == 111.0, "q.v[0]={q.v[0]}");
+}
+        fn one_call17() -> text {
+            label = "y";
+            f: fn(integer) -> text = fn(n: integer) -> text { "{label}: {n}" };
+            f(11)
+        }
+        fn test17() {
+            i = 0;
+            while i < 100 {
+                r = one_call17();
+                assert(r == "y: 11", "iter {i}: got '{r}'");
+                i = i + 1;
+            }
+        }
+        fn one_iteration22() -> integer {
+            n = 0;
+            x = 0.0;
+            c = 'a';
+            bump = fn() {
+                n = n + 1;
+                x = x + 0.5;
+                c = 'z';
+            };
+            bump();
+            bump();
+            assert(n == 2, "n: {n}");
+            assert(x == 1.0, "x: {x}");
+            assert(c == 'z', "c: {c}");
+            n
+        }
+        fn test22() {
+            i = 0;
+            while i < 100 {
+                r = one_iteration22();
+                assert(r == 2, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        fn make27() -> fn() -> integer {
+            n = 0;
+            fn() -> integer { n = n + 1; n }
+        }
+        fn test27() {
+            i = 0;
+            while i < 100 {
+                f1 = make27();
+                f2 = make27();
+                _ = f1();
+                _ = f2();
+                _ = f1();
+                _ = f2();
+                i = i + 1;
+            }
+        }
+struct Item32 { k: integer }
+fn build32(n: integer) -> sorted<Item32[k]> {
+  r: sorted<Item32[k]> = [];
+  for i in 0..n { r += [Item32{k: n - i}]; }
+  r
+}
+fn test32() {
+  s: sorted<Item32[k]> = [];
+  s += [Item32{k: 99}];
+  s = build32(3);
+  assert(len(s) == 3, "s has 3 after call-RHS reassign");
+}
+struct Def37 { a: integer, name: text }
+fn base37() -> vector<Def37> { t: vector<Def37> = []; t += [Def37 { a: 1, name: "b" }]; t }
+fn bun37() -> vector<Def37> { t: vector<Def37> = []; t += [Def37 { a: 3, name: "u" }]; t }
+fn rereturn37() -> vector<Def37> { t = base37(); t }
+fn merged37() -> vector<Def37> {
+  t = base37();
+  src = bun37();
+  for i in 0..len(src) { if i < len(src) { t += [src[i]]; } }
+  t
+}
+pub fn test37() {
+  // Loop so any per-call leak accumulates well past the noise floor.
+  s = 0;
+  for q in 0..20 {
+    a = rereturn37();
+    b = merged37();
+    s = s + len(a) + len(b);
+  }
+  assert(s == 20 * (1 + 2), "s={s}");
+}
+fn main() {
+  test2();
+  test7();
+  test12();
+  test17();
+  test22();
+  test27();
+  test32();
+  test37();
+  println("8 ended");
+}
+--- loft 0 LOFT_ERRORS=compact LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_CACHE=1 --no-warnings --native <d>/left2.loft
+8 ended
+--- file left3.loft
+enum Op3 { Block3 { length: integer }, Other3 { n: integer } }
+struct S3 { n: integer }
+pub fn test3() {
+  e: Op3 = Block3 { length: 1 };
+  for i in 0..3 {
+    bl = (e as Block3?) ?? Block3 { length: 0 };
+    bl.length = 42 + i;
+    assert(bl.length == 42 + i, "bl={bl.length}");
+  }
+  s = S3 { n: 1 };
+  flag = len("ab") == 2;
+  t = (if flag { s } else { null }) ?? S3 { n: 0 };
+  t.n = 42;
+  assert(s.n == 1 && t.n == 42, "s={s.n} t={t.n}");
+  assert((e as Block3?).length == 1, "e={(e as Block3?).length}");
+}
+fn test8() {
+  assert(file("__i491_missing__").exists() == false, "missing file probe");
+}
+struct S13 { v: vector<float> }
+fn inner13(a: const S13, b: const S13) -> S13 {
+  r = S13 { v: [a.v[0] + b.v[0]] };
+  r
+}
+fn wrap13(x: const S13) -> S13 {
+  y = S13 { v: [1.0] };
+  inner13(x, y)
+}
+pub fn test13() {
+  p = S13 { v: [2.0] };
+  q = wrap13(p);
+  assert(q.v[0] == 3.0, "q.v[0]={q.v[0]}");
+}
+        struct Point18 { x: integer, y: integer }
+        fn one_call18() -> integer {
+            p = Point18 { x: 10, y: 20 };
+            f = fn(dx: integer) -> integer { p.x + dx };
+            f(5)
+        }
+        fn test18() {
+            i = 0;
+            while i < 100 {
+                r = one_call18();
+                assert(r == 15, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        fn one_iteration23() -> boolean {
+            flag = false;
+            toggle = fn() { flag = !flag; };
+            toggle();
+            toggle();
+            toggle();
+            toggle();
+            toggle();
+            flag
+        }
+        fn test23() {
+            i = 0;
+            while i < 100 {
+                r = one_iteration23();
+                assert(r == true, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+struct Cell28 { ck: text, x: integer, y: integer }
+struct World28 { cells: hash<Cell28[ck]> }
+fn snap_xs28(w: World28) -> integer {
+  count = 0;
+  for cell in w.cells {
+    count = count + cell.x;
+  }
+  count
+}
+pub fn test28() {
+  w = World28{cells: []};
+  w.cells += [Cell28{ck: "a", x: 1, y: 0}];
+  w.cells += [Cell28{ck: "b", x: 2, y: 0}];
+  w.cells += [Cell28{ck: "c", x: 3, y: 0}];
+  total = snap_xs28(w);
+  assert(total == 6, "summed cells inside passed-in hash");
+}
+struct V333 { x: float, y: float, z: float }
+fn mk33(a: float, b: float, c: float) -> V333 { V333 { x: a, y: b, z: c } }
+fn add33(p: const V333, q: const V333) -> V333 { V333 { x: p.x + q.x, y: p.y + q.y, z: p.z + q.z } }
+fn sx33(p: const V333) -> float { p.x }
+fn test33() {
+  a = mk33(1.0, 2.0, 3.0);
+  b = mk33(0.5, 0.5, 0.5);
+  total = 0.0;
+  for i in 0..20 { total += sx33(add33(a, b)); }
+  assert(total == 30.0, "total={total}");
+}
+struct M38 { hp: integer, depth: integer, name: text }
+fn m_none38() -> M38 { M38 { hp: 0, depth: 0, name: "" } }
+fn pick_plain38(t: vector<M38>) -> M38 {
+  chosen = m_none38();
+  if len(t) > 0 { chosen = m_none38(); }
+  chosen
+}
+fn pick_unwrap38(t: vector<M38>, salt: integer) -> M38 {
+  chosen = m_none38();
+  if len(t) > 0 { chosen = t[salt % len(t) ?? 0] ?? m_none38(); }
+  chosen
+}
+pub fn test38() {
+  t: vector<M38> = [];
+  for k in 0..6 { t += [M38 { hp: k, depth: k, name: "m" }]; }
+  s = 0;
+  for i in 0..12 {
+    a = pick_plain38(t);
+    b = pick_unwrap38(t, i);
+    s = s + a.depth + b.depth;
+    assert(len(t) == 6, "t corrupted: {len(t)}");
+  }
+  assert(s >= 0, "s={s}");
+}
+fn main() {
+  test3();
+  test8();
+  test13();
+  test18();
+  test23();
+  test28();
+  test33();
+  test38();
+  println("8 ended");
+}
+--- loft 0 LOFT_ERRORS=compact LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_CACHE=1 --no-warnings --native <d>/left3.loft
+8 ended
+--- file left4.loft
+fn mk4() -> JsonValue { json_parse("{{\"j\":\"jay\"}}") }
+fn sel4(o: JsonValue) -> JsonValue { json_parse(o.field("a").to_json()) }
+fn test4() {
+  _ = json_parse("{{\"x\":\"gone\"}}");   // native-constructor discard
+  _ = mk4();                              // user-fn owned-result discard
+  _ = sel4(json_parse("{{\"a\":5}}"));    // discard with a lifted arg AND owned return
+  for i in 0..3 {
+    _ = json_parse("{{\"n\":{i}}}");     // one leak per iteration before the fix
+  };
+  assert(mk4().kind() == "JObject", "owned temps consumed");
+}
+struct Person9 { const id: integer, const nm: text }
+struct Col9 { const nm: text, k: integer }
+struct Tab9 { const nm: text, const columns: vector<Col9> }
+fn width9(t: TypeInfo) -> integer { len(t.fields) }
+fn width_opt9(t: TypeInfo?) -> integer { len((t ?? type_of(0)).fields) }
+fn mk9(t: TypeInfo) -> Tab9 {
+  cs: vector<Col9> = [];
+  for i in 0..2 { cs += [Col9 { nm: "x{i}", k: i }] }
+  Tab9 { nm: t.name, columns: cs }
+}
+pub fn test9() {
+  p = Person9 { id: 1, nm: "a" };
+  assert(width9(type_of(p)) == 2, "inline type_of={width9(type_of(p))}");
+  assert(width_opt9(type_named("Person9")) == 2, "inline type_named");
+  a = mk9(type_of(p));
+  b = mk9(type_of(p));
+  c = mk9(type_of(p));
+  assert(len(a.columns) + len(b.columns) + len(c.columns) == 6, "cascade columns");
+  n = 0;
+  for _ in 0..20 { n += width9(type_of(p)) }
+  assert(n == 40, "loop n={n}");
+}
+struct S14 { v: vector<float> }
+fn inner14(a: const S14, b: const S14) -> S14 {
+  r = S14 { v: [a.v[0] * b.v[0]] };
+  r
+}
+fn wrap14(proj: const S14, bx: float) -> S14 {
+  model = S14 { v: [bx] };
+  inner14(proj, model)
+}
+pub fn test14() {
+  proj = S14 { v: [2.0] };
+  m1 = wrap14(proj, 3.0);
+  assert(m1.v[0] == 6.0, "m1: {m1.v[0]}");
+  m2 = wrap14(proj, 5.0);
+  assert(m2.v[0] == 10.0, "m2: {m2.v[0]}");
+  m3 = wrap14(proj, 7.0);
+  assert(m3.v[0] == 14.0, "m3: {m3.v[0]}");
+  assert(proj.v[0] == 2.0, "proj intact: {proj.v[0]}");
+}
+        fn one_call19() -> integer {
+            inner = fn(x: integer) -> integer { x + 5 };
+            outer = fn(y: integer) -> integer { inner(y) + 1 };
+            outer(10)
+        }
+        fn test19() {
+            i = 0;
+            while i < 100 {
+                r = one_call19();
+                assert(r == 16, "iter {i}: got {r}");
+                i = i + 1;
+            }
+        }
+        fn one_iteration24(seed: text) {
+            acc = seed;
+            f = fn() { acc = "after"; };
+            f();
+            assert(acc == "after", "got {acc}");
+        }
+        fn test24() {
+            i = 0;
+            while i < 100 {
+                one_iteration24("before");
+                i = i + 1;
+            }
+        }
+struct Cell29 { ck: text, x: integer, y: integer }
+struct World29 { cells: hash<Cell29[ck]> }
+struct ChunkRef29 { ck: text, cx: integer, cy: integer }
+struct ChunkSet29 { chunks: hash<ChunkRef29[ck]> }
+fn collect29(w: World29) -> ChunkSet29 {
+  cs = ChunkSet29{chunks: []};
+  for cell in w.cells {
+    ck = "{cell.x}";
+    if cs.chunks[ck] == null {
+      cs.chunks += [ChunkRef29{ck: ck, cx: cell.x, cy: cell.y}];
+    }
+  }
+  cs
+}
+pub fn test29() {
+  w = World29{cells: []};
+  w.cells += [Cell29{ck: "a", x: 1, y: 0}];
+  w.cells += [Cell29{ck: "b", x: 2, y: 0}];
+  w.cells += [Cell29{ck: "c", x: 3, y: 0}];
+  cs = collect29(w);
+  count = 0;
+  for _ in cs.chunks { count = count + 1; }
+  assert(count == 3, "deep-copied hash has 3 entries");
+}
+struct R34 { ck: integer, v: integer }
+fn mk34() -> hash<R34[ck]> {
+  h: hash<R34[ck]> = [];
+  h += [R34{ck: 5, v: 9}];
+  h += [R34{ck: 8, v: 12}];
+  h
+}
+fn test34() {
+  x = mk34();
+  assert(len(x) == 2, "x has 2 after return-assign");
+  assert(x[5].v == 9, "key 5 -> 9");
+}
+struct S39 { v: vector<float> }
+fn inner39(a: const S39, b: const S39) -> S39 {
+  r = S39 { v: [a.v[0] * b.v[0]] };
+  r
+}
+fn wrap39(proj: const S39, bx: float) -> S39 {
+  model = S39 { v: [bx] };
+  inner39(proj, model)
+}
+pub fn test39() {
+  proj = S39 { v: [2.0] };
+  mvp = wrap39(proj, 1.0);
+  assert(mvp.v[0] == 2.0, "first: {mvp.v[0]}");
+  mvp = wrap39(proj, 3.0);
+  assert(mvp.v[0] == 6.0, "second: {mvp.v[0]}");
+  mvp = wrap39(proj, 5.0);
+  assert(mvp.v[0] == 10.0, "third: {mvp.v[0]}");
+  assert(proj.v[0] == 2.0, "proj: {proj.v[0]}");
+}
+fn main() {
+  test4();
+  test9();
+  test14();
+  test19();
+  test24();
+  test29();
+  test34();
+  test39();
+  println("8 ended");
+}
+--- loft 0 LOFT_ERRORS=compact LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_CACHE=1 --no-warnings --native <d>/left4.loft
+8 ended
+=== a_store_that_stays_fails_a_compiled_test
+--- file kept.loft
+fn test_a() {
+  buf: vector<integer> = [10, 20, 30];
+  print("{buf[1] ?? -1}\n");
+}
+--- loft 1 LOFT_ERRORS=compact LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_CACHE=1 LOFT_OWN_INJECT_DROP_FREE=__vdb_1 --native --tests <d>/kept.loft
+20
+  FAIL  kept.loft::test_a  —  Warning: 1 stores not freed at program exit: kt=20 main_vector<integer>×1
+  FAIL  kept.loft  (1 failed, 0 passed)
+
+test result: FAILED. 1 failed; 0 passed; 1 total; 1 file  [ran on native only — the interpreter not exercised: loft test; no [sandbox] policy — admission not exercised]
+Warning: 1 stores not freed at program exit: kt=20 main_vector<integer>×1

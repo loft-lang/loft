@@ -12,6 +12,7 @@
 //! list as the record's field, so a write in it reaches the other members as one in the frame does.
 
 use super::{DefType, Parser, Type, Value};
+use crate::diagnostics::diagnostic_format;
 use crate::lexer::Position;
 use crate::variables::{Function, VarName};
 use std::collections::HashMap;
@@ -23,6 +24,8 @@ pub(crate) struct LinkBind {
     /// list that is no struct's field.
     origin: Option<(Value, Type)>,
     held: Option<u16>,
+    /// The list is `origin`, or another list of the same record.
+    several: bool,
 }
 
 /// The binds that reach a point of the body, by function and link.
@@ -35,6 +38,8 @@ pub(crate) struct LinkRead {
     read: Value,
     /// The type of the record.
     record: Type,
+    /// The list may be another of the record: the link itself is in the slot beside.
+    several: bool,
 }
 
 /// What a lambda knows of a link it captured.
@@ -74,6 +79,16 @@ impl LinkBind {
     }
 }
 
+/// Do `binds` name more than one list, all of one struct?
+fn names_several(binds: &[LinkBind]) -> bool {
+    let off = |b: &LinkBind| match b.origin.as_ref().map(|(r, _)| r.unspan()) {
+        Some(Value::Call(_, a)) => a.get(1).cloned(),
+        _ => None,
+    };
+    binds.iter().all(|b| b.same_struct(&binds[0]))
+        && binds.iter().any(|b| b.several || off(b) != off(&binds[0]))
+}
+
 impl Parser {
     /// The `&` bind of the collection link `link` was read: from here on it names this list alone.
     pub(crate) fn note_link_bind(&mut self, link: u16) {
@@ -87,6 +102,9 @@ impl Parser {
             let name = (self.context, self.vars.name(link).to_string());
             let origin = self.vars.mv_field_origin.get(&link);
             let of = origin.map_or(u32::MAX, |(_, tp)| self.data.type_def_nr(tp));
+            if self.link_structs.contains_key(&name) {
+                self.links_bound_again.insert(name.clone());
+            }
             let before = *self.link_structs.entry(name.clone()).or_insert(of);
             if moved && (of == u32::MAX || of != before) {
                 self.links_moved_in_loop.insert(name);
@@ -97,6 +115,7 @@ impl Parser {
         let bind = LinkBind {
             origin: self.vars.mv_field_origin.get(&link).cloned(),
             held,
+            several: false,
         };
         if moved {
             self.refuse_writes_before(key, first.and_then(|(b, _)| b), &bind);
@@ -158,6 +177,136 @@ impl Parser {
             || super::control::ends_in_halt(&self.data, code)
     }
 
+    /// May `link` name another list of its record here than the one it was bound to first?
+    pub(super) fn link_names_several(&self, link: u16) -> bool {
+        self.link_binds
+            .get(&(self.context, link))
+            .is_some_and(|binds| names_several(binds))
+    }
+
+    /// The slot of this lambda that holds the captured link `name` itself.
+    fn captured_link_slot(&self, name: &str) -> Option<usize> {
+        let rec = self.data.def(self.context).closure_record();
+        let slot = self.capture_attr(
+            self.context,
+            rec,
+            &format!("{name}{}", super::closures::LINK_SLOT),
+        );
+        (slot != usize::MAX).then_some(slot)
+    }
+
+    /// The groups a write to `place` owes, read from the slot at `off` that holds a captured link
+    /// beside its record.
+    pub(super) fn captured_several(&self, place: &Value) -> Vec<super::group_holders::GroupHolder> {
+        let Some((read, record)) = self.captured_several_read(place) else {
+            return Vec::new();
+        };
+        let mut holders = self.group_holders(&read, Some(&record));
+        for h in &mut holders {
+            h.link = Some(place.clone());
+        }
+        holders
+    }
+
+    /// The place `place` reads from the slot of a captured link that may name one of several lists: one of
+    /// those lists as a field of the record in the slot beside it, and the record's type.
+    pub(super) fn captured_several_read(&self, place: &Value) -> Option<(Value, Type)> {
+        let Value::Call(d, args) = place.unspan() else {
+            return None;
+        };
+        if self.data.def(*d).name() != "OpGetDbRef"
+            || !matches!(args.first().map(Value::unspan), Some(Value::Var(c)) if *c == self.closure_param)
+        {
+            return None;
+        }
+        let Some(Value::Int(off)) = args.get(1).map(Value::unspan) else {
+            return None;
+        };
+        let (name, _) = self.captured_slot(*off)?;
+        let name = name.strip_suffix(super::closures::LINK_SLOT)?;
+        let Some(CapturedLink::Record(link)) = self.capture_links.get(name) else {
+            return None;
+        };
+        let rec = self.data.def(self.context).closure_record();
+        let slot = self.capture_attr(self.context, rec, name);
+        let at = self.database.position(
+            self.data.def(rec).known_type(),
+            &self.data.attr_name(rec, slot),
+        );
+        let mut record = place.unspan().clone();
+        if let Value::Call(_, args) = &mut record {
+            args[1] = Value::Int(i32::from(at));
+        }
+        Some((Self::read_from(link, &record), link.record.clone()))
+    }
+
+    /// The slots of the links this function binds more than once, in every lambda that captures one.
+    pub(super) fn add_captured_link_slots(&mut self, parent: u32) {
+        if !self.first_pass {
+            return;
+        }
+        let mut names: Vec<String> = self
+            .links_bound_again
+            .iter()
+            .filter(|(c, _)| *c == parent)
+            .map(|(_, n)| n.clone())
+            .collect();
+        names.sort();
+        let mut todo = self.fn_lambdas.get(&parent).cloned().unwrap_or_default();
+        let mut seen: Vec<u32> = Vec::new();
+        while let Some(lam) = todo.pop() {
+            if seen.contains(&lam) {
+                continue;
+            }
+            seen.push(lam);
+            todo.extend(self.fn_lambdas.get(&lam).cloned().unwrap_or_default());
+            let rec = self.data.def(lam).closure_record();
+            if rec == u32::MAX {
+                continue;
+            }
+            for name in &names {
+                let a = self.data.attr(rec, name);
+                let slot = format!("{name}{}", super::closures::LINK_SLOT);
+                if a == usize::MAX || self.data.attr(rec, &slot) != usize::MAX {
+                    continue;
+                }
+                let tp = self.data.attr_type(rec, a);
+                let o = self.data.add_attribute(&mut self.lexer, rec, &slot, tp);
+                self.data.definitions[rec as usize].attributes[o].hidden = true;
+            }
+        }
+    }
+
+    /// Parameter `link` of a version is handed a list of the record in parameter `record`: `field`, or
+    /// another of its lists of one element type.
+    pub(super) fn link_parameter(&mut self, link: &str, record: &str, field: &str) {
+        let (v, held) = (
+            self.vars.var(VarName::written(link)),
+            self.vars.var(VarName::written(record)),
+        );
+        let tp = self.vars.tp(held).clone();
+        let Type::Reference(def, _) = tp.base() else {
+            return;
+        };
+        if self.first_pass {
+            let name = (self.context, link.to_string());
+            self.link_structs.insert(name.clone(), *def);
+            self.links_bound_again.insert(name);
+            return;
+        }
+        let nr = self.data.attr(*def, field);
+        let read = self.get_field(*def, nr, Value::Var(held));
+        self.vars.mv_field_origin.insert(v, (read, tp));
+        let key = (self.context, v);
+        self.held_records.insert(key, held);
+        let bind = LinkBind {
+            origin: self.vars.mv_field_origin.get(&v).cloned(),
+            held: Some(held),
+            several: true,
+        };
+        self.link_binds.insert(key, vec![bind]);
+    }
+
     /// A write to a member of the group behind the link `link`.
     pub(super) fn note_link_write(&self, link: u16) {
         let key = (self.context, link);
@@ -185,6 +334,123 @@ impl Parser {
             binds: binds.to_vec(),
             reported: false,
         });
+    }
+
+    /// The argument `code` of a `&` collection parameter: a link to a member of a group is handed
+    /// over as the member it names here, read from the record held for it, so that the callee's
+    /// writes reach the group (`parser/group_versions.rs`).  It is a write through the link, and is
+    /// refused where one would be.
+    pub(super) fn hand_over_link(&mut self, code: &mut Value) {
+        if self.first_pass {
+            return;
+        }
+        if let Some(off) = self.captured_member(code) {
+            if let Some((read, record)) = self.captured_several_read(code)
+                && let Type::Reference(def, _) = record.base()
+                && let Value::Call(_, args) = read.unspan()
+                && let [slot, Value::Int(at), ..] = args.as_slice()
+            {
+                let tp = self.data.def(*def).known_type();
+                if let Some(field) = self.database.field_index_at(tp, *at as u16) {
+                    let field = self
+                        .database
+                        .name_of_field(tp, field)
+                        .unwrap_or_default()
+                        .to_string();
+                    self.captured_handed
+                        .insert((self.context, off), (slot.clone(), *def, field));
+                }
+                return;
+            }
+            if let Some(record) = self.captured_record_type(off) {
+                self.captured_records.insert((self.context, off), record);
+            }
+            return;
+        }
+        let Value::Var(v) = code.unspan() else {
+            return;
+        };
+        let v = *v;
+        self.note_link_write(v);
+        self.end_proofs_of(v);
+        let Some(binds) = self.link_binds.get(&(self.context, v)) else {
+            return;
+        };
+        // Where the binds name lists of two structs the write above is refused.
+        if !binds.iter().any(|b| self.owes_a_group(b))
+            || !binds.iter().all(|b| b.same_struct(&binds[0]))
+        {
+            return;
+        }
+        if self.link_names_several(v)
+            && let Some(held) = binds[0].held
+            && binds.iter().all(|b| b.held == Some(held))
+            && let Type::Reference(def, _) = self.vars.tp(held).base()
+            && let Some(Value::Int(off)) =
+                binds[0]
+                    .origin
+                    .as_ref()
+                    .and_then(|(r, _)| match r.unspan() {
+                        Value::Call(_, a) => a.get(1).map(Value::unspan),
+                        _ => None,
+                    })
+        {
+            let (def, tp) = (*def, self.data.def(*def).known_type());
+            if let Some(field) = self.database.field_index_at(tp, *off as u16) {
+                let field = self
+                    .database
+                    .name_of_field(tp, field)
+                    .unwrap_or_default()
+                    .to_string();
+                self.several_handed
+                    .insert((self.context, v), (held, def, field));
+                return;
+            }
+        }
+        let member = |b: &LinkBind| {
+            let Value::Call(d, args) = b.origin.as_ref()?.0.unspan() else {
+                return None;
+            };
+            let mut args = args.clone();
+            *args.first_mut()? = Value::Var(b.held?);
+            Some(Value::Call(*d, args))
+        };
+        let read =
+            member(&binds[0]).filter(|r| binds.iter().all(|b| member(b).as_ref() == Some(r)));
+        if let Some(read) = read {
+            self.link_handed_over = true;
+            *code = read;
+        } else if binds.len() == 1 {
+            if let Some((read, _)) = &binds[0].origin {
+                self.link_handed_over = true;
+                *code = read.clone();
+            }
+        } else {
+            let of = self.list_named(&binds[0]);
+            let name = self.vars.shown_name(v).to_string();
+            diagnostic!(
+                self.lexer,
+                super::Level::Error,
+                "cannot hand `{name}` over here: it links {of} or a list of another record, and \
+                 what is written enters the other lists as well. Make the call in the block that binds \
+                 `{name}`, or give each list a link of its own"
+            );
+        }
+    }
+
+    /// The slot of this lambda's closure record that `code` reads a list's record from.
+    pub(super) fn captured_member(&self, code: &Value) -> Option<i32> {
+        let mut found = None;
+        code.walk(&mut |n| {
+            if let Value::Call(d, args) = n
+                && self.data.def(*d).name() == "OpGetDbRef"
+                && matches!(args.first().map(Value::unspan), Some(Value::Var(c)) if *c == self.closure_param)
+                && let Some(Value::Int(off)) = args.get(1).map(Value::unspan)
+            {
+                found = Some(*off);
+            }
+        });
+        found
     }
 
     /// Refuse the writes noted so far whose list may be one of two structs, where a group is owed;
@@ -276,10 +542,19 @@ impl Parser {
                 .all(|b| b.held == bind.held && b.same_struct(bind))
         {
             let (read, record) = bind.origin.as_ref()?;
+            let several = names_several(binds);
+            assert!(
+                !several
+                    || self
+                        .links_bound_again
+                        .contains(&(context, vars.name(link).to_string())),
+                "the first pass saw one bind of the captured link `{name}`, the second several"
+            );
             return Some(CapturedLink::Record(LinkRead {
                 held: bind.held?,
                 read: read.clone(),
                 record: record.without_deps(),
+                several,
             }));
         }
         Some(CapturedLink::Link {
@@ -301,10 +576,29 @@ impl Parser {
         let Some(CapturedLink::Record(link)) = self.capture_links.get(name) else {
             return slot;
         };
+        if link.several
+            && let Some(at) = self.captured_link_slot(name)
+        {
+            let rec = self.data.def(self.context).closure_record();
+            let at = self.database.position(
+                self.data.def(rec).known_type(),
+                &self.data.attr_name(rec, at),
+            );
+            let mut itself = slot.unspan().clone();
+            if let Value::Call(_, args) = &mut itself {
+                args[1] = Value::Int(i32::from(at));
+            }
+            return itself;
+        }
+        Self::read_from(link, &slot)
+    }
+
+    /// The list of `link`, its record read by `slot`.
+    fn read_from(link: &LinkRead, slot: &Value) -> Value {
         // `slot` names variables of the lambda, whose numbers the frame uses for others.
         const HELD: Value = Value::Var(u16::MAX);
         let mut read = link.read.clone();
-        for (from, to) in [(&Value::Var(link.held), &HELD), (&HELD, &slot)] {
+        for (from, to) in [(&Value::Var(link.held), &HELD), (&HELD, slot)] {
             read.map_nodes(&mut |n| {
                 if n.unspan() == from {
                     *n = to.clone();
@@ -356,6 +650,9 @@ impl Parser {
 
     /// The type of the record this lambda reads from the slot at `off` of its closure record.
     pub(super) fn captured_record_type(&self, off: i32) -> Option<Type> {
+        if let Some(record) = self.captured_records.get(&(self.context, off)) {
+            return Some(record.clone());
+        }
         let (name, slot) = self.captured_slot(off)?;
         Some(match self.capture_links.get(&name) {
             Some(CapturedLink::Record(link)) => link.record.clone(),

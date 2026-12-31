@@ -9,8 +9,7 @@
 //
 // CHANNEL: the names that nobody answered for.
 // @falsified-at: 975ed5515 — with `OpMathFunc2Float` out of `pure_nullary` it is named.
-use loft_ir;
-use loft_opt;
+// @ARGS: --lib selfhost/crt/src --lib lib/loft_ir/src --lib lib/loft_opt/src
 use load;
 use ir;
 use own;

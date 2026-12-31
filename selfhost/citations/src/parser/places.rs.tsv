@@ -1,0 +1,31 @@
+uncarried	0
+port	selfhost/src/el_diag.loft
+port	selfhost/src/el_amp_advice.loft
+port	selfhost/src/el_ex_place.loft
+port	selfhost/src/el_ex_link.loft
+port	selfhost/src/el_convert.loft
+port	selfhost/src/el_ex_pattern.loft
+port	selfhost/src/el_vars.loft
+port	selfhost/src/el_ex_declare.loft
+port	selfhost/src/el_ex_place_compound.loft
+port	selfhost/src/el_ex_place_literal.loft
+port	selfhost/src/el_ex_place_record.loft
+port	selfhost/src/el_ex_place_type.loft
+registered	@C90	The port keeps the decision in this file.	selfhost/src/el_cell.loft
+registered	@FR-B-Ref-Repoint	The port keeps the rule in this file.	selfhost/src/el_ex_assign.loft
+registered	@FR-H-ConstRecord	The port keeps the rule in this file.	lib/loft_ir/src/consts.loft
+registered	@FR-O-Borrow-Scalar	The port keeps the rule in this file.	selfhost/src/scope.loft
+registered	@P387	The port names the case in this file.	lib/loft_vm/src/state.loft
+registered	@PLN244	A plan tag; the port names the plan in this file.	lib/loft_syntax/src/syntax.loft
+registered	DIAGNOSTICS.md	A page the comment points at; the port points at it in this file.	lib/loft_syntax/src/diagnostics.loft
+registered	E0308	An error of rustc in a comment, on a shape `--native` once wrote for it.
+registered	PRIORITY.md	A page the comment points at; the port points at it in this file.	selfhost/src/el_par.loft
+registered	formal/binding.md	A page the comment points at; the port points at it in this file.	selfhost/src/el_ex_vector.loft
+registered	loft#1276	The port names the case in this file.	selfhost/src/el_ex_closure.loft
+registered	loft#1469	The port names the case in this file.	selfhost/src/el_ex_match.loft
+registered	loft#1641	The port names the case in this file.	selfhost/src/el_ex_base.loft
+registered	loft#1673	The port answers as the Rust does, on both backends: `rules/binding/B-Ref-Uniform/1673-a-tuple-link-is-read-and-written-whole-like-a-tuple.loft`.
+registered	loft#2075	The port answers as the Rust does, on both backends: `rules/types/P-Opt-Ty/an-optional-tuple-capture-is-the-in-flight-absent-tuple.loft`.
+registered	loft#2424	The port answers as the Rust does, on both backends: `rules/binding/B-Ref-Alias/one-place-named-through-ref-parameters-and-links-is-one-place.loft`.
+registered	loft#2425	The port answers as the Rust does, on both backends: `rules/binding/B-Ref-Repoint/2425-a-write-before-a-repoint-writes-the-first-place.loft`.
+registered	loft#2520	The port names the case in this file.	selfhost/src/el_ex_match.loft

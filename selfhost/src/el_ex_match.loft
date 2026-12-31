@@ -37,19 +37,21 @@ use el_ex_link;
 use el_vp_census;
 use el_ex_closure;
 use el_ex_into;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 use el_ex_loop;
 use el_ex_tuple;
 use el_ex_proof;
 use el_ex_member;
 use el_diag;
 use el_ex_object;
-use el_ex_place;
+use el_ex_place_literal;
+use diagnostics;
 use scope_par_writes;
 use scope_par_safety;
 use el_ex_substitute;
 use el_ex_match_checks;
 use el_ex_cover;
+use el_ex_report;
 
 pub fn link_nullable(e: el::El, t: ir::TypeT) -> boolean {
   match t {
@@ -297,7 +299,7 @@ pub fn match_expr(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector
     match e.p.nodes[ua] {
       SArm { pats: ups } => {
         for up in ups {
-          el_ex_place::unqualify_pattern(e, up);
+          el_ex_place_literal::unqualify_pattern(e, up);
         }
         if !e.first_pass {
           names: vector<text> = [];
@@ -315,7 +317,25 @@ pub fn match_expr(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector
   vars.arm_expect = kept_arm.tp;
   vars.enum_hint = prev_eh;
   vars.stmt_construct = prev_stmt;
+  // `@FR-E-Report` — a `null` arm owns the null of an absent subject.
+  if !e.first_pass && takes_null(e, arms) {
+    r = ex(el_ex_report::silence_held_first(e, r.code), r.tp);
+  }
   r
+}
+
+// Has one of `arms` the pattern `null`?
+fn takes_null(e: el::El, arms: vector<integer>) -> boolean {
+  for an in arms {
+    if e.p.nodes[an] is SArm { pats } {
+      for pn in pats {
+        if pat_is_null(e, pn) || len([for g in el_ex_subpattern::grouped(e, pn) if pat_is_null(e, g) { 1 }]) > 0 {
+          return true;
+        }
+      }
+    }
+  }
+  false
 }
 
 // `Parser::match_subject_shape`: `<shape>/<type>[<borrows>]` — a literal, a parameter, a local,
@@ -456,6 +476,37 @@ fn tuple_place(e: el::El, vars: el_vars::Vars, x: Ex, subject: integer) -> Ex? {
   }
 }
 
+// A match over a value that is none to match — it got no type because a name in it is unknown, or
+// it never comes (`match panic("x") { … }`) — is refused as Rust refuses it, and the arms are read
+// on, so what else they name is reported beside it.  `false` where an arm is neither a variant's
+// nor `_`: any other pattern ends Rust's reading of the match.
+fn match_of_no_value(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector<integer>) -> boolean {
+  bodies: vector<integer> = [];
+  for an in arms {
+    match e.p.nodes[an] {
+      SArm { pats, guard, body } => {
+        for p in pats {
+          if !(e.p.nodes[p] is PName || e.p.nodes[p] is PWild) {
+            return false;
+          }
+        }
+        if guard != null {
+          return false;
+        }
+        if body != null {
+          bodies += [body!];
+        }
+      },
+      _ => return false
+    }
+  }
+  el::diag_error(e, e.p.nodes[subject].at, "match requires an enum, struct, or scalar type");
+  for one in bodies {
+    _ = el_ex_assign::expression(e, vars, one);
+  }
+  true
+}
+
 #long "inherited"
 fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vector<integer>, node: integer = -1, arm_eh: integer = -1) -> Ex {
   if el_trace::on() {
@@ -593,10 +644,20 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     held_set = el_ir::v_set(held, x.code);
     x = ex(ir::NdVar { n: held }, ht);
   }
+  // `@FR-E-Report` — a place read in place is one access however many tests and bindings name it:
+  // they read it silently, and `first_read_reports` gives the line to the first.
+  place = x.code;
+  in_place = !e.first_pass && (sd >= 0 || plain_struct) && el_ex_report::reports(e, place);
+  if in_place {
+    x = ex(el_ex_report::silence_all(e, place), x.tp);
+  }
   pd = struct_ref(e, el_types::base(st));
   if !scalar_subject && !enum_subject && sd < 0 && pd >= 0 && el::def(e, pd).def_type == el::DT_STRUCT {
     // A text answer bound to a local is written into it arm by arm (`text_branch_into`).
     sm = struct_match(e, vars, x, pd, arms, subject_nullable: subject_nullable, match_at: match_at);
+    if in_place {
+      sm = ex(el_ex_report::first_read_reports(e, sm.code, place, takes_null(e, arms)), sm.tp);
+    }
     if held_set == null || e.first_pass {
       return sm;
     }
@@ -622,11 +683,17 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
     return stream_match(e, vars, x, arms, node);
   }
   if !scalar_subject && !enum_subject && sd < 0 {
-    if !el_types::is_unknown(st) {
+    // (A name nobody declared answers `never`; without a report the type is this pass's own gap.)
+    untyped = el_types::is_unknown(st) || st is TyNever;
+    valueless = (untyped && diagnostics::has_errors(e.diags)) || st is TyVoid;
+    if !e.first_pass && valueless && match_of_no_value(e, vars, subject, arms) {
+      return ex(ir::NdNull, ir::TyNever);
+    }
+    if !el_types::is_unknown(st) && !(e.first_pass && valueless) {
       el::refuse(e, "a match on this type: {type_kind(st)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
-    if !e.first_pass {
+    if !e.first_pass || !el_types::is_unknown(st) {
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
   }
@@ -837,7 +904,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         // guard alone.
         arm_facts = el_ex_proof::fact_mark(vars);
         if sd >= 0 && held_set == null && len(arm_discs) > 0 && !arm_discs.contains(0) && env_variable("LOFT_NO_ARM_VARIANT_PROOF") == null {
-          el_ex_proof::prove_variant(vars, x.code, arm_discs);
+          el_ex_proof::prove_variant(vars, place, arm_discs);
         }
         ug: ir::Node? = null;
         if guard != null {
@@ -865,13 +932,11 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         if scalar_subject && last_unguarded {
           covers += [for cp in pats { el_ex_cover::cover_of(e, cp, st) }];
         }
-        // (An open tuple result — a `null` member, loft#1682 — expects nothing of the next arm:
-        // the arms join member by member below.)
         was_unsettled = unsettled(result);
-        expected = if was_unsettled || el_ex_if::open_tuple_arm(e, result) { ir::TyUnknown { n: 0 } } else { el_ex_if::arm_expectation(result) };
+        expected = next_arm_expects(e, result);
         facts = el_ex_proof::assume_guard(e, vars, ug);
         if sd >= 0 && held_set == null && len(arm_discs) > 0 && !arm_discs.contains(0) && env_variable("LOFT_NO_ARM_VARIANT_PROOF") == null {
-          el_ex_proof::prove_variant(vars, x.code, arm_discs);
+          el_ex_proof::prove_variant(vars, place, arm_discs);
         }
         vars.proven += cap_proof;
         b = el_ex_pattern::arm_body(e, vars, body, expected);
@@ -885,7 +950,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         if body != null && !(el_types::base(eexp) is TyVector) && el_types::base(vars.arm_expect) is TyVector && el_ex_literal::syntax_tail_empty(e, body!) {
           eexp = el_types::without_deps(el_types::base(vars.arm_expect));
         }
-        if body != null && !(el_types::base(eexp) is TyVector) && node >= 0 && el_ex_deliver::tail_syntax(e, vars.body) == node && e.context >= 0 && el_ex_literal::syntax_tail_empty(e, body!) {
+        if body != null && !(el_types::base(eexp) is TyVector) && node >= 0 && el_ex_deliver_syntax::tail_syntax(e, vars.body) == node && e.context >= 0 && el_ex_literal::syntax_tail_empty(e, body!) {
           dret = el::def(e, e.context).returned[0] ?? ir::TyVoid;
           if el_types::base(dret) is TyVector {
             eexp = el_types::without_deps(el_types::base(dret));
@@ -950,14 +1015,14 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         tuple_open_join = !unsettled(result) && (el_ex_if::open_tuple(result) || el_ex_if::open_tuple(b.tp)) && el_types::base(result) is TyTuple && el_types::base(b.tp) is TyTuple;
         tuple_diff_join = !unsettled(result) && !tuple_open_join && el_types::base(result) is TyTuple && el_types::base(b.tp) is TyTuple && !el_types::is_equal(e, el_types::without_deps(result), el_types::without_deps(b.tp));
         tj_cand = if tuple_open_join || tuple_diff_join { el_ex_if::join_tuple_arms(e, result, b.tp) } else { null };
-        record_arm = if !unsettled(result) && el_ex_if::open_tuple_arm(e, result) { el_ex_if::join_record_beside_open(e, vars, result, b) } else { null };
+        record_arm = joined_record_arm(e, vars, result, b);
         if record_arm != null {
           // Beside a call's record the join is a record: the arms so far are built into one each
           // (`reconvert_null_tuple_arms`, loft#3480).
           b = record_arm!;
           result = b.tp;
           for oa in out {
-            if el_types::base(oa.tp) is TyTuple {
+            if el_ex_if::arm_takes_record(e, oa.tp, result) {
               boxed = el_ex_if::arm_into_record(e, vars, ex(oa.code, oa.tp), result);
               out[oa#index].code = boxed.code;
               out[oa#index].tp = boxed.tp;
@@ -1192,6 +1257,7 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
         }
       }
     }
+    // `@FR-M-Exhaust` — each variant has its own arm, or there is a `_`.
     if len(missing) > 0 {
       mat_ex = if node >= 0 { e.p.nodes[node].at } else { e.at };
       el::diag_error(e, mat_ex, "match on {el::def(e, en_chk).name} is not exhaustive — missing: {missing.join(\", \")}; add the missing variants or a '_ =>' wildcard");
@@ -1316,7 +1382,10 @@ fn match_expr_inner(e: el::El, vars: el_vars::Vars, subject: integer, arms: vect
       return own_match_arms(e, vars, ex(el_ir::v_block([held_set!] + hoisted_caps + [chain], result, "match"), result));
     }
     if len(hoisted_caps) > 0 {
-      return own_match_arms(e, vars, ex(el_ir::v_block(hoisted_caps + [chain], result, "match"), result));
+      chain = el_ir::v_block(hoisted_caps + [chain], result, "match");
+    }
+    if in_place {
+      chain = el_ex_report::first_read_reports(e, chain, place, takes_null(e, arms));
     }
     return own_match_arms(e, vars, ex(chain, result));
   }
@@ -1570,13 +1639,26 @@ pub fn tuple_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>,
           tg = tgx.code;
           el_ex_match_checks::record_guard(e, guard!, tgx.code);
         }
-        expected = if unsettled(result) { ir::TyUnknown { n: 0 } } else { el_ex_if::arm_expectation(result) };
+        expected = next_arm_expects(e, result);
         b = el_ex_pattern::empty_vector_arm(e, vars, body, expected) ?? el_ex_pattern::arm_body(e, vars, body, expected);
         for tal in rev(arm_names) {
           el_vars::restore_name(vars, tal.name, tal.nr);
         }
         if root_alias {
           vars.capture_aliases.remove(len(vars.capture_aliases) - 1);
+        }
+        trj = joined_record_arm(e, vars, result, b);
+        if trj != null {
+          b = trj!;
+          result = b.tp;
+          for ta0 in out {
+            if el_ex_if::arm_takes_record(e, ta0.tp, result) {
+              boxed = el_ex_if::arm_into_record(e, vars, ex(ta0.code, ta0.tp), result);
+              out[ta0#index].code = boxed.code;
+              out[ta0#index].tp = boxed.tp;
+              result = el_ex_if::joined_record(e, result, boxed);
+            }
+          }
         }
         is_t_null = b.tp is TyNull && ((el_ir::unspan(b.code) is NdNull) || el_convert::convert_null_leaves(e, b.code, ir::NdNull, ir::TyNull) != null);
         if b.tp is TyNull {
@@ -2105,10 +2187,15 @@ pub fn struct_match(e: el::El, vars: el_vars::Vars, x: Ex, pd: integer, arms: ve
           ug = g.code;
           el_ex_match_checks::record_guard(e, guard!, g.code);
         }
-        expected = if unsettled(result) { ir::TyUnknown { n: 0 } } else { el_ex_if::arm_expectation(result) };
+        expected = next_arm_expects(e, result);
         facts = el_ex_proof::assume_guard(e, vars, ug);
         b = el_ex_pattern::arm_body(e, vars, body, expected);
         forget_facts(vars, facts);
+        srj = joined_record_arm(e, vars, result, b);
+        if srj != null {
+          b = srj!;
+          result = arms_into_record(e, vars, out, b.tp);
+        }
         if b.tp is TyNull || (!e.first_pass && el_ir::is_null(b.code)) {
           null_arm = true;
         }
@@ -2279,6 +2366,39 @@ pub fn match_borrow_source(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integ
   -1
 }
 
+// What the next arm's body is read against, the arms so far answering `result`.  An open tuple (a `null`
+// member, loft#1682) expects nothing of it: the arms join member by member.
+fn next_arm_expects(e: el::El, result: ir::TypeT) -> ir::TypeT {
+  if unsettled(result) || el_ex_if::open_tuple_arm(e, result) { ir::TyUnknown { n: 0 } } else { el_ex_if::arm_expectation(result) }
+}
+
+// `@FR-T-Record`, `@FR-N-Join` (loft#3480, loft#3486) — the arm `b` where it and the arms so far, which
+// answer `result`, meet in a tuple's record, whichever of them has the member that may be absent.  Null
+// where they meet in no record.  The arms so far follow (`arms_into_record`).
+fn joined_record_arm(e: el::El, vars: el_vars::Vars, result: ir::TypeT, b: Ex) -> Ex? {
+  if unsettled(result) {
+    null
+  } else if el_ex_if::open_tuple_arm(e, result) {
+    el_ex_if::join_record_beside_open(e, vars, result, b)
+  } else {
+    el_ex_if::join_wider_record(e, vars, result, b)
+  }
+}
+
+// The arms so far, `out`, built into the record `to` their join is; answers `to` with what they borrow.
+fn arms_into_record(e: el::El, vars: el_vars::Vars, out: vector<SMArm>, to: ir::TypeT) -> ir::TypeT {
+  joined = to;
+  for a in out {
+    if el_ex_if::arm_takes_record(e, a.tp, joined) {
+      boxed = el_ex_if::arm_into_record(e, vars, ex(a.code, a.tp), joined);
+      out[a#index].code = boxed.code;
+      out[a#index].tp = boxed.tp;
+      joined = el_ex_if::joined_record(e, joined, boxed);
+    }
+  }
+  joined
+}
+
 // `join_arm_into` (`joined_deps` over `arm_join_type`) for a function value: a `match` of lambdas
 // carries every arm's closure record, as the `if` twin does, not the first arm's alone.
 // `join_arm_into`'s integer half (`@FR-I-Join`): two integer arms join to the UNION of their
@@ -2308,7 +2428,7 @@ pub fn join_int_arm(e: el::El, vars: el_vars::Vars, result: ir::TypeT, arm: Ex, 
   at = arm.tp;
   match result {
     TyInteger { spec: rs } => {
-      if rs.forced_size > 0 && arm.tp is TyInteger && !(arm.tp == result) && el_convert::value_fits(e, vars, arm.code, result) {
+      if rs.forced_size > 0 && arm.tp is TyInteger && !(arm.tp == result) && el_convert::value_fits(e, vars, arm.code, result, proven: false) {
         at = result;
       }
     },
@@ -2567,24 +2687,38 @@ fn rest_text(e: el::El, item: integer) -> text {
   out
 }
 
-// A typed rest (`xs: integer*`) names the element's own type; one that names another is refused.
-fn repeats_the_element(e: el::El, item: integer, element: ir::TypeT, sed: integer) -> boolean {
+// The name alone the pattern node `pn` is written as, "" for any other form and for `_`.
+fn plain_name(e: el::El, pn: integer) -> text {
+  match e.p.nodes[pn] {
+    PName { name, member, fields, braces } => if member == "" && !braces && len(fields) == 0 && name != "_" { name } else { "" },
+    _ => ""
+  }
+}
+
+// A typed rest (`xs: integer*`) or capture (`x: integer`) over elements that are no struct enum names the element's
+// own type (`@FR-P-Rep-Scalar`); one that names another is refused.
+fn names_the_element(e: el::El, item: integer, element: ir::TypeT, sed: integer) {
+  if sed >= 0 {
+    return;
+  }
   match e.p.nodes[item] {
     PCap { name: cn, pat: cp } => {
-      match e.p.nodes[cp ?? item] {
+      many = "";
+      said = match e.p.nodes[cp ?? item] {
         PQuant { quant, pat: qp } => {
-          named = match e.p.nodes[qp ?? item] { PName { name: qn, member: qm, braces: qb } => if qm == "" && !qb { qn } else { "" }, _ => "" };
-          if sed < 0 && named != "" && named != "_" && el_types::type_var(e, element) < 0 && named != el_convert::source_type_name(e, element) && named != el_types::elem_name(e, element) && el::def_nr(e, named) >= 0 {
-            el::error_past(e, el::past_node(e, item), "a scalar repetition `{cn}:{named}{quant}` must match the vector's element type {el_convert::source_type_name(e, element)}");
-            return false;
-          }
+          many = quant;
+          plain_name(e, qp ?? item)
         },
-        _ => {}
+        _ => plain_name(e, cp ?? item)
+      };
+      want = el_convert::source_type_name(e, element);
+      if said == "" || said == want {
+        return;
       }
+      el::error_past(e, el::past_node(e, item), if many == "" { "a scalar capture `{cn}:{said}` must match the element type {want}" } else { "a scalar repetition `{cn}:{said}{many}` must match the vector's element type {want}" });
     },
     _ => {}
   }
-  true
 }
 
 // `build_lexeme_literal_match`: is the token `x` some variant whose `#lexeme` field equals the text
@@ -2791,7 +2925,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
         }
         if guard != null && len(vars.cursor) > 0 {
           if !e.first_pass {
-            el::diag_error(e, guard!, "a guard is not supported on a cursor match arm — it would advance the cursor before the guard is tested; test inside the arm body instead");
+            el::diag_error(e, el::past_node(e, guard!), "a guard is not supported on a cursor match arm — it would advance the cursor before the guard is tested; test inside the arm body instead");
           }
           guard = null;
         }
@@ -2870,13 +3004,13 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
           ag: ir::Node? = null;
           if guard != null {
             agx = el_ex_assign::expression(e, vars, guard!);
-            if !e.first_pass && !(agx.tp is TyBoolean) && !el_types::is_unknown(agx.tp) {
-              el::diag_error(e, el_ex_null::node_start(e, guard!), "guard must be boolean, got {el_convert::source_type_name(e, agx.tp)}");
+            if !e.first_pass && !(agx.tp is TyBoolean) {
+              agx = el_ex_pattern::condition(e, vars, agx, "a guard", el_ex_null::node_start(e, guard!)) ?? agx;
             }
             ag = agx.code;
             el_ex_match_checks::record_guard(e, guard!, agx.code);
           }
-          aexpected = if unsettled(result) { ir::TyUnknown { n: 0 } } else { el_ex_if::arm_expectation(result) };
+          aexpected = next_arm_expects(e, result);
           // (The body is read outside cursor mode, `outside_cursor_mode`: a match it holds is
           // its own.)
           aarm_cursor = vars.cursor;
@@ -2893,6 +3027,11 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
           }
           if ab.tp is TyNull {
             has_null_arm = true;
+          }
+          arj = joined_record_arm(e, vars, result, ab);
+          if arj != null {
+            ab = arj!;
+            result = arms_into_record(e, vars, out, ab.tp);
           }
           if !el_ex_if::ends_in_halt(e, ab.code) {
             aslot_join = if e.first_pass || unsettled(result) { null } else { slot_beside_record(e, result, ab) };
@@ -2981,7 +3120,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
                 }
                 return void;
               }
-              el::mistake(e, pn, "expected slice pattern '[...]', 'null' or '_' in vector match arm");
+              el::mistake(e, e.p.nodes[pn].at, "expected slice pattern '[...]', 'null' or '_' in vector match arm");
               return void;
             }
             bv = pattern_bind(vars, bn, x.tp, names);
@@ -3000,8 +3139,8 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
         // (`match_guard`); a guarded arm covers no length, and a guarded `_` is its guard alone.
         if guard != null {
           g = el_ex_assign::expression(e, vars, guard!);
-          if !e.first_pass && !(g.tp is TyBoolean) && !el_types::is_unknown(g.tp) {
-            el::diag_error(e, el_ex_null::node_start(e, guard!), "guard must be boolean, got {el_convert::source_type_name(e, g.tp)}");
+          if !e.first_pass && !(g.tp is TyBoolean) {
+            g = el_ex_pattern::condition(e, vars, g, "a guard", el_ex_null::node_start(e, guard!)) ?? g;
           }
           el_ex_match_checks::record_guard(e, guard!, g.code);
           gc = if len(binds) > 0 { el_ir::v_block(binds + [g.code], ir::TyBoolean, "match_guard") } else { g.code };
@@ -3014,7 +3153,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
           }
           total = false;
         }
-        expected = if unsettled(result) { ir::TyUnknown { n: 0 } } else { el_ex_if::arm_expectation(result) };
+        expected = next_arm_expects(e, result);
         arm_cursor = vars.cursor;
         vars.cursor = [];
         taken = [for tv in vars.cursor_taken { tv }];
@@ -3031,6 +3170,11 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
         }
         if b.tp is TyNull {
           has_null_arm = true;
+        }
+        vrj = joined_record_arm(e, vars, result, b);
+        if vrj != null {
+          b = vrj!;
+          result = arms_into_record(e, vars, out, b.tp);
         }
         if !el_ex_if::ends_in_halt(e, b.code) {
           slot_join = if e.first_pass || unsettled(result) { null } else { slot_beside_record(e, result, b) };
@@ -3098,7 +3242,7 @@ pub fn vector_match(e: el::El, vars: el_vars::Vars, x: Ex, arms: vector<integer>
   // (Only over a PARAMETER: over a local vector Rust renames the return buffer onto a work
   // reference of its own, `__ref_1`, which is not carried — that stays refused below.)
   subj_param = match el_ir::unspan(x.code) { NdVar { n: xs } => vars.vars[xs].argument, _ => false };
-  is_tail_match = el_ex_deliver::tail_syntax(e, vars.body) >= 0 && match e.p.nodes[el_ex_deliver::tail_syntax(e, vars.body)] { SMatch { arms: tma } => len(tma) == len(arms) && (len(arms) == 0 || tma[0] == arms[0]), _ => false };
+  is_tail_match = el_ex_deliver_syntax::tail_syntax(e, vars.body) >= 0 && match e.p.nodes[el_ex_deliver_syntax::tail_syntax(e, vars.body)] { SMatch { arms: tma } => len(tma) == len(arms) && (len(arms) == 0 || tma[0] == arms[0]), _ => false };
   record_tail = (el_types::base(result) is TyReference || el_types::struct_enum_def(el_types::base(result)) >= 0) && !bind && (subj_param || is_tail_match);
   opt_vec_tail = (result is TyOptional || has_null_arm) && el_types::base(result) is TyVector && !bind && (subj_param || is_tail_match);
   // (A RECORD match BOUND to a local (`one = match v { [first, ..] => first, _ => P {…} }`)
@@ -4004,9 +4148,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   for el0 in elems {
     if slice_rest(e, el0) {
       spelled = match e.p.nodes[el0] { PRest { name: rn } => "..{rn}", _ => rest_text(e, el0) };
-      if !repeats_the_element(e, el0, elm, sed) {
-        return null;
-      }
+      if !e.first_pass { names_the_element(e, el0, elm, sed); }
       if has_rest {
         second_rest(e, el0, spelled, rest_as);
         return null;
@@ -4036,7 +4178,11 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     }
     pn = np.pat;
     // `p: Pt` names the element's type, not a pattern of it: the capture alone.
-    if e.p.nodes[pn] is PWild || (np.name != "" && names_type(e, pn, elm)) {
+    typed = sed < 0 && np.name != "" && !is_nullable_wrapper(e, elm) && plain_name(e, pn) != "";
+    if typed && !e.first_pass {
+      names_the_element(e, el0, elm, sed);
+    }
+    if typed || e.p.nodes[pn] is PWild || (np.name != "" && names_type(e, pn, elm)) {
       continue;
     }
     at = slice_place_at(e, place, pos);

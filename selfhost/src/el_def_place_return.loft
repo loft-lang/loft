@@ -28,7 +28,6 @@ use el_op_def;
 use el_schema;
 use el_cell;
 use el_trace;
-use el_ex_deliver;
 use el_ex_tuple;
 use el_ex_link;
 use el_walk_replace;
@@ -79,7 +78,7 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
     NdBlock { block } => {
       bn = block[0].name;
       if bn == "Object" || bn == "Vector" || bn == "EnumUnitLit" || bn == "Formatted string" {
-        if marks[1] == 0 { marks[1] = PLACE_UNREAD; }
+        if marks[1] == 0 { marks[1] = PLACE_TEMP; }
       } else if len(block[0].operators) > 0 {
         inner_env = env + block[0].operators;
         if bn == "tuple_field_place" && len(block[0].operators) > 0 {
@@ -147,7 +146,7 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
       if direct && v >= 0 && v < len(vars.vars) {
         vb = el_types::base(el_vars::tp(vars, v));
         roots = vb is TyRefVar || vb is TyReference || vb is TyVector || el_definitions::keyed(vb) || match vb { TyEnum { is_ref } => is_ref, _ => false };
-        if (!vars.vars[v].argument || roots) && el_binder_refusal::refuse_binder_link(e, vars, v, "return", -1) {
+        if (!vars.vars[v].argument || roots) && el_binder_refusal::refuse_binder_link(e, vars, v, "return", marks[6]!) {
           marks[1] = PLACE_REFUSED;
           return;
         }
@@ -188,8 +187,8 @@ fn place_leaf_roots(e: el::El, vars: el_vars::Vars, n: ir::Node, env: vector<ir:
       // `PlaceRoot::Local` (`resolve_place_leaf_root`'s `user_owned_local`).  A plain bind of a
       // part (`q = w.items[0]`) is a copy (`@FR-B-Copy`): Rust types it as borrowing nothing when
       // the exits are checked, a later pass making it a view where only read.  Here it may
-      // already borrow, so only a `&` the program wrote makes it a link.
-      amp_made = vars.amp_places.contains(v) || vars.amp_vectors.contains(v) || vars.amp_keyed.contains(v);
+      // already borrow, so only a `&` the program wrote makes it a link, or the record held for one.
+      amp_made = vars.amp_places.contains(v) || vars.amp_vectors.contains(v) || vars.amp_keyed.contains(v) || len([for h in vars.links.held if h.held == v { 1 }]) > 0;
       if v >= 0 && v < len(vars.vars) && !vars.vars[v].argument && !el_vars::is_compiler_generated(vars, v) && !(el_types::base(el_vars::tp(vars, v)) is TyRefVar) && (len(el_types::deps(el_vars::tp(vars, v))) == 0 || !amp_made) && !el_definitions::bound_to_ref_call(e, env, v) {
         if marks[1] == 0 {
           marks[1] = PLACE_LOCAL;
@@ -292,13 +291,21 @@ fn scalar_place_read_to_field(e: el::El, n: ir::Node) -> ir::Node {
   }
 }
 
-pub fn finalize_place_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rt: ir::TypeT) -> ir::Node {
+// `tail` is the node of the body's last expression, -1 for none: what is refused is told there.
+pub fn finalize_place_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, rt: ir::TypeT, tail: integer) -> ir::Node {
   code = code_in;
+  first = if tail >= 0 { el_ex_null::node_start(e, tail) } else { -1 };
+  start = if tail >= 0 && first <= 0 { e.p.nodes[tail]!.at } else { first };
+  at = match e.p.nodes[if tail >= 0 { tail } else { 0 }]! {
+    SMember { at: op } => el::pos_at(e, op),
+    SBin { at: op } => el::pos_at(e, op),
+    _ => el::start_pos_at(e, start)
+  };
   // A generator's iterator lives in no caller store (`parse_return_type`).
   if el_types::base(rt) is TyIterator {
     if !e.first_pass {
       rd = el_ex_base::display_type_name(e, el_types::base(rt));
-      el::diag_error(e, -1, "a generator cannot return a place (`-> &{rd}`) — an iterator produces values lazily and lives in no caller store; return `-> {rd}` instead");
+      el::diag_error_pos(e, at.file, at.line, at.pos, "a generator cannot return a place (`-> &{rd}`) — an iterator produces values lazily and lives in no caller store; return `-> {rd}` instead");
     }
     return code;
   }
@@ -312,7 +319,7 @@ pub fn finalize_place_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, 
     }
     code = ir::NdBlock { block: [bl] };
   }
-  marks = [-1, 0, 0, -1, -1, -1];
+  marks = [-1, 0, 0, -1, -1, -1, start];
   collect_return_roots(e, vars, code, bl.operators, marks);
   if len(bl.operators) > 0 && !(el_ir::unspan(bl.operators[-1]!) is NdReturn) {
     marks[2] = 1;
@@ -360,14 +367,14 @@ pub fn finalize_place_return(e: el::El, vars: el_vars::Vars, code_in: ir::Node, 
     }
     return ir::NdBlock { block: [bl] };
   } else if !e.first_pass {
-    place_return_error(e, vars, marks, rt);
+    place_return_error(e, vars, marks, rt, at);
   }
   code
 }
 
 // `check_place_return_value`'s diagnostics: an exit rooted in an owned local or in no place, two
 // parameters rooting the exits, or only `null` exits with no single parameter to tie them to.
-fn place_return_error(e: el::El, vars: el_vars::Vars, marks: vector<integer>, rt: ir::TypeT) {
+fn place_return_error(e: el::El, vars: el_vars::Vars, marks: vector<integer>, rt: ir::TypeT, at: ir::Position) {
   fname = el_dispatch::original_name(el::def(e, e.context).name);
   rd = el_ex_base::display_type_name(e, rt);
   if marks[1] == PLACE_REFUSED {
@@ -375,19 +382,19 @@ fn place_return_error(e: el::El, vars: el_vars::Vars, marks: vector<integer>, rt
   }
   if marks[1] == PLACE_BYVAL {
     pn = el_vars::written_name_of(vars, marks[3]);
-    el::diag_error(e, -1, "'{fname}' cannot return a place from by-value parameter '{pn}' — it is a copy in '{fname}'s frame; declare `{pn}: &…` or return by value");
+    el::diag_error_pos(e, at.file, at.line, at.pos, "'{fname}' cannot return a place from by-value parameter '{pn}' — it is a copy in '{fname}'s frame; declare `{pn}: &…` or return by value");
   } else if marks[1] == PLACE_CONST {
     pn = el_vars::written_name_of(vars, marks[3]);
-    el::diag_error(e, -1, "'{fname}' returns a writable `&{rd}` place from `const` parameter '{pn}' — declare `-> const &{rd}`, remove `const` on '{pn}', or return by value");
+    el::diag_error_pos(e, at.file, at.line, at.pos, "'{fname}' returns a writable `&{rd}` place from `const` parameter '{pn}' — declare `-> const &{rd}`, remove `const` on '{pn}', or return by value");
   } else if marks[1] == PLACE_LOCAL {
-    el::diag_error(e, -1, "'{fname}' cannot return a place rooted in local '{el_vars::written_name_of(vars, marks[3])}' — its frame is freed when '{fname}' returns");
+    el::diag_error_pos(e, at.file, at.line, at.pos, "'{fname}' cannot return a place rooted in local '{el_vars::written_name_of(vars, marks[3])}' — its frame is freed when '{fname}' returns");
   } else if marks[1] == PLACE_TEMP {
-    el::diag_error(e, -1, "'{fname}' is declared `-> &{rd}`, which must return an addressable place in one parameter, not a temporary or computed value");
+    el::diag_error_pos(e, at.file, at.line, at.pos, "'{fname}' is declared `-> &{rd}`, which must return an addressable place in one parameter, not a temporary or computed value");
   } else if marks[1] == 0 && marks[0] == -2 {
     attrs = el::def(e, e.context).attributes;
-    el::diag_error(e, -1, "'{fname}' returns a place from more than one parameter ('{attrs[marks[4]]!.name}', '{attrs[marks[5]]!.name}') — a `-> &{rd}` function must borrow from a single parameter so callers can track its container");
+    el::diag_error_pos(e, at.file, at.line, at.pos, "'{fname}' returns a place from more than one parameter ('{attrs[marks[4]]!.name}', '{attrs[marks[5]]!.name}') — a `-> &{rd}` function must borrow from a single parameter so callers can track its container");
   } else if marks[1] == PLACE_NO_PARAM {
-    el::diag_error(e, -1, "'{fname}' is declared `-> &{rd}` and must borrow a place from one parameter");
+    el::diag_error_pos(e, at.file, at.line, at.pos, "'{fname}' is declared `-> &{rd}` and must borrow a place from one parameter");
   } else {
     el::refuse(e, "a `&` return that does not name a place in one parameter");
   }

@@ -1,0 +1,66 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — what `loft` keeps of a program it compiled, and where it works, is this user's alone: made closed to the
+// others, used again, and never run once another could have written it.
+//
+// CHANNEL: what the program prints and what `loft` says; the owner's rights on the files, by a shell.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --no-warnings
+use kept_files::(told, on_windows);
+
+fn has(lines: const vector<text>, part: text) -> boolean {
+  for l in lines { if l.contains(part) { return true; } }
+  false
+}
+
+fn test_a_kept_binary_is_closed_to_others_and_used_again() {
+  if on_windows() { return; }
+  l = told(`"$loft" --native p.loft; b=$(ls .loft/cache/native-*); mode .loft/cache; for f in .loft/cache/*; do mode "$f"; done
+LOFT_TIMING=1 "$loft" --native p.loft 2>&1; [ "$b" = "$(ls .loft/cache/native-*)" ] && echo same
+LOFT_NATIVE_KEEP_SYMBOLS=1 "$loft" --native p.loft; [ "$b" = "$(ls .loft/cache/native-*)" ] && echo same
+case "$(head -c 4 "$b" | tail -c 3)" in ELF) grep -q .symtab "$b" && echo named;; *) echo named;; esac`, []);
+  assert(len([for x in l if x == "ran" { 1 }]) == 3 && len([for x in l if x == "same" { 1 }]) == 2 && has(l, "named"), "{l}");
+  for x in l { if (x.starts_with("-") || x.starts_with("d")) && x.len() == 10 { assert(x.ends_with("------"), "a kept file is open to others: {l}"); } }
+}
+
+fn test_a_kept_binary_another_could_have_written_is_not_run() {
+  if on_windows() { return; }
+  l = told(`"$loft" --native p.loft; b=$(ls .loft/cache/native-*)
+printf '#!/bin/sh\necho planted\n' > "$b"; chmod 777 "$b"; "$loft" --native p.loft 2>&1
+printf '#!/bin/sh\necho planted\n' > other; chmod 700 other; rm "$b"; ln -s ../../other "$b"; "$loft" --native p.loft 2>&1`, []);
+  assert(!has(l, "planted"), "the planted program ran: {l}");
+  assert(len([for x in l if x == "ran" { 1 }]) == 3, "the program is built again: {l}");
+  assert(len([for x in l if x.contains("rejecting suspicious cached binary") { 1 }]) == 2, "it is said: {l}");
+}
+
+fn test_starts_at_one_time_leave_each_other_alone() {
+  l = told(`mkdir home; export LOFT_HOME="$d/home" LOFT_STDLIB_CACHE=1 XDG_CACHE_HOME="$d/cache"
+for k in 1 2 3 4 5 6 7 8; do mkdir $k; cp p.loft $k/; done; (cd 1 && "$loft" p.loft)
+for round in 1 2 3; do pids=
+  for k in 1 2 3 4 5 6 7 8; do (cd $k && exec "$loft" p.loft > said 2>&1) & pids="$pids $!"; done
+  for p in $pids; do wait $p || echo "a start failed"; done
+  for k in 1 2 3 4 5 6 7 8; do [ "$(cat $k/said)" = ran ] || cat $k/said; done; done
+echo whole`, []);
+  assert(l == ["ran", "whole"], "{l}");
+}
+
+fn test_builds_of_one_program_at_one_time_each_run_a_whole_one() {
+  l = told(`for round in 1 2 3; do rm -rf .loft; pids=
+  for k in 1 2 3 4 5 6; do "$loft" --native p.loft > said$k 2>&1 & pids="$pids $!"; done
+  for p in $pids; do wait $p || echo "a run failed"; done
+  for k in 1 2 3 4 5 6; do [ "$(cat said$k)" = ran ] || cat said$k; done; done
+echo whole`, []);
+  assert(l == ["whole"], "{l}");
+}
+
+fn test_a_kept_file_that_holds_something_else_is_read_past() {
+  l = told(`export LOFT_STDLIB_CACHE=1 XDG_CACHE_HOME="$d/c"; "$loft" --interpret p.loft 2>&1
+find c -type f 2>/dev/null | while read f; do chmod u+w "$f"; echo 'definitely not a valid loft store image' > "$f"; done
+"$loft" --interpret p.loft 2>&1`, []);
+  assert(l == ["ran", "ran"], "{l}");
+}
+
+fn test_a_build_without_a_cache_keeps_nothing() {
+  l = told(`LOFT_NATIVE_NO_CACHE=1 "$loft" --native p.loft; ls .loft/cache/native-* 2>/dev/null; echo looked`, []);
+  assert(l == ["ran", "looked"], "{l}");
+}

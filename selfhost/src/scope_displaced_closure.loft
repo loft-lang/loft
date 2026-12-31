@@ -66,11 +66,183 @@ struct Walk {
   high: integer,
   // False on the reading pass over a loop's body, which only finds what a pass may leave.
   write: boolean,
-  temps: integer
+  temps: integer,
+  // `v` is the function's own `&` parameter: a build written to it goes out whole.
+  through: boolean = false,
+  // The walk ahead of the scan (`follow`): no release is placed, and `able` says which `&` parameters
+  // a call lets go of at each write.  After the scan the callee's own name says it.
+  ahead: boolean = false,
+  able: vector<Lent> = [],
+  // The calls that `v` is lent to there: each one's number stands in the call, below zero.
+  found: vector<Lent> = [],
+  // A write replaces a closure nothing vouches for.
+  refused: boolean = false,
+  // The walk is inside a loop of the body.
+  looped: boolean = false,
+  // The writes that build a closure sharing what it captured with the text after it (`tied_builds`),
+  // each by its place among the writes of `v`; and may `v` hold such a one here?  No later write may
+  // release it.
+  ties: vector<integer> = [],
+  tied: boolean = false
+}
+
+// Parameter `at` of function `g`.
+pub struct Lent { g: integer, at: integer }
+
+// What `follow` found: the body with each call `v` is lent to under a number of its own, those calls,
+// and whether `v` held a closure it alone names, or none, at every point and at every write.
+pub struct Followed { code: ir::Node, found: vector<Lent>, sole: boolean }
+
+// The number that stands in a call of `found` for its function: `-2` for the first.
+pub const FIRST_FOUND = -2;
+
+// Follow `v` through a body ahead of the scan: nothing is placed.  `through`: it is the function's own
+// `&` parameter, which holds a closure of the caller's alone; a local holds nothing known yet.
+pub fn follow(b: ir::Bundle, ops: scope_scan::Ops, code: ir::Node, f: ir::Function, v: integer, through: boolean, able: vector<Lent>) -> Followed {
+  now = if through { SOLE } else { UNKNOWN };
+  none = Borrowers { records: [], called: [], holders: [] };
+  w = Walk { v: v, borrowers: none, ended: [], at: 0, lent: [], seen: [], now: now, low: now, high: now, write: true, temps: 0, through: through, ahead: true, able: able, ties: if through { tied_builds(code, f, v) } else { [] } };
+  out = visit(w, b, ops, code, f, -1);
+  Followed { code: out, found: w.found, sole: w.low != UNKNOWN && !w.refused }
+}
+
+// Does a call of `g` release what `&` parameter `at` holds at each write to it?
+fn lets_go(w: Walk, b: ir::Bundle, g: integer, at: integer) -> boolean {
+  if g < 0 {
+    return w.ahead;
+  }
+  if !w.ahead {
+    return binds::releases_param(b.data.definitions[g]!, at);
+  }
+  for l in w.able {
+    if l.g == g && l.at == at {
+      return true;
+    }
+  }
+  false
+}
+
+// The place of the argument that lends `v` to such a parameter, -1 for none.
+fn lent_at(w: Walk, b: ir::Bundle, g: integer, args: vector<ir::Node>) -> integer {
+  for a in args {
+    lends = match scope_fn::unspan(a) {
+      NdCall { def_nr, args: of } if def_nr >= 0 && len(of) > 0 && b.data.definitions[def_nr]!.name == "OpCreateStack" => match scope_fn::unspan(of[0]!) { NdVar { n: x } => x == w.v, _ => false },
+      NdVar { n: x } => x == w.v,
+      _ => false
+    };
+    if lends {
+      return if g >= 0 && lets_go(w, b, g, a#index) { a#index } else { -1 };
+    }
+  }
+  -1
+}
+
+// Is `list` a call of the closure `v` holds, by a name of the call's own?  It is lent for the call alone.
+fn only_calls(w: Walk, list: vector<ir::Node>, f: ir::Function) -> boolean {
+  if !w.through || len(list) == 0 {
+    return false;
+  }
+  t = match scope_fn::unspan(list[0]!) {
+    NdSet { var, inner } => match scope_fn::unspan(inner) { NdVar { n: x } => if x == w.v { var } else { -1 }, _ => -1 },
+    _ => -1
+  };
+  if t < 0 || !scope_fn::is_compiler_generated(f, t) {
+    return false;
+  }
+  for o in list {
+    if o#index > 0 && names(o, t) {
+      return false;
+    }
+  }
+  true
+}
+
+// Does `rhs` build a closure whose record goes out with it, and that holds no other closure?
+fn builds_apart(rhs: ir::Node, f: ir::Function) -> boolean {
+  record_built(rhs) >= 0 && !reads_a_closure(rhs, f)
+}
+
+// A write of `v` that builds a closure: which write of `v` it is, where the build ends in the text, and
+// the locals with a store that it captured.
+struct Built { nth: integer, end: integer, over: vector<integer> }
+
+struct Named { v: integer, at: integer }
+
+struct Text { at: integer, writes: integer, last: vector<Named>, builds: vector<Built> }
+
+// The writes of `code` that give `v` a closure built there over a local the text still names after
+// it: `out = fn() { d.a }; out = fn() { d.a + 1 }`, or a later read of `d`.  Its record takes the
+// local's store with it, so a later write that released the record would end what is still read.
+fn tied_builds(code: ir::Node, f: ir::Function, v: integer) -> vector<integer> {
+  t = Text { at: 0, writes: 0, last: [], builds: [] };
+  read_text(t, code, f, v);
+  [for e in t.builds if len([for n in t.last if n.at > e.end && e.over.contains(n.v) { 1 }]) > 0 { e.nth }]
+}
+
+fn read_text(t: Text, n: ir::Node, f: ir::Function, v: integer) {
+  t.at += 1;
+  x = match n { NdVar { n: y } => y, NdSet { var } => var, NdTupleGet { var } => var, _ => -1 };
+  if x >= 0 {
+    known = false;
+    for l in t.last {
+      if l.v == x {
+        l.at = t.at;
+        known = true;
+      }
+    }
+    if !known {
+      t.last += [Named { v: x, at: t.at }];
+    }
+  }
+  built = -1;
+  if n is NdSet && x == v {
+    if match n { NdSet { inner } => record_built(inner) >= 0, _ => false } {
+      built = t.writes;
+    }
+    t.writes += 1;
+  }
+  for c in scope_fn::children(n) {
+    read_text(t, c, f, v);
+  }
+  if built >= 0 {
+    over: vector<integer> = [];
+    captured(n, f, over);
+    t.builds += [Built { nth: built, end: t.at, over: over }];
+  }
+}
+
+fn captured(n: ir::Node, f: ir::Function, out: vector<integer>) {
+  match n {
+    NdVar { n: x } => if x >= 0 && x < scope_fn::count(f) && !scope_fn::is_compiler_generated(f, x) && scope_fn::is_dbref(scope_fn::base(scope_fn::tp(f, x))) {
+      out += [x];
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    captured(c, f, out);
+  }
+}
+
+fn reads_a_closure(n: ir::Node, f: ir::Function) -> boolean {
+  x = match n { NdVar { n: y } => y, NdFnRefDnr { n: y } => y, NdCallRef { var } => var, _ => -1 };
+  if x >= 0 && x < scope_fn::count(f) && holds_a_closure(scope_fn::tp(f, x)) {
+    return true;
+  }
+  for c in scope_fn::children(n) {
+    if reads_a_closure(c, f) {
+      return true;
+    }
+  }
+  false
+}
+
+// Is a value of this type a closure, or a link to one?
+fn holds_a_closure(t: ir::TypeT) -> boolean {
+  match scope_fn::base(t) { TyFunction => true, TyRefVar { inner } => holds_a_closure(inner), _ => false }
 }
 
 // `code` with every closure released that an assignment displaces and nothing else names.
-pub fn release_displaced(b: ir::Bundle, ops: scope_scan::Ops, code: ir::Node, f: ir::Function) -> ir::Node {
+pub fn release_displaced(b: ir::Bundle, ops: scope_scan::Ops, d_nr: integer, code: ir::Node, f: ir::Function) -> ir::Node {
   if env_variable("LOFT_NO_DISPLACED_CLOSURE_RELEASE") != null {
     return code;
   }
@@ -80,14 +252,19 @@ pub fn release_displaced(b: ir::Bundle, ops: scope_scan::Ops, code: ir::Node, f:
       locals += [v];
     }
   }
-  if len(locals) == 0 {
+  // The closures the caller hands over with a `&` parameter (`scope_written_releases`).
+  def = b.data.definitions[d_nr]!;
+  released = if binds::released_params(def) == 0 { [] } else { [for a in def.attributes if binds::releases_param(def, a#index) { scope_fn::var_by_own_name(f, a.name) }] };
+  if len(locals) == 0 && len(released) == 0 {
     return code;
   }
   borrowers = borrowers_of(b, code, f);
   out = code;
   temps = 0;
-  for v in locals {
-    w = Walk { v: v, borrowers: borrowers, ended: ended_at(borrowers, out, v), at: 0, lent: [], seen: [], now: UNKNOWN, low: UNKNOWN, high: UNKNOWN, write: true, temps: temps };
+  for v in released + locals {
+    through = released.contains(v);
+    now = if through { SOLE } else { UNKNOWN };
+    w = Walk { v: v, borrowers: borrowers, ended: ended_at(borrowers, out, v), at: 0, lent: [], seen: [], now: now, low: now, high: now, write: true, temps: temps, through: through };
     out = visit(w, b, ops, out, f, -1);
     temps = w.temps;
   }
@@ -253,6 +430,26 @@ fn visit(w: Walk, b: ir::Bundle, ops: scope_scan::Ops, n: ir::Node, f: ir::Funct
     return n;
   }
   match n {
+    NdCall { def_nr: g, args } => {
+      at = lent_at(w, b, g, args);
+      if at >= 0 {
+        // `v` alone names what it holds after the call too.
+        rest = [for a in args { if a#index == at { a } else { visit(w, b, ops, a, f, -1) } }];
+        if w.now == UNKNOWN || len(w.lent) > 0 || w.tied {
+          hold(w, UNKNOWN);
+          return ir::NdCall { def_nr: g, args: rest };
+        }
+        hold(w, SOLE);
+        if !w.ahead || !w.write {
+          return ir::NdCall { def_nr: g, args: rest };
+        }
+        w.found += [Lent { g: g, at: at }];
+        return ir::NdCall { def_nr: FIRST_FOUND - (len(w.found) - 1), args: rest };
+      }
+    },
+    _ => {}
+  }
+  match n {
     NdVar { n: x } => {
       if x == w.v {
         if to >= 0 && w.borrowers.called.contains(to) { lend(w, to); } else { hold(w, UNKNOWN); }
@@ -281,34 +478,54 @@ fn visit(w: Walk, b: ir::Bundle, ops: scope_scan::Ops, n: ir::Node, f: ir::Funct
       }
       stmt = ir::NdSet { var: var, inner: value };
       displaced = w.now == SOLE && len(w.lent) == 0;
-      hold(w, answers(b, value, f));
+      if w.now == UNKNOWN || len(w.lent) > 0 || w.tied {
+        w.refused = true;
+      }
+      w.tied = w.ties.contains(nth);
+      // The record of a build in a loop is the frame's to use again.
+      hold(w, if w.through && !w.looped && builds_apart(inner, f) { SOLE } else { answers(w, b, value, f) });
       w.lent = [];
-      if displaced && w.write { released(w, ops, stmt, f) } else { stmt }
+      if displaced && w.write && !w.ahead { released(w, ops, stmt, f) } else { stmt }
     },
     NdIf { cond, t, f: other } => {
       test = visit(w, b, ops, cond, f, -1);
       before = w.now;
       lent_before = [for x in w.lent { x }];
+      tied_before = w.tied;
       then = visit(w, b, ops, t, f, to);
       after_then = w.now;
       lent_then = [for x in w.lent { x }];
+      tied_then = w.tied;
       w.now = before;
       w.lent = lent_before;
+      w.tied = tied_before;
       otherwise = visit(w, b, ops, other, f, to);
       // An arm that leaves does not reach what follows the branch.
       if !leaves(then) {
         if leaves(otherwise) {
           w.now = after_then;
           w.lent = lent_then;
+          w.tied = tied_then;
         } else {
           w.now = join(w.now, after_then);
+          w.tied = w.tied || tied_then;
           w.lent += [for x in lent_then if !w.lent.contains(x) { x }];
         }
       }
       ir::NdIf { cond: test, t: then, f: otherwise }
     },
-    NdLoop => visit_loop(w, b, ops, n, f),
-    NdBlock { block } => ir_pass_tree::with_children(n, visit_list(w, b, ops, block[0]!.operators, f, to)),
+    NdLoop => {
+      looped = w.looped;
+      w.looped = true;
+      out = visit_loop(w, b, ops, n, f);
+      w.looped = looped;
+      out
+    },
+    NdBlock { block } => {
+      list = block[0]!.operators;
+      calls = only_calls(w, list, f);
+      ir_pass_tree::with_children(n, if calls { [for o in list { if o#index == 0 { o } else { visit(w, b, ops, o, f, -1) } }] } else { visit_list(w, b, ops, list, f, to) })
+    },
     NdInsert { items } => ir_pass_tree::with_children(n, visit_list(w, b, ops, items, f, to)),
     // Bodies that run apart from the text around them.
     NdIter => apart(w, n),
@@ -318,7 +535,7 @@ fn visit(w: Walk, b: ir::Bundle, ops: scope_scan::Ops, n: ir::Node, f: ir::Funct
       kids = scope_fn::children(n);
       // A test of which store a local names, and a name that lets go of what it shares with this
       // one, hand it to nobody.
-      called = match n { NdCall { def_nr } => b.data.definitions[def_nr]!.name, _ => "" };
+      called = match n { NdCall { def_nr } => if def_nr < 0 { "" } else { b.data.definitions[def_nr]!.name }, _ => "" };
       if len(kids) == 0 || called == "OpDistinctStore" {
         return n;
       }
@@ -416,23 +633,39 @@ fn names(n: ir::Node, v: integer) -> boolean {
 }
 
 // What the local holds once it is given `value`.
-fn answers(b: ir::Bundle, value: ir::Node, f: ir::Function) -> integer {
+fn answers(w: Walk, b: ir::Bundle, value: ir::Node, f: ir::Function) -> integer {
   match scope_fn::unspan(value) {
     NdNull => NOTHING,
     // A function's number alone is one that captured nothing.
     NdInt => NOTHING,
     NdFnRef { var } => if var == scope_fn::NONE { NOTHING } else { UNKNOWN },
-    NdIf { t, f: other } => join(answers(b, t, f), answers(b, other, f)),
-    NdBlock { block } => last_answers(b, block[0]!.operators, f),
-    NdInsert { items } => last_answers(b, items, f),
-    NdCall => if released_here(b, value, f) { SOLE } else { UNKNOWN },
+    NdIf { t, f: other } => join(answers(w, b, t, f), answers(w, b, other, f)),
+    NdBlock { block } => last_answers(w, b, block[0]!.operators, f),
+    NdInsert { items } => last_answers(w, b, items, f),
+    NdCall { def_nr: g, args } => if g < 0 {
+      UNKNOWN
+    } else if released_here(b, value, f) || released_here(b, ir::NdCall { def_nr: g, args: [for a in args { if takes_none(w, b, g, a#index) { ir::NdNull } else { a } }] }, f) {
+      SOLE
+    } else {
+      UNKNOWN
+    },
     NdCallRef => if released_here(b, value, f) { SOLE } else { UNKNOWN },
     _ => UNKNOWN
   }
 }
 
-fn last_answers(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function) -> integer {
-  if len(ops) == 0 { UNKNOWN } else { answers(b, ops[len(ops) - 1]!, f) }
+// A closure lent to a parameter the call only replaces is not what it answers, and one called for a plain
+// argument is not handed over.
+fn takes_none(w: Walk, b: ir::Bundle, g: integer, i: integer) -> boolean {
+  if lets_go(w, b, g, i) {
+    return true;
+  }
+  attrs = b.data.definitions[g]!.attributes;
+  w.through && i < len(attrs) && !may_carry(b, attrs[i]!.typedef[0] ?? ir::TyVoid, [])
+}
+
+fn last_answers(w: Walk, b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function) -> integer {
+  if len(ops) == 0 { UNKNOWN } else { answers(w, b, ops[len(ops) - 1]!, f) }
 }
 
 // `@FR-L-CapOwn` — is `call` a call of a function that answers a function value, handed no argument
@@ -443,7 +676,7 @@ fn last_answers(b: ir::Bundle, ops: vector<ir::Node>, f: ir::Function) -> intege
 // is refused as a value (`el_given_answers`).
 pub fn answers_own_closure(b: ir::Bundle, call: ir::Node, f: ir::Function) -> boolean {
   match scope_fn::unspan(call) {
-    NdCallRef { var } => !scope_closure_copy::given_answer_refusal_off() && var >= 0 && var < scope_fn::count(f) && answers_a_function(scope_fn::tp(f, var)),
+    NdCallRef { var } => !scope_fn::given_answer_refusal_off() && var >= 0 && var < scope_fn::count(f) && answers_a_function(scope_fn::tp(f, var)),
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr]!;
       if d.def_type != 1 || ir_pass_tree::is_operator(d) || !(scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction) {
@@ -634,7 +867,8 @@ fn members_may(b: ir::Bundle, d: integer, seen: vector<integer>) -> boolean {
 // `stmt`, with the closure it displaces copied aside before it and released after it.
 fn released(w: Walk, ops: scope_scan::Ops, stmt: ir::Node, f: ir::Function) -> ir::Node {
   w.temps += 1;
-  tmp = scope_fn::add_temp_var(f, "__fdisp_s{w.temps}", scope_fn::tp(f, w.v));
+  t = match scope_fn::base(scope_fn::tp(f, w.v)) { TyRefVar { inner } => ir_pass_tree::without_deps(inner), _ => scope_fn::tp(f, w.v) };
+  tmp = scope_fn::add_temp_var(f, "__fdisp_s{w.temps}", t);
   f.variables[tmp].scope = f.variables[w.v]!.scope;
   items = [scope_fn::v_set(tmp, ir::NdVar { n: w.v }), stmt];
   if ops.any_closure_drop {

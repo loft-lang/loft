@@ -115,6 +115,8 @@ static LOFT_COLD int loft_crt_poison_claim_ask(void) {
 static int loft_crt_asserts_told = -1; /* `LOFT_TRACE_ASSERTS`: not asked yet */
 #define LOFT_TOLD_AT(cx) fprintf(stderr, " pc=%u", (unsigned) loft_crt_cur_pc)
 #define LOFT_STORE_MADE(nr) (loft_crt_note_pc((nr), loft_crt_cur_pc), loft_crt_note_subject((nr), loft_crt_subject_on))
+/* A test that crosses the ceiling of the heap ends there; the tests after it run. */
+#define LOFT_HEAP_CONTAIN(cx) do { if ((cx)->in_test) LOFT_LONGJMP((cx)->test_jmp); } while (0)
 #include "loft_store.h"
 static int loft_crt_strict_on = -1;
 static int loft_crt_poison_on = -1;
@@ -159,6 +161,7 @@ static void loft_crt_on_store_freed(loft_cx *cx, uint32_t nr);
 #include "loft_paged_load.h"
 #include "loft_sock.h"
 #include "loft_https.h"
+#define LOFT_REC_PROGRAM 1
 #include "loft_process.h"
 
 /* The text parser (`loft_parse.h`, `loft_json.h`) reads its unit's type table and asks which
@@ -1139,6 +1142,7 @@ int64_t loft_crt_get_dbref_part(int64_t part, int64_t store, int64_t rec, int64_
     LOFT_CRT_END(cx);
     return v;
 }
+/* The null of an index that names no element is the REPORTED one (`DbRef::NULL_REPORTED`). */
 void loft_twin_vec_get_to(int64_t to, int64_t store, int64_t rec, int64_t pos, int64_t size, int64_t idx) {
     loft_cx *cx = &loft_main_cx;
     if (loft_crt_test_armed) {
@@ -1151,8 +1155,8 @@ void loft_twin_vec_get_to(int64_t to, int64_t store, int64_t rec, int64_t pos, i
             return;
         }
     }
-    if (!loft_crt_vec_ok(cx, store, rec, pos)) { LOFT_CRT_END(cx); loft_twin_poke_ref(to, 0xFFFF, 0, 0); return; }
-    loft_ref r = idx == INT64_MIN ? loft_ref_null(cx) : loft_vec_get(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) size, idx);
+    if (!loft_crt_vec_ok(cx, store, rec, pos)) { LOFT_CRT_END(cx); loft_twin_poke_ref(to, 0xFFFF, 0, 0x80000000); return; }
+    loft_ref r = idx == INT64_MIN ? loft_ref_null_reported(cx) : loft_vec_get(cx, loft_crt_ref(cx, store, rec, pos), (uint32_t) size, idx);
     loft_twin_poke_ref(to, r.store_nr, r.rec, r.pos);
     LOFT_CRT_END(cx);
 }
@@ -4593,7 +4597,7 @@ void loft_crt_array_append(int64_t store, int64_t rec, int64_t pos, int64_t r_st
 int64_t loft_crt_array_get(int64_t *out, int64_t no, int64_t store, int64_t rec, int64_t pos,
                            int64_t idx, int64_t is_null) {
     loft_cx *cx = &loft_main_cx;
-    loft_crt_put_ref(cx, out, no, is_null ? loft_ref_null(cx) : loft_array_get(cx, loft_crt_ref(cx, store, rec, pos), idx));
+    loft_crt_put_ref(cx, out, no, is_null ? loft_ref_null_reported(cx) : loft_array_get(cx, loft_crt_ref(cx, store, rec, pos), idx));
     return 0;
 }
 
@@ -6209,6 +6213,17 @@ void loft_crt_set_env(const char *name, int64_t nlen, const char *val, int64_t v
     loft_crt_no_typed_keyed_on = -1;
 }
 
+/* What this process starts for itself is no part of the program it runs: see `loft_rec_dir`. */
+void loft_crt_own_runs(void) {
+    char nr[32];
+    snprintf(nr, sizeof nr, "%ld", (long) getpid());
+#if defined(_WIN32)
+    _putenv_s("LOFT_RUN_OWN", nr);
+#else
+    setenv("LOFT_RUN_OWN", nr, 1);
+#endif
+}
+
 void loft_crt_unset_env(const char *name, int64_t nlen) {
     if (!name || nlen <= 0 || nlen >= 512) return;
     char nb[512];
@@ -6316,6 +6331,7 @@ int64_t loft_crt_foreground(const char *words, int64_t len, int64_t ms) {
     close(report[0]);
     int status = 0, late = 0;
     if (pid > 0) {
+        loft_proc_watch(&loft_main_cx, '+', pid);
         struct timespec t0, t, nap = { 0, 2000000 };
         clock_gettime(CLOCK_MONOTONIC, &t0);
         for (;;) {
@@ -6330,6 +6346,7 @@ int64_t loft_crt_foreground(const char *words, int64_t len, int64_t ms) {
                 nanosleep(&nap, 0);
             }
         }
+        loft_proc_watch(&loft_main_cx, '-', pid);
     }
     signal(SIGINT, was_int);
     signal(SIGQUIT, was_quit);
@@ -6402,10 +6419,12 @@ int64_t loft_crt_measured_run(const char *words, int64_t len) {
     int failed = pid < 0 || read(report[0], &not_there, 1) == 1;
     close(report[0]);
     if (pid < 0) return -1;
+    loft_proc_watch(&loft_main_cx, '+', pid);
     int status = 0;
     struct rusage ru;
     while (waitpid(pid, &status, 0) < 0)
         if (errno != EINTR) return -1;
+    loft_proc_watch(&loft_main_cx, '-', pid);
     /* (The one child this process has.) */
     if (failed || getrusage(RUSAGE_CHILDREN, &ru) != 0) return -1;
     loft_crt_run_peak = loft_crt_peak_kib(&ru);

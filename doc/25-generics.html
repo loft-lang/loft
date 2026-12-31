@@ -67,7 +67,7 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">last_element</span>(words) == <span class="st">"gamma"</span>, <span class="st">"last text"</span>);</code></pre>
 <p>A CONSTANT index is trusted, and an empty vector is where that trust runs out: <code>gen_v[0]</code> is typed <code>T</code> and still answers null on an empty vector, so the null travels through a return type that says it cannot be there. Check the length before calling, or declare the result <code>T?</code> as <code>last_element</code> does and let the caller discharge it.</p>
 <pre><code>  empty: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!<span class="fn-call">first_element</span>(empty), <span class="st">"`v[0]` on an empty vector is null despite the `T` return"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">first_element</span>(empty) == <span class="kw">null</span>, <span class="st">"`v[0]` on an empty vector is null despite the `T` return"</span>);
 }</code></pre>
 <h2 id="bounded-generics-with-interfaces">Bounded generics with interfaces</h2>
 <p>By default, you can only assign and return T — no arithmetic, and no comparison either: <code>a == b</code> on an unbounded T is refused. To use an operator on T, add an interface bound.</p>
@@ -342,7 +342,7 @@ fn test_vector_generics() {
   // the length before calling, or declare the result `T?` as `last_element`
   // does and let the caller discharge it.
   empty: vector&lt;integer&gt; = [];
-  assert(!first_element(empty), "`v[0]` on an empty vector is null despite the `T` return");
+  assert(first_element(empty) == null, "`v[0]` on an empty vector is null despite the `T` return");
 }
 // ## Bounded generics with interfaces
 // By default, you can only assign and return T — no arithmetic, and no

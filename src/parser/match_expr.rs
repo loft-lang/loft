@@ -118,11 +118,18 @@ impl Parser {
         let is_stmt = std::mem::replace(&mut self.stmt_if_pending, false);
         let outer_arms = std::mem::replace(&mut self.arms_of_statement_construct, is_stmt);
         let outer_void = std::mem::replace(&mut self.match_void_arm, false);
+        let outer_null = std::mem::replace(&mut self.match_takes_null, false);
         // @PLN187 — this match's subject and arm facts; a nested match keeps its own.
         let outer_subject = std::mem::take(&mut self.match_subject);
         let outer_arm_facts = std::mem::take(&mut self.match_arm_facts);
         let outer_root = std::mem::replace(&mut self.match_subject_root, u16::MAX);
         let mut r = self.parse_match_inner(code);
+        if std::mem::replace(&mut self.match_takes_null, outer_null)
+            && let Value::Block(bl) = code.unspan_mut()
+            && let Some(Value::Set(_, subject)) = bl.operators.first_mut().map(Value::unspan_mut)
+        {
+            Self::silence_guarded(subject, &self.data);
+        }
         // `@FR-C-Never` — a match never finishes only when EVERY arm does not: beside an arm
         // that finishes without a value it is a statement that finishes (loft#2499).  Typed
         // `never`, an enclosing `if` read it as its arm's diverging tail and put the sibling's
@@ -438,14 +445,22 @@ impl Parser {
         // all — is bound to a temp, which the scope pass owns and frees like any local.  Spliced
         // into each test and binding, `match next(lx)` ran the call once for the variant and
         // again for each field.
-        let (subject_val, preamble): (Value, Option<(u16, Value)>) =
-            if !valid_enum || (is_struct && is_place(&subject, &self.data)) {
-                (subject, None)
-            } else {
-                let v = self.create_match_subject(&subject_type);
-                self.vars.defined(v);
-                (Value::Var(v), Some((v, subject)))
-            };
+        let read_in_place = is_struct && is_place(&subject, &self.data);
+        let (subject_val, preamble): (Value, Option<(u16, Value)>) = if !valid_enum || read_in_place
+        {
+            (subject, None)
+        } else {
+            let v = self.create_match_subject(&subject_type);
+            self.vars.defined(v);
+            (Value::Var(v), Some((v, subject)))
+        };
+        // `@FR-E-Report` — a place read in place is one access however many tests and bindings
+        // name it: they read it silently, and `first_read_reports` gives the line to the first.
+        let place = subject_val.clone();
+        let mut subject_val = subject_val;
+        if read_in_place && !self.first_pass {
+            super::report_once::silence_all(&self.data, &mut subject_val);
+        }
 
         // Build discriminant expression: integer representation of the active variant.
         let disc_expr = if is_struct {
@@ -482,12 +497,8 @@ impl Parser {
         // total arm's own tail reports the arm right after it, this head every later one.
         let mut after_total: Option<String> = None;
         let mut next_reported = false;
-        loop {
-            // The end of the file ends the arms too: an arm that consumed nothing there would
-            // be read again for ever.
-            if self.lexer.peek_token("}") || matches!(self.lexer.peek().has, LexItem::None) {
-                break;
-            }
+        let mut arm_at = None;
+        while self.arm_follows(&mut arm_at) {
             if let Some(msg) = &after_total {
                 if next_reported {
                     next_reported = false;
@@ -526,6 +537,7 @@ impl Parser {
                 && self.lexer.has_token("null")
             {
                 null_pattern_arm = true;
+                self.match_takes_null = true;
                 self.expect_match_arm_arrow();
                 let mut arm_body = Value::Null;
                 let arm_expected = self.match_arm_expected(&result_type);
@@ -697,8 +709,10 @@ impl Parser {
 
             if pattern_name == "_" {
                 // loft#1682 / loft#1793 — a result the wildcard can still widen: an open tuple
-                // member, or a numeric type a wider arm joins past.
+                // member, a numeric type a wider arm joins past, or a tuple's record a `null`
+                // member has no room in (loft#3486).
                 let before = (self.tuple_join_open(&result_type)
+                    || Self::record_tuple_def(&self.data, &result_type).is_some()
                     || matches!(result_type.base(), Type::Integer(_) | Type::Single))
                 .then(|| result_type.clone());
                 let (arm, is_exhaustive) = self.parse_match_wildcard_arm(&mut result_type);
@@ -1221,7 +1235,7 @@ impl Parser {
             {
                 let mut discs = all_discs.clone();
                 discs.extend(multi_branches.iter().map(|(d, _, _)| *d));
-                self.prove_variant(subject_val.clone(), discs);
+                self.prove_variant(place.clone(), discs);
             }
             let guard_opt = self.parse_optional_guard();
             // The guard alone, before the field conditions join it: it holds whichever
@@ -1317,7 +1331,7 @@ impl Parser {
             {
                 let mut discs = all_discs.clone();
                 discs.extend(multi_branches.iter().map(|(d, _, _)| *d));
-                self.prove_variant(subject_val.clone(), discs);
+                self.prove_variant(place.clone(), discs);
             }
             let mut arm_type = self.parse_match_arm_body(&arm_expected, &mut arm_body);
             self.forget_facts(facts);
@@ -1662,6 +1676,9 @@ impl Parser {
         } else {
             chain
         };
+        if read_in_place && !self.first_pass {
+            self.first_read_reports(code, place, null_pattern_arm);
+        }
         // loft#1019 — an arm that OWNS what it yields needs a home in this frame when
         // the merged type is a view (`Parser::own_joined_call_arms`).
         self.own_joined_call_arms(code, &mut result_type);
@@ -1729,6 +1746,18 @@ impl Parser {
         } else {
             self.arm_expectation(result_type)
         }
+    }
+
+    /// Whether an arm loop reads another arm: not at the closing `}`, not at the end of the
+    /// file, and not where the arm before it began (`last`).  An arm that took no token, as one
+    /// at a stray `]` does, would be read again for ever, its finding kept every time; the
+    /// caller's closing-brace expectation reports that token instead.
+    pub(super) fn arm_follows(&mut self, last: &mut Option<(u32, u32)>) -> bool {
+        if self.lexer.peek_token("}") || matches!(self.lexer.peek().has, LexItem::None) {
+            return false;
+        }
+        let here = self.lexer.at();
+        last.replace(here) != Some(here)
     }
 
     /// `@FR-M-Sep` — the separator after a match arm: a comma, which may be left out before the
@@ -1918,7 +1947,7 @@ impl Parser {
         }
         // @FR-I-Widen — an arm wider than its siblings widens the join, and the match site
         // converts the siblings (`join_open_arm`); `block_result` carves out the same case.
-        if Self::numeric_join(expected, &t).is_some() {
+        if Self::numeric_join(expected, &t).is_some() || self.widens_record(expected, &t) {
             return t;
         }
         // A struct-enum pattern binding yields a BORROW — `Ship { carrier } => carrier` is
@@ -1941,7 +1970,7 @@ impl Parser {
         if let Some(w) = self.box_sibling_tuple(&t, expected, arm_code) {
             return expected.with_deps(&Deps::frame1(w));
         }
-        if !self.convert_admitting(arm_code, &t, expected) {
+        if !self.convert_joined(arm_code, &t, expected, "this arm", Some(&at)) {
             self.validate_convert("match_arm", &t, expected, &at);
             self.arm_convert_reported = true;
             return t;

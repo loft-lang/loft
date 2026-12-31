@@ -16,7 +16,9 @@ use el_schema;
 use el_convert;
 use binds;
 use own;
-use el_ex_place;
+use el_ex_place_record;
+use el_ex_place_literal;
+use el_ex_place_compound;
 use el_ex_object;
 use el_ex_null;
 use el_keyed_assign;
@@ -206,7 +208,7 @@ pub fn refuse_other_variant(e: el::El, vb: ir::TypeT, got: ir::TypeT) -> boolean
     return false;
   }
   if !e.first_pass {
-    el_convert::field_store_refusal(e, got, vb, "", e.at);
+    el_convert::field_store_refusal(e, got, vb, "", el::past_statement(e));
   }
   true
 }
@@ -219,7 +221,7 @@ fn assign_struct_enum_link_var(e: el::El, vars: el_vars::Vars, v: integer, vt: i
     }
     return ex(el::cl(e, "OpSetInt4", [ir::NdVar { n: v }, ir::NdInt { n: 0 }, ir::NdInt { n: 0 }]), ir::TyVoid);
   }
-  el_ex_place::unqualify_literal(e, rhs);
+  el_ex_place_literal::unqualify_literal(e, rhs);
   x = el_ex_assign::expression(e, vars, rhs);
   if e.first_pass {
     return ex(ir::NdNull, ir::TyVoid);
@@ -265,11 +267,30 @@ pub fn reads_linked_place(e: el::El, vars: el_vars::Vars, v: integer, rhs: integ
   false
 }
 
+// Is `v` the `__vplace_N` a list that a `-> &T` call answers is written through, and may `rhs` read
+// that list (`value_may_read_vector_place`)?  It does where it names what the call was given; where the
+// place is known to view nothing, any call in it may.
+pub fn reads_answered_place(e: el::El, vars: el_vars::Vars, v: integer, rhs: integer) -> boolean {
+  if !starts_with(el_vars::label(vars, v), "__vplace_") {
+    return false;
+  }
+  views = el_types::deps(el_vars::tp(vars, v));
+  if len(views) == 0 {
+    return el_ex_bind::runs_a_call(e, rhs);
+  }
+  for d in views {
+    if el_ex_closure::mentions_name(e, rhs, el_vars::name_of(vars, d)) {
+      return true;
+    }
+  }
+  false
+}
+
 pub fn assign_amp_vec_write(e: el::El, vars: el_vars::Vars, v: integer, is_refvar_vec: boolean, vec_link: boolean, rhs: integer) -> Ex? {
   reads_vec_place = reads_linked_place(e, vars, v, rhs);
   // (The first pass builds a literal that reads the place through it as well: its own buffer is
   // the second pass's.)
-  if e.p.nodes[rhs] is SVecLit && (!reads_vec_place || (e.first_pass && is_refvar_vec)) && !(starts_with(el_vars::label(vars, v), "__vplace_") && el_ex_bind::runs_a_call(e, rhs)) {
+  if e.p.nodes[rhs] is SVecLit && (!reads_vec_place || (e.first_pass && is_refvar_vec)) && !reads_answered_place(e, vars, v, rhs) {
     el_vars::drop_use(vars, v);
     app = el_ex_literal::vector_append(e, vars, v, rhs);
     if e.first_pass {
@@ -573,7 +594,7 @@ pub fn names_no_fresh_record(e: el::El, code: ir::Node) -> boolean {
   if env_variable("LOFT_NO_LINK_CHOICE_INTO") != null {
     return false;
   }
-  el_ex_place::ends_in_value(code) || match el_ir::unspan(code) {
+  el_ex_place_record::ends_in_value(code) || match el_ir::unspan(code) {
     NdCall { def_nr } => !starts_with(el::def(e, def_nr).name, "Op") && el_ex_base::returns_argument_view(el::def(e, def_nr)),
     _ => false
   }
@@ -697,12 +718,12 @@ pub fn write_through(e: el::El, vars: el_vars::Vars, v: integer, link_inner: ir:
     return if whole { ir::NdNull } else { null };
   }
   // (A place read behind its tag is a choice in form only: it is copied whole.)
-  by_arm = nullable && el_ex_place::ends_in_value(x.code) && !amp_rhs_is_place(e, x.code) && env_variable("LOFT_NO_LINK_CHOICE_INTO") == null;
+  by_arm = nullable && el_ex_place_record::ends_in_value(x.code) && !amp_rhs_is_place(e, x.code) && env_variable("LOFT_NO_LINK_CHOICE_INTO") == null;
   if !whole && !by_arm && (absent || vars.vars[v].argument || !names_no_fresh_record(e, x.code)) {
     return null;
   }
   rec_tp = if is_senum { ir::TyEnum { n: rd, is_ref: true, dep: [v] } } else { ir::TyReference { n: rd, dep: [v] } };
-  place = LinkPlace { v: v, rd: rd, rec_tp: rec_tp, nullable: nullable, absent: absent, bound: el_ex_place::binds_inside(e, vars, x.code, ir::NdVar { n: v }) };
+  place = LinkPlace { v: v, rd: rd, rec_tp: rec_tp, nullable: nullable, absent: absent, bound: el_ex_place_record::binds_inside(e, vars, x.code, ir::NdVar { n: v }) };
   if by_arm { write_arms(e, vars, place, x.code) } else { write_into(e, vars, place, x.code) }
 }
 
@@ -712,7 +733,7 @@ pub fn write_into(e: el::El, vars: el_vars::Vars, p: LinkPlace, code: ir::Node) 
   to = ir::NdVar { n: p.v };
   kt = el::def(e, p.rd).known_type;
   bit = if (el_ir::unspan(code) is NdCall) && el_ex_link::gives_away_its_store(e, code) { 32768 } else { 0 };
-  src_code = el_ex_place::staged_in(e, vars, to, code, p.rd, kt, p.v, p.bound);
+  src_code = el_ex_place_record::staged_in(e, vars, to, code, p.rd, kt, p.v, p.bound);
   dst_place = el_displaced_closures::release_displaced_closures(e, vars, to, to, p.rec_tp);
   copy_op = el::cl(e, "OpCopyRecord", [src_code, dst_place, ir::NdInt { n: kt + bit }]);
   if !p.nullable {
@@ -741,7 +762,7 @@ pub fn write_arms(e: el::El, vars: el_vars::Vars, p: LinkPlace, code: ir::Node) 
     },
     NdBlock { block } => {
       ops = block[0].operators;
-      if el_ex_place::ends_in_value(code) {
+      if el_ex_place_record::ends_in_value(code) {
         return el_ir::v_block(ops[0..len(ops) - 1] + [write_arms(e, vars, p, ops[len(ops) - 1]!)], ir::TyVoid, block[0].name);
       }
     },
@@ -787,7 +808,7 @@ pub fn write_arms(e: el::El, vars: el_vars::Vars, p: LinkPlace, code: ir::Node) 
     _ => {}
   }
   // A value that may be absent is read once, into a view.
-  source = el_ex_place::staged_in(e, vars, ir::NdVar { n: p.v }, code, p.rd, el::def(e, p.rd).known_type, p.v, p.bound);
+  source = el_ex_place_record::staged_in(e, vars, ir::NdVar { n: p.v }, code, p.rd, el::def(e, p.rd).known_type, p.v, p.bound);
   view = el_vars::work_ref_p2(vars, el_types::with_deps(p.rec_tp, [p.v]));
   el_vars::set_skip_free(vars, view, "write_arms");
   el_vars::mark_inline(vars, view, "write_arms");
@@ -808,7 +829,7 @@ pub fn written_local(e: el::El, vars: el_vars::Vars, at: integer, op: text, v: i
     return ex(ir::NdNull, ir::TyVoid);
   }
   set_node = if op == "=" && re_point { peel_place_ref_set(v, x.code) } else { el_ir::v_set(v, x.code) };
-  out_node = if !declaring { el_ex_place::text_payload_mirror(e, vars, v, set_node) } else { set_node };
+  out_node = if !declaring { el_ex_place_compound::text_payload_mirror(e, vars, v, set_node) } else { set_node };
   if op == "=" && !e.first_pass && match e.p.nodes[rhs!] { SUnary { op: ao } => ao == "&", _ => false } && el_types::is_collection(el_types::base(el_types::peel_link(x.tp))) {
     match el_ir::unspan(x.code) {
       NdVar { n: lsrc } => {

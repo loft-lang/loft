@@ -27,6 +27,8 @@ SETTINGS = {
     "scratch": [["-fno-sanitize=all"], ["-DLOFT_STRICT"], ["-DLOFT_VERIFY"], ["-DLOFT_POISON", "-fno-sanitize=all"],
                 ["-DLOFT_NO_TEXT_POOL", "-fno-sanitize=all"], ["-DLOFT_NO_KEEP", "-fno-sanitize=all"]],
     "replay": [["-DLOFT_NO_WILDERNESS"], ["-DLOFT_VERIFY"]],
+    # (What macOS has for the program's end, on any POSIX host.)
+    "process": [["-DLOFT_PROC_WATCHER"]],
     "store": [["-DLOFT_NO_WILDERNESS"], ["-DLOFT_NO_CARVE_IN_PLACE"], ["-DLOFT_POISON"]],
 }
 # Tests over sockets and child processes as Unix has them.

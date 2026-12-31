@@ -92,6 +92,14 @@ error: assertion failed: three
   |
 1 | fn chk(n: integer) { assert(n != 3, "three"); }
   | ^
+--- or
+error: assertion failed: three
+  --> p.loft:1:1
+  |
+1 | fn chk(n: integer) { assert(n != 3, "three"); }
+  | ^
+  in fn chk() ← called from
+        fn main()
 --- file nested/p.loft
 fn chk(n: integer) -> integer { assert(n != 3, "three"); n }
 fn row(n: integer) -> integer { v = [n, n + 1]; t = 0; for x in v par(r = chk(x), 2) { t += r; } t }
@@ -525,8 +533,16 @@ fn main() {
   println("after");
 }
 --- loft 1 @pi_false LOFT_NO_FNREF_STAND_DOWN=1 --interpret <d>/pi_false/p.loft
-error: a store was freed twice: store #4 freed pc=11772, freed again pc=11782; LOFT_REFREE_FAILS=1 names the line and variable of each free (a defect in the loft compiler; please report it)
+error: a store was freed twice: store #4 freed pc=%%, freed again pc=%%; LOFT_REFREE_FAILS=1 names the line and variable of each free (a defect in the loft compiler; please report it)
   in fn run() ← called from
+        fn main()
+--- or
+error: a store was freed twice: store #4; LOFT_REFREE_FAILS=1 names the line of each free (a defect in the loft compiler; please report it)
+  --> 01_code.loft:%%
+     |
+%%|   OpPrint("{v1}\n");
+     | ^
+  in fn println() ← called from
         fn main()
 --- file pi_true/log.conf
 [log]
@@ -612,6 +628,22 @@ warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` 
 
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
 error: write to a value exposed to the host — it is read-only until `release(tag, value)`; release it first, or write a copy (`w = v`)
+--- or
+before
+warning[exposed-write]: this writes 'd', which is exposed to the host (`expose` on line 5) until `release`: the host reads its bytes in place, and a write there — a push, insert, clear or text append above all — can hand it stale or moved data; call `release` first, or write a copy (`w = d`)
+  --> li/p.loft:6
+  |
+6 |   d.val = 99;
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+error: write to a value exposed to the host — it is read-only until `release(tag, value)`; release it first, or write a copy (`w = v`)
+  --> 01_code.loft:%%
+     |
+%%|   OpPrint("{v1}\n");
+     | ^
+  in fn println() ← called from
+        fn main()
 --- file lv/p.loft
 struct C { val: integer }
 fn main() {

@@ -662,6 +662,18 @@ Error: sandboxed code rejected: sandboxed `test_it` reaches `mtime`, which needs
   allowed capabilities: [] at mod.loft:5:33
 Error: sandboxed code rejected: sandboxed `test_it` calls `assert`, which faults the script — a sandboxed script may never abort the host.
   fix: handle the condition without `assert` (e.g. `if !ok { return <default> }`, or `a / b ?? 0` for a divide-by-zero — arithmetic faults are already total/null). at mod.loft:5:24
+--- or
+mod.loft:2:16: sandboxed `main` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+mod.loft:3:17: sandboxed `main` reaches `println`, which needs capability `io#append` — not granted.
+  fix: add `io#append` to `allow`, or add its library `code` to `allow_libs`.
+  allowed capabilities: []
+mod.loft:5:33: sandboxed `test_it` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+mod.loft:5:24: sandboxed `test_it` calls `assert`, which faults the script — a sandboxed script may never abort the host.
+  fix: handle the condition without `assert` (e.g. `if !ok { return <default> }`, or `a / b ?? 0` for a divide-by-zero — arithmetic faults are already total/null).
 --- loft 0 debug mod.loft:2
 Error: sandboxed code rejected: sandboxed `main` reaches `mtime`, which needs capability `fs#read` — not granted.
   fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
@@ -674,6 +686,18 @@ Error: sandboxed code rejected: sandboxed `test_it` reaches `mtime`, which needs
   allowed capabilities: [] at mod.loft:5:33
 Error: sandboxed code rejected: sandboxed `test_it` calls `assert`, which faults the script — a sandboxed script may never abort the host.
   fix: handle the condition without `assert` (e.g. `if !ok { return <default> }`, or `a / b ?? 0` for a divide-by-zero — arithmetic faults are already total/null). at mod.loft:5:24
+--- or
+mod.loft:2:16: sandboxed `main` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+mod.loft:3:17: sandboxed `main` reaches `println`, which needs capability `io#append` — not granted.
+  fix: add `io#append` to `allow`, or add its library `code` to `allow_libs`.
+  allowed capabilities: []
+mod.loft:5:33: sandboxed `test_it` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+mod.loft:5:24: sandboxed `test_it` calls `assert`, which faults the script — a sandboxed script may never abort the host.
+  fix: handle the condition without `assert` (e.g. `if !ok { return <default> }`, or `a / b ?? 0` for a divide-by-zero — arithmetic faults are already total/null).
 --- loft 3 @elsewhere test <d>/mod.loft
   Sandbox admission: mod.loft:2:16: sandboxed `main` reaches `mtime`, which needs capability `fs#read` — not granted.
   fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
@@ -889,6 +913,18 @@ Error: sandboxed code rejected: sandboxed `test_it` reaches `mtime`, which needs
   allowed capabilities: [] at src/mod.loft:5:33
 Error: sandboxed code rejected: sandboxed `test_it` calls `assert`, which faults the script — a sandboxed script may never abort the host.
   fix: handle the condition without `assert` (e.g. `if !ok { return <default> }`, or `a / b ?? 0` for a divide-by-zero — arithmetic faults are already total/null). at src/mod.loft:5:24
+--- or
+src/mod.loft:2:16: sandboxed `main` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+src/mod.loft:3:17: sandboxed `main` reaches `println`, which needs capability `io#append` — not granted.
+  fix: add `io#append` to `allow`, or add its library `code` to `allow_libs`.
+  allowed capabilities: []
+src/mod.loft:5:33: sandboxed `test_it` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+src/mod.loft:5:24: sandboxed `test_it` calls `assert`, which faults the script — a sandboxed script may never abort the host.
+  fix: handle the condition without `assert` (e.g. `if !ok { return <default> }`, or `a / b ?? 0` for a divide-by-zero — arithmetic faults are already total/null).
 --- loft 0 debug src/mod.loft:2
 Error: sandboxed code rejected: sandboxed `main` reaches `mtime`, which needs capability `fs#read` — not granted.
   fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
@@ -901,6 +937,18 @@ Error: sandboxed code rejected: sandboxed `test_it` reaches `mtime`, which needs
   allowed capabilities: [] at src/mod.loft:5:33
 Error: sandboxed code rejected: sandboxed `test_it` calls `assert`, which faults the script — a sandboxed script may never abort the host.
   fix: handle the condition without `assert` (e.g. `if !ok { return <default> }`, or `a / b ?? 0` for a divide-by-zero — arithmetic faults are already total/null). at src/mod.loft:5:24
+--- or
+src/mod.loft:2:16: sandboxed `main` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+src/mod.loft:3:17: sandboxed `main` reaches `println`, which needs capability `io#append` — not granted.
+  fix: add `io#append` to `allow`, or add its library `code` to `allow_libs`.
+  allowed capabilities: []
+src/mod.loft:5:33: sandboxed `test_it` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+src/mod.loft:5:24: sandboxed `test_it` calls `assert`, which faults the script — a sandboxed script may never abort the host.
+  fix: handle the condition without `assert` (e.g. `if !ok { return <default> }`, or `a / b ?? 0` for a divide-by-zero — arithmetic faults are already total/null).
 --- loft 0 @src debug mod.loft:2
 Error: sandboxed code rejected: sandboxed `main` reaches `mtime`, which needs capability `fs#read` — not granted.
   fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
@@ -913,6 +961,18 @@ Error: sandboxed code rejected: sandboxed `test_it` reaches `mtime`, which needs
   allowed capabilities: [] at mod.loft:5:33
 Error: sandboxed code rejected: sandboxed `test_it` calls `assert`, which faults the script — a sandboxed script may never abort the host.
   fix: handle the condition without `assert` (e.g. `if !ok { return <default> }`, or `a / b ?? 0` for a divide-by-zero — arithmetic faults are already total/null). at mod.loft:5:24
+--- or
+src/mod.loft:2:16: sandboxed `main` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+src/mod.loft:3:17: sandboxed `main` reaches `println`, which needs capability `io#append` — not granted.
+  fix: add `io#append` to `allow`, or add its library `code` to `allow_libs`.
+  allowed capabilities: []
+src/mod.loft:5:33: sandboxed `test_it` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+src/mod.loft:5:24: sandboxed `test_it` calls `assert`, which faults the script — a sandboxed script may never abort the host.
+  fix: handle the condition without `assert` (e.g. `if !ok { return <default> }`, or `a / b ?? 0` for a divide-by-zero — arithmetic faults are already total/null).
 --- loft 3 @elsewhere test <d>/src/mod.loft
   Sandbox admission: src/mod.loft:2:16: sandboxed `main` reaches `mtime`, which needs capability `fs#read` — not granted.
   fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
@@ -1128,6 +1188,18 @@ Error: sandboxed code rejected: sandboxed `test_it` reaches `mtime`, which needs
   allowed capabilities: [] at a/b/mod.loft:5:33
 Error: sandboxed code rejected: sandboxed `test_it` calls `assert`, which faults the script — a sandboxed script may never abort the host.
   fix: handle the condition without `assert` (e.g. `if !ok { return <default> }`, or `a / b ?? 0` for a divide-by-zero — arithmetic faults are already total/null). at a/b/mod.loft:5:24
+--- or
+a/b/mod.loft:2:16: sandboxed `main` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+a/b/mod.loft:3:17: sandboxed `main` reaches `println`, which needs capability `io#append` — not granted.
+  fix: add `io#append` to `allow`, or add its library `code` to `allow_libs`.
+  allowed capabilities: []
+a/b/mod.loft:5:33: sandboxed `test_it` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+a/b/mod.loft:5:24: sandboxed `test_it` calls `assert`, which faults the script — a sandboxed script may never abort the host.
+  fix: handle the condition without `assert` (e.g. `if !ok { return <default> }`, or `a / b ?? 0` for a divide-by-zero — arithmetic faults are already total/null).
 --- loft 0 debug a/b/mod.loft:2
 Error: sandboxed code rejected: sandboxed `main` reaches `mtime`, which needs capability `fs#read` — not granted.
   fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
@@ -1140,6 +1212,18 @@ Error: sandboxed code rejected: sandboxed `test_it` reaches `mtime`, which needs
   allowed capabilities: [] at a/b/mod.loft:5:33
 Error: sandboxed code rejected: sandboxed `test_it` calls `assert`, which faults the script — a sandboxed script may never abort the host.
   fix: handle the condition without `assert` (e.g. `if !ok { return <default> }`, or `a / b ?? 0` for a divide-by-zero — arithmetic faults are already total/null). at a/b/mod.loft:5:24
+--- or
+a/b/mod.loft:2:16: sandboxed `main` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+a/b/mod.loft:3:17: sandboxed `main` reaches `println`, which needs capability `io#append` — not granted.
+  fix: add `io#append` to `allow`, or add its library `code` to `allow_libs`.
+  allowed capabilities: []
+a/b/mod.loft:5:33: sandboxed `test_it` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+a/b/mod.loft:5:24: sandboxed `test_it` calls `assert`, which faults the script — a sandboxed script may never abort the host.
+  fix: handle the condition without `assert` (e.g. `if !ok { return <default> }`, or `a / b ?? 0` for a divide-by-zero — arithmetic faults are already total/null).
 --- loft 0 @a/b debug mod.loft:2
 Error: sandboxed code rejected: sandboxed `main` reaches `mtime`, which needs capability `fs#read` — not granted.
   fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
@@ -1152,6 +1236,18 @@ Error: sandboxed code rejected: sandboxed `test_it` reaches `mtime`, which needs
   allowed capabilities: [] at mod.loft:5:33
 Error: sandboxed code rejected: sandboxed `test_it` calls `assert`, which faults the script — a sandboxed script may never abort the host.
   fix: handle the condition without `assert` (e.g. `if !ok { return <default> }`, or `a / b ?? 0` for a divide-by-zero — arithmetic faults are already total/null). at mod.loft:5:24
+--- or
+a/b/mod.loft:2:16: sandboxed `main` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+a/b/mod.loft:3:17: sandboxed `main` reaches `println`, which needs capability `io#append` — not granted.
+  fix: add `io#append` to `allow`, or add its library `code` to `allow_libs`.
+  allowed capabilities: []
+a/b/mod.loft:5:33: sandboxed `test_it` reaches `mtime`, which needs capability `fs#read` — not granted.
+  fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
+  allowed capabilities: []
+a/b/mod.loft:5:24: sandboxed `test_it` calls `assert`, which faults the script — a sandboxed script may never abort the host.
+  fix: handle the condition without `assert` (e.g. `if !ok { return <default> }`, or `a / b ?? 0` for a divide-by-zero — arithmetic faults are already total/null).
 --- loft 3 @elsewhere test <d>/a/b/mod.loft
   Sandbox admission: a/b/mod.loft:2:16: sandboxed `main` reaches `mtime`, which needs capability `fs#read` — not granted.
   fix: add `fs#read` to `allow`, or add its library `files` to `allow_libs`.
@@ -1186,8 +1282,6 @@ RAN false
 --- loft 0 @own/src --native mod.loft
 RAN false
 --- loft 0 @elsewhere --native-emit <d>/elsewhere/out.c <d>/own/src/mod.loft
---- loft 0 @elsewhere --html <d>/elsewhere/out.html <d>/own/src/mod.loft
-wrote elsewhere/out.html (273 KB, WASM 102 KB · full engine shell)
 --- loft 0 @elsewhere --check <d>/own/src/mod.loft
 ok
 --- loft 0 --check own/src/mod.loft
@@ -1217,6 +1311,22 @@ RAN false
   ok    own/src/mod.loft  (2 fns: main, test_it)
 
 test result: ok. 2 passed; 1 file  [ran on the interpreter only — native not exercised: loft test --native; no [sandbox] policy — admission not exercised]
+=== a_program_is_judged_by_the_policy_of_its_package_as_a_page
+--- needs node clang wasm-ld wasm-opt
+--- dir elsewhere
+--- file own/loft.toml
+[package]
+name = "own"
+version = "0.1.0"
+--- dir own/src
+--- file own/src/mod.loft
+fn main() {
+  t = mtime("x") ?? 0;
+  println("RAN {t < 0}");
+}
+fn test_it() { assert((mtime("x") ?? 0) >= 0, "t"); }
+--- loft 0 @elsewhere --html <d>/elsewhere/out.html <d>/own/src/mod.loft
+wrote elsewhere/out.html%%
 === a_release_is_judged_by_the_hook_it_runs
 --- file itself/loft.toml
 [sandbox]
@@ -1232,8 +1342,8 @@ fn scripted() -> integer { h = Held { x: 1 }; h.x }
 fn main() -> integer { scripted() }
 --- loft 1 --timeout 60 <d>/itself/prog.loft
 error: sandboxed code rejected — 1 admission violation(s):
-itself/prog.loft:5:17: sandboxed `scripted` reaches `t_4Held_#drop`, a helper in its OWN library `prog`, which is not designated sandboxed.
-  fix: designate it too — add `"fn:t_4Held_#drop"` to the `[sandbox]` selector list, or designate the whole file with a path selector (`"itself/prog.loft"`).
+itself/prog.loft:5:17: sandboxed `scripted` reaches `#drop`, a helper in its OWN library `prog`, which is not designated sandboxed.
+  fix: designate it too — add `"fn:#drop"` to the `[sandbox]` selector list, or designate the whole file with a path selector (`"itself/prog.loft"`).
   note: do NOT add `prog` to `allow_libs` — a library holding sandboxed code cannot vet itself, and allow-listing it would disable the raw-write guard and under-report the data envelope for every helper in it.
 --- file field/loft.toml
 [sandbox]
@@ -1249,8 +1359,8 @@ fn scripted() -> integer { h = Holds { one: Held { x: 1 } }; h.one.x }
 fn main() -> integer { scripted() }
 --- loft 1 --timeout 60 <d>/field/prog.loft
 error: sandboxed code rejected — 1 admission violation(s):
-field/prog.loft:5:17: sandboxed `scripted` reaches `t_4Held_#drop`, a helper in its OWN library `prog`, which is not designated sandboxed.
-  fix: designate it too — add `"fn:t_4Held_#drop"` to the `[sandbox]` selector list, or designate the whole file with a path selector (`"field/prog.loft"`).
+field/prog.loft:5:17: sandboxed `scripted` reaches `#drop`, a helper in its OWN library `prog`, which is not designated sandboxed.
+  fix: designate it too — add `"fn:#drop"` to the `[sandbox]` selector list, or designate the whole file with a path selector (`"field/prog.loft"`).
   note: do NOT add `prog` to `allow_libs` — a library holding sandboxed code cannot vet itself, and allow-listing it would disable the raw-write guard and under-report the data envelope for every helper in it.
 --- file list/loft.toml
 [sandbox]
@@ -1266,8 +1376,8 @@ fn scripted() -> integer { h = Many { held: [Held { x: 1 }] }; len(h.held) }
 fn main() -> integer { scripted() }
 --- loft 1 --timeout 60 <d>/list/prog.loft
 error: sandboxed code rejected — 1 admission violation(s):
-list/prog.loft:5:17: sandboxed `scripted` reaches `t_4Held_#drop`, a helper in its OWN library `prog`, which is not designated sandboxed.
-  fix: designate it too — add `"fn:t_4Held_#drop"` to the `[sandbox]` selector list, or designate the whole file with a path selector (`"list/prog.loft"`).
+list/prog.loft:5:17: sandboxed `scripted` reaches `#drop`, a helper in its OWN library `prog`, which is not designated sandboxed.
+  fix: designate it too — add `"fn:#drop"` to the `[sandbox]` selector list, or designate the whole file with a path selector (`"list/prog.loft"`).
   note: do NOT add `prog` to `allow_libs` — a library holding sandboxed code cannot vet itself, and allow-listing it would disable the raw-write guard and under-report the data envelope for every helper in it.
 === a_sandboxed_def_reaches_an_ungated_stdlib_generic
 --- file loft.toml
@@ -1617,8 +1727,12 @@ fn scripted(e: Ent) -> integer { e.health = 0; e.health }
 fn main() -> integer { scripted(Ent { health: 5 }) }
 --- loft 1 --timeout 60 <d>/prog.loft
 error: sandboxed code rejected — 1 admission violation(s):
-prog.loft:2:45|46: sandboxed `scripted` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements, which could break an invariant.
-  fix: mutate only through an allow-listed write operation (a `*.write` capability such as `damage(e, 10)`); construct new values freely.
+prog.loft:2:45: sandboxed `scripted` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements, which could break an invariant.
+  fix: mutate only through an allow-listed write operation (a `*.write` capability such as `damage(e, 10)`); construct new values freely.  A write through a link names no field: where the profile grants the field `r = &x.field` links to, write `x.field = …` itself.
+--- or
+error: sandboxed code rejected — 1 admission violation(s):
+prog.loft:2:23: sandboxed `scripted` performs a raw write to heap data (`x.field = …` / `v[i] = …`) — a sandboxed script may not directly mutate host fields/elements, which could break an invariant.
+  fix: mutate only through an allow-listed write operation (a `*.write` capability such as `damage(e, 10)`); construct new values freely.  A write through a link names no field: where the profile grants the field `r = &x.field` links to, write `x.field = …` itself.
 === sandboxed_recursion_rejection_names_tree_walk
 --- file loft.toml
 [sandbox]
@@ -1717,3 +1831,25 @@ test result: ok. 1 passed; 1 file  [ran on the interpreter only — native not e
   ok    tests/t_logic.loft  (1 fn: test_total)
 
 test result: ok. 1 passed; 1 file  [ran on native only — the interpreter not exercised: loft test; a [sandbox] policy is present but designated nothing here — admission covered NO code (check the selectors)]
+=== the_selector_a_refusal_names_designates_the_method
+--- file prog.loft
+struct Held { x: integer }
+fn go(self: Held) -> integer { self.x }
+fn scripted() -> integer { h = Held { x: 0 }; h.go() }
+fn main() -> integer { scripted() }
+--- file loft.toml
+[sandbox]
+mod = ["fn:scripted"]
+[profile.mod]
+allow_libs = ["code"]
+--- loft 1 --timeout 60 <d>/prog.loft
+error: sandboxed code rejected — 1 admission violation(s):
+prog.loft:3:49: sandboxed `scripted` reaches `go`, a helper in its OWN library `prog`, which is not designated sandboxed.
+  fix: designate it too — add `"fn:go"` to the `[sandbox]` selector list, or designate the whole file with a path selector (`"%%/prog.loft"`).
+  note: do NOT add `prog` to `allow_libs` — a library holding sandboxed code cannot vet itself, and allow-listing it would disable the raw-write guard and under-report the data envelope for every helper in it.
+--- file loft.toml
+[sandbox]
+mod = ["fn:scripted", "fn:go"]
+[profile.mod]
+allow_libs = ["code"]
+--- loft 0 --timeout 60 <d>/prog.loft

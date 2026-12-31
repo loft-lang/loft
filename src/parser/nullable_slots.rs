@@ -135,6 +135,19 @@ impl Parser {
         let Some(struct_d) = self.nullable_payload_struct(syn) else {
             return Vec::new();
         };
+        // `@FR-H-Move` — a member of the temporary a tuple is converted through is a read with
+        // nothing to run twice, and it names the record the write takes over: named by a stash, the
+        // converted tuple's record kept its own release beside the slot's (loft#3524).  A tuple of
+        // the program keeps the stash, which takes the member whichever arm of the write runs.
+        if !self.first_pass
+            && matches!(value.unspan(), Value::TupleGet(t, _) if {
+                let name = self.vars.name(*t);
+                name.starts_with("__tret_") || name.starts_with("__tconv_")
+            })
+            && !self.data.on_size_cycle(struct_d)
+        {
+            return vec![self.nullable_slot_write_of(syn, slot_ref, &value, fresh)];
+        }
         // The stash is typed by the PAYLOAD struct, not by the source expression: a bare
         // `null` member has type `Type::Null`, which names no storage to stash into.
         let src_tp = Type::Reference(struct_d, crate::data::Deps::none());
@@ -276,8 +289,19 @@ impl Parser {
         src_var: u16,
         fresh: bool,
     ) -> Value {
+        self.nullable_slot_write_of(syn, slot_ref, &Value::Var(src_var), fresh)
+    }
+
+    /// The same from a source that is READ more than once: a variable or a tuple's member.
+    fn nullable_slot_write_of(
+        &mut self,
+        syn: u32,
+        slot_ref: &Value,
+        source: &Value,
+        fresh: bool,
+    ) -> Value {
         if let Some((mut steps, held)) = self.held_slot(syn, slot_ref) {
-            steps.push(self.nullable_slot_write_from(syn, &held, src_var, fresh));
+            steps.push(self.nullable_slot_write_of(syn, &held, source, fresh));
             return Value::Insert(steps);
         }
         let some_d = self.data.variant_of(syn, "Some");
@@ -298,7 +322,7 @@ impl Parser {
                 &[slot_ref.clone(), Value::Int(i32::from(kt))],
             ));
         }
-        let mut some = self.build_some_present(some_d, slot_ref.clone(), Value::Var(src_var));
+        let mut some = self.build_some_present(some_d, slot_ref.clone(), source.clone());
         if fresh {
             self.mark_copies_fresh(&mut some);
         }
@@ -311,7 +335,7 @@ impl Parser {
         } else {
             self.build_nullable_set_null(syn, slot_ref.clone())
         };
-        let is_null = self.cl("OpRefIsNull", &[Value::Var(src_var)]);
+        let is_null = self.cl("OpRefIsNull", std::slice::from_ref(source));
         let not_null = self.cl("OpNot", &[is_null]);
         v_if(not_null, Value::Insert(present), absent)
     }
@@ -563,6 +587,17 @@ impl Parser {
         ))
     }
 
+    /// The absence test of a slot read, as the tag of the read: the slot's word alone where it
+    /// has one.  In a place that is not there the word is null and the value's own read answers
+    /// null, so the two arms agree and the place needs no question of its own.
+    fn slot_word_test(&mut self, slot: &Value, tp: &Type) -> Option<Value> {
+        let Some((base, fld)) = self.inline_slot_word(slot) else {
+            return self.null_test(slot.clone(), tp, false);
+        };
+        let word = self.cl("OpGetInt4", &[base, fld]);
+        Some(self.cl("OpEqInt", &[word, Value::Int(0)]))
+    }
+
     /// `(L-Null-Which)` for a nullable struct-enum slot: a value LEAVING the slot for a
     /// position that is not a slot — a local, a parameter, a return, a `??` or `?` subject,
     /// the base of a field read — is the pointer, `nullref` when the slot is absent.  Left as
@@ -579,11 +614,14 @@ impl Parser {
             return false;
         }
         if Self::is_repeatable_place(&self.data, code) {
-            let Some(absent) = self.null_test(code.clone(), tp, false) else {
+            let Some(absent) = self.slot_word_test(code, tp) else {
                 return false;
             };
             let null = self.cl("OpNullRefSentinel", &[]);
-            *code = v_if(absent, null, code.clone());
+            // `@FR-E-Report` — the tag's read of the slot reports, the value's is silent.
+            let mut value = code.clone();
+            super::report_once::silence_all(&self.data, &mut value);
+            *code = v_if(absent, null, value);
             return true;
         }
         if self.call_returns_enum_slot(code) {
@@ -628,7 +666,7 @@ impl Parser {
         let mut slot_args = args.clone();
         slot_args[0] = Value::Var(named);
         let slot = Value::Call(get_d, slot_args);
-        let Some(absent) = self.null_test(slot.clone(), tp, false) else {
+        let Some(absent) = self.slot_word_test(&slot, tp) else {
             return false;
         };
         let null = self.cl("OpNullRefSentinel", &[]);
@@ -655,7 +693,7 @@ impl Parser {
     pub(super) fn nullable_pick(
         &mut self,
         for_tag: Value,
-        for_payload: Value,
+        mut for_payload: Value,
         payload_pos: i32,
         struct_d: u32,
     ) -> Value {
@@ -664,6 +702,8 @@ impl Parser {
         let as_int = self.cl("OpConvIntFromEnum", &[disc]);
         let is_absent = self.cl("OpEqInt", &[as_int, Value::Int(0)]);
         let present = self.cl("OpNot", &[is_absent]);
+        // `@FR-E-Report` — the tag's read of the slot reports, the payload's is silent.
+        super::report_once::silence_all(&self.data, &mut for_payload);
         let mut payload = self.cl(
             "OpGetField",
             &[

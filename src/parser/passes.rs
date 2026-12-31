@@ -198,8 +198,9 @@ impl Parser {
         // post-scope lints are handed.  Same place and same entry file as `source_dir`
         // just below, which answers the same shape of question.
         if !default {
-            self.lexer.set_lint_scope_for(filename);
-            self.diagnostics.set_lint_scope_for(filename);
+            let addressed = crate::per_file::addressed_entry(filename);
+            self.lexer.set_lint_scope_for(&addressed);
+            self.diagnostics.set_lint_scope_for(&addressed);
             self.note_entry_dir(filename);
             if self.own_lib.is_none() {
                 self.own_lib = self.own_lib_of(filename);
@@ -321,6 +322,7 @@ impl Parser {
         self.strip_ship_assertions(default);
         // The coding standard's census, for a program whose error stops it before the scope pass.
         crate::cs_census::report_refused(&self.data, default, self.lexer.diagnostics().level());
+        self.report_sweep();
         self.fill_diagnostics_in_walk_order();
         self.diagnostics.is_empty()
     }
@@ -498,7 +500,7 @@ impl Parser {
     }
 
     /// A body ends (a function's or a lambda's): on pass 1, a call to it reads a settled return
-    /// from here on.
+    /// from here on; on both, a list's return names its buffer (`settle_list_return`).
     pub(super) fn body_end(&mut self, d: u32) {
         if self.first_pass && d != u32::MAX {
             // Sized once for every definition so far: grown insert by insert, the set cost a
@@ -508,6 +510,12 @@ impl Parser {
             }
             self.pass1_ended.insert(d);
         }
+        if d != u32::MAX {
+            self.settle_list_return(d);
+            if self.first_pass {
+                self.note_answer_flow(d);
+            }
+        }
         self.state_trace_fn_end(d);
     }
 
@@ -516,8 +524,8 @@ impl Parser {
     /// one nobody settled yet when it is the function being lowered or one not declared yet
     /// (declared below; pass 1 drops that call from the body it builds).  Pass 2 may then
     /// answer otherwise, but only for an argument that is not a parameter: a borrow of a
-    /// parameter is the same borrow on both passes, while a borrow of a local view is copied
-    /// on pass 2.  Such a call is counted (`unsettled_calls`).
+    /// parameter is added to the return between the passes (`close_late_borrows`), while a
+    /// borrow of a local view is copied on pass 2.  Such a call is counted (`unsettled_calls`).
     pub(super) fn note_unsettled_call(
         &mut self,
         c: u32,
@@ -547,7 +555,8 @@ impl Parser {
                 && self.data.def(c).native.is_empty()
                 && self.data.def(c).rust.is_empty()
                 && self.data.def(c).source == self.data.def(self.context).source);
-        // A parameter is borrowed the same on both passes.  One passed in another position
+        // A parameter is borrowed the same on both passes (`close_late_borrows`).  One passed in
+        // another position
         // (`twin(n, b, a)`) can change WHICH parameter the answer borrows, but copying there
         // turns a borrow the caller relies on into a copy (`pick(b, a, n - 1)`, frame_vars),
         // and no code differs between the passes for it — so it is not counted.
@@ -1080,6 +1089,8 @@ impl Parser {
     pub(crate) fn after_pass2(&mut self) {
         // `@FR-F-Reach` — the `use` graph is whole now.
         self.check_qualifier_reach();
+        // `@FR-Col-Group` — first: a version is a function as any other to all that follows.
+        self.mint_group_versions();
         crate::typedef::fold_late_defaults(&self.data, &mut self.database);
         // Before the first question of who may call a function (`Data::callable_elsewhere`).
         self.data.note_copied_callees();
@@ -1132,12 +1143,13 @@ impl Parser {
 
     /// `LOFT_RETURN_DRIFT=1` — each function whose return dependencies differ between pass 1 and
     /// pass 2, one line on stderr:
-    /// `return-drift <name> <file>:<line> pass1=[…] pass2=[…] harmful|benign`.  HARMFUL is pass 1
+    /// `return-drift <name> <file>:<line> pass1=[…] pass2=[…] harmful|late|benign`.  HARMFUL is pass 1
     /// recording a borrow of a VISIBLE parameter that pass 2 dropped: a caller pass 2 reads
     /// BEFORE the callee's own pass-2 body (a callee declared below it) still types the call
     /// with pass 1's borrow, reads its owned result as a view, and never frees it (loft#2660's
     /// class; `@FR-O-Borrow-Final` keeps no list across the passes, and settling the return
-    /// itself is @PLN233's).
+    /// itself is @PLN233's).  LATE is pass 2 adding a borrow of a visible parameter: such a
+    /// caller takes a view of its own record for a fresh one, and frees it (loft#3582).
     fn report_return_drift(&mut self) {
         if self.pass1_returns.is_empty() {
             return;
@@ -1158,6 +1170,11 @@ impl Parser {
                     && !self.data.attr_label(d, j as usize).starts_with("__")
                     && !after.contains(&j)
             });
+            let late = after.iter().any(|&j| {
+                (j as usize) < attrs
+                    && !self.data.attr_label(d, j as usize).starts_with("__")
+                    && !before.contains(&j)
+            });
             let def = self.data.def(d);
             eprintln!(
                 "return-drift\t{}\t{}:{}\tpass1={:?}\tpass2={:?}\t{}",
@@ -1166,7 +1183,11 @@ impl Parser {
                 def.position.line,
                 before,
                 after,
-                if harmful { "harmful" } else { "benign" }
+                match (harmful, late) {
+                    (true, _) => "harmful",
+                    (_, true) => "late",
+                    _ => "benign",
+                }
             );
         }
     }
@@ -1236,7 +1257,7 @@ impl Parser {
 
     pub(super) fn between_passes(&mut self) {
         crate::timeout::checkpoint_phase("parse/between-passes");
-        self.data.note_swept_borrows();
+        self.close_late_borrows();
         // `@FR-Op-Const` (@C205) — every operand type is known now: an operator's read-only
         // operands are `const` in its signature before any call to it is checked.
         self.data.mark_const_operands();
@@ -1293,6 +1314,10 @@ impl Parser {
         self.unrename_block_locals();
         self.resolve_late_lambda_returns();
         self.reserve_late_return_buffers();
+        self.settle_list_returns();
+        // `settle_list_returns` is the last step here that changes what a return borrows (the two
+        // below widen locals and report), so this is what the final walk reads.
+        self.data.note_swept_borrows();
         self.widen_late_call_joins();
         self.refuse_variant_mentions();
         // Last: every definition pass 1 parsed now exists, and those numbered from here on
@@ -1798,6 +1823,13 @@ impl Parser {
                     )
             }) {
                 continue;
+            }
+            // A first pass that calls a parameter's default gives it no buffer, for there is none
+            // yet.  Its file's header says so, or a caller that places the file numbers the
+            // buffer's variable elsewhere than one that reads it (`add_defaults_to`).
+            if self.data.def(d).label().contains("___dflt_") {
+                let n = u16::try_from(self.data.attributes(d)).unwrap_or(u16::MAX);
+                self.data.declared_attrs.insert(d, n);
             }
             let a = self
                 .data
@@ -2975,6 +3007,18 @@ impl Parser {
     /// Only parse a specific string, only useful for parser tests.
     #[allow(dead_code)]
     pub fn parse_str(&mut self, text: &str, filename: &str, logging: bool) {
+        self.parse_text(text, filename, logging, crate::data::STD_SOURCE);
+    }
+
+    /// `@FR-F-Std` — an input of a session (the prompt, the debugger, a program loaded into
+    /// either): [`Self::parse_str`] in the scope a program file has.  So a declaration at the
+    /// prompt may take a name of the standard library where the same declaration in a file may
+    /// (loft#3516), and every later input finds it under that scope.
+    pub fn parse_input(&mut self, text: &str, filename: &str) {
+        self.parse_text(text, filename, false, crate::data::MAIN_SOURCE);
+    }
+
+    fn parse_text(&mut self, text: &str, filename: &str, logging: bool, source: u16) {
         self.data.limits = self.data.limits.min(crate::limits::Limits::from_env());
         // Start each standalone parse on a fresh lexer.  `restart` resets the
         // cursor but not the diagnostics or format-mode flags, and
@@ -2992,13 +3036,12 @@ impl Parser {
         self.deferred_import_misses.clear();
         self.resolutions.clear();
         self.data.reset();
+        self.data.source = source;
         // A REPL input reuses its virtual file name with new text.
         self.declared_fn_names.clear();
-        // The source stays the stdlib's, 0: this is the REPL session's entry, where every
-        // later input and a debugger's eval resolve their names under that scope, and where
-        // a definition colliding with a stdlib one is a collision of ONE key.  A gate that
-        // asks "is this the reader's code?" therefore reads the definition's FILE, not this
-        // id.
+        // Under `parse_str` the source stays the stdlib's, 0, where a definition colliding with
+        // a stdlib one is a collision of ONE key.  A gate that asks "is this the reader's
+        // code?" therefore reads the definition's FILE, not this id.
         //
         // The lambda counter CONTINUES where the session left it, and only the two passes of
         // THIS input share a start (`lambda_base` below).  Reset to 0 here, a second REPL
@@ -3029,6 +3072,7 @@ impl Parser {
         self.deferred_import_misses.clear();
         self.resolutions.clear();
         self.data.reset();
+        self.data.source = source;
         // Pass 2 mints the same names pass 1 did, so it starts where pass 1 started.
         self.lambda_counters = lambda_base;
         self.fn_lambdas.clear();

@@ -192,18 +192,12 @@ fn view_place_in<'a>(
         }
         // @FR-B-RefType-Return — a call through a `fn(...) -> &T` value views whichever candidate
         // argument(s) the function type's return deps name.
-        Value::CallRef(fv, args)
-            if function
-                .tp(*fv)
-                .function_consts()
-                .is_some_and(crate::data::ConstParams::ret_ref) =>
-        {
+        Value::CallRef(_, args) if answers_a_place(data, function, value) => {
             for arg in args {
-                let inner = peel_stack_ref(arg, data);
-                if let Some((place, elems)) = named_place_depth(inner, data)
+                if let Some((place, at)) = call_arg_at(arg, data)
                     && !function.is_hidden_container(place.0)
                 {
-                    let elems = elems.max(1);
+                    let elems = at.depth.max(1);
                     match out.iter_mut().find(|(p, _)| *p == place) {
                         Some((_, d)) => *d = (*d).max(elems),
                         None => out.push((place, elems)),
@@ -463,6 +457,19 @@ fn block_tail_place<'a>(
         }
     }
     view_place_in(tail, data, function, &inner, depth + 1, out);
+}
+
+/// `@FR-B-RefType-Return` — is `value` a call that answers a place, of a function by its name or
+/// of a function value?
+pub(super) fn answers_a_place(data: &Data, function: &Function, value: &Value) -> bool {
+    match value.unspan() {
+        Value::Call(d, _) => data.def(*d).returned_ref,
+        Value::CallRef(fv, _) => function
+            .tp(*fv)
+            .function_consts()
+            .is_some_and(crate::data::ConstParams::ret_ref),
+        _ => false,
+    }
 }
 
 /// See through the `OpCreateStack` wrapper an argument passed to a `&` parameter carries.

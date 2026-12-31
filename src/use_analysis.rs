@@ -395,7 +395,7 @@ fn classify_written_back(
     if let Value::Call(get, gargs) = node.unspan()
         && gargs.len() == 2
         && cx.data.def(*get).name().starts_with("OpGet")
-        && gargs[0].unspan() == base.unspan()
+        && crate::data::same_read_place(cx.data, &gargs[0], base)
         && gargs[1].unspan() == off.unspan()
     {
         return;
@@ -764,8 +764,8 @@ impl Uses {
                 }
                 self.loop_depth -= 1;
             }
-            // Scope machinery, not a user mutation: a free of `x` or `Drop(x)` must not
-            // count as a use of `x` (a free placed AFTER the last read is exactly what we
+            // Scope machinery, not a user mutation: a free of `x` must not
+            // count as a use of `x` (placed AFTER the last read it is exactly what we
             // want; the scope pass repositions it post-elision anyway). Visit nothing —
             // recursing would mark the arg `Other`.  Every spelling of a free, not the plain
             // one alone: a `return x` of a loop-body local ends with `OpFreeRefIfDistinct(x,
@@ -776,7 +776,9 @@ impl Uses {
             // `return x` in the pass in program order although no path reaches both.
             Value::Call(d, _) if self.frees.contains(d) || self.drop_functions.contains(d) => {}
             Value::If(..) if self.is_hook_release(node) => {}
-            Value::Drop(_) => {}
+            // `@FR-B-Copy` — a statement whose answer nothing reads (`v.remove(0);`, `take(v);`)
+            // writes what it writes with the answer used: only the answer is thrown away.
+            Value::Drop(inner) => self.visit(inner, Ctx::ReaderArg),
             Value::Set(v, rhs) => {
                 let null_rhs = match rhs.unspan() {
                     Value::Null => true,
@@ -2623,13 +2625,42 @@ impl<'a> Ownership<'a> {
         let class = self
             .classify_sites(&early, d_nr, &defs)
             .into_iter()
-            .fold(class, Own::join);
+            .fold(class, |a, b| self.join_answers(a, b, &def.variables));
         self.visiting_vars = outer_vars;
         self.frames.pop();
         self.visiting.remove(&d_nr);
         // No site at all — a void body ending in a loop answers nothing; `Owned` is what the
         // fallback read for that tail before, and no caller asks after a void result.
         if class == NOT_YET { Own::Owned } else { class }
+    }
+
+    /// [`Own::join`] of two arms of `func`.  In the class of a function's return (a frame is open)
+    /// a `Join` is witnessed by a parameter where an arm names one: the caller has no other name of
+    /// the function's.  Read as `ident(V { … })`'s own buffer beside a returned `p`, the caller
+    /// adopted `p`'s record and released it again (loft#3546).  The return buffer, under a local's
+    /// name or its own, is no such parameter.
+    fn join_answers(&self, a: Own, b: Own, func: &Function) -> Own {
+        let Some(&(d_nr, _)) = self.frames.last() else {
+            return a.join(b);
+        };
+        let def = self.data.def(d_nr);
+        let hidden = |v: u16| {
+            let slot = def.attr_names.get(func.name(v));
+            slot.is_some_and(|&at| def.attributes()[at].hidden)
+        };
+        let is_param = |o: Own| {
+            o.base()
+                .is_some_and(|v| v < func.count() && func.is_argument(v) && !hidden(v))
+        };
+        match a.join(b) {
+            Own::Join { base } if !is_param(Own::Join { base }) => {
+                let named = [a, b].into_iter().find(|&o| o != NOT_YET && is_param(o));
+                Own::Join {
+                    base: named.and_then(Own::base).unwrap_or(base),
+                }
+            }
+            joined => joined,
+        }
     }
 
     /// Every EARLY `return <e>` in the body of `d_nr`, classified the way
@@ -2839,8 +2870,11 @@ impl<'a> Ownership<'a> {
             Value::If(_, then, els) => {
                 let seen = through_null_arm(self.data, node);
                 if matches!(seen.unspan(), Value::If(_, _, _)) {
-                    self.classify(then, func, defs)
-                        .join(self.classify(els, func, defs))
+                    let (then, els) = (
+                        self.classify(then, func, defs),
+                        self.classify(els, func, defs),
+                    );
+                    self.join_answers(then, els, func)
                 } else {
                     self.classify(seen, func, defs)
                 }
@@ -3450,12 +3484,15 @@ pub fn own_of_code(kind: u8, base: u16) -> Own {
     }
 }
 
-/// @PLN253 B12 — the class `d_nr` answers while the scope pass runs under
-/// `LOFT_PIN_RETURN_CLASS`: its body's as parsed, here or (a placed function) in its header.
-/// A body the pass has part rewritten answers by how far the pass got, which one file built
-/// alone cannot reproduce (`@FR-O-Oracle`: the answer is the value's, never the asker's).
+/// @PLN253 B12 — the class `d_nr` answers while the scope pass runs, for a function on a circle
+/// of calls through more than one file (off: `LOFT_NO_PIN_RETURN_CLASS`): its body's as parsed,
+/// here or (a placed function) in its header.  The pass walks callees first, so every other
+/// callee is done when its caller asks; a partner on the circle is part rewritten, and answers
+/// by how far the pass got, which one file built alone cannot reproduce (`@FR-O-Oracle`: the
+/// answer is the value's, never the asker's).
 ///
-/// After the pass: the class it left ([`unpin_return_classes`]).
+/// After the pass: the same class for those, and the one it left for any other function that calls
+/// itself ([`unpin_return_classes`]).
 fn pinned_class(data: &Data, d_nr: u32) -> Option<Own> {
     if !data.class_pinned {
         return data
@@ -3474,15 +3511,19 @@ fn pinned_class(data: &Data, d_nr: u32) -> Option<Own> {
         .map(|&(k, b)| own_of_code(k, b))
 }
 
-/// Take [`pinned_class`]'s answers for `fresh`, the functions the scope pass is about to
-/// check, off their bodies as they stand; from here to [`unpin_return_classes`] every ask
-/// reads them.
+/// Take [`pinned_class`]'s answers for those of `fresh`, the functions the scope pass is about
+/// to check, that are on a circle of calls through more than one file, off their bodies as they
+/// stand; from here to [`unpin_return_classes`] every ask reads them.
 pub(crate) fn pin_return_classes(data: &mut Data, fresh: &[u32]) {
     if !crate::keys::pin_return_class_enabled() {
         return;
     }
     data.class_pinned = true;
-    let mut got = classes_of(data, fresh);
+    let circles = crate::parser::work_buffer::on_file_circles(data);
+    if circles.is_empty() {
+        return;
+    }
+    let mut got = classes_of(data, fresh.iter().copied().filter(|d| circles.contains(d)));
     for (d, class) in &mut got {
         *class = delivered_class(data, *d, *class);
     }
@@ -3505,11 +3546,13 @@ fn delivered_class(data: &Data, d_nr: u32, class: (u8, u16)) -> (u8, u16) {
     class
 }
 
-/// End [`pin_return_classes`], and settle the class of each function of `fresh` as its checked
-/// body gives it: the one a header carries (`Header::returns`).  The rewrites between the scope
-/// pass and the writers keep what a function answers, not the shape its class is read off
-/// (`(R-TailSelf)` makes a body that answers its parameter or a call of itself a loop), and a
-/// caller compiled alone has only the header to ask (`@FR-O-Oracle`).
+/// End [`pin_return_classes`].  A function on such a circle keeps the class it was pinned with: read
+/// again, each member's class would hang on the bodies of its partners, and a caller outside the
+/// circle, which read the pinned one, would be told another by the header.  Every other function of
+/// `fresh` that calls itself is settled as its checked body gives it: `(R-TailSelf)` makes such a body, which answers its parameter
+/// or a call of itself, a loop: it answers the same, and has not the shape its class is read
+/// off, so a writer that asked later was told otherwise than a header (`Header::returns`) tells
+/// a caller compiled alone (`@FR-O-Oracle`).
 pub(crate) fn unpin_return_classes(data: &mut Data, fresh: &[u32]) {
     data.class_pinned = false;
     if !crate::keys::pin_return_class_enabled() {
@@ -3517,18 +3560,25 @@ pub(crate) fn unpin_return_classes(data: &mut Data, fresh: &[u32]) {
     }
     for d in fresh {
         data.settled_classes.remove(d);
+        if let Some(&class) = data.pinned_classes.get(d) {
+            data.settled_classes.insert(*d, class);
+        }
     }
-    let got = classes_of(data, fresh);
+    let again = fresh.iter().copied().filter(|&d| {
+        data.def(d)
+            .code()
+            .any_node(&mut |n| matches!(n, Value::Call(c, _) if *c == d))
+    });
+    let got = classes_of(data, again);
     data.settled_classes.extend(got);
 }
 
-/// The return class of each function of `fresh` that has a body here, encoded.
-fn classes_of(data: &Data, fresh: &[u32]) -> Vec<(u32, (u8, u16))> {
+/// The return class of each function of `asked` that has a body here, encoded.
+fn classes_of(data: &Data, asked: impl Iterator<Item = u32>) -> Vec<(u32, (u8, u16))> {
     let _span = ownership_memo_scope(data);
-    fresh
-        .iter()
-        .filter(|&&d| *data.def(d).code() != Value::Null)
-        .map(|&d| (d, own_code(Ownership::new(data).return_ownership(d))))
+    asked
+        .filter(|&d| *data.def(d).code() != Value::Null)
+        .map(|d| (d, own_code(Ownership::new(data).return_ownership(d))))
         .collect()
 }
 
@@ -4014,26 +4064,11 @@ pub fn bracket_can_name(data: &Data, arg: &Value) -> bool {
 /// store IS the result's store, which is what makes a projection chain nameable by its root
 /// and lets the @P290 bracket protect `pick(b.s, …)`, `pick(w[0], …)` and `pick(h[k], …)`.
 ///
-/// ⚠ **The two NULLABLE element reads meet the criterion above and are deliberately NOT on
-/// the list, because adding them strands a store.** `OpGetVectorNullable` and
-/// `OpVectorRefNullable` are `v[i]` where an out-of-range index answers the null element
-/// instead of raising, and both are declared `-> reference[r]`, so the store they answer in
-/// is the receiver's exactly as their dense twins' is.
-///
-/// What blocks them is a disagreement one layer down, and it is `@FR-O-Proxy`'s named
-/// hazard in the ALLOCATE direction: the interpreter's materialise arm
-/// (`state/codegen.rs`, @PLN130 F1) fires on the deps PROXY — empty deps plus
-/// [`projection_container_var`] — while the free sweep reads the ORACLE.
-/// A `par` body's element bind is typed without a dep and classifies `Borrowed`, so it sits
-/// in the gap: adding the spellings makes the arm allocate a store the sweep then declines
-/// to free. Measured on `loft-suite/attic/scripts/1040-generic-par-worker-in-generic-fn.loft` — three
-/// leaked `Cell` records, both backends. The arm's own premise says why: it assumes empty
-/// deps mean `scopes.rs` STRIPPED them and a free therefore exists, which holds for the
-/// reassigned-container case it was written for and not for a dep that was never set.
-///
-/// Nothing today reads the wrong answer through the gap — `caller_arg_base` resolves a
-/// nullable element read by asking the oracle instead, which is why loft#1318 closed
-/// without this. Correcting the list needs the two sites to ask ONE question first.
+/// `OpGetVectorNullable` and `OpVectorRefNullable` are the same `v[i]`, read without a line for
+/// an index out of range because something guards the null (`@FR-E-Report`).  Which of the two a
+/// site emits is no property of the place, so every reader here takes both: a list that left
+/// the silent pair out let `if x == null` behind `x = v[i]` turn the copy `x` was due into a
+/// view.  `LOFT_NO_SILENT_PLACE=1` leaves them out.
 ///
 /// **The criterion is not "the return deps on parameter 0"**, which several more ops also
 /// satisfy: `OpNewRecord` and `OpInsertVector` both answer a `DbRef` in argument 0's store
@@ -4057,14 +4092,14 @@ pub fn is_projection_op(data: &Data, d_nr: u32) -> bool {
     matches!(
         data.def(d_nr).name(),
         "OpGetField" | "OpGetVector" | "OpVectorRef" | "OpGetRecord" | "OpRefFromChildRec"
-    )
+    ) || (matches!(
+        data.def(d_nr).name(),
+        "OpGetVectorNullable" | "OpVectorRefNullable"
+    ) && !crate::env_once!(std::env::var_os("LOFT_NO_SILENT_PLACE").is_some()))
 }
 
 /// `@FR-B-View` — does op `d_nr` answer a place inside its first argument?  The projections of
-/// [`is_projection_op`] and the NULLABLE element reads a discharged `v[i]!` / `v[i]?` /
-/// `v[i] ?? d` lowers to.  For a walk that only NAMES the place (which variable does this
-/// reach?); the strict list stays for the readers that drive the deps proxy, which strands a
-/// store on the nullable read.
+/// [`is_projection_op`], the silent element reads whatever its switch says.
 #[must_use]
 pub fn names_a_place(data: &Data, d_nr: u32) -> bool {
     is_projection_op(data, d_nr)
@@ -4277,22 +4312,13 @@ pub fn projection_container_place(data: &Data, value: &Value) -> Option<(u16, u3
 /// they are — the answer for a reader that asks *"which place does this value READ OUT OF?"*
 /// rather than *"may I trigger the deps proxy on it?"*.
 ///
-/// `OpGetVectorNullable` / `OpVectorRefNullable` are `v[i]` where an out-of-range index answers
-/// the null element instead of raising; they are declared `-> reference[r]` and meet
-/// [`is_projection_op`]'s criterion exactly, and that function's doc block says so at length.
-/// They are kept off ITS list for a reason one layer down — the interpreter's materialise arm
-/// fires on the deps PROXY while the free sweep reads the oracle, so widening the list there
-/// makes the arm allocate a store the sweep declines to free.  That hazard belongs to the
-/// PROXY, not to the notion, so a reader that only needs to NAME a place takes them.
-///
 /// The view-materialise walk is that reader: `@FR-N-Index` types `v[i]` as `τ?`, so a discharged
 /// element read is the ordinary spelling of a projection and its container has to be nameable,
 /// or the binding stays a live alias across a `remove` that renumbers it.  Nothing
 /// here reaches the proxy: the walk only records which place a view names, and the copy that
 /// pairs with it is emitted per ARM.
 ///
-/// Fold the two back together once the arm and the sweep ask one question — the split is a
-/// statement about today's readers, not about the language.
+/// With [`is_projection_op`] taking both reads the two answer alike.
 #[must_use]
 pub fn view_source_place(data: &Data, value: &Value) -> Option<(u16, u32)> {
     projection_place_of(data, value, true).map(|(c, f, _, _)| (c, f))
@@ -4309,7 +4335,7 @@ pub fn view_source_place(data: &Data, value: &Value) -> Option<(u16, u32)> {
 ///
 /// It is a second fact rather than a reading of `nullable_reads`, which the same walk already
 /// carries: that flag says WHICH OPS COUNT as projections at all (the two null-answering
-/// element reads, kept off `is_projection_op` for the deps proxy's sake), and both of its
+/// element reads, where `is_projection_op` leaves them out), and both of its
 /// settings admit element reads and field reads alike.  The two axes cross rather than nest.
 #[must_use]
 pub fn view_source_place_indexed(data: &Data, value: &Value) -> Option<((u16, u32), bool)> {
@@ -5666,12 +5692,29 @@ pub fn callref_join_first_bind(
 /// call may hand back is skip-free, and a copy into it would be a store nobody frees.  A
 /// resolved target answers `None` — the heap first-bind dispatch's `CallRef` arms decide
 /// those from the callee's own return summary, which is the stronger fact.
+///
+/// Nor for a function value that answers a PLACE (`fn(&S) -> &S`, `@FR-B-RefType-Return`): the
+/// place is an argument's on every path, so there is nothing to adopt, and the bind copies.
 #[must_use]
-pub fn opaque_callref_bind(data: &Data, d_nr: u32, tp: &Type, value: &Value) -> Option<u32> {
-    if !tp.depend().is_empty() {
+pub fn opaque_callref_bind(
+    data: &Data,
+    d_nr: u32,
+    function: &Function,
+    v: u16,
+    value: &Value,
+) -> Option<u32> {
+    let tp = function.tp(v);
+    if !tp.depend().is_empty() || callref_answers_a_place(function, value) {
         return None;
     }
     opaque_callref_record(data, d_nr, tp, value)
+}
+
+/// `@FR-B-RefType-Return` — is `value` a call through a function value that answers a place?
+#[must_use]
+pub fn callref_answers_a_place(function: &Function, value: &Value) -> bool {
+    matches!(value.unspan(), Value::CallRef(fv, _)
+        if function.tp(*fv).function_consts().is_some_and(crate::data::ConstParams::ret_ref))
 }
 
 /// The SHAPE half of [`opaque_callref_bind`]: a record `CallRef` whose target cannot be
@@ -9166,6 +9209,18 @@ pub fn warn_dead_stores(
                 );
                 continue;
             }
+            if captures_a_value(func, v) {
+                report_lost_value_writes(
+                    data,
+                    def,
+                    v,
+                    def_file,
+                    diags,
+                    &mut confined,
+                    &mut answer_apart,
+                );
+                continue;
+            }
             let name = func.name(v);
             // C23-R12 — a `_` name is unused on purpose; the lint reads the spelling.
             if name.starts_with('_')
@@ -9178,7 +9233,8 @@ pub fn warn_dead_stores(
             }
             // A `&`-reference (`RefVar`) explicitly aliases its target; a write through it always
             // propagates, so never a dead store — exclude regardless of the ownership verdict.
-            if matches!(func.tp(v), crate::data::Type::RefVar(_)) {
+            // @FR-B-Ref-Alias: a link to a value struct (`q = &s.h`) has the type of what it names.
+            if matches!(func.tp(v), crate::data::Type::RefVar(_)) || func.names_a_place(v) {
                 continue;
             }
             let (reads, write_targets) = acc.get(i).copied().unwrap_or((0, 0));
@@ -9227,15 +9283,16 @@ pub fn warn_dead_stores(
             // (m unread) is a lost write, the same footgun as the vector copy. `ownership_of`
             // conservatively reports `Borrowed{source-view}` there, so without this explicit
             // value-struct test it is a false NEGATIVE. A plain reference `struct` ALIASES (the
-            // write propagates) and correctly stays `Borrowed` → silent; `&value struct` is a
-            // `RefVar`, already excluded above.
+            // write propagates) and correctly stays `Borrowed` → silent; a link to a value struct
+            // is excluded above.
             // The parser's own `(B-Copy)` verdict comes first: a bind it lowered as a COPY of a
             // place owns that copy, whatever dep the local's type keeps for its lifetime — a
             // text local bound from a field (`t = s.name`) carries the field's base (loft#1840).
             // The scope pass's too: a bind it MATERIALISED holds a copy whatever dep the type
             // kept before the copy was decided (`Function::holds_a_copy`).
-            let owns = func.holds_a_copy(v)
-                || is_value_struct_local(func.tp(v), data)
+            // A record a call answered from a place of the caller's (`b = whole(a)`) is a copy
+            // too, once the local's type keeps nothing of that place (`(F-Ret)`).
+            let owns = holds_a_reachable_copy(data, func, &def.code, v)
                 || match ownership_of(data, d_nr, &Value::Var(v)) {
                     // A LINT screen, not an emitter: `owns` decides whether to look at `v`
                     // at all, so keeping `Owned`'s answer costs at most a diagnostic that is
@@ -9360,10 +9417,7 @@ fn report_lost_field_writes(
     if !matches!(data.def(*d).def_type, DefType::Struct) || holds_a_group(data, *d) {
         return;
     }
-    let copies = func.holds_a_copy(v)
-        || is_value_struct_local(func.tp(v).base(), data)
-        || binds_a_returned_place(data, func, &def.code, v);
-    if !copies {
+    if !holds_a_reachable_copy(data, func, &def.code, v) {
         return;
     }
     let mut walk = FieldUses {
@@ -9491,7 +9545,7 @@ fn report_writes_dead_after(
     if !copies || other || generator {
         return false;
     }
-    let lost = writes_dead_after(data, def, v, None, confined, answer_apart);
+    let lost = writes_dead_after(data, def, (v, None), None, confined, answer_apart);
     let any = !lost.is_empty();
     for (file, line, col) in lost {
         let file = if file.is_empty() { def_file } else { &file };
@@ -9501,12 +9555,17 @@ fn report_writes_dead_after(
 }
 
 /// Where a write to what `v` holds, or to a view of it, is read by no path before it dies:
-/// file (empty for the function's own), line and column, each place once.  With `within`, only the
-/// writes in those statements.
+/// file (empty for the function's own), line and column, each place once.  `capture` is the pattern
+/// capture that names what `v` holds, `None` for a local: every operator that changes what it holds
+/// counts there, an append as well as a store.  With `within`, only the writes in those statements.
+///
+/// A length observes how many elements there are and none of their values, so it is no reader of a
+/// store into one (`e[0] = 7; len(e)`).  It does read what an append, a removal or a clear did, so
+/// for a capture the two kinds of write are judged apart.
 fn writes_dead_after(
     data: &Data,
     def: &crate::data::Definition,
-    v: u16,
+    (v, capture): (u16, Option<u16>),
     within: Option<&HashSet<*const Value>>,
     confined: &mut HashMap<u32, bool>,
     answer_apart: &mut HashMap<(u32, u16), bool>,
@@ -9546,30 +9605,39 @@ fn writes_dead_after(
             break;
         }
     }
-    let mut walk = PathLive {
-        data,
-        func,
-        v,
-        group: &group,
-        cx: AccessCx::new(data, func),
-        distinct: data.def_nr("OpDistinctStore"),
-        breaks: Vec::new(),
-        continues: Vec::new(),
-        span: None,
-        line: None,
-        lost: Vec::new(),
-        within,
-        acc: Vec::new(),
-        params: HashMap::default(),
-        confined,
-        answer_apart,
-        code: &def.code,
-        reach: None,
-    };
-    walk.live_in(&def.code, false, true);
+    let mut lost = Vec::new();
+    for capture in std::iter::once(None).chain(capture.map(Some)) {
+        let mut cx = AccessCx::new(data, func);
+        if capture.is_some() {
+            cx.lens = std::sync::Arc::default();
+        }
+        let mut walk = PathLive {
+            data,
+            func,
+            v,
+            capture,
+            group: &group,
+            cx,
+            distinct: data.def_nr("OpDistinctStore"),
+            breaks: Vec::new(),
+            continues: Vec::new(),
+            span: None,
+            line: None,
+            lost: Vec::new(),
+            within,
+            acc: Vec::new(),
+            params: HashMap::default(),
+            confined,
+            answer_apart,
+            code: &def.code,
+            reach: None,
+        };
+        walk.live_in(&def.code, false, true);
+        lost.append(&mut walk.lost);
+    }
     let mut seen = HashSet::default();
     let mut out = Vec::new();
-    for at in walk.lost {
+    for at in lost {
         let (line, col) = at
             .as_ref()
             .map_or_else(|| func.var_source(v), |p| (p.line, p.pos));
@@ -9600,30 +9668,108 @@ fn report_lost_capture_writes(
 ) {
     let after = crate::scopes::after_keep(&def.code, kept);
     let name = crate::variables::author_spelling(def.variables.name(capture));
+    for (file, line, col) in writes_dead_after(
+        data,
+        def,
+        (kept, Some(capture)),
+        Some(&after),
+        confined,
+        answer_apart,
+    ) {
+        let file = if file.is_empty() { def_file } else { &file };
+        let why =
+            "The place it was matched in has got a new value, so the write lands in the old one.";
+        let meant = "the write is meant to change the new value";
+        report_lost_capture_write(&name, (why, meant), file, (line, col), diags);
+    }
+}
+
+fn report_lost_capture_write(
+    name: &str,
+    (why, meant): (&str, &str),
+    file: &str,
+    (line, col): (u32, u32),
+    diags: &mut crate::diagnostics::Diagnostics,
+) {
+    diags.add_at_coded(
+        crate::diagnostics::Level::Warning,
+        Some("lost-write"),
+        &format!(
+            "'{name}' keeps the value it matched, and nothing reads it after this write — the \
+             write is LOST. {why}"
+        ),
+        file,
+        line,
+        col,
+    );
+    diags.fix_last(crate::diagnostics::Fix {
+        kind: crate::diagnostics::FixKind::Conditional,
+        title: format!("write through the subject of the match instead of `{name}`"),
+        condition: Some(meant.to_string()),
+        edit: None,
+        concept: "reference",
+        concept_ref: "@F21",
+    });
+}
+
+/// Is `v` a pattern capture that holds the value it matched, a scalar or a `text`, and no view of
+/// its place (`@FR-P-Cap-View`)?
+fn captures_a_value(func: &Function, v: u16) -> bool {
+    (func.pattern_captures.contains(&v) || func.label(v).starts_with("_mv_"))
+        && !func.is_captured(v)
+        && matches!(
+            func.tp(v).base(),
+            Type::Integer(_)
+                | Type::Boolean
+                | Type::Float
+                | Type::Single
+                | Type::Character
+                | Type::Text(_)
+                | Type::Enum(_, false, _)
+        )
+}
+
+/// Is `v` read in `node` anywhere but in a new value for itself (`v += 1`)?
+fn read_beside_its_binds(node: &Value, v: u16) -> bool {
+    match node {
+        Value::Set(to, _) if *to == v => false,
+        Value::Var(x) => *x == v,
+        _ => {
+            let mut read = false;
+            node.for_each_child(&mut |c| read = read || read_beside_its_binds(c, v));
+            read
+        }
+    }
+}
+
+/// `lost-write` for a pattern capture that holds a value (`@FR-P-Cap-View`): a write to it that no
+/// path reads afterwards.  Where the write to a `text` reaches the subject, the statement that
+/// writes it back is such a read.  A number nothing reads at all is
+/// `never-read`'s, which every name gets but the `_mv_` ones an enum's arm makes.
+fn report_lost_value_writes(
+    data: &Data,
+    def: &crate::data::Definition,
+    v: u16,
+    def_file: &str,
+    diags: &mut crate::diagnostics::Diagnostics,
+    confined: &mut HashMap<u32, bool>,
+    answer_apart: &mut HashMap<(u32, u16), bool>,
+) {
+    let func = &def.variables;
+    if !matches!(func.tp(v).base(), Type::Text(_))
+        && !func.label(v).starts_with("_mv_")
+        && !read_beside_its_binds(&def.code, v)
+    {
+        return;
+    }
+    let name = crate::variables::author_spelling(func.name(v));
     for (file, line, col) in
-        writes_dead_after(data, def, kept, Some(&after), confined, answer_apart)
+        writes_dead_after(data, def, (v, Some(v)), None, confined, answer_apart)
     {
         let file = if file.is_empty() { def_file } else { &file };
-        diags.add_at_coded(
-            crate::diagnostics::Level::Warning,
-            Some("lost-write"),
-            &format!(
-                "'{name}' keeps the value it matched, and nothing reads it after this write — the \
-                 write is LOST. The place it was matched in has got a new value, so the write \
-                 lands in the old one."
-            ),
-            file,
-            line,
-            col,
-        );
-        diags.fix_last(crate::diagnostics::Fix {
-            kind: crate::diagnostics::FixKind::Conditional,
-            title: format!("write through the subject of the match instead of `{name}`"),
-            condition: Some("the write is meant to change the new value".to_string()),
-            edit: None,
-            concept: "reference",
-            concept_ref: "@F21",
-        });
+        let why = "A number or a text is captured as a value, so the write does not reach the place it was matched in.";
+        let meant = "the write is meant to change the value the pattern matched";
+        report_lost_capture_write(&name, (why, meant), file, (line, col), diags);
     }
 }
 
@@ -9846,6 +9992,8 @@ struct PathLive<'a> {
     data: &'a Data,
     func: &'a Function,
     v: u16,
+    /// The pattern capture that names what `v` holds ([`writes_dead_after`]).
+    capture: Option<u16>,
     group: &'a HashSet<u16>,
     cx: AccessCx<'a>,
     /// `OpDistinctStore` — the scope pass's own ownership test, which observes nothing.
@@ -10007,7 +10155,7 @@ impl PathLive<'_> {
                 writes += u32::from(w);
             }
         }
-        writes += self.call_writes(node);
+        writes += self.call_writes(node) + u32::from(self.writes_the_capture(node));
         if report
             && writes > 0
             && !out
@@ -10181,6 +10329,27 @@ impl PathLive<'_> {
         ok && (!outward || group_namings(node, group) == excused)
     }
 
+    /// Does the statement `node` change what the capture holds (`@FR-P-Cap-View`)?  An append, a
+    /// clear or a store through it does, and so does a number given a new value from its own
+    /// (`n += 1`), which is a bind.
+    fn writes_the_capture(&self, node: &Value) -> bool {
+        let Some(capture) = self.capture else {
+            return false;
+        };
+        let own = |v: u16| v == self.v || v == capture;
+        match node.unspan() {
+            Value::Set(to, rhs) => own(*to) && rhs.reads_var(*to),
+            Value::Call(op, args) => {
+                crate::pure_reuse::text_write_target(self.data.def(*op).name())
+                    .or_else(|| self.cx.writes.contains(op).then_some(0))
+                    .and_then(|t| args.get(t))
+                    .and_then(|a| place_root(a, self.data))
+                    .is_some_and(own)
+            }
+            _ => false,
+        }
+    }
+
     /// The writes `node` makes through a CALL (`@FR-B-Copy`): the copy handed to a parameter the
     /// callee writes through (`q = out.quads; box_add(q, …)`) is written as surely as by a field
     /// store — [`classify_access`] counts the argument a read only.  Only the copy itself counts:
@@ -10209,6 +10378,16 @@ impl PathLive<'_> {
     }
 }
 
+/// Does the local `v` hold a copy of its own of a place the program can still reach, so that a
+/// write into it stays in the copy (`@FR-B-Copy`, `@FR-F-Ret`)?  A bind by a link (`e = &w`) names a
+/// place as well, and keeps it in the local's type.
+fn holds_a_reachable_copy(data: &Data, func: &Function, code: &Value, v: u16) -> bool {
+    func.holds_a_copy(v)
+        || is_value_struct_local(func.tp(v).base(), data)
+        // @FR-O-Proxy asks copy: a borrow names the place itself.  A lint: nothing is released.
+        || (func.tp(v).depend().is_empty() && binds_a_returned_place(data, func, code, v))
+}
+
 /// Is `v` bound somewhere by a copy of a place the program can still reach?
 fn binds_a_returned_place(data: &Data, func: &Function, code: &Value, v: u16) -> bool {
     let mut found = false;
@@ -10225,8 +10404,12 @@ fn binds_a_returned_place(data: &Data, func: &Function, code: &Value, v: u16) ->
 
 /// A bind source that copies a place the program can still reach: another named local
 /// (`w = u`, `(B-Copy)`), or a call that returns a projection of an argument the caller named
-/// ([`copies_a_reachable_place`], `(F-Ret)`).
+/// ([`copies_a_reachable_place`], `(F-Ret)`).  A link names the place and copies nothing (`a = &v`,
+/// `@FR-B-Ref-Alias`).
 fn copies_a_place(data: &Data, func: &Function, rhs: &Value, v: u16) -> bool {
+    if func.names_a_place(v) {
+        return false;
+    }
     matches!(rhs.unspan(), Value::Var(x) if *x != v && !func.label(*x).starts_with('_') && !func.is_loop_step_view(*x))
         || copies_a_reachable_place(data, func, rhs)
 }

@@ -412,13 +412,16 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   tools = lil_shim::toolchain(cc, runtime_dir);
   key = c_args::program_key(tools, flags, c_src, shims, libs, runtime_dir);
   cdir = native_cache_dir_for(prog_path);
-  _ = mkdir_all(cdir);
+  lil_kept_file::folder(cdir);
   exe_ext = if crt::windows() { ".exe" } else { "" };
-  no_cache = (env_variable("LOFT_NO_CACHE") ?? "") != "" || (env_variable("LOFT_NATIVE_NO_CACHE") ?? "") != "" || lint_asked() != "";
+  no_cache = (env_variable("LOFT_NO_CACHE") ?? "") != "" || (env_variable("LOFT_NATIVE_NO_CACHE") ?? "") != "" || (env_variable("LOFT_KEEP_NATIVE_C") ?? "") != "" || lint_asked() != "";
   cached = "{cdir}/native-c-{key}{exe_ext}";
   if !no_cache && crt::own_file(cached) {
     crt::touch(cached);
     return BuiltBinary { ok: true, exe_path: cached, stderr: "", exit_code: 0, opens: opens };
+  }
+  if !no_cache && (exists(cached) || is_symlink(cached)) {
+    eprintln("loft: rejecting suspicious cached binary at {cached} (wrong owner, open to others, or a link); recompiling");
   }
   tmp_tag = crt::scratch_tag();
   tmp_exe = "{cdir}/.native-c-{key}-{tmp_tag}{exe_ext}";
@@ -426,7 +429,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   link_libs: vector<text> = c_args::library_args(libs) + (if crt::windows() { [] } else { ["-lm", "-lpthread", "-ldl"] });
   // What the shims include from elsewhere (`lil_shim::stage`).
   inc = "{cdir}/.inc-{key}-{tmp_tag}";
-  incs = ["-I{runtime_dir}"] + (if len(shims) > 0 && lil_shim::stage(inc, shims, shims, runtime_dir) { ["-I{inc}"] } else { [] });
+  incs = ["-I{runtime_dir}", "-I{lil_shim::abi_dir(runtime_dir)}"] + (if len(shims) > 0 && lil_shim::stage(inc, shims, shims, runtime_dir) { ["-I{inc}"] } else { [] });
   timeout_ms = if timeout_secs > 0 { timeout_secs * 1000 } else { 300000 };
   mark = split_unit_mark();
   run_res = process::Run { ok: false, code: 1, stdout: "", stderr: "", timed_out: false };
@@ -439,7 +442,7 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
     ucache_dir = "{cdir}/units";
     _ = mkdir_all(split_dir);
     if !no_cache {
-      _ = mkdir_all(ucache_dir);
+      lil_kept_file::folder(ucache_dir);
     }
     lil_build_times::since_mark(times, "program front end", "this process");
     parts = c_src.split_text(mark);
@@ -653,13 +656,15 @@ pub fn compile_c_to_binary(c_path: text, runtime_dir: text, tier: integer, prog_
   if !run_res.ok || !exists(tmp_exe) {
     _ = delete(tmp_exe);
     code = if run_res.timed_out { 124 } else { 1 };
-    clash = c_refusal::binding_clash(refused_unit, run_res.stderr);
+    // (`cl` and its linker say what is wrong on standard output, the others on standard error.)
+    told = "{run_res.stdout}{run_res.stderr}";
+    clash = c_refusal::binding_clash(refused_unit, told);
     said = if clash != "" {
       clash
     } else if run_res.timed_out {
       run_res.stderr
     } else {
-      "loft: `{cc}` rejected the C this program was written as — a defect of the C backend (its source is {c_path}).\n{run_res.stderr.trim_end()}\n"
+      "loft: `{cc}` rejected the C this program was written as — a defect of the C backend (its source is {c_path}).\n{told.trim_end()}\n"
     };
     return BuiltBinary { ok: false, exe_path: "", stderr: said, exit_code: code };
   }

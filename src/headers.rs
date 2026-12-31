@@ -534,14 +534,15 @@ const LATE_MARK: u32 = 0xE000_0000;
 
 /// A definition the program makes from what its own calls need — a spelled type, a generic's
 /// instance (`i_4text_t_6vector_contains`), a function's copy for one call shape
-/// (`rewrite@cp4`), and what such a definition holds: another program makes others, so no
-/// file's header holds it.
+/// (`rewrite@cp4`), a function's version for a member of a linked group, and what such a definition
+/// holds: another program makes others, so no file's header holds it.
 fn per_program(data: &Data, d: u32) -> bool {
     let def = data.def(d);
     spelled(def)
         || def.is_instance()
+        || def.is_group_version()
         || data.is_cascade_of_spelled_type(d)
-        || data.twins.origin_of(d) != d
+        || (data.twins.origin_of(d) != d && !def.is_list_form())
         // A variant of such an enum (`Null` of `__nullable<LoopVar>`) is made with it.
         || (def.parent < data.definitions() && def.parent != d && per_program(data, def.parent))
 }

@@ -5,30 +5,102 @@
 // cases are asked for those too.
 //
 // CHANNEL: how the script ends and what it says.
-// @ARGS: --lib lib/process/src --no-warnings
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --no-warnings
 // Needs Python; the shell scripts end at their first line on Windows.
 use crt;
 use process;
-
-fn top() -> text { "{source_dir()}/../.." }
-
-// `tool script words` from the root of the repository, by a shell, for a command takes no directory; the shell cuts
-// the words apart.
-fn told(tool: text, script: text, words: text) -> process::Run {
-  line = "cd \"$1\" && exec \"$2\" \"$3\" $WORDS";
-  c: process::Command = "env PYTHONUTF8=1 WORDS={words} sh -c {line} sh {process::path(top())} {tool} {script}";
-  c.run(timeout: 600000)
-}
-
-fn holds(tool: text, script: text, words: text) {
-  r = told(tool, script, words);
-  assert(r.code == 0, "`{tool} {script} {words}` ends with {r.code}:\n{r.stdout}{r.stderr}");
-}
+use by_script::*;
 
 fn test_every_citation_names_a_rule_that_is_there() {
   if crt::windows() { return; }
   holds("python3", "scripts/rule_tags.py", "check");
   holds("python3", "scripts/rule_tags.py", "selftest");
+}
+
+// A new language test is a cell of the suite, so a program of `tests/scripts` that nothing names is one too many.
+fn test_every_script_is_named() {
+  if crt::windows() { return; }
+  holds("python3", "scripts/scripts_named.py", "check");
+}
+
+// `subjects of paths`: how `--changed` chooses what to run, asked with a list of changed files for the working tree's.
+const CHOSEN = `cd "$1"; . scripts/test_subjects.sh; shift; list="$*"
+changed_paths() {{ printf '%s\n' $list; }}
+changed_filter HEAD`;
+
+fn chosen(paths: const vector<text>) -> process::Run {
+  c: process::Command = "bash -c {CHOSEN} bash {process::path(top())}";
+  c.argv += paths;
+  c.run(timeout: 60000)
+}
+
+fn test_a_changed_file_chooses_what_is_run() {
+  if crt::windows() { return; }
+  r = chosen(["src/parser/mod.rs"]);
+  assert(r.code == 0 && r.stderr.contains("subjects parser") && r.stdout.contains("binary(parse_errors)"), "the parser: {r.code} {r.stdout}{r.stderr}");
+  r = chosen(["selfhost/src/el.loft"]);
+  for b in ["binary(selfhost)", "binary(crt_bodies)", "binary(doc_hygiene)"] { assert(r.code == 0 && r.stdout.contains(b), "{b}: {r.code} {r.stdout}{r.stderr}"); }
+  // A file of `src/` that no subject claims runs everything; the test beside it must not narrow that.
+  r = chosen(["src/json.rs", "tests/wrap.rs"]);
+  assert(r.code != 0 && r.stderr.contains("no subject claims src/json.rs"), "an unclaimed file: {r.code} {r.stdout}{r.stderr}");
+}
+
+// The number behind each `mark` that starts a line.
+fn numbered(source: text, mark: text) -> vector<text> {
+  out: vector<text> = [];
+  for l in source.split('\n') {
+    if !l.starts_with(mark) { continue; }
+    n = "";
+    for c in l[mark.size()..l.size()] { if c < '0' || c > '9' { break; } n += "{c}"; }
+    if n != "" { out += [n]; }
+  }
+  out
+}
+
+fn test_every_decision_is_in_the_register_and_a_library_cites_only_those() {
+  docs = "{top()}/doc/claude";
+  ids: vector<text> = [];
+  for f in file(docs).files() {
+    at = f.path.replace("\\", "/");
+    if at.contains("/DESIGN_DECISIONS_") && at.ends_with(".md") { ids += numbered(f.content() ?? "", "## C"); }
+  }
+  assert(ids.len() > 50, "{ids.len()} decisions are read");
+  listed = numbered(file("{docs}/DESIGN_DECISIONS.md").content() ?? "", "- [C");
+  assert(listed.len() > 50, "{listed.len()} decisions are listed");
+  for i in ids { assert(listed.contains(i), "DESIGN_DECISIONS.md does not list C{i}"); }
+  for i in listed { assert(ids.contains(i), "DESIGN_DECISIONS.md lists C{i}, which has no entry"); }
+  cited = [for l in (file("{top()}/index/library_guards.json").content() ?? "").split('"') { l }];
+  repos = 0;
+  for w in cited {
+    if w == "commit" { repos += 1; }
+    if w.starts_with("@C") && w#index >= 2 && cited[w#index - 2]! == "tag" { assert(ids.contains(w[2..w.size()]), "a library cites {w}, which has no entry"); }
+  }
+  assert(repos >= 5, "{repos} library repositories are read");
+}
+
+// A page's script that a program writes from the repository's own files: made again in a folder of its own, it is
+// the one that is kept.
+const MADE = `d=$(mktemp -d) || exit 9; trap 'rm -rf "$d"' EXIT
+for p in "$1"/*; do n=${{p##*/}}; [ "$n" = doc ] || ln -s "$p" "$d/$n"; done
+cp -R "$1/doc" "$d/doc"; : > "$d/doc/$4"; cd "$d" && "$2" --no-warnings --interpret "$3" && cmp "$d/doc/$4" "$1/doc/$4"`;
+
+fn made_again(script: text, page: text) {
+  dir = program_directory();
+  own = if exists("{dir}/loft") { "{dir}/loft" } else { "{dir}/../../release/loft" };
+  c: process::Command = "sh -c {MADE} sh {process::path(real(top()))} {process::path(real(own))} {process::path(script)} {process::path(page)}";
+  r = c.run(timeout: 280000);
+  assert(r.code == 0, "doc/{page} is not what {script} writes ({r.code}): run it from the root of the repository\n{r.stdout}{r.stderr}");
+}
+
+fn real(path: text) -> text {
+  c: process::Command = "realpath {process::path(path)}";
+  c.run(timeout: 10000).stdout.trim()
+}
+
+fn test_the_examples_of_the_pages_are_those_of_the_repository() {
+  if crt::windows() { return; }
+  made_again("scripts/build-playground-examples.loft", "examples.js");
+  made_again("scripts/build-gallery-examples.loft", "gallery-examples.js");
 }
 
 fn test_every_link_between_documents_resolves() {

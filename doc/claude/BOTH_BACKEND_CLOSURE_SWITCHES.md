@@ -232,6 +232,19 @@ answers a closure it captured (`Parser::check_given_answers`); a call through a 
 answer a closure of the caller's own.  Such an answer leaks, or is freed twice.  Guard
 `L-CapOwn/3031-a-function-answers-a-given-closure-or-its-own-refused.loft`.
 
+**`LOFT_NO_ARM_CLOSURE_BINDING=1`** (`@FR-L-CapOwn`, BOTH backends) holds the closure an arm `h(i)` answers, `h` a
+function value, in a temp of the arm beside the name the choice is given to (`Scopes::arm_bind`); both release it.
+Guard `L-CapOwn/an-arm-that-calls-a-function-value-gives-its-closure-to-the-name-alone.loft`.
+
+**`LOFT_NO_GIVEN_ON_DECLINE=1`** (`@FR-H-FreeTwice`, BOTH backends) lets a local that gives its closure to one that
+outlives the loop's pass, in `for … { f = h(i); a = if c { f } else { … } }`, release it at its own next assignment as
+well, and lets the name an arm's closure has keep it after the assignment (`closure_keep::given_on`).  Guard: the same
+cell, `a_name_kept_from_a_loop`.
+
+**`LOFT_NO_CLOSURE_RENULL=1`** (`@FR-H-FreeTwice`, BOTH backends) leaves a function value its old closure where the
+compiler sets it to null (`Scopes::scan_set`), so a pass that takes another arm releases that closure a second time.
+Guard: the same cell, `alternating`.
+
 **`LOFT_NO_GIVEN_CLOSURE_NAME=1`** (`@FR-L-CapOwn`, the parser, BOTH backends) leaves the call `back(h)`, which always
 hands back `h`, a value without a name (`Parser::name_given_closure`), so an exit or another call that takes it
 releases it beside `h`.  **`LOFT_NO_OWN_ARM_KEEP=1`** gives `f` one value in `f = if c { f } else { made(2) }`
@@ -302,6 +315,20 @@ function that writes a closure to its `&` parameter (`fn sets(l: &fn() -> intege
 integer { f() }; }`) as it is; `src/scopes/written_answers.rs` otherwise makes `sets(a, f)` the bind `a = …` of what a
 twin of the function answers.  With the switch the closure `a` held is never released, or `a` calls a released one.
 Guard: `L-CapOwn/3403-a-closure-written-to-a-parameter-replaces-the-callers.loft`.
+
+**`LOFT_NO_WRITTEN_RELEASE=1`** (`@FR-L-CapOwn`, before the refusals and the scope pass, BOTH backends) keeps a call that may
+replace the closure its `&` argument holds (`fn some(l: &fn() -> integer, c: boolean) { if c { l = made(7); } }`) as it is;
+`src/scopes/written_releases.rs` otherwise calls a twin (`<key>@rl<mask>`) that releases the old closure at each write.
+The twin's own frame then releases none of the closures it wrote there.  No twin is made where the function replaces a
+closure it built over a local that its later text still names: the function keeps that one's release.
+With the switch the closure the argument held is never released.
+Guards: `L-CapOwn/3443-a-closure-a-call-may-replace-is-released-by-the-write.loft`,
+`L-CapOwn/3443c-a-closure-built-and-replaced-in-one-body-ends-at-the-later-write.loft`.
+
+**`LOFT_NO_WRITTEN_NAME=1`** (`@FR-L-CapOwn`, before the refusals and the scope pass, BOTH backends) keeps the one name of a
+local that a call gives another closure and a later closure captures (`wt(g); h = fn() { g() }`,
+`src/scopes/written_answers.rs`); in a loop the closure the call wrote is then never released.
+Guard: `L-CapOwn/3443b-a-closure-a-call-wrote-and-a-closure-captured-ends-with-the-pass.loft`.
 
 **`LOFT_NO_PASS_END_VIEW_RESET=1`** (`@FR-L-CapOwn`, `@FR-H-FreeTwice`, the scope pass, BOTH backends) leaves a loop
 pass's view of a closure pointing at the record that pass released (`closure_keep_pass_end`, `src/scopes/closure_keep.rs`).

@@ -103,6 +103,36 @@ pub(crate) fn opaque_end(b: &[u8], i: usize) -> Option<(usize, bool)> {
     }
 }
 
+/// The statements of `input`: what its `;` outside every bracket part, trimmed, the empty ones
+/// left out.
+#[must_use]
+pub fn statements(input: &str) -> Vec<&str> {
+    let b = input.as_bytes();
+    let mut out = Vec::new();
+    let mut depth: i32 = 0;
+    let mut start = 0;
+    let mut i = 0;
+    while i < b.len() {
+        if let Some((end, _)) = opaque_end(b, i) {
+            i = end;
+            continue;
+        }
+        match b[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b';' if depth == 0 => {
+                out.push(input[start..i].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    out.push(input[start..].trim());
+    out.retain(|s| !s.is_empty());
+    out
+}
+
 /// Does `input` end mid-construct, so that the next line belongs to it?
 ///
 /// `true` when a bracket, a string, a backtick text or a block comment is still open, or the last

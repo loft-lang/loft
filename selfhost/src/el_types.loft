@@ -11,6 +11,7 @@ use type_names;
 use el_ir;
 use el_ex_substitute;
 use el_dispatch;
+use el_convert;
 use type_key;
 
 // The `Deps` entry that names no variable: a `reference<T>` field's pointer marker, a share
@@ -91,6 +92,21 @@ pub fn enum_context(e: el::El, t: ir::TypeT) -> integer {
 pub fn is_unknown(t: ir::TypeT) -> boolean { type_key::is_unknown(t) }
 
 pub fn has_unknown(t: ir::TypeT) -> boolean { type_key::has_unknown(t) }
+
+// `@FR-F-Ret` — a parameter's type and the one after `->` (node `n`) say what they hold: a `vector`
+// without its element type is a list whose elements have no size, and was read past its end
+// (loft#3558).  The answer of a function type is refused where it is read.
+pub fn refuse_unclear(e: el::El, n: integer, t: ir::TypeT) {
+  if e.first_pass || !has_unknown(t) || match base(t) { TyFunction { result } => has_unknown(result), _ => false } { return; }
+  at = match e.p.nodes[n] {
+    SParam { at: x } => x,
+    STy { at: x } => x,
+    STyTuple { at: x } => x,
+    STyFn { at: x } => x,
+    _ => e.at
+  };
+  el::diag_error(e, at, "Expecting a clear type, found {el_convert::source_type_name(e, t)}");
+}
 
 // `Type::is_same`: one type, ignoring dependencies (the shapes compared, not the stores).
 pub fn is_same(a: ir::TypeT, b: ir::TypeT) -> boolean {
@@ -300,63 +316,76 @@ pub fn mixed_int_concat_how(a: ir::TypeT, b: ir::TypeT) -> text {
   }
 }
 
-fn def_carries_closure_in(e: el::El, d: integer, seen: &vector<integer>) -> boolean {
+// The field a capturing closure is stored in: the struct or variant that declares it, and its name.
+pub struct ClosureField { holder: integer, field: text }
+
+fn def_closure_field(e: el::El, d: integer, seen: &vector<integer>) -> ClosureField? {
   if d < 0 || d >= len(e.b.data.definitions) || seen.contains(d) {
-    return false;
+    return null;
   }
   seen += [d];
   for a in el::def(e, d).attributes {
-    if a.name.ends_with("__closure") || a.name.ends_with("__closure_rec") {
-      return true;
+    for end in ["__closure_rec", "__closure"] {
+      if a.name.ends_with(end) {
+        return ClosureField { holder: d, field: a.name[..a.name.size() - end.size()] };
+      }
     }
     ld = a.assigned_lambda_d_nr;
     if ld != el::NONE && ld >= 0 && ld < len(e.b.data.definitions) && el::def(e, ld).closure_record >= 0 && el::def(e, ld).closure_record != el::NONE {
-      return true;
+      return ClosureField { holder: d, field: a.name };
     }
-    if type_carries_closure_in(e, a.typedef[0] ?? ir::TyVoid, seen) {
-      return true;
+    inner = type_closure_field(e, a.typedef[0] ?? ir::TyVoid, seen);
+    if inner != null {
+      return inner;
     }
   }
-  false
+  null
 }
 
-fn type_carries_closure_in(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> boolean {
+fn type_closure_field(e: el::El, tp: ir::TypeT, seen: &vector<integer>) -> ClosureField? {
   match base(tp) {
-    TyReference { n, dep } => if dep.contains(MARKER) { false } else { def_carries_closure_in(e, n, seen) },
-    TyVector { inner } => type_carries_closure_in(e, inner, seen),
-    TyHash { n } | TySorted { n } | TyIndex { n } | TyRadix { n } | TyTrie { n } => def_carries_closure_in(e, n, seen),
+    TyReference { n, dep } => if dep.contains(MARKER) { null } else { def_closure_field(e, n, seen) },
+    TyVector { inner } => type_closure_field(e, inner, seen),
+    TyHash { n } | TySorted { n } | TyIndex { n } | TyRadix { n } | TyTrie { n } => def_closure_field(e, n, seen),
     TyTuple { elems } => {
       for m in elems {
-        if type_carries_closure_in(e, m, seen) {
-          return true;
+        inm = type_closure_field(e, m, seen);
+        if inm != null {
+          return inm;
         }
       }
-      false
+      null
     },
     // (A value of an enum may be any of its variants, loft#3523.)
     TyEnum { n, is_ref } => {
       if is_ref {
         for v in el::def(e, n).attributes {
-          if def_carries_closure_in(e, el::variant_of(e, n, v.name), seen) {
-            return true;
+          inv = def_closure_field(e, el::variant_of(e, n, v.name), seen);
+          if inv != null {
+            return inv;
           }
         }
       }
-      false
+      null
     },
-    _ => false
+    _ => null
   }
 }
 
 pub fn type_carries_closure(e: el::El, tp: ir::TypeT) -> boolean {
   seen: vector<integer> = [];
-  type_carries_closure_in(e, tp, seen)
+  type_closure_field(e, tp, seen) != null
 }
 
 // @C116, `@FR-L-Escape`: a collection whose element holds a capturing closure, at any depth, is refused.
 pub fn refuse_closure_carrying_collection(e: el::El, elem_tp: ir::TypeT, at: integer) {
-  if !e.first_pass && type_carries_closure(e, elem_tp) {
-    el::diag_error(e, at, "collection of a struct type that holds a capturing closure is not supported — element copies would dangle into the constructing function's frame; keep closure holders in local variables and pass them down as arguments");
+  if e.first_pass {
+    return;
+  }
+  seen: vector<integer> = [];
+  held = type_closure_field(e, elem_tp, seen);
+  if held != null {
+    el::diag_error(e, at, "a collection cannot hold `{el::def(e, held!.holder).name}`: its field `{held!.field}` stores a closure with captures — keep the value in a local variable and pass it as an argument, or store a function without captures and put the captured value in a field beside it");
   }
 }
 
@@ -1500,6 +1529,11 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       }
       // `def_nr_in_scope`: a header variable of the function being read is its placeholder — the
       // header introduces the spelling (`@FR-G-Gen`), so it wins over any definition of that name.
+      for bv in e.bound_vars {
+        if bv.spelling == name {
+          return if nullable && !(bv.tp is TyOptional) { ir::TyOptional { inner: bv.tp } } else { bv.tp };
+        }
+      }
       for tv in e.type_vars {
         if tv.spelling == name {
           h = ir::TyReference { n: tv.holder, dep: [] };
@@ -1632,6 +1666,7 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
         if r == null {
           return null;
         }
+        if !e.default { refuse_unclear(e, ret!, r!); }
         rt = r!;
         // @FR-B-RefType-Return — `fn(…) -> &T` wraps scalar/text returns in `TyRefVar` and
         // records `ret_ref` / `ret_const` in `ConstParams` bits 32 and 33.
@@ -1662,12 +1697,28 @@ fn type_of(e: el::El, n: integer, attach: boolean) -> ir::TypeT? {
       // template's to box at instantiation, `@FR-G-Mono` — asked of the type, never of the
       // context, which in a generic's own parameter list is not that generic yet.)
       rt = boxed_fn_result(e, rt);
+      // `@FR-B-RefType-Return` — the parameters that place can lie in, by position: a call through the
+      // value borrows from the arguments given there (loft#3567).
+      if (bits & (1 << 32)) != 0 {
+        lenders: vector<integer> = [for t in ts if may_hold_a_place(t) { t#index }];
+        if len(lenders) > 0 { rt = with_deps(rt, lenders); }
+      }
       ir::TyFunction { args: ts, result: rt, dep: [], consts: bits }
     },
     _ => {
       el::refuse(e, "a type of this form");
       null
     }
+  }
+}
+
+// Can an argument of type `t` hold a place that a call hands on?  Not one handed over by value.
+fn may_hold_a_place(t: ir::TypeT) -> boolean {
+  match base(t) {
+    TyInteger => false, TySingle => false, TyFloat => false, TyBoolean => false, TyCharacter => false,
+    TyText => false, TyTuple => false,
+    TyEnum { is_ref } => is_ref,
+    _ => true
   }
 }
 

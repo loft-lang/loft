@@ -1555,19 +1555,7 @@ pub fn first_arm_of(r: Run, v: integer, value: ir::Node) -> FirstArmDec {
       return fa_dec("F6", rec_nr, jb!, -1);
     }
   }
-  is_ret_ref_callref = match u {
-    NdCallRef { var: fv, args: _ } => {
-      if fv >= 0 && fv < len(f.variables) {
-        match binds::base(f.variables[fv]!.type_def[0] ?? ir::TyVoid) {
-          TyFunction { args: _, result: _, dep: _, consts } => (consts & 1) != 0,
-          _ => false,
-        }
-      } else {
-        false
-      }
-    }
-    _ => false,
-  };
+  is_ret_ref_callref = binds::callref_answers_a_place(f, value);
   callee = binds::callee_of(r.b, r.defs, value);
   if (is_ret_ref_callref || (callee != null && r.b.data.definitions[callee!]!.returned_ref))
       && !binds::has_no_deps(tp) {
@@ -1582,7 +1570,7 @@ pub fn first_arm_of(r: Run, v: integer, value: ir::Node) -> FirstArmDec {
   if is_ret_ref_callref && binds::has_no_deps(tp) && shape_rec >= 0 {
     return fa_dec("F9c", shape_rec, -1, -1);
   }
-  opaque = binds::opaque_callref_bind(r.b, r.defs, tp, value);
+  opaque = binds::opaque_callref_bind(r.b, r.defs, f, tp, value);
   if opaque != null {
     return fa_dec("F8", opaque!, -1, -1);
   }
@@ -1593,7 +1581,7 @@ pub fn first_arm_of(r: Run, v: integer, value: ir::Node) -> FirstArmDec {
       return fa_dec("F9a", jrec!, jb!, -1);
     }
     cdef = r.b.data.definitions[callee!]!;
-    if cdef.returned_ref || binds::return_adopts_fresh_store(cdef) || vrec.view_elided
+    if binds::return_adopts_fresh_store(cdef) || vrec.view_elided
         || binds::adopts_minted_at_bind(r.b, r.ops.own_ops, f, v, value) {
       return fa_dec("F9b", -1, -1, -1);
     }

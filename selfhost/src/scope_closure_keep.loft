@@ -25,7 +25,6 @@ use scope_drops;
 use scope_displaced_closure;
 use scope_handles;
 use ir_pass_tree;
-use scope_closure_copy;
 use scope_called_closures;
 use scope_phase;
 use scope_mixed_names;
@@ -939,7 +938,7 @@ pub fn only_calls_argument(b: ir::Bundle, callee: integer, arg: integer) -> bool
   }
   scalar = match scope_fn::base(d.attributes[arg]!.typedef[0] ?? ir::TyVoid) {
     // A function value answers no closure it was handed or holds (`el_given_answers`).
-    TyFunction { result } => (scope_fn::base(result) is TyFunction && !scope_closure_copy::given_answer_refusal_off()) || !scope_displaced_closure::may_carry(b, result, []),
+    TyFunction { result } => (scope_fn::base(result) is TyFunction && !scope_fn::given_answer_refusal_off()) || !scope_displaced_closure::may_carry(b, result, []),
     _ => false
   };
   if !scalar {
@@ -971,6 +970,10 @@ pub struct ClosureKeep {
   pub confined_records: vector<integer>,
   pub holders: vector<integer>,
   pub owning: vector<integer>,
+  // The holders outside `owning` whose closure one in it takes over (`find_givers`), and those of them
+  // that nothing names after the assignment they give in.
+  pub given_on: vector<integer>,
+  pub spent: vector<integer>,
   pub capture_records: vector<integer>,
   pub capture_offsets: vector<ir::Node>,
   pub capture_locals: vector<integer>,
@@ -1006,7 +1009,7 @@ pub fn record_moved(k: ClosureKeep, r: integer) -> boolean {
 
 pub fn no_closure_keep() -> ClosureKeep {
   ClosureKeep {
-    gated: false, one_name: false, moved_backings: [], given: [], records: [], plain_rebound: false, confined_records: [], holders: [], owning: [],
+    gated: false, one_name: false, moved_backings: [], given: [], records: [], plain_rebound: false, confined_records: [], holders: [], owning: [], given_on: [], spent: [],
     capture_records: [], capture_offsets: [], capture_locals: [], fn_slot_records: [], fn_slot_offsets: [],
     fn_capture_records: [], fn_capture_offsets: [], fn_capture_locals: [], targets: [], links: [], kept_k: [], kept_h: [], loop_built: [], held: [], one_holders: []
   }
@@ -1165,6 +1168,7 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
       out.owning += [h];
     }
   }
+  find_givers(out, code);
   out.held = records_held(out, b, f, code);
   out.one_name = !mirrored && binds_all_move(out, b, f, code) && builds_all_move(out, b, f, code, !out.gated);
   if !out.gated {
@@ -1172,6 +1176,91 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
       return only_given(out);
     }
     out.gated = true;
+  }
+  out
+}
+
+// `@FR-H-FreeTwice` — the holders outside `owning` that give their closure to one in it which outlives
+// the pass: `for … { f = h(i); a = if c { f } else { … } }` with `a` declared before the loop.  The
+// name that lives on releases each closure at its next assignment, so the one that gave it must not
+// release it at its own.  Where the taker's every mention lies in the pass, the taker is the one that
+// stands aside at the end of it, and the giver keeps its release.
+//
+// Beside them the SPENT ones: a giver that nothing names but the assignment it gives in, as the name
+// an arm's own closure has.  It holds nothing after that assignment (`spent_givers`), so the taker has
+// no other name to stand aside for.  `LOFT_NO_GIVEN_ON_DECLINE=1` finds none of either.
+struct Givers {
+  all: vector<integer>,
+  given: vector<integer>,
+  // The mentions of each giver in the assignments it gives in, and in those of null.
+  in_place: vector<integer>
+}
+
+fn find_givers(keep: ClosureKeep, code: ir::Node) {
+  if env_variable("LOFT_NO_GIVEN_ON_DECLINE") != null {
+    return;
+  }
+  g = Givers { all: scope_phase::var_mentions_in(code), given: [], in_place: [] };
+  for n in g.all {
+    g.in_place += [n * 0];
+  }
+  givers_in(keep, code, [], g);
+  keep.given_on = [for x in g.given { x }];
+  keep.spent = [for x in g.given if g.in_place[x] == g.all[x] { x }];
+}
+
+// `pass` counts the mentions in the innermost loop around `n`, empty outside one.
+fn givers_in(keep: ClosureKeep, n: ir::Node, pass: vector<integer>, g: Givers) {
+  u = scope_fn::unspan(n);
+  match u {
+    NdLoop { block: blk } => {
+      here = scope_phase::var_mentions_in(u);
+      for op in blk[0]!.operators {
+        givers_in(keep, op, here, g);
+      }
+      return;
+    },
+    NdSet { var: h, inner: rhs } => if scope_fn::unspan(rhs) is NdNull {
+      g.in_place[h] = g.in_place[h]! + 1;
+    } else if scope_fn::has(keep.owning, h) && (len(pass) == 0 || (pass[h] ?? 0) != (g.all[h] ?? 0)) {
+      tails: vector<ir::Node> = [];
+      branch_results(rhs, tails);
+      for t in tails {
+        x = var_of(t);
+        if x >= 0 && x != h && scope_fn::has(keep.holders, x) && !scope_fn::has(keep.owning, x) {
+          scope_scan::set_add(g.given, x);
+        }
+      }
+      for m in scope_phase::var_mentions_in(rhs) {
+        g.in_place[m#index] = g.in_place[m#index]! + m;
+      }
+      return;
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    givers_in(keep, c, pass, g);
+  }
+}
+
+// The assignments of null, right after `stmt`, to the names whose closure it gave to its target and
+// that nothing names again (`ClosureKeep.spent`).
+pub fn spent_givers(s: scope_scan::Scopes, stmt: ir::Node) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  match scope_fn::unspan(stmt) {
+    NdSet { var: h, inner: rhs } => if len(s.closure_keep.spent) > 0 && scope_fn::has(s.closure_keep.owning, h) {
+      names: vector<integer> = [];
+      for m in scope_phase::var_mentions_in(rhs) {
+        if m > 0 && scope_fn::has(s.closure_keep.spent, m#index) {
+          scope_scan::set_add(names, scope_scan::mapped(s, m#index));
+        }
+      }
+      names.sort();
+      for x in names {
+        out += [scope_fn::v_set(x, ir::NdNull)];
+      }
+    },
+    _ => {}
   }
   out
 }
@@ -2056,7 +2145,7 @@ fn lends_closure(b: ir::Bundle, k: ClosureKeep, a: ir::Node) -> boolean {
       return wide && !ir_pass_tree::is_operator(d) && scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction
         && len([for x in args if lends_closure(b, k, x) { 1 }]) > 0;
     },
-    NdCallRef { args } => { return wide && scope_closure_copy::given_answer_refusal_off() && len([for x in args if lends_closure(b, k, x) { 1 }]) > 0; },
+    NdCallRef { args } => { return wide && scope_fn::given_answer_refusal_off() && len([for x in args if lends_closure(b, k, x) { 1 }]) > 0; },
     _ => { return false; }
   }
   tails: vector<ir::Node> = [];
@@ -2092,7 +2181,7 @@ fn keep_walk(b: ir::Bundle, n: ir::Node, in_loop: boolean, k: ClosureKeep, datab
           } else {
             scope_scan::set_add(kw.foreign, p);
           },
-          NdCallRef { args } => if scope_closure_copy::given_answer_refusal_off() && env_variable("LOFT_NO_HAND_BACK_NAME") == null && len([for a in args if lends_closure(b, k, a) { 1 }]) > 0 {
+          NdCallRef { args } => if scope_fn::given_answer_refusal_off() && env_variable("LOFT_NO_HAND_BACK_NAME") == null && len([for a in args if lends_closure(b, k, a) { 1 }]) > 0 {
             kw.shared = true;
           } else {
             scope_scan::set_add(kw.foreign, p);

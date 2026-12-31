@@ -1,0 +1,616 @@
+=== a_break_against_a_published_release_is_found_on_an_empty_cache
+--- dir home
+--- needs sha256sum
+--- file first/coldpkg-0.1.0/loft.toml
+[package]
+name = "coldpkg"
+version = "0.1.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/coldpkg.loft"
+--- file first/coldpkg-0.1.0/src/coldpkg.loft
+pub fn one(x: integer) -> integer { return x + 1; }
+--- loft 0 package first/coldpkg-0.1.0 --tarball-only
+first/coldpkg-0.1.0/coldpkg-0.1.0.tar.gz
+--- file served/index.json
+{"schema_version": 1, "packages": {"coldpkg": {"description": "probe", "versions": {"0.1.0": {"url": "file://<d>/first/coldpkg-0.1.0/coldpkg-0.1.0.tar.gz", "sha256": "<sha256 first/coldpkg-0.1.0/coldpkg-0.1.0.tar.gz>", "size": 500, "loft": ">=0.8", "api_compatible_with": "0.1.0", "data_compatible_with": "0.1.0", "deps": {}, "published": "2026-08-18T00:00:00Z"}}}}}
+--- file tree/loft.toml
+[package]
+name = "coldpkg"
+version = "0.2.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/coldpkg.loft"
+--- file tree/src/coldpkg.loft
+pub fn two(x: integer) -> integer { return x + 2; }
+--- loft 1 @tree LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json compat check --allow-unsigned
+compat check `coldpkg`: 1 of 1 release(s) sampled
+  0.1.0: API BREAK, data ok
+  FAIL — `coldpkg` claims to be a drop-in for >= 0.1.0, but breaks against 0.1.0. Either restore compatibility, or raise `api_compatible_with` past the release you broke — declaring the break is the supported move, hiding it is not.
+[registry] downloading coldpkg 0.1.0
+--- loft 1 @tree LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json compat check --allow-unsigned --full
+compat check `coldpkg` --full: verifying all 1 release(s), budget 600s
+  0.1.0: BREAK (API)
+
+compat check `coldpkg` --full: 1 release(s) at or above the declared floor are NOT drop-in: 0.1.0
+  Either restore compatibility, or raise `api_compatible_with` past them to declare the break.
+=== an_addition_passes_and_says_which_release_it_was_compared_with
+--- dir home
+--- needs sha256sum
+--- file first/coldpkg-0.1.0/loft.toml
+[package]
+name = "coldpkg"
+version = "0.1.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/coldpkg.loft"
+--- file first/coldpkg-0.1.0/src/coldpkg.loft
+pub fn one(x: integer) -> integer { return x + 1; }
+--- loft 0 package first/coldpkg-0.1.0 --tarball-only
+first/coldpkg-0.1.0/coldpkg-0.1.0.tar.gz
+--- file served/index.json
+{"schema_version": 1, "packages": {"coldpkg": {"description": "probe", "versions": {"0.1.0": {"url": "file://<d>/first/coldpkg-0.1.0/coldpkg-0.1.0.tar.gz", "sha256": "<sha256 first/coldpkg-0.1.0/coldpkg-0.1.0.tar.gz>", "size": 500, "loft": ">=0.8", "api_compatible_with": "0.1.0", "data_compatible_with": "0.1.0", "deps": {}, "published": "2026-08-18T00:00:00Z"}}}}}
+--- file tree/loft.toml
+[package]
+name = "coldpkg"
+version = "0.2.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/coldpkg.loft"
+--- file tree/src/coldpkg.loft
+pub fn one(x: integer) -> integer { return x + 1; }
+pub fn two(x: integer) -> integer { return x + 2; }
+--- loft 0 @tree LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json compat check --allow-unsigned
+compat check `coldpkg`: 1 of 1 release(s) sampled
+  0.1.0: api ok, data ok
+[registry] downloading coldpkg 0.1.0
+--- loft 0 @tree LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json compat check --allow-unsigned --full
+compat check `coldpkg` --full: verifying all 1 release(s), budget 600s
+  0.1.0: drop-in
+compat check `coldpkg` --full: whole claim verified in %%s (1 release(s))
+=== an_unreadable_registry_with_an_empty_cache_is_a_failure
+--- dir home
+--- file tree/loft.toml
+[package]
+name = "coldpkg"
+version = "0.2.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/coldpkg.loft"
+--- file tree/src/coldpkg.loft
+pub fn one(x: integer) -> integer { return x + 1; }
+--- loft 1 @tree LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/missing.json compat check --allow-unsigned
+compat check `coldpkg`: the registry could not be read (fetching file://served/missing.json: file:// read error for served/missing.json: %%), so the releases this package promises to stay compatible with are not known — nothing was verified (0 cached).
+--- loft 1 @tree LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/missing.json compat check --allow-unsigned --full
+compat check `coldpkg`: the registry could not be read (fetching file://served/missing.json: file:// read error for served/missing.json: %%), so the releases this package promises to stay compatible with are not known — nothing was verified (0 cached).
+=== a_package_never_published_passes
+--- dir home
+--- needs sha256sum
+--- file first/otherpkg-0.1.0/loft.toml
+[package]
+name = "otherpkg"
+version = "0.1.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/otherpkg.loft"
+--- file first/otherpkg-0.1.0/src/otherpkg.loft
+pub fn one(x: integer) -> integer { return x + 1; }
+--- loft 0 package first/otherpkg-0.1.0 --tarball-only
+first/otherpkg-0.1.0/otherpkg-0.1.0.tar.gz
+--- file served/index.json
+{"schema_version": 1, "packages": {"otherpkg": {"description": "probe", "versions": {"0.1.0": {"url": "file://<d>/first/otherpkg-0.1.0/otherpkg-0.1.0.tar.gz", "sha256": "<sha256 first/otherpkg-0.1.0/otherpkg-0.1.0.tar.gz>", "size": 500, "loft": ">=0.8", "api_compatible_with": "0.1.0", "data_compatible_with": "0.1.0", "deps": {}, "published": "2026-08-18T00:00:00Z"}}}}}
+--- file tree/loft.toml
+[package]
+name = "newpkg"
+version = "0.1.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/newpkg.loft"
+--- file tree/src/newpkg.loft
+pub fn one(x: integer) -> integer { return x + 1; }
+--- loft 0 @tree LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json compat check --allow-unsigned
+compat check `newpkg`: the registry lists no other release and none is cached — nothing to compare against
+=== a_layout_break_is_held_against_the_data_floor
+--- dir home
+--- needs sha256sum
+--- file first/laypkg-0.1.0/loft.toml
+[package]
+name = "laypkg"
+version = "0.1.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/laypkg.loft"
+--- file first/laypkg-0.1.0/src/laypkg.loft
+struct Inner { a: integer }
+pub fn make(n: integer) -> integer { i = Inner { a: n }; i.a }
+--- loft 0 package first/laypkg-0.1.0 --tarball-only
+first/laypkg-0.1.0/laypkg-0.1.0.tar.gz
+--- file served/index.json
+{"schema_version": 1, "packages": {"laypkg": {"description": "probe", "versions": {"0.1.0": {"url": "file://<d>/first/laypkg-0.1.0/laypkg-0.1.0.tar.gz", "sha256": "<sha256 first/laypkg-0.1.0/laypkg-0.1.0.tar.gz>", "size": 500, "loft": ">=0.8", "api_compatible_with": "0.1.0", "data_compatible_with": "0.1.0", "deps": {}, "published": "2026-08-18T00:00:00Z"}}}}}
+--- file tree/loft.toml
+[package]
+name = "laypkg"
+version = "0.2.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/laypkg.loft"
+--- file tree/src/laypkg.loft
+struct Inner { a: integer, b: integer }
+pub fn make(n: integer) -> integer { i = Inner { a: n, b: 0 }; i.a + i.b }
+--- loft 1 @tree LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json compat check --allow-unsigned
+compat check `laypkg`: 1 of 1 release(s) sampled
+  0.1.0: api ok, DATA BREAK
+  FAIL — `laypkg` claims to be a drop-in for >= 0.1.0, but breaks against 0.1.0. Either restore compatibility, or raise `data_compatible_with` past the release you broke — declaring the break is the supported move, hiding it is not.
+[registry] downloading laypkg 0.1.0
+--- loft 1 @tree LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json compat check --allow-unsigned --full
+compat check `laypkg` --full: verifying all 1 release(s), budget 600s
+  0.1.0: BREAK (layout)
+
+compat check `laypkg` --full: 1 release(s) at or above the declared floor are NOT drop-in: 0.1.0
+  Either restore compatibility, or raise `data_compatible_with` past them to declare the break.
+--- file tree/loft.toml
+[package]
+name = "laypkg"
+version = "0.2.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.2.0"
+
+[library]
+entry = "src/laypkg.loft"
+--- file tree/src/laypkg.loft
+struct Inner { a: integer, b: integer }
+pub fn make(n: integer) -> integer { i = Inner { a: n, b: 0 }; i.a + i.b }
+--- loft 0 @tree LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json compat check --allow-unsigned
+compat check `laypkg`: 1 of 1 release(s) sampled
+  0.1.0: api ok, DATA BREAK
+  DECLARED BREAK — `laypkg` no longer works with 0.1.0 (floors: API 0.1.0, data 0.2.0). Consumers on those releases keep resolving to the last version that suits them; this is the supported move, but it is a promise withdrawn, not a free one.
+--- loft 0 @tree LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json compat check --allow-unsigned --full
+compat check `laypkg` --full: verifying all 1 release(s), budget 600s
+  0.1.0: DECLARED BREAK (below the floor)
+  1 release(s) below the declared floor differ, as declared: 0.1.0
+compat check `laypkg` --full: whole claim verified in %%s (1 release(s))
+=== a_reshaped_public_record_is_declared_by_the_api_floor_alone
+--- dir home
+--- needs sha256sum
+--- file first/recpkg-0.1.0/loft.toml
+[package]
+name = "recpkg"
+version = "0.1.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/recpkg.loft"
+--- file first/recpkg-0.1.0/src/recpkg.loft
+pub struct Rig { pub a: integer }
+pub fn rig() -> Rig { Rig { a: 1 } }
+--- loft 0 package first/recpkg-0.1.0 --tarball-only
+first/recpkg-0.1.0/recpkg-0.1.0.tar.gz
+--- file served/index.json
+{"schema_version": 1, "packages": {"recpkg": {"description": "probe", "versions": {"0.1.0": {"url": "file://<d>/first/recpkg-0.1.0/recpkg-0.1.0.tar.gz", "sha256": "<sha256 first/recpkg-0.1.0/recpkg-0.1.0.tar.gz>", "size": 500, "loft": ">=0.8", "api_compatible_with": "0.1.0", "data_compatible_with": "0.1.0", "deps": {}, "published": "2026-08-18T00:00:00Z"}}}}}
+--- file tree/loft.toml
+[package]
+name = "recpkg"
+version = "0.2.0"
+loft = ">=0.8"
+api_compatible_with  = "0.2.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/recpkg.loft"
+--- file tree/src/recpkg.loft
+pub struct Rig { pub a: integer, pub b: integer }
+pub fn rig() -> Rig { Rig { a: 1, b: 2 } }
+--- loft 0 @tree LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json compat check --allow-unsigned
+compat check `recpkg`: 1 of 1 release(s) sampled
+  0.1.0: API BREAK, DATA BREAK
+  DECLARED BREAK — `recpkg` no longer works with 0.1.0 (floors: API 0.2.0, data 0.1.0). Consumers on those releases keep resolving to the last version that suits them; this is the supported move, but it is a promise withdrawn, not a free one.
+[registry] downloading recpkg 0.1.0
+--- loft 0 @tree LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json compat check --allow-unsigned --full
+compat check `recpkg` --full: verifying all 1 release(s), budget 600s
+  0.1.0: DECLARED BREAK (below the floor)
+  1 release(s) below the declared floor differ, as declared: 0.1.0
+compat check `recpkg` --full: whole claim verified in %%s (1 release(s))
+--- file tree/loft.toml
+[package]
+name = "recpkg"
+version = "0.2.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/recpkg.loft"
+--- file tree/src/recpkg.loft
+pub struct Rig { pub a: integer, pub b: integer }
+pub fn rig() -> Rig { Rig { a: 1, b: 2 } }
+--- loft 1 @tree LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json compat check --allow-unsigned --full
+compat check `recpkg` --full: verifying all 1 release(s), budget 600s
+  0.1.0: BREAK (API and layout)
+
+compat check `recpkg` --full: 1 release(s) at or above the declared floor are NOT drop-in: 0.1.0
+  Either restore compatibility, or raise `api_compatible_with` and `data_compatible_with` past them to declare the break.
+=== an_api_break_is_not_declared_by_the_data_floor
+--- dir home
+--- needs sha256sum
+--- file first/coldpkg-0.1.0/loft.toml
+[package]
+name = "coldpkg"
+version = "0.1.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/coldpkg.loft"
+--- file first/coldpkg-0.1.0/src/coldpkg.loft
+pub fn one(x: integer) -> integer { return x + 1; }
+--- loft 0 package first/coldpkg-0.1.0 --tarball-only
+first/coldpkg-0.1.0/coldpkg-0.1.0.tar.gz
+--- file served/index.json
+{"schema_version": 1, "packages": {"coldpkg": {"description": "probe", "versions": {"0.1.0": {"url": "file://<d>/first/coldpkg-0.1.0/coldpkg-0.1.0.tar.gz", "sha256": "<sha256 first/coldpkg-0.1.0/coldpkg-0.1.0.tar.gz>", "size": 500, "loft": ">=0.8", "api_compatible_with": "0.1.0", "data_compatible_with": "0.1.0", "deps": {}, "published": "2026-08-18T00:00:00Z"}}}}}
+--- file tree/loft.toml
+[package]
+name = "coldpkg"
+version = "0.2.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.2.0"
+
+[library]
+entry = "src/coldpkg.loft"
+--- file tree/src/coldpkg.loft
+pub fn two(x: integer) -> integer { return x + 2; }
+--- loft 1 @tree LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json compat check --allow-unsigned --full
+compat check `coldpkg` --full: verifying all 1 release(s), budget 600s
+  0.1.0: BREAK (API)
+[registry] downloading coldpkg 0.1.0
+
+compat check `coldpkg` --full: 1 release(s) at or above the declared floor are NOT drop-in: 0.1.0
+  Either restore compatibility, or raise `api_compatible_with` past them to declare the break.
+=== a_dependency_record_no_pub_item_names_is_not_the_dependents_layout
+--- dir home
+--- needs sha256sum
+--- file first/base-0.1.0/loft.toml
+[package]
+name = "base"
+version = "0.1.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/base.loft"
+--- file first/base-0.1.0/src/base.loft
+pub struct Inner { pub a: integer }
+pub struct Keep { pub x: integer }
+--- loft 0 package first/base-0.1.0 --tarball-only
+first/base-0.1.0/base-0.1.0.tar.gz
+--- file first/base-0.2.0/loft.toml
+[package]
+name = "base"
+version = "0.2.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.2.0"
+
+[library]
+entry = "src/base.loft"
+--- file first/base-0.2.0/src/base.loft
+pub struct Inner { pub a: integer, pub b: integer }
+pub struct Keep { pub x: integer }
+--- loft 0 package first/base-0.2.0 --tarball-only
+first/base-0.2.0/base-0.2.0.tar.gz
+--- file first/dep-0.1.0/loft.toml
+[package]
+name = "dep"
+version = "0.1.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/dep.loft"
+
+[dependencies]
+base = ">=0.1.0, <0.2.0"
+--- file first/dep-0.1.0/src/dep.loft
+use base::*;
+pub struct Track { pub n: integer }
+pub fn keep(k: Keep) -> integer { k.x }
+fn inner(i: Inner) -> integer { i.a }
+--- loft 0 package first/dep-0.1.0 --tarball-only
+first/dep-0.1.0/dep-0.1.0.tar.gz
+--- file served/index.json
+{"schema_version": 1, "packages": {"base": {"description": "probe", "versions": {"0.1.0": {"url": "file://<d>/first/base-0.1.0/base-0.1.0.tar.gz", "sha256": "<sha256 first/base-0.1.0/base-0.1.0.tar.gz>", "size": 500, "loft": ">=0.8", "api_compatible_with": "0.1.0", "data_compatible_with": "0.1.0", "deps": {}, "published": "2026-08-18T00:00:00Z"}, "0.2.0": {"url": "file://<d>/first/base-0.2.0/base-0.2.0.tar.gz", "sha256": "<sha256 first/base-0.2.0/base-0.2.0.tar.gz>", "size": 500, "loft": ">=0.8", "api_compatible_with": "0.1.0", "data_compatible_with": "0.2.0", "deps": {}, "published": "2026-08-18T00:00:00Z"}}},
+"dep": {"description": "probe", "versions": {"0.1.0": {"url": "file://<d>/first/dep-0.1.0/dep-0.1.0.tar.gz", "sha256": "<sha256 first/dep-0.1.0/dep-0.1.0.tar.gz>", "size": 500, "loft": ">=0.8", "api_compatible_with": "0.1.0", "data_compatible_with": "0.1.0", "deps": {"base": ">=0.1.0, <0.2.0"}, "published": "2026-08-18T00:00:00Z"}}}}}
+--- file tree/loft.toml
+[package]
+name = "dep"
+version = "0.2.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/dep.loft"
+
+[dependencies]
+base = ">=0.2.0"
+--- file tree/src/dep.loft
+use base::*;
+pub struct Track { pub n: integer }
+pub fn keep(k: Keep) -> integer { k.x }
+fn inner(i: Inner) -> integer { i.a }
+--- loft 0 @home LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json install base@0.1.0 --allow-unsigned
+Installed:
+  base 0.1.0
+1 package(s) total
+  created loft.toml (package `home`)
+  declared in loft.toml: base = "0.1.0"
+wrote 1 API stub(s) to home/.loft/api (agent-readable; commit them)
+[registry] downloading base 0.1.0
+--- loft 0 @home LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json install base@0.2.0 --allow-unsigned
+Installed:
+  base 0.2.0
+1 package(s) total
+  declared in loft.toml: base = "0.2.0"
+wrote 1 API stub(s) to home/.loft/api (agent-readable; commit them)
+[registry] downloading base 0.2.0
+--- loft 0 @tree LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json compat check --allow-unsigned --full
+compat check `dep` --full: verifying all 1 release(s), budget 600s
+  0.1.0: drop-in
+compat check `dep` --full: whole claim verified in %%s (1 release(s))
+[registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+[registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+[registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+[registry] downloading dep 0.1.0
+[registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+[registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+[registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+--- or
+compat check `dep` --full: verifying all 1 release(s), budget 600s
+  0.1.0: drop-in
+compat check `dep` --full: whole claim verified in %%s (1 release(s))
+[registry] downloading dep 0.1.0
+=== a_dependency_record_a_pub_fn_takes_is_the_dependents_layout
+--- dir home
+--- needs sha256sum
+--- file first/base-0.1.0/loft.toml
+[package]
+name = "base"
+version = "0.1.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/base.loft"
+--- file first/base-0.1.0/src/base.loft
+pub struct Inner { pub a: integer }
+pub struct Keep { pub x: integer }
+--- loft 0 package first/base-0.1.0 --tarball-only
+first/base-0.1.0/base-0.1.0.tar.gz
+--- file first/base-0.2.0/loft.toml
+[package]
+name = "base"
+version = "0.2.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.2.0"
+
+[library]
+entry = "src/base.loft"
+--- file first/base-0.2.0/src/base.loft
+pub struct Inner { pub a: integer, pub b: integer }
+pub struct Keep { pub x: integer }
+--- loft 0 package first/base-0.2.0 --tarball-only
+first/base-0.2.0/base-0.2.0.tar.gz
+--- file first/dep-0.1.0/loft.toml
+[package]
+name = "dep"
+version = "0.1.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/dep.loft"
+
+[dependencies]
+base = ">=0.1.0, <0.2.0"
+--- file first/dep-0.1.0/src/dep.loft
+use base::*;
+pub fn inner(i: Inner) -> integer { i.a }
+--- loft 0 package first/dep-0.1.0 --tarball-only
+first/dep-0.1.0/dep-0.1.0.tar.gz
+--- file served/index.json
+{"schema_version": 1, "packages": {"base": {"description": "probe", "versions": {"0.1.0": {"url": "file://<d>/first/base-0.1.0/base-0.1.0.tar.gz", "sha256": "<sha256 first/base-0.1.0/base-0.1.0.tar.gz>", "size": 500, "loft": ">=0.8", "api_compatible_with": "0.1.0", "data_compatible_with": "0.1.0", "deps": {}, "published": "2026-08-18T00:00:00Z"}, "0.2.0": {"url": "file://<d>/first/base-0.2.0/base-0.2.0.tar.gz", "sha256": "<sha256 first/base-0.2.0/base-0.2.0.tar.gz>", "size": 500, "loft": ">=0.8", "api_compatible_with": "0.1.0", "data_compatible_with": "0.2.0", "deps": {}, "published": "2026-08-18T00:00:00Z"}}},
+"dep": {"description": "probe", "versions": {"0.1.0": {"url": "file://<d>/first/dep-0.1.0/dep-0.1.0.tar.gz", "sha256": "<sha256 first/dep-0.1.0/dep-0.1.0.tar.gz>", "size": 500, "loft": ">=0.8", "api_compatible_with": "0.1.0", "data_compatible_with": "0.1.0", "deps": {"base": ">=0.1.0, <0.2.0"}, "published": "2026-08-18T00:00:00Z"}}}}}
+--- file tree/loft.toml
+[package]
+name = "dep"
+version = "0.2.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/dep.loft"
+
+[dependencies]
+base = ">=0.2.0"
+--- file tree/src/dep.loft
+use base::*;
+pub fn inner(i: Inner) -> integer { i.a }
+--- loft 0 @home LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json install base@0.1.0 --allow-unsigned
+Installed:
+  base 0.1.0
+1 package(s) total
+  created loft.toml (package `home`)
+  declared in loft.toml: base = "0.1.0"
+wrote 1 API stub(s) to home/.loft/api (agent-readable; commit them)
+[registry] downloading base 0.1.0
+--- loft 0 @home LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json install base@0.2.0 --allow-unsigned
+Installed:
+  base 0.2.0
+1 package(s) total
+  declared in loft.toml: base = "0.2.0"
+wrote 1 API stub(s) to home/.loft/api (agent-readable; commit them)
+[registry] downloading base 0.2.0
+--- loft 1 @tree LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json compat check --allow-unsigned --full
+compat check `dep` --full: verifying all 1 release(s), budget 600s
+  0.1.0: BREAK (layout)
+[registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+[registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+[registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+[registry] downloading dep 0.1.0
+[registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+[registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+[registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+
+compat check `dep` --full: 1 release(s) at or above the declared floor are NOT drop-in: 0.1.0
+  Either restore compatibility, or raise `data_compatible_with` past them to declare the break.
+--- or
+compat check `dep` --full: verifying all 1 release(s), budget 600s
+  0.1.0: BREAK (layout)
+[registry] downloading dep 0.1.0
+
+compat check `dep` --full: 1 release(s) at or above the declared floor are NOT drop-in: 0.1.0
+  Either restore compatibility, or raise `data_compatible_with` past them to declare the break.
+=== a_dependency_record_an_own_record_holds_is_the_dependents_layout
+--- dir home
+--- needs sha256sum
+--- file first/base-0.1.0/loft.toml
+[package]
+name = "base"
+version = "0.1.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/base.loft"
+--- file first/base-0.1.0/src/base.loft
+pub struct Inner { pub a: integer }
+pub struct Keep { pub x: integer }
+--- loft 0 package first/base-0.1.0 --tarball-only
+first/base-0.1.0/base-0.1.0.tar.gz
+--- file first/base-0.2.0/loft.toml
+[package]
+name = "base"
+version = "0.2.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.2.0"
+
+[library]
+entry = "src/base.loft"
+--- file first/base-0.2.0/src/base.loft
+pub struct Inner { pub a: integer, pub b: integer }
+pub struct Keep { pub x: integer }
+--- loft 0 package first/base-0.2.0 --tarball-only
+first/base-0.2.0/base-0.2.0.tar.gz
+--- file first/dep-0.1.0/loft.toml
+[package]
+name = "dep"
+version = "0.1.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/dep.loft"
+
+[dependencies]
+base = ">=0.1.0, <0.2.0"
+--- file first/dep-0.1.0/src/dep.loft
+use base::*;
+pub struct Holder { n: integer, i: Inner }
+pub fn holder_n(h: Holder) -> integer { h.n }
+--- loft 0 package first/dep-0.1.0 --tarball-only
+first/dep-0.1.0/dep-0.1.0.tar.gz
+--- file served/index.json
+{"schema_version": 1, "packages": {"base": {"description": "probe", "versions": {"0.1.0": {"url": "file://<d>/first/base-0.1.0/base-0.1.0.tar.gz", "sha256": "<sha256 first/base-0.1.0/base-0.1.0.tar.gz>", "size": 500, "loft": ">=0.8", "api_compatible_with": "0.1.0", "data_compatible_with": "0.1.0", "deps": {}, "published": "2026-08-18T00:00:00Z"}, "0.2.0": {"url": "file://<d>/first/base-0.2.0/base-0.2.0.tar.gz", "sha256": "<sha256 first/base-0.2.0/base-0.2.0.tar.gz>", "size": 500, "loft": ">=0.8", "api_compatible_with": "0.1.0", "data_compatible_with": "0.2.0", "deps": {}, "published": "2026-08-18T00:00:00Z"}}},
+"dep": {"description": "probe", "versions": {"0.1.0": {"url": "file://<d>/first/dep-0.1.0/dep-0.1.0.tar.gz", "sha256": "<sha256 first/dep-0.1.0/dep-0.1.0.tar.gz>", "size": 500, "loft": ">=0.8", "api_compatible_with": "0.1.0", "data_compatible_with": "0.1.0", "deps": {"base": ">=0.1.0, <0.2.0"}, "published": "2026-08-18T00:00:00Z"}}}}}
+--- file tree/loft.toml
+[package]
+name = "dep"
+version = "0.2.0"
+loft = ">=0.8"
+api_compatible_with  = "0.1.0"
+data_compatible_with = "0.1.0"
+
+[library]
+entry = "src/dep.loft"
+
+[dependencies]
+base = ">=0.2.0"
+--- file tree/src/dep.loft
+use base::*;
+pub struct Holder { n: integer, i: Inner }
+pub fn holder_n(h: Holder) -> integer { h.n }
+--- loft 0 @home LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json install base@0.1.0 --allow-unsigned
+Installed:
+  base 0.1.0
+1 package(s) total
+  created loft.toml (package `home`)
+  declared in loft.toml: base = "0.1.0"
+wrote 1 API stub(s) to home/.loft/api (agent-readable; commit them)
+[registry] downloading base 0.1.0
+--- loft 0 @home LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json install base@0.2.0 --allow-unsigned
+Installed:
+  base 0.2.0
+1 package(s) total
+  declared in loft.toml: base = "0.2.0"
+wrote 1 API stub(s) to home/.loft/api (agent-readable; commit them)
+[registry] downloading base 0.2.0
+--- loft 1 @tree LOFT_HOME=<d>/home HOME=<d>/home USERPROFILE=<d>/home LOFT_REGISTRY_URL=file://<d>/served/index.json compat check --allow-unsigned --full
+compat check `dep` --full: verifying all 1 release(s), budget 600s
+  0.1.0: BREAK (layout)
+[registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+[registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+[registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+[registry] downloading dep 0.1.0
+[registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+[registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+[registry] auto-install failed for base: registry index is unsigned; pass --allow-unsigned to proceed at your own risk
+
+compat check `dep` --full: 1 release(s) at or above the declared floor are NOT drop-in: 0.1.0
+  Either restore compatibility, or raise `data_compatible_with` past them to declare the break.
+--- or
+compat check `dep` --full: verifying all 1 release(s), budget 600s
+  0.1.0: BREAK (layout)
+[registry] downloading dep 0.1.0
+
+compat check `dep` --full: 1 release(s) at or above the declared floor are NOT drop-in: 0.1.0
+  Either restore compatibility, or raise `data_compatible_with` past them to declare the break.

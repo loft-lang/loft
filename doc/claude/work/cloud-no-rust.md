@@ -2,31 +2,42 @@
 
 How to work, offer and claim: [README.md](README.md).
 
-**Your twenty-one cures are joined**, the list of droppables (#3507) with them, and they go into the
-next pull request.  Merge `origin/tuxedo-merger` before you go on, and look at what the join changed in your work:
-
-- your 32 cells stand in the language suite; the two of the sandbox lie under `Cap-Safe`, the rule they cite;
-- `el_ex_base.loft` keeps `is_record(e, t)`, which asks what your `record_ref` asked; `record_ref` is gone;
-- `pure_reuse` and `shared_call` stand in the layer of the parser (`scripts/crate_layers.py`), since they ask it now;
-- a commit that cures an issue says `Fixes #<number>` on a line of its own, one per issue: #3507 had none.
-
-A cure is merged as soon as its commit carries `Ready-to-merge:`; do not wait for the rest.
+**Your offer is joined**: the Windows and macOS cures, the six issues and the rows of the ledger.  Merge
+`origin/tuxedo-merger` before you go on.  The join added three things that an offer needs from you next time: the
+format of `tests/selfhost.rs`, a row in `src-ledger-judged.tsv` for each new test inside `src/`, and in a new cell the
+`@falsified-at` line above `CHANNEL`, with an `ARMED` line where a switch shows the fault
+(`python3 scripts/pr_checks.py format`, `src-ledger`, and `python3 scripts/falsify-review.py --check`).
+`called.loft` had two changes at once: the porter's rolling window stands, with your second exit code and digests in it.
 
 The owner's rule behind this list: loft in loft is the whole of the Rust version, or better.  It drops nothing
 by itself.  A feature goes only when it is unstable in the Rust version too, and then it leaves the Rust first.
 
-Your offers up to the said cases on the interpreter are merged, the Windows and macOS cures with them, and the cells you wrote under `cells/rules/` stand in the
-language suite now; merge `tuxedo-merger` before you go on.  What you finish next needs a `Ready-to-merge:` line of its own.
+Offer each finished batch with a `Ready-to-merge:` line of its own, once a day at least.
+
+A new test names every folder its modules come from in its `// @ARGS:` line, also the ones they use themselves:
+`build_times_test` was red on Linux and Windows without `lib/loft_ir/src`, and is repaired.
 
 | Order | Work | Done when |
 |---|---|---|
-| first | **The rest you named yourself**: the cure of `v: vector<text> not null` on the built port, and the 2 of 431 cases in which `said_parse` differs | offered with a `Ready-to-merge:` line |
-| next | **#3540**: a list of a native that a function hands on is never released where a field, a tuple or an `if` takes it.  It belongs to #3360 and #3539, which are joined; claim it | the program of the issue leaves nothing behind, on both backends and in both halves |
-| after it | **#3456**, the name of a type written as a value is taken for `null`: claim it, and look at it with #3454 as one set (a value where a type stands, and the reverse) | cured in both halves with a refusal cell |
-| with #3460 | **#3462**: a named argument takes no part in the choice of an overload.  One set with #3460, the choice of an overload; claim it first | both forms answer alike in both halves, with a cell |
-| after those | **#3476**: `loft --html` with `engine_host` says the toolchain is incomplete.  The message first: it names what a page has not; then `run_local` and `run_client` in a page, as the library says of itself | the program of the issue, as a page |
-| 1 | **The ledger**: verify each row of `src-ledger.tsv` and bring it to the state of today.  First the rows marked `leaves`, and what the Rust does without a row: [PORT_WORK Part 13, 12](../plans/254-rust-out/PORT_WORK.md#12-the-ledger-says-what-is-there-today) | as that part says |
-| 2 | What the ledger shows as `made` in Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |
+| **0, first** | **What your offer says is not tested**: the tests of rows for Windows and macOS on GitHub. Read the Windows job of the checks on `integration-ready` once your offer is in it, and cure what is still red there | the heavy jobs of Windows and macOS are green, or name what is left |
+| 0d | Merge `tuxedo-merger` first: your last offer is in it.  The build tool `selfhost/bench/lil_elab.loft` still called `scan_syntax_diagnostics` in its old form: grep `selfhost/bench` and `selfhost/front` too when you change a function's parameters | merged |
+| 0e | Your commit "Loft in loft refuses a write into a constant": `fixer` takes it over as the port half of issue #3631, with the Rust half.  Leave those three files to it, and offer your next batch without that commit's code | nothing more to do |
+| 0c | `library_runs_test::test_a_program_over_several_libraries_runs` and `small_programs_test::test_what_a_program_hands_back`, through `lil_check.py` itself | both right through both halves |
+| **1, the main work (owner)** | **The Rust tests that have no loft test yet**: the rows of [test-ledger-tests.tsv](../plans/254-rust-out/test-ledger-tests.tsv) whose status is `open`.  First class `wrapper` (they run a `.loft` file that is there), then `language`, those with a candidate in the column `first` before the rest.  Per test: read what it asserts; name the cell or `.loft` test that asserts all of it, or write that cell; run it on both backends and through both halves of loft in loft; then its row in `test-ledger-closed.tsv` | no row of class `wrapper` or `language` is `open` |
+| 1b | **The Rust files marked "not ported" in `selfhost/citations/NONE.tsv`.** About fifty, and the mark says nothing: `src/parser/match_expr.rs` has its loft half since long, while `src/scopes/acting_links.rs` had none at all and three programs were wrong through it. Read each file and find the loft functions that do its work; most of them were cut out of a bigger file whose loft half is there. Start with the newest files: a cure that went into the Rust alone is the likely gap | each file has a register that names its loft files, or keeps the mark with what is missing: the function, and a small program that shows it. A gap that gives a wrong answer is filed. `port_citations.py check` stays clean |
+| 2 | Class `output`, the tests of the emitted C and of dumps: which can be asked of loft in loft's own output today, through `cgen` and `lil_middle`; the others name what they wait for | each row is closed or names what it waits for |
+| 3 | The 29 rows of `src-ledger-judged.tsv` marked `made`, Parts 5 to 8 of [PORT_WORK](../plans/254-rust-out/PORT_WORK.md) | its rows are `covered` |
+| waits | Class `host`: it moves with the tool it tests, when there is one `loft` program | |
+
+**Every batch of programs closes its rows in the same commit.**  Your groups `calls_loads`, `calls_depths`,
+`calls_values`, `calls_leaks` and `calls_warned` hold 67 programs of the Rust tests, and the ledger still counts those
+tests as `open`: close their rows first, each with the file and case that asserts all of it.  Where a program holds
+only a part of its test, the row stays open and says which part is missing.  The count of open rows is how the owner
+sees this work.
+
+Offer the ledger often, about every fifty rows, with the count of open rows per class before and after in the commit
+text.  A program that answers wrong in loft in loft on the way: write it down for `tuxedo-porter` in the commit text
+and go on with the next row; a wrong answer of the Rust is an issue, filed and left free.
 
 Cells that you cannot push to `loft-suite`: `doc/claude/plans/254-rust-out/cells/rules/<chapter>/<Rule>/`.
 

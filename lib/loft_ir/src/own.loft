@@ -583,6 +583,19 @@ pub fn returns_borrowed_view(d: ir::Definition) -> boolean {
   false
 }
 
+// `@FR-O-Owner`, `@FR-G-Mono` (loft#3554) — does a call of `d` answer a list in a store of its own, which no
+// buffer of the caller names?  A generic's instance does: its template decided the return before `T`
+// had a shape, so it takes no return buffer.  One that lends names what it lends in its deps, and
+// an operator or a bodiless declaration answers by its own rules.  `LOFT_NO_OWNED_LIST=1` answers no.
+pub fn answers_unnamed_list(d: ir::Definition) -> boolean {
+  if d.def_type != 1 || d.returned_ref || env_variable("LOFT_NO_OWNED_LIST") != null || (d.code[0] ?? ir::NdNull) is NdNull {
+    return false;
+  }
+  ret = d.returned[0] ?? ir::TyVoid;
+  list = match ret { TyVector => true, TyOptional { inner } => inner is TyVector, _ => false };
+  list && len(depend_of(ret)) == 0 && binds::hidden_return_buffer_attr(d) == null
+}
+
 // A record copies into a variable of its own definition, and a variant and its enum into each
 // other: the narrowing a variant cast proves (`@FR-N-Cast`, @C131) binds as a copy like any other.
 pub fn copies_as(b: ir::Bundle, dst: integer, src: integer) -> boolean {
@@ -1290,6 +1303,7 @@ fn fnref_target_of(rhss: vector<ir::Node>) -> integer? {
 pub fn is_projection_op(b: ir::Bundle, d: integer) -> boolean {
   n = def_name(b, d);
   n == "OpGetField" || n == "OpGetVector" || n == "OpVectorRef" || n == "OpGetRecord" || n == "OpRefFromChildRec" || n == "OpWalkVec"
+    || ((n == "OpGetVectorNullable" || n == "OpVectorRefNullable") && env_variable("LOFT_NO_SILENT_PLACE") == null)
 }
 
 // Is op `d` one of `projection_ops`: does it answer a view into its argument's store?  Wider than
@@ -1420,7 +1434,7 @@ fn view_roots(b: ir::Bundle, arg: ir::Node, out: vector<integer>, join_arm_buffe
       if len(args) == 0 && def_name(b, def_nr) == "OpNullRefSentinel" {
         return true;
       }
-      if (!is_projection_op(b, def_nr) && def_name(b, def_nr) != "OpGetVectorNullable") || len(args) == 0 {
+      if !is_projection_op(b, def_nr) || len(args) == 0 {
         return false;
       }
       view_roots(b, args[0], out, join_arm_buffers)
@@ -1863,16 +1877,18 @@ fn unpack_class(packed: integer) -> Own {
   }
 }
 
-// `LOFT_PIN_RETURN_CLASS` (`keys::pin_return_class_enabled`).
+// `LOFT_NO_PIN_RETURN_CLASS` turns it off (`keys::pin_return_class_enabled`).
 fn pins_classes() -> boolean {
-  env_variable("LOFT_PIN_RETURN_CLASS") != null
+  env_variable("LOFT_NO_PIN_RETURN_CLASS") == null
 }
 
 // `use_analysis::pin_return_classes` (`@FR-O-Oracle`): from here to `unpin_return_classes` every ask
-// about a function's answer is given the class its body has now, as parsed, here or (a function
-// placed from its header) where it was compiled.  A body the scope pass has part rewritten answers
-// by how far the pass got, which a file built alone cannot reproduce.
-pub fn pin_return_classes(b: ir::Bundle, from: integer) {
+// about the answer of a function of `circles`, those on a circle of calls through more than one
+// file, is given the class its body has now, as parsed, here or (a function placed from its header)
+// where it was compiled.  The scope pass walks callees first, so every other callee is done when its
+// caller asks; a partner on the circle is part rewritten, and answers by how far the pass got, which
+// a file built alone cannot reproduce.
+pub fn pin_return_classes(b: ir::Bundle, from: integer, circles: vector<boolean>) {
   if !pins_classes() {
     return;
   }
@@ -1885,7 +1901,7 @@ pub fn pin_return_classes(b: ir::Bundle, from: integer) {
     }
   }
   b.return_classes = [for h in held { h }];
-  parsed = [for p in classes_from(b, from) { if p > 0 { delivered_class(b, p#index, p) } else { 0 } }];
+  parsed = [for p in classes_from(b, from, circles) { if p > 0 { delivered_class(b, p#index, p) } else { 0 } }];
   for p in parsed {
     if p > 0 {
       held[p#index] = p;
@@ -1913,24 +1929,27 @@ fn delivered_class(b: ir::Bundle, d_nr: integer, class: integer) -> integer {
   }
 }
 
-// `use_analysis::unpin_return_classes`: the pass is over, and each function here answers the class
-// its checked body gives, the one its header carries.  The rewrites between the scope pass and the
-// writers keep what a function answers, not the shape its class is read off.
-pub fn unpin_return_classes(b: ir::Bundle, from: integer) {
+// `use_analysis::unpin_return_classes`: the pass is over.  A function on a circle keeps the class it
+// was pinned with, which its header carries, and each other function of `again`, those that call
+// themselves, answers the class its checked body gives.
+// `@FR-R-TailSelf` makes such a body a loop, which keeps what the function answers, not the shape its
+// class is read off.
+pub fn unpin_return_classes(b: ir::Bundle, from: integer, again: vector<boolean>) {
   if !pins_classes() {
     return;
   }
-  b.return_classes = [];
-  b.return_classes = classes_from(b, from);
+  b.return_classes = [for p in b.parsed_classes { p }];
+  b.return_classes = [for c in classes_from(b, from, again) { c.max(b.parsed_classes[c#index] ?? 0) }];
 }
 
-// By definition number: the class of each function from `from` on that has a body here, packed.
-fn classes_from(b: ir::Bundle, from: integer) -> vector<integer> {
+// By definition number: the class of each function of `asked` from `from` on that has a body here,
+// packed.
+fn classes_from(b: ir::Bundle, from: integer, asked: vector<boolean>) -> vector<integer> {
   st = new_state(ops_of(b));
   out: vector<integer> = [];
   for d in b.data.definitions {
     class = 0;
-    if d#index >= from && d.def_type == 1 && len(d.code) > 0 && !(d.code[0]! is NdNull) {
+    if d#index >= from && (asked[d#index] ?? false) && d.def_type == 1 && len(d.code) > 0 && !(d.code[0]! is NdNull) {
       ask_anew(st);
       class = pack_class(return_ownership(b, st, d#index));
     }
@@ -2057,6 +2076,40 @@ fn return_ownership(b: ir::Bundle, st: St, d_nr: integer) -> Own {
   class
 }
 
+// `join` of two arms of `func`.  In the class of a function's return (a frame is open) a `Join` is
+// witnessed by a parameter where an arm names one: the caller has no other name of the function's.
+// Read as `ident(V { … })`'s own buffer beside a returned `p`, the caller adopted `p`'s record and
+// released it again (loft#3546).
+fn join_answers(b: ir::Bundle, st: St, a: Own, c: Own, func: ir::Function) -> Own {
+  joined = join(a, c);
+  if len(st.frame_d) == 0 || !(joined is Join) || names_param(b, st, joined, func) {
+    return joined;
+  }
+  if a != not_yet() && names_param(b, st, a, func) {
+    return Join { base: base_of(a) ?? MAX };
+  }
+  if c != not_yet() && names_param(b, st, c, func) {
+    return Join { base: base_of(c) ?? MAX };
+  }
+  joined
+}
+
+// Is `o`'s base a parameter the program declared?  The return buffer, under a local's name or its own,
+// is none.
+fn names_param(b: ir::Bundle, st: St, o: Own, func: ir::Function) -> boolean {
+  p = base_of(o) ?? MAX;
+  if p >= len(func.variables) || !is_argument(func, p) {
+    return false;
+  }
+  name = var_name(func, p);
+  for at in b.data.definitions[st.frame_d[-1]!]!.attributes {
+    if at.name == name {
+      return !at.hidden;
+    }
+  }
+  true
+}
+
 // One round of the fixpoint: the class of
 // the tail JOINED with every early `return` (`early`), each of which delivers as the tail does
 // (`@FR-F-Ret`).
@@ -2072,7 +2125,7 @@ fn return_ownership_round(b: ir::Bundle, st: St, d_nr: integer, so_far: Own, def
   st.visiting_vars = [];
   class = classify_tail(b, st, def.code[0]!, def.variables, defs);
   for c in classify_sites(b, st, early, d_nr, defs) {
-    class = join(class, c);
+    class = join_answers(b, st, class, c, def.variables);
   }
   st.visiting_vars = outer_vars;
   st.frame_d.remove(len(st.frame_d) - 1);
@@ -2172,7 +2225,7 @@ fn classify(b: ir::Bundle, st: St, node: ir::Node, func: ir::Function, defs: Def
     }
     NdIf { cond: _, t, f } => {
       if through_null_arm_is_if(b, node) {
-        join(classify(b, st, t, func, defs), classify(b, st, f, func, defs))
+        join_answers(b, st, classify(b, st, t, func, defs), classify(b, st, f, func, defs), func)
       } else {
         classify_through_null_arm(b, st, node, func, defs)
       }

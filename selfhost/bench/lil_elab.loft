@@ -18,6 +18,7 @@ use el_ex_instance;
 use el_ex_closure;
 use el_ex_match;
 use el_ex_match_checks;
+use el_group_versions;
 use el_loop_walk;
 use el_schema;
 use el_buffers;
@@ -25,6 +26,7 @@ use el_store_text;
 use el_tret;
 use el_drop;
 use el_ship_assertions;
+use el_sweep_check;
 use el_upgrade;
 use el_walk_position;
 use el_walk_replace;
@@ -52,6 +54,7 @@ use lil_test_diag;
 use lil_stage_wire;
 use per_file;
 use el_headers;
+use el_place_fixup;
 
 struct TestBaseSlot {
   key: text,
@@ -187,12 +190,14 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer, observes: boolean
   el_ex_instance::rebuild_stale(e);
   el_ex_closure::check_closure_keeps(e);
   el_ex_match_checks::check_match_post_pass2(e);
+  el_group_versions::mint_group_versions(e);
   el_tret::promote_text_returns(e);
   el_buffers::promote_work_buffers(e);
   el_store_text::mint_store_text_instances(e);
   el_walk_replace::isolate_replaced_walk_sources(e);
   el_chain_settle::run(e, observes_entries: observes);
   el_walk_position::register_moved_vector_walks(e);
+  el_place_fixup::follow_written_places(e);
   scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
   el_refhome::check_stored_reference_homes(e);
   el_closure_flow::check_closure_keeps(e);
@@ -203,6 +208,7 @@ fn finish_elab_passes(e: el::El, tree: integer, upto: integer, observes: boolean
   el_definitions::mark_width32(e, upto);
   el_headers::refuse_lone_cycles(e);
   el_ship_assertions::strip(e);
+  el_sweep_check::report(e);
 }
 
 fn build_test_base_el(base: ir::Bundle, upto: integer, types_upto: integer, base_file: text, region: text, libs: ResolvedLibs, observes: boolean) -> el::El? {
@@ -384,7 +390,7 @@ fn elaborate_one_spec(
     }
     finish_elab_passes(e, tree ?? 0, upto, observes);
     cap_info = sandbox::collect_syntax_caps(e, tree ?? 0);
-    el_diag::scan_syntax_diagnostics(e, e.b, tree ?? 0, upto);
+    el_diag::scan_syntax_diagnostics(e, e.b, tree ?? 0);
     // @C106 — the `#c` arity gate, between the parse and the scope pass (`main`, `loft --tests`).
     post_scope_lints::c_binding_call_unsupported(e, e.b);
 
@@ -599,12 +605,14 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
     el_ex_instance::rebuild_stale(e);
     el_ex_closure::check_closure_keeps(e);
     el_ex_match_checks::check_match_post_pass2(e);
+    el_group_versions::mint_group_versions(e);
     el_tret::promote_text_returns(e);
     el_buffers::promote_work_buffers(e);
     el_store_text::mint_store_text_instances(e);
     el_walk_replace::isolate_replaced_walk_sources(e);
     el_chain_settle::run(e);
     el_walk_position::register_moved_vector_walks(e);
+    el_place_fixup::follow_written_places(e);
     scope_by_index::rewrite_with_link_reaims(e.b, e.base_def_count);
     el_refhome::check_stored_reference_homes(e);
     el_closure_flow::check_closure_keeps(e);
@@ -613,6 +621,7 @@ fn elab_program_loaded(image: text, f: text, has_std: boolean, pre_upto: integer
     el_drop::synth_drop_cascades(e);
     el_definitions::mark_width32(e, upto);
     el_ship_assertions::strip(e);
+    el_sweep_check::report(e);
   }
   print(report::defs_report(e.b, upto, templates: env_variable("LOFT_DEFS_TEMPLATES") == "1"));
   if env_variable("LOFT_REPORT_STATE") == "1" {

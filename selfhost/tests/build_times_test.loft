@@ -1,0 +1,58 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I68 — what a native build cost (`lil_build_times`): the line of a phase, which
+// `selfhost/bench/tool_cache_test.py` reads too, and the table of costs per file, `times.tsv`.
+//
+// CHANNEL: the assertions — the text of a line, and what stands in the table afterwards.
+// @ARGS: --lib lib/loft_ir/src
+use lil_build_times;
+
+fn same(got: text, want: text) { assert(got == want, "got\n{got}\nwant\n{want}"); }
+
+fn proc(what: text, wall: integer, cpu: integer?, peak: integer?) -> lil_build_times::Proc {
+  lil_build_times::Proc { what: what, wall_ms: wall, used: lil_build_times::Usage { peak_kib: peak, cpu_ms: cpu } }
+}
+
+fn phase(name: text, width: integer, wall: integer, procs: vector<lil_build_times::Proc>, reused: integer, note: text) -> text {
+  lil_build_times::phase_line(lil_build_times::Phase { name: name, width: width, wall_ms: wall, procs: procs, reused: reused, note: note })
+}
+
+// The gain of running side by side is the sum over the phase's own time; the largest and the slowest are
+// two answers, so each names its own file.
+#test
+fn test_a_phase_line_gives_the_gain_of_running_side_by_side() {
+  same(
+    phase("C compiles", 4, 1000, [proc("a.loft", 900, 850, 4096), proc("b.loft", 1000, 950, 2048)], 3, ""),
+    "  C compiles           wall    1.00 s  2 processes at most 2 at once, their sum 1.90 s (1.9x), cpu 1.80 s, peak 4 MiB (a.loft), slowest b.loft 1.00 s, 3 reused"
+  );
+  same(phase("program front end", 1, 500, [], 0, "this process"), "  program front end    wall    0.50 s, this process");
+}
+
+// One process is "1 process"; what nothing measured is left out, and no answer divides by a phase of no time.
+#test
+fn test_what_was_not_measured_is_left_out() {
+  same(phase("link", 1, 0, [proc("cc", 40, null, null)], 0, ""), "  link                 wall    0.00 s  1 process at most 1 at once, their sum 0.04 s (40.0x), slowest cc 0.04 s");
+}
+
+#test
+fn test_the_table_keeps_what_a_build_did_not_measure() {
+  dir = "{temp_dir() ?? "."}/loft-times-{now()}-{ticks()}";
+  full = lil_build_times::Row { file: "m.loft", front_ms: 11, front_kib: 12, cc_ms: 13, cc_kib: 14, unit_bytes: 15, program: "main.loft" };
+  lil_build_times::record(dir, [full]);
+  head = "file\tfront_ms\tfront_kib\tcc_ms\tcc_kib\tunit_bytes\tprogram\n";
+  same(file("{dir}/times.tsv").content() ?? "", "{head}m.loft\t11\t12\t13\t14\t15\tmain.loft\n");
+  // A later build compiled `m.loft` again and met two files that sort before and behind it.
+  part = lil_build_times::empty_row("m.loft", "");
+  part.cc_ms = 99;
+  before = lil_build_times::empty_row("a.loft", "other.loft");
+  before.unit_bytes = 7;
+  lil_build_times::record(dir, [part, before, lil_build_times::empty_row("z.loft", "other.loft")]);
+  same(
+    file("{dir}/times.tsv").content() ?? "",
+    "{head}a.loft\t\t\t\t\t7\tother.loft\nm.loft\t11\t12\t99\t14\t15\tmain.loft\nz.loft\t\t\t\t\t\tother.loft\n"
+  );
+  assert((list_dir(dir) ?? []).join(" ") == "times.tsv", "nothing beside it: {(list_dir(dir) ?? []).join(" ")}");
+  _ = delete("{dir}/times.tsv");
+  _ = rmdir(dir);
+}

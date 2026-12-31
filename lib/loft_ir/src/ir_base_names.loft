@@ -1,0 +1,176 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I64 — Standard-library base-image definition names, operator families, and store-type lookup
+// shared between `el` and `selfhost/tests/base_names_test.loft` without pulling the elaborator.
+
+use ir;
+
+pub const STD_SOURCE = 0;
+pub const NO_TYPE = 65535;
+pub const DT_FUNCTION = 1;
+pub const MADE_KEY = "#made";
+
+// The operator names `Data::possible` collects candidates under (`OPERATORS`).
+pub const OP_PREFIXES = ["OpAdd", "OpMin", "OpMul", "OpDiv", "OpRem", "OpPow", "OpNot", "OpBitNot", "OpLand", "OpLor", "OpEor", "OpSLeft", "OpSRight", "OpEq", "OpNe", "OpLt", "OpLe", "OpGt", "OpGe", "OpAppend", "OpConv", "OpCast"];
+
+// One `(source, name)` key of the definition table (`Data::def_names`).
+pub struct DefName {
+  pub key: text,
+  pub nr: integer,
+}
+
+// Standalone base-image lookup state for warm-load name and operator-family queries.
+pub struct BaseIndex {
+  pub b: ir::Bundle,
+  pub names: hash<DefName[key]>,
+  pub ops: vector<integer>,
+  pub ops_upto: integer,
+  pub source: integer,
+}
+
+pub fn key(source: integer, name: text) -> text {
+  "{source}\t{name}"
+}
+
+pub fn made_key(name: text, made: boolean) -> text {
+  if made { "{name}{MADE_KEY}" } else { name }
+}
+
+// `Definition::is_operator`: a function named `Op` and a capital.
+pub fn is_operator(d: const ir::Definition) -> boolean {
+  if d.def_type != DT_FUNCTION || !d.name.starts_with("Op") {
+    return false;
+  }
+  third = d.name[2] ?? ' ';
+  third >= 'A' && third <= 'Z'
+}
+
+// `Data::op_family_member`: `name` is the family `op`'s name, alone or followed by its type's,
+// which starts with a capital letter (`OpNeInt`, never `OpNewRecord`).
+pub fn op_family_member(name: text, op: text) -> boolean {
+  if !name.starts_with(op) {
+    return false;
+  }
+  if len(name) == len(op) {
+    return true;
+  }
+  c = name[len(op)];
+  c >= 'A' && c <= 'Z'
+}
+
+pub fn source_nr_in(names: const hash<DefName[key]>, source: integer, name: text) -> integer {
+  e = names[key(source, name)];
+  if e == null { -1 } else { e.nr }
+}
+
+pub fn own_or_std_in(names: const hash<DefName[key]>, source: integer, name: text) -> integer {
+  d = source_nr_in(names, source, name);
+  if d >= 0 || source == STD_SOURCE {
+    return d;
+  }
+  source_nr_in(names, STD_SOURCE, name)
+}
+
+pub fn possible_in(b: const ir::Bundle, ops: &vector<integer>, ops_upto: &integer, prefix: text) -> vector<integer> {
+  r: vector<integer> = [];
+  if !OP_PREFIXES.contains(prefix) {
+    return r;
+  }
+  for i in ops_upto..len(b.data.definitions) {
+    if b.data.definitions[i]!.name.starts_with("Op") {
+      ops += [i];
+    }
+  }
+  ops_upto = len(b.data.definitions);
+  for d in ops {
+    if op_family_member(b.data.definitions[d]!.name, prefix) && is_operator(b.data.definitions[d]!) {
+      r += [d];
+    }
+  }
+  r
+}
+
+// How many store types a bundle's schema holds.
+pub fn type_count(b: ir::Bundle) -> integer {
+  len(b.types)
+}
+
+// The store type of that name, or -1: a type that has it comes first, wherever it stands.  A `vector<T>`
+// relaid by id keeps its old name too (`rename_type` adds the new one): it answers the `array<T>` it became.
+pub fn type_named(b: const ir::Bundle, name: text) -> integer {
+  for t in b.types {
+    if t.name == name {
+      return t#index;
+    }
+  }
+  if name.starts_with("sorted<") {
+    on = "ordered<{name[7..]}";
+    for t in b.types {
+      if t.name == on && (t.parts[0] ?? ir::PtBase) is PtOrdered {
+        return t#index;
+      }
+    }
+  }
+  if name.starts_with("vector<") {
+    an = "array<{name[7..]}";
+    for t in b.types {
+      if t.name == an && (t.parts[0] ?? ir::PtBase) is PtArray {
+        return t#index;
+      }
+    }
+  }
+  -1
+}
+
+// How many definitions the standard library owns at the start of `b` (source 0, before the
+// first definition of another source).
+pub fn std_count(b: ir::Bundle) -> integer {
+  for d in b.data.definitions {
+    if d.source != STD_SOURCE {
+      return d#index;
+    }
+  }
+  len(b.data.definitions)
+}
+
+pub fn copy_base_defs_and_types(dst: ir::Bundle, base: ir::Bundle, upto: integer, types_upto: integer) {
+  for d in base.data.definitions {
+    if d#index >= upto {
+      break;
+    }
+    dst.data.definitions += [d];
+    if d.known_type != NO_TYPE && d.known_type >= types_upto {
+      dst.data.definitions[d#index].known_type = NO_TYPE;
+    }
+  }
+  for t in base.types {
+    if t#index >= types_upto {
+      break;
+    }
+    dst.types += [t];
+  }
+}
+
+pub fn empty_index() -> BaseIndex {
+  BaseIndex { b: ir::empty_bundle(), names: [], ops: [], ops_upto: 0, source: STD_SOURCE }
+}
+
+pub fn load_base(idx: BaseIndex, base: ir::Bundle, upto: integer, types_upto: integer) {
+  copy_base_defs_and_types(idx.b, base, upto, types_upto);
+  for d in idx.b.data.definitions {
+    mk = made_key(d.name, d.made);
+    k = key(d.source, mk);
+    if idx.names[k] == null {
+      idx.names += [DefName { key: k, nr: d#index }];
+    }
+  }
+}
+
+pub fn own_or_std(idx: const BaseIndex, name: text) -> integer {
+  own_or_std_in(idx.names, idx.source, name)
+}
+
+pub fn possible(idx: BaseIndex, prefix: text) -> vector<integer> {
+  possible_in(idx.b, idx.ops, idx.ops_upto, prefix)
+}

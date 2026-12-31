@@ -1,0 +1,598 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I85 — C host-call unit emitter over the C units a loft program is compiled to:
+// transforms a closed `ir::Bundle` image and its `--open-world` C unit into host-callable C
+// units exporting `loft_host_unit_init`, `loft_host_unit_call`, `loft_host_unit_has_fn`,
+// `loft_host_unit_table_ptr`, `loft_host_unit_store_count`, `loft_host_unit_store_epoch`,
+// `loft_host_unit_free_str`, and `loft_host_unit_fini` (`selfhost/front/loft_host.h`).
+
+use ir;
+use load;
+use ir_c_names;
+
+pub fn split_unit() -> text {
+  open = "/";
+  "{open}*@LOFT_UNIT "
+}
+
+const DT_FUNCTION = 1;
+const MAIN_SOURCE = 1;
+
+const HV_VOID = 0;
+const HV_BOOL = 1;
+const HV_INT = 2;
+const HV_FLOAT = 3;
+const HV_TEXT = 4;
+const HV_REF = 5;
+
+fn peel(t: ir::TypeT) -> ir::TypeT {
+  match t {
+    TyOptional { inner } => peel(inner),
+    TyRewritten { inner } => peel(inner),
+    _ => t
+  }
+}
+
+fn is_compound(t: ir::TypeT) -> boolean {
+  match peel(t) {
+    TyReference { n: _, dep: _ } => true,
+    TyVector { inner: _, dep: _ } => true,
+    _ => false
+  }
+}
+
+fn is_text_work_buf(t: ir::TypeT) -> boolean {
+  match peel(t) {
+    TyRefVar { inner } => peel(inner) is TyText,
+    _ => false
+  }
+}
+
+fn type_label(t: ir::TypeT) -> text {
+  match peel(t) {
+    TyVoid => "void",
+    TyNull => "null",
+    TyBoolean => "boolean",
+    TySingle => "single",
+    TyInteger { spec: _ } => "integer",
+    TyText { dep: _ } => "text",
+    TyVector { inner: _, dep: _ } => "vector",
+    TyReference { n: _, dep: _ } => "struct",
+    TyEnum { n: _, is_ref: _, dep: _ } => "enum",
+    _ => "unsupported"
+  }
+}
+
+fn hv_kind(t: ir::TypeT) -> integer {
+  match peel(t) {
+    TyVoid => HV_VOID,
+    TyNull => HV_VOID,
+    TyBoolean => HV_BOOL,
+    TyInteger { spec: _ } => HV_INT,
+    TySingle => HV_FLOAT,
+    TyText { dep: _ } => HV_TEXT,
+    _ => if is_compound(t) { HV_REF } else { -1 }
+  }
+}
+
+fn hv_expected_label(k: integer) -> text {
+  if k == HV_BOOL {
+    "boolean"
+  } else if k == HV_INT {
+    "integer"
+  } else if k == HV_FLOAT {
+    "single"
+  } else if k == HV_TEXT {
+    "text"
+  } else if k == HV_REF {
+    "struct/vector"
+  } else {
+    "void"
+  }
+}
+
+pub fn c_lit(s: text) -> text {
+  out = "\"";
+  for i in 0..size(s) {
+    b = s.byte_at(i);
+    if b == 34 {
+      out += "\\\"";
+    } else if b == 92 {
+      out += "\\\\";
+    } else if b == 10 {
+      out += "\\n";
+    } else if b == 13 {
+      out += "\\r";
+    } else if b == 63 {
+      out += "\\?";
+    } else if b >= 32 && b <= 126 {
+      out += s[i..i + 1];
+    } else {
+      out += "\\{b / 64}{b / 8 % 8}{b % 8}";
+    }
+  }
+  "{out}\""
+}
+
+fn is_candidate_fn(d: ir::Definition) -> boolean {
+  if d.def_type != DT_FUNCTION || d.source < MAIN_SOURCE || !d.name.starts_with("n_") || d.name.find("@") != null {
+    return false;
+  }
+  if d.native != "" || d.c_symbol != "" || len(d.type_params) > 0 {
+    return false;
+  }
+  if len(d.code) == 0 || (d.code[0]! is NdNull) {
+    return false;
+  }
+  lbl = ir::def_label(d);
+  if lbl.starts_with("n___lambda_") || lbl.starts_with("n___dflt_") || lbl == "n___par_template" {
+    return false;
+  }
+  orig = d.name[2..size(d.name)];
+  if orig == "" || orig.starts_with("__loft_host_") {
+    return false;
+  }
+  true
+}
+
+// Host-callable function definitions in `b`: `MAIN_SOURCE` functions win over imported ones of the
+// same name; in library mode (`require_pub`) only `pub fn`s outside `MAIN_SOURCE` are exported.
+pub fn host_entries(b: ir::Bundle, require_pub: boolean) -> vector<integer> {
+  chosen_names: vector<text> = [];
+  chosen_defs: vector<integer> = [];
+  for d in b.data.definitions {
+    if !is_candidate_fn(d) {
+      continue;
+    }
+    if require_pub {
+      if d.source == MAIN_SOURCE || !d.pub_visible {
+        continue;
+      }
+    } else if d.source > MAIN_SOURCE && !d.pub_visible {
+      continue;
+    }
+    orig = d.name[2..size(d.name)];
+    existing = -1;
+    for nm in chosen_names {
+      if nm == orig {
+        existing = nm#index;
+      }
+    }
+    if existing < 0 {
+      chosen_names += [orig];
+      chosen_defs += [d#index];
+    } else if !require_pub && d.source == MAIN_SOURCE && b.data.definitions[chosen_defs[existing]!]!.source != MAIN_SOURCE {
+      chosen_defs[existing] = d#index;
+    }
+  }
+  chosen_defs
+}
+
+pub fn main_source_names(b: ir::Bundle) -> vector<text> {
+  out: vector<text> = [];
+  for d in b.data.definitions {
+    if d.source == MAIN_SOURCE && is_candidate_fn(d) {
+      orig = d.name[2..size(d.name)];
+      if !out.contains(orig) {
+        out += [orig];
+      }
+    }
+  }
+  out
+}
+
+fn module_of_file(path: text) -> text {
+  norm = path.replace("\\", "/");
+  slash = norm.rfind("/") ?? -1;
+  base = if slash >= 0 { norm[slash + 1..size(norm)] } else { norm };
+  if base.ends_with(".loft") { base[0..size(base) - 5] } else { base }
+}
+
+fn dummy_arg_expr(t: ir::TypeT) -> text {
+  match peel(t) {
+    TyBoolean => "false",
+    TySingle => "0.0f",
+    TyFloat => "0.0",
+    TyText { dep: _ } => "\"\"",
+    TyCharacter => "'a'",
+    TyInteger { spec } => {
+      span = spec.max - spec.min;
+      if spec.min == 0 && span == 255 {
+        "(0 & 255) as u8"
+      } else if spec.min == -128 && span == 255 {
+        "(0 & 127) as i8"
+      } else if spec.min == 0 && span == 65535 {
+        "(0 & 65535) as u16"
+      } else if spec.min == -32768 && span == 65535 {
+        "(0 & 32767) as i16"
+      } else if spec.min == 0 && span == 4294967295 {
+        "(0 & 4294967295) as u32"
+      } else if spec.min == -2147483648 && span == 4294967295 {
+        "(0 & 2147483647) as i32"
+      } else {
+        "0"
+      }
+    },
+    _ => if is_compound(t) { "null!" } else { "panic(\"unreachable\")" }
+  }
+}
+
+// Can the host call `d`: does each parameter and the answer have a kind it can hand over?
+fn callable(d: ir::Definition) -> boolean {
+  for a in d.attributes {
+    if !a.hidden && hv_kind(a.typedef[0] ?? ir::TyVoid) <= HV_VOID {
+      return false;
+    }
+  }
+  !d.returned_ref && hv_kind(d.returned[0] ?? ir::TyVoid) >= HV_VOID
+}
+
+// The line of a keep function that has the C writer emit `d`, written `name` there.  The host
+// calls the function from another C unit and in its plain form, so it is called as a value: a
+// call by name leaves it `static` in its file's unit, and may ask only for another form of it
+// (a text written into the caller's buffer).  One the host cannot call is called by name.
+fn keep_line(d: ir::Definition, d_nr: integer, name: text, args: text) -> text {
+  ret_t = peel(d.returned[0] ?? ir::TyVoid);
+  answer = if (ret_t is TyVoid) || (ret_t is TyNull) { "" } else { "_ = " };
+  if callable(d) {
+    return "    keep_{d_nr} = {name};\n    {answer}keep_{d_nr}({args});\n";
+  }
+  "    {answer}{name}({args});\n"
+}
+
+// Generate a `MAIN_SOURCE` keep function referencing every `pub fn` of a library bundle so `cgen`
+// emits all of them into the compiled C units.
+pub fn library_keep_source(b: ir::Bundle, stems: vector<text>, pkg_name: text, has_toml: boolean) -> text {
+  out = "";
+  if has_toml && pkg_name != "" {
+    out += "use {pkg_name};\n";
+  }
+  for st in stems {
+    if st != pkg_name || !has_toml {
+      out += "use {st};\n";
+    }
+  }
+  out += "fn main() {{\n  if (env_variable(\"__LOFT_HOST_NEVER__\") ?? \"\") == \"1\" {{\n";
+  for d_nr in host_entries(b, true) {
+    d = b.data.definitions[d_nr]!;
+    orig = d.name[2..size(d.name)];
+    mod_nm = module_of_file(d.position.file);
+    qual = if mod_nm != "" { "{mod_nm}::{orig}" } else { orig };
+    args: vector<text> = [];
+    for a in d.attributes {
+      if !a.hidden {
+        args += [dummy_arg_expr(a.typedef[0] ?? ir::TyVoid)];
+      }
+    }
+    out += keep_line(d, d_nr, qual, args.join(", "));
+  }
+  "{out}  }}\n}}\n"
+}
+
+// The program `src`, whose bundle is `b`, with a block that has `--native-emit` write each
+// function the host may call: in a `main` of its own, or called by the one `src` has.
+pub fn with_source_keep(b: ir::Bundle, src: text) -> text {
+  has_main = false;
+  keep = "  if (env_variable(\"__LOFT_HOST_NEVER__\") ?? \"\") == \"1\" {{\n";
+  for d_nr in host_entries(b, false) {
+    d = b.data.definitions[d_nr]!;
+    if d.source != MAIN_SOURCE {
+      continue;
+    }
+    if d.name == "n_main" {
+      // The runtime's unit calls it.
+      has_main = true;
+      continue;
+    }
+    orig = d.name[2..size(d.name)];
+    args: vector<text> = [];
+    for a in d.attributes {
+      if !a.hidden {
+        args += [dummy_arg_expr(a.typedef[0] ?? ir::TyVoid)];
+      }
+    }
+    keep += keep_line(d, d_nr, orig, args.join(", "));
+  }
+  keep += "  }}\n}}\n";
+  if !has_main {
+    return "{src}\nfn main() {{\n{keep}";
+  }
+  // On the line of the body's brace: a fault names the lines of `src`.
+  at = body_of_main(src);
+  if at < 0 {
+    return src;
+  }
+  "{src[0..at]} __loft_host_keep(); {src[at..size(src)]}\nfn __loft_host_keep() {{\n{keep}"
+}
+
+// Where the body of `src`'s `main` starts, behind its brace; -1 where no line declares one.
+fn body_of_main(src: text) -> integer {
+  for lead in ["fn main(", "pub fn main("] {
+    start = if src.starts_with(lead) { 0 } else { (src.find("\n{lead}") ?? -2) + 1 };
+    if start >= 0 {
+      depth = 0;
+      for i in start + size(lead) - 1..size(src) {
+        c = src.byte_at(i);
+        if c == 40 {
+          depth += 1;
+        } else if c == 41 {
+          depth -= 1;
+        } else if c == 123 && depth == 0 {
+          return i + 1;
+        }
+      }
+    }
+  }
+  -1
+}
+
+fn emit_entry_body(d: ir::Definition, c_fn: text, idx: integer, user_kinds: vector<integer>, rkind: integer, emit_proto: boolean) -> text {
+  work_decls = "";
+  work_frees = "";
+  call_args: vector<text> = ["cx"];
+  proto_args: vector<text> = ["loft_cx *"];
+  ui = 0;
+  wi = 0;
+  for a in d.attributes {
+    at = a.typedef[0] ?? ir::TyVoid;
+    if a.hidden {
+      if is_text_work_buf(at) {
+        work_decls += "    loft_text hw_{wi} = {{ 0, 0, 0 }};\n";
+        work_frees += "    loft_text_free(cx, &hw_{wi});\n";
+        call_args += ["&hw_{wi}"];
+        proto_args += ["loft_text *"];
+        wi += 1;
+      } else if a.work_buffer {
+        call_args += ["loft_ref_null(cx)"];
+        proto_args += ["loft_ref"];
+      } else {
+        call_args += ["retbuf"];
+        proto_args += ["loft_ref"];
+      }
+    } else {
+      uk = user_kinds[ui]!;
+      if uk == HV_BOOL {
+        call_args += ["(uint8_t) (args[{ui}].b != 0)"];
+        proto_args += ["uint8_t"];
+      } else if uk == HV_INT {
+        call_args += ["(int64_t) args[{ui}].i"];
+        proto_args += ["int64_t"];
+      } else if uk == HV_FLOAT {
+        call_args += ["(float) args[{ui}].f"];
+        proto_args += ["float"];
+      } else if uk == HV_TEXT {
+        call_args += ["loft_lit(cx, args[{ui}].s_ptr ? args[{ui}].s_ptr : \"\", args[{ui}].s_len)"];
+        proto_args += ["loft_str"];
+      } else {
+        call_args += ["loft_host_mk_ref(args[{ui}].r_store, args[{ui}].r_rec, args[{ui}].r_pos)"];
+        proto_args += ["loft_ref"];
+      }
+      ui += 1;
+    }
+  }
+
+  c_call = "{c_fn}({call_args.join(\", \")})";
+  ret_c = "loft_ref";
+  exec_body = "";
+  if rkind == HV_VOID {
+    ret_c = "void";
+    exec_body = "    {c_call};\n    out->kind = 0;\n";
+  } else if rkind == HV_BOOL {
+    ret_c = "uint8_t";
+    exec_body = "    uint8_t r = {c_call};\n    out->kind = 1;\n    out->b = (uint8_t) (r != 0);\n";
+  } else if rkind == HV_INT {
+    ret_c = "int64_t";
+    exec_body = "    int64_t r = {c_call};\n    out->kind = 2;\n    out->i = r;\n";
+  } else if rkind == HV_FLOAT {
+    ret_c = "float";
+    exec_body = "    float r = {c_call};\n    out->kind = 3;\n    out->f = (double) r;\n";
+  } else if rkind == HV_TEXT {
+    ret_c = "loft_text";
+    exec_body = "    loft_text r = {c_call};\n    loft_str v = loft_view(cx, &r);\n    char *dup = (char *) malloc(v.len + 1u);\n    if (dup) {{ if (v.len) memcpy(dup, v.p, v.len); dup[v.len] = '\\0'; }}\n    out->kind = 4;\n    out->s_owned = dup;\n    out->s_ptr = dup ? dup : \"\";\n    out->s_len = dup ? v.len : 0u;\n    loft_text_free(cx, &r);\n";
+  } else {
+    exec_body = "    loft_ref r = {c_call};\n    out->kind = 5;\n    out->r_store = r.store_nr;\n    out->r_rec = r.rec;\n    out->r_pos = r.pos;\n";
+  }
+  proto = if emit_proto { "{ret_c} {c_fn}({proto_args.join(\", \")});\n" } else { "" };
+  "{proto}static void loft_hbody_{idx}(loft_cx *cx, const loft_host_abi_val *args, loft_ref retbuf, loft_host_abi_val *out) {{\n    (void) args; (void) retbuf;\n{work_decls}{exec_body}{work_frees}}}\n"
+}
+
+fn emit_one_entry(b: ir::Bundle, dups: vector<boolean>, idx: integer, d_nr: integer, emit_proto: boolean, trampolines: &text, rows: &vector<text>) {
+  d = b.data.definitions[d_nr]!;
+  orig = d.name[2..size(d.name)];
+  c_fn = ir_c_names::c_name_mode(b, dups, d_nr, false);
+
+  user_kinds: vector<integer> = [];
+  n_retbuf = 0;
+  unsup_why = "";
+
+  for a in d.attributes {
+    at = a.typedef[0] ?? ir::TyVoid;
+    if a.hidden {
+      if is_text_work_buf(at) {
+        // supported hidden text work buffer
+      } else if is_compound(at) {
+        if !a.work_buffer {
+          n_retbuf += 1;
+        }
+      } else if unsup_why == "" {
+        unsup_why = "hidden parameter of type {type_label(at)}";
+      }
+    } else {
+      if (peel(at) is TyRefVar) && unsup_why == "" {
+        unsup_why = "parameter {len(user_kinds)} type &{type_label(at)}";
+        user_kinds += [-1];
+      } else {
+        k = hv_kind(at);
+        if (k <= HV_VOID) && unsup_why == "" {
+          unsup_why = "parameter {len(user_kinds)} type {type_label(at)}";
+        }
+        user_kinds += [k];
+      }
+    }
+  }
+  if n_retbuf > 1 && unsup_why == "" {
+    unsup_why = "more than one hidden destination parameter";
+  }
+  ret_t = d.returned[0] ?? ir::TyVoid;
+  rkind = if d.returned_ref { -1 } else { hv_kind(ret_t) };
+  if rkind < 0 && unsup_why == "" {
+    unsup_why = "return type {type_label(ret_t)}";
+  }
+
+  ucount = len(user_kinds);
+  fn_lit = c_lit(orig);
+
+  if unsup_why != "" {
+    trampolines += "static int loft_hdisp_{idx}(loft_cx *cx, const loft_host_abi_val *args, size_t nargs, loft_ref retbuf, loft_host_abi_val *out, loft_host_abi_err *err) {{\n";
+    trampolines += "    (void) cx; (void) args; (void) retbuf; (void) out;\n";
+    trampolines += "    if (nargs != {ucount}u) return loft_host_err_argc(err, {fn_lit}, {ucount}u, nargs);\n";
+    trampolines += "    return loft_host_err_unsup(err, {fn_lit}, {c_lit(unsup_why)});\n}}\n";
+    rows += ["    {{ {fn_lit}, loft_hdisp_{idx} }}"];
+    return;
+  }
+
+  trampolines += emit_entry_body(d, c_fn, idx, user_kinds, rkind, emit_proto);
+
+  checks = "";
+  for ci in 0..ucount {
+    ck = user_kinds[ci]!;
+    exp_lbl = c_lit(hv_expected_label(ck));
+    checks += "    if (args[{ci}].kind != {ck}) return loft_host_err_argt(err, {fn_lit}, {ci}u, {exp_lbl}, loft_host_val_label(args[{ci}].kind));\n";
+  }
+
+  trampolines += "static int loft_hdisp_{idx}(loft_cx *cx, const loft_host_abi_val *args, size_t nargs, loft_ref retbuf, loft_host_abi_val *out, loft_host_abi_err *err) {{\n";
+  trampolines += "    if (nargs != {ucount}u) return loft_host_err_argc(err, {fn_lit}, {ucount}u, nargs);\n";
+  trampolines += checks;
+  trampolines += "    memset(out, 0, sizeof *out);\n";
+  trampolines += "    LOFT_FRAMES_RESET();\n";
+  trampolines += "    volatile uint64_t loft_mark = cx->stores_allocated;\n";
+  trampolines += "    void (*volatile fn_ptr)(loft_cx *, const loft_host_abi_val *, loft_ref, loft_host_abi_val *) = loft_hbody_{idx};\n";
+  trampolines += "    cx->in_test = 1;\n";
+  trampolines += "    if (setjmp(cx->test_jmp) == 0) {{\n        fn_ptr(cx, args, retbuf, out);\n        return 0;\n    }}\n";
+  trampolines += "    loft_release_stores_since(cx, loft_mark);\n";
+  trampolines += "    return loft_host_err_runtime(cx, err);\n}}\n";
+  rows += ["    {{ {fn_lit}, loft_hdisp_{idx} }}"];
+}
+
+fn strip_entry_tail(raw_c: text) -> text {
+  m1 = raw_c.find("\nstatic void loft_test_run0(loft_cx *cx)");
+  if m1 != null {
+    return raw_c[0..m1!];
+  }
+  m2 = raw_c.rfind("\nint main(int argc, char **argv)");
+  if m2 != null {
+    return raw_c[0..m2!];
+  }
+  raw_c
+}
+
+fn inject_unit_defines(c_src: text, defs: text) -> text {
+  su = split_unit();
+  if !c_src.starts_with(su) {
+    return "{defs}{c_src}";
+  }
+  out = "";
+  cur = c_src;
+  #decreases size(cur)
+  while cur != "" {
+    nl = cur.find("\n") ?? -1;
+    if nl < 0 {
+      out += cur;
+      break;
+    }
+    head_line = cur[0..nl + 1];
+    after_head = cur[nl + 1..size(cur)];
+    nxt = after_head.find(su) ?? -1;
+    if nxt < 0 {
+      out += "{head_line}{defs}{after_head}";
+      break;
+    }
+    out += "{head_line}{defs}{after_head[0..nxt]}";
+    cur = after_head[nxt..size(after_head)];
+  }
+  out
+}
+
+// Transform a C unit (`raw_c`, split or monolithic, emitted with `--open-world`) and its
+// `ir::Bundle` into host-callable C units.
+pub fn make_host_units(b: ir::Bundle, raw_c: text, split: boolean = true, require_pub: boolean = false) -> text {
+  dups = ir_c_names::duplicate_fn_names(b);
+  entries = host_entries(b, require_pub);
+
+  su = split_unit();
+  is_split = split && raw_c.starts_with(su);
+  trampolines = "";
+  rows: vector<text> = [];
+  for d_nr in entries {
+    emit_one_entry(b, dups, d_nr#index, d_nr, is_split, trampolines, rows);
+  }
+  row_sep = ",\n";
+  rows_body = if len(rows) == 0 { "    {{ 0, 0 }}" } else { "{rows.join(row_sep)},\n    {{ 0, 0 }}" };
+
+  glue = "\n#ifdef _WIN32\n#define LOFT_HOST_API __declspec(dllexport)\n#else\n#define LOFT_HOST_API\n#endif\n"
+    + "typedef struct {{\n    int32_t kind;\n    uint8_t b;\n    int64_t i;\n    double f;\n    const char *s_ptr;\n    size_t s_len;\n    char *s_owned;\n    uint16_t r_store;\n    uint32_t r_rec;\n    uint32_t r_pos;\n}} loft_host_abi_val;\n"
+    + "typedef struct {{\n    int32_t kind;\n    size_t expected;\n    size_t got;\n    size_t index;\n    char expected_type[64];\n    char got_type[64];\n    char message[512];\n}} loft_host_abi_err;\n"
+    + "typedef int (*loft_host_disp_fn)(loft_cx *, const loft_host_abi_val *, size_t, loft_ref, loft_host_abi_val *, loft_host_abi_err *);\n"
+    + "typedef struct {{ const char *name; loft_host_disp_fn fn; }} loft_host_def_row;\n"
+    + "LOFT_STATE int loft_host_inited LOFT_INIT(0);\n"
+    + "static loft_ref loft_host_mk_ref(uint16_t s, uint32_t r, uint32_t p) {{ loft_ref x = {{ s, r, p, 0 }}; return x; }}\n"
+    + "static const char *loft_host_val_label(int32_t k) {{\n"
+    + "    switch (k) {{ case 0: return \"void\"; case 1: return \"boolean\"; case 2: return \"integer\"; case 3: return \"single\"; case 4: return \"text\"; case 5: return \"struct/vector\"; default: return \"unknown\"; }}\n}}\n"
+    + "static int loft_host_err_argc(loft_host_abi_err *e, const char *fn, size_t exp, size_t got) {{\n"
+    + "    if (!e) return 3;\n    memset(e, 0, sizeof *e); e->kind = 3; e->expected = exp; e->got = got;\n"
+    + "    snprintf(e->message, sizeof e->message, \"`%s` expects %lu argument(s), got %lu\", fn, (unsigned long) exp, (unsigned long) got);\n    return 3;\n}}\n"
+    + "static int loft_host_err_argt(loft_host_abi_err *e, const char *fn, size_t idx, const char *exp, const char *got) {{\n"
+    + "    if (!e) return 4;\n    memset(e, 0, sizeof *e); e->kind = 4; e->index = idx;\n"
+    + "    snprintf(e->expected_type, sizeof e->expected_type, \"%s\", exp);\n"
+    + "    snprintf(e->got_type, sizeof e->got_type, \"%s\", got);\n"
+    + "    snprintf(e->message, sizeof e->message, \"`%s` argument %lu: expected %s, got %s\", fn, (unsigned long) idx, exp, got);\n    return 4;\n}}\n"
+    + "static int loft_host_err_unsup(loft_host_abi_err *e, const char *fn, const char *what) {{\n"
+    + "    if (!e) return 5;\n    memset(e, 0, sizeof *e); e->kind = 5;\n"
+    + "    snprintf(e->message, sizeof e->message, \"`%s`: unsupported type in signature (%s)\", fn, what);\n    return 5;\n}}\n"
+    + "static int loft_host_err_runtime(loft_cx *cx, loft_host_abi_err *e) {{\n"
+    + "    if (e) {{\n        memset(e, 0, sizeof *e); e->kind = 7;\n"
+    + "        size_t n = cx->fail_msg.len < sizeof e->message - 1u ? cx->fail_msg.len : sizeof e->message - 1u;\n"
+    + "        if (n && cx->fail_msg.p) memcpy(e->message, cx->fail_msg.p, n);\n        e->message[n] = '\\0';\n    }}\n"
+    + "    cx->fail_msg.len = 0;\n    return 7;\n}}\n"
+    + trampolines
+    + "static const loft_host_def_row loft_host_defs[] = {{\n" + rows_body + "\n}};\n"
+    + "LOFT_HOST_API void loft_host_unit_init(void) {{\n"
+    + "    if (loft_host_inited) return;\n"
+    + "    static char arg0[] = \"loft-host\";\n    static char *argv_dummy[] = {{ arg0, 0 }};\n"
+    + "    loft_cx *cx = &loft_main_cx;\n    loft_bind_tables();\n    loft_start(cx, 1, argv_dummy);\n"
+    + "    loft_set_anchor(cx, 0);\n    cx->in_test = 1;\n    loft_host_inited = 1;\n}}\n"
+    + "LOFT_HOST_API void loft_host_unit_fini(void) {{ loft_host_inited = 0; }}\n"
+    + "LOFT_HOST_API void loft_host_unit_free_str(char *p) {{ free(p); }}\n"
+    + "LOFT_HOST_API const void *loft_host_unit_table_ptr(void) {{ return (const void *) loft_host_defs; }}\n"
+    + "LOFT_HOST_API uint32_t loft_host_unit_store_count(void) {{ return loft_main_cx.nstores; }}\n"
+    + "LOFT_HOST_API uint32_t loft_host_unit_store_epoch(void) {{ return loft_main_cx.nstores ? (uint32_t) loft_main_cx.stores[0].serial : 0u; }}\n"
+    + "LOFT_HOST_API int loft_host_unit_has_fn(const char *func) {{\n"
+    + "    if (!func) return 0;\n"
+    + "    for (size_t i = 0; loft_host_defs[i].name; i++) if (strcmp(loft_host_defs[i].name, func) == 0) return 1;\n"
+    + "    return 0;\n}}\n"
+    + "LOFT_HOST_API int loft_host_unit_call(const char *func, const loft_host_abi_val *args, size_t nargs, uint16_t ret_store, uint32_t ret_rec, uint32_t ret_pos, loft_host_abi_val *out, loft_host_abi_err *err) {{\n"
+    + "    if (!loft_host_inited) loft_host_unit_init();\n"
+    + "    if (err) memset(err, 0, sizeof *err);\n"
+    + "    if (!func) {{ if (err) {{ err->kind = 2; snprintf(err->message, sizeof err->message, \"unknown function ``\"); }} return 2; }}\n"
+    + "    for (size_t i = 0; loft_host_defs[i].name; i++) {{\n"
+    + "        if (strcmp(loft_host_defs[i].name, func) == 0)\n"
+    + "            return loft_host_defs[i].fn(&loft_main_cx, args, nargs, loft_host_mk_ref(ret_store, ret_rec, ret_pos), out, err);\n"
+    + "    }}\n"
+    + "    if (err) {{ err->kind = 2; snprintf(err->message, sizeof err->message, \"unknown function `%s`\", func); }}\n"
+    + "    return 2;\n}}\n";
+
+  defs = "#define LOFT_HALT_RELEASE 1\n#define LOFT_SAYS_FAULT(cx) 0\n";
+  su = split_unit();
+  if split && raw_c.starts_with(su) {
+    second = raw_c[size(su)..size(raw_c)].find(su);
+    if second != null {
+      cut = size(su) + second!;
+      unit0 = strip_entry_tail(raw_c[0..cut]) + glue + "\n";
+      rest_units = raw_c[cut..size(raw_c)];
+      return inject_unit_defines("{unit0}{rest_units}", defs);
+    }
+  }
+  "{defs}{strip_entry_tail(raw_c)}{glue}"
+}

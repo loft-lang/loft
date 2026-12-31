@@ -38,12 +38,11 @@
 //! Only a `!place` in the CONDITION of the `if` that is the very next statement, naming the
 //! very place the store named. One statement further apart and there is nothing left to
 //! carry the status but the slot, and the slot is storage. That boundary is invisible in the
-//! source, so it is policed rather than documented: `redundant-null-negation` reports every
-//! `!` on a value whose type keeps no code for null, so moving the `if` one line away makes
-//! the check announce that it is always false instead of silently testing nothing.
+//! source, so it is policed rather than documented: `test-not-written` refuses every other `!` on a
+//! value whose type has no `?` (`@FR-E-Truthy`), so moving the `if` one line away is an
+//! error at the check instead of a test that silently tests nothing.
 //!
-//! Everything below stays exactly as it was, and none of it is silent — each still draws
-//! that warning wherever the `!` is always false:
+//! Everything below is refused there:
 //!
 //! | shape | why it is not fused |
 //! |---|---|
@@ -54,7 +53,7 @@
 //! | a TUPLE element — `t.0` | its read is a [`Value::TupleGet`], not an `OpGet…` call, so [`same_place`] cannot name it |
 //! | a KEYED element — `ks[k].v` | the read is already nullable (the key may be absent), so `!` has a meaning there and keeps it |
 //! | `place = (place + 10) ?? d` | the author already chose the value; `range_guard_inside_discharge` owns that store |
-//! | `integer`, `i32`, and every `τ?` | they keep a code for their own failure, and `!` reads it anywhere |
+//! | every `τ?` | it keeps a code for its own failure, and `!` reads it anywhere |
 //!
 //! Where no `!` names the place, nothing here runs and emission is byte-identical.
 
@@ -202,11 +201,25 @@ impl crate::parser::Parser {
         if cand.fit_var.is_some() || self.first_pass {
             return;
         }
-        self.narrow_fallback_advice(cand.spec, &cand.at);
+        self.narrow_fallback_advice(cand.spec, &cand.at, "step");
     }
 
-    /// The report C127 promises for the one shape it cannot refuse, a compound step (@C127).
-    fn narrow_fallback_advice(&mut self, spec: IntegerSpec, at: &crate::lexer::Position) {
+    /// `@C127` — the advice for each comprehension read since `from` whose number may take the
+    /// default.
+    pub(crate) fn tell_range_advice(&mut self, from: usize) {
+        for (spec, at) in self.range_advice.split_off(from) {
+            self.narrow_fallback_advice(spec, &at, "number");
+        }
+    }
+
+    /// The report C127 promises for the shapes it does not refuse: a compound step (`what` is
+    /// "step") and the number a comprehension gives ("number").
+    pub(crate) fn narrow_fallback_advice(
+        &mut self,
+        spec: IntegerSpec,
+        at: &crate::lexer::Position,
+        what: &str,
+    ) {
         if !crate::keys::narrow_fallback_lint_enabled() {
             return;
         }
@@ -217,9 +230,23 @@ impl crate::parser::Parser {
             at,
             Level::Advice,
             code = "narrow-fallback",
-            "a step past `{lo}..{hi}` takes this type's default, `{dflt}` — nothing here \
-             says which values the step may produce"
+            "a {what} past `{lo}..{hi}` takes this type's default, `{dflt}` — nothing here \
+             says which values the {what} may {}",
+            if what == "step" { "produce" } else { "have" }
         );
+        if what != "step" {
+            self.lexer.fix_last(crate::diagnostics::Fix {
+                kind: crate::diagnostics::FixKind::Conditional,
+                title: "choose the value: `[for … { <number> ?? <d> }]`".to_string(),
+                condition: Some(
+                    "a different fallback than the type's default is wanted".to_string(),
+                ),
+                edit: None,
+                concept: "ranged integer types",
+                concept_ref: "@F4",
+            });
+            return;
+        }
         self.lexer.fix_last(crate::diagnostics::Fix {
             kind: crate::diagnostics::FixKind::Conditional,
             title: "handle the failure: `<place> += n else { … }`".to_string(),

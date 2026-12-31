@@ -17,7 +17,7 @@ use super::drops::drop_hook;
 use super::handles::{handle_rhs_kinds, tag_handle_leaves};
 use super::handoff::{copy_moves_drop_from, per_path_stops, value_moves_its_target, var_copy_owns};
 use super::join_rewrite::branch_tail_vars;
-use super::places::keyed_payload_view;
+use super::places::{answers_a_place, keyed_payload_view};
 use super::returns::projection_root;
 use super::tuple_members::{
     MemberFacts, branch_tuple_call_mints, tuple_call_mints, tuple_owned_elem_frees,
@@ -116,42 +116,6 @@ fn tuple_member_backings_of(rhs: &Value, function: &Function) -> Option<HashMap<
         }
     }
     Some(out)
-}
-
-/// `@FR-H-Materialise` with `@FR-E-Report` — the projection chain `value` with its SILENT
-/// element read (`OpGetVectorNullable` / `OpVectorRefNullable`) respelled as the plain one, or
-/// `None` when the chain has none.  A following `if` that mentions a bound element turns its
-/// read silent (`Parser::rewrite_defended_fault_sites`), and E-Report calls the two an emission
-/// choice no program can tell apart — but only the plain read is a projection the materialise
-/// copy recognises (`projection_container_var`, kept narrow on purpose), so a view tested that
-/// way stayed a live alias across a `remove` and read the element that moved into its place
-/// (`c = v[0]; v.remove(0); if c.n == 1 …` answered from `v[1]`).
-/// Asked only of a binding the walk has already decided to copy, so the one thing the respell
-/// changes beside the copy is that an index out of range is reported rather than silent.
-fn plain_element_read(value: &Value, data: &Data) -> Option<Value> {
-    match value {
-        Value::Span(b) => Some(Value::Span(Box::new((
-            b.0,
-            plain_element_read(&b.1, data)?,
-        )))),
-        Value::Call(d, args) if !args.is_empty() => {
-            let plain = match data.def(*d).name() {
-                "OpGetVectorNullable" => Some(data.def_nr("OpGetVector")),
-                "OpVectorRefNullable" => Some(data.def_nr("OpVectorRef")),
-                _ => None,
-            };
-            if let Some(p) = plain {
-                return Some(Value::Call(p, args.clone()));
-            }
-            if !crate::use_analysis::is_projection_op(data, *d) {
-                return None;
-            }
-            let mut out = args.clone();
-            out[0] = plain_element_read(&args[0], data)?;
-            Some(Value::Call(*d, out))
-        }
-        _ => None,
-    }
 }
 
 /// Is `v = value` a bind that COPIES a record into a `v` that owns it — a dep-empty `v` bound
@@ -368,6 +332,30 @@ impl Scopes<'_> {
         Some(Value::Insert(out))
     }
 
+    /// `@FR-H-Move` — does the store of lift `t`, which an arm of `v`'s value hands up, move into
+    /// `v`?  The one answer the arm lifts ([`Scopes::lift_join_arm_tails`]) and the bind
+    /// ([`Scopes::scan_set`]) read: `v` then releases it plainly, and elsewhere `v`'s frees decline
+    /// where it names the lift ([`Scopes::note_lift_viewers`]).
+    pub(super) fn lift_moves_into(&self, v: u16, t: u16, function: &Function, data: &Data) -> bool {
+        self.owns_what_moves_in(v, function, data) && is_movable_lift(t, function, data)
+    }
+
+    /// The binding's half of [`Scopes::lift_moves_into`]: a record that no owner witness and no
+    /// closure capture holds, with no hook anywhere.  A witness or a capture keeps a release of
+    /// its own that a move would double, and `v`'s release runs its own type's hook, which is not
+    /// the lift record's.  `LOFT_NO_LIFT_VIEW_MOVE=1` answers no.
+    fn owns_what_moves_in(&self, v: u16, function: &Function, data: &Data) -> bool {
+        !crate::keys::env_set("LOFT_NO_LIFT_VIEW_MOVE")
+            && !self.owner_witness.contains_key(&v)
+            && !function.is_captured(v)
+            // @FR-O-Proxy asks free — `v` releases what moves in: a borrower or an
+            // @FR-O-Override binding releases nothing, and the lift would leak.
+            && function.tp(v).depend().is_empty()
+            && !function.is_skip_free(v)
+            && matches!(function.tp(v).base(), Type::Reference(_, _))
+            && !data.type_owns_droppable_anywhere(function.tp(v))
+    }
+
     /// `@FR-H-FreeTwice` — `v` names the store of a `__lift_N` its value handed it on some
     /// path (a hoisted arm block, or an arm the lift copied for a binding assigned elsewhere
     /// too), which the lift releases: record the lifts in `lift_viewers`, so `v`'s own frees
@@ -443,19 +431,6 @@ impl Scopes<'_> {
         }
         // A handle view given a member's handle on one arm and one of its own on another
         // (loft#1585) records which in the arm itself: after the `Set` nothing tells them apart.
-        // A view the walk will copy, read through the silent element peer: respelled so the
-        // copy below recognises it (`plain_element_read`).
-        let respelled;
-        let value = if self.views_to_materialise.contains_key(&v)
-            && !crate::use_analysis::is_copyable_projection(data, value)
-            && let Some(plain) = plain_element_read(value, data)
-            && crate::use_analysis::is_copyable_projection(data, &plain)
-        {
-            respelled = plain;
-            &respelled
-        } else {
-            value
-        };
         let tagged;
         let value = if self.handle_views.contains(&v)
             && let Some(&flag) = self.handed_off.get(&v)
@@ -694,9 +669,14 @@ impl Scopes<'_> {
         // emits an in-place `OpDatabase`).  Eliding it left the old contents
         // intact (silent no-op) and leaked `s`'s store.  Let keyed Set-Null
         // through so codegen's keyed reassign arm clears in place.
+        // And a function value (`@FR-H-FreeTwice`): the closure it held has just been released, or
+        // another name releases it, so a name that keeps it would release it again.
+        // `LOFT_NO_CLOSURE_RENULL=1` elides it.
         if self.var_scope.contains_key(&v)
             && *value == Value::Null
             && !crate::parser::vectors::is_keyed(function.tp(v))
+            && (!matches!(function.tp(v).base(), Type::Function(..))
+                || crate::env_once!(std::env::var_os("LOFT_NO_CLOSURE_RENULL").is_some()))
         {
             return Value::Insert(Vec::new());
         }
@@ -1429,7 +1409,10 @@ impl Scopes<'_> {
                             std::env::var_os("LOFT_NO_COALESCE_SAME_SCOPE_WITNESS").is_some()
                         );
                     if v_scope <= av_scope && v_scope != u16::MAX && !same_scope_coalesce {
-                        if !may_leave {
+                        // `@FR-O-Buffer` — a local renamed onto the return buffer is a parameter by
+                        // slot: it holds a store ahead of its bind too, so the buffer's free may
+                        // ask it at every exit, the one the coalesce leaves by included.
+                        if !may_leave || self.entry_witness.is_some_and(|(buf, _)| buf == v) {
                             self.paired_witness.entry(*av).or_insert(v);
                         }
                     } else if v_scope != u16::MAX && av_scope != u16::MAX && v_scope >= av_scope {
@@ -1736,6 +1719,8 @@ impl Scopes<'_> {
             Type::Reference(_, _) | Type::Enum(_, true, _) | Type::Vector(_, _)
         ) || keyed_view)
             && let Some(cause) = self.views_to_materialise.get(&v).copied()
+            // `@FR-E-Place` — the place of a write whose address stands: a copy would take the write.
+            && !function.standing_places.contains(&v)
             // `@FR-B-View-Base` — a read out of a top-level constant has an `OpConstRef` root,
             // no variable; the walk names the anchor that stands for the constant store
             // (`Function::const_views`) as its container.
@@ -1744,7 +1729,12 @@ impl Scopes<'_> {
             {
                 Some(cause.container)
             } else {
-                base_container_var(unspanned_value, data)
+                // `@FR-B-RefType-Return` — a call that answers a place reads out of its
+                // argument, which a `&` parameter takes through a temp (`__ref_n = n.es`)
+                // that names no container: the walk followed it, so its answer stands.
+                base_container_var(unspanned_value, data).or_else(|| {
+                    answers_a_place(data, function, unspanned_value).then_some(cause.container)
+                })
             }
             // Every dep this binding carries names the container being disturbed — a VIEW
             // test, not an ownership one, and deliberately not the empty-deps proxy: what
@@ -2113,24 +2103,18 @@ impl Scopes<'_> {
         // (a rebind's displaced free, the scope end) instead of declining where it names the
         // lift.  Only a lift an arm's TAIL names (the lift, or a projection of it): a lift the
         // value merely reads (`np(mk(0))`, whose answer is a store of its own) is not `d`'s, and
-        // moved it would leak.  Only where no hook is anywhere: `d`'s release runs its own
-        // type's hook, which is not the lift record's.  A witnessed, captured or borrowing `d`
-        // keeps the view.  `LOFT_NO_LIFT_VIEW_MOVE=1`.
-        if !crate::keys::env_set("LOFT_NO_LIFT_VIEW_MOVE")
-            && !self.owner_witness.contains_key(&v)
-            && !function.is_captured(v)
-            // @FR-O-Proxy asks free — `d` releases what moves in: a borrower or an
-            // @FR-O-Override binding releases nothing, and the lift would leak.
-            && function.tp(v).depend().is_empty()
-            && !function.is_skip_free(v)
-            && matches!(function.tp(v).base(), Type::Reference(_, _))
-            && !data.type_owns_droppable_anywhere(function.tp(v))
-        {
+        // moved it would leak.
+        if self.owns_what_moves_in(v, function, data) {
+            // A lift made for the arm's own call (`ident(V { … })`) is hoisted by nobody, and `v`
+            // names its store on that path all the same.
+            for t in branch_tail_vars(&scanned) {
+                if t != v && !viewed.contains(&t) && function.is_lift_temp(t) {
+                    viewed.push(t);
+                }
+            }
             viewed.retain(|&t| {
-                let moves = function.is_lift_temp(t)
-                    && arm_tail_names_store_of(&scanned, t, data)
-                    && !data.type_owns_droppable_anywhere(function.tp(t))
-                    && matches!(function.tp(t).base(), Type::Reference(_, _));
+                let moves = is_movable_lift(t, function, data)
+                    && arm_tail_names_store_of(&scanned, t, data);
                 if moves {
                     self.moved_temps.push((ov, t));
                 }
@@ -2174,7 +2158,11 @@ impl Scopes<'_> {
         // through the call (`delivered_work_ref`, loft#1575's `s = me(Bx { … })`): the binding
         // adopts that work-ref's store and the work-ref is disarmed, so the bind must stay the
         // plain adopt — flattened, the split would copy and the disarmed store would leak.
-        let delivered = delivered_work_ref(value, function, data).is_some();
+        let delivered_in = delivered_work_ref(value, function, data);
+        let delivered = delivered_in.is_some();
+        // A value with no position hides nothing, and the same answer goes for it where `v` is
+        // paired with that work-ref: its free is the pairing's to drop.
+        let kept_whole = delivered_in.is_some_and(|w| self.literal_buffer.get(&w) == Some(&v));
         let scanned = match scanned {
             Value::Span(b)
                 if !delivered && matches!(&b.1, Value::Insert(ops) if ops.len() >= 2) =>
@@ -2191,7 +2179,7 @@ impl Scopes<'_> {
             other => other,
         };
         let (mut ls, mut set_value) = if let Value::Insert(mut ops) = scanned {
-            if ops.len() >= 2 {
+            if ops.len() >= 2 && !kept_whole {
                 let final_val = ops.pop().unwrap();
                 (ops, final_val)
             } else {
@@ -3324,6 +3312,13 @@ fn lifted_view_root(value: &Value, data: &Data) -> Option<u16> {
     crate::use_analysis::projection_root(value, data).or_else(|| call_view_root(value, data))
 }
 
+/// The lift's half of [`Scopes::lift_moves_into`]: a record with no hook anywhere.
+fn is_movable_lift(t: u16, function: &Function, data: &Data) -> bool {
+    function.is_lift_temp(t)
+        && matches!(function.tp(t).base(), Type::Reference(_, _))
+        && !data.type_owns_droppable_anywhere(function.tp(t))
+}
+
 /// Does some arm of `value` END in `t` or a projection of it, so that the binding it is assigned
 /// to names `t`'s store on that path?  Through `if` arms and block tails only; any other tail
 /// (a call, a literal) is a value of its own, and a lift it reads is not the binding's —
@@ -3335,6 +3330,9 @@ fn arm_tail_names_store_of(value: &Value, t: u16, data: &Data) -> bool {
         }
         Value::Block(bl) => bl
             .operators
+            .last()
+            .is_some_and(|l| arm_tail_names_store_of(l, t, data)),
+        Value::Insert(ops) => ops
             .last()
             .is_some_and(|l| arm_tail_names_store_of(l, t, data)),
         Value::Var(x) => *x == t,
@@ -3577,18 +3575,13 @@ impl Scopes<'_> {
         let unspanned = value.unspan();
         if !keyed_payload_view(function, v)
             && self.views_to_materialise.contains_key(&v)
-            && (crate::use_analysis::projects_from_choice(data, unspanned)
-                || plain_element_read(value, data)
-                    .is_some_and(|p| crate::use_analysis::projects_from_choice(data, &p)))
+            && crate::use_analysis::projects_from_choice(data, unspanned)
         {
             return true;
         }
         if !keyed_payload_view(function, v)
             && self.views_to_materialise.contains_key(&v)
-            && let Some(container) = base_container_var(unspanned, data).or_else(|| {
-                plain_element_read(value, data)
-                    .and_then(|plain| base_container_var(plain.unspan(), data))
-            })
+            && let Some(container) = base_container_var(unspanned, data)
             && function
                 .tp(v)
                 .depend()
@@ -3671,7 +3664,7 @@ impl Scopes<'_> {
 
     /// `@FR-H-Move` — a record written out behind `!` or `?? return` moves into the `v` that is
     /// bound from it (loft#3525): the buffer it was built in is reset behind the bind of `ov`.
-    /// The temporary it passed through hands its store on too, so it no longer answers for the
+    /// The temporary it passed through hands its store on too, so it does not answer for the
     /// buffer of a call in an arm beside the literal, and that buffer is not kept for reuse.
     fn move_discharged_literals(&mut self, v: u16, ov: u16, value: &Value, function: &Function) {
         // @FR-O-Proxy asks free — only a `v` that owns releases what moves in.
@@ -4241,18 +4234,29 @@ pub(super) fn moved_join_holders(value: &Value, function: &Function, data: &Data
                     && let Some(t) = super::witness::coalesce_holder(b)
                     && function.is_join_moved(t)
                 {
-                    out.push(t);
+                    // `@FR-H-Free` — a copy variant copies the subject into the buffer, so the
+                    // block hands on the copy and the subject's record stays the temp's.
+                    let mut answers = Vec::new();
+                    super::witness::value_tails(b.operators.last().unwrap_or(val), &mut answers);
+                    let handed = answers
+                        .iter()
+                        .any(|a| matches!(a.unspan(), Value::Var(x) if *x == t))
+                        || crate::keys::env_set("LOFT_NO_COPIED_SUBJECT_KEPT");
+                    if handed {
+                        out.push(t);
+                    }
                     // The buffers of a literal the subject's own arms build move with it, as a
                     // default's do (loft#3177), and so does one a call hands back whole
                     // (`ident(V { … }) ?? d`, loft#3538): what the temp holds is that buffer's record.
                     let mut holders = Scopes::ncc_fallback_holders(b);
-                    for op in &b.operators {
+                    for op in b.operators.iter().filter(|_| handed) {
                         op.walk(&mut |n| {
                             if let Value::Set(x, made) = n
                                 && *x == t
                             {
                                 let mut arms = Vec::new();
                                 super::witness::value_tails(made, &mut arms);
+                                super::arm_lift::copied_arm_calls(made, data, &mut arms);
                                 holders.extend(arms.into_iter().filter_map(|a| match a {
                                     Value::Var(h) => (*h != t).then_some(*h),
                                     call if !super::capture_builds::call_delivered_pair_off() => {

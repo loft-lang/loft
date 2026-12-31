@@ -135,47 +135,45 @@ fn mentions(v: ir::Node, x: integer) -> integer {
 fn buffer_uses(b: ir::Bundle, code: ir::Node, sh: Shape, bad: &boolean) -> boolean {
   rb = sh.rb;
   total = mentions(code, rb);
-  nodes: vector<ir::Node> = [];
-  opt_non_sentinel::walk(code, fn(n: ir::Node) { nodes += [n]; });
-  accounted = 0;
-  bad = false;
-  for n in nodes {
+  accounted = [0];
+  bad_hit = [false];
+  opt_non_sentinel::walk(code, fn(n: ir::Node) {
     match n {
-      NdReturn { inner } => { if is_var(inner, rb) { accounted += 1; } },
+      NdReturn { inner } => { if is_var(inner, rb) { accounted[0] = accounted[0]! + 1; } },
       NdCall { def_nr, args } => {
         op = def_name(b, def_nr);
         if op == "OpFreeRefIfDistinct" && len(args) > 1 && is_var(args[1]!, rb) {
-          accounted += 1;
+          accounted[0] = accounted[0]! + 1;
         }
-        if len(args) == 0 || !is_var(args[0]!, rb) {
-          continue;
-        }
-        if op == "OpRefIsNull" || op == "OpConvBoolFromRef" || op == "OpDatabase" || op == "OpPlaceRecord" {
-          accounted += 1;
-        } else if op == "OpGetField" {
-          off = if len(args) > 1 { int(args[1]!) } else { null };
-          tp = if len(args) > 2 { int(args[2]!) } else { null };
-          if off != null && tp != null && tp! >= 0 && tp! < len(b.types) && off! >= sh.vo && off! + b.types[tp!]!.size <= sh.vend {
-            accounted += 1;
-          } else {
-            bad = true;
-          }
-        } else if op.starts_with("OpSet") {
-          off = if len(args) > 1 { int(args[1]!) } else { null };
-          k = if off == null { -1 } else { scalar_at(sh, off!) };
-          if off != null && off! >= sh.vo && off! < sh.vend {
-            accounted += 1;
-          } else if off != null && k >= 0 && sh.scalars[k]!.setter == op {
-            accounted += 1;
-          } else {
-            bad = true;
+        if len(args) > 0 && is_var(args[0]!, rb) {
+          if op == "OpRefIsNull" || op == "OpConvBoolFromRef" || op == "OpDatabase" || op == "OpPlaceRecord" {
+            accounted[0] = accounted[0]! + 1;
+          } else if op == "OpGetField" {
+            off = if len(args) > 1 { int(args[1]!) } else { null };
+            tp = if len(args) > 2 { int(args[2]!) } else { null };
+            if off != null && tp != null && tp! >= 0 && tp! < len(b.types) && off! >= sh.vo && off! + b.types[tp!]!.size <= sh.vend {
+              accounted[0] = accounted[0]! + 1;
+            } else {
+              bad_hit[0] = true;
+            }
+          } else if op.starts_with("OpSet") {
+            off = if len(args) > 1 { int(args[1]!) } else { null };
+            k = if off == null { -1 } else { scalar_at(sh, off!) };
+            if off != null && off! >= sh.vo && off! < sh.vend {
+              accounted[0] = accounted[0]! + 1;
+            } else if off != null && k >= 0 && sh.scalars[k]!.setter == op {
+              accounted[0] = accounted[0]! + 1;
+            } else {
+              bad_hit[0] = true;
+            }
           }
         }
       },
       _ => {},
     }
-  }
-  accounted == total
+  });
+  bad = bad_hit[0]!;
+  accounted[0]! == total
 }
 
 fn compute_shape(b: ir::Bundle, d: integer, vo: integer) -> Shape {

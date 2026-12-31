@@ -27,7 +27,8 @@ use el_dispatch;
 use el_trace;
 use own;
 use binds;
-use el_ex_place;
+use el_ex_place_literal;
+use el_ex_place_type;
 use el_group;
 use el_link_records;
 use scope_pure;
@@ -48,7 +49,7 @@ use el_ex_closure;
 use el_ex_tuple;
 use el_ex_bind;
 use el_ex_into;
-use el_ex_deliver;
+use el_ex_deliver_syntax;
 use el_diag;
 use el_def_package;
 use el_ex_proof;
@@ -57,6 +58,7 @@ use el_ex_generic;
 use el_ex_substitute;
 use el_ex_slot;
 use diagnostics;
+use el_ex_report;
 
 // `type_name(T)` of a plain declared struct; anything else is refused by name.
 pub fn sizeof_expr(e: el::El, vars: el_vars::Vars, kind: text, st: integer?) -> Ex {
@@ -295,6 +297,11 @@ pub fn type_name_of(e: el::El, vars: el_vars::Vars, st: integer?, se: integer? =
     return ex(ir::NdText { s: display_type_name(e, aft!) }, text_t);
   }
   tv_holder = -1;
+  for bv in e.bound_vars {
+    if bv.spelling == plain_name && sty_assoc == "" {
+      return ex(ir::NdText { s: if e.first_pass { "" } else { display_type_name(e, bv.tp) } }, text_t);
+    }
+  }
   for tv in e.type_vars {
     if tv.spelling == plain_name {
       tv_holder = tv.holder;
@@ -705,6 +712,11 @@ pub fn is_expr(e: el::El, vars: el_vars::Vars, ie: integer?, variant: text, caps
   for ri in rev(0..len(resolved)) {
     ra = resolved[ri]!;
     d_expr = if sd >= 0 { el::cl(e, "OpConvIntFromEnum", [el::cl(e, "OpGetEnum", [test_subj, ir::NdInt { n: 0 }])]) } else { el::cl(e, "OpConvIntFromEnum", [test_subj]) };
+    // `@FR-E-Report` — the first test evaluated reports a place that is not there, each later one
+    // asks again without a line.
+    if ri > 0 && !e.first_pass {
+      d_expr = el_ex_report::silence_all(e, d_expr);
+    }
     eq = el::cl(e, "OpEqInt", [d_expr, ir::NdInt { n: ra.ord }]);
     pos_check = if pos_check is NdNull { eq } else { el_ir::v_if(eq, ir::NdBoolean { b: true }, pos_check) };
   }
@@ -1328,10 +1340,36 @@ pub fn global_name(e: el::El, vars: el_vars::Vars, source: integer, name: text, 
   if d < 0 || el::def(e, d).def_type == el::DT_UNKNOWN {
     el_diag::unknown_variable(e, vars, name, kind);
     return ex(ir::NdNull, if e.first_pass { ir::TyUnknown { n: 0 } } else { ir::TyNever });
-  } else {
+  }
+  typed = type_as_value(e, d, name);
+  if typed == "" || site_followed_by_dot(e, vars) {
     el::refuse(e, "a name that is not a variable: {kind}");
+  } else if !e.first_pass {
+    el::diag_error(e, e.at, typed);
+    return ex(ir::NdNull, ir::TyNever);
   }
   ex(ir::NdNull, ir::TyUnknown { n: 0 })
+}
+
+// `Parser::type_as_value` (`@FR-T-Syn`): what is said of the type `d`, whose name stands
+// where a value is wanted, or nothing where `d` is no type.  Taken for `null`, it reached the
+// program as a value nobody wrote (loft#3456).
+fn type_as_value(e: el::El, d: integer, name: text) -> text {
+  def = el::def(e, d);
+  if def.def_type == el::DT_INTERFACE {
+    return "`{name}` is an interface, not a value";
+  }
+  if ![el::DT_STRUCT, el::DT_ENUM, el::DT_TYPE, el::DT_VECTOR, el::DT_TYPE_TEMPLATE].contains(def.def_type) {
+    return "";
+  }
+  cure = if def.def_type == el::DT_STRUCT {
+    " — `{name} {{ … }}` makes one"
+  } else if def.def_type == el::DT_ENUM && len(def.attributes) > 0 {
+    " — name one of its variants, as in `{name}.{def.attributes[0]!.name}`"
+  } else {
+    ""
+  };
+  "`{name}` is a type, not a value{cure}"
 }
 
 // `Parser::overload_as_value` (loft#1829): select the one overload member matching the expected `fn(…) -> R`.
@@ -1352,7 +1390,7 @@ fn overload_as_value(e: el::El, vars: el_vars::Vars, set: integer, name: text) -
     vars.lambda_hint
   } else if vars.expect_node == vars.site && (el_types::base(vars.expect) is TyFunction) {
     vars.expect
-  } else if e.context >= 0 && vars.site == el_ex_deliver::tail_syntax(e, vars.body) && (el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyFunction) {
+  } else if e.context >= 0 && vars.site == el_ex_deliver_syntax::tail_syntax(e, vars.body) && (el_types::base(el::def(e, e.context).returned[0] ?? ir::TyVoid) is TyFunction) {
     el_types::base(el::def(e, e.context).returned[0]!)
   } else {
     vars.expect
@@ -1609,6 +1647,7 @@ pub fn name_expression(e: el::El, vars: el_vars::Vars, name: text, member: text,
           ca = attr_nr(el::def(e, e.closure_rec), cslot);
           in_cell = ca >= 0 && el_cell::cell_of(e, el::def(e, e.closure_rec).attributes[ca]!.typedef[0] ?? ir::TyVoid) >= 0;
           if el_ex_proof::capture_proven(e, vars, c, in_cell, cr.code) {
+            e.capture_proven += [el_ir::unspan(cr.code)];
             cr.tp = el_types::base(cr.tp);
           }
         }
@@ -2093,7 +2132,9 @@ pub fn open_object_expr(e: el::El, vars: el_vars::Vars, d: integer, fields: vect
           vars.lit_hint_node = fe!;
           vars.lit_hint = el_types::base(atp);
         }
-        x = el_ex_assign::expression(e, vars, if el_types::is_pointer(atp) && amp_op != null { amp_op! } else { fe! });
+        // (`@FR-T-Chk-Vec`: a list of the field's `T?` is built as one, its items all present or not.)
+        opened_lit = if match e.p.nodes[fe!] { SVecLit { items: fits } => len(fits) > 0, _ => false } { el_ex_generic::open_literal(e, vars, fe!, atp) } else { null };
+        x = opened_lit ?? el_ex_assign::expression(e, vars, if el_types::is_pointer(atp) && amp_op != null { amp_op! } else { fe! });
         vars.lit_hint_node = prev_hn;
         vars.lit_hint = prev_ht;
         if el_ex_literal::is_empty_literal(x.code) && el_types::base(atp) is TyVector {
@@ -2253,10 +2294,16 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
   ft = el::def(e, cd).attributes[fnr]!.typedef[0] ?? ir::TyVoid;
   read = field_get(e, cd, fnr, recv) ?? ir::NdNull;
   fb = el_types::base(ft);
+  if fb is TyTuple && len(val_tp) == 1 && !append {
+    written = el_ex_tuple::open_tuple_field_write(e, vars, read, fb, ex(val, val_tp[0]!));
+    if written != null {
+      return written!;
+    }
+  }
   if fb is TyVector {
     // `@FR-E-Asgn`: the field is emptied and refilled from the value, as the twin's write does.
     if len(val_tp) == 1 && (el_types::base(val_tp[0]!) is TyVector) {
-      bound_w = el_ex_place::vector_field_bind(e, vars, el_ir::unspan(read), ft, ex(val, val_tp[0]!));
+      bound_w = el_ex_place_literal::vector_field_bind(e, vars, el_ir::unspan(read), ft, ex(val, val_tp[0]!));
       if !(bound_w.code is NdNull) {
         return bound_w.code;
       }
@@ -2317,7 +2364,7 @@ pub fn lower_open_field_set(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: in
       return el::cl(e, "OpCopyRecord", [val, el_ir::unspan(read), ir::NdInt { n: el::def(e, kd).known_type }]);
     }
   }
-  el_ex_place::place_write(e, el_ir::unspan(read), val) ?? el_ex_object::set_field(e, cd, fnr, recv, val)
+  el_ex_place_type::place_write(e, el_ir::unspan(read), val) ?? el_ex_object::set_field(e, cd, fnr, recv, val)
 }
 
 // A keyed field of a generic struct's literal, written at its instance (`@FR-B-Copy`): an update
@@ -2453,7 +2500,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
               nsed1 = el_types::struct_enum_def(at);
               nkt1 = ir::NdInt { n: el::def(e, nsed1).known_type };
               nslot1 = el::cl(e, "OpGetField", [r, ir::NdInt { n: fpos }, nkt1]);
-              list += [el::cl(e, "OpSetInt4", [r, ir::NdInt { n: fpos }, ir::NdInt { n: 0 }])];
+              // (The record is newly made, so the slot is empty already.)
               if ftp is TyNull {
                 list += [el_ex_slot::nullable_set_null(e, vars, nsed1, nslot1)];
               } else if is_nullable_wrapper(e, ftp) {
@@ -2510,7 +2557,7 @@ pub fn lower_open_object(e: el::El, vars: el_vars::Vars, bl: ir::Block, h: integ
     }
   }
   // `Parser::group_fills_owed`: the linked-group maintenance that a bulk vector fill skips.
-  list += el_group::literal_fills(e, r, def.known_type, bulk, handed);
+  list += el_group::literal_fills(e, r, def.known_type, bulk, handed, list);
   // The field checks a literal of the twin runs once it is built (`parse_object`).
   if !has_base {
     list += el_ex_into::field_checks(e, cd, r, file, line);

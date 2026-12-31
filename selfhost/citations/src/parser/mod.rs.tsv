@@ -83,7 +83,7 @@ registered	loft#1862	A keyed rebind asking the closure records built over a loca
 registered	@FR-L-CapRebind	A keyed rebind asking the closure records built over a local is the port's `rebound_capture_slots`.	selfhost/src/scope_capture_builds.loft
 registered	@FR-H-RefHome	A local collection a stored reference names is emptied in place when reassigned in the port's assignment.	selfhost/src/el_ex_assign.loft
 registered	@FR-H-Removed	A local collection a stored reference names is emptied in place when reassigned in the port's assignment, so the reference reads null.	selfhost/src/el_ex_assign.loft
-registered	loft#1816	The target of the `=` being lowered is taken back from its uses in the port's place module, beside the issue.	selfhost/src/el_ex_place.loft
+registered	loft#1816	The target of the `=` being lowered is taken back from its uses in the port's place module, beside the issue.	selfhost/src/el_ex_place_compound.loft
 registered	loft#931	The implicit-narrowing warning stands down for an explicit cast in the port's conversion, beside the issue.	selfhost/src/el_convert.loft
 registered	@PLN116	The postfix `x?` default is the port's null module, which cites the plan.	selfhost/src/el_ex_null.loft
 registered	@C118	A null collection local handed by `&` is given its slot in the port's `link_argument`.	selfhost/src/el_ex_link.loft
@@ -109,3 +109,4 @@ registered	loft#1232	The collection-literal store seam that warns at every width
 registered	loft#1281	A captured heap parameter a lambda rebinds whole is refused at the lambda's exit by the port's closure elaboration (`reject_rebound_heap_parameter_captures`; the plan 246 cell w08 passes both halves).	selfhost/src/el_ex_closure.loft
 registered	loft#2922	the switch reader `vector_value_body_off` is ported beside the other cures' readers	lib/loft_ir/src/own.loft
 registered	loft#2008	The port counts the staged reads of a keyed destination, which takes no snapshot, in its variable table (`keyed_stage_len`), set by the keyed append and read where the `=` puts its clear.	selfhost/src/el_vars.loft
+registered	@C127	The port keeps the ranges a statement's comprehensions may leave with its variables.	selfhost/src/el_vars.loft

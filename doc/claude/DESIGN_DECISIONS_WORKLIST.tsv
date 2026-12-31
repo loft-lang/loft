@@ -25,7 +25,7 @@ C65	code	src/parser/expressions.rs::a COLLECTION member read off an OWNED	ok	-	o
 C66	code	src/runtime_error.rs::fn logged_in_production	ok	-	
 C67	code	src/main.rs; src/parser/control.rs	ok	-	
 C68	code	src/database/search.rs::fn dedup_keyed; src/database/search.rs::fn set_keyed	ok	-	
-C69	code	src/parser/vectors.rs::redundant-null-negation	ok	-	
+C69	code	src/parser/truth.rs::refuse_truth_of_present	ok	-	
 C70	code	src/startup_cache.rs::fn save_program; src/cache.rs::fn program_cache_paths	ok	-	tests/program_cache_libraries.rs asserts one program image and none per library
 C71	code	src/native_gate.rs::fn native_compilable; src/cache.rs::fn loft_build_fingerprint	ok	-	
 C72	code	src/repl.rs	ok	-	

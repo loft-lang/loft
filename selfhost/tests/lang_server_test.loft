@@ -8,6 +8,7 @@
 //
 // The test stops at its first line where there is no shell.
 // @ARGS: --lib lib/process/src
+use lil_bash;
 use process;
 
 // ── A session ──
@@ -15,14 +16,14 @@ use process;
 // The language server beside this program: `loft lsp`, or a `loft-lsp` of its own.
 fn server() -> text {
   for at in [program_directory(), "{program_directory()}/../../release"] {
-    if exists("{at}/loft-lsp") { return "\"{at}/loft-lsp\""; }
-    if exists("{at}/loft") { return "\"{at}/loft\" lsp"; }
+    for lsp in ["{at}/loft-lsp", "{at}/loft-lsp.exe"] { if exists(lsp) { return "\"{lsp}\""; } }
+    for own in ["{at}/loft", "{at}/loft.exe"] { if exists(own) { return "\"{own}\" lsp"; } }
   }
   "loft lsp"
 }
 
 fn shell() -> boolean {
-  c: process::Command = "bash --version";
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("--version")}";
   c.run().ok
 }
 
@@ -101,7 +102,7 @@ fn heard(t: Talk) -> Heard {
     }
   }
   script += "}} | HOME=\"$1\" LOFT_HOME=\"$1\" LOFT_OFFLINE=1 {server()} > out";
-  c: process::Command = "bash {process::flag("-c")} {process::args([script, "sh", t.dir])}";
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args([script, "sh", t.dir])}";
   r = c.run(timeout: 280000);
   whole = file("{t.dir}/out").content() ?? "";
   kept = file("{t.dir}/kept").content() ?? "";
@@ -668,7 +669,7 @@ fn test_an_overview_is_offered_and_opened() {
   for n in 1..3 { puts(t, "{{\"jsonrpc\":\"2.0\",\"id\" : {n},\"result\":{{\"success\":true}}}}"); }
   again = asks_overview(t, BUF, 2, 0);
   // Every entry has its page, linked once from the two lists.
-  every = "cat {PAGES}/index.md {PAGES}/inside.md > ../lists; for p in {PAGES}/[FI][0-9]*.md; do n=$(basename $p); echo page; grep -oF \"($n)\" ../lists | wc -l; grep -c 'Full text: <' $p; done | sort | uniq -c > ../counted; cat ../counted >> ../kept";
+  every = "cat {PAGES}/index.md {PAGES}/inside.md > ../lists; for p in {PAGES}/[FI][0-9]*.md; do n=$(basename $p); echo page; grep -oF \"($n)\" ../lists | wc -l | tr -d ' '; grep -c 'Full text: <' $p; done | sort | uniq -c > ../counted; cat ../counted >> ../kept";
   meanwhile(t, "sleep 1; {every}; if [ {PAGES}/index.md -nt ../mark ]; then echo WRITTEN AGAIN >> ../kept; fi");
   h = heard(t);
   has(result(h, 1), "\"executeCommandProvider\":{{\"commands\":[\"loft.overview\"]");

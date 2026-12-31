@@ -612,10 +612,10 @@
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{pows[1..3]}"</span> == <span class="st">"[2,4]"</span>, <span class="st">"Sub-vector"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{pows[3..]}"</span> == <span class="st">"[8,16]"</span>, <span class="st">"Open-ended sub-vector"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="st">"{pows[..3]}"</span> == <span class="st">"[1,2,4]"</span>, <span class="st">"Open-start sub-vector"</span>);</code></pre>
-<p>Negative indices in <code>-len(v)..-1</code> count from the end (<code>pows[-1]</code> is 16, not null), while an index past either end (<code>i &gt;= len(v)</code> or <code>i &lt; -len(v)</code>) yields null instead of crashing. You can check for null with <code>!</code> (logical not) because null is falsy.</p>
+<p>Negative indices in <code>-len(v)..-1</code> count from the end (<code>pows[-1]</code> is 16, not null), while an index past either end (<code>i &gt;= len(v)</code> or <code>i &lt; -len(v)</code>) yields null instead of crashing. Compare with <code>null</code> to find it.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pows[-<span class="nm">1</span>] == <span class="nm">16</span>, <span class="st">"Negative index counts from the end"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!pows[<span class="nm">10</span>], <span class="st">"Out-of-bounds access returns null"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!pows[-<span class="nm">10</span>], <span class="st">"Past negative length returns null"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pows[<span class="nm">10</span>] == <span class="kw">null</span>, <span class="st">"Out-of-bounds access returns null"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(pows[-<span class="nm">10</span>] == <span class="kw">null</span>, <span class="st">"Past negative length returns null"</span>);</code></pre>
 <h2 id="comprehensions">Comprehensions</h2>
 <p>A comprehension is a concise way to build a new vector from a formula. Syntax: <code>[for variable in range { expression }]</code> Add <code>if condition</code> to include only elements that satisfy the condition. This is much shorter than creating an empty vector and appending in a loop.</p>
 <pre><code>  evens =[<span class="kw">for</span> n <span class="kw">in</span> <span class="nm">1..10</span> <span class="kw">if</span> n % <span class="nm">2</span> == <span class="nm">0</span> {
@@ -1323,7 +1323,7 @@
 }</code></pre>
 <pre><code><span class="kw">fn</span> <span class="fn-call">main</span>() {</code></pre>
 <h2 id="basic-lookup">Basic Lookup</h2>
-<p>Fill a hash the same way you fill a vector. Look up by key with square brackets. A found record is truthy; a missing key returns null.</p>
+<p>Fill a hash the same way you fill a vector. Look up by key with square brackets. A lookup asks whether the record is there: <code>if d.h["one"]</code>; a missing key returns null.</p>
 <pre><code>  d = <span class="en">Data</span> { };
   d.h =[ {name: <span class="st">"one"</span> }, {name: <span class="st">"two"</span> }];
   d.h +=[ {name: <span class="st">"three"</span> }, {name: <span class="st">"four"</span> }];
@@ -2139,7 +2139,7 @@ elapsed_ms  = elapsed_us / 1000
   opt = <span class="en">OptTextHolder</span>.<span class="fn-call">parse</span>(`{{}}`);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!opt.s, <span class="st">"a missing `text?` field IS null — the declaration decides"</span>);
   empty = <span class="st">""</span>;
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(empty, <span class="st">"empty string is NOT null — this surprises most newcomers"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(empty != <span class="kw">null</span>, <span class="st">"empty string is NOT null — this surprises most newcomers"</span>);</code></pre>
 <p><code>boolean</code> is the exception, and the useful one: its null is a third byte state that no boolean expression can produce, so <code>false</code> is a value like any other and a <code>boolean?</code> tells all three apart.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!(<span class="kw">false</span> == <span class="kw">null</span>), <span class="st">"`false` is a value, not the boolean null"</span>);
   maybe = <span class="en">OptBoolHolder</span>.<span class="fn-call">parse</span>(`{{}}`);
@@ -2157,7 +2157,7 @@ elapsed_ms  = elapsed_us / 1000
 <h2 id="integer-overflow-yields-null">Integer overflow yields null</h2>
 <p>A calculation that overflows the integer range is uncomputable, so loft yields null and keeps running — it never wraps to a silently-wrong number (the way C, or a Rust release build, would) and it never crashes. One bad value degrades locally; the rest of the program still computes. huge = 9223372036854775807; huge + 1  →  null (not a wrapped negative) Unlike a divide by zero, an overflow writes no log entry and prints no warning at any setting: the null IS the report, and there is nothing to switch on to get a second one. So check the result for null, or keep intermediate values within range.</p>
 <pre><code>  huge = <span class="nm">9223372036854775807</span>;
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(! (huge + <span class="nm">1</span>), <span class="st">"overflow yields null, not a wrapped value"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((huge + <span class="nm">1</span>) == <span class="kw">null</span>, <span class="st">"overflow yields null, not a wrapped value"</span>);</code></pre>
 <h2 id="bitwise-operators-with-zero">Bitwise operators with zero</h2>
 <p>All bitwise operators (AND, OR, XOR, shift) work correctly with zero. Zero is the identity element for OR, XOR, and shift; zero for AND.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="nm">0b1010</span>&amp;<span class="nm">0</span> == <span class="nm">0</span>, <span class="st">"AND with 0: zero"</span>);
@@ -2168,7 +2168,7 @@ elapsed_ms  = elapsed_us / 1000
 <h2 id="float-null-compares-uniformly-with-every-other-scalar">Float null compares uniformly with every other scalar</h2>
 <p>Floats store null as <code>NaN</code> internally, but null COMPARISON is uniform with every other scalar type: <code>null == null</code> is TRUE, null is not equal to any real value, and null orders as the low extreme. Detect a null float with <code>f == null</code> (or <code>!f</code> / <code>f ?? default</code>) — NOT the <code>f != f</code> trick from other languages, which never fires here because <code>null == null</code> is true. Both the defended and the undefended division yield null and the program continues; the undefended site also writes a warning to the log.</p>
 <pre><code>  bad = <span class="nm">0.0</span> / <span class="nm">0.0</span> ?? <span class="kw">null</span>;
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!bad, <span class="st">"a null float is falsy"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!bad, <span class="st">"a float that is not there asks as false"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(bad == <span class="kw">null</span>, <span class="st">"detect a null float with `== null`"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(bad == bad, <span class="st">"null == null is true (uniform null model)"</span>);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(! (bad != <span class="kw">null</span>), <span class="st">"a null float `!= null` is false"</span>);
@@ -2417,7 +2417,7 @@ User.parse(json_parse(text))   -&gt;  Addr.zip: expected JNumber, got JString
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>((items.<span class="fn-call"><a href="stdlib-json-reading-values.html">item</a></span>(<span class="nm">1</span>).<span class="fn-call"><a href="stdlib-json-reading-values.html">as_text</a></span>() ?? <span class="st">""</span>) == <span class="st">"b"</span>, <span class="st">"second item is `b`"</span>);</code></pre>
 <p>A field that is not there is <code>JNull</code>, not a fault — so a walk keeps going.</p>
 <pre><code>  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(doc.<span class="fn-call"><a href="stdlib-json-reading-values.html">field</a></span>(<span class="st">"absent"</span>).<span class="fn-call"><a href="stdlib-json-reading-values.html">kind</a></span>() == <span class="st">"JNull"</span>, <span class="st">"a missing field answers JNull"</span>);
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!doc.<span class="fn-call"><a href="stdlib-json-reading-values.html">field</a></span>(<span class="st">"n"</span>).<span class="fn-call"><a href="stdlib-json-reading-values.html">as_text</a></span>(), <span class="st">"an `as_` on the wrong kind answers null"</span>);</code></pre>
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(doc.<span class="fn-call"><a href="stdlib-json-reading-values.html">field</a></span>(<span class="st">"n"</span>).<span class="fn-call"><a href="stdlib-json-reading-values.html">as_text</a></span>() == <span class="kw">null</span>, <span class="st">"an `as_` on the wrong kind answers null"</span>);</code></pre>
 <p>Once you know the shape, hand the same tree to the struct form.</p>
 <pre><code>  t = <span class="en">Tagged</span>.<span class="fn-call">parse</span>(doc);
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(t.tag == <span class="st">"reading"</span>, <span class="st">"the tree parses into a struct too: {t.tag}"</span>);</code></pre>
@@ -2509,7 +2509,7 @@ User.parse(json_parse(text))   -&gt;  Addr.zip: expected JNumber, got JString
   <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">last_element</span>(words) == <span class="st">"gamma"</span>, <span class="st">"last text"</span>);</code></pre>
 <p>A CONSTANT index is trusted, and an empty vector is where that trust runs out: <code>gen_v[0]</code> is typed <code>T</code> and still answers null on an empty vector, so the null travels through a return type that says it cannot be there. Check the length before calling, or declare the result <code>T?</code> as <code>last_element</code> does and let the caller discharge it.</p>
 <pre><code>  empty: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="ty"><a href="stdlib-types.html">integer</a></span>&gt; = [];
-  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(!<span class="fn-call">first_element</span>(empty), <span class="st">"`v[0]` on an empty vector is null despite the `T` return"</span>);
+  <span class="bi"><a href="stdlib-output-and-diagnostics.html">assert</a></span>(<span class="fn-call">first_element</span>(empty) == <span class="kw">null</span>, <span class="st">"`v[0]` on an empty vector is null despite the `T` return"</span>);
 }</code></pre>
 <h2 id="bounded-generics-with-interfaces">Bounded generics with interfaces</h2>
 <p>By default, you can only assign and return T — no arithmetic, and no comparison either: <code>a == b</code> on an unbounded T is refused. To use an operator on T, add an interface bound.</p>
@@ -5467,16 +5467,16 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">enum</span> <span class="en"><a href="stdlib-stack-traces.html">ArgValue</a></span> {
   <span class="en">NullVal</span>,
-  <span class="en">BoolVal</span> { b: <span class="ty"><a href="stdlib-types.html">boolean</a></span> },
+  <span class="en">BoolVal</span> { <span class="kw">pub</span> b: <span class="ty"><a href="stdlib-types.html">boolean</a></span> },
   <span class="en">IntVal</span> { <span class="kw">pub</span> n: <span class="ty"><a href="stdlib-types.html">integer</a></span> },
   <span class="en">LongVal</span> { <span class="kw">pub</span> n: <span class="ty"><a href="stdlib-types.html">i64</a></span> },
-  <span class="en">FloatVal</span> { f: f64 },
-  <span class="en">SingleVal</span> { f: <span class="ty"><a href="stdlib-types.html">single</a></span> },
-  <span class="en">CharVal</span> { c: <span class="ty"><a href="stdlib-types.html">character</a></span> },
+  <span class="en">FloatVal</span> { <span class="kw">pub</span> f: f64 },
+  <span class="en">SingleVal</span> { <span class="kw">pub</span> f: <span class="ty"><a href="stdlib-types.html">single</a></span> },
+  <span class="en">CharVal</span> { <span class="kw">pub</span> c: <span class="ty"><a href="stdlib-types.html">character</a></span> },
   <span class="en">TextVal</span> { <span class="kw">pub</span> t: <span class="ty"><a href="stdlib-types.html">text</a></span> },
-  <span class="en">RefVal</span> { store: <span class="ty"><a href="stdlib-types.html">integer</a></span>, rec: <span class="ty"><a href="stdlib-types.html">integer</a></span>, pos: <span class="ty"><a href="stdlib-types.html">integer</a></span> },
-  <span class="en">FnVal</span> { d_nr: <span class="ty"><a href="stdlib-types.html">integer</a></span> },
-  <span class="en">OtherVal</span> { description: <span class="ty"><a href="stdlib-types.html">text</a></span> },
+  <span class="en">RefVal</span> { <span class="kw">pub</span> store: <span class="ty"><a href="stdlib-types.html">integer</a></span>, <span class="kw">pub</span> rec: <span class="ty"><a href="stdlib-types.html">integer</a></span>, <span class="kw">pub</span> pos: <span class="ty"><a href="stdlib-types.html">integer</a></span> },
+  <span class="en">FnVal</span> { <span class="kw">pub</span> d_nr: <span class="ty"><a href="stdlib-types.html">integer</a></span> },
+  <span class="en">OtherVal</span> { <span class="kw">pub</span> description: <span class="ty"><a href="stdlib-types.html">text</a></span> },
 }</code></pre>
 <p>Typed union of inspectable argument/variable values. Each variant wraps one primitive type so that match expressions can recover the concrete value from a StackFrame's argument list.</p>
 </div>
@@ -5491,7 +5491,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en"><a href="stdlib-stack-traces.html">VarInfo</a></span> {
   <span class="kw">pub</span> name: <span class="ty"><a href="stdlib-types.html">text</a></span>,
-  type_name: <span class="ty"><a href="stdlib-types.html">text</a></span>,
+  <span class="kw">pub</span> type_name: <span class="ty"><a href="stdlib-types.html">text</a></span>,
   <span class="kw">pub</span> value: <span class="en"><a href="stdlib-stack-traces.html">ArgValue</a></span>,
 }</code></pre>
 <p>One local variable or parameter in a stack frame (see <code>stack_trace</code>).</p>
@@ -5499,7 +5499,7 @@ interface <span class="en">Detailed</span>: <span class="en">Summarizable</span>
 <div class="item">
 <pre><code><span class="kw">pub</span> <span class="kw">struct</span> <span class="en"><a href="stdlib-stack-traces.html">StackFrame</a></span> {
   <span class="kw">pub</span> function: <span class="ty"><a href="stdlib-types.html">text</a></span>,
-  <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>: <span class="ty"><a href="stdlib-types.html">text</a></span>,
+  <span class="kw">pub</span> <span class="bi"><a href="stdlib-files-and-directories.html">file</a></span>: <span class="ty"><a href="stdlib-types.html">text</a></span>,
   <span class="kw">pub</span> line: <span class="ty"><a href="stdlib-types.html">integer</a></span>,
   <span class="kw">pub</span> arguments: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en"><a href="stdlib-stack-traces.html">ArgInfo</a></span>&gt;,
   <span class="kw">pub</span> variables: <span class="ty"><a href="stdlib-collections.html">vector</a></span>&lt;<span class="en"><a href="stdlib-stack-traces.html">VarInfo</a></span>&gt;,

@@ -1,0 +1,189 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — a store image that one run writes and another reads: the runs, the table of them and the loader's own counts.
+// The tests are `selfhost/tests/images_test.loft`, `images_more_test.loft`, `image_refusals_test.loft`, `image_reads_test.loft`,
+// `image_order_test.loft` and `image_layouts_test.loft`.
+
+use process;
+use said;
+
+// The programs, from the folder of the test that runs.
+pub fn scripts() -> text { "{source_dir()}/../../tests/scripts" }
+
+pub fn scratch() -> text {
+  d = "{temp_dir() ?? "."}/loft-images-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  d
+}
+
+pub fn forget(d: text) {
+  gone: process::Command = "rm -rf {process::path(d)}";
+  _ = gone.run();
+}
+
+// Program `src` on one road, with the environment `names` (`NAME=value`).
+pub fn ran(how: text, src: text, names: vector<text>) -> process::Run {
+  c: process::Command = "env LOFT_LOADER_STATS=1 {process::args(names)} {process::path(said::beside())} --no-warnings {process::flag(how)} {process::path(src)}";
+  r = c.run(timeout: 180000);
+  assert(r.code == 0, "{how} {src} {names}: {r.code} {r.stdout}{r.stderr}");
+  r
+}
+
+// The same of a program that says itself what fails.
+pub fn passed(how: text, src: text, names: vector<text>) -> process::Run {
+  c: process::Command = "env LOFT_LOADER_STATS=1 LOFT_TIMEOUT=240 {process::args(names)} {process::path(said::beside())} --no-warnings {process::flag(how)} {process::path(src)}";
+  r = c.run(timeout: 300000);
+  assert(r.code == 0 && !r.stdout.contains("FAIL") && !r.stderr.contains("FAIL"), "{how} {src} {names}: {r.code} {r.stdout}{r.stderr}");
+  r
+}
+
+fn over_cmd(how: text, script: text, image: text, mode: text) -> process::Command {
+  names = ["LOFT_PERSIST_TEST_PATH={image}", "LOFT_PERSIST_TEST_MODE={mode}", "LOFT_LAZY_MODE={mode}", "LOFT_GRAPH_PERSONS={image}", "LOFT_GRAPH_COMPANIES={image}2"];
+  c: process::Command = "env LOFT_LOADER_STATS=1 {process::args(names)} {process::path(said::beside())} --no-warnings {process::flag(how)} {process::path("{scripts()}/{script}")}";
+  c
+}
+
+fn drain_err(p: process::Lines) -> process::Run {
+  err = "";
+  #ends "the program's error stream ends when it does"
+  while true {
+    l = p.read_line();
+    if l == null { break; }
+    err += "{l}\n";
+  }
+  r = p.done();
+  process::Run { ok: r.ok, code: r.code, stdout: r.stdout, stderr: err, timed_out: r.timed_out }
+}
+
+fn check_row(how: text, program: text, row: text, r: process::Run) {
+  colon = row.find(": ") ?? 0;
+  asked = row[..colon];
+  slash = asked.find("/") ?? -1;
+  script = if slash < 0 { program } else { asked[..slash] };
+  assert(r.code == 0, "{how} {script} {asked}: {r.code} {r.stdout}{r.stderr}");
+  for want in row[colon + 2..].replace(" | ", "\n").split('\n') {
+    ok = if want.starts_with("!") { !r.stdout.contains(want[1..]) && !r.stderr.contains(want[1..]) } else if want.starts_with("~") { r.stderr.contains(want[1..]) } else { r.stdout.contains(want) };
+    assert(ok, "{how} {script} {asked}: `{want}` of: {r.stdout}{r.stderr}");
+  }
+}
+
+pub fn over(how: text, script: text, image: text, mode: text) -> process::Run {
+  ran(how, "{scripts()}/{script}", ["LOFT_PERSIST_TEST_PATH={image}", "LOFT_PERSIST_TEST_MODE={mode}", "LOFT_LAZY_MODE={mode}", "LOFT_GRAPH_PERSONS={image}", "LOFT_GRAPH_COMPANIES={image}2"])
+}
+
+// A row of the table over `image`.
+pub fn holds(how: text, program: text, row: text, image: text) {
+  colon = row.find(": ") ?? 0;
+  asked = row[..colon];
+  slash = asked.find("/") ?? -1;
+  script = if slash < 0 { program } else { asked[..slash] };
+  r = over(how, script, image, asked[slash + 1..]);
+  check_row(how, program, row, r);
+}
+
+struct ImageCase {
+  program: text,
+  dir: text,
+  image: text,
+  write_row: text,
+  read_rows: vector<text>,
+}
+
+struct ReadJob {
+  how: text,
+  program: text,
+  row: text,
+  image: text,
+}
+
+fn row_cmd(how: text, program: text, row: text, image: text) -> process::Command {
+  colon = row.find(": ") ?? 0;
+  asked = row[..colon];
+  slash = asked.find("/") ?? -1;
+  script = if slash < 0 { program } else { asked[..slash] };
+  over_cmd(how, script, image, asked[slash + 1..])
+}
+
+// Each program of the table whose number is `part` of `parts`.
+pub fn table(part: integer, parts: integer) {
+  cases: vector<ImageCase> = [];
+  program = "";
+  nr = -1;
+  rows = 0;
+  for l in (file("{source_dir()}/said/images.txt").content() ?? "").split('\n') {
+    if l.starts_with("=== ") {
+      nr += 1;
+      program = l[4..];
+    } else if l != "" && !l.starts_with("#") && nr >= 0 && nr % parts == part {
+      rows += 1;
+      if len(cases) == 0 || cases[len(cases) - 1]!.program != program || (cases[len(cases) - 1]!.write_row != "" && l.starts_with("write_sorted:")) {
+        d = scratch();
+        cases += [ImageCase { program: program, dir: d, image: "{d}/image.store", write_row: l, read_rows: [] }];
+      } else {
+        cases[len(cases) - 1].read_rows += [l];
+      }
+    }
+  }
+  batch = 4;
+  from = 0;
+  #ends "from advances by batch in each round"
+  while from < len(cases) {
+    till = min(from + batch, len(cases));
+    open: vector<process::Lines> = [];
+    for i in from..till {
+      c = cases[i]!;
+      open += [row_cmd("--interpret", c.program, c.write_row, c.image).err_lines()];
+    }
+    for pr in open {
+      c = cases[from + pr#index]!;
+      check_row("--interpret", c.program, c.write_row, drain_err(pr));
+      assert(len([for f in file(c.dir).files() if f.size >= 8192 { f }]) > 0, "{c.program} writes an image");
+    }
+    from = till;
+  }
+  jobs: vector<ReadJob> = [];
+  for c in cases {
+    for r in c.read_rows {
+      for how in ["--interpret", "--native"] {
+        jobs += [ReadJob { how: how, program: c.program, row: r, image: c.image }];
+      }
+    }
+  }
+  from = 0;
+  #ends "from advances by batch in each round"
+  while from < len(jobs) {
+    till = min(from + batch, len(jobs));
+    open: vector<process::Lines> = [];
+    for i in from..till {
+      j = jobs[i]!;
+      open += [row_cmd(j.how, j.program, j.row, j.image).err_lines()];
+    }
+    for pr in open {
+      j = jobs[from + pr#index]!;
+      check_row(j.how, j.program, j.row, drain_err(pr));
+    }
+    from = till;
+  }
+  for c in cases {
+    forget(c.dir);
+  }
+  assert(rows >= 8, "{rows} rows in part {part}");
+}
+
+// All that the calls of `call` add up to under `name` (`<name>=<count>`) in the loader's report.
+pub fn counted(said: text, call: text, name: text) -> integer {
+  sum = 0;
+  for l in said.split('\n') {
+    if !l.contains(call) { continue; }
+    for w in l.split(' ') { if w.starts_with("{name}=") { sum += w[size(name) + 1..] as integer? ?? 0; } }
+  }
+  sum
+}
+
+// The line of `said` that has `key`, from there.
+pub fn from_key(said: text, key: text) -> text {
+  for l in said.split('\n') { if l.contains(key) { return l[(l.find(key) ?? 0)..]; } }
+  ""
+}

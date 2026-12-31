@@ -7,7 +7,7 @@
 // @I64 — the analyses every backend asks.
 
 use ir;
-use binds;
+use ir_keys;
 
 // `Type::name`: the type as the definition table keys it (`render` with `source` false), or
 // null for a keyed collection, whose key spells its key list as a Rust value.
@@ -108,7 +108,7 @@ fn def_name(b: ir::Bundle, n: integer) -> text {
 // A struct or enum by its name; a type variable's placeholder by the `__typevar_` row
 // (`TYPEVAR_ROW_PREFIX`) its runtime type is minted under.
 fn record_name(b: ir::Bundle, n: integer) -> text {
-  if binds::is_type_var_placeholder(b, n) { "__typevar_{def_name(b, n)}" } else { def_name(b, n) }
+  if ir_keys::is_type_var_placeholder(b, n) { "__typevar_{def_name(b, n)}" } else { def_name(b, n) }
 }
 
 // A sort key list as Rust's `{:?}` writes a `Vec<(String, bool)>`: `[("id", true)]`.
@@ -202,7 +202,7 @@ pub fn declared_identity(b: ir::Bundle, n: integer) -> text? {
     return null;
   }
   df = d!;
-  if binds::is_type_var_placeholder(b, n) || df.source == 0 || df.source == 1 || df.name.contains("<") || df.name.contains("#") {
+  if ir_keys::is_type_var_placeholder(b, n) || df.source == 0 || df.source == 1 || df.name.contains("<") || df.name.contains("#") {
     return df.name;
   }
   label = "#{df.source}";
