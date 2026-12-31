@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
 // `@FR-B-Disturb`.  The circle may remove an element: the write still reaches the list.
-// Without the circle it does; on a circle the write is lost (issue #3649).
+// Today the write is lost wherever the callee may remove more than one element, and a circle is one
+// way to do that: two plain removals lose it as well (issue #3649).
 // EXPECT: 4 11 12
 // TODAY: 4 1 2
 
