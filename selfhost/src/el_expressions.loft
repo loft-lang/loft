@@ -1403,7 +1403,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     materialize_view_route(e, vars);
   }
   // (…a `-> E?` struct enum's tail too, an element or a field read as the `E?` its slot holds:
-  // the buffer takes the copy behind the slot's tag test, `view_tail`.)
+  // the buffer takes the copy behind the slot's tag test, `view_tail_of_answer`.)
   // (The first pass's element read is not built yet: the projection test of `mv_tail` decides.)
   // (On the second pass a slot rooted at a local, or read off a call's answer — named first,
   // `enum_slot_name`.)
@@ -1423,7 +1423,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     }
   }
   if rb >= 0 && !lambda && expr_tail && mv_result && mv_tail && !mat_tail {
-    mt = el_ex_tail_view::view_tail(e, vars, code, rb, result);
+    mt = el_ex_tail_view::view_tail_of_answer(e, vars, code, rb, result);
     if mt != null {
       code = mt!;
       mat_tail = true;
@@ -1447,7 +1447,7 @@ pub fn parse_code(e: el::El, vars: el_vars::Vars, body: integer) -> ir::Node {
     materialize_view_route(e, vars);
     vars.mv_tail = true;
     if !e.first_pass {
-      lmt = el_ex_tail_view::view_tail(e, vars, code, lam_rb, result);
+      lmt = el_ex_tail_view::view_tail_of_answer(e, vars, code, lam_rb, result);
       if lmt != null {
         code = lmt!;
         mat_tail = true;
