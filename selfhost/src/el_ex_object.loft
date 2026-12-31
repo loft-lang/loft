@@ -1775,7 +1775,7 @@ fn merge_closure_attrs(e: el::El, into: integer, from: integer, lambda: integer)
   for fa in el::def(e, from).attributes {
     beside = "";
     for m in moved {
-      for end in ["__clos", "__own", "#exit"] {
+      for end in ["__clos", "__own", "#exit", "#link"] {
         if fa.name == "{m}{end}" {
           beside = "{moved_to[m#index]!}{end}";
         }

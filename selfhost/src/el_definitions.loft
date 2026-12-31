@@ -39,6 +39,7 @@ use el_expressions;
 use el_ex_object;
 use el_ex_place;
 use el_ex_member;
+use el_late_borrows;
 use el_ex_generic;
 use el_ex_closure;
 use el_ex_base;
@@ -2052,6 +2053,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       }
     }
     vars.start_attr_names = [for sa in el::def(e, e.context).attributes { sa.name }];
+    el_link_records::link_parameters(e, vars);
     reading = el_rows::open(e);
     body_diag0 = len(e.diags.entries);
     body_ref0 = len(e.refused);
@@ -2195,6 +2197,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       widen_captured_fn_halves(e, vars);
       el_ex_closure::share_record_cells(e, vars, e.context);
       add_capture_owner_slots(e, vars, e.context);
+      el_link_records::add_link_slots(e);
       el_ex_base::unrename_mixed_mid_returns(e, vars, e.context, body!, code);
       reject_shared_mutable_scalar_captures(e, vars, e.context);
     }
@@ -2298,6 +2301,11 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     }
   }
   el::body_end(e, e.context);
+  if e.context >= 0 {
+    el_late_borrows::settle_list_return(e, e.context);
+    el_late_borrows::note_answer_flow(e, vars, e.context);
+    el_late_borrows::settle_late_borrows(e, vars, e.context);
+  }
   if len(annots) > 0 && !apply_annotations(e, e.context, annots, body != null) {
     e.context = -1;
     return "";
@@ -2951,6 +2959,7 @@ pub fn bound_to_ref_call(e: el::El, env: vector<ir::Node>, v: integer) -> boolea
 // read-only operands marked `const` (`mark_const_operands`, `@FR-Op-Const`).  Every driver
 // calls this one routine between its two `elab_file` passes.
 pub fn between_passes(e: el::El) {
+  el_late_borrows::close_late_borrows(e);
   adopted = [for st in e.adopted { st }];
   resolve_adopted_stubs(e);
   settle_named_defaults(e);
@@ -2959,6 +2968,7 @@ pub fn between_passes(e: el::El) {
   promote_forward_value_params(e);
   el_ex_base::unrename_block_locals(e);
   reserve_late_return_buffers(e);
+  el_late_borrows::settle_list_returns(e);
   el_def_types::mark_const_operands(e);
 }
 

@@ -1,0 +1,273 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F12 — Expression elaboration, part: a write through a `&` link that may name one of several lists of
+// one struct (`@FR-Col-Group`).  Which list it is, is not known, and no write asks: the record enters or
+// leaves every member of the group, and the place in the list is the link's own.  `w.insert(i, r)`
+// appends `r` to the group and moves the last slot of the list `w` names to `i`; `w.remove(i)` takes the
+// record at `w[i]` out of every member and releases it; `w[i] = r` writes the record, and files it again;
+// an append of a whole list makes each record in the group.
+use el_ex_base::*;
+use ir;
+use el;
+use el_ir;
+use el_vars;
+use el_schema;
+use el_group;
+use el_ex_object;
+use el_captured_slot;
+use el_link_records;
+use el_place_node;
+use ir_pass_tree;
+
+// The link that `place` is a list of, where that link may name another list of the record too: the link
+// itself, or a list read from the record held for it, which is held for nothing else.  In a lambda both
+// are slots of the closure record.  Null for any other place.
+pub fn link_of(e: el::El, vars: el_vars::Vars, place: ir::Node) -> ir::Node {
+  if e.first_pass {
+    return ir::NdNull;
+  }
+  read = el_ir::unspan(place);
+  match read {
+    NdVar { n } => return if el_link_records::names_several(e, el_link_records::reaching(vars, n)) { read } else { ir::NdNull },
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name == "OpGetDbRef" {
+        return if captured(e, read) == null { ir::NdNull } else { read };
+      }
+      if el::def(e, def_nr).name != "OpGetField" || len(args) != 3 {
+        return ir::NdNull;
+      }
+      match el_ir::unspan(args[0]!) {
+        NdVar { n: record } => {
+          for h in vars.links.held {
+            if h.held == record && el_link_records::names_several(e, el_link_records::reaching(vars, h.link)) {
+              return ir::NdVar { n: h.link };
+            }
+          }
+        },
+        _ => {
+          c = el_captured_slot::slot_capture(e, args[0]!);
+          if c != null && c!.link.several {
+            return el_link_records::captured_link(e, c!);
+          }
+        }
+      }
+    },
+    _ => {}
+  }
+  ir::NdNull
+}
+
+// The capture whose link itself `place` reads from its slot.
+pub fn captured(e: el::El, place: ir::Node) -> el::Capture? {
+  if e.closure_var < 0 || e.closure_rec < 0 {
+    return null;
+  }
+  for c in e.captures {
+    if c.link.several && el_link_records::captured_link(e, c) == el_ir::unspan(place) {
+      return c;
+    }
+  }
+  null
+}
+
+// The variable `name` of type `tp` that only names a record or list the group holds.
+fn view(vars: el_vars::Vars, name: text, tp: ir::TypeT) -> integer {
+  v = el_vars::create_unique(vars, name, tp);
+  el_vars::set_defined(vars, v);
+  el_vars::mark_inline(vars, v, "group_several");
+  el_vars::set_skip_free(vars, v, "group_several");
+  v
+}
+
+fn number(vars: el_vars::Vars, name: text) -> integer {
+  v = el_vars::create_unique(vars, name, ir::TyInteger { spec: wide_spec() });
+  el_vars::set_defined(vars, v);
+  v
+}
+
+fn length(e: el::El, list: ir::Node) -> ir::Node { el::cl(e, "OpLengthVector", [list]) }
+
+// The type of the records of the group of `h`, and its number.
+fn element(e: el::El, h: el_group::Holder) -> integer {
+  match e.b.types[el_schema::struct_fields(e, h.tp)[el_group::field_at(e, h.tp, h.off)]!.content]!.parts[0] ?? ir::PtBase {
+    PtArray { content } => content,
+    PtVector { content } => content,
+    PtOrdered { content } => content,
+    PtSorted { content } => content,
+    PtHash { content } => content,
+    PtIndex { content } => content,
+    _ => el_schema::NO_TYPE
+  }
+}
+
+fn on_field(e: el::El, op: text, h: el_group::Holder, args: vector<ir::Node>) -> ir::Node {
+  el::cl(e, op, args + [ir::NdInt { n: h.tp }, ir::NdInt { n: el_group::field_at(e, h.tp, h.off) }])
+}
+
+// A new record of the group, and `rec` filed in every member.
+fn made(e: el::El, h: el_group::Holder) -> ir::Node { on_field(e, "OpNewRecord", h, [h.base]) }
+
+fn filed(e: el::El, h: el_group::Holder, rec: ir::Node) -> ir::Node { on_field(e, "OpFinishRecord", h, [h.base, rec]) }
+
+// `rec`, which stands in no member any more, is released.
+fn released(e: el::El, h: el_group::Holder, rec: ir::Node) -> ir::Node {
+  content = el_schema::struct_fields(e, h.tp)[el_group::field_at(e, h.tp, h.off)]!.content;
+  el::cl(e, "OpHashRemove", [el_ex_object::keyed_field_at(h.place, h.off, content), rec, ir::NdInt { n: content }])
+}
+
+// `rec` leaves the members of the group: the lists, or those with a key.
+fn unlinked(e: el::El, h: el_group::Holder, rec: ir::Node, lists: boolean) -> vector<ir::Node> {
+  out: vector<ir::Node> = [];
+  for m in el_group::members(e, h) {
+    list = match e.b.types[m.content]!.parts[0] ?? ir::PtBase { PtArray { content: _ } => true, _ => false };
+    if list == lists {
+      out += [el::cl(e, "OpHashRemove", [el_ex_object::keyed_field_at(h.place, m.off, m.content), rec, ir::NdInt { n: m.content + el_ex_object::CLEAR_KEYED_VIEW }])];
+    }
+  }
+  out
+}
+
+// `index` counted from the start of `list`, in `at`.
+fn from_start(e: el::El, at: integer, list: ir::Node, index: ir::Node) -> ir::Node {
+  el_ir::v_set(at, el_ir::v_if(el::cl(e, "OpLtInt", [index, ir::NdLong { n: 0 }]), el::cl(e, "OpAddInt", [index, length(e, list)]), index))
+}
+
+// The last record of the list `w` names stands at `index`.  Its slot is moved, and the record stays.
+fn last_to(e: el::El, vars: el_vars::Vars, w: ir::Node, index: ir::Node) -> vector<ir::Node> {
+  slot = ir::NdInt { n: el_schema::schema_type(e, "single") };
+  at = number(vars, "place_at");
+  nr = number(vars, "place_nr");
+  read = el::cl(e, "OpGetInt4Full", [el::cl(e, "OpGetVectorNullable", [w, ir::NdInt { n: 4 }, ir::NdVar { n: at }]), ir::NdInt { n: 0 }]);
+  room = el::cl(e, "OpInsertVector", [w, ir::NdInt { n: 4 }, index, slot]);
+  [
+    el_ir::v_set(at, el::cl(e, "OpMinInt", [length(e, w), ir::NdLong { n: 1 }])),
+    el_ir::v_set(nr, read),
+    ir::NdDrop { inner: el::cl(e, "OpRemoveVector", [w, slot, ir::NdVar { n: at }]) },
+    el::cl(e, "OpSetInt4Raw", [room, ir::NdInt { n: 0 }, ir::NdVar { n: nr }])
+  ]
+}
+
+// `w.insert(index, …)`: `set` writes the element in variable `rec`.  An index outside the list makes
+// no record.
+pub fn inserted(e: el::El, vars: el_vars::Vars, h: el_group::Holder, index: ir::Node, rec: integer, set: ir::Node) -> vector<ir::Node> {
+  at = number(vars, "index_at");
+  place = ir::NdVar { n: at };
+  write = [el_ir::v_set(rec, made(e, h)), set, filed(e, h, ir::NdVar { n: rec })] + last_to(e, vars, h.link, place);
+  inside = el_ir::v_if(el::cl(e, "OpLeInt", [ir::NdLong { n: 0 }, place]), el::cl(e, "OpLeInt", [place, length(e, h.link)]), ir::NdBoolean { b: false });
+  [from_start(e, at, h.link, index), el_ir::v_if(inside, el_ir::v_block(write, ir::TyVoid, "insert_several"), ir::NdNull)]
+}
+
+// `w[index] = …`: `write` writes the element, read in variable `rec`, which is null for an index outside
+// the list.  A record that enters again is the last of each list: in the one `w` names it goes back.
+pub fn replaced(e: el::El, vars: el_vars::Vars, h: el_group::Holder, index: ir::Node, rec: integer, write: vector<ir::Node>) -> ir::Node {
+  at = number(vars, "index_at");
+  held = ir::NdVar { n: rec };
+  ops = unlinked(e, h, held, false) + [from_start(e, at, h.link, index)] + write + unlinked(e, h, held, true) + [filed(e, h, held)] + last_to(e, vars, h.link, ir::NdVar { n: at });
+  el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [held]), el_ir::v_block(ops, ir::TyVoid, "replace_several"), ir::NdNull)
+}
+
+// The record `rec` leaves the group and is released.
+pub fn removed(e: el::El, h: el_group::Holder, rec: ir::Node) -> vector<ir::Node> {
+  unlinked(e, h, rec, false) + unlinked(e, h, rec, true) + [released(e, h, rec)]
+}
+
+// `w.remove(index)` with the element in variable `rec`: was there one?
+pub fn removal(e: el::El, h: el_group::Holder, rec: integer) -> ir::Node {
+  held = ir::NdVar { n: rec };
+  el_ir::v_if(el::cl(e, "OpConvBoolFromRef", [held]), el_ir::v_block(removed(e, h, held) + [ir::NdBoolean { b: true }], ir::TyBoolean, "remove_several"), ir::NdBoolean { b: false })
+}
+
+// `count` new records of the group, the one at `i` a copy of `source`.
+fn copies(e: el::El, vars: el_vars::Vars, h: el_group::Holder, count: ir::Node, i: integer, source: ir::Node) -> vector<ir::Node> {
+  n = number(vars, "append_nr");
+  tp = element(e, h);
+  rec = view(vars, "append_rec", ir::TyReference { n: el_group::record_def(e, tp), dep: [] });
+  [
+    el_ir::v_set(n, count),
+    el_ir::v_set(i, ir::NdLong { n: 0 }),
+    el_ir::v_loop([
+      el_ir::v_if(el::cl(e, "OpLeInt", [ir::NdVar { n: n }, ir::NdVar { n: i }]), ir::NdBreak { n: 0 }, ir::NdNull),
+      el_ir::v_set(rec, made(e, h)),
+      el::cl(e, "OpCopyRecord", [source, ir::NdVar { n: rec }, ir::NdInt { n: tp }]),
+      filed(e, h, ir::NdVar { n: rec }),
+      el_ir::v_set(i, el::cl(e, "OpAddInt", [ir::NdVar { n: i }, ir::NdLong { n: 1 }]))
+    ], "append_records")
+  ]
+}
+
+// A copy of every record of the list `from`, in the group.
+fn append_each(e: el::El, vars: el_vars::Vars, h: el_group::Holder, from: ir::Node) -> ir::Node {
+  record = ir::TyReference { n: el_group::record_def(e, element(e, h)), dep: [] };
+  list = view(vars, "append_from", ir::TyVector { inner: record, dep: [] });
+  i = number(vars, "append_at");
+  source = el::cl(e, "OpVectorRef", [ir::NdVar { n: list }, ir::NdVar { n: i }]);
+  el_ir::v_block([el_ir::v_set(list, from)] + copies(e, vars, h, length(e, ir::NdVar { n: list }), i, source), ir::TyVoid, "append_each")
+}
+
+// `[x; count]`, whose `x` is made: the last record of the list stands in it `count` times.
+fn repeat_last(e: el::El, vars: el_vars::Vars, h: el_group::Holder, count: ir::Node) -> ir::Node {
+  // A work reference, as `w.remove(i)` has: the record itself and never a copy of it, for it may go.
+  last = el_vars::work_ref(vars, ir::TyReference { n: el_group::record_def(e, element(e, h)), dep: [] });
+  el_vars::mark_inline(vars, last, "group_several");
+  el_vars::set_skip_free(vars, last, "group_several");
+  held = ir::NdVar { n: last };
+  n = number(vars, "repeat");
+  i = number(vars, "append_at");
+  end = el::cl(e, "OpMinInt", [length(e, h.link), ir::NdLong { n: 1 }]);
+  read = el::cl(e, "OpVectorRefNullable", [h.link, end]);
+  none = el::cl(e, "OpLtInt", [ir::NdVar { n: n }, ir::NdLong { n: 0 }]);
+  ops = [el_ir::v_set(n, el::cl(e, "OpMinInt", [count, ir::NdLong { n: 1 }])), el_ir::v_set(last, read), el_ir::v_if(none, el_ir::v_block(removed(e, h, held), ir::TyVoid, "repeat_none"), ir::NdNull)];
+  el_ir::v_block(ops + copies(e, vars, h, ir::NdVar { n: n }, i, held), ir::TyVoid, "repeat_last")
+}
+
+// The assignment `code` with every append in bulk to a list that such a link names made record by
+// record.  An operation in bulk fills the one list, and which others are owed is not known.
+pub fn by_record(e: el::El, vars: el_vars::Vars, code: ir::Node) -> ir::Node {
+  if e.first_pass || !links_several(e, vars) {
+    return code;
+  }
+  respelled(e, vars, code)
+}
+
+fn links_several(e: el::El, vars: el_vars::Vars) -> boolean {
+  for r in vars.links.binds {
+    if el_link_records::names_several(e, r.binds) {
+      return true;
+    }
+  }
+  for c in e.captures {
+    if c.link.several {
+      return true;
+    }
+  }
+  false
+}
+
+fn respelled(e: el::El, vars: el_vars::Vars, n: ir::Node) -> ir::Node {
+  node = ir_pass_tree::with_children(n, [for c in el_ir::children(n) { respelled(e, vars, c) }]);
+  match node {
+    NdCall { def_nr, args } => {
+      op = el::def(e, def_nr).name;
+      alone = len(args) >= 3 && el_ir::unspan(args[-1]!) == ir::NdInt { n: el_schema::NO_TYPE };
+      if op != "OpAppendVector" && op != "OpReplaceVector" && op != "OpAppendCopy" && !(alone && (op == "OpNewRecord" || op == "OpFinishRecord")) {
+        return node;
+      }
+      if link_of(e, vars, args[0]!) is NdNull {
+        return node;
+      }
+      hs = el_group::holders(e, vars, el_ir::unspan(args[0]!));
+      if len(hs) == 0 {
+        return node;
+      }
+      h = hs[0]!;
+      match op {
+        "OpAppendCopy" => repeat_last(e, vars, h, args[1]!),
+        "OpNewRecord" => made(e, h),
+        "OpFinishRecord" => filed(e, h, args[1]!),
+        _ => append_each(e, vars, h, args[1]!)
+      }
+    },
+    _ => node
+  }
+}

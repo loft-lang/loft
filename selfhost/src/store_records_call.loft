@@ -1727,7 +1727,11 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     // join) is released on that path too, and the caller still owns it.
     if bad_param && !env_on("LOFT_RECORDS_NO_PARAM_SOURCE_FREE") {
       what = if xv != null { "`{var_name(r, xv!)}`" } else { "the value" };
-      add_finding(r, "wrong-end", UMAX, "{what} may be the caller's store, and {label_nm} releases it");
+      detail = "{what} may be the caller's store, and {label_nm} releases it";
+      // The store is the caller's, in another frame: the graphs of this one do not follow it, and
+      // may not veto the finding (loft#3582).
+      r.caller_contract_found += [Finding { kind: "wrong-end", site: UMAX, detail: detail, line: r.line }];
+      add_finding(r, "wrong-end", UMAX, detail);
     }
     if xv != null {
       freed_ks: vector<integer> = [for sk in stores_of(state_pts(s, xv!)) if !iset_has(kept_ks, sk) { sk }];

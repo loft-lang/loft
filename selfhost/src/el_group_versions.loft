@@ -17,6 +17,7 @@ use el_types;
 use el_rows;
 use el_schema;
 use el_group;
+use el_captured_slot;
 use el_definitions;
 use el_dispatch;
 use el_link_records;
@@ -26,7 +27,8 @@ use diagnostics;
 
 // Parameter `at` of a call is handed the field `field` of a record of `def`; `record` reads that
 // record where the call stands.
-struct Handed { at: integer, def: integer, field: text, record: ir::Node }
+// `several` where the list is that field or another one of the record: the link is handed as well.
+struct Handed { at: integer, def: integer, field: text, record: ir::Node, several: boolean = false }
 
 // What one function's body asks for: the links handed to a call, each with its held record.
 struct HandedLink { link: integer, handed: Handed, bind: ir::Node, read: ir::Node }
@@ -91,8 +93,10 @@ fn calls_one(e: el::El, n: ir::Node) -> boolean {
 }
 
 // The link an argument hands over: `OpCreateStack(link)`, -1 for any other.
+// (A parameter that is a link to one of several lists is handed on as it is.)
 fn link_handed(e: el::El, arg: ir::Node) -> integer {
   match el_ir::unspan(arg) {
+    NdVar { n } => if several_handed(e, n) >= 0 { n } else { -1 },
     NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpCreateStack" && len(args) == 1 {
       match el_ir::unspan(args[0]!) { NdVar { n } => n, _ => -1 }
     } else {
@@ -101,6 +105,32 @@ fn link_handed(e: el::El, arg: ir::Node) -> integer {
     NdInsert { items } => if len(items) > 0 { link_handed(e, items[-1]!) } else { -1 },
     _ => -1
   }
+}
+
+// The entry of `e.several_handed` for link `v` of the function being read, -1 for none.
+fn several_handed(e: el::El, v: integer) -> integer {
+  for h in e.several_handed {
+    if h.ctx == e.context && h.link == v {
+      return h#index;
+    }
+  }
+  -1
+}
+
+// …for the captured link that `read` reads from its slot.
+fn several_captured(e: el::El, read: ir::Node) -> integer {
+  off = el_captured_slot::slot_read_at(e, read);
+  for h in e.several_handed {
+    if off >= 0 && h.ctx == e.context && h.link < 0 && h.off == off {
+      return h#index;
+    }
+  }
+  -1
+}
+
+fn beside_record(e: el::El, v: integer, at: integer) -> HandedLink {
+  h = e.several_handed[at]!;
+  HandedLink { link: v, handed: Handed { at: -1, def: h.def, field: h.field, record: h.record, several: true }, bind: ir::NdNull, read: ir::NdNull }
 }
 
 // Every value link `v` is bound to in `n`.
@@ -184,6 +214,10 @@ fn in_group(e: el::El, vars: el_vars::Vars, bind: ir::Node) -> boolean {
 // What link `v` names, where it is a member of a linked group: the record is held in a variable, as
 // a written link holds it.
 fn handed_link(e: el::El, vars: el_vars::Vars, whole: ir::Node, v: integer) -> HandedLink? {
+  known = several_handed(e, v);
+  if known >= 0 {
+    return beside_record(e, v, known);
+  }
   // A link the function wrote was handed over as the member it names (`el_link_records::hand_over`),
   // except in an instance of a generic function, whose template knew no group.
   if el_vars::label(vars, v) == "" && origin_of(e, e.context) < 0 {
@@ -201,6 +235,10 @@ fn handed_link(e: el::El, vars: el_vars::Vars, whole: ir::Node, v: integer) -> H
     return null;
   }
   bind = binds[0]!;
+  slot = several_captured(e, bind);
+  if slot >= 0 {
+    return beside_record(e, v, slot);
+  }
   hs = el_group::holders(e, vars, el_group::checked_read(bind) ?? bind);
   if len(hs) == 0 || len(el_group::members(e, hs[0]!)) < 2 {
     return null;
@@ -250,7 +288,7 @@ fn point(e: el::El, vars: el_vars::Vars, n: ir::Node, links: const vector<Handed
             v = link_handed(e, args[a#index]!);
             for l in links {
               if l.link == v {
-                handed += [Handed { at: a#index, def: l.handed.def, field: l.handed.field, record: l.handed.record }];
+                handed += [Handed { at: a#index, def: l.handed.def, field: l.handed.field, record: l.handed.record, several: l.handed.several }];
               }
             }
           }
@@ -263,7 +301,11 @@ fn point(e: el::El, vars: el_vars::Vars, n: ir::Node, links: const vector<Handed
       if to < 0 {
         return ir::NdCall { def_nr: def_nr, args: na };
       }
-      for h in handed {
+      for h in rev(handed) {
+        if h.several {
+          na = na[0..h.at] + [h.record] + na[h.at..];
+          continue;
+        }
         na[h.at] = match el_ir::unspan(na[h.at]!) {
           NdInsert { items } => ir::NdInsert { items: items[0..len(items) - 1] + [h.record] },
           _ => h.record
@@ -337,8 +379,8 @@ fn version(e: el::El, d: integer, handed: const vector<Handed>, call: ir::Positi
   }
   key = "{d}:{home}";
   for h in handed {
-    name += "_{h.at}_{el::def(e, h.def).name}_{h.field}";
-    key += ":{h.at}:{h.def}:{h.field}";
+    name += "_{h.at}_{el::def(e, h.def).name}_{if h.several { "any" } else { h.field }}";
+    key += ":{h.at}:{h.def}:{h.field}:{h.several}";
   }
   if home != el::def(e, written).source {
     name += "_in_{per_file::get_source_label(e.placed, e.b, home)}";
@@ -449,6 +491,7 @@ fn read_node(e: el::El, d: integer, node: integer, name: text, handed: const vec
   open = match e.p.nodes[node] { SFn { body } => match e.p.nodes[body!] { SBlock { at: bat } => bat, _ => 0 }, _ => 0 };
   args: vector<el_definitions::Argument> = [];
   links: vector<integer> = [];
+  several: vector<el::LinkParameter> = [];
   for a in el::def(e, d).attributes {
     if a.hidden || starts_with(el::param_label(e, d, a#index), "__") {
       continue;
@@ -466,6 +509,11 @@ fn read_node(e: el::El, d: integer, node: integer, name: text, handed: const vec
     }
     held = "__of_{label}";
     args += [el_definitions::Argument { name: held, typedef: ir::TyReference { n: handed[at_h]!.def, dep: [] }, constant: false, name_made: true }];
+    if handed[at_h]!.several {
+      args += [el_definitions::Argument { name: label, typedef: el_types::without_deps(a.typedef[0] ?? ir::TyVoid), constant: a.value_const }];
+      several += [el::LinkParameter { link: label, record: held, field: handed[at_h]!.field }];
+      continue;
+    }
     // `v = &<record>.<field>;` ahead of the body.
     e.p.nodes += [SName { at: open, name: held, member: "", via: "", made: true }];
     e.p.nodes += [SMember { at: open, e: len(e.p.nodes) - 1, name: handed[at_h]!.field, args: [], call: false }];
@@ -508,6 +556,7 @@ fn read_node(e: el::El, d: integer, node: integer, name: text, handed: const vec
         el::lambda_restart(e, name);
         e.line = 0;
         e.first_pass = first;
+        e.link_parameters = [for l in several { l }];
         key = el_definitions::parse_function(e, at, name, [], ret, text_of, pre_args: args, made: true, ret_const: ret_const, ret_amp: ret_amp);
         if first {
           lay_out_new_records(e, from);

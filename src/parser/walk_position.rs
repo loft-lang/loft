@@ -369,6 +369,7 @@ impl Parser {
             self.context = saved_ctx;
             all_diags.extend(env.diagnostics);
         }
+        self.make_list_forms();
         self.follow_marked_calls();
 
         for (file, line, msg) in all_diags {

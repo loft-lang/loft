@@ -124,8 +124,8 @@ such a link, stay as they were (loft#3453).
 `struct S { es: vector<E>, by: hash<E[k]> }`, `f = add; f(s.es, 2)` added the record to the list and left the hash
 without it.  Which function `f` holds is not known at the call, so it is refused where the parameter is a `&` one:
 call the function by its name, which fills both now, or hand over the struct.  A function that writes
-`h[key] = record` is refused `s.by` for the same reason `s.by[key] = record` is, and a link that may name one of
-two lists is not handed on (loft#3466).
+`h[key] = record` is refused `s.by` for the same reason `s.by[key] = record` is, and a link that may name
+lists of two records is not handed on (loft#3466).
 
 **A JSON number is written back as the number it was.**  `12345678901234567890` in a `JsonValue` came back as
 `12345678901234567000`, `1e400` as `null`, and `-9223372036854775808` was null.  Such a number now keeps the
@@ -1241,8 +1241,34 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A loop over a key range reads its source once.**  `for p in made().a[1..9] { … }` called `made` again at
+every step, and `v[i]!.a[1..9]` went on in another collection when the loop's body changed `i`.  The same
+held for a partial key, `rev(…)`, a comprehension and a loop in a format string.  A closure in such a loop
+that keeps an element of a call's answer is now refused where the answer has an `operator drop`, as it was
+for a loop over the whole collection: put the answer in a variable first (#3281).
+
+**A loop over a `sorted` or an `index` in what a `!` holds no longer ends the program.**
+`for c in maybe(1)!.a { … }` stopped with "a store was freed twice" (#3283).
+
 **A choice between closures in a loop leaves none behind.**  A local that a loop gives `if c { h(i) } else { f }`, with
 `h` a function value, no longer leaves a closure of each pass in memory.
+
+**A link that may name either of two lists of one struct writes both of them and their index.**  After
+`w = &s.es; if c { w = &s.more; }`, with a hash of the same records beside the lists, `w.remove(i)`,
+`w.insert(i, r)`, `w[i] = r`, `w[i] = null`, a `#remove` in a walk, `w += other` and `w = []` changed one list
+and left the other, or the hash, as it was.  Every list and the hash follow now, and `i` is a place in the list
+`w` names.  A function that is handed `w` and a closure that captured it do the same.  Also,
+`w = [r] + w` filed the records of the list in the hash twice, with a link to one list as well (loft#3591).
+
+**A list handed on by one function to another comes back once.**  `fn copy(o: vector<A>) -> vector<A> { l = o;
+either(l, l) }`, where `either` answers one of its parameters from a `return`, gave every element twice, or no element
+where the answer was a list made in `copy`.  Functions that call each other in a circle did the same.  Nothing was
+reported (loft#3586).
+
+**A record answered through functions that call each other is not freed under its owner.**  A function that answers its
+parameter by way of one declared below it, which calls back, was taken to answer a new record.  Its caller freed that
+record, and the list it came from then showed another value, or the program stopped with "a store was freed twice"
+(loft#3582).
 
 **A list appended to the hash of an absent record goes nowhere in the interpreter too.**  `e.k[7].h += q` and
 `e.k[7].h = q`, with no record 7, stopped the interpreter; a compiled program went on (loft#3581).

@@ -1160,11 +1160,21 @@ fn moved_join_walk(b: ir::Bundle, val: ir::Node, f: ir::Function, out: vector<in
       if bl.name == "ncc" && len(bl.operators) > 0 {
         jt = binds::coalesce_holder(bl.operators);
         if jt >= 0 && scope_fn::is_join_moved(f, jt) {
-          out += [jt];
+          // `@FR-H-Free`: a copy variant copies the subject into the buffer, so the block hands on
+          // the copy and the subject's record stays the temp's.
+          answers: vector<ir::Node> = [];
+          scope_fn::value_tails(bl.operators[-1]!, answers);
+          handed = env_variable("LOFT_NO_COPIED_SUBJECT_KEPT") != null;
+          for a in answers {
+            match a { NdVar { n: an } => if an == jt { handed = true; }, _ => {} }
+          }
+          if handed {
+            out += [jt];
+          }
           // The buffers of a literal the subject's own arms build move with it, as a default's
           // do (loft#3177), and so does one a call hands back whole (loft#3538).
           holders = ncc_fallback_holders(bl.operators);
-          for op in bl.operators {
+          for op in bl.operators if handed {
             arm_holders(b, op, jt, f, holders);
           }
           for h in holders {

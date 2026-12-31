@@ -1,0 +1,3 @@
+use p;
+pub fn mk(n: integer) -> integer { if n > 990 { p::use_it(n) } else { n * 3 } }
+pub fn many(n: integer) -> integer { s = 0; for i in 0..n % 5 { s += mk(i); } s }

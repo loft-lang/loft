@@ -2124,7 +2124,7 @@ impl Cx<'_> {
     }
 
     /// `d`'s variables in the order C declares them: by [`Self::c_rank`], the unranked last.
-    /// By number unless `LOFT_RENUMBER_VARS` ranks them by the code (@PLN253 B7).
+    /// Ranked by the code; `LOFT_NO_RENUMBER_VARS` goes by number (@PLN253 B7).
     pub(crate) fn c_order(&self, d: u32, count: usize) -> Vec<usize> {
         let mut order: Vec<usize> = (0..count).collect();
         if crate::keys::renumber_vars_enabled() {
