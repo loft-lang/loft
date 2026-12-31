@@ -1,6 +1,21 @@
 # 253 — Design: one row per function
 
-**Status: a design to validate, not built.**  § What would prove it wrong is the validation;
+> "I want to be able to compile each function individually, in all cases (but we allow .c and .h split for glue). So
+> build that. But we can allow within file and between file (with ship) to include them for optimizations."
+
+(Owner: the goal of this design.)  Another function's body is therefore an optimisation's input and never an answer's: inside a
+file, and between files under `--ship`.  The test is § The test: with every other body gone, each
+function gives the same texts.
+
+> "And that is independed of the eventual performance, this is vital for a lil version of loft."
+
+> "And that is our short term goal. We can optimize the process later again when we need that but .c and .h split for
+> glue code should already do most of it."
+
+(Owner.)  So no step is weighed against speed, and none is done in Rust alone: loft in loft needs it as much.  What only makes
+a build faster (R6's rebuild lists, R8's memory) comes after every function compiles alone.
+
+**Status: being built, R0 first.**  § What would prove it wrong is the validation;
 nothing large is built before its answers are in.  It would replace steps 6a and 6b of
 [README.md](README.md), most of step 7, and the audit of step 8b.
 
@@ -13,6 +28,40 @@ nothing large is built before its answers are in.  It would replace steps 6a and
 A caller knows nothing else about the functions it calls.  What a header does not say, no build
 can use, the whole build included.  So a file built alone and the same file in a whole build
 read the same things, and equal units follow from the construction instead of from a census.
+
+> "So anything that is needed for correct code should be inside the header file"
+
+(Owner.)  It holds for both kinds of header:
+
+- **the loft header** (`.hdr` and its keys): the declarations and the own part of every fact.  An answer that hangs on more
+  functions is worked out from headers and nothing else.  A file of solved answers may exist only as a cache: without it
+  the same answers come out.
+- **the C header** (`.h`): what a function's C names of others.  A C text that needs anything besides its own body and the headers
+  is wrong, also when the C compiler accepts it.
+
+A body in a header is there for speed alone.  A fact that is missing is added to the header; it is never read from a body because the
+body happens to be there.
+
+### The loft header is the definitions, mapped, without their IR
+
+> "And the header file should just be a mmap of the definition structure without the IR attached."
+
+(Owner.)  So a fact is a FIELD of `Definition`, not a line of text, and a row is what the image holds of one function.
+
+- **Today it is half that.**  `<unit>.hdr` is an image of the file's definitions, `code` and `variables` empty, and each
+  definition of another file that they name is there as a stub.  Beside it lies `<unit>.hdr.keys`, a text: over the elaborator's 496
+  files 133 MB of images and 27 MB of text, of which 17 MB are `@fact` lines, 4 MB `@calls` and 4 MB `@mentions`.
+- **What goes into the definition**: every line of the text that is about one function (`@fact`, `@returns`, `@params`, `@writes`,
+  `@swept`, `@buffer`, `@never_mints`, `@closure_params`, `@calls`, `@mentions`, `@declared`, `@bodied`).  What is about the file
+  (`@use`, `@import`, `@alias`, `@source`, `@api`) becomes fields of the image's root.  The text file goes.
+- **A callee is a definition number**, of a stub where it is another file's.  Placing a file renumbers it like every other number
+  (`map_definition`), so a fact needs no name of its own for a function.  `@calls` spells keys only because it is text.
+- **In the program the same field is read**, whether the function was parsed or placed.  That takes the `*_elsewhere`
+  tables away, and the question "placed or parsed" with them.
+- **Still IR in a header today**: a generic's template and the other three bodies that travel (§ The IR stays inside its file).
+  Each needs its road before the sentence above is true; a constant's value and a default are values, and stay.
+- **Open**: a mapped image has the file's own numbering, and the program another.  Today the definitions are copied out
+  and renumbered.  Reading them where they lie needs the number of the file beside the number in it.
 
 ## What is wrong today
 
@@ -49,7 +98,7 @@ Three places hold what one function may know of another:
 |---|---|---|---|
 | **Declared** | the signature as the source has it; for a generic, its source text | the declaration sweep | yes |
 | **Own** | per fact: what the function's own body gives, and the term it takes from its callees | the walk of this body alone | yes |
-| **Concluded** | per fact: the answer | the solver, from the Own parts of all functions | no: a separate file of the program's state |
+| **Concluded** | per fact: the answer | the solver, from the Own parts of all functions | not needed: it follows from the headers |
 | **Body** | `code`, `variables` | the parser and the passes | no |
 
 Only the walk of the function itself reads its body.  With `code` and `variables` private to
@@ -149,9 +198,39 @@ road:
 | a default that may be a constant | the caller wants the value | the value is an answer in the row |
 
 The standard library is no exception: a body every unit has is read as that unit's own text, or not
-at all.  A copy across files is the C compiler's work, in the one unit of a `--ship` build.  The
+at all.  A copy across files is the C compiler's work, from the header text, in every build.  The
 debugger, live reload and the prompt keep every feature they have; whatever they read of a body is
 listed first (claim 11).
+
+### One compile gives two texts and a definition
+
+> "so we should compile into both C text and header text where the C text might be empty for the real glue functions. A
+> function can even split in both glue and C code where more optimal."
+
+> "So that is the way to let other files include the glue code via the C compiler. Inside the file we might directly
+> include functions because we know that it might have a single user."
+
+(Owner.)  A function is compiled alone, into header text (`.h`), C text (`.c`) and its definition with its facts.
+
+| Function | Header text | C text |
+|---|---|---|
+| glue: a getter, a wrapper | the whole function, `static inline` | empty |
+| ordinary | the prototype | the whole function |
+| split | the short common path, `static inline` | the rest, called from the header text |
+
+- **Between files the C compiler includes the glue**, from the `.h`, in every build.  The loft compiler reads no body of another
+  file for it.  `--ship` may put the C texts together for more.
+- **Inside a file loft may include a function directly.**  A function that is not `pub` and is never taken as a value has all its
+  users in the file, so the file knows when there is one.  Included at its single user, it needs no text of its own.
+  It stays an optimisation: with it off the function has its own text and the program means the same.
+- **The split of a function other files can call is decided by the function alone**, never by its callers, so its texts are the same in
+  every program.
+- **Headers in a circle**: a file's `.h` gives all prototypes first and the inline functions after them.
+- **Once in a program**: state, tables, the dispatch over function values and `main` have a C text of their own.
+- **What no C text replaces is a fact.**  A caller's loft compile has to know that a callee may move a list, since that decides which
+  copies and releases it writes.  Facts are fields of the mapped definition.
+
+Not decided: what makes a function glue or split, and what of a private function's facts a header still needs.
 
 ### Inlining is never needed for the answer
 
@@ -488,71 +567,21 @@ in [circle-files.md](circle-files.md).  Of the 15727 times a commit of December 
 
 No file is built sooner before R6.  R2 is the first point where the design can fail on a real fact.
 
-## The instrument: a flag that closes a body to other functions
+## The test: every other body really gone
 
 > "can we introduce a flag that will just remove the IR of functions after a file is finished to more easily find the
 > spots that still use them, in my opinion that should even work within a file because we should be able to work
 > without that data" — "it is fine to allow a set of functions on that flag"
 
-(Owner.)  **Status: designed, not built.**  It comes before R1 and goes when R7 is in.  It finds the reads a run makes; the
-490 sites of claim 9 stay the full list, and R7 is the proof.
+(Owner.)  With the IR apart from the definition, a compile is given the definitions of all functions and the IR of one.  Its two texts are
+compared with those of the whole build.  Nothing watches the reads: there is no other body to read.
 
-**The rule it checks:** a body is open to the function being worked on, and closed to every other one, in the same file
-too, at every moment.  "After a file is finished" cannot be the moment: every stage goes over all functions of the
-program before the next one starts, so no file is finished before the end.  "After the function's own walk" is too late as well:
-a caller that is walked first reads a body whose own walk is still to come.
-
-| Mode | A read of another function's body |
-|---|---|
-| `report` | is counted: the reading site, the function worked on, the function read |
-| `closed` | stops the run, unless the reading compiler function is on the list |
-| `remove` | cannot happen: the body is released after its last own walk; only bodies a listed reader needs are kept |
-
-`closed` can run from the first day, with every reader `report` finds on the list.  `remove` with that list
-would keep nearly every body, so it starts to mean something when the list is short.
-
-**What a run knows.**  `code` and `variables` get a type of their own that holds the number of its function; reading through it
-gives the site (`#[track_caller]`; tried in a small program).  Which function is worked on is said by the loop of the
-stage that goes over the functions, and by nothing else.  A routine that answers a fact about a callee never says it: its read would
-then count as the callee's own.
-
-**A closed body never reads as an empty one.**  "Does nothing" is a right answer for nearly every fact.  So the check sits in
-the read itself.  A special node in place of the body is not enough: every `match` with a `_` arm would take it
-in silence, in Rust and in loft.  Whether a function HAS a body stays askable: 29 sites ask only that.
-
-**The list** has one line for each compiler function that may read another body: file, name, reason.
-
-- By reader, not by the body that is read: one line is one place to repair.
-- It frees only reads of ANOTHER function's body, since one site often reads both kinds.
-- A small helper many facts go through must pass its caller's site on, or one line would stand for all of them.
-- A reader not on the list stops any run.  A line that is no longer needed shows only over the whole corpus, so that half is a
-  check of the nightly run.
-- The permanent lines: the copy of a function into its caller inside one file; a generic's template; the version made for a
-  caller; a lambda of a generic's instance; a default that may be a constant.
-- Tools that show or keep bodies are on it until R8 decides: `introspect`, the debugger, the prompt, the image,
-  the test dumps (claim 11).
-
-**What its numbers do not say.**  Many facts are kept after the first question, so a count is how often a body was walked for
-others, not how often the answer was used.  The variables are counted apart from the code: they outlive it (claim 11).
-
-**The memory gain does not show here.**  A function's body is needed by its own walks up to the last writer, and all bodies reach
-that point together.  The peak falls when a file is finished before the next one starts, which is R8.
-
-**Size of `report`, in Rust.**  Tried in a throwaway copy: with the two fields wrapped, the library stops at 308 places, nearly
-all an assignment or a construction that has to name the wrapper, and more may follow when these are cured.  The reads themselves compile unchanged.
-Besides that: the loops over all functions, 247 in the source, of which those that walk bodies must say which function is worked on;
-the counting; and a script that turns a site into file and function for the list.
-
-**In loft in loft it is larger.**  A field read cannot be caught there, so every read has to become a call of a reader:
-about 800 places that name `code` in 223 files and 760 that name `variables` in 188, counted by their text, so with some that
-are something else.  R7 needs the same change.  Whether the reader can learn its caller's place from `stack_trace()`, only for a read
-that is not the function's own, is not tried.
-
-**So the flag is built in Rust alone**, as a tool that goes again.  Every fact that moves to a row is still done in both halves:
-
-- the port has readers Rust does not have, so an empty list in Rust closes no fact for the port.  For each fact the port's own
-  places that name `code` for that question are looked up, and the step says which were found;
-- the port's reader calls come file by file, each with the fact at hand, never as one change over 223 files.
+- A place that asks for another function's IR stops loudly and names itself and the function.  It never gets an empty body, since "does
+  nothing" is a right answer for nearly every fact.
+- The set that is allowed is a list by reader, and only shrinks: including a function inside its file, a generic's template, the
+  version made for a caller, a constant default, and at first what the test finds.
+- A wrapper around `code` and `variables` that reports each read was tried and dropped: about 310 places read worse for it, and nothing
+  is gained at run time.
 
 ## The order of building, if it holds
 
@@ -562,7 +591,7 @@ in loft and in Rust in the same work.
 
 | Step | What | Red when wrong |
 |---|---|---|
-| R0 | the flag above, `report` and then `closed` with its list | a unit differs with the flag on; a planted read of another body is not seen |
+| R0 | the IR of a function apart from its definition; a compile gets one function's IR, and the test above | a text differs from the whole build's |
 | R1 | the reader, over today's data; it records its questions | a unit differs from before |
 | R2 | `disturbs` as a term, and the solver for it | an answer differs from `nulled_params_map`'s; finding 5's edit |
 | R3 | the other facts closed over calls (`swaps`, `whole_ref`, `dead_at`, `stored_pairs`, `removes`, `par_write`, `c_refuses`, `tuple_reads`), one at a time | the same, per fact |
