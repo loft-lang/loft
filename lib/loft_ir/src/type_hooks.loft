@@ -169,7 +169,7 @@ pub fn uncopied_closure(b: ir::Bundle, tp: text) -> text {
     if d.name == tp && len(d.attributes) > 0 && copy_hook_nr(b, d#index) != NONE && env_variable("LOFT_NO_CLOSURE_FIELD_REFUSE") == null {
       for a in d.attributes {
         if fn_field_record_with(b, a, hooks_of(b)) >= 0 {
-          return ". `operator copy` does not copy the closure that `{tp}.{a.name}` holds";
+          return ". `operator copy` does not copy the closure that `{tp}.{a.name}` holds: build a new `{tp}` with a closure of its own";
         }
       }
     }
