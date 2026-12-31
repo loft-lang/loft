@@ -352,6 +352,30 @@ impl Parser {
         };
     }
 
+    /// Which of a lambda's captures `ctx` name a place in a constant.  A name bound outside answers
+    /// with its own mark, one the enclosing lambda relays with what that lambda received.
+    pub(crate) fn enter_capture_constants(
+        &mut self,
+        ctx: &[(String, Type)],
+        outer_vars: &crate::variables::Function,
+        outer_context: u32,
+    ) {
+        let constants = ctx
+            .iter()
+            .filter_map(|(name, _)| {
+                let v = outer_vars.var(crate::variables::VarName::written(name));
+                let constant = if v == u16::MAX {
+                    self.capture_constants.get(name)
+                } else {
+                    self.constant_loops.get(&(outer_context, v))
+                };
+                constant.map(|c| (name.clone(), c.clone()))
+            })
+            .collect();
+        let saved = std::mem::replace(&mut self.capture_constants, constants);
+        self.capture_constants_saved.push(saved);
+    }
+
     /// What the walk `iter` of a slice (`v[1..]`) steps through, or `None` for any other source.
     pub(crate) fn slice_source(&self, iter: &Value) -> Option<Value> {
         crate::parser::convert::slice_iter_ivar(iter)

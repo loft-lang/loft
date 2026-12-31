@@ -2068,22 +2068,7 @@ impl Parser {
         let consts = self.const_captures(&ctx, outer_vars);
         let saved = std::mem::replace(&mut self.capture_const, consts);
         self.capture_const_saved.push(saved);
-        // A name bound outside answers with its own mark, one the enclosing lambda relays with
-        // what that lambda received.
-        let constants = ctx
-            .iter()
-            .filter_map(|(name, _)| {
-                let v = outer_vars.var(crate::variables::VarName::written(name));
-                let constant = if v == u16::MAX {
-                    self.capture_constants.get(name)
-                } else {
-                    self.constant_loops.get(&(outer_context, v))
-                };
-                constant.map(|c| (name.clone(), c.clone()))
-            })
-            .collect();
-        let saved = std::mem::replace(&mut self.capture_constants, constants);
-        self.capture_constants_saved.push(saved);
+        self.enter_capture_constants(&ctx, outer_vars, outer_context);
         // loft#1869 — which lambda each captured fn-ref local holds, read where the outer table is.
         let mut fn_lambdas = self.capture_fn_lambda.clone();
         for (name, tp) in &ctx {
