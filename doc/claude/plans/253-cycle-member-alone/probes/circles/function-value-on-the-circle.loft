@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-F-ParamHeap`.  The circle goes through a function value: what it calls is not named at the call, and it writes the caller's record.
+// EXPECT: 3 1
+
+struct Box { n: integer }
+fn again(f: fn(Box, integer), b: Box, d: integer) { if d > 0 { f(b, d - 1); } }
+fn step(b: Box, d: integer) { b.n += 1; again(step, b, d); }
+fn main() { b = Box { n: 0 }; step(b, 2); c = Box { n: 0 }; again(step, c, 1); println("{b.n} {c.n}"); }

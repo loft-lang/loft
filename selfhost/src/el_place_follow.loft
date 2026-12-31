@@ -230,7 +230,7 @@ pub fn returned_type(e: el::El, d: integer) -> ir::TypeT {
 
 // The body of function `d`; null for none.
 pub fn body_of(e: el::El, d: integer) -> ir::Node {
-  el::def(e, d).code[0] ?? ir::NdNull
+  el::body(e, d).code[0] ?? ir::NdNull
 }
 
 // Is `n` the read inside `x!` as a place spells it, `{ t = read; if !t panic; t }`?
@@ -641,6 +641,7 @@ fn leads_to_a_list(def: ir::Definition, i: integer) -> boolean {
 // closure record a function value brings, 65535 for none.
 fn call_event(e: el::El, f: ir::Function, d: integer, args: vector<ir::Node>, record: integer, follow: el_walk_rec::FollowPlace, body: FollowBody) -> Event {
   def = el::def(e, d);
+  def_body = el::body(e, d);
   if def.def_type != el::DT_FUNCTION {
     return nothing();
   }
@@ -648,7 +649,7 @@ fn call_event(e: el::El, f: ir::Function, d: integer, args: vector<ir::Node>, re
   if native && scope_pure_reuse::pure_native(e.b, d) {
     return nothing();
   }
-  params = el_walk_places::fn_arguments(def.variables);
+  params = el_walk_places::fn_arguments(def_body.variables);
   handed: vector<Handed> = [];
   for a in args {
     i = a#index;
@@ -675,7 +676,7 @@ fn call_event(e: el::El, f: ir::Function, d: integer, args: vector<ir::Node>, re
     }
     param = -1;
     for p in params {
-      if own::var_label(def.variables, p) == "__closure" {
+      if own::var_label(def_body.variables, p) == "__closure" {
         param = p;
         break;
       }
@@ -1048,11 +1049,12 @@ fn stopped(why: text) -> FollowEffect {
 
 pub fn callee_effect(e: el::El, d: integer, numbers: vector<integer?>, handed: vector<Handed>, seen: &vector<text>) -> FollowEffect {
   def = el::def(e, d);
+  def_body = el::body(e, d);
   if el_ir::unspan(body_of(e, d)) is NdNull {
     does = placed_effect(e, d, numbers, handed);
     return if does.why == "" && answers_beside_a_move(e, d, handed) { stopped(BESIDE_A_MOVE) } else { does };
   }
-  params = el_walk_places::fn_arguments(def.variables);
+  params = el_walk_places::fn_arguments(def_body.variables);
   out = no_effect();
   facts = FollowBody { names: [], targets: [], captures: [], held: -1, numbers: [] };
   read = false;
@@ -1072,7 +1074,7 @@ pub fn callee_effect(e: el::El, d: integer, numbers: vector<integer?>, handed: v
     seen += [key];
     if !read {
       read = true;
-      facts = body_facts(e, def.variables, body_of(e, d));
+      facts = body_facts(e, def_body.variables, body_of(e, d));
       for p in params {
         k = numbers[p#index];
         if p#index < len(numbers) && k != null {
@@ -1080,7 +1082,7 @@ pub fn callee_effect(e: el::El, d: integer, numbers: vector<integer?>, handed: v
         }
       }
     }
-    join_effect(out, effect_of(e, def.variables, body_of(e, d), under, facts, seen));
+    join_effect(out, effect_of(e, def_body.variables, body_of(e, d), under, facts, seen));
     if out.why != "" {
       return out;
     }
@@ -1097,7 +1099,7 @@ pub fn callee_effect(e: el::El, d: integer, numbers: vector<integer?>, handed: v
   }
   // The indices arrive behind the parameters the program wrote, each of which is the variable of its own
   // number.
-  closure = len([for p in params if own::var_label(def.variables, p) == "__closure" { 1 }]) > 0;
+  closure = len([for p in params if own::var_label(def_body.variables, p) == "__closure" { 1 }]) > 0;
   moved = len([for i in 0..written_params(def) if (params[i] ?? -1) != i { 1 }]) > 0;
   if len(numbers) + (if closure { 1 } else { 0 }) != len(def.attributes) || len(params) != len(def.attributes) || moved {
     return stopped("a function called with other parameters than it has");

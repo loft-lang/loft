@@ -59,7 +59,8 @@ pub(crate) fn own_length_locals(data: &Data, d: u32, vars: &Function) -> Vec<(u1
         return Vec::new();
     }
     let def = data.def(d);
-    let code = def.code();
+    let def_body = data.body(d);
+    let code = def_body.code();
     let mut found: Vec<(u16, u16)> = length_locals(code, data, vars)
         .into_iter()
         .filter(|(n, v)| {

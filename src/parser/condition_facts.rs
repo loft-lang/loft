@@ -10,6 +10,13 @@
 use super::{Parser, Value};
 use crate::variables::VarName;
 
+/// What ended a proof about `v`: a write to its place, or `v = &E`, which only points it elsewhere.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct ProofWrite {
+    v: u16,
+    place: bool,
+}
+
 /// Where the parser's fact stacks stood before a condition's facts were assumed
 /// ([`Parser::assume_condition`]); [`Parser::forget_facts`] truncates them back to it.
 #[must_use]
@@ -664,8 +671,8 @@ impl Parser {
         if self.first_pass {
             self.writes_ahead.insert(key, written.clone());
         }
-        for v in written {
-            self.end_proofs_of(v);
+        for w in written {
+            self.end_proofs_again(w);
         }
         r
     }
@@ -708,20 +715,44 @@ impl Parser {
     pub(crate) fn end_proofs_of(&mut self, v: u16) {
         // `@FR-N-Guard` — the proof ends at a write to the place, by whichever name: a link
         // bound to it, the name a link names, a second `&` parameter that may be handed it.
-        if !crate::env_once!(std::env::var_os("LOFT_NO_PLACE_PROOF_END").is_some()) {
-            for other in self.vars.same_place_names(v) {
-                self.end_proofs_by_name(other);
-            }
+        let names = if crate::env_once!(std::env::var_os("LOFT_NO_PLACE_PROOF_END").is_some()) {
+            Vec::new()
+        } else {
+            self.vars.same_place_names(v)
+        };
+        self.end_proofs_by(ProofWrite { v, place: true }, &names);
+    }
+
+    /// `@FR-N-Guard`, `@FR-B-Ref-Lvalue` — `v = &E` points `v` elsewhere and writes no place: the
+    /// proofs of `v` and of the links made through it end, those of another link into the same
+    /// container stand (`a = &l[i]!; b = &k[i]!`, and `a` is still present).
+    pub(crate) fn end_proofs_of_pointed(&mut self, v: u16) {
+        let names = self.vars.links_through(v);
+        self.end_proofs_by(ProofWrite { v, place: false }, &names);
+    }
+
+    /// [`Self::end_proofs_of`] or [`Self::end_proofs_of_pointed`], as `w` was made.
+    fn end_proofs_again(&mut self, w: ProofWrite) {
+        if w.place {
+            self.end_proofs_of(w.v);
+        } else {
+            self.end_proofs_of_pointed(w.v);
         }
-        self.end_proofs_by_name(v);
+    }
+
+    fn end_proofs_by(&mut self, w: ProofWrite, others: &[u16]) {
+        for &other in others {
+            self.end_proofs_by_name(other);
+        }
+        self.end_proofs_by_name(w.v);
         if let Some(log) = &mut self.proof_write_log {
-            log.push(v);
+            log.push(w);
         }
         if self.first_pass {
             let ctx = self.context;
             for ((c, ..), written) in &mut self.loop_writes_open {
-                if *c == ctx && !written.contains(&v) {
-                    written.push(v);
+                if *c == ctx && !written.contains(&w) {
+                    written.push(w);
                 }
             }
         }
@@ -824,8 +855,8 @@ impl Parser {
     /// runs earlier (`writes_ahead`, recorded on pass 1).
     pub(crate) fn apply_writes_ahead(&mut self, key: (u32, u32, u32)) {
         if let Some(written) = self.writes_ahead.get(&key).cloned() {
-            for v in written {
-                self.end_proofs_of(v);
+            for w in written {
+                self.end_proofs_again(w);
             }
         }
     }

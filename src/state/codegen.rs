@@ -180,7 +180,7 @@ impl State {
         // asks about (`Function::holds_str`).
         Self::mark_text_views(def_nr, data);
         self.adopt = Self::retbuf_adopt(def_nr, data);
-        let mut stack = Stack::new(data.def(def_nr).variables().clone(), data, def_nr, logging);
+        let mut stack = Stack::new(data.body(def_nr).variables().clone(), data, def_nr, logging);
         self.fused_away.clear();
         // `@FR-R-FrameHeadroom` — this function's height starts from nothing.
         self.gen_max_position = 0;
@@ -195,7 +195,7 @@ impl State {
                 b.kind() == ValueType::Block && b.as_block().operators().is_empty(),
             )
         } else {
-            let code = stack.data.def(def_nr).code();
+            let code = stack.data.body(def_nr).code();
             (
                 *code == Value::Null,
                 matches!(code, Value::Block(bl) if bl.operators.is_empty()),
@@ -306,9 +306,7 @@ impl State {
             data.definitions[def_nr as usize].code_position = start;
             data.definitions[def_nr as usize].code_length = self.code_pos - start;
             for (v_nr, pos) in arg_pos {
-                data.definitions[def_nr as usize]
-                    .variables
-                    .set_stack(v_nr, pos);
+                data.bodies[def_nr as usize].variables.set_stack(v_nr, pos);
             }
             self.record_frame_headroom(def_nr);
             self.patch_forward_calls(def_nr, start);
@@ -400,7 +398,7 @@ impl State {
             stack.data.dump(def_nr);
         }
         let mut started = HashSet::new();
-        for a in stack.data.def(def_nr).variables().arguments() {
+        for a in stack.data.body(def_nr).variables().arguments() {
             started.insert(a);
         }
         // Optional IR dump: set LOFT_IR=<name-filter> (or LOFT_IR=* for all user fns).
@@ -424,7 +422,7 @@ impl State {
                     let _ = stack.data.show_code(
                         &mut w,
                         &mut vars,
-                        stack.data.def(def_nr).code(),
+                        stack.data.body(def_nr).code(),
                         0,
                         true,
                     );
@@ -445,7 +443,7 @@ impl State {
             let body = IrNode::Store(stores, crate::ir_read::def_body_node(stores, *root, def_nr));
             self.generate_node(body, &mut stack, true);
         } else {
-            self.generate(stack.data.def(def_nr).code(), &mut stack, true);
+            self.generate(stack.data.body(def_nr).code(), &mut stack, true);
         }
         let mut stack_pos = Vec::new();
         let mut skip_free_vars = Vec::new();
@@ -506,7 +504,7 @@ impl State {
             }
         }
         for (v_nr, pos) in stack_pos.into_iter().enumerate() {
-            data.definitions[def_nr as usize]
+            data.bodies[def_nr as usize]
                 .variables
                 .set_stack(v_nr as u16, pos);
         }
@@ -514,13 +512,11 @@ impl State {
         // validate_slots can recognise intentional slot aliases and not report them
         // as conflicts.
         for v_nr in skip_free_vars {
-            data.definitions[def_nr as usize]
-                .variables
-                .set_skip_free(v_nr);
+            data.bodies[def_nr as usize].variables.set_skip_free(v_nr);
         }
         #[cfg(any(debug_assertions, test))]
         crate::variables::validate_slots(
-            &data.definitions[def_nr as usize].variables,
+            &data.bodies[def_nr as usize].variables,
             data,
             def_nr,
             // The V2 allocator is the ONLY allocator (the sanitizer-ci-lever plan) — every
@@ -1861,7 +1857,7 @@ impl State {
         }
         let a = crate::opt::ret_adopt::ret_adopt(data, def_nr)?;
         let gf = data.def_nr("OpGetField");
-        let bound = data.def(def_nr).code().any_node(&mut |n| {
+        let bound = data.body(def_nr).code().any_node(&mut |n| {
             matches!(n, Value::Set(v, x) if *v == a.v
                 && matches!(x.unspan(), Value::Call(f, args) if *f == gf
                     && matches!(args.as_slice(), [w, Value::Int(_), Value::Int(_)]
@@ -1990,14 +1986,14 @@ impl State {
         // interpreter's answer is another `Str`.  A work-text borrower is kept only when its
         // every bind is a literal or a format block (`StoreTextBorrows::work`'s format clause).
         let format_only = |v: u16| {
-            !data.def(def_nr).code().any_node(&mut |n| {
+            !data.body(def_nr).code().any_node(&mut |n| {
                 matches!(n, Value::Set(w, x) if *w == v && !matches!(x.unspan(),
                     Value::Text(_)) && !matches!(x.unspan(),
                     Value::Block(b) if b.name == "Formatted string"))
             })
         };
         let marked: Vec<u16> = {
-            let vars = data.def(def_nr).variables();
+            let vars = data.body(def_nr).variables();
             views
                 .keys()
                 .copied()
@@ -2017,7 +2013,7 @@ impl State {
         //   store, a return, a capture or a yield
         crate::rewrite_census::fired("R-SliceBorrow", slices);
         for v in marked {
-            data.def_mut(def_nr).variables.mark_text_view(v);
+            data.bodies[def_nr as usize].variables.mark_text_view(v);
         }
     }
 
@@ -5058,7 +5054,7 @@ impl State {
         // stdlib name (e.g. user `to_json` vs native `n_to_json` for JsonValue)
         // must go through OpCall, not OpStaticCall.
         let native_sym = stack.data.def(op).native().to_owned();
-        let has_user_body = *stack.data.def(op).code() != Value::Null;
+        let has_user_body = *stack.data.body(op).code() != Value::Null;
         let lib_lookup: &str = if !native_sym.is_empty() {
             &native_sym
         } else if has_user_body {
@@ -5802,7 +5798,7 @@ impl State {
             eprintln!(
                 "[generate_var] IR of {}:\n{:?}",
                 stack.data.def(stack.def_nr).name(),
-                stack.data.def(stack.def_nr).code()
+                stack.data.body(stack.def_nr).code()
             );
         }
         assert!(

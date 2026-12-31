@@ -52,20 +52,21 @@ pub fn kept_closure_refusals(b: ir::Bundle, std_end: integer) -> vector<scope_re
   closure_op = scope_fn::def_nr(b, "OpFnRefClosure");
   for d_nr in std_end..len(b.data.definitions) {
     def = b.data.definitions[d_nr]!;
-    if def.def_type != 1 || len(def.code) == 0 {
+    def_body = b.data.bodies[d_nr]!;
+    if def.def_type != 1 || len(def_body.code) == 0 {
       continue;
     }
     before = len(out);
-    if kept && captures_in_loop(def.code[0]!, false, set_op, closure_op) {
-      refuse_in(b, def, set_op, closure_op, out);
+    if kept && captures_in_loop(def_body.code[0]!, false, set_op, closure_op) {
+      refuse_in(b, def, def_body, set_op, closure_op, out);
     }
-    if rebound && len(out) == before && captures_in_loop(def.code[0]!, true, set_op, closure_op) {
+    if rebound && len(out) == before && captures_in_loop(def_body.code[0]!, true, set_op, closure_op) {
       body = Body { set_op: set_op, closure_op: closure_op, copy_op: scope_fn::def_nr(b, "OpCopyRecord"), copies: [], sets: [], captures: [], returns: [], loops: 0 };
-      walk(def.code[0]!, [], def.position.line, body);
-      refuse_rebound(b, body, def, out);
+      walk(def_body.code[0]!, [], def.position.line, body);
+      refuse_rebound(b, body, def, def_body, out);
     }
-    if kept && binds_an_answer(def.code[0]!, def.variables) {
-      refuse_chains(b, def, rebound, out);
+    if kept && binds_an_answer(def_body.code[0]!, def_body.variables) {
+      refuse_chains(b, def, def_body, rebound, out);
     }
   }
   out
@@ -88,9 +89,9 @@ fn binds_an_answer(n: ir::Node, f: ir::Function) -> boolean {
 // `@C211`, `@C218`, `@FR-L-CapOwn` (loft#3401) — the refusals for a closure a call makes over one a
 // call made, kept from outside the loop: an inner loop makes the first one, or a block gives its
 // name another (`scope_wrapper_chains`).
-fn refuse_chains(b: ir::Bundle, def: ir::Definition, rebound: boolean, out: vector<scope_reshape_refusals::ReshapeRefusal>) {
-  f = def.variables;
-  code = def.code[0]!;
+fn refuse_chains(b: ir::Bundle, def: ir::Definition, def_body: ir::Body, rebound: boolean, out: vector<scope_reshape_refusals::ReshapeRefusal>) {
+  f = def_body.variables;
+  code = def_body.code[0]!;
   body = Body { set_op: scope_fn::def_nr(b, "OpSetDbRef"), closure_op: scope_fn::def_nr(b, "OpFnRefClosure"), copy_op: scope_fn::def_nr(b, "OpCopyRecord"), copies: [], sets: [], captures: [], returns: [], loops: 0 };
   walk(code, [], def.position.line, body);
   before = len(out);
@@ -121,8 +122,8 @@ pub fn first_bind(body: Body, x: integer, f: ir::Function) -> integer {
   -1
 }
 
-fn refuse_rebound(b: ir::Bundle, body: Body, def: ir::Definition, out: vector<scope_reshape_refusals::ReshapeRefusal>) {
-  f = def.variables;
+fn refuse_rebound(b: ir::Bundle, body: Body, def: ir::Definition, def_body: ir::Body, out: vector<scope_reshape_refusals::ReshapeRefusal>) {
+  f = def_body.variables;
   // `(name, line)` in pairs: one refusal for a name on a line.
   told: vector<integer> = [];
   mixed_too = env_variable("LOFT_NO_MIXED_CLOSURE_REFUSAL") == null;
@@ -526,11 +527,11 @@ fn mentions(n: ir::Node, names: vector<integer>) -> boolean {
   false
 }
 
-fn refuse_in(b: ir::Bundle, def: ir::Definition, set_op: integer, closure_op: integer, out: vector<scope_reshape_refusals::ReshapeRefusal>) {
-  f = def.variables;
+fn refuse_in(b: ir::Bundle, def: ir::Definition, def_body: ir::Body, set_op: integer, closure_op: integer, out: vector<scope_reshape_refusals::ReshapeRefusal>) {
+  f = def_body.variables;
   body = Body { set_op: set_op, closure_op: closure_op, copy_op: scope_fn::def_nr(b, "OpCopyRecord"), copies: [], sets: [], captures: [], returns: [], loops: 0 };
-  walk(def.code[0]!, [], def.position.line, body);
-  given = scope_capture_copy::held_of(def.code[0]!, f);
+  walk(def_body.code[0]!, [], def.position.line, body);
+  given = scope_capture_copy::held_of(def_body.code[0]!, f);
   returns_a_closure = scope_fn::base(def.returned[0] ?? ir::TyVoid) is TyFunction;
   told: vector<Capture> = [];
   for c in body.captures {

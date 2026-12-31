@@ -47,7 +47,7 @@ pub fn rewrite(data: &mut Data, database: &mut crate::database::Stores, d_nr: u3
         return;
     }
     let pushes: [u32; 4] = PUSHES.map(|(n, _)| data.def_nr(n));
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     if code.any_node(&mut |n| matches!(n, Value::Call(d, _) if pushes.contains(d))) {
         let cx = Cx {
             data,
@@ -63,7 +63,7 @@ pub fn rewrite(data: &mut Data, database: &mut crate::database::Stores, d_nr: u3
         collect_types(&code, &cx, database, &mut tps);
         visit(&mut code, &cx, &tps);
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
 }
 
 struct Cx<'a> {
@@ -160,7 +160,7 @@ fn vector_type(target: &Value, cx: &Cx, database: &mut crate::database::Stores) 
     match target.unspan() {
         Value::Call(d, a) if *d == cx.get_field => int(&a[2]),
         Value::Var(v) => {
-            let Type::Vector(elem, _) = cx.data.def(cx.d_nr).variables().tp(*v).base() else {
+            let Type::Vector(elem, _) = cx.data.body(cx.d_nr).variables().tp(*v).base() else {
                 return None;
             };
             let elem_tp = cx.data.vector_element_type(elem, database)?;

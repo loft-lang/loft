@@ -234,7 +234,7 @@ fn calls_keep(b: ir::Bundle, v: ir::Node) -> boolean {
 
 // The top-level statements of `f`'s body, flattened; empty where the body is no block.
 fn body_ops(b: ir::Bundle, f: integer) -> vector<ir::Node> {
-  def = b.data.definitions[f]!;
+  def = b.data.bodies[f]!;
   if len(def.code) == 0 {
     return [];
   }
@@ -277,7 +277,7 @@ fn keep_in(b: ir::Bundle, then: ir::Node) -> vector<integer> {
 // proved false at a rotate's call, ONE `@FR-R-Compact` keep, and statements that read neither the
 // field nor anything a call could reach.
 fn keep_of(b: ir::Bundle, f: integer) -> vector<integer> {
-  vars = b.data.definitions[f]!.variables.variables;
+  vars = b.data.bodies[f]!.variables.variables;
   if len(vars) < 2 || !vars[0]!.argument || !vars[1]!.argument {
     return [];
   }

@@ -1,0 +1,9 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-O-Buffer`.  A text built around the answer of the circle: each part stands once and in its place.
+// EXPECT: (3[2(1[0]1)2]3) [1(0)1]
+
+fn round(n: integer) -> text { if n == 0 { return "(0)"; } "({n}{square(n - 1)}{n})" }
+fn square(n: integer) -> text { if n == 0 { return "[0]"; } "[{n}{round(n - 1)}{n}]" }
+fn main() { println("{round(3)} {square(1)}"); }

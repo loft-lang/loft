@@ -125,11 +125,12 @@ pub fn rewrite_program(b: ir::Bundle) {
   }
   w = opt_writes::new_writes(b);
   for d in b.data.definitions {
-    if d.def_type != 1 || len(d.code) == 0 || !has_copy(d.code[0]!) {
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type != 1 || len(d_body.code) == 0 || !has_copy(d_body.code[0]!) {
       continue;
     }
     opt_writes::set_home(b, w, d#index);
-    nc = rewrite(b, w, d#index, d.code[0]!);
-    b.data.definitions[d#index].code = [nc];
+    nc = rewrite(b, w, d#index, d_body.code[0]!);
+    b.data.bodies[d#index].code = [nc];
   }
 }

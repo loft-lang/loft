@@ -302,7 +302,7 @@ fn reads_var(n: ir::Node, v: integer) -> boolean {
 
 // `variables`: every variable's name and type, the records read in place and the unused
 // temporaries; any other non-scalar variable declines (`why`).
-fn variables(b: ir::Bundle, d: ir::Definition, appender: boolean, l: Leaf) -> text {
+fn variables(b: ir::Bundle, d: ir::Body, appender: boolean, l: Leaf) -> text {
   f = d.variables;
   file = if appender || off_reader() { -1 } else { lower::find(b, "File") ?? -1 };
   for x in f.variables {
@@ -340,10 +340,11 @@ fn var_by_name(f: ir::Function, name: text) -> integer {
 #long "inherited"
 fn admit(b: ir::Bundle, d: integer) -> Leaf {
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   if def.def_type != 1 {
     return refuse("not a function");
   }
-  bl = match def.code[0] ?? ir::NdNull { NdBlock { block } => block[0]!, _ => return refuse("no loft body") };
+  bl = match def_body.code[0] ?? ir::NdNull { NdBlock { block } => block[0]!, _ => return refuse("no loft body") };
   if def.c_sig != "" {
     return refuse("a #c_twin, whose C routine the C backend calls");
   }
@@ -365,14 +366,14 @@ fn admit(b: ir::Bundle, d: integer) -> Leaf {
     return refuse("a non-scalar result");
   }
   l = refuse("");
-  why = variables(b, def, appender, l);
+  why = variables(b, def_body, appender, l);
   if why != "" {
     return refuse(why);
   }
   if appender && len(l.records) == 0 {
     return refuse("a void body with no record to append to");
   }
-  f = def.variables;
+  f = def_body.variables;
   for a in def.attributes {
     v = var_by_name(f, a.name);
     if v == 65535 || !scope_fn::is_argument(f, v) {
@@ -397,7 +398,7 @@ fn admit(b: ir::Bundle, d: integer) -> Leaf {
         return refuse("an appender that rebinds its record");
       }
       u = Uses { all: 0, hit: 0 };
-      record_uses(b, def.code[0]!, r, u);
+      record_uses(b, def_body.code[0]!, r, u);
       if u.all != u.hit {
         return refuse("an appender that reads its record other than to push");
       }
@@ -436,7 +437,7 @@ fn admit(b: ir::Bundle, d: integer) -> Leaf {
   }
   for r in l.records {
     u = Uses { all: 0, hit: 0 };
-    file_uses(b, def.code[0]!, r, u);
+    file_uses(b, def_body.code[0]!, r, u);
     if u.all != u.hit {
       return refuse("a reader that uses its file other than to read a scalar");
     }
@@ -1168,15 +1169,16 @@ pub fn rewrite_program(b: ir::Bundle, observes_entries: boolean = false) -> inte
   r = Reduce { ops: ops, p: opt_non_sentinel::new_ir_proof(b), calls: opt_range::new_calls(), nn: [], count: 0 };
   total = 0;
   for d in b.data.definitions {
-    if !ir_pass_tree::has_body(d) {
+    d_body = &b.data.bodies[d#index]!;
+    if !ir_pass_tree::has_body(d, d_body) {
       continue;
     }
     caller = d#index;
-    code = d.code[0]!;
+    code = d_body.code[0]!;
     if blocked(code) || !calls_a_leaf(code, caller, leaf_of) {
       continue;
     }
-    f = &b.data.definitions[caller].variables;
+    f = &b.data.bodies[caller].variables;
     if f == null {
       continue;
     }
@@ -1187,7 +1189,7 @@ pub fn rewrite_program(b: ir::Bundle, observes_entries: boolean = false) -> inte
     if c.n == 0 {
       continue;
     }
-    b.data.definitions[caller].code = [nc];
+    b.data.bodies[caller].code = [nc];
     r.nn = opt_non_sentinel::non_sentinel_vars(b, r.p, caller);
     rv = opt_range::range_vars(b, r.p, r.calls, caller, r.nn, []);
     count = len(f.variables);
@@ -1203,7 +1205,7 @@ pub fn rewrite_program(b: ir::Bundle, observes_entries: boolean = false) -> inte
     if trace() {
       eprintln("inline-leaf: fn {d.name} — {c.n} call(s) inlined, {k.masks} mask/fallback(s), {k.singles} single use(s), {k.scales} scale fold(s)");
     }
-    b.data.definitions[caller].code = [nc];
+    b.data.bodies[caller].code = [nc];
     ir_pass_tree::relayout(b, caller);
     total += c.n;
   }

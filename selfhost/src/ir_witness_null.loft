@@ -282,10 +282,11 @@ pub fn rewrite_program(b: ir::Bundle) {
     return;
   }
   for d in b.data.definitions {
-    if d.def_type != 1 || !binds::is_loft_defined(d) || len(d.code) == 0 {
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type != 1 || !binds::is_loft_defined(d, d_body) || len(d_body.code) == 0 {
       continue;
     }
-    f = d.variables;
+    f = d_body.variables;
     owners: vector<integer> = [];
     witnesses: vector<integer> = [];
     for x in 0..scope_fn::count(f) {
@@ -300,9 +301,9 @@ pub fn rewrite_program(b: ir::Bundle) {
     }
     cx = Ctx { b: b, owners: owners, witnesses: witnesses, sentinel: sentinel, distinct: distinct, present: present, removed: 0, changed: false };
     facts = Facts { known: [], tainted: [] };
-    code = walk(cx, d.code[0]!, facts);
+    code = walk(cx, d_body.code[0]!, facts);
     if cx.changed {
-      b.data.definitions[d#index].code = [code];
+      b.data.bodies[d#index].code = [code];
     }
   }
 }

@@ -570,7 +570,7 @@ pub fn note_step(r: Run, g: Graph, main: boolean, msg: text) {
 }
 
 pub fn source_local(r: Run, x: integer) -> boolean {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   vars = f.variables;
   vx = if x >= len(vars) && x != RESULT_VAR {
     (x & 32752) >> 4

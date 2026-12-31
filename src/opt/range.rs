@@ -230,7 +230,7 @@ pub fn range<F: RangeFacts + ?Sized>(
                 return rv.field(*p, i64::from(*f));
             }
             op_range(data, nn, rv, def.name(), args, depth)
-                .or_else(|| call_range(data, nn, rv, def, args, None, depth))
+                .or_else(|| call_range(data, nn, rv, *d_nr, args, None, depth))
         }
         _ => None,
     }
@@ -424,11 +424,12 @@ fn call_range<F: RangeFacts + ?Sized>(
     data: &Data,
     nn: &HashMap<u16, bool>,
     rv: &F,
-    def: &crate::data::Definition,
+    def_nr: u32,
     args: &[Value],
     elem: Option<u16>,
     depth: u8,
 ) -> Option<Range> {
+    let (def, def_body) = (data.def(def_nr), data.body(def_nr));
     // The value an exit answers, or its element `elem` when the call is read as a tuple.
     let answer = |nn: &HashMap<u16, bool>, rv: &Ranges, e: &Value, depth: u8| match elem {
         None => range(data, nn, rv, e, depth),
@@ -437,14 +438,14 @@ fn call_range<F: RangeFacts + ?Sized>(
     if depth >= CALL_DEPTH || out_of_sight(data, def) {
         return None;
     }
-    let Value::Block(body) = def.code() else {
+    let Value::Block(body) = def_body.code() else {
         return None;
     };
     let attrs = def.attributes();
     if attrs.len() != args.len() {
         return None;
     }
-    let vars = def.variables();
+    let vars = def_body.variables();
     let mut nn2: HashMap<u16, bool> = HashMap::new();
     let mut rv2 = Ranges::default();
     let mut key: Vec<Option<Range>> = Vec::with_capacity(args.len());
@@ -489,8 +490,8 @@ fn call_range<F: RangeFacts + ?Sized>(
         m.long_depth += 1;
     });
     // The longer body: its own facts under the parameters' seeds.
-    let code = def.code();
-    let callee_nn = super::non_sentinel::non_sentinel_vars(data, def.variables(), code);
+    let code = def_body.code();
+    let callee_nn = super::non_sentinel::non_sentinel_vars(data, def_body.variables(), code);
     let seeded = Ranges {
         vars: rv2.vars,
         ..Ranges::default()
@@ -607,10 +608,11 @@ pub fn elem_range<F: RangeFacts + ?Sized>(
         Value::Return(inner) => elem_range(data, nn, rv, inner, i, depth),
         Value::Call(d, args) if (*d as usize) < data.definitions.len() => {
             let def = data.def(*d);
-            if !def.is_loft_defined() {
+            let def_body = data.body(*d);
+            if !def.is_loft_defined(def_body) {
                 return None;
             }
-            call_range(data, nn, rv, def, args, Some(i), depth)
+            call_range(data, nn, rv, *d, args, Some(i), depth)
         }
         _ => None,
     }
@@ -1166,7 +1168,7 @@ fn seed_accumulators(
             .iter()
             .position(|arg| matches!(arg.unspan(), Value::Var(var) if *var == acc))?;
         let param = u16::try_from(param).ok()?;
-        let body = &data.def(callee).code;
+        let body = &data.body(callee).code;
         if matches!(body, Value::Null) {
             return None;
         }
@@ -1544,6 +1546,7 @@ pub fn blocker<F: RangeFacts + ?Sized>(
                 return "a call of another shape";
             }
             let def = data.def(*d_nr);
+            let def_body = data.body(*d_nr);
             let name = def.name();
             if plain_form(name, args.len()).is_some()
                 || matches!(name, "OpLandInt" | "OpLorInt" | "OpEorInt" | "OpSRightInt")
@@ -1568,7 +1571,7 @@ pub fn blocker<F: RangeFacts + ?Sized>(
             if name.starts_with("OpConv") || name.starts_with("OpCast") {
                 return "a conversion";
             }
-            if def.is_loft_defined() {
+            if def.is_loft_defined(def_body) {
                 return "a user call's result";
             }
             "a native call's result"

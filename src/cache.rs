@@ -121,7 +121,10 @@ use sha2::{Digest, Sha256};
 /// 31 — `DbType` carries the functions a text can name in a slot of a function value
 /// (`function_names` at byte 32, `function_nrs` at byte 36, `complex` moved 32 → 40, stride
 /// 40 → 48).
-const CACHE_FORMAT_VERSION: u8 = 31;
+///
+/// 32 — a definition's `code` and `variables` are in a `Body` beside it (`Data::bodies` at byte 12):
+/// `Definition` is what a header maps, stride 232 → 208.
+const CACHE_FORMAT_VERSION: u8 = 32;
 
 /// Loft crate version — a release bump invalidates every cache.
 const LOFT_VERSION: &str = env!("CARGO_PKG_VERSION");

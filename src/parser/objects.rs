@@ -3737,7 +3737,7 @@ impl Parser {
                 }
                 self.lexer.revert(link);
             } else if self.data.def_type(d_nr) == DefType::Constant {
-                let mut const_code = self.data.def(d_nr).code().clone();
+                let mut const_code = self.data.body(d_nr).code().clone();
                 let const_tp = self.data.def(d_nr).returned().clone();
                 self.read_untyped_constant = self.first_pass && const_tp.has_unknown();
                 // loft#962 — a constant reached before pass 2 has re-read its own

@@ -35,8 +35,8 @@ pub(super) fn elide_borrows(data: &mut Data, fresh: &[u32]) {
         }
         let plans = crate::use_analysis::elision_plans(
             d_nr,
-            &data.def(d_nr).code,
-            &data.def(d_nr).variables,
+            &data.body(d_nr).code,
+            &data.body(d_nr).variables,
             data,
         );
         if plans.is_empty() {
@@ -57,14 +57,14 @@ pub(super) fn elide_borrows(data: &mut Data, fresh: &[u32]) {
                 crate::copy_manifest::note_elided_copy(data, d_nr, p.var, *src);
             }
             for &e in &p.borrowers {
-                data.definitions[d_nr as usize]
+                data.bodies[d_nr as usize]
                     .variables
                     .make_independent(e, p.var);
-                data.definitions[d_nr as usize]
+                data.bodies[d_nr as usize]
                     .variables
                     .depend(e, p.source_base);
             }
-            let vars = &mut data.definitions[d_nr as usize].variables;
+            let vars = &mut data.bodies[d_nr as usize].variables;
             vars.make_independent(p.var, p.vdb);
             vars.depend(p.var, p.source_base);
             elide_v.insert(p.var, p.source);
@@ -77,9 +77,9 @@ pub(super) fn elide_borrows(data: &mut Data, fresh: &[u32]) {
             op_set_int,
             op_free,
         };
-        let mut code = data.def(d_nr).code.clone();
+        let mut code = data.body(d_nr).code.clone();
         elide_rewrite(&mut code, &elide_v, &elide_vdb, &ops);
-        data.definitions[d_nr as usize].code = code;
+        data.bodies[d_nr as usize].code = code;
     }
 }
 
@@ -224,7 +224,7 @@ pub(super) fn move_elide(data: &mut Data, stores: &crate::database::Stores, fres
         // Plan-based rewrites (Record / Construct) key off these; the structural `a.field = base`
         // rewrite (B1.3d) does not — so we do NOT early-continue on an empty plan set.
         let plans = crate::use_analysis::move_plans(data, d_nr);
-        let mut code = data.def(d_nr).code.clone();
+        let mut code = data.body(d_nr).code.clone();
         // Vars to suppress the (later `variables()`-emitted) scope-exit free for — the moved-out
         // owned store now lives in the destination, so its null slot must not be freed.
         let mut skip: HashSet<u16> = HashSet::default();
@@ -254,7 +254,7 @@ pub(super) fn move_elide(data: &mut Data, stores: &crate::database::Stores, fres
             collect_move_dest(
                 &code,
                 &mo,
-                &data.def(d_nr).variables,
+                &data.body(d_nr).variables,
                 &rec_sources,
                 &bad_containers,
                 &def_order,
@@ -266,7 +266,7 @@ pub(super) fn move_elide(data: &mut Data, stores: &crate::database::Stores, fres
             // `collect_move_disturbed`.
             let mut disturbed: HashSet<u16> = HashSet::default();
             collect_move_disturbed(&code, &mo, mo.op_copy_record, 0, &dest, &mut disturbed);
-            let mut names = Names::new(&code, &data.def(d_nr).variables, data, co.op_append);
+            let mut names = Names::new(&code, &data.body(d_nr).variables, data, co.op_append);
             disturbed.extend(not_built_in_place(
                 &code,
                 &rec_sources,
@@ -320,7 +320,7 @@ pub(super) fn move_elide(data: &mut Data, stores: &crate::database::Stores, fres
                 .collect();
             // B1.3b — reorder-free field-appends (`x.field += src`, container already exists).
             let mut moved_into: HashMap<u16, u16> = HashMap::default();
-            let mut names = Names::new(&code, &data.def(d_nr).variables, data, co.op_append);
+            let mut names = Names::new(&code, &data.body(d_nr).variables, data, co.op_append);
             construct_move_rewrite(
                 &mut code,
                 &mut names,
@@ -344,7 +344,7 @@ pub(super) fn move_elide(data: &mut Data, stores: &crate::database::Stores, fres
             // not merely unrecorded, it is not there.  Re-pointing states the fact the rewrite
             // created rather than exempting the symptom by name.
             for (&src, &cvar) in &moved_into {
-                let vars = &mut data.definitions[d_nr as usize].variables;
+                let vars = &mut data.bodies[d_nr as usize].variables;
                 for v in 0..vars.next_var() {
                     if v != src && vars.tp(v).depend().contains(&src) {
                         vars.make_independent(v, src);
@@ -359,9 +359,9 @@ pub(super) fn move_elide(data: &mut Data, stores: &crate::database::Stores, fres
             // allowed only if genuinely never mutated.
             let mut written: HashSet<u16> = HashSet::default();
             crate::parser::find_written_vars(
-                &data.def(d_nr).code,
+                &data.body(d_nr).code,
                 data,
-                data.def(d_nr).variables(),
+                data.body(d_nr).variables(),
                 &mut written,
                 &mut HashMap::default(),
             );
@@ -369,7 +369,7 @@ pub(super) fn move_elide(data: &mut Data, stores: &crate::database::Stores, fres
                 &mut code,
                 &con_sources,
                 &co,
-                &data.def(d_nr).variables,
+                &data.body(d_nr).variables,
                 &written,
                 &bad_containers,
                 &escaping,
@@ -380,11 +380,11 @@ pub(super) fn move_elide(data: &mut Data, stores: &crate::database::Stores, fres
         // B1.3d — the `a.field = base` whole-vector replacement (the `__p154_rhs` idiom): a DOUBLE
         // copy (`base → __p154_rhs → a.field`, with an `OpClearVector`). Its source is a temp, so it
         // is NOT a MovePlan — this rewrite is STRUCTURAL and must run regardless of `con_sources`.
-        construct_replace_rewrite(&mut code, &co, &data.def(d_nr).variables, data, &mut skip);
+        construct_replace_rewrite(&mut code, &co, &data.body(d_nr).variables, data, &mut skip);
 
-        data.definitions[d_nr as usize].code = code;
+        data.bodies[d_nr as usize].code = code;
         for &s in &skip {
-            data.definitions[d_nr as usize].variables.set_skip_free(s);
+            data.bodies[d_nr as usize].variables.set_skip_free(s);
         }
     }
 }

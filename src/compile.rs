@@ -394,7 +394,7 @@ fn store_trace_names(
         let Some(len) = instruction_len(bytecode, pc as usize, data) else {
             continue;
         };
-        let var_name = data.def(owner[&start]).variables().name(v).to_string();
+        let var_name = data.body(owner[&start]).variables().name(v).to_string();
         names.add_var(pc, var_name, len as u32);
     }
     names
@@ -428,20 +428,25 @@ fn bytecode_trace(state: &State, data: &Data) {
     ops.sort_unstable();
     for (code, d) in ops {
         let def = data.def(d);
+        let def_body = data.body(d);
         let class = ["hot", "normal", "cold"][usize::from(def.op_priority)];
         let args: Vec<String> = def
             .attributes()
             .iter()
             .map(|a| {
                 let kind = if a.mutable { "m" } else { "c" };
-                format!("{}:{kind}:{}", a.name, a.typedef.show(data, &def.variables))
+                format!(
+                    "{}:{kind}:{}",
+                    a.name,
+                    a.typedef.show(data, &def_body.variables)
+                )
             })
             .collect();
         let _ = writeln!(
             out,
             "op\t{code}\t{}\t{class}\t{}\t{}",
             def.name(),
-            def.returned().show(data, &def.variables),
+            def.returned().show(data, &def_body.variables),
             args.join(" ")
         );
     }
@@ -648,8 +653,8 @@ pub fn show_ir_only(writer: &mut dyn Write, data: &Data, config: &LogConfig) -> 
             continue;
         }
         write!(writer, "{} ", data.def(d_nr).header(data, d_nr))?;
-        let mut vars = Function::copy(data.def(d_nr).variables());
-        data.show_code(writer, &mut vars, data.def(d_nr).code(), 0, false)?;
+        let mut vars = Function::copy(data.body(d_nr).variables());
+        data.show_code(writer, &mut vars, data.body(d_nr).code(), 0, false)?;
         writeln!(writer, "\n")?;
     }
     Ok(())
@@ -799,8 +804,8 @@ pub fn show_code(
         }
         if config.phases.ir {
             write!(writer, "{} ", data.def(d_nr).header(data, d_nr))?;
-            let mut vars = Function::copy(data.def(d_nr).variables());
-            data.show_code(writer, &mut vars, data.def(d_nr).code(), 0, false)?;
+            let mut vars = Function::copy(data.body(d_nr).variables());
+            data.show_code(writer, &mut vars, data.body(d_nr).code(), 0, false)?;
             writeln!(writer, "\n")?;
         }
         if config.phases.bytecode {
@@ -810,7 +815,7 @@ pub fn show_code(
         if config.show_variables {
             write!(writer, "variables for {}:", data.def(d_nr).position().file)?;
             writeln!(writer, "{}", data.def(d_nr).header(data, d_nr))?;
-            dump_variables(writer, data.def(d_nr).variables(), data)?;
+            dump_variables(writer, data.body(d_nr).variables(), data)?;
         }
     }
     Ok(())
@@ -844,9 +849,10 @@ pub fn disassemble(
     data: &Data,
 ) -> Result<(), Error> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let start = def.code_position as usize;
     let end = start + def.code_length as usize;
-    let vars = def.variables();
+    let vars = def_body.variables();
 
     let targets = collect_jump_targets(bytecode, start, end, data);
     writeln!(writer, "--- {} ---", def.name())?;
@@ -1533,10 +1539,10 @@ mod decode_tests {
             let mut code = Vec::new();
             let _ = state.dump_code(&mut code, d, data, false);
             let _ = crate::file_access::write(format!("{dir}/{side}_bc.txt"), code);
-            let def = data.def(d);
+            let def_body = data.body(d);
             let _ = crate::file_access::write(
                 format!("{dir}/{side}.txt"),
-                format!("{:#?}\n{:#?}", def.variables, def.code),
+                format!("{:#?}\n{:#?}", def_body.variables, def_body.code),
             );
         }
     }

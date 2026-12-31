@@ -38,9 +38,10 @@ impl VrFn {
         let locals = cx.vr_locals(d);
         let key = vr.fns.get(&d).copied();
         let def = data.def(d);
+        let def_body = data.body(d);
         let phantom = key
             .and_then(|_| crate::opt::attrs::ret_buffer_attr(def))
-            .map(|a| def.variables().var(def.attributes()[a].var_name()))
+            .map(|a| def_body.variables().var(def.attributes()[a].var_name()))
             .filter(|v| *v != u16::MAX);
         Some(VrFn {
             key,

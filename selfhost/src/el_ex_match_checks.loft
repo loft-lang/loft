@@ -72,6 +72,7 @@ fn guard_find_written(e: el::El, code: ir::Node, visiting: vector<integer>, writ
     NdCall { def_nr: fn_nr, args } => {
       if fn_nr >= 0 && fn_nr < len(e.b.data.definitions) {
         cdef = el::def(e, fn_nr);
+        cdef_body = el::body(e, fn_nr);
         nm = cdef.name;
         first_w = guard_op_writes_first(nm);
         second_w = guard_op_writes_second(nm);
@@ -88,12 +89,12 @@ fn guard_find_written(e: el::El, code: ir::Node, visiting: vector<integer>, writ
           }
           guard_find_written(e, a, visiting, written);
         }
-        cbody = cdef.code[0] ?? ir::NdNull;
+        cbody = cdef_body.code[0] ?? ir::NdNull;
         if !(el_ir::unspan(cbody) is NdNull) && !visiting.contains(fn_nr) {
           cwritten: vector<integer> = [];
           guard_find_written(e, cbody, visiting + [fn_nr], cwritten);
           // Propagate links inside callee back to parameter roots
-          cf = cdef.variables;
+          cf = cdef_body.variables;
           cmore = true;
           #ends "bounded by variable count in callee"
           while cmore {
@@ -235,12 +236,12 @@ fn check_match_guards(e: el::El) {
     if g.def_nr < 0 || g.def_nr >= len(e.b.data.definitions) {
       continue;
     }
-    f = el::def(e, g.def_nr).variables;
+    f = el::body(e, g.def_nr).variables;
     written: vector<integer> = [];
     guard_find_written(e, g.guard, [g.def_nr], written);
     // `@FR-M-Fixed` (`@FR-L-CapWrite`): a closure called through a fn-value in the guard writes
     // the captures its body writes through.
-    body = el::def(e, g.def_nr).code[0] ?? ir::NdNull;
+    body = el::body(e, g.def_nr).code[0] ?? ir::NdNull;
     called_fvs: vector<integer> = [];
     fn_values_called(g.guard, called_fvs);
     for fv in called_fvs {

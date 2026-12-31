@@ -85,7 +85,7 @@ pub fn returned_ref_param_of(d: ir::Definition) -> integer {
 }
 
 // `@FR-B-RefType-Return` (`Cx::return_ctype`): C return shape of `d` under place-twin mask `places`.
-pub fn return_ctype(d: ir::Definition, places: integer) -> text? {
+pub fn return_ctype(d: ir::Definition, d_body: ir::Body, places: integer) -> text? {
   r0 = d.returned[0] ?? return null;
   if d.returned_ref {
     match base(r0) {
@@ -98,8 +98,8 @@ pub fn return_ctype(d: ir::Definition, places: integer) -> text? {
               c = ctype(pb) ?? "";
               stack_kind = c == "int" || c == "bool" || c == "float" || c == "single" || c == "char" || c == "enum" || c == "text" || (pb is TyTuple);
               if stack_kind {
-                arg_vars: vector<integer> = [for v in d.variables.variables if v.argument { v#index }];
-                store_param = (p < 63 && ((places >> p) & 1) != 0) || (p < len(arg_vars) && d.variables.variables[arg_vars[p]!]!.store_text_link);
+                arg_vars: vector<integer> = [for v in d_body.variables.variables if v.argument { v#index }];
+                store_param = (p < 63 && ((places >> p) & 1) != 0) || (p < len(arg_vars) && d_body.variables.variables[arg_vars[p]!]!.store_text_link);
                 if store_param {
                   return "ref";
                 }
@@ -153,20 +153,20 @@ fn type_word(t: ir::TypeT) -> text {
 // `variable_shapes`: the C shape of each of `d`'s variables, in number order — a `&` parameter
 // its target's, a local nothing binds or one only ever bound to `null` the integer null's.
 // Null where a variable has no shape, the reason in `why`.
-pub fn variable_shapes(d: ir::Definition, why: &text) -> vector<text>? {
+pub fn variable_shapes(d: ir::Definition, d_body: ir::Body, why: &text) -> vector<text>? {
   shapes: vector<text> = [];
   // The locals a statement binds.  A `parallel` arm's locals are never scoped (the arm runs on a
   // frame of its own), so an unscoped local is no proof that nothing binds it.
-  bound: vector<boolean> = [for _ in d.variables.variables { false }];
-  if len(d.code) > 0 {
-    opt_non_sentinel::walk(d.code[0]!, fn(n: ir::Node) {
+  bound: vector<boolean> = [for _ in d_body.variables.variables { false }];
+  if len(d_body.code) > 0 {
+    opt_non_sentinel::walk(d_body.code[0]!, fn(n: ir::Node) {
       match n {
         NdSet { var, inner: _ } => { bound[var] = true; },
         _ => {},
       }
     });
   }
-  for v in d.variables.variables {
+  for v in d_body.variables.variables {
     whole = base(v.type_def[0]);
     tp = match whole {
       TyRefVar { inner } => inner,
@@ -196,12 +196,12 @@ pub fn variable_shapes(d: ir::Definition, why: &text) -> vector<text>? {
 
 // The trace line of `d`'s shapes (`LOFT_TRACE_SHAPES`): `[shapes]<TAB>function<TAB>
 // number:name=shape …`, or null where a variable has no shape.
-pub fn shapes_line(d: ir::Definition) -> text? {
+pub fn shapes_line(d: ir::Definition, d_body: ir::Body) -> text? {
   why = "";
-  shapes = variable_shapes(d, why) ?? return null;
+  shapes = variable_shapes(d, d_body, why) ?? return null;
   row: vector<text> = [];
   for s in shapes {
-    row += ["{s#index}:{d.variables.variables[s#index].name}={s}"];
+    row += ["{s#index}:{d_body.variables.variables[s#index].name}={s}"];
   }
   "[shapes]\t{d.name}\t{row.join(" ")}"
 }

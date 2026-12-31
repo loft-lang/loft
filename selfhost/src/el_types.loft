@@ -2879,9 +2879,9 @@ fn open_instances_named_by(e: el::El, g: integer) -> vector<integer> {
   }
   types: vector<ir::TypeT> = [for a in el::def(e, g).attributes { a.typedef[0] ?? ir::TyVoid }];
   types += [e.b.data.definitions[g]!.returned[0] ?? ir::TyVoid];
-  types += [for v in el::def(e, g).variables.variables { v.type_def[0] ?? ir::TyVoid }];
+  types += [for v in el::body(e, g).variables.variables { v.type_def[0] ?? ir::TyVoid }];
   // A member read of a call's answer (`mix(7, y).1`) names its tuple in the body alone.
-  types += fields_read_open(e.b.data.definitions[g]!.code[0] ?? ir::NdNull);
+  types += fields_read_open(e.b.data.bodies[g]!.code[0] ?? ir::NdNull);
   walked = 0;
   #ends "a round goes on only when out gained a def, and out holds distinct definitions"
   while true {

@@ -504,7 +504,7 @@ fn build664() -> E664 {
 
     let d_nr = p.data.def_nr("n_build664");
     assert_ne!(d_nr, u32::MAX, "#664: build664 must be defined");
-    let vars = p.data.def(d_nr).variables();
+    let vars = p.data.body(d_nr).variables();
 
     let mut checked = 0;
     for v in 0..vars.var_count() {
@@ -858,7 +858,7 @@ fn issue_685_mutated_scalar_param_is_boxed_like_a_local() {
         // fed from an 8-byte slot.
         let d_nr = p.data.def_nr(fname);
         assert_ne!(d_nr, u32::MAX, "#685: {fname} must be defined");
-        let vars = &p.data.def(d_nr).variables;
+        let vars = &p.data.body(d_nr).variables;
         let v = vars.var(loft::VarName::written("n"));
         assert_ne!(v, u16::MAX, "#685: {fname} must bind the name `n`");
         assert!(
@@ -879,7 +879,7 @@ fn issue_685_mutated_scalar_param_is_boxed_like_a_local() {
     // The by-value contract: the argument is still an argument, untouched, so the
     // caller's value cannot be reached through the cell.
     let d_nr = p.data.def_nr("n_p685_arg");
-    let vars = &p.data.def(d_nr).variables;
+    let vars = &p.data.body(d_nr).variables;
     let args = vars.arguments();
     assert_eq!(
         args.len(),

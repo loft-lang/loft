@@ -61,6 +61,7 @@ fn add_copy(b: ir::Bundle, d: integer, suffix: text, why: text) -> integer {
   }
   t = len(b.data.definitions);
   b.data.definitions += [b.data.definitions[d]!];
+  b.data.bodies += [b.data.bodies[d]!];
   b.data.definitions[t].name = name;
   b.data.definitions[t].parent = 4294967295;
   b.data.definitions[t].pub_visible = false;
@@ -143,11 +144,12 @@ fn split_public(b: ir::Bundle, vr: opt_vr_layout::ValueRecords) -> boolean {
     }
   }
   for def in b.data.definitions {
-    if def.def_type != 1 || len(def.code) == 0 || !calls_any(def.code[0]!, to) {
+    def_body = &b.data.bodies[def#index]!;
+    if def.def_type != 1 || len(def_body.code) == 0 || !calls_any(def_body.code[0]!, to) {
       continue;
     }
-    nc = redirect_calls(def.code[0]!, to);
-    b.data.definitions[def#index].code = [nc];
+    nc = redirect_calls(def_body.code[0]!, to);
+    b.data.bodies[def#index].code = [nc];
   }
   // `@FR-R-TailSelf`: the function's own tail self-call now calls the copy, so the copy is
   // the one that loops and the API reaches it once.  The parser's admission names the loop,
@@ -352,7 +354,8 @@ fn lendable_params(b: ir::Bundle) -> vector<integer> {
   get_field = lower::find(b, "OpGetField") ?? -1;
   out: vector<integer> = [];
   for def in b.data.definitions {
-    if def.def_type != 1 || len(def.code) == 0 || (def.code[0]! is NdNull) {
+    def_body = &b.data.bodies[def#index]!;
+    if def.def_type != 1 || len(def_body.code) == 0 || (def_body.code[0]! is NdNull) {
       continue;
     }
     for a in def.attributes {
@@ -362,7 +365,7 @@ fn lendable_params(b: ir::Bundle) -> vector<integer> {
       if t is TyOptional {
         continue;
       }
-      p = ir_vr_plan::var_named(def.variables, a.name);
+      p = ir_vr_plan::var_named(def_body.variables, a.name);
       if !a.hidden && p >= 0 && !scope_fn::has(ir_vr_plan::depend(def.returned[0] ?? ir::TyVoid), p) {
         out += [def#index, a#index, rec];
       }
@@ -377,8 +380,9 @@ fn lendable_params(b: ir::Bundle) -> vector<integer> {
     while i + 2 < len(out) {
       d = out[i]!;
       def = b.data.definitions[d]!;
-      p = ir_vr_plan::var_named(def.variables, def.attributes[out[i + 1]!]!.name);
-      if param_read_only(b, def.code[0]!, p, out, -1, 0, get_field) {
+      def_body = b.data.bodies[d]!;
+      p = ir_vr_plan::var_named(def_body.variables, def.attributes[out[i + 1]!]!.name);
+      if param_read_only(b, def_body.code[0]!, p, out, -1, 0, get_field) {
         kept += [d, out[i + 1]!, out[i + 2]!];
       }
       i += 3;
@@ -474,7 +478,8 @@ pub fn rewrite_program(b: ir::Bundle) -> vector<text> {
   }
   functions: vector<integer> = [];
   for def in b.data.definitions {
-    if def.def_type == 1 && len(def.code) > 0 && !(def.code[0]! is NdNull) {
+    def_body = &b.data.bodies[def#index]!;
+    if def.def_type == 1 && len(def_body.code) > 0 && !(def_body.code[0]! is NdNull) {
       functions += [def#index];
     }
   }

@@ -240,10 +240,10 @@ fn counters_of(node: ir::Node, defs: vector<ir::Definition>, row: vector<text>) 
 }
 
 // The trace line of `d`'s counted loops (`LOFT_TRACE_COUNTERS`).
-pub fn counters_line(d: ir::Definition, defs: vector<ir::Definition>) -> text {
+pub fn counters_line(d: ir::Definition, d_body: ir::Body, defs: vector<ir::Definition>) -> text {
   row: vector<text> = [];
-  if len(d.code) > 0 {
-    counters_of(d.code[0], defs, row);
+  if len(d_body.code) > 0 {
+    counters_of(d_body.code[0], defs, row);
   }
   "[counters]\t{d.name}\t{row.join(" ")}"
 }

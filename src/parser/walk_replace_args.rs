@@ -60,7 +60,8 @@ impl Parser {
         let mut seen: HashSet<(u32, u32, u32)> = HashSet::default();
         for d_nr in 0..self.data.definitions() {
             let def = self.data.def(d_nr);
-            if !matches!(def.def_type, DefType::Function) || def.variables.done {
+            let def_body = self.data.body(d_nr);
+            if !matches!(def.def_type, DefType::Function) || def_body.variables.done {
                 continue;
             }
             for (line, callee, hz) in self.overlapping_calls(d_nr, &hazards) {
@@ -88,25 +89,26 @@ impl Parser {
         let mut out: HashMap<u32, Vec<Hazard>> = HashMap::default();
         for d_nr in 0..self.data.definitions() {
             let def = self.data.def(d_nr);
+            let def_body = self.data.body(d_nr);
             if !matches!(def.def_type, DefType::Function) {
                 continue;
             }
-            let Some(wr) = def.variables.walk_replace.as_ref() else {
+            let Some(wr) = def_body.variables.walk_replace.as_ref() else {
                 continue;
             };
             if wr.walks.is_empty() {
                 continue;
             }
-            let vars = &def.variables;
-            let links = collect_link_places(&def.code, vars, self);
-            let view_aliases = collect_local_view_aliases(&def.code, vars, self);
+            let vars = &def_body.variables;
+            let links = collect_link_places(&def_body.code, vars, self);
+            let view_aliases = collect_local_view_aliases(&def_body.code, vars, self);
             for walk in &wr.walks {
                 let mut writes: Vec<ReplacePlace> = walk
                     .direct_writes
                     .iter()
                     .flat_map(|w| link_places(w, &links))
                     .collect();
-                if let Some(loop_ir) = find_walk_loop(&def.code, &walk.rewrite) {
+                if let Some(loop_ir) = find_walk_loop(&def_body.code, &walk.rewrite) {
                     writes.extend(self.collect_call_replaced_places(
                         d_nr,
                         loop_ir,
@@ -154,11 +156,15 @@ impl Parser {
         let frames: Vec<(u32, LinkPlaces)> = (0..self.data.definitions())
             .filter(|&d| {
                 let def = self.data.def(d);
-                matches!(def.def_type, DefType::Function) && !matches!(def.code, Value::Null)
+                let def_body = self.data.body(d);
+                matches!(def.def_type, DefType::Function) && !matches!(def_body.code, Value::Null)
             })
             .map(|d| {
-                let def = self.data.def(d);
-                (d, collect_link_places(&def.code, &def.variables, self))
+                let def_body = self.data.body(d);
+                (
+                    d,
+                    collect_link_places(&def_body.code, &def_body.variables, self),
+                )
             })
             .collect();
         let mut known: HashSet<(u32, Hazard)> = hazards
@@ -197,10 +203,10 @@ impl Parser {
         read: &HashMap<u32, usize>,
         take: &mut dyn FnMut(Hazard),
     ) {
-        let def = self.data.def(d_nr);
-        let vars = &def.variables;
+        let def_body = self.data.body(d_nr);
+        let vars = &def_body.variables;
         let mut sharing: HashMap<u16, Vec<u16>> = HashMap::default();
-        def.code.walk(&mut |node| {
+        def_body.code.walk(&mut |node| {
             let Value::Call(callee, args) = node else {
                 return;
             };
@@ -266,9 +272,10 @@ impl Parser {
         hazards: &HashMap<u32, Vec<Hazard>>,
     ) -> Vec<(u32, u32, Hazard)> {
         let def = self.data.def(d_nr);
-        let links = collect_link_places(&def.code, &def.variables, self);
+        let def_body = self.data.body(d_nr);
+        let links = collect_link_places(&def_body.code, &def_body.variables, self);
         let mut found = Vec::new();
-        walk_lined_ir(&def.code, def.position.line, &mut |node, line| {
+        walk_lined_ir(&def_body.code, def.position.line, &mut |node, line| {
             let Value::Call(callee, args) = node else {
                 return;
             };
@@ -292,10 +299,11 @@ impl Parser {
     /// The refusal, naming the callee's two parameters: the cure is a copy the walk owns.
     fn walk_replace_message(&self, callee: u32, hz: &Hazard) -> String {
         let cdef = self.data.def(callee);
+        let cdef_body = self.data.body(callee);
         let fname = cdef.original_name();
         let (p, _, q, ref s) = *hz;
-        let walked = cdef.variables.written_name(p);
-        let replaced = cdef.variables.written_name(q);
+        let walked = cdef_body.variables.written_name(p);
+        let replaced = cdef_body.variables.written_name(q);
         let what = if s.is_empty() {
             format!("`{replaced}`")
         } else {

@@ -949,7 +949,7 @@ fn linking_member(e: el::El, set: integer, i: integer) -> integer {
 // The members of local `local` of definition
 // `context` where it is a tuple the record can lay out; empty otherwise.
 fn local_record_tuple_elems(e: el::El, context: integer, local: text) -> vector<ir::TypeT> {
-  for lv in el::def(e, context).variables.variables {
+  for lv in el::body(e, context).variables.variables {
     if lv.name == local {
       match el_types::base(lv.type_def[0] ?? ir::TyVoid) {
         TyTuple { elems: le } => if ref_tuple_record_ok(le) { return le; },
@@ -1165,8 +1165,8 @@ fn settle_amp_link_sets(e: el::El, vars: el_vars::Vars, n: ir::Node, amp_vars: v
 
 // loft#2703.
 pub fn settle_parametric_amp_links(e: el::El, d: integer, tmpl_vars: ir::Function, h: integer) {
-  f = el::def(e, d).variables;
-  code = el::def(e, d).code[0] ?? ir::NdNull;
+  f = el::body(e, d).variables;
+  code = el::body(e, d).code[0] ?? ir::NdNull;
   amp_vars: vector<integer> = [];
   for v in tmpl_vars.variables {
     vi = v#index;
@@ -1242,8 +1242,8 @@ pub fn settle_parametric_amp_links(e: el::El, d: integer, tmpl_vars: ir::Functio
       _ => code
     };
   }
-  e.b.data.definitions[d].variables = el_vars::stored(vars);
-  e.b.data.definitions[d].code = [code];
+  e.b.data.bodies[d].variables = el_vars::stored(vars);
+  e.b.data.bodies[d].code = [code];
 }
 
 // `@C182`, `@FR-B-RefType-Return` — extract `_plink_N` from the tail of a `place_ref_call` block.
@@ -2159,11 +2159,11 @@ fn lower_refvar_in_returns(e: el::El, vars: el_vars::Vars, node: ir::Node, expec
 }
 
 pub fn lower_monomorph_place_calls(e: el::El, d: integer) {
-  code = el::def(e, d).code[0] ?? ir::NdNull;
+  code = el::body(e, d).code[0] ?? ir::NdNull;
   if code is NdNull {
     return;
   }
-  f = el::def(e, d).variables;
+  f = el::body(e, d).variables;
   ret_ref = el::def(e, d).returned_ref;
   seen_init: vector<integer> = [];
   code = lower_place_calls_in(e, code, f, ret_ref, seen_init, ret_ref);
@@ -2208,9 +2208,9 @@ pub fn lower_monomorph_place_calls(e: el::El, d: integer) {
         _ => {}
       }
     }
-    e.b.data.definitions[d].variables = el_vars::stored(vars);
+    e.b.data.bodies[d].variables = el_vars::stored(vars);
   }
-  e.b.data.definitions[d].code = [code];
+  e.b.data.bodies[d].code = [code];
 }
 
 fn env_rhs_of(env: vector<ir::Node>, v: integer) -> ir::Node? {

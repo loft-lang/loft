@@ -382,9 +382,10 @@ pub(super) fn callee_answers_element_in(
         return None;
     }
     let cdef = data.def(d_nr);
-    let function = &cdef.variables;
+    let cdef_body = data.body(d_nr);
+    let function = &cdef_body.variables;
     if cdef.def_type != DefType::Function
-        || matches!(cdef.code, Value::Null)
+        || matches!(cdef_body.code, Value::Null)
         || !function.is_argument(param)
         || cdef
             .attributes()
@@ -395,7 +396,7 @@ pub(super) fn callee_answers_element_in(
         return None;
     }
     let mut answers: Vec<&Value> = Vec::new();
-    let mut tail = cdef.code.unspan();
+    let mut tail = cdef_body.code.unspan();
     loop {
         match tail {
             Value::Block(bl) => match bl.operators.last() {
@@ -413,7 +414,7 @@ pub(super) fn callee_answers_element_in(
         Value::Return(v) => answers.push(v),
         _ => answers.push(tail),
     }
-    cdef.code.walk(&mut |n| {
+    cdef_body.code.walk(&mut |n| {
         if let Value::Return(v) = n {
             answers.push(v);
         }
@@ -449,7 +450,8 @@ pub(super) fn callee_answers_element_in(
             if !followed || names || !resolved || !queue.is_empty() {
                 return Some(true);
             }
-        } else if arg_references_element_in_at(a, place, &cdef.code, function, data, depth + 1) {
+        } else if arg_references_element_in_at(a, place, &cdef_body.code, function, data, depth + 1)
+        {
             return Some(true);
         }
     }
@@ -790,7 +792,8 @@ fn dead_params(
     plains: &mut PlainWalks,
 ) -> Vec<u16> {
     let cdef = data.def(callee);
-    if matches!(cdef.code, Value::Null) || params.is_empty() {
+    let cdef_body = data.body(callee);
+    if matches!(cdef_body.code, Value::Null) || params.is_empty() {
         return Vec::new();
     }
     // @C187 — a place a closure CAPTURED is a variable of the rewritten body
@@ -813,7 +816,7 @@ fn dead_params(
     };
     let (code, vars, place) = match &captured {
         Some((view, cv)) => (&view.code, &view.vars, (*cv, place.1)),
-        None => (&cdef.code, &cdef.variables, place),
+        None => (&cdef_body.code, &cdef_body.variables, place),
     };
     let walk = |seeds: &[(u16, u16, u32)]| {
         ViewWalk::run_seeded(
@@ -1091,10 +1094,11 @@ pub(super) fn def_reshape_hazards(
     mut hazards: Option<&mut Vec<GrowthHazard>>,
 ) -> Vec<ReshapeRefusal> {
     let def = data.def(d_nr);
-    if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
+    let def_body = data.body(d_nr);
+    if !matches!(def.def_type, DefType::Function) || matches!(def_body.code, Value::Null) {
         return Vec::new();
     }
-    let function = &def.variables;
+    let function = &def_body.variables;
     let file = def.position.file;
     let mut out: Vec<ReshapeRefusal> = Vec::new();
     // Part (1)'s reports of a compiler temporary handed to a callee, by their place in `out`,
@@ -1126,7 +1130,7 @@ pub(super) fn def_reshape_hazards(
     // distinction, closed as D-bind-46.
     let walk = |copy_rule| {
         ViewWalk::run_seeded(
-            &def.code,
+            &def_body.code,
             function,
             data,
             Some(removed),
@@ -1147,7 +1151,7 @@ pub(super) fn def_reshape_hazards(
     // the views the disturbances above did not already end: a view both reach keeps the
     // disturbance's message, which names the act on the container.
     if (0..function.count()).any(|v| data.type_owns_droppable_anywhere(function.tp(v)))
-        && let Some(set) = super::view_walk::copy_rule_locals(&def.code, function, data)
+        && let Some(set) = super::view_walk::copy_rule_locals(&def_body.code, function, data)
     {
         let seen: HashSet<u16> = views.iter().map(|(v, _)| *v).collect();
         views.extend(walk(Some(set)).into_iter().filter(|(v, d)| {
@@ -1412,8 +1416,8 @@ pub(super) fn def_reshape_hazards(
     let (fn_targets, fn_captures) =
         if (0..function.count()).any(|v| matches!(function.tp(v).base(), Type::Function(..))) {
             (
-                super::phase::collect_fnref_targets(&def.code, function),
-                super::phase::collect_fnref_captures(&def.code, function, data),
+                super::phase::collect_fnref_targets(&def_body.code, function),
+                super::phase::collect_fnref_captures(&def_body.code, function, data),
             )
         } else {
             (HashMap::default(), HashMap::default())
@@ -1422,26 +1426,27 @@ pub(super) fn def_reshape_hazards(
     // @C187, `@FR-B-Copy` — the plain binds that hold their own copy: every bind of the local
     // is a plain bind (`view_walk::plain_bind`) and something writes through it, so the copy
     // rule copies it at the bind.  Handed beside its container it names no element of it.
-    let own_copies: HashSet<u16> = super::view_walk::copy_rule_locals(&def.code, function, data)
-        .map(|written| {
-            let mut binds: HashMap<u16, bool> = HashMap::default();
-            def.code.walk(&mut |n| {
-                if let Value::Set(v, rhs) = n
-                    && written.contains(v)
-                {
-                    let plain = super::view_walk::plain_bind(function, *v, rhs);
-                    *binds.entry(*v).or_insert(true) &= plain;
-                }
-            });
-            binds
-                .into_iter()
-                .filter(|(_, p)| *p)
-                .map(|(v, _)| v)
-                .collect()
-        })
-        .unwrap_or_default();
-    let kept_captures = super::capture_keep::kept(&def.code, function);
-    walk_lined(&def.code, def.position.line, &mut |node, line| {
+    let own_copies: HashSet<u16> =
+        super::view_walk::copy_rule_locals(&def_body.code, function, data)
+            .map(|written| {
+                let mut binds: HashMap<u16, bool> = HashMap::default();
+                def_body.code.walk(&mut |n| {
+                    if let Value::Set(v, rhs) = n
+                        && written.contains(v)
+                    {
+                        let plain = super::view_walk::plain_bind(function, *v, rhs);
+                        *binds.entry(*v).or_insert(true) &= plain;
+                    }
+                });
+                binds
+                    .into_iter()
+                    .filter(|(_, p)| *p)
+                    .map(|(v, _)| v)
+                    .collect()
+            })
+            .unwrap_or_default();
+    let kept_captures = super::capture_keep::kept(&def_body.code, function);
+    walk_lined(&def_body.code, def.position.line, &mut |node, line| {
         let (callee, args, via) = match node.unspan() {
             Value::Call(callee, args) => (Some(*callee), args, None),
             Value::CallRef(fv, args) if !no_fn_value => (
@@ -1612,7 +1617,7 @@ pub(super) fn def_reshape_hazards(
                 {
                     continue;
                 }
-                if !arg_references_element_in(arg, place, &def.code, function, data) {
+                if !arg_references_element_in(arg, place, &def_body.code, function, data) {
                     continue;
                 }
                 // @C189 — a growth moves the bytes of its container's elements only: an

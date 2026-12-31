@@ -46,8 +46,8 @@ pub struct Binds {
 
 pub fn binds_of_body(b: ir::Bundle, d: integer) -> Binds {
   out = Binds { };
-  if d >= 0 && d < len(b.data.definitions) && len(b.data.definitions[d]!.code) > 0 {
-    collect_binds(b.data.definitions[d]!.code[0]!, out);
+  if d >= 0 && d < len(b.data.definitions) && len(b.data.bodies[d]!.code) > 0 {
+    collect_binds(b.data.bodies[d]!.code[0]!, out);
   }
   out
 }
@@ -284,19 +284,20 @@ pub fn own_retbuf(b: ir::Bundle, own_d: integer) -> integer {
     return -1;
   }
   def = b.data.definitions[own_d]!;
+  def_body = b.data.bodies[own_d]!;
   a = ret_buffer_attr(def);
   if a < 0 {
     return -1;
   }
-  var_named(def.variables, def.attributes[a]!.name)
+  var_named(def_body.variables, def.attributes[a]!.name)
 }
 
 fn var_type(b: ir::Bundle, c: Ctx, v: integer) -> ir::TypeT {
-  b.data.definitions[c.d]!.variables.variables[v]!.type_def[0] ?? ir::TyVoid
+  b.data.bodies[c.d]!.variables.variables[v]!.type_def[0] ?? ir::TyVoid
 }
 
 fn is_argument(b: ir::Bundle, c: Ctx, v: integer) -> boolean {
-  b.data.definitions[c.d]!.variables.variables[v]!.argument
+  b.data.bodies[c.d]!.variables.variables[v]!.argument
 }
 
 fn returned(b: ir::Bundle, d: integer) -> ir::TypeT {
@@ -420,7 +421,7 @@ pub fn value_shape(b: ir::Bundle, c: Ctx, node: ir::Node) -> integer {
       if rec < 0 {
         return -1;
       }
-      v = b.data.definitions[c.d]!.variables.variables[n]!;
+      v = b.data.bodies[c.d]!.variables.variables[n]!;
       if own::label_of(v).starts_with("__lift_") {
         return -1;
       }
@@ -429,7 +430,7 @@ pub fn value_shape(b: ir::Bundle, c: Ctx, node: ir::Node) -> integer {
       // into (loft#974).  A parameter is exempt unless the body rebinds it, which only a hidden
       // buffer is (`@FR-O-Buffer`, `@FR-F-ParamNoAssign`): its store would then be handed to
       // nobody (loft#1871).
-      if (!v.argument && !own::is_skip_free(b.data.definitions[c.d]!.variables, n)) || rebind_orig(b, c, n) {
+      if (!v.argument && !own::is_skip_free(b.data.bodies[c.d]!.variables, n)) || rebind_orig(b, c, n) {
         return -1;
       }
       t = v.type_def[0] ?? ir::TyVoid;
@@ -454,7 +455,7 @@ pub fn value_shape(b: ir::Bundle, c: Ctx, node: ir::Node) -> integer {
 }
 
 fn rebind_orig(b: ir::Bundle, c: Ctx, v: integer) -> boolean {
-  binds::rebind_orig(b.data.definitions[c.d]!.variables, v) != null
+  binds::rebind_orig(b.data.bodies[c.d]!.variables, v) != null
 }
 
 // The value-record answer `fnref_value` reads: the sites alone.
@@ -634,7 +635,7 @@ pub fn surely_present_fns(b: ir::Bundle, ops: own::Ops, admitted: vector<integer
       }
       d = s#index;
       c = Ctx { ops: ops, d: d, admitted: admitted, params: params, locals: no_locals, own: d, sites: sites, sp: sp, binds: binds_of_body(b, d) };
-      body = b.data.definitions[d]!.code[0]!;
+      body = b.data.bodies[d]!.code[0]!;
       present = frame_loop_tail(body) || surely_present(b, c, body, []);
       if present {
         present = sp_returns(b, c, body);
@@ -759,7 +760,7 @@ fn sp_returns(b: ir::Bundle, c: Ctx, n: ir::Node) -> boolean {
 // `bind_shapes`: per local, the layout key its binds carry under `c`'s value locals — -1 once
 // any bind is not a value shape or carries another record; -2 for a local with no bind.
 pub fn bind_shapes(b: ir::Bundle, c: Ctx) -> vector<integer> {
-  def = &b.data.definitions[c.d]!;
+  def = &b.data.bodies[c.d]!;
   nv = len(def.variables.variables);
   shapes: vector<integer> = [for _ in 0..nv { -2 }];
   null_bound: vector<boolean> = [for _ in 0..nv { false }];

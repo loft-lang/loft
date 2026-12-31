@@ -161,11 +161,12 @@ pub(super) fn live_as_long_as_the_holders(code: &mut Value, vars: &Function, dat
 /// per copy.
 pub(super) fn refusals(data: &Data, d_nr: u32) -> Vec<ReshapeRefusal> {
     let def = data.def(d_nr);
-    if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
+    let def_body = data.body(d_nr);
+    if !matches!(def.def_type, DefType::Function) || matches!(def_body.code, Value::Null) {
         return Vec::new();
     }
-    let vars = &def.variables;
-    shared_captures(&def.code, vars, data)
+    let vars = &def_body.variables;
+    shared_captures(&def_body.code, vars, data)
         .into_iter()
         .filter_map(|s| {
             let x = vars.name(s.x);

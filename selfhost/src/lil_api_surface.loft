@@ -44,6 +44,7 @@ pub struct Passed {
 }
 
 fn def(b: const ir::Bundle, d: integer) -> const ir::Definition { b.data.definitions[d]! }
+fn body(b: const ir::Bundle, d: integer) -> const ir::Body { b.data.bodies[d]! }
 
 // The struct behind the compiler's `__nullable<S>`, or -1: a recursive struct's `S?` field is stored
 // so (@C182).

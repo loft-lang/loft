@@ -32,7 +32,7 @@ fn owned(g: bgen::Gen, v: integer) -> boolean {
   if v < 0 {
     return false;
   }
-  f = g.b.data.definitions[g.d]!.variables;
+  f = g.b.data.bodies[g.d]!.variables;
   var = f.variables[v]!;
   tuple = match bgen::base(var.type_def[0] ?? ir::TyVoid) {
     TyTuple { elems: _ } => true,

@@ -33,7 +33,7 @@ pub(super) fn bind_in_arms(data: &mut Data, fresh: &[u32]) {
         return;
     }
     for &d in fresh {
-        let vars = &data.def(d).variables;
+        let vars = &data.body(d).variables;
         let asked: Vec<bool> = (0..vars.count())
             .map(|v| {
                 matches!(vars.tp(v).base(), Type::Vector(_, _))
@@ -53,7 +53,7 @@ pub(super) fn bind_in_arms(data: &mut Data, fresh: &[u32]) {
         {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         let mut owned_by_parser = HashSet::default();
         if owned_lists() {
             code.walk(&mut |n| {
@@ -65,7 +65,7 @@ pub(super) fn bind_in_arms(data: &mut Data, fresh: &[u32]) {
             });
         }
         let mut arms = Arms {
-            vars: data.definitions[d as usize].variables.clone(),
+            vars: data.bodies[d as usize].variables.clone(),
             data,
             append: data.def_nr("OpAppendVector"),
             replace: data.def_nr("OpReplaceVector"),
@@ -82,8 +82,8 @@ pub(super) fn bind_in_arms(data: &mut Data, fresh: &[u32]) {
             }
         }
         let vars = arms.vars;
-        data.definitions[d as usize].variables = vars;
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].variables = vars;
+        data.bodies[d as usize].code = code;
     }
 }
 

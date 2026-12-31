@@ -67,13 +67,13 @@ fn def_name(b: ir::Bundle, d: integer) -> text {
   if d < 0 || d >= len(b.data.definitions) { "" } else { b.data.definitions[d]!.name }
 }
 
-fn has_body(d: ir::Definition) -> boolean {
+fn has_body(d: ir::Body) -> boolean {
   len(d.code) > 0 && !(d.code[0]! is NdNull)
 }
 
 // The user functions this pass may reason about: loft bodies, not natives.
-fn candidate(d: ir::Definition) -> boolean {
-  d.def_type == 1 && d.name.starts_with("n_") && has_body(d)
+fn candidate(d: ir::Definition, d_body: ir::Body) -> boolean {
+  d.def_type == 1 && d.name.starts_with("n_") && has_body(d_body)
 }
 
 // ── the shared-call clause ──
@@ -118,7 +118,7 @@ fn total(b: ir::Bundle, free: vector<boolean>) -> vector<boolean> {
   #ends "a fixpoint: each round that goes on turns one more t entry true, and none turns back"
   while changed {
     changed = false;
-    for d in b.data.definitions {
+    for d in b.data.bodies {
       i = d#index;
       if (free[i] ?? false) && !t[i]! && body_total(b, d.code[0] ?? ir::NdNull, t) {
         t[i] = true;
@@ -177,11 +177,12 @@ fn sets_any(n: ir::Node, vs: vector<integer>) -> boolean {
 // True when `w` is a sharing wrapper, its `Sharing` added.
 fn sharing_of(b: ir::Bundle, from: integer, w: integer, free: vector<boolean>, total: vector<boolean>, out: vector<Sharing>) -> boolean {
   def = b.data.definitions[w]!;
+  def_body = b.data.bodies[w]!;
   if !(free[w] ?? false) || w < from {
     return false;
   }
   calls: vector<CallAt> = [];
-  total_vector_calls(b, def.code[0]!, w, total, calls);
+  total_vector_calls(b, def_body.code[0]!, w, total, calls);
   pick = -1;
   for c in calls {
     count = 0;
@@ -205,7 +206,7 @@ fn sharing_of(b: ir::Bundle, from: integer, w: integer, free: vector<boolean>, t
     return false;
   }
   attrs = def.attributes;
-  arg_vars = arguments(def.variables);
+  arg_vars = arguments(def_body.variables);
   if len(arg_vars) != len(attrs) {
     return false;
   }
@@ -219,7 +220,7 @@ fn sharing_of(b: ir::Bundle, from: integer, w: integer, free: vector<boolean>, t
     }
     if a#index == kbuf {
       own_result = rb != null && arg_vars[rb!]! == x;
-      if scope_fn::is_argument(def.variables, x) && !own_result {
+      if scope_fn::is_argument(def_body.variables, x) && !own_result {
         return false;
       }
       continue;
@@ -237,7 +238,7 @@ fn sharing_of(b: ir::Bundle, from: integer, w: integer, free: vector<boolean>, t
     pos += [p];
     params += [x];
   }
-  if sets_any(def.code[0]!, params) {
+  if sets_any(def_body.code[0]!, params) {
     return false;
   }
   out += [Sharing { w: w, f: f, args: pos }];
@@ -278,6 +279,7 @@ fn inner_call(b: ir::Bundle, w: integer, free: vector<boolean>, call: ir::Node, 
     return -1;
   }
   def = b.data.definitions[w]!;
+  def_body = b.data.bodies[w]!;
   iret = binds::hidden_return_buffer_attr(b.data.definitions[inner]!) ?? -1;
   for a in iargs {
     if a#index == iret {
@@ -289,7 +291,7 @@ fn inner_call(b: ir::Bundle, w: integer, free: vector<boolean>, call: ir::Node, 
     }
     pos = -1;
     for at in def.attributes {
-      if binds::var_named(def.variables, at.name) == x {
+      if binds::var_named(def_body.variables, at.name) == x {
         pos = at#index;
         break;
       }
@@ -504,7 +506,8 @@ fn copies_var(b: ir::Bundle, r: ir::Node, v: integer) -> boolean {
 // True when `w` is a projection wrapper, added to `out`.
 fn projection_of(b: ir::Bundle, w: integer, free: vector<boolean>, out: vector<Projection>) -> boolean {
   def = b.data.definitions[w]!;
-  code = def.code[0]!;
+  def_body = b.data.bodies[w]!;
+  code = def_body.code[0]!;
   if binds::hidden_return_buffer_attr(def) != null && !returns_field_copy(code) {
     return false;
   }
@@ -708,8 +711,8 @@ fn sites_in(b: ir::Bundle, n: ir::Node, key: Key, r: Rules) -> Sites {
 // Does `d` answer a store a native made, its own body's tail being that native's call or a call of another such function?
 // The buffer it is handed is then never its answer.  (Past a chain of eight, where a recursion ends, it does not.)
 fn answers_a_natives_store(b: ir::Bundle, d: integer, depth: integer) -> boolean {
-  if depth >= 8 || !has_body(b.data.definitions[d]!) { return false; }
-  tail_is_a_natives(b, b.data.definitions[d]!.code[0]!, b.data.definitions[d]!.variables, depth)
+  if depth >= 8 || !has_body(b.data.bodies[d]!) { return false; }
+  tail_is_a_natives(b, b.data.bodies[d]!.code[0]!, b.data.bodies[d]!.variables, depth)
 }
 
 fn tail_is_a_natives(b: ir::Bundle, n: ir::Node, vars: ir::Function, depth: integer) -> boolean {
@@ -1031,18 +1034,19 @@ fn copy_attr(a: ir::Attribute) -> ir::Attribute {
 fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer {
   rec = len(b.data.definitions);
   d = b.data.definitions[of]!;
+  d_body = b.data.bodies[of]!;
   src = d.source;
   dt = d.def_type;
   pos = ir::Position { file: d.position.file, line: d.position.line, pos: d.position.pos };
   attrs: vector<ir::Attribute> = [for a in d.attributes { copy_attr(a) }];
-  codes: vector<ir::Node> = [for c in d.code { ir_pass_tree::renumber(c, -1, -1) }];
+  codes: vector<ir::Node> = [for c in d_body.code { ir_pass_tree::renumber(c, -1, -1) }];
   rets: vector<ir::TypeT> = [for t in d.returned { ir_type_deps::renumber_type(t, -1, -1) }];
   rnn = d.returned_not_null;
   rst = d.rust;
   nat = d.native;
   opc = d.op_code;
   kt = d.known_type;
-  vf = scope_fn::copy_function(d.variables);
+  vf = scope_fn::copy_function(d_body.variables);
   vf.name = name;
   ns = d.null_safe;
   cr = d.closure_record;
@@ -1073,6 +1077,10 @@ fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer 
   clnk = d.const_linked;
   rref = d.returned_ref;
   rrp = d.returned_ref_param;
+  b.data.bodies += [ir::Body {
+    code: [],
+    variables: ir::Function { name: name, file: pos.file, variables: [], names: [], inline_refs: [] }
+  }];
   b.data.definitions += [ir::Definition {
     name: name,
     source: src,
@@ -1080,14 +1088,12 @@ fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer 
     parent: 4294967295,
     position: pos,
     attributes: [],
-    code: [],
     returned: [],
     returned_not_null: rnn,
     rust: rst,
     native: nat,
     op_code: opc,
     known_type: kt,
-    variables: ir::Function { name: name, file: pos.file, variables: [], names: [], inline_refs: [] },
     pub_visible: false,
     null_safe: ns,
     closure_record: cr,
@@ -1120,12 +1126,12 @@ fn add_variant_fn(b: ir::Bundle, of: integer, name: text, why: text) -> integer 
     returned_ref: rref,
     returned_ref_param: rrp
   }];
-  b.data.definitions[rec].variables = vf;
+  b.data.bodies[rec].variables = vf;
   for a in attrs {
     b.data.definitions[rec].attributes += [a];
   }
   for c in codes {
-    b.data.definitions[rec].code += [c];
+    b.data.bodies[rec].code += [c];
   }
   for t in rets {
     b.data.definitions[rec].returned += [t];
@@ -1220,7 +1226,7 @@ fn shift_attr_deps(t: ir::TypeT, at: integer) -> ir::TypeT {
 pub fn insert_param(b: ir::Bundle, def_nr: integer, at: integer, tp: ir::TypeT) -> integer {
   // (A copy of the body, not a view of it: where no variable moves the body is written back
   // as read, and a view of the vector the write replaces reads back null.)
-  code = ir_pass_tree::renumber(b.data.definitions[def_nr]!.code[0] ?? ir::NdNull, -1, -1);
+  code = ir_pass_tree::renumber(b.data.bodies[def_nr]!.code[0] ?? ir::NdNull, -1, -1);
   returned = b.data.definitions[def_nr]!.returned[0] ?? ir::TyVoid;
   has_body_result = false;
   saved_result: ir::TypeT = ir::TyVoid;
@@ -1237,7 +1243,7 @@ pub fn insert_param(b: ir::Bundle, def_nr: integer, at: integer, tp: ir::TypeT) 
     },
     _ => {}
   }
-  vars = scope_fn::copy_function(b.data.definitions[def_nr]!.variables);
+  vars = scope_fn::copy_function(b.data.bodies[def_nr]!.variables);
   given = ir_pass_tree::add_unique(vars, "given", tp, 65535);
   vars.variables[given].argument = true;
   vars.variables[given].stack_allocated = true;
@@ -1254,7 +1260,7 @@ pub fn insert_param(b: ir::Bundle, def_nr: integer, at: integer, tp: ir::TypeT) 
     vars = swap_variables_in_fn(vars, lower, upper);
     given -= 1;
   }
-  b.data.definitions[def_nr].variables = vars;
+  b.data.bodies[def_nr].variables = vars;
   if has_body_result {
     match code {
       NdBlock { block } => {
@@ -1301,7 +1307,7 @@ pub fn insert_param(b: ir::Bundle, def_nr: integer, at: integer, tp: ir::TypeT) 
   if at >= len(old_attrs) {
     b.data.definitions[def_nr].attributes += [attr];
   }
-  b.data.definitions[def_nr].code = [code];
+  b.data.bodies[def_nr].code = [code];
   given
 }
 
@@ -1416,6 +1422,7 @@ fn make_variant(b: ir::Bundle, wrapper: integer, sharing: Sharing, r: Rules, var
     return false;
   }
   def = b.data.definitions[wrapper]!;
+  def_body = b.data.bodies[wrapper]!;
   at = len(def.attributes);
   for a in def.attributes {
     if a.hidden {
@@ -1423,7 +1430,7 @@ fn make_variant(b: ir::Bundle, wrapper: integer, sharing: Sharing, r: Rules, var
       break;
     }
   }
-  args = arguments(def.variables);
+  args = arguments(def_body.variables);
   if len(args) != len(def.attributes) {
     return false;
   }
@@ -1437,12 +1444,12 @@ fn make_variant(b: ir::Bundle, wrapper: integer, sharing: Sharing, r: Rules, var
   nm = "{def.name}__given_{b.data.definitions[sharing.f]!.name}";
   var_fn = add_variant_fn(b, wrapper, nm, "shared-call variant");
   given = insert_param(b, var_fn, at, given_tp);
-  code = b.data.definitions[var_fn]!.code[0] ?? ir::NdNull;
-  uses = buffer_uses([code], len(b.data.definitions[var_fn]!.variables.variables));
+  code = b.data.bodies[var_fn]!.code[0] ?? ir::NdNull;
+  uses = buffer_uses([code], len(b.data.bodies[var_fn]!.variables.variables));
   hit: vector<boolean> = [false];
   dummy_key = Key { inner: -1, args: [] };
   nc = hand_in_at(b, code, sharing.f, dummy_key, r, ir::NdVar { n: given }, kbuf, tp, uses, given_tp, false, hit);
-  b.data.definitions[var_fn].code = [nc];
+  b.data.bodies[var_fn].code = [nc];
   variants += [VariantEntry { w: wrapper, var_fn: var_fn, at: at }];
   true
 }
@@ -1609,10 +1616,10 @@ fn reuse_in_block(b: ir::Bundle, ops: vector<ir::Node>, f: integer, r: Rules, va
         continue;
       }
       if !fresh_known {
-        fresh = fresh_locals(b, ops, b.data.definitions[f]!.variables);
+        fresh = fresh_locals(b, ops, b.data.bodies[f]!.variables);
         fresh_known = true;
       }
-      ap = apart(key, b.data.definitions[f]!.variables);
+      ap = apart(key, b.data.bodies[f]!.variables);
       later: vector<integer> = [];
       any_always = si.alw;
       j = i + 1;
@@ -1670,7 +1677,7 @@ fn reuse_in_block(b: ir::Bundle, ops: vector<ir::Node>, f: integer, r: Rules, va
       if !ok {
         continue;
       }
-      rewrite(b, ops, i, later, key, b.data.definitions[f]!.variables, r, variants);
+      rewrite(b, ops, i, later, key, b.data.bodies[f]!.variables, r, variants);
       done += [key];
       return true;
     }
@@ -1707,8 +1714,9 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, free: vector<boolean>, obse
   // (`observes_entries`).
   if !b.open_world && !observes_entries {
     for d in b.data.definitions {
+      d_body = &b.data.bodies[d#index]!;
       w = d#index;
-      if !candidate(d) {
+      if !candidate(d, d_body) {
         continue;
       }
       if projection_of(b, w, free, r.projections) {
@@ -1731,10 +1739,11 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, free: vector<boolean>, obse
   orig_len = len(b.data.definitions);
   for f in 0..orig_len {
     d = b.data.definitions[f]!;
-    if !candidate(d) || f < from || !calls_a_site(b, d.code[0]!, r) {
+    d_body = b.data.bodies[f]!;
+    if !candidate(d, d_body) || f < from || !calls_a_site(b, d_body.code[0]!, r) {
       continue;
     }
-    code = d.code[0]!;
+    code = d_body.code[0]!;
     is_block = code is NdBlock;
     if !is_block {
       continue;
@@ -1752,7 +1761,7 @@ pub fn rewrite_program(b: ir::Bundle, from: integer, free: vector<boolean>, obse
       refused[f] = why[0]!;
     }
     if changed {
-      b.data.definitions[f].code = [ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops)] }];
+      b.data.bodies[f].code = [ir::NdBlock { block: [ir_pass_tree::with_operators(bl, ops)] }];
     }
   }
   #decreases len(b.data.definitions) - len(refused)

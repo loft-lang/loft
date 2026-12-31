@@ -121,7 +121,7 @@ fn same_chain(a: ir::Node, b: ir::Node) -> boolean {
 // `rebound_vars`: the variables the loop rebinds — a `Set` or a tuple write anywhere in it,
 // and the re-mint of a hidden pass-2 buffer.  (A `&` link's closure is not asked: a body with
 // a link is not carried.)
-fn rebound_vars(b: ir::Bundle, d: ir::Definition, lp: ir::Block) -> vector<boolean> {
+fn rebound_vars(b: ir::Bundle, d: ir::Body, lp: ir::Block) -> vector<boolean> {
   count = len(d.variables.variables);
   rebound: vector<boolean> = [for _ in 0..count { false }];
   walk_all(lp.operators, fn(n: ir::Node) {
@@ -213,7 +213,7 @@ fn invariant_chains(x: Cx, w: W, lp: ir::Block) -> vector<Memo> {
       return out;
     }
   }
-  d = x.b.data.definitions[w.index]!;
+  d = x.b.data.bodies[w.index]!;
   banned = rebound_vars(x.b, d, lp);
   for op in lp.operators {
     opt_non_sentinel::collect_escapes(x.b, op, banned);
@@ -597,7 +597,7 @@ fn open_sticky_sums(x: Cx, w: W, lp: ir::Block, ind: integer) -> vector<Sum> {
       _ => {},
     }
   });
-  code = x.b.data.definitions[w.index]!.code[0]!;
+  code = x.b.data.bodies[w.index]!.code[0]!;
   for v in cands {
     if (w.shapes[v] ?? "") != "int" || sticky_flag(w, v) != "" || sum_ranged(x, w, lp, v) {
       continue;
@@ -1011,7 +1011,7 @@ fn chain_bound(x: Cx, w: W, f: ChainFrame, v: ir::Node, counters: boolean, inv: 
       if nest >= 0 {
         return if counters { "loft_gc_nc{nest}" } else { "" };
       }
-      integer_var = match opt_names::peel_link(x.b.data.definitions[f.d]!.variables.variables[n]!.type_def[0]!) {
+      integer_var = match opt_names::peel_link(x.b.data.bodies[f.d]!.variables.variables[n]!.type_def[0]!) {
         TyInteger { spec: _ } => true,
         _ => false,
       };
@@ -1280,7 +1280,7 @@ fn chain_guard(x: Cx, w: W, lp: ir::Block, ind: integer) -> Guard? {
     return null;
   }
   rc = loop_shape::range_counters(lp, x.b.data.definitions) ?? return null;
-  d = x.b.data.definitions[w.index]!;
+  d = x.b.data.bodies[w.index]!;
   count = len(d.variables.variables);
   escaped: vector<boolean> = [for _ in 0..count { false }];
   opt_non_sentinel::collect_escapes(x.b, d.code[0]!, escaped);
@@ -1384,7 +1384,7 @@ fn chain_guard(x: Cx, w: W, lp: ir::Block, ind: integer) -> Guard? {
       NdCallRef { var: _, args: _ } => { once[0] = true; },
       NdLoop { block: _ } => { once[0] = true; },
       NdCall { def_nr, args: _ } => {
-        callee = x.b.data.definitions[def_nr]!;
+        callee = x.b.data.bodies[def_nr]!;
         if binds::has_code(callee) || x.placed.bodied_elsewhere.contains(def_nr) {
           once[0] = true;
         }
@@ -2016,8 +2016,9 @@ fn distinct_version(x: Cx, w: W, lp: ir::Block, tests: &vector<integer>, pairs: 
     return false;
   }
   d = &x.b.data.definitions[w.index]!;
-  f = &d.variables;
-  rb = opt_hoist::retbuf_var(d);
+  d_body = &x.b.data.bodies[w.index]!;
+  f = &d_body.variables;
+  rb = opt_hoist::retbuf_var(d, d_body);
   if rb < 0 {
     return false;
   }
@@ -2042,7 +2043,7 @@ fn distinct_version(x: Cx, w: W, lp: ir::Block, tests: &vector<integer>, pairs: 
     return false;
   }
   grows = false;
-  for m in opt_view::mover_roots(x.b, d, lp.operators, 0) {
+  for m in opt_view::mover_roots(x.b, d_body, lp.operators, 0) {
     if chain_reaches(f, m, bufs) {
       grows = true;
     }

@@ -70,7 +70,7 @@ pub fn gen_yield(x: Cx, w: W, value: ir::Node, ind: integer) {
   // `@FR-G-Own`: the consumer owns what it is handed, so the generator forgets the temps
   // holding it before it suspends — its release and its tail then find them null.  A temp
   // declared inside the yielded value ended with its block and is skipped.
-  f = x.b.data.definitions[w.index]!.variables;
+  f = x.b.data.bodies[w.index]!.variables;
   inner_scopes: vector<integer> = [];
   block_scopes(value, inner_scopes);
   for t in yield_handed_temps(x.b, w.index, value) {
@@ -191,6 +191,7 @@ fn holds_dbref(t: ir::TypeT) -> boolean {
 // each one's owner where it is a view of another temp.
 fn yield_handed_temps(b: ir::Bundle, d: integer, value: ir::Node) -> vector<integer> {
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   out: vector<integer> = [];
   if len(def.returned) == 0 {
     return out;
@@ -202,7 +203,7 @@ fn yield_handed_temps(b: ir::Bundle, d: integer, value: ir::Node) -> vector<inte
   if !ok {
     return out;
   }
-  f = def.variables;
+  f = def_body.variables;
   handed_temps(b, f, value, out);
   i = 0;
   #ends "a closure: out gains only handed temps of f not already in it, and i advances once per round"
@@ -403,7 +404,7 @@ pub fn note_stmt(x: Cx, w: W, v: ir::Node) {
   }
   if !w.step_found {
     w.step_found = true;
-    find_pairs(x, w, x.b.data.definitions[w.index]!.code[0] ?? ir::NdNull);
+    find_pairs(x, w, x.b.data.bodies[w.index]!.code[0] ?? ir::NdNull);
   }
   for p in w.step_pairs {
     if kind == 1 && p.first == v {
@@ -495,7 +496,7 @@ pub fn gen_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
   // The next value: the iterator's element type, its null when the generator has run to its
   // end.
   if name == "OpCoroutineNext" && len(args) >= 2 {
-    tp = held::held_type(x.b, x.b.data.definitions[w.index]!.variables, args[0]!);
+    tp = held::held_type(x.b, x.b.data.bodies[w.index]!.variables, args[0]!);
     if tp == null {
       refuse(w, "a generator step on a value of no known type");
       return none();
@@ -565,7 +566,7 @@ pub fn gen_operator(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: intege
   // `@FR-I-Peek` — the item the next step gives, left in the generator: a text comes back as a copy
   // the caller owns, anything else by value.
   if name == "OpCursorPeek" && len(args) >= 2 {
-    tp = held::held_type(x.b, x.b.data.definitions[w.index]!.variables, args[0]!);
+    tp = held::held_type(x.b, x.b.data.bodies[w.index]!.variables, args[0]!);
     if tp == null {
       refuse(w, "a peek at a value of no known type");
       return none();
@@ -704,7 +705,7 @@ struct Field {
 // `held_args` (`@FR-G-Arg-Rebind`): the parameters whose store the frame holds for its life —
 // every heap argument passed by value.
 fn held_args(x: Cx, w: W) -> vector<text> {
-  f = x.b.data.definitions[w.index]!.variables;
+  f = x.b.data.bodies[w.index]!.variables;
   out: vector<text> = [];
   for v in f.variables {
     i = v#index;
@@ -752,7 +753,7 @@ fn stopped_cascade(x: Cx, w: W, name: text) -> text {
 // (`@PLN239` P4 S1).
 fn distinct_free_pairs(x: Cx, w: W, stores: vector<text>) -> vector<text> {
   out: vector<text> = [];
-  code = x.b.data.definitions[w.index]!.code[0]!;
+  code = x.b.data.bodies[w.index]!.code[0]!;
   collect_pairs(x, w, stores, code, out);
   out
 }
@@ -940,7 +941,7 @@ fn frame_saves(x: Cx, w: W, code: ir::Node, fields: vector<Field>, vars: integer
   }
   whole = whole_frame();
   live = if whole { cgen_gen_live::GenLive { across: [], loud: [], every: true } } else { cgen_gen_live::of(x.b, w.index, code) };
-  vs = x.b.data.definitions[w.index]!.variables.variables;
+  vs = x.b.data.bodies[w.index]!.variables.variables;
   for f in fields {
     v = f#index;
     unsaved = false;

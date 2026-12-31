@@ -687,7 +687,7 @@ impl Parser {
             .collect();
         let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
         for (u, (_, _, tmpl_nr)) in defaults.iter().enumerate() {
-            self.data.def(*tmpl_nr).code.walk(&mut |v| {
+            self.data.body(*tmpl_nr).code.walk(&mut |v| {
                 if let crate::data::Value::Call(callee, _) = v
                     && (*callee as usize) < self.data.definitions.len()
                 {

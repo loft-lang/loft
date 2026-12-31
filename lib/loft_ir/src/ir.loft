@@ -326,14 +326,12 @@ pub struct Definition {
   pub parent: integer,
   pub position: Position,
   pub attributes: vector<Attribute>,
-  pub code: vector<Node>,
   pub returned: vector<TypeT>,
   pub returned_not_null: boolean,
   pub rust: text,
   pub native: text,
   pub op_code: integer,
   pub known_type: integer,
-  pub variables: Function,
   pub pub_visible: boolean,
   pub null_safe: boolean, // @PLN46 W2 #null_safe -> false = unannotated
   pub closure_record: integer,
@@ -381,6 +379,12 @@ pub struct Definition {
   pub returned_ref_param: integer,
 }
 
+// One definition's IR, under the same number as its `Definition`: what no other file may ask for.
+pub struct Body {
+  pub code: vector<Node>,
+  pub variables: Function,
+}
+
 // C23-R7 — `Definition::label`: the name when the compiler made `d`, else "": what a test of a
 // compiler family's prefix (`n___lambda_`, `__closure_`, `__cell_`, ...) reads.
 pub fn def_label(d: Definition) -> text {
@@ -418,6 +422,7 @@ pub struct TypeVarBound {
 pub struct Data {
   // The Rust `Data` (the stored core).
   pub definitions: vector<Definition>,
+  pub bodies: vector<Body>,
   pub source: integer,
   pub imports: vector<AppliedImport>,
   pub use_names: vector<UseName>,

@@ -335,13 +335,13 @@ impl Parser {
         for r in renames {
             let views_another = self.vars.tp(r.local).depend().iter().any(|d| *d != r.local);
             if views_another
-                || binds_from_coalesce(&self.data.def(ctx).code, r.local)
+                || binds_from_coalesce(&self.data.body(ctx).code, r.local)
                 || self.var_bound_to_unnamed_part(
-                    std::slice::from_ref(&self.data.def(ctx).code),
+                    std::slice::from_ref(&self.data.body(ctx).code),
                     r.local,
                 )
                 || self.nullable_record_views_a_temp(
-                    std::slice::from_ref(&self.data.def(ctx).code),
+                    std::slice::from_ref(&self.data.body(ctx).code),
                     r.local,
                 )
             {
@@ -351,7 +351,7 @@ impl Parser {
                 {
                     self.mixed_mid_return_locals.insert((ctx, name));
                 }
-            } else if dies_in_an_inner_block(&self.data.def(ctx).code, r.local) {
+            } else if dies_in_an_inner_block(&self.data.body(ctx).code, r.local) {
                 block_locals.push(r);
             }
         }
@@ -374,7 +374,7 @@ impl Parser {
         }
         for (ctx, locals) in renames {
             for r in locals {
-                let hooked = match self.data.def(ctx).variables.tp(r.local).base() {
+                let hooked = match self.data.body(ctx).variables.tp(r.local).base() {
                     Type::Reference(t, _) | Type::Enum(t, true, _) => self.data.owns_droppable(*t),
                     _ => false,
                 };
@@ -382,10 +382,11 @@ impl Parser {
                     continue;
                 }
                 let def = &mut self.data.definitions[ctx as usize];
+                let def_body = &mut self.data.bodies[ctx as usize];
                 if let Some(name) = take_back_rename(
                     &mut def.attributes,
                     &mut def.attr_names,
-                    &mut def.variables,
+                    &mut def_body.variables,
                     &r,
                 ) {
                     self.mixed_mid_return_locals.insert((ctx, name));

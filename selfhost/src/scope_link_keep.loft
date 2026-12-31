@@ -75,7 +75,8 @@ pub fn rewrite_program(b: ir::Bundle, std_end: integer) {
   todo: vector<integer> = [];
   for d in std_end..len(b.data.definitions) {
     def = &b.data.definitions[d]!;
-    if def.def_type == 1 && ir_pass_tree::has_body(def) && calls_a_link(b, def.code[0]!) {
+    def_body = &b.data.bodies[d]!;
+    if def.def_type == 1 && ir_pass_tree::has_body(def, def_body) && calls_a_link(b, def_body.code[0]!) {
       todo += [d];
     }
   }
@@ -85,21 +86,21 @@ pub fn rewrite_program(b: ir::Bundle, std_end: integer) {
   ops = own::ops_of(b);
   facts = Facts { walker: scope_view_walk::new_walker(b, opt_vr_disturb::params_map(b, std_end)), defs: own::new_defs(), memo: [], loose: loosely_moved(b) };
   for d in todo {
-    f = scope_fn::copy_function(b.data.definitions[d]!.variables);
+    f = scope_fn::copy_function(b.data.bodies[d]!.variables);
     facts.defs = own::function_defs(b, d, ops);
-    code0 = b.data.definitions[d]!.code[0]!;
+    code0 = b.data.bodies[d]!.code[0]!;
     code = marked(b, facts, code0, f, moved_names(b, facts, code0, f));
     code = mark_reads_beside_moves(b, facts, code, f, b.data.definitions[d]!.position.line);
     before = scope_fn::count(f);
     made: vector<Made> = [];
     code = copied(b, code, f, made);
     if scope_fn::count(f) > before {
-      b.data.definitions[d].variables = f;
+      b.data.bodies[d].variables = f;
       for m in made {
         if m.walk >= 0 { walked_copy(code, m, f); }
       }
       // Released at the end of the function, whatever block a copy is made in.
-      b.data.definitions[d].code = [scope_link_reaim::prepend_entry_nulls(code, [for m in made { m.copy }])];
+      b.data.bodies[d].code = [scope_link_reaim::prepend_entry_nulls(code, [for m in made { m.copy }])];
     }
   }
 }
@@ -440,15 +441,16 @@ fn loosely_moved(b: ir::Bundle) -> vector<Slots> {
   fed: vector<Fed> = [for _ in b.data.definitions { Fed { by: [] } }];
   work: vector<Todo> = [];
   for def in b.data.definitions {
-    if binds::is_loft_defined(def) {
-      direct_moves(b, def#index, def.code[0]!, def.variables, out, fed, work);
+    def_body = &b.data.bodies[def#index]!;
+    if binds::is_loft_defined(def, def_body) {
+      direct_moves(b, def#index, def_body.code[0]!, def_body.variables, out, fed, work);
     }
   }
   // A function placed from its header has no body here: what it writes stands for what it moves.
   memo: vector<written_params::WrittenParamsMemo> = [];
   for x in fed {
     d = x#index;
-    if len(x.by) > 0 && (b.data.answers_elsewhere[d] ?? 0) > 0 && !binds::is_loft_defined(b.data.definitions[d]!) {
+    if len(x.by) > 0 && (b.data.answers_elsewhere[d] ?? 0) > 0 && !binds::is_loft_defined(b.data.definitions[d]!, b.data.bodies[d]!) {
       for p in written_params::callee_written_params(b, d, memo, []) {
         note_moved(out, work, d, p);
       }
@@ -515,7 +517,7 @@ pub fn moves_the_room(nm: text) -> boolean {
 // through a name of its own?
 pub fn moves_through_a_name(b: ir::Bundle, d: integer, slot: integer, target: integer, seen: vector<integer>) -> boolean {
   key = d * 65536 + slot;
-  if seen.contains(key) || d < 0 || d >= len(b.data.definitions) || !binds::is_loft_defined(b.data.definitions[d]!) {
+  if seen.contains(key) || d < 0 || d >= len(b.data.definitions) || !binds::is_loft_defined(b.data.definitions[d]!, b.data.bodies[d]!) {
     return false;
   }
   next_seen = seen + [key];
@@ -525,7 +527,7 @@ pub fn moves_through_a_name(b: ir::Bundle, d: integer, slot: integer, target: in
     grows = "g{slot}=";
     return len([for w in fact!.split(' ') if w.starts_with(grows) { 1 }]) > 0;
   }
-  def = &b.data.definitions[d]!;
+  def = &b.data.bodies[d]!;
   moves_through_in(b, def.code[0]!, def.variables, slot, target, next_seen)
 }
 

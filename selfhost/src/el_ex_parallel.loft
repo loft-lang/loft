@@ -61,10 +61,11 @@ pub fn callee_writes_param(e: el::El, fn_nr: integer, slot: integer, seen: &vect
   }
   seen += [fn_nr * 64 + slot];
   def = el::def(e, fn_nr);
+  def_body = el::body(e, fn_nr);
   if slot < 0 || slot >= len(def.attributes) {
     return false;
   }
-  body = def.code[0] ?? ir::NdNull;
+  body = def_body.code[0] ?? ir::NdNull;
   if body is NdNull {
     return true;
   }

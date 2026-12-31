@@ -39,12 +39,13 @@ pub fn hooked_buffer(b: ir::Bundle, d_nr: integer) -> integer {
     return -1;
   }
   def = b.data.definitions[d_nr]!;
+  def_body = b.data.bodies[d_nr]!;
   a = binds::hidden_return_buffer_attr(def);
   if a == null {
     return -1;
   }
   name = own::attr_label(def.attributes[a!]!);
-  for vr in def.variables.variables {
+  for vr in def_body.variables.variables {
     if vr.name == name {
       tp = vr.type_def[0] ?? ir::TyVoid;
       // A cleared collection holds no element, so its cascade runs no hook.
@@ -217,7 +218,7 @@ pub fn par_rows_unhooked(r: Run, body: ir::Node) {
 
 // The variables bound to a row of a `par` loop that owns its rows and whose type runs a hook.
 fn droppable_par_rows(r: Run, n: ir::Node, row: integer, rows: vector<integer>) {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   match scope_fn::unspan(n) {
     NdSet { var: v, inner } => {
       if scope_fn::owns_par_row(f, v, inner, row) && release_cascade_nr(r.b, scope_fn::tp(f, v)) != type_hooks::NONE && !scope_fn::has(rows, v) {
@@ -335,7 +336,7 @@ pub fn place_taken(r: Run, args: vector<ir::Node>, held: vector<Pt>) {
   if w < 0 || q < 0 || at < 0 || !is_closure_record(r, w) {
     return;
   }
-  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  vars = r.b.data.bodies[r.d_nr]!.variables.variables;
   if q >= len(vars) {
     return;
   }
@@ -460,7 +461,7 @@ pub fn record_emptied(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   if x == null {
     return;
   }
-  tp = r.b.data.definitions[r.d_nr]!.variables.variables[x!]!.type_def[0] ?? ir::TyVoid;
+  tp = r.b.data.bodies[r.d_nr]!.variables.variables[x!]!.type_def[0] ?? ir::TyVoid;
   // What a closure's record releases is its captures' question (`@FR-L-CapOwn`).
   record = match binds::base(tp) {
     TyReference { n, dep: _ } => n,
@@ -509,7 +510,7 @@ pub fn written_over(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   if aside || nothing_there || from == q || env_on("LOFT_RECORDS_NO_WRITTEN_OVER") {
     return;
   }
-  match binds::base(r.b.data.definitions[r.d_nr]!.variables.variables[q]!.type_def[0] ?? ir::TyVoid) {
+  match binds::base(r.b.data.bodies[r.d_nr]!.variables.variables[q]!.type_def[0] ?? ir::TyVoid) {
     TyRefVar { inner } => {
       record = match binds::base(inner) { TyReference => true, TyEnum { is_ref } => is_ref, _ => false };
       if record && release_cascade_nr(r.b, inner) != type_hooks::NONE {
@@ -523,7 +524,7 @@ pub fn written_over(r: Run, d: integer, args: vector<ir::Node>, st: State) {
 // The local `n` reads whole, where it is a `&` variable; else -1.
 fn link_var(r: Run, n: ir::Node) -> integer {
   match binds::unspan_node(n) {
-    NdVar { n: q } => if (binds::base(r.b.data.definitions[r.d_nr]!.variables.variables[q]!.type_def[0] ?? ir::TyVoid) is TyRefVar) { q } else { -1 },
+    NdVar { n: q } => if (binds::base(r.b.data.bodies[r.d_nr]!.variables.variables[q]!.type_def[0] ?? ir::TyVoid) is TyRefVar) { q } else { -1 },
     _ => -1
   }
 }
@@ -534,12 +535,13 @@ pub fn hooked_vector_buffer(b: ir::Bundle, d_nr: integer) -> integer {
     return -1;
   }
   def = b.data.definitions[d_nr]!;
+  def_body = b.data.bodies[d_nr]!;
   a = binds::hidden_return_buffer_attr(def);
   if a == null {
     return -1;
   }
   name = own::attr_label(def.attributes[a!]!);
-  for vr in def.variables.variables {
+  for vr in def_body.variables.variables {
     if vr.name == name {
       tp = vr.type_def[0] ?? ir::TyVoid;
       return if (binds::base(tp) is TyVector) && release_cascade_nr(b, tp) != type_hooks::NONE { vr#index } else { -1 };

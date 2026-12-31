@@ -325,7 +325,8 @@ A required check blocks the merge, so its failure is fixed before anything lands
 **advisory** check does not: it goes red on a PR, the PR merges, and the finding survives
 only if someone opened the log.  Every one is meant to be fixed, so the run records it:
 [`advisory-failures.yml`](../../.github/workflows/advisory-failures.yml) runs after each
-`CI` and `Nightly checks` run and
+`CI`, `Nightly checks` and `consumer-main-health` run, and after a `Release gate` run for its
+`switch-ab` leg, and
 [`scripts/ci_failure_digest.py`](../../scripts/ci_failure_digest.py) rewrites **one**
 issue, `[ci] Red steps`, that lists every step red right now.
 

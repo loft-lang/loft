@@ -203,7 +203,7 @@ fn hot_helpers(x: Cx, candidates: vector<integer>) -> vector<boolean> {
       continue;
     }
     seen[f] = true;
-    opt_non_sentinel::walk(x.b.data.definitions[f]!.code[0] ?? ir::NdNull, fn(n: ir::Node) {
+    opt_non_sentinel::walk(x.b.data.bodies[f]!.code[0] ?? ir::NdNull, fn(n: ir::Node) {
       match n {
         NdCall { def_nr, args: _ } => {
           if def_nr >= 0 && def_nr < count && cand[def_nr]! {
@@ -462,7 +462,8 @@ fn proto_list(list: text) -> text {
 
 fn from_declaration(b: ir::Bundle, d: integer) -> boolean {
   def = b.data.definitions[d]!;
-  has_code = len(def.code) > 0 && !(def.code[0]! is NdNull);
+  def_body = b.data.bodies[d]!;
+  has_code = len(def_body.code) > 0 && !(def_body.code[0]! is NdNull);
   def.c_sig != "" || cgen_clibs::is_forwarded(b, d) || (!has_code && def.native != "")
 }
 
@@ -491,11 +492,12 @@ fn wrap_split_fn(file: text?, body: text) -> text {
 
 fn placed_prototype(x: Cx, d: integer, why: &text) -> text {
   def = x.b.data.definitions[d]!;
+  def_body = x.b.data.bodies[d]!;
   if !x.b.open_world {
     why = "a function placed from its header, in a program closed for rewrites";
     return "";
   }
-  ret = if len(def.returned) == 0 { "void" } else { cgen_types::return_ctype(def, 0) ?? "" };
+  ret = if len(def.returned) == 0 { "void" } else { cgen_types::return_ctype(def, def_body, 0) ?? "" };
   if ret == "" {
     why = "returns an uncarried type";
     return "";
@@ -607,7 +609,7 @@ fn write_one(x: Cx, t: cgen_names::Twin, p: Pieces, candidates: vector<integer>)
   p.protos += ["{wr.storage} {wr.ret} {wr.name}({proto_list(wr.list)});\n"];
   x.gen_bodies += [if sfile != null { wrap_split_fn(sfile, wr.text) } else { "\n{wr.text}" }];
   dv_root = if t.dv { -1 } else { cgen_decode_view::root_frame(x, t.d) };
-  dv_frame = if dv_root < 0 { "" } else { var_name(x.b.data.definitions[t.d]!.variables.variables[dv_root]!.name, dv_root, cgen_fn::c_ranks(x, t.d)[dv_root]!) };
+  dv_frame = if dv_root < 0 { "" } else { var_name(x.b.data.bodies[t.d]!.variables.variables[dv_root]!.name, dv_root, cgen_fn::c_ranks(x, t.d)[dv_root]!) };
   wbody = "{wr.storage} {wr.ret} {wr.name}({wr.list}) {{\n{wrapper(x, t.d, wr, dv_frame)}}}\n";
   p.bodies += [if sfile != null { wrap_split_fn(sfile, wbody) } else { "\n{wbody}" }];
   ""
@@ -653,8 +655,9 @@ pub fn per_file_roots(b: ir::Bundle, st: per_file::PlacedState, main_d: integer,
   out: vector<integer> = [];
   fills = opt_names::upgrade_fill_defs(b);
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     dnr = d#index;
-    has_code = len(d.code) > 0 && !(d.code[0]! is NdNull);
+    has_code = len(d_body.code) > 0 && !(d_body.code[0]! is NdNull);
     if dnr == main_d || d.def_type != 1 || d.rust != "" || !has_code || len(d.type_params) > 0 || per_file::is_made_for_calls(d) || opt_names::is_stdlib(d) {
       continue;
     }
@@ -665,7 +668,8 @@ pub fn per_file_roots(b: ir::Bundle, st: per_file::PlacedState, main_d: integer,
   }
   for pw in ["n___upgrade_drain", "n___upgrade_register"] {
     for d in b.data.definitions {
-      if d.made && d.name == pw && len(d.code) > 0 && !(d.code[0]! is NdNull) && !out.contains(d#index) {
+      d_body = &b.data.bodies[d#index]!;
+      if d.made && d.name == pw && len(d_body.code) > 0 && !(d_body.code[0]! is NdNull) && !out.contains(d#index) {
         out += [d#index];
       }
     }

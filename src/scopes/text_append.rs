@@ -43,7 +43,7 @@ struct Walk<'a> {
 fn has_body(data: &Data, d: u32) -> bool {
     (d as usize) < data.definitions.len()
         && matches!(data.def(d).def_type, DefType::Function)
-        && !matches!(data.def(d).code(), Value::Null)
+        && !matches!(data.body(d).code(), Value::Null)
 }
 
 fn is_text_var(vars: &Function, v: u16) -> bool {
@@ -140,16 +140,16 @@ fn quiet_functions(data: &Data) -> HashSet<u32> {
         })
         .collect();
     crate::fixpoint::solve(&cands, crate::fixpoint::Fixpoint::Greatest, |d, quiet| {
-        let def = data.def(d);
+        let def_body = data.body(d);
         let walk = Walk {
             data,
-            vars: &def.variables,
-            facts: &Facts::of(&def.variables),
+            vars: &def_body.variables,
+            facts: &Facts::of(&def_body.variables),
             quiet,
             holder: None,
             place: &[],
         };
-        !walk.noisy(def.code())
+        !walk.noisy(def_body.code())
     })
 }
 
@@ -211,9 +211,9 @@ pub(super) fn accepted(
     facts: &Facts<'_>,
     quiet: &mut Option<HashSet<u32>>,
 ) -> HashSet<u16> {
-    let def = data.def(d);
+    let def_body = data.body(d);
     let mut out = HashSet::default();
-    def.code().walk(&mut |n| {
+    def_body.code().walk(&mut |n| {
         let list = match n {
             Value::Block(b) | Value::Loop(b) => &b.operators,
             Value::Insert(items) => items,
@@ -224,8 +224,8 @@ pub(super) fn accepted(
                 && let Value::Call(r, from) = read.unspan()
                 && *r == ops.read
                 && let [at, off] = &from[..]
-                && is_text_var(&def.variables, *w)
-                && !def.variables.is_argument(*w)
+                && is_text_var(&def_body.variables, *w)
+                && !def_body.variables.is_argument(*w)
                 && let Some(len) = write_back(&list[i + 1..], *w, at, off, ops)
                 && holds(data, d, &list[i + 1..=i + len], *w, at, facts, quiet)
             {
@@ -262,7 +262,7 @@ fn holds(
     facts: &Facts<'_>,
     quiet: &mut Option<HashSet<u32>>,
 ) -> bool {
-    let def = data.def(d);
+    let def_body = data.body(d);
     let mut place = Vec::new();
     if !plain_place(data, at, &mut place) {
         return false;
@@ -275,7 +275,7 @@ fn holds(
     // Every other mention of the work text is one of the appends between the two.
     let named: usize = middle.iter().map(|s| mentions(data, s, w)).sum();
     let appended: usize = middle.iter().map(|s| appends_to(data, s, w)).sum();
-    if named != appended || mentions(data, def.code(), w) != named + 2 {
+    if named != appended || mentions(data, def_body.code(), w) != named + 2 {
         return false;
     }
     let calls = middle
@@ -287,7 +287,7 @@ fn holds(
     let none = HashSet::default();
     let walk = Walk {
         data,
-        vars: &def.variables,
+        vars: &def_body.variables,
         facts,
         quiet: quiet.as_ref().unwrap_or(&none),
         holder: Some(holder),

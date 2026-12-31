@@ -42,7 +42,8 @@ pub fn arms_apart(b: ir::Bundle, from: integer) {
   }
   todo: vector<integer> = [];
   for d in b.data.definitions {
-    if d#index >= from && d.def_type == 1 && len(d.code) > 0 {
+    d_body = &b.data.bodies[d#index]!;
+    if d#index >= from && d.def_type == 1 && len(d_body.code) > 0 {
       todo += [d#index];
     }
   }
@@ -55,7 +56,7 @@ pub fn arms_apart(b: ir::Bundle, from: integer) {
 // An arm of a block in an arm is an arm of the function made of that one, which has fewer blocks
 // than the body it came from.
 fn arms_of(b: ir::Bundle, d: integer) {
-  body = b.data.definitions[d]!.code[0]!;
+  body = b.data.bodies[d]!.code[0]!;
   if !has_parallel(body) {
     return;
   }
@@ -92,7 +93,7 @@ fn has_parallel(n: ir::Node) -> boolean {
 }
 
 fn function_arms(b: ir::Bundle, d: integer, body: ir::Node, made: &vector<integer>) {
-  frame = scope_fn::copy_function(b.data.definitions[d]!.variables);
+  frame = scope_fn::copy_function(b.data.bodies[d]!.variables);
   head: vector<HeadInit> = [];
   ops = scope_fn::children(body);
   for op in ops {
@@ -115,7 +116,7 @@ fn function_arms(b: ir::Bundle, d: integer, body: ir::Node, made: &vector<intege
   if len(made) > 0 {
     settle_locals(b, d, frame, code);
   }
-  b.data.definitions[d].code = [code];
+  b.data.bodies[d].code = [code];
 }
 
 // The buffer `op` gives its first value, -1 for another statement.
@@ -207,20 +208,20 @@ fn arm_function(b: ir::Bundle, arm: ir::Node, around: Around, made: &vector<inte
   b.data.definitions[t].instance_of = scope_capture_builds::frame_def(b, f);
   b.data.definitions[t].attributes = [];
   b.data.definitions[t].returned = [ir::TyVoid];
-  own_vars = scope_fn::copy_function(b.data.definitions[t]!.variables);
+  own_vars = scope_fn::copy_function(b.data.bodies[t]!.variables);
   for v in own_vars.variables {
     if v.argument {
       own_vars.variables[v#index].argument = false;
       own_vars.variables[v#index].stack_allocated = false;
     }
   }
-  b.data.definitions[t].variables = own_vars;
-  b.data.definitions[t].code = [ir::NdBlock { block: [ir::Block { name: "parallel arm", operators: operators, result: [ir::TyVoid], scope: 0, var_size: 0 }] }];
+  b.data.bodies[t].variables = own_vars;
+  b.data.bodies[t].code = [ir::NdBlock { block: [ir::Block { name: "parallel arm", operators: operators, result: [ir::TyVoid], scope: 0, var_size: 0 }] }];
   for tp in types {
     _ = scope_pure_reuse::insert_param(b, t, tp#index, tp);
   }
-  code = b.data.definitions[t]!.code[0]!;
-  vars = scope_fn::copy_function(b.data.definitions[t]!.variables);
+  code = b.data.bodies[t]!.code[0]!;
+  vars = scope_fn::copy_function(b.data.bodies[t]!.variables);
   for v in given {
     // Every parameter came in front of the variables the arm had.
     code = ir_pass_tree::renumber(code, v + len(given), v#index);
@@ -232,8 +233,8 @@ fn arm_function(b: ir::Bundle, arm: ir::Node, around: Around, made: &vector<inte
     b.data.definitions[t].attributes[v#index].name = f.variables[v]!.name;
     b.data.definitions[t].attributes[v#index].name_made = f.variables[v]!.made;
   }
-  b.data.definitions[t].variables = vars;
-  b.data.definitions[t].code = [code];
+  b.data.bodies[t].variables = vars;
+  b.data.bodies[t].code = [code];
   settle_locals(b, t, around.frame, code);
   call = ir::NdCall { def_nr: t, args: [for v in given { ir::NdVar { n: v } }] };
   match arm {
@@ -249,7 +250,7 @@ fn settle_locals(b: ir::Bundle, d: integer, frame: ir::Function, code: ir::Node)
   named: vector<integer> = [];
   bound: vector<integer> = [];
   scope_loop_names::named_and_bound(code, named, bound);
-  vars = scope_fn::copy_function(b.data.definitions[d]!.variables);
+  vars = scope_fn::copy_function(b.data.bodies[d]!.variables);
   every: vector<integer> = [for w in 0..len(frame.variables) { w }];
   for v in vars.variables {
     if v.captured && any_keeps(b, frame, frame, every, v.name) && !any_keeps(b, frame, vars, named, v.name) {
@@ -264,7 +265,7 @@ fn settle_locals(b: ir::Bundle, d: integer, frame: ir::Function, code: ir::Node)
       vars.variables[v#index].type_def = [scope_by_index::i32_type()];
     }
   }
-  b.data.definitions[d].variables = vars;
+  b.data.bodies[d].variables = vars;
 }
 
 // Is one of the locals `of` of `vars` a closure record that keeps the local `name` of `frame`?

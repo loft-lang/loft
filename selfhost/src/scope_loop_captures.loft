@@ -112,18 +112,19 @@ pub fn refusals(b: ir::Bundle, std_end: integer) -> vector<scope_reshape_refusal
   vw: scope_view_walk::VWCache? = null;
   for d_nr in std_end..len(b.data.definitions) {
     def = b.data.definitions[d_nr]!;
-    if def.def_type != 1 || len(def.code) == 0 {
+    def_body = b.data.bodies[d_nr]!;
+    if def.def_type != 1 || len(def_body.code) == 0 {
       continue;
     }
-    f = def.variables;
+    f = def_body.variables;
     told: vector<Refused> = [];
-    if vw == null && has_a_plan(b, def.code[0]!, f) {
+    if vw == null && has_a_plan(b, def_body.code[0]!, f) {
       vw = scope_view_walk::new_walker(b, scope_view_walk::disturbed_params(b, std_end));
     }
     if vw == null {
       continue;
     }
-    for r in plan(b, def.code[0]!, f, vw!, d_nr, [], []).refused {
+    for r in plan(b, def_body.code[0]!, f, vw!, d_nr, [], []).refused {
       if len([for t in told if t.line == r.line && t.x == r.x { 1 }]) > 0 {
         continue;
       }

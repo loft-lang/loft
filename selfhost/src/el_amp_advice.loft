@@ -41,7 +41,7 @@ fn any_writes_whole(e: el::El, n: ir::Node, v: integer) -> boolean {
 }
 
 fn has_code(e: el::El, d: integer) -> boolean {
-  d >= 0 && d < len(e.b.data.definitions) && !el_ir::is_null(el::def(e, d).code[0] ?? ir::NdNull)
+  d >= 0 && d < len(e.b.data.definitions) && !el_ir::is_null(el::body(e, d).code[0] ?? ir::NdNull)
 }
 
 // Is `v` handed on (as the bare variable) to a callee that writes that parameter whole?
@@ -103,7 +103,8 @@ pub fn warn_redundant_amp(e: el::El, vars: el_vars::Vars, d: integer, body_at: i
     return;
   }
   dd = el::def(e, d);
-  body = dd.code[0] ?? ir::NdNull;
+  dd_body = el::body(e, d);
+  body = dd_body.code[0] ?? ir::NdNull;
   rrp = el::def(e, d).returned_ref_param;
   for a in dd.attributes {
     a_nr = a#index;
@@ -387,11 +388,11 @@ fn callee_modifies_param(e: el::El, d: integer, p_idx: integer, seen: &vector<in
     return false;
   }
   seen += [key];
-  cvs = el::def(e, d).variables.variables;
+  cvs = el::body(e, d).variables.variables;
   vts = [for v in cvs { v.type_def[0] ?? ir::TyVoid }];
   alinks = [for v in cvs if v.amp_link { v#index }];
   aconts = [for v in cvs if v.amp_container_link { v#index }];
-  code = el::def(e, d).code[0]!;
+  code = el::body(e, d).code[0]!;
   lbinds: vector<integer> = [];
   lwhole: vector<integer> = [];
   collect_amp_link_binds(e, vts, alinks, aconts, code, lbinds, lwhole);
@@ -418,6 +419,7 @@ fn lambda_modifies_name(e: el::El, lam: integer, name: text) -> boolean {
     return false;
   }
   ld = el::def(e, lam);
+  ld_body = el::body(e, lam);
   for mc in ld.mutated_captures {
     if mc.name == name {
       return true;
@@ -431,14 +433,14 @@ fn lambda_modifies_name(e: el::El, lam: integer, name: text) -> boolean {
   if !has_code(e, lam) {
     return false;
   }
-  lcvs = ld.variables.variables;
+  lcvs = ld_body.variables.variables;
   lvts = [for lv in lcvs { lv.type_def[0] ?? ir::TyVoid }];
   lalinks = [for lv in lcvs if lv.amp_link { lv#index }];
   laconts = [for lv in lcvs if lv.amp_container_link { lv#index }];
   for lv in lcvs {
     if lv.name == name {
       seen_l: vector<integer> = [];
-      if body_modifies_any(e, lvts, lalinks, laconts, ld.code[0]!, [lv#index], [lv#index], seen_l) {
+      if body_modifies_any(e, lvts, lalinks, laconts, ld_body.code[0]!, [lv#index], [lv#index], seen_l) {
         return true;
       }
     }
@@ -448,7 +450,8 @@ fn lambda_modifies_name(e: el::El, lam: integer, name: text) -> boolean {
 
 pub fn check_amp_modified(e: el::El, vars: el_vars::Vars, d: integer, param_toks: vector<integer>, param_names: vector<text>) {
   dd = el::def(e, d);
-  body = dd.code[0] ?? ir::NdNull;
+  dd_body = el::body(e, d);
+  body = dd_body.code[0] ?? ir::NdNull;
   rrp = el::def(e, d).returned_ref_param;
   lroot = el::lambda_root(dd.name, dd.made);
   own_vts = [for v in vars.vars { el_vars::tp(vars, v#index) }];

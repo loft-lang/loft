@@ -241,6 +241,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     return ir::NdInsert { items: [] };
   }
   transition_free: ir::Node? = null;
+  // The store this rebind displaces is released ahead of it, on every run: nothing behind the
+  // bind releases it once more (`kept_displaced_free`).
+  released_ahead = false;
   // The same transition for a TUPLE: its previous turn's owned elements are released before
   // the new elements land, and the move flags of its members reset.
   if was_in_scope && !scope_fn::names_var(value, v) && !scope_fn::names_var(value, ov) {
@@ -359,10 +362,22 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     && scope_scan::get(s.owned_refs, v) == len(s.loops)
     && !ref_rhs_owned(s, b, value)
     && !scope_fn::reads_var(value, v) && !scope_fn::reads_var(value, ov) {
+    released_ahead = true;
     cbs = scope_scan::list_of(s.construction_backing, v);
-    if len(cbs) > 0 {
+    hook = scope_drops::drop_hook(s, b, f, v);
+    if len(cbs) > 1 && hook == null && "{scope_scan::list_of(s.arm_backings, v)}" == "{cbs}" {
+      // `@FR-O-Buffer` — of a choice, the arm that did not run keeps in its work-ref what an earlier
+      // pass of a loop built there.  Where every arm built in one, the work-refs are released, each
+      // its own store, and the local names one of them.
+      freed: vector<ir::Node> = [];
+      for cb in cbs {
+        freed += [scope_drops::free_ref(s, cb), scope_fn::v_set(cb, ir::NdCall { def_nr: s.ops.null_ref_sentinel, args: [] })];
+      }
+      // The local's own rebind releases what it names: it names nothing.
+      freed += [ir::NdCall { def_nr: s.ops.init_ref_sentinel, args: [ir::NdVar { n: v }] }];
+      transition_free = ir::NdInsert { items: freed };
+    } else if len(cbs) > 0 {
       tf_ops: vector<ir::Node> = [];
-      hook = scope_drops::drop_hook(s, b, f, v);
       if hook != null {
         tf_ops += [hook!];
       }
@@ -417,6 +432,9 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
     if len(ws) == 0 {
       scope_scan::vlist_drop(s.construction_backing, v);
     } else {
+      if len(ws) > 1 && built_in_every_arm(s, value, ws) {
+        scope_scan::vlist_set(s.arm_backings, v, ws);
+      }
       scope_scan::vlist_set(s.construction_backing, v, ws);
     }
   } else {
@@ -1360,7 +1378,7 @@ pub fn scan_set(s: scope_scan::Scopes, b: ir::Bundle, ov: integer, value_in: ir:
       note_lift_viewers(s, v, [r2]);
     }
   }
-  kept = kept_displaced_free(s, b, v, was_in_scope, set_value, f);
+  kept = if released_ahead { scope_drops::no_pre_post() } else { kept_displaced_free(s, b, v, was_in_scope, set_value, f) };
   if kept.some {
     displaced.some = true;
     displaced.pre += kept.pre;
@@ -2110,7 +2128,8 @@ fn callref_delivers_collection(s: scope_scan::Scopes, b: ir::Bundle, t: ir::Type
     return false;
   }
   def = b.data.definitions[callee!]!;
-  if !binds::has_code(def) || own::returns_borrowed_view(def) || scope_fn::has(scope_fn::depend(def.returned[0] ?? ir::TyVoid), scope_fn::NONE) {
+  def_body = b.data.bodies[callee!]!;
+  if !binds::has_code(def_body) || own::returns_borrowed_view(def) || scope_fn::has(scope_fn::depend(def.returned[0] ?? ir::TyVoid), scope_fn::NONE) {
     return false;
   }
   if scope_inline_returns::callref_capture_blocks(s, b, value) {
@@ -2404,6 +2423,24 @@ fn opaque_callref_record(s: scope_scan::Scopes, b: ir::Bundle, t: ir::TypeT, val
   binds::callee_of(b, scope_scan::defs(s, b), value) == null
 }
 
+// Does every arm of `value` that answers a record build it in one of the work-refs `ws`?
+fn built_in_every_arm(s: scope_scan::Scopes, value: ir::Node, ws: vector<integer>) -> boolean {
+  tails: vector<ir::Node> = [];
+  scope_fn::value_tails(value, tails);
+  for tail in tails {
+    built = match scope_fn::unspan(tail) {
+      NdVar { n } => scope_fn::has(ws, n),
+      NdCall { def_nr } => def_nr == s.ops.null_ref_sentinel,
+      NdNull => true,
+      _ => false
+    };
+    if !built {
+      return false;
+    }
+  }
+  true
+}
+
 // The pre/post pair releasing what a KEPT local
 // (`buffer_witnessed`, loft#1522's veto) held before a rebind.
 fn kept_displaced_free(s: scope_scan::Scopes, b: ir::Bundle, v: integer, was_in_scope: boolean, value: ir::Node, f: ir::Function) -> scope_drops::PrePost {
@@ -2470,14 +2507,24 @@ fn owns_what_moves_in(s: scope_scan::Scopes, b: ir::Bundle, v: integer, f: ir::F
     && !scope_fn::is_captured(f, v)
     && len(scope_fn::depend(t)) == 0
     && !scope_fn::is_skip_free(f, v)
-    && scope_fn::base(t) is TyReference
-    && !type_hooks::owns_droppable(b, t)
+    && is_movable_record(b, t)
 }
 
 // The lift's half: a record with no hook anywhere.
 fn is_movable_lift(b: ir::Bundle, t: integer, f: ir::Function) -> boolean {
   tt = scope_fn::tp(f, t);
-  scope_fn::fn_label(f, t).starts_with("__lift_") && scope_fn::base(tt) is TyReference && !type_hooks::owns_droppable(b, tt)
+  scope_fn::fn_label(f, t).starts_with("__lift_") && is_movable_record(b, tt)
+}
+
+// A record or a payload enum's record, with no hook anywhere: one store, which a move resets one
+// name of.  `LOFT_NO_ENUM_LIFT_MOVE=1` leaves the enum's with the lift.
+fn is_movable_record(b: ir::Bundle, t: ir::TypeT) -> boolean {
+  record = match scope_fn::base(t) {
+    TyReference => true,
+    TyEnum { is_ref } => is_ref && env_variable("LOFT_NO_ENUM_LIFT_MOVE") == null,
+    _ => false
+  };
+  record && !type_hooks::owns_droppable(b, t)
 }
 
 // `v` names the store of a lift its value handed it on some path (`@FR-H-FreeTwice`): record the
@@ -2857,7 +2904,7 @@ fn local_projection_apart(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function,
   if r == null || r! == v || r! == ov || scope_fn::is_argument(f, r!) {
     return false;
   }
-  code = b.data.definitions[s.d_nr]!.code[0];
+  code = b.data.bodies[s.d_nr]!.code[0];
   if code == null || has_fn_value(code!) {
     return false;
   }

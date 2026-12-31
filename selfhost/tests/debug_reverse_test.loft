@@ -227,10 +227,11 @@ fn scalar_tp(t: ir::TypeT) -> integer {
 fn mini_summary(m: MiniDbg) -> text {
   fr = m.s.frame_at(m.s.depth - 1);
   def = m.b.data.definitions[fr.d_nr]!;
+  body = m.b.data.bodies[fr.d_nr]!;
   f = lil_literal::glance();
   parts: vector<text> = [];
   arg_at = 0;
-  for v in def.variables.variables {
+  for v in body.variables.variables {
     t = v.type_def[0] ?? ir::TyVoid;
     if v.argument {
       at = fr.args_base + arg_at;

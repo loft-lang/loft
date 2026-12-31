@@ -97,7 +97,7 @@ pub fn rebind(g: bgen::Gen, v: integer, value: ir::Node) {
   }
   if rb.arm == "R1" {
     captured_call = !rb.owned_ref && !rb.witnessed && !rb.buffer_kept && !rb.s1 && !rb.reads_v && !rb.new_record
-      && binds::captured_call_bind(g.b, g.defs, g.b.data.definitions[g.d]!.variables, v, value);
+      && binds::captured_call_bind(g.b, g.defs, g.b.data.bodies[g.d]!.variables, v, value);
     if stash || captured_call {
       bgen::init_slot(g, v, "OpInitRefSentinel");
     }
@@ -156,7 +156,7 @@ fn set_var(g: bgen::Gen, v: integer, value: ir::Node) {
   };
   // `bind_lowering::vector_null_mints_at`: a null written to a vector that owns its store, or to
   // a lazy buffer, is a fresh store, at its first init and after (`@FR-O-Buffer`, loft#2919).
-  f = g.b.data.definitions[g.d]!.variables;
+  f = g.b.data.bodies[g.d]!.variables;
   owns = !(own::is_skip_free(f, v) || binds::is_inline_ref(f, v));
   if null_value && (var.lazy_buffer || owns) && owned_vector {
     bgen::owned_vector_store(g, v);
@@ -224,7 +224,7 @@ fn set_var(g: bgen::Gen, v: integer, value: ir::Node) {
 // width, a narrow integer's included (loft#1567).
 #long "inherited"
 fn set_link(g: bgen::Gen, v: integer, inner: ir::TypeT, value: ir::Node) {
-  f = g.b.data.definitions[g.d]!.variables;
+  f = g.b.data.bodies[g.d]!.variables;
   var = f.variables[v]!;
   tp = bgen::base(inner);
   scalar_link = match tp {

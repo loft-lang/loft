@@ -228,7 +228,8 @@ fn struct_enum_view(b: ir::Bundle, t: ir::TypeT) -> boolean {
 // only while its store grows nowhere in the extent (`@FR-H-ShortRef`).
 pub fn view_extent_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd: integer, stmts: vector<ir::Node>, from: integer, r: integer, extra_use: boolean) -> boolean {
   d = b.data.definitions[vd]!;
-  targets = binds::link_targets(d.variables, r);
+  d_body = b.data.bodies[vd]!;
+  targets = binds::link_targets(d_body.variables, r);
   state = [false, false];
   for i in from..len(stmts) {
     opt_non_sentinel::walk(stmts[i]!, fn(n: ir::Node) {
@@ -290,7 +291,7 @@ pub fn view_extent_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Fa
   // move it, so the push and mint tiers open when every mover's root is apart from `r`.
   tier = 1;
   if opt_facts::enabled() {
-    roots = mover_roots(b, d, stmts, from);
+    roots = mover_roots(b, d_body, stmts, from);
     apart = len(roots) > 0;
     for m in roots {
       if !opt_facts::distinct(b, facts, r, m) {
@@ -301,7 +302,7 @@ pub fn view_extent_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Fa
       tier = 13;
     }
   }
-  fresh: vector<boolean> = [for _ in 0..len(d.variables.variables) { false }];
+  fresh: vector<boolean> = [for _ in 0..len(d_body.variables.variables) { false }];
   for op in stmts {
     // `@FR-R-RecPtr`'s holder clause (+32): the reader holds a record's address only, so a
     // fixed-width set into any slot is in place for it.
@@ -309,7 +310,7 @@ pub fn view_extent_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Fa
       return false;
     }
   }
-  !free_before_use(b, d, stmts, from, r) && !state[0]!
+  !free_before_use(b, d, d_body, stmts, from, r) && !state[0]!
 }
 
 // `hoist::flat_copy` of an `OpCopyRecord`'s operands, `@FR-R-FlatCopy`'s emitted clause: a
@@ -339,7 +340,7 @@ fn flat_copy(b: ir::Bundle, args: vector<ir::Node>) -> boolean {
 
 // `param_view_ptr`: may parameter `p`'s address be taken at entry for the whole body?
 pub fn param_view_ok(b: ir::Bundle, w: opt_writes::Writes, facts: opt_facts::Facts, vd: integer, stmts: vector<ir::Node>, p: integer) -> boolean {
-  tp = b.data.definitions[vd]!.variables.variables[p]!.type_def[0]!;
+  tp = b.data.bodies[vd]!.variables.variables[p]!.type_def[0]!;
   if (tp is TyOptional) || !opt_writes::is_plain_record(b, tp) {
     return false;
   }
@@ -401,7 +402,7 @@ pub fn viewed(b: ir::Bundle, vd: integer, op: ir::Node) -> integer {
     return -1;
   }
   bound_null = match loop_shape::unspan(op) { NdSet { var: _, inner } => loop_shape::unspan(inner) is NdNull, _ => false };
-  tp = b.data.definitions[vd]!.variables.variables[r]!.type_def[0]!;
+  tp = b.data.bodies[vd]!.variables.variables[r]!.type_def[0]!;
   view_tp = match tp {
     TyOptional { inner } => inner,
     _ => tp,
@@ -434,7 +435,7 @@ pub fn reads_text_field(b: ir::Bundle, stmts: vector<ir::Node>, from: integer, r
 
 // `mover_roots`: the roots of what `stmts[from..]` grows — a fusable push, a reservation, a
 // record mint — each once, in first-appearance order.
-pub fn mover_roots(b: ir::Bundle, d: ir::Definition, stmts: vector<ir::Node>, from: integer) -> vector<integer> {
+pub fn mover_roots(b: ir::Bundle, d: ir::Body, stmts: vector<ir::Node>, from: integer) -> vector<integer> {
   out: vector<integer> = [];
   for i in from..len(stmts) {
     opt_non_sentinel::walk(stmts[i]!, fn(n: ir::Node) {
@@ -479,7 +480,7 @@ fn scalar_getter(name: text) -> boolean {
 
 // `mentions_apart`: does every variable `n` mentions name no store, or one proved apart from
 // `r`'s?  The record a scalar field read reads is not asked: the read moves nothing.
-fn mentions_apart(b: ir::Bundle, facts: opt_facts::Facts, d: ir::Definition, r: integer, n: ir::Node) -> boolean {
+fn mentions_apart(b: ir::Bundle, facts: opt_facts::Facts, d: ir::Body, r: integer, n: ir::Node) -> boolean {
   node = loop_shape::unspan(n);
   match node {
     NdVar { n: v } => {
@@ -523,23 +524,23 @@ fn mentions_apart(b: ir::Bundle, facts: opt_facts::Facts, d: ir::Definition, r: 
   true
 }
 
-fn apart_all(b: ir::Bundle, facts: opt_facts::Facts, d: ir::Definition, r: integer, nodes: vector<ir::Node>) -> vector<ir::Node> {
+fn apart_all(b: ir::Bundle, facts: opt_facts::Facts, d: ir::Definition, d_body: ir::Body, r: integer, nodes: vector<ir::Node>) -> vector<ir::Node> {
   out: vector<ir::Node> = [];
   for n in nodes {
-    out += [apart_node(b, facts, d, r, n)];
+    out += [apart_node(b, facts, d, d_body, r, n)];
   }
   out
 }
 
 // One node of `apart_calls`' rewrite, its children after it (`Value::map_nodes`).
-fn apart_node(b: ir::Bundle, facts: opt_facts::Facts, d: ir::Definition, r: integer, n: ir::Node) -> ir::Node {
+fn apart_node(b: ir::Bundle, facts: opt_facts::Facts, d: ir::Definition, d_body: ir::Body, r: integer, n: ir::Node) -> ir::Node {
   match n {
-    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: apart_node(b, facts, d, r, inner) },
+    NdSpan { pos, inner } => ir::NdSpan { pos: pos, inner: apart_node(b, facts, d, d_body, r, inner) },
     NdCall { def_nr, args } => {
       if def_nr >= 0 && def_nr < len(b.data.definitions) {
         apart = true;
         for a in args {
-          if apart && !mentions_apart(b, facts, d, r, a) {
+          if apart && !mentions_apart(b, facts, d_body, r, a) {
             apart = false;
           }
         }
@@ -547,28 +548,28 @@ fn apart_node(b: ir::Bundle, facts: opt_facts::Facts, d: ir::Definition, r: inte
           def = b.data.definitions[def_nr]!;
           // A call into a store apart from `r`'s is its operands; a release there is nothing.
           if !binds::native_callee(b, def_nr) && !def.name.starts_with("Op") {
-            return ir::NdInsert { items: apart_all(b, facts, d, r, args) };
+            return ir::NdInsert { items: apart_all(b, facts, d, d_body, r, args) };
           }
           if def.name == "OpFreeRef" || def.name == "OpFreeRefIfDistinct" {
             return ir::NdNull;
           }
         }
       }
-      ir::NdCall { def_nr: def_nr, args: apart_all(b, facts, d, r, args) }
+      ir::NdCall { def_nr: def_nr, args: apart_all(b, facts, d, d_body, r, args) }
     },
-    NdCallRef { var, args } => ir::NdCallRef { var: var, args: apart_all(b, facts, d, r, args) },
-    NdBlock { block } => ir::NdBlock { block: [ir::Block { operators: apart_all(b, facts, d, r, block[0].operators), ..block[0] }] },
-    NdLoop { block } => ir::NdLoop { block: [ir::Block { operators: apart_all(b, facts, d, r, block[0].operators), ..block[0] }] },
-    NdInsert { items } => ir::NdInsert { items: apart_all(b, facts, d, r, items) },
-    NdTuple { items } => ir::NdTuple { items: apart_all(b, facts, d, r, items) },
-    NdParallel { arms } => ir::NdParallel { arms: apart_all(b, facts, d, r, arms) },
-    NdSet { var, inner } => ir::NdSet { var: var, inner: apart_node(b, facts, d, r, inner) },
-    NdReturn { inner } => ir::NdReturn { inner: apart_node(b, facts, d, r, inner) },
-    NdDrop { inner } => ir::NdDrop { inner: apart_node(b, facts, d, r, inner) },
-    NdYield { inner } => ir::NdYield { inner: apart_node(b, facts, d, r, inner) },
-    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: apart_node(b, facts, d, r, inner) },
-    NdIf { cond, t, f } => ir::NdIf { cond: apart_node(b, facts, d, r, cond), t: apart_node(b, facts, d, r, t), f: apart_node(b, facts, d, r, f) },
-    NdIter { var, create, next, init } => ir::NdIter { var: var, create: apart_node(b, facts, d, r, create), next: apart_node(b, facts, d, r, next), init: apart_node(b, facts, d, r, init) },
+    NdCallRef { var, args } => ir::NdCallRef { var: var, args: apart_all(b, facts, d, d_body, r, args) },
+    NdBlock { block } => ir::NdBlock { block: [ir::Block { operators: apart_all(b, facts, d, d_body, r, block[0].operators), ..block[0] }] },
+    NdLoop { block } => ir::NdLoop { block: [ir::Block { operators: apart_all(b, facts, d, d_body, r, block[0].operators), ..block[0] }] },
+    NdInsert { items } => ir::NdInsert { items: apart_all(b, facts, d, d_body, r, items) },
+    NdTuple { items } => ir::NdTuple { items: apart_all(b, facts, d, d_body, r, items) },
+    NdParallel { arms } => ir::NdParallel { arms: apart_all(b, facts, d, d_body, r, arms) },
+    NdSet { var, inner } => ir::NdSet { var: var, inner: apart_node(b, facts, d, d_body, r, inner) },
+    NdReturn { inner } => ir::NdReturn { inner: apart_node(b, facts, d, d_body, r, inner) },
+    NdDrop { inner } => ir::NdDrop { inner: apart_node(b, facts, d, d_body, r, inner) },
+    NdYield { inner } => ir::NdYield { inner: apart_node(b, facts, d, d_body, r, inner) },
+    NdTuplePut { var, idx, inner } => ir::NdTuplePut { var: var, idx: idx, inner: apart_node(b, facts, d, d_body, r, inner) },
+    NdIf { cond, t, f } => ir::NdIf { cond: apart_node(b, facts, d, d_body, r, cond), t: apart_node(b, facts, d, d_body, r, t), f: apart_node(b, facts, d, d_body, r, f) },
+    NdIter { var, create, next, init } => ir::NdIter { var: var, create: apart_node(b, facts, d, d_body, r, create), next: apart_node(b, facts, d, d_body, r, next), init: apart_node(b, facts, d, d_body, r, init) },
     _ => n,
   }
 }
@@ -581,9 +582,10 @@ pub fn apart_calls(b: ir::Bundle, facts: opt_facts::Facts, vd: integer, r: integ
     return ops;
   }
   d = b.data.definitions[vd]!;
+  d_body = b.data.bodies[vd]!;
   out: vector<ir::Node> = [];
   for op in ops {
-    out += [if op#index > at { apart_node(b, facts, d, r, op) } else { op }];
+    out += [if op#index > at { apart_node(b, facts, d, d_body, r, op) } else { op }];
   }
   out
 }

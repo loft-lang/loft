@@ -31,6 +31,8 @@ impl Run<'_> {
     /// way (loft#3362): a value body copies the exit that answered a parameter, so the answer is
     /// never an argument's store.  So is a CLOSURE (`@FR-L-CapOwn`): a function that answers one it
     /// was given is refused as a value.  A place return (`-> &…`) answers a place, and stays unknown.
+    /// A record call whose target is known stays unknown where its answer goes to a name that also
+    /// takes a borrow, and is read so where a `__lift_N` holds it, which releases it.
     /// `LOFT_RECORDS_NO_VALUE_CALL_FRESH=1` reads every answer unknown.
     pub(super) fn value_call_answer(
         &mut self,
@@ -45,7 +47,7 @@ impl Run<'_> {
         // A name that holds one lambda or function on every run answers as a call of
         // that one does.
         if let crate::data::Type::Function(_, ret, ..) =
-            self.data.def(self.d_nr).variables.tp(g).base()
+            self.data.body(self.d_nr).variables.tp(g).base()
             && matches!(ret.base(), crate::data::Type::Function(..))
             && let Some((d, _)) =
                 crate::scopes::wrapper_chains::called(self.data, self.d_nr, g, vals.len())
@@ -54,7 +56,9 @@ impl Run<'_> {
             return answer;
         }
         let keyed = crate::use_analysis::keyed_value_call(self.data, self.d_nr, node).is_some();
-        let resolved = crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some();
+        let lifted = !keyed && self.lift_call == Some(std::ptr::from_ref(node.unspan()));
+        let resolved =
+            !lifted && crate::use_analysis::callee_of(self.data, self.d_nr, node).is_some();
         if keyed && resolved || !keyed && !self.fresh_value_call(g, resolved) {
             return Val::unknown();
         }
@@ -105,7 +109,7 @@ impl Run<'_> {
     /// Does a call through `g` answer a store of its own (no place return): a vector in the
     /// buffer it hands, or a record or a closure where no target is `resolved`?
     fn fresh_value_call(&self, g: u16, resolved: bool) -> bool {
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         g < vars.count()
             && matches!(
                 vars.tp(g).base(),
@@ -338,7 +342,7 @@ impl Run<'_> {
         let Value::Var(x) = src.unspan() else {
             return false;
         };
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         let is_vector = |v: u16| matches!(vars.tp(v).base(), crate::data::Type::Vector(..));
         *x < vars.count()
             && !is_vector(*x)
@@ -358,7 +362,7 @@ impl Run<'_> {
         };
         let b = Self::first_var(args, 0)?;
         (self.data.def(*d).name() == "OpGetField"
-            && matches!(self.data.def(self.d_nr).variables.tp(b).base(), crate::data::Type::Reference(r, _)
+            && matches!(self.data.body(self.d_nr).variables.tp(b).base(), crate::data::Type::Reference(r, _)
                 if self.data.def(*r).name().starts_with("main_vector<")))
         .then_some(b)
     }
@@ -367,7 +371,7 @@ impl Run<'_> {
     /// (`Codegen::generate_call`, S34), including one a move made never-free.
     pub(super) fn free_not_emitted(&self, x: u16) -> bool {
         x < MEMBER_BASE
-            && (self.data.def(self.d_nr).variables.is_skip_free(x) || self.moved_away.contains(&x))
+            && (self.data.body(self.d_nr).variables.is_skip_free(x) || self.moved_away.contains(&x))
     }
 
     #[expect(
@@ -553,7 +557,7 @@ impl Run<'_> {
     /// `x` views a keyed FIELD, the re-mint clears the record holding that field too.
     /// `LOFT_RECORDS_NO_KEYED_REMINT_ENDS=1` answers no.
     pub(super) fn keyed_remint(&self, x: u16) -> bool {
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         x < vars.count() && !keyed_remint_off() && crate::data::is_keyed(vars.tp(x))
     }
 
@@ -597,7 +601,7 @@ impl Run<'_> {
         // the re-mint through one is the new value the other reads.  A COLLECTION's link is
         // lowered to a plain view of its source (`c = &n` on a `hash` reads `n`'s store), so
         // only a RECORD's re-mint is asked: its links are `&`-typed.
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         let is_link =
             |v: u16| v < vars.count() && matches!(vars.tp(v).base(), crate::data::Type::RefVar(_));
         let record = x < vars.count()
@@ -725,7 +729,7 @@ impl Run<'_> {
     /// `cleared` hold nothing from here on: a variable handed on, and emptied since, has no value
     /// left for a second hook (`@FR-H-DropOnce`).
     fn hand_offs_emptied(&self, cleared: &[SKey], st: &mut State) {
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         let emptied: Vec<u16> = st
             .flags
             .iter()
@@ -826,7 +830,7 @@ impl Run<'_> {
         // from its host) releases a record the host does not hold: it is no drop of the host's
         // store that a return of the host repeats.  `LOFT_RECORDS_NO_DISPLACED_NOT_HOST_DROP=1`
         // counts it as one.
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         let displaced = v < function.count()
             && function
                 .name(v)
@@ -849,7 +853,7 @@ impl Run<'_> {
                 st.dropped_unless.insert((k, unless.clone()));
             }
         }
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         let flag = function.var(crate::variables::VarName::made(&format!(
             "__hoff_{}",
             function.name(v)
@@ -871,7 +875,7 @@ impl Run<'_> {
 
     /// Does the frame release `src` by its type's cascade, with no hand-off flag beside it?
     fn releases_without_a_flag(&self, src: u16) -> bool {
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         src < function.count()
             && self.data.release_cascade_nr(function.tp(src)) != u32::MAX
             && function.var(crate::variables::VarName::made(&format!(
@@ -907,7 +911,7 @@ impl Run<'_> {
 
     /// The variable holding the stored tuple member `i` of tuple local `t` is a view into.
     fn stored_tuple_viewed(&self, t: u16, i: u16) -> Option<u16> {
-        let vars = &self.data.def(self.d_nr).variables;
+        let vars = &self.data.body(self.d_nr).variables;
         if t >= vars.count() {
             return None;
         }
@@ -927,14 +931,14 @@ impl Run<'_> {
     /// type owns a droppable, has a release function, and declares no `OpCopy` to give the copy
     /// a lease of its own.  `LOFT_RECORDS_NO_LEASE=1` turns it off with the other lease checks.
     fn copy_shares_a_lease(&self, dst: u16) -> bool {
-        let tp = self.data.def(self.d_nr).variables.tp(dst).clone();
+        let tp = self.data.body(self.d_nr).variables.tp(dst).clone();
         self.type_shares_a_lease(&tp)
     }
 
     /// Does an append of what vector `v` holds leave each element's lease with `v` too: they
     /// are records [`Self::copy_shares_a_lease`] answers for?
     fn elements_share_a_lease(&self, v: u16) -> bool {
-        match self.data.def(self.d_nr).variables.tp(v).base() {
+        match self.data.body(self.d_nr).variables.tp(v).base() {
             crate::data::Type::Vector(element, _) => self.type_shares_a_lease(element),
             _ => false,
         }
@@ -969,7 +973,7 @@ impl Run<'_> {
         !self.params.contains(&x)
             && self
                 .data
-                .def(self.d_nr)
+                .body(self.d_nr)
                 .variables
                 .tp(x)
                 .heap_def_nr()
@@ -1012,7 +1016,7 @@ impl Run<'_> {
         if self.free_not_emitted(v) {
             return;
         }
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         let tp = function.tp(v).clone();
         // A type with no release function (a closure record that only borrows its captures)
         // holds no lease: its drop site runs nothing.  A collection's release is its own
@@ -1394,8 +1398,8 @@ impl Run<'_> {
             && let Some(src) = args.get(1)
         {
             let (mut s, value) = self.eval(src, st)?;
-            let witness = dst < self.data.def(self.d_nr).variables.count()
-                && self.data.def(self.d_nr).variables.is_skip_free(dst);
+            let witness = dst < self.data.body(self.d_nr).variables.count()
+                && self.data.body(self.d_nr).variables.is_skip_free(dst);
             let bound = if witness {
                 Val {
                     pts: value.pts,
@@ -1602,7 +1606,7 @@ impl Run<'_> {
                 let k = Self::fresh(&mut st, site);
                 let backing = self.is_vector_backing(x);
                 self.sites[site as usize].backing = backing;
-                if (backing || self.data.def(self.d_nr).variables.is_caller_hidden_buf(x))
+                if (backing || self.data.body(self.d_nr).variables.is_caller_hidden_buf(x))
                     && super::placeholder_on()
                 {
                     st.placeholders.insert(k);
@@ -1642,7 +1646,7 @@ impl Run<'_> {
         // use of every store it names, the release after the captured owner's own was a read
         // after the end that no run makes.
         let fn_ref_arg = if let Some(Value::Var(x)) = args.first().map(Value::unspan) {
-            let var_tp = self.data.def(self.d_nr).variables.tp(*x);
+            let var_tp = self.data.body(self.d_nr).variables.tp(*x);
             matches!(var_tp.base(), crate::data::Type::Function(..))
         } else {
             false
@@ -1817,6 +1821,7 @@ impl Run<'_> {
             }
         }
         let def = self.data.def(d);
+        let def_body = self.data.body(d);
         if def.name().ends_with("_OpDropAll")
             && let Some(w) = Self::first_var(args, 0)
             && Self::is_record(&s, w)
@@ -1858,7 +1863,7 @@ impl Run<'_> {
             // drop's: the detach ahead of it (`OpFnRefDetachShared`) nulls `f` wherever the two
             // share, which the records may not have followed.  A link onto `f`'s variable is not
             // another holder, nor is a closure variable the frame never releases.
-            let function = &self.data.def(self.d_nr).variables;
+            let function = &self.data.body(self.d_nr).variables;
             let records: Vec<SKey> = Self::stores_of(&Self::pts(&s, f))
                 .into_iter()
                 .filter(|k| {
@@ -2366,7 +2371,7 @@ impl Run<'_> {
                     Self::hand_on_var(&mut s, Self::first_var(args, 2), value);
                 }
                 _ => {
-                    let function = &self.data.def(self.d_nr).variables;
+                    let function = &self.data.body(self.d_nr).variables;
                     let host: BTreeSet<SKey> = vals
                         .first()
                         .map(|h| Self::stores_of(&h.pts).into_iter().collect())
@@ -2592,7 +2597,8 @@ impl Run<'_> {
                 },
             ));
         }
-        let bodied = !matches!(def.code.unspan(), Value::Null) && !def.name().starts_with("Op");
+        let bodied =
+            !matches!(def_body.code.unspan(), Value::Null) && !def.name().starts_with("Op");
         // @C180 — a factory's closure shares the arguments it captured (`(L-CapHeap)`): the
         // answer names their stores, so the owner's release before a read through the closure
         // is a read after the end.  `LOFT_RECORDS_NO_FACTORY_CAPTURE=1` reads it as holding none.
@@ -2654,7 +2660,7 @@ impl Run<'_> {
                 // unknown.  Not in a drop function: a cascade's `self` is a parameter too, and
                 // ending what it holds is its job.
                 let relayed = Self::first_var(args, 0).filter(|&w| {
-                    let frame = &self.data.def(self.d_nr).variables;
+                    let frame = &self.data.body(self.d_nr).variables;
                     frame.is_argument(w)
                         && (if frame.label(w) == "__closure" {
                             !crate::env_once!(
@@ -2672,7 +2678,7 @@ impl Run<'_> {
                 {
                     // The closure's slot is followed as the closure record itself, the way its
                     // captures are relayed; another holder's slot names a record of its own.
-                    let frame = &self.data.def(self.d_nr).variables;
+                    let frame = &self.data.body(self.d_nr).variables;
                     let pt = match Self::const_offset(args.get(1)) {
                         Some(off) if frame.label(w) != "__closure" => Pt::Slot(w, off),
                         _ => Pt::Param(w),
@@ -2988,7 +2994,7 @@ impl Run<'_> {
         self.held_by_answer(&mut s, node, d, &val);
         // A callee that fills a hidden buffer gives the store it answers new content, with a
         // lease of its own: a hook run on the value it held before settles nothing now.
-        let function = &self.data.def(self.d_nr).variables;
+        let function = &self.data.body(self.d_nr).variables;
         let buffers: BTreeSet<SKey> = args
             .iter()
             .filter_map(|a| match a.unspan() {
@@ -3201,7 +3207,7 @@ impl Run<'_> {
                     .any(|k| host.contains(k))
             })
             .collect();
-        let count = self.data.def(self.d_nr).variables.count();
+        let count = self.data.body(self.d_nr).variables.count();
         for w in built {
             s.stale_records.insert(w);
             self.end_slots(s, w, "its cascade");
@@ -3288,7 +3294,7 @@ impl Run<'_> {
     /// layout names, so a field read answers every field's type: a caller acts where they agree.
     fn place_types(&self, place: &Value) -> Vec<crate::data::Type> {
         use crate::data::Type;
-        let frame = &self.data.def(self.d_nr).variables;
+        let frame = &self.data.body(self.d_nr).variables;
         let peel = |t: &Type| match t.base() {
             Type::RefVar(inner) => inner.base().clone(),
             t => t.clone(),
@@ -3370,12 +3376,13 @@ fn rewrites_fn_field(data: &Data, d: u32, i: usize, depth: u8) -> bool {
         return false;
     }
     let def = data.def(d);
+    let def_body = data.body(d);
     if i >= def.attributes.len() || def.is_operator() || data.is_drop_function(d) {
         return false;
     }
-    let vars = &def.variables;
+    let vars = &def_body.variables;
     let p = i as u16;
-    def.code.any_node(&mut |n| match n.unspan() {
+    def_body.code.any_node(&mut |n| match n.unspan() {
         Value::Set(x, rhs) => {
             (*x as usize) < vars.count() as usize
                 && vars.name(*x).starts_with("___oldrec")
@@ -3391,7 +3398,7 @@ fn rewrites_fn_field(data: &Data, d: u32, i: usize, depth: u8) -> bool {
 
 /// Is `w` a compiler slot cell (`__ref_p2_N` / `_slot_…`) bound from `OpSlotTag` (`@PLN219`)?
 fn is_slot_cell(data: &Data, d_nr: u32, w: u16) -> bool {
-    data.def(d_nr).code.any_node(&mut |n| {
+    data.body(d_nr).code.any_node(&mut |n| {
         matches!(n.unspan(), Value::Set(v, rhs) if *v == w
             && matches!(rhs.unspan(), Value::Call(op, _) if data.def(*op).name() == "OpSlotTag"))
     })
@@ -3450,18 +3457,19 @@ fn write_back_of_depth(data: &Data, d: u32, i: usize, depth: u8) -> WriteBack {
         return WriteBack::None;
     }
     let def = data.def(d);
+    let def_body = data.body(d);
     let Some(p) = def.attributes.get(i).map(|_| i as u16) else {
         return WriteBack::None;
     };
     if !fresh_write_target(data, d, p) {
         return WriteBack::None;
     }
-    if def
+    if def_body
         .code
         .any_node(&mut |n| fresh_write_or_forward(data, d, p, n, depth, false))
     {
         WriteBack::Maybe
-    } else if def
+    } else if def_body
         .code
         .any_node(&mut |n| fresh_write_or_forward(data, d, p, n, depth, true))
     {
@@ -3477,17 +3485,18 @@ pub(super) fn replaces_keyed_in_place(data: &Data, d: u32, i: usize, depth: u8) 
         return false;
     }
     let def = data.def(d);
+    let def_body = data.body(d);
     let Some(p) = def.attributes.get(i).map(|_| i as u16) else {
         return false;
     };
-    let crate::data::Type::RefVar(inner) = def.variables.tp(p).base() else {
+    let crate::data::Type::RefVar(inner) = def_body.variables.tp(p).base() else {
         return false;
     };
     if !crate::data::is_keyed(inner.base()) {
         return false;
     }
     let mut hit = false;
-    def.code.walk(&mut |n| {
+    def_body.code.walk(&mut |n| {
         if hit {
             return;
         }
@@ -3528,7 +3537,7 @@ fn views_an_element(data: &Data, a: &Value) -> bool {
 /// Is parameter `j` of `d` a view of a heap value (a record, a vector, a struct enum), not a
 /// `&` link and not a scalar copy?
 fn heap_view_param(data: &Data, d: u32, j: usize) -> bool {
-    let vars = &data.def(d).variables;
+    let vars = &data.body(d).variables;
     let Ok(q) = u16::try_from(j) else {
         return false;
     };
@@ -3552,7 +3561,7 @@ fn reads_param_after_write(data: &Data, callee: u32, written: usize, read: usize
     let (Ok(written), Ok(read)) = (u16::try_from(written), u16::try_from(read)) else {
         return false;
     };
-    let Value::Block(body) = data.def(callee).code.unspan() else {
+    let Value::Block(body) = data.body(callee).code.unspan() else {
         return false;
     };
     let names = |op: u32, name: &str| data.def(op).name() == name;
@@ -3580,7 +3589,7 @@ fn reads_param_after_write(data: &Data, callee: u32, written: usize, read: usize
 
 /// Is parameter `p` of `d` a `&` link to a store a whole write can replace?
 fn fresh_write_target(data: &Data, d: u32, p: u16) -> bool {
-    let vars = &data.def(d).variables;
+    let vars = &data.body(d).variables;
     if !vars.is_argument(p) {
         return false;
     }
@@ -3628,7 +3637,7 @@ fn fresh_write_or_forward(
     }
     if let Value::Call(callee, args) = op.unspan()
         && (*callee as usize) < data.definitions.len()
-        && !matches!(data.def(*callee).code.unspan(), Value::Null)
+        && !matches!(data.body(*callee).code.unspan(), Value::Null)
         && !data.def(*callee).name().starts_with("Op")
     {
         return args.iter().enumerate().any(|(j, a)| {
@@ -3647,13 +3656,14 @@ fn fresh_write_or_forward(
 
 fn top_write_back_depth(data: &Data, d: u32, i: usize, depth: u8) -> WriteBack {
     let def = data.def(d);
+    let def_body = data.body(d);
     let Some(p) = def.attributes.get(i).map(|_| i as u16) else {
         return WriteBack::None;
     };
     if !fresh_write_target(data, d, p) {
         return WriteBack::None;
     }
-    let ops = match def.code.unspan() {
+    let ops = match def_body.code.unspan() {
         Value::Block(b) => &b.operators,
         _ => return WriteBack::None,
     };
@@ -3677,7 +3687,7 @@ fn top_write_back_depth(data: &Data, d: u32, i: usize, depth: u8) -> WriteBack {
         }
         if let Value::Call(callee, args) = op.unspan()
             && (*callee as usize) < data.definitions.len()
-            && !matches!(data.def(*callee).code.unspan(), Value::Null)
+            && !matches!(data.body(*callee).code.unspan(), Value::Null)
             && !data.def(*callee).name().starts_with("Op")
         {
             for (j, a) in args.iter().enumerate() {

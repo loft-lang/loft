@@ -91,7 +91,7 @@ impl Cx<'_> {
             if self.version_leaf(c).is_some() {
                 return self.version_callee_decline(caller, c, "is a leaf of its own");
             }
-            let part = Rc::new(leaf_part(leaf, self.data.def(c).code()));
+            let part = Rc::new(leaf_part(leaf, self.data.body(c).code()));
             let mut reg = self.version_callees.borrow_mut();
             match reg.get(&c) {
                 Some(p)
@@ -129,7 +129,7 @@ impl Cx<'_> {
             return None;
         }
         let fi = self.callee_inputs(d)?;
-        let args = self.data.def(d).variables().arguments();
+        let args = self.data.body(d).variables().arguments();
         let var = |p: u16| args.get(p as usize).copied();
         let scalars: Vec<(u16, i64)> = fi
             .scalars
@@ -489,7 +489,7 @@ impl FnWriter<'_> {
         if args.len() >= 64 {
             return Ok(None);
         }
-        let def_args = self.cx.data.def(d).variables().arguments();
+        let def_args = self.cx.data.body(d).variables().arguments();
         if def_args.len() != args.len() {
             return Ok(None);
         }
