@@ -2932,7 +2932,8 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
     el_diag::note_list_write(e, vars, "remove", x.code, x.tp, at);
     return vector_remove(e, vars, at, ex(x.code, match x.tp { TyRefVar { inner: ri2 } => ri2, _ => x.tp }), ex(list[1], types[1]));
   }
-  is_mspecial_name = name == "reserve" || name == "reverse" || name == "insert" || name == "sort" || name == "map" || name == "filter" || name == "reduce" || name == "any" || name == "all" || name == "count_if";
+  // (`any`, `all` and `count_if` are functions of the list alone, `any(v, …)`, and no method of it.)
+  is_mspecial_name = name == "reserve" || name == "reverse" || name == "insert" || name == "sort" || name == "map" || name == "filter" || name == "reduce";
   muser_applies = is_mspecial_name && ((el_dispatch::program_declares_fn(e, name) && el_dispatch::program_definition_applies(e, -1, name, types)) || (e.first_pass && el_dispatch::file_has_pending_fn(e, name)));
   mspecial = if is_mspecial_name && !muser_applies { name } else { "" };
   if mspecial == "reserve" && !el_ex_store::own_reserve(e, types[0] ?? ir::TyVoid) {
@@ -2987,9 +2988,6 @@ pub fn method_call_on(e: el::El, vars: el_vars::Vars, at: integer, x0: Ex, re: i
       list[0] = x.code;
       types[0] = x.tp;
     }
-  }
-  if (mspecial == "any" || mspecial == "all" || mspecial == "count_if") && !el_ex_generic::open_types(e, types) {
-    return el_ex_loop::predicate_call(e, vars, at, name, list, types);
   }
   if mspecial == "reduce" {
     if len(list) != 3 || !(el_types::base(types[2]!) is TyFunction) {

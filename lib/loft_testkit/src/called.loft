@@ -28,7 +28,8 @@
 //   `--- typed`         the lines below it are what the next call reads (`--- typed-`: the last does not end); without it
 //                       a call reads nothing.
 //   `--- needs <tool…>`  the case ends here, and holds, on a machine where one of these programs is not found; `wasi`
-//                       is a compiler (`LOFT_WASM_CC`, else clang) with a WASI library that knows `setjmp`.
+//                       is a compiler (`LOFT_WASM_CC`, else clang) with a WASI library that knows `setjmp`, and `asan`
+//                       a `cc` whose programs run under the address sanitizer.
 //   `--- module <page> <file>`  the wasm module that the page `<page>` carries, written to `<file>`.
 //   `--- node <code> [NAME=value…] <script> <word…>`  node on that script of the repository, or on one of the case (`<d>/…`); what
 //                       it writes is held as a call's is.
@@ -284,6 +285,8 @@ fn found(tool: text) -> boolean {
   c: process::Command = "sh";
   how = if tool == "wasi" {
     "\"${{LOFT_WASM_CC:-clang}}\" --target=wasm32-wasi -mllvm -wasm-enable-sjlj -include setjmp.h -x c -fsyntax-only /dev/null >/dev/null 2>&1"
+  } else if tool == "asan" {
+    "t=$(mktemp) && printf 'int main(void) {{ return 0; }}' | cc -x c -fsanitize=address,undefined -o \"$t\" - >/dev/null 2>&1 && \"$t\"; r=$?; rm -f \"$t\"; exit $r"
   } else { "command -v \"$1\" >/dev/null 2>&1" };
   c.argv += ["-c", how, "sh", tool];
   c.run().code == 0
