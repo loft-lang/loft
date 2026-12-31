@@ -18,6 +18,7 @@ use super::capture_keep::ends_with_its_place;
 use super::places::is_subject_temp;
 use crate::data::{Data, Type, Value};
 use crate::fxhash::FxHashSet;
+use crate::ir_shape::stores_compared;
 use crate::variables::Function;
 
 /// What belongs to the writes through captures.
@@ -142,8 +143,8 @@ fn written_place<'a>(op: &'a Value, data: &Data) -> Option<&'a Value> {
         v => v,
     };
     match call {
-        // A record a function answered is copied unless it built it in the place.
-        Value::If(test, copy, _) if matches!(test.unspan(), Value::Call(d, _) if data.def(*d).name() == "OpDistinctStore") => {
+        // A record a function answered is copied into the new element unless it was built there.
+        Value::If(test, copy, _) if stores_compared(test, data).is_some() => {
             written_place(copy.unspan(), data)
         }
         Value::Block(b) if b.name == "text_mirror" => {

@@ -805,6 +805,12 @@ pub fn unspan(n: ir::Node) -> ir::Node {
 }
 
 // What `n` is under its spans, read in place: `unspan(n) is …` copies the whole subtree first.
+// Does `cond` ask whether two locals hold different stores, as the compiler's own releases and
+// copies do?
+pub fn compares_stores(b: ir::Bundle, cond: ir::Node) -> boolean {
+  match unspan(cond) { NdCall { def_nr } => own::def_name(b, def_nr) == "OpDistinctStore", _ => false }
+}
+
 pub fn is_null(n: ir::Node) -> boolean {
   match n { NdSpan { inner } => is_null(inner), NdNull => true, _ => false }
 }
