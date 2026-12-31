@@ -467,10 +467,10 @@ pub fn clone_node(n: ir::Node) -> ir::Node {
   }
 }
 
-// `LOFT_RENUMBER_VARS` (`keys::renumber_vars_enabled`): a function's variables are named and
+// `LOFT_NO_RENUMBER_VARS` turns it off (`keys::renumber_vars_enabled`): a function's variables are named and
 // ordered by its code (`@FR-F-Order`), where their numbers follow what the build parsed before.
 pub fn renumbers_vars() -> boolean {
-  env_variable("LOFT_RENUMBER_VARS") != null
+  env_variable("LOFT_NO_RENUMBER_VARS") == null
 }
 
 // The frame variables a body names, each once, in the order a walk of it meets them.

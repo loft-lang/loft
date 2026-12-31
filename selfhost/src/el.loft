@@ -78,7 +78,9 @@ pub struct LinkBind {
   pub read: ir::Node = ir::NdNull,
   pub def: integer = -1,
   pub held: integer = -1,
-  pub target: integer = -1
+  pub target: integer = -1,
+  // The list is `read`, or another list of the same record.
+  pub several: boolean = false
 }
 
 // A version of a function for a member of a linked group (`el_group_versions`): the function, its caller's
@@ -109,6 +111,25 @@ pub struct CapturedRecord {
   pub ctx: integer,
   pub off: integer,
   pub tp: ir::TypeT
+}
+
+// A link that may name one of several lists of one record where a call is handed it (`el_group_several`):
+// what reads the record where the call stands, its struct and one of the lists.  `link` is the variable in
+// function `ctx`, or -1 for a captured one, whose slot is at `off`.
+pub struct SeveralHanded {
+  pub ctx: integer,
+  pub link: integer,
+  pub off: integer,
+  pub def: integer,
+  pub field: text,
+  pub record: ir::Node
+}
+
+// Parameter `link` of a version is a list of the record in parameter `record`: `field`, or another one.
+pub struct LinkParameter {
+  pub link: text,
+  pub record: text,
+  pub field: text
 }
 
 // The binds of link `link` that reach a point of the body.
@@ -152,7 +173,9 @@ pub struct CapturedLink {
   pub target: integer = -1,
   pub ctx: integer = -1,
   pub nr: integer = -1,
-  pub binds: vector<LinkBind> = []
+  pub binds: vector<LinkBind> = [],
+  // The list may be another of the record: the link itself is in the slot beside (`LINK_SLOT`).
+  pub several: boolean = false
 }
 
 // A write at token `at` through link `link` of function `ctx`, kept until the body ends: a bind further
@@ -238,7 +261,7 @@ pub struct StepOver {
 
 // The work refs the work-buffer promotions added to a function and the order they stand in
 // (`Function::work_refs`, `Function::work_claims`), kept from one round to the next
-// (`LOFT_RENUMBER_VARS`): by definition number, empty for one with none.  Those the body claimed
+// (off: `LOFT_NO_RENUMBER_VARS`): by definition number, empty for one with none.  Those the body claimed
 // are not here: a stored body has none, and the added ones are ordered among themselves.
 pub struct WorkClaims {
   pub refs: vector<integer>,
@@ -1252,10 +1275,14 @@ pub struct El {
   // of another struct, in a loop they were not bound in first.
   pub link_structs: vector<LinkStruct> = [],
   pub links_moved: vector<LinkStruct> = [],
+  // The links the first pass saw a second bind of.
+  pub links_bound_again: vector<LinkStruct> = [],
   // A `&` argument that was a link on the first pass is the member it names here (`el_link_records`).
   pub link_handed_over: boolean = false,
   pub captured_records: vector<CapturedRecord> = [],
   pub group_versions: vector<GroupVersion> = [],
+  pub several_handed: vector<SeveralHanded> = [],
+  pub link_parameters: vector<LinkParameter> = [],
   pub instance_origins: vector<InstanceOrigin> = [],
   pub bound_vars: vector<BoundVar> = [],
   // The token at which the links ahead of a version's body stand: the function did not write them.

@@ -21,10 +21,13 @@ pub(crate) struct GroupHolder {
     pub(crate) place: Value,
     pub(crate) tp: u16,
     pub(crate) off: u16,
+    /// The link the list was named by, where it may name another list of the record: the member is
+    /// not known, and the place written is the link's.
+    pub(crate) link: Option<Value>,
 }
 
 impl GroupHolder {
-    fn base(&self) -> Value {
+    pub(super) fn base(&self) -> Value {
         match &self.place {
             Value::Call(_, args) => args.first().cloned().unwrap_or(Value::Null),
             _ => Value::Null,
@@ -46,7 +49,13 @@ impl Parser {
                 self.note_link_write(*v);
                 match self.vars.mv_field_origin.get(v) {
                     Some((origin, parent)) if !matches!(origin.unspan(), Value::Var(_)) => {
-                        self.group_holders(origin, Some(parent))
+                        let mut hs = self.group_holders(origin, Some(parent));
+                        if self.link_names_several(*v) {
+                            for h in &mut hs {
+                                h.link = Some(Value::Var(*v));
+                            }
+                        }
+                        hs
                     }
                     _ => Vec::new(),
                 }
@@ -57,6 +66,7 @@ impl Parser {
             {
                 if let Some(Value::Int(off)) = args.get(1).map(Value::unspan) {
                     self.note_captured_link_write(*off);
+                    return self.captured_several(place);
                 }
                 Vec::new()
             }
@@ -106,6 +116,7 @@ impl Parser {
             place: place.clone(),
             tp,
             off,
+            link: None,
         })
     }
 
@@ -154,6 +165,7 @@ impl Parser {
                 place: read.clone(),
                 tp: *tp,
                 off,
+                link: None,
             });
         }
         out
@@ -822,7 +834,7 @@ impl Parser {
         self.by_holder(holders, |this, h| {
             let mut ops = Vec::new();
             for (off, tp, _) in this.database.keyed_group_members(h.tp, h.off) {
-                if off != h.off {
+                if off != h.off || h.link.is_some() {
                     ops.push(op(this, h, Self::field_at(&h.place, off, tp), tp));
                 }
             }
@@ -842,7 +854,13 @@ impl Parser {
     }
 
     /// `op(args…, record type, field)` for the holder's field; `flag` goes with the record type.
-    fn on_field(&mut self, op: &str, h: &GroupHolder, args: &[Value], flag: u16) -> Value {
+    pub(super) fn on_field(
+        &mut self,
+        op: &str,
+        h: &GroupHolder,
+        args: &[Value],
+        flag: u16,
+    ) -> Value {
         let fld = self.database.field_index_at(h.tp, h.off).unwrap_or(0);
         let mut args = args.to_vec();
         args.push(Value::Int(i32::from(h.tp | flag)));

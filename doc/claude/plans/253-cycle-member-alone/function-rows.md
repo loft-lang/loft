@@ -177,8 +177,8 @@ enough.  The switches exist per rewrite (`LOFT_NO_INLINE_LEAF`, `LOFT_NO_WRAPPER
 
 - the group job of the driver, `in_call_cycles` and `refuse_lone_cycles`;
 - the `*_elsewhere` fields and the test "placed or parsed" at every reader;
-- `LOFT_PLACE_OVER_PARSED`, `LOFT_RENUMBER_VARS` and `LOFT_PIN_RETURN_CLASS` as switches: what the
-  last two do stays, as the only way.
+- `LOFT_PLACE_OVER_PARSED`, `LOFT_NO_RENUMBER_VARS` and `LOFT_NO_PIN_RETURN_CLASS` as switches: what
+  the last two turn off stays, as the only way.
 
 ## What it does not change
 

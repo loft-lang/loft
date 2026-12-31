@@ -227,7 +227,7 @@ fn unwritten_vars(b: ir::Bundle, d: ir::Definition) -> vector<boolean> {
   }]
 }
 
-// `c_ranks` under `LOFT_RENUMBER_VARS`: the arguments, then each local where the body first uses
+// `c_ranks`: the arguments, then each local where the body first uses
 // it, then those only a release or an init names, then the ones it never names.  The last two by
 // what C writes of them, their name and type: a number decides only between two that print alike.
 fn ranks_by_code(b: ir::Bundle, d: ir::Definition) -> vector<integer> {
@@ -277,8 +277,8 @@ fn trimmed_name(name: text) -> text {
   name[0..end]
 }
 
-// The variables of a function in the order C declares them (`Cx::c_order`): by number, or by rank
-// under `LOFT_RENUMBER_VARS`, those without one last.
+// The variables of a function in the order C declares them (`Cx::c_order`): by rank,
+// those without one last.
 pub fn c_order(ranks: vector<integer>) -> vector<integer> {
   if !el_ir::renumbers_vars() {
     return [for r in ranks { r#index }];

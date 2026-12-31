@@ -351,7 +351,13 @@ fn arm_bind(s: scope_scan::Scopes, b: ir::Bundle, tail: ir::Node, bound: integer
     return member_arm_bind(s, b, bound, f);
   }
   match scope_fn::unspan(tail) {
-    NdCallRef => return arm_callref_lift_type(s, b, tail, f),
+    // `@FR-L-CapOwn` — the closure a function value answers is the binding's, as the one a call by
+    // name answers is: a temp that held it too would release it a second time.
+    NdCallRef => return if bound != scope_fn::NONE && bound >= 0 && scope_fn::base(scope_fn::tp(f, bound)) is TyFunction && env_variable("LOFT_NO_ARM_CLOSURE_BINDING") == null {
+      no_bind()
+    } else {
+      arm_callref_lift_type(s, b, tail, f)
+    },
     // A tuple's member is a place too: the tuple releases it (loft#3074).
     NdTupleGet => return member_arm_bind(s, b, bound, f),
     NdCall { def_nr } => {

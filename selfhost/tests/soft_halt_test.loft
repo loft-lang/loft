@@ -82,15 +82,19 @@ fn test_a_fault_in_a_call_has_its_own_line() {
   gone(d);
 }
 
-// A test that went on past a fault failed; without the switch it passes.
+// A test that went on past a fault nothing guards failed; without the switch it passes.  A read whose
+// absence the next statement asks about is guarded, and a guarded site reports nothing (@FR-E-Report).
 fn test_a_test_that_goes_on_past_a_fault_fails() {
-  d = scratch("t", "fn test_a() {{ z = 0; a = 7 / z; assert(a == null, \"x\"); }}\n");
+  d = scratch("t", "fn test_a() {{ z = 0; a = 7 / z; assert((a ?? 1) == 1, \"x\"); }}\n");
   c: process::Command = "{process::path(beside())} --no-warnings --dev-soft-halt --tests {process::path("{d}/t.loft")}";
   r = c.run(timeout: 60000);
   assert(r.code == 1 && r.stdout.contains("runtime error") && faults(r.stderr) == ["divide by zero at 1"], "{r.code} {r.stdout}{r.stderr}");
   q: process::Command = "{process::path(beside())} --no-warnings --tests {process::path("{d}/t.loft")}";
   r = q.run(timeout: 60000);
   assert(r.code == 0, "{r.code} {r.stdout}{r.stderr}");
+  _ = file("{d}/t.loft").write("fn test_a() {{ z = 0; a = 7 / z; assert(a == null, \"x\"); }}\n");
+  r = c.run(timeout: 60000);
+  assert(r.code == 0 && faults(r.stderr) == [], "guarded: {r.code} {r.stdout}{r.stderr}");
   gone(d);
 }
 

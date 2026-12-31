@@ -3484,8 +3484,8 @@ pub fn own_of_code(kind: u8, base: u16) -> Own {
     }
 }
 
-/// @PLN253 B12 — the class `d_nr` answers while the scope pass runs under
-/// `LOFT_PIN_RETURN_CLASS`: its body's as parsed, here or (a placed function) in its header.
+/// @PLN253 B12 — the class `d_nr` answers while the scope pass runs
+/// (off: `LOFT_NO_PIN_RETURN_CLASS`): its body's as parsed, here or (a placed function) in its header.
 /// A body the pass has part rewritten answers by how far the pass got, which one file built
 /// alone cannot reproduce (`@FR-O-Oracle`: the answer is the value's, never the asker's).
 ///

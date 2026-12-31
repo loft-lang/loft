@@ -430,6 +430,17 @@ and a file of a `use` cycle built alone differed from its cut.
 `LOFT_NO_WORK_BUFFER_POOL_CYCLE=1` shares the one pool again (guard:
 `a_callee_on_the_cycle_pools_its_work_buffers_apart_so_a_member_alone_equals_its_cut`).
 
+**`LOFT_NO_RENUMBER_VARS=1`** (`@FR-F-Order`, `@FR-R-WorkBuffer`, default-ON, BOTH backends)
+orders a function's variables by their numbers again.  A number is given on the first pass and
+follows which functions were declared by then, so a file built alone would name and order its
+variables otherwise than in the whole build.  By default the function's own code decides: the
+arguments, then each local where the body first names it.  That order is the one of the C's names
+and declarations, of the null inits of the work refs, and of the buffers a function takes from its
+caller.  With the switch set, a result's buffer the first pass numbered before an argument also
+stays in its frame (`keeps its mint: numbered before an argument`; guard:
+`a_results_buffer_is_the_callers_whatever_the_first_pass_numbered_it`).  The bisect step for an
+answer that moved with the order of a function's buffers.
+
 **`LOFT_NO_PARAM_COPY_BUFFER=1`** (`@FR-R-Rebind`, `@FR-B-Copy`, default-ON, parse time, BOTH
 backends) gives a returned local whose one bind copies a by-value parameter
 (`r = self; r.tags += [t]; r`) a store of its own again, copied into the return buffer at the

@@ -196,8 +196,8 @@ pub fn weigh(b: Bag) -> integer { s = len(b.log); for r in b.rows { s += r.n; } 
 
 
 def loft(binary, work, args, **env):
-    e = {**os.environ, "LOFT_RENUMBER_VARS": "1", "LOFT_PIN_RETURN_CLASS": "1",
-         "LOFT_NO_CACHE": "1", "LOFT_C_UNITS": "1", "LOFT_TIMEOUT": "60", **env}
+    e = {**os.environ, "LOFT_NO_CACHE": "1", "LOFT_C_UNITS": "1",
+         "LOFT_TIMEOUT": "60", **env}
     return subprocess.run([binary, "--lib", "lib", "--native-emit", *args], cwd=work, env=e,
                           capture_output=True, text=True)
 
