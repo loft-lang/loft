@@ -275,8 +275,7 @@ impl Scopes<'_> {
                 };
             }
         };
-        let def = data.def(d_nr);
-        let def_body = data.body(d_nr);
+        let (def, def_body) = (data.def(d_nr), data.body(d_nr));
         // loft#1245 — the INVARIANT: a call's returned store is ADOPTED by the caller only
         // where the callee minted it, and COPIED otherwise.  Which of the two happened is a
         // runtime fact for a `??` return, so the @P290 bracket decides it per execution —

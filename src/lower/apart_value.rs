@@ -756,8 +756,7 @@ fn roles_of(
     mode: Mode,
     built: &mut Vec<(u32, Vec<usize>)>,
 ) -> Result<Roles, String> {
-    let def = data.def(def_nr);
-    let def_body = data.body(def_nr);
+    let (def, def_body) = (data.def(def_nr), data.body(def_nr));
     let vars = def_body.variables();
     let mut rec: HashMap<u16, u32> = HashMap::default();
     for v in 0..vars.count() {

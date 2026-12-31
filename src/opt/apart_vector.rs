@@ -376,8 +376,7 @@ pub fn roles(data: &Data, def_nr: u32) -> Option<VecRoles> {
     if disabled() {
         return None;
     }
-    let def = data.def(def_nr);
-    let def_body = data.body(def_nr);
+    let (def, def_body) = (data.def(def_nr), data.body(def_nr));
     if matches!(def.returned().base(), Type::Iterator(..)) || *def_body.code() == Value::Null {
         return None;
     }

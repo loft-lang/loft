@@ -240,8 +240,7 @@ fn record_uses(data: &Data, v: &Value, r: u16) -> (usize, usize) {
 /// assignment or a push onto a record parameter's field, and each record read for nothing else.
 fn admit_appender(
     data: &Data,
-    def: &crate::data::Definition,
-    def_body: &crate::data::Body,
+    d: u32,
     params: Vec<u16>,
     vars: Vec<(String, Type)>,
     records: Vec<u16>,
@@ -261,7 +260,7 @@ fn admit_appender(
         if assigned.contains(&r) {
             return Err("an appender that rebinds its record");
         }
-        let (all, pushed) = record_uses(data, def_body.code(), r);
+        let (all, pushed) = record_uses(data, data.body(d).code(), r);
         if all != pushed {
             return Err("an appender that reads its record other than to push");
         }
@@ -270,7 +269,7 @@ fn admit_appender(
         return Err("a body too large to copy into every call site");
     }
     Ok(Leaf {
-        name: def.name().to_string(),
+        name: data.def(d).name().to_string(),
         params,
         vars,
         assigned,
@@ -396,7 +395,7 @@ pub(crate) fn admit(data: &Data, d: u32) -> Result<Leaf, &'static str> {
     let mut assigned = HashSet::new();
     let mut nodes = 0usize;
     if appender {
-        return admit_appender(data, def, def_body, params, vars, records, unused, &body);
+        return admit_appender(data, d, params, vars, records, unused, &body);
     }
     // The line markers go with the call, so each value the body computes carries its own
     // line as a `Span`: a fault inside it reports the leaf's line, not the call's.

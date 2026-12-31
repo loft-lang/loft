@@ -1535,11 +1535,11 @@ fn copy_body(data: &mut Data, v: u32, mask: u64, of: u32) {
     {
         let def = data.def(v);
         let def_body = data.body(v);
-        for i in 0..def.attributes.len().min(64) {
+        for (i, a) in def.attributes.iter().enumerate().take(64) {
             if mask & (1u64 << i) == 0 {
                 continue;
             }
-            let p = def_body.variables.var(def.attributes[i].var_name());
+            let p = def_body.variables.var(a.var_name());
             if let Some(td) = copied_record(def_body.variables.tp(p)) {
                 params.push((p, td, data.def(td).known_type()));
             }

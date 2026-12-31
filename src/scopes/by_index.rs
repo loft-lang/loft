@@ -399,8 +399,7 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
     let _written_params = crate::use_analysis::written_params_summary_lazy(data);
     let mut queue: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
-            let def = data.def(d);
-            let def_body = data.body(d);
+            let (def, def_body) = (data.def(d), data.body(d));
             matches!(def.def_type, DefType::Function)
                 && !def_body.variables.done
                 && !matches!(def_body.code, Value::Null)
