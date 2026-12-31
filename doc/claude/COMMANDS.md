@@ -94,9 +94,9 @@ scripts/integration.py update            # merge integration-ready and the suite
                                          #   checked, pushed commit to the queue, `offers` lists
                                          #   what is offered and what the queue says of it —
                                          #   DEVELOPMENT.md § The integration branch
-scripts/cargo_turn.py run -- cargo build … # a build that waits for the check that stands before it:
-                                         #   one line per machine, which `integration.py check` and
-                                         #   the scripts that start cargo stand in; `list` shows it
+scripts/cargo_turn.py run -- cargo build … # a build that starts when there is room for it: at most
+                                         #   three at once, oldest first, as far as memory goes; the
+                                         #   short check and our scripts stand there too; `list` shows it
 scripts/lil_tools_fetch.py loft          # target/release/loft for these sources from GitHub, no
                                          #   Rust build, where `integration` had the same ones
 scripts/lil_tools_fetch.py [--list]       # take the loft-in-loft check tools from GitHub's build

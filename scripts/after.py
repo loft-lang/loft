@@ -41,8 +41,8 @@ way — the subject map sends a diff it cannot place to the whole curated set �
 run left red run FIRST next time, and while one still fails the full set is not run: a fix
 that did not work shows in seconds.  `--fresh` runs everything.
 The seconds-long checks that need no binary run concurrently while the dev binary builds;
-the build-dependent steps run one at a time, when the turn of this check has come
-(`scripts/cargo_turn.py`: one waiting line per machine).  A red step's
+the build-dependent steps run one at a time, when there is room for this check beside the
+other compiles (`scripts/cargo_turn.py`: one waiting line per machine).  A red step's
 output is kept under `.git/loft-after/` and its tail printed.  The marker advances on green.
 """
 import argparse
@@ -373,29 +373,6 @@ def run_step(step):
     return step
 
 
-def test_build(cmd):
-    """The command that only builds what the tests of `cmd` need, or None where `cmd` is no test run."""
-    if "cargo nextest run" in cmd:
-        return cmd.replace("--no-fail-fast --status-level fail", "").replace("cargo nextest run", "cargo nextest run --no-run")
-    if "cargo test" in cmd:
-        return cmd.partition(" -- ")[0] + " --no-run"
-    return None
-
-
-def let_the_line_go_on(steps, at):
-    """Give the turn back before `steps[at]`, where no build comes after it: at the last step that starts
-    cargo once its tests are built, or after it."""
-    if any("cargo" in s.cmd for s in steps[at + 1:]):
-        return False
-    if "cargo" in steps[at].cmd:
-        only_build = test_build(steps[at].cmd)
-        if not only_build:
-            return False
-        sh(only_build)
-    cargo_turn.built()
-    return True
-
-
 def line(step):
     if step.cached:
         return f"  skip  {step.name:18}     0s   passed at {step.cached[:9]}; nothing it reads changed since"
@@ -450,6 +427,9 @@ def main():
 
     if any(s.phase == "B" and not s.cached for s in steps):
         os.environ[cargo_turn.PASSED_ON] = cargo_turn.take("check", os.getpid(), f"after.py {args.mode}")
+        # The tests keep to this check's share too: other compiles run beside it.
+        share = str(cargo_turn.threads())
+        os.environ.update({"NEXTEST_TEST_THREADS": share, "LOFT_LANES": share, **cargo_turn.shared(os.environ)})
     t0 = time.monotonic()
     a_steps = [s for s in steps if s.phase == "A"]
     b_steps = [s for s in steps if s.phase == "B"]
@@ -457,7 +437,6 @@ def main():
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = [pool.submit(run_step, s) for s in a_steps if not s.cached]
         reds_left = False
-        turn, todo = True, [s for s in b_steps if not s.cached]
         for s in b_steps:
             if s.cached:
                 print(line(s))
@@ -472,8 +451,6 @@ def main():
                 s.ok, s.out = False, f"no binary at {BIN} — nothing changed that builds it; run `cargo build --bin loft`"
                 print(line(s))
                 continue
-            if turn:
-                turn = not let_the_line_go_on(todo, todo.index(s))
             run_step(s)
             print(line(s))
             if s.name == "previous reds" and not s.ok:
