@@ -572,5 +572,13 @@ in loft and in Rust in the same work.
 | R7 | `code` and `variables` private; the `*_elsewhere` fields go | it does not compile |
 | R8 | a file's IR is released once the file is written; the four bodies that travel take their other road | the peak memory of the elaborator's whole build, beside the same C |
 
+Two facts are owed to files that cannot be built alone today (README row 5r), and are done as rows, not patched
+apart:
+
+- **"this call only reads"** (`only_reads`, `src/scopes/args.rs`), in R3: it asks the callee's body, and a placed function has
+  none, so 12 of the elaborator's files on circles are refused;
+- **the class of an answer** (`return_class`), in R3 beside it: within a circle the whole build reads the partners' bodies and a file
+  alone reads their headers.
+
 After R2 the design has shown on one real fact that it works, or it has not.  That is the point to
 stop and look again.
