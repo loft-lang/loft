@@ -9,7 +9,7 @@
 //! the position by the operator's net stack effect.  [`Loop`] records the
 //! stack depth at loop entry so `break`/`continue` can restore it.
 
-use crate::data::{Context, Data};
+use crate::data::{Context, Data, Type, Value};
 use crate::data_store::ValueType;
 use crate::ir_node::IrNode;
 use crate::state::State;
@@ -264,10 +264,92 @@ impl<'a> Stack<'a> {
     }
 }
 
+/// Could the frame of `d_nr` pass the most one holds (`crate::limits::Limits::frame`, `@C149`)
+/// once its expressions hold the values that wait?  [`Stack::grow`] is what refuses such a
+/// function, to the byte, while its bytecode is generated; a compiled run generates none, so it
+/// asks this first and has the functions that could judged by the generator
+/// (`compile::prepare_compiled`).  Read off the body alone, and never short: twice what the
+/// values of the widest expression take.
+#[must_use]
+pub fn may_pass_frame(data: &Data, d_nr: u32) -> bool {
+    let body = data.body(d_nr);
+    let vars = body.variables();
+    let (mut arguments, mut end) = (stepped(4), 0);
+    for v in 0..vars.next_var() {
+        if vars.is_argument(v) {
+            arguments += width(vars.tp(v));
+        } else if vars.stack(v) != u16::MAX {
+            let size = variables::size(vars.tp(v), &Context::Variable);
+            end = end.max(u32::from(vars.stack(v)) + u32::from(size));
+        }
+    }
+    let waiting = waiting(data, vars, body.code()).most;
+    arguments.max(end) + 2 * waiting + 256 > data.limits.frame
+}
+
+/// What an expression needs of the evaluation stack: the most while it runs, and what its value
+/// leaves there.
+struct Waiting {
+    most: u32,
+    left: u32,
+}
+
+fn stepped(size: u16) -> u32 {
+    variables::aligned_stack_step(u32::from(size))
+}
+
+fn width(tp: &Type) -> u32 {
+    stepped(variables::size(tp, &Context::Argument))
+}
+
+fn waiting(data: &Data, vars: &Function, n: &Value) -> Waiting {
+    // A value of a type this does not read off the node: the widest that is no tuple.
+    const WIDEST: u32 = 24;
+    fn member(tp: &Type, idx: u16) -> u32 {
+        match tp.base() {
+            Type::Tuple(members) => members.get(usize::from(idx)).map_or(WIDEST, width),
+            Type::RefVar(inner) => member(inner, idx),
+            _ => WIDEST,
+        }
+    }
+    let n = n.unspan();
+    let (mut most, mut held, mut last, mut widest) = (0, 0, 0, 0);
+    n.for_each_child(&mut |c| {
+        let w = waiting(data, vars, c);
+        most = most.max(held + w.most);
+        last = w.left;
+        widest = widest.max(w.left);
+        // The arms of a branch and the statements of a block follow one another; the operands of
+        // a call and the members of a tuple wait for the next.
+        if matches!(n, Value::Call(..) | Value::CallRef(..) | Value::Tuple(_)) {
+            held += w.left;
+        }
+    });
+    let left = match n {
+        Value::Call(d, _) => width(data.def(*d).returned()),
+        Value::CallRef(f, _) => match vars.tp(*f).base() {
+            Type::Function(_, returned, ..) => width(returned).max(WIDEST),
+            _ => WIDEST,
+        },
+        Value::Tuple(_) => held,
+        Value::Block(b) => width(&b.result).max(last),
+        Value::Insert(_) => last,
+        Value::If(..) => widest,
+        Value::Var(v) => width(vars.tp(*v)),
+        Value::TupleGet(v, idx) => member(vars.tp(*v), *idx),
+        Value::Set(..) | Value::Loop(_) | Value::Line(_) => 0,
+        _ => WIDEST,
+    };
+    Waiting {
+        most: most.max(held + WIDEST).max(left),
+        left,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::data::{Deps, Type};
+    use crate::data::Deps;
 
     /// The fn-ref slot size has two homes — this constant and `variables::size`
     /// — and codegen's operand-stack arithmetic only balances while they agree.

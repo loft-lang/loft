@@ -60,7 +60,8 @@ unit, whatever the switch says.
   scope pass, its lints, its headers, the program closed (the whole-program rewrites, the types
   its bodies mint, its constants), the writing of its C, the C compiles and the link.  A run that
   listens to the bytecode generator (`compile::generation_is_observed`) generates the bytecode
-  too, and its line says `bytecode` instead.  Each part of the program begins where the one before it ended, so the lines together
+  too, and its line says `bytecode` instead.  So does one with a function whose
+  frame could pass 64 KiB, inside `program closed`: the generator measures it (@C149).  Each part of the program begins where the one before it ended, so the lines together
   are the total.  Each gives the phase's wall time, how many processes it ran and how many at
   once, the sum of their wall times (its ratio to the phase's is what running them side by side gained),
   their processor time, the largest peak resident size and the slowest process, and what was

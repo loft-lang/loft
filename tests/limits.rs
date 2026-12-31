@@ -112,8 +112,8 @@ fn variables_up_to_64_kib_run_and_past_it_are_refused() {
 
 #[test]
 fn values_pending_in_nested_calls_up_to_64_kib_run_and_past_it_are_refused() {
-    assert_prints("calls26", &nested_calls(26), "--interpret", "52");
     for backend in ["--interpret", "--native"] {
+        assert_prints("calls26", &nested_calls(26), backend, "52");
         assert_refused("calls27", &nested_calls(27), backend);
         // 40 deep is where the position wrapped and the interpreter printed 54.
         assert_refused("calls40", &nested_calls(40), backend);
@@ -165,5 +165,22 @@ fn lowered_limits_refuse_one_integer_more() {
             "wide28 {backend}: one refusal naming the lowered cap\n{stderr}"
         );
         assert!(out.stdout.is_empty(), "wide28 {backend}: ran anyway");
+    }
+}
+
+/// A chain of `else if` nests one tree level per arm and no level of depth, so what bounds it is
+/// the tree the passes after the parser hold (`loft::limits::TREE_DEPTH`): the whole range the
+/// parser lets through runs on both backends.
+#[test]
+fn a_chain_of_else_if_the_parser_takes_runs_on_both_backends() {
+    let arms: Vec<String> = (0..1150)
+        .map(|i| format!("if x == {} {{ {i} }}", i + 10))
+        .collect();
+    let src = format!(
+        "fn main() {{\n  x = 1159;\n  y = {} else {{ 7 }};\n  println(\"{{y}}\");\n}}\n",
+        arms.join(" else ")
+    );
+    for backend in ["--interpret", "--native"] {
+        assert_prints("else_if1150", &src, backend, "1149");
     }
 }

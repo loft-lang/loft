@@ -1252,6 +1252,9 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A long chain of `else if` runs interpreted as it does compiled.**  From 1,000 arms on the interpreter
+stopped with an internal error; the compiler refuses such a chain past 1,200.
+
 **A function that answers a list inside a member of its argument answers a copy.**  Where two structs
 contain each other (`struct Bx { inn: In }`, `struct In { ps: vector<integer>, up: Bx? }`),
 `fn f(b: Bx) -> vector<integer> { b.inn.ps }` handed up the list of `b` itself, and an append to the answer
