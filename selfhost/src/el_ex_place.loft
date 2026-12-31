@@ -3614,6 +3614,10 @@ pub fn compound(e: el::El, vars: el_vars::Vars, op: text, target: integer, rhs: 
     if croot >= 0 && el_types::type_has_unresolved(el_vars::tp(vars, croot)) {
       return ex(ir::NdNull, ir::TyVoid);
     }
+    // (`l += [zz]` with an `l` nobody declared: Rust reads the value, so a name in it is reported.)
+    if !e.first_pass && e.closure_var < 0 && match e.p.nodes[target] { SName { member: lm } => lm == "", _ => false } {
+      _ = el_ex_assign::expression(e, vars, rhs);
+    }
     el::refuse(e, "a compound assignment to a place that is not a known local");
     return ex(ir::NdNull, ir::TyVoid);
   }
