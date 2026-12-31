@@ -9,9 +9,8 @@
 name: windows-scripts
 
 on:
-  schedule:
-    - cron: '20 4 * * *'
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read

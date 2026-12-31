@@ -8,8 +8,7 @@
 # they live in their own workflow instead of ci.yml.
 #
 # WHEN IT RUNS
-#   - nightly at 05:00 UTC — clear of the 03:00 daily CI matrix and the 04:00
-#     miri run.  This is the real safety net: it covers every change, including
+#   - as a part of the nightly run (nightly.yml).  This is the real safety net: it covers every change, including
 #     ones to files the path filter below does not list (src/state/mod.rs,
 #     src/c/, src/main.rs — all touched constantly, all too broad to
 #     put on a per-PR trigger for a ~40-minute job).
@@ -22,8 +21,6 @@
 name: Browser threading
 
 on:
-  schedule:
-    - cron: '0 5 * * *'
   # (GitHub Actions does not support YAML anchors, so the surface is spelled
   # out twice — keep the two lists in step.)
   pull_request:
@@ -178,8 +175,9 @@ jobs:
       # lacks, and with the clang of the same wasi-sdk release: an older clang can fail to link
       # that libc, and the page is then built unthreaded.  The key follows the Makefile's
       # WASI_SDK_VERSION.
-      - name: Cache wasi-sdk
-        uses: actions/cache@v4
+      - name: Restore wasi-sdk
+        id: wasi-sdk
+        uses: actions/cache/restore@v4
         with:
           path: ~/.loft/toolchains/wasi-sdk
           key: wasi-sdk-34-x86_64-linux
@@ -188,6 +186,12 @@ jobs:
           timeout 900 make wasi-sdk
           echo "LOFT_WASM_CC=$HOME/.loft/toolchains/wasi-sdk/bin/clang" >> "$GITHUB_ENV"
           echo "WASI_SDK_PATH=$HOME/.loft/toolchains/wasi-sdk" >> "$GITHUB_ENV"
+      - name: Save wasi-sdk
+        if: github.ref == 'refs/heads/main' && steps.wasi-sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.loft/toolchains/wasi-sdk
+          key: wasi-sdk-34-x86_64-linux
 
       - name: Install wasm-pack
         run: curl -sSLf https://rustwasm.github.io/wasm-pack/installer/init.sh | sh

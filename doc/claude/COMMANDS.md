@@ -84,9 +84,8 @@ make suite ARGS="@FR-B-Copy --mode both-c" # the LANGUAGE SUITE (loft-lang/loft-
                                          #   tests/common/corpus.rs — the one list
 make release-gate                        # every nightly against THIS commit in ONE CI run, one
                                          #   verdict — the release evidence (`release-checklist`
-                                         #   reads it by HEAD's sha).  The 03:00 daily starts
-                                         #   03:34–14:45 UTC on whatever main was; this does not
-                                         #   excuse a red nightly — fix those the day they appear
+                                         #   reads it by HEAD's sha).  This does not excuse a red
+                                         #   nightly run (`nightly.yml`, 20:00 UTC) — fix it the same day
 scripts/weekly.py                        # the work that is due every week: what is overdue, and its command
 scripts/integration.py update            # merge integration-ready and the suite commit it pins,
                                          #   then fetch its loft and check tools; `check` checks

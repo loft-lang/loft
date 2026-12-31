@@ -1846,18 +1846,31 @@ fn run_test_inner(
     }
 
     // Discover all zero-parameter user functions as entry points.
-    let all_fns = entry_point_names(&p_data, start_def);
-    // A suite cell of refusals only, and a file its neighbours import, have none.  The file has
-    // been compiled; `loft --tests` passes it the same way.
-    if all_fns.is_empty() && entry.starts_with(common::corpus::suite_dir()) {
-        println!("  ok (no function to run)");
-        return Ok(());
+    let mut all_fns = entry_point_names(&p_data, start_def);
+    // A program whose `main` answers a value is started like any other, and the answer released.
+    let main = p_data.def_nr("n_main");
+    if all_fns.is_empty()
+        && main != u32::MAX
+        && p_data.def(main).attributes().iter().all(|a| a.hidden)
+    {
+        all_fns.push("main".to_string());
     }
-    assert!(
-        !all_fns.is_empty(),
-        "no entry-point functions found in {}",
-        path
-    );
+    if all_fns.is_empty() {
+        // Every function of the file was refused as it expects: nothing is left to run.
+        if depth > 0 {
+            println!("  ok (errors consumed)");
+            return Ok(());
+        }
+        // A suite cell of refusals only, and a file its neighbours import, have none.  The file has
+        // been compiled; `loft --tests` passes it the same way.
+        if entry.starts_with(common::corpus::suite_dir()) {
+            println!("  ok (no function to run)");
+            return Ok(());
+        }
+        return Err(Error::other(format!(
+            "no entry-point functions found in {path}"
+        )));
+    }
     // If `main` exists, run only `main` (it calls helpers internally).
     // Otherwise run all zero-param functions (fn test_* style).
     let fns = if all_fns.contains(&"main".to_string()) {
