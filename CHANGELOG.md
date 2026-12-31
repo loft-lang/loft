@@ -1251,6 +1251,16 @@ and left the other, or the hash, as it was.  Every list and the hash follow now,
 `w` names.  A function that is handed `w` and a closure that captured it do the same.  Also,
 `w = [r] + w` filed the records of the list in the hash twice, with a link to one list as well (loft#3591).
 
+**A list handed on by one function to another comes back once.**  `fn copy(o: vector<A>) -> vector<A> { l = o;
+either(l, l) }`, where `either` answers one of its parameters from a `return`, gave every element twice, or no element
+where the answer was a list made in `copy`.  Functions that call each other in a circle did the same.  Nothing was
+reported (loft#3586).
+
+**A record answered through functions that call each other is not freed under its owner.**  A function that answers its
+parameter by way of one declared below it, which calls back, was taken to answer a new record.  Its caller freed that
+record, and the list it came from then showed another value, or the program stopped with "a store was freed twice"
+(loft#3582).
+
 **A list appended to the hash of an absent record goes nowhere in the interpreter too.**  `e.k[7].h += q` and
 `e.k[7].h = q`, with no record 7, stopped the interpreter; a compiled program went on (loft#3581).
 

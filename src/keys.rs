@@ -575,6 +575,25 @@ pub fn return_drift_enabled() -> bool {
     *DRIFT.get_or_init(|| env_set("LOFT_RETURN_DRIFT"))
 }
 
+/// `LOFT_NO_LATE_BORROWS=1` — a return's borrows are the ones pass 1 read, without those that come
+/// through a call to a function not read yet (`Parser::close_late_borrows`).
+pub fn late_borrows() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_LATE_BORROWS").is_some())
+}
+
+/// `LOFT_NO_NAMED_COPY_FLOW=1` — a local the program names is read as a view of what a call
+/// answered it (`Parser::note_answer_flow`).
+pub fn named_copy_flow_off() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_NO_NAMED_COPY_FLOW").is_some())
+}
+
+/// `LOFT_NO_FRAME_BUFFER_FOR_CALL=1` — a returned call whose answer is copied keeps the buffer this
+/// frame got from its own caller, unless the copy fills that same one
+/// (`Parser::hand_call_a_frame_buffer`).
+pub fn frame_buffer_for_call() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_FRAME_BUFFER_FOR_CALL").is_some())
+}
+
 /// `LOFT_UAF_SRC` — the cheap companion to `LOFT_UAF`: record each free's pc and
 /// report when `do_copy_record` reads a still-freed SOURCE, but SKIP the expensive
 /// per-op frame scan (which floods + slows a real-scale run past its timeout before

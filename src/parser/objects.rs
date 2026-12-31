@@ -9551,6 +9551,11 @@ impl Parser {
             );
             Type::Reference(td_nr, crate::data::Deps::none())
         } else {
+            // `@FR-O-Borrow-Final` — pass 1 has no place for a literal that is an answer: it
+            // ends in no value, or its last field's value would be read as the answer.
+            if self.first_pass && *code == Value::Null && crate::keys::late_borrows() {
+                list.push(Value::Null);
+            }
             *code = Value::Insert(list);
             Type::Rewritten(Box::new(Type::Reference(td_nr, crate::data::Deps::none())))
         }

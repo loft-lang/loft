@@ -150,7 +150,7 @@ borrow of attribute n, a buffer attribute when the function has one):
 
 **What closes each.**  The first two rows read a return nobody had settled, and only a call
 that passes a reference other than a parameter can make the passes disagree (a borrow of a
-parameter is the same borrow on both).  A return site whose value pass 1 read through such a
+parameter is the same borrow on both, `Parser::close_late_borrows`).  A return site whose value pass 1 read through such a
 call copies into the buffer on both passes (`note_unsettled_call`, `ret_site_reads`, the
 `MergeAttr` leg of `classify_ret_promotion`; `LOFT_NO_UNSETTLED_COPY=1` turns it off): a copy
 is sound whatever the callee answers, and pass 2 keeps the protocol pass 1 handed to callers
