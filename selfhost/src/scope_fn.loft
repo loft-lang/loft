@@ -146,6 +146,12 @@ pub fn is_pattern_capture(f: ir::Function, v: integer) -> boolean {
   if x == null { false } else { x.pattern_capture }
 }
 
+// port: `places::is_subject_temp` — is `v` the temp a `match` or an `is` reads its subject from?
+pub fn is_subject_temp(f: ir::Function, v: integer) -> boolean {
+  label = fn_label(f, v);
+  label.starts_with("_match_subj") || label.starts_with("_is_subj")
+}
+
 // `@FR-H-RefHome`, a store a stored reference names.
 pub fn is_ref_home(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v];
