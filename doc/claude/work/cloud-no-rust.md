@@ -32,7 +32,8 @@ the bound is not raised), and `nullable_ret_buffer.rs` and `nstore_caret.rs`.  T
 `test_c_host_program_loads_and_calls_compiled_loft_units` ends with `host_call_live failed (-2)`, and loft in loft passes.
 The file takes 411 s there, so look first whether that call met a time bound of its own.  Two more
 of your loft tests are red in that job, in the half the Rust loft runs: `called_c_test.loft` (one of its 56 programs differs,
-`native_c_builds_caches_and_runs_the_program_under_the_run_bounds`) and `called_emitted_test.loft` (over the time bound).  After them, the rows that wait for
+`native_c_builds_caches_and_runs_the_program_under_the_run_bounds`) and `called_emitted_test.loft` and
+`called_ends_test.loft` (both over the time bound).  After them, the rows that wait for
 something: go through them once and close each whose reason is gone.
 
 **Your earlier offer is joined**: the Windows and macOS cures, the six issues and the rows of the ledger.  Merge
