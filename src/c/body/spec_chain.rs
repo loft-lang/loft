@@ -17,13 +17,27 @@
 //!
 //! An operator `(R-Range)` proves cannot fault is written plain and tested for nothing.  A
 //! chain whose every operator is proven plain is left to that rule, a single operator over two
-//! operands to the checked template (nothing to gain), and a chain inside a guarded loop's copy
-//! to `(R-GuardedChain)`.  Only inside a loop, where a carried value waits on the chain: outside
+//! operands or a chain over one value and literals to the checked template (nothing to gain,
+//! unless the local carries itself), and a chain inside a guarded loop's copy to
+//! `(R-GuardedChain)`.  Only inside a loop, where a carried value waits on the chain: outside
 //! one there is no chain to shorten, and the longer statement would cost a small function its
 //! `inline` (`(R-Inline)` counts statements).  `LOFT_NO_SPEC_CHAIN=1`.
 
 use super::{FnWriter, as_int};
 use crate::data::Value;
+
+/// What the chain under an assignment holds.
+#[derive(Default)]
+struct Census {
+    /// The operators.
+    ops: usize,
+    /// The operands that are no literal.
+    values: usize,
+    /// The operators no proof writes plain.
+    open: usize,
+    /// The assigned local is an operand: its value waits on the chain every trip.
+    carried: bool,
+}
 
 /// One node of the chain, in post-order: a leaf (its temp, and whether it may be null) or an
 /// operator over two nodes (whether a proof writes it plain).
@@ -74,14 +88,15 @@ impl FnWriter<'_> {
         {
             return Ok(false);
         }
-        // Count the operators and the ones a proof already writes plain.
-        let (mut ops, mut open) = (0usize, 0usize);
-        self.chain_census(x, &mut ops, &mut open);
-        // One operator is worth it only where the local carries itself: `acc = acc + e`.
-        let carried = args
-            .iter()
-            .any(|a| matches!(a.unspan(), Value::Var(w) if *w == var));
-        if (ops < 2 && !carried) || open == 0 || self.chain_admitted(x) {
+        let mut chain = Census::default();
+        self.chain_census(x, var, &mut chain);
+        // One operator, or a chain over one value, is worth it only where the local carries
+        // itself: `acc = acc + e`, `acc = acc * 31 + 7`.  In `l = 2 * i + 1` the checked
+        // operators fold against their literals, and the flag costs more than it saves.
+        if ((chain.ops < 2 || chain.values < 2) && !chain.carried)
+            || chain.open == 0
+            || self.chain_admitted(x)
+        {
             return Ok(false);
         }
         let mut nodes: Vec<Node> = Vec::new();
@@ -174,22 +189,24 @@ impl FnWriter<'_> {
         hit
     }
 
-    /// The operators of the chain under `x` and how many of them no proof writes plain.
-    fn chain_census(&mut self, x: &Value, ops: &mut usize, open: &mut usize) {
+    /// Counts the chain under `x`, assigned to `var`.
+    fn chain_census(&mut self, x: &Value, var: u16, c: &mut Census) {
         if self.invariant_of(x).is_some() {
+            c.values += 1;
             return;
         }
+        c.carried |= matches!(x.unspan(), Value::Var(w) if *w == var);
         if let Value::Call(d, args) = x.unspan()
             && args.len() == 2
             && let Some(name) = chain_name(self.cx.data.def(*d).name())
         {
-            *ops += 1;
             let bitwise = matches!(name, "OpLandInt" | "OpLorInt" | "OpEorInt");
-            if bitwise || !self.range_proves(name, args) {
-                *open += 1;
-            }
-            self.chain_census(&args[0], ops, open);
-            self.chain_census(&args[1], ops, open);
+            c.ops += 1;
+            c.open += usize::from(bitwise || !self.range_proves(name, args));
+            self.chain_census(&args[0], var, c);
+            self.chain_census(&args[1], var, c);
+        } else {
+            c.values += usize::from(!matches!(x.unspan(), Value::Int(_)));
         }
     }
 
