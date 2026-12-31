@@ -1347,7 +1347,7 @@ fn keyed_refused(e: el::El, x: Ex, at: ir::TypeT, decl: ir::TypeT, n: integer) -
   if same || vector_of(e, xb, el_types::keyed_elem(at)) {
     return false;
   }
-  el_convert::field_store_refusal(e, x.tp, decl, "", e.p.nodes[n].at);
+  el_convert::field_store_refusal(e, x.tp, decl, "", el::past_node(e, n));
   true
 }
 
@@ -1984,7 +1984,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
                 list += [el::cl(e, "OpCopyRecord", [x.code, slot_ref, kt])];
               }
             } else {
-              if el_convert::refuse_field_apart(e, x.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at) {
+              if el_convert::refuse_field_apart(e, x.tp, at, "{def.name}.{fname}", el::past_node(e, fi)) {
                 return null;
               }
               refuse_known(e, x.tp, "a nullable record field given {type_kind(x.tp)}");
@@ -2059,7 +2059,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             // inline record (`OpCopyRecord` under the enum's store type) — or, for `null`, the tag
             // zeroed again, the enum's null.
             x = el_ex_assign::expression(e, vars, fe!);
-            if el_types::is_unknown(x.tp) || el_convert::refuse_field_apart(e, x.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at) {
+            if el_types::is_unknown(x.tp) || el_convert::refuse_field_apart(e, x.tp, at, "{def.name}.{fname}", el::past_node(e, fi)) {
               return null;
             }
             pos = ir::NdInt { n: field_position(e, d, fname) };
@@ -2246,7 +2246,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
             el::diag_error(e, e.p.nodes[fe!].at, "Cannot assign {el_convert::source_type_name(e, el_types::base(x.tp))} to field {def.name}.{fname} of type {el_convert::source_type_name(e, el_types::base(at))}{el_convert::fewer_parameters_cure(e, x.tp, at)}");
             return null;
           }
-          if el_convert::refuse_field_apart(e, x.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at) {
+          if el_convert::refuse_field_apart(e, x.tp, at, "{def.name}.{fname}", el::past_node(e, fi)) {
             found += [fname];
             continue;
           }
@@ -2271,7 +2271,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
         } else if el_types::base(at) is TyTuple {
           // A tuple field is set member by member (`tuple_field_set`) — a call's `__tuple<…>` of
           // other member types read out first, its members converted (`@FR-C-Num`).
-          if el_convert::refuse_field_apart(e, x.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at) {
+          if el_convert::refuse_field_apart(e, x.tp, at, "{def.name}.{fname}", el::past_node(e, fi)) {
             found += [fname];
             continue;
           }
@@ -2329,11 +2329,11 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           ab2 = el_types::base(at);
           xb2 = el_types::base(x.tp);
           if !el_types::is_unknown(xb2) && !el_types::is_unknown(ab2) && el_types::type_var(e, xb2) < 0 && el_types::type_var(e, ab2) < 0 && (el_convert::plain_scalar(ab2) || el_convert::plain_enum(ab2) || (ab2 is TyText)) && (el_convert::plain_scalar(xb2) || el_convert::plain_enum(xb2) || (xb2 is TyText)) {
-            el_convert::field_store_refusal(e, x.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at);
+            el_convert::field_store_refusal(e, x.tp, at, "{def.name}.{fname}", el::past_node(e, fi));
             found += [fname];
             continue;
           }
-          if el_convert::refuse_field_apart(e, x.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at) {
+          if el_convert::refuse_field_apart(e, x.tp, at, "{def.name}.{fname}", el::past_node(e, fi)) {
             found += [fname];
             continue;
           }
@@ -4202,10 +4202,10 @@ pub fn field_vector_copy(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer
     whole = true;
   }
   if (el_types::base(x.tp) is TyVector) && !el_types::is_equal(e, el_types::without_deps(el_types::base(x.tp)), ir::TyVector { inner: inner, dep: [] }) {
-    el_convert::field_store_refusal(e, x.tp, ir::TyVector { inner: inner, dep: [] }, "", e.p.nodes[n].at);
+    el_convert::field_store_refusal(e, x.tp, ir::TyVector { inner: inner, dep: [] }, "", el::past_node(e, n));
     return [ir::NdNull];
   }
-  if el_convert::refuse_field_apart(e, x.tp, ir::TyVector { inner: inner, dep: [] }, "", e.p.nodes[n].at) {
+  if el_convert::refuse_field_apart(e, x.tp, ir::TyVector { inner: inner, dep: [] }, "", el::past_node(e, n)) {
     return [ir::NdNull];
   }
   if !(el_types::base(x.tp) is TyVector) || !whole {
@@ -4726,7 +4726,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
               out += el_ex_slot::nullable_slot_write(e, vars, sed, slot_ref, nx.code);
             } else if el_ex_slot::copies_slot(e, nx, sed, r) {
               out += [el::cl(e, "OpCopyRecord", [nx.code, slot_ref, skt])];
-            } else if el_convert::refuse_field_apart(e, nx.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at) {
+            } else if el_convert::refuse_field_apart(e, nx.tp, at, "{def.name}.{fname}", el::past_node(e, fi)) {
               return null;
             } else {
               refuse_known(e, nx.tp, "a nullable record field given {type_kind(nx.tp)}");
@@ -4740,7 +4740,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
           vars.enum_hint = sed;
           sx = el_ex_assign::expression(e, vars, fe!);
           vars.enum_hint = prev_eh;
-          if el_types::is_unknown(sx.tp) || el_convert::refuse_field_apart(e, sx.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at) {
+          if el_types::is_unknown(sx.tp) || el_convert::refuse_field_apart(e, sx.tp, at, "{def.name}.{fname}", el::past_node(e, fi)) {
             return null;
           }
           ekt = ir::NdInt { n: el::def(e, sed).known_type };
@@ -4766,7 +4766,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
         sref = struct_ref(e, el_types::base(at));
         if sref >= 0 {
           ix = el_ex_assign::expression(e, vars, fe!);
-          if el_types::is_unknown(ix.tp) || el_convert::refuse_field_apart(e, ix.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at) {
+          if el_types::is_unknown(ix.tp) || el_convert::refuse_field_apart(e, ix.tp, at, "{def.name}.{fname}", el::past_node(e, fi)) {
             return null;
           }
           ikt = ir::NdInt { n: el::def(e, sref).known_type };
@@ -4775,7 +4775,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
         }
         if at is TyTuple { elems } {
           tx = el_ex_assign::expression(e, vars, fe!);
-          if el_convert::refuse_field_apart(e, tx.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at) {
+          if el_convert::refuse_field_apart(e, tx.tp, at, "{def.name}.{fname}", el::past_node(e, fi)) {
             return null;
           }
           tw = el_ex_object::tuple_field_set(e, vars, elems, r, fpos, tx.code, tx.tp, "tuple_field_set_via_assign");
@@ -4786,7 +4786,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
           continue;
         }
         x = el_ex_assign::expression(e, vars, fe!);
-        if el_convert::refuse_field_apart(e, x.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at) {
+        if el_convert::refuse_field_apart(e, x.tp, at, "{def.name}.{fname}", el::past_node(e, fi)) {
           return null;
         }
         if el_types::base(at) is TyText {
@@ -4803,7 +4803,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
           if c == null {
             if el_convert::plain_scalar(el_types::base(at)) && el_convert::plain_scalar(el_types::base(x.tp)) {
               if !e.first_pass {
-                el_convert::field_store_refusal(e, x.tp, at, "{def.name}.{fname}", e.p.nodes[fi].at);
+                el_convert::field_store_refusal(e, x.tp, at, "{def.name}.{fname}", el::past_node(e, fi));
               }
               return null;
             }

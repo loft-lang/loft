@@ -681,7 +681,7 @@ pub fn first_pass_fields(e: el::El, vars: el_vars::Vars, d: integer, fields: vec
             x_st1 = el_convert::plain_scalar(xb1) || el_convert::plain_enum(xb1) || (xb1 is TyText);
             // (A flag is asked of any of them.)
             if a_st1 && x_st1 && !(ab1 is TyBoolean) && ((ab1 is TyText) != (xb1 is TyText) || (xb1 is TyBoolean) || (ab1 is TyCharacter) != (xb1 is TyCharacter)) {
-              el_convert::field_store_refusal(e, fx_p1.tp, at, "{el::def(e, d).name}.{fname}", e.p.nodes[fi].at);
+              el_convert::field_store_refusal(e, fx_p1.tp, at, "{el::def(e, d).name}.{fname}", el::past_node(e, fi));
             }
           }
           // A function-valued field's `__fn_ref_tmp` is minted on this pass too
@@ -1850,7 +1850,7 @@ pub fn vector_build(e: el::El, vars: el_vars::Vars, v: integer, n: integer, decl
   if rep_n >= 0 {
     cx = el_ex_assign::expression(e, vars, rep_n);
     if !(el_types::base(cx.tp) is TyInteger) && !(e.first_pass && el_types::is_unknown(cx.tp)) {
-      el::mistake(e, el::past_node(e, rep_n), "Expect a number as the object multiplier");
+      el::mistake_past(e, el::past_node(e, rep_n), "Expect a number as the object multiplier");
       return refused_build();
     }
     rep_code = cx.code;

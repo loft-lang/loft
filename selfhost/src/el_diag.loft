@@ -976,15 +976,16 @@ fn check_loop_word_args(cx: el::El, b: ir::Bundle, def: ir::Definition?, call_id
   if fnm == "" {
     return;
   }
-  for d in b.data.definitions {
-    if d.name == "n_{fnm}" {
-      for k in 0..len(args) {
-        w = loop_word_of(cx.p, b, def, args[k], st);
-        if w != "" && k < len(d.attributes) && len(d.attributes[k].typedef) > 0 && d.attributes[k].typedef[0]! is TyRefVar {
-          el::error_past(cx, el::after_node(cx, call_idx), "Cannot pass `{w}` (the loop's own state) to the `&` parameter {k + 1} of `{fnm}`, which may modify it; its value is read-only — pass a local copy, or make the parameter `const` if `{fnm}` only reads it");
-        }
-      }
-      return;
+  // (The function this file calls by that name: another file may have one of its own.)
+  nr = el::def_nr(cx, "n_{fnm}");
+  if nr < 0 {
+    return;
+  }
+  d = el::def(cx, nr);
+  for k in 0..len(args) {
+    w = loop_word_of(cx.p, b, def, args[k], st);
+    if w != "" && k < len(d.attributes) && len(d.attributes[k].typedef) > 0 && d.attributes[k].typedef[0]! is TyRefVar {
+      el::error_past(cx, el::after_node(cx, call_idx), "Cannot pass `{w}` (the loop's own state) to the `&` parameter {k + 1} of `{fnm}`, which may modify it; its value is read-only — pass a local copy, or make the parameter `const` if `{fnm}` only reads it");
     }
   }
 }
@@ -1081,15 +1082,15 @@ fn is_all_upper_ident(nm: text) -> boolean {
   has_up
 }
 
-fn expr_roots_in_const_place_call(p: syntax::Syntax, b: ir::Bundle, idx: integer?) -> text {
+fn expr_roots_in_const_place_call(cx: el::El, b: ir::Bundle, idx: integer?) -> text {
   cur = idx;
   #ends "each step peels a field, subscript or paren to a child syntax node"
   while cur != null {
     ci = cur!;
-    if ci < 0 || ci >= len(p.nodes) {
+    if ci < 0 || ci >= len(cx.p.nodes) {
       return "";
     }
-    match p.nodes[ci]! {
+    match cx.p.nodes[ci]! {
       SParen { e } => { cur = e; continue; }
       SMember { e, name: mnm, call } => {
         if !call {
@@ -1106,13 +1107,10 @@ fn expr_roots_in_const_place_call(p: syntax::Syntax, b: ir::Bundle, idx: integer
       SIndex { e } => { cur = e; continue; }
       SCall { f } => {
         if f != null {
-          match p.nodes[f!]! {
+          match cx.p.nodes[f!]! {
             SName { name: cfn, member: cm } => if cm == "" {
-              for cd in b.data.definitions {
-                if cd.def_type == el::DT_FUNCTION && cd.name == "n_{cfn}" && cd.returned_const {
-                  return cfn;
-                }
-              }
+              d = el::def_nr(cx, "n_{cfn}");
+              if d >= 0 && el::def(cx, d).returned_const { return cfn; }
             },
             _ => {}
           }
@@ -1427,7 +1425,7 @@ fn walk_fn_syn_diags(
         match cx.p.nodes[rhs!]! {
           SUnary { at: uat, e: inner_u } => {
             check_amp_operand(cx, uat, inner_u, st);
-            if !fixed && expr_roots_in_const_place_call(cx.p, b, inner_u) != "" {
+            if !fixed && expr_roots_in_const_place_call(cx, b, inner_u) != "" {
               el::diag_error(cx, uat, "Cannot bind mutable link '{lname}' to a `const &` return place — declare `const {lname} = &…` or copy without `&`");
             }
             // A link to a loop word is a write past it (`@FR-I-LoopWord`).
@@ -1502,7 +1500,7 @@ fn walk_fn_syn_diags(
     }
     SAssign { at, fixed, op, target, e: rhs } => {
       tnd = cx.p.nodes[target]!;
-      cp_target_fn = expr_roots_in_const_place_call(cx.p, b, target);
+      cp_target_fn = expr_roots_in_const_place_call(cx, b, target);
       if cp_target_fn != "" {
         el::diag_error(cx, at, "Cannot modify place returned by '{cp_target_fn}': it is declared `-> const &…`");
       }
@@ -1603,7 +1601,7 @@ fn walk_fn_syn_diags(
         match cx.p.nodes[rhs!]! {
           SUnary { at: uat, e: inner_u } => {
             check_amp_operand(cx, uat, inner_u, st);
-            if plain_lhs != "" && !fixed && expr_roots_in_const_place_call(cx.p, b, inner_u) != "" {
+            if plain_lhs != "" && !fixed && expr_roots_in_const_place_call(cx, b, inner_u) != "" {
               el::diag_error(cx, uat, "Cannot bind mutable link '{plain_lhs}' to a `const &` return place — declare `const {plain_lhs} = &…` or copy without `&`");
             }
             if inner_u != null {

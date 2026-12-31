@@ -2659,9 +2659,9 @@ fn plain_name(e: el::El, pn: integer) -> text {
 
 // A typed rest (`xs: integer*`) or capture (`x: integer`) over elements that are no struct enum names the element's
 // own type (`@FR-P-Rep-Scalar`); one that names another is refused.
-fn names_the_element(e: el::El, item: integer, element: ir::TypeT, sed: integer) -> boolean {
+fn names_the_element(e: el::El, item: integer, element: ir::TypeT, sed: integer) {
   if sed >= 0 {
-    return true;
+    return;
   }
   match e.p.nodes[item] {
     PCap { name: cn, pat: cp } => {
@@ -2675,12 +2675,11 @@ fn names_the_element(e: el::El, item: integer, element: ir::TypeT, sed: integer)
       };
       want = el_convert::source_type_name(e, element);
       if said == "" || said == want {
-        return true;
+        return;
       }
       el::error_past(e, el::past_node(e, item), if many == "" { "a scalar capture `{cn}:{said}` must match the element type {want}" } else { "a scalar repetition `{cn}:{said}{many}` must match the vector's element type {want}" });
-      false
     },
-    _ => true
+    _ => {}
   }
 }
 
@@ -4111,9 +4110,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
   for el0 in elems {
     if slice_rest(e, el0) {
       spelled = match e.p.nodes[el0] { PRest { name: rn } => "..{rn}", _ => rest_text(e, el0) };
-      if !names_the_element(e, el0, elm, sed) {
-        return null;
-      }
+      if !e.first_pass { names_the_element(e, el0, elm, sed); }
       if has_rest {
         second_rest(e, el0, spelled, rest_as);
         return null;
@@ -4145,7 +4142,7 @@ pub fn slice_arm(e: el::El, vars: el_vars::Vars, sv: integer, src: integer, elm:
     // `p: Pt` names the element's type, not a pattern of it: the capture alone.
     typed = sed < 0 && np.name != "" && !is_nullable_wrapper(e, elm) && plain_name(e, pn) != "";
     if typed && !e.first_pass {
-      _ = names_the_element(e, el0, elm, sed);
+      names_the_element(e, el0, elm, sed);
     }
     if typed || e.p.nodes[pn] is PWild || (np.name != "" && names_type(e, pn, elm)) {
       continue;

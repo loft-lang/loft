@@ -1696,6 +1696,23 @@ pub fn past_node(el: El, n: integer) -> integer {
   el.p.ends[n] ?? el.p.nodes[n].at + 1
 }
 
+// The token after the statement being read: its `;`, or the bracket that closes the block it ends.
+pub fn past_statement(el: El) -> integer {
+  i = if el.at < 0 { 0 } else { el.at };
+  open = 0;
+  #decreases len(el.p.src) - i
+  while i < len(el.p.src) {
+    match el.p.src[i]! {
+      LBrace | LParen | LBracket => { open += 1; },
+      RBrace | RParen | RBracket => { if open == 0 { return i; } open -= 1; },
+      Semi => { if open == 0 { return i; } },
+      _ => {}
+    }
+    i += 1;
+  }
+  i
+}
+
 // Where a complaint raised once node `n` is read stands, for `diag_past`: after the next token when
 // that is on the line the node ends on, else after the node.
 pub fn after_node(el: El, n: integer) -> integer {
@@ -1763,6 +1780,9 @@ pub fn diag_error(el: El, at: integer, msg: text) {
 
 // A mistake in the program, said once: the first pass reads the same line, and may not know its types yet.
 pub fn mistake(el: El, at: integer, msg: text) { if !el.first_pass { diag_error(el, at, msg); } }
+
+// The same, told where the token `peek` ends.
+pub fn mistake_past(el: El, peek: integer, msg: text) { if !el.first_pass { error_past(el, peek, msg); } }
 
 pub fn diag_error_pos(el: El, file: text, line: integer, pos: integer, msg: text) {
   diagnostics::add_at_coded(el.diags, diagnostics::DG_ERROR, "", msg, file, line, pos);

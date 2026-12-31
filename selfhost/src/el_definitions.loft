@@ -69,6 +69,7 @@ use el_name_style;
 use el_ex_instance;
 use el_ex_literal;
 use el_ex_null;
+use el_ex_deliver_syntax;
 use el_length;
 use el_def_fields;
 use el_def_types;
@@ -1573,7 +1574,14 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
     }
   } else if body != null {
     match e.p.nodes[body ?? 0] {
-      SBlock { at: bat } => { after = bat; },
+      SBlock { at: bat } => {
+        after = bat;
+        // (What a function does, `io#append`, stands between its `)` and its body.)
+        close = bat - 1;
+        #decreases close - at
+        while close > at && (e.p.src[close] is Ident || e.p.src[close] is Hash) { close -= 1; }
+        if e.p.src[close] is RParen { after = close + 1; }
+      },
       _ => {}
     }
   } else {
@@ -2171,7 +2179,7 @@ pub fn parse_function(e: el::El, at: integer, name_in: text, params: vector<inte
       code = typed_as_result(code, rt, vars.start_ret_deps);
     }
     if ret_amp && el::def(e, e.context).def_type != el::DT_GENERIC {
-      code = el_def_place_return::finalize_place_return(e, vars, code, rt);
+      code = el_def_place_return::finalize_place_return(e, vars, code, rt, el_ex_deliver_syntax::last_stmt_syntax(e, body ?? -1));
     }
     e.b.data.definitions[e.context].code = [code];
     if made && starts_with(name, "__lambda_") {
