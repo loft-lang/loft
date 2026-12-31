@@ -39,6 +39,11 @@ division that goes into a float gets a warning), issue #3677 (`lost-write` for a
 tuple parameter), issue #3678 (`x?.f ?? d` never uses `d` for an absent `x`: a warning).  Both halves each
 time; one offer for each.
 
+**A red check of yours, with your next offer**: `called_built_test.loft`, `a_nest_with_no_thread_for_its_next_stack_is_refused`,
+fails in the corpus job of `integration-ready`.  `nest.sh` starts `target/release/loft`, and the machine answers "Permission
+denied": a program that is downloaded there has lost its right to run.  See first which loft the other rows start there and
+let this one start the same.
+
 **Then the ten rows**: the nine of `host_call.rs` (cut their loft test into parts that each stay within the time bound;
 the bound is not raised), and `nullable_ret_buffer.rs` and `nstore_caret.rs`.  After them, the rows that wait for
 something: go through them once and close each whose reason is gone.
