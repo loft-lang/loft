@@ -8,7 +8,9 @@
 // `made(c)[i(c)] = v(c)` copies a record, and a copy takes its source first; a slot that may be absent
 // is written from a value held ahead.  In both the receiver `made(c)` and the indices are taken into
 // temps ahead of the value here.  An index in a path that starts at a variable has its turn from the
-// parser (`el_ex_place::record_place_turn`).
+// parser (`el_ex_place::record_place_turn`), up to the first `!`: `v.rows[i(v)]![j(v)] = made(v)`
+// goes here.  Each `!` is tested ahead of the value too, and the element is found again behind it, as
+// the value may move the list.
 //
 // The place a `-> &T` call answers may lie in a list, so it is held only where the value moves none.
 // `LOFT_NO_RECORD_PLACE_TURN=1` leaves the order the write was built in.  Part of the scope and
@@ -42,6 +44,22 @@ fn path_start(b: ir::Bundle, v: ir::Node) -> ir::Node {
     _ => {}
   }
   scope_fn::unspan(v)
+}
+
+// port: passes_a_check — does the path of a place go through a `!` or a `?`?  `record_place_turn`
+// gives no index behind one its turn.
+fn passes_a_check(b: ir::Bundle, v: ir::Node) -> boolean {
+  match scope_fn::unspan(v) {
+    NdCall { def_nr: d, args } => len(args) > 0 && scope_held_places::names_a_place(b, d) && passes_a_check(b, args[0]!),
+    NdBlock { block } => scope_held_places::holds_an_element(b, block[0]!),
+    _ => false
+  }
+}
+
+// port: takes_a_turn — does the path of `place` start at a call, or go through a test: what the write
+// runs ahead of the value?
+fn takes_a_turn(b: ir::Bundle, place: ir::Node) -> boolean {
+  scope_held_places::runs_a_call(b, path_start(b, place)) || passes_a_check(b, place)
 }
 
 // port: path_start_mut — the place `v` with `held` for what its path starts at.
@@ -130,7 +148,7 @@ fn moves_a_list(b: ir::Bundle, v: ir::Node, f: ir::Function, disturbs: vector<bo
 // port: taken_ahead — what goes ahead of `values`; null where nothing has to, or nothing may.
 fn taken_ahead(b: ir::Bundle, place: ir::Node, values: vector<ir::Node>, f: ir::Function, disturbs: vector<boolean>) -> Ahead? {
   start = path_start(b, place);
-  if start is NdVar || !scope_held_places::runs_a_call(b, start) {
+  if !takes_a_turn(b, place) {
     return null;
   }
   calls = false;
@@ -156,7 +174,7 @@ fn taken_ahead(b: ir::Bundle, place: ir::Node, values: vector<ir::Node>, f: ir::
 // `place` with its start and its indices in temps, bound in `turn`.
 fn turned(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, ahead: Ahead, turn: vector<ir::Node>, f: ir::Function) -> ir::Node {
   if ahead.link == null {
-    return scope_held_places::lift_indices(s, b, place, turn, f, true);
+    return scope_held_places::lift_indices(s, b, place, turn, f, true, tests: true);
   }
   held = scope_held_places::new_temp(s, f, ahead.link!);
   f.variables[held].skip_free = true;
@@ -165,14 +183,14 @@ fn turned(s: scope_scan::Scopes?, b: ir::Bundle, place: ir::Node, ahead: Ahead, 
     turn += [scope_fn::v_set(held, ir::NdNull)];
   }
   turn += [scope_fn::v_set(held, path_start(b, place))];
-  scope_held_places::lift_indices(s, b, started_at(b, place, held), turn, f, true)
+  scope_held_places::lift_indices(s, b, started_at(b, place, held), turn, f, true, tests: true)
 }
 
 // port: turn_copied_place — the operands of a record copy, `ls[0]` into `ls[1]`: what the place's path
 // starts at and its indices go to `preamble` ahead of what was hoisted out of the value.  `written` is
 // the place before the scan, and `hoisted_from` where each operand's part of `preamble` starts.
 pub fn turn_copied_place(s: scope_scan::Scopes, b: ir::Bundle, written: ir::Node, hoisted_from: vector<integer>, preamble: vector<ir::Node>, ls: vector<ir::Node>, f: ir::Function) -> boolean {
-  if !scope_held_places::runs_a_call(b, path_start(b, written)) {
+  if !takes_a_turn(b, written) {
     return false;
   }
   from = hoisted_from[0] ?? 0;

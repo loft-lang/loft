@@ -10,6 +10,15 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A `!` in a place is tested ahead of the value (loft#3316)
+
+`(E-Asgn)`, both halves.  `Parser::record_place_turn` gives the indices of a place their turn up to the first `!`, which
+is a block of its own; behind it nothing moved.  `turn_copied_place` and `turned_slot_write` now also take a place that
+goes through a `!`, a `?` or the pick of a slot that may be absent.  The indices go into temps, each test runs ahead of
+the value on the element those temps name (`presence_test`), and the place is found again behind the value, as the value
+may move the list.  `LOFT_NO_RECORD_PLACE_TURN=1` leaves the old order.  A tuple written behind a `!`
+(`v.t[i(v)]![j(v)] = (a(v), b(v))`) still makes its values first.
+
 ### A list without a name is held whole while a part of it is read (loft#3287)
 
 `(H-Drop)`, both halves.  `for x in f()[0]!.l` binds the list `f` answers to a temporary (`__ref_p2_N`), which views the

@@ -8,7 +8,9 @@
 //! `made(c)[i(c)] = v(c)` copies a record, and a copy takes its source first; a slot that may be
 //! absent and a tuple are written from a value held ahead, member by member.  In each of them the
 //! receiver `made(c)` and the indices are taken into temps ahead of the value here.  An index in
-//! a path that starts at a variable has its turn from the parser (`Parser::record_place_turn`).
+//! a path that starts at a variable has its turn from the parser (`Parser::record_place_turn`), up
+//! to the first `!`: `v.rows[i(v)]![j(v)] = made(v)` goes here.  Each `!` is tested ahead of the
+//! value too, and the element is found again behind it, as the value may move the list.
 //!
 //! The place a `-> &T` call answers may lie in a list, so it is held only where the value moves
 //! none.  `LOFT_NO_RECORD_PLACE_TURN=1` leaves the order the write was built in.
@@ -40,6 +42,23 @@ fn path_start<'v>(v: &'v Value, data: &Data) -> Option<&'v Value> {
         }
         other => Some(other),
     }
+}
+
+/// Does the path of a place go through a `!` or a `?`?  The parser gives no index behind one its turn.
+fn passes_a_check(v: &Value, data: &Data) -> bool {
+    match v.unspan() {
+        Value::Call(d, args) if crate::use_analysis::names_a_place(data, *d) => {
+            args.first().is_some_and(|a| passes_a_check(a, data))
+        }
+        Value::Block(b) => held_element(b, data).is_some(),
+        _ => false,
+    }
+}
+
+/// Does the path of `place` start at a call, or go through a test: what the write runs ahead of the
+/// value?
+fn takes_a_turn(place: &Value, data: &Data) -> bool {
+    path_start(place, data).is_some_and(|s| runs_a_call(s, data)) || passes_a_check(place, data)
 }
 
 /// [`path_start`], to be replaced.
@@ -126,10 +145,7 @@ fn taken_ahead(
     disturbed: Option<&DisturbedParams>,
 ) -> Option<Ahead> {
     let start = path_start(place, data)?;
-    if matches!(start, Value::Var(_))
-        || !runs_a_call(start, data)
-        || !values.iter().any(|v| runs_a_call(v, data))
-        || kept_in_order()
+    if !takes_a_turn(place, data) || !values.iter().any(|v| runs_a_call(v, data)) || kept_in_order()
     {
         return None;
     }
@@ -175,7 +191,7 @@ impl Scopes<'_> {
             [a, b, c, ..] => (*a, *b, *c),
             _ => (0, 0, 0),
         };
-        if !path_start(written, data).is_some_and(|s| runs_a_call(s, data)) {
+        if !takes_a_turn(written, data) {
             return false;
         }
         let mut values = preamble[value_from..value_to].to_vec();
@@ -189,7 +205,14 @@ impl Scopes<'_> {
                 self.new_lift_var(f, tp)
             }));
         }
-        self.lift_place_indices(&mut ls[1], &mut turn, function, data, true);
+        lift_indices(
+            &mut ls[1],
+            &mut turn,
+            function,
+            data,
+            (true, true),
+            &mut |f, tp| self.new_lift_var(f, tp),
+        );
         preamble.splice(value_from..value_from, turn);
         true
     }
@@ -266,7 +289,14 @@ fn turned_nullable(
         let bind = hold_link(&mut place, &tp, function, data, &mut at_temp)?;
         out.extend(viewed(bind));
     }
-    lift_indices(&mut place, &mut out, function, data, true, &mut at_temp);
+    lift_indices(
+        &mut place,
+        &mut out,
+        function,
+        data,
+        (true, true),
+        &mut at_temp,
+    );
     out.extend_from_slice(values);
     out.push(v_set(*to, place));
     out.extend_from_slice(&steps[1..]);

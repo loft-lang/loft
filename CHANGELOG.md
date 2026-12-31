@@ -1247,6 +1247,11 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+A record written into a place with a `!` in it finds its place before it makes its value.  `v.rows[i(v)]![j(v)] = made(v)`
+called `made` first, so a `made` that changes what an index reads had its record written to another element.  An absent
+`v.rows[i(v)]!` now stops the program before `made` runs, and the same holds for `v.o!.p = made(v)` and
+`v.hash[key(v)]!.p = made(v)` (#3316).
+
 A loop over a part of an element of a list that has no name runs the drop hooks of that list: `for x in f()[0]!.l { … }`,
 also for `f()!`, `f() ?? g()`, a block and a function value in place of `f()`.  No hook ran before.  Behind an `if` or a
 `match`, `(if c { f() } else { g() })[0]!.l`, the interpreter stopped with "Store access out of bounds" (#3287).
