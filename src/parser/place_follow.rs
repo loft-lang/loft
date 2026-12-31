@@ -706,6 +706,7 @@ impl Parser {
     ) -> Event {
         let data = &self.data;
         let def = data.def(d);
+        let def_body = data.body(d);
         if !matches!(def.def_type, DefType::Function) {
             return Event::None;
         }
@@ -713,7 +714,7 @@ impl Parser {
         if native && crate::shared_call::pure_native(data, d) {
             return Event::None;
         }
-        let params = def.variables.arguments();
+        let params = def_body.variables.arguments();
         let mut handed: Vec<Handed> = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let heap = def.attributes().get(i).is_none_or(|p| {
@@ -752,11 +753,11 @@ impl Parser {
             let Some(slots) = body.captures.get(&record) else {
                 return Event::Unknown("a closure made elsewhere");
             };
-            let Some(param) = def
+            let Some(param) = def_body
                 .variables
                 .arguments()
                 .into_iter()
-                .find(|&a| def.variables.label(a) == "__closure")
+                .find(|&a| def_body.variables.label(a) == "__closure")
             else {
                 return Event::Unknown("a closure without its record");
             };
@@ -781,7 +782,7 @@ impl Parser {
         if handed.is_empty() {
             return Event::None;
         }
-        if matches!(def.code.unspan(), Value::Null) {
+        if matches!(def_body.code.unspan(), Value::Null) {
             if native {
                 return Event::Unknown("a native function");
             }
@@ -921,7 +922,8 @@ impl Parser {
         seen: &mut HashSet<String>,
     ) -> Result<Effect, Stopped> {
         let def = self.data.def(d);
-        if matches!(def.code.unspan(), Value::Null) {
+        let def_body = self.data.body(d);
+        if matches!(def_body.code.unspan(), Value::Null) {
             let out = self.placed_effect(d, numbers, handed)?;
             return Self::answer_beside_a_move(def, handed).map(|()| out);
         }
@@ -943,19 +945,19 @@ impl Parser {
                 continue;
             }
             let facts = facts.get_or_insert_with(|| {
-                let mut facts = self.body_facts(&def.variables, &def.code);
-                let params = def.variables.arguments();
+                let mut facts = self.body_facts(&def_body.variables, &def_body.code);
+                let params = def_body.variables.arguments();
                 facts.numbers = (params.into_iter().zip(numbers))
                     .filter_map(|(p, n)| n.map(|n| (p, n)))
                     .collect();
                 facts
             });
-            out.join(self.effect(&def.variables, &def.code, &below, facts, seen)?);
+            out.join(self.effect(&def_body.variables, &def_body.code, &below, facts, seen)?);
         }
         if !out.moves {
             return Ok(out);
         }
-        if def.variables.done {
+        if def_body.variables.done {
             return Err("a function of a finished file");
         }
         if def.returned_ref || matches!(def.returned.base(), Type::Iterator(..)) {
@@ -963,10 +965,10 @@ impl Parser {
         }
         // The indices arrive behind the parameters the program wrote, each of which is the
         // variable of its own number.
-        let params = def.variables.arguments();
+        let params = def_body.variables.arguments();
         let closure = params
             .iter()
-            .any(|&a| def.variables.label(a) == "__closure");
+            .any(|&a| def_body.variables.label(a) == "__closure");
         if numbers.len() + usize::from(closure) != def.attributes().len()
             || params.len() != def.attributes().len()
             || (0..written_params(def)).any(|i| usize::from(params[i]) != i)
@@ -1192,8 +1194,8 @@ impl Parser {
                 })
             })
             .collect();
-        let mut vars = self.data.def(form).variables.clone();
-        let mut code = self.data.def(form).code.clone();
+        let mut vars = self.data.body(form).variables.clone();
+        let mut code = self.data.body(form).code.clone();
         let body = self.body_facts(&vars, &code);
         for h in handed {
             let mut below = h.below.clone();
@@ -1205,9 +1207,9 @@ impl Parser {
             }
             self.fix_up(&mut vars, &mut code, &below, &body, ops);
         }
-        let def = &mut self.data.definitions[form as usize];
-        def.variables = vars;
-        def.code = code;
+        let def_body = &mut self.data.bodies[form as usize];
+        def_body.variables = vars;
+        def_body.code = code;
         form
     }
 
@@ -1225,13 +1227,14 @@ impl Parser {
         // A form made on the way is a function like the others.
         while d < self.data.definitions() {
             let def = self.data.def(d);
+            let def_body = self.data.body(d);
             if matches!(def.def_type, DefType::Function)
-                && !def.variables.done
-                && !matches!(def.code.unspan(), Value::Null)
-                && self.may_write_a_moved_place(&def.code)
+                && !def_body.variables.done
+                && !matches!(def_body.code.unspan(), Value::Null)
+                && self.may_write_a_moved_place(&def_body.code)
             {
-                let mut code = def.code.clone();
-                let mut vars = def.variables.clone();
+                let mut code = def_body.code.clone();
+                let mut vars = def_body.variables.clone();
                 let body = self.body_facts(&vars, &code);
                 let mut writes = Writes {
                     function: d,
@@ -1251,9 +1254,9 @@ impl Parser {
                             def_file(self, d)
                         );
                     }
-                    let def = &mut self.data.definitions[d as usize];
-                    def.code = code;
-                    def.variables = vars;
+                    let def_body = &mut self.data.bodies[d as usize];
+                    def_body.code = code;
+                    def_body.variables = vars;
                 }
             }
             d += 1;
@@ -1762,11 +1765,11 @@ impl Parser {
         // The function whose walk is decided is taken out while that is done, and a function it
         // calls may call it again.
         let d = self.context as usize;
-        let vars = std::mem::replace(&mut self.data.definitions[d].variables, self.vars.clone());
-        self.data.definitions[d].code = code.clone();
+        let vars = std::mem::replace(&mut self.data.bodies[d].variables, self.vars.clone());
+        self.data.bodies[d].code = code.clone();
         let again = made(self);
-        self.data.definitions[d].code = Value::Null;
-        self.data.definitions[d].variables = vars;
+        self.data.bodies[d].code = Value::Null;
+        self.data.bodies[d].variables = vars;
         again
     }
 

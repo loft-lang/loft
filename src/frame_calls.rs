@@ -28,6 +28,7 @@ pub fn calls_a_frame(data: &Data, code: &Value) -> bool {
     code.any_node(&mut |v| match v {
         Value::Call(d, _) => {
             let callee = data.def(*d);
+            let callee_body = data.body(*d);
             let name = callee.name();
             if is_store_entry(name) {
                 return false;
@@ -36,7 +37,7 @@ pub fn calls_a_frame(data: &Data, code: &Value) -> bool {
             name.starts_with("n_")
                 || callee.is_free_overload()
                 || ((name.starts_with("t_") || callee.is_instance())
-                    && (*callee.code() != Value::Null || data.bodied_elsewhere.contains(d)))
+                    && (*callee_body.code() != Value::Null || data.bodied_elsewhere.contains(d)))
         }
         Value::CallRef(..) | Value::Parallel(..) | Value::Yield(..) => true,
         _ => false,

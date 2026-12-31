@@ -139,7 +139,7 @@ pub fn read_as(e: el::El, seen: const vector<lang_names::Seen>, lines: const vec
   if s == null { return null; }
   if s!.kind == lang_names::GLOBAL || s!.kind == lang_names::METHOD { return card_of(e, lines, std, s!.def_nr); }
   if s!.kind == lang_names::LOCAL {
-    v = el::def(e, s!.def_nr).variables.variables[s!.nr]!;
+    v = el::body(e, s!.def_nr).variables.variables[s!.nr]!;
     for o in seen {
       if lang_names::same(o, s!) {
         name = lines[o.line - 1]!.char_slice(o.col - 1, o.col - 1 + o.size);
@@ -259,7 +259,7 @@ fn names_offered(e: el::El, typed: text, line: integer) -> vector<Offer> {
   all: vector<Ranked> = [];
   f = function_at(e, line);
   if f >= 0 {
-    for v in el::def(e, f).variables.variables {
+    for v in el::body(e, f).variables.variables {
       if shown(v) { offer(all, typed, 0, v.name, 6, el_ex_base::display_type_name(e, v.type_def[0] ?? ir::TyVoid)); }
     }
   }
@@ -285,7 +285,7 @@ fn names_offered(e: el::El, typed: text, line: integer) -> vector<Offer> {
 fn is_record(e: el::El, d: integer) -> boolean { d >= 0 && (el::def(e, d).def_type == el::DT_STRUCT || el::def(e, d).def_type == el::DT_ENUM) }
 
 fn type_of_local(e: el::El, f: integer, name: text) -> integer {
-  for v in el::def(e, f).variables.variables {
+  for v in el::body(e, f).variables.variables {
     if v.name == name {
       t = el_types::base(v.type_def[0] ?? ir::TyVoid);
       d = el_ex_substitute::type_def_nr(e, match t { TyRefVar { inner } => el_types::base(inner), _ => t });
@@ -369,7 +369,7 @@ pub fn hints(e: el::El, seen: const vector<lang_names::Seen>, lines: const vecto
   for s in seen {
     if s.kind != lang_names::LOCAL || had.contains(s.def_nr * 65536 + s.nr) { continue; }
     had += [s.def_nr * 65536 + s.nr];
-    v = el::def(e, s.def_nr).variables.variables[s.nr]!;
+    v = el::body(e, s.def_nr).variables.variables[s.nr]!;
     t = v.type_def[0] ?? ir::TyVoid;
     if v.argument || s.declares || !lang_names::assigns(lines[s.line - 1] ?? "", s) || el_types::is_unknown(t) || t is TyNever || t is TyNull || t is TyVoid { continue; }
     name = el_ex_base::display_type_name(e, t);

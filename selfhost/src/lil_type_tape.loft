@@ -14,10 +14,11 @@ pub fn of_program(e: el::El) -> vector<debug_log::Taped> {
     kept = e.told[n];
     if kept == null || kept!.owner < 0 || !is_step(e.p.nodes[n]!) { continue; }
     owner = e.b.data.definitions[kept!.owner]!;
+    owner_body = e.b.data.bodies[kept!.owner]!;
     if owner.source != el::MAIN_SOURCE || !owner.name.starts_with("n_") { continue; }
     at = el::pos_at(e, el::past_node(e, n));
     place = "{at.line}:{at.pos}";
-    r += [debug_log::Taped { of: owner.name, line: "{place:<10} {report::type_show_in(e.b, owner.variables, kept!.tp)}" }];
+    r += [debug_log::Taped { of: owner.name, line: "{place:<10} {report::type_show_in(e.b, owner_body.variables, kept!.tp)}" }];
   }
   r
 }

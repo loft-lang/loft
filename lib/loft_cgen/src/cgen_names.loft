@@ -65,7 +65,7 @@ pub fn runtime_name(b: ir::Bundle, d: integer) -> text {
 
 // `Definition::is_loft_defined`: a function with a body the program or a library wrote.
 pub fn is_loft_defined(b: ir::Bundle, d: integer) -> boolean {
-  d >= 0 && d < len(b.data.definitions) && binds::is_loft_defined(b.data.definitions[d]!)
+  d >= 0 && d < len(b.data.definitions) && binds::is_loft_defined(b.data.definitions[d]!, b.data.bodies[d]!)
 }
 
 pub fn c_name(b: ir::Bundle, dups: vector<boolean>, d: integer) -> text {

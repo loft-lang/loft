@@ -728,7 +728,7 @@ fn decide_list(
 ) -> usize {
     let data = walk.data;
     let name = data.def(walk.d).name();
-    let vars = data.def(walk.d).variables();
+    let vars = data.body(walk.d).variables();
     let mut total = 0;
     let mut gone: Vec<usize> = Vec::new();
     // Each statement's writes, gathered once for the list on its first guard.
@@ -888,7 +888,7 @@ fn live_buffer_misses(data: &Data, guarded: u32) {
         if data.def(d).def_type != DefType::Function {
             continue;
         }
-        let mut code = data.def(d).code().clone();
+        let mut code = data.body(d).code().clone();
         drop_live_buffer(&mut code, guarded, data, d, Live::Misses);
     }
 }
@@ -983,7 +983,7 @@ fn always_null_slots(code: &Value, data: &Data) -> HashSet<u16> {
 /// answers while its guards are decided, so its body stays in the table; every other one is
 /// only moved out.
 fn body_to_rewrite(data: &mut Data, d: u32) -> Value {
-    let held = &mut data.definitions[d as usize].code;
+    let held = &mut data.bodies[d as usize].code;
     if held.any_node(&mut |n| matches!(n, Value::Call(f, _) if *f == d)) {
         held.clone()
     } else {
@@ -1005,8 +1005,9 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let mut total = 0usize;
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
             || def.is_operator()
             || !def.rust().is_empty()
             || !def.native().is_empty()
@@ -1020,17 +1021,18 @@ pub fn rewrite_program(data: &mut Data) -> usize {
             if !crate::keys::env_set("LOFT_NO_LIVE_BUFFER_GUARDS") {
                 total += drop_live_buffer(&mut code, guarded, data, d, Live::from_env());
             }
-            data.definitions[d as usize].code = code;
+            data.bodies[d as usize].code = code;
         }
         let def = data.def(d);
-        let vars = def.variables();
-        let pairs = guard_pairs(def.code(), guarded);
+        let def_body = data.body(d);
+        let vars = def_body.variables();
+        let pairs = guard_pairs(def_body.code(), guarded);
         if pairs.is_empty() {
             continue;
         }
         // Each asked of the whole body once, not once per pair.
-        let null_slots = always_null_slots(def.code(), data);
-        let fresh_writes = Writes::of(def.code(), data, true);
+        let null_slots = always_null_slots(def_body.code(), data);
+        let fresh_writes = Writes::of(def_body.code(), data, true);
         // `(x, y)` → `None`: the guard goes; `Some(res)`: it is `OpFreeRef(res)`.
         let mut decided: Vec<((u16, u16), Option<u16>)> = Vec::new();
         for (x, y) in pairs {
@@ -1087,9 +1089,9 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         if report {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
         apply(&mut code, &decided, guarded, plain);
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
     }
     if crate::keys::env_set("LOFT_LIVE_BUFFER_MISSES") {
         live_buffer_misses(data, guarded);

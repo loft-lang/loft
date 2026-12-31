@@ -1265,6 +1265,7 @@ impl<'a> Cx<'a> {
     /// forwards a stack-backed `&scalar` / `&text` parameter.
     pub(crate) fn return_ctype(&self, d: u32, places: u64) -> Option<CType> {
         let def = self.data.def(d);
+        let def_body = self.data.body(d);
         if let Type::RefVar(inner) = def.returned().base()
             && def.returned_ref
         {
@@ -1279,11 +1280,11 @@ impl<'a> Cx<'a> {
                     || matches!(p_inner.base(), Type::Text(_) | Type::Tuple(_)))
             {
                 let store_param = (p < 64 && places & (1 << p) != 0)
-                    || def
+                    || def_body
                         .variables()
                         .arguments()
                         .get(p)
-                        .is_some_and(|&v| def.variables().is_store_text_link(v));
+                        .is_some_and(|&v| def_body.variables().is_store_text_link(v));
                 if store_param {
                     return Some(CType::Ref);
                 }
@@ -2063,17 +2064,17 @@ impl Cx<'_> {
         if let Some(r) = self.c_ranks.borrow().get(&d) {
             return r.get(v as usize).copied().unwrap_or(Some(v));
         }
-        let def = self.data.def(d);
-        let mut skip = body::fnref_only_texts(def, self.data);
-        let count = def.variables().count();
-        skip.extend((0..count).filter(|&u| def.variables().is_moved_from(u)));
+        let def_body = self.data.body(d);
+        let mut skip = body::fnref_only_texts(def_body, self.data);
+        let count = def_body.variables().count();
+        skip.extend((0..count).filter(|&u| def_body.variables().is_moved_from(u)));
         let mut next = 0u16;
         let ranks: Vec<Option<u16>> = if crate::keys::renumber_vars_enabled() {
             // @PLN253 B7 — ranked by the code: the arguments, then each local where the body
             // first names it, then the ones it never names.  A variable keeps the number pass 1
             // gave it, and pass 1's numbering follows which callees the build had declared, so
             // the same body is numbered one way built whole and another built alone.
-            let vars = def.variables();
+            let vars = def_body.variables();
             let mut order: Vec<u16> = (0..count).filter(|&u| vars.is_argument(u)).collect();
             let mut seen = vec![false; count as usize];
             for &u in &order {
@@ -2081,12 +2082,15 @@ impl Cx<'_> {
             }
             // Ranked by real uses first; a release list stands in an order of its own (the
             // claim order), so a variable only a release names comes after.
-            def.code
-                .frame_vars_by_use(&mut seen, &mut order, &crate::scopes::free_ops(self.data));
-            def.code.frame_vars_by_use(&mut seen, &mut order, &[]);
+            def_body.code.frame_vars_by_use(
+                &mut seen,
+                &mut order,
+                &crate::scopes::free_ops(self.data),
+            );
+            def_body.code.frame_vars_by_use(&mut seen, &mut order, &[]);
             order.retain(|&u| u < count);
             let by_use = order.len();
-            def.code.frame_vars_in_order(&mut seen, &mut order);
+            def_body.code.frame_vars_in_order(&mut seen, &mut order);
             order.retain(|&u| u < count);
             order.extend((0..count).filter(|&u| !seen[u as usize]));
             // The ones the body never reads, by what C writes of them: their number, which
@@ -2188,8 +2192,8 @@ impl Cx<'_> {
             && !apv
             && let Some(params) = vr.params.get(&d)
         {
-            let def = self.data.def(d);
-            let vars = def.variables();
+            let def_body = self.data.body(d);
+            let vars = def_body.variables();
             let args = vars.arguments();
             // In argument order: `vr_ctype` numbers a tuple type the first time it is asked, so a
             // map's order here numbered `loft_tupN` differently from run to run.
@@ -2204,7 +2208,7 @@ impl Cx<'_> {
                 };
                 if self.tuple_shapes(id).len() >= 3
                     && !matches!(vars.tp(a).base(), Type::RefVar(_))
-                    && crate::value_record::vr_param_read_only(self.data, def.code(), a)
+                    && crate::value_record::vr_param_read_only(self.data, def_body.code(), a)
                 {
                     out.push(i);
                 }
@@ -2306,7 +2310,7 @@ impl Cx<'_> {
             if !seen.insert(f) || (f as usize) >= self.data.definitions.len() {
                 continue;
             }
-            self.data.def(f).code().walk(&mut |n| {
+            self.data.body(f).code().walk(&mut |n| {
                 if let Value::Call(c, _) = n
                     && cands.contains(c)
                 {
@@ -2374,7 +2378,7 @@ pub fn c_name(data: &Data, d: u32) -> String {
     let held = data.fn_dups_memo.with(|m: &mut FnDups| m.clone());
     let dups =
         held.unwrap_or_else(|| std::sync::Arc::new(crate::opt::names::duplicate_fn_names(data)));
-    crate::opt::names::disambiguated_fn_ident(&dups, data, data.def(d))
+    crate::opt::names::disambiguated_fn_ident(&dups, data, data.def(d), data.body(d))
 }
 
 /// The function names two definitions share ([`crate::opt::names::duplicate_fn_names`]), kept
@@ -2745,10 +2749,11 @@ pub fn unported_natives(data: &Data) -> Vec<String> {
     let mut out: Vec<String> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
+            let def_body = data.body(d);
             matches!(def.def_type(), DefType::Function)
                 && !is_operator(data, d)
                 && !data.is_interface_or_bound_stub(d)
-                && def.code() == &Value::Null
+                && def_body.code() == &Value::Null
                 && def.c_sig.is_empty()
                 && def.native().is_empty()
                 && native_c(runtime_name(data, d)).is_none()
@@ -3335,7 +3340,8 @@ pub(crate) fn in_its_unit(cx: &Cx, d: u32, text: &str) -> String {
 /// reaches it holds its own copy, a placed file's too, as no file's unit exports it.
 fn from_declaration(data: &Data, d: u32) -> bool {
     let def = data.def(d);
-    def.is_c_binding() || (def.code() == &Value::Null && !def.native().is_empty())
+    let def_body = data.body(d);
+    def.is_c_binding(def_body) || (def_body.code() == &Value::Null && !def.native().is_empty())
 }
 
 fn split_file(data: &Data, d: u32) -> Option<&str> {
@@ -3473,7 +3479,8 @@ fn c_libraries(
         let mut own: Vec<String> = (0..data.definitions())
             .filter(|&d| {
                 let def = data.def(d);
-                (def.is_c_binding() || def.is_c_twin())
+                let def_body = data.body(d);
+                (def.is_c_binding(def_body) || def.is_c_twin(def_body))
                     && data.c_owner_pkg(def.position().file.as_str()) == Some(pkg)
             })
             .filter_map(|d| {
@@ -3769,7 +3776,7 @@ pub fn host_facts(data: &Data, stores: &Stores) -> crate::ir_store::HostFacts {
     let (mut reflects, mut fetches, mut lazy) = (false, false, false);
     let mut seen = std::collections::HashSet::new();
     for d in 0..data.definitions() {
-        data.def(d).code.walk(&mut |v| {
+        data.body(d).code.walk(&mut |v| {
             let Value::Call(c, _) = v else {
                 return;
             };
@@ -4303,15 +4310,16 @@ fn dump_ir(data: &Data) {
     let variant = format!("{exact}@");
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
             || !(def.name() == exact || def.name().starts_with(&variant))
         {
             continue;
         }
-        let mut vars = crate::variables::Function::copy(def.variables());
+        let mut vars = crate::variables::Function::copy(def_body.variables());
         let mut s: Vec<u8> = Vec::new();
         if data
-            .show_code(&mut s, &mut vars, def.code(), 0, false)
+            .show_code(&mut s, &mut vars, def_body.code(), 0, false)
             .is_ok()
         {
             eprintln!("{} {}\n", def.header(data, d), String::from_utf8_lossy(&s));
@@ -4508,16 +4516,17 @@ fn per_file_roots(data: &Data, main: u32, own: u16) -> Vec<u32> {
     let program_wide = ["n___upgrade_drain", "n___upgrade_register"]
         .map(|n| data.made_nr(n))
         .into_iter()
-        .filter(|&d| d < data.definitions() && data.def(d).code != Value::Null);
+        .filter(|&d| d < data.definitions() && data.body(d).code != Value::Null);
     (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
+            let def_body = data.body(d);
             d != main
                 && def.def_type == DefType::Function
                 && def.rust.is_empty()
                 // A function with a body: one written from its declaration alone is every
                 // unit's own copy (`from_declaration`, `split_file`).
-                && def.code != Value::Null
+                && def_body.code != Value::Null
                 && def.type_params.is_empty()
                 && !def.is_made_for_calls()
                 && !def.is_stdlib()
@@ -4809,8 +4818,9 @@ fn trace_counters(cx: &Cx, d: u32) {
         return;
     }
     let def = cx.data.def(d);
+    let def_body = cx.data.body(d);
     let mut row: Vec<String> = Vec::new();
-    def.code().walk(&mut |v| {
+    def_body.code().walk(&mut |v| {
         if let Value::Loop(lp) = v
             && let Ok(rc) = crate::loop_shape::range_counters(lp, cx.data)
         {
@@ -4827,7 +4837,7 @@ fn trace_counters(cx: &Cx, d: u32) {
     // The `#index` of every `for e in v` loop its own bound keeps from overflowing
     // (`opt::iteration::bounded_iteration_index`), in the same order: `[iterations]`.
     let mut row: Vec<String> = Vec::new();
-    def.code().walk(&mut |v| {
+    def_body.code().walk(&mut |v| {
         if let Value::Loop(lp) = v
             && let Some(ix) = crate::opt::iteration::bounded_iteration_index(lp, cx.data)
         {
@@ -4876,7 +4886,8 @@ fn trace_shapes(cx: &Cx, d: u32, shapes: &[CType]) {
         return;
     }
     let def = cx.data.def(d);
-    let vars = def.variables();
+    let def_body = cx.data.body(d);
+    let vars = def_body.variables();
     let row: Vec<String> = shapes
         .iter()
         .enumerate()
@@ -5086,6 +5097,7 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
     let _defs_memo = crate::use_analysis::defs_memo_scope(data, d);
     let places = key.assume.place_mask();
     let def = data.def(d);
+    let def_body = data.body(d);
     // `LOFT_C_REFUSE=<fn>`: the writer refuses the function of that name, so the native→
     // interpreter fallback's guards hold a refusal that a growing backend cannot take away
     // (NATIVE.md § Native→interpreter fallback).
@@ -5097,13 +5109,13 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
     }
     // A `#c` binding (@PLN24): the C function itself, called by its declared signature — a
     // `#c_twin` too, whose body the C backend's definitions do not hold.
-    if def.is_c_binding() {
+    if def.is_c_binding(def_body) {
         return c_binding(cx, d);
     }
     // A `#native` function of a library the program does not load: the interpreter's stub
     // (`compile.rs`) answers every call with this panic.
-    let unloaded = def.code() == &Value::Null && !def.native().is_empty();
-    if def.code() == &Value::Null && !unloaded {
+    let unloaded = def_body.code() == &Value::Null && !def.native().is_empty();
+    if def_body.code() == &Value::Null && !unloaded {
         return Err(format!("native {}", def.original_name()));
     }
     // `@FR-R-ValueRecord` — an admitted function returns its record's fields as a struct.
@@ -5178,14 +5190,14 @@ fn function(cx: &Cx, key: &crate::twins::TwinKey) -> Result<(String, String), St
     } else {
         ret
     };
-    let vars = def.variables();
+    let vars = def_body.variables();
     // The parameters are the argument variables, in number order: `ref_return` can promote a
     // local into the return buffer's place, so parameter i is not always variable i.
     let args = vars.arguments();
     if args.len() != def.attributes().len() {
         return Err("parameters that do not match their arguments".into());
     }
-    let mut shapes = variable_shapes(cx, vars, def.code(), &args, data.body_width32(d))?;
+    let mut shapes = variable_shapes(cx, vars, def_body.code(), &args, data.body_width32(d))?;
     if key.is_plain() {
         trace_shapes(cx, d, &shapes);
         trace_counters(cx, d);
@@ -6582,7 +6594,8 @@ fn forwarded_native(
 #[must_use]
 pub fn native_refusal(data: &Data, d: u32) -> Option<String> {
     let def = data.def(d);
-    if def.code() != &Value::Null
+    let def_body = data.body(d);
+    if def_body.code() != &Value::Null
         || def.native().is_empty()
         || in_binary_native(def.native()).is_some()
         || prebuilt_library(data, def.native()).is_some()
@@ -6809,7 +6822,7 @@ fn direct_callees(cx: &Cx, d: u32) -> Vec<u32> {
     }
     let mut out = Vec::new();
     if d < cx.data.definitions() {
-        cx.data.def(d).code.walk(&mut |v| {
+        cx.data.body(d).code.walk(&mut |v| {
             if let crate::data::Value::Call(c, _) = v
                 && !out.contains(c)
             {

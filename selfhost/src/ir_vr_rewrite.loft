@@ -17,7 +17,7 @@ use ir_vr_plan;
 // `Function::add_unique` on definition `d`'s variables — asked through the bundle each time:
 // a `Function` kept in a struct field is a copy, and a local added to it is lost.
 fn add_unique(b: ir::Bundle, d: integer, prefix: text, t: ir::TypeT, scope: integer) -> integer {
-  ir_pass_tree::add_unique(b.data.definitions[d]!.variables, prefix, t, scope)
+  ir_pass_tree::add_unique(b.data.bodies[d]!.variables, prefix, t, scope)
 }
 
 fn rec_type(key: integer) -> ir::TypeT {
@@ -427,8 +427,8 @@ fn call_args(b: ir::Bundle, r: Rw, d: integer, a: vector<ir::Node>) -> vector<ir
 
 // The body of `f` by `plan`.
 pub fn rewrite_function(b: ir::Bundle, w: ir_vr_plan::World, twins: vector<integer>, f: integer, plan: ir_vr_plan::Plan) {
-  def = b.data.definitions[f]!;
-  vars = &b.data.definitions[f].variables;
+  def = b.data.bodies[f]!;
+  vars = &b.data.bodies[f].variables;
   if vars == null {
     return;
   }
@@ -449,7 +449,7 @@ pub fn rewrite_function(b: ir::Bundle, w: ir_vr_plan::World, twins: vector<integ
   if len(decls) > 0 {
     code = body_prepend(code, decls);
   }
-  b.data.definitions[f].code = [code];
+  b.data.bodies[f].code = [code];
   i = 0;
   #decreases len(plan.carriers) - (i + 1)
   while i + 1 < len(plan.carriers) {
@@ -753,7 +753,7 @@ fn ex_value(b: ir::Bundle, e: Ex, n: ir::Node) -> ir::Node {
     },
     NdVar { n: v } => {
       if v != buf && !scope_fn::has(e.c.delivered, v) && !scope_fn::has(e.c.forwards, v) {
-        x = b.data.definitions[e.d]!.variables.variables[v]!;
+        x = b.data.bodies[e.d]!.variables.variables[v]!;
         tp = x.type_def[0] ?? ir::TyVoid;
         // A local that owns its record is freed once its fields are read (`@FR-O-Proxy`); one
         // marked skip-free is a borrow nobody gave a dep, its store not ours (`@FR-O-Override`).
@@ -884,12 +884,13 @@ pub fn rewrite_callee(b: ir::Bundle, w: ir_vr_plan::World, twins: vector<integer
   l = ir_vr_plan::layout(w, c.record);
   tuple = ir_vr_shape::tuple_type(l);
   def = b.data.definitions[d]!;
-  vars = &b.data.definitions[d].variables;
+  def_body = b.data.bodies[d]!;
+  vars = &b.data.bodies[d].variables;
   if vars == null {
     return;
   }
   old = def.returned[0] ?? ir::TyVoid;
-  code = def.code[0] ?? ir::NdNull;
+  code = def_body.code[0] ?? ir::NdNull;
   code = literals_to_tuples(b, code, c.buf, l, w.ops, d, c.leaves, Counter { n: 0 });
   scope = match scope_fn::unspan(code) { NdBlock { block } => block[0]!.scope, _ => 0 };
   dense: vector<integer> = [];
@@ -905,7 +906,7 @@ pub fn rewrite_callee(b: ir::Bundle, w: ir_vr_plan::World, twins: vector<integer
   if scope_fn::has(c.forwards, c.buf) && scope_fn::is_block(code) {
     code = insert_first(code, ir::NdSet { var: c.buf, inner: null_tuple(if scope_fn::has(dense, c.buf) { ir_vr_plan::layout(w, ir_vr_shape::rec_of(l.key)) } else { l }, w.ops) });
   }
-  b.data.definitions[d].code = [code];
+  b.data.bodies[d].code = [code];
   b.data.definitions[d].returned = [tuple];
   at = len(def.attributes) - 1;
   for a in def.attributes {

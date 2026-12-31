@@ -185,12 +185,14 @@ fn loops_in(
             if !texts.is_empty() {
                 let mut memo = BTreeMap::new();
                 for t in &texts {
-                    let vars = &mut data.definitions[f as usize].variables;
+                    let vars = &mut data.bodies[f as usize].variables;
                     memo.insert(*t, vars.add_unique("len", &ops.int_tp, scope));
                 }
                 if trace {
                     let def = data.def(f);
-                    let names: Vec<&str> = texts.iter().map(|t| def.variables.name(*t)).collect();
+                    let def_body = data.body(f);
+                    let names: Vec<&str> =
+                        texts.iter().map(|t| def_body.variables.name(*t)).collect();
                     eprintln!(
                         "text_len: {} counts {} once per write",
                         def.name(),
@@ -254,10 +256,11 @@ pub fn rewrite_program(data: &mut Data) {
     };
     for f in 0..data.definitions() {
         let def = data.def(f);
-        if !matches!(def.def_type, DefType::Function) || matches!(def.code(), Value::Null) {
+        let def_body = data.body(f);
+        if !matches!(def.def_type, DefType::Function) || matches!(def_body.code(), Value::Null) {
             continue;
         }
-        let code = def.code();
+        let code = def_body.code();
         if !code.any_node(&mut |n| matches!(n, Value::Loop(_)))
             || code.any_node(&mut |n| matches!(n, Value::Yield(_) | Value::Parallel(_)))
         {
@@ -270,7 +273,7 @@ pub fn rewrite_program(data: &mut Data) {
         // work buffer — is a candidate: a write to one of those is a write to it.  A text that
         // borrows from a store-held variable (a record, a vector) is not: a write through that
         // variable would change it without naming it.
-        let vars = &def.variables;
+        let vars = &def_body.variables;
         let is_text = |v: u16| matches!(vars.tp(v).base(), Type::Text(_));
         let mut deps = BTreeMap::new();
         let cands: HashSet<u16> = (0..vars.count())
@@ -303,12 +306,12 @@ pub fn rewrite_program(data: &mut Data) {
             Value::Block(b) => b.scope,
             _ => 0,
         };
-        let mut code = std::mem::replace(&mut data.definitions[f as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[f as usize].code, Value::Null);
         lists_below(&mut code, f, data, &ops, &cands, trace);
-        data.definitions[f as usize].code = code;
+        data.bodies[f as usize].code = code;
         // The memos are locals the scope pass never saw: the function's live intervals and
         // slots are computed again, as `tail_self` does for its temporaries.
-        data.definitions[f as usize].variables.reset_intervals();
+        data.bodies[f as usize].variables.reset_intervals();
         crate::scopes::compute_function_intervals(data, f);
         crate::scopes::assign_function_slots(data, f);
     }

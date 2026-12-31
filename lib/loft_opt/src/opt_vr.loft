@@ -69,14 +69,15 @@ struct Scan {
 // are (`@FR-G-Mono`), so its calls through a fn-ref dispatch nowhere and are not asked.
 fn scan_fnrefs(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, s: Scan) {
   for def in b.data.definitions {
-    if len(def.code) == 0 || (def.code[0]! is NdNull) || def.def_type == 9 {
+    def_body = &b.data.bodies[def#index]!;
+    if len(def_body.code) == 0 || (def_body.code[0]! is NdNull) || def.def_type == 9 {
       continue;
     }
-    sf_walk(b, vr, def, def#index, loop_shape::unspan(def.code[0]!), s);
+    sf_walk(b, vr, def_body, def#index, loop_shape::unspan(def_body.code[0]!), s);
   }
 }
 
-fn sf_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, def: ir::Definition, d: integer, n: ir::Node, s: Scan) {
+fn sf_walk(b: ir::Bundle, vr: opt_vr_layout::ValueRecords, def: ir::Body, d: integer, n: ir::Node, s: Scan) {
   match n {
     NdFnRef { def_nr, var: _, t: _ } => {
       if def_nr >= 0 && def_nr < len(b.data.definitions) {
@@ -314,7 +315,8 @@ fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: b
   dmap_built = false;
   cand: vector<integer> = [for _ in 0..n { -1 }];
   for def in b.data.definitions {
-    if def.def_type != 1 || len(def.code) == 0 || (def.code[0]! is NdNull) {
+    def_body = &b.data.bodies[def#index]!;
+    if def.def_type != 1 || len(def_body.code) == 0 || (def_body.code[0]! is NdNull) {
       continue;
     }
     // The program is started by code that hands `main` a buffer and frees its record.
@@ -424,7 +426,7 @@ fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: b
           why = "a view leaf would cross a library API (R-Escape)";
         } else {
           vlocals = opt_vr_locals::value_locals_in(b, ops, d, vr, admitted, sp);
-          vbody = b.data.definitions[d]!.code[0]!;
+          vbody = b.data.bodies[d]!.code[0]!;
           vsz = opt_vr_shape::sizes(vbody);
           vleaves = opt_vr_leaves::collect_leaves(b, vbody, vsz, vlocals, true);
           vok = false;
@@ -456,12 +458,13 @@ fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: b
     // A tuple parameter whose uses the tuple cannot serve leaves this round (`@FR-R-ValueLocal`).
     declined_params: vector<integer> = [];
     for cdef in b.data.definitions {
+      cdef_body = &b.data.bodies[cdef#index]!;
       caller = cdef#index;
-      if len(cdef.code) == 0 || (cdef.code[0]! is NdNull) {
+      if len(cdef_body.code) == 0 || (cdef_body.code[0]! is NdNull) {
         continue;
       }
       has_p = opt_vr_layout::has_params(vr, caller);
-      if admitted2[caller]! < 0 && !has_p && !site_owner[caller]! && !calls_admitted(cdef.code[0]!, admitted2) {
+      if admitted2[caller]! < 0 && !has_p && !site_owner[caller]! && !calls_admitted(cdef_body.code[0]!, admitted2) {
         continue;
       }
       locals = opt_vr_locals::value_locals_in(b, ops, caller, vr, admitted2, sp2);
@@ -471,15 +474,15 @@ fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: b
       top = if own_d >= 0 { opt_vr_sites::POS_TAIL } else { opt_vr_sites::POS_OPERAND };
       if twin_sites {
         kept_sites: vector<boolean> = [for _ in 0..n { false }];
-        opt_vr_sites::site_walk(b, c, cdef.code[0]!, top, kept_sites);
+        opt_vr_sites::site_walk(b, c, cdef_body.code[0]!, top, kept_sites);
       } else {
-        opt_vr_sites::site_walk(b, c, cdef.code[0]!, top, declined);
+        opt_vr_sites::site_walk(b, c, cdef_body.code[0]!, top, declined);
       }
       if len(vr.views) > 0 {
         opt_vr_view::view_sites_declined(b, dmap, caller, vr.views, admitted2, locals, vr, declined);
       }
       if has_p {
-        body = cdef.code[0]!;
+        body = cdef_body.code[0]!;
         sz = opt_vr_shape::sizes(body);
         served = opt_vr_leaves::served_reads(b, body, sz, locals, own_d >= 0);
         no_objects: vector<boolean> = [for _ in sz { false }];
@@ -487,7 +490,7 @@ fn plan_sites(b: ir::Bundle, w: opt_writes::Writes, ops: own::Ops, twin_sites: b
           if p.d != caller {
             continue;
           }
-          pv = if p.idx < len(cdef.attributes) { var_named(cdef.variables, cdef.attributes[p.idx]!.name) } else { -1 };
+          pv = if p.idx < len(cdef.attributes) { var_named(cdef_body.variables, cdef.attributes[p.idx]!.name) } else { -1 };
           if pv < 0 || !opt_vr_locals::local_uses_ok(b, c, vr, body, sz, pv, served, opt_vr_locals::view_offs(vr, p.key), false, no_objects, no_objects) {
             declined_params += [caller, p.idx];
           }

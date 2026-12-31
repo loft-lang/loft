@@ -120,7 +120,7 @@ pub fn forward_site(b: ir::Bundle, d: integer, target: integer, rhs: ir::Node, a
   if want < 0 {
     return -1;
   }
-  tt = b.data.definitions[d]!.variables.variables[target]!.type_def[0] ?? ir::TyVoid;
+  tt = b.data.bodies[d]!.variables.variables[target]!.type_def[0] ?? ir::TyVoid;
   if opt_vr_layout::plain_record_type(b, tt) == want { g } else { -1 }
 }
 

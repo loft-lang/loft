@@ -170,9 +170,10 @@ pub(crate) fn buffer_complete(data: &Data, stores: &Stores, f: u32) -> bool {
         return answer.is_some();
     }
     let def = data.def(f);
+    let def_body = data.body(f);
     let Some(rb) = def
         .hidden_return_buffer_attr()
-        .map(|i| def.variables().var(def.attributes()[i].var_name()))
+        .map(|i| def_body.variables().var(def.attributes()[i].var_name()))
     else {
         return false;
     };
@@ -186,7 +187,7 @@ pub(crate) fn buffer_complete(data: &Data, stores: &Stores, f: u32) -> bool {
         return false;
     }
     let mut ok = true;
-    def.code().any_node(&mut |n| {
+    def_body.code().any_node(&mut |n| {
         if let Value::Block(bl) = n {
             let mut minted = false;
             for op in &bl.operators {
@@ -248,7 +249,8 @@ fn guarded_mint(stmt: &Value, data: &Data) -> Option<(u16, u16)> {
 )]
 pub fn complete_writes(data: &Data, stores: &Stores, def_nr: u32) -> CompleteWrites {
     let def = data.def(def_nr);
-    let body = def.code();
+    let def_body = data.body(def_nr);
+    let body = def_body.code();
     let mut out = CompleteWrites::default();
     let mut db_declined: HashSet<u16> = HashSet::new();
     let mut mint_declined: HashSet<u16> = HashSet::new();
@@ -350,6 +352,7 @@ pub fn complete_writes(data: &Data, stores: &Stores, def_nr: u32) -> CompleteWri
     if std::env::var("LOFT_TRACE_COMPLETE_WRITE").is_ok_and(|v| v != "0") {
         trace_complete_declines(
             def,
+            def_body,
             &out,
             (&db_covered, &db_sites),
             (&mint_covered, &mint_sites),
@@ -369,7 +372,7 @@ pub fn complete_writes(data: &Data, stores: &Stores, def_nr: u32) -> CompleteWri
             crate::rewrite_census::declined_in(
                 "R-CompleteWrite",
                 def.name(),
-                def.variables().name(*v),
+                def_body.variables().name(*v),
                 why,
             );
         }
@@ -432,6 +435,7 @@ fn mint_site_counts(body: &Value, data: &Data) -> (HashMap<u16, u32>, HashMap<u1
 #[allow(clippy::type_complexity)]
 fn trace_complete_declines(
     def: &crate::data::Definition,
+    def_body: &crate::data::Body,
     out: &CompleteWrites,
     db: (&HashMap<u16, u32>, &HashMap<u16, u32>),
     mint: (&HashMap<u16, u32>, &HashMap<u16, u32>),
@@ -440,7 +444,7 @@ fn trace_complete_declines(
         eprintln!(
             "complete-write: {} local {} declined: {:?} of {:?} sites covered",
             def.name(),
-            def.variables().name(*v),
+            def_body.variables().name(*v),
             db.0.get(v),
             db.1.get(v)
         );

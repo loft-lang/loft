@@ -143,12 +143,13 @@ pub(super) fn refusals(
     disturbed: Option<&DisturbedParams>,
 ) -> Vec<ReshapeRefusal> {
     let def = data.def(d_nr);
-    if !matches!(def.def_type, DefType::Function) || matches!(def.code, Value::Null) {
+    let def_body = data.body(d_nr);
+    if !matches!(def.def_type, DefType::Function) || matches!(def_body.code, Value::Null) {
         return Vec::new();
     }
-    let vars = &def.variables;
+    let vars = &def_body.variables;
     let mut told = HashSet::default();
-    plan(&def.code, vars, data, database, disturbed)
+    plan(&def_body.code, vars, data, database, disturbed)
         .refused
         .into_iter()
         .filter(|(line, _, x, _)| told.insert((*line, *x)))

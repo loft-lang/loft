@@ -126,12 +126,13 @@ fn walk(b: ir::Bundle, cur: integer, f: ir::Function, fname: text, node: ir::Nod
     NdSpan { pos, inner } => return ir::NdSpan { pos: pos, inner: walk(b, cur, f, fname, inner, c) },
     NdCall { def_nr, args } => {
       callee = b.data.definitions[def_nr];
-      if callee != null && def_nr != cur && ir_pass_tree::has_body(callee!) {
-        params = arguments(callee!.variables);
+      callee_body = b.data.bodies[def_nr];
+      if callee != null && def_nr != cur && ir_pass_tree::has_body(callee!, callee_body!) {
+        params = arguments(callee_body!.variables);
         out: vector<ir::Node> = [];
         for a in args {
           i = a#index;
-          got = if i < len(params) { receive(b, fname, a, scope_fn::tp(callee!.variables, params[i]!), c) } else { a };
+          got = if i < len(params) { receive(b, fname, a, scope_fn::tp(callee_body!.variables, params[i]!), c) } else { a };
           out += [walk(b, cur, f, fname, got, c)];
         }
         return ir::NdCall { def_nr: def_nr, args: out };
@@ -193,14 +194,15 @@ pub fn rewrite_program(b: ir::Bundle, upto: integer) -> integer {
   }
   total = 0;
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     d_nr = d#index;
-    if d_nr < upto || !ir_pass_tree::has_body(d) || !makes_noting_cursor(b, d.code[0]!) {
+    if d_nr < upto || !ir_pass_tree::has_body(d, d_body) || !makes_noting_cursor(b, d_body.code[0]!) {
       continue;
     }
     c = Count { n: 0 };
-    nc = walk(b, d_nr, d.variables, d.name, d.code[0]!, c);
+    nc = walk(b, d_nr, d_body.variables, d.name, d_body.code[0]!, c);
     if c.n > 0 {
-      b.data.definitions[d_nr].code = [nc];
+      b.data.bodies[d_nr].code = [nc];
       total += c.n;
     }
   }

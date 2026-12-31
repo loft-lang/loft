@@ -95,7 +95,7 @@ pub(crate) fn held_file(
     if file == u32::MAX || read == u32::MAX {
         return None;
     }
-    let vars = data.def(def_nr).variables();
+    let vars = data.body(def_nr).variables();
     let mut seen: HashMap<u32, bool> = HashMap::new();
     // Every variable of a type that can hold a `File`, with how often the body names it.
     let mut named: HashMap<u16, usize> = HashMap::new();

@@ -593,7 +593,7 @@ fn subscript_replacement(b: ir::Bundle, stmt: ir::Node, d: integer, calls: Calls
   if len(key_pos) == 0 || len(key_pos) != len(ks.keys) || len(ks.keys) > 4 {
     return [];
   }
-  f = b.data.definitions[d]!.variables;
+  f = b.data.bodies[d]!.variables;
   entry = add(temps, ir_pass_tree::without_deps(scope_fn::tp(f, ks.buf)), scope);
   stmts: vector<ir::Node> = [];
   writes: vector<ir::Node> = [];
@@ -756,30 +756,31 @@ pub fn rewrite_program(b: ir::Bundle) -> integer {
   }
   total = 0;
   for d in b.data.definitions {
-    if !ir_pass_tree::has_body(d) || is_operator(d) || d.rust != "" || cgen_base(d.returned[0] ?? ir::TyVoid) is TyIterator {
+    d_body = &b.data.bodies[d#index]!;
+    if !ir_pass_tree::has_body(d, d_body) || is_operator(d) || d.rust != "" || cgen_base(d.returned[0] ?? ir::TyVoid) is TyIterator {
       if trace() && (cgen_base(d.returned[0] ?? ir::TyVoid) is TyIterator) {
         eprintln("[keyed-entry] fn={d.name} declined: a generator");
       }
       continue;
     }
-    code = d.code[0]!;
+    code = d_body.code[0]!;
     if !mints(code, new_record, set_keyed) {
       continue;
     }
-    temps = Temps { next: len(d.variables.variables), types: [], scopes: [], subscripts: 0 };
+    temps = Temps { next: len(d_body.variables.variables), types: [], scopes: [], subscripts: 0 };
     c = Count { n: 0 };
     nc = rewrite(b, code, code, d#index, calls, temps, c);
     if c.n + temps.subscripts == 0 {
       continue;
     }
-    f = &b.data.definitions[d#index].variables;
+    f = &b.data.bodies[d#index].variables;
     if f == null {
       continue;
     }
     for t in temps.types {
       _ = ir_pass_tree::add_unique(f, "ke", t, temps.scopes[t#index]!);
     }
-    b.data.definitions[d#index].code = [nc];
+    b.data.bodies[d#index].code = [nc];
     ir_pass_tree::relayout(b, d#index);
     if trace() {
       eprintln("[keyed-entry] fn={d.name} {c.n} insert(s), {temps.subscripts} subscript assignment(s) written into their entry");

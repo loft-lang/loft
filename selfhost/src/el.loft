@@ -2155,6 +2155,7 @@ pub fn clone_base(base: El, p: syntax::Syntax, file: text) -> El {
   e.lib_dirs = [for x in base.lib_dirs { x }];
   e.flag_lib_dirs = [for x in base.flag_lib_dirs { x }];
   e.b.data.definitions = [for d in base.b.data.definitions { d }];
+  e.b.data.bodies = [for d in base.b.data.bodies { d }];
   e.b.types = [for t in base.b.types { t }];
   e.b.c_libraries = [for cl in base.b.c_libraries { cl }];
   e.b.cwd = base.b.cwd;
@@ -2836,6 +2837,11 @@ pub fn def(el: El, d: integer) -> &ir::Definition {
   el.b.data.definitions[d]!
 }
 
+// The IR of definition `d`: what no other file may ask for.
+pub fn body(el: El, d: integer) -> &ir::Body {
+  el.b.data.bodies[d]!
+}
+
 // `Data::method_family`: the definition a type's methods belong to — the template of an
 // instance of a generic struct, the type's own definition otherwise.
 pub fn method_family(el: El, d: integer) -> integer {
@@ -2859,6 +2865,10 @@ pub fn add_def(el: El, name: text, position: ir::Position, def_type: integer) ->
     el.names += [DefName { key: k, nr: rec }];
     note_source_key(el, el.source, mk);
   }
+  el.b.data.bodies += [ir::Body {
+    code: [ir::NdNull],
+    variables: ir::Function { name: name, file: position.file, variables: [], names: [], inline_refs: [] }
+  }];
   el.b.data.definitions += [ir::Definition {
     name: name,
     source: el.source,
@@ -2866,14 +2876,12 @@ pub fn add_def(el: El, name: text, position: ir::Position, def_type: integer) ->
     parent: NONE,
     position: position,
     attributes: [],
-    code: [ir::NdNull],
     returned: [ir::TyUnknown { n: rec }],
     returned_not_null: false,
     rust: "",
     native: "",
     op_code: NO_TYPE,
     known_type: NO_TYPE,
-    variables: ir::Function { name: name, file: position.file, variables: [], names: [], inline_refs: [] },
     pub_visible: false,
     null_safe: false,
     closure_record: NONE,
@@ -3306,5 +3314,5 @@ pub fn interface_extends(e: El, sub: integer, sup: integer) -> boolean {
 // `Data::loft_defined`'s body half, asked by a CALLER: callee `d` has a loft body here, or the
 // header sweep read one the body sweep has not reached yet (`@FR-F-Order`).
 pub fn bodied(el: El, d: integer) -> boolean {
-  !((def(el, d).code[0] ?? ir::NdNull) is NdNull) || el.bodied_ahead.contains(d)
+  !((body(el, d).code[0] ?? ir::NdNull) is NdNull) || el.bodied_ahead.contains(d)
 }

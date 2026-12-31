@@ -551,7 +551,7 @@ fn op_range_tuple(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vecto
 }
 
 // The variable of `d` its parameter named `name` is (`Function::var`), or -1.
-fn named_var(d: ir::Definition, name: text) -> integer {
+fn named_var(d: ir::Body, name: text) -> integer {
   for n in d.variables.names {
     if n.name == name {
       return n.nr;
@@ -561,8 +561,8 @@ fn named_var(d: ir::Definition, name: text) -> integer {
 }
 
 // `Definition::is_loft_defined`: a function with a body the program or a library wrote.
-pub fn is_loft_defined(d: ir::Definition) -> boolean {
-  (d.name.starts_with("n_") || d.name.starts_with("t_") || d.instance_of >= 0) && opt_non_sentinel::has_body(d)
+pub fn is_loft_defined(d: ir::Definition, d_body: ir::Body) -> boolean {
+  (d.name.starts_with("n_") || d.name.starts_with("t_") || d.instance_of >= 0) && opt_non_sentinel::has_body(d_body)
 }
 
 // What exit `e` of a callee answers: its range, or that of its element `elem` when the call
@@ -620,10 +620,11 @@ fn call_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<bo
     return no_rg();
   }
   def = &b.data.definitions[d]!;
-  if !opt_non_sentinel::has_body(def) || len(def.attributes) != len(args) {
+  def_body = &b.data.bodies[d]!;
+  if !opt_non_sentinel::has_body(def_body) || len(def.attributes) != len(args) {
     return no_rg();
   }
-  only = match def.code[0]! {
+  only = match def_body.code[0]! {
     NdBlock { block } => only_statement_at(block[0].operators),
     _ => -1,
   };
@@ -633,13 +634,13 @@ fn call_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<bo
   if only == -2 && (env_variable("LOFT_NO_RANGED_CALLS") ?? "0") != "0" {
     return no_rg();
   }
-  count = len(def.variables.variables);
+  count = len(def_body.variables.variables);
   nn2: vector<boolean> = [for _ in 0..count { false }];
   rv2 = empty_ranges(count);
   key = "";
   seeded = false;
   for at in def.attributes {
-    param = named_var(def, at.name);
+    param = named_var(def_body, at.name);
     if param < 0 || param >= count {
       return no_rg();
     }
@@ -658,7 +659,7 @@ fn call_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<bo
     }
   }
   if only >= 0 {
-    return match def.code[0]! {
+    return match def_body.code[0]! {
       NdBlock { block } => answer_of(b, p, c, nn2, rv2, block[0].operators[only]!, elem, depth + 1),
       _ => no_rg(),
     };
@@ -685,12 +686,12 @@ fn call_range(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<bo
   callee_nn = opt_non_sentinel::non_sentinel_vars(b, p, d);
   callee_rv = range_vars_seeded(b, p, c, d, callee_nn, [], rv2);
   ok = [true];
-  out0 = returns_of(b, p, c, callee_nn, callee_rv, def.code[0]!, elem, depth + 1, ok);
+  out0 = returns_of(b, p, c, callee_nn, callee_rv, def_body.code[0]!, elem, depth + 1, ok);
   out_has = out0.0;
   out_lo = out0.1;
   out_hi = out0.2;
   if ok[0]! {
-    match def.code[0]! {
+    match def_body.code[0]! {
       NdBlock { block } => {
         tail_at = last_statement_at(block[0].operators);
         falls = if tail_at < 0 { false } else { !is_return_node(block[0].operators[tail_at]!) };
@@ -757,7 +758,7 @@ fn elem_ranged(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, nn: vector<b
     },
     NdReturn { inner } => elem_range(b, p, c, nn, rv, inner, i, depth),
     NdCall { def_nr, args } => {
-      if def_nr >= len(defs) || !is_loft_defined(defs[def_nr]!) {
+      if def_nr >= len(defs) || !is_loft_defined(defs[def_nr]!, b.data.bodies[def_nr]!) {
         return no_rg();
       }
       call_range(b, p, c, nn, rv, def_nr, args, i, depth)
@@ -839,7 +840,7 @@ fn assignments(code: ir::Node, vars: vector<ir::Variable>) -> vector<Assigned> {
 // `seed_elems`: each element of a tuple local every assignment of which answers that element
 // in range.
 fn seed_elems(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: integer, sets: vector<Assigned>, nn: vector<boolean>, escaped: vector<boolean>, rv: Ranges) {
-  vars = b.data.definitions[d]!.variables.variables;
+  vars = b.data.bodies[d]!.variables.variables;
   for v in vars {
     t = v#index;
     arity = match opt_non_sentinel::cgen_base(v.type_def[0]!) {
@@ -1157,7 +1158,7 @@ fn call_step(b: ir::Bundle, ops: vector<ir::Node>, at: integer, acc: integer) ->
       param = a#index;
     }
   }
-  def = defs[callee]!;
+  def = b.data.bodies[callee]!;
   if param < 0 || len(def.code) == 0 || def.code[0] == NdNull {
     return null;
   }
@@ -1555,24 +1556,25 @@ fn ranged_count(rv: Ranges) -> integer {
 // accumulators, then a fixpoint over the assignments: a variable enters once every input of
 // every assignment is in, so its range never changes afterwards.
 pub fn range_vars(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: integer, nn: vector<boolean>, walks: vector<Walk>) -> Ranges {
-  count = len(b.data.definitions[d]!.variables.variables);
+  count = len(b.data.bodies[d]!.variables.variables);
   range_vars_seeded(b, p, c, d, nn, walks, empty_ranges(count))
 }
 
 pub fn range_vars_seeded(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: integer, nn: vector<boolean>, walks: vector<Walk>, seeds: Ranges) -> Ranges {
   def = &b.data.definitions[d]!;
+  def_body = &b.data.bodies[d]!;
   // A definition that is no function (a constant's initialiser, a template) stores no
   // variables: it has no facts.
-  if len(def.code) == 0 || def.def_type != 1 {
-    return empty_ranges(len(def.variables.variables));
+  if len(def_body.code) == 0 || def.def_type != 1 {
+    return empty_ranges(len(def_body.variables.variables));
   }
-  range_vars_code(b, p, c, d, def.code[0]!, nn, walks, seeds)
+  range_vars_code(b, p, c, d, def_body.code[0]!, nn, walks, seeds)
 }
 
 // `range_vars` over `code`, a part of function `d`'s body (a guarded copy's block) or all of
 // it, from `seeds`.
 pub fn range_vars_code(b: ir::Bundle, p: opt_non_sentinel::Proof, c: Calls, d: integer, code: ir::Node, nn: vector<boolean>, walks: vector<Walk>, seeds: Ranges) -> Ranges {
-  def = &b.data.definitions[d]!;
+  def = &b.data.bodies[d]!;
   vars = def.variables.variables;
   count = len(vars);
   rv = empty_ranges(count);

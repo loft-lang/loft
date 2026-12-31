@@ -738,12 +738,13 @@ pub fn release_unnamed_answers(b: ir::Bundle, from: integer) {
   for d_nr in from..len(b.data.definitions) {
     found: vector<integer> = [];
     for d in b.data.definitions[d_nr..d_nr + 1] {
-      if d.def_type == 1 && len(d.code) > 0 {
-        unnamed_answers(b, d.code[0]!, d.variables, found);
+      d_body = &b.data.bodies[d_nr]!;
+      if d.def_type == 1 && len(d_body.code) > 0 {
+        unnamed_answers(b, d_body.code[0]!, d_body.variables, found);
       }
     }
     for v in found {
-      b.data.definitions[d_nr].variables.variables[v].skip_free = false;
+      b.data.bodies[d_nr].variables.variables[v].skip_free = false;
     }
   }
 }

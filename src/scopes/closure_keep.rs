@@ -2676,7 +2676,7 @@ fn is_loft_fn(data: &Data, d: u32) -> bool {
     // A function placed from a header answers from its header's facts
     // (`Data::closure_params_elsewhere`) where a parsed one answers from its body.
     !crate::env_once!(std::env::var_os("LOFT_NO_ARGUMENT_CLOSURE_CONFINED").is_some())
-        && (data.def(d).is_loft_defined() || data.bodied_elsewhere.contains(&d))
+        && (data.def(d).is_loft_defined(data.body(d)) || data.bodied_elsewhere.contains(&d))
 }
 
 /// The local whose value field `a` of closure record type `record` captures, `u16::MAX` for none.
@@ -3175,7 +3175,8 @@ fn returns_or_calls(data: &Data, callee: u32, arg: usize, release: &HashSet<u32>
         return placed_fact(data, callee, p, RETURNS_OR_CALLS);
     }
     let def = data.def(callee);
-    if !def.variables.is_argument(p) || !matches!(def.returned.base(), Type::Function(..)) {
+    let def_body = data.body(callee);
+    if !def_body.variables.is_argument(p) || !matches!(def.returned.base(), Type::Function(..)) {
         return false;
     }
     // The code with every tail read of `p` taken out: what is left must not read it.
@@ -3203,7 +3204,7 @@ fn returns_or_calls(data: &Data, callee: u32, arg: usize, release: &HashSet<u32>
             }
         }
     }
-    let stripped = strip(&def.code, p, true);
+    let stripped = strip(&def_body.code, p, true);
     let mut asked = HashSet::default();
     !escapes_in(&stripped, p, data, release, &mut asked)
 }
@@ -3231,8 +3232,8 @@ fn only_called_in(
     if data.bodied_elsewhere.contains(&callee) {
         return placed_fact(data, callee, p, ONLY_CALLED);
     }
-    let def = data.def(callee);
-    def.variables.is_argument(p) && !escapes_in(&def.code, p, data, release, asked)
+    let def_body = data.body(callee);
+    def_body.variables.is_argument(p) && !escapes_in(&def_body.code, p, data, release, asked)
 }
 
 /// What decides that a function value is only called: asked by `capture_binds` of a closure's
@@ -3278,10 +3279,11 @@ const RETURNS_OR_CALLS: u8 = 2;
 /// one that closure captured.  A callee with no body here is not vouched for.
 pub(super) fn only_calls_argument(data: &Data, callee: u32, arg: usize) -> bool {
     let def = data.def(callee);
+    let def_body = data.body(callee);
     let Some(p) = def.attributes().get(arg) else {
         return false;
     };
-    if matches!(def.code, Value::Null) && !data.bodied_elsewhere.contains(&callee) {
+    if matches!(def_body.code, Value::Null) && !data.bodied_elsewhere.contains(&callee) {
         return false;
     }
     let Type::Function(_, answer, ..) = p.typedef.base() else {
@@ -3293,7 +3295,7 @@ pub(super) fn only_calls_argument(data: &Data, callee: u32, arg: usize) -> bool 
     if !its_own && type_may_carry_fnref(answer, data, &mut HashSet::default()) {
         return false;
     }
-    let walk = confinement_walk(data, def.variables());
+    let walk = confinement_walk(data, def_body.variables());
     is_loft_fn(data, callee) && walk.only_called(data, callee, arg)
 }
 
@@ -3311,7 +3313,7 @@ fn placed_fact(data: &Data, callee: u32, p: u16, bit: u8) -> bool {
 /// A parameter with neither bit is left out.
 #[must_use]
 pub fn closure_param_facts(data: &Data, d: u32) -> Vec<(u16, u8)> {
-    let function = &data.def(d).variables;
+    let function = &data.body(d).variables;
     let walk = confinement_walk(data, function);
     let mut out = Vec::new();
     for p in function.arguments() {

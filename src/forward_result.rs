@@ -33,23 +33,24 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
         return;
     }
     let def = data.def(d_nr);
-    if !def.is_loft_defined() || !matches!(def.returned().peel_link(), Type::Vector(_, _)) {
+    let def_body = data.body(d_nr);
+    if !def.is_loft_defined(def_body) || !matches!(def.returned().peel_link(), Type::Vector(_, _)) {
         return;
     }
     let Some(rb) = own_return_buffer(data, d_nr) else {
         return;
     };
-    if def
+    if def_body
         .code()
         .any_node(&mut |n| matches!(n, Value::Parallel(_) | Value::Yield(_)))
     {
         return;
     }
     let trace = std::env::var("LOFT_TRACE_FORWARD_RESULT").is_ok();
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     let mut sites: Vec<Site> = Vec::new();
     {
-        let vars = data.def(d_nr).variables();
+        let vars = data.body(d_nr).variables();
         find(&code, &mut |ops| match admit(ops, &code, data, vars, rb) {
             Ok(site) => sites.push(site),
             Err(Some(why)) => {
@@ -73,7 +74,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
     let mut fired = 0usize;
     for local in locals {
         let group: Vec<&Site> = sites.iter().filter(|s| s.local == local).collect();
-        let vars = data.def(d_nr).variables();
+        let vars = data.body(d_nr).variables();
         let inside: usize = group.iter().map(|s| s.inside).sum();
         if mentions(&code, local) != inside + count_null_sets(&code, local) {
             if crate::rewrite_census::declines_wanted() {
@@ -107,16 +108,17 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
             fired += 1;
         }
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
     crate::rewrite_census::fired("R-ForwardResult", fired);
 }
 
 fn own_return_buffer(data: &Data, d_nr: u32) -> Option<u16> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let idx = def.hidden_return_buffer_attr()?;
     let name = def.attributes().get(idx)?.var_name();
-    let v = def.variables().var(name);
-    (v != u16::MAX && def.variables().is_argument(v)).then_some(v)
+    let v = def_body.variables().var(name);
+    (v != u16::MAX && def_body.variables().is_argument(v)).then_some(v)
 }
 
 /// What one admitted block rewrites, by statement index.

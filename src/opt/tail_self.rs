@@ -74,8 +74,9 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let mut jumps = 0usize;
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != DefType::Function
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
             || def.is_operator()
             || !def.rust().is_empty()
             || !def.native().is_empty()
@@ -85,16 +86,17 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         let name = def.name().to_string();
         splice_to_find(data, d);
         let def = data.def(d);
-        if tail_calls(def.code(), d, def.variables(), data).is_empty() {
+        let def_body = data.body(d);
+        if tail_calls(def_body.code(), d, def_body.variables(), data).is_empty() {
             if data.tail_self_admitted.contains(&d) {
                 warn_kept(data, d);
             }
             continue;
         }
         if let Err((clause, why)) = admit_frame_clause(
-            def.variables(),
+            def_body.variables(),
             def.returned(),
-            def.code(),
+            def_body.code(),
             data,
             &declared_params(def),
             d,
@@ -109,18 +111,18 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         let voids = matches!(data.def(d).returned().base(), Type::Void | Type::Null);
         let params = declared_params(data.def(d));
         let held = held_copies(
-            data.def(d).variables(),
+            data.body(d).variables(),
             &params,
-            &tail_calls(data.def(d).code(), d, data.def(d).variables(), data),
+            &tail_calls(data.body(d).code(), d, data.body(d).variables(), data),
         );
-        let mut code = data.def(d).code().clone();
+        let mut code = data.body(d).code().clone();
         let scope = match &code {
             Value::Block(b) => b.scope,
             _ => 0,
         };
         let temp_types = temp_types(data, d, &params);
-        let kept_vars = data.def(d).variables().clone();
-        let vars = &mut data.definitions[d as usize].variables;
+        let kept_vars = data.body(d).variables().clone();
+        let vars = &mut data.bodies[d as usize].variables;
         let temps: Vec<u16> = temp_types
             .iter()
             .map(|tp| vars.add_unique("tail", tp, scope))
@@ -132,7 +134,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
                 temps: &temps,
                 held: &held,
                 data,
-                vars: data.def(d).variables(),
+                vars: data.body(d).variables(),
                 put_ref: data.def_nr("OpPutRef"),
                 free_ref_if_distinct: data.def_nr("OpFreeRefIfDistinct"),
                 null_ref: data.def_nr("OpNullRefSentinel"),
@@ -147,16 +149,16 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         // A lowered shape the walk does not know leaves the call, and a call that stops at
         // `MAX_CALL_DEPTH` is never left silently (@C155).
         if n == 0 {
-            data.definitions[d as usize].variables = kept_vars;
+            data.bodies[d as usize].variables = kept_vars;
             warn_kept(data, d);
             continue;
         }
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].code = code;
         if trace() {
             eprintln!("tail-self: fn {name} — {n} self-call(s) made jumps");
         }
         jumps += n;
-        data.definitions[d as usize].variables.reset_intervals();
+        data.bodies[d as usize].variables.reset_intervals();
         crate::scopes::compute_function_intervals(data, d);
         crate::scopes::assign_function_slots(data, d);
     }
@@ -174,7 +176,7 @@ fn temp_types(data: &Data, d: u32, params: &[u16]) -> Vec<Type> {
     params
         .iter()
         .map(|&p| {
-            let tp = data.def(d).variables().tp(p);
+            let tp = data.body(d).variables().tp(p);
             if crate::data::is_dbref_slot(tp.base()) {
                 let def = data.type_def_nr(tp.base());
                 if def == u32::MAX {
@@ -193,14 +195,16 @@ fn temp_types(data: &Data, d: u32, params: &[u16]) -> Vec<Type> {
 /// (`x = f(…); Insert([releases, return x])`), which stands in its block as its items do: where
 /// that hides every tail self-call of `d`, the lists are spliced into their blocks.
 fn splice_to_find(data: &mut Data, d: u32) {
-    let def = data.def(d);
-    if !calls(def.code(), d) || !tail_calls(def.code(), d, def.variables(), data).is_empty() {
+    let def_body = data.body(d);
+    if !calls(def_body.code(), d)
+        || !tail_calls(def_body.code(), d, def_body.variables(), data).is_empty()
+    {
         return;
     }
-    let mut code = def.code().clone();
+    let mut code = def_body.code().clone();
     splice_lists(&mut code);
-    if !tail_calls(&code, d, def.variables(), data).is_empty() {
-        data.definitions[d as usize].code = code;
+    if !tail_calls(&code, d, def_body.variables(), data).is_empty() {
+        data.bodies[d as usize].code = code;
     }
 }
 

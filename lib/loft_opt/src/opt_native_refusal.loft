@@ -120,7 +120,8 @@ fn package_of(path: text) -> text {
 // body that neither the runtime nor a library's C part implements.
 pub fn native_refusal(b: ir::Bundle, d: integer) -> text {
   def = b.data.definitions[d]!;
-  if binds::has_code(def) || def.native == "" || def.c_sig != "" || in_binary(def.native) != "" {
+  def_body = b.data.bodies[d]!;
+  if binds::has_code(def_body) || def.native == "" || def.c_sig != "" || in_binary(def.native) != "" {
     return "";
   }
   name = binds::original_name(def);

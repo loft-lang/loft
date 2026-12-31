@@ -626,7 +626,7 @@ impl FnWriter<'_> {
         }
         due.sort_unstable_by_key(|(x, _)| *x);
         let data = self.cx.data;
-        let frame = crate::lease::Frame::new(data, data.def(self.d));
+        let frame = crate::lease::Frame::new(data, data.def(self.d), data.body(self.d));
         for (x, ks) in due {
             // Only what is read at or after the point needs the copy: a view the statement
             // mentions, or one the per-path liveness finds read later (an unreached site is read).

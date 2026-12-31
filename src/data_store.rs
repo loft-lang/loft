@@ -367,9 +367,8 @@ pub(crate) const NAMENR_NAME: u32 = 8; // text
 pub(crate) const NAMENR_MADE: u32 = 12; // boolean (C23-R7: the compiler's name)
 
 /// `Definition` record (element of `Data.definitions` = `vector<Definition>`).
-/// Inlines `Position` (`DEF_POSITION` base) and `Function` (`DEF_VARIABLES`
-/// base).  `def_type` / `purity` store integer codes (see `ir_store`).
-pub(crate) const DEFINITION_STRIDE: u32 = 232; // @FR-B-RefType-Return — +8 for returned_ref_param; @PLN237 — +4 for store_facts, the bools up by 4, then aligned to 8; @PLN204 — +8 for width32; loft#2227 — +8 for native_answer_tp; // @PLN24 arc A — +8 for the two #c text refs; @PLN165 D2/D3 — +16 for type_params, instance_of, instance_args; arc E — +1 for builtin; @PLN182 — +1 for operator; @PLN187 — +4 for returned_fact; @FR-R-CompleteWrite — no_prefill in the 4 bytes left; @PLN91 — ref_evacuations in the 4 the bools left, which move up by 4
+/// Inlines `Position` (`DEF_POSITION` base).  `def_type` / `purity` store integer codes (see `ir_store`).
+pub(crate) const DEFINITION_STRIDE: u32 = 208; // @FR-B-RefType-Return — +8 for returned_ref_param; @PLN237 — +4 for store_facts, the bools up by 4, then aligned to 8; @PLN204 — +8 for width32; loft#2227 — +8 for native_answer_tp; // @PLN24 arc A — +8 for the two #c text refs; @PLN165 D2/D3 — +16 for type_params, instance_of, instance_args; arc E — +1 for builtin; @PLN182 — +1 for operator; @PLN187 — +4 for returned_fact; @FR-R-CompleteWrite — no_prefill in the 4 bytes left; @PLN91 — ref_evacuations in the 4 the bools left, which move up by 4
 pub(crate) const DEF_SOURCE: u32 = 0;
 pub(crate) const DEF_DEF_TYPE: u32 = 8;
 pub(crate) const DEF_PARENT: u32 = 16;
@@ -381,63 +380,68 @@ pub(crate) const DEF_FORCED_SIZE: u32 = 72; // Option<u8>; 0 = None
 pub(crate) const DEF_PURITY: u32 = 80;
 pub(crate) const DEF_NAME: u32 = 112;
 pub(crate) const DEF_ATTRIBUTES: u32 = 116; // vector<Attribute>
-pub(crate) const DEF_CODE: u32 = 120; // vector<Node> (box-of-one)
-pub(crate) const DEF_RETURNED: u32 = 124; // vector<TypeT> (box-of-one)
-pub(crate) const DEF_RUST: u32 = 128;
-pub(crate) const DEF_NATIVE: u32 = 132;
-pub(crate) const DEF_VARIABLES: u32 = 136; // inlined Function base (20 bytes)
-pub(crate) const DEF_MUTATED_CAPTURES: u32 = 156; // vector<NameRef>
-pub(crate) const DEF_SCALARS_TO_BOX: u32 = 160; // vector<NameRef>
-pub(crate) const DEF_BOUNDS: u32 = 164; // vector<integer>
-pub(crate) const DEF_FIELD_GROUPS: u32 = 168; // vector<LinkedFieldGroup>
-pub(crate) const DEF_SYNTHETIC: u32 = 172; // Option<&str>; "" = None
-pub(crate) const DEF_CAP: u32 = 176; // @PLN86 the group#right call-gate link; "" = unlinked
-pub(crate) const DEF_SUPERSEDED: u32 = 180; // @PLN102 arc C #superseded "Y"; "" = not superseded
-pub(crate) const DEF_RETURNED_NOT_NULL: u32 = 216;
-pub(crate) const DEF_PUB_VISIBLE: u32 = 217;
-pub(crate) const DEF_NULL_SAFE: u32 = 218; // @PLN46 W2 #null_safe; false = unannotated
-pub(crate) const DEF_BUILTIN: u32 = 219; // @PLN165 arc E #builtin; false = an ordinary body
-pub(crate) const DEF_OPERATOR_FORM: u32 = 220; // @PLN182 written `operator`; false = a plain `fn`
-pub(crate) const DEF_RETURNED_CONST: u32 = 221; // @FR-Const-Foreign `-> const T`; false = writable
-pub(crate) const DEF_OP_HOT: u32 = 222; // `#hot` — an operator's first-class priority (`Data::op_code`)
-pub(crate) const DEF_OP_COLD: u32 = 223; // `#cold` — its last-class priority; neither = normal
+pub(crate) const DEF_RETURNED: u32 = 120; // vector<TypeT> (box-of-one)
+pub(crate) const DEF_RUST: u32 = 124;
+pub(crate) const DEF_NATIVE: u32 = 128;
+pub(crate) const DEF_MUTATED_CAPTURES: u32 = 132; // vector<NameRef>
+pub(crate) const DEF_SCALARS_TO_BOX: u32 = 136; // vector<NameRef>
+pub(crate) const DEF_BOUNDS: u32 = 140; // vector<integer>
+pub(crate) const DEF_FIELD_GROUPS: u32 = 144; // vector<LinkedFieldGroup>
+pub(crate) const DEF_SYNTHETIC: u32 = 148; // Option<&str>; "" = None
+pub(crate) const DEF_CAP: u32 = 152; // @PLN86 the group#right call-gate link; "" = unlinked
+pub(crate) const DEF_SUPERSEDED: u32 = 156; // @PLN102 arc C #superseded "Y"; "" = not superseded
+pub(crate) const DEF_RETURNED_NOT_NULL: u32 = 192;
+pub(crate) const DEF_PUB_VISIBLE: u32 = 193;
+pub(crate) const DEF_NULL_SAFE: u32 = 194; // @PLN46 W2 #null_safe; false = unannotated
+pub(crate) const DEF_BUILTIN: u32 = 195; // @PLN165 arc E #builtin; false = an ordinary body
+pub(crate) const DEF_OPERATOR_FORM: u32 = 196; // @PLN182 written `operator`; false = a plain `fn`
+pub(crate) const DEF_RETURNED_CONST: u32 = 197; // @FR-Const-Foreign `-> const T`; false = writable
+pub(crate) const DEF_OP_HOT: u32 = 198; // `#hot` — an operator's first-class priority (`Data::op_code`)
+pub(crate) const DEF_OP_COLD: u32 = 199; // `#cold` — its last-class priority; neither = normal
 pub(crate) const DEF_NATIVE_ANSWER_TP: u32 = 96; // loft#2227 a #native heap answer's copy-out type id
-pub(crate) const DEF_C_SYMBOL: u32 = 184; // @PLN24 #c "sym"; "" = not a C binding
-pub(crate) const DEF_C_SIG: u32 = 188; // @PLN24 the declared C signature; "" = none
-pub(crate) const DEF_TYPE_PARAMS: u32 = 192; // @PLN165 D2 vector<integer>, header order
+pub(crate) const DEF_C_SYMBOL: u32 = 160; // @PLN24 #c "sym"; "" = not a C binding
+pub(crate) const DEF_C_SIG: u32 = 164; // @PLN24 the declared C signature; "" = none
+pub(crate) const DEF_TYPE_PARAMS: u32 = 168; // @PLN165 D2 vector<integer>, header order
 pub(crate) const DEF_INSTANCE_OF: u32 = 88; // @PLN165 D3 the template; -1 = not an instance
-pub(crate) const DEF_RETURNED_FACT: u32 = 200; // @PLN187 text: where the declared result names an alias
-pub(crate) const DEF_NO_PREFILL: u32 = 204; // @FR-R-CompleteWrite text: `NoPrefill::encode`
-pub(crate) const DEF_INSTANCE_ARGS: u32 = 196; // @PLN165 D3 vector<TypeT>
-pub(crate) const DEF_WIDTH32: u32 = 224; // @PLN204 the body is under the 32-bit regime
-pub(crate) const DEF_VALUE_STRUCT: u32 = 225; // @PLN91 a `value struct` (`Data::is_value_struct`)
+pub(crate) const DEF_RETURNED_FACT: u32 = 176; // @PLN187 text: where the declared result names an alias
+pub(crate) const DEF_NO_PREFILL: u32 = 180; // @FR-R-CompleteWrite text: `NoPrefill::encode`
+pub(crate) const DEF_INSTANCE_ARGS: u32 = 172; // @PLN165 D3 vector<TypeT>
+pub(crate) const DEF_WIDTH32: u32 = 200; // @PLN204 the body is under the 32-bit regime
+pub(crate) const DEF_VALUE_STRUCT: u32 = 201; // @PLN91 a `value struct` (`Data::is_value_struct`)
 /// @PLN91 `Definition::literal_const != u32::MAX`: the function's constant twin
 /// (`__const_<name>`, `@FR-R-Const`) is linked; the scope pass reads it.
-pub(crate) const DEF_CONST_LINKED: u32 = 226;
+pub(crate) const DEF_CONST_LINKED: u32 = 202;
 /// `@FR-B-RefType-Return` — `Definition::returned_ref`: declared `-> &T`, returning a caller place.
-pub(crate) const DEF_RETURNED_REF: u32 = 227;
+pub(crate) const DEF_RETURNED_REF: u32 = 203;
 /// `@FR-F-Test` (C23-R10) — `Definition::test_mark`: written `#test`.
-pub(crate) const DEF_TEST_MARK: u32 = 228;
+pub(crate) const DEF_TEST_MARK: u32 = 204;
 /// C23-R7 — `Definition::made`: the compiler made it, so the name index files it apart.
-pub(crate) const DEF_MADE: u32 = 229;
+pub(crate) const DEF_MADE: u32 = 205;
 /// @PLN91 `Function::ref_evacuations` (`@FR-H-RefHome`), flattened: holder, field, owner, type.
-pub(crate) const DEF_REF_EVACUATIONS: u32 = 208;
+pub(crate) const DEF_REF_EVACUATIONS: u32 = 184;
 /// @PLN237 `Definition::store_facts`: each store's facts, one line per store (`[state]`).
-pub(crate) const DEF_STORE_FACTS: u32 = 212;
+pub(crate) const DEF_STORE_FACTS: u32 = 188;
 /// `@FR-B-RefType-Return` — `Definition::returned_ref_param`; 65535 = not settled.
 pub(crate) const DEF_RETURNED_REF_PARAM: u32 = 104;
+
+/// `Body` record (element of `Data.bodies` = `vector<Body>`): the IR of the definition with the
+/// same number.  Inlines `Function` (`BODY_VARIABLES` base).
+pub(crate) const BODY_STRIDE: u32 = 24;
+pub(crate) const BODY_CODE: u32 = 0; // vector<Node> (box-of-one)
+pub(crate) const BODY_VARIABLES: u32 = 4; // inlined Function base (20 bytes)
 
 /// `Data` record (the root).
 pub(crate) const DATA_SOURCE: u32 = 0;
 pub(crate) const DATA_DEFINITIONS: u32 = 8; // vector<Definition>
-pub(crate) const DATA_IMPORTS: u32 = 12; // vector<AppliedImport> (loft#1359)
-pub(crate) const DATA_USE_NAMES: u32 = 16; // vector<UseName> (loft#1359)
-pub(crate) const DATA_TYPE_VAR_BOUNDS: u32 = 20; // vector<TypeVarBound>
-pub(crate) const DATA_SOURCE_LABELS: u32 = 24; // vector<UseName> (@PLN199 G0b-2)
-pub(crate) const DATA_WALK_REPLACED: u32 = 28; // vector<integer> (@PLN237 H4)
-pub(crate) const DATA_ANSWERS_ELSEWHERE: u32 = 32; // vector<integer>
-pub(crate) const DATA_PARAMS_ELSEWHERE: u32 = 36; // vector<integer>
-pub(crate) const DATA_FACTS_ELSEWHERE: u32 = 40; // vector<NameRef>
+pub(crate) const DATA_BODIES: u32 = 12; // vector<Body>, one beside each definition
+pub(crate) const DATA_IMPORTS: u32 = 16; // vector<AppliedImport> (loft#1359)
+pub(crate) const DATA_USE_NAMES: u32 = 20; // vector<UseName> (loft#1359)
+pub(crate) const DATA_TYPE_VAR_BOUNDS: u32 = 24; // vector<TypeVarBound>
+pub(crate) const DATA_SOURCE_LABELS: u32 = 28; // vector<UseName> (@PLN199 G0b-2)
+pub(crate) const DATA_WALK_REPLACED: u32 = 32; // vector<integer> (@PLN237 H4)
+pub(crate) const DATA_ANSWERS_ELSEWHERE: u32 = 36; // vector<integer>
+pub(crate) const DATA_PARAMS_ELSEWHERE: u32 = 40; // vector<integer>
+pub(crate) const DATA_FACTS_ELSEWHERE: u32 = 44; // vector<NameRef>
 /// The root record's size in bytes: a multiple of 8, as its `source` is an 8-byte number.
 pub(crate) const DATA_STRIDE: u32 = 48;
 /// What a `Data` root CLAIMS: `Store::claim` counts 8-byte words and the block
@@ -1942,7 +1946,7 @@ mod tests {
         assert_eq!(pos(ids.name_nr, "name"), NAMENR_NAME);
         assert_eq!(pos(ids.name_nr, "made"), NAMENR_MADE);
 
-        // Definition record (inlines Position + Function).
+        // Definition record (inlines Position).
         assert_eq!(u32::from(stores.size(ids.definition)), DEFINITION_STRIDE);
         assert_eq!(pos(ids.definition, "source"), DEF_SOURCE);
         assert_eq!(pos(ids.definition, "def_type"), DEF_DEF_TYPE);
@@ -1955,11 +1959,9 @@ mod tests {
         assert_eq!(pos(ids.definition, "purity"), DEF_PURITY);
         assert_eq!(pos(ids.definition, "name"), DEF_NAME);
         assert_eq!(pos(ids.definition, "attributes"), DEF_ATTRIBUTES);
-        assert_eq!(pos(ids.definition, "code"), DEF_CODE);
         assert_eq!(pos(ids.definition, "returned"), DEF_RETURNED);
         assert_eq!(pos(ids.definition, "rust"), DEF_RUST);
         assert_eq!(pos(ids.definition, "native"), DEF_NATIVE);
-        assert_eq!(pos(ids.definition, "variables"), DEF_VARIABLES);
         assert_eq!(
             pos(ids.definition, "mutated_captures"),
             DEF_MUTATED_CAPTURES
@@ -2005,9 +2007,15 @@ mod tests {
         );
         assert_eq!(pos(ids.definition, "store_facts"), DEF_STORE_FACTS);
 
+        // Body record (inlines Function).
+        assert_eq!(u32::from(stores.size(ids.body)), BODY_STRIDE);
+        assert_eq!(pos(ids.body, "code"), BODY_CODE);
+        assert_eq!(pos(ids.body, "variables"), BODY_VARIABLES);
+
         // Data record (root).
         assert_eq!(pos(ids.data, "source"), DATA_SOURCE);
         assert_eq!(pos(ids.data, "definitions"), DATA_DEFINITIONS);
+        assert_eq!(pos(ids.data, "bodies"), DATA_BODIES);
         assert_eq!(pos(ids.data, "imports"), DATA_IMPORTS);
         assert_eq!(pos(ids.data, "use_names"), DATA_USE_NAMES);
         assert_eq!(pos(ids.data, "type_var_bounds"), DATA_TYPE_VAR_BOUNDS);

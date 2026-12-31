@@ -409,7 +409,7 @@ fn closure_cascade_has_hooks(b: ir::Bundle, d: integer) -> boolean {
   for nm in ["OpFreeRef", "OpGetDbRef", "OpConvBoolFromRef", "OpStoreLive"] {
     release_only += [scope_fn::def_nr(b, nm)];
   }
-  code = b.data.definitions[cascade]!.code;
+  code = b.data.bodies[cascade]!.code;
   len(code) > 0 && runs_hooks(code[0]!, release_only)
 }
 

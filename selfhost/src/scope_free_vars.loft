@@ -2253,7 +2253,7 @@ fn reads_any(n: ir::Node, vars: vector<integer>) -> boolean {
 // Is there a `materialized_view_return` block anywhere in `n`?
 fn has_takeable_view_return(s: scope_scan::Scopes, b: ir::Bundle, f: ir::Function, n: ir::Node) -> boolean {
   match n { NdSpan { inner } => { return has_takeable_view_return(s, b, f, inner); }, _ => {} }
-  if match n { NdBlock { block } => block[0].name == "materialized_view_return" && scope_return_field::may_take(b, b.data.definitions[s.d_nr]!, s.def_code, f, block[0].operators), _ => false } {
+  if match n { NdBlock { block } => block[0].name == "materialized_view_return" && scope_return_field::may_take(b, b.data.definitions[s.d_nr]!, b.data.bodies[s.d_nr]!, s.def_code, f, block[0].operators), _ => false } {
     return true;
   }
   match n {

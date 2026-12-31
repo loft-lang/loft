@@ -221,7 +221,8 @@ pub fn compute_c_refuses(b: ir::Bundle, st: per_file::PlacedState) -> vector<tex
   }
   graph: vector<call_groups::Callees> = [];
   for d in b.data.definitions {
-    cs = call_groups::callees_of(d.code[0] ?? ir::NdNull);
+    d_body = &b.data.bodies[d#index]!;
+    cs = call_groups::callees_of(d_body.code[0] ?? ir::NdNull);
     for ec in per_file::callees_elsewhere(st, d#index) {
       if !cs.contains(ec) {
         cs += [ec];
@@ -317,7 +318,8 @@ pub fn facts_of_fn(b: ir::Bundle, program: ProgramFacts, proof: opt_non_sentinel
     return out;
   }
   def = b.data.definitions[d]!;
-  if def.def_type != 1 || len(def.code) == 0 || (def.code[0]! is NdNull) {
+  def_body = b.data.bodies[d]!;
+  if def.def_type != 1 || len(def_body.code) == 0 || (def_body.code[0]! is NdNull) {
     return out;
   }
   if scope_par_safety::sub_rule_is_pure(b, d) {

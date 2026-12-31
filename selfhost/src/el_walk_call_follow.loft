@@ -106,14 +106,14 @@ fn sets(n: ir::Node, v: integer) -> boolean {
 // again: `n` is looked at once more with the body put back.
 fn with_own_body(e: el::El, f: ir::Function, code: ir::Node, n: ir::Node, follow: el_walk_rec::FollowPlace, facts: el_place_follow::FollowBody) -> el_place_follow::FollowEffect {
   d = e.context;
-  old_vars = scope_fn::copy_function(el::def(e, d).variables);
-  old_code = [for c in el::def(e, d).code { el_ir::clone_node(c) }];
-  e.b.data.definitions[d].variables = scope_fn::copy_function(f);
-  e.b.data.definitions[d].code = [el_ir::clone_node(code)];
+  old_vars = scope_fn::copy_function(el::body(e, d).variables);
+  old_code = [for c in el::body(e, d).code { el_ir::clone_node(c) }];
+  e.b.data.bodies[d].variables = scope_fn::copy_function(f);
+  e.b.data.bodies[d].code = [el_ir::clone_node(code)];
   seen: vector<text> = [];
   does = el_place_follow::effect_of(e, f, n, follow, facts, seen);
-  e.b.data.definitions[d].variables = old_vars;
-  e.b.data.definitions[d].code = old_code;
+  e.b.data.bodies[d].variables = old_vars;
+  e.b.data.bodies[d].code = old_code;
   does
 }
 
@@ -142,14 +142,15 @@ pub fn follow_marked_calls(e: el::El) {
   e.walk_marked = [];
   for m in marked {
     def = el::def(e, m.d);
-    if len(def.code) == 0 {
+    def_body = el::body(e, m.d);
+    if len(def_body.code) == 0 {
       continue;
     }
-    vars = scope_fn::copy_function(def.variables);
-    code = el_ir::clone_node(def.code[0]!);
+    vars = scope_fn::copy_function(def_body.variables);
+    code = el_ir::clone_node(def_body.code[0]!);
     facts = el_place_follow::body_facts(e, vars, code);
     code = el_place_fixup::follow_marked(e, vars, code, m.at, m.follow, facts);
-    e.b.data.definitions[m.d].variables = vars;
-    e.b.data.definitions[m.d].code = [code];
+    e.b.data.bodies[m.d].variables = vars;
+    e.b.data.bodies[m.d].code = [code];
   }
 }

@@ -20,7 +20,8 @@ pub fn scope_bundle(b: ir::Bundle) -> vector<text> {
   refused: vector<text> = [];
   ops = ops_of(b);
   for d in b.data.definitions {
-    if d.def_type != 1 || len(d.code) == 0 {
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type != 1 || len(d_body.code) == 0 {
       continue;
     }
     // Only the program's own functions (source 1) are laid out: the library's are reached
@@ -28,21 +29,21 @@ pub fn scope_bundle(b: ir::Bundle) -> vector<text> {
     if d.source != 1 {
       continue;
     }
-    why = unsupported(d.variables);
+    why = unsupported(d_body.variables);
     if why != "" {
       refused += ["{d.name}: {why}"];
       continue;
     }
     // Every argument lives in scope 0, the frame's, which no exit frees (the arguments' scope
     // is set before the scan); a return buffer is one.
-    for v in d.variables.variables {
+    for v in d_body.variables.variables {
       if v.argument {
-        d.variables.variables[v#index].scope = 0;
+        d_body.variables.variables[v#index].scope = 0;
       }
     }
     n = Numbering { next: 1 };
-    seen: vector<boolean> = [for _ in d.variables.variables { false }];
-    code = number(d.code[0]!, n, 0, d.variables, seen);
+    seen: vector<boolean> = [for _ in d_body.variables.variables { false }];
+    code = number(d_body.code[0]!, n, 0, d_body.variables, seen);
     if !((d.returned[0] ?? ir::TyVoid) is TyVoid) {
       code = tail_return(code);
     }
@@ -51,22 +52,22 @@ pub fn scope_bundle(b: ir::Bundle) -> vector<text> {
       returned: d.returned[0] ?? ir::TyVoid,
       chain: [],
       entered: [],
-      seen: [for _ in d.variables.variables { false }],
+      seen: [for _ in d_body.variables.variables { false }],
       loop_at: -1,
       rets: 0,
       why: ""
     };
-    code = sweep_node(code, sw, d.variables);
+    code = sweep_node(code, sw, d_body.variables);
     if sw.why != "" {
       refused += ["{d.name}: {sw.why}"];
       continue;
     }
     // Last, as the Rust pass runs it: a one-op standard-library wrapper's call is its op.
     code = scope_wrapper::rewrite(b, code);
-    b.data.definitions[d#index].code = [code];
-    iv = intervals(code, d.variables, ops);
-    assign_slots(d.variables, iv, range_aliases(code, d.variables, ops), local_start(d.variables), b.open_world);
-    b.data.definitions[d#index].code = [zero_var_size(code)];
+    b.data.bodies[d#index].code = [code];
+    iv = intervals(code, d_body.variables, ops);
+    assign_slots(d_body.variables, iv, range_aliases(code, d_body.variables, ops), local_start(d_body.variables), b.open_world);
+    b.data.bodies[d#index].code = [zero_var_size(code)];
   }
   refused
 }
@@ -1205,9 +1206,10 @@ pub fn slots_report(b: ir::Bundle) -> vector<text> {
   ops = ops_of(b);
   out: vector<text> = [];
   for d in b.data.definitions {
-    if d.def_type == 1 && d.source == 1 && len(d.code) > 0 && len(d.variables.variables) > 0 {
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type == 1 && d.source == 1 && len(d_body.code) > 0 && len(d_body.variables.variables) > 0 {
       out += ["fn {d.name}:"];
-      for r in slot_rows(d.variables, intervals(d.code[0]!, d.variables, ops)) {
+      for r in slot_rows(d_body.variables, intervals(d_body.code[0]!, d_body.variables, ops)) {
         out += ["  {r}"];
       }
     }

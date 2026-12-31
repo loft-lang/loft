@@ -84,8 +84,8 @@ fn reaches_outside(data: &crate::data::Data, d: u32) -> bool {
     }
     let outside = crate::opt::names::reachable_functions(data, &[d])
         .into_iter()
-        .map(|f| data.def(f))
-        .any(|f| {
+        .any(|d| {
+            let f = data.def(d);
             // A library function an artifact carries is marked with its bridge's symbol
             // (`native_adopt::mark_exports`): loft code, not a native of its own.
             let bridged = f.native().starts_with("loft_shared_");
@@ -104,7 +104,7 @@ fn reaches_outside(data: &crate::data::Data, d: u32) -> bool {
                                 | crate::data::ImpureCategory::Io
                         )
                     ));
-            f.is_c_binding() || host || (native && f.source != crate::data::STD_SOURCE)
+            f.is_c_binding(data.body(d)) || host || (native && f.source != crate::data::STD_SOURCE)
         });
     if let Ok(mut m) = seen.lock() {
         m.insert(d, outside);

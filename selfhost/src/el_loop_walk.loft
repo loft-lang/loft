@@ -356,7 +356,7 @@ pub fn decide(e: el::El) {
   for w in e.loop_walks {
     p = opt_vr_disturb::Place { v: w.v, f: w.f, depth: w.depth };
     code = walked_body(e, w.code, p);
-    grows = body_grows(e.b, el::def(e, w.d).variables, code, p);
+    grows = body_grows(e.b, el::body(e, w.d).variables, code, p);
     if !grows && hands(e.b, code, p) {
       if !have_map {
         dmap = opt_vr_disturb::params_map(e.b);

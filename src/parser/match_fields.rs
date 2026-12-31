@@ -2067,17 +2067,16 @@ impl Parser {
         let mut removing: Vec<u32> = removals
             .iter()
             .map(|r| r.d_nr)
-            .filter(|&d| !self.data.def(d).variables.done)
+            .filter(|&d| !self.data.body(d).variables.done)
             .collect();
         removing.sort_unstable();
         removing.dedup();
         for d in removing {
             let here: Vec<&crate::scopes::HomeRemoval> =
                 removals.iter().filter(|r| r.d_nr == d).collect();
-            let mut code =
-                std::mem::replace(&mut self.data.definitions[d as usize].code, Value::Null);
+            let mut code = std::mem::replace(&mut self.data.bodies[d as usize].code, Value::Null);
             crate::scopes::insert_home_removals(&self.data, &mut code, &here);
-            self.data.definitions[d as usize].code = code;
+            self.data.bodies[d as usize].code = code;
         }
     }
 
@@ -2171,7 +2170,7 @@ impl Parser {
             .places
             .iter()
             .map(|p| p.d_nr)
-            .filter(|&d| !self.data.def(d).variables.done)
+            .filter(|&d| !self.data.body(d).variables.done)
             .collect();
         placing.sort_unstable();
         placing.dedup();
@@ -2185,7 +2184,7 @@ impl Parser {
         for d in placing {
             // `@FR-H-RefHome` — a literal or call result written into a holder that outlives
             // it is built in the holder's store, by a fresh variable that borrows the holder.
-            let def = &mut self.data.definitions[d as usize];
+            let def_body = &mut self.data.bodies[d as usize];
             let mut here = Vec::new();
             for p in found.places.iter().filter(|p| p.d_nr == d) {
                 if here
@@ -2196,41 +2195,47 @@ impl Parser {
                 {
                     continue;
                 }
-                let tp = crate::scopes::borrowing(def.variables.tp(p.home), p.host);
+                let tp = crate::scopes::borrowing(def_body.variables.tp(p.home), p.host);
                 if p.own {
                     // The local itself borrows the holder's store: no free is emitted for it.
-                    def.variables.set_type(p.home, tp.clone());
+                    def_body.variables.set_type(p.home, tp.clone());
                     here.push((p, p.home, tp));
                     continue;
                 }
-                let fresh = def.variables.copy_variable(p.home);
+                let fresh = def_body.variables.copy_variable(p.home);
                 // Its own name: the native backend names a local by it, and a second
                 // `__ref_p2_1` would shadow the temporary the exit frees.
-                def.variables.rename(fresh, &format!("__place_{fresh}"));
-                def.variables.set_type(fresh, tp.clone());
+                def_body
+                    .variables
+                    .rename(fresh, &format!("__place_{fresh}"));
+                def_body.variables.set_type(fresh, tp.clone());
                 here.push((p, fresh, tp));
             }
             if let Some(ops) = &ops {
-                crate::scopes::apply_places(&mut def.variables, &mut def.code, &here, ops);
+                crate::scopes::apply_places(
+                    &mut def_body.variables,
+                    &mut def_body.code,
+                    &here,
+                    ops,
+                );
             }
         }
         for &(d, v) in &found.named {
-            if !self.data.def(d).variables.done {
-                self.data.definitions[d as usize]
-                    .variables
-                    .mark_ref_named(v);
+            if !self.data.body(d).variables.done {
+                self.data.bodies[d as usize].variables.mark_ref_named(v);
             }
         }
         for e in &found.evacuations {
-            if self.data.def(e.d_nr).variables.done {
+            if self.data.body(e.d_nr).variables.done {
                 continue;
             }
             // `@FR-H-RefHome` — a record a parameter's reference names is copied out of its
             // home before the home's store is freed; the store stays the home's own.
-            let def = &mut self.data.definitions[e.d_nr as usize];
+            let def_body = &mut self.data.bodies[e.d_nr as usize];
             for &owner in &e.owners {
-                def.variables.mark_ref_home(owner);
-                def.variables
+                def_body.variables.mark_ref_home(owner);
+                def_body
+                    .variables
                     .add_ref_evacuation(e.holder, e.fld, owner, e.tp);
             }
         }
@@ -2239,7 +2244,7 @@ impl Parser {
             .hoists
             .iter()
             .map(|h| h.d_nr)
-            .filter(|&d| !self.data.def(d).variables.done)
+            .filter(|&d| !self.data.body(d).variables.done)
             .collect();
         fresh.sort_unstable();
         fresh.dedup();
@@ -2248,9 +2253,9 @@ impl Parser {
             let mut here: Vec<&crate::scopes::Hoist> =
                 found.hoists.iter().filter(|h| h.d_nr == d).collect();
             here.sort_by_key(|h| h.block);
-            let def = &mut self.data.definitions[d as usize];
+            let def_body = &mut self.data.bodies[d as usize];
             for h in &here {
-                def.variables.mark_ref_home(h.owner);
+                def_body.variables.mark_ref_home(h.owner);
             }
             let mut inserts: Vec<&crate::scopes::Hoist> = Vec::new();
             for h in here.into_iter().filter(|h| h.insert) {
@@ -2258,7 +2263,7 @@ impl Parser {
                     inserts.push(h);
                 }
             }
-            crate::scopes::insert_hoists(&mut def.code, &inserts);
+            crate::scopes::insert_hoists(&mut def_body.code, &inserts);
         }
     }
 

@@ -150,7 +150,7 @@ fn changes(e: el::El, from: integer, callee: integer, param: integer, rest: vect
   if el::def(e, callee).position.file != el::def(e, from).position.file {
     return true;
   }
-  body = el::def(e, callee).code[0] ?? ir::NdNull;
+  body = el::body(e, callee).code[0] ?? ir::NdNull;
   written: vector<Path> = [];
   written_places(e, body, param, link_param(e, callee, param), memo, written);
   if len(written) == 0 {
@@ -310,7 +310,7 @@ pub fn check_compound_writes(e: el::El) {
     for h in c.handed {
       if changes(e, c.def_nr, h.callee, h.param, h.rest, memo) {
         by = el_dispatch::original_name(el::def(e, h.callee).name);
-        nm = root_name(el::def(e, c.def_nr).variables, c.root);
+        nm = root_name(el::body(e, c.def_nr).variables, c.root);
         op = c.op;
         way_out = if (el::def(e, h.callee).returned[0] ?? ir::TyVoid) is TyVoid { "make that change first, in a statement of its own" } else { "take the value first (`x = {by}(…);`), then use `x` here" };
         el::diag_error(e, c.at, "`{by}` changes '{nm}' where this `{op}` writes it, so the line does not say which value counts: {way_out}");

@@ -289,7 +289,8 @@ fn arm_callref_lift_type(s: scope_scan::Scopes, b: ir::Bundle, val: ir::Node, f:
     return no_bind();
   }
   def = b.data.definitions[callee!]!;
-  if !binds::has_code(def) || def.returned_ref || scope_inline_returns::callref_capture_blocks(s, b, val) {
+  def_body = b.data.bodies[callee!]!;
+  if !binds::has_code(def_body) || def.returned_ref || scope_inline_returns::callref_capture_blocks(s, b, val) {
     return no_bind();
   }
   ret = def.returned[0] ?? ir::TyVoid;
@@ -1579,14 +1580,15 @@ fn amp_writeback_owned_copy(s: scope_scan::Scopes, b: ir::Bundle, items: vector<
     return false;
   }
   callee = b.data.definitions[outer_call]!;
+  callee_body = b.data.bodies[outer_call]!;
   if arg_idx >= len(callee.attributes) {
     return false;
   }
-  pv = binds::var_named(callee.variables, callee.attributes[arg_idx]!.name);
-  if pv == 65535 || !(scope_fn::tp(callee.variables, pv) is TyRefVar) {
+  pv = binds::var_named(callee_body.variables, callee.attributes[arg_idx]!.name);
+  if pv == 65535 || !(scope_fn::tp(callee_body.variables, pv) is TyRefVar) {
     return false;
   }
-  if len(callee.code) == 0 || !sets_var(callee.code[0]!, pv) {
+  if len(callee_body.code) == 0 || !sets_var(callee_body.code[0]!, pv) {
     return false;
   }
   // A struct-ENUM place is a record in the holder's bytes as a struct field is, read through
@@ -1798,11 +1800,12 @@ fn reads_no_state(s: scope_scan::Scopes, b: ir::Bundle, operand: ir::Node, hoist
     NdVar { n: v } => !value_type_of(scope_fn::tp(f, v)) || !ops_write(s, hoisted, v),
     NdCall { def_nr, args } => {
       d = b.data.definitions[def_nr]!;
+      d_body = b.data.bodies[def_nr]!;
       nm = d.name;
       if nm == "OpCreateStack" {
         return len(args) > 0 && scope_fn::is_var(args[0]!);
       }
-      value_operator = nm.starts_with("Op") && !binds::has_code(d) && value_type_of(d.returned[0] ?? ir::TyVoid)
+      value_operator = nm.starts_with("Op") && !binds::has_code(d_body) && value_type_of(d.returned[0] ?? ir::TyVoid)
         && (len(d.attributes) > 0 || nm.ends_with("FromNull"));
       if value_operator {
         for at in d.attributes {
@@ -2128,7 +2131,7 @@ fn callee_writes_vector(b: ir::Bundle, d: integer, k: integer, depth: integer) -
     }
     return false;
   }
-  code = b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  code = b.data.bodies[d]!.code[0] ?? ir::NdNull;
   scope_fn::is_null(code) || writes_vector_at(b, code, k, depth)
 }
 
@@ -2141,6 +2144,7 @@ fn scalar_param(b: ir::Bundle, d: integer, k: integer) -> boolean {
 // writes at some depth, as `k:<depths>`.
 pub fn vector_writes_fact(b: ir::Bundle, d: integer) -> text {
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   out: vector<text> = [];
   for k in 0..len(def.attributes) {
     if scalar_param(b, d, k) {
@@ -2148,7 +2152,7 @@ pub fn vector_writes_fact(b: ir::Bundle, d: integer) -> text {
     }
     depths = "";
     for t in 1..=WRITES_DEPTH {
-      if writes_vector_at(b, def.code[0]!, k, t) {
+      if writes_vector_at(b, def_body.code[0]!, k, t) {
         depths += "{t}";
       }
     }

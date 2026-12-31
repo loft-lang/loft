@@ -267,7 +267,7 @@ fn main_ir(src: &str) -> String {
     let mut state = loft::state::State::new(p.database);
     loft::compile::byte_code(&mut state, &mut p.data);
     let main = p.data.def_nr("n_main");
-    format!("{:?}", p.data.def(main).code())
+    format!("{:?}", p.data.body(main).code())
 }
 
 /// The non-null facts `leaf_inline` reasons with are about ONE program: a callee's "every

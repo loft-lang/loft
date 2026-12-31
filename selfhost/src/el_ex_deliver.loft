@@ -2200,7 +2200,7 @@ fn renumbered_tail_ref(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
   match el_ir::unspan(el_ex_base::defining_call_node(n) ?? n) {
     NdCall { def_nr, args } => {
       w = el_ex_base::hidden_ref_arg(vars, args);
-      bodied = def_nr >= 0 && !((el::def(e, def_nr).code[0] ?? ir::NdNull) is NdNull) && !el_ex_text_return::forwards_foreign_store(e, def_nr, 0);
+      bodied = def_nr >= 0 && !((el::body(e, def_nr).code[0] ?? ir::NdNull) is NdNull) && !el_ex_text_return::forwards_foreign_store(e, def_nr, 0);
       same = w >= 0 && !vars.vars[w]!.argument && el_types::without_deps(el_vars::tp(vars, w)) == el_types::without_deps(el_vars::tp(vars, buf));
       if bodied && same && !el_ir::reads_var(n, buf) && temp_subject_call(e, vars, n) < 0 { w } else { -1 }
     },

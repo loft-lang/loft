@@ -198,11 +198,12 @@ fn buffer_uses(data: &Data, stores: &Stores, code: &Value, shape: &Shape) -> (us
 
 fn compute_shape(data: &Data, stores: &Stores, d_nr: u32, vo: i64) -> Option<Shape> {
     let def = data.def(d_nr);
-    if !def.is_loft_defined() || matches!(def.returned().base(), Type::Iterator(..)) {
+    let def_body = data.body(d_nr);
+    if !def.is_loft_defined(def_body) || matches!(def.returned().base(), Type::Iterator(..)) {
         return None;
     }
     let rb = crate::opt::attrs::retbuf_var(data, d_nr)?;
-    let vars = def.variables();
+    let vars = def_body.variables();
     let Type::Reference(rd, _) = vars.tp(rb).base() else {
         return None;
     };
@@ -247,7 +248,7 @@ fn compute_shape(data: &Data, stores: &Stores, d_nr: u32, vo: i64) -> Option<Sha
         vt,
         scalars,
     };
-    let (total, accounted, bad) = buffer_uses(data, stores, def.code(), &shape);
+    let (total, accounted, bad) = buffer_uses(data, stores, def_body.code(), &shape);
     if bad || accounted != total {
         if trace() {
             eprintln!(
@@ -792,7 +793,7 @@ pub fn site<'a>(
         levels.push((pre, post, else_v));
     }
     // The calls' arguments: no reach into the container; a scalar of an earlier result named.
-    let reach = crate::opt::body_writes::views(data.def(d_nr).variables(), container);
+    let reach = crate::opt::body_writes::views(data.body(d_nr).variables(), container);
     let mut args_rw: Vec<Vec<Value>> = Vec::new();
     for w in &wins {
         let mut out = Vec::new();
@@ -810,7 +811,7 @@ pub fn site<'a>(
     }
     // The results belong to the window: every mention of them lies inside it.
     let w0 = &wins[0];
-    if !owned_by_window(&ops[w0.first..=w0.last], data.def(d_nr).code(), &rs) {
+    if !owned_by_window(&ops[w0.first..=w0.last], data.body(d_nr).code(), &rs) {
         return None;
     }
     let top = nest(&wins, shapes, args_rw, dests, levels)?;

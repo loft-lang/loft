@@ -82,11 +82,12 @@ pub fn refused_appends(b: ir::Bundle, from: integer) -> vector<RefusedAppend> {
     return out;
   }
   for d in b.data.definitions {
-    if d#index < from || d.def_type != 1 || len(d.code) == 0 || !calls_op(d.code[0]!, op_append) {
+    d_body = &b.data.bodies[d#index]!;
+    if d#index < from || d.def_type != 1 || len(d_body.code) == 0 || !calls_op(d_body.code[0]!, op_append) {
       continue;
     }
-    cx = new_census(b, d#index, d);
-    scan_census(b, cx, d.code[0]!);
+    cx = new_census(b, d#index, d, d_body);
+    scan_census(b, cx, d_body.code[0]!);
     for r in cx.refused {
       if len([for o in out if o == r { 1 }]) == 0 {
         out += [r];
@@ -111,10 +112,10 @@ fn calls_op(n: ir::Node, op: integer) -> boolean {
   false
 }
 
-fn new_census(b: ir::Bundle, d_nr: integer, d: ir::Definition) -> Census {
+fn new_census(b: ir::Bundle, d_nr: integer, d: ir::Definition, d_body: ir::Body) -> Census {
   Census {
     d_nr: d_nr,
-    fr: new_frame(b, d, d.code[0]!, scope_fn::def_nr(b, "OpCreateStack")),
+    fr: new_frame(b, d, d_body, d_body.code[0]!, scope_fn::def_nr(b, "OpCreateStack")),
     copy_d: scope_fn::def_nr(b, "OpCopyRecord"),
     op_append: scope_fn::def_nr(b, "OpAppendVector"),
     op_len_vec: scope_fn::def_nr(b, "OpLengthVector"),
@@ -141,17 +142,18 @@ pub fn lease_calls(b: ir::Bundle, from: integer, settled: vector<boolean>) {
     return;
   }
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     d_nr = d#index;
-    if d_nr < from || !(settled[d_nr] ?? false) || d.def_type != 1 || len(d.code) == 0 {
+    if d_nr < from || !(settled[d_nr] ?? false) || d.def_type != 1 || len(d_body.code) == 0 {
       continue;
     }
-    code = d.code[0]!;
-    cx = new_census(b, d_nr, d);
+    code = d_body.code[0]!;
+    cx = new_census(b, d_nr, d, d_body);
     scan_census(b, cx, code);
     if len(cx.sites_node) == 0 {
       continue;
     }
-    b.data.definitions[d_nr].code = [insert_lease_calls(code, cx.sites_node, cx.sites_call)];
+    b.data.bodies[d_nr].code = [insert_lease_calls(code, cx.sites_node, cx.sites_call)];
   }
 }
 
@@ -179,8 +181,8 @@ fn collection_copy_tail_nr(b: ir::Bundle, elem: ir::TypeT) -> integer {
 }
 
 // The frame facts the lease pass reads for one function body.
-fn new_frame(b: ir::Bundle, def: ir::Definition, code: ir::Node, create_stack: integer) -> Frame {
-  f = def.variables;
+fn new_frame(b: ir::Bundle, def: ir::Definition, def_body: ir::Body, code: ir::Node, create_stack: integer) -> Frame {
+  f = def_body.variables;
   buffers: vector<integer> = [];
   for v in 0..scope_fn::count(f) {
     if scope_fn::is_argument(f, v) {
