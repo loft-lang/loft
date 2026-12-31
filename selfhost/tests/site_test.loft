@@ -7,7 +7,10 @@
 // CHANNEL: the text of each page.  On this checkout and the registry of 2026-12-27 all 227 files are the
 // Rust `gendoc`'s, byte for byte.
 // @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/loft_syntax/src
+use crt_os;
 use doc_page;
+use scratch;
+use site;
 use site_libs;
 use site_pages;
 use site_std;
@@ -133,4 +136,48 @@ fn test_a_hand_written_page_is_read_back() {
     "=== A & b\n\nUse `a_b` or *c\\_d*, there.\n\n```\nx < y\n```\n\n- one\n- two\n\n==== C\n\n");
   shown(site_typst::comparison("<article><p>In short.</p><h2 id=\"n\">12. No_w</h2><pre><code>a</code></pre><pre class=\"rust-pre\"><code>b &lt;T&gt;\n</code></pre><p class=\"up\">Good.</p></article><p class=\"down\">no</p>", "rust", "rust"),
     "In short.\n\n=== No\\_w\n\n```rust\na\n```\n\n```rust\nb <T>\n```\n\nGood.\n\n");
+}
+
+// ---- The pages that are committed
+
+// A page of a package, which stands here as the registry was when it was made.
+fn of_the_registry(name: text) -> boolean { name.ends_with(".html") && name.starts_with("lib-") || name == "libraries.html" }
+
+// (The last entry of a list has no comma, whichever it is.)
+fn without_libraries(content: text) -> text { [for l in content.split('\n') if !l.contains("url:\"lib-") && !l.contains("/lib-") { if l.ends_with(",") { l[..-1] } else { l } }].join("\n") }
+
+// Every file of `doc/` itself: the generator writes in no folder below it.
+fn files_of(dir: text) -> vector<text> { [for n in list_dir(dir) ?? [] if is_file("{dir}/{n}") { n }] }
+
+fn copied(from: text, to: text) {
+  _ = mkdir_all(to);
+  for n in files_of(from) {
+    // An image has no text, and the generator reads none.
+    content = file("{from}/{n}").content();
+    if content != null { assert(file("{to}/{n}").write(content!).ok(), "copy {from}/{n}"); }
+  }
+}
+
+fn test_the_committed_pages_are_what_the_generator_makes() {
+  root = if exists("default/01_code.loft") { "." } else { "../.." };
+  dir = "{temp_dir() ?? "."}/loft-pages-{now()}-{ticks()}";
+  for from in ["doc", "default", "tests/docs"] { copied("{root}/{from}", "{dir}/{from}"); }
+  _ = file("{dir}/index.json").write("{{\"schema_version\": 1, \"updated\": \"2026-01-01\", \"packages\": {{}}}}");
+  crt_os::set_env("LOFT_REGISTRY_URL", "file://{dir}/index.json");
+  crt_os::set_env("LOFT_HOME", "{dir}/home");
+  problem = site::write(dir);
+  assert(problem == "", problem);
+  drift: vector<text> = [];
+  made = files_of("{dir}/doc");
+  for n in made {
+    if of_the_registry(n) { continue; }
+    now_here = file("{root}/doc/{n}").content();
+    if now_here == null { drift += ["{n} is generated but not committed"]; continue; }
+    fresh = file("{dir}/doc/{n}").content() ?? "";
+    same = if n == "search-index.js" || n == "sitemap.xml" { without_libraries(fresh) == without_libraries(now_here!) } else { fresh == now_here! };
+    if !same { drift += ["{n} differs"]; }
+  }
+  scratch::remove_tree(dir);
+  assert(len(made) > 50, "{len(made)} files");
+  assert(len(drift) == 0, "the committed pages are not what the generator makes of this tree: run `gendoc` and commit what it writes: {drift}");
 }

@@ -6616,3 +6616,51 @@ advice[omitted-field-zero]: `Release` literal omits the fields `minor`, `patch`,
 %%^
 
 note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+=== a_group_stated_twice_in_a_stores_layout
+--- file a.loft
+struct T { k: integer, n: text }
+struct W { a: integer, items: hash<T[k]>, by_n: index<T[n]> }
+fn main() {
+  w = W { a: 5 };
+  w.items += [T { k: 1, n: "one" }, T { k: 2, n: "two" }];
+  println("saved {store_persist_copy(w, "a.store")}");
+  s = file("a.store.dschema").content() ?? "";
+  long = "2"; for _i in 0..399 { long += ",2"; }
+  file("a.store.dschema").write(s.replace("W.items\tgroup=2\n", "W.items\tgroup={long}\nW.items\tgroup=2\n"));
+  println("{(file("a.store.dschema").content() ?? "").len() > s.len() + 700}");
+}
+--- loft 0 --interpret a.loft
+saved true
+true
+warning[dropped-result]: the result of `write` is dropped: nothing reads it
+  --> a.loft:9:3
+  |
+9 |   file("a.store.dschema").write(s.replace("W.items\tgroup=2\n", "W.items\tgroup={long}\nW.items\tgroup=2\n"));
+  |   ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+--- file b.loft
+struct T { k: integer, n: text }
+struct W { a: integer, items: hash<T[k]>, by_n: index<T[n]>, b: integer }
+fn main() {
+  w = W {};
+  if !store_load(w, "a.store") { println("not loaded"); return; }
+  println("{w.a} {w.b} {len(w.items)} {w.items[2].n}");
+}
+--- copy a.store c.store
+--- copy a.store.dschema c.store.dschema
+--- copy a.store e.store
+--- copy a.store.dschema e.store.dschema
+--- loft 0 --interpret --no-warnings b.loft
+5 0 2 two
+--- move c.store a.store
+--- move c.store.dschema a.store.dschema
+--- loft 0 --native --no-warnings b.loft
+5 0 2 two
+--- move e.store a.store
+--- move e.store.dschema a.store.dschema
+--- needs asan
+--- loft 0 --no-warnings --native-emit b.c b.loft
+--- run 0 cc -std=c11 -O1 -g -pthread -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -DLOFT_CALL_CHAIN -w -I<loft>/src/c b.c -o b -lm -ldl
+--- run 0 ASAN_OPTIONS=detect_leaks=0 <d>/b
+5 0 2 two

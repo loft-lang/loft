@@ -42,6 +42,7 @@ use diagnostics;
 use el_ex_operator;
 use el_ex_if;
 use el_ex_member;
+use el_ex_null;
 use el_ex_object;
 use el_ex_vector;
 use el_ex_tuple;
@@ -112,7 +113,8 @@ pub fn size_call(e: el::El, list: vector<ir::Node>, t: ir::TypeT) -> Ex? {
 // the lowering is each instance's (`tvinsert`, loft#1537).  An element that reads the vector it
 // is inserted into is staged first, a vector of vectors appends, a linked group links the
 // record: not carried.
-pub fn insert_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types: vector<ir::TypeT>) -> Ex {
+// `value` is the syntax node of what is stored: a warning about it points there (`@FR-N-Store`).
+pub fn insert_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types: vector<ir::TypeT>, value: integer) -> Ex {
   if el_trace::on() {
     el_trace::route(e, "parse_insert");
   }
@@ -125,7 +127,13 @@ pub fn insert_call(e: el::El, vars: el_vars::Vars, list: vector<ir::Node>, types
       if el_types::type_var(e, el_types::base(inner)) >= 0 {
         return ex(el_ir::v_block(list, types[0] ?? ir::TyVoid, "tvinsert"), ir::TyVoid);
       }
+      prev_what = e.nstore_what;
+      prev_from = e.nstore_at;
+      e.nstore_what = "the element `insert` stores";
+      e.nstore_at = if value >= 0 { el_ex_null::value_start(e, value) } else { -1 };
       w = vector_insert(e, vars, list[0]!, list[1]!, ex(list[2]!, types[2] ?? ir::TyVoid), inner, types[0] ?? ir::TyVoid);
+      e.nstore_what = prev_what;
+      e.nstore_at = prev_from;
       if w != null {
         return ex(w!, ir::TyVoid);
       }

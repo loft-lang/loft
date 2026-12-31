@@ -350,7 +350,7 @@ pub fn tuple_lit(e: el::El, vars: el_vars::Vars, elems: vector<integer>) -> Ex {
     // (`(mk(4))` is that call, and so is one through a function value or of a generic's instance.)
     un = unparen(e, n);
     is_call_syn = (e.p.nodes[un] is SCall) || (e.p.nodes[un] is SAs) || match e.p.nodes[un] { SMember { call: mc } => mc, _ => false };
-    is_user_call = if e.first_pass { is_call_syn } else { match el_ir::unspan(x.code) { NdCall { def_nr: cd, args: _ } => el::def(e, cd).name.starts_with("n_") || el::def(e, cd).name.starts_with("t_") || el::def(e, cd).name == "OpCastVectorFromText" || el::def(e, cd).name == "OpCastVectorFromTextStrict" || binds::is_loft_defined(el::def(e, cd), el::body(e, cd)), NdCallRef { args: _ } => true, _ => false } };
+    is_user_call = if e.first_pass { is_call_syn } else { match el_ir::unspan(x.code) { NdCall { def_nr: cd, args: _ } => binds::loft_named(el::def(e, cd).name) || el::def(e, cd).name == "OpCastVectorFromText" || el::def(e, cd).name == "OpCastVectorFromTextStrict" || binds::is_loft_defined(el::def(e, cd), el::body(e, cd)), NdCallRef { args: _ } => true, _ => false } };
     call_rec = (ux_tp is TyReference || el_convert::struct_enum(ux_tp) || keyed_kind(ux_tp) || match ux_tp { TyOptional { inner } => el_types::unrewritten(inner) is TyReference || el_convert::struct_enum(el_types::unrewritten(inner)) || keyed_kind(el_types::unrewritten(inner)), _ => false }) && is_user_call;
     // `@FR-O-Borrow` — a call whose result is a view of a visible parameter (`id(x)`, a walk
     // down `x`) answers that view: the member keeps the call's borrow (`ref(Node)["x"]`), as

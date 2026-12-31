@@ -1,0 +1,27 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — `loft --measure <report> <program>`: what the program says and how it ends is handed on, and the report holds
+// the memory of that program, not of the one that started it.
+//
+// CHANNEL: the two streams, the exit code, and the number in the report.
+// WITNESS: a report above 100 MB, where the test itself holds 300.
+// HOLDS: an operating system that tells no peak; Windows, whose shell has a runtime of its own beside it.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib selfhost/src
+use kept_files;
+use process;
+use said;
+
+fn test_a_child_of_a_large_process_reports_its_own_peak() {
+  if kept_files::on_windows() { return; }
+  held = [7; 40000000];
+  report = "{temp_dir() ?? "."}/loft-measured-{ticks()}";
+  c: process::Command = "{process::path(said::beside())} --measure {process::path(report)} sh -c {"echo out; echo err >&2; exit 7"}";
+  c.refused = "";
+  r = c.run(timeout: 60000);
+  told = file(report).content() ?? "";
+  _ = delete(report);
+  assert(r.code == 7 && r.stdout == "out\n" && r.stderr == "err\n", "{r.code} <{r.stdout}> <{r.stderr}>");
+  kib = told.trim() as integer? ?? 0;
+  assert(kib >= 100 && kib < 100000, "a small shell takes {told} KiB, where the test holds {len(held) * 8 / 1024}");
+}

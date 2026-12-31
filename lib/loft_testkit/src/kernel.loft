@@ -1,0 +1,60 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — a program that serves (`engine_host`), spoken to by bash over `/dev/tcp`: the words a test's script may use, and
+// the run of both.  A frame's mask is four zeros, so what it holds is sent as it reads.
+
+use process;
+use said;
+
+// `open <fd> <target>` a connection, `say <fd> <text>` a frame, `hear <fd>` the next one's text, `up <tool…>` a
+// tool under a time bound.  `ask <fd> <text>` says and hears; `ready <fd> <question> <building> <done>` asks until the
+// answer is the last; `over <fd>` waits until the other end closes; `again <fd> <target>` dials until it is served;
+// `told <text>` waits until the program wrote that; `edit <file>` makes that file the program.  What the server
+// answered the last peer that came in stands in `ACCEPT` and `UDP` (`<cid>:<key>`).
+pub const KNOWS = `set -u; cd "$1"; export LC_ALL=C LOFT_OFFLINE=1
+up() {{ if command -v timeout >/dev/null; then timeout 40 "$@"; else "$@"; fi; }}
+dial() {{ eval "exec $1<>/dev/tcp/127.0.0.1/$P"; }}
+ask_up() {{ printf 'GET %s HTTP/1.1\\r\\nHost: localhost:%s\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Version: 13\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\n\\r\\n' "$2" $P >&$1; up=1; while IFS= read -t 20 -r -u $1 l; do case $l in *" 101 "*) up=0 ;; X-Loft-UDP:*) UDP=${{l#*: }}; UDP=${{UDP%$'\\r'}} ;; Sec-WebSocket-Accept:*) ACCEPT=${{l#*: }}; ACCEPT=${{ACCEPT%$'\\r'}} ;; $'\\r') break ;; esac; done; return $up; }}
+open() {{ dial $1; ask_up $1 "$2"; }}
+say() {{ printf "\\\\x81\\\\x$(printf %02x $((128 + ${{#2}})))\\\\x00\\\\x00\\\\x00\\\\x00$2" >&$1; }}
+hear() {{ n=$(up dd bs=1 count=2 <&$1 2>/dev/null | od -An -tu1 | awk '{{print $2}}'); [ "$n" = 126 ] && n=$(up dd bs=1 count=2 <&$1 2>/dev/null | od -An -tu1 | awk '{{print $1 * 256 + $2}}'); [ -n "$n" ] && up dd bs=1 count=$n <&$1 2>/dev/null; echo; }}
+ask() {{ say $1 "$2"; hear $1; }}
+ready() {{ for k in $(seq 900); do r=$(ask $1 "$2"); [ "$r" = "$4" ] && {{ echo ready; return; }}; [ "$r" = "$3" ] || break; sleep 0.2; done; echo "not ready: $r"; }}
+over() {{ up cat <&$1 >/dev/null; eval "exec $1>&-"; }}
+again() {{ for k in $(seq 300); do if (dial 9) 2>/dev/null && dial $1 2>/dev/null; then ask_up $1 "$2" && return; fi; sleep 0.1; done; echo "never back"; }}
+told() {{ for k in $(seq 300); do grep -qF "$1" out && return; sleep 0.1; done; echo "never told: $1"; }}
+edit() {{ cat "$1" >p.loft; }}
+`;
+
+pub fn shell() -> boolean {
+  c: process::Command = "x";
+  c.argv = ["bash", "-c", "exec 3<>/dev/null"];
+  c.refused = "";
+  c.run(timeout: 20000).ok
+}
+
+// Ends what still runs of the program in the folder of this shell: a build it handed over to is no child of it.
+const ENDS = `for p in $(ps axeww -o pid=,command= 2>/dev/null | grep -F "$1/" | grep -v 'seq 900' | awk '{{print $1}}'); do
+  [ "$p" = $$ ] || kill -9 "$p" 2>/dev/null
+done
+`;
+
+// The program `src` serves (its port is `PORT` in it) while the shell does what `script` says; what that printed.  `others` stand beside it
+// as `v1.loft`, `v2.loft` and on, for the script to put in its place.
+pub fn heard(src: text, road: text, env: text, script: text, others: vector<text> = []) -> text {
+  d = "{temp_dir() ?? "."}/loft_kernel_{ticks()}";
+  assert(mkdir_all(d).ok(), d);
+  port = 20000 + (ticks() % 20000);
+  _ = file("{d}/p.loft").write(src.replace("PORT", "{port}"));
+  for o in others { _ = file("{d}/v{o#index + 1}.loft").write(o.replace("PORT", "{port}")); }
+  start = "P={port}\n{env} \"$2\" --no-warnings --lib \"$3\" {road} p.loft > out 2>&1 &\nG=$!\nfor k in $(seq 600); do (exec 9<>/dev/tcp/127.0.0.1/$P) 2>/dev/null && break; kill -0 $G 2>/dev/null || break; sleep 0.1; done\n";
+  c: process::Command = "x";
+  c.argv = ["bash", "-c", "{KNOWS}\n{start}{script}\nkill $G 2>/dev/null; wait $G 2>/dev/null\n{ENDS}\ncat out", "sh", d, said::beside(), "{source_dir()}/../../lib"];
+  c.refused = "";
+  r = c.run(timeout: 250000);
+  said::clear_dir(d);
+  assert(!r.timed_out, "{road}: no end\n{r.stdout}{r.stderr}");
+  "{r.stdout}{r.stderr}"
+}

@@ -16,14 +16,14 @@ fn told(home: text, args: vector<text>, log: text) -> text {
 
 fn test_who_holds_the_key_signs_and_nobody_else() {
   d = "{temp_dir() ?? "."}/loft-maintain-{now()}-{ticks()}";
-  _ = mkdir_all("{d}/trust-root");
+  _ = mkdir_all("{d}/.loft/trust-root");
   script = "{d}/script.sh";
   log = "{d}/log";
   _ = file(script).write("echo \"$LOFT_REGISTRY_SIGNER|$*\" > '{log}'\nexit 5\n");
   crt::set_env("LOFT_MAINTAIN_REGISTRY_SCRIPT", script);
   assert(told(d, ["one"], log) == "|--dry-run one", file(log).content() ?? "");
   assert(told(d, ["--yes"], log) == "|--yes", "as it was asked");
-  _ = file("{d}/trust-root/registry-signing-key.bin").write("k");
+  _ = file("{d}/.loft/trust-root/registry-signing-key.bin").write("k");
   assert(told(d, ["one"], log) == "file|--yes one", file(log).content() ?? "");
   assert(told(d, ["--dry-run"], log) == "file|--dry-run", "only looking");
   crt::set_env("LOFT_REGISTRY_SIGNER", "ssh");

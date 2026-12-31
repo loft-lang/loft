@@ -1,0 +1,32 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// What comes back out of a store image (doc/claude/DATABASE_STORES.md): each kind of collection.
+// Its holes are in `image_reload_test.loft`, its size and its order in `image_content_test.loft`.  The programs are in
+// `tests/scripts/`, for each says what it holds; `images_test.loft` has the runs that read what another wrote.
+//
+// CHANNEL: what each run prints, and the size and the bytes of the file.
+// WITNESS: the run whose answer is another, by mode.
+// HOLDS: every program, interpreted and built.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use image_files;
+use said;
+
+// Each kind of collection comes out of an image with what went in.
+fn test_each_kind_of_collection_is_kept() {
+  for how in ["--interpret", "--native"] {
+    for kind in ["hash", "sorted", "index", "nested", "trie", "spatial"] {
+      d = image_files::scratch();
+      at = "LOFT_PERSIST_TEST_PATH={d}/k.store";
+      wrote = image_files::ran(how, "{image_files::scripts()}/store_compact_kinds.loft", [at, "KIND={kind}"]);
+      read = image_files::ran(how, "{image_files::scripts()}/store_compact_kinds.loft", [at, "KIND={kind}", "MODE=reload"]);
+      for key in ["count", "sum", "sound"] {
+        got = image_files::field(read.stdout, "kind ", key);
+        assert(got != "" && got != "0" && got == image_files::field(wrote.stdout, "kind ", key), "{how} {kind} {key}: {wrote.stdout}{read.stdout}");
+      }
+      assert(image_files::field(read.stdout, "kind ", "sound") == "true", "{how} {kind}: {read.stdout}");
+      assert(!read.stderr.contains("not compacted") || read.stderr.contains("image floor") || read.stderr.contains("dense") || read.stderr.contains("slack inside"), "{how} {kind}: {read.stderr}");
+      said::clear_dir(d);
+    }
+  }
+}

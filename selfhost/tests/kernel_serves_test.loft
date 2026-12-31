@@ -13,42 +13,10 @@
 // mask let through, no bound on what a pump reads of one peer; each fails the test that names it.
 use process;
 use said;
+use kernel;
 
 const BOTH = ["--interpret", "--native"];
 const TOKEN = "00112233445566778899aabbccddeeff";
-
-// `open <fd> <target>` a connection, `say <fd> <text>` a frame, `hear <fd>` the next one's text, `up <tool…>` a
-// tool under a time bound.
-const KNOWS = `set -u; cd "$1"; export LC_ALL=C LOFT_OFFLINE=1
-up() {{ if command -v timeout >/dev/null; then timeout 40 "$@"; else "$@"; fi; }}
-dial() {{ eval "exec $1<>/dev/tcp/127.0.0.1/$P"; }}
-open() {{ dial $1; printf 'GET %s HTTP/1.1\\r\\nHost: localhost:%s\\r\\nUpgrade: websocket\\r\\nConnection: Upgrade\\r\\nSec-WebSocket-Version: 13\\r\\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\\r\\n\\r\\n' "$2" $P >&$1; while IFS= read -t 20 -r -u $1 l; do [ "$l" = $'\\r' ] && break; done; }}
-say() {{ printf "\\\\x81\\\\x$(printf %02x $((128 + ${{#2}})))\\\\0\\\\0\\\\0\\\\0$2" >&$1; }}
-hear() {{ n=$(up dd bs=1 count=2 <&$1 2>/dev/null | od -An -tu1 | awk '{{print $2}}'); [ -n "$n" ] && up dd bs=1 count=$n <&$1 2>/dev/null; echo; }}
-`;
-
-fn shell() -> boolean {
-  c: process::Command = "x";
-  c.argv = ["bash", "-c", "exec 3<>/dev/null"];
-  c.refused = "";
-  c.run(timeout: 20000).ok
-}
-
-// The program `src` serves (its port is `PORT` in it) while the shell does what `script` says; what that printed.
-fn heard(src: text, road: text, env: text, script: text) -> text {
-  d = "{temp_dir() ?? "."}/loft_kernel_{ticks()}";
-  assert(mkdir_all(d).ok(), d);
-  port = 20000 + (ticks() % 20000);
-  _ = file("{d}/p.loft").write(src.replace("PORT", "{port}"));
-  start = "P={port}\n{env} \"$2\" --no-warnings --lib \"$3\" {road} p.loft > out 2>&1 &\nG=$!\nfor k in $(seq 600); do (exec 9<>/dev/tcp/127.0.0.1/$P) 2>/dev/null && break; kill -0 $G 2>/dev/null || break; sleep 0.1; done\n";
-  c: process::Command = "x";
-  c.argv = ["bash", "-c", "{KNOWS}\n{start}{script}\nkill $G 2>/dev/null; wait $G 2>/dev/null; cat out", "sh", d, said::beside(), "{source_dir()}/../../lib"];
-  c.refused = "";
-  r = c.run(timeout: 250000);
-  said::clear_dir(d);
-  assert(!r.timed_out, "{road}: no end\n{r.stdout}{r.stderr}");
-  "{r.stdout}{r.stderr}"
-}
 
 const ECHO = `use engine_host;
 fn main() {{
@@ -60,7 +28,7 @@ fn main() {{
 
 #test
 fn test_what_a_peer_says_reaches_the_program() {
-  if !shell() { return; }
+  if !kernel::shell() { return; }
   src = `use engine_host;
 struct W {{ events: integer, ticks: integer }}
 fn main() {{
@@ -75,7 +43,7 @@ fn main() {{
 `;
   // (The second peer hears what is told to all, and not the answer to the first.)
   for b in BOTH {
-    got = heard(src, b, "", "open 3 /ws; open 4 /ws; say 4 here; hear 3; hear 4; say 3 again; hear 3; hear 4; sleep 0.2; say 3 stats; hear 3; say 3 last; hear 3; hear 4");
+    got = kernel::heard(src, b, "", "open 3 /ws; open 4 /ws; say 4 here; hear 3; hear 4; say 3 again; hear 3; hear 4; sleep 0.2; say 3 stats; hear 3; say 3 last; hear 3; hear 4");
     want = "got:here#1\ngot:here#1\ngot:again#2\ngot:again#2\nevents=3 ticks=true\ngot:last#4\ngot:last#4\n";
     assert(got.starts_with(want), "{b}:\n{got}");
   }
@@ -84,9 +52,9 @@ fn main() {{
 // A frame of a client without a mask ends its connection (RFC 6455 § 5.1), and the kernel serves the others on.
 #test
 fn test_a_frame_without_a_mask_is_no_message() {
-  if !shell() { return; }
+  if !kernel::shell() { return; }
   for b in BOTH {
-    got = heard(ECHO, b, "", "open 3 /ws; open 4 /ws; say 3 masked; hear 3; printf '\\x81\\x07unmaskd' >&4; echo \"[$(up cat <&4 | tr -cd '[:alnum:]:')]\"; say 3 after; hear 3");
+    got = kernel::heard(ECHO, b, "", "open 3 /ws; open 4 /ws; say 3 masked; hear 3; printf '\\x81\\x07unmaskd' >&4; echo \"[$(up cat <&4 | tr -cd '[:alnum:]:')]\"; say 3 after; hear 3");
     assert(got.starts_with("got:masked\n["), "{b}:\n{got}");
     assert(!got.contains("got:unmaskd") && got.contains("]\ngot:after\n"), "{b}:\n{got}");
   }
@@ -95,9 +63,9 @@ fn test_a_frame_without_a_mask_is_no_message() {
 // The debugger's words are the game's own unless the peer has the run's token.
 #test
 fn test_a_command_needs_the_token_of_the_run() {
-  if !shell() { return; }
+  if !kernel::shell() { return; }
   for b in BOTH {
-    got = heard(ECHO, b, "LOFT_DEBUG_CONTROL=1 LOFT_DEBUG_TOKEN={TOKEN}", "open 3 '/ws?t={TOKEN}'; open 4 /ws; open 5 '/ws?t=00000000000000000000000000000000'\nfor f in 4 5; do say $f 'D!:bp nothing_here'; say $f hello; hear $f; done; say 3 'D!:bp nothing_here'; hear 3");
+    got = kernel::heard(ECHO, b, "LOFT_DEBUG_CONTROL=1 LOFT_DEBUG_TOKEN={TOKEN}", "open 3 '/ws?t={TOKEN}'; open 4 /ws; open 5 '/ws?t=00000000000000000000000000000000'\nfor f in 4 5; do say $f 'D!:bp nothing_here'; say $f hello; hear $f; done; say 3 'D!:bp nothing_here'; hear 3");
     assert(got.starts_with("got:hello\ngot:hello\nD:"), "{b}:\n{got}");
   }
 }
@@ -151,9 +119,9 @@ int main(int argc, char **argv) {{
 // A message that comes in drop by drop is given five seconds in all, and the peers behind it are served then.
 #test
 fn test_a_message_that_trickles_in_is_given_up() {
-  if !shell() { return; }
+  if !kernel::shell() { return; }
   for b in BOTH {
-    got = heard(ECHO, b, "", "{WAITS}cat > drip.c <<'END'\n{DRIP}\nEND\n${{CC:-cc}} -o drip drip.c || echo 'no peer'\nopen 3 /ws; say 3 ready; hear 3\nfor m in frame head; do ./drip $P $m & D=$!; sleep 0.3; waits $m 10; wait $D; echo \"given up $?\"; done");
+    got = kernel::heard(ECHO, b, "", "{WAITS}cat > drip.c <<'END'\n{DRIP}\nEND\n${{CC:-cc}} -o drip drip.c || echo 'no peer'\nopen 3 /ws; say 3 ready; hear 3\nfor m in frame head; do ./drip $P $m & D=$!; sleep 0.3; waits $m 10; wait $D; echo \"given up $?\"; done");
     assert(got.starts_with("got:ready\ngot:frame\nsoon\ngiven up 0\ngot:head\nsoon\ngiven up 0\n"), "{b}:\n{got}");
   }
 }
@@ -161,10 +129,10 @@ fn test_a_message_that_trickles_in_is_given_up() {
 // A peer that streams frames has a budget in each pump: a question asked meanwhile is answered in the next.
 #test
 fn test_a_peer_that_streams_holds_nobody() {
-  if !shell() { return; }
+  if !kernel::shell() { return; }
   pour = "{{ printf '\\x81\\xe4\\0\\0\\0\\0'; printf 'x%.0s' $(seq 100); }} > one; for k in $(seq 1000); do cat one; done > many\nopen 4 /ws; cat <&4 >/dev/null 2>&1 & D=$!; (while :; do cat many || break; done) >&4 2>/dev/null & Q=$!\n";
   for b in BOTH {
-    got = heard(ECHO, b, "", "{WAITS}open 3 /ws; say 3 ready; hear 3\n{pour}sleep 0.5; waits q 4; kill $Q $D 2>/dev/null");
+    got = kernel::heard(ECHO, b, "", "{WAITS}open 3 /ws; say 3 ready; hear 3\n{pour}sleep 0.5; waits q 4; kill $Q $D 2>/dev/null");
     assert(got.starts_with("got:ready\ngot:q\nsoon\n"), "{b}:\n{got}");
   }
 }
@@ -199,7 +167,7 @@ fn test_what_a_program_posts_to_itself_arrives() {
 // An event may work in threads, and a flip asked for between two events changes nothing the program means.
 #test
 fn test_an_event_works_in_threads_and_across_a_flip() {
-  if !shell() { return; }
+  if !kernel::shell() { return; }
   src = `use engine_host;
 struct W {{ events: integer }}
 fn add_two(a: integer, b: integer) -> integer {{ a + b }}
@@ -222,7 +190,7 @@ fn main() {{
 `;
   for b in BOTH {
     for env in ["", "LOFT_LIVE_RELOAD=1 LOFT_LIVE_FLIP=1 LOFT_FLIP_FNS=bump"] {
-      got = heard(src, b, env, "open 3 /ws; for m in a flip b back c; do say 3 $m; hear 3; done");
+      got = kernel::heard(src, b, env, "open 3 /ws; for m in a flip b back c; do say 3 $m; hear 3; done");
       assert(got.starts_with("a#1100\nflip#2100\nb#3100\nback#4100\nc#5100\n"), "{b} {env}:\n{got}");
     }
   }
@@ -231,9 +199,9 @@ fn main() {{
 // A peer that gave its name is spoken to through the program: a command goes to it, its answer to who asked.
 #test
 fn test_a_named_peer_is_reached_through_the_program() {
-  if !shell() { return; }
+  if !kernel::shell() { return; }
   for b in BOTH {
-    got = heard(ECHO, b, "LOFT_DEBUG_CONTROL=1 LOFT_DEBUG_TOKEN={TOKEN}", "open 3 '/ws?t={TOKEN}'; open 4 '/ws?t={TOKEN}'\nsay 4 'D!:iam alice'; hear 4; say 3 'D!:@alice:bp tick'; hear 3; hear 4; say 4 'D!:reply D:ok at the peer'; hear 3");
+    got = kernel::heard(ECHO, b, "LOFT_DEBUG_CONTROL=1 LOFT_DEBUG_TOKEN={TOKEN}", "open 3 '/ws?t={TOKEN}'; open 4 '/ws?t={TOKEN}'\nsay 4 'D!:iam alice'; hear 4; say 3 'D!:@alice:bp tick'; hear 3; hear 4; say 4 'D!:reply D:ok at the peer'; hear 3");
     assert(got.starts_with("D:registered alice\nD:relayed alice\nD!:bp tick\nD:ok at the peer\n"), "{b}:\n{got}");
   }
 }
@@ -242,7 +210,7 @@ fn test_a_named_peer_is_reached_through_the_program() {
 // goes with it, and each side is told by what it alone answers (a flip, a breakpoint).
 #test
 fn test_a_served_program_changes_to_its_shipped_build_and_back() {
-  if !shell() || on_windows() { return; }
+  if !kernel::shell() || on_windows() { return; }
   src = `use engine_host;
 struct W {{ events: integer }}
 fn bump(w: W) -> integer {{ w.events += 1; w.events }}
@@ -255,7 +223,7 @@ fn main() {{
 }}
 `;
   change = "ask() {{ say 3 \"$1\"; A=$(hear 3); }}\nready() {{ [ \"$(ask \"$1\"; echo \"$A\")\" = 'D:rebuild 2' ]; }}\nto() {{ ask \"D!:rebuild $1\"; for k in $(seq 400); do sleep 0.3; ready 'D!:rebuild?' && break; done; ask \"D!:swap $1\"; echo \"$1 $A\"; up cat <&3 >/dev/null; sleep 0.5; for k in $(seq 50); do (exec 9<>/dev/tcp/127.0.0.1/$P) 2>/dev/null && break; sleep 0.1; done; open 3 '/ws?t={TOKEN}'; open 4 /ws; }}\n";
-  got = heard(src, "--interpret", "LOFT_DEBUG_CONTROL=1 LOFT_DEBUG_TOKEN={TOKEN}", "{change}open 3 '/ws?t={TOKEN}'; open 4 /ws; say 4 a; hear 4\nask 'D!:flip bump'; echo \"$A\"; ask 'D!:swap fast'; echo \"$A\"\nto fast; say 4 b; hear 4; ask 'D!:flip bump'; echo \"$A\"\nto dev; ask 'D!:bp bump'; echo \"$A\"; say 4 c; hear 3; ask 'D!:resume'; echo \"$A\"; hear 4; ask 'D!:quit'");
+  got = kernel::heard(src, "--interpret", "LOFT_DEBUG_CONTROL=1 LOFT_DEBUG_TOKEN={TOKEN}", "{change}open 3 '/ws?t={TOKEN}'; open 4 /ws; say 4 a; hear 4\nask 'D!:flip bump'; echo \"$A\"; ask 'D!:swap fast'; echo \"$A\"\nto fast; say 4 b; hear 4; ask 'D!:flip bump'; echo \"$A\"\nto dev; ask 'D!:bp bump'; echo \"$A\"; say 4 c; hear 3; ask 'D!:resume'; echo \"$A\"; hear 4; ask 'D!:quit'");
   assert(got.starts_with("a#1\nD:flip true\nD:swap false\nfast D:swap true\nb#2\nD:flip false\ndev D:swap true\nD:ok bp bump\nD:hit bump w="), got);
   assert(got.contains("\nD:resumed\nc#3\n"), got);
 }

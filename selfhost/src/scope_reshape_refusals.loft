@@ -21,9 +21,8 @@
 // - neither producer reads `amp_container_link`, so a `&` container link counts as a plain
 //   variable: producer (1) does not refuse it, and handed to a function value nothing is known
 //   of it is a copy;
-// - the places are `opt_vr_disturb::params_map`'s alone.  Rust also unions `removed_params_map`,
-//   the removals through a bare `&vector` parameter, which the disturbance map carries too
-//   while `LOFT_NO_CALLEE_DISTURB` is unset;
+// - the places are `opt_vr_disturb::callee_places`'s alone, which has the removals through a bare
+//   `&vector` parameter in it, also under `LOFT_NO_CALLEE_DISTURB`;
 // - `param_dead_at_disturbance` is `scope_view_walk::callee_param_dead`, on the same walk, which
 //   the view walk asks too (`dead_handed_views`);
 // - a call is named by its place in the walk's pre-order (`Ctx.calls`), where Rust keeps the
@@ -52,10 +51,6 @@ pub struct ReshapeRefusal {
 }
 
 const ANY = 4294967295;
-
-fn enabled() -> boolean {
-  env_variable("LOFT_NO_CALLEE_DISTURB") == null
-}
 
 fn op_name(b: ir::Bundle, d: integer) -> text {
   if d >= 0 && d < len(b.data.definitions) { b.data.definitions[d]!.name } else { "" }
@@ -1103,10 +1098,7 @@ pub fn settled_droppable_defs(b: ir::Bundle) -> vector<boolean> {
 
 pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<ReshapeRefusal> {
   out: vector<ReshapeRefusal> = [];
-  if !enabled() {
-    return out;
-  }
-  dmap = opt_vr_disturb::params_map(b, std_end);
+  dmap = opt_vr_disturb::callee_places(b, std_end);
   ops = own::ops_of(b);
   nd = len(b.data.definitions);
   walker = scope_view_walk::new_walker(b, dmap);
@@ -1138,9 +1130,6 @@ pub fn call_refusals(b: ir::Bundle, std_end: integer) -> vector<ReshapeRefusal> 
 
 pub fn def_reshape_hazards_on(walker: scope_view_walk::VWCache, b: ir::Bundle, d_nr: integer, ops: own::Ops, keep: boolean, hazards: &vector<GrowthHazard>, drop_defs: vector<boolean> = []) -> vector<ReshapeRefusal> {
   mine: vector<ReshapeRefusal> = [];
-  if !enabled() {
-    return mine;
-  }
   def = &b.data.definitions[d_nr]!;
   def_body = &b.data.bodies[d_nr]!;
   if def.def_type != 1 || len(def_body.code) == 0 || (scope_fn::is_null(def_body.code[0]!)) {

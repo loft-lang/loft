@@ -675,8 +675,9 @@ pub fn arm_delivery(e: el::El, vars: el_vars::Vars, code: ir::Node, rb: integer,
     leaves = named_leaves + ref_leaves;
     for lf in leaves {
       // (`wrong_shape_for_buffer`: only a local of the return's own type can BE the buffer.)
-      // (A local viewing another local is no store of its own to rename onto: `Bind`.)
-      shaped = el_types::is_equal(e, el_types::without_deps(el_types::base(el_vars::tp(vars, lf))), want) && !(el_vars::tp(vars, lf) is TyOptional) && !starts_with(el_vars::label(vars, lf), "___blk_val") && !starts_with(el_vars::label(vars, lf), "_const_view_") && !starts_with(el_vars::label(vars, lf), "_ncr_") && !el_ex_copy::views_a_local(vars, lf);
+      // (A local viewing another local is no store of its own to rename onto: `Bind`.  So is what a `??`
+      // holds, `mk().l ?? []`, which may be absent.)
+      shaped = el_types::is_equal(e, el_types::without_deps(el_types::base(el_vars::tp(vars, lf))), want) && !(el_vars::tp(vars, lf) is TyOptional) && !starts_with(el_vars::label(vars, lf), "___blk_val") && !starts_with(el_vars::label(vars, lf), "_const_view_") && !starts_with(el_vars::label(vars, lf), "_ncr_") && !starts_with(el_vars::label(vars, lf), "__ncc_") && !el_ex_copy::views_a_local(vars, lf);
       // (A named local rebuilt into a second store — `x += [k]` — or bound from a fresh call keeps
       // its own store, `Bind`, as the plain tail's rename rungs decline it; loft#2672 allows a
       // buffer-filling call, whose defining call collapses onto the buffer.)

@@ -25,6 +25,11 @@ For a registry of your own, let `LOFT_REGISTRY_URL` name its `index.json`; delet
 installation, and so did `--help`; the first is an error now and the second prints the usage, and
 neither changes anything (loft#3353).
 
+**`loft self-update` on a daily build installs the newest daily build.**  It compared a daily build with the releases
+alone and said it was the newest release.  A release still moves to releases only.  `loft self-update VERSION` installs
+exactly that release or daily build, also an older one; a daily build is checked against the checksum on its page, not
+against the signed index (loft#3663).
+
 ### May need a change in your code
 
 **Only a value whose type has a `?` is a test by itself.**  `if n`, `!n`, `while len(v)` and a number, text, list or record

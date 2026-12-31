@@ -386,12 +386,14 @@ unset LOFT_TIMEOUT
 as=; [ "$(id -u)" = 0 ] && as="setpriv --reuid 65534 --regid 65534 --clear-groups"
 limited() { $as sh -c '{ ulimit -u 1 || ulimit -p 1; } 2>/dev/null; ulimit -c 0; exec "$@"' sh "$@"; }
 limited ./thread && exit 0
+# (Its own path: a folder on the way there, `a/../b`, may be closed to that user.)
+loft=$(realpath "$1")
 deep='-1 a document nested this deep could not be given a stack to read it in'
 is() { [ "$1" = "$2" ] || echo "$3: $1"; }
 is "$(DEPTH=400 limited ./read 2>&1)" 'read 400' 'the C'
 is "$(DEPTH=40000 limited ./read 2>&1)" "$deep" 'the C'
-is "$(DEPTH=400 limited "$1" --interpret --no-warnings read.loft 2>&1)" 'read 400' 'interpreted'
-is "$(DEPTH=40000 limited "$1" --interpret --no-warnings read.loft 2>&1)" "$deep" 'interpreted'
+is "$(DEPTH=400 limited "$loft" --interpret --no-warnings read.loft 2>&1)" 'read 400' 'interpreted'
+is "$(DEPTH=40000 limited "$loft" --interpret --no-warnings read.loft 2>&1)" "$deep" 'interpreted'
 DEPTH=3000 limited ./render >out 2>err
 [ -s out ] && echo 'something was rendered'
 grep -q 'no stack to render a value nested this deep' err || cat err
@@ -768,3 +770,61 @@ none -1 none
 host true 19 lctab_a
 b true 31 lctab_b
 null false 31 lctab_b
+=== loops_at_once_race_on_nothing_under_the_thread_sanitizer
+--- needs tsan
+--- file do.sh
+cc -std=c11 -w -O1 -g -fsanitize=thread -pthread -DLOFT_CALL_CHAIN -DLOFT_POSIX_HOST -I<loft>/src/c parpar.c -o parpar -lm || exit 1
+for run in 1 2 3 4 5; do TSAN_OPTIONS="halt_on_error=1 exitcode=66" ./parpar || exit; done
+--- file parpar.loft
+struct Score {
+  value: integer,
+}
+
+struct ScoreList {
+  items: vector<Score>,
+}
+
+fn double_score(r: const Score) -> integer {
+  r.value * 2
+}
+
+fn mk(n: integer, base: integer) -> ScoreList {
+  l = ScoreList { items: [] };
+  for i in 0..n {
+    l.items += [Score { value: base + i }];
+  }
+  l
+}
+
+fn inner_sum(r: const Score) -> integer {
+  l = mk(50, r.value);
+  s = 0;
+  for a in l.items par(b = double_score(a), 4) { s += b; }
+  s
+}
+
+fn arm(base: integer) {
+  l = mk(200, base);
+  s = 0;
+  for a in l.items par(b = double_score(a), 4) { s += b; }
+  assert(s == 400 * base + 39800, "arm {base}: {s}");
+}
+
+fn main() {
+  parallel {
+    arm(1000);
+    arm(2000);
+  }
+  outer = mk(8, 10);
+  t = 0;
+  for a in outer.items par(b = inner_sum(a), 4) { t += b; }
+  assert(t == 30400, "nested: {t}");
+  println("parpar ok {t}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-emit parpar.c parpar.loft
+--- run 0 sh do.sh
+parpar ok 30400
+parpar ok 30400
+parpar ok 30400
+parpar ok 30400
+parpar ok 30400

@@ -3401,6 +3401,10 @@ pub fn coroutine_next(self: State, value_size: integer) {
   n = len(self.cos[r]!.bytes);
   g = self.cos[r]!.gen;
   zone = if st == CO_CREATED && g >= 0 { self.gens[g]?.zone2 ?? 0 } else { 0 };
+  // (A generator is entered at its first step, not where it is made: `push_frame` has the calls.)
+  if self.elen > 0 && st == CO_CREATED && g >= 0 && self.gens[g]!.def < self.elen {
+    crt::poke_u8(self.ebase, self.gens[g]!.def, 1);
+  }
   // The frame's own height is in reach above it, as a call's is (`fn_call`).
   self.ensure_stack(n + zone + FRAME_HEADROOM);
   crt::stack_code_bytes(self.stk, self.stack_pos, self.cos[r]!.bytes, 0, n);

@@ -11,9 +11,9 @@
 use called;
 
 // A store of an older layout: what an upgrade tells, what it refuses, and what the program reads after.  (In parts: each compiles.)
-fn test_an_older_store_is_upgraded() { called::part_holds("calls_upgrades", 74, 0, 3); }
-fn test_an_older_store_is_upgraded_too() { called::part_holds("calls_upgrades", 74, 1, 3); }
-fn test_an_older_store_is_upgraded_as_well() { called::part_holds("calls_upgrades", 74, 2, 3); }
+fn test_an_older_store_is_upgraded() { called::part_holds("calls_upgrades", 75, 0, 3); }
+fn test_an_older_store_is_upgraded_too() { called::part_holds("calls_upgrades", 75, 1, 3); }
+fn test_an_older_store_is_upgraded_as_well() { called::part_holds("calls_upgrades", 75, 2, 3); }
 
 // What a changed type means for a store of the last release: what converts, what is refused and why.
 fn test_what_an_upgrade_goes_through() { called::holds("calls_upgrade_map", 24); }

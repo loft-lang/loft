@@ -1,0 +1,12 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+//
+// @F16 — one part of four of the programs over several files that end well, built
+// (`lib/loft_testkit/src/library_programs.loft`): what `library_programs_test.loft` holds of them interpreted.
+use library_programs;
+
+fn test_every_program_built_says_what_is_held_of_it() {
+  seen = library_programs::say_what_is_held(true, "--native", 2, 4);
+  assert(seen == 9, "{seen} programs");
+}

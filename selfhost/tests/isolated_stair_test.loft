@@ -1,0 +1,29 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I84 — a program over three libraries that writes a model of 6186 triangles, compiled: records are copied from
+// one store to another whose type numbers are above 127.
+//
+// CHANNEL: what it says of each mesh, and the first word of the file it writes.
+// WITNESS: a copy that reads the number of a type as negative stops the run.
+// HOLDS: what the model looks like.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use lil_bash;
+use process;
+use said;
+
+fn test_a_stair_is_written_as_a_model() {
+  root = "{source_dir()}/../..".replace("\\", "/");
+  dir = "{(temp_dir() ?? ".").replace("\\", "/")}/loft-stair-{ticks()}";
+  _ = mkdir_all(dir);
+  c: process::Command = "x";
+  c.argv = [lil_bash::program(), "-c", "cd '{dir}' && LOFT_TIMEOUT=240 '{said::beside()}' --native --path '{root}/' '{root}/tests/fixtures/libs/moros_render/examples/isolated_stair.loft'"];
+  c.refused = "";
+  r = c.run(timeout: 250000);
+  assert(r.code == 0 && r.stdout.contains("mesh '1': 96 verts, 48 tris") && r.stdout.contains("mesh '0': 7161 verts, 6138 tris"), "{r.code}:\n{r.stdout}{r.stderr}");
+  model = file("{dir}/isolated_stair.glb");
+  model#format = BigEndian;
+  word = model#read(4) as i32;
+  said::clear_dir(dir);
+  assert(word == 0x676C5446, "the file does not start with `glTF`: {word}");
+}

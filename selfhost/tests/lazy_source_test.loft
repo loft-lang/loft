@@ -161,3 +161,66 @@ fn test_a_driver_in_loft_serves_its_own_type() {
     says("{fixtures}/{name}.loft", [], want);
   }
 }
+
+// Stands before the system's `dlsym` and writes down each statement SQLite is asked to prepare.
+const LISTENER = `#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef int prepare_fn(void *, const char *, int, void **, const char **);
+typedef void *dlsym_fn(void *, const char *);
+static prepare_fn *real_prepare;
+static int counted(void *db, const char *sql, int n, void **st, const char **tail) {{
+    const char *at = getenv("SQL_ASKED");
+    FILE *f = at ? fopen(at, "a") : 0;
+    if (f) {{ fputs(sql, f); fputc(10, f); fclose(f); }}
+    return real_prepare(db, sql, n, st, tail);
+}}
+void *dlsym(void *lib, const char *name) {{
+    static dlsym_fn *real;
+    static const char *const v[] = {{ "GLIBC_2.34", "GLIBC_2.2.5", "GLIBC_2.17", 0 }};
+    for (int i = 0; !real && v[i]; i++) *(void **) &real = dlvsym(RTLD_NEXT, "dlsym", v[i]);
+    void *f = real(lib, name);
+    if (!f || strcmp(name, "sqlite3_prepare_v2")) return f;
+    *(void **) &real_prepare = f;
+    return *(void **) &(prepare_fn *) {{ counted }};
+}}`;
+
+// The statements `program` has SQLite prepare, one to a line.
+fn asked_by(dir: text, how: text, program: text, want: text) -> vector<text> {
+  heard = "{dir}/asked{how}";
+  c: process::Command = "env SQL_ASKED={process::path(heard)} LD_PRELOAD={process::path("{dir}/listener.so")} {process::path(beside())} {process::flag(how)} {process::path(program)}";
+  r = c.run(timeout: 60000);
+  assert(r.code == 0 && r.stdout == want, "{how}: {r.code} {r.stdout}{r.stderr}");
+  [for l in (file(heard).content() ?? "").split('\n') if l != "" { l }]
+}
+
+// Five records cost one query beside the two that look at the table; five lookups cost five.  (Counted on Linux, whose
+// loader puts the listener first.)
+fn test_a_range_of_five_records_costs_one_query() {
+  if !exists("/proc/self/maps") || !asked() { return; }
+  look: process::Command = "cc --version";
+  look.refused = "";
+  if !look.run(timeout: 60000).ok { println("no C compiler: the queries are not counted"); return; }
+  dir = room("count");
+  _ = mkdir_all(dir);
+  _ = file("{dir}/listener.c").write(LISTENER);
+  cc: process::Command = "cc -shared -fPIC -o {process::path("{dir}/listener.so")} {process::path("{dir}/listener.c")} -ldl";
+  told = cc.run(timeout: 60000);
+  assert(told.ok, "the listener does not compile: {told.stderr}");
+  seed("{dir}/e.db", ["CREATE TABLE sqcounted(at INTEGER PRIMARY KEY, what TEXT)", "INSERT INTO sqcounted VALUES {[for i in 1..=20 { "({i},'e{i}')" }].join(",")}"]);
+  head = "struct SqCounted {{ at: integer, what: text }}\nfn main() {{\n  events: sorted<SqCounted[at]> = [];\n  b = store_bind_lazy(events, \"sqlite:{dir}/e.db\");\n";
+  tail = "  println(\"{{b}} {{n}} {{events.len()}}\");\n}}\n";
+  _ = file("{dir}/range.loft").write("{head}  n = store_lazy_range(events, 5, 9);\n{tail}");
+  _ = file("{dir}/each.loft").write("{head}  n = 0;\n  for i in 5..=9 {{ if events[i] != null {{ n += 1; }} }}\n{tail}");
+  for how in ["--interpret", "--native"] {
+    range = asked_by(dir, how, "{dir}/range.loft", "true 5 5\n");
+    assert(len(range) == 3, "{how}: a range asks {range}");
+    _ = delete("{dir}/asked{how}");
+    each = asked_by(dir, how, "{dir}/each.loft", "true 5 5\n");
+    assert(len(each) == 7, "{how}: five lookups ask {each}");
+  }
+  rm: process::Command = "rm -r {process::path(dir)}";
+  _ = rm.run(timeout: 60000);
+}

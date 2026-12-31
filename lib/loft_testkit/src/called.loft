@@ -29,14 +29,14 @@
 //                       a call reads nothing.
 //   `--- needs <tool…>`  the case ends here, and holds, on a machine where one of these programs is not found; `wasi`
 //                       is a compiler (`LOFT_WASM_CC`, else clang) with a WASI library that knows `setjmp`, and `asan`
-//                       a `cc` whose programs run under the address sanitizer.
+//                       and `tsan` a `cc` whose programs run under the address or the thread sanitizer.
 //   `--- module <page> <file>`  the wasm module that the page `<page>` carries, written to `<file>`.
 //   `--- node <code> [NAME=value…] <script> <word…>`  node on that script of the repository, or on one of the case (`<d>/…`); what
 //                       it writes is held as a call's is.
 // A line of a file or of what is said that begins as a step, a case or with `\` stands behind a `\`.
-// In a word of a call `%20` is a space, `%00` is no word at all but an empty one, `<d>` is the folder and `<loft>`
-// the root of the repository; in the text both are left out of every path.  `<self>` is the loft
-// that is tested and `<beside>` its folder.  In a file `<sha256 <path>>` is the digest
+// In a word of a call and in the name of a file `%20` is a space; in a call `%00` is no word at all but an empty one,
+// `<d>` is the folder and `<loft>` the root of the repository; in the text both are left out of every path.  `<self>`
+// is the loft that is tested and `<beside>` its folder.  In a file `<sha256 <path>>` is the digest
 // of that file of the case as it is then (`--- needs sha256sum`).
 // In what is said `%%` stands for what differs each time (a duration, a number of a process), a line `%%%` for all
 // that follows, a place written
@@ -285,10 +285,17 @@ fn found(tool: text) -> boolean {
   c: process::Command = "sh";
   how = if tool == "wasi" {
     "\"${{LOFT_WASM_CC:-clang}}\" --target=wasm32-wasi -mllvm -wasm-enable-sjlj -include setjmp.h -x c -fsyntax-only /dev/null >/dev/null 2>&1"
-  } else if tool == "asan" {
-    "t=$(mktemp) && printf 'int main(void) {{ return 0; }}' | cc -x c -fsanitize=address,undefined -o \"$t\" - >/dev/null 2>&1 && \"$t\"; r=$?; rm -f \"$t\"; exit $r"
+  } else if tool == "asan" || tool == "tsan" {
+    what = if tool == "asan" { "address,undefined" } else { "thread" };
+    "t=$(mktemp) && printf 'int main(void) {{ return 0; }}' | cc -x c -fsanitize={what} -o \"$t\" - >/dev/null 2>&1 && \"$t\"; r=$?; rm -f \"$t\"; exit $r"
+  } else if tool == "net" {
+    "\"$2/loft-components\" net >/dev/null 2>&1"
+  } else if tool == "mariadb-server" {
+    "mariadb -h127.0.0.1 -uloft -ploft -e 'select 1' >/dev/null 2>&1"
+  } else if tool.starts_with("lib") {
+    "ls /lib/*/\"$1\" /usr/lib/\"$1\" /usr/lib64/\"$1\" 2>/dev/null | grep -q ."
   } else { "command -v \"$1\" >/dev/null 2>&1" };
-  c.argv += ["-c", how, "sh", tool];
+  c.argv += ["-c", how, "sh", tool, folder_of_loft()];
   c.run().code == 0
 }
 
@@ -384,7 +391,7 @@ pub fn part_holds(name: text, least: integer, part: integer, parts: integer) {
             spawned = true;
             break;
           }
-          p = "{d}/{s.path}";
+          p = "{d}/{s.path.replace("%20", " ")}";
           if s.what == "typed" { typed = s.body; continue; }
           if s.what == "typed-" { typed = s.body[0..size(s.body) - 1]; continue; }
           if s.what == "needs" {

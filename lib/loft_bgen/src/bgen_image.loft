@@ -185,6 +185,52 @@ pub fn stream_debug(b: ir::Bundle, natives: vector<text>, dbg: boolean) -> Strea
   out
 }
 
+// Does definition `d` need a larger frame than there is (`frame::most`) for the values its expressions
+// hold while they run, beside its variables?  A compiled program is refused for it as an interpreted
+// one is.  Only the writer counts it exactly, and is asked only where a sum over the tree can pass the
+// most.
+pub fn holds_too_much(b: ir::Bundle, d: integer, natives: vector<text>) -> boolean {
+  if !coded(b, d) { return false; }
+  def_body = b.data.bodies[d]!;
+  if def_body.code[0] == null { return false; }
+  // (Three quarters: the writer keeps a few values more than the tree has.)
+  held = frame::needed(def_body.variables) + values_held(b, def_body.variables, def_body.code[0]!);
+  if held < frame::most() * 3 / 4 { return false; }
+  why: vector<text> = [""];
+  starts: vector<u32> = [for _ in 0..len(b.data.definitions) + 1 { 0 }];
+  bytes = bgen::function(b, bgen::oracle(b), d, starts, natives, why);
+  bytes == null && why[0] == bgen::TOO_LARGE
+}
+
+// The stack every node of `n` would take, were all of them held at once.
+fn values_held(b: ir::Bundle, fun: ir::Function, n: const ir::Node) -> integer {
+  match n {
+    NdSpan { pos: _, inner } => values_held(b, fun, inner),
+    NdVar { n } => frame::stepped(frame::width(fun.variables[n]?.type_def[0] ?? ir::TyVoid, true)),
+    NdCall { def_nr, args } => frame::stepped(frame::width(b.data.definitions[def_nr]?.returned[0] ?? ir::TyVoid, true)) + all_held(b, fun, args),
+    NdCallRef { var: _, args } => 24 + all_held(b, fun, args),
+    NdInsert { items } => all_held(b, fun, items),
+    NdTuple { items } => all_held(b, fun, items),
+    NdParallel { arms } => all_held(b, fun, arms),
+    NdBlock { block } => all_held(b, fun, block[0]!.operators),
+    NdLoop { block } => all_held(b, fun, block[0]!.operators),
+    NdSet { var: _, inner } => values_held(b, fun, inner),
+    NdReturn { inner } => values_held(b, fun, inner),
+    NdDrop { inner } => values_held(b, fun, inner),
+    NdYield { inner } => values_held(b, fun, inner),
+    NdTuplePut { var: _, idx: _, inner } => values_held(b, fun, inner),
+    NdIf { cond, t, f } => values_held(b, fun, cond) + values_held(b, fun, t) + values_held(b, fun, f),
+    NdIter { var: _, create, next, init } => values_held(b, fun, create) + values_held(b, fun, next) + values_held(b, fun, init),
+    _ => 24,
+  }
+}
+
+fn all_held(b: ir::Bundle, fun: ir::Function, all: const vector<ir::Node>) -> integer {
+  sum = 0;
+  for n in all { sum += values_held(b, fun, n); }
+  sum
+}
+
 // The functions `which` of `b` written behind a stream that ends before `from`, for an image that numbers
 // `b`'s definitions as `numbers` says: `starts` is where each function of `b` stands in that stream, those
 // of `which` set here, and `const_texts` the texts the image has, given back with what these add.
@@ -408,8 +454,10 @@ fn run_image_c_call(b: ir::Bundle, name: text) -> text {
   }
   def = b.data.definitions[def_nr]!;
   def_body = b.data.bodies[def_nr]!;
-  if def.c_sig == "" || !bgen::body_null(def_body) {
-    return "";
+  // (A `#native` without a symbol of its own has the name of its definition; one with a symbol may share it with
+  // the function of the library that calls it.)
+  if !bgen::body_null(def_body) || def.c_sig == "" {
+    return component_call(b, name);
   }
   why = "";
   sig = c_signature::parse(def.c_symbol, def.c_sig, c_signature::host(), why) ?? return "";
@@ -529,7 +577,28 @@ pub fn install(b: ir::Bundle, img: ir::RunImage, natives: vector<text>, st: Stre
   img.fnrefs = fnrefs(b);
   img.code = st.code;
   img.starts = st.starts;
-  img.lines = st.lines;
+  img.lines = with_declarations(b, st);
+}
+
+// The line table with an entry at the start of each function that has none of its own, naming its
+// declaration: a one-line lambda, whose fault is told at that line.
+fn with_declarations(b: ir::Bundle, st: Stream) -> vector<u32> {
+  out: vector<u32> = [];
+  k = 0;
+  for def in b.data.definitions {
+    from = (st.starts[def#index] ?? 0) as integer;
+    end = (st.starts[def#index + 1] ?? 0) as integer;
+    if end <= from { continue; }
+    if ((st.lines[k] ?? end) as integer) >= end && def.position.line > 0 {
+      out += [from as u32, def.position.line as u32];
+    }
+    #decreases len(st.lines) - k
+    while k + 1 < len(st.lines) && ((st.lines[k] ?? 0) as integer) < end {
+      out += [st.lines[k] ?? 0, st.lines[k + 1] ?? 0];
+      k += 2;
+    }
+  }
+  out
 }
 
 // ── generators (`ir_store::run_image_gens`) ──

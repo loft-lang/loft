@@ -1,0 +1,45 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — a store image as a file: the programs of `tests/scripts/` that write one, a folder for it, and what tells two
+// apart.  The tests are `selfhost/tests/image_content_test.loft` and `image_kinds_test.loft`.
+
+use process;
+use said;
+
+pub fn scripts() -> text { "{source_dir()}/../../tests/scripts" }
+
+pub fn scratch() -> text {
+  d = "{temp_dir() ?? "."}/loft-image-content-{now()}-{ticks()}";
+  _ = mkdir_all(d);
+  d
+}
+
+// Program `src` on one road, with the environment `names` (`NAME=value`).
+pub fn ran(how: text, src: text, names: vector<text>) -> process::Run {
+  c: process::Command = "env LOFT_LOADER_STATS=1 {process::args(names)} {process::path(said::beside())} --no-warnings {process::flag(how)} {process::path(src)}";
+  r = c.run(timeout: 180000);
+  assert(r.code == 0, "{how} {src} {names}: {r.code} {r.stdout}{r.stderr}");
+  r
+}
+
+// The word after `key` in the line of `said` that starts with `line`.
+pub fn field(said: text, line: text, key: text) -> text {
+  for l in said.split('\n') {
+    if !l.starts_with(line) { continue; }
+    here = false;
+    for w in l.split(' ') {
+      if here { return w; }
+      if w == key { here = true; }
+    }
+  }
+  ""
+}
+
+// What tells two files apart.
+pub fn print_of(path: text) -> text {
+  sum = 7;
+  for b in read_bytes(path) ?? [] { sum = (sum * 31 + b) % 1000000007; }
+  "{sum} {file(path).size}"
+}
