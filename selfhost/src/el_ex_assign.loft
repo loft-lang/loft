@@ -4683,8 +4683,7 @@ fn discards_a_fresh_value(e: el::El, n: ir::Node) -> boolean {
 fn fresh_on_every_path(e: el::El, n: ir::Node, set_fresh: &vector<integer>) -> boolean {
   match el_ir::unspan(n) {
     NdCall { def_nr } => {
-      nm = el::def(e, def_nr).name;
-      !(nm == "OpGetField" || nm == "OpGetVector" || nm == "OpVectorRef" || nm == "OpGetRecord" || nm == "OpRefFromChildRec")
+      !own::is_projection_op(e.b, def_nr)
     },
     NdVar { n: v } => set_fresh.contains(v),
     // A function value answers a store of its own (loft#2984).
