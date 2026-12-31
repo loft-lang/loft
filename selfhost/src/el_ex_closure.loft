@@ -6,6 +6,7 @@
 // names it captures (`writes_a_name`, `captured_names`, `reads_view_of`).
 // A part of `el_ex_assign`.
 use el_given_answers;
+use el_constant_place;
 use el_fn_sources;
 use el_held_defaults;
 use el_ex_base::*;
@@ -709,6 +710,7 @@ pub fn lambda_expr(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
         lc.own = if lv >= 0 || loc == null { el_rebind::own_here(vars, lc.name) } else { loc!.own };
         lc.linked = if lv >= 0 { el_vars::tp(vars, lv) is TyRefVar } else { loc != null && loc!.linked };
         lc.constant = if lv >= 0 { el_types::names_callers_value(el_vars::tp(vars, lv)) && (vars.vars[lv].value_const || vars.const_view_vars.contains(lv)) } else { loc != null && loc!.constant };
+        lc.of_constant = if lv >= 0 { el_constant_place::view_of(vars, lv) } else if loc != null { loc!.of_constant } else { "" };
         el_link_records::note_capture(e, vars, lc, loc);
         lc.present = !lc.linked && if lv >= 0 { vars.present.contains(lv) } else { loc != null && el_ex_proof::capture_present(e, vars, loc!) };
       }

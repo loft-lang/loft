@@ -352,6 +352,21 @@ impl Parser {
         };
     }
 
+    /// What the walk `iter` of a slice (`v[1..]`) steps through, or `None` for any other source.
+    pub(crate) fn slice_source(&self, iter: &Value) -> Option<Value> {
+        crate::parser::convert::slice_iter_ivar(iter)
+            .and_then(|iv| self.slice_cursors.get(&(self.context, iv)))
+            .map(|spec| spec.subject.clone())
+    }
+
+    /// [`Self::mark_constant_view`] for a pattern's capture `view`, which names a place in the
+    /// subject of the `match`.
+    pub(crate) fn mark_capture_view(&mut self, view: u16) {
+        let subject = std::mem::replace(&mut self.match_place, Value::Null);
+        self.mark_constant_view(view, &subject);
+        self.match_place = subject;
+    }
+
     /// `@FR-H-WriteLocked-Static` — refuse a write into the constant `name`, at the cursor.
     pub(crate) fn refuse_constant_write(&mut self, name: &str) {
         diagnostic!(

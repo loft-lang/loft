@@ -6219,13 +6219,10 @@ use #count instead"
             let slice_subj = self.last_slice_subject.take();
             self.bind_loop_variable(&iterable_fact, for_var);
             // loft#1540 — a loop variable over a value-const value's elements is a view of it.
-            self.mark_const_view(
-                for_var,
-                slice_subj.as_ref().unwrap_or(&orig_coll_expr),
-                true,
-            );
+            let walked = slice_subj.as_ref().unwrap_or(&orig_coll_expr);
+            self.mark_const_view(for_var, walked, true);
             // `@FR-H-WriteLocked-Static` — and one over a constant's elements names places in it.
-            self.mark_constant_view(for_var, slice_subj.as_ref().unwrap_or(&orig_coll_expr));
+            self.mark_constant_view(for_var, walked);
             // loft#762 — `_` names THIS loop's binding while its body is parsed, and
             // the outer one again afterwards, so a later `_ = call()` keeps its own
             // slot instead of retyping the loop's.

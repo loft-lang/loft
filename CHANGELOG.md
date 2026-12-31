@@ -1241,6 +1241,13 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A write into a constant is refused in every spelling.**  With `ROWS = [P { n: 1 }]` at the top of a file,
+`ROWS[0]!.n = 9`, `PRIMES.remove(0)`, `ROWS.sort_by(…)`, `for e in ROWS { e.n = 9 }` and
+`match ROWS[0]! { p: _ => { p.n = 9; } }` compiled, and a compiled program
+then changed the constant for everything that read it later.  Each is now refused when the program is built, as
+`ROWS[0].n = 9` was; bind the constant to a local first (`v = ROWS`), which copies, and write that.  A function value
+that writes its parameter (`f(ROWS[0]!)`) gets a copy, as a function called by name does (#3631).
+
 **A loop over a key range reads its source once.**  `for p in made().a[1..9] { … }` called `made` again at
 every step, and `v[i]!.a[1..9]` went on in another collection when the loop's body changed `i`.  The same
 held for a partial key, `rev(…)`, a comprehension and a loop in a format string.  A closure in such a loop

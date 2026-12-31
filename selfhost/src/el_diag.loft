@@ -16,6 +16,7 @@ use binds;
 use syntax;
 use el;
 use el_types;
+use el_constant_place;
 use el_vars;
 use el_ir;
 use diagnostics;
@@ -3525,6 +3526,11 @@ pub fn note_list_write(e: el::El, vars: el_vars::Vars, callee: text, list: ir::N
     return;
   }
   list_written(e, vars, callee, list, tp);
+  constant = el_constant_place::of_code(e, vars, list);
+  if constant != "" {
+    el_constant_place::refuse(e, constant, el::past_call(e, at));
+    return;
+  }
   place = const_place_of(e, vars, list);
   if place != "" {
     const_to_plain(e, const_what_of(vars, list, place), 0, " `self`", callee, el::past_call(e, at));
@@ -3538,13 +3544,14 @@ pub fn note_list_call(e: el::El, vars: el_vars::Vars, d: integer, list: ir::Node
   if !e.sandboxed || e.first_pass {
     return;
   }
-  if el::def(e, d).source != 0 && !(el::def(e, d).name.starts_with("i_") && ir::is_stdlib_source(el::def(e, d).position.file)) {
-    return;
+  if changes_its_list(e, d) {
+    list_written(e, vars, el_dispatch::original_name(el::def(e, d).name), list, tp);
   }
-  callee = el_dispatch::original_name(el::def(e, d).name);
-  if writes_its_list(callee) {
-    list_written(e, vars, callee, list, tp);
-  }
+}
+
+// `Parser::list_writer`: is `d` a function of the standard library that changes the list it is called on?
+pub fn changes_its_list(e: el::El, d: integer) -> boolean {
+  (el::def(e, d).source == 0 || el::def(e, d).name.starts_with("i_") && ir::is_stdlib_source(el::def(e, d).position.file)) && writes_its_list(el_dispatch::original_name(el::def(e, d).name))
 }
 
 fn list_written(e: el::El, vars: el_vars::Vars, callee: text, list: ir::Node, tp: ir::TypeT) {

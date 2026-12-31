@@ -700,6 +700,9 @@ pub struct Parser {
     /// (`u16::MAX` for a computed subject, which no guard can name), and every guard pass 2
     /// parsed, to be judged once every body is final (`check_match_guards`).
     pub(crate) match_subject_root: u16,
+    /// The enclosing `match`'s subject as read, what its captures name places in
+    /// (`Parser::mark_capture_view`).
+    pub(crate) match_place: Value,
     /// `@FR-M-Absent` — where a match over a nullable subject leaves its absent value to no arm,
     /// so it answers null: the `(N-Store)` report there names the subject's cure (a `null` arm,
     /// or `!` after the subject), not a branch's (`Parser::null_cure`).
@@ -3043,6 +3046,7 @@ impl Parser {
             match_subject: crate::data::AliasFact::Plain,
             match_arm_facts: Vec::new(),
             match_subject_root: u16::MAX,
+            match_place: Value::Null,
             absent_subject_matches: Vec::new(),
             guard_checks: Vec::new(),
             par_body_checks: Vec::new(),

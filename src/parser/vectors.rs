@@ -5160,9 +5160,7 @@ local copy and write it back after the closure runs: `local = {name}; …; {name
         self.last_range_from = None;
         self.last_range_till = None;
         let mut in_type = self.parse_in_range(&mut expr, &mut Value::Null, &Type::Null, &id);
-        let slice_subj = crate::parser::convert::slice_iter_ivar(&expr)
-            .and_then(|iv| self.slice_cursors.get(&(self.context, iv)))
-            .map(|spec| spec.subject.clone());
+        let slice_subj = self.slice_source(&expr);
         self.walk_chain_cursor(&mut expr, &mut in_type);
         // `@FR-I-Done` — a `&vector` ends on its length, as the vector does.
         Self::walk_link_as_vector(&mut in_type);

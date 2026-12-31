@@ -6,6 +6,7 @@
 // defaults filled; a method call `x.name(args)` and the definition its receiver selects
 // (`find_fn`); and a call through a function reference.
 use el_binder_refusal;
+use el_constant_place;
 use el_ex_base::*;
 use el_link_records;
 use per_file;
@@ -1424,6 +1425,8 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
     given += [x];
     if e.first_pass {
       pt_p1 = pts[len(given) - 1] ?? ir::TyVoid;
+      // (The copy of a constant's argument is named on both passes.)
+      _ = el_ex_call::copy_constant_fn_value_arg(e, vars, x.code, x.tp, pt_p1, len(given) <= 32 && (fconsts >> (len(given) - 1)) & 1 == 1);
       if el_types::base(pt_p1) is TyRefVar {
         lv_p1 = match el_ir::unspan(x.code) { NdVar { n: lvp } => lvp, _ => -1 };
         // `@FR-N-Guard` — the first pass's record of what a loop body writes: a local handed to
@@ -1472,7 +1475,7 @@ fn call_ref_at(e: el::El, vars: el_vars::Vars, v: integer, args: vector<integer>
       refuse_known(e, x.tp, "an argument to a function value of another type: {type_kind(x.tp)} for {type_kind(pt)}");
       return ex(ir::NdNull, ir::TyUnknown { n: 0 });
     }
-    list += [c!];
+    list += [el_ex_call::copy_constant_fn_value_arg(e, vars, c!, x.tp, pt, len(list) < 32 && (fconsts >> len(list)) & 1 == 1)];
   }
   // `fill_held_defaults` (`@FR-F-Default-Held`): the arguments left out are the function's defaults.
   written = if e.first_pass { given } else { [for g in given { ex(list[g#index] ?? g.code, g.tp) }] };

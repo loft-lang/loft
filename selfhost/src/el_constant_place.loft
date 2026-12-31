@@ -1,0 +1,202 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// Which top-level constant a place lies in (heap.md `@FR-H-WriteLocked-Static`): the one question a
+// write, a list method that changes its receiver, `#remove` and the copy a writing parameter gets all
+// ask.  Part of the parser (`@I58`).
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_captured_slot;
+use el_dispatch;
+use el_ex_tuple;
+
+// `LOFT_NO_CONSTANT_PLACE=1` knows only the constant itself and an element read off it.
+fn wide() -> boolean {
+  env_variable("LOFT_NO_CONSTANT_PLACE") == null
+}
+
+// The constant whose element variable `v` of this function names (the variable of a loop over it), or "".
+pub fn view_of(vars: el_vars::Vars, v: integer) -> text {
+  for cv in vars.constants.views {
+    if cv == v {
+      return vars.constants.names[cv#index] ?? "";
+    }
+  }
+  ""
+}
+
+// `Parser::constant_place`: the constant whose store `code` names a place in — itself, an element
+// however deep, the variable of a loop over it, a discharge or an arm of a choice — or "".
+// "" is right for all else: a plain bind copies and a call answers a value of its own, so a local and
+// a call's answer lie in no constant.
+pub fn of_code(e: el::El, vars: el_vars::Vars, code: ir::Node) -> text {
+  match el_ir::unspan(code) {
+    NdCall { def_nr, args } => {
+      if el::def(e, def_nr).name == "OpConstRef" {
+        return match el_ir::unspan(args[0] ?? ir::NdNull) { NdInt { n: c } => el_dispatch::original_name(el::def(e, c).name), _ => "" };
+      }
+      if wide() && reads_a_capture_whole(e, code) {
+        c = el_captured_slot::slot_capture(e, code);
+        return if c == null { "" } else { c!.of_constant };
+      }
+      if len(args) > 0 && el_ex_tuple::names_a_place(e, def_nr) { of_code(e, vars, args[0]!) } else { "" }
+    },
+    NdVar { n: v } => if wide() { view_of(vars, v) } else { "" },
+    NdIf { t, f } => {
+      if !wide() {
+        return "";
+      }
+      one = of_code(e, vars, t);
+      if one != "" { one } else { of_code(e, vars, f) }
+    },
+    // (A slice walk's source.)
+    NdIter { create } => if wide() { of_code(e, vars, create) } else { "" },
+    // A discharge (`!`, `?`, `??`) binds its subject to a temporary the tail names; any other block's
+    // own locals are the author's, whose binds copied.
+    NdBlock { block } => {
+      if !wide() {
+        return "";
+      }
+      if block[0].name == "ncc" || block[0].name == "ncr" {
+        for o in block[0].operators {
+          held = match el_ir::unspan(o) { NdSet { inner } => of_code(e, vars, inner), _ => "" };
+          if held != "" {
+            return held;
+          }
+        }
+      }
+      if len(block[0].operators) > 0 { of_code(e, vars, block[0].operators[-1]!) } else { "" }
+    },
+    NdInsert { items } => if wide() && len(items) > 0 { of_code(e, vars, items[-1]!) } else { "" },
+    _ => ""
+  }
+}
+
+// The same of a written place `n`, before it is elaborated.
+pub fn of_place(e: el::El, vars: el_vars::Vars, n: integer) -> text {
+  match e.p.nodes[n] {
+    SName { name, member, made } => {
+      if member != "" {
+        return "";
+      }
+      v = el_vars::var(vars, name, el_vars::node_kind(made));
+      if v >= 0 {
+        return if wide() { view_of(vars, v) } else { "" };
+      }
+      for c in e.captures {
+        if c.name == name {
+          return if wide() { c.of_constant } else { "" };
+        }
+      }
+      d = el::def_nr(e, name);
+      if d < 0 || el::def(e, d).def_type != el::DT_CONSTANT || !view_type(el_types::unrewritten(el::def(e, d).returned[0] ?? ir::TyVoid)) { "" } else { name }
+    },
+    SMember { e: re, call } => if re == null || call { "" } else { of_place(e, vars, re!) },
+    SIndex { e: ie, range } => if ie == null || range { "" } else { of_place(e, vars, ie!) },
+    SPostfix { e: pe } => if pe == null || !wide() { "" } else { of_place(e, vars, pe!) },
+    SParen { e: ue } => if ue == null { "" } else { of_place(e, vars, ue!) },
+    SIf { then, other } => {
+      if !wide() {
+        return "";
+      }
+      one = of_place(e, vars, then);
+      if one != "" || other == null { one } else { of_place(e, vars, other!) }
+    },
+    SBlock { stmts } => if wide() && len(stmts) > 0 { of_place(e, vars, stmts[-1]!) } else { "" },
+    _ => ""
+  }
+}
+
+// `Parser::mark_constant_view`: `view` names places in the constant `name`, or in none.  Said at every
+// binding of a loop's variable, so a slot a later loop binds again forgets the constant.
+pub fn mark(vars: el_vars::Vars, view: integer, name: text) {
+  for cv in vars.constants.views {
+    if cv == view {
+      vars.constants.names[cv#index] = name;
+      return;
+    }
+  }
+  if name != "" {
+    vars.constants.views += [view];
+    vars.constants.names += [name];
+  }
+}
+
+// What the walk or the `match` of `code` reads.
+pub fn walked_place(e: el::El, vars: el_vars::Vars, code: ir::Node) -> el_vars::WalkedPlace {
+  read = match el_ir::unspan(code) { NdIter { create } => create, _ => code };
+  root = const_view_root(e, read, true);
+  kept = if root >= 0 && root < len(vars.vars) && vars.vars[root].value_const { root } else { -1 };
+  field = if kept < 0 { frozen_field_origin(e, vars, read, true) } else { "" };
+  el_vars::WalkedPlace { root: kept, field: if field.starts_with("closure:") { "" } else { field }, constant: of_code(e, vars, read) }
+}
+
+// The same as far as a constant goes: a walk that builds a list or a text, and a pattern's capture.
+pub fn constant_walked(e: el::El, vars: el_vars::Vars, code: ir::Node) -> el_vars::WalkedPlace {
+  el_vars::WalkedPlace { constant: of_code(e, vars, code) }
+}
+
+// `Parser::mark_const_view` and `mark_constant_view`: `view` names places in `w`: read-only where that is a `const` value
+// or a constant.
+pub fn mark_view(vars: el_vars::Vars, view: integer, w: el_vars::WalkedPlace) {
+  mark(vars, view, w.constant);
+  if w.root < 0 && w.field == "" || view < 0 || !view_type(el_vars::tp(vars, view)) {
+    return;
+  }
+  el_vars::set_value_const(vars, view, "mark_const_view");
+  if w.root >= 0 && vars.foreign_bound.contains(w.root) && !vars.foreign_bound.contains(view) {
+    vars.foreign_bound += [view];
+  }
+  origin = if w.field != "" {
+    w.field
+  } else {
+    "{if vars.vars[w.root].argument { "const parameter" } else { "const variable" }} '{el_vars::written_name_of(vars, w.root)}'"
+  };
+  for cv in vars.const_view_vars {
+    if w.root >= 0 && cv == w.root {
+      origin = vars.const_view_places[cv#index] ?? origin;
+    }
+  }
+  if !vars.const_view_vars.contains(view) {
+    vars.const_view_vars += [view];
+    vars.const_view_places += [origin];
+  }
+}
+
+fn message(name: text) -> text {
+  "Cannot modify constant '{name}': a constant is read-only — bind it to a local first (`v = {name}`), which copies, and write through the local"
+}
+
+// `Parser::refuse_constant_write`: refused at token `at`, or past `at` for the second.
+pub fn refuse(e: el::El, name: text, at: integer) {
+  el::mistake(e, at, message(name));
+}
+
+pub fn refuse_past(e: el::El, name: text, peek: integer) {
+  el::mistake_past(e, peek, message(name));
+}
+
+// A write whose place `target` is inside a constant is refused when the program is built.  The bare
+// variable of a loop is a name of its own, so writing IT is no write to the constant.  Answers whether
+// it refused.
+pub fn refuse_write(e: el::El, vars: el_vars::Vars, target: integer, peek: integer) -> boolean {
+  bare = match e.p.nodes[target] { SName { name, made } => el_vars::var(vars, name, el_vars::node_kind(made)) >= 0, _ => false };
+  name = if bare { "" } else { of_place(e, vars, target) };
+  if name == "" {
+    return false;
+  }
+  refuse_past(e, name, peek);
+  true
+}
+
+// `Parser::constant_reaches`: does `arg` hand a parameter of type `pt` a list or a record that lies in
+// a constant?
+pub fn reaches(e: el::El, vars: el_vars::Vars, arg: ir::Node, pt: ir::TypeT) -> boolean {
+  b = el_types::base(pt);
+  e.context >= 0 && (b is TyVector || b is TyReference || el_types::struct_enum_def(pt) >= 0) && of_code(e, vars, arg) != ""
+}
