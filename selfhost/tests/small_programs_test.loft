@@ -195,6 +195,7 @@ fn test_self_slice_comprehension_keeps_leading_elements() {
 }
 
 enum CapNode { CapLeaf { v: integer }, CapPair { w: integer } }
+struct CapBucket { tags: vector<integer> }
 
 fn run_cap_step(n: CapNode, f: fn(integer, CapNode)) {
   f(0, n);
@@ -204,8 +205,11 @@ fn run_cap_step(n: CapNode, f: fn(integer, CapNode)) {
 #test
 fn test_captured_nested_vector_element_append() {
   binds: vector<vector<CapNode>> = [[], []];
+  buckets: vector<CapBucket> = [CapBucket { tags: [] }, CapBucket { tags: [] }];
   run_cap_step(CapLeaf { v: 7 }, fn(i: integer, node: CapNode) {
     binds[i] += [node];
+    buckets[i].tags += [i + 10];
   });
   assert(len(binds[0]) == 1 && len(binds[1]) == 1, "captured 2d enum append");
+  assert("{buckets[0].tags},{buckets[1].tags}" == "[10],[11]", "captured record-vec field append");
 }
