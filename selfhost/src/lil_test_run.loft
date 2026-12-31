@@ -1404,6 +1404,16 @@ pub fn run_source_from_std(std: ir::Bundle, prog_path: text, src: text, start: t
     return code;
   }
   s = state::new_state(img, 1 << 16);
+  if s.fault != "" {
+    // (No program of this standard library can run: refused, and no fault of a line of the program.)
+    why = s.fault;
+    s.free_state();
+    crt::test_arm(false);
+    crt::set_store_limit(0);
+    crt::leave_source_dir();
+    eprintln("loft: {why}");
+    return 3;
+  }
   lil_fault::name_frames(s, img, b, lil_fault::program_root(canonical_path(prog_path)));
   s.log_faults = true;
   crt::program_run(true);
@@ -1491,6 +1501,12 @@ fn run_its_functions(b: ir::Bundle, img: ir::RunImage, ann: lil_test_ann::Annota
     name = b.data.definitions[d]!.name[2..];
     crt::strict_reset();
     s = state::new_state(img, 1 << 16);
+    if s.fault != "" {
+      why = s.fault;
+      s.free_state();
+      eprintln("loft: {why}");
+      return 3;
+    }
     lil_fault::name_frames(s, img, b, root);
     s.log_faults = true;
     mark = crt::serial_now();
