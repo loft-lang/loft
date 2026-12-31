@@ -6,14 +6,17 @@
 usage: move_bodies_loft.py SITES [--write]     turn the tree the sites were listed on
        move_bodies_loft.py --calls [--write]   after a merge: give each call the body argument it lacks
 
-How a branch that is behind follows, both halves (Rust: move_bodies.py):
-  1. merge the commit BEFORE the Body structure, and list the sites with a loft that has move_bodies_sites.patch:
+How a branch that is behind follows, both halves (Rust: move_bodies.py).  The change is three commits: the structure alone, what the
+two scripts make of the tree, and the part done by hand.
+  1. Merge the parent of the structure commit, so that only this change is left between the branch and it.
+  2. List the sites.  Apply move_bodies_sites.patch, build loft, take the patch out again, and run that loft over each entry program:
        that/loft --path . --check --lib … selfhost/front/loft.loft 2>&1 | grep -aE '^@(FLD|CALL)' > SITES
-     (the same for each entry program of its own; put the lines together)
-  2. take the structure commit, run move_bodies.py and this script with --write, commit.  Both sides of the merge
-     are now turned by the same script, so what is left as a conflict is a real one.
-  3. merge the Body commit.  Then `--calls --write`, `cargo check` and a `--check` of selfhost/front/loft.loft
-     name what is still to do by hand.
+     The lines of all entry programs go in one file.  They are complete when the last `@` line is out, long before the check ends.
+  3. Cherry-pick the structure commit, run move_bodies.py (both scripts stand beside the hand part, in a checkout of it) and `move_bodies_loft.py SITES --write`, commit.
+  4. Merge the script commit with `-s ours`: both trees went through the same scripts, and the branch's own is the one to keep.
+     Then merge the hand commit.  What conflicts now is a place the branch itself changed.
+  5. `move_bodies_loft.py --calls --write`, `cargo check --all-targets` and a `--check` of selfhost/front/loft.loft name what is
+     still to do by hand.
 
 SITES holds `@FLD` for each field read off a `Definition`, `@CALL` for each call argument that is one.  A site that is
 not where the file says stops the run and nothing is written: the tree is another, or is turned already.  `--calls`

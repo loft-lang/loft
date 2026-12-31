@@ -125,6 +125,7 @@ doc/claude/plans/253-cycle-member-alone/probes/census/member.sh	--help
 doc/claude/plans/253-cycle-member-alone/probes/census/member_lone.sh	--help
 doc/claude/plans/253-cycle-member-alone/probes/census/unitdiff.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/circles/check.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/circles/edit_two_files.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/cycle_files.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/edit_reach/alone.sh	--help
 doc/claude/plans/253-cycle-member-alone/probes/edit_reach/reach.py	--help
@@ -391,6 +392,5 @@ doc/claude/plans/253-cycle-member-alone/probes/lil/placed_callees.py	--help
 doc/claude/plans/254-rust-out/probes/refusal_places.py	--help
 doc/claude/plans/254-rust-out/probes/switches.py	
 tests/wasm/html-fetch.sh	--help
-doc/claude/plans/253-cycle-member-alone/probes/circles/check.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/move_bodies.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/move_bodies_loft.py	--help

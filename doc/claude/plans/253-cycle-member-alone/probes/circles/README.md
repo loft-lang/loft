@@ -47,6 +47,13 @@ A new case is one more file; the runner finds it.
 | `loop-hands-its-element-to-the-circle` | The usual walk over a tree: each element is handed to the circle, which writes it and keeps a reference. | `11 12 2` |
 | `compound-in-a-worker` | A `par` worker on a circle that writes only its own values. | `10` |
 
+## The circle over two files, edited
+
+`python3 edit_two_files.py path/to/loft` edits one of the two files and compares the build that uses the kept units with a whole
+build.  Two of the edits open and close the circle.  The third lets `back` replace the list, and the program answers `4 1 2` from then on:
+an edit in one file turns the walk in another into a copy.  The per-file build refuses that program today ("a written place whose list a
+function of another file moves") and builds it whole; the script says so.
+
 ## What the circle rule will answer
 
 Written before the rule is built: inside a circle a parameter that is not `const` counts as changed in every way.  Where that would
