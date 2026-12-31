@@ -73,6 +73,16 @@ pub fn copy_hook_nr(b: ir::Bundle, type_def: integer) -> integer {
   ir::kept_hook(b.data, named(b, d.source, "t_{d.name.size()}{d.name}_#copy"), type_def, NONE)
 }
 
+// Does some type of the program declare `OpCopy`?  Without one no copy leases.
+pub fn any_copy_hook(b: ir::Bundle) -> boolean {
+  for d in b.data.definitions {
+    if d.name.ends_with("_#copy") {
+      return true;
+    }
+  }
+  false
+}
+
 // The function a copy site calls on the new structure: the type's copy cascade when its members
 // lease, else its own `OpCopy`, else none.
 pub fn copy_cascade_nr(b: ir::Bundle, type_def: integer) -> integer {

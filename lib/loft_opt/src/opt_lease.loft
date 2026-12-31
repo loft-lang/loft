@@ -538,6 +538,9 @@ pub fn read_after_in(b: ir::Bundle, f: ir::Function, code: ir::Node, site: integ
 // A copy of a value of type `d` takes a lease rather than
 // being refused.
 pub fn leases_whole(b: ir::Bundle, d: integer) -> boolean {
+  if !type_hooks::any_copy_hook(b) {
+    return false;
+  }
   r = type_hooks::copy_reach(b, ir::TyReference { n: d, dep: [] });
   r.leases && !r.refused
 }
