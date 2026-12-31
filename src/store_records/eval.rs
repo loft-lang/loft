@@ -814,7 +814,8 @@ impl Run<'_> {
                     && self.member_is_heap(*t, *i)
                     && self
                         .data
-                        .body(self.d_nr).variables
+                        .body(self.d_nr)
+                        .variables
                         .tuphold_origin
                         .contains_key(t) =>
                 {
@@ -3265,7 +3266,7 @@ impl Run<'_> {
             // `(H-Drop)`: the drop routine the local's scope end runs, ahead of its free
             // (`gen_facts::stopped_cascade`) — a closure record's releases what it adopted.
             if let Some(d) =
-                crate::gen_facts::stopped_cascade(self.data, self.data.def(self.d_nr), self.data.body(self.d_nr), v)
+                crate::gen_facts::stopped_cascade(self.data, self.data.body(self.d_nr), v)
             {
                 let keep = stop.clone();
                 stop = self

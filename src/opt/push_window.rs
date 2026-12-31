@@ -216,7 +216,8 @@ impl StoreFacts<'_> {
 pub(crate) fn work_buffer_arg(data: &Data, def_nr: u32, r: u16) -> bool {
     let def = data.def(def_nr);
     let def_body = data.body(def_nr);
-    def_body.variables()
+    def_body
+        .variables()
         .arguments()
         .iter()
         .position(|&a| a == r)

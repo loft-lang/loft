@@ -195,9 +195,10 @@ fn temp_types(data: &Data, d: u32, params: &[u16]) -> Vec<Type> {
 /// (`x = f(…); Insert([releases, return x])`), which stands in its block as its items do: where
 /// that hides every tail self-call of `d`, the lists are spliced into their blocks.
 fn splice_to_find(data: &mut Data, d: u32) {
-    let def = data.def(d);
     let def_body = data.body(d);
-    if !calls(def_body.code(), d) || !tail_calls(def_body.code(), d, def_body.variables(), data).is_empty() {
+    if !calls(def_body.code(), d)
+        || !tail_calls(def_body.code(), d, def_body.variables(), data).is_empty()
+    {
         return;
     }
     let mut code = def_body.code().clone();

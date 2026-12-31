@@ -129,7 +129,8 @@ pub fn rewrite(data: &mut Data, database: &mut Stores, d_nr: u32) {
         return;
     }
     let def = data.def(d_nr);
-    if !def.is_loft_defined() || !matches!(def.returned(), Type::Optional(_)) {
+    let def_body = data.body(d_nr);
+    if !def.is_loft_defined(def_body) || !matches!(def.returned(), Type::Optional(_)) {
         return;
     }
     let Type::Vector(content, _) = def.returned().ret_promo_base() else {

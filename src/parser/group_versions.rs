@@ -106,10 +106,7 @@ impl Parser {
         let mut made = Vec::new();
         if !handed.is_empty() {
             let outer = std::mem::replace(&mut self.context, c);
-            std::mem::swap(
-                &mut self.vars,
-                &mut self.data.bodies[c as usize].variables,
-            );
+            std::mem::swap(&mut self.vars, &mut self.data.bodies[c as usize].variables);
             let closure = (0..self.vars.count()).find(|&v| self.vars.label(v) == "__closure");
             let outer_closure =
                 std::mem::replace(&mut self.closure_param, closure.unwrap_or(u16::MAX));
@@ -117,10 +114,7 @@ impl Parser {
                 .into_iter()
                 .filter_map(|v| self.handed_link(&code, v))
                 .collect();
-            std::mem::swap(
-                &mut self.vars,
-                &mut self.data.bodies[c as usize].variables,
-            );
+            std::mem::swap(&mut self.vars, &mut self.data.bodies[c as usize].variables);
             self.closure_param = outer_closure;
             self.context = outer;
             if !links.is_empty() {

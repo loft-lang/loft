@@ -240,7 +240,8 @@ fn record_uses(data: &Data, v: &Value, r: u16) -> (usize, usize) {
 /// assignment or a push onto a record parameter's field, and each record read for nothing else.
 fn admit_appender(
     data: &Data,
-    def: &crate::data::Definition, def_body: &crate::data::Body,
+    def: &crate::data::Definition,
+    def_body: &crate::data::Body,
     params: Vec<u16>,
     vars: Vec<(String, Type)>,
     records: Vec<u16>,
@@ -315,7 +316,8 @@ fn variables(
                 records.push(v);
             } else if appender
                 && !fv.is_argument(v)
-                && !def_body.code()
+                && !def_body
+                    .code()
                     .any_node(&mut |n| matches!(n, Value::Var(x) if *x == v))
             {
                 // Parser-declared temporary unreferenced after fused push
@@ -346,8 +348,6 @@ pub(crate) fn is_scalar_leaf(data: &Data, d: u32) -> bool {
 pub(crate) fn admit(data: &Data, d: u32) -> Result<Leaf, &'static str> {
     let def = data.def(d);
     let def_body = data.body(d);
-    let def_body = data.body(d);
-    let def_body = data.body(d);
     if def.def_type != DefType::Function {
         return Err("not a function");
     }
@@ -356,7 +356,7 @@ pub(crate) fn admit(data: &Data, d: u32) -> Result<Leaf, &'static str> {
     };
     // A `#c_twin`'s call is how the C backend reaches its C routine: inlined, the body would
     // run there instead (`Data::with_c_twins_bound`).
-    if def.is_c_twin() {
+    if def.is_c_twin(def_body) {
         return Err("a #c_twin, whose C routine the C backend calls");
     }
     // `@FR-R-InlineLeaf`'s tuple clause: a result that is a tuple of scalars, built by

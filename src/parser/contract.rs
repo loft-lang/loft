@@ -35,7 +35,9 @@ impl Parser {
         for d_nr in 0..self.data.definitions() {
             let def = self.data.def(d_nr);
             let def_body = self.data.body(d_nr);
-            if def.def_type() != DefType::Function || def.is_stdlib() || *def_body.code() == Value::Null
+            if def.def_type() != DefType::Function
+                || def.is_stdlib()
+                || *def_body.code() == Value::Null
             {
                 continue;
             }
@@ -74,9 +76,9 @@ impl Parser {
                  fnref_return={} adopts_fresh={} store_text_instance={} one_of_several={} \
                  forwards_foreign={} buffer_exits={exits} wrapper={wrapper} rebinds={rebinds}",
                 def.name(),
-                b(def.returns_bufferless_text()),
+                b(def.returns_bufferless_text(def_body)),
                 b(def.returns_borrowed_view()),
-                b(def.has_fnref_return_site()),
+                b(def.has_fnref_return_site(def_body)),
                 b(def.return_adopts_fresh_store()),
                 b(def.is_store_text_instance()),
                 b(crate::use_analysis::returns_one_of_several_args(

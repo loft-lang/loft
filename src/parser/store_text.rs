@@ -63,8 +63,7 @@ impl Parser {
             if !matches!(self.data.body(c).code, Value::Block(_)) {
                 continue;
             }
-            let mut code =
-                std::mem::replace(&mut self.data.bodies[c as usize].code, Value::Null);
+            let mut code = std::mem::replace(&mut self.data.bodies[c as usize].code, Value::Null);
             let mut minted = Vec::new();
             self.retarget_store_text_calls(&mut code, c, &mut memo, &mut minted);
             self.data.bodies[c as usize].code = code;
@@ -179,9 +178,10 @@ impl Parser {
             return u32::MAX;
         }
         let mut def = self.data.definitions[d as usize].clone();
+        let mut body = self.data.bodies[d as usize].clone();
         if let Some((code, vars)) = carried {
-            def.code = code;
-            def.variables = vars;
+            body.code = code;
+            body.variables = vars;
         }
         // `@` occurs in no other key (a dispatch stub's `n_hit__dyn_E#E` already uses `#`), so
         // the key stays unique and every name decoder cuts at it: the instance is the author's
@@ -200,6 +200,7 @@ impl Parser {
         self.data.source = saved_source;
         def.name = name;
         self.data.definitions[nd as usize] = def;
+        self.data.bodies[nd as usize] = body;
         self.data.twins.register_ir(
             d,
             crate::twins::Assumptions::one(crate::twins::Assumption::StoreText(mask)),
@@ -216,10 +217,7 @@ impl Parser {
             .filter(|v| *v != u16::MAX)
             .collect();
         let saved_ctx = self.context;
-        std::mem::swap(
-            &mut self.vars,
-            &mut self.data.bodies[nd as usize].variables,
-        );
+        std::mem::swap(&mut self.vars, &mut self.data.bodies[nd as usize].variables);
         self.context = nd;
         let mut links = params.clone();
         let mut code = std::mem::replace(&mut self.data.bodies[nd as usize].code, Value::Null);
@@ -273,10 +271,7 @@ impl Parser {
                 .insert(0, crate::data::v_set(work, Value::Text(String::new())));
         }
         self.data.bodies[nd as usize].code = code;
-        std::mem::swap(
-            &mut self.vars,
-            &mut self.data.bodies[nd as usize].variables,
-        );
+        std::mem::swap(&mut self.vars, &mut self.data.bodies[nd as usize].variables);
         self.context = saved_ctx;
         nd
     }

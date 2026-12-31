@@ -179,7 +179,6 @@ fn touches_field_or_calls(data: &Data, stmt: &Value, owner: u16, pos: i64) -> bo
 /// neither the field nor anything a call could reach.  Every other shape is `None`: a
 /// statement this cannot read might observe the element the rotate kept in place.
 fn keep_of(data: &Data, f: u32) -> Option<(i64, i64, u16)> {
-    let def = data.def(f);
     let def_body = data.body(f);
     let vars = def_body.variables();
     if !(vars.is_argument(0) && vars.is_argument(1))

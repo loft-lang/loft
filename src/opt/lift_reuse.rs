@@ -62,7 +62,6 @@ pub fn rewrite_program(data: &mut Data) -> usize {
             continue;
         };
         let _census = crate::rewrite_census::InBody::enter("ir", data.def(d).name());
-        let def = &mut data.definitions[d as usize];
         let def_body = &mut data.bodies[d as usize];
         if let Value::Block(bl) = def_body.code.unspan_mut() {
             let ops = std::mem::take(&mut bl.operators);
@@ -113,7 +112,6 @@ struct Plan {
 
 /// The plan for function `d`, or `None` where no lift takes another's variable.
 fn plan(data: &Data, d: u32) -> Option<Plan> {
-    let def = data.def(d);
     let def_body = data.body(d);
     let vars = def_body.variables();
     let Value::Block(bl) = def_body.code().unspan() else {

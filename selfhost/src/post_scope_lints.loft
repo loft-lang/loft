@@ -1548,7 +1548,7 @@ fn walk_fn_lints(
     }
     SFor { binds: fbinds, source, par, filter, body } => {
       check_reads_of_spent(cx, source, moved_vars, spent_seen, "");
-      walk_loop_source(cx, b, def, source, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
+      walk_loop_source(cx, b, def, def_body, source, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
       ahead: vector<VarMove> = [for mv in moved_vars { mv }];
       saved_len = len(loop_vars);
       saved_def_len = len(loop_defined);
@@ -1581,7 +1581,7 @@ fn walk_fn_lints(
         walk_fn_lints(cx, b, def, def_body, filter!, true, in_loop, false, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
       }
       if body != null {
-        walk_fn_lints(cx, b, def, body!, runs_again(cx.p, body!, true, in_loop), in_loop, false, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
+        walk_fn_lints(cx, b, def, def_body, body!, runs_again(cx.p, body!, true, in_loop), in_loop, false, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
       }
       #decreases len(loop_vars) - saved_len
       while len(loop_vars) > saved_len {
@@ -1601,7 +1601,7 @@ fn walk_fn_lints(
       saved_def_len = len(loop_defined);
       add_loop_refills(cx.p, body, loop_defined);
       if body != null {
-        walk_fn_lints(cx, b, def, body!, runs_again(cx.p, body!, true, in_loop), in_loop, false, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
+        walk_fn_lints(cx, b, def, def_body, body!, runs_again(cx.p, body!, true, in_loop), in_loop, false, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
       }
       #decreases len(loop_defined) - saved_def_len
       while len(loop_defined) > saved_def_len {
@@ -1969,6 +1969,7 @@ fn walk_loop_source(
   cx: el::El,
   b: ir::Bundle,
   def: ir::Definition,
+  def_body: ir::Body,
   source: integer,
   in_loop: boolean,
   loop_vars: vector<VarMove>,
@@ -2163,7 +2164,7 @@ fn walk_expr_structures(
       if se != null { walk_expr_structures(cx, b, def, def_body, se!, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns); }
     }
     SComprehension { binds: fbinds, source, filter, body } => {
-      walk_loop_source(cx, b, def, source, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
+      walk_loop_source(cx, b, def, def_body, source, in_loop, loop_vars, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
       raw_src = syn_root_var(cx.p, source);
       src_owner = if raw_src == "" { "" } else { resolve_view_owner(view_owners, raw_src) };
       inner_lv: vector<VarMove> = [for lv in loop_vars { lv }];
@@ -2178,7 +2179,7 @@ fn walk_expr_structures(
       if body != null {
         bat = syn_node_at(cx.p, body!);
         check_structure_slot(cx, b, def, def_body, view_owners, inner_lv, loop_defined, caller_records, bat, body!, true, true, moved_vars);
-        walk_expr_structures(cx, b, def, body!, true, inner_lv, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
+        walk_expr_structures(cx, b, def, def_body, body!, true, inner_lv, loop_defined, caller_records, view_owners, moved_vars, superseded_fns);
       }
     }
     _ => {}
@@ -2825,7 +2826,7 @@ fn walk_file_lints(e: el::El, b: ir::Bundle, items: vector<integer>) {
         moved_vars: vector<VarMove> = [];
         spent_seen: vector<text> = [];
         is_void = (def.returned[0] ?? ir::TyVoid) is TyVoid;
-        walk_fn_lints(e, b, def, body!, false, false, !is_void, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
+        walk_fn_lints(e, b, def, def_body, body!, false, false, !is_void, loop_vars, loop_defined, caller_records, view_owners, moved_vars, spent_seen, superseded_fns);
       }
       _ => {}
     }

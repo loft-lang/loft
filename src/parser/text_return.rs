@@ -641,8 +641,7 @@ impl Parser {
             &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
-        let mut code =
-            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         if let Value::Block(bl) = &mut code
             && !bl.operators.is_empty()
         {
@@ -790,7 +789,6 @@ impl Parser {
             }
             callers.push(c);
             if self.data.is_generic_template(c) {
-                let def = self.data.def(c);
                 let def_body = self.data.body(c);
                 let before = (def_body.code().clone(), def_body.variables().clone());
                 self.data
@@ -799,10 +797,7 @@ impl Parser {
                     .or_insert(before);
             }
             let saved_ctx = self.context;
-            std::mem::swap(
-                &mut self.vars,
-                &mut self.data.bodies[c as usize].variables,
-            );
+            std::mem::swap(&mut self.vars, &mut self.data.bodies[c as usize].variables);
             self.context = c;
             let before: std::collections::HashSet<u16> =
                 self.vars.work_texts().into_iter().collect();
@@ -813,8 +808,7 @@ impl Parser {
             // with a format-arg buffer (on native), and a stale `__work_cN` hands
             // the callee the very buffer holding its own argument (loft#671).
             self.vars.sync_work_counters();
-            let mut code =
-                std::mem::replace(&mut self.data.bodies[c as usize].code, Value::Null);
+            let mut code = std::mem::replace(&mut self.data.bodies[c as usize].code, Value::Null);
             self.patch_tret_call(&mut code, &force);
             // `add_defaults` minted the caller-side retbuf as a fresh work-text but did
             // NOT declare it at the caller's top level; without a top-level first-def
@@ -831,10 +825,7 @@ impl Parser {
                 }
             }
             self.data.bodies[c as usize].code = code;
-            std::mem::swap(
-                &mut self.vars,
-                &mut self.data.bodies[c as usize].variables,
-            );
+            std::mem::swap(&mut self.vars, &mut self.data.bodies[c as usize].variables);
             self.context = saved_ctx;
         }
         callers

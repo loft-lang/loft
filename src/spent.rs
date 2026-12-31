@@ -109,7 +109,6 @@ pub fn take(def: &crate::data::Definition) -> Vec<SpentRead> {
 pub fn spent_reads(data: &Data, d_nr: u32) -> Vec<SpentRead> {
     let def = data.def(d_nr);
     let def_body = data.body(d_nr);
-    let def_body = data.body(d_nr);
     let mut flow = Flow {
         data,
         frame: Frame::new(data, def, def_body),
@@ -136,7 +135,6 @@ pub fn spent_reads(data: &Data, d_nr: u32) -> Vec<SpentRead> {
 #[must_use]
 pub fn read_after_move(data: &Data, d_nr: u32, at: &Value, t: u16) -> Option<bool> {
     let def = data.def(d_nr);
-    let def_body = data.body(d_nr);
     let def_body = data.body(d_nr);
     let mut flow = Flow {
         data,

@@ -149,6 +149,7 @@ fn split_store_body(b: ir::Bundle, d_nr: integer, ops: Ops, shape: Shape) -> int
   name = "{b.data.definitions[d_nr]!.name}@hs";
   hs = len(b.data.definitions);
   b.data.definitions += [b.data.definitions[d_nr]!];
+  b.data.bodies += [b.data.bodies[d_nr]!];
   b.data.definitions[hs].name = name;
   b.data.bodies[hs].variables.name = name;
   b.data.definitions[hs].parent = 4294967295;

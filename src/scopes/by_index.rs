@@ -438,7 +438,6 @@ pub(crate) fn rewrite_program(data: &mut Data, database: &crate::database::Store
         // The calls, decided on the body as it stands.
         let mut decided: Vec<(*const Value, u32, Shape, Vec<Value>)> = Vec::new();
         {
-            let def = data.def(caller);
             let def_body = data.body(caller);
             let mut calls: Vec<&Value> = Vec::new();
             def_body.code.walk(&mut |n| {

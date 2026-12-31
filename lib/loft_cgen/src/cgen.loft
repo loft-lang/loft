@@ -635,6 +635,7 @@ pub fn emit_program_placed(b: ir::Bundle, st: per_file::PlacedState, runtime_tex
     }
     return emit_tests_of_placed(b, st, runtime_text, tests, []);
   }
+  main_body = b.data.bodies[mi]!;
   shipped = ship || ir::shipped_units();
   max_depth = if shipped { 0 } else { MAX_CALL_DEPTH };
   split = !shipped && b.target == ir::HOST && (per_file::c_units_asked() || (st.per_file && per_file::active()));

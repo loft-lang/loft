@@ -539,7 +539,6 @@ fn callee_writes_existing(
     }
     let def = data.def(d);
     let def_body = data.body(d);
-    let def_body = data.body(d);
     // The callee's own hidden return buffer is a record that does not exist before the call —
     // minted from its sentinel, or the CALLER's owned local under `@FR-R-Rebind`, never a
     // parameter's record — so its mint and every write into it are writes of a FRESH record.
@@ -588,7 +587,10 @@ pub(crate) fn owning_local(vars: &crate::variables::Function, v: u16) -> bool {
 
 /// A function's hidden return-buffer variable, when it has one: the record the frame is
 /// handed to fill, which no by-value parameter of any frame can name.
-pub(crate) fn own_return_buffer(def: &crate::data::Definition, def_body: &crate::data::Body) -> Option<u16> {
+pub(crate) fn own_return_buffer(
+    def: &crate::data::Definition,
+    def_body: &crate::data::Body,
+) -> Option<u16> {
     let vars = def_body.variables();
     def.hidden_return_buffer_attr()
         .map(|a| vars.var(def.attributes()[a].var_name()))
@@ -848,7 +850,6 @@ pub(crate) fn tuple_param_candidates(
     for d_nr in 0..data.definitions.len() as u32 {
         let def = data.def(d_nr);
         let def_body = data.body(d_nr);
-        let def_body = data.body(d_nr);
         if !matches!(def.def_type, crate::data::DefType::Function)
             || !def.rust().is_empty()
             || matches!(def.returned().base(), Type::Iterator(..))
@@ -858,7 +859,10 @@ pub(crate) fn tuple_param_candidates(
         let Value::Block(body) = def_body.code().unspan() else {
             continue;
         };
-        if def_body.code().any_node(&mut |n| matches!(n, Value::Yield(_))) {
+        if def_body
+            .code()
+            .any_node(&mut |n| matches!(n, Value::Yield(_)))
+        {
             continue;
         }
         fx.set_home(data, d_nr);
@@ -1170,7 +1174,6 @@ pub(crate) fn leaf_root(
     if depth > 12 {
         return None;
     }
-    let def = data.def(def_nr);
     let def_body = data.body(def_nr);
     let vars = def_body.variables();
     match e.unspan() {

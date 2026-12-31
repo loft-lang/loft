@@ -661,7 +661,6 @@ impl Parser {
             let mut grew = false;
             let mut rest = Vec::with_capacity(pending.len());
             for f in pending {
-                let def = self.data.def(f);
                 let def_body = self.data.body(f);
                 let read = self.row_of(f) == super::rows::Row::Final;
                 let finals = &self.param_writes_final_keys;

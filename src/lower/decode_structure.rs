@@ -1002,7 +1002,6 @@ fn producer_layout(stores: &Stores, dv: &DvPlan, prod: &mut Producer) -> Result<
 /// Each variable's class: the frame, a scalar, a recursive call's result, or a value of the
 /// tree being built.
 fn producer_kinds(data: &Data, def_nr: u32, prod: &Producer) -> HashMap<u16, Kind> {
-    let def = data.def(def_nr);
     let def_body = data.body(def_nr);
     let vars = def_body.variables();
     let mut kinds: HashMap<u16, Kind> = HashMap::default();
@@ -1035,7 +1034,6 @@ fn producer_kinds(data: &Data, def_nr: u32, prod: &Producer) -> HashMap<u16, Kin
 /// A walked local is only appended to, and only moved into its field: the elements a walk
 /// hands over are the vector's, in order.
 fn appended_only(data: &Data, def_nr: u32, prod: &Producer) -> Result<(), String> {
-    let def = data.def(def_nr);
     let def_body = data.body(def_nr);
     for locals in prod.walked.values() {
         for local in locals {
@@ -1137,7 +1135,8 @@ pub fn plan(data: &Data, stores: &Stores, dv: &DvPlan) -> PsPlan {
         }
         // A producer calls itself: a decoder is recursive.
         let recursive = data
-            .body(*d).code()
+            .body(*d)
+            .code()
             .any_node(&mut |n| matches!(n, Value::Call(g, _) if g == d));
         if !recursive {
             continue;

@@ -425,7 +425,8 @@ fn call_range<F: RangeFacts + ?Sized>(
     data: &Data,
     nn: &HashMap<u16, bool>,
     rv: &F,
-    def: &crate::data::Definition, def_body: &crate::data::Body,
+    def: &crate::data::Definition,
+    def_body: &crate::data::Body,
     args: &[Value],
     elem: Option<u16>,
     depth: u8,
@@ -609,7 +610,7 @@ pub fn elem_range<F: RangeFacts + ?Sized>(
         Value::Call(d, args) if (*d as usize) < data.definitions.len() => {
             let def = data.def(*d);
             let def_body = data.body(*d);
-            if !def.is_loft_defined() {
+            if !def.is_loft_defined(def_body) {
                 return None;
             }
             call_range(data, nn, rv, def, def_body, args, Some(i), depth)
@@ -1546,6 +1547,7 @@ pub fn blocker<F: RangeFacts + ?Sized>(
                 return "a call of another shape";
             }
             let def = data.def(*d_nr);
+            let def_body = data.body(*d_nr);
             let name = def.name();
             if plain_form(name, args.len()).is_some()
                 || matches!(name, "OpLandInt" | "OpLorInt" | "OpEorInt" | "OpSRightInt")
@@ -1570,7 +1572,7 @@ pub fn blocker<F: RangeFacts + ?Sized>(
             if name.starts_with("OpConv") || name.starts_with("OpCast") {
                 return "a conversion";
             }
-            if def.is_loft_defined() {
+            if def.is_loft_defined(def_body) {
                 return "a user call's result";
             }
             "a native call's result"

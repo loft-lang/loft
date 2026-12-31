@@ -540,7 +540,7 @@ fn emit_slots(w: &mut dyn Write, data: &Data, end_def: u32, opts: &Options) -> s
 /// `__retbuf` parameter and `buf` was allocated at a shallower loop depth, then flag
 /// any `OpFreeRef` of that var deeper than `buf`'s allocation.
 #[expect(clippy::too_many_lines, reason = "inherited")]
-fn per_iteration_frees(data: &Data, def: &crate::data::Definition, def_body: &crate::data::Body) -> Vec<(String, String)> {
+fn per_iteration_frees(data: &Data, def_body: &crate::data::Body) -> Vec<(String, String)> {
     let sets = data.op_sets();
     let free_nrs = &sets.unconditional_ref_frees;
     let db_nr = data.def_nr("OpDatabase");
@@ -760,14 +760,13 @@ fn emit_ownership(
     for d_nr in 0..end_def {
         let def = data.def(d_nr);
         let def_body = data.body(d_nr);
-        let def_body = data.body(d_nr);
         if def.def_type != DefType::Function {
             continue;
         }
         if !def.name.starts_with("n_") || def.label().starts_with("n___lambda_") {
             continue;
         }
-        for (var, why) in per_iteration_frees(data, def, def_body) {
+        for (var, why) in per_iteration_frees(data, def_body) {
             writeln!(w, "!! {}: `{var}` {why}", def.name)?;
         }
         if !opts.all_fns && crate::compile::is_default_file(def.position.file.as_str()) {
@@ -1029,8 +1028,8 @@ mod tests {
         let c_var = bad_vars.add_temp_var("c", &box_tp);
         bad_vars.become_argument(c_var);
         let k_var = bad_vars.add_temp_var("k", &Type::Hash(row_d, Vec::new(), Deps::frame1(c_var)));
-        data.definitions[bad_d as usize].variables = bad_vars;
-        data.definitions[bad_d as usize].code = Value::Block(Box::new(Block {
+        data.bodies[bad_d as usize].variables = bad_vars;
+        data.bodies[bad_d as usize].code = Value::Block(Box::new(Block {
             name: "body",
             operators: vec![
                 Value::Line(12),
@@ -1052,9 +1051,9 @@ mod tests {
         let mut clean_vars = variables::Function::new("n_clean", "t.loft");
         let x_var = clean_vars.add_temp_var("x", &Type::Boolean);
         clean_vars.become_argument(x_var);
-        data.definitions[clean_d as usize].variables = clean_vars;
+        data.bodies[clean_d as usize].variables = clean_vars;
         data.definitions[clean_d as usize].returned = Type::Boolean;
-        data.definitions[clean_d as usize].code = Value::Block(Box::new(Block {
+        data.bodies[clean_d as usize].code = Value::Block(Box::new(Block {
             name: "body",
             operators: vec![Value::Return(Box::new(Value::Var(x_var)))],
             result: Type::Void,

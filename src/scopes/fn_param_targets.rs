@@ -39,7 +39,7 @@ impl<'a> FnParamTargets<'a> {
         for d_nr in 0..data.definitions() {
             let def = data.def(d_nr);
             let def_body = data.body(d_nr);
-            if !def.is_loft_defined() {
+            if !def.is_loft_defined(def_body) {
                 continue;
             }
             def_body.code.walk(&mut |v| {

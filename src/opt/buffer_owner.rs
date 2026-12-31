@@ -58,7 +58,6 @@ pub fn owners(
     d: u32,
     apr: &crate::opt::apart_records::RecPlan,
 ) -> HashMap<u16, Owner> {
-    let def = data.def(d);
     let def_body = data.body(d);
     let mut out: HashMap<u16, Owner> = HashMap::new();
     let mut claim = |v: u16, o: Owner| {

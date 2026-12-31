@@ -221,7 +221,12 @@ pub fn rewrite_program(data: &mut Data) {
             continue;
         }
         let copies: Vec<(u16, u16)> = (0..def_body.variables.count())
-            .filter_map(|own| def_body.variables.param_copy_of(own, data).map(|p| (own, p)))
+            .filter_map(|own| {
+                def_body
+                    .variables
+                    .param_copy_of(own, data)
+                    .map(|p| (own, p))
+            })
             .collect();
         if copies.is_empty() {
             continue;

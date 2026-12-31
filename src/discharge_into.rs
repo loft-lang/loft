@@ -166,7 +166,8 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         if def.def_type != DefType::Function || matches!(def_body.code(), Value::Null) {
             continue;
         }
-        if !def_body.code()
+        if !def_body
+            .code()
             .any_node(&mut |n| matches!(n, Value::Block(b) if b.name == "ncc"))
         {
             continue;

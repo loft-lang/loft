@@ -83,7 +83,10 @@ fn trace() -> bool {
 
 /// Rewrite every admitted `text_from_bytes(<slice block>)` of function `d_nr`.
 pub fn rewrite(data: &mut Data, d_nr: u32) {
-    if disabled() || data.def_type(d_nr) != DefType::Function || !data.def(d_nr).is_loft_defined() {
+    if disabled()
+        || data.def_type(d_nr) != DefType::Function
+        || !data.def(d_nr).is_loft_defined(data.body(d_nr))
+    {
         return;
     }
     let ops = Ops {

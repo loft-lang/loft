@@ -187,10 +187,7 @@ impl Parser {
             return 0;
         }
         let saved_ctx = self.context;
-        std::mem::swap(
-            &mut self.vars,
-            &mut self.data.bodies[d as usize].variables,
-        );
+        std::mem::swap(&mut self.vars, &mut self.data.bodies[d as usize].variables);
         self.context = d;
         let mut code = std::mem::replace(&mut self.data.bodies[d as usize].code, Value::Null);
         let trace = crate::keys::trace_work_buffer();
@@ -240,10 +237,7 @@ impl Parser {
             }
         }
         self.data.bodies[d as usize].code = code;
-        std::mem::swap(
-            &mut self.vars,
-            &mut self.data.bodies[d as usize].variables,
-        );
+        std::mem::swap(&mut self.vars, &mut self.data.bodies[d as usize].variables);
         self.context = saved_ctx;
         promoted
     }
@@ -367,7 +361,8 @@ impl Parser {
         if !matches!(def_body.code().unspan(), Value::Block(_)) {
             return Some("no body");
         }
-        if def_body.code()
+        if def_body
+            .code()
             .any_node(&mut |v| matches!(v, Value::Yield(..) | Value::Parallel(..)))
         {
             return Some("a body that suspends or forks");
@@ -378,10 +373,7 @@ impl Parser {
     /// Phase A for one definition: the number of locals promoted.
     fn promote_work_buffers_in(&mut self, d: u32) -> usize {
         let saved_ctx = self.context;
-        std::mem::swap(
-            &mut self.vars,
-            &mut self.data.bodies[d as usize].variables,
-        );
+        std::mem::swap(&mut self.vars, &mut self.data.bodies[d as usize].variables);
         self.context = d;
         // A re-entry into a parsed function: the pooled counters were reset when its table
         // was stored, so the witness minted below would otherwise REUSE (and retype) a
@@ -461,10 +453,7 @@ impl Parser {
             }
         }
         self.data.bodies[d as usize].code = code;
-        std::mem::swap(
-            &mut self.vars,
-            &mut self.data.bodies[d as usize].variables,
-        );
+        std::mem::swap(&mut self.vars, &mut self.data.bodies[d as usize].variables);
         self.context = saved_ctx;
         promoted
     }
@@ -613,17 +602,13 @@ impl Parser {
                 continue;
             }
             let saved_ctx = self.context;
-            std::mem::swap(
-                &mut self.vars,
-                &mut self.data.bodies[c as usize].variables,
-            );
+            std::mem::swap(&mut self.vars, &mut self.data.bodies[c as usize].variables);
             self.context = c;
             let before: HashSet<u16> = self.vars.work_ref_vars().into_iter().collect();
             // The pooling counters lag the names already in the table (`patch_tret_callers`
             // says why); every buffer minted below must be a fresh one.
             self.vars.sync_work_counters();
-            let mut code =
-                std::mem::replace(&mut self.data.bodies[c as usize].code, Value::Null);
+            let mut code = std::mem::replace(&mut self.data.bodies[c as usize].code, Value::Null);
             if crate::keys::work_buffer_pool_enabled() {
                 self.work_buffer_pool = Some(std::mem::take(&mut pool));
             }
@@ -666,10 +651,7 @@ impl Parser {
                 order_head_work_inits(&self.vars, &mut bl.operators, self.data.def(c).name());
             }
             self.data.bodies[c as usize].code = code;
-            std::mem::swap(
-                &mut self.vars,
-                &mut self.data.bodies[c as usize].variables,
-            );
+            std::mem::swap(&mut self.vars, &mut self.data.bodies[c as usize].variables);
             self.context = saved_ctx;
         }
         self.work_buffer_pool_kept = pool;

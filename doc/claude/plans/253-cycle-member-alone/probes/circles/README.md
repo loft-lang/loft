@@ -35,3 +35,32 @@ A new case is one more file; the runner finds it.
 | `return-hooked-parameter` | A parameter with a drop hook answered through a circle: refused, as it is without a circle. | refused |
 | `return-is-a-copy` | A parameter answered through a circle is a copy to the caller, as it is without a circle. | `1 50` |
 | `return-link-through-a-circle` | `-> &R` stays a link through a circle: no copy. | `8 8` |
+| `list-through-a-self-call` | A list of a parameter answered through a self-call (loft#3656). | `2 2 1` |
+| `list-through-a-circle` | The same through two functions. | `2 2 1` |
+| `buffer-list-made-in-the-circle` | Each round adds to the list it got back. | `0,1,2,3, 0,1,` |
+| `buffer-text-made-in-the-circle` | A text built around the answer of the circle. | `(3[2(1[0]1)2]3) [1(0)1]` |
+| `parameter-bound-anew-in-the-circle` | The circle binds its `&` parameter to another record. | `5 1` |
+| `parameter-dead-after-the-circle` | A local whose last use is a call into a circle that stores it. | `2 1 2` |
+| `stored-in-a-parameter-by-the-circle` | The circle stores one parameter in the other: a copy. | `4 9` |
+| `function-value-on-the-circle` | The circle goes through a function value. | `3 1` |
+| `generic-on-the-circle` | Two generic functions on a circle; it stops the compiler for a text today (loft#3658). | `7 x` |
+| `loop-hands-its-element-to-the-circle` | The usual walk over a tree: each element is handed to the circle, which writes it and keeps a reference. | `11 12 2` |
+| `compound-in-a-worker` | A `par` worker on a circle that writes only its own values. | `10` |
+
+## What the circle rule will answer
+
+Written before the rule is built: inside a circle a parameter that is not `const` counts as changed in every way.  Where that would
+change a value the program is refused.  The programs not named here keep their answer.
+
+| Program | Today | Under the rule |
+|---|---|---|
+| `loop-write-circle-harmless`, `-may-grow`, `-may-remove`, `-may-replace` | a value | refused: the loop variable is written after the call |
+| `loop-read-circle-writes`, `loop-read-circle-may-replace` | a value | refused: the loop variable is read after the call |
+| `capture-write-circle-harmless`, `-may-overwrite` | a value | refused: the capture is written after the call |
+| `circle-over-two-files` | a value | refused, in the file alone and in the whole build |
+| `link-held-circle-writes-a-field`, `link-held-inside-the-circle` | a value | refused: a link is held over the call |
+| `node-table` | `10 20 9` | refused: `b` of `Add { a, b }` is read after `again(t, a)`, a call back into the circle.  Loft in loft is written in this shape |
+| `par-worker-plain` | `3` | refused: `const` is the way out, `par-worker-const` |
+
+Each of these is a program that is right today and is lost, so each is counted over the suite, the libraries and the elaborator before
+the rule goes in.

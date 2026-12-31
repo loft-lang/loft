@@ -66,7 +66,10 @@ pub fn char_walks(data: &Data, def_nr: u32) -> BTreeMap<u16, CharWalk> {
     let mut out = BTreeMap::new();
     // A generator declines whole, as `@FR-R-LazySplit` does: its loop variables live on the
     // state machine (`self.var_c`), which the bind below does not spell.
-    if def_body.code().any_node(&mut |n| matches!(n, Value::Yield(_))) {
+    if def_body
+        .code()
+        .any_node(&mut |n| matches!(n, Value::Yield(_)))
+    {
         return out;
     }
     // The operands of `v` when it is a call of the op `name`; a slice of `v`, so the

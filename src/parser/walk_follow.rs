@@ -1701,7 +1701,6 @@ impl Parser {
         });
         let fops = FormOps::of(&self.data, ids);
         let lexer = &mut self.lexer;
-        let def = &mut self.data.definitions[form as usize];
         let def_body = &mut self.data.bodies[form as usize];
         let mut code = std::mem::replace(&mut def_body.code, Value::Null);
         let scope = match code.unspan() {

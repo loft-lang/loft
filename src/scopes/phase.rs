@@ -891,8 +891,7 @@ pub(super) fn run_scan_phase(
             .collect()
     };
     for (v_nr, scope) in scopes.var_scope {
-        data.bodies[d_nr as usize].variables
-            .set_scope(v_nr, scope);
+        data.bodies[d_nr as usize].variables.set_scope(v_nr, scope);
     }
     (written_out, late)
 }

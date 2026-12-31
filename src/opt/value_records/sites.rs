@@ -627,7 +627,6 @@ pub(crate) fn local_surely_present(v: u16, c: &ShapeCtx, seen: &mut HashSet<u16>
     if !seen.insert(v) {
         return true;
     }
-    let def = c.data.def(c.def_nr);
     let def_body = c.data.body(c.def_nr);
     if def_body.variables().is_argument(v) && own_retbuf(c.data, c.own) != Some(v) {
         return false;
@@ -705,7 +704,6 @@ pub(crate) fn view_sites_declined(
     disturbed: Option<&crate::scopes::DisturbedParams>,
 ) -> HashSet<u32> {
     let mut out = HashSet::new();
-    let def = data.def(caller);
     let def_body = data.body(caller);
     let body = def_body.code();
     let mut lists: Vec<&Vec<Value>> = Vec::new();

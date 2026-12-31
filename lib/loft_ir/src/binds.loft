@@ -600,6 +600,10 @@ fn def(b: ir::Bundle, d: integer) -> &ir::Definition {
   b.data.definitions[d]!
 }
 
+fn body(b: ir::Bundle, d: integer) -> &ir::Body {
+  b.data.bodies[d]!
+}
+
 // `*def.code() != Value::Null` — a definition with a loft body (a native has none).
 pub fn has_code(d: ir::Body) -> boolean {
   if len(d.code) == 0 {

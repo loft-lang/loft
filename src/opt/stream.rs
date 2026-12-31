@@ -1009,6 +1009,7 @@ fn renamed(v: &mut Value, map: &HashMap<u16, u16>, scope: u16) {
 /// with the caller's variable it reads in place.
 struct WalkerSite<'p> {
     def: &'p crate::data::Definition,
+    def_body: &'p crate::data::Body,
     param: u16,
     in_place: HashMap<u16, u16>,
 }
@@ -1024,7 +1025,6 @@ fn walker_site<'p>(pass: &Pass<'p>, v: &Value) -> Option<Result<WalkerSite<'p>, 
         .position(|a| matches!(a.unspan(), Value::Block(b) if b.name == COMPREHENSION))?;
     let def = pass.data.def(*f);
     let def_body = pass.data.body(*f);
-    let def_body = pass.data.body(*f);
     if def.name().starts_with("Op") || matches!(def_body.code(), Value::Null) {
         return None;
     }
@@ -1038,7 +1038,8 @@ fn walker_site<'p>(pass: &Pass<'p>, v: &Value) -> Option<Result<WalkerSite<'p>, 
 /// producer names; and every parameter that is not a scalar can be read in place.
 fn walker_admits<'p>(
     pass: &Pass<'p>,
-    def: &'p crate::data::Definition, def_body: &'p crate::data::Body,
+    def: &'p crate::data::Definition,
+    def_body: &'p crate::data::Body,
     f: u32,
     args: &[Value],
     at: usize,
@@ -1081,7 +1082,8 @@ fn walker_admits<'p>(
         if x == param || crate::data::is_scalar(callee.tp(x)) {
             continue;
         }
-        let assigned = def_body.code()
+        let assigned = def_body
+            .code()
             .any_node(&mut |n| matches!(n, Value::Set(y, _) if *y == x));
         match var(a) {
             Some(v) if !named.contains(&v) && !assigned => {
@@ -1096,6 +1098,7 @@ fn walker_admits<'p>(
     }
     Ok(WalkerSite {
         def,
+        def_body,
         param,
         in_place,
     })
@@ -1113,7 +1116,7 @@ fn walker_copy(
     args: &[Value],
     scope: u16,
 ) -> Result<(Value, HashMap<u16, u16>), &'static str> {
-    let callee = &site.def.variables;
+    let callee = &site.def_body.variables;
     let mut map = site.in_place.clone();
     for x in 0..callee.count() {
         if x == site.param || map.contains_key(&x) {
@@ -1143,7 +1146,7 @@ fn walker_copy(
         };
         operators.push(Value::Set(map[&x], Box::new(a)));
     }
-    let Value::Block(body) = site.def.code().unspan() else {
+    let Value::Block(body) = site.def_body.code().unspan() else {
         unreachable!("walker_admits read the walker's body block")
     };
     let mut stmts: Vec<Value> = body
@@ -1296,7 +1299,8 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         if def.def_type != DefType::Function || matches!(def_body.code(), Value::Null) {
             continue;
         }
-        let has = def_body.code()
+        let has = def_body
+            .code()
             .any_node(&mut |n| matches!(n, Value::Block(b) if b.name == COMPREHENSION));
         if !has {
             continue;

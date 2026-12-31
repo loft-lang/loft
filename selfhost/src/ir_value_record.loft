@@ -61,6 +61,7 @@ fn add_copy(b: ir::Bundle, d: integer, suffix: text, why: text) -> integer {
   }
   t = len(b.data.definitions);
   b.data.definitions += [b.data.definitions[d]!];
+  b.data.bodies += [b.data.bodies[d]!];
   b.data.definitions[t].name = name;
   b.data.definitions[t].parent = 4294967295;
   b.data.definitions[t].pub_visible = false;

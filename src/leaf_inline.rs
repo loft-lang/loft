@@ -724,7 +724,8 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         if def.def_type != DefType::Function || matches!(def_body.code(), Value::Null) {
             continue;
         }
-        let blocked = def_body.code()
+        let blocked = def_body
+            .code()
             .any_node(&mut |n| matches!(n, Value::Yield(_) | Value::Parallel(_)));
         let calls_a_leaf = def_body.code().any_node(
             &mut |n| matches!(n, Value::Call(d, _) if *d != caller && leaves.contains_key(d)),
@@ -790,8 +791,7 @@ pub fn rewrite_program(data: &mut Data) -> usize {
         }
         data.bodies[caller as usize].code = code;
         if n > 0 {
-            data.bodies[caller as usize].variables
-                .reset_intervals();
+            data.bodies[caller as usize].variables.reset_intervals();
             crate::scopes::compute_function_intervals(data, caller);
             crate::scopes::assign_function_slots(data, caller);
         }

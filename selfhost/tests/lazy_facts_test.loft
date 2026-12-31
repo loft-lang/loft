@@ -82,9 +82,10 @@ fn program(ds: vector<ir::Definition>) -> ir::Bundle {
   b.data.definitions = [
     ir::Definition { name: "n_store_bind_lazy", def_type: 1 },
     ir::Definition { name: "Person", def_type: 3 },
-    ir::Definition { name: "n_main", def_type: 1, source: 1, code: [ir::NdCall { def_nr: 0, args: [] }] }
+    ir::Definition { name: "n_main", def_type: 1, source: 1 }
   ];
   b.data.definitions += ds;
+  b.data.bodies = [for d in b.data.definitions { ir::Body { code: if d.name == "n_main" { [ir::NdCall { def_nr: 0, args: [] }] } else { [] } } }];
   lazy_facts::fill(b);
   b
 }

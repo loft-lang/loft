@@ -1249,7 +1249,8 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
                 // moved stands first; moved latest-used first, they stand in the order the
                 // body first uses each, where the variable numbers follow what was parsed.
                 let (mut seen, mut first) = (Vec::new(), Vec::new());
-                data.body(d_nr).code
+                data.body(d_nr)
+                    .code
                     .frame_vars_by_use(&mut seen, &mut first, &[]);
                 let rank = |v: u16| first.iter().position(|&u| u == v).unwrap_or(usize::MAX);
                 moves.sort_by_key(|&(v, _)| std::cmp::Reverse((rank(v), v)));
@@ -1276,7 +1277,6 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             let gf_nr = data.def_nr("OpGetField");
             if !inject_unfreed {
                 let if_distinct_nr = data.def_nr("OpFreeRefIfDistinct");
-                let d = &mut data.definitions[d_nr as usize];
                 let d_body = &mut data.bodies[d_nr as usize];
                 lastuse_reclaim(
                     &mut d_body.code,
@@ -1396,7 +1396,6 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             // NOT eligible, so they stay untagged with plain OpFreeRef — the gate
             // verifies exactly the frees reclaim is responsible for and cannot
             // false-positive on legitimate store-sharing.
-            let d = &data.definitions[d_nr as usize];
             let d_body = &data.bodies[d_nr as usize];
             let (owning, _intent) = reclaim_free_intent(
                 &d_body.code,
@@ -1438,7 +1437,14 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
             let gf_nr = data.def_nr("OpGetField");
             let d = &data.definitions[d_nr as usize];
             let d_body = &data.bodies[d_nr as usize];
-            last_use_guard(&d_body.code, &d_body.variables, db_nr, gf_nr, free_ref_nr, &d.name);
+            last_use_guard(
+                &d_body.code,
+                &d_body.variables,
+                db_nr,
+                gf_nr,
+                free_ref_nr,
+                &d.name,
+            );
         }
         crate::data::checkpoint_def("scopes/slots", data, d_nr);
         assign_function_slots(data, d_nr);
@@ -1543,7 +1549,6 @@ pub(crate) fn compute_function_intervals(data: &mut Data, d_nr: u32) {
     let mut seq = 0u32;
     // The body is read and the variables written: two fields of one definition, so
     // neither needs a copy of the other.
-    let def = &mut data.definitions[d_nr as usize];
     let def_body = &mut data.bodies[d_nr as usize];
     compute_intervals(
         &def_body.code,
@@ -1557,7 +1562,8 @@ pub(crate) fn compute_function_intervals(data: &mut Data, d_nr: u32) {
     // `@FR-B-Ref-Lvalue` — a `&` link names a PLACE, so its target's slot may not be
     // handed to another local while the link is live.  Runs right after the intervals
     // are computed and before `assign_slots` reads them.
-    data.bodies[d_nr as usize].variables
+    data.bodies[d_nr as usize]
+        .variables
         .extend_links_to_their_targets();
     // `@FR-O-Buffer` — the interpreter reads a promoted buffer's entry witness at every
     // rebind of the buffer, outside the IR, so the witness lives as long as the buffer: a
@@ -1569,7 +1575,8 @@ pub(crate) fn compute_function_intervals(data: &mut Data, d_nr: u32) {
             .and_then(|buf| vars.entry_witness(buf).map(|w| (buf, w)))
     };
     if let Some((buf, w)) = witnessed {
-        data.bodies[d_nr as usize].variables
+        data.bodies[d_nr as usize]
+            .variables
             .extend_last_use_to(w, buf);
     }
 }
@@ -1603,7 +1610,6 @@ pub(crate) fn assign_function_slots(data: &mut Data, d_nr: u32) {
     // hwm) covers all slots, so there are no per-block reserves.
     let result = {
         let aliases = crate::slot_alias::range_slot_aliases(data, d_nr);
-        let d = &data.definitions[d_nr as usize];
         let d_body = &data.bodies[d_nr as usize];
         crate::variables::assign_slots_v2(&d_body.variables, local_start, &aliases)
     };
@@ -1611,7 +1617,6 @@ pub(crate) fn assign_function_slots(data: &mut Data, d_nr: u32) {
         data.frame_too_large(d_nr);
     }
     {
-        let d = &mut data.definitions[d_nr as usize];
         let d_body = &mut data.bodies[d_nr as usize];
         d_body.variables.reset_local_slots();
         crate::variables::apply_v2_result(&mut d_body.variables, &mut d_body.code, &result);

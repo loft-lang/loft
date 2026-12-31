@@ -147,7 +147,8 @@ pub(super) fn keep_captures_at_loop_returns(data: &mut Data, fresh: &[u32]) {
     for &d_nr in fresh {
         let def = data.def(d_nr);
         let def_body = data.body(d_nr);
-        if !matches!(def.def_type, DefType::Function) || !returns_in_a_loop(def_body.code(), false) {
+        if !matches!(def.def_type, DefType::Function) || !returns_in_a_loop(def_body.code(), false)
+        {
             continue;
         }
         let mut exits = Exits {

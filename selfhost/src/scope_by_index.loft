@@ -440,6 +440,7 @@ pub fn i32_type() -> ir::TypeT {
 pub fn add_ir_twin(b: ir::Bundle, of: integer, name: text) -> integer {
   t = len(b.data.definitions);
   b.data.definitions += [b.data.definitions[of]!];
+  b.data.bodies += [b.data.bodies[of]!];
   b.data.definitions[t].name = name;
   b.data.bodies[t].variables.name = name;
   b.data.definitions[t].parent = 4294967295;

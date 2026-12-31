@@ -971,7 +971,8 @@ pub(crate) fn dropped_reads(body: &Value, data: &Data) -> HashSet<usize> {
 /// result and a join's widening keep [`local_surely_present`].
 pub(crate) fn temp_presence_unserved(c: &ShapeCtx, local: u16) -> bool {
     c.data
-        .body(c.def_nr).variables()
+        .body(c.def_nr)
+        .variables()
         .is_compiler_generated(local)
         && own_retbuf(c.data, c.own) != Some(local)
 }

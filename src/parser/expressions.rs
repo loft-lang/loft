@@ -691,8 +691,9 @@ impl Parser {
     /// [`text_calls::is_cdylib_text_call`]: crate::text_calls::is_cdylib_text_call
     pub(crate) fn crosses_text_bridge(&self, d_nr: u32) -> bool {
         let def = self.data.def(d_nr);
+        let def_body = self.data.body(d_nr);
         crate::text_calls::is_cdylib_text_call(def)
-            || (def.returns_bufferless_text()
+            || (def.returns_bufferless_text(def_body)
                 && def.native().is_empty()
                 && def.c_sig.is_empty()
                 && (self.compiled_bridges.contains(def.name())

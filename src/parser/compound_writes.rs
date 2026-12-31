@@ -357,7 +357,8 @@ impl Parser {
             let by = self.data.def(*callee).original_name();
             let name = self
                 .data
-                .body(c.def_nr).variables()
+                .body(c.def_nr)
+                .variables()
                 .written_name(c.root)
                 .to_string();
             let op = &c.op;

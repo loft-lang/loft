@@ -160,9 +160,11 @@ impl Parser {
                 matches!(def.def_type, DefType::Function) && !matches!(def_body.code, Value::Null)
             })
             .map(|d| {
-                let def = self.data.def(d);
                 let def_body = self.data.body(d);
-                (d, collect_link_places(&def_body.code, &def_body.variables, self))
+                (
+                    d,
+                    collect_link_places(&def_body.code, &def_body.variables, self),
+                )
             })
             .collect();
         let mut known: HashSet<(u32, Hazard)> = hazards
@@ -201,7 +203,6 @@ impl Parser {
         read: &HashMap<u32, usize>,
         take: &mut dyn FnMut(Hazard),
     ) {
-        let def = self.data.def(d_nr);
         let def_body = self.data.body(d_nr);
         let vars = &def_body.variables;
         let mut sharing: HashMap<u16, Vec<u16>> = HashMap::default();

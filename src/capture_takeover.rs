@@ -1168,7 +1168,7 @@ fn answer_records(data: &Data, f: u32, every_exit: bool) -> Vec<u32> {
     }
     let def = data.def(f);
     let def_body = data.body(f);
-    if !def.is_loft_defined() || matches!(def_body.code.unspan(), Value::Null) {
+    if !def.is_loft_defined(def_body) || matches!(def_body.code.unspan(), Value::Null) {
         return Vec::new();
     }
     let Type::Function(_, _, deps, _) = def.returned().base() else {
@@ -1219,7 +1219,7 @@ pub(crate) fn handed_on(data: &Data, f: u32) -> Vec<(usize, u32, usize)> {
     }
     let def = data.def(f);
     let def_body = data.body(f);
-    if !def.is_loft_defined()
+    if !def.is_loft_defined(def_body)
         || matches!(def_body.code.unspan(), Value::Null)
         || !matches!(def.returned().base(), Type::Function(..))
     {
@@ -1465,7 +1465,8 @@ impl Cx<'_> {
         if *op != self.ops.ref_is_null
             || !self
                 .data
-                .body(self.d_nr).variables
+                .body(self.d_nr)
+                .variables
                 .is_compiler_generated(*owner)
         {
             return None;
@@ -1488,7 +1489,11 @@ impl Cx<'_> {
             Value::Call(d, args) if *d == self.ops.database => {
                 match args.first().map(Value::unspan) {
                     Some(Value::Var(o))
-                        if self.data.body(self.d_nr).variables.is_compiler_generated(*o) =>
+                        if self
+                            .data
+                            .body(self.d_nr)
+                            .variables
+                            .is_compiler_generated(*o) =>
                     {
                         *o
                     }

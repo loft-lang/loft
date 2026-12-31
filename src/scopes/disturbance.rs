@@ -898,7 +898,7 @@ pub(super) fn removed_params_map(data: &Data) -> RemovedParams {
             }
             continue;
         }
-        if !def.is_loft_defined() {
+        if !def.is_loft_defined(def_body) {
             continue;
         }
         for k in removed_ref_params(data, d_nr) {
@@ -1248,7 +1248,8 @@ fn disturbed_param_places(
                 record_param(&mut out, place, d);
             }
         }
-        for (w, value_write) in cleared_tagged_slots(&def_body.code, data, database, &HashSet::default())
+        for (w, value_write) in
+            cleared_tagged_slots(&def_body.code, data, database, &HashSet::default())
         {
             if !value_write && visible(w.place.0) {
                 let d = ParamDisturbance::event(ViewCause::Overwritten, w.at, w.size);
@@ -1260,7 +1261,9 @@ fn disturbed_param_places(
     // whose payload is a record of its own frees that record, as `t.left = null` frees an
     // out-of-line child: a view of the payload the caller handed in beside the holder ends.
     // An inline payload's bytes stay, and its view reads them (`@FR-L-Null-Which`).
-    for (w, value_write) in cleared_tagged_slots(&def_body.code, data, database, &HashSet::default()) {
+    for (w, value_write) in
+        cleared_tagged_slots(&def_body.code, data, database, &HashSet::default())
+    {
         if let Some(pos) = w.homed
             && !value_write
             && visible(w.place.0)
@@ -1285,7 +1288,6 @@ fn values_in_place(
     d_nr: u32,
     database: Option<&crate::database::Stores>,
 ) -> Vec<(ParamPlace, ParamDisturbance)> {
-    let def = data.def(d_nr);
     let def_body = data.body(d_nr);
     let mut out = Vec::new();
     let Some(db) = database else { return out };
@@ -1397,7 +1399,6 @@ pub(crate) struct CaptureView {
 }
 
 pub(crate) fn capture_view(data: &Data, d_nr: u32) -> Option<CaptureView> {
-    let def = data.def(d_nr);
     let def_body = data.body(d_nr);
     let function = &def_body.variables;
     let clos_var = (0..function.count())
@@ -1531,7 +1532,6 @@ fn through_fn_values(
     forwards: &mut HashMap<(u32, u16), Vec<(u32, ParamPlace, ContainerAt)>>,
     param_targets: &mut super::fn_param_targets::FnParamTargets<'_>,
 ) -> Vec<(ParamPlace, ParamDisturbance)> {
-    let def = data.def(d_nr);
     let def_body = data.body(d_nr);
     let function = &def_body.variables;
     let mut opaque = Vec::new();
@@ -1693,7 +1693,7 @@ pub(super) fn nulled_params_map(
             }
             continue;
         }
-        if !def.is_loft_defined() {
+        if !def.is_loft_defined(def_body) {
             continue;
         }
         // By reference: consuming the map runs `RawIntoIter::drop`, whose test of an

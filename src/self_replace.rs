@@ -129,7 +129,7 @@ pub fn rewrite_program(data: &mut Data) {
     let mut fired = 0usize;
     for d_nr in 0..data.definitions.len() {
         let d = d_nr as u32;
-        if data.def_type(d) != DefType::Function || !data.def(d).is_loft_defined() {
+        if data.def_type(d) != DefType::Function || !data.def(d).is_loft_defined(data.body(d)) {
             continue;
         }
         let mut code = std::mem::replace(&mut data.bodies[d_nr].code, Value::Null);

@@ -709,7 +709,6 @@ impl State {
         if fn_d_nr == u32::MAX || (fn_d_nr as usize) >= data.definitions() as usize {
             return out;
         }
-        let def = data.def(fn_d_nr);
         let def_body = data.body(fn_d_nr);
         let vars = &def_body.variables();
         // @PLN120 A — liveness comes from the one frame query, so this panel and the

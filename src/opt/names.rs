@@ -284,7 +284,13 @@ pub fn reachable_functions(data: &Data, entry_defs: &[u32]) -> HashSet<u32> {
         // this def's return type IS a fn-ref — otherwise an ordinary integer
         // return would be misread as a reachable fn d_nr.
         let returns_fn = matches!(def.returned(), Type::Function(..) | Type::Routine(_));
-        collect_fn_ref_literals(def_body.code(), data, def_body.variables(), &mut calls, returns_fn);
+        collect_fn_ref_literals(
+            def_body.code(),
+            data,
+            def_body.variables(),
+            &mut calls,
+            returns_fn,
+        );
         // A reachable lambda's closure record can be released through a fn-ref that no local
         // record names, and `OpDropFnRef` dispatches to its cascade by `d_nr` (loft#1609).
         // `@C177` — a record rendered for DISPLAY calls the `operator to_text` of each type it
@@ -392,7 +398,8 @@ pub fn without_file_mark(ident: &str) -> &str {
 pub fn disambiguated_fn_ident(
     dups: &HashSet<String>,
     data: &crate::data::Data,
-    def: &crate::data::Definition, def_body: &crate::data::Body,
+    def: &crate::data::Definition,
+    def_body: &crate::data::Body,
 ) -> String {
     fn_ident(dups, data, def, def_body, data.per_file)
 }
@@ -401,7 +408,8 @@ pub fn disambiguated_fn_ident(
 fn fn_ident(
     dups: &HashSet<String>,
     data: &crate::data::Data,
-    def: &crate::data::Definition, def_body: &crate::data::Body,
+    def: &crate::data::Definition,
+    def_body: &crate::data::Body,
     per_file: bool,
 ) -> String {
     let name = def.name();

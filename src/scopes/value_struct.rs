@@ -73,7 +73,8 @@ pub(super) fn value_struct_copy(data: &mut Data, fresh: &[u32]) {
         // double-free): the local now owns a fresh copy, not a borrow into the source.
         for v in cleared {
             if let Type::Reference(p, _) = *data.body(d_nr).variables.tp(v) {
-                data.bodies[d_nr as usize].variables
+                data.bodies[d_nr as usize]
+                    .variables
                     .set_type(v, Type::Reference(p, Deps::none()));
             }
             // …and the `skip_free` mark with it.  The PARSER sets it on a `??` temp whose
@@ -169,11 +170,11 @@ fn vs_source_temp(data: &mut Data, d_nr: u32, vv: u16, source: &Value) -> u16 {
         };
     }
     let src_name = format!("__vs_src_{vv}");
-    let src_tmp = data.bodies[d_nr as usize].variables
+    let src_tmp = data.bodies[d_nr as usize]
+        .variables
         .add_temp_var(&src_name, &view_type);
     if root.is_some() {
-        data.bodies[d_nr as usize].variables
-            .set_skip_free(src_tmp);
+        data.bodies[d_nr as usize].variables.set_skip_free(src_tmp);
     }
     src_tmp
 }

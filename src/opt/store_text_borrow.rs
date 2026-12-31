@@ -516,13 +516,16 @@ fn own_call_work(body: &Value, to: &Value, data: &Data) -> Option<u16> {
     let wi = callee.attributes().iter().position(|a| {
         a.hidden && matches!(a.typedef.base(), Type::RefVar(t) if matches!(t.base(), Type::Text(_)))
     })?;
-    let out = callee_body.variables().var(callee.attributes()[wi].var_name());
+    let out = callee_body
+        .variables()
+        .var(callee.attributes()[wi].var_name());
     if out == u16::MAX {
         return None;
     }
     // Every return of the callee answers its work buffer.
     let is_out = |v: &Value| matches!(v.unspan(), Value::Var(x) if *x == out);
-    if callee_body.code()
+    if callee_body
+        .code()
         .any_node(&mut |n| matches!(n, Value::Return(r) if !is_out(r)))
     {
         return None;
@@ -992,7 +995,6 @@ impl crate::opt::facts::Kind for BufferOnly {
         d: u32,
         _ctx: Option<&()>,
     ) -> bool {
-        let def = data.def(d);
         let def_body = data.body(d);
         let Some(rb) = retbuf_var(data, d) else {
             return false;

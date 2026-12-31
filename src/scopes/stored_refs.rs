@@ -306,11 +306,7 @@ pub fn insert_evacuations(data: &mut Data, d_nr: u32) {
             .filter(|&d| data.is_drop_function(d))
             .collect(),
     };
-    visit_evacuations(
-        &mut data.bodies[d_nr as usize].code,
-        &evacuations,
-        &ops,
-    );
+    visit_evacuations(&mut data.bodies[d_nr as usize].code, &evacuations, &ops);
 }
 
 /// The operations [`insert_evacuations`] writes and reads.
@@ -606,7 +602,6 @@ fn claim_every_mint(node: &mut Value, place: &Place, ops: &PlaceOps) {
 /// `OpFreeRefIfDistinct(x, _)` — would release that whole store.  They go.  Nothing else
 /// names such a variable: the write the call feeds is its one use.
 pub fn keep_placed_results(data: &mut Data, d_nr: u32) {
-    let def = data.def(d_nr);
     let def_body = data.body(d_nr);
     let function = &def_body.variables;
     if !(0..function.count()).any(|v| function.is_place_buffer(v)) {
@@ -758,7 +753,6 @@ fn run(
     out: &mut StoredRefs,
 ) -> Vec<ParamPair> {
     let def = data.def(d_nr);
-    let def_body = data.body(d_nr);
     let def_body = data.body(d_nr);
     let mut walk = Walk {
         data,
@@ -1269,7 +1263,6 @@ impl Walk<'_> {
         // `v = f(v, …)`: the callee is handed the old value, so its body is asked.
         let kept = match value.unspan() {
             Value::Call(d, args) if !self.data.def(*d).name().starts_with("Op") => {
-                let callee = self.data.def(*d);
                 let callee_body = self.data.body(*d);
                 let params = callee_body.variables.arguments();
                 args.iter().enumerate().any(|(i, a)| match a.unspan() {
@@ -1468,7 +1461,6 @@ impl Walk<'_> {
     /// A call that may write through an argument rooted at a local record: any reference field
     /// of it may change, to a record the callee links there (its [`ParamPair`]s) or another.
     fn call_writes(&mut self, callee: u32, args: &[Value]) {
-        let def = self.data.def(callee);
         let def_body = self.data.body(callee);
         let params = def_body.variables.arguments();
         let mut written: Option<std::collections::HashSet<u16>> = None;

@@ -735,10 +735,8 @@ fn placed_declaration(
   stub_map: vector<integer>
 ) -> ir::Definition {
   decl = hdr.bundle.data.definitions[i]!;
-  decl_body = hdr.bundle.data.bodies[i]!;
   decl.source = placed_src;
   decl.position.file = if decl.position.file == "" { f } else { per_file::file_as(names, decl.position.file) };
-  decl_body.variables.file = per_file::file_as(names, decl_body.variables.file);
   // Map `known_type` via `hdr.type_keys`.
   if decl.known_type >= lib_ids::BASE_TYPES && decl.known_type != 65535 {
     tk_idx = decl.known_type - lib_ids::BASE_TYPES;
@@ -773,14 +771,21 @@ fn placed_declaration(
     na.value = [for av in a.value { map_placed_node(av, hdr.own, placed_own, stub_map, names, nums) }];
     na
   }];
-  fn_copy = decl_body.variables;
-  fn_copy.variables = [for v in decl_body.variables.variables {
+  decl
+}
+
+// `placed_declaration` for the body: the IR of one that travels, a function's leading arguments.
+fn placed_body(hdr: LoadedHeader, i: integer, names: per_file::FileNames, nums: hash<per_file::NumberArg[op]>, placed_own: vector<integer>, stub_map: vector<integer>) -> ir::Body {
+  decl = hdr.bundle.data.bodies[i]!;
+  fn_copy = decl.variables;
+  fn_copy.file = per_file::file_as(names, decl.variables.file);
+  fn_copy.variables = [for v in decl.variables.variables {
     nv = v;
     nv.type_def = [for vt in v.type_def { map_placed_type_t(vt, hdr.own, placed_own, stub_map) }];
     nv
   }];
-  decl_body.variables = fn_copy;
-  decl_body.code = [for c in decl_body.code { map_placed_node(c, hdr.own, placed_own, stub_map, names, nums) }];
+  decl.variables = fn_copy;
+  decl.code = [for c in decl.code { map_placed_node(c, hdr.own, placed_own, stub_map, names, nums) }];
   decl
 }
 
@@ -1034,6 +1039,7 @@ pub fn try_place_library(
     decl = placed_declaration(hdr, i, f, placed_src, names, nums, tp_lu, placed_own, stub_map);
     new_d = len(e.b.data.definitions);
     e.b.data.definitions += [decl];
+    e.b.data.bodies += [placed_body(hdr, i, names, nums, placed_own, stub_map)];
     el::register_placed_def(e, placed_src, decl.name, new_d);
   }
 
@@ -1341,6 +1347,7 @@ pub fn bind_late(e: el::El) {
       d_body.variables = fn_copy;
       d_body.code = [for c in d_body.code { resolve_late_node(c, resolved, nums) }];
       e.b.data.definitions[di] = d;
+      e.b.data.bodies[di] = d_body;
     }
     for sv in e.shared_vecs {
       e.shared_vecs[sv#index].tp = resolve_late_type(sv.tp, resolved);

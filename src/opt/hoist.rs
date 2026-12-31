@@ -4491,7 +4491,7 @@ pub fn fills_its_buffer(data: &Data, g: u32) -> bool {
     }
     let def = data.def(g);
     let def_body = data.body(g);
-    if !def.is_loft_defined() || matches!(def_body.code(), Value::Null) {
+    if !def.is_loft_defined(def_body) || matches!(def_body.code(), Value::Null) {
         return false;
     }
     let vars = def_body.variables();
@@ -6140,8 +6140,8 @@ mod store_free_sentinel {
         p.parse_dir("default", true, false).unwrap();
         let scalar = |tp: &Type| is_scalar(tp) || matches!(tp.base(), Type::Void);
         let mut unclassified: Vec<String> = Vec::new();
-        for def in &p.data.definitions {
-            if !def.name().starts_with("Op") || !matches!(def.code(), Value::Null) {
+        for (d, def) in p.data.definitions.iter().enumerate() {
+            if !def.name().starts_with("Op") || !matches!(p.data.bodies[d].code, Value::Null) {
                 continue;
             }
             if def.attributes().iter().all(|a| is_scalar(&a.typedef))

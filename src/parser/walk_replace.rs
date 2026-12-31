@@ -521,7 +521,8 @@ impl Parser {
                 && !self.data.body(d).variables.done
                 && self
                     .data
-                    .body(d).variables
+                    .body(d)
+                    .variables
                     .walk_replace
                     .as_ref()
                     .is_some_and(|wr| !wr.walks.is_empty() || !wr.cursors.is_empty())
@@ -555,7 +556,8 @@ impl Parser {
             {
                 continue;
             }
-            let Some(wr) = self.data.bodies[d_nr as usize].variables
+            let Some(wr) = self.data.bodies[d_nr as usize]
+                .variables
                 .walk_replace
                 .clone()
             else {
@@ -576,7 +578,6 @@ impl Parser {
             if !matches!(self.data.def(d_nr).def_type, DefType::Function) {
                 continue;
             }
-            let def = self.data.def(d_nr);
             let def_body = self.data.body(d_nr);
             if matches!(def_body.code.unspan(), Value::Null) {
                 continue;
@@ -617,7 +618,6 @@ impl Parser {
             if !matches!(self.data.def(d_nr).def_type, DefType::Function) {
                 continue;
             }
-            let def = self.data.def(d_nr);
             let def_body = self.data.body(d_nr);
             let Some(wr) = def_body.variables.walk_replace.as_ref() else {
                 continue;
@@ -648,13 +648,13 @@ impl Parser {
                 if !matches!(self.data.def(d_nr).def_type, DefType::Function) {
                     continue;
                 }
-                let def = self.data.def(d_nr);
                 let def_body = self.data.body(d_nr);
                 if matches!(def_body.code.unspan(), Value::Null) {
                     continue;
                 }
                 let links = fn_links.get(&d_nr);
-                let call_places = self.collect_call_replaced_places(d_nr, &def_body.code, &out, links);
+                let call_places =
+                    self.collect_call_replaced_places(d_nr, &def_body.code, &out, links);
                 for place in call_places {
                     if record_param_or_capture_replace(
                         d_nr,
@@ -714,7 +714,6 @@ impl Parser {
         replaced: &ReplacedMap,
         links: Option<&LinkPlaces>,
     ) -> Vec<ReplacePlace> {
-        let def = self.data.def(d_nr);
         let def_body = self.data.body(d_nr);
         let full_code = &def_body.code;
         let vars = &def_body.variables;

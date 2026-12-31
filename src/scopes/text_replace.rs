@@ -14,7 +14,7 @@
 //! declined here keeps the old block until its store dies, which is a leak and never a wrong
 //! value.
 
-use crate::data::{Data, Definition, Type, Value};
+use crate::data::{Data, Type, Value};
 use crate::variables::Function;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -39,7 +39,8 @@ pub(super) fn admit(data: &mut Data, fresh: &[u32]) {
     let mut quiet = None;
     for &d_nr in fresh {
         let d = d_nr as usize;
-        if !data.bodies[d].code
+        if !data.bodies[d]
+            .code
             .any_node(&mut |n| matches!(n, Value::Call(c, _) if *c == replace))
         {
             continue;
@@ -242,8 +243,6 @@ fn safe_params(data: &Data, fresh: &[u32], replace: u32) -> HashSet<(u32, u16)> 
         .collect();
     let mut safe: HashSet<(u32, u16)> = HashSet::new();
     for &f in fresh {
-        let def = &data.definitions[f as usize];
-        let def_body = &data.bodies[f as usize];
         let def_body = &data.bodies[f as usize];
         if escaped.contains(&f)
             || !calls.contains_key(&f)

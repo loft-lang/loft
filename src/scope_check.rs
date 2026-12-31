@@ -77,7 +77,9 @@ pub fn findings(data: &Data) -> Vec<(u32, Finding)> {
     for d in 0..data.definitions() {
         let def = data.def(d);
         let def_body = data.body(d);
-        if !matches!(def.def_type, DefType::Function) || matches!(def_body.code.unspan(), Value::Null) {
+        if !matches!(def.def_type, DefType::Function)
+            || matches!(def_body.code.unspan(), Value::Null)
+        {
             continue;
         }
         out.extend(
@@ -97,7 +99,9 @@ pub fn unwritten_findings(data: &Data) -> Vec<(u32, Unwritten)> {
     for d in 0..data.definitions() {
         let def = data.def(d);
         let def_body = data.body(d);
-        if !matches!(def.def_type, DefType::Function) || matches!(def_body.code.unspan(), Value::Null) {
+        if !matches!(def.def_type, DefType::Function)
+            || matches!(def_body.code.unspan(), Value::Null)
+        {
             continue;
         }
         out.extend(
@@ -136,7 +140,9 @@ pub fn unwritten_read_findings(data: &Data) -> Vec<(u32, UnwrittenRead)> {
     for d in 0..data.definitions() {
         let def = data.def(d);
         let def_body = data.body(d);
-        if !matches!(def.def_type, DefType::Function) || matches!(def_body.code.unspan(), Value::Null) {
+        if !matches!(def.def_type, DefType::Function)
+            || matches!(def_body.code.unspan(), Value::Null)
+        {
             continue;
         }
         out.extend(
@@ -434,7 +440,9 @@ pub fn observe(data: &Data) {
     for d in 0..data.definitions() {
         let def = data.def(d);
         let def_body = data.body(d);
-        if !matches!(def.def_type, DefType::Function) || matches!(def_body.code.unspan(), Value::Null) {
+        if !matches!(def.def_type, DefType::Function)
+            || matches!(def_body.code.unspan(), Value::Null)
+        {
             continue;
         }
         for f in check_function(&def_body.variables, &def_body.code, &releases, data) {

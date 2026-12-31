@@ -459,7 +459,7 @@ fn candidate_twins(data: &Data, types: &HashMap<u32, RecLayout>) -> HashMap<u32,
     for (d, def) in data.definitions.iter().enumerate() {
         if !matches!(def.def_type, DefType::Function)
             || data.is_placeholder_instance(d as u32)
-            || *def.code() == Value::Null
+            || data.bodies[d].code == Value::Null
         {
             continue;
         }

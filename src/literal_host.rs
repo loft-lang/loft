@@ -93,7 +93,7 @@ struct Plan {
 
 /// Rewrite every admitted literal of function `d_nr`; a no-op under the switch.
 pub fn rewrite(data: &mut Data, d_nr: u32) {
-    if !crate::keys::literal_host_enabled() || !data.def(d_nr).is_loft_defined() {
+    if !crate::keys::literal_host_enabled() || !data.def(d_nr).is_loft_defined(data.body(d_nr)) {
         return;
     }
     let Some(ops) = Ops::lookup(data) else {

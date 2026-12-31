@@ -194,11 +194,12 @@ fn collect_tuple_fn_refs(elems: vector<ir::TypeT>, inner: ir::Node, calls: vecto
 // `can_be_fn_value` and `fn_value_number`: is the integer `d`, met where a function value may
 // ride as a plain number, one — a function of this program, no operator, with something to
 // run (a body, a native, a `#c` binding)?
-fn fn_value_number(defs: vector<ir::Definition>, d: integer) -> boolean {
+fn fn_value_number(defs: vector<ir::Definition>, bodies: vector<ir::Body>, d: integer) -> boolean {
   if d < 0 || d >= len(defs) {
     return false;
   }
   def = defs[d];
+  def_body = bodies[d]!;
   runs = (len(def_body.code) > 0 && def_body.code[0] != NdNull) || def.native != "" || def.c_sig != "";
   def.def_type == FUNCTION && !def.name.starts_with("Op") && runs
 }
@@ -211,7 +212,7 @@ fn var_type(vars: vector<ir::Variable>, var: integer) -> ir::TypeT {
 // `collect_fn_ref_literals`: the function values a body names as plain numbers — a write to a
 // `fn(…)` slot, a tuple member, an argument of a `fn(…)` parameter, a returned or yielded one.
 #long "inherited"
-fn collect_fn_ref_literals(val: ir::Node, defs: vector<ir::Definition>, vars: vector<ir::Variable>, calls: vector<boolean>, returns_fn: boolean) {
+fn collect_fn_ref_literals(val: ir::Node, defs: vector<ir::Definition>, bodies: vector<ir::Body>, vars: vector<ir::Variable>, calls: vector<boolean>, returns_fn: boolean) {
   match val {
     NdSet { var, inner } => {
       // A `&fn(…)` slot is a `fn(…)` slot with its link peeled (`@FR-B-Ref-Intro` gives `&τ`
@@ -228,7 +229,7 @@ fn collect_fn_ref_literals(val: ir::Node, defs: vector<ir::Definition>, vars: ve
         },
         _ => {},
       }
-      collect_fn_ref_literals(inner, defs, vars, calls, returns_fn);
+      collect_fn_ref_literals(inner, defs, bodies, vars, calls, returns_fn);
     },
     NdTuplePut { var, idx, inner } => {
       match var_type(vars, var) {
@@ -242,7 +243,7 @@ fn collect_fn_ref_literals(val: ir::Node, defs: vector<ir::Definition>, vars: ve
         },
         _ => {},
       }
-      collect_fn_ref_literals(inner, defs, vars, calls, returns_fn);
+      collect_fn_ref_literals(inner, defs, bodies, vars, calls, returns_fn);
     },
     NdCall { def_nr, args } => {
       callee = defs[def_nr]!;
@@ -252,7 +253,7 @@ fn collect_fn_ref_literals(val: ir::Node, defs: vector<ir::Definition>, vars: ve
       if operand >= 0 && operand < len(args) {
         match unspan(args[operand]) {
           NdInt { n } => {
-            if fn_value_number(defs, n) {
+            if fn_value_number(defs, bodies, n) {
               mark(calls, n);
             }
           },
@@ -265,7 +266,7 @@ fn collect_fn_ref_literals(val: ir::Node, defs: vector<ir::Definition>, vars: ve
         }
       }
       for a in args {
-        collect_fn_ref_literals(a, defs, vars, calls, returns_fn);
+        collect_fn_ref_literals(a, defs, bodies, vars, calls, returns_fn);
       }
     },
     NdCallRef { var, args } => {
@@ -282,42 +283,42 @@ fn collect_fn_ref_literals(val: ir::Node, defs: vector<ir::Definition>, vars: ve
         _ => {},
       }
       for a in args {
-        collect_fn_ref_literals(a, defs, vars, calls, returns_fn);
+        collect_fn_ref_literals(a, defs, bodies, vars, calls, returns_fn);
       }
     },
     NdReturn { inner } => {
       if returns_fn {
         collect_int_fn_refs(inner, calls);
       }
-      collect_fn_ref_literals(inner, defs, vars, calls, returns_fn);
+      collect_fn_ref_literals(inner, defs, bodies, vars, calls, returns_fn);
     },
     NdFnRef { def_nr, var: _, t: _ } => mark(calls, def_nr),
     NdYield { inner } => {
       yielded: vector<boolean> = [for _ in 0..len(defs) { false }];
       collect_int_fn_refs(inner, yielded);
       for y in yielded {
-        if y && fn_value_number(defs, y#index) {
+        if y && fn_value_number(defs, bodies, y#index) {
           mark(calls, y#index);
         }
       }
-      collect_fn_ref_literals(inner, defs, vars, calls, returns_fn);
+      collect_fn_ref_literals(inner, defs, bodies, vars, calls, returns_fn);
     },
-    NdInsert { items } => { for a in items { collect_fn_ref_literals(a, defs, vars, calls, returns_fn); } },
-    NdTuple { items } => { for a in items { collect_fn_ref_literals(a, defs, vars, calls, returns_fn); } },
-    NdParallel { arms } => { for a in arms { collect_fn_ref_literals(a, defs, vars, calls, returns_fn); } },
-    NdBlock { block } => { for a in block[0].operators { collect_fn_ref_literals(a, defs, vars, calls, returns_fn); } },
-    NdLoop { block } => { for a in block[0].operators { collect_fn_ref_literals(a, defs, vars, calls, returns_fn); } },
-    NdDrop { inner } => collect_fn_ref_literals(inner, defs, vars, calls, returns_fn),
-    NdSpan { pos: _, inner } => collect_fn_ref_literals(inner, defs, vars, calls, returns_fn),
+    NdInsert { items } => { for a in items { collect_fn_ref_literals(a, defs, bodies, vars, calls, returns_fn); } },
+    NdTuple { items } => { for a in items { collect_fn_ref_literals(a, defs, bodies, vars, calls, returns_fn); } },
+    NdParallel { arms } => { for a in arms { collect_fn_ref_literals(a, defs, bodies, vars, calls, returns_fn); } },
+    NdBlock { block } => { for a in block[0].operators { collect_fn_ref_literals(a, defs, bodies, vars, calls, returns_fn); } },
+    NdLoop { block } => { for a in block[0].operators { collect_fn_ref_literals(a, defs, bodies, vars, calls, returns_fn); } },
+    NdDrop { inner } => collect_fn_ref_literals(inner, defs, bodies, vars, calls, returns_fn),
+    NdSpan { pos: _, inner } => collect_fn_ref_literals(inner, defs, bodies, vars, calls, returns_fn),
     NdIf { cond, t, f } => {
-      collect_fn_ref_literals(cond, defs, vars, calls, returns_fn);
-      collect_fn_ref_literals(t, defs, vars, calls, returns_fn);
-      collect_fn_ref_literals(f, defs, vars, calls, returns_fn);
+      collect_fn_ref_literals(cond, defs, bodies, vars, calls, returns_fn);
+      collect_fn_ref_literals(t, defs, bodies, vars, calls, returns_fn);
+      collect_fn_ref_literals(f, defs, bodies, vars, calls, returns_fn);
     },
     NdIter { var: _, create, next, init } => {
-      collect_fn_ref_literals(create, defs, vars, calls, returns_fn);
-      collect_fn_ref_literals(next, defs, vars, calls, returns_fn);
-      collect_fn_ref_literals(init, defs, vars, calls, returns_fn);
+      collect_fn_ref_literals(create, defs, bodies, vars, calls, returns_fn);
+      collect_fn_ref_literals(next, defs, bodies, vars, calls, returns_fn);
+      collect_fn_ref_literals(init, defs, bodies, vars, calls, returns_fn);
     },
     _ => {},
   }
@@ -413,11 +414,12 @@ pub fn reachable_functions_placed(b: ir::Bundle, st: per_file::PlacedState, root
     }
     reachable[d] = true;
     def = defs[d]!;
+    def_body = b.data.bodies[d]!;
     calls: vector<boolean> = [for _ in 0..len(defs) { false }];
     if len(def_body.code) > 0 {
       collect_calls(def_body.code[0], defs, calls);
       returns_fn = len(def.returned) > 0 && function_type(def.returned[0]);
-      collect_fn_ref_literals(def_body.code[0], defs, def_body.variables.variables, calls, returns_fn);
+      collect_fn_ref_literals(def_body.code[0], defs, b.data.bodies, def_body.variables.variables, calls, returns_fn);
     } else {
       for ce in per_file::callees_elsewhere(st, d) {
         mark(calls, ce);

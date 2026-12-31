@@ -376,7 +376,6 @@ pub(crate) fn choose_group_writes(data: &mut Data, database: &crate::database::S
     let choice = |n: &Value| matches!(n, Value::Block(b) if b.name == GROUP_WRITE || b.name == GROUP_ELEM_WRITE);
     let writing: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
-            let def = data.def(d);
             let def_body = data.body(d);
             !def_body.variables.done && def_body.code.any_node(&mut |n| choice(n))
         })
@@ -430,7 +429,6 @@ pub(crate) fn choose_group_writes(data: &mut Data, database: &crate::database::S
 /// Asked once every body is parsed, since a function further down may be the one called.
 pub(super) fn name_idle_paths_again(data: &mut Data) {
     for d in 0..data.definitions() {
-        let def = data.def(d);
         let def_body = data.body(d);
         let vars = &def_body.variables;
         if vars.done || !(0..vars.count()).any(|v| vars.name(v).starts_with(HELD)) {
@@ -516,7 +514,8 @@ pub(super) fn refusals(
     };
     if !matches!(def.def_type, DefType::Function)
         || !crate::keys::link_in_place_enabled()
-        || !def_body.code
+        || !def_body
+            .code
             .any_node(&mut |n| matches!(n, Value::Call(..)) && beside(n, data).is_some())
     {
         return out;

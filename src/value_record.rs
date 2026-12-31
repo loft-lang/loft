@@ -375,7 +375,6 @@ pub(crate) fn vr_param_read_only(data: &crate::data::Data, body: &Value, a: u16)
 /// Asked of the BODY: a function placed from its header answers from the header's
 /// `tuple_reads` fact (`scopes::FACT_TUPLE_READS`), which carries this answer.
 pub(crate) fn tuple_read_params(data: &crate::data::Data, d: u32) -> Vec<usize> {
-    let def = data.def(d);
     let def_body = data.body(d);
     let vars = def_body.variables();
     vars.arguments()
@@ -859,6 +858,7 @@ fn add_copy(
     def.native = String::new();
     def.synthetic = Some(why);
     data.definitions[t as usize] = def;
+    data.bodies[t as usize] = data.body(d).clone();
     data.twins
         .register_ir(d, crate::twins::Assumptions::one(assumption), t);
     t
@@ -1067,7 +1067,8 @@ fn callee_shape(
         // A forward's exit returns its local's tuple whole — the view the callee proved —
         // so only the literals need leaves here.
         let why = if let Some(plan) = vr.views.get(&d) {
-            view_leaves(def_body.code(), buf, &layout, ops, stores, plan).ok_or("an exit without a leaf")
+            view_leaves(def_body.code(), buf, &layout, ops, stores, plan)
+                .ok_or("an exit without a leaf")
         } else {
             Err("no view plan")
         };
@@ -2582,7 +2583,9 @@ fn rewrite_function(data: &mut Data, w: &World, twins: &HashMap<u32, u32>, f: u3
     }
     def_body.code = code;
     for (v, record) in &plan.carriers {
-        def_body.variables.set_type(*v, w.layouts[record].tuple_type());
+        def_body
+            .variables
+            .set_type(*v, w.layouts[record].tuple_type());
     }
     for (&(d, idx), record) in &w.params {
         if d == f {

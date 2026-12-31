@@ -50,13 +50,11 @@ pub(crate) fn fold_held_answer(data: &mut Data, d_nr: u32) {
         return;
     }
     if vars_with_default(&def_body.code, def_body.variables()) {
-        let def = &mut data.definitions[d_nr as usize];
         let def_body = &mut data.bodies[d_nr as usize];
         let mut code = std::mem::replace(&mut def_body.code, Value::Null);
         fold_defaults(&mut code, &def_body.variables);
         def_body.code = code;
     }
-    let def = data.def(d_nr);
     let def_body = data.body(d_nr);
     let mut held = Vec::new();
     find(&def_body.code, true, def_body.variables(), &mut held);
@@ -110,7 +108,9 @@ fn name_handed_back(data: &mut Data, d_nr: u32) {
     let def = data.def(d_nr);
     let def_body = data.body(d_nr);
     if !matches!(def.returned().base(), Type::Function(..))
-        || !any_exit(&def_body.code, &mut |e| to_name(e, def_body.variables(), data))
+        || !any_exit(&def_body.code, &mut |e| {
+            to_name(e, def_body.variables(), data)
+        })
     {
         return;
     }
@@ -127,7 +127,6 @@ fn name_handed_back(data: &mut Data, d_nr: u32) {
         let r = name_answer(answer, &tp, &mut vars, data, &mut body.operators);
         body.operators.push(Value::Var(r));
     }
-    let def = &mut data.definitions[d_nr as usize];
     let def_body = &mut data.bodies[d_nr as usize];
     def_body.code = code;
     def_body.variables = vars;
@@ -173,9 +172,9 @@ fn name_made_for_locals(data: &mut Data, d_nr: u32) {
         }
         n.for_each_child_mut(&mut |c| name(c, vars, data));
     }
-    let def = data.def(d_nr);
     let def_body = data.body(d_nr);
-    if !def_body.code
+    if !def_body
+        .code
         .any_node(&mut |n| takes_made(n, def_body.variables(), data))
     {
         return;
@@ -183,7 +182,6 @@ fn name_made_for_locals(data: &mut Data, d_nr: u32) {
     let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     let mut vars = data.bodies[d_nr as usize].variables.clone();
     name(&mut code, &mut vars, data);
-    let def = &mut data.definitions[d_nr as usize];
     let def_body = &mut data.bodies[d_nr as usize];
     def_body.code = code;
     def_body.variables = vars;

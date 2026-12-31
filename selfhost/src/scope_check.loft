@@ -422,7 +422,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
       // `@FR-R-ForwardResult` — a returned local bound from a call is built in the return buffer.
       code = scope_forward_result::rewrite(b, d_nr, code, ph.function);
       // `@FR-R-MoveLast`'s host clause, then `@FR-R-LiteralAppend`.
-      code = scope_literal_host::rewrite(b, d, code, ph.function, d_body.code[0]!, d_body.variables, d_nr: d_nr, reach_set_ref: ref_reach);
+      code = scope_literal_host::rewrite(b, d, d_body, code, ph.function, d_body.code[0]!, d_body.variables, d_nr: d_nr, reach_set_ref: ref_reach);
       code = scope_literal_append::rewrite(b, d, d_body, code, ph.function);
       // `@FR-R-ReturnField`.
       code = scope_return_field::rewrite(b, d, d_body, code, ph.function);
