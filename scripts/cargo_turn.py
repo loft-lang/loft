@@ -31,8 +31,11 @@ LINE = os.environ.get("LOFT_CARGO_TURN_DIR", "/tmp/loft-cargo-turn")
 PASSED_ON = "LOFT_CARGO_TURN"
 PAUSE = 1.0
 SAY_EVERY = 300
-# Three compiles of loft at once: with eight threads each they fill a machine of 24.
-ROOMS = 3
+# Two compiles of loft at once.  Beside each other they are done only a little sooner than one after the other,
+# since a compile uses about four threads and the tests of others take the rest of the machine; so more
+# than two only make each of them wait longer.  The second place is there because a check keeps its own
+# through its tests: a build then goes on beside it.
+ROOMS = 2
 THREADS = 8
 # What one compile of loft comes to at its highest, in GB: clippy 3.3, release 6.3, dev 7.5.
 MEMORY = 7.5
@@ -53,8 +56,8 @@ def rooms():
 
 
 def threads():
-    """The threads of one of them."""
-    return max(1, (os.cpu_count() or 1) // rooms())
+    """The threads of one of them; what the places leave of a large machine is for the runs outside the line."""
+    return max(1, min(THREADS, (os.cpu_count() or 1) // rooms()))
 
 
 def free_memory():

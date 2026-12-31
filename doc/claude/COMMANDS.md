@@ -95,7 +95,7 @@ scripts/integration.py update            # merge integration-ready and the suite
                                          #   what is offered and what the queue says of it —
                                          #   DEVELOPMENT.md § The integration branch
 scripts/cargo_turn.py run -- cargo build … # a build that starts when there is room for it: at most
-                                         #   three at once, oldest first, as far as memory goes; the
+                                         #   two at once, oldest first, as far as memory goes; the
                                          #   short check and our scripts stand there too; `list` shows it
 scripts/lil_tools_fetch.py loft          # target/release/loft for these sources from GitHub, no
                                          #   Rust build, where `integration` had the same ones
