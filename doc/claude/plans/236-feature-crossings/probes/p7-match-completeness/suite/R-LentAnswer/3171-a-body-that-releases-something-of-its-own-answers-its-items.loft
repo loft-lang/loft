@@ -1,0 +1,81 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3171, `@FR-R-LentAnswer` — an exit hands up the place it copied only where its value is the
+// function's answer.  A body that made a text or a list of its own releases it at its end: its `match`
+// runs as a statement, and the answer after it is the buffer.  An arm there that left the buffer empty
+// and named the place answered nothing, so the caller read an empty list.
+//
+// A text, a list and a buffer of the body's own; `match`, `if` and an early `return`; a function that
+// walks its own answer; the length read in place and a walk.
+//
+// HOLDS: each answer has the items of the place it names.
+// CHANNEL: the asserts, on both backends and through both halves of loft in loft.
+// @falsified-at: 2026-12-31 on 2fa06a4fc (`run_front --pure`) — `own_text`, `tail_if` and `itself`
+//   answer no items.
+
+enum T { Leaf { v: integer }, Node { kids: vector<T>, n: integer }, Pair { l: T, r: T } }
+struct S { list: vector<T>, more: vector<T>, name: text }
+fn own_text(t: T) -> vector<T> {
+  s = "{t}";
+  if len(s) > 1000 { println(s); }
+  match t { Node { kids } => kids, _ => [] }
+}
+fn own_list(t: T) -> vector<T> {
+  w = [1, 2, 3];
+  if t is Node { kids } { w += [len(kids)]; return kids; }
+  if len(w) > 9 { println("{w}"); }
+  []
+}
+fn own_if(s: S, b: boolean) -> vector<T> {
+  n = "{s.name}!";
+  r = if b { s.list } else { s.more };
+  if n == "?" { return []; }
+  r
+}
+fn tail_if(s: S, b: boolean) -> vector<T> {
+  n = "{s.name}!";
+  if n == "a!" { if b { s.list } else { s.more } } else { [] }
+}
+fn itself(t: T, deep: boolean) -> vector<T> {
+  if deep {
+    n = 0;
+    for k in itself(t, false) { n += len(itself(k, false)); }
+    assert(n == 2, "its own answer: {n}");
+  }
+  match t { Node { kids } => kids, _ => [] }
+}
+fn size(t: T) -> integer { match t { Leaf { v } => v, Node { n } => n * 10, Pair => 100 } }
+
+fn tree() -> T {
+  Node { n: 1, kids: [Leaf { v: 1 }, Node { n: 2, kids: [Leaf { v: 5 }, Leaf { v: 6 }] }] }
+}
+
+fn lists() -> S { S { list: [Leaf { v: 1 }], more: [Leaf { v: 2 }, Leaf { v: 3 }], name: "a" } }
+
+fn test_the_length_is_read_in_place() {
+  t = tree();
+  s = lists();
+  assert(len(own_text(t)) == 2, "a text of its own");
+  assert(len(own_list(t)) == 2, "a list of its own");
+  assert(len(own_if(s, true)) == 1 and len(own_if(s, false)) == 2, "an if bound to a local");
+  assert(len(tail_if(s, true)) == 1 and len(tail_if(s, false)) == 2, "an if at the end");
+}
+
+fn test_the_answer_is_walked() {
+  t = tree();
+  s = lists();
+  n = 0;
+  for k in own_text(t) { n += size(k); }
+  assert(n == 21, "a text of its own: {n}");
+  for k in own_list(t) { n += size(k); }
+  assert(n == 42, "a list of its own: {n}");
+  for k in own_if(s, false) { n += size(k); }
+  assert(n == 47, "an if bound to a local: {n}");
+  for k in tail_if(s, false) { n += size(k); }
+  assert(n == 52, "an if at the end: {n}");
+}
+
+fn test_a_function_walks_its_own_answer() {
+  assert(len(itself(tree(), true)) == 2, "the answer of the outer call");
+}
