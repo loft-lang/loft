@@ -137,8 +137,21 @@ The refused files, each with the function its first and only error names. None i
   hidden buffer its answer grows in, of a placed one it is the `@writes` line, which names no hidden
   parameter. The caller reads nothing through that buffer, so the copy is not needed; the cure belongs
   in the reading of the body. No small program shows it yet.
-- **The return class of a circle's members.** A class is worked out from the partners' bodies in the
-  whole build and from their headers alone, and the two may be told differently.
+- **The return class of a circle's members (`el_ex_place`).** The classes of a circle are read off
+  the bodies as parsed, before the scope pass (`pin_return_classes`, `src/use_analysis.rs`). In the
+  whole build a callee off the circle is read as parsed too; a file built alone reads that callee's
+  finished class from its header. `fn kept(x: Ex, n: integer) -> Ex { if n > 2 { return ex(Nil, n); } x }`
+  may hand on `x` as parsed, and answers a value of its own once the pass has copied `x` out. So
+  `g2`, which ends in `r::kept(g3(…), n)`, is `Join` in the whole build and `Owned` alone, and the
+  whole build binds its answer with an exchange that is not needed. Generated pairs show it:
+  `cycle_pairs.py --shape chains --open chains-open.txt 100 150`, 16 of 51 seeds.
+  Tried: the classes of a circle worked out together, as the least answers that agree, each as a
+  caller is given it. It closes none of the 16, because the members already agree; what differs is
+  the callee outside the circle. Two ways are left, neither tried: pin a circle where the walk, callees
+  first, reaches it, so that both builds read finished classes; or carry the class as parsed in the header.
+- **The borrows known late (`el_ex_slot`).** It equals its cut with `LOFT_NO_LATE_BORROWS=1` in both
+  builds. `el_ex_binary`, `el_ex_generic`, `el_ex_member` and `scope_scan` differ with either switch alone; the
+  other nine were not measured with them.
 
 ## Goal
 
