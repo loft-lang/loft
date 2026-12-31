@@ -954,7 +954,7 @@ fn name_read_record(e: el::El, vars: el_vars::Vars, code: ir::Node, pass2: boole
       match el_ir::unspan(from) {
         NdCall { def_nr: fd } => {
           rec = match el::def(e, fd).returned[0] ?? ir::TyVoid { TyReference { n } => n, _ => -1 };
-          if rec >= 0 && !el::def(e, fd).returned_ref && el_ex_null::loft_defined(el::def(e, fd)) {
+          if rec >= 0 && !el::def(e, fd).returned_ref && el_ex_null::loft_defined(el::def(e, fd), el::body(e, fd)) {
             holder = ir::TyReference { n: rec, dep: [] };
             w = if pass2 { el_vars::work_ref_p2(vars, holder) } else { el_vars::work_ref(vars, holder) };
             held = el_ir::v_set(w, from);

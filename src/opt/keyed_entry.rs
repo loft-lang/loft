@@ -278,7 +278,7 @@ fn offset(a: &[Value]) -> Option<u16> {
 fn buffer_alone(data: &Data, d_nr: u32, buf: u16, run: &[Value]) -> bool {
     let inside: usize = run.iter().map(|o| mentions(o, buf)).sum();
     let mut binds = 0usize;
-    data.def(d_nr).code().walk(&mut |n| {
+    data.body(d_nr).code().walk(&mut |n| {
         if let Value::Set(x, v) = n
             && *x == buf
             && !matches!(v.unspan(), Value::Null)
@@ -286,7 +286,7 @@ fn buffer_alone(data: &Data, d_nr: u32, buf: u16, run: &[Value]) -> bool {
             binds += 1;
         }
     });
-    binds == 1 && mentions(data.def(d_nr).code(), buf) == inside
+    binds == 1 && mentions(data.body(d_nr).code(), buf) == inside
 }
 
 const BETWEEN: &str =
@@ -463,8 +463,9 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
     let mut total = 0usize;
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         if def.def_type != crate::data::DefType::Function
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
             || def.is_operator()
             || !def.rust().is_empty()
             // A native NAME is no reason to skip: a library export or a compiled stdlib
@@ -478,7 +479,7 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
             continue;
         }
         let mut mints = false;
-        def.code().walk(&mut |n| {
+        def_body.code().walk(&mut |n| {
             if matches!(n, Value::Call(c, _) if *c == new_record || *c == set_keyed) {
                 mints = true;
             }
@@ -487,9 +488,9 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
             continue;
         }
         let _census = crate::rewrite_census::InBody::enter("ir", def.name());
-        let mut code = def.code().clone();
+        let mut code = def_body.code().clone();
         let mut temps = Temps {
-            next: def.variables().count(),
+            next: def_body.variables().count(),
             types: Vec::new(),
             subscripts: 0,
         };
@@ -498,12 +499,12 @@ pub fn rewrite_program(data: &mut Data, stores: &Stores) -> usize {
         if n + subscripts == 0 {
             continue;
         }
-        let vars = &mut data.definitions[d as usize].variables;
+        let vars = &mut data.bodies[d as usize].variables;
         for (tp, scope) in &temps.types {
             vars.add_unique("ke", tp, *scope);
         }
-        data.definitions[d as usize].code = code;
-        data.definitions[d as usize].variables.reset_intervals();
+        data.bodies[d as usize].code = code;
+        data.bodies[d as usize].variables.reset_intervals();
         crate::scopes::compute_function_intervals(data, d);
         crate::scopes::assign_function_slots(data, d);
         if trace() {
@@ -690,7 +691,7 @@ fn subscript_replacement(
     if key_pos.len() != ks.keys.len() || ks.keys.len() > 4 {
         return None;
     }
-    let entry = temps.add(data.def(d).variables().tp(ks.buf).without_deps(), scope);
+    let entry = temps.add(data.body(d).variables().tp(ks.buf).without_deps(), scope);
     let mut stmts: Vec<Value> = Vec::new();
     let mut writes: Vec<Value> = Vec::new();
     for op in &ks.body {

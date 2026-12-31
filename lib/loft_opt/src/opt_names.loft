@@ -200,7 +200,7 @@ fn fn_value_number(defs: vector<ir::Definition>, d: integer) -> boolean {
     return false;
   }
   def = defs[d];
-  runs = (len(def.code) > 0 && def.code[0] != NdNull) || def.native != "" || def.c_sig != "";
+  runs = (len(def_body.code) > 0 && def_body.code[0] != NdNull) || def.native != "" || def.c_sig != "";
   def.def_type == FUNCTION && !def.name.starts_with("Op") && runs
 }
 
@@ -417,10 +417,10 @@ pub fn reachable_functions_placed(b: ir::Bundle, st: per_file::PlacedState, root
     reachable[d] = true;
     def = defs[d]!;
     calls: vector<boolean> = [for _ in 0..len(defs) { false }];
-    if len(def.code) > 0 {
-      collect_calls(def.code[0], defs, calls);
+    if len(def_body.code) > 0 {
+      collect_calls(def_body.code[0], defs, calls);
       returns_fn = len(def.returned) > 0 && function_type(def.returned[0]);
-      collect_fn_ref_literals(def.code[0], defs, def.variables.variables, calls, returns_fn);
+      collect_fn_ref_literals(def_body.code[0], defs, def_body.variables.variables, calls, returns_fn);
     } else {
       for ce in per_file::callees_elsewhere(st, d) {
         mark(calls, ce);
@@ -446,9 +446,9 @@ pub fn reachable_functions_placed(b: ir::Bundle, st: per_file::PlacedState, root
     }
     // `@FR-L-CapOwn` — a call that hands a closure over through a value reaches the owning
     // version of any function used as one (`scope_by_value`).
-    if !hands_over && len(owning) > 0 && len(def.code) > 0 {
+    if !hands_over && len(owning) > 0 && len(def_body.code) > 0 {
       masks: vector<integer> = [];
-      binds::handed_masks(def.code[0]!, masks);
+      binds::handed_masks(def_body.code[0]!, masks);
       if len(masks) > 0 {
         hands_over = true;
         for r in reachable {

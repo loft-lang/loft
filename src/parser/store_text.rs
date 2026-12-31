@@ -60,14 +60,14 @@ impl Parser {
         let mut memo: HashMap<(u32, u64), u32> = HashMap::new();
         let mut work: Vec<u32> = (0..self.data.definitions()).collect();
         while let Some(c) = work.pop() {
-            if !matches!(self.data.def(c).code, Value::Block(_)) {
+            if !matches!(self.data.body(c).code, Value::Block(_)) {
                 continue;
             }
             let mut code =
-                std::mem::replace(&mut self.data.definitions[c as usize].code, Value::Null);
+                std::mem::replace(&mut self.data.bodies[c as usize].code, Value::Null);
             let mut minted = Vec::new();
             self.retarget_store_text_calls(&mut code, c, &mut memo, &mut minted);
-            self.data.definitions[c as usize].code = code;
+            self.data.bodies[c as usize].code = code;
             work.extend(minted);
         }
     }
@@ -88,7 +88,7 @@ impl Parser {
         // run-time fact, so every candidate of its type gets the instance the call's mask
         // names, and the backends dispatch to it (`Data::store_text_instance`).
         if let Value::CallRef(v, args) = node {
-            let fn_type = self.data.def(from).variables.tp(*v).clone();
+            let fn_type = self.data.body(from).variables.tp(*v).clone();
             let Type::Function(params, ..) = fn_type.base() else {
                 return;
             };
@@ -101,7 +101,7 @@ impl Parser {
                     .unwrap_or_default();
             for arm in candidates {
                 if memo.contains_key(&(arm.d_nr, mask))
-                    || !matches!(self.data.def(arm.d_nr).code, Value::Block(_))
+                    || !matches!(self.data.body(arm.d_nr).code, Value::Block(_))
                 {
                     continue;
                 }
@@ -174,7 +174,7 @@ impl Parser {
     fn mint_store_text_instance(&mut self, d: u32, mask: u64, caller: u32) -> u32 {
         // @PLN249 B6 — a function placed from its header is copied from the body it carries.
         let carried = self.data.bodies_elsewhere.get(&d).cloned();
-        if carried.is_none() && !matches!(self.data.def(d).code, Value::Block(_)) {
+        if carried.is_none() && !matches!(self.data.body(d).code, Value::Block(_)) {
             self.refuse_bodiless_text_link(d, caller);
             return u32::MAX;
         }
@@ -206,22 +206,23 @@ impl Parser {
             nd,
         );
         let nd_def = &self.data.definitions[nd as usize];
+        let nd_def_body = &self.data.bodies[nd as usize];
         let params: HashSet<u16> = nd_def
             .attributes
             .iter()
             .enumerate()
             .filter(|(i, _)| *i < 64 && mask & (1 << i) != 0)
-            .map(|(_, a)| nd_def.variables.var(a.var_name()))
+            .map(|(_, a)| nd_def_body.variables.var(a.var_name()))
             .filter(|v| *v != u16::MAX)
             .collect();
         let saved_ctx = self.context;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[nd as usize].variables,
+            &mut self.data.bodies[nd as usize].variables,
         );
         self.context = nd;
         let mut links = params.clone();
-        let mut code = std::mem::replace(&mut self.data.definitions[nd as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[nd as usize].code, Value::Null);
         // A local link bound from a store-kind parameter (`u = &t`) names the same slot, so it
         // is a store-kind link too.  Closed before the rewrite, which spells every one alike.
         loop {
@@ -271,10 +272,10 @@ impl Parser {
             bl.operators
                 .insert(0, crate::data::v_set(work, Value::Text(String::new())));
         }
-        self.data.definitions[nd as usize].code = code;
+        self.data.bodies[nd as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[nd as usize].variables,
+            &mut self.data.bodies[nd as usize].variables,
         );
         self.context = saved_ctx;
         nd

@@ -223,7 +223,8 @@ pub(crate) fn tuple_param_vars(data: &Data, d: u32, params: &TupleParams) -> Has
         return HashMap::new();
     };
     let def = data.def(d);
-    let vars = def.variables();
+    let def_body = data.body(d);
+    let vars = def_body.variables();
     ps.iter()
         .filter_map(|(idx, tp)| {
             let v = vars.var(def.attributes().get(*idx)?.var_name());
@@ -454,8 +455,9 @@ pub(crate) fn may_write_existing(
                 return true;
             }
             let def = data.def(*d);
+            let def_body = data.body(*d);
             let name = def.name();
-            if !matches!(def.code(), Value::Null) {
+            if !matches!(def_body.code(), Value::Null) {
                 let callee = callee_writes_existing(*d, tp, data, stores, memo, active, assumed);
                 if callee {
                     crate::rewrite_census::declined(
@@ -536,17 +538,19 @@ fn callee_writes_existing(
         return false;
     }
     let def = data.def(d);
+    let def_body = data.body(d);
+    let def_body = data.body(d);
     // The callee's own hidden return buffer is a record that does not exist before the call —
     // minted from its sentinel, or the CALLER's owned local under `@FR-R-Rebind`, never a
     // parameter's record — so its mint and every write into it are writes of a FRESH record.
-    let own = own_return_buffer(def);
+    let own = own_return_buffer(def, def_body);
     let mut inner_fresh: HashSet<u16> = own.into_iter().collect();
     let k = may_write_existing(
-        def.code(),
+        def_body.code(),
         tp,
         data,
         stores,
-        def.variables(),
+        def_body.variables(),
         &mut inner_fresh,
         own,
         memo,
@@ -584,8 +588,8 @@ pub(crate) fn owning_local(vars: &crate::variables::Function, v: u16) -> bool {
 
 /// A function's hidden return-buffer variable, when it has one: the record the frame is
 /// handed to fill, which no by-value parameter of any frame can name.
-pub(crate) fn own_return_buffer(def: &crate::data::Definition) -> Option<u16> {
-    let vars = def.variables();
+pub(crate) fn own_return_buffer(def: &crate::data::Definition, def_body: &crate::data::Body) -> Option<u16> {
+    let vars = def_body.variables();
     def.hidden_return_buffer_attr()
         .map(|a| vars.var(def.attributes()[a].var_name()))
         .filter(|v| *v != u16::MAX)
@@ -843,16 +847,18 @@ pub(crate) fn tuple_param_candidates(
     let mut fx = crate::opt::facts::Facts::fresh();
     for d_nr in 0..data.definitions.len() as u32 {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
+        let def_body = data.body(d_nr);
         if !matches!(def.def_type, crate::data::DefType::Function)
             || !def.rust().is_empty()
             || matches!(def.returned().base(), Type::Iterator(..))
         {
             continue;
         }
-        let Value::Block(body) = def.code().unspan() else {
+        let Value::Block(body) = def_body.code().unspan() else {
             continue;
         };
-        if def.code().any_node(&mut |n| matches!(n, Value::Yield(_))) {
+        if def_body.code().any_node(&mut |n| matches!(n, Value::Yield(_))) {
             continue;
         }
         fx.set_home(data, d_nr);
@@ -863,7 +869,7 @@ pub(crate) fn tuple_param_candidates(
         if data.is_drop_function(d_nr) {
             continue;
         }
-        let vars = def.variables();
+        let vars = def_body.variables();
         let mut rebound: Option<HashSet<u16>> = None;
         let mut written: Option<Option<WriteSet>> = None;
         for (idx, a) in def.attributes().iter().enumerate() {
@@ -950,7 +956,7 @@ pub(crate) fn tuple_param_candidates(
                 !w.reaches_record(tp)
             } else {
                 let pruned = without_terminal_copies(&body.operators, data);
-                let own = own_return_buffer(def);
+                let own = own_return_buffer(def, def_body);
                 let mut fresh: HashSet<u16> = own.into_iter().collect();
                 !pruned.iter().any(|op| {
                     may_write_existing(
@@ -1104,7 +1110,7 @@ pub(crate) fn elem_mint(
 ) -> Option<(crate::scopes::ParamPlace, i32, i32)> {
     let mut mint: Option<&Value> = None;
     let mut many = false;
-    data.def(def_nr).code().any_node(&mut |n| {
+    data.body(def_nr).code().any_node(&mut |n| {
         if let Value::Set(w, rhs) = n
             && *w == e
             && !matches!(rhs.unspan(), Value::Null)
@@ -1165,7 +1171,8 @@ pub(crate) fn leaf_root(
         return None;
     }
     let def = data.def(def_nr);
-    let vars = def.variables();
+    let def_body = data.body(def_nr);
+    let vars = def_body.variables();
     match e.unspan() {
         Value::Var(v) => {
             if vars.is_argument(*v) {
@@ -1192,7 +1199,7 @@ pub(crate) fn leaf_root(
             }
             let mut assigned: Option<&Value> = None;
             let mut many = false;
-            def.code().any_node(&mut |n| {
+            def_body.code().any_node(&mut |n| {
                 if let Value::Set(w, rhs) = n
                     && w == v
                     && !matches!(rhs.unspan(), Value::Null)

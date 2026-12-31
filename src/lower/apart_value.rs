@@ -757,7 +757,8 @@ fn roles_of(
     built: &mut Vec<(u32, Vec<usize>)>,
 ) -> Result<Roles, String> {
     let def = data.def(def_nr);
-    let vars = def.variables();
+    let def_body = data.body(def_nr);
+    let vars = def_body.variables();
     let mut rec: HashMap<u16, u32> = HashMap::default();
     for v in 0..vars.count() {
         if let Some(r) = record_of(vars.tp(v), types)
@@ -795,7 +796,7 @@ fn roles_of(
             g.violate(v, "captured by a closure");
         }
     }
-    g.walk(def.code());
+    g.walk(def_body.code());
     // A parameter (not the buffer) of the record: apart only in a twin, never written.
     let params: Vec<u16> = rec
         .keys()
@@ -905,7 +906,7 @@ fn trace_plan(
         eprintln!("[apart] twin {}", data.def(*f).name());
     }
     for (f, r) in regions {
-        let vars = data.def(*f).variables();
+        let vars = data.body(*f).variables();
         let mut names: Vec<&str> = r.apart.keys().map(|v| vars.name(*v)).collect();
         names.sort_unstable();
         eprintln!(
@@ -1005,9 +1006,10 @@ pub fn plan(data: &Data, stores: &Stores, value_fns: &HashSet<u32>) -> ApartPlan
         let functions: Vec<u32> = (0..data.definitions.len() as u32)
             .filter(|d| {
                 let def = data.def(*d);
+                let def_body = data.body(*d);
                 matches!(def.def_type, DefType::Function)
                     && !data.is_placeholder_instance(*d)
-                    && *def.code() != Value::Null
+                    && *def_body.code() != Value::Null
                     && !matches!(def.returned().base(), Type::Iterator(..))
                     && !value_fns.contains(d)
             })

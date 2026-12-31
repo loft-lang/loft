@@ -33,7 +33,7 @@ pub fn rewrite(data: &mut Data, database: &mut crate::database::Stores, d_nr: u3
         return;
     }
     let get_nullable = data.def_nr("OpGetVectorNullable");
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     if code.any_node(&mut |n| matches!(n, Value::Call(d, _) if *d == get_nullable)) {
         let found = {
             let cx = Cx {
@@ -66,7 +66,7 @@ pub fn rewrite(data: &mut Data, database: &mut crate::database::Stores, d_nr: u3
             replace_loop(&mut code, site.src, site.index, &append);
         }
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
 }
 
 /// The (read, push, carries-a-bias) op pairs whose push stores exactly the bytes the read
@@ -290,7 +290,8 @@ pub(crate) fn exclusive_vector(data: &Data, d_nr: u32, whole: &Value, t: u16) ->
     let get_field = data.def_nr("OpGetField");
     let place_record = data.def_nr("OpPlaceRecord");
     let def = data.def(d_nr);
-    let vars = def.variables();
+    let def_body = data.body(d_nr);
+    let vars = def_body.variables();
     let mut binds: Vec<&Value> = Vec::new();
     // A null initialiser — the declaration hoisted ahead of a branch — names no store.
     whole.walk(&mut |n| {
@@ -349,7 +350,7 @@ fn element_type(
     src: u16,
 ) -> Option<i32> {
     let tp = shared_element_type(data, database, d_nr, t, src)?;
-    let vars = data.def(d_nr).variables();
+    let vars = data.body(d_nr).variables();
     crate::rewrite_census::fired("R-VecCopy", 1);
     if crate::keys::trace_vec_copy() {
         eprintln!(
@@ -372,7 +373,7 @@ pub(crate) fn shared_element_type(
     t: u16,
     src: u16,
 ) -> Option<i32> {
-    let vars = data.def(d_nr).variables();
+    let vars = data.body(d_nr).variables();
     let (Type::Vector(tc, _), Type::Vector(sc, _)) = (vars.tp(t).base(), vars.tp(src).base())
     else {
         return None;
@@ -386,14 +387,15 @@ pub(crate) fn shared_element_type(
 fn decline(cx: &Cx, t: u16, why: &'static str) {
     if crate::rewrite_census::declines_wanted() {
         let def = cx.data.def(cx.d_nr);
-        let site = format!("{}:{}", def.name(), def.variables().name(t));
+        let def_body = cx.data.body(cx.d_nr);
+        let site = format!("{}:{}", def.name(), def_body.variables().name(t));
         crate::rewrite_census::declined("R-VecCopy", &site, why);
     }
     if crate::keys::trace_vec_copy() {
         eprintln!(
             "[vec-copy] fn={} t={} keeps its loop: {why}",
             cx.data.def(cx.d_nr).name(),
-            cx.data.def(cx.d_nr).variables().name(t)
+            cx.data.body(cx.d_nr).variables().name(t)
         );
     }
 }

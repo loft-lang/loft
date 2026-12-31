@@ -44,8 +44,8 @@ fn holds_a_list(t: ir::TypeT) -> boolean {
 // type variable says nothing about whose store it answers.  (A record a name is bound to is copied by
 // the bind itself.)  `LOFT_NO_HANDED_COPY=1` leaves the instance as it is.
 pub fn own_handed_values(e: el::El, d: integer) {
-  code = el::def(e, d).code[0] ?? ir::NdNull;
-  vars = el_vars::load(el::def(e, d).variables);
+  code = el::body(e, d).code[0] ?? ir::NdNull;
+  vars = el_vars::load(el::body(e, d).variables);
   lists = len([for v in vars.vars if holds_a_list(v.type_def[0] ?? ir::TyVoid) { 1 }]) > 0;
   if !(lists || may_lend(e, code)) || env_variable("LOFT_NO_HANDED_COPY") != null {
     return;
@@ -83,8 +83,8 @@ pub fn own_handed_values(e: el::El, d: integer) {
   }
   e.context = ctx;
   e.first_pass = fp;
-  e.b.data.definitions[d].code = [code];
-  e.b.data.definitions[d].variables = el_vars::stored(vars);
+  e.b.data.bodies[d].code = [code];
+  e.b.data.bodies[d].variables = el_vars::stored(vars);
 }
 
 // Does `n` hold a call that lends its answer, a name taken out of a tuple, or a member's copy?

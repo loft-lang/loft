@@ -800,7 +800,7 @@ pub fn kept(ses: Session, name: text) -> vector<text>? {
 pub fn declared(ses: Session, f: text, name: text) -> text {
   d = fill_run::def_named(ses.p.b, "n_{f}");
   if d < 0 { return ""; }
-  for v in ses.p.b.data.definitions[d]!.variables.variables {
+  for v in ses.p.b.data.bodies[d]!.variables.variables {
     if v.name == name {
       return if v.type_def[0] == null { "" } else { lil_literal::type_source(ses.p.b, v.type_def[0]!, ses.p.b.data.definitions[d]!.source) };
     }

@@ -127,7 +127,7 @@ fn held_element_bind(x: Cx, w: W, op: ir::Node) -> HeldElem {
   }
   value = match loop_shape::unspan(op) {
     NdSet { var: bound, inner } => {
-      if x.b.data.definitions[w.index]!.variables.variables[bound]!.materialised {
+      if x.b.data.bodies[w.index]!.variables.variables[bound]!.materialised {
         return no_elem();
       }
       inner
@@ -231,7 +231,8 @@ fn bind(x: Cx, w: W, r: integer, ops: vector<ir::Node>, from: integer, ind: inte
       line(w, ind, "{pa} = {addr};");
     }
     def = x.b.data.definitions[w.index]!;
-    site = "{cgen_names::original_name(def)}:{def.variables.variables[r]!.name}";
+    def_body = x.b.data.bodies[w.index]!;
+    site = "{cgen_names::original_name(def)}:{def_body.variables.variables[r]!.name}";
     line(w, ind, "LOFT_PROVED({pa} == loft_rec_ptr(cx, {rec}), {c_string(site)});");
   }
   writes = false;

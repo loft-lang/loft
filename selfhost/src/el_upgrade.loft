@@ -61,12 +61,12 @@ pub fn synth_upgrade_drain(e: el::El) {
   register = el::made_nr(e, "n___upgrade_register");
   if register < 0 { register = register_fn(e); }
   for c in callers {
-    e.b.data.definitions[c].code = [wrap(e.b.data.definitions[c].code[0] ?? ir::NdNull, loads, drain, register)];
+    e.b.data.bodies[c].code = [wrap(e.b.data.bodies[c].code[0] ?? ir::NdNull, loads, drain, register)];
   }
 }
 
 fn callers_of(e: el::El, loads: vector<integer>, drain: integer) -> vector<integer> {
-  [for d in e.b.data.definitions if d#index != drain && calls_unwrapped(d.code[0] ?? ir::NdNull, loads, drain) { d#index }]
+  [for d in e.b.data.bodies if d#index != drain && calls_unwrapped(d.code[0] ?? ir::NdNull, loads, drain) { d#index }]
 }
 
 // A field whose declared default the program computes.
@@ -295,8 +295,8 @@ fn type_nr(e: el::El, d: integer) -> ir::Node {
 fn finish(e: el::El, f_nr: integer, vars: el_vars::Vars, body: vector<ir::Node>, tp: ir::TypeT) {
   outer = e.context;
   e.context = f_nr;
-  e.b.data.definitions[f_nr].code = [el_expressions::finish_body(e, vars, el_ir::v_block(body, tp, "block"))];
-  e.b.data.definitions[f_nr].variables = el_vars::stored(vars);
+  e.b.data.bodies[f_nr].code = [el_expressions::finish_body(e, vars, el_ir::v_block(body, tp, "block"))];
+  e.b.data.bodies[f_nr].variables = el_vars::stored(vars);
   e.context = outer;
 }
 
@@ -325,8 +325,8 @@ fn synth_upgrade_fill(e: el::El, d_nr: integer, a_nr: integer) {
   outer_ctx = e.context;
   e.context = f_nr;
   writes = el_ex_into::field_default(e, vars, d_nr, a_nr, ir::NdVar { n: self_var }, 0);
-  e.b.data.definitions[f_nr].code = [el_expressions::finish_body(e, vars, el_ir::v_block(writes ?? [], ir::TyVoid, "block"))];
-  e.b.data.definitions[f_nr].variables = el_vars::stored(vars);
+  e.b.data.bodies[f_nr].code = [el_expressions::finish_body(e, vars, el_ir::v_block(writes ?? [], ir::TyVoid, "block"))];
+  e.b.data.bodies[f_nr].variables = el_vars::stored(vars);
   e.context = outer_ctx;
 }
 
@@ -400,7 +400,7 @@ fn drain_fn(e: el::El) -> integer {
   done = el::cl(e, "OpLtInt", [ir::NdVar { n: k }, ir::NdInt { n: 0 }]);
   step: vector<ir::Node> = [el_ir::v_set(k, next), el_ir::v_if(done, ir::NdBreak { n: 0 }, ir::NdNull), arms];
   body: vector<ir::Node> = [el_ir::v_loop(step, "upgrade drain"), el_ir::v_if(finish, ir::NdVar { n: ok }, ir::NdBoolean { b: false })];
-  e.b.data.definitions[f].code = [el_ir::v_block(body, ir::TyBoolean, "block")];
-  e.b.data.definitions[f].variables = el_vars::stored(vars);
+  e.b.data.bodies[f].code = [el_ir::v_block(body, ir::TyBoolean, "block")];
+  e.b.data.bodies[f].variables = el_vars::stored(vars);
   f
 }

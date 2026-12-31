@@ -597,7 +597,7 @@ pub fn shapes_from_graphs(gs: vector<Graph>, forgot_flag: vector<boolean>) -> Sh
   Shapes { mode: SHAPES_SET, gs: out }
 }
 
-pub fn shapes_start(def: ir::Definition, enabled: boolean) -> Shapes {
+pub fn shapes_start(def: ir::Body, enabled: boolean) -> Shapes {
   if !enabled {
     return Shapes { mode: SHAPES_OFF, gs: [] };
   }
@@ -891,7 +891,7 @@ pub fn shape_cascade(r: Run, g: Graph, t: integer, name: text) {
     return;
   }
   cause = "with({store_name(r, g, t)})";
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   for off in offs! {
     held = g_slot(g, t, off);
     if is_node_tgt(held) && held < len(g.nodes) {
@@ -1114,7 +1114,7 @@ fn bind_hold_of(r: Run, g: Graph, x: integer, t: integer, has_verdict: boolean, 
 }
 
 fn facts_walk(r: Run, g: Graph, x: integer) {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   if !r.facts_enabled || !is_walk_hold_var(f, x) {
     return;
   }
@@ -1211,7 +1211,7 @@ pub fn shapes_bind(r: Run, st: State, set_nid: integer, x: integer, val: ir::Nod
   if call_fresh == null {
     call_fresh = minted_at_nid(r, st, x, t_nid, before);
   }
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   tp_x = if x >= 0 && x < len(f.variables) { binds::base(f.variables[x]!.type_def[0] ?? ir::TyVoid) } else { ir::TyVoid };
   is_fn = tp_x is TyFunction;
   is_first = set_nid >= 0 && set_nid < len(r.first_sets) && r.first_sets[set_nid]!;
@@ -1377,7 +1377,7 @@ pub fn shapes_scope_ends(r: Run, st: State, scope: integer) {
   if st.shapes.mode != SHAPES_SET || env_on("LOFT_RECORDS_SHAPES_NO_SCOPE_END") {
     return;
   }
-  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  vars = r.b.data.bodies[r.d_nr]!.variables.variables;
   dead: vector<integer> = [];
   for vr in vars {
     v = vr#index;
@@ -1949,7 +1949,7 @@ pub fn shapes_split(r: Run, cond: ir::Node, st: State) -> SplitArms {
 // ── Walks, calls, returns, and exits ──
 
 fn walk_node_of(r: Run, g: Graph, c: integer) -> integer {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   todo_v: vector<integer> = [c];
   todo_d: vector<integer> = [0];
   #ends "a depth-bounded walk: each push is one level deeper and nothing is pushed past depth 3"
@@ -1976,7 +1976,7 @@ fn walk_node_of(r: Run, g: Graph, c: integer) -> integer {
 // `@FR-I-Replace`: is `w` a part BELOW a collection a walk keeps in node `t` (a place other than
 // that collection's local whose type views it)?  Replacing it writes in place; the walk goes on.
 fn below_walked(r: Run, g: Graph, w: integer, t: integer) -> boolean {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   for h in g.holds {
     if h.tgt == t && h.c != w {
       todo_v: vector<integer> = [w];
@@ -2026,7 +2026,7 @@ pub fn shapes_walk_bind(r: Run, st: State, x: integer, val: ir::Node) {
   if st.shapes.mode != SHAPES_SET {
     return;
   }
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   hold = is_walk_hold_var(f, x);
   u = binds::unspan_node(val);
   has_src = false;
@@ -2166,7 +2166,7 @@ fn shapes_walk_reads(r: Run, st: State, args: vector<ir::Node>) {
 // `w` it takes as its `&` argument `i` (`s[k] = null`)?  A walk over `w` goes on over the
 // collection it started with.
 fn writes_an_entry(r: Run, d: integer, i: integer, w: integer) -> boolean {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   w >= 0 && w < len(f.variables) && binds::is_keyed(binds::base(f.variables[w]!.type_def[0] ?? ir::TyVoid))
     && !replaces_keyed_in_place(r.b, d, i, 0)
 }
@@ -2234,7 +2234,7 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
   if nm == "OpIterate" && r.facts_enabled {
     if var0 == null { return; }
     y = var0!;
-    f = r.b.data.definitions[r.d_nr]!.variables;
+    f = r.b.data.bodies[r.d_nr]!.variables;
     if is_walk_hold_var(f, y) || !source_local(r, y) { return; }
     out: vector<Graph> = [];
     for g0 in st.shapes.gs {
@@ -2264,7 +2264,7 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
     caller: integer? = null;
     for p in cur_pts {
       if caller == null && p.kind == PT_PARAM && !env_on("LOFT_RECORDS_NO_KEYED_REMINT_ENDS") {
-        fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+        fvars = r.b.data.bodies[r.d_nr]!.variables.variables;
         if rv >= 0 && rv < len(fvars) && binds::is_keyed(fvars[rv]!.type_def[0] ?? ir::TyVoid) && iset_has(r.field_views, pair_u16(rv, p.param)) {
           caller = p.param;
         }

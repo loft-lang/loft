@@ -150,23 +150,24 @@ pub fn beside_what_it_wraps(b: ir::Bundle, value: ir::Node) -> Beside {
 // `LOFT_NO_NAMED_WRAPPER_CALL=1` leaves the call as it is.
 pub fn call_by_name(b: ir::Bundle, d_nr: integer) {
   def = b.data.definitions[d_nr]!;
-  if env_variable("LOFT_NO_NAMED_WRAPPER_CALL") != null || def.def_type != 1 || len(def.code) == 0 {
+  def_body = b.data.bodies[d_nr]!;
+  if env_variable("LOFT_NO_NAMED_WRAPPER_CALL") != null || def.def_type != 1 || len(def_body.code) == 0 {
     return;
   }
-  code = def.code[0]!;
+  code = def_body.code[0]!;
   // `(name, function * 2 + 1 where it takes the closure the name holds)` in pairs.
   target: vector<integer> = [];
   note_targets(b, code, d_nr, target);
   if len(target) > 0 {
     named = by_name(code, false, target, scope_fn::def_nr(b, "OpFnRefClosure"));
-    b.data.definitions[d_nr].code = [named];
+    b.data.bodies[d_nr].code = [named];
   }
 }
 
 // The function a call through `w` with `given` arguments reaches on every run, times two, and one
 // more where it takes the closure `w` holds behind them; -1 for none.
 fn called(b: ir::Bundle, d_nr: integer, w: integer, given: integer) -> integer {
-  def = b.data.definitions[d_nr]!;
+  def = b.data.bodies[d_nr]!;
   g = scope_closure_copy::known_target(def.variables, def.code[0]!, w);
   if g >= 0 {
     return if len(b.data.definitions[g]!.attributes) == given { 2 * g } else { -1 };
@@ -243,11 +244,12 @@ fn direct(n: ir::Node, target: vector<integer>, half: integer) -> ir::Node {
 // argument that is no constant: a call may change what a later one reads.
 pub fn name_inner_calls(b: ir::Bundle, d_nr: integer) {
   def = b.data.definitions[d_nr]!;
-  if off() || def.def_type != 1 || len(def.code) == 0 || !any_over_a_place(b, def.code[0]!, def.variables) {
+  def_body = b.data.bodies[d_nr]!;
+  if off() || def.def_type != 1 || len(def_body.code) == 0 || !any_over_a_place(b, def_body.code[0]!, def_body.variables) {
     return;
   }
-  named = name_in_lists(b, def.code[0]!, false, b.data.definitions[d_nr]!.variables);
-  b.data.definitions[d_nr].code = [named];
+  named = name_in_lists(b, def_body.code[0]!, false, b.data.bodies[d_nr]!.variables);
+  b.data.bodies[d_nr].code = [named];
 }
 
 fn any_over_a_place(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean {

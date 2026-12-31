@@ -97,7 +97,7 @@ fn mentions(v: &Value, x: u16) -> usize {
 
 /// The variables whose dependencies reach `root` — views of it — and `root` itself.
 fn views(data: &Data, f: u32, root: u16) -> Vec<u16> {
-    let vars = data.def(f).variables();
+    let vars = data.body(f).variables();
     let mut set = vec![root];
     loop {
         let before = set.len();
@@ -118,7 +118,8 @@ const ELSEWHERE: &str = "the result is named outside its bind, those lengths and
 /// A bound call's append the rule matched and left as it was, counted under the test.
 fn refused(data: &Data, f: u32, k: u16, why: &'static str) {
     let def = data.def(f);
-    crate::rewrite_census::declined_in("R-BoundAppend", def.name(), def.variables().name(k), why);
+    let def_body = data.body(f);
+    crate::rewrite_census::declined_in("R-BoundAppend", def.name(), def_body.variables().name(k), why);
 }
 /// One rewrite in `ops`, if one is admitted; answers whether it rewrote.  `whole(k)` counts
 /// `k`'s mentions in the whole function as it stood before the pass.
@@ -138,7 +139,7 @@ fn rewrite_block(
             continue;
         };
         let callee = *callee;
-        let vars = data.def(f).variables();
+        let vars = data.body(f).variables();
         if vars.is_argument(k) {
             continue;
         }
@@ -195,7 +196,7 @@ fn rewrite_block(
         let Value::Set(_, call) = ops[i].unspan().clone() else {
             continue;
         };
-        let vars = &mut data.definitions[f as usize].variables;
+        let vars = &mut data.bodies[f as usize].variables;
         let b0 = vars.add_unique("ba_b0", &int_tp, u16::MAX);
         let kl = vars.add_unique("ba_kl", &int_tp, u16::MAX);
         // `k` holds nothing now, so it is no name the buffer's elements are released through.
@@ -253,25 +254,26 @@ pub fn rewrite_program(data: &mut Data) {
     let append = data.def_nr("OpAppendVector");
     for f in 0..data.definitions() {
         let def = data.def(f);
+        let def_body = data.body(f);
         if !matches!(def.def_type, DefType::Function)
-            || def.variables.done
-            || matches!(def.code(), Value::Null)
+            || def_body.variables.done
+            || matches!(def_body.code(), Value::Null)
             || !def.name().starts_with("n_")
         {
             continue;
         }
         // Most functions append no local at all: they keep their body, and the whole-body
         // snapshot below is never taken (it was every user function's, on every compile).
-        if !def.code().any_node(&mut |n| {
+        if !def_body.code().any_node(&mut |n| {
             matches!(n, Value::Call(d, a) if *d == append
                 && matches!(a.get(1).map(Value::unspan), Some(Value::Var(_))))
         }) {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[f as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[f as usize].code, Value::Null);
         let snapshot = code.clone();
         let whole = |x: u16| mentions(&snapshot, x);
         rewrite_in(&mut code, f, data, &whole, trace);
-        data.definitions[f as usize].code = code;
+        data.bodies[f as usize].code = code;
     }
 }

@@ -1365,7 +1365,7 @@ fn cascade_does_more(data: &Data, d: u32, beside: &[u32]) -> bool {
         data.def_nr("OpStoreLive"),
     ];
     let mut hooks = false;
-    data.def(cascade).code().walk(&mut |n| {
+    data.body(cascade).code().walk(&mut |n| {
         if let Value::Call(op, _) = n.unspan()
             && !release_only.contains(op)
             && !beside.contains(op)

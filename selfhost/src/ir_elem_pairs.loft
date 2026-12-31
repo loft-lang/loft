@@ -532,10 +532,11 @@ pub fn fills_its_buffer(b: ir::Bundle, g: integer, filled: vector<integer>) -> b
     return true;
   }
   def = b.data.definitions[g]!;
-  if !binds::is_loft_defined(def) || !ir_pass_tree::has_body(def) {
+  def_body = b.data.bodies[g]!;
+  if !binds::is_loft_defined(def, def_body) || !ir_pass_tree::has_body(def, def_body) {
     return false;
   }
-  !mints_into_argument(b, def.code[0]!, def.variables)
+  !mints_into_argument(b, def_body.code[0]!, def_body.variables)
 }
 
 fn mints_into_argument(b: ir::Bundle, n: ir::Node, f: ir::Function) -> boolean {
@@ -610,7 +611,7 @@ struct Cx {
 
 // Pair the temps with their one consuming append.
 pub fn element_first(b: ir::Bundle, d: integer, filled: vector<integer> = []) -> ElemFirstMap {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   f = def.variables;
   body = def.code[0]!;
   out_map = ElemFirstMap { pairs: [], copy_comp: [], copy_elm: [] };

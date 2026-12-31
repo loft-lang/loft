@@ -182,7 +182,7 @@ fn scalar_var(f: ir::Function, w: integer) -> boolean {
 }
 
 // `Frame::readers_of`: `var` and every variable that views it, directly or through another view.
-pub fn readers_of(b: ir::Bundle, def: ir::Definition, var: integer) -> vector<boolean> {
+pub fn readers_of(b: ir::Bundle, def: ir::Body, var: integer) -> vector<boolean> {
   readers_in(b, def.variables, def.code[0] ?? ir::NdNull, var)
 }
 
@@ -522,7 +522,7 @@ fn before(p: Pass, node: ir::Node, after: boolean) -> boolean {
 // `Frame::read_after` (`itself` false) and `read_itself_after` (true) at the statement whose DC
 // ID is `site`: -1 unreached, 0 not read again, 1 read on some path.  The C's deferred copy
 // reads it (@FR-R-DeferredCopy): it moves only the views read after a copy point.
-pub fn read_after(b: ir::Bundle, def: ir::Definition, site: integer, var: integer, itself: boolean) -> integer {
+pub fn read_after(b: ir::Bundle, def: ir::Body, site: integer, var: integer, itself: boolean) -> integer {
   read_after_in(b, def.variables, def.code[0] ?? ir::NdNull, site, var, itself)
 }
 

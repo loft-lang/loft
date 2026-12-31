@@ -203,7 +203,7 @@ pub fn query(b: ir::Bundle, f: integer, w: ParamWalk) -> vector<boolean> {
   if own::placed_answer(b, f) != null {
     return [for p in 0..n { placed_param(b, f, w.kind, p) }];
   }
-  if n == 0 || el_ir::is_null(b.data.definitions[f]!.code[0] ?? ir::NdNull) {
+  if n == 0 || el_ir::is_null(b.data.bodies[f]!.code[0] ?? ir::NdNull) {
     return leaf(w, f, n);
   }
   enter(w, f, n);
@@ -249,7 +249,8 @@ fn placed_param(b: ir::Bundle, f: integer, kind: integer, p: integer) -> boolean
 // What `f`'s own body does, its callees asked through `w`: one step of the walk's fixpoint.
 fn here(b: ir::Bundle, f: integer, w: ParamWalk) -> vector<boolean> {
   def = b.data.definitions[f]!;
-  code = def.code[0]!;
+  def_body = b.data.bodies[f]!;
+  code = def_body.code[0]!;
   out = [for _ in 0..len(def.attributes) { false }];
   collect(b, f, code, out, w);
   if w.kind == WHOLE_WRITES {
@@ -326,7 +327,8 @@ fn collect(b: ir::Bundle, f: integer, code: ir::Node, out: &vector<boolean>, w: 
 // text work buffer, `__work_N`) is numbered after the locals.
 fn param_attr(b: ir::Bundle, f: integer, v: integer, n: integer) -> integer {
   df = b.data.definitions[f]!;
-  vs = df.variables.variables;
+  df_body = b.data.bodies[f]!;
+  vs = df_body.variables.variables;
   if v < 0 || v >= len(vs) || !vs[v]!.argument {
     return -1;
   }

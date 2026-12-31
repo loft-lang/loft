@@ -95,10 +95,10 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
     if ops.from_bytes == u32::MAX || ops.from_range == u32::MAX {
         return;
     }
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     let mut sites: Vec<Site> = Vec::new();
     {
-        let vars = data.def(d_nr).variables();
+        let vars = data.body(d_nr).variables();
         let mut assigned = 0usize;
         let mut calls = 0usize;
         code.walk(&mut |n| {
@@ -142,7 +142,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
         // Read on the code as it was, before any site is rebuilt — and only here: most
         // functions take no site, and the sets cost allocations in every one of them.
         let mut declares = first_assignments(&code, &ops);
-        let vars = data.def(d_nr).variables();
+        let vars = data.body(d_nr).variables();
         code.map_nodes(&mut |n| {
             // The bare statement, not a span around it: `map_nodes` reaches the node inside a
             // span too, and rewriting that one keeps the statement's source line.
@@ -174,7 +174,7 @@ pub fn rewrite(data: &mut Data, d_nr: u32) {
         });
         declare_before(&mut code, &mut declares, &ops);
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
     crate::rewrite_census::fired("R-SliceArg/range", fired);
 }
 

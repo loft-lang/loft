@@ -634,18 +634,18 @@ fn calls_a_value(n: ir::Node) -> boolean {
 // Hand over what `caller`'s calls through a value may; each mask handed goes to `masks`.  The
 // functions made for it, which copy a closure, go to `queue`.
 pub fn hand_over(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, masks: vector<integer>, queue: vector<integer>) {
-  if off() || !calls_a_value(b.data.definitions[caller]!.code[0]!) {
+  if off() || !calls_a_value(b.data.bodies[caller]!.code[0]!) {
     return;
   }
-  f = b.data.definitions[caller]!.variables;
+  f = b.data.bodies[caller]!.variables;
   // `a = if c { w(f) } else { made(1) }` as `if c { a = w(f); } else { a = made(1); }`: which arm
   // runs says whether `f` is handed over.
   seen = Bound { names: [], found: false };
-  apart = bind_arms(f, b.data.definitions[caller]!.code[0]!, seen);
+  apart = bind_arms(f, b.data.bodies[caller]!.code[0]!, seen);
   if seen.found {
-    b.data.definitions[caller].code = [apart];
+    b.data.bodies[caller].code = [apart];
   }
-  code = b.data.definitions[caller]!.code[0]!;
+  code = b.data.bodies[caller]!.code[0]!;
   w = Walk { from: from, caller: caller, sets: 0, mixed: [], mixed_read: false, asking: true, wanted: [], copiers: [], masks: [], found: false, gone: [] };
   _ = walk(b, ops, w, f, code, code, false, true, code);
   if !w.found {
@@ -666,7 +666,7 @@ pub fn hand_over(b: ir::Bundle, ops: own::Ops, from: integer, caller: integer, m
   if !w.found {
     return;
   }
-  b.data.definitions[caller].code = [new];
+  b.data.bodies[caller].code = [new];
   for m in w.masks {
     if !scope_fn::has(masks, m) {
       masks += [m];
@@ -680,7 +680,8 @@ fn owned_callee(b: ir::Bundle, from: integer, d: integer) -> boolean {
     return true;
   }
   def = b.data.definitions[d]!;
-  def.name.starts_with("n___lambda") && def.closure_record >= 0 && def.closure_record < NONE && d >= from && ir_pass_tree::has_body(def) && len(def.type_params) == 0 && !def.returned_ref
+  def_body = b.data.bodies[d]!;
+  def.name.starts_with("n___lambda") && def.closure_record >= 0 && def.closure_record < NONE && d >= from && ir_pass_tree::has_body(def, def_body) && len(def.type_params) == 0 && !def.returned_ref
 }
 
 // Build the owning version of each function of this compilation that takes and answers closures,

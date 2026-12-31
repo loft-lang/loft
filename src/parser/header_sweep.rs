@@ -148,7 +148,7 @@ impl Parser {
         }
         if super::sweep_check::on() {
             self.swept_declarations = (0..self.data.definitions())
-                .map(|d| crate::headers::declaration(self.data.def(d)))
+                .map(|d| crate::headers::declaration(self.data.def(d), self.data.body(d)))
                 .collect();
         }
         if self.lexer.diagnostics().level() != crate::diagnostics::Level::Fatal {

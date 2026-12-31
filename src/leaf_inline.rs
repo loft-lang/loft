@@ -720,20 +720,20 @@ pub fn rewrite_program(data: &mut Data) -> usize {
     let (mut calls, mut masks, mut singles, mut scales) = (0, 0, 0, 0);
     for caller in 0..data.definitions() {
         let def = data.def(caller);
-        if def.def_type != DefType::Function || matches!(def.code(), Value::Null) {
+        let def_body = data.body(caller);
+        if def.def_type != DefType::Function || matches!(def_body.code(), Value::Null) {
             continue;
         }
-        let blocked = def
-            .code()
+        let blocked = def_body.code()
             .any_node(&mut |n| matches!(n, Value::Yield(_) | Value::Parallel(_)));
-        let calls_a_leaf = def.code().any_node(
+        let calls_a_leaf = def_body.code().any_node(
             &mut |n| matches!(n, Value::Call(d, _) if *d != caller && leaves.contains_key(d)),
         );
         if blocked || !calls_a_leaf {
             continue;
         }
         let _census_body = crate::rewrite_census::InBody::enter("ir", data.def(caller).name());
-        let mut code = std::mem::replace(&mut data.definitions[caller as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[caller as usize].code, Value::Null);
         let mut fresh = HashSet::new();
         let mut n = 0usize;
         let top = match &code {
@@ -746,19 +746,19 @@ pub fn rewrite_program(data: &mut Data) -> usize {
             caller,
             &leaves,
             &is_op,
-            &mut data.definitions[caller as usize].variables,
+            &mut data.bodies[caller as usize].variables,
             &mut fresh,
             &mut n,
         );
         if n > 0 {
             let nn = crate::opt::non_sentinel::non_sentinel_vars(
                 data,
-                &data.definitions[caller as usize].variables,
+                &data.bodies[caller as usize].variables,
                 &code,
             );
             let base = range_vars(
                 data,
-                &data.definitions[caller as usize].variables,
+                &data.bodies[caller as usize].variables,
                 &code,
                 &nn,
                 &std::collections::BTreeMap::new(),
@@ -788,10 +788,9 @@ pub fn rewrite_program(data: &mut Data) -> usize {
             scales += r.scales;
             calls += n;
         }
-        data.definitions[caller as usize].code = code;
+        data.bodies[caller as usize].code = code;
         if n > 0 {
-            data.definitions[caller as usize]
-                .variables
+            data.bodies[caller as usize].variables
                 .reset_intervals();
             crate::scopes::compute_function_intervals(data, caller);
             crate::scopes::assign_function_slots(data, caller);

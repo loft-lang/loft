@@ -781,7 +781,7 @@ pub(crate) fn rhs_reads_a_view_of(
     let binds = crate::use_analysis::view_binds(data, d_nr, || {
         let mut binds: Vec<(u16, u16)> = Vec::new();
         if d_nr != u32::MAX && (d_nr as usize) < data.definitions() as usize {
-            data.def(d_nr).code().walk(&mut |nd| {
+            data.body(d_nr).code().walk(&mut |nd| {
                 if let Value::Set(w, val) = nd
                     && let Some(root) = crate::use_analysis::projection_container_var(data, val)
                     && root != *w
@@ -1422,7 +1422,7 @@ fn sole_uses(data: &Data, d_nr: u32) -> HashMap<u16, crate::use_analysis::SoleUs
         data,
         uses: HashMap::new(),
     };
-    cx.walk(data.def(d_nr).code(), None, false, false);
+    cx.walk(data.body(d_nr).code(), None, false, false);
     cx.uses
 }
 
@@ -1568,7 +1568,7 @@ fn released_binds(data: &Data, d_nr: u32, function: &Function) -> HashMap<u16, V
         function,
         binds: HashMap::new(),
     };
-    cx.walk(data.def(d_nr).code(), &mut std::collections::HashSet::new());
+    cx.walk(data.body(d_nr).code(), &mut std::collections::HashSet::new());
     cx.binds
 }
 
@@ -1629,7 +1629,7 @@ fn bound_once_locals(
     if d_nr == u32::MAX || d_nr as usize >= data.definitions() as usize {
         return std::collections::HashSet::new();
     }
-    walk(data, function, data.def(d_nr).code(), false, &mut stores);
+    walk(data, function, data.body(d_nr).code(), false, &mut stores);
     if stores.contains_key(&u16::MAX) {
         return std::collections::HashSet::new();
     }
@@ -2191,7 +2191,7 @@ fn only_null_or_borrowed(data: &Data, d_nr: u32, v: u16) -> bool {
         node.for_each_child(&mut |c| walk(data, d_nr, v, c, ok));
     }
     let mut ok = true;
-    walk(data, d_nr, v, data.def(d_nr).code(), &mut ok);
+    walk(data, d_nr, v, data.body(d_nr).code(), &mut ok);
     ok
 }
 

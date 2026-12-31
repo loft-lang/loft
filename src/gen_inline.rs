@@ -398,13 +398,14 @@ fn yielded_var(data: &Data, yielded: &Value) -> Option<u16> {
 /// captures are written.
 fn reads_argument(data: &Data, f: u32, i: usize) -> bool {
     let def = data.def(f);
-    if def.name.starts_with("Op") || !def.is_loft_defined() || matches!(def.code(), Value::Null) {
+    let def_body = data.body(f);
+    if def.name.starts_with("Op") || !def.is_loft_defined() || matches!(def_body.code(), Value::Null) {
         return false;
     }
-    let Some(&p) = def.variables.arguments().get(i) else {
+    let Some(&p) = def_body.variables.arguments().get(i) else {
         return false;
     };
-    let tp = def.variables.tp(p);
+    let tp = def_body.variables.tp(p);
     !matches!(tp.base(), Type::RefVar(_))
         && !crate::copy_view::carries_a_function(data, tp)
         && !crate::use_analysis::params_written_through(data, f).contains(&p)
@@ -805,8 +806,8 @@ fn walk_of<'a>(ops: &Ops, stmts: &'a [Value], p: u16) -> Option<(u16, &'a [Value
 
 /// The callee's statements, its last `return e` read as `e` and a closing `return null`
 /// dropped: what is left of a `return` is an early one.
-fn callee_statements(def: &crate::data::Definition) -> Option<Vec<Value>> {
-    let Value::Block(body) = def.code().unspan() else {
+fn callee_statements(def_body: &crate::data::Body) -> Option<Vec<Value>> {
+    let Value::Block(body) = def_body.code().unspan() else {
         return None;
     };
     let mut stmts: Vec<Value> = body
@@ -988,10 +989,11 @@ fn closure_made(arg: &Value) -> Option<(u32, u16)> {
 fn calls_with_record(pass: &Pass, d: u32) -> bool {
     let data = pass.data;
     let def = data.def(d);
+    let def_body = data.body(d);
     if capture_off()
         || d == pass.current
         || def.def_type != DefType::Function
-        || *def.code() == Value::Null
+        || *def_body.code() == Value::Null
     {
         return false;
     }
@@ -1083,14 +1085,16 @@ fn plan(
     recv: &Recv,
 ) -> Result<Plan, &'static str> {
     let def = pass.data.def(f);
-    if def.def_type != DefType::Function || matches!(def.code(), Value::Null) {
+    let def_body = pass.data.body(f);
+    let def_body = pass.data.body(f);
+    if def.def_type != DefType::Function || matches!(def_body.code(), Value::Null) {
         return Err("the generator is no loft function");
     }
     // Its own statements are being rewritten: a copy of them would hold this very site.
     if f == pass.current {
         return Err("the generator walks itself");
     }
-    if pass.early && def.variables.done {
+    if pass.early && def_body.variables.done {
         return Err("the generator's walks are decided already");
     }
     let Type::Iterator(item, ..) = def.returned.base() else {
@@ -1105,11 +1109,11 @@ fn plan(
     if stack.len() >= MAX_CHAIN {
         return Err("the chain of generators is too long");
     }
-    let Some(stmts) = callee_statements(def) else {
+    let Some(stmts) = callee_statements(def_body) else {
         return Err("the generator's body is no block");
     };
     let body = Value::Insert(stmts.clone());
-    let callee = &def.variables;
+    let callee = &def_body.variables;
     let params = callee.arguments();
     if params.len() != args.len() {
         return Err("the call does not give every parameter");
@@ -1418,7 +1422,7 @@ fn import_vars(
     item: Option<(u16, u16)>,
     named: Option<&[Value]>,
 ) -> Renames {
-    let callee = &pass.data.def(pl.f).variables;
+    let callee = &pass.data.body(pl.f).variables;
     let params = callee.arguments();
     let mut map = HashMap::new();
     let mut direct = HashMap::new();
@@ -1545,9 +1549,11 @@ fn expand(
 ) -> Value {
     let scope = at.around;
     let def = pass.data.def(pl.f);
-    let callee = &def.variables;
+    let def_body = pass.data.body(pl.f);
+    let def_body = pass.data.body(pl.f);
+    let callee = &def_body.variables;
     let params = callee.arguments();
-    let mut stmts = callee_statements(def).expect("plan read the generator's statements");
+    let mut stmts = callee_statements(def_body).expect("plan read the generator's statements");
     if let Some(v) = pl.item {
         yield_in_place(pass.data, &mut stmts, v);
     }
@@ -1877,14 +1883,14 @@ fn rewrite_program_at(data: &mut Data, early: bool) -> usize {
     let mut total = 0;
     for d in 0..data.definitions() {
         let def = data.def(d);
-        if def.def_type != DefType::Function || matches!(def.code(), Value::Null) {
+        let def_body = data.body(d);
+        if def.def_type != DefType::Function || matches!(def_body.code(), Value::Null) {
             continue;
         }
-        if early && def.variables.done {
+        if early && def_body.variables.done {
             continue;
         }
-        if !def
-            .code()
+        if !def_body.code()
             .any_node(&mut |n| matches!(n, Value::Call(op, _) if *op == next))
         {
             continue;
@@ -1894,13 +1900,13 @@ fn rewrite_program_at(data: &mut Data, early: bool) -> usize {
         // (`@FR-H-CopySelf`, `x = f(x)`).
         let result_buffer = def.hidden_return_buffer_attr().and_then(|i| {
             let a = &def.attributes()[i];
-            let v = def.variables.var(a.var_name());
+            let v = def_body.variables.var(a.var_name());
             (v != u16::MAX && matches!(a.typedef.base(), Type::Vector(..))).then_some(v)
         });
         // The body stays where it is while its sites are judged: what a turn can write is
         // asked of every function it reaches, this one too (a helper that calls back).
-        let mut code = def.code().clone();
-        let mut vars = data.definitions[d as usize].variables.clone();
+        let mut code = def_body.code().clone();
+        let mut vars = data.bodies[d as usize].variables.clone();
         // Per variable: how often the code names it, and how many of those are its release.
         let mut root_counts: HashMap<u16, (usize, usize)> = HashMap::new();
         code.walk(&mut |v| {
@@ -1932,10 +1938,10 @@ fn rewrite_program_at(data: &mut Data, early: bool) -> usize {
         };
         let n = rewrite_in(&pass, &mut vars, &root_counts, &mut code);
         if n > 0 {
-            data.definitions[d as usize].code = code;
+            data.bodies[d as usize].code = code;
             data.set_body(d, vars);
             if !early {
-                data.definitions[d as usize].variables.reset_intervals();
+                data.bodies[d as usize].variables.reset_intervals();
                 crate::scopes::compute_function_intervals(data, d);
                 crate::scopes::assign_function_slots(data, d);
             }

@@ -40,15 +40,16 @@ pub fn callee_buffer_exits(b: ir::Bundle, e: el::El?, d_nr: integer, active: vec
     return if fact! == "fills" { false } else if fact! == "exits" { true } else { null };
   }
   d = b.data.definitions[d_nr]!;
-  code = d.code[0] ?? ir::NdNull;
-  if mints_into_argument(b, e, d, code) {
+  d_body = b.data.bodies[d_nr]!;
+  code = d_body.code[0] ?? ir::NdNull;
+  if mints_into_argument(b, e, d_body, code) {
     return null;
   }
   bi = binds::hidden_return_buffer_attr(d);
   if bi == null || bi! < 0 || bi! >= len(d.attributes) {
     return null;
   }
-  buf = bx_var_named(d, d.attributes[bi!]!.name);
+  buf = bx_var_named(d_body, d.attributes[bi!]!.name);
   if buf < 0 {
     return null;
   }
@@ -68,7 +69,7 @@ pub fn callee_buffer_exits(b: ir::Bundle, e: el::El?, d_nr: integer, active: vec
   foreign = false;
   placed = len(exits) > 0;
   for x in exits {
-    k = exit_kind(b, e, d, buf, assigns, seen, active, x);
+    k = exit_kind(b, e, d, d_body, buf, assigns, seen, active, x);
     if k == null {
       placed = false;
       break;
@@ -82,7 +83,7 @@ pub fn callee_buffer_exits(b: ir::Bundle, e: el::El?, d_nr: integer, active: vec
   if placed && (!foreign || (env_variable("LOFT_NO_PLACE_FOREIGN_EXIT") ?? "0") == "0") { foreign } else { null }
 }
 
-fn mints_into_argument(b: ir::Bundle, e: el::El?, d: ir::Definition, n: ir::Node) -> boolean {
+fn mints_into_argument(b: ir::Bundle, e: el::El?, d: ir::Body, n: ir::Node) -> boolean {
   match n {
     NdCall { def_nr, args } => {
       if b.data.definitions[def_nr]!.name == "OpDatabase" && len(args) > 0 {
@@ -123,7 +124,7 @@ fn collect_exits(n: ir::Node, assigns: vector<BxAssign>, exits: vector<ir::Node>
   }
 }
 
-fn bx_var_named(d: ir::Definition, name: text) -> integer {
+fn bx_var_named(d: ir::Body, name: text) -> integer {
   for v in d.variables.variables {
     if v.name == name {
       return v#index;
@@ -132,30 +133,30 @@ fn bx_var_named(d: ir::Definition, name: text) -> integer {
   -1
 }
 
-fn exit_kind(b: ir::Bundle, e: el::El?, d: ir::Definition, buf: integer, assigns: vector<BxAssign>, seen: vector<integer>, active: vector<integer>, v: ir::Node) -> boolean? {
+fn exit_kind(b: ir::Bundle, e: el::El?, d: ir::Definition, d_body: ir::Body, buf: integer, assigns: vector<BxAssign>, seen: vector<integer>, active: vector<integer>, v: ir::Node) -> boolean? {
   if bx_answers(b, e, d, buf, assigns, seen, active, v) {
     return false;
   }
   match el_ir::unspan(v) {
-    NdReturn { inner } => exit_kind(b, e, d, buf, assigns, seen, active, inner),
-    NdBlock { block } => if len(block[0].operators) > 0 { exit_kind(b, e, d, buf, assigns, seen, active, block[0].operators[-1]!) } else { null },
-    NdInsert { items } => if len(items) > 0 { exit_kind(b, e, d, buf, assigns, seen, active, items[-1]!) } else { null },
+    NdReturn { inner } => exit_kind(b, e, d, d_body, buf, assigns, seen, active, inner),
+    NdBlock { block } => if len(block[0].operators) > 0 { exit_kind(b, e, d, d_body, buf, assigns, seen, active, block[0].operators[-1]!) } else { null },
+    NdInsert { items } => if len(items) > 0 { exit_kind(b, e, d, d_body, buf, assigns, seen, active, items[-1]!) } else { null },
     NdIf { t, f } => {
-      a = exit_kind(b, e, d, buf, assigns, seen, active, t);
+      a = exit_kind(b, e, d, d_body, buf, assigns, seen, active, t);
       if a == null {
         return null;
       }
-      b2 = exit_kind(b, e, d, buf, assigns, seen, active, f);
+      b2 = exit_kind(b, e, d, d_body, buf, assigns, seen, active, f);
       if b2 == null {
         return null;
       }
       a! || b2!
     },
-    _ => if bx_foreign(b, e, d, buf, assigns, seen, v) { true } else { null }
+    _ => if bx_foreign(b, e, d_body, buf, assigns, seen, v) { true } else { null }
   }
 }
 
-fn bx_foreign(b: ir::Bundle, e: el::El?, d: ir::Definition, buf: integer, assigns: vector<BxAssign>, seen: vector<integer>, v: ir::Node) -> boolean {
+fn bx_foreign(b: ir::Bundle, e: el::El?, d: ir::Body, buf: integer, assigns: vector<BxAssign>, seen: vector<integer>, v: ir::Node) -> boolean {
   match el_ir::unspan(v) {
     NdVar { n: x } => {
       if x == buf {
@@ -258,7 +259,7 @@ pub fn callee_forwards_foreign_store(b: ir::Bundle, d: integer) -> boolean {
   if fact != null {
     return fact! != own::ABSENT;
   }
-  code = b.data.definitions[d]!.code[0] ?? ir::NdNull;
+  code = b.data.bodies[d]!.code[0] ?? ir::NdNull;
   !(code is NdNull) && tail_forwards(b, code)
 }
 

@@ -105,7 +105,8 @@ pub(crate) fn collect_int_fn_refs(node: IrNode, calls: &mut HashSet<u32>) {
 /// vector).
 fn can_be_fn_value(data: &Data, d: u32) -> bool {
     let def = data.def(d);
-    def.code() != &Value::Null || !def.native().is_empty() || !def.c_sig.is_empty()
+    let def_body = data.body(d);
+    def_body.code() != &Value::Null || !def.native().is_empty() || !def.c_sig.is_empty()
 }
 
 /// Is the integer `d`, met where a fn-ref MAY ride as a plain number (a field or element
@@ -289,13 +290,14 @@ pub fn reachable_functions(data: &Data, entry_defs: &[u32]) -> HashSet<u32> {
             continue;
         }
         let def = data.def(d);
+        let def_body = data.body(d);
         let mut calls = HashSet::new();
-        collect_calls(IrNode::Native(def.code()), data, &mut calls);
+        collect_calls(IrNode::Native(def_body.code()), data, &mut calls);
         // #263: a fn-ref returned as a bare d_nr is only a fn-ref literal when
         // this def's return type IS a fn-ref — otherwise an ordinary integer
         // return would be misread as a reachable fn d_nr.
         let returns_fn = matches!(def.returned(), Type::Function(..) | Type::Routine(_));
-        collect_fn_ref_literals(def.code(), data, def.variables(), &mut calls, returns_fn);
+        collect_fn_ref_literals(def_body.code(), data, def_body.variables(), &mut calls, returns_fn);
         // A reachable lambda's closure record can be released through a fn-ref that no local
         // record names, and `OpDropFnRef` dispatches to its cascade by `d_nr` (loft#1609).
         // `@C177` — a record rendered for DISPLAY calls the `operator to_text` of each type it
@@ -321,7 +323,7 @@ pub fn reachable_functions(data: &Data, entry_defs: &[u32]) -> HashSet<u32> {
         // `@FR-L-CapOwn` — a call that hands a closure over through a value reaches the owning
         // version of any function used as one (`variants::by_value`).
         if !hands_over
-            && def.code().any_node(&mut |n| {
+            && def_body.code().any_node(&mut |n| {
                 matches!(n, Value::CallRef(_, args)
                 if args.iter().any(crate::variants::by_value::is_handed))
             })
@@ -417,16 +419,16 @@ pub fn without_file_mark(ident: &str) -> &str {
 pub fn disambiguated_fn_ident(
     dups: &HashSet<String>,
     data: &crate::data::Data,
-    def: &crate::data::Definition,
+    def: &crate::data::Definition, def_body: &crate::data::Body,
 ) -> String {
-    fn_ident(dups, data, def, data.per_file)
+    fn_ident(dups, data, def, def_body, data.per_file)
 }
 
 /// [`disambiguated_fn_ident`], with the per-file build's file suffix only where `per_file`.
 fn fn_ident(
     dups: &HashSet<String>,
     data: &crate::data::Data,
-    def: &crate::data::Definition,
+    def: &crate::data::Definition, def_body: &crate::data::Body,
     per_file: bool,
 ) -> String {
     let name = def.name();
@@ -435,7 +437,7 @@ fn fn_ident(
     // function of the same name (@C97), and only the definitions this crate EMITS share its flat
     // namespace — renaming the runtime's call left it calling a symbol
     // nothing defines.
-    let runtime_provided = *def.code() == crate::data::Value::Null
+    let runtime_provided = *def_body.code() == crate::data::Value::Null
         && crate::file_access::is_stdlib_source(def.position().file.as_str());
     // @PLN249 B10b — a per-file build compiles a file apart from the program's others, so a
     // function's name may not depend on which other files define the same name: every one
@@ -513,7 +515,7 @@ pub fn library_bridge_ident(data: &Data, exports: &HashSet<u32>, d_nr: u32) -> S
     format!(
         "{}__{}",
         rust_fn_ident(&data.source_label(data.def(d_nr).source)),
-        fn_ident(&dups, data, data.def(d_nr), false)
+        fn_ident(&dups, data, data.def(d_nr), data.body(d_nr), false)
     )
 }
 

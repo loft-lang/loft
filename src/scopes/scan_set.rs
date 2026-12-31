@@ -3173,10 +3173,11 @@ impl Scopes<'_> {
             _ => return false,
         };
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         // The `["??"]` marker is the callee's own word that its return is a `Join` — the
         // buffer on one arm, the argument on the other — so it is excluded by name as well
         // as by the oracle's verdict.
-        def.code != Value::Null
+        def_body.code != Value::Null
             && !def.returns_borrowed_view()
             && !def.returned().depend().contains(&u16::MAX)
             && !crate::use_analysis::callref_capture_blocks(data, self.d_nr, value)
@@ -4086,7 +4087,8 @@ impl Scopes<'_> {
             .entry(v)
             .or_insert_with(|| {
                 let def = data.def(d_nr);
-                derived_locals(&def.code, def.variables(), &[v, ov])
+                let def_body = data.body(d_nr);
+                derived_locals(&def_body.code, def_body.variables(), &[v, ov])
             })
             .as_ref()
     }

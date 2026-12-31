@@ -224,6 +224,7 @@ pub fn seed_calls(x: Cx, codes: vector<text>) {
 // dispatcher's signature is compared with ("" where a parameter or the result has no shape).
 fn value_signature(b: ir::Bundle, d: integer) -> text {
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   parts: vector<text> = [];
   for a in def.attributes {
     if a.hidden || a.name == "__closure" {
@@ -253,7 +254,7 @@ fn value_signature(b: ir::Bundle, d: integer) -> text {
       parts += ["{bshape}:1"];
     }
   }
-  ret = if len(def.returned) == 0 { "void" } else { cgen_types::return_ctype(def, 0) ?? return "" };
+  ret = if len(def.returned) == 0 { "void" } else { cgen_types::return_ctype(def, def_body, 0) ?? return "" };
   "{parts.join(",")}->{ret}"
 }
 

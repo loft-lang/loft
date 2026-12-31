@@ -117,9 +117,10 @@ fn removed_positions(e: el::El, n: ir::Node) -> vector<integer> {
 // The lists in plain fields of a parameter that the body of `d` moves itself.
 fn own_moved_lists(e: el::El, d: integer) -> vector<Handed> {
   def = el::def(e, d);
+  def_body = el::body(e, d);
   code = body_of(e, d);
   out: vector<Handed> = [];
-  add_moved_lists(e, def.variables, code, body_facts(e, def.variables, code), written_params(def), out);
+  add_moved_lists(e, def_body.variables, code, body_facts(e, def_body.variables, code), written_params(def), out);
   out
 }
 

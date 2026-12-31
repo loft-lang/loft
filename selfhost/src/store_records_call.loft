@@ -193,7 +193,7 @@ fn backing_of_field(r: Run, x: ir::Node) -> integer? {
       if k == null || k! >= MEMBER_BASE {
         return null;
       }
-      match binds::base(r.b.data.definitions[r.d_nr]!.variables.variables[k!]!.type_def[0] ?? ir::TyVoid) {
+      match binds::base(r.b.data.bodies[r.d_nr]!.variables.variables[k!]!.type_def[0] ?? ir::TyVoid) {
         TyReference { n, dep: _ } => if r.b.data.definitions[n]!.name.starts_with("main_vector<") { k } else { null },
         _ => null
       }
@@ -206,7 +206,7 @@ fn free_not_emitted(r: Run, x: integer) -> boolean {
   if x >= MEMBER_BASE {
     return false;
   }
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   own::is_skip_free(f, x) || iset_has(r.moved_away, x)
 }
 
@@ -222,7 +222,7 @@ fn find_var_by_name(f: ir::Function, nm: text) -> integer {
 // `cleared` hold nothing from here on: a variable handed on, and emptied since, has no value left
 // for a second hook (`@FR-H-DropOnce`).
 fn hand_offs_emptied(r: Run, cleared: vector<integer>, st: State) {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   for fl in st.flags {
     nm = f.variables[fl.v]!.name;
     if !fl.val || !nm.starts_with("__hoff_") {
@@ -271,7 +271,7 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
   }
   // The cascade of the record a fn field's rewrite displaces (`___oldrec_N`, read in place from
   // its host) releases a record the host no longer holds: no drop of the host's store.
-  dvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  dvars = r.b.data.bodies[r.d_nr]!.variables.variables;
   displaced = false;
   if v >= 0 && v < len(dvars) && scope_fn::strip_underscores(dvars[v]!.name).starts_with("oldrec") && !env_on("LOFT_RECORDS_NO_DISPLACED_NOT_HOST_DROP") {
     cd = match binds::base(dvars[v]!.type_def[0] ?? ir::TyVoid) {
@@ -294,7 +294,7 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
       }
     }
   }
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   if v >= 0 && v < len(f.variables) {
     fl = find_var_by_name(f, "__hoff_{f.variables[v]!.name}");
     if fl >= 0 && (flag_get(st.flags, fl) ?? false) && !iset_has(st.emptied, fl) {
@@ -305,7 +305,7 @@ fn handed_off_drop(r: Run, d: integer, args: vector<ir::Node>, st: State) {
 
 // Is `x` a local vector literal's backing store (`main_vector<T>`)?
 fn is_vector_backing(r: Run, x: integer) -> boolean {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   if x < 0 || x >= len(f.variables) || r.params.contains(x) {
     return false;
   }
@@ -318,7 +318,7 @@ fn is_vector_backing(r: Run, x: integer) -> boolean {
 // Does a copy of record `x` make a second structure whose release runs the hook again: its type owns
 // a droppable, has a release function, and declares no `OpCopy` to give the copy a lease of its own.
 fn element_shares_a_lease(r: Run, x: integer) -> boolean {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   if x < 0 || x >= len(f.variables) {
     return false;
   }
@@ -361,7 +361,7 @@ fn member_copy_source(r: Run, src: ir::Node) -> integer? {
 // port: fn stored_tuple_viewed
 // The variable holding the stored tuple member `i` of tuple local `t` is a view into, or null.
 fn stored_tuple_viewed(r: Run, t: integer, i: integer) -> integer? {
-  fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  fvars = r.b.data.bodies[r.d_nr]!.variables.variables;
   if t < 0 || t >= len(fvars) {
     return null;
   }
@@ -380,7 +380,7 @@ fn stored_tuple_viewed(r: Run, t: integer, i: integer) -> integer? {
 // names too?  Then a copy of it leaves the vector owing the hooks of its other elements.
 fn element_of_a_vector(r: Run, st: State, src: ir::Node, k: integer) -> boolean {
   x = match binds::unspan_node(src) { NdVar { n } => n, _ => -1 };
-  fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  fvars = r.b.data.bodies[r.d_nr]!.variables.variables;
   if x < 0 || x >= len(fvars) || names_a_vector(r, x) || is_vector_backing(r, x) || !lease_on() || !any_drop_hook_of(r.b) || env_on("LOFT_RECORDS_NO_ELEMENT_LEASE") || !element_shares_a_lease(r, x) {
     return false;
   }
@@ -393,7 +393,7 @@ fn element_of_a_vector(r: Run, st: State, src: ir::Node, k: integer) -> boolean 
 }
 
 fn names_a_vector(r: Run, x: integer) -> boolean {
-  tp = r.b.data.definitions[r.d_nr]!.variables.variables[x]!.type_def[0] ?? ir::TyVoid;
+  tp = r.b.data.bodies[r.d_nr]!.variables.variables[x]!.type_def[0] ?? ir::TyVoid;
   match scope_fn::base(tp) { TyVector => true, _ => false }
 }
 
@@ -422,7 +422,7 @@ fn hook_skipped(r: Run, d: integer, args: vector<ir::Node>, st: State) {
     return;
   }
   v = vv!;
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   if v < 0 || v >= len(f.variables) {
     return;
   }
@@ -604,7 +604,7 @@ fn free_op(r: Run, d: integer, args: vector<ir::Node>, st_in: State) -> State {
 }
 
 pub fn keyed_remint(r: Run, x: integer) -> boolean {
-  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  vars = r.b.data.bodies[r.d_nr]!.variables.variables;
   x >= 0 && x < len(vars) && !env_on("LOFT_RECORDS_NO_KEYED_REMINT_ENDS") && binds::is_keyed(vars[x]!.type_def[0] ?? ir::TyVoid)
 }
 
@@ -653,7 +653,7 @@ fn remint_ends_placed(r: Run, st: State, x: integer, kept: vector<Pt>, whole: bo
     }
   }
   aliases_end = !env_on("LOFT_RECORDS_NO_REMINT_ENDS_ALIASES");
-  vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  vars = r.b.data.bodies[r.d_nr]!.variables.variables;
   x_link = x >= 0 && x < len(vars) && (binds::base(vars[x]!.type_def[0] ?? ir::TyVoid) is TyRefVar);
   x_rec = false;
   if x >= 0 && x < len(vars) {
@@ -1110,7 +1110,7 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
           }
         }
         nk = fresh_store(st, site);
-        fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+        fvars = r.b.data.bodies[r.d_nr]!.variables.variables;
         backing = is_vector_backing(r, x);
         if backing && site >= 0 && site < len(r.sites) {
           br = r.sites[site]!;
@@ -1147,7 +1147,7 @@ pub fn call_pre_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Nod
 pub fn finish_put_ref(r: Run, args: vector<ir::Node>, s_in: State, value: Val) -> StepOut {
   s = clone_state(s_in);
   dst = first_var(args, 0)!;
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   witness = dst >= 0 && dst < len(f.variables) && own::is_skip_free(f, dst);
   bound = if witness { Val { pts: value.pts, corr: [] } } else { value };
   bind_var(r, s, dst, bound);
@@ -1255,7 +1255,7 @@ fn native_answer(r: Run, call_nid: integer, d: integer, vals: vector<Val>, s: St
 }
 
 fn steps_a_store(r: Run, args: vector<ir::Node>) -> boolean {
-  len(args) > 0 && held::store_item(r.b, r.b.data.definitions[r.d_nr]!.variables, args[0]!) != null
+  len(args) > 0 && held::store_item(r.b, r.b.data.bodies[r.d_nr]!.variables, args[0]!) != null
 }
 
 // An inline generator handle handed to a call that does not adopt it has no holder to release
@@ -1371,7 +1371,7 @@ fn end_field_records(r: Run, s: State, h: integer, how: text) {
       }
     }
   }
-  count = len(r.b.data.definitions[r.d_nr]!.variables.variables);
+  count = len(r.b.data.bodies[r.d_nr]!.variables.variables);
   for w in built {
     s.stale_records = iset_add(s.stale_records, w);
     end_slots(r, s, w, "its cascade");
@@ -1424,14 +1424,15 @@ fn rewrites_fn_field(b: ir::Bundle, d: integer, i: integer, depth: integer) -> b
     return false;
   }
   def = b.data.definitions[d]!;
-  if i >= len(def.attributes) || len(def.code) == 0 || def.name.starts_with("Op")
+  def_body = b.data.bodies[d]!;
+  if i >= len(def.attributes) || len(def_body.code) == 0 || def.name.starts_with("Op")
     || def.name.ends_with("_#drop") || def.name.ends_with("_OpDropAll") || def.name.ends_with("_OpDropAllExcept") {
     return false;
   }
-  rewrite_walk(b, def, d, def.code[0]!, i, depth)
+  rewrite_walk(b, def_body, d, def_body.code[0]!, i, depth)
 }
 
-fn rewrite_walk(b: ir::Bundle, def: ir::Definition, d: integer, n: ir::Node, p: integer, depth: integer) -> boolean {
+fn rewrite_walk(b: ir::Bundle, def: ir::Body, d: integer, n: ir::Node, p: integer, depth: integer) -> boolean {
   u = binds::unspan_node(n);
   match u {
     NdSet { var: x, inner } => if x >= 0 && x < len(def.variables.variables) && def.variables.variables[x]!.name.starts_with("___oldrec") && node_base_var(inner) == p {
@@ -1507,7 +1508,7 @@ fn heap_view_param(b: ir::Bundle, d: integer, j: integer) -> boolean {
   if d < 0 || d >= len(b.data.definitions) {
     return false;
   }
-  f = b.data.definitions[d]!.variables;
+  f = b.data.bodies[d]!.variables;
   if j < 0 || j >= len(f.variables) || !f.variables[j]!.argument {
     return false;
   }
@@ -1518,10 +1519,10 @@ fn heap_view_param(b: ir::Bundle, d: integer, j: integer) -> boolean {
 // Does `d` read its parameter `j` in a top-level statement after the first one that writes a
 // whole value through its `&` parameter `i` (`p = v`, or `OpCopyRecord(v, p, …)` in place)?
 fn reads_param_after_write(b: ir::Bundle, d: integer, i: integer, j: integer) -> boolean {
-  if d < 0 || d >= len(b.data.definitions) || len(b.data.definitions[d]!.code) == 0 {
+  if d < 0 || d >= len(b.data.definitions) || len(b.data.bodies[d]!.code) == 0 {
     return false;
   }
-  ops = match binds::unspan_node(b.data.definitions[d]!.code[0]!) {
+  ops = match binds::unspan_node(b.data.bodies[d]!.code[0]!) {
     NdBlock { block } => block[0]!.operators,
     _ => return false,
   };
@@ -1681,6 +1682,7 @@ fn call_write_backs(r: Run, s: State, call_nid: integer, d: integer, args: vecto
 pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::Node>, arg_nids: vector<integer>, vals: vector<Val>, s_in: State) -> StepOut {
   s = clone_state(s_in);
   def = r.b.data.definitions[d]!;
+  def_body = r.b.data.bodies[d]!;
   nm = def.name;
   if !reads_no_element(nm, args) {
     for gv in vals {
@@ -1769,7 +1771,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     fv = first_var(args, 0);
     if fv != null && is_record_var(s, fv!) {
       f_var = fv!;
-      vars = r.b.data.definitions[r.d_nr]!.variables.variables;
+      vars = r.b.data.bodies[r.d_nr]!.variables.variables;
       records: vector<integer> = [];
       for rk in stores_of(state_pts(s, f_var)) {
         other_holds = false;
@@ -1891,7 +1893,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       }
       _ => null,
     };
-    wf = r.b.data.definitions[r.d_nr]!.variables;
+    wf = r.b.data.bodies[r.d_nr]!.variables;
     if ws >= 0 && ws < len(wf.variables) && wh != null && store_records_unbuilt::release_cascade_nr(r.b, wf.variables[ws]!.type_def[0] ?? ir::TyVoid) != type_hooks::NONE && find_var_by_name(wf, "__hoff_{wf.variables[ws]!.name}") < 0 {
       for wk in stores_of(state_pts(s, ws)) {
         s.lease_copied = lease_put(s.lease_copied, wk, wh!);
@@ -2081,7 +2083,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       // record its fn field holds: that record releases it.
       hand_on_var(s, first_var(args, 2), v2);
     } else {
-      f_me = r.b.data.definitions[r.d_nr]!.variables;
+      f_me = r.b.data.bodies[r.d_nr]!.variables;
       host_ks = if len(vals) > 0 { stores_of(vals[0]!.pts) } else { [] };
       v2_var = first_var(args, 2);
       // A generator handle written into a field is that holder's own hold (`@FR-G-Hold`).
@@ -2315,7 +2317,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
     return StepOut { st: s, val: Val { pts: [pt_store(nk)], corr: [nk] } };
   }
 
-  bodied = len(def.code) > 0 && !(binds::unspan_node(def.code[0]!) is NdNull) && !nm.starts_with("Op");
+  bodied = len(def_body.code) > 0 && !(binds::unspan_node(def_body.code[0]!) is NdNull) && !nm.starts_with("Op");
   if !returned_has_heap_dep(ret_tp) && !fn_answer {
     if bodied {
       call_write_backs(r, s, call_nid, d, args, arg_nids);
@@ -2352,7 +2354,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       // A slot of a record the caller brought in names the caller's store: the lambda's own
       // closure record (loft#2504), or any other parameter (loft#2511).
       relayed: integer? = null;
-      f_me = r.b.data.definitions[r.d_nr]!.variables;
+      f_me = r.b.data.bodies[r.d_nr]!.variables;
       if wv != null && wv! >= 0 && wv! < len(f_me.variables) && f_me.variables[wv!]!.argument {
         wnm = own::label_of(f_me.variables[wv!]!);
         ok = if wnm == "__closure" {
@@ -2561,7 +2563,7 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
   }
   // A buffer's store stays a placeholder only through a callee that answers a store of its own;
   // one that may answer the buffer, or answers what is not followed, fills it.
-  fvars = r.b.data.definitions[r.d_nr]!.variables.variables;
+  fvars = r.b.data.bodies[r.d_nr]!.variables.variables;
   for a in args {
     match binds::unspan_node(a) {
       NdVar { n: bv } => if bv >= 0 && bv < len(fvars) && starts_with(fvars[bv]!.name, "__ref_") {
@@ -2683,7 +2685,7 @@ pub fn take_handed(args: vector<ir::Node>, vals: vector<Val>, st: State) {
 // them, whichever function `g` is.  `LOFT_RECORDS_NO_LENT_CLOSURES=1` names none.
 pub fn lent_to(r: Run, g: integer, args: vector<ir::Node>, vals: vector<Val>) -> vector<Pt> {
   out: vector<Pt> = [];
-  taken = scope_by_value::taken_through(r.b.data.definitions[r.d_nr]!.variables, g);
+  taken = scope_by_value::taken_through(r.b.data.bodies[r.d_nr]!.variables, g);
   if taken == 0 || env_variable("LOFT_RECORDS_NO_LENT_CLOSURES") != null {
     return out;
   }
@@ -2704,7 +2706,7 @@ pub fn lent_to(r: Run, g: integer, args: vector<ir::Node>, vals: vector<Val>) ->
 // `Run::fresh_value_call`: does a call through `g`, a function value, answer a store of its own
 // (no place return): a vector in the buffer it hands, a record or a closure?
 fn fresh_value_call(r: Run, g: integer) -> boolean {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   if g < 0 || g >= len(f.variables) {
     return false;
   }

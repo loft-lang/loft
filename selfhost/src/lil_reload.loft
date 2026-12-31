@@ -108,16 +108,16 @@ fn say(what: text) { eprintln("live-reload: {what}"); }
 
 // ── What runs ──
 
-fn key_of(d: const ir::Definition) -> text {
-  if d.def_type == DT_CONSTANT { "{d.source}|{d.name}|{d.code:j}" } else { "{d.source}|{d.name}" }
+fn key_of(d: const ir::Definition, d_body: const ir::Body) -> text {
+  if d.def_type == DT_CONSTANT { "{d.source}|{d.name}|{d_body.code:j}" } else { "{d.source}|{d.name}" }
 }
 
 fn numbered(d: const ir::Definition) -> boolean { d.def_type == DT_FUNCTION || d.def_type == DT_CONSTANT }
 
 fn chooses(name: text) -> boolean { name.contains("__sel_") || name.contains("__dyn_") }
 
-fn know(h: Host, d: const ir::Definition, nr: integer) {
-  h.known += [Known { key: key_of(d), nr: nr, shape: if chooses(d.name) { "{shape(d, false)}{shape(d, true)}" } else { "" } }];
+fn know(h: Host, d: const ir::Definition, d_body: const ir::Body, nr: integer) {
+  h.known += [Known { key: key_of(d, d_body), nr: nr, shape: if chooses(d.name) { "{shape(d, false)}{shape(d, true)}" } else { "" } }];
 }
 
 // What a call of `d` pushes and gets: its parameters and result, or the buffers its caller hands it.
@@ -141,7 +141,8 @@ pub fn watch(b: ir::Bundle, made: Made, src: text, again: fn(Made, vector<el::Ov
   h = Host { made: made, again: again, files: [Watched { path: path, seen: src, made_of: ended(src) }], known: [], count: len(b.data.definitions), taken: 0, tried: 0, reads: asked(), held: (env_variable("LOFT_LIVE_RELOAD") ?? "") == "hold", apply: false, later: [], told: -1, buf: [for _ in 0..256 { 0 as u8 }] };
   library = library_files(b);
   for d in b.data.definitions {
-    if numbered(d) { know(h, d, d#index); }
+    d_body = &b.data.bodies[d#index]!;
+    if numbered(d) { know(h, d, d_body, d#index); }
     if !h.reads { continue; }
     f = d.position.file;
     if f == "" || f.starts_with("<") || library.contains(f) || len([for w in h.files if w.path == f { 1 }]) > 0 { continue; }
@@ -285,7 +286,7 @@ struct Shown {
 fn arguments(b: ir::Bundle, s: state::State, d: integer) -> vector<Shown> {
   out: vector<Shown> = [];
   at = s.frame_at(s.depth - 1).args_base;
-  for v in b.data.definitions[d]!.variables.variables {
+  for v in b.data.bodies[d]!.variables.variables {
     if !v.argument { continue; }
     x = lil_frame::Local { name: v.name, var: v#index, at: at, view: true, linked: v.linked_narrow, argument: true, state: lil_frame::HELD, by: "" };
     at += frame::stepped(frame::width(v.type_def[0] ?? ir::TyVoid, true));
@@ -559,9 +560,10 @@ fn take(h: Host, img: ir::RunImage, s: state::State, b: ir::Bundle, old: integer
   instead: vector<integer> = [];
   next = h.count;
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     nr = d#index;
     if numbered(d) {
-      k = h.known[key_of(d)];
+      k = h.known[key_of(d, d_body)];
       if k == null {
         nr = next;
         next += 1;
@@ -616,7 +618,7 @@ fn take(h: Host, img: ir::RunImage, s: state::State, b: ir::Bundle, old: integer
     shown = img2.names[d] ?? "";
     img.names[nr] = if p.temp == "" { shown } else { shown.replace("{p.temp}__body", p.name).replace(p.temp, p.name) };
     img.def_files[nr] = file_nr(img, img2.files[(img2.def_files[d] ?? 0) as integer] ?? "") as u32;
-    know(h, b.data.definitions[d]!, nr);
+    know(h, b.data.definitions[d]!, b.data.bodies[d]!, nr);
   }
   for d in again { img.starts[numbers[d]!] = st.starts[d] ?? 0; }
   for k in 0..len(instead) / 2 { img.starts[instead[2 * k]!] = st.starts[instead[2 * k + 1]!] ?? 0; }

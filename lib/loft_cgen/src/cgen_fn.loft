@@ -184,7 +184,7 @@ fn may_write(b: ir::Bundle, v: ir::Node) -> boolean {
 // leaves such a local behind for each assertion it strips (`@FR-E-Assert`, @C202): the work
 // text its condition or message was formatted into.  Declared, held and freed, it is a cost
 // with nothing to show for it, so it is not declared at all.
-fn unused_texts(d: ir::Definition) -> vector<boolean> {
+fn unused_texts(d: ir::Body) -> vector<boolean> {
   named = [for _ in 0..len(d.variables.variables) { false }];
   opt_non_sentinel::walk(d.code[0]!, fn(n: ir::Node) {
     match n {
@@ -203,11 +203,11 @@ fn unused_texts(d: ir::Definition) -> vector<boolean> {
 // (`Cx::c_rank`, `var_name`).
 pub fn c_ranks(x: Cx, d: integer) -> vector<integer> {
   if el_ir::renumbers_vars() {
-    return ranks_by_code(x.b, x.b.data.definitions[d]!);
+    return ranks_by_code(x.b, x.b.data.bodies[d]!);
   }
   out: vector<integer> = [];
   next = 0;
-  for s in unwritten_vars(x.b, x.b.data.definitions[d]!) {
+  for s in unwritten_vars(x.b, x.b.data.bodies[d]!) {
     if s {
       out += [-1];
     } else {
@@ -220,7 +220,7 @@ pub fn c_ranks(x: Cx, d: integer) -> vector<integer> {
 
 // The variables C never writes: `fnref_only_texts`, and the empty entry a local moved past the
 // arguments leaves behind (`Function::is_moved_from`).
-fn unwritten_vars(b: ir::Bundle, d: ir::Definition) -> vector<boolean> {
+fn unwritten_vars(b: ir::Bundle, d: ir::Body) -> vector<boolean> {
   [for f in fnref_only_texts(b, d) {
     v = d.variables.variables[f#index]!;
     f || (v.made && own::label_of(v).starts_with("__moved_"))
@@ -230,7 +230,7 @@ fn unwritten_vars(b: ir::Bundle, d: ir::Definition) -> vector<boolean> {
 // `c_ranks`: the arguments, then each local where the body first uses
 // it, then those only a release or an init names, then the ones it never names.  The last two by
 // what C writes of them, their name and type: a number decides only between two that print alike.
-fn ranks_by_code(b: ir::Bundle, d: ir::Definition) -> vector<integer> {
+fn ranks_by_code(b: ir::Bundle, d: ir::Body) -> vector<integer> {
   vs = d.variables.variables;
   count = len(vs);
   o = el_ir::VarOrder { seen: [for v in vs { v.argument }], vars: [for v in vs if v.argument { v#index }] };
@@ -336,7 +336,7 @@ fn count_mentions(b: ir::Bundle, v: ir::Node, all: vector<integer>, inert: vecto
 // file's C the same built alone or with the whole program (@PLN249 Q14).  A tail that holds a
 // call through a function value of its own declines the function.
 // `LOFT_NO_FNREF_TEXT_DROP=1` writes them.
-fn fnref_only_texts(b: ir::Bundle, d: ir::Definition) -> vector<boolean> {
+fn fnref_only_texts(b: ir::Bundle, d: ir::Body) -> vector<boolean> {
   count = len(d.variables.variables);
   none = [for _ in 0..count { false }];
   if (env_variable("LOFT_NO_FNREF_TEXT_DROP") ?? "0") != "0" {
@@ -414,7 +414,7 @@ fn may_write_var(b: ir::Bundle, w: W, v: ir::Node, x: integer) -> boolean {
   if w.params[x]! || ((w.borrowed[x] ?? false) && !(w.literal_views[x] ?? false)) {
     return true;
   }
-  fv = b.data.definitions[w.index]!.variables;
+  fv = b.data.bodies[w.index]!.variables;
   xt = if x < len(fv.variables) { fv.variables[x]!.type_def[0] ?? ir::TyVoid } else { ir::TyVoid };
   if env_variable("LOFT_NO_OPERAND_LINK_WRITE") == null && cgen_types::base(xt) is TyRefVar {
     return true;
@@ -823,7 +823,7 @@ fn op_call(x: Cx, w: W, name: text, args: vector<ir::Node>, ind: integer) -> E {
 
 // Does `f`'s own body divide or take a remainder by a literal?
 fn divides(b: ir::Bundle, f: integer) -> boolean {
-  def = b.data.definitions[f]!;
+  def = b.data.bodies[f]!;
   if len(def.code) == 0 {
     return false;
   }
@@ -864,10 +864,10 @@ fn nn_twin_bits(x: Cx, w: W, d: integer, args: vector<ir::Node>) -> integer {
   worth = divides(x.b, d);
   if !worth {
     callees: vector<integer> = [];
-    opt_non_sentinel::walk(x.b.data.definitions[d]!.code[0]!, fn(n: ir::Node) {
+    opt_non_sentinel::walk(x.b.data.bodies[d]!.code[0]!, fn(n: ir::Node) {
       match n {
         NdCall { def_nr, args: _ } => {
-          if def_nr >= 0 && def_nr < len(x.b.data.definitions) && opt_non_sentinel::has_body(x.b.data.definitions[def_nr]!) && cgen::body_seen(x, d, def_nr) {
+          if def_nr >= 0 && def_nr < len(x.b.data.definitions) && opt_non_sentinel::has_body(x.b.data.bodies[def_nr]!) && cgen::body_seen(x, d, def_nr) {
             callees += [def_nr];
           }
         },
@@ -1103,6 +1103,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     w.wr_call = -2;
   }
   def = &x.b.data.definitions[d]!;
+  def_body = &x.b.data.bodies[d]!;
   // Every route below is keyed by the callee's name, and only a standard-library definition
   // is answered by one.
   route = cgen_names::runtime_name(x.b, d);
@@ -1214,11 +1215,11 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   native = if route == "" { "" } else { cgen_natives::native_c(route) ?? "" };
   // A synthesized function (`__frames_<collection>`, loft#1601) has a body without an `n_`
   // name: it is called as any written function.
-  if native == "" && def.c_sig == "" && !binds::is_loft_defined(def) && !binds::has_code(def) && !x.placed.bodied_elsewhere.contains(d) && !cgen_clibs::is_forwarded(x.b, d) && opt_native_refusal::native_refusal(x.b, d) == "" {
+  if native == "" && def.c_sig == "" && !binds::is_loft_defined(def, def_body) && !binds::has_code(def_body) && !x.placed.bodied_elsewhere.contains(d) && !cgen_clibs::is_forwarded(x.b, d) && opt_native_refusal::native_refusal(x.b, d) == "" {
     refuse(w, "a call of a function without a loft body");
     return none();
   }
-  ret = if len(def.returned) == 0 { "" } else { cgen_types::return_ctype(def, 0) ?? "" };
+  ret = if len(def.returned) == 0 { "" } else { cgen_types::return_ctype(def, def_body, 0) ?? "" };
   // `@FR-R-ValueRecord`: an admitted callee answers its struct and takes no buffer; a tuple
   // parameter takes a struct.
   vr_dropped = -1;
@@ -1256,7 +1257,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
   xs: vector<text> = [for _ in 0..len(args) { "" }];
   places = 0;
   callee_args: vector<integer> = [];
-  for cv in def.variables.variables {
+  for cv in def_body.variables.variables {
     if cv.argument {
       callee_args += [cv#index];
     }
@@ -1285,7 +1286,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
         // A store instance takes the place as it is; a text place reaches no other function
         // (the IR retargets each such call to its instance).
         cav = callee_args[i] ?? -1;
-        if cav < 0 || !def.variables.variables[cav]!.store_text_link {
+        if cav < 0 || !def_body.variables.variables[cav]!.store_text_link {
           is_text = match cgen_types::base(opt_names::peel_link(ptype)) { TyText { dep: _ } => true, _ => false };
           if is_text {
             refuse(w, "a text place handed to {def.name}");
@@ -1303,7 +1304,7 @@ fn call(x: Cx, w: W, d: integer, args: vector<ir::Node>, ind: integer) -> E {
     }
   }
   if vr_key < 0 && native == "" && places != 0 {
-    ret = cgen_types::return_ctype(def, places) ?? ret;
+    ret = cgen_types::return_ctype(def, def_body, places) ?? ret;
   }
   // `@FR-R-ValueRecord`: each tuple parameter's struct, by pointer where the callee takes it so.
   // Its fields are read after the arguments that may write, when every tuple argument only reads
@@ -1568,6 +1569,7 @@ fn arg_is_store_place_in(b: ir::Bundle, a: ir::Node, store: vector<boolean>) -> 
 // `@FR-B-RefType-Return`: does a `-> &scalar` / `-> &text` call `def_nr(xs)` return a store `loft_ref`?
 fn call_returns_store_place_in(b: ir::Bundle, def_nr: integer, xs: vector<ir::Node>, store: vector<boolean>) -> boolean {
   callee = b.data.definitions[def_nr]!;
+  callee_body = b.data.bodies[def_nr]!;
   if !callee.returned_ref || len(callee.returned) == 0 || !(cgen_types::base(callee.returned[0]!) is TyRefVar) {
     return false;
   }
@@ -1579,8 +1581,8 @@ fn call_returns_store_place_in(b: ir::Bundle, def_nr: integer, xs: vector<ir::No
         c = cgen_types::ctype(pb) ?? "";
         stack_kind = c == "int" || c == "bool" || c == "float" || c == "single" || c == "char" || c == "enum" || c == "text" || (pb is TyTuple);
         if stack_kind {
-          arg_vars: vector<integer> = [for v in callee.variables.variables if v.argument { v#index }];
-          if p < len(arg_vars) && callee.variables.variables[arg_vars[p]!]!.store_text_link {
+          arg_vars: vector<integer> = [for v in callee_body.variables.variables if v.argument { v#index }];
+          if p < len(arg_vars) && callee_body.variables.variables[arg_vars[p]!]!.store_text_link {
             return true;
           }
           return p < len(xs) && arg_is_store_place_in(b, xs[p]!, store);
@@ -1729,13 +1731,14 @@ fn answers_work(b: ir::Bundle, d: integer, through: boolean) -> integer {
     return -1;
   }
   def = b.data.definitions[d]!;
-  if !def.name.starts_with("n_") || !binds::has_code(def) || len(def.returned) == 0 || (cgen_types::ctype(def.returned[0]!) ?? "") != "text" {
+  def_body = b.data.bodies[d]!;
+  if !def.name.starts_with("n_") || !binds::has_code(def_body) || len(def.returned) == 0 || (cgen_types::ctype(def.returned[0]!) ?? "") != "text" {
     return -1;
   }
   at = -1;
   param = -1;
   pos = 0;
-  for v in def.variables.variables {
+  for v in def_body.variables.variables {
     if !v.argument {
       continue;
     }
@@ -1756,13 +1759,13 @@ fn answers_work(b: ir::Bundle, d: integer, through: boolean) -> integer {
     return -1;
   }
   ok = [true];
-  opt_non_sentinel::walk(def.code[0]!, fn(n: ir::Node) {
+  opt_non_sentinel::walk(def_body.code[0]!, fn(n: ir::Node) {
     match n {
       NdReturn { inner } => { if !answers(b, inner, param, through) { ok[0] = false; } },
       _ => {},
     }
   });
-  tail_ok = match def.code[0]! {
+  tail_ok = match def_body.code[0]! {
     NdBlock { block } => {
       ops = block[0].operators;
       if len(ops) == 0 {
@@ -1826,6 +1829,7 @@ fn work_twin(x: Cx, d: integer) -> text {
   // Named before it is written: a twin whose body calls itself meets its own name.
   x.work_twins[d] = 2;
   def = &x.b.data.definitions[d]!;
+  def_body = &x.b.data.bodies[d]!;
   at = answers_work(x.b, d, true);
   declined = at < 0;
   // `plain_params`: a signature the twin does not take — pointer-passed records, a
@@ -1847,7 +1851,7 @@ fn work_twin(x: Cx, d: integer) -> text {
   }
   param = -1;
   pos = 0;
-  for v in def.variables.variables {
+  for v in def_body.variables.variables {
     if v.argument {
       if pos == at {
         param = v#index;
@@ -1892,7 +1896,7 @@ fn work_twin(x: Cx, d: integer) -> text {
   enter = "";
   leave = "";
   if dv_root >= 0 {
-    frame = var_name(def.variables.variables[dv_root]!.name, dv_root, c_ranks(x, d)[dv_root]!);
+    frame = var_name(def_body.variables.variables[dv_root]!.name, dv_root, c_ranks(x, d)[dv_root]!);
     enter = "    loft_ref dvo = cx->dv_frame;\n    cx->dv_frame = {frame};\n";
     leave = "    cx->dv_frame = dvo;\n";
   }
@@ -1987,7 +1991,7 @@ fn call_ref(x: Cx, w: W, v: integer, args: vector<ir::Node>, ind: integer) -> E 
   params: vector<ir::TypeT> = [];
   result = ir::TyVoid;
   fn_consts = 0;
-  match cgen_types::base(x.b.data.definitions[w.index]!.variables.variables[v]!.type_def[0]!) {
+  match cgen_types::base(x.b.data.bodies[w.index]!.variables.variables[v]!.type_def[0]!) {
     TyFunction { args: ps, result: r, dep: _, consts } => {
       params = ps;
       result = r;
@@ -2248,17 +2252,18 @@ pub fn shape_of(b: ir::Bundle, w: W, v: ir::Node) -> text {
       "tuple({members.join(",")})"
     },
     NdCallRef { var, args: _ } => {
-      match cgen_types::base(b.data.definitions[w.index]!.variables.variables[var]!.type_def[0]!) {
+      match cgen_types::base(b.data.bodies[w.index]!.variables.variables[var]!.type_def[0]!) {
         TyFunction { args: _, result, dep: _, consts: _ } => cgen_types::ctype(result) ?? "",
         _ => "",
       }
     },
     NdCall { def_nr, args: _ } => {
       def = b.data.definitions[def_nr]!;
+      def_body = b.data.bodies[def_nr]!;
       if def.name.starts_with("Op") {
         return cgen_scalar::op_shape(def.name);
       }
-      if len(def.returned) == 0 { "" } else { cgen_types::return_ctype(def, 0) ?? "" }
+      if len(def.returned) == 0 { "" } else { cgen_types::return_ctype(def, def_body, 0) ?? "" }
     },
     _ => "",
   }
@@ -2348,7 +2353,7 @@ fn expr_value(x: Cx, w: W, v: ir::Node, ind: integer) -> E {
         return expr(x, w, w.tr.lift_src[n]!, ind);
       }
       if cgen_transient::tr_is(w, n) || (cgen_transient::tr_dead(w, n) && !(w.params[n] ?? false)) {
-        refuse(w, "a transient value read as a store value (`{x.b.data.definitions[w.index]!.variables.variables[n]!.name}`)");
+        refuse(w, "a transient value read as a store value (`{x.b.data.bodies[w.index]!.variables.variables[n]!.name}`)");
         return none();
       }
       shape = w.shapes[n] ?? "";
@@ -3319,7 +3324,7 @@ fn stmt(x: Cx, w: W, v: ir::Node, ind: integer) {
 // `scopes::link_set_repoints`: does `var = value` re-point the `&` variable — a bind to a
 // variable, to another link, or (a scalar link) to a store place — rather than write through?
 fn link_set_repoints(b: ir::Bundle, w: W, var: integer, value: ir::Node) -> boolean {
-  def = b.data.definitions[w.index]!;
+  def = b.data.bodies[w.index]!;
   inner = match cgen_types::base(def.variables.variables[var]!.type_def[0]!) {
     TyRefVar { inner: target } => target,
     _ => return false,
@@ -3780,7 +3785,7 @@ fn statement_count(body: text) -> integer {
 // (`link_set_repoints`) names an element or a field, or another store link (`OpVarRef`), none a
 // variable (`OpCreateStack`), and the kind has a field operator.  A link to a link follows it,
 // so the answer is the fixpoint over the binds; `seed` holds the place-twin parameters.
-fn store_links_of(b: ir::Bundle, w: W, d: ir::Definition, seed: vector<integer>) -> vector<boolean> {
+fn store_links_of(b: ir::Bundle, w: W, d: ir::Body, seed: vector<integer>) -> vector<boolean> {
   n = len(d.variables.variables);
   binds: vector<vector<ir::Node>> = [for _ in 0..n { [] }];
   opt_non_sentinel::walk(d.code[0]!, fn(node: ir::Node) {
@@ -3872,7 +3877,7 @@ fn narrow_link_ops(t: ir::TypeT) -> text {
 // bytecode uses through the link's `DbRef` — the place's own get or set, a narrow integer's
 // with its `min`, on `OpVarRef(v)`, the place itself.
 fn link_access(x: Cx, w: W, v: integer, value: ir::Node?) -> ir::Node? {
-  d = x.b.data.definitions[w.index]!;
+  d = x.b.data.bodies[w.index]!;
   tp = match cgen_types::base(d.variables.variables[v]!.type_def[0]!) {
     TyRefVar { inner } => inner,
     _ => {
@@ -4056,16 +4061,16 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
   index = twin.d;
   // `@FR-R-Base`'s guard clause: the guarded index slots marked in the code every body of the
   // function is written from (`opt_below_len::mark`).
-  if opt_below_len::enabled() && !x.guards_marked[index]! && len(x.b.data.definitions[index]!.code) > 0 {
+  if opt_below_len::enabled() && !x.guards_marked[index]! && len(x.b.data.bodies[index]!.code) > 0 {
     x.guards_marked[index] = true;
     marked = 0;
     code = opt_below_len::mark(x.b, index, marked);
     if marked > 0 {
-      x.b.data.definitions[index].code = [code];
+      x.b.data.bodies[index].code = [code];
     }
   }
   // `@FR-R-Version`: the calls of leaves numbered as sites (`cgen_version::mark_sites`).
-  if plain_rules() && len(x.b.data.definitions[index]!.code) > 0 {
+  if plain_rules() && len(x.b.data.bodies[index]!.code) > 0 {
     cgen_version::mark_sites(x, index);
   }
   // `@FR-R-DeferredCopy`: the statements numbered where a copy may be deferred.
@@ -4075,7 +4080,8 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
   // `@FR-R-ValueRecord`: the plan's node-keyed facts marked in the code.
   cgen_vr::mark(x, index);
   d = &x.b.data.definitions[index]!;
-  if d.c_symbol != "" || len(d.code) == 0 || d.code[0] == NdNull {
+  d_body = &x.b.data.bodies[index]!;
+  if d.c_symbol != "" || len(d_body.code) == 0 || d_body.code[0] == NdNull {
     native_why = opt_native_refusal::native_refusal(x.b, index);
     return Written { text: "", refused: if native_why != "" { native_why } else { "a function without a loft body" } };
   }
@@ -4085,7 +4091,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
     return Written { text: "", refused: "refused on request (LOFT_C_REFUSE)" };
   }
   why = "";
-  shapes = cgen_types::variable_shapes(d, why) ?? return Written { text: "", refused: why };
+  shapes = cgen_types::variable_shapes(d, d_body, why) ?? return Written { text: "", refused: why };
   // The unit numbers a tuple struct when a shape first names it (`Cx::tuple_id` under
   // `variable_shapes`): the function's own tuples, in variable order, before anything its
   // body writes — a twin written on the way, a site tried and declined — names another.
@@ -4112,7 +4118,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
   if gen_elem != "" && !cgen_names::is_plain(twin) {
     return Written { text: "", refused: "a generator handed a store place for a & parameter" };
   }
-  ret = if work_ret >= 0 || len(helper) > 0 || gen_elem != "" { "void" } else if len(d.returned) == 0 { "" } else { cgen_types::return_ctype(d, twin.places) ?? "" };
+  ret = if work_ret >= 0 || len(helper) > 0 || gen_elem != "" { "void" } else if len(d.returned) == 0 { "" } else { cgen_types::return_ctype(d, d_body, twin.places) ?? "" };
   // `@FR-R-ValueRecord`: an admitted function returns its record's fields as a struct, and its
   // signature drops the return buffer.
   vr_dropped = -1;
@@ -4163,7 +4169,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
   apv_roles = if twin.apv { cgen_apart::twin_value_roles(x, index) } else { opt_apart_value::no_roles() };
   ordinal = 0;
   ranks = c_ranks(x, index);
-  for v in d.variables.variables {
+  for v in d_body.variables.variables {
     shape = shapes[v#index]!;
     if held(shape) == "" || shape == "void" {
       return Written { text: "", refused: "a variable of shape {shape}" };
@@ -4218,11 +4224,11 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
   // The text facts the body is set up with (`FnWriter::new`).
   texts = cgen_texts::borrowed_texts(x.b, index);
   // `@FR-R-Cold`'s loft clause outlines an early exit that builds a text: not carried.
-  if !plain_rules() && cgen_names::is_plain(twin) && (env_variable("LOFT_NO_COLD_EXIT") ?? "0") == "0" && cgen_text::may_outline(d, d.code[0]!) {
+  if !plain_rules() && cgen_names::is_plain(twin) && (env_variable("LOFT_NO_COLD_EXIT") ?? "0") == "0" && cgen_text::may_outline(d_body, d_body.code[0]!) {
     return Written { text: "", refused: "a cold exit that builds a text" };
   }
   nn = opt_non_sentinel::non_sentinel_vars_seeded(x.b, x.p, index, seeded);
-  seeds = if twin.rg && twin.inv { cgen_inputs::twin_seeds(x, index) } else if twin.rg { opt_ranged_call::param_seeds(x.b, index) } else { opt_range::empty_ranges(len(d.variables.variables)) };
+  seeds = if twin.rg && twin.inv { cgen_inputs::twin_seeds(x, index) } else if twin.rg { opt_ranged_call::param_seeds(x.b, index) } else { opt_range::empty_ranges(len(d_body.variables.variables)) };
   w = W {
     index: index,
     name: d.name,
@@ -4275,7 +4281,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
     work_ret: work_ret,
     field_view: false,
     defs: own::function_defs(x.b, index, x.ops),
-    room_minted: [for _ in 0..len(d.variables.variables) { -1 }],
+    room_minted: [for _ in 0..len(d_body.variables.variables) { -1 }],
     elem: -1,
     keyed: -1,
     group: "",
@@ -4295,7 +4301,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
     filed_path: "",
     filed_next_path: "",
     cold: [],
-    undeclared: either_texts(unused_texts(d), unwritten_vars(x.b, d)),
+    undeclared: either_texts(unused_texts(d_body), unwritten_vars(x.b, d_body)),
     ranks: ranks,
     frees_old_tuple: false,
     rec_ptrs: [],
@@ -4404,7 +4410,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
   // `loft_ref` to the place, read and written through it (`link_access`).
   seed: vector<integer> = [];
   ordinal = 0;
-  for v in d.variables.variables {
+  for v in d_body.variables.variables {
     if v.argument {
       // (A mask names parameters 0..62 only: `1 << 63` is integer's null, and a mask read
       // past it answers every parameter a link; no twin names a place past 62, as the call
@@ -4416,10 +4422,10 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
     }
   }
   cgen_lazy::declare_tables(w);
-  w.store_links = store_links_of(x.b, w, d, seed);
+  w.store_links = store_links_of(x.b, w, d_body, seed);
   w.lr_recs = cgen_fnref::fnref_kept(x, w);
   ordinal = 0;
-  for v in d.variables.variables {
+  for v in d_body.variables.variables {
     if w.store_links[v#index]! {
       w.names[v#index] = w.raw[v#index]!;
     }
@@ -4495,7 +4501,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
   // A result twin takes no return buffer: it answers what it built.
   if tf.any && tf.phantom >= 0 {
     pord = 0;
-    for pv in d.variables.variables {
+    for pv in d_body.variables.variables {
       if pv.argument && pv#index < tf.phantom {
         pord += 1;
       }
@@ -4531,11 +4537,11 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
     w.facts.adopted_v = -1;
     w.facts.adopted_vdb = -1;
   }
-  code = d.code[0]!;
+  code = d_body.code[0]!;
   if len(helper) > 0 {
     // A helper declares only what its arm names besides the parameters.
     code = helper[0].arm;
-    for v in d.variables.variables {
+    for v in d_body.variables.variables {
       owned = false;
       for o in helper[0].own {
         if o == v#index {
@@ -4575,7 +4581,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
   }
   out = "";
   for vn in c_order(w.ranks) {
-    v = d.variables.variables[vn]!;
+    v = d_body.variables.variables[vn]!;
     // An apart vector and its companions are no records (`@FR-R-Apart`).
     if (!v.argument || vn == w.tr.phantom || vn == w.vr.phantom) && !w.undeclared[vn]! && !cgen_apart::holds(w, vn) {
       shape = shapes[vn]!;
@@ -4650,7 +4656,7 @@ fn write_body_here(x: Cx, twin: cgen_names::Twin, work_ret: integer, cold_on: bo
     }
   }
   out = cgen_text::rank_tokens(w.ranks, out);
-  out = cgen_text::park_work_texts(w, d, cgen_names::c_name(x.b, x.dups, w.index), out);
+  out = cgen_text::park_work_texts(w, d_body, cgen_names::c_name(x.b, x.dups, w.index), out);
   // `@FR-R-Tabulate`: a classifier of a byte reads its answer from the table the compiler
   // evaluated when its one parameter is in the table's range, and runs its body otherwise.
   if len(params) == 1 && params[0].starts_with("int64_t ") && ret == "int" && !tf.builds {
@@ -4737,7 +4743,7 @@ fn direct_place(x: Cx, w: W, var: integer, inner: ir::Node, ind: integer) -> tex
     },
     _ => return "",
   }
-  vt = x.b.data.definitions[w.index]!.variables.variables[var]!.type_def[0] ?? ir::TyVoid;
+  vt = x.b.data.bodies[w.index]!.variables.variables[var]!.type_def[0] ?? ir::TyVoid;
   tp = match cgen_types::base(vt) { TyRefVar { inner: t } => t, _ => return "" };
   direct = match cgen_types::base(tp) {
     TyInteger { spec } => narrow::byte_width(spec, tp is TyOptional) >= 8,

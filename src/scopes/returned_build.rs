@@ -122,14 +122,15 @@ pub(super) fn keep_what_goes_out(data: &mut Data, d_nr: u32) {
         return;
     }
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     if !matches!(def.def_type, DefType::Function)
         || !matches!(def.returned().base(), Type::Function(..))
     {
         return;
     }
-    let vars = def.variables();
+    let vars = def_body.variables();
     let mut found = Found::default();
-    found.walk(def.code(), vars, data, 0);
+    found.walk(def_body.code(), vars, data, 0);
     let mut returned: Vec<u16> = found.returned.iter().copied().collect();
     returned.sort_unstable();
     let mut taken: Vec<Taken> = Vec::new();
@@ -184,21 +185,21 @@ pub(super) fn keep_what_goes_out(data: &mut Data, d_nr: u32) {
         set_ref: data.def_nr("OpSetDbRef"),
         free_if: data.def_nr("OpFreeRefIfDistinct"),
     };
-    let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
     let free = (out.names.free, out.free_if);
     out.taken.retain(|t| released_at_return(&code, t, free));
     if !out.taken.is_empty() {
-        let vars = &mut data.definitions[d_nr as usize].variables;
+        let vars = &mut data.bodies[d_nr as usize].variables;
         for (i, t) in out.taken.iter_mut().enumerate() {
             t.owner.declare(&mut out.names, vars, "out", i + 1);
         }
         let first = std::mem::take(&mut out.names.first);
-        out.place(&mut code, &mut 0, data, data.def(d_nr).variables());
+        out.place(&mut code, &mut 0, data, data.body(d_nr).variables());
         if let Value::Block(bl) = code.unspan_mut() {
             bl.operators.splice(0..0, first);
         }
     }
-    data.definitions[d_nr as usize].code = code;
+    data.bodies[d_nr as usize].code = code;
 }
 
 /// Where statement list `ops` releases `t`'s store and then answers the closure that may hold it:

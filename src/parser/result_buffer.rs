@@ -48,8 +48,8 @@ impl Parser {
         again: bool,
     ) -> usize {
         let refs = super::work_buffer::in_claim_order(
-            &self.data.def(d).variables,
-            result_refs(self.data.def(d)),
+            &self.data.body(d).variables,
+            result_refs(self.data.body(d)),
         );
         if refs.is_empty() {
             return 0;
@@ -57,11 +57,11 @@ impl Parser {
         let saved_ctx = self.context;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d as usize].variables,
+            &mut self.data.bodies[d as usize].variables,
         );
         self.context = d;
         self.vars.sync_work_counters();
-        let mut code = std::mem::replace(&mut self.data.definitions[d as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut self.data.bodies[d as usize].code, Value::Null);
         let trace = crate::keys::trace_work_buffer();
         let mut promoted = 0;
         for r in refs {
@@ -95,10 +95,10 @@ impl Parser {
                 }
             }
         }
-        self.data.definitions[d as usize].code = code;
+        self.data.bodies[d as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d as usize].variables,
+            &mut self.data.bodies[d as usize].variables,
         );
         self.context = saved_ctx;
         promoted
@@ -316,8 +316,8 @@ fn find_bind(code: &Value, r: u16) -> Option<&Value> {
 /// The candidates of one definition: each `__ref_N` it mints for a call's hidden VECTOR
 /// buffer and owns outright.  A record buffer, a view, a witness and a buffer this frame
 /// already hands down for a callee's work buffer are other rules' subjects.
-pub(super) fn result_refs(def: &crate::data::Definition) -> Vec<u16> {
-    let vars = &def.variables;
+pub(super) fn result_refs(def_body: &crate::data::Body) -> Vec<u16> {
+    let vars = &def_body.variables;
     (0..vars.count())
         .filter(|&r| {
             vars.is_caller_hidden_buf(r)
@@ -364,10 +364,11 @@ pub(super) fn runs_again(data: &Data, calls: &CallGraph) -> Vec<bool> {
     let mut again = vec![false; data.definitions.len()];
     for d in 0..data.definitions.len() as u32 {
         let def = data.def(d);
+        let def_body = data.body(d);
         if data.per_file && data.callable_elsewhere(d) {
             again[d as usize] = true;
         }
-        looped(data, def.source, def.code(), false, &mut again);
+        looped(data, def.source, def_body.code(), false, &mut again);
     }
     loop {
         let mut grew = false;

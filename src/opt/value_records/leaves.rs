@@ -169,8 +169,9 @@ pub(crate) struct FreshQuery<'a> {
 pub(crate) fn fresh_leaf(q: &FreshQuery, exit_bl: &Block) -> Option<LeafSource> {
     let data = q.data;
     let def = data.def(q.def_nr);
-    let vars = def.variables();
-    let body = def.code();
+    let def_body = data.body(q.def_nr);
+    let vars = def_body.variables();
+    let body = def_body.code();
     let why = |w: &str| {
         if std::env::var("LOFT_TRACE_VALUEREC").is_ok() {
             eprintln!("[viewleaf] {}: `{}` {w}", def.name(), vars.name(q.local));
@@ -718,7 +719,8 @@ pub(crate) fn view_leaf_plan(
         return Some(plan);
     }
     let def = data.def(d_nr);
-    let body = def.code();
+    let def_body = data.body(d_nr);
+    let body = def_body.code();
     let trace = std::env::var("LOFT_TRACE_VALUEREC").is_ok();
     // The exits this plan is about: the `Object` builds of this record the value form turns
     // into tuples.
@@ -969,8 +971,7 @@ pub(crate) fn dropped_reads(body: &Value, data: &Data) -> HashSet<usize> {
 /// result and a join's widening keep [`local_surely_present`].
 pub(crate) fn temp_presence_unserved(c: &ShapeCtx, local: u16) -> bool {
     c.data
-        .def(c.def_nr)
-        .variables()
+        .body(c.def_nr).variables()
         .is_compiler_generated(local)
         && own_retbuf(c.data, c.own) != Some(local)
 }

@@ -53,7 +53,7 @@ fn reads(n: ir::Node, v: integer) -> boolean {
   binds::reads_var(n, v)
 }
 
-fn is_arg(def: ir::Definition, v: integer) -> boolean {
+fn is_arg(def: ir::Body, v: integer) -> boolean {
   v >= 0 && v < len(def.variables.variables) && def.variables.variables[v]!.argument
 }
 
@@ -138,7 +138,7 @@ pub fn leaf_root(b: ir::Bundle, ops: own::Ops, d: integer, e: ir::Node, depth: i
   if depth > 12 {
     return no_root();
   }
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   u = loop_shape::unspan(e);
   match u {
     NdVar { n: v } => {
@@ -217,7 +217,7 @@ fn no_mint() -> Mint {
 
 pub fn elem_mint(b: ir::Bundle, ops: own::Ops, d: integer, e: integer) -> Mint {
   found: vector<ir::Node> = [];
-  assignments(b.data.definitions[d]!.code[0]!, e, found);
+  assignments(b.data.bodies[d]!.code[0]!, e, found);
   if len(found) != 1 {
     return no_mint();
   }
@@ -1143,7 +1143,7 @@ fn cand_walk(b: ir::Bundle, ops: own::Ops, d: integer, n: ir::Node, num: integer
 // `fresh_leaf`: exit `exit` (number; its block `exit_bl`) copies `local` into its view field by
 // the append numbered `exit_copy`.
 pub fn fresh_leaf(b: ir::Bundle, ops: own::Ops, dmap: vector<opt_vr_disturb::DPlace>, d: integer, local: integer, exit: integer, exit_copy: integer, exit_bl: ir::Block, exit_bufs: vector<integer>) -> Leaf {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   vars = def.variables.variables;
   body = def.code[0]!;
   sz = opt_vr_shape::sizes(body);

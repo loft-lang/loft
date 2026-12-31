@@ -504,11 +504,11 @@ pub fn copy_param_returns_of_fresh_instance(e: el::El, d: integer) {
   if !(list || rb is TyReference || el_types::struct_enum_def(rb) >= 0) || len(el_types::deps(ret)) > 0 {
     return;
   }
-  code = el::def(e, d).code[0] ?? ir::NdNull;
+  code = el::body(e, d).code[0] ?? ir::NdNull;
   match code {
     NdBlock { block } => {
       bl = block[0];
-      vars = el_vars::load(el::def(e, d).variables);
+      vars = el_vars::load(el::body(e, d).variables);
       ctx = e.context;
       fp = e.first_pass;
       e.context = d;
@@ -550,8 +550,8 @@ pub fn copy_param_returns_of_fresh_instance(e: el::El, d: integer) {
       }
       e.context = ctx;
       e.first_pass = fp;
-      e.b.data.definitions[d].code = [ir::NdBlock { block: [bl] }];
-      e.b.data.definitions[d].variables = el_vars::stored(vars);
+      e.b.data.bodies[d].code = [ir::NdBlock { block: [bl] }];
+      e.b.data.bodies[d].variables = el_vars::stored(vars);
     },
     _ => {}
   }

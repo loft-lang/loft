@@ -79,7 +79,8 @@ pub fn loft_call_reads(e: el::El, ops: vector<ir::Node>, rec: integer) -> boolea
       NdCall { def_nr, args } => {
         // (`literal_reads_dest`'s `writes`: a callee that is no primitive and not `#pure`.)
         cdf = el::def(e, def_nr);
-        if !(((cdf.code[0] ?? ir::NdNull) is NdNull && cdf.rust != "") || cdf.purity == 1) && !starts_with(cdf.name, "Op") {
+        cdf_body = el::body(e, def_nr);
+        if !(((cdf_body.code[0] ?? ir::NdNull) is NdNull && cdf.rust != "") || cdf.purity == 1) && !starts_with(cdf.name, "Op") {
           for a in args {
             if el_ir::reads_var(a, rec) {
               return true;

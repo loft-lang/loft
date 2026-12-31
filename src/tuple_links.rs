@@ -32,7 +32,8 @@ pub fn linked_narrow_members(data: &Data, def_nr: u32) -> HashMap<u16, u64> {
         return out;
     }
     let def = data.def(def_nr);
-    let vars = def.variables();
+    let def_body = data.body(def_nr);
+    let vars = def_body.variables();
     let narrow_bits = |t: u16| -> u64 {
         let Type::Tuple(elems) = vars.tp(t).base() else {
             return 0;
@@ -60,7 +61,7 @@ pub fn linked_narrow_members(data: &Data, def_nr: u32) -> HashMap<u16, u64> {
     if create_stack == u32::MAX {
         return out;
     }
-    collect(def.code(), create_stack, &mut |t, i| {
+    collect(def_body.code(), create_stack, &mut |t, i| {
         if i < 64 && narrow_bits(t) & (1 << i) != 0 {
             *out.entry(t).or_insert(0) |= 1 << i;
         }

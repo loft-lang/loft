@@ -89,7 +89,7 @@ fn overlap(a: integer, la: integer, b: integer, lb: integer) -> boolean {
 
 // Every local of definition `d` that has a slot, as frame `args_base` holds it at `pc`.
 pub fn view(b: ir::Bundle, st: const bgen_image::Stream, d: integer, args_base: integer, pc: integer) -> vector<Local> {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   vars = def.variables.variables;
   views = bgen::mark_text_views(b, d);
   from = (st.starts[d] ?? 0) as integer;
@@ -195,7 +195,7 @@ pub fn written(x: const Local) -> boolean {
 }
 
 pub fn type_of(b: ir::Bundle, d: integer, x: const Local) -> ir::TypeT {
-  b.data.definitions[d]!.variables.variables[x.var]!.type_def[0] ?? ir::TyVoid
+  b.data.bodies[d]!.variables.variables[x.var]!.type_def[0] ?? ir::TyVoid
 }
 
 // The schema type of the values of `t`; -1 for one the schema has no type for.

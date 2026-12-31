@@ -282,6 +282,7 @@ pub fn eligible(data: &Data, d_nr: u32, memo: &mut HashMap<u32, bool>) -> bool {
         return known;
     }
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     if !def.is_loft_defined() {
         return false;
     }
@@ -290,7 +291,7 @@ pub fn eligible(data: &Data, d_nr: u32, memo: &mut HashMap<u32, bool>) -> bool {
         return false;
     };
     memo.insert(d_nr, true);
-    let vars = def.variables();
+    let vars = def_body.variables();
     let mut scan = Scan {
         data,
         vars,
@@ -301,7 +302,7 @@ pub fn eligible(data: &Data, d_nr: u32, memo: &mut HashMap<u32, bool>) -> bool {
         why: None,
     };
     // The body's tail is its last exit, unless it is a `return` the walk asks itself.
-    let tail_ok = match def.code().unspan() {
+    let tail_ok = match def_body.code().unspan() {
         Value::Block(bl) => bl
             .operators
             .last()
@@ -311,7 +312,7 @@ pub fn eligible(data: &Data, d_nr: u32, memo: &mut HashMap<u32, bool>) -> bool {
     if !tail_ok {
         scan.why = Some("the body's tail answers another store".to_string());
     }
-    let ok = tail_ok && scan.scan(def.code(), Pos::Flow);
+    let ok = tail_ok && scan.scan(def_body.code(), Pos::Flow);
     let why = scan.why.take();
     memo.insert(d_nr, ok);
     if trace() {
@@ -379,7 +380,7 @@ pub fn call_site<'a>(
         decline("the destination is not a vector path");
         return None;
     };
-    let vars = data.def(d_nr).variables();
+    let vars = data.body(d_nr).variables();
     let own = buffer(data, d_nr);
     // A WORK BUFFER the caller lends (`@FR-R-WorkBuffer`) is this frame's alone — each call
     // site lends its own — so no other argument can be a view of it, which is all the
@@ -517,11 +518,12 @@ fn window_of(
     let b = buffer(data, d_nr)?;
     memo.insert(d_nr, Some(0));
     let def = data.def(d_nr);
-    let vars = def.variables();
+    let def_body = data.body(d_nr);
+    let vars = def_body.variables();
     let mut vb = views(vars, b);
     vb.insert(b);
     // Views the body binds itself (`v = OpGetField(B, …)`, `w = OpRefAlias(B)`).
-    def.code().walk(&mut |n| {
+    def_body.code().walk(&mut |n| {
         if let Value::Set(x, rhs) = n
             && let Value::Call(op, a) = rhs.unspan()
             && matches!(data.def(*op).name(), "OpGetField" | "OpRefAlias")
@@ -547,7 +549,7 @@ fn window_of(
         }
     };
     let mut callees = Vec::new();
-    def.code().walk(&mut |n| {
+    def_body.code().walk(&mut |n| {
         let Value::Call(op, args) = n else { return };
         let name = data.def(*op).name();
         let was = ok;

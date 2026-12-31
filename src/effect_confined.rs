@@ -28,15 +28,17 @@ pub(crate) fn effect_confined(
         return c;
     }
     let def = data.def(f);
+    let def_body = data.body(f);
+    let def_body = data.body(f);
     if !matches!(def.def_type, DefType::Function)
-        || matches!(def.code(), Value::Null)
+        || matches!(def_body.code(), Value::Null)
         || visiting.contains(&f)
     {
         return false;
     }
     visiting.push(f);
     let mut ok = true;
-    def.code().any_node(&mut |n| {
+    def_body.code().any_node(&mut |n| {
         match n {
             Value::Call(d, args) => {
                 if (*d as usize) >= data.definitions.len() {
@@ -49,8 +51,8 @@ pub(crate) fn effect_confined(
                         ok = args
                             .first()
                             .and_then(|a| root(a, data))
-                            .is_some_and(|x| !def.variables.is_argument(x));
-                    } else if name.starts_with("Op") || matches!(data.def(*d).code(), Value::Null) {
+                            .is_some_and(|x| !def_body.variables.is_argument(x));
+                    } else if name.starts_with("Op") || matches!(data.body(*d).code(), Value::Null) {
                         if !(reads_only(name) || crate::shared_call::pure_native(data, *d)) {
                             // A write lands in a store a variable of `f` holds: its own, or one
                             // it was handed.  Any other operator may reach the outside.
@@ -65,7 +67,7 @@ pub(crate) fn effect_confined(
                     }
                 }
             }
-            Value::CallRef(x, _) => ok = local_closure_confined(data, def, *x, memo, visiting),
+            Value::CallRef(x, _) => ok = local_closure_confined(data, def_body, *x, memo, visiting),
             Value::Yield(_) | Value::Parallel(_) => ok = false,
             _ => {}
         }
@@ -83,17 +85,17 @@ pub(crate) fn effect_confined(
 /// or a bind of anything else, answers no: such a callee could be any function.
 fn local_closure_confined(
     data: &Data,
-    def: &crate::data::Definition,
+    def_body: &crate::data::Body,
     x: u16,
     memo: &mut crate::fxhash::FxHashMap<u32, bool>,
     visiting: &mut Vec<u32>,
 ) -> bool {
-    if def.variables.is_argument(x) {
+    if def_body.variables.is_argument(x) {
         return false;
     }
     let mut made: Vec<u32> = Vec::new();
     let mut other = false;
-    def.code().walk(&mut |n| {
+    def_body.code().walk(&mut |n| {
         if let Value::Set(to, rhs) = n
             && *to == x
             && !matches!(rhs.unspan(), Value::Null)

@@ -33,10 +33,11 @@ fn def_name(b: ir::Bundle, d: integer) -> text {
 // `buffer`: the function's hidden vector return buffer, -1 for none.
 pub fn buffer(b: ir::Bundle, d: integer) -> integer {
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   if len(def.returned) == 0 || !(binds::base(def.returned[0]!) is TyVector) {
     return -1;
   }
-  opt_hoist::retbuf_var(def)
+  opt_hoist::retbuf_var(def, def_body)
 }
 
 // `body_writes::views`: variable `x` and every variable whose type depends on one of these.
@@ -90,7 +91,7 @@ fn on(set: vector<boolean>, v: ir::Node) -> boolean {
 }
 
 fn is_loft_defined(b: ir::Bundle, d: integer) -> boolean {
-  d >= 0 && d < len(b.data.definitions) && binds::is_loft_defined(b.data.definitions[d]!)
+  d >= 0 && d < len(b.data.definitions) && binds::is_loft_defined(b.data.definitions[d]!, b.data.bodies[d]!)
 }
 
 // Scan every argument as an operand: none may be a view of the buffer.
@@ -285,7 +286,8 @@ pub fn eligible(b: ir::Bundle, d: integer, m: Memo) -> boolean {
     return m.known[d]! == 1;
   }
   def = b.data.definitions[d]!;
-  if !binds::is_loft_defined(def) {
+  def_body = b.data.bodies[d]!;
+  if !binds::is_loft_defined(def, def_body) {
     return false;
   }
   buf = buffer(b, d);
@@ -294,9 +296,9 @@ pub fn eligible(b: ir::Bundle, d: integer, m: Memo) -> boolean {
     return false;
   }
   m.known[d] = 1;
-  s = Scan { f: def.variables, buf: buf, vb: views(def.variables, buf), written: false, why: "" };
+  s = Scan { f: def_body.variables, buf: buf, vb: views(def_body.variables, buf), written: false, why: "" };
   // The body's tail is its last exit, unless it is a `return` the walk asks itself.
-  code = def.code[0] ?? ir::NdNull;
+  code = def_body.code[0] ?? ir::NdNull;
   tail_ok = match loop_shape::unspan(code) {
     NdBlock { block } => {
       ops = block[0].operators;
@@ -389,11 +391,11 @@ pub fn call_site(b: ir::Bundle, stmt: ir::Node, d: integer, m: Memo) -> Site {
   if opt_push::vector_path(b, dest, root) == "" {
     return decline(b, d, callee, "the destination is not a vector path");
   }
-  f = b.data.definitions[d]!.variables;
+  f = b.data.bodies[d]!.variables;
   own_buf = buffer(b, d);
   // A work buffer the caller lends (`@FR-R-WorkBuffer`) is this frame's alone, so no other
   // argument can be a view of it.
-  if f.variables[root]!.argument && (own_buf < 0 || !(views(f, own_buf)[root] ?? false)) && !opt_hoist::work_buffer_arg(b.data.definitions[d]!, root) {
+  if f.variables[root]!.argument && (own_buf < 0 || !(views(f, own_buf)[root] ?? false)) && !opt_hoist::work_buffer_arg(b.data.definitions[d]!, b.data.bodies[d]!, root) {
     return decline(b, d, callee, "the destination is a parameter");
   }
   reach = views(f, root);
@@ -491,7 +493,7 @@ fn window_of(b: ir::Bundle, d: integer, sizes: vector<integer>) -> integer {
     return -1;
   }
   sizes[d] = 0;
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   vb = views(def.variables, buf);
   code = def.code[0] ?? ir::NdNull;
   // Views the body binds itself (`v = OpGetField(B, …)`, `w = OpRefAlias(B)`).

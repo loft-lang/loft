@@ -53,11 +53,11 @@ impl Parser {
         let saved_ctx = self.context;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
         let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         if let Value::Block(bl) = &mut code
             && bl
                 .operators
@@ -75,10 +75,10 @@ impl Parser {
             }
             bl.result = synth_ref;
         }
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = saved_ctx;
     }
@@ -399,11 +399,11 @@ impl Parser {
         let saved_ctx = self.context;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
         let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         if let Value::Block(bl) = &mut code
             && let Some(last) = bl.operators.len().checked_sub(1)
         {
@@ -433,10 +433,10 @@ impl Parser {
                 });
             }
         }
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = saved_ctx;
     }
@@ -523,11 +523,11 @@ impl Parser {
         let saved_ctx = self.context;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
         let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         if let Value::Block(bl) = &mut code {
             if list {
                 let rebound = self.rebound_names(&bl.operators);
@@ -593,10 +593,10 @@ impl Parser {
                 }
             }
         }
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = saved_ctx;
     }
@@ -993,11 +993,11 @@ impl Parser {
         let saved_ctx = self.context;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
         let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         // Which locals did the template type as the type variable?  Those are the binds the
         // record lowering was written for; a local the template already typed as a collection
         // got that lowering at the parse and is left alone.  Vector OR keyed: `acc = init` in
@@ -1063,10 +1063,10 @@ impl Parser {
                 self.fill_return_copy(&mut bl.operators, &mut bl.result, owned, &yielded, views);
             }
         }
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = saved_ctx;
     }
@@ -1080,12 +1080,12 @@ impl Parser {
     /// record a name is bound to is copied by the bind itself.)
     pub(super) fn own_handed_values(&mut self, d_nr: u32) {
         let mut lends = false;
-        self.data.def(d_nr).code.walk(&mut |v| {
+        self.data.body(d_nr).code.walk(&mut |v| {
             lends |= self.lends_its_answer(v)
                 || matches!(v, Value::Set(_, rhs) if matches!(rhs.unspan(), Value::TupleGet(..)))
                 || matches!(v, Value::Block(b) if b.name == "tuple_member_copy");
         });
-        let vars = &self.data.def(d_nr).variables;
+        let vars = &self.data.body(d_nr).variables;
         lends |=
             (0..vars.count()).any(|v| crate::parser::vectors::is_collection(vars.tp(v).base()));
         if !lends || crate::env_once!(std::env::var_os("LOFT_NO_HANDED_COPY").is_some()) {
@@ -1094,10 +1094,10 @@ impl Parser {
         let saved_ctx = std::mem::replace(&mut self.context, d_nr);
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         let mut backings = Vec::new();
         let again = self.rewritten_names(&code, true);
         code.map_nodes(&mut |v| match v {
@@ -1144,10 +1144,10 @@ impl Parser {
                 bl.operators.insert(0, crate::data::v_set(w, Value::Null));
             }
         }
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = saved_ctx;
     }
@@ -2489,11 +2489,11 @@ impl Parser {
         let saved_ctx = self.context;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
         let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         if let Value::Block(bl) = &mut code
             && !bl.operators.is_empty()
         {
@@ -2506,10 +2506,10 @@ impl Parser {
             }
             self.literal_exits_into_buffer(l);
         }
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = saved_ctx;
     }
@@ -2533,11 +2533,11 @@ impl Parser {
         // `Default`, so a swap, not a take).
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = d_nr;
         let mut code =
-            std::mem::replace(&mut self.data.definitions[d_nr as usize].code, Value::Null);
+            std::mem::replace(&mut self.data.bodies[d_nr as usize].code, Value::Null);
         if let Value::Block(bl) = &mut code {
             let l = &mut bl.operators;
             // Same gate as parse_block's `do_tret_bind`: a promotable text tail.
@@ -2652,10 +2652,10 @@ impl Parser {
         }
         // Restore: move code back, swap the (now-promoted) monomorph vars back
         // into `def.variables`, reset context.
-        self.data.definitions[d_nr as usize].code = code;
+        self.data.bodies[d_nr as usize].code = code;
         std::mem::swap(
             &mut self.vars,
-            &mut self.data.definitions[d_nr as usize].variables,
+            &mut self.data.bodies[d_nr as usize].variables,
         );
         self.context = saved_ctx;
     }
@@ -2864,6 +2864,7 @@ impl<'a> ViewWalk<'a> {
             return false;
         }
         let callee = self.data.def(d);
+        let callee_body = self.data.body(d);
         let heap: Vec<u16> = callee
             .attributes
             .iter()
@@ -2893,7 +2894,7 @@ impl<'a> ViewWalk<'a> {
         if callee.def_type != crate::data::DefType::Generic {
             return false;
         }
-        let Value::Block(bl) = &callee.code else {
+        let Value::Block(bl) = &callee_body.code else {
             return false;
         };
         let params: Vec<u16> = (0..callee.attributes.len())
@@ -2916,7 +2917,7 @@ impl<'a> ViewWalk<'a> {
             self_d: d,
             assumed: &assumed,
             whole_bind_views: self.whole_bind_views,
-            vars: &callee.variables,
+            vars: &callee_body.variables,
         };
         let mut acc = (false, true);
         let n = bl.operators.len();

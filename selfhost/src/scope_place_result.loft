@@ -296,11 +296,11 @@ fn code_of(b: ir::Bundle, bs: Bodies, nr: integer) -> ir::Node {
   if scope_fn::has(bs.refused_nrs, nr) {
     bs.stale = true;
   }
-  b.data.definitions[nr]!.code[0] ?? ir::NdNull
+  b.data.bodies[nr]!.code[0] ?? ir::NdNull
 }
 
 fn vars_of(b: ir::Bundle, bs: Bodies, nr: integer) -> ir::Function {
-  if nr == bs.d_nr { bs.f } else { b.data.definitions[nr]!.variables }
+  if nr == bs.d_nr { bs.f } else { b.data.bodies[nr]!.variables }
 }
 
 // ---- the admission ----------------------------------------------------------------------------
@@ -499,7 +499,7 @@ fn callee_writes_buffer_at_every_exit(b: ir::Bundle, bs: Bodies, fn_nr: integer,
 
 // The same clause of a function's own body, as a header carries it (`writes_buffer`).
 pub fn writes_buffer_at_every_exit(b: ir::Bundle, fn_nr: integer, buf_idx: integer) -> boolean {
-  f = b.data.definitions[fn_nr]!.variables;
+  f = b.data.bodies[fn_nr]!.variables;
   callee_writes_buffer_at_every_exit(b, Bodies { d_nr: -1, code: ir::NdNull, f: f, refused_nrs: [] }, fn_nr, buf_idx)
 }
 
@@ -520,7 +520,8 @@ pub fn callee_keeps_an_offered_record(b: ir::Bundle, fn_nr: integer, buf_idx: in
     return placed!;
   }
   def = b.data.definitions[fn_nr]!;
-  bs = Bodies { d_nr: -1, code: ir::NdNull, f: def.variables, refused_nrs: [] };
+  def_body = b.data.bodies[fn_nr]!;
+  bs = Bodies { d_nr: -1, code: ir::NdNull, f: def_body.variables, refused_nrs: [] };
   if !callee_writes_buffer_at_every_exit(b, bs, fn_nr, buf_idx) {
     return false;
   }
@@ -528,10 +529,10 @@ pub fn callee_keeps_an_offered_record(b: ir::Bundle, fn_nr: integer, buf_idx: in
   if attr == null {
     return false;
   }
-  buf = scope_fn::var(def.variables, attr!.name);
+  buf = scope_fn::var(def_body.variables, attr!.name);
   database = scope_fn::def_nr(b, "OpDatabase");
   offered = scope_fn::def_nr(b, "OpConvBoolFromRef");
-  buf >= 0 && mints_behind_offer(b, def.code[0] ?? ir::NdNull, buf, false, database, offered)
+  buf >= 0 && mints_behind_offer(b, def_body.code[0] ?? ir::NdNull, buf, false, database, offered)
 }
 
 fn on_buf(args: vector<ir::Node>, buf: integer) -> boolean {

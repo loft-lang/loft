@@ -40,7 +40,7 @@ struct ValSeqOut {
 // bind leaves what that record owned unreleased; a release of a slot whose capture is a
 // PARAMETER frees what was the caller's store on the call that wrote it (`@FR-H-FreeTwice`).
 fn field_write_releases_displaced(r: Run, ops: vector<ir::Node>) {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   for op in ops {
     match binds::unspan_node(op) {
       NdIf { t: rt } => {
@@ -199,7 +199,7 @@ pub fn frame_reads(r: Run, s: State, holder: integer, value: ir::Node) {
   if env_on("LOFT_RECORDS_NO_FRAME_CLOSURE") {
     return;
   }
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   read: vector<integer> = [];
   given: vector<ir::Node> = [];
   match tail_value(value) {
@@ -353,12 +353,12 @@ fn tail_is_tuple(r: Run, v: ir::Node) -> boolean {
 
 // Is local `t` a hold of the compiler's, read out of a tuple around it (`_tuphold_1 = s.0`)?
 fn is_tuple_hold(r: Run, t: integer) -> boolean {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   t >= 0 && t < len(f.variables) && starts_with(f.variables[t]!.name, "_tuphold_")
 }
 
 fn member_is_nested_tuple(r: Run, t: integer, i: integer) -> boolean {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   if t < 0 || t >= len(f.variables) {
     return false;
   }
@@ -570,7 +570,7 @@ fn yield_is_call(n: ir::Node) -> boolean {
 // closure record it answers, never a store only another local holds (`mk(v, i)` names `v`'s
 // store, but the lambda captured a copy).
 fn fn_yield_stores(r: Run, st: State, value: Val, handed: vector<integer>) -> Val {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   out = value;
   for k in stores_of(value.pts) {
     other = false;
@@ -594,6 +594,7 @@ fn fn_yield_stores(r: Run, st: State, value: Val, handed: vector<integer>) -> Va
 
 fn sr_yield_handed_temps(b: ir::Bundle, d: integer, value: ir::Node) -> vector<integer> {
   def = b.data.definitions[d]!;
+  def_body = b.data.bodies[d]!;
   if len(def.returned) == 0 {
     return [];
   }
@@ -604,7 +605,7 @@ fn sr_yield_handed_temps(b: ir::Bundle, d: integer, value: ir::Node) -> vector<i
   if !ok {
     return [];
   }
-  f = def.variables;
+  f = def_body.variables;
   out = sr_collect_handed_temps(b, f, value, []);
   queue = out;
   qi = 0;
@@ -659,7 +660,7 @@ fn answer_source_of(r: Run, key: integer) -> integer {
 }
 
 fn member_is_fn(r: Run, t: integer, i: integer) -> boolean {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   if t < 0 || t >= len(f.variables) {
     return false;
   }
@@ -670,7 +671,7 @@ fn member_is_fn(r: Run, t: integer, i: integer) -> boolean {
 }
 
 fn member_is_heap(r: Run, t: integer, i: integer) -> boolean {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   if t < 0 || t >= len(f.variables) {
     return false;
   }
@@ -801,7 +802,7 @@ fn lease_copy(r: Run, st: State, node: ir::Node) {
       if !lease_on() {
         return;
       }
-      f = r.b.data.definitions[r.d_nr]!.variables;
+      f = r.b.data.bodies[r.d_nr]!.variables;
       if x < 0 || x >= len(f.variables) {
         return;
       }
@@ -906,7 +907,7 @@ fn tuple_witness(r: Run, s: State, arm: FirstArmDec, value: Val) {
     return;
   }
   base = arm.base;
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   if base < 0 || base >= len(f.variables) || base == VMAX {
     return;
   }
@@ -1056,7 +1057,7 @@ fn amp_param(b: ir::Bundle, d: integer, v: integer?) -> boolean {
   if v == null || d < 0 || d >= len(b.data.definitions) {
     return false;
   }
-  f = b.data.definitions[d]!.variables;
+  f = b.data.bodies[d]!.variables;
   v! >= 0 && v! < len(f.variables) && f.variables[v!]!.argument
     && (binds::base(f.variables[v!]!.type_def[0] ?? ir::TyVoid) is TyRefVar)
 }
@@ -1066,7 +1067,7 @@ fn local_link(b: ir::Bundle, d: integer, v: integer?) -> boolean {
   if v == null || d < 0 || d >= len(b.data.definitions) {
     return false;
   }
-  f = b.data.definitions[d]!.variables;
+  f = b.data.bodies[d]!.variables;
   v! >= 0 && v! < len(f.variables) && !f.variables[v!]!.argument
     && (binds::base(f.variables[v!]!.type_def[0] ?? ir::TyVoid) is TyRefVar)
 }
@@ -1148,7 +1149,7 @@ fn link_install_from(r: Run, x: integer, seen: vector<integer>) -> integer? {
     return null;
   }
   seen += [x];
-  def = r.b.data.definitions[r.d_nr]!;
+  def = r.b.data.bodies[r.d_nr]!;
   f = def.variables;
   if x < 0 || x >= len(f.variables) || len(def.code) == 0 {
     return null;
@@ -1188,7 +1189,7 @@ fn link_install_from(r: Run, x: integer, seen: vector<integer>) -> integer? {
 // A whole write `x = val` through the link `x` to `t`
 // (`@FR-B-Ref-Write`); a by-value parameter is never linked whole (`@FR-B-Ref-Source`).
 fn link_write(r: Run, x: integer, t: integer, val: ir::Node, val_nid: integer, st_in: State) -> StepOut? {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   if x < 0 || x >= len(f.variables) {
     return null;
   }
@@ -1286,7 +1287,7 @@ struct SpecialRes {
 }
 
 fn reassign_special(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::Node, val_nid: integer, st: State) -> SpecialRes {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   if x < 0 || x >= len(f.variables) {
     return SpecialRes { handled: false, out: null, st: st };
   }
@@ -1581,7 +1582,7 @@ fn reassign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::
 
 #long "inherited"
 fn assign_var(r: Run, node: ir::Node, node_nid: integer, x: integer, val: ir::Node, val_nid: integer, st: State) -> StepOut? {
-  f = r.b.data.definitions[r.d_nr]!.variables;
+  f = r.b.data.bodies[r.d_nr]!.variables;
   tp_x = if x >= 0 && x < len(f.variables) { f.variables[x]!.type_def[0] ?? ir::TyVoid } else { ir::TyVoid };
   val_u = binds::unspan_node(val);
   val_u_nid = unspan_nid(val, val_nid);
@@ -2980,7 +2981,7 @@ fn eval_node(r: Run, v: ir::Node, nid: integer, st_in: State) -> StepOut? {
       StepOut { st: st, val: val_null() }
     }
     NdTuplePut { var: t, idx: i, inner: x } => {
-      f = r.b.data.definitions[r.d_nr]!.variables;
+      f = r.b.data.bodies[r.d_nr]!.variables;
       local = !iset_has(r.params, t) && t >= 0 && t < len(f.variables);
       // A whole inner tuple put there (`t.0 = (x, 4)`) stays the local's: its members are joined
       // as a nested literal's are, not handed on.

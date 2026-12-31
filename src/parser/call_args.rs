@@ -872,12 +872,14 @@ impl Parser {
             return ret;
         };
         let def = self.data.def(d_nr);
+        let def_body = self.data.body(d_nr);
+        let def_body = self.data.body(d_nr);
         // A JOIN counts as well as a plain place.  Read as OWNED, the arm that yields the
         // CAPTURE is a use-after-free the moment the caller rebinds (loft#1186's present arm,
         // and loft#1181's mechanism one shape over).  Read as a borrow, the arm that MINTS
         // still has an owner: a caller through a function value owns the answer whichever arm
         // made it (@FR-O-Opaque).  See `formal/closures-history.md` D-clo-13, @PLN150.
-        let place_tail = self.tail_is_a_place(def) || self.tail_joins_with_a_place(def);
+        let place_tail = self.tail_is_a_place(def, def_body) || self.tail_joins_with_a_place(def_body);
         let copies = self.answers_its_buffer(d_nr);
         let kept: Vec<u16> = dep
             .as_attr_indices()
@@ -925,8 +927,8 @@ impl Parser {
     ///
     /// Reads through the projection ops and `OpGetDbRef`, which is how a capture is read out
     /// of the closure record.
-    pub(super) fn tail_is_a_place(&self, def: &crate::data::Definition) -> bool {
-        self.tail_place_root(def).is_some()
+    pub(super) fn tail_is_a_place(&self, def: &crate::data::Definition, def_body: &crate::data::Body) -> bool {
+        self.tail_place_root(def_body).is_some()
     }
 
     /// Does this body's tail JOIN, with at least one arm a place?
@@ -939,8 +941,8 @@ impl Parser {
     ///
     /// Looks through the value-block wrappers a lowered `??` puts in the way, and asks only
     /// about the ARMS: a join two of whose arms mint is not this question.
-    pub(super) fn tail_joins_with_a_place(&self, def: &crate::data::Definition) -> bool {
-        let Value::Block(bl) = def.code() else {
+    pub(super) fn tail_joins_with_a_place(&self, def_body: &crate::data::Body) -> bool {
+        let Value::Block(bl) = def_body.code() else {
             return false;
         };
         let Some(tail) = bl.operators.last() else {
@@ -991,8 +993,8 @@ impl Parser {
     }
 
     /// The root variable of a PLACE tail — `None` when the tail is not a place.
-    pub(super) fn tail_place_root(&self, def: &crate::data::Definition) -> Option<u16> {
-        let Value::Block(bl) = def.code() else {
+    pub(super) fn tail_place_root(&self, def_body: &crate::data::Body) -> Option<u16> {
+        let Value::Block(bl) = def_body.code() else {
             return None;
         };
         let tail = bl.operators.last()?;

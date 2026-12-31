@@ -114,7 +114,7 @@ fn context<'a>(data: &'a Data, caller: u32, kept: &'a crate::fxhash::FxHashSet<u
     SiteCx {
         data,
         caller,
-        function: &data.def(caller).variables,
+        function: &data.body(caller).variables,
         loop_kept: kept,
         mixed: std::cell::OnceCell::new(),
     }
@@ -208,7 +208,7 @@ fn one_name(cx: &SiteCx, t: u16) -> bool {
                 .depend()
                 .iter()
                 .all(|&d| d == t || d & 0x8000 != 0 || vars.label(d).starts_with("___clos_"))
-                && crate::scopes::leaves_with(cx.data, vars, cx.data.def(cx.caller).code(), t))
+                && crate::scopes::leaves_with(cx.data, vars, cx.data.body(cx.caller).code(), t))
         && !(0..vars.count())
             .any(|w| w != t && is_fn_ref(vars.tp(w)) && vars.tp(w).depend().contains(&t))
         && !cx.mixes_ownership(t)
@@ -290,7 +290,7 @@ fn sites(cx: &SiteCx, copies: &dyn Fn(u16) -> bool) -> HashMap<usize, Hand> {
         if let Value::Set(u, rhs) = n
             && let Some(call) = called(rhs)
         {
-            let code = cx.data.def(cx.caller).code();
+            let code = cx.data.body(cx.caller).code();
             let beyond = |v: u16| {
                 let (named, all) = mentions(code, v);
                 pass.is_some_and(|pass| {
@@ -332,7 +332,7 @@ fn sites(cx: &SiteCx, copies: &dyn Fn(u16) -> bool) -> HashMap<usize, Hand> {
         n.for_each_child(&mut |c| visit(cx, c, pass, copies, out));
     }
     let mut out = HashMap::default();
-    let code = cx.data.def(cx.caller).code();
+    let code = cx.data.body(cx.caller).code();
     visit(cx, code, None, copies, &mut out);
     if is_fn_ref(cx.data.def(cx.caller).returned()) {
         crate::scopes::any_exit(code, &mut |e| {
@@ -481,7 +481,7 @@ fn bind_in_arms(data: &mut Data, caller: u32) {
         let cx = context(data, caller, &kept);
         let mut found: HashMap<usize, bool> = HashMap::default();
         let mut bound = crate::fxhash::FxHashSet::default();
-        data.def(caller).code.walk(&mut |n| {
+        data.body(caller).code.walk(&mut |n| {
             if let Value::Set(u, rhs) = n {
                 if is_fn_ref(cx.function.tp(*u)) && branches(rhs) && takes_in_an_arm(&cx, rhs) {
                     found.insert(std::ptr::from_ref(&**rhs) as usize, !bound.contains(u));
@@ -492,9 +492,9 @@ fn bind_in_arms(data: &mut Data, caller: u32) {
         found
     };
     if !found.is_empty() {
-        let mut code = std::mem::replace(&mut data.definitions[caller as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[caller as usize].code, Value::Null);
         apply(&mut code, &found);
-        data.definitions[caller as usize].code = code;
+        data.bodies[caller as usize].code = code;
     }
 }
 
@@ -541,8 +541,7 @@ pub(super) fn hand_over(data: &mut Data, caller: u32, masks: &mut Vec<u64>) -> V
     let mut made = Vec::new();
     if off()
         || !data
-            .def(caller)
-            .code
+            .body(caller).code
             .any_node(&mut |n| matches!(n, Value::CallRef(..)))
     {
         return made;
@@ -584,11 +583,11 @@ pub(super) fn hand_over(data: &mut Data, caller: u32, masks: &mut Vec<u64>) -> V
     if found.is_empty() {
         return made;
     }
-    let mut code = std::mem::replace(&mut data.definitions[caller as usize].code, Value::Null);
+    let mut code = std::mem::replace(&mut data.bodies[caller as usize].code, Value::Null);
     apply(&mut code, &found, &mut |n, hand| {
         wrap(&types, n, hand, &copies, masks);
     });
-    data.definitions[caller as usize].code = code;
+    data.bodies[caller as usize].code = code;
     made
 }
 

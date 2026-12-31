@@ -354,7 +354,8 @@ impl<'m> Facts<'m> {
             return f.clone();
         }
         let def = data.def(d);
-        let (origin, fact) = if matches!(def.code(), Value::Null) {
+        let def_body = data.body(d);
+        let (origin, fact) = if matches!(def_body.code(), Value::Null) {
             (Origin::Native, k.native(def))
         } else if !self.guard(K::SCOPE).insert(d) {
             (Origin::Cycle, k.on_cycle())

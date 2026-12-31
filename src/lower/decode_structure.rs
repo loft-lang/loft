@@ -461,7 +461,7 @@ impl PWalk<'_> {
     }
 
     fn name(&self, v: u16) -> String {
-        self.data.def(self.d).variables().name(v).to_string()
+        self.data.body(self.d).variables().name(v).to_string()
     }
 
     fn kind(&self, v: u16) -> Kind {
@@ -704,12 +704,13 @@ impl PWalk<'_> {
 
     fn call_args(&mut self, args: &[Value]) {
         let def = self.data.def(self.d);
+        let def_body = self.data.body(self.d);
         for (i, a) in args.iter().enumerate() {
             let Some(attr) = def.attributes().get(i) else {
                 self.fail(|| "a recursive call with more arguments than parameters".into());
                 return;
             };
-            let pv = def.variables().var(attr.var_name());
+            let pv = def_body.variables().var(attr.var_name());
             if pv == self.p.frame {
                 if !is_var(a, self.p.frame) {
                     self.fail(|| "a recursive call hands on another frame".into());
@@ -922,7 +923,8 @@ fn producer_params(
     prod: &mut Producer,
 ) -> Result<(), String> {
     let def = data.def(def_nr);
-    let vars = def.variables();
+    let def_body = data.body(def_nr);
+    let vars = def_body.variables();
     let frames = dv.bparams.get(&def_nr).cloned().unwrap_or_default();
     let mut frame = None;
     for (i, attr) in def.attributes().iter().enumerate() {
@@ -1001,7 +1003,8 @@ fn producer_layout(stores: &Stores, dv: &DvPlan, prod: &mut Producer) -> Result<
 /// tree being built.
 fn producer_kinds(data: &Data, def_nr: u32, prod: &Producer) -> HashMap<u16, Kind> {
     let def = data.def(def_nr);
-    let vars = def.variables();
+    let def_body = data.body(def_nr);
+    let vars = def_body.variables();
     let mut kinds: HashMap<u16, Kind> = HashMap::default();
     for v in 0..vars.count() {
         let tp = vars.tp(v);
@@ -1012,7 +1015,7 @@ fn producer_kinds(data: &Data, def_nr: u32, prod: &Producer) -> HashMap<u16, Kin
         } else if v != prod.retbuf
             && record_tp(data, tp) == Some(prod.d_tp)
             && !vars.is_argument(v)
-            && def.code().any_node(&mut |n| {
+            && def_body.code().any_node(&mut |n| {
                 matches!(n, Value::Set(x, rhs) if *x == v
                     && matches!(rhs.unspan(), Value::Call(op, _) if *op == def_nr))
             })
@@ -1033,10 +1036,11 @@ fn producer_kinds(data: &Data, def_nr: u32, prod: &Producer) -> HashMap<u16, Kin
 /// hands over are the vector's, in order.
 fn appended_only(data: &Data, def_nr: u32, prod: &Producer) -> Result<(), String> {
     let def = data.def(def_nr);
+    let def_body = data.body(def_nr);
     for locals in prod.walked.values() {
         for local in locals {
             let mut only = true;
-            def.code().any_node(&mut |n| {
+            def_body.code().any_node(&mut |n| {
                 if let Value::Call(op, args) = n
                     && args.iter().any(|arg| is_var(arg, *local))
                     && !matches!(
@@ -1057,7 +1061,7 @@ fn appended_only(data: &Data, def_nr: u32, prod: &Producer) -> Result<(), String
             if !only {
                 return Err(format!(
                     "`{}` is changed other than by an append",
-                    def.variables().name(*local)
+                    def_body.variables().name(*local)
                 ));
             }
         }
@@ -1068,11 +1072,12 @@ fn appended_only(data: &Data, def_nr: u32, prod: &Producer) -> Result<(), String
 /// Admit `def_nr` as a producer.
 fn producer(data: &Data, stores: &Stores, dv: &DvPlan, def_nr: u32) -> Result<Producer, String> {
     let def = data.def(def_nr);
+    let def_body = data.body(def_nr);
     let Some(rb) = crate::opt::attrs::ret_buffer_attr(def) else {
         return Err("answers no record through a buffer".into());
     };
     let mut prod = Producer {
-        retbuf: def.variables().var(def.attributes()[rb].var_name()),
+        retbuf: def_body.variables().var(def.attributes()[rb].var_name()),
         d_tp: record_tp(data, def.returned()).ok_or("its result names no record")?,
         ..Producer::default()
     };
@@ -1085,7 +1090,7 @@ fn producer(data: &Data, stores: &Stores, dv: &DvPlan, def_nr: u32) -> Result<Pr
         .map(|(v, _)| *v)
         .collect();
     let mut total = HashMap::default();
-    mentions(def.code(), &mut total);
+    mentions(def_body.code(), &mut total);
     let mut walk = PWalk {
         data,
         d: def_nr,
@@ -1098,7 +1103,7 @@ fn producer(data: &Data, stores: &Stores, dv: &DvPlan, def_nr: u32) -> Result<Pr
         elms: HashMap::default(),
         why: None,
     };
-    walk.stmt(def.code());
+    walk.stmt(def_body.code());
     if let Some(why) = walk.why {
         return Err(why);
     }
@@ -1132,8 +1137,7 @@ pub fn plan(data: &Data, stores: &Stores, dv: &DvPlan) -> PsPlan {
         }
         // A producer calls itself: a decoder is recursive.
         let recursive = data
-            .def(*d)
-            .code()
+            .body(*d).code()
             .any_node(&mut |n| matches!(n, Value::Call(g, _) if g == d));
         if !recursive {
             continue;

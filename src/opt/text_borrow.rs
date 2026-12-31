@@ -120,8 +120,9 @@ pub fn borrowed_text_walks(
     tables: &BTreeMap<u16, SplitTable>,
 ) -> HashMap<u16, TextBorrow> {
     let def = data.def(def_nr);
-    let vars = def.variables();
-    let body = def.code();
+    let def_body = data.body(def_nr);
+    let vars = def_body.variables();
+    let body = def_body.code();
     let trace = std::env::var("LOFT_TRACE_TEXT_BORROW").is_ok();
     let mut out = HashMap::new();
     if body.any_node(&mut |n| matches!(n, Value::Yield(_))) {
@@ -206,8 +207,9 @@ pub fn versioned_text_walks(
     tables: &BTreeMap<u16, SplitTable>,
 ) -> HashMap<u16, u16> {
     let def = data.def(def_nr);
-    let vars = def.variables();
-    let body = def.code();
+    let def_body = data.body(def_nr);
+    let vars = def_body.variables();
+    let body = def_body.code();
     let trace = std::env::var("LOFT_TRACE_TEXT_BORROW").is_ok();
     let mut out = HashMap::new();
     let Some(rb) = crate::opt::attrs::retbuf_var(data, def_nr) else {

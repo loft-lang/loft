@@ -51,19 +51,20 @@ pub fn bind_apart(b: ir::Bundle, from: integer) {
   }
   for d_nr in from..len(b.data.definitions) {
     for d in b.data.definitions[d_nr..d_nr + 1] {
-      if d.def_type != 1 || len(d.code) == 0 {
+      d_body = &b.data.bodies[d_nr]!;
+      if d.def_type != 1 || len(d_body.code) == 0 {
         continue;
       }
-      asked = [for x in d.variables.variables if is_asked(b, d.variables, x#index) { x#index }];
+      asked = [for x in d_body.variables.variables if is_asked(b, d_body.variables, x#index) { x#index }];
       if len(asked) == 0 {
         continue;
       }
       c = Cut { get_field: scope_fn::def_nr(b, "OpGetField"), set_ref: scope_fn::def_nr(b, "OpSetDbRef"), minted: [] };
-      code = d.code[0]!;
+      code = d_body.code[0]!;
       for q in asked {
-        code = at_home(b, code, q, d.variables, c);
+        code = at_home(b, code, q, d_body.variables, c);
       }
-      d.code = [scope_arm_binds::declared(code, c.minted)];
+      d_body.code = [scope_arm_binds::declared(code, c.minted)];
     }
   }
 }

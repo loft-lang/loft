@@ -42,7 +42,7 @@ pub(super) fn value_struct_copy(data: &mut Data, fresh: &[u32]) {
         {
             continue;
         }
-        let mut code = data.definitions[d_nr as usize].code.clone();
+        let mut code = data.bodies[d_nr as usize].code.clone();
         // The walk needs `&mut Data` to mint its source temp, so the taint oracle's view of the
         // body is taken HERE, once, rather than re-borrowed inside it.
         let body_snapshot = code.clone();
@@ -53,7 +53,7 @@ pub(super) fn value_struct_copy(data: &mut Data, fresh: &[u32]) {
         // alias edges so mutating one co-alias taints the shared backing. A value-struct view-bind
         // is left as a zero-cost view iff neither the local nor any base variable is tainted.
         let tainted = vs_scope_taint(std::slice::from_ref(&code), data);
-        let read_behind = read_behind_a_coalesce(&code, &data.def(d_nr).variables);
+        let read_behind = read_behind_a_coalesce(&code, &data.body(d_nr).variables);
         let ops = VsCopyOps {
             database: op_database,
             copy_record: op_copy_record,
@@ -68,13 +68,12 @@ pub(super) fn value_struct_copy(data: &mut Data, fresh: &[u32]) {
             continue;
         }
         null_copies_first(&mut code, &cleared, &read_behind);
-        data.definitions[d_nr as usize].code = code;
+        data.bodies[d_nr as usize].code = code;
         // Clear each copied local's VIEW dep so it frees as an owned store (no leak, no
         // double-free): the local now owns a fresh copy, not a borrow into the source.
         for v in cleared {
-            if let Type::Reference(p, _) = *data.def(d_nr).variables.tp(v) {
-                data.definitions[d_nr as usize]
-                    .variables
+            if let Type::Reference(p, _) = *data.body(d_nr).variables.tp(v) {
+                data.bodies[d_nr as usize].variables
                     .set_type(v, Type::Reference(p, Deps::none()));
             }
             // …and the `skip_free` mark with it.  The PARSER sets it on a `??` temp whose
@@ -86,7 +85,7 @@ pub(super) fn value_struct_copy(data: &mut Data, fresh: &[u32]) {
             // The dep and the mark are two spellings of ONE fact — "does this variable own its
             // store?" — so the site that changes the first owes the second.  Clearing them
             // together here is what keeps them from drifting again.
-            data.definitions[d_nr as usize].variables.clear_skip_free(v);
+            data.bodies[d_nr as usize].variables.clear_skip_free(v);
         }
     }
 }
@@ -150,7 +149,7 @@ fn null_copies_first(code: &mut Value, copied: &[u16], read_behind: &HashSet<u16
 /// and a call's result or a `??` may hand the temp a store of its own: those
 /// keep the destination's type.
 fn vs_source_temp(data: &mut Data, d_nr: u32, vv: u16, source: &Value) -> u16 {
-    let mut view_type = data.def(d_nr).variables.tp(vv).clone();
+    let mut view_type = data.body(d_nr).variables.tp(vv).clone();
     let root = if matches!(source.unspan(), Value::Var(_)) {
         None
     } else {
@@ -170,12 +169,10 @@ fn vs_source_temp(data: &mut Data, d_nr: u32, vv: u16, source: &Value) -> u16 {
         };
     }
     let src_name = format!("__vs_src_{vv}");
-    let src_tmp = data.definitions[d_nr as usize]
-        .variables
+    let src_tmp = data.bodies[d_nr as usize].variables
         .add_temp_var(&src_name, &view_type);
     if root.is_some() {
-        data.definitions[d_nr as usize]
-            .variables
+        data.bodies[d_nr as usize].variables
             .set_skip_free(src_tmp);
     }
     src_tmp
@@ -411,9 +408,9 @@ fn vs_copy_walk(
             // carrier of a place handed to a `&` parameter — so its bind copies nothing
             // (`@FR-B-Ref-Intro`, `@FR-B-Ref-Lvalue`); copied, the writes through it went to
             // the copy and the place kept its value (P5-D2).
-            let links_the_place = data.def(d_nr).variables.is_amp_link(vv)
-                || data.def(d_nr).variables.is_place_argument_link(vv);
-            if let Type::Reference(p, _) = *data.def(d_nr).variables.tp(vv)
+            let links_the_place = data.body(d_nr).variables.is_amp_link(vv)
+                || data.body(d_nr).variables.is_place_argument_link(vv);
+            if let Type::Reference(p, _) = *data.body(d_nr).variables.tp(vv)
                 && data.is_value_struct(p)
                 && !links_the_place
                 && matches!(

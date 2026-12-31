@@ -287,15 +287,16 @@ fn check_writes(b: ir::Bundle, writes: vector<ir::Node>, buf: integer, params: v
 // is none.
 fn admit(b: ir::Bundle, d: integer, pre_inline: boolean) -> Ctor? {
   def = b.data.definitions[d]!;
-  if def.def_type != 1 || len(def.code) == 0 {
+  def_body = b.data.bodies[d]!;
+  if def.def_type != 1 || len(def_body.code) == 0 {
     return null;
   }
-  body_ops = match def.code[0]! { NdBlock { block } => block[0]!.operators, _ => return null };
+  body_ops = match def_body.code[0]! { NdBlock { block } => block[0]!.operators, _ => return null };
   bi = opt_vr_shape::ret_buffer_attr(def);
   if bi < 0 || bi + 1 != len(def.attributes) {
     return null;
   }
-  fv = def.variables;
+  fv = def_body.variables;
   params: vector<integer> = [];
   for a in def.attributes {
     v = var_named(fv, a.name);
@@ -765,7 +766,7 @@ fn has_pair(p: Pairs, t: integer, buf: integer) -> boolean {
 // The call sites in `caller` whose target and buffer pass the whole-body checks, as
 // `(target, buffer)` pairs.
 fn admitted_sites(b: ir::Bundle, caller: integer, body: ir::Node, ctors: vector<Ctor>) -> Pairs {
-  f = b.data.definitions[caller]!.variables;
+  f = b.data.bodies[caller]!.variables;
   sets: vector<integer> = [for _ in f.variables { 0 }];
   count_sets(body, sets);
   out = Pairs { v: [] };
@@ -873,11 +874,12 @@ pub fn rewrite_program(b: ir::Bundle, observes_entries: boolean = false) -> inte
   free_ref = lower::find(b, "OpFreeRef") ?? -1;
   total = 0;
   for def in b.data.definitions {
+    def_body = &b.data.bodies[def#index]!;
     caller = def#index;
-    if !ir_pass_tree::has_body(def) {
+    if !ir_pass_tree::has_body(def, def_body) {
       continue;
     }
-    body = def.code[0]!;
+    body = def_body.code[0]!;
     if blocked(body) || !calls_ctor(body, ctors, caller) {
       continue;
     }
@@ -886,7 +888,7 @@ pub fn rewrite_program(b: ir::Bundle, observes_entries: boolean = false) -> inte
     if len(done) == 0 {
       continue;
     }
-    f = &b.data.definitions[caller].variables;
+    f = &b.data.bodies[caller].variables;
     if f == null {
       continue;
     }
@@ -926,7 +928,7 @@ fn rewrite_gated(b: ir::Bundle, caller: integer, body_in: ir::Node, ctors: vecto
     for x in w.done {
       code = retire_buffer(b, code, x.target, x.buf, free_ref);
     }
-    b.data.definitions[caller].code = [code];
+    b.data.bodies[caller].code = [code];
     kept: vector<ir_loop_records::LoopRecord> = if loop_record_off() { [] } else { ir_loop_records::loop_records(b, caller) };
     lost = Pairs { v: [] };
     for x in w.done {
@@ -957,7 +959,7 @@ fn rewrite_gated(b: ir::Bundle, caller: integer, body_in: ir::Node, ctors: vecto
     ok_sites = nk;
   }
   if len(ok_sites.v) == 0 {
-    b.data.definitions[caller].code = [orig[0]!];
+    b.data.bodies[caller].code = [orig[0]!];
   }
   []
 }

@@ -147,7 +147,7 @@ fn held_argument(e: el::El, vars: el_vars::Vars, given: ir::Node, tp: ir::TypeT)
     answer_homes(e, vars, given, homes);
   }
   // A closure a call makes is owned as a record it makes is.
-  made = t is TyFunction && match el_ir::unspan(given) { NdCall { def_nr } => el_ex_null::loft_defined(el::def(e, def_nr)), _ => false };
+  made = t is TyFunction && match el_ir::unspan(given) { NdCall { def_nr } => el_ex_null::loft_defined(el::def(e, def_nr), el::body(e, def_nr)), _ => false };
   w = -1;
   value = given;
   held_tp = tp;
@@ -171,7 +171,7 @@ fn held_argument(e: el::El, vars: el_vars::Vars, given: ir::Node, tp: ir::TypeT)
 fn made_record(e: el::El, n: ir::Node) -> ir::TypeT {
   match el_ir::unspan(n) {
     NdCall { def_nr: made } => {
-      if !el_ex_null::loft_defined(el::def(e, made)) || el::def(e, made).returned_ref {
+      if !el_ex_null::loft_defined(el::def(e, made), el::body(e, made)) || el::def(e, made).returned_ref {
         return ir::TyVoid;
       }
       rt = el::def(e, made).returned[0] ?? ir::TyVoid;

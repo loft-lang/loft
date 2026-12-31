@@ -3306,5 +3306,5 @@ pub fn interface_extends(e: El, sub: integer, sup: integer) -> boolean {
 // `Data::loft_defined`'s body half, asked by a CALLER: callee `d` has a loft body here, or the
 // header sweep read one the body sweep has not reached yet (`@FR-F-Order`).
 pub fn bodied(el: El, d: integer) -> boolean {
-  !((def(el, d).code[0] ?? ir::NdNull) is NdNull) || el.bodied_ahead.contains(d)
+  !((body(el, d).code[0] ?? ir::NdNull) is NdNull) || el.bodied_ahead.contains(d)
 }

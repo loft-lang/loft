@@ -422,7 +422,7 @@ fn cascade_does_more(b: ir::Bundle, d: integer, beside: vector<text>) -> boolean
   for nm in beside {
     release_only += [scope_fn::def_nr(b, nm)];
   }
-  code = b.data.definitions[cascade]!.code;
+  code = b.data.bodies[cascade]!.code;
   len(code) > 0 && runs_hooks(code[0]!, release_only)
 }
 

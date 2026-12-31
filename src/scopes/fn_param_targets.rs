@@ -38,10 +38,11 @@ impl<'a> FnParamTargets<'a> {
         let mut taken: HashMap<u32, u32> = HashMap::default();
         for d_nr in 0..data.definitions() {
             let def = data.def(d_nr);
+            let def_body = data.body(d_nr);
             if !def.is_loft_defined() {
                 continue;
             }
-            def.code.walk(&mut |v| {
+            def_body.code.walk(&mut |v| {
                 if let Value::Call(callee, args) = v {
                     calls
                         .entry(*callee)
@@ -52,7 +53,7 @@ impl<'a> FnParamTargets<'a> {
             note_taken(
                 data,
                 d_nr,
-                &def.code,
+                &def_body.code,
                 matches!(def.returned().base(), Type::Function(..)),
                 &mut taken,
             );
@@ -119,7 +120,7 @@ impl<'a> FnParamTargets<'a> {
             if !seen.insert((d, q)) {
                 continue;
             }
-            let function = &self.data.def(d).variables;
+            let function = &self.data.body(d).variables;
             if let Some(&taker) = self.taken.get(&d) {
                 return Err(format!(
                     "{} is taken as a value in {}",
@@ -160,7 +161,7 @@ impl<'a> FnParamTargets<'a> {
                     continue;
                 }
                 match arg.unspan() {
-                    Value::Var(v) if self.data.def(caller).variables.is_argument(*v) => {
+                    Value::Var(v) if self.data.body(caller).variables.is_argument(*v) => {
                         todo.push((caller, *v));
                     }
                     other => {
@@ -203,7 +204,7 @@ fn note_taken(
         returns_fn: bool,
         taken: &mut HashMap<u32, u32>,
     ) {
-        let function = &data.def(d_nr).variables;
+        let function = &data.body(d_nr).variables;
         match n {
             Value::Span(_) => {
                 n.for_each_child(&mut |c| visit(data, d_nr, c, fn_slot, returns_fn, taken));

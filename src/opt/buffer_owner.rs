@@ -59,6 +59,7 @@ pub fn owners(
     apr: &crate::opt::apart_records::RecPlan,
 ) -> HashMap<u16, Owner> {
     let def = data.def(d);
+    let def_body = data.body(d);
     let mut out: HashMap<u16, Owner> = HashMap::new();
     let mut claim = |v: u16, o: Owner| {
         out.entry(v).or_insert(o);
@@ -78,7 +79,7 @@ pub fn owners(
         claim(*v, Owner::LitHoist);
     }
     let mut in_hoisted: HashSet<u16> = HashSet::new();
-    def.code().walk(&mut |n| {
+    def_body.code().walk(&mut |n| {
         if let Value::Set(w, init) = n
             && lits.wrapped.contains(w)
         {

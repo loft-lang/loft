@@ -213,8 +213,8 @@ pub(super) fn take_in_arms(
             });
         });
         // A name another block binds too holds what those binds hand it.
-        if to != ret && binds(data.def(d_nr).code(), to) > here {
-            let held = reached(data.def(d_nr).code(), to, alias);
+        if to != ret && binds(data.body(d_nr).code(), to) > here {
+            let held = reached(data.body(d_nr).code(), to, alias);
             out.undecided
                 .extend(held.into_iter().filter(|v| released.contains(v)));
         }

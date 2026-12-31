@@ -55,14 +55,15 @@ pub(super) fn decide_record_tests(data: &mut Data, fresh: &[u32]) {
     }
     for &d_nr in fresh {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         if !matches!(def.def_type, DefType::Function) {
             continue;
         }
-        let vars = def.variables();
+        let vars = def_body.variables();
         if !(0..vars.next_var()).any(|v| is_record_local(vars, v)) {
             continue;
         }
-        let mut code = def.code.clone();
+        let mut code = def_body.code.clone();
         let mut walk = Presence {
             data,
             vars,
@@ -72,7 +73,7 @@ pub(super) fn decide_record_tests(data: &mut Data, fresh: &[u32]) {
         };
         walk.follow(&mut code, Some(Known::default()));
         if walk.changed {
-            data.definitions[d_nr as usize].code = code;
+            data.bodies[d_nr as usize].code = code;
         }
     }
 }

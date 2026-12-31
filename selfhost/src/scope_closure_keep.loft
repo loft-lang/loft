@@ -365,10 +365,11 @@ pub fn confined_records(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vecto
 pub fn all_closure_build_lines(b: ir::Bundle) -> vector<text> {
   out: vector<text> = [];
   for d in b.data.definitions {
-    if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") || len(d.variables.variables) == 0 || len(d.code) == 0 {
+    d_body = &b.data.bodies[d#index]!;
+    if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") || len(d_body.variables.variables) == 0 || len(d_body.code) == 0 {
       out += [""];
     } else {
-      out += [closure_build_lines(b, d.variables, d.code[0]!)];
+      out += [closure_build_lines(b, d_body.variables, d_body.code[0]!)];
     }
   }
   out
@@ -844,14 +845,15 @@ fn returns_or_calls(b: ir::Bundle, w: CWalk, callee: integer, arg: integer) -> b
     return (placed_bits(told!, arg) & RETURNS_OR_CALLS) != 0;
   }
   def = b.data.definitions[callee]!;
-  if !scope_fn::is_argument(def.variables, arg) || !(scope_fn::base(def.returned[0] ?? ir::TyVoid) is TyFunction) {
+  def_body = b.data.bodies[callee]!;
+  if !scope_fn::is_argument(def_body.variables, arg) || !(scope_fn::base(def.returned[0] ?? ir::TyVoid) is TyFunction) {
     return false;
   }
-  if len(def.code) == 0 {
+  if len(def_body.code) == 0 {
     return true;
   }
   asked: vector<integer> = [];
-  !escapes_in(b, w, def.code[0]!, arg, asked, true, true)
+  !escapes_in(b, w, def_body.code[0]!, arg, asked, true, true)
 }
 
 // Does `callee` only CALL its parameter `arg`, also
@@ -870,7 +872,7 @@ fn only_called_in(b: ir::Bundle, w: CWalk, callee: integer, arg: integer, asked:
   if told != null {
     return (placed_bits(told!, arg) & ONLY_CALLED) != 0;
   }
-  def = b.data.definitions[callee]!;
+  def = b.data.bodies[callee]!;
   if !scope_fn::is_argument(def.variables, arg) {
     return false;
   }
@@ -910,7 +912,7 @@ pub struct ClosureParam {
 // against it reads the same.  A parameter with neither bit is left out.
 pub fn closure_param_facts(b: ir::Bundle, d: integer) -> vector<ClosureParam> {
   out: vector<ClosureParam> = [];
-  f = b.data.definitions[d]!.variables;
+  f = b.data.bodies[d]!.variables;
   carriers = [for v in 0..scope_fn::count(f) if scope_fn::is_argument(f, v) && scope_displaced_closure::may_carry(b, scope_fn::tp(f, v), []) { v }];
   if len(carriers) == 0 {
     return out;
@@ -934,7 +936,8 @@ pub fn closure_param_facts(b: ir::Bundle, d: integer) -> vector<ClosureParam> {
 // one that closure captured.  A callee with no body here is not vouched for.
 pub fn only_calls_argument(b: ir::Bundle, callee: integer, arg: integer) -> boolean {
   d = b.data.definitions[callee]!;
-  if arg >= len(d.attributes) || ((d.code[0] ?? ir::NdNull) is NdNull && own::placed_fact(b, callee, CLOSURE_PARAMS) == null) {
+  d_body = b.data.bodies[callee]!;
+  if arg >= len(d.attributes) || ((d_body.code[0] ?? ir::NdNull) is NdNull && own::placed_fact(b, callee, CLOSURE_PARAMS) == null) {
     return false;
   }
   scalar = match scope_fn::base(d.attributes[arg]!.typedef[0] ?? ir::TyVoid) {
@@ -945,7 +948,7 @@ pub fn only_calls_argument(b: ir::Bundle, callee: integer, arg: integer) -> bool
   if !scalar {
     return false;
   }
-  w = make_cwalk(b, d.variables);
+  w = make_cwalk(b, d_body.variables);
   is_loft_fn(w, callee) && only_called(b, w, callee, arg)
 }
 
@@ -3410,11 +3413,12 @@ pub fn hand_over_owned_captures(b: ir::Bundle, from: integer, settled: vector<bo
     return;
   }
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     i = d#index;
-    if i < from || !(settled[i] ?? false) || d.def_type != 1 || len(d.code) == 0 {
+    if i < from || !(settled[i] ?? false) || d.def_type != 1 || len(d_body.code) == 0 {
       continue;
     }
-    holds = owner_holds(d.code[0]!, d.variables, ops.set_dbref);
+    holds = owner_holds(d_body.code[0]!, d_body.variables, ops.set_dbref);
     if len(holds) == 0 {
       continue;
     }
@@ -3422,8 +3426,8 @@ pub fn hand_over_owned_captures(b: ir::Bundle, from: integer, settled: vector<bo
     for h in holds {
       scope_scan::set_add(caps, h.cap);
     }
-    nc = insert_handovers(b, d.code[0]!, holds, caps, ops);
-    b.data.definitions[i].code = [nc];
+    nc = insert_handovers(b, d_body.code[0]!, holds, caps, ops);
+    b.data.bodies[i].code = [nc];
   }
 }
 

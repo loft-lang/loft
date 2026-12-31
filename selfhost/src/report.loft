@@ -612,17 +612,17 @@ fn hidden(file: text) -> boolean {
 }
 
 // Single-function IR dump (`compile::show_code` for one definition `d`): `{header} {code}\n\n`.
-pub fn fn_ir_block(b: ir::Bundle, d: ir::Definition) -> text {
+pub fn fn_ir_block(b: ir::Bundle, d: ir::Definition, d_body: ir::Body) -> text {
   r = "{header(b, d)} ";
-  code = d.code[0];
+  code = d_body.code[0];
   if code != null {
-    show_code(b, d.variables, code, 0, false, r);
+    show_code(b, d_body.variables, code, 0, false, r);
   }
   r + "\n\n"
 }
 
 // Single-function variable slot table (`variables::dump_variables` for one definition `d`).
-pub fn fn_vars_table(d: ir::Definition) -> text {
+pub fn fn_vars_table(d: ir::Body) -> text {
   dashes = "";
   for _ in 0..70 {
     dashes += "-";
@@ -651,6 +651,7 @@ pub fn ir_report(b: ir::Bundle) -> text {
   }
   r = "";
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     if d.def_type != 1 && d.def_type != 2 {
       continue;
     }
@@ -658,9 +659,9 @@ pub fn ir_report(b: ir::Bundle) -> text {
       continue;
     }
     r += "{header(b, d)} ";
-    code = d.code[0];
+    code = d_body.code[0];
     if code != null {
-      show_code(b, d.variables, code, 0, false, r);
+      show_code(b, d_body.variables, code, 0, false, r);
     }
     r += "\n\n";
   }
@@ -693,13 +694,14 @@ pub fn types_report(b: ir::Bundle) -> text {
     dashes += "-";
   }
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") {
       continue;
     }
-    if hidden(d.position.file) || len(d.variables.variables) == 0 {
+    if hidden(d.position.file) || len(d_body.variables.variables) == 0 {
       continue;
     }
-    f = d.variables;
+    f = d_body.variables;
     r += "fn {d.name} -> {type_show(b, f, d.returned)}:\n";
     r += "  {"#":<4} {"arg":<4} {"name":<24} type [deps]\n";
     r += "  {dashes}\n";
@@ -768,13 +770,14 @@ pub fn slots_report(b: ir::Bundle) -> text {
     dashes += "-";
   }
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     if d.def_type != 1 || !d.name.starts_with("n_") || ir::def_label(d).starts_with("n___lambda_") {
       continue;
     }
-    if hidden(d.position.file) || len(d.variables.variables) == 0 {
+    if hidden(d.position.file) || len(d_body.variables.variables) == 0 {
       continue;
     }
-    f = d.variables;
+    f = d_body.variables;
     r += "fn {d.name}:\n";
     r += "  {"#":<4} {"arg":<4} {"name":<20} {"type":<14} {"scope":<6} slot\n";
     r += "  {dashes}\n";
@@ -842,7 +845,7 @@ fn one_line(b: ir::Bundle, f: ir::Function, n: ir::Node) -> text {
 }
 
 // A record's (or a field-carrying variant's) `[state]` lines: its layout facts, then each field's.
-fn record_state(b: ir::Bundle, d: ir::Definition) -> text {
+fn record_state(b: ir::Bundle, d: ir::Definition, d_body: ir::Body) -> text {
   r = "";
   df = identity_state(b, d);
   if len(d.bounds) > 0 {
@@ -870,8 +873,8 @@ fn record_state(b: ir::Bundle, d: ir::Definition) -> text {
     if a.pub_field { af += " pub_field"; }
     if a.value_const { af += " value_const"; }
     if a.fact != "" { af += " fact={a.fact}"; }
-    if len(a.check) > 0 && a.check[0] != null { af += " check={one_line(b, d.variables, a.check[0]!)}"; }
-    if len(a.check_message) > 0 && a.check_message[0] != null { af += " check_message={one_line(b, d.variables, a.check_message[0]!)}"; }
+    if len(a.check) > 0 && a.check[0] != null { af += " check={one_line(b, d_body.variables, a.check[0]!)}"; }
+    if len(a.check_message) > 0 && a.check_message[0] != null { af += " check_message={one_line(b, d_body.variables, a.check_message[0]!)}"; }
     if af != "" {
       r += "[state] fn={d.name} param={a.name}{af}\n";
     }
@@ -883,16 +886,17 @@ fn record_state(b: ir::Bundle, d: ir::Definition) -> text {
 pub fn state_report(b: ir::Bundle, from: integer) -> text {
   r = "";
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     if d#index < from {
       continue;
     }
     // A record (a struct, a closure record) or a variant with fields: its layout and what each
     // field promises (a key, a write-once or public field, a runtime check).
     if (d.def_type == 4 || d.def_type == 5) && !hidden(d.position.file) {
-      r += record_state(b, d);
+      r += record_state(b, d, d_body);
       continue;
     }
-    if (d.def_type != 1 && d.def_type != 2) || d.code[0] == null {
+    if (d.def_type != 1 && d.def_type != 2) || d_body.code[0] == null {
       continue;
     }
     // The function's contract as stored: what callers and the later passes may assume.
@@ -919,7 +923,7 @@ pub fn state_report(b: ir::Bundle, from: integer) -> text {
         r += "[state] fn={d.name} param={a.name}{af}\n";
       }
     }
-    f = d.variables;
+    f = d_body.variables;
     for v in f.variables {
       fl = "";
       if v.argument { fl += " argument"; }
@@ -1008,6 +1012,7 @@ pub fn type_count_of(b: ir::Bundle) -> integer {
 pub fn defs_report(b: ir::Bundle, from: integer, templates: boolean = false) -> text {
   r = "";
   for d in b.data.definitions {
+    d_body = &b.data.bodies[d#index]!;
     i = d#index;
     if i < from {
       continue;
@@ -1025,10 +1030,10 @@ pub fn defs_report(b: ir::Bundle, from: integer, templates: boolean = false) -> 
     if len(d.returned) > 0 {
       r += "  -> {type_argument(b, d, d.returned)}\n";
     }
-    code = d.code[0];
+    code = d_body.code[0];
     if (d.def_type == 1 || d.def_type == 2 || (templates && d.def_type == 9)) && code != null {
       r += "  ";
-      show_code(b, d.variables, code, 1, false, r);
+      show_code(b, d_body.variables, code, 1, false, r);
       r += "\n";
     }
   }

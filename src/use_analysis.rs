@@ -1094,15 +1094,16 @@ pub fn dump_link_safety(data: &Data) {
     }
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         if !matches!(def.def_type, DefType::Function) || def.source == crate::data::STD_SOURCE {
             continue;
         }
-        for (v, base, safe) in link_safety_of(&def.code, &def.variables, data) {
-            let base_name = base.map_or("-".to_string(), |b| def.variables.name(b).to_string());
+        for (v, base, safe) in link_safety_of(&def_body.code, &def_body.variables, data) {
+            let base_name = base.map_or("-".to_string(), |b| def_body.variables.name(b).to_string());
             eprintln!(
                 "link-safe-dbg: fn={} var={} base={} safe={}",
                 def.name,
-                def.variables.name(v),
+                def_body.variables.name(v),
                 base_name,
                 u8::from(safe)
             );
@@ -1159,15 +1160,16 @@ pub fn dump_link_observability(data: &Data) {
     }
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         if !matches!(def.def_type, DefType::Function) || def.source == crate::data::STD_SOURCE {
             continue;
         }
-        for (v, base, unobs) in link_observability_of(&def.code, &def.variables, data) {
-            let base_name = base.map_or("-".to_string(), |b| def.variables.name(b).to_string());
+        for (v, base, unobs) in link_observability_of(&def_body.code, &def_body.variables, data) {
+            let base_name = base.map_or("-".to_string(), |b| def_body.variables.name(b).to_string());
             eprintln!(
                 "link-obs-dbg: fn={} var={} base={} unobs={}",
                 def.name,
-                def.variables.name(v),
+                def_body.variables.name(v),
                 base_name,
                 u8::from(unobs)
             );
@@ -1834,7 +1836,8 @@ fn move_elidable_source(
 #[must_use]
 pub fn move_plans(data: &Data, d_nr: u32) -> Vec<MovePlan> {
     let def = data.def(d_nr);
-    analyze_fn(d_nr, &def.code, &def.variables, data, env_tier()).2
+    let def_body = data.body(d_nr);
+    analyze_fn(d_nr, &def_body.code, &def_body.variables, data, env_tier()).2
 }
 
 /// @PLN90 phase B — dump every move-elidable site when `LOFT_MOVE_ELIDE` is set (the opt-in
@@ -1848,10 +1851,11 @@ pub fn dump_move_plans(data: &Data) {
     let mut total = 0u32;
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         if !matches!(def.def_type, DefType::Function) {
             continue;
         }
-        for p in analyze_fn(d_nr, &def.code, &def.variables, data, env_tier()).2 {
+        for p in analyze_fn(d_nr, &def_body.code, &def_body.variables, data, env_tier()).2 {
             total += 1;
             let at = p
                 .loc
@@ -1860,14 +1864,14 @@ pub fn dump_move_plans(data: &Data) {
             let container = if p.container == u16::MAX {
                 "<slot>".to_string()
             } else {
-                def.variables.name(p.container).to_string()
+                def_body.variables.name(p.container).to_string()
             };
             eprintln!(
                 "MOVE-PLAN fn={} kind={:?} container={} source={}{}",
                 def.name,
                 p.kind,
                 container,
-                def.variables.name(p.source),
+                def_body.variables.name(p.source),
                 at
             );
         }
@@ -1904,7 +1908,8 @@ pub fn verdicts_for(data: &Data, d_nr: u32) -> Vec<VerdictRow> {
 #[must_use]
 pub fn verdicts_for_tier(data: &Data, d_nr: u32, max_tier: u8) -> Vec<VerdictRow> {
     let def = data.def(d_nr);
-    analyze_fn(d_nr, &def.code, &def.variables, data, max_tier).0
+    let def_body = data.body(d_nr);
+    analyze_fn(d_nr, &def_body.code, &def_body.variables, data, max_tier).0
 }
 
 /// The elision plans (Borrow verdicts) for one function — what the borrow rewrite
@@ -2474,6 +2479,7 @@ impl<'a> Ownership<'a> {
             return c;
         }
         let def = self.data.def(d_nr);
+        let def_body = self.data.body(d_nr);
         if def.returned_ref {
             // `@FR-B-RefType-Return` — a `-> &T` function always borrows from its single place
             // parameter (never mints an owned store), even when its lowered exit uses `OpVarRef`,
@@ -2509,7 +2515,7 @@ impl<'a> Ownership<'a> {
             span_put_return_class(self.data, d_nr, c);
             return c;
         }
-        let tail = fn_body_tail(&def.code);
+        let tail = fn_body_tail(&def_body.code);
         // No loft body (native op / `#rust` stdlib): no intraprocedural join to
         // recover — the flattened canonical fact is exact. Its base is the first
         // VISIBLE param the return dep names (in this callee's own var space).
@@ -2586,14 +2592,15 @@ impl<'a> Ownership<'a> {
     /// its calls to itself answering `so_far`.
     fn return_ownership_round(&mut self, d_nr: u32, so_far: Own) -> Own {
         let def = self.data.def(d_nr);
-        let Some(tail) = fn_body_tail(&def.code) else {
+        let def_body = self.data.body(d_nr);
+        let Some(tail) = fn_body_tail(&def_body.code) else {
             return Own::Unknown;
         };
         self.visiting.insert(d_nr);
         self.frames.push((d_nr, so_far));
         let defs = span_round_defs(self.data, d_nr).unwrap_or_else(|| {
             let mut defs = Defs::default();
-            collect_defs(&def.code, &FillOps::of(self.data), &mut defs);
+            collect_defs(&def_body.code, &FillOps::of(self.data), &mut defs);
             std::sync::Arc::new(defs)
         });
         // @FR-O-Oracle — the answer must be a function of the VALUE, never of who asked.
@@ -2614,7 +2621,7 @@ impl<'a> Ownership<'a> {
         let class = if matches!(tail.unspan(), Value::Loop(_)) {
             NOT_YET
         } else {
-            self.classify(tail, &def.variables, &defs)
+            self.classify(tail, &def_body.variables, &defs)
         };
         // `@FR-F-Ret` — every early `return` delivers as the tail does, so the
         // function's return is the JOIN of all of them: `if c { return p; } F { … }` hands back
@@ -2625,7 +2632,7 @@ impl<'a> Ownership<'a> {
         let class = self
             .classify_sites(&early, d_nr, &defs)
             .into_iter()
-            .fold(class, |a, b| self.join_answers(a, b, &def.variables));
+            .fold(class, |a, b| self.join_answers(a, b, &def_body.variables));
         self.visiting_vars = outer_vars;
         self.frames.pop();
         self.visiting.remove(&d_nr);
@@ -2675,7 +2682,8 @@ impl<'a> Ownership<'a> {
     /// once, by the orphan predicate, for the function's own delivery.
     fn early_return_ownerships(&mut self, d_nr: u32) -> Vec<Own> {
         let def = self.data.def(d_nr);
-        if !matches!(def.def_type, DefType::Function) || fn_body_tail(&def.code).is_none() {
+        let def_body = self.data.body(d_nr);
+        if !matches!(def.def_type, DefType::Function) || fn_body_tail(&def_body.code).is_none() {
             return Vec::new();
         }
         // A null arm returns a SENTINEL, not a buffer: `return null` in a `-> text?`
@@ -2692,7 +2700,7 @@ impl<'a> Ownership<'a> {
         // because the frame below would otherwise read as that class's own back edge.
         let so_far = self.return_ownership(d_nr);
         let mut defs = Defs::default();
-        collect_defs(&def.code, &FillOps::of(self.data), &mut defs);
+        collect_defs(&def_body.code, &FillOps::of(self.data), &mut defs);
         self.visiting.insert(d_nr);
         self.frames.push((d_nr, so_far));
         let outer_vars = std::mem::take(&mut self.visiting_vars);
@@ -2708,7 +2716,7 @@ impl<'a> Ownership<'a> {
     fn early_return_values(&self, d_nr: u32) -> Vec<Value> {
         let null_text = self.data.def_nr("OpConvTextFromNull");
         let mut returned: Vec<Value> = Vec::new();
-        self.data.def(d_nr).code.walk(&mut |v| {
+        self.data.body(d_nr).code.walk(&mut |v| {
             if let Value::Return(inner) = v
                 && !matches!(inner.unspan(), Value::Null)
                 && !matches!(inner.unspan(), Value::Call(d, args) if *d == null_text && args.is_empty())
@@ -2723,11 +2731,12 @@ impl<'a> Ownership<'a> {
     /// var set (a site is its own expression, not a definition of another).
     fn classify_sites(&mut self, sites: &[Value], d_nr: u32, defs: &Defs) -> Vec<Own> {
         let def = self.data.def(d_nr);
+        let def_body = self.data.body(d_nr);
         sites
             .iter()
             .map(|e| {
                 self.visiting_vars.clear();
-                self.classify(e, &def.variables, defs)
+                self.classify(e, &def_body.variables, defs)
             })
             .collect()
     }
@@ -3135,7 +3144,7 @@ impl<'a> Ownership<'a> {
         // the attribute space `caller_arg_base` indexes into: measured on the closure this
         // fix is about, `__closure` is variable 3 and attribute 2, so an attr-indexed test
         // reads out of range and answers "not the closure" for the one case it exists for.
-        if self.data.def(callee_d).variables().label(callee_base) != "__closure" {
+        if self.data.body(callee_d).variables().label(callee_base) != "__closure" {
             return u16::MAX;
         }
         let Some(captures) = defs.fnref_captures.get(&fn_var) else {
@@ -3168,10 +3177,11 @@ impl<'a> Ownership<'a> {
     fn reassign_sites(&mut self, d_nr: u32) -> Vec<ReassignSite> {
         let data = self.data;
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         if !matches!(def.def_type, DefType::Function) {
             return Vec::new();
         }
-        self.reassign_sites_of(&def.code, &def.variables)
+        self.reassign_sites_of(&def_body.code, &def_body.variables)
     }
 
     /// As [`Self::reassign_sites`] but on a `(code, function)` pair directly — for
@@ -3320,16 +3330,17 @@ impl<'a> Ownership<'a> {
     /// fix reads the class here and frees / materialises accordingly.
     fn free_sites(&mut self, d_nr: u32) -> Vec<FreeSite> {
         let def = self.data.def(d_nr);
+        let def_body = self.data.body(d_nr);
         if !matches!(def.def_type, DefType::Function) {
             return Vec::new();
         }
-        let func = &def.variables;
+        let func = &def_body.variables;
         let mut defs = Defs::default();
-        collect_defs(&def.code, &FillOps::of(self.data), &mut defs);
+        collect_defs(&def_body.code, &FillOps::of(self.data), &mut defs);
         let mut appends = Vec::new();
         let mut delivers = Vec::new();
         collect_free_candidates(
-            &def.code,
+            &def_body.code,
             self.op_copy_record,
             func,
             &mut appends,
@@ -3538,7 +3549,7 @@ fn delivered_class(data: &Data, d_nr: u32, class: (u8, u16)) -> (u8, u16) {
     let (Own::Borrowed { base } | Own::Join { base }) = own_of_code(class.0, class.1) else {
         return class;
     };
-    let vars = &data.def(d_nr).variables;
+    let vars = &data.body(d_nr).variables;
     // @FR-O-Proxy asks free — of the callee's own exit, which releases the store this names.
     if base < vars.count() && !vars.is_argument(base) && vars.proxy_says_owned(base) {
         return own_code(Own::Owned);
@@ -3565,8 +3576,7 @@ pub(crate) fn unpin_return_classes(data: &mut Data, fresh: &[u32]) {
         }
     }
     let again = fresh.iter().copied().filter(|&d| {
-        data.def(d)
-            .code()
+        data.body(d).code()
             .any_node(&mut |n| matches!(n, Value::Call(c, _) if *c == d))
     });
     let got = classes_of(data, again);
@@ -3577,7 +3587,7 @@ pub(crate) fn unpin_return_classes(data: &mut Data, fresh: &[u32]) {
 fn classes_of(data: &Data, asked: impl Iterator<Item = u32>) -> Vec<(u32, (u8, u16))> {
     let _span = ownership_memo_scope(data);
     asked
-        .filter(|&d| *data.def(d).code() != Value::Null)
+        .filter(|&d| *data.body(d).code() != Value::Null)
         .map(|d| (d, own_code(Ownership::new(data).return_ownership(d))))
         .collect()
 }
@@ -4893,10 +4903,11 @@ pub(crate) fn callee_return_places(
         return decode_return_places(fact.unwrap_or("/"), nullable_reads);
     }
     let def = data.def(d);
+    let def_body = data.body(d);
     let mut out = Vec::new();
     collect_callee_param_projections(
         data,
-        def.code(),
+        def_body.code(),
         returned_param(def),
         nullable_reads,
         depth,
@@ -4911,13 +4922,14 @@ pub(crate) fn callee_return_places(
 /// 1, the depth a caller's own projection asks at; the depth only caps a chain of nine.
 pub(crate) fn return_places_fact(data: &Data, d: u32) -> Option<String> {
     let def = data.def(d);
+    let def_body = data.body(d);
     if !def.returned_ref || !data.has_loft_body(d) {
         return None;
     }
     let p = returned_param(def);
     let side = |nullable: bool| {
         let mut v = Vec::new();
-        collect_callee_param_projections(data, def.code(), p, nullable, 1, &mut v);
+        collect_callee_param_projections(data, def_body.code(), p, nullable, 1, &mut v);
         v.iter()
             .map(|(f, e, i, n)| {
                 let i = i.map_or_else(|| "-".to_string(), |(a, b)| format!("{a}:{b}"));
@@ -5318,6 +5330,8 @@ pub fn never_mints(data: &Data, fn_nr: u32) -> bool {
         return false;
     };
     let def = data.def(fn_nr);
+    let def_body = data.body(fn_nr);
+    let def_body = data.body(fn_nr);
     let attrs = def.attributes();
     // `u16::MAX`: one of several parameters, each exit its own (a value `if` over two is a join
     // the return copies, which the oracle reads as owned).
@@ -5329,7 +5343,7 @@ pub fn never_mints(data: &Data, fn_nr: u32) -> bool {
     // element materialised into a reassigned `result`).  So the exits are read as they are
     // written: each answers a visible parameter, a projection of one, or null, with no local
     // between — a native's canonical fact stands as it is.
-    if !def.is_loft_defined() || matches!(def.code, Value::Null) {
+    if !def.is_loft_defined() || matches!(def_body.code, Value::Null) {
         return true;
     }
     // `@FR-O-Move` — a walking tail local answers a view of the parameter it walks on every
@@ -5338,9 +5352,9 @@ pub fn never_mints(data: &Data, fn_nr: u32) -> bool {
         return true;
     }
     let mut direct = true;
-    def.code.walk(&mut |n| {
+    def_body.code.walk(&mut |n| {
         if let Value::Return(x) = n {
-            direct = direct && answers_a_parameter(data, def, x);
+            direct = direct && answers_a_parameter(data, def, def_body, x);
         }
     });
     direct && answers_a_parameter(data, def, &def.code)
@@ -5375,26 +5389,25 @@ pub fn answers_its_buffer(data: &Data, fn_nr: u32) -> bool {
 /// Is `x`, an exit's value, a visible parameter the body never writes, a projection of one, or
 /// null — through the arms of an `if` and the tail of a block?  The exit shape [`never_mints`]
 /// trusts: a parameter whose slot the body writes (`p = S { … }; p`) names a store it made.
-fn answers_a_parameter(data: &Data, def: &crate::data::Definition, x: &Value) -> bool {
-    answers_a_parameter_at(data, def, x, 0)
+fn answers_a_parameter(data: &Data, def: &crate::data::Definition, def_body: &crate::data::Body, x: &Value) -> bool {
+    answers_a_parameter_at(data, def, def_body, x, 0)
 }
 
 fn answers_a_parameter_at(
     data: &Data,
-    def: &crate::data::Definition,
+    def: &crate::data::Definition, def_body: &crate::data::Body,
     x: &Value,
     depth: u8,
 ) -> bool {
-    let func = &def.variables;
+    let func = &def_body.variables;
     let untouched = |v: u16| {
         func.is_argument(v)
             && !func.is_compiler_generated(v)
-            && !def
-                .code
+            && !def_body.code
                 .any_node(&mut |n| writes_slot_here(n, v, data, false))
     };
     let answers_a_parameter = |data: &Data, def: &crate::data::Definition, x: &Value| {
-        answers_a_parameter_at(data, def, x, depth + 1)
+        answers_a_parameter_at(data, def, def_body, x, depth + 1)
     };
     match x.unspan() {
         _ if depth > 8 => false,
@@ -5408,7 +5421,7 @@ fn answers_a_parameter_at(
             !deps.is_empty() && deps.iter().all(|&d| d != u16::MAX && untouched(d)) && {
                 let mut all = true;
                 let mut any = false;
-                def.code.walk(&mut |n| {
+                def_body.code.walk(&mut |n| {
                     if let Value::Set(w, val) = n
                         && w == v
                     {
@@ -5854,6 +5867,7 @@ pub(crate) fn read_only_uses(
     /// the call answers can reach the record either.
     fn reads_param(cx: &mut Cx, op: u32, i: usize) -> bool {
         let def = cx.data.def(op);
+        let def_body = cx.data.body(op);
         if !def.loft_named() || def.name().starts_with("Op") || cx.data.is_native_callee(op) {
             return false;
         }
@@ -5866,7 +5880,7 @@ pub(crate) fn read_only_uses(
         }
         // A body taken out for its own rewrite reads as writing nothing; only the program's
         // summary answers for it then.
-        if *def.code() == Value::Null
+        if *def_body.code() == Value::Null
             && !cx.data.bodied_elsewhere.contains(&op)
             && summarised_written_params(cx.data, op).is_none()
         {
@@ -6403,7 +6417,7 @@ pub fn callref_declared_borrow_base(data: &Data, d_nr: u32, call: &Value) -> Opt
         .depend()
         .iter()
         .find(|&&d| attrs.get(d as usize).is_some_and(|a| !a.hidden))?;
-    let func = &data.def(d_nr).variables;
+    let func = &data.body(d_nr).variables;
     let base = Ownership::new(data).caller_arg_base(callee, dep, args, func, &defs);
     (base != u16::MAX).then_some(base)
 }
@@ -6466,7 +6480,8 @@ pub fn callref_collection_join_base(
 pub fn capture_return_offsets(data: &Data, callee_d: u32) -> Vec<i32> {
     let get_dbref = data.def_nr("OpGetDbRef");
     let def = data.def(callee_d);
-    let vars = def.variables();
+    let def_body = data.body(callee_d);
+    let vars = def_body.variables();
     let closure_read = |v: &Value| -> Option<i32> {
         let Value::Call(d, args) = v.unspan() else {
             return None;
@@ -6505,7 +6520,7 @@ pub fn capture_return_offsets(data: &Data, callee_d: u32) -> Vec<i32> {
         node.for_each_child(&mut |c| walk(c, data, closure_read, out));
     }
     let mut out = Vec::new();
-    walk(&def.code, data, &closure_read, &mut out);
+    walk(&def_body.code, data, &closure_read, &mut out);
     out
 }
 
@@ -6522,7 +6537,7 @@ pub fn callref_capture_blocks(data: &Data, d_nr: u32, call: &Value) -> bool {
         return false;
     }
     let targets =
-        crate::scopes::collect_fnref_targets(&data.def(d_nr).code, data.def(d_nr).variables());
+        crate::scopes::collect_fnref_targets(&data.body(d_nr).code, data.body(d_nr).variables());
     let Some(callee) = targets.get(v_nr).copied().filter(|d| *d != u32::MAX) else {
         return true;
     };
@@ -6564,7 +6579,7 @@ pub fn capture_can_be_returned(data: &Data, d_nr: u32, call: &Value) -> bool {
         return false;
     };
     let targets =
-        crate::scopes::collect_fnref_targets(&data.def(d_nr).code, data.def(d_nr).variables());
+        crate::scopes::collect_fnref_targets(&data.body(d_nr).code, data.body(d_nr).variables());
     // An unresolved target keeps the conservative answer, for the reason `callref_captures`
     // gives about a capture that cannot be read.
     let Some(callee) = targets.get(v_nr).copied().filter(|d| *d != u32::MAX) else {
@@ -6611,7 +6626,7 @@ pub fn callref_captures(data: &Data, d_nr: u32, call: &Value) -> bool {
     let Value::CallRef(v_nr, _) = call.unspan() else {
         return false;
     };
-    let vars = data.def(d_nr).variables();
+    let vars = data.body(d_nr).variables();
     let Type::Function(_, _, deps, ..) = vars.tp(*v_nr).base() else {
         return false;
     };
@@ -6712,7 +6727,7 @@ pub(crate) fn keyed_value_call(data: &Data, d_nr: u32, call: &Value) -> Option<(
     let Value::CallRef(v, _) = call.unspan() else {
         return None;
     };
-    let Type::Function(params, ret, _, _) = data.def(d_nr).variables.tp(*v).base() else {
+    let Type::Function(params, ret, _, _) = data.body(d_nr).variables.tp(*v).base() else {
         return None;
     };
     crate::parser::vectors::is_keyed(ret.base()).then(|| (params.clone(), (**ret).clone()))
@@ -6760,13 +6775,14 @@ pub fn heap_return_delivery(data: &Data, d_nr: u32) -> HeapDelivery {
         return delivery;
     }
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let Some(deps) = def.returned.heap_dep() else {
         return HeapDelivery::NotHeap;
     };
     if deps.is_empty() {
         return HeapDelivery::Owned;
     }
-    let vars = &def.variables;
+    let vars = &def_body.variables;
     // A parameter's variable carries its attribute's name; a function placed from a header
     // (@PLN249) has only the attributes, and the attribute says whether the compiler made it.
     let label = |d: u16| {
@@ -6801,6 +6817,7 @@ pub fn heap_return_delivery(data: &Data, d_nr: u32) -> HeapDelivery {
 pub fn text_return_orphan_risk(data: &Data, d_nr: u32) -> Option<&'static str> {
     use crate::data::Type;
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     if !matches!(def.returned().base(), Type::Text(_)) {
         return None;
     }
@@ -6817,15 +6834,14 @@ pub fn text_return_orphan_risk(data: &Data, d_nr: u32) -> Option<&'static str> {
     // (loft#2645).  `LOFT_NO_REBOUND_ARG_TEXT_COPY=1` reads it as the argument again.
     let rebound_to_frame = |base: u16| {
         !crate::env_once!(std::env::var_os("LOFT_NO_REBOUND_ARG_TEXT_COPY").is_some())
-            && def
-                .variables
+            && def_body.variables
                 .tp(base)
                 .depend()
                 .iter()
-                .any(|&w| w != base && !def.variables.is_argument(w))
+                .any(|&w| w != base && !def_body.variables.is_argument(w))
     };
     let borrows_arg =
-        |base: u16| base != u16::MAX && def.variables.is_argument(base) && !rebound_to_frame(base);
+        |base: u16| base != u16::MAX && def_body.variables.is_argument(base) && !rebound_to_frame(base);
     // A returned TEXT LOCAL is a view of this frame whatever bound it: a text `Set` copies
     // bytes into the local's own `String` (`OpAppendText`), so `t = text_src(i, s); return t`
     // hands up `t`'s buffer, not the argument `text_src` borrowed.  The ownership oracle
@@ -6833,7 +6849,7 @@ pub fn text_return_orphan_risk(data: &Data, d_nr: u32) -> Option<&'static str> {
     // and one that left this local orphaned on every call.  A `&text` place
     // (`RefVar`) and an argument are the caller's.
     let mut returns_text_local = false;
-    let vars = &def.variables;
+    let vars = &def_body.variables;
     // The value may stand at the end of a block or in an arm: `return s[i..] ?? ""` answers the
     // temporary of the `??`, which is a local of that value's own block (loft#3144).
     // So does a call that fills a hidden buffer: the buffer is this frame's, though the callee
@@ -6855,10 +6871,10 @@ pub fn text_return_orphan_risk(data: &Data, d_nr: u32) -> Option<&'static str> {
                 && matches!(vars.tp(v).base(), Type::Text(_))
         })
     };
-    if let Some(tail) = fn_body_tail(&def.code) {
+    if let Some(tail) = fn_body_tail(&def_body.code) {
         returns_text_local |= is_text_local(tail);
     }
-    def.code.walk(&mut |v| {
+    def_body.code.walk(&mut |v| {
         if let Value::Return(inner) = v {
             returns_text_local |= is_text_local(inner);
         }
@@ -7108,7 +7124,7 @@ fn span_round_defs(data: &Data, d_nr: u32) -> Option<std::sync::Arc<Defs>> {
         return Some(defs);
     }
     let mut defs = Defs::default();
-    collect_defs(&data.def(d_nr).code, &FillOps::of(data), &mut defs);
+    collect_defs(&data.body(d_nr).code, &FillOps::of(data), &mut defs);
     let defs = std::sync::Arc::new(defs);
     data.span_memo.with(|m: Option<&mut SpanMemo>| {
         if let Some(s) = m {
@@ -7312,9 +7328,9 @@ pub(crate) fn ownership_evidence_with(
         OwnEvidence::Derived
     } else if minted {
         OwnEvidence::Minted
-    } else if data.def(d_nr).variables.is_argument(v) {
+    } else if data.body(d_nr).variables.is_argument(v) {
         OwnEvidence::Parameter
-    } else if is_synth_buffer(data.def(d_nr).variables.label(v)) {
+    } else if is_synth_buffer(data.body(d_nr).variables.label(v)) {
         // Asked AFTER the parameter test on purpose: a promoted `__retbuf` is an argument and
         // the caller owns that store, so the parameter answer must win.  Only a frame-local
         // delivery buffer reaches here.
@@ -7346,10 +7362,11 @@ pub(crate) fn ownership_evidence_with(
 pub(crate) fn function_defs(data: &Data, d_nr: u32) -> Defs {
     let mut defs = Defs::default();
     let def = data.def(d_nr);
-    collect_defs(&def.code, &FillOps::of(data), &mut defs);
-    defs.fnref_targets = crate::scopes::collect_fnref_targets(&def.code, &def.variables);
-    defs.fnref_captures = crate::scopes::collect_fnref_captures(&def.code, &def.variables, data);
-    defs.multi_assigned = crate::scopes::multi_assigned_in(&def.code);
+    let def_body = data.body(d_nr);
+    collect_defs(&def_body.code, &FillOps::of(data), &mut defs);
+    defs.fnref_targets = crate::scopes::collect_fnref_targets(&def_body.code, &def_body.variables);
+    defs.fnref_captures = crate::scopes::collect_fnref_captures(&def_body.code, &def_body.variables, data);
+    defs.multi_assigned = crate::scopes::multi_assigned_in(&def_body.code);
     defs
 }
 
@@ -7360,14 +7377,15 @@ pub(crate) fn function_defs(data: &Data, d_nr: u32) -> Defs {
 #[must_use]
 pub(crate) fn ownership_of_with(data: &Data, d_nr: u32, value: &Value, defs: &Defs) -> Own {
     let def = data.def(d_nr);
-    match Ownership::new(data).classify(value, &def.variables, defs) {
+    let def_body = data.body(d_nr);
+    match Ownership::new(data).classify(value, &def_body.variables, defs) {
         // A TUPLE carries no store of its own: what the value may borrow is one of its
         // members (`@FR-O-Oracle`, loft#2471): its heap members are the witnesses every reader
         // compares against ([`join_witness_members`]).  One no member can witness is the
         // unnameable join every reader copies.
         Own::Join { base }
             if base != u16::MAX
-                && join_witness_members(&def.variables, base).is_some_and(|m| m.is_empty()) =>
+                && join_witness_members(&def_body.variables, base).is_some_and(|m| m.is_empty()) =>
         {
             Own::Join { base: u16::MAX }
         }
@@ -7596,10 +7614,11 @@ pub fn dump_all(data: &Data) {
         (0u32, 0u32, 0u32, 0u32);
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         if !matches!(def.def_type, DefType::Function) {
             continue;
         }
-        for r in analyze_fn(d_nr, &def.code, &def.variables, data, env_tier()).0 {
+        for r in analyze_fn(d_nr, &def_body.code, &def_body.variables, data, env_tier()).0 {
             let bucket = match r.class {
                 CopyClass::Eliminated => "eliminated",
                 CopyClass::Avoidable => {
@@ -7633,7 +7652,7 @@ pub fn dump_all(data: &Data) {
         // The ownership fact (inert): the return class + the owned-slot
         // reassignments, each with its borrow base. The over-free leak shape is a
         // `prior=Owned rhs=Join(...)` row.
-        let fvars = &def.variables;
+        let fvars = &def_body.variables;
         eprintln!(
             "OWN fn={} return={}",
             def.name,
@@ -7805,6 +7824,8 @@ pub fn drop_copy_census(
         let copy_d = data.def_nr("OpCopyRecord");
         for d_nr in 0..data.definitions() {
             let def = data.def(d_nr);
+            let def_body = data.body(d_nr);
+            let def_body = data.body(d_nr);
             if !matches!(def.def_type, DefType::Function) {
                 continue;
             }
@@ -7812,8 +7833,8 @@ pub fn drop_copy_census(
             let mut cx = Census {
                 data,
                 d_nr,
-                func: &def.variables,
-                frame: crate::lease::Frame::new(data, def),
+                func: &def_body.variables,
+                frame: crate::lease::Frame::new(data, def, def_body),
                 fname: &def.name,
                 copy_d,
                 op_append: data.def_nr("OpAppendVector"),
@@ -7834,7 +7855,7 @@ pub fn drop_copy_census(
                 lease_sites: Vec::new(),
                 quiet: false,
             };
-            cx.scan(&def.code);
+            cx.scan(&def_body.code);
             // `x = x` leaves no IR (the parser erases it), but it places an existing droppable
             // where it was without a copy — a line the rules judge like any other bind.
             let func = cx.func;
@@ -8856,6 +8877,7 @@ pub fn warn_linked_group_append(
     }
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         if !matches!(def.def_type, DefType::Function) {
             continue;
         }
@@ -8866,12 +8888,12 @@ pub fn warn_linked_group_append(
         };
         let mut cx = GroupAppends {
             data,
-            func: &def.variables,
+            func: &def_body.variables,
             new_rec,
             cur: None,
             file: def_file,
         };
-        cx.scan_block(&def.code, diags);
+        cx.scan_block(&def_body.code, diags);
     }
 }
 
@@ -9164,6 +9186,8 @@ pub fn warn_dead_stores(
     let mut answer_apart: HashMap<(u32, u16), bool> = HashMap::default();
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
+        let def_body = data.body(d_nr);
         if !matches!(def.def_type, DefType::Function) {
             continue;
         }
@@ -9178,13 +9202,13 @@ pub fn warn_dead_stores(
         } else {
             def.position.file.as_str()
         };
-        let func = &def.variables;
+        let func = &def_body.variables;
         let n = func.var_count();
         let acc = with_view_groups(
-            &def.code,
+            &def_body.code,
             func,
             data,
-            dead_store_accesses(&def.code, func, data),
+            dead_store_accesses(&def_body.code, func, data),
         );
         for i in 0..n {
             let v = i as u16;
@@ -9197,10 +9221,10 @@ pub fn warn_dead_stores(
                 }
                 continue;
             }
-            if let Some(capture) = crate::scopes::kept_capture(&def.code, func, data, v) {
+            if let Some(capture) = crate::scopes::kept_capture(&def_body.code, func, data, v) {
                 report_lost_capture_writes(
                     data,
-                    def,
+                    def, def_body,
                     (v, capture),
                     def_file,
                     diags,
@@ -9212,7 +9236,7 @@ pub fn warn_dead_stores(
             if captures_a_value(func, v) {
                 report_lost_value_writes(
                     data,
-                    def,
+                    def, def_body,
                     v,
                     def_file,
                     diags,
@@ -9244,7 +9268,7 @@ pub fn warn_dead_stores(
             if reads > 0 {
                 report_lost_field_writes(
                     data,
-                    def,
+                    def, def_body,
                     v,
                     def_file,
                     diags,
@@ -9266,7 +9290,7 @@ pub fn warn_dead_stores(
             // Nullable only: a dense keyed or value-struct copy lowers as a null bind and a
             // fill op, and that copy IS the one the lint is for.
             if matches!(func.tp(v), crate::data::Type::Optional(_))
-                && bound_only_to_null(&def.code, v, data)
+                && bound_only_to_null(&def_body.code, v, data)
             {
                 continue;
             }
@@ -9292,7 +9316,7 @@ pub fn warn_dead_stores(
             // kept before the copy was decided (`Function::holds_a_copy`).
             // A record a call answered from a place of the caller's (`b = whole(a)`) is a copy
             // too, once the local's type keeps nothing of that place (`(F-Ret)`).
-            let owns = holds_a_reachable_copy(data, func, &def.code, v)
+            let owns = holds_a_reachable_copy(data, func, &def_body.code, v)
                 || match ownership_of(data, d_nr, &Value::Var(v)) {
                     // A LINT screen, not an emitter: `owns` decides whether to look at `v`
                     // at all, so keeping `Owned`'s answer costs at most a diagnostic that is
@@ -9399,7 +9423,7 @@ fn report_lost_parameter_write(
 /// the write or in a later loop pass, keeps it quiet.
 fn report_lost_field_writes(
     data: &Data,
-    def: &crate::data::Definition,
+    def: &crate::data::Definition, def_body: &crate::data::Body,
     v: u16,
     def_file: &str,
     diags: &mut crate::diagnostics::Diagnostics,
@@ -9407,17 +9431,17 @@ fn report_lost_field_writes(
     answer_apart: &mut HashMap<(u32, u16), bool>,
 ) {
     // The path shape names the write itself; the field shape below is its order-blind fallback.
-    if report_writes_dead_after(data, def, v, def_file, diags, confined, answer_apart) {
+    if report_writes_dead_after(data, def, def_body, v, def_file, diags, confined, answer_apart) {
         return;
     }
-    let func = &def.variables;
+    let func = &def_body.variables;
     let crate::data::Type::Reference(d, _) = func.tp(v).base() else {
         return;
     };
     if !matches!(data.def(*d).def_type, DefType::Struct) || holds_a_group(data, *d) {
         return;
     }
-    if !holds_a_reachable_copy(data, func, &def.code, v) {
+    if !holds_a_reachable_copy(data, func, &def_body.code, v) {
         return;
     }
     let mut walk = FieldUses {
@@ -9435,7 +9459,7 @@ fn report_lost_field_writes(
         read: HashSet::default(),
         whole: false,
     };
-    walk.visit(&def.code);
+    walk.visit(&def_body.code);
     if walk.whole {
         return;
     }
@@ -9501,14 +9525,14 @@ fn report_lost_field_writes(
 /// (`for … { box_add(q, …) }`): the next pass reads the copy only to write it again.
 fn report_writes_dead_after(
     data: &Data,
-    def: &crate::data::Definition,
+    def: &crate::data::Definition, def_body: &crate::data::Body,
     v: u16,
     def_file: &str,
     diags: &mut crate::diagnostics::Diagnostics,
     confined: &mut HashMap<u32, bool>,
     answer_apart: &mut HashMap<(u32, u16), bool>,
 ) -> bool {
-    let func = &def.variables;
+    let func = &def_body.variables;
     // A scalar holds no place, so nothing is written through it (`e = ch#index`): no walk.
     if matches!(
         func.tp(v).base(),
@@ -9525,7 +9549,7 @@ fn report_writes_dead_after(
     let mut copies = false;
     let mut other = false;
     let mut generator = false;
-    def.code.walk(&mut |n| match n {
+    def_body.code.walk(&mut |n| match n {
         Value::Set(to, rhs) if *to == v => match rhs.unspan() {
             Value::Null => {}
             // The absent arm of a nullable read (a link word's `null`, `@C182`).
@@ -9545,7 +9569,7 @@ fn report_writes_dead_after(
     if !copies || other || generator {
         return false;
     }
-    let lost = writes_dead_after(data, def, (v, None), None, confined, answer_apart);
+    let lost = writes_dead_after(data, def_body, (v, None), None, confined, answer_apart);
     let any = !lost.is_empty();
     for (file, line, col) in lost {
         let file = if file.is_empty() { def_file } else { &file };
@@ -9564,13 +9588,13 @@ fn report_writes_dead_after(
 /// for a capture the two kinds of write are judged apart.
 fn writes_dead_after(
     data: &Data,
-    def: &crate::data::Definition,
+    def_body: &crate::data::Body,
     (v, capture): (u16, Option<u16>),
     within: Option<&HashSet<*const Value>>,
     confined: &mut HashMap<u32, bool>,
     answer_apart: &mut HashMap<(u32, u16), bool>,
 ) -> Vec<(String, u32, u32)> {
-    let func = &def.variables;
+    let func = &def_body.variables;
     // The group: `v` and every local whose bind reads it and whose type can view a store (a
     // view of the copy, or anything that may hold one — a read of it is counted as a read of
     // the copy).  A scalar, a character or a text read out of the copy views nothing.
@@ -9578,7 +9602,7 @@ fn writes_dead_after(
     group.insert(v);
     loop {
         let before = group.len();
-        def.code.walk(&mut |n| {
+        def_body.code.walk(&mut |n| {
             if let Value::Set(to, rhs) = n
                 && !group.contains(to)
                 && !func.label(*to).starts_with("__own_")
@@ -9629,10 +9653,10 @@ fn writes_dead_after(
             params: HashMap::default(),
             confined,
             answer_apart,
-            code: &def.code,
+            code: &def_body.code,
             reach: None,
         };
-        walk.live_in(&def.code, false, true);
+        walk.live_in(&def_body.code, false, true);
         lost.append(&mut walk.lost);
     }
     let mut seen = HashSet::default();
@@ -9659,18 +9683,18 @@ fn writes_dead_after(
 /// one it does not may reach the place itself.
 fn report_lost_capture_writes(
     data: &Data,
-    def: &crate::data::Definition,
+    def: &crate::data::Definition, def_body: &crate::data::Body,
     (kept, capture): (u16, u16),
     def_file: &str,
     diags: &mut crate::diagnostics::Diagnostics,
     confined: &mut HashMap<u32, bool>,
     answer_apart: &mut HashMap<(u32, u16), bool>,
 ) {
-    let after = crate::scopes::after_keep(&def.code, kept);
-    let name = crate::variables::author_spelling(def.variables.name(capture));
+    let after = crate::scopes::after_keep(&def_body.code, kept);
+    let name = crate::variables::author_spelling(def_body.variables.name(capture));
     for (file, line, col) in writes_dead_after(
         data,
-        def,
+        def_body,
         (kept, Some(capture)),
         Some(&after),
         confined,
@@ -9748,23 +9772,23 @@ fn read_beside_its_binds(node: &Value, v: u16) -> bool {
 /// `never-read`'s, which every name gets but the `_mv_` ones an enum's arm makes.
 fn report_lost_value_writes(
     data: &Data,
-    def: &crate::data::Definition,
+    def: &crate::data::Definition, def_body: &crate::data::Body,
     v: u16,
     def_file: &str,
     diags: &mut crate::diagnostics::Diagnostics,
     confined: &mut HashMap<u32, bool>,
     answer_apart: &mut HashMap<(u32, u16), bool>,
 ) {
-    let func = &def.variables;
+    let func = &def_body.variables;
     if !matches!(func.tp(v).base(), Type::Text(_))
         && !func.label(v).starts_with("_mv_")
-        && !read_beside_its_binds(&def.code, v)
+        && !read_beside_its_binds(&def_body.code, v)
     {
         return;
     }
     let name = crate::variables::author_spelling(func.name(v));
     for (file, line, col) in
-        writes_dead_after(data, def, (v, Some(v)), None, confined, answer_apart)
+        writes_dead_after(data, def_body, (v, Some(v)), None, confined, answer_apart)
     {
         let file = if file.is_empty() { def_file } else { &file };
         let why = "A number or a text is captured as a value, so the write does not reach the place it was matched in.";
@@ -9813,12 +9837,13 @@ fn answer_apart_from(
     params: &mut HashMap<u32, HashSet<u16>>,
 ) -> bool {
     let def = data.def(callee);
+    let def_body = data.body(callee);
     if def.returned == Type::Void {
         return true;
     }
     if def.returned_ref
         || def.name().starts_with("Op")
-        || *def.code() == Value::Null
+        || *def_body.code() == Value::Null
         || !matches!(def.def_type, DefType::Function)
         || def.returned().depend().contains(&p)
     {
@@ -9826,12 +9851,12 @@ fn answer_apart_from(
     }
     let mut seed: HashSet<u16> = HashSet::default();
     seed.insert(p);
-    let taint = spread_taint(data, def.code(), seed, params);
+    let taint = spread_taint(data, def_body.code(), seed, params);
     let names_taint = |v: &Value, taint: &HashSet<u16>| {
         v.any_node(&mut |n| n.var_named_here().is_some_and(|x| taint.contains(&x)))
     };
-    let mut carried = names_taint(def.code().tail(), &taint);
-    def.code().any_node(&mut |n| {
+    let mut carried = names_taint(def_body.code().tail(), &taint);
+    def_body.code().any_node(&mut |n| {
         if let Value::Return(e) = n
             && names_taint(e, &taint)
         {
@@ -10225,7 +10250,7 @@ impl PathLive<'_> {
         let top = node.unspan();
         let outward = matches!(top, Value::Set(to, rhs) if !self.group.contains(to)
             && matches!(rhs.unspan(), Value::Call(d, _) if !data.def(*d).name().starts_with("Op")
-                && *data.def(*d).code() != Value::Null));
+                && *data.body(*d).code() != Value::Null));
         let top_quiet = outward
             || match top {
                 Value::Call(d, _) if data.def(*d).name().starts_with("Op") => {
@@ -10272,7 +10297,7 @@ impl PathLive<'_> {
             match n {
                 Value::Call(d, args) => {
                     let name = data.def(*d).name();
-                    if name.starts_with("Op") || *data.def(*d).code() == Value::Null {
+                    if name.starts_with("Op") || *data.body(*d).code() == Value::Null {
                         if let Some(t) = crate::pure_reuse::write_target(name) {
                             ok = args.get(t).is_some_and(in_copy);
                         } else {
@@ -10467,9 +10492,10 @@ enum Reach {
 /// `None` when the function uses `v` whole, so that anything may be written through it.
 pub(crate) fn parameter_fields_written(data: &Data, d_nr: u32, v: u16) -> Option<HashSet<i32>> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let mut walk = FieldUses {
         data,
-        func: &def.variables,
+        func: &def_body.variables,
         v,
         copied: true,
         projs: &data.op_sets().projections,
@@ -10482,7 +10508,7 @@ pub(crate) fn parameter_fields_written(data: &Data, d_nr: u32, v: u16) -> Option
         read: HashSet::default(),
         whole: false,
     };
-    walk.visit(&def.code);
+    walk.visit(&def_body.code);
     (!walk.whole).then(|| walk.written.into_iter().map(|(field, _)| field).collect())
 }
 
@@ -11182,6 +11208,7 @@ pub fn warn_double_move(
     }
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         if !matches!(def.def_type, DefType::Function) {
             continue;
         }
@@ -11196,35 +11223,35 @@ pub fn warn_double_move(
         };
         let mut cx = DoubleMove {
             data,
-            func: &def.variables,
+            func: &def_body.variables,
             copy_d,
             cur: None,
             found: Vec::new(),
             proj: HashMap::default(),
             proj_found: Vec::new(),
             ret_found: Vec::new(),
-            released: drop_targets(data, &def.code),
+            released: drop_targets(data, &def_body.code),
             ret_cascades: def
                 .returned
                 .base()
                 .heap_def_nr()
                 .is_some_and(|t| data.drop_cascade_nr(t) != u32::MAX),
-            ret_bufs: (0..def.variables.count())
+            ret_bufs: (0..def_body.variables.count())
                 .filter(|&v| {
-                    def.variables.is_argument(v)
+                    def_body.variables.is_argument(v)
                         && def
                             .attributes
                             .iter()
-                            .any(|a| a.hidden && a.name == def.variables.name(v))
+                            .any(|a| a.hidden && a.name == def_body.variables.name(v))
                 })
                 .collect(),
         };
-        cx.scan(&def.code, &mut Handoffs::default());
+        cx.scan(&def_body.code, &mut Handoffs::default());
         // Whatever is still pending at the end of the body is released by its root's scope exit.
         cx.report_all_projections();
         for (src, first, at) in std::mem::take(&mut cx.found) {
-            let name = def.variables.shown_name(src);
-            let ty = data.display_type_name(def.variables.tp(src));
+            let name = def_body.variables.shown_name(src);
+            let ty = data.display_type_name(def_body.variables.tp(src));
             let file = if at.file.is_empty() {
                 def_file
             } else {
@@ -11278,14 +11305,14 @@ pub fn warn_double_move(
         }
         // A member of a container copied into another container.
         for (root, at) in std::mem::take(&mut cx.proj_found) {
-            let name = def.variables.shown_name(root);
+            let name = def_body.variables.shown_name(root);
             let file = if at.file.is_empty() {
                 def_file
             } else {
                 at.file.as_str()
             };
             if cx.is_caller_owned(root) {
-                report_caller_owned_copy(diags, name, def.variables.is_argument(root), file, &at);
+                report_caller_owned_copy(diags, name, def_body.variables.is_argument(root), file, &at);
                 continue;
             }
             let msg = format!(
@@ -11334,8 +11361,8 @@ pub fn warn_double_move(
                 };
                 report_returned_parameter_member(
                     diags,
-                    def.variables.shown_name(root),
-                    def.variables.is_argument(root),
+                    def_body.variables.shown_name(root),
+                    def_body.variables.is_argument(root),
                     file,
                     &at,
                 );
@@ -11523,7 +11550,7 @@ pub fn c_binding_call_unsupported(
     }
     let mut called: Vec<u32> = Vec::new();
     for d_nr in 0..data.definitions() {
-        walk(data.def(d_nr).code(), data, &mut called);
+        walk(data.body(d_nr).code(), data, &mut called);
     }
     for d_nr in called {
         if !reported.contains(&d_nr) {
@@ -11795,7 +11822,8 @@ fn closure_build<'a>(n: &'a Value, data: &Data) -> Option<(u32, Vec<(i32, &'a Va
 /// answers what the closure does, whoever calls either (loft#2929).
 pub(crate) fn only_reads_captures(data: &Data, d_nr: u32) -> bool {
     let def = data.def(d_nr);
-    let vars = &def.variables;
+    let def_body = data.body(d_nr);
+    let vars = &def_body.variables;
     let Some(cp) = (0..vars.count()).find(|v| vars.label(*v) == "__closure") else {
         return false;
     };
@@ -11803,11 +11831,11 @@ pub(crate) fn only_reads_captures(data: &Data, d_nr: u32) -> bool {
     {
         return false;
     }
-    let written = written_through_locals(def.code(), data);
+    let written = written_through_locals(def_body.code(), data);
     !written
         .iter()
         .any(|&v| v != cp && vars.tp(v).depend().contains(&cp))
-        && reads_only(data, def.code(), cp, &written)
+        && reads_only(data, def_body.code(), cp, &written)
 }
 
 /// Does lambda `d_nr` write through the capture in the slot at `offset`?  Answering it whole is no
@@ -11861,7 +11889,10 @@ fn lambda_written_fields(
         return w.clone();
     }
     let def = data.def(d_nr);
-    let Some(cp) = (0..def.variables.count()).find(|v| def.variables.label(*v) == "__closure")
+    let def_body = data.body(d_nr);
+    let def_body = data.body(d_nr);
+    let def_body = data.body(d_nr);
+    let Some(cp) = (0..def_body.variables.count()).find(|v| def_body.variables.label(*v) == "__closure")
     else {
         return HashSet::default();
     };
@@ -11872,7 +11903,7 @@ fn lambda_written_fields(
     let mut written: HashSet<i32> = HashSet::default();
     let mut params_memo: HashMap<u32, HashSet<u16>> = HashMap::default();
     let mut nested: Vec<(u32, Vec<(i32, Value)>)> = Vec::new();
-    def.code().any_node(&mut |n| {
+    def_body.code().any_node(&mut |n| {
         match n {
             Value::Call(callee, args) => {
                 let cdef = data.def(*callee);
@@ -11922,16 +11953,16 @@ fn lambda_written_fields(
     });
     // A write through a name the lambda made of a capture (`l = &o.a`, the variable of a loop
     // over `o.items`) is one through the capture.
-    let mut names = written_through_locals(def.code(), data);
-    names_reach_their_places(def, data, &mut names);
+    let mut names = written_through_locals(def_body.code(), data);
+    names_reach_their_places(def_body, data, &mut names);
     // A name can stand for a place of another one: a walk over a keyed collection reads its
     // elements off a list of them, which is what names the collection.
     loop {
         let known = names.len();
-        def.code().walk(&mut |n| {
+        def_body.code().walk(&mut |n| {
             if let Value::Set(v, rhs) = n
                 && names.contains(v)
-                && !crate::scopes::plain_bind(&def.variables, *v, rhs)
+                && !crate::scopes::plain_bind(&def_body.variables, *v, rhs)
             {
                 written.extend(field_roots(data, rhs, cp));
                 names.extend(arg_roots(data, rhs));
@@ -11963,13 +11994,14 @@ pub(crate) fn lambda_writes_capture(data: &Data, d_nr: u32, at: i32) -> bool {
 /// record on whole may.
 pub(crate) fn lambda_reads_capture(data: &Data, d_nr: u32, at: i32) -> bool {
     let def = data.def(d_nr);
-    let Some(cp) = (0..def.variables.count()).find(|v| def.variables.label(*v) == "__closure")
+    let def_body = data.body(d_nr);
+    let Some(cp) = (0..def_body.variables.count()).find(|v| def_body.variables.label(*v) == "__closure")
     else {
         return false;
     };
     let get = data.def_nr("OpGetDbRef");
     let (mut whole, mut fields, mut read) = (0usize, 0usize, false);
-    def.code().walk(&mut |n| match n {
+    def_body.code().walk(&mut |n| match n {
         Value::Var(v) if *v == cp => whole += 1,
         Value::Call(d, args) if *d == get => {
             if let [record, slot] = args.as_slice()
@@ -12152,14 +12184,15 @@ pub(crate) fn callee_written_params(
         return w;
     }
     let def = data.def(callee);
-    if *def.code() == Value::Null || visiting.contains(&callee) {
+    let def_body = data.body(callee);
+    if *def_body.code() == Value::Null || visiting.contains(&callee) {
         return HashSet::default();
     }
     visiting.push(callee);
     let mut written = write_through_params(data, callee);
-    let func = &def.variables;
+    let func = &def_body.variables;
     let mut onward: Vec<(u32, usize, u16)> = Vec::new();
-    def.code().any_node(&mut |n| {
+    def_body.code().any_node(&mut |n| {
         if let Value::Call(c, args) = n
             && !data.def(*c).name().starts_with("Op")
         {
@@ -12216,10 +12249,11 @@ pub(crate) fn hands_to_a_value_call(
     visiting: &mut Vec<(u32, u16)>,
 ) -> bool {
     let def = data.def(callee);
+    let def_body = data.body(callee);
     if data.bodied_elsewhere.contains(&callee) {
         return placed_hand_ons(data, callee).contains(&param);
     }
-    if *def.code() == Value::Null || visiting.contains(&(callee, param)) {
+    if *def_body.code() == Value::Null || visiting.contains(&(callee, param)) {
         return false;
     }
     let summarised = data.written_params.with_lazy(
@@ -12236,7 +12270,7 @@ pub(crate) fn hands_to_a_value_call(
     visiting.push((callee, param));
     let mut onward: Vec<(u32, u16)> = Vec::new();
     let mut direct = false;
-    def.code().any_node(&mut |n| {
+    def_body.code().any_node(&mut |n| {
         match n {
             Value::CallRef(_, args) => {
                 if args.iter().any(|a| arg_roots(data, a).contains(&param)) {
@@ -12310,18 +12344,18 @@ pub(crate) fn links_reach_their_places(
 /// of the link and its type names no variable, so what the link was bound to is read from the
 /// body.
 fn names_reach_their_places(
-    def: &crate::data::Definition,
+    def_body: &crate::data::Body,
     data: &Data,
     written: &mut HashSet<u16>,
 ) {
-    let func = &def.variables;
+    let func = &def_body.variables;
     let is_link = |v: u16| !func.is_argument(v) && matches!(func.tp(v).base(), Type::RefVar(_));
     if !(0..func.count()).any(is_link) {
         links_reach_their_places(func, written);
         return;
     }
     let mut bound: Vec<(u16, Vec<u16>)> = Vec::new();
-    def.code().walk(&mut |n| {
+    def_body.code().walk(&mut |n| {
         if let Value::Set(v, rhs) = n
             && *v < func.count()
             && is_link(*v)
@@ -12379,16 +12413,19 @@ fn direct_deps(tp: &Type) -> Option<&[u16]> {
 /// (`__retbuf` and friends) is how a return VALUE is delivered, not a caller's variable.
 fn write_through_params(data: &Data, callee: u32) -> HashSet<u16> {
     let def = data.def(callee);
+    let def_body = data.body(callee);
+    let def_body = data.body(callee);
+    let def_body = data.body(callee);
     let mut written = HashSet::default();
-    crate::parser::find_field_written_vars(&def.code, data, &mut written);
-    let func = &def.variables;
-    names_reach_their_places(def, data, &mut written);
+    crate::parser::find_field_written_vars(&def_body.code, data, &mut written);
+    let func = &def_body.variables;
+    names_reach_their_places(def_body, data, &mut written);
     written.retain(|&v| {
         func.is_argument(v)
             && !matches!(func.tp(v).base(), Type::RefVar(_))
             && !func.label(v).starts_with("__")
             && (func.rebind_orig(v).is_none()
-                || written_before_rebind(&def.code, data, v, &mut false))
+                || written_before_rebind(&def_body.code, data, v, &mut false))
     });
     written
 }
@@ -12601,6 +12638,7 @@ pub fn warn_lost_temp_writes(
     let mut params: HashMap<u32, HashSet<u16>> = HashMap::default();
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         if !matches!(def.def_type, DefType::Function) {
             continue;
         }
@@ -12614,11 +12652,11 @@ pub fn warn_lost_temp_writes(
             def.position.file.as_str()
         };
         let mut found = Vec::new();
-        let lifted = lifted_call_results(data, &def.code, &def.variables);
+        let lifted = lifted_call_results(data, &def_body.code, &def_body.variables);
         scan_lost_temp_writes(
             data,
-            &def.variables,
-            &def.code,
+            &def_body.variables,
+            &def_body.code,
             &mut params,
             &lifted,
             None,
@@ -12675,8 +12713,9 @@ pub fn warn_lost_temp_writes(
                 continue;
             }
             let callee_def = data.def(callee);
+            let callee_def_body = data.body(callee);
             let fn_name = callee_def.original_name();
-            let param_name = callee_def.variables.name(param);
+            let param_name = callee_def_body.variables.name(param);
             let msg = format!(
                 "`{fn_name}` writes to `{param_name}`, but the argument here is a value RETURNED \
                  by a call — a temporary that is freed at the end of this statement, so the write \
@@ -12757,7 +12796,8 @@ fn scan_lost_temp_writes(
     }
     if let Value::Call(callee, args) = node {
         let def = data.def(*callee);
-        if matches!(def.def_type, DefType::Function) && *def.code() != Value::Null {
+        let def_body = data.body(*callee);
+        if matches!(def.def_type, DefType::Function) && *def_body.code() != Value::Null {
             let written = params
                 .entry(*callee)
                 .or_insert_with(|| write_through_params(data, *callee));
@@ -12796,6 +12836,7 @@ pub fn superseded_fold_diagnostics(
 ) {
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         let succ = def.superseded();
         // Scope to loft's OWN code — the stdlib (`STD_SOURCE`, checked by loft's `make ci`) or the
         // entry project being built (`MAIN_SOURCE`, a library author's own lib / a user's program).
@@ -12878,7 +12919,7 @@ pub fn superseded_fold_diagnostics(
         // symbol can't masquerade as the fold — a non-generic successor must be the
         // direct call to `y_nr`.
         let succ_generic = matches!(data.def(y_nr).def_type, crate::data::DefType::Generic);
-        let folds = def.code.any_node(&mut |n| {
+        let folds = def_body.code.any_node(&mut |n| {
             matches!(n, Value::Call(d, _)
                 if *d == y_nr || (succ_generic && data.def(*d).display_name() == succ))
         });
@@ -13031,13 +13072,13 @@ fn calls_or_leaves(op: &Value, data: &Data) -> (bool, bool) {
 /// that site does — the copy is then necessary as written.
 fn copy_rewrite(
     data: &Data,
-    def: &crate::data::Definition,
+    def_body: &crate::data::Body,
     frame: &crate::lease::Frame,
     site: usize,
     src: u16,
 ) -> Option<CopyRewrite> {
-    let function = &def.variables;
-    let (ops, i, j) = copy_statements(&def.code, site, src)?;
+    let function = &def_body.variables;
+    let (ops, i, j) = copy_statements(&def_body.code, site, src)?;
     // The copy's own statement reads the source once — the copy.  A second read there (`[v, v]`)
     // is a later use no statement move can separate.
     let mut reads_here = 0;
@@ -13058,8 +13099,7 @@ fn copy_rewrite(
     if let Value::Set(y, rhs) = ops[j].unspan()
         && *y != src
         && !function.is_argument(*y)
-        && !def
-            .code
+        && !def_body.code
             .any_node(&mut |n| matches!(n, Value::Var(x) if x == y))
         && calls_or_leaves(rhs, data) == (false, false)
     {
@@ -13109,12 +13149,14 @@ fn copy_rewrite(
 pub fn warn_copies(data: &Data, diags: &mut crate::diagnostics::Diagnostics, fallback_file: &str) {
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
+        let def_body = data.body(d_nr);
         if !matches!(def.def_type, DefType::Function) {
             continue;
         }
         crate::data::checkpoint_def("lints/copies", data, d_nr);
         let mut lease_frame: Option<crate::lease::Frame> = None;
-        for r in analyze_fn_survival(d_nr, &def.code, &def.variables, data, env_tier(), true).0 {
+        for r in analyze_fn_survival(d_nr, &def_body.code, &def_body.variables, data, env_tier(), true).0 {
             // Only survival-split (source-duplicating) copies are user-facing, and only the
             // Avoidable class is the actionable worklist — mirror `report_copies`'s filter.
             if !r.survival || !matches!(r.class, CopyClass::Avoidable) {
@@ -13132,9 +13174,9 @@ pub fn warn_copies(data: &Data, diags: &mut crate::diagnostics::Diagnostics, fal
             // false at every such site — a read in the same literal, a move under one branch
             // and a read on the other (loft#2039).
             if r.source != u16::MAX
-                && data.type_owns_droppable_anywhere(def.variables.tp(r.source).base())
+                && data.type_owns_droppable_anywhere(def_body.variables.tp(r.source).base())
                 && lease_frame
-                    .get_or_insert_with(|| crate::lease::Frame::new(data, def))
+                    .get_or_insert_with(|| crate::lease::Frame::new(data, def, def_body))
                     .written_var_verdict(r.source, crate::lease::Placement::Structure)
                     == crate::lease::Lease::Move
             {
@@ -13148,8 +13190,8 @@ pub fn warn_copies(data: &Data, diags: &mut crate::diagnostics::Diagnostics, fal
             // above the copy, or a dead one dropped; with neither, the copy is necessary as
             // written and there is nothing to say (DIAGNOSTICS.md § Fix lines).
             let rewrite = if r.source != u16::MAX && r.site != 0 {
-                let frame = lease_frame.get_or_insert_with(|| crate::lease::Frame::new(data, def));
-                let Some(rw) = site_rewrite(data, def, frame, &r) else {
+                let frame = lease_frame.get_or_insert_with(|| crate::lease::Frame::new(data, def, def_body));
+                let Some(rw) = site_rewrite(data, def, def_body, frame, &r) else {
                     continue;
                 };
                 Some(rw)
@@ -13159,7 +13201,7 @@ pub fn warn_copies(data: &Data, diags: &mut crate::diagnostics::Diagnostics, fal
             let ty = if r.source == u16::MAX {
                 "a structure".to_string()
             } else {
-                data.display_type_name(def.variables.tp(r.source))
+                data.display_type_name(def_body.variables.tp(r.source))
             };
             // The copy op carries no span; it borrows the nearest span or (S5.2) the enclosing
             // line marker. A line-only fallback has an empty `file`, and the file that line
@@ -13201,7 +13243,7 @@ pub fn warn_copies(data: &Data, diags: &mut crate::diagnostics::Diagnostics, fal
             let src_name = if r.source == u16::MAX {
                 String::new()
             } else {
-                format!(" `{}`", def.variables.written_name(r.source))
+                format!(" `{}`", def_body.variables.written_name(r.source))
             };
             let msg = match &rewrite {
                 // No named source, so no fix attaches below — this branch KEEPS its
@@ -13236,7 +13278,7 @@ pub fn warn_copies(data: &Data, diags: &mut crate::diagnostics::Diagnostics, fal
 
             // @PLN131 ship steps 1–2 — what to write instead: the one rewrite that holds here.
             if let Some(rw) = rewrite {
-                copy_fix(diags, def, &r, &rw);
+                copy_fix(diags, def_body, &r, &rw);
             }
         }
     }
@@ -13247,7 +13289,7 @@ pub fn warn_copies(data: &Data, diags: &mut crate::diagnostics::Diagnostics, fal
 /// copy).  `LOFT_TRACE_COPY_ADVICE=1` names each silenced site and why.
 fn site_rewrite(
     data: &Data,
-    def: &crate::data::Definition,
+    def: &crate::data::Definition, def_body: &crate::data::Body,
     frame: &crate::lease::Frame,
     r: &VerdictRow,
 ) -> Option<CopyRewrite> {
@@ -13261,7 +13303,7 @@ fn site_rewrite(
                     .filter(|f| !f.is_empty())
                     .unwrap_or(def.position.file.as_str()),
                 r.loc.as_ref().map_or(0, |p| p.line),
-                def.variables.name(r.source)
+                def_body.variables.name(r.source)
             );
         }
     };
@@ -13269,7 +13311,7 @@ fn site_rewrite(
         trace("silent: no path reads it after the copy");
         return None;
     }
-    let rw = copy_rewrite(data, def, frame, r.site, r.source);
+    let rw = copy_rewrite(data, def_body, frame, r.site, r.source);
     if rw.is_none() {
         trace("silent: no rewrite usable here — the copy is necessary");
     }
@@ -13279,14 +13321,14 @@ fn site_rewrite(
 /// The fix line of the copy notice just added: the rewrite `rw` usable at the copy `r`.
 fn copy_fix(
     diags: &mut crate::diagnostics::Diagnostics,
-    def: &crate::data::Definition,
+    def_body: &crate::data::Body,
     r: &VerdictRow,
     rw: &CopyRewrite,
 ) {
     let copy_line = r.loc.as_ref().map_or(0, |p| p.line);
     let (kind, title, condition) = match *rw {
         CopyRewrite::Reorder { use_line } => {
-            let name = def.variables.name(r.source);
+            let name = def_body.variables.name(r.source);
             // Conditional: the analysis proves no variable conflict between the two
             // statements, not what the author MEANT by their order.
             let (title, condition) = if use_line == copy_line {
@@ -13310,7 +13352,7 @@ fn copy_fix(
             crate::diagnostics::FixKind::Mechanical,
             format!(
                 "drop line {use_line} — `{}` is never read",
-                def.variables.name(var)
+                def_body.variables.name(var)
             ),
             None,
         ),
@@ -13347,10 +13389,11 @@ pub fn report_copies(data: &Data) {
     let mut rows: Vec<Row> = Vec::new();
     for d_nr in 0..data.definitions() {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         if !matches!(def.def_type, DefType::Function) {
             continue;
         }
-        for r in analyze_fn(d_nr, &def.code, &def.variables, data, env_tier()).0 {
+        for r in analyze_fn(d_nr, &def_body.code, &def_body.variables, data, env_tier()).0 {
             // Only survival-split copies (source duplications) are user-facing; the var-buffer /
             // return-buffer copies are a separate elision class (and where the stdlib's copies
             // land — the survival baseline is 0), kept to the developer dump.
@@ -13381,10 +13424,10 @@ pub fn report_copies(data: &Data) {
             } else if r.projection {
                 format!(
                     "a field of {}",
-                    data.display_type_name(def.variables.tp(r.source))
+                    data.display_type_name(def_body.variables.tp(r.source))
                 )
             } else {
-                data.display_type_name(def.variables.tp(r.source))
+                data.display_type_name(def_body.variables.tp(r.source))
             };
             rows.push(Row {
                 fname: def.name.clone(),
@@ -13449,7 +13492,8 @@ pub fn report_copies(data: &Data) {
 /// rather than false-positives.
 pub fn free_before_dependent_read(data: &Data, d_nr: u32) -> Vec<(u16, u16)> {
     let def = data.def(d_nr);
-    let vars = &def.variables;
+    let def_body = data.body(d_nr);
+    let vars = &def_body.variables;
     let free_ref = data.def_nr("OpFreeRef");
     let op_db = data.def_nr("OpDatabase");
     // Reverse map: store var `S` -> bindings `B` that VIEW `S`, TRANSITIVELY. A view
@@ -13498,7 +13542,7 @@ pub fn free_before_dependent_read(data: &Data, d_nr: u32) -> Vec<(u16, u16)> {
     let mut out: Vec<(u16, u16)> = Vec::new();
     let mut freed: HashSet<u16> = HashSet::default();
     scan_uaf(
-        &def.code,
+        &def_body.code,
         &mut freed,
         &dependents,
         free_ref,
@@ -13732,6 +13776,7 @@ mod uaf_overlay_tests {
 /// Returns the freed return-source vars, sorted + deduped. Empty = clean.
 pub fn return_source_freed(data: &Data, d_nr: u32) -> Vec<u16> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let sets = data.op_sets();
     let ops = FreeOps {
         fr: std::sync::Arc::clone(&sets.unconditional_ref_frees),
@@ -13741,7 +13786,7 @@ pub fn return_source_freed(data: &Data, d_nr: u32) -> Vec<u16> {
     };
     let mut out: Vec<u16> = Vec::new();
     let mut freed: HashSet<u16> = HashSet::default();
-    scan_rsf(&def.code, &def.code, &ops, &mut freed, &mut out);
+    scan_rsf(&def_body.code, &def_body.code, &ops, &mut freed, &mut out);
     out.sort_unstable();
     out.dedup();
     out
@@ -13771,6 +13816,7 @@ pub fn return_source_freed(data: &Data, d_nr: u32) -> Vec<u16> {
 /// Returns the offending work-ref vars, sorted + deduped. Empty = clean.
 pub fn ref_param_publish_freed(data: &Data, d_nr: u32) -> Vec<u16> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
     let sets = data.op_sets();
     let ops = FreeOps {
         fr: std::sync::Arc::clone(&sets.unconditional_ref_frees),
@@ -13780,7 +13826,7 @@ pub fn ref_param_publish_freed(data: &Data, d_nr: u32) -> Vec<u16> {
     };
     let mut out: Vec<u16> = Vec::new();
     let mut published: HashSet<u16> = HashSet::default();
-    scan_rpf(&def.code, def.variables(), &ops, &mut published, &mut out);
+    scan_rpf(&def_body.code, def_body.variables(), &ops, &mut published, &mut out);
     out.sort_unstable();
     out.dedup();
     out
@@ -14276,11 +14322,13 @@ pub fn lease_calls(data: &mut Data, fresh: &[u32]) {
         }
         let sites = {
             let def = data.def(d_nr);
+            let def_body = data.body(d_nr);
+            let def_body = data.body(d_nr);
             let mut cx = Census {
                 data,
                 d_nr,
-                func: &def.variables,
-                frame: crate::lease::Frame::new(data, def),
+                func: &def_body.variables,
+                frame: crate::lease::Frame::new(data, def, def_body),
                 fname: &def.name,
                 copy_d,
                 op_append: data.def_nr("OpAppendVector"),
@@ -14301,15 +14349,15 @@ pub fn lease_calls(data: &mut Data, fresh: &[u32]) {
                 lease_sites: Vec::new(),
                 quiet: true,
             };
-            cx.scan(&def.code);
+            cx.scan(&def_body.code);
             cx.lease_sites
         };
         if sites.is_empty() {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d_nr as usize].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d_nr as usize].code, Value::Null);
         insert_lease_calls(&mut code, &sites);
-        data.definitions[d_nr as usize].code = code;
+        data.bodies[d_nr as usize].code = code;
     }
 }
 
@@ -14405,6 +14453,7 @@ fn written_params_of(data: &Data) -> WrittenParams {
     let mut unseen = crate::unseen_code::Unseen::default();
     for d in 0..data.definitions() {
         let def = data.def(d);
+        let def_body = data.body(d);
         // @PLN249 — a function placed from its header writes what the header says; it has no
         // body here to hand anything on from.
         if data.bodied_elsewhere.contains(&d) {
@@ -14422,15 +14471,15 @@ fn written_params_of(data: &Data) -> WrittenParams {
             unseen.placed(data, d);
             continue;
         }
-        if *def.code() == Value::Null {
+        if *def_body.code() == Value::Null {
             unseen.no_body(data, d);
             continue;
         }
         base.insert(d, write_through_params(data, d));
         unseen.body(data, d);
-        let func = &def.variables;
+        let func = &def_body.variables;
         let mut on = Vec::new();
-        def.code().any_node(&mut |n| {
+        def_body.code().any_node(&mut |n| {
             if let Value::CallRef(_, args) = n {
                 for v in args.iter().flat_map(|a| arg_roots(data, a)) {
                     if func.is_argument(v) {
@@ -14520,12 +14569,13 @@ fn hand_to_closures(
         .copied()
         .filter(|&d| {
             let def = data.def(d);
-            def.code().any_node(&mut |n| {
+            let def_body = data.body(d);
+            def_body.code().any_node(&mut |n| {
                 closure_build(n, data).is_some_and(|(_, fills)| {
                     fills.iter().any(|(_, fill)| {
                         arg_roots(data, fill)
                             .iter()
-                            .any(|&v| def.variables.is_argument(v))
+                            .any(|&v| def_body.variables.is_argument(v))
                     })
                 })
             })
@@ -14542,9 +14592,10 @@ fn hand_to_closures(
                 .open(crate::data::Lazy::Ready(rows.clone()));
             for &d in &builders {
                 let def = data.def(d);
-                let mut by_closure = closure_written_captures(def.code(), data);
+                let def_body = data.body(d);
+                let mut by_closure = closure_written_captures(def_body.code(), data);
                 by_closure.retain(|&v| {
-                    def.variables.is_argument(v)
+                    def_body.variables.is_argument(v)
                         && !rows.handed.get(&d).is_some_and(|h| h.contains(&v))
                 });
                 if !by_closure.is_empty() {
@@ -14612,7 +14663,7 @@ fn summarised_written_params(data: &Data, callee: u32) -> Option<HashSet<u16>> {
                 // A native (no loft body) writes nothing a walk could read: `callee_written_params`
                 // answers it empty, and so does the summary.  A body made after the summary was
                 // taken is walked as before.
-                None if *data.def(callee).code() == Value::Null => Some(HashSet::default()),
+                None if *data.body(callee).code() == Value::Null => Some(HashSet::default()),
                 None => None,
             },
             _ => None,

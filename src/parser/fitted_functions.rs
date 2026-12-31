@@ -172,11 +172,11 @@ impl Parser {
                 &mut self.vars,
                 Function::new(&fn_name, self.lexer.pos().file.as_str()),
             );
-            self.data.definitions[t_nr as usize].variables = built;
+            self.data.bodies[t_nr as usize].variables = built;
         }
         self.begin_final_body(t_nr);
         self.vars
-            .append(&mut self.data.definitions[t_nr as usize].variables);
+            .append(&mut self.data.bodies[t_nr as usize].variables);
         let args: Vec<Value> = (0..named).map(|v| Value::Var(v as u16)).collect();
         let types: Vec<Type> = (0..named).map(|v| self.vars.tp(v as u16).clone()).collect();
         let pos = *self.lexer.pos();
@@ -192,8 +192,7 @@ impl Parser {
         };
         self.finish_body(v_block(ops, tail, "block"), Type::Void);
         self.body_end(t_nr);
-        self.data.definitions[t_nr as usize]
-            .variables
+        self.data.bodies[t_nr as usize].variables
             .append(&mut self.vars);
         self.expected = outer_expected;
         self.capture_context = outer_captures;

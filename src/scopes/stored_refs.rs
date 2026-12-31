@@ -173,7 +173,8 @@ fn param_pairs(data: &Data, database: &Stores) -> (Vec<u32>, HashMap<u32, Vec<Pa
     let functions: Vec<u32> = (0..data.definitions())
         .filter(|&d| {
             let def = data.def(d);
-            matches!(def.def_type, DefType::Function) && !matches!(def.code, Value::Null)
+            let def_body = data.body(d);
+            matches!(def.def_type, DefType::Function) && !matches!(def_body.code, Value::Null)
         })
         .collect();
     let mut pairs: HashMap<u32, Vec<ParamPair>> = HashMap::default();
@@ -291,7 +292,7 @@ fn one_holder_per_copied_home(out: &mut StoredRefs) {
 /// reference that may name one of its records, `OpEvacuate(holder, fld, owner, tp)`.  At
 /// run time the copy is made only when the reference still names a record of that store.
 pub fn insert_evacuations(data: &mut Data, d_nr: u32) {
-    let evacuations = data.def(d_nr).variables.ref_evacuations().to_vec();
+    let evacuations = data.body(d_nr).variables.ref_evacuations().to_vec();
     if evacuations.is_empty() {
         return;
     }
@@ -306,7 +307,7 @@ pub fn insert_evacuations(data: &mut Data, d_nr: u32) {
             .collect(),
     };
     visit_evacuations(
-        &mut data.definitions[d_nr as usize].code,
+        &mut data.bodies[d_nr as usize].code,
         &evacuations,
         &ops,
     );
@@ -606,12 +607,13 @@ fn claim_every_mint(node: &mut Value, place: &Place, ops: &PlaceOps) {
 /// names such a variable: the write the call feeds is its one use.
 pub fn keep_placed_results(data: &mut Data, d_nr: u32) {
     let def = data.def(d_nr);
-    let function = &def.variables;
+    let def_body = data.body(d_nr);
+    let function = &def_body.variables;
     if !(0..function.count()).any(|v| function.is_place_buffer(v)) {
         return;
     }
     let mut bound: Vec<u16> = Vec::new();
-    def.code.walk(&mut |n| {
+    def_body.code.walk(&mut |n| {
         if let Value::Set(x, rhs) = n
             && let Value::Call(_, args) = rhs.unspan()
             && args
@@ -637,7 +639,7 @@ pub fn keep_placed_results(data: &mut Data, d_nr: u32) {
         }
         node.for_each_child_mut(&mut |c| strip(c, is_free));
     }
-    strip(&mut data.definitions[d_nr as usize].code, &is_free);
+    strip(&mut data.bodies[d_nr as usize].code, &is_free);
 }
 
 /// The statement list of a block, a loop body or a spliced list.
@@ -756,11 +758,13 @@ fn run(
     out: &mut StoredRefs,
 ) -> Vec<ParamPair> {
     let def = data.def(d_nr);
+    let def_body = data.body(d_nr);
+    let def_body = data.body(d_nr);
     let mut walk = Walk {
         data,
         database,
         d_nr,
-        function: &def.variables,
+        function: &def_body.variables,
         file: def.position.file.to_string(),
         pairs,
         path: Vec::new(),
@@ -778,8 +782,8 @@ fn run(
         assignments: 0,
         assigned_at: HashMap::default(),
         holds: HashMap::default(),
-        work_buffers: answer::work_buffers(def),
-        own_buffers: answer::own_buffers(data, def),
+        work_buffers: answer::work_buffers(def, def_body),
+        own_buffers: answer::own_buffers(data, def_body),
         found: Vec::new(),
         writes: 0,
         home_removes: 0,
@@ -792,9 +796,9 @@ fn run(
         aliased: HashSet::default(),
         out,
     };
-    walk.node(&def.code, def.position.line);
-    walk.answer(&def.code, def.position.line);
-    walk.resolve_nulls(&def.code);
+    walk.node(&def_body.code, def.position.line);
+    walk.answer(&def_body.code, def.position.line);
+    walk.resolve_nulls(&def_body.code);
     walk.found
 }
 
@@ -1266,17 +1270,18 @@ impl Walk<'_> {
         let kept = match value.unspan() {
             Value::Call(d, args) if !self.data.def(*d).name().starts_with("Op") => {
                 let callee = self.data.def(*d);
-                let params = callee.variables.arguments();
+                let callee_body = self.data.body(*d);
+                let params = callee_body.variables.arguments();
                 args.iter().enumerate().any(|(i, a)| match a.unspan() {
                     Value::Var(w) if *w == v => !params
                         .get(i)
-                        .is_some_and(|&p| self.reads_values(callee.code(), p, false, None)),
+                        .is_some_and(|&p| self.reads_values(callee_body.code(), p, false, None)),
                     _ => !self.reads_values(a, v, false, None),
                 })
             }
             other => !self.reads_values(other, v, false, None),
         };
-        let code = self.data.def(self.d_nr).code();
+        let code = self.data.body(self.d_nr).code();
         if leaves || kept || !self.reads_values(code, v, true, Some(value)) {
             return Vec::new();
         }
@@ -1464,7 +1469,8 @@ impl Walk<'_> {
     /// of it may change, to a record the callee links there (its [`ParamPair`]s) or another.
     fn call_writes(&mut self, callee: u32, args: &[Value]) {
         let def = self.data.def(callee);
-        let params = def.variables.arguments();
+        let def_body = self.data.body(callee);
+        let params = def_body.variables.arguments();
         let mut written: Option<std::collections::HashSet<u16>> = None;
         for (i, a) in args.iter().enumerate() {
             let Some(h) = self.root(a) else { continue };
@@ -1474,7 +1480,7 @@ impl Walk<'_> {
             let Some(&param) = params.get(i) else {
                 continue;
             };
-            let by_ref = matches!(def.variables.tp(param).base(), Type::RefVar(_));
+            let by_ref = matches!(def_body.variables.tp(param).base(), Type::RefVar(_));
             let written = written.get_or_insert_with(|| {
                 crate::use_analysis::params_written_through(self.data, callee)
                     .into_iter()
@@ -1813,7 +1819,7 @@ impl Walk<'_> {
         }
         let at = self.assigned_at.get(&v).map_or(&[][..], Vec::as_slice);
         let mut all = 0usize;
-        self.data.def(self.d_nr).code.walk(&mut |n| {
+        self.data.body(self.d_nr).code.walk(&mut |n| {
             all += usize::from(self.assigns(n) == Some(v));
         });
         let outer: &[u32] = match lasts {
@@ -1856,7 +1862,7 @@ impl Walk<'_> {
             return None;
         }
         let mut from: Vec<Option<u16>> = Vec::new();
-        self.data.def(self.d_nr).code.walk(&mut |n| match n {
+        self.data.body(self.d_nr).code.walk(&mut |n| match n {
             Value::Set(w, rhs) if *w == named && !self.is_null(rhs) => {
                 from.push(self.delivers(rhs, depth + 1));
             }
@@ -1875,7 +1881,7 @@ impl Walk<'_> {
     /// buffer it is offered, and does not read `v` — and how many do anything else.
     fn assignments(&self, v: u16) -> (usize, usize) {
         let (mut refills, mut others) = (0, 0);
-        self.data.def(self.d_nr).code.walk(&mut |n| match n {
+        self.data.body(self.d_nr).code.walk(&mut |n| match n {
             Value::Set(w, rhs) if *w == v => {
                 for arm in answer::arms(rhs) {
                     if self.refills(v, arm) {
@@ -2057,7 +2063,7 @@ impl Walk<'_> {
         }
         let binds = self.binds.get_or_init(|| {
             let mut all: HashMap<u16, Option<Vec<u16>>> = HashMap::default();
-            self.data.def(self.d_nr).code().walk(&mut |n| {
+            self.data.body(self.d_nr).code().walk(&mut |n| {
                 if let Value::Set(w, rhs) = n
                     && !matches!(rhs.unspan(), Value::Null)
                 {
@@ -2910,7 +2916,7 @@ impl Walk<'_> {
     /// with nothing else written into it as a whole?  A rebind or a record copied into it
     /// would write through the holder's store once `v` borrows it, so either answers no.
     fn only_literal_mints(&self, v: u16) -> bool {
-        let code = &self.data.def(self.d_nr).code;
+        let code = &self.data.body(self.d_nr).code;
         let on_v = |args: &[Value], i: usize| matches!(args.get(i).map(Value::unspan), Some(Value::Var(w)) if *w == v);
         let mut mints = 0usize;
         let mut other = false;

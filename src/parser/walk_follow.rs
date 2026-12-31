@@ -1279,10 +1279,11 @@ pub(super) fn spell_vector_clears(body: &mut [Value], data: &Data) {
     }
     let is_clear = |d: u32| {
         let def = data.def(d);
+        let def_body = data.body(d);
         def.original_name() == "clear" && def.position.file.as_str().ends_with("01_code.loft") && {
             let mut calls = 0;
             let mut only = true;
-            def.code.walk(&mut |n| {
+            def_body.code.walk(&mut |n| {
                 if let Value::Call(c, a) = n {
                     calls += 1;
                     only &= *c == op
@@ -1583,9 +1584,10 @@ impl Parser {
             return None;
         }
         let def = self.data.def(d);
+        let def_body = self.data.body(d);
         if !matches!(def.def_type, super::DefType::Function)
-            || matches!(def.code.unspan(), Value::Null)
-            || def.variables.done
+            || matches!(def_body.code.unspan(), Value::Null)
+            || def_body.variables.done
             || !def.returned.depend().is_empty()
             || args.len() != def.attributes.len()
             || def
@@ -1614,7 +1616,7 @@ impl Parser {
         if !matches!(def.attributes[p].typedef.base(), Type::Vector(..)) {
             return None;
         }
-        removes_once(&def.code, pv, &self.data).then_some(p)
+        removes_once(&def_body.code, pv, &self.data).then_some(p)
     }
 
     /// `stmt` with each call [`Self::followable_call`] admits written as the removal it makes,
@@ -1700,7 +1702,8 @@ impl Parser {
         let fops = FormOps::of(&self.data, ids);
         let lexer = &mut self.lexer;
         let def = &mut self.data.definitions[form as usize];
-        let mut code = std::mem::replace(&mut def.code, Value::Null);
+        let def_body = &mut self.data.bodies[form as usize];
+        let mut code = std::mem::replace(&mut def_body.code, Value::Null);
         let scope = match code.unspan() {
             Value::Block(b) => b.scope,
             _ => 0,
@@ -1719,7 +1722,7 @@ impl Parser {
             view: None,
         };
         let mut site = FormSite {
-            vars: &mut def.variables,
+            vars: &mut def_body.variables,
             lexer,
             fops,
             walked: &walked,
@@ -1732,7 +1735,7 @@ impl Parser {
             }
         }
         each(&mut code, &mut site);
-        self.data.definitions[form as usize].code = code;
+        self.data.bodies[form as usize].code = code;
         form
     }
 

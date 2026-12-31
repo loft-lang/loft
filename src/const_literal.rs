@@ -468,7 +468,7 @@ pub fn build_const_vectors(
             Some((stores, root)) => {
                 IrNode::Store(stores, crate::ir_read::def_body_node(stores, *root, d_nr))
             }
-            None => IrNode::Native(data.def(d_nr).code()),
+            None => IrNode::Native(data.body(d_nr).code()),
         };
         // An `Err` is refused at the declaration (`parse_constant` asks
         // `const_vector_blocker` the same question), so there is nothing to say here —

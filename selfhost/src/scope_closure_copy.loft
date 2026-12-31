@@ -92,7 +92,7 @@ fn returned(n: ir::Node, out: vector<ir::Node>) {
 
 // Every value an exit of `g` answers.
 fn answers(b: ir::Bundle, g: integer) -> vector<ir::Node> {
-  body = b.data.definitions[g]!.code[0] ?? ir::NdNull;
+  body = b.data.bodies[g]!.code[0] ?? ir::NdNull;
   out: vector<ir::Node> = [];
   returned(body, out);
   arms(body, out);
@@ -108,22 +108,23 @@ fn is_fn(t: ir::TypeT) -> boolean {
 pub fn gives(b: ir::Bundle, g: integer, asked: vector<integer>) -> Gives {
   out = Gives { own: false, params: [] };
   d = b.data.definitions[g]!;
-  if scope_fn::has(asked, g) || d.def_type != 1 || !ir_pass_tree::has_body(d) || !is_fn(d.returned[0] ?? ir::TyVoid) {
+  d_body = b.data.bodies[g]!;
+  if scope_fn::has(asked, g) || d.def_type != 1 || !ir_pass_tree::has_body(d, d_body) || !is_fn(d.returned[0] ?? ir::TyVoid) {
     return out;
   }
   asked += [g];
   seen: vector<integer> = [];
   for a in answers(b, g) {
-    value_gives(b, d.variables, d.code[0]!, a, asked, seen, out);
+    value_gives(b, d_body.variables, d_body.code[0]!, a, asked, seen, out);
   }
   // The places of the arguments: a twin that dropped a parameter keeps the variables' numbers.
-  out.params = [for p in out.params { place_of(d, p) }];
+  out.params = [for p in out.params { place_of(d, d_body, p) }];
   out
 }
 
 // The place among the parameters of `d` of the one whose variable is `v`.
-fn place_of(d: ir::Definition, v: integer) -> integer {
-  name = scope_fn::name(d.variables, v);
+fn place_of(d: ir::Definition, d_body: ir::Body, v: integer) -> integer {
+  name = scope_fn::name(d_body.variables, v);
   for a in d.attributes {
     if a.name == name {
       return a#index;
@@ -134,7 +135,7 @@ fn place_of(d: ir::Definition, v: integer) -> integer {
 
 // The closure record of each lambda an exit of function `g` answers, itself or by a local's name.
 pub fn answered_records(b: ir::Bundle, g: integer) -> vector<integer> {
-  d = b.data.definitions[g]!;
+  d = b.data.bodies[g]!;
   body = d.code[0] ?? ir::NdNull;
   todo = answers(b, g);
   names: vector<integer> = [];
@@ -167,7 +168,7 @@ pub struct Answering { callee: integer, args: vector<ir::Node> }
 
 // The calls whose answer an exit of function `g` answers, itself or by a local's name.
 pub fn answering_calls(b: ir::Bundle, g: integer) -> vector<Answering> {
-  d = b.data.definitions[g]!;
+  d = b.data.bodies[g]!;
   body = d.code[0] ?? ir::NdNull;
   todo = answers(b, g);
   names: vector<integer> = [];
@@ -192,7 +193,7 @@ pub fn answering_calls(b: ir::Bundle, g: integer) -> vector<Answering> {
 
 // Is `v` given a value anywhere in function `g`?
 pub fn is_given(b: ir::Bundle, g: integer, v: integer) -> boolean {
-  len(given_to(b.data.definitions[g]!.code[0] ?? ir::NdNull, v)) > 0
+  len(given_to(b.data.bodies[g]!.code[0] ?? ir::NdNull, v)) > 0
 }
 
 fn note_record(b: ir::Bundle, lambda: integer, out: vector<integer>) {
@@ -241,7 +242,7 @@ fn leaves_of(at: integer, code: ir::Node, v: integer) -> vector<Leaf> {
 // The one lambda that the values given to the local `v` in `d` are closures of: built there, or
 // answered by a function whose every exit answers a closure of that lambda; -1 for any other.
 pub fn known_lambda(b: ir::Bundle, d: integer, v: integer) -> integer {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   if scope_fn::is_argument(def.variables, v) {
     return -1;
   }
@@ -266,10 +267,10 @@ pub fn known_lambda(b: ir::Bundle, d: integer, v: integer) -> integer {
           _ => {}
         }
       },
-      NdVar { n: x } => if !scope_fn::is_argument(b.data.definitions[at]!.variables, x) {
+      NdVar { n: x } => if !scope_fn::is_argument(b.data.bodies[at]!.variables, x) {
         if !scope_fn::has(names, at * 65536 + x) {
           names += [at * 65536 + x];
-          todo += leaves_of(at, b.data.definitions[at]!.code[0]!, x);
+          todo += leaves_of(at, b.data.bodies[at]!.code[0]!, x);
         }
         continue;
       },
@@ -395,10 +396,11 @@ struct Build {
 fn factory(b: ir::Bundle, g: integer) -> Build {
   none = Build { lambda: -1, record: -1, fills: [] };
   d = b.data.definitions[g]!;
-  if d.def_type != 1 || !ir_pass_tree::has_body(d) || per_file::is_copied_body(d) || !is_fn(d.returned[0] ?? ir::TyVoid) {
+  d_body = b.data.bodies[g]!;
+  if d.def_type != 1 || !ir_pass_tree::has_body(d, d_body) || per_file::is_copied_body(d) || !is_fn(d.returned[0] ?? ir::TyVoid) {
     return none;
   }
-  body = d.code[0]!;
+  body = d_body.code[0]!;
   given = answers(b, g);
   // One build in the whole body, so no second closure writes what this one holds.
   if len(given) != 1 || count_builds(b, body) != 1 {
@@ -409,7 +411,7 @@ fn factory(b: ir::Bundle, g: integer) -> Build {
     return none;
   }
   for s in out.fills {
-    if !can_copy(b, d.variables, body, s) {
+    if !can_copy(b, d_body.variables, body, s) {
       return none;
     }
   }
@@ -607,8 +609,9 @@ pub fn copier(b: ir::Bundle, g: integer, like: ir::Attribute) -> integer {
 
 fn fill_copier(b: ir::Bundle, t: integer, g: integer, of: Build, like: ir::Attribute) {
   src = b.data.definitions[g]!;
-  sf = src.variables;
-  body = src.code[0]!;
+  src_body = b.data.bodies[g]!;
+  sf = src_body.variables;
+  body = src_body.code[0]!;
   f = ir::Function { name: b.data.definitions[t]!.name, file: sf.file, variables: [], names: [], inline_refs: [] };
   // No name of the program's is spelled with a space.
   arg_name = "copied closure";
@@ -684,9 +687,9 @@ fn fill_copier(b: ir::Bundle, t: integer, g: integer, of: Build, like: ir::Attri
   p.name_made = true;
   p.typedef = [arg_type];
   b.data.definitions[t].attributes = [p];
-  b.data.definitions[t].variables = f;
+  b.data.bodies[t].variables = f;
   b.data.definitions[t].returned = [returned];
-  b.data.definitions[t].code = [code];
+  b.data.bodies[t].code = [code];
 }
 
 fn record_type(b: ir::Bundle, t: ir::TypeT) -> integer {

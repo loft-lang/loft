@@ -119,7 +119,7 @@ fn count(b: ir::Bundle, v: ir::Node, in_loop: boolean, paths: vector<text>, time
 
 // `places`: the places function `d` reaches twice or in a loop.
 pub fn places(b: ir::Bundle, d: integer) -> vector<text> {
-  def = b.data.definitions[d]!;
+  def = b.data.bodies[d]!;
   out: vector<text> = [];
   if len(def.code) == 0 {
     return out;

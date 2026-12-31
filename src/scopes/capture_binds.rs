@@ -37,7 +37,7 @@ pub(super) fn bind_apart(data: &mut Data, fresh: &[u32]) {
         return;
     }
     for &d in fresh {
-        let vars = &data.def(d).variables;
+        let vars = &data.body(d).variables;
         let asked: Vec<u16> = (0..vars.count())
             .filter(|&v| {
                 vars.is_captured(v)
@@ -50,8 +50,8 @@ pub(super) fn bind_apart(data: &mut Data, fresh: &[u32]) {
         if asked.is_empty() {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d as usize].code, Value::Null);
-        let mut vars = data.definitions[d as usize].variables.clone();
+        let mut code = std::mem::replace(&mut data.bodies[d as usize].code, Value::Null);
+        let mut vars = data.bodies[d as usize].variables.clone();
         let mut minted = Vec::new();
         for q in asked {
             at_home(&mut code, q, &mut vars, data, &mut minted);
@@ -61,8 +61,8 @@ pub(super) fn bind_apart(data: &mut Data, fresh: &[u32]) {
                 bl.operators.insert(0, Value::Set(w, Box::new(Value::Null)));
             }
         }
-        data.definitions[d as usize].variables = vars;
-        data.definitions[d as usize].code = code;
+        data.bodies[d as usize].variables = vars;
+        data.bodies[d as usize].code = code;
     }
 }
 

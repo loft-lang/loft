@@ -713,8 +713,9 @@ fn map_through(
     set: &mut WriteSet,
 ) -> bool {
     let cdef = data.def(callee);
+    let cdef_body = data.body(callee);
     for t in &w.through {
-        let name = cdef.variables().name(*t);
+        let name = cdef_body.variables().name(*t);
         let Some(arg) = cdef
             .attributes()
             .iter()
@@ -815,14 +816,15 @@ impl Kind for Writes<'_> {
         owned: Option<&HoistOwned>,
     ) -> Self::Fact {
         let def = data.def(d_nr);
+        let def_body = data.body(d_nr);
         let inner = if in_place_only_writer(d_nr, data, fx, owned) {
             // A callee's body: its own emitter-owned mints are not this frame's, so none
             // is admitted here (the conservative side — an untyped mint declines).
             body_writes(
-                def.code(),
+                def_body.code(),
                 data,
                 self.stores,
-                def.variables(),
+                def_body.variables(),
                 fx,
                 &mut HashSet::new(),
                 None,

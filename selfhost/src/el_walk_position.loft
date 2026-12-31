@@ -117,7 +117,7 @@ fn inject_stdlib_sort_reorder_guards(e: el::El) {
   if op_reordered < 0 {
     return;
   }
-  for d in e.b.data.definitions {
+  for d in e.b.data.bodies {
     d_nr = d#index;
     if !el_walk_effects::is_stdlib_sort_fn(e, d_nr) || el_walk_effects::is_def_done(e, d_nr) || len(d.code) == 0 {
       continue;
@@ -127,7 +127,7 @@ fn inject_stdlib_sort_reorder_guards(e: el::El) {
       continue;
     }
     guard = ir::NdCall { def_nr: op_reordered, args: [ir::NdVar { n: args[0]! }] };
-    e.b.data.definitions[d_nr]!.code = [prepend_stmt_once(d.code[0]!, guard, op_reordered)];
+    e.b.data.bodies[d_nr]!.code = [prepend_stmt_once(d.code[0]!, guard, op_reordered)];
   }
 }
 
@@ -138,11 +138,12 @@ fn cursor_elem_db_tp(e: el::El, d_nr: integer, is_coroutine: boolean, def_name: 
     return 65535;
   }
   def = el::def(e, d_nr);
-  args = el_walk_places::fn_arguments(def.variables);
+  def_body = el::body(e, d_nr);
+  args = el_walk_places::fn_arguments(def_body.variables);
   if len(args) == 0 {
     return 65535;
   }
-  vtp = match el_types::base(el_types::peel_link(el_walk_places::fn_var_tp(def.variables, args[0]!))) {
+  vtp = match el_types::base(el_types::peel_link(el_walk_places::fn_var_tp(def_body.variables, args[0]!))) {
     TyVector { inner } => inner,
     _ => return 65535
   };
@@ -683,7 +684,7 @@ fn arguments_apart(
   apart_ok: &boolean,
   rests_on: &vector<ParamPair>
 ) {
-  f = el::def(e, caller).variables;
+  f = el::body(e, caller).variables;
   ch_a_ok = false;
   arms_a = choice_arms(a, ch_a_ok);
   if ch_a_ok {
@@ -770,7 +771,8 @@ fn is_user_fn_def(e: el::El, d_nr: integer) -> boolean {
     return false;
   }
   def = &e.b.data.definitions[d_nr]!;
-  def.def_type == el::DT_FUNCTION && len(def.code) > 0 && !(el_ir::unspan(def.code[0]!) is NdNull)
+  def_body = &e.b.data.bodies[d_nr]!;
+  def.def_type == el::DT_FUNCTION && len(def_body.code) > 0 && !(el_ir::unspan(def_body.code[0]!) is NdNull)
 }
 
 fn callable_from_outside(e: el::El, d_nr: integer) -> boolean {
@@ -846,7 +848,7 @@ fn scan_caller_shared_pairs(
         scan_caller_shared_pairs(e, caller, ch, at_number, links, aliases, memo, var_sref, called_defs, shared, needs);
       }
     },
-    NdSet { var: sv, inner } => scan_caller_shared_pairs(e, caller, inner, sv < len(el::def(e, caller).variables.variables) && is_number_slot(el::def(e, caller).variables.variables[sv]!.type_def), links, aliases, memo, var_sref, called_defs, shared, needs), NdReturn { inner } => scan_caller_shared_pairs(e, caller, inner, is_number_slot(el::def(e, caller).returned), links, aliases, memo, var_sref, called_defs, shared, needs),
+    NdSet { var: sv, inner } => scan_caller_shared_pairs(e, caller, inner, sv < len(el::body(e, caller).variables.variables) && is_number_slot(el::body(e, caller).variables.variables[sv]!.type_def), links, aliases, memo, var_sref, called_defs, shared, needs), NdReturn { inner } => scan_caller_shared_pairs(e, caller, inner, is_number_slot(el::def(e, caller).returned), links, aliases, memo, var_sref, called_defs, shared, needs),
     NdDrop { inner } => scan_caller_shared_pairs(e, caller, inner, false, links, aliases, memo, var_sref, called_defs, shared, needs), NdYield { inner } => scan_caller_shared_pairs(e, caller, inner, false, links, aliases, memo, var_sref, called_defs, shared, needs), NdTuplePut { inner } => scan_caller_shared_pairs(e, caller, inner, false, links, aliases, memo, var_sref, called_defs, shared, needs),
     NdIf { cond, t, f: fb } => { scan_caller_shared_pairs(e, caller, cond, false, links, aliases, memo, var_sref, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, t, number, links, aliases, memo, var_sref, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, fb, number, links, aliases, memo, var_sref, called_defs, shared, needs); },
     NdIter { create, next, init } => { scan_caller_shared_pairs(e, caller, create, false, links, aliases, memo, var_sref, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, next, false, links, aliases, memo, var_sref, called_defs, shared, needs); scan_caller_shared_pairs(e, caller, init, false, links, aliases, memo, var_sref, called_defs, shared, needs); },
@@ -891,10 +893,11 @@ fn param_pairs_shared_at_calls(e: el::El) -> hash<SharedKeyEntry[key]> {
       continue;
     }
     caller_def = &e.b.data.definitions[caller]!;
-    code = caller_def.code[0]!;
-    var_sref: vector<integer> = [for _ in 0..len(caller_def.variables.variables) { -1 }];
-    links = el_walk_places::collect_local_links(e, caller_def.variables, code);
-    aliases = el_walk_places::collect_local_source_aliases(e, caller_def.variables, code);
+    caller_def_body = &e.b.data.bodies[caller]!;
+    code = caller_def_body.code[0]!;
+    var_sref: vector<integer> = [for _ in 0..len(caller_def_body.variables.variables) { -1 }];
+    links = el_walk_places::collect_local_links(e, caller_def_body.variables, code);
+    aliases = el_walk_places::collect_local_source_aliases(e, caller_def_body.variables, code);
     scan_caller_shared_pairs(e, caller, code, is_number_slot(caller_def.returned), links, aliases, memo, var_sref, called_defs, shared, needs);
   }
   for d_nr in 0..nd {
@@ -1342,7 +1345,7 @@ fn in_closure(f: ir::Function, p: el_walk_rec::ReplacePlace) -> boolean {
 // a capture and an argument, whose types overlap?  Two places of the SAME capture are compared by
 // their steps.
 fn shares_a_captured_store(e: el::El, d_nr: integer, a: el_walk_rec::ReplacePlace, b: el_walk_rec::ReplacePlace) -> boolean {
-  f = el::def(e, d_nr).variables;
+  f = el::body(e, d_nr).variables;
   if !in_closure(f, a) && !in_closure(f, b) {
     return false;
   }
@@ -3612,17 +3615,18 @@ pub fn register_moved_vector_walks(e: el::El) {
   def_count = len(e.b.data.definitions);
   for d_nr in 0..def_count {
     def = el::def(e, d_nr);
-    if def.def_type != el::DT_FUNCTION || el_walk_effects::is_def_done(e, d_nr) || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+    def_body = el::body(e, d_nr);
+    if def.def_type != el::DT_FUNCTION || el_walk_effects::is_def_done(e, d_nr) || len(def_body.code) == 0 || (el_ir::unspan(def_body.code[0]!) is NdNull) {
       continue;
     }
     if el_walk_effects::is_stdlib_sort_fn(e, d_nr) {
       continue;
     }
-    code_snap = def.code[0]!;
-    links = el_walk_places::collect_local_links(e, def.variables, code_snap);
-    aliases = el_walk_places::collect_local_source_aliases(e, def.variables, code_snap);
+    code_snap = def_body.code[0]!;
+    links = el_walk_places::collect_local_links(e, def_body.variables, code_snap);
+    aliases = el_walk_places::collect_local_source_aliases(e, def_body.variables, code_snap);
     fnref_targets = el_walk_places::collect_fnref_targets(code_snap);
-    clos_builds = el_walk_places::collect_closure_builds(e, def.variables, code_snap);
+    clos_builds = el_walk_places::collect_closure_builds(e, def_body.variables, code_snap);
     is_coro = el_types::base(def.returned[0] ?? ir::TyVoid) is TyIterator;
     fstr = def.position.file;
     is_default = ir::is_stdlib_source(fstr);
@@ -3650,13 +3654,13 @@ pub fn register_moved_vector_walks(e: el::El) {
       NdBlock { block } => if len(block) > 0 { block[0]!.scope } else { 0 },
       _ => 0
     };
-    fn_vars = def.variables;
+    fn_vars = def_body.variables;
     saved_ctx = e.context;
     e.context = d_nr;
     rewritten = rewrite_walks_in_value(e, fn_vars, code_snap, fn_scope, env.decl_line, env, reorder_map, move_map, grow_map, shared_at_calls);
     e.context = saved_ctx;
-    e.b.data.definitions[d_nr]!.variables = fn_vars;
-    e.b.data.definitions[d_nr]!.code = [rewritten];
+    e.b.data.bodies[d_nr]!.variables = fn_vars;
+    e.b.data.bodies[d_nr]!.code = [rewritten];
     for dg in env.diags {
       all_diags += [dg];
     }
@@ -4052,19 +4056,20 @@ fn check_cursor_replace_cross_args(e: el::El) {
   fn_aliases: vector<el_walk_effects::FnLinkTable> = [for d in 0..nd { el_walk_effects::FnLinkTable { d_nr: d, entries: [] } }];
   for d_nr in 0..nd {
     def = &e.b.data.definitions[d_nr]!;
-    if def.def_type != el::DT_FUNCTION || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+    def_body = &e.b.data.bodies[d_nr]!;
+    if def.def_type != el::DT_FUNCTION || len(def_body.code) == 0 || (el_ir::unspan(def_body.code[0]!) is NdNull) {
       continue;
     }
-    code = def.code[0]!;
-    links = el_walk_places::collect_local_links(e, def.variables, code);
-    aliases = el_walk_places::collect_local_source_aliases(e, def.variables, code);
+    code = def_body.code[0]!;
+    links = el_walk_places::collect_local_links(e, def_body.variables, code);
+    aliases = el_walk_places::collect_local_source_aliases(e, def_body.variables, code);
     if len(links) > 0 { fn_links[d_nr].entries = links; }
     if len(aliases) > 0 { fn_aliases[d_nr].entries = aliases; }
     if !el_walk_effects::is_def_done(e, d_nr) {
       vm_tmp: vector<CursorVarPlaces> = [];
       cp_tmp: vector<CursorCopyPair> = [];
       hc = false;
-      scan_cursor_binds(e, def.variables, code, links, aliases, -1, vm_tmp, cp_tmp, hc);
+      scan_cursor_binds(e, def_body.variables, code, links, aliases, -1, vm_tmp, cp_tmp, hc);
       if hc {
         any_cursor = true;
       }
@@ -4078,15 +4083,16 @@ fn check_cursor_replace_cross_args(e: el::El) {
   any_rep = false;
   for d_nr in 0..nd {
     def = &e.b.data.definitions[d_nr]!;
-    if def.def_type != el::DT_FUNCTION || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+    def_body = &e.b.data.bodies[d_nr]!;
+    if def.def_type != el::DT_FUNCTION || len(def_body.code) == 0 || (el_ir::unspan(def_body.code[0]!) is NdNull) {
       continue;
     }
     links = el_walk_effects::lookup_fn_links(fn_links, d_nr);
     aliases = el_walk_effects::lookup_fn_links(fn_aliases, d_nr);
     direct: vector<el_walk_rec::ReplacePlace> = [];
-    collect_direct_replace_writes(e, def.variables, def.code[0]!, links, aliases, direct);
+    collect_direct_replace_writes(e, def_body.variables, def_body.code[0]!, links, aliases, direct);
     for p in direct {
-      if el_walk_effects::record_param_or_capture_effect(d_nr, p, def.variables, max_steps, replace_map) {
+      if el_walk_effects::record_param_or_capture_effect(d_nr, p, def_body.variables, max_steps, replace_map) {
         any_rep = true;
       }
     }
@@ -4096,16 +4102,17 @@ fn check_cursor_replace_cross_args(e: el::El) {
   if changed {
     for d_nr in 0..nd {
       def = &e.b.data.definitions[d_nr]!;
-      if def.def_type != el::DT_FUNCTION || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+      def_body = &e.b.data.bodies[d_nr]!;
+      if def.def_type != el::DT_FUNCTION || len(def_body.code) == 0 || (el_ir::unspan(def_body.code[0]!) is NdNull) {
         continue;
       }
-      code = def.code[0]!;
+      code = def_body.code[0]!;
       rep_rows += [el_walk_effects::FnEffectEnvRow {
         d_nr: d_nr,
         links: el_walk_effects::lookup_fn_links(fn_links, d_nr),
         aliases: el_walk_effects::lookup_fn_links(fn_aliases, d_nr),
         fnrefs: el_walk_places::collect_fnref_targets(code),
-        clos_builds: el_walk_places::collect_closure_builds(e, def.variables, code)
+        clos_builds: el_walk_places::collect_closure_builds(e, def_body.variables, code)
       }];
     }
   }
@@ -4115,10 +4122,11 @@ fn check_cursor_replace_cross_args(e: el::El) {
     for row in rep_rows {
       d_nr = row.d_nr;
       def = &e.b.data.definitions[d_nr]!;
+      def_body = &e.b.data.bodies[d_nr]!;
       cw: vector<el_walk_rec::ReplacePlace> = [];
-      walk_call_replace_effects(e, def.variables, def.code[0]!, row.fnrefs, row.clos_builds, row.links, row.aliases, replace_map, cw);
+      walk_call_replace_effects(e, def_body.variables, def_body.code[0]!, row.fnrefs, row.clos_builds, row.links, row.aliases, replace_map, cw);
       for p in cw {
-        if el_walk_effects::record_param_or_capture_effect(d_nr, p, def.variables, max_steps, replace_map) {
+        if el_walk_effects::record_param_or_capture_effect(d_nr, p, def_body.variables, max_steps, replace_map) {
           changed = true;
         }
       }
@@ -4129,16 +4137,17 @@ fn check_cursor_replace_cross_args(e: el::El) {
   }
   for d_nr in 0..nd {
     def = &e.b.data.definitions[d_nr]!;
-    if def.def_type != el::DT_FUNCTION || el_walk_effects::is_def_done(e, d_nr) || len(def.code) == 0 || (el_ir::unspan(def.code[0]!) is NdNull) {
+    def_body = &e.b.data.bodies[d_nr]!;
+    if def.def_type != el::DT_FUNCTION || el_walk_effects::is_def_done(e, d_nr) || len(def_body.code) == 0 || (el_ir::unspan(def_body.code[0]!) is NdNull) {
       continue;
     }
-    code = def.code[0]!;
+    code = def_body.code[0]!;
     links = el_walk_effects::lookup_fn_links(fn_links, d_nr);
     aliases = el_walk_effects::lookup_fn_links(fn_aliases, d_nr);
     var_map: vector<CursorVarPlaces> = [];
     copies: vector<CursorCopyPair> = [];
     hc = false;
-    scan_cursor_binds(e, def.variables, code, links, aliases, -1, var_map, copies, hc);
+    scan_cursor_binds(e, def_body.variables, code, links, aliases, -1, var_map, copies, hc);
     if !hc {
       continue;
     }
@@ -4154,6 +4163,6 @@ fn check_cursor_replace_cross_args(e: el::El) {
         }
       }
     }
-    walk_cursor_replace_calls(e, def.variables, def.position.file, code, def.position.line, replace_map, var_map, links, aliases);
+    walk_cursor_replace_calls(e, def_body.variables, def.position.file, code, def.position.line, replace_map, var_map, links, aliases);
   }
 }

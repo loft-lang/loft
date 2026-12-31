@@ -81,7 +81,7 @@ pub fn rewrite_program(data: &mut Data) {
         if data.def_type(d) != DefType::Function || !data.def(d).is_loft_defined() {
             continue;
         }
-        let mut code = std::mem::replace(&mut data.definitions[d_nr].code, Value::Null);
+        let mut code = std::mem::replace(&mut data.bodies[d_nr].code, Value::Null);
         code.map_nodes(&mut |n| {
             let Value::Call(op, args) = n else {
                 return;
@@ -105,7 +105,7 @@ pub fn rewrite_program(data: &mut Data) {
                 fired += 1;
             }
         });
-        data.definitions[d_nr].code = code;
+        data.bodies[d_nr].code = code;
     }
     // @no-decline: the shape is a character count compared at the zero boundary by `==`, `!=`,
     //   `<` or `<=` (and `>= 1`, `< 1`); every such comparison in a loft-defined body is folded

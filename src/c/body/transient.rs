@@ -616,7 +616,8 @@ fn producer_buffer(cx: &Cx, caller: u32, f: u32, args: &[Value]) -> Option<u16> 
         return None;
     }
     let def = cx.data.def(f);
-    if !def.name().starts_with("n_") || matches!(def.code(), Value::Null) {
+    let def_body = cx.data.body(f);
+    if !def.name().starts_with("n_") || matches!(def_body.code(), Value::Null) {
         return None;
     }
     let k = def.hidden_return_buffer_attr()?;
@@ -634,13 +635,14 @@ fn producer_buffer(cx: &Cx, caller: u32, f: u32, args: &[Value]) -> Option<u16> 
 fn write_twin(cx: &Cx, key: TrKey, name: &str) -> Result<(String, String, Option<String>), String> {
     let data = cx.data;
     let def = data.def(key.d);
-    if matches!(def.code(), Value::Null) || !def.name().starts_with("n_") {
+    let def_body = data.body(key.d);
+    if matches!(def_body.code(), Value::Null) || !def.name().starts_with("n_") {
         return Err("not a loft function".into());
     }
     if matches!(def.returned().base(), Type::Iterator(..)) {
         return Err("a generator".into());
     }
-    let vars = def.variables();
+    let vars = def_body.variables();
     let args = vars.arguments();
     if args.len() != def.attributes().len() || args.len() > 63 {
         return Err("parameters that do not match their arguments".into());
@@ -651,7 +653,7 @@ fn write_twin(cx: &Cx, key: TrKey, name: &str) -> Result<(String, String, Option
         return Err("a value-record result".into());
     }
     let mut shapes =
-        crate::c::variable_shapes(cx, vars, def.code(), &args, data.body_width32(key.d))?;
+        crate::c::variable_shapes(cx, vars, def_body.code(), &args, data.body_width32(key.d))?;
     let vr_locals = cx.vr_locals(key.d);
     let mut vr_sorted: Vec<(u16, u16)> = vr_locals.iter().map(|(v, k)| (*v, *k)).collect();
     vr_sorted.sort_unstable();
@@ -705,11 +707,11 @@ fn write_twin(cx: &Cx, key: TrKey, name: &str) -> Result<(String, String, Option
             tf.vars.insert(a, tv);
         }
     }
-    tf.dead = dead_buffers(cx, key.d, def.code(), &groups);
-    let witnesses = dead_witnesses(cx.data, vars, def.code(), &tf.dead);
+    tf.dead = dead_buffers(cx, key.d, def_body.code(), &groups);
+    let witnesses = dead_witnesses(cx.data, vars, def_body.code(), &tf.dead);
     tf.dead.extend(witnesses);
     let mut bindings: Vec<(u16, &Value)> = Vec::new();
-    def.code().walk(&mut |n| {
+    def_body.code().walk(&mut |n| {
         if let Value::Set(v, x) = n {
             bindings.push((*v, x));
         }
@@ -835,7 +837,8 @@ pub(crate) fn site_plan(cx: &Cx, d: u32) -> Option<TrFn> {
         return None;
     }
     let def = cx.data.def(d);
-    let code = def.code();
+    let def_body = cx.data.body(d);
+    let code = def_body.code();
     let mut roots: Vec<(u16, u16)> = Vec::new();
     let mut calls: Vec<u32> = Vec::new();
     code.walk(&mut |n| {
@@ -861,7 +864,7 @@ pub(crate) fn site_plan(cx: &Cx, d: u32) -> Option<TrFn> {
     let mut root_vars: Vec<u16> = roots.iter().map(|(v, _)| *v).collect();
     root_vars.sort_unstable();
     root_vars.dedup();
-    let vars = def.variables();
+    let vars = def_body.variables();
     let mut tf = TrFn::default();
     // One arena mark for the frame, taken at its entry: every root's bind and free give it
     // back (`lives`).
@@ -874,7 +877,7 @@ pub(crate) fn site_plan(cx: &Cx, d: u32) -> Option<TrFn> {
         .map(|(_, b)| *b)
         .filter(|b| !holds_a_value(cx, d, code, *b))
         .collect();
-    let witnesses = dead_witnesses(cx.data, vars, def.code(), &tf.dead);
+    let witnesses = dead_witnesses(cx.data, vars, def_body.code(), &tf.dead);
     tf.dead.extend(witnesses);
     // The locals bound from a projection, an element or an alias of a transient local, each
     // with the root it reads.
@@ -1060,13 +1063,14 @@ impl Cx<'_> {
             return None;
         }
         let def = self.data.def(func);
+        let def_body = self.data.body(func);
         if !def.name().starts_with("n_")
-            || matches!(def.code(), Value::Null)
+            || matches!(def_body.code(), Value::Null)
             || !matches!(def.returned().base(), Type::Text(_))
         {
             return None;
         }
-        let vars = def.variables();
+        let vars = def_body.variables();
         let args = vars.arguments();
         let mut found = None;
         for (pos, &arg) in args.iter().enumerate() {
@@ -1080,14 +1084,14 @@ impl Cx<'_> {
         let (at, param) = found?;
         let nulls = through_blocks.then_some(self.data);
         let mut ok = true;
-        def.code().walk(&mut |n| {
+        def_body.code().walk(&mut |n| {
             if let Value::Return(x) = n
                 && !answers(x, param, through_blocks, nulls)
             {
                 ok = false;
             }
         });
-        let Value::Block(body) = def.code() else {
+        let Value::Block(body) = def_body.code() else {
             return None;
         };
         let tail_ok = match body.operators.last()?.unspan() {
@@ -1105,7 +1109,8 @@ impl Cx<'_> {
     /// buffer, a store text link.
     pub(crate) fn plain_params(&self, d: u32) -> Result<(String, Vec<CType>), String> {
         let def = self.data.def(d);
-        let vars = def.variables();
+        let def_body = self.data.body(d);
+        let vars = def_body.variables();
         let args = vars.arguments();
         if args.len() != def.attributes().len()
             || !self.vr_ptr_params(d).is_empty()
@@ -1115,7 +1120,7 @@ impl Cx<'_> {
             return Err("a signature the twin does not take".into());
         }
         let mut shapes =
-            crate::c::variable_shapes(self, vars, def.code(), &args, self.data.body_width32(d))?;
+            crate::c::variable_shapes(self, vars, def_body.code(), &args, self.data.body_width32(d))?;
         crate::c::value_local_shapes(self, d, &mut shapes);
         let mut params = Vec::new();
         for &a in &args {
@@ -1160,7 +1165,7 @@ impl Cx<'_> {
 
     fn write_work_twin(&self, d: u32, name: &str) -> Result<(), String> {
         let p = self.answers_work(d, true).ok_or("no work return")?;
-        let args = self.data.def(d).variables().arguments();
+        let args = self.data.body(d).variables().arguments();
         let (params, shapes) = self.plain_params(d)?;
         let params = if params == "void" {
             "loft_cx *cx".to_string()
