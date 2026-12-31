@@ -342,6 +342,8 @@ impl Scopes<'_> {
                     (*x as usize) < function.count() as usize && !function.is_compiler_generated(*x)
                 }
                 Value::Null | Value::Call(_, _) | Value::CallRef(_, _) => true,
+                // An arm that leaves hands the binding nothing (`match x { 3 => continue, … }`).
+                Value::Return(_) | Value::Break(_) | Value::Continue(_) => true,
                 Value::If(_, t, f) => {
                     sinkable(t, v, ov, function, data) && sinkable(f, v, ov, function, data)
                 }
@@ -407,7 +409,11 @@ impl Scopes<'_> {
         fn owners_beside_locals_only(node: &Value) -> bool {
             fn walk(n: &Value, owner: &mut bool, other: &mut bool) {
                 match n.unspan() {
-                    Value::Var(_) | Value::Null => {}
+                    Value::Var(_)
+                    | Value::Null
+                    | Value::Return(_)
+                    | Value::Break(_)
+                    | Value::Continue(_) => {}
                     Value::If(_, t, f) => {
                         walk(t, owner, other);
                         walk(f, owner, other);
@@ -470,6 +476,7 @@ impl Scopes<'_> {
                 return;
             }
             match node {
+                Value::Return(_) | Value::Break(_) | Value::Continue(_) => {}
                 Value::Span(b) => sink(&mut b.1, v, ov, data),
                 Value::If(_, t, f) => {
                     sink(t, v, ov, data);

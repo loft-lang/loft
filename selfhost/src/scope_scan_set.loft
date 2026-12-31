@@ -2608,6 +2608,8 @@ fn sinkable(b: ir::Bundle, tail: ir::Node, v: integer, ov: integer, f: ir::Funct
     NdNull => true,
     NdCall => true,
     NdCallRef => true,
+    // An arm that leaves hands the binding nothing (`match x { 3 => continue, … }`).
+    NdReturn | NdBreak | NdContinue => true,
     NdIf { t, f: e } => sinkable(b, t, v, ov, f) && sinkable(b, e, v, ov, f),
     NdBlock { block } => {
       bl = block[0]!;
@@ -2662,6 +2664,7 @@ fn owners_walk(n: ir::Node, st: vector<boolean>) {
   match scope_fn::unspan(n) {
     NdVar => {},
     NdNull => {},
+    NdReturn | NdBreak | NdContinue => {},
     NdIf { t, f } => {
       owners_walk(t, st);
       owners_walk(f, st);
@@ -2687,6 +2690,7 @@ fn sink(b: ir::Bundle, n: ir::Node, v: integer, ov: integer) -> ir::Node {
   }
   match scope_fn::unspan(n) {
     NdVar { n: x } => if x == v || x == ov { return ir::NdInsert { items: [] }; },
+    NdReturn | NdBreak | NdContinue => { return n; },
     _ => {}
   }
   match n {

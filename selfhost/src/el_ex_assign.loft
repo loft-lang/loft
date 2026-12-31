@@ -2561,6 +2561,10 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
   if op == "=" && rhs != null && e.p.nodes[target] is SName {
     bound = match e.p.nodes[target] { SName { name: trn0, member: trm0, made: trmade } => if trm0 == "" { el_vars::var(vars, trn0, el_vars::node_kind(trmade)) } else { -1 }, _ => el_vars::var(vars, target_root_name(e, target)) };
     receiver_literal(e, vars, rhs!, typed: bound >= 0 && !el_types::is_unknown(el_vars::tp(vars, bound)));
+    // (`l = { a: 1, b: 2 }`: a record without its type's name is one of the local's type.)
+    if bound >= 0 && el_vars::tp(vars, bound) is TyReference {
+      el_ex_literal::name_anonymous(e, rhs!, el_vars::tp(vars, bound));
+    }
   }
   if rhs != null {
     el_ex_place::unqualify_literal(e, rhs!);
@@ -4726,7 +4730,9 @@ fn try_fresh_local_update(e: el::El, vars: el_vars::Vars, at: integer, target: i
       if ub != null && e.p.nodes[ub!] is SName && e.p.nodes[target] is SName {
         tn = match e.p.nodes[target] { SName { name: t0, member: tm } => if tm == "" { t0 } else { "" }, _ => "" };
         bn = match e.p.nodes[ub!] { SName { name: b0, member: bm } => if bm == "" { b0 } else { "" }, _ => "" };
-        known = if tn == "" { -1 } else { el_vars::var(vars, tn) };
+        // (A value held ahead of its write is of a name of the compiler's own, `el_left_values`.)
+        kind = match e.p.nodes[target] { SName { made } => el_vars::node_kind(made), _ => el_vars::NameKind::Written };
+        known = if tn == "" { -1 } else { el_vars::var(vars, tn, kind) };
         bv = if bn == "" { -1 } else { el_vars::var(vars, bn) };
         ud = el::qualified_def(e, un, um);
         fresh = tn != "" && tn != bn && (known < 0 || (!el_vars::was_defined(vars, known) && !vars.vars[known].argument));
@@ -4747,7 +4753,7 @@ fn try_fresh_local_update(e: el::El, vars: el_vars::Vars, at: integer, target: i
           vars.writes = [];
           bound = assignment(e, vars, at, false, "=", target, ub!);
           vars.writes = earlier_writes;
-          dv = el_vars::var(vars, tn);
+          dv = el_vars::var(vars, tn, kind);
           if dv < 0 {
             return bound;
           }
