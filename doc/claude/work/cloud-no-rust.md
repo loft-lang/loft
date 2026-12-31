@@ -23,6 +23,11 @@ division that goes into a float gets a warning), issue #3677 (`lost-write` for a
 tuple parameter), issue #3678 (`x?.f ?? d` never uses `d` for an absent `x`: a warning).  Both halves each
 time; one offer for each.
 
+**A test that is not steady**: `https_waits_test.loft` (`test_pages_that_do_not_wait_for_one_another_are_asked_for_together`)
+failed once in the Rust tests of `integration-ready` and was right in the second try: `depth=19` for 41 requests where 14 is
+asked, on a busy machine.  Hold what the server decides and not what the clock does: let it answer only when the requests
+that may stand beside one another have come in.  The bound is not raised.
+
 **Joined beside your work**: `called_compiled_test.loft` builds the C library that `lcabi` binds before it runs, and
 `host_call_test.loft` says when its host program was stopped after 180 s; the writer of that program is now built once
 instead of interpreted.  Merge `origin/tuxedo-merger` before you touch either.
