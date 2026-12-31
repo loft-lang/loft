@@ -27,7 +27,11 @@ impl Data {
                     continue;
                 };
                 let def = &self.definitions[d as usize];
-                if def.source == source || matches!(def.def_type, DefType::Unknown) {
+                // (An overload set is joined or hidden by the parameters of the own function:
+                // `hide_overload_set`.)
+                if def.source == source
+                    || matches!(def.def_type, DefType::Unknown | DefType::Dynamic)
+                {
                     continue;
                 }
                 let Some(lib) = self.wildcard_of(source, name, &key, d) else {

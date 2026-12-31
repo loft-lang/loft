@@ -3517,7 +3517,7 @@ impl Function {
         // A `text` parameter's promoted shadow is the parameter (`lint_name`), not a temporary.
         // C23-R12 — a `_` name is unused on purpose, the program's or the compiler's.
         if (var.name.starts_with('_') && var.promoted_from == u16::MAX)
-            || var.name.contains('#')
+            || without_binding_number(&var.name).contains('#')
             || var.const_binding
             || var.value_const
         {
@@ -3548,7 +3548,7 @@ impl Function {
             && !var.observed
         {
             // Variable was written before but not read since — dead assignment
-            let name = self.lint_name(var_nr).to_string();
+            let name = without_binding_number(self.lint_name(var_nr)).to_string();
             let prev_source = var.write_source;
             lexer.to(prev_source);
             diagnostic!(
@@ -6639,7 +6639,10 @@ impl Function {
     /// `(reads, write_targets)` [`crate::use_analysis::debug_dead_store_dump`] classified.
     pub(crate) fn print_dead_store_accesses(&self, fn_name: &str, acc: &[(u16, u16)]) {
         for (i, var) in self.variables.iter().enumerate() {
-            if Self::made_var(var) || var.name.contains('#') || var.argument {
+            if Self::made_var(var)
+                || without_binding_number(&var.name).contains('#')
+                || var.argument
+            {
                 continue;
             }
             let (reads, write_targets) = acc.get(i).copied().unwrap_or((0, 0));
@@ -6667,11 +6670,11 @@ impl Function {
                 || var.const_binding
                 || var.value_const
                 || var.name.starts_with('_')
-                || var.name.contains('#')
+                || without_binding_number(&var.name).contains('#')
             {
                 continue;
             }
-            if !is_upper_case_name(&var.name) {
+            if !is_upper_case_name(without_binding_number(&var.name)) {
                 continue;
             }
             // A variable the emitted body never NAMES is a pass-1 leftover, not a local —
@@ -6695,7 +6698,7 @@ impl Function {
                 Level::Advice,
                 code = "upper-case-local",
                 "Variable '{}' is UPPER_CASE — that style is reserved for constants",
-                var.name,
+                without_binding_number(&var.name),
             );
             lexer.fix_last(crate::diagnostics::Fix {
                 kind: crate::diagnostics::FixKind::Conditional,

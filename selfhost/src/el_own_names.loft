@@ -1,7 +1,7 @@
 // Copyright (c) 2026 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 //
-// @I58 — a file's own function, type or constant wins over the name that `use lib::*` brings in
+// @I58 @I62 — a file's own function, type or constant wins over the name that `use lib::*` brings in
 // (`@FR-F-Hide`, @C98).  The names a file declares are known before its `use`s are applied, so the
 // wildcard leaves them out wherever the file's calls stand (`el::import_all`), and the order in which files
 // are read decides nothing.
@@ -32,7 +32,8 @@ pub fn claim(e: el::El, items: vector<integer>) {
     }
     for k in [name, "n_{name}"] {
       d = el::source_nr(e, e.source, k);
-      if d < 0 || el::def(e, d).source == e.source || el::def(e, d).def_type == el::DT_UNKNOWN {
+      // (An overload set is joined or hidden by the parameters of the own function: `hide_overload_set`.)
+      if d < 0 || el::def(e, d).source == e.source || el::def(e, d).def_type == el::DT_UNKNOWN || el::def(e, d).def_type == el::DT_DYNAMIC {
         continue;
       }
       lib = wildcard_of(e, name, k, d);
