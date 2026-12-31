@@ -8,7 +8,7 @@
 //   `host_cgen --library-keep <prog.store> <out_keep.loft> <pkg_name> <has_toml:0|1> [stem...]`
 //   `host_cgen [--mono] [--library] <prog.store> <raw.c> <out.c>`
 //
-// @ARGS: --lib selfhost/src --lib lib/loft_ir/src --lib lib/loft_opt/src --lib lib/loft_cgen/src
+// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/loft_ir/src --lib lib/loft_opt/src --lib lib/loft_cgen/src
 
 use load;
 use lil_host_c;
