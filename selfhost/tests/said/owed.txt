@@ -30,6 +30,824 @@ OpCopyRecord
 --- loft 0 LOFT_NO_ADOPT_FIRST_BIND=1 introspect <loft>/tests/scripts/a-lifted-call-result-adopts-like-a-named-bind.loft >off 2>said
 --- has off n_c2
 CopyRefOrNull
+=== an_item_is_read_in_place_exactly_where_no_program_can_tell
+--- file p.loft
+struct P { a: integer, b: integer }
+struct D { items: vector<P> }
+struct Q { name: text, n: integer }
+struct W { p: P, k: integer }
+struct V { xs: vector<integer> }
+
+fn mk() -> vector<P> { [for i in 1..6 { P { a: i, b: i * 10 } }] }
+fn sum_b(ps: vector<P>) -> integer { t = 0; for p in ps { t += p.b; } t }
+fn val(p: P) -> integer { p.a * p.b }
+fn bump(p: P) { p.b += 1; }
+fn odd_mark(p: P) -> boolean { p.b += 1; p.a % 2 == 1 }
+fn same(p: P) -> P { p }
+fn zero(v: vector<P>) { v[0].b = 0; }
+fn tot(self: P) -> integer { self.a + self.b }
+fn first_big(ps: vector<P>) -> P { for r in ps as iterator<P> { if r.b > 25 { return r; } } P { a: 0, b: 0 } }
+fn const_sum(ps: const vector<P>) -> integer { t = 0; for r in ps as iterator<P> { t += r.b; } t }
+fn ab(ps: vector<P>) -> iterator<integer> { for r in ps as iterator<P> { yield r.a; yield r.b; } }
+
+fn r01_read() -> text { ps = mk(); t = 0; for r in ps as iterator<P> { t += r.b; } "{t}" }
+fn r02_filter() -> text { ps = mk(); t = 0; for r in filter(ps as iterator<P>, |p| { p.a % 2 == 1 }) { t += r.b; } "{t}" }
+fn r03_write_item() -> text { ps = mk(); t = 0; for r in ps as iterator<P> { r.b = 0; t += r.b; } "{t}/{sum_b(ps)}" }
+fn r04_write_elem() -> text { ps = mk(); t = 0; i = 0; for r in ps as iterator<P> { ps[i].b = 7; t += r.b; i += 1; } "{t}/{sum_b(ps)}" }
+fn r05_append() -> text { ps = mk(); t = 0; for r in ps as iterator<P> { if r.a == 1 { ps += [P { a: 6, b: 60 }]; } t += r.b; } "{t}/{len(ps)}" }
+fn r06_keep() -> text { ps = mk(); keep: vector<P> = []; for r in ps as iterator<P> { keep += [r]; } ps[0].b = 99; "{sum_b(keep)}/{sum_b(ps)}" }
+fn r07_bind() -> text { ps = mk(); t = 0; for r in ps as iterator<P> { q = r; q.b += 1; t += q.b + r.b; } "{t}/{sum_b(ps)}" }
+fn r08_fn_writes() -> text { ps = mk(); t = 0; for r in ps as iterator<P> { bump(r); t += r.b; } "{t}/{sum_b(ps)}" }
+fn r09_fn_reads() -> text { ps = mk(); t = 0; for r in ps as iterator<P> { t += val(r); } "{t}" }
+fn r10_pred_writes() -> text { ps = mk(); t = 0; g = odd_mark; for r in filter(ps as iterator<P>, g) { t += r.b; } "{t}/{sum_b(ps)}" }
+fn r11_break() -> text { ps = mk(); t = 0; for r in filter(ps as iterator<P>, |p| { p.a % 2 == 1 }) { if r.a >= 3 { break; } t += r.b; } "{t}" }
+fn r12_empty() -> text { ps: vector<P> = []; t = 0; for r in filter(ps as iterator<P>, |p| { p.a % 2 == 1 }) { t += r.b; } "{t}" }
+fn r13_field() -> text { d = D { items: mk() }; t = 0; for r in d.items as iterator<P> { t += r.b; } "{t}" }
+fn r14_named() -> text { ps = mk(); t = 0; c = ps as iterator<P>; for r in c { t += r.b; } "{t}" }
+fn r15_text_field() -> text { qs = [for i in 1..4 { Q { name: "n{i * 100}", n: i } }]; t = 0; for q in qs as iterator<Q> { t += len(q.name) + q.n; } "{t}" }
+fn r16_nested() -> text { ws = [for i in 1..4 { W { p: P { a: i, b: i * 10 }, k: i * 100 } }]; t = 0; for w in ws as iterator<W> { t += w.p.b + w.k; } "{t}" }
+fn r17_return() -> text { ps = mk(); r = first_big(ps); ps[2].b = 0; "{r.b}/{sum_b(ps)}" }
+fn r19_map_rec() -> text { ps = mk(); t = 0; for r in map(ps as iterator<P>, |p| { P { a: p.a, b: p.b * 2 } }) { t += r.b; } "{t}" }
+fn r20_map_num() -> text { ps = mk(); t = 0; for n in map(ps as iterator<P>, |p| { p.b + 1 }) { t += n; } "{t}" }
+fn r21_yield_between() -> text { ps = mk(); t = 0; i = 0;
+  #ends "the vector's end"
+  for x in ab(ps) { ps[i / 2].b = 1000; t += x; i += 1; } "{t}" }
+fn r23_format() -> text { ps = mk(); s = ""; for r in ps as iterator<P> { s += "{r.a}:{r.b} "; } s }
+fn r24_format_whole() -> text { ps = mk(); s = ""; for r in filter(ps as iterator<P>, |p| { p.a == 2 }) { s += "{r}"; } s }
+fn r25_method() -> text { ps = mk(); t = 0; for r in ps as iterator<P> { t += r.tot(); } "{t}" }
+fn r26_other_vec() -> text { ps = mk(); other: vector<P> = []; t = 0; for r in ps as iterator<P> { other += [P { a: r.a, b: r.b }]; t += r.b; } "{t}/{sum_b(other)}" }
+fn r27_unrelated() -> text { ps = mk(); ns: vector<integer> = []; for r in ps as iterator<P> { ns += [r.b]; } t = 0; for n in ns { t += n; } "{t}" }
+fn r28_const() -> text { ps = mk(); "{const_sum(ps)}" }
+fn r29_item_vec() -> text { vs = [for i in 1..4 { V { xs: [i, i * 2] } }]; t = 0; for v in vs as iterator<V> { for x in v.xs { t += x; } } "{t}" }
+fn r30_nested_walks() -> text { ps = mk(); t = 0; for r in ps as iterator<P> { for q in ps as iterator<P> { t += r.a * q.b; } } "{t}" }
+fn r32_rev() -> text { ps = mk(); s = ""; for r in (rev(ps) as iterator<P>) { s += "{r.a} "; } s }
+fn r34_field_write() -> text { d = D { items: mk() }; t = 0; for r in d.items as iterator<P> { d.items[0].b = 5; t += r.b; } "{t}/{sum_b(d.items)}" }
+fn r35_fn_on_vec() -> text { ps = mk(); t = 0; for r in ps as iterator<P> { zero(ps); t += r.b; } "{t}/{sum_b(ps)}" }
+fn r36_fn_returns() -> text { ps = mk(); t = 0; for r in ps as iterator<P> { q = same(r); t += q.b; } "{t}" }
+fn r37_two_filters() -> text { ps = mk(); t = 0; for r in filter(filter(ps as iterator<P>, |p| { p.a > 1 }), |p| { p.b < 50 }) { t += r.b; } "{t}" }
+fn r38_filter_map() -> text { ps = mk(); t = 0; for n in map(filter(ps as iterator<P>, |p| { p.a > 3 }), |p| { p.a * p.b }) { t += n; } "{t}" }
+fn mkq() -> vector<Q> { [for i in 1..4 { Q { name: "q{i}", n: i } }] }
+fn qname(q: Q) -> text { q.name }
+fn odd_ps(ps: vector<P>) -> vector<P> { ps.filter(|p| { p.a % 2 == 1 }) }
+fn r40_collect() -> text { ps = mk(); k = ps.filter(|p| { p.a % 2 == 1 }); ps[0].b = 99; "{len(k)}/{sum_b(k)}/{sum_b(ps)}" }
+fn r41_collect_write() -> text { ps = mk(); k = ps.filter(|p| { p.a % 2 == 1 }); k[0].b = 7; "{sum_b(k)}/{sum_b(ps)}" }
+fn r42_collect_ret() -> text { ps = mk(); k = odd_ps(ps); ps[0].b = 99; "{sum_b(k)}/{sum_b(ps)}" }
+fn r43_collect_self() -> text { ps = mk(); ps += ps.filter(|p| { p.a > 3 }); "{len(ps)}/{sum_b(ps)}" }
+fn r44_field_collect() -> text { d = D { items: mk() }; k = d.items.filter(|p| { p.b > 20 }); d.items[4].b = 0; "{sum_b(k)}/{sum_b(d.items)}" }
+fn r45_map_text() -> text { qs = mkq(); names = qs.map(|q| { q.name }); qs[0].name = "zz"; "{commas(names)}/{qs[0].name}" }
+fn r46_map_named() -> text { qs = mkq(); out = ""; for s in qs.map(qname) { out += s; } out }
+fn r47_filter_map_text() -> text { qs = mkq(); names = qs.filter(|q| { q.n != 2 }).map(|q| { q.name + "!" }); commas(names) }
+fn r48_turn_writes() -> text { ps = mk(); t = 0; for r in ps.filter(|p| { p.a > 1 }) { ps[0].b += 1; t += r.b; } "{t}/{ps[0].b}" }
+fn app(dst: vector<P>, src: vector<P>) { for r in src as iterator<P> { if len(dst) < 8 { dst += [r]; } } }
+fn r50_alias_params() -> text { ps = mk(); app(ps, ps); "{len(ps)}/{sum_b(ps)}" }
+fn big_ps(ps: vector<P>) -> vector<P> { ps.filter(|p| { p.a > 1 }) }
+fn fwd_ps(ps: vector<P>) -> vector<P> { odd_ps(ps) }
+fn own_odd() -> vector<P> { ps = mk(); ps.filter(|p| { p.a % 2 == 1 }) }
+fn pick_ps(ps: vector<P>, qs: vector<P>) -> vector<P> { if len(qs) > 3 { ps.filter(|p| { p.a % 2 == 1 }) } else { qs } }
+fn names_of(qs: vector<Q>) -> vector<text> { qs.map(|q| { q.name }) }
+fn long_ws(ws: vector<text>) -> vector<text> { ws.filter(|w| { len(w) > 2 }) }
+fn r51_ret_loop() -> text { ps = mk(); for _i in 0..3 { ps = big_ps(ps); } "{len(ps)}/{sum_b(ps)}" }
+fn r52_ret_branch() -> text { ps = mk(); for i in 0..3 { ps = if i < 2 { odd_ps(ps) } else { ps }; } "{len(ps)}/{sum_b(ps)}" }
+fn r53_ret_append() -> text { ps = mk(); ps += odd_ps(ps); "{len(ps)}/{sum_b(ps)}" }
+fn r54_ret_field() -> text { d = D { items: mk() }; d.items = odd_ps(d.items); "{len(d.items)}/{sum_b(d.items)}" }
+fn r55_ret_nested() -> text { ps = mk(); k = big_ps(odd_ps(ps)); ps[2].b = 0; "{len(k)}/{sum_b(k)}/{sum_b(ps)}" }
+fn r56_ret_two_args() -> text { ps = mk(); k = pick_ps(ps, ps); ps[0].b = 99; "{sum_b(k)}/{sum_b(ps)}" }
+fn r57_ret_write() -> text { ps = mk(); k = odd_ps(ps); k[0].b = 7; "{sum_b(k)}/{sum_b(ps)}" }
+fn r58_ret_forward() -> text { k = fwd_ps(mk()); "{len(k)}/{sum_b(k)}" }
+fn r59_ret_own() -> text { k = own_odd(); "{len(k)}/{sum_b(k)}" }
+fn r60_ret_map_text() -> text { qs = mkq(); k = names_of(qs); qs[0].name = "zz"; "{commas(k)}/{qs[0].name}" }
+fn t23_ret_filter() -> text { ws = mkt(); for _i in 0..2 { ws = long_ws(ws); } k = long_ws(ws); ws[0] = "x"; "{commas(k)}/{commas(ws)}" }
+fn r49_same_store() -> text { d = D { items: mk() }; d.items = d.items.filter(|p| { p.a < 3 }); "{len(d.items)}/{sum_b(d.items)}" }
+
+fn mkt() -> vector<text> { ["a", "bb", "ccc", "dddd", "eeeee"] }
+fn lens(ws: vector<text>) -> integer { t = 0; for w in ws { t += len(w); } t }
+fn dbl(s: text) -> integer { len(s) * 2 }
+fn first_long(ws: vector<text>) -> text { for w in ws as iterator<text> { if len(w) > 2 { return w; } } "" }
+fn twice(ws: vector<text>) -> iterator<integer> { for w in ws as iterator<text> { yield len(w); yield len(w); } }
+fn commas(ws: vector<text>) -> text { s = ""; for w in ws { if len(s) > 0 { s += ","; } s += w; } s }
+
+fn t01_read() -> text { ws = mkt(); t = 0; for w in ws as iterator<text> { t += len(w); } "{t}" }
+fn t02_filter() -> text { ws = mkt(); t = 0; for w in filter(ws as iterator<text>, |w| { len(w) > 2 }) { t += len(w); } "{t}" }
+fn t03_write_item() -> text { ws = mkt(); t = 0; for w in ws as iterator<text> { w += "!"; t += len(w); } "{t}/{lens(ws)}" }
+fn t04_write_elem() -> text { ws = mkt(); t = 0; i = 0; for w in ws as iterator<text> { ws[i] = "zzzzzzzz"; t += len(w); i += 1; } "{t}/{lens(ws)}" }
+fn t05_keep() -> text { ws = mkt(); keep: vector<text> = []; for w in ws as iterator<text> { keep += [w]; } ws[0] = "changed"; commas(keep) }
+fn t06_bind() -> text { ws = mkt(); t = 0; for w in ws as iterator<text> { s = w; s += "x"; t += len(s); } "{t}" }
+fn t07_concat() -> text { ws = mkt(); out = ""; for w in ws as iterator<text> { out += w; } out }
+fn t08_break() -> text { ws = mkt(); t = 0; for w in filter(ws as iterator<text>, |w| { len(w) > 1 }) { if len(w) > 3 { break; } t += len(w); } "{t}" }
+fn t09_empty() -> text { ws: vector<text> = []; t = 0; for w in filter(ws as iterator<text>, |w| { len(w) > 1 }) { t += len(w); } "{t}" }
+fn t10_fn_reads() -> text { ws = mkt(); t = 0; for w in ws as iterator<text> { t += dbl(w); } "{t}" }
+fn t11_append() -> text { ws = mkt(); t = 0; for w in ws as iterator<text> { if w == "a" { ws += ["ffffff"]; } t += len(w); } "{t}/{len(ws)}" }
+fn t12_map_num() -> text { ws = mkt(); t = 0; for n in map(ws as iterator<text>, |w| { len(w) }) { t += n; } "{t}" }
+fn t13_map_text() -> text { ws = mkt(); out = ""; for u in map(ws as iterator<text>, |w| { w + "!" }) { out += u; } out }
+fn t14_yield_between() -> text { ws = mkt(); t = 0; i = 0;
+  #ends "the vector's end"
+  for x in twice(ws) { ws[i / 2] = "zzzzzzzzzz"; t += x; i += 1; } "{t}" }
+fn t15_pred() -> text { ws = mkt(); t = 0; for w in filter(ws as iterator<text>, |w| { w.starts_with("d") || len(w) == 1 }) { t += len(w); } "{t}" }
+fn t17_return() -> text { ws = mkt(); r = first_long(ws); ws[2] = "x"; "{r}/{lens(ws)}" }
+fn t18_field() -> text { ws = mkt(); s = ""; for w in filter(ws as iterator<text>, |w| { len(w) % 2 == 1 }) { s += "{w}-"; } s }
+fn t19_two_filters() -> text { ws = mkt(); t = 0; for w in filter(filter(ws as iterator<text>, |w| { len(w) > 1 }), |w| { len(w) < 5 }) { t += len(w); } "{t}" }
+fn t20_chars() -> text { ws = mkt(); t = 0; for w in ws as iterator<text> { for c in w { if c == 'c' { t += 1; } } } "{t}" }
+fn t21_filter_collect() -> text { ws = mkt(); k = ws.filter(|w| { len(w) > 2 }); ws[2] = "x"; "{commas(k)}/{lens(ws)}" }
+fn t22_map_collect() -> text { ws = mkt(); k = ws.map(|w| { w + "!" }).filter(|w| { len(w) < 5 }); commas(k) }
+
+fn main() {
+  println("r01_read {r01_read()}");
+  println("r02_filter {r02_filter()}");
+  println("r03_write_item {r03_write_item()}");
+  println("r04_write_elem {r04_write_elem()}");
+  println("r05_append {r05_append()}");
+  println("r06_keep {r06_keep()}");
+  println("r07_bind {r07_bind()}");
+  println("r08_fn_writes {r08_fn_writes()}");
+  println("r09_fn_reads {r09_fn_reads()}");
+  println("r10_pred_writes {r10_pred_writes()}");
+  println("r11_break {r11_break()}");
+  println("r12_empty {r12_empty()}");
+  println("r13_field {r13_field()}");
+  println("r14_named {r14_named()}");
+  println("r15_text_field {r15_text_field()}");
+  println("r16_nested {r16_nested()}");
+  println("r17_return {r17_return()}");
+  println("r19_map_rec {r19_map_rec()}");
+  println("r20_map_num {r20_map_num()}");
+  println("r21_yield_between {r21_yield_between()}");
+  println("r23_format {r23_format()}");
+  println("r24_format_whole {r24_format_whole()}");
+  println("r25_method {r25_method()}");
+  println("r26_other_vec {r26_other_vec()}");
+  println("r27_unrelated {r27_unrelated()}");
+  println("r28_const {r28_const()}");
+  println("r29_item_vec {r29_item_vec()}");
+  println("r30_nested_walks {r30_nested_walks()}");
+  println("r32_rev {r32_rev()}");
+  println("r34_field_write {r34_field_write()}");
+  println("r35_fn_on_vec {r35_fn_on_vec()}");
+  println("r36_fn_returns {r36_fn_returns()}");
+  println("r37_two_filters {r37_two_filters()}");
+  println("r38_filter_map {r38_filter_map()}");
+  println("r40_collect {r40_collect()}");
+  println("r41_collect_write {r41_collect_write()}");
+  println("r42_collect_ret {r42_collect_ret()}");
+  println("r43_collect_self {r43_collect_self()}");
+  println("r44_field_collect {r44_field_collect()}");
+  println("r45_map_text {r45_map_text()}");
+  println("r46_map_named {r46_map_named()}");
+  println("r47_filter_map_text {r47_filter_map_text()}");
+  println("r48_turn_writes {r48_turn_writes()}");
+  println("r49_same_store {r49_same_store()}");
+  println("r50_alias_params {r50_alias_params()}");
+  println("r51_ret_loop {r51_ret_loop()}");
+  println("r52_ret_branch {r52_ret_branch()}");
+  println("r53_ret_append {r53_ret_append()}");
+  println("r54_ret_field {r54_ret_field()}");
+  println("r55_ret_nested {r55_ret_nested()}");
+  println("r56_ret_two_args {r56_ret_two_args()}");
+  println("r57_ret_write {r57_ret_write()}");
+  println("r58_ret_forward {r58_ret_forward()}");
+  println("r59_ret_own {r59_ret_own()}");
+  println("r60_ret_map_text {r60_ret_map_text()}");
+println("t01_read {t01_read()}");
+  println("t02_filter {t02_filter()}");
+  println("t03_write_item {t03_write_item()}");
+  println("t04_write_elem {t04_write_elem()}");
+  println("t05_keep {t05_keep()}");
+  println("t06_bind {t06_bind()}");
+  println("t07_concat {t07_concat()}");
+  println("t08_break {t08_break()}");
+  println("t09_empty {t09_empty()}");
+  println("t10_fn_reads {t10_fn_reads()}");
+  println("t11_append {t11_append()}");
+  println("t12_map_num {t12_map_num()}");
+  println("t13_map_text {t13_map_text()}");
+  println("t14_yield_between {t14_yield_between()}");
+  println("t15_pred {t15_pred()}");
+  println("t17_return {t17_return()}");
+  println("t18_field {t18_field()}");
+  println("t19_two_filters {t19_two_filters()}");
+  println("t20_chars {t20_chars()}");
+  println("t21_filter_collect {t21_filter_collect()}");
+  println("t22_map_collect {t22_map_collect()}");
+  println("t23_ret_filter {t23_ret_filter()}");
+}
+--- loft 0 LOFT_NO_CACHE=1 LOFT_STORES=warn LOFT_NATIVE_LEAK_CHECK=1 LOFT_TRACE_GEN_INLINE=1 --interpret p.loft >out 2>err
+--- has err
+gen-inline: n_ab i_1P_n___cursor_vector copies its item: the turn suspends or forks while the item is held
+gen-inline: n_app i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type
+gen-inline: n_big_ps i_1P_t_8iterator_filter inlined
+gen-inline: n_const_sum i_1P_n___cursor_vector inlined
+gen-inline: n_first_big i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type
+gen-inline: n_first_long i_4text_n___cursor_vector inlined
+gen-inline: n_long_ws i_4text_t_8iterator_filter inlined
+gen-inline: n_names_of i_6Q#text_t_8iterator_map inlined
+gen-inline: n_odd_ps i_1P_t_8iterator_filter inlined
+gen-inline: n_own_odd i_1P_t_8iterator_filter inlined
+gen-inline: n_pick_ps i_1P_t_8iterator_filter inlined
+gen-inline: n_r01_read i_1P_n___cursor_vector inlined
+gen-inline: n_r02_filter i_1P_t_8iterator_filter inlined
+gen-inline: n_r03_write_item i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type
+gen-inline: n_r04_write_elem i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type
+gen-inline: n_r05_append i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type
+gen-inline: n_r06_keep i_1P_n___cursor_vector inlined
+gen-inline: n_r07_bind i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type
+gen-inline: n_r08_fn_writes i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type
+gen-inline: n_r09_fn_reads i_1P_n___cursor_vector inlined
+gen-inline: n_r10_pred_writes i_1P_t_8iterator_filter copies its item: the turn calls a function value while the item is held
+gen-inline: n_r11_break i_1P_t_8iterator_filter inlined
+gen-inline: n_r12_empty i_1P_t_8iterator_filter inlined
+gen-inline: n_r13_field i_1P_n___cursor_vector inlined
+gen-inline: n_r14_named i_1P_n___cursor_vector inlined
+gen-inline: n_r15_text_field i_1Q_n___cursor_vector inlined
+gen-inline: n_r16_nested i_1W_n___cursor_vector inlined
+gen-inline: n_r19_map_rec i_3P#P_t_8iterator_map copies its item: the turn can write a record of the item's type
+gen-inline: n_r20_map_num i_9P#integer_t_8iterator_map inlined
+gen-inline: n_r21_yield_between n_ab kept: the generator releases a value of its own
+gen-inline: n_r23_format i_1P_n___cursor_vector inlined
+gen-inline: n_r24_format_whole i_1P_t_8iterator_filter copies its item: the turn can write a record of the item's type
+gen-inline: n_r25_method i_1P_n___cursor_vector inlined
+gen-inline: n_r26_other_vec i_1P_n___cursor_vector inlined
+gen-inline: n_r27_unrelated i_1P_n___cursor_vector inlined
+gen-inline: n_r29_item_vec i_1V_n___cursor_vector copies its item: the loop writes, keeps or hands on a record item
+gen-inline: n_r30_nested_walks i_1P_n___cursor_vector inlined
+gen-inline: n_r32_rev i_1P_n___cursor_vector_rev inlined
+gen-inline: n_r34_field_write i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type
+gen-inline: n_r35_fn_on_vec i_1P_n___cursor_vector copies its item: the turn can write a record of the item's type
+gen-inline: n_r36_fn_returns i_1P_n___cursor_vector copies its item: the loop writes, keeps or hands on a record item
+gen-inline: n_r37_two_filters i_1P_t_8iterator_filter inlined
+gen-inline: n_r38_filter_map i_9P#integer_t_8iterator_map inlined
+gen-inline: n_r40_collect i_1P_t_8iterator_filter inlined
+gen-inline: n_r41_collect_write i_1P_t_8iterator_filter inlined
+gen-inline: n_r43_collect_self i_1P_t_8iterator_filter inlined
+gen-inline: n_r44_field_collect i_1P_t_8iterator_filter inlined
+gen-inline: n_r45_map_text i_6Q#text_t_8iterator_map inlined
+gen-inline: n_r46_map_named i_6Q#text_t_8iterator_map inlined
+gen-inline: n_r47_filter_map_text i_6Q#text_t_8iterator_map inlined
+gen-inline: n_r48_turn_writes i_1P_t_8iterator_filter copies its item: the turn can write a record of the item's type
+gen-inline: n_r49_same_store i_1P_t_8iterator_filter inlined
+gen-inline: n_t01_read i_4text_n___cursor_vector inlined
+gen-inline: n_t02_filter i_4text_t_8iterator_filter inlined
+gen-inline: n_t03_write_item i_4text_n___cursor_vector inlined
+gen-inline: n_t04_write_elem i_4text_n___cursor_vector inlined
+gen-inline: n_t05_keep i_4text_n___cursor_vector inlined
+gen-inline: n_t06_bind i_4text_n___cursor_vector inlined
+gen-inline: n_t07_concat i_4text_n___cursor_vector inlined
+gen-inline: n_t08_break i_4text_t_8iterator_filter inlined
+gen-inline: n_t09_empty i_4text_t_8iterator_filter inlined
+gen-inline: n_t10_fn_reads i_4text_n___cursor_vector inlined
+gen-inline: n_t11_append i_4text_n___cursor_vector inlined
+gen-inline: n_t12_map_num i_12text#integer_t_8iterator_map inlined
+gen-inline: n_t13_map_text i_9text#text_t_8iterator_map inlined
+gen-inline: n_t14_yield_between n_twice kept: the generator releases a value of its own
+gen-inline: n_t15_pred i_4text_t_8iterator_filter inlined
+gen-inline: n_t18_field i_4text_t_8iterator_filter inlined
+gen-inline: n_t19_two_filters i_4text_t_8iterator_filter inlined
+gen-inline: n_t20_chars i_4text_n___cursor_vector inlined
+gen-inline: n_t21_filter_collect i_4text_t_8iterator_filter inlined
+gen-inline: n_t22_map_collect i_4text_t_8iterator_filter inlined
+gen-inline: n_twice i_4text_n___cursor_vector inlined
+--- counts err
+74 gen-inline: 
+=== a_vector_is_copied_only_where_a_write_can_replace_it
+--- file p.loft
+fn keep(x: integer) -> boolean { x % 3 == 0 }
+fn dbl(x: integer) -> integer { x * 2 }
+
+fn v_chain() -> integer {
+  v = [for i in 0..10 { i }];
+  total = 0;
+  for x in map(filter(v as iterator<integer>, |x| { x % 3 == 0 }), |x| { x * 2 }) { total += x; }
+  total
+}
+fn v_direct() -> integer {
+  v = [1, 2, 3, 4];
+  total = 0;
+  for x in v as iterator<integer> { total = total * 10 + x; }
+  total
+}
+fn v_named_fns() -> integer {
+  v = [for i in 0..10 { i }];
+  total = 0;
+  for x in map(filter(v as iterator<integer>, keep), dbl) { total += x; }
+  total
+}
+fn v_param(v: vector<integer>) -> integer {
+  total = 0;
+  for x in filter(v as iterator<integer>, |x| { x > 2 }) { total += x; }
+  total
+}
+fn v_empty() -> integer {
+  v: vector<integer> = [];
+  total = 7;
+  for x in map(v as iterator<integer>, |x| { x * 2 }) { total += x; }
+  total
+}
+fn v_leaves_early() -> integer {
+  v = [5, 6, 7, 8, 9];
+  got = 0;
+  for x in filter(v as iterator<integer>, |x| { x % 2 == 0 }) { if x > 6 { got = x; break; } }
+  got
+}
+fn v_skips() -> integer {
+  v = [1, 2, 3, 4, 5, 6];
+  total = 0;
+  for x in map(v as iterator<integer>, |x| { x * x }) { if x % 2 == 0 { continue; } total += x; }
+  total
+}
+fn v_floats() -> float {
+  v = [1.5, 2.5, 4.0];
+  total = 0.0;
+  for x in map(v as iterator<float>, |x| { x * 2.0 }) { total += x; }
+  total
+}
+fn v_rev_walk() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for x in map(rev(v) as iterator<integer>, |x| { x + 0 }) { total = total * 10 + x; }
+  total
+}
+fn v_twice() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for x in map(v as iterator<integer>, |x| { x * 2 }) { total += x; }
+  for x in filter(v as iterator<integer>, |x| { x != 2 }) { total = total * 10 + x; }
+  total
+}
+fn v_nested() -> integer {
+  v = [1, 2];
+  w = [10, 20, 30];
+  total = 0;
+  for x in map(v as iterator<integer>, |x| { x * 2 }) {
+    for y in filter(w as iterator<integer>, |y| { y > 10 }) { total += x * y; }
+  }
+  total
+}
+fn v_into_vector() -> vector<integer> {
+  v = [1, 2, 3, 4, 5];
+  [for x in map(filter(v as iterator<integer>, |x| { x % 2 == 1 }), |x| { x * 10 }) { x }]
+}
+// Kept as a cursor: the body names the walked vector.
+fn v_body_appends() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for x in map(v as iterator<integer>, |x| { x * 2 }) { if len(v) < 5 { v += [x]; } total += x; }
+  total
+}
+fn v_body_reads_len() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for x in map(v as iterator<integer>, |x| { x * 2 }) { total += x * len(v); }
+  total
+}
+// Replaced under the walk: the walk keeps the vector it started with (I-Replace).
+fn v_body_replaces() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for x in map(v as iterator<integer>, |x| { x * 2 }) { v = [100]; total += x; }
+  total * 1000 + v[0]
+}
+// A cursor somebody holds stays a cursor.
+fn v_held() -> integer {
+  v = [4, 5, 6];
+  c = map(v as iterator<integer>, |x| { x * 2 });
+  a = c#next;
+  total = a!;
+  for x in c { total = total * 100 + x; }
+  total
+}
+fn v_keeps_index() -> integer {
+  v = [7, 8, 9];
+  total = 0;
+  for x in v as iterator<integer[#index]> { total = total * 10 + x#index; }
+  total
+}
+
+// A program's own generator over a vector parameter.
+fn twos(v: vector<integer>) -> iterator<integer> { for e in v { yield e * 2; } }
+fn v_own_gen() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  #ends "v is not appended to"
+  for x in twos(v) { total += x; }
+  total
+}
+// I-Replace under a cursor made in a loop's header.
+fn swap_in(v: &vector<integer>) { v = [7]; }
+fn v_r_direct() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for x in v as iterator<integer> { v = [100]; total += x; }
+  total * 1000 + v[0]
+}
+fn v_r_outer() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for k in 0..2 {
+    for x in filter(v as iterator<integer>, |x| { x > 0 }) { total += x; }
+    v = [k + 10];
+  }
+  total * 100 + v[0]
+}
+fn v_r_comprehension() -> integer {
+  v = [1, 2, 3];
+  w = [for x in v as iterator<integer> { v = [9]; x }];
+  (w[0] * 100 + w[1] * 10 + w[2]) * 100 + len(w) * 10 + v[0]
+}
+fn v_r_callee() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for x in map(v as iterator<integer>, |x| { x + 0 }) { swap_in(v); total += x; }
+  total * 10 + v[0]
+}
+fn v_r_after() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for x in filter(v as iterator<integer>, |x| { x != 2 }) { total += x; }
+  v = [5];
+  total * 10 + v[0]
+}
+
+// A field of a record: read where the generator read its parameter.
+struct Shelf { items: vector<integer>, n: integer }
+struct Room { shelf: Shelf }
+fn same(v: vector<integer>) -> vector<integer> { [for x in v { x }] }
+fn v_field(d: Shelf) -> integer {
+  total = 0;
+  for x in map(d.items as iterator<integer>, |x| { x * 2 }) { total += x; }
+  total
+}
+fn v_field_local() -> integer {
+  d = Shelf { items: [1, 2, 3, 4], n: 0 };
+  total = 0;
+  for x in map(filter(d.items as iterator<integer>, |x| { x % 2 == 0 }), |x| { x * 10 }) { total += x; }
+  total
+}
+fn v_field_nested() -> integer {
+  r = Room { shelf: Shelf { items: [4, 5, 6], n: 0 } };
+  total = 0;
+  for x in filter(r.shelf.items as iterator<integer>, |x| { x != 5 }) { total = total * 10 + x; }
+  total
+}
+fn v_field_body_names() -> integer {
+  d = Shelf { items: [1, 2, 3], n: 1 };
+  total = 0;
+  for x in map(d.items as iterator<integer>, |x| { x * 2 }) { total += x + d.n; }
+  total
+}
+// A call's result is a value somebody must hold: its cursor stays a cursor.
+fn v_call_result() -> integer {
+  v = [1, 2, 3, 4];
+  total = 0;
+  for x in map(same(v) as iterator<integer>, |x| { x + 1 }) { total += x; }
+  total
+}
+
+// What a loop's body does to the vector it walks, and a cursor bound to a name before its
+// one loop: `total/turns/len(v)`, each computed by hand from `@FR-I-Position`.
+fn v_m_append() -> text {
+  v = [1, 2, 3, 4, 5];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; if len(v) < 7 { v += [x + 10]; } }
+  "{total}/{n}/{len(v)}"
+}
+fn v_m_rm_before() -> text {
+  v = [1, 2, 3, 4, 5];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 3 { v.remove(0); } }
+  "{total}/{n}/{len(v)}"
+}
+fn v_m_rm_after() -> text {
+  v = [1, 2, 3, 4, 5];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 2 { v.remove(-1); } }
+  "{total}/{n}/{len(v)}"
+}
+fn v_m_rm_current() -> text {
+  v = [1, 2, 3, 4, 5];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 3 { v.remove(2); } }
+  "{total}/{n}/{len(v)}"
+}
+fn v_m_write_ahead() -> text {
+  v = [1, 2, 3, 4, 5];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 1 { v[4] = 99; } }
+  "{total}/{n}/{len(v)}"
+}
+fn v_m_replace() -> text {
+  v = [1, 2, 3, 4, 5];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 2 { v = [7, 8]; } }
+  "{total}/{n}/{len(v)}"
+}
+fn v_m_reads() -> text {
+  v = [1, 2, 3, 4, 5];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; total += v[0] + len(v); }
+  "{total}/{n}/{len(v)}"
+}
+fn v_m_rm_two() -> text {
+  v = [1, 2, 3, 4, 5, 6];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 4 { v.remove(0); v.remove(0); } }
+  "{total}/{n}/{len(v)}"
+}
+fn v_m_grow_rm() -> text {
+  v = [1, 2, 3, 4];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 2 { v += [9]; v.remove(0); } }
+  "{total}/{n}/{len(v)}"
+}
+fn v_m_append_many() -> text {
+  v = [1];
+  total = 0;
+  n = 0;
+  for x in map(v as iterator<integer>, |x| { x }) { total += x; n += 1; if len(v) < 3000 { v += [1]; } }
+  "{total}/{n}/{len(v)}"
+}
+fn v_n_bound() -> text {
+  v = [1, 2, 3, 4, 5];
+  total = 0;
+  n = 0;
+  c = map(filter(v as iterator<integer>, |x| { x % 2 == 1 }), |x| { x * 10 });
+  for x in c { total += x; n += 1; }
+  "{total}/{n}/{len(v)}"
+}
+fn v_n_grown_between() -> text {
+  v = [1, 2, 3];
+  total = 0;
+  n = 0;
+  c = map(v as iterator<integer>, |x| { x * 10 });
+  v += [4];
+  for x in c { total += x; n += 1; }
+  "{total}/{n}/{len(v)}"
+}
+fn v_n_replaced_between() -> text {
+  v = [1, 2, 3];
+  total = 0;
+  n = 0;
+  c = map(v as iterator<integer>, |x| { x * 10 });
+  v = [7, 8];
+  for x in c { total += x; n += 1; }
+  "{total}/{n}/{len(v)}"
+}
+fn v_n_stepped_first() -> text {
+  v = [1, 2, 3];
+  total = 0;
+  n = 0;
+  c = map(v as iterator<integer>, |x| { x * 10 });
+  first = c#next;
+  for x in c { total += x; n += 1; }
+  "{total}/{n}/{first}"
+}
+fn v_n_in_loop() -> text {
+  v = [1, 2, 3];
+  total = 0;
+  n = 0;
+  for k in 0..3 {
+    c = map(v as iterator<integer>, |x| { x + 1 });
+    for x in c { total += x * k; n += 1; }
+  }
+  "{total}/{n}/{len(v)}"
+}
+fn v_n_left_early() -> text {
+  v = [1, 2, 3, 4];
+  total = 0;
+  n = 0;
+  c = map(v as iterator<integer>, |x| { x * 10 });
+  for x in c { if x > 20 { break; } total += x; n += 1; }
+  "{total}/{n}/{len(v)}"
+}
+
+// `@FR-I-Replace` — a write reaches a cursor it follows in the text or shares a loop with: a
+// cursor kept across the turns of a loop, a write in a loop that ended before the cursor was
+// made, and a write under the walk in a loop around it.
+fn v_r_turn_before() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  c = v as iterator<integer>;
+  for k in 0..3 {
+    if k == 1 { v = [9, 9]; }
+    if k == 0 { c = v as iterator<integer>; }
+  }
+  for x in c { total += x; }
+  total * 10 + len(v)
+}
+fn v_r_earlier_loop() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for k in 0..2 { v = [k + 1, k + 2]; }
+  for j in 0..2 { for x in map(v as iterator<integer>, |x| { x * 10 }) { total += x + j; } }
+  total
+}
+fn v_r_same_loop_after() -> integer {
+  v = [1, 2, 3];
+  total = 0;
+  for _k in 0..2 {
+    for x in map(v as iterator<integer>, |x| { x * 10 }) { total += x; if x == 20 { v = [5]; } }
+  }
+  total * 10 + len(v)
+}
+
+// A field whose loop body appends to it, removes from it, replaces it or its record, reads
+// it, and a field's cursor bound to a name: `total/turns/len(d.items)`, by hand.
+fn v_fm_append() -> text {
+  d = Shelf { items: [1, 2, 3], n: 0 };
+  total = 0;
+  n = 0;
+  for x in map(d.items as iterator<integer>, |x| { x }) { total += x; n += 1; if len(d.items) < 5 { d.items += [x + 10]; } }
+  "{total}/{n}/{len(d.items)}"
+}
+fn v_fm_append_many() -> text {
+  d = Shelf { items: [1], n: 0 };
+  total = 0;
+  n = 0;
+  for x in map(d.items as iterator<integer>, |x| { x }) { total += x; n += 1; if len(d.items) < 3000 { d.items += [1]; } }
+  "{total}/{n}/{len(d.items)}"
+}
+fn v_fm_remove() -> text {
+  d = Shelf { items: [1, 2, 3, 4, 5], n: 0 };
+  total = 0;
+  n = 0;
+  for x in map(d.items as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 3 { d.items.remove(0); } }
+  "{total}/{n}/{len(d.items)}"
+}
+fn v_fm_replace() -> text {
+  d = Shelf { items: [1, 2, 3], n: 0 };
+  total = 0;
+  n = 0;
+  for x in map(d.items as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 2 { d.items = [7, 8]; } }
+  "{total}/{n}/{len(d.items)}"
+}
+fn v_fm_record_replaced() -> text {
+  d = Shelf { items: [1, 2, 3], n: 0 };
+  total = 0;
+  n = 0;
+  for x in map(d.items as iterator<integer>, |x| { x }) { total += x; n += 1; if x == 2 { d = Shelf { items: [7], n: 0 }; } }
+  "{total}/{n}/{len(d.items)}"
+}
+fn v_fm_reads() -> text {
+  d = Shelf { items: [1, 2, 3], n: 4 };
+  total = 0;
+  n = 0;
+  for x in map(d.items as iterator<integer>, |x| { x }) { total += x + d.n + d.items[0]; n += 1; }
+  "{total}/{n}/{len(d.items)}"
+}
+fn v_fm_named() -> text {
+  d = Shelf { items: [1, 2, 3], n: 4 };
+  total = 0;
+  n = 0;
+  c = map(d.items as iterator<integer>, |x| { x * 2 });
+  d.items += [4];
+  for x in c { total += x; n += 1; }
+  "{total}/{n}/{len(d.items)}"
+}
+
+fn main() {
+  println("v_chain {v_chain()}");
+  println("v_direct {v_direct()}");
+  println("v_named_fns {v_named_fns()}");
+  println("v_param {v_param([1, 2, 3, 4, 5])}");
+  println("v_empty {v_empty()}");
+  println("v_leaves_early {v_leaves_early()}");
+  println("v_skips {v_skips()}");
+  println("v_floats {v_floats()}");
+  println("v_rev_walk {v_rev_walk()}");
+  println("v_twice {v_twice()}");
+  println("v_nested {v_nested()}");
+  println("v_into_vector {v_into_vector()}");
+  println("v_body_appends {v_body_appends()}");
+  println("v_body_reads_len {v_body_reads_len()}");
+  println("v_body_replaces {v_body_replaces()}");
+  println("v_held {v_held()}");
+  println("v_keeps_index {v_keeps_index()}");
+  println("v_own_gen {v_own_gen()}");
+  println("v_r_direct {v_r_direct()}");
+  println("v_r_outer {v_r_outer()}");
+  println("v_r_comprehension {v_r_comprehension()}");
+  println("v_r_callee {v_r_callee()}");
+  println("v_r_after {v_r_after()}");
+  println("v_field {v_field(Shelf { items: [1, 2, 3], n: 0 })}");
+  println("v_field_local {v_field_local()}");
+  println("v_field_nested {v_field_nested()}");
+  println("v_field_body_names {v_field_body_names()}");
+  println("v_call_result {v_call_result()}");
+  println("v_m_append {v_m_append()}");
+  println("v_m_rm_before {v_m_rm_before()}");
+  println("v_m_rm_after {v_m_rm_after()}");
+  println("v_m_rm_current {v_m_rm_current()}");
+  println("v_m_write_ahead {v_m_write_ahead()}");
+  println("v_m_replace {v_m_replace()}");
+  println("v_m_reads {v_m_reads()}");
+  println("v_m_rm_two {v_m_rm_two()}");
+  println("v_m_grow_rm {v_m_grow_rm()}");
+  println("v_m_append_many {v_m_append_many()}");
+  println("v_n_bound {v_n_bound()}");
+  println("v_n_grown_between {v_n_grown_between()}");
+  println("v_n_replaced_between {v_n_replaced_between()}");
+  println("v_n_stepped_first {v_n_stepped_first()}");
+  println("v_n_in_loop {v_n_in_loop()}");
+  println("v_n_left_early {v_n_left_early()}");
+  println("v_r_turn_before {v_r_turn_before()}");
+  println("v_r_earlier_loop {v_r_earlier_loop()}");
+  println("v_r_same_loop_after {v_r_same_loop_after()}");
+  println("v_fm_append {v_fm_append()}");
+  println("v_fm_append_many {v_fm_append_many()}");
+  println("v_fm_remove {v_fm_remove()}");
+  println("v_fm_replace {v_fm_replace()}");
+  println("v_fm_record_replaced {v_fm_record_replaced()}");
+  println("v_fm_reads {v_fm_reads()}");
+  println("v_fm_named {v_fm_named()}");
+}
+--- loft 0 LOFT_NO_CACHE=1 --native-emit on.c p.loft >said
+--- counts on.c
+15 __walk_cp_%%= loft_field(cx
+7 loft_walk_begin(cx
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_WALK_LOOP_REACH=1 --native-emit off.c p.loft >said
+--- counts off.c
+49 __walk_cp_%%= loft_field(cx
+=== a_write_inside_a_constant_is_refused_at_every_depth
+--- file whole.loft
+struct P { n: integer, s: text }
+PRIMES = [2, 3, 5, 7];
+ROWS = [P { n: 1, s: "a" }];
+fn main() {
+  println("RAN");
+  PRIMES = [9];
+}
+--- file add.loft
+struct P { n: integer, s: text }
+PRIMES = [2, 3, 5, 7];
+ROWS = [P { n: 1, s: "a" }];
+fn main() {
+  println("RAN");
+  PRIMES[0] += 9;
+}
+--- file text.loft
+struct P { n: integer, s: text }
+PRIMES = [2, 3, 5, 7];
+ROWS = [P { n: 1, s: "a" }];
+fn main() {
+  println("RAN");
+  ROWS[0].s += "q";
+}
+--- file row.loft
+struct P { n: integer, s: text }
+PRIMES = [2, 3, 5, 7];
+ROWS = [P { n: 1, s: "a" }];
+fn main() {
+  println("RAN");
+  ROWS[0] = P { n: 9, s: "" };
+}
+--- file rows.loft
+struct P { n: integer, s: text }
+PRIMES = [2, 3, 5, 7];
+ROWS = [P { n: 1, s: "a" }];
+fn main() {
+  println("RAN");
+  ROWS += [P { n: 9, s: "" }];
+}
+--- file pair.loft
+struct P { n: integer, s: text }
+PRIMES = [2, 3, 5, 7];
+ROWS = [P { n: 1, s: "a" }];
+fn main() {
+  println("RAN");
+  (PRIMES[0], ROWS[0].n) = (1, 2);
+}
+--- loft 3 LOFT_ERRORS=compact --interpret whole.loft
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at whole.loft:6:13
+--- loft 3 LOFT_ERRORS=compact --interpret add.loft
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at add.loft:6:17
+--- loft 3 LOFT_ERRORS=compact --interpret text.loft
+Error: Cannot modify constant 'ROWS': a constant is read-only — bind it to a local first (`v = ROWS`), which copies, and write through the local at text.loft:6:19
+--- loft 3 LOFT_ERRORS=compact --interpret row.loft
+Error: Cannot modify constant 'ROWS': a constant is read-only — bind it to a local first (`v = ROWS`), which copies, and write through the local at row.loft:6:14
+--- loft 3 LOFT_ERRORS=compact --interpret rows.loft
+Error: Cannot modify constant 'ROWS': a constant is read-only — bind it to a local first (`v = ROWS`), which copies, and write through the local at rows.loft:6:12
+--- loft 3 LOFT_ERRORS=compact --interpret pair.loft
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at pair.loft:6:14
+Error: Cannot modify constant 'ROWS': a constant is read-only — bind it to a local first (`v = ROWS`), which copies, and write through the local at pair.loft:6:25
+--- loft 3 LOFT_ERRORS=compact --native whole.loft
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at whole.loft:6:13
+--- loft 3 LOFT_ERRORS=compact --native add.loft
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at add.loft:6:17
+--- loft 3 LOFT_ERRORS=compact --native text.loft
+Error: Cannot modify constant 'ROWS': a constant is read-only — bind it to a local first (`v = ROWS`), which copies, and write through the local at text.loft:6:19
+--- loft 3 LOFT_ERRORS=compact --native row.loft
+Error: Cannot modify constant 'ROWS': a constant is read-only — bind it to a local first (`v = ROWS`), which copies, and write through the local at row.loft:6:14
+--- loft 3 LOFT_ERRORS=compact --native rows.loft
+Error: Cannot modify constant 'ROWS': a constant is read-only — bind it to a local first (`v = ROWS`), which copies, and write through the local at rows.loft:6:12
+--- loft 3 LOFT_ERRORS=compact --native pair.loft
+Error: Cannot modify constant 'PRIMES': a constant is read-only — bind it to a local first (`v = PRIMES`), which copies, and write through the local at pair.loft:6:14
+Error: Cannot modify constant 'ROWS': a constant is read-only — bind it to a local first (`v = ROWS`), which copies, and write through the local at pair.loft:6:25
 === p213_struct_field_default_init
 struct Holder { name: text, cb: fn(integer) -> integer }
 fn run() -> text {

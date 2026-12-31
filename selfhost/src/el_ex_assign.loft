@@ -2428,9 +2428,6 @@ fn assignment_inner(e: el::El, vars: el_vars::Vars, at: integer, fixed: boolean,
     }
   }
   el_ex_place_write::guard_const_write(e, vars, at, target, op, rhs);
-  if el_ex_place_write::refuse_constant_write(e, vars, target, at + 1) {
-    return ex(ir::NdNull, ir::TyVoid);
-  }
   // loft#1840 — the program's own append into a collection or a text, recorded on the local
   // the place is rooted at (`lhs_root_var`) for the `lost-write` lint (`mark_user_appended`, loft#1837).
   if op == "+=" {

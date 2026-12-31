@@ -6,7 +6,6 @@
 // access and calls are `el_ex_member`, argument hints and generic instances `el_ex_generic`,
 // statements and the collection builtins `el_ex_store`.
 use el_binder_refusal;
-use el_ex_place_write;
 use el_ex_base::*;
 use ir;
 use syntax::*;
@@ -2309,9 +2308,6 @@ pub fn destructure_assign(e: el::El, vars: el_vars::Vars, places: vector<integer
         el_vp_census::member_assignment(e, vars, e.at, pl);
       }
     }
-  }
-  if len([for pl in places if el_ex_place_write::refuse_constant_write(e, vars, pl, el::past_node(e, pl)) { 1 }]) > 0 {
-    return ex(ir::NdNull, ir::TyVoid);
   }
   outer_boxed = vars.boxed_tuple_at;
   vars.boxed_tuple_at = match e.p.nodes[rhs!] { SCall { at: ca } => ca, _ => -1 };

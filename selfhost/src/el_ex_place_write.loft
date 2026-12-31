@@ -69,36 +69,6 @@ pub fn report_const_write(e: el::El, vars: el_vars::Vars, at: integer, nr: integ
   }
 }
 
-// The constant a written place lies in, or "": a list or a record that every use reads in place.
-fn constant_of_place(e: el::El, vars: el_vars::Vars, target: integer) -> text {
-  match e.p.nodes[target] {
-    SName { name, member, made } => {
-      if member != "" || el_vars::var(vars, name, el_vars::node_kind(made)) >= 0 { return ""; }
-      d = el::def_nr(e, name);
-      if d < 0 || el::def(e, d).def_type != el::DT_CONSTANT { return ""; }
-      match el_types::base(el_types::unrewritten(el::def(e, d).returned[0] ?? ir::TyVoid)) {
-        TyVector => name,
-        TyReference => name,
-        _ => ""
-      }
-    },
-    SMember { e: re, call } => if re == null || call { "" } else { constant_of_place(e, vars, re!) },
-    SIndex { e: ie, range } => if ie == null || range { "" } else { constant_of_place(e, vars, ie!) },
-    SPostfix { op, e: pe } => if pe == null || op != "!" { "" } else { constant_of_place(e, vars, pe!) },
-    SParen { e: ue } => if ue == null { "" } else { constant_of_place(e, vars, ue!) },
-    _ => ""
-  }
-}
-
-// `@FR-H-WriteLocked-Static`: a write whose place is inside a constant is refused when the program is built, as the
-// constant is never written.  `peek` is the token after the place and its operator.
-pub fn refuse_constant_write(e: el::El, vars: el_vars::Vars, target: integer, peek: integer) -> boolean {
-  name = constant_of_place(e, vars, target);
-  if name == "" { return false; }
-  el::mistake_past(e, peek, "Cannot modify constant '{name}': a constant is read-only — bind it to a local first (`v = {name}`), which copies, and write through the local");
-  true
-}
-
 // `@FR-Const-Compose`: binding-const refuses the rebind, value-const the contents write; both hold at once.
 pub fn guard_const_write(e: el::El, vars: el_vars::Vars, at: integer, target: integer, op: text, rhs: integer?) {
   if e.first_pass {
