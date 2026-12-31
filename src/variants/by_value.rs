@@ -238,6 +238,29 @@ fn mentions(n: &Value, v: u16) -> (usize, usize) {
     (named, called)
 }
 
+/// Does `v` end before `other` is last named?  The innermost block or pass of a loop that holds
+/// every place `v` is named misses one of `other`.
+fn ends_before(code: &Value, v: u16, other: u16) -> bool {
+    fn all(n: &Value, v: u16) -> usize {
+        let (named, called) = mentions(n, v);
+        named + called
+    }
+    // How often the innermost block under `n` that names `v` `whole` times names `other`.
+    fn home(n: &Value, (v, whole): (u16, usize), other: u16) -> Option<usize> {
+        let mut found = None;
+        n.for_each_child(&mut |c| {
+            if found.is_none() {
+                found = home(c, (v, whole), other);
+            }
+        });
+        found.or_else(|| {
+            (matches!(n, Value::Block(_) | Value::Loop(_)) && all(n, v) == whole)
+                .then(|| all(n, other))
+        })
+    }
+    home(code, (v, all(code, v)), other).is_some_and(|here| here < all(code, other))
+}
+
 /// Would the call `n` through a value, an exit of `f`, hand over the parameters `given`?
 pub(super) fn hands_on(data: &Data, f: u32, n: &Value, given: &[u16]) -> bool {
     let kept = crate::fxhash::FxHashSet::default();
@@ -275,7 +298,7 @@ fn sites(cx: &SiteCx, copies: &dyn Fn(u16) -> bool) -> HashMap<usize, Hand> {
                     n + c < named + all
                 })
             };
-            // The answer outlives the pass that made what it holds, or leaves by a name.
+            // The answer outlives the block or the pass that made what it holds, or leaves by a name.
             let named = mentions(code, *u).0 > 0;
             let fate = |t: u16| {
                 // Which function the value is decides when a `drop` runs: in the call, or with the
@@ -286,7 +309,7 @@ fn sites(cx: &SiteCx, copies: &dyn Fn(u16) -> bool) -> HashMap<usize, Hand> {
                     && crate::spent::read_after_move(cx.data, cx.caller, n, t) == Some(false)
                 {
                     Fate::Goes
-                } else if !named && beyond(t) {
+                } else if !named && !ends_before(code, t, *u) {
                     Fate::Lent
                 } else if copies(t) {
                     Fate::Copied
@@ -301,7 +324,7 @@ fn sites(cx: &SiteCx, copies: &dyn Fn(u16) -> bool) -> HashMap<usize, Hand> {
                 out.insert(std::ptr::from_ref(call) as usize, hand);
             }
         }
-        let pass = if matches!(n, Value::Loop(_)) {
+        let pass = if matches!(n, Value::Loop(_) | Value::Block(_)) {
             Some(n)
         } else {
             pass
@@ -433,6 +456,23 @@ fn bind_in_arms(data: &mut Data, caller: u32) {
             } else {
                 arms
             };
+        }
+        // Both statements stand in the list the bind stood in: `spent` reads that one by one.
+        if let Value::Block(b) | Value::Loop(b) = n {
+            let mut i = 0;
+            while i < b.operators.len() {
+                let bound = matches!(b.operators[i].unspan(), Value::Set(..));
+                apply(&mut b.operators[i], found);
+                if bound && let Value::Insert(two) = b.operators[i].unspan_mut() {
+                    let two = std::mem::take(two);
+                    let next = i + two.len();
+                    b.operators.splice(i..=i, two);
+                    i = next;
+                } else {
+                    i += 1;
+                }
+            }
+            return;
         }
         n.for_each_child_mut(&mut |c| apply(c, found));
     }

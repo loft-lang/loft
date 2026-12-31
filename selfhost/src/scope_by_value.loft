@@ -233,7 +233,7 @@ fn count_mentions(n: ir::Node, v: integer, m: Mentions) {
   }
 }
 
-// Is `v` named outside `pass`, the loop around the site?
+// Is `v` named outside `pass`, the block or the loop around the site?
 fn beyond(code: ir::Node, pass: ir::Node, inside: boolean, v: integer) -> boolean {
   if !inside {
     return false;
@@ -241,6 +241,29 @@ fn beyond(code: ir::Node, pass: ir::Node, inside: boolean, v: integer) -> boolea
   all = mentions(code, v);
   here = mentions(pass, v);
   here.named + here.run < all.named + all.run
+}
+
+fn all_mentions(n: ir::Node, v: integer) -> integer {
+  m = mentions(n, v);
+  m.named + m.run
+}
+
+// How often the innermost block under `n` that names `v` `whole` times names `other`; -1: none does.
+fn home_names(n: ir::Node, v: integer, whole: integer, other: integer) -> integer {
+  for c in scope_fn::children(n) {
+    found = home_names(c, v, whole, other);
+    if found >= 0 {
+      return found;
+    }
+  }
+  if (n is NdBlock || n is NdLoop) && all_mentions(n, v) == whole { all_mentions(n, other) } else { -1 }
+}
+
+// Does `v` end before `other` is last named?  The innermost block or pass of a loop that holds
+// every place `v` is named misses one of `other`.
+fn ends_before(code: ir::Node, v: integer, other: integer) -> boolean {
+  here = home_names(code, v, all_mentions(code, v), other);
+  here >= 0 && here < all_mentions(code, other)
 }
 
 fn mixes(b: ir::Bundle, w: Walk, f: ir::Function, code: ir::Node, v: integer) -> boolean {
@@ -279,7 +302,7 @@ fn fate(b: ir::Bundle, w: Walk, f: ir::Function, code: ir::Node, pass: ir::Node,
       return Goes;
     }
   }
-  if !site.named && beyond(code, pass, site.inside, t) {
+  if !site.named && !ends_before(code, t, site.to) {
     return Lent;
   }
   copies = if w.asking { scope_closure_copy::can_copy_local(b, w.from, w.caller, f, code, t) } else { copier_for(w, t) >= 0 };
@@ -431,7 +454,7 @@ fn count_sets(n: ir::Node) -> integer {
 }
 
 // `n` where each call through a value hands over what it may; `code` is the whole body as it was,
-// `pass` the loop around `n` (`inside`), and `at_exit`: `n` is what an exit answers.
+// `pass` the block or the loop around `n` (`inside`), and `at_exit`: `n` is what an exit answers.
 fn walk(b: ir::Bundle, ops: own::Ops, w: Walk, f: ir::Function, code: ir::Node, pass: ir::Node, inside: boolean, at_exit: boolean, n: ir::Node) -> ir::Node {
   match n {
     NdSpan { inner } => { return ir_pass_tree::with_children(n, [walk(b, ops, w, f, code, pass, inside, at_exit, inner)]); },
@@ -447,7 +470,7 @@ fn walk(b: ir::Bundle, ops: own::Ops, w: Walk, f: ir::Function, code: ir::Node, 
       w.sets += 1;
       c = called(inner);
       if c.value >= 0 && taken_through(f, c.value) != 0 {
-        // The answer outlives the pass that made what it holds, or leaves by a name.
+        // The answer outlives the block or the pass that made what it holds, or leaves by a name.
         site = Site { to: var, set_k: k, inside: inside, named: mentions(code, var).named > 0, given: [] };
         if site.named || beyond(code, pass, inside, var) {
           hand = no_hand();
@@ -487,7 +510,7 @@ fn walk(b: ir::Bundle, ops: own::Ops, w: Walk, f: ir::Function, code: ir::Node, 
   for c in kids {
     w.gone = [];
     leaves = at_exit && n is NdBlock && c#index == last;
-    new = if n is NdLoop { walk(b, ops, w, f, code, n, true, leaves, c) } else { walk(b, ops, w, f, code, pass, inside, leaves, c) };
+    new = if n is NdLoop || n is NdBlock { walk(b, ops, w, f, code, n, true, leaves, c) } else { walk(b, ops, w, f, code, pass, inside, leaves, c) };
     out += [new];
     if listed && is_set(c) && len(w.gone) > 0 {
       sets: vector<ir::Node> = [for t in w.gone { scope_fn::v_set(t, ir::NdNull) }];
@@ -577,7 +600,23 @@ fn bind_arms(f: ir::Function, n: ir::Node, seen: Bound) -> ir::Node {
     _ => {}
   }
   kids = scope_fn::children(n);
-  if len(kids) == 0 { n } else { ir_pass_tree::with_children(n, [for c in kids { bind_arms(f, c, seen) }]) }
+  if len(kids) == 0 {
+    return n;
+  }
+  if !(n is NdBlock || n is NdLoop) {
+    return ir_pass_tree::with_children(n, [for c in kids { bind_arms(f, c, seen) }]);
+  }
+  // Both statements stand in the list the bind stood in: what reads a name after a move goes
+  // through that one by one.
+  out: vector<ir::Node> = [];
+  for c in kids {
+    new = bind_arms(f, c, seen);
+    match scope_fn::unspan(new) {
+      NdInsert { items } => if is_set(c) { out += items; } else { out += [new]; },
+      _ => { out += [new]; }
+    }
+  }
+  ir_pass_tree::with_children(n, out)
 }
 
 fn calls_a_value(n: ir::Node) -> boolean {
