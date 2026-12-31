@@ -1250,6 +1250,7 @@ for a loop over the whole collection: put the answer in a variable first (#3281)
 **A loop over a `sorted` or an `index` in what a `!` holds no longer ends the program.**
 `for c in maybe(1)!.a { … }` stopped with "a store was freed twice" (#3283).
 
+
 **A list chosen beside a call through a function value is freed once.**  `a = if c { [E { k: 5 }] } else { f(p) }`, with
 `f` a function value that answers its `&` argument, released `p`'s list with `a`, and a later write to `p` could show in
 `a`.  `a` has a list of its own now, as where the function is called by its name (loft#3624).
@@ -1344,6 +1345,10 @@ a file it imports said none of that file's warnings, and neither did any later `
 change is not used.**  In a function that copies its parameter, `v = list; v.remove(0);` took the
 element out of the caller's list, and so did a call of a function that changes `v` through a `&`
 parameter, when nothing read its answer (#3602).
+
+**A record literal reads the old value of the place it replaces.**  `q = Arm { t: q.f, f: q.t }` gave two
+empty fields, and nothing said so, where a field is typed `R?` or as an enum whose variants carry fields;
+an element (`v[0] = Arm { t: v[0]!.f, … }`) lost them alike (#3278).
 
 **A bracket too many in a `match` no longer hangs the compiler.**  `match n { 1 => 2 ] }` took
 memory until none was left; it is refused at the bracket now.  And `x = [null]`, a list of only
