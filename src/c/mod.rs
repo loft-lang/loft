@@ -3258,13 +3258,25 @@ fn emit_unit_with(
 
 /// @PLN229 B1 — the opt-in split build (`LOFT_C_UNITS=1`): one C unit per source file, compiled
 /// apart and linked.  For a development pass of a large program: no inlining between files and no
-/// whole-program optimisation, so it is never the shipped tier (`--ship` keeps one unit), nor a
-/// hosted unit, a page, a wasm module or a fragment another unit includes.
+/// whole-program optimisation, so it is never the shipped tier (`--ship` keeps one unit unless
+/// [`shipped_parts`] asks), nor a hosted unit, a page, a wasm module or a fragment another unit
+/// includes.
 fn split_units_asked(other_kind: bool) -> bool {
     !other_kind
-        && !crate::ship_tier::shipped_units()
+        && (!crate::ship_tier::shipped_units() || shipped_parts().is_some())
         && (crate::per_file::active()
             || crate::env_once!(std::env::var("LOFT_C_UNITS").is_ok_and(|v| v != "0")))
+}
+
+/// `LOFT_C_UNITS=<n>` with `n` of 2 or more, for a `--ship` build whose C compile outgrows the
+/// machine as one unit: its files are divided over `n` units ([`units::in_parts`]), each compiled
+/// as `--ship` compiles, with no inlining between them.  `1` leaves a shipped program whole.
+fn shipped_parts() -> Option<usize> {
+    let asked = crate::env_once!(std::env::var("LOFT_C_UNITS").is_ok_and(|v| v != "0"));
+    (asked && crate::ship_tier::shipped_units())
+        .then(|| std::env::var("LOFT_C_UNITS").ok()?.parse().ok())
+        .flatten()
+        .filter(|&n| n > 1)
 }
 
 /// Where the split build's shared part starts (`units::into_units`).
@@ -4367,7 +4379,12 @@ fn emit_program_counted(
     let out = tidy::drop_unnamed_keeping(&out, RUNTIME_END, &keep);
     // @PLN229 B1: the split build's units are cut last, from the finished unit — after `main` is
     // added and what nothing names is dropped, both of which read the program as one unit.
-    Ok(units::into_units_exporting(&out, RUNTIME_END, &keep))
+    Ok(units::into_units_exporting(
+        &out,
+        RUNTIME_END,
+        &keep,
+        shipped_parts(),
+    ))
 }
 
 /// Does this program run other programs, in the runtime library beside it?  `LOFT_MEMORY_LIMIT`
@@ -7309,7 +7326,12 @@ fn emit_tests_shaped(
     out.insert_str(at, &format!("\n{wrappers}"));
     // What nothing names is not written; then the split build's units, cut last (B1).
     let out = tidy::drop_unnamed_keeping(&out, RUNTIME_END, &keep);
-    Ok(units::into_units_exporting(&out, RUNTIME_END, &keep))
+    Ok(units::into_units_exporting(
+        &out,
+        RUNTIME_END,
+        &keep,
+        shipped_parts(),
+    ))
 }
 
 /// Does a value of type `tp` hold, at some depth, another value of its own type?  Such data
