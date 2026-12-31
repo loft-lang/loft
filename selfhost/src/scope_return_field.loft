@@ -518,7 +518,20 @@ fn apply(vars: ir::Function, cx: Cx, bl: ir::Block, root: integer) -> ir::Block 
           out += [op];
         } else if def_nr == cx.ops.free_if_distinct {
           if var_of(args[0]!) != root {
-            out += [if released_after(cx, ops, k, root) { op } else { with_call(op, def_nr, [args[0]!, ir::NdVar { n: root }]) }];
+            if released_after(cx, ops, k, root) {
+              out += [op];
+              continue;
+            }
+            free = with_call(op, def_nr, [args[0]!, ir::NdVar { n: root }]);
+            witness = var_of(args[1]!);
+            if witness == cx.rb || witness == root {
+              out += [free];
+            } else {
+              // The witness says something of its own: a buffer the caller gave, released only
+              // where this frame made another in its place.
+              distinct = ir::NdCall { def_nr: cx.ops.distinct_store, args: [args[0]!, args[1]!] };
+              out += [ir::NdIf { cond: distinct, t: free, f: ir::NdNull }];
+            }
           }
         } else if def_nr == cx.ops.free_ref {
           if var_of(args[0]!) != root {

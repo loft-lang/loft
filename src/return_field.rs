@@ -609,10 +609,24 @@ impl Cx<'_> {
                     if matches!(args[0].unspan(), Value::Var(x) if *x == root) {
                         continue; // the root's own free: moved out
                     }
-                    if !paired[k] {
-                        args[1] = Value::Var(root);
+                    if paired[k] {
+                        out.push(op);
+                        continue;
                     }
-                    out.push(op);
+                    let witness = std::mem::replace(&mut args[1], Value::Var(root));
+                    out.push(match witness.unspan() {
+                        Value::Var(w) if *w == self.rb || *w == root => op,
+                        // The witness says something of its own: a buffer the caller gave,
+                        // released only where this frame made another in its place.
+                        _ => {
+                            let freed = args[0].clone();
+                            Value::If(
+                                Box::new(Value::Call(self.ops.distinct_store, vec![freed, witness])),
+                                Box::new(op),
+                                Box::new(Value::Null),
+                            )
+                        }
+                    });
                 }
                 Value::Call(d, args) if *d == self.ops.free_ref => {
                     if matches!(args[0].unspan(), Value::Var(x) if *x == root) {
