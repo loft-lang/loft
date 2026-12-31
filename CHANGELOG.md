@@ -1241,6 +1241,9 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+A function that calls itself with `return f(…)` and answers a part of a parameter compiles again when it has a local
+with an `operator drop` that holds a stored `reference<T>`.  It stopped with "Incorrect var __ret_1" (loft#3655).
+
 **A struct with a closure, named and then written over another one, releases each closure once.**  With
 `z = made(8); h.k = z`, where `h.k` held a closure already, the new closure was released by `z` and again by `h`, and the
 hook of what it captured ran twice (loft#3565).  Where the function built `z` itself, the interpreter did not release what
