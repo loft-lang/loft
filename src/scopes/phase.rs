@@ -1308,7 +1308,7 @@ pub(crate) fn var_mentions_in(node: &Value) -> HashMap<u16, usize> {
 ///
 /// Which attribute is the buffer is `Definition::hidden_return_buffer_attr`'s question; this
 /// resolves it to the slot the body actually assigns.
-pub(super) fn hidden_return_buffer_var(d_nr: u32, function: &Function, data: &Data) -> Option<u16> {
+pub(crate) fn hidden_return_buffer_var(d_nr: u32, function: &Function, data: &Data) -> Option<u16> {
     let def = data.def(d_nr);
     let idx = def.hidden_return_buffer_attr()?;
     let v = function.var(def.attributes().get(idx)?.var_name());

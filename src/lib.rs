@@ -340,6 +340,7 @@ pub mod leaf_inline;
 pub mod leaf_shape;
 pub mod lease;
 pub mod ledger;
+pub mod lent_answer;
 mod lexer;
 /// Where a library RUNS (in-process or a worker process).  Distinct from
 /// [`placement`], which is where a keyed collection puts an entry on disk.

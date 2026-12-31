@@ -2144,7 +2144,7 @@ pub(crate) fn copied_callee(data: &Data, caller: u32, f: u32, twins: &[&str]) ->
 /// file or of the standard library: a variant is written beside its callee's body, and a
 /// callee of another file has its body in a unit compiled apart, which a call from here must
 /// not change (@PLN249 B16).
-fn in_reach(data: &Data, caller: u32, f: u32) -> bool {
+pub(crate) fn in_reach(data: &Data, caller: u32, f: u32) -> bool {
     let def = data.def(f);
     !data.per_file || def.is_stdlib() || def.position.file == data.def(caller).position.file
 }
