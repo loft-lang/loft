@@ -825,7 +825,7 @@ pub fn callable_elsewhere(b: ir::Bundle, st: PlacedState, d: integer) -> boolean
     return false;
   }
   def = b.data.definitions[d]!;
-  def.pub_visible || def.operator_form || def.name.starts_with("Op") || binds::is_list_form(def) || st.copied_callees.contains(d) || st.package_sources.contains(def.source) || dispatches_callable(b, st, d)
+  def.pub_visible || def.operator_form || def.name.starts_with("Op") || ir_keys::is_list_form(def) || st.copied_callees.contains(d) || st.package_sources.contains(def.source) || dispatches_callable(b, st, d)
 }
 
 // `binds::callable_elsewhere`'s case of a dispatcher, asked of the placed state.

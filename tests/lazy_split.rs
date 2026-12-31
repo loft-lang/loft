@@ -14,7 +14,7 @@ const CELLS: &str = "tests/scripts/157-lazy-split.loft";
 
 fn emit(tag: &str, env: &[(&str, &str)]) -> String {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join(CELLS);
-    let out = std::env::temp_dir().join(format!("loft_lazy_split_{}_{tag}.rs", std::process::id()));
+    let out = std::env::temp_dir().join(format!("loft_lazy_split_{}_{tag}.c", std::process::id()));
     let mut cmd =
         loft::platform::process::harness_command(PathBuf::from(env!("CARGO_BIN_EXE_loft")));
     cmd.arg("--native")
@@ -33,18 +33,35 @@ fn emit(tag: &str, env: &[(&str, &str)]) -> String {
         status.status,
         String::from_utf8_lossy(&status.stderr)
     );
-    let rust = fa::read_to_string(&out).expect("read the emitted Rust");
+    let rust = fa::read_to_string(&out).expect("read the emitted C");
     let _ = fa::remove_file(&out);
     rust
 }
 
+/// The loops that walk a splitter: `ls<N> = loft_ls_of(…)` in a body.  The runtime's own text
+/// names `loft_ls_of` too, in a function of its own.
+fn lazy_loops(c: &str) -> usize {
+    c.lines()
+        .filter(|l| {
+            l.trim_start()
+                .strip_prefix("ls")
+                .and_then(|l| l.split_once(" = loft_ls_of("))
+                .is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        })
+        .count()
+}
+
 #[test]
 fn the_switch_restores_the_vector_everywhere() {
-    let rust = emit("switch", &[("LOFT_NO_LAZY_SPLIT", "1")]);
+    assert!(
+        lazy_loops(&emit("on", &[])) > 0,
+        "the cells hold a loop over a split that is walked lazily"
+    );
     // The iterator itself stays in use: `(R-SplitTable)` collects it for s14's table, under
     // its own switch.  What this switch removes is the lazy LOOP form.
-    assert!(
-        !rust.contains("let mut __ls_") && !rust.contains("__ls_done_"),
+    assert_eq!(
+        lazy_loops(&emit("switch", &[("LOFT_NO_LAZY_SPLIT", "1")])),
+        0,
         "LOFT_NO_LAZY_SPLIT=1 must emit no lazy split loop"
     );
 }

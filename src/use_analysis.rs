@@ -3491,8 +3491,8 @@ pub fn own_of_code(kind: u8, base: u16) -> Own {
 /// by how far the pass got, which one file built alone cannot reproduce (`@FR-O-Oracle`: the
 /// answer is the value's, never the asker's).
 ///
-/// After the pass: the class it left, for a function that calls itself
-/// ([`unpin_return_classes`]).
+/// After the pass: the same class for those, and the one it left for any other function that calls
+/// itself ([`unpin_return_classes`]).
 fn pinned_class(data: &Data, d_nr: u32) -> Option<Own> {
     if !data.class_pinned {
         return data
@@ -3546,8 +3546,10 @@ fn delivered_class(data: &Data, d_nr: u32, class: (u8, u16)) -> (u8, u16) {
     class
 }
 
-/// End [`pin_return_classes`], and settle the class of each function of `fresh` that calls itself
-/// as its checked body gives it.  `(R-TailSelf)` makes such a body, which answers its parameter
+/// End [`pin_return_classes`].  A function on such a circle keeps the class it was pinned with: read
+/// again, each member's class would hang on the bodies of its partners, and a caller outside the
+/// circle, which read the pinned one, would be told another by the header.  Every other function of
+/// `fresh` that calls itself is settled as its checked body gives it: `(R-TailSelf)` makes such a body, which answers its parameter
 /// or a call of itself, a loop: it answers the same, and has not the shape its class is read
 /// off, so a writer that asked later was told otherwise than a header (`Header::returns`) tells
 /// a caller compiled alone (`@FR-O-Oracle`).
@@ -3558,6 +3560,9 @@ pub(crate) fn unpin_return_classes(data: &mut Data, fresh: &[u32]) {
     }
     for d in fresh {
         data.settled_classes.remove(d);
+        if let Some(&class) = data.pinned_classes.get(d) {
+            data.settled_classes.insert(*d, class);
+        }
     }
     let again = fresh.iter().copied().filter(|&d| {
         data.def(d)
