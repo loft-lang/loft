@@ -1246,6 +1246,10 @@ released the records of a `kept` that answers its argument on one path and a new
 a choice twice released one twice, which stopped the program.  A choice of which one arm is such a call, given to a name
 that gets a new record later, to a member of a tuple or to an argument in a tuple, never released it either (loft#3643).
 
+**A name that is given a new record releases the old one once.**  `q = if k { f(x) } else { f(x) }` and then `q = f(x)` in
+a loop stopped the program with "a store was freed twice" where `f` stands on a circle of calls; with a literal as the
+new value in one arm of an `if`, a record stayed behind (loft#3647).
+
 **A value bound with a plain name keeps its value where a closure or a drop hook writes the place.**  After
 `x = s.items[0]!`, a function that wrote `s` through a closure it made itself changed `x` along (loft#3630), and so did
 an `operator drop` that calls a closure, at the end of a block or in a function that was handed `s` (loft#3627).  And

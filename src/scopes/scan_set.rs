@@ -690,6 +690,9 @@ impl Scopes<'_> {
         // inside a deeper loop the free would re-run on iterations 2+ and
         // release the previous iteration's VIEWED store.
         let mut transition_free: Option<Value> = None;
+        // The store this rebind displaces is released ahead of it, on every run: nothing behind
+        // the bind releases it once more ([`Self::kept_displaced_free`]).
+        let mut released_ahead = false;
         // The same transition for a TUPLE: reassigning a tuple local installs new
         // elements over the old ones, and without this the previous turn's owned
         // element stores are named by nobody.  Invisible until a call-site return
@@ -944,7 +947,22 @@ impl Scopes<'_> {
             // the freed slot.  A value join names one work-ref per arm, and each is disarmed
             // (loft#2726).  A backing this scan could not track — a STATEMENT join that
             // dropped it — keeps the bare free, and with it the work-ref's second release.
+            released_ahead = ahead_is_the_one_release();
+            let hookless = released_ahead && drop_hook(function, v, data).is_none();
             transition_free = Some(match self.construction_backing.get(&v) {
+                // `@FR-O-Buffer` — of a choice, the arm that did not run keeps in its work-ref what
+                // an earlier pass of a loop built there.  Where every arm built in one, the
+                // work-refs are released, each its own store, and the local names one of them.
+                Some(ws) if hookless && self.arm_backings.get(&v) == Some(ws) => {
+                    let null = || Value::Call(data.def_nr("OpNullRefSentinel"), vec![]);
+                    let mut ops: Vec<Value> = ws
+                        .iter()
+                        .flat_map(|&w| [call("OpFreeRef", w, data), v_set(w, null())])
+                        .collect();
+                    // The local's own rebind releases what it names: it names nothing.
+                    ops.push(call("OpInitRefSentinel", v, data));
+                    Value::Insert(ops)
+                }
                 Some(ws) => {
                     let mut ops = Vec::with_capacity(2 + ws.len());
                     if let Some(hook) = drop_hook(function, v, data) {
@@ -1068,6 +1086,9 @@ impl Scopes<'_> {
                 if ws.is_empty() {
                     self.construction_backing.remove(&v);
                 } else {
+                    if ws.len() > 1 && built_in_every_arm(value, &ws, data) {
+                        self.arm_backings.insert(v, ws.clone());
+                    }
                     self.construction_backing.insert(v, ws);
                 }
             }
@@ -3049,10 +3070,12 @@ impl Scopes<'_> {
         // rebind dropped that copy (`cond = mc.cond` then `cond = NdIf { a: cond!, … }`).  The
         // store it held is released after the new value lands, unless it is the buffer's or
         // the one the local holds now.  `LOFT_NO_KEPT_DISPLACED_FREE=1` drops it as before.
-        let displaced = match (
-            displaced,
-            self.kept_displaced_free(v, was_in_scope, &set_value, function, data),
-        ) {
+        let kept = if released_ahead {
+            None
+        } else {
+            self.kept_displaced_free(v, was_in_scope, &set_value, function, data)
+        };
+        let displaced = match (displaced, kept) {
             (d, None) => d,
             (None, Some((pre, post))) => Some((pre, post)),
             (Some((mut pre, mut post)), Some((p2, q2))) => {
@@ -3388,6 +3411,25 @@ fn call_view_root(value: &Value, data: &Data) -> Option<u16> {
 /// then report.
 fn lift_projection_view_off() -> bool {
     crate::env_once!(std::env::var_os("LOFT_NO_LIFT_PROJECTION_VIEW").is_some())
+}
+
+/// Does every arm of `value` that answers a record build it in one of the work-refs `ws`?
+fn built_in_every_arm(value: &Value, ws: &[u16], data: &Data) -> bool {
+    let mut tails = Vec::new();
+    super::witness::value_tails(value, &mut tails);
+    tails.iter().all(|t| match t {
+        Value::Var(w) => ws.contains(w),
+        Value::Call(d, _) => data.def(*d).name() == "OpNullRefSentinel",
+        Value::Null => true,
+        _ => false,
+    })
+}
+
+/// `LOFT_NO_ONE_DISPLACED_RELEASE=1` (STORE_RECORDS.md § The checks): a local whose displaced store
+/// is released ahead of the rebind has it released behind it as well — the re-free the store
+/// records must then report.
+fn ahead_is_the_one_release() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_ONE_DISPLACED_RELEASE").is_some())
 }
 
 /// Does `value` end — through the tails of its blocks — in an `if`?
