@@ -2362,6 +2362,25 @@ fn shapes_call_effect(r: Run, st: State, call_nid: integer, d: integer, args: ve
     shapes_finish(r, st, out);
     return;
   }
+  // A fn field emptied (`h.f = <a closure that captures nothing>`): the struct holds no closure
+  // record there from here on.
+  if nm == "OpClearKeyed" {
+    emptied = hosted_place(r, ir::NdCall { def_nr: d, args: args }, "OpClearKeyed");
+    if emptied == null {
+      return;
+    }
+    out: vector<Graph> = [];
+    for g0 in st.shapes.gs {
+      g = clone_graph(g0);
+      host = g_get(g, emptied!.h);
+      if written_slot(g, host, emptied!.slot) != null {
+        g_set_slot(g, host, emptied!.slot, TGT_NULL);
+      }
+      out += [g];
+    }
+    shapes_finish(r, st, out);
+    return;
+  }
   if nm == "OpSetDbRef" {
     off = const_offset(args, 1);
     if var0 == null || off == null || len(args) < 3 { return; }
@@ -2774,6 +2793,23 @@ pub fn shapes_return(r: Run, st: State, named: integer) {
         continue;
       }
       seen = iset_add(seen, nxt);
+      // The record a struct's fn field holds leaves with the struct, and what its cascade frees
+      // with it (`store_records_hosted`).
+      tp = g.nodes[nxt]!.hosted;
+      if tp != 0 {
+        for off in record_type_frees(r, tp) {
+          held = g_slot(g, nxt, off);
+          if g_freed(g, held) {
+            shape_use(r, g, held, "the return hands out a struct whose closure's capture");
+          } else {
+            todo += [held];
+          }
+        }
+        continue;
+      }
+      if !env_on("LOFT_RECORDS_NO_HOSTED_ANSWER") {
+        todo += hosted_by(g, nxt);
+      }
       if site == UMAX || cascade_frees(r, skey(site, false)) == null {
         // Not looked into: an answer that hosts a record, or a capture that holds more, is no
         // evidence about what it reaches.

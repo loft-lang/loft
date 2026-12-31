@@ -1343,6 +1343,12 @@ fn as_int32(w: W, e: E) -> text {
   if e.kind == K_INT32 { e.code } else { "loft_n32(cx, {as_int(w, e)})" }
 }
 
+// The index an accessor of a held vector takes, which is the integer of the build (`loft_int`): at 32 bits
+// a wider value is narrowed, so null and a value outside the width both read as outside the vector.
+fn as_index(w: W, e: E) -> text {
+  if (env_variable("LOFT_WIDTH") ?? "") == "32" { as_int32(w, e) } else { as_int(w, e) }
+}
+
 fn as_enum(w: W, e: E) -> text {
   if e.kind == K_ENUM {
     return e.code;

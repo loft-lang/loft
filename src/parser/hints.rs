@@ -277,15 +277,128 @@ impl Parser {
         if !self.in_sandbox || self.first_pass {
             return;
         }
-        let def = self.data.def(d_nr);
-        let library = def.source == 0 || (def.is_instance() && def.is_stdlib());
-        let Some(callee) = Self::WRITES_ITS_LIST
-            .into_iter()
-            .find(|n| library && def.original_name() == *n)
-        else {
+        let Some(callee) = self.list_writer(d_nr) else {
             return;
         };
         self.judge_list_write(callee, list, tp);
+    }
+
+    /// The standard-library function `d_nr` is, where it is one that changes the list it is
+    /// called on (`WRITES_ITS_LIST`).
+    pub(crate) fn list_writer(&self, d_nr: u32) -> Option<&'static str> {
+        let def = self.data.def(d_nr);
+        let library = def.source == 0 || (def.is_instance() && def.is_stdlib());
+        Self::WRITES_ITS_LIST
+            .into_iter()
+            .find(|n| library && def.original_name() == *n)
+    }
+
+    /// `@FR-H-WriteLocked-Static` — the top-level constant whose store `node` names a place in
+    /// (`ROWS`, `ROWS[0]!`, the variable of a loop over it, an arm of a choice), or `None`.
+    ///
+    /// The one question every way to such a place asks: a write (`refuse_constant_write`), a
+    /// list method that changes its receiver, `#remove`, and the copy a writing parameter gets.
+    /// Fallback (`None`): a plain bind copies and a call answers a value of its own, so a local
+    /// and a call's answer lie in no constant.
+    /// `LOFT_NO_CONSTANT_PLACE=1` knows only the constant itself and an element read off it.
+    pub(crate) fn constant_place(&self, node: &Value) -> Option<String> {
+        let wide = || !crate::env_once!(std::env::var_os("LOFT_NO_CONSTANT_PLACE").is_some());
+        match node.unspan() {
+            Value::Call(d, args) if self.data.def(*d).name() == "OpConstRef" => {
+                match args.first().map(Value::unspan) {
+                    Some(Value::Int(c)) => Some(self.data.def(*c as u32).original_name()),
+                    _ => None,
+                }
+            }
+            Value::Call(_, args) if wide() && self.reads_a_capture_whole(node) => {
+                let Some(Value::Int(off)) = args.get(1).map(Value::unspan) else {
+                    return None;
+                };
+                let (name, _) = self.captured_slot(*off)?;
+                self.capture_constants.get(&name).cloned()
+            }
+            Value::Call(d, args) if crate::use_analysis::names_a_place(&self.data, *d) => {
+                args.first().and_then(|a| self.constant_place(a))
+            }
+            Value::Var(v) if wide() => self.constant_loops.get(&(self.context, *v)).cloned(),
+            Value::If(_, then, other) if wide() => self
+                .constant_place(then)
+                .or_else(|| self.constant_place(other)),
+            // A discharge (`!`, `?`, `??`) binds its subject to a temporary the tail names; any
+            // other block's own locals are the author's, whose binds copied.
+            Value::Block(bl) if wide() => {
+                let discharge = bl.name == "ncc" || bl.name == "ncr";
+                let subject = bl.operators.iter().find_map(|op| match op.unspan() {
+                    Value::Set(_, subject) if discharge => self.constant_place(subject),
+                    _ => None,
+                });
+                subject.or_else(|| bl.operators.last().and_then(|t| self.constant_place(t)))
+            }
+            Value::Insert(ops) if wide() => ops.last().and_then(|t| self.constant_place(t)),
+            _ => None,
+        }
+    }
+
+    /// `@FR-H-WriteLocked-Static` — `view` names places in the constant `source` lies in: a
+    /// loop variable over its elements, or the place a compound write binds once.  Asked at every
+    /// binding of the two, so a slot a later loop binds again forgets the constant.
+    pub(crate) fn mark_constant_view(&mut self, view: u16, source: &Value) {
+        if view == u16::MAX {
+            return;
+        }
+        match self.constant_place(source) {
+            Some(name) => self.constant_loops.insert((self.context, view), name),
+            None => self.constant_loops.remove(&(self.context, view)),
+        };
+    }
+
+    /// Which of a lambda's captures `ctx` name a place in a constant.  A name bound outside answers
+    /// with its own mark, one the enclosing lambda relays with what that lambda received.
+    pub(crate) fn enter_capture_constants(
+        &mut self,
+        ctx: &[(String, Type)],
+        outer_vars: &crate::variables::Function,
+        outer_context: u32,
+    ) {
+        let constants = ctx
+            .iter()
+            .filter_map(|(name, _)| {
+                let v = outer_vars.var(crate::variables::VarName::written(name));
+                let constant = if v == u16::MAX {
+                    self.capture_constants.get(name)
+                } else {
+                    self.constant_loops.get(&(outer_context, v))
+                };
+                constant.map(|c| (name.clone(), c.clone()))
+            })
+            .collect();
+        let saved = std::mem::replace(&mut self.capture_constants, constants);
+        self.capture_constants_saved.push(saved);
+    }
+
+    /// What the walk `iter` of a slice (`v[1..]`) steps through, or `None` for any other source.
+    pub(crate) fn slice_source(&self, iter: &Value) -> Option<Value> {
+        crate::parser::convert::slice_iter_ivar(iter)
+            .and_then(|iv| self.slice_cursors.get(&(self.context, iv)))
+            .map(|spec| spec.subject.clone())
+    }
+
+    /// [`Self::mark_constant_view`] for a pattern's capture `view`, which names a place in the
+    /// subject of the `match`.
+    pub(crate) fn mark_capture_view(&mut self, view: u16) {
+        let subject = std::mem::replace(&mut self.match_place, Value::Null);
+        self.mark_constant_view(view, &subject);
+        self.match_place = subject;
+    }
+
+    /// `@FR-H-WriteLocked-Static` — refuse a write into the constant `name`, at the cursor.
+    pub(crate) fn refuse_constant_write(&mut self, name: &str) {
+        diagnostic!(
+            self.lexer,
+            Level::Error,
+            "Cannot modify constant '{name}': a constant is read-only — bind it to a local \
+             first (`v = {name}`), which copies, and write through the local"
+        );
     }
 
     /// A library function that writes the vector it is called on, lowered here instead of called:
@@ -302,6 +415,10 @@ impl Parser {
             return;
         }
         self.judge_list_write(callee, list, tp);
+        if let Some(name) = self.constant_place(list) {
+            self.refuse_constant_write(&name);
+            return;
+        }
         let tp = tp.peel_link();
         self.report_const_argument(
             list,

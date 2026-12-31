@@ -113,7 +113,8 @@ pub fn install(
         }
     };
     let pre_diag = parser.diagnostics.entries().len();
-    parser.parse_str(&content, path, false);
+    // In the scope the running program was read in, where it may take a name of the standard library.
+    parser.parse_input(&content, path);
     let diags = parser.diagnostics.entries()[pre_diag..].to_vec();
     // The parse gate is errors-only (warnings never disqualify — parity with the main
     // session, #347), and the refusal must be diagnosable: a bare count hid WHICH
@@ -166,9 +167,8 @@ pub fn install(
     // `--lib` packages, bundles), except the stdlib and synthetic sources.
     // Pair each file with its def-source id for source-aware fn lookup.
     let stdlib_prefix = crate::file_access::plain_canonical_str(stdlib_dir);
-    // The entry file's id in the SHADOW, read off its own definitions: a snippet parses under
-    // it and an overload set is looked up by it, and the shadow's `parse_str` does not use the
-    // id the running program's `parse` did.
+    // The entry file's id, read off its own definitions: a snippet parses under it and an
+    // overload set is looked up by it.
     let entry_source = (0..shadow.definitions())
         .map(|d| shadow.def(d))
         .find(|def| def.position.file == path)
@@ -345,8 +345,7 @@ fn reload_fn(
     let v = host.version;
     let data = &host.parser.data;
     // Source-aware lookup first (#351): two libraries may define the same fn
-    // name; the edited FILE pins which one this is.  Entry-file fns parse
-    // under source 0, where the global lookup is the same thing.
+    // name; the edited FILE pins which one this is.
     let want = format!("n_{name}");
     let mut orig = u32::MAX;
     for d in 0..data.definitions() {

@@ -497,3 +497,51 @@ fn test_the_runtime_names_no_more_fixed_widths() {
   }
   assert(read > 20, "{read} headers are read");
 }
+
+// A table handle holds its table over calls, and asks by its generation whether the table is still the one it found.
+// So what gives a store another buffer says so (`loft_h_reshaped`), itself or through a call that does; the buffer
+// that only grows or shrinks keeps its content, and a store that is let go of has no table left.
+const NEW_TABLE = ["loft_h_reshaped(", "loft_st_init(", "loft_st_resync(", "loft_store_new(", "loft_store_make("];
+const SAME_TABLE = ["loft_map_resize", "loft_resize_store", "loft_st_shrink_to", "loft_st_close_mapped", "loft_store_drop", "loft_pg_warm"];
+
+// The functions of `source` that give a store another buffer and say nothing of its table; `said` counts those that do.
+fn silent_buffers(source: text, said: &integer) -> vector<text> {
+  out: vector<text> = [];
+  name = "";
+  gives = false;
+  tells = false;
+  for line in source.split('\n') {
+    head = line.starts_with("static ") || line.starts_with("LOFT_HOT_INLINE ") || line.starts_with("LOFT_COLD ") || line.starts_with("LOFT_TEXT_INLINE ");
+    if head && line.contains("(") && !line.ends_with(";") {
+      name = last_of(trimmed(line[0..line.find("(") ?? 0]), ' ').replace("*", "");
+      gives = false;
+      tells = false;
+    }
+    if line.contains("->buf = ") || line.contains(".buf = ") { gives = true; }
+    if any(NEW_TABLE, |t| { line.contains(t) }) { tells = true; }
+    if line == "}}" && name != "" {
+      if gives && tells { said += 1; }
+      if gives && !tells && !SAME_TABLE.contains(name) { out += [name]; }
+      name = "";
+    }
+  }
+  out
+}
+
+// @FR-R-TableHandle
+fn test_a_store_that_takes_another_buffer_is_another_table() {
+  none = 0;
+  assert(silent_buffers("static void f(int a) {{\n    s->buf = a;\n}}\nstatic void g(void) {{\n    s.buf = 0;\n    loft_h_reshaped(s);\n}}\n", none) == ["f"] && none == 1, "the scan tells the silent one from the other");
+  said = 0;
+  silent: vector<text> = [];
+  for name in named("src/c", ".h") {
+    for f in silent_buffers(read("src/c/{name}"), said) { silent += ["{name}: {f}"]; }
+  }
+  assert(said > 2, "the scan reads functions that say it: {said}");
+  assert(silent.len() == 0, "a store's buffer replaced without a new table generation (`loft_h_reshaped`): {silent}");
+  swap = read("src/c/loft_rt.h");
+  from = swap.find(" loft_swap_in(loft_cx *cx") ?? -1;
+  assert(from > 0, "loft_swap_in is there");
+  body = swap[from..];
+  assert(body[..body.find("\n}}\n") ?? 0].contains("loft_h_reshaped("), "loft_swap_in exchanges two stores' content: both take a new table generation");
+}

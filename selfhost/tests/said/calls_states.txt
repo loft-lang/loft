@@ -1,0 +1,380 @@
+=== the_verifier_finds_no_stale_header
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-vector-only-read-keeps-its-header-beside-a-writer.loft 2>said
+done
+=== the_verifier_finds_no_stale_parameter_header
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-parameters-vector-holds-its-header-where-the-buffer-is-apart.loft 2>said
+ok
+=== call_text_borrow_holds_under_poison_in_both_switch_states
+--- loft 0 LOFT_POISON=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-call-text-is-borrowed-from-its-work-buffer.loft 2>said
+ok
+--- loft 0 LOFT_POISON=1 LOFT_NO_CALL_TEXT_BORROW=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-call-text-is-borrowed-from-its-work-buffer.loft 2>said
+ok
+--- loft 0 LOFT_POISON=1 LOFT_NO_CACHE=1 --ship <loft>/tests/scripts/a-call-text-is-borrowed-from-its-work-buffer.loft 2>said
+ok
+--- loft 0 LOFT_POISON=1 LOFT_NO_CALL_TEXT_BORROW=1 LOFT_NO_CACHE=1 --ship <loft>/tests/scripts/a-call-text-is-borrowed-from-its-work-buffer.loft 2>said
+ok
+=== copy_in_place_answers_in_every_switch_state
+--- loft 0 LOFT_STRICT_STORES=1 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/158-copy-in-place.loft 2>said
+c1 330 4260 7290
+c2 35 3 21000
+c3 546 7 7
+c3b 255 1 40
+c4 10110
+c5 225006 15
+c6 531442 9 1
+c7 30 3 30
+c8 36 615
+c9 168
+c11 42240
+copy in place ok
+--- loft 0 LOFT_STRICT_STORES=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_HOIST_VERIFY=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/158-copy-in-place.loft 2>said
+c1 330 4260 7290
+c2 35 3 21000
+c3 546 7 7
+c3b 255 1 40
+c4 10110
+c5 225006 15
+c6 531442 9 1
+c7 30 3 30
+c8 36 615
+c9 168
+c11 42240
+copy in place ok
+--- loft 0 LOFT_STRICT_STORES=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_HOIST_VERIFY=1 LOFT_NO_COPY_IN_PLACE=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/158-copy-in-place.loft 2>said
+c1 330 4260 7290
+c2 35 3 21000
+c3 546 7 7
+c3b 255 1 40
+c4 10110
+c5 225006 15
+c6 531442 9 1
+c7 30 3 30
+c8 36 615
+c9 168
+c11 42240
+copy in place ok
+--- loft 0 LOFT_STRICT_STORES=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_HOIST_VERIFY=1 LOFT_NO_RECORD_PTR=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/158-copy-in-place.loft 2>said
+c1 330 4260 7290
+c2 35 3 21000
+c3 546 7 7
+c3b 255 1 40
+c4 10110
+c5 225006 15
+c6 531442 9 1
+c7 30 3 30
+c8 36 615
+c9 168
+c11 42240
+copy in place ok
+--- loft 0 LOFT_STRICT_STORES=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_NATIVE_LEAK_CHECK=1 LOFT_HOIST_VERIFY=1 LOFT_NO_SCALAR_HOIST=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/158-copy-in-place.loft 2>said
+c1 330 4260 7290
+c2 35 3 21000
+c3 546 7 7
+c3b 255 1 40
+c4 10110
+c5 225006 15
+c6 531442 9 1
+c7 30 3 30
+c8 36 615
+c9 168
+c11 42240
+copy in place ok
+=== the_cells_hold_on_the_release_build
+--- loft 0 LOFT_NO_CACHE=1 --ship <loft>/tests/scripts/a-file-read-loop-holds-its-cursor.loft 2>said
+h1 [-50,-47,-44,-41,-38] 10 8
+h2 16 -440 32 30
+h3 -220 10 8 -35 12
+h4 -44 6 4 -41
+h5 -440 4 32 32
+h6 -182 [2,4,6,8]
+h7 [-50,-38,-26,-14] 26 24
+h8 -141 [2,4,6]
+h9 -141 [2,4,6]
+h10 -50 [-47,-44,-41,-38] 10 8
+h11 [206,255,209,255] [-50,-1,-47,-1] [65486,65489] [-12545,-11777] [-3014706,-2621484] [-11259183755034674,-7881432494112806]
+h11 4 4 4 4 8 16 8
+h12 -141 309 109 6 8
+h13 [-97,-85,-73] [4,8,12]
+h15 -220 5 10
+h16 [-50,-2818095,-41,-2228262] 12 8
+h17 0 -1 -50 2 0
+h18 842 8
+h20 -164 16 14
+h23 106 [4,4]
+h24 -190
+h25 [-97,-85,-73]
+ok
+--- loft 0 LOFT_NO_FILE_HOLD=1 LOFT_NO_CACHE=1 --ship <loft>/tests/scripts/a-file-read-loop-holds-its-cursor.loft 2>said
+h1 [-50,-47,-44,-41,-38] 10 8
+h2 16 -440 32 30
+h3 -220 10 8 -35 12
+h4 -44 6 4 -41
+h5 -440 4 32 32
+h6 -182 [2,4,6,8]
+h7 [-50,-38,-26,-14] 26 24
+h8 -141 [2,4,6]
+h9 -141 [2,4,6]
+h10 -50 [-47,-44,-41,-38] 10 8
+h11 [206,255,209,255] [-50,-1,-47,-1] [65486,65489] [-12545,-11777] [-3014706,-2621484] [-11259183755034674,-7881432494112806]
+h11 4 4 4 4 8 16 8
+h12 -141 309 109 6 8
+h13 [-97,-85,-73] [4,8,12]
+h15 -220 5 10
+h16 [-50,-2818095,-41,-2228262] 12 8
+h17 0 -1 -50 2 0
+h18 842 8
+h20 -164 16 14
+h23 106 [4,4]
+h24 -190
+h25 [-97,-85,-73]
+ok
+--- loft 0 LOFT_NO_INLINE_READER=1 LOFT_NO_CACHE=1 --ship <loft>/tests/scripts/a-file-read-loop-holds-its-cursor.loft 2>said
+h1 [-50,-47,-44,-41,-38] 10 8
+h2 16 -440 32 30
+h3 -220 10 8 -35 12
+h4 -44 6 4 -41
+h5 -440 4 32 32
+h6 -182 [2,4,6,8]
+h7 [-50,-38,-26,-14] 26 24
+h8 -141 [2,4,6]
+h9 -141 [2,4,6]
+h10 -50 [-47,-44,-41,-38] 10 8
+h11 [206,255,209,255] [-50,-1,-47,-1] [65486,65489] [-12545,-11777] [-3014706,-2621484] [-11259183755034674,-7881432494112806]
+h11 4 4 4 4 8 16 8
+h12 -141 309 109 6 8
+h13 [-97,-85,-73] [4,8,12]
+h15 -220 5 10
+h16 [-50,-2818095,-41,-2228262] 12 8
+h17 0 -1 -50 2 0
+h18 842 8
+h20 -164 16 14
+h23 106 [4,4]
+h24 -190
+h25 [-97,-85,-73]
+ok
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NO_CACHE=1 --ship <loft>/tests/scripts/a-file-read-loop-holds-its-cursor.loft 2>said
+h1 [-50,-47,-44,-41,-38] 10 8
+h2 16 -440 32 30
+h3 -220 10 8 -35 12
+h4 -44 6 4 -41
+h5 -440 4 32 32
+h6 -182 [2,4,6,8]
+h7 [-50,-38,-26,-14] 26 24
+h8 -141 [2,4,6]
+h9 -141 [2,4,6]
+h10 -50 [-47,-44,-41,-38] 10 8
+h11 [206,255,209,255] [-50,-1,-47,-1] [65486,65489] [-12545,-11777] [-3014706,-2621484] [-11259183755034674,-7881432494112806]
+h11 4 4 4 4 8 16 8
+h12 -141 309 109 6 8
+h13 [-97,-85,-73] [4,8,12]
+h15 -220 5 10
+h16 [-50,-2818095,-41,-2228262] 12 8
+h17 0 -1 -50 2 0
+h18 842 8
+h20 -164 16 14
+h23 106 [4,4]
+h24 -190
+h25 [-97,-85,-73]
+ok
+=== fresh_text_hold_under_the_hoist_falsifiers_in_both_switch_states
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_POISON=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/157-a-fresh-element-text-keeps-the-loop-hold.loft 2>said
+hold ok
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_POISON=1 LOFT_NO_FRESH_TEXT_SET=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/157-a-fresh-element-text-keeps-the-loop-hold.loft 2>said
+hold ok
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_POISON=1 LOFT_NO_CACHE=1 --ship <loft>/tests/scripts/157-a-fresh-element-text-keeps-the-loop-hold.loft 2>said
+hold ok
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_POISON=1 LOFT_NO_FRESH_TEXT_SET=1 LOFT_NO_CACHE=1 --ship <loft>/tests/scripts/157-a-fresh-element-text-keeps-the-loop-hold.loft 2>said
+hold ok
+=== in_range_holds_with_the_rewrite_off
+--- loft 0 LOFT_NO_IN_RANGE=1 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/a-record-element-its-loop-proves-in-range-reads-plainly.loft 2>said
+ok
+=== same_read_holds_with_the_rewrite_off
+--- loft 0 LOFT_NO_SAME_READ=1 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/a-read-a-statement-spells-twice-is-read-once.loft 2>said
+ok
+=== self_replace_holds_with_the_rewrite_off
+--- loft 0 LOFT_NO_SELF_REPLACE=1 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/a-vector-delivered-into-its-own-buffer-is-not-copied.loft 2>said
+ok
+=== the_cells_answer_the_same_with_the_rule_off
+--- loft 0 LOFT_NO_PURE_REUSE=1 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/a-pure-call-made-twice-is-computed-once.loft 2>said
+done
+--- loft 0 LOFT_NO_PURE_REUSE=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-pure-call-made-twice-is-computed-once.loft 2>said
+done
+=== the_shared_cells_answer_the_same_on_both_backends_either_way
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/a-call-two-wrappers-share-is-made-once.loft 2>said
+done
+--- loft 0 LOFT_NO_PURE_REUSE=1 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/a-call-two-wrappers-share-is-made-once.loft 2>said
+done
+--- loft 0 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-call-two-wrappers-share-is-made-once.loft 2>said
+done
+--- loft 0 LOFT_NO_PURE_REUSE=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-call-two-wrappers-share-is-made-once.loft 2>said
+done
+=== the_nested_cells_hold_on_both_backends_and_under_the_falsifiers
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/a-vector-field-of-a-view-reads-through-its-address.loft 2>said
+n1 10 210 14
+n2 4 33 -1 32
+n3 0 -3 0 -5 0
+n4 310 3
+n5 6 57
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-vector-field-of-a-view-reads-through-its-address.loft 2>said
+n1 10 210 14
+n2 4 33 -1 32
+n3 0 -3 0 -5 0
+n4 310 3
+n5 6 57
+--- loft 0 LOFT_POISON=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-vector-field-of-a-view-reads-through-its-address.loft 2>said
+n1 10 210 14
+n2 4 33 -1 32
+n3 0 -3 0 -5 0
+n4 310 3
+n5 6 57
+=== the_cells_answer_the_same_and_free_every_store
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-rebind-exchanges-into-a-destination-it-does-not-reset.loft 2>said
+done
+--- lacks said
+not freed
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_NO_SWAP_REBIND=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-rebind-exchanges-into-a-destination-it-does-not-reset.loft 2>said
+done
+--- lacks said
+not freed
+=== tested_text_borrow_holds_under_poison_in_both_switch_states
+--- loft 0 LOFT_POISON=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-match-binding-borrows-its-text-while-the-stores-differ.loft 2>said
+ok
+--- loft 0 LOFT_POISON=1 LOFT_NO_TESTED_BORROW=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-match-binding-borrows-its-text-while-the-stores-differ.loft 2>said
+ok
+--- loft 0 LOFT_POISON=1 LOFT_NO_CACHE=1 --ship <loft>/tests/scripts/a-match-binding-borrows-its-text-while-the-stores-differ.loft 2>said
+ok
+--- loft 0 LOFT_POISON=1 LOFT_NO_TESTED_BORROW=1 LOFT_NO_CACHE=1 --ship <loft>/tests/scripts/a-match-binding-borrows-its-text-while-the-stores-differ.loft 2>said
+ok
+=== text_set_header_holds_under_the_hoist_falsifiers_in_both_switch_states
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_POISON=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-loop-holds-its-header-across-a-text-write.loft 2>said
+ok
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_POISON=1 LOFT_NO_TEXT_SET_HEADER=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-loop-holds-its-header-across-a-text-write.loft 2>said
+ok
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_POISON=1 LOFT_NO_CACHE=1 --ship <loft>/tests/scripts/a-loop-holds-its-header-across-a-text-write.loft 2>said
+ok
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_POISON=1 LOFT_NO_TEXT_SET_HEADER=1 LOFT_NO_CACHE=1 --ship <loft>/tests/scripts/a-loop-holds-its-header-across-a-text-write.loft 2>said
+ok
+=== the_cells_hold_under_the_falsifiers_with_each_switch
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_POISON=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-walk-borrows-its-word-in-the-versioned-copy.loft 2>said
+ok
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_POISON=1 LOFT_NO_DISTINCT_VERSION=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-walk-borrows-its-word-in-the-versioned-copy.loft 2>said
+ok
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_POISON=1 LOFT_NO_TEXT_BORROW=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-walk-borrows-its-word-in-the-versioned-copy.loft 2>said
+ok
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_POISON=1 LOFT_NO_CACHE=1 --ship <loft>/tests/scripts/a-walk-borrows-its-word-in-the-versioned-copy.loft 2>said
+ok
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_POISON=1 LOFT_NO_DISTINCT_VERSION=1 LOFT_NO_CACHE=1 --ship <loft>/tests/scripts/a-walk-borrows-its-word-in-the-versioned-copy.loft 2>said
+ok
+--- loft 0 LOFT_HOIST_VERIFY=1 LOFT_POISON=1 LOFT_NO_TEXT_BORROW=1 LOFT_NO_CACHE=1 --ship <loft>/tests/scripts/a-walk-borrows-its-word-in-the-versioned-copy.loft 2>said
+ok
+=== every_stretch_answers_as_the_whole_loop
+--- loft 0 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/a-loop-over-a-shorter-vector-splits-its-range.loft 2>said
+1 [2,4,6,8,10]
+2 [2,4,6,0,0]
+3 [2,4,6]
+4 [2,4,0,0,0] c=2
+5 [0,0,0] c=3
+6 [11,22,3,4]
+7 [0,10] [0,10,-1,-1]
+8 [1,0,1]
+9 [2,0,0,0,0] hits=1
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 LOFT_NO_CACHE=1 --interpret <loft>/tests/scripts/a-loop-over-a-shorter-vector-splits-its-range.loft 2>said
+1 [2,4,6,8,10]
+2 [2,4,6,0,0]
+3 [2,4,6]
+4 [2,4,0,0,0] c=2
+5 [0,0,0] c=3
+6 [11,22,3,4]
+7 [0,10] [0,10,-1,-1]
+8 [1,0,1]
+9 [2,0,0,0,0] hits=1
+--- loft 0 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-loop-over-a-shorter-vector-splits-its-range.loft 2>said
+1 [2,4,6,8,10]
+2 [2,4,6,0,0]
+3 [2,4,6]
+4 [2,4,0,0,0] c=2
+5 [0,0,0] c=3
+6 [11,22,3,4]
+7 [0,10] [0,10,-1,-1]
+8 [1,0,1]
+9 [2,0,0,0,0] hits=1
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 LOFT_NO_CACHE=1 --native <loft>/tests/scripts/a-loop-over-a-shorter-vector-splits-its-range.loft 2>said
+1 [2,4,6,8,10]
+2 [2,4,6,0,0]
+3 [2,4,6]
+4 [2,4,0,0,0] c=2
+5 [0,0,0] c=3
+6 [11,22,3,4]
+7 [0,10] [0,10,-1,-1]
+8 [1,0,1]
+9 [2,0,0,0,0] hits=1
+--- loft 0 LOFT_NO_CACHE=1 --ship <loft>/tests/scripts/a-loop-over-a-shorter-vector-splits-its-range.loft 2>said
+1 [2,4,6,8,10]
+2 [2,4,6,0,0]
+3 [2,4,6]
+4 [2,4,0,0,0] c=2
+5 [0,0,0] c=3
+6 [11,22,3,4]
+7 [0,10] [0,10,-1,-1]
+8 [1,0,1]
+9 [2,0,0,0,0] hits=1
+--- loft 0 LOFT_NO_COUNTER_SPLIT=1 LOFT_NO_CACHE=1 --ship <loft>/tests/scripts/a-loop-over-a-shorter-vector-splits-its-range.loft 2>said
+1 [2,4,6,8,10]
+2 [2,4,6,0,0]
+3 [2,4,6]
+4 [2,4,0,0,0] c=2
+5 [0,0,0] c=3
+6 [11,22,3,4]
+7 [0,10] [0,10,-1,-1]
+8 [1,0,1]
+9 [2,0,0,0,0] hits=1
+=== the_verify_build_proves_the_untested_stretch
+--- loft 0 --emit-c p.c <loft>/tests/scripts/a-loop-over-a-shorter-vector-splits-its-range.loft 2>said
+--- counts p.c
+7 if ((loft_int) h
+--- run 0 cc -std=c11 -O1 -w -DLOFT_VERIFY p.c -o p -lm
+--- run 0 ./p
+1 [2,4,6,8,10]
+2 [2,4,6,0,0]
+3 [2,4,6]
+4 [2,4,0,0,0] c=2
+5 [0,0,0] c=3
+6 [11,22,3,4]
+7 [0,10] [0,10,-1,-1]
+8 [1,0,1]
+9 [2,0,0,0,0] hits=1
+=== the_switch_holds_no_cursor
+--- loft 0 --ship --native-emit on.c <loft>/tests/scripts/a-file-read-loop-holds-its-cursor.loft 2>said
+--- has on.c
+loft_fcur fc1;
+--- loft 0 LOFT_NO_FILE_HOLD=1 --ship --native-emit off.c <loft>/tests/scripts/a-file-read-loop-holds-its-cursor.loft 2>said
+--- lacks off.c
+loft_fcur fc
+=== the_keyed_operations_on_one_place_share_one_handle
+--- loft 0 --native-emit on.c <loft>/tests/scripts/159-table-handle.loft 2>said
+--- counts on.c n_add__fr
+1 loft_hh hh
+--- has on.c n_add__fr
+loft_hh_find_i64(cx, &hh
+loft_hh_insert(cx, &hh
+--- counts on.c n_refill__fr
+1 loft_hh hh
+3 loft_hh_find_i64(cx, &hh
+--- lacks on.c n_evict_put__fr
+loft_hh 
+--- has on.c n_evict_put__fr
+loft_hash_remove_i64(
+--- lacks on.c n_push__fr
+loft_hh 
+--- has on.c loft_resume
+loft_h_find_i64(
+--- lacks on.c loft_resume
+loft_hh_
+=== the_switch_restores_the_plain_calls
+--- loft 0 LOFT_NO_TABLE_HANDLE=1 --native-emit off.c <loft>/tests/scripts/159-table-handle.loft 2>said
+--- lacks off.c n_add__fr
+loft_hh hh
+--- lacks off.c n_refill__fr
+loft_hh hh
+--- has off.c n_add__fr
+loft_hash_insert(

@@ -1501,7 +1501,8 @@ fn bound_by_every_arm(n: &Value) -> Option<u16> {
 /// to null behind it: the local is an ordinary owner, each rebind frees what it displaces, and
 /// no pairing with the buffer (its exit compare, its displacement veto, its self-read lift) is
 /// made.  A local with another kind of bind — a projection (`k = h.u`, a view, `@FR-B-View`),
-/// a `??` that lends, a branch with such an arm — keeps the pairing, as does a local bound once,
+/// a `??` that lends, a branch with such an arm, or with one a temp of its own releases
+/// (`witness::has_an_arm_that_names_its_argument`) — keeps the pairing, as does a local bound once,
 /// which keeps the buffer's store reuse across passes.  Decided before the scan because the scan's own type
 /// of the local says whether it owns only after its last bind is read.
 ///
@@ -1538,7 +1539,8 @@ fn literal_moves_in(
         if let Value::Set(v, rhs) = n.unspan()
             && (w.candidate)(*v)
         {
-            let owning = literal_owning_bind(rhs, *v, vars, data);
+            let owning = literal_owning_bind(rhs, *v, vars, data)
+                && !super::witness::has_an_arm_that_names_its_argument(rhs, data);
             let path = w.path.clone();
             let e = w.binds.entry(*v).or_insert((path, 0, true));
             // loft#2688, `(B-Scope)` — a bind outside the block of the local's first bind starts

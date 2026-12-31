@@ -357,7 +357,9 @@ fn bind_kinds(
                 WitnessSet::Other => {
                     // A view of another variable's storage.  A null or a store nobody names
                     // is not a VIEW and does not make the ownership mixed on its own.
-                    if is_view_of_storage(val, function, data, d_nr) {
+                    if shows_an_arm_it_owns(val, *t, function, data, d_nr) {
+                        viewed.insert(*t);
+                    } else if is_view_of_storage(val, function, data, d_nr) {
                         viewed.insert(*t);
                         if matches!(val.unspan(), Value::Call(..))
                             && crate::use_analysis::projection_container_var(data, val).is_none()
@@ -618,6 +620,66 @@ pub(super) fn owner_witness_locals(
     out.sort_unstable();
     out.dedup();
     out
+}
+
+/// `@FR-O-Owner` — does the return of the called `d` name an argument, so that what the call answers
+/// is typed as a view of it?  An arm that is such a call has its record held by a temp, and the
+/// local the choice is bound to does not own it.  `LOFT_NO_COPIED_VIEW_ARM=1` answers no.
+fn names_its_argument(data: &Data, d: u32) -> bool {
+    data.loft_defined(d)
+        && data.def(d).returned().heap_def_nr().is_some()
+        && data.def(d).returns_borrowed_view()
+        && !crate::env_once!(std::env::var_os("LOFT_NO_COPIED_VIEW_ARM").is_some())
+}
+
+/// Does this call, whose class is `own`, COPY the argument its return names, on every run
+/// (`fn nd(x) { if c { return x; } mk() }`, whose answer is always a record of its own)?  A name
+/// typed by that return is a view, and the class says it owns.  The arm lift
+/// (`Scopes::arm_call_owner`) and the witness both ask here.
+pub(super) fn copies_what_it_names(data: &Data, d: u32, own: crate::use_analysis::Own) -> bool {
+    own == crate::use_analysis::Own::Owned && names_its_argument(data, d)
+}
+
+/// The calls the arms of a choice answer, and none for a value that is no choice.
+fn arm_calls(value: &Value) -> Vec<&Value> {
+    let mut tails = Vec::new();
+    if is_value_branch(value) {
+        value_tails(value, &mut tails);
+        tails.retain(|t| matches!(t, Value::Call(..)));
+    }
+    tails
+}
+
+/// Is `value` a choice with an arm whose record a temp of its own holds ([`names_its_argument`])?
+pub(super) fn has_an_arm_that_names_its_argument(value: &Value, data: &Data) -> bool {
+    arm_calls(value)
+        .iter()
+        .any(|t| matches!(t, Value::Call(d, _) if names_its_argument(data, *d)))
+}
+
+/// Is `t` a view of the choice `value` though an arm of it is such a call?  `t` is one where it is
+/// typed so, and where another arm's store is held by a compiler temp: that arm got its owner for
+/// the view the parser took the choice for.
+fn shows_an_arm_it_owns(
+    value: &Value,
+    t: u16,
+    function: &Function,
+    data: &Data,
+    d_nr: u32,
+) -> bool {
+    let copied = arm_calls(value).iter().any(|t| {
+        let own = crate::use_analysis::ownership_of(data, d_nr, t);
+        matches!(t, Value::Call(d, _) if copies_what_it_names(data, *d, own))
+    });
+    if !copied {
+        return false;
+    }
+    let mut tails = Vec::new();
+    value_tails(value, &mut tails);
+    !function.tp(t).depend().is_empty()
+        || tails.iter().any(|tail| {
+            matches!(tail.unspan(), Value::Var(_)) && held_by_compiler_temp(tail, function, data)
+        })
 }
 
 /// Does this value bind a VIEW of storage some other binding owns — a projection, a

@@ -13,7 +13,6 @@ use own;
 use binds;
 use held;
 use scope_fn;
-use scope_closure_copy;
 use store_records_types::*;
 use store_records_state::*;
 use store_records_pairs;
@@ -1877,6 +1876,27 @@ pub fn call_post_args(r: Run, call_nid: integer, d: integer, args: vector<ir::No
       }
     }
   }
+  // A struct written over another that holds closures: the place's closures are released as displaced
+  // and the copy takes the source's over, so the source's own cascade is the second release of one
+  // closure (`@FR-L-CapOwn`, loft#3565).  Where a hand-off flag tells which paths wrote it, the
+  // flag's guard spares it.
+  if d == r.ops.copy_record && len(args) > 1 && lease_on() {
+    ws = match binds::unspan_node(args[0]!) { NdVar { n } => n, _ => -1 };
+    // The place is what the block ends in.
+    wh: integer? = match binds::unspan_node(args[1]!) {
+      NdBlock { block } => {
+        ops_w = block[0]!.operators;
+        if block[0]!.name == "displaced_closures" && len(ops_w) > 0 { holder_root(r, ops_w[len(ops_w) - 1]!) } else { null }
+      }
+      _ => null,
+    };
+    wf = r.b.data.definitions[r.d_nr]!.variables;
+    if ws >= 0 && ws < len(wf.variables) && wh != null && store_records_unbuilt::release_cascade_nr(r.b, wf.variables[ws]!.type_def[0] ?? ir::TyVoid) != type_hooks::NONE && find_var_by_name(wf, "__hoff_{wf.variables[ws]!.name}") < 0 {
+      for wk in stores_of(state_pts(s, ws)) {
+        s.lease_copied = lease_put(s.lease_copied, wk, wh!);
+      }
+    }
+  }
   // The copy's stored references point where the source's did (`@FR-H-RefHome`'s copy route).
   if d == r.ops.copy_record {
     sv = first_var(args, 0);
@@ -2641,7 +2661,7 @@ fn fresh_value_call(r: Run, g: integer) -> boolean {
     return false;
   }
   match scope_fn::base(f.variables[g]!.type_def[0] ?? ir::TyVoid) {
-    TyFunction { result, consts } => (consts & (1 << 32)) == 0 && (scope_fn::base(result) is TyVector || own::answers_a_store(result) || scope_fn::base(result) is TyFunction && !scope_closure_copy::given_answer_refusal_off()),
+    TyFunction { result, consts } => (consts & (1 << 32)) == 0 && (scope_fn::base(result) is TyVector || own::answers_a_store(result) || scope_fn::base(result) is TyFunction && !scope_fn::given_answer_refusal_off()),
     _ => false
   }
 }

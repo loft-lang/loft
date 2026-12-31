@@ -1,0 +1,248 @@
+=== every_literal_exit_of_read_paint_writes_the_handed_buffer
+--- loft 0 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B2-place-move-cells.loft >ir 2>ir.said
+--- counts ir n_read_paint:ir
+8 #Object(
+8 :ref(Paint)["__retbuf"]
+0 ["__ref_p2_
+=== the_switch_restores_the_per_exit_stores
+--- loft 0 LOFT_NO_LITERAL_EXIT_BUFFER=1 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B2-place-move-cells.loft >ir 2>ir.said
+--- counts ir n_read_paint:ir
+2 :ref(Paint)["__retbuf"]
+6 ["__ref_p2_
+=== a_promoted_local_beside_a_literal_exit_keeps_its_per_exit_store
+--- loft 0 introspect <loft>/tests/scripts/164-adopt-first-bind.loft >ir 2>ir.said
+--- has ir n_mk_mix:ir
+["__ref_p2_
+=== the_cells_hold_on_both_backends_and_under_the_switch
+--- loft 0 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 --interpret <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B2-place-move-cells.loft >a 2>a.said
+--- loft 0 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 LOFT_NATIVE_LEAK_CHECK=1 --native <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B2-place-move-cells.loft >b 2>b.said
+--- loft 0 LOFT_NO_LITERAL_EXIT_BUFFER=1 --interpret <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B2-place-move-cells.loft >c 2>c.said
+--- loft 0 LOFT_NO_LITERAL_EXIT_BUFFER=1 --native <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B2-place-move-cells.loft >d 2>d.said
+--- order a
+ok
+--- same a b
+--- same a c
+--- same a d
+=== a_literal_exit_beside_a_chain_writes_the_chains_buffer
+--- loft 0 introspect <loft>/tests/scripts/164-a-literal-exit-writes-its-chains-buffer.loft >ir 2>ir.said
+--- has ir n_scan:ir
+return {#Object(8):ref(Mk)["__ref_1"]
+--- lacks ir n_scan:ir
+OpDatabase(__ref_p2_
+--- has ir n_outer2:ir
+return {#Object(3):ref(Mk)["__ref_1"]
+--- lacks ir n_outer2:ir
+OpDatabase(__ref_p2_
+--- has ir n_tail_lit:ir
+return {#Object(6):ref(Mk)["__ref_1"]
+--- lacks ir n_tail_lit:ir
+OpDatabase(__ref_p2_
+--- has ir n_pick:ir
+OpDatabase(__ref_p2_
+--- loft 0 LOFT_NO_LITERAL_EXIT_BUFFER=1 introspect <loft>/tests/scripts/164-a-literal-exit-writes-its-chains-buffer.loft >off 2>off.said
+--- has off n_scan:ir
+OpDatabase(__ref_p2_
+=== a_record_enums_variant_exits_write_the_handed_buffer
+--- loft 0 introspect <loft>/tests/scripts/a-variant-exit-builds-into-the-callers-buffer.loft >ir 2>ir.said
+--- loft 0 LOFT_NO_LITERAL_EXIT_BUFFER=1 introspect <loft>/tests/scripts/a-variant-exit-builds-into-the-callers-buffer.loft >off 2>off.said
+--- counts ir n_hit:ir
+4 OpDatabase(__retbuf(
+0 OpDatabase(__ref_
+--- counts ir n_shape:ir
+3 OpDatabase(__retbuf(
+0 OpDatabase(__ref_
+--- counts ir n_opt2:ir
+0 OpDatabase(__retbuf(
+3 OpDatabase(__ref_
+--- counts off n_hit:ir
+1 OpDatabase(__retbuf(
+3 OpDatabase(__ref_
+--- counts off n_shape:ir
+1 OpDatabase(__retbuf(
+2 OpDatabase(__ref_
+=== a_copied_answer_is_exchanged_into_the_store_the_local_holds
+--- file p.loft
+struct S { v: integer, t: text }
+fn either(a: S, b: S, i: integer) -> S { if i % 2 == 1 { a } else { b } }
+fn one_of_two(u: S, w: S) -> integer {
+  tot = 0;
+  for i in 0..2 {
+    x = S { v: 1, t: "x{i}" };
+    tot += x.v;
+    x = either(u, w, i);
+    x.v += 1;
+    tot += x.v;
+  }
+  tot
+}
+fn main() { u = S { v: 5, t: "u" }; w = S { v: 7, t: "w" }; println("{one_of_two(u, w)} {u.v} {w.v}"); }
+--- loft 0 LOFT_TRACE_DB=1 LOFT_STRICT_STORES=1 LOFT_NO_CACHE=1 LOFT_NO_COPY_BRACKET=1 --interpret p.loft 2>on
+16 5 7
+--- counts on
+6 OpDatabase
+--- loft 0 LOFT_TRACE_DB=1 LOFT_STRICT_STORES=1 LOFT_NO_CACHE=1 LOFT_NO_COPY_BRACKET=1 LOFT_NO_SWAP_REBIND=1 --interpret p.loft 2>off
+16 5 7
+--- counts off
+8 OpDatabase
+--- loft 0 LOFT_TRACE_DB=1 LOFT_STRICT_STORES=1 LOFT_NO_CACHE=1 --interpret p.loft 2>variant
+16 5 7
+--- counts variant
+6 OpDatabase
+--- loft 0 LOFT_TRACE_DB=1 LOFT_STRICT_STORES=1 LOFT_NO_CACHE=1 LOFT_NO_REBIND_AS_BUFFER=1 --interpret p.loft 2>minted
+16 5 7
+--- counts minted
+8 OpDatabase
+=== the_entry_witness_guards_the_promoted_buffer
+--- loft 0 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B1b-adopt-buffer-reuse-cells.loft >ir 2>ir.said
+--- has ir n_render_lit_then_call:ir
+cv(0):ref(Canvas) = n_alloc_canvas(4i32, 5i32, OpGetInt(p(0), 0i32), cv(0));
+--- has ir n_render_lit_then_call_apart:ir
+__rbw_cv(0):ref(Canvas)["__rbw_cv"] = OpRefAlias(cv(0));
+--- order ir n_render_lit_then_call_apart
+FreeRefIfDistinct(placeholder
+fn=n_alloc_canvas)
+--- has ir n_scan_mk:ir
+return {#Object(8):ref(Mk)["__ref_1"]
+--- loft 0 LOFT_NO_LITERAL_EXIT_BUFFER=1 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B1b-adopt-buffer-reuse-cells.loft >own 2>own.said
+--- has own n_scan_mk:ir
+if OpDistinctStore(__ref_1(0), __rbw___ref_1(0)) OpFreeRefIfDistinct(__ref_1(0), __ret_1(
+=== the_pool_takes_an_adopting_callees_buffer
+--- loft 0 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B1b-adopt-buffer-reuse-cells.loft >ir 2>ir.said
+--- has ir n_r9:ir
+if OpRefIsNull(__ref_1(1)) {
+--- has ir n_scene_at:ir
+else OpDatabase(sc(0), 
+if OpRefIsNull(__ref_2(1)) {
+--- loft 0 LOFT_NO_APPENDED_RECORD_BUFFER=1 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B1b-adopt-buffer-reuse-cells.loft >off 2>off.said
+--- has off n_scene_at:ir
+sc(1):ref(Sk) = null
+if OpRefIsNull(__ref_2(1)) {
+=== an_inline_container_over_an_adopting_callee_is_released
+--- loft 0 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B1b-adopt-buffer-reuse-cells.loft >ir 2>ir.said
+--- has ir n_via_chain:ir
+__ref_p2_1(2):ref(Mk) = null;
+OpFreeRef(__ref_1(1))
+--- lacks ir n_via_chain
+OpFreeRefIfDistinct
+--- loft 0 LOFT_NO_BUFFER_AT_CALL=1 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B1b-adopt-buffer-reuse-cells.loft >off 2>off.said
+--- has off n_via_chain:ir
+OpFreeRefIfDistinct(__ref_p2_1(2), __ref_1(1))
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_STRICT_STORES=1 --interpret <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B1b-adopt-buffer-reuse-cells.loft r23 r27 >o1 2>e1
+--- lacks e1
+not freed
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_STRICT_STORES=1 --native <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B1b-adopt-buffer-reuse-cells.loft r23 r27 >o2 2>e2
+--- lacks e2
+not freed
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_STRICT_STORES=1 LOFT_NO_ADOPT_FIRST_BIND=1 --interpret <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B1b-adopt-buffer-reuse-cells.loft r23 r27 >o3 2>e3
+--- lacks e3
+not freed
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_STRICT_STORES=1 LOFT_NO_ADOPT_FIRST_BIND=1 --native <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B1b-adopt-buffer-reuse-cells.loft r23 r27 >o4 2>e4
+--- lacks e4
+not freed
+=== the_interpreters_entry_init_is_the_sentinel
+--- loft 0 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/A0-lazy-buffer-cells.loft >ir 2>ir.said
+--- has ir n_f1
+InitRefSentinel(var[
+RefIsNull(
+=== a_non_escaping_local_is_promoted_and_anything_else_keeps_its_store
+--- loft 0 introspect <loft>/tests/scripts/a-non-escaping-vector-local-is-a-caller-buffer.loft >ir 2>ir.said
+--- has ir
+fn n_c1(salt:integer, v:vector<integer>) -> integer
+fn n_c2(n:integer, v:vector<integer>) -> integer
+fn n_c3(n:integer, xs:vector<float>, ks:vector<integer>) -> float
+fn n_c4(n:integer) -> integer
+fn n_c5(salt:integer, extra:vector<integer>, v:vector<integer>) -> integer
+fn n_c6(n:integer, out:vector<integer>, t:vector<integer>) -> vector<integer>["??"]
+fn n_sum_of_all(xs:vector<integer>) -> integer
+fn n_c7(n:integer, v:vector<integer>) -> integer
+fn n_view_of(xs:vector<integer>, __retbuf:vector<integer>) -> vector<integer>["??"]
+fn n_c7b(n:integer, v:vector<integer>) -> integer
+fn n_grow(xs:&vector<integer>)
+fn n_c7c(n:integer) -> integer
+fn n_c8(n:integer) -> integer
+fn n_c9(n:integer) -> integer
+fn n_c10(n:integer, __retbuf:vector<integer>) -> vector<integer>["??"]
+fn t_3Acc_bump(self:Acc, n:integer, v:vector<integer>) -> integer
+fn n_c12w(x:integer) -> integer
+fn n_c12(out:vector<integer>) -> integer
+fn n_c13(n:integer, v:vector<integer>) -> integer
+fn n_c15(n:integer, acc:vector<integer>, __ref_2:vector<integer>) -> integer
+fn n_mkp(i:integer) -> (integer, integer)
+fn n_c16(n:integer, v:vector<integer>) -> integer
+fn n_c17leaf(n:integer, v:vector<integer>) -> integer
+fn n_c17(n:integer, __ref_1:vector<integer>) -> integer
+fn n_c17o(m:integer, __ref_1:vector<integer>) -> integer
+fn n_c18(n:integer, __ref_1:vector<integer>) -> integer
+fn n_c19(n:integer, __ref_1:vector<integer>) -> integer
+fn n_c20c(n:integer, v:vector<integer>) -> integer
+fn n_c20w(n:integer) -> integer
+fn n_c21(n:integer, w:vector<float>, __ref_2:vector<integer>) -> integer
+fn n_c21o(m:integer, __ref_1:vector<float>, __ref_2:vector<integer>) -> integer
+=== a_result_only_read_is_promoted_and_any_other_use_keeps_its_mint
+--- loft 0 introspect <loft>/tests/scripts/a-result-read-in-place-is-a-caller-buffer.loft >ir 2>ir.said
+--- has ir
+fn n_word(j:integer, ___tret_1:&text) -> text["___tret_1"]
+fn n_runs_of(shift:integer, k:integer, __vdb_1:vector<ref(Run)>) -> vector<ref(Run)>["??"]
+fn n_words_of(shift:integer, k:integer, out:vector<text>) -> vector<text>["??"]
+fn n_evens(n:integer, out:vector<integer>) -> vector<integer>["??"]
+fn n_ks(c:integer) -> integer
+fn n_weigh(shift:integer, k:integer, __ref_1:vector<ref(Run)>) -> integer
+fn n_c1(out:&text, __ref_1:vector<ref(Run)>) -> text["out"]
+fn n_weigh_q(shift:integer, k:integer, __ref_1:vector<ref(Run)>) -> integer
+fn n_c2(__ref_1:vector<ref(Run)>) -> integer
+fn n_sizes(shift:integer, k:integer, __ref_1:vector<ref(Run)>) -> integer
+fn n_c3(__ref_1:vector<ref(Run)>) -> integer
+fn n_heavy(shift:integer, k:integer, __ref_1:vector<text>) -> integer
+fn n_c4(out:&text, __ref_1:vector<text>) -> text["out"]
+fn n_sum_evens(n:integer, __ref_1:vector<integer>) -> integer
+fn n_c5(out:&text, __ref_1:vector<integer>) -> text["out"]
+fn n_cross(s1:integer, k1:integer, s2:integer, k2:integer, __ref_1:vector<ref(Run)>, __ref_2:vector<ref(Run)>) -> integer
+fn n_c6(out:&text, k1:vector<integer>, s2:vector<integer>, k2:vector<integer>, __ref_4:vector<ref(Run)>, __ref_5:vector<ref(Run)>) -> text["out"]
+fn n_styles(shift:integer, k:integer, __ref_1:vector<ref(Run)>) -> integer
+fn n_c7(out:&text, __ref_1:vector<ref(Run)>) -> text["out"]
+fn n_first_word(shift:integer, k:integer, ___tret_1:&text, __ref_1:vector<ref(Run)>) -> text["___tret_1"]
+fn n_c8(__work_2:&text, __ref_1:vector<ref(Run)>) -> text["__work_2"]
+fn n_note(k:Keep, shift:integer, n:integer, __ref_1:vector<ref(Run)>)
+fn n_c8b(__work_1:&text, __ref_1:vector<ref(Run)>) -> text["__work_1"]
+fn n_total(n:integer, __ref_1:vector<ref(Run)>) -> integer
+fn n_c9(__ref_1:vector<ref(Run)>) -> integer
+fn n_deep(n:integer, __ref_1:vector<ref(Run)>) -> integer
+fn n_apply(f:function([integer(-2147483647, 2147483647, false), integer(-2147483647, 2147483647, false)], integer(-2147483647, 2147483647, false), deps { items: [] }, constparams(0)), a:integer, b:integer) -> integer
+fn n_c11(__work_1:&text) -> text["__work_1"]
+fn n_pass(shift:integer, k:integer, rs:vector<ref(Run)>) -> vector<ref(Run)>["??"]
+fn n_grown(shift:integer, k:integer) -> integer
+fn n_bag(shift:integer, k:integer, __retbuf:Bag) -> Bag
+fn n_count(rs:vector<ref(Run)>) -> integer
+fn n_via(shift:integer, k:integer) -> integer
+fn n_bump(shift:integer, k:integer) -> integer
+fn n_c12(out:&text) -> text["out"]
+fn n_guarded(skip:boolean, shift:integer, k:integer, __ref_1:vector<ref(Run)>) -> integer
+fn n_c13(out:&text, __ref_1:vector<ref(Run)>) -> text["out"]
+fn n_once(shift:integer, k:integer) -> integer
+fn n_c14w(x:integer) -> integer
+fn n_c14() -> integer
+fn n_steps(n:integer) -> iterator(integer(-2147483647, 2147483647, false), null, cursorkeeps(0))
+fn n_c15() -> integer
+fn n_mix(__ref_1:vector<ref(Run)>, __ref_3:vector<ref(Run)>) -> integer
+fn n_c16(__ref_1:vector<ref(Run)>, __ref_2:vector<ref(Run)>) -> integer
+fn n_census_records() -> integer
+fn n_m1_weigh(n:integer, __ref_1:vector<ref(Run)>) -> integer
+fn n_m1_heavy(n:integer, __ref_1:vector<text>, __ref_2:vector<integer>) -> integer
+fn n_m1()
+=== a_results_buffer_is_the_callers_whatever_the_first_pass_numbered_it
+--- file p.loft
+struct R { a: integer, t: text }
+fn listed(n: integer) -> vector<R> { [for i in 0..n { R { a: i, t: "r{i}" } }] }
+fn names(n: integer) -> vector<text> { [for r in listed(n) { r.t }] }
+fn both(n: integer) -> text {
+  one = listed(n)[0];
+  two = listed(n + 1)[1];
+  if one == null || two == null { return "none"; }
+  "{one!.t}+{two!.t}"
+}
+fn main() { for n in 1..4 { println("{names(n)} {both(n)}"); } }
+--- loft 0 introspect p.loft >ir 2>said
+--- has ir
+fn n_listed(n:integer, __vdb_1:vector<ref(R)>) -> vector<ref(R)>["??"]
+fn n_names(n:integer, __vdb_1:vector<text>, __ref_1:vector<ref(R)>) -> vector<text>["??"]
+fn n_both(n:integer, __work_1:&text, __ref_1:vector<ref(R)>, __ref_2:vector<ref(R)>) -> text["__work_1"]

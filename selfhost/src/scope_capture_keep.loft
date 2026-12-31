@@ -26,6 +26,7 @@ use scope_link_reaim;
 use scope_inline_returns;
 use ir_fill_loop;
 use ir_pass_tree;
+use vp_census;
 
 // The prefix of the local that holds a capture's copy.
 const KEEP = "__keep_capture_";
@@ -739,6 +740,11 @@ pub fn write_keeps(b: ir::Bundle, d: integer, idt: scope_link_reaim::IdTree, fou
       if x.v == v {
         t = scope_fn::tp(f, v);
         if k < 0 {
+          // As a view copied at its bind tells it (`scope_phase`).
+          if (env_variable("LOFT_TRACE_DISTURB") ?? "") != "" {
+            place = scope_fn::depend(t)[0];
+            eprintln("[materialise] {b.data.definitions[d]!.name[2..]} `{vp_census::author_spelling(scope_fn::name(f, v))}` out of `{if place != null { scope_fn::name(f, place!) } else { "" }}`");
+          }
           k = scope_fn::add_temp_var(f, "{KEEP}{scope_fn::count(f)}", scope_fn::without_deps(t));
           f.variables[v].type_def = [scope_inline_returns::with_deps(t, scope_fn::depend(t) + [k])];
           keeps += [k];

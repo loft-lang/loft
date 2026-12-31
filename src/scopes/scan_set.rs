@@ -1954,6 +1954,16 @@ impl Scopes<'_> {
             }
             rewritten_arms = rw;
             &rewritten_arms
+        } else if matches!(value.unspan(), Value::Tuple(_)) {
+            let mut rw = value.clone();
+            let home = self.var_scope.get(&v).copied().unwrap_or(self.scope);
+            let tp = function.tp(v).clone();
+            if self.lift_viewed_member_arms(&mut rw, Some(&tp), home, function, data) {
+                rewritten_arms = rw;
+                &rewritten_arms
+            } else {
+                value
+            }
         } else {
             value
         };

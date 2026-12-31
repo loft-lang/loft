@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Copy`.  A parameter answered through a circle is a copy to the caller, as it is without a circle.
+// EXPECT: 1 50
+
+struct R { n: integer }
+fn ca(r: R, k: integer) -> R { if k <= 0 { return r; } cb(r, k - 1) }
+fn cb(r: R, k: integer) -> R { if k <= 0 { return r; } ca(r, k - 1) }
+fn main() { a = R { n: 1 }; x = ca(a, 3); x.n = 50; println("{a.n} {x.n}"); }
