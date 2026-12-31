@@ -1,0 +1,72 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @F41 — a program that `stop()`s what it started stops all of it: the child, and what the child started in its turn.
+//
+// CHANNEL: a file the grandchild writes a new number to, ten times a second; what is in it at the stop and a second later.
+// WITNESS: a grandchild that outlives the stop goes on counting.
+// HOLDS: the program interpreted and compiled, and with the rules of a Windows host; that the grandchild counted at all is
+//        asked first, by the program itself.
+// @falsified-by: hand — a grandchild started through `setsid`, which no stop reaches, counts on and the test says so.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src
+use lil_bash;
+use process;
+use said;
+
+// The program: starts the child, waits until the count has moved, stops the child.
+const OUTER = `use process::*;
+fn main() {{
+  c: Command = "{{path(env_variable("TREE_LOFT")!)}} --interpret --no-warnings --lib {{path(env_variable("TREE_LIB")!)}} {{path("inner.loft")}}";
+  p = c.start();
+  assert(p.error == "", "started: {{p.error}}");
+  first = "";
+  moved = false;
+  for _ in 0..600 {{
+    now_at = file("beat").content() ?? "";
+    if first == "" {{ first = now_at; }} else if now_at != "" && now_at != first {{ moved = true; break; }}
+    p.wait(100);
+  }}
+  p.stop();
+  println("counted {{moved}}, stopped {{p.code != 0}}");
+}}
+`;
+
+// The child: its own `run()` starts the grandchild and waits for it.
+const INNER = `use process::*;
+fn main() {{
+  c: Command = "{{path(env_variable("TREE_SHELL")!)}} {{flag("-c")}} {{args([env_variable("TREE_COUNT")!])}}";
+  _ = c.run();
+}}
+`;
+
+// The grandchild: counts until there is a file `end`, two minutes at most.
+const COUNT = "n=0; while [ $n -lt 1200 ] && [ ! -e end ]; do n=$((n + 1)); echo $n > beat; sleep 0.1; done";
+
+fn rest(seconds: text) {
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["sleep {seconds}"])}";
+  _ = c.run();
+}
+
+fn test_a_stop_takes_what_the_child_started() {
+  shell: process::Command = "{process::path(lil_bash::program())} {process::flag("--version")}";
+  if !shell.run().ok { return; }
+  own = said::beside().replace("\\", "/");
+  root = if exists("{program_directory()}/../../lib/process") { "{program_directory()}/../../lib" } else { "{program_directory()}/../../../lib" };
+  for way in ["--interpret", "--native"] {
+    for host in ["", "windows"] {
+      d = "{(temp_dir() ?? ".").replace("\\", "/")}/loft-tree-{ticks()}";
+      assert(mkdir_all(d).ok() && file("{d}/outer.loft").write(OUTER).ok() && file("{d}/inner.loft").write(INNER).ok(), d);
+      c: process::Command = "env LOFT_POISON_HOST={host} LOFT_TIMEOUT=240 {process::args(["TREE_LOFT={own}", "TREE_LIB={root}", "TREE_SHELL={lil_bash::program()}", "TREE_COUNT={COUNT}"])} {process::path(own)} {process::flag(way)} --no-warnings --lib {process::path(root)} {process::path("{d}/outer.loft")}";
+      r = c.run(timeout: 200000);
+      before = file("{d}/beat").content() ?? "none";
+      rest("1");
+      after = file("{d}/beat").content() ?? "none";
+      _ = file("{d}/end").write("");
+      rest("0.2");
+      away: process::Command = "rm -rf {process::path(d)}";
+      _ = away.run();
+      assert(r.code == 0 && r.stdout.trim() == "counted true, stopped true", "{way} {host}: {r.code}\n{r.stdout}{r.stderr}");
+      assert(before == after, "{way} {host}: the grandchild outlived the stop: {before.trim()}, then {after.trim()}");
+    }
+  }
+}

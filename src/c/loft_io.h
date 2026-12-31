@@ -1436,7 +1436,11 @@ static int loft_cmp_cstr(const void *a, const void *b) {
 
 /* The names in directory `dir`, without `.` and `..`, in byte order — `*n` of them, each
  * malloc'd — or null when it cannot be listed: POSIX's `readdir`, the Windows CRT's `_findfirst`
- * (`io.h`), nothing elsewhere. */
+ * (`io.h`), nothing elsewhere.
+ * `@FR-Path-Utf8` — a name is as a program is shown it, with U+FFFD for bytes that are no text;
+ * the entry's own spelling, which reaches it, is behind its NUL (`loft_dir_name_own`). */
+static const char *loft_dir_name_own(const char *shown) { return shown + strlen(shown) + 1; }
+
 static void loft_dir_name_push(loft_cx *cx, char ***names, size_t *n, size_t *cap, const char *name) {
     if (!strcmp(name, ".") || !strcmp(name, "..")) return;
     if (*n == *cap) {
@@ -1445,9 +1449,15 @@ static void loft_dir_name_push(loft_cx *cx, char ***names, size_t *n, size_t *ca
         if (!*names) { fputs("loft: out of memory\n", stderr); abort(); }
     }
     size_t len = strlen(name);
-    (*names)[*n] = (char *) malloc(len + 1);
-    if (!(*names)[*n]) { fputs("loft: out of memory\n", stderr); abort(); }
-    memcpy((*names)[(*n)++], name, len + 1);
+    loft_text shown = { 0, 0, 0 };
+    loft_push_lossy(cx, &shown, name, len);
+    char *both = (char *) malloc(shown.len + 1 + len + 1);
+    if (!both) { fputs("loft: out of memory\n", stderr); abort(); }
+    memcpy(both, shown.p, shown.len);
+    both[shown.len] = 0;
+    memcpy(both + shown.len + 1, name, len + 1);
+    (*names)[(*n)++] = both;
+    loft_text_free(cx, &shown);
 }
 
 /* `@FR-Path-Utf8` — the directories a listing has already reported as holding a name that is not
@@ -1533,7 +1543,8 @@ static uint8_t loft_get_dir(loft_cx *cx, loft_str raw, loft_ref v, uint32_t size
     int slash = dl > 0 && dir[dl - 1] != '/';
     for (size_t i = 0; i < n; i++) {
         size_t nl = strlen(names[i]);
-        char *full = (char *) malloc(dl + nl + 2);
+        const char *own = loft_dir_name_own(names[i]);
+        char *full = (char *) malloc(dl + (nl > strlen(own) ? nl : strlen(own)) + 2);
         if (!full) { fputs("loft: out of memory\n", stderr); abort(); }
         memcpy(full, dir, dl);
         if (slash) full[dl] = '/';
@@ -1541,6 +1552,8 @@ static uint8_t loft_get_dir(loft_cx *cx, loft_str raw, loft_ref v, uint32_t size
         loft_ref el = loft_vec_append(cx, v, size);
         if (el.rec != 0) {
             loft_set_text(cx, el, 24, loft_lit(cx, full, strlen(full)));
+            /* The size and the kind are those of the entry itself. */
+            memcpy(full + dl + slash, own, strlen(own) + 1);
             int32_t none = INT32_MIN;
             memcpy(loft_at(cx, loft_store_of(cx, el), el.rec, el.pos + 28), &none, 4);
             loft_file_set_long(cx, el, 8, LOFT_NULL);

@@ -96,7 +96,8 @@ fn beside() -> text {
   "{dir}/../../release/loft"
 }
 
-fn shared() -> text { if exists("lib/process") { "lib/process" } else { "{program_directory()}/../../lib/process" } }
+// `lib/process` of the repository this file is in.
+fn shared() -> text { "{source_dir().dir().dir()}/lib/process" }
 
 fn put(at: text, what: text) {
   assert(mkdir_all(at.dir()).ok(), at);

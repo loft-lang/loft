@@ -47,7 +47,6 @@ const WORKERS = "fn main() {{ t = 0; for x in [1, 2, 3] par(r = deep(x), 2) {{ t
 const OVERFLOW = "call stack overflow — exceeded 10000 stack frames";
 
 fn test_a_panic_and_a_failed_assertion_are_logged_and_the_run_goes_on() {
-  if !exists("/bin/sh") { return; }
   for mode in ["--interpret", "--native-c"] {
     same(mode, ran(mode, true, HALF), "1\nafter\n\nexit 1\nERROR  prog.loft:1  [assertion_failed] assertion failed: odd 3\nFATAL  prog.loft:4  [user_panic] panic: now\n");
     same(mode, ran(mode, false, HALF), "error: assertion failed: odd 3\nexit 1\n");
@@ -55,7 +54,6 @@ fn test_a_panic_and_a_failed_assertion_are_logged_and_the_run_goes_on() {
 }
 
 fn test_one_call_too_many_is_logged_and_ends_the_run() {
-  if !exists("/bin/sh") { return; }
   for mode in ["--interpret", "--native-c"] {
     // (Told of the function that made the call, the 10000th frame: `even`.)
     same(mode, ran(mode, true, TEXTS), "error: {OVERFLOW}\nexit 1\nFATAL  prog.loft:3  [stack_overflow] {OVERFLOW}\n");
@@ -65,7 +63,6 @@ fn test_one_call_too_many_is_logged_and_ends_the_run() {
 
 // (Each worker that makes one call too many writes a record, so how many there are is not told.)
 fn test_so_does_a_call_through_a_function_value_or_in_a_worker() {
-  if !exists("/bin/sh") { return; }
   want = "error: {OVERFLOW}\nexit 1\nFATAL  prog.loft:3  [stack_overflow] {OVERFLOW}\n";
   for mode in ["--interpret", "--native-c"] {
     same(mode, ran(mode, true, RECORDS), want);

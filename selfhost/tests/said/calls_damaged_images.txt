@@ -1,0 +1,654 @@
+=== a_tree_entry_smaller_than_its_element_is_left_out
+--- file write.loft
+struct Tile { id: integer, label: text, cells: vector<integer> }
+struct Word { w: text, n: integer }
+struct Step { tkey: integer, label: text }
+struct Pt { x: integer, y: integer, tag: text }
+fn main() {
+  tiles: hash<Tile[id]> = [];
+  for i in 0..50 { tiles += [Tile { id: 1000 + i, label: "tile-number-{i}", cells: [i, i + 1, i + 2] }]; }
+  words: trie<Word[w]> = [];
+  for i in 0..80 { words += [Word { w: "kerk{i % 9}/{i}", n: i }]; }
+  steps: sorted<Step[tkey]> = [];
+  for i in 0..80 { steps += [Step { tkey: 500 + i, label: "t{i}" }]; }
+  pts: spatial<Pt[x, y]> = [];
+  for i in 0..80 { pts += [Pt { x: (i * 37) % 50, y: (i * 11) % 40, tag: "p{i}" }]; }
+  a = store_persist_copy(tiles, "hash.store");
+  b = store_persist_copy(words, "trie.store");
+  c = store_persist_copy(steps, "sorted.store");
+  d = store_persist_copy(pts, "spatial.store");
+  println("wrote {a} {b} {c} {d}");
+}
+--- file change.loft
+fn number_at(image: const vector<u8>, at: integer) -> integer {
+  n = 0;
+  for i in 0..4 { n = n * 256 + (image[at + 3 - i]! as integer); }
+  n
+}
+
+// `image` with the four bytes at `at` saying `value`, and the sidecar of the image it was made of.
+fn changed(image: const vector<u8>, of: text, name: text, at: integer, value: integer) {
+  told = [for b in image { b }];
+  left = value & 0xFFFFFFFF;
+  for i in 0..4 { told[at + i] = (left & 255) as u8; left = left >> 8; }
+  assert(write_bytes("{name}.store", told), name);
+  _ = file("{name}.store.dschema").write(file("{of}.store.dschema").content() ?? "");
+}
+
+// The byte where `needle` starts.
+fn found(image: const vector<u8>, needle: text) -> integer {
+  want = [for i in 0..size(needle) { (needle[i] ?? ' ') as integer }];
+  for at in 0..len(image) - len(want) {
+    same = true;
+    for w in want { if image[at + w#index]! as integer != w { same = false; break; } }
+    if same { return at; }
+  }
+  -1
+}
+
+// The first byte from `from` on, `step` further each time, where the number `value` stands.
+fn told_at(image: const vector<u8>, from: integer, step: integer, value: integer) -> integer {
+  at = from;
+  while at < len(image) - 4 { if number_at(image, at) == value { return at; } at += step; }
+  -1
+}
+
+const FAR = 0xF00000;
+
+fn main() {
+  // A hash: its record is named at byte 16; the text of entry 1042 is found by its bytes, the handle to it by its
+  // number, and the entry's vector is the word after the handle.
+  hash = read_bytes("hash.store") ?? [];
+  words = (found(hash, "tile-number-42") - 8) / 8;
+  handle = told_at(hash, 0, 4, words);
+  cells = number_at(hash, handle + 4) * 8 + 4;
+  table = number_at(hash, 16) * 8;
+  for (name, at, value) in [
+    ("collection_record", 16, FAR), ("table_word_4", table + 4, 0x10000000), ("table_word_8", table + 8, 0x10000000),
+    ("table_word_12", table + 12, 0x10000000), ("text_handle", handle, FAR), ("text_length", words * 8 + 4, 100000),
+    ("text_length_max", words * 8 + 4, 0x7FFFFFFF), ("vector_record", handle + 4, FAR), ("vector_length", cells, 100000),
+    ("vector_length_2_30", cells, 0x40000000)
+  ] { changed(hash, "hash", "hash_{name}", at, value); }
+  // A tree: its record at byte 16; in it the root's child at 4, the count at 8, the nodes minted at 12, and node n at
+  // 24 + 16 (n - 1) as bit, parent, false child, true child.
+  for base in ["trie", "spatial"] {
+    image = read_bytes("{base}.store") ?? [];
+    tree = number_at(image, 16) * 8;
+    for (name, at, value) in [
+      ("tree_record", 16, FAR), ("root_is_no_node", tree + 4, -9999), ("false_child_is_its_node", tree + 32, -1),
+      ("true_child_is_its_node", tree + 36, -1), ("child_is_no_record", tree + 32, FAR),
+      ("child_is_no_node", tree + 36, -900000), ("record_count", tree + 8, 0x7FFFFFFF), ("nodes_minted", tree + 12, 0x7FFFFFFF)
+    ] { changed(image, base, "{base}_{name}", at, value); }
+  }
+  sorted_image = read_bytes("sorted.store") ?? [];
+  list = number_at(sorted_image, 16) * 8;
+  for (name, at, value) in [("vector_record", 16, FAR), ("length", list + 4, 100000), ("length_2_30", list + 4, 0x40000000), ("length_max", list + 4, 0xFFFFFFFF)] {
+    changed(sorted_image, "sorted", "sorted_{name}", at, value);
+  }
+  // A `Word` is a number and then its text; its record starts 8 bytes before it, and says two words of three.
+  trie_image = read_bytes("trie.store") ?? [];
+  entry = told_at(trie_image, 16, 8, (found(trie_image, "kerk3/3") - 8) / 8) - 16;
+  assert(number_at(trie_image, entry) >= 3, "the entry holds a word");
+  changed(trie_image, "trie", "small", entry, 2);
+}
+--- file small.loft
+struct Tile { id: integer, label: text, cells: vector<integer> }
+struct Word { w: text, n: integer }
+struct Step { tkey: integer, label: text }
+struct Pt { x: integer, y: integer, tag: text }
+fn main() {
+  words: trie<Word[w]> = [];
+  got = store_load_prefix(words, env_variable("IMG") ?? "", "kerk", -1);
+  println("prefix {got} {len(words)} verify {store_verify(words)}");
+}
+--- loft 0 --no-warnings --interpret write.loft
+wrote true true true true
+--- loft 0 --no-warnings --interpret change.loft
+--- loft 0 IMG=trie.store MODE=- --interpret --no-warnings small.loft
+prefix 80 80 verify true
+--- loft 0 IMG=trie.store MODE=- --native --no-warnings small.loft
+prefix 80 80 verify true
+--- loft 0 IMG=small.store MODE=- --interpret --no-warnings small.loft
+prefix 79 79 verify true
+--- loft 0 IMG=small.store MODE=- --native --no-warnings small.loft
+prefix 79 79 verify true
+=== a_working_set_loader_stays_inside_a_file_whose_numbers_are_wrong
+--- file write.loft
+struct Tile { id: integer, label: text, cells: vector<integer> }
+struct Word { w: text, n: integer }
+struct Step { tkey: integer, label: text }
+struct Pt { x: integer, y: integer, tag: text }
+fn main() {
+  tiles: hash<Tile[id]> = [];
+  for i in 0..50 { tiles += [Tile { id: 1000 + i, label: "tile-number-{i}", cells: [i, i + 1, i + 2] }]; }
+  words: trie<Word[w]> = [];
+  for i in 0..80 { words += [Word { w: "kerk{i % 9}/{i}", n: i }]; }
+  steps: sorted<Step[tkey]> = [];
+  for i in 0..80 { steps += [Step { tkey: 500 + i, label: "t{i}" }]; }
+  pts: spatial<Pt[x, y]> = [];
+  for i in 0..80 { pts += [Pt { x: (i * 37) % 50, y: (i * 11) % 40, tag: "p{i}" }]; }
+  a = store_persist_copy(tiles, "hash.store");
+  b = store_persist_copy(words, "trie.store");
+  c = store_persist_copy(steps, "sorted.store");
+  d = store_persist_copy(pts, "spatial.store");
+  println("wrote {a} {b} {c} {d}");
+}
+--- file change.loft
+fn number_at(image: const vector<u8>, at: integer) -> integer {
+  n = 0;
+  for i in 0..4 { n = n * 256 + (image[at + 3 - i]! as integer); }
+  n
+}
+
+// `image` with the four bytes at `at` saying `value`, and the sidecar of the image it was made of.
+fn changed(image: const vector<u8>, of: text, name: text, at: integer, value: integer) {
+  told = [for b in image { b }];
+  left = value & 0xFFFFFFFF;
+  for i in 0..4 { told[at + i] = (left & 255) as u8; left = left >> 8; }
+  assert(write_bytes("{name}.store", told), name);
+  _ = file("{name}.store.dschema").write(file("{of}.store.dschema").content() ?? "");
+}
+
+// The byte where `needle` starts.
+fn found(image: const vector<u8>, needle: text) -> integer {
+  want = [for i in 0..size(needle) { (needle[i] ?? ' ') as integer }];
+  for at in 0..len(image) - len(want) {
+    same = true;
+    for w in want { if image[at + w#index]! as integer != w { same = false; break; } }
+    if same { return at; }
+  }
+  -1
+}
+
+// The first byte from `from` on, `step` further each time, where the number `value` stands.
+fn told_at(image: const vector<u8>, from: integer, step: integer, value: integer) -> integer {
+  at = from;
+  while at < len(image) - 4 { if number_at(image, at) == value { return at; } at += step; }
+  -1
+}
+
+const FAR = 0xF00000;
+
+fn main() {
+  // A hash: its record is named at byte 16; the text of entry 1042 is found by its bytes, the handle to it by its
+  // number, and the entry's vector is the word after the handle.
+  hash = read_bytes("hash.store") ?? [];
+  words = (found(hash, "tile-number-42") - 8) / 8;
+  handle = told_at(hash, 0, 4, words);
+  cells = number_at(hash, handle + 4) * 8 + 4;
+  table = number_at(hash, 16) * 8;
+  for (name, at, value) in [
+    ("collection_record", 16, FAR), ("table_word_4", table + 4, 0x10000000), ("table_word_8", table + 8, 0x10000000),
+    ("table_word_12", table + 12, 0x10000000), ("text_handle", handle, FAR), ("text_length", words * 8 + 4, 100000),
+    ("text_length_max", words * 8 + 4, 0x7FFFFFFF), ("vector_record", handle + 4, FAR), ("vector_length", cells, 100000),
+    ("vector_length_2_30", cells, 0x40000000)
+  ] { changed(hash, "hash", "hash_{name}", at, value); }
+  // A tree: its record at byte 16; in it the root's child at 4, the count at 8, the nodes minted at 12, and node n at
+  // 24 + 16 (n - 1) as bit, parent, false child, true child.
+  for base in ["trie", "spatial"] {
+    image = read_bytes("{base}.store") ?? [];
+    tree = number_at(image, 16) * 8;
+    for (name, at, value) in [
+      ("tree_record", 16, FAR), ("root_is_no_node", tree + 4, -9999), ("false_child_is_its_node", tree + 32, -1),
+      ("true_child_is_its_node", tree + 36, -1), ("child_is_no_record", tree + 32, FAR),
+      ("child_is_no_node", tree + 36, -900000), ("record_count", tree + 8, 0x7FFFFFFF), ("nodes_minted", tree + 12, 0x7FFFFFFF)
+    ] { changed(image, base, "{base}_{name}", at, value); }
+  }
+  sorted_image = read_bytes("sorted.store") ?? [];
+  list = number_at(sorted_image, 16) * 8;
+  for (name, at, value) in [("vector_record", 16, FAR), ("length", list + 4, 100000), ("length_2_30", list + 4, 0x40000000), ("length_max", list + 4, 0xFFFFFFFF)] {
+    changed(sorted_image, "sorted", "sorted_{name}", at, value);
+  }
+  // A `Word` is a number and then its text; its record starts 8 bytes before it, and says two words of three.
+  trie_image = read_bytes("trie.store") ?? [];
+  entry = told_at(trie_image, 16, 8, (found(trie_image, "kerk3/3") - 8) / 8) - 16;
+  assert(number_at(trie_image, entry) >= 3, "the entry holds a word");
+  changed(trie_image, "trie", "small", entry, 2);
+}
+--- file read.loft
+struct Tile { id: integer, label: text, cells: vector<integer> }
+struct Word { w: text, n: integer }
+struct Step { tkey: integer, label: text }
+struct Pt { x: integer, y: integer, tag: text }
+fn main() {
+  p = env_variable("IMG") ?? "";
+  m = env_variable("MODE") ?? "";
+  if m == "key" {
+    tiles: hash<Tile[id]> = [];
+    ok = store_load_key(tiles, p, 1042);
+    t = tiles[1042];
+    if t == null { println("key {ok} absent"); } else {
+      s = 0; n = 0;
+      for c in t.cells { s += c; n += 1; if n > 100000 { break; } }
+      println("key {ok} [{t.label}] {n} {s}");
+    }
+  } else if m == "prefix" {
+    words: trie<Word[w]> = [];
+    got = store_load_prefix(words, p, "kerk", -1);
+    s = 0; for e in words { s += e.n; }
+    println("prefix {got} {len(words)} {s}");
+  } else if m == "range" {
+    steps: sorted<Step[tkey]> = [];
+    got = store_load_range(steps, p, 510, 519);
+    s = 0; for t in steps { s += t.tkey; }
+    println("range {got} {len(steps)} {s}");
+  } else if m == "box" {
+    pts: spatial<Pt[x, y]> = [];
+    got = store_load_box(pts, p, [0, 0], [49, 39], -1);
+    println("box {got} {len(pts)}");
+  } else {
+    words: trie<Word[w]> = [];
+    ok = store_bind_lazy(words, p);
+    e = words["kerk3/3"];
+    println("lazy {ok} {e.n}");
+  }
+}
+--- loft 0 --no-warnings --interpret write.loft
+wrote true true true true
+--- loft 0 --no-warnings --interpret change.loft
+--- loft 0 IMG=hash.store MODE=key --interpret --no-warnings read.loft
+key true [tile-number-42] 3 129
+--- loft 0 IMG=hash.store MODE=key --native --no-warnings read.loft
+key true [tile-number-42] 3 129
+--- loft 0 IMG=trie.store MODE=prefix --interpret --no-warnings read.loft
+prefix 80 80 3160
+--- loft 0 IMG=trie.store MODE=prefix --native --no-warnings read.loft
+prefix 80 80 3160
+--- loft 0 IMG=sorted.store MODE=range --interpret --no-warnings read.loft
+range 10 10 5145
+--- loft 0 IMG=sorted.store MODE=range --native --no-warnings read.loft
+range 10 10 5145
+--- loft 0 IMG=spatial.store MODE=box --interpret --no-warnings read.loft
+box 80 80
+--- loft 0 IMG=spatial.store MODE=box --native --no-warnings read.loft
+box 80 80
+--- loft 0 IMG=trie.store MODE=lazy --interpret --no-warnings read.loft
+lazy true 3
+--- loft 0 IMG=trie.store MODE=lazy --native --no-warnings read.loft
+lazy true 3
+--- loft 0 IMG=hash_collection_record.store MODE=key --interpret --no-warnings read.loft
+key false absent
+--- loft 0 IMG=hash_collection_record.store MODE=key --native --no-warnings read.loft
+key false absent
+--- loft 0 IMG=hash_table_word_4.store MODE=key --interpret --no-warnings read.loft
+key true [tile-number-42] 3 129
+--- loft 0 IMG=hash_table_word_4.store MODE=key --native --no-warnings read.loft
+key true [tile-number-42] 3 129
+--- loft 0 IMG=hash_table_word_8.store MODE=key --interpret --no-warnings read.loft
+key false absent
+--- loft 0 IMG=hash_table_word_8.store MODE=key --native --no-warnings read.loft
+key false absent
+--- loft 0 IMG=hash_table_word_12.store MODE=key --interpret --no-warnings read.loft
+key false absent
+--- loft 0 IMG=hash_table_word_12.store MODE=key --native --no-warnings read.loft
+key false absent
+--- loft 0 IMG=hash_text_handle.store MODE=key --interpret --no-warnings read.loft
+key true [null] 3 129
+--- loft 0 IMG=hash_text_handle.store MODE=key --native --no-warnings read.loft
+key true [null] 3 129
+--- loft 0 IMG=hash_text_length.store MODE=key --interpret --no-warnings read.loft
+key true [null] 3 129
+--- loft 0 IMG=hash_text_length.store MODE=key --native --no-warnings read.loft
+key true [null] 3 129
+--- loft 0 IMG=hash_text_length_max.store MODE=key --interpret --no-warnings read.loft
+key true [null] 3 129
+--- loft 0 IMG=hash_text_length_max.store MODE=key --native --no-warnings read.loft
+key true [null] 3 129
+--- loft 0 IMG=hash_vector_record.store MODE=key --interpret --no-warnings read.loft
+key true [tile-number-42] 0 0
+--- loft 0 IMG=hash_vector_record.store MODE=key --native --no-warnings read.loft
+key true [tile-number-42] 0 0
+--- loft 0 IMG=hash_vector_length.store MODE=key --interpret --no-warnings read.loft
+key true [tile-number-42] 0 0
+--- loft 0 IMG=hash_vector_length.store MODE=key --native --no-warnings read.loft
+key true [tile-number-42] 0 0
+--- loft 0 IMG=hash_vector_length_2_30.store MODE=key --interpret --no-warnings read.loft
+key true [tile-number-42] 0 0
+--- loft 0 IMG=hash_vector_length_2_30.store MODE=key --native --no-warnings read.loft
+key true [tile-number-42] 0 0
+--- loft 0 IMG=trie_tree_record.store MODE=prefix --interpret --no-warnings read.loft
+prefix 0 0 0
+--- loft 0 IMG=trie_tree_record.store MODE=prefix --native --no-warnings read.loft
+prefix 0 0 0
+--- loft 0 IMG=trie_tree_record.store MODE=lazy --interpret --no-warnings read.loft
+lazy true null
+--- loft 0 IMG=trie_tree_record.store MODE=lazy --native --no-warnings read.loft
+lazy true null
+--- loft 0 IMG=trie_root_is_no_node.store MODE=prefix --interpret --no-warnings read.loft
+prefix 0 0 0
+--- loft 0 IMG=trie_root_is_no_node.store MODE=prefix --native --no-warnings read.loft
+prefix 0 0 0
+--- loft 0 IMG=trie_root_is_no_node.store MODE=lazy --interpret --no-warnings read.loft
+lazy true null
+--- loft 0 IMG=trie_root_is_no_node.store MODE=lazy --native --no-warnings read.loft
+lazy true null
+--- loft 0 IMG=trie_false_child_is_its_node.store MODE=prefix --interpret --no-warnings read.loft
+prefix 0 0 0
+--- loft 0 IMG=trie_false_child_is_its_node.store MODE=prefix --native --no-warnings read.loft
+prefix 0 0 0
+--- loft 0 IMG=trie_false_child_is_its_node.store MODE=lazy --interpret --no-warnings read.loft
+lazy true null
+--- loft 0 IMG=trie_false_child_is_its_node.store MODE=lazy --native --no-warnings read.loft
+lazy true null
+--- loft 0 IMG=trie_true_child_is_its_node.store MODE=prefix --interpret --no-warnings read.loft
+prefix 82 82 3169
+--- loft 0 IMG=trie_true_child_is_its_node.store MODE=prefix --native --no-warnings read.loft
+prefix 82 82 3169
+--- loft 0 IMG=trie_true_child_is_its_node.store MODE=lazy --interpret --no-warnings read.loft
+lazy true 3
+--- loft 0 IMG=trie_true_child_is_its_node.store MODE=lazy --native --no-warnings read.loft
+lazy true 3
+--- loft 0 IMG=trie_child_is_no_record.store MODE=prefix --interpret --no-warnings read.loft
+prefix 0 0 0
+--- loft 0 IMG=trie_child_is_no_record.store MODE=prefix --native --no-warnings read.loft
+prefix 0 0 0
+--- loft 0 IMG=trie_child_is_no_record.store MODE=lazy --interpret --no-warnings read.loft
+lazy true null
+--- loft 0 IMG=trie_child_is_no_record.store MODE=lazy --native --no-warnings read.loft
+lazy true null
+--- loft 0 IMG=trie_child_is_no_node.store MODE=prefix --interpret --no-warnings read.loft
+prefix 72 72 2844
+--- loft 0 IMG=trie_child_is_no_node.store MODE=prefix --native --no-warnings read.loft
+prefix 72 72 2844
+--- loft 0 IMG=trie_child_is_no_node.store MODE=lazy --interpret --no-warnings read.loft
+lazy true 3
+--- loft 0 IMG=trie_child_is_no_node.store MODE=lazy --native --no-warnings read.loft
+lazy true 3
+--- loft 0 IMG=trie_record_count.store MODE=prefix --interpret --no-warnings read.loft
+prefix 80 80 3160
+--- loft 0 IMG=trie_record_count.store MODE=prefix --native --no-warnings read.loft
+prefix 80 80 3160
+--- loft 0 IMG=trie_record_count.store MODE=lazy --interpret --no-warnings read.loft
+lazy true 3
+--- loft 0 IMG=trie_record_count.store MODE=lazy --native --no-warnings read.loft
+lazy true 3
+--- loft 0 IMG=trie_nodes_minted.store MODE=prefix --interpret --no-warnings read.loft
+prefix 80 80 3160
+--- loft 0 IMG=trie_nodes_minted.store MODE=prefix --native --no-warnings read.loft
+prefix 80 80 3160
+--- loft 0 IMG=trie_nodes_minted.store MODE=lazy --interpret --no-warnings read.loft
+lazy true 3
+--- loft 0 IMG=trie_nodes_minted.store MODE=lazy --native --no-warnings read.loft
+lazy true 3
+--- loft 0 IMG=spatial_tree_record.store MODE=box --interpret --no-warnings read.loft
+box 0 0
+--- loft 0 IMG=spatial_tree_record.store MODE=box --native --no-warnings read.loft
+box 0 0
+--- loft 0 IMG=spatial_root_is_no_node.store MODE=box --interpret --no-warnings read.loft
+box 0 0
+--- loft 0 IMG=spatial_root_is_no_node.store MODE=box --native --no-warnings read.loft
+box 0 0
+--- loft 0 IMG=spatial_false_child_is_its_node.store MODE=box --interpret --no-warnings read.loft
+box 0 0
+--- loft 0 IMG=spatial_false_child_is_its_node.store MODE=box --native --no-warnings read.loft
+box 0 0
+--- loft 0 IMG=spatial_true_child_is_its_node.store MODE=box --interpret --no-warnings read.loft
+box 82 82
+--- loft 0 IMG=spatial_true_child_is_its_node.store MODE=box --native --no-warnings read.loft
+box 82 82
+--- loft 0 IMG=spatial_child_is_no_record.store MODE=box --interpret --no-warnings read.loft
+box 29 29
+--- loft 0 IMG=spatial_child_is_no_record.store MODE=box --native --no-warnings read.loft
+box 29 29
+--- loft 0 IMG=spatial_child_is_no_node.store MODE=box --interpret --no-warnings read.loft
+box 51 51
+--- loft 0 IMG=spatial_child_is_no_node.store MODE=box --native --no-warnings read.loft
+box 51 51
+--- loft 0 IMG=spatial_record_count.store MODE=box --interpret --no-warnings read.loft
+box 80 80
+--- loft 0 IMG=spatial_record_count.store MODE=box --native --no-warnings read.loft
+box 80 80
+--- loft 0 IMG=spatial_nodes_minted.store MODE=box --interpret --no-warnings read.loft
+box 80 80
+--- loft 0 IMG=spatial_nodes_minted.store MODE=box --native --no-warnings read.loft
+box 80 80
+--- loft 0 IMG=sorted_vector_record.store MODE=range --interpret --no-warnings read.loft
+range 0 0 0
+--- loft 0 IMG=sorted_vector_record.store MODE=range --native --no-warnings read.loft
+range 0 0 0
+--- loft 0 IMG=sorted_length.store MODE=range --interpret --no-warnings read.loft
+range 0 0 0
+--- loft 0 IMG=sorted_length.store MODE=range --native --no-warnings read.loft
+range 0 0 0
+--- loft 0 IMG=sorted_length_2_30.store MODE=range --interpret --no-warnings read.loft
+range 0 0 0
+--- loft 0 IMG=sorted_length_2_30.store MODE=range --native --no-warnings read.loft
+range 0 0 0
+--- loft 0 IMG=sorted_length_max.store MODE=range --interpret --no-warnings read.loft
+range 0 0 0
+--- loft 0 IMG=sorted_length_max.store MODE=range --native --no-warnings read.loft
+range 0 0 0
+=== an_entry_takes_no_more_than_its_file_holds
+--- file nest.loft
+struct A { t: text }
+struct B { a: vector<A> }
+struct C { b: vector<B> }
+struct K { k: integer, c: vector<C> }
+struct H { h: hash<K[k]> }
+
+fn main() {
+  p = env_variable("IMG") ?? "";
+  if p == "" {
+    w = H { };
+    x = K { k: 1 };
+    for _ in 0..30 { x.c += [C { }]; }
+    for i in 0..30 { x.c[0]!.b += [B { }]; for j in 0..30 { x.c[0]!.b[i]!.a += [A { t: "t{j}" }]; } }
+    w.h += [x];
+    println("wrote {store_persist_copy(w, "nest.store")}");
+    return;
+  }
+  h = H { };
+  ok = store_load_key(h, p, 1);
+  n = 0;
+  for c in h.h[1]!.c { for b in c.b { for a in b.a { if len(a.t) > 0 { n += 1; } } } }
+  println("load {ok} {len(h.h[1]!.c)} {n}");
+}
+--- file share.loft
+fn number_at(image: const vector<u8>, at: integer) -> integer {
+  n = 0;
+  for i in 0..4 { n = n * 256 + (image[at + 3 - i]! as integer); }
+  n
+}
+
+// `image` with the four bytes at `at` saying `value`, and the sidecar of the image it was made of.
+fn changed(image: const vector<u8>, of: text, name: text, at: integer, value: integer) {
+  told = [for b in image { b }];
+  left = value & 0xFFFFFFFF;
+  for i in 0..4 { told[at + i] = (left & 255) as u8; left = left >> 8; }
+  assert(write_bytes("{name}.store", told), name);
+  _ = file("{name}.store.dschema").write(file("{of}.store.dschema").content() ?? "");
+}
+
+// The record of the list: its length 30, the record of its first element, then 29 that hold nothing.
+fn main() {
+  image = read_bytes("nest.store") ?? [];
+  list = 0;
+  while list < len(image) - 128 && !(number_at(image, list + 4) == 30 && number_at(image, list + 8) != 0 && len([for i in 1..30 if number_at(image, list + 8 + 4 * i) != 0 { i }]) == 0) { list += 8; }
+  first = number_at(image, list + 8);
+  held = [for b in image { b }];
+  for i in 1..30 { for j in 0..4 { held[list + 8 + 4 * i + j] = held[list + 8 + j]!; } }
+  assert(first != 0 && write_bytes("shared.store", held), "shared");
+  _ = file("shared.store.dschema").write(file("nest.store.dschema").content() ?? "");
+}
+--- loft 0 --no-warnings --interpret nest.loft
+wrote true
+--- loft 0 --no-warnings --interpret share.loft
+--- loft 0 IMG=nest.store MODE=- --interpret --no-warnings nest.loft
+load true 30 900
+--- loft 0 IMG=nest.store MODE=- --native --no-warnings nest.loft
+load true 30 900
+--- loft 0 IMG=shared.store MODE=- --interpret --no-warnings nest.loft
+load true 30 904
+--- loft 0 IMG=shared.store MODE=- --native --no-warnings nest.loft
+load true 30 904
+=== a_plain_http_read_of_another_machine_says_so_once
+--- file http.loft
+struct Tile { tkey: integer not null, name: text not null }
+fn main() {
+  t: hash<Tile[tkey]> = [];
+  a = store_load_key(t, "http://127.0.0.1:9/x.store", 1);
+  b = store_load_key(t, "https://example.invalid/x.store", 1);
+  c = store_load_key(t, "http://example.invalid/x.store", 1);
+  d = store_load_key(t, "http://other.invalid:8080/y.store", 2);
+  println("done {a} {b} {c} {d}");
+}
+--- loft 0 --interpret --no-warnings http.loft
+done false false false false
+store loader: refusing http://127.0.0.1:9/x.store — its layout sidecar (`.dschema`) could not be fetched: HTTP error: %%; loaded NOTHING (a refusal, not an absent key)
+store loader: refusing https://example.invalid/x.store — its layout sidecar (`.dschema`) could not be fetched: HTTP error: %%; loaded NOTHING (a refusal, not an absent key)
+loft: example.invalid is read over plain http: anyone on the network path can change what is read; serve it over https
+store loader: refusing http://example.invalid/x.store — its layout sidecar (`.dschema`) could not be fetched: HTTP error: %%; loaded NOTHING (a refusal, not an absent key)
+store loader: refusing http://other.invalid:8080/y.store — its layout sidecar (`.dschema`) could not be fetched: HTTP error: %%; loaded NOTHING (a refusal, not an absent key)
+--- loft 0 --native --no-warnings http.loft
+done false false false false
+store loader: refusing http://127.0.0.1:9/x.store — its layout sidecar (`.dschema`) could not be fetched: HTTP error: %%; loaded NOTHING (a refusal, not an absent key)
+store loader: refusing https://example.invalid/x.store — its layout sidecar (`.dschema`) could not be fetched: HTTP error: %%; loaded NOTHING (a refusal, not an absent key)
+loft: example.invalid is read over plain http: anyone on the network path can change what is read; serve it over https
+store loader: refusing http://example.invalid/x.store — its layout sidecar (`.dschema`) could not be fetched: HTTP error: %%; loaded NOTHING (a refusal, not an absent key)
+store loader: refusing http://other.invalid:8080/y.store — its layout sidecar (`.dschema`) could not be fetched: HTTP error: %%; loaded NOTHING (a refusal, not an absent key)
+=== a_type_that_holds_itself_is_refused_by_the_entry_and_loads_whole
+--- file self.loft
+struct L { v: integer, a: vector<L>, b: vector<L> }
+struct K { k: integer, l: L }
+struct H { h: hash<K[k]> }
+
+fn main() {
+  w = H { };
+  w.h += [K { k: 1, l: L { v: 5, a: [L { v: 6 }] } }];
+  println("wrote {store_persist_copy(w, "self.store")}");
+  h = H { };
+  println("key {store_load_key(h, "self.store", 1)} {len(h.h)}");
+  h = H { };
+  println("whole {store_load(h, "self.store")} {h.h[1]!.l.a[0]!.v}");
+}
+--- loft 0 --interpret --no-warnings self.loft
+wrote true
+key false 0
+whole true 6
+store loader: refusing self.store — entry type `K` has a field the working-set copy cannot relocate: `l: L` — its contents live behind pointers this copy would leave dangling in the local store; read the collection whole with `store_load` instead, which carries every field; loaded NOTHING (a refusal, not an absent key)
+--- loft 0 --native --no-warnings self.loft
+wrote true
+key false 0
+whole true 6
+store loader: refusing self.store — entry type `K` has a field the working-set copy cannot relocate: `l: L` — its contents live behind pointers this copy would leave dangling in the local store; read the collection whole with `store_load` instead, which carries every field; loaded NOTHING (a refusal, not an absent key)
+=== the_guard_says_whether_a_store_is_the_one_that_was_written
+--- file keep.loft
+struct R { label: text, v: integer }
+struct W { name: text, items: vector<R> }
+
+fn main() {
+  w = W { name: "seven77", items: [R { label: "a1", v: 10 }, R { label: "b2", v: 20 }, R { label: "c3", v: 30 }] };
+  println("wrote {store_persist_copy(w, "img.store")}");
+}
+--- file load.loft
+struct R { label: text, v: integer }
+struct W { name: text, items: vector<R> }
+
+fn main() {
+  l = W { name: "", items: [] };
+  p = env_variable("IMG") ?? "";
+  ok = store_load(l, p);
+  s = 0;
+  for r in l.items { s += r.v; }
+  println("loaded {ok} name [{l.name}] len {len(l.items)} sum {s}");
+}
+--- file edit.loft
+fn number_at(image: const vector<u8>, at: integer) -> integer {
+  n = 0;
+  for i in 0..4 { n = n * 256 + (image[at + 3 - i]! as integer); }
+  n
+}
+
+// `image` with the four bytes at `at` saying `value`, and the sidecar of the image it was made of.
+fn changed(image: const vector<u8>, of: text, name: text, at: integer, value: integer) {
+  told = [for b in image { b }];
+  left = value & 0xFFFFFFFF;
+  for i in 0..4 { told[at + i] = (left & 255) as u8; left = left >> 8; }
+  assert(write_bytes("{name}.store", told), name);
+  _ = file("{name}.store.dschema").write(file("{of}.store.dschema").content() ?? "");
+}
+
+// The second element's `v` says 21 for 20: the list's record is named at byte 20, its elements are 16 bytes each.
+fn main() {
+  image = read_bytes("img.store") ?? [];
+  at = number_at(image, 20) * 8 + 24;
+  assert(number_at(image, at) == 20, "the value the cell changes");
+  changed(image, "img", "edited", at, 21);
+}
+--- needs sha256sum
+--- loft 0 --no-warnings --interpret keep.loft
+wrote true
+--- loft 0 --no-warnings --interpret edit.loft
+--- loft 0 IMG=img.store --interpret --no-warnings load.loft
+loaded true name [seven77] len 3 sum 60
+--- loft 0 IMG=img.store --native --no-warnings load.loft
+loaded true name [seven77] len 3 sum 60
+--- file img.store.guard
+LOFT-GUARD v1
+image=<sha256 img.store>
+sidecar=<sha256 img.store.dschema>
+--- loft 0 IMG=img.store --interpret --no-warnings load.loft
+loaded true name [seven77] len 3 sum 60
+--- loft 0 IMG=img.store --native --no-warnings load.loft
+loaded true name [seven77] len 3 sum 60
+--- loft 0 IMG=edited.store --interpret --no-warnings load.loft
+loaded true name [seven77] len 3 sum 61
+--- loft 0 IMG=edited.store --native --no-warnings load.loft
+loaded true name [seven77] len 3 sum 61
+--- file edited.store.guard
+LOFT-GUARD v1
+image=<sha256 img.store>
+sidecar=<sha256 img.store.dschema>
+--- loft 0 IMG=edited.store --interpret --no-warnings load.loft
+loaded true name [seven77] len 3 sum 61
+store_load: edited.store — it is not the file its guard was written for: damaged, cut short, or changed since; it is loaded as it is.  Remove edited.store.guard if the change was meant.
+--- loft 0 IMG=edited.store --native --no-warnings load.loft
+loaded true name [seven77] len 3 sum 61
+store_load: edited.store — it is not the file its guard was written for: damaged, cut short, or changed since; it is loaded as it is.  Remove edited.store.guard if the change was meant.
+--- copy img.store another.store
+--- copy img.store.dschema another.store.dschema
+--- file another.store.guard
+LOFT-GUARD v1
+image=0000000000000000000000000000000000000000000000000000000000000000
+sidecar=<sha256 img.store.dschema>
+--- loft 0 IMG=another.store --interpret --no-warnings load.loft
+loaded true name [seven77] len 3 sum 60
+store_load: another.store — it is not the file its guard was written for: damaged, cut short, or changed since; it is loaded as it is.  Remove another.store.guard if the change was meant.
+--- loft 0 IMG=another.store --native --no-warnings load.loft
+loaded true name [seven77] len 3 sum 60
+store_load: another.store — it is not the file its guard was written for: damaged, cut short, or changed since; it is loaded as it is.  Remove another.store.guard if the change was meant.
+--- copy img.store other_side.store
+--- copy img.store.dschema other_side.store.dschema
+--- file other_side.store.guard
+LOFT-GUARD v1
+image=<sha256 img.store>
+sidecar=0000000000000000000000000000000000000000000000000000000000000000
+--- loft 0 IMG=other_side.store --interpret --no-warnings load.loft
+loaded true name [seven77] len 3 sum 60
+store_load: other_side.store — its layout sidecar is not the one its guard was written for; it is loaded as it is.  Remove other_side.store.guard if the change was meant.
+--- loft 0 IMG=other_side.store --native --no-warnings load.loft
+loaded true name [seven77] len 3 sum 60
+store_load: other_side.store — its layout sidecar is not the one its guard was written for; it is loaded as it is.  Remove other_side.store.guard if the change was meant.
+--- copy img.store later.store
+--- copy img.store.dschema later.store.dschema
+--- file later.store.guard
+LOFT-GUARD v1
+image=<sha256 img.store>
+sidecar=<sha256 img.store.dschema>
+pages=a line a later writer added
+--- loft 0 IMG=later.store --interpret --no-warnings load.loft
+loaded true name [seven77] len 3 sum 60
+--- loft 0 IMG=later.store --native --no-warnings load.loft
+loaded true name [seven77] len 3 sum 60
+--- loft 0 --no-warnings --interpret keep.loft
+wrote true
+--- lacks img.store.guard?
+image
+--- file img.store.guard
+LOFT-GUARD v1
+image=<sha256 img.store>
+sidecar=<sha256 img.store.dschema>
+--- loft 0 --no-warnings --native keep.loft
+wrote true
+--- lacks img.store.guard?
+image

@@ -1,0 +1,19 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what loft says, to the letter, about the programs of `said/`: what a `match` hands back, and what a guard and a lock keep from it.
+// `lib/loft_testkit/src/said.loft` tells how the cases are written.
+//
+// CHANNEL: the text and the exit code of each case.
+// WITNESS: a case that differs prints both texts.
+// HOLDS: every case of every file; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use said;
+
+fn test_answer_guards() { said::holds("answer_guards", 1); }
+
+fn test_locked_writes() { said::holds("locked_writes", 11); }
+
+fn test_match_once() { said::holds("match_once", 1); }
+
+fn test_match_tail_return() { said::holds("match_tail_return", 24); }

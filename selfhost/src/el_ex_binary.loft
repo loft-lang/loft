@@ -451,6 +451,11 @@ pub fn present_check(e: el::El, vars: el_vars::Vars, subject: ir::Node, b: ir::T
   if b is TyBoolean {
     return el::cl(e, "OpNeBool", [subject, el::cl(e, "OpConvBoolFromNull", [])]);
   }
+  // `@FR-G-Mono` — which test says that a type variable's value is there depends on what it stands
+  // for: each instance asks it at its own type (`coalesce_not_null`'s first arm).
+  if !record && el_types::type_var(e, el_types::base(b)) >= 0 {
+    return el_ir::v_block([subject], b, "tvnullcheck");
+  }
   if record {
     return el::cl(e, "OpConvBoolFromRef", [subject]);
   }

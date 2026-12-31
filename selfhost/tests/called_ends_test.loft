@@ -1,0 +1,45 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what ends a run, and what it leaves: its exit code, its log, its stores and its bounds.
+// The cases are `said/calls_*.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: the text and the exit code of each call.
+// WITNESS: a call that differs prints both texts.
+// HOLDS: every call of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+// The code a run ends with, and what is said where a part it needs is not there: a C compiler, a library's native
+// code, a construct the C writer refuses.
+fn test_how_a_run_ends() { called::holds("calls_exits", 30); }
+
+// What a tuple, a rebound answer and a projection of an answer release, over memory that is overwritten when it is freed
+// (loft#1506, loft#1511, loft#1512, loft#1513).
+fn test_a_release_reads_no_freed_memory() { called::holds("calls_poison", 4); }
+
+// How a program ends that halts, exits or is shipped, on both backends.
+fn test_how_a_program_is_halted() { called::holds("calls_halts", 10); }
+
+// Which faults a program's log tells, at which line, and which a test of the value keeps out of it.
+fn test_what_a_fault_writes_to_the_log() { called::holds("calls_fault_log", 10); }
+
+// What the bound of a run stops (`LOFT_TIMEOUT`): a run, one file of a test run, a compiled program.
+fn test_what_a_time_bound_stops() { called::holds("calls_timeouts", 3); }
+
+// The exit code of each phase that stops a run.
+fn test_what_stops_a_run() { called::holds("calls_phases", 7); }
+
+// What ends a program that recurses or nests too deep, faults inside a loop, or overflows without a word.
+fn test_what_ends_a_program_that_goes_too_deep() { called::holds("calls_depths", 11); }
+
+// Programs that once left a store behind: none does.
+fn test_nothing_is_left_behind() { called::holds("calls_leaks", 1); }
+
+// Whole runs: with and without `main`, a path in every spelling, `par` over what it hands out, a store file under a
+// later type, a policy over a library, and what is told of a field left out or a null put where none may be.
+fn test_what_whole_runs_answer() { called::part_holds("calls_runs", 35, 0, 2); }
+fn test_what_whole_runs_answer_too() { called::part_holds("calls_runs", 35, 1, 2); }
+
+fn test_values_that_wait_in_nested_calls() { called::holds("calls_pending", 2); }
+fn test_a_buffer_that_is_filled_again_stays_small() { called::holds("calls_bounded", 1); }

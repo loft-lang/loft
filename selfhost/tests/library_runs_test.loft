@@ -22,7 +22,6 @@ fn programs() -> text {
 // mesh, a protocol, shapes and times.  Each is run by its directory, as its author runs it.
 // @falsified-by: `51` as `52` below; loft in loft lost a library's kept unit in the second build.
 fn test_a_library_runs_its_own_tests() {
-  if !exists("/bin/sh") { return; }
   libs = "{programs()}/../fixtures/libs";
   for (name, count) in [("game_protocol", 5), ("gridmesh", 25), ("moros_editor", 44), ("moros_map", 51), ("shapes", 7), ("time", 28)] {
     // (Built twice: the second build takes what the first one kept.)
@@ -39,7 +38,6 @@ fn test_a_library_runs_its_own_tests() {
 // Each holds its own assertions, so what is left to say is the exit code and the line it prints.
 // @falsified-at: 73fd3a8f4 — loft in loft refused `fwd801_body` with `Unknown variable 'F801Colour'`.
 fn test_a_program_over_several_libraries_runs() {
-  if !exists("/bin/sh") { return; }
   here = "{programs()}/..";
   wrong = "";
   for (name, said) in [

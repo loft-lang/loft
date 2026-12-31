@@ -35,6 +35,8 @@ the same numbers (`loft-suite/rules/rewrites/R-CallLine/1753-a-stack-frame-line-
 `file` and `function` name the frame's own function: a free function by its name (`chain`),
 a method as `Type.name` (`Tick.go`) and an operator by its form (`Money.plus`), never by the
 key it is stored under (`@FR-Op-Name`, `loft-suite/rules/operators/Op-Name/a-frame-names-a-method-by-its-type-and-an-operator-by-its-form.loft`).
+`file` is named from the program's directory, as a fault names it, on both backends; every field
+of a frame, of its variables and of an `ArgValue` can be read.
 
 ---
 
