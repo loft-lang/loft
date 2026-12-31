@@ -1221,6 +1221,12 @@ a read went from about 930 ns to 80 ns.
 **Loading a checked image costs less.**  `store_load`'s check of a large file adds about a
 fifth to the load, where it added up to half again; a small file is unchanged.
 
+**Walking a tree through a function that answers its children is no longer quadratic.**  With
+`fn kids(t: Tree) -> vector<Tree> { t.kids }`, the loop `for c in kids(t) { … }` copied the whole list,
+and everything below it, at every node.  Where the caller only reads the answer, and nothing it runs
+meanwhile can change what the list holds, the list is now read where it lies.  A function that builds its
+answer (`[l, r]`) still hands over a list of its own (loft#3171).
+
 **A large program compiles faster.**  A function that changes a record with many fields no
 longer re-checks every field against every element parameter, only the fields that can hold the
 element.  The 200 files of the self-hosted front end went from about 16 to 12 minutes, the
