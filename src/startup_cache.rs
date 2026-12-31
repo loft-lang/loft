@@ -528,7 +528,7 @@ fn tell(values: &[Option<&str>]) -> String {
         .map(|v| {
             v.map_or_else(
                 || "-".to_string(),
-                |v| format!("={}", crate::compile::escape_text(v)),
+                |v| format!("={}", crate::interp::compile::escape_text(v)),
             )
         })
         .collect();
@@ -541,7 +541,7 @@ fn told<const N: usize>(line: &str) -> Option<[Option<String>; N]> {
     let mut values = Vec::with_capacity(N);
     for cell in line.split('\t') {
         values.push(match cell.strip_prefix('=') {
-            Some(v) => Some(crate::compile::unescape_text(v)),
+            Some(v) => Some(crate::interp::compile::unescape_text(v)),
             None if cell == "-" => None,
             None => return None,
         });
