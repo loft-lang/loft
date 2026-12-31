@@ -12,8 +12,8 @@
 //
 // What stands around the exit says whether the place is touched by then (`touched_by`): a text or
 // a list that is written whole is emptied first, whatever its value is; items are added one by
-// one; a record is filled field by field, and what it held is released before a block or an arm
-// runs; and `e = v[i] ?? return` has written nothing.
+// one; a record is filled field by field; a tuple, its member and a slot that holds an `S?` are
+// released first; and a record that is only chosen, `e = v[i] ?? return`, has written nothing.
 // Part of assignment (`@F15`).
 use ir;
 use syntax::*;
@@ -28,9 +28,9 @@ use el_ex_into;
 // The name an own value is held under: what tells its bind from the statement it came out of.
 const HELD = "value";
 
-// What an exit stands in, the outermost of these inside the right side.  Nothing: the right side
-// is the exit, or a `??` with one.
-const BARE = 1;
+// What an exit stands in, the outermost of these inside the right side.  Nothing is being built:
+// an arm, a block, the right side of a `??`.
+const IN_CHOICE = 1;
 // The arguments of a call.
 const IN_CALL = 2;
 // The fields of a record or the members of a tuple.
@@ -41,9 +41,7 @@ const IN_ITEMS = 8;
 const IN_TEXT = 16;
 // The right operand of an operator, whose left one is there already.
 const IN_JOIN = 32;
-// A block, or the condition or an arm of an `if` or a `match`.
-const IN_CHOICE = 64;
-const ANYWHERE = 127;
+const ANYWHERE = 63;
 
 // A statement whose value is made first: the steps that do, and the write that takes it by name.
 pub struct Ahead {
@@ -135,8 +133,8 @@ fn touched_by(op: text, held: ir::TypeT, in_slot: boolean) -> integer {
   whole = op == "=";
   match el_types::base(held) {
     TyText => if whole { ANYWHERE } else { IN_TEXT | IN_JOIN },
-    TyReference => if in_slot { ANYWHERE } else { IN_RECORD | IN_CHOICE },
-    TyEnum => if in_slot { ANYWHERE } else { ANYWHERE - BARE },
+    TyReference => if in_slot { ANYWHERE } else { IN_RECORD },
+    TyEnum => if in_slot { ANYWHERE } else { IN_RECORD },
     TyTuple => ANYWHERE,
     _ => if whole { ANYWHERE } else { IN_ITEMS | IN_JOIN }
   }
@@ -149,7 +147,7 @@ fn touched_by(op: text, held: ir::TypeT, in_slot: boolean) -> integer {
 fn exits(e: el::El, n: integer, looped: boolean, own: vector<text>, around: integer) -> integer {
   names = own;
   inside = looped;
-  here = if around == 0 { BARE } else { around };
+  here = if around == 0 { IN_CHOICE } else { around };
   within = 0;
   // The child that stands in what `n` itself stands in.
   first = -1;
@@ -171,9 +169,6 @@ fn exits(e: el::El, n: integer, looped: boolean, own: vector<text>, around: inte
       first = receiver ?? -1;
     },
     SWhile => { inside = true; },
-    SBlock => { within = IN_CHOICE; },
-    SIf => { within = IN_CHOICE; },
-    SMatch => { within = IN_CHOICE; },
     SStructLit => { within = IN_RECORD; },
     STupleLit => { within = IN_RECORD; },
     SVecLit => { within = IN_ITEMS; },

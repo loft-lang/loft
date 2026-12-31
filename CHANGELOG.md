@@ -1234,6 +1234,9 @@ place keeps what it held now (loft#3604).
 `l = [1, 2]; if ready { s.v = l; }` the list could already be in `s.v` when `ready` was false (loft#3606), and a read
 of `s.v` between the two saw the new list instead of the old one (loft#3612).
 
+A call that answers a tuple, in a loop, with an argument that ends the round (`(a, l) = pair(x, if x == 3 { continue; }
+else { 9 })`), ended the interpreted program with "a store was freed twice". It runs now.
+
 **A block may open with a declaration where a record is expected.**  `p: P = { t: P = make(); t }` was refused with
 "Unknown field P.t".
 
