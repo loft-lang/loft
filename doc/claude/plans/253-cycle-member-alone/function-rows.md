@@ -567,21 +567,43 @@ in [circle-files.md](circle-files.md).  Of the 15727 times a commit of December 
 
 No file is built sooner before R6.  R2 is the first point where the design can fail on a real fact.
 
-## The test: every other body really gone
+## The test: a function's IR is removed once its texts are written
 
 > "can we introduce a flag that will just remove the IR of functions after a file is finished to more easily find the
 > spots that still use them, in my opinion that should even work within a file because we should be able to work
 > without that data" — "it is fine to allow a set of functions on that flag"
 
-(Owner.)  With the IR apart from the definition, a compile is given the definitions of all functions and the IR of one.  Its two texts are
-compared with those of the whole build.  Nothing watches the reads: there is no other body to read.
+> "So the flag where we remove the IR totally after a function emitted its .h and .c code should only influence efficiency
+> inside a file but never any semantics"
 
-- A place that asks for another function's IR stops loudly and names itself and the function.  It never gets an empty body, since "does
-  nothing" is a right answer for nearly every fact.
-- The set that is allowed is a list by reader, and only shrinks: including a function inside its file, a generic's template, the
-  version made for a caller, a constant default, and at first what the test finds.
+(Owner.)  With the flag on and off:
+
+- **the same**: which programs are accepted, every message, every answer, every release;
+- **may differ**: the C text inside a file, where a function was included directly in its user.  With direct including off, the texts are
+  the same too, and that is the sharper comparison.
+
+How it is held:
+
+- A place that asks for removed IR stops loudly and names itself and the function.  It never gets an empty body, since "does nothing" is a
+  right answer for nearly every fact.  Direct including asks first whether the IR is there, and goes without.
+- Removing after writing catches only reads of functions written EARLIER.  So the functions of a file are also written in the reverse
+  order: a read of a function still to come is then caught as well, and both orders give the same.
+- The set that is allowed is a list by reader, and only shrinks.
 - A wrapper around `code` and `variables` that reports each read was tried and dropped: about 310 places read worse for it, and nothing
   is gained at run time.
+
+### Circles: the compiler repeats nothing
+
+> "We do not do any recursive operations ourselves. The header should contain everything we need from a function to make the
+> correct code for circles."
+
+(Owner.)  A compile reads the definitions of the functions it calls and goes no further: no solver over the program, no compiling
+again until it settles.  This replaces the solver in the sections and steps of this document that still name one.
+
+**Open: a refusal that looks through the circle.**  `(B-Ref-Reshape)` refuses a call that removes from a list while a link into it is
+live, at any depth.  With `f` and `g` calling each other and only `f` removing, `g(b, 0)` is refused today, and accepted where `f`
+only reads or adds.  A header of `g` written before that of `f` cannot know it, and the flag may not change it.  What a declaration
+says is known without any body: a `const` parameter is not changed.
 
 ### What the new header is held against
 
