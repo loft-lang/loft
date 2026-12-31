@@ -499,15 +499,16 @@ pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir
     return ex(ir::NdInsert { items: vf_clears }, ir::TyVoid);
   }
   whole = if nfield { "OpReplaceVector" } else { "OpAppendVector" };
-  xb = el_types::base(x.tp);
-  if holder is NdNull || (pd >= 0 && el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE) || ((x.tp is TyOptional) && !nfield) || !(xb is TyVector) || !el_types::is_equal(e, xb, ir::TyVector { inner: inner, dep: [] }) {
+  xt = el_types::unlink(x.tp);
+  xb = el_types::base(xt);
+  if holder is NdNull || (pd >= 0 && el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE) || ((xt is TyOptional) && !nfield) || !(xb is TyVector) || !el_types::is_equal(e, xb, ir::TyVector { inner: inner, dep: [] }) {
     if !(holder is NdNull) && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && (!(xb is TyVector) || !el_types::is_equal(e, xb, ir::TyVector { inner: inner, dep: [] })) {
       if !e.first_pass {
         el_convert::field_store_refusal(e, x.tp, pt, "", el::past_statement(e));
       }
       return ex(ir::NdNull, ir::TyVoid);
     }
-    why = if holder is NdNull { "the record is not a local" } else if pd >= 0 && el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE { "the record is not a plain struct" } else if x.tp is TyOptional { "the value is nullable" } else { "the value is {display_type_name(e, x.tp)}" };
+    why = if holder is NdNull { "the record is not a local" } else if pd >= 0 && el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE { "the record is not a plain struct" } else if xt is TyOptional { "the value is nullable" } else { "the value is {display_type_name(e, x.tp)}" };
     refuse_known(e, x.tp, "a vector field of this record bound whole: {why}");
     return ex(ir::NdNull, ir::TyVoid);
   }
@@ -534,7 +535,7 @@ pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir
       return ex(ir::NdInsert { items: [el_ir::v_set(tmp, ir::NdNull), el::cl(e, whole, [ir::NdVar { n: tmp }, x.code, rt])] + clears + [el::cl(e, whole, [place, ir::NdVar { n: tmp }, rt])] + reidx }, ir::TyVoid);
     },
     NdCall { def_nr } => {
-      pb = if nfield && (x.tp is TyOptional) { null } else { place_buffer_of(e, vars, place, x.code) };
+      pb = if nfield && (xt is TyOptional) { null } else { place_buffer_of(e, vars, place, x.code) };
       if pb != null {
         el_vars::mark_inline(vars, pb!.vr, "buffer_is_the_place");
         el_vars::set_skip_free(vars, pb!.vr, "buffer_is_the_place");
@@ -546,7 +547,7 @@ pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir
   }
   if xb is TyVector {
     tmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: inner, dep: [] });
-    proj = len(el_types::deps(x.tp)) > 0 || len(el_types::deps(el_types::base(x.tp))) > 0 || match el_ir::unspan(x.code) { NdCall { def_nr: pd } => own::is_projection_op(e.b, pd) && env_variable("LOFT_NO_UNTYPED_PROJECTION_COPY") == null, _ => false };
+    proj = len(el_types::deps(xt)) > 0 || len(el_types::deps(xb)) > 0 || match el_ir::unspan(x.code) { NdCall { def_nr: pd } => own::is_projection_op(e.b, pd) && env_variable("LOFT_NO_UNTYPED_PROJECTION_COPY") == null, _ => false };
     fill: vector<ir::Node> = [];
     if proj {
       pre_ncc: vector<ir::Node> = [];

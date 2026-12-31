@@ -90,6 +90,9 @@ pub(crate) fn phase(
         return;
     }
     start();
+    // What follows is work on no file until a pass names one: left standing, the file of the last
+    // function the lints read was given the writing of all the headers (`timeout::file_samples`).
+    loft::timeout::checkpoint_phase("between-passes");
     let end = Instant::now();
     let wall_ms = ms(end.duration_since(begin));
     let mut guard = REPORT.lock().unwrap_or_else(PoisonError::into_inner);

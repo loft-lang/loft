@@ -17,7 +17,6 @@ cures.
 
 | Order | Work | Done when |
 |---|---|---|
-| **after your offer of #3171** | **#3665**, a wrong answer that nothing reports: `todo = [for t in todo[0..len(todo) - 1] { t }]` in a loop loses elements from the second round on, on both backends. The issue names the place: the end of the walk is still read from the list being replaced, while everything else reads the copy. Look at the whole set first: a slice, an open slice, a filter, a nested walk, a field and a list element as the place written. A numbered release has it, so it is no regression. Rust and loft in loft together | the program of the issue answers `[0,2,1]` on both backends and through both halves; a cell for each form |
 | waits for a decision | **#3171**, step 2: A or B of the design on the issue. Step 1 is offered, and the numbers the choice waits for are on the issue | the owner or the merger has chosen, and the row says which |
 
 ## Where new cells go

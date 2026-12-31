@@ -7624,7 +7624,13 @@ fn a_timed_build_keeps_the_cost_of_each_file() {
         "{err}"
     );
     // every part of the front end has its own line, so no time stands in none (loft#3597)
-    for part in ["parse", "scope pass", "lints", "bytecode", "C written"] {
+    for part in [
+        "parse",
+        "scope pass",
+        "lints",
+        "program closed",
+        "C written",
+    ] {
         assert!(
             err.lines()
                 .any(|l| l.starts_with(&format!("  {part} ")) && l.ends_with("this process")),

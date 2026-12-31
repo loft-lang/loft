@@ -27,11 +27,13 @@ use type_hooks;
 
 pub const FACT = "runs_unseen";
 
-// A drop hook or a cascade, with the type it releases.
-struct Hook { d: integer, of: ir::TypeT, met: boolean }
+// A drop hook or a cascade.
+struct Hook { d: integer, met: boolean }
 
-// Per definition whether a call of it may run unseen code, and the types whose drop hook does.
-pub struct Answers { pub runs: vector<boolean>, pub dropped: vector<ir::TypeT> }
+// Per definition whether a call of it may run unseen code, and the drop hooks that do.  The hooks
+// by number, not the types they release: a type may hold code, so a walk of the program that
+// carries these answers could no more be shown apart from the code it walks (`@FR-R-WalkPlain`).
+pub struct Answers { pub runs: vector<boolean>, pub dropped: vector<integer> }
 
 pub fn no_answers() -> Answers {
   Answers { runs: [], dropped: [] }
@@ -39,7 +41,12 @@ pub fn no_answers() -> Answers {
 
 // May the release of a value of type `t` run unseen code, in a drop hook?
 pub fn release_runs(b: ir::Bundle, known: Answers, kids: scope_fn::Kids, t: ir::TypeT) -> boolean {
-  len(known.dropped) > 0 && scope_fn::type_may_hold_in(b, t, known.dropped, kids)
+  len(known.dropped) > 0 && scope_fn::type_may_hold_in(b, t, [for d in known.dropped { scope_fn::base(released(b, d)) }], kids)
+}
+
+// The type the drop hook or cascade `d` releases.
+fn released(b: ir::Bundle, d: integer) -> ir::TypeT {
+  b.data.definitions[d]!.attributes[0]!.typedef[0]!
 }
 
 pub fn of_program(b: ir::Bundle, kids: scope_fn::Kids) -> Answers {
@@ -51,12 +58,12 @@ pub fn of_program(b: ir::Bundle, kids: scope_fn::Kids) -> Answers {
   starts: vector<integer> = [];
   callees: vector<integer> = [];
   hooks: vector<Hook> = [];
-  dropped: vector<ir::TypeT> = [];
+  dropped: vector<integer> = [];
   for d in 0..nd {
     def = &b.data.definitions[d]!;
     def_body = &b.data.bodies[d]!;
     if type_hooks::is_drop_function(def) && len(def.attributes) > 0 && len(def.attributes[0]!.typedef) > 0 {
-      hooks += [Hook { d: d, of: def.attributes[0]!.typedef[0]!, met: false }];
+      hooks += [Hook { d: d, met: false }];
     }
     says = own::placed_fact(b, d, FACT);
     if says != null {
@@ -90,8 +97,8 @@ pub fn of_program(b: ir::Bundle, kids: scope_fn::Kids) -> Answers {
     for h in hooks {
       if !h.met && yes[h.d]! {
         h.met = true;
-        dropped += [scope_fn::base(h.of)];
-        if may_release(b, h.of, bodied, yes, kids) {
+        dropped += [h.d];
+        if may_release(b, released(b, h.d), bodied, yes, kids) {
           grew = true;
         }
       }

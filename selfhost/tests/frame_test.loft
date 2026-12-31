@@ -23,9 +23,14 @@ fn compare_slots(kernel: text) -> integer {
   for line in file("{dir}/{kernel}.slots").lines() {
     if line.starts_with("fn ") {
       fn_name = line[3..len(line) - 1];
-      d = load::definition(b!, fn_name);
-      assert(d != null, "{kernel}: the image has {fn_name}");
-      f = d.variables;
+      f = null;
+      for d in b!.data.definitions {
+        if d.name == fn_name {
+          f = b!.data.bodies[d#index]!.variables;
+          break;
+        }
+      }
+      assert(f != null, "{kernel}: the image has {fn_name}");
       continue;
     }
     words: vector<text> = [];

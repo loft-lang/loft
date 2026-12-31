@@ -997,7 +997,7 @@ pub fn try_place_library(
 
   // Allocate a fresh source number for this placed file and register its definitions.
   keep_source = e.source;
-  el::use_add(e, id);
+  el::use_add_file(e, id, f);
   placed_src = e.source;
   e.source = keep_source;
   el::note_source_file(e, placed_src, f);
