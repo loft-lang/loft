@@ -445,6 +445,20 @@ impl Parser {
         own
     }
 
+    /// `@FR-O-Detach` — an operand of `code + parts` that reads the local this value replaces
+    /// reads a copy taken ahead of the mint (`g = if c { [8] } else { g + [i] }` in a loop,
+    /// loft#3679).  Answers the copy's statements.
+    fn snapshot_joined(
+        &mut self,
+        elm_tp: &Type,
+        code: &mut Value,
+        parts: &mut [(Value, Type)],
+    ) -> Vec<Value> {
+        let mut reads: Vec<&mut Value> = vec![code];
+        reads.extend(parts.iter_mut().map(|(part, _)| part));
+        self.snapshot_replaced_local(elm_tp, &mut reads, false)
+    }
+
     pub(crate) fn parse_append_vector(
         &mut self,
         code: &mut Value,
@@ -506,11 +520,7 @@ impl Parser {
             // (`@FR-Col-Concat`).
             let vec = self.create_unique("vec", &tp.without_deps());
             let elm_tp = tp.content();
-            // `@FR-O-Detach` — an operand that reads the local this value replaces reads a copy
-            // taken ahead of the mint (`g = if c { [8] } else { g + [i] }` in a loop, loft#3679).
-            let mut reads: Vec<&mut Value> = vec![&mut *code];
-            reads.extend(parts_own.iter_mut().map(|(part, _)| part));
-            ls.extend(self.snapshot_replaced_local(&elm_tp, &mut reads, false));
+            ls.extend(self.snapshot_joined(&elm_tp, code, &mut parts_own));
             let db_ops = self.vector_db(&elm_tp, vec);
             // @FR-Col-Concat — a concat in an expression is a value of its own: a fresh
             // vector the parts are appended to, read like any other block value.

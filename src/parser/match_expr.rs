@@ -2376,13 +2376,7 @@ impl Parser {
         // ANDed onto the pattern's own tests below, so a false guard fails the arm and
         // selection moves on, exactly as on an enum arm.
         let user_guard = self.parse_optional_guard();
-        if let Some(at) = arm_at {
-            let named = |rows: &[StructRow]| -> Vec<Cover> {
-                let whole = |row: &StructRow| Cover::Named("_".to_string(), row.clone());
-                rows.iter().map(whole).collect()
-            };
-            self.warn_unreachable(&named(open_rows), &named(&rows), at);
-        }
+        self.warn_unreachable_rows(open_rows, &rows, arm_at);
         if user_guard.is_none() {
             open_rows.append(&mut rows);
         }

@@ -60,7 +60,7 @@ impl Cover {
             let c = u32::try_from(c).ok().and_then(char::from_u32);
             format!("'{}'", c.unwrap_or('?'))
         };
-        let list = |of: &[Cover], sep: &str| {
+        let all = |of: &[Cover], sep: &str| {
             let of: Vec<String> = of.iter().map(Cover::shown).collect();
             of.join(sep)
         };
@@ -71,8 +71,8 @@ impl Cover {
             Cover::Span(false, lo, hi) => to(lo.to_string(), hi.to_string(), true),
             Cover::Decimals(lo, hi, last) => to(lo.to_string(), hi.to_string(), *last),
             Cover::Text(s) => format!("\"{s}\""),
-            Cover::Any(of) => list(of, " | "),
-            Cover::Tuple(cells) => format!("({})", list(cells, ", ")),
+            Cover::Any(of) => all(of, " | "),
+            Cover::Tuple(cells) => format!("({})", all(cells, ", ")),
             Cover::Named(name, fields) => {
                 let of: Vec<String> = fields
                     .iter()
@@ -99,7 +99,7 @@ impl Cover {
             (Cover::Every, _) => true,
             (Cover::Span(a, lo, hi), Cover::Span(b, from, to)) => a == b && lo <= from && to <= hi,
             (Cover::Decimals(lo, hi, last), Cover::Decimals(from, to, with)) => {
-                lo <= from && (to < hi || (to == hi && (*last || !with)))
+                lo <= from && (to < hi || (to <= hi && (*last || !with)))
             }
             (Cover::Text(a), Cover::Text(b)) => a == b,
             (Cover::Named(a, fields), Cover::Named(b, named)) => {
@@ -359,6 +359,21 @@ impl Parser {
             return Some(Cover::Span(true, i64::from(c), i64::from(c)));
         }
         self.lexer.has_cstring().map(Cover::Text)
+    }
+
+    /// `warn_unreachable` for the arm of a plain struct, whose rows name no variant.
+    pub(super) fn warn_unreachable_rows(
+        &mut self,
+        earlier: &[StructRow],
+        arm: &[StructRow],
+        at: Option<&Position>,
+    ) {
+        let whole = |row: &StructRow| Cover::Named("_".to_string(), row.clone());
+        if let Some(at) = at {
+            let earlier: Vec<Cover> = earlier.iter().map(whole).collect();
+            let arm: Vec<Cover> = arm.iter().map(whole).collect();
+            self.warn_unreachable(&earlier, &arm, at);
+        }
     }
 
     /// `@FR-M-Match` — selection takes the first arm that matches, so an arm whose every pattern
