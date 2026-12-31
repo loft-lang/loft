@@ -1,0 +1,242 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @PLN91 — does the store of a local always run once its build has begun?  A move builds the
+// local in the place its last use stores it in, so the place is written where the build stands: a
+// store under an `if` that is not taken, or behind a `break`, `continue` or `return`, would be
+// made all the same (`@FR-R-MoveLast`, `@FR-E-Asgn`).  One question for every move rewrite.
+//
+// The same walk asks `scope_move_seen` whether anything reads the place between the two.
+// Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use scope_move_seen;
+
+// The operator that mints a record, the copy that ends a source's life, and which argument of
+// that copy is the source.
+pub struct Store {
+  pub mint: integer,
+  pub op: integer,
+  pub src_arg: integer
+}
+
+// What a walk of one function's code found about the sources asked for.
+pub struct Reach {
+  // The store stands in another arm or loop than the build.
+  pub apart: vector<integer>,
+  // A `break` or `continue` stands between the build and the store.
+  pub jumped: vector<integer>,
+  // A `return` stands between them.
+  pub returned: vector<integer>,
+  // Something reads the place between them.
+  seen: vector<integer>
+}
+
+// A source whose build has begun and whose store has not run yet, with the loops around the
+// build, and all regions: a loop, an arm, a part that may run any number of times.
+struct Open {
+  src: integer,
+  loops: integer,
+  regions: integer
+}
+
+struct Walk {
+  sources: vector<integer>,
+  store: Store,
+  places: vector<scope_move_seen::Place>,
+  loops: integer,
+  regions: integer,
+  open: vector<Open>,
+  found: Reach
+}
+
+// Walk `code` in the order it runs, for the sources whose life `store` ends.
+pub fn reach(b: ir::Bundle, code: vector<ir::Node>, sources: vector<integer>, store: Store, places: vector<scope_move_seen::Place>) -> Reach {
+  w = Walk {
+    sources: sources,
+    store: store,
+    places: places,
+    loops: 0,
+    regions: 0,
+    open: [],
+    found: Reach { apart: [], jumped: [], returned: [], seen: [] }
+  };
+  if len(sources) > 0 {
+    for n in code {
+      step(b, n, w);
+    }
+    close_to(w, -1);
+  }
+  w.found
+}
+
+// The sources that may not be built in their place: the store does not always run once the build
+// has begun, or, where `places` names the place, something reads it in between.
+pub fn not_built_in_place(b: ir::Bundle, code: vector<ir::Node>, sources: vector<integer>, store: Store, places: vector<scope_move_seen::Place>) -> vector<integer> {
+  r = reach(b, code, sources, store, places);
+  r.apart + r.jumped + r.returned + r.seen
+}
+
+// How often each variable is named in `n`, an empty bind (`v = null`) aside.
+pub fn count_names(n: ir::Node, out: vector<integer>) {
+  v = match n {
+    NdSet { var, inner } => {
+      if scope_fn::unspan(inner) is NdNull {
+        return;
+      }
+      var
+    },
+    NdVar { n: x } => x,
+    NdCallRef { var } => var,
+    NdTupleGet { var } => var,
+    NdTuplePut { var } => var,
+    NdFnRef { var } => var,
+    _ => -1
+  };
+  if v >= 0 && v < len(out) {
+    out[v] += 1;
+  }
+  for c in scope_fn::children(n) {
+    count_names(c, out);
+  }
+}
+
+fn step(b: ir::Bundle, n: ir::Node, w: Walk) {
+  match n { NdSpan { inner } => { step(b, inner, w); return; }, _ => {} }
+  if reads(b, n, w) {
+    return;
+  }
+  match n {
+    NdIf { cond, t, f } => {
+      step(b, cond, w);
+      region(b, [t], w);
+      region(b, [f], w);
+    },
+    NdLoop { block } => {
+      w.loops += 1;
+      region(b, block[0]!.operators, w);
+      w.loops -= 1;
+    },
+    NdParallel { arms } => region(b, arms, w),
+    NdIter { create, next, init } => region(b, [create, next, init], w),
+    NdReturn { inner } => {
+      step(b, inner, w);
+      for o in w.open {
+        note(w.found.returned, o.src);
+      }
+    },
+    NdBreak { n: level } => jump(w, level),
+    NdContinue { n: level } => jump(w, level),
+    NdSet { var, inner } => {
+      step(b, inner, w);
+      if !(scope_fn::unspan(inner) is NdNull) {
+        begin(w, var);
+      }
+    },
+    NdCall { def_nr, args } => call(b, def_nr, args, w),
+    _ => for c in scope_fn::children(n) { step(b, c, w); }
+  }
+}
+
+fn note(to: vector<integer>, src: integer) {
+  if !scope_fn::has(to, src) {
+    to += [src];
+  }
+}
+
+fn jump(w: Walk, level: integer) {
+  ends = max(w.loops - level, 0);
+  for o in w.open {
+    if ends <= o.loops {
+      note(w.found.jumped, o.src);
+    }
+  }
+}
+
+// Note the sources whose place `n` reads; true where `n` is a place, all of it walked.
+fn reads(b: ir::Bundle, n: ir::Node, w: Walk) -> boolean {
+  if len(w.open) == 0 || len(w.places) == 0 {
+    return false;
+  }
+  r = scope_move_seen::place_read(b, n);
+  for at in w.places {
+    if (r.root >= 0 && scope_move_seen::shows(at, r)) || (r.root < 0 && scope_move_seen::reaches(at, n)) {
+      for o in w.open {
+        if o.src == at.src {
+          note(w.found.seen, at.src);
+        }
+      }
+    }
+  }
+  if r.root < 0 {
+    return false;
+  }
+  for s in r.side {
+    step(b, s, w);
+  }
+  true
+}
+
+fn var_at(args: vector<ir::Node>, i: integer) -> integer {
+  if i >= len(args) {
+    return -1;
+  }
+  match scope_fn::unspan(args[i]!) { NdVar { n } => n, _ => -1 }
+}
+
+// The mint of a source begins its build, its store ends it.
+fn call(b: ir::Bundle, op: integer, args: vector<ir::Node>, w: Walk) {
+  if op == w.store.mint {
+    begin(w, var_at(args, 0));
+  }
+  // (The store names the place itself, and reads nothing of it.)
+  if op == w.store.op {
+    src = var_at(args, w.store.src_arg);
+    for i in 0..len(w.open) {
+      if w.open[i].src == src {
+        if w.open[i].regions != w.regions {
+          note(w.found.apart, src);
+        }
+        w.open.remove(i);
+        break;
+      }
+    }
+  }
+  for a in args {
+    step(b, a, w);
+  }
+}
+
+fn begin(w: Walk, src: integer) {
+  if src < 0 || !scope_fn::has(w.sources, src) {
+    return;
+  }
+  w.open = [for o in w.open if o.src != src { Open { ..o } }];
+  w.open += [Open { src: src, loops: w.loops, regions: w.regions }];
+}
+
+// A part of the code that does not run exactly once with what stands around it: a source begun in
+// it and not stored in it is stored somewhere else, if at all.
+fn region(b: ir::Bundle, inside: vector<ir::Node>, w: Walk) {
+  around = w.regions;
+  w.regions += 1;
+  for n in inside {
+    step(b, n, w);
+  }
+  w.regions = around;
+  close_to(w, around);
+}
+
+fn close_to(w: Walk, around: integer) {
+  kept: vector<Open> = [];
+  for o in w.open {
+    if o.regions > around {
+      note(w.found.apart, o.src);
+    } else {
+      kept += [Open { ..o }];
+    }
+  }
+  w.open = kept;
+}

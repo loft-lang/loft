@@ -1,6 +1,7 @@
 // Copyright (c) 2022-2025 Jurjen Stellingwerff
 // SPDX-License-Identifier: LGPL-3.0-or-later
 
+use super::left_values::{IN_RECORD, IN_TEXT};
 use super::{
     AmpHead, DefType, HashSet, IntegerSpec, Level, LexItem, LexResult, Mode, OUTPUT_DEFAULT,
     OutputState, Parser, Position, RebuildWatch, SKIP_TOKEN, SKIP_WIDTH, ToString, Type, Value,
@@ -4508,6 +4509,7 @@ impl Parser {
             // arguments, and those do target (`"{take("x{n}")}"`).
             let saved_in_fmt = self.in_format_expr;
             self.in_format_expr = true;
+            let around = self.stands_in(IN_TEXT);
             let saved_expected = std::mem::replace(&mut self.expected, Type::Unknown(0));
             // `@FR-F-Interp` — a hole holds an expression.  An empty one (`"{}"`) is almost always
             // a literal pair of braces the author meant; parsed as an expression it reported
@@ -4531,6 +4533,7 @@ impl Parser {
                 self.expression(&mut format)
             };
             self.expected = saved_expected;
+            self.stands_again(around);
             self.in_format_expr = saved_in_fmt;
             // `@FR-F-FaultSafe` (@C142) — formatting never traps: a fault in the hole yields
             // the null VALUE (no op halts, @C80) and the hole renders it as a plain `null`.
@@ -5629,6 +5632,7 @@ impl Parser {
             // A `&vector` ends on its length, as the vector does (`walk_link_as_vector`).
             Self::walk_link_as_vector(&mut in_type);
             let orig_coll_expr = expr.clone();
+            let slice_subj = self.slice_source(&expr);
             let walk_src = self.extract_walk_source(&expr, &in_type);
             // A keyed source is walked through its snapshot here as in a `for` statement and a
             // comprehension (`keyed_snapshot`, the one home).  Without it `"{for e in h {…}}"`
@@ -5657,6 +5661,7 @@ impl Parser {
                     .set_name(crate::variables::VarName::written(&src_id), for_var);
             }
             self.vars.defined(for_var);
+            self.mark_constant_view(for_var, slice_subj.as_ref().unwrap_or(&orig_coll_expr));
             let walk_active = self.begin_walk_replace(walk_src.as_ref().map(|(s, ..)| s));
             let if_step = self.loop_filter();
             // The source as written, before `iterator` rewrites it: a vector walk ends on its
@@ -8906,7 +8911,9 @@ impl Parser {
         if !self.enter_depth() {
             return Type::Unknown(0);
         }
+        let around = self.stands_in(IN_RECORD);
         let t = self.parse_object_inner(td_nr, code);
+        self.stands_again(around);
         self.leave_depth();
         t
     }

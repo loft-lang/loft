@@ -680,6 +680,9 @@ pub(crate) struct CaptureBuilds {
     /// the field again and release the record it replaces, so that record ends before the frame
     /// that owns what it captured: it BORROWS its captures and the frame keeps their release.
     pub(crate) handed_host: crate::fxhash::FxHashSet<u32>,
+    /// loft#3642 — the closure record LOCALS the body never builds a record in: what the first
+    /// reading of a literal the parser reads twice left behind.  They took no store over.
+    pub(crate) never_built: crate::fxhash::FxHashSet<u16>,
     /// `(record, capture)`: a record that stays in the frame over a local that another record,
     /// which may leave, captured too (`scopes::capture_adoption::stays_beside_a_leaver`).
     pub(crate) stays_beside_a_leaver: crate::fxhash::FxHashSet<(u32, u16)>,
@@ -1949,6 +1952,20 @@ impl Function {
         if (variable as usize) < self.variables.len() {
             self.variables[variable as usize].was_loop_var = true;
         }
+    }
+
+    /// The loops a jump of `level` ends: the current one and the `level` around it.
+    pub(crate) fn loops_out(&self, level: u16) -> Vec<u16> {
+        let mut at = self.current_loop;
+        let mut out = Vec::new();
+        for _ in 0..=level {
+            let Some(l) = self.loops.get(at as usize) else {
+                break;
+            };
+            out.push(at);
+            at = l.inside;
+        }
+        out
     }
 
     /// Record that `variable` serves as a loop's variable WITHOUT making a loop current — the

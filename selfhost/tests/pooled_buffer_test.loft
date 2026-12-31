@@ -1,0 +1,86 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — a buffer that is used again is emptied first, by the type it is made as (@FR-R-Rebind, @FR-O-LazyBuffer).
+// CHANNEL: the listing of `1549-pooled-buffer-release-cells.loft`, the types the release and the making name.
+// WITNESS: a release of another type, or none, is told with the function's listing.
+// HOLDS: `n_c8`, a record of numbers alone, which owns nothing and so is released nowhere.
+// ARMED: `LOFT_NO_IR_VALUE_RECORD` shows the record of numbers in a buffer; without it, it is a tuple.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use process;
+use said;
+use forms;
+
+fn listing(with: const vector<text>) -> text {
+  c: process::Command = "x";
+  c.argv = ["env"] + with;
+  c.argv += [said::beside(), "introspect", "{source_dir()}/../../doc/claude/plans/164-activation-arena/bytecode-comparisons/1549-pooled-buffer-release-cells.loft"];
+  c.refused = "";
+  r = c.run(timeout: 240000);
+  assert(r.code == 0, "{with}: {r.code}\n{r.stderr}");
+  r.stdout
+}
+
+fn part(all: text, name: text) -> text {
+  at = all.find("fn {name}(") ?? 0;
+  rest = all[at..];
+  assert(rest.starts_with("fn {name}("), "{name} is not listed");
+  rest[..rest.find("}}#block(1)") ?? 0]
+}
+
+// What stands behind the first `head` of a text.
+fn behind(body: text, head: text) -> text { body[(body.find(head) ?? 0) + len(head)..] }
+
+// The number a text begins with.
+fn number(t: text) -> integer {
+  n = 0;
+  for c in t { if c < '0' || c > '9' { break; } n = n * 10 + (c as integer - 48); }
+  n
+}
+
+// The types that follow each `head`.
+fn types_after(body: text, head: text) -> vector<integer> {
+  got: vector<integer> = [];
+  rest = body;
+  for _ in 0..forms::count(body, head) {
+    rest = behind(rest, head);
+    got += [number(rest)];
+  }
+  got
+}
+
+fn made(body: text) -> vector<integer> {
+  got = types_after(body, "OpDatabase(__ref_1(1), ");
+  for l in body.split('\n') {
+    if l.contains("__ref_1(1)") && l.contains("= OpPlaceRecord(") { got += [number(behind(behind(l, "= OpPlaceRecord("), ", "))]; }
+  }
+  got
+}
+
+fn test_a_buffer_used_again_is_released_by_the_type_it_is_made_as() {
+  all = listing([]);
+  for name in ["n_c1", "n_c2", "n_c3", "n_c4", "n_c5", "n_c6", "n_c9", "n_c10", "n_c11"] {
+    body = part(all, name);
+    released = types_after(body, "OpClear(__ref_1(1), ");
+    // (The bit above the type says that the store is emptied whole.)
+    assert(len(released) == 1 && (released[0]! & 32768) != 0, "{name} releases {released}\n{body}");
+    assert([released[0]! & 32767] == made(body), "{name} releases {released} and makes {made(body)}\n{body}");
+  }
+}
+
+fn test_a_record_of_numbers_is_released_nowhere() {
+  body = part(listing(["LOFT_NO_IR_VALUE_RECORD=1"]), "n_c8");
+  assert(!body.contains("OpClear(__ref_1(1), ") && len(types_after(body, "OpDatabase(__ref_1(1), ")) == 1, body);
+  body = part(listing([]), "n_c8");
+  assert(!body.contains("__ref_") && body.contains(":(integer, integer) = n_mk_p("), body);
+}
+
+fn test_a_variant_is_released_by_the_type_of_its_enum() {
+  all = listing([]);
+  caller = part(all, "n_c12");
+  released = types_after(caller, "OpClear(__ref_1(1), ");
+  assert(len(released) == 1 && [released[0]! & 32767] == types_after(caller, "OpDatabase(__ref_1(1), "), caller);
+  variants = types_after(part(all, "n_mk_shape"), "OpDatabase(__retbuf(0), ");
+  assert(len(variants) > 0, "no variant is made in the buffer");
+  for v in variants { assert(v != (released[0]! & 32767), "a variant is made as its enum, {v}"); }
+}

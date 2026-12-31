@@ -1,0 +1,16 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — what the compiler makes of a program, read in its own listing (`introspect`), in the C it writes and in the
+// traces of its rewrites: which bind is a move, which walk is counted, which copy is one append.
+// The cases are `said/calls_listings.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: the lines of one function that a case names, by presence, absence, order or number.
+// WITNESS: a line that is missing, or is there too often, is printed with its number.
+// HOLDS: every line of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+fn test_what_the_compiler_makes_of_a_program() { called::part_holds("calls_listings", 44, 0, 3); }
+fn test_what_the_compiler_makes_of_a_program_second() { called::part_holds("calls_listings", 44, 1, 3); }
+fn test_what_the_compiler_makes_of_a_program_third() { called::part_holds("calls_listings", 44, 2, 3); }

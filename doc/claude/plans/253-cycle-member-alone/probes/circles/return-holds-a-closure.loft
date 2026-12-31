@@ -1,0 +1,10 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Copy`.  A record that holds a closure answered through a circle.
+// EXPECT: 6 7
+
+struct C { f: fn(integer) -> integer }
+fn ca(c: C, k: integer) -> C { if k <= 0 { return c; } cb(c, k - 1) }
+fn cb(c: C, k: integer) -> C { if k <= 0 { return c; } ca(c, k - 1) }
+fn main() { t = 5; a = C { f: fn(n: integer) -> integer { n + t } }; x = ca(a, 3); println("{x.f(1)} {a.f(2)}"); }

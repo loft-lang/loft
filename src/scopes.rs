@@ -111,7 +111,9 @@ mod convert;
 mod delivery;
 mod displaced_closure;
 pub(crate) use closure_keep::value_may_carry_fnref;
-pub(crate) use displaced_closure::{answer_is_the_callers, answers_own_closure, released_here};
+pub(crate) use displaced_closure::{
+    answer_is_the_callers, answers_own_closure, leaves, released_here,
+};
 pub(crate) use held_answer::{any_exit, fold_held_answer, hands_back};
 pub(crate) use outlived_closures::held_by;
 pub(crate) use wrapped_builds::{leaves_with, name_built_arguments};
@@ -150,6 +152,8 @@ mod nameless_parts;
 mod leak_check;
 mod leaving_exit;
 mod move_elide;
+mod move_reach;
+mod move_seen;
 mod nested_ref_args;
 mod owner_handover;
 mod par_safety;
@@ -1472,10 +1476,57 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
     // `@FR-H-TextReplace` — an assignment to a text field releases the text it replaces only
     // where no borrow of that text can be live; every other site writes without releasing.
     text_replace::admit(data, &fresh);
+    lay_out_closure_frames(data, &fresh);
     // `LOFT_VAR_TABLE=<fn substring>` — the variable table beside the IR dump, with
     // each type dep resolved to `name(index)`.  Observer only; a no-op when unset.
     crate::variables::dump_var_tables(data, 0);
     crate::use_analysis::unpin_return_classes(data, &fresh);
+}
+
+/// `@FR-H-Free` — lay out again the frame of each function where a closure record's local shares its
+/// slot with a local that lives beside it: the passes above read record locals where they place a
+/// release, later than the body the first layout saw.  A record local dead by that layout lent its
+/// slot to the record a write displaces, so the two compared equal and the displaced one was never
+/// released (loft#3470).  Every other frame stays as it was laid out.
+/// `LOFT_NO_RECORD_FRAME_LAYOUT=1` keeps the first layout.
+fn lay_out_closure_frames(data: &mut Data, fresh: &[u32]) {
+    if crate::env_once!(crate::keys::env_set("LOFT_NO_RECORD_FRAME_LAYOUT")) {
+        return;
+    }
+    for &d_nr in fresh {
+        let vars = &data.definitions[d_nr as usize].variables;
+        if (0..vars.count()).any(|v| capture_builds::is_record_local(vars, v)) {
+            let laid_out = vars.clone();
+            compute_function_intervals(data, d_nr);
+            if record_shares_a_live_slot(&data.definitions[d_nr as usize].variables) {
+                assign_function_slots(data, d_nr);
+            } else {
+                data.definitions[d_nr as usize].variables = laid_out;
+            }
+        }
+    }
+}
+
+/// Does a closure record's local share stack bytes with a local that is live beside it?
+fn record_shares_a_live_slot(vars: &Function) -> bool {
+    let span = |v: u16| {
+        let from = vars.stack(v);
+        let width = vars.size(v, &Context::Variable);
+        (from != u16::MAX && vars.first_def(v) != u32::MAX && width > 0)
+            .then(|| (u32::from(from), u32::from(from) + u32::from(width)))
+    };
+    (0..vars.count())
+        .filter(|&r| capture_builds::is_record_local(vars, r))
+        .any(|r| {
+            span(r).is_some_and(|(rf, rt)| {
+                (0..vars.count()).any(|w| {
+                    w != r
+                        && span(w).is_some_and(|(f, t)| rf < t && f < rt)
+                        && vars.first_def(r) <= vars.last_use(w)
+                        && vars.first_def(w) <= vars.last_use(r)
+                })
+            })
+        })
 }
 
 /// The live intervals of `d_nr`'s variables, computed off its FINAL body — the input

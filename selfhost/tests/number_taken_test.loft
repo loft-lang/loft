@@ -1,0 +1,49 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — a constant that happens to equal a function's number is a number: a link handed beside a function value that
+// has that number still reaches its place (@FR-B-Ref-Reshape).
+// CHANNEL: what the program prints, for a constant on both sides of the number the listing gives.
+// WITNESS: `h.els[0].v`, 1 where the write went to a copy.
+// HOLDS: the walk of the list, 1 long, and the constant itself.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use process;
+use said;
+
+fn program(k: integer) -> text {
+  `
+struct El {{ v: integer }}
+struct Hold {{ els: vector<El> }}
+fn lit() -> integer {{ {k} }}
+fn count(h: Hold) -> integer {{ len(h.els) }}
+fn walk(h: Hold, visit: fn(Hold) -> integer) -> integer {{ visit(h) }}
+fn named(e: El, h: Hold) -> integer {{ r = walk(h, count); e.v += 100; r }}
+fn main() {{ h = Hold {{ els: [El {{ v: 1 }}] }}; r = named(h.els[0], h); println("{{r}} {{lit()}} {{h.els[0].v}}"); }}
+`
+}
+
+fn ran(dir: text, mode: text, k: integer) -> text {
+  _ = file("{dir}/number.loft").write(program(k));
+  c: process::Command = "x";
+  c.argv = ["env", "LOFT_NO_CACHE=1", said::beside(), mode, "{dir}/number.loft"];
+  c.refused = "";
+  r = c.run(timeout: 240000);
+  assert(r.code == 0, "{k}: {r.code}\n{r.stderr}");
+  r.stdout
+}
+
+fn test_a_constant_that_equals_a_functions_number_takes_no_function() {
+  dir = "{temp_dir() ?? "."}/loft_number_taken_{ticks()}";
+  _ = mkdir_all(dir);
+  all = ran(dir, "introspect", 0);
+  call = all[(all.find("= n_walk(") ?? 0)..];
+  // (The last word of the call's arguments: `h(0), 921i32)`.)
+  args = call[..call.find("i32)") ?? 0];
+  nr = (args[(args.rfind(" ") ?? 0) + 1..] as integer ?? 0);
+  assert(nr > 100, "`count` is handed by its number: {args}");
+  for k in nr - 1..nr + 5 {
+    out = ran(dir, "--interpret", k).trim();
+    assert(out == "1 {k} 101", "a constant {k} beside `count` = {nr}: {out}");
+  }
+  said::clear_dir(dir);
+}

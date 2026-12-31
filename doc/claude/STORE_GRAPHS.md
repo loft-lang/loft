@@ -88,7 +88,9 @@ most of them — an unknown local draws no finding, so this too only drops findi
   the struct's node names in a slot of its own (`src/store_records/hosted.rs`): what it captured is
   reached from `h`, leaves with `h` and ends with the cascade of `h`, a read of the field's place
   names that node, and `OpEqRef` tells two such records apart.  A field no build here wrote stays
-  unknown (`@FR-L-CapOwn`; `LOFT_RECORDS_NO_HOSTED_RECORD=1` keeps none);
+  unknown (`@FR-L-CapOwn`; `LOFT_RECORDS_NO_HOSTED_RECORD=1` keeps none).  A return that answers
+  `h` hands that record out, so a capture its cascade frees must not be freed by then
+  (`LOFT_RECORDS_NO_HOSTED_ANSWER=1` does not look), and `OpClearKeyed` of the field empties it;
 - a local handed to a record's slot (`OpSetDbRef(r, off, x)`) or to another name
   (`OpRefAlias(x)`) is a read of `x`, as the records count it (a parameter's store is not
   judged there);

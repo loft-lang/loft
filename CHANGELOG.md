@@ -1248,10 +1248,47 @@ function that moves the list.  `c` is a copy from the move on now, as it was wit
 statement that both moves the list and writes to the place the pattern found, `c += [grow(e)]` or `r.l = grow(e)`: write
 `x = grow(e);` before the pattern (loft#3533).
 
+**A struct with a closure, named and then written over another one, releases each closure once.**  With
+`z = made(8); h.k = z`, where `h.k` held a closure already, the new closure was released by `z` and again by `h`, and the
+hook of what it captured ran twice (loft#3565).  Where the function built `z` itself, the interpreter did not release what
+the replaced closure had captured (loft#3470).  Both also under an `if` and in a loop.
+
+**A write into a constant is refused in every spelling.**  With `ROWS = [P { n: 1 }]` at the top of a file,
+`ROWS[0]!.n = 9`, `PRIMES.remove(0)`, `ROWS.sort_by(…)`, `for e in ROWS { e.n = 9 }` and
+`match ROWS[0]! { p: _ => { p.n = 9; } }` compiled, and a compiled program
+then changed the constant for everything that read it later.  Each is now refused when the program is built, as
+`ROWS[0].n = 9` was; bind the constant to a local first (`v = ROWS`), which copies, and write that.  A function value
+that writes its parameter (`f(ROWS[0]!)`) gets a copy, as a function called by name does (#3631).
+
+**A record chosen between two calls is released once.**  `[for x in l { if k { made(x) } else { kept(x) } }]` never
+released the records of a `kept` that answers its argument on one path and a new record on another, and a name given such
+a choice twice released one twice, which stopped the program.  A choice of which one arm is such a call, given to a name
+that gets a new record later, to a member of a tuple or to an argument in a tuple, never released it either (loft#3643).
+
 **A value bound with a plain name keeps its value where a closure or a drop hook writes the place.**  After
 `x = s.items[0]!`, a function that wrote `s` through a closure it made itself changed `x` along (loft#3630), and so did
 an `operator drop` that calls a closure, at the end of a block or in a function that was handed `s` (loft#3627).  And
 such a value is copied less often: a call that only keeps a function value, or hands it on, costs no copy.
+
+**An assignment that is left writes nothing.**  `v += [x, if x == 3 { continue; } else { 9 }]` left a lone 3 in
+`v`, and `break`, `return` and `?? continue` did the same, in a text, a list, a record, a tuple and a keyed list, with
+`=` and with `+=`.  `t = "<{x}{y ?? continue}>"` left half a text, and `v = f(x) ?? continue` an empty list.  The
+place keeps what it held now (loft#3604).
+
+**A list or record that a local builds reaches its place only where the assignment runs.**  In
+`l = [1, 2]; if ready { s.v = l; }` the list could already be in `s.v` when `ready` was false (loft#3606), and a read
+of `s.v` between the two saw the new list instead of the old one (loft#3612).
+
+A call that answers a tuple, in a loop, with an argument that ends the round (`(a, l) = pair(x, if x == 3 { continue; }
+else { 9 })`), ended the interpreted program with "a store was freed twice". It runs now.
+
+**A `return` inside a value gives the caller a copy in a generic function too.**  In `fn pick<T>(…) -> T` the line
+`z = if done { return b; } else { a };` handed up `b` itself, and a program with a list or a record crashed or
+released it twice.  A name that a `match` or an `if` writes in a loop, with an arm that ends in `continue` or
+`break`, was released twice as well (`z = match x { 3 => { continue; }, _ => a };`).
+
+**A block may open with a declaration where a record is expected.**  `p: P = { t: P = make(); t }` was refused with
+"Unknown field P.t".
 
 **A loop over a key range reads its source once.**  `for p in made().a[1..9] { … }` called `made` again at
 every step, and `v[i]!.a[1..9]` went on in another collection when the loop's body changed `i`.  The same
@@ -1296,6 +1333,11 @@ value; it is the same for a value that moved into a list, a tuple, a variant or 
 the function.**  In `{ gd = Guard { g: fn() { … s.n … }, … }; }` the end of the block released `s` along with `gd`, so the
 function read a released record after it, and released it again at its own end (loft#3629).  Such a struct
 handed to a function that copies it was released twice in the same way (loft#3628).
+
+**A function may name a record with an `operator drop` and a closure in a field before it answers it.**  In
+`fn make() -> Guard { s = Shelf { … }; gd = Guard { g: fn() { … s.n … }, … }; gd }` the function released `s` although the
+closure took it along, and the caller released it again.  It showed only for some numbers of locals in the function
+(loft#3642).
 
 **A list appended to the hash of an absent record goes nowhere in the interpreter too.**  `e.k[7].h += q` and
 `e.k[7].h = q`, with no record 7, stopped the interpreter; a compiled program went on (loft#3581).

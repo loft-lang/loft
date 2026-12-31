@@ -1183,7 +1183,13 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
     } else if owned_ref && (rhs_reads_v || rhs_is_new_record || nullable_local || reads_view) {
         DisplacedFree::Stash
     } else if let Some(witness) = pre {
-        DisplacedFree::Pre { witness }
+        // `@FR-E-Asgn` — where a `break`, `continue` or `return` can leave the value, `v` keeps
+        // what it held: released first, the next free of `v` would release that store again.
+        if crate::ir_shape::can_leave(value) {
+            DisplacedFree::Stash
+        } else {
+            DisplacedFree::Pre { witness }
+        }
     } else {
         DisplacedFree::None
     };
@@ -1281,34 +1287,44 @@ pub fn re_bind(data: &Data, d_nr: u32, function: &Function, v: u16, value: &Valu
         && entry_w.is_none()
         && !function.is_captured(v)
         && !crate::keys::env_set("LOFT_NO_STASH_DISTINCT")
-        && stash_carrier(function, v, value, rb.buffer_witness)
-            .is_none_or(|w| witness_is_this_statements(data, d_nr, function, v, value, w));
+        && stash_carriers(data, function, v, value, rb.buffer_witness)
+            .into_iter()
+            .all(|w| witness_is_this_statements(data, d_nr, function, v, value, w));
     rb
 }
 
-/// The compiler temporary whose store `v = value` hands `v`, which `v` may already hold from an
+/// The compiler temporaries whose stores `v = value` may hand `v`, one for each arm of a choice,
+/// which `v` may already hold from an
 /// earlier pass of the frame: a call's return buffer (`buffer_witness`), or the local a value
 /// answers as its tail — a record literal built in a buffer of its own (`{#Object …;
 /// __ref_p2_N}`), as an arm of a choice that may answer null builds it.  The frame re-uses that
 /// buffer, so in a loop the stash and the new value can be one store, and a plain free of the
 /// stash released the value just bound (`@FR-H-FreeTwice`).  `LOFT_NO_STASH_DISTINCT_TAIL=1`
 /// reads only the call's buffer, as before.
-fn stash_carrier(
+fn stash_carriers(
+    data: &Data,
     function: &Function,
     v: u16,
     value: &Value,
     buffer_witness: Option<u16>,
-) -> Option<u16> {
-    buffer_witness.or_else(|| match delivered_tail(value) {
-        Value::Var(w)
-            if *w != v
-                && function.is_compiler_generated(*w)
-                && !crate::keys::env_set("LOFT_NO_STASH_DISTINCT_TAIL") =>
-        {
-            Some(*w)
-        }
-        _ => None,
-    })
+) -> Vec<u16> {
+    if let Some(w) = buffer_witness {
+        return vec![w];
+    }
+    if crate::keys::env_set("LOFT_NO_STASH_DISTINCT_TAIL") {
+        return Vec::new();
+    }
+    match delivered_tail(value).unspan() {
+        Value::Var(w) if *w != v && function.is_compiler_generated(*w) => vec![*w],
+        Value::If(_, yes, no) => [yes, no]
+            .into_iter()
+            .flat_map(|arm| {
+                let buffer = function.displaced_buffer_witness(v, arm, data);
+                stash_carriers(data, function, v, arm, buffer)
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// Can the store `w` holds reach `v` only through the bind `v = value` itself, and has that bind

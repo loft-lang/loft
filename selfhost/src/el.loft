@@ -63,6 +63,9 @@ pub struct Capture {
   // A `const` name whose value the closure shares (loft#1540), bound here or relayed from one:
   // the record's field is read-only.
   pub constant: boolean = false,
+  // `@FR-H-WriteLocked-Static`: the top-level constant the value lies in (the variable of a loop over
+  // one), bound here or relayed.
+  pub of_constant: text = "",
   // `@FR-N-Guard`: proven present where the lambda is written, which holds for the capture.
   pub present: boolean = false,
   // `@FR-B-Scope`: the captured variable's own name (`q#300091`).
@@ -811,6 +814,14 @@ pub struct DenseHeadLink {
   pub head_name: text
 }
 
+// A call in the function `caller` that hands on the loop cursor `cursor`.
+pub struct CursorCall {
+  pub caller: integer,
+  pub cursor: text,
+  pub callee_name: text,
+  pub param_idx: integer
+}
+
 pub struct CursorBreakEdge {
   pub caller: integer,
   pub param: text,
@@ -1385,6 +1396,9 @@ pub struct El {
   pub minted_heads: vector<MintedHead> = [],
   pub dense_head_links: vector<DenseHeadLink> = [],
   pub cursor_param_edges: vector<CursorBreakEdge> = [],
+  // `@FR-I-Break`: the calls handed a loop cursor, and of those the ones that break it.
+  pub cursor_calls: vector<CursorCall> = [],
+  pub breaking_calls: vector<CursorCall> = [],
   pub placed: per_file::PlacedState = per_file::empty_placed_state(),
   pub given_homes: vector<program_layouts::GivenHome> = [],
   pub late_stub_keys: vector<text> = [],

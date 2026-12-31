@@ -1,0 +1,17 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-B-Ref-Reshape`.  A link into a list is held over a call into a circle that only writes a field.  Nothing moves the list.
+// EXPECT: 2 4
+
+struct D { n: integer }
+struct E { ds: vector<D> }
+fn go(e: E, n: integer) -> integer { if n <= 0 { return 0; } e.ds[0]!.n += 1; back(e, n - 1) + 1 }
+fn back(e: E, n: integer) -> integer { go(e, n) }
+fn main() {
+  e = E { ds: [D { n: 1 }] };
+  d = &e.ds[0]!;
+  k = go(e, 2);
+  d.n += 1;
+  println("{k} {e.ds[0]!.n}");
+}

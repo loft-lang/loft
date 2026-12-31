@@ -1484,7 +1484,7 @@ fn literal_walk(b: ir::Bundle, n: ir::Node, f: ir::Function, w: LiteralWalk) {
         w.counts[v] = w.counts[v]! + 1;
         literal_buffers_of(b, v, inner, f, w.database, w.buffers);
       }
-      if !literal_owning_bind(b, inner, v, f) {
+      if !literal_owning_bind(b, inner, v, f) || scope_witness::has_an_arm_that_names_its_argument(b, inner) {
         w.owning[v] = false;
       }
     },

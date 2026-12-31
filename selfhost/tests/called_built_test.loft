@@ -1,0 +1,15 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// @I74 — the C a program is written as, compiled by itself: under strict flags, under the runtime's own checks, under
+// the address sanitizer and under a limit of memory, files or processes.
+// The cases are `said/calls_built.txt`; `lib/loft_testkit/src/called.loft` tells how they are written.
+//
+// CHANNEL: what the compiled program prints, its exit code and what its checks say.
+// WITNESS: a line that is missing, or is there too often, is printed with its number.
+// HOLDS: every line of every case; a file that lost its cases fails its count.
+// @ARGS: --lib lib/process/src --lib lib/loft_testkit/src --lib lib/loft_syntax/src
+use called;
+
+fn test_the_c_of_a_program_compiled_by_itself() { called::part_holds("calls_built", 14, 0, 2); }
+fn test_the_c_of_a_program_compiled_by_itself_second() { called::part_holds("calls_built", 14, 1, 2); }

@@ -793,6 +793,12 @@ fn widen(gs: BTreeSet<Graph>) -> BTreeSet<Graph> {
     out
 }
 
+/// `LOFT_RECORDS_NO_HOSTED_ANSWER=1`: the graphs do not follow a struct that is answered into the
+/// closure records its fn fields hold (`Run::shapes_return`).
+fn hosted_answer_followed() -> bool {
+    crate::env_once!(std::env::var_os("LOFT_RECORDS_NO_HOSTED_ANSWER").is_none())
+}
+
 /// `LOFT_RECORDS_NO_HOSTED_SLOT=1` — a slot read through a struct's field
 /// (`OpGetDbRef(OpRefFromChildRec(…), off)`) is unknown, so a test of it walks both arms.
 fn hosted_slot_reads() -> bool {
@@ -2660,6 +2666,22 @@ impl Run<'_> {
                     vec![g]
                 });
             }
+            // A fn field emptied (`h.f = <a closure that captures nothing>`): the struct holds no
+            // closure record there from here on.
+            "OpClearKeyed" => {
+                let Some((h, slot, _)) = self.hosted_place(node, "OpClearKeyed") else {
+                    return;
+                };
+                self.shapes_map(st, |_, mut g| {
+                    let host = g.get(h);
+                    if g.written_slot(host, slot).is_some()
+                        && let Some(n) = g.node(host)
+                    {
+                        n.slots.insert(slot, Tgt::Null);
+                    }
+                    vec![g]
+                });
+            }
             // A copy of a record's fields; the type's `0x8000` bit frees the source store after
             // it (a move of a fresh value, `state::io::replace_keyed`), bare: its fields go on
             // in the copy.
@@ -2964,6 +2986,24 @@ impl Run<'_> {
                 let site = g.nodes[n as usize].site;
                 if !seen.insert(n) {
                     continue;
+                }
+                // The record a struct's fn field holds leaves with the struct, and what its cascade
+                // frees with it (`hosted.rs`).
+                let tp = g.nodes[n as usize].hosted;
+                if tp != 0 {
+                    for off in run.record_type_frees(tp) {
+                        let held = g.slot(next, off);
+                        if g.freed(held) {
+                            let what = "the return hands out a struct whose closure's capture";
+                            run.shape_use(&g, held, what);
+                        } else {
+                            todo.push(held);
+                        }
+                    }
+                    continue;
+                }
+                if hosted_answer_followed() {
+                    todo.extend(g.hosted_by(next));
                 }
                 if site == u32::MAX || run.cascade_frees(SKey { site, older: false }).is_none() {
                     // Not looked into: an answer that hosts a record, or a capture that holds
