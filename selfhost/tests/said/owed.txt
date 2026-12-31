@@ -204,3 +204,142 @@ loft: test base shared — use alpha;
 loft: test base shared — use beta;
 loft: test base shared — use base925;
 loft: test base shared — #cwd use alpha;
+=== the_advice_is_given_where_a_write_follows_the_disturbance
+--- file order.loft
+struct N { xs: vector<integer> }
+struct S { nodes: vector<N> }
+fn add(s: S, n: N) -> integer { s.nodes += [n]; len(s.nodes) - 1 }
+fn after(s: S) -> integer {
+  match s.nodes[0] { N { xs } => { k = add(s, N { xs: [] }); xs += [7]; k + len(xs) } }
+}
+fn ahead(s: S) -> integer {
+  match s.nodes[0] { N { xs } => { xs += [7]; k = add(s, N { xs: [] }); k + len(xs) } }
+}
+fn alone(s: S) -> integer {
+  match s.nodes[0] { N { xs } => { xs += [7]; len(xs) } }
+}
+fn main() {
+  a = S { nodes: [N { xs: [1, 2] }] }; print("{after(a)} {a.nodes[0].xs} ");
+  b = S { nodes: [N { xs: [1, 2] }] }; print("{ahead(b)} {b.nodes[0].xs} ");
+  c = S { nodes: [N { xs: [1, 2] }] }; print("{alone(c)} {c.nodes[0].xs}\n");
+}
+--- loft 0 --interpret order.loft
+4 [1,2] 4 [1,2,7] 3 [1,2,7]
+advice[view-copied]: in `after`, `xs` was copied out of `s` because `s` grows inside the call to `add` while `xs` is in use — a container that outgrows its allocation moves every element, so the view could not stay valid. Writes through `xs` no longer reach `s`.
+  --> order.loft:5
+  |
+5 |   match s.nodes[0] { N { xs } => { k = add(s, N { xs: [] }); xs += [7]; k + len(xs) } }
+  |   ^
+
+warning[lost-write]: 'xs' keeps the value it matched, and nothing reads it after this write — the write is LOST. The place it was matched in has got a new value, so the write lands in the old one.
+  --> order.loft:5
+  |
+5 |   match s.nodes[0] { N { xs } => { k = add(s, N { xs: [] }); xs += [7]; k + len(xs) } }
+  |   ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+--- loft 0 --native order.loft
+4 [1,2] 4 [1,2,7] 3 [1,2,7]
+advice[view-copied]: in `after`, `xs` was copied out of `s` because `s` grows inside the call to `add` while `xs` is in use — a container that outgrows its allocation moves every element, so the view could not stay valid. Writes through `xs` no longer reach `s`.
+  --> order.loft:5
+  |
+5 |   match s.nodes[0] { N { xs } => { k = add(s, N { xs: [] }); xs += [7]; k + len(xs) } }
+  |   ^
+
+warning[lost-write]: 'xs' keeps the value it matched, and nothing reads it after this write — the write is LOST. The place it was matched in has got a new value, so the write lands in the old one.
+  --> order.loft:5
+  |
+5 |   match s.nodes[0] { N { xs } => { k = add(s, N { xs: [] }); xs += [7]; k + len(xs) } }
+  |   ^
+
+note: 2 diagnostics above suggest what to write instead — re-run with `--explain`
+=== a_nullable_scalar_local_reads_its_value_or_null
+--- file q.loft
+fn shown(v: ArgValue) -> text {
+  match v {
+    NullVal => "null",
+    BoolVal { b } => "{b}",
+    IntVal { n } => "{n}",
+    LongVal { n } => "{n}",
+    FloatVal { f } => "{f}",
+    CharVal { c } => "{c}",
+    OtherVal { description } => "other {description}",
+    _ => "?"
+  }
+}
+fn main() {
+  a: integer? = null; b: integer? = 5; c: float? = null; d: boolean? = true; e: character? = 'k';
+  st = stack_trace();
+  got = "";
+  for v in st[0].variables { if len(v.name) == 1 { got += "{v.name}={shown(v.value)};"; } }
+  println("{got} {a ?? 0}{b ?? 0}{c ?? 0.0}{d ?? false}{e ?? 'q'}");
+}
+--- loft 0 --interpret q.loft
+a=null;b=5;c=null;d=true;e=k; 050truek
+=== off_full_integer_stays_hard_error
+--- file full.loft
+struct S { f: integer }
+fn main() {
+  y = 0;
+  s = S { f: 0 };
+  s.f = 10 / y;
+  print("f={s.f}\n");
+}
+--- loft 3 LOFT_NO_NULLFLOW=1 --interpret full.loft
+error: a nullable `integer?` cannot be stored into the assignment target of the non-null type `integer` — write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the assignment target `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> full.loft:5:13
+  |
+5 |   s.f = 10 / y;
+  |             ^
+
+error: aborting due to 1 previous error
+--- loft 0 --interpret full.loft
+f=null
+warning: a nullable `integer?` is stored into the assignment target of the non-null type `integer` — it becomes null there; write `!` when it cannot be null here; handle null with a guard or `match`, or give `?? <value>`; or declare the assignment target `integer?` (`?` takes the type's default — only when that default is the answer)
+  --> full.loft:5:13
+  |
+5 |   s.f = 10 / y;
+  |             ^
+=== bare_text_cast_off_is_auto_nullable
+--- file bare.loft
+fn main() { s = "3.14"; x = s as float; print("r={x}\n"); }
+--- loft 0 LOFT_NO_NULLFLOW=1 --interpret bare.loft
+r=3.14
+--- loft 3 --interpret bare.loft
+error[text-parse-may-fail]: a text parse `as float` may fail, and a bare cast asserts it cannot
+  --> bare.loft:1:40
+  |
+1 | fn main() { s = "3.14"; x = s as float; print("r={x}\n"); }
+  |                                        ^
+
+note: 1 diagnostic above suggests what to write instead — re-run with `--explain`
+
+error: aborting due to 1 previous error
+=== values_pending_past_64_kib_are_refused_compiled_too
+--- file calls27.loft
+fn f(a: (integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer), b: integer) -> integer { a.1 + b }
+fn main() {
+  t = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300);
+  println("{f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, 0)))))))))))))))))))))))))))}");
+}
+--- file calls40.loft
+fn f(a: (integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer, integer), b: integer) -> integer { a.1 + b }
+fn main() {
+  t = (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300);
+  println("{f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, f(t, 0))))))))))))))))))))))))))))))))))))))))}");
+}
+--- loft 3 LOFT_ERRORS=compact --native calls27.loft
+Error: `main` needs more than 64 KiB of stack for its parameters, its variables and the values its expressions hold — move part of the work into a function of its own, or keep large tuples in a struct or a vector at calls27.loft:2:12
+--- loft 3 LOFT_ERRORS=compact --native calls40.loft
+Error: `main` needs more than 64 KiB of stack for its parameters, its variables and the values its expressions hold — move part of the work into a function of its own, or keep large tuples in a struct or a vector at calls40.loft:2:12
+=== a_dynamic_link_leaves_the_library_beside_the_program
+--- file y/p.loft
+#link dynamic
+use c_scalar_pkg;
+fn main() { println("{c_scalar_pkg::native_answer()} {c_scalar_pkg::native_sentinel()}"); }
+--- loft 0 --native --lib <loft>/tests/lib --out <d>/y/dist y/p.loft
+ok
+--- copy y/dist/p y1/p
+--- run 1 @y1 LOFT_HOME=<d>/y1 <d>/y1/p
+loft: cannot find the native library of package `c_scalar_pkg` 0.1.0 (%%)
+%%%

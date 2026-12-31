@@ -1,0 +1,83 @@
+=== a_value_that_may_be_null_handed_to_a_parameter
+--- file arg.loft
+fn takes(n: integer) -> integer { n + 1 }
+fn main() {
+  x = "z" as integer?;
+  a = takes(x);
+  println("a={a}");
+}
+--- loft 0 LOFT_ERRORS=compact --interpret arg.loft
+a=null
+Warning: a nullable `integer?` is stored into parameter 1 of `takes` of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 3 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after) at arg.loft:4:13
+--- loft 0 LOFT_ERRORS=compact --native arg.loft
+a=null
+Warning: a nullable `integer?` is stored into parameter 1 of `takes` of the non-null type `integer` — it becomes null there; `x` is `integer?` — line 3 gives it a value that may be null: make that value non-null there (`!` when it cannot be null, an index loft proves), or test `x` here (`if x == null { … }` makes it `integer` after) at arg.loft:4:13
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CALLARG_NSTORE=1 --interpret arg.loft
+a=null
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_CALLARG_NSTORE=1 --native arg.loft
+a=null
+=== the_opt_out_silences_every_position
+--- file return.loft
+struct It { v: integer }
+fn f(k: integer) -> It { if k > 0 { return null; } It { v: 1 } }
+fn main() { print("{f(9) == null}\n"); }
+--- file field.loft
+struct It { v: integer }
+struct Box { i: It }
+fn main() { b = Box { i: null }; print("{b.i == null}\n"); }
+--- file vector_element.loft
+struct It { v: integer }
+fn main() { v: vector<It> = [null]; print("{len(v)}\n"); }
+--- file call_argument.loft
+struct It { v: integer }
+fn g(i: It) -> boolean { i == null }
+fn main() { print("{g(null)}\n"); }
+--- loft 0 LOFT_ERRORS=compact --interpret return.loft
+true
+Warning: `null` is stored into the return value of the non-null type `It` — the slot holds null; declare it `It?` to make that explicit at return.loft:2:44
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_HEAP_NSTORE=1 --interpret return.loft
+true
+--- loft 0 LOFT_ERRORS=compact --interpret field.loft
+false
+Warning: `null` is stored into the field of the non-null type `It` — the slot holds null; declare it `It?` to make that explicit at field.loft:3:26
+Warning[redundant-null-check]: Redundant null check — 'i' is 'not null', so this is false unless a null reached the slot anyway (an overflow, a NaN, or an out-of-range read) at field.loft:3:54|46
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_HEAP_NSTORE=1 --interpret field.loft
+false
+Warning[redundant-null-check]: Redundant null check — 'i' is 'not null', so this is false unless a null reached the slot anyway (an overflow, a NaN, or an out-of-range read) at field.loft:3:54|46
+--- loft 0 LOFT_ERRORS=compact --interpret vector_element.loft
+1
+Warning: `null` is stored into element 0 of this vector literal of the non-null type `It` — the slot holds null; declare it `It?` to make that explicit at vector_element.loft:2:30|13
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_HEAP_NSTORE=1 --interpret vector_element.loft
+1
+--- loft 0 LOFT_ERRORS=compact --interpret call_argument.loft
+true
+Warning: `null` is stored into parameter 1 of `g` of the non-null type `It` — the slot holds null; declare it `It?` to make that explicit at call_argument.loft:3:23|21
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_HEAP_NSTORE=1 --interpret call_argument.loft
+true
+=== math_domain_opt_out_keeps_expression_args_forced
+--- file domain.loft
+fn f(x: float, y: float) {
+  p1: float = sqrt(x * x + y * y);
+  p2: float = sqrt(max(x, 0.01));
+  p3: float = sqrt(abs(x));
+  p4: float = pow(abs(x), 2.4);
+  p5: float = ln(max(x, 0.01));
+}
+fn main() { }
+--- loft 0 LOFT_ERRORS=compact --interpret domain.loft
+Warning[never-read]: Variable p1 is never read at domain.loft:2:6
+Warning[never-read]: Variable p2 is never read at domain.loft:3:6
+Warning[never-read]: Variable p3 is never read at domain.loft:4:6
+Warning[never-read]: Variable p4 is never read at domain.loft:5:6
+Warning[never-read]: Variable p5 is never read at domain.loft:6:6
+--- loft 0 LOFT_ERRORS=compact LOFT_NO_MATH_DOMAIN=1 --interpret domain.loft
+Warning: a nullable `float?` is stored into the local `p1` of the non-null type `float` — it becomes null there; `sqrt` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `p1` `float?` at domain.loft:2:21
+Warning: a nullable `float?` is stored into the local `p2` of the non-null type `float` — it becomes null there; `sqrt` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `p2` `float?` at domain.loft:3:23
+Warning: a nullable `float?` is stored into the local `p3` of the non-null type `float` — it becomes null there; `sqrt` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `p3` `float?` at domain.loft:4:23
+Warning: a nullable `float?` is stored into the local `p4` of the non-null type `float` — it becomes null there; `pow` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `p4` `float?` at domain.loft:5:22
+Warning: a nullable `float?` is stored into the local `p5` of the non-null type `float` — it becomes null there; `ln` may answer null: decide what that means here — `!` when it cannot be null at this call, a guard or `match` when it can, `?? <value>` for a fallback, or declare the local `p5` `float?` at domain.loft:6:21
+Warning[never-read]: Variable p1 is never read at domain.loft:2:6
+Warning[never-read]: Variable p2 is never read at domain.loft:3:6
+Warning[never-read]: Variable p3 is never read at domain.loft:4:6
+Warning[never-read]: Variable p4 is never read at domain.loft:5:6
+Warning[never-read]: Variable p5 is never read at domain.loft:6:6

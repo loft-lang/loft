@@ -366,15 +366,21 @@ fn ensure_table(ts: vector<ir::DbType>, tl: vector<boolean>) {
   }
 }
 
+// The program's type names, for what the C runtime says of a store: its report at the ceiling of
+// `LOFT_MEMORY_LIMIT`, and the places a conversion names.
+pub fn tell_types(types: vector<ir::DbType>) {
+  for t in types {
+    crt::type_name(t#index, t.name);
+  }
+}
+
 // The run's sidecars, each its index in the C runtime's table: every persisted root's, told once with
 // what a load of another layout converts it by (`@FR-L-Sound`) and the rows that conversion writes.
 pub fn ensure_sidecars_of(types: vector<ir::DbType>, sidecars: vector<ir::RunSidecar>, upgrades: vector<ir::ImageUpgrade>, oldest: text, bridge: text, version: text, ix: vector<integer>, told: vector<boolean>) {
   if len(ix) > 0 || len(sidecars) == 0 {
     return;
   }
-  for t in types {
-    crt::type_name(t#index, t.name);
-  }
+  tell_types(types);
   for sc in sidecars {
     at = crt::sidecar_add(sc.tp, sc.hash, sc.walks, sc.before, sc.after, sc.dump, oldest, bridge);
     ix += [at];

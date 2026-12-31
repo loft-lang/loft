@@ -7,16 +7,20 @@
 // CHANNEL: the loft beside this program, run with `--native-android` over a stand-in NDK, SDK and JDK made
 // here.  Each of their tools writes its directory and its arguments to a log and makes the file it is asked
 // for; read are the log, what was staged for the package, the exit code and what is said.
+use lil_bash;
 use process;
 
 // The loft beside this program; a tool kept in `target/selfhost-tools/<name>` has it in `target/release`.
 fn beside() -> text {
-  own = "{program_directory()}/loft";
-  if exists(own) { own } else { "{program_directory()}/../../release/loft" }
+  dir = program_directory();
+  for own in ["{dir}/loft", "{dir}/loft.exe", "{dir}/../../release/loft.exe"] { if exists(own) { return own; } }
+  "{dir}/../../release/loft"
 }
 
+// (The tools these tests stand in for are shell scripts here, and Windows starts none.)
 fn shell() -> boolean {
-  c: process::Command = "bash --version";
+  if (env_variable("OS") ?? "") == "Windows_NT" { return false; }
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("--version")}";
   c.run().ok
 }
 
@@ -60,7 +64,7 @@ fn project(name: text, manifest: text) -> text {
 }
 
 fn build(dir: text, options: text) -> process::Run {
-  c: process::Command = "bash {process::flag("-c")} {process::args(["cd \"$1\" && ANDROID_NDK_HOME=\"$1/ndk\" ANDROID_HOME=\"$1/sdk\" JAVA_HOME=\"$1/jdk\" LOG=\"$1/log\" exec \"$2\" --no-warnings {options} app/game.loft", "sh", dir, beside()])}";
+  c: process::Command = "{process::path(lil_bash::program())} {process::flag("-c")} {process::args(["cd \"$1\" && ANDROID_NDK_HOME=\"$1/ndk\" ANDROID_HOME=\"$1/sdk\" JAVA_HOME=\"$1/jdk\" LOG=\"$1/log\" exec \"$2\" --no-warnings {options} app/game.loft", "sh", dir, beside()])}";
   c.run(timeout: 280000)
 }
 
