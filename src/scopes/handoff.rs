@@ -152,6 +152,72 @@ pub(super) fn var_copy_owns(function: &Function, data: &Data, v: u16, src: u16) 
     data.copies_as(*d_nr, *src_d) && !function.is_captured(v) && !function.is_skip_free(v)
 }
 
+/// The locals `code` gives a value again DEEPER than where it first binds them — in an arm, a
+/// block or a loop inside that scope ([`crate::keys::refill_per_path_off`]).
+///
+/// `(H-Spent)`: a reassignment refills a name its earlier move had spent.  Written in the name's
+/// own scope the refill is certain to run and retires the move while compiling; written deeper it
+/// runs on some paths only, so whether the name owes its release at its scope's end is per path,
+/// as it is for a move written in an arm.  Its copies are then per path wherever they stand
+/// ([`per_path_handoffs`], [`arm_container_handoffs`]).
+pub(super) fn refilled_deeper(code: &Value, function: &Function) -> HashSet<u16> {
+    struct Homes<'a> {
+        function: &'a Function,
+        first: HashMap<u16, u32>,
+        path: Vec<u32>,
+        scopes: u32,
+        out: HashSet<u16>,
+    }
+    fn inside(n: &Value, h: &mut Homes) {
+        h.scopes += 1;
+        h.path.push(h.scopes);
+        walk(n, h);
+        h.path.pop();
+    }
+    fn walk(n: &Value, h: &mut Homes) {
+        match n.unspan() {
+            Value::Set(v, rhs) => {
+                walk(rhs, h);
+                let here = h.path.last().copied().unwrap_or(0);
+                let home = *h.first.entry(*v).or_insert(here);
+                if home != here
+                    && h.path.contains(&home)
+                    && **rhs != Value::Null
+                    && !h.function.is_argument(*v)
+                    && !h.function.is_compiler_generated(*v)
+                {
+                    h.out.insert(*v);
+                }
+            }
+            Value::If(cond, t, e) => {
+                walk(cond, h);
+                inside(t, h);
+                inside(e, h);
+            }
+            Value::Block(b) | Value::Loop(b) => {
+                h.scopes += 1;
+                h.path.push(h.scopes);
+                for op in &b.operators {
+                    walk(op, h);
+                }
+                h.path.pop();
+            }
+            other => other.for_each_child(&mut |c| walk(c, h)),
+        }
+    }
+    let mut homes = Homes {
+        function,
+        first: HashMap::default(),
+        path: Vec::new(),
+        scopes: 0,
+        out: HashSet::default(),
+    };
+    if !crate::keys::refill_per_path_off() {
+        inside(code, &mut homes);
+    }
+    homes.out
+}
+
 /// The `(destination, source)` pairs of whole-value copies written inside a branch ARM.
 ///
 /// A copy that only some runs perform cannot move a release on all of them
@@ -161,7 +227,7 @@ pub(super) fn var_copy_owns(function: &Function, data: &Data, v: u16, src: u16) 
 ///
 /// Only a bare `Var` right-hand side qualifies: anything else is a value with no source
 /// variable whose release could have moved.
-pub(super) fn per_path_handoffs(code: &Value) -> HashSet<(u16, u16)> {
+pub(super) fn per_path_handoffs(code: &Value, refilled: &HashSet<u16>) -> HashSet<(u16, u16)> {
     let mut out: HashSet<(u16, u16)> = HashSet::default();
     fn arm(a: &Value, out: &mut HashSet<(u16, u16)>) {
         a.walk(&mut |m| {
@@ -172,11 +238,19 @@ pub(super) fn per_path_handoffs(code: &Value) -> HashSet<(u16, u16)> {
             }
         });
     }
-    code.walk(&mut |n| {
-        if let Value::If(_, t, e) = n.unspan() {
+    code.walk(&mut |n| match n.unspan() {
+        Value::If(_, t, e) => {
             arm(t, &mut out);
             arm(e, &mut out);
         }
+        Value::Set(v, rhs) => {
+            if let Value::Var(src) = rhs.unspan()
+                && refilled.contains(src)
+            {
+                out.insert((*v, *src));
+            }
+        }
+        _ => {}
     });
     out
 }
@@ -403,13 +477,21 @@ pub(super) fn collection_handoffs(
 /// (`heap.md (H-Spent)`'s per-path clause, D-heap-14).  A compiler temp is left to the static
 /// answer — a construction's work-ref, a call's buffer — because it holds nothing on the paths
 /// that did not fill it; a parameter is the caller's to release in the first place.
-pub(super) fn arm_container_handoffs(code: &Value, function: &Function, data: &Data) -> Vec<u16> {
+///
+/// Beside them, the same copies of a variable in `refilled` ([`refilled_deeper`]), wherever they
+/// stand.
+pub(super) fn arm_container_handoffs(
+    code: &Value,
+    function: &Function,
+    data: &Data,
+    refilled: &HashSet<u16>,
+) -> Vec<u16> {
     let copy_d = data.def_nr("OpCopyRecord");
     let mut out: Vec<u16> = Vec::new();
     if copy_d == u32::MAX {
         return out;
     }
-    let arm = |a: &Value, out: &mut Vec<u16>| {
+    let copies = |a: &Value, only: Option<&HashSet<u16>>, out: &mut Vec<u16>| {
         a.walk(&mut |m| {
             let Value::Call(d, args) = m.unspan() else {
                 return;
@@ -423,6 +505,7 @@ pub(super) fn arm_container_handoffs(code: &Value, function: &Function, data: &D
             if let Some(src) = src
                 && !function.is_compiler_generated(src)
                 && !function.is_argument(src)
+                && only.is_none_or(|o| o.contains(&src))
                 && !out.contains(&src)
             {
                 out.push(src);
@@ -431,10 +514,13 @@ pub(super) fn arm_container_handoffs(code: &Value, function: &Function, data: &D
     };
     code.walk(&mut |n| {
         if let Value::If(_, t, e) = n.unspan() {
-            arm(t, &mut out);
-            arm(e, &mut out);
+            copies(t, None, &mut out);
+            copies(e, None, &mut out);
         }
     });
+    if !refilled.is_empty() {
+        copies(code, Some(refilled), &mut out);
+    }
     out.sort_unstable();
     out
 }

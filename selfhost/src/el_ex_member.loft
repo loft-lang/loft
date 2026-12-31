@@ -193,7 +193,8 @@ fn member_inner(e: el::El, vars: el_vars::Vars, at: integer, re: integer?, name:
   // its type read through the slot's tag, `read_through_tag`.)
   if call {
     fv = match e.p.nodes[re!] { SName { name: rn, member: rm, made: rmade } => if rm == "" { el_vars::var(vars, rn, el_vars::node_kind(rmade)) } else { -1 }, _ => -1 };
-    fd = if fv >= 0 { struct_ref(e, el_types::base(el_vars::tp(vars, fv))) } else { -1 };
+    // (A local link `k = &s` is the record it names.)
+    fd = if fv >= 0 { struct_ref(e, el_types::base(el_types::peel_link(el_vars::tp(vars, fv)))) } else { -1 };
     // (…and of a record a lambda captured, `h.f(n)` inside `fn(n) { … }`: the capture is the
     // record the frame holds, `@FR-L-CapHeap`, typed as the capture.)
     if fv < 0 {
