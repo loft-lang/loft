@@ -1247,6 +1247,12 @@ do in a tuple, and so do the fields and the tuples inside them, at any depth.  A
 
 ### Bug fixes
 
+**A function that answers a list inside a member of its argument answers a copy.**  Where two structs
+contain each other (`struct Bx { inn: In }`, `struct In { ps: vector<integer>, up: Bx? }`),
+`fn f(b: Bx) -> vector<integer> { b.inn.ps }` handed up the list of `b` itself, and an append to the answer
+changed `b`.  So did `t.h[3]?.ps` out of a hash, and `(o ?? d).inn.ps`; with an `if` in that place a list could
+be released twice, which stopped the program (loft#3660).
+
 **A copy keeps its value when the original is written through an enum or a function.**  After `t = p`, a
 call that wrote the record `p` names could change `t` too, when it reached the record inside an enum's
 variant, through a function that had captured it, or through an argument written as an `if` or a `match`.

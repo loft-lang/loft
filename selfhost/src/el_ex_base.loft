@@ -1892,7 +1892,8 @@ pub fn name_buffer_ahead(e: el::El) {
   }
 }
 
-// The visible parameter a field read reads out of — `o` of `o.inner.items` — or -1.  A discharge
+// The visible parameter a read of a place (`own::is_projection_op`) reads out of, at any depth —
+// `o` of `o.inner.items` — or -1.  A discharge
 // on the way (`o?.items`, `o!.items`, `(o ?? d).items`) reads from whichever arm it takes, so one
 // arm rooted there is enough: the other is a record this frame builds and frees.
 // port: fn projection_rooted_at_argument
@@ -1903,8 +1904,7 @@ pub fn param_root(e: el::El, vars: el_vars::Vars, n: ir::Node) -> integer {
   }
   match el_ir::unspan(n) {
     NdCall { def_nr, args } => {
-      nm = el::def(e, def_nr).name;
-      if len(args) > 0 && (nm == "OpGetField" || nm == "OpGetVector" || nm == "OpGetVectorNullable") { param_root(e, vars, args[0]!) } else { -1 }
+      if len(args) > 0 && own::is_projection_op(e.b, def_nr) { param_root(e, vars, args[0]!) } else { -1 }
     },
     NdIf { t, f } => {
       tr = param_root(e, vars, t);

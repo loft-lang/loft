@@ -1,0 +1,98 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// loft#3660, `@FR-F-Ret` / `@FR-B-Copy` — a function's answer is the caller's own value, also where
+// its last value reads a list out of an argument by way of a member that lies in a record of its
+// own (`In` and `Bx` contain each other), or of a keyed read.  Such a tail handed up the argument's
+// own list, so a change of the answer changed the argument.
+//
+// Each routine appends to the answer and then reads the argument.  The spellings: the member
+// itself, a nullable answer, a keyed read with `?` and `!`, and the member behind `??`, `!`, `?`
+// and an `if`.  Beside them the forms that were right: `return`, an arm, a member of an element.
+//
+// HOLDS: the argument keeps `[5,6]` and the answer reads `[5,6,7]`, on both backends, with nothing
+// leaked and nothing released twice.
+// CHANNEL: the asserts, and the leak check of the run.
+
+struct In { ps: vector<integer>, up: Bx? }
+struct Bx { inn: In, more: vector<In> }
+struct Row { k: integer, ps: vector<integer>, inn: In }
+struct Table { h: hash<Row[k]> }
+
+fn inn() -> In { In { ps: [5, 6], up: null } }
+fn mk() -> Bx { Bx { inn: inn(), more: [inn()] } }
+fn table() -> Table { Table { h: [Row { k: 3, ps: [5, 6], inn: inn() }] } }
+
+fn member(b: Bx) -> vector<integer> { b.inn.ps }
+fn maybe(b: Bx) -> vector<integer>? { b.inn.ps }
+fn below(b: Bx) -> vector<integer> { b.inn.up!.inn.ps }
+fn returned(b: Bx) -> vector<integer> { return b.inn.ps; }
+fn an_arm(b: Bx, c: boolean) -> vector<integer> { if c { b.inn.ps } else { [0] } }
+fn of_an_element(b: Bx) -> vector<integer> { b.more[0]!.ps }
+
+fn keyed(t: Table) -> vector<integer> { t.h[3]?.ps }
+fn keyed_present(t: Table) -> vector<integer> { t.h[3]!.ps }
+fn keyed_member(t: Table) -> vector<integer> { t.h[3]?.inn.ps }
+fn keyed_or(t: Table, r: Row) -> vector<integer> { (t.h[3] ?? r).inn.ps }
+
+fn or_else(o: Bx?, d: Bx) -> vector<integer> { (o ?? d).inn.ps }
+fn present(o: Bx?) -> vector<integer> { o!.inn.ps }
+fn or_default(o: Bx?) -> vector<integer> { o?.inn.ps }
+fn chosen(a: Bx, b: Bx, c: boolean) -> vector<integer> { (if c { a } else { b }).inn.ps }
+
+fn grown(v: vector<integer>) -> text { "{v}" }
+
+fn test_a_member() {
+  b = mk();
+  v = member(b); v += [7];
+  assert(grown(v) == "[5,6,7]" && grown(b.inn.ps) == "[5,6]", "a member: {v} {b.inn.ps}");
+  w = maybe(b)!; w += [7];
+  assert(grown(w) == "[5,6,7]" && grown(b.inn.ps) == "[5,6]", "a nullable answer: {w} {b.inn.ps}");
+  r = returned(b); r += [7];
+  a = an_arm(b, true); a += [7];
+  assert(grown(r) == grown(a) && grown(b.inn.ps) == "[5,6]", "returned, and an arm: {b.inn.ps}");
+  m = of_an_element(b); m += [7];
+  assert(grown(m) == "[5,6,7]" && grown(b.more[0]!.ps) == "[5,6]", "of an element: {b.more[0]!.ps}");
+}
+
+fn test_a_member_further_down() {
+  b = Bx { inn: In { ps: [1], up: mk() }, more: [] };
+  v = below(b); v += [7];
+  assert(grown(v) == "[5,6,7]" && grown(b.inn.up!.inn.ps) == "[5,6]", "two members down: {b.inn.up!.inn.ps}");
+}
+
+fn test_a_keyed_read() {
+  t = table();
+  a = keyed(t); a += [7];
+  assert(grown(a) == "[5,6,7]" && grown(t.h[3]!.ps) == "[5,6]", "with a question mark: {t.h[3]!.ps}");
+  b = keyed_present(t); b += [7];
+  assert(grown(b) == "[5,6,7]" && grown(t.h[3]!.ps) == "[5,6]", "proved present: {t.h[3]!.ps}");
+  c = keyed_member(t); c += [7];
+  d = keyed_or(t, Row { k: 4, ps: [1], inn: In { ps: [1], up: null } }); d += [7];
+  assert(grown(c) == grown(d) && grown(t.h[3]!.inn.ps) == "[5,6]", "a member of a row: {t.h[3]!.inn.ps}");
+  e = Table { h: [] };
+  f = keyed(e); f += [7];
+  assert(grown(f) == "[7]" && len(e.h) == 0, "no such row: {f}");
+}
+
+fn test_behind_a_discharge() {
+  b = mk();
+  other = Bx { inn: In { ps: [1], up: null }, more: [] };
+  v = or_else(b, other); v += [7];
+  w = or_else(null, b); w += [7];
+  assert(grown(v) == "[5,6,7]" && grown(w) == "[5,6,7]" && grown(b.inn.ps) == "[5,6]", "either side: {b.inn.ps}");
+  p = present(b); p += [7];
+  q = or_default(b); q += [7];
+  assert(grown(p) == grown(q) && grown(b.inn.ps) == "[5,6]", "present, or the default: {b.inn.ps}");
+  x = chosen(b, other, true); x += [7];
+  y = chosen(other, b, false); y += [7];
+  assert(grown(x) == "[5,6,7]" && grown(y) == "[5,6,7]", "a choice: {x} {y}");
+  assert(grown(b.inn.ps) == "[5,6]" && grown(other.inn.ps) == "[1]", "both sides keep theirs: {b.inn.ps}");
+}
+
+fn main() {
+  test_a_member();
+  test_a_member_further_down();
+  test_a_keyed_read();
+  test_behind_a_discharge();
+}

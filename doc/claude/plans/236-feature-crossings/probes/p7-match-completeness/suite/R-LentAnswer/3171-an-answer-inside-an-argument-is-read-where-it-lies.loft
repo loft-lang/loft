@@ -105,6 +105,12 @@ fn named(b: Bx, d: integer) -> vector<P> { if d > 0 { r = named(b, d - 1); retur
 fn there(b: Bx, d: integer) -> vector<P> { if d > 0 { back(b, d - 1) } else { b.ps } }
 fn back(b: Bx, d: integer) -> vector<P> { if d > 0 { there(b, d - 1) } else { b.inn.ps } }
 
+fn again(b: Bx, d: integer) -> vector<P> { if d == 9 { return []; } if d > 0 { return again(b, d - 1); } b.ps }
+fn turn(b: Bx, d: integer) -> vector<P> { if d > 0 { return counter(b, d - 1); } b.ps }
+fn counter(b: Bx, d: integer) -> vector<P> { if d > 0 { return turn(b, d - 1); } b.inn.ps }
+
+fn read_returned(b: Bx, d: integer) -> text { x = again(b, d); y = turn(b, d); "{digits(x)} {digits(y)} {len(again(b, 9))}" }
+
 fn read_calls(b: Bx, d: integer) -> text {
   x = handed_on(b, d); y = named(b, d); z = there(b, d);
   "{digits(x)} {digits(y)} {digits(z)} {len(handed_on(b, d))}"
@@ -115,6 +121,8 @@ fn test_a_call_of_itself() {
   assert(read_calls(b, 0) == "41 41 41 1", "no call: {read_calls(b, 0)}");
   assert(read_calls(b, 1) == "41 41 562 1", "one call: {read_calls(b, 1)}");
   assert(read_calls(b, 2) == "41 41 41 1", "two calls: {read_calls(b, 2)}");
+  assert(read_returned(b, 1) == "41 562 0", "returned after one call: {read_returned(b, 1)}");
+  assert(read_returned(b, 2) == "41 41 0", "returned after two: {read_returned(b, 2)}");
   assert(digits(b.ps) == 41 && digits(b.inn.ps) == 562, "the argument keeps its lists");
 }
 
