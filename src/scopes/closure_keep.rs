@@ -1217,6 +1217,9 @@ pub(crate) struct ClosureKeep {
     confined_records: Vec<u16>,
     pub(super) holders: Vec<u16>,
     pub(super) owning: HashSet<u16>,
+    /// In a frame whose text tells every closure's owner, the names that release nothing
+    /// (`settled_closures`).
+    pub(super) borrowers: HashSet<u16>,
     /// The holders outside `owning` whose closure one in it takes over ([`given_on`]).
     pub(super) given_on: HashSet<u16>,
     /// Those of `given_on` that nothing names after the assignment they give in.
@@ -1423,7 +1426,7 @@ fn branch_join_share() -> bool {
 /// value `Block` or an `Insert`, seen through a `Span` — the wrappers
 /// `Scopes::arm_tails_need_binding` reads through.  Anything else is its own result, so a
 /// shape this does not open is read whole, and the caller's fallback (`foreign`) answers it.
-fn branch_results<'v>(node: &'v Value, out: &mut Vec<&'v Value>) {
+pub(super) fn branch_results<'v>(node: &'v Value, out: &mut Vec<&'v Value>) {
     match node.unspan() {
         Value::If(_, t, f) => {
             branch_results(t, out);
@@ -1441,6 +1444,21 @@ fn branch_results<'v>(node: &'v Value, out: &mut Vec<&'v Value>) {
 pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -> ClosureKeep {
     if crate::env_once!(std::env::var_os("LOFT_NO_CLOSURE_KEEP").is_some()) {
         return ClosureKeep::default();
+    }
+    if let Some(known) = super::settled_closures::settled(data, function, code) {
+        let mut holders: Vec<u16> = known.owners.union(&known.borrowers).copied().collect();
+        holders.sort_unstable();
+        return ClosureKeep {
+            gated: true,
+            one_name: true,
+            classes: closure_classes(data, function, code),
+            holders,
+            owning: known.owners,
+            borrowers: known.borrowers,
+            records: known.records,
+            moved_backings: known.backings,
+            ..ClosureKeep::default()
+        };
     }
     let confined = pass_confined_records(data, function, code);
     let mut out = ClosureKeep {
@@ -1467,7 +1485,11 @@ pub(crate) fn closure_keep_set(data: &Data, function: &Function, code: &Value) -
         }
     }
     let mut mirrored = false;
+    let folded = super::settled_closures::folded_names(function, code);
     for v in 0..function.count() {
+        if folded.contains(&v) {
+            continue;
+        }
         if function.is_argument(v) {
             if let Type::RefVar(inner) = function.tp(v).base()
                 && matches!(inner.base(), Type::Function(..))
@@ -2604,6 +2626,47 @@ pub fn closure_classes(data: &Data, function: &Function, code: &Value) -> Vec<(u
     }
     out.sort_unstable_by_key(|(r, _)| *r);
     out
+}
+
+/// Which callees do nothing with a closure they are lent but call it.
+pub(super) struct Lent(ConfinementWalk);
+
+impl Lent {
+    pub(super) fn new(data: &Data, function: &Function) -> Self {
+        Lent(confinement_walk(data, function))
+    }
+
+    pub(super) fn only_called(&self, data: &Data, callee: u32, arg: usize) -> bool {
+        self.0.only_called(data, callee, arg)
+    }
+}
+
+/// The records of the closures written in the frame, each with the literals that move along, where
+/// every one of them moves to the name in `owners` it is given to; `None` where one does not.
+pub(super) fn records_move(
+    data: &Data,
+    function: &Function,
+    code: &Value,
+    owners: &HashSet<u16>,
+) -> Option<(Vec<u16>, HashMap<u16, Vec<u16>>)> {
+    let keep = ClosureKeep {
+        records: (0..function.count())
+            .filter(|&v| super::capture_builds::is_record_local(function, v))
+            .collect(),
+        holders: owners.iter().copied().collect(),
+        owning: owners.clone(),
+        ..ClosureKeep::default()
+    };
+    if !pass_confined_records(data, function, code).is_empty() {
+        return None;
+    }
+    let backings = builds_all_move(&keep, data, function, code, false)?;
+    Some((keep.records, backings))
+}
+
+/// Is `rhs` a closure that nothing else names, where it is given to `v`?
+pub(super) fn fresh_closure(rhs: &Value, v: u16, function: &Function, data: &Data) -> bool {
+    Scopes::rhs_is_another_closure(rhs, v, function, data)
 }
 
 /// The walk [`pass_confined_records`] and [`closure_classes`] read their facts from, set up

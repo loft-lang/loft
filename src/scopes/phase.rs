@@ -441,6 +441,10 @@ pub(super) fn run_scan_phase(
             function.mark_self_dropping_buffer(b);
         }
     }
+    // `@FR-L-CapOwn` (loft#3622) — a name that only borrows its closures releases none.
+    for &v in &scopes.closure_keep.borrowers {
+        function.set_skip_free(v);
+    }
     // loft#1336 / @FR-O-Witness — the OWNER WITNESS of a local whose assignments MIX
     // ownership.  Minted before the scan for the same reason the two flags above are: the
     // first assignment that has to maintain it already needs somewhere to write.  The local

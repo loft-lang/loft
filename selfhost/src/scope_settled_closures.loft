@@ -1,0 +1,395 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+//
+// `@FR-L-CapOwn` (loft#3622) — the frames where the text says which name owns each closure.
+//
+// `a = if c { f } else { made(1) }; a = made(2)`: `a` holds `f`'s closure on one path and one of its
+// own on the other, so what the second assignment displaces is not `a`'s to release.  The parser
+// gives each closure a call makes for such a name one of its own (`arm closure …`,
+// `el_fn_sources::name_arm_closures`).  Then every closure has one OWNER, which ends with the
+// function or at its own next assignment, and the other names, the BORROWERS, release nothing.  No
+// store is compared.
+//
+// Every other frame keeps what it had: the names go again (`scope_held_answer`), and its releases
+// are decided as before.  `LOFT_NO_SETTLED_CLOSURES=1` settles none.
+// Part of the scope and lifetime tracker (`@I60`).
+
+use ir;
+use scope_fn;
+use scope_scan;
+use scope_closure_keep;
+use scope_capture_builds;
+use ir_pass_tree;
+
+// The names of a settled frame.
+pub struct Settled {
+  pub ok: boolean,
+  pub owners: vector<integer>,
+  pub borrowers: vector<integer>,
+  // The owners the parser named, whose one bind is where the closure is made.
+  sites: vector<integer>,
+  // The names that give no other one a closure, each with the sites it borrows from.
+  ends: vector<scope_scan::VarList>,
+  // The records of the closures written in the frame, and the literals that move with each.
+  pub records: vector<integer>,
+  pub backings: vector<scope_scan::VarList>
+}
+
+struct Facts {
+  // Each closure made: the name it is given to.
+  made: vector<integer>,
+  // Each arm of a bind that gives another local's closure: the taker, and the giver.
+  takers: vector<integer>,
+  givers: vector<integer>,
+  // The locals bound inside a loop, and those bound where the whole function sees them.
+  in_loop: vector<integer>,
+  outermost: vector<integer>,
+  // How often a fn local is read as a value, and how many of those reads are a bind or lend it to
+  // a function that only calls it.
+  reads: integer,
+  placed: integer,
+  // Is a closure written in the function?
+  builds: boolean,
+  unknown: boolean
+}
+
+fn none() -> Settled {
+  Settled { ok: false, owners: [], borrowers: [], sites: [], ends: [], records: [], backings: [] }
+}
+
+fn is_fn(f: ir::Function, v: integer) -> boolean {
+  scope_fn::base(scope_fn::tp(f, v)) is TyFunction
+}
+
+// The one name a block binds and answers, as the parser names an arm's closure; -1 for none.
+fn site_name(n: ir::Node) -> integer {
+  match scope_fn::unspan(n) {
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if block[0]!.name != "arm closure" || len(ops) < 2 {
+        return -1;
+      }
+      v = match scope_fn::unspan(ops[0]!) { NdSet { var } => var, _ => -1 };
+      match scope_fn::unspan(ops[-1]!) { NdVar { n: x } => if x == v { v } else { -1 }, _ => -1 }
+    },
+    _ => -1
+  }
+}
+
+// Adds the names of the closures made in the arms of `n`.
+fn sites_in(n: ir::Node, out: vector<integer>) {
+  v = site_name(n);
+  if v >= 0 {
+    scope_scan::set_add(out, v);
+    return;
+  }
+  match scope_fn::unspan(n) {
+    NdIf { t, f } => {
+      sites_in(t, out);
+      sites_in(f, out);
+    },
+    NdBlock { block } => if len(block[0]!.operators) > 0 { sites_in(block[0]!.operators[-1]!, out); },
+    _ => {}
+  }
+}
+
+// Adds each fn local bound to a value, once per bind, to `binds`; the names the parser gave a
+// closure to `sites`; and to `mixed` each local that one bind gives a name's closure on one path
+// and a call's on another.
+fn find_mixed(f: ir::Function, n: ir::Node, binds: vector<integer>, sites: vector<integer>, mixed: vector<integer>) {
+  match n {
+    NdSet { var, inner } => if is_fn(f, var) && !(scope_fn::unspan(inner) is NdNull) {
+      binds += [var];
+      names: vector<integer> = [];
+      sites_in(inner, names);
+      if len(names) > 0 {
+        tails: vector<ir::Node> = [];
+        scope_closure_keep::branch_results(inner, tails);
+        for t in tails {
+          given = match scope_fn::unspan(t) { NdVar { n: x } => x != var && !names.contains(x), _ => false };
+          if given {
+            scope_scan::set_add(mixed, var);
+          }
+        }
+        for s in names {
+          scope_scan::set_add(sites, s);
+        }
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    find_mixed(f, c, binds, sites, mixed);
+  }
+}
+
+// Read the binds and the uses of the fn locals of `node`.  `outer`: is `node` a statement of the
+// function's own block?
+fn facts(b: ir::Bundle, f: ir::Function, w: scope_closure_keep::CWalk, node: ir::Node, in_loop: boolean, outer: boolean, out: Facts) {
+  u = scope_fn::unspan(node);
+  loops = in_loop;
+  outside = false;
+  match u {
+    NdVar { n: x } => if is_fn(f, x) { out.reads += 1; },
+    NdFnRef => { out.unknown = true; },
+    NdFnRefDnr => { out.unknown = true; },
+    NdLoop => { loops = true; },
+    NdInsert => { outside = outer; },
+    NdBlock { block } => {
+      // A closure written here is its name's, when it is built once and takes along what it
+      // captured (`scope_closure_keep::records_move`).
+      if block[0]!.name == "fn_ref_with_closure" {
+        if in_loop { out.unknown = true; }
+        return;
+      }
+      // The function's own block, where the walk starts.
+      outside = outer;
+    },
+    NdSet { var, inner } => if is_fn(f, var) {
+      if outer {
+        scope_scan::set_add(out.outermost, var);
+      }
+      if in_loop && !(scope_fn::unspan(inner) is NdNull) {
+        scope_scan::set_add(out.in_loop, var);
+      }
+      tails: vector<ir::Node> = [];
+      scope_closure_keep::branch_results(inner, tails);
+      for t in tails {
+        read_tail(b, f, var, t, out);
+      }
+    },
+    NdCall { def_nr, args } => for a in args {
+      held = match scope_fn::unspan(a) { NdVar { n: x } => is_fn(f, x), _ => false };
+      if held && scope_closure_keep::only_called(b, w, def_nr, a#index) {
+        out.placed += 1;
+      }
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(u) {
+    facts(b, f, w, c, loops, outside && !(scope_fn::unspan(c) is NdBlock), out);
+  }
+}
+
+// What the arm `t` of a bind gives `v`.
+fn read_tail(b: ir::Bundle, f: ir::Function, v: integer, t: ir::Node, out: Facts) {
+  u = scope_fn::unspan(t);
+  match u {
+    NdNull => { return; },
+    NdInt => { return; },
+    NdVar { n: g } => if g != v && is_fn(f, g) {
+      out.placed += 1;
+      out.takers += [v];
+      out.givers += [g];
+      return;
+    },
+    NdBlock { block } => if block[0]!.name == "fn_ref_with_closure" {
+      out.made += [v];
+      out.builds = true;
+      return;
+    },
+    _ => {}
+  }
+  if scope_closure_keep::rhs_is_another_closure(b, t, v, f) {
+    out.made += [v];
+  } else {
+    out.unknown = true;
+  }
+}
+
+fn times(l: vector<integer>, v: integer) -> integer {
+  len([for x in l if x == v { 1 }])
+}
+
+// The owners and borrowers of the frame, not `ok` where the text does not tell for every closure.
+pub fn settled(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Settled {
+  if env_variable("LOFT_NO_SETTLED_CLOSURES") != null {
+    return none();
+  }
+  // Cheap first: most frames have no bind that mixes the two.
+  binds: vector<integer> = [];
+  sites: vector<integer> = [];
+  mixed: vector<integer> = [];
+  find_mixed(f, code, binds, sites, mixed);
+  if len([for x in mixed if times(binds, x) > 1 { 1 }]) == 0 {
+    return none();
+  }
+  found = Facts { made: [], takers: [], givers: [], in_loop: [], outermost: [], reads: 0, placed: 0, builds: false, unknown: false };
+  facts(b, f, scope_closure_keep::make_cwalk(b, f), code, false, true, found);
+  answers = match scope_fn::unspan(code) {
+    NdBlock { block } => len(block[0]!.operators) > 0 && match scope_fn::unspan(block[0]!.operators[-1]!) { NdVar { n: x } => is_fn(f, x), _ => false },
+    _ => false
+  };
+  if answers || found.unknown || found.reads != found.placed {
+    return none();
+  }
+  out = none();
+  for v in found.made {
+    scope_scan::set_add(out.owners, v);
+  }
+  for v in found.takers {
+    scope_scan::set_add(out.borrowers, v);
+  }
+  for v in out.owners {
+    if out.borrowers.contains(v) || scope_fn::is_captured(f, v) || scope_fn::is_argument(f, v) {
+      return none();
+    }
+  }
+  for v in out.borrowers {
+    if scope_fn::is_captured(f, v) || scope_fn::is_argument(f, v) {
+      return none();
+    }
+  }
+  for g in found.givers {
+    if !out.owners.contains(g) && !out.borrowers.contains(g) {
+      return none();
+    }
+  }
+  // An owner that is given one closure keeps it to the end.  One that is given more, in a loop, lets
+  // the last go where nothing reads it any more: its taker is given the new one there.
+  for v in out.owners {
+    kept = found.outermost.contains(v) && times(found.made, v) == 1 && !found.in_loop.contains(v);
+    if !kept && !taken_there(found, sites, v) {
+      return none();
+    }
+  }
+  if found.builds && !scope_closure_keep::records_move(b, f, code, out.owners, out.records, out.backings) {
+    return none();
+  }
+  sort(sites);
+  out.sites = sites;
+  for i in 0..len(found.takers) {
+    x = found.takers[i]!;
+    g = found.givers[i]!;
+    if taken_there(found, sites, g) {
+      scope_scan::list_add(out.ends, x, g);
+    }
+  }
+  out.ok = true;
+  out
+}
+
+// Is the closure of the site `v` given to one name, there, that gives it to no other?
+fn taken_there(found: Facts, sites: vector<integer>, v: integer) -> boolean {
+  if times(found.made, v) != 1 || !sites.contains(v) || times(found.givers, v) != 1 {
+    return false;
+  }
+  for g in found.givers {
+    if g == v && found.givers.contains(found.takers[g#index]!) {
+      return false;
+    }
+  }
+  true
+}
+
+// Settle the frame of `d_nr` where its text tells every owner: each name the parser gave a closure
+// is declared for the whole function, since its closure lives past a loop's pass.
+pub fn settle(b: ir::Bundle, d_nr: integer) -> boolean {
+  code = b.data.definitions[d_nr]!.code[0]!;
+  known = settled(b, b.data.definitions[d_nr]!.variables, code);
+  if !known.ok {
+    return false;
+  }
+  code = end_displaced(b.data.definitions[d_nr]!.variables, undeclare(code, known.sites), known.ends);
+  match code {
+    NdBlock { block } => {
+      ops = [for s in known.sites { scope_fn::v_set(s, ir::NdNull) }];
+      for o in block[0]!.operators {
+        ops += [o];
+      }
+      code = ir_pass_tree::with_children(code, ops);
+    },
+    _ => {}
+  }
+  b.data.definitions[d_nr].code = [code];
+  true
+}
+
+fn declares(n: ir::Node, sites: vector<integer>) -> boolean {
+  match scope_fn::unspan(n) { NdSet { var, inner } => sites.contains(var) && scope_fn::unspan(inner) is NdNull, _ => false }
+}
+
+fn undeclare(n: ir::Node, sites: vector<integer>) -> ir::Node {
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  lists = n is NdBlock || n is NdLoop || n is NdInsert;
+  ir_pass_tree::with_children(n, [for c in kids if !(lists && declares(c, sites)) { undeclare(c, sites) }])
+}
+
+// `a = v` lets go of each closure `a` borrowed from a name the parser gave it, once `v` is made: that
+// name is set to null in each arm of `v` that does not answer it.  So a displaced closure is
+// released, and its drop hooks run, where the assignment displaces it.
+fn end_displaced(f: ir::Function, n: ir::Node, ends: vector<scope_scan::VarList>) -> ir::Node {
+  kids = scope_fn::children(n);
+  if len(kids) == 0 {
+    return n;
+  }
+  match n {
+    NdSet { var, inner } => if !(scope_fn::unspan(inner) is NdNull) {
+      for e in ends {
+        if e.v == var {
+          return scope_fn::v_set(var, end_displaced(f, arms(inner, e.items, scope_fn::tp(f, var)), ends));
+        }
+      }
+    },
+    _ => {}
+  }
+  ir_pass_tree::with_children(n, [for c in kids { end_displaced(f, c, ends) }])
+}
+
+fn arms(n: ir::Node, sites: vector<integer>, t: ir::TypeT) -> ir::Node {
+  own = site_name(n);
+  match n {
+    NdSpan { pos, inner } => { return ir::NdSpan { pos: pos, inner: arms(inner, sites, t) }; },
+    NdIf { cond, t: yes, f: no } => { return ir::NdIf { cond: cond, t: arms(yes, sites, t), f: arms(no, sites, t) }; },
+    NdBlock { block } => {
+      ops = block[0]!.operators;
+      if own >= 0 {
+        given = [ops[0]!];
+        given += [for s in sites if s != own { scope_fn::v_set(s, ir::NdNull) }];
+        given += [for o in ops[1..len(ops)] { o }];
+        return ir_pass_tree::with_children(n, given);
+      }
+      if block[0]!.name != "fn_ref_with_closure" {
+        last = len(ops) - 1;
+        return ir_pass_tree::with_children(n, [for o in ops { if o#index == last { arms(o, sites, t) } else { o } }]);
+      }
+    },
+    _ => {}
+  }
+  ops = [for s in sites { scope_fn::v_set(s, ir::NdNull) }];
+  ops += [n];
+  ir::NdBlock { block: [ir_pass_tree::block("arm closure ends", ops, t, scope_fn::NONE)] }
+}
+
+// The names the parser gave a closure in an arm that no code mentions any more
+// (`scope_held_answer::answer_in_place`): they hold nothing, and no release has to ask them.
+pub fn folded_names(f: ir::Function, code: ir::Node) -> vector<integer> {
+  named = [for v in 0..scope_fn::count(f) if is_fn(f, v) && scope_fn::name(f, v).starts_with("arm closure") { v }];
+  if len(named) == 0 {
+    return named;
+  }
+  seen: vector<integer> = [];
+  mentioned(code, seen);
+  [for v in named if !seen.contains(v) { v }]
+}
+
+fn mentioned(n: ir::Node, out: vector<integer>) {
+  v = match n {
+    NdSet { var } => var,
+    NdVar { n: x } => x,
+    NdCallRef { var } => var,
+    NdFnRef { var } => var,
+    NdFnRefDnr { n: x } => x,
+    _ => -1
+  };
+  if v >= 0 {
+    scope_scan::set_add(out, v);
+  }
+  for c in scope_fn::children(n) {
+    mentioned(c, out);
+  }
+}

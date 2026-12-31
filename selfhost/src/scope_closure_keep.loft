@@ -13,6 +13,7 @@
 
 use ir;
 use own;
+use scope_settled_closures;
 use scope_fn;
 use scope_tuple_fn_mirror;
 use scope_backings;
@@ -751,7 +752,7 @@ fn capture_set_in(b: ir::Bundle, w: CWalk, f: ir::Function, record: integer, lp:
 
 // Does `callee` only call its parameter `arg`, never read it as a value, so it can store it nowhere
 // and hand it to nobody?
-fn only_called(b: ir::Bundle, w: CWalk, callee: integer, arg: integer) -> boolean {
+pub fn only_called(b: ir::Bundle, w: CWalk, callee: integer, arg: integer) -> boolean {
   asked: vector<integer> = [];
   only_called_in(b, w, callee, arg, asked)
 }
@@ -970,6 +971,9 @@ pub struct ClosureKeep {
   pub confined_records: vector<integer>,
   pub holders: vector<integer>,
   pub owning: vector<integer>,
+  // In a frame whose text tells every closure's owner, the names that release nothing
+  // (`scope_settled_closures`).
+  pub borrowers: vector<integer>,
   // The holders outside `owning` whose closure one in it takes over (`find_givers`), and those of them
   // that nothing names after the assignment they give in.
   pub given_on: vector<integer>,
@@ -1009,7 +1013,7 @@ pub fn record_moved(k: ClosureKeep, r: integer) -> boolean {
 
 pub fn no_closure_keep() -> ClosureKeep {
   ClosureKeep {
-    gated: false, one_name: false, moved_backings: [], given: [], records: [], plain_rebound: false, confined_records: [], holders: [], owning: [], given_on: [], spent: [],
+    gated: false, one_name: false, moved_backings: [], given: [], records: [], plain_rebound: false, confined_records: [], holders: [], owning: [], borrowers: [], given_on: [], spent: [],
     capture_records: [], capture_offsets: [], capture_locals: [], fn_slot_records: [], fn_slot_offsets: [],
     fn_capture_records: [], fn_capture_offsets: [], fn_capture_locals: [], targets: [], links: [], kept_k: [], kept_h: [], loop_built: [], held: [], one_holders: []
   }
@@ -1071,6 +1075,17 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
     return out;
   }
   out.one_holders = one_holder_records(b, f, code);
+  known = scope_settled_closures::settled(b, f, code);
+  if known.ok {
+    out.gated = true;
+    out.one_name = true;
+    out.owning = known.owners;
+    out.borrowers = known.borrowers;
+    out.holders = [for v in 0..scope_fn::count(f) if known.owners.contains(v) || known.borrowers.contains(v) { v }];
+    out.records = known.records;
+    out.moved_backings = known.backings;
+    return out;
+  }
   out.given = scope_called_closures::given_builds(b, f, code);
   // What the record captured stays with the frame, so no backing goes along.
   for r in scope_mixed_names::frame_builds(b, f, code) {
@@ -1085,7 +1100,11 @@ pub fn closure_keep_set(b: ir::Bundle, f: ir::Function, code: ir::Node) -> Closu
   }
   confined = pass_confined_records(b, f, code);
   mirrored = false;
+  folded = scope_settled_closures::folded_names(f, code);
   for v in 0..scope_fn::count(f) {
+    if folded.contains(v) {
+      continue;
+    }
     t = scope_fn::base(scope_fn::tp(f, v));
     if scope_fn::is_argument(f, v) {
       match t {
@@ -1512,6 +1531,24 @@ fn builds_all_move(k: ClosureKeep, b: ir::Bundle, f: ir::Function, code: ir::Nod
     at = end;
   }
   k.moved_backings = moved;
+  true
+}
+
+// Does every closure written in the frame move to the name in `owners` it is given to?  Then `records`
+// gets their records, and `backings` the literals that move along with each.
+pub fn records_move(b: ir::Bundle, f: ir::Function, code: ir::Node, owners: vector<integer>, records: vector<integer>, backings: vector<scope_scan::VarList>) -> boolean {
+  if len(pass_confined_records(b, f, code)) > 0 {
+    return false;
+  }
+  k = no_closure_keep();
+  k.records = [for v in 0..scope_fn::count(f) if scope_capture_builds::is_record_local(f, v) { v }];
+  k.holders = owners;
+  k.owning = owners;
+  if !builds_all_move(k, b, f, code, false) {
+    return false;
+  }
+  records += k.records;
+  backings += k.moved_backings;
   true
 }
 
@@ -2074,7 +2111,7 @@ fn branch_join_share() -> boolean {
 
 // `branch_results`: the results a value branch can yield — each arm of an `if`, the last operator
 // of a value block or an insert, through a span.  Any other shape is its own result.
-fn branch_results(n: ir::Node, out: vector<ir::Node>) {
+pub fn branch_results(n: ir::Node, out: vector<ir::Node>) {
   u = scope_fn::unspan(n);
   match u {
     NdIf { t, f } => {

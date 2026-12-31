@@ -174,6 +174,7 @@ mod reshape_refusals;
 mod returns;
 mod scan;
 mod scan_set;
+mod settled_closures;
 mod store_flow;
 mod stored_refs;
 mod text_append;

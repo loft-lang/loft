@@ -16888,9 +16888,16 @@ use a separate collection or add after the loop"
             self.vars.fn_sources(var).map_or(0, |s| s.binds)
         );
         self.rename_arm_locals(value, false, &at, &mut 0);
-        let named = answers_a_name(value);
+        // `a = f; …; a = made(2)`: `a` may hold the closure of another name, so it releases none,
+        // and a closure it is given later needs an owner beside it as one an arm gives does.
+        let shared = self
+            .vars
+            .fn_sources(var)
+            .is_some_and(|s| s.named.iter().any(|&n| n != var))
+            && !answers_a_name(value);
+        let named = shared || answers_a_name(value);
         let mut arms = Vec::new();
-        if !unnamed_arm_closures(value, &self.vars, &self.data, false, &mut arms) {
+        if !unnamed_arm_closures(value, &self.vars, &self.data, shared, &mut arms) {
             return;
         }
         // Where every arm is a call, `var` is the one name of each answer.

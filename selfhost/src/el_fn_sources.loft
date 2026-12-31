@@ -196,6 +196,20 @@ struct ArmAt {
 }
 
 // The assignments of `v` noted so far.
+// May the fn local `v` hold the closure of another name?
+fn holds_another(vars: el_vars::Vars, v: integer) -> boolean {
+  for g in vars.fn_sources {
+    if g.v == v {
+      for n in g.named {
+        if n != v {
+          return true;
+        }
+      }
+    }
+  }
+  false
+}
+
 fn binds_of(vars: el_vars::Vars, v: integer) -> integer {
   for g in vars.fn_sources {
     if g.v == v {
@@ -379,12 +393,15 @@ pub fn name_arm_closures(e: el::El, vars: el_vars::Vars, v: integer, code: ir::N
       given = rename_arm_locals(e, vars, inner, false, at);
       at.nr = 0;
       lambdas: vector<integer> = [];
+      // `a = f; …; a = made(2)`: `a` may hold the closure of another name, so it releases none, and a
+      // closure it is given later needs an owner beside it as one an arm gives does.
+      shared = holds_another(vars, v) && !answers_a_name(given);
       // Where every arm is a call, `v` is the one name of each answer.
-      if !arm_lambdas(e, vars, given, false, lambdas) || len(lambdas) == 0 || (!answers_a_name(given) && max_of(lambdas) < 0) {
+      if !arm_lambdas(e, vars, given, shared, lambdas) || len(lambdas) == 0 || (!shared && !answers_a_name(given) && max_of(lambdas) < 0) {
         return scope_fn::v_set(v, given);
       }
       // Another arm leaves the name unset, and the lambda that captures it reads it.
-      value = named_arms(e, vars, at, given, false);
+      value = named_arms(e, vars, at, given, shared);
       made = at.made;
       ops = [for n in made { scope_fn::v_set(n, ir::NdNull) }];
       ops += [scope_fn::v_set(v, value)];

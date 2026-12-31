@@ -21,6 +21,9 @@ use crate::variables::Function;
 pub(super) fn answer_in_place(data: &mut Data, fresh: &[u32]) {
     for &d_nr in fresh {
         bind_first_closures(data, d_nr);
+        if super::settled_closures::settle(data, d_nr) {
+            continue;
+        }
         let def = data.def(d_nr);
         if matches!(def.def_type, DefType::Function) {
             let names = unread_arm_names(&def.code, def.variables());
@@ -408,6 +411,15 @@ fn unread_arm_names(code: &Value, vars: &Function) -> Vec<u16> {
                     kept.push(v);
                 }
             });
+        }
+    });
+    // `a = f; …; a = made(2)`: the parser named the closure for the frames the text settles.
+    code.walk(&mut |n| {
+        if let Value::Set(_, value) = n
+            && matches!(value.unspan(), Value::Block(b) if b.name == "arm closure")
+            && let Some(v) = named_value(value)
+        {
+            kept.retain(|&k| k != v);
         }
     });
     code.walk(&mut |n| {

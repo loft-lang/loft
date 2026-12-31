@@ -344,6 +344,10 @@ pub fn run_scan_phase(b: ir::Bundle, ops: scope_scan::Ops, vw: scope_view_walk::
   // the one thing that releases its stores.  The witness carries a self-dep: not a borrow, and
   // not the empty list @FR-O-Proxy reads as "owner".  `LOFT_NO_OWNER_WITNESS` mints none.
   witness_locals = scope_witness::owner_witness_locals(s, b, held_code, function);
+  // `@FR-L-CapOwn` (loft#3622) — a name that only borrows its closures releases none.
+  for v in s.closure_keep.borrowers {
+    function.variables[v].skip_free = true;
+  }
   if env_variable("LOFT_NO_OWNER_WITNESS") == null {
     for v in witness_locals {
       rec = own::heap_def_nr(scope_fn::tp(function, v));

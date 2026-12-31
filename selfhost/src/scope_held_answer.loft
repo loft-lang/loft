@@ -20,6 +20,7 @@ use ir_pass_tree;
 use scope_capture_copy;
 use scope_displaced_closure;
 use scope_arm_release;
+use scope_settled_closures;
 
 // Write every held answer of the bodies from `from` on where it is given.
 pub fn answer_in_place(b: ir::Bundle, from: integer) {
@@ -27,11 +28,17 @@ pub fn answer_in_place(b: ir::Bundle, from: integer) {
     for d in b.data.definitions[d_nr..d_nr + 1] {
       if d.def_type == 1 && len(d.code) > 0 {
         bind_first_closures(d);
+        if scope_settled_closures::settle(b, d_nr) {
+          continue;
+        }
         found: vector<integer> = [];
         arm_names(d.code[0]!, d.variables, found);
         kept: vector<integer> = [];
         called_in_loop(d.code[0]!, false, kept);
-        names = [for v in found if !kept.contains(v) && null_sets(d.code[0]!, v) == 1 && mentions(d.code[0]!, v) == 3 { v }];
+        // `a = f; …; a = made(2)`: the parser named the closure for the frames the text settles.
+        whole: vector<integer> = [];
+        whole_names(d.code[0]!, whole);
+        names = [for v in found if (!kept.contains(v) || whole.contains(v)) && null_sets(d.code[0]!, v) == 1 && mentions(d.code[0]!, v) == 3 { v }];
         if len(names) > 0 {
           d.code = [unname(d.code[0]!, names)];
         }
@@ -566,6 +573,23 @@ fn named_value(n: ir::Node) -> integer {
     _ => {}
   }
   -1
+}
+
+// Adds the names the parser gave a closure that is the whole value of a bind.
+fn whole_names(n: ir::Node, out: vector<integer>) {
+  match n {
+    NdSet { inner } => match scope_fn::unspan(inner) {
+      NdBlock { block } => if block[0]!.name == "arm closure" {
+        v = named_value(scope_fn::unspan(inner));
+        if v >= 0 { out += [v]; }
+      },
+      _ => {}
+    },
+    _ => {}
+  }
+  for c in scope_fn::children(n) {
+    whole_names(c, out);
+  }
 }
 
 // Adds the fn locals `n` holds as `named_value`.
