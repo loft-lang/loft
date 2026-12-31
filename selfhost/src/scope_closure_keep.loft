@@ -25,7 +25,6 @@ use scope_drops;
 use scope_displaced_closure;
 use scope_handles;
 use ir_pass_tree;
-use scope_closure_copy;
 use scope_called_closures;
 use scope_phase;
 use scope_mixed_names;
@@ -940,7 +939,7 @@ pub fn only_calls_argument(b: ir::Bundle, callee: integer, arg: integer) -> bool
   }
   scalar = match scope_fn::base(d.attributes[arg]!.typedef[0] ?? ir::TyVoid) {
     // A function value answers no closure it was handed or holds (`el_given_answers`).
-    TyFunction { result } => (scope_fn::base(result) is TyFunction && !scope_closure_copy::given_answer_refusal_off()) || !scope_displaced_closure::may_carry(b, result, []),
+    TyFunction { result } => (scope_fn::base(result) is TyFunction && !scope_fn::given_answer_refusal_off()) || !scope_displaced_closure::may_carry(b, result, []),
     _ => false
   };
   if !scalar {
@@ -2147,7 +2146,7 @@ fn lends_closure(b: ir::Bundle, k: ClosureKeep, a: ir::Node) -> boolean {
       return wide && !ir_pass_tree::is_operator(d) && scope_fn::base(d.returned[0] ?? ir::TyVoid) is TyFunction
         && len([for x in args if lends_closure(b, k, x) { 1 }]) > 0;
     },
-    NdCallRef { args } => { return wide && scope_closure_copy::given_answer_refusal_off() && len([for x in args if lends_closure(b, k, x) { 1 }]) > 0; },
+    NdCallRef { args } => { return wide && scope_fn::given_answer_refusal_off() && len([for x in args if lends_closure(b, k, x) { 1 }]) > 0; },
     _ => { return false; }
   }
   tails: vector<ir::Node> = [];
@@ -2183,7 +2182,7 @@ fn keep_walk(b: ir::Bundle, n: ir::Node, in_loop: boolean, k: ClosureKeep, datab
           } else {
             scope_scan::set_add(kw.foreign, p);
           },
-          NdCallRef { args } => if scope_closure_copy::given_answer_refusal_off() && env_variable("LOFT_NO_HAND_BACK_NAME") == null && len([for a in args if lends_closure(b, k, a) { 1 }]) > 0 {
+          NdCallRef { args } => if scope_fn::given_answer_refusal_off() && env_variable("LOFT_NO_HAND_BACK_NAME") == null && len([for a in args if lends_closure(b, k, a) { 1 }]) > 0 {
             kw.shared = true;
           } else {
             scope_scan::set_add(kw.foreign, p);

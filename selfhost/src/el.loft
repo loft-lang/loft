@@ -63,6 +63,9 @@ pub struct Capture {
   // A `const` name whose value the closure shares (loft#1540), bound here or relayed from one:
   // the record's field is read-only.
   pub constant: boolean = false,
+  // `@FR-H-WriteLocked-Static`: the top-level constant the value lies in (the variable of a loop over
+  // one), bound here or relayed.
+  pub of_constant: text = "",
   // `@FR-N-Guard`: proven present where the lambda is written, which holds for the capture.
   pub present: boolean = false,
   // `@FR-B-Scope`: the captured variable's own name (`q#300091`).

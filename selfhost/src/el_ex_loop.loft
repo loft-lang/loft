@@ -6,6 +6,7 @@
 //.  The
 // for-in loop is feature @F28; `map` / `filter` / `reduce` are the higher-order functions of @F24.
 use el_ex_base::*;
+use el_constant_place;
 use ir;
 use syntax::*;
 use lex;
@@ -279,12 +280,9 @@ fn for_walk(e: el::El, vars: el_vars::Vars, n: integer) -> Ex {
       el_loop_walk::walked(e, vars, for_at, marked, el_ex_key_range::range_place(over!), body!);
       return el_ex_key_range::key_range_for(e, vars, h, over!);
     }
-    // loft#1540 — a walk over a value-const value's elements binds a read-only loop variable
-    // (`loop_var` marks it where it is made).
-    clr = el_ex_base::const_view_root(e, x.code, true);
-    vars.const_loop_root = if clr >= 0 && clr < len(vars.vars) && vars.vars[clr].value_const { clr } else { -1 };
-    frz_lp = if vars.const_loop_root < 0 { el_ex_base::frozen_field_origin(e, vars, x.code, true) } else { "" };
-    vars.const_loop_place = if frz_lp.starts_with("closure:") { "" } else { frz_lp };
+    // A walk over a read-only value's elements binds a read-only variable (`loop_var` marks it where it
+    // is made).
+    vars.constants.walked = el_constant_place::walked_place(e, vars, x.code);
     vars.slice_node = outer_slice;
     if x.code is NdIter {
       el_loop_walk::ranged(e, vars, for_at, marked, x.code, body!, par != null);
@@ -2247,6 +2245,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
       return ex(ir::NdNull, ir::TyVoid);
     }
   }
+  vars.constants.walked = el_constant_place::constant_walked(e, vars, x.code);
   lv = loop_var(vars, src_id, if src_id == "_" { "_" } else { id }, if ctd >= 0 { ir::TyReference { n: ctd, dep: [vec] } } else if ranged || sliced || keyed || snap || texted || gen || user_next { elem } else { el_types::element_type(e, el_types::with_deps(elem, [vec])) });
   // (The cursor's own variable comes after the walk's, as the statement's does.)
   if gen && gheld < 0 {
@@ -4153,6 +4152,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
   text_sub_x = ex(ir::NdNull, ir::TyVoid);
   has_text_sub = false;
   user_fmt_cr: Ex? = null;
+  walking = el_constant_place::constant_walked(e, vars, if sv >= 0 { ir::NdVar { n: sv } } else { ir::NdNull });
   if user_next_fmt {
     pidx_fmt = el_vars::index_variable(vars, id, count_type(e));
     el_vars::set_defined(vars, pidx_fmt);
@@ -4188,6 +4188,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     vars.source_of.site = slice_tgt;
     vars.source_of.rev = false;
     sx = el_ex_assign::expression(e, vars, source);
+    walking = el_constant_place::constant_walked(e, vars, sx.code);
     vars.source_of.context = outer_fic;
     vars.slice_node = outer_fsl;
     fkr = el_ex_key_range::taken_range(vars);
@@ -4221,6 +4222,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     el_vars::set_defined(vars, idx);
     _ = el_ex_base::start_loop(e, vars);
     cx = el_ex_assign::expression(e, vars, source);
+    walking = el_constant_place::constant_walked(e, vars, cx.code);
     named_cx = name_loop_source(e, vars, id, cx);
     if named_cx != null {
       sv = el_vars::program_var(vars, "{id}#source");
@@ -4324,6 +4326,7 @@ pub fn format_for(e: el::El, vars: el_vars::Vars, n: integer, w: integer, stack:
     el_vars::set_defined(vars, lv);
     vars.loop_vars += [lv];
   } else {
+    vars.constants.walked = walking;
     lv = loop_var(vars, src_id, id, lt);
   }
   tv = -1;

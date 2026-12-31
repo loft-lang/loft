@@ -1,0 +1,974 @@
+=== a_route_r_callee_builds_the_element_in_place_and_an_nrvo_callee_keeps_the_copy
+--- file p.loft
+struct Pt { x: float = 0.0, y: float = 0.0 }
+fn pt(a: float, b: float) -> Pt { Pt { x: a, y: b } }
+fn nrvo(a: float) -> Pt { t = Pt { x: a, y: 0.0 }; t.y = a + 1.0; t }
+fn in_place(n: integer) -> vector<Pt> { v: vector<Pt> = []; for i in 0..n { v += [pt(i as float, 1.0)]; } v }
+fn kept(n: integer) -> vector<Pt> { v: vector<Pt> = []; for i in 0..n { v += [nrvo(i as float)]; } v }
+fn main() { println("{len(in_place(3))} {len(kept(3))}"); }
+--- loft 0 LOFT_NO_IR_VALUE_RECORD=1 introspect p.loft >ir 2>said
+--- has ir n_in_place:ir
+OpNewRecord(v(
+OpDistinctStore(
+n_pt(
+, _elm_1(
+--- lacks ir n_in_place:ir
+__lift_
+--- has ir n_kept:ir
+__lift_
+--- lacks ir n_kept:ir
+OpDistinctStore(
+=== a_heap_record_builder_takes_the_element_and_a_struct_enum_field_keeps_the_copy
+--- file p.loft
+struct Tag { id: integer, label: text }
+enum Hit { HNone, HBtn { b: integer } }
+struct Ev { id: integer, hit: Hit }
+fn tag(i: integer) -> Tag { Tag { id: i, label: "t{i}" } }
+fn ev(i: integer) -> Ev { Ev { id: i, hit: HBtn { b: i } } }
+fn tags(n: integer) -> vector<Tag> { v: vector<Tag> = []; for i in 0..n { v += [tag(i)]; } v }
+fn evs(n: integer) -> vector<Ev> { v: vector<Ev> = []; for i in 0..n { v += [ev(i)]; } v }
+struct Bag { id: integer, xs: vector<integer> }
+struct Crate { id: integer, bag: Bag }
+fn bag(i: integer) -> Bag { Bag { id: i, xs: [i, i + 1] } }
+fn crate_of(i: integer) -> Crate { Crate { id: i, bag: Bag { id: i, xs: [i] } } }
+fn bags(n: integer) -> vector<Bag> { v: vector<Bag> = []; for i in 0..n { v += [bag(i)]; } v }
+fn crates(n: integer) -> vector<Crate> { v: vector<Crate> = []; for i in 0..n { v += [crate_of(i)]; } v }
+fn main() { println("{len(tags(3))} {len(evs(3))} {len(bags(3))} {len(crates(3))}"); }
+--- loft 0 LOFT_NO_IR_VALUE_RECORD=1 introspect p.loft >ir 2>said
+--- has ir n_tags:ir
+n_tag(
+, _elm_1(
+OpDistinctStore(
+--- lacks ir n_tags:ir
+__lift_
+--- has ir n_evs:ir
+__lift_
+--- lacks ir n_evs:ir
+OpDistinctStore(
+--- has ir n_bags:ir
+__lift_
+--- lacks ir n_bags:ir
+OpDistinctStore(
+--- has ir n_crates:ir
+__lift_
+--- lacks ir n_crates:ir
+OpDistinctStore(
+=== an_element_valued_by_a_function_value_is_appended_in_place
+--- file p.loft
+struct Item { n: integer, t: text }
+struct Box { recs: vector<Item> }
+fn staged(b: Box, f: fn() -> integer) { b.recs += [Item { n: f(), t: "x" }]; }
+fn whole(b: Box, f: fn() -> Item) { b.recs += [f()]; }
+fn main() {
+  b = Box { recs: [] };
+  staged(b, fn() -> integer { 3 });
+  whole(b, fn() -> Item { Item { n: 4, t: "y" } });
+  println("{len(b.recs)}");
+}
+--- loft 0 LOFT_NO_IR_VALUE_RECORD=1 introspect p.loft >ir 2>said
+--- order ir n_staged:ir
+fn_ref[
+OpNewRecord(b(
+--- lacks ir n_staged:ir
+__vdb_
+--- file w.loft
+struct Item { n: integer, t: text }
+struct Box { recs: vector<Item> }
+fn whole(b: Box, f: fn() -> Item) { b.recs += [f()]; }
+fn twice(b: Box, f: fn(Box) -> Item) { b.recs += [f(b)]; }
+fn grow(b: Box) -> Item { for i in 0..20 { b.recs += [Item { n: 100 + i, t: "g{i}" }]; } Item { n: 4, t: "y{len(b.recs)}" } }
+fn main() {
+  b = Box { recs: [Item { n: 1, t: "a" }] };
+  whole(b, fn() -> Item { Item { n: 4, t: "y" } });
+  println("{b.recs}");
+  twice(b, grow);
+  println("{len(b.recs)} {b.recs[-1]} {[for r in b.recs { r.n }]}");
+}
+--- loft 0 --interpret w.loft
+[{n:1,t:"a"},{n:4,t:"y"}]
+23 {n:4,t:"y22"} [1,4,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,4]
+--- loft 0 --native w.loft
+[{n:1,t:"a"},{n:4,t:"y"}]
+23 {n:4,t:"y22"} [1,4,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,4]
+=== the_exits_hand_the_root_store_over
+--- loft 0 LOFT_NO_BUFFER_GUARDS=1 introspect <loft>/tests/scripts/a-returned-field-of-an-owned-local-hands-its-store-over.loft >ir 2>said
+--- has ir n_r1
+return_field_handover
+return OpGetField(p(1), 0i32,
+OpFreeRefIfDistinct(__ref_1(1), p(1))
+--- lacks ir n_r1
+OpCopyRecord(
+materialized_view_return
+--- has ir n_r10
+return_field_handover
+return OpGetField(__ret_root_1(2), 16i32,
+OpFreeRefIfDistinct(__ref_1(1), __ret_root_1(2))
+--- lacks ir n_r10
+OpCopyRecord(
+materialized_view_return
+--- has ir n_r12
+return_field_handover
+return OpGetField(p(5), 16i32,
+OpFreeRefIfDistinct(__ref_1(1), p(5))
+--- lacks ir n_r12
+OpCopyRecord(
+materialized_view_return
+--- has ir n_r5
+return_field_handover
+return OpGetField(q(1), 0i32,
+OpFreeRefIfDistinct(p(1), q(1))
+--- lacks ir n_r5
+OpCopyRecord(
+materialized_view_return
+--- has ir n_r8
+return_field_handover
+return v(1);
+OpFreeRefIfDistinct(__ref_1(1), d(1))
+--- lacks ir n_r8
+OpCopyRecord(
+materialized_view_return
+--- has ir n_r14
+return_field_handover
+return OpGetField(__ret_root_1(2), 0i32,
+OpFreeRefIfDistinct(__ref_1(1), __ret_root_1(2))
+--- lacks ir n_r14
+OpCopyRecord(
+materialized_view_return
+--- has ir n_r14
+if OpRefIsNull(__ref_1(1))
+--- lacks ir n_r4
+return_field_handover
+--- loft 0 LOFT_NO_RETURN_FIELD=1 introspect <loft>/tests/scripts/a-returned-field-of-an-owned-local-hands-its-store-over.loft >off 2>said
+--- has off n_r1
+materialized_view_return
+OpCopyRecord(
+=== the_host_clause_admits_exactly_its_cells
+--- loft 0 introspect <loft>/tests/scripts/a-literal-takes-a-dead-vector-into-its-store.loft >ir 2>said
+--- counts ir n_c1
+1 OpMoveVector(
+--- counts ir n_c2
+0 OpMoveVector(
+--- counts ir n_c3
+1 OpMoveVector(
+--- counts ir n_c5
+1 OpMoveVector(
+--- counts ir n_c6
+0 OpMoveVector(
+--- counts ir n_c7
+1 OpMoveVector(
+--- counts ir n_c8
+1 OpMoveVector(
+--- counts ir n_c9
+1 OpMoveVector(
+--- counts ir n_c10
+1 OpMoveVector(
+--- counts ir n_d1
+0 OpMoveVector(
+--- counts ir n_d2
+0 OpMoveVector(
+--- counts ir n_d3
+0 OpMoveVector(
+--- counts ir n_d4
+0 OpMoveVector(
+--- counts ir n_d5
+0 OpMoveVector(
+=== switched_off_the_host_clause_moves_nothing
+--- loft 0 LOFT_NO_LITERAL_HOST=1 introspect <loft>/tests/scripts/a-literal-takes-a-dead-vector-into-its-store.loft >ir 2>said
+--- counts ir n_c1
+0 OpMoveVector(
+--- counts ir n_c2
+0 OpMoveVector(
+--- counts ir n_c3
+0 OpMoveVector(
+--- counts ir n_c5
+0 OpMoveVector(
+--- counts ir n_c6
+0 OpMoveVector(
+--- counts ir n_c7
+0 OpMoveVector(
+--- counts ir n_c8
+0 OpMoveVector(
+--- counts ir n_c9
+0 OpMoveVector(
+--- counts ir n_c10
+0 OpMoveVector(
+--- counts ir n_d1
+0 OpMoveVector(
+--- counts ir n_d2
+0 OpMoveVector(
+--- counts ir n_d3
+0 OpMoveVector(
+--- counts ir n_d4
+0 OpMoveVector(
+--- counts ir n_d5
+0 OpMoveVector(
+=== a_field_destination_writes_into_the_place
+--- loft 0 introspect <loft>/tests/scripts/164-in-place-literal.loft >ir 2>said
+--- lacks ir n_f_partial:ir
+OpDatabase(
+OpCopyRecord
+--- has ir n_f_partial:ir
+OpGetField(bx(0)
+=== an_initialiser_that_provably_reads_elsewhere_is_not_staged
+--- loft 0 introspect <loft>/tests/scripts/164-in-place-literal.loft >ir 2>said
+--- lacks ir n_f_sibling:ir
+__work_
+__ref_
+=== a_sibling_read_through_a_typed_accessor_stages_conservatively
+--- loft 0 introspect <loft>/tests/scripts/164-in-place-literal.loft >ir 2>said
+--- has ir n_f_container:ir
+__ref_1(1):integer
+=== an_element_destination_writes_into_the_slot
+--- loft 0 introspect <loft>/tests/scripts/164-in-place-literal.loft >ir 2>said
+--- lacks ir n_e_partial:ir
+OpDatabase(
+OpCopyRecord
+=== a_place_that_cannot_be_re_derived_keeps_the_copy
+--- loft 0 introspect <loft>/tests/scripts/164-in-place-literal.loft >ir 2>said
+--- has ir n_e_effect_index:ir
+OpCopyRecord
+--- has ir n_e_computed_index:ir
+OpCopyRecord
+--- has ir n_e_self_heap:ir
+OpCopyRecord
+--- has ir n_e_grouped:ir
+OpCopyRecord
+=== add_poly_places_its_paint_in_the_scene_and_moves_it_at_every_store
+--- loft 0 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B2-place-move-cells.loft >ir 2>said
+--- counts ir n_add_poly:ir
+1 = OpPlaceRecord(sc(0), 
+2 OpMoveRecord(pp(
+1 OpFreeRecordIn(pp(
+--- lacks ir n_add_poly:ir
+OpCopyRecord(pp(
+OpFreeRefIfDistinct(
+OpFreeRef(pp(
+=== the_switch_restores_the_copy_shape
+--- loft 0 LOFT_NO_PLACE_RESULT=1 LOFT_NO_BUFFER_GUARDS=1 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B2-place-move-cells.loft >ir 2>said
+--- has ir n_add_poly:ir
+__ref_1(1):ref(Paint) = null;
+--- counts ir n_add_poly:ir
+2 OpCopyRecord(pp(
+3 OpFreeRefIfDistinct(__ref_1(1), pp(1))
+--- lacks ir n_add_poly:ir
+OpPlaceRecord
+OpMoveRecord
+OpFreeRecordIn
+=== a_chain_exit_is_placed_like_a_literal_and_the_declines_keep_the_copy
+--- loft 0 introspect <loft>/tests/scripts/a-chain-exit-hands-the-placed-buffer-through.loft >ir 2>said
+--- counts ir n_slot_mk:ir
+1 = OpPlaceRecord(
+1 OpMoveRecord(
+0 OpCopyRecord(
+--- counts ir n_slot_chain:ir
+1 = OpPlaceRecord(
+1 OpMoveRecord(
+0 OpCopyRecord(
+--- lacks ir n_slot_bound:ir
+OpPlaceRecord(
+OpMoveRecord(
+--- lacks ir n_slot_view:ir
+OpPlaceRecord(
+OpMoveRecord(
+--- lacks ir n_slot_chain_bound:ir
+OpPlaceRecord(
+OpMoveRecord(
+--- lacks ir n_add_chain:ir
+OpPlaceRecord(
+OpMoveRecord(
+=== the_switch_keeps_the_chain_cells_copy
+--- loft 0 LOFT_NO_PLACE_RESULT=1 introspect <loft>/tests/scripts/a-chain-exit-hands-the-placed-buffer-through.loft >ir 2>said
+--- counts ir n_slot_chain:ir
+0 OpPlaceRecord(
+0 OpMoveRecord(
+1 OpCopyRecord(
+=== the_loop_and_exit_vector_clauses_place_the_matrix_cells_predicted
+--- loft 0 introspect <loft>/tests/scripts/a-chain-exit-hands-the-placed-buffer-through.loft >ir 2>said
+--- counts ir n_w1:ir
+1 = OpPlaceRecord(items(
+1 OpMoveField(
+0 OpCopyRecord(
+--- counts ir n_v1:ir
+1 = OpPlaceRecord(__retbuf(
+1 OpMoveVector(
+1 OpFreeRecordIn(__vdb
+0 OpDatabase(__vdb
+--- counts ir n_v9:ir
+2 = OpPlaceRecord(__retbuf(
+2 OpMoveVector(
+2 OpFreeRecordIn(__vdb
+0 OpDatabase(__vdb
+--- counts ir n_w1:ir
+1 = OpPlaceRecord(__retbuf(
+1 OpMoveVector(
+1 OpFreeRecordIn(__vdb
+0 OpDatabase(__vdb
+--- counts ir n_l3:ir
+1 = OpPlaceRecord(__retbuf(
+1 OpMoveVector(
+1 OpFreeRecordIn(__vdb
+0 OpDatabase(__vdb
+--- counts ir n_read_list:ir
+1 = OpPlaceRecord(__retbuf(
+1 OpMoveVector(
+2 OpFreeRecordIn(__vdb
+0 OpDatabase(__vdb
+--- counts ir n_v2:ir
+0 OpMoveVector(
+1 OpDatabase(__vdb
+--- counts ir n_v3:ir
+0 OpMoveVector(
+1 OpDatabase(__vdb
+--- counts ir n_v7:ir
+0 OpMoveVector(
+2 OpDatabase(__vdb
+--- counts ir n_v10:ir
+0 OpMoveVector(
+1 OpDatabase(__vdb
+--- counts ir n_v13:ir
+0 OpMoveVector(
+1 OpDatabase(__vdb
+=== each_switch_restores_its_own_shape
+--- loft 0 LOFT_NO_EXIT_VECTOR=1 introspect <loft>/tests/scripts/a-chain-exit-hands-the-placed-buffer-through.loft >ir 2>said
+--- counts ir n_w1:ir
+0 OpMoveVector(
+1 OpDatabase(__vdb
+1 = OpPlaceRecord(items(
+--- loft 0 LOFT_NO_PLACE_RESULT=1 introspect <loft>/tests/scripts/a-chain-exit-hands-the-placed-buffer-through.loft >off 2>said
+--- counts off n_w1:ir
+1 OpPlaceRecord(
+0 OpMoveField(
+1 OpCopyRecord(
+1 OpMoveVector(
+=== an_admitted_call_is_handed_the_destination_as_its_buffer
+--- loft 0 introspect <loft>/tests/scripts/164-buffer-is-the-place.loft >ir 2>said
+--- lacks ir n_a1:ir
+OpAppendVector
+OpFreeRef
+_p154_rhs
+--- has ir n_a1:ir
+__ref_1(1):vector<integer> = OpGetField(h(0)
+=== the_switch_restores_the_buffer_store_the_copy_and_the_free
+--- loft 0 LOFT_NO_BUFFER_IS_PLACE=1 introspect <loft>/tests/scripts/164-buffer-is-the-place.loft >ir 2>said
+--- has ir n_a1:ir
+OpAppendVector
+OpFreeRef
+_p154_rhs
+=== a_place_or_callee_the_rule_declines_keeps_the_copy
+--- loft 0 introspect <loft>/tests/scripts/164-buffer-is-the-place.loft >ir 2>said
+--- has ir n_d1:ir
+OpAppendVector
+--- has ir n_d8:ir
+OpAppendVector
+=== a_literal_callee_is_handed_the_destination
+--- loft 0 introspect <loft>/tests/scripts/164-buffer-is-the-place.loft >ir 2>said
+--- lacks ir n_a4:ir
+OpAppendVector
+--- has ir n_a4:ir
+= OpGetField(h2(0)
+=== a_byte_wise_copy_is_one_append_and_anything_else_keeps_its_loop
+--- loft 0 introspect <loft>/tests/scripts/a-byte-wise-text-copy-is-one-append.loft >ir 2>said
+--- counts ir n_copy_all:ir
+1 OpAppendTextBytes(
+--- counts ir n_b3:ir
+1 OpAppendTextBytes(
+--- counts ir n_b4:ir
+1 OpAppendTextBytes(
+--- counts ir n_b5:ir
+1 OpAppendTextBytes(
+--- counts ir n_b6:ir
+1 OpAppendTextBytes(
+--- counts ir n_b7:ir
+1 OpAppendTextBytes(
+--- counts ir n_b8:ir
+0 OpAppendTextBytes(
+--- counts ir n_b9:ir
+0 OpAppendTextBytes(
+--- counts ir n_b10:ir
+0 OpAppendTextBytes(
+--- counts ir n_b11:ir
+1 OpAppendTextBytes(
+--- counts ir n_b12:ir
+2 OpAppendTextBytes(
+--- counts ir n_b14:ir
+0 OpAppendTextBytes(
+--- loft 0 LOFT_NO_BYTE_COPY=1 introspect <loft>/tests/scripts/a-byte-wise-text-copy-is-one-append.loft >off 2>said
+--- lacks off
+OpAppendTextBytes(
+=== a_byte_run_of_a_vector_is_one_slice_append_and_anything_else_keeps_its_loop
+--- loft 0 introspect <loft>/tests/scripts/a-byte-range-of-a-vector-copied-one-at-a-time-is-one-append.loft >ir 2>said
+--- counts ir n_rd:ir
+1 OpSliceVector(
+--- counts ir n_rd_rec:ir
+1 OpSliceVector(
+--- counts ir n_v2:ir
+1 OpSliceVector(
+--- counts ir n_v3:ir
+1 OpSliceVector(
+--- counts ir n_v4:ir
+1 OpSliceVector(
+--- counts ir n_v5:ir
+1 OpSliceVector(
+--- counts ir n_v6:ir
+1 OpSliceVector(
+--- counts ir n_v7:ir
+1 OpSliceVector(
+--- counts ir n_v8:ir
+1 OpSliceVector(
+--- counts ir n_v9:ir
+0 OpSliceVector(
+--- counts ir n_v10:ir
+0 OpSliceVector(
+--- counts ir n_v11:ir
+0 OpSliceVector(
+--- counts ir n_v12:ir
+1 OpSliceVector(
+--- counts ir n_v15:ir
+1 OpSliceVector(
+--- counts ir n_into:ir
+0 OpSliceVector(
+--- counts ir n_v17:ir
+0 OpSliceVector(
+--- counts ir n_v18:ir
+0 OpSliceVector(
+--- counts ir n_v19:ir
+0 OpSliceVector(
+--- counts ir n_v20:ir
+1 OpSliceVector(
+--- loft 0 LOFT_NO_BYTE_COPY=1 introspect <loft>/tests/scripts/a-byte-range-of-a-vector-copied-one-at-a-time-is-one-append.loft >off 2>said
+--- counts off n_rd:ir
+0 OpSliceVector(
+--- counts off n_rd_rec:ir
+0 OpSliceVector(
+--- counts off n_v2:ir
+0 OpSliceVector(
+--- counts off n_v3:ir
+0 OpSliceVector(
+--- counts off n_v4:ir
+0 OpSliceVector(
+--- counts off n_v5:ir
+0 OpSliceVector(
+--- counts off n_v6:ir
+0 OpSliceVector(
+--- counts off n_v7:ir
+0 OpSliceVector(
+--- counts off n_v8:ir
+0 OpSliceVector(
+--- counts off n_v9:ir
+0 OpSliceVector(
+--- counts off n_v10:ir
+0 OpSliceVector(
+--- counts off n_v11:ir
+0 OpSliceVector(
+--- counts off n_v12:ir
+0 OpSliceVector(
+--- counts off n_v15:ir
+0 OpSliceVector(
+--- counts off n_into:ir
+0 OpSliceVector(
+--- counts off n_v17:ir
+0 OpSliceVector(
+--- counts off n_v18:ir
+0 OpSliceVector(
+--- counts off n_v19:ir
+0 OpSliceVector(
+--- counts off n_v20:ir
+0 OpSliceVector(
+=== a_copy_into_an_appended_element_says_it_is_fresh_and_a_write_does_not
+--- file p.loft
+struct In { a: integer }
+struct R { id: integer, ins: vector<In> }
+fn mk(n: integer) -> vector<R> {
+  out: vector<R> = [];
+  for i in 0..n { out += [R { id: i, ins: [In { a: i }] }]; }
+  out
+}
+fn c_append() -> integer { out: vector<R> = []; for f in mk(3) { out += [f]; } len(out) }
+fn c_write() -> integer { out = mk(3); src = mk(2); out[0] = src[1]?; len(out) }
+fn main() { println("{c_append()} {c_write()}"); }
+--- loft 0 introspect p.loft >ir 2>said
+--- counts ir n_c_append:ir
+1 OpCopyRecord(
+1 OpCopyRecord(%%, 16%%i32)
+--- counts ir n_c_write:ir
+1 OpCopyRecord(
+0 OpCopyRecord(%%, 16%%i32)
+--- loft 0 --interpret p.loft
+3 3
+=== an_accessors_returned_view_names_its_parameter
+--- file p.loft
+struct Y974 { name: text, limbs: vector<float> }
+struct B974 { items: hash<Y974[name]> }
+fn y974_get(b: B974, n: text) -> Y974? { b.items[n] }
+fn main() {
+  b = B974 { items: [] };
+  one = Y974 { name: "one", limbs: [] };
+  one.limbs += [1.0];
+  b.items += [one];
+  it = y974_get(b, "one")?;
+  println("{len(it.limbs)}");
+}
+--- loft 0 introspect p.loft >ir 2>said
+--- has ir n_y974_get:ir
+) -> Y974["b"]? {
+--- counts ir n_main:ir
+1 OpFreeRef(b(
+--- order ir n_main
+fn=n_y974_get
+: Copy
+--- loft 0 --interpret p.loft
+1
+=== only_binds_that_never_read_their_target_are_rewritten
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_DISCHARGE_INTO=1 --interpret <loft>/tests/scripts/a-text-discharge-reads-straight-into-its-local.loft >out 2>err
+--- has err
+discharge-into: n_bind — 1 read(s) straight into their local
+discharge-into: n_lengths — 1 read(s) straight into their local
+discharge-into: n_named_default — 1 read(s) straight into their local
+--- counts err
+3 discharge-into: n_
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_DISCHARGE_INTO=1 --interpret <loft>/tests/scripts/a-text-discharge-reads-straight-into-its-local.loft >out 2>err
+--- has out
+ok
+=== only_pure_elements_move_into_their_append
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_SINGLE_USE=1 --interpret <loft>/tests/scripts/a-comprehension-element-goes-straight-into-its-push.loft >out 2>err
+--- has err
+single-use: n_grid_diagonal — 1 temporary(ies) moved into their read
+single-use: n_halves — 1 temporary(ies) moved into their read
+single-use: n_squares — 1 temporary(ies) moved into their read
+--- counts err
+3 single-use: n_
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_SINGLE_USE=1 --interpret <loft>/tests/scripts/a-comprehension-element-goes-straight-into-its-push.loft >out 2>err
+--- has out
+ok
+=== the_lifted_cell_mints_as_the_named_control_does_and_is_spelled_so
+--- loft 0 LOFT_TRACE_DB=1 --interpret <loft>/tests/scripts/a-lifted-call-result-adopts-like-a-named-bind.loft c1 >out 2>err
+--- counts err
+2000 [db] %%OpDatabase
+--- loft 0 LOFT_TRACE_DB=1 --interpret <loft>/tests/scripts/a-lifted-call-result-adopts-like-a-named-bind.loft c2 >out 2>err
+--- counts err
+2000 [db] %%OpDatabase
+--- loft 0 LOFT_NO_BUFFER_GUARDS=1 introspect <loft>/tests/scripts/a-lifted-call-result-adopts-like-a-named-bind.loft >ir 2>said
+--- has ir n_c2
+OpFreeRefIfDistinct(__ref_1(1), __lift_1(1))
+--- lacks ir n_c2
+CopyRefOrNull
+OpCopyRecord
+--- has ir n_c1
+OpFreeRefIfDistinct(__ref_1(1), z(1))
+=== an_element_wise_copy_is_one_append_and_anything_else_keeps_its_loop
+--- loft 0 introspect <loft>/tests/scripts/a-vector-copied-element-by-element-is-one-append.loft >ir 2>said
+--- loft 0 LOFT_NO_VEC_COPY=1 introspect <loft>/tests/scripts/a-vector-copied-element-by-element-is-one-append.loft >off 2>said
+--- counts ir n_grow:ir
+1 OpAppendVector(
+--- counts off n_grow:ir
+0 OpAppendVector(
+--- counts ir n_cp:ir
+1 OpAppendVector(
+--- counts off n_cp:ir
+0 OpAppendVector(
+--- counts ir n_v3:ir
+1 OpAppendVector(
+--- counts off n_v3:ir
+0 OpAppendVector(
+--- counts ir n_v4:ir
+1 OpAppendVector(
+--- counts off n_v4:ir
+0 OpAppendVector(
+--- counts ir n_v5:ir
+1 OpAppendVector(
+--- counts off n_v5:ir
+0 OpAppendVector(
+--- counts ir n_v6:ir
+1 OpAppendVector(
+--- counts off n_v6:ir
+0 OpAppendVector(
+--- counts ir n_v7:ir
+1 OpAppendVector(
+--- counts off n_v7:ir
+0 OpAppendVector(
+--- counts ir n_v8:ir
+2 OpAppendVector(
+--- counts off n_v8:ir
+0 OpAppendVector(
+--- counts ir n_v9:ir
+1 OpAppendVector(
+--- counts off n_v9:ir
+0 OpAppendVector(
+--- counts ir n_v10:ir
+1 OpAppendVector(
+--- counts off n_v10:ir
+0 OpAppendVector(
+--- counts ir n_onto:ir
+0 OpAppendVector(
+--- counts off n_onto:ir
+0 OpAppendVector(
+--- counts ir n_into:ir
+0 OpAppendVector(
+--- counts off n_into:ir
+0 OpAppendVector(
+--- counts ir n_tail:ir
+0 OpAppendVector(
+--- counts off n_tail:ir
+0 OpAppendVector(
+--- counts ir n_v12:ir
+0 OpAppendVector(
+--- counts off n_v12:ir
+0 OpAppendVector(
+--- counts ir n_v13:ir
+0 OpAppendVector(
+--- counts off n_v13:ir
+0 OpAppendVector(
+--- counts ir n_v14:ir
+0 OpAppendVector(
+--- counts off n_v14:ir
+0 OpAppendVector(
+--- counts ir n_v15:ir
+0 OpAppendVector(
+--- counts off n_v15:ir
+0 OpAppendVector(
+--- counts ir n_v16:ir
+1 OpAppendVector(
+--- counts off n_v16:ir
+0 OpAppendVector(
+--- counts ir n_v17:ir
+1 OpAppendVector(
+--- counts off n_v17:ir
+0 OpAppendVector(
+--- counts ir n_v18:ir
+0 OpAppendVector(
+--- counts off n_v18:ir
+0 OpAppendVector(
+--- counts ir n_v20:ir
+1 OpAppendVector(
+--- counts off n_v20:ir
+0 OpAppendVector(
+--- counts ir n_v22:ir
+0 OpAppendVector(
+--- counts off n_v22:ir
+0 OpAppendVector(
+=== a_run_read_once_as_text_is_read_in_place_and_anything_else_keeps_its_vector
+--- loft 0 introspect <loft>/tests/scripts/a-byte-run-read-once-as-text-is-read-in-place.loft >ir 2>said
+--- loft 0 LOFT_NO_BYTE_COPY=1 introspect <loft>/tests/scripts/a-byte-run-read-once-as-text-is-read-in-place.loft >off 2>said
+--- counts ir n_txt:ir
+1 n_text_from_byte_range(
+--- counts off n_txt:ir
+0 n_text_from_byte_range(
+--- counts ir n_rec:ir
+1 n_text_from_byte_range(
+--- counts off n_rec:ir
+0 n_text_from_byte_range(
+--- counts ir n_t5:ir
+0 n_text_from_byte_range(
+--- counts off n_t5:ir
+0 n_text_from_byte_range(
+--- counts ir n_t6:ir
+0 n_text_from_byte_range(
+--- counts off n_t6:ir
+0 n_text_from_byte_range(
+--- counts ir n_t9:ir
+0 n_text_from_byte_range(
+--- counts off n_t9:ir
+0 n_text_from_byte_range(
+--- counts ir n_t13:ir
+0 n_text_from_byte_range(
+--- counts off n_t13:ir
+0 n_text_from_byte_range(
+--- counts ir n_t14:ir
+1 n_text_from_byte_range(
+--- counts off n_t14:ir
+0 n_text_from_byte_range(
+=== the_walks_the_body_cannot_resize_are_the_ones_rewritten
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_FORWARD_WALK=1 --interpret <loft>/tests/scripts/a-walk-the-body-cannot-resize-is-a-counted-loop.loft >out 2>err
+--- has err
+forward-walk: n_record_walk p counted
+forward-walk: n_index_walk x counted
+forward-walk: n_continue_break_walk x counted
+forward-walk: n_into_another x counted
+forward-walk: n_nested_walk x counted
+forward-walk: n_nested_walk y counted
+forward-walk: n_remove_walk x declined
+forward-walk: n_handed_on x declined
+forward-walk: n_both x declined
+forward-walk: n_comp_walk x counted
+forward-walk: n_comp_handed_on x declined
+forward-walk: n_comp_both x declined
+--- lacks err
+forward-walk: n_sum_walk 
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_FORWARD_WALK=1 --interpret <loft>/tests/scripts/a-walk-the-body-cannot-resize-is-a-counted-loop.loft >out 2>err
+--- has out
+ok
+=== the_interpreter_copies_without_a_witness
+--- loft 0 introspect <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/1550-two-borrow-join-cells.loft >ir 2>said
+--- has ir n_pick_one
+CopyRefOrNull
+--- lacks ir n_pick_one
+BindOrCopy
+=== each_rule_of_the_leaf_inliner_fires_where_the_cells_say_and_nowhere_else
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_INLINE_LEAF=1 --interpret <loft>/tests/scripts/a-leaf-call-inlined-answers-what-the-call-answers.loft >out 2>err
+--- has err
+inline-leaf: fn n_test_the_hash_by_literal_arguments — 3 call(s) inlined, 6 mask/fallback(s), 3 single use(s), 3 scale fold(s)
+inline-leaf: fn n_test_the_hash_by_variable_arguments — 2 call(s) inlined, 6 mask/fallback(s), 2 single use(s), 2 scale fold(s)
+inline-leaf: fn n_test_the_hash_of_a_null_seed_is_its_fallback — 2 call(s) inlined, 0 mask/fallback(s), 0 single use(s), 0 scale fold(s)
+inline-leaf: fn n_test_a_reassigned_parameter_is_never_substituted — 2 call(s) inlined, 0 mask/fallback(s), 2 single use(s), 0 scale fold(s)
+inline-leaf: fn n_test_masks_that_must_stay — 8 call(s) inlined, 2 mask/fallback(s), 0 single use(s), 0 scale fold(s)
+inline-leaf: fn n_test_a_value_read_twice_is_kept — 2 call(s) inlined, 0 mask/fallback(s), 0 single use(s), 0 scale fold(s)
+inline-leaf: fn n_test_a_fallback_over_a_possible_null_stays — 4 call(s) inlined, 2 mask/fallback(s), 0 single use(s), 2 scale fold(s)
+inline-leaf: fn n_test_scales_that_do_not_fold — 6 call(s) inlined, 0 mask/fallback(s), 0 single use(s), 0 scale fold(s)
+inline-leaf: fn n_test_arguments_evaluate_in_order — 1 call(s) inlined, 0 mask/fallback(s), 0 single use(s), 0 scale fold(s)
+inline-leaf: fn n_test_a_tuple_result — 4 call(s) inlined, 0 mask/fallback(s), 0 single use(s), 0 scale fold(s)
+inline-leaf: n_tally declined:
+inline-leaf: n_named declined: a non-scalar result
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_INLINE_LEAF=1 --interpret <loft>/tests/scripts/a-leaf-call-inlined-answers-what-the-call-answers.loft >out 2>err
+--- has out
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_MASK_RANGE=1 --interpret <loft>/tests/scripts/a-leaf-call-inlined-answers-what-the-call-answers.loft >out 2>err
+--- has out
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_SINGLE_USE=1 --interpret <loft>/tests/scripts/a-leaf-call-inlined-answers-what-the-call-answers.loft >out 2>err
+--- has out
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_SCALE_FOLD=1 --interpret <loft>/tests/scripts/a-leaf-call-inlined-answers-what-the-call-answers.loft >out 2>err
+--- has out
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_INLINE_APPENDER=1 --interpret <loft>/tests/scripts/a-leaf-call-inlined-answers-what-the-call-answers.loft >out 2>err
+--- has out
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_NO_INLINE_READER=1 --interpret <loft>/tests/scripts/a-leaf-call-inlined-answers-what-the-call-answers.loft >out 2>err
+--- has out
+ok
+=== the_appender_clause_fires_where_its_cells_say_and_holds_on_the_release_build
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_INLINE_LEAF=1 --interpret <loft>/tests/scripts/an-appending-leaf-is-inlined-into-its-callers-loop.loft >out 2>err
+--- counts err
+2 inline-leaf: n_emit into 
+1 inline-leaf: n_emit_narrow into 
+1 inline-leaf: n_emit_scaled into 
+1 inline-leaf: n_emit_twice into 
+--- has err
+inline-leaf: n_emit_len declined:
+--- loft 0 LOFT_NO_INLINE_APPENDER=0 LOFT_NATIVE_NO_CACHE=1 --ship <loft>/tests/scripts/an-appending-leaf-is-inlined-into-its-callers-loop.loft >out 2>err
+--- has out
+ok
+--- loft 0 LOFT_NO_INLINE_APPENDER=1 LOFT_NATIVE_NO_CACHE=1 --ship <loft>/tests/scripts/an-appending-leaf-is-inlined-into-its-callers-loop.loft >out 2>err
+--- has out
+ok
+=== the_reader_clause_fires_where_its_cells_say
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_INLINE_LEAF=1 --interpret <loft>/tests/scripts/a-file-read-loop-holds-its-cursor.loft >out 2>err
+--- counts err
+3 inline-leaf: n_read_one into 
+--- has err
+inline-leaf: n_where_is declined: a reader that uses
+--- has out
+ok
+--- loft 0 LOFT_NO_CACHE=1 LOFT_TRACE_INLINE_LEAF=1 LOFT_NO_INLINE_READER=1 --interpret <loft>/tests/scripts/a-file-read-loop-holds-its-cursor.loft >off 2>err2
+--- same out off
+--- lacks err2
+inline-leaf: n_read_one into 
+=== the_hash_loop_no_longer_calls_its_leaf
+--- file p.loft
+pub fn seed_hash(hseed: integer, hidx: integer, hsalt: integer) -> float {
+  hx = ((hseed * 73856093) ^ (hidx * 19349663) ^ (hsalt * 83492791)) & 0xFFFFFFFF;
+  hx = (hx ^ (hx >> 13)) & 0xFFFFFFFF;
+  hx = (hx * 1274126177) & 0xFFFFFFFF;
+  ((hx as float) / 4294967295.0 ?? 0.0) * 2.0 - 1.0
+}
+fn main() {
+  acc = 0.0;
+  for i in 0..100000 { acc += seed_hash(1, i, 7); }
+  println("{(acc * 1000.0) as integer}");
+}
+--- loft 0 introspect p.loft >ir 2>said
+--- loft 0 LOFT_NO_INLINE_LEAF=1 introspect p.loft >off 2>said
+--- lacks ir n_main
+fn=n_seed_hash
+DivFloatNullable
+--- has ir n_main
+ConstFloat(val=2147483647.5)
+--- has off n_main
+fn=n_seed_hash
+--- loft 0 --interpret p.loft >out 2>err
+--- loft 0 LOFT_NO_INLINE_LEAF=1 --interpret p.loft >out2 2>err
+--- same out out2
+=== a_vector_literal_reserves_at_its_elements_width
+--- file p.loft
+struct P { a: integer, s: text }
+fn main() {
+  b: vector<u8> = [9, 7, 250];
+  h: vector<i16> = [-2, 300];
+  w: vector<u32> = [1, 4000000000];
+  c: vector<integer> = [9, 7];
+  p: vector<P> = [P { a: 1, s: "x" }];
+  nv: vector<vector<integer>> = [[1, 2], [3]];
+  println("{len(b)}{len(h)}{len(w)}{len(c)}{len(p)}{len(nv)}");
+}
+--- loft 0 introspect p.loft >ir 2>said
+--- order ir n_main:ir
+OpPreAllocVector(
+3i32, 1i32)
+OpPreAllocVector(
+2i32, 2i32)
+OpPreAllocVector(
+2i32, 4i32)
+OpPreAllocVector(
+2i32, 8i32)
+OpPreAllocVector(
+OpPreAllocVector(
+=== a_select_answers_as_the_branch_and_only_a_straight_loop_selects
+--- loft 0 --interpret <loft>/tests/scripts/a-number-discharged-in-a-straight-loop-is-a-select.loft
+1 [3,14,-0,5]
+2 [1.25,0.5,-3]
+3 [1.25,null,-3]
+4 [3,0,0]
+5 4
+--- loft 0 LOFT_NO_NULL_SELECT=1 --interpret <loft>/tests/scripts/a-number-discharged-in-a-straight-loop-is-a-select.loft
+1 [3,14,-0,5]
+2 [1.25,0.5,-3]
+3 [1.25,null,-3]
+4 [3,0,0]
+5 4
+--- loft 0 --native <loft>/tests/scripts/a-number-discharged-in-a-straight-loop-is-a-select.loft
+1 [3,14,-0,5]
+2 [1.25,0.5,-3]
+3 [1.25,null,-3]
+4 [3,0,0]
+5 4
+--- loft 0 LOFT_NO_NULL_SELECT=1 --native <loft>/tests/scripts/a-number-discharged-in-a-straight-loop-is-a-select.loft
+1 [3,14,-0,5]
+2 [1.25,0.5,-3]
+3 [1.25,null,-3]
+4 [3,0,0]
+5 4
+--- loft 0 --ship <loft>/tests/scripts/a-number-discharged-in-a-straight-loop-is-a-select.loft
+1 [3,14,-0,5]
+2 [1.25,0.5,-3]
+3 [1.25,null,-3]
+4 [3,0,0]
+5 4
+--- loft 0 LOFT_NO_NULL_SELECT=1 --ship <loft>/tests/scripts/a-number-discharged-in-a-straight-loop-is-a-select.loft
+1 [3,14,-0,5]
+2 [1.25,0.5,-3]
+3 [1.25,null,-3]
+4 [3,0,0]
+5 4
+--- loft 0 --emit-c p.c <loft>/tests/scripts/a-number-discharged-in-a-straight-loop-is-a-select.loft >said
+--- counts p.c n_scale_single__fr(
+2 loft_nn_or_f
+--- counts p.c n_copy_float__fr(
+2 loft_nn_or_f
+--- counts p.c n_kept_if__fr(
+0 loft_nn_or_f
+--- counts p.c n_kept_chain__fr(
+0 loft_nn_or_f
+=== a_type_named_like_a_library_type_has_a_wrapper_of_its_own
+--- file p.loft
+fn count(v: vector<File>) -> integer { len(v) }
+struct File { name: text, size: integer }
+fn main() {
+  assert(count([File { name: "a", size: 1 }, File { name: "b", size: 2 }]) == 2, "count");
+  f = file("Cargo.toml");
+  assert(f.path == "Cargo.toml", "the library's File still reads");
+  println("all ok");
+}
+--- loft 0 introspect p.loft >ir 2>said
+--- has ir n_main:ir
+__vdb_1(1):ref(main_vector<File>#File
+--- loft 0 --interpret p.loft
+all ok
+--- loft 0 --native p.loft
+all ok
+=== a_tuple_answered_by_a_choice_has_a_transient_twin_its_readers_call
+--- file p.loft
+fn pick(i: integer) -> (text, integer) { if i % 2 == 0 { ("ab", i) } else { ("abc", i) } }
+fn three(i: integer) -> (text, integer) {
+  match i % 3 { 0 => ("a", i), 1 => ("bb", i), _ => ("ccc", i) }
+}
+fn destructured() -> integer {
+  t = 0;
+  for i in 0..10 { (s, n) = pick(i); t += len(s) + n; }
+  t
+}
+fn projected() -> integer {
+  t = 0;
+  for i in 0..10 { x = pick(i); t += len(x.0) + x.1; }
+  t
+}
+fn matched() -> integer {
+  t = 0;
+  for i in 0..9 { x = three(i); t += len(x.0) + x.1; }
+  t
+}
+fn handed(i: integer) -> (text, integer) { pick(i) }
+fn main() {
+  (s, n) = handed(3);
+  println("{destructured()} {projected()} {matched()} {s} {n}");
+}
+--- loft 0 --ship --native --native-emit p.c p.loft >said
+--- has p.c n_pick__tr0r(loft_cx *cx
+
+--- has p.c n_three__tr0r(loft_cx *cx
+
+--- has p.c n_destructured__fr(loft_cx
+n_pick__tr0r(
+--- has p.c n_projected__fr(loft_cx
+n_pick__tr0r(
+--- has p.c n_matched__fr(loft_cx
+n_three__tr0r(
+--- has p.c n_handed__tr0r__in(loft_cx
+n_pick__tr2r(
+--- lacks p.c n_handed__tr0r__in(loft_cx
+n_pick(cx
+=== an_initialiser_that_reads_the_place_is_staged_before_the_first_write
+--- loft 0 introspect <loft>/tests/scripts/164-in-place-literal.loft >ir 2>said
+--- order ir n_f_swap:ir
+__ref_1(1):integer = OpGetInt(OpGetField(bx(0)
+__ref_2(1):integer = OpGetInt(OpGetField(bx(0)
+OpSet
+--- counts ir n_f_swap:ir
+2 OpGetInt(OpGetField(bx(0)
+=== a_grouped_destination_is_admitted_and_still_re_indexed
+--- loft 0 introspect <loft>/tests/scripts/164-buffer-is-the-place.loft >ir 2>said
+--- lacks ir n_d6:ir
+OpAppendVector
+--- has ir n_d6:ir
+OpClearKeyed
+OpIndexGroup
+=== a_callee_answering_a_constant_is_placed_and_its_answer_copied_in
+--- loft 0 introspect <loft>/tests/scripts/a-placed-call-copies-an-answer-from-elsewhere.loft >ir 2>said
+--- loft 0 LOFT_NO_PLACE_FOREIGN_EXIT=1 introspect <loft>/tests/scripts/a-placed-call-copies-an-answer-from-elsewhere.loft >off 2>said
+--- lacks ir n_main:ir
+OpEqRef(
+--- lacks ir n_panel:ir
+OpEqRef(
+--- lacks off n_main:ir
+OpEqRef(
+--- lacks off n_panel:ir
+OpEqRef(
+=== the_cells_of_a_placed_result_hold_on_both_backends_and_under_the_switch
+--- loft 0 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 LOFT_HOIST_VERIFY=1 --interpret <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B2-place-move-cells.loft >on 2>err
+--- has on
+ok
+--- loft 0 LOFT_NATIVE_LEAK_CHECK=1 LOFT_POISON=1 LOFT_POISON_CLAIM=1 LOFT_STRICT_STORES=1 LOFT_HOIST_VERIFY=1 --native <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B2-place-move-cells.loft >native 2>err
+--- loft 0 LOFT_NO_PLACE_RESULT=1 --interpret <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B2-place-move-cells.loft >off 2>err
+--- loft 0 LOFT_NO_PLACE_RESULT=1 --native <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B2-place-move-cells.loft >native_off 2>err
+--- same on native
+--- same on off
+--- same on native_off
+=== the_store_census_drops_by_one_per_admitted_call
+--- loft 0 LOFT_TRACE_DB=1 LOFT_NO_IR_VALUE_RECORD=1 --interpret <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B2-place-move-cells.loft >out 2>err
+--- counts err
+44 [db] %%OpDatabase
+--- loft 0 LOFT_TRACE_DB=1 LOFT_NO_IR_VALUE_RECORD=1 LOFT_NO_PLACE_RESULT=1 --interpret <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B2-place-move-cells.loft >out 2>err
+--- counts err
+178 [db] %%OpDatabase
+--- loft 0 LOFT_TRACE_DB=1 --interpret <loft>/doc/claude/plans/164-activation-arena/bytecode-comparisons/B2-place-move-cells.loft >out 2>err
+--- counts err
+44 [db] %%OpDatabase
+=== a_projection_callee_is_handed_the_destination
+--- loft 0 introspect <loft>/tests/scripts/164-buffer-is-the-place.loft >ir 2>said
+--- lacks ir n_d7:ir
+OpAppendVector
+--- has ir n_d7:ir
+= OpGetField(h2(0)
+--- has ir n_mkproj:ir
+OpClearVector(__retbuf(0))
+--- lacks ir n_mkproj:ir
+OpDatabase(__retbuf

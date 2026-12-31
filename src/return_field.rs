@@ -356,12 +356,26 @@ impl Cx<'_> {
             before[at + 1..]
                 .iter()
                 .filter(|op| !self.guards_own_buffer(op))
-                .cloned(),
+                .map(|op| self.keyed_on_buffer(op, *ret)),
         );
         operators.push(Value::Return(Box::new(Value::Var(self.rb))));
         let mut exit = copy.clone();
         exit.operators = operators;
         Some((at, exit))
+    }
+
+    /// A free after the tested copy, as the bare exit spells it: keyed on the buffer, where the
+    /// tested one keys it on the answer `ret`, whose bind goes with the copy.
+    fn keyed_on_buffer(&self, op: &Value, ret: u16) -> Value {
+        let mut op = op.clone();
+        if let Value::Call(d, args) = op.unspan_mut()
+            && *d == self.ops.free_if_distinct
+            && args.len() == 2
+            && matches!(args[1].unspan(), Value::Var(w) if *w == ret)
+        {
+            args[1] = Value::Var(self.rb);
+        }
+        op
     }
 
     /// `if OpRefIsNull(src) null else { …; copy(src, rb); rb }` — the copy block, when the
@@ -609,10 +623,27 @@ impl Cx<'_> {
                     if matches!(args[0].unspan(), Value::Var(x) if *x == root) {
                         continue; // the root's own free: moved out
                     }
-                    if !paired[k] {
-                        args[1] = Value::Var(root);
+                    if paired[k] {
+                        out.push(op);
+                        continue;
                     }
-                    out.push(op);
+                    let witness = std::mem::replace(&mut args[1], Value::Var(root));
+                    out.push(match witness.unspan() {
+                        Value::Var(w) if *w == self.rb || *w == root => op,
+                        // The witness says something of its own: a buffer the caller gave,
+                        // released only where this frame made another in its place.
+                        _ => {
+                            let freed = args[0].clone();
+                            Value::If(
+                                Box::new(Value::Call(
+                                    self.ops.distinct_store,
+                                    vec![freed, witness],
+                                )),
+                                Box::new(op),
+                                Box::new(Value::Null),
+                            )
+                        }
+                    });
                 }
                 Value::Call(d, args) if *d == self.ops.free_ref => {
                     if matches!(args[0].unspan(), Value::Var(x) if *x == root) {

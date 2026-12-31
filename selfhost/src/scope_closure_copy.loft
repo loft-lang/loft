@@ -49,13 +49,6 @@ pub struct Gives {
 // The block that reads a function value out of a record: a closure's capture, or a struct's field.
 pub const FIELD_READ = "fn_ref_field_read";
 
-// `LOFT_NO_GIVEN_ANSWER_REFUSAL=1` accepts a function that answers a given closure at one exit and
-// its own at another, and one that hands a given closure back as a function value; a call through a
-// function value is then not read as answering a closure of the caller's own (`@FR-L-CapOwn`).
-pub fn given_answer_refusal_off() -> boolean {
-  env_variable("LOFT_NO_GIVEN_ANSWER_REFUSAL") != null
-}
-
 // Is `n` the read of a closure the lambda with variables `f` captured?
 fn reads_capture(f: ir::Function, n: ir::Node) -> boolean {
   match scope_fn::unspan(n) {

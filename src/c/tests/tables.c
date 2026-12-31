@@ -69,6 +69,97 @@ static void the_digest_of_a_key_is_the_one_images_have(void) {
     CHECK(digest_of(loft_kv_int(cx, 7), &x) != digest_of(loft_kv_int(cx, 7), 0), "a key of two parts is placed by both");
 }
 
+/* The digests over keys of every length and at every place in a word, folded into one number a kind.
+ * The numbers are those of the reference SipHash-1-3 (Rust's `DefaultHasher`), over the same keys:
+ * a new one here is a new image format, and no number to renew. */
+static void fold(uint64_t *a, uint64_t x) { *a = ((*a << 5 | *a >> 59) ^ x) * 0x9e3779b97f4a7c15ull; }
+static uint64_t digest_of_parts(uint64_t seed, const loft_kv *k, int n) {
+    loft_sip h;
+    loft_sip_seeded(cx, &h, seed);
+    for (int i = 0; i < n; i++) loft_sip_kv(cx, &h, k[i]);
+    return loft_sip_finish(cx, &h);
+}
+static loft_kv said(const char *t) { return loft_kv_text(cx, loft_lit(cx, t, (uint32_t) strlen(t))); }
+
+static void whole_numbers_digest_as_the_reference_does(void) {
+    static const uint64_t seeds[6] = { 0, 1, UINT64_MAX, 0x0123456789abcdefull, 0xdeadbeef, 42 };
+    static const int64_t keys[12] = { 0, 1, -1, 2, -2, 127, 128, INT32_MAX, INT32_MIN, INT64_MAX, INT64_MIN, 0x00ff00ff00ff00ffll };
+    uint64_t all = 0;
+    for (int s = 0; s < 6; s++) for (int i = 0; i < 12; i++) {
+        loft_kv k = loft_kv_int(cx, keys[i]);
+        uint64_t d = digest_of_parts(seeds[s], &k, 1);
+        CHECK(loft_digest_i64(cx, seeds[s], keys[i]) == d && loft_digest_ints(cx, seeds[s], &keys[i], 1) == d, "the short roads for %lld", (long long) keys[i]);
+        fold(&all, d);
+    }
+    CHECK(all == 12271848113719506474ull, "whole numbers");
+}
+
+static void texts_digest_as_the_reference_does(void) {
+    static const char *const words[18] = { "", "a", "ab", "abc", "abcd", "abcde", "abcdef", "abcdefg", "abcdefgh", "abcdefghi",
+        "abcdefghijklmno", "abcdefghijklmnop", "abcdefghijklmnopq", "kerk", "kerkweg", "lonneker",
+        "\xce\xa9\xe2\x89\x88\xc3\xa7\xe2\x88\x9a\xe2\x88\xab\xcb\x9c\xc2\xb5\xe2\x89\xa4\xe2\x89\xa5\xc3\xb7",
+        "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\xe3\x81\xae\xe3\x82\xad\xe3\x83\xbc" };
+    static const uint64_t seeds[3] = { 0, 7, UINT64_MAX };
+    uint64_t all = 0;
+    for (int s = 0; s < 3; s++) for (int i = 0; i < 18; i++) {
+        loft_kv k = said(words[i]);
+        fold(&all, digest_of_parts(seeds[s], &k, 1));
+    }
+    CHECK(all == 11611850394650356914ull, "texts");
+}
+
+static void keys_of_several_parts_digest_as_the_reference_does(void) {
+    static const char *const words[5] = { "", "a", "abcdefg", "abcdefgh", "abcdefghi" };
+    static const int64_t whole[3] = { 0, -1, INT64_MAX };
+    uint64_t all = 0;
+    for (int a = 0; a < 5; a++) {
+        for (int b = 0; b < 5; b++) {
+            loft_kv k[2] = { said(words[a]), said(words[b]) };
+            fold(&all, digest_of_parts(9, k, 2));
+        }
+        for (int i = 0; i < 3; i++) {
+            loft_kv k[2] = { said(words[a]), loft_kv_int(cx, whole[i]) }, turned[2] = { k[1], k[0] };
+            fold(&all, digest_of_parts(9, k, 2));
+            fold(&all, digest_of_parts(9, turned, 2));
+        }
+    }
+    loft_kv three[3] = { loft_kv_int(cx, 7), said("abcde"), loft_kv_int(cx, -9) };
+    fold(&all, digest_of_parts(3, three, 3));
+    CHECK(all == 13337131732509526471ull, "keys of several parts");
+}
+
+static void long_texts_digest_as_the_reference_does(void) {
+    static const uint32_t len[16] = { 0, 1, 7, 8, 9, 15, 16, 17, 63, 64, 65, 127, 128, 129, 255, 256 };
+    char t[256];
+    for (int i = 0; i < 256; i++) t[i] = (char) ('a' + i % 26);
+    uint64_t all = 0;
+    for (int i = 0; i < 16; i++) {
+        loft_kv k = loft_kv_text(cx, loft_lit(cx, t, len[i]));
+        fold(&all, digest_of_parts(11, &k, 1));
+    }
+    CHECK(all == 5891602189926393214ull, "long texts");
+}
+
+static void bytes_digest_as_the_reference_does_wherever_they_are_cut(void) {
+    uint8_t b[256];
+    for (int i = 0; i < 256; i++) b[i] = (uint8_t) i;
+    uint64_t all = 0;
+    for (size_t n = 0; n <= 256; n++) {
+        loft_sip h;
+        loft_sip_init(cx, &h);
+        loft_sip_write(cx, &h, b, n);
+        fold(&all, loft_sip_finish(cx, &h));
+    }
+    for (size_t at = 0; at <= 32; at++) {
+        loft_sip h;
+        loft_sip_init(cx, &h);
+        loft_sip_write(cx, &h, b, at);
+        loft_sip_write(cx, &h, b + at, 64 - at);
+        fold(&all, loft_sip_finish(cx, &h));
+    }
+    CHECK(all == 5148886887997202377ull, "bytes");
+}
+
 /* ---- vectors (`@FR-Col-Capacity`) ---- */
 
 static uint32_t room(loft_ref v) {
@@ -507,6 +598,11 @@ static void records_at_one_point_are_all_kept(void) {
 int main(void) {
     RUN(an_entry_is_placed_as_every_image_has_it);
     RUN(the_digest_of_a_key_is_the_one_images_have);
+    RUN(whole_numbers_digest_as_the_reference_does);
+    RUN(texts_digest_as_the_reference_does);
+    RUN(keys_of_several_parts_digest_as_the_reference_does);
+    RUN(long_texts_digest_as_the_reference_does);
+    RUN(bytes_digest_as_the_reference_does_wherever_they_are_cut);
     RUN(the_start_room_is_88_bytes_of_elements);
     RUN(a_full_vector_grows_to_twice_what_it_needs);
     RUN(an_insert_takes_the_same_growth_step);

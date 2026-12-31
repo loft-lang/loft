@@ -59,6 +59,9 @@ fn test_each_setting_shows_its_parts() {
   _ = shows("variables", "hHcCt");
   _ = shows("ir:helper", "h");
   _ = shows("bridging", "rf");
+  _ = shows("ref_debug", "hHcCrf");
+  // (A name that is no setting shows what `full` shows.)
+  _ = shows("no_such_setting", "hHcCrf");
 }
 
 fn test_a_name_limits_the_log_to_its_function() {

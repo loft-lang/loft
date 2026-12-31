@@ -303,6 +303,7 @@ fn use_decl(e: el::El, it: integer) {
     }
     // (Beside this file, or in its package, may lie one of that name which this `use` does not bind.)
     module_name_clash(e, lib, root, use_at);
+    loaded_copy_in_range(e, lib, use_at);
   }
   src = el::get_source(e, lib);
   if alias != "" {
