@@ -65,6 +65,10 @@ pub(crate) const FACT_REMOVES: &str = "removes";
 /// callee (`use_analysis::hands_to_a_value_call`): which function runs is no fact of its body,
 /// so the caller counts what it handed over as written (`@FR-B-Copy`).
 pub(crate) const FACT_HANDS_ON: &str = "hands_on";
+
+/// A call of the function may run code no body names (`use_analysis::runs_unseen_code`,
+/// `@FR-B-Copy`).  Absent: it runs only what the bodies below it name.
+pub(crate) const FACT_RUNS_UNSEEN: &str = "runs_unseen";
 /// The `&` parameters a body reassigns whole, its own statements only
 /// (`view_walk::reassigned_ref_params`).
 pub(crate) const FACT_REASSIGNS_REF: &str = "reassigns_ref";
@@ -412,6 +416,10 @@ pub(crate) const FACTS: &[Fact] = &[
     Fact {
         name: FACT_HANDS_ON,
         compute: Compute::One(|cx, d| list(crate::use_analysis::hand_ons(cx.data, d).into_iter())),
+    },
+    Fact {
+        name: FACT_RUNS_UNSEEN,
+        compute: Compute::One(|cx, d| flag(crate::use_analysis::runs_unseen_code(cx.data, d))),
     },
     Fact {
         name: FACT_REMOVES,

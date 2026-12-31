@@ -2936,6 +2936,74 @@ fn a_placed_callee_answers_what_it_hands_to_a_function_value() {
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-B-Copy`, `@FR-B-View` — whether a call may run a function value it reached is no fact of
+/// the declaration, so the header of a placed function says it (`runs_unseen`), through a callee
+/// of its own as well: `us`, built alone, takes the copies the whole build takes.  A function
+/// that is handed one and runs none carries no such line.
+/// Answers by hand: `ran` and `deep` answer the 1 that the item held at the bind, and `kept`
+/// answers 1 + 9.
+/// @falsified-at the `runs_unseen` fact left out of the headers: `us`'s unit differs from its
+/// cut.
+#[test]
+fn a_placed_callee_answers_whether_it_runs_a_function_value() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("runs_unseen");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/ap.loft",
+            "pub struct Item { pub n: integer }\n\npub struct Shelf { pub one: Item }\n\n\
+             pub fn run(f: fn(integer), n: integer) {\n  f(n);\n}\n\n\
+             pub fn below(f: fn(integer), n: integer) {\n  run(f, n);\n}\n\n\
+             pub fn held(f: fn(integer), n: integer) -> integer {\n  n\n}\n",
+        ),
+        (
+            "lib/us.loft",
+            "use ap;\n\n\
+             pub fn ran(s: ap::Shelf, f: fn(integer)) -> integer {\n  x = s.one;\n  ap::run(f, 9);\n  x.n\n}\n\n\
+             pub fn deep(s: ap::Shelf, f: fn(integer)) -> integer {\n  x = s.one;\n  ap::below(f, 9);\n  x.n\n}\n\n\
+             pub fn kept(s: ap::Shelf, f: fn(integer)) -> integer {\n  x = s.one;\n  a = ap::held(f, 9);\n  x.n + a\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use us;\nuse ap;\n\nfn mk() -> ap::Shelf {\n  ap::Shelf { one: ap::Item { n: 1 } }\n}\n\n\
+             fn main() {\n  s = mk();\n  h = us::kept(s, fn(n: integer) { s.one.n = n; });\n  \
+             a = us::ran(s, fn(n: integer) { s.one.n = n; });\n  t = mk();\n  \
+             b = us::deep(t, fn(n: integer) { t.one.n = n; });\n  \
+             println(\"{h} {a} {s.one.n} {b} {t.one.n}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "10 1 9 1 9");
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "us", &[]);
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`us`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let keys: String = fa::read_dir(dir.join("hdr"))
+        .expect("read the headers")
+        .into_iter()
+        .map(|e| e.file_name().unwrap_or_default().to_string())
+        .filter(|n| n.starts_with("ap.hdr") && n.ends_with(".keys"))
+        .map(|n| fa::read_to_string(dir.join("hdr").join(n)).expect("read the keys"))
+        .collect();
+    let runs: Vec<&str> = keys
+        .lines()
+        .filter(|l| l.contains(" runs_unseen"))
+        .collect();
+    assert_eq!(runs.len(), 2, "`run` and `below` alone run one: {runs:?}");
+    let _ = fa::remove_dir_all(&dir);
+}
+
 /// `@FR-R-NonSentinelParam` (@PLN249) — a parameter is proven non-null on entry only where every
 /// call is visible, so a `pub` function outside the standard library takes no such fact: a file
 /// that uses it may be built apart from it.  `bi` hands `rr::hazards` a nullable value, `rr`'s

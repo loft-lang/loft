@@ -12190,7 +12190,8 @@ fn native_writes(data: &Data, c: u32, i: usize) -> bool {
 /// depth — to a call through a function value?  Which function such a call runs is no fact of
 /// the body, so it may write what it is handed; [`callee_written_params`] does not count it, and
 /// a caller that treats the parameter as only READ (`read_only_uses`' `reads_param`) asks this
-/// too.  A body-less callee hands nothing on; `visiting` breaks a recursion, as a cycle hands on
+/// too.  A closure of the callee's own that writes the parameter counts ([`hand_to_closures`]).
+/// A body-less callee hands nothing on; `visiting` breaks a recursion, as a cycle hands on
 /// nothing a body on it does not.
 pub(crate) fn hands_to_a_value_call(
     data: &Data,
@@ -14344,13 +14345,17 @@ pub fn debug_dead_store_dump(
 pub(crate) type WrittenParamsSummary = crate::data::ScopedSpan;
 
 /// What the functions do with their parameters (`Data::written_params`).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct WrittenParams {
     /// Per function, the parameters it writes through.
     written: HashMap<u32, HashSet<u16>>,
     /// Per function that has any, the parameters it hands to a call through a function value
     /// ([`hands_to_a_value_call`]).
     handed: HashMap<u32, HashSet<u16>>,
+    /// What may run code no body names ([`runs_unseen_code`], [`release_runs_unseen_code`]).
+    unseen: crate::unseen_code::Answers,
+    /// The number of functions it was taken for.
+    rows: u32,
 }
 
 pub(crate) fn written_params_summary(data: &Data) -> WrittenParamsSummary {
@@ -14381,6 +14386,7 @@ fn written_params_of(data: &Data) -> WrittenParams {
     let mut base: HashMap<u32, HashSet<u16>> = HashMap::default();
     let mut onward: HashMap<u32, Vec<(u32, usize, u16)>> = HashMap::default();
     let mut handed: HashMap<u32, HashSet<u16>> = HashMap::default();
+    let mut unseen = crate::unseen_code::Unseen::default();
     for d in 0..data.definitions() {
         let def = data.def(d);
         // @PLN249 — a function placed from its header writes what the header says; it has no
@@ -14397,12 +14403,15 @@ fn written_params_of(data: &Data) -> WrittenParams {
             if !to_values.is_empty() {
                 handed.insert(d, to_values.into_iter().collect());
             }
+            unseen.placed(data, d);
             continue;
         }
         if *def.code() == Value::Null {
+            unseen.no_body(data, d);
             continue;
         }
         base.insert(d, write_through_params(data, d));
+        unseen.body(data, d);
         let func = &def.variables;
         let mut on = Vec::new();
         def.code().any_node(&mut |n| {
@@ -14447,9 +14456,93 @@ fn written_params_of(data: &Data) -> WrittenParams {
         close_over_calls(&mut handed, &onward);
     }
     close_over_calls(&mut base, &onward);
-    WrittenParams {
+    let rows = WrittenParams {
         written: base,
         handed,
+        unseen: unseen.close(data),
+        rows: data.definitions(),
+    };
+    hand_to_closures(data, rows, &onward)
+}
+
+/// May a call of `d` run code that no body names (`crate::unseen_code`)?  A function whose row is
+/// not at hand may.
+pub(crate) fn runs_unseen_code(data: &Data, d: u32) -> bool {
+    data.written_params
+        .with_lazy(
+            || written_params_of(data),
+            |m: Option<&mut WrittenParams>| {
+                // A function made after the summary was taken has no row.
+                m.map(|m| d >= m.rows || m.unseen.runs(d))
+            },
+        )
+        .unwrap_or(true)
+}
+
+/// May the release of a value of type `tp` run code that no body names, in a drop hook?
+pub(crate) fn release_runs_unseen_code(data: &Data, tp: &Type) -> bool {
+    data.written_params
+        .with_lazy(
+            || written_params_of(data),
+            |m: Option<&mut WrittenParams>| m.map(|m| m.unseen.release_runs(data, tp)),
+        )
+        .unwrap_or_else(|| data.any_drop_hook() && crate::data::type_may_hold(data, tp, &[]))
+}
+
+/// `@FR-L-CapWrite` — a parameter that a closure built in the body captured, and writes, counts
+/// as handed to the closure: `fn f(s: S) { h = fn() { s.n = 1; }; h(); }` writes `s` where the
+/// closure runs, in the body or in a drop hook at the end of a block.  What a closure writes may
+/// hang on what the functions it calls do with theirs, so the rows are read and closed until none
+/// grows.
+fn hand_to_closures(
+    data: &Data,
+    mut rows: WrittenParams,
+    onward: &HashMap<u32, Vec<(u32, usize, u16)>>,
+) -> WrittenParams {
+    let builders: Vec<u32> = onward
+        .keys()
+        .copied()
+        .filter(|&d| {
+            let def = data.def(d);
+            def.code().any_node(&mut |n| {
+                closure_build(n, data).is_some_and(|(_, fills)| {
+                    fills.iter().any(|(_, fill)| {
+                        arg_roots(data, fill)
+                            .iter()
+                            .any(|&v| def.variables.is_argument(v))
+                    })
+                })
+            })
+        })
+        .collect();
+    if builders.is_empty() {
+        return rows;
+    }
+    loop {
+        let mut more: Vec<(u32, HashSet<u16>)> = Vec::new();
+        {
+            let _rows = data
+                .written_params
+                .open(crate::data::Lazy::Ready(rows.clone()));
+            for &d in &builders {
+                let def = data.def(d);
+                let mut by_closure = closure_written_captures(def.code(), data);
+                by_closure.retain(|&v| {
+                    def.variables.is_argument(v)
+                        && !rows.handed.get(&d).is_some_and(|h| h.contains(&v))
+                });
+                if !by_closure.is_empty() {
+                    more.push((d, by_closure));
+                }
+            }
+        }
+        if more.is_empty() {
+            return rows;
+        }
+        for (d, by_closure) in more {
+            rows.handed.entry(d).or_default().extend(by_closure);
+        }
+        close_over_calls(&mut rows.handed, onward);
     }
 }
 
