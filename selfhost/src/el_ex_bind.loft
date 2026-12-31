@@ -26,6 +26,7 @@ use el_trace;
 use own;
 use binds;
 use el_ex_place;
+use el_ex_place_type;
 use el_ex_place_write;
 use el_ex_object;
 use el_ex_call;
@@ -351,7 +352,7 @@ fn scalar_seeded(e: el::El, vars: el_vars::Vars, items: vector<ir::Node>) -> ir:
   if (place is NdNull) || !el_convert::plain_scalar(base) || len(items) == 0 {
     return null;
   }
-  store = el_ex_place::place_write(e, place, el_ex_null::scalar_default(e, base));
+  store = el_ex_place_type::place_write(e, place, el_ex_null::scalar_default(e, base));
   there = el_ex_binary::present_check(e, vars, place, base, false, false);
   if store == null || there == null {
     return null;

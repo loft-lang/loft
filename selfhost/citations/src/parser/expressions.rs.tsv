@@ -21,6 +21,11 @@ port	selfhost/src/el_ex_place_write.loft
 port	selfhost/src/el_ex_bind.loft
 port	selfhost/src/el_loop_rounds.loft
 port	selfhost/src/el_rebind.loft
+port	selfhost/src/el_ex_declare.loft
+port	selfhost/src/el_ex_place_compound.loft
+port	selfhost/src/el_ex_place_literal.loft
+port	selfhost/src/el_ex_place_record.loft
+port	selfhost/src/el_ex_place_type.loft
 registered	@FR-N-Dense	the port asks an appended item in the routine every record item passes	selfhost/src/el_ex_into.loft
 registered	@PLN10	no plan file in the repo (R2): a stamp
 registered	@PLN187	no plan file in the repo (R2): the port cites @C140, the decision the plan built

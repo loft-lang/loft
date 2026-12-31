@@ -79,7 +79,7 @@ group by itself as soon as it passes: a small offer is joined the same evening.
   (201 s), `self_update_test` (176 s), `images_test` (164 s), `placed_forms_test` (148 s) and `rule_places_test` (143 s);
   and of the round before, `host_call_test`, `run_test`, `free_order_test` and `store_records_test`: measure those first.
   `called_test` is in the hands of `cloud-no-rust`: leave it.
-- `selfhost/src/el_ex_place.loft` is split into parts by another agent: merge the newest base before you touch it.
+- `selfhost/src/el_ex_place.loft` is six files now: merge the newest base before you touch it.
 
 ## Part 0 — The check says "pass" for a program the port refuses
 

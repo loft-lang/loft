@@ -28,7 +28,8 @@ use el_expressions;
 use el_trace;
 use own;
 use binds;
-use el_ex_place;
+use el_ex_place_type;
+use el_ex_place_compound;
 use el_ex_object;
 use el_ex_call;
 use el_ex_null;
@@ -2128,7 +2129,7 @@ pub fn nested_member_assign(e: el::El, vars: el_vars::Vars, op: text, target: in
     if el_types::is_unknown(cx.tp) {
       return null;
     }
-    if !el_ex_place::check_compound_result(e, op[..-1], mt, tx.tp, cx.tp) {
+    if !el_ex_place_compound::check_compound_result(e, op[..-1], mt, tx.tp, cx.tp) {
       return ex(ir::NdNull, ir::TyVoid);
     }
     cx = el_ex_binary::width32_op(e, op[..-1], mt, tx.tp, cx);
@@ -3433,7 +3434,7 @@ pub fn rewrite_tail_tuple_with_w(e: el::El, vars: el_vars::Vars, n: ir::Node, w:
         NdCall { def_nr: ugd, args: uga } => {
           ugn = el::def(e, ugd).name;
           if (ugn == "OpGetVector" || ugn == "OpGetVectorNullable") && len(uga) == 3 {
-            match el_types::base(el_ex_place::place_type(e, vars, el_ir::unspan(uga[0]!))) {
+            match el_types::base(el_ex_place_type::place_type(e, vars, el_ir::unspan(uga[0]!))) {
               TyVector { inner: ug_in } => match el_types::base(ug_in) {
                 TyTuple { elems: ug_es } => {
                   ug_td = el_types::tuple_def_of(e, [for ugm in ug_es { el_types::without_deps(ugm) }]);
