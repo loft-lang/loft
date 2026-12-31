@@ -197,6 +197,7 @@ struct VW {
   // The captures the statements the walk is inside of write through, where the body has captures at all.
   captures: boolean,
   through: vector<integer>,
+  by_subject: vector<boolean>,
   wb: scope_write_back::WBState,
   rem_keys: vector<RemKey>,
   // `view-written-back`: per variable, the line of the first write into the place it views since
@@ -542,7 +543,7 @@ fn blank_vw(f: ir::Function) -> VW {
     steps: [], defs: own::new_defs(), fn_defs_on: false,
     proven: scope_index_proof::empty_proven(),
     alias_p: [], alias_q: [], alias_moved: [],
-    reaim: scope_link_reaim::empty_reaim(), keeps: scope_capture_keep::no_keeps(), kept: [], captures: false, through: [], wb: scope_write_back::empty_wb(),
+    reaim: scope_link_reaim::empty_reaim(), keeps: scope_capture_keep::no_keeps(), kept: [], captures: false, through: [], by_subject: [], wb: scope_write_back::empty_wb(),
     rem_keys: [], written: [], temp_names: [], write_backs: [],
     judge_dead: true, deferred: []
   }
@@ -711,6 +712,7 @@ fn reset_walk(w: VW, cache: VWCache, b: ir::Bundle, d_nr: integer, code: ir::Nod
   w.alias_q = alias_q;
   w.alias_moved = alias_moved;
   w.kept = scope_capture_keep::kept(code, f);
+  w.by_subject = scope_capture_writes::by_subject(b, f, code);
   w.judge_dead = true;
 }
 
@@ -2095,6 +2097,11 @@ fn disturb_inline_id(w: VW, b: ir::Bundle, stmt: ir::Node, stmt_id: integer) {
   // @C190 — a move the walk followed moves nothing its loop variables name: they keep the
   // state they had across the inline producers (`disturb_reshaped`, `disturb_grown`).
   spared = scope_index_proof::spared(b, w.proven, stmt);
+  if w.captures {
+    for v in scope_capture_writes::written_in(w.through, b, w.f, w.by_subject, stmt) {
+      spared += [v];
+    }
+  }
   kept_shaken: vector<integer> = [for v in spared { if in_range(w, v) { w.shaken[v]! } else { -1 } }];
   kept_by: vector<integer> = [for v in spared { if in_range(w, v) { w.shaken_by[v]! } else { -1 } }];
   kept_out: vector<integer> = [for v in spared { if in_range(w, v) { w.out[v]! } else { -1 } }];

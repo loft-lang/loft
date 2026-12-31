@@ -2177,6 +2177,7 @@ impl ViewWalk<'_> {
     /// ([`Self::disturb_callees`]) left out when `via_calls` is false — [`Self::leaf`] then
     /// makes it itself, after the uses its arguments read (loft#2349).
     fn disturb_parts(&mut self, stmt: &Value, via_calls: bool) {
+        let written = self.states_of(&self.through.written_in(stmt));
         self.track_write_backs(stmt);
         if let Value::Set(v, _) = stmt.unspan()
             && !self.function.is_compiler_generated(*v)
@@ -2277,6 +2278,7 @@ impl ViewWalk<'_> {
         {
             established.insert(t);
         }
+        self.restore_states(written.into_iter());
         if via_calls {
             self.disturb_callees(stmt);
         }
@@ -2823,8 +2825,7 @@ impl ViewWalk<'_> {
     /// `ANY_FIELD` and [`same_place`] matches by wildcard.  Only a view no deeper than the
     /// container is spared: one below an element the callee moves (`c` in
     /// `match e.ds[0]!.s { B { c } => … }` beside `grow(e)`) names a slot that moves with it.  A
-    /// capture the statement of the `call` writes through is spared too: a copy of it in front of
-    /// that statement would take the write.
+    /// capture the statement of the `call` writes through is spared too (`capture_writes`).
     ///
     /// What the sparing is for: `d = &cv.data; grow(cv, 7); grow(cv, 8); d[2]` is
     /// `157-view-header`'s `grown_between`, which must read `11`.  Shaking the link gives `0`.
@@ -2858,7 +2859,7 @@ impl ViewWalk<'_> {
             .filter(|(view, _, _)| {
                 self.whole_container.contains_key(view)
                     && self.view_depth.get(view).is_none_or(|&d| d <= at.depth)
-                    || self.through.contains(&(call, *view))
+                    || self.through.holds(call, *view)
             })
             .copied()
             .collect();

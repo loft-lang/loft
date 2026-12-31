@@ -9,7 +9,8 @@
 //
 // `grow` moves the list `c` was found in, inside the write that goes through `c`.  A copy of `c` in front of that
 // statement would take the write, and the subject would not get it, so a call inside such a statement ends no
-// capture the statement writes through.
+// capture the statement writes through.  Nor does a move written in the statement itself
+// (`c[{ e.ds += [d]; 0 }]!.l = 9`), where `c` is found through the temp an `is` reads its subject from.
 
 use ir;
 use own;
@@ -24,6 +25,57 @@ pub fn has_captures(f: ir::Function) -> boolean {
     }
   }
   false
+}
+
+// Per variable: is it the temp an `is` reads its subject from, or a capture found through one?
+pub fn by_subject(b: ir::Bundle, f: ir::Function, code: ir::Node) -> vector<boolean> {
+  out: vector<boolean> = [for _ in 0..scope_fn::count(f) { false }];
+  if has_captures(f) {
+    by_subject_walk(b, f, code, out);
+  }
+  out
+}
+
+fn by_subject_walk(b: ir::Bundle, f: ir::Function, n: ir::Node, out: &vector<boolean>) {
+  if n is NdSet { var, inner } {
+    if scope_fn::fn_label(f, var).starts_with("_is_subj") {
+      out[var] = true;
+    } else if scope_capture_keep::ends_with_its_place(f, var) {
+      root = root_of(b, inner);
+      if root >= 0 && out[root]! {
+        out[var] = true;
+      }
+    }
+  }
+  for c in scope_fn::children(n) {
+    by_subject_walk(b, f, c, out);
+  }
+}
+
+// The variables of `subject` that `stmt`, or a statement inside it, writes through: `through` for the statements the
+// walk is inside of, and those in the blocks of `stmt`.
+pub fn written_in(through: vector<integer>, b: ir::Bundle, f: ir::Function, subject: vector<boolean>, stmt: ir::Node) -> vector<integer> {
+  out: vector<integer> = [for v in through if subject[v]! { v }];
+  written_in_walk(b, f, subject, stmt, out);
+  out
+}
+
+fn written_in_walk(b: ir::Bundle, f: ir::Function, subject: vector<boolean>, n: ir::Node, out: &vector<integer>) {
+  ops: vector<ir::Node> = match n {
+    NdBlock { block } => block[0]!.operators,
+    NdLoop { block } => block[0]!.operators,
+    NdInsert { items } => items,
+    _ => []
+  };
+  for o in ops {
+    v = written(b, f, ops, o#index);
+    if v >= 0 && subject[v]! && !out.contains(v) {
+      out += [v];
+    }
+  }
+  for c in scope_fn::children(n) {
+    written_in_walk(b, f, subject, c, out);
+  }
 }
 
 // The walk comes to `ops[at]`: `through` holds the captures the statements it is inside of write through, those of

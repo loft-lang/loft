@@ -10,7 +10,9 @@
 //!
 //! `grow` moves the list `c` was found in, inside the write that goes through `c`.  A copy of `c`
 //! in front of that statement would take the write, and the subject would not get it, so a call
-//! inside such a statement ends no capture the statement writes through.
+//! inside such a statement ends no capture the statement writes through.  Nor does a move written in
+//! the statement itself (`c[{ e.ds += [d]; 0 }]!.l = 9`), where `c` is found through the temp an
+//! `is` reads its subject from.
 
 use super::capture_keep::ends_with_its_place;
 use super::places::is_subject_temp;
@@ -18,8 +20,27 @@ use crate::data::{Data, Type, Value};
 use crate::fxhash::FxHashSet;
 use crate::variables::Function;
 
-/// The nodes that belong to a write through a capture, each with the capture.
-pub(super) type Beside = FxHashSet<(*const Value, u16)>;
+/// What belongs to the writes through captures.
+#[derive(Default)]
+pub(super) struct Beside {
+    /// The nodes that belong to one, each with the capture.
+    nodes: FxHashSet<(*const Value, u16)>,
+    /// The temps an `is` reads its subject from, and the captures found through one.
+    by_subject: FxHashSet<u16>,
+}
+
+impl Beside {
+    /// Does `node` belong to a write through the capture `v`?
+    pub(super) fn holds(&self, node: *const Value, v: u16) -> bool {
+        self.nodes.contains(&(node, v))
+    }
+
+    /// The captures of an `is` that `stmt`, or a statement inside it, writes through.
+    pub(super) fn written_in(&self, stmt: &Value) -> Vec<u16> {
+        let written = |v: &u16| stmt.any_node(&mut |n| self.holds(std::ptr::from_ref(n), *v));
+        self.by_subject.iter().copied().filter(written).collect()
+    }
+}
 
 /// The statements of `code`, and all they hold, that write through a capture.
 pub(super) fn beside_writes(code: &Value, vars: &Function, data: &Data) -> Beside {
@@ -28,6 +49,13 @@ pub(super) fn beside_writes(code: &Value, vars: &Function, data: &Data) -> Besid
         return out;
     }
     code.walk(&mut |n| {
+        if let Value::Set(v, place) = n
+            && (vars.label(*v).starts_with("_is_subj")
+                || ends_with_its_place(vars, *v)
+                    && root_of(place, data).is_some_and(|r| out.by_subject.contains(&r)))
+        {
+            out.by_subject.insert(*v);
+        }
         let ops: &[Value] = match n {
             Value::Block(b) | Value::Loop(b) => &b.operators,
             Value::Insert(ops) => ops,
@@ -41,7 +69,7 @@ pub(super) fn beside_writes(code: &Value, vars: &Function, data: &Data) -> Besid
                 };
                 for op in parts(&ops[..last], vars, data) {
                     op.walk(&mut |n| {
-                        out.insert((std::ptr::from_ref(n), capture));
+                        out.nodes.insert((std::ptr::from_ref(n), capture));
                     });
                 }
             }
