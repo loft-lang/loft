@@ -1800,7 +1800,7 @@ impl Parser {
                 );
             }
 
-            let arm_pos = *self.lexer.pos();
+            let arm_pos = *self.lexer.peek_pos();
             let mut is_wildcard = false;
             // A pattern that was REFUSED binds nothing and tests nothing, which reads
             // exactly like `(_, _, _)` at the classification below — and a wildcard arm

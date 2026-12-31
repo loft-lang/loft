@@ -505,7 +505,7 @@ impl Parser {
         let mut next_reported = false;
         let mut arm_at = None;
         while self.arm_follows(&mut arm_at) {
-            let arm_pos = *self.lexer.pos();
+            let arm_pos = *self.lexer.peek_pos();
             if let Some(msg) = &after_total {
                 if next_reported {
                     next_reported = false;

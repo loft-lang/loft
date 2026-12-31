@@ -1075,7 +1075,7 @@ impl Parser {
 
         let mut arm_at = None;
         while self.arm_follows(&mut arm_at) {
-            let arm_pos = *self.lexer.pos();
+            let arm_pos = *self.lexer.peek_pos();
             let cover = self.peek_scalar_cover(subject_type);
 
             // Parse pattern: literal, `true`, `false`, `_`, `name @ pattern`, or string.
