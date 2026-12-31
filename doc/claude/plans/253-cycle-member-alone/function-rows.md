@@ -618,6 +618,13 @@ build's own, which decides the order of compiling and which callee answers by it
 (Owner.)  Once a function's texts are written, two things of it stay: its signature, and the result about itself.  Nothing stays
 of whom it calls, which argument it hands to whom, or how it uses a variable: not in its header, and not in a file of the build.
 
+> "we can always optimize later, this is mostly about semantics. It needs to be correct. Later we can still try to optimize many
+> corner cases with the information we already have. And we can even add more info when we need it, just not the full IR or a
+> degraded version of it."
+
+(Owner.)  So the first version is judged on right answers alone.  A fact may be added later for a measured need, when it is a
+conclusion about the function itself and not a piece of its body.
+
 **Inside a circle the sum of the changes answers** (owner: "yes, add up the changes per circle").  A function's result says which
 fields it changes itself.  The build adds these up into one sum for each circle, with no relation between its members.  A
 callee off the circle is compiled first, so its header says what it does.  A callee on the caller's own circle has no finished
