@@ -223,3 +223,4 @@ fn test_what_a_release_promises_the_ones_after_it() { called::holds("calls_compa
 // Images that are cut short, damaged or from another program, a library edited between two builds, and a standard
 // library that does not fit the loft that reads it.
 fn test_what_does_not_fit_is_said() { called::holds("calls_later", 12); }
+fn test_a_warning_that_is_switched_off() { called::holds("calls_opt_outs", 3); }

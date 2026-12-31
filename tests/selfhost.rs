@@ -219,6 +219,7 @@ selfhost_files! {
     the_selfhost_said_nulls_tests_pass => "said_nulls_test.loft",
     the_selfhost_said_halts_tests_pass => "said_halts_test.loft",
     the_selfhost_value_stores_tests_pass => "value_stores_test.loft",
+    the_selfhost_lowered_tuples_tests_pass => "lowered_tuples_test.loft",
     the_selfhost_said_runtime_errors_tests_pass => "said_runtime_errors_test.loft",
     the_selfhost_said_null_arguments_tests_pass => "said_null_arguments_test.loft",
     the_selfhost_said_nullflow_tests_pass => "said_nullflow_test.loft",
