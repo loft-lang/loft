@@ -3,14 +3,19 @@ name: Loft in loft with --ship, beside the Rust loft
 # What the loft-written compiler costs beside the Rust loft when both are optimised in full: the
 # table of `scripts/ship_compare.py`, on the page of the run (LOFT_IN_LOFT_WORKFLOW.md § Is loft in
 # loft a lot slower than Rust).  The other checks run tools compiled file by file at a light level;
-# only here is each of the four compiled as one whole with `--ship`.
+# here each of the four is built at the highest, file by file and as one whole with `--ship`.
 #
 # It reports.  A ratio is never red and this is no required check; red is an answer that differs
 # from the Rust loft's, a crash, or no table.  A tool whose build does not fit the machine is told
 # in the table, and the others are compared without it.
 #
+# On a pull request the whole builds alone.  The builds file by file come once a week and by hand,
+# with the whole ones beside them, and not while a pull request runs: they take hours of machines.
 # A tool is built when its inputs changed: its cache entry is named by their digest.  Two builds at
 # a time, so the checks a merge waits for keep their machines.
+#
+#   gh workflow run ship-compare.yml --ref <branch>                          the whole table
+#   gh workflow run ship-compare.yml --ref <branch> -f only=files/lil_vm     that build alone
 
 on:
   pull_request:
@@ -23,7 +28,14 @@ on:
       - 'Cargo.lock'
       - 'scripts/ship_compare.py'
       - '.github/workflows/ship-compare.yml'
+  schedule:
+    - cron: '20 2 * * 0'
   workflow_dispatch:
+    inputs:
+      only:
+        description: 'The builds whose name holds this, as files/lil_vm or whole/cgen; nothing is compared then.'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -38,20 +50,46 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
-  loft:
-    # @windows-exempt: the Rust loft the Linux builds and the comparison below run
-    name: shipped tools — the Rust loft
+  start:
+    # @windows-exempt: asks GitHub which runs there are
+    name: does a pull request run
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
     outputs:
-      tools: ${{ steps.list.outputs.tools }}
+      go: ${{ steps.gate.outputs.go }}
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-      - name: The tools that are compared
+      - id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if python3 scripts/offer_queue.py gate --pulls; then echo "go=yes" >> "$GITHUB_OUTPUT"
+          else echo "::warning title=NOT COMPARED::A pull request runs, so nothing was built.  Start this by hand after it."; fi
+
+  loft:
+    # @windows-exempt: the Rust loft the Linux builds and the comparison below run
+    name: shipped tools — the Rust loft
+    needs: start
+    if: ${{ !cancelled() && (github.event_name == 'pull_request' || needs.start.outputs.go == 'yes') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      builds: ${{ steps.list.outputs.builds }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: The builds that are compared
         id: list
-        run: echo "tools=$(python3 scripts/ship_compare.py --tool-list)" >> "$GITHUB_OUTPUT"
+        env:
+          ONLY: ${{ github.event_name == 'pull_request' && 'whole/' || inputs.only }}
+        run: echo "builds=$(python3 scripts/ship_compare.py --tool-list --only "$ONLY")" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@stable
       # Read-only, from ci.yml's `test` job cache: the path list must stay IDENTICAL to that job's.
       - name: Restore cargo registry and build (read-only)
@@ -76,15 +114,19 @@ jobs:
 
   build:
     # @windows-exempt: builds the Linux programs the comparison below runs
-    name: shipped tools — build (${{ matrix.tool }})
+    name: shipped tools — build (${{ matrix.build }})
     needs: loft
+    # Said here, as `start` is skipped on a pull request and a skipped job skips what follows it.
+    if: ${{ !cancelled() && needs.loft.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        tool: ${{ fromJSON(needs.loft.outputs.tools) }}
+        build: ${{ fromJSON(needs.loft.outputs.builds) }}
+    env:
+      BUILD: ${{ matrix.build }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -97,37 +139,42 @@ jobs:
         id: key
         run: |
           chmod +x target/release/loft
-          echo "digest=$(python3 scripts/ship_compare.py --key ${{ matrix.tool }})" >> "$GITHUB_OUTPUT"
+          {
+            echo "digest=$(python3 scripts/ship_compare.py --key "${BUILD#*/}" --way "${BUILD%/*}")"
+            # An artifact's name takes no slash; that of a whole build is what `lil_tools_fetch.py --ship` asks for.
+            case "$BUILD" in whole/*) echo "name=${BUILD#*/}" ;; *) echo "name=${BUILD%/*}-${BUILD#*/}" ;; esac
+          } >> "$GITHUB_OUTPUT"
       - name: The same build of an earlier run
         id: kept
         uses: actions/cache/restore@v4
         with:
-          path: ship/${{ matrix.tool }}
-          key: ship-${{ matrix.tool }}-${{ steps.key.outputs.digest }}
-      - name: Build ${{ matrix.tool }}
+          path: ship/${{ matrix.build }}
+          key: ship-${{ steps.key.outputs.name }}-${{ steps.key.outputs.digest }}
+      - name: Build ${{ matrix.build }}
         if: steps.kept.outputs.cache-hit != 'true'
         env:
           SHIP_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           # A compile that outgrows the machine ends here with a message, not with the runner.
           ulimit -v 15000000
-          python3 scripts/ship_compare.py --build ${{ matrix.tool }} --tools ship
+          python3 scripts/ship_compare.py --build "${BUILD#*/}" --way "${BUILD%/*}" --tools ship
       - name: Is there a program
         id: built
         if: steps.kept.outputs.cache-hit != 'true'
-        run: if [ -f ship/${{ matrix.tool }}/${{ matrix.tool }} ]; then echo "there=yes" >> "$GITHUB_OUTPUT"; fi
+        run: if [ -f "ship/$BUILD/${BUILD#*/}" ]; then echo "there=yes" >> "$GITHUB_OUTPUT"; fi
       - name: Keep it for the next run
         if: steps.built.outputs.there == 'yes'
         uses: actions/cache/save@v4
         with:
-          path: ship/${{ matrix.tool }}
-          key: ship-${{ matrix.tool }}-${{ steps.key.outputs.digest }}
+          path: ship/${{ matrix.build }}
+          key: ship-${{ steps.key.outputs.name }}-${{ steps.key.outputs.digest }}
       - uses: actions/upload-artifact@v4
         with:
           # The tool that is timed, with its function names, for `perf` on another machine:
           # `about.json` beside it has its commit and the digest of its inputs.
-          name: ship-tool-${{ matrix.tool }}
-          path: ship
+          name: ship-tool-${{ steps.key.outputs.name }}
+          # The directory of the way for a build file by file, the tool alone for a whole one.
+          path: ship/${{ startsWith(matrix.build, 'whole/') && 'whole' || '' }}
           retention-days: 14
 
   compare:
@@ -135,7 +182,7 @@ jobs:
     name: shipped tools — beside the Rust loft
     needs: [loft, build]
     # A build that failed or ran out of its time is told in the table.
-    if: ${{ !cancelled() && needs.loft.result == 'success' }}
+    if: ${{ !cancelled() && needs.loft.result == 'success' && inputs.only == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     permissions:
@@ -151,9 +198,14 @@ jobs:
           path: target/release
       - uses: actions/download-artifact@v4
         with:
-          pattern: ship-tool-*
+          pattern: ship-tool-files-*
           merge-multiple: true
           path: ship
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ship-tool-{cgen,lil_*}
+          merge-multiple: true
+          path: ship/whole
       - name: The table of the base branch, where a run there left one
         env:
           BASE: ${{ github.base_ref || github.event.repository.default_branch }}

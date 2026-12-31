@@ -574,7 +574,7 @@ pub(crate) const BUNDLE_DATA: u32 = 0;
 #[cfg(test)]
 pub(crate) const BUNDLE_TARGET: u32 = DATA_STRIDE;
 pub(crate) const BUNDLE_TYPES: u32 = DATA_STRIDE + 8;
-pub(crate) const BUNDLE_CWD: u32 = DATA_STRIDE + 84;
+pub(crate) const BUNDLE_CWD: u32 = DATA_STRIDE + 88;
 /// `c_libraries: vector<ImageCLib>` (@PLN91 strand 12): the program's C libraries, for the
 /// loft-written C writer's `#c` bindings.
 pub(crate) const BUNDLE_C_LIBRARIES: u32 = DATA_STRIDE + 12;
@@ -596,7 +596,7 @@ pub(crate) const BUNDLE_LAZY_DRIVERS: u32 = DATA_STRIDE + 52;
 pub(crate) const BUNDLE_LAZY_REFUSAL: u32 = DATA_STRIDE + 56;
 /// `Data::open_world` (@PLN91 strand 12): an open program takes no whole-program rewrite, so
 /// the loft-written C writer plans no value records for it, as `Cx::value_records` plans none.
-pub(crate) const BUNDLE_OPEN_WORLD: u32 = DATA_STRIDE + 85;
+pub(crate) const BUNDLE_OPEN_WORLD: u32 = DATA_STRIDE + 89;
 /// `consts: vector<ImageConst>` (@PLN91 strand 12): each built constant's store words as the
 /// unit spells them (`c::const_words`), for the loft-written C writer.
 pub(crate) const BUNDLE_CONSTS: u32 = DATA_STRIDE + 60;
@@ -606,7 +606,7 @@ pub(crate) const BUNDLE_TAIL_SELF_ADMITTED: u32 = DATA_STRIDE + 64;
 /// `Data::per_file`, `Data::copied_callees` and the sources that share a package: what the
 /// loft-written passes ask of a build whose units are compiled apart
 /// (`binds::callable_elsewhere`).
-pub(crate) const BUNDLE_PER_FILE: u32 = DATA_STRIDE + 86;
+pub(crate) const BUNDLE_PER_FILE: u32 = DATA_STRIDE + 90;
 pub(crate) const BUNDLE_COPIED_CALLEES: u32 = DATA_STRIDE + 68;
 pub(crate) const BUNDLE_PACKAGE_SOURCES: u32 = DATA_STRIDE + 72;
 /// `Data::settled_classes` and `Data::pinned_classes`, by definition number, 0 for none, else 1 +
@@ -614,10 +614,13 @@ pub(crate) const BUNDLE_PACKAGE_SOURCES: u32 = DATA_STRIDE + 72;
 /// loft-written passes answers.
 pub(crate) const BUNDLE_RETURN_CLASSES: u32 = DATA_STRIDE + 76;
 pub(crate) const BUNDLE_PARSED_CLASSES: u32 = DATA_STRIDE + 80;
+/// `Data::calls_elsewhere`, one `caller << 32 | callee` a pair, in the callers' order: what the functions placed
+/// from their headers call, for the call graph of the loft-written passes (`call_groups`).
+pub(crate) const BUNDLE_CALLS_ELSEWHERE: u32 = DATA_STRIDE + 84;
 /// `Data::scoped`: which answer the loft-written passes read of a placed function's fact.
-pub(crate) const BUNDLE_SCOPED: u32 = DATA_STRIDE + 87;
+pub(crate) const BUNDLE_SCOPED: u32 = DATA_STRIDE + 91;
 /// The bundle root's size in bytes, and its claim in words (see `DATA_ROOT_WORDS`).
-pub(crate) const BUNDLE_STRIDE: u32 = DATA_STRIDE + 88;
+pub(crate) const BUNDLE_STRIDE: u32 = DATA_STRIDE + 96;
 
 /// `ImageCLib { name, pkg_dir: text, optional: boolean, shim: text, … }` — one `c_libs::CLibrary`
 /// (the shim's sources, one path per line) and what the host resolved for the C writer.
@@ -2159,6 +2162,7 @@ mod tests {
         assert_eq!(pos(ids.bundle, "package_sources"), BUNDLE_PACKAGE_SOURCES);
         assert_eq!(pos(ids.bundle, "return_classes"), BUNDLE_RETURN_CLASSES);
         assert_eq!(pos(ids.bundle, "parsed_classes"), BUNDLE_PARSED_CLASSES);
+        assert_eq!(pos(ids.bundle, "calls_elsewhere"), BUNDLE_CALLS_ELSEWHERE);
         assert_eq!(pos(ids.bundle, "scoped"), BUNDLE_SCOPED);
         assert_eq!(
             u32::from(stores.size(ids.image_sql_plan)),

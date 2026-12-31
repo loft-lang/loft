@@ -633,14 +633,14 @@ impl Parser {
             if let Some(p) = self.work_buffer_pool.take() {
                 pool = p;
             }
-            if crate::keys::renumber_vars_enabled() {
+            let refs: HashSet<u16> = self.vars.work_ref_vars().into_iter().collect();
+            if !refs.is_empty() && crate::keys::renumber_vars_enabled() {
                 // @PLN253 B7: the buffers the patches added are claimed in the order the body
                 // first uses each, this round's and the earlier rounds' alike: a pooled buffer
                 // an earlier round minted for a later site would keep that round's place, and
                 // which round reaches a site follows which callees were declared.
                 let (mut seen, mut first) = (Vec::new(), Vec::new());
                 code.frame_vars_by_use(&mut seen, &mut first, &[]);
-                let refs: HashSet<u16> = self.vars.work_ref_vars().into_iter().collect();
                 let mut last: Option<u16> = None;
                 for &u in &first {
                     if !refs.contains(&u) {
@@ -863,6 +863,20 @@ pub(crate) fn static_calls(data: &Data) -> CallGraph {
 /// every definition a group calls outside itself is in an earlier group.
 pub(crate) fn callee_first_groups(calls: &CallGraph, n: u32) -> crate::frame_calls::Groups {
     crate::frame_calls::sccs_of_all(n, &|d| calls.of(d))
+}
+
+/// The functions on a circle of calls that passes through more than one file.  Its members read
+/// each other before the scope pass is done with them, and a file built alone has its partners'
+/// bodies from their headers (`use_analysis::pin_return_classes`).
+pub(crate) fn on_file_circles(data: &Data) -> HashSet<u32> {
+    let mut found = HashSet::new();
+    for group in callee_first_groups(&static_calls(data), data.definitions()).iter() {
+        let source = |d: u32| data.def(d).source;
+        if group.iter().any(|&d| source(d) != source(group[0])) {
+            found.extend(group);
+        }
+    }
+    found
 }
 
 /// The calls [`reaches`] follows from `from` to `to`, both ends included; empty when it does

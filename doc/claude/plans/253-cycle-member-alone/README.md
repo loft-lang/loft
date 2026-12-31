@@ -72,6 +72,7 @@ for that value of `m`'s, are `X`'s too.  Where they differ, the group is built, 
 | 5q | a written place whose list a function of another file moves (`@FR-E-Place`): the owner's header holds one form of the function for each list in plain fields of a parameter that its own body moves; what is left is built whole, [counted below](#a-list-moved-further-down-is-built-whole) | guard `a_written_place_is_followed_through_a_function_of_another_file`: the lone unit equals its cut | built | built, not run |
 | 5p | the design [one row per function](function-rows.md): a header holds what a function's own body gives and a term over its callees, and the answers are solved from the headers; validated before 6a, since it would replace 6a and 6b, most of 7 and the audit of 8b | its § What would prove it wrong, claims 1, 2 and 9 first | open | open |
 | 5q | a file of a cycle built alone lacks the second form of a function for small numbers (`mk…__rg`, `@FR-R-Range`) that its cut has, where that function calls back into the cycle; the answer is the same, the bytes are not | [the program](probes/range_twin/README.md): `q` alone equals its cut | open | open |
+| 5r | the elaborator's files on a circle of calls, each forced alone: 28 of 95 are not their cut, in the four kinds of [what a member of a circle of calls still lacks](#what-a-member-of-a-circle-of-calls-still-lacks) | the census there: every file identical | open | open |
 | 6a | how many of the cycle's files have facts that hang on their call cycle, by the condition above | a count over the elaborator's files, with the facts that differ | open | n/a |
 | 6b | P4 for an edit of a body: a member whose facts do not hang on the cycle is built alone | a wrapper counts one front end, for a member of a call cycle too; an edit that takes away a fact's only support builds the group, and is red where the condition is not asked; the units equal a fresh whole build's | open | open |
 | 7 | P1, and P4 for an edit that moves a header; until then that edit builds its group whole: slower, and exact | the composition matrix, a fact added and a fact removed, from every member; the front ends counted | open | open |
@@ -84,6 +85,73 @@ for that value of `m`'s, are `X`'s too.  Where they differ, the group is built, 
 | 11 | § Documentation, every line | `make docs-lint-gate`; each doc read against the code | open | n/a |
 | 12 | the feature crossing pass (STABILITY_METHOD.md) | its table, each cell run on both backends | open | open |
 | 13 | the plan's close: the issue's label, `plans/README.md`, @PLN249's open item 4 | the issue closed | open | n/a |
+
+## What a member of a circle of calls still lacks
+
+The driver builds the files of a circle of calls together (`in_call_cycles`, `src/per_file_build.rs`),
+so no build of a user meets these. They have to be gone before one member of such a circle is built
+alone (6b, 7). The census builds each file alone against the whole build's headers and compares its
+unit with its cut:
+
+```bash
+probes/census/member_lone.sh LOFT TREE WHOLE OUT FILE [LIB_ARGS…]   # WHOLE: hdr/, u/ and whole.err of one whole build
+```
+
+It sets `LOFT_LONE_MEMBER=1` and `LOFT_PLACE_OVER_PARSED=1`; the second lets such a file through
+where the compiler refuses it otherwise. Over the 95 files of the elaborator on circles of calls:
+
+| unit against its cut | files |
+|---|---|
+| identical | 67 |
+| differs | 15: `cgen_decode_structure`, `cgen_fn`, `el_dispatch`, `el_ex_append`, `el_ex_binary`, `el_ex_cast`, `el_ex_generic`, `el_ex_link`, `el_ex_loop`, `el_ex_match`, `el_ex_member`, `el_ex_pattern`, `el_ex_place`, `el_ex_slot`, `scope_scan` |
+| refused: "a written place whose list a function of another file moves" | 12, below |
+| does not compile: "Cannot redefine 'member_read' (already defined at `el_ex_base.loft`)" | 1: `el_ex_tuple`, cured by a new name for one of the two |
+
+The refused files, each with the function its first and only error names. None is a clash of names:
+
+| file | function |
+|---|---|
+| `el_definitions` | `parse_function` |
+| `el_expressions` | `parse_code` |
+| `el_ex_assign` | `assignment_inner` |
+| `el_ex_base` | `hidden_param` |
+| `el_ex_bind` | `is_declared_parameter` |
+| `el_ex_closure` | `share_record_cell` |
+| `el_ex_instance` | `derive_monomorph_deps` |
+| `el_ex_into` | `object_into` |
+| `el_ex_key_range` | `key_whole_field` |
+| `el_ex_name` | `global_name` |
+| `el_ex_return` | `jump_inner` |
+| `el_ex_vector` | `keyed_index` |
+
+**Open:**
+
+- **That a call only reads (the 12 refused).** A path that starts at a link call, such as
+  `el::def(e, d).attributes`, may be worked out again behind a move where the call only reads.
+  `only_reads` (`src/scopes/args.rs`) asks the callee's body, and a placed function has none, so the
+  answer is no and the file is refused. The owner's header needs a fact for it, beside the others of
+  `src/scopes/placed_facts.rs`, read there and in `link_acts_beside` (`src/parser/place_links.rs`).
+- **The growth of a callee's own return buffer (`el_ex_binary`).** In `callee_result_borrows` the
+  whole build binds the answer of `el::def(…)` to a temp first and copies it, and the file alone does
+  not. `src/scopes/link_keep.rs` asks what a call moves: of a callee with a body that includes the
+  hidden buffer its answer grows in, of a placed one it is the `@writes` line, which names no hidden
+  parameter. The caller reads nothing through that buffer, so the copy is not needed; the cure belongs
+  in the reading of the body. No small program shows it yet.
+- **The return class of a circle's members (`el_ex_place`).** The classes of a circle are read off
+  the bodies as parsed, before the scope pass (`pin_return_classes`, `src/use_analysis.rs`). In the
+  whole build a callee off the circle is read as parsed too; a file built alone reads that callee's
+  finished class from its header. `fn kept(x: Ex, n: integer) -> Ex { if n > 2 { return ex(Nil, n); } x }`
+  may hand on `x` as parsed, and answers a value of its own once the pass has copied `x` out. So
+  `g2`, which ends in `r::kept(g3(…), n)`, is `Join` in the whole build and `Owned` alone, and the
+  whole build binds its answer with an exchange that is not needed. Generated pairs show it:
+  `cycle_pairs.py --shape chains --open chains-open.txt 100 150`, 16 of 51 seeds.
+  Tried: the classes of a circle worked out together, as the least answers that agree, each as a
+  caller is given it. It closes none of the 16, because the members already agree; what differs is
+  the callee outside the circle. Two ways are left, neither tried: pin a circle where the walk, callees
+  first, reaches it, so that both builds read finished classes; or carry the class as parsed in the header.
+- **The borrows known late (`el_ex_slot`).** It equals its cut with `LOFT_NO_LATE_BORROWS=1` in both
+  builds. `el_ex_binary`, `el_ex_generic`, `el_ex_member` and `scope_scan` differ with either switch alone; the
+  other nine were not measured with them.
 
 ## Goal
 
@@ -319,10 +387,20 @@ What the 57 units and the 2 refusals hold, by blocker:
   (`compound`: owned 4 times, a join of unknown base 9 times).  One value in a header
   cannot give a file built alone both answers.  `el_ex_into` is this.
   The cure, the default since step 4a (off: `LOFT_NO_PIN_RETURN_CLASS`):
-  `use_analysis::pin_return_classes` takes every function's class off its body as the
-  parser left it when the scope pass starts, and until the pass ends every ask answers that
-  class; a header carries it as the fact `return_class`, which a placed callee answers.
-  After the pass the body answers again.  Measured: the census reads 68 identical with the
+  `use_analysis::pin_return_classes` takes the class of each function on a circle of calls
+  through more than one file off its body as the parser left it when the scope pass starts,
+  and until the pass ends every ask answers that class; a header carries it as the fact
+  `return_class`, which a placed callee answers.  The pass walks callees first, so every
+  other callee is done when it is asked, and its settled body gives the better class.
+  Such a function keeps that class after the pass; every other body answers again.
+  Open: the settled class makes a few more stores than the parsed one in six cells, so a class
+  better than both exists: `a-binding-from-a-value-branch-copies-the-arm-it-takes`,
+  `a-function-answers-the-value-its-return-or-its-tail-names`,
+  `a-returned-branch-binds-each-arm-when-one-arm-is-a-literal-or-a-chain`,
+  `3614b-a-fresh-answer-passes-up-a-circle-that-may-lend`,
+  `a-returned-arm-borrowing-a-lifted-argument-beside-an-arm-borrowing-a-parameter-is-copied` and
+  `a-call-handed-the-callers-own-return-buffer-is-not-adopted`.
+  Measured: the census reads 68 identical with the
   pin in both builds (`el_ex_into`, `el_ex_assign`), no row worse, every job exit 0; the
   whole suite in both modes fails the same cells with the pin on and off, and the pin does
   change answers in suite-sized programs (1 of 15 `R-Reuse`/`R-Rebind` cells by

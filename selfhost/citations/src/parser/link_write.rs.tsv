@@ -1,3 +1,8 @@
 uncarried	0
 port	selfhost/src/el_ex_assign_link.loft
+port	selfhost/src/el_ex_declare.loft
 port	selfhost/src/el_ex_place.loft
+port	selfhost/src/el_ex_place_compound.loft
+port	selfhost/src/el_ex_place_literal.loft
+port	selfhost/src/el_ex_place_record.loft
+port	selfhost/src/el_ex_place_type.loft

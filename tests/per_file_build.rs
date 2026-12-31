@@ -917,6 +917,54 @@ fn each_member_alone_is_its_cut(name: &str, files: &[(&str, &str)], cycle: &[&st
     let _ = fa::remove_dir_all(&dir);
 }
 
+/// `@FR-R-RangedCall` — a file's variants for small numbers are chosen from the bodies its own
+/// unit holds, so the file built alone chooses what its cut of the whole build has.  In the first
+/// program `q::mk` gains one plain operator, and more only through `p::use_it`, which stands in
+/// another file.  In the second `p::heavy`, left checked in the guarded copy of `many`'s loop,
+/// would decline that copy where its body is read.  Answers by hand: `mk` triples, so 0+3+6+9 and
+/// 0+3+6; `own` is 7n and `heavy` n+1, so `many(4)` goes 1, 10, 35, 92.
+/// @falsified-at 2a51a834bd: `n_mk`'s `__rg` variant stands in the cut and not in the lone unit;
+/// the guard of `n_many` in the lone unit and not in the cut.
+#[test]
+fn a_lone_member_chooses_its_ranged_variants_from_its_own_bodies() {
+    let whole = "use p;\nuse q;\nfn main() { println(\"{p::use_it(4)} {q::many(3)}\"); }\n";
+    each_member_alone_is_its_cut(
+        "ranged_gain",
+        &[
+            (
+                "lib/p.loft",
+                "use q;\npub fn use_it(n: integer) -> integer { if n > 90 { return 0; } q::many(n) }\n",
+            ),
+            (
+                "lib/q.loft",
+                "use p;\npub fn mk(n: integer) -> integer { if n > 990 { p::use_it(n) } else { n * 3 } }\n\
+                 pub fn many(n: integer) -> integer { s = 0; for i in 0..n % 5 { s += mk(i); } s }\n",
+            ),
+            ("whole.loft", whole),
+        ],
+        &["p", "q"],
+        "18 9",
+    );
+    each_member_alone_is_its_cut(
+        "ranged_guard",
+        &[
+            (
+                "lib/p.loft",
+                "use q;\npub fn use_it(n: integer) -> integer { if n > 90 { return 0; } q::many(n) }\n\
+                 pub fn heavy(n: integer) -> integer { n * 3 - n * 2 + 1 }\n",
+            ),
+            (
+                "lib/q.loft",
+                "use p;\nfn own(n: integer) -> integer { n * 3 + n * 5 - n }\n\
+                 pub fn many(n: integer) -> integer { s = 0; for i in 0..n { s += own(i) + p::heavy(s); } s }\n",
+            ),
+            ("whole.loft", whole),
+        ],
+        &["p", "q"],
+        "92 35",
+    );
+}
+
 /// `@FR-O-Borrow-Final`, `@FR-F-Order` (@PLN253 3a) — on the body sweep a lone job types a call of
 /// a partner the whole walk reads later by the partner's DECLARED return: the borrows its header
 /// holds are what its body gave it, which the whole build has not read there.  `p::f` answers
@@ -1344,6 +1392,68 @@ fn main() {
         ],
         &["p", "q"],
         "7 8 9 7",
+    );
+}
+
+/// `@FR-O-Oracle` (@PLN253) — a function on a circle of calls through more than one file keeps the
+/// class it had as parsed, during the scope pass and after it.  `p::first` and `q::second` answer each
+/// other; read again after the pass, the class of `p::first` hangs on the body of `q::second` in the
+/// whole build and on its header where `p` is built alone, and `w` is bound by an exchange in one
+/// and by a join in the other.  Answers by hand: `first(v, 3)` ends at `pick(v, 0)`, `first(v, 2)`
+/// at the record made below 1.
+/// @falsified-at 03747ade59: `p` alone binds `w` by a join where its cut exchanges.
+#[test]
+fn a_lone_member_reads_its_own_class_on_a_circle_as_the_whole_build_does() {
+    each_member_alone_is_its_cut(
+        "circle_class",
+        &[
+            (
+                "lib/r.loft",
+                r#"pub struct Row { pub key: text, pub n: integer }
+pub fn pick<T>(v: vector<T>, i: integer) -> T { v[i % len(v)]! }
+"#,
+            ),
+            (
+                "lib/p.loft",
+                r#"use r;
+use q;
+pub fn first(v: vector<r::Row>, n: integer) -> r::Row {
+  if n <= 0 { return r::Row { key: "e", n: n }; }
+  if n > 1 {
+    w = first([r::Row { key: "g", n: 0 }, r::Row { key: "h{n}", n: n }], n - 3);
+  }
+  res = q::second(v, n - 1);
+  res
+}
+"#,
+            ),
+            (
+                "lib/q.loft",
+                r#"use r;
+use p;
+pub fn second(v: vector<r::Row>, n: integer) -> r::Row {
+  if n <= 0 { return r::pick(v, 0); }
+  res = p::first(v, n - 1);
+  res
+}
+"#,
+            ),
+            (
+                "whole.loft",
+                r#"use r;
+use p;
+use q;
+fn main() {
+  v = [r::Row { key: "g", n: 1 }, r::Row { key: "h", n: 3 }];
+  a = p::first(v, 3);
+  b = p::first(v, 2);
+  println("{a.key}{a.n} {b.key}{b.n} {v[0]!.key}{v[0]!.n}");
+}
+"#,
+            ),
+        ],
+        &["p", "q"],
+        "g1 e0 g1",
     );
 }
 
@@ -3002,6 +3112,74 @@ fn a_placed_callee_answers_what_it_hands_to_a_function_value() {
         hands[0].ends_with(" hands_on 1") && hands[1].ends_with(" hands_on 0"),
         "each names the parameter it hands on: {hands:?}"
     );
+    let _ = fa::remove_dir_all(&dir);
+}
+
+/// `@FR-B-Copy`, `@FR-B-View` — whether a call may run a function value it reached is no fact of
+/// the declaration, so the header of a placed function says it (`runs_unseen`), through a callee
+/// of its own as well: `us`, built alone, takes the copies the whole build takes.  A function
+/// that is handed one and runs none carries no such line.
+/// Answers by hand: `ran` and `deep` answer the 1 that the item held at the bind, and `kept`
+/// answers 1 + 9.
+/// @falsified-at the `runs_unseen` fact left out of the headers: `us`'s unit differs from its
+/// cut.
+#[test]
+fn a_placed_callee_answers_whether_it_runs_a_function_value() {
+    let loft = env!("CARGO_BIN_EXE_loft");
+    let dir = scratch("runs_unseen");
+    let _ = fa::remove_dir_all(&dir);
+    fa::create_dir_all(dir.join("lib")).expect("lib dir");
+    let files = [
+        (
+            "lib/ap.loft",
+            "pub struct Item { pub n: integer }\n\npub struct Shelf { pub one: Item }\n\n\
+             pub fn run(f: fn(integer), n: integer) {\n  f(n);\n}\n\n\
+             pub fn below(f: fn(integer), n: integer) {\n  run(f, n);\n}\n\n\
+             pub fn held(f: fn(integer), n: integer) -> integer {\n  n\n}\n",
+        ),
+        (
+            "lib/us.loft",
+            "use ap;\n\n\
+             pub fn ran(s: ap::Shelf, f: fn(integer)) -> integer {\n  x = s.one;\n  ap::run(f, 9);\n  x.n\n}\n\n\
+             pub fn deep(s: ap::Shelf, f: fn(integer)) -> integer {\n  x = s.one;\n  ap::below(f, 9);\n  x.n\n}\n\n\
+             pub fn kept(s: ap::Shelf, f: fn(integer)) -> integer {\n  x = s.one;\n  a = ap::held(f, 9);\n  x.n + a\n}\n",
+        ),
+        (
+            "whole.loft",
+            "use us;\nuse ap;\n\nfn mk() -> ap::Shelf {\n  ap::Shelf { one: ap::Item { n: 1 } }\n}\n\n\
+             fn main() {\n  s = mk();\n  h = us::kept(s, fn(n: integer) { s.one.n = n; });\n  \
+             a = us::ran(s, fn(n: integer) { s.one.n = n; });\n  t = mk();\n  \
+             b = us::deep(t, fn(n: integer) { t.one.n = n; });\n  \
+             println(\"{h} {a} {s.one.n} {b} {t.one.n}\");\n}\n",
+        ),
+    ];
+    for (name, text) in files {
+        fa::write(dir.join(name), text).expect("write a source");
+    }
+    let run = loft::platform::process::harness_command(loft)
+        .current_dir(&dir)
+        .args(["--lib", "lib", "whole.loft"])
+        .output()
+        .expect("run loft");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "10 1 9 1 9");
+    let (cut, alone) = unit_alone(loft, &dir, "whole.loft", "us", &[]);
+    let first = cut.lines().zip(alone.lines()).find(|(a, b)| a != b);
+    assert!(
+        cut == alone,
+        "`us`'s unit built alone differs from its cut, first at {first:?}"
+    );
+    let keys: String = fa::read_dir(dir.join("hdr"))
+        .expect("read the headers")
+        .into_iter()
+        .map(|e| e.file_name().unwrap_or_default().to_string())
+        .filter(|n| n.starts_with("ap.hdr") && n.ends_with(".keys"))
+        .map(|n| fa::read_to_string(dir.join("hdr").join(n)).expect("read the keys"))
+        .collect();
+    let runs: Vec<&str> = keys
+        .lines()
+        .filter(|l| l.contains(" runs_unseen"))
+        .collect();
+    assert_eq!(runs.len(), 2, "`run` and `below` alone run one: {runs:?}");
     let _ = fa::remove_dir_all(&dir);
 }
 

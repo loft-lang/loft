@@ -1153,7 +1153,7 @@ def compile_emitted_c(root, c_path, runtime_dir, env, timeout, *,
                         continue
                     head, _, body = part.partition("*/\n")
                     role = head.strip()
-                    define = "-DLOFT_SPLIT_OWN" if role in ("shared", "runtime") else "-DLOFT_SPLIT_USE"
+                    define = "-DLOFT_SPLIT_OWN" if role == "shared" else "-DLOFT_SPLIT_USE"
                     uc = os.path.join(split_dir, f"u_{idx_u}.c")
                     uo = os.path.join(split_dir, f"u_{idx_u}.o")
                     with open(uc, "w", encoding="utf-8") as ufh:
@@ -1326,7 +1326,9 @@ def cached_tool(root, loft, src, env, *, ship=False, libs=(), split_ship=False, 
 
 
 def _build_tool(loft, src, name, benv, dest, ship, libs, timeout, times=False):
-    cmd = [loft, "--native-c", *(["--ship"] if ship else []), "--out", dest,
+    # `LOFT_PRODUCTION`, which is of the tool's key, asks for `-O3` in the units of one file each.
+    tier = ["--ship"] if ship else ["--production"] if benv.get("LOFT_PRODUCTION") else []
+    cmd = [loft, "--native-c", *tier, "--out", dest,
            *(a for d in libs for a in ("--lib", d)), src]
     p = subprocess.run(cmd, capture_output=True, text=True, env=benv, timeout=timeout + 60)
     exe = os.path.join(dest, os.path.splitext(os.path.basename(src))[0] + (".exe" if os.name == "nt" else ""))

@@ -3484,12 +3484,15 @@ pub fn own_of_code(kind: u8, base: u16) -> Own {
     }
 }
 
-/// @PLN253 B12 — the class `d_nr` answers while the scope pass runs
-/// (off: `LOFT_NO_PIN_RETURN_CLASS`): its body's as parsed, here or (a placed function) in its header.
-/// A body the pass has part rewritten answers by how far the pass got, which one file built
-/// alone cannot reproduce (`@FR-O-Oracle`: the answer is the value's, never the asker's).
+/// @PLN253 B12 — the class `d_nr` answers while the scope pass runs, for a function on a circle
+/// of calls through more than one file (off: `LOFT_NO_PIN_RETURN_CLASS`): its body's as parsed,
+/// here or (a placed function) in its header.  The pass walks callees first, so every other
+/// callee is done when its caller asks; a partner on the circle is part rewritten, and answers
+/// by how far the pass got, which one file built alone cannot reproduce (`@FR-O-Oracle`: the
+/// answer is the value's, never the asker's).
 ///
-/// After the pass: the class it left ([`unpin_return_classes`]).
+/// After the pass: the same class for those, and the one it left for any other function that calls
+/// itself ([`unpin_return_classes`]).
 fn pinned_class(data: &Data, d_nr: u32) -> Option<Own> {
     if !data.class_pinned {
         return data
@@ -3508,15 +3511,19 @@ fn pinned_class(data: &Data, d_nr: u32) -> Option<Own> {
         .map(|&(k, b)| own_of_code(k, b))
 }
 
-/// Take [`pinned_class`]'s answers for `fresh`, the functions the scope pass is about to
-/// check, off their bodies as they stand; from here to [`unpin_return_classes`] every ask
-/// reads them.
+/// Take [`pinned_class`]'s answers for those of `fresh`, the functions the scope pass is about
+/// to check, that are on a circle of calls through more than one file, off their bodies as they
+/// stand; from here to [`unpin_return_classes`] every ask reads them.
 pub(crate) fn pin_return_classes(data: &mut Data, fresh: &[u32]) {
     if !crate::keys::pin_return_class_enabled() {
         return;
     }
     data.class_pinned = true;
-    let mut got = classes_of(data, fresh);
+    let circles = crate::parser::work_buffer::on_file_circles(data);
+    if circles.is_empty() {
+        return;
+    }
+    let mut got = classes_of(data, fresh.iter().copied().filter(|d| circles.contains(d)));
     for (d, class) in &mut got {
         *class = delivered_class(data, *d, *class);
     }
@@ -3539,11 +3546,13 @@ fn delivered_class(data: &Data, d_nr: u32, class: (u8, u16)) -> (u8, u16) {
     class
 }
 
-/// End [`pin_return_classes`], and settle the class of each function of `fresh` as its checked
-/// body gives it: the one a header carries (`Header::returns`).  The rewrites between the scope
-/// pass and the writers keep what a function answers, not the shape its class is read off
-/// (`(R-TailSelf)` makes a body that answers its parameter or a call of itself a loop), and a
-/// caller compiled alone has only the header to ask (`@FR-O-Oracle`).
+/// End [`pin_return_classes`].  A function on such a circle keeps the class it was pinned with: read
+/// again, each member's class would hang on the bodies of its partners, and a caller outside the
+/// circle, which read the pinned one, would be told another by the header.  Every other function of
+/// `fresh` that calls itself is settled as its checked body gives it: `(R-TailSelf)` makes such a body, which answers its parameter
+/// or a call of itself, a loop: it answers the same, and has not the shape its class is read
+/// off, so a writer that asked later was told otherwise than a header (`Header::returns`) tells
+/// a caller compiled alone (`@FR-O-Oracle`).
 pub(crate) fn unpin_return_classes(data: &mut Data, fresh: &[u32]) {
     data.class_pinned = false;
     if !crate::keys::pin_return_class_enabled() {
@@ -3551,18 +3560,25 @@ pub(crate) fn unpin_return_classes(data: &mut Data, fresh: &[u32]) {
     }
     for d in fresh {
         data.settled_classes.remove(d);
+        if let Some(&class) = data.pinned_classes.get(d) {
+            data.settled_classes.insert(*d, class);
+        }
     }
-    let got = classes_of(data, fresh);
+    let again = fresh.iter().copied().filter(|&d| {
+        data.def(d)
+            .code()
+            .any_node(&mut |n| matches!(n, Value::Call(c, _) if *c == d))
+    });
+    let got = classes_of(data, again);
     data.settled_classes.extend(got);
 }
 
-/// The return class of each function of `fresh` that has a body here, encoded.
-fn classes_of(data: &Data, fresh: &[u32]) -> Vec<(u32, (u8, u16))> {
+/// The return class of each function of `asked` that has a body here, encoded.
+fn classes_of(data: &Data, asked: impl Iterator<Item = u32>) -> Vec<(u32, (u8, u16))> {
     let _span = ownership_memo_scope(data);
-    fresh
-        .iter()
-        .filter(|&&d| *data.def(d).code() != Value::Null)
-        .map(|&d| (d, own_code(Ownership::new(data).return_ownership(d))))
+    asked
+        .filter(|&d| *data.def(d).code() != Value::Null)
+        .map(|d| (d, own_code(Ownership::new(data).return_ownership(d))))
         .collect()
 }
 
@@ -12190,7 +12206,8 @@ fn native_writes(data: &Data, c: u32, i: usize) -> bool {
 /// depth — to a call through a function value?  Which function such a call runs is no fact of
 /// the body, so it may write what it is handed; [`callee_written_params`] does not count it, and
 /// a caller that treats the parameter as only READ (`read_only_uses`' `reads_param`) asks this
-/// too.  A body-less callee hands nothing on; `visiting` breaks a recursion, as a cycle hands on
+/// too.  A closure of the callee's own that writes the parameter counts ([`hand_to_closures`]).
+/// A body-less callee hands nothing on; `visiting` breaks a recursion, as a cycle hands on
 /// nothing a body on it does not.
 pub(crate) fn hands_to_a_value_call(
     data: &Data,
@@ -14344,13 +14361,17 @@ pub fn debug_dead_store_dump(
 pub(crate) type WrittenParamsSummary = crate::data::ScopedSpan;
 
 /// What the functions do with their parameters (`Data::written_params`).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct WrittenParams {
     /// Per function, the parameters it writes through.
     written: HashMap<u32, HashSet<u16>>,
     /// Per function that has any, the parameters it hands to a call through a function value
     /// ([`hands_to_a_value_call`]).
     handed: HashMap<u32, HashSet<u16>>,
+    /// What may run code no body names ([`runs_unseen_code`], [`release_runs_unseen_code`]).
+    unseen: crate::unseen_code::Answers,
+    /// The number of functions it was taken for.
+    rows: u32,
 }
 
 pub(crate) fn written_params_summary(data: &Data) -> WrittenParamsSummary {
@@ -14381,6 +14402,7 @@ fn written_params_of(data: &Data) -> WrittenParams {
     let mut base: HashMap<u32, HashSet<u16>> = HashMap::default();
     let mut onward: HashMap<u32, Vec<(u32, usize, u16)>> = HashMap::default();
     let mut handed: HashMap<u32, HashSet<u16>> = HashMap::default();
+    let mut unseen = crate::unseen_code::Unseen::default();
     for d in 0..data.definitions() {
         let def = data.def(d);
         // @PLN249 — a function placed from its header writes what the header says; it has no
@@ -14397,12 +14419,15 @@ fn written_params_of(data: &Data) -> WrittenParams {
             if !to_values.is_empty() {
                 handed.insert(d, to_values.into_iter().collect());
             }
+            unseen.placed(data, d);
             continue;
         }
         if *def.code() == Value::Null {
+            unseen.no_body(data, d);
             continue;
         }
         base.insert(d, write_through_params(data, d));
+        unseen.body(data, d);
         let func = &def.variables;
         let mut on = Vec::new();
         def.code().any_node(&mut |n| {
@@ -14447,9 +14472,93 @@ fn written_params_of(data: &Data) -> WrittenParams {
         close_over_calls(&mut handed, &onward);
     }
     close_over_calls(&mut base, &onward);
-    WrittenParams {
+    let rows = WrittenParams {
         written: base,
         handed,
+        unseen: unseen.close(data),
+        rows: data.definitions(),
+    };
+    hand_to_closures(data, rows, &onward)
+}
+
+/// May a call of `d` run code that no body names (`crate::unseen_code`)?  A function whose row is
+/// not at hand may.
+pub(crate) fn runs_unseen_code(data: &Data, d: u32) -> bool {
+    data.written_params
+        .with_lazy(
+            || written_params_of(data),
+            |m: Option<&mut WrittenParams>| {
+                // A function made after the summary was taken has no row.
+                m.map(|m| d >= m.rows || m.unseen.runs(d))
+            },
+        )
+        .unwrap_or(true)
+}
+
+/// May the release of a value of type `tp` run code that no body names, in a drop hook?
+pub(crate) fn release_runs_unseen_code(data: &Data, tp: &Type) -> bool {
+    data.written_params
+        .with_lazy(
+            || written_params_of(data),
+            |m: Option<&mut WrittenParams>| m.map(|m| m.unseen.release_runs(data, tp)),
+        )
+        .unwrap_or_else(|| data.any_drop_hook() && crate::data::type_may_hold(data, tp, &[]))
+}
+
+/// `@FR-L-CapWrite` — a parameter that a closure built in the body captured, and writes, counts
+/// as handed to the closure: `fn f(s: S) { h = fn() { s.n = 1; }; h(); }` writes `s` where the
+/// closure runs, in the body or in a drop hook at the end of a block.  What a closure writes may
+/// hang on what the functions it calls do with theirs, so the rows are read and closed until none
+/// grows.
+fn hand_to_closures(
+    data: &Data,
+    mut rows: WrittenParams,
+    onward: &HashMap<u32, Vec<(u32, usize, u16)>>,
+) -> WrittenParams {
+    let builders: Vec<u32> = onward
+        .keys()
+        .copied()
+        .filter(|&d| {
+            let def = data.def(d);
+            def.code().any_node(&mut |n| {
+                closure_build(n, data).is_some_and(|(_, fills)| {
+                    fills.iter().any(|(_, fill)| {
+                        arg_roots(data, fill)
+                            .iter()
+                            .any(|&v| def.variables.is_argument(v))
+                    })
+                })
+            })
+        })
+        .collect();
+    if builders.is_empty() {
+        return rows;
+    }
+    loop {
+        let mut more: Vec<(u32, HashSet<u16>)> = Vec::new();
+        {
+            let _rows = data
+                .written_params
+                .open(crate::data::Lazy::Ready(rows.clone()));
+            for &d in &builders {
+                let def = data.def(d);
+                let mut by_closure = closure_written_captures(def.code(), data);
+                by_closure.retain(|&v| {
+                    def.variables.is_argument(v)
+                        && !rows.handed.get(&d).is_some_and(|h| h.contains(&v))
+                });
+                if !by_closure.is_empty() {
+                    more.push((d, by_closure));
+                }
+            }
+        }
+        if more.is_empty() {
+            return rows;
+        }
+        for (d, by_closure) in more {
+            rows.handed.entry(d).or_default().extend(by_closure);
+        }
+        close_over_calls(&mut rows.handed, onward);
     }
 }
 

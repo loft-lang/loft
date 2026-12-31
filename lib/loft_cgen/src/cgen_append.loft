@@ -74,9 +74,7 @@ pub fn twin_body(x: Cx, w: W) -> text {
   paths: vector<boolean> = [for v in w.ap_views { v }];
   paths[buf] = true;
   if len(def.code) > 0 {
-    nodes: vector<ir::Node> = [];
-    opt_non_sentinel::walk(def.code[0]!, fn(n: ir::Node) { nodes += [n]; });
-    for n in nodes {
+    opt_non_sentinel::walk(def.code[0]!, fn(n: ir::Node) {
       match n {
         NdSet { var, inner } => {
           match loop_shape::unspan(inner) {
@@ -91,7 +89,7 @@ pub fn twin_body(x: Cx, w: W) -> text {
         },
         _ => {},
       }
-    }
+    });
   }
   for p in paths {
     if p {

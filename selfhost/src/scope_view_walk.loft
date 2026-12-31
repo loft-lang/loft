@@ -4357,7 +4357,7 @@ fn shake_written_by_calls(w: VW, cache: VWCache, b: ir::Bundle, stmt: ir::Node) 
   }
   roots: vector<integer> = [];
   collect_stmt_call_roots(w, cache, b, stmt, roots);
-  by_closures: vector<integer> = if len(w.closure_written) > 0 && reaches_a_closure_in(w, b, stmt) { w.closure_written } else { [] };
+  by_closures: vector<integer> = if len(w.closure_written) > 0 && (reaches_a_closure_in(w, b, stmt) || scope_copy_events::releases_unseen(b, cache.ev, w.f, stmt)) { w.closure_written } else { [] };
   shake_binds(w, scope_copy_events::reached_by_calls(b, cache.ev, w.f, w.names, copy_walk(w), stmt, roots, by_closures, cache.cw_done, cache.cw_mask));
 }
 

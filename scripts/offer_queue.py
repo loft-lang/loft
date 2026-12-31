@@ -3,13 +3,17 @@
 # SPDX-License-Identifier: LGPL-3.0-or-later
 """The queue that checks offers before they are joined: what `.github/workflows/offer-queue.yml` runs.
 
-    scripts/offer_queue.py gate                 exit 1 while a run of a pull request, or of
-                                                `integration`, is waiting or going
+    scripts/offer_queue.py gate [--pulls]       exit 1 while a run of a pull request, or of
+                                                `integration` (not with --pulls), is waiting or going
     scripts/offer_queue.py batch --out DIR [--only NAME ...]
                                                 merge the offers that wait on `integration`, oldest first
     scripts/offer_queue.py take DIR             put that merge and its suite in the current directory
     scripts/offer_queue.py run --out FILE [--programs FILE] -- COMMAND
                                                 run a part of the check and keep what it found
+    scripts/offer_queue.py run --out FILE --tests [FILE] -- COMMAND
+                                                the same for a test program of cargo; with a file, its
+                                                tests alone, added to what the other part kept
+    scripts/offer_queue.py due DIR --out FILE   whether the batch changes what `tests/per_file_build.rs` reads
     scripts/offer_queue.py sort DIR             after the batch: who is asked alone, and about what
     scripts/offer_queue.py blame DIR            after that: who is refused, and who is left to pass together
     scripts/offer_queue.py answer DIR [--dry-run]   write the answers, which `integration.py offers` reads
@@ -46,6 +50,9 @@ WAKES = "start the queue of the offers"      # the last job of tools-build.yml
 OPEN = ("queued", "in_progress", "waiting", "pending", "requested")
 PARTS = 6                                     # the machines that run programs, and the most at once
 BASE = "integration"                          # stands beside the offers that are asked alone
+TESTS = "tests/per_file_build.rs"             # the tests of loft itself that a batch runs
+# A change of these alone cannot turn them red; of anything else it may.
+APART = ("doc/", "index/", "scripts/", "selfhost/", "tests/", ".github/", ".claude/")
 HOLDOUTS = ("selfhost/bench/loft_in_loft.fails.tsv", "selfhost/bench/loft_in_loft.attic.fails.tsv")
 SAID = 300                                    # characters of a program's message that an answer keeps
 
@@ -68,14 +75,15 @@ def ended(run):
     return any(j["name"] == WAKES for j in jobs) and all(j["status"] == "completed" or j["name"] == WAKES for j in jobs)
 
 
-def gate(_o):
+def gate(o):
     """Exit 1 where another run goes first."""
     import ready_round
     going = []
     for status in OPEN:
         going += [r for r in runs(f"event=pull_request&status={status}")
                   if os.path.splitext(os.path.basename(r["path"]))[0] not in ready_round.SMALL]
-        going += [r for r in runs(f"branch=integration&event=push&status={status}") if not ended(r)]
+        if not getattr(o, "pulls", False):
+            going += [r for r in runs(f"branch=integration&event=push&status={status}") if not ended(r)]
     for r in going[:5]:
         print(f"first: {r['name']} on {r['head_branch']} is {r['status']} ({r['html_url']})")
     return 1 if going else 0
@@ -220,8 +228,45 @@ def found_in(lines, code):
     return {"failed": failed, "missed": missed, "broke": broke}
 
 
+def tests_in(lines, code):
+    """What a test program of cargo said: each test that failed, with the first lines of its message.
+    One that failed without naming a test (it does not build, it was stopped) fails as a whole."""
+    failed, said, at = {}, {}, None
+    for line in (x.rstrip("\n") for x in lines):
+        if m := re.match(r"test (\S+) \.\.\. FAILED", line):
+            failed[m[1]] = ""
+        elif m := re.match(r"---- (\S+) stdout ----", line):
+            at = said.setdefault(m[1], [])
+        elif line in ("failures:", "successes:"):
+            at = None
+        elif at is not None and line.strip() and not line.startswith(("thread '", "note: ")):
+            at.append(line.strip())
+    out = {f"{TESTS} {n}": (" | ".join(said.get(n, [])[:3]) or "failed")[:SAID] for n in failed}
+    if code and not out:
+        text = [line.strip() for line in lines if line.strip()]
+        out[TESTS] = " | ".join([x for x in text if x.startswith("error")][:3] or text[-3:] or ["said nothing"])[:SAID]
+    return {"failed": out, "missed": [], "broke": ""}
+
+
+def due(o):
+    b = read(o.dir, "batch.json")
+    changed = git("diff", "--name-only", b["base"], b["head"], cwd=os.getcwd()).splitlines()
+    yes = any(n == TESTS or n.startswith("tests/common/") or not n.startswith(APART) for n in changed)
+    if yes:
+        write(o.out, {"failed": {}, "missed": [], "broke": "", "due": True})
+    tell(due="yes" if yes else "no")
+    return 0
+
+
 def run(o):
     cmd = o.command[1:] if o.command[:1] == ["--"] else o.command
+    kept = {"failed": {}, "missed": [], "broke": ""}
+    if o.tests:
+        with open(o.tests, encoding="utf-8") as fh:
+            names = [n for n in fh.read().split("\n") if n]
+        kept = read(".", o.out) or kept
+        if TESTS not in names:
+            cmd = cmd + ["--", "--exact"] + [n.split(" ", 1)[1] for n in names]
     if o.programs:
         with open(o.programs, encoding="utf-8") as fh:
             there = [n for n in fh.read().split("\n") if n and os.path.isfile(n)]
@@ -234,7 +279,10 @@ def run(o):
         for line in p.stdout:
             print(line, end="", flush=True)
             lines.append(line)
-    return write(o.out, found_in(lines, p.returncode))
+    if o.tests is None:
+        return write(o.out, found_in(lines, p.returncode))
+    got = tests_in(lines, p.returncode)
+    return write(o.out, {**kept, "failed": {**kept["failed"], **got["failed"]}})
 
 
 def write(path, what):
@@ -267,18 +315,18 @@ def tell(**what):
 
 def together(d):
     """The parts of one batch as one: a part without a file did not end in its time."""
-    all_, builds = {"failed": {}, "missed": [], "broke": ""}, []
+    all_ = {"failed": {}, "missed": [], "broke": ""}
     for name in sorted(os.listdir(d) if os.path.isdir(d) else []):
         part = read(d, name) if name.endswith(".json") else None
         if part is None:
             continue
-        builds += [name[:-5]] if not name.startswith("programs-") else []
         all_["failed"].update(part["failed"])
         all_["missed"] += part["missed"]
         if part["broke"]:
             all_["broke"] = all_["broke"] or f"{name[:-5]}: {part['broke']}"
     if not all_["broke"]:
         all_["missed"] += [f"part {k} of {PARTS}" for k in range(PARTS) if read(d, f"programs-{k}.json") is None]
+        all_["missed"] += [TESTS] if read(d, "due.json") and not read(d, "tests.json") else []
     return all_
 
 
@@ -305,8 +353,9 @@ def sort(o):
             else:
                 note(answers, x, "checked", [], on_what(b))
     keep(o.dir, "first.json", {**got, "answers": answers})
-    with open(os.path.join(o.dir, "programs.txt"), "w", encoding="utf-8") as fh:
-        fh.write("".join(f"{n}\n" for n in sorted(got["failed"])))
+    for name, tests in (("programs.txt", False), ("tests.txt", True)):
+        with open(os.path.join(o.dir, name), "w", encoding="utf-8") as fh:
+            fh.write("".join(f"{n}\n" for n in sorted(got["failed"]) if n.startswith(TESTS) == tests))
     asked = [BASE] + [x["name"] for x in b["offers"]] if red else []
     tell(red="yes" if red else "no", alone=json.dumps([{"nr": i, "name": n} for i, n in enumerate(asked)]))
     return 0
@@ -392,7 +441,9 @@ def answer(o):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="what", required=True)
-    sub.add_parser("gate").set_defaults(run=gate)
+    p = sub.add_parser("gate")
+    p.add_argument("--pulls", action="store_true", help="ask for pull requests alone")
+    p.set_defaults(run=gate)
     sub.add_parser("wake").set_defaults(run=wake)
     p = sub.add_parser("batch")
     p.add_argument("--out", required=True)
@@ -402,8 +453,13 @@ def main():
     p = sub.add_parser("run")
     p.add_argument("--out", required=True)
     p.add_argument("--programs", help="a file with programs to add to the command, those this tree has")
+    p.add_argument("--tests", nargs="?", const="", help="the command runs a test program of cargo; a file with the tests to run")
     p.add_argument("command", nargs=argparse.REMAINDER)
     p.set_defaults(run=run)
+    p = sub.add_parser("due")
+    p.add_argument("dir")
+    p.add_argument("--out", required=True)
+    p.set_defaults(run=due)
     for name, f in (("take", take), ("sort", sort), ("blame", blame), ("answer", answer)):
         p = sub.add_parser(name)
         p.add_argument("dir")

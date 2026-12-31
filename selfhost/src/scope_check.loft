@@ -18,6 +18,7 @@ use scope_displaced_closure;
 use scope_pass_handover;
 use scope_returned_build;
 use scope_fn;
+use scope_copy_events;
 use ir_pass_tree;
 use scope_scan;
 use scope_scan_set;
@@ -118,7 +119,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   // COPY variant where the move cannot be observed; on the parser's final bodies, before any
   // rewrite of this pass, and the variants are checked with the rest (they come after `from`).
   // @PLN239 P4 S7 — a function value's body answers in its return buffer.
-  own::pin_return_classes(b, from);
+  own::pin_return_classes(b, from, call_groups::on_file_circles(b));
   scope_variants::fill_value_bodies(b, from);
   scope_variants::rewrite_program(b, from);
   // `@FR-O-Owner` — a droppable vector in a tuple has a local of its own.
@@ -207,6 +208,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   }
   ops.cw_done = scope_call_writes::memo_done(b);
   ops.cw_mask = scope_call_writes::memo_mask(b);
+  scope_copy_events::settle(b, ops.ev);
   vw = scope_view_walk::new_walker(b, ops.disturbed);
   ops.dmap = vw.dmap;
   ops.dstart = vw.dstart;
@@ -579,7 +581,7 @@ pub fn check_with_ivs(b: ir::Bundle, from: integer, ivs_out: &vector<scope::Inte
   for i in scope_text_replace::admit(b, from, settled) {
     refused += ["{b.data.definitions[i]!.name}: text_replace::admit: a text field assigned through a parameter a refused caller decides"];
   }
-  own::unpin_return_classes(b, from);
+  own::unpin_return_classes(b, from, call_groups::self_callers(b, from));
   if (env_variable("LOFT_REPORT_STATE") ?? "") == "1" {
     store_records::populate_store_facts(b, from, settled);
   }

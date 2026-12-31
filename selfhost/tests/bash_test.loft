@@ -7,9 +7,8 @@
 //
 // CHANNEL: the path that is found.
 // @falsified-at: 2f3eedcd9 — `loft maintain-registry` started the bare name.
-// @ARGS: --lib selfhost/src --lib selfhost/crt/src --lib lib/process/src
+// @ARGS: --lib selfhost/src --lib lib/process/src
 use lil_bash;
-use crt;
 use process;
 
 fn tree(files: vector<text>) -> text {
@@ -32,7 +31,7 @@ fn test_the_bash_beside_git_is_found_and_never_the_one_on_the_search_path() {
     found = lil_bash::of_git(["{d}/System32", "{d}/{g}"], []);
     assert(found == "{d}/Git/bin/bash.exe", "git.exe in {g}: {found}");
     // A search path spells its directories as Windows does.
-    if crt::windows() {
+    if lil_bash::is_windows() {
       found = lil_bash::of_git(["{d}/{g}".replace("/", "\\")], []);
       assert(found == "{d}/Git/bin/bash.exe", "the same, spelled as Windows does: {found}");
     }
@@ -49,7 +48,7 @@ fn test_a_git_with_no_bash_above_it_is_passed_over() {
 }
 
 fn test_a_script_is_run() {
-  if crt::windows() {
+  if lil_bash::is_windows() {
     assert(lil_bash::program() == "bash" || is_file(lil_bash::program()), lil_bash::program());
   } else {
     assert(lil_bash::program() == "bash", "left to the search path");

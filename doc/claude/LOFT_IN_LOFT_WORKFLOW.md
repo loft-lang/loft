@@ -234,10 +234,12 @@ How to read its table and go on from there:
 The bar: with both optimised in full, loft in loft does not have to be quicker than the Rust loft,
 and it must not be a lot slower.  Your own tools cannot say, since they are compiled file by file at
 a light level.  `ship-compare.yml` builds the four tools with `--ship` on a PR that changes them,
-and puts a table on the page of its run.  To have one for a branch:
+and puts a table on the page of its run.  Once a week it builds them file by file at `-O3` too, and
+the table has a column for each way; while a pull request runs, it builds nothing.
+To have one for a branch:
 
 ```bash
-gh workflow run ship-compare.yml --ref <branch>
+gh workflow run ship-compare.yml --ref <branch>     # -f only=files/lil_vm: that build alone, no table
 gh run download <run id> -R loft-lang/loft -n ship-compare -D /tmp/ship   # ship.tsv, report.md
 ```
 
@@ -245,12 +247,15 @@ gh run download <run id> -R loft-lang/loft -n ship-compare -D /tmp/ship   # ship
 |---|---|
 | `work` | `run`: a program is compiled and interpreted; `c`: the C of a shipped build is written; `tests`: a file of tests is interpreted |
 | `ratio` | loft in loft over Rust, all steps together: Rust's front end is one step, so there is no ratio per step |
-| `was` | the ratio in the newest table of the PR's base branch |
+| `was` | the ratio in the newest table of the PR's base branch, or of `main` |
 | `peak MB` | the largest single process: the steps run one after another |
 | a dash for the instructions | the machine does not count them; the ratio is then of the processor time, which moves some percent from run to run |
 | `not finished` | a step failed; the line under **Wrong** has the step and its message, and the run is red |
 | `another answer` | loft in loft answered otherwise, so its cost says nothing; its first error line stands under **Wrong**, and the run is red |
-| `not compared` | a tool this program needs was not built; the reason is under the tables |
+| `not compared` | a tool this program needs was not built; the reason is under the tables.  One that ran out of memory stands there with its largest process |
+
+The first line counts the programs that were compared.  Where a row compares nothing the run
+carries a warning titled `NOT COMPARED` too, with the tool that was not built.
 
 The second table has the steps, so a high ratio is looked for there first.  A program that only
 compiles (`c`) shows the compiler; one that runs long (`run`) shows `lil_vm`.
@@ -372,8 +377,8 @@ files is refused.  `check --all` runs here what the queue runs on GitHub: the ch
 | Step | What | When it goes wrong |
 |---|---|---|
 | collect | merges the offers on `integration`, oldest first, and their suite commits | an offer that conflicts is left out, stays `waiting` and is told the files; one that adds a program to `SLOW_PROGRAMS` or to a list of known failures is `refused` |
-| batch | builds loft and the tools that are not offered yet, then runs the changed programs and a fixed 1/40 of the corpus on both halves | what the time did not reach is named, and the batch stays `waiting` |
-| alone | after a red: the programs that failed, for each offer by itself and for `integration` | red alone: `refused`, with program and message; red on `integration` too: held against nobody |
+| batch | builds loft and the tools that are not offered yet, then runs the changed programs and a fixed 1/40 of the corpus on both halves; beside them `tests/per_file_build.rs`, where the batch changes something it can read | what the time did not reach is named, and the batch stays `waiting` |
+| alone | after a red: the programs and tests that failed, for each offer by itself and for `integration` | red alone: `refused`, with program and message; red on `integration` too: held against nobody |
 | without them | the others together | green: `checked`; where each passed alone and they failed together, the newest waits |
 
 - **Checked holds for that commit.**  A new offer of the same name is checked again.

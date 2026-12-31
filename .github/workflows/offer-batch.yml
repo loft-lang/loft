@@ -35,6 +35,7 @@ jobs:
     outputs:
       tools: ${{ steps.tools.outputs.tools }}
       base: ${{ steps.tools.outputs.base }}
+      tests: ${{ steps.tests.outputs.built }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -66,6 +67,35 @@ jobs:
           name: ${{ inputs.batch }}-loft
           path: target/release/loft
           if-no-files-found: error
+          retention-days: 3
+      # The programs below build whole files; these tests build each file of a program apart.  Their
+      # program is made here, where loft's own library is compiled already, and runs beside the others.
+      - name: Does the batch reach the tests of the files built apart
+        id: due
+        run: python3 queue/scripts/offer_queue.py due batch --out due/due.json
+      - name: Build those tests
+        id: tests
+        if: steps.due.outputs.due == 'yes'
+        run: |
+          python3 queue/scripts/offer_queue.py run --tests --out due/tests.json -- \
+            cargo test --release --locked --no-run --test per_file_build | tee built.txt
+          exe=$(sed -n 's/^ *Executable .*(\(.*\))$/\1/p' built.txt)
+          rm built.txt
+          [ -x "$exe" ] || exit 0   # the answer is in due/tests.json
+          rm due/tests.json
+          cp "$exe" "$RUNNER_TEMP/per_file_build"
+          echo "built=yes" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.due.outputs.due == 'yes'
+        with:
+          name: ${{ inputs.batch }}-found-due
+          path: due
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        if: steps.tests.outputs.built == 'yes'
+        with:
+          name: ${{ inputs.batch }}-tests
+          path: ${{ runner.temp }}/per_file_build
           retention-days: 3
       - name: Say that it does not build
         if: failure()
@@ -131,6 +161,48 @@ jobs:
           path: found
           retention-days: 3
 
+  tests:
+    # @windows-exempt: the files built apart are checked on Windows by ci.yml
+    name: files built apart
+    needs: loft
+    if: needs.loft.outputs.tests == 'yes'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # At the same path as in the job above: the test program holds it.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v5
+        with:
+          path: queue
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.batch }}
+          path: batch
+      - name: Take the batch
+        run: python3 queue/scripts/offer_queue.py take batch
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.batch }}-loft
+          path: target/release
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.batch }}-tests
+          path: ${{ runner.temp }}
+      - name: Run the tests
+        run: |
+          chmod +x target/release/loft "$RUNNER_TEMP/per_file_build"
+          python3 queue/scripts/offer_queue.py run --tests --out found/tests.json -- "$RUNNER_TEMP/per_file_build"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ inputs.batch }}-found-tests
+          path: found
+          retention-days: 3
+
   programs:
     # @windows-exempt: the check tools are Linux builds
     name: loft-in-loft programs (${{ matrix.part }}/6)
@@ -140,7 +212,8 @@ jobs:
     timeout-minutes: 55
     strategy:
       fail-fast: false
-      max-parallel: 6
+      # Where no tool is built the tests run beside these; both together stay at six.
+      max-parallel: ${{ needs.loft.outputs.tools == '[]' && needs.loft.outputs.tests == 'yes' && 5 || 6 }}
       matrix:
         part: [0, 1, 2, 3, 4, 5]
     steps:

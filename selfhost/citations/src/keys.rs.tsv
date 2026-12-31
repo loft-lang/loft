@@ -19,7 +19,7 @@ registered	@FR-E-Uncomp-NN	Cited on a `LOFT_*` switch's function, which the port
 registered	@FR-E-Uncomp-Seen	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-F-ParamRef	Runtime code (store pointers and their bits, key order and hashing, the store checks), which the port runs on the shared C runtime and has no function for.
 registered	@FR-G-Assoc	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
-registered	@FR-H-Copy	cited where the port stages the source, not in a switch table	selfhost/src/el_ex_place.loft
+registered	@FR-H-Copy	cited where the port stages the source, not in a switch table	selfhost/src/el_ex_place_record.loft
 registered	@FR-H-Copy-Refuse	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-H-Drop	Cited on a `LOFT_*` switch's function, which the port does not have: it reads each switch at its default where the switch's rewrite is ported, so this file owes no citation for it.
 registered	@FR-H-Elide	the switches of the member-view cure (LOFT_NO_UNWRAP_MEMBER_VIEW, LOFT_NO_BUFFER_MEMBER_VIEW) are the Rust compiler's; the port has no switch
@@ -173,7 +173,7 @@ registered	loft#3004	the port writes the release where the statement is converte
 registered	loft#3006	the port reads the switch where the answer is lifted or bound, not in a switch table	lib/loft_ir/src/own.loft
 registered	loft#3008	the loft lint reads the source syntax, where a `!` and a call are seen through by one walk, so it has no switch	selfhost/src/post_scope_lints.loft
 registered	loft#3013	the port reads the switch where the write and the hand-off are decided, not in a switch table	selfhost/src/el_ex_assign_link.loft
-registered	loft#3014	the port reads the switch where the source is staged, not in a switch table	selfhost/src/el_ex_place.loft
+registered	loft#3014	the port reads the switch where the source is staged, not in a switch table	selfhost/src/el_ex_place_record.loft
 registered	loft#3040	the port reads the switch where the local is split, not in a switch table	selfhost/src/scope_loop_names.loft
 registered	loft#3079	the port reads both switches where the closure records are classed, not in a switch table	selfhost/src/scope_closure_keep.loft
 registered	loft#3134	the switches alone; the port reads each at the site that carries the cure	selfhost/src/scope_unnamed_vectors.loft

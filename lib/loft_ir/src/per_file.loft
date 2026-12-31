@@ -4,8 +4,9 @@
 // @PLN249 — settings, environment readers, and `.placed` stage-handoff sidecar for per-file compilation
 
 use ir;
-use lib_ids;
 use binds;
+use lib_ids;
+use ir_keys;
 
 // Prefix of the diagnostic a lone-member build emits when a cross-file call cycle requires
 // building its `use` cycle group together (@PLN249 B18).
@@ -473,9 +474,10 @@ pub fn c_units_asked() -> boolean {
 }
 
 // Mirrors `main` setting `p.data.per_file`: active when headers are read, written, or checked,
-// when a link seed is handed in, or when `LOFT_PER_FILE=1` explicitly requests per-file mode.
+// or when a link seed is handed in (`LOFT_PER_FILE` asks the driver to prepare those; a whole
+// fallback keeps `LOFT_PER_FILE=1` in the environment while clearing them).
 pub fn per_file_env() -> boolean {
-  headers_dir() != "" || write_dir() != "" || check_dir() != "" || link_seed_path() != "" || (env_variable("LOFT_PER_FILE") ?? "").trim() == "1"
+  headers_dir() != "" || write_dir() != "" || check_dir() != "" || link_seed_path() != ""
 }
 
 // `per_file::unit_use`: `<id>=<label>=<file>;...` from `LOFT_UNIT_USE`.
@@ -621,7 +623,7 @@ pub fn body_carried(b: ir::Bundle, d: integer) -> boolean {
 // `Definition::is_instance`: a generic function's instance, asked of the key's shape (`D-Key`).
 // `instance_of` is the template of a generic TYPE's instance, and no function has one.
 pub fn is_instance(def: ir::Definition) -> boolean {
-  binds::split_key_kind(def.name) == binds::KEY_INSTANCE
+  ir_keys::split_key_kind(def.name) == ir_keys::KEY_INSTANCE
 }
 
 // `Attribute::takes_member`: a `&` collection parameter the function may write its caller's
@@ -825,12 +827,12 @@ pub fn callable_elsewhere(b: ir::Bundle, st: PlacedState, d: integer) -> boolean
     return false;
   }
   def = b.data.definitions[d]!;
-  def.pub_visible || def.operator_form || def.name.starts_with("Op") || binds::is_list_form(def) || st.copied_callees.contains(d) || st.package_sources.contains(def.source) || dispatches_callable(b, st, d)
+  def.pub_visible || def.operator_form || def.name.starts_with("Op") || ir_keys::is_list_form(def) || st.copied_callees.contains(d) || st.package_sources.contains(def.source) || dispatches_callable(b, st, d)
 }
 
 // `binds::callable_elsewhere`'s case of a dispatcher, asked of the placed state.
 fn dispatches_callable(b: ir::Bundle, st: PlacedState, d: integer) -> boolean {
-  for m in binds::dispatched_methods(b, d) {
+  for m in ir_keys::dispatched_methods(b, d) {
     if callable_elsewhere(b, st, m) {
       return true;
     }
@@ -847,6 +849,33 @@ pub fn note_written_elsewhere(st: &PlacedState, d: integer, p: integer) {
   if !st.written_elsewhere.contains(k) {
     st.written_elsewhere += [k];
   }
+}
+
+// One call of a placed function, as `ir::Bundle.calls_elsewhere` holds it.
+pub fn packed_call(caller: integer, callee: integer) -> integer {
+  caller * 4294967296 + callee
+}
+
+pub fn caller_of(call: integer) -> integer {
+  call / 4294967296
+}
+
+pub fn callee_of(call: integer) -> integer {
+  call % 4294967296
+}
+
+// Every call of a placed function, packed: the callers in definition order, the calls of each in
+// the order its header lists them, which is the order a walk of its body meets them.
+pub fn packed_calls(st: PlacedState) -> vector<integer> {
+  rows: vector<integer> = [for c in st.calls_elsewhere if c.d >= 0 { packed_call(c.d, c#index) }];
+  rows.sort();
+  out: vector<integer> = [];
+  for r in rows {
+    for to in st.calls_elsewhere[callee_of(r)]!.callees {
+      if to >= 0 { out += [packed_call(caller_of(r), to)]; }
+    }
+  }
+  out
 }
 
 pub fn callees_elsewhere(st: PlacedState, d: integer) -> vector<integer> {

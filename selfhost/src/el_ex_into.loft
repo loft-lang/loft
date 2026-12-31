@@ -45,7 +45,8 @@ use el_ex_vector;
 use el_ex_copy;
 use el_ex_bind;
 use el_ex_closure;
-use el_ex_place;
+use el_ex_place_literal;
+use el_ex_place_type;
 use el_retpromo;
 use el_ex_return;
 use el_ex_tail_view;
@@ -77,7 +78,7 @@ fn link_handover(e: el::El, vars: el_vars::Vars, vt: ir::TypeT, o: Ex) {
 // Does a lambda written in the syntax under `n` name the local `v`?
 pub fn captured_in(e: el::El, vars: el_vars::Vars, n: integer, v: integer) -> boolean {
   if e.p.nodes[n] is SLambda {
-    return el_ex_place::names_one_of(e, vars, n, [v]);
+    return el_ex_place_type::names_one_of(e, vars, n, [v]);
   }
   for c in el_length::children(e, n) {
     if captured_in(e, vars, c, v) {
@@ -113,12 +114,12 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
   name = "";
   qual = "";
   fields: vector<integer> = [];
-  el_ex_place::unqualify_literal(e, n);
+  el_ex_place_literal::unqualify_literal(e, n);
   // An update rebinding a local (`d = S { f: v, ..d }`) is built apart and bound
   // (`parse_object`'s value road).
   match e.p.nodes[n] {
     SStructLit { name: un, member: um, fields: ufs, base: ub } => {
-      if (um == "" || el_ex_place::qualified_variant(e, un, um) != "" || el::use_exists(e, un)) && ub != null {
+      if (um == "" || el_ex_place_literal::qualified_variant(e, un, um) != "" || el::use_exists(e, un)) && ub != null {
         uqn = un;
         uqm = um;
         if uqm != "" && el::use_exists(e, uqn) {
@@ -446,7 +447,8 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
     link_handover(e, vars, vt, o);
     return ex(el_ir::v_set(v, o.code), ir::TyRewritten { inner: ir::TyReference { n: d, dep: [] } });
   }
-  // `rebuild_watch` (`arm_rebuild_watch`): a collection field whose value names the local, or a
+  // `rebuild_watch` (`arm_rebuild_watch`): a collection field, or one of an enum with field-carrying
+  // variants (`T?` of a record among them, loft#3278), whose value names the local, or a
   // local viewing its store, would read what the in-place re-init clears (`@FR-E-Asgn`: the
   // right-hand side is computed before the store; `@FR-R-InPlaceLiteral`: a field may read the
   // old value through a view of the same place) — the literal is then parsed again built apart,
@@ -464,7 +466,7 @@ pub fn object_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer) -> Ex
             at = el_types::base(el::def(e, d).attributes[a]!.typedef[0]);
             // (`arm_capture_watch`, `@FR-L-CapRebind`: any other field is read before the re-init, but
             // a lambda in it that captures the local holds the old record on.)
-            if if at is TyVector || keyed_kind(at) { el_ex_place::names_one_of(e, vars, fe!, watch) } else { captured_in(e, vars, fe!, v) } {
+            if if at is TyVector || keyed_kind(at) || el_types::struct_enum_def(at) >= 0 { el_ex_place_type::names_one_of(e, vars, fe!, watch) } else { captured_in(e, vars, fe!, v) } {
               if e.first_pass {
                 p1_watch_hit = true;
               } else {
@@ -1666,7 +1668,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
   // field as the unqualified spelling is.)
   for qfi in fields {
     match e.p.nodes[qfi] {
-      SFieldInit { e: qfe } => { if qfe != null { el_ex_place::unqualify_literal(e, qfe!); } },
+      SFieldInit { e: qfe } => { if qfe != null { el_ex_place_literal::unqualify_literal(e, qfe!); } },
       _ => {}
     }
   }
@@ -1979,7 +1981,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
               if !e.first_pass {
                 list += el_ex_slot::nullable_slot_write(e, vars, sed, slot_ref, x.code);
               }
-            } else if el_ex_slot::copies_slot(e, x, sed, r) {
+            } else if el_ex_slot::copies_slot(e, x, sed) {
               if !e.first_pass {
                 list += [el::cl(e, "OpCopyRecord", [x.code, slot_ref, kt])];
               }
@@ -1999,7 +2001,7 @@ fn fields_at_inner(e: el::El, vars: el_vars::Vars, v: integer, r: ir::Node, d: i
           sub: vector<integer> = [];
           match e.p.nodes[fe!] {
             SStructLit { name: vn, member: vm, via: vv, fields: vf, base: vb } => {
-              if vb == null && !ends_with(vv, ".") && (vm == "" || el::use_exists(e, vn) || el_ex_place::qualified_enum(e, vn, vm) >= 0) {
+              if vb == null && !ends_with(vv, ".") && (vm == "" || el::use_exists(e, vn) || el_ex_place_literal::qualified_enum(e, vn, vm) >= 0) {
                 vd = el::qualified_def(e, vn, vm);
                 if (vd < 0 || el::def(e, vd).parent != sed) && el::def(e, sed).instance_of >= 0 {
                   ivd = el::variant_of(e, sed, if vm == "" { vn } else { vm });
@@ -2848,7 +2850,7 @@ pub fn nullable_payload(e: el::El, syn: integer) -> integer {
 pub fn literal_of(e: el::El, node: integer, sd: integer) -> boolean {
   match e.p.nodes[node] {
     SStructLit { name: ln, member: lm, base: lb } => {
-      if (lm != "" && !el::use_exists(e, ln) && el_ex_place::qualified_enum(e, ln, lm) < 0) || lb != null || sd < 0 {
+      if (lm != "" && !el::use_exists(e, ln) && el_ex_place_literal::qualified_enum(e, ln, lm) < 0) || lb != null || sd < 0 {
         return false;
       }
       ld = el::qualified_def(e, ln, lm);
@@ -3158,7 +3160,7 @@ pub fn out_of_line_set(e: el::El, vars: el_vars::Vars, field: ir::Node, kt: inte
   }
   // A struct enum's child is a literal of any of its variants — qualified by its enum or not
   // (`inner: Nd::Leaf { v: 1 }` is the variant's literal, as at every other literal road).
-  el_ex_place::unqualify_literal(e, fe);
+  el_ex_place_literal::unqualify_literal(e, fe);
   vl = el_ex_literal::variant_literal_def(e, fe);
   literal = el_ex_base::literal_matches_struct(e, fe, sd) || (vl >= 0 && el::def(e, vl).parent == sd);
   saved_lp = vars.lit_place;
@@ -4636,7 +4638,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
                 vx = ex(vx.code, el_types::base(vx.tp));
               }
             }
-            out += [el_ex_place::vector_field_bind(e, vars, vplace, at, vx).code];
+            out += [el_ex_place_literal::vector_field_bind(e, vars, vplace, at, vx).code];
             continue;
           }
           out += el_group::clear_vector_at(e, vars, vplace, at);
@@ -4724,7 +4726,7 @@ fn update_writes_inner(e: el::El, vars: el_vars::Vars, r: ir::Node, d: integer, 
               out += [el_ex_slot::nullable_set_null(e, vars, sed, slot_ref)];
             } else if struct_ref(e, el_types::peel_link(nx.tp)) == nullable_payload(e, sed) {
               out += el_ex_slot::nullable_slot_write(e, vars, sed, slot_ref, nx.code);
-            } else if el_ex_slot::copies_slot(e, nx, sed, r) {
+            } else if el_ex_slot::copies_slot(e, nx, sed) {
               out += [el::cl(e, "OpCopyRecord", [nx.code, slot_ref, skt])];
             } else if el_convert::refuse_field_apart(e, nx.tp, at, "{def.name}.{fname}", el::past_node(e, fi)) {
               return null;

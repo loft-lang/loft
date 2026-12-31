@@ -112,6 +112,13 @@ fn names_var(data: &crate::data::Data, rhs: &Value, x: u16) -> bool {
     }
 }
 
+/// Is `x` bound to one of `refs`, or to a place inside one ([`names_inside`])?
+fn steps_inside(data: &crate::data::Data, code: &Value, x: u16, refs: &HashSet<u16>) -> bool {
+    code.any_node(
+        &mut |n| matches!(n, Value::Set(v, rhs) if *v == x && names_inside(data, rhs, refs)),
+    )
+}
+
 /// Does `rhs` answer one of `refs` or a place inside one (`t = t.kids[0]`)?  Every bind but the
 /// deferred one lowers the flag, as it gives the local a copy or a view of another place; one
 /// that steps into the local leaves it in the source, and a write there owes the copy still.
@@ -231,22 +238,8 @@ impl FnWriter<'_> {
             return None;
         };
         let refs: HashSet<u16> = derived.iter().copied().chain([x]).collect();
-        if refs.iter().any(|v| vars.is_captured(*v)) {
-            why("it or a view of it is captured");
-            return None;
-        }
-        if self.code.any_node(
-            &mut |n| matches!(n, Value::Set(v, rhs) if *v == x && names_inside(data, rhs, &refs)),
-        ) {
-            why(
-                "it steps into a place of its own, which is still the source's while the copy waits",
-            );
-            return None;
-        }
-        if !reads_only(self.code, data, &refs, x, own, &|y, rhs| {
-            self.whole_value_bind(y, rhs).is_some()
-        }) {
-            why("it or a view of it is used other than by reading");
+        if let Some(what) = self.dc_misused(x, own, &refs) {
+            why(what);
             return None;
         }
         derived.sort_unstable();
@@ -293,6 +286,22 @@ impl FnWriter<'_> {
             dead,
             elem,
         })
+    }
+
+    /// How `x` or a view of it (`refs`) is used that a copy still to be made does not allow.
+    fn dc_misused(&self, x: u16, own: u16, refs: &HashSet<u16>) -> Option<&'static str> {
+        if refs.iter().any(|v| self.vars.is_captured(*v)) {
+            return Some("it or a view of it is captured");
+        }
+        if steps_inside(self.cx.data, self.code, x, refs) {
+            return Some(
+                "it steps into a place of its own, which is still the source's while the copy waits",
+            );
+        }
+        let read = reads_only(self.code, self.cx.data, refs, x, own, &|y, rhs| {
+            self.whole_value_bind(y, rhs).is_some()
+        });
+        (!read).then_some("it or a view of it is used other than by reading")
     }
 
     /// `x`'s deferrable binds — whole-value copies from a VIEW — and the variables their

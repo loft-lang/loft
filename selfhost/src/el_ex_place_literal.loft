@@ -1,0 +1,578 @@
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+// @I58 — Parser (two-pass recursive descent to IR): its loft twin
+//
+// A literal written into a place: whether it is built where it lies or apart and copied in, the
+// enum its variant names, and the bind of a vector field.  A part of `el_ex_place`.
+use el_ex_base::*;
+use ir;
+use syntax::*;
+use el;
+use el_ir;
+use el_vars;
+use el_types;
+use el_schema;
+use el_convert;
+use el_trace;
+use own;
+use el_ex_assign;
+use el_group;
+use el_ex_object;
+use el_ex_call;
+use el_ex_literal;
+use el_ex_vector;
+use el_ex_into;
+use el_ex_append;
+use el_ex_name;
+use opt_vr_disturb;
+use scope_capture_keep;
+use el_ex_place;
+use el_ex_place_record;
+use el_ex_place_type;
+
+// The item count of a vector literal node, or -1 for any other node.
+pub fn vec_lit_len(e: el::El, n: integer) -> integer {
+  match e.p.nodes[n] {
+    SVecLit { items } => len(items),
+    _ => -1
+  }
+}
+
+// `@FR-R-InPlaceLiteral` for a record literal written into a field or a vector element
+// (`w.p = Pt { … }`, `rs[0] = A { … }`): `parse_object` writes its fields straight into the
+// place — an element only where `builds_into_element` admits it (a base it can name again, an
+// index that is a literal or a variable).  Carried for a struct of plain scalars whose
+// initialisers read nothing of the place's root; the staging clause, the per-literal declines
+// and any other field type are refused by name.
+// A variant literal qualified by its enum (`Ch::Beta { n: 2 }`) is the variant's literal: the
+// variant `member` of enum `name`, or "" when the qualifier names no enum holding it.
+pub fn qualified_variant(e: el::El, name: text, member: text) -> text {
+  if qualified_enum(e, name, member) >= 0 { member } else { "" }
+}
+
+// The enum `name` of a qualified variant `name::member`, or -1.  The variant is looked up under
+// its enum (`variant_of`, as Rust's `Data::variant_of`): a struct or another enum's variant of
+// the same name is no answer (`struct Pair` beside `Node::Pair`).
+pub fn qualified_enum(e: el::El, name: text, member: text) -> integer {
+  if member == "" {
+    return -1;
+  }
+  en = el::def_nr(e, name);
+  if en >= 0 && (el::def(e, en).def_type == el::DT_ENUM || el::def(e, en).def_type == el::DT_TYPE_TEMPLATE) && el::variant_of(e, en, member) >= 0 {
+    en
+  } else {
+    -1
+  }
+}
+
+// Rewrite an enum-qualified variant literal node into its plain spelling, in place.
+pub fn unqualify_literal(e: el::El, n: integer) {
+  match e.p.nodes[n] {
+    SStructLit { at, name, member, via, fields, base } => {
+      if ends_with(via, ".") {
+        return;
+      }
+      v = qualified_variant(e, name, member);
+      // (Only where the bare name is that variant: beside a `struct Pair`, `Node::Pair` stays
+      // qualified, and `object_expr` reads it under its enum.)
+      if v != "" && el::def_nr(e, v) == el::variant_of(e, qualified_enum(e, name, member), v) {
+        e.p.nodes[n] = SStructLit { at: at, name: v, member: "", fields: fields, base: base };
+      }
+    },
+    _ => {}
+  }
+}
+
+// `Parser::parse_object` builds what an alias names, in place wherever the type's own literal is:
+// `Round { r: 3 }` over `type Round = Dot` is written as `Dot { r: 3 }` before a body is read, so
+// every reader of the node sees the type.  Only where this source reaches the type by its name.
+pub fn name_aliased_literals(e: el::El) {
+  if len([for d in e.b.data.definitions if d.def_type == el::DT_TYPE && d.source != el::STD_SOURCE { 1 }]) == 0 {
+    return;
+  }
+  for n in 0..len(e.p.nodes) {
+    match e.p.nodes[n] {
+      SStructLit { at, name, member, via, fields, base } => {
+        if name == "" || member != "" || via != "" {
+          continue;
+        }
+        w = el::def_nr(e, name);
+        d = if w >= 0 && el::def(e, w).def_type == el::DT_TYPE { el_ex_object::follow_type_alias(e, w) } else { -1 };
+        if d < 0 || d == w || el::def(e, d).instance_of >= 0 || !el_ex_object::literal_def(e, d) {
+          continue;
+        }
+        plain = el::def(e, d).name;
+        if el::def_nr(e, plain) == d {
+          e.p.nodes[n] = SStructLit { at: at, name: plain, member: "", fields: fields, base: base };
+        }
+      },
+      _ => {}
+    }
+  }
+}
+
+// The pattern twin: `Color::Red =>`, `Sh::Sq { s } =>` read as the plain variant — the lexer
+// resolves a qualified variant to its name for Rust — in place, through `a | b` alternatives.
+// A qualifier no enum answers yet (declared below, on the first pass) is left for the second.
+pub fn unqualify_pattern(e: el::El, n: integer) {
+  match e.p.nodes[n] {
+    PName { at, name, member, fields, braces } => {
+      if member != "" {
+        v = qualified_variant(e, name, member);
+        if v != "" {
+          e.p.nodes[n] = PName { at: at, name: v, member: "", fields: fields, braces: braces };
+        }
+      }
+    },
+    PAlt { alts } => { for a in alts { unqualify_pattern(e, a); } },
+    _ => {}
+  }
+}
+
+// `literal_into_place` for a record literal written into a PLACE (a field, an element, a keyed
+// slot, a tagged holder), as Rust's trace prints it at the literal's end: on the second pass, and
+// only where the place has a root Rust can name (`projection_root_field_place`: a variable the
+// program declared).  `apart` is the reason this road builds it apart, "" where it is built in
+// place — but for Rust's one place decline the road need not know: a variant literal written
+// into an out-of-line place whose fields read that place (`variant_reads_place`).
+pub fn place_literal_route(e: el::El, vars: el_vars::Vars, place: ir::Node, rhs: integer, apart: text, notes: text = "") {
+  if !el_trace::on() || e.first_pass || !(e.p.nodes[rhs] is SStructLit) {
+    return;
+  }
+  root = place_root(e, place);
+  if root < 0 || root >= len(vars.vars) || el_vars::is_compiler_generated(vars, root) {
+    return;
+  }
+  why = apart;
+  if why == "" {
+    ld = match e.p.nodes[rhs] { SStructLit { name: ln } => el::def_nr(e, ln), _ => -1 };
+    if ld >= 0 && el::def(e, ld).def_type == el::DT_ENUM_VALUE && calls(e, place, "OpRefFromChildRec") && el_ex_into::syntax_names(e, rhs, el_vars::name_of(vars, root)) {
+      why = "decline_place:variant_reads_place";
+    }
+  }
+  lat = match e.p.nodes[rhs] { SStructLit { at: la } => la, _ => -1 };
+  el_trace::route_after_literal(e, lat, if why == "" { "literal_into_place=in_place(place{notes})" } else { "literal_into_place=apart({why})" });
+}
+
+// `Parser::covers_a_capture` (`@FR-P-Cap-View`): may a value of `rd` cover a place a capture in
+// scope views?  A capture keeps the value it matched, and written field by field the literal has
+// no one statement that gives the place its new value (`scope_capture_keep`): it is built apart
+// and copied in.
+pub fn covers_a_capture(e: el::El, vars: el_vars::Vars, rd: integer) -> boolean {
+  if !scope_capture_keep::enabled() {
+    return false;
+  }
+  for n in vars.names {
+    v = n.nr;
+    if v >= 0 && v < len(vars.vars) && (vars.pattern_captures.contains(v) || el_vars::label(vars, v).starts_with("_mv_")) {
+      t = el_types::base(el_vars::tp(vars, v));
+      if (keyed_kind(t) || match t { TyReference { n: _ } => true, TyVector { inner: _ } => true, TyEnum { is_ref } => is_ref, _ => false }) && el_ex_place_type::type_may_hold(e, ir::TyReference { n: rd, dep: [] }, [t], []) {
+        return true;
+      }
+    }
+  }
+  false
+}
+
+// An element is built in place only where no linked group indexes it: a grouped element's
+// write is the replace that indexes it again under the key it now carries (loft#900).
+fn builds_into_element(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: integer) -> boolean {
+  for ra in el::def(e, rd).attributes {
+    rab = el_types::base(ra.typedef[0] ?? ir::TyVoid);
+    if rab is TyVector || rab is TyHash || rab is TyIndex || rab is TySorted || rab is TyRadix || rab is TyTrie {
+      return false;
+    }
+  }
+  if !(calls(e, place, "OpGetVector") || calls(e, place, "OpVectorRef")) || el_ex_place_record::grouped_vector_elem(e, vars, place) {
+    return false;
+  }
+  args = match el_ir::unspan(place) { NdCall { args: pa } => pa, _ => [] };
+  if len(args) < 2 || !el_ex_name::repeatable_place(e, el_ir::unspan(args[0]!)) {
+    return false;
+  }
+  match el_ir::unspan(args[-1]!) {
+    NdInt { n: _ } => true,
+    NdVar { n: _ } => true,
+    _ => false
+  }
+}
+
+// Is `place` a part of a variable's record: a chain of field and element reads, through a `!` and
+// a call that answers a place?
+fn projection_place_chain(e: el::El, place: ir::Node) -> boolean {
+  match el_ir::unspan(place) {
+    NdVar { n: _ } => false,
+    _ => opt_vr_disturb::projection_place(e.b, place).v >= 0
+  }
+}
+
+// The literal of `td` is written field by field into `place`: a caller of this function learns that
+// the place gets a new value from the note (`Function::place_literals`, `@FR-P-Cap-View`).
+fn note_place_literal(e: el::El, vars: el_vars::Vars, place: ir::Node, td: integer) {
+  p = opt_vr_disturb::named_place(e.b, place);
+  if p.v < 0 || !vars.vars[p.v]!.argument {
+    return;
+  }
+  parent = el::def(e, td).parent;
+  held = if el::def(e, td).def_type == el::DT_ENUM_VALUE && parent >= 0 && parent != el::NONE { parent } else { td };
+  field = if p.f == opt_vr_disturb::ANY { -1 } else { p.f };
+  row = el::def(e, held).known_type;
+  noted = vars.vars[p.v]!.place_literals;
+  for i in 0..len(noted) / 3 {
+    if noted[i * 3]! == field && noted[i * 3 + 1]! == p.depth && noted[i * 3 + 2]! == row {
+      return;
+    }
+  }
+  vars.vars[p.v].place_literals += [field, p.depth, row];
+}
+
+// A variant's literal written into a struct-enum `place` of enum `lit_sed`, rooted at `lroot`: the
+// fields staged where they read the place, the place reset to hold the variant, then written.  A
+// literal the place declines is built apart and copied in.
+pub fn variant_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rhs: integer, lroot: integer, lvd: integer, lfs: vector<integer>, lit_sed: integer) -> Ex {
+  rmark = vars.work_ref;
+  rmark_p2 = vars.work_ref_p2;
+  vlambdas = el::lambda_marks(e);
+  vouter_place = vars.lit_place;
+  vouter_stage = vars.lit_stage;
+  vouter_notes = vars.lit_notes;
+  vouter_decl = vars.lit_declined;
+  vars.lit_place = [place];
+  vars.lit_stage = [];
+  vars.lit_notes = [];
+  vars.lit_declined = "";
+  lbody = el_ex_into::fields_at(e, vars, lroot, place, lvd, lfs);
+  lvstage = vars.lit_stage;
+  lvnotes = vars.lit_notes;
+  lvdecl = vars.lit_declined;
+  if lvdecl == "" && el_ex_place_type::variant_field_reads(e, vars, lvd, lfs, lroot) {
+    lvdecl = "rebuild_watch";
+  }
+  vars.lit_place = vouter_place;
+  vars.lit_stage = vouter_stage;
+  vars.lit_notes = vouter_notes;
+  vars.lit_declined = vouter_decl;
+  if lvdecl != "" {
+    place_literal_route(e, vars, place, rhs, "decline_place:{lvdecl}");
+    rw = rmark;
+    #decreases vars.work_ref - rw
+    while rw < vars.work_ref {
+      rwv = el_vars::var(vars, "__ref_{rw + 1}", el_vars::Made);
+      if rwv >= 0 && !vars.vars[rwv].argument {
+        el_vars::set_skip_free(vars, rwv, "mark_skip_free_by_name");
+      }
+      rw += 1;
+    }
+    rp = rmark_p2;
+    #decreases vars.work_ref_p2 - rp
+    while rp < vars.work_ref_p2 {
+      rpv = el_vars::var(vars, "__ref_p2_{rp + 1}", el_vars::Made);
+      if rpv >= 0 && !vars.vars[rpv].argument {
+        el_vars::set_skip_free(vars, rpv, "mark_skip_free_by_name");
+      }
+      rp += 1;
+    }
+    el::lambda_rewind(e, vlambdas);
+    rx = el_ex_assign::expression(e, vars, rhs);
+    if el_types::is_unknown(rx.tp) {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    return ex(el::cl(e, "OpCopyRecord", [rx.code, place, ir::NdInt { n: el::def(e, lit_sed).known_type }]), ir::TyVoid);
+  }
+  place_literal_route(e, vars, place, rhs, "", notes: if len(lvnotes) == 0 { "" } else { ";{lvnotes.join(",")}" });
+  if lbody == null {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  vreset = own::enum_place_reset(e.b, place, el::def(e, lit_sed).known_type);
+  note_place_literal(e, vars, place, lvd);
+  ex(ir::NdInsert { items: lvstage + vreset + lbody! }, ir::TyVoid)
+}
+
+// (`in_place`: a shared capture's record, `OpGetDbRef(__closure, pos)`, built where it is rather
+// than re-pointed — `@FR-H-RefSet` is a `reference<T>` field's.)
+#long "inherited"
+pub fn literal_into_place(e: el::El, vars: el_vars::Vars, place: ir::Node, rd: integer, rhs: integer, in_place: boolean = false) -> Ex {
+  fields: vector<integer> = [];
+  unqualify_literal(e, rhs);
+  match e.p.nodes[rhs] {
+    SStructLit { name: qn, member, fields: fs, base } => {
+      if !el::literal_qualifier_known(e, qn, member) || base != null {
+        el::refuse(e, "a qualified struct literal or an update");
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      fields = fs;
+    },
+    _ => {}
+  }
+  lit_match = struct_literal_def(e, rhs) == rd;
+  if !lit_match && rd >= 0 && el::def(e, rd).instance_of >= 0 {
+    lit_match = match e.p.nodes[rhs] {
+      SStructLit { name: rqn, member: rmb, fields: rfs, base: rbs } => rbs == null && el_ex_object::literal_instance(e, vars, el::qualified_def(e, rqn, rmb), rfs, expected: ir::TyReference { n: rd, dep: [] }) == rd,
+      _ => false
+    };
+    if lit_match {
+      el_ex_literal::name_fields(e, rd, fields);
+    }
+  }
+  if !lit_match {
+    el::refuse(e, "a record place given a value of another type: a literal");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  // A vector field is written in place like any other (its handle zeroed, the value appended).
+  for a in el::def(e, rd).attributes {
+    at = a.typedef[0] ?? ir::TyVoid;
+    // (A method the struct carries, `get_pixel`, is an attribute of type routine: no field.)
+    if at is TyRoutine {
+      continue;
+    }
+    // (…and a nullable scalar or text, `opt: integer?`, `ot: text?`, is written as its dense twin.)
+    nscal = at is TyOptional && (el_ex_call::scalar(el_types::base(at)) || el_types::base(at) is TyText);
+    if !nscal && !el_ex_call::scalar(at) && !(at is TyText) && !(el_types::base(at) is TyFunction) && !(el_types::base(at) is TyIterator) && !(el_types::base(at) is TyVector) && !keyed_kind(el_types::base(at)) && !(el_types::base(at) is TyReference && struct_ref(e, el_types::base(at)) >= 0) && el_types::struct_enum_def(el_types::base(at)) < 0 && !el_schema::out_of_line(e, rd, a#index) {
+      el::refuse(e, "a record literal written into a field or an element: a field that is no plain scalar");
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+  }
+  aroot = place_root(e, place);
+  // (A shared capture's record, `OpGetDbRef(__closure, pos)`, is rooted at the closure record.)
+  if aroot < 0 {
+    match el_ir::unspan(place) {
+      NdCall { def_nr: gd0, args: ga0 } => {
+        if el::def(e, gd0).name == "OpGetDbRef" && len(ga0) == 2 {
+          aroot = match el_ir::unspan(ga0[0]!) { NdVar { n: gv } => gv, _ => -1 };
+        }
+      },
+      _ => {}
+    }
+  }
+  // (…and one inside what a `-> &T` call answers, at the variable that call answers a place of.)
+  if aroot < 0 && !e.first_pass {
+    aroot = opt_vr_disturb::projection_place(e.b, place).v;
+  }
+  // `@FR-H-RefSet`: a `reference<T>` field (`h.r`, the pointer read `OpGetDbRef(<owner>,
+  // <pos>)`) is RE-POINTED by a literal: the record built apart in its own `__ref_p2_N` — its
+  // fields free to read the old target — and the field set to name it; the old record is left
+  // as it is.
+  match el_ir::unspan(place) {
+    NdCall { def_nr: gd, args: ga } => {
+      if el::def(e, gd).name == "OpGetDbRef" && len(ga) == 2 && !in_place {
+        rp = el_ex_append::object_fresh_into_pointer(e, vars, rd, fields);
+        if rp == null {
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        if e.first_pass {
+          return ex(ir::NdNull, ir::TyVoid);
+        }
+        return ex(el::cl(e, "OpSetDbRef", [ga[0]!, ga[1]!, rp!]), ir::TyVoid);
+      }
+    },
+    _ => {}
+  }
+  if e.first_pass {
+    el_ex_literal::first_pass_fields(e, vars, rd, fields);
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  covers = !in_place && calls(e, place, "OpGetField") && covers_a_capture(e, vars, rd);
+  has_proj = !covers && aroot >= 0 && aroot < len(vars.vars) && !el_vars::is_compiler_generated(vars, aroot) && (in_place || projection_place_chain(e, place));
+  // (A place that runs code is addressed once: the literal is built apart for it, `is_repeatable_place`.)
+  in_place_dest = in_place || (calls(e, place, "OpGetField") && !covers && el_ex_name::repeatable_place(e, place)) || builds_into_element(e, vars, place, rd);
+  if !in_place_dest && !covers && !(calls(e, place, "OpGetVector") || calls(e, place, "OpVectorRef") || calls(e, place, "OpGetField")) {
+    el::refuse(e, "a record literal written into a field or an element: a place it is built apart for");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  rmark = vars.work_ref;
+  rmark_lambdas = el::lambda_marks(e);
+  rmark_p2 = vars.work_ref_p2;
+  outer_place = vars.lit_place;
+  outer_lstage = vars.lit_stage;
+  outer_notes = vars.lit_notes;
+  outer_root = vars.lit_root;
+  outer_decl = vars.lit_declined;
+  vars.lit_place = if has_proj { [place] } else { [] };
+  vars.lit_root = if has_proj { aroot } else { -1 };
+  vars.lit_stage = [];
+  vars.lit_notes = [];
+  vars.lit_declined = "";
+  built: vector<ir::Node>? = null;
+  rec: Ex = ex(ir::NdNull, ir::TyUnknown { n: 0 });
+  if in_place_dest {
+    built = el_ex_into::fields_at(e, vars, if in_place { aroot } else { place_root(e, place) }, place, rd, fields);
+  } else {
+    rec = el_ex_object::object_fresh(e, vars, rd, fields, ir::TyReference { n: rd, dep: [] });
+  }
+  lstage = vars.lit_stage;
+  lnotes = vars.lit_notes;
+  ldecl = vars.lit_declined;
+  if ldecl == "" && has_proj && in_place_dest && el_ex_place_type::variant_field_reads(e, vars, rd, fields, aroot) {
+    ldecl = "rebuild_watch";
+  }
+  vars.lit_place = outer_place;
+  vars.lit_stage = outer_lstage;
+  vars.lit_notes = outer_notes;
+  vars.lit_root = outer_root;
+  vars.lit_declined = outer_decl;
+  if ldecl != "" && has_proj {
+    place_literal_route(e, vars, place, rhs, "decline_place:{ldecl}");
+    el_ex_into::abandon_work_refs(vars, rmark, rmark_p2);
+    el::lambda_rewind(e, rmark_lambdas);
+    vars.lit_place = [];
+    vars.lit_root = -1;
+    vars.lit_stage = [];
+    vars.lit_notes = [];
+    vars.lit_declined = "";
+    rec2 = el_ex_object::object_fresh(e, vars, rd, fields, ir::TyReference { n: rd, dep: [] });
+    vars.lit_place = outer_place;
+    vars.lit_stage = outer_lstage;
+    vars.lit_notes = outer_notes;
+    vars.lit_root = outer_root;
+    vars.lit_declined = outer_decl;
+    if el_types::is_unknown(rec2.tp) {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    return ex(el::cl(e, "OpCopyRecord", [rec2.code, el_ex_place::record_place_turn(e, vars, place, rec2), ir::NdInt { n: el::def(e, rd).known_type }]), ir::TyVoid);
+  }
+  if has_proj {
+    place_literal_route(e, vars, place, rhs, "", notes: if len(lnotes) == 0 { "" } else { ";{lnotes.join(",")}" });
+  }
+  if in_place_dest {
+    if built == null {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    note_place_literal(e, vars, place, rd);
+    preset: vector<ir::Node> = [];
+    if !in_place && el::def(e, rd).def_type == el::DT_ENUM_VALUE {
+      rparent = el::def(e, rd).parent;
+      if rparent >= 0 && rparent != el::NONE && el::def(e, rparent).def_type == el::DT_ENUM {
+        preset = own::enum_place_reset(e.b, place, el::def(e, rparent).known_type);
+      }
+    }
+    return ex(ir::NdInsert { items: lstage + preset + built! }, ir::TyVoid);
+  }
+  if el_types::is_unknown(rec.tp) {
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  rcode = rec.code;
+  if len(lstage) > 0 {
+    rcode = match rec.code { NdBlock { block: ob } => { obl = ob[0]; obl.operators = lstage + obl.operators; ir::NdBlock { block: [obl] } }, _ => rec.code };
+  }
+  // (Built apart, the literal is a record written into the place: the place's turn comes first.)
+  ex(el::cl(e, "OpCopyRecord", [rcode, el_ex_place::record_place_turn(e, vars, place, ex(rcode, rec.tp)), ir::NdInt { n: el::def(e, rd).known_type }]), ir::TyVoid)
+}
+
+  // `parse_assign_op_inner`'s whole-vector arm for a vector field of a record local (P154, loft#897, loft#939).
+pub fn vector_field_bind(e: el::El, vars: el_vars::Vars, place: ir::Node, pt: ir::TypeT, x: Ex) -> Ex {
+  holder = match place { NdCall { def_nr, args } => if el::def(e, def_nr).name == "OpGetField" && len(args) == 3 { el_ir::unspan(args[0]!) } else { ir::NdNull }, _ => ir::NdNull };
+  base = place_root(e, el_ex_append::peel_null_sentinel_if(e, holder));
+  pd = el_ex_append::resolve_field_owner_def(e, vars, place, holder);
+  inner = match el_types::base(pt) { TyVector { inner: i } => i, _ => ir::TyUnknown { n: 0 } };
+  if pd >= 0 && (el::def(e, pd).def_type == el::DT_STRUCT || el::def(e, pd).def_type == el::DT_ENUM_VALUE) && el_ir::unspan(x.code) is NdIter {
+    iel = match x.tp { TyIterator { step } => step, _ => ir::TyVoid };
+    if !(iel is TyVoid) && el_types::is_equal(e, iel, inner) {
+      rec0 = el_ex_vector::append_row(e, inner);
+      if rec0 < 0 {
+        el::refuse(e, "a vector field of this element type bound whole: {type_kind(inner)}");
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      tmp0 = el_vars::create_unique(vars, "__p287_tmp", ir::TyVector { inner: inner, dep: [] });
+      el_vars::set_defined(vars, tmp0);
+      copy0 = el_ex_vector::slice_copy(e, vars, tmp0, ex(el_ir::unspan(x.code), ir::TyIterator { step: iel, inner: ir::TyNull }));
+      if copy0 == null {
+        return ex(ir::NdNull, ir::TyVoid);
+      }
+      return ex(ir::NdInsert { items: [copy0!] + el_group::clear_vector_at(e, vars, place, pt) + [el::cl(e, "OpAppendVector", [place, ir::NdVar { n: tmp0 }, ir::NdInt { n: rec0 }])] + el_group::sibling_fills(e, vars, place) }, ir::TyVoid);
+    }
+  }
+  // (`assign_vector_field`: a field place, `OpGetField`, whatever holds it — a local, a field or
+  // an element; a field DECLARED `vector<T>?` takes the whole-value replace for every copy, so a
+  // null source leaves it absent, and a nullable source is read as the vector it is.)
+  nfield = el_ex_object::field_declared_nullable(e, vars, place);
+  if x.tp is TyNull && !(holder is NdNull) && (pd < 0 || el::def(e, pd).def_type == el::DT_STRUCT || el::def(e, pd).def_type == el::DT_ENUM_VALUE) {
+    if e.first_pass {
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    vf_clears = el_group::clear_vector_at(e, vars, place, pt);
+    if nfield {
+      vf_pos = match place { NdCall { args: vfpa } => if len(vfpa) == 3 { vfpa[1]! } else { ir::NdNull }, _ => ir::NdNull };
+      if !(vf_pos is NdNull) {
+        vf_clears += [el::cl(e, "OpSetInt4", [holder, vf_pos, ir::NdInt { n: -1 }])];
+      }
+    }
+    return ex(ir::NdInsert { items: vf_clears }, ir::TyVoid);
+  }
+  whole = if nfield { "OpReplaceVector" } else { "OpAppendVector" };
+  xb = el_types::base(x.tp);
+  if holder is NdNull || (pd >= 0 && el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE) || ((x.tp is TyOptional) && !nfield) || !(xb is TyVector) || !el_types::is_equal(e, xb, ir::TyVector { inner: inner, dep: [] }) {
+    if !(holder is NdNull) && !(x.tp is TyNever) && !el_types::is_unknown(x.tp) && (!(xb is TyVector) || !el_types::is_equal(e, xb, ir::TyVector { inner: inner, dep: [] })) {
+      if !e.first_pass {
+        el_convert::field_store_refusal(e, x.tp, pt, "", el::past_statement(e));
+      }
+      return ex(ir::NdNull, ir::TyVoid);
+    }
+    why = if holder is NdNull { "the record is not a local" } else if pd >= 0 && el::def(e, pd).def_type != el::DT_STRUCT && el::def(e, pd).def_type != el::DT_ENUM_VALUE { "the record is not a plain struct" } else if x.tp is TyOptional { "the value is nullable" } else { "the value is {display_type_name(e, x.tp)}" };
+    refuse_known(e, x.tp, "a vector field of this record bound whole: {why}");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  // `s.v = s.v` is no write: no clear (which would wipe the field) and no append.
+  if el_ir::unspan(x.code) == el_ir::unspan(place) {
+    return ex(ir::NdInsert { items: [] }, ir::TyVoid);
+  }
+  // The row `OpAppendVector` copies by is Rust's `append_elem_tp`: a narrow integer at its width.
+  rec = el_ex_vector::append_row(e, inner);
+  if rec < 0 {
+    el::refuse(e, "a vector field of this element type bound whole: {type_kind(inner)}");
+    return ex(ir::NdNull, ir::TyVoid);
+  }
+  rt = ir::NdInt { n: rec };
+  clears = el_group::clear_vector_at(e, vars, place, pt);
+  reidx = el_group::sibling_fills(e, vars, place);
+  val = el_ir::unspan(x.code);
+  match val {
+    NdVar { n: rv } => {
+      if len(el_types::deps(el_vars::tp(vars, rv))) == 0 {
+        return ex(ir::NdInsert { items: clears + [el::cl(e, whole, [place, x.code, rt])] + reidx }, ir::TyVoid);
+      }
+      tmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: inner, dep: [] });
+      return ex(ir::NdInsert { items: [el_ir::v_set(tmp, ir::NdNull), el::cl(e, whole, [ir::NdVar { n: tmp }, x.code, rt])] + clears + [el::cl(e, whole, [place, ir::NdVar { n: tmp }, rt])] + reidx }, ir::TyVoid);
+    },
+    NdCall { def_nr } => {
+      pb = if nfield && (x.tp is TyOptional) { null } else { place_buffer_of(e, vars, place, x.code) };
+      if pb != null {
+        el_vars::mark_inline(vars, pb!.vr, "buffer_is_the_place");
+        el_vars::set_skip_free(vars, pb!.vr, "buffer_is_the_place");
+        tail = if pb!.foreign { place_answer_copy(e, vars, place, x.code, pb!.vr, rt) } else { [x.code] };
+        return ex(ir::NdInsert { items: clears + [el_ir::v_set(pb!.vr, place)] + tail + reidx }, ir::TyVoid);
+      }
+    },
+    _ => {}
+  }
+  if xb is TyVector {
+    tmp = el_vars::create_unique(vars, "_p154_rhs", ir::TyVector { inner: inner, dep: [] });
+    proj = len(el_types::deps(x.tp)) > 0 || len(el_types::deps(el_types::base(x.tp))) > 0 || match el_ir::unspan(x.code) { NdCall { def_nr: pd } => own::is_projection_op(e.b, pd) && env_variable("LOFT_NO_UNTYPED_PROJECTION_COPY") == null, _ => false };
+    fill: vector<ir::Node> = [];
+    if proj {
+      pre_ncc: vector<ir::Node> = [];
+      rhs_val = x.code;
+      match el_ir::unspan(x.code) {
+        NdInsert { items: ni } => if len(ni) > 0 && match el_ir::unspan(ni[-1]!) { NdBlock { block: nb } => nb[0].name == "ncc", _ => false } {
+          pre_ncc = ni[..-1];
+          rhs_val = ni[-1]!;
+        },
+        _ => {}
+      }
+      fill = [el_ir::v_set(tmp, ir::NdNull)] + pre_ncc + [el::cl(e, whole, [ir::NdVar { n: tmp }, rhs_val, rt])];
+    } else {
+      match el_ir::unspan(x.code) {
+        NdCall { def_nr: cd } => {
+          cdef = el::def(e, cd);
+          if len(cdef.attributes) > 0 && cdef.attributes[-1]!.hidden {
+            el_vars::set_skip_free(vars, tmp, "borrows_its_storage");
+          }
+        },
+        _ => {}
+      }
+      fill = [el_ir::v_set(tmp, x.code)];
+    }
+    return ex(ir::NdInsert { items: fill + clears + [el::cl(e, whole, [place, ir::NdVar { n: tmp }, rt])] + reidx }, ir::TyVoid);
+  }
+  refuse_known(e, x.tp, "a vector field bound whole from this value");
+  ex(ir::NdNull, ir::TyVoid)
+}

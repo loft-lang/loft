@@ -124,6 +124,9 @@ doc/claude/plans/253-cycle-member-alone/probes/census/diags.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/census/member.sh	--help
 doc/claude/plans/253-cycle-member-alone/probes/census/member_lone.sh	--help
 doc/claude/plans/253-cycle-member-alone/probes/census/unitdiff.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/cycle_files.py	--help
+doc/claude/plans/253-cycle-member-alone/probes/edit_reach/alone.sh	--help
+doc/claude/plans/253-cycle-member-alone/probes/edit_reach/reach.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/header_units/cut.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/header_units/hand.py	--help
 doc/claude/plans/253-cycle-member-alone/probes/header_units/tab.sh	--help

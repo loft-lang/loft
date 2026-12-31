@@ -1,0 +1,314 @@
+#package
+// Copyright (c) 2026 Jurjen Stellingwerff
+// SPDX-License-Identifier: LGPL-3.0-or-later
+
+// @I64 — Source-root file naming (`main_index`, `main_dir`, `std_dir`, `program_dir`, `name_from`)
+// and C function identifier rules (`duplicate_fn_names`, `rust_fn_ident`, `c_name_mode`) shared
+// across `opt_names`, `cgen_names`, and `lil_host_c` without pulling optimizer or emitter modules.
+
+use ir;
+use per_file;
+use crt_os;
+
+const FUNCTION = 1;
+const DYNAMIC = 2;
+
+struct Seen {
+  name: text,
+  count: integer,
+}
+
+struct SeenTable {
+  names: hash<Seen[name]>,
+}
+
+// `Definition::is_stdlib`: declared in `default/` — a directory of its file's path has that name.
+pub fn is_stdlib(d: ir::Definition) -> boolean {
+  ir::is_stdlib_source(d.position.file)
+}
+
+// `Data::def_nr("n_main")` (`get_or_std`): the program's own `main` — the definition of that
+// name in the program's source — before one of the same name elsewhere (a library's).
+pub fn main_index(b: ir::Bundle) -> integer {
+  found = -1;
+  for d in b.data.definitions {
+    if d.name == "n_main" && (found < 0 || d.source == b.data.source) {
+      if found < 0 || b.data.definitions[found]!.source != b.data.source {
+        found = d#index;
+      }
+    }
+  }
+  found
+}
+
+// The directory of path `p` (`Path::parent`), "" for a bare name.
+pub fn parent_of(p: text) -> text {
+  at = -1;
+  for c in p {
+    if c == '/' {
+      at = c#index;
+    }
+  }
+  if at < 0 { "" } else if at == 0 { "/" } else { p[0..at] }
+}
+
+// The file `main` was read from (`Data::source_roots`' `file_of(def_nr("n_main"))`).
+pub fn main_file(b: ir::Bundle) -> text {
+  m = main_index(b);
+  if m < 0 { "" } else { b.data.definitions[m]!.position.file }
+}
+
+// `source_name::program_dir`: the program's project root — the nearest directory at or above
+// its `main`'s that holds a `loft.toml` (`resolution_scope::project_root`) — else `main`'s own
+// directory.
+pub fn program_dir(main_file: text) -> text {
+  if main_file == "" {
+    return "";
+  }
+  start = if is_dir(main_file) { main_file } else { parent_of(main_file) };
+  if start == "" {
+    start = directory();
+  }
+  cur = start;
+  for _ in 0..4096 {
+    if exists("{cur}/loft.toml") {
+      return cur;
+    }
+    up = parent_of(cur);
+    if up == "" || up == cur {
+      break;
+    }
+    cur = up;
+  }
+  parent_of(main_file)
+}
+
+// `Data::source_roots`: the directory the program's files are named from, handed to a library job
+// by the build that started it, else its `main`'s.
+pub fn main_dir(b: ir::Bundle) -> text {
+  given = per_file::given_main_dir();
+  if given != "" { given } else { program_dir(main_file(b)) }
+}
+
+// The directory the standard library was read from: that of the first standard-library
+// definition with a file (`STD_SOURCE`, source 0).
+pub fn std_dir(b: ir::Bundle) -> text {
+  for d in b.data.definitions {
+    if d.source == 0 && d.position.file != "" {
+      return parent_of(d.position.file);
+    }
+  }
+  ""
+}
+
+// `file` below directory `dir`: the rest after `dir/`, null when it is not below it.
+fn beneath(file: text, dir: text) -> text? {
+  // (No text of its own: one would leave a copy of the answer behind, loft#3144.)
+  n = dir.size();
+  #decreases n
+  while n > 0 && dir.byte_at(n - 1) == '/' as integer {
+    n -= 1;
+  }
+  if n == 0 || file.size() <= n || file.byte_at(n) != '/' as integer || file[0..n] != dir[0..n] {
+    return null;
+  }
+  file[n + 1..file.size()]
+}
+
+// The bytes of the drive a whole path of Windows starts with (`C:`), 0 for any other path.
+fn drive(path: text) -> integer {
+  if path.size() < 3 || path.byte_at(1) != ':' as integer { return 0; }
+  first = path.byte_at(0);
+  after = path.byte_at(2);
+  letter = (first >= 'A' as integer && first <= 'Z' as integer) || (first >= 'a' as integer && first <= 'z' as integer);
+  if letter && (after == '/' as integer || after == '\\' as integer) { 2 } else { 0 }
+}
+
+fn trim_trailing_slash(p: text) -> text {
+  n = p.size();
+  #decreases n
+  while n > 0 && p.byte_at(n - 1) == '/' as integer {
+    n -= 1;
+  }
+  p[0..n]
+}
+
+fn folded(path: text) -> text {
+  parts: vector<text> = [];
+  for part in path.split('/') {
+    if part == ".." {
+      parts = [for i in 0..len(parts) - 1 { parts[i]! }];
+    } else if part != "" && part != "." {
+      parts += [part];
+    }
+  }
+  "/{parts.join("/")}"
+}
+
+fn resolved(path: text) -> text {
+  n = drive(path);
+  if n == 0 && !path.starts_with("/") {
+    return path;
+  }
+  norm = if n > 0 { path.replace("\\", "/") } else { path };
+  direct = crt_os::real_path(norm);
+  if direct != "" {
+    return direct;
+  }
+  prefix = if n > 0 { norm[0..2] } else { "" };
+  clean = "{prefix}{folded(norm[n..norm.size()])}";
+  whole = crt_os::real_path(clean);
+  if whole != "" {
+    return whole;
+  }
+  cur = clean;
+  #ends "cur shortens to its parent before `/` on each round until it reaches the root"
+  while true {
+    at = cur.rfind("/") ?? -1;
+    if at < n {
+      break;
+    }
+    probe = if at == n { "{prefix}/" } else { cur[0..at] };
+    real = crt_os::real_path(probe);
+    if real != "" {
+      tail = clean[at + 1..clean.size()];
+      base = trim_trailing_slash(real);
+      return if tail == "" { real } else { "{base}/{tail}" };
+    }
+    if at == n {
+      break;
+    }
+    cur = cur[0..at];
+  }
+  clean
+}
+
+// `path` from the root of the file system, a relative one read from the working directory.
+pub fn absolute(path: text) -> text {
+  if path.starts_with("/") || drive(path) > 0 { resolved(path) } else { resolved("{directory()}/{path}") }
+}
+
+// `source_name` against the roots `main_dir` and `std_dir`.  A file has one name by whatever path
+// it was reached (`../lib/p`): the name is part of a function's C name and of a stored header.
+pub fn name_from(given: text, given_main: text, given_std: text) -> text {
+  if !given.starts_with("/") && drive(given) == 0 {
+    return given;
+  }
+  file = resolved(given);
+  md = resolved(given_main);
+  sd = resolved(given_std);
+  std_rest = beneath(file, sd);
+  if std_rest != null {
+    return "default/{std_rest}";
+  }
+  main_rest = beneath(file, md);
+  if main_rest != null {
+    return main_rest;
+  }
+  cur = if drive(file) > 0 && !crt_os::windows() { "" } else { parent_of(file) };
+  #ends "cur climbs one directory per round (parent_of) until it is empty or the root; a loft.toml returns or breaks"
+  while cur != "" && cur != "/" && !(cur.size() == 2 && cur.byte_at(1) == ':' as integer) {
+    if exists("{cur}/loft.toml") {
+      holder = parent_of(cur);
+      rest = beneath(file, holder);
+      if rest != null {
+        return rest;
+      }
+      break;
+    }
+    cur = parent_of(cur);
+  }
+  at = -1;
+  for c in file {
+    if c == '/' {
+      at = c#index;
+    }
+  }
+  file[at + 1..file.size()]
+}
+
+// `duplicate_fn_names`, per definition: is its name one two functions are defined under?
+pub fn duplicate_fn_names(b: ir::Bundle) -> vector<boolean> {
+  seen = SeenTable { names: [] };
+  for d in b.data.definitions {
+    if d.def_type != FUNCTION && d.def_type != DYNAMIC {
+      continue;
+    }
+    if b.per_file && !is_stdlib(d) {
+      continue;
+    }
+    known = &seen.names[d.name];
+    if known == null {
+      seen.names += [Seen { name: d.name, count: 1 }];
+    } else {
+      known.count += 1;
+    }
+  }
+  out: vector<boolean> = [];
+  for d in b.data.definitions {
+    known = seen.names[d.name];
+    out += [known != null && known.count > 1];
+  }
+  out
+}
+
+// `rust_fn_ident`: a definition's name as an identifier, every character that is no ASCII
+// letter, digit or underscore an underscore.
+pub fn rust_fn_ident(name: text) -> text {
+  out = "";
+  for ch in name {
+    code = ch as integer;
+    if (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122) || code == 95 {
+      out += "{ch}";
+    } else {
+      out += "_";
+    }
+  }
+  out
+}
+
+fn unspan_node(n: ir::Node) -> ir::Node {
+  match n {
+    NdSpan { pos: _, inner } => unspan_node(inner),
+    _ => n,
+  }
+}
+
+fn has_code(d: ir::Definition) -> boolean {
+  len(d.code) > 0 && !(unspan_node(d.code[0]!) is NdNull)
+}
+
+fn has_unmade_def(b: ir::Bundle, name: text) -> boolean {
+  for d in b.data.definitions {
+    if d.name == name && !d.made {
+      return true;
+    }
+  }
+  false
+}
+
+// The C name of function `d` (`c_name`, `disambiguated_fn_ident`): its own, or with a hash of
+// its defining file where two functions share the name.  A standard-library definition without
+// a body is the runtime's and keeps its bare name: a library may define a free function of the
+// same name (@C97), and only the functions a unit writes share its one namespace.  The pair
+// (name, defining file) is unique only while one file is read into one source (loft#1080).
+pub fn c_name_mode(b: ir::Bundle, dups: vector<boolean>, d: integer, per_f: boolean) -> text {
+  def = b.data.definitions[d]!;
+  runtime_provided = !has_code(def) && is_stdlib(def);
+  by_file = (per_f || per_file::per_file_env()) && !is_stdlib(def);
+  if (!(dups[d] ?? false) && !by_file) || runtime_provided {
+    return rust_fn_ident(def.name);
+  }
+  // FNV-1a over the defining file's NAME (`source_name::name`, REPRODUCIBLE_OUTPUT.md): the
+  // same in every checkout and run, and in a placed worker handed `LOFT_SOURCE_ROOTS`.
+  h = 2166136261;
+  file = name_from(def.position.file, main_dir(b), std_dir(b));
+  for i in 0..file.size() {
+    h = h ^ file.byte_at(i);
+    h = (h * 16777619) & 4294967295;
+  }
+  if def.made && (by_file || has_unmade_def(b, def.name)) {
+    return rust_fn_ident("{def.name}_made_m{h:08x}");
+  }
+  rust_fn_ident("{def.name}_m{h:08x}")
+}

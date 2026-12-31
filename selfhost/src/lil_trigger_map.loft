@@ -6,9 +6,9 @@
 // is loaded from when no `use` names one (`el_auto_use` reads it).  A few hundred bytes of a document
 // of millions, so a compile never reads the index for it; it is derived again when the index changes.
 
-use el_triggers;
 use lil_registry_cache;
 use lil_release;
+use trigger_stamp;
 
 // (One table for both kinds: two of one element type in a struct are one set of records.)
 struct Named {
@@ -77,7 +77,7 @@ pub fn current(dir: text, rules: const lil_release::Rules) -> text {
   length = file(path).size;
   at = mtime(path);
   kept = file("{dir}/triggers.json").content() ?? "";
-  if el_triggers::is_derived_from(kept, length, at) { return kept; }
+  if trigger_stamp::is_derived_from(kept, length, at) { return kept; }
   index = json_parse(file(path).content() ?? "");
   if lil_release::index_problem(index) != "" { return ""; }
   made = derived(index, rules, length, at);
@@ -91,7 +91,7 @@ pub fn refresh(dir: text, index: const JsonValue, length: integer, rules: const 
   path = "{dir}/index.json";
   at = mtime(path);
   // (Another length is another index: somebody fetched one since.)
-  if !exists(path) || file(path).size != length || el_triggers::is_derived_from(file("{dir}/triggers.json").content() ?? "", length, at) {
+  if !exists(path) || file(path).size != length || trigger_stamp::is_derived_from(file("{dir}/triggers.json").content() ?? "", length, at) {
     return;
   }
   _ = lil_registry_cache::replace_file("{dir}/triggers.json", lil_registry_cache::bytes_of(derived(index, rules, length, at)));
