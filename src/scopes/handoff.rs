@@ -161,59 +161,81 @@ pub(super) fn var_copy_owns(function: &Function, data: &Data, v: u16, src: u16) 
 /// as it is for a move written in an arm.  Its copies are then per path wherever they stand
 /// ([`per_path_handoffs`], [`arm_container_handoffs`]).
 pub(super) fn refilled_deeper(code: &Value, function: &Function) -> HashSet<u16> {
+    /// The scope at hand and those around it, on the stack of the walk.
+    #[derive(Clone, Copy)]
+    struct Path<'p> {
+        scope: u32,
+        around: Option<&'p Path<'p>>,
+    }
+    impl Path<'_> {
+        fn within(&self, home: u32) -> bool {
+            self.scope == home || self.around.is_some_and(|p| p.within(home))
+        }
+    }
     struct Homes<'a> {
         function: &'a Function,
-        first: HashMap<u16, u32>,
-        path: Vec<u32>,
+        /// The scope that binds each local first, by its number; 0 where none has yet.
+        first: Vec<u32>,
         scopes: u32,
         out: HashSet<u16>,
     }
-    fn inside(n: &Value, h: &mut Homes) {
-        h.scopes += 1;
-        h.path.push(h.scopes);
-        walk(n, h);
-        h.path.pop();
+    impl Homes<'_> {
+        fn enter<'p>(&mut self, around: Option<&'p Path<'p>>) -> Path<'p> {
+            self.scopes += 1;
+            Path {
+                scope: self.scopes,
+                around,
+            }
+        }
+        fn bound(&mut self, v: u16, path: &Path) {
+            if self.function.is_argument(v) || self.function.is_compiler_generated(v) {
+                return;
+            }
+            let at = usize::from(v);
+            if self.first.len() <= at {
+                let locals = usize::from(self.function.next_var());
+                self.first.resize(locals.max(at + 1), 0);
+            }
+            if self.first[at] == 0 {
+                self.first[at] = path.scope;
+            }
+        }
     }
-    fn walk(n: &Value, h: &mut Homes) {
+    fn walk(n: &Value, h: &mut Homes, path: &Path) {
         match n.unspan() {
             Value::Set(v, rhs) => {
-                walk(rhs, h);
-                let here = h.path.last().copied().unwrap_or(0);
-                let home = *h.first.entry(*v).or_insert(here);
-                if home != here
-                    && h.path.contains(&home)
-                    && **rhs != Value::Null
-                    && !h.function.is_argument(*v)
-                    && !h.function.is_compiler_generated(*v)
-                {
+                walk(rhs, h, path);
+                h.bound(*v, path);
+                let home = h.first.get(usize::from(*v)).copied().unwrap_or(0);
+                if home != 0 && home != path.scope && path.within(home) && **rhs != Value::Null {
                     h.out.insert(*v);
                 }
             }
             Value::If(cond, t, e) => {
-                walk(cond, h);
-                inside(t, h);
-                inside(e, h);
+                walk(cond, h, path);
+                for arm in [t, e] {
+                    let inside = h.enter(Some(path));
+                    walk(arm, h, &inside);
+                }
             }
             Value::Block(b) | Value::Loop(b) => {
-                h.scopes += 1;
-                h.path.push(h.scopes);
+                let inside = h.enter(Some(path));
                 for op in &b.operators {
-                    walk(op, h);
+                    walk(op, h, &inside);
                 }
-                h.path.pop();
             }
-            other => other.for_each_child(&mut |c| walk(c, h)),
+            other => other.for_each_child(&mut |c| walk(c, h, path)),
         }
     }
     let mut homes = Homes {
         function,
-        first: HashMap::default(),
-        path: Vec::new(),
+        first: Vec::new(),
         scopes: 0,
         out: HashSet::default(),
     };
     if !crate::keys::refill_per_path_off() {
-        inside(code, &mut homes);
+        let body = homes.enter(None);
+        walk(code, &mut homes, &body);
     }
     homes.out
 }
