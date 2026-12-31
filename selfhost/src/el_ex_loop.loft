@@ -2707,6 +2707,7 @@ pub fn comprehension_into(e: el::El, vars: el_vars::Vars, v: integer, n: integer
   ss_init_code = if sliced {
     if ren_bsrc >= 0 { el_ex_base::rename_var(ss!.init, v, ren_bsrc) } else { ss!.init }
   } else { ir::NdNull };
+  // (The length that ends a slice's walk is the snapshot's too, never the emptied store's: loft#3665.)
   ss_subj_code = if sliced {
     if ren_bsrc >= 0 { el_ex_base::rename_var(ss!.subj, v, ren_bsrc) } else { ss!.subj }
   } else { ir::NdNull };
