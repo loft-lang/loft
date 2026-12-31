@@ -1589,11 +1589,7 @@ fn path_live_in(b: ir::Bundle, f: ir::Function, body: ir::Node, node: ir::Node, 
     NdBlock { block } => path_seq(b, f, body, block[0]!.operators, out, report, st, confined, apart, wm),
     NdInsert { items } => path_seq(b, f, body, items, out, report, st, confined, apart, wm),
     NdIf { cond, t, f: fe } => {
-      is_mach = match el_ir::unspan(cond) {
-        NdCall { def_nr } => def_name(b, def_nr) == "OpDistinctStore",
-        _ => false
-      };
-      if is_mach {
+      if scope_fn::compares_stores(b, cond) {
         return out;
       }
       was_held = st.held;

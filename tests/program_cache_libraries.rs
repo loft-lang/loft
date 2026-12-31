@@ -358,3 +358,118 @@ fn a_place_that_comes_to_hold_the_name_is_a_miss() {
     }
     let _ = fa::remove_dir_all(&root);
 }
+
+/// A page carries the fonts and files its libraries declare, whichever build of it this is: the
+/// second one loads the kept program, whose `use` lines are not read again (loft#3662).  The
+/// file's name holds a space, which the manifest's line has to carry too.
+///
+/// @falsified-at 7929b9945b: hand-measured with these files on a loft of that commit, before the
+///   declarations were kept: the first page carries both, the second is a hit and carries neither.
+///   CHANNEL: the page's text.
+///
+/// Skipped where clang, `wasm-ld` or its WASI sysroot is missing.
+#[test]
+fn a_page_built_again_carries_what_its_libraries_declare() {
+    let have = |tool: &str| {
+        loft::platform::process::harness_command(tool)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    if !have("clang") || !have("wasm-ld") {
+        eprintln!("skipped: needs clang and wasm-ld");
+        return;
+    }
+    let root = std::env::temp_dir().join(format!("loft_3662_{}", std::process::id()));
+    let _ = fa::remove_dir_all(&root);
+    write(
+        &root.join("app/loft.toml"),
+        "[package]\nname = \"app\"\n\n[dependencies]\nlib1 = { path = \"../lib1\" }\n",
+    );
+    write(
+        &root.join("lib1/loft.toml"),
+        "[package]\nname = \"lib1\"\n\n[[embed]]\npath = \"assets/two words.txt\"\n\n\
+         [[font]]\nfamily = \"LibFace\"\nurl = \"fonts/LibFace.woff2\"\n",
+    );
+    write(&root.join("lib1/assets/two words.txt"), "hello");
+    write(
+        &root.join("lib1/src/lib1.loft"),
+        "pub fn w() -> text { file(\"assets/two words.txt\").content() ?? \"gone\" }\n",
+    );
+    write(
+        &root.join("app/src/app.loft"),
+        "use lib1;\nfn main() { println(\"got {lib1::w()}\"); }\n",
+    );
+    let build = |name: &str| {
+        let html = root.join(name);
+        let out =
+            loft::platform::process::harness_command(PathBuf::from(env!("CARGO_BIN_EXE_loft")))
+                .arg("--html")
+                .arg(&html)
+                .arg("src/app.loft")
+                .env("LOFT_HOME", root.join("home"))
+                .env("HOME", root.join("home"))
+                .env("USERPROFILE", root.join("home"))
+                .env("XDG_CACHE_HOME", root.join("cache"))
+                .env("LOFT_TRACE_WARM", "1")
+                .env("LOFT_OFFLINE", "1")
+                .env_remove("LOFT_NO_CACHE")
+                .env("LOFT_TIMEOUT", "240")
+                .current_dir(root.join("app"))
+                .output()
+                .expect("spawn loft");
+        let said = String::from_utf8_lossy(&out.stderr).to_string();
+        if said.contains("toolchain is incomplete") {
+            return None;
+        }
+        assert!(out.status.success(), "{name}:\n{said}");
+        let page = fa::read_to_string(&html).expect("read the page");
+        let carries = [
+            page.contains("two words.txt"),
+            page.contains("LibFace.woff2"),
+        ];
+        Some((said.contains("[warm] hit"), carries))
+    };
+    let Some(first) = build("one.html") else {
+        eprintln!("skipped: no WASI sysroot for clang");
+        return;
+    };
+    assert_eq!(first, (false, [true, true]), "the first page");
+    assert_eq!(build("two.html"), Some((true, [true, true])), "the second");
+    let _ = fa::remove_dir_all(&root);
+}
+
+/// What the manifest of a used package puts into `Data` has to come back with a kept program,
+/// whose `use` lines are not read again: every table the registration fills is named by the
+/// kept program's reader, or stands here with the reason it need not be.
+#[test]
+fn every_table_a_used_package_fills_comes_back_with_a_kept_program() {
+    /// Read by nothing: the symbols it names are on the definitions, which the image holds.
+    const NOT_KEPT: [&str; 1] = ["native_symbols"];
+    let source: String = fa::read_to_string("src/parser/packages.rs")
+        .expect("read packages.rs")
+        .split_whitespace()
+        .collect();
+    let kept = fa::read_to_string("src/startup_cache.rs").expect("read startup_cache.rs");
+    let mut filled: Vec<&str> = source
+        .split("self.data.")
+        .skip(1)
+        .filter_map(|after| {
+            let end = after.find(|c: char| !c.is_ascii_alphanumeric() && c != '_')?;
+            let (table, how) = after.split_at(end);
+            let fills = [".push(", ".insert(", ".extend("];
+            fills.iter().any(|f| how.starts_with(f)).then_some(table)
+        })
+        .collect();
+    filled.sort_unstable();
+    filled.dedup();
+    assert!(
+        filled.contains(&"declared_fonts") && filled.contains(&"wasm_bridge_routes"),
+        "the registration is not read any more: {filled:?}"
+    );
+    filled.retain(|t| !kept.contains(t) && !NOT_KEPT.contains(t));
+    assert!(
+        filled.is_empty(),
+        "a second run of a program has no {filled:?}: write and read them in src/startup_cache.rs"
+    );
+}

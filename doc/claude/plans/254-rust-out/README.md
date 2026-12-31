@@ -40,6 +40,12 @@ takes that work away.  A program that loft in loft compiles much slower than the
 between its functions, is tuned now.  So each slow program is first sorted: is its time in the walks from body to body,
 or in the work on one function?
 
+**The code of loft in loft is not changed to help its own build (owner).**  No function is moved to another file, no
+`const` is added and no loop is rewritten because the compiler refuses it, or compiles it slowly, as long as it does
+not compile per function.  The sources as they stand are the check: right code that is refused is a gap in the
+compiler, and is closed there: a rewrite here would leave the same burden to every programmer who writes such code.
+After that a change needs a reason of its own.
+
 The same answers and the same C (S2, S3) belong to each line: a program that answers wrong goes before speed.
 
 ## Goal
@@ -546,6 +552,15 @@ of 2b and 2c, and 2d.  Step 3 on is built on a local checkout.
   asks for the newest stable today, and points the README at loft; the build and the suite pass
   there once (G6); then GitHub's archive setting goes on.  The crates are not stored with it:
   `Cargo.lock` holds the 189 to their versions, and a copy of them is 310 MB.
+- **R23 — a message of loft in loft points at the start of the wrong part (owner).**  Where only
+  the column differs from the Rust version, which often points at the place its reader had
+  reached, loft in loft keeps its own and is never made worse to match; the Rust stays as it is.
+  A place where loft in loft points further to the right than the Rust is looked at one by one,
+  and changed where it is the less clear one: the `column` rows of
+  [refusal_places.tsv](probes/refusal_places.tsv).
+- **R24 — the standard library does not say where a symbolic link leads (owner).**  Links are the
+  platform's own; a program that wants to be specific to a platform calls that platform's tool.
+  The tools of loft in loft keep the function they use themselves (`crt_os::real_path`).
 
 ## Open design questions
 

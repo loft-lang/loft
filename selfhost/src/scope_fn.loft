@@ -146,6 +146,12 @@ pub fn is_pattern_capture(f: ir::Function, v: integer) -> boolean {
   if x == null { false } else { x.pattern_capture }
 }
 
+// port: `places::is_subject_temp` — is `v` the temp a `match` or an `is` reads its subject from?
+pub fn is_subject_temp(f: ir::Function, v: integer) -> boolean {
+  label = fn_label(f, v);
+  label.starts_with("_match_subj") || label.starts_with("_is_subj")
+}
+
 // `@FR-H-RefHome`, a store a stored reference names.
 pub fn is_ref_home(f: ir::Function, v: integer) -> boolean {
   x = f.variables[v];
@@ -810,6 +816,12 @@ pub fn unspan(n: ir::Node) -> ir::Node {
 }
 
 // What `n` is under its spans, read in place: `unspan(n) is …` copies the whole subtree first.
+// Does `cond` ask whether two locals hold different stores, as the compiler's own releases and
+// copies do?
+pub fn compares_stores(b: ir::Bundle, cond: ir::Node) -> boolean {
+  match unspan(cond) { NdCall { def_nr } => own::def_name(b, def_nr) == "OpDistinctStore", _ => false }
+}
+
 pub fn is_null(n: ir::Node) -> boolean {
   match n { NdSpan { inner } => is_null(inner), NdNull => true, _ => false }
 }
@@ -1075,15 +1087,67 @@ pub fn has(v: vector<integer>, x: integer) -> boolean {
   false
 }
 
-// `Data::fn_def_nr` — the definition a body belongs to: its variables carry the name as
-// written, the definition `n_<name>`; a lambda's is a made definition, which the by-name lookup
-// passes over.  -1 for none.
+fn fn_passes_on(d: ir::Definition) -> boolean {
+  d.pub_visible || d.def_type == 0
+}
+
+fn fn_bound_in(b: ir::Bundle, key: text, source: integer, public: boolean, depth: integer) -> integer {
+  for d in b.data.definitions {
+    if !d.made && d.name == key && d.source == source {
+      return if !public || fn_passes_on(d) { d#index } else { -1 };
+    }
+  }
+  if depth > 16 {
+    return -1;
+  }
+  for imp in b.data.imports {
+    if imp.into_source != source || (public && !imp.public) {
+      continue;
+    }
+    lib_key = "";
+    if imp.name == "" {
+      lib_key = key;
+    } else if key == imp.bind {
+      lib_key = imp.name;
+    } else if key == "n_{imp.bind}" {
+      lib_key = "n_{imp.name}";
+    }
+    if lib_key == "" {
+      continue;
+    }
+    d = fn_bound_in(b, lib_key, imp.lib_source, true, depth + 1);
+    if d >= 0 {
+      return d;
+    }
+  }
+  -1
+}
+
+// `Data::fn_def_nr` — the definition a body belongs to in the active source (`b.data.source`) or
+// the standard library: its variables carry the name as written, the definition `n_<name>`; a
+// lambda's is a made definition, which the by-name lookup passes over.  -1 for none.
 pub fn fn_def_nr(b: ir::Bundle, f: ir::Function) -> integer {
-  d = def_nr(b, "n_{f.name}");
+  key = if f.name.starts_with("n_") || f.name.starts_with("t_") || f.name.starts_with("Op") || f.name.starts_with("i_") { f.name } else { "n_{f.name}" };
+  d = fn_bound_in(b, key, b.data.source, false, 0);
+  if d < 0 && b.data.source != 0 {
+    for x in b.data.definitions {
+      if !x.made && x.name == key && x.source == 0 {
+        d = x#index;
+        break;
+      }
+    }
+  }
   if d < 0 {
     for df in b.data.definitions {
-      if d < 0 && df.made && df.name == "n_{f.name}" {
-        d = df#index;
+      if df.made && df.name == key && df.source == b.data.source {
+        return df#index;
+      }
+    }
+    if b.data.source != 0 {
+      for df in b.data.definitions {
+        if df.made && df.name == key && df.source == 0 {
+          return df#index;
+        }
       }
     }
   }

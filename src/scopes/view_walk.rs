@@ -818,13 +818,22 @@ pub(super) struct ViewWalk<'a> {
     keeps: Option<super::capture_keep::CaptureKeeps>,
     /// The captures `scopes::capture_keep` moved to a copy: no event reaches their bind.
     kept: HashSet<u16>,
+    /// What belongs to a write through a capture (`capture_writes`).
+    through: super::capture_writes::Beside,
 }
 
 /// A view and what ended it so far: where it is still open, and where it is not.
 type ViewState = (u16, Option<Disturbance>, Option<Disturbance>);
 
-/// A place a call disturbs in this frame: the place, where it sits, the callee, and what it does.
-type CallHit = (ParamPlace, ContainerAt, Option<u32>, ParamDisturbance);
+/// A place a call disturbs in this frame: the place, where it sits, the callee, what it does, and
+/// the call.
+type CallHit = (
+    ParamPlace,
+    ContainerAt,
+    Option<u32>,
+    ParamDisturbance,
+    *const Value,
+);
 
 /// A place a callee writes a null into: the place, where it sits, the callee, and its bytes.
 type NulledPlace = (ParamPlace, ContainerAt, u32, Option<u32>);
@@ -977,6 +986,7 @@ impl ViewWalk<'_> {
         let param_aliases = copy_events::param_aliases(function, data);
         ViewWalk {
             judge_dead,
+            through: super::capture_writes::beside_writes(code, function, data),
             deferred: Vec::new(),
             call_opaque: false,
             function,
@@ -1763,7 +1773,8 @@ impl ViewWalk<'_> {
     /// binds its captures inside the guard an `if`'s condition is, and the arm reads them: each
     /// is a view of the subject's place from there on, as a capture bound in the arm is.  Read
     /// only as part of the condition, `inner` named no place, and a whole write of the subject
-    /// from it copied the record it had just released (`null`).
+    /// from it copied the record it had just released (`null`).  The temp an `is` reads its
+    /// subject from is bound there too (`if v[0]!.s is B { k }`), and `k` views what it views.
     fn open_guard_captures(&mut self, cond: &Value) {
         if crate::env_once!(std::env::var_os("LOFT_NO_NESTED_CAPTURE_VIEW").is_some()) {
             return;
@@ -1771,7 +1782,8 @@ impl ViewWalk<'_> {
         let mut guard_binds = Vec::new();
         cond.walk(&mut |n| {
             if let Value::Set(p, rhs) = n
-                && self.function.pattern_captures.contains(p)
+                && (self.function.pattern_captures.contains(p)
+                    || super::places::is_subject_temp(self.function, *p))
                 && !matches!(rhs.unspan(), Value::Null)
             {
                 guard_binds.push(n.clone());
@@ -2166,6 +2178,7 @@ impl ViewWalk<'_> {
     /// ([`Self::disturb_callees`]) left out when `via_calls` is false — [`Self::leaf`] then
     /// makes it itself, after the uses its arguments read (loft#2349).
     fn disturb_parts(&mut self, stmt: &Value, via_calls: bool) {
+        let written = self.states_of(&self.through.written_in(stmt));
         self.track_write_backs(stmt);
         if let Value::Set(v, _) = stmt.unspan()
             && !self.function.is_compiler_generated(*v)
@@ -2266,6 +2279,7 @@ impl ViewWalk<'_> {
         {
             established.insert(t);
         }
+        self.restore_states(written.into_iter());
         if via_calls {
             self.disturb_callees(stmt);
         }
@@ -2670,14 +2684,14 @@ impl ViewWalk<'_> {
         } else {
             Vec::new()
         };
-        for (place, at, callee, pd) in hits {
+        for (place, at, callee, pd, call) in hits {
             let places = match pd.span {
                 Some(_) => self.overwritten_slots(place, pd.span),
                 None => vec![place],
             };
             self.call_opaque = pd.opaque;
             for place in places {
-                self.shake_plain_places(place, at, pd.cause, callee);
+                self.shake_plain_places(place, at, pd.cause, callee, call);
             }
             if pd.cause == ViewCause::Overwritten {
                 self.end_variant_views(place, pd.span, at, callee);
@@ -2723,7 +2737,7 @@ impl ViewWalk<'_> {
                         nulled.push((place, at, *d, pd.span));
                         continue;
                     }
-                    hits.push((place, at, Some(*d), *pd));
+                    hits.push((place, at, Some(*d), *pd, std::ptr::from_ref(v)));
                 }
             }
             Value::CallRef(fv, args) => {
@@ -2749,7 +2763,7 @@ impl ViewWalk<'_> {
                             nulled.push((place, at, d, pd.span));
                             continue;
                         }
-                        hits.push((place, at, Some(d), *pd));
+                        hits.push((place, at, Some(d), *pd, std::ptr::from_ref(v)));
                     }
                 } else if let Type::Function(params, ..) = self.function.tp(*fv).peel_link().base()
                 {
@@ -2763,6 +2777,7 @@ impl ViewWalk<'_> {
                                 at,
                                 None,
                                 ParamDisturbance::event(ViewCause::Reshaped, at, None),
+                                std::ptr::from_ref(v),
                             ));
                         }
                     }
@@ -2808,7 +2823,10 @@ impl ViewWalk<'_> {
     /// The restore is keyed by VIEW, where [`Self::names_container_itself`] matches the place
     /// EXACTLY — so a whole-container link is spared from every place one call disturbs,
     /// including a disturbance of the whole variable, which [`compose_param_at`] answers as
-    /// `ANY_FIELD` and [`same_place`] matches by wildcard.
+    /// `ANY_FIELD` and [`same_place`] matches by wildcard.  Only a view no deeper than the
+    /// container is spared: one below an element the callee moves (`c` in
+    /// `match e.ds[0]!.s { B { c } => … }` beside `grow(e)`) names a slot that moves with it.  A
+    /// capture the statement of the `call` writes through is spared too (`capture_writes`).
     ///
     /// What the sparing is for: `d = &cv.data; grow(cv, 7); grow(cv, 8); d[2]` is
     /// `157-view-header`'s `grown_between`, which must read `11`.  Shaking the link gives `0`.
@@ -2826,17 +2844,10 @@ impl ViewWalk<'_> {
         at: ContainerAt,
         cause: ViewCause,
         via: Option<u32>,
+        call: *const Value,
     ) {
-        // A callee hit carries `Grown` or `Reshaped` and never `Reassigned`:
-        // `disturbed_param_places` inserts only those two, and `Reassigned` is raised on the
-        // INLINE path alone (`self.shake(&established, ViewCause::Reassigned, None)`) — a
-        // callee cannot re-establish its caller's binding, which is what that event means.
-        //
-        // So `names_container_itself`'s `cause != Reassigned` clause is always true HERE and
-        // load-bearing only on the inline side: one predicate, one live dimension per path.
-        // Asserted rather than described, because the premise lives in another function and a
-        // third cause added there would make this silently load-bearing on a path no cell
-        // exercises (loft#1543).
+        // `Reassigned` is raised on the inline path alone: a callee cannot re-establish its
+        // caller's binding.
         debug_assert!(
             cause != ViewCause::Reassigned,
             "a callee hit carried Reassigned — `disturbed_param_places` grew a cause, and \
@@ -2846,7 +2857,11 @@ impl ViewWalk<'_> {
             .open
             .iter()
             .flatten()
-            .filter(|(view, _, _)| self.whole_container.contains_key(view))
+            .filter(|(view, _, _)| {
+                self.whole_container.contains_key(view)
+                    && self.view_depth.get(view).is_none_or(|&d| d <= at.depth)
+                    || self.through.holds(call, *view)
+            })
             .copied()
             .collect();
         let before: HashMap<u16, Option<Disturbance>> = links

@@ -289,9 +289,9 @@ fn view_place_in<'a>(
                     // write of the subject from `inner` copied a released record (`null`).
                     !function.is_hidden_container(*c)
                         // The temp a pattern reads its subject from, where the subject is a
-                        // place itself (`match v[0]! { B { k } => … }`): the walk resolves it
-                        // on to that place.
-                        || (function.label(*c).starts_with("_match_subj")
+                        // place itself (`match v[0]! { B { k } => … }`, `if v[0]!.s is B { k }`):
+                        // the walk resolves it on to that place.
+                        || (is_subject_temp(function, *c)
                             && !function.tp(*c).depend().is_empty()
                             && super::capture_keep::enabled())
                         || (function.pattern_captures.contains(c)
@@ -413,6 +413,12 @@ fn choice_arm_places<'a>(
         }
         _ => view_place_in(value, data, function, env, depth + 1, out),
     }
+}
+
+/// Is `v` the temp a `match` or an `is` reads its subject from?
+pub(super) fn is_subject_temp(function: &Function, v: u16) -> bool {
+    let label = function.label(v);
+    label.starts_with("_match_subj") || label.starts_with("_is_subj")
 }
 
 /// Add a viewed place; one already there keeps the deeper of the two depths.

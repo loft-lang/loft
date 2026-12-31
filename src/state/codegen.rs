@@ -2527,38 +2527,12 @@ impl State {
             }
             return;
         }
-        // Resolve the database type id for the specific keyed-collection
-        // instantiation.  `database.sorted/hash/index/spatial` is idempotent —
-        // it returns the existing registered type id when the (content, key)
-        // pair has been registered (every struct field of the same shape
-        // does so via `fill_database`), otherwise registers a new one.
-        // @FR-L-Null — `base()`, because a nullable keyed local holds the SAME store as its
-        // dense twin (layout(τ) = layout(τ?)).  Asked bare, a `hash<S[k]>?` fell to the
-        // catch-all below and ICE'd.
-        let tp = stack.function.tp(v).base().clone();
-        let tp_nr = match &tp {
-            Type::Sorted(td, key, _) => {
-                let c = stack.data.def(*td).known_type();
-                self.database.sorted(c, key)
-            }
-            Type::Hash(td, key, _) => {
-                let c = stack.data.def(*td).known_type();
-                self.database.hash(c, key)
-            }
-            Type::Index(td, key, _) => {
-                let c = stack.data.def(*td).known_type();
-                self.database.index(c, key)
-            }
-            Type::Radix(td, key, _) => {
-                let c = stack.data.def(*td).known_type();
-                self.database.spatial(c, key)
-            }
-            Type::Trie(td, key, _) => {
-                let c = stack.data.def(*td).known_type();
-                self.database.trie(c, key)
-            }
-            _ => unreachable!("gen_keyed_null on non-keyed type"),
-        };
+        // The type of the store it mints, registered before any body is generated
+        // (`compile::register_keyed_locals`).  @FR-L-Null — a nullable keyed local holds the
+        // SAME store as its dense twin (layout(τ) = layout(τ?)), so both ask one type.
+        let tp_nr = self
+            .database
+            .keyed_type_registered(stack.data, stack.function.tp(v));
         debug_assert_ne!(
             tp_nr,
             u16::MAX,

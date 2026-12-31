@@ -2186,6 +2186,20 @@ pub fn copy_view_enabled() -> bool {
     *ON.get_or_init(|| !env_set("LOFT_NO_COPY_VIEW"))
 }
 
+/// `LOFT_NO_LENT_ANSWER=1` — a call answers its own copy also where the caller only reads it
+/// (`@FR-R-LentAnswer`, `src/lent_answer.rs`).
+pub fn lent_answer_enabled() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| !env_set("LOFT_NO_LENT_ANSWER"))
+}
+
+/// `LOFT_TRACE_LENT_ANSWER=1` — name each call whose answer is lent, and each one that keeps
+/// its copy with the reason.
+pub fn trace_lent_answer() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| env_set("LOFT_TRACE_LENT_ANSWER"))
+}
+
 /// `LOFT_TRACE_COPY_VIEW=1` — name each record local made a view, and each candidate declined
 /// with the reason.
 pub fn trace_copy_view() -> bool {
