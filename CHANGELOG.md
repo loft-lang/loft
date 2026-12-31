@@ -1253,6 +1253,11 @@ then changed the constant for everything that read it later.  Each is now refuse
 `ROWS[0].n = 9` was; bind the constant to a local first (`v = ROWS`), which copies, and write that.  A function value
 that writes its parameter (`f(ROWS[0]!)`) gets a copy, as a function called by name does (#3631).
 
+**A record chosen between two calls is released once.**  `[for x in l { if k { made(x) } else { kept(x) } }]` never
+released the records of a `kept` that answers its argument on one path and a new record on another, and a name given such
+a choice twice released one twice, which stopped the program.  A choice of which one arm is such a call, given to a name
+that gets a new record later, to a member of a tuple or to an argument in a tuple, never released it either (loft#3643).
+
 **A value bound with a plain name keeps its value where a closure or a drop hook writes the place.**  After
 `x = s.items[0]!`, a function that wrote `s` through a closure it made itself changed `x` along (loft#3630), and so did
 an `operator drop` that calls a closure, at the end of a block or in a function that was handed `s` (loft#3627).  And
