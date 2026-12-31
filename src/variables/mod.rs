@@ -7875,13 +7875,14 @@ impl Function {
         self.label(v).starts_with('_') && !self.is_value_param_shadow(v)
     }
 
-    /// `@FR-H-Drop` (loft#3287) — does temporary `v` hold the whole list a call answers while a part
+    /// `@FR-H-Drop` — does temporary `v` hold the whole list a call answers while a part
     /// of it is read (`f()[0]!.l`)?  It views the call's buffer, `__ref_N`, and nothing else, so it
     /// is released where its scope ends, as a local the program wrote (`v = f()`) is.
     #[must_use]
     pub fn holds_answer(&self, v: u16) -> bool {
         let deps = self.tp(v).depend();
-        self.label(v).starts_with("__ref_p2_")
+        crate::keys::answer_holder_enabled()
+            && self.label(v).starts_with("__ref_p2_")
             && matches!(self.tp(v).base(), Type::Vector(_, _))
             && !deps.is_empty()
             && deps

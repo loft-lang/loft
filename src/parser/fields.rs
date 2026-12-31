@@ -4645,7 +4645,8 @@ Reach it per-variant: `if {subject} is {first} {{ {field} }} {{ … }}`, or `mat
     /// or a default (`f() ?? g()`) answers it out of such buffers alone.  Each holds the list whole:
     /// one that holds a record the list is a field of is that record's.
     fn delivering_buffers(&self, code: &Value, tp: &Type) -> Option<Vec<u16>> {
-        if !matches!(code.unspan(), Value::If(..) | Value::Block(_))
+        if !crate::keys::answer_holder_enabled()
+            || !matches!(code.unspan(), Value::If(..) | Value::Block(_))
             || !matches!(tp.base(), Type::Vector(..))
         {
             return None;

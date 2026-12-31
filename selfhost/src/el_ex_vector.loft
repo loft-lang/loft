@@ -1420,7 +1420,7 @@ fn delivering_buffers(vars: el_vars::Vars, x: Ex) -> vector<integer> {
     NdBlock { block: _ } => true,
     _ => false
   };
-  if !joined || !(el_types::base(x.tp) is TyVector) {
+  if env_variable("LOFT_NO_ANSWER_HOLDER") != null || !joined || !(el_types::base(x.tp) is TyVector) {
     return buffers;
   }
   for d in el_types::deps(x.tp) {

@@ -4425,6 +4425,13 @@ pub fn handed_host_borrows() -> bool {
     !crate::env_once!(std::env::var_os("LOFT_NO_HANDED_HOST_BORROW").is_some())
 }
 
+/// `@FR-H-Drop` — `LOFT_NO_ANSWER_HOLDER=1` holds no list a call answers as an owner while a part of
+/// it is read (`f()[0]!.l`): its records run no hook, and one a choice answers is released as the part.
+#[must_use]
+pub fn answer_holder_enabled() -> bool {
+    !crate::env_once!(std::env::var_os("LOFT_NO_ANSWER_HOLDER").is_some())
+}
+
 /// `@FR-H-Drop` — `LOFT_NO_COMP_SOURCE_SCOPE=1` leaves the walk of a comprehension over a value no
 /// name holds in the block around it, whose end then runs the value's hooks (loft#3301).
 #[must_use]

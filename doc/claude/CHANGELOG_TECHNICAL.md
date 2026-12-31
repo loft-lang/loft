@@ -10,6 +10,15 @@ All notable changes to the loft language and interpreter.
 
 ## [Unreleased]
 
+### A list without a name is held whole while a part of it is read (loft#3287)
+
+`(H-Drop)`, both halves.  `for x in f()[0]!.l` binds the list `f` answers to a temporary (`__ref_p2_N`), which views the
+call's buffer.  The release pass asked no temporary for its hooks; one that views nothing but call buffers is an owner
+like a local the program wrote (`Function::holds_answer`).  A choice, a block, a `!` or a `??` hands the list on out of
+several buffers and had no such temporary, so the loop's source was released as the list it is a part of; it gets one
+where every dep of the list is a buffer that holds a list whole (`Parser::delivering_buffers`).
+`LOFT_NO_ANSWER_HOLDER=1` holds none.
+
 ### `lost-write` follows a jump to the loop it belongs to (loft#3649, the warning)
 
 `(B-Copy)`, both halves.  `PathLive` read every loop inside an expression as a way back to the copy, so one

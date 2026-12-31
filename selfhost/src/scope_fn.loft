@@ -367,11 +367,11 @@ pub fn is_compiler_generated(f: ir::Function, v: integer) -> boolean {
   fn_label(f, v).starts_with("_") && !binds::is_value_param_shadow(f, v)
 }
 
-// `@FR-H-Drop` (loft#3287) — does temporary `v` hold the whole list a call answers while a part of
+// `@FR-H-Drop` — does temporary `v` hold the whole list a call answers while a part of
 // it is read (`f()[0]!.l`)?  It views the call's buffer, `__ref_N`, and nothing else, so it is
 // released where its scope ends, as a local the program wrote (`v = f()`) is.
 pub fn holds_answer(f: ir::Function, v: integer) -> boolean {
-  if !fn_label(f, v).starts_with("__ref_p2_") || !(base(tp(f, v)) is TyVector) {
+  if env_variable("LOFT_NO_ANSWER_HOLDER") != null || !fn_label(f, v).starts_with("__ref_p2_") || !(base(tp(f, v)) is TyVector) {
     return false;
   }
   d = deps(f, v);
