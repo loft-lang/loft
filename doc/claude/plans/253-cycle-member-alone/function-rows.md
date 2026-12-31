@@ -601,6 +601,12 @@ How it is held:
 - A wrapper around `code` and `variables` that reports each read was tried and dropped: about 310 places read worse for it, and nothing
   is gained at run time.
 
+### The structure (owner: "build the Body structure")
+
+`Definition` is what a header maps, and holds no IR.  A constant's value stays there.  `Body { code, variables }` is one function's IR.
+`Data` holds `definitions` and beside it `bodies`, under the same number, each there or gone.  A read says so at its place:
+`data.body(d).code`.  Loft in loft has the same two.  The change comes as one commit in which the C and the bytecode stay the same.
+
 ### Circles: the compiler repeats nothing
 
 > "We do not do any recursive operations ourselves. The header should contain everything we need from a function to make the
@@ -609,10 +615,14 @@ How it is held:
 (Owner.)  A compile reads the definitions of the functions it calls and goes no further: no solver over the program, no compiling
 again until it settles.  This replaces the solver in the sections and steps of this document that still name one.
 
-**Open: a refusal that looks through the circle.**  `(B-Ref-Reshape)` refuses a call that removes from a list while a link into it is
-live, at any depth.  With `f` and `g` calling each other and only `f` removing, `g(b, 0)` is refused today, and accepted where `f`
-only reads or adds.  A header of `g` written before that of `f` cannot know it, and the flag may not change it.  What a declaration
-says is known without any body: a `const` parameter is not changed.
+**Inside a circle the declaration answers** (owner: "go by const inside circles").  A callee off the circle is compiled first, so its
+header says what it does.  A callee on the caller's own circle has no finished header: a parameter that is not `const` counts as
+changed in every way, and a `const` one as not changed.
+
+- It shows in one refusal, `(B-Ref-Reshape)`: a call into the circle while a link into the list is live is refused, also where the
+  circle only reads.  The message says the cure: declare the parameter `const`.
+- Everywhere else it costs a copy, never an answer.
+- Whether two functions are on one circle may not hang on the order the functions are written in.
 
 ### What the new header is held against
 
