@@ -3045,6 +3045,8 @@ fn emit_unit_with(
             let _ = write!(bodies, "\n{sig} {{\n{body}}}\n");
         }
     }
+    // The rest is the unit's, no one file's.
+    crate::timeout::checkpoint_phase("codegen-c/twins");
     // The place twins the functions call, and the ones those call in turn.
     let mut written = 0;
     write_twins(&cx, &mut written, &mut protos, &mut bodies)?;
@@ -3060,6 +3062,7 @@ fn emit_unit_with(
         }
         write_twins(&cx, &mut written, &mut protos, &mut bodies)?;
     };
+    crate::timeout::checkpoint_phase("codegen-c/assemble");
     // `@FR-R-Inline`'s twin clause, the helper half.
     let (protos, bodies) = resolve_hot_helpers(&cx, &protos, &bodies);
     // `file_map` is the one producer of a foreign store (@PLN174): a unit that does not reach
@@ -3241,6 +3244,7 @@ fn emit_unit_with(
     out.push_str(&bind);
     // What the written functions left unnamed — a label, a local, a parameter, a key table — is
     // not written (`tidy.rs`).  The runtime before it is the library's, written as it stands.
+    crate::timeout::checkpoint_phase("codegen-c/tidy");
     if let Some(at) = out.find(RUNTIME_END).map(|a| a + RUNTIME_END.len()) {
         let written = tidy::tidy_unit(&out[at..]);
         out.truncate(at);
@@ -3258,6 +3262,7 @@ fn emit_unit_with(
         })?;
         out.push_str(&written);
     }
+    crate::timeout::checkpoint_phase("codegen-c/tuple-names");
     Ok(cx.name_tuples(out))
 }
 
@@ -4372,6 +4377,7 @@ fn emit_program_counted(
         anchor(stores),
     );
     // The finished program names what it uses: what nothing names is not written.
+    crate::timeout::checkpoint_phase("codegen-c/drop-unnamed");
     let out = tidy::drop_unnamed_keeping(&out, RUNTIME_END, &keep);
     // @PLN229 B1: the split build's units are cut last, from the finished unit — after `main` is
     // added and what nothing names is dropped, both of which read the program as one unit.
@@ -7316,6 +7322,7 @@ fn emit_tests_shaped(
         .unwrap_or(out.len());
     out.insert_str(at, &format!("\n{wrappers}"));
     // What nothing names is not written; then the split build's units, cut last (B1).
+    crate::timeout::checkpoint_phase("codegen-c/drop-unnamed");
     let out = tidy::drop_unnamed_keeping(&out, RUNTIME_END, &keep);
     Ok(units::into_units_exporting(&out, RUNTIME_END, &keep))
 }
