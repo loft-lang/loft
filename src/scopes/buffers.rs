@@ -741,7 +741,14 @@ pub(super) fn lazy_buffer_mints(code: &mut Value, function: &mut Function, data:
     let frees = free_ops(data);
     let is_null = data.def_nr("OpRefIsNull");
     let mut order: Vec<u16> = (0..function.count()).collect();
-    if crate::keys::renumber_vars_enabled() {
+    let mints = |&u: &u16| {
+        function.is_caller_hidden_buf(u)
+            && !function.is_argument(u)
+            && function.label(u).starts_with("__ref_")
+    };
+    // (One guard, or none, has no order.)
+    if crate::keys::renumber_vars_enabled() && (0..function.count()).filter(mints).nth(1).is_some()
+    {
         // @PLN253 B7: the guards in front of one call stand in the order the body first names
         // their buffers — the call's argument order — not in the number pass 1 gave each.  A
         // mint allocates and releases nothing, so this order decides no release (`@FR-H-Drop`).

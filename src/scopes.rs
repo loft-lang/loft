@@ -1240,7 +1240,7 @@ pub fn check(data: &mut Data, database: &mut crate::database::Stores) {
                 data, database, d_nr, &orig_code, &orig_vars, &cmap, disturbed, &sunk, &late,
             );
             let mut moves: Vec<(u16, u16)> = confined.iter().map(|(&v, &(_, b))| (v, b)).collect();
-            if crate::keys::renumber_vars_enabled() {
+            if moves.len() > 1 && crate::keys::renumber_vars_enabled() {
                 // @PLN253 B7: each init is put at the front of its block, so the last one
                 // moved stands first; moved latest-used first, they stand in the order the
                 // body first uses each, where the variable numbers follow what was parsed.
