@@ -5,6 +5,7 @@ port	selfhost/src/el.loft
 port	selfhost/src/el_def_package.loft
 port	selfhost/src/el_ex_link.loft
 port	selfhost/src/el_types.loft
+port	selfhost/src/el_late_borrows.loft
 registered	@C202	The port keeps the decision in this file.	lib/loft_cgen/src/cgen_fn.loft
 registered	@FR-E-Assert	The port keeps the rule in this file.	selfhost/src/el_ship_assertions.loft
 registered	@FR-I-Position	The port keeps the rule in this file.	selfhost/src/el_walk_places.loft
