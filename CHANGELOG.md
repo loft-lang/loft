@@ -1250,6 +1250,10 @@ for a loop over the whole collection: put the answer in a variable first (#3281)
 **A loop over a `sorted` or an `index` in what a `!` holds no longer ends the program.**
 `for c in maybe(1)!.a { … }` stopped with "a store was freed twice" (#3283).
 
+**A list chosen beside a call through a function value is freed once.**  `a = if c { [E { k: 5 }] } else { f(p) }`, with
+`f` a function value that answers its `&` argument, released `p`'s list with `a`, and a later write to `p` could show in
+`a`.  `a` has a list of its own now, as where the function is called by its name (loft#3624).
+
 **A choice between closures in a loop leaves none behind.**  A local that a loop gives `if c { h(i) } else { f }`, with
 `h` a function value, no longer leaves a closure of each pass in memory.
 
